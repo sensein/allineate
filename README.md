@@ -329,7 +329,7 @@ Browser code is moving into a TypeScript workspace (`packages/core, runtime, mod
 [`docs/dev/ARCHITECTURE.md`](docs/dev/ARCHITECTURE.md) for the package boundaries and the dev loop:
 
 ```bash
-npm ci                   # pinned tools (package-lock.json)
+npm ci --ignore-scripts  # pinned tools (package-lock.json)
 npm run build            # packages/* -> demo/registry.js, demo/plan.js (generated, committed; never edit them)
 npm run typecheck && npm run lint && npm test
 ```
