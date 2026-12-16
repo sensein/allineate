@@ -88,7 +88,7 @@ DANDI:000108. It holds metadata only, no image data.
 
 | control | what it does |
 |---|---|
-| **Stain** | YO (nuclei), NN (NeuN) and LEC (vessels) come first, then the other 14 stains in alphabetical order. Most strips are YO, NN or LEC. |
+| **Stain** | LEC (vessels), NN (NeuN) and YO (nuclei) come first, then the other 14 stains in alphabetical order. Most strips are LEC, NN or YO. |
 | **Subject** | MITU01 first. Subjects without the chosen stain are greyed out. Slab numbers repeat across subjects, so choose the subject before the sample. |
 | **Sample (slab)** | The slabs of that subject with that stain. |
 | **Acquisition** | The acquisition date and its number of strips. |
