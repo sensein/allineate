@@ -176,7 +176,9 @@ def contrast_consistency(net, ds, device, amp=None, max_views=40, seed=0):
         k: {m: (float(np.mean(v)) if m != "nuclei_count_ratio" else float(np.median(v))) if v else None
             for m, v in r.items()} for k, r in res.items()},
         "note": "agreement of predictions with themselves after the perturbation (no labels); count ratio = median "
-                "perturbed / unperturbed nuclei count"}
+                "perturbed / unperturbed nuclei count. scale_* multiplies the normalised view, which unet3d's first "
+                "instance norm removes exactly (zero padding stays zero): agreement there is by construction, not "
+                "learned. shift_* is removed by instance norm except near the borders (zero padding)."}
 
 
 def _origin(r):
