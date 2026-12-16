@@ -49,11 +49,14 @@ const showDiam = () => { const m = MODELS.find((x) => x.key === $('model').value
 const hook = () => { const f = $('ng'); try { return f && f.contentWindow && f.contentWindow.__hwNg; } catch (e) { return null; } };
 let current = null, polled = 0, wasBusy = false, runTask = null, viewStain = null;
 // ---- channels (issue #18): the other stains of this acquisition as channels of the view, and the channel manager (channels-ui.js)
-const channels = installChannels({ root: $('chanpanel'), assets, hook: () => hook(), log: (m, k) => banner.log(m, k), order: PRIMARY, setPrimary: (st) => setPrimary(st),
-  at: () => ({ sub: $('sub').value, sample: $('sample').value, session: $('session').value, stain: $('stain').value, mode: $('mode').value, swOk, seams: $('seams').checked }),
+const channels = installChannels({
+  root: $('chanpanel'), assets, hook: () => hook(), log: (m, k) => banner.log(m, k), order: PRIMARY, setPrimary: (st) => setPrimary(st),
+  at: () => ({ sub: $('sub').value, sample: $('sample').value, session: $('session').value, stain: $('stain').value, mode: $('mode').value,
+    swOk, seams: $('seams').checked }),
   geometry: () => current && { sp: current.sp, origin: current.off, ids: current.ids } });
 function setPrimary(st) {                                                        // another stain of this acquisition becomes the first channel (model input)
-  const keep = { sample: $('sample').value, session: $('session').value, chunk: (assets.find((a) => a.zarr === $('strip').value) || {}).chunk }, has = (id, v) => [...$(id).options].some((x) => x.value === v);
+  const keep = { sample: $('sample').value, session: $('session').value, chunk: (assets.find((a) => a.zarr === $('strip').value) || {}).chunk };
+  const has = (id, v) => [...$(id).options].some((x) => x.value === v);
   channels.swap($('stain').value, st); $('stain').value = st; fillSamples();
   if (has('sample', keep.sample)) { $('sample').value = keep.sample; fillSessions(); }
   if (has('session', keep.session)) { $('session').value = keep.session; fillStrips(); }
@@ -134,7 +137,8 @@ function shareUrl() {
   const h = hook(); if (!h || !h.viewState) throw new Error('viewer not ready');   // the view state comes from the viewer core (ng-hook.js)
   const ng = h.viewState(); ng.layers = (ng.layers || []).filter((l) => !(l.type === 'annotation' && /^hwseg /.test(l.name)));
   const ch = channels.linkState();                                              // solo and the channels' own visibility (issue #18)
-  const u = new URL('index.html', location.href); u.search = ''; u.hash = 's=' + encodeURIComponent(JSON.stringify({ v: 1, ui: { ...uiState(), ...(ch ? { ch } : {}) }, ng }));
+  const u = new URL('index.html', location.href); u.search = '';
+  u.hash = 's=' + encodeURIComponent(JSON.stringify({ v: 1, ui: { ...uiState(), ...(ch ? { ch } : {}) }, ng }));
   return u.href;
 }
 const LINK_WARN = 32 * 1024;                                                    // bigger links break in some chat tools and browsers

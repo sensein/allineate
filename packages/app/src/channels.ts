@@ -516,6 +516,35 @@ export function autoWindow(
   return { lo: r2(lo), hi: r2(hi), gamma: r2(gamma) };
 }
 
+/**
+ * What to sample for an automatic window: the field of view (x and y ranges in level-0 voxels of the channel) at the finest
+ * pyramid level where it has at most `maxVoxels` voxels (the coarsest level when none does), clipped to that level.
+ * `levels`: per level, its factor to level 0 and its size (x, y). Returns null when the field of view misses the volume.
+ */
+export function sampleBox(
+  xr: readonly [number, number],
+  yr: readonly [number, number],
+  levels: readonly { factor: number; size: readonly [number, number] }[],
+  maxVoxels = 512 * 512,
+): { level: number; box: [number, number, number, number] } | null {
+  const [xa, xb] = [Math.min(...xr), Math.max(...xr)];
+  const [ya, yb] = [Math.min(...yr), Math.max(...yr)];
+  let last: { level: number; box: [number, number, number, number] } | null = null;
+  for (let l = 0; l < levels.length; l++) {
+    const { factor: f, size } = levels[l]!;
+    const box: [number, number, number, number] = [
+      Math.max(0, Math.floor(xa / f)),
+      Math.min(size[0], Math.ceil(xb / f)),
+      Math.max(0, Math.floor(ya / f)),
+      Math.min(size[1], Math.ceil(yb / f)),
+    ];
+    if (box[1] <= box[0] || box[3] <= box[2]) continue;
+    last = { level: l, box };
+    if ((box[1] - box[0]) * (box[3] - box[2]) <= maxVoxels) return last;
+  }
+  return last;
+}
+
 /** Where a channel's voxels come from: our virtual slab (its URL and the offset of its grid, voxels x y z) or DANDI zarr ids. */
 export type ChannelVolume = { kind: 'virtual'; url: string; offset: [number, number, number] } | { kind: 'zarr'; ids: string[] };
 export function channelVolume(l: LayerSpec): ChannelVolume | null {
