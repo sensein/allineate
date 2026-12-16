@@ -49,14 +49,14 @@ Read "stable" narrowly:
 
 - **Stable is not correct.** No gate compares a result with labels, because there are none. A stable model can be wrong in a
   consistent way.
-- **The gates ran on a data-centre GPU.** Coverage assumed the H100's 2 GiB storage-buffer limit. With WebGPU's default
+- **The gates ran on a data-center GPU.** Coverage assumed the H100's 2 GiB storage-buffer limit. With WebGPU's default
   limits (128 MiB, as on many laptops) `hier_vessels` also shows partial results. Only the region models still pass there.
 - **Coverage of the test data is narrow.** Only the reference strips (YO, NN and LEC of one subject) were tested.
 
 Retired models are hidden from the menu: the Neurodesk reference models (Cellpose, StarDist, cellfinder, VesselBoost),
 which fail coverage under the hook's tile cap; the pilot's builder programs and their scale variants; earlier
 hand-written programs; `layers`; and the contour-only `regions` entry with its components. Their files stay in
-`demo/models/`, so an old shared link that names one still opens. The model is labelled "retired" and is not re-run
+`demo/models/`, so an old shared link that names one still opens. The model is labeled "retired" and is not re-run
 automatically.
 
 ## What is in progress (not yet part of the product)
@@ -72,7 +72,8 @@ automatically.
 
 ## Run it
 
-The deployed site needs only a browser with WebGPU (recent Chrome or Edge). To run the page from a checkout:
+On the deployed site, viewing and Python work in a recent desktop browser. Running a model needs WebGPU; without it
+the page says that detection is unavailable. To run the page from a checkout:
 
 ```bash
 bash scripts/build_neuroglancer.sh            # pinned Neuroglancer build into build/ng-dist (Node >= 22.18; not committed)
@@ -80,7 +81,7 @@ bash scripts/assemble_pages.sh /tmp/site      # demo/ plus Neuroglancer under ng
 python -m http.server -d /tmp/site 8000       # then open http://localhost:8000
 ```
 
-Python package and tests. The package is still named `hwseg`, its pilot name; the project is now `allineate`.
+The Python package and its tests (the package is still named `hwseg`, its pilot name; the project is now `allineate`):
 
 ```bash
 uv sync --extra dev && uv run pytest -q       # or: pip install torch (CPU wheel), then pip install -e ".[dev]" and pytest
@@ -127,20 +128,20 @@ Heavy work runs on ORCD under Slurm. Data is streamed from DANDI and never downl
 - **Plan and board.** [`docs/refactor/PLAN.md`](docs/refactor/PLAN.md) gives the architecture, the workstreams and the
   milestones. The work is tracked as issues under the meta issue
   [#1](https://github.com/sensein/allineate/issues/1), which links the project board. Each issue states its scope,
-  acceptance criteria and dependencies. Issues labelled
+  acceptance criteria and dependencies. Issues labeled
   [`agent-ready`](https://github.com/sensein/allineate/issues?q=is%3Aopen+label%3Aagent-ready) can be picked up as they are.
 - **Contributor guide.** [`CONTRIBUTING.md`](CONTRIBUTING.md) is being written (issue #27). Until it lands, the dev loop and
   the package boundaries are in [`docs/dev/ARCHITECTURE.md`](docs/dev/ARCHITECTURE.md).
-- **Rules.** TypeScript is strict. No line is over 160 characters. ESLint and Prettier for TypeScript, and new Python
-  code is ruff-clean. New logic comes with tests. Docs say what is not done. Changes go through pull requests, and CI must be
+- **Rules.** TypeScript is strict, with ESLint and Prettier. No code line is over 160 characters, and new Python code is
+  ruff-clean. New logic comes with tests. Docs say what is not done. Changes go through pull requests, and CI must be
   green.
 - **Models.** A model reaches the menu only through the registry and the gates. Add an entry to
-  `demo/models/registry.json`, run the gates, then run `scripts/model_gates/report.py`. Weights with restrictive licences
-  are not committed. Model cards state the licence, training data and limits.
+  `demo/models/registry.json`, run the gates, then run `scripts/model_gates/report.py`. Weights with restrictive licenses
+  are not committed. Model cards state the license, training data and limits.
 
-## Data and licences
+## Data and licenses
 
 The image data is [DANDI:000108](https://dandiarchive.org/dandiset/000108), read chunk by chunk from the public S3 bucket.
 The retired reference models fetch their weights at run time from revision-pinned, checksummed URLs and ship none here.
-The repository has no LICENSE file yet. The registry gives the licence of the hand-written weight files as "same as this
+The repository has no LICENSE file yet. The registry gives the license of the hand-written weight files as "same as this
 repository".
