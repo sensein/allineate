@@ -11,7 +11,8 @@ Classes that do not map are excluded and counted.
 Reported per evaluation split (``gold``, ``heldout_subject``, ...; never pooled):
 
 - the imbalance-aware report of ``hwseg.train.metrics.classification_report`` on argmax labels (prevalence, floors and
-  lift, balanced accuracy, macro-F1, per-class precision / recall / F1 / PR-AUC, multiclass MCC, confusion matrix);
+  lift, balanced accuracy, macro-F1, per-class precision / recall / F1 (= Dice) / PR-AUC, multiclass MCC, confusion
+  matrix), plus per-class IoU and one-vs-rest MCC;
 - cluster-bootstrap 95 % CIs of the headline numbers, resampling donors (or the requested unit) - never voxels;
 - the same report per stratum (stain x level band x tissue) with a flag where a class has fewer than 30 positives;
 - per-class probability cutoffs (one class vs the rest) chosen by **nested, subject-grouped cross-validation** with
@@ -117,6 +118,22 @@ def cm_metrics(cm) -> dict:
     prec = np.where(pred > 0, tp / np.maximum(pred, 1), 0.0)[present]
     f1 = np.where(prec + rec > 0, 2 * prec * rec / np.maximum(prec + rec, 1e-300), 0.0)
     return dict(balanced_accuracy=float(rec.mean()), macro_f1=float(f1.mean()), mcc=mcc_multiclass(cm))
+
+
+def per_class_overlap(cm, names) -> dict:
+    """Per class, from the confusion matrix: IoU (Jaccard) = tp / (tp + fp + fn) and one-vs-rest MCC (both reported
+    alongside the train.metrics report, which has precision / recall / F1 = Dice)."""
+    cm = np.asarray(cm, float)
+    n = cm.sum()
+    out = {}
+    for i, c in enumerate(names):
+        tp = cm[i, i]
+        fp, fn = cm[:, i].sum() - tp, cm[i, :].sum() - tp
+        tn = n - tp - fp - fn
+        m = binary_metrics(np.array([tp, fp, fn, tn]))["mcc"]
+        out[c] = dict(iou=float(tp / (tp + fp + fn)) if tp + fp + fn > 0 else None,
+                      mcc_one_vs_rest=float(m) if np.isfinite(m) else None)
+    return out
 
 
 HIST_BINS = 512
@@ -304,6 +321,7 @@ def _split_report(items, preds, idx, names, fg, tune, grid, objective, unit, n_b
             r["macro_pr_auc"] = float(np.mean(aps)) if aps else None
         return r
 
+    out["per_class_overlap"] = per_class_overlap(sum(cms), names)
     out["ci"] = ST.bootstrap_metric(groups, fn, n_boot, seed)
     est = out["report"]                                       # point estimates: the exact report, not the binned one
     for key in ("balanced_accuracy", "macro_f1", "mcc", "macro_pr_auc"):

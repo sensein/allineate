@@ -481,6 +481,9 @@ def _accuracy_html(acc):
                            ["macro PR-AUC", ci(c.get("macro_pr_auc")), fmt(r.get("macro_pr_auc_floor"))],
                            ["accuracy", fmt(r["accuracy"]), fmt(r["majority_accuracy"])]]))
         out.append(_report_table(r))
+        if s.get("per_class_overlap"):
+            out.append(_table(["class", "IoU", "MCC (one vs rest)"], [[c, fmt(o["iou"]), fmt(o["mcc_one_vs_rest"])]
+                                                                      for c, o in s["per_class_overlap"].items()]))
         cut = s.get("cutoffs", {})
         if cut.get("status") == "not run":
             out.append(f"<p>Cutoffs: not run ({_e(cut['reason'])}).</p>")

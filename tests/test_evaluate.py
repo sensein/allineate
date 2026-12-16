@@ -280,6 +280,9 @@ def test_accuracy_report_with_nested_grouped_cv_cutoffs():
     rep = s["report"]
     assert rep["balanced_accuracy"] > 0.95 and rep["mcc"] > 0.9 and set(rep["per_class"]) == {"background", "tissue"}
     assert 0 < rep["prevalence"]["tissue"] < 1 and rep["per_class"]["tissue"]["pr_auc"] > 0.95
+    ov = s["per_class_overlap"]["tissue"]
+    assert ov["iou"] == pytest.approx(rep["per_class"]["tissue"]["f1"] / (2 - rep["per_class"]["tissue"]["f1"]))
+    assert ov["mcc_one_vs_rest"] == pytest.approx(rep["mcc"])          # two classes: one-vs-rest MCC = MCC
     ci = s["ci"]["metrics"]["balanced_accuracy"]
     assert ci["lo"] <= ci["est"] <= ci["hi"]
     cut = s["cutoffs"]["tissue"]
