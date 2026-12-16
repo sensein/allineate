@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Weight-space-programmed (no gradient descent) 3D volumetric transformers for multiscale brain segmentation (DANDI 000108)"
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = ["numpy", "scipy", "torch", "zarr>=2.18,<3", "fsspec", "aiohttp", "requests", "numcodecs<0.16"]
+dependencies = ["numpy", "scipy", "torch", "zarr>=2.18,<3", "fsspec", "aiohttp", "requests", "numcodecs<0.16", "pyyaml>=6,<7"]
 
 [project.optional-dependencies]
 dev = ["pytest", "ruff", "matplotlib"]
