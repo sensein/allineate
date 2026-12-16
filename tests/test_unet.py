@@ -5,6 +5,7 @@ import pathlib
 import numpy as np
 import pytest
 
+from hwseg.train import augment as A
 from hwseg.train import config as C
 
 torch = pytest.importorskip("torch")
@@ -137,3 +138,59 @@ def test_param_count_is_browser_sized():
     n = MD.n_params(m)
     assert 1e6 < n < 2e7, n                                            # default width 16: a few M parameters
     assert np.isfinite(n)
+
+
+# ------------------------------------------------------------------------------------------------ augmentation
+
+
+def _hf(v, axis=2):
+    return float(np.abs(np.diff(v, axis=axis)).mean())
+
+
+def test_bias_field_is_smooth_and_physical():
+    x = np.zeros((16, 64, 64), np.float32)
+    fine = A.bias(x, np.random.default_rng(3), np.array([2.5, 3.6, 2.5]), sigma=(0.5, 0.5), scale_um=(500, 500))
+    coarse = A.bias(x, np.random.default_rng(3), np.array([80.0, 115.0, 80.0]), sigma=(0.5, 0.5), scale_um=(500, 500))
+    assert fine.std() > 0 and coarse.std() > 0
+    # a field with 500 um control spacing is a near-linear ramp over a ~160 um patch, bumpy over a ~5 mm one
+    def curv(v):
+        return float(np.abs(np.diff(v, n=2, axis=2)).mean())
+    assert curv(fine) < 1e-4 < curv(coarse)
+    assert _hf(coarse) < 0.2 * 0.5                                    # still smooth from voxel to voxel
+
+
+def test_level_averages_blocks_like_a_pyramid():
+    z, y, x = np.indices((16, 32, 32))
+    checker = ((z + y + x) % 2).astype(np.float32)                    # finest possible pattern, mean 0.5
+    out = A.level(checker, np.random.default_rng(0), np.ones(3), max_steps=1)
+    np.testing.assert_allclose(out, 0.5, atol=1e-6)                   # 2x2x2 means remove it entirely
+    ramp = np.broadcast_to(np.arange(32, dtype=np.float32), (16, 32, 32)).copy()
+    out = A.level(ramp, np.random.default_rng(0), np.ones(3), max_steps=2, axes=[2])
+    assert np.abs(out - ramp)[:, :, 4:-4].max() < 1e-4                # linear signals survive block mean + linear up
+    assert out.shape == ramp.shape and out.dtype == np.float32
+
+
+def test_flip_moves_targets_with_the_image_and_keeps_draws():
+    x = np.arange(4 * 6 * 8, dtype=np.float32).reshape(4, 6, 8)
+    t = {"tissue": (x % 3).astype(np.uint8), "w": x.copy()}
+    y1, done = A.apply(x.copy(), np.random.default_rng(5), np.ones(3), [{"name": "flip", "p": 1.0}], targets=t)
+    assert done == ["flip"]
+    np.testing.assert_array_equal(t["w"], y1)                         # same mirror on targets and image
+    np.testing.assert_array_equal(t["tissue"], (y1 % 3).astype(np.uint8))
+    assert t["tissue"].flags.c_contiguous
+    y2, _ = A.apply(x.copy(), np.random.default_rng(5), np.ones(3), [{"name": "flip", "p": 1.0}])
+    np.testing.assert_array_equal(y1, y2)                             # targets do not change the random stream
+    assert A.SPATIAL == {"flip"} and "targets" not in A.params_of("flip")
+
+
+def test_synthseg_style_list_validates():
+    specs = [{"name": "flip", "p": 1.0}, {"name": "contrast", "p": 0.8, "scale": [0.7, 1.4], "shift": [-1.0, 1.0]},
+             {"name": "gamma", "p": 0.5}, {"name": "bias", "p": 0.5, "sigma": [0.0, 0.3], "scale_um": [100, 2000]},
+             {"name": "level", "p": 0.2, "max_steps": 2}, {"name": "resolution", "p": 0.2},
+             {"name": "blur", "p": 0.2}, {"name": "noise", "p": 0.5, "sigma": [0.01, 0.3]}]
+    cfg = C.load_config(None, [{"augment": specs}])
+    x = np.random.default_rng(0).standard_normal((16, 64, 64)).astype(np.float32)
+    y, done = A.apply(x, np.random.default_rng(1), np.array([2.5, 3.6, 2.5]), cfg["augment"])
+    assert y.shape == x.shape and np.isfinite(y).all() and "flip" in done
+    with pytest.raises(C.ConfigError, match="unknown parameter"):
+        C.load_config(None, ["augment=[{name: flip, targets: 1}]"])

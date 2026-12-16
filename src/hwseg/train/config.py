@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import copy
 import hashlib
-import inspect
 import json
 import os
 from pathlib import Path
@@ -136,7 +135,7 @@ def load_config(path: str | os.PathLike | None = None, overrides=(), expand: boo
 
 
 def validate(cfg: dict) -> None:
-    from .augment import AUGMENTATIONS
+    from .augment import AUGMENTATIONS, params_of
     d, t = cfg["data"], cfg["train"]
     if d["kind"] not in ("bank", "zarr"):
         raise ConfigError(f"data.kind must be bank or zarr, not {d['kind']!r}")
@@ -154,7 +153,7 @@ def validate(cfg: dict) -> None:
     for a in cfg["augment"]:
         if not isinstance(a, dict) or a.get("name") not in AUGMENTATIONS:
             raise ConfigError(f"augment entry {a!r}: name must be one of {sorted(AUGMENTATIONS)}")
-        allowed = set(list(inspect.signature(AUGMENTATIONS[a["name"]]).parameters)[3:]) | {"name", "p"}
+        allowed = set(params_of(a["name"])) | {"name", "p"}
         if set(a) - allowed:
             raise ConfigError(f"augment {a['name']}: unknown parameter(s) {sorted(set(a) - allowed)}; "
                               f"allowed {sorted(allowed)}")
