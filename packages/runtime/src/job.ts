@@ -4,6 +4,7 @@
 // the model, so a fresh run and a regeneration from a link go through the same code. Which backend runs a model, and what
 // its output means, comes from the model registry (demo/models/registry.json), not from per-model branches.
 import { canonicalJson } from './cache.js';
+import type { SyntheticSpec } from './synthetic.js';
 import type { Box } from './plan.js';
 
 /** Run parameters as stored in a link: `kind` plus model-specific fields. */
@@ -17,6 +18,8 @@ export interface JobSource {
   ids: string[];
   virtual?: boolean;
   seams?: boolean;
+  /** a synthetic pyramid instead of DANDI data (benchmarks, tests) */
+  synthetic?: SyntheticSpec;
 }
 
 /** Tiling stored with a new run, so a link regenerates on the same tiles on any device that can hold them. */
@@ -90,9 +93,15 @@ const box4 = (v: unknown, what: string): Box => {
 };
 const source = (v: unknown): JobSource | null => {
   if (!v || typeof v !== 'object') return null;
-  const s = v as { ids?: unknown; virtual?: unknown; seams?: unknown };
+  const s = v as { ids?: unknown; virtual?: unknown; seams?: unknown; synthetic?: unknown };
   if (!Array.isArray(s.ids) || !s.ids.every((x) => typeof x === 'string')) return null;
-  return { ids: s.ids as string[], ...(s.virtual ? { virtual: true } : {}), ...(s.seams ? { seams: true } : {}) };
+  const syn = s.synthetic as SyntheticSpec | undefined;
+  return {
+    ids: s.ids as string[],
+    ...(s.virtual ? { virtual: true } : {}),
+    ...(s.seams ? { seams: true } : {}),
+    ...(syn && Array.isArray(syn.shape) && Array.isArray(syn.sp) ? { synthetic: syn } : {}),
+  };
 };
 const tileSpec = (v: unknown): TileSpec | null => {
   if (!v || typeof v !== 'object') return null;
