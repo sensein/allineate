@@ -1,0 +1,10 @@
+{
+  "name": "@hwseg/app",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "the shell: UI modes, channel manager, sidebar, Python workbench",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

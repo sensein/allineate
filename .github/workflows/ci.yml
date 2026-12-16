@@ -31,7 +31,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: 22 }
+        with: { node-version: 22, cache: npm }
+      - name: Install the TypeScript workspace (pinned by package-lock.json)
+        run: npm ci
+      - name: Generated demo modules match their TypeScript sources (npm run build)
+        run: npm run build:check
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Lint and format (ESLint, Prettier)
+        run: npm run lint
+      - name: Unit tests (Vitest)
+        run: npm test
       - name: Syntax check every demo module
         run: |
           fail=0
