@@ -7,6 +7,7 @@
 One command for the whole bank on ORCD: ``bash scripts/snapshot_bank.sh [OUT]`` (plan, Slurm array, assemble).
 """
 import argparse
+from collections import Counter
 import base64
 import json
 import os
@@ -39,13 +40,27 @@ def cmd_sample(a):
     tasks = plan["tasks"]
     ids = range(a.task, len(tasks), a.stride) if a.stride else [a.task]
     for i in ids:
-        S.sample_task(tasks[i], plan["config"], a.out, base=a.base, force=a.force)
+        S.sample_task(tasks[i], plan["config"], a.out, base=a.base, force=a.force, plan_hash=plan["config_hash"])
+
+
+def natural_prevalence(parts):
+    """Voxel share of each heuristic tissue mask at the label level, summed over the sampled acquisitions (masks overlap,
+    so shares do not add to 1). This is what the data look like; bank proportions are equal by design."""
+    tot, n = Counter(), 0
+    for p in parts:
+        n += p.get("present_voxels", 0)
+        for k, v in p.get("mask_voxels", {}).items():
+            tot[k] += v
+    return {k: round(tot[k] / max(n, 1), 4) for k in S.TISSUES}
 
 
 def cmd_assemble(a):
     with open(os.path.join(a.out, "plan.json")) as f:
         plan = json.load(f)
-    parts = S.load_parts(a.out)
+    keys = {t["task"]: t["key"] for t in plan["tasks"]}
+    allparts = S.load_parts(a.out)                            # only parts built for this plan (key + plan hash) count
+    parts = [p for p in allparts if keys.get(p["task"]) == p["key"] and p.get("config_hash") == plan["config_hash"]]
+    stale = sorted(p["task"] for p in allparts if p not in parts)
     rows = [r for p in parts for r in p["rows"]]
     rows.sort(key=lambda r: (r["view_id"]))
     done = {p["task"] for p in parts}
@@ -66,6 +81,15 @@ def cmd_assemble(a):
                    strata_empty_list=[f"{c['stain']}/L{c['level']}/{c['tissue']}" for c in counts if c["views"] == 0],
                    heldout_subject=plan["heldout_subject"], heldout_slab=plan["heldout_slab"],
                    by_split={s: sum(r["split"] == s for r in rows) for s in sorted({r["split"] for r in rows})},
+                   stale_parts=stale, views_dropped_no_data=sum(len(p.get("dropped_views", [])) for p in parts),
+                   views_dropped_by_level=dict(sorted(Counter(d["level"] for p in parts
+                                                              for d in p.get("dropped_views", [])).items())),
+                   views_with_some_chunks_missing=sum(int(r.get("chunks_missing") or 0) > 0 for r in rows),
+                   strips_misplaced={p["key"]: p["strips_misplaced"] for p in parts if p.get("strips_misplaced")},
+                   levels_missing={p["key"]: {s: l for s, l in p.get("levels_missing_per_strip", {}).items() if l}
+                                   for p in parts if any(p.get("levels_missing_per_strip", {}).values())},
+                   natural_prevalence=natural_prevalence(parts),
+                   donors=sorted({r["donor"] for r in rows}), subjects=sorted({r["subject"] for r in rows}),
                    provenance=S.provenance())
     with open(os.path.join(a.out, "summary.json"), "w") as f:
         json.dump(summary, f, indent=1)

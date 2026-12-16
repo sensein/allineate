@@ -191,8 +191,8 @@ def test_end_to_end_plan_sample_assemble(strips, tmp_path):
     with gzip.open(commit / "manifest.csv.gz", "rt") as f:
         man = list(csv.DictReader(f))
     assert len(man) == len(rows)
-    for k in ("subject", "stain", "sample", "acquisition", "strip", "level", "voxel_z_um", "origin_x_um", "p50",
-              "thumbnail", "tissue", "split"):
+    for k in ("subject", "donor", "stain", "sample", "acquisition", "strip", "level", "voxel_z_um", "origin_x_um", "p50",
+              "chunks_missing", "thumbnail", "tissue", "split"):
         assert k in man[0]
     counts = list(csv.DictReader(open(commit / "counts.csv")))
     assert len(counts) == 4 * len(S.TISSUES) and all(int(c["views"]) > 0 for c in counts)
@@ -242,3 +242,81 @@ def test_committed_summary_has_no_local_paths(strips, tmp_path):
     m.main(["assemble", "--out", str(out), "--commit-dir", str(commit)])
     prov = json.loads((commit / "summary.json").read_text())["provenance"]
     assert "host" not in prov and "command" not in prov and "git_commit" in prov
+
+
+def test_split_pinned_donors_and_adjacent_slabs():
+    cfg = S.load_config()
+    assert cfg["heldout_slab"] == ["MITU01", "156"]
+    sp = S.make_splits(ASSETS, cfg)
+    for k, split in sp["assign"].items():
+        sub, _, sample, _ = k.split("|")
+        don, num = S.donor_of(sub, cfg), S.slab_number(sample)
+        if don == "MITU01" and num in (155, 157):
+            assert split == "excluded_adjacent", k                  # physically adjacent to the held-out slab
+        if don == "MITU01" and num == 156:
+            assert split == "heldout_slab", k
+    assert S.donor_of("U01hm15x", cfg) == S.donor_of("mEhm", cfg)
+    assert S.donor_of("MITU01h3", cfg) == "MITU01"
+    # the asset list is part of the plan hash
+    p1, _ = S.make_plan(ASSETS, cfg)
+    p2, _ = S.make_plan(ASSETS[:-1], cfg)
+    assert p1["config_hash"] != p2["config_hash"]
+
+
+def test_load_split_and_assert_train_only(tmp_path):
+    cfg = S.load_config()
+    sp = S.make_splits(ASSETS, cfg)
+    (tmp_path / "splits.json").write_text(json.dumps(sp))
+    split = S.load_split(str(tmp_path / "splits.json"))
+    train = [dict(zip(("subject", "stain", "sample", "acquisition"), k.split("|")))
+             for k, v in sp["assign"].items() if v == "train"][:20]
+    assert S.assert_train_only(train, split)
+    held = dict(zip(("subject", "stain", "sample", "acquisition"),
+                    next(k for k, v in sp["assign"].items() if v == "heldout_slab").split("|")))
+    with pytest.raises(ValueError):
+        S.assert_train_only(train + [held], split)
+    # rows not in the split file are classified by donor / slab number, never defaulted to train
+    assert S.split_of(dict(subject="MITU01h3", stain="YO", sample="156R9", acquisition="new"), split) == "heldout_slab"
+    assert S.split_of(dict(subject="SChmi53", stain="YO", sample="1", acquisition="new"), split) == "heldout_subject"
+    assert S.split_of(dict(subject="MITU01", stain="YO", sample="157", acquisition="new"), split) == "excluded_adjacent"
+    assert S.split_of(dict(subject="MITU01", stain="YO", sample="90", acquisition="new"), split) == "unknown"
+    (tmp_path / "bad.json").write_text("{}")
+    with pytest.raises(ValueError):
+        S.load_split(str(tmp_path / "bad.json"))
+
+
+def test_missing_level_chunks_are_dropped_and_recorded(strips, tmp_path):
+    import shutil
+    base, assets = strips
+    for s in ("stripA", "stripB"):                                  # level 2 has its .zarray but no chunks
+        for f in (base / s / "2").iterdir():
+            if not f.name.startswith("."):
+                f.unlink() if f.is_file() else shutil.rmtree(f)
+    (tmp_path / "assets.json").write_text(json.dumps(assets))
+    (tmp_path / "cfg.json").write_text(json.dumps(dict(TEST_CFG, centers_per_tissue_main=1)))
+    out = tmp_path / "bankm"
+    m = cli()
+    m.main(["plan", "--out", str(out), "--config", str(tmp_path / "cfg.json"), "--assets", str(tmp_path / "assets.json")])
+    m.main(["sample", "--out", str(out), "--task", "0", "--base", str(base)])
+    part = json.loads((out / "parts" / "part-0000.json").read_text())
+    assert part["levels_missing_per_strip"] == {"1": [2], "2": [2]}
+    assert part["rows"] and all(r["level"] != 2 for r in part["rows"])
+    assert part["dropped_views"] and all(d["level"] == 2 and d["chunks_missing"] == d["chunks"] for d in part["dropped_views"])
+    assert all(r["chunks_missing"] == 0 for r in part["rows"])
+    # a part built under another plan hash is rebuilt, not reused
+    plan = json.loads((out / "plan.json").read_text())
+    plan["config_hash"] = "different"
+    (out / "plan.json").write_text(json.dumps(plan))
+    m.main(["sample", "--out", str(out), "--task", "0", "--base", str(base)])
+    assert json.loads((out / "parts" / "part-0000.json").read_text())["config_hash"] == "different"
+
+
+def test_seam_band_lies_inside_strip_overlap(strips):
+    from hwseg.data import StreamedSlab
+    base, _ = strips
+    slab = StreamedSlab(["stripA", "stripB"], equalize=False, base=str(base))
+    band = S.seam_band(slab, 0, 50.0)
+    ys = np.flatnonzero(band.any((0, 2)))
+    assert ys.min() >= 48 and ys.max() < 64                          # overlap of the two strips is y in [48, 64)
+    with pytest.raises(ValueError):
+        StreamedSlab([], base=str(base))

@@ -40,9 +40,13 @@ STAIN_ALIASES = {"calretinin": "CR", "npy": "NPY"}
 DEFAULT_CONFIG = {
     "version": BANK_VERSION,
     "seed": 20261215,
-    "heldout_subject": "SChmi53",          # has YO/NN/LEC multi-strip acquisitions and is not a training subject
-    "heldout_slab": None,                  # [subject, sample]; None -> seeded pick among slabs of heldout_slab_subject
-    "heldout_slab_subject": "MITU01",
+    "heldout_subject": "SChmi53",          # held out with every DANDI subject of the same donor
+    "heldout_slab": ["MITU01", "156"],     # pinned (was the seeded pick of the first v1 run); [subject, sample]
+    "heldout_slab_subject": "MITU01",      # only used when heldout_slab is None
+    "heldout_slab_adjacent": 1,            # slabs of the same donor within +-N of the held-out slab number leave train
+    # DANDI subject ids are not donors: MITU01h3 shares MITU01's slab coordinates; U01hm15x re-images mEhm samples.
+    # Coarser grouping is the safe direction for leakage.
+    "donors": {"MITU01h3": "MITU01", "U01hm15x": "mEhm"},
     "main_stains": ["YO", "NN", "LEC"],
     "levels": [0, 1, 2, 3, 4, 5, 6],
     "view_shape": [16, 128, 128],          # z, y, x voxels at every level
@@ -73,8 +77,27 @@ def load_config(path=None, **over):
     return cfg
 
 
-def config_hash(cfg):
-    return hashlib.sha256(json.dumps(cfg, sort_keys=True).encode()).hexdigest()[:12]
+def config_hash(cfg, assets=None):
+    """Hash of the config and (when given) the assets list, so a changed asset index never reuses old shards."""
+    h = hashlib.sha256(json.dumps(cfg, sort_keys=True).encode())
+    if assets is not None:
+        h.update(assets_sha256(assets).encode())
+    return h.hexdigest()[:12]
+
+
+def assets_sha256(assets):
+    return hashlib.sha256(json.dumps(assets, sort_keys=True).encode()).hexdigest()
+
+
+def donor_of(sub, cfg):
+    return cfg.get("donors", {}).get(sub, sub)
+
+
+def slab_number(sample):
+    """Leading integer of a sample id ('150R2' -> 150), None when there is none ('mEhm11206x15R2_YO')."""
+    import re
+    m = re.match(r"(\d+)", str(sample))
+    return int(m.group(1)) if m else None
 
 
 def stable_seed(base, *parts):
@@ -116,9 +139,17 @@ def primary_sessions(acq):
 
 
 def make_splits(assets, cfg):
-    """Assign every acquisition to train / heldout_subject / heldout_slab. Held-out slab = subject + sample, all stains."""
+    """Assign every acquisition to train / heldout_subject / heldout_slab / excluded_adjacent.
+
+    heldout_subject     every DANDI subject of the held-out subject's donor
+    heldout_slab        every stain and session of the held-out slab, matched by donor + slab number (so a re-imaging
+                        under another DANDI subject id of the same donor is held out too)
+    excluded_adjacent   slabs of that donor within +-heldout_slab_adjacent of the held-out slab number (physically
+                        adjacent tissue); neither train nor evaluation
+    """
     acq = acquisitions(assets)
     hs = cfg["heldout_subject"]
+    hd = donor_of(hs, cfg)
     if cfg.get("heldout_slab"):
         slab = tuple(cfg["heldout_slab"])
     else:
@@ -131,16 +162,68 @@ def make_splits(assets, cfg):
         if not cands:
             cands = sorted(by)
         slab = (cfg["heldout_slab_subject"], cands[np.random.default_rng(cfg["seed"]).integers(len(cands))])
+    sd, sn = donor_of(slab[0], cfg), slab_number(slab[1])
+    adj = int(cfg.get("heldout_slab_adjacent", 0))
     assign = {}
     for k, d in sorted(acq.items()):
-        if d["sub"] == hs:
+        don, num = donor_of(d["sub"], cfg), slab_number(d["sample"])
+        same_donor = don == sd
+        if don == hd:
             assign[k] = "heldout_subject"
-        elif (d["sub"], d["sample"]) == slab:
+        elif same_donor and (d["sample"] == slab[1] or (sn is not None and num == sn)):
             assign[k] = "heldout_slab"
+        elif same_donor and sn is not None and num is not None and abs(num - sn) <= adj:
+            assign[k] = "excluded_adjacent"
         else:
             assign[k] = "train"
-    return dict(version=cfg["version"], seed=cfg["seed"], heldout_subject=hs, heldout_slab=list(slab), assign=assign,
+    return dict(version=cfg["version"], seed=cfg["seed"], heldout_subject=hs, heldout_donor=hd,
+                heldout_slab=list(slab), heldout_slab_donor=sd, heldout_slab_adjacent=adj,
+                donors=dict(cfg.get("donors", {})), assets_sha256=assets_sha256(assets), assign=assign,
                 counts=dict(Counter(assign.values())))
+
+
+def load_split(path=None):
+    """Load a committed splits.json (default: bank-manifests/v1/splits.json in this repo)."""
+    if path is None:
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                            "bank-manifests", BANK_VERSION, "splits.json")
+    with open(path) as f:
+        sp = json.load(f)
+    for k in ("assign", "heldout_subject", "heldout_slab"):
+        if k not in sp:
+            raise ValueError(f"{path}: not a splits file (missing {k!r})")
+    return sp
+
+
+def split_of(row, split):
+    """Split of a manifest row or acquisition (needs subject, stain, sample, acquisition/session). Rows whose
+    acquisition is not in the split file are classified by donor and slab number, never defaulted to train."""
+    sub, sample = row.get("subject", row.get("sub")), row["sample"]
+    stain = normalize_stain(row["stain"])
+    key = f"{sub}|{stain}|{sample}|{row.get('acquisition', row.get('session'))}"
+    if key in split["assign"]:
+        return split["assign"][key]
+    cfg = dict(donors=split.get("donors", {}))
+    don = donor_of(sub, cfg)
+    if don == split.get("heldout_donor", split["heldout_subject"]):
+        return "heldout_subject"
+    sd = split.get("heldout_slab_donor", donor_of(split["heldout_slab"][0], cfg))
+    sn, num = slab_number(split["heldout_slab"][1]), slab_number(sample)
+    if don == sd and (sample == split["heldout_slab"][1] or (sn is not None and num == sn)):
+        return "heldout_slab"
+    if don == sd and sn is not None and num is not None and abs(num - sn) <= split.get("heldout_slab_adjacent", 0):
+        return "excluded_adjacent"
+    return "unknown"
+
+
+def assert_train_only(rows, split=None):
+    """Raise if any row is not in the train split (held out, adjacent to the held-out slab, or unknown).
+    Training code (#11, #16) should call this on whatever rows it is about to train on."""
+    split = split or load_split()
+    bad = [(r.get("view_id", ""), s) for r in rows if (s := split_of(r, split)) != "train"]
+    if bad:
+        raise ValueError(f"{len(bad)} rows are not train (first: {bad[:3]})")
+    return True
 
 
 def make_plan(assets, cfg):
@@ -154,7 +237,8 @@ def make_plan(assets, cfg):
     tasks = []
 
     def add(d, split, k):
-        tasks.append(dict(task=len(tasks), key=d["key"], sub=d["sub"], stain=d["stain"], stain_raw=d["stain_raw"],
+        tasks.append(dict(task=len(tasks), key=d["key"], sub=d["sub"], donor=donor_of(d["sub"], cfg), stain=d["stain"],
+                          stain_raw=d["stain_raw"],
                           sample=d["sample"], session=d["session"], zarrs=d["zarrs"], chunks=d["chunks"], split=split,
                           centers_per_tissue=k, seed=stable_seed(cfg["seed"], d["key"])))
 
@@ -189,8 +273,9 @@ def make_plan(assets, cfg):
         elif split == "heldout_slab":
             for d in sorted(cands, key=lambda d: d["key"]):
                 add(d, split, cfg["centers_per_tissue_heldout"])
-    return dict(version=cfg["version"], config=cfg, config_hash=config_hash(cfg), tasks=tasks,
-                heldout_subject=splits["heldout_subject"], heldout_slab=splits["heldout_slab"]), splits
+    return dict(version=cfg["version"], config=cfg, config_hash=config_hash(cfg, assets),
+                assets_sha256=splits["assets_sha256"], tasks=tasks, heldout_subject=splits["heldout_subject"],
+                heldout_slab=splits["heldout_slab"]), splits
 
 
 # ------------------------------------------------------------------------------------------------------- tissue labels
@@ -294,7 +379,8 @@ def pick_centers(mask, k, rng, spacing_um, min_sep_um, max_tries=4000):
 
 
 def seam_band(slab, level, margin_um):
-    """Boolean mask (at ``level`` of a StreamedSlab): +- margin around both strip ends of each neighbouring-strip overlap."""
+    """Boolean mask (at ``level`` of a StreamedSlab) inside each neighbouring-strip y-overlap, within margin of either
+    strip end (where blending starts and stops). Abutting or gapped strips: +- margin around the boundary."""
     L = slab.levels[level]
     band = np.zeros(L.shape, bool)
     m = int(round(margin_um / L.spacing_um[1]))
@@ -303,8 +389,12 @@ def seam_band(slab, level, margin_um):
         sa, sb = slab.members[i - 1].levels[level].shape[-3:], slab.members[i].levels[level].shape[-3:]
         x0, x1 = max(oa[2], ob[2]), min(oa[2] + sa[2], ob[2] + sb[2])
         z0, z1 = max(oa[0], ob[0]), min(oa[0] + sa[0], ob[0] + sb[0])
-        for y in (ob[1], oa[1] + sa[1]):                      # the two strip ends inside the overlap (where blending starts/stops)
-            band[max(z0, 0):z1, max(0, y - m):y + m + 1, max(x0, 0):x1] = True
+        lo, hi = ob[1], oa[1] + sa[1]
+        if hi > lo:
+            for y in (lo, hi):
+                band[max(z0, 0):z1, max(lo, y - m):min(hi, y + m + 1), max(x0, 0):x1] = True
+        else:
+            band[max(z0, 0):z1, max(0, lo - m):lo + m + 1, max(x0, 0):x1] = True
     return band
 
 
@@ -317,6 +407,54 @@ def misplaced_strips(slab):
     ext = np.array([np.asarray(m.levels[top].shape[-3:]) * np.asarray(m.levels[top].spacing_um) for m in slab.members])
     med = np.median(tr, 0)
     return [i for i in range(len(tr)) if any(abs(tr[i, a] - med[a]) > ext[i, a] for a in (0, 2))]
+
+
+def _member_box(slab, i, level, box):
+    o, sh = slab.levels[level].offs[i], slab.members[i].levels[level].shape[-3:]
+    b = [(max(0, box[a][0] - o[a]), min(sh[a], box[a][1] - o[a])) for a in range(3)]
+    return None if any(b1 <= b0 for b0, b1 in b) else b
+
+
+def chunk_presence(slab, level, box, cache=None):
+    """(chunks intersecting ``box`` over all strips, how many of them are absent from the store). Absent chunks read as
+    zeros (fill value), which would otherwise pass for real data: some DANDI 000108 levels have a .zarray but no chunks."""
+    cache = {} if cache is None else cache
+    total = missing = 0
+    for i, m in enumerate(slab.members):
+        b = _member_box(slab, i, level, box)
+        if b is None:
+            continue
+        arr = m.grp[m.levels[level].path]
+        cz, cy, cx = arr.chunks[-3:]
+        for iz in range(b[0][0] // cz, (b[0][1] - 1) // cz + 1):
+            for iy in range(b[1][0] // cy, (b[1][1] - 1) // cy + 1):
+                for ix in range(b[2][0] // cx, (b[2][1] - 1) // cx + 1):
+                    k = (i, level, iz, iy, ix)
+                    if k not in cache:
+                        cache[k] = arr._chunk_key((0, 0, iz, iy, ix)) in arr.chunk_store
+                    total += 1
+                    missing += not cache[k]
+    return total, missing
+
+
+def level_presence(slab, levels, chunk_of, probes=3):
+    """{strip chunk number: [levels where none of ``probes`` chunks along the strip's mid z/y line exist]}."""
+    out = {}
+    for i, m in enumerate(slab.members):
+        miss = []
+        for lv in levels:
+            if lv >= len(m.levels):
+                miss.append(lv)
+                continue
+            arr = m.grp[m.levels[lv].path]
+            sh, ch = arr.shape[-3:], arr.chunks[-3:]
+            nx = (sh[2] - 1) // ch[2] + 1
+            keys = {(0, 0, (sh[0] // 2) // ch[0], (sh[1] // 2) // ch[1], int(ix))
+                    for ix in np.linspace(0, nx - 1, min(probes, nx)).round()}
+            if not any(arr._chunk_key(k) in arr.chunk_store for k in keys):
+                miss.append(lv)
+        out[str(chunk_of.get(slab.ids[i]))] = miss
+    return out
 
 
 def strips_at(slab, level, c):
@@ -430,21 +568,27 @@ def shard_paths(out, task):
             os.path.join(out, "thumbs", f"shard-{task:04d}"))
 
 
-def sample_task(t, cfg, out, base="https://dandiarchive.s3.amazonaws.com/zarr/", argv=None, force=False, log=print):
-    """Build one shard. Returns the part dict (also written to parts/part-XXXX.json, last, as the done marker)."""
+def sample_task(t, cfg, out, base="https://dandiarchive.s3.amazonaws.com/zarr/", argv=None, force=False, log=print,
+                plan_hash=None):
+    """Build one shard. Returns the part dict (also written to parts/part-XXXX.json, last, as the done marker).
+    An existing part is reused only if it was built for the same acquisition key and the same plan hash."""
     from .data import StreamedSlab
 
+    plan_hash = plan_hash or config_hash(cfg)
     npz_p, part_p, th_dir = shard_paths(out, t["task"])
     if os.path.exists(part_p) and not force:
-        log(f"task {t['task']}: done already, skipping")
         with open(part_p) as f:
-            return json.load(f)
+            old = json.load(f)
+        if old.get("key") == t["key"] and old.get("config_hash") == plan_hash:
+            log(f"task {t['task']}: done already, skipping")
+            return old
+        log(f"task {t['task']}: existing part is for {old.get('key')} / {old.get('config_hash')}; rebuilding")
     for d in (os.path.dirname(npz_p), os.path.dirname(part_p), th_dir):
         os.makedirs(d, exist_ok=True)
     t0 = time.time()
     prov = provenance(argv)
     part = dict(task=t["task"], key=t["key"], split=t["split"], bank_version=cfg["version"],
-                config_hash=config_hash(cfg), provenance=prov, rows=[], missing=[], error=None)
+                config_hash=plan_hash, provenance=prov, rows=[], missing=[], dropped_views=[], error=None)
     try:
         slab = StreamedSlab(t["zarrs"], equalize=True, base=base)
     except Exception as e:                                    # record and finish, so assemble reports it honestly
@@ -453,11 +597,17 @@ def sample_task(t, cfg, out, base="https://dandiarchive.s3.amazonaws.com/zarr/",
         log(f"task {t['task']}: open failed: {part['error']}")
         return part
     chunk_of = dict(zip(t["zarrs"], t["chunks"]))
+    dropped = [chunk_of.get(i) for i in slab.dropped]
     bad = misplaced_strips(slab)
+    part["strips_misplaced"] = [chunk_of.get(slab.ids[i]) for i in bad]
     if bad:                                                   # e.g. one strip with a z translation ~200 mm off
-        part["strips_misplaced"] = [chunk_of.get(slab.ids[i]) for i in bad]
         keep = [z for i, z in enumerate(slab.ids) if i not in bad]
+        if not keep:
+            part["error"] = "every strip is misplaced"
+            _atomic_write(part_p, json.dumps(part, indent=1).encode())
+            return part
         slab = StreamedSlab(keep, equalize=True, base=base)
+        dropped += [chunk_of.get(i) for i in slab.dropped]
     ll = min(cfg["label_level"], slab.top)
     if int(np.prod(slab.levels[ll].shape)) > cfg.get("max_label_voxels", 150_000_000):
         part["error"] = f"label-level volume too large: {slab.levels[ll].shape}"
@@ -470,8 +620,11 @@ def sample_task(t, cfg, out, base="https://dandiarchive.s3.amazonaws.com/zarr/",
     part["label_level"] = ll
     part["label_spacing_um"] = list(Lc.spacing_um)
     part["mask_voxels"] = {k: int(m.sum()) for k, m in masks.items()}
+    part["present_voxels"] = int((v > 0).sum())               # label-level voxels with data (prevalence denominator)
     part["strips_kept"] = [chunk_of.get(i) for i in slab.ids]
-    part["strips_dropped"] = [chunk_of.get(i) for i in slab.dropped]
+    part["strips_dropped"] = dropped                          # re-acquired strips (dedupe), from both opens
+    part["levels_missing_per_strip"] = level_presence(slab, cfg["levels"], chunk_of)
+    present_cache = {}
     rng = np.random.default_rng(t["seed"])
     extent_um = np.asarray(Lc.shape) * np.asarray(Lc.spacing_um)
     min_sep = min(cfg["min_sep_um"], 0.1 * float(extent_um.max()))
@@ -489,14 +642,20 @@ def sample_task(t, cfg, out, base="https://dandiarchive.s3.amazonaws.com/zarr/",
             for lv in levels:
                 L = slab.levels[lv]
                 box = view_box(slab, ll, c, lv, cfg["view_shape"])
-                a = slab.crop(lv, *box)
                 vid = f"{t['task']:04d}-{tissue}-{ci}-L{lv}"
+                n_ch, n_miss = chunk_presence(slab, lv, box, present_cache)
+                a = slab.crop(lv, *box)
+                st = intensity_stats(a)
+                if n_ch == 0 or n_miss == n_ch or st["coverage"] < 0.01:   # no real data behind this view: drop it
+                    part["dropped_views"].append(dict(view_id=vid, tissue=tissue, level=lv, chunks=n_ch,
+                                                      chunks_missing=n_miss, coverage=st["coverage"]))
+                    continue
                 arrays[vid] = a.astype(np.float16)
                 thumb_rel = os.path.join("thumbs", f"shard-{t['task']:04d}", vid + ".png")
                 _atomic_write(os.path.join(out, thumb_rel), png_bytes(thumbnail(a)))
-                st = intensity_stats(a)
                 part["rows"].append(dict(
-                    view_id=vid, bank_version=cfg["version"], split=t["split"], subject=t["sub"], stain=t["stain"],
+                    view_id=vid, bank_version=cfg["version"], split=t["split"], subject=t["sub"],
+                    donor=t.get("donor", donor_of(t["sub"], cfg)), stain=t["stain"],
                     stain_raw=t["stain_raw"], sample=t["sample"], acquisition=t["session"],
                     strip="|".join(str(chunk_of.get(slab.ids[i])) for i in hit),
                     strip_zarr="|".join(slab.ids[i] for i in hit), n_strips=len(slab.ids), level=lv,
@@ -508,7 +667,8 @@ def sample_task(t, cfg, out, base="https://dandiarchive.s3.amazonaws.com/zarr/",
                     box=";".join(f"{b0}:{b1}" for b0, b1 in box), shape="x".join(map(str, a.shape)),
                     tissue=tissue, tissue_flags="|".join(flags), center_index=ci,
                     center_z_um=round(center_um[0], 3), center_y_um=round(center_um[1], 3),
-                    center_x_um=round(center_um[2], 3), **st, thumbnail=thumb_rel,
+                    center_x_um=round(center_um[2], 3), **st, chunks=n_ch, chunks_missing=n_miss,
+                    thumbnail=thumb_rel,
                     shard=os.path.relpath(npz_p, out), array_key=vid))
         log(f"task {t['task']}: {tissue}: {len(cs)} centres")
     buf = io.BytesIO()
@@ -523,10 +683,11 @@ def sample_task(t, cfg, out, base="https://dandiarchive.s3.amazonaws.com/zarr/",
 
 # ------------------------------------------------------------------------------------------------------------- assemble
 
-FIELDS = ["view_id", "bank_version", "split", "subject", "stain", "stain_raw", "sample", "acquisition", "strip",
+FIELDS = ["view_id", "bank_version", "split", "subject", "donor", "stain", "stain_raw", "sample", "acquisition", "strip",
           "strip_zarr", "n_strips", "level", "voxel_z_um", "voxel_y_um", "voxel_x_um", "origin_z_um", "origin_y_um",
           "origin_x_um", "box", "shape", "tissue", "tissue_flags", "center_index", "center_z_um", "center_y_um",
-          "center_x_um", "coverage", "mean", "std", "p01", "p50", "p99", "thumbnail", "shard", "array_key"]
+          "center_x_um", "coverage", "mean", "std", "p01", "p50", "p99", "chunks", "chunks_missing", "thumbnail",
+          "shard", "array_key"]
 
 
 def load_parts(out):

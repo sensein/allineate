@@ -1,16 +1,21 @@
 #!/bin/bash
 # One command to (re)build the snapshot bank on ORCD (issue #8):
-#   bash scripts/snapshot_bank.sh [OUT]
+#   HWSEG_WORK=/your/scratch/hwseg-work bash scripts/snapshot_bank.sh [OUT]
 # 1. plan (bookkeeping over demo/assets.json, no network, < 1 s), 2. a Slurm array, one restart-safe shard per acquisition,
 # streaming chunks from DANDI S3 (preemptible first, --requeue; finished shards are skipped on requeue or rerun),
 # 3. assemble on mit_quicktest after the array: manifest, counts, contact sheet, public sample, checksums -> bank-manifests/.
-# Env: VENV (python env with numpy/scipy/zarr<3/fsspec/aiohttp), PARTITIONS, MEM (per shard, default 32G), TMPDIR_BANK,
+# Env: HWSEG_WORK (scratch root; required), VENV (python env with numpy/scipy/zarr<3/fsspec/aiohttp), PARTITIONS, MEM (per shard, default 32G), TMPDIR_BANK,
 set -euo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
-OUT=${1:-/orcd/scratch/bcs/002/satra/hwseg-tmp/snapshot-bank/v1}
-VENV=${VENV:-/orcd/scratch/bcs/002/satra/hwseg-tmp/venv}
+HWSEG_WORK=${HWSEG_WORK:-/path/to/your/scratch/hwseg-work}   # set this: a scratch directory you own
+OUT=${1:-$HWSEG_WORK/snapshot-bank/v1}
+VENV=${VENV:-$HWSEG_WORK/venv}
 PARTITIONS=${PARTITIONS:-mit_preemptable,mit_normal}
-export TMPDIR=${TMPDIR_BANK:-/orcd/scratch/bcs/002/satra/hwseg-work/snapshot-bank/tmp}; mkdir -p "$TMPDIR"
+for d in "$(dirname "$OUT")" "$VENV"; do
+  mkdir -p "$(dirname "$OUT")" 2>/dev/null || true
+  [ -d "$d" ] || { echo "missing $d: set HWSEG_WORK (and VENV if the env lives elsewhere)" >&2; exit 1; }
+done
+export TMPDIR=${TMPDIR_BANK:-$HWSEG_WORK/snapshot-bank/tmp}; mkdir -p "$TMPDIR"
 PY="$VENV/bin/python"
 mkdir -p "$OUT/logs"
 CFG=(); [ -n "${CONFIG:-}" ] && CFG=(--config "$CONFIG")
