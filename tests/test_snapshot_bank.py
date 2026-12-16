@@ -212,3 +212,20 @@ def test_end_to_end_plan_sample_assemble(strips, tmp_path):
     m.main(["sample", "--out", str(out), "--task", "0", "--base", str(base), "--force"])
     m.main(["assemble", "--out", str(out), "--commit-dir", str(commit)])
     assert (commit / "manifest.csv.gz").read_bytes() == before
+
+
+def test_misplaced_strip_is_detected_and_dropped(strips, tmp_path):
+    from hwseg.data import StreamedSlab
+    base, assets = strips
+    write_strip(base / "stripC", phantom()[:, 80:], (1.0e5, 800.0, 0.0))   # bad z translation (seen in real metadata)
+    slab = StreamedSlab(["stripA", "stripB", "stripC"], equalize=False, base=str(base))
+    assert S.misplaced_strips(slab) == [2]
+    assets = assets + [dict(zarr="stripC", sub="S1", session="20240101", sample="7", stain="YO", chunk=3)]
+    (tmp_path / "assets.json").write_text(json.dumps(assets))
+    (tmp_path / "cfg.json").write_text(json.dumps(dict(TEST_CFG, centers_per_tissue_main=1)))
+    out = tmp_path / "bank3"
+    m = cli()
+    m.main(["plan", "--out", str(out), "--config", str(tmp_path / "cfg.json"), "--assets", str(tmp_path / "assets.json")])
+    m.main(["sample", "--out", str(out), "--task", "0", "--base", str(base)])
+    part = json.loads((out / "parts" / "part-0000.json").read_text())
+    assert part["error"] is None and part["strips_misplaced"] == [3] and part["rows"]

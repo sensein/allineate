@@ -308,6 +308,17 @@ def seam_band(slab, level, margin_um):
     return band
 
 
+def misplaced_strips(slab):
+    """Strips whose z or x translation is further from the median than their own extent on that axis (bad metadata:
+    stitching them would blow the slab up to hundreds of mm). Strips are stacked along y, so y is not checked."""
+    L = slab.members[0].levels
+    top = len(L) - 1
+    tr = np.array([m.levels[top].tr for m in slab.members], float)
+    ext = np.array([np.asarray(m.levels[top].shape[-3:]) * np.asarray(m.levels[top].spacing_um) for m in slab.members])
+    med = np.median(tr, 0)
+    return [i for i in range(len(tr)) if any(abs(tr[i, a] - med[a]) > ext[i, a] for a in (0, 2))]
+
+
 def strips_at(slab, level, c):
     """Indices of kept strips whose footprint contains voxel c (z, y, x) of ``level``."""
     L = slab.levels[level]
@@ -442,7 +453,17 @@ def sample_task(t, cfg, out, base="https://dandiarchive.s3.amazonaws.com/zarr/",
         log(f"task {t['task']}: open failed: {part['error']}")
         return part
     chunk_of = dict(zip(t["zarrs"], t["chunks"]))
+    bad = misplaced_strips(slab)
+    if bad:                                                   # e.g. one strip with a z translation ~200 mm off
+        part["strips_misplaced"] = [chunk_of.get(slab.ids[i]) for i in bad]
+        keep = [z for i, z in enumerate(slab.ids) if i not in bad]
+        slab = StreamedSlab(keep, equalize=True, base=base)
     ll = min(cfg["label_level"], slab.top)
+    if int(np.prod(slab.levels[ll].shape)) > cfg.get("max_label_voxels", 60_000_000):
+        part["error"] = f"label-level volume too large: {slab.levels[ll].shape}"
+        _atomic_write(part_p, json.dumps(part, indent=1).encode())
+        log(f"task {t['task']}: {part['error']}")
+        return part
     Lc = slab.levels[ll]
     v = slab.crop(ll, (0, Lc.shape[0]), (0, Lc.shape[1]), (0, Lc.shape[2]))
     masks = tissue_masks(v, Lc.spacing_um, cfg, seam_band(slab, ll, cfg["seam_margin_um"]))
