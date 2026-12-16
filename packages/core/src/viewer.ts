@@ -24,8 +24,32 @@ export interface RectLike {
   width: number;
   height: number;
 }
+export interface PanelElementLike {
+  getBoundingClientRect(): RectLike;
+  dispatchEvent?(ev: Event): boolean;
+  contains?(node: unknown): boolean;
+  clientWidth?: number;
+  clientHeight?: number;
+  clientLeft?: number;
+  clientTop?: number;
+}
+/** Neuroglancer's SliceViewProjectionParameters (the parts used to map a pointer position to global coordinates). */
+export interface SliceProjectionLike {
+  logicalWidth: number;
+  logicalHeight: number;
+  invViewMatrix: ArrayLike<number>;
+  viewportNormalInGlobalCoordinates: ArrayLike<number>;
+}
 export interface PanelLike {
-  element?: { getBoundingClientRect(): RectLike; dispatchEvent?(ev: Event): boolean } | null;
+  element?: PanelElementLike | null;
+  /** 2-D cross-section panels only */
+  sliceView?: { projectionParameters: { value: SliceProjectionLike } };
+}
+/** A 2-D cross-section panel and its current projection. */
+export interface SlicePanel {
+  readonly element: PanelElementLike;
+  /** read at call time: the projection changes with every pan, zoom and resize */
+  projection(): { logicalWidth: number; logicalHeight: number; invViewMatrix: ArrayLike<number>; viewportNormal: ArrayLike<number> };
 }
 /** The parts of Neuroglancer's `Viewer` (window.viewer) the core uses. */
 export interface NgViewerLike {
@@ -34,8 +58,11 @@ export interface NgViewerLike {
   layerManager: { managedLayers: readonly ManagedLayerLike[]; layersChanged?: SignalLike };
   mouseState: { active?: boolean; setActive(v: boolean): void; position: ArrayLike<number> };
   display: { panels: Iterable<PanelLike> };
-  /** the view's display dimensions (put back after a layer-list restore) */
-  navigationState?: { pose: { displayDimensions: { restoreState(names: unknown): void } } };
+  /** the live position and the view's display dimensions (put back after a layer-list restore) */
+  navigationState?: {
+    position?: { value: ArrayLike<number>; coordinateSpace?: { value: { names: readonly string[] } } };
+    pose: { displayDimensions: { restoreState(names: unknown): void; value?: { displayDimensionIndices: ArrayLike<number> } } };
+  };
   /** the global coordinate space; empty for a moment while the layer list is rebuilt */
   coordinateSpace?: { value: { names: readonly string[] }; changed: SignalLike };
 }
@@ -77,6 +104,14 @@ export interface ViewerCore {
   getFov(): Promise<Fov>;
   /** call `cb` once the view stopped changing for `delayMs` (position, zoom, layout, the person's layers) */
   onViewSettled(cb: (state: ViewState) => void, options?: SettledOptions): SettledHandle;
+  /** the live global position (cheap: for pointer tracking, where state() would serialize every layer) */
+  position(): number[];
+  /** names of the global coordinate space, in order (empty for a moment while the layer list is rebuilt) */
+  dimensionNames(): string[];
+  /** global index of each displayed dimension (-1: none) */
+  displayDimensionIndices(): number[];
+  /** the 2-D cross-section panel whose element contains `target` (an event target), if any */
+  slicePanelAt(target: unknown): SlicePanel | null;
   dispose(): void;
 }
 
@@ -251,6 +286,25 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
     },
     getFov,
     onViewSettled,
+    position: () => Array.from(viewer.navigationState?.position?.value ?? state().position ?? []),
+    dimensionNames: () => Array.from((viewer.coordinateSpace ?? viewer.navigationState?.position?.coordinateSpace)?.value.names ?? []),
+    displayDimensionIndices: () => Array.from(viewer.navigationState?.pose.displayDimensions.value?.displayDimensionIndices ?? []),
+    slicePanelAt(target: unknown): SlicePanel | null {
+      for (const p of viewer.display.panels) {
+        const el = p.element,
+          sv = p.sliceView;
+        if (!el || !sv || !el.contains?.(target)) continue;
+        return {
+          element: el,
+          projection: () => {
+            const pp = sv.projectionParameters.value;
+            const { logicalWidth, logicalHeight, invViewMatrix } = pp;
+            return { logicalWidth, logicalHeight, invViewMatrix, viewportNormal: pp.viewportNormalInGlobalCoordinates };
+          },
+        };
+      }
+      return null;
+    },
     dispose() {
       ddWatch?.();
       for (const d of disposers.splice(0)) d();

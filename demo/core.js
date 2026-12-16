@@ -732,6 +732,24 @@ function createViewerCore(viewer) {
     },
     getFov,
     onViewSettled,
+    position: () => Array.from(viewer.navigationState?.position?.value ?? state().position ?? []),
+    dimensionNames: () => Array.from((viewer.coordinateSpace ?? viewer.navigationState?.position?.coordinateSpace)?.value.names ?? []),
+    displayDimensionIndices: () => Array.from(viewer.navigationState?.pose.displayDimensions.value?.displayDimensionIndices ?? []),
+    slicePanelAt(target) {
+      for (const p of viewer.display.panels) {
+        const el = p.element, sv = p.sliceView;
+        if (!el || !sv || !el.contains?.(target)) continue;
+        return {
+          element: el,
+          projection: () => {
+            const pp = sv.projectionParameters.value;
+            const { logicalWidth, logicalHeight, invViewMatrix } = pp;
+            return { logicalWidth, logicalHeight, invViewMatrix, viewportNormal: pp.viewportNormalInGlobalCoordinates };
+          }
+        };
+      }
+      return null;
+    },
     dispose() {
       ddWatch?.();
       for (const d of disposers.splice(0)) d();

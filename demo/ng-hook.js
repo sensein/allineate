@@ -234,7 +234,7 @@ async function computePy(P) {                                                   
 }
 window.__hwNg.runPython = async (code) => { window.__hwNg.busy = true; try { await runPyCode(code, null); return { ok: true, out: window.__hwNg.pyOut || '' }; } catch (e) { return { ok: false, out: (window.__hwNg.pyOut || '') + String(e.message || e) }; } finally { window.__hwNg.busy = false; } };
 const pyCall = (fn) => { const job = pyQ.then(async () => fn(await getPy())); pyQ = job.catch(() => {}); return job; };   // queued with the Python panel's jobs
-{ const t = installTrace({ viewer, say, setLayerList: (mutate) => core.setLayers(mutate), openSource, imageSource, pyCall, here: import.meta.url, segAlpha: () => segAlpha, segSource,
+{ const t = installTrace({ core, say, openSource, imageSource, pyCall, here: import.meta.url, segAlpha: () => segAlpha, segSource,
     segUrl: (P, rev) => segStore.sourceUrl(SegmentationStore.idOf(P) + '.' + rev) });   // under the site root (inside the worker's scope)
   window.__hwNg.trace = traceApi = t.api; traceServe = t.serve; }
 window.__hwNg.approvePy = async (id) => {                                        // the person reviewed the code in a link and allowed it

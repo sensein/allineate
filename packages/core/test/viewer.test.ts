@@ -191,6 +191,44 @@ describe('layer list: never resets the view, survives an active mouse', () => {
     cs.changed.dispatch(); // the watch ended
     expect(pd.restoreState).toHaveBeenCalledTimes(1);
   });
+  it('live position, dimension names, display dimensions and the 2-D panel under a pointer (for tracing)', () => {
+    const f = fakeViewer(initial());
+    const target = { id: 'canvas' };
+    const pp = {
+      logicalWidth: 400,
+      logicalHeight: 300,
+      invViewMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 6, 7, 1],
+      viewportNormalInGlobalCoordinates: [0, 0, 1],
+    };
+    const el = { getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 300 }), contains: (t: unknown) => t === target };
+    const v = {
+      ...f.viewer,
+      display: {
+        panels: [
+          { element: { getBoundingClientRect: el.getBoundingClientRect } },
+          { element: el, sliceView: { projectionParameters: { value: pp } } },
+        ],
+      },
+      coordinateSpace: { value: { names: ['x', 'y', 'z'] }, changed: new Signal() },
+      navigationState: {
+        position: { value: new Float32Array([1.5, 2.5, 3.5]) },
+        pose: { displayDimensions: { restoreState: vi.fn(), value: { displayDimensionIndices: new Int32Array([0, 1, 2]) } } },
+      },
+    };
+    const core = createViewerCore(v);
+    expect(core.position()).toEqual([1.5, 2.5, 3.5]);
+    expect(core.dimensionNames()).toEqual(['x', 'y', 'z']);
+    expect(core.displayDimensionIndices()).toEqual([0, 1, 2]);
+    expect(core.slicePanelAt({ id: 'elsewhere' })).toBeNull();
+    const p = core.slicePanelAt(target)!;
+    expect(p.element).toBe(el);
+    pp.logicalWidth = 800; // read at call time
+    expect(p.projection()).toEqual({ logicalWidth: 800, logicalHeight: 300, invViewMatrix: pp.invViewMatrix, viewportNormal: [0, 0, 1] });
+    // without those parts of the viewer: the state's position, and nothing else
+    const bare = createViewerCore(f.viewer);
+    expect(bare.position()).toEqual(initial().position);
+    expect([bare.dimensionNames(), bare.displayDimensionIndices(), bare.slicePanelAt(target)]).toEqual([[], [], null]);
+  });
   it('gives layers without a selection state an initial one', () => {
     const ml = [
       { name: 'a', layer: { initializeSelectionState: (s: Record<string, unknown>) => void (s.generation = -1) } as FakeLayer },
