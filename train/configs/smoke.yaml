@@ -1,0 +1,25 @@
+# Smoke run (issue #11): 100 steps of a tiny 3-D CNN on one GPU, to prove the pipeline end to end.
+# Not a model to use: the target is the bank's heuristic tissue stratum of each view (see train/README.md).
+seed: 11
+data:
+  kind: bank
+  patch: [16, 64, 64]
+  sampling: uniform          # the bank is already stratified (equal views per stain x level x tissue)
+augment:
+  - {name: flip, p: 1.0, axes: [0, 1, 2]}
+  - {name: contrast, p: 0.5, scale: [0.8, 1.25], shift: [-0.1, 0.1]}
+  - {name: gamma, p: 0.5, range: [0.7, 1.5]}
+  - {name: blur, p: 0.25, sigma_um: [0.0, 6.0]}
+  - {name: resolution, p: 0.25, factor: [1.0, 2.5], axes: [1, 2]}
+  - {name: noise, p: 0.5, sigma: [0.0, 0.05]}
+model: {name: tiny3d, width: 16, depth: 3, spacing_input: true}
+optim: {lr: 2.0e-3, weight_decay: 1.0e-4, warmup_steps: 10, schedule: cosine}
+train:
+  steps: 100
+  batch_size: 32
+  num_workers: 6
+  amp: bf16
+  log_every: 10
+  ckpt_every: 25
+run: {name: smoke}
+tracking: {gpu_poll_s: 0.5}   # the run is short: sample GPU utilisation often

@@ -1,0 +1,191 @@
+"""Config system: defaults, a YAML file deep-merged on top, then ``key.sub=value`` overrides (values parsed as YAML).
+Unknown keys are errors, so a typo cannot silently fall back to a default. ``${VAR}`` in strings expands from the
+environment when the config is resolved.
+
+The config hash covers everything that changes the result (data, model, optimisation, seed) and leaves out where
+the run is written, where input files live and how it is tracked (``run``, ``tracking``, ``UNHASHED_KEYS``), so moving a
+checkout or a run directory does not change it. The input files themselves are identified by sha256 in provenance."""
+from __future__ import annotations
+
+import copy
+import hashlib
+import inspect
+import json
+import os
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+
+DEFAULTS: dict = {
+    "seed": 0,
+    "data": {
+        "kind": "bank",                       # bank: snapshot-bank shards; zarr: random boxes streamed from DANDI
+        "bank_dir": "${HWSEG_WORK}/snapshot-bank/v1",   # holds shards/shard-XXXX.npz (manifest paths are relative)
+        "manifest": str(ROOT / "bank-manifests" / "v1" / "manifest.csv.gz"),
+        "splits": str(ROOT / "bank-manifests" / "v1" / "splits.json"),
+        "sha256sums": str(ROOT / "bank-manifests" / "v1" / "SHA256SUMS"),
+        "verify_shards": True,                # check each shard's sha256 against SHA256SUMS on first open
+        "stains": [],                         # empty: all stains
+        "levels": [],                         # empty: all pyramid levels
+        "tissues": [],                        # empty: all tissue strata
+        "max_shards": 0,                      # 0: all; >0 keeps the first N train shards (smoke runs)
+        "sampling": "uniform",                # uniform over rows, or balanced over target classes
+        "patch": [16, 64, 64],                # z, y, x voxels cropped from each 16x128x128 view
+        "task": "tissue",                     # tissue: view-level heuristic tissue stratum (7 classes); none: no target
+        "eval_splits": ["heldout_subject", "heldout_slab"],
+        # zarr kind only
+        "assets": str(ROOT / "demo" / "assets.json"),
+        "zarr_base": "https://dandiarchive.s3.amazonaws.com/zarr/",
+        "zarr_acquisitions": 2,               # number of train acquisitions to stream from
+        "zarr_min_coverage": 0.2,             # resample a box until this fraction of voxels has data
+        "zarr_cache_dir": "",                 # optional capped chunk cache (see hwseg.data.StreamedZarr)
+    },
+    "augment": [],                            # list of {name, p, ...params}; see hwseg.train.augment.AUGMENTATIONS
+    "model": {"name": "tiny3d", "width": 16, "depth": 3, "spacing_input": True},
+    "loss": {"class_weights": "none"},        # none | balanced (inverse train prevalence)
+    "optim": {"lr": 1e-3, "weight_decay": 1e-4, "warmup_steps": 0, "schedule": "constant"},  # or cosine
+    "train": {
+        "steps": 100,
+        "batch_size": 16,                     # per GPU
+        "num_workers": 4,
+        "amp": "bf16",                        # bf16 | fp16 | none (CUDA only)
+        "log_every": 10,
+        "ckpt_every": 25,
+        "keep_ckpts": 2,
+        "eval_batch_size": 32,
+        "max_eval_rows": 0,                   # 0: every held-out row
+        "stop_after_steps": 0,                # testing aid: request a stop (as on preemption) after N steps
+    },
+    "run": {"root": "${HWSEG_WORK}/runs", "name": "run", "id": ""},   # run dir = root/name-<id or config hash[:10]>
+    "tracking": {"wandb": False, "mlflow": False, "project": "hwseg", "gpu_poll_s": 5.0},
+}
+
+RESULT_INDEPENDENT = ("run", "tracking")
+EVAL_SPLITS = ("heldout_subject", "heldout_slab")
+# Where files live (not what they hold: data identity enters provenance as file hashes, see loop.data_identity),
+# plus settings that do not change the result (data are index-deterministic, so num_workers does not matter).
+UNHASHED_KEYS = {"data": ("bank_dir", "manifest", "splits", "sha256sums", "assets", "zarr_base", "zarr_cache_dir",
+                      "verify_shards"),
+             "train": ("num_workers", "log_every", "stop_after_steps")}
+
+
+class ConfigError(ValueError):
+    pass
+
+
+def _merge(base: dict, over: dict, where: str = "") -> dict:
+    out = copy.deepcopy(base)
+    for k, v in (over or {}).items():
+        if k not in base:
+            raise ConfigError(f"unknown config key {where + k!r}")
+        if isinstance(base[k], dict) and isinstance(v, dict):
+            out[k] = _merge(base[k], v, where + k + ".")
+        else:
+            out[k] = copy.deepcopy(v)
+    return out
+
+
+def parse_override(s: str) -> dict:
+    import yaml
+    if "=" not in s:
+        raise ConfigError(f"override {s!r} is not key=value")
+    k, v = s.split("=", 1)
+    d: dict = {}
+    cur = d
+    parts = k.strip().split(".")
+    for p in parts[:-1]:
+        cur = cur.setdefault(p, {})
+    cur[parts[-1]] = yaml.safe_load(v)
+    return d
+
+
+def _expand(x):
+    if isinstance(x, str):
+        return os.path.expandvars(x)
+    if isinstance(x, dict):
+        return {k: _expand(v) for k, v in x.items()}
+    if isinstance(x, list):
+        return [_expand(v) for v in x]
+    return x
+
+
+def load_config(path: str | os.PathLike | None = None, overrides=(), expand: bool = True) -> dict:
+    """Defaults <- YAML file <- overrides. Returns a plain dict."""
+    import yaml
+    cfg = copy.deepcopy(DEFAULTS)
+    if path:
+        with open(path) as f:
+            cfg = _merge(cfg, yaml.safe_load(f) or {})
+    for o in overrides:
+        cfg = _merge(cfg, parse_override(o) if isinstance(o, str) else o)
+    validate(cfg)
+    return _expand(cfg) if expand else cfg
+
+
+def validate(cfg: dict) -> None:
+    from .augment import AUGMENTATIONS
+    d, t = cfg["data"], cfg["train"]
+    if d["kind"] not in ("bank", "zarr"):
+        raise ConfigError(f"data.kind must be bank or zarr, not {d['kind']!r}")
+    if d["sampling"] not in ("uniform", "balanced"):
+        raise ConfigError("data.sampling must be uniform or balanced")
+    if d["task"] not in ("tissue", "none"):
+        raise ConfigError("data.task must be tissue or none")
+    if d["kind"] == "zarr" and d["task"] != "none":
+        raise ConfigError("data.kind=zarr has no labels: set data.task=none")
+    if len(d["patch"]) != 3 or any(int(p) < 1 for p in d["patch"]):
+        raise ConfigError("data.patch must be three positive ints (z, y, x)")
+    bad = [s for s in d["eval_splits"] if s not in EVAL_SPLITS]
+    if bad:
+        raise ConfigError(f"data.eval_splits {bad}: evaluation uses only {list(EVAL_SPLITS)}")
+    for a in cfg["augment"]:
+        if not isinstance(a, dict) or a.get("name") not in AUGMENTATIONS:
+            raise ConfigError(f"augment entry {a!r}: name must be one of {sorted(AUGMENTATIONS)}")
+        allowed = set(list(inspect.signature(AUGMENTATIONS[a["name"]]).parameters)[3:]) | {"name", "p"}
+        if set(a) - allowed:
+            raise ConfigError(f"augment {a['name']}: unknown parameter(s) {sorted(set(a) - allowed)}; "
+                              f"allowed {sorted(allowed)}")
+    known_models = {"tiny3d": ("width", "depth", "spacing_input")}  # kept in step with hwseg.train.model.MODELS
+    m = cfg["model"]
+    if m.get("name") not in known_models:
+        raise ConfigError(f"model.name must be one of {sorted(known_models)}")
+    extra = set(m) - {"name", *known_models[m["name"]]}
+    if extra:
+        raise ConfigError(f"model {m['name']}: unknown parameter(s) {sorted(extra)}")
+    if cfg["loss"]["class_weights"] not in ("none", "balanced"):
+        raise ConfigError("loss.class_weights must be none or balanced")
+    if cfg["optim"]["schedule"] not in ("constant", "cosine"):
+        raise ConfigError("optim.schedule must be constant or cosine")
+    if t["amp"] not in ("bf16", "fp16", "none"):
+        raise ConfigError("train.amp must be bf16, fp16 or none")
+    for k in ("steps", "batch_size", "log_every", "ckpt_every", "keep_ckpts"):
+        if int(t[k]) < 1:
+            raise ConfigError(f"train.{k} must be >= 1")
+
+
+def canonical(obj) -> str:
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), default=str)
+
+
+def hashed_view(cfg: dict) -> dict:
+    out = {k: copy.deepcopy(v) for k, v in cfg.items() if k not in RESULT_INDEPENDENT}
+    for sec, keys in UNHASHED_KEYS.items():
+        for k in keys:
+            out.get(sec, {}).pop(k, None)
+    return out
+
+
+def config_hash(cfg: dict) -> str:
+    return hashlib.sha256(canonical(hashed_view(cfg)).encode()).hexdigest()
+
+
+def require_path(value: str, key: str) -> str:
+    """Fail fast on a path whose ${VAR} did not expand (e.g. HWSEG_WORK unset) instead of writing to './${VAR}'."""
+    if "$" in str(value):
+        raise ConfigError(f"{key}={value!r}: environment variable not set (export HWSEG_WORK or set {key})")
+    return value
+
+
+def run_dir(cfg: dict) -> Path:
+    r = cfg["run"]
+    return Path(require_path(r["root"], "run.root")) / f"{r['name']}-{r['id'] or config_hash(cfg)[:10]}"
