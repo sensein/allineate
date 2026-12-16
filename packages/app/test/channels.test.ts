@@ -8,6 +8,8 @@ import {
   applyChannelState,
   applyPreset,
   asChannelLayer,
+  autoWindow,
+  channelVolume,
   channelFromLayer,
   channelKind,
   channelLayerName,
@@ -381,5 +383,40 @@ describe('grids and acquisitions', () => {
   it('stain lists from a deep link: known names only, no repeats', () => {
     expect(parseStainList('NN,LEC,NN,bogus', ['YO', 'NN', 'LEC'])).toEqual(['NN', 'LEC']);
     expect(parseStainList(null, ['YO'])).toEqual([]);
+  });
+});
+
+describe('automatic window', () => {
+  it('percentiles of the voxels above the floor; gamma brings the mean to 0.4', () => {
+    const v = new Float32Array(20000);
+    for (let i = 0; i < v.length; i++) v[i] = i < 5000 ? 0 : 5 + (4 * (i - 5000)) / 15000; // a quarter outside the data, then 5..9
+    const w = autoWindow(v)!;
+    expect(w.lo).toBeCloseTo(5.02, 1);
+    expect(w.hi).toBeCloseTo(8.99, 1);
+    expect(w.gamma).toBeCloseTo(Math.log(0.4) / Math.log(0.5), 1);
+    expect(autoWindow(new Float32Array(50).fill(6))).toBeNull();
+    const flat = autoWindow(new Float32Array(1000).fill(6))!;
+    expect(flat.hi - flat.lo).toBeGreaterThanOrEqual(0.5);
+  });
+  it('the volume of a channel: virtual slab with its grid offset, or zarr ids', () => {
+    const t = {
+      outputDimensions: {},
+      matrix: [
+        [1, 0, 0, 2],
+        [0, 1, 0, -10],
+        [0, 0, 1, 0],
+      ],
+    };
+    expect(channelVolume({ ...nnLayer(), source: { url: 'precomputed://http://h/virtual/slab/a+b', transform: t } })).toEqual({
+      kind: 'virtual',
+      url: 'http://h/virtual/slab/a+b',
+      offset: [2, -10, 0],
+    });
+    expect(channelVolume(nnLayer())).toMatchObject({ kind: 'virtual', offset: [0, 0, 0] });
+    expect(channelVolume({ type: 'image', name: 's', source: `zarr://https://dandiarchive.s3.amazonaws.com/zarr/${YO[0]}/` })).toEqual({
+      kind: 'zarr',
+      ids: [YO[0]],
+    });
+    expect(channelVolume(seg)).toBeNull();
   });
 });

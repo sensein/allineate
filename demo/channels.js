@@ -13,6 +13,10 @@ var CACHE_POLICY = { headers: { "cache-control": "no-store" }, MAX_SEG_RESULTS: 
 var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nosniff" };
 
 // packages/core/src/layers.ts
+function layerSourceUrl(l) {
+  const s = Array.isArray(l.source) ? l.source[0] : l.source;
+  return typeof s === "string" ? s : s?.url;
+}
 function sourceUrls(layers) {
   const out = [];
   for (const l of layers)
@@ -373,6 +377,40 @@ function parseChannelState(x) {
   const preset = PRESETS.find((p) => p === o.preset) ?? null;
   return { v: 1, blend: o.blend === "additive" ? "additive" : "default", solo, preset, channels, overlays };
 }
+function autoWindow(v, o = {}) {
+  const pLo = o.pLo ?? 5e-3, pHi = o.pHi ?? 0.998, floor = o.floor ?? Math.log(11);
+  const BINS = 1200, W = 12 / BINS, hist = new Float64Array(BINS);
+  let n = 0, sum = 0;
+  for (let i = 0; i < v.length; i++) {
+    const x = v[i] ?? 0;
+    if (!(x >= floor)) continue;
+    hist[Math.min(BINS - 1, Math.floor(x / W))]++;
+    n++;
+    sum += x;
+  }
+  if (n < 100) return null;
+  const pct = (p) => {
+    let acc = 0;
+    for (let b = 0; b < BINS; b++) if ((acc += hist[b]) >= p * n) return (b + 0.5) * W;
+    return 12;
+  };
+  const lo = clamp(pct(pLo), CONTROL_RANGE.lo);
+  const hi = clamp(Math.max(pct(pHi), lo + 0.5), CONTROL_RANGE.hi);
+  const um = Math.min(0.95, Math.max(0.05, (sum / n - lo) / Math.max(hi - lo, 0.01)));
+  const gamma = clamp(Math.log(0.4) / Math.log(um), [0.4, 2.5]);
+  const r2 = (x) => Math.round(x * 100) / 100;
+  return { lo: r2(lo), hi: r2(hi), gamma: r2(gamma) };
+}
+function channelVolume(l) {
+  const u = layerSourceUrl(l);
+  if (u && /\/virtual\/slab\//.test(u) && !Array.isArray(l.source)) {
+    const m = (typeof l.source === "object" ? l.source.transform?.matrix : void 0) ?? [];
+    const t = (i) => Number(m[i]?.[3] ?? 0) || 0;
+    return { kind: "virtual", url: u.replace(/^precomputed:\/\//, ""), offset: [t(0), t(1), t(2)] };
+  }
+  const ids = zarrIdsOf(l);
+  return ids.length ? { kind: "zarr", ids } : null;
+}
 function sameSpacing(a, b, tol = 1e-6) {
   return a.length === b.length && a.every((v, i) => Math.abs(v - (b[i] ?? NaN)) <= tol * Math.max(1, Math.abs(v)));
 }
@@ -414,12 +452,14 @@ export {
   applyChannelState,
   applyPreset,
   asChannelLayer,
+  autoWindow,
   channelControls,
   channelFromLayer,
   channelKind,
   channelLayerName,
   channelPatch,
   channelState,
+  channelVolume,
   controlDefaults,
   isChannelShader,
   isShown,
