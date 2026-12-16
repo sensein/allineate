@@ -340,8 +340,15 @@ def test_dense_config_validation():
         C.load_config(None, ["data.dense=[tissue]"])                                # tiny3d has no dense head
     with pytest.raises(C.ConfigError, match="norm"):
         C.load_config(None, ["data.norm=slab"])
-    with pytest.raises(C.ConfigError, match="source_weights"):
+    with pytest.raises(C.ConfigError, match=r"source_weights \['robot'\]"):
         C.load_config(None, ["loss.source_weights={robot: 1.0}"])
+    with pytest.raises(C.ConfigError, match=r"head_weights \['cells'\]"):
+        C.load_config(None, ["loss.head_weights={cells: 1.0}"])
+    with pytest.raises(C.ConfigError, match=r"nuclei_rule \['sigma'\]"):
+        C.load_config(None, ["data.nuclei_rule={sigma: 2.0}"])
+    cfg = C.load_config(None, ["loss.head_weights={cls: 0.2}", "loss.source_weights={program: 0.2}",
+                               "data.nuclei_rule={kappa: 2.0}"])
+    assert cfg["loss"]["head_weights"] == {"cls": 0.2} and cfg["data"]["nuclei_rule"] == {"kappa": 2.0}
     ok = C.load_config(None, ["model.name=unet3d", "model.heads=[tissue]", "data.dense=[tissue]"])
     other = C.load_config(None, ["model.name=unet3d", "model.heads=[tissue]", "data.dense=[tissue]",
                                  "data.norm=acquisition"])

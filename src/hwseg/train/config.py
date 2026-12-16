@@ -94,6 +94,7 @@ COMPAT_DEFAULTS = {"data": {"dense": [], "norm": "view", "nuclei_stains": ["YO",
                    "loss": {"head_weights": {}, "dice": True, "source_weights": {}}}
 UNHASHED_KEYS["data"] = (*UNHASHED_KEYS["data"], "target_cache")
 DENSE = ("tissue", "nuclei")
+FREE_DICTS = {"loss.head_weights", "loss.source_weights", "data.nuclei_rule"}
 LOSS_TERMS = ("cls", "tissue", "nuclei", "dist")
 
 
@@ -111,7 +112,11 @@ def _merge(base: dict, over: dict, where: str = "") -> dict:
             continue
         if k not in base:
             raise ConfigError(f"unknown config key {where + k!r}")
-        if isinstance(base[k], dict) and isinstance(v, dict):
+        if where + k in FREE_DICTS:                           # free-form keys: replaced whole, checked in validate()
+            if not isinstance(v, dict):
+                raise ConfigError(f"{where + k} must be a mapping")
+            out[k] = copy.deepcopy(v)
+        elif isinstance(base[k], dict) and isinstance(v, dict):
             out[k] = _merge(base[k], v, where + k + ".")
         else:
             out[k] = copy.deepcopy(v)
@@ -209,6 +214,10 @@ def validate(cfg: dict) -> None:
     bad = [k for k in cfg["loss"]["source_weights"] if k not in PseudoLabelPolicy().source_weight]
     if bad:
         raise ConfigError(f"loss.source_weights {bad}: sources are {sorted(PseudoLabelPolicy().source_weight)}")
+    from .targets import NUCLEI_DEFAULTS
+    bad = [k for k in d["nuclei_rule"] if k not in NUCLEI_DEFAULTS]
+    if bad:
+        raise ConfigError(f"data.nuclei_rule {bad}: parameters are {sorted(NUCLEI_DEFAULTS)}")
     if cfg["loss"]["class_weights"] not in ("none", "balanced"):
         raise ConfigError("loss.class_weights must be none or balanced")
     if cfg["optim"]["schedule"] not in ("constant", "cosine"):
