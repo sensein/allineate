@@ -4,6 +4,7 @@ import { Zarr, Slab } from './zarr.js';
 import { ngState, ngStateVirtual } from './ng-state.js';
 import { banner } from './banner.js';
 import { loadRegistry, menuEntries } from './registry.js';
+import { installChannels } from './channels-ui.js';
 
 const $ = (id) => document.getElementById(id);
 const assets = await (await fetch('assets.json')).json();
@@ -46,7 +47,19 @@ function fillModels() {
 }
 const showDiam = () => { const m = MODELS.find((x) => x.key === $('model').value); $('diam').hidden = $('diamlab').hidden = !(m && m.diam); $('modelnote').textContent = m && m.key ? (m.status === 'experimental' ? 'Experimental (failed at least one acceptance gate): ' : m.status === 'retired' ? 'Retired: ' : '') + m.note : ''; };
 const hook = () => { const f = $('ng'); try { return f && f.contentWindow && f.contentWindow.__hwNg; } catch (e) { return null; } };
-let current = null, polled = 0, wasBusy = false, runTask = null;
+let current = null, polled = 0, wasBusy = false, runTask = null, viewStain = null;
+// ---- channels (issue #18): the other stains of this acquisition as channels of the view, and the channel manager (channels-ui.js)
+const channels = installChannels({ root: $('chanpanel'), assets, hook: () => hook(), log: (m, k) => banner.log(m, k), order: PRIMARY, setPrimary: (st) => setPrimary(st),
+  at: () => ({ sub: $('sub').value, sample: $('sample').value, session: $('session').value, stain: $('stain').value, mode: $('mode').value, swOk, seams: $('seams').checked }),
+  geometry: () => current && { sp: current.sp, origin: current.off, ids: current.ids } });
+function setPrimary(st) {                                                        // another stain of this acquisition becomes the first channel (model input)
+  const keep = { sample: $('sample').value, session: $('session').value, chunk: (assets.find((a) => a.zarr === $('strip').value) || {}).chunk }, has = (id, v) => [...$(id).options].some((x) => x.value === v);
+  channels.swap($('stain').value, st); $('stain').value = st; fillSamples();
+  if (has('sample', keep.sample)) { $('sample').value = keep.sample; fillSessions(); }
+  if (has('session', keep.session)) { $('session').value = keep.session; fillStrips(); }
+  const strip = sel().find((a) => a.chunk === keep.chunk); if (strip) $('strip').value = strip.zarr;
+  fillModels(); open();
+}
 
 async function open(ngOverride = null) {
   const mode = $('mode').value, rows = sel(); if (!rows.length) return;
@@ -58,6 +71,8 @@ async function open(ngOverride = null) {
     const view = { cx: wum / 2, cy: hum / 2, z: L0.shape[0] / 2, p: Math.max(wum / Math.max(frame.width - 330, 300), hum / Math.max(frame.height, 300)) * 1.05 };   // leave room for Neuroglancer's layer panel
     const state = mode === 'slab' && swOk ? ngStateVirtual(ids, { sp }, view, $('seams').checked) : ngState(ids, { sp, off }, view, null);   // virtual volume: our blended stitch, not Neuroglancer's native overlap compositing
     if (ngOverride) Object.assign(state, ngOverride);                            // a shared link: take its Neuroglancer state as is (layers, view, shader, panels)
+    else await channels.decorate(state, { sp, origin: off, ids });             // other stains of this acquisition chosen as channels (issue #18)
+    channels.reset(); viewStain = $('stain').value;
     const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; f.allow = 'fullscreen';
     f.src = 'ng/index.html?embedded=1#!' + encodeURIComponent(JSON.stringify(state)); $('ng').replaceWith(f);
     current = { ids, sp, off, dropped: src.dropped || [], shape: L0.shape }; polled = 0; wasBusy = false;
@@ -97,7 +112,7 @@ setInterval(() => {
 }, 400);
 
 // ---- controls
-$('stain').onchange = () => { fillSamples(); fillModels(); open(); };
+$('stain').onchange = () => { channels.swap(viewStain, $('stain').value); fillSamples(); fillModels(); open(); };
 $('sub').onchange = () => { fillSamples(); open(); };
 $('sample').onchange = () => { fillSessions(); open(); };
 $('session').onchange = () => { fillStrips(); open(); };
@@ -118,7 +133,8 @@ const uiState = () => ({ sub: $('sub').value, stain: $('stain').value, sample: $
 function shareUrl() {
   const h = hook(); if (!h || !h.viewState) throw new Error('viewer not ready');   // the view state comes from the viewer core (ng-hook.js)
   const ng = h.viewState(); ng.layers = (ng.layers || []).filter((l) => !(l.type === 'annotation' && /^hwseg /.test(l.name)));
-  const u = new URL('index.html', location.href); u.search = ''; u.hash = 's=' + encodeURIComponent(JSON.stringify({ v: 1, ui: uiState(), ng }));
+  const ch = channels.linkState();                                              // solo and the channels' own visibility (issue #18)
+  const u = new URL('index.html', location.href); u.search = ''; u.hash = 's=' + encodeURIComponent(JSON.stringify({ v: 1, ui: { ...uiState(), ...(ch ? { ch } : {}) }, ng }));
   return u.href;
 }
 const LINK_WARN = 32 * 1024;                                                    // bigger links break in some chat tools and browsers
@@ -219,6 +235,7 @@ if (shared && shared.ng) {                                                      
   shared.ng = JSON.parse(JSON.stringify(shared.ng).replace(/(precomputed:\/\/)https?:\/\/[^"]*?\/virtual\//g, '$1' + base));
 }
 const ui = shared && shared.ui || {};
+channels.restore(ui.ch, q.get('channels'));                                     // channel state of a link; ?channels=NN,LEC adds stains as channels
 const start = assets.find((a) => a.zarr === H.get('id')) || assets.find((a) => a.stain === (ui.stain || q.get('stain') || 'YO') && a.sub === (ui.sub || q.get('sub') || 'MITU01') && a.sample === (ui.sample || q.get('sample') || '90')) || assets.find((a) => a.stain === 'YO' && a.sub === 'MITU01') || assets[0];
 // a link may name a model that is now experimental or retired (issue #6): show it, never switch silently
 const linkModel = ui.model && registry ? registry.models.find((m) => m.id === ui.model) : null;
@@ -237,5 +254,5 @@ if (ui.model !== undefined && [...$('model').options].some((o) => o.value === ui
 else if (ui.model) linkNotice ||= `The link's model "${ui.model}" is ${linkModel ? 'not available for this stain' : 'an unknown model'}; showing "${$('model').selectedOptions[0]?.textContent || 'none'}" instead.`;
 if (linkNotice) { banner.log(linkNotice, 'error'); ui.auto = false; }
 if (ui.alpha) { $('segalpha').value = ui.alpha; $('segalpha-v').textContent = ui.alpha + '%'; } if (ui.depth) $('depth').value = ui.depth; if (ui.diam) $('diam').value = ui.diam; if (ui.auto) $('auto').checked = true; legend(); showDiam();
-window.__shell = { open, hook, shareUrl, linkNotice, get current() { return current; } };
+window.__shell = { open, hook, shareUrl, linkNotice, channels, get current() { return current; } };
 await open(shared && shared.ng ? shared.ng : null);
