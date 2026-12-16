@@ -14,6 +14,7 @@ import { ByteLru } from '../cache.js';
 import { throwIfCancelled } from '../cancel.js';
 import { PROGRAM_BACKENDS, REF_BACKENDS, tilingFor } from '../geometry.js';
 import type { JobDescription, JobSource } from '../job.js';
+import { SyntheticVolume } from '../synthetic.js';
 import type { Box, DeviceLimits } from '../plan.js';
 import { cropToCore, type Tile } from '../tiler.js';
 
@@ -36,7 +37,8 @@ interface Rec {
 class Volumes {
   private readonly m = new ByteLru<Promise<VolumeLike>>(6, 6);
   open(src: JobSource | null): Promise<VolumeLike> {
-    if (!src || !src.ids.length) return Promise.reject(new Error('the job names no image source'));
+    if (!src || (!src.ids.length && !src.synthetic)) return Promise.reject(new Error('the job names no image source'));
+    if (src.synthetic) return Promise.resolve(new SyntheticVolume(src.synthetic));
     const key = src.ids.join('+') + (src.virtual ? 'v' : '') + (src.seams ? 's' : '');
     let p = this.m.get(key);
     if (!p) {
