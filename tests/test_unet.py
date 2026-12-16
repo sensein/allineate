@@ -134,6 +134,18 @@ def test_existing_config_hashes_unchanged(monkeypatch):
     assert C.config_hash(C.load_config(None)) == "9171887d09027d1c2d6f518a95eafe2ea55dfa803e92bc1e014645cdea388c71"
 
 
+def test_unet_configs_validate_and_keep_the_recorded_hashes(monkeypatch):
+    """The model card's runs (docs/models/cards/unet3d_baseline.md) are identified by these hashes."""
+    monkeypatch.setenv("HWSEG_WORK", "/x")
+    want = {"unet_baseline": "bc6ab0a1ea0571804d2331166d8e022fb622311004511b3026aed7ab7d1c0272",
+            "unet_short": "3b2fa625371e791a10532fbd6c53670eba83175012a21d13bfa5e03942ebe428"}
+    for name, h in want.items():
+        cfg = C.load_config(ROOT / "train" / "configs" / f"{name}.yaml")
+        C.validate(cfg)
+        assert cfg["model"]["name"] == "unet3d" and cfg["data"]["dense"] == ["tissue", "nuclei"]
+        assert C.config_hash(cfg) == h, name
+
+
 def test_param_count_is_browser_sized():
     m = MD.UNet3D(heads=("cls", "tissue", "nuclei"), patch=(16, 64, 64))
     n = MD.n_params(m)
