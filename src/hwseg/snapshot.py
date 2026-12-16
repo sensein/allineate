@@ -459,7 +459,7 @@ def sample_task(t, cfg, out, base="https://dandiarchive.s3.amazonaws.com/zarr/",
         keep = [z for i, z in enumerate(slab.ids) if i not in bad]
         slab = StreamedSlab(keep, equalize=True, base=base)
     ll = min(cfg["label_level"], slab.top)
-    if int(np.prod(slab.levels[ll].shape)) > cfg.get("max_label_voxels", 60_000_000):
+    if int(np.prod(slab.levels[ll].shape)) > cfg.get("max_label_voxels", 150_000_000):
         part["error"] = f"label-level volume too large: {slab.levels[ll].shape}"
         _atomic_write(part_p, json.dumps(part, indent=1).encode())
         log(f"task {t['task']}: {part['error']}")
