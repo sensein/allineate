@@ -28,8 +28,10 @@ const probe = (p) => p.evaluate(async () => {
   const v = document.getElementById('ng').contentWindow.viewer, j = v.state.toJSON(), seg = j.layers.find((l) => l.type === 'segmentation'), img = j.layers.find((l) => l.type === 'image'); if (!seg) return { layers: j.layers.map((l) => l.name) };
   const u = String(seg.source.url || seg.source).replace(/^precomputed:\/\//, ''), info = await (await fetch(u + '/info')).json(), sc = info.scales[0], px = j.position;
   const ratio = sc.resolution[0] / (j.dimensions.x[0] * 1e9), [x, y] = [Math.floor(px[0] / ratio / 64) * 64, Math.floor(px[1] / ratio / 64) * 64];
-  let n = 0; for (const dz of [0]) { const zc = Math.floor(px[2] / ratio / 16) * 16, b = new Uint32Array(await (await fetch(`${u}/0/${x}-${x + 64}_${y}-${y + 64}_${zc}-${zc + 16}`)).arrayBuffer()); for (const v2 of b) if (v2) n++; }
-  return { alpha: seg.selectedAlpha, layers: j.layers.map((l) => l.name), shader: img && img.shaderControls, selected: j.selectedLayer, nonzero: n, size: sc.size, model: document.getElementById('model').value, stain: document.getElementById('stain').value };
+  let n = 0, refused = 0; for (const dz of [0]) { const zc = Math.floor(px[2] / ratio / 16) * 16, res = await fetch(`${u}/0/${x}-${x + 64}_${y}-${y + 64}_${zc}-${zc + 16}`);
+    if (!res.ok) { refused = res.status; continue; }   // errors are responses, never labels
+    const b = new Uint32Array(await res.arrayBuffer()); for (const v2 of b) if (v2) n++; }
+  return { alpha: seg.selectedAlpha, layers: j.layers.map((l) => l.name), shader: img && img.shaderControls, selected: j.selectedLayer, nonzero: n, ...(refused ? { refused } : {}), size: sc.size, model: document.getElementById('model').value, stain: document.getElementById('stain').value };
 });
 t0 = Date.now(); let r = await probe(B); console.log('B (from link, before regeneration finishes):', JSON.stringify(r), `(${((Date.now() - t0) / 1000).toFixed(0)} s)`);
 await B.waitForTimeout(5000); await B.screenshot({ path: `${OUT}/link_B.png` });
