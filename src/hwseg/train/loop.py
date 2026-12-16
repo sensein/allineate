@@ -31,6 +31,7 @@ import numpy as np
 
 from . import config as C
 from . import datasets as D
+from . import losses as LS
 from . import metrics as M
 
 EXIT_REQUEUE = 3
@@ -384,6 +385,7 @@ def train(cfg: dict, log=print) -> int:
     ds = D.build(cfg, "train")
     n_classes = len(D.TISSUES)
     net = MD.build(cfg, n_classes).to(device)
+    dense = bool(cfg["data"]["dense"])
     model = torch.nn.parallel.DistributedDataParallel(net, device_ids=[local] if device.type == "cuda" else None) \
         if world > 1 else net
     opt = torch.optim.AdamW(net.parameters(), lr=cfg["optim"]["lr"], weight_decay=cfg["optim"]["weight_decay"])
@@ -396,6 +398,7 @@ def train(cfg: dict, log=print) -> int:
         weight = torch.tensor(np.where(cc > 0, cc.sum() / np.maximum(cc, 1) / max((cc > 0).sum(), 1), 0.0),
                               dtype=torch.float32, device=device)
     lossf = torch.nn.CrossEntropyLoss(weight=weight, ignore_index=-1)
+    cls_loss = lossf if cfg["data"]["task"] != "none" else None
 
     start = 0
     ck, st = load_checkpoint(rdir, device, log)
@@ -433,6 +436,11 @@ def train(cfg: dict, log=print) -> int:
                     train_class_counts=ds.class_counts(n_classes).tolist() if cfg["data"]["kind"] == "bank" else None,
                     classes=list(D.TISSUES), label_note=LABEL_NOTE, world_size=world, created_utc=created,
                     updated_utc=now, resumed_from=start)
+        if cfg["data"]["kind"] == "bank":                     # DECISION-pseudo-labels.md: declare the label mix
+            prov["label_mix"] = ds.label_mix()
+            if ds.acq_stats:
+                prov["acquisition_stats"] = ds.acq_stats
+            prov["model_params"] = MD.n_params(net)
         _atomic_json(prov_path, prov)
         with open(rdir / "starts.jsonl", "a") as f:
             f.write(json.dumps(dict(time_utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), resumed_from=start,
@@ -449,12 +457,21 @@ def train(cfg: dict, log=print) -> int:
                                          persistent_workers=False, prefetch_factor=4 if nw else None)
     model.train()
     step, t0, seen, losses, code = start, time.time(), 0, [], 0
+    terms_log: dict = {}
     t_data, t_last = 0.0, time.time()
     for b in loader:
         t_data += time.time() - t_last
         x, sp, y = b["x"].to(device, non_blocking=True), b["spacing"].to(device), b["y"].to(device)
-        with torch.autocast(device.type, dtype=amp, enabled=amp is not None):
-            loss = lossf(as_heads(model(x, sp))["cls"].float(), y)
+        if dense:
+            with torch.autocast(device.type, dtype=amp, enabled=amp is not None):
+                heads = as_heads(model(x, sp))
+            tb = {k: b[k].to(device, non_blocking=True) for k in D.TARGET_KEYS if k in b}
+            loss, terms = LS.total(heads, dict(tb, y=y), cfg, cls_loss)
+            for k, v in terms.items():
+                terms_log.setdefault(k, []).append(float(v.detach()))
+        else:
+            with torch.autocast(device.type, dtype=amp, enabled=amp is not None):
+                loss = lossf(as_heads(model(x, sp))["cls"].float(), y)
         opt.zero_grad(set_to_none=True)
         if scaler is not None:
             scaler.scale(loss).backward()
@@ -481,11 +498,13 @@ def train(cfg: dict, log=print) -> int:
             rec = dict(step=step, loss=float(np.mean(losses)), lr=float(sched.get_last_lr()[0]),
                        samples_per_s=round(seen * world / max(el, 1e-9), 1), data_wait_frac=round(t_data / max(el, 1e-9), 3),
                        elapsed_s=round(el, 1))
+            for k, v in terms_log.items():
+                rec[f"loss_{k}"] = float(np.mean(v))
             if device.type == "cuda":
                 rec["max_mem_mib"] = round(torch.cuda.max_memory_allocated(device) / 2**20, 1)
             tracker.log(rec)
             log(json.dumps(rec))
-            losses = []
+            losses, terms_log = [], {}
         if main and (step % t["ckpt_every"] == 0 or step == t["steps"] or flag):
             save_checkpoint(rdir, step, net, opt, sched, scaler, cfg, int(t["keep_ckpts"]), ident, device)
         if world > 1 and (step % t["ckpt_every"] == 0 or flag):
@@ -498,13 +517,21 @@ def train(cfg: dict, log=print) -> int:
 
     if code == 0 and main:
         rep = {}
+        has_cls = "cls" in getattr(net, "heads", ("cls",))
         for which in cfg["data"]["eval_splits"] if cfg["data"]["kind"] == "bank" and cfg["data"]["task"] != "none" else ():
             eds = D.build(cfg, which)
-            rep[which] = evaluate(net, eds, device, t["eval_batch_size"], t["max_eval_rows"], amp)
-            log(f"eval {which}: n={rep[which]['n']} BA={rep[which]['balanced_accuracy']:.3f} "
-                f"(chance {rep[which]['chance_balanced_accuracy']:.3f}) macro-F1={rep[which]['macro_f1']:.3f} "
-                f"MCC={rep[which]['mcc']:.3f} macro PR-AUC={rep[which]['macro_pr_auc']:.3f} "
-                f"(floor {rep[which]['macro_pr_auc_floor']:.3f})")
+            rep[which] = evaluate(net, eds, device, t["eval_batch_size"], t["max_eval_rows"], amp) if has_cls else {}
+            if has_cls:
+                log(f"eval {which}: n={rep[which]['n']} BA={rep[which]['balanced_accuracy']:.3f} "
+                    f"(chance {rep[which]['chance_balanced_accuracy']:.3f}) macro-F1={rep[which]['macro_f1']:.3f} "
+                    f"MCC={rep[which]['mcc']:.3f} macro PR-AUC={rep[which]['macro_pr_auc']:.3f} "
+                    f"(floor {rep[which]['macro_pr_auc_floor']:.3f})")
+            if dense:
+                from . import dense_eval as DE
+                rep[which].update(DE.report(net, eds, device, amp, t["max_eval_rows"]))
+                dn = rep[which]["dense"]
+                log(f"eval {which} dense (consistency with rule targets, not accuracy): " + json.dumps(
+                    {k: {m: dn[k].get(m) for m in ("dice", "balanced_accuracy")} for k in ("tissue", "nuclei") if k in dn}))
         if rep:
             _atomic_json(rdir / "eval.json", dict(step=step, config_hash=chash, splits=rep))
     if gpu is not None:

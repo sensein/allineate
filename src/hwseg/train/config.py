@@ -46,10 +46,21 @@ DEFAULTS: dict = {
         "zarr_acquisitions": 2,               # number of train acquisitions to stream from
         "zarr_min_coverage": 0.2,             # resample a box until this fraction of voxels has data
         "zarr_cache_dir": "",                 # optional capped chunk cache (see hwseg.data.StreamedZarr)
+        # dense targets (issue #12, bank only; hwseg.train.targets): rule-made weak labels of source "program"
+        "dense": [],                          # any of tissue, nuclei; each needs the model head of the same name
+        "norm": "view",                       # view: the view's p01/p99; acquisition: per-slab tissue median and scale
+        "nuclei_stains": ["YO", "NN"],        # where the interim nuclei rule is valid (elsewhere weight 0)
+        "nuclei_max_voxel_um": 5.25,          # in-plane voxel limit for nuclei targets (4x levels 0-1, 15x 0-3)
+        "tissue_sigma_um": 50.0,              # smoothing of the tissue rule
+        "nuclei_rule": {},                    # overrides of hwseg.train.targets.NUCLEI_DEFAULTS (e.g. kappa)
+        "target_cache": 128,                  # views whose targets each worker keeps in memory
     },
     "augment": [],                            # list of {name, p, ...params}; see hwseg.train.augment.AUGMENTATIONS
     "model": {"name": "tiny3d", **MODEL_DEFAULTS["tiny3d"]},
-    "loss": {"class_weights": "none"},        # none | balanced (inverse train prevalence)
+    "loss": {"class_weights": "none",        # none | balanced (inverse train prevalence)
+             "head_weights": {},              # multipliers per loss term: cls, tissue, nuclei, dist (default 1)
+             "dice": True,                    # add a soft Dice term to the dense foreground losses (as nnU-Net)
+             "source_weights": {}},           # overrides of PseudoLabelPolicy.source_weight (human, pseudo, program...)
     "optim": {"lr": 1e-3, "weight_decay": 1e-4, "warmup_steps": 0, "schedule": "constant"},  # or cosine
     "train": {
         "steps": 100,
@@ -74,6 +85,16 @@ EVAL_SPLITS = ("heldout_subject", "heldout_slab")
 UNHASHED_KEYS = {"data": ("bank_dir", "manifest", "splits", "sha256sums", "assets", "zarr_base", "zarr_cache_dir",
                       "verify_shards"),
              "train": ("num_workers", "log_every", "stop_after_steps")}
+
+
+# Keys added after run identities existed (issue #12). At these defaults they leave the hash out, so configs written
+# before them (e.g. smoke.yaml) keep their hash and run directory; any other value enters the hash as usual.
+COMPAT_DEFAULTS = {"data": {"dense": [], "norm": "view", "nuclei_stains": ["YO", "NN"], "nuclei_max_voxel_um": 5.25,
+                            "tissue_sigma_um": 50.0, "nuclei_rule": {}},
+                   "loss": {"head_weights": {}, "dice": True, "source_weights": {}}}
+UNHASHED_KEYS["data"] = (*UNHASHED_KEYS["data"], "target_cache")
+DENSE = ("tissue", "nuclei")
+LOSS_TERMS = ("cls", "tissue", "nuclei", "dist")
 
 
 class ConfigError(ValueError):
@@ -169,6 +190,25 @@ def validate(cfg: dict) -> None:
             raise ConfigError(f"model.heads {m['heads']}: a non-empty subset of cls, tissue, nuclei")
         if any(len(s) != 3 for s in m["strides"]):
             raise ConfigError("model.strides: a list of [z, y, x] strides, or [] for the automatic plan")
+    bad = [k for k in d["dense"] if k not in DENSE]
+    if bad:
+        raise ConfigError(f"data.dense {bad}: choose from {list(DENSE)}")
+    if d["norm"] not in ("view", "acquisition"):
+        raise ConfigError("data.norm must be view or acquisition")
+    if (d["dense"] or d["norm"] == "acquisition") and d["kind"] != "bank":
+        raise ConfigError("data.dense and data.norm=acquisition need data.kind=bank")
+    heads = set(m["heads"]) if m["name"] == "unet3d" else {"cls"}
+    if set(d["dense"]) != heads - {"cls"}:
+        raise ConfigError(f"data.dense {d['dense']} must match the model's dense heads {sorted(heads - {'cls'})}")
+    if m["name"] == "unet3d" and "cls" in heads and d["task"] == "none":
+        raise ConfigError("model head cls needs data.task=tissue (or drop cls from model.heads)")
+    from ..labels import PseudoLabelPolicy
+    bad = [k for k in cfg["loss"]["head_weights"] if k not in LOSS_TERMS]
+    if bad:
+        raise ConfigError(f"loss.head_weights {bad}: terms are {list(LOSS_TERMS)}")
+    bad = [k for k in cfg["loss"]["source_weights"] if k not in PseudoLabelPolicy().source_weight]
+    if bad:
+        raise ConfigError(f"loss.source_weights {bad}: sources are {sorted(PseudoLabelPolicy().source_weight)}")
     if cfg["loss"]["class_weights"] not in ("none", "balanced"):
         raise ConfigError("loss.class_weights must be none or balanced")
     if cfg["optim"]["schedule"] not in ("constant", "cosine"):
@@ -189,6 +229,10 @@ def hashed_view(cfg: dict) -> dict:
     for sec, keys in UNHASHED_KEYS.items():
         for k in keys:
             out.get(sec, {}).pop(k, None)
+    for sec, kv in COMPAT_DEFAULTS.items():
+        for k, default in kv.items():
+            if sec in out and k in out[sec] and out[sec][k] == default:
+                del out[sec][k]
     return out
 
 

@@ -108,7 +108,8 @@ def test_model_defaults_match_constructors():
 
 
 def test_config_switches_model_section_and_builds(tmp_path):
-    cfg = C.load_config(None, ["model.name=unet3d", "model.width=4", "data.patch=[16, 64, 64]"])
+    cfg = C.load_config(None, ["model.name=unet3d", "model.width=4", "data.patch=[16, 64, 64]",
+                               "data.dense=[tissue, nuclei]"])
     assert cfg["model"] == {"name": "unet3d", "width": 4, "depth": 5, "max_width": 256, "spacing_input": False,
                             "heads": ["cls", "tissue", "nuclei"], "strides": []}      # no tiny3d keys carried over
     net = MD.build(cfg, 7)
@@ -120,7 +121,7 @@ def test_config_switches_model_section_and_builds(tmp_path):
     with pytest.raises(C.ConfigError, match="heads"):
         C.load_config(None, ["model.name=unet3d", "model.heads=[vessels]"])
     p = tmp_path / "u.yaml"
-    p.write_text("model: {name: unet3d, width: 8, strides: [[1, 2, 2], [2, 2, 2]]}\n")
+    p.write_text("model: {name: unet3d, width: 8, strides: [[1, 2, 2], [2, 2, 2]]}\ndata: {dense: [tissue, nuclei]}\n")
     net = MD.build(C.load_config(p), 7)
     assert net.strides == [(1, 2, 2), (2, 2, 2)] and net.widths == [8, 16, 32]
 
@@ -194,3 +195,186 @@ def test_synthseg_style_list_validates():
     assert y.shape == x.shape and np.isfinite(y).all() and "flip" in done
     with pytest.raises(C.ConfigError, match="unknown parameter"):
         C.load_config(None, ["augment=[{name: flip, targets: 1}]"])
+
+
+# ------------------------------------------------------------------------------------- targets on a synthetic bank
+
+MANIFEST = ROOT / "bank-manifests" / "v1" / "manifest.csv.gz"
+
+
+def _blobs(shape, sp, rng, n, amp=3.0, radius_um=3.0, half=64):
+    """n Gaussian blobs (physical radius) inside x < half; returns the image and the blob centres."""
+    out = np.zeros(shape, np.float32)
+    zz, yy, xx = np.indices(shape)
+    cs = []
+    for _ in range(n):
+        c = [rng.integers(2, shape[0] - 2), rng.integers(6, shape[1] - 6), rng.integers(6, half - 6)]
+        d2 = sum(((g - ci) * s) ** 2 for g, ci, s in zip((zz, yy, xx), c, sp))
+        out += amp * np.exp(-d2 / (2 * radius_um ** 2))
+        cs.append(c)
+    return out, cs
+
+
+@pytest.fixture(scope="module")
+def ybank(tmp_path_factory):
+    """Real manifest rows of one YO train acquisition and the two YO held-out acquisitions (centre 0 of cortex, edge
+    and empty, levels 0-6), with synthetic views: tissue (log intensity ~6) for x < 64, background (~2) beyond, and
+    bright blobs in the tissue at levels whose voxel is <= 5.25 um."""
+    from hwseg import snapshot as S
+    rows = S.read_manifest_csv_gz(MANIFEST)
+    shards = ("shards/shard-0029.npz", "shards/shard-0035.npz", "shards/shard-0032.npz")
+    keep = [r for r in rows if r["shard"] in shards and r["center_index"] == "0" and r["tissue"] in
+            ("cortex", "edge", "empty")]
+    d = tmp_path_factory.mktemp("ybank")
+    rng = np.random.default_rng(0)
+    by_shard, nblobs = {}, {}
+    for r in keep:
+        sp = np.array([float(r["voxel_z_um"]), float(r["voxel_y_um"]), float(r["voxel_x_um"])])
+        v = 2.0 + 0.1 * rng.standard_normal((16, 128, 128))
+        v[:, :, :64] += 4.0
+        if sp[2] <= 5.25:
+            b, cs = _blobs((16, 128, 128), sp, rng, 12)
+            v += b
+            nblobs[r["view_id"]] = len(cs)
+        by_shard.setdefault(r["shard"], {})[r["array_key"]] = v.astype(np.float16)
+        r["p01"], r["p99"] = "1.8", "7.0"
+    sums = []
+    for sh, arrs in by_shard.items():
+        p = d / sh
+        p.parent.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(p, **arrs)
+        import hashlib
+        sums.append(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {sh}")
+    (d / "SHA256SUMS").write_text("\n".join(sums) + "\n")
+    S.write_manifest_csv_gz(keep, d / "manifest.csv.gz")
+    return d, nblobs
+
+
+def ucfg(ybank, tmp_path, *over):
+    d, _ = ybank
+    base = {"data": {"bank_dir": str(d), "manifest": str(d / "manifest.csv.gz"), "sha256sums": str(d / "SHA256SUMS"),
+                     "patch": [8, 32, 32], "dense": ["tissue", "nuclei"], "norm": "acquisition"},
+            "model": {"name": "unet3d", "width": 4, "depth": 3, "max_width": 16},
+            "train": {"steps": 6, "batch_size": 4, "num_workers": 0, "amp": "none", "log_every": 2, "ckpt_every": 3},
+            "augment": [{"name": "flip", "p": 1.0}, {"name": "bias", "p": 0.5}, {"name": "gamma", "p": 0.5}],
+            "run": {"root": str(tmp_path / "runs"), "name": "u"}}
+    return C.load_config(None, [base, *[C.parse_override(o) for o in over]])
+
+
+def test_rule_targets_on_synthetic_views(ybank, tmp_path):
+    from hwseg.train import datasets as D
+    from hwseg.train import targets as T
+    ds = D.build(ucfg(ybank, tmp_path), "train")
+    st = next(iter(ds.acq_stats.values()))
+    assert 3.0 < st["threshold"] < 5.5 and abs(st["center"] - 6.0) < 0.5            # Otsu between 2 and 6
+    fine = [j for j, r in enumerate(ds.rows) if r["level"] == "0" and r["tissue"] == "cortex"][0]
+    arrays, weights = ds.view_targets(fine, instances=True)
+    tis = arrays["tissue"].astype(bool)
+    assert tis[:, :, :56].mean() > 0.99 and tis[:, :, 72:].mean() < 0.01             # the tissue half
+    assert weights == {"w_tissue": pytest.approx(0.1), "w_nuc": pytest.approx(0.1)}   # program weight (policy)
+    n = int(arrays["nuc_inst"].max())
+    assert 8 <= n <= 14 and not arrays["nuc_fg"][:, :, 72:].any()                    # ~12 blobs, none off tissue
+    dist = arrays["nuc_dist"].astype(np.float32)
+    assert dist.max() == pytest.approx(1.0, abs=1e-3) and dist.min() == 0 and not dist[arrays["nuc_fg"] == 0].any()
+    sp = D.spacing_of(ds.rows[fine])
+    dec = T.decode_instances(arrays["nuc_fg"].astype(np.float32), dist, sp)
+    from hwseg.labels import instance_agreement
+    assert instance_agreement(arrays["nuc_inst"], dec)["f1"] > 0.8                   # the decoder inverts the targets
+    coarse = [j for j, r in enumerate(ds.rows) if r["level"] == "4"][0]
+    assert ds.view_targets(coarse)[1]["w_nuc"] == 0.0                                 # 39 um voxels: outside the rule
+
+
+def test_policy_weight_matches_label_library():
+    from hwseg import labels as L
+    from hwseg.train import targets as T
+    doc = L.LabelDocument(L.VolumeRef(shape=(2, 2, 2), voxel_size_um=[1, 1, 1], origin_um=[0, 0, 0], level=0))
+    pol = L.PseudoLabelPolicy(min_confidence=0.3, exclude_tools=frozenset({"bad"}))
+    for prov in ({"source": "program", "tool": "t"}, {"source": "pseudo", "tool": "cellpose", "confidence": 0.5},
+                 {"source": "pseudo", "tool": "x", "confidence": 0.2}, {"source": "program", "tool": "bad"},
+                 {"source": "human", "annotator": "a"}):
+        pid = doc.add_provenance(**prov)
+        assert T.policy_weight(prov, pol) == pytest.approx(pol.prov_weights(doc)[pid]), prov
+
+
+def test_dense_items_are_deterministic_and_flip_with_the_image(ybank, tmp_path):
+    from hwseg.train import datasets as D
+    cfg = ucfg(ybank, tmp_path, "augment=[{name: flip, p: 1.0}]", "data.norm=view")
+    a, b = D.build(cfg, "train"), D.build(cfg, "train")
+    for i in range(12):
+        ia, ib = a[i], b[i]
+        for k in ("x", *D.TARGET_KEYS):
+            np.testing.assert_array_equal(ia[k], ib[k])
+            assert ia[k].shape[-3:] == (8, 32, 32)
+        x, t, w = ia["x"][0], ia["tissue"].astype(bool), ia["tissue_w"]
+        if t.any() and (~t).any():                                    # bright side and tissue side agree after flips
+            assert x[t].mean() > x[~t].mean() + 0.3
+        assert set(np.unique(w)) <= {0.0, np.float32(0.1)}
+    batch = D.collate([a[i] for i in range(3)])
+    assert batch["tissue"].shape == (3, 8, 32, 32) and batch["nuc_dist"].dtype == torch.float32
+
+
+def test_dense_losses_respect_weights():
+    from hwseg.train import losses as LS
+    t = torch.zeros(2, 4, 8, 8, dtype=torch.long)
+    t[:, :, :, :4] = 1
+    good = torch.stack([(1 - t) * 8.0 - 4, t * 8.0 - 4], 1).requires_grad_(True)
+    w = torch.full((2, 4, 8, 8), 0.1)
+    lo = LS.dense_terms({"tissue": good}, {"tissue": t, "tissue_w": w})["tissue"]
+    hi = LS.dense_terms({"tissue": -good}, {"tissue": t, "tissue_w": w})["tissue"]
+    assert lo.item() < 0.05 < 1.0 < hi.item()
+    z = LS.dense_terms({"tissue": -good}, {"tissue": t, "tissue_w": torch.zeros_like(w)})["tissue"]
+    assert z.item() == 0.0
+    z.backward()                                                     # zero but differentiable (stays in the graph)
+    assert good.grad is not None and float(good.grad.abs().sum()) == 0.0
+    # relative weights: human-weighted voxels dominate program-weighted ones
+    w2 = w.clone()
+    w2[:, :, :, :4] = 1.0
+    mixed = LS.dense_terms({"tissue": torch.zeros_like(good)}, {"tissue": t, "tissue_w": w2}, dice=False)["tissue"]
+    assert mixed.item() == pytest.approx(np.log(2), rel=1e-5)
+
+
+def test_dense_config_validation():
+    with pytest.raises(C.ConfigError, match="dense"):
+        C.load_config(None, ["model.name=unet3d", "data.dense=[tissue]"])           # nuclei head unsupervised
+    with pytest.raises(C.ConfigError, match="dense"):
+        C.load_config(None, ["data.dense=[tissue]"])                                # tiny3d has no dense head
+    with pytest.raises(C.ConfigError, match="norm"):
+        C.load_config(None, ["data.norm=slab"])
+    with pytest.raises(C.ConfigError, match="source_weights"):
+        C.load_config(None, ["loss.source_weights={robot: 1.0}"])
+    ok = C.load_config(None, ["model.name=unet3d", "model.heads=[tissue]", "data.dense=[tissue]"])
+    other = C.load_config(None, ["model.name=unet3d", "model.heads=[tissue]", "data.dense=[tissue]",
+                                 "data.norm=acquisition"])
+    assert C.config_hash(ok) != C.config_hash(other)                                  # compat keys hash when set
+
+
+def test_train_unet_end_to_end_and_resume(ybank, tmp_path):
+    import json
+
+    from hwseg.train.loop import EXIT_REQUEUE, latest_checkpoint, train
+    cfg = ucfg(ybank, tmp_path, "train.max_eval_rows=6", "run.id=straight")
+    assert train(cfg, log=lambda *a: None) == 0
+    rdir = C.run_dir(cfg)
+    prov = json.loads((rdir / "run.json").read_text())
+    mix = prov["label_mix"]
+    assert mix["tissue"]["source"] == "program" and mix["tissue"]["weight"] == pytest.approx(0.1)
+    assert mix["nuclei"]["tool"] == "hwseg.train.targets.nuclei_target" and len(prov["acquisition_stats"]) == 1
+    log = [json.loads(line) for line in (rdir / "metrics.jsonl").read_text().splitlines()]
+    assert all(np.isfinite(r[k]) for r in log for k in ("loss", "loss_cls", "loss_tissue", "loss_nuclei", "loss_dist"))
+    ev = json.loads((rdir / "eval.json").read_text())["splits"]
+    for which in ("heldout_subject", "heldout_slab"):
+        e = ev[which]
+        assert "balanced_accuracy" in e                                               # cls head report, as tiny3d
+        assert e["dense"]["kind"] == "consistency_not_accuracy" and e["dense"]["n_views"] == 6
+        assert 0 <= e["dense"]["tissue"]["dice"] <= 1
+        assert set(e["consistency"]["contrast"]["per_perturbation"]) >= {"gamma_0.6", "shift_+1", "bias_0.3"}
+        assert e["consistency"]["scale"]["per_level_pair"]
+    # interrupted and resumed run ends with the same weights (instance norm, CPU)
+    cut = ucfg(ybank, tmp_path, "train.max_eval_rows=2", "run.id=cut", "train.stop_after_steps=4",
+               "data.eval_splits=[heldout_slab]")                    # evaluation does not change the weights
+    assert train(cut, log=lambda *a: None) == EXIT_REQUEUE
+    assert train(cut, log=lambda *a: None) == 0
+    a = torch.load(latest_checkpoint(rdir), weights_only=True)["model"]
+    b = torch.load(latest_checkpoint(C.run_dir(cut)), weights_only=True)["model"]
+    for k in a:
+        torch.testing.assert_close(a[k], b[k], rtol=1e-5, atol=1e-6)

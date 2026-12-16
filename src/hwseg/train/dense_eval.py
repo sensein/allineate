@@ -1,0 +1,245 @@
+"""Dense evaluation of the U-Net on held-out bank views (issue #12), until the evaluation harness (#16) takes over.
+
+Nothing here is accuracy. There are no human labels yet, so:
+
+- ``evaluate_dense`` compares predictions with the rule-made targets (``hwseg.train.targets``) on whole held-out
+  views: voxel Dice/IoU/balanced accuracy for tissue and nuclei foreground, instance F1 at IoU 0.5 for nuclei, and
+  object density. It is reported as **consistency with the rule, not accuracy** (DECISION-pseudo-labels.md, point 4).
+- ``consistency`` needs no labels at all: (1) contrast consistency, the agreement of predictions on a view with
+  predictions on the same view after monotone intensity maps, a bias field and noise; (2) scale consistency, the
+  agreement of predictions for the same physical region seen at pyramid levels L and L+1 (every bank centre is
+  stored at levels 0-6): tissue Dice and tissue-fraction difference, and the ratio of nuclei densities."""
+from __future__ import annotations
+
+import numpy as np
+
+from ..labels import instance_agreement
+from . import augment as A
+from . import targets as T
+
+NOTE = ("Consistency with the rule-made targets of hwseg.train.targets (weak labels of source program), not accuracy: "
+        "there are no human labels yet.")
+
+
+def _pad_to(x, multiple):
+    """Edge-pad to a multiple of the strides, with more than one bottleneck voxel (instance norm needs it)."""
+    size = [max(-(-n // m) * m, m) for n, m in zip(x.shape, multiple)]
+    if all(s == m for s, m in zip(size, multiple)):
+        size[-1] *= 2
+    return np.pad(x, [(0, s - n) for s, n in zip(size, x.shape)], mode="edge")
+
+
+def predict(net, x, spacing_um, device, amp=None):
+    """Probabilities for one normalised view ``x`` (z, y, x): ``tissue`` (P(tissue)), ``nuc_fg``, ``nuc_dist``,
+    ``cls`` (stratum probabilities). The view is edge-padded to a multiple of the network's strides."""
+    import torch
+    mult = tuple(getattr(net, "multiple", (1, 1, 1)))
+    xp = _pad_to(np.asarray(x, np.float32), mult)
+    sp = torch.from_numpy(np.log2(np.asarray(spacing_um, np.float32))[None]).to(device)
+    was = net.training
+    net.eval()
+    with torch.no_grad(), torch.autocast(device.type, dtype=amp, enabled=amp is not None):
+        out = net(torch.from_numpy(xp[None, None]).to(device), sp)
+    net.train(was)
+    out = out if isinstance(out, dict) else {"cls": out}
+    crop = (0, *[slice(0, n) for n in x.shape])
+    res = {}
+    if "tissue" in out:
+        res["tissue"] = out["tissue"].float().softmax(1)[:, 1].cpu().numpy()[crop]
+    if "nuclei" in out:
+        s = torch.sigmoid(out["nuclei"].float()).cpu().numpy()
+        res["nuc_fg"], res["nuc_dist"] = s[:, 0][crop], s[:, 1][crop]
+    if "cls" in out:
+        res["cls"] = out["cls"].float().softmax(1)[0].cpu().numpy()
+    return res
+
+
+def binary_report(tp, fp, fn, tn):
+    tp, fp, fn, tn = (int(v) for v in (tp, fp, fn, tn))
+    n = tp + fp + fn + tn
+    pos, neg = tp + fn, fp + tn
+
+    def div(a, b):
+        return float(a / b) if b else None
+    rec, spec = div(tp, pos), div(tn, neg)
+    return {"n_voxels": n, "prevalence_target": div(pos, n), "prevalence_pred": div(tp + fp, n),
+            "dice": div(2 * tp, 2 * tp + fp + fn), "iou": div(tp, tp + fp + fn), "precision": div(tp, tp + fp),
+            "recall": rec, "specificity": spec,
+            "balanced_accuracy": (rec + spec) / 2 if rec is not None and spec is not None else None}
+
+
+def _counts(p, t):
+    return np.array([(p & t).sum(), (p & ~t).sum(), (~p & t).sum(), (~p & ~t).sum()], np.int64)
+
+
+def pick(ds, max_views=0):
+    """All rows, or a deterministic subsample stratified over (stain, level)."""
+    n = len(ds.rows)
+    if not max_views or max_views >= n:
+        return list(range(n))
+    by: dict = {}
+    for j, r in enumerate(ds.rows):
+        by.setdefault((r["stain"], int(r["level"])), []).append(j)
+    out, groups = [], [by[k] for k in sorted(by)]
+    while len(out) < max_views:
+        for g in groups:
+            if g and len(out) < max_views:
+                out.append(g.pop(0))
+    return sorted(out)
+
+
+def evaluate_dense(net, ds, device, amp=None, max_views=0):
+    """Whole-view predictions against the rule-made targets on rows of ``ds`` (consistency, not accuracy)."""
+    tis, tis_lv, nuc, nuc_lv = np.zeros(4, np.int64), {}, np.zeros(4, np.int64), {}
+    inst = {"matched": 0, "unmatched_rule": 0, "unmatched_model": 0}
+    frac, dens = [], []
+    idx = pick(ds, max_views)
+    for j in idx:
+        x, arrays, weights, sp = ds.full_view(j)
+        pred, lv = predict(net, x, sp, device, amp), str(int(ds.rows[j]["level"]))
+        m = arrays["present"] > 0
+        if "tissue" in pred and "tissue" in arrays and m.any():
+            c = _counts(pred["tissue"][m] > 0.5, arrays["tissue"][m] > 0)
+            tis += c
+            tis_lv[lv] = tis_lv.get(lv, 0) + c
+            frac.append(abs(float((pred["tissue"][m] > 0.5).mean()) - float((arrays["tissue"][m] > 0).mean())))
+        if "nuc_fg" in pred and weights.get("w_nuc", 0) > 0 and m.any():
+            c = _counts(pred["nuc_fg"][m] > 0.5, arrays["nuc_fg"][m] > 0)
+            nuc += c
+            nuc_lv[lv] = nuc_lv.get(lv, 0) + c
+            ip = T.decode_instances(pred["nuc_fg"], pred["nuc_dist"], sp)
+            ag = instance_agreement(arrays["nuc_inst"], ip)
+            inst["matched"] += ag["matched"]
+            inst["unmatched_rule"] += ag["unmatched_a"]
+            inst["unmatched_model"] += ag["unmatched_b"]
+            vol = float(np.prod(np.asarray(x.shape) * sp)) * 1e-9
+            dens.append((ag["n_a"] / vol, ag["n_b"] / vol))
+    out = {"kind": "consistency_not_accuracy", "note": NOTE, "n_views": len(idx)}
+    if tis.sum():
+        out["tissue"] = dict(binary_report(*tis), per_level_dice={k: binary_report(*v)["dice"] for k, v in
+                                                                  sorted(tis_lv.items())},
+                             mean_abs_fraction_diff=float(np.mean(frac)) if frac else None)
+    if nuc.sum():
+        tp, fp, fn = inst["matched"], inst["unmatched_model"], inst["unmatched_rule"]
+        d = np.asarray(dens)
+        out["nuclei"] = dict(binary_report(*nuc), per_level_dice={k: binary_report(*v)["dice"] for k, v in
+                                                                  sorted(nuc_lv.items())},
+                             n_views=len(dens), instances=dict(inst, f1_iou50=2 * tp / (2 * tp + fp + fn) if tp + fp + fn
+                                                               else None),
+                             density_per_mm3_rule_median=float(np.median(d[:, 0])),
+                             density_per_mm3_model_median=float(np.median(d[:, 1])))
+    return out
+
+
+# ---------------------------------------------------------------------------------------------- consistency
+
+
+def _perturbations(seed):
+    """Monotone intensity maps (on the normalised view), a bias field and noise. Fixed, seeded."""
+    def gamma(g):
+        def f(x, sp):
+            lo, hi = float(x.min()), float(x.max())
+            return x if hi - lo < 1e-6 else (((x - lo) / (hi - lo)) ** g * (hi - lo) + lo).astype(np.float32)
+        return f
+    return {"gamma_0.6": gamma(0.6), "gamma_1.6": gamma(1.6),
+            "scale_0.7": lambda x, sp: (x * 0.7).astype(np.float32), "scale_1.4": lambda x, sp: (x * 1.4).astype(np.float32),
+            "shift_-1": lambda x, sp: (x - 1.0).astype(np.float32), "shift_+1": lambda x, sp: (x + 1.0).astype(np.float32),
+            "noise_0.1": lambda x, sp: A.noise(x, np.random.default_rng(seed), sp, sigma=(0.1, 0.1)),
+            "bias_0.3": lambda x, sp: A.bias(x, np.random.default_rng(seed), sp, sigma=(0.3, 0.3), scale_um=(500, 500))}
+
+
+def _dice(a, b):
+    s = int(a.sum()) + int(b.sum())
+    return 2 * int((a & b).sum()) / s if s else 1.0
+
+
+def contrast_consistency(net, ds, device, amp=None, max_views=40, seed=0):
+    idx = pick(ds, max_views)
+    res: dict = {}
+    for j in idx:
+        x, arrays, weights, sp = ds.full_view(j)
+        base = predict(net, x, sp, device, amp)
+        m = arrays["present"] > 0 if "present" in arrays else np.ones(x.shape, bool)
+        nb = int(T.decode_instances(base["nuc_fg"], base["nuc_dist"], sp).max()) \
+            if "nuc_fg" in base and weights.get("w_nuc", 0) > 0 else None
+        for name, f in _perturbations(seed + j).items():
+            p = predict(net, f(x, sp), sp, device, amp)
+            r = res.setdefault(name, {"tissue_dice": [], "nuclei_fg_dice": [], "nuclei_count_ratio": []})
+            if "tissue" in p:
+                r["tissue_dice"].append(_dice(base["tissue"][m] > 0.5, p["tissue"][m] > 0.5))
+            if nb is not None:
+                r["nuclei_fg_dice"].append(_dice(base["nuc_fg"][m] > 0.5, p["nuc_fg"][m] > 0.5))
+                n = int(T.decode_instances(p["nuc_fg"], p["nuc_dist"], sp).max())
+                if nb > 0:
+                    r["nuclei_count_ratio"].append(n / nb)
+    return {"n_views": len(idx), "per_perturbation": {
+        k: {m: (float(np.mean(v)) if m != "nuclei_count_ratio" else float(np.median(v))) if v else None
+            for m, v in r.items()} for k, r in res.items()},
+        "note": "agreement of predictions with themselves after the perturbation (no labels); count ratio = median "
+                "perturbed / unperturbed nuclei count"}
+
+
+def _origin(r):
+    return np.array([float(r["origin_z_um"]), float(r["origin_y_um"]), float(r["origin_x_um"])])
+
+
+def scale_consistency(net, ds, device, amp=None, max_pairs=60):
+    """Level L view vs the same region inside the level L+1 view of the same centre (2x block mean of level L)."""
+    by: dict = {}
+    for j, r in enumerate(ds.rows):
+        by.setdefault((r["shard"], r["tissue"], r["center_index"]), {})[int(r["level"])] = j
+    pairs = sorted((lv, c[lv], c[lv + 1]) for c in by.values() for lv in c if lv + 1 in c)
+    if max_pairs and len(pairs) > max_pairs:                  # spread over level pairs
+        keep = []
+        for lv in sorted({p[0] for p in pairs}):
+            keep += [p for p in pairs if p[0] == lv][: max(1, max_pairs // 6)]
+        pairs = keep
+    res: dict = {}
+
+    def get(j):
+        x, arrays, weights, sp = ds.full_view(j)
+        return predict(net, x, sp, device, amp), arrays, weights, sp
+    for lv, j0, j1 in pairs:
+        p0, a0, w0, sp0 = get(j0)
+        p1, a1, w1, sp1 = get(j1)
+        off = np.round((_origin(ds.rows[j0]) - _origin(ds.rows[j1])) / sp1).astype(int)
+        size = [n // 2 for n in p0["tissue"].shape] if "tissue" in p0 else [n // 2 for n in a0["present"].shape]
+        if (off < 0).any() or any(o + s > n for o, s, n in zip(off, size, a1["present"].shape)):
+            continue
+        sl = tuple(slice(o, o + s) for o, s in zip(off, size))
+        r = res.setdefault(f"{lv}-{lv + 1}", {"tissue_dice": [], "tissue_fraction_abs_diff": [],
+                                              "nuclei_density_ratio": [], "rule_nuclei_density_ratio": []})
+        z, y, x = (2 * s for s in size)
+        if "tissue" in p0:
+            down = p0["tissue"][:z, :y, :x].reshape(size[0], 2, size[1], 2, size[2], 2).mean(axis=(1, 3, 5))
+            m = (a1["present"][sl] > 0) & (a0["present"][:z, :y, :x].reshape(size[0], 2, size[1], 2, size[2], 2)
+                                           .min(axis=(1, 3, 5)) > 0)
+            if m.any():
+                a, b = down[m] > 0.5, p1["tissue"][sl][m] > 0.5
+                r["tissue_dice"].append(_dice(a, b))
+                r["tissue_fraction_abs_diff"].append(abs(float(a.mean()) - float(b.mean())))
+        if "nuc_fg" in p0 and w0.get("w_nuc", 0) > 0 and w1.get("w_nuc", 0) > 0:
+            vol0 = float(np.prod(np.asarray(p0["nuc_fg"].shape) * sp0))
+            vol1 = float(np.prod(np.asarray(size) * sp1))
+            n0 = int(T.decode_instances(p0["nuc_fg"], p0["nuc_dist"], sp0).max())
+            n1 = len(np.unique(T.decode_instances(p1["nuc_fg"], p1["nuc_dist"], sp1)[sl])) - 1
+            if n0 > 0:
+                r["nuclei_density_ratio"].append((n1 / vol1) / (n0 / vol0))
+            t0, t1 = int(a0["nuc_inst"].max()), len(np.unique(a1["nuc_inst"][sl])) - 1
+            if t0 > 0:
+                r["rule_nuclei_density_ratio"].append((t1 / vol1) / (t0 / vol0))
+    out = {}
+    for k, r in sorted(res.items()):
+        out[k] = {"n_pairs": len(r["tissue_dice"]) or len(r["nuclei_density_ratio"])}
+        for m, v in r.items():
+            out[k][m] = (float(np.median(v)) if "ratio" in m else float(np.mean(v))) if v else None
+    return {"per_level_pair": out, "note": "same physical region at levels L and L+1 (no labels); density ratios are "
+            "medians of (density at L+1) / (density at L): 1 is consistent. The rule's own ratio is given for reference."}
+
+
+def report(net, ds, device, amp=None, max_views=0):
+    """Dense and consistency sections of eval.json. ``max_views`` (train.max_eval_rows) caps every part; 0 means all
+    views for the rule comparison, 40 views for contrast consistency and 60 level pairs for scale consistency."""
+    return {"dense": evaluate_dense(net, ds, device, amp, max_views),
+            "consistency": {"contrast": contrast_consistency(net, ds, device, amp, max_views or 40),
+                            "scale": scale_consistency(net, ds, device, amp, max_views or 60)}}
