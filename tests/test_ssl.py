@@ -79,6 +79,11 @@ def test_masked_mse_counts_only_weighted_voxels():
     mean = tt.mean(dim=(1, 2, 3), keepdim=True).expand_as(tt)
     assert float(SSL.relative_error(mean, tt, ones)) == pytest.approx(1.0, abs=1e-5)
     assert float(SSL.relative_error(tt, tt, ones)) == pytest.approx(0.0, abs=1e-6)
+    z = SSL.standardize(tt, ones)                                        # per-crop offset and scale removed
+    torch.testing.assert_close(z, SSL.standardize(3.0 * tt - 7.0, ones), rtol=1e-4, atol=1e-4)
+    torch.testing.assert_close(z.mean(dim=(1, 2, 3)), torch.zeros(3), rtol=0, atol=1e-5)
+    flat = SSL.standardize(torch.full((1, 2, 2, 2), 5.0) + 1e-3 * torch.randn(1, 2, 2, 2), torch.ones(1, 2, 2, 2))
+    assert float(flat.abs().max()) < 0.1                                 # the scale floor keeps flat crops small
 
 
 def test_info_nce_rewards_matching_pairs():

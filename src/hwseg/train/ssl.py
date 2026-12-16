@@ -311,16 +311,38 @@ def masked_mse(pred, target, w):
     return ((pred - target) ** 2 * w).sum() / s.clamp(min=1e-6)
 
 
-def relative_error(pred, target, w):
-    """MSE over weighted voxels divided by the target's variance over the same voxels, per sample, then averaged:
-    1 is what predicting each sample's mean would score, 0 is perfect."""
+NORM_FLOOR = 0.1                                               # floor of the per-sample scale (normalised units)
+
+
+def standardize(t, w, floor=NORM_FLOOR):
+    """Each sample's target minus the mean of its ``w``-weighted voxels, divided by their standard deviation (floored).
+    unet3d's first instance norm removes a crop's offset and scale, so the network cannot predict absolute
+    intensities; it is asked for the crop's standardised intensities instead (as MAE's normalised-pixel loss)."""
+    mu, sd = crop_stats(t, w, floor)
+    return (t - mu) / sd
+
+
+def crop_stats(t, w, floor=NORM_FLOOR):
+    """Per-sample mean and floored standard deviation of the ``w``-weighted voxels of ``t`` (B, ...)."""
+    dims = tuple(range(1, t.dim()))
+    s = w.sum(dim=dims, keepdim=True).clamp(min=1.0)
+    mu = (t * w).sum(dim=dims, keepdim=True) / s
+    return mu, (((t - mu) ** 2 * w).sum(dim=dims, keepdim=True) / s).sqrt().clamp(min=floor)
+
+
+def error_sums(pred, target, w):
+    """(sum of squared errors, sum of squared deviations from each sample's weighted mean) over weighted voxels."""
     dims = tuple(range(1, target.dim()))
-    s = w.sum(dim=dims).clamp(min=1e-6)
-    mse = ((pred - target) ** 2 * w).sum(dim=dims) / s
-    mu = (target * w).sum(dim=dims, keepdim=True) / s.view(-1, *[1] * len(dims))
-    var = ((target - mu) ** 2 * w).sum(dim=dims) / s
-    ok = (w.sum(dim=dims) > 0) & (var > 1e-6)
-    return (mse[ok] / var[ok]).mean() if ok.any() else torch.zeros((), device=target.device)
+    s = w.sum(dim=dims, keepdim=True).clamp(min=1e-6)
+    mu = (target * w).sum(dim=dims, keepdim=True) / s
+    return float(((pred - target) ** 2 * w).sum()), float(((target - mu) ** 2 * w).sum())
+
+
+def relative_error(pred, target, w):
+    """Pooled over the batch: squared error over the weighted voxels divided by the target's squared deviation from
+    each sample's mean of those voxels. 1 is what predicting that mean would score, 0 is perfect."""
+    num, den = error_sums(pred, target, w)
+    return torch.tensor(num / max(den, 1e-6))
 
 
 def info_nce(za, zb, temperature=0.1):
@@ -339,7 +361,8 @@ def info_nce(za, zb, temperature=0.1):
 def step_loss(model, b, cfg, device, amp=None):
     """(loss, {term: value}) of one SSL batch. Terms: ``recon`` (hidden voxels), ``visible`` (when
     ssl.visible_weight > 0), ``contrast`` (pairs, ssl.contrast_weight > 0); logged only: ``recon_rel`` (relative
-    error of the hidden voxels, 1 = predicting the mean) and ``xscale_acc`` (partner retrieval accuracy)."""
+    error of the hidden voxels, 1 = predicting each crop's mean) and ``xscale_acc`` (partner retrieval accuracy).
+    With ssl.norm_target the target is standardised per crop over its visible voxels with data."""
     s = cfg["ssl"]
     pairs = "xb" in b
 
@@ -347,6 +370,8 @@ def step_loss(model, b, cfg, device, amp=None):
         v = torch.cat([b[k + "a"], b[k + "b"]]) if pairs else b[k + "a"]
         return v.to(device, non_blocking=True)
     x, t, wm, wv, sp = cat("x"), cat("target"), cat("w_mask"), cat("w_vis"), cat("spacing")
+    if s["norm_target"]:
+        t = standardize(t, wv)
     with torch.autocast(device.type, dtype=amp, enabled=amp is not None):
         out = model(x, sp)
     rec = out["recon"].float()[:, 0]
@@ -397,37 +422,68 @@ def load_init(net, path, parts=("enc", "dec"), log=print):
 # --------------------------------------------------------------------------------------------- held-out check
 
 
-def evaluate(net, ds, device, amp=None, batch_size=16, max_rows=0):
+def blur_fill(x, w_vis, sigma=(2.0, 4.0, 4.0)):
+    """Baseline in-painting: hidden voxels filled by a Gaussian-weighted mean of the visible voxels with data
+    (normalised convolution), per sample of a (B, z, y, x) array."""
+    from scipy.ndimage import gaussian_filter
+    out = np.empty_like(x)
+    for k in range(x.shape[0]):
+        num = gaussian_filter(x[k] * w_vis[k], sigma, mode="constant")
+        den = gaussian_filter(w_vis[k], sigma, mode="constant")
+        mu = float((x[k] * w_vis[k]).sum() / max(w_vis[k].sum(), 1.0))
+        out[k] = np.where(den > 1e-3, num / np.maximum(den, 1e-6), mu)
+    return out
+
+
+def evaluate(net, ds, device, amp=None, batch_size=16, max_rows=0, norm_target=True):
     """Label-free check of an SSL network on held-out views (one deterministic sample per row): relative error of the
-    hidden voxels overall and per level, and partner retrieval accuracy for pairs (in batches of ``batch_size``).
-    Nothing here is selected on; it shows whether the objective transfers to the held-out subject and slab."""
+    hidden voxels, pooled overall and per level, next to the same error of a blur fill of the visible voxels
+    (``blur_fill``), and partner retrieval accuracy for pairs (in batches of ``batch_size``). Nothing here is
+    selected on; it shows whether the objective transfers to the held-out subject and slab."""
     idx = list(range(len(ds))) if not max_rows or max_rows >= len(ds) else \
         list(np.linspace(0, len(ds) - 1, int(max_rows)).round().astype(int))
     was = net.training
     net.eval()
-    rel, lv_rel, acc = [], {}, []
+    sums: dict = {}
+    acc, n_samples = [], 0
     with torch.no_grad():
         for s in range(0, len(idx), batch_size):
             b = collate([ds[i] for i in idx[s:s + batch_size]])
             pairs = "xb" in b
-            x = torch.cat([b["xa"], b["xb"]]) if pairs else b["xa"]
-            sp = torch.cat([b["spacinga"], b["spacingb"]]) if pairs else b["spacinga"]
-            t = torch.cat([b["targeta"], b["targetb"]]) if pairs else b["targeta"]
-            w = torch.cat([b["w_maska"], b["w_maskb"]]) if pairs else b["w_maska"]
+
+            def cat(k, b=b, pairs=pairs):
+                return torch.cat([b[k + "a"], b[k + "b"]]) if pairs else b[k + "a"]
+            x, t, wm, wv, sp = cat("x"), cat("target"), cat("w_mask"), cat("w_vis"), cat("spacing")
+            fill = torch.from_numpy(blur_fill(x[:, 0].numpy(), wv.numpy()))
+            if norm_target:
+                mu, sd = crop_stats(t, wv)
+                fill, t = (fill - mu) / sd, (t - mu) / sd
             with torch.autocast(device.type, dtype=amp, enabled=amp is not None):
                 out = net(x.to(device), sp.to(device))
             rec = out["recon"].float()[:, 0].cpu()
             rows = list(b["row"].tolist()) + (list(b["row_b"].tolist()) if pairs else [])
+            n_samples += len(rows)
             for k, j in enumerate(rows):
-                e = float(relative_error(rec[k:k + 1], t[k:k + 1], w[k:k + 1]))
-                rel.append(e)
-                lv_rel.setdefault(str(ds.rows[j]["level"]), []).append(e)
+                sl = slice(k, k + 1)
+                for key in ("all", str(ds.rows[j]["level"])):
+                    a = sums.setdefault(key, np.zeros(3))
+                    num, den = error_sums(rec[sl], t[sl], wm[sl])
+                    a += [num, den, error_sums(fill[sl], t[sl], wm[sl])[0]]
             if pairs and "emb" in out and len(b["row"]) > 1:
                 n = b["xa"].shape[0]
                 acc.append(float(info_nce(out["emb"][:n], out["emb"][n:], 0.1)[1]))
     net.train(was)
-    return {"kind": "self_supervised_check", "n_samples": len(rel), "recon_rel": float(np.mean(rel)) if rel else None,
-            "recon_rel_per_level": {k: float(np.mean(v)) for k, v in sorted(lv_rel.items())},
+
+    def rel(a, i):
+        return float(a[i] / a[1]) if a[1] > 0 else None
+    lv = {k: v for k, v in sorted(sums.items()) if k != "all"}
+    return {"kind": "self_supervised_check", "n_samples": n_samples,
+            "recon_rel": rel(sums["all"], 0) if "all" in sums else None,
+            "blur_fill_rel": rel(sums["all"], 2) if "all" in sums else None,
+            "recon_rel_per_level": {k: rel(v, 0) for k, v in lv.items()},
+            "blur_fill_rel_per_level": {k: rel(v, 2) for k, v in lv.items()},
             "xscale_acc": float(np.mean(acc)) if acc else None, "batch_size": batch_size,
-            "note": "relative error of hidden voxels (1 = predicting each sample's mean); xscale_acc: top-1 retrieval of "
-                    "the same centre at the adjacent level among the batch (chance about 1/(2*batch_size-1))."}
+            "note": "pooled relative error of hidden voxels (1 = predicting each crop's mean of them; targets "
+                    "standardised per crop when ssl.norm_target); blur_fill_rel: the same for a Gaussian-weighted fill "
+                    "from the visible voxels (a baseline that knows nothing); xscale_acc: top-1 retrieval of the same "
+                    "centre at the adjacent level among the batch (chance about 1/(2*batch_size-1))."}
