@@ -36,6 +36,29 @@ function planeAxis(normal, displayIdx, names, tol = 1e-3) {
 var toLevelCoord = (g, off, f) => (g - off) / f - 0.5;
 var toLevelIndex = (g, off, f) => Math.floor((g - off) / f);
 var fromLevelCoord = (v, off, f) => (v + 0.5) * f + off;
+function fractionalTransform(off, f, spUm) {
+  const fr = [2, 1, 0].map((a) => {
+    const q = (off[a] ?? 0) / f;
+    return q - Math.round(q);
+  });
+  if (fr.every((v) => Math.abs(v) < 1e-9)) return null;
+  const m = (a) => [(spUm[a] ?? 1) * 1e-6, "m"];
+  return {
+    outputDimensions: { x: m(2), y: m(1), z: m(0) },
+    matrix: [
+      [1, 0, 0, fr[0]],
+      [0, 1, 0, fr[1]],
+      [0, 0, 1, fr[2]]
+    ]
+  };
+}
+function outlineSkipReason(m, tasks) {
+  if (m.loaded) return "loaded from a label file";
+  if (typeof m.task !== "string" || !Object.prototype.hasOwnProperty.call(tasks, m.task)) return "unknown label set";
+  if (typeof m.cls !== "number" || !tasks[m.task].includes(m.cls)) return "class not allowed in its label set";
+  if (m.mode !== "add" && m.mode !== "subtract") return "unknown stroke mode";
+  return null;
+}
 function pathToPlane(points, axis, dimIdx, off, f) {
   if (!points.length) return { index: 0, vertices: [] };
   const [pa, pb] = inPlaneAxes(axis);
@@ -177,8 +200,10 @@ export {
   constantAxis,
   countLabels,
   displayToGlobal,
+  fractionalTransform,
   fromLevelCoord,
   inPlaneAxes,
+  outlineSkipReason,
   pathToPlane,
   planeAxis,
   renderBox,

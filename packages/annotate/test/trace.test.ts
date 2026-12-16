@@ -4,6 +4,8 @@ import {
   constantAxis,
   countLabels,
   displayToGlobal,
+  fractionalTransform,
+  outlineSkipReason,
   fromLevelCoord,
   inPlaneAxes,
   pathToPlane,
@@ -175,5 +177,29 @@ describe('TraceStore', () => {
     expect(s.tasks()).toEqual(['regions', 'tissue']);
     s.clear('tissue');
     expect(s.tasks()).toEqual(['regions']);
+  });
+});
+
+describe('layer placement and link outlines', () => {
+  it('translates a rounded voxel offset by its fractional rest, in level voxels', () => {
+    expect(fractionalTransform([0, 64, 128], 32, [6, 3, 3])).toBeNull();
+    const t = fractionalTransform([10, 50, 75], 32, [6, 3.2, 3])!;
+    // x: 75 / 32 = 2.34 -> rounded 2, rest 0.34; y: 50 / 32 = 1.5625 -> 2, rest -0.4375; z: 10 / 32 -> 0, rest 0.3125
+    expect(t.matrix.map((r) => r[3])).toEqual([75 / 32 - 2, 50 / 32 - 2, 10 / 32]);
+    expect(t.outputDimensions).toEqual({ x: [3e-6, 'm'], y: [3.2e-6, 'm'], z: [6e-6, 'm'] });
+    // a level-voxel index i at voxel_offset round(off / f) plus the rest lands at the exact global place i f + off
+    const vo = Math.round(75 / 32);
+    expect((5 + vo + t.matrix[0]![3]!) * 32).toBeCloseTo(5 * 32 + 75, 9);
+  });
+  it('fills only whitelisted outlines from a link', () => {
+    const T = { regions: [5, 6, 1, 254, 255] };
+    expect(outlineSkipReason({ task: 'regions', cls: 5, mode: 'add' }, T)).toBeNull();
+    expect(outlineSkipReason({ task: 'regions', cls: 5, mode: 'subtract' }, T)).toBeNull();
+    expect(outlineSkipReason({ task: 'cells', cls: 2, mode: 'add' }, T)).toMatch(/label set/);
+    expect(outlineSkipReason({ task: 'constructor', cls: 5, mode: 'add' }, T)).toMatch(/label set/);
+    expect(outlineSkipReason({ task: 'regions', cls: 9, mode: 'add' }, T)).toMatch(/class/);
+    expect(outlineSkipReason({ task: 'regions', cls: '5', mode: 'add' }, T)).toMatch(/class/);
+    expect(outlineSkipReason({ task: 'regions', cls: 5, mode: 'paint' }, T)).toMatch(/mode/);
+    expect(outlineSkipReason({ task: 'regions', cls: 255, mode: 'add', loaded: 1 }, T)).toMatch(/loaded/);
   });
 });

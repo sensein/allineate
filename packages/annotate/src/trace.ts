@@ -67,6 +67,49 @@ export const toLevelIndex = (g: number, off: number, f: number): number => Math.
 export const fromLevelCoord = (v: number, off: number, f: number): number => (v + 0.5) * f + off;
 
 /**
+ * Neuroglancer source transform that puts a level-`f` volume whose voxel_offset was rounded (round(off / f), per axis) at its
+ * exact place: the fractional rest of off / f, in level voxels, as a translation. `off` (z, y, x) is the image's level-0 voxel
+ * translation and `spUm` (z, y, x) the level's voxel size in micrometres (the resolution the layer's info declares).
+ * null when every offset is a whole number of level voxels (e.g. the stitched virtual slab).
+ */
+export function fractionalTransform(
+  off: ArrayLike<number>,
+  f: number,
+  spUm: ArrayLike<number>,
+): { outputDimensions: Record<string, [number, string]>; matrix: number[][] } | null {
+  const fr = [2, 1, 0].map((a) => {
+    const q = (off[a] ?? 0) / f;
+    return q - Math.round(q);
+  });
+  if (fr.every((v) => Math.abs(v) < 1e-9)) return null;
+  const m = (a: number): [number, string] => [(spUm[a] ?? 1) * 1e-6, 'm'];
+  return {
+    outputDimensions: { x: m(2), y: m(1), z: m(0) },
+    matrix: [
+      [1, 0, 0, fr[0]!],
+      [0, 1, 0, fr[1]!],
+      [0, 0, 1, fr[2]!],
+    ],
+  };
+}
+
+/**
+ * Whether an outline's stored description (from a shared link) may be filled: its task and class must be ones tracing can
+ * paint, its mode add or subtract, and it must not come from a loaded label document (those were never rasterized by the
+ * viewer; their voxels travel in the exported JSON, not in links). Returns the reason to skip it, or null.
+ */
+export function outlineSkipReason(
+  m: { task?: unknown; cls?: unknown; mode?: unknown; loaded?: unknown },
+  tasks: Record<string, readonly number[]>,
+): string | null {
+  if (m.loaded) return 'loaded from a label file';
+  if (typeof m.task !== 'string' || !Object.prototype.hasOwnProperty.call(tasks, m.task)) return 'unknown label set';
+  if (typeof m.cls !== 'number' || !tasks[m.task]!.includes(m.cls)) return 'class not allowed in its label set';
+  if (m.mode !== 'add' && m.mode !== 'subtract') return 'unknown stroke mode';
+  return null;
+}
+
+/**
  * Global points (one per pointer sample, each with x, y, z at `dimIdx`) on a plane normal to `axis` -> the plane index and
  * the polygon vertices [a, b] in level voxel coordinates. Consecutive duplicates (same voxel position) are dropped.
  */
@@ -130,6 +173,8 @@ export interface Edit {
   };
   /** blocks from a loaded document: the provenance record of their voxels */
   prov?: Record<string, unknown>;
+  /** edits that came from a loaded label document (the id of that document in the session) */
+  loaded?: number;
 }
 
 /** A filled plane mask -> an edit. mask is h x w (rows a, columns b) at in-plane offset (a0, b0) on plane `index`. */

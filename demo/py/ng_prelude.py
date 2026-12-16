@@ -165,10 +165,12 @@ ng.util = util
 # ---- freehand tracing (issue #21): the viewer records an outline on a plane; these turn it into voxels -------------------
 # Everything here is plain numpy and can be redefined in the Python panel, e.g. `ng.trace.fill = my_fill`: the viewer calls
 # ng.trace.fill_js for every stroke, which goes through ng.trace.fill (and so through your version).
-def _fill_polygon(vertices, shape=None):
+def _fill_polygon(vertices, shape=None, band=1 << 20, max_crossings=1 << 25):
     """Even-odd fill of a closed polygon on a pixel grid. `vertices`: (N, 2) [row, col] in pixel units with pixel centres at
     integer coordinates (the same convention as hwseg.labels.polygon_mask). Returns (r0, c0, mask): the uint8 mask of the
-    polygon's bounding box, placed at (r0, c0); clipped to `shape` = (rows, cols) when given (r0, c0 may then be > 0)."""
+    polygon's bounding box, placed at (r0, c0); clipped to `shape` = (rows, cols) when given (r0, c0 may then be > 0).
+    Memory stays bounded: rows are filled in bands of about `band` cells; outlines with more than `max_crossings` edge/row
+    crossings are refused (ValueError)."""
     v = np.asarray(vertices, np.float64).reshape(-1, 2)
     if len(v) < 3:
         return 0, 0, np.zeros((0, 0), np.uint8)
@@ -187,19 +189,30 @@ def _fill_polygon(vertices, shape=None):
     rs = np.maximum(np.ceil(lo), 0).astype(np.intp)                     # rows r with lo <= r < hi
     re = np.minimum(np.ceil(hi), h).astype(np.intp)
     n = np.maximum(re - rs, 0)
-    if n.sum() == 0:
+    total_n = int(n.sum())
+    if total_n == 0:
         return r0, c0, np.zeros((h, w), np.uint8)
-    e = np.repeat(np.arange(len(n)), n)                                  # one entry per (edge, row) crossing
-    rows = rs[e] + (np.arange(n.sum()) - np.repeat(np.cumsum(n) - n, n))
+    if total_n > max_crossings:
+        raise ValueError(f"outline too complex: {total_n} edge/row crossings (limit {max_crossings}); simplify it or zoom in")
+    e = np.repeat(np.arange(len(n), dtype=np.intp), n)                   # one entry per (edge, row) crossing
+    rows = (rs[e] + (np.arange(total_n, dtype=np.intp) - np.repeat(np.cumsum(n) - n, n))).astype(np.intp)
     xc = b0[e] + (rows - a0[e]) * (b1[e] - b0[e]) / (a1[e] - a0[e])      # crossing column
-    # pixel c is inside when an odd number of crossings lie strictly to its right (c < xc)
-    total = np.bincount(rows, minlength=h)                               # crossings per row
-    at = np.ceil(xc).astype(np.intp)                                    # crossings with xc <= c are those with ceil(xc) <= c
-    ok = at < w
-    hist = np.zeros((h, w + 1), np.intp)
-    np.add.at(hist, (rows[ok], np.maximum(at[ok], 0)), 1)
-    left = np.cumsum(hist[:, :w], axis=1)                                # crossings at or left of c
-    mask = ((total[:, None] - left) % 2).astype(np.uint8)
+    order = np.argsort(rows, kind="stable"); rows, xc = rows[order], xc[order]
+    # pixel c is inside when an odd number of crossings lie strictly to its right (c < xc); processed in bands of rows so
+    # the work arrays stay at about `band` cells whatever the box size
+    mask = np.zeros((h, w), np.uint8)
+    step = max(1, int(band) // max(w, 1))
+    for q0 in range(0, h, step):
+        q1 = min(h, q0 + step)
+        i0, i1 = np.searchsorted(rows, [q0, q1])
+        rr, xx = rows[i0:i1] - q0, xc[i0:i1]
+        total = np.bincount(rr, minlength=q1 - q0)                       # crossings per row
+        at = np.ceil(xx).astype(np.intp)                                 # crossings with xc <= c are those with ceil(xc) <= c
+        ok = at < w
+        hist = np.zeros((q1 - q0, w + 1), np.int32)
+        np.add.at(hist, (rr[ok], np.maximum(at[ok], 0)), 1)
+        left = np.cumsum(hist[:, :w], axis=1, dtype=np.int32)            # crossings at or left of c
+        mask[q0:q1] = ((total[:, None] - left) & 1).astype(np.uint8)
     return r0, c0, mask
 
 
@@ -241,21 +254,29 @@ util.smooth_path = staticmethod(_smooth)
 
 class trace:
     """Freehand tracing. `fill` turns one outline into a plane mask; `document` / `load` convert the painted strokes to and
-    from the label schema JSON (docs/labels/SCHEMA.md, provenance source=human, tool=allineate.trace)."""
+    from the label schema JSON (docs/labels/SCHEMA.md, provenance source=human, tool=allineate.trace).
+
+    Shared links redraw their labels from the stored outlines with the fill of the page that opens them, i.e. the default
+    `fill` (a link never carries code); strokes made with a custom fill are flagged so the link says so."""
 
     TOOL = "allineate.trace"
     TOOL_VERSION = "1"
+    GRID = 0.1                                                           # outline vertices are rounded to 0.1 voxel
 
     @staticmethod
     def outline(vertices, spacing=(1.0, 1.0), simplify_um=0.0, smooth=0):
         """The polygon that gets filled: optional smoothing (Chaikin), then simplification with a tolerance in micrometres
-        (anisotropic voxels: the in-plane `spacing` (um per voxel along rows, cols) scales the path before simplifying)."""
+        (anisotropic voxels: the in-plane `spacing` (um per voxel along rows, cols) scales the path before simplifying),
+        then rounding to `GRID` voxel, so the stored outline (and a link's copy of it) fills to exactly the same voxels."""
         v = np.asarray(vertices, np.float64).reshape(-1, 2)
         if smooth:
             v = util.smooth_path(v, smooth)
         if simplify_um and simplify_um > 0:
             s = np.asarray(spacing, np.float64).reshape(1, 2)
             v = util.simplify_path(np.vstack([v, v[:1]]) * s, simplify_um)[:-1] / s
+        v = np.round(v / trace.GRID) * trace.GRID
+        if len(v) > 1:                                                   # drop repeats created by rounding
+            v = v[np.r_[True, np.any(np.diff(v, axis=0) != 0, axis=1)]]
         return v
 
     @staticmethod
@@ -275,17 +296,32 @@ class trace:
                                      float(a.get("simplify_um", 0)), int(a.get("smooth", 0)))
         m = np.ascontiguousarray(m, np.uint8)
         meta = {"a0": int(r0), "b0": int(c0), "h": int(m.shape[0]), "w": int(m.shape[1]) if m.ndim == 2 else 0,
-                "vertices": [[round(float(x), 3), round(float(y), 3)] for x, y in poly]}
+                "vertices": [[round(float(x), 4), round(float(y), 4)] for x, y in np.asarray(poly).reshape(-1, 2)],
+                "custom_fill": trace.__dict__.get("fill") is not _DEFAULT_FILL}
         return json.dumps(meta), m.reshape(-1)
 
     @staticmethod
-    def document(volume, edits, annotator="anonymous", doc_id=None):
+    def document(volume, edits, annotator="anonymous", doc_id=None, base=None):
         """Painted edits -> a hwseg.labels LabelDocument. volume: dict for VolumeRef; edits: list of dicts with task, box
         [z0, y0, x0, nz, ny, nx], data (uint8, C order), fill (class id, 0 = erase, None = data values), optional stroke
-        {cls, mode, axis, index, vertices} and prov (provenance dict of a loaded block)."""
+        {cls, mode, axis, index, vertices} and prov (provenance dict of a block).
+
+        base: a label document (dict) loaded earlier. It is the starting point and passes through untouched (its
+        provenance ids, annotations with their ids, instance sets, points, boxes, polylines, derived_from, version);
+        the edits are applied on top with a new provenance record.
+
+        Erase outlines are polygons with properties.mode = "subtract": hwseg.labels.rasterize_annotation erases with
+        them instead of painting their class (docs/labels/SCHEMA.md)."""
         import json
         from hwseg import labels as L
-        doc = L.LabelDocument(L.VolumeRef.from_dict(volume), doc_id=doc_id)
+        if base is not None:
+            doc = L.LabelDocument.from_dict(base)
+            vol = L.VolumeRef.from_dict(volume)
+            if tuple(doc.volume.shape) != tuple(vol.shape) or doc.volume.level != vol.level:
+                raise L.SchemaError(f"edits on grid {vol.shape} (level {vol.level}) do not match the loaded document "
+                                    f"({doc.volume.shape}, level {doc.volume.level})")
+        else:
+            doc = L.LabelDocument(L.VolumeRef.from_dict(volume), doc_id=doc_id)
         pid_trace, prov_ids = None, {}
 
         def prov_for(e):
@@ -306,6 +342,8 @@ class trace:
             task = e["task"]
             if task not in doc.label_sets:
                 doc.add_label_set(task, task)
+            elif doc.label_sets[task].kind != "semantic":
+                raise L.SchemaError(f"label set {task!r} in the loaded document is not semantic; tracing paints semantic sets")
             z0, y0, x0, nz, ny, nx = (int(v) for v in e["box"])
             data = np.asarray(e["data"], np.uint8).reshape(nz, ny, nx)
             region = (slice(z0, z0 + nz), slice(y0, y0 + ny), slice(x0, x0 + nx))
@@ -333,27 +371,34 @@ class trace:
         return doc
 
     @staticmethod
-    def document_js(volume_json, edits_json, data, annotator="anonymous", doc_id=None):
-        """Viewer export: edits as JSON (each with `offset` / `length` into the concatenated `data` bytes) -> label JSON text."""
+    def document_js(volume_json, edits_json, data, annotator="anonymous", doc_id=None, base_text=None):
+        """Viewer export: edits as JSON (each with `offset` / `length` into the concatenated `data` bytes) and the text of a
+        loaded document (or None) -> label JSON text."""
         import json
         from hwseg import labels as L
         raw = np.frombuffer(bytes(data.to_py() if hasattr(data, "to_py") else data), np.uint8)
         edits = json.loads(edits_json)
         for e in edits:
             e["data"] = raw[e["offset"]:e["offset"] + e["length"]]
-        doc = trace.document(json.loads(volume_json), edits, annotator, doc_id)
+        base = None
+        if base_text:
+            b = json.loads(base_text)
+            base = b["labels"] if b.get("schema") == L.PROJECT_SCHEMA else b
+        doc = trace.document(json.loads(volume_json), edits, annotator, doc_id, base)
         return L.canonical_json(doc.to_dict())
 
     @staticmethod
     def load(d):
-        """Label JSON (a document or a project file) -> (volume dict, blocks, outlines). Blocks: one per (task, chunk,
-        provenance id) with class values; outlines: polygon annotations as {task, cls, mode, axis, index, vertices}."""
+        """Label JSON (a document or a project file) -> (volume dict, blocks, outlines), for display. Blocks: one per (task,
+        chunk, provenance id) with class values of semantic sets; outlines: every polygon annotation as {id, task, cls,
+        mode, axis, index, vertices, prov}. Re-export starts from the document itself (`document(..., base=d)`), so
+        nothing here needs to be complete."""
         from hwseg import labels as L
         doc = L.from_project(d)[0] if d.get("schema") == L.PROJECT_SCHEMA else L.LabelDocument.from_dict(d)
         blocks, outlines = [], []
         for name, ls in sorted(doc.label_sets.items()):
             if ls.kind != "semantic":
-                continue                                                 # tracing paints semantic sets only
+                continue                                                 # instance sets pass through on export; not shown here
             for key in sorted(ls.labels.data):
                 sl = ls.labels.chunk_slices(key)
                 lab, prov = ls.labels.data[key], ls.prov.get(sl)
@@ -368,8 +413,9 @@ class trace:
                 continue
             ax = "zyx".index(a.geometry["plane"]["axis"]); others = [i for i in range(3) if i != ax]
             v = (np.asarray(a.geometry["vertices_um"], float) - org[others]) / vs[others]
-            outlines.append({"task": a.label_set or "", "cls": a.cls, "mode": a.properties.get("mode", "add"), "axis": "zyx"[ax],
-                             "index": int(round((a.geometry["plane"]["position_um"] - org[ax]) / vs[ax])), "vertices": v.tolist()})
+            outlines.append({"id": a.id, "task": a.label_set or "", "cls": a.cls, "mode": a.properties.get("mode", "add"),
+                             "axis": "zyx"[ax], "index": int(round((a.geometry["plane"]["position_um"] - org[ax]) / vs[ax])),
+                             "vertices": v.tolist(), "prov": doc.provenance[a.prov].to_dict()})
         return doc.volume.to_dict(), blocks, outlines
 
     @staticmethod
@@ -384,4 +430,5 @@ class trace:
         return json.dumps({"volume": vol, "blocks": blocks, "outlines": outlines}), (np.concatenate(parts) if parts else np.zeros(0, np.uint8))
 
 
+_DEFAULT_FILL = trace.__dict__["fill"]
 ng.trace = trace

@@ -115,7 +115,15 @@ function shareUrl() {
   const u = new URL('index.html', location.href); u.search = ''; u.hash = 's=' + encodeURIComponent(JSON.stringify({ v: 1, ui: uiState(), ng }));
   return u.href;
 }
-$('copy').onclick = async () => { try { const u = shareUrl(); await navigator.clipboard.writeText(u); banner.log(`copied a link with the full view (${(u.length / 1024).toFixed(1)} KB); segmentations are regenerated when it is opened`); } catch (e) { banner.log('could not copy: ' + e.message, 'error'); } };
+const LINK_WARN = 32 * 1024;                                                    // bigger links break in some chat tools and browsers
+$('copy').onclick = async () => {
+  try {
+    const u = shareUrl(); await navigator.clipboard.writeText(u); banner.log(`copied a link with the full view (${(u.length / 1024).toFixed(1)} KB); segmentations are regenerated when it is opened`);
+    const t = traceApi(), ti = t && t.info();
+    if (ti && ti.loaded) banner.log('this view has labels loaded from a file: links do not carry them (only traced outlines); use "Export labels" to share them', 'error');
+    if (u.length > LINK_WARN) banner.log(`the link is ${(u.length / 1024).toFixed(0)} KB (traced outlines are part of it); it may be cut off when pasted: use "Export labels" to share the labels instead`, 'error');
+  } catch (e) { banner.log('could not copy: ' + e.message, 'error'); }
+};
 $('regen').onclick = async () => { const h = hook(); if (!h) return; const n = await h.regenSeg(); banner.log(n ? `regenerating ${n} segmentation layer(s) from their parameters` : 'no segmentation layers to regenerate', n ? 'info' : 'error'); };
 $('nglink').onchange = () => {
   let txt = $('nglink').value.trim(); try { txt = decodeURIComponent(txt); } catch (e) { /* raw */ }

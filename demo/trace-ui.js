@@ -8,7 +8,7 @@
 //   output   - a painted segmentation layer per task ("trace: <task>"), served from memory by the service worker like the model
 //              layers, accumulating strokes across planes, with undo / redo; the outlines as a polyline annotation layer; export and
 //              re-import as label-schema JSON (docs/labels/SCHEMA.md; provenance source=human, tool=allineate.trace).
-import { TraceStore, strokeEdit, viewportToDisplay, displayToGlobal, planeAxis, pathToPlane, constantAxis, fromLevelCoord, inPlaneAxes, AXIS_INDEX } from './trace.js';
+import { TraceStore, strokeEdit, viewportToDisplay, displayToGlobal, planeAxis, pathToPlane, constantAxis, fromLevelCoord, inPlaneAxes, AXIS_INDEX, outlineSkipReason, taskBounds } from './trace.js';
 
 // semantic tasks of the label schema and the classes each one allows (hwseg.labels TASKS); instance tasks are not traced here
 export const TRACE_TASKS = { tissue: [4, 1, 254, 255], regions: [5, 6, 1, 254, 255], layers: [7, 8, 9, 10, 11, 12, 6, 1, 254, 255] };
@@ -16,20 +16,26 @@ export const CLASS_NAMES = { 1: 'background', 4: 'tissue', 5: 'cortex', 6: 'whit
 const COLORS = { 1: '#7f7f7f', 4: '#5ac878', 5: '#ffa028', 6: '#3c8cff', 7: '#fde725', 8: '#aadc32', 9: '#5ec962', 10: '#21918c', 11: '#3b528b', 12: '#6e2896', 254: '#c8c8c8', 255: '#ff3c3c' };
 const OUTLINES = 'trace outlines';
 const MAX_BOX = 16e6;                                                            // voxels in one stroke's bounding box
+const MAX_VERTICES = 10000;                                                      // vertices in one outline
+const LINK_MAX_OUTLINES = 500, LINK_MAX_VOXELS = 64e6;                           // a shared link's rebuild: outlines, and their bounding boxes in total
 const LINE_SHADER = 'void main() { setColor(defaultColor()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0); }';
 
-export function installTrace({ viewer, say, setLayerList, openSource, imageSource, segUrl, pyCall, here, segAlpha }) {
+export function installTrace({ viewer, say, setLayerList, openSource, imageSource, segUrl, segSource, pyCall, here, segAlpha }) {
   let store = new TraceStore();
   const opt = { on: false, task: 'regions', cls: 5, mode: 'add', simplify: 0.5, smooth: 0, annotator: 'anonymous' };   // simplify: in label voxels
-  let doc = Math.random().toString(36).slice(2, 10), grid = null, drawing = null, rebuilding = null, last = null, status = 'trace: off';
+  let doc = Math.random().toString(36).slice(2, 10), grid = null, drawing = null, rebuilding = null, last = null, lastTry = null, rebuildLog = [], status = 'trace: off', linkNote = '';
+  const nonce = Math.random().toString(36).slice(2, 6);                          // layer URL revisions differ between page sessions (a link's rev is not ours)
+  const bases = new Map(); let nextBase = 1;                                     // loaded label documents (their text), by id; re-export starts from them
   const note = (t) => { status = t; say(t); };
 
   // ---- the label grid: one pyramid level of the image volume, fixed by the first stroke (or a loaded document)
   const names = () => { const cs = (viewer.coordinateSpace && viewer.coordinateSpace.value) || viewer.navigationState.position.coordinateSpace.value; return Array.from(cs.names); };
-  const dimIdx = () => { const n = names(); return { x: n.indexOf('x'), y: n.indexOf('y'), z: n.indexOf('z') }; };
+  // the global x / y / z indices; while the layer list is being rebuilt the coordinate space is briefly empty, so keep the last full set
+  let dimsSeen = null;
+  const dimIdx = () => { const n = names(), d = { x: n.indexOf('x'), y: n.indexOf('y'), z: n.indexOf('z') }; if (d.x >= 0 && d.y >= 0 && d.z >= 0) dimsSeen = d; return dimsSeen || d; };
   async function makeGrid(level, srcSpec) {
     const s = await openSource(srcSpec), L0 = s.z.levels[0], l = Math.max(0, Math.min(s.z.top, level)), L = s.z.levels[l], f = 2 ** l;
-    return { level: l, f, src: srcSpec, off: s.off.slice(), shape: L.shape.slice(), sp0: L0.sp.slice(), vs: L0.sp.map((v) => v * f), asset: srcSpec.ids.join('+') };
+    return { level: l, f, src: srcSpec, off: s.off.slice(), shape: L.shape.slice(), sp0: L0.sp.slice(), vs: L0.sp.map((v) => v * f), asset: srcSpec.ids.join('+'), z: s.z };
   }
   async function ensureGrid() {
     const j = viewer.state.toJSON(), src = imageSource(j);
@@ -59,18 +65,21 @@ export function installTrace({ viewer, say, setLayerList, openSource, imageSourc
     const s = e.stroke, [pa, pb] = inPlaneAxes(s.axis), { keys } = keysOf(), pos = Array.from(viewer.navigationState.position.value), g = grid;
     const at = (ax, v) => fromLevelCoord(v, g.off[AXIS_INDEX[ax]], g.f);
     const pts = [...s.vertices, s.vertices[0]].map(([a, b]) => keys.map((k, q) => (k === s.axis ? at(s.axis, s.index) : k === pa ? at(pa, a) : k === pb ? at(pb, b) : pos[q] || 0)));
-    return { type: 'polyline', id: 'trace-' + e.id, points: pts, description: JSON.stringify({ trace: 1, doc, level: g.level, task: e.task, cls: s.cls, mode: s.mode }) };
+    const m = { trace: 1, doc, level: g.level, task: e.task, cls: s.cls, mode: s.mode, ...(e.loaded ? { loaded: 1 } : {}), ...(s.params && s.params.custom_fill ? { custom_fill: 1 } : {}) };
+    return { type: 'polyline', id: 'trace-' + e.id, points: pts, description: JSON.stringify(m) };
   }
-  function refreshLayers(drop = new Set()) {
-    const tasks = new Set([...store.tasks(), ...Object.keys(TRACE_TASKS).filter((t) => (viewer.state.toJSON().layers || []).some((l) => l.name === 'trace: ' + t))]);
+  const hasLoaded = () => store.edits.some((e) => e.loaded);
+  function refreshLayers(drop = new Set(), { segOnly = false } = {}) {
+    const tasks = new Set([...store.edits.filter((e) => e.data.length || e.stroke).map((e) => e.task), ...Object.keys(TRACE_TASKS).filter((t) => (viewer.state.toJSON().layers || []).some((l) => l.name === 'trace: ' + t))]);
     setLayerList((cur) => {
       const old = cur.find((l) => l.name === OUTLINES), keep = ((old && old.annotations) || []).filter((a) => !/^trace-/.test(a.id || '') && !drop.has(a.id));
-      const out = cur.filter((l) => l.name !== OUTLINES && !/^trace: /.test(l.name));
+      const out = cur.filter((l) => (segOnly || l.name !== OUTLINES) && !/^trace: /.test(l.name)), loaded = hasLoaded();
       if (grid) for (const t of tasks) {
-        const P = { kind: 'trace', task: t, doc, level: grid.level, src: grid.src };
-        out.push({ type: 'segmentation', name: 'trace: ' + t, source: segUrl(P, store.rev), selectedAlpha: segAlpha(), notSelectedAlpha: 0, tab: 'rendering',
+        const P = { kind: 'trace', task: t, doc, level: grid.level, src: grid.src, ...(loaded ? { loaded: 1 } : {}) };
+        out.push({ type: 'segmentation', name: 'trace: ' + t, source: segSource(segUrl(P, nonce + store.rev), grid.off, grid.level, grid.z), selectedAlpha: segAlpha(), notSelectedAlpha: 0, tab: 'rendering',
           segmentColors: Object.fromEntries(TRACE_TASKS[t].map((c) => [c, COLORS[c]])) });
       }
+      if (segOnly) return out;
       const { d, keys } = keysOf(), ann = [...keep, ...(grid ? store.edits.filter((e) => e.stroke && e.stroke.vertices.length >= 3).map(outlineAnnotation) : [])];
       if (opt.on || ann.length || old) out.push({ type: 'annotation', name: OUTLINES, annotationColor: '#ffe14d', shader: LINE_SHADER,
         source: { url: 'local://annotations', transform: { outputDimensions: Object.fromEntries(keys.map((k) => [k, d[k]])) } }, annotations: ann });
@@ -79,20 +88,28 @@ export function installTrace({ viewer, say, setLayerList, openSource, imageSourc
   }
 
   // ---- one outline (global points on a plane) -> filled stroke
-  async function addOutline(points, axis, spec, { simplify = opt.simplify, smooth = opt.smooth, refresh = true } = {}) {
+  let failWhy = '';
+  const fail = (msg) => { failWhy = msg.replace(/^trace: /, ''); note(msg); return null; };
+  async function addOutline(points, axis, spec, { simplify = opt.simplify, smooth = opt.smooth, refresh = true, budget = null, quiet = false } = {}) {
+    failWhy = '';
     const g = await ensureGrid(), { index, vertices } = pathToPlane(points, axis, dimIdx(), g.off, g.f), ai = AXIS_INDEX[axis], [pa, pb] = inPlaneAxes(axis);
-    if (vertices.length < 3) { note('trace: outline too short'); return null; }
-    if (index < 0 || index >= g.shape[ai]) { note('trace: the plane is outside the volume'); return null; }
+    if (vertices.length < 3) return fail('trace: outline too short');
+    if (vertices.length > MAX_VERTICES) return fail(`trace: outline has ${vertices.length} points (limit ${MAX_VERTICES}); draw it in parts`);
+    if (index < 0 || index >= g.shape[ai]) return fail('trace: the plane is outside the volume');
     let lo = [Infinity, Infinity], hi = [-Infinity, -Infinity]; for (const v of vertices) { lo = [Math.min(lo[0], v[0]), Math.min(lo[1], v[1])]; hi = [Math.max(hi[0], v[0]), Math.max(hi[1], v[1])]; }
-    if ((hi[0] - lo[0] + 2) * (hi[1] - lo[1] + 2) > MAX_BOX) { note(`trace: this outline spans more than ${MAX_BOX / 1e6}M voxels at label level ${g.level}; zoom in, or clear and start at a coarser zoom`); return null; }
+    const boxVox = (hi[0] - lo[0] + 2) * (hi[1] - lo[1] + 2);
+    lastTry = { axis, index, lo: lo.map((v) => +v.toFixed(1)), hi: hi.map((v) => +v.toFixed(1)), shape: [g.shape[AXIS_INDEX[pa]], g.shape[AXIS_INDEX[pb]]], level: g.level, off: g.off };
+    if (budget && boxVox > budget.left) { budget.hit = true; failWhy = 'voxel budget'; return null; }
+    if (budget) budget.left -= boxVox;
+    if (boxVox > MAX_BOX) return fail(`trace: this outline spans more than ${MAX_BOX / 1e6}M voxels at label level ${g.level}; zoom in, or clear and start at a coarser zoom`);
     const shape = [g.shape[AXIS_INDEX[pa]], g.shape[AXIS_INDEX[pb]]], spacing = [g.vs[AXIS_INDEX[pa]], g.vs[AXIS_INDEX[pb]]], simplifyUm = simplify * Math.min(...spacing);
     const r = await fill(vertices, shape, spacing, simplifyUm, smooth);
     let n = 0; for (const v of r.mask) n += v ? 1 : 0;
-    if (!n) { note('trace: the outline encloses no voxel centre'); return null; }
-    const e = strokeEdit(store.newId(), spec.task, spec.mode, spec.cls, axis, index, r.a0, r.b0, r.h, r.w, r.mask, r.vertices, { simplify_um: +simplifyUm.toFixed(4), smooth });
+    if (!n) return fail('trace: the outline encloses no voxel centre');
+    const e = strokeEdit(store.newId(), spec.task, spec.mode, spec.cls, axis, index, r.a0, r.b0, r.h, r.w, r.mask, r.vertices, { simplify_um: +simplifyUm.toFixed(4), smooth, ...(r.custom_fill ? { custom_fill: true } : {}) });
     store.add(e); last = { id: e.id, task: e.task, cls: spec.cls, mode: spec.mode, axis, index, a0: r.a0, b0: r.b0, h: r.h, w: r.w, voxels: n, vertices: r.vertices, level: g.level };
     if (refresh) refreshLayers();
-    note(`trace: ${spec.mode === 'add' ? 'filled' : 'erased'} ${n} voxels of ${CLASS_NAMES[spec.cls] || spec.cls} on ${axis} plane ${index} (level ${g.level}, ${store.edits.length} edits)`);
+    if (!quiet) note(`trace: ${spec.mode === 'add' ? 'filled' : 'erased'} ${n} voxels of ${CLASS_NAMES[spec.cls] || spec.cls} on ${axis} plane ${index} (level ${g.level}, ${store.edits.length} edits)`);
     return e;
   }
 
@@ -122,28 +139,66 @@ export function installTrace({ viewer, say, setLayerList, openSource, imageSourc
     stop(ev); if (!axis) { note('trace: draw on an x-y, x-z or y-z panel (this one is oblique)'); return; }
     drawing = { panel, axis, pts: [], scr: [], ov: overlay(panel), spec: { task: opt.task, cls: opt.cls, mode: opt.mode } }; addPoint(ev);
   }, true);
-  window.addEventListener('mousemove', (ev) => { if (drawing) { addPoint(ev); stop(ev); } }, true);
+  const cancel = (why) => { if (drawing) { endDrawing(); note('trace: ' + why); } };
+  window.addEventListener('mousemove', (ev) => {
+    if (!drawing) return;
+    if (ev.buttons === 0) { cancel('the button was released outside the view: stroke cancelled'); return; }   // no mouseup reached this page
+    addPoint(ev); stop(ev);
+  }, true);
+  window.addEventListener('blur', () => cancel('the view lost focus: stroke cancelled'));
   window.addEventListener('mouseup', (ev) => {
     if (!drawing) return; stop(ev); addPoint(ev); const d = endDrawing();
     addOutline(d.pts, d.axis, d.spec).catch((e) => note('trace error: ' + (e.message || e)));
   }, true);
   window.addEventListener('keydown', (ev) => {
-    if (drawing && ev.key === 'Escape') { endDrawing(); stop(ev); note('trace: cancelled'); return; }
+    if (drawing && ev.key === 'Escape') { stop(ev); cancel('cancelled'); return; }
     if (!opt.on || !(ev.ctrlKey || ev.metaKey) || /input|textarea|select/i.test((ev.target && ev.target.tagName) || '')) return;
     const k = ev.key.toLowerCase(); if (k === 'z' && !ev.shiftKey) { stop(ev); api.undo(); } else if (k === 'y' || (k === 'z' && ev.shiftKey)) { stop(ev); api.redo(); }
   }, true);
 
-  // ---- a shared link: rebuild the painted layer from the outlines stored in the view state (the fill is ours, not code from the link)
-  async function rebuild(P) {
-    const layer = (viewer.state.toJSON().layers || []).find((l) => l.name === OUTLINES), ann = ((layer && layer.annotations) || []).map((a) => { try { return { a, m: JSON.parse(a.description || '') }; } catch (e) { return null; } })
-      .filter((x) => x && x.m && x.m.trace && x.m.doc === P.doc);
-    doc = P.doc; grid = await makeGrid(P.level, P.src); const idx = dimIdx();
-    for (const { a, m } of ann) { const pts = a.points.slice(0, -1), ax = constantAxis(pts, idx, 0.1); if (ax) await addOutline(pts, ax, { task: m.task, cls: m.cls, mode: m.mode }, { simplify: 0, smooth: 0, refresh: false }); }
-    note(`trace: rebuilt ${store.edits.length} strokes from the link's outlines`);
+  // ---- a shared link: rebuild the painted layer from the outlines stored in the view state (the fill is this page's default
+  // ng.trace.fill, never code from the link). Bounded: whitelisted label sets / classes / modes only, at most LINK_MAX_OUTLINES
+  // outlines of at most MAX_VERTICES points and LINK_MAX_VOXELS bounding-box voxels in total; outlines of labels loaded from a
+  // file are never filled (their voxels travel in the exported JSON). Chunks are served as strokes arrive (the layer URL is
+  // bumped as the rebuild goes), and a failed rebuild can be retried.
+  let failedAt = 0; const foreign = new Set();
+  function startRebuild(P) {
+    const prev = { store, doc, grid };
+    let started; const startedP = new Promise((r) => { started = r; });
+    const done = (async () => {
+      const layer = (viewer.state.toJSON().layers || []).find((l) => l.name === OUTLINES);
+      const items = ((layer && layer.annotations) || []).map((a) => { try { return { a, m: JSON.parse(a.description || '') }; } catch (e) { return null; } })
+        .filter((x) => x && x.m && x.m.trace && x.m.doc === P.doc);
+      if (!items.length) { foreign.add(P.doc); started(); return; }               // a request for labels this view does not hold (e.g. a stale one from a previous view): leave this page's labels alone
+      const skipped = {}; let ok = [];
+      for (const x of items) {
+        const why = outlineSkipReason(x.m, TRACE_TASKS) || (!Array.isArray(x.a.points) || x.a.points.length < 4 ? 'too few points' : x.a.points.length > MAX_VERTICES + 1 ? `more than ${MAX_VERTICES} points` : null);
+        if (why) skipped[why] = (skipped[why] || 0) + 1; else ok.push(x);
+      }
+      if (ok.length > LINK_MAX_OUTLINES) { skipped[`over the limit of ${LINK_MAX_OUTLINES} outlines per link`] = ok.length - LINK_MAX_OUTLINES; ok = ok.slice(0, LINK_MAX_OUTLINES); }
+      store = new TraceStore(); doc = P.doc; grid = await makeGrid(P.level, P.src); started();
+      const idx = dimIdx(), budget = { left: LINK_MAX_VOXELS, hit: false }; let n = 0, lastRefresh = Date.now();
+      for (const { a, m } of ok) {
+        const pts = a.points.slice(0, -1), ax = constantAxis(pts, idx, 0.1);
+        if (!ax) { skipped['not on an x-y, x-z or y-z plane'] = (skipped['not on an x-y, x-z or y-z plane'] || 0) + 1; continue; }
+        if (await addOutline(pts, ax, { task: m.task, cls: m.cls, mode: m.mode }, { simplify: 0, smooth: 0, refresh: false, budget, quiet: true })) n++;
+        else if (!budget.hit) { const why = failWhy.replace(/[;(].*/, '').trim() || 'not filled'; skipped[why] = (skipped[why] || 0) + 1; rebuildLog.push({ id: a.id, axis: ax, why }); }
+        if (budget.hit) { skipped[`over the link limit of ${LINK_MAX_VOXELS / 1e6}M voxels`] = ok.length - n; break; }
+        if (Date.now() - lastRefresh > 1500) { lastRefresh = Date.now(); refreshLayers(new Set(), { segOnly: true }); note(`trace: redrawing the link's labels, ${n} of ${ok.length} outlines...`); }
+      }
+      const custom = ok.some((x) => x.m.custom_fill), sk = Object.entries(skipped).map(([k, v]) => `${v} ${k}`).join(', ');
+      linkNote = [P.loaded || skipped['loaded from a label file'] ? 'this link was made after loading labels from a file: those labels are not in links (load the exported JSON instead)' : '',
+        custom ? 'some outlines were filled with a custom ng.trace.fill; the link redraws them with the default fill' : ''].filter(Boolean).join('; ');
+      refreshLayers(new Set(), { segOnly: true });
+      note(`trace: redrew ${n} strokes from the link's outlines${sk ? ` (skipped: ${sk})` : ''}${linkNote ? '. Note: ' + linkNote : ''}`);
+    })();
+    rebuilding = { started: Promise.race([startedP, done]), done };
+    done.then(() => { if (foreign.has(P.doc)) rebuilding = null; }, () => {});
+    done.catch((e) => { failedAt = Date.now(); store = prev.store; doc = prev.doc; grid = prev.grid; rebuilding = null; started(); note('trace: could not redraw the link\'s labels (will retry): ' + (e.message || e)); });
   }
   async function serve(P, x0, x1, y0, y1, z0, z1, vo) {
-    if (P.doc !== doc && !store.edits.length && !rebuilding) rebuilding = rebuild(P).catch((e) => note('trace: could not rebuild the link\'s labels: ' + (e.message || e)));
-    if (rebuilding) await rebuilding;                                             // every chunk waits for the whole rebuild
+    if (P.doc !== doc && !foreign.has(P.doc) && !store.edits.length && !rebuilding && Date.now() - failedAt > 5000) startRebuild(P);
+    if (rebuilding) await rebuilding.started.catch(() => {});
     if (P.doc !== doc) return new Uint32Array((x1 - x0) * (y1 - y0) * (z1 - z0));
     return store.render(P.task, x0 - vo[0], x1 - vo[0], y0 - vo[1], y1 - vo[1], z0 - vo[2], z1 - vo[2]);
   }
@@ -154,22 +209,31 @@ export function installTrace({ viewer, say, setLayerList, openSource, imageSourc
   }
   async function exportJson() {
     if (!grid || !store.edits.length) throw new Error('nothing traced yet');
-    let off = 0; const meta = store.edits.map((e) => { const m = { task: e.task, box: e.box, fill: e.fill, offset: off, length: e.data.length, ...(e.stroke ? { stroke: e.stroke } : {}), ...(e.prov ? { prov: e.prov } : {}) }; off += e.data.length; return m; });
-    const data = new Uint8Array(off); let o = 0; for (const e of store.edits) { data.set(e.data, o); o += e.data.length; }
-    return pyCall(async (py) => { await withLabels(py); const fn = py.pyimport('ng').trace.document_js; try { return fn(JSON.stringify(volumeDict()), JSON.stringify(meta), data, opt.annotator || 'anonymous', doc); } finally { fn.destroy(); } });
+    // a loaded document is the starting point and passes through untouched (ids, provenance, instance sets, points, boxes, ...);
+    // only the edits made since are added on top
+    const baseId = (store.edits.find((e) => e.loaded) || {}).loaded, own = store.edits.filter((e) => !e.loaded);
+    let off = 0; const meta = own.map((e) => { const m = { task: e.task, box: e.box, fill: e.fill, offset: off, length: e.data.length, ...(e.stroke ? { stroke: e.stroke } : {}), ...(e.prov ? { prov: e.prov } : {}) }; off += e.data.length; return m; });
+    const data = new Uint8Array(off); let o = 0; for (const e of own) { data.set(e.data, o); o += e.data.length; }
+    return pyCall(async (py) => { await withLabels(py); const fn = py.pyimport('ng').trace.document_js;
+      try { return fn(JSON.stringify(volumeDict()), JSON.stringify(meta), data, opt.annotator || 'anonymous', doc, baseId ? bases.get(baseId) : null); } finally { fn.destroy(); } });
   }
   async function loadJson(text) {
     const d = JSON.parse(text), lab = d.schema === 'hwseg.project' ? d.labels : d, vol = lab && lab.volume; if (!vol) throw new Error('not a label document (docs/labels/SCHEMA.md)');
     const src = imageSource(viewer.state.toJSON());
     if (vol.asset && vol.asset !== src.ids.join('+')) throw new Error(`these labels belong to another volume (${vol.asset.slice(0, 40)}...)`);
+    if (hasLoaded()) throw new Error('labels from a file are already loaded: export (or clear) first, then load the next file');
     if (grid && store.edits.length && grid.level !== vol.level) throw new Error(`labels are at level ${vol.level}, the traced labels at level ${grid.level}: clear first`);
     if (!grid || !store.edits.length) grid = await makeGrid(vol.level, src);
     if (String(grid.shape) !== String(vol.shape)) throw new Error(`label grid ${vol.shape} does not match level ${grid.level} of this volume (${grid.shape})`);
     const r = await pyCall(async (py) => { await withLabels(py); const fn = py.pyimport('ng').trace.load_js, t = fn(text);
       try { const meta = JSON.parse(t.get(0)), m = t.get(1), b = m.getBuffer('u8'); const data = b.data.slice(); b.release(); m.destroy(); return { meta, data }; } finally { t.destroy(); fn.destroy(); } });
-    const edits = r.meta.blocks.map((b) => ({ id: store.newId(), task: b.task, box: b.box, data: r.data.slice(b.offset, b.offset + b.length), fill: null, prov: b.prov }));
-    for (const o of r.meta.outlines) if (TRACE_TASKS[o.task]) edits.push({ id: store.newId(), task: o.task, box: [0, 0, 0, 0, 0, 0], data: new Uint8Array(0), fill: o.mode === 'subtract' ? 0 : o.cls, stroke: { cls: o.cls, mode: o.mode, axis: o.axis, index: o.index, vertices: o.vertices } });
-    store.add(...edits); refreshLayers(); note(`trace: loaded ${r.meta.blocks.length} label blocks and ${r.meta.outlines.length} outlines (level ${grid.level})`);
+    const bid = nextBase++; bases.set(bid, text);
+    // loaded voxels are shown as blocks and loaded outlines drawn (never filled: they may be erase or ignore outlines whose voxels are
+    // already in the blocks); both are marked, so export keeps the file as it was and links say they cannot carry them
+    const edits = r.meta.blocks.map((b) => ({ id: store.newId(), task: b.task, box: b.box, data: r.data.slice(b.offset, b.offset + b.length), fill: null, prov: b.prov, loaded: bid }));
+    for (const o of r.meta.outlines) if (TRACE_TASKS[o.task] && o.vertices.length >= 3) edits.push({ id: store.newId(), task: o.task, box: [0, 0, 0, 0, 0, 0], data: new Uint8Array(0), fill: null, loaded: bid, stroke: { cls: o.cls, mode: o.mode, axis: o.axis, index: o.index, vertices: o.vertices } });
+    if (!edits.length) edits.push({ id: store.newId(), task: Object.keys(TRACE_TASKS)[0], box: [0, 0, 0, 0, 0, 0], data: new Uint8Array(0), fill: null, loaded: bid });   // keeps the file for export
+    store.add(...edits); refreshLayers(); note(`trace: loaded ${r.meta.blocks.length} label blocks and ${r.meta.outlines.length} outlines (level ${grid.level}); links cannot carry loaded labels, export instead`);
     return { blocks: r.meta.blocks.length, outlines: r.meta.outlines.length };
   }
 
@@ -191,9 +255,11 @@ export function installTrace({ viewer, say, setLayerList, openSource, imageSourc
     options: () => ({ ...opt }),
     undo() { if (store.undo()) { refreshLayers(); note(`trace: undo (${store.edits.length} edits)`); return true; } return false; },
     redo() { if (store.redo()) { refreshLayers(); note(`trace: redo (${store.edits.length} edits)`); return true; } return false; },
-    clear() { store = new TraceStore(); grid = null; doc = Math.random().toString(36).slice(2, 10); refreshLayers(); note('trace: cleared; the next stroke picks the label level from the zoom'); },
+    clear() { store = new TraceStore(); grid = null; bases.clear(); doc = Math.random().toString(36).slice(2, 10); refreshLayers(); note('trace: cleared; the next stroke picks the label level from the zoom'); },
     counts: (task = opt.task) => store.counts(task),
-    info: () => ({ grid: grid && { level: grid.level, shape: grid.shape, vs: grid.vs, off: grid.off }, edits: store.edits.length, doc, last }),
+    info: () => ({ grid: grid && { level: grid.level, shape: grid.shape, vs: grid.vs, off: grid.off }, edits: store.edits.length, doc, last, loaded: hasLoaded(), drawing: !!drawing, linkNote, lastTry, rebuildLog }),
+    bounds: (task = opt.task) => taskBounds(store.edits, task),
+    valueAt: (task, z, y, x) => store.render(task, x, x + 1, y, y + 1, z, z + 1)[0],
     trace: (points, axis, spec = {}) => addOutline(points, axis, { task: opt.task, cls: opt.cls, mode: opt.mode, ...spec }),    // scripted strokes (global points)
     fillPolylines, exportJson, loadJson,
   };
