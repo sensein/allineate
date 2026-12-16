@@ -141,10 +141,11 @@ def test_load_init_copies_the_body_and_leaves_the_heads(tmp_path):
 
 @pytest.fixture(scope="module")
 def zbank(tmp_path_factory):
-    """Real manifest rows of one YO train acquisition (centre 0 of cortex and edge, levels 0-6) and one held-out
-    acquisition, with synthetic views: tissue (log intensity ~6) for x < 64, background (~2) beyond."""
+    """Real manifest rows of one YO train acquisition (centre 0 of cortex and edge, levels 0-6) and one YO
+    acquisition of each held-out split, with synthetic views: tissue (log intensity ~6) for x < 64, background (~2)
+    beyond."""
     rows = S.read_manifest_csv_gz(MANIFEST)
-    shards = ("shards/shard-0029.npz", "shards/shard-0035.npz")
+    shards = ("shards/shard-0029.npz", "shards/shard-0035.npz", "shards/shard-0032.npz")
     keep = [r for r in rows if r["shard"] in shards and r["center_index"] == "0" and r["tissue"] in ("cortex", "edge")]
     d = tmp_path_factory.mktemp("zbank")
     rng = np.random.default_rng(0)
@@ -238,3 +239,101 @@ def test_ssl_step_loss_decreases_on_the_toy_bank(zbank, tmp_path):
         opt.step()
         first = float(terms["recon"].detach()) if first is None else first
     assert float(terms["recon"].detach()) < 0.5 * first                           # the half-tissue views are easy to fill in
+
+
+# ------------------------------------------------------------------------------------------- config and subsets
+
+
+def test_label_subset_is_seeded_nested_and_filtered():
+    from hwseg.train import datasets as D
+    rows = S.read_manifest_csv_gz(MANIFEST)
+    train = D.select_rows(rows, S.load_split(C.load_config(None)["data"]["splits"]), "train")
+    assert D.label_subset(train) == train
+    small, big = D.label_subset(train, 0.01, 0), D.label_subset(train, 0.1, 0)
+    assert len(small) == round(0.01 * len(train)) and len(big) == round(0.1 * len(train))
+    assert {r["view_id"] for r in small} <= {r["view_id"] for r in big}            # nested for one seed
+    assert [r["view_id"] for r in small] == [r["view_id"] for r in D.label_subset(list(reversed(train)), 0.01, 0)]
+    assert {r["view_id"] for r in small} != {r["view_id"] for r in D.label_subset(train, 0.01, 1)}
+    yo = D.label_subset(train, 1.0, 0, stains=["YO"], levels=[0, 1])
+    assert yo and all(r["stain"] == "YO" and r["level"] in ("0", "1") for r in yo)
+    assert len(D.label_subset(train, 1e-9, 0)) == 1
+    with pytest.raises(ValueError, match="no training rows"):
+        D.label_subset(train, 1.0, 0, stains=["nope"])
+
+
+def test_ssl_and_init_config_validation_and_hashes(monkeypatch):
+    monkeypatch.setenv("HWSEG_WORK", "/x")
+    base = C.load_config(ROOT / "train" / "configs" / "unet_baseline.yaml")
+    assert "ssl" not in C.hashed_view(base) and "init" not in C.hashed_view(base)
+    a = C.load_config(ROOT / "train" / "configs" / "unet_baseline.yaml", ["init.checkpoint=/a/ckpt.pt"])
+    b = C.load_config(ROOT / "train" / "configs" / "unet_baseline.yaml", ["init.checkpoint=/b/other.pt"])
+    assert C.config_hash(a) == C.config_hash(b) != C.config_hash(base)            # the file enters the identity
+    sub = C.load_config(ROOT / "train" / "configs" / "unet_baseline.yaml", ["data.label_subset.fraction=0.1"])
+    assert C.config_hash(sub) != C.config_hash(base)
+    with pytest.raises(C.ConfigError, match="no labels"):
+        C.load_config(None, ["model.name=unet3d", "ssl.enabled=true"])
+    ok = ["model.name=unet3d", "ssl.enabled=true", "data.task=none"]
+    C.load_config(None, ok)
+    with pytest.raises(C.ConfigError, match="data.kind=bank"):
+        C.load_config(None, [*ok, "data.kind=zarr", "ssl.contrast_weight=0.5"])
+    with pytest.raises(C.ConfigError, match="input_only"):
+        C.load_config(None, [*ok, "ssl.input_only=[nope]"])
+    with pytest.raises(C.ConfigError, match="unknown config key"):
+        C.load_config(None, [*ok, "ssl.mask=0.5"])
+    with pytest.raises(C.ConfigError, match="init.parts"):
+        C.load_config(None, ["init.parts=[heads]"])
+    with pytest.raises(C.ConfigError, match="fraction"):
+        C.load_config(None, ["data.label_subset.fraction=0"])
+    for name in ("ssl_mae", "ssl_mae_xscale"):
+        cfg = C.load_config(ROOT / "train" / "configs" / f"{name}.yaml")
+        assert cfg["ssl"]["enabled"] and cfg["model"] == base["model"] | {"heads": cfg["model"]["heads"]}
+        assert cfg["data"]["patch"] == base["data"]["patch"] and cfg["data"]["norm"] == base["data"]["norm"]
+    ft = C.load_config(ROOT / "train" / "configs" / "ssl_finetune.yaml")
+    assert C.config_hash(ft) == C.config_hash(base)                               # fine-tuning = the #12 recipe
+
+
+# ------------------------------------------------------------------------------------------- loop end to end
+
+
+def test_pretrain_resume_and_finetune_end_to_end(zbank, tmp_path):
+    import json
+
+    from hwseg.train.loop import EXIT_REQUEUE, latest_checkpoint, train
+    quiet = {"log": lambda *a: None}
+    cfg = zcfg(zbank, tmp_path, "run.id=straight", "train.max_eval_rows=4")
+    assert train(cfg, **quiet) == 0
+    rdir = C.run_dir(cfg)
+    prov = json.loads((rdir / "run.json").read_text())
+    assert prov["label_mix"]["ssl"]["source"] == "none" and "no labels" in prov["label_note"]
+    assert prov["train_class_counts"] is None and prov["n_train_rows"] == 14
+    log = [json.loads(line) for line in (rdir / "metrics.jsonl").read_text().splitlines()]
+    assert all(np.isfinite(r[k]) for r in log for k in ("loss_recon", "loss_contrast", "loss_xscale_acc"))
+    ev = json.loads((rdir / "eval.json").read_text())["splits"]
+    for which in ("heldout_subject", "heldout_slab"):
+        assert ev[which]["kind"] == "self_supervised_check" and ev[which]["n_samples"] == 8   # 4 pairs
+        assert ev[which]["recon_rel"] > 0 and set(ev[which]["recon_rel_per_level"]) <= set("0123456")
+    # interrupted and resumed pretraining ends with the same weights
+    cut = zcfg(zbank, tmp_path, "run.id=cut", "train.stop_after_steps=4", "train.max_eval_rows=2")
+    assert train(cut, **quiet) == EXIT_REQUEUE
+    assert train(cut, **quiet) == 0
+    a = torch.load(latest_checkpoint(rdir), weights_only=True)["model"]
+    b = torch.load(latest_checkpoint(C.run_dir(cut)), weights_only=True)["model"]
+    for k in a:
+        torch.testing.assert_close(a[k], b[k], rtol=1e-5, atol=1e-6)
+    # fine-tune a unet3d from the pretrained body with half of the labels
+    ck = latest_checkpoint(rdir)
+    ft_over = ["ssl.enabled=false", "data.task=tissue", "data.dense=[tissue]", "model.heads=[cls,tissue]",
+               f"init.checkpoint={ck}", "data.label_subset.fraction=0.5", "train.max_eval_rows=2", "run.id=ft"]
+    ft = zcfg(zbank, tmp_path, *ft_over)
+    assert train(ft, **quiet) == 0
+    fdir = C.run_dir(ft)
+    fp = json.loads((fdir / "run.json").read_text())
+    assert fp["init"]["sha256"] == fp["identity"]["data"]["init"] and fp["init"]["parts"] == ["enc", "dec"]
+    assert fp["label_subset"]["n_labelled_rows"] == fp["n_train_rows"] == 7
+    assert fp["init"]["n_tensors"] > 0 and fp["label_mix"]["tissue"]["source"] == "program"
+    ev = json.loads((fdir / "eval.json").read_text())["splits"]["heldout_slab"]
+    assert ev["dense"]["kind"] == "consistency_not_accuracy"
+    other = tmp_path / "other.pt"                                               # same run id, other init: refused
+    other.write_bytes(ck.read_bytes() + b"x")
+    with pytest.raises(RuntimeError, match="differs in data"):
+        train(zcfg(zbank, tmp_path, *ft_over[:-4], f"init.checkpoint={other}", *ft_over[-3:]), **quiet)

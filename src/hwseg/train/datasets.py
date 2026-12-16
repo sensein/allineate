@@ -80,6 +80,22 @@ def select_rows(rows, split, which="train", stains=(), levels=(), tissues=(), ma
     return out
 
 
+def label_subset(rows, fraction=1.0, seed=0, stains=(), levels=()):
+    """The training rows that keep their labels in a label-efficiency run (issue #14): the rows of ``stains`` and
+    ``levels`` (all when empty), then a random ``fraction`` of them (at least one). Rows are ranked by a permutation
+    of their sorted view ids seeded by ``seed`` alone, so for one seed a smaller fraction is a subset of a larger one."""
+    st, lv = set(stains or ()), {int(v) for v in levels or ()}
+    out = [r for r in rows if (not st or r["stain"] in st) and (not lv or int(r["level"]) in lv)]
+    if not out:
+        raise ValueError("data.label_subset: no training rows left (check its stains and levels)")
+    if float(fraction) >= 1:
+        return out
+    out = sorted(out, key=lambda r: r["view_id"])
+    order = np.random.default_rng([int(seed) & 0xFFFFFFFF, 14]).permutation(len(out))
+    n = max(1, round(float(fraction) * len(out)))
+    return [out[i] for i in sorted(order[:n])]
+
+
 def spacing_of(row):
     return np.array([float(row["voxel_z_um"]), float(row["voxel_y_um"]), float(row["voxel_x_um"])], np.float32)
 
@@ -486,6 +502,8 @@ def build(cfg, which="train"):
         pool = CS.join(rows, CS.read_case_manifest(d["case"], d["case_dir"]), split, which, d["case_variants"])
     sel = select_rows(pool, split, which, d["stains"], d["levels"], d["tissues"],
                       d["max_shards"] if which == "train" else 0)
+    if which == "train":                                     # label-efficiency runs keep labels on a subset only
+        sel = label_subset(sel, **d["label_subset"])
     C.require_path(d["bank_dir"], "data.bank_dir")
     from ..labels import PseudoLabelPolicy
     policy = PseudoLabelPolicy()

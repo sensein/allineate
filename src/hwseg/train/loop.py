@@ -61,6 +61,9 @@ def data_identity(cfg) -> dict:
     if d.get("case"):                                         # the use-case recipe (issue #155) is an input file too
         p = os.path.join(d["case_dir"], f"{d['case']}.csv.gz")
         out["case_manifest"] = dict(path=os.path.basename(p), sha256=D.sha256_file(p) if os.path.exists(p) else None)
+    ck = cfg.get("init", {}).get("checkpoint")
+    if ck:                                                    # a pretrained body (issue #14) is an input file too
+        out["init"] = {"path": os.path.basename(ck), "sha256": D.sha256_file(ck) if os.path.exists(ck) else None}
     return out
 
 
@@ -392,10 +395,18 @@ def train(cfg: dict, log=print) -> int:
     if world > 1:
         torch.distributed.barrier()
 
+    ssl_on = bool(cfg["ssl"]["enabled"])                     # self-supervised pretraining (issue #14)
+    if ssl_on or cfg["init"]["checkpoint"]:
+        from . import ssl as SSL
     torch.manual_seed(cfg["seed"] + rank)
-    ds = D.build(cfg, "train")
+    ds = SSL.build_dataset(cfg) if ssl_on else D.build(cfg, "train")
     n_classes = len(D.TISSUES)
-    net = MD.build(cfg, n_classes).to(device)
+    net = SSL.build(cfg) if ssl_on else MD.build(cfg, n_classes)
+    init_rec = None
+    if cfg["init"]["checkpoint"]:                             # pretrained body; a resumed run overwrites it below
+        init_rec = SSL.load_init(net.body if ssl_on else net, cfg["init"]["checkpoint"], cfg["init"]["parts"],
+                                 log if main else (lambda *a: None))
+    net = net.to(device)
     dense = bool(cfg["data"]["dense"])
     model = torch.nn.parallel.DistributedDataParallel(net, device_ids=[local] if device.type == "cuda" else None) \
         if world > 1 else net
@@ -444,9 +455,14 @@ def train(cfg: dict, log=print) -> int:
         prov = dict(config_hash=chash, identity=ident, seed=cfg["seed"], git_commit=_git("rev-parse", "HEAD"),
                     git_dirty=bool(_git("status", "--porcelain", "--untracked-files=no")), data=data_identity(cfg),
                     n_train_rows=len(ds),
-                    train_class_counts=ds.class_counts(n_classes).tolist() if cfg["data"]["kind"] == "bank" else None,
-                    classes=list(D.TISSUES), label_note=LABEL_NOTE, world_size=world, created_utc=created,
-                    updated_utc=now, resumed_from=start)
+                    train_class_counts=ds.class_counts(n_classes).tolist()
+                    if cfg["data"]["kind"] == "bank" and not ssl_on else None,
+                    classes=list(D.TISSUES), label_note=SSL.NOTE if ssl_on else LABEL_NOTE, world_size=world,
+                    created_utc=created, updated_utc=now, resumed_from=start)
+        if init_rec:
+            prov["init"] = init_rec
+        if cfg["data"]["label_subset"] != C.DEFAULTS["data"]["label_subset"] and not ssl_on:
+            prov["label_subset"] = {**cfg["data"]["label_subset"], "n_labelled_rows": len(ds)}
         if cfg["data"]["kind"] == "bank":                     # DECISION-pseudo-labels.md: declare the label mix
             prov["label_mix"] = ds.label_mix()
             if ds.acq_stats:
@@ -464,7 +480,7 @@ def train(cfg: dict, log=print) -> int:
     sampler = StepSampler(start, t["steps"], t["batch_size"], rank, world)
     nw = int(t["num_workers"])
     loader = torch.utils.data.DataLoader(ds, batch_size=t["batch_size"], sampler=sampler, num_workers=nw,
-                                         collate_fn=D.collate, pin_memory=device.type == "cuda",
+                                         collate_fn=SSL.collate if ssl_on else D.collate, pin_memory=device.type == "cuda",
                                          persistent_workers=False, prefetch_factor=4 if nw else None)
     model.train()
     step, t0, seen, losses, code = start, time.time(), 0, [], 0
@@ -472,8 +488,13 @@ def train(cfg: dict, log=print) -> int:
     t_data, t_last = 0.0, time.time()
     for b in loader:
         t_data += time.time() - t_last
-        x, sp, y = b["x"].to(device, non_blocking=True), b["spacing"].to(device), b["y"].to(device)
-        if dense:
+        n_b = len(b["row"])
+        if ssl_on:
+            loss, terms = SSL.step_loss(model, b, cfg, device, amp)
+            for k, v in terms.items():
+                terms_log.setdefault(k, []).append(float(v.detach()))
+        elif dense:
+            x, sp, y = b["x"].to(device, non_blocking=True), b["spacing"].to(device), b["y"].to(device)
             with torch.autocast(device.type, dtype=amp, enabled=amp is not None):
                 heads = as_heads(model(x, sp, **model_inputs(b, device)))
             tb = {k: b[k].to(device, non_blocking=True) for k in D.TARGET_KEYS if k in b}
@@ -481,6 +502,7 @@ def train(cfg: dict, log=print) -> int:
             for k, v in terms.items():
                 terms_log.setdefault(k, []).append(float(v.detach()))
         else:
+            x, sp, y = b["x"].to(device, non_blocking=True), b["spacing"].to(device), b["y"].to(device)
             with torch.autocast(device.type, dtype=amp, enabled=amp is not None):
                 loss = lossf(as_heads(model(x, sp, **model_inputs(b, device)))["cls"].float(), y)
         opt.zero_grad(set_to_none=True)
@@ -493,7 +515,7 @@ def train(cfg: dict, log=print) -> int:
             opt.step()
         sched.step()
         step += 1
-        seen += len(y)
+        seen += n_b
         losses.append(float(loss.detach()))
         if t["stop_after_steps"] and step - start >= int(t["stop_after_steps"]) and step < t["steps"]:
             stop["flag"], stop["why"] = True, "stop_after_steps"
@@ -528,6 +550,10 @@ def train(cfg: dict, log=print) -> int:
 
     if code == 0 and main:
         rep = {}
+        for which in cfg["data"]["eval_splits"] if ssl_on and cfg["data"]["kind"] == "bank" else ():
+            rep[which] = SSL.evaluate(net, SSL.build_dataset(cfg, which), device, amp, t["batch_size"], t["max_eval_rows"])
+            log(f"eval {which} (self-supervised check, no labels): recon_rel={rep[which]['recon_rel']:.3f} "
+                f"xscale_acc={rep[which]['xscale_acc']}")
         has_cls = "cls" in getattr(net, "heads", ("cls",))
         for which in cfg["data"]["eval_splits"] if cfg["data"]["kind"] == "bank" and cfg["data"]["task"] != "none" else ():
             eds = D.build(cfg, which)
