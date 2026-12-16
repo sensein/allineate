@@ -27,9 +27,15 @@ WebGPU and Neuroglancer code is tested end to end with Playwright (`demo/test/*.
 | `plan.js`                                    | `runtime/src/plan.ts`     | moved (generated) |
 | `trace.js` (new: tracing geometry, painted-label store, undo) | `annotate/src/trace.ts` | new (generated); its DOM / viewer glue is the pilot module `trace-ui.js` |
 | `route.js`, `engine.js`, `hier.js`, `seg.js`, `instances.js`, `nd/` | `runtime`  | pilot |
-| `zarr.js`, `blosc.js`, `sw.js`, `ng-state.js` | `core`                   | pilot |
-| `ng-hook.js` (view, layers, virtual volumes, Python bridge) | `core` + `runtime` + `app` (viewer core, issue #3) | pilot |
+| `ng-state.js`                                | `core/src/ng-state.ts`    | moved (generated) |
+| `zarr.js`, `blosc.js`, `sw.js`               | `core`                    | pilot |
+| `ng-hook.js` (view, layers, virtual volumes, Python bridge) | `core` + `runtime` + `app` (viewer core, issue #3) | pilot; the pure parts are in `core` (below) |
 | `shell.js`, `banner.js`, `index.html`, `py/` | `app`                     | pilot |
+
+`core` also holds, as pure, unit-tested modules (issue #3): the typed view state (`view.ts`), layer specs and layer-list
+edits (`layers.ts`), the field of view from the state (`fov.ts`), virtual-volume ids, `info`, chunks and replies
+(`volumes.ts`) and the worker/page message protocol (`protocol.ts`). The hook still has its own copies until it switches
+to them.
 
 A moved module is written in TypeScript under `packages/*/src` and **built back to the same path** in `demo/` by
 `scripts/build.mjs` (esbuild, one ES module per entry, no minification). The generated file starts with a

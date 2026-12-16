@@ -1,0 +1,149 @@
+// Layer specifications (the JSON Neuroglancer keeps in `state.layers`) and pure edits of a layer list. The viewer adapter
+// (viewer.ts) applies an edited list without touching the view; nothing here reads or writes the viewer.
+
+/** A data source as written in a layer spec: a URL, an object with a URL (and an optional transform), or several. */
+export type SourceObject = { url: string; transform?: Record<string, unknown>; [k: string]: unknown };
+export type SourceSpec = string | SourceObject | (string | SourceObject)[];
+
+export interface LayerSpec {
+  name: string;
+  type: string;
+  source?: SourceSpec;
+  visible?: boolean;
+  tab?: string;
+  [k: string]: unknown;
+}
+export interface ImageLayerSpec extends LayerSpec {
+  type: 'image';
+  shader?: string;
+  shaderControls?: Record<string, number>;
+}
+export interface SegmentationLayerSpec extends LayerSpec {
+  type: 'segmentation';
+  selectedAlpha?: number;
+  notSelectedAlpha?: number;
+  segmentColors?: Record<string, string>;
+}
+export type Annotation =
+  | { type: 'ellipsoid'; id: string; center: number[]; radii: number[] }
+  | { type: 'line'; id: string; pointA: number[]; pointB: number[] }
+  | { type: 'point'; id: string; point: number[] };
+export interface AnnotationLayerSpec extends LayerSpec {
+  type: 'annotation';
+  annotations?: Annotation[];
+  annotationColor?: string;
+  shader?: string;
+}
+
+/** The app's own result layers are named `hwseg ...`; everything else belongs to the person (image, their annotations). */
+export const HW_PREFIX = 'hwseg ';
+export const isHwLayer = (name: string): boolean => name.startsWith(HW_PREFIX);
+
+export const isImageLayer = (l: LayerSpec): l is ImageLayerSpec => l.type === 'image';
+export const isSegmentationLayer = (l: LayerSpec): l is SegmentationLayerSpec => l.type === 'segmentation';
+
+/** Exposure window found by the exposure program: log(I+1) lower / upper bound and gamma. */
+export interface Exposure {
+  lo: number;
+  hi: number;
+  gamma: number;
+}
+
+/** A segmentation layer showing a label volume, with the app's display defaults (selected-segment opacity, no outlines of the rest). */
+export function segLayer(
+  name: string,
+  source: SourceSpec,
+  alpha: number,
+  extra: Partial<SegmentationLayerSpec> = {},
+): SegmentationLayerSpec {
+  return { type: 'segmentation', name, source, selectedAlpha: alpha, notSelectedAlpha: 0, tab: 'rendering', ...extra };
+}
+
+/** The (first) URL of a layer's source, or undefined. */
+export function layerSourceUrl(l: LayerSpec): string | undefined {
+  const s = Array.isArray(l.source) ? l.source[0] : l.source;
+  return typeof s === 'string' ? s : s?.url;
+}
+
+/** Every source URL a list of layers reads from. */
+export function sourceUrls(layers: readonly LayerSpec[]): string[] {
+  const out: string[] = [];
+  for (const l of layers)
+    for (const s of Array.isArray(l.source) ? l.source : l.source === undefined ? [] : [l.source])
+      out.push(typeof s === 'string' ? s : s.url);
+  return out;
+}
+
+/** `layers` without those `drop` selects, then `add` appended (a layer named like an added one is replaced). */
+export function replaceLayers(layers: readonly LayerSpec[], drop: (l: LayerSpec) => boolean, add: readonly LayerSpec[] = []): LayerSpec[] {
+  const names = new Set(add.map((l) => l.name));
+  return [...layers.filter((l) => !drop(l) && !names.has(l.name)), ...add];
+}
+
+/** Add a layer at the end, replacing any layer of the same name. */
+export const upsertLayer = (layers: readonly LayerSpec[], spec: LayerSpec): LayerSpec[] => replaceLayers(layers, () => false, [spec]);
+
+/** Remove layers by name, or by a predicate. */
+export function removeLayers(layers: readonly LayerSpec[], which: string | ((l: LayerSpec) => boolean)): LayerSpec[] {
+  const drop = typeof which === 'string' ? (l: LayerSpec) => l.name === which : which;
+  return layers.filter((l) => !drop(l));
+}
+
+/** Set the exposure window (2 decimals) on the first image layer whose shader has our `lo` / `hi` / `gamma` sliders. */
+export function withExposure(layers: readonly LayerSpec[], rec: Exposure | null | undefined): LayerSpec[] {
+  if (!rec) return [...layers];
+  let done = false;
+  return layers.map((l) => {
+    if (done || !isImageLayer(l)) return l;
+    done = true;
+    if (!/uicontrol float lo/.test(String(l.shader ?? ''))) return l;
+    return {
+      ...l,
+      shaderControls: { ...(l.shaderControls ?? {}), lo: +rec.lo.toFixed(2), hi: +rec.hi.toFixed(2), gamma: +rec.gamma.toFixed(2) },
+    };
+  });
+}
+
+const SEG_ID = /(virtual\/seg\/[A-Za-z0-9_-]+)(\.[a-z0-9]+)?/;
+/**
+ * Give the virtual segmentation layers a fresh source URL (`virtual/seg/<id>.<stamp>`) so Neuroglancer fetches them again;
+ * `only` limits it to one volume id. Returns the new list and how many layers changed.
+ */
+export function restampSegSources(
+  layers: readonly LayerSpec[],
+  stamp: string,
+  only: string | null = null,
+): { layers: LayerSpec[]; n: number } {
+  let n = 0;
+  const out = layers.map((l) => {
+    if (l.type !== 'segmentation') return l;
+    const u = layerSourceUrl(l);
+    if (!u || !/virtual\/seg\//.test(u) || (only && !u.includes(only))) return l;
+    const nu = u.replace(SEG_ID, '$1.' + stamp);
+    n++;
+    if (typeof l.source === 'string') return { ...l, source: nu };
+    if (Array.isArray(l.source)) return l; // virtual volumes are single-source layers; leave anything else alone
+    return { ...l, source: { ...(l.source as SourceObject), url: nu } };
+  });
+  return { layers: out, n };
+}
+
+/** Where the image of a view comes from: DANDI zarr ids, and whether it is our virtual stitched slab (with seam correction). */
+export interface ImageSource {
+  ids: string[];
+  virtual: boolean;
+  seams: boolean;
+}
+
+/** The image source of the first image layer. Throws when there is none or it is not a DANDI zarr / virtual slab. */
+export function imageSource(layers: readonly LayerSpec[] | undefined): ImageSource {
+  const L = (layers ?? []).find((l) => l.type === 'image');
+  if (!L) throw new Error('no image layer');
+  const txt = JSON.stringify(L.source);
+  const v = txt.match(/virtual\/slab\/([0-9a-f+-]+)(~s)?/);
+  // key order matters: the object is part of the run parameters encoded in segmentation volume ids
+  if (v) return { ids: (v[1] ?? '').split('+'), virtual: true, seams: !!v[2] };
+  const ids = [...new Set([...txt.matchAll(/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f-]{36})/g)].map((m) => m[1] ?? ''))];
+  if (!ids.length) throw new Error('image layer is not a DANDI zarr source');
+  return { ids, virtual: false, seams: false };
+}
