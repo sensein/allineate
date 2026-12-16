@@ -1,0 +1,158 @@
+// The job runner (pure orchestration; the backend does the compute): prepare, tile centre first, guard memory, run tiles one
+// after the other with a cancellation check before each, reuse cached tiles (resume), report progress, and assemble the
+// result as label blocks for the segmentation volume (core SegmentationStore). The same function runs a fresh view and a
+// regeneration from a shared link: only the job description differs.
+import type { LabelBlock } from '@hwseg/core';
+import { outputBytes, type Backend, type Detection, type PreparedJob, type TileOutput } from './backend.js';
+import { ByteLru } from './cache.js';
+import { raceCancel, throwIfCancelled } from './cancel.js';
+import { tileKeyPrefix, type JobDescription } from './job.js';
+import { boxArea, planTiles, type Tile } from './tiler.js';
+
+export interface RunLimits {
+  /** memory guard: most bytes of labels one result may hold (4 bytes per voxel); farther tiles are not run beyond it */
+  maxResultBytes: number;
+  /** most tiles one run may use (time guard) */
+  maxTiles: number;
+}
+/** Defaults: a result of up to 768 MiB of labels and 400 tiles (the pilot stopped at the 100 tiles nearest the centre). */
+export const DEFAULT_LIMITS: RunLimits = { maxResultBytes: 768 * 2 ** 20, maxTiles: 400 };
+
+export interface RunProgress {
+  key: string;
+  phase: 'prepare' | 'tile' | 'done';
+  /** tiles finished (computed or from the cache) and tiles to run */
+  done: number;
+  total: number;
+  cached: number;
+  tile?: Tile;
+  seconds: number;
+}
+
+export interface RunOptions extends Partial<RunLimits> {
+  signal?: AbortSignal;
+  /** finished tiles, keyed by job parameters and tile: a re-run resumes, a cancelled tile's late result is kept */
+  cache?: ByteLru<TileOutput> | null;
+  onProgress?: (p: RunProgress) => void;
+  /** priority centre (y, x) in level voxels (default: the box centre) */
+  center?: readonly [number, number];
+}
+
+export interface JobResult {
+  blocks: LabelBlock[];
+  comps: Detection[];
+  extra?: Record<string, Uint8Array>;
+  /** tiles over the box, tiles run (or reused), tiles reused from the cache, tiles left out by the guards */
+  nTiles: number;
+  nUsed: number;
+  cached: number;
+  skipped: number;
+  /** every tile of the box was run */
+  complete: boolean;
+  /** why tiles were left out */
+  reason?: string;
+  seconds: number;
+  /** compute time of each tile that was not cached (ms) */
+  tileMs: number[];
+  prep: PreparedJob;
+}
+
+/** The tiles of a prepared job, centre first (one tile over the whole box for a one-pass job). */
+export function tilesFor(job: JobDescription, prep: PreparedJob, center?: readonly [number, number]): Tile[] {
+  if (prep.core === null) return [{ index: 0, row: 0, col: 0, core: job.box, read: job.box, priority: 0 }];
+  return planTiles(job.box, { core: prep.core, halo: prep.halo, bounds: prep.bounds, align: prep.align, ...(center ? { center } : {}) });
+}
+
+/** Memory and time guard: the tiles (centre first) a run may use within the limits; the rest are skipped. */
+export function guardTiles(tiles: readonly Tile[], planes: number, limits: RunLimits): { use: Tile[]; skipped: number; reason?: string } {
+  const use: Tile[] = [];
+  let bytes = 0;
+  let reason: string | undefined;
+  for (const t of tiles) {
+    const b = 4 * planes * boxArea(t.core);
+    if (use.length >= limits.maxTiles) {
+      reason = `more than ${limits.maxTiles} tiles`;
+      break;
+    }
+    if (use.length && bytes + b > limits.maxResultBytes) {
+      reason = `the result would exceed ${Math.round(limits.maxResultBytes / 2 ** 20)} MiB of labels`;
+      break;
+    }
+    bytes += b;
+    use.push(t);
+  }
+  return { use, skipped: tiles.length - use.length, ...(reason ? { reason } : {}) };
+}
+
+/** Cache key of one tile of a job. */
+export const tileKey = (prefix: string, prep: PreparedJob, t: Tile): string =>
+  `${prefix}|${prep.halo}|${t.read.join(',')}|${t.core.join(',')}`;
+
+function offsetIds(lab: Uint32Array, base: number): Uint32Array {
+  if (!base) return lab;
+  const out = new Uint32Array(lab.length);
+  for (let i = 0; i < lab.length; i++) out[i] = lab[i] ? lab[i]! + base : 0;
+  return out;
+}
+
+const now = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+
+/** Run a job on a backend. Rejects with CancelledError as soon as `signal` aborts (the tile in flight finishes in the background). */
+export async function runJob(job: JobDescription, backend: Backend, o: RunOptions = {}): Promise<JobResult> {
+  const t0 = now();
+  const { signal, cache = null, onProgress } = o;
+  const limits: RunLimits = {
+    maxResultBytes: o.maxResultBytes ?? DEFAULT_LIMITS.maxResultBytes,
+    maxTiles: o.maxTiles ?? DEFAULT_LIMITS.maxTiles,
+  };
+  const seconds = () => (now() - t0) / 1000;
+  throwIfCancelled(signal);
+  onProgress?.({ key: job.key, phase: 'prepare', done: 0, total: 0, cached: 0, seconds: 0 });
+  const prep = await raceCancel(backend.prepare(job, signal), signal);
+  const tiles = tilesFor(job, prep, o.center);
+  const planes = job.z.zB2 - job.z.zA2;
+  const { use, skipped, reason } = guardTiles(tiles, planes, limits);
+  const prefix = tileKeyPrefix(job);
+  const blocks: LabelBlock[] = [];
+  const comps: Detection[] = [];
+  const tileMs: number[] = [];
+  let extra: Record<string, Uint8Array> | undefined;
+  let idBase = 0;
+  let cached = 0;
+  for (let i = 0; i < use.length; i++) {
+    const t = use[i]!;
+    throwIfCancelled(signal);
+    const key = tileKey(prefix, prep, t);
+    let out = cache?.get(key);
+    if (out) cached++;
+    else {
+      const ts = now();
+      const p = backend.runTile(prep, job, t, signal);
+      // a tile still computing when the job is cancelled is kept for a later run of the same job (resume)
+      if (cache) p.then((r) => cache.set(key, r, outputBytes(r))).catch(() => {});
+      out = await raceCancel(p, signal);
+      tileMs.push(now() - ts);
+    }
+    const [y0, y1, x0, x1] = t.core;
+    blocks.push({ x0, x1, y0, y1, z0: out.z0, z1: out.z1, lab: offsetIds(out.lab, out.n ? idBase : 0) });
+    for (const c of out.objs ?? []) comps.push({ ...c });
+    if (out.extra && prep.core === null) extra = out.extra;
+    idBase += out.n;
+    onProgress?.({ key: job.key, phase: 'tile', done: i + 1, total: use.length, cached, tile: t, seconds: seconds() });
+  }
+  onProgress?.({ key: job.key, phase: 'done', done: use.length, total: use.length, cached, seconds: seconds() });
+  return {
+    blocks,
+    comps,
+    ...(extra ? { extra } : {}),
+    nTiles: tiles.length,
+    nUsed: use.length,
+    cached,
+    skipped,
+    complete: skipped === 0,
+    ...(reason ? { reason } : {}),
+    seconds: seconds(),
+    tileMs,
+    prep,
+  };
+}
