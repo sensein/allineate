@@ -315,10 +315,10 @@ model upstream; 2-D per plane plus linking keeps one code path), Big-FISH spot d
 ## Model registry and acceptance gates (`demo/models/registry.json`, `docs/models/`)
 
 The model menus (sidebar and the hook's own select) are generated from `demo/models/registry.json` (schema:
-`registry.schema.json`; loaders `src/hwseg/registry.py` and `demo/registry.js`). Only **stable** models are listed;
+`registry.schema.json`; loaders `src/hwseg/registry.py` and `packages/models/src/registry.ts`, built into `demo/registry.js`). Only **stable** models are listed;
 **experimental** ones appear behind "show experimental models" with a warning; **retired** ones are hidden. A model is stable
-only if every gate passes: whole-field-of-view coverage (`scripts/model_gates/coverage.mjs`, the hook's own planner in
-`demo/plan.js`), nothing on empty / flat / dark / saturated views, consistency under brightness / contrast / gamma and across
+only if every gate passes: whole-field-of-view coverage (`scripts/model_gates/coverage.mjs`, the hook's own planner,
+`packages/runtime/src/plan.ts` built into `demo/plan.js`), nothing on empty / flat / dark / saturated views, consistency under brightness / contrast / gamma and across
 pyramid levels (`content.py`, Slurm, real DANDI crops), and a per-view time budget on the reference GPU (`gpu_time.mjs`,
 Slurm GPU). Results, cards and what the gates do not measure (no ground truth): [`docs/models/STATUS.md`](docs/models/STATUS.md).
 
@@ -330,6 +330,15 @@ uv run pytest -q
 uv run python scripts/export_models.py            # weights -> demo/models/*.json
 uv run python scripts/make_golden.py demo/test/golden.json
 uv run python scripts/build_asset_index.py demo/assets.json
+```
+
+Browser code is moving into a TypeScript workspace (`packages/core, runtime, models, annotate, collab, app`); see
+[`docs/dev/ARCHITECTURE.md`](docs/dev/ARCHITECTURE.md) for the package boundaries and the dev loop:
+
+```bash
+npm ci --ignore-scripts  # pinned tools (package-lock.json)
+npm run build            # packages/* -> demo/registry.js, demo/plan.js (generated, committed; never edit them)
+npm run typecheck && npm run lint && npm test
 ```
 
 `src/hwseg/`: `wiring.py` (attention/MLP programming primitives), `programs.py`, `model.py` (executor, dense and

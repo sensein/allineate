@@ -4,6 +4,8 @@ on:
     - cron: "17 5 * * *"
   workflow_dispatch:
 
+permissions: { contents: read }
+
 jobs:
   live:
     runs-on: ubuntu-latest
@@ -11,9 +13,10 @@ jobs:
     permissions: { issues: write, contents: read }
     steps:
       - uses: actions/checkout@v4
+        with: { persist-credentials: false }
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
-      - run: npm ci && npx playwright install --with-deps chromium
+      - run: npm ci --ignore-scripts && npx playwright install --with-deps chromium
       - name: Smoke test against the deployed site
         id: smoke
         env: { LIVE: "https://sensein.github.io/allineate/", SHOT_DIR: "${{ runner.temp }}" }

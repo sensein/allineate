@@ -1,0 +1,10 @@
+{
+  "name": "@hwseg/annotate",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "annotation tools, editable label store, project file",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}
