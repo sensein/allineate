@@ -401,6 +401,24 @@ function autoWindow(v, o = {}) {
   const r2 = (x) => Math.round(x * 100) / 100;
   return { lo: r2(lo), hi: r2(hi), gamma: r2(gamma) };
 }
+function sampleBox(xr, yr, levels, maxVoxels = 512 * 512) {
+  const [xa, xb] = [Math.min(...xr), Math.max(...xr)];
+  const [ya, yb] = [Math.min(...yr), Math.max(...yr)];
+  let last = null;
+  for (let l = 0; l < levels.length; l++) {
+    const { factor: f, size } = levels[l];
+    const box = [
+      Math.max(0, Math.floor(xa / f)),
+      Math.min(size[0], Math.ceil(xb / f)),
+      Math.max(0, Math.floor(ya / f)),
+      Math.min(size[1], Math.ceil(yb / f))
+    ];
+    if (box[1] <= box[0] || box[3] <= box[2]) continue;
+    last = { level: l, box };
+    if ((box[1] - box[0]) * (box[3] - box[2]) <= maxVoxels) return last;
+  }
+  return last;
+}
 function channelVolume(l) {
   const u = layerSourceUrl(l);
   if (u && /\/virtual\/slab\//.test(u) && !Array.isArray(l.source)) {
@@ -471,6 +489,7 @@ export {
   parseChannelState,
   parseStainList,
   sameSpacing,
+  sampleBox,
   serializeChannelState,
   setBlend,
   setDisplay,

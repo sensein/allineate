@@ -269,7 +269,7 @@ jobs:
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site" }
         run: node demo/test/about_test.mjs
-      # -- shard 2: freehand tracing and traced outlines (~4.2 min)
+      # -- shard 2: freehand tracing, traced outlines and channels
       - name: Freehand tracing (drag on a panel, painted layer via the service worker, undo, export / reload, shared link)
         if: matrix.shard == 2
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
@@ -278,6 +278,10 @@ jobs:
         if: matrix.shard == 2
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/trace_plane_test.mjs
+      - name: Multi-channel views (YO + NN of one acquisition, presets, solo / mute, live edits, link round trip; issue #18)
+        if: matrix.shard == 2
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/channels_test.mjs
       # -- shard 3: viewer core, page-token routing, UI modes, label sources, hierarchical programs
       - name: Labels from a list, an ontology or free text (the ontology service stubbed; CURIEs in the export, reload offline keeps the labels; issue #148)
         if: matrix.shard == 3

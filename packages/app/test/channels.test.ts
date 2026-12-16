@@ -24,6 +24,7 @@ import {
   parseChannelState,
   parseStainList,
   sameSpacing,
+  sampleBox,
   serializeChannelState,
   setBlend,
   setDisplay,
@@ -397,6 +398,14 @@ describe('automatic window', () => {
     expect(autoWindow(new Float32Array(50).fill(6))).toBeNull();
     const flat = autoWindow(new Float32Array(1000).fill(6))!;
     expect(flat.hi - flat.lo).toBeGreaterThanOrEqual(0.5);
+  });
+  it('samples the field of view at the finest level that keeps it small, clipped to the volume', () => {
+    const levels = [0, 1, 2, 3].map((l) => ({ factor: 2 ** l, size: [8000 >> l, 3000 >> l] as [number, number] }));
+    expect(sampleBox([100, 400], [50, 250], levels)).toEqual({ level: 0, box: [100, 400, 50, 250] });
+    // 4000 x 1000 voxels at level 0: level 2 (875 x 250 inside the volume) is the finest under 512 x 512
+    expect(sampleBox([-500, 3500], [1000, 0], levels)).toEqual({ level: 2, box: [0, 875, 0, 250] });
+    expect(sampleBox([0, 1e6], [0, 1e6], levels, 100)).toEqual({ level: 3, box: [0, 1000, 0, 375] }); // nothing fits: the coarsest
+    expect(sampleBox([9000, 9500], [0, 10], levels)).toBeNull();
   });
   it('the volume of a channel: virtual slab with its grid offset, or zarr ids', () => {
     const t = {

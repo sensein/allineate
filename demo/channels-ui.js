@@ -6,7 +6,7 @@
 // demo/channels.js, built from packages/app/src/channels.ts. Docs: docs/user/CHANNELS.md.
 import {
   CHANNEL_SHADER, PRESETS, acquisitionStains, applyPreset, asChannelLayer, autoWindow, channelControls, channelKind, channelState, channelVolume,
-  isShown, layerPatches, memoryOf, offsetTransform, paletteColor, parseChannelState, parseStainList, sameSpacing, serializeChannelState,
+  isShown, layerPatches, memoryOf, offsetTransform, paletteColor, parseChannelState, parseStainList, sameSpacing, sampleBox, serializeChannelState,
   setBlend, setDisplay, setMuted, setOverlay, setSolo, zarrIdsOf,
 } from './channels.js';
 import { Slab, Zarr } from './zarr.js';
@@ -24,7 +24,8 @@ const CSS = `
 #chanpanel .ch-name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12.5px; }
 #chanpanel .ch-head button { width:auto; margin:0; padding:1px 7px; font:600 11px/1.6 system-ui; flex:none; }
 #chanpanel button.on { background:var(--accent); color:#fff; border-color:var(--accent); }
-#chanpanel .ch-grid { display:grid; grid-template-columns:52px 1fr 34px; gap:1px 6px; align-items:center; margin-top:4px; font-size:11.5px; color:var(--muted); }
+#chanpanel .ch-grid { display:grid; grid-template-columns:52px 1fr 34px; gap:1px 6px; align-items:center; margin-top:4px; font-size:11.5px;
+  color:var(--muted); }
 #chanpanel .ch-grid input[type=range] { width:100%; margin:0; }
 #chanpanel .ch-grid select { padding:1px 4px; font-size:12px; }
 #chanpanel .ch-grid output { font:11px ui-monospace, monospace; text-align:right; }
@@ -60,7 +61,8 @@ export function installChannels(o) {
   const available = () => { const a = o.at(); return acquisitionStains(o.assets, a, a.stain, o.order); };
 
   o.root.innerHTML = `<summary style="cursor:pointer;font-weight:600">Channels <span id="ch-sum" style="font-weight:400;color:var(--muted)"></span></summary>
-    <p class="note">Stains imaged in the same acquisition share one voxel grid: add them as channels, blended additively. The first channel is the sidebar's stain and the model input.</p>
+    <p class="note">Stains imaged in the same acquisition share one voxel grid: add them as channels, blended additively. The first channel is
+      the sidebar's stain and the model input.</p>
     <div class="ch-stains" id="ch-stains"></div>
     <div class="ch-bar" id="ch-presets">${PRESETS.map((p) => `<button data-preset="${p}" title="preset: ${p}">${PRESET_LABEL[p]}</button>`).join('')}</div>
     <label class="check"><input type="checkbox" id="ch-additive" checked> additive blending (off: each channel over the ones before it)</label>
@@ -68,12 +70,17 @@ export function installChannels(o) {
     <div id="ch-ovs"></div>
     <p class="note" id="ch-status"></p>`;
   const $ = (id) => o.root.querySelector('#' + id);
-  const status = (t, err = false) => { $('ch-status').textContent = t; $('ch-status').style.color = err ? '#d33' : ''; if (t) o.log('channels: ' + t, err ? 'error' : 'info'); };
+  const status = (t, err = false) => {
+    $('ch-status').textContent = t; $('ch-status').style.color = err ? '#d33' : '';
+    if (t) o.log('channels: ' + t, err ? 'error' : 'info');
+  };
 
   // ---- reading the view
   function read(force = false) {
     const c = core(); if (!c) return false;
-    const layers = c.layers(), s = JSON.stringify(layers.map((l) => [l.name, l.type, l.visible, l.opacity, l.blend, l.shader && l.shader.slice(0, 40), l.shaderControls, l.selectedAlpha, l.source]));
+    const layers = c.layers();
+    const s = JSON.stringify(layers.map((l) => [l.name, l.type, l.visible, l.opacity, l.blend, l.shader && l.shader.slice(0, 40), l.shaderControls,
+      l.selectedAlpha, l.source]));
     if (!force && s === sig) return false;
     sig = s; state = channelState(layers, { stainOf, memory }); memory = memoryOf(state);
     const first = state.channels[0];
@@ -151,38 +158,46 @@ export function installChannels(o) {
     render();
   }
 
-  // ---- automatic window: one plane of the channel at its coarsest level (the virtual slab through the service worker, which
-  // asks the Neuroglancer page that already holds it; a zarr strip directly), then percentiles (channels.js autoWindow)
+  // ---- automatic window: the displayed plane of the channel over the field of view, at the finest level where that is at most
+  // 512 x 512 voxels (the virtual slab through the service worker, which asks the Neuroglancer page that already holds it; a zarr
+  // strip directly), then percentiles (channels.js autoWindow)
   async function samplePlane(layer) {
     const c = core(), l = c && c.layers().find((x) => x.name === layer), vol = l && channelVolume(l);
     if (!vol) throw new Error('not a DANDI image');
-    const zg = c.position()[c.dimensionNames().indexOf('z')] ?? 0;
+    const names = c.dimensionNames(), [ix, iy, iz] = ['x', 'y', 'z'].map((k) => names.indexOf(k)), pos = c.position();
+    let fov = null; try { fov = await c.getFov(); } catch { /* no x-y panel: the whole plane */ }
+    const range = (i, o) => (fov ? [fov.tl[i] - o, fov.br[i] - o] : [-Infinity, Infinity]);
     if (vol.kind === 'zarr') {
       const zr = new Zarr(vol.ids[0]); await zr.init();
-      const t = zr.top, L = zr.levels[t], L0 = zr.levels[0], zl = Math.floor((zg - L0.tr[0] / L0.sp[0]) / 2 ** t);
-      const z = Math.max(0, Math.min(L.shape[0] - 1, zl));
-      return zr.crop(t, z, z + 1, 0, L.shape[1], 0, L.shape[2]);              // log(I+1) already
+      const L0 = zr.levels[0], off = L0.tr.map((t, a) => t / L0.sp[a]);          // global voxel = local index + translation / voxel size
+      const levels = zr.levels.map((L, k) => ({ factor: 2 ** k, size: [L.shape[2], L.shape[1]] }));
+      const b = sampleBox(range(ix, off[2]), range(iy, off[1]), levels); if (!b) return new Float32Array(0);
+      const L = zr.levels[b.level], z = Math.max(0, Math.min(L.shape[0] - 1, Math.floor((pos[iz] - off[0]) / 2 ** b.level)));
+      return zr.crop(b.level, z, z + 1, b.box[2], b.box[3], b.box[0], b.box[1]);    // log(I+1) already
     }
-    const info = await (await fetch(vol.url + '/info')).json(), s0 = info.scales[0], sc = info.scales[info.scales.length - 1];
-    const [cx, cy, cz] = sc.chunk_sizes[0], [W, H, D] = sc.size, f = sc.resolution[2] / s0.resolution[2];
-    const z = Math.max(0, Math.min(D - 1, Math.floor((zg - vol.offset[2]) / f))), z0 = Math.floor(z / cz) * cz, z1 = Math.min(D, z0 + cz);
-    const parts = [];
-    for (let y = 0; y < H; y += cy) for (let x = 0; x < W; x += cx) {
-      const x1 = Math.min(W, x + cx), y1 = Math.min(H, y + cy), n = (x1 - x) * (y1 - y);
+    const info = await (await fetch(vol.url + '/info')).json(), r0 = info.scales[0].resolution;
+    const levels = info.scales.map((sc) => ({ factor: sc.resolution[0] / r0[0], size: [sc.size[0], sc.size[1]] }));
+    const b = sampleBox(range(ix, vol.offset[0]), range(iy, vol.offset[1]), levels); if (!b) return new Float32Array(0);
+    const sc = info.scales[b.level], [cx, cy, cz] = sc.chunk_sizes[0], D = sc.size[2], [bx0, bx1, by0, by1] = b.box;
+    const z = Math.max(0, Math.min(D - 1, Math.floor((pos[iz] - vol.offset[2]) / (sc.resolution[2] / r0[2]))));
+    const z0 = Math.floor(z / cz) * cz, z1 = Math.min(D, z0 + cz), parts = [];
+    for (let y = Math.floor(by0 / cy) * cy; y < by1; y += cy) for (let x = Math.floor(bx0 / cx) * cx; x < bx1; x += cx) {
+      const x1 = Math.min(sc.size[0], x + cx), y1 = Math.min(sc.size[1], y + cy), w = x1 - x, n = w * (y1 - y);
       parts.push(fetch(`${vol.url}/${sc.key}/${x}-${x1}_${y}-${y1}_${z0}-${z1}`).then(async (r) => {
         if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
-        return new Uint16Array(await r.arrayBuffer()).subarray((z - z0) * n, (z - z0 + 1) * n);
+        const a = new Uint16Array(await r.arrayBuffer()), out = [];
+        for (let yy = Math.max(y, by0); yy < Math.min(y1, by1); yy++)                // the plane, inside the box
+          for (let xx = Math.max(x, bx0); xx < Math.min(x1, bx1); xx++) out.push(Math.log(a[(z - z0) * n + (yy - y) * w + (xx - x)] + 1));
+        return out;
       }));
     }
-    const planes = await Promise.all(parts), out = new Float32Array(planes.reduce((a, p) => a + p.length, 0));
-    let k = 0; for (const p of planes) for (let i = 0; i < p.length; i++) out[k++] = Math.log(p[i] + 1);
-    return out;
+    return Float32Array.from((await Promise.all(parts)).flat());
   }
   async function autoChannel(layer) {
     status('auto window: reading the image...');
     try {
       const w = autoWindow(await samplePlane(layer));
-      if (!w) { status('auto window: no image data on this plane', true); return; }
+      if (!w) { status('auto window: no image data in view', true); return; }
       edit((s) => setDisplay(s, layer, w)); status(`auto window: ${w.lo.toFixed(2)}..${w.hi.toFixed(2)}, gamma ${w.gamma.toFixed(2)}`);
     } catch (e) { status('auto window failed: ' + e.message, true); }
   }
@@ -198,7 +213,9 @@ export function installChannels(o) {
       const lab = document.createElement('label'), cb = document.createElement('input');
       cb.type = 'checkbox'; cb.dataset.stain = stain; cb.checked = stain === a.stain || inView.has(stain); cb.disabled = stain === a.stain;
       lab.title = stain === a.stain ? 'the sidebar stain: first channel and model input' : `${rows.length} strip(s)`;
-      cb.onchange = () => { if (cb.checked) { extras = [...new Set([...extras, stain])]; addStain(stain); } else { extras = extras.filter((s) => s !== stain); removeStain(stain); } };
+      cb.onchange = () => {
+        if (cb.checked) { extras = [...new Set([...extras, stain])]; addStain(stain); } else { extras = extras.filter((s) => s !== stain); removeStain(stain); }
+      };
       lab.append(cb, document.createTextNode(stain + (stain === a.stain ? ' (model input)' : ''))); box.append(lab);
     }
   }
@@ -206,8 +223,10 @@ export function installChannels(o) {
     const row = document.createElement('div'); row.className = 'ch-row'; row.dataset.layer = ch.layer;
     row.innerHTML = `<div class="ch-head"><input type="color" class="ch-color" title="colour of this channel"><span class="ch-name"></span>
       <button class="ch-solo" title="solo: show only this channel">S</button><button class="ch-mute" title="mute: hide this channel">M</button></div>
-      <div class="ch-grid"><span>LUT</span><select class="ch-lut"><option value="color">colour</option><option value="fire">fire</option></select><button class="ch-auto" title="window and gamma from the image (this plane, coarsest level)">auto</button>
-      ${SLIDERS.map(([k, label, lo, hi, step]) => `<span>${label.replace('window ', '')}</span><input type="range" class="ch-${k}" min="${lo}" max="${hi}" step="${step}" title="${label}"><output class="ch-${k}-v"></output>`).join('')}</div>
+      <div class="ch-grid"><span>LUT</span><select class="ch-lut"><option value="color">colour</option><option value="fire">fire</option></select>
+      <button class="ch-auto" title="window and gamma from the image in view (this plane)">auto</button>
+      ${SLIDERS.map(([k, label, lo, hi, step]) => `<span>${label.replace('window ', '')}</span>
+        <input type="range" class="ch-${k}" min="${lo}" max="${hi}" step="${step}" title="${label}"><output class="ch-${k}-v"></output>`).join('')}</div>
       <div class="ch-note"></div>`;
     const q = (c) => row.querySelector('.' + c);
     q('ch-name').textContent = ch.layer; q('ch-name').title = ch.layer;
@@ -229,23 +248,30 @@ export function installChannels(o) {
   }
   function overlayRow(ov) {
     const row = document.createElement('div'); row.className = 'ch-ov'; row.dataset.layer = ov.layer;
-    row.innerHTML = '<input type="checkbox" class="ov-vis" title="show this result"><span></span><input type="range" class="ov-op" min="0" max="1" step="0.01" title="opacity of the segments"><output class="ov-op-v"></output>';
+    row.innerHTML = '<input type="checkbox" class="ov-vis" title="show this result"><span></span>'
+      + '<input type="range" class="ov-op" min="0" max="1" step="0.01" title="opacity of the segments"><output class="ov-op-v"></output>';
     row.querySelector('span').textContent = ov.layer; row.querySelector('span').title = ov.layer;
     row.querySelector('.ov-vis').onchange = (e) => edit((s) => setOverlay(s, ov.layer, { visible: e.target.checked }));
     row.querySelector('.ov-op').oninput = (e) => edit((s) => setOverlay(s, ov.layer, { opacity: +e.target.value }));
     return row;
   }
-  const setVal = (el, v) => { if (el && document.activeElement !== el && !(dragging && el.type === 'range')) { if (el.type === 'checkbox') el.checked = !!v; else el.value = String(v); } };
+  const setVal = (el, v) => {                                                 // leave alone what the person is editing
+    if (!el || document.activeElement === el || (dragging && el.type === 'range')) return;
+    if (el.type === 'checkbox') el.checked = !!v; else el.value = String(v);
+  };
   function render() {
     renderStains();
     const s = state, n = s ? s.channels.length : 0;
-    $('ch-sum').textContent = !s ? '' : n > 1 ? '· ' + s.channels.map((c) => c.stain || '?').join(' + ') + (s.solo ? ' (solo)' : '') : available().length > 1 ? `· ${available().length - 1} more stain(s) here` : '';
+    const more = available().length - 1;
+    $('ch-sum').textContent = !s ? '' : n > 1 ? '· ' + s.channels.map((c) => c.stain || '?').join(' + ') + (s.solo ? ' (solo)' : '')
+      : more > 0 ? `· ${more} more stain(s) here` : '';
     if (!s) return;
     const key = JSON.stringify([s.channels.map((c) => [c.layer, c.kind, c.stain]), s.overlays.map((v) => v.layer), o.at().stain]);
     if (key !== rowsKey) {
       rowsKey = key;
       $('ch-rows').replaceChildren(...s.channels.map(channelRow));
-      $('ch-ovs').replaceChildren(...(s.overlays.length ? [Object.assign(document.createElement('div'), { className: 'note', textContent: 'Model results' })] : []), ...s.overlays.map(overlayRow));
+      const title = Object.assign(document.createElement('div'), { className: 'note', textContent: 'Model results' });
+      $('ch-ovs').replaceChildren(...(s.overlays.length ? [title] : []), ...s.overlays.map(overlayRow));
     }
     setVal($('ch-additive'), s.blend === 'additive');
     for (const p of o.root.querySelectorAll('[data-preset]')) p.classList.toggle('on', s.preset === p.dataset.preset);
@@ -260,7 +286,8 @@ export function installChannels(o) {
     }
     for (const ov of s.overlays) {
       const row = [...$('ch-ovs').children].find((r) => r.dataset.layer === ov.layer); if (!row) continue;
-      setVal(row.querySelector('.ov-vis'), ov.visible); setVal(row.querySelector('.ov-op'), ov.opacity); row.querySelector('.ov-op-v').textContent = ov.opacity.toFixed(2);
+      setVal(row.querySelector('.ov-vis'), ov.visible); setVal(row.querySelector('.ov-op'), ov.opacity);
+      row.querySelector('.ov-op-v').textContent = ov.opacity.toFixed(2);
     }
   }
 
