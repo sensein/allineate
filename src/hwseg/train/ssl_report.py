@@ -191,6 +191,46 @@ def figure(rows, path):
     plt.close(fig)
 
 
+def _f(v, nd=3):
+    return "-" if v is None else f"{v:.{nd}f}"
+
+
+def markdown(rows):
+    """Markdown tables of the summary: the label-efficiency sweep (mean over label seeds, held-out subject / slab) and
+    the transfer runs (labels from some stains or levels only), per stain and per level."""
+    out = []
+    sweep = [r for r in rows if not r["label_stains"] and not r["label_levels"]]
+    if sweep:
+        out += [("| labelled views | init | seeds | tissue Dice | nuclei Dice | nuclei instance F1 | contrast: tissue Dice "
+                 "| scale: tissue fraction diff |"), "|---|---|---|---|---|---|---|---|"]
+        keys = sorted({(r["fraction"], r["init"]) for r in sweep}, key=lambda k: (k[0], list(INITS).index(k[1])
+                                                                                  if k[1] in INITS else 9))
+        for f, init in keys:
+            g = [r for r in sweep if r["fraction"] == f and r["init"] == init]
+            cells = []
+            for m in ("tissue_dice", "nuclei_dice", "nuclei_instance_f1", "contrast_tissue_dice",
+                      "scale_tissue_fraction_diff"):
+                cells.append(" / ".join(_f(_mean([r[m] for r in g if r["split"] == sp]))
+                                        for sp in ("heldout_subject", "heldout_slab")))
+            n = int(np.mean([r["n_labelled_views"] for r in g]))
+            out.append(f"| {n} ({f:.0%}) | {INITS.get(init, init)} | {len({r['label_seed'] for r in g})} | "
+                       + " | ".join(cells) + " |")
+    other = [r for r in rows if r["label_stains"] or r["label_levels"]]
+    if other:
+        out += ["", "| labels from | init | split | tissue Dice per stain | nuclei Dice per stain | tissue Dice per level |",
+                "|---|---|---|---|---|---|"]
+        for r in sorted(other, key=lambda r: (str(r["label_stains"]), str(r["label_levels"]), r["split"],
+                                              list(INITS).index(r["init"]) if r["init"] in INITS else 9)):
+            src = ("stains " + ",".join(r["label_stains"])) if r["label_stains"] else \
+                ("levels " + ",".join(str(v) for v in r["label_levels"]))
+            bs, bl = r.get("by_stain", {}), r.get("by_level", {})
+            out.append(f"| {src} ({r['n_labelled_views']} views) | {INITS.get(r['init'], r['init'])} | {r['split']} | "
+                       + ", ".join(f"{k} {_f(v['tissue_dice'], 2)}" for k, v in bs.items()) + " | "
+                       + ", ".join(f"{k} {_f(v['nuclei_dice'], 2)}" for k, v in bs.items() if v["nuclei_dice"] is not None)
+                       + " | " + ", ".join(f"L{k} {_f(v['tissue_dice'], 2)}" for k, v in bl.items()) + " |")
+    return "\n".join(out)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m hwseg.train.ssl_report", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -198,6 +238,7 @@ def main(argv=None):
     ap.add_argument("runs", nargs="+")
     ap.add_argument("--json", help="summary: write the rows here")
     ap.add_argument("--figure", help="summary: write the label-efficiency figure here (PNG)")
+    ap.add_argument("--markdown", help="summary: write markdown tables here")
     a = ap.parse_args(argv)
     if a.command == "groups":
         for r in a.runs:
@@ -211,6 +252,8 @@ def main(argv=None):
         Path(a.json).write_text(json.dumps({"note": NOTE, "rows": rows}, indent=1))
     if a.figure:
         figure(rows, a.figure)
+    if a.markdown:
+        Path(a.markdown).write_text(markdown(rows) + "\n")
     for r in rows:
         print(f"{r['run']:40s} {r['split']:16s} n={r['n_labelled_views']:5d} tissue={r['tissue_dice']:.3f} "
               f"nuclei={r['nuclei_dice'] or 0:.3f} f1={r['nuclei_instance_f1'] or 0:.3f}")
