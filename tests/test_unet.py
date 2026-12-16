@@ -378,3 +378,39 @@ def test_train_unet_end_to_end_and_resume(ybank, tmp_path):
     b = torch.load(latest_checkpoint(C.run_dir(cut)), weights_only=True)["model"]
     for k in a:
         torch.testing.assert_close(a[k], b[k], rtol=1e-5, atol=1e-6)
+
+
+# ------------------------------------------------------------------------------------------------------ ONNX
+
+
+def test_onnx_export_dynamic_shape_fp32_fp16_parity(tmp_path):
+    onnx = pytest.importorskip("onnx")
+    pytest.importorskip("onnxruntime")
+    import yaml
+
+    from hwseg.train import export as E
+    torch.manual_seed(0)
+    cfg = C.load_config(None, ["model.name=unet3d", "model.width=4", "model.depth=4", "model.max_width=16",
+                               "data.dense=[tissue, nuclei]", "data.patch=[16, 64, 64]", "data.norm=acquisition"])
+    net = MD.build(cfg, 7)
+    rdir = tmp_path / "run"
+    (rdir / "checkpoints").mkdir(parents=True)
+    (rdir / "config.yaml").write_text(yaml.safe_dump(cfg))
+    torch.save({"step": 1, "model": net.state_dict()}, rdir / "checkpoints" / "ckpt-0000001.pt")
+    rep = E.export_run(rdir, sizes=[(16, 64, 64), (8, 32, 48)])            # two shapes: one graph, dynamic axes
+    assert rep["outputs"] == ["tissue_prob", "nuclei_prob", "nuclei_dist", "cls_prob"] and rep["inputs"] == ["x"]
+    f32, f16 = rep["files"]["unet3d.onnx"], rep["files"]["unet3d.fp16.onnx"]
+    for size, outs in f32["parity"].items():
+        for name, p in outs.items():
+            assert p["max_abs_diff"] < 1e-4 and p["agreement_at_0.5"] == 1.0, (size, name, p)
+    for size, outs in f16["parity"].items():
+        for name, p in outs.items():
+            assert p["max_abs_diff"] < 1e-2 and p["agreement_at_0.5"] > 0.99, (size, name, p)
+    assert f16["bytes"] < f32["bytes"] and len(f32["sha256"]) == 64
+    m = onnx.load(str(rdir / "onnx" / "unet3d.onnx"))
+    onnx.checker.check_model(m)
+    dims = m.graph.input[0].type.tensor_type.shape.dim
+    assert [bool(d.dim_param) for d in dims] == [True, False, True, True, True]   # batch, z, y, x are symbolic
+    meta = {p.key: p.value for p in m.metadata_props}
+    assert meta["hwseg.multiple"] == "4,8,8" and "acquisition" in meta["hwseg.norm"]
+    assert "CC-BY-4.0" in meta["hwseg.training_data"]
