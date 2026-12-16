@@ -1,5 +1,5 @@
 import numpy as np
-src = open('scripts/sweep_vessels.py').read().split("res = []")[0]
+src = open('pilot/scripts/sweep_vessels.py').read().split("res = []")[0]
 exec(src)
 phs = [make_phantom(seed=s, n_cells=25, n_vessels=3, fg=800.0, cell_r_um=4.0) for s in range(4)]
 for n in (13, 26):

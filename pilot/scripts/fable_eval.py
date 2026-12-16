@@ -1,6 +1,6 @@
 """Evaluate a hand-written weight file (Program JSON) by looking at images and phantom metrics.
 
-  python scripts/fable_eval.py WEIGHTS.json OUTDIR [--bank PATH] [--b B --c C --g G] [--levels 0,1,2] [--outputs seg,nucleus]
+  python pilot/scripts/fable_eval.py WEIGHTS.json OUTDIR [--bank PATH] [--b B --c C --g G] [--levels 0,1,2] [--outputs seg,nucleus]
                                [--phantom] [--progression]
 
 * montage PNGs (OUTDIR/montage_*.png): per crop, the display image u' (what the model is fed) and the overlay of the

@@ -185,7 +185,7 @@ def _ramp_band(sw, shift, out, sharp, sign):
 def exposure(a=4.75, b=6.82):
     """Default-exposure program. Input ch0 = raw log(I+1) of the FOV (not the display image). Global heads give the FOV
     mean gm and the mean negative / positive deviations n, p; outputs lo = gm - a*n and hi = gm + b*p (log-domain display
-    window, ~2nd..99.7th percentile on real crops; a, b are medians over a real-crop bank, scripts/fit_exposure.py) and
+    window, ~2nd..99.7th percentile on real crops; a, b are medians over a real-crop bank, pilot/scripts/fit_exposure.py) and
     mean = gm. A viewer derives gamma from (mean-lo)/(hi-lo)."""
     B = Builder("exposure")
     gm, sp_, sn_, gp, gn, lo, hi = (B.alloc() for _ in range(7))

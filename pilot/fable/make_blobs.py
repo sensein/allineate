@@ -1,6 +1,6 @@
 """Hand-authored weights for fable_blobs.json (nuclei / NeuN somata; stains YO, NN). No fitting, no hwseg builders.
 
-Usage: python weights/fable/make_blobs.py [OUT.json]     (also writes OUT_debug.json exposing internal channels)
+Usage: python pilot/fable/make_blobs.py [OUT.json]     (also writes OUT_debug.json exposing internal channels)
 
 Every number below is a design choice in physical units (um) or display units (u' in [0,1]); see NOTES.md.
 Pipeline (7 layers):

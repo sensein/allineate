@@ -17,7 +17,12 @@ def test_readme_model_table_matches_registry():
 
 
 def test_readme_links_resolve():
-    text = (ROOT / "README.md").read_text()
-    missing = [t for t in re.findall(r"\]\(([^)#]+)\)", text) if not t.startswith("http") and not (ROOT / t).exists()]
+    """Relative links in the README and the pilot archive's READMEs point at files that exist (files moved in issue #7)."""
+    missing = []
+    for doc in ("README.md", "pilot/README.md", "pilot/PILOT-README.md", "pilot/neurodesk/COMPARE.md"):
+        path = ROOT / doc
+        for target in re.findall(r"\]\(([^)#\s]+)", path.read_text()):
+            if not target.startswith(("http:", "https:", "mailto:")) and not (path.parent / target).exists():
+                missing.append(f"{doc}: {target}")
     # CONTRIBUTING.md is written in issue #27; the README links it ahead of time and says so.
-    assert set(missing) <= {"CONTRIBUTING.md"}, f"README links to missing files: {missing}"
+    assert set(missing) <= {"README.md: CONTRIBUTING.md"}, f"links to missing files: {missing}"

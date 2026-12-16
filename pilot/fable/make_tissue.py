@@ -1,6 +1,6 @@
 """Hand-authored weights for fable_tissue.json (tissue vs background at coarse pyramid levels; NN and YO). No fitting.
 
-Usage: python weights/fable/make_tissue.py [OUT.json]      (also writes OUT_debug.json exposing internal channels)
+Usage: python pilot/fable/make_tissue.py [OUT.json]      (also writes OUT_debug.json exposing internal channels)
        FABLE_OVR="BETA_LO=0.3;QD=0.2" python ...           hand-picked variants
 
 Every number is a design choice in physical units (um) or display units (u' in [0,1]); see NOTES_tissue_layers.md.

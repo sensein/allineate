@@ -24,11 +24,11 @@ r = WiredTransformer(tissue(), torch.float32, fast=False).forward(torch.as_tenso
 out["tissue"] = dict(dims=list(T.shape), spacing=list(sp2), logI=T.ravel().tolist(),
                      out={k: t.numpy().ravel().tolist() for k, t in r.items()})
 
-# hand-written (Fable) weight files: same golden check in every engine
+# hand-written (Fable) weight files, the shipped copies in demo/models (generators in pilot/fable/): same golden check in every engine
 import os
 from hwseg.program import Program
 for nm in ("fable_blobs", "fable_vessels", "fable_exposure", "fable_blobs_v2", "fable_vessels_v2", "fable_tissue", "fable_cortex_wm", "fable_layers"):
-    f = os.path.join(os.path.dirname(__file__), "..", "weights", "fable", nm + ".json")
+    f = os.path.join(os.path.dirname(__file__), "..", "demo", "models", nm + ".json")
     if not os.path.exists(f):
         continue
     pr = Program.from_json(open(f).read())
@@ -51,11 +51,11 @@ r = WiredTransformer(layers(), torch.float32, fast=False).forward(torch.as_tenso
 out["layers"] = dict(dims=list(Lg.shape), spacing=list(sp3), logI=Lg.ravel().tolist(),
                      out={k: t.numpy().ravel().tolist() for k, t in r.items()})
 
-# hand-written (Fable) weight files: same golden check in every engine
+# hand-written (Fable) weight files, the shipped copies in demo/models (generators in pilot/fable/): same golden check in every engine
 import os
 from hwseg.program import Program
 for nm in ("fable_blobs", "fable_vessels", "fable_exposure", "fable_blobs_v2", "fable_vessels_v2", "fable_tissue", "fable_cortex_wm", "fable_layers"):
-    f = os.path.join(os.path.dirname(__file__), "..", "weights", "fable", nm + ".json")
+    f = os.path.join(os.path.dirname(__file__), "..", "demo", "models", nm + ".json")
     if not os.path.exists(f):
         continue
     pr = Program.from_json(open(f).read())

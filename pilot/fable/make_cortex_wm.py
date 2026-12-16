@@ -1,6 +1,6 @@
 """Hand-authored weights for fable_cortex_wm*.json (cortex ribbon vs white matter inside tissue). No fitting.
 
-Usage: python weights/fable/make_cortex_wm.py [OUT.json] [--stain any|nn|yo]   (also writes OUT_debug.json)
+Usage: python pilot/fable/make_cortex_wm.py [OUT.json] [--stain any|nn|yo]   (also writes OUT_debug.json)
        FABLE_OVR="SIG_D=1500;THETA=0.02" python ...                            hand-picked variants
 
 Layers 1-7 are the tissue program (make_tissue.tissue_layers: S smoothed display image, H/L bright/dark FOV levels,

@@ -1,6 +1,6 @@
 import numpy as np, sys
 sys.argv=['x']
-src=open('scripts/sweep_vessels.py').read().split("res = []")[0]
+src=open('pilot/scripts/sweep_vessels.py').read().split("res = []")[0]
 exec(src)
 for fg in (600.0, 800.0, 2500.0):
     thr=[]
