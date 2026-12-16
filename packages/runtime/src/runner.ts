@@ -34,6 +34,8 @@ export interface RunOptions extends Partial<RunLimits> {
   /** finished tiles, keyed by job parameters and tile: a re-run resumes, a cancelled tile's late result is kept */
   cache?: ByteLru<TileOutput> | null;
   onProgress?: (p: RunProgress) => void;
+  /** status messages from the backend while a tile runs */
+  say?: (text: string) => void;
   /** priority centre (y, x) in level voxels (default: the box centre) */
   center?: readonly [number, number];
 }
@@ -108,7 +110,8 @@ export async function runJob(job: JobDescription, backend: Backend, o: RunOption
   const seconds = () => (now() - t0) / 1000;
   throwIfCancelled(signal);
   onProgress?.({ key: job.key, phase: 'prepare', done: 0, total: 0, cached: 0, seconds: 0 });
-  const prep = await raceCancel(backend.prepare(job, signal), signal);
+  const ctx = { ...(signal ? { signal } : {}), ...(o.say ? { say: o.say } : {}) };
+  const prep = await raceCancel(backend.prepare(job, ctx), signal);
   const tiles = tilesFor(job, prep, o.center);
   const planes = job.z.zB2 - job.z.zA2;
   const { use, skipped, reason } = guardTiles(tiles, planes, limits);
@@ -127,14 +130,15 @@ export async function runJob(job: JobDescription, backend: Backend, o: RunOption
     if (out) cached++;
     else {
       const ts = now();
-      const p = backend.runTile(prep, job, t, signal);
+      const p = backend.runTile(prep, job, t, ctx);
       // a tile still computing when the job is cancelled is kept for a later run of the same job (resume)
       if (cache) p.then((r) => cache.set(key, r, outputBytes(r))).catch(() => {});
       out = await raceCancel(p, signal);
       tileMs.push(now() - ts);
     }
     const [y0, y1, x0, x1] = t.core;
-    blocks.push({ x0, x1, y0, y1, z0: out.z0, z1: out.z1, lab: offsetIds(out.lab, out.n ? idBase : 0) });
+    if (out.blocks) blocks.push(...out.blocks);
+    else blocks.push({ x0, x1, y0, y1, z0: out.z0, z1: out.z1, lab: offsetIds(out.lab, out.n ? idBase : 0) });
     for (const c of out.objs ?? []) comps.push({ ...c });
     if (out.extra && prep.core === null) extra = out.extra;
     idBase += out.n;
