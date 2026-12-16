@@ -249,7 +249,7 @@ function createRouter(env2, options = {}) {
         owners.delete(key);
         continue;
       }
-      if (r.status >= 400) await notify(req, r, owner.id);
+      if (r.status >= 400 && r.status !== 403) await notify(req, r, owner.id);
       if (req.path === "info" && r.status === 200) {
         try {
           infos.set(req.which + ":" + req.id, JSON.parse(new TextDecoder().decode(r.body)));

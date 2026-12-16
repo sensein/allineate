@@ -188,7 +188,7 @@ export function createRouter(env: RouterEnv, options: Partial<RouterOptions> = {
         owners.delete(key); // the page no longer has it: ask again once
         continue;
       }
-      if (r.status >= 400) await notify(req, r, owner.id);
+      if (r.status >= 400 && r.status !== 403) await notify(req, r, owner.id); // 403: the owner asks for approval itself
       if (req.path === 'info' && r.status === 200) {
         try {
           infos.set(req.which + ':' + req.id, JSON.parse(new TextDecoder().decode(r.body)) as PrecomputedInfo);

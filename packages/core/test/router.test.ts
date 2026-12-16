@@ -3,6 +3,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   CLAIM,
+  VolumeError,
   VolumeHost,
   chunkReply,
   errorReply,
@@ -208,5 +209,17 @@ describe('errors are responses (and notices), never bytes', () => {
     expect(A.notices).toHaveLength(1);
     expect(B.notices).toHaveLength(0);
     expect(B.host.options.onError).toHaveBeenCalledWith('virtual volume request failed: WebGPU device lost');
+  });
+  it('a volume waiting for approval answers 403 without error notices (its page asks for approval once)', async () => {
+    const A = hostPage('A', {});
+    const waiting: VolumeProvider = {
+      info: segVolume(0).info,
+      chunk: async () => Promise.reject(new VolumeError(403, 'review and approve it')),
+    };
+    const B = hostPage('B', { 'seg:X': CLAIM.inLayers }, { 'seg:X': waiting });
+    const res = await createRouter(env([A, B])).route(chunk('X'));
+    expect([res.status, replyText(res)]).toEqual([403, 'review and approve it']);
+    expect([A.notices.length, B.notices.length]).toEqual([0, 0]);
+    expect(B.host.options.onError).not.toHaveBeenCalled();
   });
 });

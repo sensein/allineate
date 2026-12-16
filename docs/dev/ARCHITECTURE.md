@@ -101,7 +101,7 @@ Rules the core keeps:
   size or type; 503: no open page owns the volume, or its page did not finish starting; 504: the owner stopped
   answering). Chunk sizes are checked against the volume's `info` in the page and again in the worker. The page shows
   the message in its status line (and the shell banner); a failure the worker saw is sent to the pages that display that
-  volume.
+  volume. A 403 is not reported per chunk: the page asks the person for approval once.
 - **Cache policy** (`CACHE_POLICY`): responses are `cache-control: no-store` (a regenerated volume gets a new `.stamp` in
   its URL; Neuroglancer keeps its own chunk cache); errors are never cached; a page keeps its last 5 segmentation results
   and 4 stitched slabs (least recently used dropped), and regenerates a dropped segmentation from its id on demand.

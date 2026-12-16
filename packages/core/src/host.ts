@@ -181,7 +181,8 @@ export class VolumeHost {
     if (r.status >= 400) {
       st.errors++;
       st.lastError = new TextDecoder().decode(r.body);
-      if (r.status !== 421) this.options.onError?.(`virtual volume request failed: ${st.lastError.slice(0, 300)}`);
+      // 421 is re-claimed by the worker; 403 waits for the person's approval, which the volume's provider asks for once
+      if (r.status !== 421 && r.status !== 403) this.options.onError?.(`virtual volume request failed: ${st.lastError.slice(0, 300)}`);
     }
     return r;
   }

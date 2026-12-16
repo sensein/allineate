@@ -57,7 +57,9 @@ describe('VolumeHost.serve', () => {
       info: async () => segInfo(geom),
       chunk: async () => Promise.reject(new VolumeError(403, 'needs approval')),
     };
-    expect((await host(refuses).serve({ which: 'seg', id: 'X', path: '0/10-74_20-84_0-16' })).status).toBe(403);
+    const quiet = vi.fn();
+    expect((await host(refuses, quiet).serve({ which: 'seg', id: 'X', path: '0/10-74_20-84_0-16' })).status).toBe(403);
+    expect(quiet).not.toHaveBeenCalled(); // waiting for approval is not a failure: the store asks for it once
     expect((await host(null).serve({ which: 'seg', id: 'X', path: 'info' })).status).toBe(404);
     expect((await host(fill(1)).serve({ which: 'seg', id: 'X', path: 'nonsense' })).status).toBe(404);
     expect((await host(fill(1)).serve({ which: 'seg', id: 'X', path: '1/0-1_0-1_0-1' })).status).toBe(404);
