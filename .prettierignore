@@ -1,0 +1,13 @@
+# Prettier formats the TypeScript workspace only; the pilot (demo/, Python, data) keeps its own style until it is migrated.
+*
+!packages/
+!packages/**
+!types/
+!types/**
+!scripts/
+!scripts/build.mjs
+!eslint.config.js
+!vitest.config.ts
+!tsconfig.json
+!package.json
+!.prettierrc.json

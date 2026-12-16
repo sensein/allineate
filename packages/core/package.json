@@ -1,0 +1,10 @@
+{
+  "name": "@hwseg/core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "zarr + pyramid access, virtual volumes (service worker), view state, FOV, layer manager",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

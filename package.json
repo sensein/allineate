@@ -2,6 +2,30 @@
   "name": "handwired-brain-transformer",
   "private": true,
   "type": "module",
-  "description": "Test tooling only (Playwright end-to-end tests of the demo); the demo itself has no build step yet.",
-  "devDependencies": { "playwright": "1.49.1" }
+  "description": "TypeScript workspace (packages/*) that builds modules into demo/, plus the Playwright end-to-end test tooling.",
+  "workspaces": [
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:check": "node scripts/build.mjs --check",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint . && prettier --check .",
+    "format": "prettier --write .",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "22.20.8",
+    "esbuild": "0.28.2",
+    "eslint": "10.17.0",
+    "playwright": "1.49.1",
+    "prettier": "3.10.3",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.76.0",
+    "vitest": "5.1.2"
+  }
 }

@@ -1,0 +1,10 @@
+{
+  "name": "@hwseg/runtime",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "segmentation jobs: run planning, tiler, scheduler, cancellation, cache; backends (WGSL programs, ONNX Runtime Web, Pyodide)",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}
