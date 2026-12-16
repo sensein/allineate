@@ -145,6 +145,15 @@ Run `unet3d-short-cpu`: config hash `92f9c57a21e8...`, seed 12. Its `run.json` r
 id of this branch. Its code differs from this branch only in comments, an evaluation note and two lint fixes: no
 training or evaluation code path changed.
 
+## Licence
+
+The training data are DANDI:000108, "Light sheet imaging of the human brain", by Kamentsky L, Marx S, Park J,
+Su-Arcaro C, Moukheiber M, Zhao V, et al. (2023), DANDI archive, <https://dandiarchive.org/dandiset/000108>, licensed
+CC-BY-4.0 (bank-manifests/v1/README.md). Weights trained on it can carry CC-BY-4.0 with this attribution, which is the
+proposal written into the ONNX metadata (`hwseg.weights_licence`). The repository has no licence file. The
+maintainers decide the weights' licence and where they are hosted (#15 fetches weights at run time with a hash
+check).
+
 ## Limits
 
 - **No ground truth.** Not validated against human labels. Agreement with the rules is consistency with the rules,
