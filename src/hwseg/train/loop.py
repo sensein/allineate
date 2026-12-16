@@ -313,9 +313,9 @@ def train(cfg: dict, log=print) -> int:
         sched.load_state_dict(st["sched"])
         if scaler is not None and st["scaler"]:
             scaler.load_state_dict(st["scaler"])
-        torch.set_rng_state(st["torch_rng"])
+        torch.set_rng_state(st["torch_rng"].cpu())           # map_location moved it to the GPU; RNG states are CPU bytes
         if st.get("cuda_rng") is not None and torch.cuda.is_available():
-            torch.cuda.set_rng_state_all(st["cuda_rng"])
+            torch.cuda.set_rng_state_all([r.cpu() for r in st["cuda_rng"]])
         start = int(st["step"])
         log(f"resumed from {ck.name} at step {start}")
 
