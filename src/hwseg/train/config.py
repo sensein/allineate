@@ -77,6 +77,11 @@ DEFAULTS: dict = {
         "case_layout": "masked",              # masked: missing voxels are 0 (no data); compact: only the kept planes
         "case_targets": "observed",           # observed: dense targets weigh kept voxels only; all: any voxel with data
         "case_dir": str(ROOT / "bank-manifests" / "v1" / "cases"),   # <case>.csv.gz from python -m hwseg.cases build
+        # label-efficiency runs (issue #14): the training rows that keep their labels (hwseg.train.datasets.label_subset)
+        "label_subset": {"fraction": 1.0,     # share of the (filtered) training views, a seeded random draw, nested
+                         "seed": 0,
+                         "stains": [],        # empty: all; else only these stains keep labels
+                         "levels": []},       # empty: all; else only these levels keep labels
     },
     "augment": [],                            # list of {name, p, ...params}; see hwseg.train.augment.AUGMENTATIONS
     "model": {"name": "tiny3d", **MODEL_DEFAULTS["tiny3d"]},
@@ -97,6 +102,20 @@ DEFAULTS: dict = {
         "max_eval_rows": 0,                   # 0: every held-out row
         "stop_after_steps": 0,                # testing aid: request a stop (as on preemption) after N steps
     },
+    # self-supervised pretraining of the unet3d body (issue #14, hwseg.train.ssl); needs data.task=none, no dense
+    "ssl": {"enabled": False,
+            "mask_ratio": 0.6,                # share of mask blocks hidden in each patch
+            "mask_patch": [4, 8, 8],          # z, y, x voxels per mask block
+            "mask_value": 0.0,                # hidden voxels are set to this (normalised units)
+            "input_only": ["noise"],          # augmentations from the first of these on change the input, not the target
+            "recon_weight": 1.0,              # hidden-voxel reconstruction (MSE)
+            "visible_weight": 0.0,            # reconstruction of the visible voxels
+            "contrast_weight": 0.0,           # > 0: cross-scale pairs (same centre, adjacent levels) and InfoNCE
+            "temperature": 0.1,
+            "proj_dim": 128},
+    # initialise a unet3d body from a checkpoint (an SSL run's or a supervised run's); the task heads start fresh
+    "init": {"checkpoint": "",                # path; its sha256 enters the run identity, the path does not enter the hash
+             "parts": ["enc", "dec"]},        # enc: encoder stages (+ FiLM); dec: decoder and up-convolutions
     "run": {"root": "${HWSEG_WORK}/runs", "name": "run", "id": ""},   # run dir = root/name-<id or config hash[:10]>
     "tracking": {"wandb": False, "mlflow": False, "project": "hwseg", "gpu_poll_s": 5.0},
 }
@@ -115,6 +134,8 @@ UNHASHED_KEYS = {"data": ("bank_dir", "manifest", "splits", "sha256sums", "asset
 COMPAT_DEFAULTS = {"data": {"dense": [], "norm": "view", "nuclei_stains": ["YO", "NN"], "nuclei_max_voxel_um": 5.25,
                             "tissue_sigma_um": 50.0, "nuclei_rule": {}},
                    "loss": {"head_weights": {}, "dice": True, "source_weights": {}}}
+COMPAT_DEFAULTS["data"]["label_subset"] = DEFAULTS["data"]["label_subset"]        # issue #14
+OPTIONAL_SECTIONS = ("ssl", "init")           # issue #14: left out of the hash at their defaults, as COMPAT_DEFAULTS
 UNHASHED_KEYS["data"] = (*UNHASHED_KEYS["data"], "target_cache")
 COMPAT_DEFAULTS["data"]["intensity_units"] = "normalized"           # review of PR #47 (issue #12)
 COMPAT_DEFAULTS["model"] = {"norm": "instance", "kernel_z": 3}                 # kernel_z: issue #157
@@ -289,10 +310,22 @@ def validate(cfg: dict) -> None:
     if (d["dense"] or d["norm"] == "acquisition") and d["kind"] != "bank":
         raise ConfigError("data.dense and data.norm=acquisition need data.kind=bank")
     heads = set(m["heads"]) if m["name"] == "unet3d" else {"cls"}
-    if set(d["dense"]) != heads - {"cls"}:
+    if cfg["ssl"]["enabled"]:
+        validate_ssl(cfg)
+    elif set(d["dense"]) != heads - {"cls"}:
         raise ConfigError(f"data.dense {d['dense']} must match the model's dense heads {sorted(heads - {'cls'})}")
-    if m["name"] == "unet3d" and "cls" in heads and d["task"] == "none":
+    elif m["name"] == "unet3d" and "cls" in heads and d["task"] == "none":
         raise ConfigError("model head cls needs data.task=tissue (or drop cls from model.heads)")
+    ls = d["label_subset"]
+    if not 0 < float(ls["fraction"]) <= 1:
+        raise ConfigError("data.label_subset.fraction must be in (0, 1]")
+    if not isinstance(ls["stains"], list) or not isinstance(ls["levels"], list):
+        raise ConfigError("data.label_subset.stains and .levels are lists")
+    ini = cfg["init"]
+    if not ini["parts"] or any(p not in ("enc", "dec") for p in ini["parts"]):
+        raise ConfigError(f"init.parts {ini['parts']}: a non-empty subset of enc, dec")
+    if ini["checkpoint"] and m["name"] != "unet3d":
+        raise ConfigError("init.checkpoint needs model.name unet3d")
     from ..labels import PseudoLabelPolicy
     bad = [k for k in cfg["loss"]["head_weights"] if k not in LOSS_TERMS]
     if bad:
@@ -315,6 +348,30 @@ def validate(cfg: dict) -> None:
             raise ConfigError(f"train.{k} must be >= 1")
 
 
+def validate_ssl(cfg: dict) -> None:
+    from .augment import AUGMENTATIONS
+    s, d = cfg["ssl"], cfg["data"]
+    if cfg["model"]["name"] != "unet3d":
+        raise ConfigError("ssl.enabled needs model.name unet3d")
+    if d["task"] != "none" or d["dense"]:
+        raise ConfigError("ssl.enabled uses no labels: set data.task=none and data.dense=[]")
+    if not 0 <= float(s["mask_ratio"]) < 1:
+        raise ConfigError("ssl.mask_ratio must be in [0, 1)")
+    if len(s["mask_patch"]) != 3 or any(int(v) < 1 for v in s["mask_patch"]):
+        raise ConfigError("ssl.mask_patch must be three positive ints (z, y, x)")
+    bad = [a for a in s["input_only"] if a not in AUGMENTATIONS]
+    if bad:
+        raise ConfigError(f"ssl.input_only {bad}: augmentation names are {sorted(AUGMENTATIONS)}")
+    if min(float(s[k]) for k in ("recon_weight", "visible_weight", "contrast_weight")) < 0:
+        raise ConfigError("ssl weights must be >= 0")
+    if float(s["recon_weight"]) + float(s["visible_weight"]) + float(s["contrast_weight"]) <= 0:
+        raise ConfigError("ssl: every term has weight 0")
+    if float(s["contrast_weight"]) > 0 and d["kind"] != "bank":
+        raise ConfigError("ssl.contrast_weight > 0 needs data.kind=bank (cross-scale pairs come from its zoom stacks)")
+    if float(s["temperature"]) <= 0 or int(s["proj_dim"]) < 1:
+        raise ConfigError("ssl.temperature must be > 0 and ssl.proj_dim >= 1")
+
+
 def canonical(obj) -> str:
     return json.dumps(obj, sort_keys=True, separators=(",", ":"), default=str)
 
@@ -328,6 +385,12 @@ def hashed_view(cfg: dict) -> dict:
         for k, default in kv.items():
             if sec in out and k in out[sec] and out[sec][k] == default:
                 del out[sec][k]
+    if "init" in out:                         # whether a body is loaded; which file is part of the run identity
+        out["init"]["checkpoint"] = bool(out["init"]["checkpoint"])
+    for sec in OPTIONAL_SECTIONS:
+        default = dict(DEFAULTS[sec], **({"checkpoint": False} if sec == "init" else {}))
+        if sec in out and out[sec] == default:
+            del out[sec]
     return out
 
 
