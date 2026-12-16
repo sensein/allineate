@@ -1,9 +1,9 @@
 """Views the harness evaluates on, and zoom stacks of them.
 
 A :class:`View` is a (z, y, x) float32 volume of log(I+1) values (0 = no data, as stored in the snapshot bank), its voxel
-size and origin in micrometres, and the bank manifest row it came from (stain, tissue, subject, donor, acquisition,
-split, level). A *zoom stack* is the set of views that crop the same physical centre at several pyramid levels; the
-bank stores one per view centre (levels 0-6).
+size and origin in micrometers, and the bank manifest row it came from (stain, tissue, subject, donor, acquisition,
+split, level). A *zoom stack* is the set of views that crop the same physical center at several pyramid levels; the
+bank stores one per view center (levels 0-6).
 
 Sources:
 
@@ -224,8 +224,8 @@ def render_scene(origin_um, voxel_um, shape, seed=0, density_per_mm3=20000.0, bl
 def synthetic_stack(center_um=(1000.0, 5000.0, 5000.0), levels=(0, 1, 2), base_voxel_um=(2.44, 3.46, 2.44),
                     shape=(16, 128, 128), seed=0, edge_offset_um=None, subject="syn0", stain="SYN", tissue="cortex",
                     stack=None, **scene) -> list[View]:
-    """One zoom stack of the synthetic scene: the same physical centre cropped at each level (voxel size doubles per
-    level, as in the bank). ``edge_offset_um`` puts a tissue / background edge that far from the centre along x."""
+    """One zoom stack of the synthetic scene: the same physical center cropped at each level (voxel size doubles per
+    level, as in the bank). ``edge_offset_um`` puts a tissue / background edge that far from the center along x."""
     out = []
     edge = None if edge_offset_um is None else center_um[2] + edge_offset_um
     for lv in levels:

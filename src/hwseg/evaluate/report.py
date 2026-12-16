@@ -184,7 +184,7 @@ def headline(report) -> list[dict]:
     if sc.get("status") == "ok" and sc.get("adjacent"):
         a = sc["adjacent"]
         if "same_top" in a:
-            rows.append(dict(family="scale", what="adjacent levels: same predicted class at the same centre (share)",
+            rows.append(dict(family="scale", what="adjacent levels: same predicted class at the same center (share)",
                              value=ci(a["same_top"]), n=f"{a['n']} pairs ({_clusters(a['n_clusters'])})"))
         else:
             q = sc["settings"]["gate_quantity"]
@@ -454,7 +454,7 @@ def _strata_html(st):
     if st.get("status") != "ok":
         return f"<p>Not run: {_e(st.get('reason'))}</p>"
     r, c = st["report"], st["ci"]["metrics"]
-    out = [f"<p>{st['n']} views. Lenient agreement (any stratum flagged at the centre): {ci(st['lenient_agreement'])}.</p>",
+    out = [f"<p>{st['n']} views. Lenient agreement (any stratum flagged at the center): {ci(st['lenient_agreement'])}.</p>",
            _table(["quantity", "value [95 % CI]", "floor"],
                   [["balanced accuracy", ci(c["balanced_accuracy"]), fmt(r["chance_balanced_accuracy"])],
                    ["macro-F1", ci(c["macro_f1"]), "-"], ["MCC", ci(c["mcc"]), "0"],
@@ -548,8 +548,8 @@ def render_html(report) -> str:
         if k in f:
             tag = "" if k == "accuracy" else " <span class='sub'>(consistency, not accuracy)</span>"
             body.append(f"<h2>{_e(FAMILY_TITLES[k])}{tag}</h2>")
-            doc = {"scale": "Same physical centre at several pyramid levels, compared in the region both views cover.",
-                   "contrast": "Monotone intensity maps on raw intensity (uint16-quantised) and added noise.",
+            doc = {"scale": "Same physical center at several pyramid levels, compared in the region both views cover.",
+                   "contrast": "Monotone intensity maps on raw intensity (uint16-quantized) and added noise.",
                    "empty": "Synthetic views with nothing to find, and the bank's heuristic empty stratum.",
                    "reference": "Agreement with other pipelines. They share failure modes; agreement is not validation.",
                    "strata": "Agreement with the bank's heuristic tissue strata (rules on a ~100 um grid, not annotations).",

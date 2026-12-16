@@ -10,7 +10,7 @@ There is no dense ground truth for DANDI 000108, so most of what can be measured
 3. **empty views** (``consistency.empty_behavior``): views with nothing to find (zeros, flat, dark, saturated, and the
    bank's heuristic "empty" stratum) should give no foreground;
 4. **reference agreement** (``consistency.reference_agreement``): agreement with reference models (programs, Cellpose,
-   ...) and with the bank's heuristic tissue strata, always labelled consistency, never accuracy;
+   ...) and with the bank's heuristic tissue strata, always labeled consistency, never accuracy;
 5. **accuracy** (``accuracy.accuracy``): imbalance-aware metrics against human or consensus labels only (gold set,
    held-out subject), with cluster-bootstrap CIs and probability cutoffs chosen by nested subject-grouped CV.
 

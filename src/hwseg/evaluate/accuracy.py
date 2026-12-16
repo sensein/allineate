@@ -2,7 +2,7 @@
 
 Truth comes from label documents (``hwseg.labels``) attached to snapshot-bank views (``VolumeRef.snapshot_id``) and is
 read with ``evaluation_labels(..., strict=True)``, which raises if a pseudo or program label is present (decision in
-docs/labels/DECISION-pseudo-labels.md). Voxels that are unlabelled, ``unknown`` or ``ignore`` are not evaluated.
+docs/labels/DECISION-pseudo-labels.md). Voxels that are unlabeled, ``unknown`` or ``ignore`` are not evaluated.
 
 Truth class ids are mapped to the model's classes by name, then up the class hierarchy (a ``layer_3`` voxel counts as
 ``cortex``, then ``tissue``, for a model without layers); ``background`` maps to the model's first background class.
@@ -173,7 +173,7 @@ def _cat(preds, idx):
 
 
 def binary_counts(score, y, grid):
-    """tp, fp, fn, tn for 'positive if score >= t' at every t of grid (vectorised)."""
+    """tp, fp, fn, tn for 'positive if score >= t' at every t of grid (vectorized)."""
     y = np.asarray(y, bool)
     pos, neg = np.sort(score[y]), np.sort(score[~y])
     tp = pos.size - np.searchsorted(pos, grid, "left")
@@ -203,7 +203,7 @@ def _scalar(d):
 
 
 def choose_cutoff(counts, groups, idx, grid, objective, k, seed):
-    """Cutoff maximising the mean over group-wise folds of ``objective`` on the items ``idx`` (counts: per item, the
+    """Cutoff maximizing the mean over group-wise folds of ``objective`` on the items ``idx`` (counts: per item, the
     (4, len(grid)) binary counts). For a fixed grid this is the cutoff whose objective, averaged over held-out groups,
     is best. Ties go to the cutoff nearest 0.5."""
     folds = ST.grouped_folds(np.asarray(groups)[idx], k, seed)

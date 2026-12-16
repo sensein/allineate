@@ -6,8 +6,8 @@ aggregated numbers with cluster-bootstrap 95 % CIs (clusters = acquisitions by d
 
 Definitions (dense models; view classifiers get the analogous per-view quantity, noted in each function):
 
-- *fraction* of a class: share of data voxels (volume > 0) in a region labelled with that class; *foreground fraction*:
-  share labelled with any foreground class.
+- *fraction* of a class: share of data voxels (volume > 0) in a region labeled with that class; *foreground fraction*:
+  share labeled with any foreground class.
 - *objects*: 3-D connected components of an object class, counted when their centroid lies in the region; *density*:
   objects per mm^3 of data voxels in the region (per mm^2 for single-plane views).
 - *IoU* of two masks: |A and B| / |A or B|, 1.0 when both are empty (as in scripts/model_gates/content.py; such cases
@@ -171,7 +171,7 @@ def scale_consistency(runner, stacks, levels=None, min_common_vox=8, unit="acqui
     common physical region spans at least ``min_common_vox`` voxels in-plane at the coarser level, compare in that
     region: class fractions (absolute difference), foreground fraction and object density (ratio b / a), and per
     foreground class the IoU of the masks after resampling level a's labels to level b's grid. View classifiers: the
-    same centre should get the same class (``same_top``) and close probabilities (total-variation distance ``tv``).
+    same center should get the same class (``same_top``) and close probabilities (total-variation distance ``tv``).
 
     ``ratio_range`` is the registry's levels gate range; ``in_range`` counts pairs whose gate quantity (see
     :func:`gate_quantity`) ratio falls inside it. Pairs where both levels have none of it are ``both_empty``."""
@@ -496,8 +496,8 @@ def _ref_aggregate(rm, pairs, objs, rows, skipped, unit, n_boot, seed):
 def strata_agreement(runner, views, unit="acquisition", n_boot=1000, seed=0) -> dict:
     """Agreement with the snapshot bank's heuristic tissue strata (Otsu / distance / top-hat rules on a ~100 um grid,
     not annotations), for models whose classes include stratum names. View classifiers: the predicted class of the
-    view; dense models: the majority label in a ~100 um box at the view centre. Strict agreement compares with the
-    sampled stratum; lenient accepts any stratum flagged at the centre (strata overlap: vessels lie in cortex).
+    view; dense models: the majority label in a ~100 um box at the view center. Strict agreement compares with the
+    sampled stratum; lenient accepts any stratum flagged at the center (strata overlap: vessels lie in cortex).
     Imbalance-aware metrics come from ``hwseg.train.metrics.classification_report``."""
     from ..snapshot import TISSUES
     from ..train.metrics import classification_report
@@ -515,7 +515,7 @@ def strata_agreement(runner, views, unit="acquisition", n_boot=1000, seed=0) -> 
             k = int(o.labels)
             proba.append(o.proba if o.proba is not None else np.eye(len(model.classes))[k])
         else:
-            k = _centre_label(o.labels, v.voxel_um, len(model.classes))
+            k = _center_label(o.labels, v.voxel_um, len(model.classes))
         y.append(model.classes.index(v.meta["tissue"]))
         p.append(k)
         g.append(v.group(unit))
@@ -535,7 +535,7 @@ def strata_agreement(runner, views, unit="acquisition", n_boot=1000, seed=0) -> 
                 lenient_agreement=ST.share(lenient, g, n_boot, seed))
 
 
-def _centre_label(lab, voxel_um, k, box_um=100.0):
+def _center_label(lab, voxel_um, k, box_um=100.0):
     c = [s // 2 for s in lab.shape]
     h = [max(0, int(round(box_um / 2 / d))) for d in voxel_um]
     sl = tuple(slice(max(0, ci - hi), min(s, ci + hi + 1)) for ci, hi, s in zip(c, h, lab.shape))

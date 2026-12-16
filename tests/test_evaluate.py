@@ -20,7 +20,7 @@ def syn_stacks(n=4, levels=(0, 1, 2), edge=-100.0, **kw):
 
 
 class SceneOracle:
-    """A model that marks the voxel holding each true blob centre of the synthetic scene. It needs the view's origin,
+    """A model that marks the voxel holding each true blob center of the synthetic scene. It needs the view's origin,
     which the model interface does not pass, so tests hand it over through a lookup by voxel size."""
 
     def __init__(self, views, density=20000.0):
@@ -67,7 +67,7 @@ def test_public_sample_loads_as_21_complete_zoom_stacks():
 # ------------------------------------------------------------------------------------------------ models
 
 
-def test_eval_model_normalises_every_output_kind():
+def test_eval_model_normalizes_every_output_kind():
     vol = np.ones((2, 4, 4), np.float32)
     dense_p = M.EvalModel(lambda v, sp: np.stack([1 - v * 0.2, v * 0.2]), ["background", "tissue"]).predict(vol, (1, 1, 1))
     assert dense_p.kind == "dense" and dense_p.labels.max() == 0 and dense_p.proba.shape == (2, 2, 4, 4)
@@ -113,7 +113,7 @@ def test_scale_consistency_regions_iou_and_fractions():
     assert ci["lo"] <= ci["est"] <= ci["hi"]
 
 
-def test_scale_consistency_view_classifier_same_centre_same_answer():
+def test_scale_consistency_view_classifier_same_center_same_answer():
     stacks = V.zoom_stacks(syn_stacks(n=2, levels=(0, 1, 2)))
     flip = M.EvalModel(lambda v, sp: np.array([1.0, 0.0]) if sp[2] < 3 else np.array([0.0, 1.0]), ["cortex", "empty"])
     r = K.scale_consistency(K.Runner(flip), stacks, n_boot=100)
@@ -158,7 +158,7 @@ def test_transforms_keep_no_data_and_are_monotone():
     for name in list(T.INTENSITY) + list(T.NOISE):
         t = T.apply(name, v, seed=1)
         assert t.shape == v.shape and np.all(t[:, :, :4] == 0) and np.all(t[:, :, 4:] > 0), name
-        if name in T.INTENSITY:                                         # monotone (up to uint16 quantisation)
+        if name in T.INTENSITY:                                         # monotone (up to uint16 quantization)
             a, b = v[:, :, 4:].ravel(), t[:, :, 4:].ravel()
             o = np.argsort(a)
             assert np.all(np.diff(b[o]) >= -1e-6), name
@@ -188,7 +188,7 @@ def test_empty_behavior_uses_the_real_empty_stratum_of_the_public_sample():
 # ------------------------------------------------------------------------------------------------ 4. references
 
 
-def test_reference_agreement_is_labelled_consistency_and_matches_itself():
+def test_reference_agreement_is_labeled_consistency_and_matches_itself():
     vs = syn_stacks(n=2, levels=(0, 1))
     run = K.Runner(M.otsu_tissue())
     r = K.reference_agreement(run, [K.Runner(M.otsu_tissue()), K.Runner(fixed_threshold(7.5))], vs, n_boot=50)
@@ -229,7 +229,7 @@ def soft_tissue(t=5.0, k=3.0):
 
 
 def truth_docs(views, source="human", cls="cortex"):
-    """Label documents on synthetic views: tissue right of the edge (as cortex), background left, a band unlabelled
+    """Label documents on synthetic views: tissue right of the edge (as cortex), background left, a band unlabeled
     and a strip marked ignore."""
     from hwseg import labels as L
     docs = []

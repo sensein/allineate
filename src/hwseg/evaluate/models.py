@@ -1,7 +1,7 @@
 """The model interface the harness evaluates, and adapters.
 
 A model is a Python callable ``fn(volume, voxel_um)``: ``volume`` is a (z, y, x) float32 array of log(I+1) values as
-stored in the snapshot bank (0 = no data), ``voxel_um`` the (dz, dy, dx) voxel size in micrometres. It returns one of
+stored in the snapshot bank (0 = no data), ``voxel_um`` the (dz, dy, dx) voxel size in micrometers. It returns one of
 
 - ``(C, z, y, x)`` float class probabilities (a dense / segmentation model),
 - ``(z, y, x)`` integer class indices (dense labels),
@@ -12,7 +12,7 @@ stored in the snapshot bank (0 = no data), ``voxel_um`` the (dz, dy, dx) voxel s
 foreground) or as countable objects. Adapters:
 
 - :func:`torch_model` for an ``nn.Module`` from ``hwseg.train`` (called as ``module(x, spacing)`` when its forward takes
-  a spacing, with x normalised as in training and spacing = log2 voxel size), and :func:`load_train_run` for a run
+  a spacing, with x normalized as in training and spacing = log2 voxel size), and :func:`load_train_run` for a run
   directory written by ``python -m hwseg.train`` (config.yaml + newest checkpoint);
 - :func:`onnx_model` for an ONNX file (needs onnxruntime; raises ImportError with a clear message otherwise);
 - :func:`program_model` for the hand-written hierarchical programs in ``demo/models`` (reference models);
@@ -38,7 +38,7 @@ BACKGROUND_NAMES = ("background", "bg", "empty", "none")
 
 @dataclass
 class Output:
-    """A prediction normalised by :meth:`EvalModel.predict`."""
+    """A prediction normalized by :meth:`EvalModel.predict`."""
 
     kind: str                       # "dense" or "view"
     labels: np.ndarray              # dense: (z, y, x) int; view: 0-d int
@@ -82,9 +82,9 @@ class EvalModel:
     def predict(self, volume, voxel_um) -> Output:
         v = np.ascontiguousarray(volume, np.float32)
         out = self.fn(v, tuple(float(s) for s in voxel_um))
-        return self._normalise(np.asarray(out), v.shape)
+        return self._normalize(np.asarray(out), v.shape)
 
-    def _normalise(self, a, shape) -> Output:
+    def _normalize(self, a, shape) -> Output:
         k = len(self.classes)
         if a.ndim == 0 or (a.ndim == 1 and a.size == 1 and np.issubdtype(a.dtype, np.integer)):
             lab = int(a.reshape(()))
@@ -120,7 +120,7 @@ def from_callable(fn, classes, **kw) -> EvalModel:
 # ------------------------------------------------------------------------------------------------------- torch
 
 
-def normalise_input(v, min_range=0.5):
+def normalize_input(v, min_range=0.5):
     """What hwseg.train feeds its models: log intensity mapped so the view's p01 -> 0 and p99 -> 1 (percentiles of the
     data voxels, as in the bank manifest), with a floor on the range. Reuses ``hwseg.train.augment.normalize``."""
     from ..train.augment import normalize
@@ -158,7 +158,7 @@ def _pad_to(x, multiple):
     return np.pad(x, pads, mode="edge"), tuple(slice(0, s) for s in x.shape)
 
 
-def torch_model(module, classes, name="torch", device="cpu", normalise=True, pad_multiple=1, spacing_input=None,
+def torch_model(module, classes, name="torch", device="cpu", normalize=True, pad_multiple=1, spacing_input=None,
                 **kw) -> EvalModel:
     """Wrap an ``nn.Module`` taking (B, 1, z, y, x) [+ (B, 3) log2-um spacing] and returning (B, C) or (B, C, z, y, x)
     logits (one channel: sigmoid foreground). ``pad_multiple`` edge-pads the input (U-Nets need sizes divisible by
@@ -169,7 +169,7 @@ def torch_model(module, classes, name="torch", device="cpu", normalise=True, pad
     use_sp = _accepts_spacing(module) if spacing_input is None else bool(spacing_input)
 
     def fn(v, sp):
-        x = normalise_input(v) if normalise else v
+        x = normalize_input(v) if normalize else v
         x, crop = _pad_to(x, int(pad_multiple))
         xt = torch.as_tensor(x[None, None], device=device)
         with torch.no_grad():
@@ -184,7 +184,7 @@ def torch_model(module, classes, name="torch", device="cpu", normalise=True, pad
         return p
 
     info = dict(kind="torch", parameters=int(sum(t.numel() for t in module.parameters())), spacing_input=use_sp,
-                normalise="p01/p99 of data voxels (hwseg.train.augment.normalize)" if normalise else "none")
+                normalize="p01/p99 of data voxels (hwseg.train.augment.normalize)" if normalize else "none")
     info.update(kw.pop("info", {}) or {})
     return EvalModel(fn, classes, name=name, info=info, **kw)
 
@@ -224,7 +224,7 @@ def load_train_run(path, device="cpu", classes=None, **kw) -> EvalModel:
 # ------------------------------------------------------------------------------------------------------- ONNX
 
 
-def onnx_model(path, classes=None, name=None, normalise=True, outputs="logits", pad_multiple=1, **kw) -> EvalModel:
+def onnx_model(path, classes=None, name=None, normalize=True, outputs="logits", pad_multiple=1, **kw) -> EvalModel:
     """An ONNX model with input x (1, 1, z, y, x) float32 and, if it has a second input, spacing (1, 3) log2 um.
     Class names come from ``classes`` or a sidecar ``<path>.json`` with {"classes": [...]}. ``outputs``: logits
     (softmax / sigmoid applied here) or proba."""
@@ -244,7 +244,7 @@ def onnx_model(path, classes=None, name=None, normalise=True, outputs="logits", 
     ins = sess.get_inputs()
 
     def fn(v, sp):
-        x = normalise_input(v) if normalise else v
+        x = normalize_input(v) if normalize else v
         x, crop = _pad_to(x, int(pad_multiple))
         feed = {ins[0].name: x[None, None].astype(np.float32)}
         if len(ins) > 1:

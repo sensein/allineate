@@ -22,12 +22,12 @@ cluster, no interval is given.
 | 2 | **contrast** (`consistency.contrast_consistency`) | each view against itself after a monotone intensity map (gain x0.25 / x4, gamma 0.5 / 2, log-contrast 0.5 / 2, as in the registry) or added noise (total noise x2 / x4) | IoU per foreground class with the untransformed prediction; share of labels changed; ratio of the gate quantity |
 | 3 | **empty views** (`consistency.empty_behavior`) | zeros, flat, dark (I x 0.002), saturated (min(I, q30)) made from each view; the bank's heuristic `empty` stratum | foreground fraction (worst and median); objects found; share over the registry's 0.001 |
 | 4a | **reference agreement** (`consistency.reference_agreement`) | the model and each reference model on the same views | foreground Dice / IoU / Cohen's kappa; Dice per same-name class (or `--class-map`); object F1 at IoU 0.5 and count ratio |
-| 4b | **strata agreement** (`consistency.strata_agreement`) | the model's class against the bank's heuristic stratum of the view (view classifiers), or its majority label in a ~100 um box at the view centre (dense models) | the imbalance-aware report of `hwseg.train.metrics`; lenient agreement with any stratum flagged at the centre |
+| 4b | **strata agreement** (`consistency.strata_agreement`) | the model's class against the bank's heuristic stratum of the view (view classifiers), or its majority label in a ~100 um box at the view center (dense models) | the imbalance-aware report of `hwseg.train.metrics`; lenient agreement with any stratum flagged at the center |
 | 5 | **accuracy** (`accuracy.accuracy`) | the model against human / consensus label documents | per split (never pooled): prevalence, floors and lift, balanced accuracy, macro-F1, per-class precision / recall / F1 (= Dice) / IoU / PR-AUC, multiclass and one-vs-rest MCC, with donor-grouped CIs; per stratum (stain x level band x tissue), with classes under 30 positives flagged; per-class cutoffs by nested subject-grouped CV |
 
 Definitions used throughout:
 
-- **Fraction** of a class: the share of data voxels (log(I+1) > 0) labelled with that class. **Foreground**: every
+- **Fraction** of a class: the share of data voxels (log(I+1) > 0) labeled with that class. **Foreground**: every
   class except `background`, `bg`, `empty` and `none`, unless the model says otherwise.
 - **Objects**: 3-D connected components of an object class (cells, vessel segments), counted when their centroid lies in
   the region. **Density**: objects per mm^3 of data voxels, or per mm^2 for single-plane views.
@@ -44,7 +44,7 @@ Definitions used throughout:
 
 ## How the scale family handles the field of view
 
-A zoom stack crops the same physical centre at levels 0-6. Each level is 16 x 128 x 128 voxels, so the field of view
+A zoom stack crops the same physical center at levels 0-6. Each level is 16 x 128 x 128 voxels, so the field of view
 doubles with each level. The comparison uses only the region both views cover. For adjacent levels, that region is
 the whole finer view and the central 8 x 64 x 64 voxels of the coarser one. A pair is skipped if the coarser region is
 narrower than `--min-common-vox` (8) voxels in-plane, which keeps pairs up to 4 levels apart. A model's declared range
@@ -58,9 +58,9 @@ is declared before the run: `--objective mcc` (the default), `f1` or `balanced_a
 
 - Folds hold out whole groups: donors by default, never voxels or views of a group that also appears in training.
 - **Outer loop**: for each outer fold, the cutoff is chosen on the other groups only, by an inner group-wise CV. The
-  chosen cutoff maximises the objective averaged over the inner held-out folds; ties go to the cutoff nearest 0.5. It
+  chosen cutoff maximizes the objective averaged over the inner held-out folds; ties go to the cutoff nearest 0.5. It
   is then applied to the held-out groups. The pooled held-out numbers estimate how the whole procedure does on new
-  subjects. For a fixed grid of cutoffs, the inner CV amounts to maximising the group-averaged objective on the
+  subjects. For a fixed grid of cutoffs, the inner CV amounts to maximizing the group-averaged objective on the
   training groups.
 - **With a tuning set** (`--tune-truth`, labels from training subjects): the nested CV runs on the tuning set. The
   final cutoff (chosen on all tuning groups) is then applied unchanged to each evaluation split.
@@ -81,7 +81,7 @@ Wrap it with `hwseg.evaluate.models.EvalModel(fn, classes, background=..., objec
 
 | `--model` spec | adapter |
 |---|---|
-| `torch-run:RUN_DIR` or `torch-run:CKPT.pt` | a run of `python -m hwseg.train` (config.yaml + newest readable checkpoint; `hwseg.train.model.build`). The input is normalised as in training (p01 -> 0, p99 -> 1 over data voxels, `hwseg.train.augment.normalize`). The spacing input is log2 um, passed when `forward` takes `spacing`. Class names are the bank strata for `data.task: tissue`. `models.torch_model(module, classes, pad_multiple=...)` wraps any module. |
+| `torch-run:RUN_DIR` or `torch-run:CKPT.pt` | a run of `python -m hwseg.train` (config.yaml + newest readable checkpoint; `hwseg.train.model.build`). The input is normalized as in training (p01 -> 0, p99 -> 1 over data voxels, `hwseg.train.augment.normalize`). The spacing input is log2 um, passed when `forward` takes `spacing`. Class names are the bank strata for `data.task: tissue`. `models.torch_model(module, classes, pad_multiple=...)` wraps any module. |
 | `onnx:PATH` | onnxruntime (optional dependency; the adapter raises a clear ImportError without it). Input `x` (1, 1, z, y, x), optional second input spacing (1, 3). Class names come from `--classes` or `PATH.json` (`{"classes": [...]}`). |
 | `program:hier_cells`, `program:hier_vessels`, `program:hier_regions` | the hand-written hierarchical programs, run by the Python executor that the browser engines are tested against. Use them as reference models. The flat programs need the exposure window and are not wrapped. |
 | `builtin:otsu-tissue`, `builtin:log-blobs`, `builtin:voxel-blobs`, `builtin:constant` | baselines and controls. Otsu tissue is a contrast-robust region baseline. log-blobs detects cells at a fixed physical radius (5 um; it finds nothing once sigma is under 0.7 voxels). voxel-blobs uses a fixed voxel scale: it is a negative control that the scale family must flag. constant gives a floor for every metric. |
@@ -174,6 +174,25 @@ How the harness differs from `content.py`:
 - the CLI end to end. The HTML is self-contained, and `render` reproduces it from the JSON.
 - the gate mapping, read back through `scripts/model_gates/report.py`.
 
+## Runs so far
+
+One run on the bank's held-out splits (Slurm job 33306507, commit 603ae02, CPU, `--n-boot 1000`, CIs over
+acquisitions). Its outputs are not committed. It is a smoke test of the harness on real views, not a model comparison:
+the held-out splits have 6 acquisitions and 2 donors, so the intervals under-cover.
+
+| model | views | wall time | scale: adjacent-level log2 ratio (median) | in [0.5, 2] | worst contrast IoU | worst synthetic empty fg | gates (detects / empty / intensity / levels) |
+|---|---|---|---|---|---|---|---|
+| `builtin:otsu-tissue` | 294 | 1:18 | fg fraction 0.03 [-0.00, 0.08] | 0.81 | 0.88 (noise x4) | 0.98 | pass / fail / fail / fail |
+| `builtin:voxel-blobs` (negative control, levels 0-3) | 168 | 0:19 | density -2.23 [-3.08, -1.74] | 0.20 | 0.05 (noise x4) | 1.00 | fail / fail / fail / fail |
+| `program:hier_regions` (levels 2-6) | 210 | 6:08 | fg fraction 0.00 [0.00, 0.00] | 0.81 | 0.99 (noise x4) | 0.00 | pass / pass / fail / fail |
+| `program:hier_cells` (YO and NN, levels 0-1, 16 views per family) | 56 | 4:33 | density -2.52 [-3.23, -1.90] | 0.13 | 0.43 (noise x4) | 0.04 | pass / fail / fail / fail |
+
+The negative control fails every gate, as it should. Otsu labels most of a flat or saturated synthetic view as tissue.
+`hier_regions` keeps a median IoU of 0.99, but in 63 of its 480 contrast rows one class drops below IoU 0.5. In 50 of
+those the IoU is 0: cortex or white matter is in only one of the two predictions, or the two do not overlap. These
+come mostly from the sulci, vessels, empty and level-5 cortex views. The cell program finds about 5x fewer cells per
+volume at each coarser level, the same trend as the voxel-scale detector.
+
 ## What is not done
 
 - **No accuracy on real data**: the gold set and the held-out-subject annotations do not exist yet (issue #10 protocol,
@@ -188,7 +207,7 @@ How the harness differs from `content.py`:
 - Accuracy for view classifiers: the label schema has no view-level truth.
 - The flat (non-hierarchical) programs are not wrapped as reference models. Cellpose / StarDist / cellfinder /
   VesselBoost need their ONNX files, fetched at run time in the browser. Once those are on disk, they can be loaded
-  with `onnx:` plus the right normalisation.
+  with `onnx:` plus the right normalization.
 - The public sample holds single middle planes as uint8 with a per-plane contrast stretch. It exercises the code, but
   numbers from it describe that rendering, not the 16-plane float views.
 - Bootstrap CIs over the bank's few acquisitions (6 per main stain in train; 3 per held-out split) and 1-2 donors
