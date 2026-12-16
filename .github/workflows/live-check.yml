@@ -16,7 +16,7 @@ jobs:
       - run: npm ci && npx playwright install --with-deps chromium
       - name: Smoke test against the deployed site
         id: smoke
-        env: { LIVE: "https://sensein.github.io/handwired-brain-transformer/", SHOT_DIR: "${{ runner.temp }}" }
+        env: { LIVE: "https://sensein.github.io/allineate/", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/smoke_test.mjs 2>&1 | tee "$RUNNER_TEMP/smoke.log"
         continue-on-error: true
       - uses: actions/upload-artifact@v4
