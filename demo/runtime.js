@@ -544,7 +544,13 @@ var source = (v) => {
   if (!v || typeof v !== "object") return null;
   const s = v;
   if (!Array.isArray(s.ids) || !s.ids.every((x) => typeof x === "string")) return null;
-  return { ids: s.ids, ...s.virtual ? { virtual: true } : {}, ...s.seams ? { seams: true } : {} };
+  const syn = s.synthetic;
+  return {
+    ids: s.ids,
+    ...s.virtual ? { virtual: true } : {},
+    ...s.seams ? { seams: true } : {},
+    ...syn && Array.isArray(syn.shape) && Array.isArray(syn.sp) ? { synthetic: syn } : {}
+  };
 };
 var tileSpec = (v) => {
   if (!v || typeof v !== "object") return null;
@@ -686,6 +692,48 @@ function tilingFor(job, o) {
   }
   return { core, halo, align: (o.fresh ?? !!job.fresh) && o.viewIndependent ? "lattice" : "box", bounds, ...tokens ? { tokens } : {} };
 }
+
+// packages/runtime/src/synthetic.ts
+var hash = (a, b, c, d) => {
+  let h = a * 374761393 + b * 668265263 + c * 2147483647 + d * 1274126177 | 0;
+  h = Math.imul(h ^ h >>> 13, 1274126177);
+  return ((h ^ h >>> 16) >>> 0) / 4294967296;
+};
+var SyntheticVolume = class {
+  constructor(spec) {
+    this.spec = spec;
+    const n = Math.max(1, spec.levels ?? 3);
+    this.levels = Array.from({ length: n }, (_, l) => {
+      const f = 2 ** l;
+      return {
+        path: String(l),
+        sp: spec.sp.map((s) => s * f),
+        shape: spec.shape.map((s) => Math.max(1, Math.ceil(s / f))),
+        tr: [0, 0, 0],
+        chunks: [1, 256, 256]
+      };
+    });
+    this.top = n - 1;
+  }
+  spec;
+  levels;
+  top;
+  /** log(I + 1) at level `l`, voxel (z, y, x): bumps of ~6 um every ~40 um on a background of 5, noise +-0.1 */
+  value(l, z, y, x) {
+    const L = this.levels[l];
+    const py = y * L.sp[1] % 40;
+    const px = x * L.sp[2] % 40;
+    const pz = z * L.sp[0] % 40;
+    const d2 = (py - 20) ** 2 + (px - 20) ** 2 + 0.25 * (pz - 20) ** 2;
+    return 5 + 2 * Math.exp(-d2 / 72) + 0.2 * (hash(l, z, y, x + (this.spec.seed ?? 0)) - 0.5);
+  }
+  async crop(l, z0, z1, y0, y1, x0, x1) {
+    const out = new Float32Array((z1 - z0) * (y1 - y0) * (x1 - x0));
+    let i = 0;
+    for (let z = z0; z < z1; z++) for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) out[i++] = this.value(l, z, y, x);
+    return out;
+  }
+};
 
 // packages/runtime/src/backend.ts
 function outputBytes(o) {
@@ -933,7 +981,8 @@ import { Slab, Zarr } from "./zarr.js";
 var Volumes = class {
   m = new ByteLru(6, 6);
   open(src) {
-    if (!src || !src.ids.length) return Promise.reject(new Error("the job names no image source"));
+    if (!src || !src.ids.length && !src.synthetic) return Promise.reject(new Error("the job names no image source"));
+    if (src.synthetic) return Promise.resolve(new SyntheticVolume(src.synthetic));
     const key = src.ids.join("+") + (src.virtual ? "v" : "") + (src.seams ? "s" : "");
     let p = this.m.get(key);
     if (!p) {
@@ -1200,6 +1249,214 @@ var LocalBackends = class {
     };
   }
 };
+
+// packages/runtime/src/client.ts
+var WorkerClient = class {
+  constructor(spawn, graceMs = 1500) {
+    this.spawn = spawn;
+    this.graceMs = graceMs;
+  }
+  spawn;
+  graceMs;
+  w = null;
+  nextId = 1;
+  pending = /* @__PURE__ */ new Map();
+  initValue = null;
+  stats = { requests: 0, cancelled: 0, terminated: 0, started: 0 };
+  worker() {
+    if (this.w) return this.w;
+    const w = this.spawn();
+    this.stats.started++;
+    w.onmessage = (ev) => this.onReply(ev.data);
+    w.onerror = (ev) => this.fail(new Error(`runtime worker failed: ${ev.message ?? "error"}`));
+    this.w = w;
+    return w;
+  }
+  /** the worker's device report (asked again after a restart) */
+  init() {
+    if (!this.initValue) {
+      const p = this.request({ type: "init" });
+      this.initValue = p;
+      p.catch(() => this.initValue = null);
+    }
+    return this.initValue;
+  }
+  /**
+   * Send a request. An abort of `signal` tells the worker to stop; the returned promise still settles with what the worker
+   * answers (callers race it against their signal: raceCancel).
+   */
+  request(body, o = {}) {
+    const { signal } = o;
+    if (signal?.aborted) return Promise.reject(new CancelledError(cancelReason(signal)));
+    const w = this.worker();
+    const id = this.nextId++;
+    this.stats.requests++;
+    return new Promise((resolve, reject) => {
+      const p = { body, resolve, reject, ...o.say ? { say: o.say } : {} };
+      this.pending.set(id, p);
+      signal?.addEventListener("abort", () => this.cancelRequest(id, cancelReason(signal) || "cancelled"), { once: true });
+      w.postMessage({ ...body, id });
+    });
+  }
+  cancelRequest(id, reason) {
+    const p = this.pending.get(id);
+    if (!p || p.cancelled !== void 0) return;
+    p.cancelled = reason;
+    this.stats.cancelled++;
+    const w = this.w;
+    w?.postMessage({ id: this.nextId++, type: "cancel", target: id, reason });
+    setTimeout(() => {
+      if (this.pending.get(id) === p && this.w === w) this.restart();
+    }, this.graceMs);
+  }
+  /** terminate a worker kept busy by a cancelled request; a fresh one takes over the requests that were not cancelled */
+  restart() {
+    if (!this.w) return;
+    this.stats.terminated++;
+    this.w.terminate();
+    this.w = null;
+    this.initValue = null;
+    const keep = [];
+    for (const [id, p] of this.pending) {
+      if (p.cancelled !== void 0) p.reject(new CancelledError(p.cancelled));
+      else keep.push([id, p]);
+    }
+    this.pending.clear();
+    if (!keep.length) return;
+    const w = this.worker();
+    for (const [id, p] of keep) {
+      this.pending.set(id, p);
+      w.postMessage({ ...p.body, id });
+    }
+  }
+  onReply(m) {
+    const p = this.pending.get(m.id);
+    if (!p) return;
+    if (m.type === "say") {
+      if (p.cancelled === void 0) p.say?.(m.text);
+      return;
+    }
+    this.pending.delete(m.id);
+    if (m.type === "ok") p.resolve(m.value);
+    else p.reject(m.cancelled ? new CancelledError(p.cancelled ?? m.message) : new Error(m.message));
+  }
+  fail(e) {
+    for (const p of this.pending.values()) p.reject(e);
+    this.pending.clear();
+    this.w?.terminate();
+    this.w = null;
+    this.initValue = null;
+  }
+  /** requests the worker has not answered yet (including cancelled ones it is still finishing) */
+  get inFlight() {
+    return this.pending.size;
+  }
+  dispose() {
+    this.fail(new Error("the runtime worker was closed"));
+  }
+  /** the exposure window of a field of view, computed in the worker */
+  exposure(src, level, zl, box, signal) {
+    return raceCancel(this.request({ type: "exposure", src, level, zl, box }, signal ? { signal } : {}), signal);
+  }
+  /** a Backend whose prepare / runTile run in the worker */
+  backend(id) {
+    return {
+      id,
+      prepare: (job, ctx = {}) => this.request({ type: "prepare", job }, ctx),
+      runTile: (prep, job, tile, ctx = {}) => this.request({ type: "tile", prep, job, tile }, ctx)
+    };
+  }
+};
+
+// packages/runtime/src/protocol.ts
+function transferables(o) {
+  const out = /* @__PURE__ */ new Set();
+  const add = (a) => {
+    if (a.buffer instanceof ArrayBuffer && a.byteOffset === 0 && a.byteLength === a.buffer.byteLength) out.add(a.buffer);
+  };
+  add(o.lab);
+  for (const m of Object.values(o.extra ?? {})) add(m);
+  return [...out];
+}
+
+// packages/runtime/src/runtime.ts
+var SegRuntime = class {
+  constructor(o) {
+    this.o = o;
+    this.scheduler = new JobScheduler({ lanes: { view: "latest", link: "queue" }, ...o.onEvent ? { onEvent: o.onEvent } : {} });
+    this.cache = new ByteLru(o.cacheBytes ?? 512 * 2 ** 20);
+    this.limits = { ...DEFAULT_LIMITS, ...o.limits };
+  }
+  o;
+  scheduler;
+  cache;
+  limits;
+  client = null;
+  local = null;
+  device = null;
+  ready = null;
+  /** start the worker (or the page backends) and report the device */
+  init() {
+    return this.ready ??= this.start();
+  }
+  async start() {
+    const pageGpu = !!globalThis.navigator?.gpu;
+    if (this.o.workerUrl && typeof Worker !== "undefined") {
+      const url = this.o.workerUrl;
+      const client = new WorkerClient(() => new Worker(url, { type: "module" }), this.o.graceMs ?? 1500);
+      try {
+        const timeout = new Promise(
+          (_, rej) => setTimeout(() => rej(new Error("the runtime worker did not start")), this.o.initTimeoutMs ?? 6e4)
+        );
+        const info = await Promise.race([client.init(), timeout]);
+        if (info.gpu || !pageGpu) {
+          this.client = client;
+          return this.device = info;
+        }
+      } catch {
+      }
+      client.dispose();
+    }
+    this.local = new LocalBackends(this.o.modelsBase, "page");
+    return this.device = await this.local.init();
+  }
+  /** the device limits the planner uses (null without WebGPU) */
+  deviceLimits() {
+    return this.device?.limits ?? null;
+  }
+  backend(id) {
+    const page = this.o.pageBackends?.[id];
+    if (page) return page;
+    if (this.client) return this.client.backend(id);
+    if (this.local) return this.local.backend(id);
+    throw new Error("the segmentation runtime has not started");
+  }
+  /** run parameters -> job description, resolved in the registry */
+  resolve(P, fresh = false) {
+    return resolveJob(P, this.o.registry, { fresh });
+  }
+  /** run a job now (callers that need ordering submit it to the scheduler) */
+  async run(P, o = {}) {
+    await this.init();
+    const job = this.resolve(P, !!o.fresh);
+    return runJob(job, this.backend(job.backend), { ...this.limits, cache: this.cache, ...o });
+  }
+  /** the exposure window of a field of view (in the worker when there is one) */
+  async exposure(src, level, zl, box, signal) {
+    await this.init();
+    if (this.client) return this.client.exposure(src, level, zl, box, signal);
+    return raceCancel(this.local.exposure(src, level, zl, box), signal);
+  }
+  /** counters for the status panel and the tests */
+  stats() {
+    return {
+      where: this.device?.where ?? null,
+      scheduler: { ...this.scheduler.stats, running: this.scheduler.running, queued: this.scheduler.queued },
+      cache: this.cache.stats,
+      worker: this.client ? { ...this.client.stats, inFlight: this.client.inFlight } : null
+    };
+  }
+};
 export {
   Blender,
   ByteLru,
@@ -1214,6 +1471,9 @@ export {
   REF_BACKENDS,
   REF_MAXT,
   RENDERED_KINDS,
+  SegRuntime,
+  SyntheticVolume,
+  WorkerClient,
   ZOOM_LIMIT,
   backendOf,
   boxArea,
@@ -1251,5 +1511,6 @@ export {
   tileSide,
   tilesFor,
   tilingFor,
+  transferables,
   zSlab
 };
