@@ -60,6 +60,8 @@
     <label for="nglink">Or paste a dashboard / Neuroglancer link</label><input id="nglink" type="text" placeholder="https://neuroglancer-demo.appspot.com/#!...">
     <hr style="border:0;border-top:1px solid var(--line);margin:14px 0 4px">
     <label for="model">Model on the current view</label><select id="model"></select>
+    <label class="check"><input type="checkbox" id="showexp"> show experimental models</label>
+    <p class="note" id="expwarn" style="margin-top:4px;color:#d9822b" hidden>Experimental models have not passed the acceptance gates (see docs/models/STATUS.md): a result may cover only part of the view, change with brightness or zoom, or appear on an empty image.</p>
     <p class="note" id="modelnote" style="margin-top:4px"></p>
     <label for="diam" id="diamlab" hidden>Object diameter for the reference model (µm)</label><input id="diam" type="number" min="3" max="60" step="1" value="10" hidden>
     <label for="depth">Depth (z planes the detector sees)</label><select id="depth"><option value="1">1 plane (2-D)</option><option value="5">5 planes</option><option value="9" selected>9 planes (3-D)</option><option value="15">15 planes</option><option value="25">25 planes</option></select>

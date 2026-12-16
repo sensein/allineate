@@ -1,0 +1,61 @@
+{
+ "model": "nd_vesselboost",
+ "files": [
+  {
+   "url": "https://huggingface.co/datasets/sbollmann/neurodesk-webapps-assets/resolve/a8cdbf8c2874e1a2f617ecc6695244a0810eac11/vesselboost/vesselboost.onnx",
+   "bytes": 26334432,
+   "sha256": "8ebf3547bd2318963e7080af74244b2478cd1938a35cd8eace5ddd8edff460d9"
+  }
+ ],
+ "gates": {
+  "coverage": {
+   "status": "fail",
+   "views": 36,
+   "failing": 9,
+   "strip": "LEC 150 strip 5",
+   "declared_zoom_um_per_px": [
+    0.5,
+    6
+   ],
+   "covered_zooms": [
+    0.5,
+    1
+   ],
+   "refused_zooms": [
+    8,
+    12,
+    16,
+    32,
+    64,
+    128,
+    160
+   ],
+   "worst": {
+    "um_per_px": 6,
+    "tiles_run": 36,
+    "tiles_needed": 624
+   },
+   "low_limit_device": "fail"
+  },
+  "detects_something": {
+   "status": "not run"
+  },
+  "empty": {
+   "status": "not run"
+  },
+  "intensity": {
+   "status": "not run"
+  },
+  "levels": {
+   "status": "not run"
+  },
+  "time": {
+   "status": "not run"
+  }
+ },
+ "pass": false,
+ "strip": null,
+ "cpu_seconds_per_view_python": null,
+ "decided_status": "retired",
+ "reason": "fails coverage: at 6 um/px (a zoom the viewer accepts) only 36 of 624 tiles are run"
+}

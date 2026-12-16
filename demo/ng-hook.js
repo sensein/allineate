@@ -3,9 +3,11 @@
 // detections back as a Neuroglancer annotation layer. Triggered by a button, or automatically (debounced) as you navigate.
 import { parseProgram, GPUEngine, haloFor } from './engine.js';
 import { parseHier, isHier } from './hier.js';
+import { loadRegistry } from './registry.js';
 import { Zarr, Slab, clamp } from './zarr.js';
 import { segRegion, segVolume, labelVolume, adjustLogVol, recommendExposure, IDENT, haloOf } from './seg.js';
 import { scaledModel, FAMILIES } from './route.js';
+import { tileSide, tilePlan, MAXT, REF_MAXT, HAL, refCore, refLevel as refLevelFor, zSlab, ZOOM_LIMIT } from './plan.js';
 import { components3 } from './instances.js';
 import { REF, isRef, refTile, fovNorm, ndInfo } from './nd/nd-seg.js';
 
@@ -82,7 +84,7 @@ const viewer = window.viewer;
 
 // ---- small UI
 const box = el('div', 'position:fixed;left:8px;bottom:8px;z-index:9999;background:rgba(20,21,26,.92);color:#e8e8e4;font:12px/1.4 system-ui;padding:8px 10px;border:1px solid #444;border-radius:8px;max-width:340px');
-box.innerHTML = '<b>hwseg</b> programmed model in the loop<br><select id="hw-m"><option value="fable_blobs_v2">cells (nuclei / somata, hand-written v2)</option><option value="fable_vessels_v2">vessels (LEC, hand-written v2)</option><option value="cells">cells (builder)</option><option value="vessels_26dir">vessels (builder)</option><option value="regions">tissue outline + cortex / white-matter boundary (contours)</option><option value="hier_cells">cells (hierarchical, any zoom)</option><option value="hier_vessels">vessels (hierarchical, any zoom, LEC)</option><option value="hier_regions">tissue / depth bands / white matter (hierarchical, any zoom)</option><optgroup label="Neurodesk reference models"><option value="nd_cellpose">Cellpose 3 nuclei (reference)</option><option value="nd_stardist">StarDist 2D fluo (reference)</option><option value="nd_cellfinder">cellfinder candidates (reference)</option><option value="nd_vesselboost">VesselBoost (reference, experimental)</option></optgroup></select> <select id="hw-nz" title="planes in z the detector runs on (3-D); 1 = displayed plane only"><option value="1">1 plane (2-D)</option><option value="5">5 planes</option><option value="9" selected>9 planes</option><option value="15">15 planes</option><option value="25">25 planes</option></select> <button id="hw-run">Detect in this view</button> <label><input type="checkbox" id="hw-auto"> auto</label><div id="hw-s" style="color:#9a9a94;margin-top:4px">idle</div>';
+box.innerHTML = '<b>hwseg</b> programmed model in the loop<br><select id="hw-m"></select> <label title="show models that failed at least one acceptance gate"><input type="checkbox" id="hw-exp"> experimental</label><div id="hw-expwarn" hidden style="color:#e0a040">experimental models failed at least one acceptance gate: results may change with zoom or brightness, or appear on empty images</div> <select id="hw-nz" title="planes in z the detector runs on (3-D); 1 = displayed plane only"><option value="1">1 plane (2-D)</option><option value="5">5 planes</option><option value="9" selected>9 planes</option><option value="15">15 planes</option><option value="25">25 planes</option></select> <button id="hw-run">Detect in this view</button> <label><input type="checkbox" id="hw-auto"> auto</label><div id="hw-s" style="color:#9a9a94;margin-top:4px">idle</div>';
 const EMBEDDED = new URLSearchParams(location.search).has('embedded');    // the shell page drives us through window.__hwNg
 document.body.append(box); if (EMBEDDED) box.style.display = 'none';
 window.__hwNg = { status: '', runs: 0, busy: false, events: [], last: null };
@@ -91,6 +93,21 @@ const say = (t) => { document.getElementById('hw-s').textContent = t; window.__h
 let engine = null; try { engine = await GPUEngine.create(); } catch (e) { say('no WebGPU: detection unavailable'); }
 const HERE = (p) => new URL(p, import.meta.url).href;                     // the page is /ng/index.html; models live next to this module
 const index = await (await fetch(HERE('models/index.json'))).json(), programs = {};
+// model menu from the registry (issue #6): stable models listed; experimental ones only behind the "experimental" toggle, with a warning;
+// retired ones present but hidden (so a shared link or a script can still name them; a person never sees them)
+try {
+  const reg = await loadRegistry(HERE('models/')), sel_ = document.getElementById('hw-m'), grp = el('optgroup');
+  grp.label = 'experimental: failed at least one acceptance gate (docs/models/STATUS.md)'; grp.hidden = true; grp.dataset.experimental = '1';
+  for (const m of reg.models.filter((x) => x.role === 'menu')) {
+    const o = new Option((m.menu && m.menu.hook_label) || m.label, m.id);
+    if (m.status === 'stable') sel_.add(o); else if (m.status === 'experimental') grp.append(o); else { o.hidden = true; o.dataset.retired = '1'; sel_.add(o); }
+  }
+  if (grp.children.length) sel_.append(grp);
+  const first = [...sel_.options].find((o) => !o.hidden && !(o.parentElement && o.parentElement.hidden)); if (first) sel_.value = first.value;
+  document.getElementById('hw-exp').onchange = (ev) => { grp.hidden = !ev.target.checked; document.getElementById('hw-expwarn').hidden = !ev.target.checked; };
+} catch (e) { say('model registry unavailable: ' + e.message + ' (models can still be run by name)'); }
+// runs never depend on the registry having loaded: a key that is not in the select gets an option of its own
+function ensureOption(key) { const s_ = document.getElementById('hw-m'); if (key && ![...s_.options].some((o) => o.value === key)) { const o = new Option(key, key); o.hidden = true; s_.add(o); } return key; }
 const getProgram = async (k) => programs[k] ||= (async () => { const t = await (await fetch(HERE(`models/${index[k].file}`))).text(); return isHier(t) ? parseHier(t) : parseProgram(t); })();
 const sources = {};
 
@@ -279,13 +296,10 @@ async function computeSeg(P) {
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const q = y * w + x; tis[q] = rT.out.tissue[(rT.oy + y) * rT.dims[2] + rT.ox + x] > 0.5 ? 1 : 0; wm[q] = rC.out.wm[(rC.oy + y) * rC.dims[2] + rC.ox + x] > 0.5 ? 1 : 0; lab[q] = tis[q] ? (wm[q] ? 2 : 1) : 0; }   // 1 = gray matter, 2 = white matter
     return { blocks: [{ x0, x1, y0, y1, z0: P.zl, z1: P.zl + 1, lab }], tis, wm, w, h };
   }
-  const isVessel = P.kind === 'vessels', prog = await getProgram(P.model), box_ = P.box, { zA, zB, zA2, zB2 } = P, nz = zB - zA, hal = 32;
+  const isVessel = P.kind === 'vessels', prog = await getProgram(P.model), box_ = P.box, { zA, zB, zA2, zB2 } = P, nz = zB - zA, hal = HAL;
   const [hz] = haloOf(prog, L.sp), Zin = Math.min(L.shape[0], (zB2 - zA2) + 2 * hz);
-  const side = Math.max(96 + 2 * hal, Math.min(512, Math.floor(Math.sqrt(engine.maxTokens(prog.hier ? prog.d[0] + 2 : prog.d) * 0.8 / Zin)))), core = side - 2 * hal;   // tile side that keeps (slab + z halo) tokens within the device buffer
-  const cy = (box_[0] + box_[1]) >> 1, cx = (box_[2] + box_[3]) >> 1;
-  const tiles = []; for (let ty = box_[0]; ty < box_[1]; ty += core) for (let tx = box_[2]; tx < box_[3]; tx += core) tiles.push([ty, Math.min(ty + core, box_[1]), tx, Math.min(tx + core, box_[3])]);
-  tiles.sort((p, q) => Math.hypot((p[0] + p[1]) / 2 - cy, (p[2] + p[3]) / 2 - cx) - Math.hypot((q[0] + q[1]) / 2 - cy, (q[2] + q[3]) / 2 - cx));   // centre first
-  const MAXT = 100, use = tiles.slice(0, MAXT), comps = [], blocks = []; let idBase = 0;
+  const core = tileSide(engine.limits, prog.hier ? prog.d[0] + 2 : prog.d, Zin, hal) - 2 * hal;   // tile side that keeps (slab + z halo) tokens within the device buffer (plan.js)
+  const { tiles, use } = tilePlan(box_, core, MAXT), comps = [], blocks = []; let idBase = 0;   // centre first
   for (let ti = 0; ti < use.length; ti++) {
     const [cy_0, cy_1, cx_0, cx_1] = use[ti], Y0 = Math.max(0, cy_0 - hal), Y1 = Math.min(L.shape[1], cy_1 + hal), X0 = Math.max(0, cx_0 - hal), X1 = Math.min(L.shape[2], cx_1 + hal);
     say(`${P.model}: tile ${ti + 1}/${use.length} (${X1 - X0}x${Y1 - Y0}x${nz} planes, level ${P.level}) on WebGPU...`);
@@ -302,13 +316,9 @@ async function computeSeg(P) {
 }
 // ---- Neurodesk reference models on tiles of the field of view (2-D models per plane, linked across z like our programs).
 // Tiles abut (each keeps its core); a detection belongs to the tile whose core holds its centre, as for the hand-written programs.
-const REF_MAXT = 36;
 async function computeRef(P, zarr) {
-  const M = REF[P.kind], L = zarr.levels[P.level], box_ = P.box, ves = M.kind === 'vessels', hal = ves ? 0 : 16, core = ves ? 128 : M.dims === 2 ? 160 : 192;
-  const cy = (box_[0] + box_[1]) >> 1, cx = (box_[2] + box_[3]) >> 1, tiles = [];
-  for (let ty = box_[0]; ty < box_[1]; ty += core) for (let tx = box_[2]; tx < box_[3]; tx += core) tiles.push([ty, Math.min(ty + core, box_[1]), tx, Math.min(tx + core, box_[3])]);
-  tiles.sort((p, q) => Math.hypot((p[0] + p[1]) / 2 - cy, (p[2] + p[3]) / 2 - cx) - Math.hypot((q[0] + q[1]) / 2 - cy, (q[2] + q[3]) / 2 - cx));
-  const use = tiles.slice(0, REF_MAXT), blocks = [], comps = [], Z = P.zB2 - P.zA2, t0 = performance.now(); let idBase = 0;
+  const M = REF[P.kind], L = zarr.levels[P.level], box_ = P.box, ves = M.kind === 'vessels', hal = ves ? 0 : 16, core = refCore(M);
+  const { tiles, use } = tilePlan(box_, core, REF_MAXT), blocks = [], comps = [], Z = P.zB2 - P.zA2, t0 = performance.now(); let idBase = 0;
   for (let ti = 0; ti < use.length; ti++) {
     const [cy_0, cy_1, cx_0, cx_1] = use[ti], Y0 = Math.max(0, cy_0 - hal), Y1 = Math.min(L.shape[1], cy_1 + hal), X0 = Math.max(0, cx_0 - hal), X1 = Math.min(L.shape[2], cx_1 + hal), H = Y1 - Y0, W = X1 - X0;
     say(`${P.kind}: tile ${ti + 1}/${use.length} (${W}x${H}x${Z} planes, level ${P.level})...`);
@@ -390,18 +400,16 @@ async function detect() {
   if ($('hw-m').value === 'regions') return detectRegions(j, fov, zarr, off, d, umPerPx, sp0);
   if (!ref && $('hw-m').value === 'hier_regions') return detectRegionsHier(j, fov, zarr, off, d, umPerPx);
   const hierSel = !ref && !!(FAMILIES[key] && FAMILIES[key].hier);
-  if (umPerPx > (ref ? 8 : 16) && !hierSel) { say(`zoom in first: ${ref ? 'the reference models run at full resolution and need a field of view of about 1-3 mm' : 'cells and vessels need a field of view of a few mm'} (this view is ${umPerPx.toFixed(0)} um/px)`); return; }
+  if (umPerPx > (ref ? ZOOM_LIMIT.ref : ZOOM_LIMIT.program) && !hierSel) { say(`zoom in first: ${ref ? 'the reference models run at full resolution and need a field of view of about 1-3 mm' : 'cells and vessels need a field of view of a few mm'} (this view is ${umPerPx.toFixed(0)} um/px)`); return; }
   // reference models: the coarsest pyramid level at which an object of the declared diameter still spans >= 4 voxels in x
   // (in practice level 0 for 10-16 um nuclei); 2-D models then resample each plane so the object spans the network's training size
   const family = key, diamUm = ref ? +window.__hwNg.diamUm || (REF[key].kind === 'vessels' ? 8 : 10) : null;
-  let refLevel = 0; if (ref) for (let l = 0; l <= Math.min(2, zarr.top); l++) if (diamUm / zarr.levels[l].sp[2] >= 4) refLevel = l;
+  const refLevel = ref ? refLevelFor(zarr.levels, diamUm) : 0;
   const m = ref ? { model: key, level: refLevel } : scaledModel(family, umPerPx, zarr), f = 2 ** m.level, L = zarr.levels[m.level];
   const box_ = [clamp(Math.floor(ly[0] / f), 0, L.shape[1] - 1), clamp(Math.ceil(ly[1] / f), 1, L.shape[1]), clamp(Math.floor(lx[0] / f), 0, L.shape[2] - 1), clamp(Math.ceil(lx[1] / f), 1, L.shape[2])];
-  const nzWant = Math.max(1, +$('hw-nz').value || 1), zl = clamp(Math.floor(lz / f), 0, L.shape[0] - 1);   // Neuroglancer voxel k spans [k, k+1): the displayed plane is floor, not round
-  const zA = clamp(zl - (nzWant >> 1), 0, Math.max(0, L.shape[0] - nzWant)), zB = Math.min(L.shape[0], zA + nzWant), nz = zB - zA;   // slab [zA,zB) centred on the displayed plane
-  const mz = nz > 1 || (ref && REF[key].dims === 3) ? Math.min(4, Math.ceil(10 / L.sp[0])) : 0; let zA2 = Math.max(0, zA - mz), zB2 = Math.min(L.shape[0], zB + mz);
-  if (ref && REF[key].zCtx) { zA2 = Math.max(0, zA - REF[key].zCtx); zB2 = Math.min(L.shape[0], zB + REF[key].zCtx); }
-  if (ref && REF[key].zPatch) { const need = REF[key].zPatch; zA2 = clamp(zl - (need >> 1), 0, Math.max(0, L.shape[0] - need)); zB2 = Math.min(L.shape[0], zA2 + need); }   // VesselBoost sees a 64-plane slab (its patch depth)   // margin planes so objects cut by the slab edge keep their full z extent; a detection belongs to the slab if its centre is inside [zA,zB)
+  // slab [zA,zB) centred on the displayed plane (Neuroglancer voxel k spans [k, k+1): floor, not round) plus margin planes [zA2,zB2) so objects cut by
+  // the slab edge keep their full z extent; a detection belongs to the slab if its centre is inside [zA,zB). VesselBoost sees a 64-plane slab (plan.js).
+  const nzWant = Math.max(1, +$('hw-nz').value || 1), { zl, zA, zB, zA2, zB2 } = zSlab(L, lz, f, nzWant, ref ? REF[key] : null), nz = zB - zA;
   const cy = (box_[0] + box_[1]) >> 1, cx = (box_[2] + box_[3]) >> 1;
   const cy0 = Math.max(0, cy - 192), cy1 = Math.min(L.shape[1], cy + 192), cx0 = Math.max(0, cx - 192), cx1 = Math.min(L.shape[2], cx + 192);
   const hier = !ref && !!FAMILIES[family].hier;                               // hierarchical programs normalise contrast in-model: no exposure program
@@ -445,7 +453,7 @@ $('hw-run').onclick = run;
 viewer.state.changed.add(() => {                                              // debounced: only after the view settles, and never for our own annotation write
   if (!$('hw-auto').checked || viewKey() === lastView) return; lastView = viewKey(); clearTimeout(timer); say('view changed: detecting after it settles...'); timer = setTimeout(run, 600);
 });
-window.__hwNg.run = run; window.__hwNg.runModel = (key) => { $('hw-m').value = key; return run(); };
+window.__hwNg.run = run; window.__hwNg.runModel = (key) => { $('hw-m').value = ensureOption(key); return run(); };
 window.__hwNg.regenSeg = async (only = null) => {                            // drop cached volumes and give segmentation layers a fresh source so Neuroglancer refetches (and we recompute)
   const stamp = Date.now().toString(36); let n = 0;
   for (const id of Object.keys(segJobs)) if (!only || id === only) delete segJobs[id]; for (const id of Object.keys(segMetaC)) if (!only || id === only) delete segMetaC[id];
@@ -457,5 +465,5 @@ window.__hwNg.probe = probeFov;
 window.__hwNg.setSegAlpha = setSegAlpha; window.__hwNg.getSegAlpha = () => segAlpha;
 window.__hwNg.setDepth = (n) => { $('hw-nz').value = String(n); };
 window.__hwNg.diamUm = 10; window.__hwNg.setDiam = (um) => { window.__hwNg.diamUm = +um || 10; };   // declared object diameter for the reference models
-window.__hwNg.setAuto = (on, key) => { if (key) $('hw-m').value = key; $('hw-auto').checked = !!on; if (on) run(); };
+window.__hwNg.setAuto = (on, key) => { if (key) $('hw-m').value = ensureOption(key); $('hw-auto').checked = !!on; if (on) run(); };
 window.__hwNg.ready = true; say('ready');

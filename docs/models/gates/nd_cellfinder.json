@@ -1,0 +1,56 @@
+{
+ "model": "nd_cellfinder",
+ "files": [],
+ "gates": {
+  "coverage": {
+   "status": "fail",
+   "views": 36,
+   "failing": 6,
+   "strip": "YO 90 strip 6",
+   "declared_zoom_um_per_px": [
+    0.5,
+    6
+   ],
+   "covered_zooms": [
+    0.5,
+    1,
+    2
+   ],
+   "refused_zooms": [
+    8,
+    12,
+    16,
+    32,
+    64,
+    128,
+    160
+   ],
+   "worst": {
+    "um_per_px": 6,
+    "tiles_run": 36,
+    "tiles_needed": 286
+   },
+   "low_limit_device": "fail"
+  },
+  "detects_something": {
+   "status": "not run"
+  },
+  "empty": {
+   "status": "not run"
+  },
+  "intensity": {
+   "status": "not run"
+  },
+  "levels": {
+   "status": "not run"
+  },
+  "time": {
+   "status": "not run"
+  }
+ },
+ "pass": false,
+ "strip": null,
+ "cpu_seconds_per_view_python": null,
+ "decided_status": "retired",
+ "reason": "fails coverage: at 6 um/px (a zoom the viewer accepts) only 36 of 286 tiles are run"
+}

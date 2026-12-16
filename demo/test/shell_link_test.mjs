@@ -12,8 +12,9 @@ const A = await ctx.newPage(); A.on('pageerror', (e) => console.log('[A pageerro
 await A.goto(`http://localhost:${PORT}/index.html`);
 const ready = (p) => p.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready; }, null, { timeout: 150000 });
 await ready(A); await A.waitForTimeout(12000);
-await A.selectOption('#model', 'regions'); await A.click('#run');
-let t0 = Date.now(), st = ''; while (Date.now() - t0 < 400000) { await A.waitForTimeout(3000); st = await A.evaluate(() => window.__shell.hook().status); if (/segments|error|zoom in/.test(st)) break; }
+await A.selectOption('#model', 'hier_regions');   // the contour 'regions' entry is retired; hier_regions is stable (issue #6, docs/models/STATUS.md)
+ await A.click('#run');
+let t0 = Date.now(), st = ''; while (Date.now() - t0 < 400000) { await A.waitForTimeout(3000); st = await A.evaluate(() => window.__shell.hook().status); if (/segments|hierarchical regions|error|zoom in/.test(st)) break; }
 console.log('A run:', st, `(${((Date.now() - t0) / 1000).toFixed(0)} s)`); await A.waitForTimeout(4000);
 await A.evaluate(() => { const r = document.getElementById('segalpha'); r.value = 20; r.dispatchEvent(new Event('input')); }); await A.waitForTimeout(1500);
 console.log('A opacity in state:', await A.evaluate(() => document.getElementById('ng').contentWindow.viewer.state.toJSON().layers.filter((l) => l.type === 'segmentation').map((l) => l.selectedAlpha)));

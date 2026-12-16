@@ -1,0 +1,89 @@
+{
+ "model": "fable_vessels_v2",
+ "files": [
+  {
+   "path": "models/fable_vessels_v2.json",
+   "sha256": "5e49ed8fcd3761ed7124e8c2c1630565ed3e4ef6e07aa084f041f3965c4cd937"
+  }
+ ],
+ "gates": {
+  "coverage": {
+   "status": "pass",
+   "views": 36,
+   "failing": 0,
+   "strip": "LEC 150 strip 5",
+   "declared_zoom_um_per_px": [
+    0.5,
+    12
+   ],
+   "covered_zooms": [
+    0.5,
+    1,
+    2,
+    4,
+    6,
+    8,
+    12
+   ],
+   "refused_zooms": [
+    16,
+    32,
+    64,
+    128,
+    160
+   ],
+   "low_limit_device": "fail"
+  },
+  "detects_something": {
+   "detail": "every reference view has a non-empty result (otherwise the other gates are vacuous)",
+   "status": "pass"
+  },
+  "empty": {
+   "worst_foreground_fraction": 0.07823350694444445,
+   "threshold": 0.001,
+   "status": "fail"
+  },
+  "intensity": {
+   "min_iou": 0.8362682652678906,
+   "density_ratio_range": [
+    0.9006574141709277,
+    1.0016897600540722
+   ],
+   "thresholds": {
+    "min_iou": 0.5,
+    "density_ratio": [
+     0.67,
+     1.5
+    ]
+   },
+   "status": "pass"
+  },
+  "levels": {
+   "ratios": [
+    0.9922772650216614,
+    0.9430683918669132,
+    0.5067873303167421,
+    1.1028006589785833,
+    0.9071918830199941
+   ],
+   "threshold": [
+    0.5,
+    2.0
+   ],
+   "status": "pass"
+  },
+  "time": {
+   "status": "pass",
+   "max_seconds_per_view": 3.78,
+   "budget": 60,
+   "zooms": 7,
+   "errors": 0,
+   "device": "nvidia"
+  }
+ },
+ "pass": false,
+ "strip": "LEC 150 strip 5 (36e6018a-b9cc-4969-b29b-b75935f97c82)",
+ "cpu_seconds_per_view_python": 0.17858576774597168,
+ "decided_status": "experimental",
+ "reason": "gates not passed: empty (fail)"
+}

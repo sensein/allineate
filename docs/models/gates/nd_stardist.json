@@ -1,0 +1,61 @@
+{
+ "model": "nd_stardist",
+ "files": [
+  {
+   "url": "https://huggingface.co/datasets/neurodeskorg/webapps/resolve/2cc5042a0fad34811857bbdf89b1172bda338af4/stardist/models/stardist-2d-versatile-fluo.onnx",
+   "bytes": 5715335,
+   "sha256": "cc5cb72c2b47ebdf55296fdb03cca87a512f458ee1defb0169cfe2506de5f0d3"
+  }
+ ],
+ "gates": {
+  "coverage": {
+   "status": "fail",
+   "views": 36,
+   "failing": 9,
+   "strip": "YO 90 strip 6",
+   "declared_zoom_um_per_px": [
+    0.5,
+    6
+   ],
+   "covered_zooms": [
+    0.5,
+    1
+   ],
+   "refused_zooms": [
+    8,
+    12,
+    16,
+    32,
+    64,
+    128,
+    160
+   ],
+   "worst": {
+    "um_per_px": 6,
+    "tiles_run": 36,
+    "tiles_needed": 403
+   },
+   "low_limit_device": "fail"
+  },
+  "detects_something": {
+   "status": "not run"
+  },
+  "empty": {
+   "status": "not run"
+  },
+  "intensity": {
+   "status": "not run"
+  },
+  "levels": {
+   "status": "not run"
+  },
+  "time": {
+   "status": "not run"
+  }
+ },
+ "pass": false,
+ "strip": null,
+ "cpu_seconds_per_view_python": null,
+ "decided_status": "retired",
+ "reason": "fails coverage: at 6 um/px (a zoom the viewer accepts) only 36 of 403 tiles are run"
+}
