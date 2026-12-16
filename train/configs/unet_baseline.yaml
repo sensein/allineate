@@ -11,6 +11,7 @@ data:
   sampling: uniform              # the bank is stratified by stain x level x tissue: uniform rows = random level
   dense: [tissue, nuclei]
   norm: acquisition              # per-slab tissue median and robust scale (zoom survey recommendation)
+  target_cache: -1               # all rule targets computed before the workers fork (~4 min, ~4 GB); without it GPUs starve
 augment:
   - {name: flip, p: 1.0, axes: [0, 1, 2]}
   - {name: contrast, p: 0.8, scale: [0.7, 1.4], shift: [-1.5, 1.5]}

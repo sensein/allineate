@@ -137,14 +137,17 @@ the same region at levels L and L+1).
 
 ```bash
 # bank shards rebuilt on ORCD are not byte-identical to the committed SHA256SUMS: point at the local checksums
-sbatch -p mit_normal_gpu --gres=gpu:h100:1 -c 12 --mem=48G -o "$HWSEG_WORK/logs/%x-%j.out" train/slurm/train.sbatch \
-    configs/unet_short.yaml data.sha256sums=$HWSEG_WORK/snapshot-bank/v1/SHA256SUMS
+sbatch -p mit_preemptable,mit_normal_gpu --gres=gpu:a100:1 -c 16 --mem=64G -o "$HWSEG_WORK/logs/%x-%j.out" \
+    train/slurm/train.sbatch configs/unet_baseline.yaml data.sha256sums=$HWSEG_WORK/snapshot-bank/v1/SHA256SUMS \
+    train.num_workers=14
 python -m hwseg.train.export "$RUN_DIR"          # unet3d.onnx, unet3d.fp16.onnx, unet3d.onnx.json (parity numbers)
 ```
 
-On a GPU the run is input-bound: the A100 short run averaged 8% GPU utilization at 100 samples/s with 8 workers,
-because most samples need their targets computed (the per-worker cache holds 128 of the 2940 training views).
-`data.target_cache=-1` computes them once before training (about 4 GB for the train split, shared by the workers).
+On a GPU, keep `data.target_cache=-1` (set in `unet_baseline.yaml`) for dense runs. Without it the run is input-bound: most samples need their
+targets computed, because the per-worker cache holds 128 of the 2940 training views. On an A100 that gave 100-151
+samples/s and 8-18% GPU utilization. With `-1` the targets are computed once before training: about 4 minutes and
+4 GB, shared by the workers. The same A100 then reached 559 samples/s and 67% utilization, which is 3000 steps in
+86 s.
 
 If the venv does not have this checkout installed, export `PYTHONPATH=$REPO/src` before `sbatch` (sbatch passes the
 environment on). Model card and recorded runs: `docs/models/cards/unet3d_baseline.md`.
