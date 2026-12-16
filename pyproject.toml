@@ -1,7 +1,7 @@
 [project]
 name = "hwseg"
 version = "0.1.0"
-description = "Python side of allineate (package name kept from the pilot): DANDI 000108 streaming, snapshot bank, labels, training, and the executors of the hand-programmed models"
+description = "Python side of allineate (pilot package name): DANDI 000108 streaming, snapshot bank, labels, training, hand-programmed model executors"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
