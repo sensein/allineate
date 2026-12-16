@@ -1,0 +1,7 @@
+{
+  "name": "handwired-brain-transformer",
+  "private": true,
+  "type": "module",
+  "description": "Test tooling only (Playwright end-to-end tests of the demo); the demo itself has no build step yet.",
+  "devDependencies": { "playwright": "1.49.1" }
+}

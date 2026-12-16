@@ -1,0 +1,98 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: Python tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip, cache-dependency-path: pyproject.toml }
+      - name: Install (CPU torch)
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e . pytest
+      - name: pytest
+        run: python -m pytest -q
+
+  js:
+    name: JavaScript checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Syntax check every demo module
+        run: |
+          fail=0
+          for f in demo/*.js demo/nd/*.js demo/test/*.mjs; do node --check "$f" || fail=1; done
+          exit $fail
+      - name: Hierarchical programs, JS CPU engine vs Python golden
+        run: node demo/test/hier_cpu_test.mjs
+
+  e2e:
+    name: End-to-end (Playwright, software WebGPU)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      NG_COMMIT: 547848a
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - name: Neuroglancer build (cached by pinned commit)
+        id: ngcache
+        uses: actions/cache@v4
+        with:
+          path: build/ng-dist
+          key: ng-dist-${{ env.NG_COMMIT }}-${{ hashFiles('scripts/build_neuroglancer.sh') }}
+      - name: Build Neuroglancer
+        if: steps.ngcache.outputs.cache-hit != 'true'
+        run: bash scripts/build_neuroglancer.sh
+      - name: Install Playwright and Chromium
+        run: npm ci && npx playwright install --with-deps chromium
+      - name: Assemble the site
+        run: bash scripts/assemble_pages.sh "$RUNNER_TEMP/site"
+      - name: Smoke test (page, service worker, Python self-test, hello demo)
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/smoke_test.mjs
+      - name: Python demos in Pyodide (YO + NN, coarse and fine zoom)
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}", STAINS: "YO,NN", PS: "150,1.2" }
+        run: node demo/test/py_demos_test.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: e2e-screenshots, path: "${{ runner.temp }}/*.png", if-no-files-found: ignore }
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: [python, js, e2e]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    env: { NG_COMMIT: 547848a }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/cache@v4
+        with:
+          path: build/ng-dist
+          key: ng-dist-${{ env.NG_COMMIT }}-${{ hashFiles('scripts/build_neuroglancer.sh') }}
+      - name: Build Neuroglancer if the cache was evicted
+        run: '[ -d build/ng-dist ] || bash scripts/build_neuroglancer.sh'
+      - name: Publish gh-pages
+        env:
+          DEPLOY_REMOTE: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git
+          GIT_AUTHOR_NAME: github-actions
+          GIT_AUTHOR_EMAIL: github-actions@users.noreply.github.com
+        run: bash scripts/deploy_pages.sh
