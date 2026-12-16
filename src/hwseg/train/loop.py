@@ -396,7 +396,7 @@ def train(cfg: dict, log=print) -> int:
         torch.distributed.barrier()
 
     ssl_on = bool(cfg["ssl"]["enabled"])                     # self-supervised pretraining (issue #14)
-    if ssl_on or cfg["init"]["checkpoint"]:
+    if ssl_on or cfg["init"]["checkpoint"] or cfg["init"]["freeze"]:
         from . import ssl as SSL
     torch.manual_seed(cfg["seed"] + rank)
     ds = SSL.build_dataset(cfg) if ssl_on else D.build(cfg, "train")
@@ -406,6 +406,9 @@ def train(cfg: dict, log=print) -> int:
     if cfg["init"]["checkpoint"]:                             # pretrained body; a resumed run overwrites it below
         init_rec = SSL.load_init(net.body if ssl_on else net, cfg["init"]["checkpoint"], cfg["init"]["parts"],
                                  log if main else (lambda *a: None))
+    if cfg["init"]["freeze"]:
+        n_frozen = SSL.freeze(net.body if ssl_on else net, cfg["init"]["freeze"], log if main else (lambda *a: None))
+        init_rec = {**(init_rec or {}), "frozen": list(cfg["init"]["freeze"]), "n_frozen_params": n_frozen}
     net = net.to(device)
     dense = bool(cfg["data"]["dense"])
     model = torch.nn.parallel.DistributedDataParallel(net, device_ids=[local] if device.type == "cuda" else None) \

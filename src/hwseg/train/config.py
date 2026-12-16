@@ -116,7 +116,8 @@ DEFAULTS: dict = {
             "proj_dim": 128},
     # initialise a unet3d body from a checkpoint (an SSL run's or a supervised run's); the task heads start fresh
     "init": {"checkpoint": "",                # path; its sha256 enters the run identity, the path does not enter the hash
-             "parts": ["enc", "dec"]},        # enc: encoder stages (+ FiLM); dec: decoder and up-convolutions
+             "parts": ["enc", "dec"],         # enc: encoder stages (+ FiLM); dec: decoder and up-convolutions
+             "freeze": []},                   # parts kept fixed during training (loaded or, without checkpoint, random)
     "run": {"root": "${HWSEG_WORK}/runs", "name": "run", "id": ""},   # run dir = root/name-<id or config hash[:10]>
     "tracking": {"wandb": False, "mlflow": False, "project": "hwseg", "gpu_poll_s": 5.0},
 }
@@ -325,6 +326,8 @@ def validate(cfg: dict) -> None:
     ini = cfg["init"]
     if not ini["parts"] or any(p not in ("enc", "dec") for p in ini["parts"]):
         raise ConfigError(f"init.parts {ini['parts']}: a non-empty subset of enc, dec")
+    if any(p not in ("enc", "dec") for p in ini["freeze"]) or (ini["freeze"] and m["name"] != "unet3d"):
+        raise ConfigError(f"init.freeze {ini['freeze']}: a subset of enc, dec (unet3d only)")
     if ini["checkpoint"] and m["name"] != "unet3d":
         raise ConfigError("init.checkpoint needs model.name unet3d")
     from ..labels import PseudoLabelPolicy
@@ -388,8 +391,12 @@ def hashed_view(cfg: dict) -> dict:
                 del out[sec][k]
     if "init" in out:                         # whether a body is loaded; which file is part of the run identity
         out["init"]["checkpoint"] = bool(out["init"]["checkpoint"])
+        if out["init"].get("freeze") == []:   # added after the first #14 runs: left out at its default
+            del out["init"]["freeze"]
     for sec in OPTIONAL_SECTIONS:
-        default = dict(DEFAULTS[sec], **({"checkpoint": False} if sec == "init" else {}))
+        default = dict(DEFAULTS[sec])
+        if sec == "init":
+            default = {"checkpoint": False, "parts": default["parts"]}
         if sec in out and out[sec] == default:
             del out[sec]
     return out
