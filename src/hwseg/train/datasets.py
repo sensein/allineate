@@ -147,6 +147,9 @@ class BankViews:
             self.acq_stats = T.acquisition_stats(srows, lambda j: scache.get(srows[j]["shard"], srows[j]["array_key"]))
             scache.close()
             self.maker = T.TargetMaker(self.acq_stats, self.dense, **(target_opts or {}))
+        if self.dense and self.target_cache < 0:             # every view's targets now, before the workers fork:
+            for j in range(len(self.rows)):                   # they share these arrays (copy-on-write, read only)
+                self._tcache[j] = self._make_targets(j, self.view(j), False)
         self.cache.close()
 
     def __len__(self):
@@ -173,12 +176,21 @@ class BankViews:
 
     def view_targets(self, j, v=None, instances=False):
         """(arrays, weights) of row j's whole view: compact arrays (tissue, present, nuc_fg uint8; nuc_dist float16)
-        and per-view loss weights (w_tissue, w_nuc). Cached per worker (``target_cache`` views)."""
+        and per-view loss weights (w_tissue, w_nuc). Cached per worker (``target_cache`` views), or computed for every
+        view at construction when ``target_cache`` < 0 (about 1.3 MB per 16 x 128 x 128 view)."""
         if not instances and j in self._tcache:
-            self._tcache.move_to_end(j)
+            if self.target_cache > 0:
+                self._tcache.move_to_end(j)
             return self._tcache[j]
+        out = self._make_targets(j, self.view(j) if v is None else v, instances)
+        if not instances and self.target_cache > 0:
+            self._tcache[j] = out
+            while len(self._tcache) > self.target_cache:
+                self._tcache.popitem(last=False)
+        return out
+
+    def _make_targets(self, j, v, instances):
         r = self.rows[j]
-        v = self.view(j) if v is None else v
         t = self.maker(v, r, instances=instances)
         arrays = {"present": (v > 0).astype(np.uint8)}
         weights = {}
@@ -190,10 +202,6 @@ class BankViews:
             weights["w_nuc"] = self.maker.weight["nuclei"] if self.maker.nuclei_valid(r) else 0.0
             if instances:
                 arrays["nuc_inst"] = t["nuc_inst"]
-        if not instances and self.target_cache > 0:
-            self._tcache[j] = (arrays, weights)
-            while len(self._tcache) > self.target_cache:
-                self._tcache.popitem(last=False)
         return arrays, weights
 
     @staticmethod

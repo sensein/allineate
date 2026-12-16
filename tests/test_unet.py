@@ -313,6 +313,24 @@ def test_dense_items_are_deterministic_and_flip_with_the_image(ybank, tmp_path):
     assert batch["tissue"].shape == (3, 8, 32, 32) and batch["nuc_dist"].dtype == torch.float32
 
 
+def test_precomputed_targets_match_lazy_ones(ybank, tmp_path):
+    from hwseg.train import datasets as D
+    cfg = ucfg(ybank, tmp_path, "augment=[{name: flip, p: 1.0}]")
+    lazy = D.build(cfg, "train")
+    cfg["data"]["target_cache"] = -1
+    pre = D.build(cfg, "train")
+    assert len(pre._tcache) == len(pre.rows) and not lazy._tcache          # all views, before any item is drawn
+    before = {j: {k: a.copy() for k, a in arrs.items()} for j, (arrs, _) in pre._tcache.items()}
+    for i in range(16):
+        ia, ib = lazy[i], pre[i]
+        for k in ("x", *D.TARGET_KEYS):
+            np.testing.assert_array_equal(ia[k], ib[k])
+    assert len(pre._tcache) == len(pre.rows)
+    for j, (arrs, _) in pre._tcache.items():                                # flips did not write into the shared cache
+        for k, a in arrs.items():
+            np.testing.assert_array_equal(a, before[j][k])
+
+
 def test_dense_losses_respect_weights():
     from hwseg.train import losses as LS
     t = torch.zeros(2, 4, 8, 8, dtype=torch.long)

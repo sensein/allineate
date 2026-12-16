@@ -53,7 +53,7 @@ DEFAULTS: dict = {
         "nuclei_max_voxel_um": 5.25,          # in-plane voxel limit for nuclei targets (4x levels 0-1, 15x 0-3)
         "tissue_sigma_um": 50.0,              # smoothing of the tissue rule
         "nuclei_rule": {},                    # overrides of hwseg.train.targets.NUCLEI_DEFAULTS (e.g. kappa)
-        "target_cache": 128,                  # views whose targets each worker keeps in memory
+        "target_cache": 128,                  # views whose targets each worker keeps; -1: all, computed before the workers fork
     },
     "augment": [],                            # list of {name, p, ...params}; see hwseg.train.augment.AUGMENTATIONS
     "model": {"name": "tiny3d", **MODEL_DEFAULTS["tiny3d"]},
