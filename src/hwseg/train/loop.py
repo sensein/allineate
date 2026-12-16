@@ -293,6 +293,11 @@ def lr_at(step, cfg):
 # --------------------------------------------------------------------------------------------------- evaluation
 
 
+def as_heads(out):
+    """Models return either view-level logits (tiny3d) or a dict of heads (unet3d); always give a dict."""
+    return out if isinstance(out, dict) else {"cls": out}
+
+
 def eval_indices(ds, max_rows=0):
     """Every row, or a class-stratified deterministic subsample of max_rows (round robin over classes)."""
     n = len(ds)
@@ -319,7 +324,7 @@ def evaluate(model, ds, device, batch_size=32, max_rows=0, amp_dtype=None):
     with torch.no_grad():
         for b in loader:
             with torch.autocast(device.type, dtype=amp_dtype, enabled=amp_dtype is not None):
-                logits = model(b["x"].to(device), b["spacing"].to(device))
+                logits = as_heads(model(b["x"].to(device), b["spacing"].to(device)))["cls"]
             ps.append(torch.softmax(logits.float(), 1).cpu().numpy())
             ys.append(b["y"].numpy())
     model.train()
@@ -449,7 +454,7 @@ def train(cfg: dict, log=print) -> int:
         t_data += time.time() - t_last
         x, sp, y = b["x"].to(device, non_blocking=True), b["spacing"].to(device), b["y"].to(device)
         with torch.autocast(device.type, dtype=amp, enabled=amp is not None):
-            loss = lossf(model(x, sp).float(), y)
+            loss = lossf(as_heads(model(x, sp))["cls"].float(), y)
         opt.zero_grad(set_to_none=True)
         if scaler is not None:
             scaler.scale(loss).backward()

@@ -16,6 +16,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 
+# Parameters of each model in hwseg.train.model.MODELS (kept in step with the constructors; a test checks). Setting
+# model.name to another model starts that section from the new model's defaults instead of merging into the old one.
+MODEL_DEFAULTS: dict = {
+    "tiny3d": {"width": 16, "depth": 3, "spacing_input": True},
+    "unet3d": {"width": 16, "depth": 5, "max_width": 256, "spacing_input": False, "heads": ["cls", "tissue", "nuclei"],
+               "strides": []},                # []: nnU-Net pooling plan from data.patch (hwseg.train.model.pool_plan)
+}
+
 DEFAULTS: dict = {
     "seed": 0,
     "data": {
@@ -41,7 +49,7 @@ DEFAULTS: dict = {
         "zarr_cache_dir": "",                 # optional capped chunk cache (see hwseg.data.StreamedZarr)
     },
     "augment": [],                            # list of {name, p, ...params}; see hwseg.train.augment.AUGMENTATIONS
-    "model": {"name": "tiny3d", "width": 16, "depth": 3, "spacing_input": True},
+    "model": {"name": "tiny3d", **MODEL_DEFAULTS["tiny3d"]},
     "loss": {"class_weights": "none"},        # none | balanced (inverse train prevalence)
     "optim": {"lr": 1e-3, "weight_decay": 1e-4, "warmup_steps": 0, "schedule": "constant"},  # or cosine
     "train": {
@@ -76,6 +84,11 @@ class ConfigError(ValueError):
 def _merge(base: dict, over: dict, where: str = "") -> dict:
     out = copy.deepcopy(base)
     for k, v in (over or {}).items():
+        if where == "" and k == "model" and isinstance(v, dict) and v.get("name", base[k]["name"]) != base[k]["name"]:
+            if v["name"] not in MODEL_DEFAULTS:
+                raise ConfigError(f"model.name must be one of {sorted(MODEL_DEFAULTS)}, not {v['name']!r}")
+            out[k] = _merge({"name": v["name"], **MODEL_DEFAULTS[v["name"]]}, v, "model.")
+            continue
         if k not in base:
             raise ConfigError(f"unknown config key {where + k!r}")
         if isinstance(base[k], dict) and isinstance(v, dict):
@@ -145,13 +158,18 @@ def validate(cfg: dict) -> None:
         if set(a) - allowed:
             raise ConfigError(f"augment {a['name']}: unknown parameter(s) {sorted(set(a) - allowed)}; "
                               f"allowed {sorted(allowed)}")
-    known_models = {"tiny3d": ("width", "depth", "spacing_input")}  # kept in step with hwseg.train.model.MODELS
     m = cfg["model"]
-    if m.get("name") not in known_models:
-        raise ConfigError(f"model.name must be one of {sorted(known_models)}")
-    extra = set(m) - {"name", *known_models[m["name"]]}
+    if m.get("name") not in MODEL_DEFAULTS:
+        raise ConfigError(f"model.name must be one of {sorted(MODEL_DEFAULTS)}")
+    extra = set(m) - {"name", *MODEL_DEFAULTS[m["name"]]}
     if extra:
         raise ConfigError(f"model {m['name']}: unknown parameter(s) {sorted(extra)}")
+    if m["name"] == "unet3d":
+        bad = [h for h in m["heads"] if h not in ("cls", "tissue", "nuclei")]
+        if bad or not m["heads"]:
+            raise ConfigError(f"model.heads {m['heads']}: a non-empty subset of cls, tissue, nuclei")
+        if any(len(s) != 3 for s in m["strides"]):
+            raise ConfigError("model.strides: a list of [z, y, x] strides, or [] for the automatic plan")
     if cfg["loss"]["class_weights"] not in ("none", "balanced"):
         raise ConfigError("loss.class_weights must be none or balanced")
     if cfg["optim"]["schedule"] not in ("constant", "cosine"):
