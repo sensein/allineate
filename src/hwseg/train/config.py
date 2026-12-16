@@ -100,6 +100,7 @@ DEFAULTS: dict = {
             "mask_ratio": 0.6,                # share of mask blocks hidden in each patch
             "mask_patch": [4, 8, 8],          # z, y, x voxels per mask block
             "mask_value": 0.0,                # hidden voxels are set to this (normalised units)
+            "norm_target": True,              # standardise each crop's target (instance norm hides offset and scale)
             "input_only": ["noise"],          # augmentations from the first of these on change the input, not the target
             "recon_weight": 1.0,              # hidden-voxel reconstruction (MSE)
             "visible_weight": 0.0,            # reconstruction of the visible voxels

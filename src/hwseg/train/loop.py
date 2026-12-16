@@ -548,9 +548,10 @@ def train(cfg: dict, log=print) -> int:
     if code == 0 and main:
         rep = {}
         for which in cfg["data"]["eval_splits"] if ssl_on and cfg["data"]["kind"] == "bank" else ():
-            rep[which] = SSL.evaluate(net, SSL.build_dataset(cfg, which), device, amp, t["batch_size"], t["max_eval_rows"])
+            rep[which] = SSL.evaluate(net, SSL.build_dataset(cfg, which), device, amp, t["batch_size"], t["max_eval_rows"],
+                                      cfg["ssl"]["norm_target"])
             log(f"eval {which} (self-supervised check, no labels): recon_rel={rep[which]['recon_rel']:.3f} "
-                f"xscale_acc={rep[which]['xscale_acc']}")
+                f"(blur fill {rep[which]['blur_fill_rel']:.3f}) xscale_acc={rep[which]['xscale_acc']}")
         has_cls = "cls" in getattr(net, "heads", ("cls",))
         for which in cfg["data"]["eval_splits"] if cfg["data"]["kind"] == "bank" and cfg["data"]["task"] != "none" else ():
             eds = D.build(cfg, which)
