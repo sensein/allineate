@@ -229,3 +229,16 @@ def test_misplaced_strip_is_detected_and_dropped(strips, tmp_path):
     m.main(["sample", "--out", str(out), "--task", "0", "--base", str(base)])
     part = json.loads((out / "parts" / "part-0000.json").read_text())
     assert part["error"] is None and part["strips_misplaced"] == [3] and part["rows"]
+
+
+def test_committed_summary_has_no_local_paths(strips, tmp_path):
+    base, assets = strips
+    (tmp_path / "assets.json").write_text(json.dumps(assets))
+    (tmp_path / "cfg.json").write_text(json.dumps(dict(TEST_CFG, centers_per_tissue_main=1)))
+    out, commit = tmp_path / "b", tmp_path / "c"
+    m = cli()
+    m.main(["plan", "--out", str(out), "--config", str(tmp_path / "cfg.json"), "--assets", str(tmp_path / "assets.json")])
+    m.main(["sample", "--out", str(out), "--task", "0", "--base", str(base)])
+    m.main(["assemble", "--out", str(out), "--commit-dir", str(commit)])
+    prov = json.loads((commit / "summary.json").read_text())["provenance"]
+    assert "host" not in prov and "command" not in prov and "git_commit" in prov

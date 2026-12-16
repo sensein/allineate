@@ -84,8 +84,10 @@ def cmd_assemble(a):
         splits = json.load(f)
     with open(os.path.join(c, "splits.json"), "w") as f:
         json.dump(splits, f, indent=0)
+    public = dict(summary, provenance={k: summary["provenance"][k] for k in              # no host names or local paths
+                                       ("git_commit", "git_dirty", "time_utc", "python", "numpy", "zarr")})
     with open(os.path.join(c, "summary.json"), "w") as f:
-        json.dump(summary, f, indent=1)
+        json.dump(public, f, indent=1)
     meta = S.public_sample(rows, a.out, os.path.join(c, "public-sample.npz"))
     pick = {m["view_id"] for m in meta}
     sub = [r for r in rows if r["view_id"] in pick]
