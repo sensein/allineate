@@ -256,6 +256,11 @@ describe('worker registration', () => {
     expect(reload).toHaveBeenCalledTimes(1);
     expect(await registerVolumeWorker({ ...c, controller: {} }, '/sw.js', { shouldReload: () => true, reload })).toBe(true);
     expect(reload).toHaveBeenCalledTimes(1);
+    // claimed by the worker during registration: its earlier requests still missed the worker, so it reloads
+    const claimed = { register: vi.fn(async () => ({})), ready: Promise.resolve({}), controller: null as unknown };
+    claimed.register.mockImplementation(async () => ((claimed.controller = {}), {}));
+    expect(await registerVolumeWorker(claimed, '/sw.js', { shouldReload: () => true, reload })).toBe(true);
+    expect(reload).toHaveBeenCalledTimes(2);
     expect(
       await registerVolumeWorker({ ...c, register: async () => Promise.reject(new Error('insecure')) }, '/sw.js', {
         shouldReload: () => true,

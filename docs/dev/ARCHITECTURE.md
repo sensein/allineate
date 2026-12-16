@@ -91,12 +91,17 @@ Rules the core keeps:
   the result > has it in its layer list and can regenerate it > can compute it from scratch, as any page can for a slab),
   picks the best (the requesting window, a visible, a focused page break ties) and remembers the owner per volume. The
   pilot sent every request to the first Neuroglancer tab, which then recomputed (or, for Python, refused) volumes it did
-  not have.
+  not have. A page answers claims at once but serves requests only once it has finished starting (`HostOptions.ready`):
+  Neuroglancer asks for a shared link's volumes before the rest of the hook exists (the pilot failed them with "Cannot
+  access 'openedOnce' before initialization" until #42 added a wait). A page opened directly from a link that was not
+  controlled by the worker when it loaded reloads once, even if the worker claimed it meanwhile (its first requests went
+  to the network).
 - **Errors are responses, never bytes.** A failed request answers 4xx/5xx with the message as text (403: a link carrying
   Python code waits for approval; 404: unknown volume or chunk; 500: the computation failed; 502: a reply of the wrong
-  size or type; 503: no open page owns the volume; 504: the owner stopped answering). Chunk sizes are checked against the
-  volume's `info` in the page and again in the worker. The page shows the message in its status line (and the shell
-  banner); a failure the worker saw is sent to the pages that display that volume.
+  size or type; 503: no open page owns the volume, or its page did not finish starting; 504: the owner stopped
+  answering). Chunk sizes are checked against the volume's `info` in the page and again in the worker. The page shows
+  the message in its status line (and the shell banner); a failure the worker saw is sent to the pages that display that
+  volume.
 - **Cache policy** (`CACHE_POLICY`): responses are `cache-control: no-store` (a regenerated volume gets a new `.stamp` in
   its URL; Neuroglancer keeps its own chunk cache); errors are never cached; a page keeps its last 5 segmentation results
   and 4 stitched slabs (least recently used dropped), and regenerates a dropped segmentation from its id on demand.

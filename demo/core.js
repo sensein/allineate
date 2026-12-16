@@ -480,10 +480,11 @@ function slabProvider(open) {
   };
 }
 async function registerVolumeWorker(container, swUrl, o) {
+  const controlledAtLoad = !!container.controller;
   try {
     await container.register(swUrl);
     await container.ready;
-    if (!container.controller && o.shouldReload()) o.reload();
+    if (!controlledAtLoad && o.shouldReload()) o.reload();
     return true;
   } catch {
     return false;

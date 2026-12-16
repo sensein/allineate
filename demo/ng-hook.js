@@ -76,9 +76,10 @@ const volumeHost = new VolumeHost({
 if ('serviceWorker' in navigator) {
   // requests for volumes this page owns; a failure the worker saw elsewhere is shown here when this page displays that volume
   volumeHost.listen(navigator.serviceWorker, (n) => { if (core && sourceUrlsHave(sourceUrls(core.layers()), n.which, n.id)) say('virtual volume request failed: ' + String(n.message).slice(0, 300)); });
-  // a shared link opened directly: the first load is not controlled yet, so reload once
+  // a shared link opened directly: the first load is not controlled yet, so reload once (registerVolumeWorker)
   registerVolumeWorker(navigator.serviceWorker, new URL('sw.js', import.meta.url).href, {
-    shouldReload: () => /virtual\/(slab|seg)/.test(location.href) && !sessionStorage.getItem('hw-sw-reload'),
+    // the state in the hash may be URI-encoded (the shell and shared links encode it)
+    shouldReload: () => /virtual(\/|%2F)(slab|seg)/i.test(location.href) && !sessionStorage.getItem('hw-sw-reload'),
     reload: () => { sessionStorage.setItem('hw-sw-reload', '1'); location.reload(); },
   });
 }
