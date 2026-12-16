@@ -1,6 +1,7 @@
 """Evaluation harness (issue #16) on synthetic volumes with known answers and on the committed public sample
 (bank-manifests/v1/public-sample.npz). CPU only, no network, no bank shards."""
 import math
+import pathlib
 
 import numpy as np
 import pytest
@@ -484,7 +485,7 @@ def test_gate_content_feeds_scripts_model_gates_report(tmp_path):
     spec = importlib.util.spec_from_file_location("gate_report", f"{root}/scripts/model_gates/report.py")
     gr = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(gr)
-    reg = json.loads(open(f"{root}/demo/models/registry.json").read())
+    reg = json.loads(pathlib.Path(f"{root}/demo/models/registry.json").read_text())
     m = dict(id="otsu_test", files=[])
     rep = gr.gate_report(m, reg, {}, data, {})
     assert rep["gates"]["levels"]["status"] == "pass" and rep["gates"]["coverage"]["status"] == "not run"

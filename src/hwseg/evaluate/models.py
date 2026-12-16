@@ -272,16 +272,18 @@ def program_model(model_id, threshold=0.5) -> EvalModel:
     which the browser engines are tested against. cells / vessels: ``seg`` > threshold; regions: ``tissue`` and
     ``wm`` (tissue that is not white matter = cortex). Flat (non-hierarchical) programs need the exposure window and
     are not wrapped here."""
+    from pathlib import Path
+
     import torch
 
     from ..hier import HierProgram, is_hier
     from ..hier_model import HierTransformer
     from .views import ROOT
-
-    idx = json.loads(open(os.path.join(ROOT, "demo", "models", "index.json")).read())
+    mdir = Path(ROOT) / "demo" / "models"
+    idx = json.loads((mdir / "index.json").read_text())
     if model_id not in idx:
         raise ValueError(f"unknown program {model_id!r}")
-    text = open(os.path.join(ROOT, "demo", "models", idx[model_id]["file"])).read()
+    text = (mdir / idx[model_id]["file"]).read_text()
     if not is_hier(text):
         raise ValueError(f"{model_id}: only hierarchical programs are wrapped (flat ones need the exposure window)")
     prog = HierProgram.from_json(text)

@@ -60,10 +60,6 @@ class Runner:
 # ------------------------------------------------------------------------------------------------ per-prediction
 
 
-def _fg_mask(model, lab):
-    return np.isin(lab, model.fg_index)
-
-
 def objects(mask, region=None):
     """Number of 3-D connected components of ``mask`` whose centroid lies inside ``region`` (all when None)."""
     lab, n = ndi.label(mask)
