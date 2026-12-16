@@ -43,10 +43,13 @@ Imports of pilot modules that have not moved yet are written `import { haloFor }
 
 When a pilot module moves, delete its `types/legacy` declaration and switch the imports to the package.
 
-Moving a module must not change behaviour. For `plan.js` and `registry.js` this was checked by running the pilot and the
-generated module side by side: 17,280 `planRun` cases (every programmed, hierarchical, composite and reference model x
-15 zooms x 3 positions x 2 depths x 2 device limits x all reference strips) and every registry mutation gave identical results,
-and the coverage gate re-plans to the committed `docs/models/gates/coverage.json`.
+Moving a module must not change behaviour. For `plan.js` and `registry.js` this is a committed test:
+`packages/runtime/test/parity.test.ts` re-runs a fixed grid on the TypeScript sources and compares digests recorded from the
+pilot modules before they moved (`test/golden/parity.json`, made by `scripts/make_parity_golden.mjs`). The grid is 17,280
+`planRun` cases (every programmed, hierarchical, composite and reference model x 15 zooms x 3 positions x 2 depths x 2 device
+limits x all reference strips) plus registry validation on 198 mutated registries (each with and without the schema) and both menus. The one intended
+difference: malformed planner input (a missing level, spacing or shape entry) now throws a `RangeError` early.
+Regenerate the golden only for an intended behaviour change, and say so in the PR.
 
 ## What stays as it is
 
@@ -60,7 +63,7 @@ and the coverage gate re-plans to the committed `docs/models/gates/coverage.json
 ## Dev loop
 
 ```bash
-npm ci                       # tools pinned in package-lock.json: TypeScript, esbuild, ESLint, Prettier, Vitest (+ Playwright)
+npm ci --ignore-scripts      # tools pinned in package-lock.json: TypeScript, esbuild, ESLint, Prettier, Vitest (+ Playwright)
 npm run build                # packages/* -> demo/*.js (commit the result)
 npm run typecheck            # tsc --noEmit over packages, tests and legacy declarations
 npm run lint                 # ESLint (max line 160) + Prettier check; `npm run format` rewrites
@@ -69,8 +72,20 @@ node demo/test/registry_test.mjs                              # pilot node tests
 bash scripts/assemble_pages.sh /tmp/site && python -m http.server -d /tmp/site 8000   # the site as deployed
 ```
 
-On the cluster, keep `node_modules` and the npm cache off small-quota file systems (for example install in a directory on
-a larger scratch and symlink `node_modules`), and run installs, builds and tests in a Slurm job.
+`npm ci` and `npm install` replace a symlinked `node_modules` with a real directory (npm logs
+"Removing non-directory"), so a symlink does not survive an install. On a file system with a small file quota (a checkout
+on a cluster scratch), install in a separate directory on a larger file system instead and point the checkout at it:
+
+```bash
+INSTALL=/path/on/large/scratch/allineate-npm      # holds node_modules, the npm cache and TMPDIR
+mkdir -p "$INSTALL/tmp" && cp package.json package-lock.json "$INSTALL/" && ln -sfn "$PWD/packages" "$INSTALL/packages"
+(cd "$INSTALL" && npm_config_cache="$INSTALL/npm-cache" TMPDIR="$INSTALL/tmp" npm ci --ignore-scripts)
+ln -sfn "$INSTALL/node_modules" node_modules       # then use npm run ... in the checkout; never npm ci / install here
+```
+
+The `packages` link keeps the workspace links (`node_modules/@hwseg/* -> ../../packages/*`) pointing at the checkout.
+Run installs, builds and tests in a batch job rather than on a login node. `--ignore-scripts` is what CI uses: no install
+scripts run, and esbuild and the Vitest toolchain find their native binaries in optional platform packages.
 
 Rules for new code: TypeScript with `strict`; no file with lines over 160 characters; no module-level mutable state
 outside `app`; pure logic separate from DOM / GPU code; each package exports through `src/index.ts`.

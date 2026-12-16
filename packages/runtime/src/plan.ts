@@ -38,6 +38,9 @@ export const HAL = 32;
 /** um per screen pixel above which a non-hierarchical run is refused ("zoom in first") */
 export const ZOOM_LIMIT = { program: 16, ref: 8 } as const;
 
+// Deliberate change from the pilot: malformed input (a missing pyramid level, spacing or shape entry) throws a RangeError
+// here, where the pilot went on with NaN boxes or failed later with a TypeError. Well-formed input gives the pilot's
+// results exactly (test/parity.test.ts).
 function at<T>(xs: readonly T[], i: number): T {
   const x = xs[i];
   if (x === undefined) throw new RangeError(`index ${i} out of range (length ${xs.length})`);

@@ -1,5 +1,5 @@
 {
-  "name": "handwired-brain-transformer",
+  "name": "allineate",
   "private": true,
   "type": "module",
   "description": "TypeScript workspace (packages/*) that builds modules into demo/, plus the Playwright end-to-end test tooling.",
@@ -7,7 +7,7 @@
     "packages/*"
   ],
   "engines": {
-    "node": ">=22.12"
+    "node": "^22.13.0 || ^24.0.0 || >=26"
   },
   "scripts": {
     "build": "node scripts/build.mjs",
@@ -19,13 +19,13 @@
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
-    "@types/node": "22.20.8",
+    "@types/node": "22.20.7",
     "esbuild": "0.28.2",
-    "eslint": "10.17.0",
+    "eslint": "10.16.0",
     "playwright": "1.49.1",
-    "prettier": "3.10.3",
+    "prettier": "3.10.2",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.76.0",
+    "typescript-eslint": "8.75.0",
     "vitest": "5.1.2"
   }
 }
