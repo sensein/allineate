@@ -71,8 +71,11 @@
     <button id="regen" title="Recompute the segmentation layers from their stored parameters (they are held in memory, not uploaded)">Regenerate segmentations</button>
     <details id="pypanel" style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">Python on this view</summary>
       <p class="note">Runs in your browser (Pyodide + numpy; scipy loads on import). <code>ng.read()</code> gives the image under the Neuroglancer view as numpy, <code>ng.segmentation()</code> / <code>ng.annotations()</code> write layers back. A segmentation layer keeps its code in the layer link; whoever opens the link is asked before it runs.</p>
+      <label for="pydemo" style="margin-top:6px">Demo</label><select id="pydemo"></select>
       <textarea id="pycode" spellcheck="false" rows="14" style="width:100%;font:12px/1.4 ui-monospace,monospace;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px"></textarea>
       <button id="pyrun">Run Python on this view</button>
+      <button id="pyselftest" title="Runs a tiny built-in check that needs no image: tells you whether Python works in this browser">Self-test (no image needed)</button>
+      <p class="note" id="pynote">First run downloads Python (about 10 MB) and, for scipy imports, more; later runs are fast. Demos use sizes in micrometres, so they work at any zoom.</p>
       <pre id="pyout" style="font:11.5px/1.4 ui-monospace,monospace;white-space:pre-wrap;color:var(--muted);margin:6px 0 0;max-height:12em;overflow:auto"></pre>
     </details>
     <dl id="info"></dl>
