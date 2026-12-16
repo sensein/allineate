@@ -1,0 +1,28 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "exactOptionalPropertyTypes": false,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "resolveJsonModule": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "types": ["node"],
+    "paths": {
+      "@legacy/*": ["./types/legacy/*"],
+      "@hwseg/core": ["./packages/core/src/index.ts"],
+      "@hwseg/runtime": ["./packages/runtime/src/index.ts"],
+      "@hwseg/models": ["./packages/models/src/index.ts"],
+      "@hwseg/annotate": ["./packages/annotate/src/index.ts"],
+      "@hwseg/collab": ["./packages/collab/src/index.ts"],
+      "@hwseg/app": ["./packages/app/src/index.ts"]
+    }
+  },
+  "include": ["packages/*/src", "packages/*/test", "types", "vitest.config.ts"]
+}

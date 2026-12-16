@@ -1,0 +1,10 @@
+{
+  "name": "@hwseg/models",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "model registry, model cards and acceptance gates; only stable models are listed",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

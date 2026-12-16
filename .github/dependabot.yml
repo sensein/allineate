@@ -1,0 +1,14 @@
+# Weekly update PRs, held back until a release is at least a week old (supply-chain cooldown); versions stay exact pins.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    versioning-strategy: increase
+    groups:
+      dev-tools: { patterns: ["*"] }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
