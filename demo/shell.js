@@ -68,14 +68,20 @@ async function open(ngOverride = null) {
 
 function legend() {
   const m = MODELS.find((x) => x.key === $('model').value);
-  $('legend').innerHTML = !m || !m.key ? '' : m.key === 'regions' ? '<span style="background:#ffd23c"></span>tissue outline<span style="background:#3cd2ff"></span>cortex / white-matter boundary' : '<span style="background:#ff3cc8"></span>detections';
+  $('legend').innerHTML = !m || !m.key ? '' : m.key === 'regions' ? '<span style="background:#ffd23c"></span>tissue outline<span style="background:#3cd2ff"></span>cortex / white-matter boundary'
+    : m.key === 'hier_regions' ? '<span style="background:linear-gradient(90deg,#fde725,#5ec962,#3b528b,#6e2896)"></span>depth bands I-VI'
+      + '<span style="background:#d7d7eb"></span>white matter<span style="background:#5ac878"></span>other tissue'
+    : '<span style="background:#ff3cc8"></span>detections';
 }
 function updateInfo() {
   const h = hook(), rows = [];
   if (current) { rows.push(['Subject', $('sub').value]); rows.push(['Strips', `${current.ids.length}${current.dropped.length ? ` (+${current.dropped.length} re-acquired, left out)` : ''}`]); rows.push(['Voxel (level 0)', current.sp.map((x) => x.toFixed(2)).join(' x ') + ' um']); }
   try { const j = h && h.viewState && h.viewState(), im = j && j.layers.find((l) => l.type === 'image'), sc = im && im.shaderControls;
     if (sc && sc.lo !== undefined) rows.push(['Window (model)', `log ${sc.lo}..${sc.hi}, gamma ${sc.gamma ?? 1}`]); } catch (e) { /* not ready */ }
-  if (h && h.last) rows.push(['Last run', h.last.regions ? `tissue ${h.last.tissuePct.toFixed(0)}%, white matter ${h.last.wmPct.toFixed(0)}% (level ${h.last.level})` : `${h.last.n} detections (${h.last.model}, level ${h.last.level}${h.last.ref ? `, ${h.last.ref.seconds.toFixed(0)} s, ${Object.values(h.last.ref.ep).join('/')}` : ''})`]);
+  const sum = (a) => a.reduce((x, y) => x + y, 0);
+  const pct = (c, k) => (100 * k / sum(c)).toFixed(0);   // hierarchical regions: voxels per label 0 (background) .. 8 (other tissue)
+  const hreg = (c) => `tissue ${pct(c, sum(c.slice(1)))}%, white matter ${pct(c, c[7])}%, bands I-VI ${pct(c, sum(c.slice(1, 7)))}%`;
+  if (h && h.last) rows.push(['Last run', h.last.hregions ? `${hreg(h.last.counts)} (level ${h.last.level})` : h.last.regions ? `tissue ${h.last.tissuePct.toFixed(0)}%, white matter ${h.last.wmPct.toFixed(0)}% (level ${h.last.level})` : `${h.last.n} detections (${h.last.model}, level ${h.last.level}${h.last.ref ? `, ${h.last.ref.seconds.toFixed(0)} s, ${Object.values(h.last.ref.ep).join('/')}` : ''})`]);
   $('info').innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
 }
 
