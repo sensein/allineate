@@ -1,6 +1,7 @@
-// Neuroglancer bridge: runs inside our own Neuroglancer build (same origin on GitHub Pages). Reads the view from
-// window.viewer, runs a weight-space-programmed model on exactly that field of view with the WebGPU engine, and writes the
-// detections back as a Neuroglancer annotation layer. Triggered by a button, or automatically (debounced) as you navigate.
+// Neuroglancer bridge: runs inside our own Neuroglancer build (same origin on GitHub Pages). Reads the view through the viewer
+// core (core.js, packages/core: the only code that touches Neuroglancer internals), runs a weight-space-programmed model on
+// exactly that field of view with the WebGPU engine, and writes the results back as layers. Triggered by a button, or
+// automatically (debounced) once the view settles.
 import { parseProgram, GPUEngine, haloFor } from './engine.js';
 import { parseHier, isHier } from './hier.js';
 import { loadRegistry } from './registry.js';
@@ -12,104 +13,88 @@ import { components3 } from './instances.js';
 import { REF, isRef, refTile, fovNorm, ndInfo } from './nd/nd-seg.js';
 import { installTrace } from './trace-ui.js';
 import { fractionalTransform } from './trace.js';
+import {
+  createViewerCore, waitForViewer, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, sourceUrls, sourceUrlsHave,
+  segLayer as coreSegLayer, replaceLayers, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, CACHE_POLICY, Lru,
+} from './core.js';
 
 const LAYER = 'hwseg detections';
-const axisIdx = (d) => { const k = Object.keys(d); return { x: k.indexOf('x'), y: k.indexOf('y'), z: k.indexOf('z') }; };   // dimension order differs between the zarr state (t,z,y,x) and the virtual volume (x,y,z)
+const axisIdx = axisIndex;   // dimension order differs between the zarr state (t,z,y,x) and the virtual volume (x,y,z)
+const SITE = new URL('./', import.meta.url).href;   // site root: sw.js and the virtual volumes (virtual/slab, virtual/seg) live here
+// status line: messages before the UI exists (a volume request can arrive first) are kept and shown once it does
+const early = []; let sayImpl = null;
+const say = (t) => { if (sayImpl) sayImpl(t); else early.push(t); };
+let core = null;                                   // the viewer core, once Neuroglancer has created window.viewer
 
 // ---- virtual stitched-slab volume: this page computes the chunks the service worker (sw.js) is asked for
-const slabCache = {};
-const getSlab = (ids, seams) => { const key = ids.join('+') + (seams ? 's' : ''); return (slabCache[key] ||= (async () => { const z = new Slab(ids); await z.init(); if (seams) await z.setSeams(true); return z; })()); };
-async function serveVirtual(idsStr, path) {
-  const seams = idsStr.endsWith('~s'), ids = idsStr.replace(/~s$/, '').split('+'), z = await getSlab(ids, seams);
-  if (path === 'info') {
-    const scales = z.levels.map((L, l) => ({ key: String(l), size: [L.shape[2], L.shape[1], L.shape[0]], resolution: [L.sp[2] * 1000, L.sp[1] * 1000, L.sp[0] * 1000], chunk_sizes: [[128, 128, 32]], encoding: 'raw', voxel_offset: [0, 0, 0] }));
-    return { type: 'application/json', body: new TextEncoder().encode(JSON.stringify({ '@type': 'neuroglancer_multiscale_volume', type: 'image', data_type: 'uint16', num_channels: 1, scales })).buffer };
-  }
-  const m = path.match(/^(\d+)\/(\d+)-(\d+)_(\d+)-(\d+)_(\d+)-(\d+)$/); if (!m) return { status: 404, type: 'text/plain', body: new ArrayBuffer(0) };
-  const [l, x0, x1, y0, y1, z0, z1] = m.slice(1).map(Number), L = z.levels[l], X1 = Math.min(x1, L.shape[2]), Y1 = Math.min(y1, L.shape[1]), Z1 = Math.min(z1, L.shape[0]);
-  const v = await z.crop(l, z0, Z1, y0, Y1, x0, X1), out = new Uint16Array(v.length);          // log(I+1) -> uint16 counts; (z,y,x) C-order = Fortran (x fastest)
-  for (let i = 0; i < v.length; i++) out[i] = Math.max(0, Math.min(65535, Math.round(Math.exp(v[i]) - 1)));
-  return { type: 'application/octet-stream', body: out.buffer };
+const slabs = new Lru(CACHE_POLICY.MAX_SLABS);
+const slabKey = (ids, seams) => ids.join('+') + (seams ? 's' : '');
+function getSlab(ids, seams) {
+  const key = slabKey(ids, seams); let p = slabs.get(key);
+  if (!p) { p = (async () => { const z = new Slab(ids); await z.init(); if (seams) await z.setSeams(true); return z; })(); slabs.set(key, p); p.catch(() => slabs.delete(key)); }
+  return p;
 }
+const slabArgs = (idsStr) => ({ seams: idsStr.endsWith('~s'), ids: idsStr.replace(/~s$/, '').split('+') });
 
-// ---- segmentation volume: model output as a Neuroglancer `precomputed` segmentation layer, served by the service worker from memory
-let segAlpha = 0.55;
-// Segmentation requests wait until this module is up (viewer, status line, tracing; a link's first requests come earlier),
-// but not forever: if the module fails or takes longer than HOOK_WAIT, virtual/seg requests fail at once with a message.
-const HOOK_WAIT = 240000, hookT0 = Date.now(); let traceFn0 = null, hookFailed = null, traceReady = null;
-const traceServe = new Promise((r) => { traceReady = (f) => { traceFn0 = f; r(f); }; });
-const hookErr = (msg) => { if (!traceFn0 && !hookFailed) hookFailed = msg; };
-window.addEventListener('error', (e) => { if (/ng-hook\.js|trace(-ui)?\.js/.test(e.filename || '')) hookErr(String(e.message || e.error)); });
-window.addEventListener('unhandledrejection', (e) => { const st = String((e.reason && e.reason.stack) || ''); if (/ng-hook\.js/.test(st)) hookErr(String((e.reason && e.reason.message) || e.reason)); });
-async function hookUp() {
-  if (traceFn0) return traceFn0;
-  const fail = () => new Error(`the Neuroglancer hook ${hookFailed ? 'failed to start: ' + hookFailed : `did not start within ${HOOK_WAIT / 1000} s`}; segmentation layers cannot be served (reload the page)`);
-  if (hookFailed || Date.now() - hookT0 > HOOK_WAIT) throw fail();
-  return Promise.race([traceServe, new Promise((_, rej) => { const t = setInterval(() => { if (traceFn0) clearInterval(t); else if (hookFailed || Date.now() - hookT0 > HOOK_WAIT) { clearInterval(t); rej(fail()); } }, 250); })]);
-}
-const pyApproved = new Set(), pyPending = [];                                   // Python-carrying segmentations: approved ids, and ones waiting for the person's approval
-const segStore = {}, segJobs = {}, segMetaC = {};
+// ---- segmentation volumes: model output as a Neuroglancer `precomputed` segmentation layer, served by the service worker from memory.
 // The layer's source URL carries the run parameters (model, level, box, z slab, exposure, image source) as the volume id, so a
-// shared link regenerates the segmentation on demand in whoever opens it; nothing has to be uploaded or stored.
-const b64e = (o) => btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-const b64d = (t) => JSON.parse(decodeURIComponent(escape(atob(t.replace(/-/g, '+').replace(/_/g, '/')))));
+// shared link regenerates the segmentation on demand in whoever opens it (core SegmentationStore); nothing is uploaded or stored.
+// Painted labels (kind 'trace') are rendered by the tracing module from its edit list (trace-ui.js) instead.
+let segAlpha = 0.55, traceServe = null, traceApi = null;
+const pyApproved = new Set(), pyPending = [];                                   // Python-carrying segmentations: approved ids, and ones waiting for the person's approval
 async function segMeta(P) { const lvl = P.kind === 'py' ? P.view.level : P.level, src = await openSource(P.kind === 'py' ? P.view.src : P.src), L = src.z.levels[lvl], f = 2 ** lvl;
   return { size: [L.shape[2], L.shape[1], L.shape[0]], res: [L.sp[2] * 1000, L.sp[1] * 1000, L.sp[0] * 1000], vo: [Math.round(src.off[2] / f), Math.round(src.off[1] / f), Math.round(src.off[0] / f)] }; }
-async function serveSeg(idFull, path) {
-  const id = idFull.split('.')[0]; let P; try { P = b64d(id); } catch (e) { return { status: 404, type: 'text/plain', body: new ArrayBuffer(0) }; }
-  const serveTrace = await hookUp();
-  const traceFn = P.kind === 'trace' ? serveTrace : null;
-  const S = await (segMetaC[id] ||= segMeta(P));
-  if (path === 'info') return { type: 'application/json', body: new TextEncoder().encode(JSON.stringify({ '@type': 'neuroglancer_multiscale_volume', type: 'segmentation', data_type: 'uint32', num_channels: 1,
-    scales: [{ key: '0', size: S.size, resolution: S.res, chunk_sizes: [[64, 64, 16]], encoding: 'raw', voxel_offset: S.vo }] })).buffer };
-  const m = path.match(/^0\/(-?\d+)-(-?\d+)_(-?\d+)-(-?\d+)_(-?\d+)-(-?\d+)$/); if (!m) return { status: 404, type: 'text/plain', body: new ArrayBuffer(0) };
-  const [x0, x1, y0, y1, z0, z1] = m.slice(1).map(Number), W = x1 - x0, H = y1 - y0;
-  if (traceFn) return { type: 'application/octet-stream', body: (await traceFn(P, x0, x1, y0, y1, z0, z1, S.vo)).buffer };
-  const out = new Uint32Array(W * H * (z1 - z0));    // x fastest
-  if (P.kind === 'py' && !pyApproved.has(id)) {                                 // a link carrying Python code: never run it without the person's say-so
-    if (!pyPending.some((p) => p.id === id)) { pyPending.push({ id, name: P.name, code: P.code }); say('this link contains Python code for a segmentation layer: review and approve it to run it'); }
-    return { type: 'application/octet-stream', body: out.buffer };
-  }
-  if (P.kind === 'py' && !segJobs[id]) say('python: seg request ' + path + ' -> starting regeneration');
-  const blocks = await (segJobs[id] ||= computeSeg(P).then((r) => r.blocks));      // regenerated on first request when this page did not compute it
-  for (const b of blocks) {                                                      // blocks hold local voxel indices of the level
-    const gx0 = Math.max(x0, b.x0 + S.vo[0]), gx1 = Math.min(x1, b.x1 + S.vo[0]), gy0 = Math.max(y0, b.y0 + S.vo[1]), gy1 = Math.min(y1, b.y1 + S.vo[1]), gz0 = Math.max(z0, b.z0 + S.vo[2]), gz1 = Math.min(z1, b.z1 + S.vo[2]);
-    if (gx0 >= gx1 || gy0 >= gy1 || gz0 >= gz1) continue; const bw = b.x1 - b.x0, bh = b.y1 - b.y0;
-    for (let z = gz0; z < gz1; z++) for (let y = gy0; y < gy1; y++) { let o = ((z - z0) * H + (y - y0)) * W + (gx0 - x0), q = ((z - S.vo[2] - b.z0) * bh + (y - S.vo[1] - b.y0)) * bw + (gx0 - S.vo[0] - b.x0); for (let x = gx0; x < gx1; x++) out[o++] = b.lab[q++]; }
-  }
-  return { type: 'application/octet-stream', body: out.buffer };
-}
+const segStore = new SegmentationStore({
+  geometry: segMeta,
+  compute: (P) => computeSeg(P).then((r) => r.blocks),                          // regenerated on first request when this page did not compute it
+  allowed: (id, P) => P.kind !== 'py' || pyApproved.has(id),                   // a link carrying Python code: never run it without the person's say-so
+  onBlocked: (id, P) => { if (!pyPending.some((p) => p.id === id)) { pyPending.push({ id, name: P.name, code: P.code }); say('this link contains Python code for a segmentation layer: review and approve it to run it'); } },
+  onRegenerate: (id, P) => { if (P.kind === 'py') say('python: segmentation requested -> starting regeneration'); },
+  render: (P, b, g) => (P.kind === 'trace' ? traceServe(P, b[0], b[1], b[2], b[3], b[4], b[5], g.vo) : null),
+}, SITE);
+const putSeg = (P, blocks) => segStore.put(P, blocks);                         // register a freshly computed segmentation and return its layer source URL
 // voxel_offset in the info is round(off / f); the source transform adds the fractional rest, so the layer sits exactly on the image
 const segSource = (url, off, level, z) => { const t = fractionalTransform(off, 2 ** level, z.levels[level].sp); return t ? { url, transform: t } : url; };
-function putSeg(P, blocks) {                                                   // register a freshly computed segmentation and return its layer source URL
-  const id = b64e(P); const keep = Object.keys(segJobs); if (keep.length > 4) { delete segJobs[keep[0]]; delete segMetaC[keep[0]]; }
-  segJobs[id] = Promise.resolve(blocks);
-  return 'precomputed://' + new URL('../virtual/seg/' + id, import.meta.url).href;
-}
-const segLayer = (name, source, extra = {}) => ({ type: 'segmentation', name, source, selectedAlpha: segAlpha, notSelectedAlpha: 0, tab: 'rendering', ...extra });
+const tracedHere = (id) => { try { const P = SegmentationStore.paramsOf(id); return P.kind === 'trace' && !!traceApi && traceApi.info().doc === P.doc; } catch (e) { return false; } };
+const segLayer = (name, source, extra = {}) => coreSegLayer(name, source, segAlpha, extra);
+// other volumes registered by code on this page (tests, future label stores): served as they are, claimed as held here
+const registered = new Map();
+// The worker sends requests as soon as Neuroglancer restores a shared link, while this module is still starting (WebGPU, model
+// index, tracing, the state its volumes need further down). Requests wait for the end of the module (at most HOOK_WAIT); claims
+// are answered at once. If the module fails to start, requests fail at once with the reason.
+const HOOK_WAIT = 240000;
+let started = null, startFailed = null; const hookStarted = new Promise((res, rej) => { started = res; startFailed = rej; }); hookStarted.catch(() => {});
+window.addEventListener('error', (e) => { if (/ng-hook\.js|trace(-ui)?\.js/.test(e.filename || '')) startFailed(new Error(String(e.message || e.error))); });
+window.addEventListener('unhandledrejection', (e) => { if (/ng-hook\.js/.test(String((e.reason && e.reason.stack) || ''))) startFailed(new Error(String((e.reason && e.reason.message) || e.reason))); });
+const volumeHost = new VolumeHost({
+  provider: (which, id) => registered.get(`${which}:${id.split('.')[0]}`) || (which === 'slab' ? slabProvider(() => { const a = slabArgs(id); return getSlab(a.ids, a.seams); }) : segStore.provider(id)),
+  claim: (which, id) => claimRank(which, id, {
+    holds: registered.has(`${which}:${id.split('.')[0]}`) || (which === 'seg' ? segStore.holds(id) || tracedHere(id) : slabs.has(slabKey(slabArgs(id).ids, slabArgs(id).seams))),
+    urls: core ? sourceUrls(core.layers()) : [], canCompute: which === 'slab' }),
+}, { onError: (m) => say(m), visible: () => document.visibilityState === 'visible', focused: () => document.hasFocus(),
+  ready: hookStarted, readyTimeoutMs: HOOK_WAIT });
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.addEventListener('message', async (ev) => {
-    const m = ev.data; if (!m || m.kind !== 'virtual') return; const port = ev.ports[0];
-    try { const r = m.which === 'seg' ? await serveSeg(m.ids, m.path) : await serveVirtual(m.ids, m.path); port.postMessage(r, [r.body]); }
-    catch (e) { say('virtual volume request failed: ' + String(e.message || e).slice(0, 300)); port.postMessage({ status: 500, type: 'text/plain', body: new TextEncoder().encode(String(e)).buffer }); }
+  // requests for volumes this page owns; a failure the worker saw elsewhere is shown here when this page displays that volume
+  volumeHost.listen(navigator.serviceWorker, (n) => { if (core && sourceUrlsHave(sourceUrls(core.layers()), n.which, n.id)) say('virtual volume request failed: ' + String(n.message).slice(0, 300)); });
+  // a shared link opened directly: the first load is not controlled yet, so reload once
+  registerVolumeWorker(navigator.serviceWorker, new URL('sw.js', import.meta.url).href, {
+    shouldReload: () => /virtual\/(slab|seg)/.test(location.href) && !sessionStorage.getItem('hw-sw-reload'),
+    reload: () => { sessionStorage.setItem('hw-sw-reload', '1'); location.reload(); },
   });
-  navigator.serviceWorker.register(new URL('sw.js', import.meta.url).href).then(async () => {
-    await navigator.serviceWorker.ready;   // a shared link opened directly: the first load is not controlled yet, so reload once
-    if (!navigator.serviceWorker.controller && /virtual\/(slab|seg)/.test(location.href) && !sessionStorage.getItem('hw-sw-reload')) { sessionStorage.setItem('hw-sw-reload', '1'); location.reload(); }
-  }).catch(() => {});
 }
 const el = (t, css, html) => { const e = document.createElement(t); if (css) e.style.cssText = css; if (html) e.innerHTML = html; return e; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-while (!window.viewer) await sleep(100);
-const viewer = window.viewer;
+const viewer = await waitForViewer(window);
+core = createViewerCore(viewer);
 
 // ---- small UI
 const box = el('div', 'position:fixed;left:8px;bottom:8px;z-index:9999;background:rgba(20,21,26,.92);color:#e8e8e4;font:12px/1.4 system-ui;padding:8px 10px;border:1px solid #444;border-radius:8px;max-width:340px');
 box.innerHTML = '<b>hwseg</b> programmed model in the loop<br><select id="hw-m"></select> <label title="show models that failed at least one acceptance gate"><input type="checkbox" id="hw-exp"> experimental</label><div id="hw-expwarn" hidden style="color:#e0a040">experimental models failed at least one acceptance gate: results may change with zoom or brightness, or appear on empty images</div> <select id="hw-nz" title="planes in z the detector runs on (3-D); 1 = displayed plane only"><option value="1">1 plane (2-D)</option><option value="5">5 planes</option><option value="9" selected>9 planes</option><option value="15">15 planes</option><option value="25">25 planes</option></select> <button id="hw-run">Detect in this view</button> <label><input type="checkbox" id="hw-auto"> auto</label><div id="hw-s" style="color:#9a9a94;margin-top:4px">idle</div>';
 const EMBEDDED = new URLSearchParams(location.search).has('embedded');    // the shell page drives us through window.__hwNg
 document.body.append(box); if (EMBEDDED) box.style.display = 'none';
-window.__hwNg = { status: '', runs: 0, busy: false, events: [], last: null };
-const say = (t) => { document.getElementById('hw-s').textContent = t; window.__hwNg.status = t; window.__hwNg.events.push({ t: Date.now(), msg: t }); if (window.__hwNg.events.length > 200) window.__hwNg.events.shift(); };
+window.__hwNg = { status: '', runs: 0, busy: false, events: [], seq: 0, last: null };   // events: the last 200 status messages, numbered by seq
+sayImpl = (t) => { document.getElementById('hw-s').textContent = t; window.__hwNg.status = t; window.__hwNg.events.push({ t: Date.now(), msg: t, n: ++window.__hwNg.seq }); if (window.__hwNg.events.length > 200) window.__hwNg.events.shift(); };
+for (const t of early.splice(0)) say(t);
 
 let engine = null; try { engine = await GPUEngine.create(); } catch (e) { say('no WebGPU: detection unavailable'); }
 const HERE = (p) => new URL(p, import.meta.url).href;                     // the page is /ng/index.html; models live next to this module
@@ -132,32 +117,9 @@ function ensureOption(key) { const s_ = document.getElementById('hw-m'); if (key
 const getProgram = async (k) => programs[k] ||= (async () => { const t = await (await fetch(HERE(`models/${index[k].file}`))).text(); return isHier(t) ? parseHier(t) : parseProgram(t); })();
 const sources = {};
 
-// ---- read the view: field of view recovered from the data coordinates Neuroglancer reports under the panel corners
-// Field of view from the view's own state: position (centre), crossSectionScale (voxels of the first displayed dimension per CSS pixel) and the
-// panel size. No mouse events are needed (the mouse-hover probe it replaces was flaky: synthetic events did not always update the mouse position).
-async function probeFov() {
-  const panel = [...viewer.display.panels].find((p) => p.element && p.element.getBoundingClientRect().width > 100); if (!panel) throw new Error('no cross-section panel');
-  const r = panel.element.getBoundingClientRect(), j = viewer.state.toJSON(), d = j.dimensions || {}, keys = Object.keys(d), s = j.crossSectionScale, pos = j.position;
-  const ix = keys.indexOf('x'), iy = keys.indexOf('y'); const dispOk = Array.isArray(j.displayDimensions) ? j.displayDimensions.slice(0, 2).join() === 'x,y' : true;
-  if (pos && s > 0 && ix >= 0 && iy >= 0 && dispOk && keys.length === pos.length) {
-    const ex = s * r.width, ey = s * (d.x[0] / d.y[0]) * r.height;                 // extents in voxels of x and y (physical scale per pixel is isotropic)
-    const tl = pos.slice(), br = pos.slice(); tl[ix] = pos[ix] - ex / 2; br[ix] = pos[ix] + ex / 2; tl[iy] = pos[iy] - ey / 2; br[iy] = pos[iy] + ey / 2;
-    return { tl, br, c: pos.slice(), w: r.width, h: r.height };
-  }
-  // fallback: hover just inside the panel corners and extrapolate
-  const el_ = panel.element;
-  const at = async (fx, fy) => { el_.dispatchEvent(new MouseEvent('mousemove', { clientX: r.left + fx * r.width, clientY: r.top + fy * r.height, bubbles: true })); await sleep(120); return Array.from(viewer.mouseState.position); };
-  const c = await at(0.5, 0.5), a = await at(0.02, 0.02), b = await at(0.98, 0.98);
-  const tl = c.map((v, i) => v - (v - a[i]) / 0.96), br = c.map((v, i) => v + (b[i] - v) / 0.96);
-  return { tl, br, c, w: r.width, h: r.height };
-}
-function imageSource(j) {
-  const L = (j.layers || []).find((l) => l.type === 'image'); if (!L) throw new Error('no image layer');
-  const txt = JSON.stringify(L.source), v = txt.match(/virtual\/slab\/([0-9a-f+-]+)(~s)?/);
-  if (v) return { ids: v[1].split('+'), virtual: true, seams: !!v[2] };
-  const ids = [...new Set([...txt.matchAll(/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f-]{36})/g)].map((m) => m[1]))];
-  if (!ids.length) throw new Error('image layer is not a DANDI zarr source'); return { ids, virtual: false, seams: false };
-}
+// ---- read the view: the field of view comes from the view state (position, zoom, panel size) through the viewer core
+const probeFov = () => core.getFov();
+const imageSource = (j) => imageSourceOf(j.layers);   // DANDI zarr ids (or the virtual slab) of the view's image layer
 const openedOnce = new Set();
 async function openSource({ ids, virtual, seams }) {
   const okey = ids.join('+') + (virtual ? 'v' : ''); if (!openedOnce.has(okey)) { openedOnce.add(okey); say(`opening ${ids.length > 1 || virtual ? `stitched slab (${ids.length} strips)` : 'strip'}...`); }   // not on every chunk request
@@ -180,49 +142,14 @@ function contourSegments(mask, w, h) {
   }
   return segs;
 }
-// The run covers the visible field of view plus a 15% margin on every side: the viewport can change once the layer panel opens or the
-// window is resized, and the probe reads the view at the moment of the click.
-const padRange = ([a, b]) => { const m = 0.15 * (b - a); return [a - m, b + m]; };
+// The run covers the visible field of view plus a 15% margin on every side (padRange, core): the viewport can change once the layer
+// panel opens or the window is resized, and the view is read at the moment of the click.
 function setSegAlpha(a) {                                                      // Neuroglancer's own selected-segment opacity, on every segmentation layer
-  segAlpha = Math.max(0, Math.min(1, +a)); let n = 0;
-  for (const ml of viewer.layerManager.managedLayers) { const ds = ml.layer && ml.layer.displayState; if (ds && ds.selectedAlpha) { ds.selectedAlpha.value = segAlpha; n++; } }
-  return n;
+  segAlpha = Math.max(0, Math.min(1, +a)); return core.setSelectedAlpha(segAlpha);
 }
-// Neuroglancer reads every layer's hover (selection) state whenever the mouse is active over the view; a layer that was just created has none yet
-// ('Cannot read properties of undefined (reading 'generation')'). Deactivate the mouse state before changing layers (it reactivates on the next move).
-function quietMouse() { try { viewer.mouseState.setActive(false); } catch (e) { /* older builds */ } }
-// Layer-list update without touching view, layout or display dimensions: rebuild only the layer list through the layer specification
-// (viewer.state.restoreState also re-restores layout/position and was the source of the broken-state errors).
-// Rebuilding the list empties the global coordinate space for a moment, and Neuroglancer then falls back to its default display
-// dimensions (the first three: t, z, y on a zarr strip). Put the view's own display dimensions back once the space has them again.
-function setLayerList(mutate) {
-  quietMouse();
-  const st = viewer.state.toJSON(), dd = st.displayDimensions, cur = JSON.parse(JSON.stringify(st.layers || []));
-  viewer.layerSpecification.restoreState(mutate(cur) || cur);
-  if (dd) keepDisplayDims(dd);
-}
-let ddWatch = null;
-function keepDisplayDims(dd) {
-  if (ddWatch) ddWatch();
-  const pd = viewer.navigationState.pose.displayDimensions, cs = viewer.coordinateSpace, t0 = Date.now();
-  const fix = () => {
-    const names = Array.from(cs.value.names);
-    if (!dd.every((n) => names.includes(n))) return Date.now() - t0 > 30000;   // not all back yet (give up after 30 s)
-    if (JSON.stringify(viewer.state.toJSON().displayDimensions) !== JSON.stringify(dd)) pd.restoreState(dd);
-    return true;
-  };
-  if (fix()) { ddWatch = null; return; }
-  const off = cs.changed.add(() => { if (fix()) { off(); ddWatch = null; } });
-  ddWatch = () => { off(); ddWatch = null; };
-}
-function applyHwLayers(specs, rec) {
-  try {
-    setLayerList((cur) => { const out = cur.filter((l) => !/^hwseg /.test(l.name));
-      if (rec) { const im = out.find((l) => l.type === 'image'); if (im && /uicontrol float lo/.test(String(im.shader || ''))) im.shaderControls = { ...(im.shaderControls || {}), lo: +rec.lo.toFixed(2), hi: +rec.hi.toFixed(2), gamma: +rec.gamma.toFixed(2) }; }
-      return [...out, ...specs]; });
-    return true;
-  } catch (e) { console.warn('layer-list update failed, falling back to restoreState:', e); return false; }
-}
+// Replace the app's result layers (`hwseg ...`) and set the exposure window on the image layer. The viewer core restores only the
+// layer list: view, layout and display dimensions are never reset, and the mouse hover state cannot break on the new layers.
+function applyHwLayers(specs, rec) { core.setLayers((cur) => withExposure(replaceLayers(cur, (l) => isHwLayer(l.name), specs), rec)); }
 // ---- Python bridge: Pyodide runs inside this page; `ng` (demo/py/ng_prelude.py) reads the current view and writes back layers
 const PYO = 'https://cdn.jsdelivr.net/pyodide/v314.0.8/full/';
 let pyP = null, pyCtx = null, pyCode = '', pyQ = Promise.resolve(), lastPyView = null;
@@ -242,7 +169,7 @@ async function pyRead(level, depth, margin) {
   let view;
   if (pyCtx && pyCtx.forced) view = pyCtx.forced;                                // regeneration: the saved view, not the live one
   else {
-    const j = viewer.state.toJSON(), fov = await probeFov(), d = j.dimensions || {}, A = axisIdx(d), srcSpec = imageSource(j), src = await openSource(srcSpec), zarr = src.z, off = src.off, L0 = zarr.levels[0];
+    const j = core.state(), fov = await probeFov(), d = j.dimensions || {}, A = axisIdx(d), srcSpec = imageSource(j), src = await openSource(srcSpec), zarr = src.z, off = src.off, L0 = zarr.levels[0];
     const gx = padRange([fov.tl[A.x], fov.br[A.x]].sort((a, b) => a - b).map((v) => v)), gy = padRange([fov.tl[A.y], fov.br[A.y]].sort((a, b) => a - b)), umPerPx = ((fov.br[A.x] - fov.tl[A.x]) * L0.sp[2]) / fov.w;
     let lv = level == null ? 0 : Math.max(0, Math.min(zarr.top, Math.round(level)));
     if (level == null) for (let l = 0; l <= zarr.top; l++) if (zarr.levels[l].sp[2] <= Math.abs(umPerPx) * 1.0) lv = l;
@@ -262,7 +189,7 @@ async function pyRead(level, depth, margin) {
 function pyBlock(flat, shape, view) {
   const [nz, h, w] = shape; return { x0: view.box[2], x1: view.box[2] + w, y0: view.box[0], y1: view.box[0] + h, z0: view.zA, z1: view.zA + nz, lab: new Uint32Array(flat) };   // copy: `flat` can be a view into Pyodide's memory, which is reused after the run
 }
-function addLayer(spec) { setLayerList((cur) => [...cur.filter((l) => l.name !== spec.name), spec]); }
+const addLayer = (spec) => core.addLayer(spec);
 window.__hwPy = {
   read: (level, depth, margin) => pyRead(level, depth == null ? 9 : depth, margin),
   async segmentation(flat, shape, name) {
@@ -270,7 +197,7 @@ window.__hwPy = {
     const block = pyBlock(flat, shape.toJs ? shape.toJs() : shape, view);
     if (pyCtx && pyCtx.capture) { pyCtx.capture.push(block); return; }
     { let nz = 0, mx = 0; for (const q of block.lab) { if (q) nz++; if (q > mx) mx = q; } say(`python: segmentation ${nz} labeled voxels, max id ${mx}, view ${JSON.stringify(view.box)} z ${view.zA}-${view.zB}`); }
-    const P = { kind: 'py', name, code: pyCode, view: { level: view.level, box: view.box, zA: view.zA, zB: view.zB, zl: view.zl, src: view.src, umPerPx: view.umPerPx } }, id = b64e(P);
+    const P = { kind: 'py', name, code: pyCode, view: { level: view.level, box: view.box, zA: view.zA, zB: view.zB, zl: view.zl, src: view.src, umPerPx: view.umPerPx } }, id = SegmentationStore.idOf(P);
     pyApproved.add(id);                                                          // we ran this code ourselves
     const ps = await openSource(view.src); addLayer(segLayer('py: ' + name, segSource(putSeg(P, [block]), ps.off, view.level, ps.z)));
     say(`python: segmentation layer "py: ${name}" (${shape[0] ?? ''} planes)`);
@@ -278,7 +205,7 @@ window.__hwPy = {
   async annotations(pts, rad, name) {
     if (pyCtx && pyCtx.forced) return;                                           // annotations are not part of a regenerated volume
     const view = lastPyView; if (!view) throw new Error('call ng.read() first');
-    const j = viewer.state.toJSON(), d = j.dimensions || {}, keys = Object.keys(d), pos = j.position || [], src = await openSource(view.src), L = src.z.levels[view.level], L0 = src.z.levels[0], f = 2 ** view.level;
+    const j = core.state(), d = j.dimensions || {}, keys = Object.keys(d), pos = j.position || [], src = await openSource(view.src), L = src.z.levels[view.level], L0 = src.z.levels[0], f = 2 ** view.level;
     const P = Array.from(pts), R = Array.from(rad), ann = [];
     for (let i = 0; i < R.length; i++) {
       const g = { z: (view.zA + P[3 * i] + 0.5) * f + src.off[0], y: (view.box[0] + P[3 * i + 1] + 0.5) * f + src.off[1], x: (view.box[2] + P[3 * i + 2] + 0.5) * f + src.off[2] };
@@ -306,9 +233,9 @@ async function computePy(P) {                                                   
 }
 window.__hwNg.runPython = async (code) => { window.__hwNg.busy = true; try { await runPyCode(code, null); return { ok: true, out: window.__hwNg.pyOut || '' }; } catch (e) { return { ok: false, out: (window.__hwNg.pyOut || '') + String(e.message || e) }; } finally { window.__hwNg.busy = false; } };
 const pyCall = (fn) => { const job = pyQ.then(async () => fn(await getPy())); pyQ = job.catch(() => {}); return job; };   // queued with the Python panel's jobs
-{ const t = installTrace({ viewer, say, setLayerList, openSource, imageSource, pyCall, here: import.meta.url, segAlpha: () => segAlpha, segSource,
-    segUrl: (P, rev) => 'precomputed://' + new URL('../virtual/seg/' + b64e(P) + '.' + rev, import.meta.url).href });
-  window.__hwNg.trace = t.api; traceReady(t.serve); }
+{ const t = installTrace({ viewer, say, setLayerList: (mutate) => core.setLayers(mutate), openSource, imageSource, pyCall, here: import.meta.url, segAlpha: () => segAlpha, segSource,
+    segUrl: (P, rev) => segStore.sourceUrl(SegmentationStore.idOf(P) + '.' + rev) });   // under the site root (inside the worker's scope)
+  window.__hwNg.trace = traceApi = t.api; traceServe = t.serve; }
 window.__hwNg.approvePy = async (id) => {                                        // the person reviewed the code in a link and allowed it
   pyApproved.add(id); const i = pyPending.findIndex((p) => p.id === id); if (i >= 0) pyPending.splice(i, 1);
   return window.__hwNg.regenSeg(id);
@@ -396,12 +323,7 @@ async function detectRegions(j, fov, zarr, off, d, umPerPx, sp0) {
   const LINE_SHADER = 'void main() { setColor(defaultColor()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0); }';   // thin lines, no endpoint markers
   const specs = [segLayer('hwseg tissue / white-matter segmentation', segSource(putSeg(P, R.blocks), off, level, zarr), { segmentColors: { 1: '#ffa028', 2: '#3c8cff' } })];
   for (const [name, col, ann] of layers) specs.push({ type: 'annotation', name, annotationColor: col, shader: LINE_SHADER, source: { url: 'local://annotations', transform: { outputDimensions: Object.fromEntries(keys.map((kk) => [kk, d[kk]])) } }, annotations: ann });
-  lastView = viewKey();
-  if (!applyHwLayers(specs, rec)) {
-    const k = viewer.state.toJSON(); k.layers = (k.layers || []).filter((l) => !/^hwseg /.test(l.name)).concat(specs);
-    const img = k.layers.find((l) => l.type === 'image'); if (img && /uicontrol float lo/.test(String(img.shader || ''))) img.shaderControls = { ...(img.shaderControls || {}), lo: +rec.lo.toFixed(2), hi: +rec.hi.toFixed(2), gamma: +rec.gamma.toFixed(2) };
-    k.displayDimensions = ['x', 'y', 'z']; k.layout = k.layout || 'xy'; quietMouse(); viewer.state.reset(); await sleep(60); viewer.state.restoreState(k);
-  }
+  settled.rebase(); applyHwLayers(specs, rec);
   const tp = 100 * tis.reduce((a, b) => a + b, 0) / (w * h), wp = 100 * wm.reduce((a, b) => a + b, 0) / (w * h);
   say(`${layers[0][2].length} outline + ${layers[1][2].length} cortex/WM segments (tissue ${tp.toFixed(0)}%, white matter ${wp.toFixed(0)}%, level ${level}, ${umPerPx.toFixed(0)} um/px, FOV ${w}x${h} voxels)`);
   window.__hwNg.last = { regions: true, outline: layers[0][2].length, boundary: layers[1][2].length, tissuePct: tp, wmPct: wp, level, fov: [w, h] };
@@ -422,8 +344,7 @@ async function detectRegionsHier(j, fov, zarr, off, d, umPerPx) {
   const R = await computeSeg(P);
   const COL = { 1: '#fde725', 2: '#aadc32', 3: '#5ec962', 4: '#21918c', 5: '#3b528b', 6: '#6e2896', 7: '#d7d7eb', 8: '#5ac878' };
   const specs = [segLayer('hwseg regions (hierarchical): depth bands / white matter', segSource(putSeg(P, R.blocks), off, level, zarr), { segmentColors: COL })];
-  lastView = viewKey();
-  if (!applyHwLayers(specs, null)) { const k = viewer.state.toJSON(); k.layers = (k.layers || []).filter((l) => !/^hwseg /.test(l.name)).concat(specs); viewer.state.reset(); await sleep(60); viewer.state.restoreState(k); }
+  settled.rebase(); applyHwLayers(specs, null);
   const lab = R.blocks[0].lab, n = lab.length, cnt = new Array(9).fill(0); for (let i = 0; i < n; i++) cnt[lab[i]]++;
   say(`hierarchical regions at level ${level} (${umPerPx.toFixed(0)} um/px): tissue ${(100 * (n - cnt[0]) / n).toFixed(0)}%, white matter ${(100 * cnt[7] / n).toFixed(0)}%, bands I-VI ${(100 * cnt.slice(1, 7).reduce((a, b) => a + b, 0) / n).toFixed(0)}%`);
   window.__hwNg.last = { hregions: true, level, fov: [box_[3] - box_[2], box_[1] - box_[0]], counts: cnt };
@@ -431,7 +352,7 @@ async function detectRegionsHier(j, fov, zarr, off, d, umPerPx) {
 
 async function detect() {
   const key = $('hw-m').value, ref = isRef(key); if (!engine && !ref) { say('no WebGPU: only the Neurodesk reference models (onnxruntime-web) can run here'); return; } window.__hwNg.runs++;
-  const j = viewer.state.toJSON(), disp = j.displayDimensions, fov = await probeFov();
+  const j = core.state(), fov = await probeFov();
   const d = j.dimensions || {}, sp0 = { z: d.z && d.z[0], y: d.y && d.y[0], x: d.x && d.x[0] }; if (!sp0.x) throw new Error('state has no x/y/z dimensions');
   const src = await openSource(imageSource(j)), zarr = src.z, off = src.off, L0 = zarr.levels[0], A = axisIdx(d);
   const gx0_ = [fov.tl[A.x], fov.br[A.x]].sort((a, b) => a - b), gy0_ = [fov.tl[A.y], fov.br[A.y]].sort((a, b) => a - b), gx = padRange(gx0_), gy = padRange(gy0_), gz = fov.c[A.z];
@@ -477,35 +398,34 @@ async function detect() {
   // the segmentation (voxel labels) is the result; the object centres / extents are an optional, hidden annotation layer
   const specs = [segLayer((isVessel ? 'hwseg vessel segmentation' : 'hwseg cell segmentation') + (ref ? ` (${key.replace('nd_', '')})` : ''), segSource(putSeg(P, blocks), off, m.level, zarr))];
   if (!isVessel) specs.push({ type: 'annotation', name: LAYER, visible: false, annotationColor: '#ff3cc8', source: { url: 'local://annotations', transform: { outputDimensions: dimJSON } }, annotations: ann });
-  lastView = viewKey();
-  if (!applyHwLayers(specs, rec)) {
-    const k = viewer.state.toJSON(); k.layers = (k.layers || []).filter((l) => !/^hwseg /.test(l.name)).concat(specs);
-    const img = k.layers.find((l) => l.type === 'image'); if (rec && img && /uicontrol float lo/.test(String(img.shader || ''))) img.shaderControls = { ...(img.shaderControls || {}), lo: +rec.lo.toFixed(2), hi: +rec.hi.toFixed(2), gamma: +rec.gamma.toFixed(2) };
-    k.displayDimensions = ['x', 'y', 'z']; k.layout = k.layout || 'xy'; quietMouse(); viewer.state.reset(); await sleep(60); viewer.state.restoreState(k);
-  }
+  settled.rebase(); applyHwLayers(specs, rec);
   say(`segmentation: ${isVessel ? 'vessel mask' : ann.length + ' cells'} over ${ref ? zB2 - zA2 : nz} planes (${m.model}, level ${m.level}, ${(umPerPx).toFixed(1)} um/px, ${ref ? `object diameter ${diamUm} um, ${seconds.toFixed(0)} s, ${JSON.stringify(ndInfo().ep)}` : (rec ? `exposure gamma ${rec.gamma.toFixed(2)}` : 'in-model contrast normalisation')})`);
   const boxG = [[box_[2] * f + off[2], box_[3] * f + off[2]], [box_[0] * f + off[1], box_[1] * f + off[1]]];
   window.__hwNg.last = { fovG: [gx0_, gy0_], boxG, covers: boxG[0][0] <= gx0_[0] && boxG[0][1] >= gx0_[1] && boxG[1][0] <= gy0_[0] && boxG[1][1] >= gy0_[1], n: ann.length, model: m.model, level: m.level, planes: nz, tiles: use.length, fov: [box_[3] - box_[2], box_[1] - box_[0]], zspan: ann.length ? [Math.min(...comps.map((c) => c.z)), Math.max(...comps.map((c) => c.z))] : null, meanRz: comps.length ? comps.reduce((a_, c) => a_ + c.rz, 0) / comps.length : 0, edgeZ: comps.filter((c) => c.edgeZ).length, ...(ref ? { ref: { key, diamUm, seconds, nTiles, ...ndInfo() } } : {}) };
 }
 const $ = (id) => document.getElementById(id);
-const viewKey = () => { const j = viewer.state.toJSON(); return JSON.stringify([j.position, j.crossSectionScale, j.layout, (j.layers || []).filter((l) => !/^(hwseg |trace)/.test(l.name)).map((l) => l.name)]); };
-let lastView = viewKey(), timer = null, busy = Promise.resolve();
+let busy = Promise.resolve();
 const run = () => { window.__hwNg.busy = true; busy = busy.then(() => detect()).catch((e) => say('error: ' + e.message)).finally(() => { window.__hwNg.busy = false; }); return busy; };
 $('hw-run').onclick = run;
-viewer.state.changed.add(() => {                                              // debounced: only after the view settles, and never for our own annotation write
-  if (!$('hw-auto').checked || viewKey() === lastView) return; lastView = viewKey(); clearTimeout(timer); say('view changed: detecting after it settles...'); timer = setTimeout(run, 600);
-});
+// continuous mode: run once the view has settled (600 ms without a change); writing our own result layers is not a view change
+// (painted labels and outlines, `trace...`, are not view changes either)
+const settled = core.onViewSettled(() => run(), { delayMs: 600, enabled: () => $('hw-auto').checked, ignoreLayer: (n) => isHwLayer(n) || /^trace/.test(n),
+  onChange: () => say('view changed: detecting after it settles...') });
 window.__hwNg.run = run; window.__hwNg.runModel = (key) => { $('hw-m').value = ensureOption(key); return run(); };
-window.__hwNg.regenSeg = async (only = null) => {                            // drop cached volumes and give segmentation layers a fresh source so Neuroglancer refetches (and we recompute)
+window.__hwNg.regenSeg = async (only = null) => {                            // drop kept results and give segmentation layers a fresh source so Neuroglancer refetches (and we recompute)
   const stamp = Date.now().toString(36); let n = 0;
-  for (const id of Object.keys(segJobs)) if (!only || id === only) delete segJobs[id]; for (const id of Object.keys(segMetaC)) if (!only || id === only) delete segMetaC[id];
-  setLayerList((cur) => { for (const l of cur) if (l.type === 'segmentation') { const u = typeof l.source === 'string' ? l.source : l.source && l.source.url;
-      if (u && /virtual\/seg\//.test(u) && (!only || u.includes(only))) { const nu = u.replace(/(virtual\/seg\/[A-Za-z0-9_-]+)(\.[a-z0-9]+)?/, '$1.' + stamp); if (typeof l.source === 'string') l.source = nu; else l.source = { ...l.source, url: nu }; n++; } } return cur; });
+  segStore.invalidate(only);
+  core.setLayers((cur) => { const r = restampSegSources(cur, stamp, only); n = r.n; return r.layers; });
   say(n ? `regenerating ${n} segmentation layer(s) from their parameters...` : 'no segmentation layers in this view'); return n;
 };
 window.__hwNg.probe = probeFov;
+window.__hwNg.core = core;                                                       // the viewer core (view state, FOV, layers) for the shell and tests
+window.__hwNg.viewState = () => core.state();
+window.__hwNg.volumes = { host: volumeHost, store: segStore,                     // virtual volumes this page serves
+  register: (which, id, provider) => { registered.set(`${which}:${id}`, provider); return new URL(`virtual/${which}/${id}`, SITE).href; },
+  unregister: (which, id) => registered.delete(`${which}:${id}`) };
 window.__hwNg.setSegAlpha = setSegAlpha; window.__hwNg.getSegAlpha = () => segAlpha;
 window.__hwNg.setDepth = (n) => { $('hw-nz').value = String(n); };
 window.__hwNg.diamUm = 10; window.__hwNg.setDiam = (um) => { window.__hwNg.diamUm = +um || 10; };   // declared object diameter for the reference models
 window.__hwNg.setAuto = (on, key) => { if (key) $('hw-m').value = ensureOption(key); $('hw-auto').checked = !!on; if (on) run(); };
-window.__hwNg.ready = true; say('ready');
+window.__hwNg.ready = true; say('ready'); started();

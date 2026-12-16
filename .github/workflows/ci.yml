@@ -91,6 +91,9 @@ jobs:
       - name: Shared links naming experimental / retired models (sidebar only, seconds)
         env: { SITE: "${{ runner.temp }}/site" }
         run: node demo/test/link_restore_test.mjs
+      - name: Viewer core (two tabs, mouse hover, layer changes while panning, virtual-volume routing and errors; issue #3)
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/viewer_core_test.mjs
       - name: Python demos in Pyodide (YO + NN, coarse and fine zoom)
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}", STAINS: "YO,NN", PS: "150,1.2" }
         run: node demo/test/py_demos_test.mjs

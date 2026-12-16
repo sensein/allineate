@@ -28,14 +28,11 @@ WebGPU and Neuroglancer code is tested end to end with Playwright (`demo/test/*.
 | `trace.js` (new: tracing geometry, painted-label store, undo) | `annotate/src/trace.ts` | new (generated); its DOM / viewer glue is the pilot module `trace-ui.js` |
 | `route.js`, `engine.js`, `hier.js`, `seg.js`, `instances.js`, `nd/` | `runtime`  | pilot |
 | `ng-state.js`                                | `core/src/ng-state.ts`    | moved (generated) |
-| `zarr.js`, `blosc.js`, `sw.js`               | `core`                    | pilot |
-| `ng-hook.js` (view, layers, virtual volumes, Python bridge) | `core` + `runtime` + `app` (viewer core, issue #3) | pilot; the pure parts are in `core` (below) |
+| `sw.js`                                      | `core/src/sw.ts` (+ `router.ts`) | moved (generated), rewritten (issue #3) |
+| `zarr.js`, `blosc.js`                        | `core`                    | pilot |
+| `ng-hook.js`: view, field of view, layer list, virtual volumes, segmentation ids | `core` (`demo/core.js`, generated from `core/src/index.ts`) | moved: the hook calls the viewer core |
+| `ng-hook.js`: model runs, Python bridge, its small UI | `runtime` + `app` | pilot |
 | `shell.js`, `banner.js`, `index.html`, `py/` | `app`                     | pilot |
-
-`core` also holds, as pure, unit-tested modules (issue #3): the typed view state (`view.ts`), layer specs and layer-list
-edits (`layers.ts`), the field of view from the state (`fov.ts`), virtual-volume ids, `info`, chunks and replies
-(`volumes.ts`) and the worker/page message protocol (`protocol.ts`). The hook still has its own copies until it switches
-to them.
 
 A moved module is written in TypeScript under `packages/*/src` and **built back to the same path** in `demo/` by
 `scripts/build.mjs` (esbuild, one ES module per entry, no minification). The generated file starts with a
@@ -58,12 +55,69 @@ limits x all reference strips) plus registry validation on 198 mutated registrie
 difference: malformed planner input (a missing level, spacing or shape entry) now throws a `RangeError` early.
 Regenerate the golden only for an intended behaviour change, and say so in the PR.
 
+## Viewer core (issue #3)
+
+`@hwseg/core` is the one API over Neuroglancer internals; no other code calls them (or `viewer.state.restoreState`) to
+change layers. `demo/core.js` is built from `packages/core/src/index.ts`; `ng-hook.js` creates one `ViewerCore` over
+`window.viewer` and exposes it to the shell and the tests as `window.__hwNg.core` (and `window.__hwNg.viewState()`).
+
+| Module | What it does | Tests |
+| ------ | ------------ | ----- |
+| `view.ts` | typed view state (`ViewState`, dimensions), axis index, the view key that decides "the view moved" | unit |
+| `layers.ts` | layer specs (image, segmentation, annotation) and pure layer-list edits; the image source of a view | unit |
+| `fov.ts` | field of view from position, zoom and panel size (hover probing only as a fallback) | unit, vs the pilot formula |
+| `viewer.ts` | `createViewerCore(viewer)`: `state()`, `layers()`, `setLayers()` / `addLayer()` / `removeLayer()`, `setSelectedAlpha()`, `getFov()`, `onViewSettled()` | unit (fake viewer), e2e |
+| `volumes.ts` | virtual-volume URLs and ids, `info`, chunk paths, label assembly, replies and their validation, cache policy | unit |
+| `host.ts` | page side: `VolumeHost` answers the worker's claims and requests from volume providers; slab volume | unit, e2e |
+| `segstore.ts` | `SegmentationStore`: segmentations named by their run parameters, kept (LRU) or regenerated from a link | unit, e2e |
+| `protocol.ts`, `router.ts`, `sw.ts` | the service worker: routes each request to the page that owns the volume | unit (fake pages), e2e |
+
+Rules the core keeps:
+
+- **Layer changes never reset the view.** `setLayers` restores only the layer list (`viewer.layerSpecification`), never the
+  whole state, and does nothing when the list is unchanged. Neuroglancer restores a layer list in two passes (create and add
+  every layer, then initialize them) and reads every layer's hover state whenever the mouse is active; a layer without one
+  threw `Cannot read properties of undefined (reading 'generation')`. The core deactivates the mouse for the restore (it
+  comes back on the next move) and gives any layer still missing one an initial hover state. A new `local://annotations`
+  layer without a transform gets the viewer's own dimensions: removing one in its own space changed the global coordinate
+  space and Neuroglancer moved the position by half a voxel (to a voxel center). The rebuild also empties the global
+  coordinate space for a moment, and Neuroglancer then falls back to its default display dimensions (t, z, y on a zarr
+  strip); the core puts the view's own back once the space has them again.
+- **Continuous mode** uses `onViewSettled(cb, { delayMs: 600 })`: the callback runs once the view (position, zoom, layout,
+  the person's own layers) has not changed for 600 ms; writing the app's `hwseg ...` result layers (or the tracing
+  module's `trace ...` layers) is not a change.
+- **Each virtual volume is served by the page that owns it.** Neuroglancer fetches `virtual/<slab|seg>/<id>/...` from its
+  chunk worker, so the worker cannot tell which tab asked. It asks the Neuroglancer pages which can serve the volume (holds
+  the result > has it in its layer list and can regenerate it > can compute it from scratch, as any page can for a slab),
+  picks the best (the requesting window, a visible, a focused page break ties) and remembers the owner per volume. The
+  pilot sent every request to the first Neuroglancer tab, which then recomputed (or, for Python, refused) volumes it did
+  not have.
+- **Errors are responses, never bytes.** A failed request answers 4xx/5xx with the message as text (403: a link carrying
+  Python code waits for approval; 404: unknown volume or chunk; 500: the computation failed; 502: a reply of the wrong
+  size or type; 503: no open page owns the volume; 504: the owner stopped answering). Chunk sizes are checked against the
+  volume's `info` in the page and again in the worker. The page shows the message in its status line (and the shell
+  banner); a failure the worker saw is sent to the pages that display that volume.
+- **Cache policy** (`CACHE_POLICY`): responses are `cache-control: no-store` (a regenerated volume gets a new `.stamp` in
+  its URL; Neuroglancer keeps its own chunk cache); errors are never cached; a page keeps its last 5 segmentation results
+  and 4 stitched slabs (least recently used dropped), and regenerates a dropped segmentation from its id on demand.
+- **Regeneration from a link**: a segmentation layer's source is `virtual/seg/<base64url(JSON run parameters)>[.<stamp>]`
+  under the site root. `SegmentationStore` keeps what this page computed, regenerates the rest through the page's
+  `SegBackend` (`geometry`, `compute`, `allowed` for approval of Python code), and fails a run once, not per chunk. Kinds
+  the page renders itself (`render`: painted labels of the tracing module, `trace-ui.js`) bypass the kept results. Ids
+  made by the pilot decode unchanged. (The pilot built these URLs one directory above the site root, outside the worker's
+  scope on the project site; the core puts them under it.)
+
+Not done yet: the layer manager still rebuilds the whole layer list on each change (Neuroglancer then reloads every layer,
+including the image); adding and removing single managed layers needs Neuroglancer's `makeLayer`, which the build does not
+export. `zarr.js` and `blosc.js` have not moved.
+
 ## What stays as it is
 
 - **Neuroglancer**: `scripts/build_neuroglancer.sh` builds the pinned commit (`NG_COMMIT`, CI caches `build/ng-dist` by it);
   `scripts/assemble_pages.sh` copies `demo/` and injects `<script type="module" src="../ng-hook.js">` into `ng/index.html`.
-- **Service worker**: `demo/sw.js` is served from the site root and answers `virtual/...` requests (including old shared
-  `virtual/seg/<b64>` links) by asking the open Neuroglancer page; scope and URLs are unchanged.
+- **Service worker**: `demo/sw.js` (generated from `core/src/sw.ts`) is served from the site root and answers
+  `virtual/...` requests (including old shared `virtual/seg/<b64>` links) by asking the Neuroglancer page that owns the
+  volume; scope and URL scheme are unchanged.
 - **Deploy**: `scripts/deploy_pages.sh` publishes the assembled tree to `gh-pages`; CI deploys from `main` only after the
   Python, JavaScript (including build check, typecheck, lint, unit tests) and end-to-end jobs pass.
 
