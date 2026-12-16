@@ -1,0 +1,39 @@
+{
+ "version": "v1",
+ "config_hash": "ec73eaa2ed85",
+ "views": 3234,
+ "centres": 462,
+ "tasks": 36,
+ "tasks_done": 36,
+ "tasks_pending": [],
+ "errors": [],
+ "centres_missing": [],
+ "strata_total": 735,
+ "strata_empty": 0,
+ "strata_empty_list": [],
+ "heldout_subject": "SChmi53",
+ "heldout_slab": [
+  "MITU01",
+  "156"
+ ],
+ "by_split": {
+  "heldout_slab": 147,
+  "heldout_subject": 147,
+  "train": 2940
+ },
+ "provenance": {
+  "git_commit": "1b20064d24c8305c1e1cf9159fb88b27d5ca60a5",
+  "git_dirty": false,
+  "command": "/orcd/scratch/orcd/013/satra/handwired-brain-transformer/.claude/worktrees/agent-a565b9bdc8f22fe38/scripts/snapshot_bank.py assemble --out /orcd/scratch/bcs/002/satra/hwseg-tmp/snapshot-bank/v1 --commit-dir /orcd/scratch/orcd/013/satra/handwired-brain-transformer/.claude/worktrees/agent-a565b9bdc8f22fe38/bank-manifests/v1",
+  "host": "node1608",
+  "time_utc": "2026-12-16T05:51:53Z",
+  "python": "3.12.13",
+  "numpy": "2.5.5",
+  "zarr": "2.18.6",
+  "slurm": {
+   "SLURM_JOB_ID": "33213053",
+   "SLURM_JOB_PARTITION": "mit_quicktest",
+   "SLURMD_NODENAME": "node1608"
+  }
+ }
+}
