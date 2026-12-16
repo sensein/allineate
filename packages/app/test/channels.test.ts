@@ -1,0 +1,385 @@
+import { describe, expect, it } from 'vitest';
+import { NG_SHADER, ngStateVirtual, type ImageLayerSpec, type LayerSpec } from '@hwseg/core';
+import {
+  CHANNEL_SHADER,
+  CHANNEL_TAG,
+  acquisitionStains,
+  activeChannel,
+  applyChannelState,
+  applyPreset,
+  asChannelLayer,
+  channelFromLayer,
+  channelKind,
+  channelLayerName,
+  channelState,
+  controlDefaults,
+  isShown,
+  layerPatches,
+  memoryOf,
+  normColor,
+  offsetTransform,
+  paletteColor,
+  parseChannelState,
+  parseStainList,
+  sameSpacing,
+  serializeChannelState,
+  setBlend,
+  setDisplay,
+  setMuted,
+  setOverlay,
+  setSolo,
+  stainFromName,
+  zarrIdsOf,
+  type AssetRow,
+  type ChannelState,
+} from '../src/index.js';
+
+const YO = ['0b4c1d8a-1111-4222-8333-944455556666', '1c5d2e9b-aaaa-4bbb-8ccc-dddeeeefff00'];
+const NN = ['2d6e3fac-bbbb-4ccc-8ddd-eeeffff00011', '3e7f40bd-cccc-4ddd-8eee-fff000011122'];
+const STAIN: Record<string, string> = Object.fromEntries([...YO.map((z) => [z, 'YO']), ...NN.map((z) => [z, 'NN'])]);
+const stainOf = (l: LayerSpec) => STAIN[zarrIdsOf(l)[0] ?? ''];
+const sp = [3.625, 2.56, 2.56];
+
+/** the single-stain view the shell opens (demo/ng-state.js), then an NN channel next to it */
+const single = () => ngStateVirtual(YO, { sp }, { cx: 5000, cy: 4000, z: 30, p: 12 }, false, 'http://h/').layers[0]!;
+const nnLayer = (): ImageLayerSpec => ({
+  type: 'image',
+  name: 'NN slab (2 strips, stitched)',
+  source: `precomputed://http://h/virtual/slab/${NN.join('+')}`,
+  shader: CHANNEL_SHADER,
+  shaderControls: { color: '#ff00ff', lo: 3.5, hi: 8 },
+  opacity: 1,
+  blend: 'additive',
+});
+const seg: LayerSpec = {
+  type: 'segmentation',
+  name: 'hwseg cell segmentation',
+  source: 'precomputed://http://h/virtual/seg/abc',
+  selectedAlpha: 0.55,
+};
+const two = (): LayerSpec[] => [asChannelLayer(single(), 'YO', paletteColor(0)), nnLayer(), seg];
+
+/** what Neuroglancer does with patches: apply them to the layer specs (the live path ends in the same JSON) */
+const viewer = (layers: LayerSpec[]) => {
+  let cur = layers;
+  return {
+    get layers() {
+      return cur;
+    },
+    apply(prev: ChannelState | null, next: ChannelState) {
+      cur = applyChannelState(cur, next);
+      return layerPatches(prev, next);
+    },
+  };
+};
+
+describe('channel shader', () => {
+  it('starts with the tag and declares every control the sidebar edits, with defaults', () => {
+    expect(CHANNEL_SHADER.split('\n')[0]!.startsWith(CHANNEL_TAG)).toBe(true);
+    expect(controlDefaults(CHANNEL_SHADER)).toEqual({ color: '#ffffff', fire: false, lo: 4, hi: 9, contrast: 1, brightness: 0, gamma: 1 });
+    expect(CHANNEL_SHADER.split('\n').every((l) => l.length <= 160)).toBe(true);
+  });
+  it('reads the defaults of the single-stain shader too (same window controls)', () => {
+    expect(controlDefaults(NG_SHADER)).toEqual({ lo: 4, hi: 9, contrast: 1, brightness: 0, gamma: 1 });
+    expect(controlDefaults('void main(){}')).toEqual({});
+  });
+  it('kinds: channel, plain (single-stain shader), custom', () => {
+    expect(channelKind(nnLayer())).toBe('channel');
+    expect(channelKind(single())).toBe('plain');
+    expect(channelKind({ type: 'image', name: 'x', shader: 'void main() { emitGrayscale(1.0); }' })).toBe('custom');
+    expect(channelKind({ type: 'image', name: 'x' })).toBe('custom');
+  });
+  it('colours: hex, short hex and a few names; anything else is not a colour', () => {
+    expect(normColor('#FF00aa')).toBe('#ff00aa');
+    expect(normColor('#f0a')).toBe('#ff00aa');
+    expect(normColor('red')).toBe('#ff0000');
+    expect(normColor('rgb(1,2,3)')).toBeNull();
+    expect(normColor(3)).toBeNull();
+  });
+});
+
+describe('reading channels from layers', () => {
+  it('a channel layer: controls over shader defaults (Neuroglancer leaves defaults out of its JSON)', () => {
+    const c = channelFromLayer({ ...nnLayer(), opacity: undefined }, stainOf);
+    expect(c).toEqual({
+      layer: 'NN slab (2 strips, stitched)',
+      stain: 'NN',
+      kind: 'channel',
+      color: '#ff00ff',
+      lut: 'color',
+      lo: 3.5,
+      hi: 8,
+      contrast: 1,
+      brightness: 0,
+      gamma: 1,
+      opacity: 0.5, // Neuroglancer's default opacity of an image layer
+      visible: true,
+    });
+    expect(channelFromLayer({ ...nnLayer(), shaderControls: { fire: true, gamma: 99 } }).lut).toBe('fire');
+    expect(channelFromLayer({ ...nnLayer(), shaderControls: { gamma: 99, color: 'nope' } })).toMatchObject({ gamma: 3, color: '#ffffff' });
+  });
+  it('the single-stain layer: white, opaque, its window kept', () => {
+    const l = { ...single(), shaderControls: { lo: 5, hi: 10.5, gamma: 0.8 } };
+    expect(channelFromLayer(l, stainOf)).toMatchObject({
+      kind: 'plain',
+      stain: 'YO',
+      color: '#ffffff',
+      opacity: 1,
+      lo: 5,
+      hi: 10.5,
+      gamma: 0.8,
+    });
+  });
+  it('state: image layers are channels in layer order, segmentation layers overlays', () => {
+    const s = channelState(two(), { stainOf });
+    expect(s.channels.map((c) => [c.stain, c.kind, c.color])).toEqual([
+      ['YO', 'channel', '#00ff00'],
+      ['NN', 'channel', '#ff00ff'],
+    ]);
+    expect(s.overlays).toEqual([{ layer: 'hwseg cell segmentation', visible: true, opacity: 0.55 }]);
+    expect(s.blend).toBe('additive');
+    expect(s.solo).toBeNull();
+  });
+  it('stain names and layer names', () => {
+    expect(stainFromName('NN slab (8 strips, stitched)')).toBe('NN');
+    expect(stainFromName('YO strip')).toBe('YO');
+    expect(stainFromName('slab (8 strips, stitched)')).toBe('');
+    expect(channelLayerName('NN', 'slab (8 strips, stitched)')).toBe('NN slab (8 strips, stitched)');
+    expect(channelLayerName('NN', 'NN slab (8 strips, stitched)')).toBe('NN slab (8 strips, stitched)');
+    expect(zarrIdsOf(nnLayer())).toEqual(NN);
+    expect(zarrIdsOf(seg)).toEqual([]);
+  });
+});
+
+describe('edits', () => {
+  const s0 = () => channelState(two(), { stainOf });
+  const [yo, nn] = ['YO slab (2 strips, stitched)', 'NN slab (2 strips, stitched)'];
+  it('display edits are clamped and only touch one channel', () => {
+    const s = setDisplay(s0(), nn, { lo: -3, hi: 7.25, gamma: 0.5, color: '#00F', lut: 'fire', opacity: 2 });
+    expect(s.channels[1]).toMatchObject({ lo: 0, hi: 7.25, gamma: 0.5, color: '#0000ff', lut: 'fire', opacity: 1 });
+    expect(s.channels[0]).toEqual(s0().channels[0]);
+    expect(setDisplay(s0(), nn, { color: 'not a colour' }).channels[1]!.color).toBe('#ff00ff');
+  });
+  it('a plain channel becomes a channel at its first display edit; a custom one only takes opacity', () => {
+    const s = channelState([single(), { type: 'image', name: 'mine', shader: 'void main(){emitGrayscale(1.0);}' }], { stainOf });
+    const e = setDisplay(setDisplay(s, s.channels[0]!.layer, { color: '#ff0000' }), 'mine', { color: '#ff0000', lo: 2, opacity: 0.3 });
+    expect(e.channels.map((c) => [c.kind, c.color, c.lo, c.opacity])).toEqual([
+      ['channel', '#ff0000', 4, 1],
+      ['custom', '#ffffff', 4, 0.3],
+    ]);
+  });
+  it('solo shows one channel; the others keep their own visibility for when solo ends', () => {
+    let s = setMuted(s0(), yo, true);
+    s = setSolo(s, nn);
+    expect(s.channels.map((c) => isShown(s, c))).toEqual([false, true]);
+    s = setSolo(s, yo);
+    expect(s.channels.map((c) => isShown(s, c))).toEqual([true, false]);
+    s = setSolo(s, yo); // again: ends solo
+    expect(s.solo).toBeNull();
+    expect(s.channels.map((c) => isShown(s, c))).toEqual([false, true]);
+    expect(setSolo(s0(), 'no such layer').solo).toBeNull();
+  });
+  it('muting the soloed channel ends solo', () => {
+    const s = setMuted(setSolo(s0(), nn), nn, true);
+    expect(s.solo).toBeNull();
+    expect(s.channels.map((c) => isShown(s, c))).toEqual([true, false]);
+  });
+  it('blend and overlays', () => {
+    expect(setBlend(s0(), 'default').blend).toBe('default');
+    const s = setOverlay(s0(), 'hwseg cell segmentation', { visible: false, opacity: 1.4 });
+    expect(s.overlays[0]).toEqual({ layer: 'hwseg cell segmentation', visible: false, opacity: 1 });
+  });
+});
+
+describe('presets', () => {
+  const three = () =>
+    channelState([...two().slice(0, 2), { ...nnLayer(), name: 'LEC slab (2 strips, stitched)', shaderControls: { gamma: 0.7 } }], {
+      stainOf,
+    });
+  const shown = (s: ChannelState) => s.channels.filter((c) => isShown(s, c)).map((c) => c.layer.split(' ')[0]);
+  it('grey and fire show the active channel alone', () => {
+    const base = setSolo(three(), 'NN slab (2 strips, stitched)');
+    expect(activeChannel(base)!.stain).toBe('NN');
+    const g = applyPreset(base, 'grey');
+    expect(shown(g)).toEqual(['NN']);
+    expect(g.channels[1]).toMatchObject({ color: '#ffffff', lut: 'color' });
+    expect(g.solo).toBeNull();
+    const f = applyPreset(three(), 'fire');
+    expect(shown(f)).toEqual(['YO']);
+    expect(f.channels[0]!.lut).toBe('fire');
+  });
+  it('red-green: the first two channels, red and green; composite: every channel in palette colours, additive', () => {
+    const rg = applyPreset(three(), 'red-green');
+    expect(shown(rg)).toEqual(['YO', 'NN']);
+    expect(rg.channels.map((c) => c.color)).toEqual(['#ff0000', '#00ff00', '#ffffff']); // LEC muted, its colour kept
+    const c = applyPreset(setBlend(rg, 'default'), 'composite');
+    expect(shown(c)).toEqual(['YO', 'NN', 'LEC']);
+    expect(c.channels.map((q) => q.color)).toEqual(['#00ff00', '#ff00ff', '#00ffff']);
+    expect(c.blend).toBe('additive');
+    expect(c.preset).toBe('composite');
+    expect(c.channels[2]!.gamma).toBe(0.7); // windows and gamma are kept
+  });
+});
+
+describe('viewer edits', () => {
+  it('only what changed is patched; shader controls as a whole map', () => {
+    const s = channelState(two(), { stainOf });
+    const n = setDisplay(s, 'NN slab (2 strips, stitched)', { gamma: 0.6 });
+    expect(layerPatches(s, n)).toEqual([
+      {
+        layer: 'NN slab (2 strips, stitched)',
+        patch: { shaderControls: { color: '#ff00ff', fire: false, lo: 3.5, hi: 8, contrast: 1, brightness: 0, gamma: 0.6 } },
+      },
+    ]);
+    expect(layerPatches(s, setSolo(s, 'YO slab (2 strips, stitched)'))).toEqual([
+      { layer: 'NN slab (2 strips, stitched)', patch: { visible: false } },
+    ]);
+    expect(layerPatches(s, setOverlay(s, 'hwseg cell segmentation', { opacity: 0.2 }))).toEqual([
+      { layer: 'hwseg cell segmentation', patch: { selectedAlpha: 0.2 } },
+    ]);
+    expect(layerPatches(s, s)).toEqual([]);
+  });
+  it('a plain layer gets the channel shader when it becomes a channel; untouched it keeps its own', () => {
+    const s = channelState([single()], { stainOf });
+    expect(layerPatches(null, s)).toEqual([{ layer: s.channels[0]!.layer, patch: { visible: true, opacity: 1 } }]);
+    const p = layerPatches(s, setDisplay(s, s.channels[0]!.layer, { lut: 'fire' }))[0]!.patch;
+    expect(p).toMatchObject({ blend: 'default', shader: CHANNEL_SHADER, shaderControls: { fire: true, lo: 4, hi: 9 } });
+  });
+  it('round trip: edits applied to the layers read back as the same state (solo through the memory)', () => {
+    const v = viewer(two());
+    let s = channelState(v.layers, { stainOf });
+    const steps: ((x: ChannelState) => ChannelState)[] = [
+      (x) => applyPreset(x, 'red-green'),
+      (x) => setDisplay(x, 'YO slab (2 strips, stitched)', { lo: 5.2, hi: 10, gamma: 0.8, opacity: 0.7 }),
+      (x) => setMuted(x, 'YO slab (2 strips, stitched)', true),
+      (x) => setSolo(x, 'NN slab (2 strips, stitched)'),
+      (x) => setOverlay(x, 'hwseg cell segmentation', { visible: false, opacity: 0.3 }),
+      (x) => applyPreset(x, 'fire'),
+      (x) => setSolo(x, null),
+      (x) => applyPreset(x, 'composite'),
+    ];
+    for (const f of steps) {
+      const n = f(s);
+      v.apply(s, n);
+      const back = channelState(v.layers, { stainOf, memory: memoryOf(n) });
+      expect(back).toEqual(n);
+      s = back;
+    }
+  });
+  it('a solo the person undid in Neuroglancer is dropped on the next read', () => {
+    const v = viewer(two());
+    const s = channelState(v.layers, { stainOf });
+    const solo = setSolo(s, 'NN slab (2 strips, stitched)');
+    v.apply(s, solo);
+    const shownBoth = v.layers.map((l) => (l.type === 'image' ? { ...l, visible: undefined } : l)); // visible again in Neuroglancer
+    const back = channelState(shownBoth, { stainOf, memory: memoryOf(solo) });
+    expect(back.solo).toBeNull();
+    expect(back.channels.every((c) => c.visible)).toBe(true);
+  });
+  it('asChannelLayer keeps the window, sets colour, opacity 1, additive, and names the layer after its stain', () => {
+    const l = asChannelLayer({ ...single(), shaderControls: { lo: 5, hi: 11, contrast: 1.2, gamma: 0.9 } }, 'YO', '#00ff00');
+    expect(l).toMatchObject({ name: 'YO slab (2 strips, stitched)', shader: CHANNEL_SHADER, opacity: 1, blend: 'additive' });
+    expect(l.shaderControls).toEqual({ color: '#00ff00', fire: false, lo: 5, hi: 11, contrast: 1.2, brightness: 0, gamma: 0.9 });
+    expect(l.source).toEqual(single().source);
+  });
+});
+
+describe('JSON form (links, project file)', () => {
+  it('serialize -> JSON -> parse gives the same state', () => {
+    let s = channelState(two(), { stainOf });
+    s = setSolo(setMuted(applyPreset(s, 'red-green'), 'YO slab (2 strips, stitched)', true), 'NN slab (2 strips, stitched)');
+    s = setDisplay(s, 'NN slab (2 strips, stitched)', { lo: 3.14159, gamma: 0.66666 });
+    const back = parseChannelState(JSON.parse(JSON.stringify(serializeChannelState(s))));
+    expect(back).toEqual(serializeChannelState(s));
+    expect(back!.channels[1]).toMatchObject({ lo: 3.142, gamma: 0.667 });
+    expect(back!.solo).toBe('NN slab (2 strips, stitched)');
+  });
+  it('rejects what is not a channel state, drops bad entries and clamps numbers', () => {
+    expect(parseChannelState(null)).toBeNull();
+    expect(parseChannelState({ v: 2, channels: [] })).toBeNull();
+    expect(parseChannelState({ v: 1 })).toBeNull();
+    const p = parseChannelState({
+      v: 1,
+      blend: 'weird',
+      solo: 'gone',
+      preset: 'neon',
+      channels: [
+        { layer: 'a', color: 'red', lo: -5, hi: 99, gamma: 'x', opacity: 3, lut: 'fire', extra: 1 },
+        { layer: 'a' },
+        { color: '#fff' },
+        7,
+        { layer: 'x'.repeat(301) },
+      ],
+      overlays: [{ layer: 'o', visible: false, opacity: -1 }, { nope: 1 }],
+    })!;
+    expect(p.blend).toBe('default');
+    expect(p.solo).toBeNull();
+    expect(p.preset).toBeNull();
+    expect(p.channels).toEqual([
+      {
+        layer: 'a',
+        stain: '',
+        kind: 'channel',
+        color: '#ff0000',
+        lut: 'fire',
+        lo: 0,
+        hi: 12,
+        contrast: 1,
+        brightness: 0,
+        gamma: 1,
+        opacity: 1,
+        visible: true,
+      },
+    ]);
+    expect(p.overlays).toEqual([{ layer: 'o', visible: false, opacity: 0 }]);
+  });
+  it('a link without its Neuroglancer layers can still be applied to a fresh view of the same stains', () => {
+    const saved = serializeChannelState(applyPreset(channelState(two(), { stainOf }), 'fire'));
+    const fresh = two();
+    const out = applyChannelState(fresh, parseChannelState(JSON.parse(JSON.stringify(saved)))!);
+    const s = channelState(out, { stainOf, memory: memoryOf(saved) });
+    expect(s.channels.map((c) => [c.lut, isShown(s, c)])).toEqual([
+      ['fire', true],
+      ['color', false],
+    ]);
+  });
+});
+
+describe('grids and acquisitions', () => {
+  it('same spacing within tolerance', () => {
+    expect(sameSpacing([3.625, 2.564, 2.564], [3.625, 2.564, 2.564])).toBe(true);
+    expect(sameSpacing([3.625, 2.564, 2.564], [3.625, 2.564, 2.5641])).toBe(false);
+    expect(sameSpacing([1, 2], [1, 2, 3])).toBe(false);
+  });
+  it('offset transform of a channel whose slab starts elsewhere (voxels, x y z order)', () => {
+    expect(offsetTransform([0, 100, 50], [0, 100, 50], sp)).toBeNull();
+    const t = offsetTransform([0, 0, 0], [3.625, -25.6, 5.12], sp)!;
+    expect(t.outputDimensions).toEqual({ x: [2.56e-6, 'm'], y: [2.56e-6, 'm'], z: [3.625e-6, 'm'] });
+    expect(t.matrix).toEqual([
+      [1, 0, 0, 2],
+      [0, 1, 0, -10],
+      [0, 0, 1, 1],
+    ]);
+  });
+  it('stains of one acquisition, first stain first, strips in chunk order', () => {
+    const row = (stain: string, chunk: number, session = 's1', sample = '90'): AssetRow => ({
+      zarr: `${stain}-${chunk}-${session}`,
+      sub: 'MITU01',
+      session,
+      sample,
+      stain,
+      chunk,
+    });
+    const assets = [row('YO', 2), row('LEC', 1), row('YO', 1), row('NN', 1), row('NN', 2), row('YO', 1, 's2'), row('CR', 1, 's1', '91')];
+    const got = acquisitionStains(assets, { sub: 'MITU01', sample: '90', session: 's1' }, 'NN', ['YO', 'NN', 'LEC']);
+    expect(got.map((g) => [g.stain, g.rows.map((r) => r.chunk)])).toEqual([
+      ['NN', [1, 2]],
+      ['YO', [1, 2]],
+      ['LEC', [1]],
+    ]);
+  });
+  it('stain lists from a deep link: known names only, no repeats', () => {
+    expect(parseStainList('NN,LEC,NN,bogus', ['YO', 'NN', 'LEC'])).toEqual(['NN', 'LEC']);
+    expect(parseStainList(null, ['YO'])).toEqual([]);
+  });
+});

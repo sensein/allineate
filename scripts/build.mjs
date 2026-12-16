@@ -26,6 +26,7 @@ const MODULES = {
   'packages/core/src/csp.ts': 'demo/csp.js',
   'packages/app/src/modes/index.ts': 'demo/modes.js',
   'packages/core/src/page-token.ts': { out: 'demo/ng-token.js', format: 'iife' },
+  'packages/app/src/channels.ts': 'demo/channels.js',
 };
 
 // Third-party code the pages run, bundled from npm (issue #70, docs/security/REVIEW.md M4). `npm ci` checks each package
