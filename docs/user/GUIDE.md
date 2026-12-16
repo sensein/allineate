@@ -51,7 +51,7 @@ The page has three parts:
   after an error. Click the arrow at the left, or double-click the banner, to show the running tasks and the last 40 log
   lines. Messages from models and from Python appear here too.
 - **Sidebar** (left): dataset choice, models, links and the Python panel. Below them, a short list shows the subject, the
-  number of strips, the level-0 voxel size, the display window and a summary of the last model run.
+  number of strips and the level-0 voxel size, and after a run a summary of it.
 - **Neuroglancer** (right): one x-y cross-section of the volume, with Neuroglancer's layer panel open on the image layer.
   The layer panel holds the display sliders (see below).
 
@@ -192,8 +192,8 @@ await ng.annotations([[v.plane, 10, 10]], view=v, radii_um=20)  # ellipsoids at 
 
 - `ng.read(level=None, depth=9)` reads the visible field of view plus a 15% margin, `depth` planes around the displayed
   plane. By default it picks the coarsest pyramid level whose voxels are no larger than a screen pixel, and goes
-  coarser still if the crop would exceed 8 million voxels. The returned view has `data`, `level`, `spacing_um` (z, y, x), `origin`, `plane`
-  (the index of the displayed plane in `data`) and `um_per_px`.
+  coarser still if the crop would exceed 8 million voxels. The returned view has `data`, `level`, `spacing_um`
+  (z, y, x), `origin`, `plane` (the index of the displayed plane in `data`) and `um_per_px`.
 - `ng.segmentation(labels, view, name)` adds a segmentation layer named `py: <name>`. `ng.annotations(points, view,
   radii_um, name)` adds an annotation layer of ellipsoids. A layer with the same name is replaced.
 - `ng.util` has numpy-only helpers that the demos use: `gaussian`, `maxfilter`, `peaks`, `otsu`, `balls`,
@@ -239,7 +239,7 @@ the link is in the editor, the panel says it has not been run, and the banner as
 
 **Known problem: result layers from a link can stay empty.** In our tests (December 2026), a link opened in a fresh
 browser listed its result layers but showed no labels, and a Python layer did not ask for approval. The page was not
-ready for the first requests that Neuroglancer made. Wait until the banner says `ready`, then click
+ready for the first requests that Neuroglancer made. Wait until the banner says `model: ready`, then click
 **Regenerate segmentations**. Model layers are then computed, and a Python layer shows its dialog first.
 
 ## Not built yet
@@ -263,7 +263,8 @@ in a copied link as part of its state. We have not tested them, and nothing else
 ## When something goes wrong
 
 - **Read the banner first.** Expand it for the log. Errors are marked with `!`.
-- **"The Neuroglancer view is not ready yet"** in the Python panel: wait until the banner says `ready`, then run again.
+- **"The Neuroglancer view is not ready yet"** in the Python panel: wait until the banner says `model: ready`, then run
+  again.
 - **Python does not start:** run the self-test. If it fails to load, the page could not reach jsDelivr.
 - **Run is greyed out:** no model is selected, *None (image only)* is selected, or the viewer has not finished loading.
 - **Bright bands where strips overlap**, and no model results: the service worker is not running (see
