@@ -419,6 +419,19 @@ def load_init(net, path, parts=("enc", "dec"), log=print):
             "n_params": n, "source_config_hash": st.get("config_hash"), "source_step": st.get("step")}
 
 
+def freeze(net, parts, log=print):
+    """Keep the parameters of body ``parts`` (``PARTS``) fixed: requires_grad False, so AdamW neither steps nor decays
+    them. Instance-norm statistics are per input, so a frozen part behaves the same in training and evaluation."""
+    prefixes = tuple(p for part in parts for p in PARTS[part])
+    n = 0
+    for k, p in net.named_parameters():
+        if k.startswith(prefixes):
+            p.requires_grad_(False)
+            n += p.numel()
+    log(f"freeze: {n} parameters of {list(parts)} kept fixed")
+    return n
+
+
 # --------------------------------------------------------------------------------------------- held-out check
 
 

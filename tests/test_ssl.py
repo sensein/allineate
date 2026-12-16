@@ -139,6 +139,14 @@ def test_load_init_copies_the_body_and_leaves_the_heads(tmp_path):
         SSL.load_init(wide, path, ["enc"], log=lambda *a: None)
     with pytest.raises(ValueError, match="init.parts"):
         SSL.load_init(net, path, ["heads"], log=lambda *a: None)
+    n = SSL.freeze(net, ["enc"], log=lambda *a: None)                         # frozen encoder: no step, no decay
+    enc0 = {k: v.clone() for k, v in net.state_dict().items() if k.startswith("enc.")}
+    opt = torch.optim.AdamW([p for p in net.parameters()], lr=1e-2, weight_decay=0.1)
+    net(torch.randn(2, 1, 8, 32, 32))["tissue"].sum().backward()
+    opt.step()
+    assert n == sum(v.numel() for k, v in net.named_parameters() if k.startswith("enc."))
+    for k, v in enc0.items():
+        torch.testing.assert_close(net.state_dict()[k], v)
 
 
 # ------------------------------------------------------------------------------------------------ bank pairs
@@ -287,6 +295,10 @@ def test_ssl_and_init_config_validation_and_hashes(monkeypatch):
         C.load_config(None, [*ok, "ssl.mask=0.5"])
     with pytest.raises(C.ConfigError, match="init.parts"):
         C.load_config(None, ["init.parts=[heads]"])
+    with pytest.raises(C.ConfigError, match="init.freeze"):
+        C.load_config(None, ["init.freeze=[cls]"])
+    frozen = C.load_config(ROOT / "train" / "configs" / "unet_baseline.yaml", ["init.freeze=[enc]"])
+    assert C.config_hash(frozen) != C.config_hash(base)
     with pytest.raises(C.ConfigError, match="fraction"):
         C.load_config(None, ["data.label_subset.fraction=0"])
     for name in ("ssl_mae", "ssl_mae_xscale"):
