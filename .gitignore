@@ -6,3 +6,4 @@ runs/
 *.npz
 build/
 .claude/worktrees/
+node_modules/
