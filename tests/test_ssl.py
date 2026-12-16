@@ -388,3 +388,29 @@ def test_report_tables_keep_sweep_transfer_and_frozen_runs_apart():
     assert yo.split(" | ")[1:4] == ["from scratch", "0.200", "0.300"]               # unseen LEC, NN; seen YO
     assert sum(line.startswith("| all (reference)") for line in md) == 2
     assert md[-1] == "| 294 (10%) | MAE, enc frozen | 0.700 / 0.700 | 0.400 / 0.400 | 0.300 / 0.300 |"
+
+
+def test_zarr_ssl_streams_masked_crops_from_train_acquisitions_only(tmp_path):
+    import importlib.util
+
+    from hwseg.train import datasets as D
+    spec = importlib.util.spec_from_file_location("ttr", ROOT / "tests" / "test_train.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    base, assets, split = m._strips(tmp_path)                                    # synthetic local OME-Zarr strips
+    acqs = D.train_acquisitions(assets, split, n=5)
+    noise = [{"name": "noise", "p": 1.0, "sigma": [0.05, 0.05]}]
+    kw = {"patch": (8, 16, 16), "levels": [0, 1, 2], "seed": 3, "base": str(base), "min_coverage": 0.5, "split": split}
+    ds = SSL.ZarrSSL(acqs, SSL_CFG, augment=noise, **kw)
+    items = [ds[i] for i in range(3)]
+    b = SSL.collate(items)
+    assert b["xa"].shape == (3, 1, 8, 16, 16) and b["targeta"].shape == b["w_maska"].shape == (3, 8, 16, 16)
+    hidden = b["w_maska"] > 0
+    assert hidden.any() and (b["xa"][:, 0][hidden] == 0).all()                  # hidden voxels are blanked
+    assert not torch.equal(b["xa"][:, 0][~hidden], b["targeta"][~hidden])       # noise on the input only
+    assert ds.label_mix()["ssl"]["source"] == "none"
+    again = SSL.ZarrSSL(acqs, SSL_CFG, augment=noise, **kw)[1]
+    np.testing.assert_array_equal(items[1]["xa"], again["xa"])                   # index-deterministic
+    held = [a for a in D.S.acquisitions(assets).values() if a["sub"] == "HOLD"]
+    with pytest.raises(ValueError, match="not train"):
+        SSL.ZarrSSL(held, SSL_CFG, base=str(base), split=split)
