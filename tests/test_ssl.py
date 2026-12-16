@@ -298,6 +298,7 @@ def test_ssl_and_init_config_validation_and_hashes(monkeypatch):
 def test_pretrain_resume_and_finetune_end_to_end(zbank, tmp_path):
     import json
 
+    from hwseg.train import ssl_report as R
     from hwseg.train.loop import EXIT_REQUEUE, latest_checkpoint, train
     quiet = {"log": lambda *a: None}
     cfg = zcfg(zbank, tmp_path, "run.id=straight", "train.max_eval_rows=4")
@@ -333,6 +334,14 @@ def test_pretrain_resume_and_finetune_end_to_end(zbank, tmp_path):
     assert fp["init"]["n_tensors"] > 0 and fp["label_mix"]["tissue"]["source"] == "program"
     ev = json.loads((fdir / "eval.json").read_text())["splits"]["heldout_slab"]
     assert ev["dense"]["kind"] == "consistency_not_accuracy"
+    grp = R.groups(fdir, torch.device("cpu"), log=lambda *a: None)["splits"]["heldout_slab"]
+    assert set(grp["by_stain"]) == {"YO"} and set(grp["by_level"]) <= set("0123456")
+    assert sum(v["n_views"] for v in grp["by_level"].values()) == 14
+    rows = R.rows_of(fdir)
+    assert {r["split"] for r in rows} == {"heldout_subject", "heldout_slab"} and rows[0]["init"] == "s-straight"
+    assert rows[0]["fraction"] == 0.5 and rows[0]["n_labelled_views"] == 7 and "by_stain" in rows[0]
+    R.figure([dict(r, init="scratch") for r in rows], tmp_path / "fig.png")
+    assert (tmp_path / "fig.png").stat().st_size > 1000
     other = tmp_path / "other.pt"                                               # same run id, other init: refused
     other.write_bytes(ck.read_bytes() + b"x")
     with pytest.raises(RuntimeError, match="differs in data"):
