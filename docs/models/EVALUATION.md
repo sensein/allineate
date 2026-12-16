@@ -31,10 +31,13 @@ Definitions used throughout:
   class except `background`, `bg`, `empty` and `none`, unless the model says otherwise.
 - **Objects**: 3-D connected components of an object class (cells, vessel segments), counted when their centroid lies in
   the region. **Density**: objects per mm^3 of data voxels, or per mm^2 for single-plane views.
-- **Gate quantity**: the density of the first object class for object models, otherwise the foreground fraction. This
-  is what `scripts/model_gates/content.py` compares. Pairs where both sides have none of it are counted as
+- **Gate quantity**: the density of the first object class for cell models, otherwise the foreground fraction
+  (vessels, regions; connected vessel segments merge at coarse levels). This is what `scripts/model_gates/content.py`
+  compares. Set it with `EvalModel(..., gate_quantity="density" | "fg_fraction")`. Pairs where both sides have none of it are counted as
   `both_empty` and left out of the ratios.
 - **IoU** of two empty masks is 1.0, as in content.py. Such cases are counted.
+- **log2 ratios** are capped at +-10. A quantity that vanishes (b = 0 < a) counts as -10 and one that appears
+  (a = 0 < b) as +10, so these pairs stay in the medians instead of being dropped.
 - View classifiers (such as hwseg.train's `tiny3d`, which outputs one class per view): scale and contrast report
   whether the predicted class stays the same (`same_top`) and the total-variation distance between the probability
   vectors. Empty-view behavior reports the probability on foreground classes.
@@ -134,7 +137,7 @@ python scripts/model_gates/report.py --apply   # needs a registry entry with id 
 
 | gate | harness source | passes when (thresholds from `demo/models/registry.json` `gates`) |
 |---|---|---|
-| detects_something | overview: every view outside the `empty` stratum | each has a non-empty result |
+| detects_something | overview: every view of the cortex and white-matter strata (tissue interior) | each has a non-empty result |
 | empty | empty family, synthetic kinds in `gates.empty.views` | worst foreground fraction <= `max_foreground_fraction` |
 | intensity | contrast family, transforms in `gates.intensity.transforms` (noise is reported but not gated) | min IoU >= `min_iou` and every ratio in `density_ratio` |
 | levels | scale family, adjacent level pairs within `--levels` | every ratio in `gates.levels.density_ratio` |

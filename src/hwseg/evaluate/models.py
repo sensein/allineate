@@ -51,10 +51,14 @@ class EvalModel:
     classes:        class names, in the order of the probability axis / label values
     background:     names of the classes that are not foreground (default: any of background / bg / empty / none)
     object_classes: names of countable classes (cells, vessel segments): connected components are counted as objects
+    gate_quantity:  what the registry's levels / intensity gates compare: "density" (objects per area or volume of the
+                    first object class; the default for models with object classes, e.g. cells) or "fg_fraction"
+                    (the default otherwise; use it for vessels, whose connected segments merge at coarse levels, as
+                    scripts/model_gates/content.py does)
     info:           free-form provenance (source file, sha256, config hash) copied into the report
     """
 
-    def __init__(self, fn, classes, name="model", background=None, object_classes=(), info=None):
+    def __init__(self, fn, classes, name="model", background=None, object_classes=(), info=None, gate_quantity=None):
         self.fn, self.classes, self.name = fn, [str(c) for c in classes], str(name)
         if len(self.classes) < 1:
             raise ValueError("a model needs at least one class name")
@@ -62,6 +66,9 @@ class EvalModel:
         self.background = [c for c in self.classes if c in bg]
         self.foreground = [c for c in self.classes if c not in self.background]
         self.object_classes = [c for c in object_classes if c in self.classes]
+        self.gate_quantity = gate_quantity or ("density" if self.object_classes else "fg_fraction")
+        if self.gate_quantity not in ("density", "fg_fraction") or (self.gate_quantity == "density" and not self.object_classes):
+            raise ValueError(f"gate_quantity {self.gate_quantity!r}: density needs object classes; else fg_fraction")
         self.info = dict(info or {})
 
     @property
@@ -70,7 +77,7 @@ class EvalModel:
 
     def describe(self) -> dict:
         return dict(name=self.name, classes=self.classes, background=self.background, foreground=self.foreground,
-                    object_classes=self.object_classes, info=self.info)
+                    object_classes=self.object_classes, gate_quantity=self.gate_quantity, info=self.info)
 
     def predict(self, volume, voxel_um) -> Output:
         v = np.ascontiguousarray(volume, np.float32)
@@ -297,7 +304,8 @@ def program_model(model_id, threshold=0.5) -> EvalModel:
     import hashlib
     info = dict(kind="program", id=model_id, sha256=hashlib.sha256(text.encode()).hexdigest(), threshold=threshold)
     objs = ["nucleus_soma"] if task == "cells" else (["vessel_segment"] if task == "vessels" else [])
-    return EvalModel(fn, PROGRAM_CLASSES[task], name=model_id, object_classes=objs, info=info)
+    return EvalModel(fn, PROGRAM_CLASSES[task], name=model_id, object_classes=objs, info=info,
+                     gate_quantity="density" if task == "cells" else "fg_fraction")
 
 
 # ------------------------------------------------------------------------------------------------------- built-ins

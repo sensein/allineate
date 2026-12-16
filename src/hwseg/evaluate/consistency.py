@@ -135,8 +135,19 @@ def _ratio(a, b):
     return float(b / a)
 
 
-def _log2(r):
-    return math.log2(r) if r is not None and r > 0 else float("nan")
+LOG2_CAP = 10.0   # |log2 ratio| reported for "vanished" (b = 0 < a) and "appeared" (a = 0 < b): a factor of 1024
+
+
+def log2_ratio(a, b):
+    """log2(b / a), capped at +-LOG2_CAP, so that pairs where the quantity vanishes or appears stay in the median
+    (as -cap / +cap) instead of being dropped; NaN when both are 0 or missing (vacuous, counted separately)."""
+    if a is None or b is None or (not a and not b):
+        return float("nan")
+    if not a:
+        return LOG2_CAP
+    if not b:
+        return -LOG2_CAP
+    return float(np.clip(math.log2(b / a), -LOG2_CAP, LOG2_CAP))
 
 
 def _in(r, lo, hi):
@@ -144,9 +155,10 @@ def _in(r, lo, hi):
 
 
 def gate_quantity(model):
-    """What the registry's levels / intensity gates compare: the density of the first object class for object models
-    (cells, vessels), otherwise the foreground fraction (as in scripts/model_gates/content.py)."""
-    return ("density", model.object_classes[0]) if model.object_classes else ("fg_fraction", None)
+    """What the registry's levels / intensity gates compare (``EvalModel.gate_quantity``): the density of the first
+    object class (cells), or the foreground fraction (vessels, regions), as in scripts/model_gates/content.py."""
+    q = getattr(model, "gate_quantity", None) or ("density" if model.object_classes else "fg_fraction")
+    return ("density", model.object_classes[0]) if q == "density" else ("fg_fraction", None)
 
 
 def _gate_value(s, q):
@@ -231,13 +243,13 @@ def _scale_aggregate(model, rows, unit, n_boot, seed):
     out["abs_fraction_diff"] = {c: ST.summary([r["abs_diff"][c] for r in rows], g, "median", n_boot, seed)
                                 for c in model.foreground}
     out["iou"] = {c: ST.summary([r["iou"][c] for r in rows], g, "median", n_boot, seed) for c in model.foreground}
-    out["log2_ratio"] = ST.summary([_log2(r["ratio"]) for r in rows], g, "median", n_boot, seed)
+    out["log2_ratio"] = ST.summary([log2_ratio(*r["gate_values"]) for r in rows], g, "median", n_boot, seed)
     out["in_range"] = ST.share([r["in_range"] for r in rows], g, n_boot, seed)
     out["both_empty"] = int(sum(r["both_empty"] for r in rows))
     out["no_ratio"] = int(sum((r["ratio"] is None) and not r["both_empty"] for r in rows))
     for c in model.object_classes:
-        dr = [_ratio(*r["density"][c]) for r in rows]
-        out.setdefault("density_log2_ratio", {})[c] = ST.summary([_log2(x) for x in dr], g, "median", n_boot, seed)
+        out.setdefault("density_log2_ratio", {})[c] = ST.summary([log2_ratio(*r["density"][c]) for r in rows], g,
+                                                                 "median", n_boot, seed)
     return out
 
 
@@ -294,6 +306,7 @@ def contrast_consistency(runner, views, names=None, unit="acquisition", n_boot=1
                 row["gate_iou"] = min(row["iou"].values()) if row["iou"] else None
                 row["changed"] = float(np.mean(a != b))
                 g0, gt = _gate_value(s0, q), _gate_value(summarize(ot, model, v), q)
+                row["gate_values"] = [g0, gt]
                 row["both_empty"] = not g0 and not gt
                 row["ratio"] = _ratio(g0, gt)
                 row["in_range"] = None if row["both_empty"] else _in(row["ratio"], *ratio_range)
@@ -315,7 +328,7 @@ def contrast_consistency(runner, views, names=None, unit="acquisition", n_boot=1
             a["share_iou_ok"] = ST.share([None if r["gate_iou"] is None else r["gate_iou"] >= min_iou for r in sel], g,
                                          n_boot, seed)
             a["changed"] = ST.summary([r["changed"] for r in sel], g, "median", n_boot, seed)
-            a["log2_ratio"] = ST.summary([_log2(r["ratio"]) for r in sel], g, "median", n_boot, seed)
+            a["log2_ratio"] = ST.summary([log2_ratio(*r["gate_values"]) for r in sel], g, "median", n_boot, seed)
             a["in_range"] = ST.share([r["in_range"] for r in sel], g, n_boot, seed)
             rs = [r["ratio"] for r in sel if r["ratio"] is not None]
             a["ratio_range"] = [min(rs), max(rs)] if rs else None
@@ -478,7 +491,8 @@ def _ref_aggregate(rm, pairs, objs, rows, skipped, unit, n_boot, seed):
             ob = [r["objects"][k] for r in rows]
             a.setdefault("objects", {})[k] = dict(
                 f1=ST.summary([np.nan if o["f1"] is None else o["f1"] for o in ob], g, "median", n_boot, seed),
-                log2_count_ratio=ST.summary([_log2(o["count_ratio"]) for o in ob], g, "median", n_boot, seed))
+                log2_count_ratio=ST.summary([log2_ratio(o["n_reference"], o["n_model"]) for o in ob], g, "median",
+                                            n_boot, seed))
     a["rows"] = rows
     return a
 
@@ -535,11 +549,11 @@ def _centre_label(lab, voxel_um, k, box_um=100.0):
 # ------------------------------------------------------------------------------------------------ overview
 
 
-def overview(runner, views, unit="acquisition", n_boot=1000, seed=0) -> dict:
+def overview(runner, views, unit="acquisition", n_boot=1000, detect_strata=("cortex", "white_matter"), seed=0) -> dict:
     """What the model outputs on the original views, per pyramid level and per stratum: median foreground fraction
     (view classifiers: probability on foreground classes), the share of views with a non-empty result, and object
-    densities. ``detects_something`` lists views outside the ``empty`` stratum with an empty result (the registry's
-    'detects something' gate requires none)."""
+    densities. ``detects_something`` lists views of the ``detect_strata`` (tissue interior, where every task has
+    something to find) with an empty result; the registry's 'detects something' gate requires none."""
     model = runner.model
     rows = []
     for v in views:
@@ -567,10 +581,11 @@ def overview(runner, views, unit="acquisition", n_boot=1000, seed=0) -> dict:
 
     levels = sorted({r["level"] for r in rows if r["level"] is not None})
     tissues = sorted({str(r["tissue"]) for r in rows})
-    missing = [r["view"] for r in rows if not r["nonempty"] and r["tissue"] != "empty"]
+    tissue = [r for r in rows if r["tissue"] in detect_strata]
+    missing = [r["view"] for r in tissue if not r["nonempty"]]
     return dict(kind="overview", status="ok", n_views=len(rows), timing=runner.timing(),
                 by_level={str(lv): agg([r for r in rows if r["level"] == lv]) for lv in levels},
                 by_tissue={t: agg([r for r in rows if str(r["tissue"]) == t]) for t in tissues},
-                detects_something=dict(views=sum(r["tissue"] != "empty" for r in rows), empty_results=len(missing),
+                detects_something=dict(strata=list(detect_strata), views=len(tissue), empty_results=len(missing),
                                        first_empty=missing[:10]),
                 rows=rows)

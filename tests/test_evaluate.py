@@ -434,6 +434,7 @@ def test_program_reference_model_on_the_public_sample():
     vs = [v for v in V.load_public_sample() if v.level in (0, 1) and v.meta["stain"] == "LEC"][:4]
     ref = M.resolve("program:hier_vessels")
     assert ref.classes == ["background", "vessel_segment"] and ref.object_classes == ["vessel_segment"]
+    assert ref.gate_quantity == "fg_fraction" and M.log_blobs().gate_quantity == "density"
     r = K.reference_agreement(K.Runner(M.otsu_tissue()), [K.Runner(ref)], vs, n_boot=20)
     agg = r["references"]["hier_vessels"]
     assert agg["n"] == 4 and agg["fg_dice"]["est"] is not None and agg["class_pairs"] == []

@@ -7,13 +7,13 @@ Mapping to the registry gates (thresholds from ``demo/models/registry.json`` ``g
 
 | gate | harness source | pass when |
 |---|---|---|
-| detects_something | overview: views outside the ``empty`` stratum | every one has a non-empty result |
+| detects_something | overview: views of the cortex and white-matter strata | every one has a non-empty result |
 | empty | empty family, synthetic kinds in ``gates.empty.views`` | worst foreground fraction <= max_foreground_fraction |
 | intensity | contrast family, transforms in ``gates.intensity.transforms`` | min IoU >= min_iou and every ratio in range |
 | levels | scale family, adjacent level pairs | every ratio of the gate quantity in ``gates.levels.density_ratio`` |
 
-The gate quantity is the object density of the model's first object class (cells, vessels) or the foreground fraction
-(as in content.py); pairs or transforms where both sides are empty are left out (they are vacuous), and listed.
+The gate quantity is the object density of the model's first object class (cells) or the foreground fraction (vessels,
+regions), as in content.py (``EvalModel.gate_quantity``); pairs or transforms where both sides are empty are left out (they are vacuous), and listed.
 """
 from __future__ import annotations
 
@@ -172,6 +172,10 @@ def ci(s, nd=3):
     return f"{fmt(s['est'], nd)} [{fmt(s['lo'], nd)}, {fmt(s['hi'], nd)}]"
 
 
+def _clusters(n):
+    return f"{n} cluster{'s' if n != 1 else ''}"
+
+
 def headline(report) -> list[dict]:
     """The few numbers a card shows: family, quantity, value with CI, n."""
     f, rows = report["families"], []
@@ -181,12 +185,12 @@ def headline(report) -> list[dict]:
         a = sc["adjacent"]
         if "same_top" in a:
             rows.append(dict(family="scale", what="adjacent levels: same predicted class at the same centre (share)",
-                             value=ci(a["same_top"]), n=f"{a['n']} pairs ({a['n_clusters']} clusters)"))
+                             value=ci(a["same_top"]), n=f"{a['n']} pairs ({_clusters(a['n_clusters'])})"))
         else:
             q = sc["settings"]["gate_quantity"]
             qn = f"{q[1]} density" if q[0] == "density" else "foreground fraction"
             rows.append(dict(family="scale", what=f"adjacent levels: log2 ratio of {qn} (median; 0 = same)",
-                             value=ci(a["log2_ratio"]), n=f"{a['n']} pairs ({a['n_clusters']} clusters)"))
+                             value=ci(a["log2_ratio"]), n=f"{a['n']} pairs ({_clusters(a['n_clusters'])})"))
             rows.append(dict(family="scale", what=f"adjacent levels: ratio inside {sc['settings']['ratio_range']} (share)",
                              value=ci(a["in_range"]), n=f"{a['n'] - a['both_empty']} non-empty pairs"))
             for c, s in a["iou"].items():
@@ -517,8 +521,8 @@ def _overview_html(ov):
     return ("<h2>Model output overview</h2>" + _table(["level", "views", "foreground fraction (median)", "non-empty (share)",
                                                          "object density (median)"], rows)
             + f"<p class='note'>{t['calls']} model calls, median {fmt(t['median_seconds'])} s per call. "
-              f"Views outside the empty stratum with an empty result: {ov['detects_something']['empty_results']} of "
-              f"{ov['detects_something']['views']}.</p>")
+              f"Views of the {' / '.join(ov['detects_something']['strata'])} strata with an empty result: "
+              f"{ov['detects_something']['empty_results']} of {ov['detects_something']['views']}.</p>")
 
 
 def render_html(report) -> str:
@@ -597,8 +601,8 @@ def gate_content(report, gates=None) -> dict:
     lrs = [r["ratio"] for r in l_rows]
     llo, lhi = gates["levels"]["density_ratio"]
     fin = [d for d in drs if d is not None]
-    g = {"detects_something": {"pass": nonempty, "detail": f"{ds['views'] - ds['empty_results']} of {ds['views']} views outside the "
-                                                            "empty stratum have a non-empty result (hwseg.evaluate)"},
+    g = {"detects_something": {"pass": nonempty, "detail": f"{ds['views'] - ds['empty_results']} of {ds['views']} views of the "
+                                                            f"{' / '.join(ds['strata'])} strata have a non-empty result (hwseg.evaluate)"},
          "empty": {"pass": e_max is not None and e_max <= gates["empty"]["max_foreground_fraction"], "worst_foreground_fraction": e_max,
                    "threshold": gates["empty"]["max_foreground_fraction"], "views": len(e_rows)},
          "intensity": {"pass": bool(nonempty and ious and min(ious) >= gates["intensity"]["min_iou"]
