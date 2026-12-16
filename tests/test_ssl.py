@@ -363,3 +363,28 @@ def test_pretrain_resume_and_finetune_end_to_end(zbank, tmp_path):
     other.write_bytes(ck.read_bytes() + b"x")
     with pytest.raises(RuntimeError, match="differs in data"):
         train(zcfg(zbank, tmp_path, *ft_over[:-4], f"init.checkpoint={other}", *ft_over[-3:]), **quiet)
+
+
+def test_report_tables_keep_sweep_transfer_and_frozen_runs_apart():
+    from hwseg.train import ssl_report as R
+
+    def row(init, split, fraction=1.0, stains=(), frozen=(), tissue=0.5):
+        by_stain = {s: {"tissue_dice": tissue + (0.1 if s == "YO" else 0.0), "nuclei_dice": None if s == "LEC" else 0.4}
+                    for s in ("LEC", "NN", "YO")}
+        return {"run": f"{init}-{fraction}", "init": init, "fraction": fraction, "label_seed": 0, "label_stains": list(stains),
+                "label_levels": [], "frozen": list(frozen), "n_labelled_views": int(2940 * fraction), "split": split,
+                "tissue_dice": tissue, "nuclei_dice": 0.4, "nuclei_instance_f1": 0.3, "contrast_tissue_dice": 0.9,
+                "scale_tissue_fraction_diff": 0.05, "by_stain": by_stain, "by_level": {}}
+    splits = ("heldout_subject", "heldout_slab")
+    rows = [row(i, sp) for i in ("scratch", "ssl-mae") for sp in splits]
+    rows += [row("scratch", sp, stains=["YO"], tissue=0.2) for sp in splits]
+    rows += [row("ssl-mae", sp, fraction=0.1, frozen=["enc"], tissue=0.7) for sp in splits]
+    assert len(R._sweep(rows)) == 4
+    md = R.markdown(rows).splitlines()
+    assert md[2].startswith("| 2940 (100%) | from scratch | 1 | 0.500 / 0.500")
+    head = next(line for line in md if "unseen stains" in line)
+    assert "(LEC, NN)" in head and "seen (YO)" in head
+    yo = next(line for line in md if line.startswith("| stains YO"))
+    assert yo.split(" | ")[1:4] == ["from scratch", "0.200", "0.300"]               # unseen LEC, NN; seen YO
+    assert sum(line.startswith("| all (reference)") for line in md) == 2
+    assert md[-1] == "| 294 (10%) | MAE, enc frozen | 0.700 / 0.700 | 0.400 / 0.400 | 0.300 / 0.300 |"
