@@ -9,6 +9,9 @@ This guide describes the page as it is on `main` in December 2026. The project i
 ([plan](../refactor/PLAN.md)). Several features in the plan are not built yet; they are listed at the end under
 [Not built yet](#not-built-yet).
 
+The screenshots were taken on 2026-12-16 from `main`, in headless Chromium with software WebGPU (SwiftShader) and a
+1440 x 900 window.
+
 ## Contents
 
 - [Open the viewer](#open-the-viewer)
@@ -53,6 +56,11 @@ The page has three parts:
   The layer panel holds the display sliders (see below).
 
 On a narrow window (under 820 px) the sidebar moves above the viewer.
+
+![The page after it opens: the banner at the top, the sidebar on the left, and Neuroglancer with the image layer's
+display sliders on the right. Subject MITU01, stain YO, sample 90, whole slab.](img/overview.jpg)
+
+![The banner, expanded: running tasks (here none) and the log.](img/banner.png)
 
 ## Navigate
 
@@ -114,6 +122,9 @@ You can also open a dataset from the address bar: `?stain=NN&sub=MITU01&sample=9
 | **Segmentation opacity** | Opacity of the result layers (default 55%). |
 | **Regenerate segmentations** | Computes the result layers again from the parameters stored in each layer. |
 
+<img src="img/models.png" width="320" alt="The model controls with experimental models shown: the orange warning, the
+selected experimental model and its note.">
+
 **Which models are listed.** A model reaches the menu only when every acceptance gate passes. The gates check that a run
 covers the whole field of view at every zoom the viewer accepts, that nothing appears on empty, flat, dark or saturated
 views, that results stay about the same when brightness, contrast, gamma or the pyramid level change, and that a view
@@ -126,6 +137,9 @@ id each, vessels get class labels, region models get tissue, white-matter and de
 hidden annotation layer, `hwseg detections`, with each cell's center and extent. Switch it on in the layer bar. A new run
 replaces the previous `hwseg` layers. Labels are computed in your browser and kept in memory. Reloading the page drops
 them, unless you copied a link first.
+
+![The stable region model on the whole slab: tissue, depth bands and white matter as a segmentation layer over the image.
+Software WebGPU took 75 s.](img/model-run.jpg)
 
 **Zoom.** The hierarchical models accept any zoom. Some experimental programs need a field of view of a few millimeters
 and stop with *zoom in first* on coarser views. If your GPU allows smaller buffers than the reference GPU, a large view
@@ -190,6 +204,9 @@ await ng.annotations([[v.plane, 10, 10]], view=v, radii_um=20)  # ellipsoids at 
 A Python segmentation layer keeps its code and the view it was computed on, so a shared link can rebuild it (next
 section).
 
+![The blob demo at about 6 um per screen pixel: the output under the buttons, and two new layers, the blob labels and the
+blob centers (green).](img/python.jpg)
+
 ## Share a view
 
 **Copy link to this view** copies a link to the clipboard. The link holds:
@@ -217,6 +234,14 @@ When you open a link:
 
 For a retired or unknown model, the link's *re-run when the view settles* setting is also switched off.
 
+<img src="img/link-python.jpg" width="750" alt="A link with a Python layer, after the dialog was cancelled: the code from
+the link is in the editor, the panel says it has not been run, and the banner asks for review.">
+
+**Known problem: result layers from a link can stay empty.** In our tests (December 2026), a link opened in a fresh
+browser listed its result layers but showed no labels, and a Python layer did not ask for approval. The page was not
+ready for the first requests that Neuroglancer made. Wait until the banner says `ready`, then click
+**Regenerate segmentations**. Model layers are then computed, and a Python layer shows its dialog first.
+
 ## Not built yet
 
 These features are in the plan and tracked as issues. None of them exists on the page today.
@@ -243,5 +268,10 @@ in a copied link as part of its state. We have not tested them, and nothing else
 - **Run is greyed out:** no model is selected, *None (image only)* is selected, or the viewer has not finished loading.
 - **Bright bands where strips overlap**, and no model results: the service worker is not running (see
   [Open the viewer](#open-the-viewer)).
+- **The region model finished but nothing shows.** The region model labels one plane of a coarse pyramid level. At
+  some depths it labels the plane next to the one on the screen, a known bug. The first view after the page opens is
+  one of them. Move a few dozen planes in z (Shift + mouse wheel) and run again.
+- **A shared link shows layer names but no results**: click **Regenerate segmentations** (see
+  [Share a view](#share-a-view)).
 - **Report a problem** as an issue on [GitHub](https://github.com/sensein/allineate/issues). Include the link from
   **Copy link to this view**, your browser and its version, and the banner log.

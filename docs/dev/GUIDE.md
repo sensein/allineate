@@ -111,6 +111,9 @@ into the checkout. The recipe is under "Dev loop" in [ARCHITECTURE.md](ARCHITECT
 
 Commit generated files together with their sources. CI checks the first two rows.
 
+`demo/py/hwseg/` is copied into the site, but the hook does not load it into Pyodide, so `import hwseg` fails in the
+page's Python (checked in a headless run, December 2026). Code for the page uses `ng` and `ng.util`.
+
 ## Run the page locally
 
 ```bash
