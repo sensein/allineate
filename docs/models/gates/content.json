@@ -1,0 +1,1857 @@
+{
+ "fable_blobs_v2": {
+  "strip": "YO 90 strip 6 (1764d98c-6cdf-43f1-b2bc-382354e32f0b)",
+  "views": [
+   {
+    "at_level0_zyx": [
+     1024,
+     1072,
+     30832
+    ],
+    "level": 0,
+    "shape": [
+     7,
+     192,
+     192
+    ],
+    "density": 607.2392756919751,
+    "fg": {
+     "seg": 0.13484700520833334
+    },
+    "empty": {
+     "zeros": 0.0,
+     "flat": 0.0,
+     "dark": 0.1101345486111111,
+     "saturated": 0.08683268229166667
+    },
+    "intensity": {
+     "gain x0.25": {
+      "iou": 0.9991958182549256,
+      "density_ratio": 1.0
+     },
+     "gain x4": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 0.5": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 2": {
+      "iou": 0.9993967424090087,
+      "density_ratio": 1.0
+     },
+     "logc 0.5": {
+      "iou": 0.9997988736926791,
+      "density_ratio": 1.0
+     },
+     "logc 2": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     }
+    },
+    "levels": [
+     {
+      "levels": [
+       0,
+       1
+      ],
+      "density": [
+       587.5331934279326,
+       341.57209257673594
+      ],
+      "ratio": 0.5813664596273291
+     }
+    ]
+   },
+   {
+    "at_level0_zyx": [
+     1024,
+     464,
+     34352
+    ],
+    "level": 0,
+    "shape": [
+     7,
+     192,
+     192
+    ],
+    "density": 487.5430723103838,
+    "fg": {
+     "seg": 0.14501953125
+    },
+    "empty": {
+     "zeros": 0.0,
+     "flat": 0.0,
+     "dark": 0.12904188368055555,
+     "saturated": 0.09874131944444445
+    },
+    "intensity": {
+     "gain x0.25": {
+      "iou": 0.9998129442573886,
+      "density_ratio": 1.0
+     },
+     "gain x4": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 0.5": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 2": {
+      "iou": 0.99943904263276,
+      "density_ratio": 1.0
+     },
+     "logc 0.5": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "logc 2": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     }
+    },
+    "levels": [
+     {
+      "levels": [
+       0,
+       1
+      ],
+      "density": [
+       553.9598680891936,
+       361.27817484077843
+      ],
+      "ratio": 0.6521739130434783
+     }
+    ]
+   },
+   {
+    "at_level0_zyx": [
+     1024,
+     400,
+     36752
+    ],
+    "level": 0,
+    "shape": [
+     7,
+     192,
+     192
+    ],
+    "density": 724.0160594788933,
+    "fg": {
+     "seg": 0.1372341579861111
+    },
+    "empty": {
+     "zeros": 0.0,
+     "flat": 0.0,
+     "dark": 0.11482747395833333,
+     "saturated": 0.07430013020833333
+    },
+    "intensity": {
+     "gain x0.25": {
+      "iou": 0.9992097984986171,
+      "density_ratio": 1.0
+     },
+     "gain x4": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 0.5": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 2": {
+      "iou": 0.999802371541502,
+      "density_ratio": 1.0
+     },
+     "logc 0.5": {
+      "iou": 0.9996048211815847,
+      "density_ratio": 1.0
+     },
+     "logc 2": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     }
+    },
+    "levels": [
+     {
+      "levels": [
+       0,
+       1
+      ],
+      "density": [
+       742.2624319455994,
+       343.03180237407247
+      ],
+      "ratio": 0.46214355948869223
+     }
+    ]
+   },
+   {
+    "at_level0_zyx": [
+     1024,
+     1424,
+     39056
+    ],
+    "level": 0,
+    "shape": [
+     7,
+     192,
+     192
+    ],
+    "density": 811.598647319082,
+    "fg": {
+     "seg": 0.13639322916666666
+    },
+    "empty": {
+     "zeros": 0.0,
+     "flat": 0.0,
+     "dark": 0.11387803819444445,
+     "saturated": 0.07354058159722222
+    },
+    "intensity": {
+     "gain x0.25": {
+      "iou": 0.9992046132431895,
+      "density_ratio": 1.0
+     },
+     "gain x4": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 0.5": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 2": {
+      "iou": 0.9992047713717693,
+      "density_ratio": 1.0
+     },
+     "logc 0.5": {
+      "iou": 0.9996023066215948,
+      "density_ratio": 1.0
+     },
+     "logc 2": {
+      "iou": 0.9998011137629276,
+      "density_ratio": 1.0
+     }
+    },
+    "levels": [
+     {
+      "levels": [
+       0,
+       1
+      ],
+      "density": [
+       808.6792277244091,
+       348.87064156341836
+      ],
+      "ratio": 0.4314079422382672
+     }
+    ]
+   },
+   {
+    "at_level0_zyx": [
+     1024,
+     976,
+     41744
+    ],
+    "level": 0,
+    "shape": [
+     7,
+     192,
+     192
+    ],
+    "density": 505.05958987842155,
+    "fg": {
+     "seg": 0.14271375868055555
+    },
+    "empty": {
+     "zeros": 0.0,
+     "flat": 0.0,
+     "dark": 0.1267632378472222,
+     "saturated": 0.10468207465277778
+    },
+    "intensity": {
+     "gain x0.25": {
+      "iou": 0.9990501519756839,
+      "density_ratio": 1.0
+     },
+     "gain x4": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 0.5": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 2": {
+      "iou": 0.998670465337132,
+      "density_ratio": 1.0
+     },
+     "logc 0.5": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "logc 2": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     }
+    },
+    "levels": [
+     {
+      "levels": [
+       0,
+       1
+      ],
+      "density": [
+       434.26366470760235,
+       316.0271711233476
+      ],
+      "ratio": 0.7277310924369749
+     }
+    ]
+   }
+  ],
+  "gates": {
+   "detects_something": {
+    "pass": true,
+    "detail": "every reference view has a non-empty result (otherwise the other gates are vacuous)"
+   },
+   "empty": {
+    "pass": false,
+    "worst_foreground_fraction": 0.12904188368055555,
+    "threshold": 0.001
+   },
+   "intensity": {
+    "pass": true,
+    "min_iou": 0.998670465337132,
+    "density_ratio_range": [
+     1.0,
+     1.0
+    ],
+    "thresholds": {
+     "min_iou": 0.5,
+     "density_ratio": [
+      0.67,
+      1.5
+     ]
+    }
+   },
+   "levels": {
+    "pass": false,
+    "ratios": [
+     0.5813664596273291,
+     0.6521739130434783,
+     0.46214355948869223,
+     0.4314079422382672,
+     0.7277310924369749
+    ],
+    "threshold": [
+     0.5,
+     2.0
+    ]
+   }
+  },
+  "cpu_seconds_per_view_python": 0.09704113006591797,
+  "pass": false,
+  "wall_seconds": 26.8476243019104
+ },
+ "fable_vessels_v2": {
+  "strip": "LEC 150 strip 5 (36e6018a-b9cc-4969-b29b-b75935f97c82)",
+  "views": [
+   {
+    "at_level0_zyx": [
+     1024,
+     1008,
+     26576
+    ],
+    "level": 0,
+    "shape": [
+     5,
+     192,
+     192
+    ],
+    "density": 0.08026801215277778,
+    "fg": {
+     "seg": 0.08026801215277778
+    },
+    "empty": {
+     "zeros": 0.0,
+     "flat": 0.0,
+     "dark": 0.04931640625,
+     "saturated": 0.029541015625
+    },
+    "intensity": {
+     "gain x0.25": {
+      "iou": 0.9959514170040485,
+      "density_ratio": 0.999324095978371
+     },
+     "gain x4": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 0.5": {
+      "iou": 0.9986495611073599,
+      "density_ratio": 1.0006759040216289
+     },
+     "gamma 2": {
+      "iou": 0.9956199460916442,
+      "density_ratio": 1.0016897600540722
+     },
+     "logc 0.5": {
+      "iou": 0.9979750253121836,
+      "density_ratio": 1.0006759040216289
+     },
+     "logc 2": {
+      "iou": 0.9996621621621622,
+      "density_ratio": 1.0003379520108147
+     }
+    },
+    "levels": [
+     {
+      "levels": [
+       0,
+       1
+      ],
+      "density": [
+       0.07200792100694445,
+       0.07145182291666667
+      ],
+      "ratio": 0.9922772650216614
+     }
+    ]
+   },
+   {
+    "at_level0_zyx": [
+     1024,
+     1808,
+     26960
+    ],
+    "level": 0,
+    "shape": [
+     5,
+     192,
+     192
+    ],
+    "density": 0.07427300347222222,
+    "fg": {
+     "seg": 0.07427300347222222
+    },
+    "empty": {
+     "zeros": 0.0,
+     "flat": 0.0,
+     "dark": 0.051106770833333336,
+     "saturated": 0.019666883680555556
+    },
+    "intensity": {
+     "gain x0.25": {
+      "iou": 0.9959883296863603,
+      "density_ratio": 0.9989043097151206
+     },
+     "gain x4": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 0.5": {
+      "iou": 0.8473553425630103,
+      "density_ratio": 0.9006574141709277
+     },
+     "gamma 2": {
+      "iou": 0.9989051094890511,
+      "density_ratio": 1.0003652300949597
+     },
+     "logc 0.5": {
+      "iou": 0.8466997870830376,
+      "density_ratio": 0.9006574141709277
+     },
+     "logc 2": {
+      "iou": 0.9985406785844583,
+      "density_ratio": 1.0007304601899196
+     }
+    },
+    "levels": [
+     {
+      "levels": [
+       0,
+       1
+      ],
+      "density": [
+       0.07337782118055555,
+       0.06920030381944445
+      ],
+      "ratio": 0.9430683918669132
+     }
+    ]
+   },
+   {
+    "at_level0_zyx": [
+     1024,
+     1872,
+     27312
+    ],
+    "level": 0,
+    "shape": [
+     5,
+     192,
+     192
+    ],
+    "density": 0.058349609375,
+    "fg": {
+     "seg": 0.058349609375
+    },
+    "empty": {
+     "zeros": 0.0,
+     "flat": 0.0,
+     "dark": 0.07823350694444445,
+     "saturated": 0.012613932291666666
+    },
+    "intensity": {
+     "gain x0.25": {
+      "iou": 0.99907019990702,
+      "density_ratio": 0.99907019990702
+     },
+     "gain x4": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 0.5": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 2": {
+      "iou": 0.9995353159851301,
+      "density_ratio": 1.00046490004649
+     },
+     "logc 0.5": {
+      "iou": 0.99907019990702,
+      "density_ratio": 0.99907019990702
+     },
+     "logc 2": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     }
+    },
+    "levels": [
+     {
+      "levels": [
+       0,
+       1
+      ],
+      "density": [
+       0.011990017361111112,
+       0.006076388888888889
+      ],
+      "ratio": 0.5067873303167421
+     }
+    ]
+   },
+   {
+    "at_level0_zyx": [
+     1024,
+     1232,
+     27664
+    ],
+    "level": 0,
+    "shape": [
+     5,
+     192,
+     192
+    ],
+    "density": 0.08265516493055555,
+    "fg": {
+     "seg": 0.08265516493055555
+    },
+    "empty": {
+     "zeros": 0.0,
+     "flat": 0.0,
+     "dark": 0.03811306423611111,
+     "saturated": 0.020480685763888888
+    },
+    "intensity": {
+     "gain x0.25": {
+      "iou": 0.9977064220183486,
+      "density_ratio": 1.0009845749917954
+     },
+     "gain x4": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 0.5": {
+      "iou": 0.8641701047286575,
+      "density_ratio": 0.927797833935018
+     },
+     "gamma 2": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "logc 0.5": {
+      "iou": 0.8642131979695431,
+      "density_ratio": 0.9284542172628815
+     },
+     "logc 2": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     }
+    },
+    "levels": [
+     {
+      "levels": [
+       0,
+       1
+      ],
+      "density": [
+       0.08232964409722222,
+       0.0907931857638889
+      ],
+      "ratio": 1.1028006589785833
+     }
+    ]
+   },
+   {
+    "at_level0_zyx": [
+     1024,
+     1040,
+     28048
+    ],
+    "level": 0,
+    "shape": [
+     5,
+     192,
+     192
+    ],
+    "density": 0.0693088107638889,
+    "fg": {
+     "seg": 0.0693088107638889
+    },
+    "empty": {
+     "zeros": 0.0,
+     "flat": 0.0,
+     "dark": 0.026448567708333332,
+     "saturated": 0.015299479166666666
+    },
+    "intensity": {
+     "gain x0.25": {
+      "iou": 0.9976553341148886,
+      "density_ratio": 1.0007827788649704
+     },
+     "gain x4": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 0.5": {
+      "iou": 0.8362682652678906,
+      "density_ratio": 0.9181996086105675
+     },
+     "gamma 2": {
+      "iou": 0.9996087636932708,
+      "density_ratio": 1.0003913894324852
+     },
+     "logc 0.5": {
+      "iou": 0.8380809595202399,
+      "density_ratio": 0.9193737769080234
+     },
+     "logc 2": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     }
+    },
+    "levels": [
+     {
+      "levels": [
+       0,
+       1
+      ],
+      "density": [
+       0.045450846354166664,
+       0.04123263888888889
+      ],
+      "ratio": 0.9071918830199941
+     }
+    ]
+   }
+  ],
+  "gates": {
+   "detects_something": {
+    "pass": true,
+    "detail": "every reference view has a non-empty result (otherwise the other gates are vacuous)"
+   },
+   "empty": {
+    "pass": false,
+    "worst_foreground_fraction": 0.07823350694444445,
+    "threshold": 0.001
+   },
+   "intensity": {
+    "pass": true,
+    "min_iou": 0.8362682652678906,
+    "density_ratio_range": [
+     0.9006574141709277,
+     1.0016897600540722
+    ],
+    "thresholds": {
+     "min_iou": 0.5,
+     "density_ratio": [
+      0.67,
+      1.5
+     ]
+    }
+   },
+   "levels": {
+    "pass": true,
+    "ratios": [
+     0.9922772650216614,
+     0.9430683918669132,
+     0.5067873303167421,
+     1.1028006589785833,
+     0.9071918830199941
+    ],
+    "threshold": [
+     0.5,
+     2.0
+    ]
+   }
+  },
+  "cpu_seconds_per_view_python": 0.17858576774597168,
+  "pass": false,
+  "wall_seconds": 28.980653285980225
+ },
+ "hier_cells": {
+  "strip": "YO 90 strip 6 (1764d98c-6cdf-43f1-b2bc-382354e32f0b)",
+  "views": [
+   {
+    "at_level0_zyx": [
+     1024,
+     1072,
+     30832
+    ],
+    "level": 0,
+    "shape": [
+     7,
+     192,
+     192
+    ],
+    "density": 385.36338649683034,
+    "fg": {
+     "seg": 0.022271050347222224
+    },
+    "empty": {
+     "zeros": 0.0,
+     "flat": 0.0,
+     "dark": 0.0,
+     "saturated": 0.0
+    },
+    "intensity": {
+     "gain x0.25": {
+      "iou": 0.9987819732034104,
+      "density_ratio": 1.0
+     },
+     "gain x4": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 0.5": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 2": {
+      "iou": 0.997563946406821,
+      "density_ratio": 1.0
+     },
+     "logc 0.5": {
+      "iou": 0.9987819732034104,
+      "density_ratio": 1.0
+     },
+     "logc 2": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     }
+    },
+    "levels": [
+     {
+      "levels": [
+       0,
+       1
+      ],
+      "density": [
+       396.3112099768539,
+       213.8474853097941
+      ],
+      "ratio": 0.5395948434622468
+     }
+    ]
+   },
+   {
+    "at_level0_zyx": [
+     1024,
+     464,
+     34352
+    ],
+    "level": 0,
+    "shape": [
+     7,
+     192,
+     192
+    ],
+    "density": 344.49151217140894,
+    "fg": {
+     "seg": 0.024251302083333332
+    },
+    "empty": {
+     "zeros": 0.0,
+     "flat": 0.0,
+     "dark": 0.0,
+     "saturated": 0.0
+    },
+    "intensity": {
+     "gain x0.25": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gain x4": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 0.5": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 2": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "logc 0.5": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "logc 2": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     }
+    },
+    "levels": [
+     {
+      "levels": [
+       0,
+       1
+      ],
+      "density": [
+       373.6857081181385,
+       216.76690490446705
+      ],
+      "ratio": 0.580078125
+     }
+    ]
+   },
+   {
+    "at_level0_zyx": [
+     1024,
+     400,
+     36752
+    ],
+    "level": 0,
+    "shape": [
+     7,
+     192,
+     192
+    ],
+    "density": 563.4479817718807,
+    "fg": {
+     "seg": 0.023220486111111112
+    },
+    "empty": {
+     "zeros": 0.0,
+     "flat": 0.0,
+     "dark": 0.0,
+     "saturated": 0.0
+    },
+    "intensity": {
+     "gain x0.25": {
+      "iou": 0.9976689976689976,
+      "density_ratio": 1.0
+     },
+     "gain x4": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 0.5": {
+      "iou": 0.9988331388564761,
+      "density_ratio": 1.0
+     },
+     "gamma 2": {
+      "iou": 0.9988331388564761,
+      "density_ratio": 1.0
+     },
+     "logc 0.5": {
+      "iou": 0.9976689976689976,
+      "density_ratio": 1.0
+     },
+     "logc 2": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     }
+    },
+    "levels": [
+     {
+      "levels": [
+       0,
+       1
+      ],
+      "density": [
+       615.2676795773257,
+       194.87125794441988
+      ],
+      "ratio": 0.3167259786476868
+     }
+    ]
+   },
+   {
+    "at_level0_zyx": [
+     1024,
+     1424,
+     39056
+    ],
+    "level": 0,
+    "shape": [
+     7,
+     192,
+     192
+    ],
+    "density": 610.158695286648,
+    "fg": {
+     "seg": 0.025336371527777776
+    },
+    "empty": {
+     "zeros": 0.0,
+     "flat": 0.0,
+     "dark": 0.0,
+     "saturated": 0.0
+    },
+    "intensity": {
+     "gain x0.25": {
+      "iou": 0.9946695095948828,
+      "density_ratio": 1.0
+     },
+     "gain x4": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 0.5": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 2": {
+      "iou": 0.9978632478632479,
+      "density_ratio": 1.0
+     },
+     "logc 0.5": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "logc 2": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     }
+    },
+    "levels": [
+     {
+      "levels": [
+       0,
+       1
+      ],
+      "density": [
+       614.5378246786574,
+       172.24575608570447
+      ],
+      "ratio": 0.28028503562945367
+     }
+    ]
+   },
+   {
+    "at_level0_zyx": [
+     1024,
+     976,
+     41744
+    ],
+    "level": 0,
+    "shape": [
+     7,
+     192,
+     192
+    ],
+    "density": 405.799323659541,
+    "fg": {
+     "seg": 0.030924479166666668
+    },
+    "empty": {
+     "zeros": 0.0,
+     "flat": 0.0,
+     "dark": 0.0,
+     "saturated": 0.0
+    },
+    "intensity": {
+     "gain x0.25": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gain x4": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 0.5": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 2": {
+      "iou": 0.9991235758106923,
+      "density_ratio": 1.0
+     },
+     "logc 0.5": {
+      "iou": 0.9991235758106923,
+      "density_ratio": 1.0
+     },
+     "logc 2": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     }
+    },
+    "levels": [
+     {
+      "levels": [
+       0,
+       1
+      ],
+      "density": [
+       284.6434104806133,
+       225.52516368848592
+      ],
+      "ratio": 0.7923076923076924
+     }
+    ]
+   }
+  ],
+  "gates": {
+   "detects_something": {
+    "pass": true,
+    "detail": "every reference view has a non-empty result (otherwise the other gates are vacuous)"
+   },
+   "empty": {
+    "pass": true,
+    "worst_foreground_fraction": 0.0,
+    "threshold": 0.001
+   },
+   "intensity": {
+    "pass": true,
+    "min_iou": 0.9946695095948828,
+    "density_ratio_range": [
+     1.0,
+     1.0
+    ],
+    "thresholds": {
+     "min_iou": 0.5,
+     "density_ratio": [
+      0.67,
+      1.5
+     ]
+    }
+   },
+   "levels": {
+    "pass": false,
+    "ratios": [
+     0.5395948434622468,
+     0.580078125,
+     0.3167259786476868,
+     0.28028503562945367,
+     0.7923076923076924
+    ],
+    "threshold": [
+     0.5,
+     2.0
+    ]
+   }
+  },
+  "cpu_seconds_per_view_python": 0.6804413795471191,
+  "pass": false,
+  "wall_seconds": 68.57760524749756
+ },
+ "hier_vessels": {
+  "strip": "LEC 150 strip 5 (36e6018a-b9cc-4969-b29b-b75935f97c82)",
+  "views": [
+   {
+    "at_level0_zyx": [
+     1024,
+     1008,
+     26576
+    ],
+    "level": 0,
+    "shape": [
+     7,
+     192,
+     192
+    ],
+    "density": 0.1064181857638889,
+    "fg": {
+     "seg": 0.1064181857638889
+    },
+    "empty": {
+     "zeros": 0.0,
+     "flat": 0.0,
+     "dark": 0.0,
+     "saturated": 0.0
+    },
+    "intensity": {
+     "gain x0.25": {
+      "iou": 0.9969450101832994,
+      "density_ratio": 0.9994901860820801
+     },
+     "gain x4": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 0.5": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 2": {
+      "iou": 0.9979633401221996,
+      "density_ratio": 1.0005098139179198
+     },
+     "logc 0.5": {
+      "iou": 0.9982165605095541,
+      "density_ratio": 0.9992352791231199
+     },
+     "logc 2": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     }
+    },
+    "levels": [
+     {
+      "levels": [
+       0,
+       1
+      ],
+      "density": [
+       0.11402723524305555,
+       0.08270941840277778
+      ],
+      "ratio": 0.725347924348757
+     }
+    ]
+   },
+   {
+    "at_level0_zyx": [
+     1024,
+     1808,
+     26960
+    ],
+    "level": 0,
+    "shape": [
+     7,
+     192,
+     192
+    ],
+    "density": 0.10237630208333333,
+    "fg": {
+     "seg": 0.10237630208333333
+    },
+    "empty": {
+     "zeros": 0.0,
+     "flat": 0.0,
+     "dark": 0.0,
+     "saturated": 0.0
+    },
+    "intensity": {
+     "gain x0.25": {
+      "iou": 0.9970907167416028,
+      "density_ratio": 1.0007949125596185
+     },
+     "gain x4": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 0.5": {
+      "iou": 0.9997350993377483,
+      "density_ratio": 1.0002649708532063
+     },
+     "gamma 2": {
+      "iou": 0.9989409584326184,
+      "density_ratio": 1.0005299417064124
+     },
+     "logc 0.5": {
+      "iou": 0.9986761980407731,
+      "density_ratio": 1.0002649708532063
+     },
+     "logc 2": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     }
+    },
+    "levels": [
+     {
+      "levels": [
+       0,
+       1
+      ],
+      "density": [
+       0.10380723741319445,
+       0.06279839409722222
+      ],
+      "ratio": 0.6049519827529888
+     }
+    ]
+   },
+   {
+    "at_level0_zyx": [
+     1024,
+     1872,
+     27312
+    ],
+    "level": 0,
+    "shape": [
+     7,
+     192,
+     192
+    ],
+    "density": 0.11469184027777778,
+    "fg": {
+     "seg": 0.11469184027777778
+    },
+    "empty": {
+     "zeros": 0.0,
+     "flat": 0.0,
+     "dark": 0.0,
+     "saturated": 0.0
+    },
+    "intensity": {
+     "gain x0.25": {
+      "iou": 0.9978738483345145,
+      "density_ratio": 1.000236518448439
+     },
+     "gain x4": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 0.5": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 2": {
+      "iou": 0.9985818955329709,
+      "density_ratio": 1.0
+     },
+     "logc 0.5": {
+      "iou": 0.9990545970219806,
+      "density_ratio": 1.000473036896878
+     },
+     "logc 2": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     }
+    },
+    "levels": [
+     {
+      "levels": [
+       0,
+       1
+      ],
+      "density": [
+       0.08708360460069445,
+       0.0537109375
+      ],
+      "ratio": 0.6167743945175609
+     }
+    ]
+   },
+   {
+    "at_level0_zyx": [
+     1024,
+     1232,
+     27664
+    ],
+    "level": 0,
+    "shape": [
+     7,
+     192,
+     192
+    ],
+    "density": 0.12025282118055555,
+    "fg": {
+     "seg": 0.12025282118055555
+    },
+    "empty": {
+     "zeros": 0.0,
+     "flat": 0.0,
+     "dark": 0.0,
+     "saturated": 0.0
+    },
+    "intensity": {
+     "gain x0.25": {
+      "iou": 0.9950506186726659,
+      "density_ratio": 1.0004511617414844
+     },
+     "gain x4": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 0.5": {
+      "iou": 0.9986471251409245,
+      "density_ratio": 0.9995488382585157
+     },
+     "gamma 2": {
+      "iou": 0.9990982867448152,
+      "density_ratio": 1.0004511617414844
+     },
+     "logc 0.5": {
+      "iou": 0.9988726042841037,
+      "density_ratio": 0.9997744191292579
+     },
+     "logc 2": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     }
+    },
+    "levels": [
+     {
+      "levels": [
+       0,
+       1
+      ],
+      "density": [
+       0.12163628472222222,
+       0.08216688368055555
+      ],
+      "ratio": 0.6755129348795718
+     }
+    ]
+   },
+   {
+    "at_level0_zyx": [
+     1024,
+     1040,
+     28048
+    ],
+    "level": 0,
+    "shape": [
+     7,
+     192,
+     192
+    ],
+    "density": 0.12372504340277778,
+    "fg": {
+     "seg": 0.12372504340277778
+    },
+    "empty": {
+     "zeros": 0.0,
+     "flat": 0.0,
+     "dark": 0.0,
+     "saturated": 0.0
+    },
+    "intensity": {
+     "gain x0.25": {
+      "iou": 0.9958442694663167,
+      "density_ratio": 1.0006577504933127
+     },
+     "gain x4": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 0.5": {
+      "iou": 0.9995615957913196,
+      "density_ratio": 1.0
+     },
+     "gamma 2": {
+      "iou": 0.9993423936869794,
+      "density_ratio": 0.9997807498355624
+     },
+     "logc 0.5": {
+      "iou": 0.9991231915826392,
+      "density_ratio": 0.9995614996711247
+     },
+     "logc 2": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     }
+    },
+    "levels": [
+     {
+      "levels": [
+       0,
+       1
+      ],
+      "density": [
+       0.11739095052083333,
+       0.0757107204861111
+      ],
+      "ratio": 0.644945118428654
+     }
+    ]
+   }
+  ],
+  "gates": {
+   "detects_something": {
+    "pass": true,
+    "detail": "every reference view has a non-empty result (otherwise the other gates are vacuous)"
+   },
+   "empty": {
+    "pass": true,
+    "worst_foreground_fraction": 0.0,
+    "threshold": 0.001
+   },
+   "intensity": {
+    "pass": true,
+    "min_iou": 0.9950506186726659,
+    "density_ratio_range": [
+     0.9992352791231199,
+     1.0007949125596185
+    ],
+    "thresholds": {
+     "min_iou": 0.5,
+     "density_ratio": [
+      0.67,
+      1.5
+     ]
+    }
+   },
+   "levels": {
+    "pass": true,
+    "ratios": [
+     0.725347924348757,
+     0.6049519827529888,
+     0.6167743945175609,
+     0.6755129348795718,
+     0.644945118428654
+    ],
+    "threshold": [
+     0.5,
+     2.0
+    ]
+   }
+  },
+  "cpu_seconds_per_view_python": 0.8091714382171631,
+  "pass": true,
+  "wall_seconds": 85.38939785957336
+ },
+ "hier_regions": {
+  "strip": "YO 90 strip 6 (1764d98c-6cdf-43f1-b2bc-382354e32f0b)",
+  "views": [
+   {
+    "at_level0_zyx": [
+     1024,
+     1072,
+     30832
+    ],
+    "level": 5,
+    "shape": [
+     3,
+     64,
+     512
+    ],
+    "density": 0.875396728515625,
+    "fg": {
+     "tissue": 0.875396728515625,
+     "wm": 0.25299072265625
+    },
+    "empty": {
+     "zeros": 0.0,
+     "flat": 0.0,
+     "dark": 0.0,
+     "saturated": 0.0
+    },
+    "intensity": {
+     "gain x0.25": {
+      "iou": 0.9983126431240207,
+      "density_ratio": 1.0
+     },
+     "gain x4": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 0.5": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 2": {
+      "iou": 0.9990350982993608,
+      "density_ratio": 0.9999651385741677
+     },
+     "logc 0.5": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "logc 2": {
+      "iou": 0.9991556091676719,
+      "density_ratio": 1.0
+     }
+    },
+    "levels": [
+     {
+      "levels": [
+       4,
+       5
+      ],
+      "density": [
+       0.7768707275390625,
+       1.0
+      ],
+      "ratio": 1.2872154459568284
+     },
+     {
+      "levels": [
+       5,
+       6
+      ],
+      "density": [
+       0.875396728515625,
+       0.8734130859375
+      ],
+      "ratio": 0.9977340073208995
+     }
+    ]
+   },
+   {
+    "at_level0_zyx": [
+     1024,
+     464,
+     34352
+    ],
+    "level": 5,
+    "shape": [
+     3,
+     64,
+     512
+    ],
+    "density": 0.86614990234375,
+    "fg": {
+     "tissue": 0.86614990234375,
+     "wm": 0.35791015625
+    },
+    "empty": {
+     "zeros": 0.0,
+     "flat": 0.0,
+     "dark": 0.0,
+     "saturated": 0.0
+    },
+    "intensity": {
+     "gain x0.25": {
+      "iou": 0.9997442455242966,
+      "density_ratio": 0.9999647664012402
+     },
+     "gain x4": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 0.5": {
+      "iou": 0.9998294970161978,
+      "density_ratio": 1.0
+     },
+     "gamma 2": {
+      "iou": 0.9994886654167376,
+      "density_ratio": 0.9999647664012402
+     },
+     "logc 0.5": {
+      "iou": 0.9999147339699863,
+      "density_ratio": 1.0
+     },
+     "logc 2": {
+      "iou": 0.9998294970161978,
+      "density_ratio": 1.0000352335987597
+     }
+    },
+    "levels": [
+     {
+      "levels": [
+       4,
+       5
+      ],
+      "density": [
+       0.898040771484375,
+       0.90478515625
+      ],
+      "ratio": 1.0075101097631427
+     },
+     {
+      "levels": [
+       5,
+       6
+      ],
+      "density": [
+       0.86614990234375,
+       1.0
+      ],
+      "ratio": 1.1545345641603832
+     }
+    ]
+   },
+   {
+    "at_level0_zyx": [
+     1024,
+     400,
+     36752
+    ],
+    "level": 5,
+    "shape": [
+     3,
+     64,
+     512
+    ],
+    "density": 0.911102294921875,
+    "fg": {
+     "tissue": 0.911102294921875,
+     "wm": 0.0
+    },
+    "empty": {
+     "zeros": 0.0,
+     "flat": 0.0,
+     "dark": 0.0,
+     "saturated": 0.0
+    },
+    "intensity": {
+     "gain x0.25": {
+      "iou": 0.9998995244155671,
+      "density_ratio": 1.0001004856807905
+     },
+     "gain x4": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 0.5": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 2": {
+      "iou": 0.999933011789925,
+      "density_ratio": 1.0
+     },
+     "logc 0.5": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "logc 2": {
+      "iou": 0.99989952105034,
+      "density_ratio": 1.00003349522693
+     }
+    },
+    "levels": [
+     {
+      "levels": [
+       4,
+       5
+      ],
+      "density": [
+       0.9407501220703125,
+       0.94757080078125
+      ],
+      "ratio": 1.0072502554620213
+     },
+     {
+      "levels": [
+       5,
+       6
+      ],
+      "density": [
+       0.911102294921875,
+       0.9083251953125
+      ],
+      "ratio": 0.9969519343493553
+     }
+    ]
+   },
+   {
+    "at_level0_zyx": [
+     1024,
+     1424,
+     39056
+    ],
+    "level": 5,
+    "shape": [
+     3,
+     64,
+     512
+    ],
+    "density": 0.887176513671875,
+    "fg": {
+     "tissue": 0.887176513671875,
+     "wm": 0.3055419921875
+    },
+    "empty": {
+     "zeros": 0.0,
+     "flat": 0.0,
+     "dark": 0.0,
+     "saturated": 0.0
+    },
+    "intensity": {
+     "gain x0.25": {
+      "iou": 0.999800279608548,
+      "density_ratio": 1.000034398541502
+     },
+     "gain x4": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 0.5": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 2": {
+      "iou": 0.9986016779864163,
+      "density_ratio": 1.0000687970830038
+     },
+     "logc 0.5": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "logc 2": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     }
+    },
+    "levels": [
+     {
+      "levels": [
+       4,
+       5
+      ],
+      "density": [
+       0.9321441650390625,
+       0.931884765625
+      ],
+      "ratio": 0.9997217174941478
+     },
+     {
+      "levels": [
+       5,
+       6
+      ],
+      "density": [
+       0.887176513671875,
+       0.885498046875
+      ],
+      "ratio": 0.9981080802173988
+     }
+    ]
+   },
+   {
+    "at_level0_zyx": [
+     1024,
+     976,
+     41744
+    ],
+    "level": 5,
+    "shape": [
+     3,
+     64,
+     512
+    ],
+    "density": 0.7677001953125,
+    "fg": {
+     "tissue": 0.7677001953125,
+     "wm": 0.2576904296875
+    },
+    "empty": {
+     "zeros": 0.0,
+     "flat": 0.0,
+     "dark": 0.0,
+     "saturated": 0.0
+    },
+    "intensity": {
+     "gain x0.25": {
+      "iou": 0.9963421828908554,
+      "density_ratio": 1.0
+     },
+     "gain x4": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 0.5": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "gamma 2": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     },
+     "logc 0.5": {
+      "iou": 0.9997631734754292,
+      "density_ratio": 1.0
+     },
+     "logc 2": {
+      "iou": 1.0,
+      "density_ratio": 1.0
+     }
+    },
+    "levels": [
+     {
+      "levels": [
+       4,
+       5
+      ],
+      "density": [
+       0.946868896484375,
+       0.9453125
+      ],
+      "ratio": 0.9983562703451833
+     },
+     {
+      "levels": [
+       5,
+       6
+      ],
+      "density": [
+       0.7677001953125,
+       0.7672119140625
+      ],
+      "ratio": 0.9993639688344729
+     }
+    ]
+   }
+  ],
+  "gates": {
+   "detects_something": {
+    "pass": true,
+    "detail": "every reference view has a non-empty result (otherwise the other gates are vacuous)"
+   },
+   "empty": {
+    "pass": true,
+    "worst_foreground_fraction": 0.0,
+    "threshold": 0.001
+   },
+   "intensity": {
+    "pass": true,
+    "min_iou": 0.9963421828908554,
+    "density_ratio_range": [
+     0.9999647664012402,
+     1.0001004856807905
+    ],
+    "thresholds": {
+     "min_iou": 0.5,
+     "density_ratio": [
+      0.67,
+      1.5
+     ]
+    }
+   },
+   "levels": {
+    "pass": true,
+    "ratios": [
+     1.2872154459568284,
+     0.9977340073208995,
+     1.0075101097631427,
+     1.1545345641603832,
+     1.0072502554620213,
+     0.9969519343493553,
+     0.9997217174941478,
+     0.9981080802173988,
+     0.9983562703451833,
+     0.9993639688344729
+    ],
+    "threshold": [
+     0.5,
+     2.0
+    ]
+   }
+  },
+  "cpu_seconds_per_view_python": 0.1452772617340088,
+  "pass": true,
+  "wall_seconds": 18.39138650894165
+ }
+}

@@ -1,0 +1,88 @@
+{
+ "model": "hier_vessels",
+ "files": [
+  {
+   "path": "models/hier_vessels.json",
+   "sha256": "388f6aee8fccdd33735e2f7737b58a219afc0147f9b1f2ac44d604ccdfcbb7d1"
+  }
+ ],
+ "gates": {
+  "coverage": {
+   "status": "pass",
+   "views": 36,
+   "failing": 0,
+   "strip": "LEC 150 strip 5",
+   "declared_zoom_um_per_px": [
+    0.5,
+    128
+   ],
+   "covered_zooms": [
+    0.5,
+    1,
+    2,
+    4,
+    6,
+    8,
+    12,
+    16,
+    32,
+    64,
+    128,
+    160
+   ],
+   "refused_zooms": [],
+   "low_limit_device": "fail"
+  },
+  "detects_something": {
+   "detail": "every reference view has a non-empty result (otherwise the other gates are vacuous)",
+   "status": "pass"
+  },
+  "empty": {
+   "worst_foreground_fraction": 0.0,
+   "threshold": 0.001,
+   "status": "pass"
+  },
+  "intensity": {
+   "min_iou": 0.9950506186726659,
+   "density_ratio_range": [
+    0.9992352791231199,
+    1.0007949125596185
+   ],
+   "thresholds": {
+    "min_iou": 0.5,
+    "density_ratio": [
+     0.67,
+     1.5
+    ]
+   },
+   "status": "pass"
+  },
+  "levels": {
+   "ratios": [
+    0.725347924348757,
+    0.6049519827529888,
+    0.6167743945175609,
+    0.6755129348795718,
+    0.644945118428654
+   ],
+   "threshold": [
+    0.5,
+    2.0
+   ],
+   "status": "pass"
+  },
+  "time": {
+   "status": "pass",
+   "max_seconds_per_view": 37.85,
+   "budget": 60,
+   "zooms": 11,
+   "errors": 0,
+   "device": "nvidia"
+  }
+ },
+ "pass": true,
+ "strip": "LEC 150 strip 5 (36e6018a-b9cc-4969-b29b-b75935f97c82)",
+ "cpu_seconds_per_view_python": 0.8091714382171631,
+ "decided_status": "stable",
+ "reason": "all gates pass"
+}

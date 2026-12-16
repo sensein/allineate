@@ -22,10 +22,14 @@ def test_weights_urls_are_pinned_and_checksummed():
     assert "clipper-lib@6.4.2" in SRC
 
 
-def test_reference_models_are_selectable_and_licences_noted():
-    hook = (ROOT / "demo/ng-hook.js").read_text(); shell = (ROOT / "demo/shell.js").read_text()
+def test_reference_models_are_registered_and_licences_noted():
+    """The menus are generated from the registry (issue #6); each reference model has an entry whose weights match nd-seg.js."""
+    import json
+    reg = {m["id"]: m for m in json.loads((ROOT / "demo/models/registry.json").read_text())["models"]}
     for k in ("nd_cellpose", "nd_stardist", "nd_cellfinder", "nd_vesselboost"):
-        assert f'value="{k}"' in hook and f"key: '{k}'" in shell and f"{k}: {{" in SRC
+        assert f"{k}: {{" in SRC and k in reg and reg[k]["licence"]
+        for f in reg[k]["files"]:
+            assert f["sha256"] in SRC and f["url"].split("/resolve/")[1] in SRC
     for f in ("LICENSE-cellpose-port", "NOTICE-cellpose", "LICENSE-stardist-port", "NOTICE-stardist", "LICENSE-cellfinder"):
         assert (ROOT / "demo/nd" / f).exists()
     assert "CC-BY-NC" in SRC and "NOASSERTION" in SRC

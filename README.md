@@ -305,6 +305,16 @@ Not integrated: micro-SAM / MobileSAM (the Neurodesk port is prompt-driven; auto
 not part of it, and a 1024 x 1024 encoder pass per tile is heavy), the 3-D StarDist `3D_demo` model (labelled a demo
 model upstream; 2-D per plane plus linking keeps one code path), Big-FISH spot detection (diffraction-limited spots, not nuclei), and the MRI models (SynthSeg, MindGrab, Brainchop).
 
+## Model registry and acceptance gates (`demo/models/registry.json`, `docs/models/`)
+
+The model menus (sidebar and the hook's own select) are generated from `demo/models/registry.json` (schema:
+`registry.schema.json`; loaders `src/hwseg/registry.py` and `demo/registry.js`). Only **stable** models are listed;
+**experimental** ones appear behind "show experimental models" with a warning; **retired** ones are hidden. A model is stable
+only if every gate passes: whole-field-of-view coverage (`scripts/model_gates/coverage.mjs`, the hook's own planner in
+`demo/plan.js`), nothing on empty / flat / dark / saturated views, consistency under brightness / contrast / gamma and across
+pyramid levels (`content.py`, Slurm, real DANDI crops), and a per-view time budget on the reference GPU (`gpu_time.mjs`,
+Slurm GPU). Results, cards and what the gates do not measure (no ground truth): [`docs/models/STATUS.md`](docs/models/STATUS.md).
+
 ## Development
 
 ```bash

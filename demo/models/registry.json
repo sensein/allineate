@@ -1,0 +1,1504 @@
+{
+ "schema_version": 1,
+ "about": "Model registry (issue #6). Edit statuses only together with a committed gate report; the menu is generated from this file (demo/registry.js).",
+ "gates": {
+  "coverage": {
+   "panel_px": [
+    1600,
+    900
+   ],
+   "zooms_um_per_px": [
+    0.5,
+    1,
+    2,
+    4,
+    6,
+    8,
+    12,
+    16,
+    32,
+    64,
+    128,
+    160
+   ],
+   "positions": [
+    [
+     0.5,
+     0.5
+    ],
+    [
+     0.25,
+     0.5
+    ],
+    [
+     0.75,
+     0.15
+    ]
+   ],
+   "depth_planes": 9,
+   "limits": {
+    "source": "measured: headless Chromium (Playwright chromium-1255) with hardware WebGPU (Dawn/Vulkan), NVIDIA H100 80GB, Slurm node1703, 2026-12-16 (docs/models/gates/gpu_time.json)",
+    "maxStorageBufferBindingSize": 2147483644,
+    "maxBufferSize": 4294967292
+   }
+  },
+  "empty": {
+   "max_foreground_fraction": 0.001,
+   "views": [
+    "zeros",
+    "flat",
+    "dark",
+    "saturated"
+   ]
+  },
+  "intensity": {
+   "min_iou": 0.5,
+   "density_ratio": [
+    0.67,
+    1.5
+   ],
+   "transforms": [
+    "gain x0.25",
+    "gain x4",
+    "gamma 0.5",
+    "gamma 2",
+    "logc 0.5",
+    "logc 2"
+   ]
+  },
+  "levels": {
+   "density_ratio": [
+    0.5,
+    2.0
+   ]
+  },
+  "time": {
+   "max_seconds_per_view": 60,
+   "reference_gpu": "NVIDIA H100 80GB, hardware WebGPU in headless Chromium (Dawn/Vulkan); GPU compute + readback only"
+  }
+ },
+ "models": [
+  {
+   "id": "fable_blobs_v2",
+   "label": "Cells: nuclei / somata (hand-written v2)",
+   "task": "cells",
+   "backend": "webgpu-program",
+   "role": "menu",
+   "files": [
+    {
+     "path": "models/fable_blobs_v2.json",
+     "sha256": "22d5f113bd0db3a343b178e8a58e9080a549cbecd76755f2eddeb7ee910d218a"
+    }
+   ],
+   "input": {
+    "stains": [
+     "YO",
+     "NN"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     2.56,
+     5.13
+    ],
+    "normalization": "display window from the exposure program (log(I+1) -> [lo, hi] -> gamma)"
+   },
+   "outputs": {
+    "type": "instance",
+    "classes": [
+     "nucleus",
+     "soma"
+    ]
+   },
+   "licence": "same as this repository (hand-written weights)",
+   "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
+   "author": "fable (hand-written weights)",
+   "status": "experimental",
+   "status_reason": "gates not passed: empty (fail), levels (fail)",
+   "limits": [
+    "pyramid levels 0-1 only: every scale is gated off from level 2 up",
+    "needs the exposure program for its input window"
+   ],
+   "zoom_um_per_px": [
+    0.5,
+    12
+   ],
+   "menu": {
+    "note": "ellipsoids on detected nuclei / somata (levels 0-1; zoom in to a few mm)",
+    "hook_label": "cells (nuclei / somata, hand-written v2)"
+   },
+   "components": [
+    "exposure"
+   ],
+   "card": "docs/models/cards/fable_blobs_v2.md",
+   "gate_report": "docs/models/gates/fable_blobs_v2.json"
+  },
+  {
+   "id": "fable_vessels_v2",
+   "label": "Vessels (hand-written v2)",
+   "task": "vessels",
+   "backend": "webgpu-program",
+   "role": "menu",
+   "files": [
+    {
+     "path": "models/fable_vessels_v2.json",
+     "sha256": "5e49ed8fcd3761ed7124e8c2c1630565ed3e4ef6e07aa084f041f3965c4cd937"
+    }
+   ],
+   "input": {
+    "stains": [
+     "LEC",
+     "CD31"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     2.56,
+     5.13
+    ],
+    "normalization": "display window from the exposure program"
+   },
+   "outputs": {
+    "type": "semantic",
+    "classes": [
+     "capillary",
+     "vessel"
+    ]
+   },
+   "licence": "same as this repository (hand-written weights)",
+   "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
+   "author": "fable (hand-written weights)",
+   "status": "experimental",
+   "status_reason": "gates not passed: empty (fail)",
+   "limits": [
+    "pyramid levels 0-1 only",
+    "LEC stain only was looked at"
+   ],
+   "zoom_um_per_px": [
+    0.5,
+    12
+   ],
+   "menu": {
+    "note": "vessel segments (levels 0-1; LEC only)",
+    "hook_label": "vessels (LEC, hand-written v2)"
+   },
+   "components": [
+    "exposure"
+   ],
+   "card": "docs/models/cards/fable_vessels_v2.md",
+   "gate_report": "docs/models/gates/fable_vessels_v2.json"
+  },
+  {
+   "id": "regions",
+   "label": "Tissue outline + cortex / white-matter boundary",
+   "task": "regions",
+   "backend": "composite",
+   "role": "menu",
+   "files": [],
+   "components": [
+    "fable_tissue",
+    "fable_cortex_wm",
+    "exposure"
+   ],
+   "input": {
+    "stains": [
+     "YO",
+     "NN"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     82.02,
+     164.03
+    ],
+    "normalization": "display window from the exposure program"
+   },
+   "outputs": {
+    "type": "semantic",
+    "classes": [
+     "gray matter",
+     "white matter"
+    ]
+   },
+   "licence": "same as this repository (hand-written weights)",
+   "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
+   "author": "fable (hand-written weights)",
+   "status": "retired",
+   "status_reason": "contour-only regions entry (retired by issue #6)",
+   "limits": [
+    "levels >= 5 only",
+    "not scale-invariant"
+   ],
+   "zoom_um_per_px": [
+    8,
+    160
+   ],
+   "menu": {
+    "note": "yellow tissue outline, cyan cortex / white-matter boundary (whole slab or >= 10 mm views)",
+    "hook_label": "tissue outline + cortex / white-matter boundary (contours)"
+   },
+   "card": "docs/models/cards/regions.md",
+   "gate_report": "docs/models/gates/regions.json"
+  },
+  {
+   "id": "hier_cells",
+   "label": "Cells: hierarchical transformer (any zoom)",
+   "task": "cells",
+   "backend": "webgpu-hier",
+   "role": "menu",
+   "files": [
+    {
+     "path": "models/hier_cells.json",
+     "sha256": "26d8603010393d4e88c9f3e952396ad61a1ae9160c844f0bec9c003fdb3cca91"
+    }
+   ],
+   "input": {
+    "stains": [
+     "YO",
+     "NN"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     2.56,
+     164.03
+    ],
+    "normalization": "raw log(I+1); rank-normalised inside the model (no exposure program)"
+   },
+   "outputs": {
+    "type": "instance",
+    "classes": [
+     "nucleus",
+     "soma",
+     "cluster"
+    ]
+   },
+   "licence": "same as this repository (hand-written weights)",
+   "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
+   "author": "hand-programmed hierarchical transformer (docs/hierarchical/SPEC.md)",
+   "status": "experimental",
+   "status_reason": "gates not passed: levels (fail)",
+   "limits": [
+    "no ground truth: not validated against labels"
+   ],
+   "zoom_um_per_px": [
+    0.5,
+    128
+   ],
+   "menu": {
+    "note": "hand-programmed hierarchical 3-D transformer: raw log intensity in, rank-normalised in the model, scale chosen by response",
+    "hook_label": "cells (hierarchical, any zoom)"
+   },
+   "card": "docs/models/cards/hier_cells.md",
+   "gate_report": "docs/models/gates/hier_cells.json"
+  },
+  {
+   "id": "hier_vessels",
+   "label": "Vessels: hierarchical transformer (any zoom)",
+   "task": "vessels",
+   "backend": "webgpu-hier",
+   "role": "menu",
+   "files": [
+    {
+     "path": "models/hier_vessels.json",
+     "sha256": "388f6aee8fccdd33735e2f7737b58a219afc0147f9b1f2ac44d604ccdfcbb7d1"
+    }
+   ],
+   "input": {
+    "stains": [
+     "LEC",
+     "CD31"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     2.56,
+     164.03
+    ],
+    "normalization": "raw log(I+1); rank-normalised inside the model (no exposure program)"
+   },
+   "outputs": {
+    "type": "semantic",
+    "classes": [
+     "capillary",
+     "vessel",
+     "large"
+    ]
+   },
+   "licence": "same as this repository (hand-written weights)",
+   "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
+   "author": "hand-programmed hierarchical transformer (docs/hierarchical/SPEC.md)",
+   "status": "stable",
+   "status_reason": "all gates pass",
+   "limits": [
+    "no ground truth: not validated against labels"
+   ],
+   "zoom_um_per_px": [
+    0.5,
+    128
+   ],
+   "menu": {
+    "note": "hierarchical tube detector over several calibres",
+    "hook_label": "vessels (hierarchical, any zoom, LEC)"
+   },
+   "card": "docs/models/cards/hier_vessels.md",
+   "gate_report": "docs/models/gates/hier_vessels.json"
+  },
+  {
+   "id": "hier_regions",
+   "label": "Tissue / depth bands / white matter: hierarchical (any zoom)",
+   "task": "regions",
+   "backend": "webgpu-hier",
+   "role": "menu",
+   "files": [
+    {
+     "path": "models/hier_regions.json",
+     "sha256": "275f155e038b7b1717d474b3e0dd4e441513d76f635451b27343a1256a431d22"
+    }
+   ],
+   "input": {
+    "stains": [
+     "YO",
+     "NN"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     2.56,
+     164.03
+    ],
+    "normalization": "raw log(I+1); rank-normalised inside the model (no exposure program)"
+   },
+   "outputs": {
+    "type": "semantic",
+    "classes": [
+     "L1",
+     "L2",
+     "L3",
+     "L4",
+     "L5",
+     "L6",
+     "WM",
+     "tissue"
+    ]
+   },
+   "licence": "same as this repository (hand-written weights)",
+   "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
+   "author": "hand-programmed hierarchical transformer (docs/hierarchical/SPEC.md)",
+   "status": "stable",
+   "status_reason": "all gates pass",
+   "limits": [
+    "no ground truth: not validated against labels"
+   ],
+   "zoom_um_per_px": [
+    4,
+    160
+   ],
+   "menu": {
+    "note": "tissue, cortical depth bands and white matter from one hierarchical program (depth bands are distance-from-pia bands, not cytoarchitectonic layers)",
+    "hook_label": "tissue / depth bands / white matter (hierarchical, any zoom)"
+   },
+   "card": "docs/models/cards/hier_regions.md",
+   "gate_report": "docs/models/gates/hier_regions.json"
+  },
+  {
+   "id": "nd_cellpose",
+   "label": "Reference: Cellpose 3 nuclei (Neurodesk)",
+   "task": "cells",
+   "backend": "onnxruntime-web",
+   "role": "menu",
+   "files": [
+    {
+     "url": "https://huggingface.co/datasets/neurodeskorg/webapps/resolve/bc1de48f8c0857d30f2330e986eef29ec77603b3/cellpose/models/cellpose-nuclei.onnx",
+     "bytes": 26489378,
+     "sha256": "e6ebcede6fca35ae50916257952fe8a7af085ec1a8ffad732cc0ad16a4e8d82a"
+    }
+   ],
+   "input": {
+    "stains": [
+     "YO",
+     "NN"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     2.56,
+     10.25
+    ],
+    "normalization": "1-99th percentile of the displayed plane over the field of view"
+   },
+   "outputs": {
+    "type": "instance",
+    "classes": [
+     "nucleus"
+    ]
+   },
+   "licence": "BSD-3-Clause code and weights (HHMI); training data include CC-BY-NC sets: check upstream terms before commercial use",
+   "training_data": "Cellpose nuclei training set (upstream; partly CC-BY-NC)",
+   "author": "Stringer et al., Nat Methods 2021; Stringer & Pachitariu, Nat Methods 2025",
+   "status": "retired",
+   "status_reason": "fails coverage: at 6 um/px (a zoom the viewer accepts) only 36 of 403 tiles are run",
+   "limits": [
+    "runs at full resolution on tiles of 160-192 voxels, at most 36 tiles",
+    "object diameter is a declared input"
+   ],
+   "zoom_um_per_px": [
+    0.5,
+    6
+   ],
+   "menu": {
+    "note": "Cellpose nuclei, 2-D per plane, planes resampled so the declared diameter spans 17 px, linked across z; 26 MB weights (BSD-3; training data partly CC-BY-NC)",
+    "ref": true,
+    "diam": true,
+    "hook_label": "Cellpose 3 nuclei (reference)"
+   },
+   "card": "docs/models/cards/nd_cellpose.md",
+   "gate_report": "docs/models/gates/nd_cellpose.json"
+  },
+  {
+   "id": "nd_stardist",
+   "label": "Reference: StarDist 2D fluorescence (Neurodesk)",
+   "task": "cells",
+   "backend": "onnxruntime-web",
+   "role": "menu",
+   "files": [
+    {
+     "url": "https://huggingface.co/datasets/neurodeskorg/webapps/resolve/2cc5042a0fad34811857bbdf89b1172bda338af4/stardist/models/stardist-2d-versatile-fluo.onnx",
+     "bytes": 5715335,
+     "sha256": "cc5cb72c2b47ebdf55296fdb03cca87a512f458ee1defb0169cfe2506de5f0d3"
+    }
+   ],
+   "input": {
+    "stains": [
+     "YO",
+     "NN"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     2.56,
+     10.25
+    ],
+    "normalization": "1-99.8th percentile of the displayed plane over the field of view"
+   },
+   "outputs": {
+    "type": "instance",
+    "classes": [
+     "nucleus"
+    ]
+   },
+   "licence": "BSD-3-Clause (StarDist models, Weigert & Schmidt); clipper-lib 6.4.2 (Boost) for polygon NMS",
+   "training_data": "StarDist 2D_versatile_fluo training set (upstream, DSB 2018 subset)",
+   "author": "Schmidt et al., MICCAI 2018",
+   "status": "retired",
+   "status_reason": "fails coverage: at 6 um/px (a zoom the viewer accepts) only 36 of 403 tiles are run",
+   "limits": [
+    "runs at full resolution on tiles of 160-192 voxels, at most 36 tiles",
+    "object diameter is a declared input"
+   ],
+   "zoom_um_per_px": [
+    0.5,
+    6
+   ],
+   "menu": {
+    "note": "StarDist 2D_versatile_fluo, 2-D per plane, resampled so the declared diameter spans 16 px, polygon NMS, linked across z; 6 MB weights (BSD-3)",
+    "ref": true,
+    "diam": true,
+    "hook_label": "StarDist 2D fluo (reference)"
+   },
+   "card": "docs/models/cards/nd_stardist.md",
+   "gate_report": "docs/models/gates/nd_stardist.json"
+  },
+  {
+   "id": "nd_cellfinder",
+   "label": "Reference: cellfinder candidates (Neurodesk port)",
+   "task": "cells",
+   "backend": "classical-js",
+   "role": "menu",
+   "files": [],
+   "input": {
+    "stains": [
+     "YO",
+     "NN"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     2.56,
+     10.25
+    ],
+    "normalization": "raw intensities (uint16)"
+   },
+   "outputs": {
+    "type": "points",
+    "classes": [
+     "candidate"
+    ]
+   },
+   "licence": "BSD-3-Clause (cellfinder 1.10.1, Tyson et al.); no network weights",
+   "training_data": "none (classical detector, no weights)",
+   "author": "Tyson et al., PLOS Comput Biol 2021",
+   "status": "retired",
+   "status_reason": "fails coverage: at 6 um/px (a zoom the viewer accepts) only 36 of 286 tiles are run",
+   "limits": [
+    "runs at full resolution on tiles of 160-192 voxels, at most 36 tiles",
+    "object diameter is a declared input"
+   ],
+   "zoom_um_per_px": [
+    0.5,
+    6
+   ],
+   "menu": {
+    "note": "cellfinder 1.10.1 classical 3-D detection (no weights; BSD-3): candidate centres drawn as spheres of the declared diameter",
+    "ref": true,
+    "diam": true,
+    "hook_label": "cellfinder candidates (reference)"
+   },
+   "card": "docs/models/cards/nd_cellfinder.md",
+   "gate_report": "docs/models/gates/nd_cellfinder.json"
+  },
+  {
+   "id": "nd_vesselboost",
+   "label": "Reference: VesselBoost (Neurodesk, MRA-trained)",
+   "task": "vessels",
+   "backend": "onnxruntime-web",
+   "role": "menu",
+   "files": [
+    {
+     "url": "https://huggingface.co/datasets/sbollmann/neurodesk-webapps-assets/resolve/a8cdbf8c2874e1a2f617ecc6695244a0810eac11/vesselboost/vesselboost.onnx",
+     "bytes": 26334432,
+     "sha256": "8ebf3547bd2318963e7080af74244b2478cd1938a35cd8eace5ddd8edff460d9"
+    }
+   ],
+   "input": {
+    "stains": [
+     "LEC",
+     "CD31"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     2.56,
+     10.25
+    ],
+    "normalization": "z-score over the tile"
+   },
+   "outputs": {
+    "type": "semantic",
+    "classes": [
+     "vessel"
+    ]
+   },
+   "licence": "VesselBoost code MIT; the ONNX weights carry no licence statement (NOASSERTION in the Neurodesk manifest): fetched from the Neurodesk host, not redistributed",
+   "training_data": "MR angiography (upstream VesselBoost); not light-sheet microscopy",
+   "author": "Xu et al., Aperture Neuro 2024",
+   "status": "retired",
+   "status_reason": "fails coverage: at 6 um/px (a zoom the viewer accepts) only 36 of 624 tiles are run",
+   "limits": [
+    "runs at full resolution on tiles of 160-192 voxels, at most 36 tiles",
+    "object diameter is a declared input"
+   ],
+   "zoom_um_per_px": [
+    0.5,
+    6
+   ],
+   "menu": {
+    "note": "VesselBoost 3-D U-Net trained on MR angiography, 64^3 patches on a 64-plane slab; 26 MB weights, licence not stated (code MIT)",
+    "ref": true,
+    "diam": false,
+    "hook_label": "VesselBoost (reference, experimental)"
+   },
+   "card": "docs/models/cards/nd_vesselboost.md",
+   "gate_report": "docs/models/gates/nd_vesselboost.json"
+  },
+  {
+   "id": "layers",
+   "label": "layers (pilot)",
+   "task": "layers",
+   "backend": "webgpu-program",
+   "role": "menu",
+   "files": [
+    {
+     "path": "models/layers.json",
+     "sha256": "d74c5e630ef57a11be1eae5d632fc7fc2b8850cef141b0f3481ab9907be16b5c"
+    }
+   ],
+   "input": {
+    "stains": [
+     "YO",
+     "NN"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     2.56,
+     164.0
+    ],
+    "normalization": "display window from the exposure program"
+   },
+   "outputs": {
+    "type": "semantic",
+    "classes": [
+     "seg"
+    ]
+   },
+   "licence": "same as this repository (hand-written weights)",
+   "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
+   "status": "retired",
+   "status_reason": "hallucinated layers on real slabs (91-98% layer I on a LEC view, ~60% L6 + 30% WM on YO)",
+   "limits": [
+    "pilot weights kept for reference only"
+   ]
+  },
+  {
+   "id": "exposure",
+   "label": "Exposure window (lo / hi / gamma)",
+   "task": "exposure",
+   "backend": "webgpu-program",
+   "role": "component",
+   "files": [
+    {
+     "path": "models/exposure.json",
+     "sha256": "13a1fe852f2284b698561e6f444102b85dfea639468d954fb8e524f8d8cc2527"
+    }
+   ],
+   "input": {
+    "stains": [
+     "YO",
+     "NN",
+     "LEC",
+     "CD31"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     2.56,
+     164.03
+    ],
+    "normalization": "log(I+1)"
+   },
+   "outputs": {
+    "type": "scalar",
+    "classes": [
+     "lo",
+     "hi",
+     "mean"
+    ]
+   },
+   "licence": "same as this repository (hand-written weights)",
+   "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
+   "status": "experimental",
+   "status_reason": "input window for fable_blobs_v2 / fable_vessels_v2; gated through them",
+   "limits": [],
+   "card": "docs/models/cards/exposure.md"
+  },
+  {
+   "id": "cells",
+   "label": "cells (pilot)",
+   "task": "cells",
+   "backend": "webgpu-program",
+   "role": "menu",
+   "files": [
+    {
+     "path": "models/cells.json",
+     "sha256": "ec916ce38c16c805664103d6088804fd37e6c995da2a42338723ad87d2fdb656"
+    }
+   ],
+   "input": {
+    "stains": [
+     "YO",
+     "NN"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     2.56,
+     164.0
+    ],
+    "normalization": "display window from the exposure program"
+   },
+   "outputs": {
+    "type": "semantic",
+    "classes": [
+     "seg"
+    ]
+   },
+   "licence": "same as this repository (hand-written weights)",
+   "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
+   "status": "retired",
+   "status_reason": "builder variant (pilot): superseded by the hand-written and hierarchical programs",
+   "limits": [
+    "pilot weights kept for reference only"
+   ],
+   "menu": {
+    "note": "builder variant (pilot)",
+    "hook_label": "cells (builder)"
+   }
+  },
+  {
+   "id": "cells_x2",
+   "label": "cells_x2 (pilot)",
+   "task": "cells",
+   "backend": "webgpu-program",
+   "role": "menu",
+   "files": [
+    {
+     "path": "models/cells_x2.json",
+     "sha256": "2ce10618e45d82668f8c77c2a9d29f6c2f3506e9a01353a926f92a1e217f2825"
+    }
+   ],
+   "input": {
+    "stains": [
+     "YO",
+     "NN"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     2.56,
+     164.0
+    ],
+    "normalization": "display window from the exposure program"
+   },
+   "outputs": {
+    "type": "semantic",
+    "classes": [
+     "seg"
+    ]
+   },
+   "licence": "same as this repository (hand-written weights)",
+   "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
+   "status": "retired",
+   "status_reason": "builder variant (pilot): superseded by the hand-written and hierarchical programs",
+   "limits": [
+    "pilot weights kept for reference only"
+   ]
+  },
+  {
+   "id": "cells_x4",
+   "label": "cells_x4 (pilot)",
+   "task": "cells",
+   "backend": "webgpu-program",
+   "role": "menu",
+   "files": [
+    {
+     "path": "models/cells_x4.json",
+     "sha256": "dafb1f339e6fd3a3dd11c686137d0c07a33d2af1a114e021f2fd71df4dca5821"
+    }
+   ],
+   "input": {
+    "stains": [
+     "YO",
+     "NN"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     2.56,
+     164.0
+    ],
+    "normalization": "display window from the exposure program"
+   },
+   "outputs": {
+    "type": "semantic",
+    "classes": [
+     "seg"
+    ]
+   },
+   "licence": "same as this repository (hand-written weights)",
+   "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
+   "status": "retired",
+   "status_reason": "builder variant (pilot): superseded by the hand-written and hierarchical programs",
+   "limits": [
+    "pilot weights kept for reference only"
+   ]
+  },
+  {
+   "id": "cells_x8",
+   "label": "cells_x8 (pilot)",
+   "task": "cells",
+   "backend": "webgpu-program",
+   "role": "menu",
+   "files": [
+    {
+     "path": "models/cells_x8.json",
+     "sha256": "96e2348f15a0daf4841200addc4627b712237aa44d59b83ac47ad2106b3c66db"
+    }
+   ],
+   "input": {
+    "stains": [
+     "YO",
+     "NN"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     2.56,
+     164.0
+    ],
+    "normalization": "display window from the exposure program"
+   },
+   "outputs": {
+    "type": "semantic",
+    "classes": [
+     "seg"
+    ]
+   },
+   "licence": "same as this repository (hand-written weights)",
+   "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
+   "status": "retired",
+   "status_reason": "builder variant (pilot): superseded by the hand-written and hierarchical programs",
+   "limits": [
+    "pilot weights kept for reference only"
+   ]
+  },
+  {
+   "id": "vessels_13dir",
+   "label": "vessels_13dir (pilot)",
+   "task": "vessels",
+   "backend": "webgpu-program",
+   "role": "menu",
+   "files": [
+    {
+     "path": "models/vessels_13dir.json",
+     "sha256": "ee02db7223931d31df678033f1c32fc56e62a95bda059fb51319ce38b99daf2e"
+    }
+   ],
+   "input": {
+    "stains": [
+     "LEC",
+     "CD31"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     2.56,
+     164.0
+    ],
+    "normalization": "display window from the exposure program"
+   },
+   "outputs": {
+    "type": "semantic",
+    "classes": [
+     "seg"
+    ]
+   },
+   "licence": "same as this repository (hand-written weights)",
+   "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
+   "status": "retired",
+   "status_reason": "builder variant (pilot)",
+   "limits": [
+    "pilot weights kept for reference only"
+   ]
+  },
+  {
+   "id": "vessels_13dir_x2",
+   "label": "vessels_13dir_x2 (pilot)",
+   "task": "vessels",
+   "backend": "webgpu-program",
+   "role": "menu",
+   "files": [
+    {
+     "path": "models/vessels_13dir_x2.json",
+     "sha256": "237663bb04dead4a8e1567c8222897e085f11ef53f36d4ea7a7db1cd57e831ef"
+    }
+   ],
+   "input": {
+    "stains": [
+     "LEC",
+     "CD31"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     2.56,
+     164.0
+    ],
+    "normalization": "display window from the exposure program"
+   },
+   "outputs": {
+    "type": "semantic",
+    "classes": [
+     "seg"
+    ]
+   },
+   "licence": "same as this repository (hand-written weights)",
+   "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
+   "status": "retired",
+   "status_reason": "builder variant (pilot)",
+   "limits": [
+    "pilot weights kept for reference only"
+   ]
+  },
+  {
+   "id": "vessels_13dir_x4",
+   "label": "vessels_13dir_x4 (pilot)",
+   "task": "vessels",
+   "backend": "webgpu-program",
+   "role": "menu",
+   "files": [
+    {
+     "path": "models/vessels_13dir_x4.json",
+     "sha256": "8e9dccfb2bdb4e17c55ad28fd20114ffa3de08a5513593fbfa0e3fcb580e7a83"
+    }
+   ],
+   "input": {
+    "stains": [
+     "LEC",
+     "CD31"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     2.56,
+     164.0
+    ],
+    "normalization": "display window from the exposure program"
+   },
+   "outputs": {
+    "type": "semantic",
+    "classes": [
+     "seg"
+    ]
+   },
+   "licence": "same as this repository (hand-written weights)",
+   "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
+   "status": "retired",
+   "status_reason": "builder variant (pilot)",
+   "limits": [
+    "pilot weights kept for reference only"
+   ]
+  },
+  {
+   "id": "vessels_13dir_x8",
+   "label": "vessels_13dir_x8 (pilot)",
+   "task": "vessels",
+   "backend": "webgpu-program",
+   "role": "menu",
+   "files": [
+    {
+     "path": "models/vessels_13dir_x8.json",
+     "sha256": "1bb34f6198a8d18c0e584b265be02b22c7c0e7195d0cf73932513c28f7c75fbd"
+    }
+   ],
+   "input": {
+    "stains": [
+     "LEC",
+     "CD31"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     2.56,
+     164.0
+    ],
+    "normalization": "display window from the exposure program"
+   },
+   "outputs": {
+    "type": "semantic",
+    "classes": [
+     "seg"
+    ]
+   },
+   "licence": "same as this repository (hand-written weights)",
+   "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
+   "status": "retired",
+   "status_reason": "builder variant (pilot)",
+   "limits": [
+    "pilot weights kept for reference only"
+   ]
+  },
+  {
+   "id": "vessels_26dir",
+   "label": "vessels_26dir (pilot)",
+   "task": "vessels",
+   "backend": "webgpu-program",
+   "role": "menu",
+   "files": [
+    {
+     "path": "models/vessels_26dir.json",
+     "sha256": "fe4ad77e3d3227201f66c5ddb1ee99f55e9d2134f8a9dad1945db52b3e4b3c5f"
+    }
+   ],
+   "input": {
+    "stains": [
+     "LEC",
+     "CD31"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     2.56,
+     164.0
+    ],
+    "normalization": "display window from the exposure program"
+   },
+   "outputs": {
+    "type": "semantic",
+    "classes": [
+     "seg"
+    ]
+   },
+   "licence": "same as this repository (hand-written weights)",
+   "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
+   "status": "retired",
+   "status_reason": "builder variant (pilot)",
+   "limits": [
+    "pilot weights kept for reference only"
+   ],
+   "menu": {
+    "note": "builder variant (pilot)",
+    "hook_label": "vessels (builder)"
+   }
+  },
+  {
+   "id": "vessels_26dir_x2",
+   "label": "vessels_26dir_x2 (pilot)",
+   "task": "vessels",
+   "backend": "webgpu-program",
+   "role": "menu",
+   "files": [
+    {
+     "path": "models/vessels_26dir_x2.json",
+     "sha256": "cc2e573df3f34d590ebce6001a012af56792789af1846e58e38e6a15c7f11116"
+    }
+   ],
+   "input": {
+    "stains": [
+     "LEC",
+     "CD31"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     2.56,
+     164.0
+    ],
+    "normalization": "display window from the exposure program"
+   },
+   "outputs": {
+    "type": "semantic",
+    "classes": [
+     "seg"
+    ]
+   },
+   "licence": "same as this repository (hand-written weights)",
+   "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
+   "status": "retired",
+   "status_reason": "builder variant (pilot)",
+   "limits": [
+    "pilot weights kept for reference only"
+   ]
+  },
+  {
+   "id": "vessels_26dir_x4",
+   "label": "vessels_26dir_x4 (pilot)",
+   "task": "vessels",
+   "backend": "webgpu-program",
+   "role": "menu",
+   "files": [
+    {
+     "path": "models/vessels_26dir_x4.json",
+     "sha256": "7a1dacf726f08f32179aa61f909f3179952f9c6f4bdb522f86f3ec34bad77ba8"
+    }
+   ],
+   "input": {
+    "stains": [
+     "LEC",
+     "CD31"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     2.56,
+     164.0
+    ],
+    "normalization": "display window from the exposure program"
+   },
+   "outputs": {
+    "type": "semantic",
+    "classes": [
+     "seg"
+    ]
+   },
+   "licence": "same as this repository (hand-written weights)",
+   "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
+   "status": "retired",
+   "status_reason": "builder variant (pilot)",
+   "limits": [
+    "pilot weights kept for reference only"
+   ]
+  },
+  {
+   "id": "vessels_26dir_x8",
+   "label": "vessels_26dir_x8 (pilot)",
+   "task": "vessels",
+   "backend": "webgpu-program",
+   "role": "menu",
+   "files": [
+    {
+     "path": "models/vessels_26dir_x8.json",
+     "sha256": "9556916c85850e94a6d23822bc6f0f612c8e211bc1f49efe3ed966a00aa2ea82"
+    }
+   ],
+   "input": {
+    "stains": [
+     "LEC",
+     "CD31"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     2.56,
+     164.0
+    ],
+    "normalization": "display window from the exposure program"
+   },
+   "outputs": {
+    "type": "semantic",
+    "classes": [
+     "seg"
+    ]
+   },
+   "licence": "same as this repository (hand-written weights)",
+   "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
+   "status": "retired",
+   "status_reason": "builder variant (pilot)",
+   "limits": [
+    "pilot weights kept for reference only"
+   ]
+  },
+  {
+   "id": "tissue",
+   "label": "tissue (pilot)",
+   "task": "regions",
+   "backend": "webgpu-program",
+   "role": "menu",
+   "files": [
+    {
+     "path": "models/tissue.json",
+     "sha256": "7fb5d4936593998b2a7d38558b45b07fda13d1018cf6276e3840e28884d64de4"
+    }
+   ],
+   "input": {
+    "stains": [
+     "YO",
+     "NN"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     2.56,
+     164.0
+    ],
+    "normalization": "display window from the exposure program"
+   },
+   "outputs": {
+    "type": "semantic",
+    "classes": [
+     "seg"
+    ]
+   },
+   "licence": "same as this repository (hand-written weights)",
+   "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
+   "status": "retired",
+   "status_reason": "builder variant (pilot)",
+   "limits": [
+    "pilot weights kept for reference only"
+   ]
+  },
+  {
+   "id": "tissue_x2",
+   "label": "tissue_x2 (pilot)",
+   "task": "regions",
+   "backend": "webgpu-program",
+   "role": "menu",
+   "files": [
+    {
+     "path": "models/tissue_x2.json",
+     "sha256": "e2a38c4c7b659165b0d616458aa657c43f1faa05e2aa21addb5cbe8f540c27da"
+    }
+   ],
+   "input": {
+    "stains": [
+     "YO",
+     "NN"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     2.56,
+     164.0
+    ],
+    "normalization": "display window from the exposure program"
+   },
+   "outputs": {
+    "type": "semantic",
+    "classes": [
+     "seg"
+    ]
+   },
+   "licence": "same as this repository (hand-written weights)",
+   "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
+   "status": "retired",
+   "status_reason": "builder variant (pilot)",
+   "limits": [
+    "pilot weights kept for reference only"
+   ]
+  },
+  {
+   "id": "tissue_x4",
+   "label": "tissue_x4 (pilot)",
+   "task": "regions",
+   "backend": "webgpu-program",
+   "role": "menu",
+   "files": [
+    {
+     "path": "models/tissue_x4.json",
+     "sha256": "b640a6d74e1e17d0a75875482245390dcb4ee0e4678fc652bc5679198ef9e455"
+    }
+   ],
+   "input": {
+    "stains": [
+     "YO",
+     "NN"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     2.56,
+     164.0
+    ],
+    "normalization": "display window from the exposure program"
+   },
+   "outputs": {
+    "type": "semantic",
+    "classes": [
+     "seg"
+    ]
+   },
+   "licence": "same as this repository (hand-written weights)",
+   "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
+   "status": "retired",
+   "status_reason": "builder variant (pilot)",
+   "limits": [
+    "pilot weights kept for reference only"
+   ]
+  },
+  {
+   "id": "fable_blobs",
+   "label": "fable_blobs (pilot)",
+   "task": "cells",
+   "backend": "webgpu-program",
+   "role": "menu",
+   "files": [
+    {
+     "path": "models/fable_blobs.json",
+     "sha256": "0aeb6f9f1d264d6d27d329d98306a905ef013e97185f4fc4e672a925dfa1ff76"
+    }
+   ],
+   "input": {
+    "stains": [
+     "YO",
+     "NN"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     2.56,
+     164.0
+    ],
+    "normalization": "display window from the exposure program"
+   },
+   "outputs": {
+    "type": "semantic",
+    "classes": [
+     "seg",
+     "nucleus",
+     "soma",
+     "cluster"
+    ]
+   },
+   "licence": "same as this repository (hand-written weights)",
+   "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
+   "status": "retired",
+   "status_reason": "round-1 hand-written program, superseded by fable_blobs_v2",
+   "limits": [
+    "pilot weights kept for reference only"
+   ]
+  },
+  {
+   "id": "fable_vessels",
+   "label": "fable_vessels (pilot)",
+   "task": "vessels",
+   "backend": "webgpu-program",
+   "role": "menu",
+   "files": [
+    {
+     "path": "models/fable_vessels.json",
+     "sha256": "89299acc016c45c6953a5c3016b0fc42b537eeca82bd07d4ac756955fc212f1e"
+    }
+   ],
+   "input": {
+    "stains": [
+     "LEC",
+     "CD31"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     2.56,
+     164.0
+    ],
+    "normalization": "display window from the exposure program"
+   },
+   "outputs": {
+    "type": "semantic",
+    "classes": [
+     "seg",
+     "capillary",
+     "vessel",
+     "large"
+    ]
+   },
+   "licence": "same as this repository (hand-written weights)",
+   "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
+   "status": "retired",
+   "status_reason": "round-1 hand-written program, superseded by fable_vessels_v2",
+   "limits": [
+    "pilot weights kept for reference only"
+   ]
+  },
+  {
+   "id": "fable_exposure",
+   "label": "fable_exposure (pilot)",
+   "task": "exposure",
+   "backend": "webgpu-program",
+   "role": "menu",
+   "files": [
+    {
+     "path": "models/fable_exposure.json",
+     "sha256": "dc71013c64155064427c71c092cbc5f63cc0b3688144e549c93de827fb2d0e32"
+    }
+   ],
+   "input": {
+    "stains": [
+     "YO",
+     "NN"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     2.56,
+     164.0
+    ],
+    "normalization": "display window from the exposure program"
+   },
+   "outputs": {
+    "type": "semantic",
+    "classes": [
+     "lo",
+     "hi"
+    ]
+   },
+   "licence": "same as this repository (hand-written weights)",
+   "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
+   "status": "retired",
+   "status_reason": "unused alternative exposure program",
+   "limits": [
+    "pilot weights kept for reference only"
+   ]
+  },
+  {
+   "id": "fable_tissue",
+   "label": "Tissue vs background (hand-written)",
+   "task": "regions",
+   "backend": "webgpu-program",
+   "role": "component",
+   "files": [
+    {
+     "path": "models/fable_tissue.json",
+     "sha256": "71d52235423eb0c53a0b0da789413ae74d7097b72929d1e348f255475aa837b8"
+    }
+   ],
+   "input": {
+    "stains": [
+     "YO",
+     "NN"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     41.01,
+     164.03
+    ],
+    "normalization": "display window from the exposure program"
+   },
+   "outputs": {
+    "type": "semantic",
+    "classes": [
+     "tissue",
+     "bg"
+    ]
+   },
+   "licence": "same as this repository (hand-written weights)",
+   "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
+   "status": "retired",
+   "status_reason": "component of the retired 'regions' entry",
+   "limits": [
+    "validated only at pyramid levels 4-6"
+   ]
+  },
+  {
+   "id": "fable_cortex_wm",
+   "label": "Cortex vs white matter (hand-written)",
+   "task": "regions",
+   "backend": "webgpu-program",
+   "role": "component",
+   "files": [
+    {
+     "path": "models/fable_cortex_wm.json",
+     "sha256": "5056cc2f9fb2249003c642461dea832ff71374183e0cbb8ee1cd78597bedfff5"
+    }
+   ],
+   "input": {
+    "stains": [
+     "YO",
+     "NN"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     41.01,
+     164.03
+    ],
+    "normalization": "display window from the exposure program"
+   },
+   "outputs": {
+    "type": "semantic",
+    "classes": [
+     "cortex",
+     "wm",
+     "bg"
+    ]
+   },
+   "licence": "same as this repository (hand-written weights)",
+   "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
+   "status": "retired",
+   "status_reason": "component of the retired 'regions' entry",
+   "limits": [
+    "validated only at pyramid levels 4-6"
+   ]
+  },
+  {
+   "id": "fable_layers",
+   "label": "fable_layers (pilot)",
+   "task": "layers",
+   "backend": "webgpu-program",
+   "role": "menu",
+   "files": [
+    {
+     "path": "models/fable_layers.json",
+     "sha256": "80477a748add6be8315949b764efba0848dcada8c1327f3d7820c8397773c575"
+    }
+   ],
+   "input": {
+    "stains": [
+     "YO",
+     "NN"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     2.56,
+     164.0
+    ],
+    "normalization": "display window from the exposure program"
+   },
+   "outputs": {
+    "type": "semantic",
+    "classes": [
+     "sup",
+     "mid",
+     "deep",
+     "wm",
+     "bg"
+    ]
+   },
+   "licence": "same as this repository (hand-written weights)",
+   "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
+   "status": "retired",
+   "status_reason": "distance-from-pia bands, experimental in the pilot; superseded by hier_regions",
+   "limits": [
+    "pilot weights kept for reference only"
+   ]
+  }
+ ]
+}

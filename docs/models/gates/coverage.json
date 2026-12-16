@@ -1,0 +1,5667 @@
+{
+ "limits": {
+  "source": "measured: headless Chromium (Playwright chromium-1255) with hardware WebGPU (Dawn/Vulkan), NVIDIA H100 80GB, Slurm node1703, 2026-12-16 (docs/models/gates/gpu_time.json)",
+  "maxStorageBufferBindingSize": 2147483644,
+  "maxBufferSize": 4294967292
+ },
+ "panel_px": [
+  1600,
+  900
+ ],
+ "models": {
+  "fable_blobs_v2": {
+   "strip": "YO 90 strip 6",
+   "band": [
+    0.5,
+    12
+   ],
+   "pass": true,
+   "views": 36,
+   "failing": 0,
+   "worst": null,
+   "covered_zooms": [
+    0.5,
+    1,
+    2,
+    4,
+    6,
+    8,
+    12
+   ],
+   "refused_zooms": [
+    16,
+    32,
+    64,
+    128,
+    160
+   ],
+   "detail": [
+    {
+     "p": 0.5,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 0.5,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 0.5,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 1,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 2,
+     "used": 2,
+     "pass": true
+    },
+    {
+     "p": 1,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 2,
+     "used": 2,
+     "pass": true
+    },
+    {
+     "p": 1,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 2,
+     "used": 2,
+     "pass": true
+    },
+    {
+     "p": 2,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 8,
+     "used": 8,
+     "pass": true
+    },
+    {
+     "p": 2,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 8,
+     "used": 8,
+     "pass": true
+    },
+    {
+     "p": 2,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 8,
+     "used": 8,
+     "pass": true
+    },
+    {
+     "p": 4,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 8,
+     "used": 8,
+     "pass": true
+    },
+    {
+     "p": 4,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 8,
+     "used": 8,
+     "pass": true
+    },
+    {
+     "p": 4,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 8,
+     "used": 8,
+     "pass": true
+    },
+    {
+     "p": 6,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 18,
+     "used": 18,
+     "pass": true
+    },
+    {
+     "p": 6,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 18,
+     "used": 18,
+     "pass": true
+    },
+    {
+     "p": 6,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 12,
+     "used": 12,
+     "pass": true
+    },
+    {
+     "p": 8,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 24,
+     "used": 24,
+     "pass": true
+    },
+    {
+     "p": 8,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 24,
+     "used": 24,
+     "pass": true
+    },
+    {
+     "p": 8,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 16,
+     "used": 16,
+     "pass": true
+    },
+    {
+     "p": 12,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 33,
+     "used": 33,
+     "pass": true
+    },
+    {
+     "p": 12,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 33,
+     "used": 33,
+     "pass": true
+    },
+    {
+     "p": 12,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 33,
+     "used": 33,
+     "pass": true
+    },
+    {
+     "p": 16,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (20.8 um/px)"
+    },
+    {
+     "p": 16,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (20.8 um/px)"
+    },
+    {
+     "p": 16,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (20.8 um/px)"
+    },
+    {
+     "p": 32,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (41.6 um/px)"
+    },
+    {
+     "p": 32,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (41.6 um/px)"
+    },
+    {
+     "p": 32,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (41.6 um/px)"
+    },
+    {
+     "p": 64,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (83.2 um/px)"
+    },
+    {
+     "p": 64,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (83.2 um/px)"
+    },
+    {
+     "p": 64,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (83.2 um/px)"
+    },
+    {
+     "p": 128,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (166.4 um/px)"
+    },
+    {
+     "p": 128,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (166.4 um/px)"
+    },
+    {
+     "p": 128,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (166.4 um/px)"
+    },
+    {
+     "p": 160,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (208.0 um/px)"
+    },
+    {
+     "p": 160,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (208.0 um/px)"
+    },
+    {
+     "p": 160,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (208.0 um/px)"
+    }
+   ]
+  },
+  "fable_vessels_v2": {
+   "strip": "LEC 150 strip 5",
+   "band": [
+    0.5,
+    12
+   ],
+   "pass": true,
+   "views": 36,
+   "failing": 0,
+   "worst": null,
+   "covered_zooms": [
+    0.5,
+    1,
+    2,
+    4,
+    6,
+    8,
+    12
+   ],
+   "refused_zooms": [
+    16,
+    32,
+    64,
+    128,
+    160
+   ],
+   "detail": [
+    {
+     "p": 0.5,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 0.5,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 0.5,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 1,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 2,
+     "used": 2,
+     "pass": true
+    },
+    {
+     "p": 1,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 2,
+     "used": 2,
+     "pass": true
+    },
+    {
+     "p": 1,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 2,
+     "used": 2,
+     "pass": true
+    },
+    {
+     "p": 2,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 8,
+     "used": 8,
+     "pass": true
+    },
+    {
+     "p": 2,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 8,
+     "used": 8,
+     "pass": true
+    },
+    {
+     "p": 2,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 8,
+     "used": 8,
+     "pass": true
+    },
+    {
+     "p": 4,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 8,
+     "used": 8,
+     "pass": true
+    },
+    {
+     "p": 4,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 8,
+     "used": 8,
+     "pass": true
+    },
+    {
+     "p": 4,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 8,
+     "used": 8,
+     "pass": true
+    },
+    {
+     "p": 6,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 18,
+     "used": 18,
+     "pass": true
+    },
+    {
+     "p": 6,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 18,
+     "used": 18,
+     "pass": true
+    },
+    {
+     "p": 6,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 12,
+     "used": 12,
+     "pass": true
+    },
+    {
+     "p": 8,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 24,
+     "used": 24,
+     "pass": true
+    },
+    {
+     "p": 8,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 24,
+     "used": 24,
+     "pass": true
+    },
+    {
+     "p": 8,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 16,
+     "used": 16,
+     "pass": true
+    },
+    {
+     "p": 12,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 33,
+     "used": 33,
+     "pass": true
+    },
+    {
+     "p": 12,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 33,
+     "used": 33,
+     "pass": true
+    },
+    {
+     "p": 12,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 33,
+     "used": 33,
+     "pass": true
+    },
+    {
+     "p": 16,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (20.8 um/px)"
+    },
+    {
+     "p": 16,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (20.8 um/px)"
+    },
+    {
+     "p": 16,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (20.8 um/px)"
+    },
+    {
+     "p": 32,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (41.6 um/px)"
+    },
+    {
+     "p": 32,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (41.6 um/px)"
+    },
+    {
+     "p": 32,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (41.6 um/px)"
+    },
+    {
+     "p": 64,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (83.2 um/px)"
+    },
+    {
+     "p": 64,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (83.2 um/px)"
+    },
+    {
+     "p": 64,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (83.2 um/px)"
+    },
+    {
+     "p": 128,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (166.4 um/px)"
+    },
+    {
+     "p": 128,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (166.4 um/px)"
+    },
+    {
+     "p": 128,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (166.4 um/px)"
+    },
+    {
+     "p": 160,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (208.0 um/px)"
+    },
+    {
+     "p": 160,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (208.0 um/px)"
+    },
+    {
+     "p": 160,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (208.0 um/px)"
+    }
+   ]
+  },
+  "regions": {
+   "strip": "YO 90 strip 6",
+   "band": [
+    8,
+    160
+   ],
+   "pass": true,
+   "views": 36,
+   "failing": 0,
+   "worst": null,
+   "covered_zooms": [
+    0.5,
+    1,
+    2,
+    4,
+    6,
+    8,
+    12,
+    16,
+    32,
+    64,
+    128,
+    160
+   ],
+   "refused_zooms": [],
+   "detail": [
+    {
+     "p": 0.5,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": true,
+     "covers": true,
+     "level": 5,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 0.5,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": true,
+     "covers": true,
+     "level": 5,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 0.5,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": true,
+     "covers": true,
+     "level": 5,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 1,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": true,
+     "covers": true,
+     "level": 5,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 1,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": true,
+     "covers": true,
+     "level": 5,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 1,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": true,
+     "covers": true,
+     "level": 5,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 2,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": true,
+     "covers": true,
+     "level": 5,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 2,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": true,
+     "covers": true,
+     "level": 5,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 2,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": true,
+     "covers": true,
+     "level": 5,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 4,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": true,
+     "covers": true,
+     "level": 5,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 4,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": true,
+     "covers": true,
+     "level": 5,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 4,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": true,
+     "covers": true,
+     "level": 5,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 6,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": true,
+     "covers": true,
+     "level": 5,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 6,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": true,
+     "covers": true,
+     "level": 5,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 6,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": true,
+     "covers": true,
+     "level": 5,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 8,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 5,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 8,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 5,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 8,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 5,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 12,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 5,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 12,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 5,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 12,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 5,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 16,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 5,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 16,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 5,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 16,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 5,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 32,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 5,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 32,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 5,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 32,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 5,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 64,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 5,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 64,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 5,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 64,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 5,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 128,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 6,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 128,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 6,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 128,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 6,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 160,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 6,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 160,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 6,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 160,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 6,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    }
+   ]
+  },
+  "hier_cells": {
+   "strip": "YO 90 strip 6",
+   "band": [
+    0.5,
+    128
+   ],
+   "pass": true,
+   "views": 36,
+   "failing": 0,
+   "worst": null,
+   "covered_zooms": [
+    0.5,
+    1,
+    2,
+    4,
+    6,
+    8,
+    12,
+    16,
+    32,
+    64,
+    128,
+    160
+   ],
+   "refused_zooms": [],
+   "detail": [
+    {
+     "p": 0.5,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 2,
+     "used": 2,
+     "pass": true
+    },
+    {
+     "p": 0.5,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 2,
+     "used": 2,
+     "pass": true
+    },
+    {
+     "p": 0.5,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 2,
+     "used": 2,
+     "pass": true
+    },
+    {
+     "p": 1,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 3,
+     "used": 3,
+     "pass": true
+    },
+    {
+     "p": 1,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 3,
+     "used": 3,
+     "pass": true
+    },
+    {
+     "p": 1,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 3,
+     "used": 3,
+     "pass": true
+    },
+    {
+     "p": 2,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 10,
+     "used": 10,
+     "pass": true
+    },
+    {
+     "p": 2,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 10,
+     "used": 10,
+     "pass": true
+    },
+    {
+     "p": 2,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 10,
+     "used": 10,
+     "pass": true
+    },
+    {
+     "p": 4,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 8,
+     "used": 8,
+     "pass": true
+    },
+    {
+     "p": 4,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 8,
+     "used": 8,
+     "pass": true
+    },
+    {
+     "p": 4,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 8,
+     "used": 8,
+     "pass": true
+    },
+    {
+     "p": 6,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 18,
+     "used": 18,
+     "pass": true
+    },
+    {
+     "p": 6,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 18,
+     "used": 18,
+     "pass": true
+    },
+    {
+     "p": 6,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 12,
+     "used": 12,
+     "pass": true
+    },
+    {
+     "p": 8,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 2,
+     "tiles": 8,
+     "used": 8,
+     "pass": true
+    },
+    {
+     "p": 8,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 2,
+     "tiles": 8,
+     "used": 8,
+     "pass": true
+    },
+    {
+     "p": 8,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 2,
+     "tiles": 4,
+     "used": 4,
+     "pass": true
+    },
+    {
+     "p": 12,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 2,
+     "tiles": 12,
+     "used": 12,
+     "pass": true
+    },
+    {
+     "p": 12,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 2,
+     "tiles": 12,
+     "used": 12,
+     "pass": true
+    },
+    {
+     "p": 12,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 2,
+     "tiles": 12,
+     "used": 12,
+     "pass": true
+    },
+    {
+     "p": 16,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 3,
+     "tiles": 4,
+     "used": 4,
+     "pass": true
+    },
+    {
+     "p": 16,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 3,
+     "tiles": 4,
+     "used": 4,
+     "pass": true
+    },
+    {
+     "p": 16,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 3,
+     "tiles": 4,
+     "used": 4,
+     "pass": true
+    },
+    {
+     "p": 32,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 4,
+     "tiles": 4,
+     "used": 4,
+     "pass": true
+    },
+    {
+     "p": 32,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 4,
+     "tiles": 4,
+     "used": 4,
+     "pass": true
+    },
+    {
+     "p": 32,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 4,
+     "tiles": 4,
+     "used": 4,
+     "pass": true
+    },
+    {
+     "p": 64,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 5,
+     "tiles": 4,
+     "used": 4,
+     "pass": true
+    },
+    {
+     "p": 64,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 5,
+     "tiles": 3,
+     "used": 3,
+     "pass": true
+    },
+    {
+     "p": 64,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 5,
+     "tiles": 3,
+     "used": 3,
+     "pass": true
+    },
+    {
+     "p": 128,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 6,
+     "tiles": 2,
+     "used": 2,
+     "pass": true
+    },
+    {
+     "p": 128,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 6,
+     "tiles": 2,
+     "used": 2,
+     "pass": true
+    },
+    {
+     "p": 128,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 6,
+     "tiles": 2,
+     "used": 2,
+     "pass": true
+    },
+    {
+     "p": 160,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": true,
+     "covers": true,
+     "level": 6,
+     "tiles": 2,
+     "used": 2,
+     "pass": true
+    },
+    {
+     "p": 160,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": true,
+     "covers": true,
+     "level": 6,
+     "tiles": 2,
+     "used": 2,
+     "pass": true
+    },
+    {
+     "p": 160,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": true,
+     "covers": true,
+     "level": 6,
+     "tiles": 2,
+     "used": 2,
+     "pass": true
+    }
+   ]
+  },
+  "hier_vessels": {
+   "strip": "LEC 150 strip 5",
+   "band": [
+    0.5,
+    128
+   ],
+   "pass": true,
+   "views": 36,
+   "failing": 0,
+   "worst": null,
+   "covered_zooms": [
+    0.5,
+    1,
+    2,
+    4,
+    6,
+    8,
+    12,
+    16,
+    32,
+    64,
+    128,
+    160
+   ],
+   "refused_zooms": [],
+   "detail": [
+    {
+     "p": 0.5,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 2,
+     "used": 2,
+     "pass": true
+    },
+    {
+     "p": 0.5,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 2,
+     "used": 2,
+     "pass": true
+    },
+    {
+     "p": 0.5,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 2,
+     "used": 2,
+     "pass": true
+    },
+    {
+     "p": 1,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 3,
+     "used": 3,
+     "pass": true
+    },
+    {
+     "p": 1,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 3,
+     "used": 3,
+     "pass": true
+    },
+    {
+     "p": 1,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 3,
+     "used": 3,
+     "pass": true
+    },
+    {
+     "p": 2,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 10,
+     "used": 10,
+     "pass": true
+    },
+    {
+     "p": 2,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 10,
+     "used": 10,
+     "pass": true
+    },
+    {
+     "p": 2,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 10,
+     "used": 10,
+     "pass": true
+    },
+    {
+     "p": 4,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 8,
+     "used": 8,
+     "pass": true
+    },
+    {
+     "p": 4,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 8,
+     "used": 8,
+     "pass": true
+    },
+    {
+     "p": 4,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 8,
+     "used": 8,
+     "pass": true
+    },
+    {
+     "p": 6,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 18,
+     "used": 18,
+     "pass": true
+    },
+    {
+     "p": 6,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 18,
+     "used": 18,
+     "pass": true
+    },
+    {
+     "p": 6,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 12,
+     "used": 12,
+     "pass": true
+    },
+    {
+     "p": 8,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 2,
+     "tiles": 8,
+     "used": 8,
+     "pass": true
+    },
+    {
+     "p": 8,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 2,
+     "tiles": 8,
+     "used": 8,
+     "pass": true
+    },
+    {
+     "p": 8,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 2,
+     "tiles": 4,
+     "used": 4,
+     "pass": true
+    },
+    {
+     "p": 12,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 2,
+     "tiles": 12,
+     "used": 12,
+     "pass": true
+    },
+    {
+     "p": 12,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 2,
+     "tiles": 12,
+     "used": 12,
+     "pass": true
+    },
+    {
+     "p": 12,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 2,
+     "tiles": 12,
+     "used": 12,
+     "pass": true
+    },
+    {
+     "p": 16,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 3,
+     "tiles": 4,
+     "used": 4,
+     "pass": true
+    },
+    {
+     "p": 16,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 3,
+     "tiles": 4,
+     "used": 4,
+     "pass": true
+    },
+    {
+     "p": 16,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 3,
+     "tiles": 4,
+     "used": 4,
+     "pass": true
+    },
+    {
+     "p": 32,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 4,
+     "tiles": 4,
+     "used": 4,
+     "pass": true
+    },
+    {
+     "p": 32,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 4,
+     "tiles": 3,
+     "used": 3,
+     "pass": true
+    },
+    {
+     "p": 32,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 4,
+     "tiles": 3,
+     "used": 3,
+     "pass": true
+    },
+    {
+     "p": 64,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 5,
+     "tiles": 3,
+     "used": 3,
+     "pass": true
+    },
+    {
+     "p": 64,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 5,
+     "tiles": 3,
+     "used": 3,
+     "pass": true
+    },
+    {
+     "p": 64,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 5,
+     "tiles": 3,
+     "used": 3,
+     "pass": true
+    },
+    {
+     "p": 128,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 6,
+     "tiles": 2,
+     "used": 2,
+     "pass": true
+    },
+    {
+     "p": 128,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 6,
+     "tiles": 2,
+     "used": 2,
+     "pass": true
+    },
+    {
+     "p": 128,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 6,
+     "tiles": 2,
+     "used": 2,
+     "pass": true
+    },
+    {
+     "p": 160,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": true,
+     "covers": true,
+     "level": 6,
+     "tiles": 2,
+     "used": 2,
+     "pass": true
+    },
+    {
+     "p": 160,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": true,
+     "covers": true,
+     "level": 6,
+     "tiles": 2,
+     "used": 2,
+     "pass": true
+    },
+    {
+     "p": 160,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": true,
+     "covers": true,
+     "level": 6,
+     "tiles": 2,
+     "used": 2,
+     "pass": true
+    }
+   ]
+  },
+  "hier_regions": {
+   "strip": "YO 90 strip 6",
+   "band": [
+    4,
+    160
+   ],
+   "pass": true,
+   "views": 36,
+   "failing": 0,
+   "worst": null,
+   "covered_zooms": [
+    0.5,
+    1,
+    2,
+    4,
+    6,
+    8,
+    12,
+    16,
+    32,
+    64,
+    128,
+    160
+   ],
+   "refused_zooms": [],
+   "detail": [
+    {
+     "p": 0.5,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 0.5,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 0.5,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 1,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 1,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 1,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": true,
+     "covers": true,
+     "level": 1,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 2,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": true,
+     "covers": true,
+     "level": 2,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 2,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": true,
+     "covers": true,
+     "level": 2,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 2,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": true,
+     "covers": true,
+     "level": 2,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 4,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 3,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 4,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 3,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 4,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 2,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 6,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 3,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 6,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 3,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 6,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 3,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 8,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 3,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 8,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 3,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 8,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 3,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 12,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 3,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 12,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 3,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 12,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 3,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 16,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 3,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 16,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 3,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 16,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 3,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 32,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 4,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 32,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 4,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 32,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 4,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 64,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 5,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 64,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 5,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 64,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 5,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 128,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 6,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 128,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 6,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 128,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 6,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 160,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 6,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 160,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 6,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    },
+    {
+     "p": 160,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 6,
+     "tiles": 1,
+     "used": 1,
+     "pass": true
+    }
+   ]
+  },
+  "nd_cellpose": {
+   "strip": "YO 90 strip 6",
+   "band": [
+    0.5,
+    6
+   ],
+   "pass": false,
+   "views": 36,
+   "failing": 9,
+   "worst": {
+    "p": 6,
+    "pos": [
+     0.5,
+     0.5
+    ],
+    "inBand": true,
+    "accepted": true,
+    "covers": false,
+    "level": 0,
+    "tiles": 403,
+    "used": 36,
+    "pass": false
+   },
+   "covered_zooms": [
+    0.5,
+    1
+   ],
+   "refused_zooms": [
+    8,
+    12,
+    16,
+    32,
+    64,
+    128,
+    160
+   ],
+   "detail": [
+    {
+     "p": 0.5,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 6,
+     "used": 6,
+     "pass": true
+    },
+    {
+     "p": 0.5,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 6,
+     "used": 6,
+     "pass": true
+    },
+    {
+     "p": 0.5,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 6,
+     "used": 6,
+     "pass": true
+    },
+    {
+     "p": 1,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 18,
+     "used": 18,
+     "pass": true
+    },
+    {
+     "p": 1,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 18,
+     "used": 18,
+     "pass": true
+    },
+    {
+     "p": 1,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 18,
+     "used": 18,
+     "pass": true
+    },
+    {
+     "p": 2,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 0,
+     "tiles": 55,
+     "used": 36,
+     "pass": false
+    },
+    {
+     "p": 2,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 0,
+     "tiles": 55,
+     "used": 36,
+     "pass": false
+    },
+    {
+     "p": 2,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 0,
+     "tiles": 44,
+     "used": 36,
+     "pass": false
+    },
+    {
+     "p": 4,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 0,
+     "tiles": 189,
+     "used": 36,
+     "pass": false
+    },
+    {
+     "p": 4,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 0,
+     "tiles": 189,
+     "used": 36,
+     "pass": false
+    },
+    {
+     "p": 4,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 0,
+     "tiles": 126,
+     "used": 36,
+     "pass": false
+    },
+    {
+     "p": 6,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 0,
+     "tiles": 403,
+     "used": 36,
+     "pass": false
+    },
+    {
+     "p": 6,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 0,
+     "tiles": 403,
+     "used": 36,
+     "pass": false
+    },
+    {
+     "p": 6,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 0,
+     "tiles": 248,
+     "used": 36,
+     "pass": false
+    },
+    {
+     "p": 8,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (10.4 um/px)"
+    },
+    {
+     "p": 8,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (10.4 um/px)"
+    },
+    {
+     "p": 8,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (10.4 um/px)"
+    },
+    {
+     "p": 12,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (15.6 um/px)"
+    },
+    {
+     "p": 12,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (15.6 um/px)"
+    },
+    {
+     "p": 12,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (15.6 um/px)"
+    },
+    {
+     "p": 16,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (20.8 um/px)"
+    },
+    {
+     "p": 16,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (20.8 um/px)"
+    },
+    {
+     "p": 16,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (20.8 um/px)"
+    },
+    {
+     "p": 32,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (41.6 um/px)"
+    },
+    {
+     "p": 32,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (41.6 um/px)"
+    },
+    {
+     "p": 32,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (41.6 um/px)"
+    },
+    {
+     "p": 64,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (83.2 um/px)"
+    },
+    {
+     "p": 64,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (83.2 um/px)"
+    },
+    {
+     "p": 64,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (83.2 um/px)"
+    },
+    {
+     "p": 128,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (166.4 um/px)"
+    },
+    {
+     "p": 128,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (166.4 um/px)"
+    },
+    {
+     "p": 128,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (166.4 um/px)"
+    },
+    {
+     "p": 160,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (208.0 um/px)"
+    },
+    {
+     "p": 160,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (208.0 um/px)"
+    },
+    {
+     "p": 160,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (208.0 um/px)"
+    }
+   ]
+  },
+  "nd_stardist": {
+   "strip": "YO 90 strip 6",
+   "band": [
+    0.5,
+    6
+   ],
+   "pass": false,
+   "views": 36,
+   "failing": 9,
+   "worst": {
+    "p": 6,
+    "pos": [
+     0.5,
+     0.5
+    ],
+    "inBand": true,
+    "accepted": true,
+    "covers": false,
+    "level": 0,
+    "tiles": 403,
+    "used": 36,
+    "pass": false
+   },
+   "covered_zooms": [
+    0.5,
+    1
+   ],
+   "refused_zooms": [
+    8,
+    12,
+    16,
+    32,
+    64,
+    128,
+    160
+   ],
+   "detail": [
+    {
+     "p": 0.5,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 6,
+     "used": 6,
+     "pass": true
+    },
+    {
+     "p": 0.5,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 6,
+     "used": 6,
+     "pass": true
+    },
+    {
+     "p": 0.5,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 6,
+     "used": 6,
+     "pass": true
+    },
+    {
+     "p": 1,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 18,
+     "used": 18,
+     "pass": true
+    },
+    {
+     "p": 1,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 18,
+     "used": 18,
+     "pass": true
+    },
+    {
+     "p": 1,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 18,
+     "used": 18,
+     "pass": true
+    },
+    {
+     "p": 2,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 0,
+     "tiles": 55,
+     "used": 36,
+     "pass": false
+    },
+    {
+     "p": 2,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 0,
+     "tiles": 55,
+     "used": 36,
+     "pass": false
+    },
+    {
+     "p": 2,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 0,
+     "tiles": 44,
+     "used": 36,
+     "pass": false
+    },
+    {
+     "p": 4,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 0,
+     "tiles": 189,
+     "used": 36,
+     "pass": false
+    },
+    {
+     "p": 4,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 0,
+     "tiles": 189,
+     "used": 36,
+     "pass": false
+    },
+    {
+     "p": 4,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 0,
+     "tiles": 126,
+     "used": 36,
+     "pass": false
+    },
+    {
+     "p": 6,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 0,
+     "tiles": 403,
+     "used": 36,
+     "pass": false
+    },
+    {
+     "p": 6,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 0,
+     "tiles": 403,
+     "used": 36,
+     "pass": false
+    },
+    {
+     "p": 6,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 0,
+     "tiles": 248,
+     "used": 36,
+     "pass": false
+    },
+    {
+     "p": 8,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (10.4 um/px)"
+    },
+    {
+     "p": 8,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (10.4 um/px)"
+    },
+    {
+     "p": 8,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (10.4 um/px)"
+    },
+    {
+     "p": 12,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (15.6 um/px)"
+    },
+    {
+     "p": 12,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (15.6 um/px)"
+    },
+    {
+     "p": 12,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (15.6 um/px)"
+    },
+    {
+     "p": 16,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (20.8 um/px)"
+    },
+    {
+     "p": 16,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (20.8 um/px)"
+    },
+    {
+     "p": 16,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (20.8 um/px)"
+    },
+    {
+     "p": 32,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (41.6 um/px)"
+    },
+    {
+     "p": 32,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (41.6 um/px)"
+    },
+    {
+     "p": 32,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (41.6 um/px)"
+    },
+    {
+     "p": 64,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (83.2 um/px)"
+    },
+    {
+     "p": 64,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (83.2 um/px)"
+    },
+    {
+     "p": 64,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (83.2 um/px)"
+    },
+    {
+     "p": 128,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (166.4 um/px)"
+    },
+    {
+     "p": 128,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (166.4 um/px)"
+    },
+    {
+     "p": 128,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (166.4 um/px)"
+    },
+    {
+     "p": 160,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (208.0 um/px)"
+    },
+    {
+     "p": 160,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (208.0 um/px)"
+    },
+    {
+     "p": 160,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (208.0 um/px)"
+    }
+   ]
+  },
+  "nd_cellfinder": {
+   "strip": "YO 90 strip 6",
+   "band": [
+    0.5,
+    6
+   ],
+   "pass": false,
+   "views": 36,
+   "failing": 6,
+   "worst": {
+    "p": 6,
+    "pos": [
+     0.5,
+     0.5
+    ],
+    "inBand": true,
+    "accepted": true,
+    "covers": false,
+    "level": 0,
+    "tiles": 286,
+    "used": 36,
+    "pass": false
+   },
+   "covered_zooms": [
+    0.5,
+    1,
+    2
+   ],
+   "refused_zooms": [
+    8,
+    12,
+    16,
+    32,
+    64,
+    128,
+    160
+   ],
+   "detail": [
+    {
+     "p": 0.5,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 3,
+     "used": 3,
+     "pass": true
+    },
+    {
+     "p": 0.5,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 3,
+     "used": 3,
+     "pass": true
+    },
+    {
+     "p": 0.5,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 3,
+     "used": 3,
+     "pass": true
+    },
+    {
+     "p": 1,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 10,
+     "used": 10,
+     "pass": true
+    },
+    {
+     "p": 1,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 10,
+     "used": 10,
+     "pass": true
+    },
+    {
+     "p": 1,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 10,
+     "used": 10,
+     "pass": true
+    },
+    {
+     "p": 2,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 36,
+     "used": 36,
+     "pass": true
+    },
+    {
+     "p": 2,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 36,
+     "used": 36,
+     "pass": true
+    },
+    {
+     "p": 2,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 36,
+     "used": 36,
+     "pass": true
+    },
+    {
+     "p": 4,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 0,
+     "tiles": 119,
+     "used": 36,
+     "pass": false
+    },
+    {
+     "p": 4,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 0,
+     "tiles": 119,
+     "used": 36,
+     "pass": false
+    },
+    {
+     "p": 4,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 0,
+     "tiles": 85,
+     "used": 36,
+     "pass": false
+    },
+    {
+     "p": 6,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 0,
+     "tiles": 286,
+     "used": 36,
+     "pass": false
+    },
+    {
+     "p": 6,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 0,
+     "tiles": 286,
+     "used": 36,
+     "pass": false
+    },
+    {
+     "p": 6,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 0,
+     "tiles": 182,
+     "used": 36,
+     "pass": false
+    },
+    {
+     "p": 8,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (10.4 um/px)"
+    },
+    {
+     "p": 8,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (10.4 um/px)"
+    },
+    {
+     "p": 8,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (10.4 um/px)"
+    },
+    {
+     "p": 12,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (15.6 um/px)"
+    },
+    {
+     "p": 12,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (15.6 um/px)"
+    },
+    {
+     "p": 12,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (15.6 um/px)"
+    },
+    {
+     "p": 16,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (20.8 um/px)"
+    },
+    {
+     "p": 16,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (20.8 um/px)"
+    },
+    {
+     "p": 16,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (20.8 um/px)"
+    },
+    {
+     "p": 32,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (41.6 um/px)"
+    },
+    {
+     "p": 32,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (41.6 um/px)"
+    },
+    {
+     "p": 32,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (41.6 um/px)"
+    },
+    {
+     "p": 64,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (83.2 um/px)"
+    },
+    {
+     "p": 64,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (83.2 um/px)"
+    },
+    {
+     "p": 64,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (83.2 um/px)"
+    },
+    {
+     "p": 128,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (166.4 um/px)"
+    },
+    {
+     "p": 128,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (166.4 um/px)"
+    },
+    {
+     "p": 128,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (166.4 um/px)"
+    },
+    {
+     "p": 160,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (208.0 um/px)"
+    },
+    {
+     "p": 160,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (208.0 um/px)"
+    },
+    {
+     "p": 160,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (208.0 um/px)"
+    }
+   ]
+  },
+  "nd_vesselboost": {
+   "strip": "LEC 150 strip 5",
+   "band": [
+    0.5,
+    6
+   ],
+   "pass": false,
+   "views": 36,
+   "failing": 9,
+   "worst": {
+    "p": 6,
+    "pos": [
+     0.5,
+     0.5
+    ],
+    "inBand": true,
+    "accepted": true,
+    "covers": false,
+    "level": 0,
+    "tiles": 624,
+    "used": 36,
+    "pass": false
+   },
+   "covered_zooms": [
+    0.5,
+    1
+   ],
+   "refused_zooms": [
+    8,
+    12,
+    16,
+    32,
+    64,
+    128,
+    160
+   ],
+   "detail": [
+    {
+     "p": 0.5,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 8,
+     "used": 8,
+     "pass": true
+    },
+    {
+     "p": 0.5,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 8,
+     "used": 8,
+     "pass": true
+    },
+    {
+     "p": 0.5,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 8,
+     "used": 8,
+     "pass": true
+    },
+    {
+     "p": 1,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 21,
+     "used": 21,
+     "pass": true
+    },
+    {
+     "p": 1,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 21,
+     "used": 21,
+     "pass": true
+    },
+    {
+     "p": 1,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": true,
+     "level": 0,
+     "tiles": 21,
+     "used": 21,
+     "pass": true
+    },
+    {
+     "p": 2,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 0,
+     "tiles": 78,
+     "used": 36,
+     "pass": false
+    },
+    {
+     "p": 2,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 0,
+     "tiles": 78,
+     "used": 36,
+     "pass": false
+    },
+    {
+     "p": 2,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 0,
+     "tiles": 65,
+     "used": 36,
+     "pass": false
+    },
+    {
+     "p": 4,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 0,
+     "tiles": 286,
+     "used": 36,
+     "pass": false
+    },
+    {
+     "p": 4,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 0,
+     "tiles": 286,
+     "used": 36,
+     "pass": false
+    },
+    {
+     "p": 4,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 0,
+     "tiles": 208,
+     "used": 36,
+     "pass": false
+    },
+    {
+     "p": 6,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 0,
+     "tiles": 624,
+     "used": 36,
+     "pass": false
+    },
+    {
+     "p": 6,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 0,
+     "tiles": 624,
+     "used": 36,
+     "pass": false
+    },
+    {
+     "p": 6,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 0,
+     "tiles": 390,
+     "used": 36,
+     "pass": false
+    },
+    {
+     "p": 8,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (10.4 um/px)"
+    },
+    {
+     "p": 8,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (10.4 um/px)"
+    },
+    {
+     "p": 8,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (10.4 um/px)"
+    },
+    {
+     "p": 12,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (15.6 um/px)"
+    },
+    {
+     "p": 12,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (15.6 um/px)"
+    },
+    {
+     "p": 12,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (15.6 um/px)"
+    },
+    {
+     "p": 16,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (20.8 um/px)"
+    },
+    {
+     "p": 16,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (20.8 um/px)"
+    },
+    {
+     "p": 16,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (20.8 um/px)"
+    },
+    {
+     "p": 32,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (41.6 um/px)"
+    },
+    {
+     "p": 32,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (41.6 um/px)"
+    },
+    {
+     "p": 32,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (41.6 um/px)"
+    },
+    {
+     "p": 64,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (83.2 um/px)"
+    },
+    {
+     "p": 64,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (83.2 um/px)"
+    },
+    {
+     "p": 64,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (83.2 um/px)"
+    },
+    {
+     "p": 128,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (166.4 um/px)"
+    },
+    {
+     "p": 128,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (166.4 um/px)"
+    },
+    {
+     "p": 128,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (166.4 um/px)"
+    },
+    {
+     "p": 160,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (208.0 um/px)"
+    },
+    {
+     "p": 160,
+     "pos": [
+      0.25,
+      0.5
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (208.0 um/px)"
+    },
+    {
+     "p": 160,
+     "pos": [
+      0.75,
+      0.15
+     ],
+     "inBand": false,
+     "accepted": false,
+     "covers": false,
+     "level": null,
+     "tiles": 0,
+     "used": 0,
+     "pass": true,
+     "reason": "zoom in first (208.0 um/px)"
+    }
+   ]
+  }
+ },
+ "low_limits": {
+  "limits": {
+   "source": "WebGPU default limits (informational)",
+   "maxStorageBufferBindingSize": 134217728,
+   "maxBufferSize": 268435456
+  },
+  "models": {
+   "fable_blobs_v2": {
+    "pass": false,
+    "failing": 3,
+    "views": 36,
+    "worst": {
+     "p": 12,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 1,
+     "tiles": 144,
+     "used": 100,
+     "pass": false
+    }
+   },
+   "fable_vessels_v2": {
+    "pass": false,
+    "failing": 8,
+    "views": 36,
+    "worst": {
+     "p": 12,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 1,
+     "tiles": 224,
+     "used": 100,
+     "pass": false
+    }
+   },
+   "regions": {
+    "pass": true,
+    "failing": 0,
+    "views": 36,
+    "worst": null
+   },
+   "hier_cells": {
+    "pass": false,
+    "failing": 11,
+    "views": 36,
+    "worst": {
+     "p": 6,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 1,
+     "tiles": 286,
+     "used": 100,
+     "pass": false
+    }
+   },
+   "hier_vessels": {
+    "pass": false,
+    "failing": 11,
+    "views": 36,
+    "worst": {
+     "p": 6,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 1,
+     "tiles": 286,
+     "used": 100,
+     "pass": false
+    }
+   },
+   "hier_regions": {
+    "pass": true,
+    "failing": 0,
+    "views": 36,
+    "worst": null
+   },
+   "nd_cellpose": {
+    "pass": false,
+    "failing": 9,
+    "views": 36,
+    "worst": {
+     "p": 6,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 0,
+     "tiles": 403,
+     "used": 36,
+     "pass": false
+    }
+   },
+   "nd_stardist": {
+    "pass": false,
+    "failing": 9,
+    "views": 36,
+    "worst": {
+     "p": 6,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 0,
+     "tiles": 403,
+     "used": 36,
+     "pass": false
+    }
+   },
+   "nd_cellfinder": {
+    "pass": false,
+    "failing": 6,
+    "views": 36,
+    "worst": {
+     "p": 6,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 0,
+     "tiles": 286,
+     "used": 36,
+     "pass": false
+    }
+   },
+   "nd_vesselboost": {
+    "pass": false,
+    "failing": 9,
+    "views": 36,
+    "worst": {
+     "p": 6,
+     "pos": [
+      0.5,
+      0.5
+     ],
+     "inBand": true,
+     "accepted": true,
+     "covers": false,
+     "level": 0,
+     "tiles": 624,
+     "used": 36,
+     "pass": false
+    }
+   }
+  }
+ }
+}
