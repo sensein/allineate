@@ -37,14 +37,18 @@ echo "job ${SLURM_JOB_ID:-} restart ${SLURM_RESTART_COUNT:-0} on $(hostname) -> 
 
 # con-duct forwards only SIGINT, so the pre-timeout / preemption signal is passed on as a STOP file:
 # the trainer checkpoints at the next step and exits 3.
-trap 'echo "signal received: asking the trainer to checkpoint"; touch "$RUN_DIR/STOP"' USR1 TERM
+# Only the time-limit signal (USR1) requeues: after scancel (TERM) the job must stay cancelled, and after
+# `scontrol requeue` (TERM) Slurm requeues it itself.
+SIG=
+trap 'echo "USR1 (time limit near): asking the trainer to checkpoint"; SIG=USR1; touch "$RUN_DIR/STOP"' USR1
+trap 'echo "TERM: asking the trainer to checkpoint"; SIG=TERM; touch "$RUN_DIR/STOP"' TERM
 con-duct run -p "$RUN_DIR/duct/{datetime}_${SLURM_JOB_ID:-local}_" --s-i 2 --r-i 30 \
     python -m hwseg.train "$CFG" "$@" &
 PID=$!
 while true; do wait $PID; rc=$?; kill -0 $PID 2>/dev/null || break; done
 echo "trainer exit $rc"
 rm -rf "$TMPDIR"
-if [ "$rc" -eq 3 ] && [ -n "${SLURM_JOB_ID:-}" ]; then
+if [ "$rc" -eq 3 ] && [ "$SIG" != TERM ] && [ -n "${SLURM_JOB_ID:-}" ]; then
     scontrol requeue "$SLURM_JOB_ID" && echo "requeued $SLURM_JOB_ID"
 fi
 exit $rc

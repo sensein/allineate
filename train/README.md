@@ -38,7 +38,8 @@ error, not a silent `./${HWSEG_WORK}` directory.
 **Time limit and requeue.** Jobs carry `--requeue` and `--signal=B:USR1@120`. Before the time limit, Slurm sends
 USR1. The batch script then touches `STOP` in the run directory (con-duct forwards only SIGINT). The trainer writes a
 checkpoint at the next step and exits with code 3, and the script runs `scontrol requeue`. A SIGTERM that comes
-with a grace period, as from `scontrol requeue` or `scancel`, takes the same path.
+with a grace period, as from `scontrol requeue` or `scancel`, also checkpoints, but the script does not requeue: a
+cancelled job stays cancelled, and `scontrol requeue` requeues the job by itself.
 
 **Preemption is a hard kill.** `mit_preemptable` has `GraceTime=0`, so a preempted job is killed without a chance
 to checkpoint. Slurm requeues it, and it resumes from the last periodic checkpoint. Recovery after preemption

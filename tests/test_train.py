@@ -339,6 +339,7 @@ def test_slurm_templates(name):
     assert "umask 027" in s
     assert s.index("orcd_alloc_guard") < s.index("con-duct run")               # guard runs before any GPU work
     assert "mit_preemptable" in s
+    assert '[ "$SIG" != TERM ]' in s and "SIG=USR1" in s                     # scancel (TERM) must not requeue
 
 
 # ------------------------------------------------------------------------------------- review fixes (PR #36)
