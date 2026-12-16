@@ -4,17 +4,18 @@ Status: review of `main` at `ce8bf3e` and of the deployed site, 2026-12-16. Each
 ready-to-file issue in [`findings.md`](findings.md). Severity reflects the site as it is today. "Blocks #24" means the fix
 must land before peer-to-peer collaboration ships.
 
-**Bottom line.** I found no way for a shared link to run Python without the person's approval. The real gap is what
-happens after approval. Approved code runs with the full authority of the site origin, and that origin is shared with the
-sensein website and every other sensein project site. Three things must be in place before code or state can arrive from
-peers or project files: a sandbox for Python, one validator for incoming state, and a site origin of its own.
+**Bottom line.** The review found no way for a shared link to run Python without the person's approval. The real gap is
+what happens after approval. Approved code runs with the full authority of the site origin, and that origin is shared with
+the sensein website and every other sensein project site. The main fixes needed before code or state can arrive from peers
+or project files are a sandbox for Python, one validator for incoming state, and a site origin of its own. The table below
+lists every blocker.
 
 ## Method
 
 - Read the code that handles links, Python, the service worker, the site assembly and the workflows. Every finding below
   cites file and line at `ce8bf3e`.
-- Requested the live site with `curl` on 2026-12-16 and checked the response headers and markup. The page and its hook are
-  identical to `demo/index.html` and `scripts/assemble_pages.sh`.
+- Requested the live site with `curl` on 2026-12-16 and checked the response headers and markup. The live `index.html` is
+  identical to `demo/index.html`, and the live `ng/index.html` carries the hook tag that `scripts/assemble_pages.sh` adds.
 - Compared the CDN files with the npm registry tarballs (they match), and fetched the pinned Neuroglancer tree
   (`547848ac653071f5b0d4600d18d6117bb1eb0967`, 2026-11-23) to see which data sources and login providers it compiles in.
 - Not done: no browser was run for this review. The bypass analysis comes from reading the code, and the CSP proposal
@@ -182,8 +183,8 @@ sensitive in browser storage, and treat stored values as untrusted.
 **Evidence.** The shell takes the link's Neuroglancer state as is (`Object.assign(state, ngOverride)`,
 `demo/shell.js:60`). Only `precomputed://.../virtual/` URLs are rewritten (`demo/shell.js:174-177`). The pinned build
 compiles in every upstream data source, plus the `middleauth` and `ngauth` login providers and credential providers for
-boss, brainmaps and dvid (`src/datasource/enabled_frontend_modules.ts`, `src/kvstore/*/register_credentials_provider.ts` at
-`547848ac`).
+boss, brainmaps and dvid (`src/datasource/enabled_frontend_modules.ts` and
+`src/kvstore/enabled_frontend_modules.ts` at `547848ac`).
 
 **Impact.** A link can add layers on any host. Opening the link then contacts that host, which works as a read receipt
 (IP, time, user agent). A link can also point at local-network addresses, make Neuroglancer offer a login to a server the
@@ -278,7 +279,8 @@ Neuroglancer page (ng/index.html):
 
 Once M4 is done, `https://cdn.jsdelivr.net` comes out. Hugging Face weight URLs redirect to `*.hf.co`
 (`us.aws.cdn.hf.co` on 2026-12-16). Pyodide has needed `'unsafe-eval'` in past versions. If it still does, that permission
-belongs in the Python sandbox's own policy (H1), not in these documents. CSP limits `fetch` but not navigation, WebRTC or
+belongs in the Python sandbox's own policy (H1), not in these documents. clipper-lib still runs through `new Function`,
+which needs `'unsafe-eval'` until F5 vendors it, so F5 should land first. CSP limits `fetch` but not navigation, WebRTC or
 every side channel, so it is defense in depth and not a sandbox.
 
 ### M6. The deploy job ran third-party install scripts while a write token sat on disk
@@ -290,7 +292,9 @@ dependency tree (`scripts/build_neuroglancer.sh:8`). The job then force-pushes `
 `scripts/deploy_pages.sh:5,10`).
 
 **Impact.** A compromised package in Neuroglancer's dependency tree could have read the token and pushed to the repository
-or to the deployed site.
+or to the deployed site. With the token off disk, such code can still tamper with the later publish step in the same job,
+for example by editing `scripts/deploy_pages.sh`. That is why the build has to move to its own job. A poisoned build output
+is a separate risk, reduced by the lock file and by building without install scripts (F10).
 
 **Required fix (F7).** This PR sets `persist-credentials: false` on that checkout. Still to do: build Neuroglancer only in
 a job with `contents: read` and pass the output on as an artifact. Deploy with `actions/upload-pages-artifact` and
@@ -403,9 +407,9 @@ These are design requirements, not bugs. `findings.md` has them as text to add t
 
 - Joining:
   - The room secret has at least 128 random bits and lives in the URL fragment, so it is never sent to a server.
-  - An optional passphrase derives a key that encrypts signalling and room messages end to end. Without that, a signalling
-    server can read session descriptions and insert itself between peers, because WebRTC's DTLS only authenticates what
-    signalling delivered.
+  - Derive a key from the room secret, plus an optional passphrase, and use it to encrypt signalling and room messages end
+    to end. Without that, a signalling server can read session descriptions and insert itself between peers, because
+    WebRTC's DTLS only authenticates what signalling delivered. The passphrase protects a room whose link has leaked.
   - The host can lock the room and approve each join ("knock"). The UI always shows who is connected.
   - Kicking someone also rotates the room key. A kicked peer still knows the old secret.
 - Exposure:
@@ -420,7 +424,7 @@ These are design requirements, not bugs. `findings.md` has them as text to add t
   - A peer may write only to its own layer, and receivers enforce that rule. Code is never sent or run from a peer.
 - Signalling options:
   - Public servers (y-webrtc's demo server; Trystero's public Nostr relays, BitTorrent trackers or MQTT brokers). Their
-    operators see IPs, timing and room topics, and their uptime is not ours. Use them only with passphrase encryption of
+    operators see IPs, timing and room topics, and their uptime is not ours. Use them only with end-to-end encryption of
     signalling (the `password` option of y-webrtc and of Trystero; verify this in the chosen version).
   - A small relay the group runs (the y-webrtc signalling server, or a WebSocket relay). Only we see the metadata.
     Recommended default: TLS, an Origin check, rate limits and no logs.
