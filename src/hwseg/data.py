@@ -45,8 +45,9 @@ class StreamedZarr:
         import fsspec
         import zarr
 
-        fs = fsspec.filesystem("http")
-        if cache_dir:
+        remote = url.startswith(("http://", "https://"))
+        fs = fsspec.filesystem("http" if remote else "file")
+        if cache_dir and remote:
             os.makedirs(cache_dir, exist_ok=True)
             fs = fsspec.filesystem("filecache", target_protocol="http", cache_storage=cache_dir,
                                    same_names=True, expiry_time=0)
@@ -55,9 +56,16 @@ class StreamedZarr:
         self.grp = zarr.open_group(fs.get_mapper(url), mode="r")
         ms = self.grp.attrs["multiscales"][0]
         self.levels = []
-        for ds in ms["datasets"]:
-            sc = next(t["scale"] for t in ds["coordinateTransformations"] if t["type"] == "scale")
-            tr = next((t["translation"] for t in ds["coordinateTransformations"] if t["type"] == "translation"), [0, 0, 0, 0, 0])
+        for li, ds in enumerate(ms["datasets"]):
+            cts = ds.get("coordinateTransformations") or []
+            # some assets carry no per-dataset transforms: fall back to unit spacing doubling per level
+            sc = next((t["scale"] for t in cts if t["type"] == "scale"), None)
+            if sc is None:
+                import warnings
+                warnings.warn(f"{url}: dataset {ds['path']} has no scale transform; assuming 1 um voxels doubling per level "
+                              "(spacing and origin of this asset are NOT physical)", stacklevel=2)
+                sc = [1.0, 1.0] + [2.0 ** li] * 3
+            tr = next((t["translation"] for t in cts if t["type"] == "translation"), [0, 0, 0, 0, 0])
             self.levels.append(Level(ds["path"], tuple(self.grp[ds["path"]].shape), tuple(sc[-3:]), tuple(tr[-3:])))
 
     def level_for_spacing(self, target_um: float) -> int:
@@ -97,9 +105,11 @@ class StreamedSlab:
     re-acquired strips (covering most of an earlier strip's y-range) are dropped, each strip's log-intensity is shifted so
     neighbours agree in their overlap (chained, mean-zero), and overlaps are cross-faded. crop() returns log(I+1) float32."""
 
-    def __init__(self, zarr_ids, equalize=True, cache_dir=None):
-        base = "https://dandiarchive.s3.amazonaws.com/zarr/"
-        members = [StreamedZarr(base + i, cache_dir=cache_dir) for i in zarr_ids]
+    def __init__(self, zarr_ids, equalize=True, cache_dir=None, base="https://dandiarchive.s3.amazonaws.com/zarr/"):
+        # `base` may be a local directory (tests use small synthetic OME-Zarr strips)
+        if not zarr_ids:
+            raise ValueError("StreamedSlab needs at least one strip")
+        members = [StreamedZarr(base.rstrip("/") + "/" + i, cache_dir=cache_dir) for i in zarr_ids]
         ids = list(zarr_ids)
         top = len(members[0].levels) - 1
         yr = lambda m: (m.levels[top].tr[1], m.levels[top].tr[1] + m.levels[top].shape[-3 + 1] * m.levels[top].spacing_um[1])
