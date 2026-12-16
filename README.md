@@ -1,4 +1,11 @@
-# handwired-brain-transformer
+# allineate
+
+*Allineate* (Italian: "aligned") is a browser workbench for annotating and segmenting light-sheet
+microscopy of the human brain, where people and models align on the same labels and peers can
+annotate together. It grew out of the **handwired-brain-transformer** pilot described below; the
+refactor plan is in [docs/refactor/PLAN.md](docs/refactor/PLAN.md).
+
+## The pilot: handwired-brain-transformer
 
 3D volumetric transformers whose weights are **written by hand (weight-space programming), not trained**.
 They segment structures in the multiscale OME-Zarr light-sheet volumes of
@@ -207,7 +214,7 @@ DANDI S3 bucket) and decode them; an optional disk cache is hard-capped. Nothing
 
 ## Demo: Neuroglancer with weight-programmed models
 
-Live: https://sensein.github.io/handwired-brain-transformer/ (GitHub Pages, branch `gh-pages`; redeploy with
+Live: https://sensein.github.io/allineate/ (GitHub Pages, branch `gh-pages`; redeploy with
 `NG_DIST=<built neuroglancer dist> scripts/deploy_pages.sh`).
 
 The front page (`index.html`) is a Neuroglancer view embedded in a thin shell: a sidebar selects stain, sample, acquisition,

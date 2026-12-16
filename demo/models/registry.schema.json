@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/sensein/handwired-brain-transformer/demo/models/registry.schema.json",
+  "$id": "https://github.com/sensein/allineate/demo/models/registry.schema.json",
   "title": "hwseg model registry",
   "description": "Every model the viewer knows about, with its card fields, its status and the acceptance-gate thresholds. The model menu is generated from this file: stable models are listed, experimental ones only behind a toggle, retired ones never. Validated by src/hwseg/registry.py and demo/registry.js (the same subset of JSON Schema in both).",
   "type": "object",
