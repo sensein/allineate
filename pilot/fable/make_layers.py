@@ -1,6 +1,6 @@
 """Hand-authored weights for fable_layers.json (EXPERIMENTAL: cortical depth bands inside the cortex ribbon). No fitting.
 
-Usage: python weights/fable/make_layers.py [OUT.json]      (also writes OUT_debug.json)
+Usage: python pilot/fable/make_layers.py [OUT.json]      (also writes OUT_debug.json)
 
 Layers 1-9 are fable_cortex_wm (make_cortex_wm.py). Layer 9 gets two more in-plane proximity heads at smaller scales,
   PS = G_SIG_SUP(BG + W_SUP VAL),  PM = G_SIG_MID(BG + W_MID VAL)

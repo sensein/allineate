@@ -10,7 +10,7 @@ from hwseg.exposure import display
 from hwseg.model import Program, WiredTransformer
 
 assets = json.load(open("demo/assets.json")); out = sys.argv[1]
-M = {k: WiredTransformer(Program.from_json(open(f"weights/fable/{k}.json").read()), torch.float32) for k in ("fable_tissue", "fable_cortex_wm")}
+M = {k: WiredTransformer(Program.from_json(open(f"pilot/fable/{k}.json").read()), torch.float32) for k in ("fable_tissue", "fable_cortex_wm")}
 def hz(prog, sp): return sum(max([int(np.ceil(h.radius_um[0] / sp[0])) for h in L.heads if h.radius_um is not None] or [0]) for L in prog.layers)
 picks = [("NN", "86"), ("YO", "90")]; LV = (3, 4, 5)
 fig, ax = plt.subplots(len(picks) * 2, len(LV), figsize=(5 * len(LV), 3.6 * len(picks) * 2), squeeze=False)

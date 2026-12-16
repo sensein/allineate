@@ -1,6 +1,6 @@
-"""Label-free agreement between our hand-written programs and the Neurodesk reference models (demo/test/nd_compare.mjs output).
+"""Label-free agreement between our hand-written programs and the Neurodesk reference models (pilot/scripts/nd_compare.mjs output).
 
-  python scripts/nd_compare.py OUT_DIR FIG_DIR [--md docs/neurodesk/compare_tables.md]
+  python pilot/scripts/nd_compare.py OUT_DIR FIG_DIR [--md pilot/neurodesk/compare_tables.md]
 
 No ground truth exists for DANDI 000108, so every number here is *agreement between methods*, not accuracy. Per window:
 counts and densities of 3-D objects whose centroid lies in the scored core (central planes, in-plane core without the context

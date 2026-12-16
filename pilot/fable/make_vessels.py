@@ -1,6 +1,6 @@
 """Hand-authored weights for fable_vessels.json (tubes; stain LEC). No fitting, no hwseg builders.
 
-Usage: python weights/fable/make_vessels.py [OUT.json]
+Usage: python pilot/fable/make_vessels.py [OUT.json]
 
 Every number below is a design choice in physical units (um) or display units (u' in [0,1]); see NOTES.md.
 Pipeline (9 layers):
