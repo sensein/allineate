@@ -362,7 +362,7 @@ Chromium only).
 ### L4. Workflow and dependency pinning
 
 **Evidence.** Every action is pinned by tag, not by commit SHA (`.github/workflows/ci.yml:19,21,35,37,68,70,74,94,106,
-108,109`; `live-check.yml:135,137,145`). The Python job installs `torch` and the package's dependencies unpinned, although
+107,109`; `live-check.yml:15,17,25`). The Python job installs `torch` and the package's dependencies unpinned, although
 `uv.lock` exists (`ci.yml:26-27`). There is no `.github/dependabot.yml`.
 
 **Required fix (F10).** Pin actions to full SHAs with a version comment. Install Python from the lock file. Add Dependabot

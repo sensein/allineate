@@ -133,7 +133,8 @@ where ours is not installed yet. Room secrets and identity keys (#24) must not l
 - Set a custom domain for this repository's Pages site (for example `allineate.sensein.group`): add the DNS `CNAME`, set
   the domain in the Pages settings, and enforce HTTPS.
 - Check that `sensein.github.io/allineate/` and `sensein.group/allineate/` redirect to the new domain, and that the `#s=`
-  fragment survives the redirect (browsers keep it when the `Location` has none). `demo/shell.js:174-177` already rewrites `virtual/` sources from another host.
+  fragment survives the redirect (browsers keep it when the `Location` has none). `demo/shell.js:174-177` already
+  rewrites `virtual/` sources from another host.
 - Update the README, `live-check.yml` (`LIVE`) and any links in docs.
 - Note in the docs that the editor's saved code (`hw-py-code`) does not carry over to the new origin.
 
@@ -315,8 +316,9 @@ As a result, image or label bytes can come from the wrong page, and Python promp
 
 **Scope**
 - Each page registers its volumes with the service worker under a random page token. URLs carry the token
-  (`virtual/<token>/seg/...`), and the worker routes only to the window that registered it. Old links (no token) map to
-  the window that opened them; the person is asked if that is ambiguous.
+  (`virtual/<token>/seg/...`), and the worker routes only to the window that registered it. On load, a shared link's
+  `virtual/` URLs are rewritten to the opening page's token, the way `demo/shell.js:174-177` already rewrites hosts. Old
+  links without a token are handled the same way.
 - Check `url.origin === self.location.origin` and the scope prefix before answering.
 - In the page, accept messages only from our registration's worker.
 - `X-Content-Type-Options: nosniff` on synthetic responses; a shorter request timeout than 30 minutes; a cap on pending
