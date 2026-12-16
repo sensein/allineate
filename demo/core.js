@@ -282,6 +282,14 @@ function removeLayers(layers, which) {
   const drop = typeof which === "string" ? (l) => l.name === which : which;
   return layers.filter((l) => !drop(l));
 }
+function patchLayerSpec(spec, patch) {
+  const out = { ...spec };
+  for (const k of ["opacity", "blend", "shader", "selectedAlpha"]) if (patch[k] !== void 0) out[k] = patch[k];
+  if (patch.shaderControls !== void 0) out.shaderControls = { ...patch.shaderControls };
+  if (patch.visible === false) out.visible = false;
+  else if (patch.visible === true) delete out.visible;
+  return out;
+}
 function withExposure(layers, rec) {
   if (!rec) return [...layers];
   let done = false;
@@ -858,12 +866,43 @@ function createViewerCore(viewer) {
     disposers.push(h.dispose);
     return h;
   }
+  function liveLayer(name, p) {
+    const ml = viewer.layerManager.managedLayers.find((m) => m.name === name);
+    const u = ml?.layer;
+    if (!ml || !u) return null;
+    const ok = (p.visible === void 0 || typeof ml.setVisible === "function") && (p.opacity === void 0 || !!u.opacity) && (p.blend === void 0 || !!u.blendMode) && (p.shader === void 0 || !!u.fragmentMain) && (p.shaderControls === void 0 || !!u.shaderControlState) && (p.selectedAlpha === void 0 || !!u.displayState?.selectedAlpha);
+    return ok ? ml : null;
+  }
+  function patchLayer(name, p) {
+    const ml = liveLayer(name, p);
+    if (!ml) {
+      let found = false;
+      setLayers(
+        (cur) => cur.map((l) => {
+          if (l.name !== name) return l;
+          found = true;
+          return patchLayerSpec(l, p);
+        })
+      );
+      return found ? "rebuilt" : "none";
+    }
+    const u = ml.layer;
+    const unit = (v) => Math.max(0, Math.min(1, +v));
+    if (p.shader !== void 0 && u.fragmentMain.value !== p.shader) u.fragmentMain.value = p.shader;
+    if (p.shaderControls !== void 0) u.shaderControlState.restoreState(p.shaderControls);
+    if (p.opacity !== void 0) u.opacity.value = unit(p.opacity);
+    if (p.blend !== void 0) u.blendMode.restoreState(p.blend);
+    if (p.selectedAlpha !== void 0) u.displayState.selectedAlpha.value = unit(p.selectedAlpha);
+    if (p.visible !== void 0 && ml.visible !== p.visible) ml.setVisible(p.visible);
+    return "live";
+  }
   return {
     viewer,
     state,
     layers,
     layerSourceUrls,
     setLayers,
+    patchLayer,
     addLayer: (spec) => setLayers((cur) => upsertLayer(cur, spec)),
     removeLayer(which) {
       let n = 0;
@@ -1036,6 +1075,7 @@ export {
   parseChunkPath,
   parseSlabId,
   parseVirtualPath,
+  patchLayerSpec,
   pickOwner,
   registerVolumeWorker,
   removeLayers,
