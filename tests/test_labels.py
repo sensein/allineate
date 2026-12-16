@@ -1,0 +1,415 @@
+"""Tests for hwseg.labels: sparse arrays, schema validation, round trips (dict, project file, directory store),
+versions and diffs, pseudo-label policy and agreement metrics."""
+import copy
+import json
+
+import numpy as np
+import pytest
+
+from hwseg import labels as L
+
+
+def make_doc(shape=(10, 40, 50), chunks=(4, 16, 16)):
+    vol = L.VolumeRef(shape=shape, voxel_size_um=(4.0, 2.0, 2.0), origin_um=(0.0, 0.0, 0.0), dandiset="000108",
+                      asset="sub-X/ses-1/micr/sub-X_sample-1_stain-YO_SPIM.ome.zarr", level=3,
+                      snapshot_id="bank-v1/000123")
+    doc = L.LabelDocument(vol, doc_id="test-doc")
+    h = doc.add_provenance("human", annotator="annotator-a", date="2026-12-15", confidence=0.9)
+    cp = doc.add_provenance("pseudo", tool="cellpose", tool_version="3.0.10", date="2026-12-14T10:00:00Z",
+                            confidence=0.6, params={"diameter": 12})
+    pr = doc.add_provenance("program", tool="hwseg.hier_programs.cells", date="2026-12-14")
+    doc.add_label_set("regions", "regions", chunks)
+    doc.add_label_set("cells", "cells", chunks)
+    doc.paint("regions", (slice(0, 10), slice(0, 20), slice(0, 50)), "cortex", h)
+    doc.paint("regions", (slice(0, 10), slice(20, 40), slice(0, 50)), "white_matter", cp)
+    doc.paint("regions", (slice(2, 4), slice(18, 22), slice(10, 20)), "ignore", h)
+    m = np.zeros((3, 5, 5), bool)
+    m[1, 1:4, 1:4] = True
+    i1 = doc.add_instance("cells", (slice(3, 6), slice(5, 10), slice(5, 10)), "nucleus_soma", h, m)
+    i2 = doc.add_instance("cells", (slice(5, 8), slice(30, 34), slice(30, 34)), "nucleus_soma", cp)
+    doc.add_instance("cells", (slice(0, 2), slice(0, 4), slice(40, 50)), "background", pr)
+    doc.add_annotation("point", "nucleus_soma", h, {"position_um": [16.0, 14.0, 14.0]}, label_set="cells",
+                       instance=i1)
+    doc.add_annotation("polyline", "vessel_segment", h,
+                       {"points_um": [[0, 0, 0], [4, 10, 10], [8, 20, 30]], "radius_um": 3.0})
+    doc.add_annotation("polygon", "cortex", h, {"plane": {"axis": "z", "position_um": 20.0},
+                                                "vertices_um": [[2, 2], [2, 30], [30, 30], [30, 2]]})
+    doc.add_annotation("box", "ignore", h, {"min_um": [0, 60, 60], "max_um": [8, 70, 70]})
+    assert i2 == i1 + 1
+    return doc
+
+
+# ------------------------------------------------------------------ sparse array
+
+
+def test_sparse_array_matches_dense_reference():
+    rng = np.random.default_rng(0)
+    shape, chunks = (9, 23, 17), (4, 8, 5)
+    a = L.SparseLabelArray(shape, chunks, "uint16")
+    ref = np.zeros(shape, np.uint16)
+    for _ in range(40):
+        lo = [rng.integers(0, s) for s in shape]
+        hi = [rng.integers(l + 1, s + 1) for l, s in zip(lo, shape)]
+        reg = tuple(slice(l, h) for l, h in zip(lo, hi))
+        val = rng.integers(0, 4, size=[h - l for l, h in zip(lo, hi)]).astype(np.uint16)
+        mask = rng.random(val.shape) < 0.7 if rng.random() < 0.5 else None
+        a.set(reg, val, mask)
+        if mask is None:
+            ref[reg] = val
+        else:
+            sub = ref[reg]
+            sub[mask] = val[mask]
+    assert np.array_equal(a.get(), ref)
+    assert np.array_equal(a.get((slice(2, 7), slice(3, 20), 4)), ref[2:7, 3:20, 4:5])
+    assert a.counts() == {int(k): int(v) for k, v in zip(*np.unique(ref[ref > 0], return_counts=True))}
+    # no empty chunks are kept
+    assert all(ch.any() for ch in a.data.values())
+
+
+def test_sparse_array_is_sparse_and_clears():
+    a = L.SparseLabelArray((100, 1000, 1000), (32, 128, 128), "uint8")
+    a.set((slice(10, 12), slice(500, 510), slice(500, 510)), 5)
+    assert len(a.data) == 1
+    a.clear((slice(0, 100), slice(0, 1000), slice(0, 1000)))
+    assert a.data == {}
+
+
+def test_sparse_array_rejects_out_of_range():
+    a = L.SparseLabelArray((4, 4, 4), (2, 2, 2), "uint8")
+    with pytest.raises(ValueError):
+        a.set(None, 300)
+    with pytest.raises(ValueError):
+        L.SparseLabelArray((4, 4, 4), (2, 2, 2), "float32")
+
+
+def test_sparse_array_dict_roundtrip_and_corruption():
+    a = L.SparseLabelArray((5, 7, 9), (2, 3, 4), "uint32")
+    a.set((slice(0, 5), slice(1, 6), slice(2, 9)), 70000)
+    d = json.loads(json.dumps(a.to_dict()))
+    b = L.SparseLabelArray.from_dict(d)
+    assert a.equals(b)
+    k = next(iter(d["data"]))
+    d["data"][k]["sha256"] = "0" * 64
+    with pytest.raises(L.SchemaError, match="sha256"):
+        L.SparseLabelArray.from_dict(d)
+
+
+# ------------------------------------------------------------------ classes and provenance
+
+
+def test_class_table_and_hierarchy():
+    names = {c.name for c in L.CLASSES}
+    for n in ["nucleus_soma", "vessel_segment", "tissue", "cortex", "white_matter", "background", "unknown",
+              "ignore"] + [f"layer_{i}" for i in range(1, 7)]:
+        assert n in names
+    assert len({c.id for c in L.CLASSES}) == len(L.CLASSES)
+    assert L.UNLABELED not in L.CLASS_BY_ID
+    assert L.ancestors("layer_3") == ["cortex", "tissue"]
+    assert L.ancestors("white_matter") == ["tissue"]
+    with pytest.raises(L.SchemaError):
+        L.class_id("neuropil")
+
+
+@pytest.mark.parametrize("kw,msg", [
+    (dict(source="human"), "annotator"),
+    (dict(source="pseudo"), "tool"),
+    (dict(source="oracle", annotator="x"), "source"),
+    (dict(source="human", annotator="x", confidence=1.5), "confidence"),
+    (dict(source="human", annotator="x", date="yesterday"), "date"),
+])
+def test_provenance_validation(kw, msg):
+    doc = make_doc()
+    with pytest.raises(L.SchemaError, match=msg):
+        doc.add_provenance(**kw)
+
+
+def test_task_class_restrictions():
+    doc = make_doc()
+    h = 1
+    with pytest.raises(L.SchemaError, match="not allowed"):
+        doc.paint("regions", (slice(0, 1),) * 3, "layer_2", h)
+    with pytest.raises(L.SchemaError, match="instance set"):
+        doc.paint("cells", (slice(0, 1),) * 3, "nucleus_soma", h)
+    with pytest.raises(L.SchemaError, match="semantic set"):
+        doc.add_instance("regions", (slice(0, 1),) * 3, "cortex", h)
+    with pytest.raises(L.SchemaError, match="provenance id"):
+        doc.paint("regions", (slice(0, 1),) * 3, "cortex", 99)
+    doc.add_label_set("layers", "layers")
+    doc.paint("layers", (slice(0, 1),) * 3, "layer_6", h)
+
+
+# ------------------------------------------------------------------ validation
+
+
+def test_valid_document_has_no_errors():
+    doc = make_doc()
+    d = json.loads(json.dumps(doc.to_dict()))
+    assert L.validate(d) == []
+    assert L.validate_deep(doc) == []
+
+
+@pytest.mark.parametrize("mutate,msg", [
+    (lambda d: d.update(schema="other"), "schema"),
+    (lambda d: d.update(schema_version="2.0.0"), "major version"),
+    (lambda d: d["volume"].update(shape=[1, 2]), "volume.shape"),
+    (lambda d: d["volume"].update(voxel_size_um=[1, 0, 1]), "voxel_size_um"),
+    (lambda d: d["provenance"].append(dict(d["provenance"][0])), "duplicate id"),
+    (lambda d: d["annotations"][0].update(prov=42), "unknown provenance"),
+    (lambda d: d["annotations"][0].update(type="sphere"), "type"),
+    (lambda d: d["annotations"][2]["geometry"].update(vertices_um=[[0, 0], [1, 1]]), "vertices"),
+    (lambda d: d["annotations"][3]["geometry"].update(max_um=[0, 0, 0]), "min_um < max_um"),
+    (lambda d: d["label_sets"]["cells"].update(kind="semantic"), "kind"),
+    (lambda d: d["label_sets"]["regions"]["labels"].update(dtype="uint32"), "dtype"),
+    (lambda d: d["label_sets"]["cells"]["instances"]["1"].update({"class": "cortex"}), "class"),
+    (lambda d: d["label_sets"]["regions"]["labels"]["data"].update({"99.0.0": {"data": "", "sha256": ""}}),
+     "chunk grid"),
+    (lambda d: d["classes"].update({"2": "neuron"}), "class table"),
+])
+def test_invalid_documents_are_rejected(mutate, msg):
+    d = make_doc().to_dict()
+    mutate(d)
+    errs = L.validate(d)
+    assert any(msg in e for e in errs), errs
+    with pytest.raises(L.SchemaError):
+        L.LabelDocument.from_dict(d)
+
+
+def test_deep_validation_catches_orphans_and_missing_provenance():
+    doc = make_doc()
+    doc.label_sets["cells"].labels.set((0, 0, 0), 77)  # instance 77 not in the table
+    assert any("not in table" in e for e in L.validate_deep(doc))
+    doc = make_doc()
+    doc.label_sets["regions"].prov.clear((slice(0, 1), slice(0, 1), slice(0, 1)))
+    assert any("without provenance" in e for e in L.validate_deep(doc))
+    with pytest.raises(L.SchemaError):
+        L.LabelDocument.from_dict(doc.to_dict())
+
+
+def test_newer_minor_version_is_accepted_and_unknown_keys_kept():
+    d = make_doc().to_dict()
+    d["schema_version"] = "1.4.0"
+    d["future_field"] = {"x": 1}
+    doc = L.LabelDocument.from_dict(d)
+    assert doc.extra["future_field"] == {"x": 1}
+    assert L.LabelDocument.from_dict(doc.to_dict()).extra["future_field"] == {"x": 1}
+
+
+# ------------------------------------------------------------------ round trips
+
+
+def test_dict_roundtrip_is_exact():
+    doc = make_doc()
+    d1 = doc.to_dict()
+    doc2 = L.LabelDocument.from_dict(json.loads(json.dumps(d1)))
+    assert doc2.to_dict() == d1
+    assert doc2.equals(doc)
+    for n in doc.label_sets:
+        for region in [None, (slice(1, 9), slice(3, 37), slice(0, 50))]:
+            c1, p1 = doc.class_and_prov(n, region)
+            c2, p2 = doc2.class_and_prov(n, region)
+            assert np.array_equal(c1, c2) and np.array_equal(p1, p2)
+
+
+def test_project_roundtrip():
+    doc = make_doc()
+    L.commit(doc, "annotator-a", "first labels", date="2026-12-15T12:00:00Z")
+    ng = {"layers": [{"type": "image", "source": "zarr://..."}], "position": [1, 2, 3]}
+    runs = [{"model": "cellpose", "version": "3.0.10", "params": {"diameter": 12}}]
+    p = L.to_project(doc, view_state=ng, model_runs=runs, created_by="annotator-a")
+    p2 = json.loads(json.dumps(p))
+    doc2, rest = L.from_project(p2)
+    assert doc2.equals(doc) and doc2.version == doc.version
+    assert rest["neuroglancer_state"] == ng and rest["model_runs"] == runs
+    assert rest["sources"][0]["asset"] == doc.volume.asset
+    assert L.verify_version(doc2)
+    bad = copy.deepcopy(p2)
+    bad["schema_version"] = "9.0.0"
+    with pytest.raises(L.SchemaError):
+        L.from_project(bad)
+    with pytest.raises(L.SchemaError):
+        L.from_project({"schema": "something-else"})
+
+
+def test_store_roundtrip(tmp_path):
+    doc = make_doc()
+    L.commit(doc, "annotator-a", "v1", date="2026-12-15")
+    L.write_store(doc, tmp_path / "s.labels")
+    doc2 = L.read_store(tmp_path / "s.labels")
+    assert doc2.equals(doc) and doc2.version == doc.version
+    assert L.verify_version(doc2)
+    # annotations are a separate canonical, line-diffable JSON file
+    text = (tmp_path / "s.labels" / "annotations.json").read_text()
+    assert text == L.canonical_json(json.loads(text))
+    # rewriting after an edit removes stale chunks and the result still round-trips
+    doc.erase("regions", None)
+    L.write_store(doc, tmp_path / "s.labels")
+    doc3 = L.read_store(tmp_path / "s.labels")
+    assert doc3.label_sets["regions"].labels.data == {}
+    assert doc3.equals(doc)
+
+
+def test_store_detects_tampering(tmp_path):
+    import zarr
+
+    doc = make_doc()
+    L.write_store(doc, tmp_path / "s")
+    z = zarr.open_array(str(tmp_path / "s" / "arrays" / "regions" / "labels"), mode="r+")
+    z[0, 0, 0] = 6  # change one voxel behind the manifest's back
+    with pytest.raises(L.SchemaError, match="sha256"):
+        L.read_store(tmp_path / "s")
+
+
+# ------------------------------------------------------------------ versions and diff
+
+
+def test_commit_chain_and_verification():
+    doc = make_doc()
+    v1 = L.commit(doc, "a", "first")
+    assert v1["number"] == 1 and v1["parent"] is None and L.verify_version(doc)
+    doc.paint("regions", (slice(0, 1), slice(0, 1), slice(0, 1)), "background", 1)
+    assert not L.verify_version(doc)  # content changed since the recorded version
+    v2 = L.commit(doc, "b", "second")
+    assert v2["parent"] == v1["content_hash"] and v2["number"] == 2 and L.verify_version(doc)
+    doc.history[0]["content_hash"] = "x"
+    assert not L.verify_version(doc)
+    with pytest.raises(L.SchemaError):
+        L.commit(doc, "", "no author")
+
+
+def test_content_hash_is_deterministic_and_order_independent():
+    a, b = make_doc(), make_doc()
+    assert a.content_hash() == b.content_hash()
+    b.paint("regions", (slice(9, 10), slice(39, 40), slice(49, 50)), "background", 1)
+    assert a.content_hash() != b.content_hash()
+
+
+def test_diff_reports_changes():
+    a = make_doc()
+    b = a.copy()
+    assert L.diff(a, b)["identical"]
+    b.paint("regions", (slice(0, 2), slice(0, 5), slice(0, 5)), "white_matter", 1)  # 50 voxels cortex -> wm
+    b.paint("regions", (slice(9, 10), slice(39, 40), slice(49, 50)), "background", 1)  # wm -> background
+    b.remove_instance("cells", 2)
+    b.add_annotation("point", "nucleus_soma", 1, {"position_um": [1.0, 1.0, 1.0]}, ann_id="new")
+    b.annotations["a000001"].geometry["position_um"] = [0.0, 0.0, 0.0]
+    d = L.diff(a, b)
+    assert not d["identical"]
+    r = d["label_sets"]["regions"]
+    assert r["status"] == "changed"
+    assert r["class_transitions"]["cortex->white_matter"] == 50
+    assert r["class_transitions"]["white_matter->background"] == 1
+    assert r["voxels_changed"] == 51
+    c = d["label_sets"]["cells"]
+    assert c["instances"]["removed"] == [2]
+    assert c["class_transitions"] == {"nucleus_soma->unlabeled": 48}
+    assert d["annotations"]["added"] == ["new"] and d["annotations"]["changed"] == ["a000001"]
+
+
+# ------------------------------------------------------------------ annotations -> rasters
+
+
+def test_polygon_mask_square_and_triangle():
+    m = L.polygon_mask([[0, 0], [0, 4], [4, 4], [4, 0]], (6, 6))
+    assert m.sum() == 16 and m[:4, :4].all()
+    t = L.polygon_mask([[0, 0], [10, 0], [0, 10]], (12, 12))
+    assert 40 <= t.sum() <= 60  # area 50
+
+
+def test_rasterize_polygon_and_box():
+    doc = make_doc()
+    doc.add_label_set("tissue", "tissue", (4, 16, 16))
+    poly = doc.add_annotation("polygon", "tissue", 1, {"plane": {"axis": "z", "position_um": 8.0},
+                                                       "vertices_um": [[0, 0], [0, 20], [20, 20], [20, 0]]})
+    n = doc.rasterize_annotation(poly, "tissue")
+    assert n == 100  # 10 x 10 px at 2 um
+    cls, prov = doc.class_and_prov("tissue")
+    assert (cls[2] == L.class_id("tissue")).sum() == 100 and cls[[0, 1, 3]].sum() == 0
+    assert set(np.unique(prov[cls > 0])) == {1}
+    box = doc.add_annotation("box", "nucleus_soma", 1, {"min_um": [0, 0, 0], "max_um": [8, 4, 4]})
+    assert doc.rasterize_annotation(box, "cells") == 2 * 2 * 2
+    assert doc.annotations[box].instance in doc.label_sets["cells"].instances
+    assert L.LabelDocument.from_dict(doc.to_dict()).equals(doc)
+
+
+# ------------------------------------------------------------------ pseudo-label policy
+
+
+def test_training_weights_follow_policy():
+    doc = make_doc()
+    cls, w = L.training_targets(doc, "regions")
+    cortex = cls == L.class_id("cortex")
+    wm = cls == L.class_id("white_matter")
+    ign = cls == L.IGNORE
+    assert np.allclose(w[cortex], 0.9)  # human x confidence
+    assert np.allclose(w[wm], 0.25 * 0.6)  # pseudo weight x confidence
+    assert ign.any() and np.all(w[ign] == 0)
+    assert np.all(w[cls == 0] == 0)
+    pol = L.PseudoLabelPolicy(min_confidence=0.7)
+    _, w2 = L.training_targets(doc, "regions", policy=pol)
+    assert np.all(w2[wm] == 0) and np.allclose(w2[cortex], 0.9)
+    pol = L.PseudoLabelPolicy(exclude_tools=frozenset({"cellpose"}), use_confidence=False)
+    _, w3 = L.training_targets(doc, "cells", policy=pol)
+    lab = doc.label_sets["cells"].labels.get()
+    assert np.all(w3[lab == 2] == 0) and np.all(w3[lab == 1] == 1.0)
+    assert np.allclose(w3[lab == 3], 0.1)  # program-made background
+
+
+def test_merge_for_training_human_wins():
+    strong = make_doc()
+    weak = L.LabelDocument(strong.volume, doc_id="weak")
+    sp = weak.add_provenance("pseudo", tool="stardist", date="2026-12-01")
+    weak.add_label_set("regions", "regions", (4, 16, 16))
+    weak.paint("regions", None, "white_matter", sp)
+    cls, w = L.merge_for_training(strong, weak, "regions")
+    scls, _ = strong.class_and_prov("regions")
+    human = scls > 0
+    assert np.array_equal(cls[human], scls[human])
+    assert np.all(cls[~human] == L.class_id("white_matter"))
+    assert np.allclose(w[~human], 0.25)
+    assert np.all(w[scls == L.IGNORE] == 0)  # human "ignore" also blocks weak labels
+
+
+def test_evaluation_never_uses_weak_labels():
+    doc = make_doc()
+    ev = L.evaluation_labels(doc, "regions")
+    cls, prov = doc.class_and_prov("regions")
+    assert not np.any(ev[prov == 2])  # pseudo voxels removed
+    assert not np.any(ev == L.IGNORE)
+    assert np.array_equal(ev[(prov == 1) & (cls != L.IGNORE)], cls[(prov == 1) & (cls != L.IGNORE)])
+    with pytest.raises(L.SchemaError, match="pseudo/program"):
+        L.evaluation_labels(doc, "regions", strict=True)
+    # a region with human labels only passes strict mode
+    L.evaluation_labels(doc, "regions", (slice(0, 10), slice(0, 18), slice(0, 50)), strict=True)
+    evc = L.evaluation_labels(doc, "cells")
+    assert set(np.unique(evc)) == {0, L.class_id("nucleus_soma")}
+
+
+# ------------------------------------------------------------------ agreement (consistency)
+
+
+def test_semantic_agreement():
+    a = np.zeros((4, 10), np.uint8)
+    b = np.zeros((4, 10), np.uint8)
+    a[:, :5], a[:, 5:] = 5, 6
+    b[:, :6], b[:, 6:] = 5, 6
+    b[0, :] = L.IGNORE  # excluded from overlap
+    r = L.semantic_agreement(a, b)
+    assert r["kind"] == "consistency"
+    assert r["n_overlap"] == 30
+    assert r["observed_agreement"] == pytest.approx(27 / 30)
+    assert r["per_class"]["cortex"]["dice"] == pytest.approx(2 * 15 / (15 + 18))
+    assert -1 <= r["kappa"] <= 1 and r["kappa"] < r["observed_agreement"]
+    assert L.semantic_agreement(a, a)["kappa"] == 1.0
+    assert L.semantic_agreement(a, np.zeros_like(a))["kappa"] is None
+
+
+def test_instance_agreement():
+    a = np.zeros((20, 20), np.uint32)
+    b = np.zeros((20, 20), np.uint32)
+    a[0:4, 0:4], a[10:14, 10:14], a[16:18, 0:2] = 1, 2, 3
+    b[0:4, 1:5], b[10:14, 10:14], b[0:2, 16:18] = 7, 8, 9
+    r = L.instance_agreement(a, b, 0.5)
+    assert r["matched"] == 2 and r["unmatched_a"] == 1 and r["unmatched_b"] == 1
+    assert r["f1"] == pytest.approx(2 / 3)
+    r9 = L.instance_agreement(a, b, 0.9)
+    assert r9["matched"] == 1
