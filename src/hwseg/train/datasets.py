@@ -286,7 +286,7 @@ class ZarrPatches:
         rng = item_rng(self.seed, int(i), "zarr")
         k = int(rng.integers(len(self.acqs)))
         slab = self.slab(k)
-        levels = [l for l in (self.levels or range(len(slab.levels))) if l < len(slab.levels)]
+        levels = [lv for lv in (self.levels or range(len(slab.levels))) if lv < len(slab.levels)]
         x = None
         for _ in range(self.tries):
             lv = int(levels[int(rng.integers(len(levels)))])
