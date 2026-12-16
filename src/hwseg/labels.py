@@ -586,12 +586,19 @@ class LabelDocument:
 
     def rasterize_annotation(self, ann_id: str, set_name: str, prov: int | None = None) -> int:
         """Burn a polygon or box annotation into a label set (MicroDraw polygons -> label rasters).
-        Returns the number of voxels written. Points and polylines are not rasterised here."""
+        Returns the number of voxels written. Points and polylines are not rasterised here.
+        An erase outline (``properties["mode"] == "subtract"``) erases its voxels (sets 0) instead of painting its class."""
         a = self.annotations[ann_id]
         mask, region = annotation_mask(a, self.volume)
         if mask is None or not mask.any():
             return 0
         ls = self.label_sets[set_name]
+        if a.properties.get("mode") == "subtract":
+            if ls.kind == "semantic":
+                self.erase(set_name, region, mask)
+            else:
+                ls.labels.clear(region, mask)
+            return int(mask.sum())
         p = a.prov if prov is None else prov
         if ls.kind == "semantic":
             self.paint(set_name, region, a.cls, p, mask)
@@ -700,6 +707,11 @@ def _validate_annotation(a: Any, where: str) -> list[str]:
         e.append(f"{where}.class: unknown class {a.get('class')!r}")
     if not isinstance(a.get("prov"), int):
         e.append(f"{where}.prov: provenance id required")
+    props = a.get("properties", {})
+    if not isinstance(props, dict):
+        e.append(f"{where}.properties: object required")
+    elif "mode" in props and props["mode"] not in ("add", "subtract"):
+        e.append(f"{where}.properties.mode: 'add' or 'subtract' required")
     g = a.get("geometry")
     if not isinstance(g, dict):
         return e + [f"{where}.geometry: object required"]

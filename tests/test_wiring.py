@@ -88,7 +88,7 @@ def test_browser_python_modules_are_in_sync_and_torch_free():
     """demo/py/hwseg (what Pyodide loads) must equal src/hwseg for the torch-free modules, and import no torch."""
     import pathlib
     root = pathlib.Path(__file__).resolve().parents[1]
-    for f in ("program", "wiring", "programs", "exposure"):
+    for f in ("program", "wiring", "programs", "exposure", "labels"):
         a = (root / "src/hwseg" / f"{f}.py").read_text()
         assert a == (root / "demo/py/hwseg" / f"{f}.py").read_text(), f"run scripts/sync_browser_py.sh ({f}.py differs)"
         assert "import torch" not in a and "scipy" not in a, f"{f}.py must stay browser-importable (numpy only)"

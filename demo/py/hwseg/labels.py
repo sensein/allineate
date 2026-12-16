@@ -1,0 +1,1307 @@
+"""Sparse label store: schema, provenance, versions, diffs and project-file conversion (issue #10).
+
+The schema itself is documented in ``docs/labels/SCHEMA.md``; the QA protocol and the pseudo-label decision in
+``docs/labels/QA.md``. In short:
+
+* A :class:`LabelDocument` refers to one image volume (a DANDI asset at one pyramid level) and holds
+  - *label sets*: chunked, sparse voxel arrays. ``semantic`` sets store class ids (uint8) plus a per-voxel provenance
+    id array (uint16); ``instance`` sets store instance ids (uint32) plus an instance table (id -> class, provenance).
+  - *annotations*: vector objects (points, polylines, polygons on a plane, boxes) in physical micrometres.
+  - a *provenance* table: who or what made each label (source, tool, annotator, date, confidence).
+  - a *version* record and history (content hash, parent hash, author, date, message).
+* Voxel value 0 always means "not annotated" (sparse). Explicit background is class 1. ``unknown`` (254) and
+  ``ignore`` (255) are excluded from training losses and from evaluation.
+* On disk a document is a directory: ``labels.json`` (manifest, canonical JSON with per-chunk hashes),
+  ``annotations.json`` (one canonical JSON list, so ``git diff`` shows annotation edits) and zarr v2 arrays under
+  ``arrays/<set>/{labels,prov}``. In memory and in the project file (issue #22) arrays are dicts of chunks,
+  encoded as zlib + base64 with a sha256 per chunk.
+
+Agreement between two label sources (two annotators, or a model and a pseudo-label pipeline) is *consistency*, not
+validation. Only human or consensus labels in the gold set are used to estimate accuracy; pseudo-labels from Cellpose,
+StarDist, cellfinder or hand-written programs are weak training labels only (see :class:`PseudoLabelPolicy`).
+
+Only numpy is needed for the in-memory and project-dict paths; zarr (v2) is imported lazily for the directory store.
+"""
+from __future__ import annotations
+
+import base64
+import copy
+import datetime as _dt
+import hashlib
+import json
+import math
+import os
+import re
+import zlib
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from itertools import product
+from typing import Any
+
+import numpy as np
+
+SCHEMA = "hwseg.labels"
+SCHEMA_VERSION = "1.0.0"
+PROJECT_SCHEMA = "hwseg.project"
+PROJECT_SCHEMA_VERSION = "0.1.0"
+
+UNLABELED = 0
+BACKGROUND = 1
+UNKNOWN = 254
+IGNORE = 255
+
+
+class SchemaError(ValueError):
+    """Raised when a document or project dict does not follow the label schema."""
+
+    def __init__(self, errors: list[str] | str):
+        self.errors = [errors] if isinstance(errors, str) else list(errors)
+        super().__init__("; ".join(self.errors))
+
+
+# --------------------------------------------------------------------------------------------- classes
+
+
+@dataclass(frozen=True)
+class ClassDef:
+    id: int
+    name: str
+    kind: str  # "instance" (countable objects), "semantic" (regions), "special"
+    parent: str | None
+    description: str
+
+
+CLASSES: tuple[ClassDef, ...] = (
+    ClassDef(1, "background", "special", None, "Confirmed: none of the foreground classes of this label set."),
+    ClassDef(2, "nucleus_soma", "instance", "tissue", "A cell nucleus or soma (one instance per cell)."),
+    ClassDef(3, "vessel_segment", "instance", "tissue", "A blood-vessel segment between branch points."),
+    ClassDef(4, "tissue", "semantic", None, "Any tissue (vs. mounting medium / empty slide)."),
+    ClassDef(5, "cortex", "semantic", "tissue", "Cerebral cortex (grey matter), layer not specified."),
+    ClassDef(6, "white_matter", "semantic", "tissue", "White matter."),
+    ClassDef(7, "layer_1", "semantic", "cortex", "Cortical layer I."),
+    ClassDef(8, "layer_2", "semantic", "cortex", "Cortical layer II."),
+    ClassDef(9, "layer_3", "semantic", "cortex", "Cortical layer III."),
+    ClassDef(10, "layer_4", "semantic", "cortex", "Cortical layer IV."),
+    ClassDef(11, "layer_5", "semantic", "cortex", "Cortical layer V."),
+    ClassDef(12, "layer_6", "semantic", "cortex", "Cortical layer VI."),
+    ClassDef(UNKNOWN, "unknown", "special", None, "Looked at, could not decide. Excluded from loss and metrics."),
+    ClassDef(IGNORE, "ignore", "special", None, "Excluded region (artefact, strip seam, fold, bubble)."),
+)
+CLASS_BY_ID = {c.id: c for c in CLASSES}
+CLASS_BY_NAME = {c.name: c for c in CLASSES}
+EXCLUDED_IDS = frozenset({UNLABELED, UNKNOWN, IGNORE})
+
+
+def class_id(name_or_id: str | int) -> int:
+    if isinstance(name_or_id, (int, np.integer)):
+        if int(name_or_id) not in CLASS_BY_ID:
+            raise SchemaError(f"unknown class id {name_or_id}")
+        return int(name_or_id)
+    if name_or_id not in CLASS_BY_NAME:
+        raise SchemaError(f"unknown class name {name_or_id!r}")
+    return CLASS_BY_NAME[name_or_id].id
+
+
+def ancestors(name_or_id: str | int) -> list[str]:
+    """Class hierarchy upwards, e.g. layer_3 -> [cortex, tissue]. A layer label implies cortex and tissue."""
+    c = CLASS_BY_ID[class_id(name_or_id)]
+    out = []
+    while c.parent is not None:
+        out.append(c.parent)
+        c = CLASS_BY_NAME[c.parent]
+    return out
+
+
+# --------------------------------------------------------------------------------------------- provenance
+
+SOURCES = ("human", "consensus", "pseudo", "program")
+WEAK_SOURCES = frozenset({"pseudo", "program"})
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$")
+
+
+def _now() -> str:
+    return _dt.datetime.now(_dt.UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+@dataclass
+class Provenance:
+    """Who or what produced a label. ``source``: human | consensus | pseudo | program.
+
+    * human: drawn by one annotator in the viewer (``annotator`` required).
+    * consensus: adjudicated from several human annotations (``annotator`` = adjudicator; ``derived_from`` = ids).
+    * pseudo: output of a model (Cellpose, StarDist, cellfinder, VesselBoost, our own trained models): ``tool`` required.
+    * program: output of a hand-written program (pilot transformer programs, thresholds): ``tool`` required.
+    """
+
+    id: int
+    source: str
+    date: str
+    tool: str | None = None
+    tool_version: str | None = None
+    annotator: str | None = None
+    confidence: float | None = None
+    params: dict = field(default_factory=dict)
+    derived_from: list[int] = field(default_factory=list)
+    notes: str = ""
+
+    @property
+    def is_weak(self) -> bool:
+        return self.source in WEAK_SOURCES
+
+    def to_dict(self) -> dict:
+        d = {"id": self.id, "source": self.source, "date": self.date}
+        for k in ("tool", "tool_version", "annotator", "confidence"):
+            if getattr(self, k) is not None:
+                d[k] = getattr(self, k)
+        if self.params:
+            d["params"] = self.params
+        if self.derived_from:
+            d["derived_from"] = list(self.derived_from)
+        if self.notes:
+            d["notes"] = self.notes
+        return d
+
+    @classmethod
+    def from_dict(cls, d: dict) -> Provenance:
+        return cls(id=int(d["id"]), source=d["source"], date=d["date"], tool=d.get("tool"),
+                   tool_version=d.get("tool_version"), annotator=d.get("annotator"), confidence=d.get("confidence"),
+                   params=dict(d.get("params", {})), derived_from=list(d.get("derived_from", [])),
+                   notes=d.get("notes", ""))
+
+
+def _validate_provenance(d: Any, where: str) -> list[str]:
+    e = []
+    if not isinstance(d, dict):
+        return [f"{where}: must be an object"]
+    if not isinstance(d.get("id"), int) or isinstance(d.get("id"), bool) or not 1 <= d["id"] <= 65535:
+        e.append(f"{where}.id: integer in 1..65535 required")
+    if d.get("source") not in SOURCES:
+        e.append(f"{where}.source: one of {SOURCES} required, got {d.get('source')!r}")
+    if not isinstance(d.get("date"), str) or not _DATE_RE.match(d.get("date", "")):
+        e.append(f"{where}.date: ISO 8601 date/time required")
+    if d.get("source") in ("human", "consensus") and not d.get("annotator"):
+        e.append(f"{where}.annotator: required for source {d.get('source')!r}")
+    if d.get("source") in WEAK_SOURCES and not d.get("tool"):
+        e.append(f"{where}.tool: required for source {d.get('source')!r}")
+    c = d.get("confidence")
+    if c is not None and (not isinstance(c, (int, float)) or isinstance(c, bool) or not 0.0 <= c <= 1.0
+                          or math.isnan(c)):
+        e.append(f"{where}.confidence: number in [0, 1] or absent")
+    if "params" in d and not isinstance(d["params"], dict):
+        e.append(f"{where}.params: object required")
+    if "derived_from" in d and not (isinstance(d["derived_from"], list)
+                                    and all(isinstance(i, int) for i in d["derived_from"])):
+        e.append(f"{where}.derived_from: list of provenance ids required")
+    allowed = {"id", "source", "date", "tool", "tool_version", "annotator", "confidence", "params", "derived_from",
+               "notes"}
+    extra = set(d) - allowed
+    if extra:
+        e.append(f"{where}: unknown keys {sorted(extra)}")
+    return e
+
+
+# --------------------------------------------------------------------------------------------- sparse arrays
+
+Region = tuple[slice, ...]
+
+
+def _norm_region(region, shape) -> Region:
+    if region is None:
+        return tuple(slice(0, s) for s in shape)
+    if len(region) != len(shape):
+        raise ValueError(f"region has {len(region)} dims, array has {len(shape)}")
+    out = []
+    for r, s in zip(region, shape):
+        if isinstance(r, (int, np.integer)):
+            r = slice(int(r), int(r) + 1)
+        start, stop, step = r.indices(s)
+        if step != 1:
+            raise ValueError("strided regions are not supported")
+        out.append(slice(start, max(start, stop)))
+    return tuple(out)
+
+
+class SparseLabelArray:
+    """A chunked array where only non-empty chunks exist (all-zero chunks are dropped).
+
+    Chunks are stored clipped to the array bounds; keys are chunk-grid index tuples, serialised as ``"i.j.k"``
+    (the zarr v2 key convention), so a chunk maps one-to-one to a zarr chunk file.
+    """
+
+    def __init__(self, shape, chunks, dtype):
+        self.shape = tuple(int(s) for s in shape)
+        self.chunks = tuple(int(c) for c in chunks)
+        self.dtype = np.dtype(dtype)
+        if len(self.shape) != len(self.chunks) or any(c <= 0 for c in self.chunks):
+            raise ValueError("chunks must be positive and match shape rank")
+        if self.dtype not in (np.dtype("uint8"), np.dtype("uint16"), np.dtype("uint32")):
+            raise ValueError(f"unsupported dtype {self.dtype}")
+        self.data: dict[tuple[int, ...], np.ndarray] = {}
+
+    # -- geometry
+    def chunk_slices(self, key) -> Region:
+        return tuple(slice(k * c, min((k + 1) * c, s)) for k, c, s in zip(key, self.chunks, self.shape))
+
+    def _keys_for(self, region: Region) -> Iterable[tuple[int, ...]]:
+        ranges = [range(r.start // c, (r.stop - 1) // c + 1) if r.stop > r.start else range(0)
+                  for r, c in zip(region, self.chunks)]
+        return product(*ranges)
+
+    # -- access
+    def get(self, region=None) -> np.ndarray:
+        region = _norm_region(region, self.shape)
+        out = np.zeros([r.stop - r.start for r in region], self.dtype)
+        for key in self._keys_for(region):
+            ch = self.data.get(key)
+            if ch is None:
+                continue
+            cs = self.chunk_slices(key)
+            lo = [max(r.start, c.start) for r, c in zip(region, cs)]
+            hi = [min(r.stop, c.stop) for r, c in zip(region, cs)]
+            if any(h <= l for l, h in zip(lo, hi)):
+                continue
+            dst = tuple(slice(l - r.start, h - r.start) for l, h, r in zip(lo, hi, region))
+            src = tuple(slice(l - c.start, h - c.start) for l, h, c in zip(lo, hi, cs))
+            out[dst] = ch[src]
+        return out
+
+    def set(self, region, value, mask=None) -> None:
+        """Write ``value`` (scalar or array of the region's shape) where ``mask`` (bool, region shape) is True."""
+        region = _norm_region(region, self.shape)
+        rshape = tuple(r.stop - r.start for r in region)
+        val = np.broadcast_to(np.asarray(value), rshape)
+        if np.any(val < 0) or np.any(val > np.iinfo(self.dtype).max):
+            raise ValueError(f"values out of range for {self.dtype}")
+        m = None if mask is None else np.broadcast_to(np.asarray(mask, bool), rshape)
+        for key in self._keys_for(region):
+            cs = self.chunk_slices(key)
+            lo = [max(r.start, c.start) for r, c in zip(region, cs)]
+            hi = [min(r.stop, c.stop) for r, c in zip(region, cs)]
+            if any(h <= l for l, h in zip(lo, hi)):
+                continue
+            src = tuple(slice(l - r.start, h - r.start) for l, h, r in zip(lo, hi, region))
+            dst = tuple(slice(l - c.start, h - c.start) for l, h, c in zip(lo, hi, cs))
+            ch = self.data.get(key)
+            if ch is None:
+                ch = np.zeros([c.stop - c.start for c in cs], self.dtype)
+            if m is None:
+                ch[dst] = val[src]
+            else:
+                sub = ch[dst]
+                sub[m[src]] = val[src][m[src]]
+                ch[dst] = sub
+            if ch.any():
+                self.data[key] = ch
+            else:
+                self.data.pop(key, None)
+
+    def clear(self, region=None, mask=None) -> None:
+        self.set(region, 0, mask)
+
+    # -- summaries
+    def keys(self) -> list[str]:
+        return sorted(".".join(map(str, k)) for k in self.data)
+
+    def counts(self) -> dict[int, int]:
+        tot: dict[int, int] = {}
+        for ch in self.data.values():
+            v, n = np.unique(ch, return_counts=True)
+            for a, b in zip(v.tolist(), n.tolist()):
+                if a:
+                    tot[a] = tot.get(a, 0) + b
+        return dict(sorted(tot.items()))
+
+    def chunk_hash(self, key) -> str:
+        ch = self.data[key]
+        return hashlib.sha256(np.ascontiguousarray(ch).tobytes()).hexdigest()
+
+    def copy(self) -> SparseLabelArray:
+        a = SparseLabelArray(self.shape, self.chunks, self.dtype)
+        a.data = {k: v.copy() for k, v in self.data.items()}
+        return a
+
+    def equals(self, other: SparseLabelArray) -> bool:
+        return (self.shape == other.shape and self.chunks == other.chunks and self.dtype == other.dtype
+                and self.data.keys() == other.data.keys()
+                and all(np.array_equal(self.data[k], other.data[k]) for k in self.data))
+
+    # -- encoding (project dict)
+    def to_dict(self) -> dict:
+        chunks = {}
+        for key in sorted(self.data):
+            raw = np.ascontiguousarray(self.data[key]).astype(self.dtype.newbyteorder("<"), copy=False).tobytes()
+            chunks[".".join(map(str, key))] = {"data": base64.b64encode(zlib.compress(raw, 6)).decode("ascii"),
+                                                "sha256": hashlib.sha256(raw).hexdigest()}
+        return {"shape": list(self.shape), "chunks": list(self.chunks), "dtype": self.dtype.name,
+                "encoding": "zlib+base64", "order": "C", "byteorder": "little", "fill_value": 0, "data": chunks}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> SparseLabelArray:
+        a = cls(d["shape"], d["chunks"], d["dtype"])
+        if d.get("encoding", "zlib+base64") != "zlib+base64":
+            raise SchemaError(f"unsupported chunk encoding {d.get('encoding')!r}")
+        for skey, rec in d.get("data", {}).items():
+            key = tuple(int(x) for x in skey.split("."))
+            raw = zlib.decompress(base64.b64decode(rec["data"]))
+            if hashlib.sha256(raw).hexdigest() != rec["sha256"]:
+                raise SchemaError(f"chunk {skey}: sha256 mismatch (corrupt or edited data)")
+            shp = [c.stop - c.start for c in a.chunk_slices(key)]
+            ch = np.frombuffer(raw, a.dtype.newbyteorder("<")).astype(a.dtype)
+            if ch.size != int(np.prod(shp)):
+                raise SchemaError(f"chunk {skey}: wrong size")
+            ch = ch.reshape(shp).copy()
+            if ch.any():
+                a.data[key] = ch
+        return a
+
+
+# --------------------------------------------------------------------------------------------- document
+
+
+@dataclass
+class VolumeRef:
+    """The image grid labels refer to. Arrays are in voxels of this grid; annotations in micrometres."""
+
+    shape: tuple[int, int, int]
+    voxel_size_um: tuple[float, float, float]
+    origin_um: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    dandiset: str | None = None
+    asset: str | None = None  # DANDI asset path or id
+    level: int = 0
+    axes: str = "zyx"
+    snapshot_id: str | None = None  # snapshot-bank view id (issue #8), if labels belong to a bank view
+
+    def to_dict(self) -> dict:
+        d = {"shape": list(self.shape), "voxel_size_um": list(self.voxel_size_um), "origin_um": list(self.origin_um),
+             "level": self.level, "axes": self.axes}
+        for k in ("dandiset", "asset", "snapshot_id"):
+            if getattr(self, k) is not None:
+                d[k] = getattr(self, k)
+        return d
+
+    @classmethod
+    def from_dict(cls, d: dict) -> VolumeRef:
+        return cls(shape=tuple(d["shape"]), voxel_size_um=tuple(d["voxel_size_um"]),
+                   origin_um=tuple(d.get("origin_um", (0.0, 0.0, 0.0))), dandiset=d.get("dandiset"),
+                   asset=d.get("asset"), level=int(d.get("level", 0)), axes=d.get("axes", "zyx"),
+                   snapshot_id=d.get("snapshot_id"))
+
+    def um_to_voxel(self, p_um) -> np.ndarray:
+        return (np.asarray(p_um, float) - np.asarray(self.origin_um)) / np.asarray(self.voxel_size_um)
+
+
+TASKS = {
+    "cells": ("instance", {"background", "nucleus_soma", "unknown", "ignore"}),
+    "vessels": ("instance", {"background", "vessel_segment", "unknown", "ignore"}),
+    "tissue": ("semantic", {"background", "tissue", "unknown", "ignore"}),
+    "regions": ("semantic", {"background", "cortex", "white_matter", "unknown", "ignore"}),
+    "layers": ("semantic", {"background", "layer_1", "layer_2", "layer_3", "layer_4", "layer_5", "layer_6",
+                            "white_matter", "unknown", "ignore"}),
+}
+
+
+@dataclass
+class LabelSet:
+    """One task's voxel labels. ``semantic``: ``labels`` holds class ids and ``prov`` per-voxel provenance ids.
+    ``instance``: ``labels`` holds instance ids and ``instances`` maps id -> {"class": id, "prov": id}."""
+
+    name: str
+    task: str
+    kind: str
+    labels: SparseLabelArray
+    prov: SparseLabelArray | None = None
+    instances: dict[int, dict] = field(default_factory=dict)
+
+    @property
+    def allowed_classes(self) -> set[int]:
+        return {CLASS_BY_NAME[n].id for n in TASKS[self.task][1]}
+
+
+@dataclass
+class Annotation:
+    """A vector annotation in micrometres (axes ``zyx``).
+
+    type = point (``position_um``), polyline (``points_um``, optional ``radius_um``; vessel centrelines),
+    polygon (``plane`` = {"axis": "z"|"y"|"x", "position_um": v}, ``vertices_um`` 2-D in the other two axes, in order),
+    box (``min_um``, ``max_um``). ``label_set`` + ``instance`` optionally link it to a voxel instance.
+    """
+
+    id: str
+    type: str
+    cls: int
+    prov: int
+    geometry: dict
+    label_set: str | None = None
+    instance: int | None = None
+    properties: dict = field(default_factory=dict)
+
+    def to_dict(self) -> dict:
+        d = {"id": self.id, "type": self.type, "class": CLASS_BY_ID[self.cls].name, "prov": self.prov,
+             "geometry": self.geometry}
+        if self.label_set is not None:
+            d["label_set"] = self.label_set
+        if self.instance is not None:
+            d["instance"] = self.instance
+        if self.properties:
+            d["properties"] = self.properties
+        return d
+
+    @classmethod
+    def from_dict(cls, d: dict) -> Annotation:
+        return cls(id=d["id"], type=d["type"], cls=class_id(d["class"]), prov=int(d["prov"]),
+                   geometry=copy.deepcopy(d["geometry"]), label_set=d.get("label_set"),
+                   instance=d.get("instance"), properties=copy.deepcopy(d.get("properties", {})))
+
+
+ANNOTATION_TYPES = ("point", "polyline", "polygon", "box")
+_KNOWN_KEYS = frozenset({"schema", "schema_version", "doc_id", "volume", "classes", "provenance", "label_sets",
+                         "annotations", "version", "history", "extra"})
+
+
+class LabelDocument:
+    """All labels for one volume: label sets, vector annotations, provenance table, version and history."""
+
+    def __init__(self, volume: VolumeRef, *, doc_id: str | None = None):
+        self.volume = volume
+        self.doc_id = doc_id or hashlib.sha256(os.urandom(16)).hexdigest()[:16]
+        self.label_sets: dict[str, LabelSet] = {}
+        self.annotations: dict[str, Annotation] = {}
+        self.provenance: dict[int, Provenance] = {}
+        self.version: dict | None = None
+        self.history: list[dict] = []
+        self.extra: dict = {}  # unknown keys from newer minor versions, preserved on round trip
+
+    # -- provenance
+    def add_provenance(self, source: str, *, date: str | None = None, **kw) -> int:
+        pid = max(self.provenance, default=0) + 1
+        p = Provenance(id=pid, source=source, date=date or _now(), **kw)
+        errs = _validate_provenance(p.to_dict(), f"provenance[{pid}]")
+        if errs:
+            raise SchemaError(errs)
+        self.provenance[pid] = p
+        return pid
+
+    def _check_prov(self, pid: int) -> None:
+        if pid not in self.provenance:
+            raise SchemaError(f"provenance id {pid} not in the provenance table")
+
+    # -- label sets
+    def add_label_set(self, name: str, task: str, chunks=(32, 128, 128)) -> LabelSet:
+        if task not in TASKS:
+            raise SchemaError(f"unknown task {task!r}; one of {sorted(TASKS)}")
+        if not re.match(r"^[A-Za-z0-9_-]+$", name):
+            raise SchemaError("label set names: letters, digits, '_' and '-' only")
+        if name in self.label_sets:
+            raise SchemaError(f"label set {name!r} exists")
+        kind = TASKS[task][0]
+        shape = self.volume.shape
+        if kind == "semantic":
+            ls = LabelSet(name, task, kind, SparseLabelArray(shape, chunks, "uint8"),
+                          SparseLabelArray(shape, chunks, "uint16"))
+        else:
+            ls = LabelSet(name, task, kind, SparseLabelArray(shape, chunks, "uint32"))
+        self.label_sets[name] = ls
+        return ls
+
+    def paint(self, set_name: str, region, cls, prov: int, mask=None) -> None:
+        """Semantic sets: write class ``cls`` with provenance ``prov`` into region (optionally masked)."""
+        ls = self.label_sets[set_name]
+        if ls.kind != "semantic":
+            raise SchemaError(f"{set_name} is an instance set; use add_instance")
+        cid = class_id(cls)
+        if cid not in ls.allowed_classes:
+            raise SchemaError(f"class {CLASS_BY_ID[cid].name} not allowed in task {ls.task}")
+        self._check_prov(prov)
+        ls.labels.set(region, cid, mask)
+        ls.prov.set(region, prov, mask)
+
+    def erase(self, set_name: str, region, mask=None) -> None:
+        ls = self.label_sets[set_name]
+        ls.labels.clear(region, mask)
+        if ls.prov is not None:
+            ls.prov.clear(region, mask)
+
+    def add_instance(self, set_name: str, region, cls, prov: int, mask=None, instance_id: int | None = None) -> int:
+        """Instance sets: create (or extend) an instance of class ``cls``; returns its id."""
+        ls = self.label_sets[set_name]
+        if ls.kind != "instance":
+            raise SchemaError(f"{set_name} is a semantic set; use paint")
+        cid = class_id(cls)
+        if cid not in ls.allowed_classes:
+            raise SchemaError(f"class {CLASS_BY_ID[cid].name} not allowed in task {ls.task}")
+        self._check_prov(prov)
+        iid = instance_id if instance_id is not None else max(ls.instances, default=0) + 1
+        if iid in ls.instances and ls.instances[iid]["class"] != cid:
+            raise SchemaError(f"instance {iid} already has class {ls.instances[iid]['class']}")
+        ls.instances[iid] = {"class": cid, "prov": prov}
+        ls.labels.set(region, iid, mask)
+        return iid
+
+    def remove_instance(self, set_name: str, iid: int) -> None:
+        ls = self.label_sets[set_name]
+        for key, ch in list(ls.labels.data.items()):
+            ch = ch.copy()
+            ch[ch == iid] = 0
+            if ch.any():
+                ls.labels.data[key] = ch
+            else:
+                del ls.labels.data[key]
+        ls.instances.pop(iid, None)
+
+    def class_and_prov(self, set_name: str, region=None) -> tuple[np.ndarray, np.ndarray]:
+        """Dense (class id, provenance id) arrays over ``region`` for either kind of label set."""
+        ls = self.label_sets[set_name]
+        lab = ls.labels.get(region)
+        if ls.kind == "semantic":
+            return lab, ls.prov.get(region)
+        cls = np.zeros(lab.shape, np.uint8)
+        prov = np.zeros(lab.shape, np.uint16)
+        for iid in np.unique(lab):
+            if iid == 0:
+                continue
+            rec = ls.instances.get(int(iid))
+            if rec is None:
+                raise SchemaError(f"{set_name}: voxel instance {iid} missing from instance table")
+            m = lab == iid
+            cls[m] = rec["class"]
+            prov[m] = rec["prov"]
+        return cls, prov
+
+    # -- annotations
+    def add_annotation(self, type: str, cls, prov: int, geometry: dict, *, ann_id: str | None = None,
+                       label_set: str | None = None, instance: int | None = None, properties=None) -> str:
+        self._check_prov(prov)
+        aid = ann_id or f"a{len(self.annotations) + 1:06d}"
+        while ann_id is None and aid in self.annotations:
+            aid = f"a{int(aid[1:]) + 1:06d}"
+        if aid in self.annotations:
+            raise SchemaError(f"annotation id {aid} exists")
+        a = Annotation(aid, type, class_id(cls), prov, copy.deepcopy(geometry), label_set, instance,
+                       dict(properties or {}))
+        errs = _validate_annotation(a.to_dict(), f"annotations[{aid}]")
+        if errs:
+            raise SchemaError(errs)
+        self.annotations[aid] = a
+        return aid
+
+    def rasterize_annotation(self, ann_id: str, set_name: str, prov: int | None = None) -> int:
+        """Burn a polygon or box annotation into a label set (MicroDraw polygons -> label rasters).
+        Returns the number of voxels written. Points and polylines are not rasterised here.
+        An erase outline (``properties["mode"] == "subtract"``) erases its voxels (sets 0) instead of painting its class."""
+        a = self.annotations[ann_id]
+        mask, region = annotation_mask(a, self.volume)
+        if mask is None or not mask.any():
+            return 0
+        ls = self.label_sets[set_name]
+        if a.properties.get("mode") == "subtract":
+            if ls.kind == "semantic":
+                self.erase(set_name, region, mask)
+            else:
+                ls.labels.clear(region, mask)
+            return int(mask.sum())
+        p = a.prov if prov is None else prov
+        if ls.kind == "semantic":
+            self.paint(set_name, region, a.cls, p, mask)
+        else:
+            iid = self.add_instance(set_name, region, a.cls, p, mask, a.instance)
+            a.label_set, a.instance = set_name, iid
+        return int(mask.sum())
+
+    # -- (de)serialisation
+    def to_dict(self, *, include_version: bool = True) -> dict:
+        d = {
+            "schema": SCHEMA,
+            "schema_version": SCHEMA_VERSION,
+            "doc_id": self.doc_id,
+            "volume": self.volume.to_dict(),
+            "classes": {str(c.id): c.name for c in CLASSES},
+            "provenance": [self.provenance[k].to_dict() for k in sorted(self.provenance)],
+            "label_sets": {},
+            "annotations": [self.annotations[k].to_dict() for k in sorted(self.annotations)],
+        }
+        for name in sorted(self.label_sets):
+            ls = self.label_sets[name]
+            e = {"task": ls.task, "kind": ls.kind, "labels": ls.labels.to_dict()}
+            if ls.kind == "semantic":
+                e["prov"] = ls.prov.to_dict()
+            else:
+                e["instances"] = {str(k): {"class": CLASS_BY_ID[v["class"]].name, "prov": v["prov"]}
+                                  for k, v in sorted(ls.instances.items())}
+            d["label_sets"][name] = e
+        if self.extra:
+            d["extra"] = copy.deepcopy(self.extra)
+        if include_version:
+            d["version"] = copy.deepcopy(self.version)
+            d["history"] = copy.deepcopy(self.history)
+        return d
+
+    @classmethod
+    def from_dict(cls, d: dict, *, deep: bool = True) -> LabelDocument:
+        errs = validate(d)
+        if errs:
+            raise SchemaError(errs)
+        doc = cls(VolumeRef.from_dict(d["volume"]), doc_id=d["doc_id"])
+        for p in d["provenance"]:
+            doc.provenance[p["id"]] = Provenance.from_dict(p)
+        for name, e in d["label_sets"].items():
+            labels = SparseLabelArray.from_dict(e["labels"])
+            if e["kind"] == "semantic":
+                ls = LabelSet(name, e["task"], "semantic", labels, SparseLabelArray.from_dict(e["prov"]))
+            else:
+                inst = {int(k): {"class": class_id(v["class"]), "prov": int(v["prov"])}
+                        for k, v in e["instances"].items()}
+                ls = LabelSet(name, e["task"], "instance", labels, None, inst)
+            doc.label_sets[name] = ls
+        for a in d["annotations"]:
+            doc.annotations[a["id"]] = Annotation.from_dict(a)
+        doc.version = copy.deepcopy(d.get("version"))
+        doc.history = copy.deepcopy(d.get("history", []))
+        doc.extra = copy.deepcopy(d.get("extra", {}))
+        for k in set(d) - _KNOWN_KEYS:  # keys added by a newer minor version: keep them
+            doc.extra[k] = copy.deepcopy(d[k])
+        if deep:
+            errs = validate_deep(doc)
+            if errs:
+                raise SchemaError(errs)
+        return doc
+
+    def copy(self) -> LabelDocument:
+        return LabelDocument.from_dict(self.to_dict())
+
+    def content_hash(self) -> str:
+        return hashlib.sha256(canonical_json(self.to_dict(include_version=False)).encode()).hexdigest()
+
+    def equals(self, other: LabelDocument) -> bool:
+        return self.content_hash() == other.content_hash()
+
+
+def canonical_json(obj) -> str:
+    """Deterministic JSON (sorted keys, fixed separators, newline-terminated) so files diff cleanly."""
+    return json.dumps(obj, sort_keys=True, indent=1, separators=(",", ": "), ensure_ascii=False) + "\n"
+
+
+# --------------------------------------------------------------------------------------------- validation
+
+
+def _parse_version(v) -> tuple[int, int, int] | None:
+    m = re.match(r"^(\d+)\.(\d+)\.(\d+)$", str(v))
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def _is_num_list(x, n, positive=False) -> bool:
+    return (isinstance(x, list) and len(x) == n
+            and all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in x)
+            and (not positive or all(v > 0 for v in x)))
+
+
+def _validate_annotation(a: Any, where: str) -> list[str]:
+    e = []
+    if not isinstance(a, dict):
+        return [f"{where}: must be an object"]
+    if not isinstance(a.get("id"), str) or not a.get("id"):
+        e.append(f"{where}.id: non-empty string required")
+    t = a.get("type")
+    if t not in ANNOTATION_TYPES:
+        e.append(f"{where}.type: one of {ANNOTATION_TYPES} required")
+    if a.get("class") not in CLASS_BY_NAME:
+        e.append(f"{where}.class: unknown class {a.get('class')!r}")
+    if not isinstance(a.get("prov"), int):
+        e.append(f"{where}.prov: provenance id required")
+    props = a.get("properties", {})
+    if not isinstance(props, dict):
+        e.append(f"{where}.properties: object required")
+    elif "mode" in props and props["mode"] not in ("add", "subtract"):
+        e.append(f"{where}.properties.mode: 'add' or 'subtract' required")
+    g = a.get("geometry")
+    if not isinstance(g, dict):
+        return e + [f"{where}.geometry: object required"]
+    if t == "point" and not _is_num_list(g.get("position_um"), 3):
+        e.append(f"{where}.geometry.position_um: [z, y, x] required")
+    elif t == "polyline":
+        pts = g.get("points_um")
+        if not (isinstance(pts, list) and len(pts) >= 2 and all(_is_num_list(p, 3) for p in pts)):
+            e.append(f"{where}.geometry.points_um: >= 2 [z, y, x] points required")
+        if "radius_um" in g and not (isinstance(g["radius_um"], (int, float)) and g["radius_um"] > 0):
+            e.append(f"{where}.geometry.radius_um: positive number required")
+    elif t == "polygon":
+        pl = g.get("plane")
+        if not (isinstance(pl, dict) and pl.get("axis") in ("z", "y", "x")
+                and _is_num_list([pl.get("position_um")], 1)):
+            e.append(f"{where}.geometry.plane: {{axis: z|y|x, position_um: number}} required")
+        vs = g.get("vertices_um")
+        if not (isinstance(vs, list) and len(vs) >= 3 and all(_is_num_list(v, 2) for v in vs)):
+            e.append(f"{where}.geometry.vertices_um: >= 3 2-D vertices required")
+    elif t == "box":
+        lo, hi = g.get("min_um"), g.get("max_um")
+        if not (_is_num_list(lo, 3) and _is_num_list(hi, 3) and all(a_ < b_ for a_, b_ in zip(lo, hi))):
+            e.append(f"{where}.geometry: min_um < max_um ([z, y, x]) required")
+    return e
+
+
+def _validate_array(d: Any, where: str, dtype: str, shape: list) -> list[str]:
+    if not isinstance(d, dict):
+        return [f"{where}: object required"]
+    e = []
+    if d.get("dtype") != dtype:
+        e.append(f"{where}.dtype: {dtype} required, got {d.get('dtype')!r}")
+    if d.get("shape") != shape:
+        e.append(f"{where}.shape: must equal volume shape {shape}")
+    ch = d.get("chunks")
+    if not (isinstance(ch, list) and len(ch) == len(shape) and all(isinstance(c, int) and c > 0 for c in ch)):
+        e.append(f"{where}.chunks: positive integers, one per axis")
+        return e
+    if d.get("encoding", "zlib+base64") != "zlib+base64":
+        e.append(f"{where}.encoding: zlib+base64 required")
+    data = d.get("data", {})
+    if not isinstance(data, dict):
+        return e + [f"{where}.data: object required"]
+    grid = [math.ceil(s / c) for s, c in zip(shape, ch)]
+    for k, rec in data.items():
+        parts = k.split(".")
+        if len(parts) != len(shape) or not all(p.isdigit() for p in parts) or \
+                any(int(p) >= g for p, g in zip(parts, grid)):
+            e.append(f"{where}.data[{k}]: chunk key outside the chunk grid {grid}")
+        if not (isinstance(rec, dict) and isinstance(rec.get("data"), str) and isinstance(rec.get("sha256"), str)):
+            e.append(f"{where}.data[{k}]: {{data, sha256}} required")
+    return e
+
+
+def validate(d: Any) -> list[str]:
+    """Structural validation of a label document dict (the JSON form). Returns a list of errors (empty = valid).
+
+    Hand-written (no jsonschema dependency); the rules are the ones in docs/labels/SCHEMA.md.
+    Major-version mismatches are errors; a newer minor/patch version is accepted (unknown keys go to ``extra``)."""
+    if not isinstance(d, dict):
+        return ["document must be an object"]
+    e: list[str] = []
+    if d.get("schema") != SCHEMA:
+        e.append(f"schema: {SCHEMA!r} required")
+    v = _parse_version(d.get("schema_version"))
+    if v is None:
+        e.append("schema_version: MAJOR.MINOR.PATCH required")
+    elif v[0] != _parse_version(SCHEMA_VERSION)[0]:
+        e.append(f"schema_version: major version {v[0]} not supported (this library reads {SCHEMA_VERSION})")
+    if not isinstance(d.get("doc_id"), str) or not d.get("doc_id"):
+        e.append("doc_id: non-empty string required")
+    vol = d.get("volume")
+    shape = None
+    if not isinstance(vol, dict):
+        e.append("volume: object required")
+    else:
+        if not (isinstance(vol.get("shape"), list) and len(vol["shape"]) == 3
+                and all(isinstance(s, int) and not isinstance(s, bool) and s > 0 for s in vol["shape"])):
+            e.append("volume.shape: three positive integers required")
+        else:
+            shape = vol["shape"]
+        if not _is_num_list(vol.get("voxel_size_um"), 3, positive=True):
+            e.append("volume.voxel_size_um: three positive numbers required")
+        if "origin_um" in vol and not _is_num_list(vol["origin_um"], 3):
+            e.append("volume.origin_um: three numbers required")
+        if vol.get("axes", "zyx") != "zyx":
+            e.append("volume.axes: only 'zyx' is supported")
+    classes = d.get("classes")
+    if isinstance(classes, dict):
+        for k, name in classes.items():
+            if not k.isdigit() or int(k) not in CLASS_BY_ID or CLASS_BY_ID[int(k)].name != name:
+                e.append(f"classes[{k}]={name!r}: does not match the class table of schema {SCHEMA_VERSION}")
+    elif classes is not None:
+        e.append("classes: object required")
+    provs = d.get("provenance")
+    pids = set()
+    if not isinstance(provs, list):
+        e.append("provenance: list required")
+    else:
+        for i, p in enumerate(provs):
+            e += _validate_provenance(p, f"provenance[{i}]")
+            if isinstance(p, dict) and isinstance(p.get("id"), int):
+                if p["id"] in pids:
+                    e.append(f"provenance[{i}].id: duplicate id {p['id']}")
+                pids.add(p["id"])
+        for i, p in enumerate(provs):
+            if isinstance(p, dict):
+                for ref in p.get("derived_from", []) or []:
+                    if ref not in pids:
+                        e.append(f"provenance[{i}].derived_from: unknown id {ref}")
+    sets = d.get("label_sets")
+    if not isinstance(sets, dict):
+        e.append("label_sets: object required")
+    else:
+        for name, s in sets.items():
+            w = f"label_sets[{name}]"
+            if not re.match(r"^[A-Za-z0-9_-]+$", name):
+                e.append(f"{w}: invalid name")
+            if not isinstance(s, dict) or s.get("task") not in TASKS:
+                e.append(f"{w}.task: one of {sorted(TASKS)} required")
+                continue
+            kind = TASKS[s["task"]][0]
+            if s.get("kind") != kind:
+                e.append(f"{w}.kind: task {s['task']} is {kind}")
+                continue
+            if shape is None:
+                continue
+            if kind == "semantic":
+                e += _validate_array(s.get("labels"), f"{w}.labels", "uint8", shape)
+                e += _validate_array(s.get("prov"), f"{w}.prov", "uint16", shape)
+                if isinstance(s.get("labels"), dict) and isinstance(s.get("prov"), dict) and \
+                        s["labels"].get("chunks") != s["prov"].get("chunks"):
+                    e.append(f"{w}: labels and prov must share chunks")
+            else:
+                e += _validate_array(s.get("labels"), f"{w}.labels", "uint32", shape)
+                inst = s.get("instances")
+                if not isinstance(inst, dict):
+                    e.append(f"{w}.instances: object required")
+                else:
+                    allowed = TASKS[s["task"]][1]
+                    for k, r in inst.items():
+                        if not k.isdigit() or int(k) == 0:
+                            e.append(f"{w}.instances[{k}]: positive integer id required")
+                        if not isinstance(r, dict) or r.get("class") not in allowed:
+                            e.append(f"{w}.instances[{k}].class: one of {sorted(allowed)} required")
+                        elif r.get("prov") not in pids:
+                            e.append(f"{w}.instances[{k}].prov: unknown provenance id {r.get('prov')}")
+    anns = d.get("annotations")
+    if not isinstance(anns, list):
+        e.append("annotations: list required")
+    else:
+        ids = set()
+        for i, a in enumerate(anns):
+            e += _validate_annotation(a, f"annotations[{i}]")
+            if isinstance(a, dict):
+                if a.get("id") in ids:
+                    e.append(f"annotations[{i}].id: duplicate {a.get('id')!r}")
+                ids.add(a.get("id"))
+                if isinstance(a.get("prov"), int) and a["prov"] not in pids:
+                    e.append(f"annotations[{i}].prov: unknown provenance id {a['prov']}")
+                if a.get("label_set") is not None and isinstance(sets, dict) and a["label_set"] not in sets:
+                    e.append(f"annotations[{i}].label_set: unknown label set {a['label_set']!r}")
+    ver = d.get("version")
+    if ver is not None:
+        if not isinstance(ver, dict) or not all(k in ver for k in ("number", "content_hash", "author", "date")):
+            e.append("version: {number, content_hash, parent, author, date, message} required")
+    if not isinstance(d.get("history", []), list):
+        e.append("history: list required")
+    return e
+
+
+def validate_deep(doc: LabelDocument) -> list[str]:
+    """Checks that need decoded arrays: class ids allowed per task, provenance ids exist, no orphan voxels."""
+    e = []
+    for name, ls in doc.label_sets.items():
+        if ls.kind == "semantic":
+            allowed = ls.allowed_classes
+            for key, ch in ls.labels.data.items():
+                pr = ls.prov.data.get(key)
+                pr = np.zeros_like(ch, np.uint16) if pr is None else pr
+                bad = set(np.unique(ch).tolist()) - allowed - {0}
+                if bad:
+                    e.append(f"label_sets[{name}] chunk {key}: classes {sorted(bad)} not allowed for {ls.task}")
+                if np.any((ch > 0) & (pr == 0)):
+                    e.append(f"label_sets[{name}] chunk {key}: labelled voxels without provenance")
+                if np.any((ch == 0) & (pr > 0)):
+                    e.append(f"label_sets[{name}] chunk {key}: provenance on unlabelled voxels")
+                missing = set(np.unique(pr).tolist()) - set(doc.provenance) - {0}
+                if missing:
+                    e.append(f"label_sets[{name}] chunk {key}: unknown provenance ids {sorted(missing)}")
+            for key in set(ls.prov.data) - set(ls.labels.data):
+                e.append(f"label_sets[{name}] chunk {key}: provenance chunk without labels")
+        else:
+            for key, ch in ls.labels.data.items():
+                orphans = set(np.unique(ch).tolist()) - set(ls.instances) - {0}
+                if orphans:
+                    e.append(f"label_sets[{name}] chunk {key}: instance ids {sorted(orphans)[:5]} not in table")
+    return e
+
+
+# --------------------------------------------------------------------------------------------- versions and diffs
+
+
+def commit(doc: LabelDocument, author: str, message: str, date: str | None = None) -> dict:
+    """Record a new version. The version is identified by the sha256 of the canonical content (version and
+    history excluded), and links to its parent's hash, so a chain of versions can be verified."""
+    if not author:
+        raise SchemaError("commit: author required")
+    errs = validate(doc.to_dict()) + validate_deep(doc)
+    if errs:
+        raise SchemaError(errs)
+    h = doc.content_hash()
+    parent = doc.version
+    if parent is not None:
+        doc.history.append(copy.deepcopy(parent))
+    doc.version = {"number": (parent["number"] + 1) if parent else 1, "content_hash": h,
+                   "parent": parent["content_hash"] if parent else None, "author": author,
+                   "date": date or _now(), "message": message}
+    return doc.version
+
+
+def verify_version(doc: LabelDocument) -> bool:
+    """True if the current content matches the recorded version hash and the history chain is consistent."""
+    if doc.version is None:
+        return False
+    if doc.content_hash() != doc.version["content_hash"]:
+        return False
+    chain = doc.history + [doc.version]
+    for prev, cur in zip(chain, chain[1:]):
+        if cur["parent"] != prev["content_hash"] or cur["number"] != prev["number"] + 1:
+            return False
+    return chain[0]["parent"] is None
+
+
+def diff(a: LabelDocument, b: LabelDocument) -> dict:
+    """What changed from ``a`` to ``b``: provenance and annotations (added/removed/changed ids), and per label set
+    the changed chunks, number of voxels whose value changed and the class transitions ("from->to": count)."""
+    out: dict = {"provenance": _diff_ids({k: v.to_dict() for k, v in a.provenance.items()},
+                                         {k: v.to_dict() for k, v in b.provenance.items()}),
+                 "annotations": _diff_ids({k: v.to_dict() for k, v in a.annotations.items()},
+                                          {k: v.to_dict() for k, v in b.annotations.items()}),
+                 "label_sets": {}}
+    names = sorted(set(a.label_sets) | set(b.label_sets))
+    for n in names:
+        if n not in a.label_sets or n not in b.label_sets:
+            out["label_sets"][n] = {"status": "added" if n in b.label_sets else "removed"}
+            continue
+        la, lb = a.label_sets[n], b.label_sets[n]
+        rec: dict = {"status": "same", "changed_chunks": [], "voxels_changed": 0, "class_transitions": {}}
+        keys = sorted(set(la.labels.data) | set(lb.labels.data)
+                      | (set(la.prov.data) | set(lb.prov.data) if la.kind == "semantic" else set()))
+        for key in keys:
+            region = la.labels.chunk_slices(key)
+            ca, pa = a.class_and_prov(n, region)
+            cb, pb = b.class_and_prov(n, region)
+            ia, ib = la.labels.get(region), lb.labels.get(region)
+            changed = (ca != cb) | (pa != pb) | (ia != ib)
+            if changed.any():
+                rec["changed_chunks"].append(".".join(map(str, key)))
+                rec["voxels_changed"] += int(changed.sum())
+                pairs, cnt = np.unique(np.stack([ca[changed], cb[changed]]), axis=1, return_counts=True)
+                for (x, y), c in zip(pairs.T.tolist(), cnt.tolist()):
+                    nx = CLASS_BY_ID[x].name if x else "unlabeled"
+                    ny = CLASS_BY_ID[y].name if y else "unlabeled"
+                    k = f"{nx}->{ny}"
+                    rec["class_transitions"][k] = rec["class_transitions"].get(k, 0) + c
+        if la.kind == "instance":
+            rec["instances"] = _diff_ids(la.instances, lb.instances)
+            if any(rec["instances"].values()):
+                rec["status"] = "changed"
+        if rec["voxels_changed"]:
+            rec["status"] = "changed"
+        out["label_sets"][n] = rec
+    out["identical"] = a.content_hash() == b.content_hash()
+    return out
+
+
+def _diff_ids(a: dict, b: dict) -> dict:
+    return {"added": sorted(set(b) - set(a)), "removed": sorted(set(a) - set(b)),
+            "changed": sorted(k for k in set(a) & set(b) if a[k] != b[k])}
+
+
+# --------------------------------------------------------------------------------------------- directory store
+
+
+def write_store(doc: LabelDocument, path: str | os.PathLike) -> None:
+    """Write ``doc`` as a directory: labels.json (manifest + chunk hashes), annotations.json, zarr v2 arrays.
+
+    The directory is rewritten in place: chunks that no longer exist are removed, so a git checkout of the
+    directory shows exactly which chunk files changed."""
+    import zarr  # lazy: only the directory store needs zarr
+
+    path = os.fspath(path)
+    os.makedirs(os.path.join(path, "arrays"), exist_ok=True)
+    full = doc.to_dict()
+    manifest = {k: v for k, v in full.items() if k != "annotations"}
+    manifest["label_sets"] = {}
+    for name, ls in sorted(doc.label_sets.items()):
+        entry = {"task": ls.task, "kind": ls.kind, "arrays": {}}
+        arrays = {"labels": ls.labels} | ({"prov": ls.prov} if ls.kind == "semantic" else {})
+        for an, arr in arrays.items():
+            apath = os.path.join(path, "arrays", name, an)
+            z = zarr.open_array(apath, mode="w", shape=arr.shape, chunks=arr.chunks, dtype=arr.dtype,
+                                fill_value=0, write_empty_chunks=False, dimension_separator=".")
+            for key, ch in arr.data.items():
+                z[arr.chunk_slices(key)] = ch
+            entry["arrays"][an] = {"path": f"arrays/{name}/{an}", "dtype": arr.dtype.name, "shape": list(arr.shape),
+                                   "chunks": list(arr.chunks),
+                                   "chunk_sha256": {k: arr.chunk_hash(tuple(map(int, k.split("."))))
+                                                    for k in arr.keys()}}
+        if ls.kind == "instance":
+            entry["instances"] = full["label_sets"][name]["instances"]
+        manifest["label_sets"][name] = entry
+    # drop arrays of label sets that no longer exist
+    for stale in set(os.listdir(os.path.join(path, "arrays"))) - set(doc.label_sets):
+        import shutil
+
+        shutil.rmtree(os.path.join(path, "arrays", stale))
+    with open(os.path.join(path, "labels.json"), "w") as f:
+        f.write(canonical_json(manifest))
+    with open(os.path.join(path, "annotations.json"), "w") as f:
+        f.write(canonical_json(full["annotations"]))
+
+
+def read_store(path: str | os.PathLike) -> LabelDocument:
+    """Read a directory written by :func:`write_store`; verifies every chunk against the manifest hashes."""
+    import zarr
+
+    path = os.fspath(path)
+    with open(os.path.join(path, "labels.json")) as f:
+        manifest = json.load(f)
+    with open(os.path.join(path, "annotations.json")) as f:
+        annotations = json.load(f)
+    d = {k: v for k, v in manifest.items() if k != "label_sets"}
+    d["annotations"] = annotations
+    d["label_sets"] = {}
+    for name, entry in manifest.get("label_sets", {}).items():
+        s = {"task": entry["task"], "kind": entry["kind"]}
+        for an, meta in entry["arrays"].items():
+            arr = SparseLabelArray(meta["shape"], meta["chunks"], meta["dtype"])
+            z = zarr.open_array(os.path.join(path, meta["path"]), mode="r")
+            if list(z.shape) != meta["shape"] or list(z.chunks) != meta["chunks"] or z.dtype.name != meta["dtype"]:
+                raise SchemaError(f"{meta['path']}: zarr metadata disagrees with labels.json")
+            stored = {k for k in z.store.keys() if re.match(r"^\d+(\.\d+)*$", k)}
+            if stored != set(meta["chunk_sha256"]):
+                raise SchemaError(f"{meta['path']}: chunk files {sorted(stored ^ set(meta['chunk_sha256']))[:5]} "
+                                  "disagree with labels.json")
+            for k in sorted(stored):
+                key = tuple(int(x) for x in k.split("."))
+                ch = np.asarray(z[arr.chunk_slices(key)])
+                arr.data[key] = ch
+                if arr.chunk_hash(key) != meta["chunk_sha256"][k]:
+                    raise SchemaError(f"{meta['path']} chunk {k}: sha256 mismatch")
+            s[an] = arr.to_dict()
+        if entry["kind"] == "instance":
+            s["instances"] = entry.get("instances", {})
+        d["label_sets"][name] = s
+    return LabelDocument.from_dict(d)
+
+
+# --------------------------------------------------------------------------------------------- project file (issue #22)
+
+
+def to_project(doc: LabelDocument, *, view_state: dict | None = None, model_runs: list | None = None,
+               created_by: str | None = None, sources: list | None = None) -> dict:
+    """A JSON-serialisable project-file dict (issue #22 draft): view state, data sources, model runs and the
+    label document (annotations + painted labels + provenance). Pure JSON, so it can go in a zip or a download."""
+    return {
+        "schema": PROJECT_SCHEMA,
+        "schema_version": PROJECT_SCHEMA_VERSION,
+        "created": _now(),
+        "created_by": created_by,
+        "sources": list(sources) if sources is not None else (
+            [{"dandiset": doc.volume.dandiset, "asset": doc.volume.asset, "level": doc.volume.level}]
+            if doc.volume.asset else []),
+        "neuroglancer_state": copy.deepcopy(view_state) if view_state is not None else {},
+        "model_runs": copy.deepcopy(model_runs) if model_runs is not None else [],
+        "labels": doc.to_dict(),
+    }
+
+
+def from_project(p: dict) -> tuple[LabelDocument, dict]:
+    """Inverse of :func:`to_project`: returns (label document, the rest of the project dict)."""
+    if not isinstance(p, dict) or p.get("schema") != PROJECT_SCHEMA:
+        raise SchemaError(f"schema: {PROJECT_SCHEMA!r} required")
+    v = _parse_version(p.get("schema_version"))
+    if v is None or v[0] != _parse_version(PROJECT_SCHEMA_VERSION)[0]:
+        raise SchemaError(f"project schema_version {p.get('schema_version')!r} not supported")
+    if "labels" not in p:
+        raise SchemaError("project: 'labels' required")
+    rest = {k: copy.deepcopy(v) for k, v in p.items() if k != "labels"}
+    return LabelDocument.from_dict(p["labels"]), rest
+
+
+# --------------------------------------------------------------------------------------------- annotations -> masks
+
+
+def polygon_mask(vertices: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
+    """Even-odd fill of a 2-D polygon (vertices in pixel units, pixel centres at integer coordinates)."""
+    v = np.asarray(vertices, float)
+    rr, cc = np.meshgrid(np.arange(shape[0]), np.arange(shape[1]), indexing="ij")
+    inside = np.zeros(shape, bool)
+    x0, y0 = v[:, 0], v[:, 1]
+    x1, y1 = np.roll(x0, -1), np.roll(y0, -1)
+    for a0, b0, a1, b1 in zip(x0, y0, x1, y1):
+        if a0 == a1:
+            continue
+        cond = (rr >= min(a0, a1)) & (rr < max(a0, a1))
+        b_at = b0 + (rr - a0) * (b1 - b0) / (a1 - a0)
+        inside ^= cond & (cc < b_at)
+    return inside
+
+
+def annotation_mask(a: Annotation, vol: VolumeRef) -> tuple[np.ndarray | None, Region | None]:
+    """Voxel mask (and its bounding region) of a polygon or box annotation on the volume grid."""
+    vs = np.asarray(vol.voxel_size_um, float)
+    org = np.asarray(vol.origin_um, float)
+    shape = np.asarray(vol.shape)
+    if a.type == "box":
+        lo = np.ceil((np.asarray(a.geometry["min_um"]) - org) / vs - 0.5).astype(int)
+        hi = np.floor((np.asarray(a.geometry["max_um"]) - org) / vs - 0.5).astype(int) + 1
+        lo, hi = np.clip(lo, 0, shape), np.clip(hi, 0, shape)
+        if np.any(hi <= lo):
+            return None, None
+        region = tuple(slice(int(l), int(h)) for l, h in zip(lo, hi))
+        return np.ones([h - l for l, h in zip(lo, hi)], bool), region
+    if a.type == "polygon":
+        ax = "zyx".index(a.geometry["plane"]["axis"])
+        idx = int(round((a.geometry["plane"]["position_um"] - org[ax]) / vs[ax]))
+        if not 0 <= idx < shape[ax]:
+            return None, None
+        others = [i for i in range(3) if i != ax]
+        v = (np.asarray(a.geometry["vertices_um"], float) - org[others]) / vs[others]
+        lo = np.clip(np.floor(v.min(0)).astype(int), 0, shape[others])
+        hi = np.clip(np.ceil(v.max(0)).astype(int) + 1, 0, shape[others])
+        if np.any(hi <= lo):
+            return None, None
+        m2 = polygon_mask(v - lo, tuple(int(x) for x in hi - lo))
+        region = [None, None, None]
+        region[ax] = slice(idx, idx + 1)
+        for o, l, h in zip(others, lo, hi):
+            region[o] = slice(int(l), int(h))
+        return np.expand_dims(m2, ax), tuple(region)
+    return None, None
+
+
+# --------------------------------------------------------------------------------------------- training / evaluation policy
+
+
+@dataclass
+class PseudoLabelPolicy:
+    """How labels of each source enter training (decision recorded in docs/labels/QA.md).
+
+    weight(voxel) = source_weight[source] * (confidence if use_confidence and given, else 1), set to 0 when
+    confidence < min_confidence, and 0 for unlabelled / unknown / ignore voxels. Defaults: human and consensus 1.0,
+    pseudo 0.25, program 0.1. Weak labels never override human labels: where a human label exists in another
+    document or set, merge with :func:`merge_for_training` (human wins). Evaluation never uses weak labels
+    (:func:`evaluation_labels`)."""
+
+    source_weight: dict = field(default_factory=lambda: {"human": 1.0, "consensus": 1.0, "pseudo": 0.25,
+                                                         "program": 0.1})
+    use_confidence: bool = True
+    min_confidence: float = 0.0
+    exclude_tools: frozenset = frozenset()
+
+    def prov_weights(self, doc: LabelDocument) -> dict[int, float]:
+        out = {0: 0.0}
+        for pid, p in doc.provenance.items():
+            w = float(self.source_weight.get(p.source, 0.0))
+            if p.tool in self.exclude_tools:
+                w = 0.0
+            if p.confidence is not None:
+                if p.confidence < self.min_confidence:
+                    w = 0.0
+                elif self.use_confidence:
+                    w *= float(p.confidence)
+            out[pid] = w
+        return out
+
+
+def training_targets(doc: LabelDocument, set_name: str, region=None,
+                     policy: PseudoLabelPolicy | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """(class ids, per-voxel loss weights) for training. Unlabelled, unknown and ignore voxels get weight 0."""
+    policy = policy or PseudoLabelPolicy()
+    cls, prov = doc.class_and_prov(set_name, region)
+    pw = policy.prov_weights(doc)
+    lut = np.zeros(int(prov.max()) + 1 if prov.size else 1, np.float32)
+    for pid, w in pw.items():
+        if pid < lut.size:
+            lut[pid] = w
+    w = lut[prov]
+    w[np.isin(cls, list(EXCLUDED_IDS))] = 0.0
+    return cls, w
+
+
+def merge_for_training(strong: LabelDocument, weak: LabelDocument, set_name: str, region=None,
+                       policy: PseudoLabelPolicy | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """Combine a human-labelled document with a pseudo-labelled one: human labels (incl. ignore/unknown, which
+    zero the weight) take precedence; weak labels fill only voxels no human touched."""
+    cs, ws = training_targets(strong, set_name, region, policy)
+    cw, ww = training_targets(weak, set_name, region, policy)
+    _, ps = strong.class_and_prov(set_name, region)
+    human = ps > 0
+    return np.where(human, cs, cw), np.where(human, ws, ww).astype(np.float32)
+
+
+def evaluation_labels(doc: LabelDocument, set_name: str, region=None, *, strict: bool = False) -> np.ndarray:
+    """Class ids usable as evaluation truth: human and consensus labels only. Voxels from pseudo or program
+    sources, and unknown/ignore voxels, become 0 (not evaluated). ``strict=True`` raises instead if any
+    weak-source voxel is present in the region (use for the gold set, which must contain no pseudo-labels)."""
+    cls, prov = doc.class_and_prov(set_name, region)
+    weak_ids = [pid for pid, p in doc.provenance.items() if p.is_weak]
+    weak = np.isin(prov, weak_ids)
+    if strict and weak.any():
+        raise SchemaError(f"{set_name}: {int(weak.sum())} voxels from pseudo/program sources in an evaluation region")
+    out = cls.copy()
+    out[weak | np.isin(cls, [UNKNOWN, IGNORE])] = 0
+    return out
+
+
+# --------------------------------------------------------------------------------------------- QA: agreement
+
+
+def semantic_agreement(a: np.ndarray, b: np.ndarray) -> dict:
+    """Agreement between two semantic label arrays on voxels both labelled (not 0/unknown/ignore).
+
+    Reports overlap counts, per-class Dice and per-class prevalence in each source, macro-Dice, Cohen's kappa.
+    This is *consistency* between two sources; it is validation only when one side is gold-set truth."""
+    a, b = np.asarray(a), np.asarray(b)
+    if a.shape != b.shape:
+        raise ValueError("shape mismatch")
+    la = ~np.isin(a, list(EXCLUDED_IDS))
+    lb = ~np.isin(b, list(EXCLUDED_IDS))
+    both = la & lb
+    out: dict = {"kind": "consistency", "n_labelled_a": int(la.sum()), "n_labelled_b": int(lb.sum()),
+                 "n_overlap": int(both.sum()), "per_class": {}}
+    if not both.any():
+        out.update(macro_dice=None, kappa=None, observed_agreement=None)
+        return out
+    x, y = a[both].astype(int), b[both].astype(int)
+    classes = sorted(set(x.tolist()) | set(y.tolist()))
+    n = x.size
+    dices = []
+    pe = 0.0
+    for c in classes:
+        ta, tb = x == c, y == c
+        inter = int((ta & tb).sum())
+        d = 2 * inter / (int(ta.sum()) + int(tb.sum()))
+        dices.append(d)
+        pe += (ta.sum() / n) * (tb.sum() / n)
+        out["per_class"][CLASS_BY_ID[c].name] = {"dice": d, "prevalence_a": float(ta.mean()),
+                                                 "prevalence_b": float(tb.mean()), "n_a": int(ta.sum()),
+                                                 "n_b": int(tb.sum())}
+    po = float((x == y).mean())
+    out["observed_agreement"] = po
+    out["macro_dice"] = float(np.mean(dices))
+    out["kappa"] = float((po - pe) / (1 - pe)) if pe < 1 else 1.0
+    return out
+
+
+def instance_agreement(a: np.ndarray, b: np.ndarray, iou_threshold: float = 0.5) -> dict:
+    """Greedy one-to-one matching of instances (ids > 0) by IoU >= threshold. Returns matched / unmatched counts,
+    F1, precision and recall of ``b`` against ``a``, and the mean IoU of matches (consistency unless ``a`` is gold)."""
+    a, b = np.asarray(a), np.asarray(b)
+    ia = [i for i in np.unique(a) if i]
+    ib = [i for i in np.unique(b) if i]
+    pairs = []
+    if ia and ib:
+        m = (a > 0) & (b > 0)
+        pa, pb = a[m], b[m]
+        keys, inter = np.unique(np.stack([pa, pb]), axis=1, return_counts=True)
+        size_a = dict(zip(*np.unique(a[a > 0], return_counts=True)))
+        size_b = dict(zip(*np.unique(b[b > 0], return_counts=True)))
+        for (x, y), n in zip(keys.T.tolist(), inter.tolist()):
+            iou = n / (size_a[x] + size_b[y] - n)
+            if iou >= iou_threshold:
+                pairs.append((iou, x, y))
+    pairs.sort(reverse=True)
+    used_a, used_b, ious = set(), set(), []
+    for iou, x, y in pairs:
+        if x in used_a or y in used_b:
+            continue
+        used_a.add(x)
+        used_b.add(y)
+        ious.append(iou)
+    tp = len(ious)
+    fp, fn = len(ib) - tp, len(ia) - tp
+    prec = tp / (tp + fp) if tp + fp else None
+    rec = tp / (tp + fn) if tp + fn else None
+    f1 = 2 * tp / (2 * tp + fp + fn) if (tp + fp + fn) else None
+    return {"kind": "consistency", "iou_threshold": iou_threshold, "n_a": len(ia), "n_b": len(ib), "matched": tp,
+            "unmatched_a": fn, "unmatched_b": fp, "precision": prec, "recall": rec, "f1": f1,
+            "mean_iou": float(np.mean(ious)) if ious else None}

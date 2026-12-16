@@ -1,3 +1,3 @@
 // @hwseg/annotate: annotation tools, editable label store, project file.
-// Empty until its pilot modules move here (see docs/dev/ARCHITECTURE.md for the boundaries and the migration order).
-export {};
+// First module: freehand region tracing (issue #21); see docs/dev/ARCHITECTURE.md for the boundaries.
+export * from './trace.js';

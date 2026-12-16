@@ -134,6 +134,21 @@ axis, not a trained outcome: for vessels, direction count trades accuracy for si
   What Pyodide cannot do: its package set has numpy, scipy, scikit-image, zarr, numcodecs, fsspec and aiohttp but no
   torch, onnxruntime, tornado or neuroglancer, so the Python Neuroglancer server and the torch executor do not run there;
   inference stays on WebGPU.
+* **Tracing regions by hand** (issue #21, first slice): open "Trace regions" in the sidebar, tick *Trace mode*, pick a label set
+  (tissue, regions, layers) and a class, then drag on any 2-D panel (x-y, x-z or y-z) to outline a region; release closes and
+  fills it, Esc cancels, *subtract* erases. Strokes accumulate across planes in a painted segmentation layer per label set
+  (`trace: regions`, ...) with undo / redo (buttons, or Ctrl+Z / Ctrl+Y); the outlines are kept as a `trace outlines` annotation
+  layer, so a shared link redraws the labels. An outline drawn with Neuroglancer's own polyline tool in that layer is filled with
+  *Fill polylines*. The fill runs in Python (`ng.trace.fill` / `ng.util.fill_polygon` in `demo/py/ng_prelude.py`, numpy only;
+  reassign `ng.trace.fill` in the Python panel to change it) on the voxel grid of the pyramid level the first stroke picks from the
+  zoom (*Clear* starts over). *Export labels* downloads label-schema JSON ([docs/labels/SCHEMA.md](docs/labels/SCHEMA.md): painted
+  voxels, outline polygons in micrometres, provenance `source=human`, `tool=allineate.trace`, your annotator name), which *Load
+  labels* (or a #22 project file) brings back; re-exporting a loaded file keeps its annotations, ids and provenance as they were.
+  Links are for quick sharing: they redraw outlines with the default fill (not a reassigned `ng.trace.fill`), within limits
+  (500 outlines, 10,000 points each, 64 M voxels in total) and only for the known label sets and classes. Labels loaded from a
+  file are not in links (copying the link says so; send the exported JSON instead), and copying warns when a link passes 32 KB.
+  Neuroglancer's built-in voxel editing (brush, flood fill, undo) is not used: in the
+  pinned build it only writes to zarr volumes on an S3 store that accepts PUT, not to our in-memory layers.
 * **Neuroglancer**: the hosted standalone viewer exposes `window.viewer`; on a probe against it, the view state was
   readable (position, zoom, layers) and observable (about 118 change events), `restoreState` changed the view, and a local
   annotation layer with ellipsoids persisted when it declared its own `(z, y, x)` output space (the viewer space is
