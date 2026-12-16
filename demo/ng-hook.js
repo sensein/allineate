@@ -10,6 +10,8 @@ import { scaledModel, FAMILIES } from './route.js';
 import { tileSide, tilePlan, MAXT, REF_MAXT, HAL, refCore, refLevel as refLevelFor, zSlab, ZOOM_LIMIT } from './plan.js';
 import { components3 } from './instances.js';
 import { REF, isRef, refTile, fovNorm, ndInfo } from './nd/nd-seg.js';
+import { installTrace } from './trace-ui.js';
+import { fractionalTransform } from './trace.js';
 
 const LAYER = 'hwseg detections';
 const axisIdx = (d) => { const k = Object.keys(d); return { x: k.indexOf('x'), y: k.indexOf('y'), z: k.indexOf('z') }; };   // dimension order differs between the zarr state (t,z,y,x) and the virtual volume (x,y,z)
@@ -32,6 +34,19 @@ async function serveVirtual(idsStr, path) {
 
 // ---- segmentation volume: model output as a Neuroglancer `precomputed` segmentation layer, served by the service worker from memory
 let segAlpha = 0.55;
+// Segmentation requests wait until this module is up (viewer, status line, tracing; a link's first requests come earlier),
+// but not forever: if the module fails or takes longer than HOOK_WAIT, virtual/seg requests fail at once with a message.
+const HOOK_WAIT = 240000, hookT0 = Date.now(); let traceFn0 = null, hookFailed = null, traceReady = null;
+const traceServe = new Promise((r) => { traceReady = (f) => { traceFn0 = f; r(f); }; });
+const hookErr = (msg) => { if (!traceFn0 && !hookFailed) hookFailed = msg; };
+window.addEventListener('error', (e) => { if (/ng-hook\.js|trace(-ui)?\.js/.test(e.filename || '')) hookErr(String(e.message || e.error)); });
+window.addEventListener('unhandledrejection', (e) => { const st = String((e.reason && e.reason.stack) || ''); if (/ng-hook\.js/.test(st)) hookErr(String((e.reason && e.reason.message) || e.reason)); });
+async function hookUp() {
+  if (traceFn0) return traceFn0;
+  const fail = () => new Error(`the Neuroglancer hook ${hookFailed ? 'failed to start: ' + hookFailed : `did not start within ${HOOK_WAIT / 1000} s`}; segmentation layers cannot be served (reload the page)`);
+  if (hookFailed || Date.now() - hookT0 > HOOK_WAIT) throw fail();
+  return Promise.race([traceServe, new Promise((_, rej) => { const t = setInterval(() => { if (traceFn0) clearInterval(t); else if (hookFailed || Date.now() - hookT0 > HOOK_WAIT) { clearInterval(t); rej(fail()); } }, 250); })]);
+}
 const pyApproved = new Set(), pyPending = [];                                   // Python-carrying segmentations: approved ids, and ones waiting for the person's approval
 const segStore = {}, segJobs = {}, segMetaC = {};
 // The layer's source URL carries the run parameters (model, level, box, z slab, exposure, image source) as the volume id, so a
@@ -42,11 +57,15 @@ async function segMeta(P) { const lvl = P.kind === 'py' ? P.view.level : P.level
   return { size: [L.shape[2], L.shape[1], L.shape[0]], res: [L.sp[2] * 1000, L.sp[1] * 1000, L.sp[0] * 1000], vo: [Math.round(src.off[2] / f), Math.round(src.off[1] / f), Math.round(src.off[0] / f)] }; }
 async function serveSeg(idFull, path) {
   const id = idFull.split('.')[0]; let P; try { P = b64d(id); } catch (e) { return { status: 404, type: 'text/plain', body: new ArrayBuffer(0) }; }
+  const serveTrace = await hookUp();
+  const traceFn = P.kind === 'trace' ? serveTrace : null;
   const S = await (segMetaC[id] ||= segMeta(P));
   if (path === 'info') return { type: 'application/json', body: new TextEncoder().encode(JSON.stringify({ '@type': 'neuroglancer_multiscale_volume', type: 'segmentation', data_type: 'uint32', num_channels: 1,
     scales: [{ key: '0', size: S.size, resolution: S.res, chunk_sizes: [[64, 64, 16]], encoding: 'raw', voxel_offset: S.vo }] })).buffer };
   const m = path.match(/^0\/(-?\d+)-(-?\d+)_(-?\d+)-(-?\d+)_(-?\d+)-(-?\d+)$/); if (!m) return { status: 404, type: 'text/plain', body: new ArrayBuffer(0) };
-  const [x0, x1, y0, y1, z0, z1] = m.slice(1).map(Number), W = x1 - x0, H = y1 - y0, out = new Uint32Array(W * H * (z1 - z0));    // x fastest
+  const [x0, x1, y0, y1, z0, z1] = m.slice(1).map(Number), W = x1 - x0, H = y1 - y0;
+  if (traceFn) return { type: 'application/octet-stream', body: (await traceFn(P, x0, x1, y0, y1, z0, z1, S.vo)).buffer };
+  const out = new Uint32Array(W * H * (z1 - z0));    // x fastest
   if (P.kind === 'py' && !pyApproved.has(id)) {                                 // a link carrying Python code: never run it without the person's say-so
     if (!pyPending.some((p) => p.id === id)) { pyPending.push({ id, name: P.name, code: P.code }); say('this link contains Python code for a segmentation layer: review and approve it to run it'); }
     return { type: 'application/octet-stream', body: out.buffer };
@@ -60,6 +79,8 @@ async function serveSeg(idFull, path) {
   }
   return { type: 'application/octet-stream', body: out.buffer };
 }
+// voxel_offset in the info is round(off / f); the source transform adds the fractional rest, so the layer sits exactly on the image
+const segSource = (url, off, level, z) => { const t = fractionalTransform(off, 2 ** level, z.levels[level].sp); return t ? { url, transform: t } : url; };
 function putSeg(P, blocks) {                                                   // register a freshly computed segmentation and return its layer source URL
   const id = b64e(P); const keep = Object.keys(segJobs); if (keep.length > 4) { delete segJobs[keep[0]]; delete segMetaC[keep[0]]; }
   segJobs[id] = Promise.resolve(blocks);
@@ -172,10 +193,27 @@ function setSegAlpha(a) {                                                      /
 function quietMouse() { try { viewer.mouseState.setActive(false); } catch (e) { /* older builds */ } }
 // Layer-list update without touching view, layout or display dimensions: rebuild only the layer list through the layer specification
 // (viewer.state.restoreState also re-restores layout/position and was the source of the broken-state errors).
+// Rebuilding the list empties the global coordinate space for a moment, and Neuroglancer then falls back to its default display
+// dimensions (the first three: t, z, y on a zarr strip). Put the view's own display dimensions back once the space has them again.
 function setLayerList(mutate) {
   quietMouse();
-  const cur = JSON.parse(JSON.stringify(viewer.state.toJSON().layers || []));
+  const st = viewer.state.toJSON(), dd = st.displayDimensions, cur = JSON.parse(JSON.stringify(st.layers || []));
   viewer.layerSpecification.restoreState(mutate(cur) || cur);
+  if (dd) keepDisplayDims(dd);
+}
+let ddWatch = null;
+function keepDisplayDims(dd) {
+  if (ddWatch) ddWatch();
+  const pd = viewer.navigationState.pose.displayDimensions, cs = viewer.coordinateSpace, t0 = Date.now();
+  const fix = () => {
+    const names = Array.from(cs.value.names);
+    if (!dd.every((n) => names.includes(n))) return Date.now() - t0 > 30000;   // not all back yet (give up after 30 s)
+    if (JSON.stringify(viewer.state.toJSON().displayDimensions) !== JSON.stringify(dd)) pd.restoreState(dd);
+    return true;
+  };
+  if (fix()) { ddWatch = null; return; }
+  const off = cs.changed.add(() => { if (fix()) { off(); ddWatch = null; } });
+  ddWatch = () => { off(); ddWatch = null; };
 }
 function applyHwLayers(specs, rec) {
   try {
@@ -234,7 +272,7 @@ window.__hwPy = {
     { let nz = 0, mx = 0; for (const q of block.lab) { if (q) nz++; if (q > mx) mx = q; } say(`python: segmentation ${nz} labeled voxels, max id ${mx}, view ${JSON.stringify(view.box)} z ${view.zA}-${view.zB}`); }
     const P = { kind: 'py', name, code: pyCode, view: { level: view.level, box: view.box, zA: view.zA, zB: view.zB, zl: view.zl, src: view.src, umPerPx: view.umPerPx } }, id = b64e(P);
     pyApproved.add(id);                                                          // we ran this code ourselves
-    addLayer(segLayer('py: ' + name, putSeg(P, [block])));
+    const ps = await openSource(view.src); addLayer(segLayer('py: ' + name, segSource(putSeg(P, [block]), ps.off, view.level, ps.z)));
     say(`python: segmentation layer "py: ${name}" (${shape[0] ?? ''} planes)`);
   },
   async annotations(pts, rad, name) {
@@ -267,6 +305,10 @@ async function computePy(P) {                                                   
   return { blocks: capture };
 }
 window.__hwNg.runPython = async (code) => { window.__hwNg.busy = true; try { await runPyCode(code, null); return { ok: true, out: window.__hwNg.pyOut || '' }; } catch (e) { return { ok: false, out: (window.__hwNg.pyOut || '') + String(e.message || e) }; } finally { window.__hwNg.busy = false; } };
+const pyCall = (fn) => { const job = pyQ.then(async () => fn(await getPy())); pyQ = job.catch(() => {}); return job; };   // queued with the Python panel's jobs
+{ const t = installTrace({ viewer, say, setLayerList, openSource, imageSource, pyCall, here: import.meta.url, segAlpha: () => segAlpha, segSource,
+    segUrl: (P, rev) => 'precomputed://' + new URL('../virtual/seg/' + b64e(P) + '.' + rev, import.meta.url).href });
+  window.__hwNg.trace = t.api; traceReady(t.serve); }
 window.__hwNg.approvePy = async (id) => {                                        // the person reviewed the code in a link and allowed it
   pyApproved.add(id); const i = pyPending.findIndex((p) => p.id === id); if (i >= 0) pyPending.splice(i, 1);
   return window.__hwNg.regenSeg(id);
@@ -352,7 +394,7 @@ async function detectRegions(j, fov, zarr, off, d, umPerPx, sp0) {
   const mk = (segs, tag) => segs.map((s2, i) => ({ type: 'line', id: tag + i, pointA: toG(s2[0]), pointB: toG(s2[1]) }));
   const layers = [['hwseg tissue outline', '#ffd23c', mk(contourSegments(tis, w, h), 't')], ['hwseg cortex/white-matter boundary', '#3cd2ff', mk(contourSegments(wm, w, h), 'w')]];
   const LINE_SHADER = 'void main() { setColor(defaultColor()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0); }';   // thin lines, no endpoint markers
-  const specs = [segLayer('hwseg tissue / white-matter segmentation', putSeg(P, R.blocks), { segmentColors: { 1: '#ffa028', 2: '#3c8cff' } })];
+  const specs = [segLayer('hwseg tissue / white-matter segmentation', segSource(putSeg(P, R.blocks), off, level, zarr), { segmentColors: { 1: '#ffa028', 2: '#3c8cff' } })];
   for (const [name, col, ann] of layers) specs.push({ type: 'annotation', name, annotationColor: col, shader: LINE_SHADER, source: { url: 'local://annotations', transform: { outputDimensions: Object.fromEntries(keys.map((kk) => [kk, d[kk]])) } }, annotations: ann });
   lastView = viewKey();
   if (!applyHwLayers(specs, rec)) {
@@ -379,7 +421,7 @@ async function detectRegionsHier(j, fov, zarr, off, d, umPerPx) {
   const P = { kind: 'hregions', level, zl, box: box_, src: imageSource(j) };
   const R = await computeSeg(P);
   const COL = { 1: '#fde725', 2: '#aadc32', 3: '#5ec962', 4: '#21918c', 5: '#3b528b', 6: '#6e2896', 7: '#d7d7eb', 8: '#5ac878' };
-  const specs = [segLayer('hwseg regions (hierarchical): depth bands / white matter', putSeg(P, R.blocks), { segmentColors: COL })];
+  const specs = [segLayer('hwseg regions (hierarchical): depth bands / white matter', segSource(putSeg(P, R.blocks), off, level, zarr), { segmentColors: COL })];
   lastView = viewKey();
   if (!applyHwLayers(specs, null)) { const k = viewer.state.toJSON(); k.layers = (k.layers || []).filter((l) => !/^hwseg /.test(l.name)).concat(specs); viewer.state.reset(); await sleep(60); viewer.state.restoreState(k); }
   const lab = R.blocks[0].lab, n = lab.length, cnt = new Array(9).fill(0); for (let i = 0; i < n; i++) cnt[lab[i]]++;
@@ -433,7 +475,7 @@ async function detect() {
     const rad = { z: Math.max(1, c.rz * sL[0] / L0.sp[0]), y: Math.max(1, c.ry * sL[1] / L0.sp[1]), x: Math.max(1, c.rx * sL[2] / L0.sp[2]) };
     return { type: 'ellipsoid', id: 'd' + i, center: keys.map((kk, q) => (g[kk] !== undefined ? g[kk] : pos[q] || 0)), radii: keys.map((kk) => rad[kk] || 1) }; });
   // the segmentation (voxel labels) is the result; the object centres / extents are an optional, hidden annotation layer
-  const specs = [segLayer((isVessel ? 'hwseg vessel segmentation' : 'hwseg cell segmentation') + (ref ? ` (${key.replace('nd_', '')})` : ''), putSeg(P, blocks))];
+  const specs = [segLayer((isVessel ? 'hwseg vessel segmentation' : 'hwseg cell segmentation') + (ref ? ` (${key.replace('nd_', '')})` : ''), segSource(putSeg(P, blocks), off, m.level, zarr))];
   if (!isVessel) specs.push({ type: 'annotation', name: LAYER, visible: false, annotationColor: '#ff3cc8', source: { url: 'local://annotations', transform: { outputDimensions: dimJSON } }, annotations: ann });
   lastView = viewKey();
   if (!applyHwLayers(specs, rec)) {
@@ -446,7 +488,7 @@ async function detect() {
   window.__hwNg.last = { fovG: [gx0_, gy0_], boxG, covers: boxG[0][0] <= gx0_[0] && boxG[0][1] >= gx0_[1] && boxG[1][0] <= gy0_[0] && boxG[1][1] >= gy0_[1], n: ann.length, model: m.model, level: m.level, planes: nz, tiles: use.length, fov: [box_[3] - box_[2], box_[1] - box_[0]], zspan: ann.length ? [Math.min(...comps.map((c) => c.z)), Math.max(...comps.map((c) => c.z))] : null, meanRz: comps.length ? comps.reduce((a_, c) => a_ + c.rz, 0) / comps.length : 0, edgeZ: comps.filter((c) => c.edgeZ).length, ...(ref ? { ref: { key, diamUm, seconds, nTiles, ...ndInfo() } } : {}) };
 }
 const $ = (id) => document.getElementById(id);
-const viewKey = () => { const j = viewer.state.toJSON(); return JSON.stringify([j.position, j.crossSectionScale, j.layout, (j.layers || []).filter((l) => !/^hwseg /.test(l.name)).map((l) => l.name)]); };
+const viewKey = () => { const j = viewer.state.toJSON(); return JSON.stringify([j.position, j.crossSectionScale, j.layout, (j.layers || []).filter((l) => !/^(hwseg |trace)/.test(l.name)).map((l) => l.name)]); };
 let lastView = viewKey(), timer = null, busy = Promise.resolve();
 const run = () => { window.__hwNg.busy = true; busy = busy.then(() => detect()).catch((e) => say('error: ' + e.message)).finally(() => { window.__hwNg.busy = false; }); return busy; };
 $('hw-run').onclick = run;

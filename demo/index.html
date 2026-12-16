@@ -71,6 +71,19 @@
     <button id="fit">Fit whole slab</button>
     <button id="copy">Copy link to this view</button>
     <button id="regen" title="Recompute the segmentation layers from their stored parameters (they are held in memory, not uploaded)">Regenerate segmentations</button>
+    <details id="tracepanel" style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">Trace regions</summary>
+      <p class="note">Freehand outlines on any 2-D panel (x-y, x-z, y-z), filled in Python (<code>ng.trace.fill</code>, editable in the Python panel) on the voxel grid of the level the first stroke picks. Esc cancels a stroke; Ctrl+Z / Ctrl+Y undo and redo.</p>
+      <label class="check"><input type="checkbox" id="trace-on"> Trace mode (drag on a panel)</label>
+      <label for="trace-task">Label set</label><select id="trace-task"><option value="tissue">tissue</option><option value="regions" selected>regions</option><option value="layers">layers</option></select>
+      <label for="trace-cls">Class</label><select id="trace-cls"></select>
+      <label for="trace-mode">Stroke</label><select id="trace-mode"><option value="add">add (fill)</option><option value="subtract">subtract (erase)</option></select>
+      <label for="trace-simplify">Simplify outline</label><select id="trace-simplify"><option value="0">off</option><option value="0.5" selected>half a voxel</option><option value="1">1 voxel</option><option value="2">2 voxels</option></select>
+      <label for="trace-smooth">Smooth outline</label><select id="trace-smooth"><option value="0" selected>off</option><option value="1">1 pass</option><option value="2">2 passes</option></select>
+      <label for="trace-annotator">Annotator (stored in the label provenance)</label><input id="trace-annotator" type="text" placeholder="anonymous">
+      <button id="trace-undo">Undo</button> <button id="trace-redo">Redo</button> <button id="trace-polylines" title="Fill outlines drawn with Neuroglancer's polyline tool in the 'trace outlines' layer">Fill polylines</button> <button id="trace-clear">Clear</button>
+      <button id="trace-export">Export labels (JSON)</button> <label for="trace-load" style="display:inline">Load labels</label> <input id="trace-load" type="file" accept=".json,application/json">
+      <p class="note" id="trace-status"></p>
+    </details>
     <details id="pypanel" style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">Python on this view</summary>
       <p class="note">Runs in your browser (Pyodide + numpy; scipy loads on import). <code>ng.read()</code> gives the image under the Neuroglancer view as numpy, <code>ng.segmentation()</code> / <code>ng.annotations()</code> write layers back. A segmentation layer keeps its code in the layer link; whoever opens the link is asked before it runs.</p>
       <label for="pydemo" style="margin-top:6px">Demo</label><select id="pydemo"></select>

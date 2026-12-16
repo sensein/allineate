@@ -1,0 +1,250 @@
+// Freehand tracing end to end (issue #21): synthetic drags on the Neuroglancer cross-section panels (x-y, then x-z and y-z in
+// the 4-panel layout) through the shell's "Trace regions" controls. Checks that the painted layer, fetched through the service
+// worker as Neuroglancer gets it, holds exactly the voxels of the filled outlines; erase, undo / redo, Esc, a release outside
+// the view, an outline from Neuroglancer's polyline annotation, a shared link rebuilt over the whole layer, export / clear /
+// reload, a link after loading (flagged, not painted), a second pyramid level and a zoom change mid-session; and, on a single
+// zarr strip whose origin is not a whole number of label voxels, that Neuroglancer places the painted voxels exactly (0.2 voxel).
+// Env: SITE=<assembled tree> (served locally); SHOT_DIR; PORT
+import { chromium } from 'playwright';
+import http from 'http'; import fs from 'fs'; import path from 'path';
+const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8431), t0 = Date.now();
+const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
+const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?')[0].split('#')[0]); if (f.endsWith('/')) f += 'index.html';
+  if (!fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end(); }
+  r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f)); }).listen(PORT);
+const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU', '--disable-vulkan-surface', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader'] });
+const page = await browser.newPage({ viewport: { width: 1500, height: 900 } });
+const problems = [], checks = [];
+const watch = (p, tag) => { p.on('pageerror', (e) => problems.push(`${tag}pageerror: ${e.message.slice(0, 200)}`));
+  p.on('response', (r) => { if (r.status() >= 400 && !/favicon|\.map$/.test(r.url())) problems.push(`${tag}http ${r.status()}: ${r.url().slice(0, 120)}`); }); };
+watch(page, '');
+const check = (name, ok, detail = '') => { checks.push({ name, ok }); console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
+const done = async () => { await page.screenshot({ path: path.join(OUT, 'trace.png') }).catch(() => {}); await browser.close(); srv.close();
+  const bad = checks.filter((c) => !c.ok).length; console.log(`trace: ${checks.length - bad}/${checks.length} passed in ${((Date.now() - t0) / 1000).toFixed(0)} s`); process.exit(bad ? 1 : 0); };
+const hookReady = (p) => p.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready && h.trace); }, null, { timeout: 150000 }).then(() => true, () => false);
+const ngFrame = (p) => p.frames().find((f) => /\/ng\/index\.html/.test(f.url()));
+// the trace API and Neuroglancer inside the frame
+const T = (p = page) => p.evaluate(() => { const t = window.__shell.hook().trace; return { status: t.status, info: t.info(), counts: t.counts('regions'), bounds: t.bounds('regions') }; });
+const until = (p, fn, arg, timeout = 120000) => p.waitForFunction(fn, arg, { timeout }).then(() => true, async () => { console.log('  timed out; status:', (await T(p).catch(() => ({}))).status); return false; });
+const strokeDone = (n) => until(page, (k) => { const t = window.__shell.hook().trace; return t.info().edits >= k || /error|no voxel|outside|limit|too short|skipped/.test(t.status); }, n);
+async function slicePanels(fr) {
+  return fr.evaluate(() => {
+    const v = window.viewer, idx = v.navigationState.pose.displayDimensions.value.displayDimensionIndices, names = Array.from(v.coordinateSpace.value.names);
+    return [...v.display.panels].filter((p) => p.sliceView && p.element.getBoundingClientRect().width > 100).map((p) => {
+      const b = p.element.getBoundingClientRect(), nrm = Array.from(p.sliceView.projectionParameters.value.viewportNormalInGlobalCoordinates);
+      const k = nrm.map(Math.abs).indexOf(Math.max(...nrm.map(Math.abs))); return { x: b.left, y: b.top, w: b.width, h: b.height, axis: names[idx[k]] };
+    });
+  });
+}
+async function drag(pts, { steps = 6, escape = false } = {}) {
+  await page.mouse.move(pts[0][0], pts[0][1]); await page.mouse.down();
+  for (let i = 1; i < pts.length; i++) await page.mouse.move(pts[i][0], pts[i][1], { steps });
+  if (escape) await page.keyboard.press('Escape');
+  await page.mouse.up();
+}
+const sq = (x, y, s) => [[x - s, y - s], [x + s, y - s], [x + s, y + s], [x - s, y + s], [x - s, y - s + 2]];
+const area = (v) => Math.abs(v.reduce((acc, p, i) => { const q = v[(i + 1) % v.length]; return acc + p[0] * q[1] - q[0] * p[1]; }, 0)) / 2;
+const perim = (v) => v.reduce((acc, p, i) => { const q = v[(i + 1) % v.length]; return acc + Math.hypot(q[0] - p[0], q[1] - p[1]); }, 0);
+const areaOk = (L) => L && Math.abs(L.voxels - area(L.vertices)) <= perim(L.vertices) / 2 + 4;
+// a box of the painted layer as Neuroglancer fetches it (info + chunk through the service worker); box in local level voxels z0,y0,x0,z1,y1,x1
+const fetchBox = (fr, box, task = 'regions') => fr.evaluate(async ([b, t]) => {
+  const lay = (window.viewer.state.toJSON().layers || []).find((l) => l.name === 'trace: ' + t); if (!lay) return null;
+  const base = (typeof lay.source === 'string' ? lay.source : lay.source.url).replace(/^precomputed:\/\//, ''), info = await (await fetch(base + '/info')).json(), vo = info.scales[0].voxel_offset;
+  const r = await fetch(`${base}/0/${b[2] + vo[0]}-${b[5] + vo[0]}_${b[1] + vo[1]}-${b[4] + vo[1]}_${b[0] + vo[2]}-${b[3] + vo[2]}`);
+  if (!r.ok) return { error: r.status + ' ' + (await r.text()).slice(0, 200) };
+  const v = new Uint32Array(await r.arrayBuffer()), cnt = {}; for (const q of v) if (q) cnt[q] = (cnt[q] || 0) + 1;
+  return { cnt, type: info.type, transform: typeof lay.source === 'object' ? lay.source.transform || null : null };
+}, [box, task]);
+/** the stroke's own box plus a 3-voxel margin in its plane */
+const strokeBox = (L) => { const m = 3; return L.axis === 'z' ? [L.index, L.a0 - m, L.b0 - m, L.index + 1, L.a0 + L.h + m, L.b0 + L.w + m]
+  : L.axis === 'y' ? [L.a0 - m, L.index, L.b0 - m, L.a0 + L.h + m, L.index + 1, L.b0 + L.w + m] : [L.a0 - m, L.b0 - m, L.index, L.a0 + L.h + m, L.b0 + L.w + m, L.index + 1]; };
+const allBox = (b) => [b[0], b[1], b[2], b[3], b[4], b[5]];
+
+// ---------------------------------------------------------------- the stitched slab (virtual volume, origin 0)
+await page.goto(`http://localhost:${PORT}/`);
+if (!(await hookReady(page))) { check('hook ready with the trace API', false); await done(); }
+check('hook ready with the trace API', true);
+let frame = ngFrame(page);
+await frame.waitForFunction(() => [...window.viewer.display.panels].some((p) => p.sliceView && p.element.getBoundingClientRect().width > 100) && (window.viewer.state.toJSON().layers || []).some((l) => l.type === 'image'), null, { timeout: 60000 });
+await page.evaluate(() => { document.getElementById('tracepanel').open = true; });
+await page.check('#trace-on'); await page.selectOption('#trace-task', 'regions'); await page.selectOption('#trace-cls', '5'); await page.selectOption('#trace-mode', 'add');
+await until(page, () => window.__shell.hook().trace.options().on, null, 5000);
+let fb = await page.$('#ng').then((e) => e.boundingBox());
+const pr = (await slicePanels(frame))[0];
+const cx = fb.x + pr.x + pr.w * 0.4, cy = fb.y + pr.y + pr.h * 0.5;
+
+// 1. an add stroke: a 120 px square on the x-y panel
+await drag(sq(cx, cy, 60)); await strokeDone(1);
+let s = await T(); const A = s.info.last;
+check('drag on the panel fills a region', !!A && A.voxels > 0 && s.counts[5] === A.voxels && A.axis === 'z', s.status);
+if (!A) await done();
+check('painted voxel count matches the outline area', areaOk(A), `${A.voxels} voxels, polygon area ${area(A.vertices).toFixed(0)}, level ${A.level}, plane ${A.axis}=${A.index}`);
+check('outline vertices are stored on a 0.1-voxel grid', A.vertices.every((v) => v.every((c) => Math.abs(c * 10 - Math.round(c * 10)) < 1e-6)));
+const zoomGeo = () => frame.evaluate(() => { const j = window.viewer.state.toJSON(); return { s: j.crossSectionScale, dx: j.dimensions.x[0] }; });
+let geo = await zoomGeo();
+const sizeOk = (L, grid, g, px = 120) => { const side = (px * g.s * g.dx * 1e6) / grid.vs[2]; return { ok: Math.abs(L.w - side) <= 3 && Math.abs(L.h - (side * grid.vs[2]) / grid.vs[1]) <= 3, side }; };
+let so = sizeOk(A, s.info.grid, geo);
+check('stroke size follows the zoom and the voxel size of the level', so.ok, `box ${A.h} x ${A.w}, expected ~${so.side.toFixed(1)}`);
+// position: Neuroglancer's own mouse position at the square's centre lands in the middle of the filled box
+await page.mouse.move(cx + 3, cy + 3); await page.mouse.move(cx, cy, { steps: 3 });
+await until(frame, () => { const ms = window.viewer.mouseState; return ms.updateUnconditionally() && ms.active; }, null, 10000);
+const ngPos = await frame.evaluate(() => { const ms = window.viewer.mouseState; ms.updateUnconditionally(); return { p: Array.from(ms.position), n: Array.from(window.viewer.coordinateSpace.value.names), active: ms.active }; });
+let g = s.info.grid, f = 2 ** g.level; const lev = (ax, ai) => (ngPos.p[ngPos.n.indexOf(ax)] - g.off[ai]) / f - 0.5;
+check('outline position agrees with Neuroglancer\'s mouse position', ngPos.active && Math.abs(lev('y', 1) - (A.a0 + (A.h - 1) / 2)) <= 1.5 && Math.abs(lev('x', 2) - (A.b0 + (A.w - 1) / 2)) <= 1.5,
+  `ng (${lev('y', 1).toFixed(1)}, ${lev('x', 2).toFixed(1)}) vs box centre (${(A.a0 + (A.h - 1) / 2).toFixed(1)}, ${(A.b0 + (A.w - 1) / 2).toFixed(1)})`);
+let sv = await fetchBox(frame, strokeBox(A));
+check('the service worker serves exactly the painted voxels', sv && sv.type === 'segmentation' && sv.cnt[5] === A.voxels && Object.keys(sv.cnt).length === 1, JSON.stringify(sv));
+check('outline stored as an annotation', await frame.evaluate(() => { const l = window.viewer.state.toJSON().layers.find((q) => q.name === 'trace outlines'); return !!l && l.annotations.filter((a) => /^trace-/.test(a.id)).length === 1 && l.annotations[0].type === 'polyline'; }));
+
+// 2. subtract inside it, undo / redo
+await page.selectOption('#trace-mode', 'subtract'); await until(page, () => window.__shell.hook().trace.options().mode === 'subtract', null, 5000);
+await drag(sq(cx, cy, 20)); await strokeDone(2);
+s = await T(); const B = s.info.last;
+check('subtract stroke erases inside the region', B && B.mode === 'subtract' && s.counts[5] === A.voxels - B.voxels, `${s.counts[5]} = ${A.voxels} - ${B && B.voxels}`);
+sv = await fetchBox(frame, strokeBox(A)); check('served layer reflects the erase', sv && sv.cnt[5] === A.voxels - B.voxels, JSON.stringify(sv && sv.cnt));
+await page.click('#trace-undo'); await until(page, () => window.__shell.hook().trace.info().edits === 1);
+s = await T(); sv = await fetchBox(frame, strokeBox(A)); check('undo restores the erased voxels (store and served layer)', s.counts[5] === A.voxels && sv && sv.cnt[5] === A.voxels, JSON.stringify(sv && sv.cnt));
+await page.click('#trace-redo'); await until(page, () => window.__shell.hook().trace.info().edits === 2);
+s = await T(); check('redo erases again', s.counts[5] === A.voxels - B.voxels);
+await page.selectOption('#trace-mode', 'add'); await until(page, () => window.__shell.hook().trace.options().mode === 'add', null, 5000);
+
+// 3. Esc, and a button released outside the view
+await drag(sq(cx + 150, cy, 30), { escape: true });
+await until(page, () => /cancelled/.test(window.__shell.hook().trace.status) && !window.__shell.hook().trace.info().drawing, null, 10000);
+s = await T(); check('Esc cancels the stroke', s.info.edits === 2 && /cancelled/.test(s.status), s.status);
+await page.mouse.move(cx + 150, cy); await page.mouse.down(); await page.mouse.move(cx + 190, cy + 20, { steps: 4 });
+await page.mouse.move(60, 400, { steps: 6 }); await page.mouse.up();                           // over the sidebar, outside the Neuroglancer frame
+await page.mouse.move(cx + 100, cy + 100, { steps: 6 });                                       // back over the panel, no button held
+await until(page, () => !window.__shell.hook().trace.info().drawing, null, 20000);
+s = await T(); const stray = await frame.evaluate(() => document.querySelectorAll('svg[style*="z-index:10000"]').length);
+check('a release outside the view ends the stroke (closed or cancelled, never stuck)', !s.info.drawing && stray === 0 && (s.info.edits === 3 || /cancelled/.test(s.status)), s.status);
+if (s.info.edits === 3) { await page.click('#trace-undo'); await until(page, () => window.__shell.hook().trace.info().edits === 2); }
+
+// 4. an outline drawn with Neuroglancer's polyline annotation tool: added to the "trace outlines" layer the way the tool adds it
+await frame.evaluate(() => {
+  const v = window.viewer, j = v.state.toJSON(), n = Object.keys(j.dimensions), pos = j.position, ix = n.indexOf('x'), iy = n.indexOf('y'), st = j.crossSectionScale;
+  const at = (dx, dy) => { const p = pos.slice(); p[ix] += dx * st; p[iy] += (dy * st * j.dimensions.x[0]) / j.dimensions.y[0]; return Float32Array.from(p); };
+  const src = v.layerManager.getLayerByName('trace outlines').layer.annotationStates.states.find((q) => !q.source.readonly).source;
+  src.add({ type: 4, id: 'userpoly1', description: '', relatedSegments: undefined, properties: src.properties.value.map((x) => x.default), points: [at(150, -30), at(210, -30), at(210, 30), at(150, 30)] }, true).dispose();
+});
+await until(frame, () => (window.viewer.state.toJSON().layers.find((q) => q.name === 'trace outlines').annotations || []).some((a) => a.id === 'userpoly1'), null, 10000);
+await page.click('#trace-polylines'); await strokeDone(3);
+s = await T(); const C = s.info.last;
+check('a Neuroglancer polyline is filled as an outline', s.info.edits === 3 && C && C.voxels > 0 && s.counts[5] === A.voxels - B.voxels + C.voxels, s.status);
+check('the filled polyline is replaced by a trace outline', await frame.evaluate(() => { const l = window.viewer.state.toJSON().layers.find((q) => q.name === 'trace outlines'); return !l.annotations.some((a) => a.id === 'userpoly1') && l.annotations.length === 3; }));
+
+// 5. the x-z and y-z panels (4-panel layout)
+await frame.evaluate(() => window.viewer.layout.restoreState('4panel'));
+await until(frame, () => [...window.viewer.display.panels].filter((p) => p.sliceView && p.element.getBoundingClientRect().width > 100).length >= 3, null, 20000);
+fb = await page.$('#ng').then((e) => e.boundingBox());
+const panels = await slicePanels(frame);
+for (const want of ['y', 'x']) {
+  const P4 = panels.find((q) => q.axis === want), n0 = (await T()).info.edits;
+  if (!P4) { check(`a stroke on the panel normal to ${want}`, false, JSON.stringify(panels)); continue; }
+  await drag(sq(fb.x + P4.x + P4.w * 0.5, fb.y + P4.y + P4.h * 0.5, 12));            // small: the slab is thin along z await strokeDone(n0 + 1);
+  const L = (await T()).info.last, sb = L && (await fetchBox(frame, strokeBox(L)));
+  check(`a stroke on the panel normal to ${want} paints that plane exactly`, !!L && L.axis === want && areaOk(L) && sb && sb.cnt[5] >= L.voxels,
+    L && `${L.voxels} voxels (polygon area ${area(L.vertices).toFixed(0)}) on ${L.axis}=${L.index}, box ${L.h} x ${L.w}, served ${JSON.stringify(sb && sb.cnt)}`);
+}
+await frame.evaluate(() => window.viewer.layout.restoreState('xy'));
+await until(frame, () => [...window.viewer.display.panels].filter((p) => p.sliceView && p.element.getBoundingClientRect().width > 100).length === 1, null, 20000);
+
+// 6. a shared link (fresh browser context: its own service worker, empty store) rebuilds the whole painted layer from the outlines
+async function openLink() {
+  const link = await page.evaluate(() => window.__shell.shareUrl()), ctx = await browser.newContext({ viewport: { width: 1500, height: 900 } }), p = await ctx.newPage();
+  watch(p, 'link '); await p.goto(link);
+  return { ctx, p, len: link.length, ok: await hookReady(p) };
+}
+const full = await T(), fullBox = full.bounds, fullServed = await fetchBox(frame, allBox(fullBox));
+const outl = await frame.evaluate(() => window.viewer.state.toJSON().layers.find((q) => q.name === 'trace outlines').annotations.map((x) => `${x.id}:${x.points.length}:${x.description}:${JSON.stringify(x.points)}`));
+let L2 = await openLink(), f2 = L2.ok && ngFrame(L2.p), r2 = null;
+if (f2) {
+  await until(f2, () => (window.viewer.state.toJSON().layers || []).some((l) => l.name === 'trace: regions'), null, 60000);
+  await fetchBox(f2, allBox(fullBox));                                                            // the first request starts the rebuild
+  await until(L2.p, () => /redrew/.test(window.__shell.hook().trace.status), null, 120000);
+  r2 = { served: await fetchBox(f2, allBox(fullBox)), t: await T(L2.p) };
+}
+check('a shared link rebuilds the whole painted layer from its outlines', !!r2 && JSON.stringify(r2.t.counts) === JSON.stringify(full.counts) && JSON.stringify(r2.served.cnt) === JSON.stringify(fullServed.cnt),
+  r2 ? `${JSON.stringify(r2.served.cnt)} vs ${JSON.stringify(fullServed.cnt)}; ${r2.t.status}; link ${(L2.len / 1024).toFixed(1)} KB` : 'link page not ready');
+if (!checks[checks.length - 1].ok) console.log(outl.join('\n'), JSON.stringify(r2 && r2.t.info.rebuildLog));
+await L2.ctx.close();
+
+// 7. export (label schema JSON), clear, reload; a link made after loading says it cannot carry the loaded labels
+const before = full.counts, text = await page.evaluate(() => window.__shell.hook().trace.exportJson());
+let doc = null; try { doc = JSON.parse(text); } catch (e) { /* checked below */ }
+const prov = doc && doc.provenance && doc.provenance[0], polys = doc ? doc.annotations.filter((a) => a.type === 'polygon') : [];
+check('export follows the label schema (hwseg.labels 1.x, source=human, tool=allineate.trace)', !!doc && doc.schema === 'hwseg.labels' && /^1\./.test(doc.schema_version) && prov.source === 'human' && prov.tool === 'allineate.trace' && !!prov.annotator
+  && doc.label_sets.regions.kind === 'semantic' && Object.keys(doc.label_sets.regions.labels.data).length > 0 && polys.length === 5, doc ? `${(text.length / 1024).toFixed(1)} KB, level ${doc.volume.level}` : text.slice(0, 200));
+check('the erase outline is exported as an explicit subtract', polys.filter((a) => a.properties.mode === 'subtract').length === 1 && polys.filter((a) => a.properties.mode === 'add').length === 4);
+await page.evaluate(() => window.__shell.hook().trace.clear());
+s = await T(); check('clear removes the painted labels and layers', !Object.keys(s.counts).length && await frame.evaluate(() => !window.viewer.state.toJSON().layers.some((l) => /^trace: /.test(l.name))));
+const lr = await page.evaluate((t) => window.__shell.hook().trace.loadJson(t), text);
+s = await T(); sv = await fetchBox(frame, allBox(fullBox));
+check('reloading the JSON restores every labelled voxel and the outlines', JSON.stringify(s.counts) === JSON.stringify(before) && lr.outlines === 5 && JSON.stringify(sv.cnt) === JSON.stringify(fullServed.cnt), `${JSON.stringify(s.counts)} vs ${JSON.stringify(before)}`);
+const reexp = JSON.parse(await page.evaluate(() => window.__shell.hook().trace.exportJson()));
+check('re-export after loading keeps the document (ids, provenance) unchanged', JSON.stringify(reexp.annotations) === JSON.stringify(doc.annotations) && JSON.stringify(reexp.provenance) === JSON.stringify(doc.provenance) && reexp.doc_id === doc.doc_id);
+L2 = await openLink(); f2 = L2.ok && ngFrame(L2.p); r2 = null;
+if (f2) {
+  await until(f2, () => (window.viewer.state.toJSON().layers || []).some((l) => l.name === 'trace: regions'), null, 60000);
+  await fetchBox(f2, allBox(fullBox)); await until(L2.p, () => /redrew/.test(window.__shell.hook().trace.status), null, 120000);
+  r2 = { served: await fetchBox(f2, allBox(fullBox)), t: await T(L2.p) };
+}
+check('a link made after loading labels says so and paints none of the loaded outlines', !!r2 && /loading labels/.test(r2.t.info.linkNote) && !Object.keys(r2.served.cnt).length, r2 ? `served ${JSON.stringify(r2.served)}; ${r2.t.status}` : 'link page not ready');
+await L2.ctx.close();
+
+// 8. a second pyramid level (zoomed in before the first stroke), then a zoom change mid-session (same label grid)
+await page.evaluate(() => window.__shell.hook().trace.clear());
+const lv0 = full.info.grid.level;
+await frame.evaluate(() => { window.viewer.navigationState.zoomFactor.value /= 4; });
+await until(frame, (s0) => window.viewer.state.toJSON().crossSectionScale < s0 / 3, geo.s, 10000);
+geo = await zoomGeo();
+await drag(sq(cx, cy, 60)); await strokeDone(1);
+s = await T(); const D = s.info.last; so = D && sizeOk(D, s.info.grid, geo);
+check('zoomed in, the first stroke picks a finer pyramid level', !!D && s.info.grid.level < lv0 && so.ok && areaOk(D), D && `level ${s.info.grid.level} (was ${lv0}), box ${D.h} x ${D.w}, expected ~${so.side.toFixed(1)}`);
+await frame.evaluate(() => { window.viewer.navigationState.zoomFactor.value *= 2; });
+await until(frame, (s0) => window.viewer.state.toJSON().crossSectionScale > s0 * 1.5, geo.s, 10000);
+geo = await zoomGeo();
+await drag(sq(cx + 200, cy, 40)); await strokeDone(2);
+s = await T(); const E = s.info.last; so = E && sizeOk(E, s.info.grid, geo, 80);
+check('after a zoom change the stroke stays on the same label grid at the right size', !!E && s.info.grid.level === D.level && so.ok && areaOk(E), E && `level ${s.info.grid.level}, box ${E.h} x ${E.w}, expected ~${so.side.toFixed(1)}`);
+
+// 9. one zarr strip: Neuroglancer places it at its OME translation, which is not a whole number of label voxels. The painted
+// layer must sit exactly where the label grid says (voxel i covers global [i f + off, (i + 1) f + off)): probe 0.2 voxel on either
+// side of the stroke's first painted row / column with Neuroglancer's own value lookup.
+await page.selectOption('#mode', 'strip');
+await until(page, () => window.__shell.hook() && window.__shell.hook().ready && window.__shell.hook().trace && window.__shell.hook().trace.info().edits === 0 && !window.__shell.hook().trace.info().grid, null, 150000);
+frame = ngFrame(page);
+await frame.waitForFunction(() => (window.viewer.state.toJSON().layers || []).some((l) => l.type === 'image' && /zarr/.test(JSON.stringify(l.source))) && [...window.viewer.display.panels].some((p) => p.sliceView && p.element.getBoundingClientRect().width > 100), null, { timeout: 60000 });
+await until(page, () => window.__shell.hook().trace.options().on, null, 10000);
+fb = await page.$('#ng').then((e) => e.boundingBox());
+const ps = (await slicePanels(frame))[0];
+await drag(sq(fb.x + ps.x + ps.w * 0.45, fb.y + ps.y + ps.h * 0.5, 15)); await strokeDone(1);   // small: inside the strip's height
+s = await T(); const S = s.info.last;
+if (!S) { check('stroke on a zarr strip', false, `${s.status}; ${JSON.stringify(s.info.lastTry)}`); await done(); }
+g = s.info.grid; f = 2 ** g.level;
+const frac = g.off.map((o) => o / f - Math.round(o / f));
+const EPS = 0.08;                                                                     // probe offset, in label voxels: smaller than the fractional origin
+const probe = await frame.evaluate(async ([L, gr, fz, eps]) => {
+  const v = window.viewer, t = window.__hwNg.trace, names = Array.from(v.coordinateSpace.value.names), ix = names.indexOf('x'), iy = names.indexOf('y'), iz = names.indexOf('z');
+  const at = (ax, i) => i * fz + gr.off[ax], c = L.b0 + (L.w >> 1), rmid = L.a0 + (L.h >> 1);
+  let r = L.a0; while (r < L.a0 + L.h && !t.valueAt('regions', L.index, r, c)) r++;
+  let q = L.b0; while (q < L.b0 + L.w && !t.valueAt('regions', L.index, rmid, q)) q++;
+  const ml = v.layerManager.getLayerByName('trace: regions'), out = [];
+  const val = (x) => { if (x == null) return null; if (typeof x === 'object' && 'value' in x) x = x.value; return Number(x); };
+  const zc = at(0, L.index + 0.5), yc = at(1, rmid + 0.5), xc = at(2, c + 0.5), e = eps * fz;
+  const probes = [['z low in', zc - 0.5 * fz + e, yc, xc], ['z low out', zc - 0.5 * fz - e, yc, xc], ['z high in', zc + 0.5 * fz - e, yc, xc], ['z high out', zc + 0.5 * fz + e, yc, xc],
+    ['y in', zc, at(1, r) + e, xc], ['y out', zc, at(1, r) - e, xc], ['x in', zc, yc, at(2, q) + e], ['x out', zc, yc, at(2, q) - e]];
+  for (const [name, gz, gy, gx] of probes) {
+    const pos = Float32Array.from(v.navigationState.position.value); pos[iz] = gz; pos[iy] = gy; pos[ix] = gx;
+    v.navigationState.position.value = pos; v.navigationState.zoomFactor.value = fz / 16;
+    let x = null; for (let k = 0; k < 200 && x == null; k++) { await new Promise((res) => setTimeout(res, 100)); x = val(ml.layer.getValueAt(pos, { pickedRenderLayer: null })); }
+    out.push([name, x]);
+  }
+  return { out, r, q };
+}, [S, g, f, EPS]);
+check(`painted voxels sit exactly on the label grid on a strip with a fractional origin (${EPS} voxel)`, probe.out.every(([n, x]) => (x || 0) === (/ in$/.test(n) ? 5 : 0)),
+  `fractional origin (z, y, x) ${frac.map((v) => v.toFixed(3))} label voxels; ${JSON.stringify(probe.out)}`);
+check('the fractional origin is large enough here for the probe to see a shift', Math.max(...frac.map(Math.abs)) > EPS, frac.map((v) => v.toFixed(3)).join(', '));
+const real = problems.filter((m) => !/\/(zarr\.json|\.zarray|\.zattrs|\.zgroup)$/.test(m));                 // zarr v2 / v3 metadata probes answer 404 by design
+check('no page errors or failed requests', real.length === 0, real.slice(0, 4).join(' ; '));
+await done();

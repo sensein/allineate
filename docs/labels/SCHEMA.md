@@ -85,6 +85,14 @@ pyramid levels. Types:
 Each annotation has `id`, `type`, `class`, `prov`, optional `label_set` + `instance` (link to a voxel instance) and
 free-form `properties`.
 
+**Erase outlines.** `properties.mode` is `"add"` (default) or `"subtract"`. A `subtract` polygon or box records an
+erase: the annotator removed labels inside it, and `class` names the class that was selected while erasing. It is
+not a label of that class. `rasterize_annotation` erases with it (sets the voxels to 0) instead of painting its class.
+Other consumers that burn annotations must do the same, or skip `subtract` annotations. Do not paint them. The
+viewer's freehand tracing (issue #21) writes these outlines with `properties = {"mode", "tool": "trace", "level",
+"params"}`. The painted voxels in the label set are the result after every add and subtract, so a consumer that only
+reads the arrays needs no special handling.
+
 ## Provenance
 
 Every label points to a provenance record:
