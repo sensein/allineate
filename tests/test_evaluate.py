@@ -339,3 +339,175 @@ def test_bootstrap_shortcuts_match_the_train_metrics_definitions():
     hp, hn = A.score_histograms(y, p)
     for c in range(3):
         assert A.ap_from_histograms(hp[c], hn[c]) == pytest.approx(ref["per_class"]["abc"[c]]["pr_auc"], abs=0.01)
+
+
+# ------------------------------------------------------------------------------------------------ adapters
+
+
+def _train_run(tmp_path):
+    """A run directory as hwseg.train writes it: config.yaml + checkpoints/ckpt-*.pt (tiny3d, untrained)."""
+    import torch
+    import yaml
+
+    from hwseg.train import config as C
+    from hwseg.train import model as TM
+    cfg = C.load_config(None, overrides=["run.name=evaltest"], expand=False)
+    rdir = tmp_path / "evaltest-run"
+    (rdir / "checkpoints").mkdir(parents=True)
+    (rdir / "config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
+    torch.manual_seed(0)
+    net = TM.build(cfg, 7)
+    torch.save(dict(step=5, model=net.state_dict(), config_hash=C.config_hash(cfg)), rdir / "checkpoints" / "ckpt-0000005.pt")
+    return rdir
+
+
+def test_torch_run_adapter_view_classifier(tmp_path):
+    pytest.importorskip("torch")
+    m = M.resolve(f"torch-run:{_train_run(tmp_path)}")
+    assert m.classes[0] == "cortex" and m.foreground == [c for c in m.classes if c != "empty"]
+    assert m.info["step"] == 5 and m.info["spacing_input"] is True
+    vs = V.load_public_sample()[:14]
+    o = m.predict(vs[0].volume, vs[0].voxel_um)
+    assert o.kind == "view" and o.proba.shape == (7,) and o.proba.sum() == pytest.approx(1.0, abs=1e-5)
+    r = K.strata_agreement(K.Runner(m), vs, n_boot=20)
+    assert r["status"] == "ok" and r["n"] == 14
+    sc = K.scale_consistency(K.Runner(m), V.zoom_stacks(vs), n_boot=20)
+    assert "same_top" in sc["adjacent"]
+
+
+def test_torch_dense_adapter_pads_and_crops():
+    torch = pytest.importorskip("torch")
+
+    class Seg(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.c = torch.nn.Conv3d(1, 3, 3, padding=1)
+
+        def forward(self, x):
+            assert all(s % 4 == 0 for s in x.shape[2:])
+            return self.c(x)
+
+    m = M.torch_model(Seg(), ["background", "nucleus_soma", "vessel_segment"], pad_multiple=4)
+    o = m.predict(np.random.default_rng(0).random((3, 30, 29)).astype(np.float32) + 1, (2.4, 3.5, 2.4))
+    assert o.kind == "dense" and o.proba.shape == (3, 3, 30, 29) and m.info["spacing_input"] is False
+
+
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+def test_onnx_adapter_matches_torch(tmp_path):
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("onnxruntime")
+    pytest.importorskip("onnx")
+
+    class Seg(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            torch.manual_seed(1)
+            self.c = torch.nn.Conv3d(1, 2, 3, padding=1)
+            self.s = torch.nn.Linear(3, 2)
+
+        def forward(self, x, spacing):
+            return self.c(x) + self.s(spacing)[:, :, None, None, None]
+
+    net = Seg().eval()
+    shape = (4, 16, 16)
+    x, sp = torch.zeros((1, 1) + shape), torch.zeros((1, 3))
+    path = tmp_path / "seg.onnx"
+    try:
+        torch.onnx.export(net, (x, sp), str(path), input_names=["x", "spacing"], output_names=["logits"], dynamo=False)
+    except Exception:                                                  # newer torch: dynamo exporter only
+        pytest.importorskip("onnxscript")
+        torch.onnx.export(net, (x, sp), str(path), input_names=["x", "spacing"], output_names=["logits"])
+    (tmp_path / "seg.onnx.json").write_text('{"classes": ["background", "tissue"]}')
+    om = M.resolve(f"onnx:{path}")
+    tm = M.torch_model(net, ["background", "tissue"])
+    v = (2.0 + np.random.default_rng(2).random(shape)).astype(np.float32)
+    a, b = om.predict(v, (2.4, 3.5, 2.4)), tm.predict(v, (2.4, 3.5, 2.4))
+    assert om.classes == ["background", "tissue"] and om.info["sha256"] and om.info["inputs"] == ["x", "spacing"]
+    assert np.allclose(a.proba, b.proba, atol=1e-5)
+
+
+def test_program_reference_model_on_the_public_sample():
+    pytest.importorskip("torch")
+    vs = [v for v in V.load_public_sample() if v.level in (0, 1) and v.meta["stain"] == "LEC"][:4]
+    ref = M.resolve("program:hier_vessels")
+    assert ref.classes == ["background", "vessel_segment"] and ref.object_classes == ["vessel_segment"]
+    r = K.reference_agreement(K.Runner(M.otsu_tissue()), [K.Runner(ref)], vs, n_boot=20)
+    agg = r["references"]["hier_vessels"]
+    assert agg["n"] == 4 and agg["fg_dice"]["est"] is not None and agg["class_pairs"] == []
+
+
+# ------------------------------------------------------------------------------------------------ report, CLI, gates
+
+
+def test_cli_writes_a_self_contained_report_and_card(tmp_path):
+    import json
+
+    from hwseg.evaluate.__main__ import main
+    out = tmp_path / "rep"
+    assert main(["run", "--model", "builtin:otsu-tissue", "--public-sample", "--levels", "0-3", "--n-boot", "50",
+                 "--max-views", "12", "--reference", "builtin:constant", "--out", str(out)]) == 0
+    rep = json.loads((out / "report.json").read_text())
+    assert rep["schema"] == "hwseg.evaluate.report" and rep["data"]["n_views"] == 84 and rep["data"]["n_stacks"] == 21
+    assert {k for k, f in rep["families"].items() if f["status"] == "ok"} >= {"scale", "contrast", "empty", "reference",
+                                                                            "overview"}
+    assert rep["families"]["accuracy"]["status"] == "not run" and rep["families"]["scale"]["kind"] == "consistency"
+    html = (out / "report.html").read_text()
+    assert html.startswith("<!DOCTYPE html>") and "<svg" in html and "<script" not in html
+    assert "http://" not in html.replace("http://www.w3.org", "") and "https://" not in html   # no CDN, nothing fetched
+    card = (out / "card-section.md").read_text()
+    assert card.startswith("## Evaluation (hwseg.evaluate)") and "### Consistency, not accuracy" in card
+    assert "Not run: no annotations" in card
+    assert main(["render", str(out / "report.json"), "--out", str(tmp_path / "again")]) == 0
+    assert (tmp_path / "again" / "report.html").read_text() == html
+
+
+def test_gate_content_feeds_scripts_model_gates_report(tmp_path):
+    import importlib.util
+    import json
+
+    from hwseg.evaluate.__main__ import main
+    out, content = tmp_path / "rep", tmp_path / "content.json"
+    content.write_text(json.dumps({"other_model": {"pass": True}}))
+    assert main(["run", "--model", "builtin:otsu-tissue", "--synthetic", "3", "--levels", "0-1", "--n-boot", "20",
+                 "--families", "scale,contrast,empty", "--out", str(out), "--gate-content", str(content),
+                 "--gate-model-id", "otsu_test"]) == 0
+    data = json.loads(content.read_text())
+    assert set(data) == {"other_model", "otsu_test"}
+    e = data["otsu_test"]
+    assert set(e["gates"]) == {"detects_something", "empty", "intensity", "levels"} and e["source"] == "hwseg.evaluate"
+    assert e["gates"]["levels"]["pass"] is True and e["gates"]["intensity"]["min_iou"] > 0.5
+    root = V.ROOT
+    spec = importlib.util.spec_from_file_location("gate_report", f"{root}/scripts/model_gates/report.py")
+    gr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gr)
+    reg = json.loads(open(f"{root}/demo/models/registry.json").read())
+    m = dict(id="otsu_test", files=[])
+    rep = gr.gate_report(m, reg, {}, data, {})
+    assert rep["gates"]["levels"]["status"] == "pass" and rep["gates"]["coverage"]["status"] == "not run"
+    assert rep["decided_status"] == "experimental"                       # coverage / time not measured by the harness
+
+
+def test_cli_accuracy_from_label_document_directories(tmp_path):
+    import json
+
+    from hwseg import labels as L
+    from hwseg.evaluate.__main__ import main
+    vs = []
+    for s in range(3):
+        vs += V.synthetic_stack(levels=(0, 1), seed=s, subject=f"syn{s}", center_um=(1000.0, 5000.0 + 3000 * s, 5000.0),
+                                edge_offset_um=-100.0)
+    for v in vs:
+        v.meta["edge_x_um"] = 4900.0
+    gold = tmp_path / "gold"
+    for d in truth_docs(vs):
+        L.write_store(d, gold / d.volume.snapshot_id)
+    out = tmp_path / "rep"
+    assert main(["run", "--model", "builtin:otsu-tissue", "--synthetic", "3", "--levels", "0-1", "--n-boot", "20",
+                 "--families", "accuracy", "--truth", str(gold), "--out", str(out)]) == 0
+    rep = json.loads((out / "report.json").read_text())
+    acc = rep["families"]["accuracy"]
+    assert acc["status"] == "ok" and acc["truth"]["n_items"] == 6 and len(acc["truth"]["sources"][0]["content_hash"]) == 64
+    s = acc["splits"]["gold"]
+    assert s["n_clusters"] == 3 and s["report"]["balanced_accuracy"] > 0.9
+    assert s["cutoffs"]["status"] == "not run"                           # labels, not probabilities
+    assert "Accuracy against human annotation" in (out / "card-section.md").read_text()

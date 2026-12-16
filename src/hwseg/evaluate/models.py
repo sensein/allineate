@@ -257,6 +257,7 @@ def onnx_model(path, classes=None, name=None, normalise=True, outputs="logits", 
 
 PROGRAM_CLASSES = {"cells": ["background", "nucleus_soma"], "vessels": ["background", "vessel_segment"],
                    "regions": ["background", "cortex", "white_matter"]}
+PROGRAM_TASK = {"blobs": "cells", "cells": "cells", "vessels_ms": "vessels", "vessels": "vessels", "regions": "regions"}
 
 
 def program_model(model_id, threshold=0.5) -> EvalModel:
@@ -277,9 +278,10 @@ def program_model(model_id, threshold=0.5) -> EvalModel:
     if not is_hier(text):
         raise ValueError(f"{model_id}: only hierarchical programs are wrapped (flat ones need the exposure window)")
     prog = HierProgram.from_json(text)
-    task = prog.meta.get("kind", idx[model_id].get("kind"))
+    kind = prog.meta.get("kind", idx[model_id].get("kind"))
+    task = PROGRAM_TASK.get(kind)
     if task not in PROGRAM_CLASSES:
-        raise ValueError(f"{model_id}: unsupported program kind {task!r}")
+        raise ValueError(f"{model_id}: unsupported program kind {kind!r}")
     net = HierTransformer(prog, torch.float32)
 
     def fn(v, sp):

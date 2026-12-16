@@ -530,3 +530,47 @@ def _centre_label(lab, voxel_um, k, box_um=100.0):
     h = [max(0, int(round(box_um / 2 / d))) for d in voxel_um]
     sl = tuple(slice(max(0, ci - hi), min(s, ci + hi + 1)) for ci, hi, s in zip(c, h, lab.shape))
     return int(np.argmax(np.bincount(lab[sl].ravel().astype(int), minlength=k)))
+
+
+# ------------------------------------------------------------------------------------------------ overview
+
+
+def overview(runner, views, unit="acquisition", n_boot=1000, seed=0) -> dict:
+    """What the model outputs on the original views, per pyramid level and per stratum: median foreground fraction
+    (view classifiers: probability on foreground classes), the share of views with a non-empty result, and object
+    densities. ``detects_something`` lists views outside the ``empty`` stratum with an empty result (the registry's
+    'detects something' gate requires none)."""
+    model = runner.model
+    rows = []
+    for v in views:
+        s = summarize(runner.predict(v), model, v)
+        r = dict(_meta(v, unit), fg=s["fg_fraction"], fractions=s["fractions"])
+        if s["kind"] == "dense":
+            r["density"] = s["density"]
+            r["density_unit"] = s["density_unit"]
+            r["nonempty"] = s["fg_fraction"] > 0
+        else:
+            r["top"] = s["top"]
+            r["nonempty"] = s["top"] in model.foreground
+        rows.append(r)
+    if not rows:
+        return dict(kind="overview", status="not run", reason="no views")
+
+    def agg(sel):
+        g = [r["group"] for r in sel]
+        a = dict(n=len(sel), n_clusters=len(set(g)), fg=ST.summary([r["fg"] for r in sel], g, "median", n_boot, seed),
+                 nonempty=ST.share([r["nonempty"] for r in sel], g, n_boot, seed))
+        for c in model.object_classes:
+            a.setdefault("density", {})[c] = ST.summary([np.nan if r["density"][c] is None else r["density"][c]
+                                                         for r in sel], g, "median", n_boot, seed)
+        return a
+
+    levels = sorted({r["level"] for r in rows if r["level"] is not None})
+    tissues = sorted({str(r["tissue"]) for r in rows})
+    missing = [r["view"] for r in rows if not r["nonempty"] and r["tissue"] != "empty"]
+    return dict(kind="overview", status="ok", n_views=len(rows), timing=runner.timing(),
+                by_level={str(lv): agg([r for r in rows if r["level"] == lv]) for lv in levels},
+                by_tissue={t: agg([r for r in rows if str(r["tissue"]) == t]) for t in tissues},
+                detects_something=dict(views=sum(r["tissue"] != "empty" for r in rows), empty_results=len(missing),
+                                       first_empty=missing[:10]),
+                rows=rows)
