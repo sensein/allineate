@@ -9,12 +9,15 @@ Statistics (see docs/survey/ZOOM-SURVEY.md for interpretation):
 
 - intensity: coverage, quantiles of log intensity, dynamic range (p99 - p1, log units), RMS contrast (std of log I),
   Michelson contrast of linear intensity between p1 and p99, peak excess (p99.9 - p50, log units);
-- noise: Immerkaer's Laplacian-difference estimator per z plane (log units, so roughly relative noise of linear I) and
-  SNR = sqrt(max(var - noise^2, 0)) / noise;
-- spatial scale: noise-corrected autocorrelation length along z, y and x (1/e crossing), in voxels and in um, and the
-  anisotropy ratios of those lengths in um; scale-normalised Laplacian-of-Gaussian energy over scales, whose argmax is
-  the characteristic blob scale (for Gaussian blobs of std b it peaks at sqrt(2) b; for a scale-free 1/f^2 texture
-  it is flat); slope of the radially averaged in-plane power spectrum;
+- noise: Immerkaer's Laplacian-difference estimator per z plane, evaluated only where the whole 3x3 neighbourhood is
+  data (log units, so roughly relative noise of linear I), and SNR = sqrt(max(var - noise^2, 0)) / noise;
+- spatial scale: autocorrelation length along z, y and x (1/e crossing) from a mask-aware, unbiased-lag estimator with
+  one global mean and the white-noise variance removed at lag 0, in voxels and in um, with a censoring flag when the
+  length is beyond what the estimator recovers on synthetic fields of known length (``acf_ceiling``); anisotropy
+  ratios of those lengths in um; noise-corrected scale-normalised Laplacian-of-Gaussian energy over scales, whose
+  argmax is the characteristic blob scale (for Gaussian blobs of std b it peaks at sqrt(2) b; for a scale-free 1/f^2
+  texture it is flat), with flags when the argmax sits at either end of the scale range; slope of the radially
+  averaged in-plane power spectrum;
 - object density: bright LoG maxima above five times the noise-only response, at a fixed physical scale (cell-sized,
   r ~ 5 um) and at a fixed voxel scale (r ~ 2 voxels), per mm^2 of imaged plane and per 1e4 voxels.
 """
@@ -36,7 +39,8 @@ _IMMERKAER = np.array([[1, -2, 1], [-2, 4, -2], [1, -2, 1]], np.float32)
 
 def log2d(v, s, mode="reflect"):
     """In-plane (y, x) Laplacian of Gaussian at scale s voxels for every z plane. (scipy's gaussian_laplace with a zero
-    z sigma would still add a discrete second derivative along z.)"""
+    z sigma is not in-plane: its order-2 z term degenerates to the identity kernel, so it adds the in-plane smoothed
+    image itself to the Laplacian.)"""
     v = np.asarray(v, np.float32)
     return (ndi.gaussian_filter(v, (0, s, s), order=(0, 2, 0), mode=mode)
             + ndi.gaussian_filter(v, (0, s, s), order=(0, 0, 2), mode=mode))
@@ -51,34 +55,49 @@ def _filled(v):
     return out, m
 
 
-def noise_sigma(v, mask=None):
-    """Median over z planes of Immerkaer's (1996) noise estimate, using only planes that are >= 90 % data."""
+def noise_sigma(v, mask=None, min_voxels=1024):
+    """Median over z planes of Immerkaer's (1996) noise estimate. The Laplacian-difference residual is used only where
+    the whole 3x3 in-plane neighbourhood is data (an eroded mask), so data/no-data borders do not count as noise; planes
+    with fewer than `min_voxels` such voxels are skipped. NaN when no plane qualifies."""
     v = np.asarray(v, np.float32)
-    mask = (v > 0) if mask is None else mask
+    mask = (v > 0) if mask is None else np.asarray(mask, bool)
+    if min(v.shape[1:]) < 3:
+        return float("nan")
     s = []
     for z in range(v.shape[0]):
-        if mask[z].mean() < 0.9 or min(v.shape[1:]) < 3:
+        ok = ndi.minimum_filter(mask[z].astype(np.uint8), size=3, mode="constant", cval=0)[1:-1, 1:-1] > 0
+        if ok.sum() < min_voxels:
             continue
         r = ndi.convolve(v[z], _IMMERKAER, mode="reflect")[1:-1, 1:-1]
-        s.append(math.sqrt(math.pi / 2) * np.abs(r).mean() / 6.0)
+        s.append(math.sqrt(math.pi / 2) * np.abs(r[ok]).mean() / 6.0)
     return float(np.median(s)) if s else float("nan")
 
 
-def acf_length(v, axis, noise=0.0):
-    """Autocorrelation length (voxels) along one axis: first lag where the noise-corrected ACF falls below 1/e
-    (linear interpolation). White noise of std `noise` only adds to lag 0, so its variance is removed there.
-    Returns (length, censored): censored is True when the ACF stays above 1/e up to half the axis length."""
-    x = np.moveaxis(np.asarray(v, np.float32), axis, -1)
-    x = x - x.mean(axis=-1, keepdims=True)
+def acf_length(v, axis, noise=0.0, mask=None):
+    """Autocorrelation length (voxels) along one axis: first lag where the ACF falls below 1/e (linear interpolation).
+
+    The ACF is estimated with one mean over all data voxels (not per line), from data pairs only (mask-aware), and with
+    the unbiased per-lag normalisation (sum of products / number of data pairs at that lag). White noise of std `noise`
+    only adds to lag 0, so its variance is removed there. Lags up to half the axis length are searched.
+    Returns (length, censored): censored is True when the ACF stays above 1/e up to that lag. Lengths beyond
+    ``acf_ceiling(shape, axis)`` are biased low by the finite window even when not censored; ``view_stats`` flags those too."""
+    v = np.asarray(v, np.float32)
+    m = (v > 0) if mask is None else np.asarray(mask, bool)
+    if m.sum() < 16:
+        return float("nan"), False
+    x = np.moveaxis(np.where(m, v - v[m].mean(), 0.0).astype(np.float64), axis, -1)
+    w = np.moveaxis(m.astype(np.float64), axis, -1)
     n = x.shape[-1]
-    f = np.fft.rfft(x, 2 * n, axis=-1)
-    ac = np.fft.irfft(np.abs(f) ** 2, axis=-1)[..., :n].reshape(-1, n).mean(0) / n
+    fx, fw = np.fft.rfft(x, 2 * n, axis=-1), np.fft.rfft(w, 2 * n, axis=-1)
+    num = np.fft.irfft(np.abs(fx) ** 2, axis=-1)[..., :n].reshape(-1, n).sum(0)
+    cnt = np.rint(np.fft.irfft(np.abs(fw) ** 2, axis=-1)[..., :n].reshape(-1, n).sum(0))
+    half = max(n // 2, 2)
+    ac = np.where(cnt[:half] > 0, num[:half] / np.maximum(cnt[:half], 1), np.nan)
     ac0 = ac[0] - noise ** 2
     if not np.isfinite(ac0) or ac0 <= 1e-12:
         return float("nan"), False
     r = np.concatenate([[1.0], ac[1:] / ac0])
-    half = max(n // 2, 2)
-    below = np.nonzero(r[:half] < ACF_THRESH)[0]
+    below = np.nonzero(r < ACF_THRESH)[0]
     if not below.size:
         return float(half), True
     k = int(below[0])
@@ -86,10 +105,63 @@ def acf_length(v, axis, noise=0.0):
     return float(k - 1 + (a - ACF_THRESH) / (a - b)) if a != b else float(k), False
 
 
-def log_energy(v, sigmas=LOG_SIGMAS_VOX):
-    """Scale-normalised in-plane LoG energy mean((s^2 LoG_s * v)^2) per sigma (voxels), over all z planes."""
+def gaussian_field(shape, length, seed=0):
+    """Synthetic isotropic zero-mean field (unit std) whose ACF along every axis is exp(-k^2 / (4 s^2)) with
+    s = length / 2, so the true 1/e length is `length` voxels. White noise is Gaussian-filtered on a grid twice the size
+    and cropped, so the window is not periodic and its mean is as uncertain as in a real view."""
+    big = [2 * n for n in shape]
+    w = np.random.default_rng(seed).standard_normal(big)
+    s = length / 2.0
+    k2 = sum(np.meshgrid(*[np.fft.fftfreq(n) ** 2 for n in big], indexing="ij", sparse=True))
+    f = np.fft.ifftn(np.fft.fftn(w) * np.exp(-2 * math.pi ** 2 * s ** 2 * k2)).real
+    f = f[tuple(slice(0, n) for n in shape)]
+    return (f / f.std()).astype(np.float32)
+
+
+ACF_TRUE_LENGTHS = (1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0, 32.0, 48.0)
+_ACF_VALID: dict = {}
+
+
+def acf_validation(shape, axis, seeds=8, tol=0.2):
+    """Estimated vs true ACF length along `axis` on synthetic isotropic Gaussian fields of the given view shape.
+    Returns (rows, ceiling): rows are (true, mean estimate, censored fraction); the ceiling is the largest true length up
+    to which every mean estimate is within `tol` of the truth and no estimate is censored."""
+    shape = tuple(n if i == axis else min(n, 64) for i, n in enumerate(shape))   # other axes capped for speed
+    key = (shape, axis, seeds, tol)
+    if key in _ACF_VALID:
+        return _ACF_VALID[key]
+    rows, ceiling, ok = [], 0.0, True
+    for L in ACF_TRUE_LENGTHS:
+        if L > shape[axis]:
+            break
+        est, cens = [], 0
+        for sd in range(seeds):
+            e, c = acf_length(gaussian_field(shape, L, seed=1000 * sd + int(L * 10)) + 10.0, axis)
+            est.append(e)
+            cens += int(c)
+        me = float(np.nanmean(est))
+        rows.append((L, round(me, 3), cens / seeds))
+        if ok and cens == 0 and abs(me / L - 1) <= tol:
+            ceiling = L
+        else:
+            ok = False
+    _ACF_VALID[key] = (rows, ceiling)
+    return rows, ceiling
+
+
+def acf_ceiling(shape, axis):
+    """Largest ACF length (voxels) that acf_length recovers within 20 % along `axis` of a view of this shape."""
+    return acf_validation(tuple(shape), axis)[1]
+
+
+def log_energy(v, sigmas=LOG_SIGMAS_VOX, noise=0.0):
+    """Scale-normalised in-plane LoG energy mean((s^2 LoG_s * v)^2) per sigma (voxels), over all z planes, minus the
+    expected energy of white noise of std `noise` at that scale (noise^2 * noise_log_std(s)^2)."""
     v = np.asarray(v, np.float32)
-    return np.array([float(np.mean((s * s * log2d(v, s)) ** 2)) for s in sigmas])
+    e = np.array([float(np.mean((s * s * log2d(v, s)) ** 2)) for s in sigmas])
+    if noise and np.isfinite(noise):
+        e = e - np.array([(noise * noise_log_std(s)) ** 2 for s in sigmas])
+    return e
 
 
 _NOISE_LOG_STD: dict = {}
@@ -159,23 +231,28 @@ def view_stats(v, spacing_um):
     f, _ = _filled(v)
     sn = noise_sigma(v, m)
     out["noise"] = sn
+    # p99.9 - p50 of pure Gaussian noise is 3.09 sigma: subtract it so pooling-driven noise loss is not read as peak loss
+    out["peak_excess_adj"] = out["peak_excess"] - 3.09 * sn if np.isfinite(sn) else float("nan")
     var = float(f[m].var())
     out["snr"] = math.sqrt(max(var - sn ** 2, 0.0)) / sn if np.isfinite(sn) and sn > 0 else float("nan")
     nz = sn if np.isfinite(sn) else 0.0
     for ax, name, d in ((0, "z", dz), (1, "y", dy), (2, "x", dx)):
-        L, cens = acf_length(f, ax, nz)
-        out[f"acf_{name}_vox"], out[f"acf_{name}_um"], out[f"acf_{name}_cens"] = L, L * d, int(cens)
+        L, cens = acf_length(v, ax, nz, mask=m)
+        ceil = acf_ceiling(v.shape, ax)
+        out[f"acf_{name}_vox"], out[f"acf_{name}_um"] = L, L * d
+        out[f"acf_{name}_cens"] = int(cens or (np.isfinite(L) and L > ceil))
     if out["acf_x_um"] > 0:
         out["aniso_zx"] = out["acf_z_um"] / out["acf_x_um"]
         out["aniso_yx"] = out["acf_y_um"] / out["acf_x_um"]
-    e = log_energy(f)
+    e = log_energy(f, noise=nz)
     for s, val in zip(LOG_SIGMAS_VOX, e):
         out[f"loge_{s:.2f}"] = float(val)
     k = int(np.argmax(e))
     pix_um = math.sqrt(dy * dx)
     out["blob_sigma_vox"] = LOG_SIGMAS_VOX[k]
     out["blob_sigma_um"] = LOG_SIGMAS_VOX[k] * pix_um
-    out["blob_sigma_edge"] = int(k in (0, len(LOG_SIGMAS_VOX) - 1))
+    out["blob_at_lo"] = int(k == 0)
+    out["blob_at_hi"] = int(k == len(LOG_SIGMAS_VOX) - 1)
     out["spec_slope"], out["spec_centroid"] = spectrum_slope(f, (dz, dy, dx))
     area_mm2 = m.sum() * dy * dx * 1e-6
     s_cell = CELL_RADIUS_UM / math.sqrt(2) / pix_um            # LoG scale of a blob of radius r is r / sqrt(2)

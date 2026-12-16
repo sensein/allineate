@@ -120,13 +120,14 @@ def r3(d):
     return d
 
 
-STATS = ("p50", "dyn_range", "rms_contrast", "peak_excess", "michelson", "noise", "snr", "acf_x_vox", "acf_x_um",
-         "acf_z_um", "acf_y_um", "aniso_zx", "aniso_yx", "blob_sigma_vox", "blob_sigma_um", "spec_slope",
-         "cells_per_mm2", "blobs2v_per_mm2", "blobs2v_per_1e4vox", "coverage")
+STATS = ("p50", "dyn_range", "rms_contrast", "peak_excess", "peak_excess_adj", "michelson", "noise", "snr",
+         "acf_x_vox", "acf_x_um", "acf_y_um", "acf_z_um", "aniso_zx", "aniso_yx", "blob_sigma_vox", "blob_sigma_um",
+         "spec_slope", "cells_per_mm2", "blobs2v_per_mm2", "blobs2v_per_1e4vox", "coverage")
+FLAGS = ("acf_x_cens", "acf_y_cens", "acf_z_cens", "blob_at_lo", "blob_at_hi")      # reported as shares (means)
 
 
-def table(rows, keys=("group", "level", "tissue")):
-    """Median and acquisition-bootstrap CI of every statistic per stratum."""
+def table(rows, keys=("group", "mag", "level", "tissue")):
+    """Median (flags: share) and acquisition-bootstrap CI of every statistic per stratum."""
     strata = defaultdict(list)
     for r in rows:
         strata[tuple(r[k] for k in keys)].append(r)
@@ -135,90 +136,153 @@ def table(rows, keys=("group", "level", "tissue")):
         rs = strata[k]
         e = dict(zip(keys, k))
         acqs = [r["acq"] for r in rs]
-        for s in STATS:
-            b = Z.cluster_bootstrap(col(rs, s), acqs, n_boot=500)
+        for s in STATS + FLAGS:
+            b = Z.cluster_bootstrap(col(rs, s), acqs, stat=np.nanmean if s in FLAGS else np.nanmedian, n_boot=500)
             e[s] = [b["est"], b["lo"], b["hi"]]
+        # medians of ACF lengths over uncensored views only (with their count)
+        for ax in ("x", "z"):
+            unc = [r for r in rs if r[f"acf_{ax}_cens"] == 0]
+            e[f"acf_{ax}_vox_uncens"] = [float(np.nanmedian(col(unc, f"acf_{ax}_vox"))) if unc else float("nan"), len(unc)]
         e["n_views"], e["n_acq"] = len(rs), len({r["acq"] for r in rs})
         e["n_donors"] = len({r["donor"] for r in rs})
         out.append(e)
     return out
 
 
-def scale_slopes(rows, size_key, scale_key="voxel_x_um", tissues=None):
-    """log-log slope of a size statistic vs voxel size, per group (and pooled over tissue), with acquisition CI."""
+def scale_slopes(rows, size_key, scale_key="voxel_x_um", tissues=None, uncensored=None):
+    """log-log slope of a size statistic vs voxel size, per group, with acquisition CI. uncensored: a flag column;
+    views with the flag set are dropped (so the fit is not driven by the estimator's ceiling)."""
     res = {}
     for g in sorted({r["group"] for r in rows}):
-        rs = [r for r in rows if r["group"] == g and (tissues is None or r["tissue"] in tissues)]
+        rs = [r for r in rows if r["group"] == g and (tissues is None or r["tissue"] in tissues)
+              and (uncensored is None or r[uncensored] == 0)]
         fn = lambda q: Z.loglog_slope(col(q, scale_key), col(q, size_key))  # noqa: E731
         res[g] = boot_fn(rs, fn)
+        res[g]["levels"] = sorted({r["level"] for r in rs})
     return res
 
 
-def peak_retention(rows, bank_rows=None):
-    """Per zoom stack (same centre, all levels): peak_excess(level) - peak_excess(level 0), log units."""
+def peak_retention(rows):
+    """Per zoom stack (same centre, all levels): change of peak excess (raw and noise-adjusted) vs level 0, log units."""
     stacks = defaultdict(dict)
     for r in rows:
         stacks[(r["acq"], r["tissue"], r["center_index"])][r["level"]] = r
     out = defaultdict(list)
     for st in stacks.values():
-        if 0 not in st or not np.isfinite(st[0].get("peak_excess", float("nan"))):
+        if 0 not in st or not np.isfinite(st[0].get("peak_excess_adj", float("nan"))):
             continue
-        for l, r in st.items():
-            out[l].append(dict(acq=r["acq"], group=r["group"], d=r["peak_excess"] - st[0]["peak_excess"],
-                               ratio=r["dyn_range"] / st[0]["dyn_range"] if st[0]["dyn_range"] > 0 else float("nan")))
+        for lv, r in st.items():
+            out[lv].append(dict(acq=r["acq"], d=r["peak_excess"] - st[0]["peak_excess"],
+                                d_adj=r["peak_excess_adj"] - st[0]["peak_excess_adj"],
+                                d_noise=3.09 * (r["noise"] - st[0]["noise"]),
+                                ratio=r["dyn_range"] / st[0]["dyn_range"] if st[0]["dyn_range"] > 0 else float("nan")))
     res = {}
-    for l in sorted(out):
-        q = out[l]
-        res[l] = dict(d_peak=Z.cluster_bootstrap([x["d"] for x in q], [x["acq"] for x in q], n_boot=500),
-                      dyn_ratio=Z.cluster_bootstrap([x["ratio"] for x in q], [x["acq"] for x in q], n_boot=500))
+    for lv in sorted(out):
+        q = out[lv]
+        a = [x["acq"] for x in q]
+        res[lv] = {k: Z.cluster_bootstrap([x[k] for x in q], a, n_boot=500) for k in ("d", "d_adj", "d_noise", "ratio")}
     return res
 
 
+def variance_ci(rs, y, n_boot=500, seed=0):
+    """Variance shares (acquisition, tissue, level; in that order) with a bootstrap over acquisitions; resampled copies
+    of an acquisition count as distinct acquisitions."""
+    y = np.asarray(y, float)
+    acq = [r["acq"] for r in rs]
+    est = Z.variance_shares(y, dict(acquisition=acq, tissue=[r["tissue"] for r in rs], level=[r["level"] for r in rs]))
+    idx = defaultdict(list)
+    for i, a in enumerate(acq):
+        idx[a].append(i)
+    keys = sorted(idx)
+    rng = np.random.default_rng(seed)
+    bs = []
+    for _ in range(n_boot):
+        pick = rng.integers(0, len(keys), len(keys))
+        ii = [i for j in pick for i in idx[keys[j]]]
+        lab = [f"{keys[j]}#{c}" for c, j in enumerate(pick) for _ in idx[keys[j]]]
+        s = Z.variance_shares(y[ii], dict(acquisition=lab, tissue=[rs[i]["tissue"] for i in ii],
+                                          level=[rs[i]["level"] for i in ii]))
+        bs.append([s["acquisition"], s["tissue"], s["level"]])
+    bs = np.array(bs)
+    lo, hi = np.nanquantile(bs, 0.025, 0), np.nanquantile(bs, 0.975, 0)
+    return {k: [est[k], float(lo[i]), float(hi[i])] for i, k in enumerate(("acquisition", "tissue", "level"))} | \
+        {"residual": est["residual"], "n_views": len(rs), "n_acq": len(keys)}
+
+
 def norm_variance(rows):
-    """How much of the spread of view median intensity (log units) is acquisition vs tissue vs level."""
+    """Share of the variance of several view statistics explained by acquisition, tissue and level (main stains, views
+    with coverage > 0.5). Noise and ACF length are on a log scale."""
+    rs = [r for r in rows if r["coverage"] > 0.5 and r["group"] in MAIN]
     out = {}
-    for g in ("main", "all"):
-        rs = [r for r in rows if r["coverage"] > 0.5 and (g == "all" or r["group"] in MAIN)]
-        y = col(rs, "p50")
-        out[g] = dict(acq_first=Z.variance_shares(y, dict(acquisition=[r["acq"] for r in rs],
-                                                             tissue=[r["tissue"] for r in rs],
-                                                             level=[r["level"] for r in rs])),
-                      tissue_first=Z.variance_shares(y, dict(tissue=[r["tissue"] for r in rs],
-                                                             level=[r["level"] for r in rs],
-                                                             acquisition=[r["acq"] for r in rs])),
-                      n_views=len(rs), n_acq=len({r["acq"] for r in rs}))
+    for s, f in (("p50", None), ("dyn_range", None), ("noise", np.log), ("acf_x_vox", np.log)):
+        q = [r for r in rs if np.isfinite(r.get(s, float("nan"))) and r[s] > 0]
+        y = col(q, s)
+        out[s] = variance_ci(q, f(y) if f else y)
+    q = [r for r in rows if r["coverage"] > 0.5]
+    out["p50_all_stains"] = variance_ci(q, col(q, "p50"))
+    return out
+
+
+def heldout_vs_train(train, held, keys=("p50", "noise", "snr", "dyn_range")):
+    """For each held-out stain x level x tissue view, where it falls relative to the train acquisitions: the range of
+    per-acquisition medians in the same stratum. Returns per set, stain and statistic the share of strata outside that
+    range and the median difference from the median of acquisition medians."""
+    acq_med = defaultdict(lambda: defaultdict(list))
+    for r in train:
+        acq_med[(r["stain"], r["level"], r["tissue"])][r["acq"]].append(r)
+    out = {}
+    for sname, rs in held.items():
+        for st in sorted({r["stain"] for r in rs}):
+            e = {}
+            for k in keys:
+                outside, diffs, n = 0, [], 0
+                for r in (x for x in rs if x["stain"] == st):
+                    meds = [np.nanmedian(col(v, k)) for v in acq_med[(st, r["level"], r["tissue"])].values()]
+                    meds = [m for m in meds if np.isfinite(m)]
+                    if len(meds) < 2 or not np.isfinite(r[k]):
+                        continue
+                    n += 1
+                    outside += int(r[k] < min(meds) or r[k] > max(meds))
+                    diffs.append(r[k] - float(np.median(meds)))
+                e[k] = dict(share_outside=outside / n if n else float("nan"), n=n,
+                            median_diff=float(np.median(diffs)) if diffs else float("nan"),
+                            n_train_acq=len({a for v in acq_med.values() for a in v if a.split("|")[1] == st}))
+            out[f"{sname}|{st}"] = e
     return out
 
 
 # ------------------------------------------------------------------------------------------------------ probe
 
 QK = ("p1", "p5", "p25", "p50", "p75", "p95", "p99")
+KINDS = ("raw", "rawtex", "acqonly", "acq", "view")
 
 
 def features(rows, kind, vox, acq_ref=None):
-    """View-level features for the probe. kind: raw (absolute log-intensity quantiles), acq (quantiles minus the
-    acquisition's median view p50: per-slab normalisation), view (quantile shape only: per-view standardisation).
-    Texture features (scale-free LoG energy profile, ACF lengths in voxels, spectral slope, SNR) and coverage are always
-    included except for raw. vox adds log2 of the voxel size."""
+    """View-level features for the probe.
+    raw: absolute log-intensity quantiles + coverage. rawtex: raw + texture. acqonly: quantiles minus the acquisition's
+    median view p50 (per-slab normalisation) + coverage. acq: acqonly + texture. view: per-view standardised quantile
+    shape + texture. Texture = scale-free LoG energy profile, log ACF lengths in voxels, spectral slope, log SNR.
+    vox adds log2 of the x voxel size."""
     X = []
     for r in rows:
         q = np.array([r[k] for k in QK], float)
-        if kind == "raw":
-            f = list(q) + [r["coverage"]]
+        if kind in ("raw", "rawtex"):
+            f = list(q)
+        elif kind in ("acq", "acqonly"):
+            f = list(q - acq_ref[r["acq"]])
         else:
-            if kind == "acq":
-                f = list(q - acq_ref[r["acq"]])
-            else:
-                f = list((q - q[3]) / max(q[5] - q[1], 1e-3))
+            f = list((q - q[3]) / max(q[5] - q[1], 1e-3))
+        f.append(r["coverage"])
+        if kind in ("rawtex", "acq", "view"):
             le = np.array([r[f"loge_{s:.2f}"] for s in Z.LOG_SIGMAS_VOX], float)
-            le = np.log(le + 1e-12)
-            f += list(le - le.mean()) + [math.log(max(r[k], 1e-3)) for k in ("acf_x_vox", "acf_y_vox", "acf_z_vox")]
-            f += [r["spec_slope"], math.log(max(r["snr"], 1e-3)) if np.isfinite(r["snr"]) else 0.0, r["coverage"]]
+            le = np.log(np.maximum(le, 1e-12))
+            f += list(le - le.mean()) + [math.log(max(r[k], 1e-3)) if np.isfinite(r[k]) else 0.0
+                                         for k in ("acf_x_vox", "acf_y_vox", "acf_z_vox")]
+            f += [r["spec_slope"], math.log(max(r["snr"], 1e-3)) if np.isfinite(r["snr"]) else 0.0]
         if vox:
             f.append(math.log2(float(r["voxel_x_um"])))
         X.append(f)
-    X = np.nan_to_num(np.array(X, float), nan=0.0, posinf=0.0, neginf=0.0)
-    return X
+    return np.nan_to_num(np.array(X, float), nan=0.0, posinf=0.0, neginf=0.0)
 
 
 def softmax_fit(X, y, k, l2=1.0):
@@ -240,27 +304,62 @@ def softmax_fit(X, y, k, l2=1.0):
     return w.reshape(d + 1, k)
 
 
+def class_metrics(y, p, k):
+    """Balanced accuracy, macro-F1, multiclass MCC, per-class recall and precision, and class prevalence."""
+    y, p = np.asarray(y), np.asarray(p)
+    rec = [float(np.mean(p[y == c] == c)) if np.any(y == c) else float("nan") for c in range(k)]
+    prec = [float(np.mean(y[p == c] == c)) if np.any(p == c) else 0.0 for c in range(k)]
+    f1 = [2 * a * b / (a + b) if a + b > 0 else 0.0 for a, b in zip(rec, prec)]
+    C = np.zeros((k, k))
+    np.add.at(C, (y, p), 1)
+    t, pp, c, s = C.sum(1), C.sum(0), np.trace(C), C.sum()
+    den = math.sqrt(max((s * s - pp @ pp) * (s * s - t @ t), 0.0))
+    return dict(ba=float(np.nanmean(rec)), macro_f1=float(np.mean(f1)), mcc=float((c * s - t @ pp) / den) if den else 0.0,
+                recall=rec, precision=prec, prevalence=(t / s).tolist() if s else [])
+
+
 def bal_acc(y, p, k):
-    rec = [np.mean(p[y == c] == c) for c in range(k) if np.any(y == c)]
-    return float(np.mean(rec)) if rec else float("nan")
+    return class_metrics(y, p, k)["ba"]
+
+
+def paired_boot(pa, pb, k, n_boot=1000, seed=0):
+    """BA(a) - BA(b) on the same views, with a CI from resampling acquisitions (the same draw for both)."""
+    ga, gb = defaultdict(list), defaultdict(list)
+    for x in pa:
+        ga[x["acq"]].append(x)
+    for x in pb:
+        gb[x["acq"]].append(x)
+    keys = sorted(ga)
+
+    def ba(q):
+        return bal_acc(np.array([x["y"] for x in q]), np.array([x["p"] for x in q]), k)
+
+    rng = np.random.default_rng(seed)
+    d = []
+    for _ in range(n_boot):
+        pick = rng.integers(0, len(keys), len(keys))
+        d.append(ba([x for j in pick for x in ga[keys[j]]]) - ba([x for j in pick for x in gb[keys[j]]]))
+    return dict(est=ba(pa) - ba(pb), lo=float(np.quantile(d, 0.025)), hi=float(np.quantile(d, 0.975)))
 
 
 def probe(train_rows, eval_sets, seed=0):
-    """Leave-one-acquisition-out, cross-level transfer of a softmax probe for the (heuristic) tissue type."""
+    """Leave-one-acquisition-out, cross-level transfer of a softmax probe for the (heuristic) tissue type.
+    acq_ref (each acquisition's median view p50) is computed from that acquisition's own unlabelled views, including
+    held-out acquisitions: transductive per-slab normalisation, as a deployed model would do on a new slab."""
     S.assert_train_only(train_rows)
     classes = list(TISSUE_ORDER)
     k = len(classes)
     acq_ref = defaultdict(list)
-    for rs in [train_rows] + [v for v in eval_sets.values()]:
+    for rs in [train_rows] + list(eval_sets.values()):
         for r in rs:
             if r["coverage"] > 0.5:
                 acq_ref[r["acq"]].append(r["p50"])
     acq_ref = {a: float(np.median(v)) for a, v in acq_ref.items()}
     regimes = {"fine->coarse": ((0, 1, 2), (4, 5, 6)), "coarse->fine": ((4, 5, 6), (0, 1, 2)),
                "all->all": (tuple(range(7)), tuple(range(7)))}
-    variants = [(kind, vox) for kind in ("raw", "acq", "view") for vox in (False, True)]
+    variants = [(kind, vox) for kind in KINDS for vox in (False, True)]
     acqs = sorted({r["acq"] for r in train_rows})
-    res = {}
+    res, preds_all, metrics = {}, {}, {}
     for reg, (la, lb) in regimes.items():
         for kind, vox in variants:
             name = f"{kind}{'+vox' if vox else ''}"
@@ -274,9 +373,17 @@ def probe(train_rows, eval_sets, seed=0):
                 mu, sd = Xtr.mean(0), Xtr.std(0) + 1e-6
                 W = softmax_fit((Xtr - mu) / sd, np.array([classes.index(r["tissue"]) for r in tr]), k)
                 p = np.argmax(((Xte - mu) / sd) @ W[:-1] + W[-1], 1)
-                preds += [dict(acq=r["acq"], y=classes.index(r["tissue"]), p=int(pi)) for r, pi in zip(te, p)]
+                preds += [dict(acq=r["acq"], view=r["view_id"], y=classes.index(r["tissue"]), p=int(pi))
+                          for r, pi in zip(te, p)]
+            preds.sort(key=lambda x: x["view"])
+            preds_all[(reg, name)] = preds
             fn = lambda q: bal_acc(np.array([x["y"] for x in q]), np.array([x["p"] for x in q]), k)  # noqa: E731
             res[f"{reg}|{name}"] = boot_fn(preds, fn, n_boot=500, seed=seed)
+            metrics[f"{reg}|{name}"] = class_metrics([x["y"] for x in preds], [x["p"] for x in preds], k)
+    comps = [("rawtex", "raw"), ("acqonly", "raw"), ("acq", "rawtex"), ("acq", "acqonly"), ("acq", "view"),
+             ("view", "rawtex")] + [(f"{kd}+vox", kd) for kd in KINDS]
+    paired = {f"{reg}|{a} - {b}": paired_boot(preds_all[(reg, a)], preds_all[(reg, b)], k, seed=seed)
+              for reg in regimes for a, b in comps}
     held = {}
     for kind, vox in variants:
         name = f"{kind}{'+vox' if vox else ''}"
@@ -286,14 +393,14 @@ def probe(train_rows, eval_sets, seed=0):
         for sname, rs in eval_sets.items():
             p = np.argmax(((features(rs, kind, vox, acq_ref) - mu) / sd) @ W[:-1] + W[-1], 1)
             y = np.array([classes.index(r["tissue"]) for r in rs])
-            held[f"{sname}|{name}"] = dict(ba=bal_acc(y, p, k), n=len(rs), n_acq=len({r["acq"] for r in rs}))
-    return dict(cv=res, heldout=held, chance=1.0 / k, classes=classes)
+            held[f"{sname}|{name}"] = dict(class_metrics(y, p, k), n=len(rs), n_acq=len({r["acq"] for r in rs}))
+    return dict(cv=res, metrics=metrics, paired=paired, heldout=held, chance=1.0 / k, classes=classes)
 
 
 # ----------------------------------------------------------------------------------------------------- figures
 
 
-def figures(train, tab, figdir):
+def figures(train, figdir):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -301,39 +408,50 @@ def figures(train, tab, figdir):
     plt.rcParams.update({"font.size": 8, "axes.spines.top": False, "axes.spines.right": False})
     colors = {"YO": "#2a6fdb", "NN": "#d9822b", "LEC": "#3a9e5c", "minor": "#8a8a8a"}
 
-    def med_by(rows, key, xs="voxel_x_um"):
+    def med_by(rows, key, xs="voxel_x_um", stat=np.nanmedian):
         lv = defaultdict(list)
         for r in rows:
             lv[r["level"]].append(r)
         x, y, lo, hi = [], [], [], []
-        for l in sorted(lv):
-            b = Z.cluster_bootstrap(col(lv[l], key), [r["acq"] for r in lv[l]], n_boot=300)
-            x.append(np.median(col(lv[l], xs)))
+        for lvl in sorted(lv):
+            b = Z.cluster_bootstrap(col(lv[lvl], key), [r["acq"] for r in lv[lvl]], stat=stat, n_boot=300)
+            x.append(np.median(col(lv[lvl], xs)))
             y.append(b["est"])
             lo.append(b["lo"])
             hi.append(b["hi"])
         return [np.array(t, float) for t in (x, y, lo, hi)]
 
+    def band(a, x, y, lo, hi, c):
+        a.fill_between(x, np.where(np.isfinite(lo), lo, y), np.where(np.isfinite(hi), hi, y), color=c, alpha=0.15, lw=0)
+
     tissue_rows = [r for r in train if r["tissue"] in ("cortex", "white_matter")]
-    # Fig 1: characteristic size in voxels and in um vs voxel size
-    fig, ax = plt.subplots(1, 3, figsize=(9, 2.8))
+    # Fig 1: ACF length in voxels (with the estimator ceiling), share censored, blob argmax at the scale limits
+    fig, ax = plt.subplots(1, 3, figsize=(9.5, 2.8))
     for g in ("YO", "NN", "LEC"):
         for mag, ls in (("4x", "-"), ("15x", "--")):
             rs = [r for r in tissue_rows if r["group"] == g and r["mag"] == mag]
             if not rs:
                 continue
-            for i, key in enumerate(("acf_x_vox", "acf_x_um", "blob_sigma_um")):
-                x, y, lo, hi = med_by(rs, key)
-                ax[i].plot(x, y, ls, marker="o", ms=3, color=colors[g], label=f"{g} {mag}")
-                ax[i].fill_between(x, np.where(np.isfinite(lo), lo, y), np.where(np.isfinite(hi), hi, y),
-                                   color=colors[g], alpha=0.15, lw=0)
-    xs = np.array([0.3, 200])
-    ax[1].plot(xs, xs, ":", color="k", lw=0.8, label="1 voxel")
-    for a, t in zip(ax, ("ACF length along x (voxels)", "ACF length along x (um)", "LoG blob scale (um)")):
+            x, y, lo, hi = med_by(rs, "acf_x_vox")
+            ax[0].plot(x, y, ls, marker="o", ms=3, color=colors[g], label=f"{g} {mag}")
+            band(ax[0], x, y, lo, hi, colors[g])
+            x, y, lo, hi = med_by(rs, "acf_x_cens", stat=np.nanmean)
+            ax[1].plot(x, y, ls, marker="o", ms=3, color=colors[g])
+            x, y, _, _ = med_by(rs, "blob_at_hi", stat=np.nanmean)
+            ax[2].plot(x, y, ls, marker="^", ms=3, color=colors[g])
+            x, y, _, _ = med_by(rs, "blob_at_lo", stat=np.nanmean)
+            ax[2].plot(x, y, ls, marker="v", ms=3, color=colors[g], alpha=0.5)
+    ceil = Z.acf_ceiling((16, 128, 128), 2)
+    ax[0].axhline(ceil, ls=":", color="k", lw=0.8, label=f"ceiling {ceil:g} vox")
+    ax[0].set_yscale("log")
+    ax[0].set_title("ACF length along x (voxels)")
+    ax[1].set_title("share of views past the ACF ceiling")
+    ax[2].set_title("LoG argmax at 16 vox (^) / 1 vox (v)")
+    for a in ax:
         a.set_xscale("log")
-        a.set_yscale("log")
         a.set_xlabel("voxel size x (um)")
-        a.set_title(t)
+    ax[1].set_ylim(-0.02, 1.02)
+    ax[2].set_ylim(-0.02, 1.02)
     ax[0].legend(frameon=False, fontsize=6)
     fig.tight_layout()
     fig.savefig(os.path.join(figdir, "fig1_scale.png"), dpi=90)
@@ -360,13 +478,12 @@ def figures(train, tab, figdir):
 
     # Fig 3: per-acquisition median intensity of cortex/WM views vs level (the normalisation problem)
     fig, ax = plt.subplots(1, 2, figsize=(6.5, 2.6))
-    acqs = sorted({r["acq"] for r in train})
-    for a in acqs:
+    for a in sorted({r["acq"] for r in train}):
         rs = [r for r in train if r["acq"] == a]
         g = rs[0]["group"]
         for i, t in enumerate(("cortex", "white_matter")):
             lv = sorted({r["level"] for r in rs if r["tissue"] == t})
-            med = [np.median([r["p50"] for r in rs if r["tissue"] == t and r["level"] == l]) for l in lv]
+            med = [np.median([r["p50"] for r in rs if r["tissue"] == t and r["level"] == lvl]) for lvl in lv]
             ax[i].plot(lv, med, color=colors[g], lw=0.8, alpha=0.9 if g in MAIN else 0.4)
     for a, t in zip(ax, ("cortex views", "white-matter views")):
         a.set_xlabel("pyramid level")
@@ -382,21 +499,21 @@ def probe_figure(pr, figdir):
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     regs = ("fine->coarse", "coarse->fine", "all->all")
-    names = ("raw", "raw+vox", "acq", "acq+vox", "view", "view+vox")
-    fig, ax = plt.subplots(figsize=(6.5, 2.6))
-    w = 0.13
+    names = [f"{kd}{v}" for kd in KINDS for v in ("", "+vox")]
+    fig, ax = plt.subplots(figsize=(7.5, 2.6))
+    w = 0.08
     for j, n in enumerate(names):
         e = [pr["cv"][f"{r}|{n}"] for r in regs]
         y = np.array([x["est"] for x in e])
         err = np.array([[x["est"] - x["lo"] for x in e], [x["hi"] - x["est"] for x in e]])
-        ax.bar(np.arange(3) + (j - 2.5) * w, y, w, yerr=err, capsize=1.5, label=n,
-               color=plt.cm.tab20(j), error_kw=dict(lw=0.6))
+        ax.bar(np.arange(3) + (j - 4.5) * w, y, w, yerr=err, capsize=1, label=n, color=plt.cm.tab20(j),
+               error_kw=dict(lw=0.5))
     ax.axhline(pr["chance"], ls=":", color="k", lw=0.8)
     ax.set_xticks(range(3))
     ax.set_xticklabels(regs)
-    ax.set_ylabel("balanced accuracy (7 heuristic tissue types)")
-    ax.set_ylim(0, 1)
-    ax.legend(frameon=False, fontsize=6, ncol=3)
+    ax.set_ylabel("balanced accuracy (7 heuristic types)")
+    ax.set_ylim(0, 0.7)
+    ax.legend(frameon=False, fontsize=6, ncol=5)
     fig.tight_layout()
     fig.savefig(os.path.join(figdir, "fig4_probe.png"), dpi=90)
     plt.close(fig)
@@ -406,39 +523,46 @@ def cmd_summarize(a):
     rows = load(a.out)
     split = S.load_split(a.splits) if a.splits else S.load_split()
     for r in rows:
-        r["split2"] = S.split_of(r, split)
-        assert r["split2"] == r["split"], (r["view_id"], r["split2"], r["split"])
+        assert S.split_of(r, split) == r["split"], r["view_id"]
     train = [r for r in rows if r["split"] == "train"]
     S.assert_train_only(train)
     held = {s: [r for r in rows if r["split"] == s] for s in ("heldout_subject", "heldout_slab")}
     out = dict(n_views=len(rows), n_train=len(train), n_held={k: len(v) for k, v in held.items()})
+    out["acf_validation"] = {f"{sh}|axis{ax}": dict(zip(("rows", "ceiling"), Z.acf_validation(sh, ax)))
+                             for sh, ax in (((16, 128, 128), 2), ((16, 128, 128), 1), ((16, 128, 128), 0))}
     out["table_train"] = table(train)
     out["table_heldout"] = {k: table(v, ("stain", "level", "tissue")) for k, v in held.items()}
     tis = ("cortex", "white_matter")
-    out["slopes_train"] = {k: scale_slopes(train, k, tissues=tis) for k in ("acf_x_um", "blob_sigma_um", "acf_z_um")}
-    out["slopes_train_all_tissue"] = {k: scale_slopes(train, k) for k in ("acf_x_um", "blob_sigma_um")}
-    # matched-um comparison inside YO: 15x levels 3-6 vs 4x levels 0-3 at the same voxel size
+    out["slopes_train"] = {k: scale_slopes(train, k, tissues=tis) for k in ("acf_x_um", "blob_sigma_um")}
+    out["slopes_train_uncensored"] = {
+        "acf_x_um": scale_slopes(train, "acf_x_um", tissues=tis, uncensored="acf_x_cens"),
+        "acf_x_um_4x_L0-2": scale_slopes([r for r in train if r["mag"] == "4x" and r["level"] <= 2], "acf_x_um",
+                                         tissues=tis, uncensored="acf_x_cens"),
+        "acf_x_um_15x": scale_slopes([r for r in train if r["mag"] == "15x"], "acf_x_um", tissues=tis,
+                                     uncensored="acf_x_cens")}
     yo = [r for r in train if r["stain"] == "YO" and r["tissue"] in tis]
     out["yo_matched"] = {}
     for l15, l4 in ((3, 0), (4, 1), (5, 2), (6, 3)):
         e = {}
         for tag, rs in (("15x", [r for r in yo if r["mag"] == "15x" and r["level"] == l15]),
                         ("4x", [r for r in yo if r["mag"] == "4x" and r["level"] == l4])):
-            e[tag] = {k: Z.cluster_bootstrap(col(rs, k), [r["acq"] for r in rs], n_boot=300)
-                      for k in ("voxel_x_um", "acf_x_vox", "blob_sigma_um", "p50", "noise", "snr", "spec_slope")}
+            e[tag] = {k: Z.cluster_bootstrap(col(rs, k), [r["acq"] for r in rs], n_boot=300,
+                                             stat=np.nanmean if k in FLAGS else np.nanmedian)
+                      for k in ("voxel_x_um", "acf_x_vox", "acf_x_cens", "blob_sigma_vox", "blob_at_lo", "blob_at_hi",
+                                "p50", "noise", "snr", "spec_slope")}
             e[tag]["level"] = l15 if tag == "15x" else l4
+            e[tag]["n_views"] = len(rs)
         out["yo_matched"][f"15x L{l15} vs 4x L{l4}"] = e
-    out["slopes_by_tissue"] = {t: scale_slopes([r for r in train if r["group"] in MAIN and r["mag"] == "4x"],
-                                               "acf_x_um", tissues=(t,)) for t in TISSUE_ORDER}
     out["peak_retention_train"] = peak_retention([r for r in train if r["group"] in MAIN and r["mag"] == "4x"])
-    out["norm_variance_train"] = norm_variance(train)
+    out["variance_train"] = norm_variance(train)
+    out["heldout_vs_train"] = heldout_vs_train(train, held)
     out["probe"] = probe(train, held)
     with open(os.path.join(a.out, "summary.json"), "w") as f:
         json.dump(r3(out), f, indent=1)
     if a.figs:
-        figures(train, out["table_train"], a.figs)
+        figures(train, a.figs)
         probe_figure(out["probe"], a.figs)
-    print(json.dumps(r3({k: out[k] for k in ("slopes_train", "norm_variance_train")}), indent=1)[:4000])
+    print(json.dumps(r3({k: out[k] for k in ("acf_validation", "slopes_train_uncensored")}), indent=1)[:4000])
 
 
 def main(argv=None):
