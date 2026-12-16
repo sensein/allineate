@@ -1,9 +1,9 @@
 # Contributing to allineate
 
 This guide is for people and for AI agents working for people. Work is tracked as GitHub issues under the meta issue
-[#1](https://github.com/sensein/allineate/issues/1). The plan behind the issues is [docs/refactor/PLAN.md](docs/refactor/PLAN.md),
-and every issue's scope, acceptance criteria and dependencies are also kept in
-[docs/refactor/issues.py](docs/refactor/issues.py).
+[#1](https://github.com/sensein/allineate/issues/1). The plan behind the issues is
+[docs/refactor/PLAN.md](docs/refactor/PLAN.md), and every issue's scope, acceptance criteria and dependencies are also
+kept in [docs/refactor/issues.py](docs/refactor/issues.py).
 
 - Using the viewer: [docs/user/GUIDE.md](docs/user/GUIDE.md)
 - Setting up, testing, adding a model, running on ORCD: [docs/dev/GUIDE.md](docs/dev/GUIDE.md)
