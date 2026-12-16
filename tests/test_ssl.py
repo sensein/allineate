@@ -1,0 +1,240 @@
+"""Self-supervised pretraining (issue #14): block masks, the masked-reconstruction and cross-scale contrastive
+objectives, the bank pair dataset, and initialising a unet3d from a pretrained body. CPU only, small widths, a tiny
+synthetic bank built from real manifest rows (so the real splits.json decides the split); no data or GPU."""
+import hashlib
+import pathlib
+
+import numpy as np
+import pytest
+import torch
+
+from hwseg import snapshot as S
+from hwseg.train import config as C
+from hwseg.train import model as MD
+from hwseg.train import ssl as SSL
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+MANIFEST = ROOT / "bank-manifests" / "v1" / "manifest.csv.gz"
+SSL_CFG = {"enabled": True, "mask_ratio": 0.6, "mask_patch": [2, 8, 8], "mask_value": 0.0, "input_only": ["noise"],
+           "recon_weight": 1.0, "visible_weight": 0.0, "contrast_weight": 0.5, "temperature": 0.1, "proj_dim": 16}
+
+
+# ------------------------------------------------------------------------------------------------------ masks
+
+
+def test_block_mask_hides_exactly_the_ratio_of_blocks():
+    rng = np.random.default_rng(0)
+    m = SSL.block_mask((16, 64, 64), (4, 8, 8), 0.6, rng)
+    assert m.shape == (16, 64, 64) and m.dtype == bool
+    blocks = m.reshape(4, 4, 8, 8, 8, 8).transpose(0, 2, 4, 1, 3, 5).reshape(256, -1)
+    assert set(np.unique(blocks.mean(1))) <= {0.0, 1.0}                  # whole blocks
+    assert blocks[:, 0].sum() == round(0.6 * 256)
+    np.testing.assert_array_equal(m, SSL.block_mask((16, 64, 64), (4, 8, 8), 0.6, np.random.default_rng(0)))
+    assert not np.array_equal(m, SSL.block_mask((16, 64, 64), (4, 8, 8), 0.6, np.random.default_rng(1)))
+    cut = SSL.block_mask((10, 20, 20), (4, 8, 8), 0.5, rng)                # partial blocks at the far edges
+    assert cut.shape == (10, 20, 20) and 0.2 < cut.mean() < 0.8
+
+
+def test_split_augment_cuts_at_the_first_input_only_entry():
+    specs = [{"name": "flip"}, {"name": "gamma"}, {"name": "noise"}, {"name": "blur"}]
+    both, inp = SSL.split_augment(specs, ["noise"])
+    assert [s["name"] for s in both] == ["flip", "gamma"] and [s["name"] for s in inp] == ["noise", "blur"]
+    assert SSL.split_augment(specs, ["level"]) == (specs, [])
+
+
+def test_masked_view_target_is_noise_free_and_weights_cover_data_only():
+    rng = np.random.default_rng(3)
+    x = np.random.default_rng(0).standard_normal((8, 32, 32)).astype(np.float32)
+    present = np.ones_like(x, bool)
+    present[:, :, :4] = False                                            # no data in a strip
+    specs = [{"name": "flip", "p": 1.0}, {"name": "contrast", "p": 1.0}, {"name": "noise", "p": 1.0, "sigma": [0.5, 0.5]}]
+    both, inp = SSL.split_augment(specs)
+    o = SSL.masked_view(x, present, rng, (2.5, 3.6, 2.5), (8, 32, 32), both, inp, (2, 8, 8), 0.5, 0.0)
+    assert o["x"].shape == o["target"].shape == o["w_mask"].shape == (8, 32, 32)
+    hidden, vis = o["w_mask"] > 0, o["w_vis"] > 0
+    assert not (hidden & vis).any() and (o["x"][hidden] == 0).all()
+    assert 0.35 < hidden.sum() / (hidden | vis).sum() < 0.65
+    resid = (o["x"] - o["target"])[vis]                                  # visible input = target + the noise only
+    assert 0.4 < resid.std() < 0.6 and abs(resid.mean()) < 0.05
+    # the flipped data mask: the no-data strip ends up at one x end, and has weight 0 there
+    zero = (o["w_mask"] + o["w_vis"]) == 0
+    assert zero.sum() == (~present).sum() and (zero[:, :, :4].all() or zero[:, :, -4:].all())
+    small = SSL.masked_view(x[:, :20], present[:, :20], np.random.default_rng(1), (2.5, 3.6, 2.5), (8, 32, 32),
+                            both, inp, (2, 8, 8), 0.5, 0.0)
+    assert (small["w_mask"][:, 20:] == 0).all() and (small["w_vis"][:, 20:] == 0).all()   # padding
+
+
+# ------------------------------------------------------------------------------------------------------ losses
+
+
+def test_masked_mse_counts_only_weighted_voxels():
+    p, t = torch.zeros(2, 4, 4, 4), torch.ones(2, 4, 4, 4)
+    w = torch.zeros_like(p)
+    w[0, 0] = 1
+    t[1] = 100.0                                                         # unweighted voxels do not count
+    assert float(SSL.masked_mse(p, t, w)) == pytest.approx(1.0)
+    assert float(SSL.masked_mse(p, t, torch.zeros_like(p))) == 0.0
+    tt = torch.randn(3, 4, 8, 8)
+    ones = torch.ones_like(tt)
+    mean = tt.mean(dim=(1, 2, 3), keepdim=True).expand_as(tt)
+    assert float(SSL.relative_error(mean, tt, ones)) == pytest.approx(1.0, abs=1e-5)
+    assert float(SSL.relative_error(tt, tt, ones)) == pytest.approx(0.0, abs=1e-6)
+
+
+def test_info_nce_rewards_matching_pairs():
+    torch.manual_seed(0)
+    za = torch.nn.functional.normalize(torch.randn(8, 16), dim=1)
+    good, acc = SSL.info_nce(za, za.clone(), 0.1)
+    bad, acc_bad = SSL.info_nce(za, za.roll(1, 0), 0.1)
+    assert float(acc) == 1.0 and float(good) < 0.1 and float(bad) > float(good) + 5 and float(acc_bad) == 0.0
+    rnd = torch.nn.functional.normalize(torch.randn(64, 16), dim=1)
+    loss, _ = SSL.info_nce(rnd, torch.nn.functional.normalize(torch.randn(64, 16), dim=1), 1.0)
+    assert abs(float(loss) - np.log(127)) < 0.5                          # chance: log(2B - 1)
+
+
+# ------------------------------------------------------------------------------------------------------ model
+
+
+def test_ssl_net_outputs_and_body_keys_match_unet3d():
+    net = SSL.SSLNet(width=4, depth=3, max_width=16, patch=(8, 32, 32), proj_dim=16)
+    out = net(torch.randn(2, 1, 8, 32, 32))
+    assert out["recon"].shape == (2, 1, 8, 32, 32) and out["emb"].shape == (2, 16)
+    torch.testing.assert_close(out["emb"].norm(dim=1), torch.ones(2))
+    body = {k[5:] for k in net.state_dict() if k.startswith("body.")}
+    unet = MD.UNet3D(width=4, depth=3, max_width=16, patch=(8, 32, 32), heads=("cls", "tissue", "nuclei"))
+    assert body == {k for k in unet.state_dict() if k.startswith(("enc.", "up.", "dec."))}
+    assert "emb" not in SSL.SSLNet(width=4, depth=3, max_width=16, patch=(8, 32, 32), contrast=False)(
+        torch.randn(1, 1, 8, 32, 32))
+
+
+def test_load_init_copies_the_body_and_leaves_the_heads(tmp_path):
+    torch.manual_seed(0)
+    src = SSL.SSLNet(width=4, depth=3, max_width=16, patch=(8, 32, 32), proj_dim=16)
+    path = tmp_path / "ckpt.pt"
+    torch.save({"model": src.state_dict(), "config_hash": "abc", "step": 7}, path)
+    torch.manual_seed(1)
+    net = MD.UNet3D(width=4, depth=3, max_width=16, patch=(8, 32, 32), heads=("cls", "tissue", "nuclei"))
+    heads = {k: v.clone() for k, v in net.state_dict().items() if k.startswith(("out.", "cls."))}
+    rec = SSL.load_init(net, path, ["enc", "dec"], log=lambda *a: None)
+    sd = net.state_dict()
+    for k, v in src.state_dict().items():
+        if k.startswith("body."):
+            torch.testing.assert_close(sd[k[5:]], v)
+    for k, v in heads.items():
+        torch.testing.assert_close(sd[k], v)
+    assert rec["sha256"] == hashlib.sha256(path.read_bytes()).hexdigest() and rec["source_step"] == 7
+    assert rec["parts"] == ["enc", "dec"] and rec["n_tensors"] == len([k for k in sd if k.startswith(("enc", "up", "dec"))])
+    enc_only = MD.UNet3D(width=4, depth=3, max_width=16, patch=(8, 32, 32), heads=("tissue",))
+    before = {k: v.clone() for k, v in enc_only.state_dict().items() if k.startswith("dec.")}
+    SSL.load_init(enc_only, path, ["enc"], log=lambda *a: None)
+    for k, v in before.items():
+        torch.testing.assert_close(enc_only.state_dict()[k], v)               # decoder untouched
+    wide = MD.UNet3D(width=8, depth=3, max_width=16, patch=(8, 32, 32), heads=("tissue",))
+    with pytest.raises(ValueError, match="shape mismatch"):
+        SSL.load_init(wide, path, ["enc"], log=lambda *a: None)
+    with pytest.raises(ValueError, match="init.parts"):
+        SSL.load_init(net, path, ["heads"], log=lambda *a: None)
+
+
+# ------------------------------------------------------------------------------------------------ bank pairs
+
+
+@pytest.fixture(scope="module")
+def zbank(tmp_path_factory):
+    """Real manifest rows of one YO train acquisition (centre 0 of cortex and edge, levels 0-6) and one held-out
+    acquisition, with synthetic views: tissue (log intensity ~6) for x < 64, background (~2) beyond."""
+    rows = S.read_manifest_csv_gz(MANIFEST)
+    shards = ("shards/shard-0029.npz", "shards/shard-0035.npz")
+    keep = [r for r in rows if r["shard"] in shards and r["center_index"] == "0" and r["tissue"] in ("cortex", "edge")]
+    d = tmp_path_factory.mktemp("zbank")
+    rng = np.random.default_rng(0)
+    by_shard = {}
+    for r in keep:
+        v = 2.0 + 0.2 * rng.standard_normal((16, 128, 128))
+        v[:, :, :64] += 4.0
+        by_shard.setdefault(r["shard"], {})[r["array_key"]] = v.astype(np.float16)
+        r["p01"], r["p99"] = "1.8", "7.0"
+    sums = []
+    for sh, arrs in by_shard.items():
+        p = d / sh
+        p.parent.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(p, **arrs)
+        sums.append(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {sh}")
+    (d / "SHA256SUMS").write_text("\n".join(sums) + "\n")
+    S.write_manifest_csv_gz(keep, d / "manifest.csv.gz")
+    return d
+
+
+def zcfg(zbank, tmp_path, *over):
+    base = {"data": {"bank_dir": str(zbank), "manifest": str(zbank / "manifest.csv.gz"),
+                     "sha256sums": str(zbank / "SHA256SUMS"), "patch": [8, 32, 32], "norm": "view",
+                     "task": "none"},
+            "model": {"name": "unet3d", "width": 4, "depth": 3, "max_width": 16},
+            "ssl": dict(SSL_CFG),
+            "train": {"steps": 6, "batch_size": 4, "num_workers": 0, "amp": "none", "log_every": 2, "ckpt_every": 3},
+            "augment": [{"name": "flip", "p": 1.0}, {"name": "gamma", "p": 0.5}, {"name": "noise", "p": 0.5}],
+            "run": {"root": str(tmp_path / "runs"), "name": "s"}}
+    return C.load_config(None, [base, *[C.parse_override(o) for o in over]])
+
+
+def test_bank_pairs_are_the_same_centre_at_adjacent_levels(zbank, tmp_path):
+    ds = SSL.build_dataset(zcfg(zbank, tmp_path))
+    assert ds.pairs and len(ds) == 14                                     # 2 tissues x 7 levels, train only
+    split = S.load_split(C.load_config(None)["data"]["splits"])
+    assert all(S.split_of(r, split) == "train" for r in ds.rows)
+    for i in range(12):
+        it = ds[i]
+        ra, rb = ds.rows[it["row"]], ds.rows[it["row_b"]]
+        assert int(rb["level"]) == int(ra["level"]) + 1
+        assert (ra["shard"], ra["tissue"], ra["center_index"]) == (rb["shard"], rb["tissue"], rb["center_index"])
+        assert it["xa"].shape == it["xb"].shape == (8, 32, 32)
+        np.testing.assert_allclose(it["spacingb"] - it["spacinga"], 1.0, atol=0.02)   # log2: twice the voxel
+    # crop geometry with the real manifest origins: a level-3 crop centred on a level-2 crop's physical centre
+    rng = np.random.default_rng(0)
+    fine = next(j for j, r in enumerate(ds.rows) if r["level"] == "2")
+    coarse = next(j for j, r in enumerate(ds.rows) if r["level"] == "3" and r["tissue"] == ds.rows[fine]["tissue"])
+    _, off, size, _ = ds._view(fine, rng)
+    c = SSL.centre_um(ds.rows[fine], off, size)
+    off_b = SSL.offset_for(ds.rows[coarse], c, size, (16, 128, 128))
+    cb = SSL.centre_um(ds.rows[coarse], off_b, size)
+    assert (np.abs(cb - c) <= _spacing(ds.rows[coarse])).all()                # not clipped: the same centre
+    # coarse windows are shifted (and cut) to stay inside the volume, so they are not always concentric; each still
+    # contains the finer window, which is why pairs are matched by physical position (origins), not by array centre
+    for lv in range(6):
+        a, b = (next(r for r in ds.rows if r["level"] == str(v) and r["tissue"] == "cortex") for v in (lv, lv + 1))
+        lo_a, lo_b = (SSL.centre_um(r, [0, 0, 0], [0, 0, 0]) for r in (a, b))
+        hi_a, hi_b = (SSL.centre_um(r, [0, 0, 0], [2 * int(v) for v in r["shape"].split("x")]) for r in (a, b))
+        assert (lo_b <= lo_a + _spacing(b)).all() and (hi_a <= hi_b + _spacing(b)).all(), lv
+    a, b = ds[5], ds[5]
+    for k in a:
+        np.testing.assert_array_equal(np.asarray(a[k]), np.asarray(b[k]))   # index-deterministic
+
+
+def _spacing(row):
+    return np.array([float(row["voxel_z_um"]), float(row["voxel_y_um"]), float(row["voxel_x_um"])])
+
+
+def test_single_crops_when_contrast_is_off_and_collate(zbank, tmp_path):
+    ds = SSL.build_dataset(zcfg(zbank, tmp_path, "ssl.contrast_weight=0"))
+    it = ds[0]
+    assert not ds.pairs and "xb" not in it and it["xa"].shape == (8, 32, 32)
+    b = SSL.collate([ds[i] for i in range(3)])
+    assert b["xa"].shape == (3, 1, 8, 32, 32) and b["targeta"].shape == (3, 8, 32, 32) and b["row"].dtype == torch.long
+
+
+def test_ssl_step_loss_decreases_on_the_toy_bank(zbank, tmp_path):
+    cfg = zcfg(zbank, tmp_path)
+    ds = SSL.build_dataset(cfg)
+    torch.manual_seed(0)
+    net = SSL.build(cfg)
+    opt = torch.optim.AdamW(net.parameters(), lr=3e-3)
+    batches = [SSL.collate([ds[4 * s + k] for k in range(4)]) for s in range(3)]
+    first = None
+    for step in range(30):
+        loss, terms = SSL.step_loss(net, batches[step % 3], cfg, torch.device("cpu"))
+        assert set(terms) == {"recon", "contrast", "xscale_acc", "recon_rel"}
+        opt.zero_grad()
+        loss.backward()
+        opt.step()
+        first = float(terms["recon"].detach()) if first is None else first
+    assert float(terms["recon"].detach()) < 0.5 * first                           # the half-tissue views are easy to fill in
