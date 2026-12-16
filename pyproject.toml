@@ -1,7 +1,7 @@
 [project]
 name = "hwseg"
 version = "0.1.0"
-description = "Weight-space-programmed (no gradient descent) 3D volumetric transformers for multiscale brain segmentation (DANDI 000108)"
+description = "Python side of allineate (package name kept from the pilot): DANDI 000108 streaming, snapshot bank, labels, training, and the executors of the hand-programmed models"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
