@@ -1,0 +1,164 @@
+// Segmentation runtime end to end (issue #4), on the assembled site (our Neuroglancer build with the hook) and a real zarr strip
+// streamed from DANDI 000108. Checks:
+// - the backends run in the runtime's Web Worker, and the page's main thread stays responsive while a tile computes there;
+// - panning during a run cancels it promptly (the job ends within CANCEL_MS of the pan), no stale result layer is written, the
+//   worker still busy with the cancelled tile is replaced, and the next run works;
+// - continuous mode never queues stale jobs: at most one run from the view is ever queued, no run that the view moved away
+//   from completes, and the last result is for the view shown at the end;
+// - full-view coverage of the stable models on real data: every 64-voxel block of the field of view is covered exactly once by
+//   the tiles of the run (window.__hwNg.last.coverage) and no tile was left out.
+// Env: SITE=<assembled tree>, SHOT_DIR, PORT, GPU=hw (hardware WebGPU; default SwiftShader), PARTS=cancel,continuous,coverage,
+// COVER=<model>@<um per px>,... (default hier_regions@24,hier_vessels@1.2), DEPTH (planes of the coverage runs, default 1: SwiftShader
+// is slow), CANCEL_MS (default 500).
+import { chromium } from 'playwright';
+import http from 'http';
+import fs from 'fs';
+import path from 'path';
+import { ngState } from '../ng-state.js';
+
+const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8451);
+const PARTS = (process.env.PARTS || 'cancel,continuous,coverage').split(','), CANCEL_MS = +(process.env.CANCEL_MS || 500);
+const DEPTH = +(process.env.DEPTH || 1);
+const GPU = process.env.GPU === 'hw';
+// runs that must still be computing when the test pans: one plane on SwiftShader, a deep slab of a slower model on a real GPU
+const SLOW = GPU ? { depth: 25, model: 'hier_vessels', settle: 200 } : { depth: 1, model: 'fable_blobs_v2', settle: 1500 };
+const COVER = (process.env.COVER || 'hier_regions@24,hier_vessels@1.2').split(',').map((s) => { const [m, p] = s.split('@'); return { model: m, p: +p }; });
+const ID = '1764d98c-6cdf-43f1-b2bc-382354e32f0b';                                // YO strip (docs/models/gates/reference_strips.json)
+const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css',
+  '.wasm': 'application/wasm', '.py': 'text/plain' };
+const srv = http.createServer((q, r) => {
+  const u = q.url.split('?')[0].split('#')[0];
+  let f = path.resolve(ROOT, '.' + decodeURIComponent(u)); if (u.endsWith('/')) f = path.join(f, 'index.html');
+  if (!f.startsWith(ROOT) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end(); }
+  r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f));
+}).listen(PORT, '127.0.0.1');
+const args = ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU', '--disable-vulkan-surface', '--ignore-gpu-blocklist', '--headless=new',
+  ...(GPU ? ['--use-angle=vulkan'] : ['--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'])];
+const browser = await chromium.launch({ headless: true, args });
+const ctx = await browser.newContext({ viewport: { width: 1100, height: 700 } });
+let fails = 0;
+const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const base = `http://127.0.0.1:${PORT}`;
+const T0 = Date.now(), el = () => `${((Date.now() - T0) / 1000).toFixed(0)} s`;
+
+// the strip's level-0 geometry (OME translation in um), read with the site's own zarr reader
+const probe = await ctx.newPage();
+await probe.goto(`${base}/models/index.json`);
+const meta = await probe.evaluate(async (id) => { const { Zarr } = await import('/zarr.js'); const z = new Zarr(id); await z.init(); const L = z.levels[0];
+  return { tr: [...L.tr], shape: [...L.shape], sp: [...L.sp] }; }, ID);
+await probe.close();
+const stateAt = (fx, fy, p) => ngState([ID], { sp: meta.sp, off: meta.tr }, { cx: fx * meta.shape[2] * meta.sp[2], cy: fy * meta.shape[1] * meta.sp[1], z: meta.shape[0] >> 1, p });
+
+async function open(fx, fy, p, tag) {
+  const page = await ctx.newPage(), errs = [];
+  page.on('pageerror', (e) => errs.push(`pageerror: ${e.message}`));
+  page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errs.push(`console: ${m.text().slice(0, 200)}`); });
+  await page.goto(`${base}/ng/index.html#!${encodeURIComponent(JSON.stringify(stateAt(fx, fy, p)))}`);
+  await page.waitForFunction(() => window.__hwNg && window.__hwNg.ready, null, { timeout: 240000 });
+  await sleep(3000);
+  return { page, errs, tag };
+}
+const H = (t, fn, arg) => t.page.evaluate(fn, arg);
+const status = (t) => H(t, () => ({ status: window.__hwNg.status, busy: window.__hwNg.busy, last: window.__hwNg.last, stats: window.__hwNg.runtime.stats() }));
+/** move the view by dx level-0 voxels in x; returns the page clock at the move */
+const pan = (t, dx) => H(t, (dx) => { const v = window.viewer, ix = Array.from(v.coordinateSpace.value.names).indexOf('x'), pos = Float32Array.from(v.navigationState.position.value);
+  pos[ix] += dx; v.navigationState.position.value = pos; return performance.now(); }, dx);
+const viewJobs = (t) => H(t, () => window.__hwNg.runtime.scheduler.history.filter((j) => j.lane === 'view'));
+const hwLayers = (t) => H(t, () => window.__hwNg.core.layers().filter((l) => /^hwseg /.test(l.name)).map((l) => l.name));
+const waitIdle = (t, ms) => t.page.waitForFunction(() => !window.__hwNg.busy, null, { timeout: ms, polling: 250 });
+/** resolve once the running view job has a tile computing in the worker */
+const waitTile = (t, ms) => t.page.waitForFunction(() => { const s = window.__hwNg.runtime;
+  return s.scheduler.running.some((j) => j.lane === 'view') && !!s.client && s.client.inFlightOps.includes('tile'); }, null, { timeout: ms, polling: 100 });
+
+// ---- 1. pan during a run: prompt cancel, nothing stale written, the worker replaced, the next run works
+if (PARTS.includes('cancel')) {
+  const t = await open(0.5, 0.5, 3, 'cancel');
+  let s = await status(t);
+  check('the runtime runs the backends in its Web Worker', s.stats.where === 'worker', `${s.stats.where} | ${s.status}`);
+  await H(t, (n) => { window.__hwNg.setDepth(n); window.__stall = { last: performance.now(), max: 0 };
+    window.__stallIv = setInterval(() => { const n = performance.now(); window.__stall.max = Math.max(window.__stall.max, n - window.__stall.last - 20); window.__stall.last = n; }, 20); }, SLOW.depth);
+  const before = await hwLayers(t);
+  await H(t, () => { window.__hwNg.runModel('hier_vessels'); });
+  await waitTile(t, 180000);
+  await sleep(SLOW.settle);                                                      // a tile computes in the worker meanwhile
+  const stall = await H(t, () => window.__stall.max);
+  const term0 = (await status(t)).stats.worker.terminated;
+  const tPan = await pan(t, 400);
+  await waitIdle(t, 30000).catch(() => {});
+  const jobs = await viewJobs(t), job = jobs[jobs.length - 1];
+  check(`panning during a run cancels it within ${CANCEL_MS} ms`, job && job.state === 'cancelled' && job.reason === 'the view moved' && job.ended - tPan < CANCEL_MS,
+    job ? `${job.state} (${job.reason}) ${(job.ended - tPan).toFixed(0)} ms after the pan` : 'no job');
+  s = await status(t);
+  check('... and says so', /view moved: run cancelled/.test(s.status), s.status);
+  const after = await hwLayers(t);
+  check('... and writes no result layer for the old view', JSON.stringify(after) === JSON.stringify(before), `${before} -> ${after}`);
+  check(`the main thread stayed responsive while the worker computed (longest stall ${stall.toFixed(0)} ms)`, stall < 1000);
+  await sleep(2500);
+  s = await status(t);
+  check('the worker still busy with the cancelled tile was replaced', s.stats.worker.terminated > term0 && s.stats.worker.inFlight === 0, JSON.stringify(s.stats.worker));
+  await H(t, () => { window.__hwNg.runtime.limits.maxTiles = 1; window.__hwNg.runModel('fable_blobs_v2'); });
+  await waitIdle(t, 600000);
+  s = await status(t);
+  check(`a run after the cancel works (${el()})`, /^segmentation: /.test(s.status) && s.last && s.last.model === 'fable_blobs_v2', s.status);
+  check('no page errors', t.errs.length === 0, t.errs.slice(0, 3).join(' ; '));
+  await t.page.screenshot({ path: path.join(OUT, 'runtime_cancel.png') });
+  await t.page.close();
+}
+
+// ---- 2. continuous mode: bursts of pans, pans during runs; never a stale job queued or completed
+if (PARTS.includes('continuous')) {
+  const t = await open(0.5, 0.5, 3, 'continuous');
+  await H(t, (n) => { window.__hwNg.setDepth(n); window.__hwNg.runtime.limits.maxTiles = 2;
+    window.__q = { max: 0, samples: 0 }; window.__qIv = setInterval(() => { const s = window.__hwNg.runtime.scheduler;
+      window.__q.max = Math.max(window.__q.max, s.queued.filter((j) => j.lane === 'view').length); window.__q.samples++; }, 20); }, SLOW.depth);
+  await H(t, (m) => window.__hwNg.setAuto(true, m), SLOW.model);
+  const pans = [];
+  await sleep(1500);                                                             // the first run is under way
+  for (let i = 0; i < 4; i++) { pans.push(await pan(t, 150)); await sleep(200); }   // a burst: one run once it settles
+  await sleep(1200);                                                             // settled: a run starts
+  await waitTile(t, 120000).catch(() => {});
+  pans.push(await pan(t, -300)); await sleep(1500);                              // a pan during that run, then one more run
+  await waitTile(t, 120000).catch(() => {});
+  pans.push(await pan(t, 200));
+  await sleep(1000);
+  await waitIdle(t, 900000);
+  await H(t, () => window.__hwNg.setAuto(false));
+  const jobs = await viewJobs(t), q = await H(t, () => window.__q), s = await status(t);
+  const stale = jobs.filter((j) => j.state === 'done' && pans.some((p) => p > j.submitted && p < j.ended));
+  const slow = jobs.filter((j) => j.state === 'cancelled' && j.started !== undefined && !pans.some((p) => p <= j.ended && j.ended - p < CANCEL_MS));
+  check(`continuous mode: at most one run from the view queued at any time (${q.samples} samples)`, q.max <= 1, `max queued ${q.max}`);
+  check('... no run completes after the view moved away from it', stale.length === 0, JSON.stringify(stale));
+  check(`... every run the view moved away from was cancelled within ${CANCEL_MS} ms`, slow.length === 0, JSON.stringify(slow.map((j) => [j.id, j.reason])));
+  // the view's centre (the panel's width can change when the result layers are written: Neuroglancer's layer side panel)
+  const cx = await H(t, async () => { const f = await window.__hwNg.core.getFov(), d = window.__hwNg.core.state().dimensions, ix = Object.keys(d).indexOf('x');
+    return (f.tl[ix] + f.br[ix]) / 2; });
+  const lastX = s.last && s.last.fovG && s.last.fovG[0], ev = await H(t, () => window.__hwNg.events.slice(-6).map((e) => e.msg));
+  check('... and the last result is for the view shown at the end', !!lastX && Math.abs((lastX[0] + lastX[1]) / 2 - cx) < 1 && s.last.model === SLOW.model,
+    `run centred at x ${lastX && ((lastX[0] + lastX[1]) / 2).toFixed(1)}, view at ${cx.toFixed(1)} | ${ev.join(' | ')}`);
+  const done = jobs.filter((j) => j.state === 'done').length, cancelled = jobs.filter((j) => j.state === 'cancelled').length;
+  check(`... runs: ${done} completed, ${cancelled} cancelled or replaced (${el()})`, done >= 1 && cancelled >= 1, JSON.stringify(jobs.map((j) => [j.id, j.state, j.reason || ''])));
+  check('no page errors', t.errs.length === 0, t.errs.slice(0, 3).join(' ; '));
+  await t.page.close();
+}
+
+// ---- 3. full-view coverage of the stable models on real data
+if (PARTS.includes('coverage')) {
+  for (const { model, p } of COVER) {
+    const t = await open(0.5, 0.5, p, 'coverage ' + model);
+    await H(t, (n) => window.__hwNg.setDepth(n), DEPTH);
+    await H(t, (m) => window.__hwNg.runModel(m), model);
+    await waitIdle(t, 1800000);
+    const s = await status(t), L = s.last || {};
+    const c = L.coverage || {};
+    check(`${model} at ${p} um/px, ${DEPTH} plane(s), covers the whole field of view: ${c.covered}/${c.blocks} blocks of 64 x 64 covered exactly once, ${L.tiles}/${L.nTiles} tiles ` +
+      `(level ${L.level}, ${L.seconds && L.seconds.toFixed(0)} s, ${el()})`, !!(L.model === model && L.covers && c.complete && L.complete), `${s.status} | ${JSON.stringify(c)}`);
+    check(`${model}: no page errors`, t.errs.length === 0, t.errs.slice(0, 3).join(' ; '));
+    await t.page.screenshot({ path: path.join(OUT, `runtime_coverage_${model}.png`) });
+    await t.page.close();
+  }
+}
+
+console.log(fails ? `${fails} check(s) FAILED` : 'all checks passed', `(${el()})`);
+await browser.close(); srv.close();
+process.exit(fails ? 1 : 0);

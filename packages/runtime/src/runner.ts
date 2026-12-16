@@ -44,6 +44,8 @@ export interface JobResult {
   blocks: LabelBlock[];
   comps: Detection[];
   extra?: Record<string, Uint8Array>;
+  /** what the backend reported with its last computed tile (TileOutput.info) */
+  info?: Record<string, unknown>;
   /** tiles over the box, tiles run (or reused), tiles reused from the cache, tiles left out by the guards */
   nTiles: number;
   nUsed: number;
@@ -102,7 +104,7 @@ const now = (): number => (typeof performance !== 'undefined' ? performance.now(
 /** Run a job on a backend. Rejects with CancelledError as soon as `signal` aborts (the tile in flight finishes in the background). */
 export async function runJob(job: JobDescription, backend: Backend, o: RunOptions = {}): Promise<JobResult> {
   const t0 = now();
-  const { signal, cache = null, onProgress } = o;
+  const { signal, onProgress } = o;
   const limits: RunLimits = {
     maxResultBytes: o.maxResultBytes ?? DEFAULT_LIMITS.maxResultBytes,
     maxTiles: o.maxTiles ?? DEFAULT_LIMITS.maxTiles,
@@ -112,6 +114,7 @@ export async function runJob(job: JobDescription, backend: Backend, o: RunOption
   onProgress?.({ key: job.key, phase: 'prepare', done: 0, total: 0, cached: 0, seconds: 0 });
   const ctx = { ...(signal ? { signal } : {}), ...(o.say ? { say: o.say } : {}) };
   const prep = await raceCancel(backend.prepare(job, ctx), signal);
+  const cache = prep.caps.cacheable === false ? null : (o.cache ?? null);
   const tiles = tilesFor(job, prep, o.center);
   const planes = job.z.zB2 - job.z.zA2;
   const { use, skipped, reason } = guardTiles(tiles, planes, limits);
@@ -120,6 +123,7 @@ export async function runJob(job: JobDescription, backend: Backend, o: RunOption
   const comps: Detection[] = [];
   const tileMs: number[] = [];
   let extra: Record<string, Uint8Array> | undefined;
+  let info: Record<string, unknown> | undefined;
   let idBase = 0;
   let cached = 0;
   for (let i = 0; i < use.length; i++) {
@@ -141,6 +145,7 @@ export async function runJob(job: JobDescription, backend: Backend, o: RunOption
     else blocks.push({ x0, x1, y0, y1, z0: out.z0, z1: out.z1, lab: offsetIds(out.lab, out.n ? idBase : 0) });
     for (const c of out.objs ?? []) comps.push({ ...c });
     if (out.extra && prep.core === null) extra = out.extra;
+    if (out.info) info = out.info;
     idBase += out.n;
     onProgress?.({ key: job.key, phase: 'tile', done: i + 1, total: use.length, cached, tile: t, seconds: seconds() });
   }
@@ -149,6 +154,7 @@ export async function runJob(job: JobDescription, backend: Backend, o: RunOption
     blocks,
     comps,
     ...(extra ? { extra } : {}),
+    ...(info ? { info } : {}),
     nTiles: tiles.length,
     nUsed: use.length,
     cached,

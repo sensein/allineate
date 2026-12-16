@@ -74,6 +74,27 @@ describe('runJob', () => {
     expect(r.blocks).toHaveLength(1);
     expect(r.blocks[0]).toMatchObject({ y0: 0, y1: 40, x0: 0, x1: 70, z0: 3, z1: 4 });
   });
+  it('keeps what the backend reports, and never caches a backend that is not cacheable', async () => {
+    const b = fakeBackend();
+    const cache = new ByteLru<TileOutput>(1e9);
+    const nc: Backend = {
+      ...b,
+      async prepare(j) {
+        return {
+          ...(await b.prepare(j)),
+          caps: { id: 'py', gpu: false, worker: false, blend: 'crop', viewIndependent: false, cacheable: false },
+        };
+      },
+      async runTile(prep, j, t, ctx) {
+        return { ...(await b.runTile(prep, j, t, ctx)), info: { ep: { m: 'wasm' } } };
+      },
+    };
+    const r = await runJob(job([0, 100, 0, 200]), nc, { cache });
+    expect(r.info).toEqual({ ep: { m: 'wasm' } });
+    expect(cache.stats.entries).toBe(0);
+    await runJob(job([0, 100, 0, 200]), b, { cache });
+    expect(cache.stats.entries).toBe(2);
+  });
   it('cancels promptly between and during tiles; a re-run resumes from the cache', async () => {
     const b = fakeBackend({ ms: 40 });
     const cache = new ByteLru<TileOutput>(1e9);

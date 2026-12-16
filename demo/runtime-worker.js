@@ -23,7 +23,7 @@ function throwIfCancelled(signal) {
 import { GPUEngine, parseProgram } from "./engine.js";
 import { isHier as isHier2, parseHier } from "./hier.js";
 import { components3 } from "./instances.js";
-import { REF, refTile } from "./nd/nd-seg.js";
+import { REF, ndInfo, refTile } from "./nd/nd-seg.js";
 import { FAMILIES as FAMILIES2 } from "./route.js";
 import { adjustLogVol, labelVolume, recommendExposure, segRegion, segVolume } from "./seg.js";
 import { Slab, Zarr } from "./zarr.js";
@@ -385,11 +385,15 @@ var LocalBackends = class {
         const prog = await this.programs.get(job.model);
         const [Y0, Y1, X0, X1] = tile.read;
         const { zA2, zB2 } = job.z;
+        const t0 = performance.now();
         const r = await segVolume(vol, engine, prog, job.level, zA2, zB2, Y0, Y1, X0, X1, adjust, { halo: false });
+        const t1 = performance.now();
+        const info = () => ({ ms: { model: Math.round(t1 - t0), labels: Math.round(performance.now() - t1) } });
         if (job.output === "classes" || job.kind === "vessels") {
           const fam = FAMILIES2[String(P.family ?? job.model)];
           if (!fam) throw new Error(`no model family for ${job.model}`);
-          return { lab: cropToCore(u32(labelVolume(fam.kind, r)), tile.read, tile.core, r.nz), z0: zA2, z1: zA2 + r.nz, n: 0 };
+          const lab = cropToCore(u32(labelVolume(fam.kind, r)), tile.read, tile.core, r.nz);
+          return { lab, z0: zA2, z1: zA2 + r.nz, n: 0, info: info() };
         }
         const t3 = components3(r.out.seg, r.dims, r.ox, r.oy, r.w, r.h, r.nz, 0);
         return {
@@ -397,7 +401,8 @@ var LocalBackends = class {
           z0: zA2,
           z1: zA2 + r.nz,
           n: t3.n,
-          objs: keepObjects(t3.objs, tile, job)
+          objs: keepObjects(t3.objs, tile, job),
+          info: info()
         };
       }
     };
@@ -479,7 +484,8 @@ var LocalBackends = class {
         });
         const full = ves ? r.cls : r.lab;
         const objs = ves ? [] : keepObjects(r.objs ?? [], tile, job);
-        return { lab: cropToCore(u32(full), tile.read, tile.core, Z), z0: zA2, z1: zB2, n: ves ? 0 : r.n ?? 0, objs };
+        const info = ndInfo();
+        return { lab: cropToCore(u32(full), tile.read, tile.core, Z), z0: zA2, z1: zB2, n: ves ? 0 : r.n ?? 0, objs, info };
       }
     };
   }
