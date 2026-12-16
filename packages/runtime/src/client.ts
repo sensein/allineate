@@ -144,6 +144,11 @@ export class WorkerClient {
     return this.pending.size;
   }
 
+  /** the kinds of the requests in flight ('prepare', 'tile', ...), oldest first */
+  get inFlightOps(): string[] {
+    return [...this.pending.values()].map((p) => p.body.type);
+  }
+
   dispose(): void {
     this.fail(new Error('the runtime worker was closed'));
   }
