@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   axisIndex,
   imageSource,
+  inViewerSpace,
   isHwLayer,
   layerSourceUrl,
   removeLayers,
@@ -101,6 +102,22 @@ describe('layer list edits', () => {
     const one = restampSegSources([a, b], 'k3', 'BBB');
     expect(one.n).toBe(1);
     expect(one.layers[0]).toBe(a);
+  });
+});
+
+describe('annotation layers in the viewer space', () => {
+  const dims = { x: [2.5e-6, 'm'], y: [3.6e-6, 'm'], z: [2.5e-6, 'm'] } as ViewState['dimensions'];
+  it('local annotations without a transform get the viewer dimensions; anything else is left alone', () => {
+    expect(inViewerSpace({ type: 'annotation', name: 'a', source: 'local://annotations' }, dims).source).toEqual({
+      url: 'local://annotations',
+      transform: { outputDimensions: dims },
+    });
+    const own = { type: 'annotation', name: 'a', source: { url: 'local://annotations', transform: { outputDimensions: { x: [1, 'm'] } } } };
+    expect(inViewerSpace(own, dims)).toBe(own);
+    expect(inViewerSpace(image, dims)).toBe(image);
+    const remote = { type: 'annotation', name: 'r', source: 'precomputed://gs://b/ann' };
+    expect(inViewerSpace(remote, dims)).toBe(remote);
+    expect(inViewerSpace({ type: 'annotation', name: 'a', source: 'local://annotations' }, undefined).source).toBe('local://annotations');
   });
 });
 

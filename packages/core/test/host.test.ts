@@ -1,0 +1,266 @@
+// Page side of virtual volumes: the request handler, the worker message wiring, the slab volume, and the segmentation
+// store that regenerates a volume from the parameters in its id (shared links).
+import { describe, expect, it, vi } from 'vitest';
+import {
+  CLAIM,
+  SegmentationStore,
+  VolumeError,
+  VolumeHost,
+  claimRank,
+  encodeParams,
+  registerVolumeWorker,
+  replyText,
+  segInfo,
+  slabProvider,
+  type LabelBlock,
+  type SegBackend,
+  type SegParams,
+  type VolumeProvider,
+  type WorkerMessage,
+} from '../src/index.js';
+
+const geom = {
+  size: [128, 128, 16] as [number, number, number],
+  res: [1000, 1000, 1000] as [number, number, number],
+  vo: [10, 20, 0] as [number, number, number],
+};
+const fill = (v: number): VolumeProvider => ({
+  info: vi.fn(async () => segInfo(geom)),
+  chunk: vi.fn(async (_s, b) => new Uint32Array((b[1] - b[0]) * (b[3] - b[2]) * (b[5] - b[4])).fill(v)),
+});
+const host = (p: VolumeProvider | null, onError = vi.fn()) => new VolumeHost({ provider: () => p, claim: () => CLAIM.holds }, { onError });
+
+describe('VolumeHost.serve', () => {
+  it('answers info (cached) and chunks clipped to the volume', async () => {
+    const p = fill(4);
+    const h = host(p);
+    const i = await h.serve({ which: 'seg', id: 'X', path: 'info' });
+    expect(i.type).toBe('application/json');
+    expect(JSON.parse(replyText(i)).scales[0].voxel_offset).toEqual([10, 20, 0]);
+    const c = await h.serve({ which: 'seg', id: 'X', path: '0/74-202_20-84_0-16' }); // runs past the right edge (10 + 128 = 138)
+    expect(c.status).toBe(200);
+    expect(c.body.byteLength).toBe(64 * 64 * 16 * 4);
+    expect(vi.mocked(p.chunk).mock.calls[0]![1]).toEqual([74, 138, 20, 84, 0, 16]);
+    expect(p.info).toHaveBeenCalledTimes(1);
+    expect(h.stats.get('seg:X')).toEqual({ requests: 2, errors: 0 });
+  });
+  it('turns every failure into an error reply and a UI message; never bytes', async () => {
+    const onError = vi.fn();
+    const bad: VolumeProvider = { info: async () => segInfo(geom), chunk: async () => new Uint32Array(5) };
+    let r = await host(bad, onError).serve({ which: 'seg', id: 'X', path: '0/10-74_20-84_0-16' });
+    expect(r.status).toBe(502);
+    expect(onError).toHaveBeenLastCalledWith(expect.stringMatching(/^virtual volume request failed: .*expected 262144/));
+    const throws: VolumeProvider = { info: async () => segInfo(geom), chunk: async () => Promise.reject(new Error('out of memory')) };
+    r = await host(throws, onError).serve({ which: 'seg', id: 'X', path: '0/10-74_20-84_0-16' });
+    expect([r.status, replyText(r)]).toEqual([500, 'out of memory']);
+    const refuses: VolumeProvider = {
+      info: async () => segInfo(geom),
+      chunk: async () => Promise.reject(new VolumeError(403, 'needs approval')),
+    };
+    expect((await host(refuses).serve({ which: 'seg', id: 'X', path: '0/10-74_20-84_0-16' })).status).toBe(403);
+    expect((await host(null).serve({ which: 'seg', id: 'X', path: 'info' })).status).toBe(404);
+    expect((await host(fill(1)).serve({ which: 'seg', id: 'X', path: 'nonsense' })).status).toBe(404);
+    expect((await host(fill(1)).serve({ which: 'seg', id: 'X', path: '1/0-1_0-1_0-1' })).status).toBe(404);
+    expect((await host(fill(1)).serve({ which: 'seg', id: 'X', path: '0/500-564_0-64_0-16' })).status).toBe(404);
+    const infoFails: VolumeProvider = {
+      info: async () => Promise.reject(new Error('zarr unreachable')),
+      chunk: async () => new Uint32Array(0),
+    };
+    const h = host(infoFails);
+    expect((await h.serve({ which: 'seg', id: 'X', path: 'info' })).status).toBe(500);
+    expect(h.stats.get('seg:X')!.lastError).toBe('zarr unreachable');
+  });
+  it('answers the worker: claims, requests (body transferred) and error notices', async () => {
+    const listeners: ((ev: WorkerMessage) => void)[] = [];
+    const container = {
+      addEventListener: (_t: 'message', cb: (ev: WorkerMessage) => void) => listeners.push(cb),
+      removeEventListener: vi.fn(),
+    };
+    const h = new VolumeHost(
+      { provider: () => fill(9), claim: (w) => (w === 'seg' ? CLAIM.inLayers : CLAIM.none) },
+      { visible: () => true, focused: () => false },
+    );
+    const onNotice = vi.fn();
+    const stop = h.listen(container, onNotice);
+    const port = { postMessage: vi.fn() };
+    listeners[0]!({ data: { kind: 'hw-claim', v: 1, which: 'seg', id: 'X' }, ports: [port] });
+    expect(port.postMessage).toHaveBeenCalledWith({ kind: 'hw-claim-reply', v: 1, rank: CLAIM.inLayers, visible: true, focused: false });
+    listeners[0]!({ data: { kind: 'virtual', v: 1, which: 'seg', ids: 'X', path: 'info' }, ports: [port] });
+    await vi.waitFor(() => expect(port.postMessage).toHaveBeenCalledTimes(2));
+    const [reply, transfer] = port.postMessage.mock.calls[1]!;
+    expect(reply.status).toBe(200);
+    expect(transfer).toEqual([reply.body]);
+    listeners[0]!({ data: { kind: 'hw-volume-error', which: 'seg', id: 'X', status: 503, message: 'm' }, ports: [] });
+    expect(onNotice).toHaveBeenCalledWith(expect.objectContaining({ status: 503 }));
+    listeners[0]!({ data: 'junk', ports: [] });
+    stop();
+    expect(container.removeEventListener).toHaveBeenCalled();
+  });
+  it('requests wait until the page has started (a shared link restores layers before the page exists), and claims do not', async () => {
+    let started!: () => void;
+    const ready = new Promise<void>((r) => (started = r));
+    const p = fill(2);
+    const h = new VolumeHost({ provider: () => p, claim: () => CLAIM.inLayers }, { ready });
+    const r = h.serve({ which: 'seg', id: 'X', path: 'info' });
+    await new Promise((res) => setTimeout(res, 20));
+    expect(p.info).not.toHaveBeenCalled();
+    expect(h.claimReply('seg', 'X').rank).toBe(CLAIM.inLayers);
+    started();
+    expect((await r).status).toBe(200);
+  });
+  it('a page that never finishes starting answers 503, and later requests are served once it does', async () => {
+    vi.useFakeTimers();
+    try {
+      let started!: () => void;
+      const h = new VolumeHost(
+        { provider: () => fill(2), claim: () => CLAIM.holds },
+        { ready: new Promise<void>((r) => (started = r)), readyTimeoutMs: 1000 },
+      );
+      const r = h.serve({ which: 'seg', id: 'X', path: 'info' });
+      await vi.advanceTimersByTimeAsync(1001);
+      expect([(await r).status, replyText(await r)]).toEqual([503, 'this page did not finish starting within 1 s']);
+      started();
+      expect((await h.serve({ which: 'seg', id: 'X', path: 'info' })).status).toBe(200);
+      const broken = new VolumeHost(
+        { provider: () => fill(2), claim: () => CLAIM.holds },
+        { ready: Promise.reject(new Error('no registry')) },
+      );
+      expect(replyText(await broken.serve({ which: 'seg', id: 'X', path: 'info' }))).toBe('this page failed to start: no registry');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('claim rank of a page', () => {
+    const urls = ['precomputed://http://h/virtual/seg/X.k1'];
+    expect(claimRank('seg', 'X', { holds: true, urls: [], canCompute: false })).toBe(CLAIM.holds);
+    expect(claimRank('seg', 'X.k2', { holds: false, urls, canCompute: false })).toBe(CLAIM.inLayers);
+    expect(claimRank('seg', 'Y', { holds: false, urls, canCompute: false })).toBe(CLAIM.none);
+    expect(claimRank('slab', 'a+b', { holds: false, urls, canCompute: true })).toBe(CLAIM.canCompute);
+  });
+});
+
+describe('slab volume', () => {
+  it('info from the pyramid, chunks as uint16 counts from log crops', async () => {
+    const crop = vi.fn(async (_l: number, z0: number, z1: number, y0: number, y1: number, x0: number, x1: number) =>
+      new Float32Array((z1 - z0) * (y1 - y0) * (x1 - x0)).fill(Math.log(11)),
+    );
+    const p = slabProvider(async () => ({ levels: [{ sp: [3, 2, 2], shape: [40, 300, 500] }], crop }));
+    const h = new VolumeHost({ provider: () => p, claim: () => CLAIM.canCompute });
+    const r = await h.serve({ which: 'slab', id: 'a+b', path: '0/384-512_256-384_32-64' });
+    expect(crop).toHaveBeenCalledWith(0, 32, 40, 256, 300, 384, 500); // clipped to the level shape
+    expect(r.body.byteLength).toBe(116 * 44 * 8 * 2);
+    expect(new Uint16Array(r.body)[0]).toBe(10);
+  });
+});
+
+describe('segmentation store: regeneration from a link', () => {
+  type P = SegParams & { level: number };
+  const blocks = (v: number): LabelBlock[] => [{ x0: 0, x1: 4, y0: 0, y1: 4, z0: 0, z1: 1, lab: new Uint32Array(16).fill(v) }];
+  const backend = (o: Partial<SegBackend<P>> = {}): SegBackend<P> => ({
+    geometry: vi.fn(async () => ({
+      size: [4, 4, 1] as [number, number, number],
+      res: [1, 1, 1] as [number, number, number],
+      vo: [2, 0, 0] as [number, number, number],
+    })),
+    compute: vi.fn(async () => blocks(8)),
+    ...o,
+  });
+  const box = '0/0-6_0-4_0-1';
+  const serve = (s: SegmentationStore<P>, id: string, path = box) =>
+    new VolumeHost({ provider: (_w, i) => s.provider(i), claim: () => CLAIM.holds }).serve({ which: 'seg', id, path });
+
+  it('a computed result is served from memory under its parameter id, at the voxel offset', async () => {
+    const b = backend();
+    const s = new SegmentationStore<P>(b, 'https://h/allineate/');
+    const url = s.put({ kind: 'cells', level: 2 }, blocks(5));
+    const id = encodeParams({ kind: 'cells', level: 2 });
+    expect(url).toBe(`precomputed://https://h/allineate/virtual/seg/${id}`);
+    expect(s.holds(id + '.k1')).toBe(true);
+    const r = await serve(s, id + '.k1');
+    expect(r.body.byteLength).toBe(4 * 4 * 4); // x 0-6 clipped to the volume (offset 2, size 4)
+    expect(new Set(new Uint32Array(r.body))).toEqual(new Set([5]));
+    expect(b.compute).not.toHaveBeenCalled();
+  });
+  it('kinds the page renders itself (painted labels) are served from `render`, never computed or kept', async () => {
+    const render = vi.fn((p: P, bx: number[]) =>
+      p.kind === 'trace' ? new Uint32Array((bx[1]! - bx[0]!) * (bx[3]! - bx[2]!) * (bx[5]! - bx[4]!)).fill(3) : null,
+    );
+    const b = backend({ render });
+    const s = new SegmentationStore<P>(b, 'https://h/');
+    const r = await serve(s, encodeParams({ kind: 'trace', level: 1 }) + '.r7');
+    expect([r.status, new Set(new Uint32Array(r.body))]).toEqual([200, new Set([3])]);
+    expect(render.mock.calls[0]![1]).toEqual([2, 6, 0, 4, 0, 1]); // clipped, global voxels
+    expect(b.compute).not.toHaveBeenCalled();
+    expect(s.holds(encodeParams({ kind: 'trace', level: 1 }))).toBe(false);
+    expect(new Set(new Uint32Array((await serve(s, encodeParams({ kind: 'cells', level: 1 }))).body))).toEqual(new Set([8]));
+  });
+  it('a volume this page did not compute is regenerated once from its id, however many chunks are asked at once', async () => {
+    const onRegenerate = vi.fn();
+    const b = backend({ onRegenerate });
+    const s = new SegmentationStore<P>(b, 'https://h/');
+    const id = encodeParams({ kind: 'cells', level: 1 });
+    const rs = await Promise.all([serve(s, id), serve(s, id), serve(s, id + '.zz')]);
+    expect(rs.map((r) => r.status)).toEqual([200, 200, 200]);
+    expect(b.compute).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(b.compute).mock.calls[0]![0]).toEqual({ kind: 'cells', level: 1 });
+    expect(onRegenerate).toHaveBeenCalledTimes(1);
+  });
+  it('a link carrying code waits for approval: 403 (not empty labels), then runs once allowed', async () => {
+    let ok = false;
+    const onBlocked = vi.fn();
+    const b = backend({ allowed: () => ok, onBlocked });
+    const s = new SegmentationStore<P>(b, 'https://h/');
+    const id = encodeParams({ kind: 'py', level: 0, code: 'print(1)' });
+    const r = await serve(s, id);
+    expect(r.status).toBe(403);
+    expect(replyText(r)).toMatch(/approve/);
+    expect(onBlocked).toHaveBeenCalledWith(id, expect.objectContaining({ kind: 'py' }));
+    expect((await serve(s, id, 'info')).status).toBe(200); // geometry needs no code
+    ok = true;
+    expect((await serve(s, id + '.k2')).status).toBe(200);
+  });
+  it('a failed run is reported (not retried per chunk) until invalidated', async () => {
+    const b = backend({ compute: vi.fn(async () => Promise.reject(new Error('no WebGPU'))) });
+    const s = new SegmentationStore<P>(b, 'https://h/');
+    const id = encodeParams({ kind: 'cells', level: 0 });
+    expect(replyText(await serve(s, id))).toBe('no WebGPU');
+    expect((await serve(s, id)).status).toBe(500);
+    expect(b.compute).toHaveBeenCalledTimes(1);
+    expect(s.invalidate(id)).toEqual([id]);
+    await serve(s, id);
+    expect(b.compute).toHaveBeenCalledTimes(2);
+  });
+  it('keeps the last five results; an older one is regenerated when asked again', async () => {
+    const b = backend();
+    const s = new SegmentationStore<P>(b, 'https://h/');
+    const ids = [0, 1, 2, 3, 4, 5].map((level) => SegmentationStore.idOf({ kind: 'cells', level }));
+    ids.forEach((_, level) => s.put({ kind: 'cells', level }, blocks(level)));
+    expect(s.holds(ids[0]!)).toBe(false);
+    expect(s.results.size).toBe(5);
+    await serve(s, ids[0]!);
+    expect(b.compute).toHaveBeenCalledTimes(1);
+  });
+  it('not a segmentation id: 404', async () => {
+    const s = new SegmentationStore<P>(backend(), 'https://h/');
+    expect((await serve(s, 'garbage!', 'info')).status).toBe(404);
+    expect((await serve(s, encodeParams([1, 2]), 'info')).status).toBe(404);
+    expect(() => SegmentationStore.paramsOf(encodeParams({ nokind: 1 }))).toThrow();
+  });
+});
+
+describe('worker registration', () => {
+  it('reloads once when a page opened from a link is not controlled yet', async () => {
+    const reload = vi.fn();
+    const c = { register: vi.fn(async () => ({})), ready: Promise.resolve({}), controller: null };
+    expect(await registerVolumeWorker(c, '/sw.js', { shouldReload: () => true, reload })).toBe(true);
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(await registerVolumeWorker({ ...c, controller: {} }, '/sw.js', { shouldReload: () => true, reload })).toBe(true);
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(
+      await registerVolumeWorker({ ...c, register: async () => Promise.reject(new Error('insecure')) }, '/sw.js', {
+        shouldReload: () => true,
+        reload,
+      }),
+    ).toBe(false);
+  });
+});

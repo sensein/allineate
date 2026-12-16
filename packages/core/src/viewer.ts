@@ -1,0 +1,265 @@
+// The one place that touches Neuroglancer internals. Everything else (ng-hook.js, the shell, later the app) reads the
+// view and changes layers through ViewerCore. The viewer is typed structurally (NgViewerLike), so the adapter is tested
+// in node with a fake viewer; the Playwright tests (demo/test/viewer_core_test.mjs) run it against the real build.
+import { fovFromProbes, fovFromState, type Fov, type PanelSize } from './fov.js';
+import { inViewerSpace, isHwLayer, removeLayers, upsertLayer, type LayerSpec } from './layers.js';
+import { cloneState, viewKey, type ViewState } from './view.js';
+
+/** Neuroglancer's NullarySignal: add() returns a function that removes the handler. */
+export interface SignalLike {
+  add(cb: () => void): () => unknown;
+}
+export interface UserLayerLike {
+  selectionState?: Record<string, unknown>;
+  initializeSelectionState?(state: Record<string, unknown>): void;
+  displayState?: { selectedAlpha?: { value: number } };
+}
+export interface ManagedLayerLike {
+  name: string;
+  layer: UserLayerLike | null;
+}
+export interface RectLike {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+export interface PanelLike {
+  element?: { getBoundingClientRect(): RectLike; dispatchEvent?(ev: Event): boolean } | null;
+}
+/** The parts of Neuroglancer's `Viewer` (window.viewer) the core uses. */
+export interface NgViewerLike {
+  state: { toJSON(): unknown; changed: SignalLike };
+  layerSpecification: { restoreState(layers: unknown): void };
+  layerManager: { managedLayers: readonly ManagedLayerLike[]; layersChanged?: SignalLike };
+  mouseState: { active?: boolean; setActive(v: boolean): void; position: ArrayLike<number> };
+  display: { panels: Iterable<PanelLike> };
+  /** the view's display dimensions (put back after a layer-list restore) */
+  navigationState?: { pose: { displayDimensions: { restoreState(names: unknown): void } } };
+  /** the global coordinate space; empty for a moment while the layer list is rebuilt */
+  coordinateSpace?: { value: { names: readonly string[] }; changed: SignalLike };
+}
+
+export interface SettledOptions {
+  /** quiet time after the last change (ms) */
+  delayMs?: number;
+  /** layers whose appearance or removal is not a view change (default: the app's own `hwseg ...` layers) */
+  ignoreLayer?: (name: string) => boolean;
+  /** while this returns false, changes are not tracked at all */
+  enabled?: () => boolean;
+  /** called at each change, before the quiet time starts */
+  onChange?: () => void;
+}
+export interface SettledHandle {
+  dispose(): void;
+  /** take the current view as the settled one (e.g. after a run started from it) */
+  rebase(): void;
+}
+
+export interface ViewerCore {
+  readonly viewer: NgViewerLike;
+  /** the view state as Neuroglancer serializes it */
+  state(): ViewState;
+  /** a copy of the layer list */
+  layers(): LayerSpec[];
+  /**
+   * Replace the layer list (a list, or a function of a copy of the current one). Only the layer list is restored: view,
+   * layout and display dimensions are never reset. Returns false when nothing changed.
+   */
+  setLayers(next: readonly LayerSpec[] | ((cur: LayerSpec[]) => readonly LayerSpec[] | void)): boolean;
+  /** add a layer at the end, replacing one of the same name */
+  addLayer(spec: LayerSpec): boolean;
+  /** remove layers by name or predicate; returns how many were removed */
+  removeLayer(which: string | ((l: LayerSpec) => boolean)): number;
+  /** selected-segment opacity of every segmentation layer; returns how many layers took it */
+  setSelectedAlpha(alpha: number): number;
+  /** field of view of the first cross-section panel (from the state; hover probing only as a fallback) */
+  getFov(): Promise<Fov>;
+  /** call `cb` once the view stopped changing for `delayMs` (position, zoom, layout, the person's layers) */
+  onViewSettled(cb: (state: ViewState) => void, options?: SettledOptions): SettledHandle;
+  dispose(): void;
+}
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/**
+ * Neuroglancer keeps a hover (selection) state per layer and reads it for every layer whenever the mouse is active over a
+ * view. A layer gets that state only when its initialization completes, and the layer list is restored in two passes
+ * (create and add every layer, then initialize them), so an active mouse during a restore reads a layer without one:
+ * "Cannot set properties of undefined (setting 'localPositionValid')" and from then on "Cannot read properties of
+ * undefined (reading 'generation')". The core deactivates the mouse for the restore (it reactivates on the next move) and
+ * gives any layer still missing it an initial selection state.
+ */
+export function ensureSelectionStates(layers: readonly ManagedLayerLike[]): number {
+  let n = 0;
+  for (const ml of layers) {
+    const l = ml.layer;
+    if (l && l.selectionState === undefined && typeof l.initializeSelectionState === 'function') {
+      const s: Record<string, unknown> = {};
+      l.initializeSelectionState(s);
+      l.selectionState = s;
+      n++;
+    }
+  }
+  return n;
+}
+
+export function createViewerCore(viewer: NgViewerLike): ViewerCore {
+  const disposers: (() => unknown)[] = [];
+  const patch = () => ensureSelectionStates(viewer.layerManager.managedLayers);
+  if (viewer.layerManager.layersChanged) disposers.push(viewer.layerManager.layersChanged.add(patch));
+
+  const quietMouse = () => {
+    try {
+      viewer.mouseState.setActive(false);
+    } catch {
+      /* older builds */
+    }
+  };
+  const state = () => viewer.state.toJSON() as ViewState;
+  const layers = () => cloneState(state().layers ?? []);
+
+  function setLayers(next: readonly LayerSpec[] | ((cur: LayerSpec[]) => readonly LayerSpec[] | void)): boolean {
+    const st = state();
+    const cur = cloneState(st.layers ?? []);
+    const before = JSON.stringify(cur);
+    const had = new Set(cur.map((l) => l.name));
+    const edited = typeof next === 'function' ? (next(cur) ?? cur) : next;
+    // new annotation layers live in the viewer's own coordinate space, so adding or removing them never moves the view
+    const out = edited.map((l) => (had.has(l.name) ? l : inViewerSpace(l, st.dimensions)));
+    const text = JSON.stringify(out);
+    if (text === before) return false;
+    patch();
+    quietMouse();
+    viewer.layerSpecification.restoreState(JSON.parse(text));
+    patch();
+    if (Array.isArray(st.displayDimensions)) keepDisplayDims(st.displayDimensions);
+    return true;
+  }
+
+  // Rebuilding the layer list empties the global coordinate space for a moment, and Neuroglancer then falls back to its
+  // default display dimensions (the first three: t, z, y on a zarr strip). Put the view's own back once the space has them.
+  let ddWatch: (() => void) | null = null;
+  function keepDisplayDims(dd: readonly string[]) {
+    ddWatch?.();
+    const pd = viewer.navigationState?.pose.displayDimensions;
+    const cs = viewer.coordinateSpace;
+    if (!pd || !cs) return;
+    const t0 = Date.now();
+    const fix = (): boolean => {
+      const names = Array.from(cs.value.names);
+      if (!dd.every((n) => names.includes(n))) return Date.now() - t0 > 30_000; // not all back yet (give up after 30 s)
+      if (JSON.stringify(state().displayDimensions) !== JSON.stringify(dd)) pd.restoreState([...dd]);
+      return true;
+    };
+    if (fix()) return;
+    const off = cs.changed.add(() => {
+      if (fix()) stop();
+    });
+    const stop = () => {
+      off();
+      ddWatch = null;
+    };
+    ddWatch = stop;
+  }
+
+  function panel(): PanelLike & { element: NonNullable<PanelLike['element']> } {
+    for (const p of viewer.display.panels)
+      if (p.element && p.element.getBoundingClientRect().width > 100)
+        return p as PanelLike & { element: NonNullable<PanelLike['element']> };
+    throw new Error('no cross-section panel');
+  }
+
+  async function getFov(): Promise<Fov> {
+    const p = panel();
+    const r = p.element.getBoundingClientRect();
+    const size: PanelSize = { width: r.width, height: r.height };
+    const f = fovFromState(state(), size);
+    if (f) return f;
+    // fallback (the x-y plane is not displayed as the first two dimensions): hover just inside the corners and extrapolate
+    const at = async (fx: number, fy: number) => {
+      patch();
+      p.element.dispatchEvent?.(
+        new MouseEvent('mousemove', { clientX: r.left + fx * r.width, clientY: r.top + fy * r.height, bubbles: true }),
+      );
+      await sleep(120);
+      return Array.from(viewer.mouseState.position);
+    };
+    try {
+      const c = await at(0.5, 0.5);
+      const a = await at(0.02, 0.02);
+      const b = await at(0.98, 0.98);
+      return fovFromProbes(c, a, b, size, 0.02);
+    } finally {
+      quietMouse();
+    }
+  }
+
+  function onViewSettled(cb: (s: ViewState) => void, o: SettledOptions = {}): SettledHandle {
+    const ignore = o.ignoreLayer ?? isHwLayer;
+    const delay = o.delayMs ?? 600;
+    let last = viewKey(state(), ignore);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const remove = viewer.state.changed.add(() => {
+      if (o.enabled && !o.enabled()) return;
+      const k = viewKey(state(), ignore);
+      if (k === last) return;
+      last = k;
+      clearTimeout(timer);
+      o.onChange?.();
+      timer = setTimeout(() => cb(state()), delay);
+    });
+    const h: SettledHandle = {
+      dispose: () => {
+        remove();
+        clearTimeout(timer);
+      },
+      rebase: () => {
+        last = viewKey(state(), ignore);
+      },
+    };
+    disposers.push(h.dispose);
+    return h;
+  }
+
+  return {
+    viewer,
+    state,
+    layers,
+    setLayers,
+    addLayer: (spec) => setLayers((cur) => upsertLayer(cur, spec)),
+    removeLayer(which) {
+      let n = 0;
+      setLayers((cur) => {
+        const out = removeLayers(cur, which);
+        n = cur.length - out.length;
+        return out;
+      });
+      return n;
+    },
+    setSelectedAlpha(alpha) {
+      const a = Math.max(0, Math.min(1, +alpha));
+      let n = 0;
+      for (const ml of viewer.layerManager.managedLayers) {
+        const sa = ml.layer?.displayState?.selectedAlpha;
+        if (sa) {
+          sa.value = a;
+          n++;
+        }
+      }
+      return n;
+    },
+    getFov,
+    onViewSettled,
+    dispose() {
+      ddWatch?.();
+      for (const d of disposers.splice(0)) d();
+    },
+  };
+}
+
+/** Wait until Neuroglancer has created `window.viewer`. */
+export async function waitForViewer(w: { viewer?: unknown } = globalThis as { viewer?: unknown }, intervalMs = 100): Promise<NgViewerLike> {
+  while (!w.viewer) await sleep(intervalMs);
+  return w.viewer as NgViewerLike;
+}

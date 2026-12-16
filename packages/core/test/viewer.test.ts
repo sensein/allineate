@@ -1,0 +1,300 @@
+// The viewer adapter against a fake Neuroglancer viewer that reproduces the parts that matter: the two-pass layer-list
+// restore (create + add every layer, then initialize them) and the hover state that reads every layer's selection state
+// whenever the mouse is active (LayerSelectedValues.update in neuroglancer/src/layer/index.ts).
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  cloneState,
+  createViewerCore,
+  ensureSelectionStates,
+  ngStateVirtual,
+  segLayer,
+  type LayerSpec,
+  type ManagedLayerLike,
+  type ViewState,
+} from '../src/index.js';
+
+class Signal {
+  private readonly handlers = new Set<() => void>();
+  add(cb: () => void) {
+    this.handlers.add(cb);
+    return () => this.handlers.delete(cb);
+  }
+  dispatch() {
+    for (const h of [...this.handlers]) h();
+  }
+}
+
+interface FakeLayer {
+  selectionState?: Record<string, unknown>;
+  initializeSelectionState(s: Record<string, unknown>): void;
+  displayState: { selectedAlpha?: { value: number } };
+}
+
+function fakeViewer(initial: ViewState) {
+  const st = cloneState(initial);
+  const changed = new Signal();
+  const layersChanged = new Signal();
+  const managed: (ManagedLayerLike & { layer: FakeLayer; spec: LayerSpec })[] = [];
+  const errors: string[] = [];
+  const mouse = {
+    active: false,
+    position: [0, 0, 0] as number[],
+    setActive(v: boolean) {
+      this.active = v;
+      hover();
+    },
+  };
+  // what Neuroglancer does on a layer-list or mouse change while the mouse is active: reset every layer's selection state
+  function hover() {
+    if (!mouse.active) return;
+    for (const ml of managed) {
+      try {
+        const s = ml.layer.selectionState as Record<string, unknown>;
+        s.localPositionValid = false;
+        s.generation = 1;
+      } catch (e) {
+        errors.push((e as Error).message);
+        throw e;
+      }
+    }
+  }
+  layersChanged.add(hover); // registered at viewer construction, before anything the core adds
+  const make = (spec: LayerSpec) => ({
+    name: spec.name,
+    spec,
+    layer: {
+      initializeSelectionState: (s: Record<string, unknown>) => void (s.generation = -1),
+      displayState: spec.type === 'segmentation' ? { selectedAlpha: { value: 0.5 } } : {},
+    } as FakeLayer,
+  });
+  const viewer = {
+    state: {
+      toJSON: () => ({ ...cloneState(st), layers: managed.map((m) => cloneState(m.spec)) }),
+      changed,
+      restoreState: vi.fn(),
+      reset: vi.fn(),
+    },
+    layerSpecification: {
+      restoreState: vi.fn((specs: LayerSpec[]) => {
+        managed.length = 0;
+        layersChanged.dispatch();
+        const added = specs.map(make);
+        for (const ml of added) {
+          managed.push(ml); // pass 1: added without a selection state
+          layersChanged.dispatch();
+        }
+        for (const ml of added) {
+          ml.layer.selectionState = {}; // pass 2: initializationDone()
+          ml.layer.initializeSelectionState(ml.layer.selectionState);
+        }
+        changed.dispatch();
+      }),
+    },
+    layerManager: { managedLayers: managed, layersChanged },
+    mouseState: mouse,
+    display: {
+      panels: [{ element: { getBoundingClientRect: () => ({ left: 10, top: 20, width: 800, height: 600 }), dispatchEvent: vi.fn() } }],
+    },
+  };
+  return {
+    viewer,
+    st,
+    errors,
+    mouse,
+    move(pos: number[]) {
+      st.position = pos;
+      changed.dispatch();
+    },
+  };
+}
+
+const sp = [3.625, 2.56, 2.56];
+const initial = () => ngStateVirtual(['a', 'b'], { sp }, { cx: 5000, cy: 4000, z: 30, p: 12 }, false, 'http://h/');
+
+describe('layer list: never resets the view, survives an active mouse', () => {
+  it('a raw layer-list restore with the mouse active hits the hover error (what the core prevents)', () => {
+    const f = fakeViewer(initial());
+    f.viewer.layerSpecification.restoreState(initial().layers);
+    f.mouse.active = true;
+    expect(() => f.viewer.layerSpecification.restoreState([...initial().layers, segLayer('hwseg s', 'precomputed://x', 0.5)])).toThrow();
+    expect(f.errors[0]).toMatch(/undefined/);
+  });
+  it('setLayers deactivates the mouse for the restore and only restores the layer list', () => {
+    const f = fakeViewer(initial());
+    const core = createViewerCore(f.viewer);
+    core.setLayers(initial().layers);
+    const before = core.state();
+    for (let i = 0; i < 20; i++) {
+      f.mouse.active = true; // the person keeps hovering between writes
+      core.addLayer(segLayer(`hwseg s${i % 3}`, `precomputed://http://h/virtual/seg/X${i}`, 0.5));
+      core.addLayer({ type: 'annotation', name: 'hwseg detections', annotations: [] });
+      if (i % 4 === 3) expect(core.removeLayer('hwseg detections')).toBe(1);
+    }
+    expect(f.errors).toEqual([]);
+    expect(f.viewer.state.restoreState).not.toHaveBeenCalled();
+    expect(f.viewer.state.reset).not.toHaveBeenCalled();
+    const after = core.state();
+    for (const k of ['position', 'crossSectionScale', 'layout', 'displayDimensions', 'dimensions'] as const)
+      expect(after[k]).toEqual(before[k]);
+    expect(core.layers().map((l) => l.name)).toEqual(['slab (2 strips, stitched)', 'hwseg s2', 'hwseg s0', 'hwseg s1']);
+  });
+  it('function form gets a copy (in-place edits are fine) and an unchanged list is not restored', () => {
+    const f = fakeViewer(initial());
+    const core = createViewerCore(f.viewer);
+    core.setLayers(initial().layers);
+    const n = f.viewer.layerSpecification.restoreState.mock.calls.length;
+    expect(core.setLayers((cur) => cur)).toBe(false);
+    expect(
+      core.setLayers((cur) => {
+        cur[0]!.shaderControls = { lo: 1 };
+      }),
+    ).toBe(true);
+    expect(f.viewer.layerSpecification.restoreState.mock.calls.length).toBe(n + 1);
+    expect(core.layers()[0]!.shaderControls).toEqual({ lo: 1 });
+  });
+  it('a new local annotation layer gets the viewer dimensions; existing layers are kept as they are', () => {
+    const f = fakeViewer(initial());
+    const core = createViewerCore(f.viewer);
+    core.setLayers([...initial().layers, { type: 'annotation', name: 'mine', source: 'local://annotations' }]);
+    expect(core.layers()[1]!.source).toEqual({ url: 'local://annotations', transform: { outputDimensions: initial().dimensions } });
+    f.viewer.layerManager.managedLayers[1]!.spec.source = 'local://annotations'; // the person's own layer, as Neuroglancer has it
+    core.addLayer({ type: 'annotation', name: 'hwseg x', source: { url: 'local://annotations' } });
+    expect(core.layers().map((l) => l.source)).toEqual([
+      initial().layers[0]!.source,
+      'local://annotations',
+      { url: 'local://annotations', transform: { outputDimensions: initial().dimensions } },
+    ]);
+  });
+  it("puts the view's display dimensions back once the coordinate space has them again (zarr strips: t, z, y, x)", () => {
+    const zarr: ViewState = {
+      ...initial(),
+      dimensions: { t: [1, ''], z: [2.5e-6, 'm'], y: [3.6e-6, 'm'], x: [2.5e-6, 'm'] },
+      displayDimensions: ['x', 'y', 'z'],
+      position: [0, 10, 20, 30],
+    };
+    const f = fakeViewer(zarr);
+    const cs = { value: { names: ['t', 'z', 'y', 'x'] as string[] }, changed: new Signal() };
+    const pd = { restoreState: vi.fn((dd: string[]) => void (f.st.displayDimensions = dd)) };
+    const restore = f.viewer.layerSpecification.restoreState.getMockImplementation()!;
+    f.viewer.layerSpecification.restoreState.mockImplementation((specs: LayerSpec[]) => {
+      cs.value.names = []; // Neuroglancer: the global coordinate space is empty while layers are re-created ...
+      f.st.displayDimensions = ['t', 'z', 'y']; // ... and the display dimensions fall back to the first three
+      restore(specs);
+    });
+    const core = createViewerCore({ ...f.viewer, coordinateSpace: cs, navigationState: { pose: { displayDimensions: pd } } });
+    core.addLayer({ type: 'annotation', name: 'hwseg a', source: 'local://annotations' });
+    expect(core.state().displayDimensions).toEqual(['t', 'z', 'y']);
+    cs.value.names = ['t', 'z', 'y', 'x'];
+    cs.changed.dispatch();
+    expect(core.state().displayDimensions).toEqual(['x', 'y', 'z']);
+    expect(pd.restoreState).toHaveBeenCalledTimes(1);
+    cs.changed.dispatch(); // the watch ended
+    expect(pd.restoreState).toHaveBeenCalledTimes(1);
+  });
+  it('gives layers without a selection state an initial one', () => {
+    const ml = [
+      { name: 'a', layer: { initializeSelectionState: (s: Record<string, unknown>) => void (s.generation = -1) } as FakeLayer },
+      { name: 'b', layer: null },
+    ];
+    expect(ensureSelectionStates(ml)).toBe(1);
+    expect(ml[0]!.layer!.selectionState).toEqual({ generation: -1 });
+    expect(ensureSelectionStates(ml)).toBe(0);
+  });
+  it('segment opacity goes to every segmentation layer', () => {
+    const f = fakeViewer(initial());
+    const core = createViewerCore(f.viewer);
+    core.setLayers([...initial().layers, segLayer('hwseg a', 'precomputed://a', 0.5), segLayer('hwseg b', 'precomputed://b', 0.5)]);
+    expect(core.setSelectedAlpha(1.7)).toBe(2);
+    expect(f.viewer.layerManager.managedLayers.map((m) => (m.layer as FakeLayer).displayState.selectedAlpha?.value)).toEqual([
+      undefined,
+      1,
+      1,
+    ]);
+  });
+});
+
+describe('field of view', () => {
+  it('comes from the state and the first wide panel', async () => {
+    const f = fakeViewer(initial());
+    const core = createViewerCore(f.viewer);
+    const fov = await core.getFov();
+    expect(fov.w).toBe(800);
+    expect(fov.br[0]! - fov.tl[0]!).toBeCloseTo((12 / 2.56) * 800, 9);
+    expect(f.viewer.display.panels[0]!.element.dispatchEvent).not.toHaveBeenCalled();
+  });
+  it('falls back to hover probes when the x-y plane is not the displayed one, then quiets the mouse', async () => {
+    const f = fakeViewer({ ...initial(), displayDimensions: ['x', 'z', 'y'] });
+    const core = createViewerCore(f.viewer);
+    vi.stubGlobal(
+      'MouseEvent',
+      class {
+        constructor(
+          readonly type: string,
+          readonly init: { clientX: number; clientY: number },
+        ) {}
+      },
+    );
+    f.viewer.display.panels[0]!.element.dispatchEvent.mockImplementation((ev: { init: { clientX: number; clientY: number } }) => {
+      f.mouse.active = true;
+      f.mouse.position = [ev.init.clientX, ev.init.clientY, 7];
+      return true;
+    });
+    const fov = await core.getFov();
+    vi.unstubAllGlobals();
+    expect(fov.tl[0]).toBeCloseTo(10, 6);
+    expect(fov.br[1]).toBeCloseTo(620, 6);
+    expect(f.mouse.active).toBe(false);
+  });
+  it('throws without a usable panel', async () => {
+    const f = fakeViewer(initial());
+    f.viewer.display.panels = [];
+    await expect(createViewerCore(f.viewer).getFov()).rejects.toThrow('no cross-section panel');
+  });
+});
+
+describe('view settled', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+  it('fires once after the view stops moving; result-layer writes do not count', () => {
+    const f = fakeViewer(initial());
+    const core = createViewerCore(f.viewer);
+    core.setLayers(initial().layers);
+    const cb = vi.fn();
+    const onChange = vi.fn();
+    core.onViewSettled(cb, { delayMs: 600, onChange });
+    for (let i = 0; i < 5; i++) {
+      f.move([5000 + i, 4000, 30]);
+      vi.advanceTimersByTime(200);
+    }
+    expect(cb).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(600);
+    expect(cb).toHaveBeenCalledTimes(1);
+    expect(cb.mock.calls[0]![0].position).toEqual([5004, 4000, 30]);
+    expect(onChange).toHaveBeenCalledTimes(5);
+    core.addLayer(segLayer('hwseg r', 'precomputed://r', 0.5));
+    vi.advanceTimersByTime(2000);
+    expect(cb).toHaveBeenCalledTimes(1);
+    core.addLayer({ type: 'annotation', name: 'my notes' }); // the person's own layers do count
+    vi.advanceTimersByTime(700);
+    expect(cb).toHaveBeenCalledTimes(2);
+  });
+  it('enabled gate, rebase and dispose', () => {
+    const f = fakeViewer(initial());
+    const core = createViewerCore(f.viewer);
+    let on = false;
+    const cb = vi.fn();
+    const h = core.onViewSettled(cb, { delayMs: 100, enabled: () => on });
+    f.move([1, 2, 3]);
+    vi.advanceTimersByTime(500);
+    expect(cb).not.toHaveBeenCalled();
+    on = true;
+    h.rebase();
+    f.viewer.state.changed.dispatch(); // nothing moved since the rebase
+    vi.advanceTimersByTime(500);
+    expect(cb).not.toHaveBeenCalled();
+    f.move([1, 2, 4]);
+    h.dispose();
+    vi.advanceTimersByTime(500);
+    expect(cb).not.toHaveBeenCalled();
+  });
+});

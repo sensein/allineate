@@ -17,6 +17,7 @@ const MODULES = {
   'packages/runtime/src/plan.ts': 'demo/plan.js',
   'packages/annotate/src/trace.ts': 'demo/trace.js',
   'packages/core/src/ng-state.ts': 'demo/ng-state.js',
+  'packages/core/src/index.ts': 'demo/core.js',
 };
 
 const DEMO = path.join(ROOT, 'demo');

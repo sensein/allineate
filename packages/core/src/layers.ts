@@ -1,5 +1,6 @@
 // Layer specifications (the JSON Neuroglancer keeps in `state.layers`) and pure edits of a layer list. The viewer adapter
 // (viewer.ts) applies an edited list without touching the view; nothing here reads or writes the viewer.
+import type { Dimensions } from './view.js';
 
 /** A data source as written in a layer spec: a URL, an object with a URL (and an optional transform), or several. */
 export type SourceObject = { url: string; transform?: Record<string, unknown>; [k: string]: unknown };
@@ -102,6 +103,19 @@ export function withExposure(layers: readonly LayerSpec[], rec: Exposure | null 
       shaderControls: { ...(l.shaderControls ?? {}), lo: +rec.lo.toFixed(2), hi: +rec.hi.toFixed(2), gamma: +rec.gamma.toFixed(2) },
     };
   });
+}
+
+/**
+ * An annotation layer on `local://annotations` without a transform gets the viewer's own dimensions (same names, order and
+ * scales). Any other annotation space changes the global coordinate space when the layer comes or goes, which moves or
+ * resets the view (Neuroglancer re-derives the position).
+ */
+export function inViewerSpace(spec: LayerSpec, dims: Dimensions | undefined): LayerSpec {
+  if (spec.type !== 'annotation' || !dims || Array.isArray(spec.source)) return spec;
+  const s = spec.source;
+  const url = typeof s === 'string' ? s : s?.url;
+  if (url !== 'local://annotations' || (typeof s === 'object' && s.transform)) return spec;
+  return { ...spec, source: { ...(typeof s === 'object' ? s : {}), url, transform: { outputDimensions: dims } } };
 }
 
 const SEG_ID = /(virtual\/seg\/[A-Za-z0-9_-]+)(\.[a-z0-9]+)?/;

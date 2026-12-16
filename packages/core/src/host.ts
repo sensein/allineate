@@ -1,0 +1,247 @@
+// Page side of virtual volumes: answers the service worker's claims ("can you serve volume X?") and requests, from the
+// volume providers this page has. Every failure becomes an error reply (and a message for the UI), never bytes.
+// The service worker container is injected, so this runs in node tests with a fake.
+import { CLAIM, PROTOCOL_VERSION, type ClaimRank, type ClaimReply, type VolumeErrorNotice } from './protocol.js';
+import {
+  checkReply,
+  chunkReply,
+  clipToScale,
+  countsFromLog,
+  errorReply,
+  expectedBytes,
+  jsonReply,
+  Lru,
+  parseChunkPath,
+  slabInfo,
+  sourceUrlsHave,
+  type Box3,
+  type LevelGeometry,
+  type PrecomputedInfo,
+  type ScaleInfo,
+  type VolumeKind,
+  type VolumeReply,
+  type VolumeRequest,
+} from './volumes.js';
+
+/** An error with the HTTP status the reply should carry (404 unknown volume, 403 needs approval, 421 not here, ...). */
+export class VolumeError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'VolumeError';
+  }
+}
+
+/** One virtual volume: its precomputed `info`, and raw chunks (box clipped to the scale, x fastest). */
+export interface VolumeProvider {
+  info(): Promise<PrecomputedInfo>;
+  chunk(scale: ScaleInfo, box: Box3, info: PrecomputedInfo): Promise<ArrayBufferView>;
+}
+
+/** What a page can serve. */
+export interface HostBackend {
+  /** the provider of a volume, or null when this page cannot serve it (-> 404) */
+  provider(which: VolumeKind, id: string): VolumeProvider | null;
+  /** how well this page can serve a volume (see ClaimRank) */
+  claim(which: VolumeKind, id: string): ClaimRank;
+}
+
+export interface HostOptions {
+  /** show a message in the UI (status line, shell banner) */
+  onError?: (message: string) => void;
+  /** page visibility and focus, used by the worker to break ties between pages */
+  visible?: () => boolean;
+  focused?: () => boolean;
+  /**
+   * resolves once the page has finished starting: requests wait for it before any provider runs (a controlled page gets
+   * requests from the moment Neuroglancer restores a shared link, long before the rest of the page exists)
+   */
+  ready?: Promise<unknown>;
+  /** how long a request waits for `ready` before it answers 503 (default 120 s) */
+  readyTimeoutMs?: number;
+}
+
+/** Requests served and errors, per volume (`<kind>:<id>`): for tests and diagnostics. */
+export interface HostStats {
+  requests: number;
+  errors: number;
+  lastError?: string;
+}
+
+/** The parts of `navigator.serviceWorker` the host uses. */
+export interface WorkerContainerLike {
+  addEventListener(type: 'message', cb: (ev: WorkerMessage) => void): void;
+  removeEventListener(type: 'message', cb: (ev: WorkerMessage) => void): void;
+  startMessages?(): void;
+}
+export interface PortLike {
+  postMessage(msg: unknown, transfer?: Transferable[]): void;
+}
+export interface WorkerMessage {
+  data: unknown;
+  ports: readonly PortLike[];
+}
+
+export class VolumeHost {
+  readonly stats = new Map<string, HostStats>();
+  private readonly infos = new Lru<string, Promise<PrecomputedInfo>>(64);
+
+  constructor(
+    readonly backend: HostBackend,
+    readonly options: HostOptions = {},
+  ) {}
+
+  private stat(req: VolumeRequest): HostStats {
+    const k = `${req.which}:${req.id}`;
+    let s = this.stats.get(k);
+    if (!s) this.stats.set(k, (s = { requests: 0, errors: 0 }));
+    return s;
+  }
+
+  claimReply(which: VolumeKind, id: string): ClaimReply {
+    let rank: ClaimRank;
+    try {
+      rank = this.backend.claim(which, id);
+    } catch {
+      rank = CLAIM.none;
+    }
+    return {
+      kind: 'hw-claim-reply',
+      v: PROTOCOL_VERSION,
+      rank,
+      visible: this.options.visible?.() ?? true,
+      focused: this.options.focused?.() ?? false,
+    };
+  }
+
+  /** Forget cached `info` (all, or one volume id prefix), e.g. after the segmentation results were dropped. */
+  forgetInfo(which?: VolumeKind, idPrefix?: string): void {
+    for (const k of this.infos.keys()) if (!which || k.startsWith(`${which}:${idPrefix ?? ''}`)) this.infos.delete(k);
+  }
+
+  private info(req: VolumeRequest, p: VolumeProvider): Promise<PrecomputedInfo> {
+    const k = `${req.which}:${req.id}`;
+    let i = this.infos.get(k);
+    if (!i) {
+      i = p.info();
+      this.infos.set(k, i);
+      i.catch(() => this.infos.delete(k)); // a failed info is asked again next time
+    }
+    return i;
+  }
+
+  /** Answer one request. Never throws; errors become non-2xx replies and are reported through onError. */
+  /** wait for the page to finish starting; a request that waits longer than `readyTimeoutMs` answers 503 */
+  private async started(): Promise<void> {
+    const ready = this.options.ready;
+    if (!ready) return;
+    const ms = this.options.readyTimeoutMs ?? 120_000;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new VolumeError(503, `this page did not finish starting within ${Math.round(ms / 1000)} s`)), ms);
+    });
+    const failed = (e: unknown): never => {
+      throw new VolumeError(503, `this page failed to start: ${String((e as Error)?.message ?? e)}`);
+    };
+    try {
+      await Promise.race([ready.then(() => undefined, failed), late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async serve(req: VolumeRequest): Promise<VolumeReply> {
+    const st = this.stat(req);
+    st.requests++;
+    let r: VolumeReply;
+    let expected: number | null = null;
+    try {
+      await this.started();
+      const p = this.backend.provider(req.which, req.id);
+      if (!p) throw new VolumeError(404, `this page has no ${req.which} volume ${req.id.slice(0, 40)}`);
+      const info = await this.info(req, p);
+      if (req.path === 'info') r = jsonReply(info);
+      else {
+        const ch = parseChunkPath(req.path);
+        if (!ch) throw new VolumeError(404, `not a chunk of a precomputed volume: ${req.path}`);
+        const scale = info.scales.find((s) => s.key === ch.scale);
+        if (!scale) throw new VolumeError(404, `no scale ${ch.scale} in this volume`);
+        const box = clipToScale(ch.box, scale);
+        if (!box) throw new VolumeError(404, `chunk ${req.path} is outside the volume`);
+        expected = expectedBytes(box, info);
+        r = chunkReply(await p.chunk(scale, box, info));
+      }
+      r = checkReply(r, req, expected);
+    } catch (e) {
+      const status = e instanceof VolumeError ? e.status : 500;
+      r = errorReply(status, String((e as Error)?.message ?? e).slice(0, 2000));
+    }
+    if (r.status >= 400) {
+      st.errors++;
+      st.lastError = new TextDecoder().decode(r.body);
+      if (r.status !== 421) this.options.onError?.(`virtual volume request failed: ${st.lastError.slice(0, 300)}`);
+    }
+    return r;
+  }
+
+  /** Answer the service worker's messages on `container` (navigator.serviceWorker). Returns a function that stops it. */
+  listen(container: WorkerContainerLike, onNotice?: (n: VolumeErrorNotice) => void): () => void {
+    const handler = async (ev: WorkerMessage) => {
+      const m = ev.data as { kind?: string; which?: VolumeKind; id?: string; ids?: string; path?: string } | null;
+      if (!m || typeof m !== 'object') return;
+      const port = ev.ports[0];
+      if (m.kind === 'hw-claim' && port && m.which && typeof m.id === 'string') port.postMessage(this.claimReply(m.which, m.id));
+      else if (m.kind === 'virtual' && port && m.which && typeof m.ids === 'string' && typeof m.path === 'string') {
+        const r = await this.serve({ which: m.which, id: m.ids, path: m.path });
+        port.postMessage(r, [r.body]);
+      } else if (m.kind === 'hw-volume-error' && onNotice) onNotice(m as VolumeErrorNotice);
+    };
+    container.addEventListener('message', handler);
+    container.startMessages?.(); // deliver messages queued before this listener existed
+    return () => container.removeEventListener('message', handler);
+  }
+}
+
+/** Claim of this page for a volume: holds it > it is in the layer list (`urls`) > it can compute this kind from scratch. */
+export function claimRank(which: VolumeKind, id: string, o: { holds: boolean; urls: readonly string[]; canCompute: boolean }): ClaimRank {
+  if (o.holds) return CLAIM.holds;
+  if (sourceUrlsHave(o.urls, which, id)) return CLAIM.inLayers;
+  return o.canCompute ? CLAIM.canCompute : CLAIM.none;
+}
+
+/** The parts of a stitched slab (zarr.js Slab) the slab volume needs: level geometry and log(I+1) crops. */
+export interface SlabLike {
+  levels: readonly LevelGeometry[];
+  crop(l: number, z0: number, z1: number, y0: number, y1: number, x0: number, x1: number): Promise<ArrayLike<number>>;
+}
+
+/** The virtual stitched-slab volume: uint16 counts from the slab's log(I+1) crops, (z, y, x) C order = x fastest. */
+export function slabProvider(open: () => Promise<SlabLike>): VolumeProvider {
+  return {
+    info: async () => slabInfo((await open()).levels),
+    async chunk(scale, box) {
+      const z = await open();
+      const [x0, x1, y0, y1, z0, z1] = box;
+      return countsFromLog(await z.crop(Number(scale.key), z0, z1, y0, y1, x0, x1));
+    },
+  };
+}
+
+/** Register the service worker. A page opened directly from a link is not controlled on its first load, so its virtual
+ * volume requests would miss the worker: reload once in that case (`shouldReload` decides, e.g. from the URL). */
+export async function registerVolumeWorker(
+  container: { register(url: string): Promise<unknown>; ready: Promise<unknown>; controller: unknown | null },
+  swUrl: string,
+  o: { shouldReload: () => boolean; reload: () => void },
+): Promise<boolean> {
+  try {
+    await container.register(swUrl);
+    await container.ready;
+    if (!container.controller && o.shouldReload()) o.reload();
+    return true;
+  } catch {
+    return false;
+  }
+}
