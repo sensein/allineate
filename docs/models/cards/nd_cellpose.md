@@ -36,3 +36,9 @@ Report: [`docs/models/gates/nd_cellpose.json`](../gates/nd_cellpose.json); summa
 | brightness / contrast / gamma | not run | min IoU -; density ratio None |
 | pyramid levels | not run | ratios [] (allowed None) |
 | time budget | not run | max - s per view (budget - s) |
+
+Scope of these results:
+
+- Pyramid-level consistency was not run.
+- Coverage assumed the reference GPU's storage-buffer limit (2 GiB, H100); with WebGPU default limits (128 MiB) this model's coverage fails.
+- The coverage failure follows from the hook's settings for reference models (at most REF_MAXT = 36 tiles, accepted up to ZOOM_LIMIT.ref = 8 um per padded pixel), not from the model itself: with ZOOM_LIMIT.ref = 2 (about 1.5 um per screen pixel) and a declared band up to 1 um/px all four reference models pass coverage (checked with coverage.mjs).

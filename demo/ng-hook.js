@@ -84,7 +84,7 @@ const viewer = window.viewer;
 
 // ---- small UI
 const box = el('div', 'position:fixed;left:8px;bottom:8px;z-index:9999;background:rgba(20,21,26,.92);color:#e8e8e4;font:12px/1.4 system-ui;padding:8px 10px;border:1px solid #444;border-radius:8px;max-width:340px');
-box.innerHTML = '<b>hwseg</b> programmed model in the loop<br><select id="hw-m"></select> <select id="hw-nz" title="planes in z the detector runs on (3-D); 1 = displayed plane only"><option value="1">1 plane (2-D)</option><option value="5">5 planes</option><option value="9" selected>9 planes</option><option value="15">15 planes</option><option value="25">25 planes</option></select> <button id="hw-run">Detect in this view</button> <label><input type="checkbox" id="hw-auto"> auto</label><div id="hw-s" style="color:#9a9a94;margin-top:4px">idle</div>';
+box.innerHTML = '<b>hwseg</b> programmed model in the loop<br><select id="hw-m"></select> <label title="show models that failed at least one acceptance gate"><input type="checkbox" id="hw-exp"> experimental</label><div id="hw-expwarn" hidden style="color:#e0a040">experimental models failed at least one acceptance gate: results may change with zoom or brightness, or appear on empty images</div> <select id="hw-nz" title="planes in z the detector runs on (3-D); 1 = displayed plane only"><option value="1">1 plane (2-D)</option><option value="5">5 planes</option><option value="9" selected>9 planes</option><option value="15">15 planes</option><option value="25">25 planes</option></select> <button id="hw-run">Detect in this view</button> <label><input type="checkbox" id="hw-auto"> auto</label><div id="hw-s" style="color:#9a9a94;margin-top:4px">idle</div>';
 const EMBEDDED = new URLSearchParams(location.search).has('embedded');    // the shell page drives us through window.__hwNg
 document.body.append(box); if (EMBEDDED) box.style.display = 'none';
 window.__hwNg = { status: '', runs: 0, busy: false, events: [], last: null };
@@ -93,18 +93,21 @@ const say = (t) => { document.getElementById('hw-s').textContent = t; window.__h
 let engine = null; try { engine = await GPUEngine.create(); } catch (e) { say('no WebGPU: detection unavailable'); }
 const HERE = (p) => new URL(p, import.meta.url).href;                     // the page is /ng/index.html; models live next to this module
 const index = await (await fetch(HERE('models/index.json'))).json(), programs = {};
-// model menu from the registry (issue #6): stable models listed, experimental ones in a labelled group, retired ones present but hidden
-// (so a shared link or a script can still name them; a person never sees them)
+// model menu from the registry (issue #6): stable models listed; experimental ones only behind the "experimental" toggle, with a warning;
+// retired ones present but hidden (so a shared link or a script can still name them; a person never sees them)
 try {
-  const reg = await loadRegistry(HERE('models/')), sel_ = document.getElementById('hw-m'), grp = { experimental: el('optgroup') };
-  grp.experimental.label = 'experimental (not gated: may cover part of the view or change with zoom / brightness)';
+  const reg = await loadRegistry(HERE('models/')), sel_ = document.getElementById('hw-m'), grp = el('optgroup');
+  grp.label = 'experimental: failed at least one acceptance gate (docs/models/STATUS.md)'; grp.hidden = true; grp.dataset.experimental = '1';
   for (const m of reg.models.filter((x) => x.role === 'menu')) {
     const o = new Option((m.menu && m.menu.hook_label) || m.label, m.id);
-    if (m.status === 'stable') sel_.add(o); else if (m.status === 'experimental') grp.experimental.append(o); else { o.hidden = true; o.dataset.retired = '1'; sel_.add(o); }
+    if (m.status === 'stable') sel_.add(o); else if (m.status === 'experimental') grp.append(o); else { o.hidden = true; o.dataset.retired = '1'; sel_.add(o); }
   }
-  if (grp.experimental.children.length) sel_.append(grp.experimental);
-  const first = [...sel_.options].find((o) => !o.hidden); if (first) sel_.value = first.value;
-} catch (e) { say('model registry unavailable: ' + e.message); }
+  if (grp.children.length) sel_.append(grp);
+  const first = [...sel_.options].find((o) => !o.hidden && !(o.parentElement && o.parentElement.hidden)); if (first) sel_.value = first.value;
+  document.getElementById('hw-exp').onchange = (ev) => { grp.hidden = !ev.target.checked; document.getElementById('hw-expwarn').hidden = !ev.target.checked; };
+} catch (e) { say('model registry unavailable: ' + e.message + ' (models can still be run by name)'); }
+// runs never depend on the registry having loaded: a key that is not in the select gets an option of its own
+function ensureOption(key) { const s_ = document.getElementById('hw-m'); if (key && ![...s_.options].some((o) => o.value === key)) { const o = new Option(key, key); o.hidden = true; s_.add(o); } return key; }
 const getProgram = async (k) => programs[k] ||= (async () => { const t = await (await fetch(HERE(`models/${index[k].file}`))).text(); return isHier(t) ? parseHier(t) : parseProgram(t); })();
 const sources = {};
 
@@ -450,7 +453,7 @@ $('hw-run').onclick = run;
 viewer.state.changed.add(() => {                                              // debounced: only after the view settles, and never for our own annotation write
   if (!$('hw-auto').checked || viewKey() === lastView) return; lastView = viewKey(); clearTimeout(timer); say('view changed: detecting after it settles...'); timer = setTimeout(run, 600);
 });
-window.__hwNg.run = run; window.__hwNg.runModel = (key) => { $('hw-m').value = key; return run(); };
+window.__hwNg.run = run; window.__hwNg.runModel = (key) => { $('hw-m').value = ensureOption(key); return run(); };
 window.__hwNg.regenSeg = async (only = null) => {                            // drop cached volumes and give segmentation layers a fresh source so Neuroglancer refetches (and we recompute)
   const stamp = Date.now().toString(36); let n = 0;
   for (const id of Object.keys(segJobs)) if (!only || id === only) delete segJobs[id]; for (const id of Object.keys(segMetaC)) if (!only || id === only) delete segMetaC[id];
@@ -462,5 +465,5 @@ window.__hwNg.probe = probeFov;
 window.__hwNg.setSegAlpha = setSegAlpha; window.__hwNg.getSegAlpha = () => segAlpha;
 window.__hwNg.setDepth = (n) => { $('hw-nz').value = String(n); };
 window.__hwNg.diamUm = 10; window.__hwNg.setDiam = (um) => { window.__hwNg.diamUm = +um || 10; };   // declared object diameter for the reference models
-window.__hwNg.setAuto = (on, key) => { if (key) $('hw-m').value = key; $('hw-auto').checked = !!on; if (on) run(); };
+window.__hwNg.setAuto = (on, key) => { if (key) $('hw-m').value = ensureOption(key); $('hw-auto').checked = !!on; if (on) run(); };
 window.__hwNg.ready = true; say('ready');

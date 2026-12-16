@@ -16,6 +16,8 @@ t('validator rejects bad entries', () => {
   assert.ok(bad((r) => { r.models[0].extra = 1; }).some((e) => /unexpected property extra/.test(e)));
   assert.ok(bad((r) => { r.models[0].files = [{ path: 'x', sha256: 'nothex' }]; }).some((e) => /does not match/.test(e)));
   assert.ok(bad((r) => { r.models.push(structuredClone(r.models[0])); }).some((e) => /duplicate id/.test(e)));
+  assert.ok(bad((r) => { r.models.find((m) => m.files.length && m.files[0].path).files[0].path = ''; }).some((e) => /exactly one of path/.test(e)));
+  assert.deepEqual(R.validate({ type: 'integer', enum: [1] }, 1.0), []);
   assert.ok(bad((r) => { const m = r.models.find((x) => x.status === 'stable'); delete m.gate_report; }).some((e) => /stable models need/.test(e)));
 });
 t('menu lists only stable models; experimental behind the toggle; retired never', () => {

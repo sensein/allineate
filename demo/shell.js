@@ -44,7 +44,7 @@ function fillModels() {
   if (!MODELS.find((m) => m.key === $('model').value && ok(m))) $('model').value = '';
   $('diam').value = DIAM[st] || 10; showDiam();
 }
-const showDiam = () => { const m = MODELS.find((x) => x.key === $('model').value); $('diam').hidden = $('diamlab').hidden = !(m && m.diam); $('modelnote').textContent = m && m.key ? (m.status === 'experimental' ? 'Experimental (has not passed the gates): ' : '') + m.note : ''; };
+const showDiam = () => { const m = MODELS.find((x) => x.key === $('model').value); $('diam').hidden = $('diamlab').hidden = !(m && m.diam); $('modelnote').textContent = m && m.key ? (m.status === 'experimental' ? 'Experimental (failed at least one acceptance gate): ' : m.status === 'retired' ? 'Retired: ' : '') + m.note : ''; };
 const hook = () => { const f = $('ng'); try { return f && f.contentWindow && f.contentWindow.__hwNg; } catch (e) { return null; } };
 let current = null, polled = 0, wasBusy = false, runTask = null;
 
@@ -177,11 +177,22 @@ if (shared && shared.ng) {                                                      
 }
 const ui = shared && shared.ui || {};
 const start = assets.find((a) => a.zarr === H.get('id')) || assets.find((a) => a.stain === (ui.stain || q.get('stain') || 'YO') && a.sub === (ui.sub || q.get('sub') || 'MITU01') && a.sample === (ui.sample || q.get('sample') || '90')) || assets.find((a) => a.stain === 'YO' && a.sub === 'MITU01') || assets[0];
-if (ui.exp) $('showexp').checked = true;
+// a link may name a model that is now experimental or retired (issue #6): show it, never switch silently
+const linkModel = ui.model && registry ? registry.models.find((m) => m.id === ui.model) : null;
+if (ui.exp || (linkModel && linkModel.status === 'experimental')) $('showexp').checked = true;
 $('stain').value = start.stain; $('sub').value = start.sub; fillSamples(); $('sample').value = start.sample; fillSessions(); $('session').value = ui.session && [...$('session').options].some((o) => o.value === ui.session) ? ui.session : start.session; fillStrips(); fillModels();
 if (ui.mode) { $('mode').value = ui.mode; $('strip').hidden = $('striplab').hidden = ui.mode !== 'strip'; }
 if (ui.strip && [...$('strip').options].some((o) => o.value === ui.strip)) $('strip').value = ui.strip;
-if (ui.seams !== undefined) $('seams').checked = !!ui.seams; if (ui.model !== undefined && [...$('model').options].some((o) => o.value === ui.model && !o.disabled)) $('model').value = ui.model;
+if (ui.seams !== undefined) $('seams').checked = !!ui.seams;
+let linkNotice = '';
+if (ui.model && linkModel && linkModel.status === 'retired') {           // keep the link's model, labelled, and do not re-run it automatically
+  MODELS.splice(MODELS.length - 1, 0, { key: linkModel.id, label: linkModel.label + ' [retired]', stains: linkModel.input.stains, note: linkModel.status_reason, ref: !!(linkModel.menu && linkModel.menu.ref), diam: !!(linkModel.menu && linkModel.menu.diam), status: 'retired' });
+  $('model').add(new Option(linkModel.label + ' [retired]', linkModel.id), $('model').options.length - 1);
+  linkNotice = `This link uses the retired model "${linkModel.label}" (${linkModel.status_reason}). It is kept for this link only and is not re-run automatically.`;
+}
+if (ui.model !== undefined && [...$('model').options].some((o) => o.value === ui.model && !o.disabled)) $('model').value = ui.model;
+else if (ui.model) linkNotice ||= `The link's model "${ui.model}" is ${linkModel ? 'not available for this stain' : 'an unknown model'}; showing "${$('model').selectedOptions[0]?.textContent || 'none'}" instead.`;
+if (linkNotice) { banner.log(linkNotice, 'error'); ui.auto = false; }
 if (ui.alpha) { $('segalpha').value = ui.alpha; $('segalpha-v').textContent = ui.alpha + '%'; } if (ui.depth) $('depth').value = ui.depth; if (ui.diam) $('diam').value = ui.diam; if (ui.auto) $('auto').checked = true; legend(); showDiam();
-window.__shell = { open, hook, shareUrl, get current() { return current; } };
+window.__shell = { open, hook, shareUrl, linkNotice, get current() { return current; } };
 await open(shared && shared.ng ? shared.ng : null);

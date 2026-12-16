@@ -37,3 +37,8 @@ Report: [`docs/models/gates/fable_vessels_v2.json`](../gates/fable_vessels_v2.js
 | brightness / contrast / gamma | pass | min IoU 0.836; density ratio [0.9006574141709277, 1.0016897600540722] |
 | pyramid levels | pass | ratios [0.99, 0.94, 0.51, 1.1, 0.91] (allowed [0.5, 2.0]) |
 | time budget | pass | max 3.78 s per view (budget 60 s) |
+
+Scope of these results:
+
+- Pyramid-level consistency was checked only between levels 0 and 1 (other level pairs were not run).
+- Coverage assumed the reference GPU's storage-buffer limit (2 GiB, H100); with WebGPU default limits (128 MiB) this model's coverage fails.

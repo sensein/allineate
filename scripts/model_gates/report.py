@@ -21,6 +21,9 @@ CARDS = ROOT / "docs/models/cards"
 STATUS = ROOT / "docs/models/STATUS.md"
 REG = ROOT / "demo/models/registry.json"
 DIRECTIVE_RETIRED = {"regions": "contour-only regions entry (retired by issue #6)"}
+ND_NOTE = ("The coverage failure follows from the hook's settings for reference models (at most REF_MAXT = 36 tiles, accepted up to ZOOM_LIMIT.ref = 8 um per"
+           " padded pixel), not from the model itself: with ZOOM_LIMIT.ref = 2 (about 1.5 um per screen pixel) and a declared band up to 1 um/px all four reference"
+           " models pass coverage (checked with coverage.mjs).")
 GATE_NAMES = ("coverage", "detects_something", "empty", "intensity", "levels", "time")
 
 
@@ -112,6 +115,12 @@ def card(m, rep):
         L.append(f"| pyramid levels | {cell(lv)} | ratios {[round(r, 2) if r is not None else None for r in lv.get('ratios', [])]} (allowed {lv.get('threshold')}) |")
         t = g["time"]
         L.append(f"| time budget | {cell(t)} | max {fmt(t.get('max_seconds_per_view'))} s per view (budget {t.get('budget', '-')} s) |")
+        L += ["", "Scope of these results:", "",
+              ("- Pyramid-level consistency was not run." if lv["status"] == "not run" else
+               "- Pyramid-level consistency was checked only between levels " + ("4-5 and 5-6" if m["task"] == "regions" else "0 and 1") + " (other level pairs were not run)."),
+              f"- Coverage assumed the reference GPU's storage-buffer limit (2 GiB, H100); with WebGPU default limits (128 MiB) this model's coverage {'passes' if c.get('low_limit_device') == 'pass' else 'fails'}."]
+        if m["id"].startswith("nd_"):
+            L.append("- " + ND_NOTE)
     return "\n".join(L) + "\n"
 
 
@@ -142,7 +151,8 @@ def status_md(reg, reps):
           f"- **detects something / empty / intensity / levels** (`scripts/model_gates/content.py`, Slurm CPU, Python executors that the JS/WebGPU engines are tested against):"
           f" real crops streamed from DANDI 000108 at tissue positions of the reference strips. Empty views (zeros, flat, dark, saturated): foreground fraction <= {G['empty']['max_foreground_fraction']}."
           f" Intensity: raw-intensity gain x0.25 / x4, gamma 0.5 / 2, log-contrast 0.5 / 2; IoU >= {G['intensity']['min_iou']} and object-density ratio in {G['intensity']['density_ratio']}."
-          f" Levels: the same physical region at two adjacent pyramid levels, density (cells: objects per mm^2; others: foreground fraction) ratio in {G['levels']['density_ratio']}.",
+          f" Levels: the same physical region at two adjacent pyramid levels, density (cells: objects per mm^2; others: foreground fraction) ratio in {G['levels']['density_ratio']};"
+          " only levels 0 and 1 for cells and vessels, 4-5 and 5-6 for regions.",
           f"- **time** (`scripts/model_gates/gpu_time.mjs`, Slurm GPU): {G['time'].get('reference_gpu', '')}; per-view time = median tile time x tiles of the planned view,"
           f" every zoom in the declared band; budget {G['time']['max_seconds_per_view']} s per view.", "",
           "## What the gates do not measure", "",
@@ -153,7 +163,10 @@ def status_md(reg, reps):
           " by the existing engine parity tests, not re-measured here.",
           "- Time excludes streaming chunks from S3, the exposure program and labelling, and was measured on one data-centre GPU. Laptop GPUs are slower and may grant smaller buffers: with"
           " WebGPU default limits (128 MiB) the coverage plans of the cell and vessel programs fail (`low_limits` in `coverage.json`).",
-          "- Reference models (Neurodesk ONNX / classical): only coverage was evaluated; their content and time gates need onnxruntime-web in a browser and were not run.",
+          "- Coverage assumed the H100's 2 GiB storage-buffer limit. With WebGPU default limits (128 MiB) hier_vessels, hier_cells and the flat cell / vessel programs"
+          " fail coverage (only the region models pass), so on such a device even the stable hier_vessels would show partial results.",
+          "- Reference models (Neurodesk ONNX / classical): only coverage was evaluated; their content and time gates need onnxruntime-web in a browser and were not run. "
+          + ND_NOTE,
           "- For region models the levels and intensity densities use the tissue fraction; white matter is in the IoU but not in the density ratio, and the cortical depth"
           " bands are not gated at all. For cells, density is 2-D objects per mm^2 on one plane.",
           "- Stains other than the reference strips (YO / NN / LEC of sub-MITU01) and other subjects were not tested.", ""]

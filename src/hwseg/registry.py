@@ -17,8 +17,8 @@ STATUSES = ("stable", "experimental", "retired")
 
 
 def _type_ok(t, v):
-    if t == "integer":
-        return isinstance(v, int) and not isinstance(v, bool)
+    if t == "integer":   # as in JS (Number.isInteger): 1.0 is an integer
+        return (isinstance(v, int) and not isinstance(v, bool)) or (isinstance(v, float) and v.is_integer())
     if t == "number":
         return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
     if t == "array":
@@ -46,7 +46,7 @@ def validate(schema: dict, value, root: dict | None = None, path: str = "$") -> 
     if "type" in schema and not _type_ok(schema["type"], value):
         return [f"{path}: expected {schema['type']}"]
     errs = []
-    if "enum" in schema and not any(e == value and type(e) is type(value) for e in schema["enum"]):
+    if "enum" in schema and not any(e == value and isinstance(e, bool) == isinstance(value, bool) for e in schema["enum"]):   # 1 == 1.0, as in JS
         errs.append(f"{path}: {json.dumps(value)} not in {json.dumps(schema['enum'])}")
     if isinstance(value, str):
         if "minLength" in schema and len(value) < schema["minLength"]:
@@ -92,9 +92,9 @@ def check_registry(reg: dict, schema: dict | None = None, check_files: bool = Fa
         if m["backend"] in ("webgpu-program", "webgpu-hier", "onnxruntime-web") and not m["files"]:
             errs.append(f"{m['id']}: {m['backend']} needs files")
         for f in m["files"]:
-            if ("path" in f) == ("url" in f):
+            if bool(f.get("path")) == bool(f.get("url")):   # an empty string counts as missing, as in JS
                 errs.append(f"{m['id']}: each file needs exactly one of path / url")
-            elif check_files and "path" in f:
+            elif check_files and f.get("path"):
                 p = MODELS_DIR.parent / f["path"]
                 if not p.exists():
                     errs.append(f"{m['id']}: missing file {f['path']}")

@@ -10,9 +10,11 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const { chromium } = await import(path.join(process.env.PW_DIR || '.', 'node_modules/playwright/index.mjs'));
 const mode = process.argv[2] || 'hw', outFile = process.argv[3] || null;
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html' };
-const srv = http.createServer((q, r) => { const u = q.url.split('?')[0], f = u.startsWith('/gates/') ? path.join(ROOT, 'docs/models', u) : path.join(DEMO, u);
-  if (!fs.existsSync(f)) { r.writeHead(404); return r.end(); }
-  r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f)); }).listen(0);
+const GATES_DIR = path.join(ROOT, 'docs/models/gates');
+const srv = http.createServer((q, r) => {
+  const u = decodeURIComponent(q.url.split('?')[0]), g = u.startsWith('/gates/'), base = g ? GATES_DIR : DEMO, f = path.resolve(base, '.' + (g ? u.slice(6) : u));
+  if (!f.startsWith(base + path.sep) || !fs.existsSync(f) || !fs.statSync(f).isFile()) { r.writeHead(404); return r.end(); }   // only files under demo/ and docs/models/gates/
+  r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f)); }).listen(0, '127.0.0.1');
 const port = srv.address().port;
 const args = ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU', '--disable-vulkan-surface', '--ignore-gpu-blocklist', '--headless=new',
   ...(mode === 'swiftshader' ? ['--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader'] : ['--use-angle=vulkan'])];
@@ -20,7 +22,7 @@ const browser = await chromium.launch({ args, headless: true });
 const page = await browser.newPage();
 page.on('console', (m) => console.log('[page]', m.text()));
 page.on('pageerror', (e) => console.log('[pageerror]', e.message));
-await page.goto(`http://localhost:${port}/test/blank.html`);
+await page.goto(`http://127.0.0.1:${port}/test/blank.html`);
 const res = await page.evaluate(async () => {
   const { GPUEngine, parseProgram } = await import('/engine.js'), { HierGPU, parseHier, isHier } = await import('/hier.js'), P = await import('/plan.js');
   if (!navigator.gpu) return { error: 'navigator.gpu missing' };

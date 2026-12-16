@@ -36,3 +36,8 @@ Report: [`docs/models/gates/regions.json`](../gates/regions.json); summary in [S
 | brightness / contrast / gamma | not run | min IoU -; density ratio None |
 | pyramid levels | not run | ratios [] (allowed None) |
 | time budget | pass | max 0.06 s per view (budget 60 s) |
+
+Scope of these results:
+
+- Pyramid-level consistency was not run.
+- Coverage assumed the reference GPU's storage-buffer limit (2 GiB, H100); with WebGPU default limits (128 MiB) this model's coverage passes.

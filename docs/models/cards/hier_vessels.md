@@ -35,3 +35,8 @@ Report: [`docs/models/gates/hier_vessels.json`](../gates/hier_vessels.json); sum
 | brightness / contrast / gamma | pass | min IoU 0.995; density ratio [0.9992352791231199, 1.0007949125596185] |
 | pyramid levels | pass | ratios [0.73, 0.6, 0.62, 0.68, 0.64] (allowed [0.5, 2.0]) |
 | time budget | pass | max 37.85 s per view (budget 60 s) |
+
+Scope of these results:
+
+- Pyramid-level consistency was checked only between levels 0 and 1 (other level pairs were not run).
+- Coverage assumed the reference GPU's storage-buffer limit (2 GiB, H100); with WebGPU default limits (128 MiB) this model's coverage fails.

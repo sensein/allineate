@@ -35,3 +35,8 @@ Report: [`docs/models/gates/hier_cells.json`](../gates/hier_cells.json); summary
 | brightness / contrast / gamma | pass | min IoU 0.995; density ratio [1.0, 1.0] |
 | pyramid levels | **fail** | ratios [0.54, 0.58, 0.32, 0.28, 0.79] (allowed [0.5, 2.0]) |
 | time budget | pass | max 35.14 s per view (budget 60 s) |
+
+Scope of these results:
+
+- Pyramid-level consistency was checked only between levels 0 and 1 (other level pairs were not run).
+- Coverage assumed the reference GPU's storage-buffer limit (2 GiB, H100); with WebGPU default limits (128 MiB) this model's coverage fails.

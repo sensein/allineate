@@ -37,3 +37,8 @@ Report: [`docs/models/gates/fable_blobs_v2.json`](../gates/fable_blobs_v2.json);
 | brightness / contrast / gamma | pass | min IoU 0.999; density ratio [1.0, 1.0] |
 | pyramid levels | **fail** | ratios [0.58, 0.65, 0.46, 0.43, 0.73] (allowed [0.5, 2.0]) |
 | time budget | pass | max 2.34 s per view (budget 60 s) |
+
+Scope of these results:
+
+- Pyramid-level consistency was checked only between levels 0 and 1 (other level pairs were not run).
+- Coverage assumed the reference GPU's storage-buffer limit (2 GiB, H100); with WebGPU default limits (128 MiB) this model's coverage fails.

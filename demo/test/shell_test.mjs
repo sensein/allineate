@@ -14,7 +14,7 @@ const ready = () => page.waitForFunction(() => { const h = window.__shell && win
 await ready(); await page.waitForTimeout(15000);
 console.log('sidebar:', JSON.stringify(await page.evaluate(() => ({ stain: stain.value, sample: sample.value, session: session.selectedOptions[0].text, model: model.value, strips: document.querySelectorAll('#strip option').length }))).slice(0, 300));
 await page.screenshot({ path: `${OUT}/shell_initial.png` });
-await page.check('#showexp'); await page.selectOption('#model', 'hier_regions');   // regions (contours) is retired; hier_regions is experimental (issue #6)
+await page.selectOption('#model', 'hier_regions');   // the contour 'regions' entry is retired; hier_regions is stable (issue #6, docs/models/STATUS.md)
  await page.click('#run');
 const t0 = Date.now(); let st = '';
 while (Date.now() - t0 < 280000) { await page.waitForTimeout(3000); st = await page.evaluate(() => window.__shell.hook().status); if (/segments|hierarchical regions|error|zoom in/.test(st)) break; }
