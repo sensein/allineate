@@ -2,8 +2,16 @@
  "version": "v1",
  "seed": 20261215,
  "heldout_subject": "SChmi53",
- "heldout_slab": null,
+ "heldout_slab": [
+  "MITU01",
+  "156"
+ ],
  "heldout_slab_subject": "MITU01",
+ "heldout_slab_adjacent": 1,
+ "donors": {
+  "MITU01h3": "MITU01",
+  "U01hm15x": "mEhm"
+ },
  "main_stains": [
   "YO",
   "NN",

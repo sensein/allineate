@@ -2,10 +2,18 @@
 "version": "v1",
 "seed": 20261215,
 "heldout_subject": "SChmi53",
+"heldout_donor": "SChmi53",
 "heldout_slab": [
 "MITU01",
 "156"
 ],
+"heldout_slab_donor": "MITU01",
+"heldout_slab_adjacent": 1,
+"donors": {
+"MITU01h3": "MITU01",
+"U01hm15x": "mEhm"
+},
+"assets_sha256": "33825fde380e3451ed150e233c6653fc2c1f36fa2a0a2e00f06a9762d81f3008",
 "assign": {
 "MITU01h3|IBA1|12|20220219h16m37s36": "train",
 "MITU01h3|IBA1|14|20220120h19m22s54": "train",
@@ -71,7 +79,7 @@
 "MITU01h3|YO|7|20211220h20m53s40": "train",
 "MITU01h3|YO|8|20211218h15m13s31": "train",
 "MITU01|CR|150R2|20210707h09m25s26": "train",
-"MITU01|CR|155|20210708h18m31s21": "train",
+"MITU01|CR|155|20210708h18m31s21": "excluded_adjacent",
 "MITU01|CR|176R2|20210626h17m19s58": "train",
 "MITU01|LEC|100|20211016h18m33s42": "train",
 "MITU01|LEC|101|20211025h19m35s28": "train",
@@ -110,7 +118,7 @@
 "MITU01|LEC|153|20210718h00m37s58": "train",
 "MITU01|LEC|154|20210709h05m43s00": "train",
 "MITU01|LEC|156|20210707h22m03s23": "heldout_slab",
-"MITU01|LEC|157|20210708h07m45s44": "train",
+"MITU01|LEC|157|20210708h07m45s44": "excluded_adjacent",
 "MITU01|LEC|158|20210706h23m08s14": "train",
 "MITU01|LEC|159|20210704h21m07s40": "train",
 "MITU01|LEC|15|20220322h10m15s10": "train",
@@ -221,7 +229,7 @@
 "MITU01|NN|153|20210718h00m37s58": "train",
 "MITU01|NN|154|20210709h05m43s00": "train",
 "MITU01|NN|156|20210707h22m03s23": "heldout_slab",
-"MITU01|NN|157|20210708h07m45s44": "train",
+"MITU01|NN|157|20210708h07m45s44": "excluded_adjacent",
 "MITU01|NN|158|20210706h23m08s14": "train",
 "MITU01|NN|159|20210704h21m07s40": "train",
 "MITU01|NN|15|20220322h10m15s10": "train",
@@ -295,7 +303,7 @@
 "MITU01|NN|99|20211008h20m03s57": "train",
 "MITU01|NN|9|20220325h18m27s22": "train",
 "MITU01|NPY|150R2|20210707h09m25s26": "train",
-"MITU01|NPY|155|20210708h18m31s21": "train",
+"MITU01|NPY|155|20210708h18m31s21": "excluded_adjacent",
 "MITU01|NPY|176R2|20210626h17m19s58": "train",
 "MITU01|NPY|178|20210521h17m17s06": "train",
 "MITU01|NPY|179|20210524h18m29s31": "train",
@@ -337,9 +345,9 @@
 "MITU01|YO|152|20210717h14m15s57": "train",
 "MITU01|YO|153|20210718h00m37s58": "train",
 "MITU01|YO|154|20210709h05m43s00": "train",
-"MITU01|YO|155|20210708h18m31s21": "train",
+"MITU01|YO|155|20210708h18m31s21": "excluded_adjacent",
 "MITU01|YO|156|20210707h22m03s23": "heldout_slab",
-"MITU01|YO|157|20210708h07m45s44": "train",
+"MITU01|YO|157|20210708h07m45s44": "excluded_adjacent",
 "MITU01|YO|158|20210706h23m08s14": "train",
 "MITU01|YO|159|20210704h21m07s40": "train",
 "MITU01|YO|15|20220322h10m15s10": "train",
@@ -550,7 +558,8 @@
 "mEhm|YO|controlO6R7|20220915h16m40s53": "train"
 },
 "counts": {
-"train": 482,
+"train": 476,
+"excluded_adjacent": 6,
 "heldout_slab": 3,
 "heldout_subject": 56
 }
