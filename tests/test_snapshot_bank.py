@@ -217,7 +217,7 @@ def test_end_to_end_plan_sample_assemble(strips, tmp_path):
 def test_misplaced_strip_is_detected_and_dropped(strips, tmp_path):
     from hwseg.data import StreamedSlab
     base, assets = strips
-    write_strip(base / "stripC", phantom()[:, 80:], (1.0e5, 800.0, 0.0))   # bad z translation (seen in real metadata)
+    write_strip(base / "stripC", phantom()[:, :64], (1.0e5, 1000.0, 0.0))   # bad z translation (seen in real metadata)
     slab = StreamedSlab(["stripA", "stripB", "stripC"], equalize=False, base=str(base))
     assert S.misplaced_strips(slab) == [2]
     assets = assets + [dict(zarr="stripC", sub="S1", session="20240101", sample="7", stain="YO", chunk=3)]
