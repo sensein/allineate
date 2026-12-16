@@ -31,14 +31,24 @@ python -m hwseg.train train/configs/smoke.yaml --print-config        # resolved 
 ```
 
 Plan placement first (`orcd_submit.py --plan` in the orcd-remote skill). The templates request GPUs by type, set
-`--mem`, and list `mit_preemptable` first with a fallback partition.
+`--mem`, set `umask 027`, and list `mit_preemptable` first with a fallback partition. Unset `HWSEG_WORK` is an
+error, not a silent `./${HWSEG_WORK}` directory.
 
-**Preemption and requeue.** Jobs carry `--requeue` and `--signal=B:USR1@120`. On that signal, or on SIGTERM, the
-batch script touches `STOP` in the run directory (con-duct forwards only SIGINT). The trainer then writes a
-checkpoint at the next step and exits with code 3, and the script runs `scontrol requeue`. `mit_preemptable`
-requeues preempted jobs by itself. A restarted job resumes from the newest checkpoint. Checkpoints are also written
-every `train.ckpt_every` steps, so a hard kill loses at most that many steps. A job that finds `DONE.json` exits at
-once.
+**Time limit and requeue.** Jobs carry `--requeue` and `--signal=B:USR1@120`. Before the time limit, Slurm sends
+USR1. The batch script then touches `STOP` in the run directory (con-duct forwards only SIGINT). The trainer writes a
+checkpoint at the next step and exits with code 3, and the script runs `scontrol requeue`. A SIGTERM that comes
+with a grace period, as from `scontrol requeue` or `scancel`, takes the same path.
+
+**Preemption is a hard kill.** `mit_preemptable` has `GraceTime=0`, so a preempted job is killed without a chance
+to checkpoint. Slurm requeues it, and it resumes from the last periodic checkpoint. Recovery after preemption
+therefore relies on `train.ckpt_every`: up to that many steps are lost, so set it to a few minutes of work. Only
+the time-limit (USR1) path checkpoints at the stop point. Checkpoints are fsynced before the rename. If the newest
+checkpoint is unreadable, the run falls back to the previous kept one, so keep `keep_ckpts` >= 2.
+
+**Restarts are checked.** On every start, before `DONE.json` is honoured, the run directory's `run.json` must match
+this run's config hash, the sha256 of its input files and its world size. A mismatch is an error, so pick a new
+`run.id`. A finished run with the same identity exits at once. `run.json` is rewritten on each start (git commit,
+dirty flag, step resumed from), and `starts.jsonl` keeps the history.
 
 **Determinism.** Sample `i` is drawn from a generator seeded by `(seed, i)`, and step `s` uses samples
 `s*B ... s*B+B-1`. A resumed run therefore sees exactly the samples an uninterrupted run would. The test suite checks
@@ -86,10 +96,12 @@ Slurm ids), `metrics.jsonl` (loss, lr, samples/s, data-wait fraction, peak GPU m
 utilisation and memory samples), `segments.jsonl` (per job segment: wall time, GPU utilisation summary),
 `checkpoints/`, `eval.json`, `DONE.json`, and `duct/` (con-duct CPU/memory logs and captured output of each segment).
 
-`eval.json` reports for each held-out split: n, per-class prevalence, accuracy next to majority-class accuracy,
-balanced accuracy next to chance, macro-F1, multiclass MCC, per-class precision/recall/F1 and PR-AUC with its
+`eval.json` reports for each held-out split (all rows, or a class-stratified subsample when `max_eval_rows` is set): n, per-class prevalence, accuracy next to majority-class accuracy,
+accuracy lift over majority, balanced accuracy next to chance, macro-F1, multiclass MCC, per-class precision/recall/F1 and PR-AUC with its
 prevalence floor and lift, balanced accuracy per pyramid level, and the confusion matrix. The bank is stratified
-by design, so its class proportions are not population prevalence (see `bank-manifests/v1/README.md`).
+by design, so its class proportions are not population prevalence (see `bank-manifests/v1/README.md`). Each
+held-out split has 147 views, about 21 per class. That is under the guideline of 30 positives per label, so
+per-class numbers are rough. Predictions are argmax, because there is no validation split for tuning thresholds.
 
 ## Smoke run
 

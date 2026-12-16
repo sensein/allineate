@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import inspect
 import json
 import os
 from pathlib import Path
@@ -60,6 +61,7 @@ DEFAULTS: dict = {
 }
 
 RESULT_INDEPENDENT = ("run", "tracking")
+EVAL_SPLITS = ("heldout_subject", "heldout_slab")
 # Where files live (not what they hold: data identity enters provenance as file hashes, see loop.data_identity),
 # plus settings that do not change the result (data are index-deterministic, so num_workers does not matter).
 UNHASHED_KEYS = {"data": ("bank_dir", "manifest", "splits", "sha256sums", "assets", "zarr_base", "zarr_cache_dir",
@@ -133,9 +135,23 @@ def validate(cfg: dict) -> None:
         raise ConfigError("data.kind=zarr has no labels: set data.task=none")
     if len(d["patch"]) != 3 or any(int(p) < 1 for p in d["patch"]):
         raise ConfigError("data.patch must be three positive ints (z, y, x)")
+    bad = [s for s in d["eval_splits"] if s not in EVAL_SPLITS]
+    if bad:
+        raise ConfigError(f"data.eval_splits {bad}: evaluation uses only {list(EVAL_SPLITS)}")
     for a in cfg["augment"]:
         if not isinstance(a, dict) or a.get("name") not in AUGMENTATIONS:
             raise ConfigError(f"augment entry {a!r}: name must be one of {sorted(AUGMENTATIONS)}")
+        allowed = set(list(inspect.signature(AUGMENTATIONS[a["name"]]).parameters)[3:]) | {"name", "p"}
+        if set(a) - allowed:
+            raise ConfigError(f"augment {a['name']}: unknown parameter(s) {sorted(set(a) - allowed)}; "
+                              f"allowed {sorted(allowed)}")
+    known_models = {"tiny3d": ("width", "depth", "spacing_input")}  # kept in step with hwseg.train.model.MODELS
+    m = cfg["model"]
+    if m.get("name") not in known_models:
+        raise ConfigError(f"model.name must be one of {sorted(known_models)}")
+    extra = set(m) - {"name", *known_models[m["name"]]}
+    if extra:
+        raise ConfigError(f"model {m['name']}: unknown parameter(s) {sorted(extra)}")
     if cfg["loss"]["class_weights"] not in ("none", "balanced"):
         raise ConfigError("loss.class_weights must be none or balanced")
     if cfg["optim"]["schedule"] not in ("constant", "cosine"):
@@ -163,6 +179,13 @@ def config_hash(cfg: dict) -> str:
     return hashlib.sha256(canonical(hashed_view(cfg)).encode()).hexdigest()
 
 
+def require_path(value: str, key: str) -> str:
+    """Fail fast on a path whose ${VAR} did not expand (e.g. HWSEG_WORK unset) instead of writing to './${VAR}'."""
+    if "$" in str(value):
+        raise ConfigError(f"{key}={value!r}: environment variable not set (export HWSEG_WORK or set {key})")
+    return value
+
+
 def run_dir(cfg: dict) -> Path:
     r = cfg["run"]
-    return Path(r["root"]) / f"{r['name']}-{r['id'] or config_hash(cfg)[:10]}"
+    return Path(require_path(r["root"], "run.root")) / f"{r['name']}-{r['id'] or config_hash(cfg)[:10]}"

@@ -21,6 +21,7 @@ GUARD=${HWSEG_ALLOC_GUARD:-$HOME/.orcd-jobs/orcd_alloc_guard.py}
 python3 "$GUARD" || exit 1
 
 set -uo pipefail
+umask 027                                         # run outputs readable by the group, not by everyone
 : "${HWSEG_WORK:?set HWSEG_WORK to a scratch directory}" "${HWSEG_VENV:?set HWSEG_VENV to the training venv}"
 CFG=${1:?usage: train.sbatch CONFIG.yaml [key=value ...]}; shift
 REPO=${HWSEG_REPO:-${SLURM_SUBMIT_DIR:-$PWD}}

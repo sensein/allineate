@@ -21,6 +21,7 @@ import numpy as np
 
 from .. import snapshot as S
 from . import augment as A
+from . import config as C
 
 TISSUES = S.TISSUES
 DANDI_ZARR = "https://dandiarchive.s3.amazonaws.com/zarr/"
@@ -109,9 +110,11 @@ class BankViews:
     ``x`` (1, z, y, x) float32, ``spacing`` (3,) log2 um, ``y`` (int class or -1), ``row`` (index)."""
 
     def __init__(self, rows, bank_dir, patch=(16, 64, 64), augment=(), seed=0, task="tissue", sampling="uniform",
-                 sums=None, verify=True, train=True):
+                 sums=None, verify=True, train=True, split=None):
         if not rows:
             raise ValueError("BankViews: no rows (check data.stains/levels/tissues filters and the split)")
+        if train:                                             # training rows must be train, whoever built them
+            S.assert_train_only(rows, split)
         self.rows, self.patch, self.augment, self.seed = list(rows), tuple(int(p) for p in patch), list(augment), seed
         self.task, self.sampling, self.train = task, sampling, train
         self.cache = ShardCache(bank_dir, sums)
@@ -166,9 +169,10 @@ class ZarrPatches:
     """Random boxes streamed from train-split acquisitions of DANDI 000108 (or a local OME-Zarr base for tests)."""
 
     def __init__(self, acqs, patch=(16, 64, 64), levels=(), augment=(), seed=0, base=DANDI_ZARR,
-                 min_coverage=0.2, cache_dir=None, tries=8):
+                 min_coverage=0.2, cache_dir=None, tries=8, split=None):
         if not acqs:
             raise ValueError("ZarrPatches: no acquisitions")
+        S.assert_train_only(acqs, split)                      # streamed data is for training only
         self.acqs, self.patch, self.levels, self.augment = list(acqs), tuple(int(p) for p in patch), list(levels), augment
         self.seed, self.base, self.min_coverage, self.cache_dir, self.tries = seed, base, min_coverage, cache_dir, tries
         self._slabs: dict = {}
@@ -229,13 +233,14 @@ def build(cfg, which="train"):
             assets = json.load(f)
         acqs = train_acquisitions(assets, split, d["zarr_acquisitions"], d["stains"], cfg["seed"])
         return ZarrPatches(acqs, d["patch"], d["levels"], cfg["augment"], cfg["seed"], d["zarr_base"],
-                           d["zarr_min_coverage"], d["zarr_cache_dir"])
+                           d["zarr_min_coverage"], d["zarr_cache_dir"], split=split)
     rows = S.read_manifest_csv_gz(d["manifest"])
     sel = select_rows(rows, split, which, d["stains"], d["levels"], d["tissues"],
                       d["max_shards"] if which == "train" else 0)
+    C.require_path(d["bank_dir"], "data.bank_dir")
     return BankViews(sel, d["bank_dir"], d["patch"], cfg["augment"] if which == "train" else (), cfg["seed"],
                      d["task"], d["sampling"], read_sha256sums(d["sha256sums"]), d["verify_shards"],
-                     train=which == "train")
+                     train=which == "train", split=split)
 
 
 def collate(items):

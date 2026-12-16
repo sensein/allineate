@@ -14,6 +14,7 @@ and exit with ``EXIT_REQUEUE`` so the launcher can requeue. Data are index-deter
 resumed run draws exactly the samples it would have drawn without the interruption."""
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -48,10 +49,38 @@ def _git(*a):
 
 
 def data_identity(cfg) -> dict:
+    """sha256 of the input files the run depends on (the bank's SHA256SUMS in turn pins every shard). For streamed
+    zarr data the source URL is recorded too; remote chunk contents cannot be hashed up front."""
     d = cfg["data"]
     files = ("manifest", "splits", "sha256sums") if d["kind"] == "bank" else ("splits", "assets")
-    return {k: dict(path=os.path.basename(d[k]), sha256=D.sha256_file(d[k]) if os.path.exists(d[k]) else None)
-            for k in files}
+    out = {k: dict(path=os.path.basename(d[k]), sha256=D.sha256_file(d[k]) if os.path.exists(d[k]) else None)
+           for k in files}
+    if d["kind"] == "zarr":
+        out["zarr_base"] = dict(url=d["zarr_base"])
+    return out
+
+
+def run_identity(cfg, world) -> dict:
+    """What must not change between the starts of one run: config hash, input-file hashes and world size (the data
+    stream is split by rank, so a different GPU count is a different run)."""
+    ident = dict(config_hash=C.config_hash(cfg), data={k: v.get("sha256", v.get("url"))
+                                                       for k, v in data_identity(cfg).items()}, world_size=world)
+    ident["sha256"] = hashlib.sha256(C.canonical(ident).encode()).hexdigest()
+    return ident
+
+
+def check_identity(rdir, ident):
+    """Raise if rdir holds a run with a different identity. Runs on every rank before any collective, so a
+    mismatch stops all ranks instead of leaving some waiting in a barrier."""
+    p = Path(rdir) / "run.json"
+    if not p.exists():
+        return
+    old = json.loads(p.read_text())
+    old_ident = old.get("identity") or dict(config_hash=old.get("config_hash"))
+    diff = sorted(k for k in ("config_hash", "data", "world_size") if k in old_ident and old_ident[k] != ident[k])
+    if diff:
+        raise RuntimeError(f"{rdir} holds a run that differs in {', '.join(diff)}; set run.id for a new run "
+                           f"(old {[old_ident.get(k) for k in diff]}, new {[ident[k] for k in diff]})")
 
 
 def hardware() -> dict:
@@ -162,32 +191,74 @@ class Tracker:
 # --------------------------------------------------------------------------------------------------- checkpoints
 
 
+def _fsync_replace(tmp, path):
+    with open(tmp, "rb") as f:
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+    try:
+        fd = os.open(os.path.dirname(os.path.abspath(path)), os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
+
+
 def _atomic_json(path, obj):
     tmp = Path(str(path) + ".tmp")
     tmp.write_text(json.dumps(obj, indent=1, default=str))
-    os.replace(tmp, path)
+    _fsync_replace(tmp, path)
+
+
+def checkpoints(rdir):
+    d = Path(rdir) / "checkpoints"
+    return sorted(d.glob("ckpt-*.pt")) if d.exists() else []
 
 
 def latest_checkpoint(rdir):
-    d = Path(rdir) / "checkpoints"
-    cks = sorted(d.glob("ckpt-*.pt")) if d.exists() else []
+    cks = checkpoints(rdir)
     return cks[-1] if cks else None
 
 
-def save_checkpoint(rdir, step, model, opt, sched, scaler, cfg, keep):
+def load_checkpoint(rdir, device, log=print):
+    """Newest readable checkpoint (weights_only load). A corrupt newest file falls back to the previous kept one."""
+    import torch
+    for ck in reversed(checkpoints(rdir)):
+        try:
+            return ck, torch.load(ck, map_location=device, weights_only=True)
+        except Exception as e:                                # truncated or corrupt file
+            log(f"{ck.name}: unreadable ({type(e).__name__}: {e}); trying the previous checkpoint")
+    return None, None
+
+
+def save_checkpoint(rdir, step, model, opt, sched, scaler, cfg, keep, ident=None, device=None):
     import torch
     d = Path(rdir) / "checkpoints"
     d.mkdir(parents=True, exist_ok=True)
     path = d / f"ckpt-{step:07d}.pt"
     tmp = Path(str(path) + ".tmp")
+    cuda = device is not None and device.type == "cuda"
     torch.save(dict(step=step, model=model.state_dict(), opt=opt.state_dict(), sched=sched.state_dict(),
                     scaler=scaler.state_dict() if scaler is not None else None, config_hash=C.config_hash(cfg),
-                    torch_rng=torch.get_rng_state(),
-                    cuda_rng=torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None), tmp)
-    os.replace(tmp, path)
-    for old in sorted(d.glob("ckpt-*.pt"))[:-keep]:
+                    identity=(ident or {}).get("sha256"), torch_rng=torch.get_rng_state(),
+                    cuda_rng=torch.cuda.get_rng_state(device) if cuda else None), tmp)
+    _fsync_replace(tmp, path)
+    for old in checkpoints(rdir)[:-keep]:
         old.unlink()
     return path
+
+
+def restore_rng(st, device, rank, seed, start):
+    """Rank 0 restores the RNG states it saved (CPU and its own CUDA device). map_location may have moved them to
+    the GPU; RNG states must be CPU byte tensors. Other ranks reseed deterministically from (seed, rank, step)."""
+    import torch
+    if rank != 0:
+        torch.manual_seed(seed + rank + 1_000_003 * start)
+        return
+    torch.set_rng_state(st["torch_rng"].cpu())
+    if st.get("cuda_rng") is not None and device.type == "cuda":
+        torch.cuda.set_rng_state(st["cuda_rng"].cpu(), device)
 
 
 # --------------------------------------------------------------------------------------------------- sampler
@@ -222,11 +293,26 @@ def lr_at(step, cfg):
 # --------------------------------------------------------------------------------------------------- evaluation
 
 
+def eval_indices(ds, max_rows=0):
+    """Every row, or a class-stratified deterministic subsample of max_rows (round robin over classes)."""
+    n = len(ds)
+    if not max_rows or max_rows >= n:
+        return list(range(n))
+    by = {c: list(np.flatnonzero(ds.targets == c)) for c in np.unique(ds.targets)}
+    out = []
+    while len(out) < max_rows:
+        for c in sorted(by):
+            if by[c] and len(out) < max_rows:
+                out.append(int(by[c].pop(0)))
+    return sorted(out)
+
+
 def evaluate(model, ds, device, batch_size=32, max_rows=0, amp_dtype=None):
-    """Centre-crop, unaugmented predictions on every row of ds; imbalance-aware report against the heuristic labels."""
+    """Centre-crop, unaugmented predictions on every row of ds (or a stratified subsample); imbalance-aware report
+    against the heuristic labels."""
     import torch
-    n = len(ds) if not max_rows else min(len(ds), int(max_rows))
-    loader = torch.utils.data.DataLoader(range(n), batch_size=batch_size, shuffle=False, num_workers=0,
+    idx_all = eval_indices(ds, int(max_rows))
+    loader = torch.utils.data.DataLoader(idx_all, batch_size=batch_size, shuffle=False, num_workers=0,
                                          collate_fn=lambda idx: D.collate([ds[i] for i in idx]))
     model.eval()
     ys, ps = [], []
@@ -239,13 +325,17 @@ def evaluate(model, ds, device, batch_size=32, max_rows=0, amp_dtype=None):
     model.train()
     y, p = np.concatenate(ys), np.concatenate(ps)
     rep = M.classification_report(y, p.argmax(1), p, names=list(D.TISSUES))
-    rows = [ds.rows[i] for i in range(n)]
+    rows = [ds.rows[i] for i in idx_all]
     rep["per_level_balanced_accuracy"] = {}
     for lv in sorted({int(r["level"]) for r in rows}):
         m = np.array([int(r["level"]) == lv for r in rows])
         rep["per_level_balanced_accuracy"][str(lv)] = M.classification_report(
             y[m], p[m].argmax(1), names=list(D.TISSUES))["balanced_accuracy"]
     rep["note"] = LABEL_NOTE
+    small = min((v["support"] for v in rep["per_class"].values() if v["support"]), default=0)
+    rep["sample_size_note"] = (f"{rep['n']} rows, as few as {small} per class (fewer than the 30 positives per label "
+                               "guideline): treat per-class numbers as rough. Predictions are argmax; there is no "
+                               "validation split for tuning thresholds.")
     return rep
 
 
@@ -266,23 +356,22 @@ def train(cfg: dict, log=print) -> int:
 
     t_start = time.time()
     world, rank, local = _dist()
+    main = rank == 0
+    rdir = C.run_dir(cfg)
+    t, chash = cfg["train"], C.config_hash(cfg)
+    ident = run_identity(cfg, world)
+    check_identity(rdir, ident)                              # before DONE.json and before any collective
+    if (rdir / "DONE.json").exists():
+        log(f"{rdir}: DONE.json present, nothing to do")
+        return 0
     if world > 1 and not torch.distributed.is_initialized():
         torch.distributed.init_process_group("nccl" if torch.cuda.is_available() else "gloo")
     device = torch.device(f"cuda:{local}" if torch.cuda.is_available() else "cpu")
     if device.type == "cuda":
         torch.cuda.set_device(device)
-    main = rank == 0
-    rdir = C.run_dir(cfg)
-    t, chash = cfg["train"], C.config_hash(cfg)
-    if (rdir / "DONE.json").exists():
-        log(f"{rdir}: DONE.json present, nothing to do")
-        return 0
     if main:
         rdir.mkdir(parents=True, exist_ok=True)
         (rdir / "STOP").unlink(missing_ok=True)
-        old = rdir / "run.json"
-        if old.exists() and json.loads(old.read_text())["config_hash"] != chash:
-            raise RuntimeError(f"{rdir} holds a run with a different config hash; set run.id for a new run")
     if world > 1:
         torch.distributed.barrier()
 
@@ -303,20 +392,18 @@ def train(cfg: dict, log=print) -> int:
                               dtype=torch.float32, device=device)
     lossf = torch.nn.CrossEntropyLoss(weight=weight, ignore_index=-1)
 
-    start, ck = 0, latest_checkpoint(rdir)
+    start = 0
+    ck, st = load_checkpoint(rdir, device, log)
     if ck is not None:
-        st = torch.load(ck, map_location=device, weights_only=False)
-        if st["config_hash"] != chash:
-            raise RuntimeError(f"{ck}: config hash {st['config_hash']} != {chash}")
+        if st["config_hash"] != chash or st.get("identity", ident["sha256"]) != ident["sha256"]:
+            raise RuntimeError(f"{ck}: checkpoint identity differs from this run (config, data or world size)")
         net.load_state_dict(st["model"])
         opt.load_state_dict(st["opt"])
         sched.load_state_dict(st["sched"])
         if scaler is not None and st["scaler"]:
             scaler.load_state_dict(st["scaler"])
-        torch.set_rng_state(st["torch_rng"].cpu())           # map_location moved it to the GPU; RNG states are CPU bytes
-        if st.get("cuda_rng") is not None and torch.cuda.is_available():
-            torch.cuda.set_rng_state_all([r.cpu() for r in st["cuda_rng"]])
         start = int(st["step"])
+        restore_rng(st, device, rank, cfg["seed"], start)
         log(f"resumed from {ck.name} at step {start}")
 
     stop = {"flag": False, "why": ""}
@@ -332,12 +419,15 @@ def train(cfg: dict, log=print) -> int:
     if main:
         (rdir / "config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
         prov_path = rdir / "run.json"
-        prov = json.loads(prov_path.read_text()) if prov_path.exists() else dict(
-            config_hash=chash, seed=cfg["seed"], git_commit=_git("rev-parse", "HEAD"),
-            git_dirty=bool(_git("status", "--porcelain", "--untracked-files=no")), data=data_identity(cfg),
-            n_train_rows=len(ds), train_class_counts=ds.class_counts(n_classes).tolist() if cfg["data"]["kind"] == "bank"
-            else None, classes=list(D.TISSUES), label_note=LABEL_NOTE, world_size=world,
-            created_utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        created = json.loads(prov_path.read_text()).get("created_utc", now) if prov_path.exists() else now
+        # rewritten on every start, so it describes the code and inputs of the latest segment (history: starts.jsonl)
+        prov = dict(config_hash=chash, identity=ident, seed=cfg["seed"], git_commit=_git("rev-parse", "HEAD"),
+                    git_dirty=bool(_git("status", "--porcelain", "--untracked-files=no")), data=data_identity(cfg),
+                    n_train_rows=len(ds),
+                    train_class_counts=ds.class_counts(n_classes).tolist() if cfg["data"]["kind"] == "bank" else None,
+                    classes=list(D.TISSUES), label_note=LABEL_NOTE, world_size=world, created_utc=created,
+                    updated_utc=now, resumed_from=start)
         _atomic_json(prov_path, prov)
         with open(rdir / "starts.jsonl", "a") as f:
             f.write(json.dumps(dict(time_utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), resumed_from=start,
@@ -392,7 +482,7 @@ def train(cfg: dict, log=print) -> int:
             log(json.dumps(rec))
             losses = []
         if main and (step % t["ckpt_every"] == 0 or step == t["steps"] or flag):
-            save_checkpoint(rdir, step, net, opt, sched, scaler, cfg, int(t["keep_ckpts"]))
+            save_checkpoint(rdir, step, net, opt, sched, scaler, cfg, int(t["keep_ckpts"]), ident, device)
         if world > 1 and (step % t["ckpt_every"] == 0 or flag):
             torch.distributed.barrier()
         if flag:

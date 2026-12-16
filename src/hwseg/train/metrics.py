@@ -60,7 +60,8 @@ def classification_report(y_true, y_pred, proba=None, names=None):
     ba = float(np.mean(rec)) if rec.size else float("nan")
     chance_ba = 1.0 / max(int(present.sum()), 1)
     out = dict(n=int(n), classes=names, prevalence={nm: per[nm]["prevalence"] for nm in names},
-               accuracy=acc, majority_accuracy=majority, balanced_accuracy=ba, chance_balanced_accuracy=chance_ba,
+               accuracy=acc, majority_accuracy=majority,
+               accuracy_lift=(acc / majority if majority and majority > 0 else None), balanced_accuracy=ba, chance_balanced_accuracy=chance_ba,
                balanced_accuracy_lift=(ba / chance_ba if chance_ba else None),
                macro_f1=float(np.mean(f1s)) if f1s.size else float("nan"), mcc=mcc_multiclass(cm),
                per_class=per, confusion=cm.tolist())

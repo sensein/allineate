@@ -152,6 +152,7 @@ def test_metrics_perfect_constant_and_imbalanced():
     assert const["mcc"] == 0 and const["per_class"]["b"]["recall"] == 0
     assert const["prevalence"] == {"a": 0.9, "b": 0.1}
     assert const["per_class"]["b"]["pr_auc"] == pytest.approx(0.1) == const["per_class"]["b"]["pr_auc_floor"]
+    assert const["accuracy_lift"] == pytest.approx(1.0)                                # no lift over majority
 
 
 def test_average_precision_known_value():
@@ -230,12 +231,15 @@ def test_zarr_patches_stream_train_acquisitions_only(tmp_path):
     acqs = D.train_acquisitions(assets, split, n=5)
     assert [a["sub"] for a in acqs] == ["S1"]
     ds = D.ZarrPatches(acqs, patch=(8, 16, 16), levels=[0, 1, 2], seed=3, base=str(base), min_coverage=0.5,
-                       augment=[{"name": "noise", "p": 1.0, "sigma": [0.01, 0.01]}])
+                       augment=[{"name": "noise", "p": 1.0, "sigma": [0.01, 0.01]}], split=split)
     it = ds[4]
     assert it["x"].shape == (1, 8, 16, 16) and it["y"] == -1
     assert 3.3 <= float(it["spacing"][0]) <= 5.4                           # log2 of 10, 20 or 40 um
     np.testing.assert_array_equal(it["x"], D.ZarrPatches(acqs, (8, 16, 16), [0, 1, 2], seed=3, base=str(base),
-                                                         min_coverage=0.5, augment=ds.augment)[4]["x"])
+                                                         min_coverage=0.5, augment=ds.augment, split=split)[4]["x"])
+    held = [a for a in D.S.acquisitions(assets).values() if a["sub"] == "HOLD"]
+    with pytest.raises(ValueError, match="not train"):                     # the constructor itself refuses
+        D.ZarrPatches(held, base=str(base), split=split)
 
 
 # --------------------------------------------------------------------------------------------- loop and resume
@@ -300,7 +304,7 @@ def test_stop_file_and_config_mismatch(bank, tmp_path):
     rdir = C.run_dir(cfg)
     rdir.mkdir(parents=True)
     (rdir / "run.json").write_text(json.dumps({"config_hash": "something-else"}))
-    with pytest.raises(RuntimeError, match="different config hash"):
+    with pytest.raises(RuntimeError, match="differs in config_hash"):
         L.train(cfg, log=lambda *a: None)
 
 
@@ -332,5 +336,108 @@ def test_slurm_templates(name):
     for need in ("#SBATCH --requeue", "#SBATCH --signal=B:USR1@", "#SBATCH --mem=", "#SBATCH --gres=gpu:", "con-duct run",
                  "scontrol requeue", 'touch "$RUN_DIR/STOP"'):
         assert need in s, need
+    assert "umask 027" in s
     assert s.index("orcd_alloc_guard") < s.index("con-duct run")               # guard runs before any GPU work
     assert "mit_preemptable" in s
+
+
+# ------------------------------------------------------------------------------------- review fixes (PR #36)
+
+
+def test_done_run_with_changed_config_is_refused(bank, tmp_path):
+    """A finished run must not silently no-op for a different config under the same run.id (review of #36)."""
+    from hwseg.train.loop import train
+    a = cfg_for(bank, tmp_path, **{"run.id": "fixed"})
+    assert train(a, log=lambda *x: None) == 0
+    b = cfg_for(bank, tmp_path, **{"run.id": "fixed", "optim.lr": 0.5})
+    assert C.config_hash(a) != C.config_hash(b)
+    with pytest.raises(RuntimeError, match="config_hash"):
+        train(b, log=lambda *x: None)
+
+
+def test_changed_data_or_world_size_is_refused(bank, tmp_path, monkeypatch):
+    from hwseg.train.loop import train
+    a = cfg_for(bank, tmp_path, **{"run.id": "ident", "train.stop_after_steps": 3})
+    assert train(a, log=lambda *x: None) == 3
+    sums = tmp_path / "SHA256SUMS"
+    sums.write_text((bank / "SHA256SUMS").read_text() + "\n")            # same shards, different file -> new hash
+    b = cfg_for(bank, tmp_path, **{"run.id": "ident", "data.sha256sums": str(sums)})
+    assert C.config_hash(a) == C.config_hash(b)
+    with pytest.raises(RuntimeError, match="data"):
+        train(b, log=lambda *x: None)
+    monkeypatch.setenv("WORLD_SIZE", "2")                                  # refused before any process group
+    with pytest.raises(RuntimeError, match="world_size"):
+        train(a, log=lambda *x: None)
+
+
+def test_eval_splits_must_be_heldout(bank, tmp_path):
+    for bad in (["excluded_adjacent"], ["train"], ["heldout_subject", "unknown"]):
+        with pytest.raises(C.ConfigError, match="eval_splits"):
+            cfg_for(bank, tmp_path, **{"data.eval_splits": bad})
+
+
+def test_unknown_augment_and_model_params_rejected():
+    with pytest.raises(C.ConfigError, match="unknown parameter"):
+        C.load_config(None, ["augment=[{name: gamma, rnage: [0.5, 2]}]"])
+    with pytest.raises(C.ConfigError, match="unknown"):
+        C.load_config(None, ["model.widht=8"])
+    C.load_config(None, ["augment=[{name: gamma, p: 0.5, range: [0.5, 2]}]"])
+
+
+def test_unset_hwseg_work_fails_fast(monkeypatch):
+    monkeypatch.delenv("HWSEG_WORK", raising=False)
+    cfg = C.load_config(ROOT / "train" / "configs" / "smoke.yaml")
+    with pytest.raises(C.ConfigError, match="HWSEG_WORK"):
+        C.run_dir(cfg)
+
+
+def test_bank_views_constructor_refuses_heldout_rows(bank):
+    split = S.load_split()
+    rows = [r for r in S.read_manifest_csv_gz(bank / "manifest.csv.gz") if r["split"] == "heldout_slab"]
+    with pytest.raises(ValueError, match="not train"):
+        D.BankViews(rows, bank, verify=False, train=True, split=split)
+    assert len(D.BankViews(rows, bank, verify=False, train=False, split=split)) == len(rows)
+
+
+def test_resume_restores_rng_from_gpu_mapped_tensors(bank, tmp_path, monkeypatch):
+    """Regression (GPU-only bug): torch.load(map_location=cuda) returns RNG states on the GPU, and
+    torch.set_rng_state needs a CPU ByteTensor. Simulate with an object that is not a tensor until .cpu()."""
+    import torch
+    from hwseg.train.loop import train
+
+    class OnDevice:
+        def __init__(self, t):
+            self.t = t
+
+        def cpu(self):
+            return self.t
+
+    real = torch.load
+
+    def load(*a, **k):
+        st = real(*a, **k)
+        st["torch_rng"] = OnDevice(st["torch_rng"])
+        return st
+    cfg = cfg_for(bank, tmp_path, **{"run.id": "rng", "train.stop_after_steps": 3})
+    assert train(cfg, log=lambda *x: None) == 3
+    monkeypatch.setattr(torch, "load", load)
+    assert train(cfg, log=lambda *x: None) == 0
+
+
+def test_corrupt_latest_checkpoint_falls_back(bank, tmp_path):
+    from hwseg.train.loop import train
+    cfg = cfg_for(bank, tmp_path, **{"run.id": "corrupt", "train.stop_after_steps": 4})
+    assert train(cfg, log=lambda *x: None) == 3
+    rdir = C.run_dir(cfg)
+    (rdir / "checkpoints" / "ckpt-0000004.pt").write_bytes(b"truncated")
+    msgs = []
+    assert train(cfg, log=msgs.append) == 0
+    assert any("unreadable" in m for m in msgs) and any("resumed from ckpt-0000003.pt" in m for m in msgs)
+
+
+def test_eval_subsample_is_stratified(bank, tmp_path):
+    from hwseg.train.loop import eval_indices
+    ev = D.build(cfg_for(bank, tmp_path), "heldout_subject")
+    idx = eval_indices(ev, 7)
+    assert sorted(ev.targets[idx].tolist()) == list(range(7))
+    assert eval_indices(ev, 0) == list(range(len(ev)))
