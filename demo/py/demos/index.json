@@ -1,0 +1,8 @@
+[
+  {"file": "00_hello.py", "title": "Hello: mark the view centre (smoke test)"},
+  {"file": "01_stats.py", "title": "Intensity statistics and a suggested window"},
+  {"file": "02_tissue.py", "title": "Tissue vs background (Otsu)"},
+  {"file": "03_blobs.py", "title": "Blob detection with sizes in micrometres (DoG)"},
+  {"file": "04_contrast.py", "title": "Local-contrast segmentation"},
+  {"file": "05_ridges.py", "title": "Tube / ridge detector (vessels, fibres)"}
+]

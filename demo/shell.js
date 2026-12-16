@@ -149,11 +149,24 @@ if n: await ng.annotations(cm, view=v, radii_um=5, name="python centroids")
 `;
 try { $('pycode').value = localStorage.getItem('hw-py-code') || PY_EXAMPLE; } catch (e) { $('pycode').value = PY_EXAMPLE; }
 $('pycode').oninput = () => { try { localStorage.setItem('hw-py-code', $('pycode').value); } catch (e) { /* private mode */ } };
-$('pyrun').onclick = async () => {
-  const h = hook(); if (!h || !h.runPython) { $('pyout').textContent = 'the Neuroglancer view is not ready'; return; }
-  $('pyrun').disabled = true; $('pyout').textContent = 'running...'; const t = banner.start('other', 'Python on this view');
-  const r = await h.runPython($('pycode').value); $('pyout').textContent = r.out || (r.ok ? 'done' : 'failed'); banner.finish(t, r.ok, r.ok ? 'finished' : 'error'); $('pyrun').disabled = false;
-};
+const pyShow = (ok, text) => { $('pyout').style.color = ok ? 'var(--muted)' : '#d33'; $('pyout').textContent = text; };
+async function runPyUi(code, label) {
+  const h = hook(); if (!h || !h.runPython) { pyShow(false, 'The Neuroglancer view is not ready yet: wait for the banner to say "ready", then try again.'); return; }
+  $('pyrun').disabled = $('pyselftest').disabled = true; pyShow(true, `${label}: running... (first use loads Python, a few seconds to a minute)`); const t = banner.start('other', label), t0 = Date.now();
+  const tick = setInterval(() => { if (/running/.test($('pyout').textContent)) pyShow(true, `${label}: running... ${((Date.now() - t0) / 1000).toFixed(0)} s`); }, 1000);
+  try { const r = await h.runPython(code); pyShow(r.ok, (r.ok ? '' : 'Error:\n') + (r.out || (r.ok ? 'done (the demo printed nothing)' : 'failed'))); banner.finish(t, r.ok, r.ok ? 'finished' : 'error'); }
+  catch (e) { pyShow(false, 'Error: ' + (e.message || e)); banner.finish(t, false, 'error'); }
+  finally { clearInterval(tick); $('pyrun').disabled = $('pyselftest').disabled = false; }
+}
+$('pyrun').onclick = () => runPyUi($('pycode').value, 'Python on this view');
+$('pyselftest').onclick = async () => { try { runPyUi(await (await fetch('py/selftest.py')).text(), 'Python self-test'); } catch (e) { pyShow(false, 'could not load the self-test: ' + e.message); } };
+try {                                                                              // demo picker
+  const demos = await (await fetch('py/demos/index.json')).json(); $('pydemo').add(new Option('(your code)', ''));
+  demos.forEach((d) => $('pydemo').add(new Option(d.title, d.file)));
+  $('pydemo').onchange = async () => { if (!$('pydemo').value) return; try { $('pycode').value = await (await fetch('py/demos/' + $('pydemo').value)).text(); $('pycode').oninput(); } catch (e) { pyShow(false, 'could not load the demo: ' + e.message); } };
+  let stored = null; try { stored = localStorage.getItem('hw-py-code'); } catch (e) { /* private mode */ }
+  if (!stored) { $('pydemo').value = '03_blobs.py'; $('pydemo').onchange(); }                // a new visitor starts on a demo that works at any zoom
+} catch (e) { $('pydemo').add(new Option('(demos unavailable)', '')); }
 let askedPy = new Set();
 setInterval(() => {                                                              // a link carrying Python code: show it and ask before anything runs
   const h = hook(); if (!h || !h.pendingPy) return;
