@@ -32,8 +32,8 @@ export interface TilingOptions {
   center?: readonly [number, number];
   /**
    * 'box' (default): the grid starts at the box corner, edge tiles are clipped to the box (the pilot's tiling, plan.ts tilePlan).
-   * 'lattice': the grid sits at multiples of `core` in level coordinates and tiles are not clipped to the box, so a pan
-   * repeats the same tiles (cache hits); the result may extend past the box by less than one core.
+   * 'lattice': the grid sits at multiples of `core` in level coordinates (cores clipped to the box), so a pan repeats the
+   * tiles that stay inside the view (cache hits for backends whose tiles depend only on what they read).
    */
   align?: 'box' | 'lattice';
 }
@@ -58,9 +58,7 @@ export function planTiles(box: Box, o: TilingOptions): Tile[] {
   for (let ty = sy; ty < y1; ty += core, row++) {
     let col = 0;
     for (let tx = sx; tx < x1; tx += core, col++) {
-      const c: Box = lattice
-        ? [ty, Math.min(ty + core, ny), tx, Math.min(tx + core, nx)]
-        : [ty, Math.min(ty + core, y1), tx, Math.min(tx + core, x1)];
+      const c: Box = [Math.max(ty, y0), Math.min(ty + core, y1), Math.max(tx, x0), Math.min(tx + core, x1)];
       if (c[1] <= c[0] || c[3] <= c[2]) continue;
       const read: Box = [clamp(c[0] - halo, 0, ny), clamp(c[1] + halo, 0, ny), clamp(c[2] - halo, 0, nx), clamp(c[3] + halo, 0, nx)];
       const priority = Math.hypot((c[0] + c[1]) / 2 - cy, (c[2] + c[3]) / 2 - cx);

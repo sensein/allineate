@@ -140,16 +140,17 @@ describe('planTiles', () => {
     expect(t[0]!.priority).toBeLessThanOrEqual(t[t.length - 1]!.priority);
   });
   it("'lattice' tiles sit on multiples of the core and repeat across pans", () => {
-    const a = planTiles([130, 470, 210, 650], { core: 100, align: 'lattice' });
+    const boxA: Box = [130, 470, 210, 650];
+    const a = planTiles(boxA, { core: 100, align: 'lattice' });
     const b = planTiles([170, 520, 260, 700], { core: 100, align: 'lattice' });
-    for (const t of a) for (const v of t.core) expect(v % 100).toBe(0);
+    for (const t of a) t.core.forEach((v, i) => expect(v % 100 === 0 || v === boxA[i]).toBe(true));
     const ka = new Set(a.map((t) => t.read.join(',')));
-    const shared = b.filter((t) => ka.has(t.read.join(','))).length;
-    expect(shared).toBeGreaterThanOrEqual(12);
+    expect(b.filter((t) => ka.has(t.read.join(','))).length).toBe(6); // the full tiles inside both views
+    expect(a).toHaveLength(5 * 4);
     expect(
       coverage(
         a.map((t) => t.core),
-        [130, 470, 210, 650],
+        boxA,
       ).complete,
     ).toBe(true);
   });

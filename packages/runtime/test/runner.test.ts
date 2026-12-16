@@ -38,10 +38,10 @@ function fakeBackend(o: { core?: number | null; ms?: number; n?: number } = {}) 
         caps: { id: 'fake', gpu: false, worker: false, blend: 'crop', viewIndependent: true },
       };
     },
-    async runTile(prep, j, t, signal): Promise<TileOutput> {
+    async runTile(prep, j, t, ctx): Promise<TileOutput> {
       calls.push(t.core.join(','));
       await sleep(o.ms ?? 1);
-      void signal;
+      void ctx;
       const nz = j.z.zB2 - j.z.zA2;
       const lab = new Uint32Array(nz * (t.core[1] - t.core[0]) * (t.core[3] - t.core[2])).fill(1);
       return { lab, z0: j.z.zA2, z1: j.z.zB2, n: o.n ?? 1, objs: [{ x: t.core[2], y: t.core[0], z: 5, rx: 1, ry: 1, rz: 1 }] };
