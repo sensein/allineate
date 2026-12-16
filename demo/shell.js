@@ -3,6 +3,7 @@
 import { Zarr, Slab } from './zarr.js';
 import { ngState, ngStateVirtual } from './ng-state.js';
 import { banner } from './banner.js';
+import { loadRegistry, menuEntries } from './registry.js';
 
 const $ = (id) => document.getElementById(id);
 const assets = await (await fetch('assets.json')).json();
@@ -28,31 +29,22 @@ function fillSessions() {
 }
 function fillStrips() { $('strip').innerHTML = ''; sel().forEach((a) => $('strip').add(new Option('strip ' + a.chunk, a.zarr))); }
 
-// ---- models, by what each is meant for
-const MODELS = [
-  { key: 'fable_blobs_v2', label: 'Cells: nuclei / somata (hand-written v2)', stains: ['YO', 'NN'], note: 'ellipsoids on detected nuclei / somata (levels 0-1; zoom in to a few mm)' },
-  { key: 'fable_vessels_v2', label: 'Vessels (hand-written v2)', stains: ['LEC', 'CD31'], note: 'ellipsoids on vessel segments (levels 0-1; LEC only)' },
-  { key: 'regions', label: 'Tissue outline + cortex / white-matter boundary', stains: ['YO', 'NN'], note: 'yellow tissue outline, cyan cortex / white-matter boundary (whole slab or >= 10 mm views)' },
-  // Neurodesk reference models (github.com/neurodesk/webapps): trained networks / a classical detector, run with onnxruntime-web
-  // (no WebGPU needed); weights are fetched at run time from the Neurodesk asset store. Level 0, about 1-3 mm fields of view.
-  { key: 'hier_cells', label: 'Cells: hierarchical transformer (any zoom)', stains: ['YO', 'NN'], note: 'hand-programmed hierarchical 3-D transformer: raw log intensity in, rank-normalised in the model, scale chosen by response (experimental)' },
-  { key: 'hier_vessels', label: 'Vessels: hierarchical transformer (any zoom)', stains: ['LEC', 'CD31'], note: 'hierarchical tube detector over several calibres (experimental)' },
-  { key: 'hier_regions', label: 'Tissue / depth bands / white matter: hierarchical (any zoom)', stains: ['YO', 'NN'], note: 'tissue, cortical depth bands and white matter from one hierarchical program (experimental; fragile on YO)' },
-  { key: 'nd_cellpose', label: 'Reference: Cellpose 3 nuclei (Neurodesk)', stains: ['YO', 'NN'], ref: true, diam: true, note: 'Cellpose nuclei, 2-D per plane, planes resampled so the declared diameter spans 17 px, linked across z; 26 MB weights (BSD-3; training data partly CC-BY-NC)' },
-  { key: 'nd_stardist', label: 'Reference: StarDist 2D fluorescence (Neurodesk)', stains: ['YO', 'NN'], ref: true, diam: true, note: 'StarDist 2D_versatile_fluo, 2-D per plane, resampled so the declared diameter spans 16 px, polygon NMS, linked across z; 6 MB weights (BSD-3)' },
-  { key: 'nd_cellfinder', label: 'Reference: cellfinder candidates (Neurodesk port)', stains: ['YO', 'NN'], ref: true, diam: true, note: 'cellfinder 1.10.1 classical 3-D detection (no weights; BSD-3): candidate centres drawn as spheres of the declared diameter' },
-  { key: 'nd_vesselboost', label: 'Reference: VesselBoost (Neurodesk, MRA-trained, experimental)', stains: ['LEC', 'CD31'], ref: true, diam: false, note: 'VesselBoost 3-D U-Net trained on MR angiography, 64^3 patches on a 64-plane slab; 26 MB weights, licence not stated (code MIT)' },
-  { key: '', label: 'None (image only)', stains: null, note: '' },
-];
+// ---- models: generated from the registry (demo/models/registry.json). Stable models are listed; experimental ones only with the
+// "show experimental models" toggle (and a warning); retired ones never (issue #6, docs/models/STATUS.md).
+let registry = null;
+try { registry = await loadRegistry(new URL('models/', location.href).href); } catch (e) { banner.log('model registry unavailable: ' + e.message, 'error'); }
+const NONE = { key: '', label: 'None (image only)', stains: null, note: '' };
+let MODELS = [NONE];
+function buildModels() { MODELS = [...(registry ? menuEntries(registry, { experimental: $('showexp').checked }) : []), NONE]; $('expwarn').hidden = !$('showexp').checked; }
 const DIAM = { YO: 10, NN: 16 };                                                  // declared nucleus / soma diameter (um) per stain for the reference models
 function fillModels() {
-  const st = $('stain').value, ok = (m) => !m.stains || m.stains.includes(st); $('model').innerHTML = '';
+  buildModels(); const st = $('stain').value, ok = (m) => !m.stains || m.stains.includes(st); $('model').innerHTML = '';
   MODELS.forEach((m) => { const o = new Option(m.label + (ok(m) ? '' : ' (not for this stain)'), m.key); o.disabled = !ok(m); $('model').add(o); });
   $('model').value = (MODELS.find((m) => m.stains && m.stains.includes(st)) || MODELS[0]).key;
   if (!MODELS.find((m) => m.key === $('model').value && ok(m))) $('model').value = '';
   $('diam').value = DIAM[st] || 10; showDiam();
 }
-const showDiam = () => { const m = MODELS.find((x) => x.key === $('model').value); $('diam').hidden = $('diamlab').hidden = !(m && m.diam); $('modelnote').textContent = m && m.ref ? m.note : ''; };
+const showDiam = () => { const m = MODELS.find((x) => x.key === $('model').value); $('diam').hidden = $('diamlab').hidden = !(m && m.diam); $('modelnote').textContent = m && m.key ? (m.status === 'experimental' ? 'Experimental (has not passed the gates): ' : '') + m.note : ''; };
 const hook = () => { const f = $('ng'); try { return f && f.contentWindow && f.contentWindow.__hwNg; } catch (e) { return null; } };
 let current = null, polled = 0, wasBusy = false, runTask = null;
 
@@ -106,6 +98,7 @@ $('session').onchange = () => { fillStrips(); open(); };
 $('mode').onchange = () => { $('strip').hidden = $('striplab').hidden = $('mode').value !== 'strip'; open(); };
 $('strip').onchange = () => open();
 $('diam').onchange = () => { const h = hook(); if (h && h.setDiam) h.setDiam($('diam').value); };
+$('showexp').onchange = () => { const cur = $('model').value; fillModels(); if ([...$('model').options].some((o) => o.value === cur && !o.disabled)) $('model').value = cur; legend(); showDiam(); };
 $('model').onchange = () => { legend(); showDiam(); const h = hook(); if ($('auto').checked && h) h.setAuto(true, $('model').value); };
 $('segalpha').oninput = () => { $('segalpha-v').textContent = $('segalpha').value + '%'; const h = hook(); if (h && h.setSegAlpha) h.setSegAlpha($('segalpha').value / 100); };
 $('depth').onchange = () => { const h = hook(); if (h) h.setDepth($('depth').value); };
@@ -115,7 +108,7 @@ $('fit').onclick = () => open();
 $('seams').onchange = () => open();
 // A link = this page + sidebar choices + the full Neuroglancer state (layers, view, shader, panel). Segmentation layers carry their
 // run parameters in the source URL, so opening the link regenerates them on demand; the (large) cell-centre annotation layer is left out.
-const uiState = () => ({ sub: $('sub').value, stain: $('stain').value, sample: $('sample').value, session: $('session').value, mode: $('mode').value, strip: $('strip').value, seams: $('seams').checked, alpha: $('segalpha').value, model: $('model').value, depth: $('depth').value, diam: $('diam').value, auto: $('auto').checked });
+const uiState = () => ({ sub: $('sub').value, stain: $('stain').value, sample: $('sample').value, session: $('session').value, mode: $('mode').value, strip: $('strip').value, seams: $('seams').checked, alpha: $('segalpha').value, model: $('model').value, exp: $('showexp').checked, depth: $('depth').value, diam: $('diam').value, auto: $('auto').checked });
 function shareUrl() {
   const v = $('ng').contentWindow.viewer; if (!v) throw new Error('viewer not ready');
   const ng = v.state.toJSON(); ng.layers = (ng.layers || []).filter((l) => !(l.type === 'annotation' && /^hwseg /.test(l.name)));
@@ -184,6 +177,7 @@ if (shared && shared.ng) {                                                      
 }
 const ui = shared && shared.ui || {};
 const start = assets.find((a) => a.zarr === H.get('id')) || assets.find((a) => a.stain === (ui.stain || q.get('stain') || 'YO') && a.sub === (ui.sub || q.get('sub') || 'MITU01') && a.sample === (ui.sample || q.get('sample') || '90')) || assets.find((a) => a.stain === 'YO' && a.sub === 'MITU01') || assets[0];
+if (ui.exp) $('showexp').checked = true;
 $('stain').value = start.stain; $('sub').value = start.sub; fillSamples(); $('sample').value = start.sample; fillSessions(); $('session').value = ui.session && [...$('session').options].some((o) => o.value === ui.session) ? ui.session : start.session; fillStrips(); fillModels();
 if (ui.mode) { $('mode').value = ui.mode; $('strip').hidden = $('striplab').hidden = ui.mode !== 'strip'; }
 if (ui.strip && [...$('strip').options].some((o) => o.value === ui.strip)) $('strip').value = ui.strip;

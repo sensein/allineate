@@ -1,0 +1,88 @@
+{
+ "model": "hier_cells",
+ "files": [
+  {
+   "path": "models/hier_cells.json",
+   "sha256": "26d8603010393d4e88c9f3e952396ad61a1ae9160c844f0bec9c003fdb3cca91"
+  }
+ ],
+ "gates": {
+  "coverage": {
+   "status": "pass",
+   "views": 36,
+   "failing": 0,
+   "strip": "YO 90 strip 6",
+   "declared_zoom_um_per_px": [
+    0.5,
+    128
+   ],
+   "covered_zooms": [
+    0.5,
+    1,
+    2,
+    4,
+    6,
+    8,
+    12,
+    16,
+    32,
+    64,
+    128,
+    160
+   ],
+   "refused_zooms": [],
+   "low_limit_device": "fail"
+  },
+  "detects_something": {
+   "detail": "every reference view has a non-empty result (otherwise the other gates are vacuous)",
+   "status": "pass"
+  },
+  "empty": {
+   "worst_foreground_fraction": 0.0,
+   "threshold": 0.001,
+   "status": "pass"
+  },
+  "intensity": {
+   "min_iou": 0.9946695095948828,
+   "density_ratio_range": [
+    1.0,
+    1.0
+   ],
+   "thresholds": {
+    "min_iou": 0.5,
+    "density_ratio": [
+     0.67,
+     1.5
+    ]
+   },
+   "status": "pass"
+  },
+  "levels": {
+   "ratios": [
+    0.5395948434622468,
+    0.580078125,
+    0.3167259786476868,
+    0.28028503562945367,
+    0.7923076923076924
+   ],
+   "threshold": [
+    0.5,
+    2.0
+   ],
+   "status": "fail"
+  },
+  "time": {
+   "status": "pass",
+   "max_seconds_per_view": 35.14,
+   "budget": 60,
+   "zooms": 11,
+   "errors": 0,
+   "device": "nvidia"
+  }
+ },
+ "pass": false,
+ "strip": "YO 90 strip 6 (1764d98c-6cdf-43f1-b2bc-382354e32f0b)",
+ "cpu_seconds_per_view_python": 0.6804413795471191,
+ "decided_status": "experimental",
+ "reason": "gates not passed: levels (fail)"
+}

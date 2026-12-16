@@ -1,0 +1,89 @@
+{
+ "model": "fable_blobs_v2",
+ "files": [
+  {
+   "path": "models/fable_blobs_v2.json",
+   "sha256": "22d5f113bd0db3a343b178e8a58e9080a549cbecd76755f2eddeb7ee910d218a"
+  }
+ ],
+ "gates": {
+  "coverage": {
+   "status": "pass",
+   "views": 36,
+   "failing": 0,
+   "strip": "YO 90 strip 6",
+   "declared_zoom_um_per_px": [
+    0.5,
+    12
+   ],
+   "covered_zooms": [
+    0.5,
+    1,
+    2,
+    4,
+    6,
+    8,
+    12
+   ],
+   "refused_zooms": [
+    16,
+    32,
+    64,
+    128,
+    160
+   ],
+   "low_limit_device": "fail"
+  },
+  "detects_something": {
+   "detail": "every reference view has a non-empty result (otherwise the other gates are vacuous)",
+   "status": "pass"
+  },
+  "empty": {
+   "worst_foreground_fraction": 0.12904188368055555,
+   "threshold": 0.001,
+   "status": "fail"
+  },
+  "intensity": {
+   "min_iou": 0.998670465337132,
+   "density_ratio_range": [
+    1.0,
+    1.0
+   ],
+   "thresholds": {
+    "min_iou": 0.5,
+    "density_ratio": [
+     0.67,
+     1.5
+    ]
+   },
+   "status": "pass"
+  },
+  "levels": {
+   "ratios": [
+    0.5813664596273291,
+    0.6521739130434783,
+    0.46214355948869223,
+    0.4314079422382672,
+    0.7277310924369749
+   ],
+   "threshold": [
+    0.5,
+    2.0
+   ],
+   "status": "fail"
+  },
+  "time": {
+   "status": "pass",
+   "max_seconds_per_view": 2.34,
+   "budget": 60,
+   "zooms": 7,
+   "errors": 0,
+   "device": "nvidia"
+  }
+ },
+ "pass": false,
+ "strip": "YO 90 strip 6 (1764d98c-6cdf-43f1-b2bc-382354e32f0b)",
+ "cpu_seconds_per_view_python": 0.09704113006591797,
+ "decided_status": "experimental",
+ "reason": "gates not passed: empty (fail), levels (fail)"
+}

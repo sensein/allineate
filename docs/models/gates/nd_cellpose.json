@@ -1,0 +1,61 @@
+{
+ "model": "nd_cellpose",
+ "files": [
+  {
+   "url": "https://huggingface.co/datasets/neurodeskorg/webapps/resolve/bc1de48f8c0857d30f2330e986eef29ec77603b3/cellpose/models/cellpose-nuclei.onnx",
+   "bytes": 26489378,
+   "sha256": "e6ebcede6fca35ae50916257952fe8a7af085ec1a8ffad732cc0ad16a4e8d82a"
+  }
+ ],
+ "gates": {
+  "coverage": {
+   "status": "fail",
+   "views": 36,
+   "failing": 9,
+   "strip": "YO 90 strip 6",
+   "declared_zoom_um_per_px": [
+    0.5,
+    6
+   ],
+   "covered_zooms": [
+    0.5,
+    1
+   ],
+   "refused_zooms": [
+    8,
+    12,
+    16,
+    32,
+    64,
+    128,
+    160
+   ],
+   "worst": {
+    "um_per_px": 6,
+    "tiles_run": 36,
+    "tiles_needed": 403
+   },
+   "low_limit_device": "fail"
+  },
+  "detects_something": {
+   "status": "not run"
+  },
+  "empty": {
+   "status": "not run"
+  },
+  "intensity": {
+   "status": "not run"
+  },
+  "levels": {
+   "status": "not run"
+  },
+  "time": {
+   "status": "not run"
+  }
+ },
+ "pass": false,
+ "strip": null,
+ "cpu_seconds_per_view_python": null,
+ "decided_status": "retired",
+ "reason": "fails coverage: at 6 um/px (a zoom the viewer accepts) only 36 of 403 tiles are run"
+}

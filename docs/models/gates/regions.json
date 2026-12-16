@@ -1,0 +1,57 @@
+{
+ "model": "regions",
+ "files": [],
+ "gates": {
+  "coverage": {
+   "status": "pass",
+   "views": 36,
+   "failing": 0,
+   "strip": "YO 90 strip 6",
+   "declared_zoom_um_per_px": [
+    8,
+    160
+   ],
+   "covered_zooms": [
+    0.5,
+    1,
+    2,
+    4,
+    6,
+    8,
+    12,
+    16,
+    32,
+    64,
+    128,
+    160
+   ],
+   "refused_zooms": [],
+   "low_limit_device": "pass"
+  },
+  "detects_something": {
+   "status": "not run"
+  },
+  "empty": {
+   "status": "not run"
+  },
+  "intensity": {
+   "status": "not run"
+  },
+  "levels": {
+   "status": "not run"
+  },
+  "time": {
+   "status": "pass",
+   "max_seconds_per_view": 0.06,
+   "budget": 60,
+   "zooms": 7,
+   "errors": 0,
+   "device": "nvidia"
+  }
+ },
+ "pass": false,
+ "strip": null,
+ "cpu_seconds_per_view_python": null,
+ "decided_status": "retired",
+ "reason": "contour-only regions entry (retired by issue #6)"
+}

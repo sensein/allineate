@@ -39,6 +39,10 @@ jobs:
           exit $fail
       - name: Hierarchical programs, JS CPU engine vs Python golden
         run: node demo/test/hier_cpu_test.mjs
+      - name: Model registry, menu generation and coverage gate (issue #6)
+        run: |
+          for f in scripts/model_gates/*.mjs; do node --check "$f"; done
+          node demo/test/registry_test.mjs
 
   e2e:
     name: End-to-end (Playwright, software WebGPU)

@@ -1,6 +1,7 @@
 import { runCPU, haloFor } from './engine.js';
 import { haloHier, runHierCPU, HierGPU } from './hier.js';
 import { clamp } from './zarr.js';
+import { haloOf } from './plan.js';
 
 export function toCanvas(arr, w, h, f) { const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'), im = g.createImageData(w, h); f(im.data); g.putImageData(im, 0, 0); return c; }
 
@@ -22,10 +23,7 @@ export const percentileWindow = (v, p0 = 0.02, p1 = 0.997) => { const s = Float3
 // opts.halo=false: the model sees only the requested in-plane region (view-dependent: in-context statistics and
 // attention are computed over the field of view and nothing outside it); depth context (z slab) is still included.
 // hier1 programs (demo/hier.js): input = raw log(I+1) (no display window / exposure), z context limited to meta.zhalo_um.
-export function haloOf(prog, sp) {
-  if (!prog.hier) return haloFor(prog, sp);
-  const h = haloHier(prog, sp); h[0] = Math.min(h[0], Math.ceil((prog.meta.zhalo_um ?? 40) / sp[0])); return h;
-}
+export { haloOf };   // defined in plan.js (pure run planning, shared with the acceptance gates)
 async function runAny(engine, prog, vol, dims, sp, zc, zhi) {
   const plane = dims[1] * dims[2], names = Object.keys(prog.out).filter((n) => !prog.hier || prog.out[n][0] === 0);
   if (prog.hier) {
