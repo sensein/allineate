@@ -2,7 +2,8 @@
 
 Issue #11. Streaming datasets, a config system, Slurm templates that survive preemption, run provenance and
 imbalance-aware evaluation. The code is in `src/hwseg/train/` (importable, tested in CI); this directory holds the
-configs and Slurm templates. Real models come later (#12). The smoke config here only shows that the pipeline works.
+configs and Slurm templates. The smoke config only shows that the pipeline works. The 3-D U-Net baseline (#12) is
+`configs/unet_short.yaml` / `configs/unet_baseline.yaml`; see [3-D U-Net baseline](#3-d-u-net-baseline-issue-12).
 
 ## Set up once (on ORCD)
 
@@ -66,10 +67,10 @@ locations, `run`, `tracking`, `num_workers` and logging cadence. Input files are
 
 | section | keys |
 |---|---|
-| `data` | `kind` (`bank` or `zarr`), `bank_dir`, `manifest`, `splits`, `sha256sums`, `verify_shards`, `stains`, `levels`, `tissues`, `max_shards`, `sampling` (`uniform` or `balanced`), `patch` (z, y, x), `task` (`tissue` or `none`), `eval_splits`; zarr only: `assets`, `zarr_base`, `zarr_acquisitions`, `zarr_min_coverage`, `zarr_cache_dir` |
-| `augment` | list of `{name, p, ...}`: `flip`, `contrast`, `gamma`, `noise`, `blur` (physical sigma in um), `resolution` (down then up by a factor); add more with `@hwseg.train.augment.register` |
-| `model` | `name` (`tiny3d`), `width`, `depth`, `spacing_input` (feed log2 voxel size) |
-| `loss` / `optim` | `class_weights` (`none` or `balanced`); `lr`, `weight_decay`, `warmup_steps`, `schedule` (`constant` or `cosine`) |
+| `data` | `kind` (`bank` or `zarr`), `bank_dir`, `manifest`, `splits`, `sha256sums`, `verify_shards`, `stains`, `levels`, `tissues`, `max_shards`, `sampling` (`uniform` or `balanced`), `patch` (z, y, x), `task` (`tissue` or `none`), `eval_splits`; zarr only: `assets`, `zarr_base`, `zarr_acquisitions`, `zarr_min_coverage`, `zarr_cache_dir`; dense targets (#12, bank only): `dense` (`tissue`, `nuclei`), `norm` (`view` or `acquisition`), `nuclei_stains`, `nuclei_max_voxel_um`, `tissue_sigma_um`, `nuclei_rule`, `target_cache` |
+| `augment` | list of `{name, p, ...}`: `flip` (moves dense targets too), `contrast`, `gamma`, `noise`, `blur` (physical sigma in um), `resolution` (down then up by a factor), `bias` (smooth log-domain field, control spacing in um), `level` (2^k block mean, as the pyramid is built); add more with `@hwseg.train.augment.register` (`spatial=True` if it moves voxels) |
+| `model` | `name` (`tiny3d` or `unet3d`); tiny3d: `width`, `depth`, `spacing_input`; unet3d: `width`, `depth`, `max_width`, `spacing_input` (FiLM), `heads` (`cls`, `tissue`, `nuclei`), `strides` (`[]`: nnU-Net plan from `data.patch`). Changing `name` starts the section from that model's defaults |
+| `loss` / `optim` | `class_weights` (`none` or `balanced`), `head_weights` (per term: `cls`, `tissue`, `nuclei`, `dist`), `dice`, `source_weights` (pseudo-label policy overrides); `lr`, `weight_decay`, `warmup_steps`, `schedule` (`constant` or `cosine`) |
 | `train` | `steps`, `batch_size` (per GPU), `num_workers`, `amp` (`bf16`, `fp16` or `none`), `log_every`, `ckpt_every`, `keep_ckpts`, `eval_batch_size`, `max_eval_rows`, `stop_after_steps` (test aid) |
 | `tracking` | `wandb`, `mlflow` (off by default, imported only when on), `project`, `gpu_poll_s` |
 
@@ -107,3 +108,38 @@ per-class numbers are rough. Predictions are argmax, because there is no validat
 
 `configs/smoke.yaml`: a 3-block 3-D CNN, 100 steps, batch 32, one GPU. It must finish in under 10 minutes and
 resume after a requeue. See the PR for the recorded runs.
+
+## 3-D U-Net baseline (issue #12)
+
+`model.name: unet3d` is an nnU-Net-style 3-D U-Net (`src/hwseg/train/model.py`): two conv-instance-norm-leaky-ReLU
+units per stage, strided-convolution downsampling, transposed-convolution upsampling, skip concatenation. The pooling
+plan follows nnU-Net's rule from the patch, so a 16 x 64 x 64 patch is pooled [2,2,2], [2,2,2], [1,2,2], [1,2,2]
+and any input that is a multiple of (4, 16, 16) works at inference. Width 16 gives 5.5 M parameters.
+
+**Targets** (`src/hwseg/train/targets.py`) are rule-made weak labels, source `program` in the label schema, weighted
+by `hwseg.labels.PseudoLabelPolicy` (0.1) and never used as evaluation truth (docs/labels/DECISION-pseudo-labels.md):
+
+- `tissue`: the bank's tissue rule at the view's resolution: 50 um smoothed log intensity above the acquisition's
+  Otsu threshold, computed from the acquisition's coarse views. Voxels without data get weight 0.
+- `nuclei`: an interim difference-of-Gaussians bright-blob rule modelled on the pilot's cells program, with a
+  Hessian blob test and a seeded watershed, valid only for YO and NN views with in-plane voxels of 5.25 um or less
+  (weight 0 elsewhere). The model predicts foreground and a normalised distance to the instance boundary;
+  `targets.decode_instances` turns them into instances. Reference-model pseudo-labels or human labels replace this
+  rule once they exist.
+- `cls`: the view-level stratum, as for tiny3d.
+
+`data.norm: acquisition` normalises each view by its slab's tissue median and robust scale (the zoom survey's
+recommendation). The run's `run.json` records the label mix (sources, tools, weights) and the per-acquisition
+statistics. `eval.json` adds, per held-out split, `dense` (agreement with the rule-made targets: **consistency, not
+accuracy**) and `consistency` (no labels: predictions under monotone intensity maps, a bias field and noise, and for
+the same region at levels L and L+1).
+
+```bash
+# bank shards rebuilt on ORCD are not byte-identical to the committed SHA256SUMS: point at the local checksums
+sbatch -p mit_normal_gpu --gres=gpu:h100:1 -c 12 --mem=48G -o "$HWSEG_WORK/logs/%x-%j.out" train/slurm/train.sbatch \
+    configs/unet_short.yaml data.sha256sums=$HWSEG_WORK/snapshot-bank/v1/SHA256SUMS
+python -m hwseg.train.export "$RUN_DIR"          # unet3d.onnx, unet3d.fp16.onnx, unet3d.onnx.json (parity numbers)
+```
+
+If the venv does not have this checkout installed, export `PYTHONPATH=$REPO/src` before `sbatch` (sbatch passes the
+environment on). Model card and recorded runs: `docs/models/cards/unet3d_baseline.md`.
