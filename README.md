@@ -5,6 +5,8 @@ microscopy of the human brain, where people and models align on the same labels 
 annotate together. It grew out of the **handwired-brain-transformer** pilot described below; the
 refactor plan is in [docs/refactor/PLAN.md](docs/refactor/PLAN.md).
 
+Guides: [using the viewer](docs/user/GUIDE.md), [developing](docs/dev/GUIDE.md), [contributing](CONTRIBUTING.md).
+
 ## The pilot: handwired-brain-transformer
 
 3D volumetric transformers whose weights are **written by hand (weight-space programming), not trained**.
