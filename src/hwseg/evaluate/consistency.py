@@ -17,12 +17,14 @@ from __future__ import annotations
 
 import math
 import time
+import zlib
 
 import numpy as np
 from scipy import ndimage as ndi
 
 from . import CONSISTENCY_NOTE
 from . import stats as ST
+from . import transforms as T
 from .views import common_region
 
 
@@ -237,3 +239,294 @@ def _scale_aggregate(model, rows, unit, n_boot, seed):
         dr = [_ratio(*r["density"][c]) for r in rows]
         out.setdefault("density_log2_ratio", {})[c] = ST.summary([_log2(x) for x in dr], g, "median", n_boot, seed)
     return out
+
+
+def _subsample(views, max_views):
+    """Every k-th view (deterministic) so at most max_views remain; all when max_views is 0."""
+    views = list(views)
+    if not max_views or len(views) <= max_views:
+        return views
+    step = len(views) / float(max_views)
+    return [views[int(i * step)] for i in range(int(max_views))]
+
+
+def _data(view):
+    m = view.volume > 0
+    return m if m.any() else np.ones(m.shape, bool)
+
+
+def _meta(v, unit):
+    m = v.meta
+    return dict(view=v.id, group=v.group(unit), stain=m.get("stain"), tissue=m.get("tissue"), level=v.level,
+                split=m.get("split"))
+
+
+# ------------------------------------------------------------------------------------------- 2. contrast consistency
+
+
+def contrast_consistency(runner, views, names=None, unit="acquisition", n_boot=1000, min_iou=0.5,
+                         ratio_range=(0.67, 1.5), max_views=0, seed=0) -> dict:
+    """Monotone intensity maps and added noise (``transforms``) should not change the result. Per view and transform,
+    over the original view's data voxels: IoU of each foreground class mask with the untransformed prediction, the
+    share of voxels whose label changed, and the ratio of the gate quantity (object density or foreground fraction).
+    ``gate_iou`` is the smallest per-class IoU of a row (the registry's intensity gate uses its minimum over views and
+    transforms, with ``min_iou`` and ``ratio_range``). View classifiers: ``same_top`` and ``tv`` as in scale."""
+    model = runner.model
+    names = list(names or (list(T.INTENSITY) + list(T.NOISE)))
+    q = gate_quantity(model)
+    rows = []
+    for v in _subsample(views, max_views):
+        o0 = runner.predict(v)
+        s0 = summarize(o0, model, v)
+        m = _data(v)
+        for name in names:
+            vt = T.apply(name, v.volume, seed=zlib.crc32(v.id.encode()))
+            ot = runner.run(vt, v.voxel_um)
+            row = dict(_meta(v, unit), transform=name)
+            if o0.kind == "view":
+                pa = np.array([s0["fractions"][c] for c in model.classes])
+                st_ = summarize(ot, model, v)
+                pb = np.array([st_["fractions"][c] for c in model.classes])
+                row.update(same_top=s0["top"] == st_["top"], tv=float(0.5 * np.abs(pa - pb).sum()))
+            else:
+                a, b = o0.labels[m], ot.labels[m]
+                row["iou"] = {c: iou(a == model.classes.index(c), b == model.classes.index(c)) for c in model.foreground}
+                row["gate_iou"] = min(row["iou"].values()) if row["iou"] else None
+                row["changed"] = float(np.mean(a != b))
+                g0, gt = _gate_value(s0, q), _gate_value(summarize(ot, model, v), q)
+                row["both_empty"] = not g0 and not gt
+                row["ratio"] = _ratio(g0, gt)
+                row["in_range"] = None if row["both_empty"] else _in(row["ratio"], *ratio_range)
+            rows.append(row)
+    if not rows:
+        return dict(kind="consistency", family="contrast", status="not run", reason="no views")
+    per = {}
+    for name in names:
+        sel = [r for r in rows if r["transform"] == name]
+        g = [r["group"] for r in sel]
+        a = dict(n=len(sel), n_clusters=len(set(g)))
+        if "same_top" in sel[0]:
+            a["same_top"] = ST.share([r["same_top"] for r in sel], g, n_boot, seed)
+            a["tv"] = ST.summary([r["tv"] for r in sel], g, "median", n_boot, seed)
+        else:
+            a["iou"] = {c: ST.summary([r["iou"][c] for r in sel], g, "median", n_boot, seed) for c in model.foreground}
+            gi = [r["gate_iou"] for r in sel if r["gate_iou"] is not None]
+            a["gate_iou_min"] = min(gi) if gi else None
+            a["share_iou_ok"] = ST.share([None if r["gate_iou"] is None else r["gate_iou"] >= min_iou for r in sel], g,
+                                         n_boot, seed)
+            a["changed"] = ST.summary([r["changed"] for r in sel], g, "median", n_boot, seed)
+            a["log2_ratio"] = ST.summary([_log2(r["ratio"]) for r in sel], g, "median", n_boot, seed)
+            a["in_range"] = ST.share([r["in_range"] for r in sel], g, n_boot, seed)
+            rs = [r["ratio"] for r in sel if r["ratio"] is not None]
+            a["ratio_range"] = [min(rs), max(rs)] if rs else None
+            a["both_empty"] = int(sum(r["both_empty"] for r in sel))
+            a["no_ratio"] = int(sum(r["ratio"] is None and not r["both_empty"] for r in sel))
+        per[name] = a
+    return dict(kind="consistency", family="contrast", status="ok", note=CONSISTENCY_NOTE,
+                settings=dict(transforms=names, ci_unit=unit, n_boot=n_boot, min_iou=min_iou,
+                              ratio_range=list(ratio_range), gate_quantity=list(q), max_views=max_views),
+                n_views=len({r["view"] for r in rows}), transforms=per, rows=rows)
+
+
+# ------------------------------------------------------------------------------------------- 3. empty views
+
+
+def empty_behavior(runner, views, kinds=("zeros", "flat", "dark", "saturated"), max_fg=0.001, unit="acquisition",
+                   n_boot=1000, max_views=0, real_tissue="empty", seed=0) -> dict:
+    """Views with nothing to find. *Synthetic*: each view turned into zeros / flat / dark / saturated
+    (``transforms.empties``); foreground fraction over all voxels and objects found. *Real*: bank views of the heuristic
+    ``empty`` stratum (outside tissue by an Otsu / distance rule, not an annotation); foreground fraction over their data
+    voxels. View classifiers: probability mass on foreground classes (``fg``) and the predicted class."""
+    model = runner.model
+    rows = []
+    for v in _subsample(views, max_views):
+        e = T.empties(v.volume)
+        for kind in kinds:
+            o = runner.run(e[kind], v.voxel_um)
+            rows.append(dict(_meta(v, unit), source="synthetic", empty=kind, **_empty_row(model, o, None)))
+    for v in views:
+        if real_tissue and v.meta.get("tissue") == real_tissue:
+            rows.append(dict(_meta(v, unit), source="real", empty=f"stratum:{real_tissue}",
+                             **_empty_row(model, runner.predict(v), _data(v))))
+    if not rows:
+        return dict(kind="consistency", family="empty", status="not run", reason="no views")
+    per = {}
+    for kind in dict.fromkeys(r["empty"] for r in rows):
+        sel = [r for r in rows if r["empty"] == kind]
+        g = [r["group"] for r in sel]
+        fg = [r["fg"] for r in sel]
+        a = dict(n=len(sel), n_clusters=len(set(g)), worst_fg=max(fg), fg=ST.summary(fg, g, "median", n_boot, seed),
+                 share_over=ST.share([x > max_fg for x in fg], g, n_boot, seed))
+        if "objects" in sel[0]:
+            a["max_objects"] = max(r["objects"] for r in sel)
+        if "top" in sel[0]:
+            tops = [r["top"] for r in sel]
+            a["top_classes"] = {c: tops.count(c) for c in sorted(set(tops))}
+        per[kind] = a
+    syn = [r["fg"] for r in rows if r["source"] == "synthetic"]
+    return dict(kind="consistency", family="empty", status="ok", note=CONSISTENCY_NOTE,
+                settings=dict(kinds=list(kinds), max_fg=max_fg, real_tissue=real_tissue, ci_unit=unit, n_boot=n_boot,
+                              max_views=max_views),
+                worst_synthetic_fg=max(syn) if syn else None, empties=per, rows=rows)
+
+
+def _empty_row(model, o, mask):
+    if o.kind == "view":
+        p = o.proba if o.proba is not None else np.eye(len(model.classes))[int(o.labels)]
+        return dict(fg=float(sum(p[i] for i in model.fg_index)), top=model.classes[int(o.labels)])
+    lab = o.labels if mask is None else o.labels[mask]
+    n = sum(objects(o.labels == model.classes.index(c)) for c in model.object_classes)
+    return dict(fg=float(np.mean(np.isin(lab, model.fg_index))) if lab.size else 0.0, objects=int(n))
+
+
+# ------------------------------------------------------------------------------------------- 4. reference agreement
+
+
+def _dice(a, b):
+    s = int(a.sum()) + int(b.sum())
+    return 1.0 if s == 0 else float(2 * np.logical_and(a, b).sum() / s)
+
+
+def _kappa(a, b):
+    """Cohen's kappa of two binary masks."""
+    a, b = a.ravel().astype(bool), b.ravel().astype(bool)
+    if a.size == 0:
+        return None
+    po = float(np.mean(a == b))
+    pa, pb = float(a.mean()), float(b.mean())
+    pe = pa * pb + (1 - pa) * (1 - pb)
+    return 1.0 if pe >= 1 else (po - pe) / (1 - pe)
+
+
+def class_pairs(model, ref, class_map=None):
+    """(model class, reference class) pairs compared one to one: same-name foreground classes, plus ``class_map``
+    ({model class: reference class}) entries."""
+    pairs = [(c, c) for c in model.foreground if c in ref.foreground]
+    for a, b in (class_map or {}).items():
+        if a in model.classes and b in ref.classes and (a, b) not in pairs:
+            pairs.append((a, b))
+    return pairs
+
+
+def reference_agreement(runner, refs, views, class_map=None, unit="acquisition", n_boot=1000, iou_threshold=0.5,
+                        max_views=0, seed=0) -> dict:
+    """Agreement with reference models (``refs``: Runners) on the same views: foreground vs background (Dice, IoU,
+    Cohen's kappa over data voxels), Dice per mapped class (:func:`class_pairs`), and for object classes one-to-one
+    instance matching of connected components at IoU >= ``iou_threshold`` (``hwseg.labels.instance_agreement``: F1,
+    count ratio). Agreement between pipelines that share failure modes is not evidence that either is right."""
+    from ..labels import instance_agreement
+
+    model = runner.model
+    sel = _subsample(views, max_views)
+    out = dict(kind="consistency", family="reference", status="ok", note=CONSISTENCY_NOTE,
+               settings=dict(ci_unit=unit, n_boot=n_boot, iou_threshold=iou_threshold, class_map=class_map or {},
+                             max_views=max_views), references={})
+    for ref in refs:
+        rm = ref.model
+        pairs = class_pairs(model, rm, class_map)
+        objs = [(a, b) for a, b in pairs if a in model.object_classes and b in rm.object_classes]
+        if not objs and model.object_classes and rm.object_classes:
+            objs = [(model.object_classes[0], rm.object_classes[0])]
+        rows, skipped = [], 0
+        for v in sel:
+            a, b = runner.predict(v), ref.predict(v)
+            if a.kind != b.kind:
+                skipped += 1
+                continue
+            row = _meta(v, unit)
+            if a.kind == "view":
+                ta, tb = model.classes[int(a.labels)], rm.classes[int(b.labels)]
+                row.update(top=[ta, tb], same_top=(ta, tb) in pairs or ta == tb)
+            else:
+                m = _data(v)
+                fa, fb = np.isin(a.labels[m], model.fg_index), np.isin(b.labels[m], rm.fg_index)
+                row.update(fg_dice=_dice(fa, fb), fg_iou=iou(fa, fb), fg_kappa=_kappa(fa, fb),
+                           both_empty=not fa.any() and not fb.any(),
+                           dice={f"{x}~{y}": _dice(a.labels[m] == model.classes.index(x), b.labels[m] == rm.classes.index(y))
+                                 for x, y in pairs})
+                for x, y in objs:
+                    ia = ndi.label(a.labels == model.classes.index(x))[0]
+                    ib = ndi.label(b.labels == rm.classes.index(y))[0]
+                    r = instance_agreement(ib, ia, iou_threshold)       # model judged against the reference
+                    row.setdefault("objects", {})[f"{x}~{y}"] = dict(
+                        f1=r["f1"], precision=r["precision"], recall=r["recall"], n_model=r["n_b"], n_reference=r["n_a"],
+                        count_ratio=(r["n_b"] / r["n_a"]) if r["n_a"] else None)
+            rows.append(row)
+        out["references"][rm.name] = _ref_aggregate(rm, pairs, objs, rows, skipped, unit, n_boot, seed)
+    if not refs:
+        out.update(status="not run", reason="no reference models given")
+    return out
+
+
+def _ref_aggregate(rm, pairs, objs, rows, skipped, unit, n_boot, seed):
+    a = dict(model=rm.describe(), class_pairs=[list(p) for p in pairs], n=len(rows), skipped_kind_mismatch=skipped)
+    if not rows:
+        a["status"] = "not run"
+        a["reason"] = "dense and view outputs cannot be compared" if skipped else "no views"
+        return a
+    g = [r["group"] for r in rows]
+    a["n_clusters"] = len(set(g))
+    if "same_top" in rows[0]:
+        a["same_top"] = ST.share([r["same_top"] for r in rows], g, n_boot, seed)
+    else:
+        for k in ("fg_dice", "fg_iou", "fg_kappa"):
+            a[k] = ST.summary([np.nan if r[k] is None else r[k] for r in rows], g, "median", n_boot, seed)
+        a["both_empty"] = int(sum(r["both_empty"] for r in rows))
+        a["dice"] = {k: ST.summary([r["dice"][k] for r in rows], g, "median", n_boot, seed) for k in rows[0]["dice"]}
+        for x, y in objs:
+            k = f"{x}~{y}"
+            ob = [r["objects"][k] for r in rows]
+            a.setdefault("objects", {})[k] = dict(
+                f1=ST.summary([np.nan if o["f1"] is None else o["f1"] for o in ob], g, "median", n_boot, seed),
+                log2_count_ratio=ST.summary([_log2(o["count_ratio"]) for o in ob], g, "median", n_boot, seed))
+    a["rows"] = rows
+    return a
+
+
+def strata_agreement(runner, views, unit="acquisition", n_boot=1000, seed=0) -> dict:
+    """Agreement with the snapshot bank's heuristic tissue strata (Otsu / distance / top-hat rules on a ~100 um grid,
+    not annotations), for models whose classes include stratum names. View classifiers: the predicted class of the
+    view; dense models: the majority label in a ~100 um box at the view centre. Strict agreement compares with the
+    sampled stratum; lenient accepts any stratum flagged at the centre (strata overlap: vessels lie in cortex).
+    Imbalance-aware metrics come from ``hwseg.train.metrics.classification_report``."""
+    from ..snapshot import TISSUES
+    from ..train.metrics import classification_report
+
+    model = runner.model
+    shared = [c for c in model.classes if c in TISSUES]
+    use = [v for v in views if v.meta.get("tissue") in shared]
+    if not shared or not use:
+        return dict(kind="consistency", family="strata", status="not run",
+                    reason="model classes do not include bank strata" if not shared else "no views of those strata")
+    y, p, proba, g, lenient = [], [], [], [], []
+    for v in use:
+        o = runner.predict(v)
+        if o.kind == "view":
+            k = int(o.labels)
+            proba.append(o.proba if o.proba is not None else np.eye(len(model.classes))[k])
+        else:
+            k = _centre_label(o.labels, v.voxel_um, len(model.classes))
+        y.append(model.classes.index(v.meta["tissue"]))
+        p.append(k)
+        g.append(v.group(unit))
+        flags = str(v.meta.get("tissue_flags") or v.meta["tissue"]).split("|")
+        lenient.append(model.classes[k] in flags)
+    y, p = np.array(y), np.array(p)
+    P = np.array(proba) if len(proba) == len(use) else None
+    rep = classification_report(y, p, P, names=model.classes)
+
+    def fn(ix):
+        r = classification_report(y[ix], p[ix], None, names=model.classes)
+        return dict(balanced_accuracy=r["balanced_accuracy"], macro_f1=r["macro_f1"], mcc=r["mcc"])
+
+    return dict(kind="consistency", family="strata", status="ok", note=CONSISTENCY_NOTE,
+                settings=dict(ci_unit=unit, n_boot=n_boot, classes=shared), n=len(use), report=rep,
+                ci=ST.bootstrap_metric(g, fn, n_boot, seed),
+                lenient_agreement=ST.share(lenient, g, n_boot, seed))
+
+
+def _centre_label(lab, voxel_um, k, box_um=100.0):
+    c = [s // 2 for s in lab.shape]
+    h = [max(0, int(round(box_um / 2 / d))) for d in voxel_um]
+    sl = tuple(slice(max(0, ci - hi), min(s, ci + hi + 1)) for ci, hi, s in zip(c, h, lab.shape))
+    return int(np.argmax(np.bincount(lab[sl].ravel().astype(int), minlength=k)))

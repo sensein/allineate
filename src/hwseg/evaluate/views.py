@@ -193,7 +193,7 @@ def _scene_blobs(lo, hi, density_per_mm3, seed, cell_um=200.0):
 
 
 def render_scene(origin_um, voxel_um, shape, seed=0, density_per_mm3=20000.0, blob_sigma_um=4.0, edge_x_um=None,
-                 background=1.0, tissue=3.0, blob_amp=1.5, noise=0.02):
+                 background=4.0, tissue=6.0, blob_amp=1.5, noise=0.02):
     """Render the synthetic scene on one voxel grid. Tissue fills x >= edge_x_um (all of it when None) at log level
     ``tissue`` over ``background``; blobs (Gaussian, std blob_sigma_um, peak ``blob_amp`` log units at full resolution)
     are area-sampled: each blob's mass goes into its voxel, then a Gaussian of std blob_sigma_um / voxel spreads it, so

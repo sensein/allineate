@@ -3,7 +3,8 @@
 Intensity maps act on the *raw* intensity I = exp(logI) - 1 and are re-quantised to uint16, as a different exposure
 would be; the names and definitions match ``scripts/model_gates/content.py`` and ``gates.intensity.transforms`` in
 ``demo/models/registry.json``, so the harness numbers can feed the registry's intensity gate. Unlike content.py, voxels
-with no data (0) stay 0, because 0 means "no data" in the bank.
+with no data (0) stay 0 and voxels with data stay data (raw value at least 1), because 0 means "no data" in the bank:
+a dimmer exposure makes values small, not missing.
 
 Noise adds white Gaussian noise in log units so that the total noise is ``f`` times the view's own noise (Immerkaer's
 estimate, ``hwseg.zoomstats.noise_sigma``): added std = sigma * sqrt(f^2 - 1).
@@ -21,7 +22,7 @@ from ..zoomstats import noise_sigma
 
 
 def _q(a):
-    return np.log1p(np.clip(np.round(a), 0, 65535)).astype(np.float32)
+    return np.log1p(np.clip(np.round(a), 1, 65535)).astype(np.float32)
 
 
 def _lin(v):
