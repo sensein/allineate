@@ -2,6 +2,7 @@
 // hierarchical programs, ONNX Runtime Web, classical JS, Pyodide) on tiles of a job; the runner (runner.ts) does everything
 // else: tiling, order, cache, cancellation, progress, assembly. Backends run in a Web Worker (worker.ts) unless they need the
 // page (Pyodide reads the view through the page's Python bridge).
+import type { LabelBlock } from '@hwseg/core';
 import type { JobDescription } from './job.js';
 import type { Tile } from './tiler.js';
 
@@ -43,6 +44,8 @@ export interface TileOutput {
   objs?: Detection[];
   /** extra per-voxel masks over the core (one-pass region maps: tissue / white matter for outlines) */
   extra?: Record<string, Uint8Array>;
+  /** finished label blocks (level voxels) instead of `lab` over the core: page backends whose output has its own extent (Python) */
+  blocks?: LabelBlock[];
 }
 
 /** What `prepare` decides for a job: its tiling (one pass when `core` is null) and what the runner needs to know. */
@@ -60,12 +63,18 @@ export interface PreparedJob {
   info?: Record<string, unknown>;
 }
 
+export interface TileContext {
+  signal?: AbortSignal;
+  /** a status message while a long tile runs (reference models report planes) */
+  say?: (text: string) => void;
+}
+
 export interface Backend {
   readonly id: string;
   /** load the model (weights, programs) and decide the tiling of a job */
-  prepare(job: JobDescription, signal?: AbortSignal): Promise<PreparedJob>;
+  prepare(job: JobDescription, ctx?: TileContext): Promise<PreparedJob>;
   /** run one tile; ids in the output start at 1 for every tile (the runner offsets them) */
-  runTile(prep: PreparedJob, job: JobDescription, tile: Tile, signal?: AbortSignal): Promise<TileOutput>;
+  runTile(prep: PreparedJob, job: JobDescription, tile: Tile, ctx?: TileContext): Promise<TileOutput>;
   /** free device resources (a worker backend terminates its worker) */
   dispose?(): void;
 }
@@ -73,6 +82,7 @@ export interface Backend {
 /** Bytes a tile output holds (labels, masks; objects are small and counted roughly). */
 export function outputBytes(o: TileOutput): number {
   let b = o.lab.byteLength + 64 * (o.objs?.length ?? 0);
+  for (const k of o.blocks ?? []) b += k.lab.byteLength;
   for (const m of Object.values(o.extra ?? {})) b += m.byteLength;
   return b;
 }

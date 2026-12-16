@@ -6,6 +6,7 @@ export * from './queue.js';
 export * from './cache.js';
 export * from './tiler.js';
 export * from './job.js';
+export * from './geometry.js';
 export * from './backend.js';
 export * from './runner.js';
 export * from './scheduler.js';

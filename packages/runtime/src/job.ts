@@ -55,6 +55,12 @@ export interface JobDescription {
   tile: TileSpec | null;
   /** one pass over the whole box (region maps), no tiles */
   onePass: boolean;
+  /** filled in by resolveJob from the registry: the backend, what the labels mean, a composite model's components */
+  backend?: string;
+  output?: OutputKind;
+  components?: string[];
+  /** a new run (not a regeneration from a link): backends may choose a tiling (TileSpec) that the link then stores */
+  fresh?: boolean;
 }
 
 /** The registry fields dispatch reads (a subset of @hwseg/models ModelEntry). */
@@ -169,4 +175,15 @@ export function tileKeyPrefix(job: JobDescription): string {
   delete rest.box;
   delete rest.tile;
   return canonicalJson(rest);
+}
+
+/** describeJob plus what the registry says about the model (backend, output, components): what a backend needs to run it. */
+export function resolveJob(P: SegParams, reg: RegistryLike, o: { fresh?: boolean } = {}): JobDescription {
+  const job = describeJob(P);
+  job.backend = backendOf(job, reg);
+  job.output = outputOf(job, reg);
+  const comps = reg.models.find((m) => m.id === job.model)?.components;
+  if (comps) job.components = comps.filter((c) => c !== 'exposure');
+  if (o.fresh) job.fresh = true;
+  return job;
 }
