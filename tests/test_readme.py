@@ -24,6 +24,4 @@ def test_readme_links_resolve():
         for target in re.findall(r"\]\(([^)#\s]+)", path.read_text()):
             if not target.startswith(("http:", "https:", "mailto:")) and not (path.parent / target).exists():
                 missing.append(f"{doc}: {target}")
-    # CONTRIBUTING.md is written in issue #27 (PR #45); the README links it ahead of time and says so. Drop this exception
-    # and the README's "is being written" sentence when it lands.
-    assert set(missing) <= {"README.md: CONTRIBUTING.md"}, f"links to missing files: {missing}"
+    assert not missing, f"links to missing files: {missing}"
