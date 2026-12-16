@@ -85,6 +85,9 @@ jobs:
       - name: Smoke test (page, service worker, Python self-test, hello demo)
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/smoke_test.mjs
+      - name: Freehand tracing (drag on a panel, painted layer via the service worker, undo, export / reload, shared link)
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/trace_test.mjs
       - name: Shared links naming experimental / retired models (sidebar only, seconds)
         env: { SITE: "${{ runner.temp }}/site" }
         run: node demo/test/link_restore_test.mjs

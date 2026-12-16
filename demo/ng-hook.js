@@ -10,6 +10,7 @@ import { scaledModel, FAMILIES } from './route.js';
 import { tileSide, tilePlan, MAXT, REF_MAXT, HAL, refCore, refLevel as refLevelFor, zSlab, ZOOM_LIMIT } from './plan.js';
 import { components3 } from './instances.js';
 import { REF, isRef, refTile, fovNorm, ndInfo } from './nd/nd-seg.js';
+import { installTrace } from './trace-ui.js';
 
 const LAYER = 'hwseg detections';
 const axisIdx = (d) => { const k = Object.keys(d); return { x: k.indexOf('x'), y: k.indexOf('y'), z: k.indexOf('z') }; };   // dimension order differs between the zarr state (t,z,y,x) and the virtual volume (x,y,z)
@@ -32,6 +33,7 @@ async function serveVirtual(idsStr, path) {
 
 // ---- segmentation volume: model output as a Neuroglancer `precomputed` segmentation layer, served by the service worker from memory
 let segAlpha = 0.55;
+let traceReady = null; const traceServe = new Promise((r) => { traceReady = r; });   // freehand tracing (trace-ui.js): painted layers are rendered from its edit list
 const pyApproved = new Set(), pyPending = [];                                   // Python-carrying segmentations: approved ids, and ones waiting for the person's approval
 const segStore = {}, segJobs = {}, segMetaC = {};
 // The layer's source URL carries the run parameters (model, level, box, z slab, exposure, image source) as the volume id, so a
@@ -42,11 +44,15 @@ async function segMeta(P) { const lvl = P.kind === 'py' ? P.view.level : P.level
   return { size: [L.shape[2], L.shape[1], L.shape[0]], res: [L.sp[2] * 1000, L.sp[1] * 1000, L.sp[0] * 1000], vo: [Math.round(src.off[2] / f), Math.round(src.off[1] / f), Math.round(src.off[0] / f)] }; }
 async function serveSeg(idFull, path) {
   const id = idFull.split('.')[0]; let P; try { P = b64d(id); } catch (e) { return { status: 404, type: 'text/plain', body: new ArrayBuffer(0) }; }
+  const serveTrace = await traceServe;                                         // wait until the hook is up (say, viewer, ...): a link's first requests come earlier
+  const traceFn = P.kind === 'trace' ? serveTrace : null;
   const S = await (segMetaC[id] ||= segMeta(P));
   if (path === 'info') return { type: 'application/json', body: new TextEncoder().encode(JSON.stringify({ '@type': 'neuroglancer_multiscale_volume', type: 'segmentation', data_type: 'uint32', num_channels: 1,
     scales: [{ key: '0', size: S.size, resolution: S.res, chunk_sizes: [[64, 64, 16]], encoding: 'raw', voxel_offset: S.vo }] })).buffer };
   const m = path.match(/^0\/(-?\d+)-(-?\d+)_(-?\d+)-(-?\d+)_(-?\d+)-(-?\d+)$/); if (!m) return { status: 404, type: 'text/plain', body: new ArrayBuffer(0) };
-  const [x0, x1, y0, y1, z0, z1] = m.slice(1).map(Number), W = x1 - x0, H = y1 - y0, out = new Uint32Array(W * H * (z1 - z0));    // x fastest
+  const [x0, x1, y0, y1, z0, z1] = m.slice(1).map(Number), W = x1 - x0, H = y1 - y0;
+  if (traceFn) return { type: 'application/octet-stream', body: (await traceFn(P, x0, x1, y0, y1, z0, z1, S.vo)).buffer };
+  const out = new Uint32Array(W * H * (z1 - z0));    // x fastest
   if (P.kind === 'py' && !pyApproved.has(id)) {                                 // a link carrying Python code: never run it without the person's say-so
     if (!pyPending.some((p) => p.id === id)) { pyPending.push({ id, name: P.name, code: P.code }); say('this link contains Python code for a segmentation layer: review and approve it to run it'); }
     return { type: 'application/octet-stream', body: out.buffer };
@@ -267,6 +273,10 @@ async function computePy(P) {                                                   
   return { blocks: capture };
 }
 window.__hwNg.runPython = async (code) => { window.__hwNg.busy = true; try { await runPyCode(code, null); return { ok: true, out: window.__hwNg.pyOut || '' }; } catch (e) { return { ok: false, out: (window.__hwNg.pyOut || '') + String(e.message || e) }; } finally { window.__hwNg.busy = false; } };
+const pyCall = (fn) => { const job = pyQ.then(async () => fn(await getPy())); pyQ = job.catch(() => {}); return job; };   // queued with the Python panel's jobs
+{ const t = installTrace({ viewer, say, setLayerList, openSource, imageSource, pyCall, here: import.meta.url, segAlpha: () => segAlpha,
+    segUrl: (P, rev) => 'precomputed://' + new URL('../virtual/seg/' + b64e(P) + '.' + rev, import.meta.url).href });
+  window.__hwNg.trace = t.api; traceReady(t.serve); }
 window.__hwNg.approvePy = async (id) => {                                        // the person reviewed the code in a link and allowed it
   pyApproved.add(id); const i = pyPending.findIndex((p) => p.id === id); if (i >= 0) pyPending.splice(i, 1);
   return window.__hwNg.regenSeg(id);
@@ -446,7 +456,7 @@ async function detect() {
   window.__hwNg.last = { fovG: [gx0_, gy0_], boxG, covers: boxG[0][0] <= gx0_[0] && boxG[0][1] >= gx0_[1] && boxG[1][0] <= gy0_[0] && boxG[1][1] >= gy0_[1], n: ann.length, model: m.model, level: m.level, planes: nz, tiles: use.length, fov: [box_[3] - box_[2], box_[1] - box_[0]], zspan: ann.length ? [Math.min(...comps.map((c) => c.z)), Math.max(...comps.map((c) => c.z))] : null, meanRz: comps.length ? comps.reduce((a_, c) => a_ + c.rz, 0) / comps.length : 0, edgeZ: comps.filter((c) => c.edgeZ).length, ...(ref ? { ref: { key, diamUm, seconds, nTiles, ...ndInfo() } } : {}) };
 }
 const $ = (id) => document.getElementById(id);
-const viewKey = () => { const j = viewer.state.toJSON(); return JSON.stringify([j.position, j.crossSectionScale, j.layout, (j.layers || []).filter((l) => !/^hwseg /.test(l.name)).map((l) => l.name)]); };
+const viewKey = () => { const j = viewer.state.toJSON(); return JSON.stringify([j.position, j.crossSectionScale, j.layout, (j.layers || []).filter((l) => !/^(hwseg |trace)/.test(l.name)).map((l) => l.name)]); };
 let lastView = viewKey(), timer = null, busy = Promise.resolve();
 const run = () => { window.__hwNg.busy = true; busy = busy.then(() => detect()).catch((e) => say('error: ' + e.message)).finally(() => { window.__hwNg.busy = false; }); return busy; };
 $('hw-run').onclick = run;

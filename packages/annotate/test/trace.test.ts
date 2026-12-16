@@ -1,0 +1,179 @@
+import { describe, expect, it } from 'vitest';
+import {
+  TraceStore,
+  constantAxis,
+  countLabels,
+  displayToGlobal,
+  fromLevelCoord,
+  inPlaneAxes,
+  pathToPlane,
+  planeAxis,
+  renderBox,
+  strokeEdit,
+  toLevelCoord,
+  toLevelIndex,
+  viewportToDisplay,
+  type Edit,
+} from '../src/index.js';
+
+/** column-major mat4: scale s per CSS pixel along display x / y, translated to centre c */
+const inv = (s: number, c: [number, number, number]) => [s, 0, 0, 0, 0, s, 0, 0, 0, 0, 1, 0, c[0], c[1], c[2], 1];
+
+describe('panel geometry', () => {
+  it('maps viewport pixels to display coordinates through the inverse view matrix', () => {
+    expect(viewportToDisplay(inv(2, [100, 50, 7]), 0, 0)).toEqual([100, 50, 7]);
+    expect(viewportToDisplay(inv(2, [100, 50, 7]), 10, -5)).toEqual([120, 40, 7]);
+    // an xz panel: viewport y runs along display z
+    const xz = [1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 10, 20, 30, 1];
+    expect(viewportToDisplay(xz, 3, 4)).toEqual([13, 20, 34]);
+  });
+  it('writes display coordinates into the global position by display dimension index', () => {
+    // global order t, z, y, x (zarr state); display x, y, z
+    expect(displayToGlobal([5, 6, 7], [0, 1, 2, 3], [3, 2, 1])).toEqual([0, 7, 6, 5]);
+  });
+  it('finds the axis a panel looks along, and refuses oblique panels', () => {
+    const names = ['t', 'z', 'y', 'x'];
+    expect(planeAxis([0, 0, 1], [3, 2, 1], names)).toBe('z');
+    expect(planeAxis([0, -1, 0], [3, 2, 1], names)).toBe('y');
+    expect(planeAxis([2, 0, 0], [3, 2, 1], names)).toBe('x');
+    expect(planeAxis([0, 0.6, 0.8], [3, 2, 1], names)).toBeNull();
+  });
+  it('converts global level-0 coordinates to level voxels (centres at integers, voxel k spans [k, k+1))', () => {
+    expect(toLevelCoord(0.5, 0, 1)).toBe(0);
+    expect(toLevelCoord(12, 4, 8)).toBe(0.5);
+    expect(toLevelIndex(11.99, 4, 8)).toBe(0);
+    expect(toLevelIndex(12, 4, 8)).toBe(1);
+    expect(fromLevelCoord(toLevelCoord(123.4, 7, 4), 7, 4)).toBeCloseTo(123.4, 9);
+    expect(inPlaneAxes('z')).toEqual(['y', 'x']);
+    expect(inPlaneAxes('y')).toEqual(['z', 'x']);
+    expect(inPlaneAxes('x')).toEqual(['z', 'y']);
+  });
+  it('turns a pointer path into a plane index and level-voxel vertices, per orientation', () => {
+    const dim = { z: 1, y: 2, x: 3 };
+    const pts = [
+      [0, 40.2, 16.5, 32.5],
+      [0, 40.2, 16.5, 32.5],
+      [0, 40.2, 48.5, 32.5],
+      [0, 40.2, 48.5, 64.5],
+    ];
+    const r = pathToPlane(pts, 'z', dim, [0, 0, 0], 2);
+    expect(r.index).toBe(20);
+    expect(r.vertices).toEqual([
+      [7.75, 15.75],
+      [23.75, 15.75],
+      [23.75, 31.75],
+    ]);
+    const ry = pathToPlane(
+      [
+        [0, 9, 4.5, 1],
+        [0, 13, 4.5, 3],
+      ],
+      'y',
+      dim,
+      [1, 0.5, 1],
+      1,
+    );
+    expect(ry.index).toBe(4);
+    expect(ry.vertices).toEqual([
+      [7.5, -0.5],
+      [11.5, 1.5],
+    ]);
+  });
+  it('detects the plane of a 3-D outline (Neuroglancer polyline)', () => {
+    const dim = { z: 2, y: 1, x: 0 };
+    expect(
+      constantAxis(
+        [
+          [1, 2, 5],
+          [3, 9, 5.2],
+          [7, 1, 5.1],
+        ],
+        dim,
+      ),
+    ).toBe('z');
+    expect(
+      constantAxis(
+        [
+          [1, 2, 5],
+          [1, 9, 6],
+          [1, 1, 9],
+        ],
+        dim,
+      ),
+    ).toBe('x');
+    expect(
+      constantAxis(
+        [
+          [1, 2, 5],
+          [3, 9, 6],
+          [7, 1, 9],
+        ],
+        dim,
+      ),
+    ).toBeNull();
+  });
+});
+
+const square = (n: number) => new Uint8Array(n * n).fill(1);
+
+describe('TraceStore', () => {
+  it('places a plane mask on each orientation', () => {
+    const m = new Uint8Array([1, 0, 1, 1, 1, 0]); // 2 rows x 3 columns
+    const z = strokeEdit(1, 't', 'add', 5, 'z', 4, 10, 20, 2, 3, m, []);
+    expect(z.box).toEqual([4, 10, 20, 1, 2, 3]);
+    expect(Array.from(renderBox([z], 't', 20, 23, 10, 12, 4, 5))).toEqual([5, 0, 5, 5, 5, 0]);
+    const y = strokeEdit(1, 't', 'add', 5, 'y', 4, 10, 20, 2, 3, m, []);
+    expect(y.box).toEqual([10, 4, 20, 2, 1, 3]);
+    expect(Array.from(renderBox([y], 't', 20, 23, 4, 5, 10, 12))).toEqual([5, 0, 5, 5, 5, 0]);
+    const x = strokeEdit(1, 't', 'add', 5, 'x', 4, 10, 20, 2, 3, m, []);
+    expect(x.box).toEqual([10, 20, 4, 2, 3, 1]);
+    // x fastest: the single x column, then y (b), then z (a)
+    expect(Array.from(renderBox([x], 't', 4, 5, 20, 23, 10, 12))).toEqual([5, 0, 5, 5, 5, 0]);
+    expect(() => strokeEdit(1, 't', 'add', 5, 'z', 0, 0, 0, 2, 2, m, [])).toThrow(RangeError);
+  });
+
+  it('replays add, subtract and loaded blocks in order, clipped to the requested box', () => {
+    const a = strokeEdit(1, 'regions', 'add', 5, 'z', 0, 0, 0, 4, 4, square(4), []);
+    const b = strokeEdit(2, 'regions', 'add', 6, 'z', 0, 2, 2, 4, 4, square(4), []);
+    const e = strokeEdit(3, 'regions', 'subtract', 6, 'z', 0, 1, 1, 2, 2, square(2), []);
+    const blk: Edit = { id: 4, task: 'regions', box: [0, 0, 6, 1, 1, 2], data: new Uint8Array([7, 0]), fill: null };
+    const other = strokeEdit(5, 'tissue', 'add', 4, 'z', 0, 0, 0, 8, 8, square(8), []);
+    const out = renderBox([a, b, e, blk, other], 'regions', 0, 8, 0, 6, 0, 1);
+    const row = (y: number) => Array.from(out.slice(y * 8, y * 8 + 8));
+    expect(row(0)).toEqual([5, 5, 5, 5, 0, 0, 7, 0]);
+    expect(row(1)).toEqual([5, 0, 0, 5, 0, 0, 0, 0]);
+    expect(row(2)).toEqual([5, 0, 0, 6, 6, 6, 0, 0]);
+    expect(row(3)).toEqual([5, 5, 6, 6, 6, 6, 0, 0]);
+    expect(row(5)).toEqual([0, 0, 6, 6, 6, 6, 0, 0]);
+    expect(countLabels([a, b, e, blk, other], 'regions')).toEqual({ 5: 9, 6: 15, 7: 1 });
+    // a chunk request that starts inside the edits
+    expect(Array.from(renderBox([a, b, e], 'regions', 3, 5, 3, 4, 0, 1))).toEqual([6, 6]);
+    expect(renderBox([a], 'regions', 10, 12, 10, 12, 0, 1).every((v) => v === 0)).toBe(true);
+  });
+
+  it('undoes and redoes edits and clears, and bumps the revision each time', () => {
+    const s = new TraceStore();
+    const a = strokeEdit(s.newId(), 'regions', 'add', 5, 'z', 3, 0, 0, 2, 2, square(2), []);
+    const b = strokeEdit(s.newId(), 'regions', 'subtract', 5, 'z', 3, 0, 0, 1, 1, square(1), []);
+    s.add(a);
+    s.add(b);
+    expect(s.counts('regions')).toEqual({ 5: 3 });
+    const r0 = s.rev;
+    expect(s.undo()).toBe(true);
+    expect(s.counts('regions')).toEqual({ 5: 4 });
+    expect(s.rev).toBe(r0 + 1);
+    expect(s.redo()).toBe(true);
+    expect(s.counts('regions')).toEqual({ 5: 3 });
+    expect(s.redo()).toBe(false);
+    s.clear();
+    expect(s.edits).toHaveLength(0);
+    s.undo();
+    expect(s.edits).toHaveLength(2);
+    s.undo();
+    s.add(strokeEdit(s.newId(), 'tissue', 'add', 4, 'z', 0, 0, 0, 1, 1, square(1), []));
+    expect(s.canRedo).toBe(false); // a new edit drops the redo branch
+    expect(s.tasks()).toEqual(['regions', 'tissue']);
+    s.clear('tissue');
+    expect(s.tasks()).toEqual(['regions']);
+  });
+});

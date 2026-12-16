@@ -25,6 +25,7 @@ WebGPU and Neuroglancer code is tested end to end with Playwright (`demo/test/*.
 | -------------------------------------------- | ------------------------- | ------ |
 | `registry.js`                                | `models/src/registry.ts`  | moved (generated) |
 | `plan.js`                                    | `runtime/src/plan.ts`     | moved (generated) |
+| `trace.js` (new: tracing geometry, painted-label store, undo) | `annotate/src/trace.ts` | new (generated); its DOM / viewer glue is the pilot module `trace-ui.js` |
 | `route.js`, `engine.js`, `hier.js`, `seg.js`, `instances.js`, `nd/` | `runtime`  | pilot |
 | `zarr.js`, `blosc.js`, `sw.js`, `ng-state.js` | `core`                   | pilot |
 | `ng-hook.js` (view, layers, virtual volumes, Python bridge) | `core` + `runtime` + `app` (viewer core, issue #3) | pilot |
