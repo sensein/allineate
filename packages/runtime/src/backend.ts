@@ -20,6 +20,8 @@ export interface BackendCapabilities {
    * a pan reuses the tiles that stay in view
    */
   viewIndependent: boolean;
+  /** tile results may be kept and reused (default true; false for user code, whose output need not be deterministic) */
+  cacheable?: boolean;
 }
 
 /** An object found in a tile (instances), in level-local voxel coordinates of the whole level. */
@@ -46,6 +48,8 @@ export interface TileOutput {
   extra?: Record<string, Uint8Array>;
   /** finished label blocks (level voxels) instead of `lab` over the core: page backends whose output has its own extent (Python) */
   blocks?: LabelBlock[];
+  /** what the backend reports about how it ran (structured-cloneable; e.g. the ONNX Runtime execution provider) */
+  info?: Record<string, unknown>;
 }
 
 /** What `prepare` decides for a job: its tiling (one pass when `core` is null) and what the runner needs to know. */

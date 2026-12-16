@@ -778,7 +778,7 @@ function offsetIds(lab, base) {
 var now = () => typeof performance !== "undefined" ? performance.now() : Date.now();
 async function runJob(job, backend, o = {}) {
   const t0 = now();
-  const { signal, cache = null, onProgress } = o;
+  const { signal, onProgress } = o;
   const limits = {
     maxResultBytes: o.maxResultBytes ?? DEFAULT_LIMITS.maxResultBytes,
     maxTiles: o.maxTiles ?? DEFAULT_LIMITS.maxTiles
@@ -788,6 +788,7 @@ async function runJob(job, backend, o = {}) {
   onProgress?.({ key: job.key, phase: "prepare", done: 0, total: 0, cached: 0, seconds: 0 });
   const ctx = { ...signal ? { signal } : {}, ...o.say ? { say: o.say } : {} };
   const prep = await raceCancel(backend.prepare(job, ctx), signal);
+  const cache = prep.caps.cacheable === false ? null : o.cache ?? null;
   const tiles = tilesFor(job, prep, o.center);
   const planes = job.z.zB2 - job.z.zA2;
   const { use, skipped, reason } = guardTiles(tiles, planes, limits);
@@ -796,6 +797,7 @@ async function runJob(job, backend, o = {}) {
   const comps = [];
   const tileMs = [];
   let extra;
+  let info;
   let idBase = 0;
   let cached = 0;
   for (let i = 0; i < use.length; i++) {
@@ -817,6 +819,7 @@ async function runJob(job, backend, o = {}) {
     else blocks.push({ x0, x1, y0, y1, z0: out.z0, z1: out.z1, lab: offsetIds(out.lab, out.n ? idBase : 0) });
     for (const c of out.objs ?? []) comps.push({ ...c });
     if (out.extra && prep.core === null) extra = out.extra;
+    if (out.info) info = out.info;
     idBase += out.n;
     onProgress?.({ key: job.key, phase: "tile", done: i + 1, total: use.length, cached, tile: t, seconds: seconds() });
   }
@@ -825,6 +828,7 @@ async function runJob(job, backend, o = {}) {
     blocks,
     comps,
     ...extra ? { extra } : {},
+    ...info ? { info } : {},
     nTiles: tiles.length,
     nUsed: use.length,
     cached,
@@ -974,7 +978,7 @@ var JobScheduler = class {
 import { GPUEngine, parseProgram } from "./engine.js";
 import { isHier as isHier2, parseHier } from "./hier.js";
 import { components3 } from "./instances.js";
-import { REF, refTile } from "./nd/nd-seg.js";
+import { REF, ndInfo, refTile } from "./nd/nd-seg.js";
 import { FAMILIES as FAMILIES2 } from "./route.js";
 import { adjustLogVol, labelVolume, recommendExposure, segRegion, segVolume } from "./seg.js";
 import { Slab, Zarr } from "./zarr.js";
@@ -1150,11 +1154,15 @@ var LocalBackends = class {
         const prog = await this.programs.get(job.model);
         const [Y0, Y1, X0, X1] = tile.read;
         const { zA2, zB2 } = job.z;
+        const t0 = performance.now();
         const r = await segVolume(vol, engine, prog, job.level, zA2, zB2, Y0, Y1, X0, X1, adjust, { halo: false });
+        const t1 = performance.now();
+        const info = () => ({ ms: { model: Math.round(t1 - t0), labels: Math.round(performance.now() - t1) } });
         if (job.output === "classes" || job.kind === "vessels") {
           const fam = FAMILIES2[String(P.family ?? job.model)];
           if (!fam) throw new Error(`no model family for ${job.model}`);
-          return { lab: cropToCore(u32(labelVolume(fam.kind, r)), tile.read, tile.core, r.nz), z0: zA2, z1: zA2 + r.nz, n: 0 };
+          const lab = cropToCore(u32(labelVolume(fam.kind, r)), tile.read, tile.core, r.nz);
+          return { lab, z0: zA2, z1: zA2 + r.nz, n: 0, info: info() };
         }
         const t3 = components3(r.out.seg, r.dims, r.ox, r.oy, r.w, r.h, r.nz, 0);
         return {
@@ -1162,7 +1170,8 @@ var LocalBackends = class {
           z0: zA2,
           z1: zA2 + r.nz,
           n: t3.n,
-          objs: keepObjects(t3.objs, tile, job)
+          objs: keepObjects(t3.objs, tile, job),
+          info: info()
         };
       }
     };
@@ -1244,7 +1253,8 @@ var LocalBackends = class {
         });
         const full = ves ? r.cls : r.lab;
         const objs = ves ? [] : keepObjects(r.objs ?? [], tile, job);
-        return { lab: cropToCore(u32(full), tile.read, tile.core, Z), z0: zA2, z1: zB2, n: ves ? 0 : r.n ?? 0, objs };
+        const info = ndInfo();
+        return { lab: cropToCore(u32(full), tile.read, tile.core, Z), z0: zA2, z1: zB2, n: ves ? 0 : r.n ?? 0, objs, info };
       }
     };
   }
@@ -1350,6 +1360,10 @@ var WorkerClient = class {
   /** requests the worker has not answered yet (including cancelled ones it is still finishing) */
   get inFlight() {
     return this.pending.size;
+  }
+  /** the kinds of the requests in flight ('prepare', 'tile', ...), oldest first */
+  get inFlightOps() {
+    return [...this.pending.values()].map((p) => p.body.type);
   }
   dispose() {
     this.fail(new Error("the runtime worker was closed"));
