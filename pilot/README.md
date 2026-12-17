@@ -106,7 +106,8 @@ The engines and the golden tests stayed live, so only the authoring tools need t
    `hier_gputest.mjs` (Playwright, SwiftShader).
 6. **Gate it.** Run the coverage, content and time gates in `scripts/model_gates/` (Slurm; see the header of each script),
    then `scripts/model_gates/report.py`, which decides the status and rewrites the card and `docs/models/STATUS.md`. A model
-   reaches the menu only if every gate passes.
+   is listed as stable only if every gate passes; otherwise it is experimental and shows only behind "show experimental
+   models".
 
 The plan also names one pilot idea to reuse in trained models: the rank-normalization front end, as a fixed input
 transform that is exactly invariant to monotone intensity changes (plan, model strategy, candidate 3).

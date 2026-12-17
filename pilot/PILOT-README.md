@@ -1,8 +1,10 @@
-> **Archived (issue #7, December 2026).** This is the project README as it stood when the pilot was archived (`main` at
-> `ce8bf3e`). It describes the pilot, "handwired-brain-transformer", in its own words and is kept for reference only.
-> Paths are as they were then. Several files have since moved: `weights/fable/` is now `pilot/fable/`, the experiment
-> scripts are in `pilot/scripts/`, and `docs/neurodesk/` is now `pilot/neurodesk/`. A few dead scripts and tests were
-> deleted (`stream_smoke*.py`, `debug_*.py`, `ng_link_test.mjs`). The full list is in [README.md](README.md).
+> **Archived (issue #7, December 2026).** This is the project README as it stood at `ce8bf3e`, the `main` commit the
+> archive branch was started from. (The branch was later rebased onto `c9dcdfb`; that commit's only README change, the
+> freehand-tracing paragraph from #42, documents current work and is summarized in the top-level README, not here.) It
+> describes the pilot, "handwired-brain-transformer", in its own words and is kept for reference only. Paths are as they
+> were then. Several files have since moved: `weights/fable/` is now `pilot/fable/`, the experiment scripts are in
+> `pilot/scripts/`, and `docs/neurodesk/` is now `pilot/neurodesk/`. A few dead scripts and tests were deleted
+> (`stream_smoke*.py`, `debug_*.py`, `ng_link_test.mjs`). The full list is in [README.md](README.md).
 >
 > Some statements were already out of date at the time. The stand-alone viewer and the tests that drove it
 > (`viewer_test.mjs`, `fov_zoom_test.mjs`, `fable_viewer.mjs`) had been removed. The model menu and its defaults now come
