@@ -2,7 +2,8 @@
 // served by sw.js), continuous mouse hover over Neuroglancer, layers added and removed while panning, test segmentation volumes
 // owned by each tab, and failing volumes. Checks:
 // - no hover-state errors ("Cannot read properties of undefined (reading 'generation')" and relatives) in either tab;
-// - each virtual volume is served by the page that owns it, whichever tab asks (no multi-tab cross-talk);
+// - each virtual volume is served by the page that owns it, whichever tab asks (no multi-tab cross-talk), including two tabs
+//   painting the same tracing document (a tab that opens a link to an older revision rebuilds it, then paints its own);
 // - a failing volume request shows in the UI and comes back as an error response, never as bytes decoded as labels;
 // - layer changes never reset the view (position, zoom, layout, display dimensions).
 // A control page then bypasses the core (a raw Neuroglancer layer-list restore with the mouse active) to show what it prevents.
@@ -30,11 +31,11 @@ const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? '
 const HOVER = /generation|localPositionValid|selectionState/;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function openShell(tag) {
+async function openShell(tag, url = `http://127.0.0.1:${PORT}/index.html`) {
   const page = await ctx.newPage(), errs = [];
   page.on('pageerror', (e) => errs.push(`[${tag}] pageerror: ${e.message}`));
   page.on('console', (m) => { if (m.type() === 'error') errs.push(`[${tag}] console: ${m.text()}`); });
-  await page.goto(`http://127.0.0.1:${PORT}/index.html`);
+  await page.goto(url);
   await page.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready && h.core; }, null, { timeout: 180000 });
   const frame = page.frames().find((f) => /\/ng\/index\.html/.test(f.url()));
   await frame.evaluate(() => {   // errors Neuroglancer swallows into its status messages are collected too
@@ -179,6 +180,63 @@ if (process.env.CONTINUOUS) {
   he = await hoverErrors(A);
   check(`continuous mode: runs after each settled view, no hover errors (${s.runs - runs0} runs, ${((Date.now() - t0) / 1000).toFixed(0)} s)`,
     s.runs - runs0 >= 2 && !/^error/.test(s.status) && he.length === 0, `${s.status} ${he.slice(0, 2).join(' ; ')}`);
+}
+
+// ---- two tabs painting the same tracing document (PR #48 review). A paints a stroke (class 5) and makes a link, then paints
+// another (class 1); D opens the link in the same profile. D rebuilds the link's revision (A painted on, so it declines it),
+// takes over the document and paints its own stroke (class 6). Each tab's painted layer must then come from that tab,
+// whichever tab asks: before, the worker routed by volume without the stamp, so one tab answered for both.
+/** a square outline of half-size `s` (global voxels) at the view position + (dx, dy), painted with the scripted trace API */
+const paint = (t, s, dx, dy, cls) => t.frame.evaluate(async ([s, dx, dy, cls]) => {
+  const tr = window.__hwNg.trace, st = window.__hwNg.core.state(), keys = Object.keys(st.dimensions), pos = st.position;
+  const ix = keys.indexOf('x'), iy = keys.indexOf('y'), at = (x, y) => keys.map((k, q) => (q === ix ? x : q === iy ? y : pos[q]));
+  const cx = pos[ix] + dx, cy = pos[iy] + dy;
+  const r = await tr.trace([at(cx - s, cy - s), at(cx + s, cy - s), at(cx + s, cy + s), at(cx - s, cy + s)], 'z', { task: 'regions', cls, mode: 'add' });
+  return { ok: !!r, status: tr.status, doc: tr.info().doc, counts: tr.counts('regions'), bounds: tr.bounds('regions') };
+}, [s, dx, dy, cls]);
+/** the source URL of a tab's painted layer (without precomputed://) */
+const traceUrl = (t) => t.frame.evaluate(() => { const l = window.__hwNg.core.layers().find((x) => x.name === 'trace: regions');
+  return l ? String(typeof l.source === 'string' ? l.source : l.source.url).replace(/^precomputed:\/\//, '') : null; });
+/** fetch a box (level voxels z0, y0, x0, z1, y1, x1) of a painted volume through the service worker from a tab; label counts */
+const fetchTrace = (t, url, b) => t.frame.evaluate(async ([u, b]) => {
+  const ir = await fetch(u + '/info'); if (!ir.ok) return { status: ir.status, text: (await ir.text()).slice(0, 200) };
+  const vo = (await ir.json()).scales[0].voxel_offset;
+  const r = await fetch(`${u}/0/${b[2] + vo[0]}-${b[5] + vo[0]}_${b[1] + vo[1]}-${b[4] + vo[1]}_${b[0] + vo[2]}-${b[3] + vo[2]}`);
+  if (!r.ok) return { status: r.status, text: (await r.text()).slice(0, 200) };
+  const cnt = {}; for (const q of new Uint32Array(await r.arrayBuffer())) if (q) cnt[q] = (cnt[q] || 0) + 1;
+  return { status: r.status, cnt };
+}, [url, b]);
+const union = (a, b) => (a && b ? [0, 1, 2].map((i) => Math.min(a[i], b[i])).concat([3, 4, 5].map((i) => Math.max(a[i], b[i]))) : a || b);
+try {
+  const a1 = await paint(A, 200, -260, 0, 5), urlA1 = await traceUrl(A);
+  if (!a1.ok || !urlA1) throw new Error(`the first stroke in A failed: ${a1.status}`);
+  const link = await A.page.evaluate(() => window.__shell.shareUrl());
+  const a2 = await paint(A, 200, 260, 0, 1), urlA2 = await traceUrl(A);
+  const D = await openShell('D', link);
+  await D.frame.waitForFunction(() => !!window.__hwNg.trace && window.__hwNg.core.layers().some((l) => l.name === 'trace: regions'), null, { timeout: 60000 });
+  const tD = Date.now(); let st = '';
+  await fetchTrace(D, urlA1, a1.bounds);                                                  // Neuroglancer in D asks too; this request makes sure
+  while (Date.now() - tD < 120000 && !/redrew/.test(st = await D.frame.evaluate(() => window.__hwNg.trace.status))) await sleep(500);
+  const rebuilt = await D.frame.evaluate(() => ({ doc: window.__hwNg.trace.info().doc, counts: window.__hwNg.trace.counts('regions') }));
+  check("a tab opening a link to an older revision rebuilds it (not the newer labels of the tab that painted on)",
+    a1.ok && a2.ok && urlA1 !== urlA2 && /redrew 1 stroke/.test(st) && rebuilt.doc === a1.doc && JSON.stringify(rebuilt.counts) === JSON.stringify(a1.counts),
+    `A ${JSON.stringify(a1.counts)} -> ${JSON.stringify(a2.counts)}; D ${st} ${JSON.stringify(rebuilt.counts)}; docs ${a1.doc} / ${rebuilt.doc}`);
+  const d1 = await paint(D, 150, 0, 420, 6), urlD = await traceUrl(D);
+  await sleep(1000);
+  const box = union(a2.bounds, d1.bounds);
+  const fromD = await fetchTrace(D, urlA2, box), fromA = await fetchTrace(A, urlD, box);
+  const own = await fetchTrace(A, urlA2, box), ownD = await fetchTrace(D, urlD, box);
+  const same = (x, y) => JSON.stringify(x && x.cnt) === JSON.stringify(y && y.cnt);
+  const idOf = (u) => 'seg:' + u.split('/virtual/seg/')[1];
+  const served = { A: await stats(A, idOf(urlD)), D: await stats(D, idOf(urlA2)) };
+  check("two tabs painting the same document: each tab's painted layer comes from that tab, whichever tab asks",
+    d1.ok && d1.doc === a1.doc && urlD !== urlA2 && own.status === 200 && own.cnt[1] > 0 && !own.cnt[6] && ownD.status === 200 && ownD.cnt[6] > 0 && !ownD.cnt[1]
+      && same(fromD, own) && same(fromA, ownD) && !served.A && !served.D,
+    `A's layer: own ${JSON.stringify(own)}, asked by D ${JSON.stringify(fromD)}; D's layer: own ${JSON.stringify(ownD)}, asked by A ${JSON.stringify(fromA)}; `
+    + `served by the other tab ${JSON.stringify(served)}`);
+  await D.page.close();
+} catch (e) {
+  check('two tabs painting the same document', false, String(e.message || e).slice(0, 400));
 }
 
 // ---- the owner goes away: an error response, not bytes from another tab
