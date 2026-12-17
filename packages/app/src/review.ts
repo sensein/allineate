@@ -427,7 +427,7 @@ export function markNotApproved<L extends NamedLayer>(layers: readonly L[], decl
 }
 
 /** Split a layer list for a copied link: layers whose code may not run here are left out unless `keep`. */
-export function linkLayers<L extends NamedLayer>(
+export function withoutUnapproved<L extends NamedLayer>(
   layers: readonly L[],
   unapproved: (l: L) => boolean,
   keep = false,
