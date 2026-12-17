@@ -7,7 +7,8 @@ parity check against PyTorch on real views (the bank's public sample) and a fixe
 Writes ``unet3d.onnx`` (fp32), ``unet3d.fp16.onnx`` (fp16 weights and compute; inputs and outputs stay fp32;
 instance norm stays fp32 for range) and ``unet3d.onnx.json`` (sha256, sizes, input contract, parity numbers). The
 upsampling is exported as 1x1x1 convolutions and a 3-D pixel shuffle (``webgpu_graph``, exact), because
-onnxruntime-web's WebGPU provider does not run 3-D ConvTranspose; WebGPU runs the fp16 file only with shader-f16.
+onnxruntime-web 1.29.0's WebGPU provider does not run 3-D ConvTranspose (1.31.1 does); WebGPU runs the fp16 file only
+with shader-f16.
 
 Contract of the exported graph:
 
@@ -22,8 +23,9 @@ Contract of the exported graph:
   has those heads.
 
 Every ``model.arch`` (issue #13: ``unet``, ``multilevel``, ``transformer``) exports to the same file names; the
-architecture is in the metadata (``hwseg.arch``). The JSON's ``webgpu`` section counts the operators onnxruntime-web's
-WebGPU provider rejects (3-D ConvTranspose, grouped 3-D Conv; ``webgpu_blockers``), which must be zero.
+architecture is in the metadata (``hwseg.arch``). The JSON's ``webgpu`` section checks the fp32 graph against the
+operators verified on onnxruntime-web ``WEBGPU_ORT_WEB``'s WebGPU provider (``webgpu_support``): grouped 3-D Conv,
+which that version fails on, and operator types outside ``WEBGPU_OPS`` must both be absent.
 
 onnx and onnxruntime are optional dependencies: they are imported only here."""
 from __future__ import annotations
@@ -224,10 +226,27 @@ def to_fp16(src, dst, keep_fp32=FP32_OPS):
     onnx.save(m16, str(dst))
 
 
-def webgpu_blockers(model):
-    """Operators of an onnx ModelProto (or path) that onnxruntime-web's WebGPU provider rejects (#13 design probe,
-    onnxruntime-web 1.29): ``ConvTranspose`` with a 3-D kernel and ``Conv`` with a 3-D kernel and group > 1. Returns
-    {"conv_transpose_3d": n, "grouped_conv_3d": n, "ops": sorted op types}."""
+# The onnxruntime-web version the WebGPU checks refer to: the one the browser runtime pins (#15).
+WEBGPU_ORT_WEB = "1.31.1"
+# Operator types (as exported, before onnxruntime's own fusions) verified on that version's WebGPU provider: every
+# compute node placed on WebGpuExecutionProvider and outputs within 2.1e-6 of onnxruntime CPU, for both #13 candidates
+# at 16x128x128 with and without the ConvTranspose rewrite (SwiftShader); #15 checked C2's graphs the same way. Only
+# shape arithmetic (Squeeze, Gather, Concat, Reshape, ... of shape tensors) goes to CPU, which onnxruntime does on
+# purpose. 3-D ConvTranspose is in the list: 1.31.1 runs it, 1.29.0 rejected it ("Only Conv2d or Conv1d are
+# supported"). Grouped Conv runs with a 2-D kernel (candidate (b)'s depthwise convolutions) but fails at run time with
+# a 3-D kernel ("Conv3D does not support grouped convolution"), so ``webgpu_support`` counts that case apart.
+WEBGPU_OPS = frozenset({
+    "Add", "Concat", "Conv", "ConvTranspose", "Div", "Erf", "Gather", "Gemm", "InstanceNormalization",
+    "LayerNormalization", "LeakyRelu", "MatMul", "Mul", "ReduceMean", "Reshape", "Shape", "Sigmoid", "Slice", "Softmax",
+    "Split", "Squeeze", "Sub", "Transpose", "Unsqueeze"})
+
+
+def webgpu_support(model):
+    """Checks an onnx ModelProto (or path) against onnxruntime-web ``WEBGPU_ORT_WEB``'s WebGPU provider. Returns
+    {"ort_web": version, "ops": sorted op types, "unverified_ops": op types outside ``WEBGPU_OPS``,
+    "grouped_conv_3d": n Conv nodes with a 3-D kernel and group > 1 (fail on WebGPU), "conv_transpose_3d": n
+    ConvTranspose nodes with a 3-D kernel (run on 1.31.1; 1.29.0 rejected them), "ok": no unverified op and no
+    grouped 3-D Conv}. A kernel rank that cannot be read counts as 3-D."""
     import onnx
     m = onnx.load(str(model)) if not isinstance(model, onnx.ModelProto) else model
     dims = {t.name: len(t.dims) for t in m.graph.initializer}
@@ -237,12 +256,15 @@ def webgpu_blockers(model):
             continue
         at = {a.name: onnx.helper.get_attribute_value(a) for a in n.attribute}
         rank = len(at["kernel_shape"]) if "kernel_shape" in at else dims.get(n.input[1], 0) - 2
-        three_d = rank not in (1, 2)                          # 3-D, or a kernel rank that cannot be read: counted
+        three_d = rank not in (1, 2)
         if n.op_type == "ConvTranspose" and three_d:
             ct += 1
         if n.op_type == "Conv" and int(at.get("group", 1)) > 1 and three_d:
             gc += 1
-    return {"conv_transpose_3d": ct, "grouped_conv_3d": gc, "ops": sorted({n.op_type for n in m.graph.node})}
+    ops = sorted({n.op_type for n in m.graph.node})
+    unverified = [o for o in ops if o not in WEBGPU_OPS]
+    return {"ort_web": WEBGPU_ORT_WEB, "ops": ops, "unverified_ops": unverified, "grouped_conv_3d": gc,
+            "conv_transpose_3d": ct, "ok": not unverified and not gc}
 
 
 def set_metadata(path, meta: dict):
@@ -405,9 +427,10 @@ def export_run(rdir, out=None, sizes=((16, 64, 64), (16, 128, 128)), opset=18, t
     report["parity_ok"] = not bad
     import onnx
     nodes = [n.op_type for n in onnx.load(str(f32)).graph.node]
-    blk = webgpu_blockers(f32)
+    wg = webgpu_support(f32)
     report["webgpu"] = {"conv_transpose_nodes": nodes.count("ConvTranspose"), "ops": sorted(set(nodes)),
-                        "grouped_conv3d_nodes": blk["grouped_conv_3d"], "conv_transpose3d_nodes": blk["conv_transpose_3d"],
+                        "ort_web": wg["ort_web"], "ok": wg["ok"], "unverified_ops": wg["unverified_ops"],
+                        "grouped_conv3d_nodes": wg["grouped_conv_3d"],
                         "note": "upsampling exported as 1x1x1 Conv + 3-D pixel shuffle (webgpu_graph), which "
                                 "onnxruntime-web's WebGPU provider runs; the fp16 file needs the shader-f16 feature"}
     (out / "unet3d.onnx.json").write_text(json.dumps(report, indent=1))

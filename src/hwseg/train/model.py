@@ -236,8 +236,8 @@ class UNet3D(nn.Module):
 #   is the "context off" ablation with the same weights.
 # - ``transformer``, candidate (b): C2 with its coarse encoder stages replaced by transformer stages (patch merging by
 #   a strided 3^3 convolution, spatial-reduction attention, Mix-FFN with a per-plane depthwise 2-D convolution, no
-#   position embedding), C2's decoder and heads. No 3-D ConvTranspose (the export rewrites the decoder's) and no
-#   grouped 3-D convolution: onnxruntime-web's WebGPU provider rejects both.
+#   position embedding), C2's decoder and heads. No grouped 3-D convolution: onnxruntime-web 1.31.1's WebGPU provider
+#   fails on it (it runs 3-D ConvTranspose, which 1.29.0 rejected; the export rewrites the decoder's anyway).
 
 # Defaults of ``model.context`` and ``model.transformer`` (the design's numbers; config.MODEL_DEFAULTS repeats them).
 CONTEXT_DEFAULTS = MappingProxyType({
@@ -398,9 +398,9 @@ class SRAttention(nn.Module):
 
 
 class MixFFN(nn.Module):
-    """Linear (c -> hidden), depthwise 3x3 convolution per z-plane (planes folded into the batch: WebGPU has no grouped
-    3-D convolution; attention mixes along z), GELU, linear (hidden -> c). The convolution gives position, so there is
-    no position embedding and any tile size works."""
+    """Linear (c -> hidden), depthwise 3x3 convolution per z-plane (planes folded into the batch: onnxruntime-web
+    1.31.1's WebGPU provider has no grouped 3-D convolution; attention mixes along z), GELU, linear (hidden -> c). The
+    convolution gives position, so there is no position embedding and any tile size works."""
 
     def __init__(self, c, hidden):
         super().__init__()

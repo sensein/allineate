@@ -265,8 +265,9 @@ def test_transformer_learns_a_dense_toy_task():
 
 
 def test_candidates_avoid_webgpu_rejected_modules():
-    """No grouped 3-D convolution anywhere (Mix-FFN's depthwise convolution is 2-D, per plane), and the export's
-    rewrite leaves no 3-D ConvTranspose while computing the same function."""
+    """No grouped 3-D convolution anywhere (onnxruntime-web 1.31.1's WebGPU provider fails on it; Mix-FFN's depthwise
+    convolution is 2-D, per plane, which it runs), and the export's rewrite (needed only for 1.29.0, which rejected
+    3-D ConvTranspose) leaves no 3-D ConvTranspose while computing the same function."""
     from hwseg.train import export as E
     for arch in ("multilevel", "transformer"):
         torch.manual_seed(0)
@@ -506,7 +507,8 @@ def test_smoke_training_lowers_the_loss_and_evaluates(ybank, tmp_path, arch):
 @pytest.mark.parametrize("arch", ["multilevel", "transformer"])
 def test_onnx_export_parity_and_webgpu_ops(tmp_path, arch):
     """export_run on a checkpoint of each candidate: one graph with dynamic shapes, fp32 and fp16 parity within the
-    enforced tolerance on real views (and their coarser views for (a)), and no operator WebGPU rejects."""
+    enforced tolerance on real views (and their coarser views for (a)), and only operators verified on onnxruntime-web
+    1.31.1's WebGPU provider (``E.WEBGPU_OPS``; no grouped 3-D Conv)."""
     onnx = TU._onnx_module("onnx")
     TU._onnx_module("onnxruntime")
     TU._onnx_module("onnxscript")
@@ -531,7 +533,8 @@ def test_onnx_export_parity_and_webgpu_ops(tmp_path, arch):
     assert rep["inputs"] == want_in and rep["parity_ok"] and rep["parity_tolerance"] == E.PARITY_TOLERANCE
     assert rep["outputs"] == ["tissue_prob", "nuclei_prob", "nuclei_dist", "cls_prob"]
     w = rep["webgpu"]
-    assert w["conv_transpose_nodes"] == 0 and w["grouped_conv3d_nodes"] == 0 and w["conv_transpose3d_nodes"] == 0
+    assert w["ort_web"] == "1.31.1" and w["ok"] and w["unverified_ops"] == [] and set(w["ops"]) <= E.WEBGPU_OPS
+    assert w["conv_transpose_nodes"] == 0 and w["grouped_conv3d_nodes"] == 0
     assert "ConvTranspose" not in w["ops"] and ("LayerNormalization" in w["ops"]) == (arch == "transformer")
     f32 = rep["files"]["unet3d.onnx"]["parity"]
     for size, outs in f32.items():
@@ -542,8 +545,8 @@ def test_onnx_export_parity_and_webgpu_ops(tmp_path, arch):
     m = onnx.load(str(rdir / "onnx" / "unet3d.onnx"))
     onnx.checker.check_model(m)
     assert [i.name for i in m.graph.input] == want_in
-    blk = E.webgpu_blockers(m)
-    assert blk["conv_transpose_3d"] == 0 and blk["grouped_conv_3d"] == 0
+    wg = E.webgpu_support(m)
+    assert wg["ok"] and wg["conv_transpose_3d"] == 0 and wg["grouped_conv_3d"] == 0
     groups = [a.i for n in m.graph.node if n.op_type == "Conv" for a in n.attribute if a.name == "group" and a.i > 1]
     assert bool(groups) == (arch == "transformer")                         # Mix-FFN's depthwise convs, all 2-D
     meta = {p.key: p.value for p in m.metadata_props}
@@ -553,22 +556,43 @@ def test_onnx_export_parity_and_webgpu_ops(tmp_path, arch):
     assert [i.name for i in f16.graph.input] == want_in
 
 
-def test_webgpu_blockers_counts_3d_conv_transpose_and_grouped_conv(tmp_path):
-    """The operator check itself, on tiny graphs that do contain what WebGPU rejects."""
+@pytest.mark.parametrize("arch", ["multilevel", "transformer"])
+def test_export_without_the_rewrite_keeps_conv_transpose_and_passes_the_1_31_1_check(tmp_path, arch):
+    """Without ``webgpu_graph`` the candidates keep 3-D ConvTranspose, which onnxruntime-web 1.31.1's WebGPU provider
+    runs (1.29.0 rejected it), so the graph still passes ``webgpu_support``."""
     onnx = TU._onnx_module("onnx")
+    TU._onnx_module("onnxscript")
+    from hwseg.train import export as E
+    torch.manual_seed(0)
+    net = small(arch).eval()
+    path = tmp_path / "raw.onnx"
+    E.export_onnx(net, path)
+    wg = E.webgpu_support(onnx.load(str(path)))
+    n_up = sum(isinstance(m, torch.nn.ConvTranspose3d) for m in net.modules())
+    assert n_up == (6 if arch == "multilevel" else 3) and wg["conv_transpose_3d"] == n_up and wg["ok"] and wg["unverified_ops"] == []
+
+
+def test_webgpu_support_counts_grouped_3d_conv_conv_transpose_and_unverified_ops():
+    """The operator check itself, on tiny graphs: grouped 3-D Conv and unverified operator types fail it, 3-D
+    ConvTranspose is counted but passes (onnxruntime-web 1.31.1)."""
+    TU._onnx_module("onnx")
     from onnx import TensorProto, helper, numpy_helper
 
     from hwseg.train import export as E
 
-    def graph(op, w_shape, group):
+    def graph(op, w_shape, group=1):
         w = numpy_helper.from_array(np.zeros(w_shape, np.float32), "w")
-        node = helper.make_node(op, ["x", "w"], ["y"], group=group)
+        node = helper.make_node(op, ["x", "w"], ["y"], group=group) if "Conv" in op else \
+            helper.make_node(op, ["x", "w"], ["y"])
         x = helper.make_tensor_value_info("x", TensorProto.FLOAT, None)
         y = helper.make_tensor_value_info("y", TensorProto.FLOAT, None)
         return helper.make_model(helper.make_graph([node], "g", [x], [y], [w]))
-    assert E.webgpu_blockers(graph("ConvTranspose", (4, 4, 2, 2, 2), 1))["conv_transpose_3d"] == 1
-    assert E.webgpu_blockers(graph("ConvTranspose", (4, 4, 2, 2), 1))["conv_transpose_3d"] == 0
-    assert E.webgpu_blockers(graph("Conv", (4, 1, 3, 3, 3), 4))["grouped_conv_3d"] == 1
-    assert E.webgpu_blockers(graph("Conv", (4, 1, 3, 3), 4))["grouped_conv_3d"] == 0
-    assert E.webgpu_blockers(graph("Conv", (4, 4, 3, 3, 3), 1))["grouped_conv_3d"] == 0
-    assert onnx is not None
+    ct3 = E.webgpu_support(graph("ConvTranspose", (4, 4, 2, 2, 2)))
+    assert ct3["conv_transpose_3d"] == 1 and ct3["ok"] and ct3["ort_web"] == E.WEBGPU_ORT_WEB == "1.31.1"
+    assert E.webgpu_support(graph("ConvTranspose", (4, 4, 2, 2)))["conv_transpose_3d"] == 0
+    gc3 = E.webgpu_support(graph("Conv", (4, 1, 3, 3, 3), 4))
+    assert gc3["grouped_conv_3d"] == 1 and not gc3["ok"]
+    assert E.webgpu_support(graph("Conv", (4, 1, 3, 3), 4)) == {**gc3, "grouped_conv_3d": 0, "ok": True}
+    assert E.webgpu_support(graph("Conv", (4, 4, 3, 3, 3)))["ok"]
+    odd = E.webgpu_support(graph("Einsum", (4, 4)))
+    assert odd["unverified_ops"] == ["Einsum"] and not odd["ok"]
