@@ -93,6 +93,196 @@ var ByteLru = class {
 // packages/runtime/src/geometry.ts
 import { scaledModel as scaledModel2 } from "./route.js";
 
+// packages/runtime/src/onnx.ts
+function checkSpec(v, what = "onnx") {
+  const s = v;
+  if (!s || typeof s !== "object") throw new RangeError(`${what}: the registry entry has no onnx block`);
+  if (!Array.isArray(s.outputs) || !s.outputs.length) throw new RangeError(`${what}: onnx.outputs is empty`);
+  if (!Array.isArray(s.multiple) || s.multiple.length !== 3 || !s.multiple.every((m) => Number.isInteger(m) && m >= 1)) {
+    throw new RangeError(`${what}: onnx.multiple must be three positive integers`);
+  }
+  if (!s.tile || !(s.tile.core >= 1) || !(s.tile.halo >= 0)) throw new RangeError(`${what}: onnx.tile needs core >= 1 and halo >= 0`);
+  if (!s.decode || s.decode.kind !== "threshold" && s.decode.kind !== "instances") throw new RangeError(`${what}: onnx.decode.kind`);
+  return s;
+}
+function pickFile(files, precision = "fp32") {
+  const f = (files ?? []).find((x) => (x.precision ?? "fp32") === precision);
+  if (!f) throw new RangeError(`no ${precision} weights in the registry entry`);
+  return f;
+}
+function fileUrl(f, o) {
+  if (f.url) return f.url;
+  if (f.path) return new URL(f.path, o.siteBase).href;
+  if (f.name) return new URL(f.name, o.weightsBase).href;
+  throw new RangeError("a model file needs a path, a url or a name");
+}
+function gaussianKernel(sigma, truncate = 4) {
+  const r = Math.trunc(truncate * sigma + 0.5);
+  const k = new Float64Array(2 * r + 1);
+  let s = 0;
+  for (let i = -r; i <= r; i++) s += k[i + r] = Math.exp(-0.5 * i * i / (sigma * sigma));
+  for (let i = 0; i < k.length; i++) k[i] /= s;
+  return k;
+}
+function gaussianFilter3(v, dims, sigma) {
+  let cur = Float32Array.from(v);
+  const stride = [dims[1] * dims[2], dims[2], 1];
+  for (let ax = 0; ax < 3; ax++) {
+    const n = dims[ax];
+    if (n < 1 || !(sigma[ax] > 0)) continue;
+    const k = gaussianKernel(sigma[ax]);
+    const r = k.length - 1 >> 1;
+    const st = stride[ax];
+    const out = new Float32Array(cur.length);
+    const line = new Float64Array(n);
+    const [o1, o2] = [0, 1, 2].filter((a) => a !== ax);
+    for (let a = 0; a < dims[o1]; a++) {
+      for (let b = 0; b < dims[o2]; b++) {
+        const base = a * stride[o1] + b * stride[o2];
+        for (let i = 0; i < n; i++) line[i] = cur[base + i * st];
+        for (let i = 0; i < n; i++) {
+          let acc = 0;
+          for (let j = -r; j <= r; j++) acc += k[j + r] * line[Math.min(n - 1, Math.max(0, i + j))];
+          out[base + i * st] = acc;
+        }
+      }
+    }
+    cur = out;
+  }
+  return cur;
+}
+function otsu(x, bins = 256) {
+  const n = x.length;
+  if (!n) return 0;
+  let lo = Infinity;
+  let hi = -Infinity;
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    const v = x[i];
+    if (v < lo) lo = v;
+    if (v > hi) hi = v;
+    sum += v;
+  }
+  if (!(hi > lo)) return sum / n;
+  const h = new Float64Array(bins);
+  const w = (hi - lo) / bins;
+  for (let i = 0; i < n; i++) h[Math.min(bins - 1, Math.floor((x[i] - lo) / w))]++;
+  let w0 = 0;
+  let s0 = 0;
+  let total = 0;
+  for (let b = 0; b < bins; b++) total += h[b] * (lo + (b + 0.5) * w);
+  let best = -1;
+  let arg = 0;
+  for (let b = 0; b < bins; b++) {
+    const c = lo + (b + 0.5) * w;
+    w0 += h[b];
+    s0 += h[b] * c;
+    const w1 = n - w0;
+    const m0 = s0 / Math.max(w0, 1);
+    const m1 = (total - s0) / Math.max(w1, 1);
+    const v = w0 * w1 * (m0 - m1) ** 2;
+    if (v > best) {
+      best = v;
+      arg = b;
+    }
+  }
+  return lo + (arg + 0.5) * w;
+}
+function percentilesSorted(a, ps) {
+  const n = a.length;
+  return ps.map((p) => {
+    if (!n) return NaN;
+    const t = p / 100 * (n - 1);
+    const b = Math.floor(t);
+    const c = Math.min(b + 1, n - 1);
+    return a[b] + (a[c] - a[b]) * (t - b);
+  });
+}
+var round4 = (v) => Math.round(v * 1e4) / 1e4;
+var STATS_SIGMA_UM = 100;
+function acquisitionStats(v, dims, sp, level) {
+  const sigma = [0, 1, 2].map((a) => Math.max(STATS_SIGMA_UM / sp[a], 0.5));
+  const s = gaussianFilter3(v, dims, sigma);
+  let m = 0;
+  for (let i = 0; i < v.length; i++) if (v[i] > 0) m++;
+  if (m < 16) throw new RangeError("the source has no data at its coarse level: no intensity reference");
+  const vals = new Float32Array(m);
+  for (let i = 0, k = 0; i < v.length; i++) if (v[i] > 0) vals[k++] = s[i];
+  const t = otsu(vals);
+  let tis = vals.filter((x) => x > t);
+  if (tis.length < 8) tis = vals;
+  tis.sort();
+  const [p16, p50, p84] = percentilesSorted(tis, [16, 50, 84]);
+  return {
+    center: round4(p50),
+    scale: round4(Math.max((p84 - p16) / 2, 0.1)),
+    threshold: round4(t),
+    ...level === void 0 ? {} : { level }
+  };
+}
+function statsLevel(levels, maxVoxels = 16e6) {
+  const top = levels.length - 1;
+  let l = Math.min(5, top);
+  const vox = (k) => levels[k].shape.reduce((a, b) => a * b, 1);
+  while (l < top && vox(l) > maxVoxels) l++;
+  return l;
+}
+function normalizeInput(v, n) {
+  if (!n) return Float32Array.from(v);
+  const out = new Float32Array(v.length);
+  const inv = 1 / n.scale;
+  for (let i = 0; i < v.length; i++) out[i] = (v[i] - n.center) * inv;
+  return out;
+}
+function paddedShape(dims, multiple) {
+  return [0, 1, 2].map((a) => Math.max(multiple[a], Math.ceil(dims[a] / multiple[a]) * multiple[a]));
+}
+function padEdge(v, dims, to) {
+  const [Z, H, W] = dims;
+  const [Zp, Hp, Wp] = to;
+  if (Z === Zp && H === Hp && W === Wp) return v;
+  const out = new Float32Array(Zp * Hp * Wp);
+  for (let z = 0; z < Zp; z++) {
+    const sz = Math.min(z, Z - 1);
+    for (let y = 0; y < Hp; y++) {
+      const s = (sz * H + Math.min(y, H - 1)) * W;
+      const o = (z * Hp + y) * Wp;
+      out.set(v.subarray(s, s + W), o);
+      if (Wp > W) out.fill(v[s + W - 1], o + W, o + Wp);
+    }
+  }
+  return out;
+}
+function cropLow(v, from, dims) {
+  const [, Hf, Wf] = from;
+  const [Z, H, W] = dims;
+  if (v.length !== from[0] * Hf * Wf) throw new RangeError(`output has ${v.length} values, expected ${from.join(" x ")}`);
+  if (Hf === H && Wf === W && from[0] === Z) return v;
+  const out = new Float32Array(Z * H * W);
+  for (let z = 0; z < Z; z++) for (let y = 0; y < H; y++) out.set(v.subarray((z * Hf + y) * Wf, (z * Hf + y) * Wf + W), (z * H + y) * W);
+  return out;
+}
+var isSoftwareAdapter = (a) => !!a && (!!a.isFallbackAdapter || /swiftshader|llvmpipe|lavapipe|software/i.test(`${a.vendor} ${a.architecture} ${a.description} ${a.device}`));
+function chooseProviders(o) {
+  if (o.force === "webgpu" || o.force === "wasm") return { order: [o.force], reason: `forced ${o.force}` };
+  if (!o.gpu) return { order: ["wasm"], reason: "no WebGPU" };
+  if (isSoftwareAdapter(o.adapter)) return { order: ["wasm"], reason: "software WebGPU adapter: WASM" };
+  return { order: ["webgpu", "wasm"], reason: "WebGPU, WASM if the session cannot be created on it" };
+}
+async function sha256Hex(buf) {
+  const u = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  const d = await globalThis.crypto.subtle.digest("SHA-256", u);
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+async function checkBytes(buf, want, what) {
+  const u = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  if (want.bytes !== void 0 && u.byteLength !== want.bytes)
+    throw new Error(`${what}: expected ${want.bytes} bytes, got ${u.byteLength}`);
+  const h = await sha256Hex(u);
+  if (h !== want.sha256) throw new Error(`${what}: sha256 mismatch (got ${h.slice(0, 12)}..., expected ${want.sha256.slice(0, 12)}...)`);
+  return u;
+}
+
 // packages/runtime/src/tiler.ts
 function cropToCore(data, read, core, nz) {
   const rh = read[1] - read[0];
@@ -182,6 +372,225 @@ function tilingFor(job, o) {
     return { core, halo, align: want.align, bounds, replaced: want, ...tokens ? { tokens } : {} };
   }
   return { core, halo, align: (o.fresh ?? !!job.fresh) && o.viewIndependent ? "lattice" : "box", bounds, ...tokens ? { tokens } : {} };
+}
+
+// packages/runtime/src/backends/onnx.ts
+var now = () => typeof performance !== "undefined" ? performance.now() : Date.now();
+var CAPS = (ep) => ({
+  id: "onnx",
+  gpu: ep === "webgpu",
+  worker: true,
+  blend: "feather",
+  viewIndependent: true
+});
+function asFloat32(d, name) {
+  if (d instanceof Float32Array) return d;
+  if (ArrayBuffer.isView(d) && !(d instanceof DataView)) return Float32Array.from(d);
+  throw new Error(`output ${name}: not a numeric tensor`);
+}
+var OnnxBackend = class {
+  constructor(host2) {
+    this.host = host2;
+  }
+  host;
+  id = "onnx";
+  sessions = /* @__PURE__ */ new Map();
+  norms = /* @__PURE__ */ new Map();
+  reason = "";
+  spec(job) {
+    return checkSpec(job.onnx, job.model);
+  }
+  /** the session of a model at a precision (fetched, checked and created once) */
+  session(job, precision, ctx = {}) {
+    const f = pickFile(job.files, precision);
+    const key = `${job.model}|${precision}|${f.sha256}`;
+    let p = this.sessions.get(key);
+    if (!p) {
+      p = (async () => {
+        const url = fileUrl(f, this.host);
+        const say = ctx.say ?? (() => {
+        });
+        const t0 = now();
+        const ort = await this.host.ort();
+        say(`${job.model}: fetching ${f.bytes ? (f.bytes / 1e6).toFixed(1) + " MB of " : ""}${precision} weights...`);
+        let buf;
+        try {
+          buf = await this.host.fetchBytes(url);
+        } catch (e) {
+          throw new Error(`${job.model}: weights not available at ${url} (${e.message ?? e})`, { cause: e });
+        }
+        const bytes = await checkBytes(buf, f, `${job.model} weights (${url})`);
+        const t1 = now();
+        const { order, reason } = await this.host.providers();
+        this.reason = reason;
+        const failed = [];
+        for (const ep of order) {
+          try {
+            const opts = { executionProviders: [ep], graphOptimizationLevel: "all", ...this.host.sessionOptions };
+            const session = await ort.InferenceSession.create(bytes, opts);
+            say(`${job.model}: ONNX Runtime ${ort.env.versions?.web ?? ""} on ${ep} (${precision})`);
+            return {
+              session,
+              ep,
+              url,
+              sha256: f.sha256,
+              precision,
+              ms: { fetch: Math.round(t1 - t0), create: Math.round(now() - t1) },
+              failed
+            };
+          } catch (e) {
+            failed.push(`${ep}: ${String(e.message ?? e).slice(0, 200)}`);
+          }
+        }
+        throw new Error(`${job.model}: no ONNX Runtime session (${failed.join("; ")})`);
+      })();
+      this.sessions.set(key, p);
+      p.catch(() => this.sessions.delete(key));
+    }
+    return p;
+  }
+  /** the input normalization of a job: the run parameters' `norm`, or the source's acquisition reference (computed once) */
+  norm(job, vol, spec) {
+    if (spec.norm === "none") return Promise.resolve(null);
+    const given = job.params.norm;
+    if (given && Number.isFinite(given.center) && given.scale > 0) return Promise.resolve(given);
+    const key = JSON.stringify(job.src ?? null);
+    let p = this.norms.get(key);
+    if (!p) {
+      p = (async () => {
+        const l = statsLevel(vol.levels);
+        const [nz, ny, nx] = vol.levels[l].shape;
+        const v = await vol.crop(l, 0, nz, 0, ny, 0, nx);
+        return acquisitionStats(v, [nz, ny, nx], vol.levels[l].sp, l);
+      })();
+      this.norms.set(key, p);
+      p.catch(() => this.norms.delete(key));
+    }
+    return p;
+  }
+  async prepare(job, ctx = {}) {
+    const spec = this.spec(job);
+    const vol = await this.host.open(job.src);
+    throwIfCancelled(ctx.signal);
+    const precision = String(job.params.precision ?? "fp32");
+    const s = await this.session(job, precision, ctx);
+    throwIfCancelled(ctx.signal);
+    const norm = await this.norm(job, vol, spec);
+    const t = tilingFor(job, { backend: "onnx", levels: vol.levels, onnx: spec, viewIndependent: true, fresh: !!job.fresh });
+    const sp = [...vol.levels[job.level].sp];
+    return {
+      key: job.key,
+      core: t.core,
+      halo: t.halo,
+      align: t.align,
+      bounds: t.bounds,
+      caps: CAPS(s.ep),
+      decode: { ...spec.decode, sp },
+      params: { norm, precision },
+      info: {
+        ep: s.ep,
+        epReason: this.reason,
+        ...s.failed.length ? { epFailed: s.failed } : {},
+        precision,
+        weights: { url: s.url, sha256: s.sha256 },
+        load_ms: s.ms,
+        norm,
+        ...t.replaced ? { replaced: t.replaced } : {}
+      }
+    };
+  }
+  async runTile(prep, job, tile, ctx = {}) {
+    const spec = this.spec(job);
+    const vol = await this.host.open(job.src);
+    const precision = String(prep.params?.precision ?? job.params.precision ?? "fp32");
+    const s = await this.session(job, precision, ctx);
+    const ort = await this.host.ort();
+    const [Y0, Y1, X0, X1] = tile.read;
+    const { zA2, zB2 } = job.z;
+    const dims = [zB2 - zA2, Y1 - Y0, X1 - X0];
+    const t0 = now();
+    const raw = await vol.crop(job.level, zA2, zB2, Y0, Y1, X0, X1);
+    throwIfCancelled(ctx.signal);
+    const pd = paddedShape(dims, spec.multiple);
+    const x = padEdge(normalizeInput(raw, prep.params?.norm ?? null), dims, pd);
+    const t1 = now();
+    const res = await s.session.run({ [spec.input ?? "x"]: new ort.Tensor("float32", x, [1, 1, ...pd]) });
+    const t2 = now();
+    const float = spec.outputs.map((name) => {
+      const o = res[name];
+      if (!o) throw new Error(`${job.model}: the network has no output '${name}' (outputs: ${s.session.outputNames.join(", ")})`);
+      return cropLow(asFloat32(o.data, name), pd, dims);
+    });
+    return {
+      lab: new Uint32Array(0),
+      z0: zA2,
+      z1: zB2,
+      n: 0,
+      float,
+      channels: [...spec.outputs],
+      info: { ep: s.ep, precision, shape: pd, ms: { read: Math.round(t1 - t0), model: Math.round(t2 - t1) } }
+    };
+  }
+  dispose() {
+    for (const p of this.sessions.values()) p.then((s) => s.session.release?.()).catch(() => {
+    });
+    this.sessions.clear();
+  }
+};
+
+// packages/runtime/src/ort-pin.json
+var ort_pin_default = {
+  about: "ONNX Runtime Web as the site serves it (issue #15): the npm package pinned in package-lock.json, copied into the assembled site by scripts/vendor_ort.mjs and checked against these sha256 sums before it runs (packages/runtime/src/backends/ort.ts). Change together with package.json.",
+  package: "onnxruntime-web",
+  version: "1.31.1",
+  files: {
+    module: {
+      name: "ort.webgpu.bundle.min.mjs",
+      bytes: 122491,
+      sha256: "c90275ffcd0e74e8929f527840ce9339399bfd45f11a74887e4b81a893907b70"
+    },
+    wasm: {
+      name: "ort-wasm-simd-threaded.asyncify.wasm",
+      bytes: 28747738,
+      sha256: "ca319e9539cd0f1e291cf56074760121eaf39650f5dbf84b6e52c07f4b2944ec"
+    }
+  }
+};
+
+// packages/runtime/src/backends/ort.ts
+var ORT_PIN = ort_pin_default;
+var ortBase = (siteBase) => new URL(`vendor/${ORT_PIN.package}/${ORT_PIN.version}/`, siteBase).href;
+function defaultThreads() {
+  const g = globalThis;
+  return g.crossOriginIsolated ? Math.max(1, Math.min(4, g.navigator?.hardwareConcurrency ?? 1)) : 1;
+}
+async function loadOrt(o) {
+  const f = o.fetchFn ?? ((u) => fetch(u));
+  const get = async (file) => {
+    const url2 = new URL(file.name, o.base).href;
+    let r;
+    try {
+      r = await f(url2);
+    } catch (e) {
+      throw new Error(`ONNX Runtime Web ${ORT_PIN.version}: ${url2} could not be fetched (${e.message ?? e})`, { cause: e });
+    }
+    if (!r.ok)
+      throw new Error(
+        `ONNX Runtime Web ${ORT_PIN.version}: HTTP ${r.status} for ${url2} (the site serves it from vendor/: scripts/vendor_ort.mjs)`
+      );
+    return checkBytes(await r.arrayBuffer(), file, `ONNX Runtime Web ${file.name}`);
+  };
+  const [mod, wasm] = await Promise.all([get(ORT_PIN.files.module), get(ORT_PIN.files.wasm)]);
+  const url = URL.createObjectURL(new Blob([mod], { type: "text/javascript" }));
+  const ort = await import(
+    /* @vite-ignore */
+    url
+  );
+  ort.env.wasm.wasmBinary = wasm;
+  ort.env.wasm.numThreads = o.threads ?? defaultThreads();
+  ort.env.wasm.proxy = false;
+  if (ort.env.webgpu) ort.env.webgpu.powerPreference = "high-performance";
+  return ort;
 }
 
 // packages/runtime/src/synthetic.ts
@@ -301,18 +710,21 @@ function keepObjects(objs, tile, job) {
 }
 var u32 = (a) => a instanceof Uint32Array ? a : Uint32Array.from(a);
 var LocalBackends = class {
-  constructor(modelsBase, where) {
+  constructor(modelsBase, where, onnx = {}) {
     this.modelsBase = modelsBase;
     this.where = where;
+    this.onnx = onnx;
     this.programs = new Programs(modelsBase);
   }
   modelsBase;
   where;
+  onnx;
   engine = null;
   volumes = new Volumes();
   programs;
   info = null;
   backends = /* @__PURE__ */ new Map();
+  ortP = null;
   /** create the WebGPU device (once); the reference models run without one */
   init() {
     return this.info ??= (async () => {
@@ -354,6 +766,7 @@ var LocalBackends = class {
     if (!b) {
       if (PROGRAM_BACKENDS.has(id) || id === "composite") b = this.programBackend(id);
       else if (REF_BACKENDS.has(id)) b = this.refBackend(id);
+      else if (ONNX_BACKENDS.has(id)) b = this.onnxBackend();
       else throw new Error(`no backend '${id}' in this context`);
       this.backends.set(id, b);
     }
@@ -422,6 +835,35 @@ var LocalBackends = class {
       }
     };
   }
+  /** exported networks: ONNX Runtime Web (one per context, integrity-checked), weights by URL with a sha256 check */
+  onnxBackend() {
+    const siteBase = new URL("../", this.modelsBase).href;
+    const o = this.onnx;
+    return new OnnxBackend({
+      open: (src) => this.volumes.open(src),
+      ort: () => {
+        if (!this.ortP) {
+          const p = loadOrt({ base: o.ortBase ?? ortBase(siteBase), ...o.threads ? { threads: o.threads } : {} });
+          this.ortP = p;
+          p.catch(() => {
+            if (this.ortP === p) this.ortP = null;
+          });
+        }
+        return this.ortP;
+      },
+      fetchBytes: async (url) => {
+        const r = await fetch(url);
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.arrayBuffer();
+      },
+      providers: async () => {
+        const d = await this.init();
+        return chooseProviders({ force: o.ep ?? null, gpu: d.gpu, adapter: d.adapter });
+      },
+      siteBase,
+      weightsBase: o.weightsBase ?? new URL("weights/", this.modelsBase).href
+    });
+  }
   /** one-pass region maps: hierarchical regions (labels 1-6 depth bands, 7 white matter, 8 tissue) or the composite model */
   async regionsTile(job, tile, vol, engine, adjust) {
     const [y0, y1, x0, x1] = tile.core;
@@ -457,10 +899,10 @@ var LocalBackends = class {
     const lab = new Uint32Array(w * h);
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
-        const q = y * w + x;
-        tis[q] = rT.out.tissue[(rT.oy + y) * rT.dims[2] + rT.ox + x] > 0.5 ? 1 : 0;
-        wm[q] = rC.out.wm[(rC.oy + y) * rC.dims[2] + rC.ox + x] > 0.5 ? 1 : 0;
-        lab[q] = tis[q] ? wm[q] ? 2 : 1 : 0;
+        const q2 = y * w + x;
+        tis[q2] = rT.out.tissue[(rT.oy + y) * rT.dims[2] + rT.ox + x] > 0.5 ? 1 : 0;
+        wm[q2] = rC.out.wm[(rC.oy + y) * rC.dims[2] + rC.ox + x] > 0.5 ? 1 : 0;
+        lab[q2] = tis[q2] ? wm[q2] ? 2 : 1 : 0;
       }
     }
     return { lab, z0: zl, z1: zl + 1, n: 0, extra: { tis, wm } };
@@ -541,7 +983,14 @@ function transferables(o) {
 
 // packages/runtime/src/worker.ts
 var scope = globalThis;
-var host = new LocalBackends(new URL("models/", import.meta.url).href, "worker");
+var q = new URL(import.meta.url).searchParams;
+var rel = (v) => v ? new URL(v, import.meta.url).href : void 0;
+var host = new LocalBackends(new URL("models/", import.meta.url).href, "worker", {
+  weightsBase: rel(q.get("weights")),
+  ortBase: rel(q.get("ortbase")),
+  ep: q.get("ortep"),
+  ...q.get("threads") ? { threads: Math.max(1, Number(q.get("threads")) || 1) } : {}
+});
 var running = /* @__PURE__ */ new Map();
 var reply = (msg, transfer = []) => scope.postMessage(msg, transfer);
 var gpuChain = Promise.resolve();

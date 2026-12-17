@@ -28,6 +28,10 @@ export interface JsonSchema {
 export interface ModelFile {
   path?: string;
   url?: string;
+  /** fetched at run time from the configurable weights location (not committed, not at a fixed URL) */
+  name?: string;
+  precision?: string;
+  bytes?: number;
   sha256?: string;
 }
 
@@ -122,7 +126,7 @@ export function validate(schema: JsonSchema, value: unknown, root: JsonSchema = 
   return errs;
 }
 
-const NEEDS_FILES = ['webgpu-program', 'webgpu-hier', 'onnxruntime-web'];
+const NEEDS_FILES = ['webgpu-program', 'webgpu-hier', 'onnx', 'onnxruntime-web'];
 
 /** Schema validation (if a schema is given) plus the rules the schema cannot express. Empty list = valid. */
 export function checkRegistry(reg: Registry, schema: JsonSchema | null = null): string[] {
@@ -138,7 +142,9 @@ export function checkRegistry(reg: Registry, schema: JsonSchema | null = null): 
     for (const c of components) if (!ids.has(c)) errs.push(`${m.id}: unknown component ${c}`);
     if (m.backend === 'composite' && !components.length) errs.push(`${m.id}: composite without components`);
     if (NEEDS_FILES.includes(m.backend) && !m.files.length) errs.push(`${m.id}: ${m.backend} needs files`);
-    for (const f of m.files) if (!f.path === !f.url) errs.push(`${m.id}: each file needs exactly one of path / url`);
+    for (const f of m.files)
+      if ([f.path, f.url, f.name].filter((x) => !!x).length !== 1) errs.push(`${m.id}: each file needs exactly one of path / url / name`);
+    if ((m.backend === 'onnx') !== !!m.onnx) errs.push(`${m.id}: an onnx block goes with backend onnx, and only with it`);
     if (m.role === 'menu' && m.status !== 'retired' && !m.menu) errs.push(`${m.id}: listed models need a menu block`);
     if (m.status === 'stable' && !(m.gate_report && m.card)) errs.push(`${m.id}: stable models need a card and a gate report`);
     if (m.zoom_um_per_px && m.zoom_um_per_px[0] > m.zoom_um_per_px[1]) errs.push(`${m.id}: zoom range reversed`);

@@ -1,0 +1,28 @@
+# Tissue: 3-D U-Net baseline (ONNX, weak labels) (`unet3d_tissue`)
+
+**Status: experimental** - gates not run; trained on rule-made weak labels (issue #12); weights not hosted
+
+| field | value |
+|---|---|
+| task | regions |
+| backend | onnx |
+| role | menu |
+| input | stains ABETA, CD31, CR, GFAP, IBA1, LEC, MBP, NN, NPY, PTAU, PV, SMI, SMI312, SST, YO; 1 channel; in-plane voxel 0.34-164.1 um; (log(I+1) - tissue median) / robust tissue scale of the source: hwseg.train.targets.acquisition_stats ported to the browser, on the source's level 5 (or its coarsest) smoothed at 100 um; training computed it from the acquisition's bank views at levels >= 5 |
+| outputs | semantic: tissue |
+| declared zoom | 0.5-160 um per screen pixel |
+| licence | not decided: CC-BY-4.0 proposed (training data DANDI:000108, CC-BY-4.0, with attribution); the maintainers decide before the weights are hosted |
+| training data | DANDI:000108 snapshot bank v1, train split (2940 views of 16 x 128 x 128, 4 subjects, 15 stains); rule-made weak labels only, no human labels |
+| author / source | hwseg 3-D U-Net baseline (issue #12, run unet3d-a100pre, checkpoint 3000; ONNX export with python -m hwseg.train.export) |
+| file | `unet3d.onnx` (fp32; not hosted: from the configured weights location) sha256 `214d2ad8139ce7d5...` (22331065 bytes, fetched at run time) |
+| file | `unet3d.fp16.onnx` (fp16; not hosted: from the configured weights location) sha256 `8476216c562fe4da...` (11257447 bytes, fetched at run time) |
+
+## Limits
+
+- weights are not hosted: they are fetched at run time from the configurable weights location (RuntimeOptions.onnx.weightsBase, page parameter ?weights=; default models/weights/ on the site) and checked against the sha256 above; where to host them is a maintainer decision
+- trained on rule-made weak labels only: agreement with those rules is consistency, not accuracy (full card of the network: docs/models/cards/unet3d_baseline.md, issue #12)
+- instance normalization over each 128 x 128 tile: predictions depend on the tile's content; overlapping tiles are feather-blended over a 16-voxel halo
+- no acceptance gate has been run (coverage, empty views, intensity, levels, time)
+
+## Menu note
+
+3-D U-Net (issue #12) run with ONNX Runtime Web (WebGPU, WASM fallback): tissue probability > 0.5; 22 MB fp32 / 11 MB fp16 weights fetched at run time
