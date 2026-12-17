@@ -147,7 +147,8 @@ loads, `sanitizeState(state, ctx)` (`packages/core/src/sanitize.ts`, pure) decid
 
 - **Loads as is**: layer types image, segmentation and annotation; DANDI S3 zarrs this site lists (`assets.json`); our
   virtual volumes (`virtual/slab/<uuid>+<uuid>[~s]` of listed zarrs, `virtual/seg/<id>` whose run parameters pass
-  `checkRunParams`), pointed at this site whatever host the link names; `local://annotations`; the app's own shaders
+  `checkRunParams`), pointed at this site whatever host the link names (a page token in the path, `virtual/<token>/...`, is
+  kept for the page that opens the state to point at itself, #73); `local://annotations`; the app's own shaders
   (presets) with numeric controls.
 - **Needs consent** (left out, or loaded with the default shader, until the person agrees): a source on any other
   host (loading from it sends that host the person's IP address); a DANDI zarr this site does not list; any custom
@@ -172,8 +173,9 @@ Where it runs:
   the pyramid of its image source (422), and every slab id against `assets.json` (400), so a layer added later (for
   example in Neuroglancer's state editor) gets the same rules. Zarr ids must be UUIDs (`zarr.js`).
 - **A link opened directly in Neuroglancer** (`ng/index.html#!...`): Neuroglancer restores the state before any of our
-  code runs, so the hook cleans it afterwards (leaves out what the app page would refuse or ask about, and says so). A
-  source on another host may already have been asked for once by then. Share app links (`index.html#s=...`).
+  code runs, so the hook cleans it afterwards, once it has opened the image source (it leaves out what the app page
+  would refuse or ask about, run boxes checked against that volume, and says so). A source on another host may already
+  have been asked for once by then. Share app links (`index.html#s=...`).
 - **Peers** (#24, not built yet): `sanitizePeerState()` is the entry point, with the same rules as links, and Python
   runs are refused outright (code from a peer never runs).
 
