@@ -61,7 +61,12 @@ async function getOrt() {
 }
 async function getClipper() {   // the source runs through new Function, so it must be exactly the pinned file (docs/security/REVIEW.md, M4)
   return (clipP ||= (async () => {
-    const buf = await (await fetch(CLIPPER_URL)).arrayBuffer(); if ((await sha256hex(buf)) !== CLIPPER_SHA256) throw new Error('clipper-lib: sha256 mismatch');
+    let buf;   // a network failure may be retried on the next call; a digest mismatch below is kept (no second chance)
+    try {
+      const res = await fetch(CLIPPER_URL); if (!res.ok) throw new Error('clipper-lib: HTTP ' + res.status);
+      buf = await res.arrayBuffer();
+    } catch (e) { clipP = null; throw e; }
+    if ((await sha256hex(buf)) !== CLIPPER_SHA256) throw new Error('clipper-lib: sha256 mismatch');
     const src = new TextDecoder().decode(buf), m = { exports: {} }; new Function('module', 'exports', src)(m, m.exports);
     SD.setClipper(m.exports); return m.exports;
   })());

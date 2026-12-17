@@ -77,6 +77,30 @@ describe('clipper-lib pin (nd-seg.js getClipper)', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('retries after a network failure or an HTTP error, but not after a digest mismatch', async () => {
+    const bytes = encode('module.exports.version = "6.4.2";');
+    const fakeCrypto = {
+      subtle: { digest: async () => hexBytes(CLIPPER_SHA256).buffer },
+    } as unknown as Crypto;
+    const answers: (() => Promise<Response>)[] = [
+      async () => {
+        throw new TypeError('Failed to fetch');
+      },
+      async () => new Response('busy', { status: 503 }),
+      async () => new Response(bytes),
+    ];
+    const fetchMock = vi.fn<Fetch>(async () => answers.shift()!());
+    const setClipper = vi.fn();
+    const getClipper = loadGetClipper(fetchMock, setClipper, fakeCrypto);
+    await expect(getClipper()).rejects.toThrow('Failed to fetch');
+    await expect(getClipper()).rejects.toThrow('clipper-lib: HTTP 503');
+    expect(setClipper).not.toHaveBeenCalled();
+    const lib = await getClipper();
+    expect(lib.version).toBe('6.4.2');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(setClipper).toHaveBeenCalledExactlyOnceWith(lib);
+  });
+
   it('refuses an empty or truncated download', async () => {
     const setClipper = vi.fn();
     await expect(loadGetClipper(serve(new Uint8Array(0)), setClipper)()).rejects.toThrow('sha256 mismatch');
