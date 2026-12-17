@@ -47,10 +47,16 @@ export const NG: Policy = {
   ...LOCKED,
 };
 
-/** Worker scripts (Neuroglancer's chunk and computation workers): a worker takes its policy from its own response only. */
+/**
+ * Worker scripts (Neuroglancer's chunk and computation workers): a worker takes its policy from its own response only.
+ * 'unsafe-eval' is granted here, and only here: Neuroglancer's computation worker builds its compressed-segmentation
+ * encoder with Function() when it starts, and its chunk worker builds annotation (de)serializers the same way; without it
+ * no image or segmentation chunk is shown. The workers run only this site's scripts and see no page DOM; the two documents
+ * keep no 'unsafe-eval'. To drop it, Neuroglancer's build has to stop generating code from strings (a follow-up).
+ */
 export const WORKER: Policy = {
   'default-src': ["'none'"],
-  'script-src': ["'self'", "'wasm-unsafe-eval'"],
+  'script-src': ["'self'", "'unsafe-eval'", "'wasm-unsafe-eval'"],
   'connect-src': ["'self'", DATA, ...WEIGHTS],
   'worker-src': ["'self'", 'blob:'],
   ...LOCKED,
