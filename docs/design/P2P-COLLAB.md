@@ -316,7 +316,7 @@ collaboration it also needs:
 
 ## 6. Security requirements from the review (#26), one by one
 
-Source: `docs/security/REVIEW.md` ("Peer-to-peer rooms and signalling (#24)" and the findings table) and
+Source: `docs/security/REVIEW.md` ("Peer-to-peer rooms and signaling (#24)" and the findings table) and
 `docs/security/findings.md` ("For #24"). Each requirement, the design's answer, and the test that checks it (section 9).
 
 | # | Requirement | Design | Test |
@@ -355,7 +355,7 @@ Blocking findings, and how they relate to this design:
 |---|---|
 | Packet loss, jitter | Data channels are reliable and ordered (SCTP retransmits), so loss shows up as delay, not lost messages. View and cursor messages are "newest wins" (`seq`), so a burst after a stall does not replay old views; followers jump to the latest. Ops queue in order. |
 | A peer drops briefly | Roster shows `reconnecting` for 20 s before `left`. Trystero reconnects while the relay is up (spike: within about 100 ms on loopback). On reconnect, heads are exchanged and missing ops pulled with `sync`. |
-| A peer leaves for good | Their layer stays visible (greyed) in everyone's copy, and in IndexedDB once F3 is done. Nothing is deleted on leave. |
+| A peer leaves for good | Their layer stays visible (grayed) in everyone's copy, and in IndexedDB once F3 is done. Nothing is deleted on leave. |
 | Late joiner | Presence arrives through Trystero's state sync (spike: on arrival). Current views come with one `sync` request per sharer. Logs come with `sync` from any peer, and every op is verified. A progress bar shows "receiving Alice's layer: 40%". |
 | Leader leaves | Followers stay where they are; banner "Alice stopped sharing"; follow mode ends. No automatic new leader. |
 | Host leaves | The room continues. Lock, admit and kick are unavailable unless the host granted `cohost` before leaving. The UI says who can admit. Hosting can be handed over explicitly. |
