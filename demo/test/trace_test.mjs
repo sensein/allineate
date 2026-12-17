@@ -163,7 +163,8 @@ const panels = await slicePanels(frame);
 for (const want of ['y', 'x']) {
   const P4 = panels.find((q) => q.axis === want), n0 = (await T()).info.edits;
   if (!P4) { check(`a stroke on the panel normal to ${want}`, false, JSON.stringify(panels)); continue; }
-  await drag(sq(fb.x + P4.x + P4.w * 0.5, fb.y + P4.y + P4.h * 0.5, 12));            // small: the slab is thin along z await strokeDone(n0 + 1);
+  await drag(sq(fb.x + P4.x + P4.w * 0.5, fb.y + P4.y + P4.h * 0.5, 12));            // small: the slab is thin along z
+  await strokeDone(n0 + 1);
   const L = (await T()).info.last, sb = L && (await fetchBox(frame, strokeBox(L)));
   check(`a stroke on the panel normal to ${want} paints that plane exactly`, !!L && L.axis === want && areaOk(L) && sb && sb.cnt[5] >= L.voxels,
     L && `${L.voxels} voxels (polygon area ${area(L.vertices).toFixed(0)}) on ${L.axis}=${L.index}, box ${L.h} x ${L.w}, served ${JSON.stringify(sb && sb.cnt)}`);
