@@ -1,30 +1,403 @@
 # Annotation merge: per-annotator layers, consensus, concurrent edits, review, merged export (design, issue #25)
 
-Status: outline, 2026-12-16. Design proposal for issue #25 (`needs-design`). No product code in this PR.
+Status: design proposal for issue #25 (`needs-design`), 2026-12-16. No product code is in this PR.
 
-Grounded in: label schema and QA protocol (#10: `docs/labels/SCHEMA.md`, `docs/labels/QA.md`, `src/hwseg/labels.py`),
-freehand tracing (#42: `packages/annotate/src/trace.ts`, `demo/trace.js`, `demo/trace-ui.js`), project file (#22),
-peer-to-peer data model (#24: `docs/design/P2P-COLLAB.md`), evaluation harness (#16: `src/hwseg/evaluate`), security
-review (#26: `docs/security/REVIEW.md`).
+It builds on:
+
+- label schema and QA protocol (#10): `docs/labels/SCHEMA.md`, `docs/labels/QA.md`,
+  `docs/labels/DECISION-pseudo-labels.md`, `src/hwseg/labels.py`
+- freehand tracing (#42): `packages/annotate/src/trace.ts`, `demo/trace-ui.js`, `trace` in `demo/py/ng_prelude.py`
+- project file (#22): work in progress, not committed at the time of writing. It is a ZIP with `project.json` and one or
+  more label documents under `labels/<name>/`.
+- peer-to-peer data model (#24): `docs/design/P2P-COLLAB.md` on branch `issue-24-p2p-design`
+- evaluation harness (#16, PR #46): `src/hwseg/evaluate`, `docs/models/EVALUATION.md`
+- security review (#26, PR #44): `docs/security/REVIEW.md` ("Annotation merge (#25)") and `docs/security/findings.md`
+
+**Summary.** Per-annotator layers are always kept, unchanged, with their signatures. A consensus is computed from them
+as a **candidate**; it becomes gold only when a reviewer from the gold-set manifest accepts it with a signed decision.
+Semantic consensus is a voxel vote. Unlabeled voxels abstain, any `ignore` vetoes (default), there is a quorum, and ties
+go to review. Object consensus matches objects across annotators: by mask IoU (default 0.5), point distance or polyline
+coverage, one object per annotator per cluster. Inside a person's own layer there are no concurrent edits (#24: one writer
+per log). Shared review layers use **last-writer-wins on whole objects, with full history and conflicts flagged for
+review**, and painted voxels replay strokes in one total order. Vertex-level CRDTs do not merge geometry meaningfully,
+so they are not used. The merged export is one label document per view, with label sets `<task>__<author>`,
+`<task>__candidate` and the accepted `<task>`. The signed logs and review decisions go next to it in the project file. A
+Python verifier checks the export end to end before anything enters the gold set.
 
 ## 1. What exists today and what this design adds
 
+| Exists | Where | Used here for |
+|---|---|---|
+| Provenance per label: `source` (`human`, `consensus`, `pseudo`, `program`), `annotator`, `confidence`, `params`, `derived_from` | `SCHEMA.md` "Provenance"; `labels.Provenance` | attribution of each author's voxels and of consensus voxels |
+| Semantic sets with a voxel-wise `prov` array; instance sets with an instance table | `labels.LabelSet` | per-author sets keep their author's provenance voxel by voxel |
+| `unknown` (254) and `ignore` (255), excluded from loss and metrics; erase outlines (`mode: subtract`) that are not labels | `SCHEMA.md` "Ignore regions", "Erase outlines" | vote rules (3.2) |
+| Versions with content hash and parent chain; `diff` | `labels.commit`, `verify_version`, `diff` | gold versions; review diffs |
+| Pairwise agreement: `semantic_agreement` (Dice, kappa, observed agreement on voxels both labeled); `instance_agreement` (greedy one-to-one, IoU >= 0.5) | `labels.py` | agreement metrics (5), reused |
+| Gold protocol: two blind annotators, a third person adjudicates into a `consensus` record with `derived_from`, both raw annotations kept | `QA.md` | review flow (7), gold entry (9) |
+| `evaluation_labels(..., strict=True)` refuses weak sources | `labels.py`; harness `truth_from_documents` | gold entry (9) |
+| Tracing: semantic tasks only (`tissue`, `regions`, `layers`). Strokes are outline + filled mask in a `TraceStore`, replayed in order. Export uses provenance `source=human`, `tool=allineate.trace`, `annotator` (default `anonymous`). | `trace.ts`, `trace-ui.js`, `ng_prelude.py` `trace.document` | what an author layer holds |
+| Author logs: signed, append-only, one writer per log, outlines rather than voxels; per-author `TraceStore` at each receiver | #24 design, section 4.4 | the input of every merge |
+
+What is missing, and added here: rules that combine N annotators into a consensus; object matching for consensus (as
+opposed to pairwise agreement); N-annotator agreement statistics for the harness; a policy for concurrent edits of shared
+objects; a review and accept flow with authority; the merged export; and the path into the gold set.
+
 ## 2. Layers: per-annotator layers are always kept
 
-## 3. Consensus for semantic labels (voxel vote with ties, abstain and ignore)
+- **Author layer** = everything one person drew for one view, from all their logs (#24: one log per tab or device,
+  grouped by `userId`). It is read-only for everyone else. A merge never edits it.
+- **Candidate layer** = the output of the consensus rules (sections 3 and 4) over a chosen set of author layers. It is
+  recomputed whenever an input changes. It is never truth by itself.
+- **Review layer** = the reviewer's decisions and corrections on top of the candidate. Several reviewers may share it
+  (section 6).
+- **Accepted layer** = candidate plus review, frozen by a signed acceptance (section 7). Only accepted layers can enter
+  the gold set.
 
-## 4. Consensus for objects (matching by IoU, thresholds)
+In the viewer (Review mode, #19), each layer is a toggle. Author layers have their author's color; the candidate shows
+agreement as opacity and conflicts hatched.
 
-## 5. Inter-annotator agreement for the evaluation harness
+Inputs to a merge are pinned by **heads**: for each log, the last `seq` and its hash. A candidate, a review decision and
+an acceptance all name the heads they saw, so the result is reproducible and later edits do not change it silently.
+
+## 3. Consensus for semantic labels: voxel vote
+
+### 3.1 Common grid
+
+Each author's labels live on the trace grid of their log (`grid.set` in #24: asset, level, offset, shape). Different
+assets cannot be merged. Different levels are merged on the **finest** level among the inputs. Coarser labels are
+upsampled by nearest neighbor (each fine voxel takes the coarse voxel that contains it, in physical micrometres), and
+the level of each input is recorded in the provenance `params`. Gold tasks fix the grid to the bank view (section 9),
+so this case arises only for ad hoc rooms.
+
+### 3.2 Per-voxel rule
+
+Each author `i` gives each voxel a value `v_i`: 0 (unlabeled), a class of the task, `unknown` (254) or `ignore` (255).
+The default rule, with each parameter recorded in the candidate's provenance `params`:
+
+1. **Abstain**: `v_i = 0` is no vote. Erasing (a `subtract` outline) leaves 0, so an erase is an abstention, never a
+   vote for `background`. Only voxels painted `background` (1) vote background (`SCHEMA.md`, "Erase outlines").
+2. **Ignore veto** (`ignore_policy = "veto"`): if any author marked the voxel `ignore`, the candidate is `ignore`.
+   `ignore` means "this region is unusable" (artefact, seam, fold), and one person seeing an artefact is enough to keep
+   it out of truth. The alternative, `"vote"`, counts `ignore` as a class like any other.
+3. **Quorum**: with fewer than `min_votes` non-abstaining authors, the candidate is 0 (not labeled), and the voxel counts
+   as single-annotator coverage. Default `min_votes = 2`.
+4. **Majority**: if a value (a class, or `unknown`) has more than `threshold` of the non-abstaining votes, it wins.
+   Default `threshold = 0.5` (strict majority).
+5. **Tie or no majority**: the candidate is 0 and the voxel goes into the **conflict mask**. A person decides (section 7);
+   there is no automatic tie-break by seniority, confidence or time.
+
+Outputs: candidate class array (uint8), vote-count array (votes for the winner, and total votes), conflict mask, and
+per-class statistics. Confidence weights (`Provenance.confidence`) are **off** by default. Self-rated confidence is not
+calibrated across people, and weighting it would let one confident annotator outvote two. A `weights` option exists for
+experiments and is recorded when used. STAPLE (expectation-maximization estimates of each rater's sensitivity and
+specificity) may be reported as a diagnostic. It is not used to make labels, because QA.md treats agreement as
+consistency, not validation.
+
+Worked examples (3 annotators, `min_votes = 2`, `threshold = 0.5`):
+
+| Votes (A, B, C) | Candidate | Why |
+|---|---|---|
+| cortex, cortex, 0 | cortex | 2 of 2 votes |
+| cortex, white_matter, 0 | conflict | 1:1 tie |
+| cortex, white_matter, cortex | cortex | 2 of 3 |
+| cortex, ignore, cortex | ignore | veto |
+| cortex, 0, 0 | 0, single coverage | quorum not met |
+| unknown, unknown, cortex | unknown | 2 of 3; stays excluded from loss and metrics, counted in QA |
+| layer_2, layer_3, layer_4 | conflict | no majority |
+
+With two annotators (the gold protocol), majority means both agree. The candidate is then exactly the agreement, and
+every disagreement goes to the third person, as `QA.md` asks.
+
+### 3.3 Hierarchy
+
+Classes have ancestors (`labels.ancestors("layer_3") == ["cortex", "tissue"]`). A conflict inside a fine task can still
+be an agreement in a coarser one: `layer_2` against `layer_3` is `cortex` either way. The candidate of the fine task
+stays a conflict, but the merge also derives candidates for the coarser tasks that the inputs imply. `layers` gives
+`regions`, which gives `tissue`. This follows the schema's rule that fine labels imply coarse ones and never the reverse.
+The derived sets carry `params.derived_task_from = "layers"`.
+
+## 4. Consensus for objects: matching
+
+Objects are instances (`cells`: `nucleus_soma`; `vessels`: `vessel_segment`) and vector annotations (points, polygons,
+boxes, polylines). Tracing does not make instances yet. MicroDraw (#20), the drawing tools (#21) and point tools will.
+The rules are set now so that those tools record what merging needs.
+
+### 4.1 Coverage: where an annotator looked
+
+With sparse annotation, an object that A drew and B did not is either a miss by B or a region B never looked at. Only
+the first case is a disagreement. So each author's **coverage** is needed:
+
+- semantic and instance label sets: the voxels the author labeled, including `background`, `unknown` and `ignore`
+  (instance sets store those as instances of those classes, `SCHEMA.md`);
+- points and polylines: an explicit region. This design adds a convention: a `box` or `polygon` annotation of class
+  `background` with `properties.complete = true` means "every object of this task inside is annotated". It is a
+  documentation change to `SCHEMA.md` (minor version 1.1.0), and validation does not change.
+
+Matching compares objects only inside the intersection of the authors' coverage. Objects outside it remain in the author
+layers, are counted as single-annotator, and do not enter the candidate.
+
+### 4.2 Similarity and matching
+
+| Geometry | Similarity | Default threshold | Sweep reported |
+|---|---|---|---|
+| masks (instance voxels, filled polygons) | IoU of voxel sets | 0.5 | 0.5-0.9 in steps of 0.1 (as QA.md) |
+| boxes | IoU of boxes | 0.5 | 0.5-0.9 |
+| points (cell centers) | distance in micrometres | 0.5 x the class's typical diameter at the grid's resolution (nucleus: 5 um, recorded) | 0.25-1.0 x diameter |
+| polylines (vessel centerlines) | symmetric coverage: the fraction of each line within `d` of the other, averaged | 0.5, with `d` = max(2 voxels, the annotated radius) | 0.3-0.9 |
+
+Two annotators: one-to-one **maximum-weight matching** over pairs at or above the threshold (Hungarian algorithm,
+`scipy.optimize.linear_sum_assignment`; scipy is already a dependency). `labels.instance_agreement` matches greedily in
+IoU order. For agreement numbers, greedy and optimal matching differ only in ambiguous cases. A consensus should not
+depend on the order, so it uses the optimum; agreement reports keep the greedy number for comparison with earlier
+reports.
+
+N annotators: **clusters**. Sort all cross-author pairs at or above the threshold by similarity, best first. Join two
+clusters unless that would put two objects of the same author in one cluster. A cluster with at least `min_votes`
+authors (default: a strict majority of the authors whose coverage includes it) enters the candidate:
+
+- mask: the voxels inside more than half of the members' masks (a majority mask); points: the mean position;
+  boxes: the median of each coordinate; polylines: no automatic geometry, the reviewer picks one member;
+- class: the majority class of the members; on a tie, the cluster goes to review;
+- clusters below the quorum, and objects unmatched inside shared coverage, go to review as possible misses or false
+  positives.
+
+The candidate's instance table points each consensus instance to a consensus provenance record whose `derived_from`
+lists the members' provenance ids. Its `params` hold the cluster's member ids (author log, object id) and their
+similarities.
+
+## 5. Inter-annotator agreement for the evaluation harness (#16)
+
+`docs/models/EVALUATION.md` lists "inter-annotator agreement shown next to model numbers" as not done. The merge
+produces those numbers from the **raw author layers**, never from the candidate or accepted layer: adjudication would
+inflate agreement.
+
+- **Semantic**, on voxels where both or all annotators voted (unknown and ignore excluded, their frequencies
+  reported):
+  - pairwise: `semantic_agreement` as it is (per-class Dice, prevalence per annotator, observed agreement, Cohen's
+    kappa, macro-Dice, confusion matrix);
+  - N annotators: **Krippendorff's alpha** (nominal). It handles missing votes, which sparse annotation always has.
+    Fleiss' kappa assumes the same number of raters per item and is not used.
+- **Objects**: pairwise precision, recall and F1 after matching, at each threshold of the sweep (4.2); mean IoU or mean
+  distance of matches; counts per unit area for each annotator; for N annotators, the mean of the pairwise values and
+  the cluster size histogram.
+- **Boundaries** (layers, cortex and white matter): mean and 95th-percentile distance between annotators' class
+  boundaries in micrometres (QA.md).
+- **Model next to people**: for each model, accuracy against the accepted labels, and also against each annotator
+  separately. The table then shows "model vs A", "model vs B" and "A vs B", the human ceiling QA.md asks for.
+- **Uncertainty and strata**: as the harness does everywhere: per class and per stratum (stain x level band x
+  tissue), prevalence shown, cluster bootstrap over views and donors, and a flag below 30 positives. Every number is
+  labeled `"kind": "consistency"`, like `semantic_agreement`.
+
+Interface: a new module `hwseg.evaluate.agreement` reads merged project files (or label documents with `__<author>`
+sets) and returns a JSON section that `report.py` renders next to the accuracy section. Inputs are named by gold-set
+version and document hashes, like the accuracy truth (`truth_from_documents` records `doc_id` and `content_hash`).
 
 ## 6. Concurrent edits of the same object: CRDT or last-writer-wins with history
 
+### 6.1 Where concurrency can happen
+
+- **Inside a person's own layer**: no concurrency. One writer per log (#24); two tabs of one person write two logs.
+- **Across one person's logs** (two tabs or two devices editing the same object): rare, possible.
+- **The shared review layer**: two reviewers adjudicating the same view at the same time. This is the real case.
+- **Suggestions**: B proposes a change to A's object. It is an op in B's own log (`suggest`) that names A's object. It is
+  never applied to A's layer. A, or a reviewer, adopts it.
+
+### 6.2 Options, made concrete
+
+**Outlines** (a polygon on one plane, the unit that tracing stores):
+
+- A sequence CRDT over vertices (for example a Yjs `Y.Array` of points) would merge two concurrent reshapes of one
+  outline by interleaving their vertices. The result is a polygon that neither person drew, often self-intersecting.
+  Geometry has no meaningful merge at the vertex level.
+- **Last-writer-wins on the whole object with history** keeps both versions. The later one (by hybrid logical clock,
+  ties broken by the author's key) is shown, and the other is listed as a conflicting version for the reviewer. Nothing
+  is lost, and what is shown is something a person drew.
+
+**Painted voxels** (the result of replaying strokes, `renderBox` in `trace.ts`):
+
+- A per-voxel last-writer-wins register (a CRDT) converges, but two reviewers painting overlapping regions with
+  different classes at once would get a voxel-by-voxel mixture decided by clocks.
+- **Stroke set with one total order**: the layer is the set of strokes from all writers. Every replica sorts them by
+  (HLC, author key, seq) and replays them. Undo is a tombstone. Two replicas with the same strokes render the same voxels.
+  This is a CRDT (a grow-only set plus a deterministic order), and it matches how `TraceStore` already works: an ordered
+  list of edits, replayed per chunk. It does not hide conflicts: where concurrent strokes of different classes overlap,
+  that overlap goes into the conflict mask.
+
+### 6.3 Decision
+
+Last-writer-wins on whole objects for outlines, points, boxes and polylines, and a totally ordered stroke set for painted
+voxels. Both keep full history (signed ops are never deleted). **Concurrent changes are detected and flagged, not only
+resolved.** Each op in a shared layer carries `deps`, the heads of all logs its author had seen. Two ops are concurrent
+when neither depends on the other. Concurrent ops that touch the same object, or overlapping voxels with different
+classes, appear in the review queue with both versions. A concurrent delete and update resolve to the update
+(add-wins, as in an observed-remove set), so no one's work disappears without a review entry.
+
+Not chosen: Yjs or another general CRDT library for this. Our ops must be signed one by one and attributed (security
+review, #25 text). Yjs updates are opaque binary diffs that merge with each other, so per-op signatures would not
+survive. The structures above need about a hundred lines on top of the #24 logs.
+
 ## 7. Review and accept flow, and who may accept
+
+### 7.1 Roles and authority
+
+| Role | May | Authority comes from |
+|---|---|---|
+| annotator | draw in their own layer, submit it, suggest changes to others | holding a key; in gold mode, being assigned the view |
+| reviewer | decide conflicts, correct in the review layer, accept or send back | their key fingerprint in the **reviewers list of the gold-set manifest** (committed to git, so repository review controls it) |
+| annotation lead | edit the manifest (assign views, list reviewers, record guideline versions) | write access to the repository |
+
+In a room, the host can mark someone as reviewer (#24 `roles()`) to unlock the Review UI. For the gold set, only an
+acceptance signed by a key in the manifest counts. A room role is a convenience, not an authority. **For gold views, a
+reviewer may not accept a view whose author layers include their own** (QA.md: a third person adjudicates). For
+training views, self-review is allowed and recorded (`params.self_review = true`).
+
+### 7.2 States and steps
+
+Per view and task: `annotating` -> `submitted` (every assigned annotator has submitted) -> `in review` -> `accepted`, or
+`sent back` (to one or more annotators, with a note) -> ... Per conflict item (a conflict region or object cluster):
+`open` -> `decided` (choice recorded) or `deferred`.
+
+1. **Blind annotation** (gold mode, #24 R10): annotators do not see each other's layers or the candidate. Each ends with
+   a signed `submit` op naming the view, the task and their heads. Later edits by that author are allowed but marked as
+   made after submission, and do not change what was submitted.
+2. **Candidate**: once the assigned annotators have submitted, the candidate is computed from the submitted heads.
+   Python and the browser use the same rules and must agree (section 10).
+3. **Review** (Review mode, #19): the reviewer steps through conflict items, largest first. For each item: the author
+   versions side by side (colors per author), the vote map and the candidate. Choices: take the candidate, take author
+   X's version, redraw (in the review layer), mark `unknown` or `ignore`, or send back. Each choice is a signed
+   `review.decide` op: target item, input heads, choice, optional note.
+4. **Accept**: a signed `review.accept` op names the view, the task, the input heads, the decisions, and the content
+   hash of the accepted label set. That op is what promotes the result.
+5. **Sent back**: the annotators see the reviewer's note on the item, edit, and submit again (new heads). The review
+   starts again from the new candidate; earlier decisions are kept where their item did not change.
 
 ## 8. Merged export: format and provenance
 
+### 8.1 Where it goes
+
+The project file (#22, work in progress) is a ZIP with `project.json` and label documents under `labels/<name>/`. Its
+reader keeps unknown top-level manifest keys, and ignores ZIP entries it does not know, with a warning. It allows at most
+16 label documents per file, so one file holds at most 16 merged views. The merge adds:
+
+```
+project.json
+  labels: [ { name: "merged-<view>", entry: "labels/merged-<view>/document.json", role: "merged" }, ... ]
+  collab: {
+    authors:  [ { userId, pub, name (self-asserted, may be stripped), first_seen } ],
+    reviewers_manifest: { path: "data/gold/manifest.json", version, sha256 } | null,
+    logs:     [ { log, entry: "collab/logs/<log>.jsonl", head: [seq, hash] } ],
+    merge:    { rule: "majority", params, inputs: [heads], code_version }
+  }
+labels/merged-<view>/document.json    one hwseg.labels document per view (chunks moved out, as #22 does)
+collab/logs/<log>.jsonl               the signed ops of each log (authors and reviewers), one per line
+```
+
+### 8.2 The merged label document
+
+One document per view. Label set names follow the schema's rule (`^[A-Za-z0-9_-]+$`):
+
+| Label set | Content | Provenance of its voxels or instances |
+|---|---|---|
+| `<task>__<userId>` (for example `regions__0QxQa9CKK8dPqnHizYqZbF`) | one author's labels, replayed from their logs | `source=human`, `annotator=<userId>`, `tool=allineate.trace` (or the tool that made them), `notes` = display name (self-asserted), `params = {log, head, key: <compact P-256 public key>, sig: "ecdsa-p256-sha256"}` |
+| `<task>__candidate` | rule output, unreviewed | `source=consensus`, `annotator` = the person who ran the merge, `derived_from` = the authors' ids, `params = {status: "candidate", rule, threshold, min_votes, ignore_policy, inputs}` |
+| `<task>` | accepted result | consensus records, split by how each voxel was decided: (a) `params.method = "rule"` (agreement), (b) `"chose"` with `derived_from` = the chosen author's id, (c) `"redrawn"` with the reviewer's own human record in `derived_from`. `annotator` = the reviewer; `params.accept` = the hash of the `review.accept` op. |
+
+Annotations (outlines, points, boxes) keep their author's provenance id. Consensus objects get the consensus records.
+The `uint16` provenance arrays have room for every author and method (up to 65,535 records). The document is committed
+with `labels.commit(doc, author=<reviewer userId>, message=...)`.
+
+### 8.3 Verification
+
+The merged document is derived data and is not signed itself. Its correctness rests on checks that anyone can rerun:
+
+1. every op in `collab/logs` verifies (signature, key-to-log binding, `seq` and `prev` chain; #24 section 4.4);
+2. replaying each author's logs to their heads gives exactly the `<task>__<userId>` sets (chunk hashes equal);
+3. recomputing the candidate with the recorded rule, parameters and heads gives exactly `<task>__candidate`;
+4. applying the signed `review.decide` ops to the candidate gives exactly `<task>`, and its content hash equals the one
+   in `review.accept`;
+5. the accepting key is in the reviewers list of the cited manifest version, and is not one of the authors (gold).
+
+`hwseg.merge.verify(project)` runs all five and reports the first failure of each. The security review's #25 text asks to
+keep signatures in the merged export so that the gold set records who made what. Checks 1, 4 and 5 do that.
+
+Privacy (security review, #22 text): on export, list what the file contains (names, keys, times, positions) and offer
+to strip display names. Fingerprints stay, because attribution depends on them. The room secret and passphrase are never
+exported.
+
 ## 9. How merged labels enter the gold set
+
+1. **Gold tasks fix the grid.** A gold room is opened from a gold-set manifest entry that names a snapshot-bank view
+   (`snapshot_id`). Its `grid.set` is the bank view's level and box, not whatever the zoom picked. Otherwise
+   `truth_from_documents` (#16) refuses the document, because it checks that the document's shape equals the view's.
+   Ad hoc rooms on other regions are cropped at export: `hwseg.merge.crop_to_view(doc, view)` builds a document with the
+   view's `VolumeRef` and copies the labels inside it.
+2. **Only accepted sets.** The truth for a view and task is the `<task>` set of a merged document whose acceptance
+   passes `verify` and whose reviewer is listed in the manifest. Candidate sets and author sets never serve as truth.
+   Author sets are kept in the same document, and the agreement module (section 5) reads them.
+3. **No weak sources.** The accepted set contains only `human` and `consensus` records, so
+   `evaluation_labels(doc, task, strict=True)` passes. Pseudo-labels and program outputs never vote, never fill gaps,
+   and never break ties (DECISION-pseudo-labels.md, points 3 and 4).
+4. **Manifest entry**: `doc_id`, `content_hash`, version number, `snapshot_id`, task, the authors' fingerprints, the
+   reviewer's fingerprint, the hash of the `review.accept` op, the guideline version (QA.md cites guidelines in
+   provenance `params`), and the merge rule with its parameters.
+5. **Changes** are new versions (`labels.commit`, with a message), so reports can cite the gold-set version and the
+   document hashes they used (QA.md checklist).
+6. **Training views** (the 20% double-annotated in QA.md) follow the same flow without the blind and third-person rules.
+   Training targets use the accepted set where it exists. Elsewhere, each author's labels are used, with conflict voxels
+   at weight 0. `merge_for_training` then adds weak labels only where no human label exists, as it does today.
 
 ## 10. Implementation plan and tests
 
+| Step | Deliverable | Depends on |
+|---|---|---|
+| M1 | `src/hwseg/merge.py`: common grid, semantic vote (3.2) with hierarchy (3.3), coverage (4.1), matching and clusters (4.2), merged document builder (8.2), `crop_to_view`. pytest. | `labels.py` |
+| M2 | `hwseg.evaluate.agreement`: pairwise and N-annotator agreement (5), report section, model-vs-each-annotator table. pytest; the harness's synthetic fixtures. | M1, #16 |
+| M3 | `packages/collab` (TypeScript): the same semantic vote over rendered chunks for the Review preview; shared-layer ops with `deps`, LWW with history, ordered stroke set, conflict detection (6). Vitest. Parity tests against Python on golden fixtures. | #24 P1 and P4 |
+| M4 | Review mode UI (#19): conflict queue, side-by-side author versions, decide, accept, send back; `submit` in gold mode. | M3, #19 |
+| M5 | Merged export into the project file (8.1) and `hwseg.merge.verify` (8.3); ECDSA verification through `cryptography` (a new optional extra `collab`). | M1, #22 |
+| M6 | Gold-set manifest support: reviewers list, entries (9.4), the `verify` gate in the harness's truth loader. | M5, #16 |
+| M7 | `SCHEMA.md` 1.1.0: the `properties.complete` coverage convention; label-set naming `<task>__<author>`, `__candidate`. Documentation only. | M1 |
+
+Tests (each step lands with its tests):
+
+- **Vote rules**: every row of the table in 3.2 as a unit case; `ignore_policy="vote"`; quorum; `threshold` 2/3;
+  erase means abstain (a subtract stroke never produces background); hierarchy derivation (`layer_2` against `layer_3`
+  gives `regions=cortex`).
+- **Invariance**: the candidate does not change when the authors are permuted, or when the same strokes arrive in
+  another order (property test over random inputs).
+- **Matching**: hand-made masks with a known optimal assignment where greedy and Hungarian differ; points at the
+  distance threshold; a cluster that would take two objects from one author is refused; objects outside shared coverage
+  never count as misses.
+- **Agreement**: Krippendorff's alpha on the worked example of Krippendorff (2011), "Computing Krippendorff's
+  Alpha-Reliability" (4 observers, 12 units, 40 pairable values): nominal alpha 0.743 (checked with a throwaway script
+  while writing this design). Two annotators give the same Dice and kappa as `semantic_agreement`. Model-vs-annotator
+  rows equal the accuracy code's numbers on the same arrays.
+- **Concurrency** (M3): two simulated reviewers change the class of one outline concurrently. Both versions are kept,
+  the later one is shown, and a conflict item exists. A delete and an update are concurrent: the update survives with
+  a conflict item. Overlapping concurrent strokes of different classes render identically on every replica, and the
+  overlap is in the conflict mask. The `MemoryTransport` with dropped, duplicated and reordered messages (#24 T5)
+  converges to identical layers.
+- **Export and verify** (M5): round trip of a three-author, one-reviewer project passes `verify`. Each tampering fails
+  its own check: a changed voxel in an author set (2), a changed parameter (3), a changed accepted voxel (4), an op with
+  a bad signature (1), an acceptance by a key outside the manifest or by one of the authors (5).
+- **Gold entry** (M6): a verified accepted set loads through `truth_from_documents(strict=True)`. A candidate set, an
+  author set, or a document with a pseudo record is refused. The cropped document's shape equals the bank view's.
+- **End to end** (with #24's harness): two Playwright contexts annotate one bank view blind and submit. A third, listed
+  as reviewer, sees the same number of conflict items as `hwseg.merge` computes, decides them, and accepts. The exported
+  file passes `verify` in Python.
+
 ## 11. Open questions and decisions that need a person
+
+1. **Defaults**: `ignore` veto, strict majority, `min_votes = 2`, IoU 0.5, point radius 0.5 x the nucleus diameter.
+   The annotation lead should confirm these before the first gold round. They are recorded with every candidate, so they
+   can change later without ambiguity.
+2. **Reviewer governance**: is the reviewers list in the gold-set manifest (git) the right anchor, and who maintains it?
+3. **Identity**: are pseudonymous key fingerprints, with a list kept by the lead, enough for gold provenance? Or should
+   keys be bound to ORCID or GitHub (#24 section 5)?
+4. **Confidence**: should per-object confidence ever weight votes, for example after a calibration study? Off by default
+   here.
+5. **Coverage convention** (`properties.complete` on a background box or polygon): adopt it in `SCHEMA.md` 1.1.0, or
+   prefer a dedicated annotation type in a later major version?
+6. **Project file**: #22 decides the final placement of `collab/` entries. Its reader would have to list them as known
+   entries (today it would skip them with a warning). This design assumes the layout of the work in progress:
+   `labels/<name>/document.json`, unknown manifest keys kept, at most 16 label documents.
