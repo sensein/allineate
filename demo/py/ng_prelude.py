@@ -395,14 +395,18 @@ class trace:
         nothing here needs to be complete."""
         from hwseg import labels as L
         doc = L.from_project(d)[0] if d.get("schema") == L.PROJECT_SCHEMA else L.LabelDocument.from_dict(d)
-        blocks, outlines = [], []
+        blocks, outlines, shown = [], [], 0
         for name, ls in sorted(doc.label_sets.items()):
             if ls.kind != "semantic":
                 continue                                                 # instance sets pass through on export; not shown here
             for key in sorted(ls.labels.data):
                 sl = ls.labels.chunk_slices(key)
                 lab, prov = ls.labels.data[key], ls.prov.get(sl)
-                for pid in np.unique(prov[lab > 0]):
+                pids = np.unique(prov[lab > 0])
+                shown += len(pids) * lab.size                            # one chunk-sized block per provenance record (#77)
+                if shown > L.LIMITS["label_bytes"]:
+                    raise L.SchemaError(f"the labels need more than {L.LIMITS['label_bytes']} bytes to display (chunks with many provenance records)")
+                for pid in pids:
                     vals = np.where(prov == pid, lab, 0).astype(np.uint8)
                     if vals.any():
                         blocks.append({"task": name, "box": [sl[0].start, sl[1].start, sl[2].start, *vals.shape], "data": vals,

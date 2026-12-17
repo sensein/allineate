@@ -161,6 +161,20 @@ def test_export_import_round_trip_and_project_file(ng):
     assert sum(b["length"] for b in meta["blocks"]) == data.size and len(meta["outlines"]) == 1
 
 
+def test_load_refuses_labels_that_need_too_much_memory_to_display(ng, monkeypatch):
+    # one chunk-sized display block per (chunk, provenance record): a file with many records per chunk is refused (#77)
+    doc = L.LabelDocument(L.VolumeRef.from_dict(VOLUME), doc_id="many-prov")
+    doc.add_label_set("regions", "regions", chunks=(1, 8, 8))
+    for i in range(4):
+        doc.paint("regions", (slice(0, 1), slice(0, 1), slice(i, i + 1)), "cortex", doc.add_provenance("human", annotator=f"a{i}"))
+    d = json.loads(L.canonical_json(doc.to_dict()))
+    assert len(ng.trace.load(d)[1]) == 4
+    monkeypatch.setitem(L.LIMITS, "label_bytes", 3 * 64)                    # the decoded chunks (uint8 + uint16) fit exactly
+    assert L.validate(d) == []
+    with pytest.raises(L.SchemaError, match="to display"):
+        ng.trace.load(d)
+
+
 def test_self_intersecting_outlines_match_the_label_library(ng):
     rng = np.random.default_rng(11)
     for _ in range(40):
