@@ -283,6 +283,50 @@ async function checkBytes(buf, want, what) {
   return u;
 }
 
+// packages/runtime/src/raw.ts
+var RawVolume = class {
+  constructor(spec, base, fetchFn = (u) => fetch(u)) {
+    this.spec = spec;
+    this.base = base;
+    this.fetchFn = fetchFn;
+    this.levels = [{ sp: [...spec.sp], shape: [...spec.shape] }];
+  }
+  spec;
+  base;
+  fetchFn;
+  levels;
+  top = 0;
+  data = null;
+  load() {
+    return this.data ??= (async () => {
+      const url = new URL(this.spec.url, this.base);
+      if (url.origin !== new URL(this.base).origin) throw new Error(`raw volume ${url.href}: only same-origin files are read`);
+      const r = await this.fetchFn(url.href);
+      if (!r.ok) throw new Error(`raw volume ${url.href}: HTTP ${r.status}`);
+      const buf = await r.arrayBuffer();
+      const [Z, Y, X] = this.spec.shape;
+      if (buf.byteLength !== 4 * Z * Y * X) throw new Error(`raw volume ${url.href}: ${buf.byteLength} bytes, expected ${4 * Z * Y * X}`);
+      return new Float32Array(buf);
+    })();
+  }
+  async crop(l, z0, z1, y0, y1, x0, x1) {
+    const [Z, Y, X] = this.spec.shape;
+    if (l !== 0 || z0 < 0 || y0 < 0 || x0 < 0 || z1 > Z || y1 > Y || x1 > X)
+      throw new RangeError(`raw volume: crop outside ${Z} x ${Y} x ${X}`);
+    const d = await this.load();
+    const out = new Float32Array((z1 - z0) * (y1 - y0) * (x1 - x0));
+    let o = 0;
+    for (let z = z0; z < z1; z++) {
+      for (let y = y0; y < y1; y++) {
+        const s = (z * Y + y) * X;
+        out.set(d.subarray(s + x0, s + x1), o);
+        o += x1 - x0;
+      }
+    }
+    return out;
+  }
+};
+
 // packages/runtime/src/tiler.ts
 function cropToCore(data, read, core, nz) {
   const rh = read[1] - read[0];
@@ -637,11 +681,20 @@ var SyntheticVolume = class {
 
 // packages/runtime/src/backends/local.ts
 var Volumes = class {
+  constructor(base) {
+    this.base = base;
+  }
+  base;
   m = new ByteLru(6, 6);
   open(src) {
-    if (!src || !src.ids.length && !src.synthetic) return Promise.reject(new Error("the job names no image source"));
+    if (!src || !src.ids.length && !src.synthetic && !src.raw) return Promise.reject(new Error("the job names no image source"));
     if (src.synthetic) return Promise.resolve(new SyntheticVolume(src.synthetic));
-    const key = src.ids.join("+") + (src.virtual ? "v" : "") + (src.seams ? "s" : "");
+    const key = src.raw ? "raw:" + src.raw.url : src.ids.join("+") + (src.virtual ? "v" : "") + (src.seams ? "s" : "");
+    if (src.raw) {
+      let r = this.m.get(key);
+      if (!r) this.m.set(key, r = Promise.resolve(new RawVolume(src.raw, this.base)), 1);
+      return r;
+    }
     let p = this.m.get(key);
     if (!p) {
       p = (async () => {
@@ -715,12 +768,13 @@ var LocalBackends = class {
     this.where = where;
     this.onnx = onnx;
     this.programs = new Programs(modelsBase);
+    this.volumes = new Volumes(modelsBase);
   }
   modelsBase;
   where;
   onnx;
   engine = null;
-  volumes = new Volumes();
+  volumes;
   programs;
   info = null;
   backends = /* @__PURE__ */ new Map();
