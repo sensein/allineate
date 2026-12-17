@@ -186,7 +186,7 @@ reorder and partition messages on a seeded schedule.
 | `presence` | per-user state (signed, owner-only) | protocol version; display name (at most 40 characters, shown as text); color; identity public key; role (`host`, `member`, `lobby`); what the person shares (`view`, `cursor`, `layers`); whom they follow; `blind` flag | yes (Trystero state sync) | at most 1 KiB; 2 updates/s |
 | `view` | action, sent only to admitted peers | `seq`, image id (main source), dimensions digest, position, `crossSectionScale`, `crossSectionOrientation`, `projectionScale`, `projectionOrientation`, layout, display dimensions, visible layers (names of known layers only), shader preset id with numeric controls | via `sync` (current view of each sharer) | at most 4 KiB; 10 updates/s while moving, plus the settled view |
 | `cur` | action, sent only to admitted peers | `seq`, global position of the pointer, panel kind, timestamp | no (ephemeral) | at most 256 B; 20/s; older `seq` dropped |
-| `ops` | action, sent only to admitted peers | signed operations of the sender's own logs (4.4) | via `sync` | at most 64 KiB per op; 20 ops/s, burst 200 |
+| `ops` | action, sent only to admitted peers | signed operations of the sender's own logs (4.4) | via `sync` | at most 128 KiB per op (an outline of 5,000 vertices at 0.1-voxel precision takes up to about 90 KB); 20 ops/s, burst 200 |
 | `sync` | request action, answered only to admitted peers | "send me author X's log from seq n", or "send me your current view", answered in chunks | n/a | answers at most 1 MiB per chunk; at most 16 MiB per author log; at most 64 MiB per room |
 | `ctl` | room state (`roles()`: host-only writes) plus targeted actions | room locked; admission list; ended. Targeted: rotation secret (6) | yes (room state) | at most 4 KiB |
 
@@ -226,10 +226,11 @@ Each person's annotations are one or more **author logs**. A log is append-only,
 ```
 log id    = <userId>/<random 8-char id per tab session>      (one writer per log: two tabs of one person never collide)
 op        = { v: 1, log, seq, prev, hlc, kind, body, pub, sig }
-  seq     = 1, 2, 3 ... (no gaps)        prev = SHA-256 of the previous op's canonical bytes ("" for seq 1)
+  seq     = 1, 2, 3 ... (no gaps)        prev = SHA-256 of the previous op's signed bytes ("" for seq 1)
   hlc     = hybrid logical clock (display order across logs; never used for conflict resolution within a log)
   pub     = compact P-256 public key; userId(pub) must equal the userId part of `log`
-  sig     = ECDSA P-256 / SHA-256 over the canonical JSON of the op without `sig`
+  sig     = ECDSA P-256 / SHA-256 over the signed bytes: "allineate/op/v1\n" + canonical JSON of the op without `sig`
+            (the prefix keeps op signatures apart from the Trystero handshakes the same key signs)
 kind / body:
   grid.set        { asset, level, off, shape, voxel_size_um }       the label grid of this log (the trace grid of #42)
   outline.add     { id, task, cls, mode: add|subtract, axis, index, vertices: [[a, b], ...], params }   (tool = trace)
@@ -258,8 +259,10 @@ Why this shape:
   RLE planes, capped like `MAX_BOX`).
 - **Late joiners and reconnects** exchange heads: `{log: [seq, hash]}`. A peer then requests what it lacks with `sync`,
   from any peer that has it, in 1 MiB chunks, and verifies every op. Ops are idempotent by `(log, seq)`. A fork is two
-  different ops with the same `(log, seq)`. Only a buggy or malicious author can produce one, so the log is frozen and
-  flagged.
+  validly signed ops with the same `(log, seq)` and different signed bytes, or an op whose `prev` does not match. The
+  signature is never compared or hashed: ECDSA signatures are randomized and malleable (`(r, s)` and `(r, n - s)` both
+  verify), so a relay could change one without the key, and an honest author would look forked. Only a buggy or
+  malicious author can produce a fork, so the log is frozen and flagged.
 - **Caps**, following the tracing module (`MAX_VERTICES` 10,000, `LINK_MAX_OUTLINES` 500): at most 5,000 vertices per
   outline over the wire, 20,000 ops and 5,000 live objects per log, 16 MiB per log, 64 MiB per room. Over a cap, the
   receiver stops accepting that log and shows why.
@@ -327,12 +330,12 @@ Source: `docs/security/REVIEW.md` ("Peer-to-peer rooms and signaling (#24)" and 
 | S4 | The host can lock the room and approve each join ("knock") | Rooms use `roles({selfAsAdmin: true})`, so the room id carries the host's `userId` and joiners verify the host. A new peer is in the lobby until the host grants `member`. Members ignore everything but presence from peers without `member` or `admin`, and send them nothing but presence (4.2). Locked = the host admits no one. Honest limit: a lobby peer has a WebRTC connection, so it learns members' IP addresses (use relay-only mode, S10, to hide them). | T9 |
 | S5 | The UI always shows who is connected | Roster and header badge (4.5), lobby included; a banner on every join and leave. | T1, T9 |
 | S6 | Kicking someone also rotates the room key | Kick = `ban(userId)`, then rotation: the host generates a new secret and sends it to each remaining member with a targeted action (over DTLS, to the verified `userId`). Everyone joins the room derived from it and leaves the old one, and the address bar is updated. The ban alone is not enough: spike 2 showed a banned peer rejoining with a fresh identity at once. After rotation the kicked peer, still on the old secret, finds an empty room (spike). The kicked person's layer stays in the others' copies, marked "removed"; the host chooses to keep or drop it. | T9 |
-| S7 | Only view state, presence and annotations travel | The channel schemas (4.2) have no field for image data or code. Validators drop unknown fields. | T10 |
+| S7 | Only view state, presence and annotations travel | The channel schemas (4.2) have no field for image data or code. A message with an unknown field is rejected. | T10 |
 | S8 | Followers apply only view fields; new sources or shaders go through `sanitizeState()` and consent | 4.3: view fields only; layers matched by source; offers go through F4 and a click; known shader presets only. | T2, T10 |
 | S9 | Code from peers is never run | No channel carries code. A layer offer whose source carries code (`virtual/seg` of kind `py`) is refused outright, not offered for review. Python layers are never in a shared view. | T10 |
 | S10 | Peers learn each other's IPs; offer relay-only mode through TURN and say so in the UI | Setting "Hide my address from other participants" sets `iceTransportPolicy: 'relay'` with TURN servers. The roster shows who is relay-only. The setting is disabled, with the reason shown, while no TURN service is configured. | T13 |
 | S11 | TURN credentials are short-lived, from a token service, never a static secret in the page | coturn with `use-auth-secret` (TURN REST scheme): username = `<expiry>:<random>`, password = HMAC(secret, username), valid for 1 h. Issued by a small endpoint next to the relay that checks the `Origin` and rate-limits per IP. It cannot check room membership, so anyone can obtain credentials, but they expire within the hour and the rate limit bounds abuse of the relay. | T13 (needs the service) |
-| S12 | Validate every message against a schema; drop unknown fields; render strings as text | Hand-written validators per channel in `packages/collab` (no dependency, like `hwseg.labels`). Unknown fields dropped, wrong types rejected and counted per peer. Names and notes reach the DOM only through `textContent` (F9). | T10 |
+| S12 | Validate every message against a schema; drop unknown fields; render strings as text | Hand-written validators per channel in `packages/collab` (no dependency, like `hwseg.labels`). A message with an unknown field or a wrong type is rejected and counted per peer (stripping unknown fields would hide probing and break op signatures). Names and notes reach the DOM only through `textContent` (F9). | T10 |
 | S13 | Cap message size and rate per peer, annotations per layer and document size | 4.2 and 4.4: per-channel size and token-bucket limits; ops and live objects per log; bytes per log and per room; receive cap 16 MiB. | T10 |
 | S14 | A peer writes only to its own layer, and receivers enforce it | Signed single-writer logs (4.4): every receiver checks signature, key-to-log binding, `seq` and `prev`, also for logs relayed by third peers. Spike 2: a forged op was rejected. | T4 |
 | S15 | Signaling: prefer a small relay the group runs (TLS, Origin check, rate limits, no logs). Public servers only with that end-to-end encryption, verified in the chosen version. Manual exchange as the two-peer fallback. | Default: our `ws-relay` (section 3, option B). Verified for Trystero 0.27.0 with the ws-relay strategy (spike 1). From the source, encryption happens in the shared strategy layer of `@trystero-p2p/core`, so the Nostr and tracker strategies use the same code; T11 re-checks whichever strategy is enabled. Public Nostr relays: off by default, opt-in with a warning. Manual exchange: stretch goal (3, option C). | T11 |
