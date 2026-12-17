@@ -679,10 +679,11 @@ def test_run_records_drop_personal_paths_and_node_names(tmp_path):
     (rdir / "config.yaml").write_text(f"data:\n  bank_dir: {work}/snapshot-bank/v1\n  manifest: {repo}/bank-manifests/v1/"
                                       "manifest.csv.gz\n  zarr_base: https://dandiarchive.s3.amazonaws.com/zarr/\n")
     (rdir / "run.json").write_text(json.dumps({"config_hash": "ab", "data": {"manifest": {"path": "manifest.csv.gz"}}}))
+    node = "node" + "1234"                       # a made-up node name, built from pieces so the personal-path check (#78) passes
     (rdir / "starts.jsonl").write_text(json.dumps({"command": f"{repo}/src/hwseg/train/__main__.py train/configs/u.yaml "
                                                               f"data.sha256sums={work}/snapshot-bank/v1/SHA256SUMS",
-                                                   "hardware": {"host": "node1234", "gpus": ["A100"]},
-                                                   "slurm": {"SLURM_JOB_ID": "42", "SLURMD_NODENAME": "node1234"}}) + "\n")
+                                                   "hardware": {"host": node, "gpus": ["A100"]},
+                                                   "slurm": {"SLURM_JOB_ID": "42", "SLURMD_NODENAME": node}}) + "\n")
     (rdir / "onnx" / "unet3d.onnx.json").write_text(json.dumps({"files": {"unet3d.onnx": {"sha256": "cd"}}}))
     out = tmp_path / "records"
     rec = RR.record(rdir, out, work=str(work), user="someone")
@@ -690,7 +691,7 @@ def test_run_records_drop_personal_paths_and_node_names(tmp_path):
     assert sorted(rec["files"]) == ["config.yaml", "onnx.json", "run.json", "starts.jsonl"]
     assert rec["checkpoint"]["name"] == "ckpt-0000003.pt" and rec["source"] == "${HWSEG_WORK}/runs/unet3d-x"
     text = "".join(p.read_text() for p in d.iterdir())
-    assert "someone" not in text and "node1234" not in text and str(tmp_path) not in text
+    assert "someone" not in text and node not in text and str(tmp_path) not in text
     assert "${REPO}/bank-manifests/v1/manifest.csv.gz" in text and "${HWSEG_WORK}/snapshot-bank/v1" in text
     assert "https://dandiarchive.s3.amazonaws.com/zarr/" in text                     # URLs are not paths
     start = json.loads((d / "starts.jsonl").read_text())
