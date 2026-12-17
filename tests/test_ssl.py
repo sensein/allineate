@@ -425,3 +425,110 @@ def test_zarr_ssl_streams_masked_crops_from_train_acquisitions_only(tmp_path):
     held = [a for a in D.S.acquisitions(assets).values() if a["sub"] == "HOLD"]
     with pytest.raises(ValueError, match="not train"):
         SSL.ZarrSSL(held, SSL_CFG, base=str(base), split=split)
+
+
+# ------------------------------------------------------------------------------------------- edges (test audit)
+
+
+@pytest.mark.parametrize("over, msg", [
+    (["model.name=tiny3d"], "ssl.enabled needs model.name unet3d"),
+    (["data.dense=[tissue]"], "uses no labels"),
+    (["ssl.mask_ratio=1"], "mask_ratio must be in"),
+    (["ssl.mask_patch=[2,8]"], "three positive ints"),
+    (["ssl.mask_patch=[0,8,8]"], "three positive ints"),
+    (["ssl.recon_weight=-1"], "weights must be >= 0"),
+    (["ssl.recon_weight=0", "ssl.visible_weight=0", "ssl.contrast_weight=0"], "every term has weight 0"),
+    (["ssl.temperature=0"], "temperature must be > 0"),
+    (["ssl.proj_dim=0"], "proj_dim >= 1"),
+])
+def test_ssl_config_refuses_impossible_settings(over, msg):
+    with pytest.raises(C.ConfigError, match=msg):
+        C.load_config(None, ["model.name=unet3d", "ssl.enabled=true", "data.task=none", *over])
+
+
+def test_init_and_label_subset_config_refuse_other_models_and_scalars():
+    with pytest.raises(C.ConfigError, match="init.checkpoint needs model.name unet3d"):
+        C.load_config(None, ["init.checkpoint=/x/ckpt.pt"])                         # the default model is tiny3d
+    with pytest.raises(C.ConfigError, match="unet3d only"):
+        C.load_config(None, ["init.freeze=[enc]"])
+    with pytest.raises(C.ConfigError, match="are lists"):
+        C.load_config(None, ["data.label_subset.stains=YO"])
+
+
+def test_ssl_net_needs_unet3d_and_keeps_the_body_multiple(zbank, tmp_path):
+    import copy
+    cfg = zcfg(zbank, tmp_path)
+    net = SSL.build(cfg)
+    assert net.multiple == net.body.multiple                                        # what padding and export read
+    bad = copy.deepcopy(cfg)
+    bad["model"]["name"] = "tiny3d"
+    with pytest.raises(ValueError, match="needs model.name unet3d"):
+        SSL.build(bad)
+
+
+def test_visible_weight_adds_the_visible_reconstruction_term(zbank, tmp_path):
+    cfg = zcfg(zbank, tmp_path, "ssl.visible_weight=0.25")
+    ds = SSL.build_dataset(cfg)
+    torch.manual_seed(0)
+    net = SSL.build(cfg)
+    loss, t = SSL.step_loss(net, SSL.collate([ds[i] for i in range(3)]), cfg, torch.device("cpu"))
+    assert set(t) == {"recon", "visible", "contrast", "xscale_acc", "recon_rel"}
+    s = cfg["ssl"]
+    want = s["recon_weight"] * t["recon"] + 0.25 * t["visible"] + s["contrast_weight"] * t["contrast"]
+    assert float(loss) == pytest.approx(float(want), rel=1e-6) and float(t["visible"]) > 0
+    off = zcfg(zbank, tmp_path)
+    assert "visible" not in SSL.step_loss(net, SSL.collate([ds[i] for i in range(3)]), off, torch.device("cpu"))[1]
+
+
+def test_pairs_need_a_centre_with_two_levels_and_lone_levels_pair_with_themselves(zbank, tmp_path):
+    with pytest.raises(ValueError, match="no centre has two levels"):
+        SSL.build_dataset(zcfg(zbank, tmp_path, "data.levels=[3]"))
+    assert len(SSL.build_dataset(zcfg(zbank, tmp_path, "data.levels=[3]", "ssl.contrast_weight=0"))) == 2
+    ds = SSL.build_dataset(zcfg(zbank, tmp_path, "data.levels=[2,3,5]"))             # level 5 has no adjacent level here
+    lone = [j for j, r in enumerate(ds.rows) if r["level"] == "5"]
+    assert len(lone) == 2 and all(ds.partner(j, np.random.default_rng(0)) == (j, None) for j in lone)
+    two = next(j for j, r in enumerate(ds.rows) if r["level"] == "2")
+    f, c = ds.partner(two, np.random.default_rng(0))
+    assert f == two and ds.rows[c]["level"] == "3"
+    seen = [ds[i] for i in range(40)]
+    same = [it for it in seen if it["row"] in lone]
+    assert same and all(it["row_b"] == it["row"] for it in same)                     # the same view twice: still a positive
+    assert all(int(ds.rows[it["row_b"]]["level"]) == int(ds.rows[it["row"]]["level"]) + 1 for it in seen if it["row"] not in lone)
+    assert all(np.allclose(it["spacinga"], it["spacingb"]) for it in same)
+
+
+def test_frozen_encoder_fine_tune_keeps_the_pretrained_encoder_and_the_report_cli(zbank, tmp_path, capsys):
+    import json
+
+    from hwseg.train import ssl_report as R
+    from hwseg.train.loop import latest_checkpoint, train
+    quiet = {"log": lambda *a: None}
+    pre = zcfg(zbank, tmp_path, "run.id=pre", "train.steps=2", "train.ckpt_every=2", "train.max_eval_rows=2")
+    assert train(pre, **quiet) == 0
+    ck = latest_checkpoint(C.run_dir(pre))
+    ft = zcfg(zbank, tmp_path, "ssl.enabled=false", "data.task=tissue", "data.dense=[tissue]", "model.heads=[cls,tissue]",
+              f"init.checkpoint={ck}", "init.freeze=[enc]", "train.max_eval_rows=2", "run.id=frozen")
+    assert train(ft, **quiet) == 0
+    fdir = C.run_dir(ft)
+    before = torch.load(ck, weights_only=True)["model"]
+    after = torch.load(latest_checkpoint(fdir), weights_only=True)["model"]
+    enc = [k for k in after if k.startswith(SSL.PARTS["enc"])]
+    dec = [k for k in after if k.startswith(SSL.PARTS["dec"])]
+    assert enc and dec
+    for k in enc:                                                                    # six AdamW steps left them alone
+        torch.testing.assert_close(after[k], before["body." + k], rtol=0, atol=0)
+    assert any(not torch.equal(after[k], before["body." + k]) for k in dec if after[k].is_floating_point())
+    prov = json.loads((fdir / "run.json").read_text())
+    assert prov["init"]["frozen"] == ["enc"] and prov["init"]["parts"] == ["enc", "dec"]
+    assert prov["init"]["n_frozen_params"] == sum(after[k].numel() for k in enc if after[k].is_floating_point()
+                                                  and not k.endswith(("running_mean", "running_var", "num_batches_tracked")))
+    # the report CLI: summary rows of finished runs (others skipped), markdown and JSON; groups skips unfinished runs
+    rows_json, md = tmp_path / "rows.json", tmp_path / "tables.md"
+    capsys.readouterr()
+    assert R.main(["summary", str(fdir), str(tmp_path / "not-a-run"), "--json", str(rows_json), "--markdown", str(md)]) == 0
+    rows = json.loads(rows_json.read_text())["rows"]
+    assert {r["split"] for r in rows} == {"heldout_subject", "heldout_slab"} and all(r["frozen"] == ["enc"] for r in rows)
+    assert all(r["init"] == "s-pre" for r in rows) and "s-pre, enc frozen" in md.read_text()
+    assert capsys.readouterr().out.count(fdir.name) == 2
+    assert R.main(["groups", str(tmp_path / "not-a-run")]) == 0 and "not finished, skipped" in capsys.readouterr().err
+    assert R.init_of({}) == "scratch" and R.init_of({"init": {"checkpoint": "/r/ssl-mae-xscale-7/checkpoints/c.pt"}}) == "ssl-mae-xscale"
