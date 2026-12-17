@@ -11,7 +11,9 @@
   - ``tissue``: dense logits (background, tissue);
   - ``nuclei``: dense logits for nucleus/soma foreground and for the normalised distance to the instance boundary
     (1 at the centre, 0 at the edge); ``hwseg.train.targets.decode_instances`` turns them into instances.
-  - ``vessels`` (issue #17): dense logit for vessel foreground (``hwseg.train.task_targets.vessel_target``).
+  - issue #17 task heads (``hwseg.train.task_targets``): ``vessels`` (vessel foreground logit), ``tissue_sulci``
+    (logits for exterior, sulcus or hole, tissue), ``cortex_wm`` (white-matter logit within tissue), ``depth``
+    (logit of the relative cortical depth, 0 at the pia, 1 at the white matter, within cortex).
 
 The voxel size (log2 um, z/y/x) can be fed in (``spacing_input``). tiny3d appends it to the pooled features; unet3d
 modulates every encoder stage with it (FiLM, initialised to the identity). unet3d leaves it off by default: the
@@ -132,7 +134,7 @@ class FiLM(nn.Module):
 
 
 DENSE_HEADS = {"tissue": 2, "nuclei": 2}                       # output channels of each dense head
-DENSE_HEADS.update({"vessels": 1})                             # issue #17 task heads
+DENSE_HEADS.update({"vessels": 1, "tissue_sulci": 3, "cortex_wm": 1, "depth": 1})   # issue #17 task heads
 HEADS = ("cls", *DENSE_HEADS)
 
 

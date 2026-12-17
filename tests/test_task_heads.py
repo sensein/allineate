@@ -215,3 +215,147 @@ def test_train_with_vessel_head_end_to_end(lbank, tmp_path):
     ra = t["rule_agreement"]["vessels"]
     assert ra["per_level"] and all(0 <= (r["dice"] or 0) <= 1 for r in ra["per_level"].values())
     assert set(t["contrast"]) >= {"gamma_0.6", "bias_0.3"} and "vessels" in t["contrast"]["gamma_0.6"]
+
+
+# --------------------------------------------------------------------------------------------- slab context
+
+
+def synthetic_slab(sp=160.0):
+    """A thin slab (z, y, x) at ``sp`` um: background 2 everywhere (data present), a disc of tissue (radius 50 voxels)
+    whose white-matter core (radius 30) is brighter than the cortical ring (as in the real YO/NN/LEC slabs), a
+    narrow sulcus cut into the ring from outside, and a hole in the white matter."""
+    shape = (6, 140, 140)
+    zz, yy, xx = np.indices(shape)
+    r = np.hypot(yy - 70, xx - 70)
+    v = np.full(shape, 2.0, np.float32)
+    v[r < 50] = 5.0
+    v[r < 30] = 6.0
+    v[:, 68:70, 100:125] = 2.0                                   # sulcus: 2 voxels (320 um) wide, open to the outside
+    v[:, 60:64, 60:64] = 2.0                                     # a hole inside the white matter
+    v += 0.02 * np.random.default_rng(0).standard_normal(shape).astype(np.float32)
+    return v, np.array([sp, sp, sp])
+
+
+def test_context_maps_on_a_synthetic_slab():
+    from hwseg.train import context as X
+    v, sp = synthetic_slab()
+    labels, depth, stats = X.context_maps(v, sp, "YO")
+    assert stats["regions"] and stats["polarity"] == -1 and stats["pial_cortex_fraction"] > 0.9
+    z = 3
+    assert labels[z, 70, 30] == X.CORTEX and labels[z, 70, 70] == X.WM          # ring and core
+    assert labels[z, 70, 5] == X.EXTERIOR
+    assert labels[z, 68, 110] == X.ENCLOSED and labels[z, 61, 61] == X.ENCLOSED  # sulcus and hole
+    d = depth[z, 70, 21:40]                                       # outer edge (x = 20) to the core (x = 40)
+    ok = np.isfinite(d)
+    assert ok.sum() >= 15 and np.all(np.diff(d[ok]) > 0) and d[ok][0] < 0.15 and d[ok][-1] > 0.85
+    assert np.isnan(depth[labels != X.CORTEX]).all()
+    # a stain without a grey/white rule, and a slab too small to hold anatomy, get no regions
+    assert not X.context_maps(v, sp, "GFAP")[2]["regions"]
+    small = X.context_maps(v, sp / 4, "YO")[2]
+    assert not small["regions"] and "extent" in small["gate"]
+
+
+def test_slab_context_resamples_into_finer_views(tmp_path):
+    from hwseg.train import context as X
+    v, sp = synthetic_slab()
+    labels, depth, stats = X.context_maps(v, sp, "NN")
+    path = tmp_path / "c.npz"
+    X.save(path, labels, depth, v, {"tr": [100.0, 0.0, 0.0], "spacing_um": sp.tolist(), "stats": stats})
+    ctx = X.SlabContext.load(path)
+    fine = np.array([2.5, 3.6, 2.5])
+    # a 16 x 64 x 64 view at 2.5 um centred in the white-matter core (voxel 70, 70 of plane 3)
+    centre = np.array([100.0, 0.0, 0.0]) + (np.array([3, 70, 70]) + 0.5) * sp
+    origin = centre - np.array([16, 64, 64]) / 2 * fine
+    lab, band, dep = ctx.sample(origin, fine, (16, 64, 64))
+    assert (lab == X.WM).all() and not band.any() and np.isnan(dep).all()
+    # a view across the outer cortex: depth grows inwards and is interpolated smoothly
+    centre = np.array([100.0, 0.0, 0.0]) + (np.array([3, 70, 30]) + 0.5) * sp
+    origin = centre - np.array([16, 64, 64]) / 2 * np.array([2.5, 3.6, 40.0])
+    lab, band, dep = ctx.sample(origin, np.array([2.5, 3.6, 40.0]), (16, 64, 64))
+    row = dep[8, 32]
+    assert (lab[8, 32] == X.CORTEX).any() and np.nanmax(row) - np.nanmin(row) > 0.3
+    assert np.all(np.diff(row[np.isfinite(row)]) >= -1e-6)
+    # outside the context volume: no data, in the band
+    lab, band, _ = ctx.sample([-1e6, 0, 0], fine, (4, 8, 8))
+    assert (lab == X.NO_DATA).all() and band.all()
+
+
+def test_region_targets_combine_view_tissue_and_context():
+    from hwseg.train import context as X
+    shape = (4, 16, 16)
+    ctx = np.full(shape, X.CORTEX, np.uint8)
+    ctx[:, :, 12:] = X.EXTERIOR
+    ctx[:, :, 8:12] = X.WM
+    band = np.zeros(shape, bool)
+    band[:, :, 11:13] = True
+    dep = np.where(ctx == X.CORTEX, np.linspace(0, 1, 16)[None, None, :], np.nan).astype(np.float32)
+    tissue = ctx != X.EXTERIOR
+    tissue[:, 4, 4] = False                                       # a hole below the context resolution
+    present = np.ones(shape, bool)
+    out = TT.region_targets(ctx, band, dep, tissue, present, regions_ok=True)
+    assert out["tsul"][0, 4, 4] == 1 and out["tsul"][0, 0, 14] == 0 and out["tsul"][0, 0, 2] == 2
+    assert out["tsul_m"][0, 0, 12] == 0 and out["tsul_m"][0, 0, 14] == 1      # ambiguous non-tissue left out
+    assert out["cwm"][0, 0, 9] == 1 and out["cwm_m"][0, 0, 9] == 1 and out["cwm_m"][0, 4, 4] == 0
+    assert out["depth_m"][0, 0, 3] == 1 and float(out["depth"][0, 0, 3]) == pytest.approx(0.2, abs=1e-3)
+    assert not out["depth_m"][:, :, 8:].any()
+    none = TT.region_targets(ctx, band, dep, tissue, present, regions_ok=False)
+    assert not none["cwm_m"].any() and not none["depth_m"].any() and none["tsul_m"].any()
+    assert TT.depth_band([0.0, 0.19, 0.2, 0.5, 0.99]).tolist() == [0, 0, 1, 2, 4]
+
+
+def make_context_store(rows, d, sp=200.0):
+    """Synthetic context maps for the acquisitions of ``rows``: a grid covering their views, cortex on the low-x 90 %
+    (depth rising with x), white matter on the rest."""
+    import json
+
+    from hwseg.train import context as X
+    from hwseg.train import targets as T
+    d.mkdir(parents=True, exist_ok=True)
+    idx = {"version": X.CONTEXT_VERSION, "params": X.CONTEXT_DEFAULTS, "acquisitions": {}}
+    by = {}
+    for r in rows:
+        by.setdefault(T.acq_key(r), []).append(r)
+    for key, rs in by.items():
+        lo = np.min([[float(r[f"origin_{a}_um"]) for a in "zyx"] for r in rs], 0) - sp
+        hi = np.max([[float(r[f"origin_{a}_um"]) + 128 * float(r[f"voxel_{a}_um"]) for a in "zyx"] for r in rs], 0)
+        shape = tuple(int(n) for n in np.ceil((hi - lo) / sp) + 2)
+        labels = np.full(shape, X.WM, np.uint8)
+        half = int(shape[2] * 0.9)
+        labels[:, :, :half] = X.CORTEX
+        depth = np.full(shape, np.nan, np.float32)
+        depth[:, :, :half] = np.linspace(0, 1, half)[None, None, :]
+        f = X.file_name(key)
+        X.save(d / f, labels, depth, np.ones(shape, np.float32),
+               {"tr": lo.tolist(), "spacing_um": [sp] * 3, "stats": {"regions": True}})
+        idx["acquisitions"][key] = {"file": f, "stats": {"regions": True}}
+    (d / "index.json").write_text(json.dumps(idx))
+    return d
+
+
+def test_train_with_all_task_heads_end_to_end(lbank, tmp_path):
+    import json
+
+    from hwseg import snapshot as S
+    from hwseg.train import datasets as D
+    from hwseg.train.loop import train
+    ctx = make_context_store(S.read_manifest_csv_gz(lbank / "manifest.csv.gz"), tmp_path / "ctx")
+    heads = ["tissue", "vessels", "tissue_sulci", "cortex_wm", "depth"]
+    cfg = lcfg(lbank, tmp_path, f"model.heads={heads}", f"data.dense={heads}", f"data.context_dir={ctx}",
+               "train.max_eval_rows=4", "data.eval_splits=[heldout_slab]", "data.levels=[2, 3]", "train.steps=4")
+    ds = D.build(cfg, "train")
+    it = ds[3]
+    for k in ("tsul", "tsul_w", "cwm", "cwm_w", "dep", "dep_w"):
+        assert it[k].shape == (8, 32, 32)
+    assert set(np.unique(it["tsul"])) <= {0, 1, 2} and 0 <= it["dep"].min() and it["dep"].max() <= 1
+    fine = [j for j, r in enumerate(ds.rows) if r["level"] == "2" and r["tissue"] == "cortex"][0]
+    arrays, weights = ds.view_targets(fine)
+    assert weights["w_tsul"] == weights["w_cwm"] == weights["w_dep"] == pytest.approx(0.1)
+    assert train(cfg, log=lambda *a: None) == 0
+    rdir = C.run_dir(cfg)
+    mix = json.loads((rdir / "run.json").read_text())["label_mix"]
+    assert mix["depth"]["tool"].startswith("hwseg.train.context.context_maps") and "index_sha256" in mix["depth"]["params"]
+    log = [json.loads(line) for line in (rdir / "metrics.jsonl").read_text().splitlines()]
+    assert all(np.isfinite(r[f"loss_{h}"]) for r in log for h in ("tissue_sulci", "cortex_wm", "depth"))
+    ra = json.loads((rdir / "eval.json").read_text())["splits"]["heldout_slab"]["tasks"]["rule_agreement"]
+    assert {"tissue_sulci/tissue", "cortex_wm/wm", "depth"} <= set(ra)
+    assert all("mae" in v for v in ra["depth"]["per_level"].values())

@@ -37,7 +37,8 @@ TISSUES = S.TISSUES
 DANDI_ZARR = "https://dandiarchive.s3.amazonaws.com/zarr/"
 TARGET_KEYS = ("tissue", "tissue_w", "nuc_fg", "nuc_dist", "nuc_w")      # dense target arrays of a training item
 CONTEXT_KEYS = ("context", "present")     # candidate (a)'s extra model inputs (issue #13; BankViews.context_crop)
-TASK_TARGET_KEYS = ("ves_fg", "ves_w")                                      # issue #17 task heads
+TASK_TARGET_KEYS = ("ves_fg", "ves_w", "tsul", "tsul_w", "cwm", "cwm_w", "dep", "dep_w")   # issue #17 task heads
+REGION_ARRAYS = {"tissue_sulci": ("tsul", "w_tsul"), "cortex_wm": ("cwm", "w_cwm"), "depth": ("depth", "w_dep")}
 ALL_TARGET_KEYS = (*TARGET_KEYS, *TASK_TARGET_KEYS)
 
 
@@ -265,6 +266,12 @@ class BankViews:
         if "ves_fg" in t:
             arrays["ves_fg"] = t["ves_fg"]
             weights["w_ves"] = self.maker.weight["vessels"] if self.maker.vessels_valid(r) else 0.0
+        for head, (a, w) in REGION_ARRAYS.items():            # slab-context targets and their voxel masks
+            if head in self.dense:
+                arrays[a], arrays[a + "_m"] = t[a], t[a + "_m"]
+                ok = self.maker.context.get(T.acq_key(r)) is not None if head == "tissue_sulci" else \
+                    self.maker.regions_valid(r)
+                weights[w] = self.maker.weight[head] if ok else 0.0
         return arrays, weights
 
     @staticmethod
@@ -278,6 +285,10 @@ class BankViews:
             out["nuc_w"] = present * np.float32(weights["w_nuc"])
         if "ves_fg" in arrays:
             out["ves_fg"], out["ves_w"] = arrays["ves_fg"], present * np.float32(weights["w_ves"])
+        for key, (a, w) in (("tsul", ("tsul", "w_tsul")), ("cwm", ("cwm", "w_cwm")), ("dep", ("depth", "w_dep"))):
+            if a in arrays:
+                out[key] = arrays[a].astype(np.float32) if key == "dep" else arrays[a]
+                out[key + "_w"] = present * arrays[a + "_m"].astype(np.float32) * np.float32(weights[w])
         return out
 
     def apply_case(self, j, v, arrays=None):
@@ -518,6 +529,9 @@ def build(cfg, which="train"):
     opts = dict(nuclei_stains=d["nuclei_stains"], nuclei_max_voxel_um=d["nuclei_max_voxel_um"],
                 tissue_sigma_um=d["tissue_sigma_um"], nuclei=d["nuclei_rule"], policy=policy,
                 vessel_stains=d["vessel_stains"], vessel_max_voxel_um=d["vessel_max_voxel_um"], vessel_rule=d["vessel_rule"])
+    if set(d["dense"]) & {"tissue_sulci", "cortex_wm", "depth"}:   # issue #17 region heads: slab context maps
+        from .context import ContextStore
+        opts["context"] = ContextStore(C.require_path(d["context_dir"], "data.context_dir"))
     stats_rows = select_rows(rows, split, which) if (d["dense"] or d["norm"] == "acquisition") else None
     m = cfg["model"]
     ctx = m["context"] if m["name"] == "unet3d" and m.get("arch") == "multilevel" else None   # issue #13 (a)
