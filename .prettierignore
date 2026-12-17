@@ -16,6 +16,8 @@
 !scripts/inject_csp.d.mts
 !scripts/check_ng_index.mjs
 !scripts/check_ng_index.d.mts
+!scripts/neuroglancer/
+!scripts/neuroglancer/no_eval_test.mjs
 !eslint.config.js
 !vitest.config.ts
 !tsconfig.json

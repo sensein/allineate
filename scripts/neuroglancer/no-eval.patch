@@ -1,0 +1,455 @@
+Neuroglancer without code made from strings (allineate issue #94). scripts/build_neuroglancer.sh applies this patch to
+the pinned commit (NG_COMMIT in .github/workflows/ci.yml) and stops if it does not apply. The site's Content Security
+Policy grants 'unsafe-eval' to no document and no worker (packages/core/src/csp.ts), and the pinned source made code
+from strings with new Function:
+  * src/sliceview/compressed_segmentation/encode_common.ts: the writer of the encoded indices is a plain loop, not a
+    function generated when the module loads (without 'unsafe-eval' the computation worker failed as it started);
+  * src/annotation/index.ts: AnnotationPropertySerializer calls a read and a write function per property type, in the
+    same order, instead of generating serialize / deserialize; the type handlers' serializeCode / deserializeCode
+    (code as text) become serialize / deserialize;
+  * src/kvstore/icechunk/decode_utils.ts, typings/msgpackr-unpack-no-eval.d.ts: msgpackr's no-eval build, which does
+    not probe for eval with new Function("") as it loads (a refused probe is reported as a violation).
+scripts/neuroglancer/no_eval_test.mjs checks that the patched code gives the same bytes as the generated code.
+To move to a new pin: apply the patch there (git apply -3), resolve, and write the diff from the pin back to this file
+under this note (git diff <pin> >> the file).
+
+diff --git a/src/annotation/index.ts b/src/annotation/index.ts
+index 2535dd1a..94d2decb 100644
+--- a/src/annotation/index.ts
++++ b/src/annotation/index.ts
+@@ -153,8 +153,20 @@ export type AnnotationPropertySpec =
+ export interface AnnotationPropertyTypeHandler {
+   serializedBytes(rank: number): number;
+   alignment(rank: number): number;
+-  serializeCode(property: string, offset: string, rank: number): string;
+-  deserializeCode(property: string, offset: string, rank: number): string;
++  // Write `value` at byte `offset` of `dv`, and read it back. Called by
++  // AnnotationPropertySerializer: plain functions rather than generated code, so that no
++  // Content Security Policy needs 'unsafe-eval'.
++  serialize(
++    dv: DataView,
++    offset: number,
++    value: number,
++    isLittleEndian: boolean,
++  ): void;
++  deserialize(
++    dv: DataView,
++    offset: number,
++    isLittleEndian: boolean,
++  ): number | boolean;
+   deserializeJson(obj: unknown): number;
+   serializeJson(value: number): any;
+ }
+@@ -169,14 +181,12 @@ export const annotationPropertyTypeHandlers: {
+     alignment() {
+       return 1;
+     },
+-    serializeCode(property: string, offset: string) {
+-      return (
+-        `dv.setUint16(${offset}, ${property}, true);` +
+-        `dv.setUint8(${offset} + 2, ${property} >>> 16);`
+-      );
++    serialize(dv: DataView, offset: number, value: number) {
++      dv.setUint16(offset, value, true);
++      dv.setUint8(offset + 2, value >>> 16);
+     },
+-    deserializeCode(property: string, offset: string) {
+-      return `${property} = dv.getUint16(${offset}, true) | (dv.getUint8(${offset} + 2) << 16);`;
++    deserialize(dv: DataView, offset: number) {
++      return dv.getUint16(offset, true) | (dv.getUint8(offset + 2) << 16);
+     },
+     deserializeJson(obj: unknown) {
+       return packColor(parseRGBColorSpecification(obj));
+@@ -192,11 +202,11 @@ export const annotationPropertyTypeHandlers: {
+     alignment() {
+       return 1;
+     },
+-    serializeCode(property: string, offset: string) {
+-      return `dv.setUint32(${offset}, ${property}, true);`;
++    serialize(dv: DataView, offset: number, value: number) {
++      dv.setUint32(offset, value, true);
+     },
+-    deserializeCode(property: string, offset: string) {
+-      return `${property} = dv.getUint32(${offset}, true);`;
++    deserialize(dv: DataView, offset: number) {
++      return dv.getUint32(offset, true);
+     },
+     deserializeJson(obj: unknown) {
+       return packColor(parseRGBAColorSpecification(obj));
+@@ -212,11 +222,16 @@ export const annotationPropertyTypeHandlers: {
+     alignment() {
+       return 4;
+     },
+-    serializeCode(property: string, offset: string) {
+-      return `dv.setFloat32(${offset}, ${property}, isLittleEndian);`;
++    serialize(
++      dv: DataView,
++      offset: number,
++      value: number,
++      isLittleEndian: boolean,
++    ) {
++      dv.setFloat32(offset, value, isLittleEndian);
+     },
+-    deserializeCode(property: string, offset: string) {
+-      return `${property} = dv.getFloat32(${offset}, isLittleEndian);`;
++    deserialize(dv: DataView, offset: number, isLittleEndian: boolean) {
++      return dv.getFloat32(offset, isLittleEndian);
+     },
+     deserializeJson(obj: unknown) {
+       return verifyFloat(obj);
+@@ -232,11 +247,16 @@ export const annotationPropertyTypeHandlers: {
+     alignment() {
+       return 4;
+     },
+-    serializeCode(property: string, offset: string) {
+-      return `dv.setUint32(${offset}, ${property}, isLittleEndian);`;
++    serialize(
++      dv: DataView,
++      offset: number,
++      value: number,
++      isLittleEndian: boolean,
++    ) {
++      dv.setUint32(offset, value, isLittleEndian);
+     },
+-    deserializeCode(property: string, offset: string) {
+-      return `${property} = dv.getUint32(${offset}, isLittleEndian);`;
++    deserialize(dv: DataView, offset: number, isLittleEndian: boolean) {
++      return dv.getUint32(offset, isLittleEndian);
+     },
+     deserializeJson(obj: unknown) {
+       return verifyInt(obj);
+@@ -252,11 +272,16 @@ export const annotationPropertyTypeHandlers: {
+     alignment() {
+       return 4;
+     },
+-    serializeCode(property: string, offset: string) {
+-      return `dv.setInt32(${offset}, ${property}, isLittleEndian);`;
++    serialize(
++      dv: DataView,
++      offset: number,
++      value: number,
++      isLittleEndian: boolean,
++    ) {
++      dv.setInt32(offset, value, isLittleEndian);
+     },
+-    deserializeCode(property: string, offset: string) {
+-      return `${property} = dv.getInt32(${offset}, isLittleEndian);`;
++    deserialize(dv: DataView, offset: number, isLittleEndian: boolean) {
++      return dv.getInt32(offset, isLittleEndian);
+     },
+     deserializeJson(obj: unknown) {
+       return verifyInt(obj);
+@@ -272,11 +297,16 @@ export const annotationPropertyTypeHandlers: {
+     alignment() {
+       return 2;
+     },
+-    serializeCode(property: string, offset: string) {
+-      return `dv.setUint16(${offset}, ${property}, isLittleEndian);`;
++    serialize(
++      dv: DataView,
++      offset: number,
++      value: number,
++      isLittleEndian: boolean,
++    ) {
++      dv.setUint16(offset, value, isLittleEndian);
+     },
+-    deserializeCode(property: string, offset: string) {
+-      return `${property} = dv.getUint16(${offset}, isLittleEndian);`;
++    deserialize(dv: DataView, offset: number, isLittleEndian: boolean) {
++      return dv.getUint16(offset, isLittleEndian);
+     },
+     deserializeJson(obj: unknown) {
+       return verifyInt(obj);
+@@ -292,11 +322,16 @@ export const annotationPropertyTypeHandlers: {
+     alignment() {
+       return 2;
+     },
+-    serializeCode(property: string, offset: string) {
+-      return `dv.setInt16(${offset}, ${property}, isLittleEndian);`;
++    serialize(
++      dv: DataView,
++      offset: number,
++      value: number,
++      isLittleEndian: boolean,
++    ) {
++      dv.setInt16(offset, value, isLittleEndian);
+     },
+-    deserializeCode(property: string, offset: string) {
+-      return `${property} = dv.getInt16(${offset}, isLittleEndian);`;
++    deserialize(dv: DataView, offset: number, isLittleEndian: boolean) {
++      return dv.getInt16(offset, isLittleEndian);
+     },
+     deserializeJson(obj: unknown) {
+       return verifyInt(obj);
+@@ -312,11 +347,11 @@ export const annotationPropertyTypeHandlers: {
+     alignment() {
+       return 1;
+     },
+-    serializeCode(property: string, offset: string) {
+-      return `dv.setUint8(${offset}, ${property});`;
++    serialize(dv: DataView, offset: number, value: number) {
++      dv.setUint8(offset, value);
+     },
+-    deserializeCode(property: string, offset: string) {
+-      return `${property} = dv.getUint8(${offset});`;
++    deserialize(dv: DataView, offset: number) {
++      return dv.getUint8(offset);
+     },
+     deserializeJson(obj: unknown) {
+       return verifyInt(obj);
+@@ -332,11 +367,11 @@ export const annotationPropertyTypeHandlers: {
+     alignment() {
+       return 1;
+     },
+-    serializeCode(property: string, offset: string) {
+-      return `dv.setInt8(${offset}, ${property});`;
++    serialize(dv: DataView, offset: number, value: number) {
++      dv.setInt8(offset, value);
+     },
+-    deserializeCode(property: string, offset: string) {
+-      return `${property} = dv.getInt8(${offset});`;
++    deserialize(dv: DataView, offset: number) {
++      return dv.getInt8(offset);
+     },
+     deserializeJson(obj: unknown) {
+       return verifyInt(obj);
+@@ -352,11 +387,11 @@ export const annotationPropertyTypeHandlers: {
+     alignment() {
+       return 1;
+     },
+-    serializeCode(property: string, offset: string) {
+-      return `dv.setUint8(${offset}, ${property} ? 1 : 0);`;
++    serialize(dv: DataView, offset: number, value: number) {
++      dv.setUint8(offset, value ? 1 : 0);
+     },
+-    deserializeCode(property: string, offset: string) {
+-      return `${property} = dv.getUint8(${offset}) !== 0;`;
++    deserialize(dv: DataView, offset: number) {
++      return dv.getUint8(offset) !== 0;
+     },
+     deserializeJson(obj: unknown) {
+       if (typeof obj === "boolean") return obj ? 1 : 0;
+@@ -465,58 +500,73 @@ export class AnnotationPropertySerializer {
+       propertySpecs,
+     );
+     this.propertyGroupBytes = propertyGroupBytes;
+-    let groupOffsetCode = "let groupOffset0 = offset;";
+-    for (
+-      let groupIndex = 1;
+-      groupIndex < propertyGroupBytes.length;
+-      ++groupIndex
+-    ) {
+-      groupOffsetCode += `let groupOffset${groupIndex} = groupOffset${
+-        groupIndex - 1
+-      } + ${propertyGroupBytes[groupIndex - 1]}*annotationCount;`;
+-    }
+-    for (
+-      let groupIndex = 0;
+-      groupIndex < propertyGroupBytes.length;
+-      ++groupIndex
+-    ) {
+-      groupOffsetCode += `groupOffset${groupIndex} += ${propertyGroupBytes[groupIndex]}*annotationIndex;`;
+-    }
+-    let serializeCode = groupOffsetCode;
+-    let deserializeCode = groupOffsetCode;
+-    const numProperties = propertySpecs.length;
+-    for (
+-      let propertyIndex = 0;
+-      propertyIndex < numProperties;
+-      ++propertyIndex
+-    ) {
+-      const { group, offset } = offsets[propertyIndex];
+-      const spec = propertySpecs[propertyIndex];
+-      const handler = annotationPropertyTypeHandlers[spec.type];
+-      const propId = `properties[${propertyIndex}]`;
+-      const offsetExpr = `groupOffset${group} + ${offset}`;
+-      serializeCode += handler.serializeCode(propId, offsetExpr, rank);
+-      deserializeCode += handler.deserializeCode(propId, offsetExpr, rank);
+-    }
+     this.serializedBytes = serializedBytes;
+-    this.serialize = new Function(
+-      "dv",
+-      "offset",
+-      "annotationIndex",
+-      "annotationCount",
+-      "isLittleEndian",
+-      "properties",
+-      serializeCode,
+-    ) as any;
+-    this.deserialize = new Function(
+-      "dv",
+-      "offset",
+-      "annotationIndex",
+-      "annotationCount",
+-      "isLittleEndian",
+-      "properties",
+-      deserializeCode,
+-    ) as any;
++    // The same reads and writes, in the same order, as the code this constructor used to
++    // generate as a string (which a Content Security Policy without 'unsafe-eval' refuses to
++    // run): group g of annotation `annotationIndex` starts at
++    //   offset + sum_{k<g} propertyGroupBytes[k] * annotationCount
++    //          + propertyGroupBytes[g] * annotationIndex,
++    // and property i is at offsets[i].offset within its group.
++    const numGroups = propertyGroupBytes.length;
++    const numProperties = propertySpecs.length;
++    const handlers = propertySpecs.map(
++      (spec) => annotationPropertyTypeHandlers[spec.type],
++    );
++    const propertyGroups = offsets.map((o) => o.group);
++    const propertyOffsets = offsets.map((o) => o.offset);
++    const groupOffsets = (
++      offset: number,
++      annotationIndex: number,
++      annotationCount: number,
++    ) => {
++      const groupOffset = new Array<number>(numGroups);
++      groupOffset[0] = offset;
++      for (let groupIndex = 1; groupIndex < numGroups; ++groupIndex) {
++        groupOffset[groupIndex] =
++          groupOffset[groupIndex - 1] +
++          propertyGroupBytes[groupIndex - 1] * annotationCount;
++      }
++      for (let groupIndex = 0; groupIndex < numGroups; ++groupIndex) {
++        groupOffset[groupIndex] +=
++          propertyGroupBytes[groupIndex] * annotationIndex;
++      }
++      return groupOffset;
++    };
++    this.serialize = (
++      dv,
++      offset,
++      annotationIndex,
++      annotationCount,
++      isLittleEndian,
++      properties,
++    ) => {
++      const groupOffset = groupOffsets(offset, annotationIndex, annotationCount);
++      for (let i = 0; i < numProperties; ++i) {
++        handlers[i].serialize(
++          dv,
++          groupOffset[propertyGroups[i]] + propertyOffsets[i],
++          properties[i],
++          isLittleEndian,
++        );
++      }
++    };
++    this.deserialize = (
++      dv,
++      offset,
++      annotationIndex,
++      annotationCount,
++      isLittleEndian,
++      properties,
++    ) => {
++      const groupOffset = groupOffsets(offset, annotationIndex, annotationCount);
++      for (let i = 0; i < numProperties; ++i) {
++        properties[i] = handlers[i].deserialize(
++          dv,
++          groupOffset[propertyGroups[i]] + propertyOffsets[i],
++          isLittleEndian,
++        );
++      }
++    };
+   }
+ }
+ 
+diff --git a/src/kvstore/icechunk/decode_utils.ts b/src/kvstore/icechunk/decode_utils.ts
+index a09094fa..c3c2c879 100644
+--- a/src/kvstore/icechunk/decode_utils.ts
++++ b/src/kvstore/icechunk/decode_utils.ts
+@@ -14,7 +14,9 @@
+  * limitations under the License.
+  */
+ 
+-import { Unpackr } from "msgpackr";
++// msgpackr's no-eval build: the default one probes for eval with `new Function("")` when it
++// loads, which a Content Security Policy without 'unsafe-eval' reports as a violation.
++import { Unpackr } from "msgpackr/unpack-no-eval";
+ import * as v from "valibot";
+ import { decodeZstd } from "#src/async_computation/decode_zstd_request.js";
+ import { requestAsyncComputation } from "#src/async_computation/request.js";
+diff --git a/src/sliceview/compressed_segmentation/encode_common.ts b/src/sliceview/compressed_segmentation/encode_common.ts
+index d9148a68..03629a39 100644
+--- a/src/sliceview/compressed_segmentation/encode_common.ts
++++ b/src/sliceview/compressed_segmentation/encode_common.ts
+@@ -24,36 +24,44 @@ export function newCache() {
+   return new Map<string, number>();
+ }
+ 
+-const writeEncodedRepresentation = new Function(
+-  "outputData",
+-  "outputOffset",
+-  "encodingBuffer",
+-  "indexBuffer",
+-  "encodedBits",
+-  "encodedSize32Bits",
+-  (() => {
+-    let code = "switch (encodedBits) { case 0: break;";
+-    for (const encodedBits of [1, 2, 4, 8, 16, 32]) {
+-      code += `case ${encodedBits}:`;
+-      code += `for (let wordIndex = 0, elementIndex = 0; wordIndex < encodedSize32Bits; ++wordIndex) {let word = 0;`;
+-      const elementsPer32Bits = 32 / encodedBits;
+-      for (let element = 0; element < elementsPer32Bits; ++element) {
+-        code += `word |= indexBuffer[encodingBuffer[elementIndex + ${element}]] << (${element * encodedBits});`;
+-      }
+-      code += `outputData[outputOffset + wordIndex] = word;elementIndex += ${elementsPer32Bits};`;
+-      code += `} break;`;
+-    }
+-    code += "}";
+-    return code;
+-  })(),
+-) as (
++// Packs `encodedSize32Bits` words of `encodedBits`-bit indices (1, 2, 4, 8, 16 or 32; any other
++// value writes nothing). Plain code rather than a function generated from a string, so that
++// the worker needs no 'unsafe-eval' in its Content Security Policy; the output is the same.
++function writeEncodedRepresentation(
+   outputData: Uint32Array,
+   outputOffset: number,
+   encodingBuffer: Uint32Array,
+   indexBuffer: Uint32Array,
+   encodedBits: number,
+   encodedSize32Bits: number,
+-) => void;
++) {
++  switch (encodedBits) {
++    case 1:
++    case 2:
++    case 4:
++    case 8:
++    case 16:
++    case 32:
++      break;
++    default:
++      return;
++  }
++  const elementsPer32Bits = 32 / encodedBits;
++  for (
++    let wordIndex = 0, elementIndex = 0;
++    wordIndex < encodedSize32Bits;
++    ++wordIndex
++  ) {
++    let word = 0;
++    for (let element = 0; element < elementsPer32Bits; ++element) {
++      word |=
++        indexBuffer[encodingBuffer[elementIndex + element]] <<
++        (element * encodedBits);
++    }
++    outputData[outputOffset + wordIndex] = word;
++    elementIndex += elementsPer32Bits;
++  }
++}
+ 
+ type ValueTableCache = Map<string, number>;
+ 
+diff --git a/typings/msgpackr-unpack-no-eval.d.ts b/typings/msgpackr-unpack-no-eval.d.ts
+new file mode 100644
+index 00000000..5b53399c
+--- /dev/null
++++ b/typings/msgpackr-unpack-no-eval.d.ts
+@@ -0,0 +1,5 @@
++// msgpackr's no-eval build (dist/unpack-no-eval.cjs) has the API of msgpackr/unpack, without
++// code generated from strings; the package ships no typings for that entry point.
++declare module "msgpackr/unpack-no-eval" {
++  export * from "msgpackr/unpack";
++}
