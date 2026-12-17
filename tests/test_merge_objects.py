@@ -1,5 +1,7 @@
 """hwseg.merge: coverage (design 4.1), object similarity, matching and clusters (4.2); design section 10, "Matching"."""
 import itertools
+import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -366,3 +368,20 @@ def test_objects_from_document_kinds_and_skips():
     assert objs["cells#1"].kind == "mask" and objs["cells#1"].voxels.size == 3
     assert objs["free"].kind == "mask" and objs["bx"].kind == "box" and objs["pt"].kind == "point"
     assert [o.id for o in M.objects_from_document(d, "vessels", "A")] == ["vs"]
+
+
+def test_the_schema_example_of_a_coverage_region_validates_and_counts():
+    """docs/labels/SCHEMA.md (1.1.0 conventions) and the code agree on the coverage convention."""
+    text = (Path(__file__).resolve().parents[1] / "docs" / "labels" / "SCHEMA.md").read_text()
+    section = text.split("### Coverage regions", 1)[1]
+    example = json.loads(section.split("```json", 1)[1].split("```", 1)[0])
+    vol = L.VolumeRef(shape=(12, 80, 80), voxel_size_um=(4.0, 4.0, 4.0))
+    d = L.LabelDocument(vol, doc_id="schema-example")
+    for _ in range(3):
+        d.add_provenance("human", annotator="A", date=DATE)
+    d.annotations[example["id"]] = L.Annotation.from_dict(example)
+    assert L.validate(d.to_dict()) == []
+    cov = M.coverage_mask(d, "cells")
+    assert cov[:10, 25:75, 25:75].all() and int(cov.sum()) == 10 * 50 * 50
+    assert M.is_coverage_annotation(d.annotations[example["id"]], d, "cells")
+    assert not M.coverage_mask(d, "vessels").any()
