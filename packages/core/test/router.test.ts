@@ -325,6 +325,20 @@ describe('two tabs on one link: approval, painted labels, stale owners', () => {
     const r3 = createRouter(env([A]));
     expect(value(await r3.route(chunk(tr + '.a-0')))).toBe(1);
   });
+  it('an owner picked on a weak claim is not remembered: a tab still starting claims the link it shows next time', async () => {
+    const tr = SegmentationStore.idOf({ kind: 'trace', level: 0, doc: 'd1' });
+    const A = segPage('A', { shown: [`precomputed://http://h/virtual/seg/${tr}.a-2`], doc: 'd1', value: 1 });
+    let starting = true;
+    const D = segPage('D', { shown: [`precomputed://http://h/virtual/seg/${tr}.a-1`], doc: 'd0', value: 4 });
+    const answer = D.handle;
+    D.handle = (m) => (m.kind === 'hw-claim' && starting ? new Error('no answer in 1 s') : answer(m));
+    const r = createRouter(env([A, D]));
+    expect(value(await r.route(chunk(tr + '.a-1')))).toBe(1); // only A answers (another revision of its labels)
+    expect(r.ownerOf({ which: 'seg', id: tr + '.a-1' })).toBeUndefined();
+    starting = false;
+    expect(value(await r.route(chunk(tr + '.a-1')))).toBe(4); // D, which shows that revision, rebuilds it
+    expect(r.ownerOf({ which: 'seg', id: tr + '.a-1' })).toBe('D');
+  });
   it('a remembered owner that dropped the volume answers 421 and the page that shows it is asked', async () => {
     const id = SegmentationStore.idOf({ kind: 'cells', level: 1 });
     const A = segPage('A', { shown: [], value: 1 });

@@ -2,6 +2,7 @@
 
 // packages/core/src/protocol.ts
 var PROTOCOL_VERSION = 1;
+var CLAIM = { none: 0, canCompute: 1, inLayers: 2, holds: 3 };
 var isClaimRank = (x) => x === 0 || x === 1 || x === 2 || x === 3;
 function isClaimReply(x) {
   const r = x;
@@ -198,7 +199,7 @@ function createRouter(env2, options = {}) {
     for (; ; ) {
       const { owner, silent, clients } = await claimRound(req, requesterId);
       if (owner) {
-        if (!owner.blocked) owners.set(key, { id: owner.clientId, rank: owner.rank });
+        if (!owner.blocked && owner.rank > CLAIM.canCompute) owners.set(key, { id: owner.clientId, rank: owner.rank });
         const c = clients.find((x) => x.id === owner.clientId) ?? await env2.get(owner.clientId);
         return c ? { client: c, rank: owner.rank } : null;
       }

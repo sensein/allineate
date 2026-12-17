@@ -3,11 +3,12 @@
 // (RouterEnv), so the routing runs in node tests with fake clients.
 //
 // Owners are remembered per volume id with its stamp (a new stamp, after a regeneration or a new paint revision, is
-// claimed again). A page that is blocked (shows a link's Python layer it may not run yet) is picked only when no other
+// claimed again), unless they were picked on a weak claim (can compute). A page that is blocked (shows a link's Python layer it may not run yet) is picked only when no other
 // page can serve the volume, and is never remembered. A remembered page that no longer has the volume answers 421 and
 // the pages are asked again. Pages running a hook from before the claim protocol never answer claims: after
 // `legacyAfterMs` without an owner, such a silent hook page gets the request as before (it answers the same message).
 import {
+  CLAIM,
   PROTOCOL_VERSION,
   isClaimReply,
   pickOwner,
@@ -150,8 +151,9 @@ export function createRouter(env: RouterEnv, options: Partial<RouterOptions> = {
     for (;;) {
       const { owner, silent, clients } = await claimRound(req, requesterId);
       if (owner) {
-        // a blocked page is asked again next time (it may be approved elsewhere)
-        if (!owner.blocked) owners.set(key, { id: owner.clientId, rank: owner.rank });
+        // asked again next time: a blocked page (it may be approved elsewhere), and a weak claim (any page can stitch a slab;
+        // another revision of painted labels), which a page that holds the volume, shows it, or is still starting may beat
+        if (!owner.blocked && owner.rank > CLAIM.canCompute) owners.set(key, { id: owner.clientId, rank: owner.rank });
         const c = clients.find((x) => x.id === owner.clientId) ?? (await env.get(owner.clientId));
         return c ? { client: c, rank: owner.rank } : null;
       }
