@@ -359,7 +359,7 @@ jobs:
       - name: Hierarchical programs through the viewer path (seg.js on WebGPU vs the Python golden, mock zarr, seconds)
         if: matrix.shard == 3
         run: node demo/test/hier_seg_test.mjs
-      # -- shard 4: CSP, shape editing, regions list, fresh link, Python demos (~4.5 min)
+      # -- shard 4: CSP, shape editing, regions list, fresh link, Python demos, the shared-state guard (~6.5 min)
       - name: Content Security Policy (headers on a repeat visit, refused scripts, framing by another origin or site)
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
@@ -380,6 +380,10 @@ jobs:
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}", STAINS: "YO,NN", PS: "150,1.2" }
         run: node demo/test/py_demos_test.mjs
+      - name: Shared state checked before it loads (refused, asked about, run budget; issue #69)
+        if: matrix.shard == 4
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/state_guard_test.mjs
       # -- shard 5: the segmentation runtime test alone (~5.8 min, up to ~9.5 on a slow runner)
       - name: Segmentation runtime (registry gate, a pan cancels a run, continuous mode, full-view coverage, output kinds; issue #4)
         if: matrix.shard == 5
