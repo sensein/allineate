@@ -312,8 +312,8 @@ How the harness differs from `content.py`:
 - the CLI end to end. The HTML is self-contained, and `render` reproduces it from the JSON.
 - the gate mapping, read back through `scripts/model_gates/report.py`.
 
-`tests/test_evaluate_units.py` covers the helpers and edge branches. `tests/test_evaluate_metrics.py` (28 test functions, 37 cases, a
-few seconds) covers instance detection, boundary error and ROC-AUC:
+`tests/test_evaluate_units.py` covers the helpers and edge branches. `tests/test_evaluate_metrics.py` (28 test
+functions, 37 cases, a few seconds) covers instance detection, boundary error and ROC-AUC:
 
 - known answers: a perfect match, a split, a merge, empty prediction or truth (both for detection and boundaries), a
   shift by 1, 2 or 4 voxels along each axis with anisotropic voxels (ASSD = HD95 = k x voxel size, the boundary F-score
