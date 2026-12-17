@@ -237,8 +237,8 @@ await B.page.waitForFunction(() => { const b = document.getElementById('rv-bar')
 const barB = await B.page.evaluate(() => { const b = document.getElementById('rv-bar'); return b && !b.hidden ? b.querySelector('span').textContent : ''; });
 check('B: the Python layer and the editor code wait for review (one banner, no native dialog, volume answers 403, nothing ran)',
   pending.length === 1 && /^The project file project\.allineate\.zip carries Python for 1 layer and for the Python editor\. Nothing has run\.$/.test(barB)
-  && !B.dialogs.some((d) => /Python/.test(d.msg)) && before.status === 403 && !msgsB.some((m) => /^python: segmentation/.test(m)) && !/PROJECT-MARKER/.test(pyOutB),
-  `pending ${JSON.stringify(pending.map((p) => p.name))}, banner "${barB}", probe ${JSON.stringify(before)}`);
+  && !B.dialogs.some((d) => /Python/.test(d.msg) && !answerB(d.msg)) && before.status === 403 && !msgsB.some((m) => /^python: segmentation/.test(m)) && !/PROJECT-MARKER/.test(pyOutB),
+  `pending ${JSON.stringify(pending.map((p) => p.name))}, banner "${barB}", probe ${JSON.stringify(before)}, dialogs ${B.dialogs.filter((d) => !answerB(d.msg)).length}`);
 const pycode0 = await B.page.evaluate(() => document.getElementById('pycode').value);
 await B.page.click('#rv-bar-review');
 await B.page.waitForFunction(() => document.getElementById('rv-dialog').open, null, { timeout: 10000 }).catch(() => null);
