@@ -21,8 +21,8 @@ Example::
     p = project.read("session.allineate.zip")
     doc = p.labels["trace"]                       # a hwseg.labels.LabelDocument
     classes, prov = doc.class_and_prov("regions")
-    for run in p.model_runs: print(run["layer"], run["params"]["kind"])
-    project.write("out.allineate.zip", labels={"pseudo": doc2}, view=p.view, created_by="script")
+    for run in p.model_runs: print(run["layer"], run["params"].get("kind"))
+    project.write_project("out.allineate.zip", p, labels={**p.labels, "pseudo": doc2}, created_by="script")
 """
 from __future__ import annotations
 
@@ -735,10 +735,11 @@ _KNOWN = frozenset({"schema", "schema_version", "created", "created_by", "app", 
 
 def write_project(path: str | os.PathLike | None, p: Project, **changes) -> bytes:
     """Write a project read earlier, with ``changes`` (any :func:`build` argument, e.g. ``labels=`` or ``created_by=``).
-    Keeps its view, runs, code, sources and the top-level keys of a newer minor version this reader does not know."""
+    Keeps its view, runs, code, sources, author and the top-level keys of a newer minor version this reader does not know;
+    ``created`` is the time of this save unless given (``created=p.created`` keeps the original)."""
     m = p.manifest
     kw = {"labels": dict(p.labels), "view": m["view"], "runs": m["model_runs"], "code": p.code, "sources": m["sources"],
-          "created_by": m["created_by"], "created": m["created"], "app": m.get("app"), "title": m.get("title"),
+          "created_by": m["created_by"], "created": None, "app": m.get("app"), "title": m.get("title"),
           "editor_code": p.code.get((m.get("editor_code") or {}).get("entry", "")),
           "extra": {k: v for k, v in m.items() if k not in _KNOWN}}
     kw.update(changes)

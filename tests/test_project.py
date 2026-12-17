@@ -115,6 +115,7 @@ def test_write_project_keeps_unknown_keys_runs_and_code():
     doc.erase("regions", None)
     q = P.read(P.write_project(None, p, labels={"trace": doc}, created_by="reviewer"))
     assert q.manifest["future"] == {"a": 1} and q.created_by == "reviewer" and q.manifest["schema_version"] == P.SCHEMA_VERSION
+    assert q.created > p.created                  # the time of this save
     assert q.model_runs == p.model_runs and q.code == p.code and q.view == p.view
     assert not q.labels["trace"].label_sets["regions"].labels.data
 
