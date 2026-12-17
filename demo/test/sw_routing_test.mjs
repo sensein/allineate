@@ -149,14 +149,15 @@ check('a virtual volume URL without a page token is refused (400), not answered 
 const gone = await fetchIn(A, `${BASE}virtual/${'0'.repeat(32)}/seg/same/info`);
 check('a URL whose page token no open page has answers 503 after a short wait', gone.status === 503 && /no open page/.test(gone.text) && gone.s < 30,
   JSON.stringify(gone));
-const otherUrl = `http://other.example:${OTHER}/virtual/${tA.tok}/seg/same/info`;
-const ox = await fetchIn(A, otherUrl);
+// both URL forms: with this page's token, and without one (which the worker before #73 answered wherever it appeared)
+const forms = [`virtual/${tA.tok}/seg/same/info`, 'virtual/seg/same/info'];
+const ox = []; for (const f of forms) ox.push(await fetchIn(A, `http://other.example:${OTHER}/${f}`));
 check('a request for another origin (other.example/virtual/...) is not answered by the worker: it reaches that site',
-  ox.status === 200 && /the other site answered/.test(ox.text) && !ox.nosniff && otherRequests.some((u) => u.startsWith('/virtual/')),
-  JSON.stringify({ reply: ox, otherRequests }));
-const nested = await fetchIn(A, `${BASE}ng/virtual/${tA.tok}/seg/same/info`);
-check('a same-origin path not directly under the worker scope (/ng/virtual/...) is not answered by the worker', nested.status === 404 && !nested.nosniff,
-  JSON.stringify(nested));
+  ox.every((x) => x.status === 200 && /the other site answered/.test(x.text) && !x.nosniff) && forms.every((f) => otherRequests.includes('/' + f)),
+  JSON.stringify({ replies: ox, otherRequests }));
+const nested = []; for (const f of forms) nested.push(await fetchIn(A, `${BASE}ng/${f}`));
+check('a same-origin path not directly under the worker scope (/ng/virtual/...) is not answered by the worker',
+  nested.every((x) => x.status === 404 && !x.nosniff), JSON.stringify(nested));
 
 // ---- messages from another service worker of this origin are ignored
 await A.frame.evaluate(() => { window.__fromOther = 0;
