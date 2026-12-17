@@ -1,0 +1,13 @@
+diff --git a/src/layer/annotation/index.ts b/src/layer/annotation/index.ts
+index dff37730..317ad194 100644
+--- a/src/layer/annotation/index.ts
++++ b/src/layer/annotation/index.ts
+@@ -446,7 +446,7 @@ export class AnnotationUserLayer extends Base {
+   hideInactiveShaderControls = new TrackableBoolean(false);
+   readonly localAnnotationProperties: WatchableValue<AnnotationPropertySpec[]> =
+     new WatchableValue([]);
+-  private localAnnotationRelationships: string[];
++  private localAnnotationRelationships: string[] = ["segments"];
+   private localAnnotationsJson: any = undefined;
+   private pointAnnotationsJson: any = undefined;
+   static supportColorPickerInAnnotationTab = false;

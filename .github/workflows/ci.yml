@@ -79,7 +79,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: build/ng-dist
-          key: ng-dist-${{ env.NG_COMMIT }}-${{ hashFiles('scripts/build_neuroglancer.sh') }}
+          key: ng-dist-${{ env.NG_COMMIT }}-${{ hashFiles('scripts/build_neuroglancer.sh', 'scripts/neuroglancer/**') }}
       - name: Build Neuroglancer
         if: steps.ngcache.outputs.cache-hit != 'true'
         run: bash scripts/build_neuroglancer.sh
@@ -126,7 +126,7 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: build/ng-dist
-          key: ng-dist-${{ env.NG_COMMIT }}-${{ hashFiles('scripts/build_neuroglancer.sh') }}
+          key: ng-dist-${{ env.NG_COMMIT }}-${{ hashFiles('scripts/build_neuroglancer.sh', 'scripts/neuroglancer/**') }}
       - name: Build Neuroglancer if the cache was evicted
         run: '[ -d build/ng-dist ] || bash scripts/build_neuroglancer.sh'
       - name: Publish gh-pages
