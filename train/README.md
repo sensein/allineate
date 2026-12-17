@@ -190,7 +190,7 @@ the `cls` report has the same intervals for balanced accuracy, MCC and macro PR-
 - `python -m hwseg.train.export` checks parity on real views (the bank's public sample) and a random patch, and fails
   if the fp32 or fp16 file is outside `PARITY_TOLERANCE` (the sidecar is written first; `--no-check` keeps the files).
   The upsampling is exported as 1x1x1 convolutions and a 3-D pixel shuffle (`export.webgpu_graph`, the same function),
-  because onnxruntime-web's WebGPU provider does not run 3-D `ConvTranspose`.
+  because onnxruntime-web 1.29.0's WebGPU provider does not run 3-D `ConvTranspose` (1.31.1, which #15 pins, does).
 
 ```bash
 # bank shards rebuilt on ORCD are not byte-identical to the committed SHA256SUMS: point at the local checksums.
@@ -244,10 +244,15 @@ design's method); a test checks them against the design's table.
   [1,4,4], [1,2,2], [1,1,1], Mix-FFN with a per-plane depthwise 2-D convolution, no position embedding), C2's decoder,
   heads and FiLM. Inputs must be multiples of (4, 16, 16).
 - **Export**: both go through `python -m hwseg.train.export` to the same file names; `hwseg.arch` in the metadata says
-  which, and candidate (a)'s graph has the inputs `x`, `context`, `present` (and `spacing`). The sidecar's `webgpu`
-  section counts 3-D `ConvTranspose` and grouped 3-D `Conv` nodes, which onnxruntime-web's WebGPU provider rejects;
-  both are zero for every architecture (the depthwise convolutions are 2-D). The fp16 file of the transformer keeps
-  layer norm and softmax in fp32. Not done here: running the candidate graphs in a browser (#15's checks).
+  which, and candidate (a)'s graph has the inputs `x`, `context`, `present` (and `spacing`). The fp16 file of the
+  transformer keeps layer norm and softmax in fp32. The sidecar's `webgpu` section checks the fp32 graph against
+  onnxruntime-web 1.31.1 (`export.webgpu_support`): no grouped 3-D `Conv` (that version fails on it at run time; the
+  transformer's depthwise convolutions are 2-D, which it runs) and no operator type outside `export.WEBGPU_OPS`. That
+  list comes from running full-size (16x128x128) random-weight exports of both candidates, with and without the
+  `ConvTranspose` rewrite, in headless Chromium on SwiftShader (software WebGPU) with onnxruntime-web 1.31.1: every
+  compute node was on the WebGPU provider (only shape arithmetic went to CPU, as onnxruntime does on purpose) and the
+  outputs were within 2.1e-6 of onnxruntime on CPU (Slurm job 33379227). Not checked: the fp16 files in a browser,
+  and timing on a real GPU (#15).
 - **Not done**: #16's `EvalModel` adapter for the context input, the a-thin and a3 variants, the rank-normalization
   channel and #17's slab-context targets in the label mix (design, milestones M1-M2).
 
