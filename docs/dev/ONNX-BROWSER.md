@@ -125,7 +125,9 @@ were the same on the Intel and the AMD node, to the last digit of every statisti
 The viewer path is covered by `demo/test/runtime_test.mjs` with `PARTS=onnx` (weights copied into the site's
 `models/weights/`): both entries run from the hook on the DANDI 000108 YO strip and cover the view (tissue at 4 um/px:
 level 2, 15 tiles; nuclei at 1 um/px: level 0, 15 tiles, about 1480 nuclei): 9 s and 7 s on the L40S (WebGPU), 27 s and
-25 s on SwiftShader nodes (WASM, one thread), data streamed from DANDI included.
+25 s on SwiftShader nodes (WASM, one thread), data streamed from DANDI included. With WebGPU, streaming dominates: eleven
+later runs on L40S nodes took 8-87 s (tissue) and 7-37 s (nuclei), following DANDI's response times, while the network's
+own time for 15 tiles is about 2 s (below).
 
 ## Benchmarks
 
