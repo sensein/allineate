@@ -39,6 +39,9 @@ const finish = async () => {
 /** a fresh profile; dialogs are answered by `answer(message) -> boolean` and logged */
 async function fresh(tag, answer = () => false) {
   const ctx = await browser.newContext({ viewport: { width: 1500, height: 900 }, acceptDownloads: true }), page = await ctx.newPage();
+  // Python runs on the page's main thread (until #66), and a loaded view recomputes its layers: a click then waits until Python
+  // yields and the page paints again, which can take minutes with software WebGPU. Waits with their own timeout keep them.
+  ctx.setDefaultTimeout(300000);
   const t = { ctx, page, tag, errs: [], dialogs: [] };
   page.on('pageerror', (e) => t.errs.push(`pageerror: ${e.message.slice(0, 200)}`));
   page.on('dialog', async (d) => { const yes = !!answer(d.message()); t.dialogs.push({ msg: d.message(), yes }); await (yes ? d.accept() : d.dismiss()); });
