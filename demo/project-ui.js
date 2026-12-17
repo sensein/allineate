@@ -1,7 +1,8 @@
 // "Project file" in the sidebar (issue #22): save this session as one file and load it back, with the button or by dropping
 // the file on the sidebar. The format and every check of a file are packages/annotate/src/project.ts (built to project.js);
-// this module is the page glue. Loading never runs code: Python segmentation layers wait for the viewer's approval prompt
-// (shell.js asks, per load and per code), and the Python panel's code is only put in the panel when the person agrees.
+// this module is the page glue. Loading never runs code: Python segmentation layers and the Python editor's code wait in the
+// review panel (demo/review.js, issue #67: shown in full with line numbers and SHA-256, decided per load and per code), and
+// editor code enters the editor only when the person puts it there from the panel.
 // Project files are never loaded from a URL. User guide: docs/user/PROJECT-FILE.md.
 // A project can hold several label documents; the page shows one (the one named "trace", else the first). Saving keeps
 // every document of the loaded project under its own name and replaces only the shown one with what the tracing module
@@ -9,13 +10,13 @@
 import { describeProject, PROJECT_LIMITS, PROJECT_SUFFIX, readProject, resolveView, shownText, sniffProject, unknownSources, writeProject } from './project.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const clip = (s, n = 1200) => (s.length > n ? s.slice(0, n) + '\n...' : s);
 
 /**
- * Wire the "Project file" controls. `restore({ ui, ng })` opens a saved view in a new Neuroglancer frame (shell.js); `hook()` is
- * that frame's window.__hwNg; `assets` the DANDI zarr rows (assets.json) the sources are described with.
+ * Wire the "Project file" controls. `restore({ ui, ng }, source)` opens a saved view in a new Neuroglancer frame (shell.js); `hook()`
+ * is that frame's window.__hwNg; `assets` the DANDI zarr rows (assets.json) the sources are described with; `offerEditorCode(code,
+ * source)` puts code for the Python editor in the review panel.
  */
-export function installProject({ $, hook, uiState, restore, banner, assets }) {
+export function installProject({ $, hook, uiState, restore, banner, assets, offerEditorCode }) {
   const zarrIds = new Set(assets.map((a) => a.zarr));
   const site = () => new URL('.', location.href).href;
   // project: the label documents of the last project loaded ({ file, hook, doc, rev, active, docs: [{ name, text }] }); hook,
@@ -116,9 +117,9 @@ export function installProject({ $, hook, uiState, restore, banner, assets }) {
         ng.layers = ng.layers.filter((l) => !odd.includes(l)); notes.push(`left out ${odd.length} layer(s) with unknown sources`);
       }
       const before = h;
-      await restore({ ui: { ...(p.manifest.view.ui || {}), auto: false }, ng });   // never re-run models on view changes from a file
+      await restore({ ui: { ...(p.manifest.view.ui || {}), auto: false }, ng }, `The project file ${file.name}`);   // never re-run models on view changes from a file
       h = await nextHook(before);
-      if (pythonLayers.length) notes.push(`Python layer(s) ${pythonLayers.join(', ')} wait for your approval`);
+      if (pythonLayers.length) notes.push(`Python layer(s) ${pythonLayers.join(', ')} wait for your review (banner above)`);
     } else if (!h || !h.trace) throw new Error('the viewer is not ready yet');
     if (p.labels.length) {
       const doc = p.labels.find((l) => l.name === 'trace') || p.labels[0];
@@ -130,9 +131,7 @@ export function installProject({ $, hook, uiState, restore, banner, assets }) {
       if (rest.length) notes.push(`${rest.length} more label document(s) (${rest.join(', ')}) are not shown (this page shows one); saving keeps them`);
     }
     const ed = p.manifest.editor_code, code = ed ? p.code.get(ed.entry) : null;
-    if (code && window.confirm(`The project has code for the Python panel (${code.length} characters). Put it in the panel?\n\nIt is not run: read it there and run it yourself only if you trust it.\n\n${clip(code)}`)) {
-      $('pycode').value = code; $('pypanel').open = true; $('pyout').textContent = 'Code from the project file. It has not been run.'; notes.push('Python panel code placed in the panel, not run');
-    }
+    if (code) { offerEditorCode(code, `the project file ${file.name}`); notes.push('code for the Python editor waits for your review (banner above)'); }
     say(`loaded ${file.name}${notes.length ? ': ' + notes.join('; ') : ''}`);
   }
 
