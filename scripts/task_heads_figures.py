@@ -23,6 +23,8 @@ import numpy as np
 
 HEADS = ("vessels", "tissue_sulci", "cortex_wm", "depth")
 LEVELS = tuple(range(7))
+LEGEND = {"vessels": "bright: vessel", "tissue_sulci": "dark: exterior, middle: sulcus or hole, bright: tissue",
+          "cortex_wm": "bright: white matter, dark: cortex", "depth": "0 (dark) at the pia to 1 (bright) at the white matter"}
 
 
 def target_of(head, arrays, weights):
@@ -73,10 +75,12 @@ def show_pred(head, pred):
     return pred[head]
 
 
-def levels_figure(net, ds, head, out, device="cpu"):
+def levels_figure(net, ds, head, out, device=None):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    import torch
+    device = device or torch.device("cpu")
 
     from hwseg.train import dense_eval as DE
     picks = pick_views(ds, head)
@@ -108,8 +112,8 @@ def levels_figure(net, ds, head, out, device="cpu"):
     ax[0, 0].set_ylabel("view", fontsize=9)
     ax[1, 0].set_ylabel("rule target\n(grey: none)", fontsize=9)
     ax[2, 0].set_ylabel("model", fontsize=9)
-    fig.suptitle(f"{head}: held-out views, best rule case per level (consistency with the rule, not accuracy)",
-                 fontsize=10)
+    fig.suptitle(f"{head} ({LEGEND[head]}): held-out views, best rule case per level (consistency with the rule, "
+                 "not accuracy)", fontsize=10)
     fig.tight_layout()
     fig.savefig(os.path.join(out, f"levels-{head}.png"), dpi=70)
     plt.close(fig)
