@@ -1,0 +1,559 @@
+// Exported networks in the runtime (issue #15), the pure parts: the registry's `onnx` block, the input normalization of the
+// U-Net (per acquisition, from a coarse level of the source), padding a tile to the network's multiples, decoding blended
+// probabilities into labels, the choice of ONNX Runtime execution provider and the sha256 check of fetched files. No DOM and
+// no GPU: unit-tested in node. The backend that uses them is backends/onnx.ts; ONNX Runtime itself is loaded by backends/ort.ts.
+import type { Detection } from './backend.js';
+
+/** Blended probabilities -> class labels: label 1 where channel `channel` exceeds `threshold`. */
+export interface OnnxDecodeThreshold {
+  kind: 'threshold';
+  channel?: number;
+  threshold?: number;
+}
+/** Blended foreground probability + normalized distance -> instances (hwseg.train.targets.decode_instances, ported). */
+export interface OnnxDecodeInstances {
+  kind: 'instances';
+  prob?: number;
+  dist?: number;
+  fg_thr?: number;
+  seed_thr?: number;
+  min_volume_um3?: number;
+}
+export type OnnxDecode = OnnxDecodeThreshold | OnnxDecodeInstances;
+
+/** The `onnx` block of a registry entry: how the runtime feeds an exported network and reads its outputs. */
+export interface OnnxSpec {
+  /** input name (default 'x'): a (1, 1, z, y, x) float32 tensor */
+  input?: string;
+  /** outputs the job keeps, in channel order; each is (1, 1, z, y, x) over the input */
+  outputs: string[];
+  /** every spatial input dimension must be a multiple of these (z, y, x): tiles are edge-padded up to them */
+  multiple: [number, number, number];
+  decode: OnnxDecode;
+  /** in-plane tile core and halo (voxels at the run level); overlapping halos are feather-blended */
+  tile: { core: number; halo: number };
+  /** planes of context read on each side of the job's slab (default 4) */
+  z_context?: number;
+  /** 'acquisition': (log(I+1) - center) / scale, from the source's coarse level (acquisitionStats); 'none': log(I+1) as is */
+  norm: 'acquisition' | 'none';
+  /** screen pixels per voxel of the level the planner picks for a view (default 2; larger = coarser level, fewer tiles) */
+  px_per_voxel?: number;
+}
+
+/** A model file as the registry lists it: committed (`path`), hosted (`url`) or fetched from the configurable weights location (`name`). */
+export interface OnnxFile {
+  path?: string;
+  url?: string;
+  name?: string;
+  bytes?: number;
+  sha256: string;
+  precision?: string;
+}
+
+/** The input normalization of a source: (log(I+1) - center) / scale. */
+export interface NormStats {
+  center: number;
+  scale: number;
+  /** Otsu threshold of the smoothed log intensity (tissue / background) */
+  threshold?: number;
+  /** pyramid level the numbers come from */
+  level?: number;
+}
+
+/** The registry's onnx block, checked enough that a malformed entry fails with a message instead of NaN tiles. */
+export function checkSpec(v: unknown, what = 'onnx'): OnnxSpec {
+  const s = v as Partial<OnnxSpec> | null;
+  if (!s || typeof s !== 'object') throw new RangeError(`${what}: the registry entry has no onnx block`);
+  if (!Array.isArray(s.outputs) || !s.outputs.length) throw new RangeError(`${what}: onnx.outputs is empty`);
+  if (!Array.isArray(s.multiple) || s.multiple.length !== 3 || !s.multiple.every((m) => Number.isInteger(m) && m >= 1)) {
+    throw new RangeError(`${what}: onnx.multiple must be three positive integers`);
+  }
+  if (!s.tile || !(s.tile.core >= 1) || !(s.tile.halo >= 0)) throw new RangeError(`${what}: onnx.tile needs core >= 1 and halo >= 0`);
+  if (!s.decode || (s.decode.kind !== 'threshold' && s.decode.kind !== 'instances')) throw new RangeError(`${what}: onnx.decode.kind`);
+  return s as OnnxSpec;
+}
+
+/** The file of a precision ('fp32' also matches a file without a precision). */
+export function pickFile(files: readonly OnnxFile[] | undefined, precision = 'fp32'): OnnxFile {
+  const f = (files ?? []).find((x) => (x.precision ?? 'fp32') === precision);
+  if (!f) throw new RangeError(`no ${precision} weights in the registry entry`);
+  return f;
+}
+
+/**
+ * Where a registry file is fetched from: `url` as is, `path` against the site (registry paths are 'models/...'), `name` against
+ * the weights location (weights that are neither committed nor hosted at a fixed URL: the site or the person configures it).
+ */
+export function fileUrl(f: OnnxFile, o: { siteBase: string; weightsBase: string }): string {
+  if (f.url) return f.url;
+  if (f.path) return new URL(f.path, o.siteBase).href;
+  if (f.name) return new URL(f.name, o.weightsBase).href;
+  throw new RangeError('a model file needs a path, a url or a name');
+}
+
+// ---- normalization: hwseg.train.targets.acquisition_stats on one coarse level of the source
+
+/** scipy.ndimage's Gaussian kernel: radius int(truncate * sigma + 0.5), normalized. */
+export function gaussianKernel(sigma: number, truncate = 4): Float64Array {
+  const r = Math.trunc(truncate * sigma + 0.5);
+  const k = new Float64Array(2 * r + 1);
+  let s = 0;
+  for (let i = -r; i <= r; i++) s += k[i + r] = Math.exp((-0.5 * i * i) / (sigma * sigma));
+  for (let i = 0; i < k.length; i++) k[i]! /= s;
+  return k;
+}
+
+/** Separable Gaussian filter of a (z, y, x) volume, scipy mode 'nearest' (edge values repeat); one float32 pass per axis. */
+export function gaussianFilter3(
+  v: Float32Array,
+  dims: readonly [number, number, number],
+  sigma: readonly [number, number, number],
+): Float32Array {
+  let cur = Float32Array.from(v);
+  const stride = [dims[1] * dims[2], dims[2], 1];
+  for (let ax = 0; ax < 3; ax++) {
+    const n = dims[ax]!;
+    if (n < 1 || !(sigma[ax]! > 0)) continue;
+    const k = gaussianKernel(sigma[ax]!);
+    const r = (k.length - 1) >> 1;
+    const st = stride[ax]!;
+    const out = new Float32Array(cur.length);
+    const line = new Float64Array(n);
+    const [o1, o2] = [0, 1, 2].filter((a) => a !== ax) as [number, number];
+    for (let a = 0; a < dims[o1]!; a++) {
+      for (let b = 0; b < dims[o2]!; b++) {
+        const base = a * stride[o1]! + b * stride[o2]!;
+        for (let i = 0; i < n; i++) line[i] = cur[base + i * st]!;
+        for (let i = 0; i < n; i++) {
+          let acc = 0;
+          for (let j = -r; j <= r; j++) acc += k[j + r]! * line[Math.min(n - 1, Math.max(0, i + j))]!;
+          out[base + i * st] = acc;
+        }
+      }
+    }
+    cur = out;
+  }
+  return cur;
+}
+
+/** Otsu threshold over a 256-bin histogram (hwseg.snapshot.otsu): the centre of the bin that maximizes the between-class variance. */
+export function otsu(x: ArrayLike<number>, bins = 256): number {
+  const n = x.length;
+  if (!n) return 0;
+  let lo = Infinity;
+  let hi = -Infinity;
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    const v = x[i]!;
+    if (v < lo) lo = v;
+    if (v > hi) hi = v;
+    sum += v;
+  }
+  if (!(hi > lo)) return sum / n;
+  const h = new Float64Array(bins);
+  const w = (hi - lo) / bins;
+  for (let i = 0; i < n; i++) h[Math.min(bins - 1, Math.floor((x[i]! - lo) / w))]!++;
+  let w0 = 0;
+  let s0 = 0;
+  let total = 0;
+  for (let b = 0; b < bins; b++) total += h[b]! * (lo + (b + 0.5) * w);
+  let best = -1;
+  let arg = 0;
+  for (let b = 0; b < bins; b++) {
+    const c = lo + (b + 0.5) * w;
+    w0 += h[b]!;
+    s0 += h[b]! * c;
+    const w1 = n - w0;
+    const m0 = s0 / Math.max(w0, 1);
+    const m1 = (total - s0) / Math.max(w1, 1);
+    const v = w0 * w1 * (m0 - m1) ** 2;
+    if (v > best) {
+      best = v;
+      arg = b;
+    }
+  }
+  return lo + (arg + 0.5) * w;
+}
+
+/** numpy-style linear percentiles of a sorted array. */
+export function percentilesSorted(a: ArrayLike<number>, ps: readonly number[]): number[] {
+  const n = a.length;
+  return ps.map((p) => {
+    if (!n) return NaN;
+    const t = (p / 100) * (n - 1);
+    const b = Math.floor(t);
+    const c = Math.min(b + 1, n - 1);
+    return a[b]! + (a[c]! - a[b]!) * (t - b);
+  });
+}
+
+const round4 = (v: number): number => Math.round(v * 1e4) / 1e4;
+
+/** Smoothing of the intensity reference (hwseg.train.targets.STATS_SIGMA_UM): the bank labels at ~100 um voxels. */
+export const STATS_SIGMA_UM = 100;
+
+/**
+ * The U-Net's per-acquisition intensity reference from one coarse level (log(I+1), z y x): Otsu threshold of the volume
+ * smoothed at 100 um (voxels with data only), then centre = median and scale = half the 16-84 percentile range (floor 0.1) of
+ * the smoothed voxels above it. Training computed the same from the acquisition's bank views at levels >= 5.
+ */
+export function acquisitionStats(
+  v: Float32Array,
+  dims: readonly [number, number, number],
+  sp: readonly number[],
+  level?: number,
+): NormStats {
+  const sigma = [0, 1, 2].map((a) => Math.max(STATS_SIGMA_UM / sp[a]!, 0.5)) as [number, number, number];
+  const s = gaussianFilter3(v, dims, sigma);
+  let m = 0;
+  for (let i = 0; i < v.length; i++) if (v[i]! > 0) m++;
+  if (m < 16) throw new RangeError('the source has no data at its coarse level: no intensity reference');
+  const vals = new Float32Array(m);
+  for (let i = 0, k = 0; i < v.length; i++) if (v[i]! > 0) vals[k++] = s[i]!;
+  const t = otsu(vals);
+  let tis = vals.filter((x) => x > t);
+  if (tis.length < 8) tis = vals;
+  tis.sort();
+  const [p16, p50, p84] = percentilesSorted(tis, [16, 50, 84]) as [number, number, number];
+  return {
+    center: round4(p50),
+    scale: round4(Math.max((p84 - p16) / 2, 0.1)),
+    threshold: round4(t),
+    ...(level === undefined ? {} : { level }),
+  };
+}
+
+/** The level acquisitionStats reads: 5 (the training reference), or the coarsest; coarser while it holds more than maxVoxels. */
+export function statsLevel(levels: readonly { shape: readonly number[] }[], maxVoxels = 16e6): number {
+  const top = levels.length - 1;
+  let l = Math.min(5, top);
+  const vox = (k: number) => levels[k]!.shape.reduce((a, b) => a * b, 1);
+  while (l < top && vox(l) > maxVoxels) l++;
+  return l;
+}
+
+/** (log(I+1) - center) / scale, into a new array. */
+export function normalizeInput(v: Float32Array, n: NormStats | null): Float32Array {
+  if (!n) return Float32Array.from(v);
+  const out = new Float32Array(v.length);
+  const inv = 1 / n.scale;
+  for (let i = 0; i < v.length; i++) out[i] = (v[i]! - n.center) * inv;
+  return out;
+}
+
+// ---- tile shapes
+
+/** A tile's input shape: each axis rounded up to a multiple of the network's (and at least one multiple). */
+export function paddedShape(dims: readonly number[], multiple: readonly number[]): [number, number, number] {
+  return [0, 1, 2].map((a) => Math.max(multiple[a]!, Math.ceil(dims[a]! / multiple[a]!) * multiple[a]!)) as [number, number, number];
+}
+
+/** Pad a (z, y, x) array at the high end of each axis by repeating its last plane / row / column. */
+export function padEdge(v: Float32Array, dims: readonly number[], to: readonly number[]): Float32Array {
+  const [Z, H, W] = dims as [number, number, number];
+  const [Zp, Hp, Wp] = to as [number, number, number];
+  if (Z === Zp && H === Hp && W === Wp) return v;
+  const out = new Float32Array(Zp * Hp * Wp);
+  for (let z = 0; z < Zp; z++) {
+    const sz = Math.min(z, Z - 1);
+    for (let y = 0; y < Hp; y++) {
+      const s = (sz * H + Math.min(y, H - 1)) * W;
+      const o = (z * Hp + y) * Wp;
+      out.set(v.subarray(s, s + W), o);
+      if (Wp > W) out.fill(v[s + W - 1]!, o + W, o + Wp);
+    }
+  }
+  return out;
+}
+
+/** The low corner (`dims`) of a (z, y, x) array of shape `from`. */
+export function cropLow(v: Float32Array, from: readonly number[], dims: readonly number[]): Float32Array {
+  const [, Hf, Wf] = from as [number, number, number];
+  const [Z, H, W] = dims as [number, number, number];
+  if (v.length !== from[0]! * Hf * Wf) throw new RangeError(`output has ${v.length} values, expected ${from.join(' x ')}`);
+  if (Hf === H && Wf === W && from[0] === Z) return v;
+  const out = new Float32Array(Z * H * W);
+  for (let z = 0; z < Z; z++) for (let y = 0; y < H; y++) out.set(v.subarray((z * Hf + y) * Wf, (z * Hf + y) * Wf + W), (z * H + y) * W);
+  return out;
+}
+
+// ---- decoding blended outputs into labels
+
+/** Class labels: 1 where prob > threshold. */
+export function decodeThreshold(prob: Float32Array, threshold = 0.5): Uint32Array {
+  const lab = new Uint32Array(prob.length);
+  for (let i = 0; i < prob.length; i++) lab[i] = prob[i]! > threshold ? 1 : 0;
+  return lab;
+}
+
+/** 6-connected components of a (z, y, x) mask, numbered in raster order of their first voxel (scipy.ndimage.label). */
+export function label3(mask: Uint8Array, dims: readonly number[]): { lab: Int32Array; n: number } {
+  const [Z, H, W] = dims as [number, number, number];
+  const lab = new Int32Array(mask.length);
+  const stack = new Int32Array(mask.length);
+  let n = 0;
+  for (let i = 0; i < mask.length; i++) {
+    if (!mask[i] || lab[i]) continue;
+    n++;
+    let sp = 0;
+    stack[sp++] = i;
+    lab[i] = n;
+    while (sp) {
+      const p = stack[--sp]!;
+      const x = p % W;
+      const y = ((p - x) / W) % H;
+      const z = (p - x - y * W) / (W * H);
+      const nb = [
+        x > 0 ? p - 1 : -1,
+        x < W - 1 ? p + 1 : -1,
+        y > 0 ? p - W : -1,
+        y < H - 1 ? p + W : -1,
+        z > 0 ? p - W * H : -1,
+        z < Z - 1 ? p + W * H : -1,
+      ];
+      for (const q of nb) {
+        if (q >= 0 && mask[q] && !lab[q]) {
+          lab[q] = n;
+          stack[sp++] = q;
+        }
+      }
+    }
+  }
+  return { lab, n };
+}
+
+/** A binary min-heap of (key, value) pairs; ties pop in insertion order. */
+class Heap {
+  private k: Float64Array = new Float64Array(1024);
+  private v: Int32Array = new Int32Array(1024);
+  private s: Float64Array = new Float64Array(1024);
+  size = 0;
+  private seq = 0;
+  push(key: number, val: number): void {
+    if (this.size === this.k.length) {
+      const grow = <T extends Float64Array | Int32Array>(a: T): T => {
+        const b = new (a.constructor as new (n: number) => T)(a.length * 2);
+        b.set(a);
+        return b;
+      };
+      this.k = grow(this.k);
+      this.v = grow(this.v);
+      this.s = grow(this.s);
+    }
+    let i = this.size++;
+    const sq = this.seq++;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (this.k[p]! < key || (this.k[p] === key && this.s[p]! < sq)) break;
+      this.k[i] = this.k[p]!;
+      this.v[i] = this.v[p]!;
+      this.s[i] = this.s[p]!;
+      i = p;
+    }
+    this.k[i] = key;
+    this.v[i] = val;
+    this.s[i] = sq;
+  }
+  /** value of the smallest key; its key in `lastKey` */
+  lastKey = 0;
+  pop(): number {
+    const top = this.v[0]!;
+    this.lastKey = this.k[0]!;
+    const n = --this.size;
+    const k = this.k[n]!;
+    const v = this.v[n]!;
+    const s = this.s[n]!;
+    let i = 0;
+    for (;;) {
+      let c = 2 * i + 1;
+      if (c >= n) break;
+      if (c + 1 < n && (this.k[c + 1]! < this.k[c]! || (this.k[c + 1] === this.k[c] && this.s[c + 1]! < this.s[c]!))) c++;
+      if (k < this.k[c]! || (k === this.k[c] && s < this.s[c]!)) break;
+      this.k[i] = this.k[c]!;
+      this.v[i] = this.v[c]!;
+      this.s[i] = this.s[c]!;
+      i = c;
+    }
+    this.k[i] = k;
+    this.v[i] = v;
+    this.s[i] = s;
+    return top;
+  }
+}
+
+/**
+ * Instances from the nuclei head, a port of hwseg.train.targets.decode_instances: foreground = prob > fg_thr; seeds =
+ * 6-connected cores where dist > seed_thr, plus the distance maximum of each foreground component without a core; then a
+ * watershed on cost = round((1 - clip(dist)) * 65000) inside the foreground (flooding by lowest path maximum, ties in
+ * order of arrival: the tie-breaking may differ from scipy's watershed_ift); objects under min_volume_um3 are dropped and the
+ * rest renumbered 1..n in seed order. `objs`: centre and half-extent (voxels) of each object, in the array's coordinates.
+ */
+export function decodeInstances(
+  prob: Float32Array,
+  dist: Float32Array,
+  dims: readonly number[],
+  sp: readonly number[],
+  o: Omit<OnnxDecodeInstances, 'kind'> = {},
+): { lab: Uint32Array; n: number; objs: Detection[] } {
+  const fgThr = o.fg_thr ?? 0.5;
+  const seedThr = o.seed_thr ?? 0.6;
+  const minVol = o.min_volume_um3 ?? 50;
+  const N = prob.length;
+  const [Z, H, W] = dims as [number, number, number];
+  const fg = new Uint8Array(N);
+  const core = new Uint8Array(N);
+  let any = false;
+  for (let i = 0; i < N; i++) {
+    if (prob[i]! > fgThr) {
+      fg[i] = 1;
+      any = true;
+      if (dist[i]! > seedThr) core[i] = 1;
+    }
+  }
+  if (!any) return { lab: new Uint32Array(N), n: 0, objs: [] };
+  const seeds = label3(core, dims);
+  const comp = label3(fg, dims);
+  const mk = seeds.lab;
+  let n = seeds.n;
+  const has = new Uint8Array(comp.n + 1);
+  for (let i = 0; i < N; i++) if (mk[i]) has[comp.lab[i]!] = 1;
+  const best = new Int32Array(comp.n + 1).fill(-1);
+  for (let i = 0; i < N; i++) {
+    const c = comp.lab[i]!;
+    if (c && !has[c] && (best[c] === -1 || dist[i]! > dist[best[c]!]!)) best[c] = i;
+  }
+  for (let c = 1; c <= comp.n; c++) if (!has[c]) mk[best[c]!] = ++n;
+  const cost = (i: number) => Math.round((1 - Math.min(1, Math.max(0, dist[i]!))) * 65000);
+  const heap = new Heap();
+  for (let i = 0; i < N; i++) if (mk[i]) heap.push(cost(i), i);
+  while (heap.size) {
+    const p = heap.pop();
+    const kp = heap.lastKey;
+    const x = p % W;
+    const y = ((p - x) / W) % H;
+    const z = (p - x - y * W) / (W * H);
+    const nb = [
+      x > 0 ? p - 1 : -1,
+      x < W - 1 ? p + 1 : -1,
+      y > 0 ? p - W : -1,
+      y < H - 1 ? p + W : -1,
+      z > 0 ? p - W * H : -1,
+      z < Z - 1 ? p + W * H : -1,
+    ];
+    for (const q of nb) {
+      if (q >= 0 && fg[q] && !mk[q]) {
+        mk[q] = mk[p]!;
+        heap.push(Math.max(kp, cost(q)), q);
+      }
+    }
+  }
+  const count = new Float64Array(n + 1);
+  for (let i = 0; i < N; i++) count[mk[i]!]!++;
+  const vox = sp[0]! * sp[1]! * sp[2]!;
+  const id = new Uint32Array(n + 1);
+  let m = 0;
+  for (let k = 1; k <= n; k++) if (count[k]! * vox >= minVol) id[k] = ++m;
+  const lab = new Uint32Array(N);
+  const acc = Array.from({ length: m + 1 }, () => ({
+    n: 0,
+    sx: 0,
+    sy: 0,
+    sz: 0,
+    x0: Infinity,
+    x1: -1,
+    y0: Infinity,
+    y1: -1,
+    z0: Infinity,
+    z1: -1,
+  }));
+  for (let i = 0; i < N; i++) {
+    const k = id[mk[i]!]!;
+    if (!k) continue;
+    lab[i] = k;
+    const x = i % W;
+    const y = ((i - x) / W) % H;
+    const z = (i - x - y * W) / (W * H);
+    const a = acc[k]!;
+    a.n++;
+    a.sx += x;
+    a.sy += y;
+    a.sz += z;
+    a.x0 = Math.min(a.x0, x);
+    a.x1 = Math.max(a.x1, x);
+    a.y0 = Math.min(a.y0, y);
+    a.y1 = Math.max(a.y1, y);
+    a.z0 = Math.min(a.z0, z);
+    a.z1 = Math.max(a.z1, z);
+  }
+  const objs: Detection[] = acc.slice(1).map((a) => ({
+    x: a.sx / a.n,
+    y: a.sy / a.n,
+    z: a.sz / a.n,
+    rx: (a.x1 - a.x0 + 1) / 2,
+    ry: (a.y1 - a.y0 + 1) / 2,
+    rz: (a.z1 - a.z0 + 1) / 2,
+    voxels: a.n,
+  }));
+  return { lab, n: m, objs };
+}
+
+/** Labels of blended channels over a core (z, y, x), as the job's decode block says. */
+export function decodeChannels(
+  d: OnnxDecode & { sp?: readonly number[] },
+  ch: readonly Float32Array[],
+  dims: readonly number[],
+): { lab: Uint32Array; n: number; objs: Detection[] } {
+  if (d.kind === 'threshold') return { lab: decodeThreshold(ch[d.channel ?? 0]!, d.threshold ?? 0.5), n: 0, objs: [] };
+  return decodeInstances(ch[d.prob ?? 0]!, ch[d.dist ?? 1]!, dims, d.sp ?? [1, 1, 1], d);
+}
+
+// ---- execution provider and integrity
+
+export interface AdapterLike {
+  vendor?: string;
+  architecture?: string;
+  description?: string;
+  device?: string;
+  isFallbackAdapter?: boolean;
+}
+
+/** A software WebGPU adapter (SwiftShader, llvmpipe, lavapipe, or one the browser marks as a fallback). */
+export const isSoftwareAdapter = (a: AdapterLike | null | undefined): boolean =>
+  !!a &&
+  (!!a.isFallbackAdapter || /swiftshader|llvmpipe|lavapipe|software/i.test(`${a.vendor} ${a.architecture} ${a.description} ${a.device}`));
+
+/**
+ * ONNX Runtime execution providers to try, in order: WebGPU first and WASM if the session cannot be created on it; WASM only
+ * without WebGPU or on a software adapter (where WebGPU emulation on the CPU is far slower than WASM kernels). `force` ('webgpu'
+ * or 'wasm') overrides the choice.
+ */
+export function chooseProviders(o: { force?: string | null; gpu: boolean; adapter?: AdapterLike | null }): {
+  order: string[];
+  reason: string;
+} {
+  if (o.force === 'webgpu' || o.force === 'wasm') return { order: [o.force], reason: `forced ${o.force}` };
+  if (!o.gpu) return { order: ['wasm'], reason: 'no WebGPU' };
+  if (isSoftwareAdapter(o.adapter)) return { order: ['wasm'], reason: 'software WebGPU adapter: WASM' };
+  return { order: ['webgpu', 'wasm'], reason: 'WebGPU, WASM if the session cannot be created on it' };
+}
+
+/** Lowercase hex sha256 (Web Crypto: browsers, workers and node). */
+export async function sha256Hex(buf: ArrayBuffer | Uint8Array): Promise<string> {
+  const u = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  const d = await globalThis.crypto.subtle.digest('SHA-256', u as Uint8Array<ArrayBuffer>);
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** The bytes, if their size and sha256 are what the registry (or the pin) says; throws otherwise. */
+export async function checkBytes(
+  buf: ArrayBuffer | Uint8Array,
+  want: { sha256: string; bytes?: number },
+  what: string,
+): Promise<Uint8Array> {
+  const u = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  if (want.bytes !== undefined && u.byteLength !== want.bytes)
+    throw new Error(`${what}: expected ${want.bytes} bytes, got ${u.byteLength}`);
+  const h = await sha256Hex(u);
+  if (h !== want.sha256) throw new Error(`${what}: sha256 mismatch (got ${h.slice(0, 12)}..., expected ${want.sha256.slice(0, 12)}...)`);
+  return u;
+}

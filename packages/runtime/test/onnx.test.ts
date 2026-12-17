@@ -1,0 +1,363 @@
+// The 'onnx' backend (issue #15) on a tiny committed network (test/fixtures/tiny3d.onnx, scripts/make_tiny_onnx.py: one
+// 3 x 3 x 3 convolution + sigmoid with the U-Net export's input and outputs), run by onnxruntime-web's node build (WASM):
+// weights fetched by URL and checked by sha256, input normalization, edge padding to the network's multiples, feather
+// blending of overlapping tiles through the runner, decoding, determinism. Plus the pure helpers of onnx.ts.
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { OnnxBackend, type OnnxHost, type OrtLike } from '../src/backends/onnx.js';
+import {
+  Blender,
+  FeatherAssembler,
+  SyntheticVolume,
+  acquisitionStats,
+  checkBytes,
+  chooseProviders,
+  cropLow,
+  decodeInstances,
+  decodeThreshold,
+  fileUrl,
+  gaussianKernel,
+  label3,
+  otsu,
+  padEdge,
+  paddedShape,
+  percentilesSorted,
+  planTiles,
+  resolveJob,
+  runJob,
+  sha256Hex,
+  type Box,
+  type RegistryLike,
+} from '../src/index.js';
+
+const FIX = new URL('./fixtures/', import.meta.url);
+const TINY = { sha256: '0b2457b2d74a4ba429c9be767325142d290373ec7fa74ede414e35925fb48f3e', bytes: 903 };
+const TINY16 = { sha256: 'e033ffc9e4227a65358e434d5796e2bc7e051987e9aba1ce3f153ae20eb3b771', bytes: 1609 };
+
+describe('onnx helpers', () => {
+  it('pads at the high end by repeating edges, and crops back', () => {
+    const dims = [2, 3, 5];
+    const v = Float32Array.from({ length: 30 }, (_, i) => i);
+    const to = paddedShape(dims, [4, 16, 16]);
+    expect(to).toEqual([4, 16, 16]);
+    expect(paddedShape([9, 33, 16], [4, 16, 16])).toEqual([12, 48, 16]);
+    const p = padEdge(v, dims, to);
+    expect(p[0]).toBe(0);
+    expect(p[15]).toBe(4); // row 0 of plane 0, x 15 -> repeats x 4
+    expect(p[(3 * 16 + 15) * 16 + 15]).toBe(29); // plane 3, row 15, col 15 -> the last voxel
+    expect(cropLow(p, to, dims)).toEqual(v);
+  });
+  it("Gaussian kernel, Otsu and percentiles match scipy / numpy's definitions", () => {
+    const k = gaussianKernel(1);
+    expect(k.length).toBe(9);
+    expect(k[4]).toBeCloseTo(0.39894, 4);
+    expect(k.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 12);
+    const bimodal = [...Array(500).fill(1), ...Array(500).fill(5)].map((x, i) => x + (i % 7) * 0.01);
+    expect(otsu(bimodal)).toBeCloseTo(1.0555078125, 10); // hwseg.snapshot.otsu on the same values
+    expect(percentilesSorted([1, 2, 3, 4], [0, 50, 100, 25])).toEqual([1, 2.5, 4, 1.75]);
+  });
+  it('acquisition reference: median and robust scale of the tissue above the Otsu threshold', () => {
+    const dims = [4, 30, 30] as const;
+    const v = new Float32Array(4 * 900);
+    for (let z = 0; z < 4; z++) for (let y = 0; y < 30; y++) for (let x = 0; x < 30; x++) v[(z * 30 + y) * 30 + x] = x < 15 ? 2 : 6;
+    const s = acquisitionStats(v, dims, [100, 100, 100], 5);
+    expect(s.level).toBe(5);
+    expect(s.center).toBeGreaterThan(5);
+    expect(s.center).toBeLessThanOrEqual(6);
+    expect(s.scale).toBeGreaterThanOrEqual(0.1);
+    expect(s.threshold).toBeGreaterThan(2);
+    expect(() => acquisitionStats(new Float32Array(64), [4, 4, 4], [1, 1, 1])).toThrow(/no data/);
+  });
+  it('decodes thresholds, components and instances (cores split touching objects)', () => {
+    expect([...decodeThreshold(Float32Array.from([0.2, 0.5, 0.51, 0.9]))]).toEqual([0, 0, 1, 1]);
+    const m = Uint8Array.from([1, 1, 0, 1, 0, 0, 0, 1]);
+    expect(label3(m, [1, 2, 4]).n).toBe(2); // (0,0)-(0,1) and (0,3)-(1,3) are 6-connected; nothing else
+    // two blobs side by side along x in one foreground component; distance peaks at x = 3 and x = 12
+    const W = 16;
+    const dims = [1, 5, W];
+    const prob = new Float32Array(5 * W);
+    const dist = new Float32Array(5 * W);
+    for (let y = 1; y < 4; y++) {
+      for (let x = 0; x < W; x++) {
+        prob[y * W + x] = 0.9;
+        dist[y * W + x] = Math.max(1 - Math.abs(x - 3) / 4, 1 - Math.abs(x - 12) / 4, 0);
+      }
+    }
+    const r = decodeInstances(prob, dist, dims, [1, 1, 1], { min_volume_um3: 1 });
+    expect(r.n).toBe(2);
+    expect(r.lab[2 * W + 3]).not.toBe(r.lab[2 * W + 12]);
+    expect(Math.abs(r.objs[0]!.x - 3)).toBeLessThan(1);
+    expect(Math.abs(r.objs[1]!.x - 12)).toBeLessThan(1);
+    // a foreground component without a core still gets one object (seed at its distance maximum)
+    const low = decodeInstances(
+      prob,
+      dist.map((d) => d * 0.5),
+      dims,
+      [1, 1, 1],
+      { min_volume_um3: 1 },
+    );
+    expect(low.n).toBe(1);
+    // objects under the minimum volume are dropped
+    expect(decodeInstances(prob, dist, dims, [1, 1, 1], { min_volume_um3: 1e6 }).n).toBe(0);
+  });
+  it('chooses WebGPU first, WASM without WebGPU or on software adapters, and honours a forced provider', () => {
+    expect(chooseProviders({ gpu: true, adapter: { vendor: 'nvidia', architecture: 'lovelace' } }).order).toEqual(['webgpu', 'wasm']);
+    expect(chooseProviders({ gpu: true, adapter: { vendor: 'google', architecture: 'swiftshader' } }).order).toEqual(['wasm']);
+    expect(chooseProviders({ gpu: true, adapter: { isFallbackAdapter: true } }).order).toEqual(['wasm']);
+    expect(chooseProviders({ gpu: false }).order).toEqual(['wasm']);
+    expect(chooseProviders({ gpu: false, force: 'webgpu' }).order).toEqual(['webgpu']);
+  });
+  it('checks fetched bytes by size and sha256, and resolves file locations', async () => {
+    const buf = new TextEncoder().encode('abc');
+    expect(await sha256Hex(buf)).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+    await expect(checkBytes(buf, { sha256: '0'.repeat(64) }, 'w')).rejects.toThrow(/sha256 mismatch/);
+    await expect(checkBytes(buf, { sha256: '0'.repeat(64), bytes: 4 }, 'w')).rejects.toThrow(/expected 4 bytes/);
+    const o = { siteBase: 'https://a.org/site/', weightsBase: 'https://w.org/unet/' };
+    expect(fileUrl({ name: 'm.onnx', sha256: '' }, o)).toBe('https://w.org/unet/m.onnx');
+    expect(fileUrl({ path: 'models/x.json', sha256: '' }, o)).toBe('https://a.org/site/models/x.json');
+    expect(fileUrl({ url: 'https://h.org/m.onnx', sha256: '' }, o)).toBe('https://h.org/m.onnx');
+  });
+});
+
+describe('FeatherAssembler', () => {
+  it('equals Blender fed in index order, whatever order tiles arrive in, and drops outputs it no longer needs', () => {
+    const box: Box = [0, 70, 0, 90];
+    const tiles = planTiles(box, { core: 24, halo: 6, bounds: [80, 100] });
+    const nz = 2;
+    const data = new Map(
+      tiles.map((t) => {
+        const n = nz * (t.read[1] - t.read[0]) * (t.read[3] - t.read[2]);
+        return [
+          t.index,
+          [Float32Array.from({ length: n }, (_, i) => Math.sin(i * 0.37 + t.index)), Float32Array.from({ length: n }, () => t.index)],
+        ];
+      }),
+    );
+    const ref = new Blender(box, nz, 2, 'feather', 6);
+    for (const t of [...tiles].sort((a, b) => a.index - b.index)) ref.add(t, data.get(t.index)!);
+    const want = ref.result();
+    for (const order of [tiles, [...tiles].reverse()]) {
+      const asm = new FeatherAssembler(tiles, box, 6, nz);
+      let maxHeld = 0;
+      let cores = 0;
+      for (const t of order) {
+        for (const c of asm.add(t, data.get(t.index)!)) {
+          cores++;
+          const [y0, y1, x0, x1] = c.tile.core;
+          for (let ch = 0; ch < 2; ch++) {
+            for (let z = 0; z < nz; z++) {
+              for (let y = y0; y < y1; y++) {
+                for (let x = x0; x < x1; x++) {
+                  expect(c.data[ch]![(z * (y1 - y0) + y - y0) * (x1 - x0) + x - x0]).toBe(want[ch]![(z * 70 + y) * 90 + x]);
+                }
+              }
+            }
+          }
+        }
+        maxHeld = Math.max(maxHeld, asm.held);
+      }
+      expect(cores).toBe(tiles.length);
+      expect(asm.held).toBe(0);
+      expect(maxHeld).toBeLessThan(tiles.length);
+    }
+  });
+});
+
+// ---- the backend on the tiny network
+
+/** the tiny network's output channel c at every voxel of a (z, y, x) input: sigmoid(3 x 3 x 3 correlation, zero padded) */
+function tinyRef(x: Float32Array, dims: readonly number[], c: number): Float32Array {
+  const [Z, H, W] = dims as [number, number, number];
+  const b = [0, -0.5, 0.25][c]!;
+  const out = new Float32Array(x.length);
+  for (let z = 0; z < Z; z++) {
+    for (let y = 0; y < H; y++) {
+      for (let xx = 0; xx < W; xx++) {
+        let a = b;
+        for (let dz = -1; dz <= 1; dz++) {
+          for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              const zz = z + dz;
+              const yy = y + dy;
+              const xq = xx + dx;
+              if (zz < 0 || zz >= Z || yy < 0 || yy >= H || xq < 0 || xq >= W) continue;
+              const k = (dz + 1) * 9 + (dy + 1) * 3 + (dx + 1) - 13;
+              a += (((c + 1) * k) / 100) * x[(zz * H + yy) * W + xq]!;
+            }
+          }
+        }
+        out[(z * H + y) * W + xx] = 1 / (1 + Math.exp(-a));
+      }
+    }
+  }
+  return out;
+}
+
+const SYN = { shape: [12, 160, 200] as [number, number, number], sp: [2.5, 3.6, 2.5] as [number, number, number], levels: 3 };
+const entry = (onnx: Record<string, unknown> = {}, files?: unknown[]) => ({
+  id: 'tiny',
+  backend: 'onnx',
+  task: 'regions',
+  files: files ?? [
+    { name: 'tiny3d.onnx', precision: 'fp32', ...TINY },
+    { name: 'tiny3d.fp16.onnx', precision: 'fp16', ...TINY16 },
+  ],
+  onnx: {
+    outputs: ['tissue_prob'],
+    multiple: [4, 16, 16],
+    decode: { kind: 'threshold' },
+    tile: { core: 40, halo: 8 },
+    norm: 'acquisition',
+    ...onnx,
+  },
+});
+const reg = (e = entry()): RegistryLike => ({ models: [e] });
+const params = (extra: Record<string, unknown> = {}) => ({
+  kind: 'onnx',
+  model: 'tiny',
+  level: 0,
+  box: [20, 120, 30, 150],
+  zA: 4,
+  zB: 7,
+  zA2: 2,
+  zB2: 9,
+  src: { ids: [], synthetic: SYN },
+  ...extra,
+});
+
+let ortP: Promise<OrtLike> | null = null;
+function host(o: Partial<OnnxHost> = {}): OnnxHost & { fetched: string[] } {
+  const fetched: string[] = [];
+  return {
+    fetched,
+    open: async (src) => new SyntheticVolume(src!.synthetic!),
+    ort: () =>
+      (ortP ??= import('onnxruntime-web').then((m) => {
+        const ort = ((m as { default?: unknown }).default ?? m) as OrtLike & { env: { wasm: { numThreads: number } } };
+        ort.env.wasm.numThreads = 1;
+        return ort;
+      })),
+    fetchBytes: async (url) => {
+      fetched.push(url);
+      const f = fileURLToPath(url);
+      if (!fs.existsSync(f)) throw new Error('HTTP 404');
+      return new Uint8Array(fs.readFileSync(f)).buffer;
+    },
+    providers: async () => ({ order: ['wasm'], reason: 'node' }),
+    siteBase: new URL('../../../', FIX).href,
+    weightsBase: FIX.href,
+    ...o,
+  };
+}
+
+describe('OnnxBackend (tiny network, onnxruntime-web WASM in node)', () => {
+  it('fetches and checks the weights, normalizes, pads and matches the network computed directly', async () => {
+    const h = host();
+    const b = new OnnxBackend(h);
+    // the link's tiling (40-voxel cores) wins over the entry's when the device can hold it
+    const job = resolveJob(params({ tile: { core: 40, halo: 8, align: 'box' } }), reg(entry({ tile: { core: 200, halo: 8 } })));
+    const r = await runJob(job, b, { keepFloat: true });
+    expect(h.fetched).toEqual([new URL('tiny3d.onnx', FIX).href]);
+    expect(r.prep.info).toMatchObject({ ep: 'wasm', precision: 'fp32', weights: { sha256: TINY.sha256 } });
+    const norm = r.prep.params!.norm as { center: number; scale: number; level: number };
+    expect(norm.level).toBe(2); // the synthetic pyramid's coarsest level (< 5)
+    expect(norm.center).toBeGreaterThan(4.5);
+    expect(r.nUsed).toBe(9);
+    // the expected output of the centre tile, computed in JS on the same normalized, padded input
+    const t = planTiles(job.box, { core: 40, halo: 8, bounds: [160, 200] })[0];
+    const vol = new SyntheticVolume(SYN);
+    const [Y0, Y1, X0, X1] = t!.read;
+    const raw = await vol.crop(0, 2, 9, Y0, Y1, X0, X1);
+    const dims = [7, Y1 - Y0, X1 - X0];
+    const pd = paddedShape(dims, [4, 16, 16]);
+    const x = padEdge(
+      raw.map((v) => (v - norm.center) / norm.scale),
+      dims,
+      pd,
+    );
+    const want = cropLow(tinyRef(x, pd, 0), pd, dims);
+    const out = await b.runTile(r.prep, job, t!);
+    expect(out.channels).toEqual(['tissue_prob']);
+    let md = 0;
+    for (let i = 0; i < want.length; i++) md = Math.max(md, Math.abs(out.float![0]![i]! - want[i]!));
+    expect(md).toBeLessThan(1e-5);
+  });
+
+  it('feather-blends tiles: close to one pass over the box, labels are the thresholded blend, deterministic', async () => {
+    const b = new OnnxBackend(host());
+    const one = await runJob(resolveJob(params(), reg(entry({ tile: { core: 200, halo: 8 } }))), b, { keepFloat: true });
+    expect(one.nUsed).toBe(1);
+    const tiled = await runJob(resolveJob(params(), reg()), b, { keepFloat: true });
+    expect(tiled.nUsed).toBe(9);
+    expect(tiled.float).toHaveLength(9);
+    expect(tiled.prep.caps.blend).toBe('feather');
+    const at = (r: typeof one, z: number, y: number, x: number) => {
+      const f = r.float!.find((k) => y >= k.y0 && y < k.y1 && x >= k.x0 && x < k.x1)!;
+      return f.data[0]![(z * (f.y1 - f.y0) + y - f.y0) * (f.x1 - f.x0) + x - f.x0]!;
+    };
+    let md = 0;
+    let n = 0;
+    let off = 0;
+    for (let z = 0; z < 7; z++) {
+      for (let y = 20; y < 120; y++) {
+        for (let x = 30; x < 150; x++) {
+          const d = Math.abs(at(one, z, y, x) - at(tiled, z, y, x));
+          md = Math.max(md, d);
+          n++;
+          if (d > 1e-5) off++;
+        }
+      }
+    }
+    // only the outermost voxel of each read box differs from one pass (zero padding there), at a feather weight of 1/32
+    expect(md).toBeLessThan(0.04);
+    expect(off / n).toBeLessThan(0.1);
+    // labels are the thresholded blend
+    for (const blk of tiled.blocks) {
+      const f = tiled.float!.find((k) => k.x0 === blk.x0 && k.y0 === blk.y0)!;
+      expect([...blk.lab]).toEqual([...decodeThreshold(f.data[0]!)]);
+    }
+    // deterministic: the same job again (no cache) gives the same bits
+    const again = await runJob(resolveJob(params(), reg()), b, { keepFloat: true });
+    for (let i = 0; i < 9; i++) expect(again.float![i]!.data[0]).toEqual(tiled.float![i]!.data[0]);
+  });
+
+  it('fp16 weights, instance decoding with ids unique across cores, and objects inside the slab', async () => {
+    const b = new OnnxBackend(host());
+    const e = entry({
+      outputs: ['nuclei_prob', 'nuclei_dist'],
+      decode: { kind: 'instances', fg_thr: 0.3, seed_thr: 0.6, min_volume_um3: 10 },
+    });
+    const r = await runJob(resolveJob(params({ precision: 'fp16' }), reg(e)), b, { keepFloat: true });
+    expect(r.prep.info).toMatchObject({ precision: 'fp16', weights: { sha256: TINY16.sha256 } });
+    expect(r.channels).toEqual(['nuclei_prob', 'nuclei_dist']);
+    const ids = new Set<number>();
+    for (const blk of r.blocks) {
+      const own = new Set([...blk.lab].filter((v) => v));
+      for (const v of own) expect(ids.has(v)).toBe(false);
+      for (const v of own) ids.add(v);
+    }
+    expect(ids.size).toBeGreaterThan(0);
+    for (const c of r.comps) {
+      expect(c.z).toBeGreaterThanOrEqual(4 - 0.5);
+      expect(c.z).toBeLessThan(7 - 0.5);
+    }
+  });
+
+  it('refuses weights whose sha256 differs, says where missing weights were looked for, and uses a given normalization', async () => {
+    const bad = entry({}, [{ name: 'tiny3d.onnx', precision: 'fp32', bytes: TINY.bytes, sha256: 'f'.repeat(64) }]);
+    await expect(new OnnxBackend(host()).prepare(resolveJob(params(), reg(bad)))).rejects.toThrow(/sha256 mismatch/);
+    const gone = entry({}, [{ name: 'nothere.onnx', precision: 'fp32', ...TINY }]);
+    await expect(new OnnxBackend(host()).prepare(resolveJob(params(), reg(gone)))).rejects.toThrow(
+      /weights not available at .*nothere\.onnx/,
+    );
+    await expect(new OnnxBackend(host()).prepare(resolveJob(params({ precision: 'int8' }), reg()))).rejects.toThrow(/no int8 weights/);
+    const p = await new OnnxBackend(host()).prepare(resolveJob(params({ norm: { center: 1, scale: 2 } }), reg()));
+    expect(p.params!.norm).toEqual({ center: 1, scale: 2 });
+    // a provider that cannot create the session falls back to the next one
+    const h = host({ providers: async () => ({ order: ['nosuchep', 'wasm'], reason: 'test' }) });
+    const q = await new OnnxBackend(h).prepare(resolveJob(params(), reg()));
+    expect(q.info).toMatchObject({ ep: 'wasm' });
+    expect((q.info!.epFailed as string[])[0]).toMatch(/^nosuchep/);
+  });
+});
