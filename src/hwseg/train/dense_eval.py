@@ -32,17 +32,23 @@ def _pad_to(x, multiple):
     return np.pad(x, [(0, s - n) for s, n in zip(size, x.shape)], mode="edge")
 
 
-def predict(net, x, spacing_um, device, amp=None):
+def predict(net, x, spacing_um, device, amp=None, context=None):
     """Probabilities for one normalised view ``x`` (z, y, x): ``tissue`` (P(tissue)), ``nuc_fg``, ``nuc_dist``,
-    ``cls`` (stratum probabilities). The view is edge-padded to a multiple of the network's strides."""
+    ``cls`` (stratum probabilities). The view is edge-padded to a multiple of the network's strides. ``context``
+    (candidate (a), issue #13): ``fn(size) -> (array, present)``, the coarser view for the padded box (``context_of``)."""
     import torch
     mult = tuple(getattr(net, "multiple", (1, 1, 1)))
     xp = _pad_to(np.asarray(x, np.float32), mult)
     sp = torch.from_numpy(np.log2(np.asarray(spacing_um, np.float32))[None]).to(device)
+    kw = {}
+    if context is not None:
+        c, present = context(xp.shape)
+        kw = {"context": torch.from_numpy(np.ascontiguousarray(c, np.float32)[None, None]).to(device),
+              "present": torch.tensor([[float(present)]], device=device)}
     was = net.training
     net.eval()
     with torch.no_grad(), torch.autocast(device.type, dtype=amp, enabled=amp is not None):
-        out = net(torch.from_numpy(xp[None, None]).to(device), sp)
+        out = net(torch.from_numpy(xp[None, None]).to(device), sp, **kw)
     net.train(was)
     out = out if isinstance(out, dict) else {"cls": out}
     crop = (0, *[slice(0, n) for n in x.shape])
@@ -55,6 +61,14 @@ def predict(net, x, spacing_um, device, amp=None):
     if "cls" in out:
         res["cls"] = out["cls"].float().softmax(1)[0].cpu().numpy()
     return res
+
+
+def context_of(ds, j, corner=(0, 0, 0), fn=None):
+    """``predict``'s context for row j's box starting at ``corner`` (whole view: (0, 0, 0)), or None when the dataset
+    has no context (any model but candidate (a)). ``fn(x, spacing_um)`` perturbs the context like the view."""
+    if not getattr(ds, "context", None):
+        return None
+    return lambda size: ds.context_crop(j, corner, size, fn)
 
 
 def mcc(tp, fp, fn, tn):
@@ -182,7 +196,7 @@ def evaluate_dense(net, ds, device, amp=None, max_views=0):
     idx = pick(ds, max_views)
     for j in idx:
         x, arrays, weights, sp = ds.full_view(j)
-        pred, lv = predict(net, x, sp, device, amp), str(int(ds.rows[j]["level"]))
+        pred, lv = predict(net, x, sp, device, amp, context_of(ds, j)), str(int(ds.rows[j]["level"]))
         m = arrays["present"] > 0
         if "tissue" in pred and "tissue" in arrays and m.any():
             t = arrays["tissue"][m] > 0
@@ -250,12 +264,12 @@ def contrast_consistency(net, ds, device, amp=None, max_views=40, seed=0):
     res: dict = {}
     for j in idx:
         x, arrays, weights, sp = ds.full_view(j)
-        base = predict(net, x, sp, device, amp)
+        base = predict(net, x, sp, device, amp, context_of(ds, j))
         m = arrays["present"] > 0 if "present" in arrays else np.ones(x.shape, bool)
         nb = int(T.decode_instances(base["nuc_fg"], base["nuc_dist"], sp).max()) \
             if "nuc_fg" in base and weights.get("w_nuc", 0) > 0 else None
         for name, f in _perturbations(seed + j).items():
-            p = predict(net, f(x, sp), sp, device, amp)
+            p = predict(net, f(x, sp), sp, device, amp, context_of(ds, j, fn=f))   # the context gets it too
             r = res.setdefault(name, {"tissue_dice": [], "nuclei_fg_dice": [], "nuclei_count_ratio": []})
             if "tissue" in p:
                 r["tissue_dice"].append(_dice(base["tissue"][m] > 0.5, p["tissue"][m] > 0.5))
@@ -290,7 +304,7 @@ def scale_consistency(net, ds, device, amp=None, max_pairs=60):
 
     def get(j):
         x, arrays, weights, sp = ds.full_view(j)
-        return predict(net, x, sp, device, amp), arrays, weights, sp
+        return predict(net, x, sp, device, amp, context_of(ds, j)), arrays, weights, sp
     for lv, j0, j1 in pairs:
         p0, a0, w0, sp0 = get(j0)
         p1, a1, w1, sp1 = get(j1)
@@ -341,14 +355,14 @@ def tile_consistency(net, ds, device, amp=None, max_views=40, tile=(16, 64, 64))
         x, arrays, weights, sp = ds.full_view(j)
         if any(n % t for n, t in zip(x.shape, tile)) or tuple(x.shape) == tuple(tile):
             continue
-        full = predict(net, x, sp, device, amp)
+        full = predict(net, x, sp, device, amp, context_of(ds, j))
         m = arrays["present"] > 0 if "present" in arrays else np.ones(x.shape, bool)
         for corner in itertools.product(*[range(0, n, t) for n, t in zip(x.shape, tile)]):
             sl = tuple(slice(c, c + t) for c, t in zip(corner, tile))
             mm = m[sl]
             if not mm.any():
                 continue
-            p = predict(net, x[sl], sp, device, amp)
+            p = predict(net, x[sl], sp, device, amp, context_of(ds, j, corner))   # (a): the tile's own context
             if "tissue" in p:
                 td.append(_dice(full["tissue"][sl][mm] > 0.5, p["tissue"][mm] > 0.5))
                 mad.append(float(np.abs(full["tissue"][sl][mm] - p["tissue"][mm]).mean()))
