@@ -18,7 +18,8 @@ def test_weights_urls_are_pinned_and_checksummed():
         assert re.search(r"/resolve/[0-9a-f]{40}/", u), f"not pinned to a revision: {u}"
     sums = re.findall(r"sha256: '([0-9a-f]{64})'", SRC)
     assert len(sums) == 3, sums
-    assert re.search(r"ORT_VERSION = '\d+\.\d+\.\d+'", SRC), "onnxruntime-web must be a pinned version"
+    runtime = (ROOT / "demo/vendor/runtime.js").read_text()      # onnxruntime-web: a pinned version, served by this site (#70)
+    assert "const ORT_BASE = runtimeUrl(ORT);" in SRC and re.search(r"name: 'onnxruntime-web',\s+version: '\d+\.\d+\.\d+'", runtime)
     assert "const CLIPPER_MODULE = '../vendor/clipper.js'" in SRC and "new Function" not in SRC   # bundled from npm (#70)
 
 

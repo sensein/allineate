@@ -1,9 +1,12 @@
 #!/bin/bash
-# Assemble the GitHub Pages tree into $1: demo/ (without tests) and, if built, Neuroglancer under ng/ with our hook injected.
+# Assemble the GitHub Pages tree into $1: demo/ (without tests), the pinned third-party runtimes under vendor/ (needs node and
+# the network, or a filled $VENDOR_CACHE) and, if built, Neuroglancer under ng/ with our hook injected.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; OUT="$1"; NG="${NG_DIST:-$ROOT/build/ng-dist}"
 "$ROOT/scripts/sync_browser_py.sh" >/dev/null
 mkdir -p "$OUT" && cp -r "$ROOT/demo/." "$OUT/" && rm -rf "$OUT/test" && touch "$OUT/.nojekyll"
+# Pyodide and onnxruntime-web, served from vendor/<name>/<version>/: each file is refused unless it matches its pin (demo/vendor/runtime.js)
+node "$ROOT/scripts/vendor_runtime.mjs" "$OUT"
 if [ -d "$NG" ]; then
   mkdir -p "$OUT/ng" && rsync -a --exclude='*.map' "$NG/" "$OUT/ng/"
   python3 - "$OUT/ng/index.html" <<'PY'
