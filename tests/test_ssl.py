@@ -381,6 +381,8 @@ def test_report_tables_keep_sweep_transfer_and_frozen_runs_apart():
     assert len(R._sweep(rows)) == 4
     md = R.markdown(rows).splitlines()
     assert md[2].startswith("| 2940 (100%) | from scratch | 1 | 0.500 / 0.500")
+    two = R.markdown([*rows, *[dict(r, train_seed=13, tissue_dice=0.7) for r in rows[:2]]]).splitlines()
+    assert two[2].startswith("| 2940 (100%) | from scratch | 2 | 0.600 / 0.600")   # training seeds count as runs
     head = next(line for line in md if "unseen stains" in line)
     assert "(LEC, NN)" in head and "seen (YO)" in head
     yo = next(line for line in md if line.startswith("| stains YO"))
