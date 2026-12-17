@@ -90,9 +90,16 @@ Rules the core keeps:
 - **Each virtual volume is served by the page that owns it.** Neuroglancer fetches `virtual/<slab|seg>/<id>/...` from its
   chunk worker, so the worker cannot tell which tab asked. It asks the Neuroglancer pages which can serve the volume (holds
   the result > has it in its layer list and can regenerate it > can compute it from scratch, as any page can for a slab),
-  picks the best (the requesting window, a visible, a focused page break ties) and remembers the owner per volume. The
-  pilot sent every request to the first Neuroglancer tab, which then recomputed (or, for Python, refused) volumes it did
-  not have. A page answers claims at once but serves requests only once it has finished starting (`HostOptions.ready`):
+  picks the best (the requesting window, a visible, a focused page break ties) and remembers the owner per volume id with
+  its stamp (a new stamp is claimed again). A page that shows a link's Python layer it may not run yet claims it as
+  *blocked*: it is picked only when no other page can serve the volume, and is never remembered, so once the person
+  approves the code in one tab, that tab computes the volume and serves the others (which never run the code themselves).
+  Painted labels (tracing) are claimed only for the exact stamped URL in a page's layers: two tabs painting the same
+  document each serve their own. A remembered page that no longer holds or shows a volume answers 421 and the pages are
+  asked again. The pilot sent every request to the first Neuroglancer tab, which then recomputed (or, for Python,
+  refused) volumes it did not have. Tabs still running the hook from before the claim protocol (until reloaded after a
+  deploy) never answer claims; after 5 s without an owner the worker sends them the request in the old format, which
+  they answer. A page answers claims at once but serves requests only once it has finished starting (`HostOptions.ready`):
   Neuroglancer asks for a shared link's volumes before the rest of the hook exists (the pilot failed them with "Cannot
   access 'openedOnce' before initialization" until #42 added a wait). A page opened directly from a link that was not
   controlled by the worker when it loaded reloads once, even if the worker claimed it meanwhile (its first requests went
@@ -102,16 +109,26 @@ Rules the core keeps:
   size or type; 503: no open page owns the volume, or its page did not finish starting; 504: the owner stopped
   answering). Chunk sizes are checked against the volume's `info` in the page and again in the worker. The page shows
   the message in its status line (and the shell banner); a failure the worker saw is sent to the pages that display that
-  volume. A 403 is not reported per chunk: the page asks the person for approval once.
+  volume (that exact URL). A 403 is not reported per chunk: the page asks the person for approval once, and the other
+  pages that show the layer are told, so each asks its own person (421: not this page, used only between the worker and
+  the pages).
 - **Cache policy** (`CACHE_POLICY`): responses are `cache-control: no-store` (a regenerated volume gets a new `.stamp` in
-  its URL; Neuroglancer keeps its own chunk cache); errors are never cached; a page keeps its last 5 segmentation results
-  and 4 stitched slabs (least recently used dropped), and regenerates a dropped segmentation from its id on demand.
+  its URL; Neuroglancer keeps its own chunk cache); errors are never cached; a page keeps the segmentation results of
+  every layer in its view, plus its last 5 others, and 4 stitched slabs (least recently used dropped), and regenerates a
+  dropped segmentation from its id on demand. A displayed result is never dropped: with more segmentation layers than
+  that, every pan would recompute them (and re-run Python).
 - **Regeneration from a link**: a segmentation layer's source is `virtual/seg/<base64url(JSON run parameters)>[.<stamp>]`
   under the site root. `SegmentationStore` keeps what this page computed, regenerates the rest through the page's
   `SegBackend` (`geometry`, `compute`, `allowed` for approval of Python code), and fails a run once, not per chunk. Kinds
   the page renders itself (`render`: painted labels of the tracing module, `trace-ui.js`) bypass the kept results. Ids
-  made by the pilot decode unchanged. (The pilot built these URLs one directory above the site root, outside the worker's
-  scope on the project site; the core puts them under it.)
+  made by the pilot decode unchanged, and its URLs (one directory above the site root on the project site) still work:
+  the worker intercepts every request of the pages it controls, whatever the URL (its scope only decides which pages it
+  controls), and `parseVirtualPath` finds `virtual/<kind>/<id>/...` anywhere in the path. The core builds them under
+  the site root.
+- **Displayed z plane**: Neuroglancer voxel k spans [k, k+1), so the plane on screen is `floor(z)` at level 0 and
+  `floor(z / 2^level)` at coarser levels. Every model run uses it: cell models through `zSlab` (`plan.ts`, floor since the
+  pilot), regions, hierarchical regions and Python reads (`ng.read`) in the hook. The pilot rounded for hierarchical
+  regions and Python reads, which picked the next plane in the upper half of each voxel.
 
 Not done yet: the layer manager still rebuilds the whole layer list on each change (Neuroglancer then reloads every layer,
 including the image); adding and removing single managed layers needs Neuroglancer's `makeLayer`, which the build does not

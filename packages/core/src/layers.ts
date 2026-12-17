@@ -133,10 +133,10 @@ export function restampSegSources(
     if (l.type !== 'segmentation') return l;
     const u = layerSourceUrl(l);
     if (!u || !/virtual\/seg\//.test(u) || (only && !u.includes(only))) return l;
+    if (Array.isArray(l.source)) return l; // virtual volumes are single-source layers; leave anything else alone (not counted)
     const nu = u.replace(SEG_ID, '$1.' + stamp);
     n++;
     if (typeof l.source === 'string') return { ...l, source: nu };
-    if (Array.isArray(l.source)) return l; // virtual volumes are single-source layers; leave anything else alone
     return { ...l, source: { ...(l.source as SourceObject), url: nu } };
   });
   return { layers: out, n };

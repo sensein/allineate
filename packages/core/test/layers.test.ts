@@ -102,6 +102,13 @@ describe('layer list edits', () => {
     const one = restampSegSources([a, b], 'k3', 'BBB');
     expect(one.n).toBe(1);
     expect(one.layers[0]).toBe(a);
+    const multi: LayerSpec = {
+      type: 'segmentation',
+      name: 'two sources',
+      source: ['precomputed://http://h/virtual/seg/CCC.k1', 'precomputed://x'],
+    };
+    const m = restampSegSources([multi, a], 'k4');
+    expect([m.n, m.layers[0]]).toEqual([1, multi]); // left alone, and not counted as restamped
   });
 });
 

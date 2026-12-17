@@ -65,8 +65,9 @@ const registered = new Map();
 // are answered at once. If the module fails to start, requests fail at once with the reason.
 const HOOK_WAIT = 240000;
 let started = null, startFailed = null; const hookStarted = new Promise((res, rej) => { started = res; startFailed = rej; }); hookStarted.catch(() => {});
-window.addEventListener('error', (e) => { if (/ng-hook\.js|trace(-ui)?\.js/.test(e.filename || '')) startFailed(new Error(String(e.message || e.error))); });
-window.addEventListener('unhandledrejection', (e) => { if (/ng-hook\.js/.test(String((e.reason && e.reason.stack) || ''))) startFailed(new Error(String((e.reason && e.reason.message) || e.reason))); });
+const OWN_SCRIPT = /\/(ng-hook|core|trace(-ui)?)\.js/;                         // errors from this page's own modules (not Neuroglancer's) fail the start
+window.addEventListener('error', (e) => { if (OWN_SCRIPT.test(e.filename || '')) startFailed(new Error(String(e.message || e.error))); });
+window.addEventListener('unhandledrejection', (e) => { if (OWN_SCRIPT.test(String((e.reason && e.reason.stack) || ''))) startFailed(new Error(String((e.reason && e.reason.message) || e.reason))); });
 const volumeHost = new VolumeHost({
   provider: (which, id) => registered.get(`${which}:${id.split('.')[0]}`) || (which === 'slab' ? slabProvider(() => { const a = slabArgs(id); return getSlab(a.ids, a.seams); }) : segStore.provider(id)),
   claim: (which, id) => {                                                       // computed segmentations: held > shown (blocked while waiting for approval); painted: exact URL
@@ -245,7 +246,7 @@ async function computePy(P) {                                                   
 window.__hwNg.runPython = async (code) => { window.__hwNg.busy = true; try { await runPyCode(code, null); return { ok: true, out: window.__hwNg.pyOut || '' }; } catch (e) { return { ok: false, out: (window.__hwNg.pyOut || '') + String(e.message || e) }; } finally { window.__hwNg.busy = false; } };
 const pyCall = (fn) => { const job = pyQ.then(async () => fn(await getPy())); pyQ = job.catch(() => {}); return job; };   // queued with the Python panel's jobs
 { const t = installTrace({ core, say, openSource, imageSource, pyCall, here: import.meta.url, segAlpha: () => segAlpha, segSource,
-    segUrl: (P, rev) => segStore.sourceUrl(SegmentationStore.idOf(P) + '.' + rev) });   // under the site root (inside the worker's scope)
+    segUrl: (P, rev) => segStore.sourceUrl(SegmentationStore.idOf(P) + '.' + rev) });   // under the site root, like every virtual volume URL
   window.__hwNg.trace = traceApi = t.api; traceServe = t.serve; }
 window.__hwNg.approvePy = async (id) => {                                        // the person reviewed the code in a link and allowed it
   pyApproved.add(id); const i = pyPending.findIndex((p) => p.id === id); if (i >= 0) pyPending.splice(i, 1);

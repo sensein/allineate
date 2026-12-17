@@ -66,10 +66,10 @@ function restampSegSources(layers, stamp, only = null) {
     if (l.type !== "segmentation") return l;
     const u = layerSourceUrl(l);
     if (!u || !/virtual\/seg\//.test(u) || only && !u.includes(only)) return l;
+    if (Array.isArray(l.source)) return l;
     const nu = u.replace(SEG_ID, "$1." + stamp);
     n++;
     if (typeof l.source === "string") return { ...l, source: nu };
-    if (Array.isArray(l.source)) return l;
     return { ...l, source: { ...l.source, url: nu } };
   });
   return { layers: out, n };
