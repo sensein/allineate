@@ -233,6 +233,7 @@ t0 = Date.now();
 let pending = [];
 while (Date.now() - t0 < 120000 && !(pending = await fB.evaluate(() => window.__hwNg.pendingPy.map((p) => ({ id: p.id, name: p.name })))).length) await sleep(500);
 const before = await probeSeg(fB, 'py'), msgsB = await events(fB), pyOutB = await fB.evaluate(() => window.__hwNg.pyOut || '');
+await B.page.waitForFunction(() => { const b = document.getElementById('rv-bar'); return b && !b.hidden && /editor/.test(b.textContent); }, null, { timeout: 15000 }).catch(() => null);
 const barB = await B.page.evaluate(() => { const b = document.getElementById('rv-bar'); return b && !b.hidden ? b.querySelector('span').textContent : ''; });
 check('B: the Python layer and the editor code wait for review (one banner, no native dialog, volume answers 403, nothing ran)',
   pending.length === 1 && /^The project file project\.allineate\.zip carries Python for 1 layer and for the Python editor\. Nothing has run\.$/.test(barB)
