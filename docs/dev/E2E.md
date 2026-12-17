@@ -88,12 +88,13 @@ artifact. The project-file round trip named in issue #5 is not checked yet: the 
 
 ```bash
 export HWSEG_ALLOC_GUARD=~/.orcd-jobs/orcd_alloc_guard.py NG_DIST=... PLAYWRIGHT_BROWSERS_PATH=... E2E_LOG_DIR=...
-sbatch scripts/slurm/gpu_bench.sbatch                       # an L40S by default
-sbatch --gres=gpu:h100:1 scripts/slurm/gpu_bench.sbatch     # another GPU type
+sbatch scripts/slurm/gpu_bench.sbatch                                         # an RTX PRO 6000 (mit_preemptable)
+sbatch -p mit_normal_gpu --gres=gpu:h100:1 scripts/slurm/gpu_bench.sbatch     # another GPU type
 ```
 
-The job runs the allocation guard first and stops if it refuses (some nodes lack device confinement: resubmit with another
-GPU type or `--exclude` that node; never bypass the guard). Then, in headless Chromium with hardware WebGPU (Dawn over
+The job runs the allocation guard first and stops if it refuses (some nodes lack device confinement or a working driver:
+resubmit with another GPU type or `--exclude` that node; never bypass the guard). In December 2026 the guard refused the L40S
+nodes it was tried on and passed on RTX PRO 6000 nodes. Then, in headless Chromium with hardware WebGPU (Dawn over
 Vulkan), it measures:
 
 1. `gpu_time.json`, from `scripts/model_gates/gpu_time.mjs hw` (the time gate of issue #6): GPU compute and readback per view
@@ -106,6 +107,18 @@ Vulkan), it measures:
    adapter the page got; a check fails if it is not a hardware adapter.
 
 The summary at the end of `gpu-bench-<job>.log` lists the slowest view per model, the program times and the smoke timings.
+
+Measured on 2026-12-17, NVIDIA RTX PRO 6000 Blackwell Server Edition (driver 620.70), Playwright 1.49.1 (Chromium 1148):
+
+- `gpu_time`, slowest view per model (seconds, at um per screen px): fable_blobs_v2 3.5 (12), fable_vessels_v2 5.4 (12),
+  regions 0.06 (64), hier_cells 81 (6), hier_vessels 74 (6), hier_regions 3.2 (4). One failure: hier_vessels at 2 um/px,
+  "Array buffer allocation failed" in the page.
+- `hier_gputest`: pass; hier_cells 103 ms, hier_vessels 56 ms, hier_regions 292 ms.
+- Smoke test with `WEBGPU=hw`: 11 of 11 checks, 23 s in all; blob demo 1.4 s; hier_regions on the small view 4.1 s
+  (SwiftShader on a CPU node: 7 to 9 s).
+
+The `gpu_time` views take about twice as long as the H100 numbers in `docs/models/gates/gpu_time.json` (Chromium 1255), so on
+this GPU hier_cells and hier_vessels exceed the 60 s per-view budget of issue #6 at 6 um/px.
 
 ## Limits
 

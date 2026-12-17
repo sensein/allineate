@@ -1,7 +1,7 @@
 #!/bin/bash
 # Real-GPU recipe: headless Chromium with hardware WebGPU (Dawn over Vulkan) on a GPU node, through the group's allocation
 # guard, timing what the page and the CI tests already run. From the repo root:
-#   sbatch scripts/slurm/gpu_bench.sbatch                (an L40S; another type: sbatch --gres=gpu:h100:1 ...)
+#   sbatch scripts/slurm/gpu_bench.sbatch                (an RTX PRO 6000; another type: sbatch -p mit_normal_gpu --gres=gpu:h100:1 ...)
 # Environment (sbatch passes yours on): HWSEG_ALLOC_GUARD, the allocation guard (default ~/.orcd-jobs/orcd_alloc_guard.py, see
 #   train/README.md); node 22 on PATH and this checkout's npm packages with Playwright's Chromium (PLAYWRIGHT_BROWSERS_PATH);
 #   NG_DIST, a Neuroglancer build to reuse; E2E_LOG_DIR as in e2e.sbatch. Results go to $E2E_LOG_DIR/gpu-bench-<job>/ and a
@@ -14,8 +14,8 @@
 #      seconds of the blob demo (Pyodide) and of the stable hier_regions model on the default view (streaming from DANDI
 #      included), and the adapter the page got (a check fails if it is not a hardware adapter).
 #SBATCH -J allineate-gpu-bench
-#SBATCH -p mit_normal_gpu
-#SBATCH --gres=gpu:l40s:1
+#SBATCH -p mit_preemptable
+#SBATCH --gres=gpu:rtx_pro_6000:1
 #SBATCH -c 8
 #SBATCH --mem=32G
 #SBATCH -t 00:45:00
