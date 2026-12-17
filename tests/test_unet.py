@@ -586,6 +586,28 @@ def test_parity_inputs_are_real_views_and_tolerance_is_checked():
     assert E.parity_failures("unet3d.onnx", ok) == [] and len(E.parity_failures("unet3d.fp16.onnx", bad)) == 1
 
 
+@pytest.mark.parametrize("norm", ["instance", "batch"])
+def test_webgpu_graph_is_the_same_function_without_conv_transpose(norm):
+    from hwseg.train import export as E
+    torch.manual_seed(0)
+    net = small(norm=norm)
+    ct = net.up[0]
+    with torch.no_grad():
+        ct.weight.normal_()                                               # not the init: every weight entry matters
+    g = E.webgpu_graph(net)
+    assert not any(isinstance(m, torch.nn.ConvTranspose3d) for m in g.modules())
+    assert any(isinstance(m, torch.nn.ConvTranspose3d) for m in net.modules())       # the original is untouched
+    for shape in ((16, 64, 64), (8, 32, 48)):
+        x = torch.randn(2, 1, *shape)
+        with torch.no_grad():
+            a, b = net(x), g(x)
+        for k in a:
+            torch.testing.assert_close(a[k], b[k], rtol=1e-4, atol=1e-5)
+    bad = torch.nn.Sequential(torch.nn.ConvTranspose3d(2, 2, 3, stride=2))
+    with pytest.raises(ValueError, match="kernel = stride"):
+        E.webgpu_graph(bad)
+
+
 def _onnx_module(name):
     """CI sets HWSEG_REQUIRE_ONNX=1 and installs pinned onnx / onnxruntime / onnxscript: there a missing one fails."""
     import importlib
@@ -621,6 +643,7 @@ def test_onnx_export_dynamic_shape_fp32_fp16_parity(tmp_path, norm):
     assert rep["outputs"] == ["tissue_prob", "nuclei_prob", "nuclei_dist", "cls_prob"] and rep["inputs"] == ["x"]
     f32, f16 = rep["files"]["unet3d.onnx"], rep["files"]["unet3d.fp16.onnx"]
     assert rep["parity_ok"] and rep["parity_tolerance"] == E.PARITY_TOLERANCE
+    assert rep["webgpu"]["conv_transpose_nodes"] == 0 and "ConvTranspose" not in rep["webgpu"]["ops"]   # WebGPU runs it
     assert f32["parity"]["8x32x48"]["inputs"][:-1] == [f"0005-cortex-0-L{lv}" for lv in (0, 2, 4, 6)]  # real views
     for size, outs in f32["parity"].items():
         for name, p in outs.items():

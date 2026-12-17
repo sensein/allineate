@@ -5,7 +5,9 @@ parity check against PyTorch on real views (the bank's public sample) and a fixe
     python -m hwseg.train.export RUN_DIR [--out DIR] [--sizes 16x64x64,16x128x128,32x256x256] [--opset 18]
 
 Writes ``unet3d.onnx`` (fp32), ``unet3d.fp16.onnx`` (fp16 weights and compute; inputs and outputs stay fp32;
-instance norm stays fp32 for range) and ``unet3d.onnx.json`` (sha256, sizes, input contract, parity numbers).
+instance norm stays fp32 for range) and ``unet3d.onnx.json`` (sha256, sizes, input contract, parity numbers). The
+upsampling is exported as 1x1x1 convolutions and a 3-D pixel shuffle (``webgpu_graph``, exact), because
+onnxruntime-web's WebGPU provider does not run 3-D ConvTranspose; WebGPU runs the fp16 file only with shader-f16.
 
 Contract of the exported graph:
 
@@ -97,6 +99,44 @@ def sha256(path) -> str:
         for b in iter(lambda: f.read(1 << 20), b""):
             h.update(b)
     return h.hexdigest()
+
+
+def webgpu_graph(net):
+    """A copy of ``net`` whose ConvTranspose3d layers (the U-Net's upsampling: kernel = stride, no padding) are a 1x1x1
+    Conv3d to cout x prod(stride) channels followed by a 3-D pixel shuffle. That is the same function (equal up to float
+    rounding; tested), but a graph onnxruntime-web's WebGPU provider runs: 1.29 rejects 3-D ConvTranspose ("Only Conv2d
+    or Conv1d are supported"). Found by the #13 design probe. The trained weights and state dict are not changed."""
+    import copy
+    import math
+
+    import torch
+
+    class ShuffleUp(torch.nn.Module):
+        def __init__(self, ct):
+            super().__init__()
+            if tuple(ct.kernel_size) != tuple(ct.stride) or any(ct.padding) or any(ct.output_padding) or ct.groups != 1 \
+                    or any(d != 1 for d in ct.dilation):
+                raise ValueError(f"webgpu_graph: only ConvTranspose3d with kernel = stride is rewritten, not {ct}")
+            self.s, self.cout = tuple(ct.stride), ct.out_channels
+            n = math.prod(self.s)
+            self.conv = torch.nn.Conv3d(ct.in_channels, self.cout * n, 1, bias=ct.bias is not None)
+            with torch.no_grad():                              # W[c, o, i, j, k] -> weight[(o, i, j, k), c, 1, 1, 1]
+                self.conv.weight.copy_(ct.weight.permute(1, 2, 3, 4, 0).reshape(self.cout * n, ct.in_channels, 1, 1, 1))
+                if ct.bias is not None:
+                    self.conv.bias.copy_(ct.bias.repeat_interleave(n))
+
+        def forward(self, x):
+            b, _, d, h, w = x.shape
+            sz, sy, sx = self.s
+            y = self.conv(x).reshape(b, self.cout, sz, sy, sx, d, h, w).permute(0, 1, 5, 2, 6, 3, 7, 4)
+            return y.reshape(b, self.cout, d * sz, h * sy, w * sx)
+
+    m = copy.deepcopy(net)
+    for mod in list(m.modules()):
+        for name, child in list(mod.named_children()):
+            if isinstance(child, torch.nn.ConvTranspose3d):
+                setattr(mod, name, ShuffleUp(child))
+    return m.eval()
 
 
 def export_onnx(net, path, opset=18):
@@ -237,7 +277,7 @@ def export_run(rdir, out=None, sizes=((16, 64, 64), (16, 128, 128)), opset=18, t
     out = Path(out or Path(rdir) / "onnx")
     out.mkdir(parents=True, exist_ok=True)
     f32, f16 = out / "unet3d.onnx", out / "unet3d.fp16.onnx"
-    how = export_onnx(net, f32, opset)
+    how = export_onnx(webgpu_graph(net), f32, opset)      # parity below compares with the original net
     d = cfg["data"]
     norm = ("(log(I+1) - acquisition tissue median) / acquisition robust scale; reference from the slab's coarse "
             "levels (hwseg.train.targets.acquisition_stats)") if d["norm"] == "acquisition" else \
@@ -264,6 +304,11 @@ def export_run(rdir, out=None, sizes=((16, 64, 64), (16, 128, 128)), opset=18, t
         report["files"][p.name] = {"bytes": p.stat().st_size, "sha256": sha256(p), "parity": par}
         bad += parity_failures(p.name, par, tol)
     report["parity_ok"] = not bad
+    import onnx
+    nodes = [n.op_type for n in onnx.load(str(f32)).graph.node]
+    report["webgpu"] = {"conv_transpose_nodes": nodes.count("ConvTranspose"), "ops": sorted(set(nodes)),
+                        "note": "upsampling exported as 1x1x1 Conv + 3-D pixel shuffle (webgpu_graph), which "
+                                "onnxruntime-web's WebGPU provider runs; the fp16 file needs the shader-f16 feature"}
     (out / "unet3d.onnx.json").write_text(json.dumps(report, indent=1))
     if bad and check:
         raise ParityError("ONNX parity outside tolerance:\n" + "\n".join(bad))
