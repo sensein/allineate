@@ -197,7 +197,7 @@ window.__hwPy = {
   async segmentation(flat, shape, name) {
     const view = pyCtx && pyCtx.forced ? pyCtx.forced : lastPyView; if (!view) throw new Error('call ng.read() first');
     const block = pyBlock(flat, shape.toJs ? shape.toJs() : shape, view);
-    if (pyCtx && pyCtx.capture) { pyCtx.capture.push(block); return; }
+    if (pyCtx && pyCtx.capture) { pyCtx.capture.push({ name, block }); return; }   // regenerating: keep it, with its name (the code may make several layers)
     { let nz = 0, mx = 0; for (const q of block.lab) { if (q) nz++; if (q > mx) mx = q; } say(`python: segmentation ${nz} labeled voxels, max id ${mx}, view ${JSON.stringify(view.box)} z ${view.zA}-${view.zB}`); }
     const P = { kind: 'py', name, code: pyCode, view: { level: view.level, box: view.box, zA: view.zA, zB: view.zB, zl: view.zl, src: view.src, umPerPx: view.umPerPx } }, id = SegmentationStore.idOf(P);
     pyApproved.add(id);                                                          // we ran this code ourselves
@@ -229,9 +229,10 @@ async function runPyCode(code, ctx) {                                           
 }
 async function computePy(P) {                                                    // regenerate a Python segmentation from its saved code + view
   const capture = []; await runPyCode(P.code, { forced: P.view, capture });
-  if (!capture.length) throw new Error('the Python code produced no segmentation');
-  { let nz = 0, mx = 0; for (const q of capture[0].lab) { if (q) nz++; if (q > mx) mx = q; } say(`python: regenerated segmentation, ${nz} labeled voxels, max id ${mx}, view ${JSON.stringify(P.view.box)} z ${P.view.zA}-${P.view.zB}`); }
-  return { blocks: capture };
+  const mine = capture.filter((c) => c.name === P.name), blocks = (mine.length ? mine : capture).map((c) => c.block);   // only this layer's ng.segmentation call(s)
+  if (!blocks.length) throw new Error('the Python code produced no segmentation');
+  { let nz = 0, mx = 0; for (const q of blocks[0].lab) { if (q) nz++; if (q > mx) mx = q; } say(`python: regenerated segmentation, ${nz} labeled voxels, max id ${mx}, view ${JSON.stringify(P.view.box)} z ${P.view.zA}-${P.view.zB}`); }
+  return { blocks };
 }
 window.__hwNg.runPython = async (code) => { window.__hwNg.busy = true; try { await runPyCode(code, null); return { ok: true, out: window.__hwNg.pyOut || '' }; } catch (e) { return { ok: false, out: (window.__hwNg.pyOut || '') + String(e.message || e) }; } finally { window.__hwNg.busy = false; } };
 const pyCall = (fn) => { const job = pyQ.then(async () => fn(await getPy())); pyQ = job.catch(() => {}); return job; };   // queued with the Python panel's jobs
