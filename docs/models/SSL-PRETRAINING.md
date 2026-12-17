@@ -1,8 +1,15 @@
 # Self-supervised pretraining of the U-Net body (issue #14)
 
-**Status: short-budget experiment, one training seed.** There are no human labels. Every fine-tuning number below is
+**Status: short-budget experiment, few seeds.** There are no human labels. Every fine-tuning number below is
 agreement with the rule-made weak labels that #12 trains on (source `program`, docs/labels/DECISION-pseudo-labels.md)
 or self-consistency. **None of it is accuracy.**
+
+**In short.** (1) No 10-100x label saving: fine-tuned from either pretrained body, the U-Net agrees with the targets
+within a few hundredths of training from scratch at every label share from 1% to 100%; which views carry labels
+matters far more than the initialization.
+(2) The pretrained features are real: a frozen pretrained encoder beats a frozen random one and nearly matches full
+training at 10% labels. (3) Robustness: a small gain at unlabelled coarse levels (+0.01 to +0.03 tissue Dice, two
+training seeds), none across stains (one seed) or under contrast changes.
 
 ## What was run
 
@@ -14,10 +21,12 @@ or self-consistency. **None of it is accuracy.**
   physical point at adjacent levels; an InfoNCE term (weight 0.1) pulls their pooled bottleneck features together.
   Both runs: 10,000 steps of 32 crops, AdamW 2e-3 cosine, bf16, one A100, about 10 minutes each.
 - **Fine-tuning** (`ssl_finetune.yaml`): the #12 baseline recipe unchanged (same config hash: 3000 steps, batch 16,
-  same targets, augmentation and optimizer, training seed 12). Runs differ only in `init.checkpoint` (none, MAE or
-  MAE + cross-scale; the body is loaded, the heads start fresh), `init.freeze` and `data.label_subset`: a seeded
-  random share of the training views that keep their labels (1, 3, 10, 30, 100%, nested across shares; label seeds
-  0 and 1 at 1-10%, seed 0 above), or only the views of one stain (YO) or of levels 0-2.
+  same targets, augmentation and optimizer, training seed 12; also 13 and 14 where noted). Runs differ only in
+  `seed`, `init.checkpoint` (none, MAE or MAE + cross-scale; the body is loaded, the heads start fresh),
+  `init.freeze` and `data.label_subset`: a seeded random share of the training views that keep their labels (1, 3,
+  10, 30, 100%, nested across shares; label seeds 0 and 1 at 1-10%, seed 0 above), or only the views of one stain
+  (YO) or of levels 0-2. GPUs: A100, except the frozen-encoder runs, the training-seed-13 runs and the two
+  pretrained training-seed-14 runs (RTX Pro 6000; the A100 queue was full).
 - **Evaluation**: #12's `dense_eval` on every view of both held-out splits (subject SChmi53 and a MITU01 slab,
   147 views each, stains LEC, NN and YO; nuclei targets exist at levels 0-1 of NN and YO only), plus per-stain and
   per-level values (`hwseg.train.ssl_report groups`). The from-scratch run with all labels reproduces #12's
@@ -60,18 +69,22 @@ lower is better).
 | 882 (30%) | from scratch | 1 | 0.915 / 0.934 | 0.517 / 0.461 | 0.282 / 0.185 | 0.865 / 0.929 | 0.061 / 0.034 |
 | 882 (30%) | MAE | 1 | 0.915 / 0.928 | 0.515 / 0.465 | 0.270 / 0.181 | 0.883 / 0.894 | 0.074 / 0.051 |
 | 882 (30%) | MAE + cross-scale | 1 | 0.932 / 0.932 | 0.528 / 0.482 | 0.289 / 0.202 | 0.861 / 0.892 | 0.058 / 0.030 |
-| 2940 (100%) | from scratch | 1 | 0.917 / 0.936 | 0.519 / 0.477 | 0.276 / 0.189 | 0.870 / 0.924 | 0.075 / 0.021 |
-| 2940 (100%) | MAE | 1 | 0.919 / 0.937 | 0.535 / 0.505 | 0.310 / 0.230 | 0.853 / 0.864 | 0.077 / 0.026 |
-| 2940 (100%) | MAE + cross-scale | 1 | 0.927 / 0.938 | 0.544 / 0.511 | 0.336 / 0.238 | 0.856 / 0.909 | 0.062 / 0.027 |
+| 2940 (100%) | from scratch | 3 | 0.912 / 0.934 | 0.522 / 0.481 | 0.281 / 0.192 | 0.863 / 0.902 | 0.093 / 0.029 |
+| 2940 (100%) | MAE | 3 | 0.920 / 0.936 | 0.525 / 0.491 | 0.288 / 0.207 | 0.873 / 0.918 | 0.089 / 0.031 |
+| 2940 (100%) | MAE + cross-scale | 3 | 0.926 / 0.938 | 0.531 / 0.494 | 0.309 / 0.214 | 0.867 / 0.885 | 0.068 / 0.032 |
 <!-- /SWEEP -->
 
-**No 10-100x label saving.** With #12's recipe unchanged, both pretrained bodies match training from scratch at
-every label share. Which views keep their labels matters far more than the initialization: with 29 labelled views
+**No 10-100x label saving.** With #12's recipe unchanged, both pretrained bodies match training from scratch
+within a few hundredths at every label share. Which views keep their labels matters far more than the initialization: with 29 labelled views
 (1%), nuclei instance F1 is 0.36-0.39 for label seed 0 and 0.05 for label seed 1, whatever the init. Up to 30%
 labels, at a fixed label seed, the three inits differ by at most 0.03 in tissue and nuclei Dice and 0.04 in F1.
 From scratch, tissue Dice reaches its plateau (0.91-0.93) with about 300 labelled views (10%), so these rule-made
 targets leave little room to save labels. Nuclei agreement falls beyond 10% labels for every init alike: a property
-of the targets or of the fixed 3000-step recipe (not investigated), not of pretraining. <!-- FULL -->
+of the targets or of the fixed 3000-step recipe (not investigated), not of pretraining. With all labels and three
+training seeds, MAE + cross-scale is slightly ahead: tissue Dice +0.010 to +0.017 on the held-out subject (+0.002
+to +0.007 on the slab) with every seed, and nuclei Dice up to +0.03 and F1 up to +0.06 with seeds 12 and 14 but
+0.005-0.009 lower with seed 13. MAE alone lies in between. These gains are of the size of the training-seed spread
+from scratch (subject: tissue 0.909-0.917, nuclei 0.514-0.531, F1 0.267-0.301).
 
 ## Robustness
 
@@ -84,28 +97,29 @@ those that had (seen), mean of the per-group values and of the two held-out spli
 | stains YO (588 views) | from scratch | 0.890 | 0.957 | 0.408 | 0.600 |
 | stains YO (588 views) | MAE | 0.887 | 0.965 | 0.402 | 0.623 |
 | stains YO (588 views) | MAE + cross-scale | 0.885 | 0.962 | 0.387 | 0.643 |
-| all (reference) (2940 views) | from scratch | 0.912 | 0.947 | 0.378 | 0.522 |
-| all (reference) (2940 views) | MAE | 0.913 | 0.952 | 0.394 | 0.543 |
-| all (reference) (2940 views) | MAE + cross-scale | 0.914 | 0.960 | 0.394 | 0.553 |
+| all (reference) (2940 views) | from scratch | 0.906 | 0.949 | 0.380 | 0.525 |
+| all (reference) (2940 views) | MAE | 0.911 | 0.954 | 0.386 | 0.531 |
+| all (reference) (2940 views) | MAE + cross-scale | 0.915 | 0.957 | 0.386 | 0.537 |
 
 | labels from | init | tissue Dice, unseen levels (L3,L4,L5,L6) | tissue Dice, seen (L0,L1,L2) | nuclei Dice, unseen | nuclei Dice, seen |
 |---|---|---|---|---|---|
-| levels L0,L1,L2 (1260 views) | from scratch | 0.800 | 0.935 | - | 0.556 |
-| levels L0,L1,L2 (1260 views) | MAE | 0.809 | 0.947 | - | 0.563 |
-| levels L0,L1,L2 (1260 views) | MAE + cross-scale | 0.827 | 0.955 | - | 0.563 |
-| all (reference) (2940 views) | from scratch | 0.922 | 0.931 | - | 0.515 |
-| all (reference) (2940 views) | MAE | 0.922 | 0.938 | - | 0.534 |
-| all (reference) (2940 views) | MAE + cross-scale | 0.922 | 0.947 | - | 0.540 |
+| levels L0,L1,L2 (1260 views) | from scratch | 0.784 | 0.937 | - | 0.560 |
+| levels L0,L1,L2 (1260 views) | MAE | 0.804 | 0.946 | - | 0.560 |
+| levels L0,L1,L2 (1260 views) | MAE + cross-scale | 0.812 | 0.954 | - | 0.562 |
+| all (reference) (2940 views) | from scratch | 0.918 | 0.930 | - | 0.518 |
+| all (reference) (2940 views) | MAE | 0.922 | 0.937 | - | 0.523 |
+| all (reference) (2940 views) | MAE + cross-scale | 0.922 | 0.945 | - | 0.527 |
 <!-- /TRANSFER -->
 
-- **Cross-scale:** with labels from levels 0-2 only, MAE + cross-scale agrees better at the unseen levels 3-6
-  (0.827 against 0.800 from scratch; MAE 0.809), mostly at level 6 (0.75 / 0.77 against 0.67 / 0.65 on subject /
-  slab); with all labels the three inits tie (0.922). <!-- LVSEED --> The scale-consistency column of the sweep does
-  not improve with pretraining.
+- **Cross-scale: a small, repeatable gain.** With labels from levels 0-2 only, both pretrained bodies agree better
+  at the unseen levels 3-6 with both training seeds: 0.809 / 0.799 (MAE) and 0.827 / 0.798 (MAE + cross-scale)
+  against 0.800 / 0.768 from scratch (seeds 12 / 13), i.e. +0.01 to +0.03 tissue Dice. The cross-scale term adds
+  over MAE only with seed 12. With all labels the inits tie at levels 3-6. The scale-consistency column of the
+  sweep does not improve with pretraining.
 - **Cross-stain:** with labels from YO only, no init helps on the unseen stains LEC and NN (tissue Dice
   0.885-0.890; NN nuclei Dice 0.39-0.41).
-- **Contrast:** tissue Dice under #12's contrast perturbations is not better with pretraining (all labels:
-  0.853-0.856 / 0.864-0.909 against 0.870 / 0.924 from scratch; mixed at 10%).
+- **Contrast:** no consistent effect. Tissue Dice under #12's contrast perturbations moves by up to 0.09 between
+  training seeds of the same init and split (0.85-0.95 with all labels), more than between inits.
 
 ## Frozen encoder
 
@@ -113,10 +127,22 @@ Encoder frozen after initialization, decoder and heads trained (random encoder f
 whether the pretrained features carry segmentation-relevant information:
 
 <!-- FROZEN -->
-
+| labelled views | init, frozen part | tissue Dice | nuclei Dice | nuclei instance F1 |
+|---|---|---|---|---|
+| 29 (1%) | from scratch, enc frozen | 0.698 / 0.829 | 0.460 / 0.462 | 0.352 / 0.268 |
+| 29 (1%) | MAE, enc frozen | 0.747 / 0.846 | 0.489 / 0.489 | 0.400 / 0.321 |
+| 29 (1%) | MAE + cross-scale, enc frozen | 0.731 / 0.829 | 0.483 / 0.468 | 0.404 / 0.299 |
+| 294 (10%) | from scratch, enc frozen | 0.887 / 0.927 | 0.517 / 0.487 | 0.328 / 0.239 |
+| 294 (10%) | MAE, enc frozen | 0.915 / 0.928 | 0.556 / 0.513 | 0.432 / 0.304 |
+| 294 (10%) | MAE + cross-scale, enc frozen | 0.910 / 0.923 | 0.540 / 0.504 | 0.384 / 0.272 |
 <!-- /FROZEN -->
 
-<!-- FROZENTEXT -->
+The pretrained encoders do carry useful features. Frozen, they beat a frozen random encoder at both shares
+(nuclei Dice +0.01-0.04, F1 +0.03-0.10, tissue Dice up to +0.05 on the held-out subject and about equal on the
+slab; MAE best), and with 10% labels the frozen MAE encoder comes within 0.03 of training everything from scratch
+(same label seed: tissue 0.929 / 0.931, nuclei 0.578 / 0.539, F1 0.460 / 0.324). Training everything reaches the
+same point from a random start, so in the sweep the pretrained features bring no gain. Label seed 0, training seed
+12 only.
 
 ## Weights and configs
 
@@ -140,7 +166,8 @@ the tables and figure with `python -m hwseg.train.ssl_report groups RUN...` then
   `ZarrSSL`, unit-tested on synthetic strips) is implemented but was not run.
 - **Recipe.** Fine-tuning reused #12's from-scratch recipe (lr 2e-3, 3000 steps). A lower learning rate for the body,
   layer-wise decay or a shorter schedule may keep more of the pretrained features; not tried.
-- **Seeds.** Two label seeds at 1-10%, one at 30%; differences below the seed spread are noise.
+- **Seeds.** Two label seeds at 1-10% and one at 30%; three training seeds with all labels, two for the level
+  transfer and one elsewhere (stain transfer, frozen encoder). Differences below the seed spread are noise.
 - **Targets.** Agreement with rule-made targets rewards copying the rules. Pretraining may matter more against human
   labels, which do not exist yet; this study cannot say.
 - A first MAE run (`runs/ssl-mae-v1`, unstandardized target) only matched predicting each crop's mean and was stopped
