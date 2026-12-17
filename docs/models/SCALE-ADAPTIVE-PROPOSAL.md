@@ -18,7 +18,7 @@ yet.
 - **Candidate (b), built second:** a hybrid hierarchical 3-D transformer: C2's convolutional stages at full and half
   resolution, three transformer stages (overlapped patch merging, spatial-reduction attention, Mix-FFN) at in-plane
   strides 4-16, and C2's decoder. 5.6 M parameters, 34 GFLOPs per tile. A pure SegFormer is ruled out: it predicts at a
-  quarter of the in-plane resolution, too coarse for nuclei of 1-4 voxels.
+  quarter of the in-plane resolution, too coarse for nuclei 2-4 voxels across.
 - **Browser probe (onnxruntime-web 1.29, the version the demo pins), with a finding that also affects #12 and #15:**
   the WebGPU execution provider rejects 3-D `ConvTranspose` and grouped 3-D `Conv`, so #12's exported U-Net does not run
   on WebGPU as it stands. An exact rewrite (1x1x1 conv + 3-D pixel shuffle) fixes the U-Net family and a per-plane
@@ -111,13 +111,13 @@ level L+2 view (16x128x128, 4x extent) -> context U-Net, FiLM(log2 voxel + 2) ->
   reaches past a ~1 mm slab from level 3 on; (a3) levels L, L+1 and L+2, injected at stages 1 and 2, only if (a) beats C2.
 - **Interfaces that change.** The bank dataset returns the L+2 view of the same zoom stack. #16's `EvalModel` takes
   `fn(volume, voxel_um)`; (a) needs the stack's L+2 view as well (an adapter change in #16). In the browser the runtime
-  fetches a second box at L+2 per tile (1/64 of the voxels per unit of tissue). The context network depends only on L+2
+  fetches a second box at L+2 per tile, with as many voxels as the tile; neighboring tiles share most of it. The context network depends only on L+2
   data, so a later optimization can run it once per view and crop per tile (two ONNX graphs); start with one graph.
 
 ## 5. Candidate (b): hierarchical 3-D transformer
 
 - **Why hybrid.** SegFormer's patch embedding has stride 4 and its decoder predicts at a quarter of the input resolution.
-  At levels 0-1 a 5 um nucleus is 1-4 voxels across, so a quarter-resolution output cannot outline it. Swin-UNETR
+  At levels 0-1 a nucleus (about 5 um radius) is 2-4 voxels across, so a quarter-resolution output cannot outline it. Swin-UNETR
   (about 62 M parameters, 7^3 windows that do not fit a 16-plane z axis after two merges) is too large for the browser,
   and UNETR's 16^3 patches are coarser still. So (b) keeps convolutions where the voxels are many and uses attention
   where the tokens are few.
@@ -133,8 +133,8 @@ level L+2 view (16x128x128, 4x extent) -> context U-Net, FiLM(log2 voxel + 2) ->
 
 - **Blocks.** Pre-norm, spatial-reduction attention, Mix-FFN (linear 4x, per-plane depthwise 3x3 conv, GELU, linear;
   per-plane because WebGPU lacks grouped 3-D convs, section 6). No position embedding; the depthwise conv supplies
-  position, as in SegFormer, so any tile size works. FiLM on voxel size after each
-  stage, as in (a). Optional rank channel (section 3) as a second input channel.
+  position, as in SegFormer, so any tile size works. FiLM on voxel size after each stage, as in (a). Optional rank
+  channel (section 3) as a second input channel.
 - **Receptive field.** From stage 2 on, every token attends to the whole tile. C2's theoretical receptive field is
   already about 155 voxels in-plane (sum over its 3^3 convs and strides), more than the 128-voxel crop, and instance norm
   couples outputs to the whole tile. So at 16 x 128 x 128, (b) tests the architecture only; its context advantage needs
@@ -240,8 +240,8 @@ larger than C2-128's spread over three seeds, at least 0.03 in Dice or balanced 
   versions. Mitigation: a headless WebGPU smoke run of every exported graph in CI or #15's checks.
 - **Tile dependence and memory.** Instance norm and global attention depend on the tile; 128 MiB bindings cap the tile.
   Fixed tile size, tiling-consistency metric, and a default-limits run in the browser probe.
-- **Data size for a transformer.** 2940 training views (420 centers x 7 levels) is small; (b) may underfit or overfit. Mitigation: `val`
-  curves, #14's pretrained conv body for (b)'s stages 0-1, stronger augmentation.
+- **Data size for a transformer.** 2940 training views (420 centers x 7 levels) is small; (b) may underfit or overfit.
+  Mitigation: `val` curves, #14's pretrained conv body for (b)'s stages 0-1, stronger augmentation.
 - **Missing or empty context.** L+2 is absent for L of 5-6, sometimes chunkless, and past the slab in z for L of 3+.
   Context dropout, the `present` flag and the (a-thin) variant.
 - **FiLM and scale consistency.** Instance norm made C2's scale agreement partly structural; per-level FiLM codes can
