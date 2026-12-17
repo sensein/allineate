@@ -82,7 +82,7 @@ jobs:
         run: npm ci --ignore-scripts && npx playwright install --with-deps chromium
       - name: Assemble the site
         run: bash scripts/assemble_pages.sh "$RUNNER_TEMP/site"
-      - name: Smoke test (page, service worker, Python self-test, hello and blob demos, the stable hier_regions model)
+      - name: Smoke test (page, service worker, Python self-test, hello and blob demos, the stable hier_regions model on a small view)
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/smoke_test.mjs
       - name: Freehand tracing (drag on a panel, painted layer via the service worker, undo, export / reload, shared link)
