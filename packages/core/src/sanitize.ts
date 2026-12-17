@@ -351,13 +351,16 @@ export function classifySource(url: unknown, ctx: SourceContext): SourceClass {
   }
   if (u.username || u.password) return refused('credentials in the source URL');
   const fmt = formats[0] ?? null;
-  const v = fmt === 'precomputed' ? u.pathname.match(/\/virtual\/(slab|seg)\/([^/]+)\/?$/) : null;
+  // virtual/<kind>/<id>, or virtual/<page token>/<kind>/<id> once volumes are routed by page token (issue #73): the token is kept,
+  // and the page that opens the state points it at itself
+  const v = fmt === 'precomputed' ? u.pathname.match(/\/virtual\/(?:([0-9a-f]{32})\/)?(slab|seg)\/([^/]+)\/?$/) : null;
   if (v && !u.search && !u.hash) {
-    const id = v[2]!;
-    if (v[1] === 'slab') {
+    const id = v[3]!;
+    const at = (kind: string) => 'precomputed://' + new URL(`virtual/${v[1] ? v[1] + '/' : ''}${kind}/${id}`, ctx.site).href;
+    if (v[2] === 'slab') {
       const s = parseSlabId(id, ctx.zarrIds);
       if (!s) return refused(`the stitched slab ${short(id, 80)} names ids that are not DANDI zarrs this site lists`);
-      return { kind: 'slab', ids: s.ids, seams: s.seams, url: 'precomputed://' + new URL(`virtual/slab/${id}`, ctx.site).href };
+      return { kind: 'slab', ids: s.ids, seams: s.seams, url: at('slab') };
     }
     if (id.length > RUN_LIMITS.idChars) return refused(`a segmentation id of ${id.length} characters`);
     const { id: pid, stamp } = splitSegId(id);
@@ -371,7 +374,7 @@ export function classifySource(url: unknown, ctx: SourceContext): SourceClass {
     const src = runSource(params);
     const errs = checkRunParams(params, ctx, isObj(src) && Array.isArray(src.ids) ? ctx.levelsOf?.(src as unknown as ImageSource) : null);
     if (errs.length) return refused(`run parameters refused: ${errs.slice(0, 4).join('; ')}${errs.length > 4 ? '; ...' : ''}`);
-    return { kind: 'seg', id: pid, stamp, params: params as Obj, url: 'precomputed://' + new URL(`virtual/seg/${id}`, ctx.site).href };
+    return { kind: 'seg', id: pid, stamp, params: params as Obj, url: at('seg') };
   }
   if (u.hostname === DANDI_HOST && transport === 'https' && (fmt === null || ZARR_FORMATS.has(fmt))) {
     const z = u.pathname.match(/^\/zarr\/([0-9a-f-]{36})(?:\/[A-Za-z0-9_./-]*)?$/);
