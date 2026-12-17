@@ -3,11 +3,12 @@
 // as a virtual volume. Checks, through the sidebar channel manager:
 // - ?channels=NN opens YO + NN as two additive channel layers (green, magenta) whose shaders compile and whose volumes load;
 // - what Neuroglancer draws follows the channels (mean colour of the panel: mute NN removes magenta, solo NN removes green);
-// - slider and colour edits go to the live layers (no layer-list rebuild, the image is not reloaded);
-// - presets (fire, red-green, composite), solo / mute, blending;
+// - slider, colour and LUT edits go to the live layers (no layer-list rebuild, the image is not reloaded);
+// - presets (fire, red-green, composite), solo / mute, blending off and on;
 // - a model result (segmentation layer) is listed as an overlay with visibility and opacity;
 // - the state round trips through a shared link opened in a fresh browser profile (solo included);
-// - "make model input" swaps the first channel; strip mode uses the same strip of each stain; a single-stain view is unchanged.
+// - "make model input" swaps the first channel; strip mode uses the same strip of each stain, and its auto window reads the zarr
+//   strip directly; a single-stain view is unchanged.
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT, DSF (device scale factor of the screenshots, default 1), DOCS=1 (zoomed screenshots for
 // docs/user/CHANNELS.md; on by default with DSF >= 2), MODEL=1 (also run the stable hier_regions model for the overlay screenshot;
 // needs WebGPU, slow on SwiftShader).
@@ -207,6 +208,14 @@ const nc = { ...DFLT, ...im[1].shaderControls };
 check('auto window: NN gets a window and gamma from its own image',
   /auto window: [\d.]+\.\.[\d.]+, gamma/.test(autoMsg) && nc.lo < nc.hi && (nc.lo !== 4 || nc.hi !== 9),
   `${autoMsg} | ${JSON.stringify(nc)}`);
+// the LUT menu of one row: fire on NN alone, then colour again
+const fireOf = async () => (await images(A)).map((l) => ({ ...DFLT, ...l.shaderControls }).fire);
+await row(A, 'NN').locator('.ch-lut').selectOption('fire');
+const lutFire = await fireOf();
+await row(A, 'NN').locator('.ch-lut').selectOption('color');
+const lutBack = await fireOf();
+check('LUT menu: fire on NN alone, then colour again', lutFire[0] === false && lutFire[1] === true && lutBack.every((f) => f === false),
+  JSON.stringify({ lutFire, lutBack }));
 
 // ---- 4. presets and blending
 await A.page.click('#ch-presets [data-preset="fire"]');
@@ -227,6 +236,10 @@ await A.page.click('#ch-additive');
 im = await images(A);
 check('blending off: default (over) blending on every channel', im.every((l) => (l.blend || 'default') === 'default'),
   JSON.stringify(im.map((l) => l.blend)));
+await A.page.click('#ch-additive');
+im = await images(A);
+check('blending on again: additive on every channel', im.every((l) => l.blend === 'additive'), JSON.stringify(im.map((l) => l.blend)));
+await A.page.click('#ch-additive');
 await A.page.click('#ch-presets [data-preset="composite"]');
 im = await images(A);
 check('composite: palette colours, additive again',
@@ -345,6 +358,13 @@ const chunkOf = (l) => {
 check('strip mode: the same strip (chunk) of NN and YO',
   im.length === 2 && chunkOf(im[0])?.[1] === chunkOf(im[1])?.[1] && chunkOf(im[0])?.[0] === 'NN' && chunkOf(im[1])?.[0] === 'YO',
   JSON.stringify(im.map(chunkOf)));
+await A.page.evaluate(() => { document.getElementById('ch-status').textContent = ''; });
+await row(A, 'YO').locator('.ch-auto').click();
+await A.page.waitForFunction(autoDone, null, { timeout: 120000 }).catch(() => {});
+const stripMsg = await A.page.textContent('#ch-status');
+const yc = { ...DFLT, ...(await images(A))[1].shaderControls }, sm = stripMsg.match(/auto window: ([\d.]+)\.\.([\d.]+), gamma ([\d.]+)/);
+check('strip mode: auto window reads the YO strip (zarr) in view and sets what it reports',
+  !!sm && yc.lo < yc.hi && [yc.lo, yc.hi, yc.gamma].map((v) => v.toFixed(2)).join() === sm.slice(1).join(), `${stripMsg} | ${JSON.stringify(yc)}`);
 await A.page.close(); await ctxA.close();
 
 // ---- 9. a single-stain view is as before

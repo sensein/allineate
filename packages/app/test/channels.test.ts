@@ -429,3 +429,146 @@ describe('automatic window', () => {
     expect(channelVolume(seg)).toBeNull();
   });
 });
+
+// Branches the cases above leave out (found with v8 coverage): controls without defaults, a custom shader that must survive
+// every patch, layers and overlays the state does not know, missing or bad entries in links, and acquisition ordering.
+describe('edge cases', () => {
+  const custom = (): ImageLayerSpec => ({
+    type: 'image',
+    name: 'mine',
+    shader: '#uicontrol float lo slider(min=0, max=12)\nvoid main() { emitGrayscale(1.0); }',
+    shaderControls: { lo: 2 },
+    opacity: 0.4,
+  });
+  it('control defaults: quoted strings, true and false, numbers; controls without a default are left out', () => {
+    const sh = [
+      '#uicontrol vec3 tint color(default="#00ff00")',
+      '#uicontrol bool on checkbox(default=true)',
+      '#uicontrol bool off checkbox(default=false)',
+      '#uicontrol float w slider(min=0, max=1, default=0.25)',
+      '#uicontrol float nodef slider(min=0, max=1)',
+      '#uicontrol invlerp range',
+      'void main() {}',
+    ].join('\n');
+    expect(controlDefaults(sh)).toEqual({ tint: '#00ff00', on: true, off: false, w: 0.25 });
+  });
+  it('a layer without a shader is a custom channel with the default window', () => {
+    expect(channelFromLayer({ type: 'image', name: 'raw', opacity: 0.8 })).toMatchObject({
+      kind: 'custom',
+      color: '#ffffff',
+      lo: 4,
+      hi: 9,
+      opacity: 0.8,
+    });
+  });
+  it('a custom-shader channel keeps its shader and controls through every patch and preset', () => {
+    const s = channelState([nnLayer(), custom()], { stainOf });
+    expect(s.channels[1]).toMatchObject({ kind: 'custom', lo: 2, opacity: 0.4 });
+    const full = layerPatches(null, s).find((p) => p.layer === 'mine')!.patch;
+    expect(full).toEqual({ visible: true, opacity: 0.4, blend: 'additive' });
+    for (const p of ['grey', 'fire', 'red-green', 'composite'] as const) {
+      const next = applyPreset(setSolo(s, 'mine'), p);
+      const mine = layerPatches(s, next).find((q) => q.layer === 'mine')?.patch ?? {};
+      expect(Object.keys(mine).filter((k) => k.startsWith('shader'))).toEqual([]);
+      expect(applyChannelState([nnLayer(), custom()], next)[1]).toMatchObject({ shader: custom().shader, shaderControls: { lo: 2 } });
+    }
+  });
+  it('layers that are not channels or overlays are left as they are', () => {
+    const notes: LayerSpec = { type: 'annotation', name: 'hwseg notes', source: 'local://annotations' };
+    const layers = [...two(), notes];
+    const s = setBlend(channelState(layers, { stainOf }), 'default');
+    const out = applyChannelState(layers, s);
+    expect(out[3]).toBe(notes);
+    expect(out[0]).toMatchObject({ blend: 'default' });
+    expect(setBlend(s, 'additive' as const).blend).toBe('additive');
+    expect(setBlend(s, 'screen' as never).blend).toBe('default');
+  });
+  it('overlays: Neuroglancer opacity when the layer has none; an edit touches only its overlay and ignores bad numbers', () => {
+    const segB: LayerSpec = { type: 'segmentation', name: 'hwseg b', source: 'precomputed://http://h/virtual/seg/b', visible: false };
+    const s = channelState([...two(), segB], { stainOf });
+    expect(s.overlays[1]).toEqual({ layer: 'hwseg b', visible: false, opacity: 0.5 });
+    const e = setOverlay(s, 'hwseg b', { visible: true });
+    expect(e.overlays).toEqual([s.overlays[0], { layer: 'hwseg b', visible: true, opacity: 0.5 }]);
+    expect(setOverlay(s, 'hwseg b', { opacity: Number.NaN }).overlays[1]!.opacity).toBe(0.5);
+    expect(setOverlay(s, 'no such overlay', { visible: true })).toEqual(s);
+  });
+  it('memory: none for no state; a channel the memory does not know comes back shown', () => {
+    expect(memoryOf(null)).toBeNull();
+    expect(memoryOf(undefined)).toBeNull();
+    const v = viewer(two());
+    const s = channelState(v.layers, { stainOf });
+    const solo = setSolo(setMuted(s, 'YO slab (2 strips, stitched)', true), 'NN slab (2 strips, stitched)');
+    v.apply(s, solo);
+    const back = channelState(v.layers, { stainOf, memory: { solo: solo.solo, visible: {}, preset: null } });
+    expect(back.solo).toBe('NN slab (2 strips, stitched)');
+    expect(back.channels.map((c) => c.visible)).toEqual([true, true]);
+  });
+  it('the active channel is the first one when none is shown', () => {
+    const s = channelState(two(), { stainOf });
+    const none = setMuted(setMuted(s, 'YO slab (2 strips, stitched)', true), 'NN slab (2 strips, stitched)', true);
+    expect(activeChannel(none)!.stain).toBe('YO');
+    expect(activeChannel(setMuted(s, 'YO slab (2 strips, stitched)', true))!.stain).toBe('NN');
+    expect(activeChannel(channelState([seg]))).toBeUndefined();
+  });
+  it('asChannelLayer: a channel layer keeps its LUT and opacity, a bad colour becomes white, no stain keeps the name', () => {
+    const fire = { ...nnLayer(), name: 'slab (2 strips, stitched)', shaderControls: { fire: true, lo: 3 }, opacity: 0.6 };
+    const l = asChannelLayer(fire, '', 'not a colour');
+    expect(l).toMatchObject({ name: 'slab (2 strips, stitched)', opacity: 0.6, blend: 'additive' });
+    expect(l.shaderControls).toMatchObject({ color: '#ffffff', fire: true, lo: 3 });
+    expect(asChannelLayer(fire, 'NN', '#0f0')).toMatchObject({
+      name: 'NN slab (2 strips, stitched)',
+      shaderControls: { color: '#00ff00' },
+    });
+  });
+  it('links: plain and custom kinds are kept, overlays must be a list of named, distinct layers', () => {
+    const p = parseChannelState({
+      v: 1,
+      blend: 'additive',
+      solo: 'b',
+      preset: 'fire',
+      channels: [
+        { layer: 'a', kind: 'plain', stain: 'YO' },
+        { layer: 'b', kind: 'custom', stain: 'x'.repeat(41) },
+      ],
+      overlays: [null, { layer: 'o' }, { layer: 'o', visible: false }, { layer: 7 }],
+    })!;
+    expect(p.channels.map((c) => [c.layer, c.kind, c.stain])).toEqual([
+      ['a', 'plain', 'YO'],
+      ['b', 'custom', ''],
+    ]);
+    expect(p).toMatchObject({ blend: 'additive', solo: 'b', preset: 'fire' });
+    expect(p.overlays).toEqual([{ layer: 'o', visible: true, opacity: 0.5 }]);
+    expect(parseChannelState({ v: 1, channels: [], overlays: { layer: 'o' } })!.overlays).toEqual([]);
+    expect(parseChannelState('{"v":1,"channels":[]}')).toBeNull();
+    const many = Array.from({ length: 20 }, (_, i) => ({ layer: `c${i}` }));
+    expect(parseChannelState({ v: 1, channels: many })!.channels).toHaveLength(16);
+  });
+  it('acquisitions: stains outside the order come last, by name; at most 16 channel stains from a link', () => {
+    const row = (stain: string, chunk = 1): AssetRow => ({
+      zarr: `${stain}-${chunk}`,
+      sub: 'MITU01',
+      session: 's1',
+      sample: '90',
+      stain,
+      chunk,
+    });
+    const got = acquisitionStains(
+      [row('NN'), row('CR'), row('LEC'), row('AB'), row('YO')],
+      { sub: 'MITU01', sample: '90', session: 's1' },
+      'LEC',
+      ['YO', 'NN'],
+    );
+    expect(got.map((g) => g.stain)).toEqual(['LEC', 'YO', 'NN', 'AB', 'CR']);
+    expect(acquisitionStains([row('NN')], { sub: 'MITU02', sample: '90', session: 's1' }, 'NN')).toEqual([]);
+    const known = Array.from({ length: 20 }, (_, i) => `S${i}`);
+    expect(parseStainList(known.join('+'), known)).toEqual(known.slice(0, 16));
+    expect(parseStainList(' NN  YO ', ['YO', 'NN'])).toEqual(['NN', 'YO']);
+  });
+  it('automatic window: values that are not numbers are outside the data', () => {
+    const v = new Float32Array(4000);
+    for (let i = 0; i < v.length; i++) v[i] = 5 + (4 * i) / v.length;
+    const withNaN = Float32Array.from([...v, ...new Float32Array(4000).fill(Number.NaN)]);
+    expect(autoWindow(withNaN)).toEqual(autoWindow(v));
+    expect(autoWindow(v, { floor: 20 })).toBeNull();
+  });
+});
