@@ -279,10 +279,10 @@ class SSLNet(nn.Module):
     L2-normalised. The body's state-dict keys are ``body.<unet3d key>``, which ``load_init`` maps back."""
 
     def __init__(self, width=16, depth=5, max_width=256, spacing_input=False, strides=(), patch=(16, 64, 64),
-                 proj_dim=128, contrast=True):
+                 proj_dim=128, contrast=True, norm="instance"):
         super().__init__()
         self.body = MD.UNet3D(n_classes=1, width=width, depth=depth, max_width=max_width, spacing_input=spacing_input,
-                              heads=("tissue",), strides=strides, patch=patch)
+                              heads=("tissue",), strides=strides, patch=patch, norm=norm)
         self.body.out = nn.ModuleDict()
         w = self.body.widths
         self.recon = nn.Conv3d(w[0], 1, 1)

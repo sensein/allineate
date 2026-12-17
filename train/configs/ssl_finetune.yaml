@@ -1,5 +1,5 @@
-# Fine-tuning recipe of the label-efficiency study (issue #14). Identical to unet_baseline.yaml (#12): same targets,
-# augmentation, model, optimizer and 3000 steps, and the same config hash. Each run adds
+# Fine-tuning recipe of the label-efficiency study (issue #14). Identical to unet_baseline_v1.yaml (#12's first recipe):
+# same targets, augmentation, model, optimizer and 3000 steps, and the same config hash (bc6ab0a1ea05). Each run adds
 #   init.checkpoint=RUN_DIR/checkpoints/ckpt-XXXXXXX.pt   a pretrained body from ssl_mae.yaml / ssl_mae_xscale.yaml
 #                                                          (leave it out for the from-scratch control)
 #   data.label_subset.fraction=0.01 ... 1.0               the share of training views that keep their labels
