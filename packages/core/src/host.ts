@@ -40,12 +40,18 @@ export interface VolumeProvider {
   chunk(scale: ScaleInfo, box: Box3, info: PrecomputedInfo): Promise<ArrayBufferView>;
 }
 
+/** A page's claim on a volume: its rank, and whether it is blocked (shows the volume, may not compute it yet). */
+export interface VolumeClaim {
+  rank: ClaimRank;
+  blocked?: boolean;
+}
+
 /** What a page can serve. */
 export interface HostBackend {
   /** the provider of a volume, or null when this page cannot serve it (-> 404) */
   provider(which: VolumeKind, id: string): VolumeProvider | null;
-  /** how well this page can serve a volume (see ClaimRank) */
-  claim(which: VolumeKind, id: string): ClaimRank;
+  /** how well this page can serve a volume (see ClaimRank; a VolumeClaim also says whether the page is blocked) */
+  claim(which: VolumeKind, id: string): ClaimRank | VolumeClaim;
 }
 
 export interface HostOptions {
@@ -101,18 +107,20 @@ export class VolumeHost {
   }
 
   claimReply(which: VolumeKind, id: string): ClaimReply {
-    let rank: ClaimRank;
+    let c: VolumeClaim;
     try {
-      rank = this.backend.claim(which, id);
+      const r = this.backend.claim(which, id);
+      c = typeof r === 'number' ? { rank: r } : r;
     } catch {
-      rank = CLAIM.none;
+      c = { rank: CLAIM.none };
     }
     return {
       kind: 'hw-claim-reply',
       v: PROTOCOL_VERSION,
-      rank,
+      rank: c.rank,
       visible: this.options.visible?.() ?? true,
       focused: this.options.focused?.() ?? false,
+      ...(c.blocked ? { blocked: true } : {}),
     };
   }
 

@@ -52,11 +52,11 @@ const segStore = new SegmentationStore({
   onRegenerate: (id, P) => { if (P.kind === 'py') say('python: segmentation requested -> starting regeneration'); },
   render: (P, b, g) => (P.kind === 'trace' ? traceServe(P, b[0], b[1], b[2], b[3], b[4], b[5], g.vo) : null),
   displayed: () => (core ? sourceUrls(core.layers()) : []),                    // results of layers in the view are never dropped
+  sessionLabels: (P) => (P.kind === 'trace' ? !!traceApi && traceApi.info().doc === P.doc : null),   // painted labels: claimed for the exact stamped URL only
 }, SITE);
 const putSeg = (P, blocks) => segStore.put(P, blocks);                         // register a freshly computed segmentation and return its layer source URL
 // voxel_offset in the info is round(off / f); the source transform adds the fractional rest, so the layer sits exactly on the image
 const segSource = (url, off, level, z) => { const t = fractionalTransform(off, 2 ** level, z.levels[level].sp); return t ? { url, transform: t } : url; };
-const tracedHere = (id) => { try { const P = SegmentationStore.paramsOf(id); return P.kind === 'trace' && !!traceApi && traceApi.info().doc === P.doc; } catch (e) { return false; } };
 const segLayer = (name, source, extra = {}) => coreSegLayer(name, source, segAlpha, extra);
 // other volumes registered by code on this page (tests, future label stores): served as they are, claimed as held here
 const registered = new Map();
@@ -69,14 +69,22 @@ window.addEventListener('error', (e) => { if (/ng-hook\.js|trace(-ui)?\.js/.test
 window.addEventListener('unhandledrejection', (e) => { if (/ng-hook\.js/.test(String((e.reason && e.reason.stack) || ''))) startFailed(new Error(String((e.reason && e.reason.message) || e.reason))); });
 const volumeHost = new VolumeHost({
   provider: (which, id) => registered.get(`${which}:${id.split('.')[0]}`) || (which === 'slab' ? slabProvider(() => { const a = slabArgs(id); return getSlab(a.ids, a.seams); }) : segStore.provider(id)),
-  claim: (which, id) => claimRank(which, id, {
-    holds: registered.has(`${which}:${id.split('.')[0]}`) || (which === 'seg' ? segStore.holds(id) || tracedHere(id) : slabs.has(slabKey(slabArgs(id).ids, slabArgs(id).seams))),
-    urls: core ? sourceUrls(core.layers()) : [], canCompute: which === 'slab' }),
+  claim: (which, id) => {                                                       // computed segmentations: held > shown (blocked while waiting for approval); painted: exact URL
+    const urls = core ? sourceUrls(core.layers()) : [];
+    if (registered.has(`${which}:${id.split('.')[0]}`)) return claimRank(which, id, { holds: true, urls, canCompute: false });
+    if (which === 'seg') return segStore.claim(id, urls);
+    return claimRank(which, id, { holds: slabs.has(slabKey(slabArgs(id).ids, slabArgs(id).seams)), urls, canCompute: true });
+  },
 }, { onError: (m) => say(m), visible: () => document.visibilityState === 'visible', focused: () => document.hasFocus(),
   ready: hookStarted, readyTimeoutMs: HOOK_WAIT });
 if ('serviceWorker' in navigator) {
-  // requests for volumes this page owns; a failure the worker saw elsewhere is shown here when this page displays that volume
-  volumeHost.listen(navigator.serviceWorker, (n) => { if (core && sourceUrlsHave(sourceUrls(core.layers()), n.which, n.id)) say('virtual volume request failed: ' + String(n.message).slice(0, 300)); });
+  // requests for volumes this page owns; a failure the worker saw elsewhere is shown here when this page displays that exact volume.
+  // A 403 elsewhere (a link's Python waiting for approval) asks for approval here too when this page shows that layer and may not run it either.
+  volumeHost.listen(navigator.serviceWorker, (n) => {
+    if (!core) return; const urls = sourceUrls(core.layers());
+    if (n.status === 403) { if (n.which === 'seg' && sourceUrlsHave(urls, n.which, n.id)) segStore.noteRefused(n.id); return; }
+    if (sourceUrlsHave(urls, n.which, n.id, true)) say('virtual volume request failed: ' + String(n.message).slice(0, 300));
+  });
   // a shared link opened directly: the first load is not controlled yet, so reload once (registerVolumeWorker)
   registerVolumeWorker(navigator.serviceWorker, new URL('sw.js', import.meta.url).href, {
     // the state in the hash may be URI-encoded (the shell and shared links encode it)

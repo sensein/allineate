@@ -8,7 +8,14 @@ function isClaimReply(x) {
 }
 function pickOwner(cands, requesterId) {
   let best = null;
-  const score = (c) => [c.rank, c.clientId === requesterId ? 1 : 0, c.visible ? 1 : 0, c.focused ? 1 : 0, -c.order];
+  const score = (c) => [
+    c.blocked ? 0 : 1,
+    c.rank,
+    c.clientId === requesterId ? 1 : 0,
+    c.visible ? 1 : 0,
+    c.focused ? 1 : 0,
+    -c.order
+  ];
   for (const c of cands) {
     if (c.rank <= 0) continue;
     if (!best) {
@@ -36,13 +43,6 @@ function parseVirtualPath(pathname) {
   } catch {
     return null;
   }
-}
-function volumeKey(which, id) {
-  return which + ":" + (which === "seg" ? splitSegId(id).id : id);
-}
-function splitSegId(idFull) {
-  const i = idFull.indexOf(".");
-  return i < 0 ? { id: idFull, stamp: null } : { id: idFull.slice(0, i), stamp: idFull.slice(i + 1) };
 }
 var BYTES = { uint8: 1, uint16: 2, uint32: 4, uint64: 8, float32: 4 };
 var bytesPerVoxel = (t) => BYTES[t];
@@ -148,22 +148,23 @@ var DEFAULT_ROUTER_OPTIONS = {
 var short = (id) => id.length > 24 ? id.slice(0, 12) + "..." + id.slice(-8) : id;
 function createRouter(env2, options = {}) {
   const o = { ...DEFAULT_ROUTER_OPTIONS, ...options };
-  const owners = /* @__PURE__ */ new Map();
+  const owners = new Lru(1024);
+  const ownerKey = (req) => `${req.which}:${req.id}`;
   const infos = new Lru(64);
   const hosts = /* @__PURE__ */ new Set();
   async function claimRound(req, requesterId) {
     const clients = (await env2.windows()).filter((c) => hosts.has(c.id) || o.isHookPage(c.url));
     const msg = { kind: "hw-claim", v: PROTOCOL_VERSION, which: req.which, id: req.id };
-    let silent = 0;
+    const silent = [];
     const cands = await Promise.all(
       clients.map(async (c, order) => {
         try {
           const r = await env2.ask(c, msg, o.claimTimeoutMs);
           if (!isClaimReply(r)) return null;
           hosts.add(c.id);
-          return { clientId: c.id, rank: r.rank, visible: !!r.visible, focused: !!r.focused, order };
+          return { clientId: c.id, rank: r.rank, visible: !!r.visible, focused: !!r.focused, order, blocked: !!r.blocked };
         } catch {
-          silent++;
+          silent.push(c);
           return null;
         }
       })
@@ -178,7 +179,7 @@ function createRouter(env2, options = {}) {
     };
   }
   async function findOwner(req, requesterId) {
-    const key = volumeKey(req.which, req.id);
+    const key = ownerKey(req);
     const cached = owners.get(key);
     if (cached) {
       const c = await env2.get(cached);
@@ -189,11 +190,11 @@ function createRouter(env2, options = {}) {
     for (; ; ) {
       const { owner, silent, clients } = await claimRound(req, requesterId);
       if (owner) {
-        owners.set(key, owner.clientId);
+        if (!owner.blocked) owners.set(key, owner.clientId);
         return clients.find((c) => c.id === owner.clientId) ?? await env2.get(owner.clientId) ?? null;
       }
       const waited = env2.now() - t0;
-      if (waited >= (silent ? o.waitForBusyMs : o.waitForOwnerMs)) return null;
+      if (waited >= (silent.length ? o.waitForBusyMs : o.waitForOwnerMs)) return null;
       await env2.sleep(o.retryMs);
     }
   }
@@ -225,7 +226,7 @@ function createRouter(env2, options = {}) {
     return box ? expectedBytes(box, info) : null;
   }
   async function route(req, requesterId) {
-    const key = volumeKey(req.which, req.id);
+    const key = ownerKey(req);
     for (let attempt = 0; attempt < 2; attempt++) {
       const owner = await findOwner(req, requesterId);
       if (!owner) {
@@ -254,7 +255,8 @@ function createRouter(env2, options = {}) {
         owners.delete(key);
         continue;
       }
-      if (r.status >= 400 && r.status !== 403) await notify(req, r, owner.id);
+      if (r.status === 403) owners.delete(key);
+      if (r.status >= 400) await notify(req, r, owner.id);
       if (req.path === "info" && r.status === 200) {
         try {
           infos.set(req.which + ":" + req.id, JSON.parse(new TextDecoder().decode(r.body)));
@@ -266,7 +268,7 @@ function createRouter(env2, options = {}) {
     }
     return errorReply(503, `virtual volume ${req.which} ${short(req.id)}: no page holds it any more`);
   }
-  return { route, ownerOf: (req) => owners.get(volumeKey(req.which, req.id)) };
+  return { route, ownerOf: (req) => owners.get(ownerKey(req)) };
 }
 
 // packages/core/src/sw.ts

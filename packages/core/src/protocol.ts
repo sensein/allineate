@@ -26,6 +26,11 @@ export interface ClaimReply {
   rank: ClaimRank;
   visible: boolean;
   focused: boolean;
+  /**
+   * the page shows the volume but may not compute it yet (a link's Python code waiting for the person's approval): it is
+   * picked only when no other page can serve the volume, and then answers 403 and asks for approval
+   */
+  blocked?: boolean;
 }
 /** worker -> page: serve this request (answered on the transferred port with a VolumeReply). `ids` is the volume id. */
 export interface ServeRequest {
@@ -58,16 +63,25 @@ export interface Candidate {
   visible: boolean;
   focused: boolean;
   order: number;
+  blocked?: boolean;
 }
 
 /**
- * The page that should answer: the best claim wins (holds > in its layer list > can compute); among equal claims the page
- * that made the request (when it is a window: a direct fetch), then a visible one, then a focused one, then list order.
- * Pages that cannot serve the volume (rank 0) are never picked.
+ * The page that should answer: a page that may compute the volume before one that is blocked (waiting for approval), then
+ * the best claim (holds > in its layer list > can compute); among equal claims the page that made the request (when it is
+ * a window: a direct fetch), then a visible one, then a focused one, then list order. Pages that cannot serve the volume
+ * (rank 0) are never picked.
  */
 export function pickOwner(cands: readonly Candidate[], requesterId?: string | null): Candidate | null {
   let best: Candidate | null = null;
-  const score = (c: Candidate) => [c.rank, c.clientId === requesterId ? 1 : 0, c.visible ? 1 : 0, c.focused ? 1 : 0, -c.order];
+  const score = (c: Candidate) => [
+    c.blocked ? 0 : 1,
+    c.rank,
+    c.clientId === requesterId ? 1 : 0,
+    c.visible ? 1 : 0,
+    c.focused ? 1 : 0,
+    -c.order,
+  ];
   for (const c of cands) {
     if (c.rank <= 0) continue;
     if (!best) {

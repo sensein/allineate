@@ -2,7 +2,8 @@
 // (model, level, box, z slab, exposure, image source, or Python code and view) as its volume id, so whoever opens a shared
 // link recomputes it on demand and nothing has to be uploaded. This is the stable interface for that: the page supplies
 // how to compute a run (SegBackend), the store keeps results (cache policy in volumes.ts), names volumes and serves them.
-import { VolumeError, type VolumeProvider } from './host.js';
+import { VolumeError, type VolumeClaim, type VolumeProvider } from './host.js';
+import { CLAIM } from './protocol.js';
 import {
   CACHE_POLICY,
   Lru,
@@ -10,6 +11,7 @@ import {
   decodeParams,
   encodeParams,
   segInfo,
+  sourceUrlsHave,
   splitSegId,
   volumeIdOf,
   volumeSourceUrl,
@@ -46,6 +48,13 @@ export interface SegBackend<P extends SegParams = SegParams> {
    * view with more segmentation layers than that would otherwise recompute them, and re-run Python, on every pan)
    */
   displayed?(): Iterable<string>;
+  /**
+   * kinds whose labels live in the page session (painted labels, see `render`): whether this page holds the labels of
+   * `params`, or null for a kind that is computed from its parameters. A volume of such a kind is claimed only for the exact
+   * stamped URL in the page's layer list (a stamp names one page's revision), so two pages painting the same document
+   * never answer for each other.
+   */
+  sessionLabels?(params: P): boolean | null;
 }
 
 export class SegmentationStore<P extends SegParams = SegParams> {
@@ -102,6 +111,59 @@ export class SegmentationStore<P extends SegParams = SegParams> {
     return this.results.has(splitSegId(idFull).id);
   }
 
+  /** Whether this page may not compute the volume yet (`allowed` says no) and does not hold it. */
+  blocked(idFull: string): boolean {
+    if (this.holds(idFull) || !this.backend.allowed) return false;
+    try {
+      return !this.backend.allowed(splitSegId(idFull).id, SegmentationStore.paramsOf<P>(idFull));
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * A request for this volume was refused for want of approval (here, or in another page that shows it): if this page may
+   * not compute it either, ask its person too (`onBlocked`, which asks once). Returns whether it did.
+   */
+  noteRefused(idFull: string): boolean {
+    if (!this.blocked(idFull)) return false;
+    this.backend.onBlocked?.(splitSegId(idFull).id, SegmentationStore.paramsOf<P>(idFull));
+    return true;
+  }
+
+  /**
+   * This page's claim on a segmentation volume, given the source URLs of its layers. Computed kinds: holds the result >
+   * shows it (any stamp; blocked while it waits for approval) > none. Painted kinds (`sessionLabels`): only the exact
+   * stamped URL counts: holds when this page holds those labels, in its layers when it would rebuild them from the link.
+   */
+  claim(idFull: string, urls: readonly string[]): VolumeClaim {
+    let P: P;
+    try {
+      P = SegmentationStore.paramsOf<P>(idFull);
+    } catch {
+      return { rank: CLAIM.none };
+    }
+    const own = this.backend.sessionLabels?.(P) ?? null;
+    if (own !== null) return { rank: sourceUrlsHave(urls, 'seg', idFull, true) ? (own ? CLAIM.holds : CLAIM.inLayers) : CLAIM.none };
+    if (this.holds(idFull)) return { rank: CLAIM.holds };
+    if (!sourceUrlsHave(urls, 'seg', idFull)) return { rank: CLAIM.none };
+    return this.blocked(idFull) ? { rank: CLAIM.inLayers, blocked: true } : { rank: CLAIM.inLayers };
+  }
+
+  /**
+   * 421 (not here) when this page neither holds nor shows the volume: the worker then asks the other pages again. Only when
+   * the page lists its layers (`displayed`); painted kinds are served while the page holds their labels or shows the URL.
+   */
+  private checkHere(idFull: string, P: P): void {
+    if (!this.backend.displayed) return;
+    const own = this.backend.sessionLabels?.(P) ?? null;
+    const here =
+      own === null
+        ? this.holds(idFull) || this.displayedIds().has(splitSegId(idFull).id)
+        : own || sourceUrlsHave([...this.backend.displayed()], 'seg', idFull, true);
+    if (!here) throw new VolumeError(421, 'this page neither holds nor shows this segmentation volume');
+  }
+
   /** Drop results (all, or one volume id) so the next request recomputes them. Returns the ids dropped. */
   invalidate(only: string | null = null): string[] {
     const ids = this.results.keys().filter((id) => !only || id === only);
@@ -149,9 +211,14 @@ export class SegmentationStore<P extends SegParams = SegParams> {
   provider(idFull: string): VolumeProvider {
     const { id } = splitSegId(idFull);
     return {
-      info: async () => segInfo(await this.geometry(id, this.params(id))),
+      info: async () => {
+        const P = this.params(id);
+        this.checkHere(idFull, P);
+        return segInfo(await this.geometry(id, P));
+      },
       chunk: async (_scale, box) => {
         const P = this.params(id);
+        this.checkHere(idFull, P);
         const g = await this.geometry(id, P);
         const own = this.backend.render ? await this.backend.render(P, box, g) : null;
         if (own) return own;

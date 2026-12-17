@@ -54,12 +54,12 @@ export function volumeIdOf(url: string): { which: VolumeKind; id: string } | nul
   return m ? { which: m[1] as VolumeKind, id: m[2] ?? '' } : null;
 }
 
-/** Whether any of these source URLs reads the given virtual volume (whatever its stamp). */
-export function sourceUrlsHave(urls: readonly string[], which: VolumeKind, id: string): boolean {
+/** Whether any of these source URLs reads the given virtual volume (whatever its stamp, or with this exact stamp). */
+export function sourceUrlsHave(urls: readonly string[], which: VolumeKind, id: string, exact = false): boolean {
   const key = volumeKey(which, id);
   return urls.some((u) => {
     const v = volumeIdOf(u);
-    return !!v && volumeKey(v.which, v.id) === key;
+    return !!v && (exact ? v.which === which && v.id === id : volumeKey(v.which, v.id) === key);
   });
 }
 

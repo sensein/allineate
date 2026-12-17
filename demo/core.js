@@ -149,11 +149,11 @@ function volumeIdOf(url) {
   const m = url.match(/virtual\/(slab|seg)\/([^/?#]+)/);
   return m ? { which: m[1], id: m[2] ?? "" } : null;
 }
-function sourceUrlsHave(urls, which, id) {
+function sourceUrlsHave(urls, which, id, exact = false) {
   const key = volumeKey(which, id);
   return urls.some((u) => {
     const v = volumeIdOf(u);
-    return !!v && volumeKey(v.which, v.id) === key;
+    return !!v && (exact ? v.which === which && v.id === id : volumeKey(v.which, v.id) === key);
   });
 }
 function bytesToBinary(b) {
@@ -329,7 +329,14 @@ function isClaimReply(x) {
 }
 function pickOwner(cands, requesterId) {
   let best = null;
-  const score = (c) => [c.rank, c.clientId === requesterId ? 1 : 0, c.visible ? 1 : 0, c.focused ? 1 : 0, -c.order];
+  const score = (c) => [
+    c.blocked ? 0 : 1,
+    c.rank,
+    c.clientId === requesterId ? 1 : 0,
+    c.visible ? 1 : 0,
+    c.focused ? 1 : 0,
+    -c.order
+  ];
   for (const c of cands) {
     if (c.rank <= 0) continue;
     if (!best) {
@@ -372,18 +379,20 @@ var VolumeHost = class {
     return s;
   }
   claimReply(which, id) {
-    let rank;
+    let c;
     try {
-      rank = this.backend.claim(which, id);
+      const r = this.backend.claim(which, id);
+      c = typeof r === "number" ? { rank: r } : r;
     } catch {
-      rank = CLAIM.none;
+      c = { rank: CLAIM.none };
     }
     return {
       kind: "hw-claim-reply",
       v: PROTOCOL_VERSION,
-      rank,
+      rank: c.rank,
       visible: this.options.visible?.() ?? true,
-      focused: this.options.focused?.() ?? false
+      focused: this.options.focused?.() ?? false,
+      ...c.blocked ? { blocked: true } : {}
     };
   }
   /** Forget cached `info` (all, or one volume id prefix), e.g. after the segmentation results were dropped. */
@@ -542,6 +551,52 @@ var SegmentationStore = class _SegmentationStore {
   holds(idFull) {
     return this.results.has(splitSegId(idFull).id);
   }
+  /** Whether this page may not compute the volume yet (`allowed` says no) and does not hold it. */
+  blocked(idFull) {
+    if (this.holds(idFull) || !this.backend.allowed) return false;
+    try {
+      return !this.backend.allowed(splitSegId(idFull).id, _SegmentationStore.paramsOf(idFull));
+    } catch {
+      return false;
+    }
+  }
+  /**
+   * A request for this volume was refused for want of approval (here, or in another page that shows it): if this page may
+   * not compute it either, ask its person too (`onBlocked`, which asks once). Returns whether it did.
+   */
+  noteRefused(idFull) {
+    if (!this.blocked(idFull)) return false;
+    this.backend.onBlocked?.(splitSegId(idFull).id, _SegmentationStore.paramsOf(idFull));
+    return true;
+  }
+  /**
+   * This page's claim on a segmentation volume, given the source URLs of its layers. Computed kinds: holds the result >
+   * shows it (any stamp; blocked while it waits for approval) > none. Painted kinds (`sessionLabels`): only the exact
+   * stamped URL counts: holds when this page holds those labels, in its layers when it would rebuild them from the link.
+   */
+  claim(idFull, urls) {
+    let P;
+    try {
+      P = _SegmentationStore.paramsOf(idFull);
+    } catch {
+      return { rank: CLAIM.none };
+    }
+    const own = this.backend.sessionLabels?.(P) ?? null;
+    if (own !== null) return { rank: sourceUrlsHave(urls, "seg", idFull, true) ? own ? CLAIM.holds : CLAIM.inLayers : CLAIM.none };
+    if (this.holds(idFull)) return { rank: CLAIM.holds };
+    if (!sourceUrlsHave(urls, "seg", idFull)) return { rank: CLAIM.none };
+    return this.blocked(idFull) ? { rank: CLAIM.inLayers, blocked: true } : { rank: CLAIM.inLayers };
+  }
+  /**
+   * 421 (not here) when this page neither holds nor shows the volume: the worker then asks the other pages again. Only when
+   * the page lists its layers (`displayed`); painted kinds are served while the page holds their labels or shows the URL.
+   */
+  checkHere(idFull, P) {
+    if (!this.backend.displayed) return;
+    const own = this.backend.sessionLabels?.(P) ?? null;
+    const here = own === null ? this.holds(idFull) || this.displayedIds().has(splitSegId(idFull).id) : own || sourceUrlsHave([...this.backend.displayed()], "seg", idFull, true);
+    if (!here) throw new VolumeError(421, "this page neither holds nor shows this segmentation volume");
+  }
   /** Drop results (all, or one volume id) so the next request recomputes them. Returns the ids dropped. */
   invalidate(only = null) {
     const ids = this.results.keys().filter((id) => !only || id === only);
@@ -585,9 +640,14 @@ var SegmentationStore = class _SegmentationStore {
   provider(idFull) {
     const { id } = splitSegId(idFull);
     return {
-      info: async () => segInfo(await this.geometry(id, this.params(id))),
+      info: async () => {
+        const P = this.params(id);
+        this.checkHere(idFull, P);
+        return segInfo(await this.geometry(id, P));
+      },
       chunk: async (_scale, box) => {
         const P = this.params(id);
+        this.checkHere(idFull, P);
         const g = await this.geometry(id, P);
         const own = this.backend.render ? await this.backend.render(P, box, g) : null;
         if (own) return own;

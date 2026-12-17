@@ -1,6 +1,11 @@
 // Service-worker side of virtual volumes: route each request to the page that owns the volume (not to whichever
 // Neuroglancer tab comes first), and turn every failure into an error response. The worker globals are injected
 // (RouterEnv), so the routing runs in node tests with fake clients.
+//
+// Owners are remembered per volume id with its stamp (a new stamp, after a regeneration or a new paint revision, is
+// claimed again). A page that is blocked (shows a link's Python layer it may not run yet) is picked only when no other
+// page can serve the volume, and is never remembered. A remembered page that no longer has the volume answers 421 and
+// the pages are asked again.
 import {
   PROTOCOL_VERSION,
   isClaimReply,
@@ -17,7 +22,6 @@ import {
   expectedBytes,
   Lru,
   parseChunkPath,
-  volumeKey,
   type PrecomputedInfo,
   type VolumeReply,
   type VolumeRequest,
@@ -68,29 +72,30 @@ const short = (id: string) => (id.length > 24 ? id.slice(0, 12) + '...' + id.sli
 
 export interface Router {
   route(req: VolumeRequest, requesterId?: string | null): Promise<VolumeReply>;
-  /** the page currently answering for a volume (for tests and diagnostics) */
+  /** the page currently answering for a volume id (with its stamp; for tests and diagnostics) */
   ownerOf(req: Pick<VolumeRequest, 'which' | 'id'>): string | undefined;
 }
 
 export function createRouter(env: RouterEnv, options: Partial<RouterOptions> = {}): Router {
   const o = { ...DEFAULT_ROUTER_OPTIONS, ...options };
-  const owners = new Map<string, string>(); // volume key -> client id
+  const owners = new Lru<string, string>(1024); // `<kind>:<volume id with stamp>` -> client id
+  const ownerKey = (req: Pick<VolumeRequest, 'which' | 'id'>) => `${req.which}:${req.id}`;
   const infos = new Lru<string, PrecomputedInfo>(64); // volume id (with stamp) -> info, to check chunk sizes
   const hosts = new Set<string>(); // client ids that have answered a claim
 
   async function claimRound(req: VolumeRequest, requesterId: string | null | undefined) {
     const clients = (await env.windows()).filter((c) => hosts.has(c.id) || o.isHookPage(c.url));
     const msg: ClaimRequest = { kind: 'hw-claim', v: PROTOCOL_VERSION, which: req.which, id: req.id };
-    let silent = 0;
+    const silent: ClientLike[] = [];
     const cands = await Promise.all(
       clients.map(async (c, order): Promise<Candidate | null> => {
         try {
           const r = await env.ask(c, msg, o.claimTimeoutMs);
           if (!isClaimReply(r)) return null;
           hosts.add(c.id);
-          return { clientId: c.id, rank: r.rank, visible: !!r.visible, focused: !!r.focused, order };
+          return { clientId: c.id, rank: r.rank, visible: !!r.visible, focused: !!r.focused, order, blocked: !!r.blocked };
         } catch {
-          silent++;
+          silent.push(c);
           return null;
         }
       }),
@@ -106,7 +111,7 @@ export function createRouter(env: RouterEnv, options: Partial<RouterOptions> = {
   }
 
   async function findOwner(req: VolumeRequest, requesterId: string | null | undefined): Promise<ClientLike | null> {
-    const key = volumeKey(req.which, req.id);
+    const key = ownerKey(req);
     const cached = owners.get(key);
     if (cached) {
       const c = await env.get(cached);
@@ -117,11 +122,11 @@ export function createRouter(env: RouterEnv, options: Partial<RouterOptions> = {
     for (;;) {
       const { owner, silent, clients } = await claimRound(req, requesterId);
       if (owner) {
-        owners.set(key, owner.clientId);
+        if (!owner.blocked) owners.set(key, owner.clientId); // a blocked page is asked again next time (it may be approved elsewhere)
         return clients.find((c) => c.id === owner.clientId) ?? (await env.get(owner.clientId)) ?? null;
       }
       const waited = env.now() - t0;
-      if (waited >= (silent ? o.waitForBusyMs : o.waitForOwnerMs)) return null;
+      if (waited >= (silent.length ? o.waitForBusyMs : o.waitForOwnerMs)) return null;
       await env.sleep(o.retryMs);
     }
   }
@@ -158,7 +163,7 @@ export function createRouter(env: RouterEnv, options: Partial<RouterOptions> = {
   }
 
   async function route(req: VolumeRequest, requesterId?: string | null): Promise<VolumeReply> {
-    const key = volumeKey(req.which, req.id);
+    const key = ownerKey(req);
     for (let attempt = 0; attempt < 2; attempt++) {
       const owner = await findOwner(req, requesterId);
       if (!owner) {
@@ -188,7 +193,10 @@ export function createRouter(env: RouterEnv, options: Partial<RouterOptions> = {
         owners.delete(key); // the page no longer has it: ask again once
         continue;
       }
-      if (r.status >= 400 && r.status !== 403) await notify(req, r, owner.id); // 403: the owner asks for approval itself
+      if (r.status === 403) owners.delete(key);
+      // the owner has shown the error (or asked for approval) itself; the other pages that show the volume do too (a 403
+      // makes each of them ask its person for approval: one tab's approval then serves them all)
+      if (r.status >= 400) await notify(req, r, owner.id);
       if (req.path === 'info' && r.status === 200) {
         try {
           infos.set(req.which + ':' + req.id, JSON.parse(new TextDecoder().decode(r.body)) as PrecomputedInfo);
@@ -201,5 +209,5 @@ export function createRouter(env: RouterEnv, options: Partial<RouterOptions> = {
     return errorReply(503, `virtual volume ${req.which} ${short(req.id)}: no page holds it any more`);
   }
 
-  return { route, ownerOf: (req) => owners.get(volumeKey(req.which, req.id)) };
+  return { route, ownerOf: (req) => owners.get(ownerKey(req)) };
 }

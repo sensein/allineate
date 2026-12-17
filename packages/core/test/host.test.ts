@@ -138,6 +138,17 @@ describe('VolumeHost.serve', () => {
     expect(claimRank('seg', 'X.k2', { holds: false, urls, canCompute: false })).toBe(CLAIM.inLayers);
     expect(claimRank('seg', 'Y', { holds: false, urls, canCompute: false })).toBe(CLAIM.none);
     expect(claimRank('slab', 'a+b', { holds: false, urls, canCompute: true })).toBe(CLAIM.canCompute);
+    // a backend may answer a VolumeClaim: the blocked flag reaches the worker; a throwing claim is "cannot serve"
+    const blocked = new VolumeHost({ provider: () => null, claim: () => ({ rank: CLAIM.inLayers, blocked: true }) });
+    expect(blocked.claimReply('seg', 'X')).toEqual(expect.objectContaining({ rank: CLAIM.inLayers, blocked: true }));
+    expect(host(null).claimReply('seg', 'X')).not.toHaveProperty('blocked');
+    const broken = new VolumeHost({
+      provider: () => null,
+      claim: () => {
+        throw new Error('x');
+      },
+    });
+    expect(broken.claimReply('seg', 'X').rank).toBe(CLAIM.none);
   });
 });
 
@@ -261,6 +272,70 @@ describe('segmentation store: regeneration from a link', () => {
     shown.delete(ids[1]!); // two layers removed from the view: the next result drops them (least recently used first)
     s.put({ kind: 'cells', level: 99 }, blocks(2));
     expect([s.holds(ids[0]!), s.holds(ids[1]!), s.results.size]).toEqual([false, false, 7]);
+  });
+  it('claims: computed kinds held > shown (blocked while waiting for approval) > none; painted kinds only for the exact URL', async () => {
+    const approved = new Set<string>();
+    let doc = 'd1';
+    const b = backend({
+      allowed: (id, p) => p.kind !== 'py' || approved.has(id),
+      sessionLabels: (p) => (p.kind === 'trace' ? p['doc'] === doc : null),
+    });
+    const s = new SegmentationStore<P>(b, 'https://h/');
+    const cells = SegmentationStore.idOf({ kind: 'cells', level: 0 });
+    const py = SegmentationStore.idOf({ kind: 'py', level: 0, code: 'x' });
+    const tr = SegmentationStore.idOf({ kind: 'trace', level: 0, doc: 'd1' });
+    const urls = [cells + '.s1', py + '.s1', tr + '.n1-3'].map((id) => s.sourceUrl(id));
+    expect(s.claim(cells + '.s9', urls)).toEqual({ rank: CLAIM.inLayers }); // shown (any stamp): would regenerate it
+    expect(s.claim(py + '.s1', urls)).toEqual({ rank: CLAIM.inLayers, blocked: true });
+    expect(s.claim(py + '.s1', [])).toEqual({ rank: CLAIM.none });
+    approved.add(py);
+    expect(s.claim(py + '.s1', urls)).toEqual({ rank: CLAIM.inLayers });
+    s.put({ kind: 'cells', level: 0 }, blocks(1));
+    expect(s.claim(cells, [])).toEqual({ rank: CLAIM.holds });
+    expect(s.claim(tr + '.n1-3', urls)).toEqual({ rank: CLAIM.holds }); // its own labels, exact URL
+    expect(s.claim(tr + '.n2-1', urls)).toEqual({ rank: CLAIM.none }); // the same document painted in another tab
+    doc = 'other';
+    expect(s.claim(tr + '.n1-3', urls)).toEqual({ rank: CLAIM.inLayers }); // a link's labels it would rebuild
+    expect(s.claim('garbage!', urls)).toEqual({ rank: CLAIM.none });
+  });
+  it('a request for a volume the page neither holds nor shows answers 421 (the worker asks the other pages again)', async () => {
+    let shown: string[] = [];
+    let doc = 'd1';
+    const render = vi.fn((p: P, bx: number[]) =>
+      p.kind === 'trace' ? new Uint32Array((bx[1]! - bx[0]!) * (bx[3]! - bx[2]!) * (bx[5]! - bx[4]!)).fill(3) : null,
+    );
+    const b = backend({ displayed: () => shown, render, sessionLabels: (p) => (p.kind === 'trace' ? p['doc'] === doc : null) });
+    const s = new SegmentationStore<P>(b, 'https://h/');
+    const id = SegmentationStore.idOf({ kind: 'cells', level: 3 });
+    expect((await serve(s, id + '.s1')).status).toBe(421);
+    expect((await serve(s, id + '.s1', 'info')).status).toBe(421);
+    shown = [s.sourceUrl(id + '.s0')];
+    expect((await serve(s, id + '.s1')).status).toBe(200); // shown (any stamp): regenerated
+    shown = [];
+    expect((await serve(s, id + '.s1')).status).toBe(200); // still held
+    s.invalidate(id);
+    expect((await serve(s, id + '.s1')).status).toBe(421);
+    expect(b.compute).toHaveBeenCalledTimes(1);
+    const tr = SegmentationStore.idOf({ kind: 'trace', level: 0, doc: 'd1' });
+    expect((await serve(s, tr + '.n1-1')).status).toBe(200); // this page paints that document (an older revision: same labels)
+    doc = 'd2';
+    expect((await serve(s, tr + '.n1-1')).status).toBe(421); // another document, not in the view: not here
+    shown = [s.sourceUrl(tr + '.n1-1')];
+    expect((await serve(s, tr + '.n1-1')).status).toBe(200); // in the view: rebuilt from the link (render decides)
+    const plain = new SegmentationStore<P>(backend(), 'https://h/'); // no `displayed`: every volume is served, as before
+    expect((await serve(plain, id)).status).toBe(200);
+  });
+  it('a refusal elsewhere asks for approval here too, once the page may not run it either', async () => {
+    const approved = new Set<string>();
+    const onBlocked = vi.fn();
+    const s = new SegmentationStore<P>(backend({ allowed: (id) => approved.has(id), onBlocked }), 'https://h/');
+    const py = SegmentationStore.idOf({ kind: 'py', level: 0, code: 'x' });
+    expect([s.blocked(py + '.s1'), s.noteRefused(py + '.s1')]).toEqual([true, true]);
+    expect(onBlocked).toHaveBeenCalledWith(py, expect.objectContaining({ kind: 'py' }));
+    approved.add(py);
+    expect([s.blocked(py + '.s1'), s.noteRefused(py + '.s1')]).toEqual([false, false]);
+    expect(s.noteRefused('garbage!')).toBe(false);
+    expect(onBlocked).toHaveBeenCalledTimes(1);
   });
   it('not a segmentation id: 404', async () => {
     const s = new SegmentationStore<P>(backend(), 'https://h/');

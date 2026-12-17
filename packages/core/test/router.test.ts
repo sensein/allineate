@@ -3,6 +3,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   CLAIM,
+  SegmentationStore,
   VolumeError,
   VolumeHost,
   chunkReply,
@@ -11,6 +12,7 @@ import {
   replyText,
   segInfo,
   type ClaimRank,
+  type SegParams,
   type VolumeKind,
   type VolumeProvider,
   type VolumeReply,
@@ -91,19 +93,21 @@ const chunk = (id: string, which: VolumeKind = 'seg'): VolumeRequest => ({ which
 const info = (id: string, which: VolumeKind = 'seg'): VolumeRequest => ({ which, id, path: 'info' });
 
 describe('routing to the owning page', () => {
-  it("two tabs: tab B's segmentation is served by B, not by the tab that comes first; one claim round per volume", async () => {
+  it("two tabs: tab B's segmentation is served by B, not by the tab that comes first; one claim round per volume id", async () => {
     const A = hostPage('A', {}, {}, { visible: true });
     const B = hostPage('B', { 'seg:X': CLAIM.holds }, { 'seg:X': segVolume(7) });
     const r = createRouter(env([A, B]));
-    expect((await r.route(info('X'))).status).toBe(200);
+    expect((await r.route(info('X.k1'))).status).toBe(200);
     const c = await r.route(chunk('X.k1'));
     expect(c.status).toBe(200);
     expect(new Uint32Array(c.body)[0]).toBe(7);
-    expect(r.ownerOf({ which: 'seg', id: 'X' })).toBe('B');
+    expect(r.ownerOf({ which: 'seg', id: 'X.k1' })).toBe('B');
     expect(A.serves).toBe(0);
     expect(B.claims).toBe(1);
-    await r.route(chunk('X'));
+    await r.route(chunk('X.k1'));
     expect(B.claims).toBe(1);
+    await r.route(chunk('X.k2')); // a new stamp (regenerated, or a new paint revision) is claimed again
+    expect(B.claims).toBe(2);
   });
   it('a page holding the result beats a page that would regenerate it; equal claims go to the requesting window', async () => {
     const A = hostPage('A', { 'seg:X': CLAIM.inLayers, 'slab:S': CLAIM.canCompute }, { 'seg:X': segVolume(1), 'slab:S': segVolume(1) });
@@ -210,7 +214,7 @@ describe('errors are responses (and notices), never bytes', () => {
     expect(B.notices).toHaveLength(0);
     expect(B.host.options.onError).toHaveBeenCalledWith('virtual volume request failed: WebGPU device lost');
   });
-  it('a volume waiting for approval answers 403 without error notices (its page asks for approval once)', async () => {
+  it('a volume waiting for approval answers 403 without an error message; the other pages are told (to ask for approval too)', async () => {
     const A = hostPage('A', {});
     const waiting: VolumeProvider = {
       info: segVolume(0).info,
@@ -219,7 +223,110 @@ describe('errors are responses (and notices), never bytes', () => {
     const B = hostPage('B', { 'seg:X': CLAIM.inLayers }, { 'seg:X': waiting });
     const res = await createRouter(env([A, B])).route(chunk('X'));
     expect([res.status, replyText(res)]).toEqual([403, 'review and approve it']);
-    expect([A.notices.length, B.notices.length]).toEqual([0, 0]);
+    expect(A.notices).toEqual([expect.objectContaining({ kind: 'hw-volume-error', id: 'X', status: 403 })]);
+    expect(B.notices).toHaveLength(0);
     expect(B.host.options.onError).not.toHaveBeenCalled();
+  });
+});
+
+// ---- pages built from the real page-side pieces: a SegmentationStore behind a VolumeHost, with a layer list
+type SP = SegParams & { level: number; doc?: string };
+function segPage(
+  id: string,
+  o: { shown: string[]; approved?: Set<string>; doc?: string; value: number; visible?: boolean; focused?: boolean },
+) {
+  const compute = vi.fn(async () => [
+    { x0: 0, x1: 256, y0: 0, y1: 256, z0: 0, z1: 32, lab: new Uint32Array(256 * 256 * 32).fill(o.value) },
+  ]);
+  const onBlocked = vi.fn();
+  const store: SegmentationStore<SP> = new SegmentationStore<SP>(
+    {
+      geometry: async () => ({ size: [256, 256, 32], res: [1000, 1000, 1000], vo: [0, 0, 0] }),
+      compute,
+      allowed: (vid, p) => p.kind !== 'py' || !!o.approved?.has(vid),
+      onBlocked,
+      render: (p, b) => (p.kind === 'trace' ? new Uint32Array((b[1] - b[0]) * (b[3] - b[2]) * (b[5] - b[4])).fill(o.value) : null),
+      displayed: () => o.shown,
+      sessionLabels: (p) => (p.kind === 'trace' ? p.doc === o.doc : null),
+    },
+    'http://h/',
+  );
+  const host = new VolumeHost(
+    { provider: (_w, vid) => store.provider(vid), claim: (_w, vid) => store.claim(vid, o.shown) },
+    { visible: () => !!o.visible, focused: () => !!o.focused, onError: vi.fn() },
+  );
+  const p = page(id, async (m) => {
+    if (m.kind === 'hw-claim') {
+      p.claims++;
+      return host.claimReply(m.which, m.id!);
+    }
+    p.serves++;
+    return host.serve({ which: m.which, id: m.ids!, path: m.path! });
+  });
+  return Object.assign(p, { host, store, compute, onBlocked, o });
+}
+const value = (r: VolumeReply) => (r.status === 200 ? new Uint32Array(r.body)[0] : r.status);
+
+describe('two tabs on one link: approval, painted labels, stale owners', () => {
+  it("a link's Python layer: tab B's approval works while tab A stays pending (A never runs the code)", async () => {
+    const py = SegmentationStore.idOf({ kind: 'py', level: 0, code: 'segment()' });
+    const url = (stamp: string) => `precomputed://http://h/virtual/seg/${py}.${stamp}`;
+    const A = segPage('A', { shown: [url('s1')], approved: new Set(), value: 1 });
+    const B = segPage('B', { shown: [url('s1')], approved: new Set(), value: 2, visible: true, focused: true });
+    const r = createRouter(env([A, B]));
+    // both blocked: the visible tab answers 403 and asks; the other is told, so it can ask its person too
+    expect(value(await r.route(chunk(py + '.s1')))).toBe(403);
+    expect(B.onBlocked).toHaveBeenCalledTimes(1);
+    expect(A.notices).toEqual([expect.objectContaining({ status: 403, id: py + '.s1' })]);
+    expect(A.store.noteRefused(py + '.s1')).toBe(true); // what the hook does with that notice
+    expect(A.onBlocked).toHaveBeenCalledTimes(1);
+    expect(r.ownerOf({ which: 'seg', id: py + '.s1' })).toBeUndefined(); // a blocked page is never remembered
+    // tab A in front: now A answers and B is told
+    Object.assign(A.o, { visible: true, focused: true });
+    Object.assign(B.o, { visible: false, focused: false });
+    expect(value(await r.route(chunk(py + '.s1')))).toBe(403);
+    expect(B.notices).toHaveLength(1);
+    // the person approves in B, whose layer gets a new stamp: B computes and serves it although A is in front
+    B.o.approved!.add(py);
+    B.o.shown = [url('s2')];
+    expect(value(await r.route(chunk(py + '.s2')))).toBe(2);
+    expect(r.ownerOf({ which: 'seg', id: py + '.s2' })).toBe('B');
+    // A's own requests (old stamp) are served from B's result; A never computes
+    expect(value(await r.route(chunk(py + '.s1'), 'A'))).toBe(2);
+    expect([A.compute.mock.calls.length, B.compute.mock.calls.length]).toEqual([0, 1]);
+    expect(A.store.blocked(py + '.s1')).toBe(true);
+  });
+  it('two tabs painting the same document each get their own labels, whoever asks', async () => {
+    const tr = SegmentationStore.idOf({ kind: 'trace', level: 0, doc: 'd1' });
+    const url = (stamp: string) => `precomputed://http://h/virtual/seg/${tr}.${stamp}`;
+    const A = segPage('A', { shown: [url('a-1')], doc: 'd1', value: 1 });
+    const D = segPage('D', { shown: [url('d-4')], doc: 'd1', value: 4, visible: true, focused: true });
+    const r = createRouter(env([A, D]));
+    expect(value(await r.route(chunk(tr + '.a-1'), 'D'))).toBe(1);
+    expect(value(await r.route(chunk(tr + '.d-4'), 'A'))).toBe(4);
+    expect(value(await r.route(chunk(tr + '.d-4')))).toBe(4);
+    expect(value(await r.route(chunk(tr + '.a-1')))).toBe(1);
+    // a third tab opened A's link (it has A's URL, not the labels): A still answers while it shows that revision ...
+    const E = segPage('E', { shown: [url('a-1')], doc: 'e0', value: 9, visible: true });
+    const pages: FakePage[] = [A, D, E];
+    const dServes = D.serves;
+    const r2 = createRouter(env(pages));
+    expect(value(await r2.route(chunk(tr + '.a-1'), 'E'))).toBe(1);
+    // ... and once A is closed, E rebuilds it from the link (never D, which paints the same document)
+    pages.splice(0, 1);
+    expect(value(await r2.route(chunk(tr + '.a-1')))).toBe(9);
+    expect(D.serves).toBe(dServes);
+  });
+  it('a remembered owner that dropped the volume answers 421 and the page that shows it is asked', async () => {
+    const id = SegmentationStore.idOf({ kind: 'cells', level: 1 });
+    const A = segPage('A', { shown: [], value: 1 });
+    const B = segPage('B', { shown: [`precomputed://http://h/virtual/seg/${id}.s1`], value: 2 });
+    A.store.put({ kind: 'cells', level: 1 }, await A.compute());
+    const r = createRouter(env([A, B]));
+    expect(value(await r.route(chunk(id + '.s1')))).toBe(1); // A holds it
+    A.store.invalidate(id); // A's layer is gone and its result dropped
+    expect(value(await r.route(chunk(id + '.s1')))).toBe(2);
+    expect(r.ownerOf({ which: 'seg', id: id + '.s1' })).toBe('B');
+    expect(A.compute).toHaveBeenCalledTimes(1); // only the call that made A's own result
   });
 });
