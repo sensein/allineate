@@ -12,8 +12,7 @@ import { labelComponents, linkTracks } from '../instances.js';
 
 export const ORT_VERSION = '1.29.0';
 const ORT_BASE = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION}/dist/`;
-const CLIPPER_URL = 'https://cdn.jsdelivr.net/npm/clipper-lib@6.4.2/clipper.js';
-const CLIPPER_SHA256 = 'a650c6946682edc1a64016f6553eeb5c32ce45eb7ca0ad5d8221961af011d97c';   // = clipper.js in npm's clipper-lib-6.4.2.tgz
+const CLIPPER_MODULE = '../vendor/clipper.js';            // clipper-lib 6.4.2 from npm, bundled by scripts/build.mjs (package-lock.json integrity)
 const HF = 'https://huggingface.co/datasets/';
 
 // Model cards. `px` = the object diameter in pixels the network was trained for: each plane is resampled (anisotropically:
@@ -54,22 +53,13 @@ export const REF = {
 };
 export const isRef = (k) => Object.prototype.hasOwnProperty.call(REF, k);
 
-// ---- runtime: onnxruntime-web (WebGPU execution provider, WASM fallback) and clipper-lib, both from pinned CDN versions
+// ---- runtime: onnxruntime-web (WebGPU execution provider, WASM fallback) from a pinned CDN version; clipper-lib from this site
 let ortP = null, clipP = null; const sessions = {}, epUsed = {};
 async function getOrt() {
   return (ortP ||= (async () => { const ort = await import(/* @vite-ignore */ ORT_BASE + 'ort.webgpu.min.mjs'); ort.env.wasm.wasmPaths = ORT_BASE; ort.env.wasm.numThreads = (globalThis.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1); return ort; })());
 }
-async function getClipper() {   // the source runs through new Function, so it must be exactly the pinned file (docs/security/REVIEW.md, M4)
-  return (clipP ||= (async () => {
-    let buf;   // a network failure may be retried on the next call; a digest mismatch below is kept (no second chance)
-    try {
-      const res = await fetch(CLIPPER_URL); if (!res.ok) throw new Error('clipper-lib: HTTP ' + res.status);
-      buf = await res.arrayBuffer();
-    } catch (e) { clipP = null; throw e; }
-    if ((await sha256hex(buf)) !== CLIPPER_SHA256) throw new Error('clipper-lib: sha256 mismatch');
-    const src = new TextDecoder().decode(buf), m = { exports: {} }; new Function('module', 'exports', src)(m, m.exports);
-    SD.setClipper(m.exports); return m.exports;
-  })());
+async function getClipper() {   // an ES module of this site, loaded on the first StarDist run; a failed load may be retried on the next call
+  return (clipP ||= import(CLIPPER_MODULE).then((m) => { SD.setClipper(m.default); return m.default; }, (e) => { clipP = null; throw e; }));
 }
 async function sha256hex(buf) { const d = await crypto.subtle.digest('SHA-256', buf); return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join(''); }
 // The execution provider: globalThis.__hwNdEP = 'wasm' | 'webgpu' (or ?ndep= in the page URL) forces one; default WebGPU first and

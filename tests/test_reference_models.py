@@ -19,7 +19,7 @@ def test_weights_urls_are_pinned_and_checksummed():
     sums = re.findall(r"sha256: '([0-9a-f]{64})'", SRC)
     assert len(sums) == 3, sums
     assert re.search(r"ORT_VERSION = '\d+\.\d+\.\d+'", SRC), "onnxruntime-web must be a pinned version"
-    assert "clipper-lib@6.4.2" in SRC
+    assert "const CLIPPER_MODULE = '../vendor/clipper.js'" in SRC and "new Function" not in SRC   # bundled from npm (#70)
 
 
 def test_reference_models_are_registered_and_licences_noted():
