@@ -26,12 +26,13 @@ WebGPU and Neuroglancer code is tested end to end with Playwright (`demo/test/*.
 | `registry.js`                                | `models/src/registry.ts`  | moved (generated) |
 | `plan.js`                                    | `runtime/src/plan.ts`     | moved (generated) |
 | `trace.js` (new: tracing geometry, painted-label store, undo) | `annotate/src/trace.ts` | new (generated); its DOM / viewer glue is the pilot module `trace-ui.js` |
-| `route.js`, `engine.js`, `hier.js`, `seg.js`, `instances.js`, `nd/` | `runtime`  | pilot |
+| `route.js`, `engine.js`, `hier.js`, `seg.js`, `instances.js`, `nd/` | `runtime`  | pilot, run through the runtime's backends (`runtime/src/backends/local.ts`) |
 | `ng-state.js`                                | `core/src/ng-state.ts`    | moved (generated) |
 | `sw.js`                                      | `core/src/sw.ts` (+ `router.ts`) | moved (generated), rewritten (issue #3) |
 | `zarr.js`, `blosc.js`                        | `core`                    | pilot |
 | `ng-hook.js`: view, field of view, layer list, virtual volumes, segmentation ids | `core` (`demo/core.js`, generated from `core/src/index.ts`) | moved: the hook calls the viewer core |
-| `ng-hook.js`: model runs, Python bridge, its small UI | `runtime` + `app` | pilot |
+| `ng-hook.js`: model runs (planning, tiling, scheduling, regeneration) | `runtime` (`demo/runtime.js`, `demo/runtime-worker.js`) | moved: the hook plans with `planJob` and runs every job through `SegRuntime` (issue #4) |
+| `ng-hook.js`: Python bridge, result layers, its small UI | `app` | pilot |
 | `shell.js`, `banner.js`, `index.html`, `py/` | `app`                     | pilot |
 
 A moved module is written in TypeScript under `packages/*/src` and **built back to the same path** in `demo/` by
@@ -135,6 +136,69 @@ Rules the core keeps:
 Not done yet: the layer manager still rebuilds the whole layer list on each change (Neuroglancer then reloads every layer,
 including the image); adding and removing single managed layers needs Neuroglancer's `makeLayer`, which the build does not
 export. `zarr.js` and `blosc.js` have not moved.
+
+## Segmentation runtime (issue #4)
+
+`@hwseg/runtime` runs every segmentation job. A run from the view and a regeneration from a shared link are the same job
+description (the link's run parameters) run by the same code; the hook has no per-model branches left except how a result
+is shown (by the model's output kind). The page loads `demo/runtime.js` (built from `packages/runtime/src/browser.ts`);
+the backends run in a module Web Worker, `demo/runtime-worker.js` (built from `worker.ts`), so the page's main thread only
+plans runs and writes layers.
+
+| Module | What it does | Tests |
+| ------ | ------------ | ----- |
+| `job.ts` | run parameters -> `JobDescription`; registry dispatch: model -> backend, output kind (instances, classes, regions), components | unit |
+| `geometry.ts` | `planJob`: a registry model on a view -> run parameters (the pilot planner: level, box, z slab); `tilingFor`: tile core and halo per backend and device | unit, coverage |
+| `tiler.ts` | `planTiles` (centre first; `box`: the pilot's tiles, `lattice`: a grid at multiples of the core), crop / feather blending, coverage report | unit |
+| `backend.ts` | the backend interface: `prepare(job)` -> tiling and capabilities, `runTile(prep, job, tile)` -> labels of the tile core | |
+| `backends/local.ts` | adapters over the pilot engines: `webgpu-program`, `webgpu-hier`, `composite` (WGSL programs), `onnxruntime-web` / `classical-js` (reference models) | e2e, benchmarks |
+| `runner.ts` | `runJob`: memory guards, the tile loop with cancellation, the tile cache (resume), progress, instance id offsets | unit |
+| `scheduler.ts` | `JobScheduler`: lanes (`view` keeps only the latest job, `link` queues), priorities, events, cancel | unit |
+| `cancel.ts`, `queue.ts`, `cache.ts` | `CancelledError` and `raceCancel`, a stable priority queue, a byte-bounded LRU | unit |
+| `protocol.ts`, `worker.ts`, `client.ts` | worker messages (label buffers are transferred), `WorkerClient`: cancel, and replace a worker that stays busy after a cancel | unit (fake worker), e2e |
+| `runtime.ts` | `SegRuntime`: the worker (or the page when no worker can run a backend), page backends (Python), cache, limits, scheduler | e2e |
+| `synthetic.ts` | a deterministic synthetic pyramid for tests and benchmarks | benchmarks |
+
+How the hook uses it:
+
+- **A run from the view**: registry entry -> `planJob` -> what the plan needs from the data (the exposure window, computed in
+  the worker; a reference model's normalization) -> `runtime.run(P, { fresh: true })` -> the backend's tiling is stored in
+  the run parameters (`P.tile`) -> layers by output kind. Runs go to the scheduler's `view` lane, which holds one job: a
+  newer run replaces a queued one and cancels a running one, so continuous mode never queues stale jobs.
+- **Moving the view cancels the run in progress** (position, zoom, layout, the person's layers; the hook's own result
+  layers are not a change). The run rejects at once and shows nothing; the tile in flight finishes in the worker and goes to
+  the tile cache; a worker still busy 1.5 s after a cancel is terminated and replaced (its other requests are re-sent). In
+  continuous mode a new run starts once the view has settled (600 ms), as before. The hook compares the view in the next
+  task, never inside Neuroglancer's change notification: serializing the state in the middle of a layer-list restore broke
+  restores, and in continuous mode it made writing a result look like a view change (another run of the same view, at
+  times with the position reset to the centre of the data). `core.onViewSettled` reads the state in the notification, so
+  the hook does not use it to read the view.
+- **Regeneration from a link**: `SegmentationStore.compute` submits the parameters to the `link` lane (after a run from
+  the view) and calls the same `runtime.run`. A link made by the pilot has no `tile` and regenerates on box-aligned tiles
+  sized by the pilot's rule within the 1 GiB tile buffer guard (below): the pilot's tiles wherever that guard does not bind
+  (SwiftShader, thin slabs); on a GPU with larger buffers and a deep slab the tiles are smaller than the pilot's, so labels
+  can differ next to tile seams. A stored tiling that does not fit the device is replaced by the device's own.
+- **Tiling**: tiles overlap by 32 voxels (as in the pilot) and keep their core (labels: crop blending). New runs of
+  backends whose tiles do not depend on the view (`webgpu-hier`: no exposure window) use lattice tiles, so a pan reuses
+  the tiles still in view from the cache. Feather blending (weighted overlap of float outputs) is in the tiler for the
+  exported networks of issue C5; no current backend returns floats.
+- **Memory guards** replace the pilot's 100-tile cap: at most 400 tiles and 768 MiB of labels per run, centre first; a run
+  that hits a guard says how many tiles ran and `window.__hwNg.last.complete` is false. Program tiles are sized for device
+  buffers of at most 1 GiB (`TILE_BUFFER_BYTES`; the engines allocate CPU arrays of about that size per tile): sized for an
+  L40S's 4 GiB bindings, a 9-plane slab ran out of memory in the pilot ("Array buffer allocation failed"). The worker runs
+  one GPU request (tile, exposure window) at a time.
+- **Tile cache**: 512 MiB, keyed by the run parameters without the box plus the tile geometry; resume after a cancel, and
+  pans with lattice tiles. Python results are not cached (user code need not be deterministic).
+- `window.__hwNg.runtime` is the runtime (scheduler history, stats); `window.__hwNg.last` adds the run's tiles, coverage of
+  the field of view (64-voxel blocks), timing and where it ran.
+
+Acceptance tests: `packages/runtime/test/coverage.test.ts` plans every gate view (`registry.gates.coverage`) of every
+non-retired menu model the way the hook does, tiles it on three device profiles (the reference H100, SwiftShader, WebGPU
+default limits), runs it through the runner and assembles the result chunk by chunk as the segmentation volume serves it:
+every 64 x 64 block of the field of view must be covered exactly once and every voxel of the displayed plane labelled
+(stable models must pass; experimental ones report). `demo/test/runtime_test.mjs` checks the same on real data in the
+browser, plus pan-cancel promptness, continuous mode and main-thread responsiveness. Benchmarks:
+[RUNTIME-BENCHMARKS.md](RUNTIME-BENCHMARKS.md).
 
 ## What stays as it is
 
