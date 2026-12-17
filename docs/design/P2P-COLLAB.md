@@ -15,10 +15,11 @@ Related work:
 **Summary.** Use **Trystero 0.27** as the WebRTC layer, behind a small `Transport` interface in `packages/collab`. For
 signaling, run Trystero's **self-hosted WebSocket relay** (about 200 lines, no logging). Each peer's annotations travel
 as a **signed append-only log that only that peer writes**. Presence is Trystero's signed per-user state. Views,
-cursors and log operations are messages sent only to admitted peers; cursors are not kept. Yjs is not needed here: every layer has a single writer, so there is
-nothing for a CRDT to merge, and Yjs cannot stop one peer from writing another peer's data. PeerJS sends session
-descriptions in plain text to its server and has no rooms. The design depends on fixes from the security review, F3
-(own origin) and F4 (`sanitizeState()`) above all, and on two small additions to the viewer core (section 4.6).
+cursors and log operations are messages sent only to admitted peers; cursors are not kept. Yjs is not needed here:
+every layer has a single writer, so there is nothing for a CRDT to merge, and Yjs cannot stop one peer from writing
+another peer's data. PeerJS sends session descriptions in plain text to its server and has no rooms. The design depends
+on fixes from the security review, F3 (own origin) and F4 (`sanitizeState()`) above all, and on a few additions to the
+viewer core (section 4.6).
 
 ## 1. Requirements
 
@@ -127,7 +128,7 @@ mechanism works, and they settle a few questions for the test plan.
 | Two contexts connect through our own relay with no STUN (`iceServers: []`)? | Yes, 121 ms after both joined. Chromium needs `--disable-features=WebRtcHideLocalIpsWithMdns` to connect contexts of one browser without an mDNS responder. |
 | View state as Trystero per-user state, 200 updates at 20 Hz | 200 of 200 delivered, in order; loopback latency p50 0.9 ms, p95 1.4 ms. |
 | Late joiner gets the others' current view state without anyone re-sending? | Yes: connected in 103 ms; A's last state was there on arrival. |
-| Bulk action, 1 MiB and 4 MiB, to two peers | 1 MiB in about 50 ms; 4 MiB in 2.0-2.4 s (backpressure). Layer sync for late joiners must be chunked and capped. |
+| Bulk action, 1 MiB and 4 MiB, to two peers | 1 MiB in about 50 ms; 4 MiB in 2.0-2.4 s, much slower per byte. Layer sync for late joiners must be chunked and capped. |
 | What did the relay see? | 101 frames on 6 topics. Topics are 43-character hashes. Payloads hold per-tab `peerId`s and base64url ciphertext of offers and answers. Search of all frames: 0 hits for `a=fingerprint`, `ice-ufrag`, `candidate:`, `127.0.0.1`, the room id, the password, the app id or either `userId`. The relay also sees each client's address (here 127.0.0.1). |
 | Wrong password | The outsider connects to no one and gets `decrypt-failed`. In spike 2, one member (the host) also got `decrypt-failed` and the other did not, so the UI cannot rely on it to report intruders. |
 | Does Playwright's `context.setOffline(true)` cut WebRTC? | **No**: 40 of 40 updates still arrived. Fault tests must not use it (section 9). |
@@ -327,11 +328,11 @@ Source: `docs/security/REVIEW.md` ("Peer-to-peer rooms and signalling (#24)" and
 | S8 | Followers apply only view fields; new sources or shaders go through `sanitizeState()` and consent | 4.3: view fields only; layers matched by source; offers go through F4 and a click; known shader presets only. | T2, T10 |
 | S9 | Code from peers is never run | No channel carries code. A layer offer whose source carries code (`virtual/seg` of kind `py`) is refused outright, not offered for review. Python layers are never in a shared view. | T10 |
 | S10 | Peers learn each other's IPs; offer relay-only mode through TURN and say so in the UI | Setting "Hide my address from other participants" sets `iceTransportPolicy: 'relay'` with TURN servers. The roster shows who is relay-only. The setting is disabled, with the reason shown, while no TURN service is configured. | T13 |
-| S11 | TURN credentials are short-lived, from a token service, never a static secret in the page | coturn with `use-auth-secret` (TURN REST scheme): username = `<expiry>:<random>`, password = HMAC(secret, username), valid for 1 h. Issued by a small endpoint next to the relay, which needs a valid room-join proof and is rate-limited per IP. | T13 (needs the service) |
+| S11 | TURN credentials are short-lived, from a token service, never a static secret in the page | coturn with `use-auth-secret` (TURN REST scheme): username = `<expiry>:<random>`, password = HMAC(secret, username), valid for 1 h. Issued by a small endpoint next to the relay that checks the `Origin` and rate-limits per IP. It cannot check room membership, so anyone can obtain credentials, but they expire within the hour and the rate limit bounds abuse of the relay. | T13 (needs the service) |
 | S12 | Validate every message against a schema; drop unknown fields; render strings as text | Hand-written validators per channel in `packages/collab` (no dependency, like `hwseg.labels`). Unknown fields dropped, wrong types rejected and counted per peer. Names and notes reach the DOM only through `textContent` (F9). | T10 |
 | S13 | Cap message size and rate per peer, annotations per layer and document size | 4.2 and 4.4: per-channel size and token-bucket limits; ops and live objects per log; bytes per log and per room; receive cap 16 MiB. | T10 |
 | S14 | A peer writes only to its own layer, and receivers enforce it | Signed single-writer logs (4.4): every receiver checks signature, key-to-log binding, `seq` and `prev`, also for logs relayed by third peers. Spike 2: a forged op was rejected. | T4 |
-| S15 | Signaling: prefer a small relay the group runs (TLS, Origin check, rate limits, no logs). Public servers only with that end-to-end encryption, verified in the chosen version. Manual exchange as the two-peer fallback. | Default: our `ws-relay` (section 3, option B). Verified for Trystero 0.27.0 with the ws-relay strategy (spike 1). Encryption happens in the shared strategy layer of `@trystero-p2p/core`, so the Nostr and tracker strategies use the same code; T11 re-checks whichever strategy is enabled. Public Nostr relays: off by default, opt-in with a warning. Manual exchange: stretch goal (3, option C). | T11 |
+| S15 | Signaling: prefer a small relay the group runs (TLS, Origin check, rate limits, no logs). Public servers only with that end-to-end encryption, verified in the chosen version. Manual exchange as the two-peer fallback. | Default: our `ws-relay` (section 3, option B). Verified for Trystero 0.27.0 with the ws-relay strategy (spike 1). From the source, encryption happens in the shared strategy layer of `@trystero-p2p/core`, so the Nostr and tracker strategies use the same code; T11 re-checks whichever strategy is enabled. Public Nostr relays: off by default, opt-in with a warning. Manual exchange: stretch goal (3, option C). | T11 |
 | S16 | Identity keys as non-extractable WebCrypto keys in IndexedDB, only on an origin of our own (M2) | Section 5. Until F3 lands, keys are per session and nothing is stored. | T12 |
 
 Blocking findings, and how they relate to this design:
