@@ -10,6 +10,7 @@ from strings with new Function:
   * src/kvstore/icechunk/decode_utils.ts, typings/msgpackr-unpack-no-eval.d.ts: msgpackr's no-eval build, which does
     not probe for eval with new Function("") as it loads (a refused probe is reported as a violation).
 scripts/neuroglancer/no_eval_test.mjs checks that the patched code gives the same bytes as the generated code.
+numcodecs-no-eval.patch, applied to node_modules after npm ci, does the same for the blosc and zstd codecs.
 To move to a new pin: apply the patch there (git apply -3), resolve, and write the diff from the pin back to this file
 under this note (git diff <pin> >> the file).
 

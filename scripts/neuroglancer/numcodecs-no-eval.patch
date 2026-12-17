@@ -1,0 +1,112 @@
+numcodecs without code made from strings (allineate issue #94). Neuroglancer decodes blosc and zstd chunks in its
+worker with numcodecs (0.3.2, pinned by Neuroglancer's package-lock.json), whose emscripten glue (embind) writes each
+bound function's invoker as source text and makes it with Function.apply. Without 'unsafe-eval' in the worker policy
+(packages/core/src/csp.ts) the first blosc or zstd chunk fails to decode ("Error retrieving chunk ... EvalError").
+scripts/build_neuroglancer.sh applies this patch to node_modules after npm ci and stops if it does not apply:
+  * node_modules/numcodecs/dist/blosc.js, zstd.js: the invoker is a closure that does what the generated source did
+    (check the argument count, wire each argument, call, run the destructors, read the return value), as embind does
+    when built with -sDYNAMIC_EXECUTION=0; the helper that called Function (new_) is removed. The source text is still
+    written, and left unused.
+scripts/neuroglancer/no_eval_test.mjs checks that the patched codecs give the same bytes as the unpatched ones, and run
+under node --disallow-code-generation-from-strings. lz4.js has the same glue; Neuroglancer does not import it.
+To move to a new numcodecs: edit the two files in node_modules the same way and write the diff to this file under this
+note, paths from the Neuroglancer checkout (node_modules/numcodecs/dist/...).
+
+diff --git a/node_modules/numcodecs/dist/blosc.js b/node_modules/numcodecs/dist/blosc.js
+index 811ca01..a1bc655 100644
+--- a/node_modules/numcodecs/dist/blosc.js
++++ b/node_modules/numcodecs/dist/blosc.js
+@@ -189,17 +189,6 @@ var blosc_codec = (() => {
+           return true;
+       return false;
+     }
+-    function La(a) {
+-      var b = Function;
+-      if (!(b instanceof Function))
+-        throw new TypeError(`new_ called with constructor type ${typeof b} which is not a function`);
+-      var c = V(b.name || "unknownFunctionName", function() {
+-      });
+-      c.prototype = b.prototype;
+-      c = new c();
+-      a = b.apply(c, a);
+-      return a instanceof Object ? a : c;
+-    }
+     var Ma = (a, b) => {
+       if (void 0 === f[a].C) {
+         var c = f[a];
+@@ -503,7 +492,25 @@ var blosc_codec = (() => {
+           Ia && (z += "var ret = retType['fromWireType'](rv);\nreturn ret;\n");
+           let [Ka, ob] = [da, z + "}\n"];
+           Ka.push(ob);
+-          g = La(Ka).apply(null, r);
++          // allineate #94: no code from strings. The invoker the lines above write as source, made as a closure instead
++          // (as emscripten's embind does when built with -sDYNAMIC_EXECUTION=0); that source is left unused
++          g = ((argTypes, humanName, invoker, fn, needsDestructors, returns) => function(...args) {
++            if (args.length !== argTypes.length - 2)
++              ya(`function ${humanName} called with ${args.length} arguments, expected ${argTypes.length - 2}`);
++            var destructors = needsDestructors ? [] : null, wired = [];
++            for (var i = 2; i < argTypes.length; ++i)
++              wired.push(argTypes[i]["toWireType"](destructors, args[i - 2]));
++            var rv = invoker(fn, ...wired);
++            if (needsDestructors)
++              Ga(destructors);
++            else
++              for (i = 2; i < argTypes.length; ++i) {
++                var dtor = argTypes[i].G;
++                null !== dtor && dtor(wired[i - 2]);
++              }
++            if (returns)
++              return argTypes[0]["fromWireType"](rv);
++          })(g, p, e, h, C, Ia);
+           p = V(p, g);
+           g = b - 1;
+           if (!f.hasOwnProperty(m))
+diff --git a/node_modules/numcodecs/dist/zstd.js b/node_modules/numcodecs/dist/zstd.js
+index 774fb3d..822c641 100644
+--- a/node_modules/numcodecs/dist/zstd.js
++++ b/node_modules/numcodecs/dist/zstd.js
+@@ -167,17 +167,6 @@ var zstd_codec = (() => {
+           return true;
+       return false;
+     }
+-    function Ga(a) {
+-      var b = Function;
+-      if (!(b instanceof Function))
+-        throw new TypeError(`new_ called with constructor type ${typeof b} which is not a function`);
+-      var c = Da(b.name || "unknownFunctionName", function() {
+-      });
+-      c.prototype = b.prototype;
+-      c = new c();
+-      a = b.apply(c, a);
+-      return a instanceof Object ? a : c;
+-    }
+     var Ha = (a, b) => {
+       if (void 0 === f[a].D) {
+         var c = f[a];
+@@ -445,7 +434,25 @@ var zstd_codec = (() => {
+           Ma && (y += "var ret = retType['fromWireType'](rv);\nreturn ret;\n");
+           let [Oa, qb] = [fa, y + "}\n"];
+           Oa.push(qb);
+-          g = Ga(Oa)(...w);
++          // allineate #94: no code from strings. The invoker the lines above write as source, made as a closure instead
++          // (as emscripten's embind does when built with -sDYNAMIC_EXECUTION=0); that source is left unused
++          g = ((argTypes, humanName, invoker, fn, needsDestructors, returns) => function(...args) {
++            if (args.length !== argTypes.length - 2)
++              xa(`function ${humanName} called with ${args.length} arguments, expected ${argTypes.length - 2}`);
++            var destructors = needsDestructors ? [] : null, wired = [];
++            for (var i = 2; i < argTypes.length; ++i)
++              wired.push(argTypes[i]["toWireType"](destructors, args[i - 2]));
++            var rv = invoker(fn, ...wired);
++            if (needsDestructors)
++              Ea(destructors);
++            else
++              for (i = 2; i < argTypes.length; ++i) {
++                var dtor = argTypes[i].F;
++                null !== dtor && dtor(wired[i - 2]);
++              }
++            if (returns)
++              return argTypes[0]["fromWireType"](rv);
++          })(g, n, e, h, M, Ma);
+           n = Da(n, g);
+           g = b - 1;
+           if (!f.hasOwnProperty(m))
