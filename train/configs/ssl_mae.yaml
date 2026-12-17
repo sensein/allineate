@@ -1,9 +1,9 @@
 # Self-supervised pretraining of the unet3d body (issue #14): masked reconstruction only. 60% of 4 x 8 x 8 blocks of
 # each 16 x 64 x 64 crop are hidden and the U-Net fills them in (loss on hidden voxels with data). Train-split views
-# of every stain (15) and level (0-6) of snapshot bank v1, no labels of any kind. The augmentation is the baseline's
-# (unet_baseline.yaml); everything before noise also changes the target, so the target is the noise-free crop. Model,
-# patch and normalization match unet_baseline.yaml, so ssl_finetune.yaml can load the body. 1-page result:
-# docs/models/SSL-PRETRAINING.md.
+# of every stain (15) and level (0-6) of snapshot bank v1, no labels of any kind. The augmentation is the first
+# baseline recipe's (unet_baseline_v1.yaml); everything before noise also changes the target, so the target is the
+# noise-free crop. Model, patch and normalization match unet_baseline_v1.yaml, so ssl_finetune.yaml can load the
+# body. 1-page result: docs/models/SSL-PRETRAINING.md.
 seed: 14
 data:
   kind: bank

@@ -20,7 +20,7 @@ training seeds), none across stains (one seed) or under contrast changes.
   instance norm hides a crop's offset and scale. **MAE + cross-scale**: each item is also a pair of crops of the same
   physical point at adjacent levels; an InfoNCE term (weight 0.1) pulls their pooled bottleneck features together.
   Both runs: 10,000 steps of 32 crops, AdamW 2e-3 cosine, bf16, one A100, about 10 minutes each.
-- **Fine-tuning** (`ssl_finetune.yaml`): the #12 baseline recipe unchanged (same config hash: 3000 steps, batch 16,
+- **Fine-tuning** (`ssl_finetune.yaml`): #12's first recipe, `unet_baseline_v1.yaml` (same config hash: 3000 steps, batch 16,
   same targets, augmentation and optimizer, training seed 12; also 13 and 14 where noted). Runs differ only in
   `seed`, `init.checkpoint` (none, MAE or MAE + cross-scale; the body is loaded, the heads start fresh),
   `init.freeze` and `data.label_subset`: a seeded random share of the training views that keep their labels (1, 3,

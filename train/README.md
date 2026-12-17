@@ -264,7 +264,7 @@ checkpoints, requeue and provenance as supervised runs:
   knows nothing), and the cross-scale retrieval accuracy. No labels are involved.
 
 Fine-tuning starts a unet3d from the pretrained body (`init.checkpoint`); the task heads start fresh.
-`configs/ssl_finetune.yaml` is the `unet_baseline.yaml` recipe (same hash), so the only differences between a
+`configs/ssl_finetune.yaml` is the `unet_baseline_v1.yaml` recipe (same hash), so the only differences between a
 fine-tuned run and its from-scratch control are `init.checkpoint` and the label subset (`data.label_subset`: a
 seeded random share of the training views, nested across shares, or only some `stains` / `levels`).
 `init.freeze=[enc]` keeps the encoder fixed (a probe of the pretrained features):
