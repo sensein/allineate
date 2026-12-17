@@ -12,8 +12,10 @@ kept in [docs/refactor/issues.py](docs/refactor/issues.py).
 ## Ground rules
 
 - **One person or agent per issue.** Say on the issue that you are starting before you write code (see below).
-- **Pull requests only.** Nobody pushes to `main`. A PR merges when CI is green and someone other than its author has
-  reviewed it. Nobody merges their own PR. A PR opened by an agent counts as a PR by the person the agent works for.
+- **Pull requests only.** Nobody pushes to `main`. A PR merges after one review, with CI green and a clean
+  `colab.py scan` (see [Branches and pull requests](#branches-and-pull-requests)). A review by an agent counts. These
+  rules are for the current version, where the aim is to move fast; they will be tightened when the code is refactored
+  into a new version.
 - **Stay in scope.** Do what the issue asks. If you find something else, open a new issue or note it in your report.
   Do not fix it in the same PR.
 - **Honest results.** Say what was not done, what was not measured and what failed. Agreement between two models is
@@ -72,16 +74,21 @@ The lab's `sensein:colab` skill does steps 1 to 3 for you. Ask your assistant to
    - Python tests (`pytest`);
    - JavaScript checks: generated modules up to date, typecheck, ESLint and Prettier, Vitest, a syntax check of every demo
      module, the hierarchical-program CPU test and the registry test;
-   - an end-to-end job: Neuroglancer build, Playwright with software WebGPU, smoke test, shared-link test, Python demos.
+   - an end-to-end job: Neuroglancer build, Playwright with software WebGPU, smoke test, freehand tracing, shared-link
+     test, Python demos.
 
    `main` deploys to GitHub Pages only after all three jobs pass.
-5. Do not edit generated files by hand:
-   - `demo/registry.js` and `demo/plan.js`: run `npm run build` and commit the result.
+5. Scan what you push. The `sensein:colab` skill's leak scan, `colab.py scan <changed files>` (in the skill's
+   `scripts/`), must exit 0. Treat any finding as a stop, and fix it before you push.
+6. Ask for one review. A review by a person or by an agent is enough. Answer each point in the PR, with new commits on
+   top of the branch.
+7. Do not edit generated files by hand:
+   - `demo/registry.js`, `demo/plan.js` and `demo/trace.js`: run `npm run build` and commit the result.
    - `docs/models/STATUS.md`, `docs/models/cards/*.md` and `docs/models/gates/<model>.json`: run
      `python scripts/model_gates/report.py`.
 
    CI fails when either set is out of date.
-6. Code rules:
+8. Code rules:
    - TypeScript with `strict`, ESLint and Prettier, no line over 160 characters.
    - Python passes `ruff`.
    - New logic comes with tests.
@@ -95,7 +102,7 @@ The commands for each suite are in the [developer guide](docs/dev/GUIDE.md#tests
 |---|---|---|
 | Python | `python -m pytest -q` | Slurm CPU job (one small test file is fine on a login node) |
 | TypeScript and node | `npm run build:check && npm run typecheck && npm run lint && npm test`, plus `node demo/test/registry_test.mjs` and `node demo/test/hier_cpu_test.mjs` | Slurm CPU job |
-| End to end (Playwright) | `node demo/test/smoke_test.mjs`, `link_restore_test.mjs`, `py_demos_test.mjs` against an assembled site | Slurm CPU job (software WebGPU); see the [e2e recipe](docs/dev/GUIDE.md#end-to-end-tests-on-slurm) |
+| End to end (Playwright) | `node demo/test/smoke_test.mjs`, `trace_test.mjs`, `link_restore_test.mjs`, `py_demos_test.mjs` against an assembled site | Slurm CPU job (software WebGPU); see the [e2e recipe](docs/dev/GUIDE.md#end-to-end-tests-on-slurm) |
 
 There is no single `scripts/e2e.sh` yet; issue [#5](https://github.com/sensein/allineate/issues/5) adds one. Until then,
 use the Slurm recipe in the developer guide. It runs the same steps as the CI end-to-end job.
