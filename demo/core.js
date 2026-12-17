@@ -913,32 +913,34 @@ function ngStateVirtual(ids, L0, view, seams = false, base) {
 // packages/core/src/sanitize.ts
 var STATE_LIMITS = {
   /** characters of the state as JSON */
-  stateChars: 32 << 20,
+  stateChars: 33554432,
+  // 32 MiB
   layers: 100,
   nameChars: 200,
   sourcesPerLayer: 16,
-  urlChars: 128 << 10,
+  urlChars: 131072,
   annotationsPerLayer: 5e4,
   /** annotations of all layers together */
   annotations: 2e5,
   pointsPerAnnotation: 10001,
   descriptionChars: 4096,
-  shaderChars: 16 << 10,
+  shaderChars: 16384,
   shaderControls: 64,
   /** segment ids listed in a segmentation layer */
   segments: 1e4,
   /** characters of a source's transform as JSON */
-  transformChars: 64 << 10
+  transformChars: 65536
 };
 var RUN_LIMITS = {
   /** characters of a volume id (Python runs carry their code) */
-  idChars: 96 << 10,
-  codeChars: 64 << 10,
+  idChars: 98304,
+  codeChars: 65536,
   nameChars: 100,
   /** pyramid levels: a level index must be below this (and below the volume's own level count when it is known) */
   levels: 16,
   /** pixels of a run's box (y x) */
-  boxPixels: 64 << 20,
+  boxPixels: 67108864,
+  // 8192 x 8192
   /** planes of a run's z range, margins included */
   zPlanes: 256,
   /** zarr ids in one stitched slab */
@@ -965,8 +967,10 @@ var SOURCES_OF = {
 };
 var LINE_SHADER = "void main() { setColor(defaultColor()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0); }";
 var squash = (s) => s.replace(/\s+/g, " ").trim();
-var PRESETS = { image: [squash(NG_SHADER)], annotation: [squash(LINE_SHADER)] };
-var isPresetShader = (type, shader) => (PRESETS[type] ?? []).includes(squash(shader));
+function isPresetShader(type, shader) {
+  const presets = type === "image" ? [NG_SHADER] : type === "annotation" ? [LINE_SHADER] : [];
+  return presets.some((p) => squash(p) === squash(shader));
+}
 var isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 var isNum = (x) => typeof x === "number" && Number.isFinite(x);
 var isInt = (x) => Number.isInteger(x);
