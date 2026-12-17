@@ -97,8 +97,23 @@ const VIEW_KEYS = ['position', 'crossSectionScale', 'projectionScale', 'layout',
 const near = (a, b) => (typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(a)) : Array.isArray(a) && Array.isArray(b)
   ? a.length === b.length && a.every((x, i) => near(x, b[i])) : isDeepStrictEqual(a, b));
 const viewDiff = (a, b) => VIEW_KEYS.filter((k) => !near(a[k], b[k]));
+/**
+ * probeSeg for a volume the page is still regenerating. Chrome gives up on a service-worker fetch after 5 minutes ("Failed to
+ * fetch"), and hierarchical regions on software WebGPU can take longer than that; the page keeps computing (the store holds
+ * the run), so the same request is sent again until it is answered or `ms` runs out.
+ */
+async function probeSegPatient(f, kind, ms = 600000) {
+  const t0 = Date.now();
+  for (let retries = 0; ; retries++) {
+    try { const r = await probeSeg(f, kind); return retries ? { ...r, retries } : r; }
+    catch (e) { if (!/Failed to fetch/.test(String(e && e.message)) || Date.now() - t0 > ms) throw e; await sleep(2000); }
+  }
+}
 /** the content of a label document (what a re-export must keep) */
 const content = (d) => d && { doc_id: d.doc_id, volume: d.volume, classes: d.classes, label_sets: d.label_sets, annotations: d.annotations, provenance: d.provenance };
+/** the same without provenance dates: an export stamps this session's record with the time of the export (to the second) */
+const undated = (d) => { const c = content(d); return c && { ...c, provenance: (c.provenance || []).map(({ date, ...rest }) => rest) }; };
+const dates = (d) => ((d && d.provenance) || []).map((p) => p.date);
 
 // ---------------------------------------------------------------- tab A: a session to save
 const A = await fresh('A');
@@ -164,8 +179,10 @@ if (P) {
     && P.code.get(m.editor_code && m.editor_code.entry) === MARK && m.created_by === 'e2e annotator' && Math.abs(Date.parse(m.created) - Date.now()) < 600000
     && !(m.view.neuroglancer.layers || []).some((l) => /^trace/.test(l.name)) && P.warnings.length === 0,
     `runs ${JSON.stringify(kinds)}, labels ${P.labels.map((l) => l.name)}, created ${m.created} by ${m.created_by}, warnings ${JSON.stringify(P.warnings)}`);
-  check('the file: the label document is the one the tracing module exports', isDeepStrictEqual(content(P.labels[0].doc), content(exportA)),
-    `${Object.keys(P.labels[0].doc.label_sets)} | ${P.labels[0].doc.annotations.length} annotations`);
+  const dA = dates(exportA), dF = dates(P.labels[0].doc);
+  check('the file: the label document is the one the tracing module exports (dated when saved)', isDeepStrictEqual(undated(P.labels[0].doc), undated(exportA))
+    && dF.length === dA.length && dF.every((d, i) => !Number.isNaN(Date.parse(d)) && Date.parse(d) >= Date.parse(dA[i])),
+    `${Object.keys(P.labels[0].doc.label_sets)} | ${P.labels[0].doc.annotations.length} annotations | dates ${dA} -> ${dF}`);
 }
 // a second save without code and names
 await A.page.uncheck('#proj-code'); await A.page.uncheck('#proj-names'); await A.page.uncheck('#proj-editor');
@@ -207,8 +224,9 @@ check('B: the traced labels come back (voxel counts, served voxels)', isDeepStri
 const outlines = (f) => f.evaluate(() => { const l = (window.viewer.state.toJSON().layers || []).find((q) => q.name === 'trace outlines'); return l ? l.annotations.filter((a) => a.type === 'polyline').length : 0; });
 const nOut = await outlines(fB);
 const exportB = JSON.parse(await B.page.evaluate(() => window.__shell.hook().trace.exportJson()));
-check('B: the outlines are drawn and a re-export gives the same label document', nOut === exportA.annotations.filter((a) => a.type === 'polygon').length && isDeepStrictEqual(content(exportB), content(exportA)),
-  `${nOut} outlines; differing keys: ${Object.keys(content(exportA)).filter((k) => !isDeepStrictEqual(exportA[k], exportB[k])).join(', ') || 'none'}`);
+const docF = P ? P.labels[0].doc : exportA;                                    // the label document in the file (its dates included)
+check('B: the outlines are drawn and a re-export gives the label document of the file', nOut === exportA.annotations.filter((a) => a.type === 'polygon').length && isDeepStrictEqual(content(exportB), content(docF)),
+  `${nOut} outlines; differing keys: ${Object.keys(content(docF)).filter((k) => !isDeepStrictEqual(docF[k], exportB[k])).join(', ') || 'none'}`);
 t0 = Date.now();
 let pending = [];
 while (Date.now() - t0 < 120000 && !(pending = await fB.evaluate(() => window.__hwNg.pendingPy.map((p) => ({ id: p.id, name: p.name })))).length) await sleep(500);
@@ -220,8 +238,8 @@ check('B: the Python layer waits for approval (asked, volume answers 403, nothin
 const pycodeB = await B.page.evaluate(() => document.getElementById('pycode').value);
 check('B: the Python panel code is offered and placed, not run', pycodeB === MARK && B.dialogs.some((d) => /code for the Python panel/.test(d.msg)) && !/PROJECT-MARKER/.test(pyOutB));
 t0 = Date.now();
-const hregB = await probeSeg(fB, 'hregions');
-check('B: hierarchical regions are recomputed to the same labels', hregB.status === 200 && isDeepStrictEqual(hregB.hist, hregA.hist), `A ${JSON.stringify(hregA.hist)} | B ${JSON.stringify(hregB.hist)} (${secs(t0)})`);
+const hregB = await probeSegPatient(fB, 'hregions');
+check('B: hierarchical regions are recomputed to the same labels', hregB.status === 200 && isDeepStrictEqual(hregB.hist, hregA.hist), `A ${JSON.stringify(hregA.hist)} | B ${JSON.stringify(hregB.hist)} (${secs(t0)}${hregB.retries ? `, asked ${hregB.retries + 1} times` : ''})`);
 if (pending.length) {
   await fB.evaluate((id) => window.__hwNg.approvePy(id), pending[0].id);
   t0 = Date.now(); let again = null;
