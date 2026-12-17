@@ -235,7 +235,7 @@ if (PARTS.includes('continuous')) {
 const segOf = (f) => f.evaluate(async () => {
   const S = window.__hwNg.volumes.store, seg = (window.__hwNg.viewState().layers || []).find((l) => l.type === 'segmentation' && /^hwseg /.test(l.name));
   if (!seg) return null;
-  const url = String(seg.source.url || seg.source), id = url.split('/virtual/seg/')[1].split('.')[0];
+  const url = String(seg.source.url || seg.source), id = url.replace(/^.*\/virtual\/(?:[0-9a-f]{32}\/)?seg\//, '').split('.')[0];   // with or without the page token (issue #73)
   const r = S.results.get(id), blocks = r ? await r : null;
   let h = 0x811c9dc5, n = 0;
   const mix = (v) => { h = Math.imul(h ^ (v >>> 0), 16777619) >>> 0; };

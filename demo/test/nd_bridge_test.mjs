@@ -51,7 +51,7 @@ const g1 = await grid(); console.log('GRID', JSON.stringify(g1));
 await page.waitForTimeout(2500); await page.screenshot({ path: `${OUT}/nd_${MODEL}_after.png` });
 // regeneration from the source-URL parameters (what a shared link does)
 t0 = Date.now(); await page.evaluate(() => window.__hwNg.regenSeg());
-await page.waitForFunction(() => { const l = (window.viewer.state.toJSON().layers || []).find((x) => x.type === 'segmentation'); return l && /virtual\/seg\/[A-Za-z0-9_-]+\.[a-z0-9]+/.test(JSON.stringify(l.source)); }, null, { timeout: 60000 });
+await page.waitForFunction(() => { const l = (window.viewer.state.toJSON().layers || []).find((x) => x.type === 'segmentation'); return l && /virtual\/([0-9a-f]{32}\/)?seg\/[A-Za-z0-9_-]+\.[a-z0-9]+/.test(JSON.stringify(l.source)); }, null, { timeout: 60000 });
 const g2 = await grid(); console.log('REGEN', JSON.stringify(g2), `(${((Date.now() - t0) / 1000).toFixed(0)} s)`);
 const occupied = (g) => (g && g.ids ? g.ids.filter((n) => n > 0).length : 0);
 console.log(csp.ok() ? 'PASS no Content Security Policy violations' : `FAIL Content Security Policy violations ${csp.summary()}`);

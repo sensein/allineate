@@ -38,7 +38,7 @@ function watch(pg) {
     const u = r.url(); if (r.status() >= 400 && !/favicon|\.map$/.test(u)) problems.push(`http ${r.status()}: ${u.slice(0, 120)}`);
     // a frame of one site asking for the other site's virtual volumes
     const f = r.frame && r.frame(), fu = (f && f.url()) || '';
-    if (/\/virtual\/(slab|seg)\//.test(u) && fu.startsWith(origin) && fu.startsWith(PR) !== u.startsWith(PR)) crossed.push(`${fu.slice(0, 60)} -> ${u.slice(0, 80)}`);
+    if (/\/virtual\/(?:[0-9a-f]{32}\/)?(slab|seg)\//.test(u) && fu.startsWith(origin) && fu.startsWith(PR) !== u.startsWith(PR)) crossed.push(`${fu.slice(0, 60)} -> ${u.slice(0, 80)}`);
   });
 }
 const checks = [], cspOthers = [], closing = [];
@@ -62,7 +62,7 @@ const pickSlab = async () => {   // a stitched slab of another sample than the d
   const next = await page.evaluate((b) => [...document.getElementById('sample').options].map((o) => o.value).find((v) => v !== b), before);
   await ctl(page, '#mode', 'slab');
   if (next) await ctl(page, '#sample', next);
-  await page.waitForFunction(() => (document.getElementById('ng').contentWindow.viewer?.state.toJSON().layers || []).some((l) => l.type === 'image' && /virtual\/slab\//.test(JSON.stringify(l.source || ''))), null, { timeout: 120000 });
+  await page.waitForFunction(() => (document.getElementById('ng').contentWindow.viewer?.state.toJSON().layers || []).some((l) => l.type === 'image' && /virtual\/(?:[0-9a-f]{32}\/)?slab\//.test(JSON.stringify(l.source || ''))), null, { timeout: 120000 });
   await hookReady(); await page.waitForTimeout(5000);
   return next || before;
 };
@@ -86,7 +86,7 @@ const slabDetail = async () => (await ngLayers()).map((l) => `${l.type}:${l.name
 // 6.3 s after the sample change). So poll until the frame has settled with its slab layers; the check still fails, with what it saw,
 // when they never come or point at another site's volumes.
 const slabSources = async (base, wait = 60000) => {
-  const ok = async () => { const v = (await ngLayers()).filter((l) => /virtual\/slab\//.test(l.source)); return v.length > 0 && v.every((l) => l.source.includes(base + 'virtual/')); };
+  const ok = async () => { const v = (await ngLayers()).filter((l) => /virtual\/(?:[0-9a-f]{32}\/)?slab\//.test(l.source)); return v.length > 0 && v.every((l) => l.source.includes(base + 'virtual/')); };
   const t0 = Date.now();
   while (Date.now() - t0 < wait) { try { if (await ok()) return true; } catch (e) { if (!/context was destroyed|navigat/i.test(String(e.message || e))) throw e; } await page.waitForTimeout(1000); }
   return false;
@@ -112,7 +112,7 @@ await page.screenshot({ path: path.join(OUT, 'preview_path_pr.png') });
 
 // 3. a shared Neuroglancer link of the preview opened directly in a profile that only has the production worker
 await step('a preview link opened directly reloads once into the preview worker and serves its slab', async () => {
-  if (!ngLink || !/virtual(\/|%2F)slab/i.test(ngLink)) return [false, 'no Neuroglancer link with a virtual slab from step 2'];
+  if (!ngLink || !/virtual(\/|%2F)([0-9a-f]{32}(\/|%2F))?slab/i.test(ngLink)) return [false, 'no Neuroglancer link with a virtual slab from step 2'];
   // its own error list: the first load's virtual-volume requests (the slab and the link's model output) miss the worker
   // (404), as for any link opened directly (registerVolumeWorker), and the reload serves them.
   // A browser of its own, not a context of the main one: closing a page that used SwiftShader's GPU blocks headless
@@ -124,8 +124,8 @@ await step('a preview link opened directly reloads once into the preview worker 
   p2.on('pageerror', (e) => errs.push('pageerror: ' + e.message.slice(0, 160)));
   p2.on('response', (r) => {
     const u = r.url();
-    if (/\/virtual\/slab\/.*\/info$/.test(u)) slab.push(`${r.status()} ${u.startsWith(PR) ? 'pr' : 'prod'}`);
-    else if (/\/virtual\/(slab|seg)\//.test(u)) { if (!u.startsWith(PR)) slab.push(`${r.status()} prod`); }   // the link's layers: chunks, its model output
+    if (/\/virtual\/(?:[0-9a-f]{32}\/)?slab\/.*\/info$/.test(u)) slab.push(`${r.status()} ${u.startsWith(PR) ? 'pr' : 'prod'}`);
+    else if (/\/virtual\/(?:[0-9a-f]{32}\/)?(slab|seg)\//.test(u)) { if (!u.startsWith(PR)) slab.push(`${r.status()} prod`); }   // the link's layers: chunks, its model output
     else if (r.status() >= 400 && !/favicon|\.map$/.test(u)) errs.push(`http ${r.status()}: ${u.slice(0, 100)}`);
   });
   await p2.goto(PROD); await p2.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready; }, null, { timeout: 150000 });
