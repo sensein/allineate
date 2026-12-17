@@ -1,12 +1,11 @@
-// Service worker (built into demo/sw.js, served from the site root). Answers `virtual/<slab|seg>/<id>/<path>` requests
-// (Neuroglancer `precomputed` info and chunks) by asking the open page that owns the volume to compute them: no network,
-// no server. Routing and error handling are in router.ts; this file only wires the worker events.
+// Service worker (built into demo/sw.js, served from the site root). Answers `virtual/<page token>/<slab|seg>/<id>/<path>`
+// requests (Neuroglancer `precomputed` info and chunks) of its own origin and scope by asking the page with that token to
+// compute them: no network, no server. Routing and error handling are in router.ts; this file only wires the worker events.
 import { createRouter, type ClientLike, type RouterEnv } from './router.js';
-import { CACHE_POLICY, parseVirtualPath, type VolumeReply } from './volumes.js';
+import { RESPONSE_HEADERS, virtualRequestOf, type VolumeReply } from './volumes.js';
 
 interface FetchEventLike {
   request: { url: string };
-  clientId: string;
   respondWith(r: Promise<Response>): void;
 }
 interface WorkerScope {
@@ -16,6 +15,7 @@ interface WorkerScope {
     claim(): Promise<void>;
   };
   skipWaiting(): Promise<void>;
+  registration: { scope: string };
   addEventListener(type: 'install', cb: () => void): void;
   addEventListener(type: 'activate', cb: (e: { waitUntil(p: Promise<unknown>): void }) => void): void;
   addEventListener(type: 'fetch', cb: (e: FetchEventLike) => void): void;
@@ -40,25 +40,24 @@ const env: RouterEnv = {
 };
 const router = createRouter(env);
 
-const toResponse = (r: VolumeReply) =>
-  new Response(r.body, { status: r.status, headers: { 'content-type': r.type, ...CACHE_POLICY.headers } });
+const toResponse = (r: VolumeReply) => new Response(r.body, { status: r.status, headers: { 'content-type': r.type, ...RESPONSE_HEADERS } });
 
 sw.addEventListener('install', () => {
   void sw.skipWaiting();
 });
 sw.addEventListener('activate', (e) => e.waitUntil(sw.clients.claim()));
 sw.addEventListener('fetch', (e) => {
-  const req = parseVirtualPath(new URL(e.request.url).pathname);
+  const req = virtualRequestOf(e.request.url, sw.registration.scope); // this origin and scope only (issue #73)
   if (!req) return;
   e.respondWith(
     router
-      .route(req, e.clientId)
+      .route(req)
       .then(toResponse)
       .catch(
         (err: unknown) =>
           new Response(`virtual volume: ${String(err)}`, {
             status: 500,
-            headers: { 'content-type': 'text/plain', ...CACHE_POLICY.headers },
+            headers: { 'content-type': 'text/plain', ...RESPONSE_HEADERS },
           }),
       ),
   );

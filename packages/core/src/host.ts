@@ -1,5 +1,6 @@
 // Page side of virtual volumes: answers the service worker's claims ("can you serve volume X?") and requests, from the
-// volume providers this page has. Every failure becomes an error reply (and a message for the UI), never bytes.
+// volume providers this page has. Every failure becomes an error reply (and a message for the UI), never bytes. A page
+// with a token (issue #73) claims and serves only the volume URLs that carry it, and listens only to its own worker.
 // The service worker container is injected, so this runs in node tests with a fake.
 import { CLAIM, PROTOCOL_VERSION, isClaimRank, type ClaimRank, type ClaimReply, type VolumeErrorNotice } from './protocol.js';
 import {
@@ -67,6 +68,10 @@ export interface HostOptions {
   ready?: Promise<unknown>;
   /** how long a request waits for `ready` before it answers 503 (default 120 s) */
   readyTimeoutMs?: number;
+  /** this page's token (virtual/<token>/...): claims and requests for any other token are not this page's (issue #73) */
+  token?: string;
+  /** the script URL of this site's service worker: messages from any other source are ignored */
+  workerUrl?: string;
 }
 
 /** Requests served and errors, per volume (`<kind>:<id>`): for tests and diagnostics. */
@@ -88,6 +93,8 @@ export interface PortLike {
 export interface WorkerMessage {
   data: unknown;
   ports: readonly PortLike[];
+  /** the sender (a ServiceWorker: its scriptURL is checked against `HostOptions.workerUrl`) */
+  source?: unknown;
 }
 
 export class VolumeHost {
@@ -106,7 +113,15 @@ export class VolumeHost {
     return s;
   }
 
-  claimReply(which: VolumeKind, id: string): ClaimReply {
+  /** Whether a volume URL's token is this page's (a page without a token of its own takes any). */
+  isMine(token: string | null | undefined): boolean {
+    return this.options.token === undefined || token === this.options.token;
+  }
+
+  claimReply(which: VolumeKind, id: string, token?: string | null): ClaimReply {
+    const visible = this.options.visible?.() ?? true;
+    const focused = this.options.focused?.() ?? false;
+    if (!this.isMine(token)) return { kind: 'hw-claim-reply', v: PROTOCOL_VERSION, rank: CLAIM.none, visible, focused, mine: false };
     let c: VolumeClaim;
     try {
       const r = this.backend.claim(which, id);
@@ -118,9 +133,10 @@ export class VolumeHost {
       kind: 'hw-claim-reply',
       v: PROTOCOL_VERSION,
       rank: c.rank,
-      visible: this.options.visible?.() ?? true,
-      focused: this.options.focused?.() ?? false,
+      visible,
+      focused,
       ...(c.blocked ? { blocked: true } : {}),
+      ...(this.options.token !== undefined ? { mine: true } : {}),
     };
   }
 
@@ -169,8 +185,9 @@ export class VolumeHost {
     let r: VolumeReply;
     let expected: number | null = null;
     try {
+      if (!this.isMine(req.token)) throw new VolumeError(421, `${req.which} volume ${req.id.slice(0, 40)} belongs to another page`);
       await this.started();
-      if (minRank !== undefined && this.claimReply(req.which, req.id).rank < minRank)
+      if (minRank !== undefined && this.claimReply(req.which, req.id, req.token).rank < minRank)
         throw new VolumeError(421, `this page no longer has ${req.which} volume ${req.id.slice(0, 40)}`);
       const p = this.backend.provider(req.which, req.id);
       if (!p) throw new VolumeError(404, `this page has no ${req.which} volume ${req.id.slice(0, 40)}`);
@@ -200,17 +217,34 @@ export class VolumeHost {
     return r;
   }
 
-  /** Answer the service worker's messages on `container` (navigator.serviceWorker). Returns a function that stops it. */
+  /**
+   * Answer the service worker's messages on `container` (navigator.serviceWorker). Returns a function that stops it. With
+   * `HostOptions.workerUrl`, messages from any other sender (another service worker of the origin) are ignored.
+   */
   listen(container: WorkerContainerLike, onNotice?: (n: VolumeErrorNotice) => void): () => void {
     const handler = async (ev: WorkerMessage) => {
-      const m = ev.data as { kind?: string; which?: VolumeKind; id?: string; ids?: string; path?: string; rank?: unknown } | null;
+      if (
+        this.options.workerUrl !== undefined &&
+        (ev.source as { scriptURL?: unknown } | null | undefined)?.scriptURL !== this.options.workerUrl
+      )
+        return;
+      const m = ev.data as {
+        kind?: string;
+        which?: VolumeKind;
+        id?: string;
+        ids?: string;
+        path?: string;
+        rank?: unknown;
+        token?: unknown;
+      } | null;
       if (!m || typeof m !== 'object') return;
       const port = ev.ports[0];
-      if (m.kind === 'hw-claim' && port && m.which && typeof m.id === 'string') port.postMessage(this.claimReply(m.which, m.id));
+      const token = typeof m.token === 'string' ? m.token : null;
+      if (m.kind === 'hw-claim' && port && m.which && typeof m.id === 'string') port.postMessage(this.claimReply(m.which, m.id, token));
       else if (m.kind === 'virtual' && port && m.which && typeof m.ids === 'string' && typeof m.path === 'string') {
-        const r = await this.serve({ which: m.which, id: m.ids, path: m.path }, isClaimRank(m.rank) ? m.rank : undefined);
+        const r = await this.serve({ which: m.which, id: m.ids, path: m.path, token }, isClaimRank(m.rank) ? m.rank : undefined);
         port.postMessage(r, [r.body]);
-      } else if (m.kind === 'hw-volume-error' && onNotice) onNotice(m as VolumeErrorNotice);
+      } else if (m.kind === 'hw-volume-error' && onNotice && (token === null || this.isMine(token))) onNotice(m as VolumeErrorNotice);
     };
     container.addEventListener('message', handler);
     container.startMessages?.(); // deliver messages queued before this listener existed

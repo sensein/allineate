@@ -59,13 +59,13 @@ function inViewerSpace(spec, dims) {
   if (url !== "local://annotations" || typeof s === "object" && s.transform) return spec;
   return { ...spec, source: { ...typeof s === "object" ? s : {}, url, transform: { outputDimensions: dims } } };
 }
-var SEG_ID = /(virtual\/seg\/[A-Za-z0-9_-]+)(\.[a-z0-9]+)?/;
+var SEG_ID = /(virtual\/(?:[0-9a-f]{32}\/)?seg\/[A-Za-z0-9_-]+)(\.[a-z0-9]+)?/;
 function restampSegSources(layers, stamp, only = null) {
   let n = 0;
   const out = layers.map((l) => {
     if (l.type !== "segmentation") return l;
     const u = layerSourceUrl(l);
-    if (!u || !/virtual\/seg\//.test(u) || only && !u.includes(only)) return l;
+    if (!u || !/virtual\/(?:[0-9a-f]{32}\/)?seg\//.test(u) || only && !u.includes(only)) return l;
     if (Array.isArray(l.source)) return l;
     const nu = u.replace(SEG_ID, "$1." + stamp);
     n++;
@@ -78,7 +78,7 @@ function imageSource(layers) {
   const L = (layers ?? []).find((l) => l.type === "image");
   if (!L) throw new Error("no image layer");
   const txt = JSON.stringify(L.source);
-  const v = txt.match(/virtual\/slab\/([0-9a-f+-]+)(~s)?/);
+  const v = txt.match(/virtual\/(?:[0-9a-f]{32}\/)?slab\/([0-9a-f+-]+)(~s)?/);
   if (v) return { ids: (v[1] ?? "").split("+"), virtual: true, seams: !!v[2] };
   const ids = [...new Set([...txt.matchAll(/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f-]{36})/g)].map((m) => m[1] ?? ""))];
   if (!ids.length) throw new Error("image layer is not a DANDI zarr source");
@@ -125,29 +125,64 @@ function padRange([a, b], margin = 0.15) {
 
 // packages/core/src/volumes.ts
 var VOLUME_KINDS = ["slab", "seg"];
-var VIRTUAL_PATH = /\/virtual\/(slab|seg)\/([^/]+)\/(.*)$/;
-function parseVirtualPath(pathname) {
-  const m = pathname.match(VIRTUAL_PATH);
-  if (!m) return null;
+var PAGE_TOKEN = /^[0-9a-f]{32}$/;
+function newPageToken(random = (a) => crypto.getRandomValues(a)) {
+  return [...random(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+var VIRTUAL_PATH = /\/virtual\/(?:([0-9a-f]{32})\/)?(slab|seg)\/([^/]+)\/(.*)$/;
+var toRequest = (m) => {
   try {
-    return { which: m[1], id: decodeURIComponent(m[2] ?? ""), path: decodeURIComponent(m[3] ?? "") };
+    return { which: m[2], id: decodeURIComponent(m[3] ?? ""), path: decodeURIComponent(m[4] ?? ""), token: m[1] ?? null };
   } catch {
     return null;
   }
+};
+function parseVirtualPath(pathname) {
+  const m = pathname.match(VIRTUAL_PATH);
+  return m ? toRequest(m) : null;
+}
+function virtualRequestOf(url, scope) {
+  let u, s;
+  try {
+    u = new URL(url);
+    s = new URL(scope);
+  } catch {
+    return null;
+  }
+  if (u.origin !== s.origin || !s.pathname.endsWith("/") || !u.pathname.startsWith(s.pathname)) return null;
+  const m = ("/" + u.pathname.slice(s.pathname.length)).match(new RegExp("^" + VIRTUAL_PATH.source));
+  return m ? toRequest(m) : null;
+}
+var VIRTUAL_SOURCE = /(precomputed:\/\/)https?:\/\/[^"\s]*?\/virtual\/(?:[0-9a-f]{32}\/)?(slab|seg)\//g;
+function withPageToken(text, site, token) {
+  return text.replace(VIRTUAL_SOURCE, (_m, scheme, kind) => `${scheme}${new URL(`virtual/${token}/${kind}/`, site).href}`);
+}
+function hashWithPageToken(hash, site, token) {
+  if (!hash.startsWith("#!")) return hash;
+  const raw = hash.slice(2);
+  let text;
+  try {
+    text = decodeURIComponent(raw);
+  } catch {
+    return hash;
+  }
+  const out = withPageToken(text, site, token);
+  if (out === text) return hash;
+  return "#!" + (text === raw ? out : encodeURIComponent(out));
 }
 function volumeKey(which, id) {
   return which + ":" + (which === "seg" ? splitSegId(id).id : id);
 }
-function volumeSourceUrl(which, id, base) {
-  return "precomputed://" + new URL(`virtual/${which}/${id}`, base).href;
+function volumeSourceUrl(which, id, base, token = null) {
+  return "precomputed://" + new URL(`virtual/${token ? token + "/" : ""}${which}/${id}`, base).href;
 }
 function splitSegId(idFull) {
   const i = idFull.indexOf(".");
   return i < 0 ? { id: idFull, stamp: null } : { id: idFull.slice(0, i), stamp: idFull.slice(i + 1) };
 }
 function volumeIdOf(url) {
-  const m = url.match(/virtual\/(slab|seg)\/([^/?#]+)/);
-  return m ? { which: m[1], id: m[2] ?? "" } : null;
+  const m = url.match(/virtual\/(?:([0-9a-f]{32})\/)?(slab|seg)\/([^/?#]+)/);
+  return m ? { which: m[2], id: m[3] ?? "", token: m[1] ?? null } : null;
 }
 function sourceUrlsHave(urls, which, id, exact = false) {
   const key = volumeKey(which, id);
@@ -277,6 +312,7 @@ function checkReply(r, req, expected = null) {
   return { status: st, type: ty, body };
 }
 var CACHE_POLICY = { headers: { "cache-control": "no-store" }, MAX_SEG_RESULTS: 5, MAX_SLABS: 4 };
+var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nosniff" };
 var Lru = class {
   /** `pinned`, asked when an entry has to go: keys that are never dropped while it lists them (the map may then exceed `max`) */
   constructor(max, pinned) {
@@ -379,7 +415,14 @@ var VolumeHost = class {
     if (!s) this.stats.set(k, s = { requests: 0, errors: 0 });
     return s;
   }
-  claimReply(which, id) {
+  /** Whether a volume URL's token is this page's (a page without a token of its own takes any). */
+  isMine(token) {
+    return this.options.token === void 0 || token === this.options.token;
+  }
+  claimReply(which, id, token) {
+    const visible = this.options.visible?.() ?? true;
+    const focused = this.options.focused?.() ?? false;
+    if (!this.isMine(token)) return { kind: "hw-claim-reply", v: PROTOCOL_VERSION, rank: CLAIM.none, visible, focused, mine: false };
     let c;
     try {
       const r = this.backend.claim(which, id);
@@ -391,9 +434,10 @@ var VolumeHost = class {
       kind: "hw-claim-reply",
       v: PROTOCOL_VERSION,
       rank: c.rank,
-      visible: this.options.visible?.() ?? true,
-      focused: this.options.focused?.() ?? false,
-      ...c.blocked ? { blocked: true } : {}
+      visible,
+      focused,
+      ...c.blocked ? { blocked: true } : {},
+      ...this.options.token !== void 0 ? { mine: true } : {}
     };
   }
   /** Forget cached `info` (all, or one volume id prefix), e.g. after the segmentation results were dropped. */
@@ -438,8 +482,9 @@ var VolumeHost = class {
     let r;
     let expected = null;
     try {
+      if (!this.isMine(req.token)) throw new VolumeError(421, `${req.which} volume ${req.id.slice(0, 40)} belongs to another page`);
       await this.started();
-      if (minRank !== void 0 && this.claimReply(req.which, req.id).rank < minRank)
+      if (minRank !== void 0 && this.claimReply(req.which, req.id, req.token).rank < minRank)
         throw new VolumeError(421, `this page no longer has ${req.which} volume ${req.id.slice(0, 40)}`);
       const p = this.backend.provider(req.which, req.id);
       if (!p) throw new VolumeError(404, `this page has no ${req.which} volume ${req.id.slice(0, 40)}`);
@@ -467,17 +512,23 @@ var VolumeHost = class {
     }
     return r;
   }
-  /** Answer the service worker's messages on `container` (navigator.serviceWorker). Returns a function that stops it. */
+  /**
+   * Answer the service worker's messages on `container` (navigator.serviceWorker). Returns a function that stops it. With
+   * `HostOptions.workerUrl`, messages from any other sender (another service worker of the origin) are ignored.
+   */
   listen(container, onNotice) {
     const handler = async (ev) => {
+      if (this.options.workerUrl !== void 0 && ev.source?.scriptURL !== this.options.workerUrl)
+        return;
       const m = ev.data;
       if (!m || typeof m !== "object") return;
       const port = ev.ports[0];
-      if (m.kind === "hw-claim" && port && m.which && typeof m.id === "string") port.postMessage(this.claimReply(m.which, m.id));
+      const token = typeof m.token === "string" ? m.token : null;
+      if (m.kind === "hw-claim" && port && m.which && typeof m.id === "string") port.postMessage(this.claimReply(m.which, m.id, token));
       else if (m.kind === "virtual" && port && m.which && typeof m.ids === "string" && typeof m.path === "string") {
-        const r = await this.serve({ which: m.which, id: m.ids, path: m.path }, isClaimRank(m.rank) ? m.rank : void 0);
+        const r = await this.serve({ which: m.which, id: m.ids, path: m.path, token }, isClaimRank(m.rank) ? m.rank : void 0);
         port.postMessage(r, [r.body]);
-      } else if (m.kind === "hw-volume-error" && onNotice) onNotice(m);
+      } else if (m.kind === "hw-volume-error" && onNotice && (token === null || this.isMine(token))) onNotice(m);
     };
     container.addEventListener("message", handler);
     container.startMessages?.();
@@ -513,13 +564,15 @@ async function registerVolumeWorker(container, swUrl, o) {
 
 // packages/core/src/segstore.ts
 var SegmentationStore = class _SegmentationStore {
-  constructor(backend, base, maxResults = CACHE_POLICY.MAX_SEG_RESULTS) {
+  constructor(backend, base, maxResults = CACHE_POLICY.MAX_SEG_RESULTS, token = null) {
     this.backend = backend;
     this.base = base;
+    this.token = token;
     this.results = new Lru(maxResults, () => this.displayedIds());
   }
   backend;
   base;
+  token;
   /** volume id -> result (or the run computing it); a failed run stays until invalidated, so it is not retried per chunk */
   results;
   geom = new Lru(64);
@@ -545,7 +598,7 @@ var SegmentationStore = class _SegmentationStore {
   }
   /** Layer source URL of a volume id. */
   sourceUrl(id) {
-    return volumeSourceUrl("seg", id, this.base);
+    return volumeSourceUrl("seg", id, this.base, this.token);
   }
   /** Keep a result this page computed and return the layer source URL that serves it. */
   put(params, blocks) {
@@ -912,7 +965,9 @@ export {
   HW_PREFIX,
   Lru,
   NG_SHADER,
+  PAGE_TOKEN,
   PROTOCOL_VERSION,
+  RESPONSE_HEADERS,
   SegmentationStore,
   VOLUME_KINDS,
   VolumeError,
@@ -937,6 +992,7 @@ export {
   fovFromProbes,
   fovFromState,
   fovRange,
+  hashWithPageToken,
   imageSource,
   inViewerSpace,
   isClaimRank,
@@ -946,6 +1002,7 @@ export {
   isSegmentationLayer,
   jsonReply,
   layerSourceUrl,
+  newPageToken,
   ngState,
   ngStateVirtual,
   padRange,
@@ -966,10 +1023,12 @@ export {
   splitSegId,
   upsertLayer,
   viewKey,
+  virtualRequestOf,
   virtualUrl,
   volumeIdOf,
   volumeKey,
   volumeSourceUrl,
   waitForViewer,
-  withExposure
+  withExposure,
+  withPageToken
 };

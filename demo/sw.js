@@ -36,15 +36,26 @@ function pickOwner(cands, requesterId) {
 }
 
 // packages/core/src/volumes.ts
-var VIRTUAL_PATH = /\/virtual\/(slab|seg)\/([^/]+)\/(.*)$/;
-function parseVirtualPath(pathname) {
-  const m = pathname.match(VIRTUAL_PATH);
-  if (!m) return null;
+var PAGE_TOKEN = /^[0-9a-f]{32}$/;
+var VIRTUAL_PATH = /\/virtual\/(?:([0-9a-f]{32})\/)?(slab|seg)\/([^/]+)\/(.*)$/;
+var toRequest = (m) => {
   try {
-    return { which: m[1], id: decodeURIComponent(m[2] ?? ""), path: decodeURIComponent(m[3] ?? "") };
+    return { which: m[2], id: decodeURIComponent(m[3] ?? ""), path: decodeURIComponent(m[4] ?? ""), token: m[1] ?? null };
   } catch {
     return null;
   }
+};
+function virtualRequestOf(url, scope) {
+  let u, s;
+  try {
+    u = new URL(url);
+    s = new URL(scope);
+  } catch {
+    return null;
+  }
+  if (u.origin !== s.origin || !s.pathname.endsWith("/") || !u.pathname.startsWith(s.pathname)) return null;
+  const m = ("/" + u.pathname.slice(s.pathname.length)).match(new RegExp("^" + VIRTUAL_PATH.source));
+  return m ? toRequest(m) : null;
 }
 var BYTES = { uint8: 1, uint16: 2, uint32: 4, uint64: 8, float32: 4 };
 var bytesPerVoxel = (t) => BYTES[t];
@@ -95,6 +106,7 @@ function checkReply(r, req, expected = null) {
   return { status: st, type: ty, body };
 }
 var CACHE_POLICY = { headers: { "cache-control": "no-store" }, MAX_SEG_RESULTS: 5, MAX_SLABS: 4 };
+var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nosniff" };
 var Lru = class {
   /** `pinned`, asked when an entry has to go: keys that are never dropped while it lists them (the map may then exceed `max`) */
   constructor(max, pinned) {
@@ -142,52 +154,42 @@ var Lru = class {
 var DEFAULT_ROUTER_OPTIONS = {
   claimTimeoutMs: 1e3,
   retryMs: 250,
-  waitForOwnerMs: 3e4,
-  waitForBusyMs: 12e4,
-  serveTimeoutMs: 18e5,
-  legacyAfterMs: 5e3,
+  waitForOwnerMs: 1e4,
+  waitForBusyMs: 6e4,
+  serveTimeoutMs: 29e4,
+  maxPending: 512,
   isHookPage: (url) => /\/ng\//.test(url)
 };
 var short = (id) => id.length > 24 ? id.slice(0, 12) + "..." + id.slice(-8) : id;
 function createRouter(env2, options = {}) {
   const o = { ...DEFAULT_ROUTER_OPTIONS, ...options };
   const owners = new Lru(1024);
-  const ownerKey = (req) => `${req.which}:${req.id}`;
+  const ownerKey = (req) => `${req.token ?? ""}:${req.which}:${req.id}`;
   const infos = new Lru(64);
   const hosts = /* @__PURE__ */ new Set();
-  async function claimRound(req, requesterId) {
+  let pending = 0;
+  async function claimRound(req) {
     const clients = (await env2.windows()).filter((c) => hosts.has(c.id) || o.isHookPage(c.url));
-    const msg = { kind: "hw-claim", v: PROTOCOL_VERSION, which: req.which, id: req.id };
-    const silent = [];
+    const msg = { kind: "hw-claim", v: PROTOCOL_VERSION, which: req.which, id: req.id, token: req.token };
+    let silent = 0;
     const cands = await Promise.all(
       clients.map(async (c, order) => {
         try {
           const r = await env2.ask(c, msg, o.claimTimeoutMs);
           if (!isClaimReply(r)) return null;
           hosts.add(c.id);
+          if (r.mine !== true) return null;
           return { clientId: c.id, rank: r.rank, visible: !!r.visible, focused: !!r.focused, order, blocked: !!r.blocked };
         } catch {
-          silent.push(c);
+          silent++;
           return null;
         }
       })
     );
-    return {
-      owner: pickOwner(
-        cands.filter((c) => !!c),
-        requesterId
-      ),
-      silent,
-      clients
-    };
+    const mine = cands.filter((c) => !!c);
+    return { owner: pickOwner(mine), cannot: mine.length > 0 && mine.every((c) => c.rank <= 0), silent, clients };
   }
-  function pickSilent(silent, requesterId) {
-    const score = (c) => (c.id === requesterId ? 4 : 0) + (c.focused ? 2 : 0) + (c.visibilityState === "visible" ? 1 : 0);
-    let best = null;
-    for (const c of silent) if (!best || score(c) > score(best)) best = c;
-    return best;
-  }
-  async function findOwner(req, requesterId) {
+  async function findOwner(req) {
     const key = ownerKey(req);
     const cached = owners.get(key);
     if (cached) {
@@ -197,24 +199,26 @@ function createRouter(env2, options = {}) {
     }
     const t0 = env2.now();
     for (; ; ) {
-      const { owner, silent, clients } = await claimRound(req, requesterId);
+      const { owner, cannot, silent, clients } = await claimRound(req);
       if (owner) {
         if (!owner.blocked && owner.rank > CLAIM.canCompute) owners.set(key, { id: owner.clientId, rank: owner.rank });
         const c = clients.find((x) => x.id === owner.clientId) ?? await env2.get(owner.clientId);
-        return c ? { client: c, rank: owner.rank } : null;
+        if (c) return { client: c, rank: owner.rank };
       }
+      if (cannot)
+        return { error: errorReply(404, `the page that opened ${req.which} volume ${short(req.id)} cannot serve it (not in its layers)`) };
       const waited = env2.now() - t0;
-      const legacy = o.legacyAfterMs > 0 && waited >= o.legacyAfterMs ? pickSilent(silent, requesterId) : null;
-      if (legacy) {
-        owners.set(key, { id: legacy.id });
-        return { client: legacy };
-      }
-      if (waited >= (silent.length ? o.waitForBusyMs : o.waitForOwnerMs)) return null;
+      if (waited >= (silent ? o.waitForBusyMs : o.waitForOwnerMs))
+        return {
+          error: errorReply(
+            503,
+            `no open page can serve ${req.which} volume ${short(req.id)}: the page that opened it was closed or reloaded (open the link again, or reload the Neuroglancer page that shows it)`
+          )
+        };
       await env2.sleep(o.retryMs);
     }
   }
-  async function notify(req, r, exceptId = null) {
-    const message = new TextDecoder().decode(r.body);
+  function notify(req, r, client) {
     const note = {
       kind: "hw-volume-error",
       v: PROTOCOL_VERSION,
@@ -222,39 +226,38 @@ function createRouter(env2, options = {}) {
       id: req.id,
       path: req.path,
       status: r.status,
-      message
+      message: new TextDecoder().decode(r.body),
+      token: req.token ?? null
     };
-    for (const c of await env2.windows().catch(() => []))
-      if (c.id !== exceptId && (hosts.has(c.id) || o.isHookPage(c.url))) {
-        try {
-          c.postMessage(note);
-        } catch {
-        }
-      }
+    try {
+      client.postMessage(note);
+    } catch {
+    }
   }
   function expected(req) {
-    const info = infos.get(req.which + ":" + req.id);
+    const info = infos.get(ownerKey(req));
     const ch = info && parseChunkPath(req.path);
     if (!info || !ch) return null;
     const s = info.scales.find((x) => x.key === ch.scale);
     const box = s && clipToScale(ch.box, s);
     return box ? expectedBytes(box, info) : null;
   }
-  async function route(req, requesterId) {
+  async function routeOnce(req) {
     const key = ownerKey(req);
     for (let attempt = 0; attempt < 2; attempt++) {
-      const found = await findOwner(req, requesterId);
-      if (!found) {
-        const r2 = errorReply(
-          503,
-          `no open page can serve ${req.which} volume ${short(req.id)}: open or reload the Neuroglancer page that shows it (segmentations are regenerated from their parameters by a page that has the layer)`
-        );
-        await notify(req, r2);
-        return r2;
-      }
+      const found = await findOwner(req);
+      if ("error" in found) return found.error;
       const owner = found.client;
-      const msg = { kind: "virtual", v: PROTOCOL_VERSION, which: req.which, ids: req.id, path: req.path };
-      if (found.rank !== void 0) msg.rank = found.rank;
+      const msg = {
+        kind: "virtual",
+        v: PROTOCOL_VERSION,
+        which: req.which,
+        ids: req.id,
+        path: req.path,
+        token: req.token,
+        rank: found.rank
+        // the page answers 421 if its claim dropped since
+      };
       let raw;
       try {
         raw = await env2.ask(owner, msg, o.serveTimeoutMs);
@@ -264,7 +267,7 @@ function createRouter(env2, options = {}) {
           504,
           `virtual volume ${req.which}/${req.path}: the page did not answer (${String(e?.message ?? e)})`
         );
-        await notify(req, r2);
+        notify(req, r2, owner);
         return r2;
       }
       const r = checkReply(raw, req, expected(req));
@@ -273,17 +276,31 @@ function createRouter(env2, options = {}) {
         continue;
       }
       if (r.status === 403) owners.delete(key);
-      if (r.status >= 400) await notify(req, r, owner.id);
       if (req.path === "info" && r.status === 200) {
         try {
-          infos.set(req.which + ":" + req.id, JSON.parse(new TextDecoder().decode(r.body)));
+          infos.set(key, JSON.parse(new TextDecoder().decode(r.body)));
         } catch {
           return errorReply(502, `virtual volume ${req.which}: info is not valid JSON`);
         }
       }
       return r;
     }
-    return errorReply(503, `virtual volume ${req.which} ${short(req.id)}: no page holds it any more`);
+    return errorReply(503, `virtual volume ${req.which} ${short(req.id)}: its page no longer has it`);
+  }
+  async function route(req) {
+    const token = req.token;
+    if (!token || !PAGE_TOKEN.test(token))
+      return errorReply(
+        400,
+        `virtual volume ${req.which} ${short(req.id)}: the URL names no page (virtual/<page token>/${req.which}/...); reload the page, which points links at itself`
+      );
+    if (pending >= o.maxPending) return errorReply(503, `too many virtual volume requests at once (${o.maxPending}); try again`);
+    pending++;
+    try {
+      return await routeOnce({ ...req, token });
+    } finally {
+      pending--;
+    }
   }
   return { route, ownerOf: (req) => owners.get(ownerKey(req))?.id };
 }
@@ -306,19 +323,19 @@ var env = {
   now: () => Date.now()
 };
 var router = createRouter(env);
-var toResponse = (r) => new Response(r.body, { status: r.status, headers: { "content-type": r.type, ...CACHE_POLICY.headers } });
+var toResponse = (r) => new Response(r.body, { status: r.status, headers: { "content-type": r.type, ...RESPONSE_HEADERS } });
 sw.addEventListener("install", () => {
   void sw.skipWaiting();
 });
 sw.addEventListener("activate", (e) => e.waitUntil(sw.clients.claim()));
 sw.addEventListener("fetch", (e) => {
-  const req = parseVirtualPath(new URL(e.request.url).pathname);
+  const req = virtualRequestOf(e.request.url, sw.registration.scope);
   if (!req) return;
   e.respondWith(
-    router.route(req, e.clientId).then(toResponse).catch(
+    router.route(req).then(toResponse).catch(
       (err) => new Response(`virtual volume: ${String(err)}`, {
         status: 500,
-        headers: { "content-type": "text/plain", ...CACHE_POLICY.headers }
+        headers: { "content-type": "text/plain", ...RESPONSE_HEADERS }
       })
     )
   );

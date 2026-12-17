@@ -99,6 +99,48 @@ describe('VolumeHost.serve', () => {
     stop();
     expect(container.removeEventListener).toHaveBeenCalled();
   });
+  it('a page with a token claims and serves only its own volume URLs, and listens only to its own worker (issue #73)', async () => {
+    const TA = 'a'.repeat(32),
+      TB = 'b'.repeat(32),
+      SW = 'https://h/allineate/sw.js';
+    const listeners: ((ev: WorkerMessage) => void)[] = [];
+    const container = {
+      addEventListener: (_t: 'message', cb: (ev: WorkerMessage) => void) => listeners.push(cb),
+      removeEventListener: vi.fn(),
+    };
+    const p = fill(9);
+    const h = new VolumeHost({ provider: () => p, claim: () => CLAIM.holds }, { token: TA, workerUrl: SW, visible: () => true });
+    const onNotice = vi.fn();
+    h.listen(container, onNotice);
+    const port = { postMessage: vi.fn() };
+    const send = (data: unknown, source: unknown = { scriptURL: SW }) => listeners[0]!({ data, ports: [port], source });
+    // another service worker of the origin (another site under the same host), or no sender at all: ignored
+    send({ kind: 'hw-claim', v: 1, which: 'seg', id: 'X', token: TA }, { scriptURL: 'https://h/other-site/sw.js' });
+    send({ kind: 'virtual', v: 1, which: 'seg', ids: 'X', path: 'info', token: TA }, null);
+    send({ kind: 'hw-volume-error', which: 'seg', id: 'X', status: 504, message: 'm', token: TA }, {});
+    await new Promise((r) => setTimeout(r, 10));
+    expect([
+      port.postMessage.mock.calls.length,
+      onNotice.mock.calls.length,
+      (p.info as ReturnType<typeof vi.fn>).mock.calls.length,
+    ]).toEqual([0, 0, 0]);
+    // our worker: this page's token is claimed and served; another page's is not
+    send({ kind: 'hw-claim', v: 1, which: 'seg', id: 'X', token: TA });
+    send({ kind: 'hw-claim', v: 1, which: 'seg', id: 'X', token: TB });
+    send({ kind: 'hw-claim', v: 1, which: 'seg', id: 'X' });
+    expect(port.postMessage.mock.calls.map((c) => [c[0].rank, c[0].mine])).toEqual([
+      [CLAIM.holds, true],
+      [CLAIM.none, false],
+      [CLAIM.none, false],
+    ]);
+    expect((await h.serve({ which: 'seg', id: 'X', path: 'info', token: TB })).status).toBe(421);
+    expect((await h.serve({ which: 'seg', id: 'X', path: 'info', token: null })).status).toBe(421);
+    expect((await h.serve({ which: 'seg', id: 'X', path: 'info', token: TA })).status).toBe(200);
+    send({ kind: 'hw-volume-error', which: 'seg', id: 'X', status: 504, message: 'm', token: TB });
+    send({ kind: 'hw-volume-error', which: 'seg', id: 'X', status: 504, message: 'm', token: TA });
+    expect(onNotice).toHaveBeenCalledTimes(1);
+    expect(onNotice).toHaveBeenCalledWith(expect.objectContaining({ token: TA }));
+  });
   it('requests wait until the page has started (a shared link restores layers before the page exists), and claims do not', async () => {
     let started!: () => void;
     const ready = new Promise<void>((r) => (started = r));
