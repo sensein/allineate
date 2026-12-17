@@ -63,12 +63,15 @@ jobs:
   e2e:
     name: End-to-end (Playwright, software WebGPU)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60   # all test steps of the stacked PRs: ~35 min, ~45 on a slow runner; a hang stops at E2E_TEST_MINUTES instead
     env:
       NG_COMMIT: 547848a
+      # a demo/test/*_test.mjs step stops after E2E_TEST_MINUTES (default 20) with a line naming the test (demo/test/watchdog.mjs)
+      NODE_OPTIONS: --import=${{ github.workspace }}/demo/test/watchdog.mjs
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
+        env: { NODE_OPTIONS: "" }   # the runner's node starts this action before the watchdog file is checked out
       - uses: actions/setup-node@v7
         with: { node-version: 22, cache: npm }
       - name: Neuroglancer build (cached by pinned commit)
