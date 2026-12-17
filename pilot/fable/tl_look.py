@@ -14,7 +14,6 @@ import matplotlib.pyplot as plt
 from hwseg.exposure import display, window
 from hwseg.model import Program, WiredTransformer
 
-BANK = "/orcd/scratch/bcs/002/satra/hwseg-tmp/fable/slabbank"
 COL = {"tissue": (.2, .9, .3), "bg": (.25, .25, .9), "cortex": (1, .55, .1), "wm": (.2, .8, 1), "sup": (1, .9, .2), "mid": (1, .5, .1),
        "deep": (.9, .15, .5), "VAL": (1, 0, 0), "l1": (1, 1, .4), "l2": (1, .75, .2), "l3": (1, .45, .1), "l4": (.9, .2, .3), "l5": (.7, .2, .8)}
 ap = argparse.ArgumentParser()
@@ -23,8 +22,13 @@ ap.add_argument("--b", type=float, default=0.0); ap.add_argument("--c", type=flo
 ap.add_argument("--levels", default="6,5"); ap.add_argument("--stains", default="NN,YO"); ap.add_argument("--classes", default="")
 ap.add_argument("--chan", default=""); ap.add_argument("--tag", default="d"); ap.add_argument("--nz", type=int, default=3)
 ap.add_argument("--key", default=""); ap.add_argument("--yx", default=""); ap.add_argument("--keys", default="")
+ap.add_argument("--bank", default=None, help="slab bank prefix (.npz + .json); default $HWSEG_WORK/fable/slabbank")
 a = ap.parse_args()
-bank = np.load(BANK + ".npz"); meta = json.load(open(BANK + ".json"))
+if a.bank is None:   # the pilot's slab bank lives in the work directory (pilot/README.md)
+    if not os.environ.get("HWSEG_WORK"):
+        ap.error("set HWSEG_WORK to your scratch directory (the default bank is $HWSEG_WORK/fable/slabbank) or pass --bank PATH")
+    a.bank = os.path.join(os.environ["HWSEG_WORK"], "fable", "slabbank")
+bank = np.load(a.bank + ".npz"); meta = json.load(open(a.bank + ".json"))
 levels = [int(x) for x in a.levels.split(",")]
 sel = [m for m in meta if m["stain"] in a.stains.split(",") and m["level"] in levels]
 if a.keys: sel = [m for m in meta if m["key"] in a.keys.split(",")]

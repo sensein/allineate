@@ -1,8 +1,9 @@
 """Closed-form calibration of the exposure program: lo = gm - a*n, hi = gm + b*p, where gm = FOV mean of log(I+1),
 n / p = FOV mean negative / positive deviation. a, b are the medians of (gm-lo)/n and (hi-gm)/p over real crops,
 against the 2nd..99.7th percentile display window. (Two scalars; no optimizer.)"""
-import json, numpy as np
-bank = np.load("/orcd/scratch/bcs/002/satra/hwseg-tmp/fable/bank.npz"); meta = json.load(open("/orcd/scratch/bcs/002/satra/hwseg-tmp/fable/bank.json"))
+import json, os, sys, numpy as np
+W = os.environ.get("HWSEG_WORK") or sys.exit("set HWSEG_WORK to your scratch directory: this script reads and writes $HWSEG_WORK/fable")
+bank = np.load(f"{W}/fable/bank.npz"); meta = json.load(open(f"{W}/fable/bank.json"))
 ra, rb, rows = [], [], []
 for m in meta:
     v = bank[m["key"]].astype(np.float32); z = v.shape[0] // 2; w = v[max(0, z - 6): z + 7]
@@ -15,4 +16,4 @@ for m in meta:
     gm = w.mean(); n = np.maximum(gm - w, 0).mean(); p = np.maximum(w - gm, 0).mean(); lo, hi = np.quantile(w, [.02, .997])
     err.append(((gm - a * n - lo) / (hi - lo), (gm + b * p - hi) / (hi - lo)))
 print("relative window error (lo, hi): mean abs %.3f %.3f" % tuple(np.abs(err).mean(0)))
-json.dump(dict(a=a, b=b), open("/orcd/scratch/bcs/002/satra/hwseg-tmp/fable/exposure_fit.json", "w"))
+json.dump(dict(a=a, b=b), open(f"{W}/fable/exposure_fit.json", "w"))

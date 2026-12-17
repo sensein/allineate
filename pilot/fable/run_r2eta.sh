@@ -1,6 +1,6 @@
 #!/bin/bash
 set -eo pipefail
-R=/orcd/scratch/bcs/002/satra/hwseg-tmp/run_py.sh; W=pilot/fable; O=/orcd/scratch/bcs/002/satra/hwseg-tmp/fable/out/r2_10; mkdir -p $O; SB=/orcd/scratch/bcs/002/satra/hwseg-tmp/fable/slabbank
+. "$(dirname "$0")/work.sh"; W=pilot/fable; O=$F/out/r2_10; mkdir -p $O; SB=$F/slabbank
 FABLE_OVR="$1" $R $W/make_vessels_v2.py $O/fable_vessels_v2.json
 $R pilot/scripts/fable_eval.py $O/fable_vessels_v2.json $O/on_cells --bank $SB --stains NN --levels 0
 $R pilot/scripts/fable_eval.py $O/fable_vessels_v2.json $O/slab --bank $SB --stains LEC --levels 0,1
