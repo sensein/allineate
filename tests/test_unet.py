@@ -635,3 +635,40 @@ def test_onnx_export_dynamic_shape_fp32_fp16_parity(tmp_path, norm):
     meta = {p.key: p.value for p in m.metadata_props}
     assert meta["hwseg.multiple"] == "4,8,8" and "acquisition" in meta["hwseg.norm"]
     assert "CC-BY-4.0" in meta["hwseg.training_data"]
+
+
+# ------------------------------------------------------------------------------------------------- run records
+
+
+def test_run_records_drop_personal_paths_and_node_names(tmp_path):
+    import json
+
+    from hwseg.train import runrecord as RR
+    work, repo = tmp_path / "scratch" / "someone" / "work", tmp_path / "scratch" / "someone" / "checkout"
+    rdir = work / "runs" / "unet3d-x"
+    (rdir / "checkpoints").mkdir(parents=True)
+    (rdir / "onnx").mkdir()
+    (rdir / "checkpoints" / "ckpt-0000003.pt").write_bytes(b"weights")
+    (rdir / "config.yaml").write_text(f"data:\n  bank_dir: {work}/snapshot-bank/v1\n  manifest: {repo}/bank-manifests/v1/"
+                                      "manifest.csv.gz\n  zarr_base: https://dandiarchive.s3.amazonaws.com/zarr/\n")
+    (rdir / "run.json").write_text(json.dumps({"config_hash": "ab", "data": {"manifest": {"path": "manifest.csv.gz"}}}))
+    (rdir / "starts.jsonl").write_text(json.dumps({"command": f"{repo}/src/hwseg/train/__main__.py train/configs/u.yaml "
+                                                              f"data.sha256sums={work}/snapshot-bank/v1/SHA256SUMS",
+                                                   "hardware": {"host": "node1234", "gpus": ["A100"]},
+                                                   "slurm": {"SLURM_JOB_ID": "42", "SLURMD_NODENAME": "node1234"}}) + "\n")
+    (rdir / "onnx" / "unet3d.onnx.json").write_text(json.dumps({"files": {"unet3d.onnx": {"sha256": "cd"}}}))
+    out = tmp_path / "records"
+    rec = RR.record(rdir, out, work=str(work), user="someone")
+    d = out / "unet3d-x"
+    assert sorted(rec["files"]) == ["config.yaml", "onnx.json", "run.json", "starts.jsonl"]
+    assert rec["checkpoint"]["name"] == "ckpt-0000003.pt" and rec["source"] == "${HWSEG_WORK}/runs/unet3d-x"
+    text = "".join(p.read_text() for p in d.iterdir())
+    assert "someone" not in text and "node1234" not in text and str(tmp_path) not in text
+    assert "${REPO}/bank-manifests/v1/manifest.csv.gz" in text and "${HWSEG_WORK}/snapshot-bank/v1" in text
+    assert "https://dandiarchive.s3.amazonaws.com/zarr/" in text                     # URLs are not paths
+    start = json.loads((d / "starts.jsonl").read_text())
+    assert start["slurm"] == {"SLURM_JOB_ID": "42"} and start["hardware"] == {"gpus": ["A100"]}
+    with pytest.raises(ValueError, match="left"):
+        RR.scrub_text("cache at /data/someone/else/x", str(work), [str(repo)], user="nobody")
+    with pytest.raises(ValueError, match="user name"):
+        RR.scrub_text("owner: someone", None, [], user="someone")

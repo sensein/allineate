@@ -31,8 +31,9 @@ from ..labels import PseudoLabelPolicy
 from ..snapshot import otsu
 
 TARGETS_VERSION = "1"
-# kappa 1.0 (the pilot program used 2.0): chosen by eye on two level-0 views (YO, NN) for more recall of dim
-# nuclei; weak evidence, a hyper-parameter to tune against human labels once they exist.
+# kappa 1.0 (the pilot program used 2.0): chosen by eye, comparing 2.0, 1.0 and 0.5, on two level-0 views of the
+# train split (0029-cortex-0-L0, YO; 0014-cortex-0-L0, NN), for more recall of dim nuclei; no held-out view was
+# looked at. Weak evidence: a hyper-parameter to tune against human labels once they exist.
 NUCLEI_DEFAULTS = {"sigma_um": 3.5, "ratio": 1.6, "kappa": 1.0, "tau0": 0.03, "min_volume_um3": 50.0,
                    "seed_sep_um": 3.5}
 TISSUE_SIGMA_UM = 50.0
