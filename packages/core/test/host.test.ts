@@ -317,11 +317,13 @@ describe('segmentation store: regeneration from a link', () => {
     expect((await serve(s, id + '.s1')).status).toBe(421);
     expect(b.compute).toHaveBeenCalledTimes(1);
     const tr = SegmentationStore.idOf({ kind: 'trace', level: 0, doc: 'd1' });
-    expect((await serve(s, tr + '.n1-1')).status).toBe(200); // this page paints that document (an older revision: same labels)
+    shown = [s.sourceUrl(tr + '.n1-2')];
+    expect((await serve(s, tr + '.n1-2')).status).toBe(200); // its own labels, the revision in the view
+    expect((await serve(s, tr + '.n1-1')).status).toBe(421); // an older revision of them: another tab may show (and rebuild) it
     doc = 'd2';
-    expect((await serve(s, tr + '.n1-1')).status).toBe(421); // another document, not in the view: not here
     shown = [s.sourceUrl(tr + '.n1-1')];
-    expect((await serve(s, tr + '.n1-1')).status).toBe(200); // in the view: rebuilt from the link (render decides)
+    expect((await serve(s, tr + '.n1-1')).status).toBe(200); // a link's labels in the view: rebuilt from the link (render decides)
+    expect((await serve(s, tr + '.n1-2')).status).toBe(421);
     const plain = new SegmentationStore<P>(backend(), 'https://h/'); // no `displayed`: every volume is served, as before
     expect((await serve(plain, id)).status).toBe(200);
   });

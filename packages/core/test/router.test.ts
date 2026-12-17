@@ -312,7 +312,12 @@ describe('two tabs on one link: approval, painted labels, stale owners', () => {
     const dServes = D.serves;
     const r2 = createRouter(env(pages));
     expect(value(await r2.route(chunk(tr + '.a-1'), 'E'))).toBe(1);
-    // ... and once A is closed, E rebuilds it from the link (never D, which paints the same document)
+    // ... until A paints on (a new revision): A, remembered for a-1, answers 421 and E rebuilds the link's labels
+    // (A's newer labels never reach E) ...
+    A.o.shown = [url('a-2')];
+    expect(value(await r2.route(chunk(tr + '.a-1')))).toBe(9);
+    expect(value(await r2.route(chunk(tr + '.a-2'), 'E'))).toBe(1);
+    // ... and never D, which paints the same document
     pages.splice(0, 1);
     expect(value(await r2.route(chunk(tr + '.a-1')))).toBe(9);
     expect(D.serves).toBe(dServes);

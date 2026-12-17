@@ -152,15 +152,16 @@ export class SegmentationStore<P extends SegParams = SegParams> {
 
   /**
    * 421 (not here) when this page neither holds nor shows the volume: the worker then asks the other pages again. Only when
-   * the page lists its layers (`displayed`); painted kinds are served while the page holds their labels or shows the URL.
+   * the page lists its layers (`displayed`). Painted kinds only while the exact stamped URL is in the layers: an older
+   * revision may be shown by another tab that opened a link to it (and rebuilds it from there), never answered with this
+   * page's newer labels.
    */
   private checkHere(idFull: string, P: P): void {
     if (!this.backend.displayed) return;
-    const own = this.backend.sessionLabels?.(P) ?? null;
-    const here =
-      own === null
-        ? this.holds(idFull) || this.displayedIds().has(splitSegId(idFull).id)
-        : own || sourceUrlsHave([...this.backend.displayed()], 'seg', idFull, true);
+    const painted = (this.backend.sessionLabels?.(P) ?? null) !== null;
+    const here = painted
+      ? sourceUrlsHave([...this.backend.displayed()], 'seg', idFull, true)
+      : this.holds(idFull) || this.displayedIds().has(splitSegId(idFull).id);
     if (!here) throw new VolumeError(421, 'this page neither holds nor shows this segmentation volume');
   }
 
