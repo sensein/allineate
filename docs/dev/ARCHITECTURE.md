@@ -249,13 +249,16 @@ check, and the generated `demo/sw.js` run against a fake worker scope); `demo/te
 tests, collects every `securitypolicyviolation` (documents, frames, workers) and the browser's console messages, and the
 tests fail on any; `demo/test/csp_test.mjs` checks the headers on a repeat visit (the worker policy without
 `'unsafe-eval'`), that Neuroglancer still shows image and segmentation chunks under it, with segmentation chunks transcoded
-to compressed segmentation in its worker, that the Neuroglancer page can make an annotation layer with properties of every type (whose serializers it
-builds as it makes the layer), that injected or remote scripts and requests to other hosts are refused, that a
-same-site page of another origin cannot frame the shell, and that a page of another site framing it gets the warning and
-cannot make a link's code run. That framing check uses a page on another port of `localhost`, which is the same site, so
-the partitioned case above (a cross-site framer, whose first load has no headers) is not exercised. Playwright's
-`waitForFunction` evaluates its predicate with `eval` in the page, which the policy refuses; `csp_watch.mjs` replaces it
-with a poller built on `evaluateHandle`.
+to compressed segmentation in its worker, that the Neuroglancer page can make an annotation layer with properties of
+every type (whose serializers it builds as it makes the layer), that injected or remote scripts and requests to other
+hosts are refused, that a same-site page of another origin cannot frame the shell, and that a page of another site
+framing it gets the warning and cannot make a link's code run. That framing check uses a page on another port of
+`localhost`, which is the same site, so the partitioned case above (a cross-site framer, whose first load has no
+headers) is not exercised. Playwright's `waitForFunction` evaluates its predicate with `eval` in the page, which the
+policy refuses; `csp_watch.mjs` replaces it with a poller built on `evaluateHandle`. The other way round, code Playwright
+evaluates may make code from strings until its first `await` (DevTools' evaluation is exempt from the policy): a test
+that needs the policy in force runs its code in a task of the page's own (`setTimeout`), as the annotation-layer check
+does.
 
 ### Neuroglancer without code from strings
 
@@ -282,7 +285,7 @@ EvalError"). The patch makes the invoker a closure that does what that source di
 argument, call, run the destructors, convert the result), as embind does when built with `-sDYNAMIC_EXECUTION=0`, and
 removes the helper that called `Function`.
 
-Four checks keep it so:
+Three checks keep it so:
 
 - `scripts/neuroglancer/no_eval_test.mjs` (run by every build, before `npm run build`; by hand:
   `node scripts/neuroglancer/no_eval_test.mjs <patched checkout>`) bundles the patched files and the same files as
