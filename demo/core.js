@@ -906,17 +906,116 @@ function ngStateVirtual(ids, L0, view, seams = false, base) {
     ]
   };
 }
+
+// packages/core/src/csp.ts
+var DATA = "https://dandiarchive.s3.amazonaws.com";
+var WEIGHTS = ["https://huggingface.co", "https://*.hf.co"];
+var LOCKED = { "base-uri": ["'none'"], "form-action": ["'none'"], "object-src": ["'none'"] };
+var SHELL = {
+  "default-src": ["'none'"],
+  "script-src": ["'self'"],
+  "style-src": ["'self'", "'unsafe-inline'"],
+  // the page's <style> block and style attributes
+  "img-src": ["'self'", "data:"],
+  "connect-src": ["'self'", DATA],
+  "frame-src": ["'self'"],
+  "worker-src": ["'self'"],
+  ...LOCKED
+};
+var NG = {
+  "default-src": ["'none'"],
+  "script-src": ["'self'", "'wasm-unsafe-eval'"],
+  "style-src": ["'self'", "'unsafe-inline'"],
+  // Neuroglancer sets inline styles
+  "img-src": ["'self'", "data:", "blob:"],
+  "font-src": ["'self'", "data:"],
+  "connect-src": ["'self'", DATA, ...WEIGHTS],
+  "worker-src": ["'self'", "blob:"],
+  ...LOCKED
+};
+var WORKER = {
+  "default-src": ["'none'"],
+  "script-src": ["'self'", "'wasm-unsafe-eval'"],
+  "connect-src": ["'self'", DATA, ...WEIGHTS],
+  "worker-src": ["'self'", "blob:"],
+  ...LOCKED
+};
+var HEADER_ONLY = ["frame-ancestors", "report-uri", "report-to", "sandbox"];
+var REFERRER_POLICY = "strict-origin-when-cross-origin";
+function serialize(policy) {
+  return Object.entries(policy).map(([directive, sources]) => {
+    if (!/^[a-z-]+$/.test(directive)) throw new Error(`csp: bad directive name ${directive}`);
+    for (const s of sources) if (!s || /[\s;,]/.test(s)) throw new Error(`csp: bad source ${JSON.stringify(s)} in ${directive}`);
+    return [directive, ...sources].join(" ");
+  }).join("; ");
+}
+function metaPolicy(policy) {
+  for (const d of HEADER_ONLY) if (d in policy) throw new Error(`csp: ${d} has no effect in a <meta> policy`);
+  return serialize(policy);
+}
+var headerPolicy = (policy) => serialize({ ...policy, "frame-ancestors": ["'self'"] });
+var attr = (s) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+var metaTags = (policy) => `<meta http-equiv="Content-Security-Policy" content="${attr(metaPolicy(policy))}">
+<meta name="referrer" content="${REFERRER_POLICY}">`;
+var documentHeaders = (policy) => ({
+  "Content-Security-Policy": headerPolicy(policy),
+  "Cross-Origin-Opener-Policy": "same-origin",
+  "Referrer-Policy": REFERRER_POLICY,
+  "X-Content-Type-Options": "nosniff"
+});
+var workerHeaders = () => ({ "Content-Security-Policy": serialize(WORKER), "X-Content-Type-Options": "nosniff" });
+function headersFor(req, scope) {
+  let u, s;
+  try {
+    u = new URL(req.url);
+    s = new URL(scope);
+  } catch {
+    return null;
+  }
+  if (req.method !== "GET" || u.origin !== s.origin || !u.pathname.startsWith(s.pathname)) return null;
+  const rel = u.pathname.slice(s.pathname.length);
+  if (req.mode === "navigate" || req.destination === "document" || req.destination === "iframe") {
+    if (rel === "" || rel === "index.html") return { kind: "document", headers: documentHeaders(SHELL) };
+    if (rel === "ng/" || rel === "ng/index.html") return { kind: "document", headers: documentHeaders(NG) };
+    return null;
+  }
+  if (req.destination === "worker" || req.destination === "sharedworker") return { kind: "worker", headers: workerHeaders() };
+  return null;
+}
+var TYPES = { document: /^text\/html\b/i, worker: /^(?:text|application)\/(?:x-)?javascript\b/i };
+function withHeaders(res, picked) {
+  if (res.type !== "basic" || res.redirected || res.status !== 200 || !TYPES[picked.kind].test(res.headers.get("content-type") ?? ""))
+    return res;
+  const h = new Headers(res.headers);
+  for (const [k, v] of Object.entries(picked.headers)) h.set(k, v);
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
+}
+function crossOriginFramed(w) {
+  if (w.top === w.self) return false;
+  const anc = w.location.ancestorOrigins;
+  if (anc && anc.length) return Array.from(anc).some((o) => o !== w.location.origin);
+  try {
+    return w.top.location.origin !== w.location.origin;
+  } catch {
+    return true;
+  }
+}
 export {
   CACHE_POLICY,
   CLAIM,
+  HEADER_ONLY,
   HW_PREFIX,
   Lru,
+  NG,
   NG_SHADER,
   PROTOCOL_VERSION,
+  REFERRER_POLICY,
+  SHELL,
   SegmentationStore,
   VOLUME_KINDS,
   VolumeError,
   VolumeHost,
+  WORKER,
   ZARR_URL,
   assembleLabels,
   axisIndex,
@@ -929,7 +1028,9 @@ export {
   cloneState,
   countsFromLog,
   createViewerCore,
+  crossOriginFramed,
   decodeParams,
+  documentHeaders,
   encodeParams,
   ensureSelectionStates,
   errorReply,
@@ -937,6 +1038,8 @@ export {
   fovFromProbes,
   fovFromState,
   fovRange,
+  headerPolicy,
+  headersFor,
   imageSource,
   inViewerSpace,
   isClaimRank,
@@ -946,6 +1049,8 @@ export {
   isSegmentationLayer,
   jsonReply,
   layerSourceUrl,
+  metaPolicy,
+  metaTags,
   ngState,
   ngStateVirtual,
   padRange,
@@ -959,6 +1064,7 @@ export {
   restampSegSources,
   segInfo,
   segLayer,
+  serialize,
   slabInfo,
   slabProvider,
   sourceUrls,
@@ -971,5 +1077,7 @@ export {
   volumeKey,
   volumeSourceUrl,
   waitForViewer,
-  withExposure
+  withExposure,
+  withHeaders,
+  workerHeaders
 };
