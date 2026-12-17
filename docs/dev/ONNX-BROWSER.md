@@ -82,6 +82,22 @@ GitHub Pages cannot send: on the deployed site WASM runs on one thread.
   (max |difference| from PyTorch up to 0.29, agreement of the 0.5 thresholds down to 0.9926). Static (QDQ) quantization would need
   calibration data and a WebGPU check; fp16 is the smaller download for now.
 
+## The exported graph on WebGPU (ONNX Runtime Web versions)
+
+#12's `unet3d.onnx` upsamples with 3-D `ConvTranspose` (kernel and stride 1 x 2 x 2). ONNX Runtime Web 1.29.0 rejects it
+on WebGPU at run time ("Only Conv2d or Conv1d are supported"); #13 found this and rewrote the upsampling exactly as a
+1 x 1 x 1 convolution plus a 3-D pixel shuffle. With 1.31.1, the version pinned here, the original graph needs no rewrite.
+`scripts/onnx_webgpu_placement.mjs` (ONNX Runtime's verbose node placement, then timing) on a 16 x 128 x 128 input:
+
+| graph | nodes | placement (L40S and SwiftShader) | ms per run, L40S (median of 9) | max abs diff from `unet3d.onnx` |
+| ----- | ----: | -------------------------------- | -----------------------------: | ------------------------------: |
+| `unet3d.onnx` (#12) | 121 | all on WebGpuExecutionProvider | 86.6 | |
+| #13's rewrite (`c2real_16x128x128.onnx`) | 129 | all on WebGpuExecutionProvider | 86.4 | 1.4e-6 (2.2e-6 on SwiftShader) |
+
+So the runtime uses #12's export as is (its parity with PyTorch is below); the rewrite would matter only for an older
+ONNX Runtime Web, and would have to keep the dynamic input shape (`batch x 1 x 4k x 16k x 16k`) that the tiler relies on
+(#13's converted graphs have fixed shapes). Slurm jobs 33373742 (L40S) and 33373743 (SwiftShader), 2026-12-17.
+
 ## Parity with PyTorch (Chromium)
 
 `demo/test/onnx_parity_test.mjs` runs the network through the runtime in headless Chromium on fixed patches and compares
@@ -155,6 +171,8 @@ export GOLDEN=<golden dir> WEIGHTS=<runs>/unet3d-a100pre/onnx PLAYWRIGHT_BROWSER
 # parity (WebGPU + WASM) and benchmarks on an L40S; the same on a CPU node (SwiftShader adapter -> WASM)
 sbatch -p mit_normal_gpu --gres=gpu:l40s:1 -t 60 -c 8 --mem 32G scripts/run_onnx_browser.sh hw <out dir>
 sbatch -p mit_normal -t 60 -c 8 --mem 32G scripts/run_onnx_browser.sh swiftshader <out dir>
+# node placement on WebGPU (all nodes on WebGpuExecutionProvider?) and the time per run of one or more graphs
+sbatch -p mit_normal_gpu --gres=gpu:l40s:1 -t 20 --wrap "node scripts/onnx_webgpu_placement.mjs hw $WEIGHTS/unet3d.onnx"
 # the viewer path: an assembled site with the weights under models/weights/
 cp $WEIGHTS/unet3d*.onnx <site>/models/weights/ && SITE=<site> PARTS=onnx GPU=hw node demo/test/runtime_test.mjs
 ```
