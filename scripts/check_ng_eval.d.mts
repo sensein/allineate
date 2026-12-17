@@ -6,6 +6,7 @@ export interface AllowedCall {
 }
 export interface Call {
   index: number;
+  kind: 'call' | 'name';
   text: string;
   allowed: string | null;
 }

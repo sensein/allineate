@@ -1,6 +1,7 @@
 // No code made from strings in the Neuroglancer build (issue #94): scripts/check_ng_eval.mjs, which assemble_pages.sh runs
-// on ng/, and the wiring around scripts/neuroglancer/no-eval.patch. The patch's byte-for-byte equivalence with the code
-// it replaces is tested against the Neuroglancer source by scripts/neuroglancer/no_eval_test.mjs (run by every build).
+// on ng/, and the wiring around the patches in scripts/neuroglancer/. Their byte-for-byte equivalence with the code they
+// replace, and that the patched code runs with code generation from strings disallowed, are tested against the
+// Neuroglancer checkout by scripts/neuroglancer/no_eval_test.mjs (run by every build).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -22,6 +23,12 @@ const PINNED = {
   webpackGlobal: 'a.g=(()=>{if("object"==typeof globalThis)return globalThis;try{return this||Function("return this")()}catch(e){',
   lodashRoot: 'e="object"==typeof self&&self&&self.Object===Object&&self;let o=a||e||Function("return this")()},',
   coreJsGlobal: '"object"==typeof r.g&&r.g)||o("object"==typeof this&&this)||function(){return this}()||Function("return this")()},',
+  // numcodecs' blosc and zstd glue (embind): new_(Function, [...argument names, body]) makes each invoker
+  embindNew:
+    'Ka.push(U),B=(function(A){var I=Function;if(!(I instanceof Function))throw TypeError(`new_ called with constructor type ' +
+    '${typeof I} which is not a function`);var g=v(I.name||"unknownFunctionName",function(){});return g.prototype=I.prototype,' +
+    'g=new g,(A=I.apply(g,A))instanceof Object?A:g})(s).apply(null,o)',
+  embindOverload: "throw new n(`Function '${I}' called with an invalid number of arguments (${arguments.length})",
 };
 
 describe('check_ng_eval: calls of Function / eval in built chunks', () => {
@@ -30,6 +37,27 @@ describe('check_ng_eval: calls of Function / eval in built chunks', () => {
     expect(verdicts(PINNED.serializers)).toEqual([null, null]);
     expect(verdicts(PINNED.msgpackrProbe)).toEqual([null]);
     expect(verdicts(PINNED.msgpackrReader)).toEqual([null]);
+  });
+  it("refuses numcodecs' embind invoker maker, which calls an alias of Function, and not its error message", () => {
+    const uses = scanChunk(PINNED.embindNew);
+    expect(uses.map((c) => [c.kind, c.allowed])).toEqual([['name', null]]);
+    expect(PINNED.embindNew.startsWith('Function;', uses[0]!.index)).toBe(true);
+    expect(scanChunk(PINNED.embindOverload)).toEqual([]);
+  });
+  it('finds every other use of the name Function, and a string passed to .constructor(', () => {
+    const forms = [
+      'var F=Function;F.apply(null,["x"])',
+      'Reflect.construct(Function,["x"])',
+      'make(Function)',
+      'var f=self.Function',
+      'g[Function.name]',
+      '(function(){}).constructor("return 1")()',
+      'x.constructor(`a`)',
+    ];
+    for (const f of forms) {
+      expect(verdicts(`var q=1;${f};`), f).toEqual([null]);
+      expect(verdicts(f), `${f} at the start of a chunk`).toEqual([null]);
+    }
   });
   it('allows the global-object fallbacks (webpack runtime, lodash, core-js), and only in that form', () => {
     for (const t of [PINNED.webpackGlobal, PINNED.lodashRoot, PINNED.coreJsGlobal])
@@ -60,7 +88,8 @@ describe('check_ng_eval: calls of Function / eval in built chunks', () => {
   it('ignores what is not such a call', () => {
     const text =
       'isFunction(x);myFunction(1);x instanceof Function;Function.prototype.toString.call(f);typeof Function;evaluate(2);' +
-      '"script-src \'unsafe-eval\'";a.evalString(3);setTimeout(f,10);setInterval(()=>g(),5);$Function(1);_eval(2)';
+      '"script-src \'unsafe-eval\'";a.evalString(3);setTimeout(f,10);setInterval(()=>g(),5);$Function(1);_eval(2);' +
+      "throw Error(`Function 'f' called`);new this.constructor(x);a.constructor(b);Function$1(2)";
     expect(scanChunk(text)).toEqual([]);
   });
   it('reports where each call is, with the code around it', () => {
@@ -108,16 +137,41 @@ describe('the patched Neuroglancer build', () => {
     expect(added.filter((l) => /(?<![\w$])(?:Function\s*\(|eval\s*[()])|serializeCode|deserializeCode/.test(l))).toEqual([]);
     expect(added).toContain('import { Unpackr } from "msgpackr/unpack-no-eval";');
   });
-  it('build_neuroglancer.sh applies it (or stops), runs the equivalence test, and checks its output', () => {
+  it('the numcodecs patch makes the blosc and zstd invokers without Function', () => {
+    const deps = read('scripts/neuroglancer/numcodecs-no-eval.patch');
+    expect([...deps.matchAll(/^diff --git a\/(\S+) b\//gm)].map((m) => m[1])).toEqual([
+      'node_modules/numcodecs/dist/blosc.js',
+      'node_modules/numcodecs/dist/zstd.js',
+    ]);
+    const changed = (sign: '+' | '-') =>
+      deps
+        .split('\n')
+        .filter((l) => l.startsWith(sign) && !l.startsWith(sign.repeat(3)))
+        .map((l) => l.slice(1));
+    expect(changed('-').filter((l) => l.trim() === 'var b = Function;')).toHaveLength(2);
+    const added = changed('+').filter((l) => !/^\s*\/\//.test(l));
+    expect(added.filter((l) => /(?<![\w$])Function(?![\w$])|(?<![\w$])eval\s*[()]/.test(l))).toEqual([]);
+    expect(added.filter((l) => l.includes('var rv = invoker(fn, ...wired);'))).toHaveLength(2);
+  });
+  it('build_neuroglancer.sh applies both (or stops), runs the equivalence test, and checks its output', () => {
     const sh = read('scripts/build_neuroglancer.sh');
     expect(sh).toContain('PATCH="$ROOT/scripts/neuroglancer/no-eval.patch"');
-    expect(sh).toMatch(/if ! git -C "\$SRC" apply --check "\$PATCH"; then\n[^\n]*exit 1\nfi\ngit -C "\$SRC" apply "\$PATCH"\n/);
+    expect(sh).toContain('DEPS_PATCH="$ROOT/scripts/neuroglancer/numcodecs-no-eval.patch"');
+    for (const v of ['PATCH', 'DEPS_PATCH']) {
+      const apply = `git -C "$SRC" apply "$${v}"\n`;
+      expect(sh).toContain(`if ! git -C "$SRC" apply --check "$${v}"; then\n`);
+      const check = sh.indexOf(`if ! git -C "$SRC" apply --check "$${v}"; then\n`);
+      expect(sh.slice(check).split('\n').slice(1, 4).join('\n') + '\n', v).toMatch(/exit 1\nfi\ngit -C "\$SRC" apply "\$\w+"\n$/);
+      expect(sh.slice(check)).toContain(apply);
+    }
     const at = (cmd: string) => {
       expect(sh, cmd).toContain(cmd);
       return sh.indexOf(cmd);
     };
+    expect(at('apply "$PATCH"')).toBeLessThan(at('npm ci --no-audit'));
+    expect(at('apply --check "$DEPS_PATCH"')).toBeGreaterThan(at('npm ci --no-audit'));
     const test = at('node "$ROOT/scripts/neuroglancer/no_eval_test.mjs" "$SRC"');
-    expect(test).toBeGreaterThan(at('npm ci --no-audit'));
+    expect(test).toBeGreaterThan(at('apply "$DEPS_PATCH"'));
     expect(test).toBeLessThan(at('npm run build -- --output "$OUT"'));
     expect(at('node "$ROOT/scripts/check_ng_eval.mjs" "$OUT"')).toBeGreaterThan(at('npm run build -- --output "$OUT"'));
   });
