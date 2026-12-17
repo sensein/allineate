@@ -5,7 +5,7 @@ on:
     branches: [main]
   workflow_dispatch:
 
-permissions: { contents: read }   # least privilege; only the deploy job asks for contents: write
+permissions: { contents: read }   # least privilege; only the deploy job asks for more (pages: write, id-token: write)
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -62,12 +62,42 @@ jobs:
           for f in scripts/model_gates/*.mjs; do node --check "$f"; done
           node demo/test/registry_test.mjs
 
+  build:
+    # The only job that builds Neuroglancer (npm ci with install scripts runs third-party code): read-only token, no secrets.
+    # e2e and deploy both take the site from this job's artifact, so the deployed ng/ is the one this run built and tested.
+    name: Build Neuroglancer and assemble the site
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions: { contents: read }
+    env: { NG_COMMIT: 547848a }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - name: Neuroglancer build cache (written only by this job; the old e2e-written key is not reused)
+        id: ngcache
+        uses: actions/cache@v6
+        with:
+          path: build/ng-dist
+          key: ng-dist-build-job-${{ env.NG_COMMIT }}-${{ hashFiles('scripts/build_neuroglancer.sh', 'scripts/neuroglancer/**') }}
+      - name: Build Neuroglancer
+        if: steps.ngcache.outputs.cache-hit != 'true'
+        run: bash scripts/build_neuroglancer.sh
+      - name: Assemble the site
+        run: bash scripts/assemble_pages.sh "$RUNNER_TEMP/site"
+      - name: Upload the site (artifact github-pages, used by e2e and deploy)
+        uses: actions/upload-pages-artifact@v5
+        with: { path: "${{ runner.temp }}/site" }
+      - name: Digest of the site artifact (upload-pages-artifact leaves the tar in RUNNER_TEMP; e2e and deploy print the same line)
+        run: sha256sum "$RUNNER_TEMP/artifact.tar" | sed 's#  .*#  site artifact (github-pages/artifact.tar)#'
+
   e2e:
     name: End-to-end (Playwright, software WebGPU)
+    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 60   # all test steps of the stacked PRs: ~35 min, ~45 on a slow runner; a hang stops at E2E_TEST_MINUTES instead
     env:
-      NG_COMMIT: 547848a
       # a demo/test/*_test.mjs step stops after E2E_TEST_MINUTES (default 20) with a line naming the test (demo/test/watchdog.mjs)
       NODE_OPTIONS: --import=${{ github.workspace }}/demo/test/watchdog.mjs
     steps:
@@ -76,19 +106,16 @@ jobs:
         env: { NODE_OPTIONS: "" }   # the runner's node starts this action before the watchdog file is checked out
       - uses: actions/setup-node@v7
         with: { node-version: 22, cache: npm }
-      - name: Neuroglancer build (cached by pinned commit)
-        id: ngcache
-        uses: actions/cache@v6
-        with:
-          path: build/ng-dist
-          key: ng-dist-${{ env.NG_COMMIT }}-${{ hashFiles('scripts/build_neuroglancer.sh', 'scripts/neuroglancer/**') }}
-      - name: Build Neuroglancer
-        if: steps.ngcache.outputs.cache-hit != 'true'
-        run: bash scripts/build_neuroglancer.sh
+      - name: The site from the build job (the artifact deploy publishes)
+        uses: actions/download-artifact@v8
+        with: { name: github-pages, path: "${{ runner.temp }}/pages" }
+      - name: Unpack the site and print its digest
+        run: |
+          sha256sum "$RUNNER_TEMP/pages/artifact.tar" | sed 's#  .*#  site artifact (github-pages/artifact.tar)#'
+          mkdir -p "$RUNNER_TEMP/site" && tar -xf "$RUNNER_TEMP/pages/artifact.tar" -C "$RUNNER_TEMP/site"
+          test -f "$RUNNER_TEMP/site/ng/index.html" || { echo "the site artifact has no ng/ (Neuroglancer build missing)"; exit 1; }
       - name: Install Playwright and Chromium
         run: npm ci --ignore-scripts && npx playwright install --with-deps chromium
-      - name: Assemble the site
-        run: bash scripts/assemble_pages.sh "$RUNNER_TEMP/site"
       - name: Smoke test (page, service worker, Python self-test, hello and blob demos, the stable hier_regions model on a small view)
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/smoke_test.mjs
@@ -114,26 +141,23 @@ jobs:
         with: { name: e2e-screenshots, path: "${{ runner.temp }}/*.png", if-no-files-found: ignore }
 
   deploy:
+    # No checkout, no npm, no repository code: this job only publishes the build job's artifact. Needs the Pages source set to
+    # "GitHub Actions" (Settings > Pages); the github-pages environment admits deployments from main only (docs/dev/DEPLOY.md).
     name: Deploy to GitHub Pages
-    needs: [python, js, e2e]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [python, js, build, e2e]
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
-    permissions: { contents: write }
-    env: { NG_COMMIT: 547848a }
+    timeout-minutes: 15
+    permissions: { pages: write, id-token: write }
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4   # no stored token: the Neuroglancer build below runs npm install scripts; deploy_pages.sh pushes via DEPLOY_REMOTE
-        with: { persist-credentials: false }
-      - uses: actions/setup-node@v7
-        with: { node-version: 22 }
-      - uses: actions/cache@v6
-        with:
-          path: build/ng-dist
-          key: ng-dist-${{ env.NG_COMMIT }}-${{ hashFiles('scripts/build_neuroglancer.sh', 'scripts/neuroglancer/**') }}
-      - name: Build Neuroglancer if the cache was evicted
-        run: '[ -d build/ng-dist ] || bash scripts/build_neuroglancer.sh'
-      - name: Publish gh-pages
-        env:
-          DEPLOY_REMOTE: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git
-          GIT_AUTHOR_NAME: github-actions
-          GIT_AUTHOR_EMAIL: github-actions@users.noreply.github.com
-        run: bash scripts/deploy_pages.sh
+      - name: The site from the build job (only to print its digest; deploy-pages publishes the same artifact)
+        uses: actions/download-artifact@v8
+        with: { name: github-pages, path: "${{ runner.temp }}/pages" }
+      - name: Digest of the site artifact (the same line as in the build and e2e jobs)
+        run: sha256sum "$RUNNER_TEMP/pages/artifact.tar" | sed 's#  .*#  site artifact (github-pages/artifact.tar)#'
+      - name: Deploy the github-pages artifact
+        id: deployment
+        uses: actions/deploy-pages@v5
