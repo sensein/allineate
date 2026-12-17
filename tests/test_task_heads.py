@@ -130,6 +130,32 @@ def test_export_names_include_task_heads():
     assert len(outs) == 2 and outs[1].shape == (1, 1, 8, 32, 32) and 0 <= float(outs[1].min()) <= 1
 
 
+def test_onnx_export_with_all_task_heads(tmp_path):
+    pytest.importorskip("onnx")
+    pytest.importorskip("onnxruntime")
+    import yaml
+
+    from hwseg.train import export as E
+    torch.manual_seed(0)
+    heads = "[tissue, nuclei, vessels, tissue_sulci, cortex_wm, depth]"
+    cfg = C.load_config(None, ["model.name=unet3d", "model.width=4", "model.depth=4", "model.max_width=16",
+                               f"model.heads=[cls, {heads[1:]}", f"data.dense={heads}", "data.patch=[16, 64, 64]",
+                               "data.norm=acquisition"])
+    net = MD.build(cfg, 7)
+    rdir = tmp_path / "run"
+    (rdir / "checkpoints").mkdir(parents=True)
+    (rdir / "config.yaml").write_text(yaml.safe_dump(cfg))
+    torch.save({"step": 1, "model": net.state_dict()}, rdir / "checkpoints" / "ckpt-0000001.pt")
+    rep = E.export_run(rdir, sizes=[(16, 64, 64)])
+    assert rep["outputs"] == ["tissue_prob", "nuclei_prob", "nuclei_dist", "vessels_prob", "tissue_sulci_prob",
+                              "wm_prob", "depth", "cls_prob"]
+    for out in ("unet3d.onnx", "unet3d.fp16.onnx"):
+        tol = 1e-4 if out == "unet3d.onnx" else 1e-2
+        for size, outs in rep["files"][out]["parity"].items():
+            for name, p in outs.items():
+                assert p["max_abs_diff"] < tol, (out, size, name, p)
+
+
 # ------------------------------------------------------------------------------------- synthetic LEC bank, end to end
 
 MANIFEST = ROOT / "bank-manifests" / "v1" / "manifest.csv.gz"
