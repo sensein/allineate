@@ -1,0 +1,831 @@
+{
+ "step": 300,
+ "config_hash": "c4eaea7cb03834206c66b87ed520fe301bdd6e27ced2a434e8074883f4d4bc25",
+ "checkpoint": "ckpt-0000300.pt",
+ "code_commit": "2e16f2b44cf014ac162e8dd9da0b497a2ab1a2b9",
+ "note": "re-evaluation of the finished run by hwseg.train.reeval with the evaluation code at code_commit; eval.json holds the numbers written at the end of training",
+ "splits": {
+  "heldout_subject": {
+   "n": 147,
+   "classes": [
+    "cortex",
+    "white_matter",
+    "edge",
+    "sulci",
+    "vessels",
+    "empty",
+    "seam"
+   ],
+   "prevalence": {
+    "cortex": 0.14285714285714285,
+    "white_matter": 0.14285714285714285,
+    "edge": 0.14285714285714285,
+    "sulci": 0.14285714285714285,
+    "vessels": 0.14285714285714285,
+    "empty": 0.14285714285714285,
+    "seam": 0.14285714285714285
+   },
+   "accuracy": 0.14285714285714285,
+   "majority_accuracy": 0.14285714285714285,
+   "accuracy_lift": 1.0,
+   "balanced_accuracy": 0.14285714285714285,
+   "chance_balanced_accuracy": 0.14285714285714285,
+   "balanced_accuracy_lift": 1.0,
+   "macro_f1": 0.03571428571428571,
+   "mcc": 0.0,
+   "per_class": {
+    "cortex": {
+     "support": 21,
+     "prevalence": 0.14285714285714285,
+     "precision": 0.0,
+     "recall": 0.0,
+     "f1": 0.0,
+     "pr_auc": 0.16213914651139957,
+     "pr_auc_floor": 0.14285714285714285,
+     "pr_auc_lift": 1.134974025579797
+    },
+    "white_matter": {
+     "support": 21,
+     "prevalence": 0.14285714285714285,
+     "precision": 0.0,
+     "recall": 0.0,
+     "f1": 0.0,
+     "pr_auc": 0.18392038732869065,
+     "pr_auc_floor": 0.14285714285714285,
+     "pr_auc_lift": 1.2874427113008347
+    },
+    "edge": {
+     "support": 21,
+     "prevalence": 0.14285714285714285,
+     "precision": 0.0,
+     "recall": 0.0,
+     "f1": 0.0,
+     "pr_auc": 0.1365795741927101,
+     "pr_auc_floor": 0.14285714285714285,
+     "pr_auc_lift": 0.9560570193489708
+    },
+    "sulci": {
+     "support": 21,
+     "prevalence": 0.14285714285714285,
+     "precision": 0.14285714285714285,
+     "recall": 1.0,
+     "f1": 0.25,
+     "pr_auc": 0.18953692104770892,
+     "pr_auc_floor": 0.14285714285714285,
+     "pr_auc_lift": 1.3267584473339624
+    },
+    "vessels": {
+     "support": 21,
+     "prevalence": 0.14285714285714285,
+     "precision": 0.0,
+     "recall": 0.0,
+     "f1": 0.0,
+     "pr_auc": 0.09820259418175739,
+     "pr_auc_floor": 0.14285714285714285,
+     "pr_auc_lift": 0.6874181592723018
+    },
+    "empty": {
+     "support": 21,
+     "prevalence": 0.14285714285714285,
+     "precision": 0.0,
+     "recall": 0.0,
+     "f1": 0.0,
+     "pr_auc": 0.29137950934721335,
+     "pr_auc_floor": 0.14285714285714285,
+     "pr_auc_lift": 2.0396565654304935
+    },
+    "seam": {
+     "support": 21,
+     "prevalence": 0.14285714285714285,
+     "precision": 0.0,
+     "recall": 0.0,
+     "f1": 0.0,
+     "pr_auc": 0.1027809536339598,
+     "pr_auc_floor": 0.14285714285714285,
+     "pr_auc_lift": 0.7194666754377186
+    }
+   },
+   "confusion": [
+    [
+     0,
+     0,
+     0,
+     21,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     21,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     21,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     21,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     21,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     21,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     21,
+     0,
+     0,
+     0
+    ]
+   ],
+   "macro_pr_auc": 0.1663627266062057,
+   "macro_pr_auc_floor": 0.14285714285714282,
+   "per_level_balanced_accuracy": {
+    "0": 0.14285714285714285,
+    "1": 0.14285714285714285,
+    "2": 0.14285714285714285,
+    "3": 0.14285714285714285,
+    "4": 0.14285714285714285,
+    "5": 0.14285714285714285,
+    "6": 0.14285714285714285
+   },
+   "ci95": {
+    "n_boot": 1000,
+    "unit": "view",
+    "balanced_accuracy": [
+     0.14285714285714285,
+     0.14285714285714285
+    ],
+    "mcc": [
+     0.0,
+     0.0
+    ],
+    "macro_pr_auc": [
+     0.155524004047471,
+     0.21376852137330205
+    ]
+   },
+   "note": "Targets are heuristic tissue strata of the snapshot bank (Otsu, distance and top-hat rules on a ~100 um grid), not annotations: agreement with them is consistency with the heuristic, not validation.",
+   "sample_size_note": "147 rows, as few as 21 per class (fewer than the 30 positives per label guideline): treat per-class numbers as rough. Predictions are argmax; there is no validation split for tuning thresholds.",
+   "dense": {
+    "kind": "consistency_not_accuracy",
+    "note": "Consistency with the rule-made targets of hwseg.train.targets (weak labels of source program), not accuracy: there are no human labels yet.",
+    "n_views": 147,
+    "tissue": {
+     "n_voxels": 36252963,
+     "prevalence_target": 0.4406500235580744,
+     "prevalence_pred": 0.8610390273479164,
+     "dice": 0.6126953998917357,
+     "iou": 0.4416444664307474,
+     "precision": 0.46312586784598897,
+     "recall": 0.904957280087868,
+     "specificity": 0.1735593098641322,
+     "balanced_accuracy": 0.5392582949760001,
+     "mcc": 0.11269179574980148,
+     "pr_auc": 0.663034024064405,
+     "pr_auc_floor": 0.4406500235580744,
+     "pr_auc_lift": 1.5046726168551356,
+     "n_views": 147,
+     "per_level_dice": {
+      "0": 0.550113931649937,
+      "1": 0.5811107617444252,
+      "2": 0.6133379672536299,
+      "3": 0.646759210559725,
+      "4": 0.6294774664343663,
+      "5": 0.6350925169655832,
+      "6": 0.6346998731567672
+     },
+     "per_level_n_views": {
+      "0": 21,
+      "1": 21,
+      "2": 21,
+      "3": 21,
+      "4": 21,
+      "5": 21,
+      "6": 21
+     },
+     "ci95": {
+      "n_boot": 1000,
+      "dice": [
+       0.5531979293229173,
+       0.6700736205030222
+      ],
+      "mcc": [
+       0.06348954992868554,
+       0.16326608626207362
+      ],
+      "pr_auc": [
+       0.6076416173072088,
+       0.7243681644748657
+      ]
+     },
+     "mean_abs_fraction_diff": 0.518370051307009
+    },
+    "nuclei": {
+     "n_voxels": 6834069,
+     "prevalence_target": 0.008907870260016397,
+     "prevalence_pred": 0.0007848911095278669,
+     "dice": 0.07584426563608641,
+     "iou": 0.03941690596117937,
+     "precision": 0.46830723340790453,
+     "recall": 0.04126353138295251,
+     "specificity": 0.9995789282217306,
+     "balanced_accuracy": 0.5204212298023415,
+     "mcc": 0.13703188830239907,
+     "pr_auc": 0.16623551857683191,
+     "pr_auc_floor": 0.008907870260016397,
+     "pr_auc_lift": 18.661645682357065,
+     "n_views": 28,
+     "per_level_dice": {
+      "0": 0.13062883557822588,
+      "1": 0.04243322720976013
+     },
+     "per_level_n_views": {
+      "0": 14,
+      "1": 14
+     },
+     "ci95": {
+      "n_boot": 1000,
+      "dice": [
+       0.04069768539675962,
+       0.12568681866633483
+      ],
+      "mcc": [
+       0.0878285921460385,
+       0.1920446456476251
+      ],
+      "pr_auc": [
+       0.1030046441420727,
+       0.24182590998967082
+      ],
+      "instance_f1": [
+       0.005914381578688534,
+       0.017764843637345137
+      ]
+     },
+     "instances": {
+      "matched": 102,
+      "unmatched_rule": 18517,
+      "unmatched_model": 587,
+      "f1_iou50": 0.010565568676196395
+     },
+     "density_per_mm3_rule_median": 1778.975620396061,
+     "density_per_mm3_model_median": 27.72994037383524
+    }
+   },
+   "consistency": {
+    "contrast": {
+     "n_views": 40,
+     "per_perturbation": {
+      "gamma_0.6": {
+       "tissue_dice": 0.9724108169826845,
+       "nuclei_fg_dice": 0.8599113505576583,
+       "nuclei_count_ratio": 0.6139481707317074
+      },
+      "gamma_1.6": {
+       "tissue_dice": 0.9741534956830517,
+       "nuclei_fg_dice": 0.8730408524335357,
+       "nuclei_count_ratio": 1.3826219512195121
+      },
+      "scale_0.7": {
+       "tissue_dice": 0.9999775400528026,
+       "nuclei_fg_dice": 0.9998730964467005,
+       "nuclei_count_ratio": 1.0
+      },
+      "scale_1.4": {
+       "tissue_dice": 0.9999801002513162,
+       "nuclei_fg_dice": 0.9997852418942628,
+       "nuclei_count_ratio": 1.0
+      },
+      "shift_-1": {
+       "tissue_dice": 0.9763528126703223,
+       "nuclei_fg_dice": 0.8509229541218228,
+       "nuclei_count_ratio": 0.6302083333333333
+      },
+      "shift_+1": {
+       "tissue_dice": 0.9702223690826811,
+       "nuclei_fg_dice": 0.8414456978729462,
+       "nuclei_count_ratio": 0.8037275655775427
+      },
+      "noise_0.1": {
+       "tissue_dice": 0.9929780463501725,
+       "nuclei_fg_dice": 0.8930566037601826,
+       "nuclei_count_ratio": 0.7825586746433502
+      },
+      "bias_0.3": {
+       "tissue_dice": 0.932624266159116,
+       "nuclei_fg_dice": 0.6051628571972982,
+       "nuclei_count_ratio": 0.23791992636907502
+      }
+     },
+     "note": "agreement of predictions with themselves after the perturbation (no labels); count ratio = median perturbed / unperturbed nuclei count. Perturbations act on the normalised view. scale_* multiplies the normalised view, which unet3d's first instance norm removes exactly (zero padding stays zero): agreement there is by construction, not learned. shift_* is removed by instance norm except near the borders (zero padding)."
+    },
+    "scale": {
+     "per_level_pair": {
+      "0-1": {
+       "n_pairs": 10,
+       "tissue_dice": 0.9487668639194272,
+       "tissue_fraction_abs_diff": 0.061579759541893764,
+       "nuclei_density_ratio": 0.15624999999999997,
+       "rule_nuclei_density_ratio": 2.175757575757576
+      },
+      "1-2": {
+       "n_pairs": 10,
+       "tissue_dice": 0.9307692559846276,
+       "tissue_fraction_abs_diff": 0.09971241750345243,
+       "nuclei_density_ratio": null,
+       "rule_nuclei_density_ratio": null
+      },
+      "2-3": {
+       "n_pairs": 10,
+       "tissue_dice": 0.9169097524003614,
+       "tissue_fraction_abs_diff": 0.11538049422548768,
+       "nuclei_density_ratio": null,
+       "rule_nuclei_density_ratio": null
+      },
+      "3-4": {
+       "n_pairs": 10,
+       "tissue_dice": 0.9212406657959008,
+       "tissue_fraction_abs_diff": 0.101477632588826,
+       "nuclei_density_ratio": null,
+       "rule_nuclei_density_ratio": null
+      },
+      "4-5": {
+       "n_pairs": 10,
+       "tissue_dice": 0.8766276502339355,
+       "tissue_fraction_abs_diff": 0.15488279186932044,
+       "nuclei_density_ratio": null,
+       "rule_nuclei_density_ratio": null
+      },
+      "5-6": {
+       "n_pairs": 10,
+       "tissue_dice": 0.8827692862389082,
+       "tissue_fraction_abs_diff": 0.15749726636192846,
+       "nuclei_density_ratio": null,
+       "rule_nuclei_density_ratio": null
+      }
+     },
+     "note": "same physical region at levels L and L+1 (no labels); density ratios are medians of (density at L+1) / (density at L): 1 is consistent. The rule's own ratio is given for reference."
+    },
+    "tile": {
+     "tile": [
+      16,
+      64,
+      64
+     ],
+     "n_views": 40,
+     "n_tiles": 160,
+     "tissue_dice": 0.9032061862318278,
+     "tissue_dice_p10": 0.8164696282677706,
+     "tissue_prob_mean_abs_diff": 0.07463886595214717,
+     "nuclei_fg_dice": 0.8172002494003416,
+     "n_nuclei_tiles": 32,
+     "note": "tile prediction vs whole-view prediction on the same voxels (no labels); with instance norm the tile's own statistics normalise it, with batch norm only the receptive field and padding differ"
+    }
+   }
+  },
+  "heldout_slab": {
+   "n": 147,
+   "classes": [
+    "cortex",
+    "white_matter",
+    "edge",
+    "sulci",
+    "vessels",
+    "empty",
+    "seam"
+   ],
+   "prevalence": {
+    "cortex": 0.14285714285714285,
+    "white_matter": 0.14285714285714285,
+    "edge": 0.14285714285714285,
+    "sulci": 0.14285714285714285,
+    "vessels": 0.14285714285714285,
+    "empty": 0.14285714285714285,
+    "seam": 0.14285714285714285
+   },
+   "accuracy": 0.14285714285714285,
+   "majority_accuracy": 0.14285714285714285,
+   "accuracy_lift": 1.0,
+   "balanced_accuracy": 0.14285714285714285,
+   "chance_balanced_accuracy": 0.14285714285714285,
+   "balanced_accuracy_lift": 1.0,
+   "macro_f1": 0.03571428571428571,
+   "mcc": 0.0,
+   "per_class": {
+    "cortex": {
+     "support": 21,
+     "prevalence": 0.14285714285714285,
+     "precision": 0.0,
+     "recall": 0.0,
+     "f1": 0.0,
+     "pr_auc": 0.11665865101956494,
+     "pr_auc_floor": 0.14285714285714285,
+     "pr_auc_lift": 0.8166105571369546
+    },
+    "white_matter": {
+     "support": 21,
+     "prevalence": 0.14285714285714285,
+     "precision": 0.0,
+     "recall": 0.0,
+     "f1": 0.0,
+     "pr_auc": 0.14022651388075963,
+     "pr_auc_floor": 0.14285714285714285,
+     "pr_auc_lift": 0.9815855971653175
+    },
+    "edge": {
+     "support": 21,
+     "prevalence": 0.14285714285714285,
+     "precision": 0.0,
+     "recall": 0.0,
+     "f1": 0.0,
+     "pr_auc": 0.12100078814002345,
+     "pr_auc_floor": 0.14285714285714285,
+     "pr_auc_lift": 0.8470055169801642
+    },
+    "sulci": {
+     "support": 21,
+     "prevalence": 0.14285714285714285,
+     "precision": 0.14285714285714285,
+     "recall": 1.0,
+     "f1": 0.25,
+     "pr_auc": 0.18020538192366048,
+     "pr_auc_floor": 0.14285714285714285,
+     "pr_auc_lift": 1.2614376734656234
+    },
+    "vessels": {
+     "support": 21,
+     "prevalence": 0.14285714285714285,
+     "precision": 0.0,
+     "recall": 0.0,
+     "f1": 0.0,
+     "pr_auc": 0.14788782838781867,
+     "pr_auc_floor": 0.14285714285714285,
+     "pr_auc_lift": 1.0352147987147307
+    },
+    "empty": {
+     "support": 21,
+     "prevalence": 0.14285714285714285,
+     "precision": 0.0,
+     "recall": 0.0,
+     "f1": 0.0,
+     "pr_auc": 0.2565837016030348,
+     "pr_auc_floor": 0.14285714285714285,
+     "pr_auc_lift": 1.7960859112212435
+    },
+    "seam": {
+     "support": 21,
+     "prevalence": 0.14285714285714285,
+     "precision": 0.0,
+     "recall": 0.0,
+     "f1": 0.0,
+     "pr_auc": 0.26311226789538383,
+     "pr_auc_floor": 0.14285714285714285,
+     "pr_auc_lift": 1.841785875267687
+    }
+   },
+   "confusion": [
+    [
+     0,
+     0,
+     0,
+     21,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     21,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     21,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     21,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     21,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     21,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     21,
+     0,
+     0,
+     0
+    ]
+   ],
+   "macro_pr_auc": 0.17509644755003512,
+   "macro_pr_auc_floor": 0.14285714285714282,
+   "per_level_balanced_accuracy": {
+    "0": 0.14285714285714285,
+    "1": 0.14285714285714285,
+    "2": 0.14285714285714285,
+    "3": 0.14285714285714285,
+    "4": 0.14285714285714285,
+    "5": 0.14285714285714285,
+    "6": 0.14285714285714285
+   },
+   "ci95": {
+    "n_boot": 1000,
+    "unit": "view",
+    "balanced_accuracy": [
+     0.14285714285714285,
+     0.14285714285714285
+    ],
+    "mcc": [
+     0.0,
+     0.0
+    ],
+    "macro_pr_auc": [
+     0.16448614461774289,
+     0.22885155674254226
+    ]
+   },
+   "note": "Targets are heuristic tissue strata of the snapshot bank (Otsu, distance and top-hat rules on a ~100 um grid), not annotations: agreement with them is consistency with the heuristic, not validation.",
+   "sample_size_note": "147 rows, as few as 21 per class (fewer than the 30 positives per label guideline): treat per-class numbers as rough. Predictions are argmax; there is no validation split for tuning thresholds.",
+   "dense": {
+    "kind": "consistency_not_accuracy",
+    "note": "Consistency with the rule-made targets of hwseg.train.targets (weak labels of source program), not accuracy: there are no human labels yet.",
+    "n_views": 147,
+    "tissue": {
+     "n_voxels": 38367672,
+     "prevalence_target": 0.5030608581099213,
+     "prevalence_pred": 0.8363627587308399,
+     "dice": 0.6793742260009357,
+     "iou": 0.5144335657963744,
+     "precision": 0.5440043052367749,
+     "recall": 0.9044331995908664,
+     "specificity": 0.2325462313332597,
+     "balanced_accuracy": 0.5684897154620631,
+     "mcc": 0.18513085475506236,
+     "pr_auc": 0.7319221498717358,
+     "pr_auc_floor": 0.5030608581099213,
+     "pr_auc_lift": 1.4549375847321582,
+     "n_views": 147,
+     "per_level_dice": {
+      "0": 0.72786695452712,
+      "1": 0.7396769539475702,
+      "2": 0.7248304712918651,
+      "3": 0.7203036349144402,
+      "4": 0.6831813986139822,
+      "5": 0.6396562403904299,
+      "6": 0.47736427602716436
+     },
+     "per_level_n_views": {
+      "0": 21,
+      "1": 21,
+      "2": 21,
+      "3": 21,
+      "4": 21,
+      "5": 21,
+      "6": 21
+     },
+     "ci95": {
+      "n_boot": 1000,
+      "dice": [
+       0.6275764888105024,
+       0.7251791598070886
+      ],
+      "mcc": [
+       0.13463004544022336,
+       0.23782533038147474
+      ],
+      "pr_auc": [
+       0.6736989932956271,
+       0.7890346447682843
+      ]
+     },
+     "mean_abs_fraction_diff": 0.42728654664995536
+    },
+    "nuclei": {
+     "n_voxels": 7339997,
+     "prevalence_target": 0.009500957561699276,
+     "prevalence_pred": 0.0017788835608515917,
+     "dice": 0.09090030678551586,
+     "iou": 0.04761422732851666,
+     "precision": 0.2881979015087692,
+     "recall": 0.05395987782669171,
+     "specificity": 0.9987216413168167,
+     "balanced_accuracy": 0.5263407595717542,
+     "mcc": 0.12127795684719235,
+     "pr_auc": 0.10448588982171204,
+     "pr_auc_floor": 0.009500957561699276,
+     "pr_auc_lift": 10.997406223865335,
+     "n_views": 28,
+     "per_level_dice": {
+      "0": 0.19595517901065865,
+      "1": 0.03344419117372296
+     },
+     "per_level_n_views": {
+      "0": 14,
+      "1": 14
+     },
+     "ci95": {
+      "n_boot": 1000,
+      "dice": [
+       0.04120135469634087,
+       0.15378746504869578
+      ],
+      "mcc": [
+       0.059585199946614084,
+       0.19510805544891813
+      ],
+      "pr_auc": [
+       0.05574796429976515,
+       0.17199645630804053
+      ],
+      "instance_f1": [
+       0.005174179050626516,
+       0.019448133795470328
+      ]
+     },
+     "instances": {
+      "matched": 140,
+      "unmatched_rule": 26279,
+      "unmatched_model": 763,
+      "f1_iou50": 0.010248151672644755
+     },
+     "density_per_mm3_rule_median": 23950.811111310642,
+     "density_per_mm3_model_median": 220.09935022925401
+    }
+   },
+   "consistency": {
+    "contrast": {
+     "n_views": 40,
+     "per_perturbation": {
+      "gamma_0.6": {
+       "tissue_dice": 0.972367579087854,
+       "nuclei_fg_dice": 0.7410103643256961,
+       "nuclei_count_ratio": 0.8273809523809523
+      },
+      "gamma_1.6": {
+       "tissue_dice": 0.9677502772352927,
+       "nuclei_fg_dice": 0.8500164447146549,
+       "nuclei_count_ratio": 1.1764705882352942
+      },
+      "scale_0.7": {
+       "tissue_dice": 0.9999673302854953,
+       "nuclei_fg_dice": 0.9998569794050343,
+       "nuclei_count_ratio": 1.0
+      },
+      "scale_1.4": {
+       "tissue_dice": 0.9999768414258604,
+       "nuclei_fg_dice": 0.9998612652608213,
+       "nuclei_count_ratio": 1.0
+      },
+      "shift_-1": {
+       "tissue_dice": 0.9554022117739864,
+       "nuclei_fg_dice": 0.7621784804820351,
+       "nuclei_count_ratio": 0.7904761904761904
+      },
+      "shift_+1": {
+       "tissue_dice": 0.9627033148452441,
+       "nuclei_fg_dice": 0.7109255394583025,
+       "nuclei_count_ratio": 0.7916666666666666
+      },
+      "noise_0.1": {
+       "tissue_dice": 0.98670080123592,
+       "nuclei_fg_dice": 0.8457531517979447,
+       "nuclei_count_ratio": 0.8088235294117647
+      },
+      "bias_0.3": {
+       "tissue_dice": 0.9044850461045673,
+       "nuclei_fg_dice": 0.6657537915347418,
+       "nuclei_count_ratio": 0.8305084745762712
+      }
+     },
+     "note": "agreement of predictions with themselves after the perturbation (no labels); count ratio = median perturbed / unperturbed nuclei count. Perturbations act on the normalised view. scale_* multiplies the normalised view, which unet3d's first instance norm removes exactly (zero padding stays zero): agreement there is by construction, not learned. shift_* is removed by instance norm except near the borders (zero padding)."
+    },
+    "scale": {
+     "per_level_pair": {
+      "0-1": {
+       "n_pairs": 10,
+       "tissue_dice": 0.93583250595251,
+       "tissue_fraction_abs_diff": 0.09113554206058444,
+       "nuclei_density_ratio": 0.5555555555555556,
+       "rule_nuclei_density_ratio": 8.817668207498716
+      },
+      "1-2": {
+       "n_pairs": 10,
+       "tissue_dice": 0.9182800078275368,
+       "tissue_fraction_abs_diff": 0.124835205078125,
+       "nuclei_density_ratio": null,
+       "rule_nuclei_density_ratio": null
+      },
+      "2-3": {
+       "n_pairs": 10,
+       "tissue_dice": 0.8699393152489667,
+       "tissue_fraction_abs_diff": 0.1701202392578125,
+       "nuclei_density_ratio": null,
+       "rule_nuclei_density_ratio": null
+      },
+      "3-4": {
+       "n_pairs": 10,
+       "tissue_dice": 0.9250820933663976,
+       "tissue_fraction_abs_diff": 0.1115447998046875,
+       "nuclei_density_ratio": null,
+       "rule_nuclei_density_ratio": null
+      },
+      "4-5": {
+       "n_pairs": 10,
+       "tissue_dice": 0.9180382442894668,
+       "tissue_fraction_abs_diff": 0.1218841552734375,
+       "nuclei_density_ratio": null,
+       "rule_nuclei_density_ratio": null
+      },
+      "5-6": {
+       "n_pairs": 10,
+       "tissue_dice": 0.8998465701747657,
+       "tissue_fraction_abs_diff": 0.1499344870308849,
+       "nuclei_density_ratio": null,
+       "rule_nuclei_density_ratio": null
+      }
+     },
+     "note": "same physical region at levels L and L+1 (no labels); density ratios are medians of (density at L+1) / (density at L): 1 is consistent. The rule's own ratio is given for reference."
+    },
+    "tile": {
+     "tile": [
+      16,
+      64,
+      64
+     ],
+     "n_views": 40,
+     "n_tiles": 160,
+     "tissue_dice": 0.9196022625274154,
+     "tissue_dice_p10": 0.849018011736626,
+     "tissue_prob_mean_abs_diff": 0.0473938359413296,
+     "nuclei_fg_dice": 0.786339402037655,
+     "n_nuclei_tiles": 32,
+     "note": "tile prediction vs whole-view prediction on the same voxels (no labels); with instance norm the tile's own statistics normalise it, with batch norm only the receptive field and padding differ"
+    }
+   }
+  }
+ }
+}

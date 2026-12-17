@@ -1,0 +1,20 @@
+{
+ "run": "unet3d-short-cpu",
+ "source": "${HWSEG_WORK}/runs/unet3d-short-cpu",
+ "files": {
+  "config.yaml": "81e42598653492e1a2665395a12534db82f8bb5627c9d1b87e544856a0349b8c",
+  "run.json": "3b54c951fd740da98949378079442bc4ee0cf032eddcf8ce71c6f325ccb71411",
+  "starts.jsonl": "59f94b4e3ec6b31c9abda7c3fb1a1de2c76e60ee06a1d6de3fb22223529ff752",
+  "segments.jsonl": "8cbf8a9fcdf535b0978dd631015fb35615cd9362c2ad6e61b3b489ff9a8d55f6",
+  "DONE.json": "bd3b159c4fec40be955045c9a1cb1799b7556f05c094e0999d91a6ef98052a30",
+  "eval.json": "38d299d90253dd2c78e4fab87b62bb3a88c0aa8540851fc85ae96bf344609fd5",
+  "eval_reeval.json": "36c64d7fb89f8659e680e36ca344838f4087e4070ce40452f27b0a407025aeb8",
+  "metrics.jsonl": "d91c6edc5be42576786c7688a90d4a0c2e3decce826f8971acf9ad6d24de232e",
+  "onnx.json": "52932b56b15d1c3e9266ff097f3cf652596e285a0a6ac7388f7adbe9ba563d19"
+ },
+ "checkpoint": {
+  "name": "ckpt-0000300.pt",
+  "sha256": "9c72144ff04b2737061a6ff72f1fb12d7b7957b43eef2660d38b6c00cf113fd0"
+ },
+ "note": "copies of the run's records by hwseg.train.runrecord: paths made relative to ${REPO} (a checkout of this repository) or ${HWSEG_WORK} (the work directory), host and node names dropped. Weights and ONNX files stay in the work directory; their sha256 are here and in onnx.json."
+}

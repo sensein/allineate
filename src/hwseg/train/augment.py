@@ -1,34 +1,69 @@
 """Augmentation hooks (numpy only). Each augmentation is ``fn(x, rng, spacing_um, **params) -> x`` on a float32
-(z, y, x) patch of normalised log-intensity; ``spacing_um`` is the (z, y, x) voxel size, so blur and resolution
-changes are physical, not per-voxel (voxels are anisotropic: y is ~1.4x z and x in DANDI 000108).
+(z, y, x) patch of the model input, i.e. log-intensity after the dataset's normalization; ``spacing_um`` is the
+(z, y, x) voxel size, so blur and resolution changes are physical, not per-voxel (voxels are anisotropic: y is ~1.4x
+z and x in DANDI 000108).
+
+**Intensity units.** Augmentations run after normalization, so additive intensity parameters (``contrast.shift``,
+``noise.sigma`` and ``noise.floor``, ``bias.sigma``: ``LOG_PARAMS``) are in units of the model input: with
+``data.norm: acquisition`` one unit is the acquisition's robust scale (0.29-1.32 log units over the training
+acquisitions, median 0.61), with ``data.norm: view`` it is the view's p01-p99 range. With ``data.intensity_units: log``
+the dataset passes the acquisition's scale as ``log_scale`` and ``apply`` divides those parameters by it, so they are
+in log(I+1) units, as in the zoom survey (#9). ``contrast.scale`` and ``gamma`` are unitless.
 
 Config: ``augment: [{name: gamma, p: 0.5, range: [0.7, 1.5]}, ...]``, applied in order, each with probability ``p``.
 Add an augmentation with ``@register("name")``. Every draw comes from the generator passed in, which the dataset
-seeds from (seed, sample index), so a sample is identical across restarts and worker counts."""
+seeds from (seed, sample index), so a sample is identical across restarts and worker counts.
+
+Spatial augmentations (``@register("name", spatial=True)``, today only ``flip``) also receive ``targets``, a dict of
+arrays with the patch's shape (dense training targets and their weights), and must transform them exactly like the
+image, in place in the dict. Intensity augmentations never touch targets: the SynthSeg idea is that targets stay
+fixed while contrast, bias, noise, blur and resolution are randomised, so the model cannot rely on them."""
 from __future__ import annotations
 
 import numpy as np
 
 AUGMENTATIONS: dict = {}
+SPATIAL: set = set()                  # augmentations that move voxels: they get ``targets`` and must move them too
+LOG_PARAMS = {"contrast": ("shift",), "noise": ("sigma", "floor"), "bias": ("sigma",)}   # additive intensity parameters
+CONTEXT = ("targets", "log_scale")    # passed by ``apply``, not set in configs
 
 
-def register(name):
+def register(name, spatial=False):
     def deco(fn):
         AUGMENTATIONS[name] = fn
+        if spatial:
+            SPATIAL.add(name)
         return fn
     return deco
+
+
+def params_of(name):
+    """Config parameters of an augmentation (its keyword arguments after x, rng, spacing_um; not ``CONTEXT``)."""
+    import inspect
+    return [k for k in list(inspect.signature(AUGMENTATIONS[name]).parameters)[3:] if k not in CONTEXT]
+
+
+def _defaults(name):
+    import inspect
+    return {k: p.default for k, p in inspect.signature(AUGMENTATIONS[name]).parameters.items()
+            if p.default is not inspect.Parameter.empty}
 
 
 def _u(rng, r):
     return float(rng.uniform(float(r[0]), float(r[1])))
 
 
-@register("flip")
-def flip(x, rng, spacing_um, axes=(0, 1, 2)):
-    """Random mirror along each listed axis (axes are never transposed: that would swap anisotropic spacings)."""
+@register("flip", spatial=True)
+def flip(x, rng, spacing_um, axes=(0, 1, 2), targets=None):
+    """Random mirror along each listed axis (axes are never transposed: that would swap anisotropic spacings).
+    Targets, if given, are mirrored with the same draws."""
     for a in axes:
         if rng.random() < 0.5:
             x = np.flip(x, axis=int(a))
+            for k, t in (targets or {}).items():
+                targets[k] = np.flip(t, axis=int(a))
+    for k, t in (targets or {}).items():
+        targets[k] = np.ascontiguousarray(t)
     return np.ascontiguousarray(x)
 
 
@@ -48,8 +83,25 @@ def gamma(x, rng, spacing_um, range=(0.7, 1.5)):
 
 
 @register("noise")
-def noise(x, rng, spacing_um, sigma=(0.0, 0.1)):
-    return (x + rng.standard_normal(x.shape).astype(np.float32) * _u(rng, sigma)).astype(np.float32)
+def noise(x, rng, spacing_um, sigma=(0.0, 0.1), ref_voxel_um=0.0, per_level=1.7, floor=0.0, shot=False,
+          log_scale=None):
+    """Additive Gaussian noise of std drawn from ``sigma``.
+
+    ``ref_voxel_um`` > 0 makes it level-dependent: ``sigma`` holds at that in-plane (x) voxel size and is divided by
+    ``per_level`` for every doubling of the voxel size (the zoom survey measured noise 0.06-0.40 log units at 4x level 0,
+    0.012-0.08 at level 3, 0.011-0.05 at level 6: about 1.7x per level, then a floor), never below ``floor`` and at
+    most 2x ``sigma`` on finer voxels. ``shot`` scales the std per voxel by exp(-d / 2), d being the log-intensity
+    relative to the acquisition's tissue median (``log_scale`` x the normalized value), clipped to [0.5, 4]: darker
+    voxels (background, sulci) are noisier, as for Poisson counts."""
+    s = _u(rng, sigma)
+    if ref_voxel_um and ref_voxel_um > 0:
+        m = min((float(ref_voxel_um) / float(spacing_um[2])) ** np.log2(float(per_level)), 2.0)
+        s = max(s * m, float(floor))
+    std = np.float32(s)
+    if shot:
+        d = x * np.float32(log_scale if log_scale else 1.0)
+        std = np.clip(np.exp(-0.5 * d), 0.5, 4.0).astype(np.float32) * std
+    return (x + rng.standard_normal(x.shape).astype(np.float32) * std).astype(np.float32)
 
 
 @register("blur")
@@ -78,14 +130,73 @@ def resolution(x, rng, spacing_um, factor=(1.0, 3.0), axes=(0, 1, 2)):
     return out
 
 
-def apply(x, rng, spacing_um, specs):
-    """Apply a list of augmentation specs in order. Returns (x, names applied)."""
+def _upsample_linear(small, shape, factors):
+    """Linear interpolation of a block-averaged array back to ``shape`` (block centres at (i + 0.5) * f - 0.5)."""
+    from scipy.ndimage import map_coordinates
+    coords = [np.clip((np.arange(n) + 0.5) / f - 0.5, 0, m - 1) for n, f, m in zip(shape, factors, small.shape)]
+    grid = np.meshgrid(*coords, indexing="ij")
+    return map_coordinates(small, grid, order=1, mode="nearest").astype(np.float32)
+
+
+@register("bias")
+def bias(x, rng, spacing_um, sigma=(0.0, 0.3), scale_um=(100.0, 2000.0)):
+    """Smooth multiplicative intensity field (uneven illumination or staining), added in the log domain. The field is
+    Gaussian noise of std ``sigma`` (input units; log units with ``data.intensity_units: log``) on a control grid
+    whose spacing ``scale_um`` is physical, interpolated to the patch: nearly a linear ramp across a fine-level patch,
+    a few bumps across a coarse-level one."""
+    from scipy.ndimage import map_coordinates
+    s, length = _u(rng, sigma), max(_u(rng, scale_um), 1e-3)
+    extent = np.asarray(x.shape) * np.asarray(spacing_um, float)
+    n = [max(2, int(np.ceil(e / length)) + 1) for e in extent]
+    ctrl = rng.standard_normal(n).astype(np.float32) * s
+    grid = np.meshgrid(*[np.linspace(0, m - 1, k) for m, k in zip(n, x.shape)], indexing="ij")
+    return (x + map_coordinates(ctrl, grid, order=1, mode="nearest")).astype(np.float32)
+
+
+@register("level")
+def level(x, rng, spacing_um, max_steps=2, axes=(0, 1, 2)):
+    """A coarser pyramid level seen at this level's grid: average 2^k blocks along the listed axes (how OME-Zarr
+    pyramids are built), then interpolate back. k is drawn from 1..max_steps; an axis shorter than the block keeps
+    its full length as the block. Field of view and voxel size stay as they are; real level changes come from
+    sampling the bank's zoom stacks (every centre is stored at levels 0-6)."""
+    k = int(rng.integers(1, int(max_steps) + 1))
+    ax = {int(a) for a in axes}
+    f = [min(2 ** k, n) if a in ax else 1 for a, n in enumerate(x.shape)]
+    pad = [(0, (-n) % b) for n, b in zip(x.shape, f)]
+    xp = np.pad(x, pad, mode="edge")
+    m = [n // b for n, b in zip(xp.shape, f)]
+    small = xp.reshape(m[0], f[0], m[1], f[1], m[2], f[2]).mean(axis=(1, 3, 5))
+    return _upsample_linear(small, x.shape, f)
+
+
+def to_input_units(name, spec, log_scale):
+    """The spec with its additive intensity parameters (``LOG_PARAMS``) converted from log units to input units."""
+    out, dflt = dict(spec), _defaults(name)
+    for k in LOG_PARAMS.get(name, ()):
+        v = out.get(k, dflt.get(k))
+        if v is not None:
+            out[k] = [float(a) / log_scale for a in v] if isinstance(v, (list, tuple)) else float(v) / log_scale
+    return out
+
+
+def apply(x, rng, spacing_um, specs, targets=None, log_scale=None):
+    """Apply a list of augmentation specs in order. Returns (x, names applied). ``targets`` (a dict of arrays with
+    x's shape) is passed to spatial augmentations, which update it in place. ``log_scale`` (log units per input unit,
+    the acquisition's robust scale) means the specs' additive intensity parameters are in log units; None: input
+    units."""
     done = []
     for spec in specs or ():
         spec = dict(spec)
         name, p = spec.pop("name"), float(spec.pop("p", 1.0))
         if rng.random() < p:
-            x = AUGMENTATIONS[name](x, rng, spacing_um, **spec)
+            if log_scale is not None:
+                spec = to_input_units(name, spec, float(log_scale))
+            if name in SPATIAL:
+                x = AUGMENTATIONS[name](x, rng, spacing_um, targets=targets, **spec)
+            elif name == "noise":
+                x = AUGMENTATIONS[name](x, rng, spacing_um, log_scale=log_scale, **spec)
+            else:
+                x = AUGMENTATIONS[name](x, rng, spacing_um, **spec)
             done.append(name)
     return x, done
 

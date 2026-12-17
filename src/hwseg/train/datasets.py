@@ -9,22 +9,27 @@ s * global_batch; no sampler or worker state has to be checkpointed, and the res
   (pretraining / self-supervision hook).
 
 Targets in the bank are *heuristic tissue strata* (Otsu masks, distance and top-hat rules on a ~100 um grid), not
-annotations. A model that matches them is consistent with the heuristic, not validated."""
+annotations. A model that matches them is consistent with the heuristic, not validated. Dense targets for the U-Net
+(``data.dense``; ``hwseg.train.targets``) are rule-made weak labels too, with per-voxel loss weights from the
+pseudo-label policy."""
 from __future__ import annotations
 
 import hashlib
 import json
 import os
 import zlib
+from collections import OrderedDict
 
 import numpy as np
 
 from .. import snapshot as S
 from . import augment as A
 from . import config as C
+from . import targets as T
 
 TISSUES = S.TISSUES
 DANDI_ZARR = "https://dandiarchive.s3.amazonaws.com/zarr/"
+TARGET_KEYS = ("tissue", "tissue_w", "nuc_fg", "nuc_dist", "nuc_w")      # dense target arrays of a training item
 
 
 def item_rng(seed: int, index: int, salt: str = "") -> np.random.Generator:
@@ -101,16 +106,27 @@ class ShardCache:
             z = self._open[shard] = np.load(self.path(shard))
         return z[key]
 
+    def close(self):
+        """Close open shards (before DataLoader workers fork: they must not share file offsets)."""
+        for z in self._open.values():
+            z.close()
+        self._open.clear()
+
 
 class BankViews:
     """Training samples from the snapshot bank.
 
     ``__getitem__(i)`` picks a row (uniform, or balanced over classes), crops a random ``patch`` from the view,
-    normalises it with the view's own percentiles, and applies the augmentation list. Returns a dict with
-    ``x`` (1, z, y, x) float32, ``spacing`` (3,) log2 um, ``y`` (int class or -1), ``row`` (index)."""
+    normalises it (the view's own percentiles, or its acquisition's tissue median and scale) and applies the
+    augmentation list. Returns a dict with ``x`` (1, z, y, x) float32, ``spacing`` (3,) log2 um, ``y`` (int class
+    or -1), ``row`` (index), and with ``dense`` the target arrays of TARGET_KEYS (patch-shaped; 0 weight in padding).
+
+    ``stats_rows`` are the rows the per-acquisition statistics come from (default: ``rows``); pass the split's
+    unfiltered rows so a level filter does not change the intensity reference."""
 
     def __init__(self, rows, bank_dir, patch=(16, 64, 64), augment=(), seed=0, task="tissue", sampling="uniform",
-                 sums=None, verify=True, train=True, split=None):
+                 sums=None, verify=True, train=True, split=None, dense=(), norm="view", target_opts=None,
+                 stats_rows=None, target_cache=128, intensity_units="normalized"):
         if not rows:
             raise ValueError("BankViews: no rows (check data.stains/levels/tissues filters and the split)")
         if train:                                             # training rows must be train, whoever built them
@@ -122,6 +138,22 @@ class BankViews:
             self.cache.verify(r["shard"] for r in self.rows)
         self.targets = np.array([TISSUES.index(r["tissue"]) if task == "tissue" else -1 for r in self.rows])
         self.by_class = {c: np.flatnonzero(self.targets == c) for c in np.unique(self.targets)}
+        self.dense, self.norm, self.target_cache = tuple(dense), norm, int(target_cache)
+        if intensity_units == "log" and norm != "acquisition":
+            raise ValueError("intensity_units=log needs norm=acquisition (the conversion uses the acquisition's scale)")
+        self.intensity_units = intensity_units
+        self.acq_stats, self.maker, self._tcache = {}, None, OrderedDict()
+        if self.dense or norm == "acquisition":
+            keys = {T.acq_key(r) for r in self.rows}
+            srows = [r for r in (stats_rows or self.rows) if T.acq_key(r) in keys]
+            scache = ShardCache(bank_dir, sums)
+            self.acq_stats = T.acquisition_stats(srows, lambda j: scache.get(srows[j]["shard"], srows[j]["array_key"]))
+            scache.close()
+            self.maker = T.TargetMaker(self.acq_stats, self.dense, **(target_opts or {}))
+        if self.dense and self.target_cache < 0:             # every view's targets now, before the workers fork:
+            for j in range(len(self.rows)):                   # they share these arrays (copy-on-write, read only)
+                self._tcache[j] = self._make_targets(j, self.view(j), False)
+        self.cache.close()
 
     def __len__(self):
         return len(self.rows)
@@ -140,6 +172,59 @@ class BankViews:
         r = self.rows[j]
         return self.cache.get(r["shard"], r["array_key"]).astype(np.float32)
 
+    def normalize(self, x, r):
+        if self.norm == "acquisition":
+            return T.normalize_acquisition(x, self.acq_stats[T.acq_key(r)])
+        return A.normalize(x, r.get("p01"), r.get("p99"))
+
+    def view_targets(self, j, v=None, instances=False):
+        """(arrays, weights) of row j's whole view: compact arrays (tissue, present, nuc_fg uint8; nuc_dist float16)
+        and per-view loss weights (w_tissue, w_nuc). Cached per worker (``target_cache`` views), or computed for every
+        view at construction when ``target_cache`` < 0 (about 1.3 MB per 16 x 128 x 128 view)."""
+        if not instances and j in self._tcache:
+            if self.target_cache > 0:
+                self._tcache.move_to_end(j)
+            return self._tcache[j]
+        out = self._make_targets(j, self.view(j) if v is None else v, instances)
+        if not instances and self.target_cache > 0:
+            self._tcache[j] = out
+            while len(self._tcache) > self.target_cache:
+                self._tcache.popitem(last=False)
+        return out
+
+    def _make_targets(self, j, v, instances):
+        r = self.rows[j]
+        t = self.maker(v, r, instances=instances)
+        arrays = {"present": (v > 0).astype(np.uint8)}
+        weights = {}
+        if "tissue" in t:
+            arrays["tissue"] = t["tissue"]
+            weights["w_tissue"] = self.maker.weight["tissue"]
+        if "nuc_fg" in t:
+            arrays["nuc_fg"], arrays["nuc_dist"] = t["nuc_fg"], t["nuc_dist"].astype(np.float16)
+            weights["w_nuc"] = self.maker.weight["nuclei"] if self.maker.nuclei_valid(r) else 0.0
+            if instances:
+                arrays["nuc_inst"] = t["nuc_inst"]
+        return arrays, weights
+
+    @staticmethod
+    def expand(arrays, weights):
+        """Per-voxel training arrays (TARGET_KEYS) from the compact form."""
+        out, present = {}, arrays["present"].astype(np.float32)
+        if "tissue" in arrays:
+            out["tissue"], out["tissue_w"] = arrays["tissue"], present * np.float32(weights["w_tissue"])
+        if "nuc_fg" in arrays:
+            out["nuc_fg"], out["nuc_dist"] = arrays["nuc_fg"], arrays["nuc_dist"].astype(np.float32)
+            out["nuc_w"] = present * np.float32(weights["w_nuc"])
+        return out
+
+    def full_view(self, j):
+        """Whole normalised view of row j with its targets (instances included), for dense evaluation."""
+        r = self.rows[j]
+        v = self.view(j)
+        arrays, weights = self.view_targets(j, v, instances=True) if self.maker else ({}, {})
+        return self.normalize(v, r), arrays, weights, spacing_of(r)
+
     def sample(self, j, rng=None):
         """Crop + normalise + augment row j. With rng=None: centre crop, no augmentation (evaluation)."""
         r = self.rows[j]
@@ -150,13 +235,34 @@ class BankViews:
             o = [(s - p) // 2 for s, p in zip(v.shape, (pz, py, px))]
         else:
             o = [int(rng.integers(0, s - p + 1)) for s, p in zip(v.shape, (pz, py, px))]
-        x = v[o[0]:o[0] + pz, o[1]:o[1] + py, o[2]:o[2] + px]
-        x = A.normalize(x, r.get("p01"), r.get("p99"))
+        crop = (slice(o[0], o[0] + pz), slice(o[1], o[1] + py), slice(o[2], o[2] + px))
+        tg = None
+        if self.dense:
+            arrays, weights = self.view_targets(j, v)
+            tg = self.expand({k: a[crop] for k, a in arrays.items()}, weights)
+        x = self.normalize(v[crop], r)
         if rng is not None:
-            x, _ = A.apply(x, rng, sp, self.augment)
+            ls = self.acq_stats[T.acq_key(r)]["scale"] if self.intensity_units == "log" else None
+            x, _ = A.apply(x, rng, sp, self.augment, targets=tg, log_scale=ls)
         out = np.zeros(self.patch, np.float32)               # pad if a view is smaller than the patch
         out[:x.shape[0], :x.shape[1], :x.shape[2]] = x
-        return dict(x=out[None], spacing=np.log2(sp).astype(np.float32), y=int(self.targets[j]), row=j)
+        item = dict(x=out[None], spacing=np.log2(sp).astype(np.float32), y=int(self.targets[j]), row=j)
+        for k, a in (tg or {}).items():                       # padding carries weight 0
+            pad = np.zeros(self.patch, a.dtype)
+            pad[:a.shape[0], :a.shape[1], :a.shape[2]] = a
+            item[k] = pad
+        return item
+
+    def label_mix(self):
+        """The training label mix for run provenance (DECISION-pseudo-labels.md: sources, tools, weights)."""
+        mix = {}
+        if self.task == "tissue":
+            mix["cls"] = {"source": "program", "tool": "hwseg.snapshot.tissue_masks (bank strata)",
+                          "weight": "unweighted (view-level head, as in #11)"}
+        if self.maker is not None:
+            for k in self.dense:
+                mix[k] = dict(self.maker.prov[k], weight=self.maker.weight[k])
+        return mix
 
     def __getitem__(self, i):
         if not self.train:                                    # evaluation: item i is row i, deterministic crop
@@ -192,7 +298,7 @@ class ZarrPatches:
         rng = item_rng(self.seed, int(i), "zarr")
         k = int(rng.integers(len(self.acqs)))
         slab = self.slab(k)
-        levels = [l for l in (self.levels or range(len(slab.levels))) if l < len(slab.levels)]
+        levels = [lv for lv in (self.levels or range(len(slab.levels))) if lv < len(slab.levels)]
         x = None
         for _ in range(self.tries):
             lv = int(levels[int(rng.integers(len(levels)))])
@@ -238,14 +344,25 @@ def build(cfg, which="train"):
     sel = select_rows(rows, split, which, d["stains"], d["levels"], d["tissues"],
                       d["max_shards"] if which == "train" else 0)
     C.require_path(d["bank_dir"], "data.bank_dir")
+    from ..labels import PseudoLabelPolicy
+    policy = PseudoLabelPolicy()
+    policy.source_weight.update(cfg["loss"]["source_weights"])
+    opts = dict(nuclei_stains=d["nuclei_stains"], nuclei_max_voxel_um=d["nuclei_max_voxel_um"],
+                tissue_sigma_um=d["tissue_sigma_um"], nuclei=d["nuclei_rule"], policy=policy)
+    stats_rows = select_rows(rows, split, which) if (d["dense"] or d["norm"] == "acquisition") else None
     return BankViews(sel, d["bank_dir"], d["patch"], cfg["augment"] if which == "train" else (), cfg["seed"],
                      d["task"], d["sampling"], read_sha256sums(d["sha256sums"]), d["verify_shards"],
-                     train=which == "train", split=split)
+                     train=which == "train", split=split, dense=d["dense"], norm=d["norm"], target_opts=opts,
+                     stats_rows=stats_rows, target_cache=d["target_cache"], intensity_units=d["intensity_units"])
 
 
 def collate(items):
     import torch
-    return dict(x=torch.from_numpy(np.stack([it["x"] for it in items])),
-                spacing=torch.from_numpy(np.stack([it["spacing"] for it in items])),
-                y=torch.tensor([it["y"] for it in items], dtype=torch.long),
-                row=torch.tensor([it["row"] for it in items], dtype=torch.long))
+    out = dict(x=torch.from_numpy(np.stack([it["x"] for it in items])),
+               spacing=torch.from_numpy(np.stack([it["spacing"] for it in items])),
+               y=torch.tensor([it["y"] for it in items], dtype=torch.long),
+               row=torch.tensor([it["row"] for it in items], dtype=torch.long))
+    for k in TARGET_KEYS:
+        if k in items[0]:
+            out[k] = torch.from_numpy(np.stack([it[k] for it in items]))
+    return out

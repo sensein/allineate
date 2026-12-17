@@ -25,7 +25,9 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
           python -m pip install -e . pytest
+          python -m pip install onnx==1.23.2 onnxruntime==1.32.0 onnxscript==0.7.2   # ONNX export parity test (#12)
       - name: pytest
+        env: { HWSEG_REQUIRE_ONNX: "1" }   # the ONNX test fails instead of skipping when these are missing
         run: python -m pytest -q
 
   js:

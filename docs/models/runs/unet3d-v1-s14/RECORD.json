@@ -1,0 +1,19 @@
+{
+ "run": "unet3d-v1-s14",
+ "source": "${HWSEG_WORK}/runs/unet3d-v1-s14",
+ "files": {
+  "config.yaml": "e80e95d48a058607f3442fc7c0eb3ab785dd5a41330ec0384f20188ee1c3cfd6",
+  "run.json": "a41e7a9c3205da25db7d56692044deab5a17848f887549dc9d5260038e8476e9",
+  "starts.jsonl": "1534de0fdbbc511cba0bf83570e2ea12179fe117cbe49d8db78496538beb90d9",
+  "segments.jsonl": "d628e81c355cf23a949533e4ba740e7db168e93c0d5ae6ffbc8ec870b5815e50",
+  "DONE.json": "d092c5e5fad7c00df4badfe2dcd047dac0992ef81d4961bda567359154c9c733",
+  "eval.json": "0c41784f741361c84ed210fc3ec9b5f36e0a3335414e024e48b9971ac282df4e",
+  "eval_reeval.json": "83fa3ac4bc00ce622b4102b01c3f48081725217e6a94881e4a615201d35541ba",
+  "metrics.jsonl": "11096f52c0da833baca2191992c982d850032115272204807c0e2ded5e40210e"
+ },
+ "checkpoint": {
+  "name": "ckpt-0003000.pt",
+  "sha256": "759e2a246ff1bfb7826d5ecd9e4dd7634c7000a19296e1ec0e725eb7f404e3ef"
+ },
+ "note": "copies of the run's records by hwseg.train.runrecord: paths made relative to ${REPO} (a checkout of this repository) or ${HWSEG_WORK} (the work directory), host and node names dropped. Weights and ONNX files stay in the work directory; their sha256 are here and in onnx.json."
+}

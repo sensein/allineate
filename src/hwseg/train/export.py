@@ -1,0 +1,334 @@
+"""ONNX export of a trained U-Net run (issue #12): fp32 and fp16 files with a dynamic batch and spatial shape, and a
+parity check against PyTorch on real views (the bank's public sample) and a fixed random patch, with a tolerance
+(``PARITY_TOLERANCE``) that ``export_run`` enforces.
+
+    python -m hwseg.train.export RUN_DIR [--out DIR] [--sizes 16x64x64,16x128x128,32x256x256] [--opset 18]
+
+Writes ``unet3d.onnx`` (fp32), ``unet3d.fp16.onnx`` (fp16 weights and compute; inputs and outputs stay fp32;
+instance norm stays fp32 for range) and ``unet3d.onnx.json`` (sha256, sizes, input contract, parity numbers). The
+upsampling is exported as 1x1x1 convolutions and a 3-D pixel shuffle (``webgpu_graph``, exact), because
+onnxruntime-web's WebGPU provider does not run 3-D ConvTranspose; WebGPU runs the fp16 file only with shader-f16.
+
+Contract of the exported graph:
+
+- input ``x`` (batch, 1, z, y, x) float32: log(I + 1) normalised as the run's ``data.norm`` says (see the JSON);
+  z, y and x must be multiples of the strides' product (``multiple`` in the JSON);
+- input ``spacing`` (batch, 3) float32, log2 voxel size in um (z, y, x), only if the model was trained with it;
+- outputs, all probabilities: ``tissue_prob`` (batch, 1, z, y, x), ``nuclei_prob`` and ``nuclei_dist`` (same
+  shape; decode instances with ``hwseg.train.targets.decode_instances``), ``cls_prob`` (batch, 7) when the model
+  has those heads.
+
+onnx and onnxruntime are optional dependencies: they are imported only here."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+
+OUTPUTS = {"tissue": "tissue_prob", "nuclei": ("nuclei_prob", "nuclei_dist"), "cls": "cls_prob"}
+# Largest abs difference of any output probability and least share of voxels on the same side of 0.5, per file.
+# fp32 differs from PyTorch only by operator order (instance norm sums over the whole tile: up to 4.7e-3 measured at
+# 32x256x256); fp16 also by rounding (instance norm stays fp32; up to 5.6e-3 measured).
+PARITY_TOLERANCE = {"unet3d.onnx": {"max_abs_diff": 1e-2, "agreement_at_0.5": 0.999},
+                    "unet3d.fp16.onnx": {"max_abs_diff": 3e-2, "agreement_at_0.5": 0.995}}
+PUBLIC_SAMPLE = Path(__file__).resolve().parents[3] / "bank-manifests" / "v1" / "public-sample.npz"
+MEDIAN_ACQ_SCALE = 0.61       # median robust scale (log units) of the v1 training acquisitions (hwseg.train.targets)
+
+
+class ParityError(AssertionError):
+    pass
+
+
+def output_names(heads):
+    out = []
+    for h in ("tissue", "nuclei", "cls"):
+        if h in heads:
+            o = OUTPUTS[h]
+            out += list(o) if isinstance(o, tuple) else [o]
+    return out
+
+
+def wrapper(net):
+    """nn.Module returning the probability outputs as a tuple in ``output_names`` order."""
+    import torch
+
+    class Probs(torch.nn.Module):
+        def __init__(self, net):
+            super().__init__()
+            self.net = net
+
+        def forward(self, x, spacing=None):
+            out = self.net(x, spacing)
+            res = []
+            if "tissue" in out:
+                res.append(torch.softmax(out["tissue"], 1)[:, 1:2])
+            if "nuclei" in out:
+                p = torch.sigmoid(out["nuclei"])
+                res += [p[:, 0:1], p[:, 1:2]]
+            if "cls" in out:
+                res.append(torch.softmax(out["cls"], 1))
+            return tuple(res)
+    return Probs(net).eval()
+
+
+def load_run(rdir, device="cpu"):
+    """(net, cfg, checkpoint path) for the newest readable checkpoint of a run directory."""
+    import torch
+    import yaml
+
+    from . import datasets as D
+    from . import model as MD
+    from .loop import load_checkpoint
+    rdir = Path(rdir)
+    cfg = yaml.safe_load((rdir / "config.yaml").read_text())
+    net = MD.build(cfg, len(D.TISSUES))
+    ck, st = load_checkpoint(rdir, torch.device(device))
+    if ck is None:
+        raise FileNotFoundError(f"{rdir}: no readable checkpoint")
+    net.load_state_dict(st["model"])
+    return net.eval(), cfg, ck
+
+
+def sha256(path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def webgpu_graph(net):
+    """A copy of ``net`` whose ConvTranspose3d layers (the U-Net's upsampling: kernel = stride, no padding) are a 1x1x1
+    Conv3d to cout x prod(stride) channels followed by a 3-D pixel shuffle. That is the same function (equal up to float
+    rounding; tested), but a graph onnxruntime-web's WebGPU provider runs: 1.29 rejects 3-D ConvTranspose ("Only Conv2d
+    or Conv1d are supported"). Found by the #13 design probe. The trained weights and state dict are not changed."""
+    import copy
+    import math
+
+    import torch
+
+    class ShuffleUp(torch.nn.Module):
+        def __init__(self, ct):
+            super().__init__()
+            if tuple(ct.kernel_size) != tuple(ct.stride) or any(ct.padding) or any(ct.output_padding) or ct.groups != 1 \
+                    or any(d != 1 for d in ct.dilation):
+                raise ValueError(f"webgpu_graph: only ConvTranspose3d with kernel = stride is rewritten, not {ct}")
+            self.s, self.cout = tuple(ct.stride), ct.out_channels
+            n = math.prod(self.s)
+            self.conv = torch.nn.Conv3d(ct.in_channels, self.cout * n, 1, bias=ct.bias is not None)
+            with torch.no_grad():                              # W[c, o, i, j, k] -> weight[(o, i, j, k), c, 1, 1, 1]
+                self.conv.weight.copy_(ct.weight.permute(1, 2, 3, 4, 0).reshape(self.cout * n, ct.in_channels, 1, 1, 1))
+                if ct.bias is not None:
+                    self.conv.bias.copy_(ct.bias.repeat_interleave(n))
+
+        def forward(self, x):
+            b, _, d, h, w = x.shape
+            sz, sy, sx = self.s
+            y = self.conv(x).reshape(b, self.cout, sz, sy, sx, d, h, w).permute(0, 1, 5, 2, 6, 3, 7, 4)
+            return y.reshape(b, self.cout, d * sz, h * sy, w * sx)
+
+    m = copy.deepcopy(net)
+    for mod in list(m.modules()):
+        for name, child in list(mod.named_children()):
+            if isinstance(child, torch.nn.ConvTranspose3d):
+                setattr(mod, name, ShuffleUp(child))
+    return m.eval()
+
+
+def export_onnx(net, path, opset=18):
+    """Export ``net`` (an eval-mode UNet3D) to ``path`` with a dynamic batch and spatial shape. Tries the dynamo
+    exporter with derived dimensions (z = mz * k, ...), and falls back to the TorchScript exporter."""
+    import torch
+    mz, my, mx = net.multiple
+    sp_in = bool(net.spacing_input)
+    w = wrapper(net)
+    x = torch.randn(1, 1, 2 * mz, 2 * my, 2 * mx)
+    args = (x, torch.zeros(1, 3)) if sp_in else (x,)
+    names_in = ["x", "spacing"] if sp_in else ["x"]
+    names_out = output_names(net.heads)
+    try:
+        b, kz, ky, kx = (torch.export.Dim(n, min=1, max=4096) for n in ("batch", "kz", "ky", "kx"))
+        shapes = {"x": {0: b, 2: mz * kz, 3: my * ky, 4: mx * kx}}
+        if sp_in:
+            shapes["spacing"] = {0: b}
+        torch.onnx.export(w, args, str(path), input_names=names_in, output_names=names_out, opset_version=opset,
+                          dynamo=True, dynamic_shapes=shapes, external_data=False)
+        how = "dynamo"
+    except Exception as e:                                    # noqa: BLE001 - any exporter failure: try the other one
+        print(f"dynamo export failed ({type(e).__name__}: {str(e)[:200]}); using the TorchScript exporter",
+              file=sys.stderr)
+        axes = {"x": {0: "batch", 2: "z", 3: "y", 4: "x"}}
+        if sp_in:
+            axes["spacing"] = {0: "batch"}
+        for n in names_out:
+            axes[n] = {0: "batch"} if n == "cls_prob" else {0: "batch", 2: "z", 3: "y", 4: "x"}
+        torch.onnx.export(w, args, str(path), input_names=names_in, output_names=names_out, opset_version=opset,
+                          dynamo=False, dynamic_axes=axes)
+        how = "torchscript"
+    return how
+
+
+def to_fp16(src, dst):
+    """fp16 copy with fp32 inputs/outputs; instance normalisation kept in fp32 (variance range)."""
+    import onnx
+    from onnxruntime.transformers.float16 import convert_float_to_float16
+    m = onnx.load(str(src))
+    m16 = convert_float_to_float16(m, keep_io_types=True, op_block_list=["InstanceNormalization"])
+    onnx.save(m16, str(dst))
+
+
+def set_metadata(path, meta: dict):
+    import onnx
+    m = onnx.load(str(path))
+    del m.metadata_props[:]
+    for k, v in meta.items():
+        p = m.metadata_props.add()
+        p.key, p.value = k, v if isinstance(v, str) else json.dumps(v)
+    onnx.save(m, str(path))
+
+
+def sample_views(norm, sizes, path=PUBLIC_SAMPLE, levels=(0, 2, 4, 6)):
+    """Real normalized inputs for the parity check: middle planes of the bank's public sample (uint8 with their range in
+    log units; one per stain x tissue x level, no data download), mapped back to log(I+1), normalized as the run's
+    ``data.norm`` (view: the row's p01/p99; acquisition: the row's median and ``MEDIAN_ACQ_SCALE``, a stand-in for the
+    acquisition's statistics, which need the slab's coarse views), repeated along z and edge-padded or cropped to
+    each size. One view per level in ``levels`` (cortex first). Returns {size: [(view_id, x (1, 1, z, y, x),
+    log2 spacing (1, 3))]}; {} when the sample is not there (an installed package without the repository)."""
+    path = Path(path)
+    if not path.is_file():
+        return {}
+    z = np.load(path, allow_pickle=False)
+    meta = json.loads(z["__manifest__"].tobytes())
+    rows = [next((r for r in sorted(meta, key=lambda r: (r["tissue"] != "cortex", r["view_id"]))
+                  if int(r["level"]) == lv), None) for lv in levels]
+    out = {}
+    for size in sizes:
+        out[size] = []
+        for r in filter(None, rows):
+            v = float(r["plane_lo"]) + z[r["view_id"]].astype(np.float32) / 255.0 * (float(r["plane_hi"]) - float(r["plane_lo"]))
+            if norm == "acquisition":
+                v = (v - float(r["p50"])) / MEDIAN_ACQ_SCALE
+            else:
+                v = (v - float(r["p01"])) / max(float(r["p99"]) - float(r["p01"]), 0.5)
+            v = np.pad(v, [(0, max(0, n - m)) for n, m in zip(size[1:], v.shape)], mode="edge")[:size[1], :size[2]]
+            x = np.ascontiguousarray(np.broadcast_to(v, size)[None, None], np.float32)
+            sp = np.log2(np.array([[r["voxel_z_um"], r["voxel_y_um"], r["voxel_x_um"]]], np.float32))
+            out[size].append((r["view_id"], x, sp))
+    return out
+
+
+def parity(net, onnx_path, sizes, seed=0, norm="acquisition"):
+    """Max abs difference and binarised agreement (at 0.5) between PyTorch and onnxruntime (CPU) per output and size
+    (z, y, x), the worst over the inputs: real views (``sample_views``) and one fixed random patch."""
+    import onnxruntime as ort
+    import torch
+    so = ort.SessionOptions()
+    so.intra_op_num_threads = 4                               # explicit: no thread-affinity errors inside Slurm cgroups
+    sess = ort.InferenceSession(str(onnx_path), so, providers=["CPUExecutionProvider"])
+    names = [o.name for o in sess.get_outputs()]
+    w = wrapper(net)
+    rng = np.random.default_rng(seed)
+    views = sample_views(norm, sizes)
+    out = {}
+    for size in sizes:
+        inputs = [*views.get(size, []),
+                  ("random", rng.standard_normal((1, 1, *size)).astype(np.float32), np.log2(np.array([[2.5, 3.6, 2.5]], np.float32)))]
+        key = "x".join(map(str, size))
+        out[key] = {n: {"max_abs_diff": 0.0, "agreement_at_0.5": 1.0} for n in names}
+        out[key]["inputs"] = [i[0] for i in inputs]
+        for _, x, sp in inputs:
+            feeds = {"x": x}
+            if net.spacing_input:
+                feeds["spacing"] = sp
+            got = sess.run(names, feeds)
+            with torch.no_grad():
+                ref = w(torch.from_numpy(x), torch.from_numpy(sp) if net.spacing_input else None)
+            for n, g, r in zip(names, got, ref):
+                r = r.numpy()
+                if g.shape != r.shape:
+                    raise AssertionError(f"{n}: onnx shape {g.shape} != torch {r.shape}")
+                o = out[key][n]
+                o["max_abs_diff"] = max(o["max_abs_diff"], float(np.abs(g - r).max()))
+                o["agreement_at_0.5"] = min(o["agreement_at_0.5"], float(((g > 0.5) == (r > 0.5)).mean()))
+    return out
+
+
+def parity_failures(name, par, tol=None):
+    """Outputs of one file whose parity numbers break ``PARITY_TOLERANCE`` (or ``tol``): a list of strings."""
+    t = (tol or PARITY_TOLERANCE)[name]
+    bad = []
+    for size, outs in par.items():
+        for n, p in outs.items():
+            if n == "inputs":
+                continue
+            if p["max_abs_diff"] > t["max_abs_diff"] or p["agreement_at_0.5"] < t["agreement_at_0.5"]:
+                bad.append(f"{name} {size} {n}: max_abs_diff {p['max_abs_diff']:.2e}, agreement {p['agreement_at_0.5']:.4f}")
+    return bad
+
+
+def export_run(rdir, out=None, sizes=((16, 64, 64), (16, 128, 128)), opset=18, tolerance=None, check=True):
+    """Export a run (fp32 + fp16), check parity, write the JSON sidecar. Returns the sidecar dict. Raises
+    ``ParityError`` (after writing the sidecar, which records the numbers) when parity breaks the tolerance."""
+    net, cfg, ck = load_run(rdir)
+    out = Path(out or Path(rdir) / "onnx")
+    out.mkdir(parents=True, exist_ok=True)
+    f32, f16 = out / "unet3d.onnx", out / "unet3d.fp16.onnx"
+    how = export_onnx(webgpu_graph(net), f32, opset)      # parity below compares with the original net
+    d = cfg["data"]
+    norm = ("(log(I+1) - acquisition tissue median) / acquisition robust scale; reference from the slab's coarse "
+            "levels (hwseg.train.targets.acquisition_stats)") if d["norm"] == "acquisition" else \
+        "(log(I+1) - p01) / max(p99 - p01, 0.5) of the view (hwseg.train.augment.normalize)"
+    from .config import config_hash
+    meta = {"hwseg.model": "unet3d", "hwseg.heads": ",".join(net.heads), "hwseg.multiple": ",".join(map(str, net.multiple)),
+            "hwseg.norm": norm, "hwseg.spacing_input": str(net.spacing_input).lower(),
+            "hwseg.config_hash": config_hash(cfg), "hwseg.checkpoint": ck.name,
+            "hwseg.nuclei_valid": f"stains {','.join(d['nuclei_stains'])}; in-plane voxel <= {d['nuclei_max_voxel_um']} um",
+            "hwseg.training_data": "DANDI:000108 (CC-BY-4.0), snapshot bank v1 train split; rule-made weak labels",
+            "hwseg.weights_licence": "CC-BY-4.0 proposed (training data CC-BY-4.0); to be confirmed by the maintainers"}
+    set_metadata(f32, meta)
+    to_fp16(f32, f16)
+    tol = tolerance or PARITY_TOLERANCE
+    report = {"exporter": how, "opset": opset, "multiple": list(net.multiple), "heads": list(net.heads),
+              "inputs": ["x", "spacing"] if net.spacing_input else ["x"], "outputs": output_names(net.heads),
+              "metadata": meta, "parity_tolerance": tol,
+              "parity_inputs": "worst over the bank's public-sample middle planes (one per listed level, repeated along "
+                               "z, normalized as data.norm; acquisition norm uses the view median and the median "
+                               f"acquisition scale {MEDIAN_ACQ_SCALE}) and one fixed random patch", "files": {}}
+    bad = []
+    for p in (f32, f16):
+        par = parity(net, p, sizes, norm=d["norm"])
+        report["files"][p.name] = {"bytes": p.stat().st_size, "sha256": sha256(p), "parity": par}
+        bad += parity_failures(p.name, par, tol)
+    report["parity_ok"] = not bad
+    import onnx
+    nodes = [n.op_type for n in onnx.load(str(f32)).graph.node]
+    report["webgpu"] = {"conv_transpose_nodes": nodes.count("ConvTranspose"), "ops": sorted(set(nodes)),
+                        "note": "upsampling exported as 1x1x1 Conv + 3-D pixel shuffle (webgpu_graph), which "
+                                "onnxruntime-web's WebGPU provider runs; the fp16 file needs the shader-f16 feature"}
+    (out / "unet3d.onnx.json").write_text(json.dumps(report, indent=1))
+    if bad and check:
+        raise ParityError("ONNX parity outside tolerance:\n" + "\n".join(bad))
+    return report
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="python -m hwseg.train.export", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("run_dir")
+    ap.add_argument("--out")
+    ap.add_argument("--sizes", default="16x64x64,16x128x128,32x256x256")
+    ap.add_argument("--opset", type=int, default=18)
+    ap.add_argument("--no-check", action="store_true", help="write the files even if parity breaks the tolerance")
+    a = ap.parse_args(argv)
+    sizes = [tuple(int(v) for v in s.split("x")) for s in a.sizes.split(",")]
+    rep = export_run(a.run_dir, a.out, sizes, a.opset, check=not a.no_check)
+    print(json.dumps({k: v for k, v in rep.items() if k != "metadata"}, indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
