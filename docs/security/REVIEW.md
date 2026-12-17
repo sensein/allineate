@@ -3,19 +3,19 @@
 Status: review of `main` at `c9dcdfb` (after #42, freehand tracing) and of the deployed site, 2026-12-16. Every file:line
 in this document refers to `c9dcdfb`; for `.github/workflows/ci.yml` and `demo/nd/nd-seg.js` that is before this PR changed
 them. Each required fix is written up as a ready-to-file issue in [`findings.md`](findings.md). Severity reflects the site as
-it is today. "Blocks #24" means the fix
-must land before peer-to-peer collaboration ships.
+it is today. "Blocks #24" means the fix must land before peer-to-peer collaboration ships. Finding IDs are kept from the
+first review round (PR #44), so M2 keeps its letter although it was raised to High.
 
-**Bottom line.** The review found no way for a shared link to run Python without the person's approval. The real gap is
-what happens after approval. Approved code runs with the full authority of the site origin, and that origin is shared with
-the sensein website and every other sensein project site. The main fixes needed before code or state can arrive from peers
-or project files are a sandbox for Python, one validator for incoming state, and a site origin of its own. The table below
-lists every blocker.
+**Bottom line.** The review found no way for a shared link to run Python without the person's approval. The most concrete
+problem, confirmed on the live site, is the origin (M2): allineate is served from `https://sensein.group`, the origin of
+the sensein website (which loads Google Tag Manager) and of every other sensein project site, with no CSP or framing
+protection. That is also what makes approved code High (H1): approved code runs with the full authority of that shared
+origin. The main fixes needed before code or state can arrive from peers or project files are a site origin of its own, a
+sandbox for Python, and one validator for incoming state. The table below lists every blocker.
 
 ## Method
 
-- Read the code that handles links, Python, the service worker, the site assembly and the workflows. Every finding below
-  cites file and line at `c9dcdfb`.
+- Read the code that handles links, Python, tracing, the service worker, the site assembly and the workflows.
 - Requested the live site with `curl` on 2026-12-16 and checked the response headers and markup. The live `index.html` is
   identical to `demo/index.html`, and the live `ng/index.html` carries the hook tag that `scripts/assemble_pages.sh` adds.
 - Compared the CDN files with the npm registry tarballs (they match), and fetched the pinned Neuroglancer tree
@@ -44,7 +44,7 @@ In scope: the features that run code or exchange code or data.
 - Privacy: what leaves the browser, and what a shared link reveals.
 - Committed content: personal paths and host names in this public repository (the tree, not the git history).
 
-Out of scope: the Python training code on ORCD, DANDI's own services, and the browser and GPU sandboxes.
+Out of scope: what the Python training code on ORCD does (its committed paths are in L8), DANDI's own services, and the browser and GPU sandboxes.
 
 ## Threat model
 
@@ -55,7 +55,7 @@ Out of scope: the Python training code on ORCD, DANDI's own services, and the br
 | The page's authority: DOM, storage and service worker | Origin `https://sensein.group` (`sensein.github.io/allineate/` redirects there with a 301) |
 | What the person sees: image, labels, annotations | Image streamed from DANDI S3. Labels computed in the page and served by the service worker. |
 | The person's work: code, traced labels, annotator name | Editor, `localStorage` (`hw-py-code`, `hw-annotator`), memory, label and project files (#22) |
-| Annotations that will feed the gold set (#10) | Planned: project files and rooms (#22, #24, #25) |
+| Annotations that will feed the gold set (#10) | Label files (#42) today; project files and rooms later (#22, #24, #25) |
 | Privacy: what someone looks at, their code, IP, presence | Shared links, DANDI and CDN request logs. Later: peers and signalling servers. |
 | The person's machine: GPU, CPU, memory, bandwidth | Model runs, Pyodide, chunk caches |
 | Build and deploy pipeline | GitHub Actions token, `gh-pages` branch, Neuroglancer build cache |
@@ -90,17 +90,17 @@ Out of scope: the Python training code on ORCD, DANDI's own services, and the br
 
 | ID | Severity | Finding | Blocks #24 | Issue draft |
 |---|---|---|---|---|
-| H1 | High | Approved Python from a link runs with the full authority of the site (no sandbox) | yes | F1 |
+| H1 | High (with M2) | Approved Python from a link runs with the full authority of the site (no sandbox) | yes | F1 |
 | M1 | Medium | The approval prompt can be gamed, and declined code stays one click from running | yes | F2 |
-| M2 | Medium | The site shares its origin with the sensein website (Google Tag Manager) and every sensein project site | yes | F3 |
+| M2 | High | The site shares its origin with the sensein website (Google Tag Manager) and every sensein project site | yes | F3 |
 | M3 | Medium | Shared links load any Neuroglancer state: any host, login-flow schemes, any shader | yes | F4 |
 | M4 | Medium | Third-party code runs without integrity checks; fzstd loads from jsDelivr on every visit | no | F5 |
 | M5 | Medium | No Content Security Policy, framing protection or referrer policy | yes | F6 |
-| M6 | Medium | The deploy job ran third-party install scripts while a write token sat on disk | no | F7 (partly fixed here) |
+| M6 | Medium | Deploy ran third-party install scripts next to a write token, and publishes a cache the e2e job wrote | no | F7 (partly fixed) |
 | L1 | Low | Service worker routes to any same-origin `/ng/` window, trusts any same-origin worker, holds requests for minutes | no | F8 (or #3) |
 | L2 | Low | `virtual/seg` links start model runs, downloads and traced-label rebuilds (Pyodide) with no click; parameters are not validated | yes | F4 |
 | L3 | Low | `innerHTML` string sinks that become injection points once untrusted strings reach them | yes | F9 |
-| L4 | Low | Actions pinned by tag; CI Python dependencies unpinned | no | F10 |
+| L4 | Low | Actions pinned by tag; CI Python dependencies unpinned; live check posts page output into a public issue | no | F10 |
 | L5 | Low | Neuroglancer pinned by a 7-character SHA and built with install scripts | no | F10 |
 | L6 | Low | Copied links carry the person's Python code without saying so | no | F11 |
 | L7 | Low | Label-file import has no size, entry or decompression caps | no (before #22) | F12 |
@@ -134,6 +134,9 @@ binds the exact code. I checked the other paths, and none skips the gate:
 there). The script can rewrite the UI, read and plant storage, and act as the person. Once rooms exist, it could impersonate
 the person in a room and read room keys.
 
+**Severity.** High because of M2. On an origin of its own, approved code would still control allineate (the person's code
+and labels, later room keys) but nothing else, and this would be Medium. Fixing M2 (F3) therefore lowers H1 as well.
+
 **Required fix (F1).** Run every piece of code that did not come from the person's own keyboard in an isolated sandbox.
 That covers code from links, project files (#22) and peers (#24). The sandbox is an opaque-origin
 `<iframe sandbox="allow-scripts">` (no `allow-same-origin`) with Pyodide in a Worker. Its own strict CSP limits network
@@ -143,20 +146,16 @@ The person's own code can keep the current fast path, or move to the sandbox too
 
 ### M1. The approval prompt can be gamed, and declined code stays one click from running
 
-**Evidence** (`demo/shell.js:200-206`, `demo/ng-hook.js:59,69-70`):
+**Evidence** (`demo/shell.js:200-206`, `demo/ng-hook.js:59,69-70`). The native `confirm()` that guards link code:
 
-- `confirm()` shows only the first 1200 characters (`p.code.slice(0, 1200)`). Benign-looking code can push the payload
-  past that point. Long lines and invisible or bidirectional Unicode controls are not flagged.
-- The link's code replaces the editor content (`$('pycode').value = p.code`) and stays there after Cancel. "Run Python on
-  this view" (`demo/shell.js:162`) then runs it with no second warning. The person's own code disappears from the editor
-  (it is still in `localStorage` until they type).
-- The dialog opens on its own at load time, once per Python layer. Prompts are deduplicated by the raw id string, and
-  `atob` ignores whitespace, so one payload can be encoded many ways and raise many dialogs (prompt fatigue).
-- The prompt appears in the tab whose hook answered the request. That can be another tab (see L1), and code approved in one
-  tab then serves layers for another.
-- A hostile page can frame the site with a crafted `#s=` and present the native dialog in its own context.
-- Declined layers stay in the view and are re-shared by "Copy link", so the next person is asked about code the sharer never
-  ran.
+- shows only part of long code, and does not flag invisible characters;
+- leaves the link's code in the editor after Cancel, one click from running (`demo/shell.js:162`);
+- opens unasked at load, and can repeat for the same code;
+- can appear in a tab other than the one that opened the link (L1), or inside a hostile page's frame;
+- lets declined layers be re-shared by "Copy link".
+
+The specifics, and the tests that should cover them, are in draft F2 only, so that this report does not read as a how-to.
+`findings.md` is a staging file: once the issues are filed, its drafts are meant to be replaced by links.
 
 **Required fix (F2).** Replace `confirm()` with an in-page review panel: the full code, read-only with line numbers, its
 size and SHA-256, and non-ASCII control characters made visible. One review per link, covering all of its layers, opened
@@ -167,8 +166,9 @@ peers.
 ### M2. The site shares its origin with the sensein website and every sensein project site
 
 **Evidence.** `https://sensein.github.io/allineate/` answers 301 to `https://sensein.group/allineate/` (curl,
-2026-12-16). The origin `https://sensein.group` also serves the org website, which loads Google Tag Manager, and every
-other sensein project site. The app keeps state in origin-wide storage: `hw-py-code` in `localStorage`
+2026-12-16), and the repository has no `CNAME` file, so the site has no domain of its own. The origin
+`https://sensein.group` also serves the org website, which loads Google Tag Manager, and every other sensein project site.
+The live responses carry no CSP or framing protection (M5). The app keeps state in origin-wide storage: `hw-py-code` in `localStorage`
 (`demo/shell.js:151-152,168`), `hw-sw-reload` in `sessionStorage` (`demo/ng-hook.js:98`), and, since #42, `hw-annotator`
 in `localStorage` (`demo/shell.js:176,183`). That is the name typed into the tracing panel, and it is written into the
 provenance of exported label files (`demo/trace-ui.js:218`, `demo/py/ng_prelude.py:336-337`). The service worker hands
@@ -186,6 +186,9 @@ this repo, and any XSS in another sensein site. Such a script can:
 Whoever can publish to the org's root Pages repo can also register a root-scoped service worker that controls `/allineate/`
 wherever ours is not installed yet. For collaboration, room secrets, passphrases and identity keys kept in the browser would
 be exposed to all of these.
+
+**Severity.** High, raised after review: it is confirmed on the live site, it needs no approval from the person, and it is
+what makes H1 High.
 
 **Required fix (F3).** Give allineate an origin of its own: a custom domain for this repository's Pages site (for example
 `allineate.sensein.group`; needs a DNS record and the Pages settings, so a person must do it). Until then, keep nothing
@@ -296,7 +299,7 @@ belongs in the Python sandbox's own policy (H1), not in these documents. clipper
 which needs `'unsafe-eval'` until F5 vendors it, so F5 should land first. CSP limits `fetch` but not navigation, WebRTC or
 every side channel, so it is defense in depth and not a sandbox.
 
-### M6. The deploy job ran third-party install scripts while a write token sat on disk
+### M6. The deploy job ran third-party install scripts next to a write token, and publishes a cache the e2e job wrote
 
 **Evidence.** The deploy job has `contents: write` (`.github/workflows/ci.yml:106`). Its checkout did not set
 `persist-credentials: false` (`ci.yml:109`), so the token stayed in `.git/config`. When the cache was evicted, the same job
@@ -304,15 +307,25 @@ ran `build_neuroglancer.sh` (`ci.yml:116-117`), and that script runs `npm ci` wi
 dependency tree (`scripts/build_neuroglancer.sh:8`). The job then force-pushes `gh-pages` with a token URL (`ci.yml:120`,
 `scripts/deploy_pages.sh:5,10`).
 
+The e2e job writes the same cache. On a cache miss it runs `build_neuroglancer.sh` (`ci.yml:72-80`), then
+`npm ci --ignore-scripts` and `npx playwright install --with-deps chromium` (`ci.yml:82`) and the tests, and the cache is
+saved when the job ends. The deploy job restores it under the same key (`ci.yml:112-115`) and publishes it without
+rebuilding (`ci.yml:117`). So the Neuroglancer the site serves is usually built in the e2e job, after third-party install
+scripts ran there, and code that ran later in that job could change it before the save. Caches written by pull-request
+runs are scoped to their pull request, so this concerns runs on `main`.
+
 **Impact.** A compromised package in Neuroglancer's dependency tree could have read the token and pushed to the repository
 or to the deployed site. With the token off disk, such code can still tamper with the later publish step in the same job,
 for example by editing `scripts/deploy_pages.sh`. That is why the build has to move to its own job. A poisoned build output
-is a separate risk, reduced by the lock file and by building without install scripts (F10).
+is a separate risk, reduced by the lock file and by building without install scripts (F10); today that output usually
+comes from the e2e job's cache.
 
 **Required fix (F7).** This PR sets `persist-credentials: false` on that checkout. Still to do: build Neuroglancer only in
 a job with `contents: read` and pass the output on as an artifact. Deploy with `actions/upload-pages-artifact` and
 `actions/deploy-pages` (`pages: write`, `id-token: write`, a `github-pages` environment limited to `main`) instead of
-pushing `gh-pages` with `contents: write`. Changing the Pages source in the repository settings needs a person.
+pushing `gh-pages` with `contents: write`. Build Neuroglancer once, in the read-only job, and let e2e and deploy use that
+artifact: deploy must not publish a cache that a test job wrote. Changing the Pages source in the repository settings needs
+a person.
 
 ### L1. Service worker routing and message trust
 
@@ -394,8 +407,16 @@ Chromium only).
 110,112`; `live-check.yml:15,17,25`). The Python job installs `torch` and the package's dependencies unpinned, although
 `uv.lock` exists (`ci.yml:26-27`).
 
+`live-check.yml` posts the smoke test's output into a public issue. The test prints page errors, failing URLs and the
+Python panel's text (`demo/test/smoke_test.mjs:18-19,30,33`). The workflow keeps that log (`live-check.yml:23`) and, on
+failure, puts its last 30 lines inside a triple-backtick fence in a new issue or a comment (`live-check.yml:28-35`), with
+an `issues: write` token (`live-check.yml:13`). Text that the deployed page, or anything it loads, can influence can close
+the fence and add markdown, links or @-mentions, posted as github-actions. The shell handling itself is safe: the text
+passes through variables, never `${{ }}`.
+
 **Required fix (F10).** Pin actions to full SHAs with a version comment. Install Python from the lock file. Dependabot
 (`.github/dependabot.yml`, since #33) already updates `github-actions` and `npm` weekly, and it keeps SHA pins current.
+In the live check, post the run link and the names of the failing checks only, and leave the log in the artifact.
 
 ### L5. Neuroglancer pin
 
@@ -409,9 +430,9 @@ untrusted state from links (M3), so upstream fixes matter.
 ### L6. Copied links carry the person's Python code without saying so
 
 **Evidence.** A Python layer's parameters include the code (`demo/ng-hook.js:273`) and are base64-encoded into the layer
-URL (`demo/ng-hook.js:54,84-87`). "Copy link" copies the whole state and reports its size, plus notes about
-loaded labels and long links (`demo/shell.js:112-126`). Python annotation layers (`py: ...`, with every point) are kept in links; only `hwseg`
-annotation layers are dropped (`demo/shell.js:114`).
+URL (`demo/ng-hook.js:54,84-87`). "Copy link" copies the whole state and reports its size, plus notes about loaded labels
+and long links (`demo/shell.js:112-126`). Python annotation layers (`py: ...`, with every point) are kept in links; only
+`hwseg` annotation layers are dropped (`demo/shell.js:114`).
 
 **Required fix (F11).** On copy, name the layers whose code the link carries and offer "copy without code layers". Never
 re-share layers whose code was not approved.
@@ -556,9 +577,10 @@ These are design requirements, not bugs. `findings.md` has them as text to add t
 - What a shared link reveals: the sidebar choices, the exact position and zoom, every layer with its run parameters
   (model, level, box, exposure window, image ids), the code and view of Python layers, the points of Python annotation
   layers (L6), and traced outlines with their label set, class and mode (`demo/trace-ui.js:64-69`). It does not carry an
-  identity or a time: the annotator name and the export time go only into exported label files
-  (`demo/trace-ui.js:218`, `demo/py/ng_prelude.py:336-337`, `src/hwseg/labels.py:475-477`). The tracing panel says that the
-  name is stored (`demo/index.html:82`); it does not mention the time. Chat logs, browser history and link shorteners keep the whole link.
+  identity or a time. Chat logs, browser history and link shorteners keep the whole link.
+- What an exported label file reveals, besides the labels: the annotator name and the export time (`demo/trace-ui.js:218`,
+  `demo/py/ng_prelude.py:336-337`, `src/hwseg/labels.py:475-477`). The tracing panel says that the name is stored
+  (`demo/index.html:82`); it does not mention the time.
 
 ## What is already in good shape
 
@@ -573,7 +595,7 @@ These are design requirements, not bugs. `findings.md` has them as text to add t
   (`ci.yml:40,82`, `docs/dev/ARCHITECTURE.md`).
 - Workflows default to `contents: read`. Every checkout except deploy sets `persist-credentials: false`. Nothing uses
   `pull_request_target`. In `live-check.yml`, untrusted text reaches the shell only through variables, never through
-  `${{ }}`.
+  `${{ }}` (what it posts to the issue is another matter, L4).
 - The service worker never serves HTML and caches nothing (L1).
 - Traced labels from a link (#42): the fill is the page's own code, outlines are limited to known label sets, classes and
   modes and bounded in number and size, and labels that came from a file are never filled from a link

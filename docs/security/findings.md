@@ -4,6 +4,9 @@ Source: [`REVIEW.md`](REVIEW.md) (issue #26). Each section below is one issue. T
 title, type, labels, milestone, and the issues it is blocked by or blocks. The body is written to be pasted as is. Line
 numbers refer to `main` at `c9dcdfb`; for `ci.yml` and `demo/nd/nd-seg.js` that is before the #26 PR changed them.
 
+This file stages issue texts. Once an issue is filed, replace its draft here with a link to it, so that details such as
+the prompt weaknesses in F2 end up in the issue tracker rather than in `docs/`.
+
 The repository has no `security` label. Adding one would make these issues easy to find, but that is a choice for the
 maintainers; the labels below use the existing scheme only.
 
@@ -15,10 +18,10 @@ maintainers; the labels below use the existing scheme only.
 | F4 | `sanitizeState()` for links, project files and peers | area:foundation, area:collab, size:M, agent-ready | #22, #24 |
 | F5 | Pin or self-host third-party runtime code | area:foundation, size:M, agent-ready | (F6) |
 | F6 | CSP, framing protection, referrer policy | area:foundation, size:M, agent-ready | #24, #20 |
-| F7 | Deploy without a write token during builds | area:foundation, size:S | |
+| F7 | Deploy without a write token during builds; one Neuroglancer build | area:foundation, size:S | |
 | F8 | Service worker routing by page token (or fold into #3) | area:foundation, size:S, agent-ready | |
 | F9 | Remove `innerHTML` sinks, lint against them | area:foundation, area:ui, size:S, agent-ready | #24 |
-| F10 | Pin actions and build inputs | area:foundation, size:S, agent-ready | |
+| F10 | Pin actions and build inputs; safe live-check issue text | area:foundation, size:S, agent-ready | |
 | F11 | Say what copied links and exported label files carry | area:ui, area:annotation, size:S, agent-ready | |
 | F12 | Label-file import: caps on size, entries and decompression | area:annotation, area:foundation, size:S, agent-ready | #22 |
 | F13 | Remove personal paths and host names from committed files; add a check | area:foundation, area:docs, size:S, agent-ready | |
@@ -81,14 +84,18 @@ From the security review (#26), `docs/security/REVIEW.md` H1.
 **Context.** A link carrying Python opens a native `confirm()` on load, once per layer (`demo/shell.js:200-206`). Its
 problems:
 
-- The dialog shows only the first 1200 characters. Invisible and bidirectional Unicode controls are not flagged.
+- The dialog shows only the first 1200 characters (`p.code.slice(0, 1200)`), so benign-looking code can push the rest out
+  of view. Long lines, and invisible or bidirectional Unicode controls, are not flagged.
 - The link's code replaces the editor content and stays there after Cancel. "Run Python on this view"
-  (`demo/shell.js:162`) then runs it with no second warning.
-- Prompts are deduplicated by the raw id. `atob` ignores whitespace (`demo/ng-hook.js:59,70`), so one payload can raise
-  many dialogs.
-- The prompt can appear in another tab: the service worker picks any `/ng/` window (`demo/sw.js:6-11`).
-- A hostile page can frame the site and present the dialog in its own context.
-- Declined layers are re-shared by "Copy link".
+  (`demo/shell.js:162`) then runs it with no second warning. The person's own code disappears from the editor (it stays
+  in `localStorage` until they type).
+- Prompts are deduplicated by the raw id. `atob` ignores whitespace (`demo/ng-hook.js:59,70`), so one payload can be
+  encoded many ways and raise many dialogs (prompt fatigue).
+- The prompt can appear in another tab: the service worker picks any `/ng/` window (`demo/sw.js:6-11`), and code approved
+  in one tab then serves layers for another.
+- A hostile page can frame the site with a crafted `#s=` and present the dialog in its own context.
+- Declined layers stay in the view and are re-shared by "Copy link", so the next person is asked about code the sharer
+  never ran.
 
 **Scope**
 - Replace `confirm()` with a panel that the person opens from a banner ("This link carries Python for N layers: review").
@@ -184,7 +191,7 @@ From the security review (#26), `docs/security/REVIEW.md` M2.
 - Caps: number of layers, annotations per layer, total state size.
 - Schema for `virtual/seg` parameter objects:
   - `kind` in the registry, `REF`, or a built-in kind (`py`, `hregions`, `trace`);
-  - `model` in `models/index.json`;
+  - `model` in `demo/models/index.json` or `demo/models/registry.json`;
   - `level`, `box` and z ranges inside the volume;
   - `src.ids` in `assets.json`;
   - `code` at most 64 KB and `name` at most 100 characters;
@@ -282,7 +289,7 @@ From the security review (#26), `docs/security/REVIEW.md` M5.
 
 ---
 
-## F7. Deploy without a write token during builds
+## F7. Deploy without a write token during builds, from one Neuroglancer build
 
 - Type: Infrastructure
 - Labels: `area:foundation`, `size:S`
@@ -295,9 +302,16 @@ it runs `scripts/build_neuroglancer.sh`, which runs `npm ci` with install script
 #26 PR stopped the checkout from storing the token (`persist-credentials: false`), but the token is still in the job, and
 the job still builds third-party code.
 
+Usually it does not build at all: it restores the `build/ng-dist` cache (`ci.yml:112-117`) that the e2e job wrote after
+running the same build with install scripts, then `npm ci --ignore-scripts`, `npx playwright install --with-deps` and the
+tests (`ci.yml:72-96`). So the deployed Neuroglancer comes from a job where third-party code ran before the cache was
+saved. Caches from pull-request runs are scoped to their pull request; this concerns runs on `main`.
+
 **Scope**
 - Build Neuroglancer and assemble the site in a job with `contents: read`, then upload the site with
   `actions/upload-pages-artifact`.
+- Build Neuroglancer once per run, in that job, and pass it as an artifact to e2e and deploy. Deploy never publishes a
+  cache written by a test job. A cache may still speed up the build job, keyed as in F10.
 - Deploy with `actions/deploy-pages` in a separate job (`pages: write`, `id-token: write`), in a `github-pages`
   environment limited to `main`.
 - Remove `contents: write` and the token URL. Keep `scripts/deploy_pages.sh` for manual use, or retire it, and document
@@ -305,6 +319,7 @@ the job still builds third-party code.
 
 **Acceptance**
 - A push to `main` deploys the site, and no job that runs `npm ci` or the Neuroglancer build holds a write token.
+- The deployed `ng/` is the artifact of the build job in the same run (its digest appears in both jobs' logs).
 - The live check passes after the switch.
 
 From the security review (#26), `docs/security/REVIEW.md` M6.
@@ -377,7 +392,7 @@ From the security review (#26), `docs/security/REVIEW.md` L3.
 
 ---
 
-## F10. Pin workflow actions and build inputs
+## F10. Pin workflow actions and build inputs; keep page output out of the live-check issue
 
 - Type: Infrastructure
 - Labels: `area:foundation`, `size:S`, `agent-ready`
@@ -390,6 +405,10 @@ From the security review (#26), `docs/security/REVIEW.md` L3.
 - Neuroglancer is pinned by the 7-character `547848a` (`scripts/build_neuroglancer.sh:5`, `ci.yml:66,107`), built with
   install scripts, and cached under a key that ignores its lock file (`ci.yml:77,115`).
 - Dependabot (`.github/dependabot.yml`, since #33) already covers `npm` and `github-actions`; it also updates SHA pins.
+- `live-check.yml` posts the last 30 lines of the smoke log into a public issue, inside a triple-backtick fence
+  (`live-check.yml:23,28-35`, with `issues: write`). The log holds page errors, failing URLs and the Python panel's text
+  (`demo/test/smoke_test.mjs:18-19,30,33`). Text that the page or anything it loads can influence can close the fence
+  and add markdown, links or @-mentions under github-actions.
 
 **Scope**
 - Pin every `uses:` to a full commit SHA, with the version as a comment.
@@ -398,10 +417,13 @@ From the security review (#26), `docs/security/REVIEW.md` L3.
   the hash of Neuroglancer's `package-lock.json` to the cache key. Try `npm ci --ignore-scripts` for the Neuroglancer build,
   and document the result.
 - Plan regular pin bumps: Neuroglancer parses untrusted state from links.
+- Live check: post the run link and the names of the failing checks only; the full log stays in the `live-check`
+  artifact. If excerpts are wanted, strip backticks and `@` first.
 
 **Acceptance**
 - CI is green with SHA-pinned actions.
 - The build script fails if the checked-out commit is not the pinned full SHA.
+- A forced live-check failure whose log contains a triple backtick and an @-mention produces an issue body with neither.
 
 From the security review (#26), `docs/security/REVIEW.md` L4 and L5.
 
@@ -416,7 +438,8 @@ From the security review (#26), `docs/security/REVIEW.md` L4 and L5.
 
 **Context.**
 - A Python layer's parameters, including the full code, are base64-encoded into its source URL (`demo/ng-hook.js:54,84-87,273`).
-- "Copy link" copies the whole state and reports only its size (`demo/shell.js:112-126`).
+- "Copy link" copies the whole state and reports its size, with notes about loaded labels and long links
+  (`demo/shell.js:112-126`).
 - Python annotation layers (`py: ...`) are kept with every point; only `hwseg` layers are dropped (`demo/shell.js:114`).
 - Exported label files (#42) carry the annotator name from the tracing panel and the export time (`demo/trace-ui.js:218`,
   `demo/py/ng_prelude.py:336-337`, `src/hwseg/labels.py:475-477`). The panel says the name is stored
@@ -507,11 +530,12 @@ From the security review (#26), `docs/security/REVIEW.md` L7.
 
 **Scope**
 - Scripts: read the work directory from `HWSEG_WORK` (as `train/README.md` does) or an argument, and stop with a clear
-  message when it is missing. Notes and logs: write `$HWSEG_WORK/...` or `<scratch>/...`.
+  message when it is missing. Notes and logs: write `$HWSEG_WORK/...` or `<scratch>/...`. One-off experiment scripts may
+  leave the repository instead.
 - Gates and registry: record the GPU type, not the node name (`gpu_time.mjs`), and clean the four files above.
 - A CI step that searches tracked text files for cluster and home paths (`/orcd/`, `/home/<name>/`) and node names
-  (`node` and four digits), and allows placeholders (`<pi>`, `<you>`, `<scratch>`). Optionally the same check as a
-  pre-commit hook.
+  (`node` and four digits), and allows placeholders (`<pi>`, `<you>`, `<scratch>`). `docs/security/` names the patterns,
+  so it is excluded. Optionally the same check as a pre-commit hook.
 - A sentence in `docs/dev/ARCHITECTURE.md` (or a new contributing note): keep personal paths and host names out of
   commits.
 - Decide whether to rewrite git history, and record the decision. It is not required: the values are already public,
@@ -519,7 +543,7 @@ From the security review (#26), `docs/security/REVIEW.md` L7.
 
 **Acceptance**
 - The CI check passes on `main` and fails on a test commit that adds a personal path or a node name.
-- The scripts above run with `HWSEG_WORK` set, and say what is missing when it is not.
+- The scripts that stay run with `HWSEG_WORK` set, and say what is missing when it is not.
 
 From the security review (#26), `docs/security/REVIEW.md` L8.
 
