@@ -1,0 +1,245 @@
+{
+ "device": {
+  "where": "worker",
+  "gpu": true,
+  "limits": {
+   "maxStorageBufferBindingSize": 4294967292,
+   "maxBufferSize": 4294967296
+  },
+  "adapter": {
+   "vendor": "nvidia",
+   "architecture": "lovelace",
+   "description": "",
+   "isFallbackAdapter": false
+  }
+ },
+ "cases": [
+  {
+   "name": "hier_vessels",
+   "model": "hier_vessels",
+   "backend": "webgpu-hier",
+   "core": 337,
+   "deviceCore": 337,
+   "halo": 32,
+   "tiles": 4,
+   "tile_ms": [
+    3919.2,
+    3960.1,
+    3961.6,
+    3963.8
+   ],
+   "median_tile_ms": 3961.6,
+   "tiles_per_s": 0.252,
+   "last_tile_parts_ms": {
+    "model": 3913,
+    "labels": 47
+   },
+   "z_planes": 13,
+   "z_planes_out": 9,
+   "tile_read": [
+    401,
+    401
+   ],
+   "wall_s": 15.81,
+   "max_main_thread_stall_ms": 0.2
+  },
+  {
+   "name": "hier_cells",
+   "model": "hier_cells",
+   "backend": "webgpu-hier",
+   "core": 350,
+   "deviceCore": 350,
+   "halo": 32,
+   "tiles": 4,
+   "tile_ms": [
+    3708.5,
+    3715.7,
+    3733.1,
+    3758.5
+   ],
+   "median_tile_ms": 3733.1,
+   "tiles_per_s": 0.268,
+   "last_tile_parts_ms": {
+    "model": 3721,
+    "labels": 11
+   },
+   "z_planes": 13,
+   "z_planes_out": 9,
+   "tile_read": [
+    414,
+    414
+   ],
+   "wall_s": 14.93,
+   "max_main_thread_stall_ms": 3
+  },
+  {
+   "name": "fable_blobs_v2",
+   "model": "fable_blobs_v2",
+   "backend": "webgpu-program",
+   "core": 448,
+   "deviceCore": 448,
+   "halo": 32,
+   "tiles": 4,
+   "tile_ms": [
+    5046.3,
+    5095.6,
+    5111.6,
+    5319.5
+   ],
+   "median_tile_ms": 5111.6,
+   "tiles_per_s": 0.196,
+   "last_tile_parts_ms": {
+    "model": 379,
+    "labels": 4708
+   },
+   "z_planes": 13,
+   "z_planes_out": 9,
+   "tile_read": [
+    512,
+    512
+   ],
+   "wall_s": 20.59,
+   "max_main_thread_stall_ms": 10.2
+  },
+  {
+   "name": "fable_vessels_v2",
+   "model": "fable_vessels_v2",
+   "backend": "webgpu-program",
+   "core": 448,
+   "deviceCore": 448,
+   "halo": 32,
+   "tiles": 4,
+   "tile_ms": [
+    378.7,
+    381.2,
+    382.6,
+    384.1
+   ],
+   "median_tile_ms": 382.6,
+   "tiles_per_s": 2.614,
+   "last_tile_parts_ms": {
+    "model": 335,
+    "labels": 47
+   },
+   "z_planes": 13,
+   "z_planes_out": 9,
+   "tile_read": [
+    512,
+    512
+   ],
+   "wall_s": 1.53,
+   "max_main_thread_stall_ms": 0.1
+  },
+  {
+   "name": "hier_regions",
+   "model": "hier_regions",
+   "backend": "webgpu-hier",
+   "tiles": 1,
+   "tile_ms": [
+    1020.4
+   ],
+   "median_tile_ms": 1020.4,
+   "tiles_per_s": 0.98,
+   "z_planes": 1,
+   "z_planes_out": 1,
+   "tile_read": [
+    256,
+    800
+   ],
+   "wall_s": 1.02,
+   "max_main_thread_stall_ms": 0.1
+  },
+  {
+   "name": "regions (composite)",
+   "model": "regions",
+   "backend": "composite",
+   "tiles": 1,
+   "tile_ms": [
+    25.3
+   ],
+   "median_tile_ms": 25.3,
+   "tiles_per_s": 39.526,
+   "z_planes": 1,
+   "z_planes_out": 1,
+   "tile_read": [
+    64,
+    204
+   ],
+   "wall_s": 0.03,
+   "max_main_thread_stall_ms": 0.1
+  },
+  {
+   "name": "nd_cellfinder",
+   "model": "nd_cellfinder",
+   "backend": "classical-js",
+   "core": 192,
+   "deviceCore": 192,
+   "halo": 16,
+   "tiles": 4,
+   "tile_ms": [
+    281.5,
+    306.2,
+    321.1,
+    327.4
+   ],
+   "median_tile_ms": 321.1,
+   "tiles_per_s": 3.114,
+   "z_planes": 21,
+   "z_planes_out": 5,
+   "tile_read": [
+    224,
+    224
+   ],
+   "wall_s": 1.24,
+   "max_main_thread_stall_ms": 1.5
+  },
+  {
+   "name": "nd_stardist",
+   "model": "nd_stardist",
+   "backend": "onnxruntime-web",
+   "core": 160,
+   "deviceCore": 160,
+   "halo": 16,
+   "error": "nd_stardist: weights fetch failed (405)"
+  }
+ ],
+ "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0.6778.33 Safari/537.36",
+ "stats": {
+  "where": "worker",
+  "scheduler": {
+   "submitted": 0,
+   "started": 0,
+   "done": 0,
+   "failed": 0,
+   "cancelled": 0,
+   "dropped": 0,
+   "running": [],
+   "queued": []
+  },
+  "cache": {
+   "entries": 0,
+   "bytes": 0,
+   "hits": 0,
+   "misses": 30,
+   "evictions": 0
+  },
+  "worker": {
+   "requests": 52,
+   "cancelled": 0,
+   "terminated": 0,
+   "started": 1,
+   "inFlight": 0
+  }
+ },
+ "mode": "hw",
+ "options": {
+  "core": null,
+  "tiles": 2,
+  "cases": null,
+  "data": "synthetic",
+  "ref": true
+ },
+ "date": "2026-12-16T23:24:43.499Z",
+ "node": "node3407",
+ "gpu": "NVIDIA L40S"
+}
