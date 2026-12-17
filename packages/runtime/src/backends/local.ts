@@ -27,7 +27,7 @@ export interface DeviceInfo {
   where: 'worker' | 'page';
   gpu: boolean;
   limits: DeviceLimits | null;
-  adapter: { vendor?: string; architecture?: string; description?: string; isFallbackAdapter?: boolean } | null;
+  adapter: { vendor?: string; architecture?: string; description?: string; isFallbackAdapter?: boolean; f16?: boolean } | null;
   error?: string;
 }
 
@@ -183,7 +183,11 @@ export class LocalBackends {
       if (!gpu) return { where: this.where, gpu: false, limits: null, adapter: null, error: 'WebGPU not available' };
       try {
         this.engine = await GPUEngine.create();
-        const ad = (await gpu.requestAdapter()) as { info?: Record<string, unknown>; isFallbackAdapter?: boolean } | null;
+        const ad = (await gpu.requestAdapter()) as {
+          info?: Record<string, unknown>;
+          isFallbackAdapter?: boolean;
+          features?: { has(f: string): boolean };
+        } | null;
         const i = ad?.info ?? {};
         return {
           where: this.where,
@@ -194,6 +198,7 @@ export class LocalBackends {
             architecture: String(i.architecture ?? ''),
             description: String(i.description ?? ''),
             isFallbackAdapter: !!(i.isFallbackAdapter ?? ad?.isFallbackAdapter),
+            f16: !!ad?.features?.has('shader-f16'),
           },
         };
       } catch (e) {
@@ -319,7 +324,10 @@ export class LocalBackends {
       },
       providers: async () => {
         const d = await this.init();
-        return chooseProviders({ force: o.ep ?? null, gpu: d.gpu, adapter: d.adapter });
+        return {
+          ...chooseProviders({ force: o.ep ?? null, gpu: d.gpu, adapter: d.adapter }),
+          ...(d.adapter ? { f16: !!d.adapter.f16 } : {}),
+        };
       },
       siteBase,
       weightsBase: o.weightsBase ?? new URL('weights/', this.modelsBase).href,

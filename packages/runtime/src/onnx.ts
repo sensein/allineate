@@ -530,6 +530,8 @@ export interface AdapterLike {
   description?: string;
   device?: string;
   isFallbackAdapter?: boolean;
+  /** the adapter offers WebGPU's 'shader-f16' feature (fp16 graphs on the WebGPU provider need it) */
+  f16?: boolean;
 }
 
 /** A software WebGPU adapter (SwiftShader, llvmpipe, lavapipe, or one the browser marks as a fallback). */
@@ -550,6 +552,22 @@ export function chooseProviders(o: { force?: string | null; gpu: boolean; adapte
   if (!o.gpu) return { order: ['wasm'], reason: 'no WebGPU' };
   if (isSoftwareAdapter(o.adapter)) return { order: ['wasm'], reason: 'software WebGPU adapter: WASM' };
   return { order: ['webgpu', 'wasm'], reason: 'WebGPU, WASM if the session cannot be created on it' };
+}
+
+/**
+ * The weights to load for a requested precision. fp16 graphs on the WebGPU provider need the adapter's 'shader-f16' feature;
+ * on an adapter without it (`f16` false) the fp32 weights run on WebGPU, which is far faster than fp16 on WASM, if the
+ * registry lists them. Otherwise the requested precision.
+ */
+export function effectivePrecision(
+  requested: string,
+  files: readonly OnnxFile[] | undefined,
+  firstEp: string | undefined,
+  f16: boolean | undefined,
+): { precision: string; note?: string } {
+  if (requested === 'fp16' && firstEp === 'webgpu' && f16 === false && (files ?? []).some((f) => (f.precision ?? 'fp32') === 'fp32'))
+    return { precision: 'fp32', note: "fp16 needs WebGPU 'shader-f16', which this adapter lacks: fp32 weights on WebGPU" };
+  return { precision: requested };
 }
 
 /** Lowercase hex sha256 (Web Crypto: browsers, workers and node). */

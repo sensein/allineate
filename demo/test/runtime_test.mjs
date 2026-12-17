@@ -17,7 +17,7 @@
 //   box-aligned tiles (PARTS=replay: its own hier_vessels run on a small view, REPLAY_VIEW, so that the run and both
 //   regenerations take few tiles; only when COVER includes hier_vessels, which CI's runner leaves out for time).
 // - everything runs under the site's own Content Security Policy (#71): no violation in a page or in the runtime's worker.
-// Env: SITE=<assembled tree>, SHOT_DIR, PORT, GPU=hw (hardware WebGPU; default SwiftShader), PARTS=registry,cancel,continuous,coverage,replay,kinds,
+// Env: SITE=<assembled tree>, SHOT_DIR, PORT, GPU=hw (hardware WebGPU; default SwiftShader), PARTS=registry,cancel,continuous,coverage,replay,kinds(,onnx),
 // COVER=<model>@<um per px>,... (default hier_regions@24,hier_vessels@1.2), DEPTH (planes of the coverage runs, default 1: SwiftShader
 // is slow), CANCEL_MS (default 500), REPLAY_VIEW=<width>x<height> (default 480x320).
 import { chromium } from 'playwright';
@@ -330,6 +330,29 @@ if (PARTS.includes('kinds')) {
     check(`${k.model} at ${k.p} um/px runs through the registry dispatch and shows its result (${el()})`, !!(s.last && k.ok(s)),
       `${s.status} | tiles ${s.last && s.last.tiles}, ${s.last && s.last.seconds && s.last.seconds.toFixed(1)} s`);
     check(`${k.model}: no page errors`, t.errs.length === 0, t.errs.slice(0, 3).join(' ; '));
+    await t.page.close();
+  }
+}
+
+// ---- 5. exported networks (backend 'onnx', issue #15) through the hook: only with their weights under models/weights/ on the
+// site (they are not hosted; PARTS=onnx), on WebGPU or WASM as the backend chooses
+if (PARTS.includes('onnx')) {
+  const NETS = [
+    { model: 'unet3d_tissue', p: 4, ok: (s) => /^segmentation: tissue mask/.test(s.status) && s.last.covers },
+    { model: 'unet3d_nuclei', p: 1, ok: (s) => /^segmentation: \d+ nuclei/.test(s.status) && s.last.covers },
+  ];
+  for (const k of NETS) {
+    const t = await open(0.5, 0.5, k.p, 'onnx ' + k.model);
+    await H(t, (m) => window.__hwNg.runModel(m), k.model);
+    await waitIdle(t, 1800000);
+    const s = await status(t), o = (s.last && s.last.onnx) || {};
+    check(`${k.model} at ${k.p} um/px runs in the worker on ONNX Runtime Web (${o.ep}, ${o.precision}) and covers the view (${el()})`,
+      !!(s.last && k.ok(s) && o.ep && o.weights && /^[0-9a-f]{64}$/.test(o.weights.sha256)),
+      `${s.status} | tiles ${s.last && s.last.tiles}/${s.last && s.last.nTiles}, level ${s.last && s.last.level}, norm ${JSON.stringify(o.norm)}, ${o.epReason}`);
+    check(`${k.model}: no page errors`, t.errs.length === 0, t.errs.slice(0, 3).join(' ; '));
+    const layers = await hwLayers(t);
+    check(`${k.model}: result layer written`, layers.some((n) => n.includes(k.model)), JSON.stringify(layers));
+    await t.page.screenshot({ path: path.join(OUT, `runtime_onnx_${k.model}.png`) });
     await t.page.close();
   }
 }

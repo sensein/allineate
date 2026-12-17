@@ -269,6 +269,11 @@ function chooseProviders(o) {
   if (isSoftwareAdapter(o.adapter)) return { order: ["wasm"], reason: "software WebGPU adapter: WASM" };
   return { order: ["webgpu", "wasm"], reason: "WebGPU, WASM if the session cannot be created on it" };
 }
+function effectivePrecision(requested, files, firstEp, f16) {
+  if (requested === "fp16" && firstEp === "webgpu" && f16 === false && (files ?? []).some((f) => (f.precision ?? "fp32") === "fp32"))
+    return { precision: "fp32", note: "fp16 needs WebGPU 'shader-f16', which this adapter lacks: fp32 weights on WebGPU" };
+  return { precision: requested };
+}
 async function sha256Hex(buf) {
   const u = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
   const d = await globalThis.crypto.subtle.digest("SHA-256", u);
@@ -446,17 +451,21 @@ var OnnxBackend = class {
   }
   /** the session of a model at a precision (fetched, checked and created once) */
   session(job, precision, ctx = {}) {
-    const f = pickFile(job.files, precision);
-    const key = `${job.model}|${precision}|${f.sha256}`;
+    const asked = pickFile(job.files, precision);
+    const key = `${job.model}|${precision}|${asked.sha256}`;
     let p = this.sessions.get(key);
     if (!p) {
       p = (async () => {
-        const url = fileUrl(f, this.host);
         const say = ctx.say ?? (() => {
         });
         const t0 = now();
+        const { order, reason, f16 } = await this.host.providers();
+        this.reason = reason;
+        const eff = effectivePrecision(precision, job.files, order[0], f16);
+        const f = eff.precision === precision ? asked : pickFile(job.files, eff.precision);
+        const url = fileUrl(f, this.host);
         const ort = await this.host.ort();
-        say(`${job.model}: fetching ${f.bytes ? (f.bytes / 1e6).toFixed(1) + " MB of " : ""}${precision} weights...`);
+        say(`${job.model}: fetching ${f.bytes ? (f.bytes / 1e6).toFixed(1) + " MB of " : ""}${eff.precision} weights...`);
         let buf;
         try {
           buf = await this.host.fetchBytes(url);
@@ -465,20 +474,19 @@ var OnnxBackend = class {
         }
         const bytes = await checkBytes(buf, f, `${job.model} weights (${url})`);
         const t1 = now();
-        const { order, reason } = await this.host.providers();
-        this.reason = reason;
         const failed = [];
         for (const ep of order) {
           try {
             const opts = { executionProviders: [ep], graphOptimizationLevel: "all", ...this.host.sessionOptions };
             const session = await ort.InferenceSession.create(bytes, opts);
-            say(`${job.model}: ONNX Runtime ${ort.env.versions?.web ?? ""} on ${ep} (${precision})`);
+            say(`${job.model}: ONNX Runtime ${ort.env.versions?.web ?? ""} on ${ep} (${eff.precision})`);
             return {
               session,
               ep,
               url,
               sha256: f.sha256,
-              precision,
+              precision: eff.precision,
+              ...eff.note ? { note: eff.note } : {},
               ms: { fetch: Math.round(t1 - t0), create: Math.round(now() - t1) },
               failed
             };
@@ -535,7 +543,8 @@ var OnnxBackend = class {
         ep: s.ep,
         epReason: this.reason,
         ...s.failed.length ? { epFailed: s.failed } : {},
-        precision,
+        precision: s.precision,
+        ...s.precision !== precision ? { requested: precision, precisionNote: s.note } : {},
         weights: { url: s.url, sha256: s.sha256 },
         load_ms: s.ms,
         norm,
@@ -572,7 +581,7 @@ var OnnxBackend = class {
       n: 0,
       float,
       channels: [...spec.outputs],
-      info: { ep: s.ep, precision, shape: pd, ms: { read: Math.round(t1 - t0), model: Math.round(t2 - t1) } }
+      info: { ep: s.ep, precision: s.precision, shape: pd, ms: { read: Math.round(t1 - t0), model: Math.round(t2 - t1) } }
     };
   }
   dispose() {
@@ -808,7 +817,8 @@ var LocalBackends = class {
             vendor: String(i.vendor ?? ""),
             architecture: String(i.architecture ?? ""),
             description: String(i.description ?? ""),
-            isFallbackAdapter: !!(i.isFallbackAdapter ?? ad?.isFallbackAdapter)
+            isFallbackAdapter: !!(i.isFallbackAdapter ?? ad?.isFallbackAdapter),
+            f16: !!ad?.features?.has("shader-f16")
           }
         };
       } catch (e) {
@@ -930,7 +940,10 @@ var LocalBackends = class {
       },
       providers: async () => {
         const d = await this.init();
-        return chooseProviders({ force: o.ep ?? null, gpu: d.gpu, adapter: d.adapter });
+        return {
+          ...chooseProviders({ force: o.ep ?? null, gpu: d.gpu, adapter: d.adapter }),
+          ...d.adapter ? { f16: !!d.adapter.f16 } : {}
+        };
       },
       siteBase,
       weightsBase: o.weightsBase ?? new URL("weights/", this.modelsBase).href

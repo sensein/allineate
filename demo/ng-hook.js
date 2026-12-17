@@ -129,10 +129,12 @@ const needRegistry = () => { if (REG_ERROR) throw new Error(REG_ERROR); };
 // The execution provider of the reference models can be forced with ?ndep= (nd/nd-seg.js reads it in the worker).
 const ndep = new URLSearchParams(location.search).get('ndep') || globalThis.__hwNdEP;
 // Exported networks (backend 'onnx', issue #15): where their weights are fetched from (?weights=<base URL>; they are not hosted yet and
-// are sha256-checked wherever they come from) and a forced execution provider (?ortep=webgpu|wasm)
+// are sha256-checked wherever they come from), a forced execution provider (?ortep=webgpu|wasm) and the weights' precision
+// (?precision=fp16: half the download; default fp32)
 const qs = new URLSearchParams(location.search), onnxOpt = { ...(globalThis.__hwOnnx || {}) };
 if (qs.get('weights')) onnxOpt.weightsBase = qs.get('weights');
 if (qs.get('ortep')) onnxOpt.ep = qs.get('ortep');
+if (qs.get('precision')) onnxOpt.precision = qs.get('precision');
 runtime = new SegRuntime({ registry: REG, workerUrl: HERE('runtime-worker.js' + (ndep ? `?ndep=${encodeURIComponent(ndep)}` : '')), modelsBase: HERE('models/'),
   pageBackends: { pyodide: pyBackend() }, onnx: onnxOpt });
 let device = null;
@@ -341,6 +343,7 @@ async function detect(ctx) {
     return;
   }
   const P = { ...params }, label = P.model || key, zl = P.zl ?? plan.zl, [y0, y1, x0, x1] = P.box;
+  if (onnx && onnxOpt.precision) P.precision = onnxOpt.precision;                 // a run parameter: links keep it
   let rec = null;
   if (needs.exposure && gpu) { say(`${label}: streaming exposure window over ${x1 - x0}x${y1 - y0} voxels at level ${P.level}...`); rec = P.rec = await runtime.exposure(srcSpec, P.level, zl, P.box, signal); }
   if (needs.norm) {                                                              // the model's own percentiles over the displayed plane of the whole field of view
