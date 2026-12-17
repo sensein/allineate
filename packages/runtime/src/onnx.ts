@@ -322,71 +322,104 @@ export function label3(mask: Uint8Array, dims: readonly number[]): { lab: Int32A
   return { lab, n };
 }
 
-/** A binary min-heap of (key, value) pairs; ties pop in insertion order. */
-class Heap {
-  private k: Float64Array = new Float64Array(1024);
-  private v: Int32Array = new Int32Array(1024);
-  private s: Float64Array = new Float64Array(1024);
-  size = 0;
-  private seq = 0;
-  push(key: number, val: number): void {
-    if (this.size === this.k.length) {
-      const grow = <T extends Float64Array | Int32Array>(a: T): T => {
-        const b = new (a.constructor as new (n: number) => T)(a.length * 2);
-        b.set(a);
-        return b;
-      };
-      this.k = grow(this.k);
-      this.v = grow(this.v);
-      this.s = grow(this.s);
+/** numpy's round (half to even) of a float32 value, as hwseg's decoder rounds its costs */
+const roundHalfEven = (v: number): number => {
+  const f = Math.floor(v);
+  const d = v - f;
+  return d > 0.5 || (d === 0.5 && f % 2 !== 0) ? f + 1 : f;
+};
+
+/**
+ * scipy.ndimage.watershed_ift (scipy 1.17, default structure) reproduced exactly, quirks included, so that the browser's
+ * instances match hwseg's decoder voxel for voxel. Image foresting transform: markers (> 0 objects, < 0 background) start
+ * at cost 0 in bin 0 (objects in front, in reverse raster order; background behind, in raster order); voxels are taken from
+ * the front of the lowest non-empty cost bin, and each neighbor not yet taken whose cost would drop gets the voxel's label
+ * at cost max(voxel cost, |input(neighbor) - input(voxel)|) (an arc weight on the input's differences, not its values),
+ * then goes to the front of its bin (objects) or the back (background). Quirks kept: neighbors are flat offsets
+ * (+-1, +-width, +-plane) checked only against the array's ends, so they wrap across rows and planes; a voxel that is
+ * alone in its bin is not unlinked when its cost drops, and a bin emptied by taking voxels keeps its tail pointer.
+ */
+export function watershedIft(input: Uint16Array, markers: Int32Array, dims: readonly number[]): Int32Array {
+  const [, H, W] = dims as [number, number, number];
+  const N = input.length;
+  const HW = H * W;
+  let maxval = 0;
+  for (let i = 0; i < N; i++) if (input[i]! > maxval) maxval = input[i]!;
+  const cost = new Int32Array(N);
+  const next = new Int32Array(N).fill(-1);
+  const prev = new Int32Array(N).fill(-1);
+  const done = new Uint8Array(N);
+  const first = new Int32Array(maxval + 1).fill(-1);
+  const last = new Int32Array(maxval + 1).fill(-1);
+  const out = Int32Array.from(markers);
+  for (let j = 0; j < N; j++) {
+    const l = markers[j]!;
+    if (l === 0) {
+      cost[j] = maxval + 1;
+      continue;
     }
-    let i = this.size++;
-    const sq = this.seq++;
-    while (i > 0) {
-      const p = (i - 1) >> 1;
-      if (this.k[p]! < key || (this.k[p] === key && this.s[p]! < sq)) break;
-      this.k[i] = this.k[p]!;
-      this.v[i] = this.v[p]!;
-      this.s[i] = this.s[p]!;
-      i = p;
+    if (first[0] === -1) first[0] = last[0] = j;
+    else if (l > 0) {
+      next[j] = first[0]!;
+      prev[first[0]!] = j;
+      first[0] = j;
+    } else {
+      prev[j] = last[0]!;
+      next[last[0]!] = j;
+      last[0] = j;
     }
-    this.k[i] = key;
-    this.v[i] = val;
-    this.s[i] = sq;
   }
-  /** value of the smallest key; its key in `lastKey` */
-  lastKey = 0;
-  pop(): number {
-    const top = this.v[0]!;
-    this.lastKey = this.k[0]!;
-    const n = --this.size;
-    const k = this.k[n]!;
-    const v = this.v[n]!;
-    const s = this.s[n]!;
-    let i = 0;
-    for (;;) {
-      let c = 2 * i + 1;
-      if (c >= n) break;
-      if (c + 1 < n && (this.k[c + 1]! < this.k[c]! || (this.k[c + 1] === this.k[c] && this.s[c + 1]! < this.s[c]!))) c++;
-      if (k < this.k[c]! || (k === this.k[c] && s < this.s[c]!)) break;
-      this.k[i] = this.k[c]!;
-      this.v[i] = this.v[c]!;
-      this.s[i] = this.s[c]!;
-      i = c;
+  const offs = [-HW, -W, -1, 1, W, HW];
+  for (let b = 0; b <= maxval; b++) {
+    while (first[b] !== -1) {
+      const v = first[b]!;
+      first[b] = next[v]!;
+      if (first[b] !== -1) prev[first[b]!] = -1;
+      prev[v] = next[v] = -1;
+      done[v] = 1;
+      for (const o of offs) {
+        const p = v + o;
+        if (p < 0 || p >= N || done[p]) continue;
+        const w = Math.abs(input[p]! - input[v]!);
+        const pc = cost[p]!;
+        const m = Math.max(cost[v]!, w);
+        if (m >= pc) continue;
+        cost[p] = m;
+        out[p] = out[v]!;
+        if (next[p] !== -1 || prev[p] !== -1) {
+          const a = prev[p]!;
+          const n = next[p]!;
+          if (first[pc] === p) first[pc] = n;
+          if (last[pc] === p) last[pc] = a;
+          if (a !== -1) next[a] = n;
+          if (n !== -1) prev[n] = a;
+        }
+        if (out[p]! < 0) {
+          prev[p] = last[m]!;
+          next[p] = -1;
+          if (last[m] !== -1) next[last[m]!] = p;
+          last[m] = p;
+          if (first[m] === -1) first[m] = p;
+        } else {
+          next[p] = first[m]!;
+          prev[p] = -1;
+          if (first[m] !== -1) prev[first[m]!] = p;
+          first[m] = p;
+          if (last[m] === -1) last[m] = p;
+        }
+      }
     }
-    this.k[i] = k;
-    this.v[i] = v;
-    this.s[i] = s;
-    return top;
   }
+  return out;
 }
 
 /**
  * Instances from the nuclei head, a port of hwseg.train.targets.decode_instances: foreground = prob > fg_thr; seeds =
- * 6-connected cores where dist > seed_thr, plus the distance maximum of each foreground component without a core; then a
- * watershed on cost = round((1 - clip(dist)) * 65000) inside the foreground (flooding by lowest path maximum, ties in
- * order of arrival: the tie-breaking may differ from scipy's watershed_ift); objects under min_volume_um3 are dropped and the
- * rest renumbered 1..n in seed order. `objs`: centre and half-extent (voxels) of each object, in the array's coordinates.
+ * 6-connected cores where dist > seed_thr, plus the distance maximum of each foreground component without a core; then
+ * scipy's watershed_ift (watershedIft, exact) on cost = round((1 - clip(dist)) * 65000) with the background as a marker
+ * of its own, which floods too: foreground voxels it wins end up unlabelled, as in the reference; objects under
+ * min_volume_um3 are dropped and the rest renumbered 1..n in seed order. Costs and thresholds are computed in float32 with
+ * numpy's rounding, as hwseg does. `objs`: centre and half-extent (voxels) of each object, in the array's coordinates.
  */
 export function decodeInstances(
   prob: Float32Array,
@@ -395,11 +428,11 @@ export function decodeInstances(
   sp: readonly number[],
   o: Omit<OnnxDecodeInstances, 'kind'> = {},
 ): { lab: Uint32Array; n: number; objs: Detection[] } {
-  const fgThr = o.fg_thr ?? 0.5;
-  const seedThr = o.seed_thr ?? 0.6;
+  const fgThr = Math.fround(o.fg_thr ?? 0.5);
+  const seedThr = Math.fround(o.seed_thr ?? 0.6);
   const minVol = o.min_volume_um3 ?? 50;
   const N = prob.length;
-  const [Z, H, W] = dims as [number, number, number];
+  const [, H, W] = dims as [number, number, number];
   const fg = new Uint8Array(N);
   const core = new Uint8Array(N);
   let any = false;
@@ -423,30 +456,12 @@ export function decodeInstances(
     if (c && !has[c] && (best[c] === -1 || dist[i]! > dist[best[c]!]!)) best[c] = i;
   }
   for (let c = 1; c <= comp.n; c++) if (!has[c]) mk[best[c]!] = ++n;
-  const cost = (i: number) => Math.round((1 - Math.min(1, Math.max(0, dist[i]!))) * 65000);
-  const heap = new Heap();
-  for (let i = 0; i < N; i++) if (mk[i]) heap.push(cost(i), i);
-  while (heap.size) {
-    const p = heap.pop();
-    const kp = heap.lastKey;
-    const x = p % W;
-    const y = ((p - x) / W) % H;
-    const z = (p - x - y * W) / (W * H);
-    const nb = [
-      x > 0 ? p - 1 : -1,
-      x < W - 1 ? p + 1 : -1,
-      y > 0 ? p - W : -1,
-      y < H - 1 ? p + W : -1,
-      z > 0 ? p - W * H : -1,
-      z < Z - 1 ? p + W * H : -1,
-    ];
-    for (const q of nb) {
-      if (q >= 0 && fg[q] && !mk[q]) {
-        mk[q] = mk[p]!;
-        heap.push(Math.max(kp, cost(q)), q);
-      }
-    }
-  }
+  // costs and markers exactly as hwseg computes them (float32 arithmetic, numpy rounding), background marked -1
+  const cost = new Uint16Array(N);
+  for (let i = 0; i < N; i++) cost[i] = roundHalfEven(Math.fround(Math.fround(1 - Math.min(1, Math.max(0, dist[i]!))) * 65000));
+  for (let i = 0; i < N; i++) if (!fg[i]) mk[i] = -1;
+  const ws = watershedIft(cost, mk, dims);
+  for (let i = 0; i < N; i++) mk[i] = fg[i] && ws[i]! > 0 ? ws[i]! : 0;
   const count = new Float64Array(n + 1);
   for (let i = 0; i < N; i++) count[mk[i]!]!++;
   const vox = sp[0]! * sp[1]! * sp[2]!;
