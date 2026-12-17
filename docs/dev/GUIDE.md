@@ -21,9 +21,9 @@ rules for issues, branches and pull requests. Paths below are as on `main` in De
 
 | path | what it holds |
 |---|---|
-| `demo/` | The site as deployed: the shell (`index.html`, `shell.js`, `banner.js`), the Neuroglancer hook (`ng-hook.js`), the service worker (`sw.js`), zarr streaming, the WebGPU engines, and the modules generated from `packages/` (`registry.js`, `plan.js`). |
+| `demo/` | The site as deployed: the shell (`index.html`, `shell.js`, `banner.js`), the Neuroglancer hook (`ng-hook.js`), the service worker (`sw.js`), zarr streaming, the WebGPU engines, the tracing glue (`trace-ui.js`), and the modules generated from `packages/` (`registry.js`, `plan.js`, `trace.js`). |
 | `demo/models/` | `registry.json` and `registry.schema.json`, the weight files of the programmed models, and `index.json` (the hook's list of weight files). |
-| `demo/py/` | Python for the page: `ng_prelude.py` (the `ng` module), `selftest.py`, `demos/`. |
+| `demo/py/` | Python for the page: `ng_prelude.py` (the `ng` module, including the tracing fill `ng.trace`), `selftest.py`, `demos/`, and `hwseg/` (copies of modules from `src/hwseg/`). |
 | `demo/test/` | Playwright end-to-end tests and node tests (`*.mjs`), with their golden data. |
 | `packages/` | The TypeScript workspace: `core`, `runtime`, `models`, `annotate`, `collab`, `app`. |
 | `src/hwseg/` | The Python package: programs and executors, streaming (`data.py`), the registry loader, labels, the snapshot bank, zoom statistics and the training pipeline (`train/`). |
@@ -49,16 +49,24 @@ How the page works at run time:
    `virtual/slab/...`.
 3. `assemble_pages.sh` injects `ng-hook.js` into the Neuroglancer page. The hook waits for `window.viewer` and exposes
    `window.__hwNg`. The shell drives everything through it: `runModel`, `setAuto`, `setDepth`, `regenSeg`, `runPython`,
-   `approvePy`. It also polls the hook's status events, which feed the banner.
+   `approvePy`, and `trace` for the tracing panel. It also polls the hook's status events, which feed the banner.
 4. Neuroglancer requests `virtual/...` URLs. `sw.js` answers each one by asking the open Neuroglancer page through a
    message channel. The hook computes the chunk: a stitched-slab chunk, or a segmentation chunk computed from the run
    parameters encoded in the layer's URL (`virtual/seg/<base64 JSON>`). This is why a shared link can rebuild results.
+   Segmentation requests wait until the hook has started, because a link's first requests can arrive before it has.
 5. A model run (`detect()` in the hook) reads the field of view from the view state, plans tiles with `plan.js`, runs
    the WebGPU engine (`engine.js`, or `hier.js` for the hierarchical programs, through `seg.js`), and replaces the layers
    whose names start with `hwseg`.
 6. Python runs in Pyodide inside the Neuroglancer page. `ng_prelude.py` defines the `ng` module, which calls
    `window.__hwPy` in the hook to read crops and add layers. A Python segmentation layer stores its code in its URL. A
    page that did not run that code itself shows it and waits for approval (`pendingPy`, `approvePy`).
+7. Freehand tracing ([#21](https://github.com/sensein/allineate/issues/21), first part) is `trace-ui.js`, which the hook
+   loads. In Trace mode it turns a drag on a cross-section panel into an outline in global coordinates and fills it with
+   `ng.trace.fill` in Pyodide. It keeps the strokes in a `TraceStore` with undo and redo (`trace.js`, generated from
+   `packages/annotate/src/trace.ts`). The painted layer is served through the same `virtual/seg/` route, with
+   `kind: "trace"` in its parameters. The outlines are polyline annotations in the view state, so the page that opens a
+   link fills them again with its own default fill. Export and load go through `ng.trace.document` and `ng.trace.load`,
+   which use `hwseg.labels`.
 
 Opened directly, without `?embedded=1`, the Neuroglancer page shows the hook's own small panel at the bottom left. Several
 tests use that page.
@@ -102,17 +110,19 @@ into the checkout. The recipe is under "Dev loop" in [ARCHITECTURE.md](ARCHITECT
 
 | generated | from | command |
 |---|---|---|
-| `demo/registry.js`, `demo/plan.js` | `packages/models`, `packages/runtime` | `npm run build` |
+| `demo/registry.js`, `demo/plan.js`, `demo/trace.js` | `packages/models`, `packages/runtime`, `packages/annotate` | `npm run build` |
 | `docs/models/STATUS.md`, `docs/models/cards/*.md`, `docs/models/gates/<id>.json` | the registry and the committed gate outputs | `python scripts/model_gates/report.py` |
-| `demo/py/hwseg/*.py` | `src/hwseg/{program,wiring,programs,exposure}.py` | `scripts/sync_browser_py.sh` (also run by `assemble_pages.sh`) |
+| `demo/py/hwseg/*.py` | `src/hwseg/{program,wiring,programs,exposure,labels}.py` | `scripts/sync_browser_py.sh` (also run by `assemble_pages.sh`) |
 | `demo/models/*.json`, `demo/models/index.json` | `src/hwseg` programs and `weights/fable/` | `python scripts/export_models.py` |
 | `demo/assets.json` | the DANDI API (metadata only) | `python scripts/build_asset_index.py demo/assets.json` |
 | `demo/test/golden.json`, `golden_hier.json` | the Python executors | `scripts/make_golden.py`, `scripts/make_golden_hier.py` |
 
 Commit generated files together with their sources. CI checks the first two rows.
 
-`demo/py/hwseg/` is copied into the site, but the hook does not load it into Pyodide, so `import hwseg` fails in the
-page's Python (checked in a headless run, December 2026). Code for the page uses `ng` and `ng.util`.
+`demo/py/hwseg/` is copied into the site, but it is not on the path of the page's Python, with one exception. The first
+time labels are exported or loaded, `trace-ui.js` writes `hwseg/labels.py` into Pyodide's file system (`/opt/allineate`)
+and adds that directory to `sys.path`. From then on `from hwseg import labels` works in the Python panel. The other
+modules, such as `hwseg.programs`, cannot be imported. Code for the page uses `ng`, `ng.util` and `ng.trace`.
 
 ## Run the page locally
 
@@ -136,17 +146,18 @@ python -m http.server -d /tmp/site 8000       # open http://localhost:8000
 | generated modules match their sources | `npm run build:check` | yes |
 | types | `npm run typecheck` | yes |
 | ESLint (lines up to 160 characters) and Prettier | `npm run lint` (`npm run format` rewrites) | yes |
-| Vitest unit tests (`packages/*/test`) | `npm test` | yes |
+| Vitest unit tests (`packages/*/test`, for example the tracing store in `packages/annotate/test/trace.test.ts`) | `npm test` | yes |
 | syntax of every demo module | `for f in demo/*.js demo/nd/*.js demo/test/*.mjs; do node --check "$f"; done` | yes |
 | hierarchical programs, JS CPU engine vs Python golden | `node demo/test/hier_cpu_test.mjs` | yes |
 | registry, menus and coverage gate (node) | `node demo/test/registry_test.mjs` | yes |
-| end to end: smoke, shared links, Python demos | see [below](#end-to-end-tests-on-slurm) | yes (e2e job) |
+| end to end: `smoke_test.mjs`, `trace_test.mjs` (freehand tracing), `link_restore_test.mjs`, `py_demos_test.mjs` | see [below](#end-to-end-tests-on-slurm) | yes (e2e job) |
 
 What pytest covers (`tests/`):
 
 - the attention wiring;
 - the hierarchical program format and executor;
 - labels;
+- freehand tracing: the fill, erase outlines, the label file round trip and the memory limits (`tests/test_trace.py`);
 - the page's Python demos against a stub of the bridge;
 - the pinned reference-model URLs;
 - the registry, including `report.py --check` and the node registry test;
@@ -203,6 +214,7 @@ mkdir -p "$SHOT_DIR"
 NG_DIST=$WORK/ng-dist bash scripts/assemble_pages.sh "$SITE"
 fail=0
 node demo/test/smoke_test.mjs || fail=1
+node demo/test/trace_test.mjs || fail=1
 node demo/test/link_restore_test.mjs || fail=1
 STAINS=YO,NN PS=150,1.2 node demo/test/py_demos_test.mjs || fail=1
 rm -rf "$SITE"
