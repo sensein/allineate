@@ -510,9 +510,9 @@ describe('edge cases', () => {
     expect(activeChannel(setMuted(s, 'YO slab (2 strips, stitched)', true))!.stain).toBe('NN');
     expect(activeChannel(channelState([seg]))).toBeUndefined();
   });
-  it('asChannelLayer: a channel layer keeps its LUT and opacity, a bad colour becomes white, no stain keeps the name', () => {
+  it('asChannelLayer: a channel layer keeps its LUT and opacity, a bad color becomes white, no stain keeps the name', () => {
     const fire = { ...nnLayer(), name: 'slab (2 strips, stitched)', shaderControls: { fire: true, lo: 3 }, opacity: 0.6 };
-    const l = asChannelLayer(fire, '', 'not a colour');
+    const l = asChannelLayer(fire, '', 'not a color');
     expect(l).toMatchObject({ name: 'slab (2 strips, stitched)', opacity: 0.6, blend: 'additive' });
     expect(l.shaderControls).toMatchObject({ color: '#ffffff', fire: true, lo: 3 });
     expect(asChannelLayer(fire, 'NN', '#0f0')).toMatchObject({

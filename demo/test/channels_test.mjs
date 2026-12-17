@@ -3,7 +3,7 @@
 // as a virtual volume. Checks, through the sidebar channel manager:
 // - ?channels=NN opens YO + NN as two additive channel layers (green, magenta) whose shaders compile and whose volumes load;
 // - what Neuroglancer draws follows the channels (mean colour of the panel: mute NN removes magenta, solo NN removes green);
-// - slider, colour and LUT edits go to the live layers (no layer-list rebuild, the image is not reloaded);
+// - slider, color and LUT edits go to the live layers (no layer-list rebuild, the image is not reloaded);
 // - presets (fire, red-green, composite), solo / mute, blending off and on;
 // - a model result (segmentation layer) is listed as an overlay with visibility and opacity;
 // - the state round trips through a shared link opened in a fresh browser profile (solo included);
@@ -208,13 +208,13 @@ const nc = { ...DFLT, ...im[1].shaderControls };
 check('auto window: NN gets a window and gamma from its own image',
   /auto window: [\d.]+\.\.[\d.]+, gamma/.test(autoMsg) && nc.lo < nc.hi && (nc.lo !== 4 || nc.hi !== 9),
   `${autoMsg} | ${JSON.stringify(nc)}`);
-// the LUT menu of one row: fire on NN alone, then colour again
+// the LUT menu of one row: fire on NN alone, then color again
 const fireOf = async () => (await images(A)).map((l) => ({ ...DFLT, ...l.shaderControls }).fire);
 await row(A, 'NN').locator('.ch-lut').selectOption('fire');
 const lutFire = await fireOf();
 await row(A, 'NN').locator('.ch-lut').selectOption('color');
 const lutBack = await fireOf();
-check('LUT menu: fire on NN alone, then colour again', lutFire[0] === false && lutFire[1] === true && lutBack.every((f) => f === false),
+check('LUT menu: fire on NN alone, then color again', lutFire[0] === false && lutFire[1] === true && lutBack.every((f) => f === false),
   JSON.stringify({ lutFire, lutBack }));
 
 // ---- 4. presets and blending
