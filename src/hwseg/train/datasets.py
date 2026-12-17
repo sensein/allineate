@@ -37,6 +37,8 @@ TISSUES = S.TISSUES
 DANDI_ZARR = "https://dandiarchive.s3.amazonaws.com/zarr/"
 TARGET_KEYS = ("tissue", "tissue_w", "nuc_fg", "nuc_dist", "nuc_w")      # dense target arrays of a training item
 CONTEXT_KEYS = ("context", "present")     # candidate (a)'s extra model inputs (issue #13; BankViews.context_crop)
+TASK_TARGET_KEYS = ("ves_fg", "ves_w")                                      # issue #17 task heads
+ALL_TARGET_KEYS = (*TARGET_KEYS, *TASK_TARGET_KEYS)
 
 
 def item_rng(seed: int, index: int, salt: str = "") -> np.random.Generator:
@@ -260,6 +262,9 @@ class BankViews:
             weights["w_nuc"] = self.maker.weight["nuclei"] if self.maker.nuclei_valid(r) else 0.0
             if instances:
                 arrays["nuc_inst"] = t["nuc_inst"]
+        if "ves_fg" in t:
+            arrays["ves_fg"] = t["ves_fg"]
+            weights["w_ves"] = self.maker.weight["vessels"] if self.maker.vessels_valid(r) else 0.0
         return arrays, weights
 
     @staticmethod
@@ -271,6 +276,8 @@ class BankViews:
         if "nuc_fg" in arrays:
             out["nuc_fg"], out["nuc_dist"] = arrays["nuc_fg"], arrays["nuc_dist"].astype(np.float32)
             out["nuc_w"] = present * np.float32(weights["w_nuc"])
+        if "ves_fg" in arrays:
+            out["ves_fg"], out["ves_w"] = arrays["ves_fg"], present * np.float32(weights["w_ves"])
         return out
 
     def apply_case(self, j, v, arrays=None):
@@ -509,7 +516,8 @@ def build(cfg, which="train"):
     policy = PseudoLabelPolicy()
     policy.source_weight.update(cfg["loss"]["source_weights"])
     opts = dict(nuclei_stains=d["nuclei_stains"], nuclei_max_voxel_um=d["nuclei_max_voxel_um"],
-                tissue_sigma_um=d["tissue_sigma_um"], nuclei=d["nuclei_rule"], policy=policy)
+                tissue_sigma_um=d["tissue_sigma_um"], nuclei=d["nuclei_rule"], policy=policy,
+                vessel_stains=d["vessel_stains"], vessel_max_voxel_um=d["vessel_max_voxel_um"], vessel_rule=d["vessel_rule"])
     stats_rows = select_rows(rows, split, which) if (d["dense"] or d["norm"] == "acquisition") else None
     m = cfg["model"]
     ctx = m["context"] if m["name"] == "unet3d" and m.get("arch") == "multilevel" else None   # issue #13 (a)
@@ -527,7 +535,7 @@ def collate(items):
                spacing=torch.from_numpy(np.stack([it["spacing"] for it in items])),
                y=torch.tensor([it["y"] for it in items], dtype=torch.long),
                row=torch.tensor([it["row"] for it in items], dtype=torch.long))
-    for k in TARGET_KEYS:
+    for k in ALL_TARGET_KEYS:
         if k in items[0]:
             out[k] = torch.from_numpy(np.stack([it[k] for it in items]))
     for k in CONTEXT_KEYS:                                    # issue #13 candidate (a)

@@ -1,0 +1,217 @@
+"""Issue #17 task heads: rule targets, model heads, losses, config, evaluation. CPU only, synthetic data."""
+import pathlib
+
+import numpy as np
+import pytest
+
+from hwseg.train import config as C
+from hwseg.train import task_targets as TT
+
+torch = pytest.importorskip("torch")
+from hwseg.train import model as MD  # noqa: E402
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+SP = np.array([2.5, 3.6, 2.5])
+
+
+def tube(shape, sp, centre_yz, axis_len=None, sigma_um=4.0, amp=2.0, sign=1.0):
+    """A straight tube along x with a Gaussian cross-section of physical sigma (z, y offsets in voxels)."""
+    zz, yy, _ = np.indices(shape)
+    d2 = ((zz - centre_yz[0]) * sp[0]) ** 2 + ((yy - centre_yz[1]) * sp[1]) ** 2
+    out = sign * amp * np.exp(-d2 / (2 * sigma_um ** 2))
+    if axis_len is not None:
+        out[:, :, axis_len:] = 0
+    return out.astype(np.float32)
+
+
+def ball(shape, sp, centre, sigma_um=6.0, amp=2.0):
+    zz, yy, xx = np.indices(shape)
+    d2 = sum(((g - c) * s) ** 2 for g, c, s in zip((zz, yy, xx), centre, sp))
+    return (amp * np.exp(-d2 / (2 * sigma_um ** 2))).astype(np.float32)
+
+
+# ------------------------------------------------------------------------------------------------- vessel rule
+
+
+def test_vesselness_prefers_bright_tubes_over_blobs_and_dark_tubes():
+    shape = (16, 48, 64)
+    u = tube(shape, SP, (8, 12)) + ball(shape, SP, (8, 36, 32)) + tube(shape, SP, (8, 24), sign=-1.0)
+    v = TT.vesselness(u, SP)
+    assert v[8, 12, 16:48].min() > 0.3                            # along the bright tube
+    assert v[8, 36, 32] < 0.5 * v[8, 12, 32]                      # a blob is not a tube
+    assert v[8, 24, 16:48].max() < 0.05                           # dark tubes are not bright tubes
+    vd = TT.vesselness(u, SP, polarity=-1)
+    assert vd[8, 24, 16:48].min() > 0.3 and vd[8, 12, 32] < 0.05
+    flat = TT.vesselness(np.zeros(shape, np.float32), SP)
+    assert flat.max() == 0                                        # no structure, no response
+
+
+def test_vessel_target_stays_in_tissue_and_drops_specks():
+    shape = (16, 48, 64)
+    u = tube(shape, SP, (8, 12))
+    u[8, 40, 50] += 3.0                                           # a single bright voxel (noise)
+    tissue = np.zeros(shape, bool)
+    tissue[:, :, :32] = True
+    fg = TT.vessel_target(u, SP, tissue)
+    assert fg.dtype == np.uint8 and fg[:, :, 32:].sum() == 0      # only inside tissue
+    assert fg[8, 12, 4:28].all()                                  # the tube is found
+    assert fg[:, 30:, :].sum() == 0                               # the speck is gone
+    assert not TT.vessel_target(u, SP, np.zeros(shape, bool)).any()
+
+
+def test_vessel_contrast_floor():
+    # c is a contrast floor in acquisition-normalised units: a faint tube (as after partial-volume averaging at a
+    # coarse level) is not a vessel, the same tube at full contrast is
+    shape = (16, 48, 64)
+    strong = TT.vessel_target(tube(shape, SP, (8, 24), amp=2.0), SP, np.ones(shape, bool))
+    faint = TT.vessel_target(tube(shape, SP, (8, 24), amp=0.05), SP, np.ones(shape, bool))
+    assert strong.sum() > 0 and faint.sum() == 0
+
+
+def test_target_maker_vessel_validity_and_weights():
+    from hwseg.train import targets as T
+    stats = {"a|LEC|s|1": {"threshold": 0.5, "center": 1.0, "scale": 0.5},
+             "a|YO|s|1": {"threshold": 0.5, "center": 1.0, "scale": 0.5}}
+    mk = T.TargetMaker(stats, which=("tissue", "vessels"))
+    shape = (16, 48, 64)
+    v = 1.0 + tube(shape, SP, (8, 12), amp=1.0)
+
+    def row(stain, x_um):
+        return {"subject": "a", "stain": stain, "sample": "s", "acquisition": "1", "voxel_z_um": SP[0],
+                "voxel_y_um": SP[1], "voxel_x_um": x_um, "p01": 0.9, "p99": 2.0}
+    out = mk(v, row("LEC", 2.5))
+    assert out["ves_fg"][8, 12, 10:50].all() and out["ves_w"].max() == pytest.approx(0.1)
+    assert not mk(v, row("YO", 2.5))["ves_w"].any()               # not an endothelial stain
+    assert not mk(v, row("LEC", 78.0))["ves_w"].any()             # coarser than vessel_max_voxel_um
+    assert mk.prov["vessels"]["tool"] == "hwseg.train.task_targets.vessel_target"
+    assert mk.prov["vessels"]["source"] == "program" and mk.prov["vessels"]["params"]["stains"] == ["CD31", "LEC"]
+
+
+# ------------------------------------------------------------------------------------------------ model and loss
+
+
+def test_unet_vessel_head_and_loss():
+    from hwseg.train import losses as LS
+    m = MD.UNet3D(width=4, depth=3, max_width=16, heads=("tissue", "vessels"), patch=(8, 32, 32)).eval()
+    out = m(torch.randn(2, 1, 8, 32, 32))
+    assert set(out) == {"tissue", "vessels"} and out["vessels"].shape == (2, 1, 8, 32, 32)
+    t = torch.zeros(2, 8, 32, 32)
+    t[:, :, 10:14, :] = 1
+    good = (t * 8 - 4)[:, None]
+    w = torch.full_like(t, 0.1)
+    lo = LS.dense_terms({"vessels": good}, {"ves_fg": t, "ves_w": w})["vessels"]
+    hi = LS.dense_terms({"vessels": -good}, {"ves_fg": t, "ves_w": w})["vessels"]
+    assert lo.item() < 0.1 < 1.0 < hi.item()
+    zero = LS.dense_terms({"vessels": -good}, {"ves_fg": t, "ves_w": torch.zeros_like(w)})["vessels"]
+    assert zero.item() == 0.0
+
+
+def test_task_config_keys_validate_and_keep_old_hashes():
+    cfg = C.load_config(None, ["model.name=unet3d", "model.heads=[tissue, vessels]", "data.dense=[tissue, vessels]"])
+    assert cfg["data"]["vessel_stains"] == ["LEC", "CD31"]
+    with pytest.raises(C.ConfigError, match=r"vessel_rule \['sigma'\]"):
+        C.load_config(None, ["data.vessel_rule={sigma: 1}"])
+    with pytest.raises(C.ConfigError, match="heads"):
+        C.load_config(None, ["model.name=unet3d", "model.heads=[vessel]", "data.dense=[vessel]"])
+    a = C.load_config(None, ["model.name=unet3d", "model.heads=[tissue]", "data.dense=[tissue]"])
+    b = C.load_config(None, ["model.name=unet3d", "model.heads=[tissue]", "data.dense=[tissue]",
+                             "data.vessel_max_voxel_um=20"])
+    assert C.config_hash(a) != C.config_hash(b)                   # set keys hash; defaults are left out
+    assert "vessel_stains" not in C.hashed_view(a)["data"]
+
+
+def test_export_names_include_task_heads():
+    from hwseg.train import export as E
+    assert E.output_names(("cls", "tissue", "nuclei")) == ["tissue_prob", "nuclei_prob", "nuclei_dist", "cls_prob"]
+    assert E.output_names(("tissue", "vessels")) == ["tissue_prob", "vessels_prob"]
+    m = MD.UNet3D(width=4, depth=3, max_width=16, heads=("tissue", "vessels"), patch=(8, 32, 32)).eval()
+    with torch.no_grad():
+        outs = E.wrapper(m)(torch.randn(1, 1, 8, 32, 32))
+    assert len(outs) == 2 and outs[1].shape == (1, 1, 8, 32, 32) and 0 <= float(outs[1].min()) <= 1
+
+
+# ------------------------------------------------------------------------------------- synthetic LEC bank, end to end
+
+MANIFEST = ROOT / "bank-manifests" / "v1" / "manifest.csv.gz"
+LEC_SHARDS = ("shards/shard-0005.npz", "shards/shard-0030.npz", "shards/shard-0033.npz")
+
+
+@pytest.fixture(scope="module")
+def lbank(tmp_path_factory):
+    """Real manifest rows of one LEC train acquisition and the two LEC held-out acquisitions (centre 0 of cortex,
+    edge and empty, levels 0-6) with synthetic views: tissue (log intensity ~6) for x < 64, background (~2) beyond,
+    and two bright tubes in the tissue."""
+    import hashlib
+
+    from hwseg import snapshot as S
+    rows = S.read_manifest_csv_gz(MANIFEST)
+    keep = [r for r in rows if r["shard"] in LEC_SHARDS and r["center_index"] == "0" and r["tissue"] in
+            ("cortex", "edge", "empty")]
+    d = tmp_path_factory.mktemp("lbank")
+    rng = np.random.default_rng(0)
+    by_shard = {}
+    for r in keep:
+        sp = np.array([float(r["voxel_z_um"]), float(r["voxel_y_um"]), float(r["voxel_x_um"])])
+        v = 2.0 + 0.05 * rng.standard_normal((16, 128, 128))
+        v[:, :, :64] += 4.0
+        for yc in (40, 90):
+            t = tube((16, 128, 128), sp, (8, yc), sigma_um=1.5 * sp[2], amp=1.5)
+            t[:, :, 64:] = 0
+            v += t
+        by_shard.setdefault(r["shard"], {})[r["array_key"]] = v.astype(np.float16)
+        r["p01"], r["p99"] = "1.8", "7.5"
+    sums = []
+    for sh, arrs in by_shard.items():
+        p = d / sh
+        p.parent.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(p, **arrs)
+        sums.append(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {sh}")
+    (d / "SHA256SUMS").write_text("\n".join(sums) + "\n")
+    S.write_manifest_csv_gz(keep, d / "manifest.csv.gz")
+    return d
+
+
+def lcfg(lbank, tmp_path, *over):
+    base = {"data": {"bank_dir": str(lbank), "manifest": str(lbank / "manifest.csv.gz"),
+                     "sha256sums": str(lbank / "SHA256SUMS"), "patch": [8, 32, 32], "dense": ["tissue", "vessels"],
+                     "norm": "acquisition"},
+            "model": {"name": "unet3d", "width": 4, "depth": 3, "max_width": 16, "heads": ["tissue", "vessels"]},
+            "train": {"steps": 6, "batch_size": 4, "num_workers": 0, "amp": "none", "log_every": 2, "ckpt_every": 3},
+            "augment": [{"name": "flip", "p": 1.0}],
+            "run": {"root": str(tmp_path / "runs"), "name": "t"}}
+    return C.load_config(None, [base, *[C.parse_override(o) for o in over]])
+
+
+def test_vessel_targets_on_synthetic_lec_views(lbank, tmp_path):
+    from hwseg.train import datasets as D
+    ds = D.build(lcfg(lbank, tmp_path), "train")
+    fine = [j for j, r in enumerate(ds.rows) if r["level"] == "0" and r["tissue"] == "cortex"][0]
+    arrays, weights = ds.view_targets(fine)
+    assert weights["w_ves"] == pytest.approx(0.1)
+    ves = arrays["ves_fg"].astype(bool)
+    assert ves[8, 40, 8:56].mean() > 0.9 and ves[8, 90, 8:56].mean() > 0.9 and not ves[:, :, 66:].any()
+    assert ves.mean() < 0.1
+    coarse = [j for j, r in enumerate(ds.rows) if r["level"] == "6"][0]
+    assert ds.view_targets(coarse)[1]["w_ves"] == 0.0                # 156 um voxels: outside the rule's range
+    item = ds[0]
+    assert item["ves_fg"].shape == (8, 32, 32) and set(np.unique(item["ves_w"])) <= {0.0, np.float32(0.1)}
+    assert D.collate([ds[i] for i in range(2)])["ves_fg"].shape == (2, 8, 32, 32)
+
+
+def test_train_with_vessel_head_end_to_end(lbank, tmp_path):
+    import json
+
+    from hwseg.train.loop import train
+    cfg = lcfg(lbank, tmp_path, "train.max_eval_rows=4", "data.eval_splits=[heldout_slab]")
+    assert train(cfg, log=lambda *a: None) == 0
+    rdir = C.run_dir(cfg)
+    mix = json.loads((rdir / "run.json").read_text())["label_mix"]
+    assert mix["vessels"]["tool"] == "hwseg.train.task_targets.vessel_target" and mix["vessels"]["weight"] == 0.1
+    log = [json.loads(line) for line in (rdir / "metrics.jsonl").read_text().splitlines()]
+    assert all(np.isfinite(r["loss_vessels"]) for r in log)
+    ev = json.loads((rdir / "eval.json").read_text())["splits"]
+    t = ev["heldout_slab"]["tasks"]
+    assert "not accuracy" in t["note"]
+    ra = t["rule_agreement"]["vessels"]
+    assert ra["per_level"] and all(0 <= (r["dice"] or 0) <= 1 for r in ra["per_level"].values())
+    assert set(t["contrast"]) >= {"gamma_0.6", "bias_0.3"} and "vessels" in t["contrast"]["gamma_0.6"]
