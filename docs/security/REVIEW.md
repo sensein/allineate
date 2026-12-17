@@ -2,7 +2,7 @@
 
 Status: review of `main` at `c9dcdfb` (after #42, freehand tracing) and of the deployed site, 2026-12-16. Every file:line
 in this document refers to `c9dcdfb`; for `.github/workflows/ci.yml` and `demo/nd/nd-seg.js` that is before this PR changed
-them. Each required fix is written up as a ready-to-file issue in [`findings.md`](findings.md). Severity reflects the site as
+them. Each required fix is filed as an issue (#66–#78), listed in [`findings.md`](findings.md). Severity reflects the site as
 it is today. "Blocks #24" means the fix must land before peer-to-peer collaboration ships. Finding IDs are kept from the
 first review round (PR #44), so M2 keeps its letter although it was raised to High.
 
@@ -90,21 +90,21 @@ Out of scope: what the Python training code on ORCD does (its committed paths ar
 
 | ID | Severity | Finding | Blocks #24 | Issue draft |
 |---|---|---|---|---|
-| H1 | High (with M2) | Approved Python from a link runs with the full authority of the site (no sandbox) | yes | F1 |
-| M1 | Medium | The approval prompt can be gamed, and declined code stays one click from running | yes | F2 |
-| M2 | High | The site shares its origin with the sensein website (Google Tag Manager) and every sensein project site | yes | F3 |
-| M3 | Medium | Shared links load any Neuroglancer state: any host, login-flow schemes, any shader | yes | F4 |
-| M4 | Medium | Third-party code runs without integrity checks; fzstd loads from jsDelivr on every visit | no | F5 |
-| M5 | Medium | No Content Security Policy, framing protection or referrer policy | yes | F6 |
-| M6 | Medium | Deploy ran third-party install scripts next to a write token, and publishes a cache the e2e job wrote | no | F7 (partly fixed) |
-| L1 | Low | Service worker routes to any same-origin `/ng/` window, trusts any same-origin worker, holds requests for minutes | no | F8 (or #3) |
-| L2 | Low | `virtual/seg` links start model runs, downloads and traced-label rebuilds (Pyodide) with no click; parameters are not validated | yes | F4 |
-| L3 | Low | `innerHTML` string sinks that become injection points once untrusted strings reach them | yes | F9 |
-| L4 | Low | Actions pinned by tag; CI Python dependencies unpinned; live check posts page output into a public issue | no | F10 |
-| L5 | Low | Neuroglancer pinned by a 7-character SHA and built with install scripts | no | F10 |
-| L6 | Low | Copied links carry the person's Python code without saying so | no | F11 |
-| L7 | Low | Label-file import has no size, entry or decompression caps | no (before #22) | F12 |
-| L8 | Low | Personal scratch paths and a cluster node name are committed to this public repository | no | F13 |
+| H1 | High (with M2) | Approved Python from a link runs with the full authority of the site (no sandbox) | yes | F1 (#66) |
+| M1 | Medium | The approval prompt can be gamed, and declined code stays one click from running | yes | F2 (#67) |
+| M2 | High | The site shares its origin with the sensein website (Google Tag Manager) and every sensein project site | yes | F3 (#68) |
+| M3 | Medium | Shared links load any Neuroglancer state: any host, login-flow schemes, any shader | yes | F4 (#69) |
+| M4 | Medium | Third-party code runs without integrity checks; fzstd loads from jsDelivr on every visit | no | F5 (#70) |
+| M5 | Medium | No Content Security Policy, framing protection or referrer policy | yes | F6 (#71) |
+| M6 | Medium | Deploy ran third-party install scripts next to a write token, and publishes a cache the e2e job wrote | no | F7 (#72) (partly fixed) |
+| L1 | Low | Service worker routes to any same-origin `/ng/` window, trusts any same-origin worker, holds requests for minutes | no | F8 (#73) (or #3) |
+| L2 | Low | `virtual/seg` links start model runs, downloads and traced-label rebuilds (Pyodide) with no click; parameters are not validated | yes | F4 (#69) |
+| L3 | Low | `innerHTML` string sinks that become injection points once untrusted strings reach them | yes | F9 (#74) |
+| L4 | Low | Actions pinned by tag; CI Python dependencies unpinned; live check posts page output into a public issue | no | F10 (#75) |
+| L5 | Low | Neuroglancer pinned by a 7-character SHA and built with install scripts | no | F10 (#75) |
+| L6 | Low | Copied links carry the person's Python code without saying so | no | F11 (#76) |
+| L7 | Low | Label-file import has no size, entry or decompression caps | no (before #22) | F12 (#77) |
+| L8 | Low | Personal scratch paths and a cluster node name are committed to this public repository | no | F13 (#78) |
 
 Requirements for the planned features (#20, #22, #24, #25) follow the findings. `findings.md` has them as text ready to
 add to those issues.
@@ -137,7 +137,7 @@ the person in a room and read room keys.
 **Severity.** High because of M2. On an origin of its own, approved code would still control allineate (the person's code
 and labels, later room keys) but nothing else, and this would be Medium. Fixing M2 (F3) therefore lowers H1 as well.
 
-**Required fix (F1).** Run every piece of code that did not come from the person's own keyboard in an isolated sandbox.
+**Required fix (F1, #66).** Run every piece of code that did not come from the person's own keyboard in an isolated sandbox.
 That covers code from links, project files (#22) and peers (#24). The sandbox is an opaque-origin
 `<iframe sandbox="allow-scripts">` (no `allow-same-origin`) with Pyodide in a Worker. Its own strict CSP limits network
 access to the Pyodide host. It talks to the page through a narrow, validated message API: `read` returns typed arrays;
@@ -154,10 +154,9 @@ The person's own code can keep the current fast path, or move to the sandbox too
 - can appear in a tab other than the one that opened the link (L1), or inside a hostile page's frame;
 - lets declined layers be re-shared by "Copy link".
 
-The specifics, and the tests that should cover them, are in draft F2 only, so that this report does not read as a how-to.
-`findings.md` is a staging file: once the issues are filed, its drafts are meant to be replaced by links.
+The specifics, and the tests that should cover them, are in #67 only, so that this report does not read as a how-to.
 
-**Required fix (F2).** Replace `confirm()` with an in-page review panel: the full code, read-only with line numbers, its
+**Required fix (F2, #67).** Replace `confirm()` with an in-page review panel: the full code, read-only with line numbers, its
 size and SHA-256, and non-ASCII control characters made visible. One review per link, covering all of its layers, opened
 by the person from a banner ("This link carries Python for 2 layers: review"). "Ignore" restores the editor and marks the
 layers as not approved. Refuse to run when the page is framed by another origin. Use the same panel for project files and
@@ -190,7 +189,7 @@ be exposed to all of these.
 **Severity.** High, raised after review: it is confirmed on the live site, it needs no approval from the person, and it is
 what makes H1 High.
 
-**Required fix (F3).** Give allineate an origin of its own: a custom domain for this repository's Pages site (for example
+**Required fix (F3, #68).** Give allineate an origin of its own: a custom domain for this repository's Pages site (for example
 `allineate.sensein.group`; needs a DNS record and the Pages settings, so a person must do it). Until then, keep nothing
 sensitive in browser storage, and treat stored values as untrusted.
 
@@ -207,7 +206,7 @@ boss, brainmaps and dvid (`src/datasource/enabled_frontend_modules.ts` and
 link names, or set a GLSL shader that hides data or stalls the GPU. Peers (#24) and project files (#22) will deliver the
 same kind of state.
 
-**Required fix (F4).** Add one validator in `core`, `sanitizeState()`, for links, project files and peer messages:
+**Required fix (F4, #69).** Add one validator in `core`, `sanitizeState()`, for links, project files and peer messages:
 
 - Allow by default: layer types image, segmentation and annotation; sources that are DANDI S3 zarrs listed in
   `assets.json`, our own `virtual/slab` and `virtual/seg` URLs, and `local://annotations`.
@@ -230,7 +229,7 @@ same kind of state.
 
 Versions are pinned exactly, which is good, but a compromised or mis-serving CDN would run code in the origin.
 
-**Required fix (F5).** Vendor fzstd (MIT) and clipper-lib (BSL-1.0) through npm and the esbuild pipeline, so
+**Required fix (F5, #70).** Vendor fzstd (MIT) and clipper-lib (BSL-1.0) through npm and the esbuild pipeline, so
 `package-lock.json` integrity covers them and `new Function` goes away. For Pyodide, add SRI to `pyodide.js` and pass a
 repo-pinned `lockFileContents` so each wheel is checked (Pyodide fetches packages with `integrity` from the lock file), or
 self-host the subset we use. Do the same for onnxruntime-web: self-host, or use an import map with `integrity`. This PR adds
@@ -264,7 +263,7 @@ headers.
 **Impact.** Injected script has no second barrier, the site can be framed by any page (see M1), and code that runs in the
 page can send data anywhere.
 
-**Required fix (F6).** Three layers, because each covers a gap in the others:
+**Required fix (F6, #71).** Three layers, because each covers a gap in the others:
 
 1. A `<meta http-equiv="Content-Security-Policy">` as the first element of `<head>` in `demo/index.html`, and in
    `ng/index.html` (injected by `assemble_pages.sh`), plus `<meta name="referrer" content="strict-origin-when-cross-origin">`.
@@ -320,7 +319,7 @@ for example by editing `scripts/deploy_pages.sh`. That is why the build has to m
 is a separate risk, reduced by the lock file and by building without install scripts (F10); today that output usually
 comes from the e2e job's cache.
 
-**Required fix (F7).** This PR sets `persist-credentials: false` on that checkout. Still to do: build Neuroglancer only in
+**Required fix (F7, #72).** This PR sets `persist-credentials: false` on that checkout. Still to do: build Neuroglancer only in
 a job with `contents: read` and pass the output on as an artifact. Deploy with `actions/upload-pages-artifact` and
 `actions/deploy-pages` (`pages: write`, `id-token: write`, a `github-pages` environment limited to `main`) instead of
 pushing `gh-pages` with `contents: write`. Build Neuroglancer once, in the read-only job, and let e2e and deploy use that
@@ -347,7 +346,7 @@ HTML and caches nothing. That part is good.
 then be forged, and Python prompts and approvals cross tabs (M1). This is the known cross-talk bug from #3, with an
 integrity side.
 
-**Required fix (F8, or fold into #3).**
+**Required fix (F8, #73, or fold into #3).**
 
 - Register volumes per page with a random page token in the URL (`virtual/<token>/seg/...`) and route only to the window
   that registered that token.
@@ -383,7 +382,7 @@ Without a click, it reveals the person's IP to Hugging Face and makes the page d
 every visit, M4). A link can start only built-in work: models from the registry and, for traced labels, the page's own
 fill (`ng.trace.fill`, never code from the link; `demo/trace-ui.js:159-163`). No code from the link runs on this path.
 
-**Required fix (in F4).** Validate the schema of every parameter object: kind in the registry or a built-in kind (`py`,
+**Required fix (in F4, #69).** Validate the schema of every parameter object: kind in the registry or a built-in kind (`py`,
 `hregions`, `trace`), levels, boxes and z ranges inside the volume, `src.ids` among the UUIDs in `assets.json`, and code
 length capped. Regenerate at most a few layers per link automatically and ask for more. Ask before downloading reference
 weights or Pyodide for a link (for traced labels: "This link carries N traced outlines: draw them"). Cap rebuild retries.
@@ -397,7 +396,7 @@ hook's latest status line (`demo/shell.js:89`), and status lines include Python 
 sinks come from our own code, or from Python that already has full page access. Once Python is sandboxed (H1), or peer
 names reach the banner (#24), these sinks become an escape route and an XSS.
 
-**Required fix (F9).** Build these elements with `textContent`. Add an ESLint rule against `innerHTML`, `outerHTML` and
+**Required fix (F9, #74).** Build these elements with `textContent`. Add an ESLint rule against `innerHTML`, `outerHTML` and
 `insertAdjacentHTML` in `packages/*`. Later, require Trusted Types through CSP (`require-trusted-types-for 'script'`,
 Chromium only).
 
@@ -414,7 +413,7 @@ an `issues: write` token (`live-check.yml:13`). Text that the deployed page, or 
 the fence and add markdown, links or @-mentions, posted as github-actions. The shell handling itself is safe: the text
 passes through variables, never `${{ }}`.
 
-**Required fix (F10).** Pin actions to full SHAs with a version comment. Install Python from the lock file. Dependabot
+**Required fix (F10, #75).** Pin actions to full SHAs with a version comment. Install Python from the lock file. Dependabot
 (`.github/dependabot.yml`, since #33) already updates `github-actions` and `npm` weekly, and it keeps SHA pins current.
 In the live check, post the run link and the names of the failing checks only, and leave the log in the artifact.
 
@@ -423,7 +422,7 @@ In the live check, post the run link and the names of the failing checks only, a
 **Evidence.** The pin is `547848a` (`scripts/build_neuroglancer.sh:5`, `ci.yml:66,107`). The build runs `npm ci` with
 install scripts (`build_neuroglancer.sh:8`), and the cache key does not cover Neuroglancer's own lock file (`ci.yml:77,115`).
 
-**Required fix (in F10).** Pin `547848ac653071f5b0d4600d18d6117bb1eb0967` and verify `git rev-parse HEAD` after checkout.
+**Required fix (in F10, #75).** Pin `547848ac653071f5b0d4600d18d6117bb1eb0967` and verify `git rev-parse HEAD` after checkout.
 Try `--ignore-scripts`, and add the lock file's hash to the cache key. Bump the pin on a schedule: Neuroglancer parses
 untrusted state from links (M3), so upstream fixes matter.
 
@@ -434,7 +433,7 @@ URL (`demo/ng-hook.js:54,84-87`). "Copy link" copies the whole state and reports
 and long links (`demo/shell.js:112-126`). Python annotation layers (`py: ...`, with every point) are kept in links; only
 `hwseg` annotation layers are dropped (`demo/shell.js:114`).
 
-**Required fix (F11).** On copy, name the layers whose code the link carries and offer "copy without code layers". Never
+**Required fix (F11, #76).** On copy, name the layers whose code the link carries and offer "copy without code layers". Never
 re-share layers whose code was not approved.
 
 ### L7. Label-file import has no size, entry or decompression caps
@@ -456,7 +455,7 @@ about 1000 to 1, and Pyodide's WebAssembly memory is limited to a few GB. Names 
 self-asserted, and re-export passes them through (`demo/trace-ui.js:212-214`). Label files are what annotators will
 exchange (#22, #25) and what feeds the gold set (#10), so the #22 requirements below apply to this loader now.
 
-**Required fix (F12).** Cap the file size before reading it. Before decompressing, check the declared shape and chunk shape
+**Required fix (F12, #77).** Cap the file size before reading it. Before decompressing, check the declared shape and chunk shape
 against the volume and a maximum chunk size; then decompress with a limit (`zlib.decompressobj().decompress(data,
 max_length)`, the expected size plus one). Cap chunks, label sets, annotations and points per outline (reuse
 `MAX_VERTICES`). Show provenance from a loaded file as self-asserted.
@@ -487,7 +486,7 @@ max_length)`, the expected size plus one). Cap chunks, label sets, annotations a
 helps targeted phishing or a later intrusion attempt, but grants no access. Scripts with absolute paths also fail for
 everyone else. Git history keeps all of this after the files change.
 
-**Required fix (F13).** Read work directories from an environment variable (`HWSEG_WORK`, as `train/README.md` does) and
+**Required fix (F13, #78).** Read work directories from an environment variable (`HWSEG_WORK`, as `train/README.md` does) and
 write placeholders in notes. Record the GPU type, not the node name. Add a CI check that fails on cluster or home paths
 and node names outside placeholders. Rewriting git history is the maintainers' decision: the repository is already public,
 so a rewrite mostly limits future copies.
@@ -611,4 +610,4 @@ Each change is in its own commit, apart from the documents:
 2. `demo/nd/nd-seg.js`: clipper-lib is checked against its SHA-256 before it runs (part of M4). The hash equals the file in
    the npm tarball `clipper-lib-6.4.2.tgz`.
 
-Everything else is left to the issues in `findings.md`.
+Everything else is left to the issues listed in `findings.md` (#66–#78).
