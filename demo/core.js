@@ -278,10 +278,13 @@ function checkReply(r, req, expected = null) {
 }
 var CACHE_POLICY = { headers: { "cache-control": "no-store" }, MAX_SEG_RESULTS: 5, MAX_SLABS: 4 };
 var Lru = class {
-  constructor(max) {
+  /** `pinned`, asked when an entry has to go: keys that are never dropped while it lists them (the map may then exceed `max`) */
+  constructor(max, pinned) {
     this.max = max;
+    this.pinned = pinned;
   }
   max;
+  pinned;
   m = /* @__PURE__ */ new Map();
   get(k) {
     const v = this.m.get(k);
@@ -297,10 +300,12 @@ var Lru = class {
   set(k, v) {
     this.m.delete(k);
     this.m.set(k, v);
-    while (this.m.size > this.max) {
-      const first = this.m.keys().next();
-      if (first.done) break;
-      this.m.delete(first.value);
+    if (this.m.size > this.max) {
+      const pin = this.pinned?.();
+      for (const old of [...this.m.keys()]) {
+        if (this.m.size <= this.max) break;
+        if (old !== k && !pin?.has(old)) this.m.delete(old);
+      }
     }
     return this;
   }
@@ -496,13 +501,23 @@ var SegmentationStore = class _SegmentationStore {
   constructor(backend, base, maxResults = CACHE_POLICY.MAX_SEG_RESULTS) {
     this.backend = backend;
     this.base = base;
-    this.results = new Lru(maxResults);
+    this.results = new Lru(maxResults, () => this.displayedIds());
   }
   backend;
   base;
   /** volume id -> result (or the run computing it); a failed run stays until invalidated, so it is not retried per chunk */
   results;
   geom = new Lru(64);
+  /** Volume ids (without stamps) of the segmentation layers in the view. */
+  displayedIds() {
+    const out = /* @__PURE__ */ new Set();
+    for (const s of this.backend.displayed?.() ?? []) {
+      const v = volumeIdOf(s);
+      if (v && v.which !== "seg") continue;
+      out.add(splitSegId(v ? v.id : s).id);
+    }
+    return out;
+  }
   /** The volume id of a run. */
   static idOf(params) {
     return encodeParams(params);

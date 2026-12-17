@@ -280,8 +280,9 @@ export function checkReply(r: unknown, req: VolumeRequest, expected: number | nu
  * - responses carry `cache-control: no-store`: the browser HTTP cache never keeps them, so a regenerated volume (same
  *   parameters, new stamp) or a fixed error is always fetched again; Neuroglancer keeps its own in-memory chunk cache;
  * - error replies are never cached anywhere;
- * - the page keeps the last MAX_SEG_RESULTS computed segmentations (least recently used dropped first); a dropped one is
- *   regenerated from the parameters in its id when it is requested again;
+ * - the page keeps the segmentations of every layer in its view, plus the last MAX_SEG_RESULTS others (least recently used
+ *   dropped first); a dropped one is regenerated from the parameters in its id when it is requested again (a displayed one
+ *   is never dropped: with more layers than that, every pan would recompute them, and re-run Python);
  * - the page keeps the last MAX_SLABS opened stitched slabs (each holds its own bounded chunk cache in zarr.js).
  */
 export const CACHE_POLICY = { headers: { 'cache-control': 'no-store' }, MAX_SEG_RESULTS: 5, MAX_SLABS: 4 } as const;
@@ -289,7 +290,11 @@ export const CACHE_POLICY = { headers: { 'cache-control': 'no-store' }, MAX_SEG_
 /** A small least-recently-used map. */
 export class Lru<K, V> {
   private readonly m = new Map<K, V>();
-  constructor(readonly max: number) {}
+  /** `pinned`, asked when an entry has to go: keys that are never dropped while it lists them (the map may then exceed `max`) */
+  constructor(
+    readonly max: number,
+    private readonly pinned?: () => ReadonlySet<K>,
+  ) {}
   get(k: K): V | undefined {
     const v = this.m.get(k);
     if (v !== undefined) {
@@ -304,10 +309,12 @@ export class Lru<K, V> {
   set(k: K, v: V): this {
     this.m.delete(k);
     this.m.set(k, v);
-    while (this.m.size > this.max) {
-      const first = this.m.keys().next();
-      if (first.done) break;
-      this.m.delete(first.value);
+    if (this.m.size > this.max) {
+      const pin = this.pinned?.();
+      for (const old of [...this.m.keys()]) {
+        if (this.m.size <= this.max) break;
+        if (old !== k && !pin?.has(old)) this.m.delete(old); // least recently used first; never the entry just set
+      }
     }
     return this;
   }

@@ -242,6 +242,26 @@ describe('segmentation store: regeneration from a link', () => {
     await serve(s, ids[0]!);
     expect(b.compute).toHaveBeenCalledTimes(1);
   });
+  it('keeps the result of every displayed layer, however many (panning never recomputes or re-runs Python)', async () => {
+    const shown = new Set<string>();
+    const b = backend({
+      displayed: () => [
+        'precomputed://https://h/virtual/slab/a+b',
+        ...[...shown].map((id) => `precomputed://https://h/virtual/seg/${id}.s1`),
+      ],
+    });
+    const s = new SegmentationStore<P>(b, 'https://h/'); // MAX_SEG_RESULTS = 5
+    const ids = [0, 1, 2, 3, 4, 5, 6, 7].map((level) => SegmentationStore.idOf({ kind: level % 2 ? 'py' : 'cells', level }));
+    ids.forEach((id) => shown.add(id));
+    s.put({ kind: 'cells', level: 0 }, blocks(1)); // computed here, the rest come from a link
+    for (let pan = 0; pan < 3; pan++) for (const id of ids) expect((await serve(s, id + '.s1')).status).toBe(200);
+    expect(b.compute).toHaveBeenCalledTimes(7); // each regenerated once
+    expect(s.results.size).toBe(8);
+    shown.delete(ids[0]!);
+    shown.delete(ids[1]!); // two layers removed from the view: the next result drops them (least recently used first)
+    s.put({ kind: 'cells', level: 99 }, blocks(2));
+    expect([s.holds(ids[0]!), s.holds(ids[1]!), s.results.size]).toEqual([false, false, 7]);
+  });
   it('not a segmentation id: 404', async () => {
     const s = new SegmentationStore<P>(backend(), 'https://h/');
     expect((await serve(s, 'garbage!', 'info')).status).toBe(404);

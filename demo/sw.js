@@ -94,10 +94,13 @@ function checkReply(r, req, expected = null) {
 }
 var CACHE_POLICY = { headers: { "cache-control": "no-store" }, MAX_SEG_RESULTS: 5, MAX_SLABS: 4 };
 var Lru = class {
-  constructor(max) {
+  /** `pinned`, asked when an entry has to go: keys that are never dropped while it lists them (the map may then exceed `max`) */
+  constructor(max, pinned) {
     this.max = max;
+    this.pinned = pinned;
   }
   max;
+  pinned;
   m = /* @__PURE__ */ new Map();
   get(k) {
     const v = this.m.get(k);
@@ -113,10 +116,12 @@ var Lru = class {
   set(k, v) {
     this.m.delete(k);
     this.m.set(k, v);
-    while (this.m.size > this.max) {
-      const first = this.m.keys().next();
-      if (first.done) break;
-      this.m.delete(first.value);
+    if (this.m.size > this.max) {
+      const pin = this.pinned?.();
+      for (const old of [...this.m.keys()]) {
+        if (this.m.size <= this.max) break;
+        if (old !== k && !pin?.has(old)) this.m.delete(old);
+      }
     }
     return this;
   }

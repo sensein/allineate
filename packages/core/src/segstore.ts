@@ -11,6 +11,7 @@ import {
   encodeParams,
   segInfo,
   splitSegId,
+  volumeIdOf,
   volumeSourceUrl,
   type Box3,
   type LabelBlock,
@@ -40,6 +41,11 @@ export interface SegBackend<P extends SegParams = SegParams> {
    * x fastest), or null for a kind that is computed and kept as blocks
    */
   render?(params: P, box: Box3, geometry: SegGeometry): Promise<Uint32Array | null> | Uint32Array | null;
+  /**
+   * source URLs (or volume ids) of the layers in the page's view: their results are kept whatever `maxResults` says (a
+   * view with more segmentation layers than that would otherwise recompute them, and re-run Python, on every pan)
+   */
+  displayed?(): Iterable<string>;
 }
 
 export class SegmentationStore<P extends SegParams = SegParams> {
@@ -53,7 +59,18 @@ export class SegmentationStore<P extends SegParams = SegParams> {
     readonly base: string,
     maxResults: number = CACHE_POLICY.MAX_SEG_RESULTS,
   ) {
-    this.results = new Lru(maxResults);
+    this.results = new Lru(maxResults, () => this.displayedIds());
+  }
+
+  /** Volume ids (without stamps) of the segmentation layers in the view. */
+  displayedIds(): Set<string> {
+    const out = new Set<string>();
+    for (const s of this.backend.displayed?.() ?? []) {
+      const v = volumeIdOf(s);
+      if (v && v.which !== 'seg') continue;
+      out.add(splitSegId(v ? v.id : s).id);
+    }
+    return out;
   }
 
   /** The volume id of a run. */

@@ -224,4 +224,15 @@ describe('cache policy', () => {
     expect(c.has('b')).toBe(false);
     expect(c.size).toBe(2);
   });
+  it('LRU never drops pinned keys (it grows instead) and never the entry just set', () => {
+    const pin = new Set(['a', 'b']);
+    const c = new Lru<string, number>(2, () => pin);
+    c.set('a', 1).set('b', 2).set('c', 3);
+    expect(c.keys()).toEqual(['a', 'b', 'c']);
+    c.set('d', 4); // c is not pinned: it goes, d stays although only pinned keys are older
+    expect(c.keys()).toEqual(['a', 'b', 'd']);
+    pin.clear();
+    c.set('e', 5);
+    expect(c.keys()).toEqual(['d', 'e']);
+  });
 });
