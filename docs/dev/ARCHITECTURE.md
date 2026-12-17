@@ -186,6 +186,56 @@ the WebAssembly backend with the expected output, that the license files are ser
 for image data, and that a tampered `pyodide.js` or numpy wheel is refused. It runs only the tiny model: the reference
 models with their real weights are checked by `demo/test/nd_bridge_test.mjs`, which is not in CI (weights from Hugging Face).
 
+## Content Security Policy, framing and referrer policy
+
+GitHub Pages cannot set response headers, so the pages protect themselves in three layers (issue #71, security review M5).
+The policies are built in one place, `packages/core/src/csp.ts` (generated into `demo/csp.js` for the pages and
+`scripts/inject_csp.mjs`, and into the classic script `demo/sw-csp.js` for the service worker):
+
+| | shell (`index.html`) | Neuroglancer page (`ng/index.html`) | worker scripts |
+| --- | --- | --- | --- |
+| scripts | `'self'` | `'self' 'wasm-unsafe-eval'` | `'self' 'unsafe-eval' 'wasm-unsafe-eval'` |
+| connections | `'self'`, DANDI S3 | `'self'`, DANDI S3, `huggingface.co`, `*.hf.co` | as the Neuroglancer page |
+| also | styles `'self' 'unsafe-inline'`, images `data:`, frames and workers `'self'` | styles `'unsafe-inline'`, images `data: blob:`, fonts `data:`, workers `'self' blob:` | workers `'self' blob:` |
+
+Everything else is `'none'` (`default-src`, `base-uri`, `form-action`, `object-src`). No policy allows inline scripts or
+another host's scripts, and neither document allows `'unsafe-eval'`: Pyodide (with numpy and scipy) and onnxruntime-web
+(WASM, and WebGPU on the software adapter of the tests) run without it, served by the site (see above). Worker scripts
+are the exception: Neuroglancer's computation worker builds its compressed-segmentation encoder with `Function()` as it
+starts, and its chunk worker builds annotation (de)serializers the same way; under a worker policy without
+`'unsafe-eval'` no image or segmentation chunk is shown. The workers run only this site's scripts and have no DOM; to drop
+the exception, the Neuroglancer build has to stop generating code from strings (follow-up).
+
+1. **`<meta>` elements.** The policy and `<meta name="referrer" content="strict-origin-when-cross-origin">` are the first
+   elements of the `<head>` of `demo/index.html` (`packages/core/test/csp.test.ts` checks they match `csp.ts`) and of
+   `ng/index.html` (`scripts/assemble_pages.sh` runs `scripts/inject_csp.mjs` on Neuroglancer's page). They apply from the
+   first visit. A `<meta>` policy cannot carry `frame-ancestors`, `report-uri`/`report-to` or `sandbox`, has no
+   report-only mode, and does not reach a worker loaded by URL, which takes its policy from its own response.
+2. **Headers from the service worker.** For the responses it serves, `demo/sw.js` adds the policy with
+   `frame-ancestors 'self'`, `Cross-Origin-Opener-Policy: same-origin`, `Referrer-Policy` and
+   `X-Content-Type-Options: nosniff` to the two documents, and the worker policy and `nosniff` to worker scripts
+   (`headersFor`, `withHeaders`). A service worker only sees requests from pages it controls: not the first visit, not a
+   hard reload (Shift+Reload), and not a page of ours framed by another site before the worker was registered in that
+   site's storage partition (browsers partition service workers of third-party frames by the top-level site). Other files
+   in `ng/` (Neuroglancer's `bossauth.html` and `google_oauth2_redirect.html`) get neither layer.
+3. **A frame check in script.** `crossOriginFramed()` (`location.ancestorOrigins`, else a comparison with `top`): when a
+   page of another origin frames the shell or the Neuroglancer page, the shell warns and does not offer the Python code of
+   a link for approval, and `approvePy` in `ng-hook.js` refuses it, so a framing page cannot click it into running. The
+   same check is exported for joining collaboration rooms (#24).
+
+What it does not do: CSP limits what the pages load, run and connect to; it does not stop navigation (a script can still
+send data away in a URL it navigates to), WebRTC, or every side channel, so it is a second barrier, not a sandbox. Code
+from a link runs in the page with the page's policy; its own sandbox is separate work (#66). `'unsafe-inline'` for styles
+stays because the shell's `<style>` block and Neuroglancer set inline styles.
+
+Tests: `packages/core/test/csp.test.ts` (the policies, the `<meta>` elements, which responses get which headers, the frame
+check, the generated builds); `demo/test/csp_watch.mjs`, used by the end-to-end tests, collects every
+`securitypolicyviolation` (documents, frames, workers) and the browser's console messages, and the tests fail on any;
+`demo/test/csp_test.mjs` checks the headers on a repeat visit, that injected or remote scripts and requests to other hosts
+are refused, that a same-site page of another origin cannot frame the shell, and that a page of another site framing it
+gets the warning and cannot make a link's code run. Playwright's `waitForFunction` evaluates its predicate with `eval` in the
+page, which the policy refuses; `csp_watch.mjs` replaces it with a poller built on `evaluateHandle`.
+
 ## Dev loop
 
 ```bash

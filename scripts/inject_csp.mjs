@@ -11,9 +11,7 @@ const POLICIES = { shell: SHELL, ng: NG };
 
 /** The document with our two <meta> elements first in <head> (any earlier copy of them removed). */
 export function injectCsp(html, policy) {
-  const cleaned = html
-    .replace(/<meta http-equiv="Content-Security-Policy"[^>]*>\n?/gi, '')
-    .replace(/<meta name="referrer"[^>]*>\n?/gi, '');
+  const cleaned = html.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>\n?/gi, '').replace(/<meta name="referrer"[^>]*>\n?/gi, '');
   const m = /<head(\s[^>]*)?>/i.exec(cleaned);
   if (!m) throw new Error('inject_csp: no <head> element');
   const at = m.index + m[0].length;
