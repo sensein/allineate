@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ORT, PYODIDE, RUNTIMES, runtimeDir, runtimeUrl, sri, type Lock, type Runtime } from '@legacy/vendor/runtime.js';
-import { checkLock, readme, verify, vendorRuntimes } from '../../../scripts/vendor_runtime.mjs';
+import { checkLock, readme, SOURCES, verify, vendorRuntimes } from '../../../scripts/vendor_runtime.mjs';
 
 const hex = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 const bytes = (s: string) => new Uint8Array(Buffer.from(s));
@@ -21,7 +21,7 @@ describe('the pins in demo/vendor/runtime.js', () => {
       expect(rt.version).toMatch(/^\d+\.\d+\.\d+$/);
       expect(runtimeDir(rt)).toBe(`vendor/${rt.name}/${rt.version}/`);
       expect(runtimeUrl(rt).endsWith('/demo/' + runtimeDir(rt))).toBe(true); // resolved next to runtime.js, which the site serves at vendor/
-      expect(rt.from).toMatch(/^https:\/\/cdn\.jsdelivr\.net\/.*\/$/);
+      expect(SOURCES[rt.name]?.(rt.version)).toMatch(new RegExp(`^https://cdn\\.jsdelivr\\.net/.*${rt.version.replace(/\./g, '\\.')}.*/$`));
       for (const [name, [size, digest]] of Object.entries(rt.files)) {
         expect(Number.isInteger(size) && size > 0, name).toBe(true);
         expect(digest, name).toMatch(/^[0-9a-f]{64}$/);
@@ -121,7 +121,6 @@ const plain: Runtime = {
   version: '1.0.0',
   license: 'MIT',
   source: 'https://example.org/rt',
-  from: 'https://cdn.test/rt/',
   files: { 'a.mjs': pin(A), 'a.wasm': pin(W) },
 };
 const lockFile: Lock = {
@@ -149,11 +148,11 @@ const locked: Runtime = {
   version: '2.0.0',
   license: 'MPL-2.0',
   source: 'https://example.org/py',
-  from: 'https://cdn.test/py/',
   files: { 'core.js': pin(C), 'pkg-1.0-py3-none-any.whl': pin(WHL) },
   upstreamLock: pin(LOCK_TEXT),
   lock: lockFile,
 };
+const sources = { rt: () => 'https://cdn.test/rt/', py: () => 'https://cdn.test/py/' };
 const served: Record<string, Uint8Array> = {
   'https://cdn.test/rt/a.mjs': A,
   'https://cdn.test/rt/a.wasm': W,
@@ -182,7 +181,7 @@ describe('vendorRuntimes (scripts/vendor_runtime.mjs)', () => {
   let site = '';
   let cacheDir = '';
   const run = (fetchImpl: ReturnType<typeof fakeFetch>, runtimes = [plain, locked]) =>
-    vendorRuntimes(site, { cacheDir, fetchImpl, runtimes, log: () => {}, retryMs: 1 });
+    vendorRuntimes(site, { cacheDir, fetchImpl, runtimes, sources, log: () => {}, retryMs: 1 });
   beforeEach(() => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vendor-runtime-'));
     site = path.join(tmp, 'site');
@@ -202,8 +201,8 @@ describe('vendorRuntimes (scripts/vendor_runtime.mjs)', () => {
       'vendor/py/2.0.0/README.txt',
     ]);
     expect(new Uint8Array(fs.readFileSync(path.join(site, 'vendor/py/2.0.0/pkg-1.0-py3-none-any.whl')))).toEqual(WHL);
-    expect(fs.readFileSync(path.join(site, 'vendor/rt/1.0.0/README.txt'), 'utf8')).toBe(readme(plain));
-    expect(readme(plain)).toContain(`${hex(A)}  a.mjs  (${A.length} bytes)`);
+    expect(fs.readFileSync(path.join(site, 'vendor/rt/1.0.0/README.txt'), 'utf8')).toBe(readme(plain, 'https://cdn.test/rt/'));
+    expect(readme(plain, 'https://cdn.test/rt/')).toContain(`${hex(A)}  a.mjs  (${A.length} bytes)`);
     expect(fs.existsSync(path.join(site, 'vendor/py/2.0.0/pyodide-lock.json'))).toBe(false); // checked, not served
     expect(f).toHaveBeenCalledTimes(5);
     await run(f); // a second run uses the cache: no download
@@ -244,7 +243,7 @@ describe('vendorRuntimes (scripts/vendor_runtime.mjs)', () => {
     fs.writeFileSync(cached, flip(W));
     const f = fakeFetch();
     const logs: string[] = [];
-    await vendorRuntimes(site, { cacheDir, fetchImpl: f, runtimes: [plain], log: (m) => logs.push(m), retryMs: 1 });
+    await vendorRuntimes(site, { cacheDir, fetchImpl: f, runtimes: [plain], sources, log: (m) => logs.push(m), retryMs: 1 });
     expect(f.mock.calls.map(([u]) => u)).toEqual(['https://cdn.test/rt/a.wasm']);
     expect(logs.join('\n')).toMatch(/rt a\.wasm: SHA-256 .* refused \(cached copy deleted; downloading again\)/);
     expect(new Uint8Array(fs.readFileSync(cached))).toEqual(W);

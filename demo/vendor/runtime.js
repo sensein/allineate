@@ -1,12 +1,12 @@
 // Third-party runtimes this site serves itself (issue #70, docs/security/REVIEW.md M4): Pyodide with the numpy and scipy
 // wheels, and onnxruntime-web. The page loads nothing from a CDN. When the site is assembled, scripts/vendor_runtime.mjs
-// downloads each file below from `from`, refuses it unless its size and SHA-256 match, and writes it to
-// <site>/vendor/<name>/<version>/ (runtimeDir). The pages import this module for those paths and for the Pyodide lock file.
+// downloads each file below (it holds the download addresses), refuses it unless its size and SHA-256 match, and writes it
+// to <site>/vendor/<name>/<version>/ (runtimeDir). The pages import this module for those paths and for the Pyodide lock file.
 //
 // The pins were checked on 2026-12-17 against the release archives: every file equals the one in the npm tarball
 // (pyodide-314.0.8.tgz, onnxruntime-web-1.29.0.tgz, each matching the registry's sha512 integrity), the Pyodide files also
 // equal those in the GitHub release pyodide-core-314.0.8.tar.bz2, and the wheel digests are those of that release's
-// pyodide-lock.json. To move to a new version, change `version`, `from` and the pins together, cross-check them the same way,
+// pyodide-lock.json. To move to a new version, change `version` and the pins together, cross-check them the same way,
 // and say so in the pull request: `node scripts/vendor_runtime.mjs --sums <dir>` prints sizes and digests of downloaded files.
 //
 // Sizes served: Pyodide 30.4 MB (core 13.4 MB, numpy 3.0 MB, scipy 14.0 MB), onnxruntime-web 25.9 MB. A browser fetches
@@ -14,7 +14,7 @@
 
 /** @typedef {[bytes: number, sha256: string]} Pin */
 /**
- * @typedef {{ name: string, version: string, license: string, source: string, from: string, files: Record<string, Pin>,
+ * @typedef {{ name: string, version: string, license: string, source: string, files: Record<string, Pin>,
  *   upstreamLock?: Pin, lock?: { info: object, packages: Record<string, { file_name: string, sha256: string, depends: string[] }> } }} Runtime
  */
 
@@ -27,7 +27,6 @@ export const PYODIDE = {
   version: '314.0.8',
   license: 'MPL-2.0 (Pyodide); numpy and scipy: BSD-3-Clause; the license files are inside each wheel',
   source: 'https://github.com/pyodide/pyodide/releases/tag/314.0.8',
-  from: 'https://cdn.jsdelivr.net/pyodide/v314.0.8/full/',
   /** @type {Record<string, Pin>} */
   files: {
     'pyodide.js': [18726, 'd4e1e0f06c29162eadf0c3f323c746884242b257d1faa94760442a4ac929e9a1'],
@@ -81,7 +80,6 @@ export const ORT = {
   version: '1.29.0',
   license: 'MIT (Copyright (c) Microsoft Corporation; the notice is at the top of ort.webgpu.min.mjs)',
   source: 'https://www.npmjs.com/package/onnxruntime-web/v/1.29.0',
-  from: 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.29.0/dist/',
   /** @type {Record<string, Pin>} */
   files: {
     'ort.webgpu.min.mjs': [66348, '08272eb8dadd249a0eaa53e19f4e5b5d01bc8a121240719db29093cfb776bc27'],

@@ -23,8 +23,6 @@ export interface Runtime {
   version: string;
   license: string;
   source: string;
-  /** base URL the files are downloaded from when the site is assembled */
-  from: string;
   files: Record<string, Pin>;
   /** Pyodide: the release's pyodide-lock.json (checked, not served) */
   upstreamLock?: Pin;

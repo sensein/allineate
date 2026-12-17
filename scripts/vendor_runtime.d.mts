@@ -5,7 +5,9 @@ export function sha256(buf: Uint8Array): string;
 export function verify(name: string, buf: Uint8Array, pin: Pin): void;
 /** Throws unless rt.lock is an unchanged part of the release lock file and every wheel it names is pinned and served. */
 export function checkLock(upstreamText: string, rt?: Runtime): void;
-export function readme(rt: Runtime): string;
+/** download base URL of each runtime, by name, from its version */
+export const SOURCES: Record<string, (version: string) => string>;
+export function readme(rt: Runtime, from: string): string;
 export interface VendorOptions {
   cacheDir?: string | null;
   fetchImpl?: (url: string) => Promise<Response>;
@@ -13,6 +15,8 @@ export interface VendorOptions {
   log?: (message: string) => void;
   /** delay before the first retry of a failed download (doubles, then triples); default 1000 ms */
   retryMs?: number;
+  /** download base URL of each runtime, by name (default SOURCES) */
+  sources?: Record<string, (version: string) => string>;
 }
 /** Obtains and checks every pinned file, then writes them under <site>/vendor/<name>/<version>/. */
 export function vendorRuntimes(site: string, options?: VendorOptions): Promise<{ path: string; bytes: number }[]>;
