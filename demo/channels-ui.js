@@ -305,8 +305,9 @@ export function installChannels(o) {
 
   return {
     decorate,
-    /** a new Neuroglancer frame (open()): forget the previous view's layers */
-    reset() { state = null; sig = ''; rowsKey = ''; },
+    /** a new Neuroglancer frame (open()): forget the previous view's layers, and drop their rows (until the new view is read,
+     * their controls would act on layers that are gone: "auto" failed with "not a DANDI image") */
+    reset() { state = null; sig = ''; rowsKey = ''; $('ch-rows').replaceChildren(); $('ch-ovs').replaceChildren(); },
     /** channel state for a link (`ui.ch`), or null for a plain single-stain view */
     linkState() {
       read();
