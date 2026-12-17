@@ -2,9 +2,9 @@
 // sample 90, stains YO (nuclei) and NN (NeuN), imaged in one acquisition on one voxel grid, each a whole stitched slab served
 // as a virtual volume. Checks, through the sidebar channel manager:
 // - ?channels=NN opens YO + NN as two additive channel layers (green, magenta) whose shaders compile and whose volumes load;
-// - what Neuroglancer draws follows the channels (mean colour of the panel: mute NN removes magenta, solo NN removes green);
+// - what Neuroglancer draws follows the channels (mean color of the panel: mute NN removes magenta, solo NN removes green);
 // - slider, color and LUT edits go to the live layers (no layer-list rebuild, the image is not reloaded);
-// - presets (fire, red-green, composite), solo / mute, blending off and on;
+// - the preset buttons and LUT menu as labeled; presets (gray, fire, red-green, composite), solo / mute, blending off and on;
 // - a model result (segmentation layer) is listed as an overlay with visibility and opacity;
 // - the state round trips through a shared link opened in a fresh browser profile (solo included);
 // - "make model input" swaps the first channel; strip mode uses the same strip of each stain, and its auto window reads the zarr
@@ -59,7 +59,7 @@ async function settle(t, ms = 120000, quiet = 4000) {
     await sleep(500);
   }
 }
-/** mean colour of the middle of the Neuroglancer cross-section panel (inside the slab), from a screenshot decoded in the page;
+/** mean color of the middle of the Neuroglancer cross-section panel (inside the slab), from a screenshot decoded in the page;
  * green / magenta: mean excess of green over red and blue, and of red and blue over green */
 async function meanColor(t) {
   await sleep(1500);
@@ -88,13 +88,13 @@ const goTo = (t, fx, fy, scale) => t.frame().evaluate(async ([fx, fy, scale]) =>
   p[ix] = fov.tl[ix] + fx * (fov.br[ix] - fov.tl[ix]); p[iy] = fov.tl[iy] + fy * (fov.br[iy] - fov.tl[iy]);
   v.position.value = p; v.crossSectionScale.value = scale;
 }, [fx, fy, scale]);
-/** test only: centre the view on global voxel (x, y) at a zoom */
+/** test only: center the view on global voxel (x, y) at a zoom */
 const goToAbs = (t, x, y, scale) => t.frame().evaluate(([x, y, scale]) => {
   const v = window.viewer, names = Array.from(v.coordinateSpace.value.names), p = Float32Array.from(v.position.value);
   p[names.indexOf('x')] = x; p[names.indexOf('y')] = y; v.position.value = p; v.crossSectionScale.value = scale;
 }, [x, y, scale]);
 /** gray matter for the screenshots: among the 8 x 8-voxel blocks of the NN slab's coarsest level (displayed plane) that are all
- * inside the data, the one at the 95th percentile of mean brightness (dense nuclei, not a bright speck); its centre in global voxels */
+ * inside the data, the one at the 95th percentile of mean brightness (dense nuclei, not a bright speck); its center in global voxels */
 const grayMatterNN = (t) => t.page.evaluate(async () => {
   const core = window.__shell.hook().core, l = core.layers().find((q) => /^NN /.test(q.name));
   const url = JSON.stringify(l.source).match(/(http[^"]*virtual\/slab\/[^"]+?)"/)[1], m = (l.source.transform || {}).matrix || [];
@@ -140,7 +140,7 @@ const removeSegs = (t) => t.frame().evaluate(() => window.__hwNg.core.removeLaye
 const ctxA = await newCtx();
 const A = await openShell(ctxA, BASE + 'index.html?sub=MITU01&stain=YO&sample=90&channels=NN', 'A');
 await A.page.click('#chanpanel summary');
-await A.frame().evaluate(() => { window.viewer.showAxisLines.value = false; });   // the red / green axis lines would count as colour
+await A.frame().evaluate(() => { window.viewer.showAxisLines.value = false; });   // the red / green axis lines would count as color
 let im = await images(A);
 check('?channels=NN opens two channel layers: YO first (model input), then NN',
   im.length === 2 && /^YO slab/.test(im[0].name) && /^NN slab/.test(im[1].name) && im.every((l) => /^\/\/ hwseg channel v1/.test(l.shader)),
@@ -193,7 +193,7 @@ await sleep(800);
 im = await images(A);
 const same = await A.frame().evaluate(() => { const ml = window.viewer.layerManager.managedLayers;
   return ml.every((m, i) => m === window.__ml[i]) && window.__ml.length === ml.length; });
-check('gamma, window, opacity and colour reach Neuroglancer',
+check('gamma, window, opacity and color reach Neuroglancer',
   im[0].shaderControls.gamma === 0.7 && im[0].shaderControls.lo === 4.5 && im[1].opacity === 0.8 && im[1].shaderControls.color === '#ff8000',
   JSON.stringify(im.map((l) => [l.shaderControls, l.opacity])));
 check('... as live edits: the same layer objects, the layer list was not rebuilt (image not reloaded)', same);
@@ -242,9 +242,23 @@ check('blending on again: additive on every channel', im.every((l) => l.blend ==
 await A.page.click('#ch-additive');
 await A.page.click('#ch-presets [data-preset="composite"]');
 im = await images(A);
-check('composite: palette colours, additive again',
+check('composite: palette colors, additive again',
   im[0].shaderControls.color === '#00ff00' && im[1].shaderControls.color === '#ff00ff' && im.every((l) => l.blend === 'additive'),
   JSON.stringify(im.map((l) => [l.blend, l.shaderControls.color])));
+// the preset buttons and the LUT menu as shown (value = label), then the gray preset: the active channel (YO) alone, white
+const labels = await A.page.evaluate(() => ({
+  presets: [...document.querySelectorAll('#ch-presets [data-preset]')].map((b) => `${b.dataset.preset}=${b.textContent}`),
+  luts: [...document.querySelector('#ch-rows .ch-lut').options].map((o) => `${o.value}=${o.textContent}`) }));
+check('preset buttons Gray / Fire / Red-green / Composite, LUT menu color / fire',
+  JSON.stringify(labels) === JSON.stringify({ presets: ['gray=Gray', 'fire=Fire', 'red-green=Red-green', 'composite=Composite'],
+    luts: ['color=color', 'fire=fire'] }), JSON.stringify(labels));
+await A.page.click('#ch-presets [data-preset="gray"]');
+im = await images(A);
+const grayC = im.map((l) => ({ ...DFLT, ...l.shaderControls }));
+check('gray: YO alone, white, no fire',
+  im[0].visible !== false && im[1].visible === false && grayC[0].color === '#ffffff' && grayC[0].fire === false,
+  JSON.stringify(im.map((l, i) => [l.visible, grayC[i].color, grayC[i].fire])));
+await A.page.click('#ch-presets [data-preset="composite"]');                     // back to the composite for what follows
 
 // ---- 5. a model result is listed as an overlay
 await A.frame().evaluate(() => {

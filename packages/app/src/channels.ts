@@ -18,10 +18,10 @@ import {
 export const CHANNEL_TAG = '// hwseg channel v1';
 /**
  * The shader of every channel: the app's display pipeline (log(I+1) window lo / hi, contrast, brightness, gamma; the same
- * controls as the single-stain shader, so the model's exposure window still applies) plus a colour and a fire look-up table.
+ * controls as the single-stain shader, so the model's exposure window still applies) plus a color and a fire look-up table.
  * Everything that differs between channels is a shader control, so a channel edit never recompiles a different program.
  */
-export const CHANNEL_SHADER = `${CHANNEL_TAG}: one stain of a multi-channel view (colour or fire LUT, log window, gamma)
+export const CHANNEL_SHADER = `${CHANNEL_TAG}: one stain of a multi-channel view (color or fire LUT, log window, gamma)
 #uicontrol vec3 color color(default="#ffffff")
 #uicontrol bool fire checkbox(default=false)
 #uicontrol float lo slider(min=0, max=12, step=0.05, default=4)
@@ -37,12 +37,12 @@ void main() {
   emitRGB(fire ? fireLut(u) : color * u);
 }`;
 
-/** Look-up table of a channel: its colour times the intensity, or fire (black, red, yellow, white). */
+/** Look-up table of a channel: its color times the intensity, or fire (black, red, yellow, white). */
 export type Lut = 'color' | 'fire';
 export const LUTS: readonly Lut[] = ['color', 'fire'];
 /**
  * - `channel`: an image layer with the channel shader (every control editable);
- * - `plain`: the app's single-stain shader (lo / hi / contrast / brightness / gamma); the first colour or LUT edit turns it
+ * - `plain`: the app's single-stain shader (lo / hi / contrast / brightness / gamma); the first color or LUT edit turns it
  *   into a channel with the same window;
  * - `custom`: any other shader (someone wrote their own): only visibility, opacity and blending are edited.
  */
@@ -76,7 +76,7 @@ export interface Overlay {
   opacity: number;
 }
 
-export const PRESETS = ['grey', 'fire', 'red-green', 'composite'] as const;
+export const PRESETS = ['gray', 'fire', 'red-green', 'composite'] as const;
 export type Preset = (typeof PRESETS)[number];
 
 /** Everything the channel manager shows; saved in links (`ui.ch`) and meant for the project file. */
@@ -92,7 +92,7 @@ export interface ChannelState {
   overlays: Overlay[];
 }
 
-/** Colours of a composite, in channel order: green and magenta first (they stay distinct for red-green colour blindness). */
+/** Colors of a composite, in channel order: green and magenta first (they stay distinct for red-green color blindness). */
 export const CHANNEL_PALETTE: readonly string[] = ['#00ff00', '#ff00ff', '#00ffff', '#ffff00', '#ff8000', '#4080ff'];
 export const paletteColor = (i: number): string =>
   CHANNEL_PALETTE[((i % CHANNEL_PALETTE.length) + CHANNEL_PALETTE.length) % CHANNEL_PALETTE.length]!;
@@ -131,7 +131,7 @@ export function controlDefaults(shader: string): Record<string, ControlValue> {
 
 const HEX = /^#[0-9a-f]{6}$/i;
 const NAMED: Record<string, string> = { white: '#ffffff', black: '#000000', red: '#ff0000', green: '#00ff00', blue: '#0000ff' };
-/** A colour as '#rrggbb' (lower case), or null when it is not one ('#rgb' and a few CSS names are accepted). */
+/** A color as '#rrggbb' (lower case), or null when it is not one ('#rgb' and a few CSS names are accepted). */
 export function normColor(c: unknown): string | null {
   if (typeof c !== 'string') return null;
   const s = c.trim().toLowerCase();
@@ -146,7 +146,7 @@ const r3 = (v: number) => Math.round(v * 1000) / 1000;
 // ---- reading channels from layers
 
 export const isChannelShader = (shader: unknown): boolean => typeof shader === 'string' && shader.startsWith(CHANNEL_TAG);
-/** The app's single-stain shader (demo/ng-state.js NG_SHADER) and look-alikes: a log window with lo / hi / gamma, grey output. */
+/** The app's single-stain shader (demo/ng-state.js NG_SHADER) and look-alikes: a log window with lo / hi / gamma, gray output. */
 const isPlainShader = (shader: unknown): boolean =>
   typeof shader === 'string' &&
   /#uicontrol float lo\b/.test(shader) &&
@@ -240,7 +240,7 @@ export const isShown = (s: ChannelState, c: Channel): boolean => (s.solo ? c.lay
 // ---- edits (each returns a new state)
 
 const withChannels = (s: ChannelState, f: (c: Channel, i: number) => Channel): ChannelState => ({ ...s, channels: s.channels.map(f) });
-/** A plain (single-stain shader) channel becomes a channel at its first display edit (colour, LUT, window, opacity). */
+/** A plain (single-stain shader) channel becomes a channel at its first display edit (color, LUT, window, opacity). */
 const converts = (c: Channel, d: Partial<ChannelDisplay>): ChannelKind =>
   c.kind === 'plain' && Object.keys(d).length ? 'channel' : c.kind;
 
@@ -302,17 +302,17 @@ export function activeChannel(s: ChannelState): Channel | undefined {
 
 /**
  * Presets (the blend becomes additive in all of them, solo ends):
- * - `grey`: the active channel alone, white;
+ * - `gray`: the active channel alone, white;
  * - `fire`: the active channel alone, fire LUT;
  * - `red-green`: the first two channels, red and green (yellow where both are bright), the others muted;
- * - `composite`: every channel, in the palette colours (green, magenta, cyan, ...).
+ * - `composite`: every channel, in the palette colors (green, magenta, cyan, ...).
  * Windows, gamma and opacity are kept. A custom-shader channel only changes its visibility.
  */
 export function applyPreset(s: ChannelState, p: Preset): ChannelState {
   const act = activeChannel(s)?.layer;
   const pick = (c: Channel, i: number): { visible: boolean; d?: Partial<ChannelDisplay> } => {
     switch (p) {
-      case 'grey':
+      case 'gray':
         return c.layer === act ? { visible: true, d: { color: '#ffffff', lut: 'color' } } : { visible: false };
       case 'fire':
         return c.layer === act ? { visible: true, d: { lut: 'fire' } } : { visible: false };
@@ -381,7 +381,7 @@ export function applyChannelState(layers: readonly LayerSpec[], s: ChannelState)
 
 /**
  * A single-stain image layer as a channel layer: the channel shader with the layer's window (lo / hi / contrast / brightness /
- * gamma), a colour, opacity 1 and additive blending, renamed after its stain.
+ * gamma), a color, opacity 1 and additive blending, renamed after its stain.
  */
 export function asChannelLayer(l: ImageLayerSpec, stain: string, color: string): ImageLayerSpec {
   const c = channelFromLayer(l);

@@ -1,6 +1,6 @@
 // Channel manager (issue #18): a sidebar panel next to the Neuroglancer view. It offers the other stains imaged in the same
 // acquisition as the sidebar's stain (same voxel grid) as channels, and lists every channel (image layer) and model result
-// (segmentation layer) of the view with its display: colour or fire LUT, window, gamma, opacity, solo / mute, presets and
+// (segmentation layer) of the view with its display: color or fire LUT, window, gamma, opacity, solo / mute, presets and
 // blending. Edits go to the live layers through the viewer core (core.patchLayer: the image is not reloaded); adding or
 // removing a channel rebuilds the layer list (core.setLayers). The pure logic (state, presets, shader, link form) is
 // demo/channels.js, built from packages/app/src/channels.ts. Docs: docs/user/CHANNELS.md.
@@ -36,7 +36,7 @@ const CSS = `
 #chanpanel .ch-ov span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #chanpanel .ch-ov input[type=range] { width:90px; margin:0; }
 `;
-const PRESET_LABEL = { grey: 'Grey', fire: 'Fire', 'red-green': 'Red-green', composite: 'Composite' };
+const PRESET_LABEL = { gray: 'Gray', fire: 'Fire', 'red-green': 'Red-green', composite: 'Composite' };
 const SLIDERS = [['lo', 'window lo', 0, 12, 0.05], ['hi', 'window hi', 0, 12, 0.05], ['gamma', 'gamma', 0.2, 3, 0.05], ['opacity', 'opacity', 0, 1, 0.01]];
 const fmtSp = (sp) => sp.map((x) => x.toFixed(3)).join(' x ');
 
@@ -154,7 +154,7 @@ export function installChannels(o) {
     const c = core(); if (!c || !state) return;
     const names = state.channels.slice(1).filter((ch) => ch.stain === stain).map((ch) => ch.layer);
     c.removeLayer((l) => names.includes(l.name)); status(`${stain} removed`); read(true);
-    if (state && state.channels.length === 1 && state.channels[0].kind === 'channel') edit((s) => applyPreset(s, 'grey'));   // one channel left: white again
+    if (state && state.channels.length === 1 && state.channels[0].kind === 'channel') edit((s) => applyPreset(s, 'gray'));   // one channel left: white again
     render();
   }
 
@@ -221,9 +221,9 @@ export function installChannels(o) {
   }
   function channelRow(ch, i) {
     const row = document.createElement('div'); row.className = 'ch-row'; row.dataset.layer = ch.layer;
-    row.innerHTML = `<div class="ch-head"><input type="color" class="ch-color" title="colour of this channel"><span class="ch-name"></span>
+    row.innerHTML = `<div class="ch-head"><input type="color" class="ch-color" title="color of this channel"><span class="ch-name"></span>
       <button class="ch-solo" title="solo: show only this channel">S</button><button class="ch-mute" title="mute: hide this channel">M</button></div>
-      <div class="ch-grid"><span>LUT</span><select class="ch-lut"><option value="color">colour</option><option value="fire">fire</option></select>
+      <div class="ch-grid"><span>LUT</span><select class="ch-lut"><option value="color">color</option><option value="fire">fire</option></select>
       <button class="ch-auto" title="window and gamma from the image in view (this plane)">auto</button>
       ${SLIDERS.map(([k, label, lo, hi, step]) => `<span>${label.replace('window ', '')}</span>
         <input type="range" class="ch-${k}" min="${lo}" max="${hi}" step="${step}" title="${label}"><output class="ch-${k}-v"></output>`).join('')}</div>
