@@ -23,6 +23,8 @@ import {
   padEdge,
   paddedShape,
   percentilesSorted,
+  RawVolume,
+  describeJob,
   planJob,
   planTiles,
   resolveJob,
@@ -174,6 +176,30 @@ describe('exported networks in the registry and the planner', () => {
       expect(buf.length).toBe(f.bytes);
       expect(await sha256Hex(new Uint8Array(buf))).toBe(f.sha256);
     }
+  });
+});
+
+describe('RawVolume', () => {
+  it('reads a float32 file once, crops it, refuses other origins, and survives the job description', async () => {
+    const data = Float32Array.from({ length: 2 * 3 * 4 }, (_, i) => i);
+    let n = 0;
+    const fetchFn = async (url: string) => {
+      n++;
+      expect(url).toBe('https://site.org/golden/p.f32');
+      return new Response(data.buffer.slice(0));
+    };
+    const v = new RawVolume({ url: '../golden/p.f32', shape: [2, 3, 4], sp: [1, 1, 1] }, 'https://site.org/models/', fetchFn);
+    expect([...(await v.crop(0, 1, 2, 1, 3, 2, 4))]).toEqual([18, 19, 22, 23]);
+    await v.crop(0, 0, 2, 0, 3, 0, 4);
+    expect(n).toBe(1);
+    await expect(v.crop(0, 0, 3, 0, 1, 0, 1)).rejects.toThrow(/outside/);
+    const other = new RawVolume({ url: 'https://evil.org/p.f32', shape: [2, 3, 4], sp: [1, 1, 1] }, 'https://site.org/models/', fetchFn);
+    await expect(other.crop(0, 0, 1, 0, 1, 0, 1)).rejects.toThrow(/same-origin/);
+    const raw = { url: '/g/p.f32', shape: [2, 3, 4], sp: [1, 1, 1] };
+    expect(describeJob({ kind: 'onnx', model: 'm', level: 0, box: [0, 3, 0, 4], zA: 0, zB: 2, src: { ids: [], raw } }).src).toEqual({
+      ids: [],
+      raw,
+    });
   });
 });
 

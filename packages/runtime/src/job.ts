@@ -5,6 +5,7 @@
 // its output means, comes from the model registry (demo/models/registry.json), not from per-model branches.
 import { canonicalJson } from './cache.js';
 import type { OnnxFile, OnnxSpec } from './onnx.js';
+import { rawSpec, type RawSpec } from './raw.js';
 import type { SyntheticSpec } from './synthetic.js';
 import type { Box } from './plan.js';
 
@@ -21,6 +22,8 @@ export interface JobSource {
   seams?: boolean;
   /** a synthetic pyramid instead of DANDI data (benchmarks, tests) */
   synthetic?: SyntheticSpec;
+  /** a raw float32 volume served by the site (fixed inputs of parity tests and benchmarks; same origin only) */
+  raw?: RawSpec;
 }
 
 /** Tiling stored with a new run, so a link regenerates on the same tiles on any device that can hold them. */
@@ -97,14 +100,16 @@ const box4 = (v: unknown, what: string): Box => {
 };
 const source = (v: unknown): JobSource | null => {
   if (!v || typeof v !== 'object') return null;
-  const s = v as { ids?: unknown; virtual?: unknown; seams?: unknown; synthetic?: unknown };
+  const s = v as { ids?: unknown; virtual?: unknown; seams?: unknown; synthetic?: unknown; raw?: unknown };
   if (!Array.isArray(s.ids) || !s.ids.every((x) => typeof x === 'string')) return null;
   const syn = s.synthetic as SyntheticSpec | undefined;
+  const raw = rawSpec(s.raw);
   return {
     ids: s.ids as string[],
     ...(s.virtual ? { virtual: true } : {}),
     ...(s.seams ? { seams: true } : {}),
     ...(syn && Array.isArray(syn.shape) && Array.isArray(syn.sp) ? { synthetic: syn } : {}),
+    ...(raw ? { raw } : {}),
   };
 };
 const tileSpec = (v: unknown): TileSpec | null => {

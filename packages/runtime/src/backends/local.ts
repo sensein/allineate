@@ -17,6 +17,7 @@ import type { JobDescription, JobSource } from '../job.js';
 import { chooseProviders } from '../onnx.js';
 import { OnnxBackend, type CropVolume, type OrtLike } from './onnx.js';
 import { loadOrt, ortBase } from './ort.js';
+import { RawVolume } from '../raw.js';
 import { SyntheticVolume } from '../synthetic.js';
 import type { Box, DeviceLimits } from '../plan.js';
 import { cropToCore, type Tile } from '../tiler.js';
@@ -63,10 +64,16 @@ interface Rec {
 /** Volumes by source (zarr strip or stitched slab), opened once (a few kept). */
 class Volumes {
   private readonly m = new ByteLru<Promise<VolumeLike>>(6, 6);
+  constructor(private readonly base: string) {}
   open(src: JobSource | null): Promise<VolumeLike> {
-    if (!src || (!src.ids.length && !src.synthetic)) return Promise.reject(new Error('the job names no image source'));
+    if (!src || (!src.ids.length && !src.synthetic && !src.raw)) return Promise.reject(new Error('the job names no image source'));
     if (src.synthetic) return Promise.resolve(new SyntheticVolume(src.synthetic));
-    const key = src.ids.join('+') + (src.virtual ? 'v' : '') + (src.seams ? 's' : '');
+    const key = src.raw ? 'raw:' + src.raw.url : src.ids.join('+') + (src.virtual ? 'v' : '') + (src.seams ? 's' : '');
+    if (src.raw) {
+      let r = this.m.get(key);
+      if (!r) this.m.set(key, (r = Promise.resolve(new RawVolume(src.raw, this.base) as unknown as VolumeLike)), 1);
+      return r;
+    }
     let p = this.m.get(key);
     if (!p) {
       p = (async () => {
@@ -153,7 +160,7 @@ export interface OnnxOptions {
 /** The backends of one context, sharing one WebGPU device, the volume readers and the parsed programs. */
 export class LocalBackends {
   engine: GPUEngine | null = null;
-  readonly volumes = new Volumes();
+  readonly volumes: Volumes;
   readonly programs: Programs;
   private info: Promise<DeviceInfo> | null = null;
   private readonly backends = new Map<string, Backend>();
@@ -166,6 +173,7 @@ export class LocalBackends {
     readonly onnx: OnnxOptions = {},
   ) {
     this.programs = new Programs(modelsBase);
+    this.volumes = new Volumes(modelsBase);
   }
 
   /** create the WebGPU device (once); the reference models run without one */

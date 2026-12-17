@@ -9,6 +9,7 @@ export * from './tiler.js';
 export * from './job.js';
 export * from './geometry.js';
 export * from './synthetic.js';
+export * from './raw.js';
 export * from './onnx.js';
 export * from './backend.js';
 export * from './runner.js';
