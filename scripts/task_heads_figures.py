@@ -8,7 +8,7 @@ Writes, from held-out bank views (no training data):
   rule gives none) and the model's prediction. The view per level is the one where the rule's target covers the
   most voxels with both classes present (for depth: the widest spread of depth), so these are the rule's best
   cases, not random draws.
-- ``metrics.png``: agreement with the rule per level (Dice for the binary items, five-band agreement for depth)
+- ``metrics.png``: agreement with the rule per level (MCC for the binary items, five-band agreement for depth)
   from the run's eval.json.
 
 Agreement with rule-made targets is consistency with the rule, not accuracy (there are no human labels)."""
@@ -121,23 +121,26 @@ def levels_figure(net, ds, head, out, device=None):
 
 
 def metrics_figure(ev, split, out):
+    """Agreement with the rule per level: MCC for the binary items (Dice flatters a head that predicts the majority
+    class everywhere), five-band agreement for depth."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     tasks = ev[split]["tasks"]["rule_agreement"]
-    fig, ax = plt.subplots(figsize=(6.5, 3.8))
+    fig, ax = plt.subplots(figsize=(7, 4.4))
     for item, rep in sorted(tasks.items()):
         per = rep["per_level"]
         lv = sorted(per, key=int)
-        key = "band_agreement" if item == "depth" else "dice"
+        key = "band_agreement" if item == "depth" else "mcc"
         ys = [per[i].get(key) for i in lv]
         ax.plot([int(i) for i in lv], [np.nan if y is None else y for y in ys], marker="o",
-                label=f"{item} ({'band agreement' if item == 'depth' else 'Dice'})")
-    ax.set_xlabel("pyramid level (0: about 1.6-5 um/px; 6: about 100-330 um/px)")
+                label=f"{item} ({'band agreement' if item == 'depth' else 'MCC'})")
+    ax.set_xlabel("pyramid level (held-out views: 2.3-2.6 um/px at 0, doubling per level, 147-164 um/px at 6)")
     ax.set_ylabel("agreement with the rule")
-    ax.set_ylim(0, 1)
+    ax.set_ylim(-0.05, 1)
+    ax.axhline(0, color="#999999", lw=0.5)
     ax.set_xticks(list(LEVELS))
-    ax.legend(fontsize=7)
+    ax.legend(fontsize=7, loc="upper center", bbox_to_anchor=(0.5, -0.2), ncol=3)
     ax.set_title(f"task heads vs rule-made targets, {split} (not accuracy)", fontsize=9)
     fig.tight_layout()
     fig.savefig(os.path.join(out, "metrics.png"), dpi=80)
@@ -167,6 +170,7 @@ def main(argv=None):
     ev = Path(a.run_dir) / "eval.json"
     if ev.exists():
         evd = json.loads(ev.read_text())
+        evd = evd.get("splits", evd)                          # eval.json: {"step", "config_hash", "splits": {...}}
         if "tasks" in evd.get(a.split, {}):
             metrics_figure(evd, a.split, a.out)
     with open(os.path.join(a.out, "views.json"), "w") as f:
