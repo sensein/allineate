@@ -36,6 +36,8 @@ export interface SegBackend<P extends SegParams = SegParams> {
   allowed?(id: string, params: P): boolean;
   /** called when a request was refused because `allowed` said no (e.g. to ask for approval) */
   onBlocked?(id: string, params: P): void;
+  /** the message of the 403 reply when `allowed` says no (default: the one for a link's Python code) */
+  blockedMessage?(id: string, params: P): string | undefined;
   /** called when a run starts because a request needs it (regeneration from a link) */
   onRegenerate?(id: string, params: P): void;
   /**
@@ -189,7 +191,11 @@ export class SegmentationStore<P extends SegParams = SegParams> {
     if (!r) {
       if (this.backend.allowed && !this.backend.allowed(id, P)) {
         this.backend.onBlocked?.(id, P);
-        throw new VolumeError(403, 'this segmentation layer comes from a link that carries Python code: review and approve it to run it');
+        throw new VolumeError(
+          403,
+          this.backend.blockedMessage?.(id, P) ??
+            'this segmentation layer comes from a link that carries Python code: review and approve it to run it',
+        );
       }
       this.backend.onRegenerate?.(id, P);
       r = this.backend.compute(P);
