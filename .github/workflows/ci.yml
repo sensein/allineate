@@ -102,6 +102,9 @@ jobs:
       - name: Project file (save, reload in fresh profiles by drop and button, labels and runs identical, Python gated; issue #22)
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/project_test.mjs
+      - name: Shared state checked before it loads (refused, asked about, run budget; issue #69)
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/state_guard_test.mjs
       - name: Python demos in Pyodide (YO + NN, coarse and fine zoom)
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}", STAINS: "YO,NN", PS: "150,1.2" }
         run: node demo/test/py_demos_test.mjs
