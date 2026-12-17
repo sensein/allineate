@@ -65,7 +65,7 @@ an acceptance all name the heads they saw, so the result is reproducible and lat
 
 Each author's labels live on the trace grid of their log (`grid.set` in #24: asset, level, offset, shape). Different
 assets cannot be merged. Different levels are merged on the **finest** level among the inputs. Coarser labels are
-upsampled by nearest neighbor (each fine voxel takes the coarse voxel that contains it, in physical micrometres), and
+upsampled by nearest neighbor (each fine voxel takes the coarse voxel that contains it, in physical micrometers), and
 the level of each input is recorded in the provenance `params`. Gold tasks fix the grid to the bank view (section 9),
 so this case arises only for ad hoc rooms.
 
@@ -77,7 +77,7 @@ The default rule, with each parameter recorded in the candidate's provenance `pa
 1. **Abstain**: `v_i = 0` is no vote. Erasing (a `subtract` outline) leaves 0, so an erase is an abstention, never a
    vote for `background`. Only voxels painted `background` (1) vote background (`SCHEMA.md`, "Erase outlines").
 2. **Ignore veto** (`ignore_policy = "veto"`): if any author marked the voxel `ignore`, the candidate is `ignore`.
-   `ignore` means "this region is unusable" (artefact, seam, fold), and one person seeing an artefact is enough to keep
+   `ignore` means "this region is unusable" (artifact, seam, fold), and one person seeing an artifact is enough to keep
    it out of truth. The alternative, `"vote"`, counts `ignore` as a class like any other.
 3. **Quorum**: with fewer than `min_votes` non-abstaining authors, the candidate is 0 (not labeled), and the voxel counts
    as single-annotator coverage. Default `min_votes = 2`.
@@ -142,7 +142,7 @@ layers, are counted as single-annotator, and do not enter the candidate.
 |---|---|---|---|
 | masks (instance voxels, filled polygons) | IoU of voxel sets | 0.5 | 0.5-0.9 in steps of 0.1 (as QA.md) |
 | boxes | IoU of boxes | 0.5 | 0.5-0.9 |
-| points (cell centers) | distance in micrometres | 0.5 x the class's typical diameter at the grid's resolution (nucleus: 5 um, recorded) | 0.25-1.0 x diameter |
+| points (cell centers) | distance in micrometers | 0.5 x the class's typical diameter at the grid's resolution (nucleus: 5 um, recorded) | 0.25-1.0 x diameter |
 | polylines (vessel centerlines) | symmetric coverage: the fraction of each line within `d` of the other, averaged | 0.5, with `d` = max(2 voxels, the annotated radius) | 0.3-0.9 |
 
 Two annotators: one-to-one **maximum-weight matching** over pairs at or above the threshold (Hungarian algorithm,
@@ -181,7 +181,7 @@ inflate agreement.
   distance of matches; counts per unit area for each annotator; for N annotators, the mean of the pairwise values and
   the cluster size histogram.
 - **Boundaries** (layers, cortex and white matter): mean and 95th-percentile distance between annotators' class
-  boundaries in micrometres (QA.md).
+  boundaries in micrometers (QA.md).
 - **Model next to people**: for each model, accuracy against the accepted labels, and also against each annotator
   separately. The table then shows "model vs A", "model vs B" and "A vs B", the human ceiling QA.md asks for.
 - **Uncertainty and strata**: as the harness does everywhere: per class and per stratum (stain x level band x
