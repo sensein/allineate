@@ -18,6 +18,7 @@ import {
   segLayer as coreSegLayer, replaceLayers, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, CACHE_POLICY, Lru,
 } from './core.js';
 import { PYODIDE, runtimeUrl, sri } from './vendor/runtime.js';
+import { crossOriginFramed } from './csp.js';
 
 const LAYER = 'hwseg detections';
 const axisIdx = axisIndex;   // dimension order differs between the zarr state (t,z,y,x) and the virtual volume (x,y,z)
@@ -104,9 +105,12 @@ const box = el('div', 'position:fixed;left:8px;bottom:8px;z-index:9999;backgroun
 box.innerHTML = '<b>hwseg</b> programmed model in the loop<br><select id="hw-m"></select> <label title="show models that failed at least one acceptance gate"><input type="checkbox" id="hw-exp"> experimental</label><div id="hw-expwarn" hidden style="color:#e0a040">experimental models failed at least one acceptance gate: results may change with zoom or brightness, or appear on empty images</div> <select id="hw-nz" title="planes in z the detector runs on (3-D); 1 = displayed plane only"><option value="1">1 plane (2-D)</option><option value="5">5 planes</option><option value="9" selected>9 planes</option><option value="15">15 planes</option><option value="25">25 planes</option></select> <button id="hw-run">Detect in this view</button> <label><input type="checkbox" id="hw-auto"> auto</label><div id="hw-s" style="color:#9a9a94;margin-top:4px">idle</div>';
 const EMBEDDED = new URLSearchParams(location.search).has('embedded');    // the shell page drives us through window.__hwNg
 document.body.append(box); if (EMBEDDED) box.style.display = 'none';
-window.__hwNg = { status: '', runs: 0, busy: false, events: [], seq: 0, last: null };   // events: the last 200 status messages, numbered by seq
+// framed by a page of another origin (issue #71), which can overlay and click this one: Python code from a link does not run
+const FRAMED = crossOriginFramed(window);
+window.__hwNg = { status: '', runs: 0, busy: false, events: [], seq: 0, last: null, framed: FRAMED };   // events: the last 200 status messages, numbered by seq
 sayImpl = (t) => { document.getElementById('hw-s').textContent = t; window.__hwNg.status = t; window.__hwNg.events.push({ t: Date.now(), msg: t, n: ++window.__hwNg.seq }); if (window.__hwNg.events.length > 200) window.__hwNg.events.shift(); };
 for (const t of early.splice(0)) say(t);
+if (FRAMED) say('this page is inside a page of another site, which can cover and click it: Python code from links will not run here');
 
 let engine = null; try { engine = await GPUEngine.create(); } catch (e) { say('no WebGPU: detection unavailable'); }
 const HERE = (p) => new URL(p, import.meta.url).href;                     // the page is /ng/index.html; models live next to this module
@@ -253,6 +257,7 @@ const pyCall = (fn) => { const job = pyQ.then(async () => fn(await getPy())); py
     segUrl: (P, rev) => segStore.sourceUrl(SegmentationStore.idOf(P) + '.' + rev) });   // under the site root, like every virtual volume URL
   window.__hwNg.trace = traceApi = t.api; traceServe = t.serve; }
 window.__hwNg.approvePy = async (id) => {                                        // the person reviewed the code in a link and allowed it
+  if (FRAMED) { say('refused: this page is inside a page of another site, so Python code from a link does not run here (open the link in its own tab)'); return 0; }
   pyApproved.add(id); const i = pyPending.findIndex((p) => p.id === id); if (i >= 0) pyPending.splice(i, 1);
   return window.__hwNg.regenSeg(id);
 };

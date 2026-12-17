@@ -16,5 +16,6 @@ hook = '<script type="module" src="../ng-hook.js"></script>'
 if hook not in s: s = s.replace('</body>', hook + '</body>', 1) if '</body>' in s else s + hook
 open(p, 'w').write(s)
 PY
+  node "$ROOT/scripts/inject_csp.mjs" "$OUT/ng/index.html" ng   # CSP + referrer <meta> first in <head>, before Neuroglancer's scripts
   echo "assembled with Neuroglancer under ng/ ($(du -sh "$OUT/ng" | cut -f1))"
 else echo "assembled without Neuroglancer (run scripts/build_neuroglancer.sh)"; fi
