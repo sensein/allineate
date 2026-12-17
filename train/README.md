@@ -68,9 +68,9 @@ locations, `run`, `tracking`, `num_workers` and logging cadence. Input files are
 
 | section | keys |
 |---|---|
-| `data` | `kind` (`bank` or `zarr`), `bank_dir`, `manifest`, `splits`, `sha256sums`, `verify_shards`, `stains`, `levels`, `tissues`, `max_shards`, `sampling` (`uniform` or `balanced`), `patch` (z, y, x), `task` (`tissue` or `none`), `eval_splits`; zarr only: `assets`, `zarr_base`, `zarr_acquisitions`, `zarr_min_coverage`, `zarr_cache_dir`; dense targets (#12, bank only): `dense` (`tissue`, `nuclei`), `norm` (`view` or `acquisition`), `nuclei_stains`, `nuclei_max_voxel_um`, `tissue_sigma_um`, `nuclei_rule`, `target_cache` (views per worker; `-1` computes every view's targets before the workers fork, about 1.3 MB per view) |
+| `data` | `kind` (`bank` or `zarr`), `bank_dir`, `manifest`, `splits`, `sha256sums`, `verify_shards`, `stains`, `levels`, `tissues`, `max_shards`, `sampling` (`uniform` or `balanced`), `patch` (z, y, x), `task` (`tissue` or `none`), `eval_splits`; zarr only: `assets`, `zarr_base`, `zarr_acquisitions`, `zarr_min_coverage`, `zarr_cache_dir`; dense targets (#12, bank only): `dense` (`tissue`, `nuclei`), `norm` (`view` or `acquisition`), `nuclei_stains`, `nuclei_max_voxel_um`, `tissue_sigma_um`, `nuclei_rule`, `target_cache` (views per worker; `-1` computes every view's targets before the workers fork, about 1.3 MB per view), `intensity_units` (`normalized` or `log`: units of the additive intensity augmentation parameters) |
 | `augment` | list of `{name, p, ...}`: `flip` (moves dense targets too), `contrast`, `gamma`, `noise`, `blur` (physical sigma in um), `resolution` (down then up by a factor), `bias` (smooth log-domain field, control spacing in um), `level` (2^k block mean, as the pyramid is built); add more with `@hwseg.train.augment.register` (`spatial=True` if it moves voxels) |
-| `model` | `name` (`tiny3d` or `unet3d`); tiny3d: `width`, `depth`, `spacing_input`; unet3d: `width`, `depth`, `max_width`, `spacing_input` (FiLM), `heads` (`cls`, `tissue`, `nuclei`), `strides` (`[]`: nnU-Net plan from `data.patch`). Changing `name` starts the section from that model's defaults |
+| `model` | `name` (`tiny3d` or `unet3d`); tiny3d: `width`, `depth`, `spacing_input`; unet3d: `width`, `depth`, `max_width`, `spacing_input` (FiLM), `heads` (`cls`, `tissue`, `nuclei`), `strides` (`[]`: nnU-Net plan from `data.patch`), `norm` (`instance` or `batch`). Changing `name` starts the section from that model's defaults |
 | `loss` / `optim` | `class_weights` (`none` or `balanced`), `head_weights` (per term: `cls`, `tissue`, `nuclei`, `dist`), `dice`, `source_weights` (pseudo-label policy overrides); `lr`, `weight_decay`, `warmup_steps`, `schedule` (`constant` or `cosine`) |
 | `train` | `steps`, `batch_size` (per GPU), `num_workers`, `amp` (`bf16`, `fp16` or `none`), `log_every`, `ckpt_every`, `keep_ckpts`, `eval_batch_size`, `max_eval_rows`, `stop_after_steps` (test aid) |
 | `tracking` | `wandb`, `mlflow` (off by default, imported only when on), `project`, `gpu_poll_s` |
@@ -112,10 +112,25 @@ resume after a requeue. See the PR for the recorded runs.
 
 ## 3-D U-Net baseline (issue #12)
 
-`model.name: unet3d` is an nnU-Net-style 3-D U-Net (`src/hwseg/train/model.py`): two conv-instance-norm-leaky-ReLU
-units per stage, strided-convolution downsampling, transposed-convolution upsampling, skip concatenation. The pooling
-plan follows nnU-Net's rule from the patch, so a 16 x 64 x 64 patch is pooled [2,2,2], [2,2,2], [1,2,2], [1,2,2]
-and any input that is a multiple of (4, 16, 16) works at inference. Width 16 gives 5.5 M parameters.
+`model.name: unet3d` is an nnU-Net-style 3-D U-Net (`src/hwseg/train/model.py`): two conv-norm-leaky-ReLU units per
+stage, strided-convolution downsampling, transposed-convolution upsampling, skip concatenation. The pooling plan
+follows nnU-Net's rule from the patch, so a 16 x 64 x 64 patch is pooled [2,2,2], [2,2,2], [1,2,2], [1,2,2] and any
+input that is a multiple of (4, 16, 16) works at inference. Width 16 gives 5.5 M parameters.
+
+`model.norm` picks the normalization layer. `instance` (the default, and the first recipe) normalizes each sample
+over the whole tile. Because the first conv has no bias, that removes the tile's mean and scale, so the absolute
+level that per-acquisition normalization keeps reaches the heads only through zero-padding effects at the tile
+borders, and predictions depend on what else is in the tile. `batch` uses batch statistics while training and fixed
+running statistics at inference: a per-voxel affine map, so the level reaches the heads and a voxel's prediction
+does not depend on the rest of the tile beyond the receptive field. Module names are the same for both; `batch`
+adds BatchNorm's running buffers. Under multi-GPU training the batch statistics are per GPU (no SyncBatchNorm).
+
+**Intensity units.** Augmentations run after normalization. With `data.intensity_units: normalized` (the default)
+the additive intensity parameters (`contrast.shift`, `noise.sigma` and `noise.floor`, `bias.sigma`) are in units of
+the normalized input: one unit is the acquisition's robust scale, 0.29-1.32 log units over the training acquisitions
+(median 0.61). With `log` they are in log(I+1) units, as in the zoom survey, and each sample's parameters are divided
+by its acquisition's scale (needs `data.norm: acquisition`). `noise` can also depend on the level (`ref_voxel_um`,
+`per_level`, `floor`) and on darkness (`shot`); see `hwseg.train.augment.noise`.
 
 **Targets** (`src/hwseg/train/targets.py`) are rule-made weak labels, source `program` in the label schema, weighted
 by `hwseg.labels.PseudoLabelPolicy` (0.1) and never used as evaluation truth (docs/labels/DECISION-pseudo-labels.md):
@@ -133,11 +148,22 @@ by `hwseg.labels.PseudoLabelPolicy` (0.1) and never used as evaluation truth (do
 recommendation). The run's `run.json` records the label mix (sources, tools, weights) and the per-acquisition
 statistics. `eval.json` adds, per held-out split, `dense` (agreement with the rule-made targets: **consistency, not
 accuracy**) and `consistency` (no labels: predictions under monotone intensity maps, a bias field and noise, and for
-the same region at levels L and L+1).
+the same region at levels L and L+1). `dense` reports Dice, IoU, balanced accuracy, MCC and PR-AUC with its
+prevalence floor and lift, the number of views per split and level, and 95% intervals from a view-level bootstrap;
+the `cls` report has the same intervals for balanced accuracy, MCC and macro PR-AUC (`ci95`).
+
+- `python -m hwseg.train.reeval RUN_DIR` evaluates a finished run again with the current evaluation code and writes
+  `eval_reeval.json` next to `eval.json`. Overrides that would change the config hash are refused.
+- `python -m hwseg.train.runrecord RUN_DIR ... --out docs/models/runs` copies a run's small records (config,
+  `run.json`, `eval.json`, metrics, ONNX sidecar) into the repository with paths as `${REPO}` / `${HWSEG_WORK}` and
+  without host or node names, so a model card can cite them.
+- `python -m hwseg.train.export` checks parity on real views (the bank's public sample) and a random patch, and fails
+  if the fp32 or fp16 file is outside `PARITY_TOLERANCE` (the sidecar is written first; `--no-check` keeps the files).
 
 ```bash
-# bank shards rebuilt on ORCD are not byte-identical to the committed SHA256SUMS: point at the local checksums
-sbatch -p mit_preemptable,mit_normal_gpu --gres=gpu:a100:1 -c 16 --mem=64G -o "$HWSEG_WORK/logs/%x-%j.out" \
+# bank shards rebuilt on ORCD are not byte-identical to the committed SHA256SUMS: point at the local checksums.
+# --gres=gpu:1 lets either partition take it (A100s are in mit_preemptable only; mit_normal_gpu has L40S/H100/H200)
+sbatch -p mit_preemptable,mit_normal_gpu --gres=gpu:1 -c 16 --mem=64G -o "$HWSEG_WORK/logs/%x-%j.out" \
     train/slurm/train.sbatch configs/unet_baseline.yaml data.sha256sums=$HWSEG_WORK/snapshot-bank/v1/SHA256SUMS \
     train.num_workers=14
 python -m hwseg.train.export "$RUN_DIR"          # unet3d.onnx, unet3d.fp16.onnx, unet3d.onnx.json (parity numbers)
