@@ -243,15 +243,17 @@ def test_ssl_step_loss_decreases_on_the_toy_bank(zbank, tmp_path):
     net = SSL.build(cfg)
     opt = torch.optim.AdamW(net.parameters(), lr=3e-3)
     batches = [SSL.collate([ds[4 * s + k] for k in range(4)]) for s in range(3)]
-    first = None
-    for step in range(30):
+    recon = []
+    for step in range(45):
         loss, terms = SSL.step_loss(net, batches[step % 3], cfg, torch.device("cpu"))
         assert set(terms) == {"recon", "contrast", "xscale_acc", "recon_rel"}
         opt.zero_grad()
         loss.backward()
         opt.step()
-        first = float(terms["recon"].detach()) if first is None else first
-    assert float(terms["recon"].detach()) < 0.5 * first                           # the half-tissue views are easy to fill in
+        recon.append(float(terms["recon"].detach()))
+    # the half-tissue views are easy to fill in: over the same three batches, the loss of the last pass is well below
+    # the first (0.49 here; 0.43-0.65 over other torch and data seeds, and before #12 changed the noise draws, 0.44)
+    assert sum(recon[-3:]) < 0.7 * sum(recon[:3])
 
 
 # ------------------------------------------------------------------------------------------- config and subsets
