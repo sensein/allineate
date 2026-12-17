@@ -272,12 +272,15 @@ def test_truth_must_be_human_and_maps_through_the_hierarchy():
 
 
 def test_accuracy_report_with_nested_grouped_cv_cutoffs():
+    from hwseg import labels as L
     from hwseg.evaluate import accuracy as A
     vs = acc_views(6)
     items = A.truth_from_documents(truth_docs(vs), {v.id: v for v in vs}, "regions")
-    r = A.accuracy(soft_tissue(), items, n_boot=50, outer_k=3, inner_k=2)
+    r = A.accuracy(soft_tissue(), items, n_boot=50, outer_k=3, inner_k=2, min_positives=5)
     s = r["splits"]["gold"]
-    assert r["kind"] == "accuracy" and s["ci_unit"] == "donor" and s["n_clusters"] == 6
+    assert r["kind"] == "accuracy" and s["ci_unit"] == "donor" and s["n_clusters"] == 6 and s["summary"] == "ok"
+    n_pos = sum(bool((it.truth == L.class_id("cortex")).any()) for it in items)       # views with any cortex (tissue)
+    assert 6 < n_pos <= 12 and s["positives"] == {"tissue": {"unit": "views", "n": n_pos}}
     rep = s["report"]
     assert rep["balanced_accuracy"] > 0.95 and rep["mcc"] > 0.9 and set(rep["per_class"]) == {"background", "tissue"}
     assert 0 < rep["prevalence"]["tissue"] < 1 and rep["per_class"]["tissue"]["pr_auc"] > 0.95
@@ -300,7 +303,7 @@ def test_accuracy_applies_cutoffs_tuned_on_a_separate_set():
         v.meta["subject"] = v.meta["donor"] = v.meta["donor"].replace("don", "gold")
     tune = A.truth_from_documents(truth_docs(tune_v), {v.id: v for v in tune_v}, "regions", split="tune")
     gold = A.truth_from_documents(truth_docs(gold_v), {v.id: v for v in gold_v}, "regions")
-    r = A.accuracy(soft_tissue(), gold, tune_items=tune, n_boot=20, outer_k=4, inner_k=3)
+    r = A.accuracy(soft_tissue(), gold, tune_items=tune, n_boot=20, outer_k=4, inner_k=3, min_positives=2)
     assert r["tuning"]["cutoffs"]["tissue"]["status"] == "ok"
     c = r["splits"]["gold"]["cutoffs"]["tissue"]
     assert c["cutoff"] == r["tuning"]["cutoffs"]["tissue"]["final_cutoff"] and c["metrics"]["mcc"] > 0.9
@@ -325,6 +328,179 @@ def test_accuracy_without_annotations_is_reported_as_not_run():
     from hwseg.evaluate import accuracy as A
     r = A.accuracy(soft_tissue(), [])
     assert r["status"] == "not run" and "no annotations" in r["reason"]
+
+
+def one_donor_views(n_acq=4):
+    """Views of one donor (as the held-out subject split): n_acq acquisitions of two levels each."""
+    vs = acc_views(n_acq)
+    for v in vs:
+        v.meta.update(donor="donorX", subject="donorX", acquisition=f"acq{v.meta['acquisition'][-1]}",
+                      edge_x_um=v.meta["edge_x_um"])
+        v.id = v.id.replace("don", "x")
+    return vs
+
+
+def test_accuracy_with_one_donor_resamples_acquisitions_never_views():
+    from hwseg.evaluate import accuracy as A
+    from hwseg.evaluate import report as R
+    vs = one_donor_views(4)
+    items = A.truth_from_documents(truth_docs(vs), {v.id: v for v in vs}, "regions")
+    r = A.accuracy(soft_tissue(), items, n_boot=50, outer_k=3, inner_k=2, min_positives=5)
+    s = r["splits"]["gold"]
+    assert s["ci_unit_requested"] == "donor" and s["ci_unit"] == "acquisition" and s["n_clusters"] == 4
+    assert "acquisitions instead" in s["ci_note"] and s["ci"]["n_clusters"] == 4
+    cut = s["cutoffs"]["tissue"]
+    assert cut["status"] == "ok" and cut["group_unit"] == "acquisition"
+    acq = {v.id: A.group_of(v, "acquisition") for v in vs}
+    assert {g for f in cut["folds"] for g in f["test_groups"]} == set(acq.values())   # folds hold out acquisitions
+    card = R.render_card(R.build(soft_tissue(), R.data_summary(vs, "test"), {"accuracy": r}))
+    assert "accuracy (gold) resamples acquisitions (fewer than 2 donors)" in card and "resamples donors" not in card
+    # one donor and one acquisition: no CI and no nested CV, rather than resampling views
+    one = {v.id for v in vs if acq[v.id] == acq[vs[0].id]}
+    r1 = A.accuracy(soft_tissue(), [it for it in items if it.view.id in one], n_boot=20, min_positives=1)
+    s1 = r1["splits"]["gold"]
+    assert s1["ci_unit"] is None and s1["n_clusters"] == 0 and "no CI" in s1["ci_note"]
+    assert s1["ci"]["metrics"]["balanced_accuracy"]["lo"] is None and s1["ci"]["metrics"]["balanced_accuracy"]["est"] > 0.9
+    assert s1["cutoffs"]["tissue"]["status"] == "not run"
+    assert "no CI" in R.ci_units_text({"families": {"accuracy": r1}})
+    with pytest.raises(ValueError):
+        A.accuracy(soft_tissue(), items, unit="view")
+
+
+def blob_view(vid, donor, n_cells, touching=0, empty=False, tissue="cortex"):
+    """A (4, 32, 48) view with n_cells bright 2x2x2 cubes on a grid; the first ``touching`` pairs share a face.
+    Returns the view, its cell mask and the instance-id volume (one id per cube)."""
+    vol = np.full((4, 32, 48), 4.0, np.float32)
+    inst = np.zeros(vol.shape, np.int64)
+    for i in range(n_cells):
+        y, x = 1 + 4 * (i // 10), 1 + 4 * (i % 10)
+        if i < 2 * touching and i % 2 == 1:
+            x -= 2                                                   # shift onto the previous cube's face
+        vol[1:3, y:y + 2, x:x + 2] = 8.0
+        inst[1:3, y:y + 2, x:x + 2] = i + 1
+    meta = dict(donor=donor, subject=donor, stain="YO", sample="0", acquisition=f"acq-{donor}", tissue=tissue, split="gold")
+    v = V.View(id=vid, volume=vol, voxel_um=(2.0, 2.0, 2.0), origin_um=(0.0, 0.0, 0.0), level=0, meta=meta)
+    return v, inst > 0, inst
+
+
+def cells_model(classes=("background", "nucleus_soma")):
+    def fn(v, sp):
+        p = 1.0 / (1.0 + np.exp(-(v - 6.0) * 3.0))
+        out = [1 - p, p] if len(classes) == 2 else [np.zeros_like(p), 1 - p, p]     # 3 classes: never "background"
+        return np.stack(out).astype(np.float32)
+    return M.EvalModel(fn, list(classes), name="cells", object_classes=["nucleus_soma"])
+
+
+def cell_docs(views_masks):
+    """Instance label documents ("cells" task): one background instance, then one instance per cube."""
+    from hwseg import labels as L
+    docs = []
+    for v, _, inst in views_masks:
+        doc = L.LabelDocument(L.VolumeRef(shape=v.volume.shape, voxel_size_um=v.voxel_um, snapshot_id=v.id))
+        pid = doc.add_provenance("human", date="2026-12-17", annotator="a1")
+        doc.add_label_set("cells", "cells", (4, 32, 48))
+        full = tuple(slice(0, n) for n in v.volume.shape)
+        doc.add_instance("cells", full, "background", pid)
+        for i in range(1, int(inst.max()) + 1):
+            doc.add_instance("cells", full, "nucleus_soma", pid, mask=inst == i)
+        docs.append(doc)
+    return docs
+
+
+def test_min_positives_counts_instances_for_cells_and_views_for_regions():
+    from hwseg import labels as L
+    from hwseg.evaluate import accuracy as A
+    # regions: at most 12 positive views < 30 -> no single-number summary, per-class numbers only, in the split and strata
+    vs = acc_views(6)
+    items = A.truth_from_documents(truth_docs(vs), {v.id: v for v in vs}, "regions")
+    n_pos = sum(bool((it.truth == L.class_id("cortex")).any()) for it in items)
+    s = A.accuracy(soft_tissue(), items, n_boot=20, outer_k=3, inner_k=2)["splits"]["gold"]
+    assert s["summary"] == "below minimum" and s["below_minimum"] == ["tissue"] and f"{n_pos} views" in s["summary_note"]
+    assert "balanced_accuracy" not in s["report"] and "mcc" not in s["report"] and "balanced_accuracy" not in s["ci"]["metrics"]
+    assert s["report"]["per_class"]["tissue"]["recall"] > 0.9
+    assert all(e["summary"] == "below minimum" and "balanced_accuracy" not in e and "per_class" in e for e in s["strata"].values())
+    # cells: 35 instances in 2 views reach 30; two touching cubes are 2 instances by id but 1 connected component
+    vm = [blob_view("c0", "d0", 20, touching=1), blob_view("c1", "d1", 15)]
+    by = {v.id: v for v, _, _ in vm}
+    cells = A.truth_from_documents(cell_docs(vm), by, "cells")
+    assert cells[0].instances is not None and int(cells[0].instances.max()) == 21          # background instance + 20
+    s = A.accuracy(cells_model(), cells, n_boot=20)["splits"]["gold"]
+    assert s["positives"] == {"nucleus_soma": {"unit": "instances", "n": 35}} and s["summary"] == "ok"
+    assert s["report"]["mcc"] > 0.95
+    no_ids = [A.TruthItem(it.view, it.truth, it.split, it.source) for it in cells]          # components fallback
+    s2 = A.accuracy(cells_model(), no_ids, n_boot=20)["splits"]["gold"]
+    assert s2["positives"]["nucleus_soma"]["n"] == 34
+    assert A.accuracy(cells_model(), cells, n_boot=20, min_positives=36)["splits"]["gold"]["summary"] == "below minimum"
+
+
+def test_empty_views_report_false_positives():
+    from hwseg.evaluate import accuracy as A
+    vm = [blob_view("c0", "d0", 20), blob_view("c1", "d1", 15)]
+    ev, _, _ = blob_view("e0", "d2", 3, tissue="empty")               # bright spots the truth calls background
+    by = {v.id: v for v, _, _ in vm} | {ev.id: ev}
+    cells = A.truth_from_documents(cell_docs(vm), by, "cells")
+    empty = A.truth_from_documents(cell_docs([(ev, None, np.zeros(ev.volume.shape, np.int64))]), by, "cells")
+    s = A.accuracy(cells_model(), cells + empty, n_boot=20)["splits"]["gold"]
+    st = s["strata"]["YO | fine 0-1 | empty"]
+    assert st["summary"] == "no positives" and st["positives"]["nucleus_soma"]["n"] == 0 and "balanced_accuracy" not in st
+    n_fp, n = 3 * 8, ev.volume.size
+    assert st["false_positives"]["foreground_fp_rate"] == pytest.approx(n_fp / n)
+    assert st["false_positives"]["views_with_fp"] == 1 and st["absent_class_predicted_fraction"]["nucleus_soma"] == pytest.approx(n_fp / n)
+    assert s["false_positives"]["views_with_fp"] == 1 and s["ci"]["metrics"]["foreground_fp_rate"]["est"] > 0
+    assert s["strata"]["YO | fine 0-1 | cortex"]["false_positives"]["foreground_fp_rate"] == 0.0
+
+
+def test_all_background_classes_count_as_background():
+    from hwseg.evaluate import accuracy as A
+    vm = [blob_view("c0", "d0", 20), blob_view("c1", "d1", 15)]
+    cells = A.truth_from_documents(cell_docs(vm), {v.id: v for v, _, _ in vm}, "cells")
+    m = cells_model(("background", "empty", "nucleus_soma"))           # predicts "empty", never "background"
+    assert m.background == ["background", "empty"]
+    r = A.accuracy(m, cells, n_boot=20)
+    s = r["splits"]["gold"]
+    assert r["settings"]["merged_background"] == ["empty"] and list(s["report"]["per_class"]) == ["background", "nucleus_soma"]
+    assert s["report"]["per_class"]["background"]["recall"] == 1.0 and s["false_positives"]["foreground_fp_rate"] == 0.0
+
+
+def test_undefined_mcc_is_null_in_both_multiclass_and_binary_metrics():
+    from hwseg.evaluate import accuracy as A
+    assert A.cm_metrics([[90, 10], [0, 0]])["mcc"] is None               # truth has one class: MCC undefined, not 0
+    assert A.cm_metrics([[100, 0], [0, 0]])["mcc"] is None               # perfect on one class: still undefined
+    assert A.cm_metrics([[50, 0], [0, 50]])["mcc"] == pytest.approx(1.0)
+    assert math.isnan(float(A.binary_metrics(np.array([0.0, 0.0, 0.0, 100.0]))["mcc"]))
+    assert A.mcc_or_none([[40, 10], [10, 40]]) == pytest.approx(0.6)
+
+
+def test_tuning_set_must_not_share_donors_or_views_with_the_evaluated_items(tmp_path):
+    from hwseg import labels as L
+    from hwseg.evaluate import accuracy as A
+    from hwseg.evaluate.__main__ import main
+    vs = acc_views(4)
+    items = A.truth_from_documents(truth_docs(vs), {v.id: v for v in vs}, "regions")
+    gold, tune = items[:4], items[4:]                                  # donors 0-1 vs 2-3: disjoint
+    assert A.accuracy(soft_tissue(), gold, tune_items=tune, n_boot=10, min_positives=1)["status"] == "ok"
+    with pytest.raises(ValueError, match="shared donor"):
+        A.accuracy(soft_tissue(), gold, tune_items=items[3:], n_boot=10)    # donor 1 on both sides
+    with pytest.raises(ValueError, match="shared view"):
+        A.accuracy(soft_tissue(), gold, tune_items=items[:1] + tune, n_boot=10)
+    d = tmp_path / "docs"
+    syn = V.synthetic_stack(levels=(0, 1), seed=0, subject="syn0", center_um=(1000.0, 5000.0, 5000.0), edge_offset_um=-100.0)
+    for v in syn:
+        v.meta["edge_x_um"] = 4900.0
+    for doc in truth_docs(syn):
+        L.write_store(doc, d / doc.volume.snapshot_id)
+    with pytest.raises(SystemExit, match="overlaps"):
+        main(["run", "--model", "builtin:otsu-tissue", "--synthetic", "2", "--levels", "0-1", "--families", "accuracy",
+              "--truth", str(d), "--tune-truth", str(d), "--out", str(tmp_path / "rep")])
+
+
+def test_macro_pr_auc_ci_is_marked_as_binned():
+    from hwseg.evaluate import accuracy as A
+    vs = acc_views(6)
+    items = A.truth_from_documents(truth_docs(vs), {v.id: v for v in vs}, "regions")
+    c = A.accuracy(soft_tissue(), items, n_boot=20, outer_k=3, inner_k=2, min_positives=5)["splits"]["gold"]["ci"]["metrics"]
+    m = c["macro_pr_auc"]
+    assert m["est"] is not None and m["binned_est"] == pytest.approx(m["est"], abs=0.02) and "bin" in m["note"]
 
 
 def test_bootstrap_shortcuts_match_the_train_metrics_definitions():
@@ -466,6 +642,25 @@ def test_cli_writes_a_self_contained_report_and_card(tmp_path):
     assert (tmp_path / "again" / "report.html").read_text() == html
 
 
+def test_report_has_no_host_name_and_no_absolute_paths(tmp_path):
+    import json
+    import socket
+
+    from hwseg.evaluate import report as R
+    from hwseg.evaluate.__main__ import main
+    out = tmp_path / "deep" / "rep"
+    assert main(["run", "--model", "builtin:otsu-tissue", "--public-sample", str(V.PUBLIC_SAMPLE), "--levels", "0-1",
+                 "--n-boot", "10", "--families", "scale", "--out", str(out)]) == 0
+    text = (out / "report.json").read_text() + (out / "report.html").read_text() + (out / "card-section.md").read_text()
+    rep = json.loads((out / "report.json").read_text())
+    assert "host" not in rep["provenance"] and "argv" not in rep["provenance"]
+    assert socket.gethostname() not in text and str(tmp_path) not in text and V.ROOT not in text
+    assert rep["settings"]["out"] == ".../deep/rep" and rep["settings"]["public_sample"] == "bank-manifests/v1/public-sample.npz"
+    assert rep["data"]["files"]["public_sample"]["path"] == "bank-manifests/v1/public-sample.npz"
+    assert R.scrub_paths({"a": ["torch-run:/x/y/run", "p01/p99", "http://www.w3.org/2000/svg"]}) == \
+        {"a": ["torch-run:.../y/run", "p01/p99", "http://www.w3.org/2000/svg"]}
+
+
 def test_gate_content_feeds_scripts_model_gates_report(tmp_path):
     import importlib.util
     import json
@@ -508,7 +703,7 @@ def test_cli_accuracy_from_label_document_directories(tmp_path):
         L.write_store(d, gold / d.volume.snapshot_id)
     out = tmp_path / "rep"
     assert main(["run", "--model", "builtin:otsu-tissue", "--synthetic", "3", "--levels", "0-1", "--n-boot", "20",
-                 "--families", "accuracy", "--truth", str(gold), "--out", str(out)]) == 0
+                 "--families", "accuracy", "--truth", str(gold), "--min-positives", "3", "--out", str(out)]) == 0
     rep = json.loads((out / "report.json").read_text())
     acc = rep["families"]["accuracy"]
     assert acc["status"] == "ok" and acc["truth"]["n_items"] == 6 and len(acc["truth"]["sources"][0]["content_hash"]) == 64

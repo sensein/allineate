@@ -119,8 +119,11 @@ def cmd_run(a):
         by = {v.id: v for v in views}
         items = A.truth_from_documents(_docs(a.truth), by, a.truth_set, split=a.truth_split) if a.truth else []
         tune = A.truth_from_documents(_docs(a.tune_truth), by, a.truth_set, split="tune") if a.tune_truth else None
-        fam["accuracy"] = A.accuracy(model, items, tune_items=tune, class_map=_map(a.truth_class_map), objective=a.objective,
-                                     unit=a.accuracy_ci_unit, n_boot=a.n_boot, seed=a.seed)
+        try:
+            fam["accuracy"] = A.accuracy(model, items, tune_items=tune, class_map=_map(a.truth_class_map), objective=a.objective,
+                                         unit=a.accuracy_ci_unit, n_boot=a.n_boot, min_positives=a.min_positives, seed=a.seed)
+        except ValueError as e:                            # e.g. the tuning set overlaps the evaluated items
+            sys.exit(f"accuracy: {e}")
         print("accuracy:", fam["accuracy"]["status"], flush=True)
     fam["overview"] = K.overview(run, views, **kw)
     settings = {k: v for k, v in vars(a).items() if k != "func"}
@@ -192,7 +195,10 @@ def parser():
     r.add_argument("--truth-class-map", default="", help="truth=model class pairs")
     r.add_argument("--objective", default="mcc", choices=A.OBJECTIVES)
     r.add_argument("--ci-unit", default="acquisition", choices=("acquisition", "donor", "subject", "view"))
-    r.add_argument("--accuracy-ci-unit", default="donor", choices=("acquisition", "donor", "subject", "view"))
+    r.add_argument("--accuracy-ci-unit", default="donor", choices=A.CI_UNITS,
+                   help="what accuracy CIs resample (falls back to acquisition with fewer than 2; never views)")
+    r.add_argument("--min-positives", type=int, default=30,
+                   help="positives (instances or views) per foreground class needed to summarize a split or stratum")
     r.add_argument("--n-boot", type=int, default=1000)
     r.add_argument("--seed", type=int, default=0)
     r.add_argument("--registry", help="registry.json for gate thresholds (default demo/models/registry.json)")

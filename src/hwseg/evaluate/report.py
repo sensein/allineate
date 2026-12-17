@@ -24,7 +24,7 @@ import json
 import math
 import os
 import platform
-import socket
+import re
 import subprocess
 import sys
 
@@ -59,7 +59,9 @@ def clean(x):
     return x
 
 
-def provenance(argv=None) -> dict:
+def provenance() -> dict:
+    """Commit, time, Slurm job and package versions. No host name and no command line: reports get shared, and the
+    settings already hold every option (with paths made relative by :func:`scrub_paths`)."""
     def git(*a):
         try:
             return subprocess.run(["git", "-C", ROOT, *a], capture_output=True, text=True, timeout=20).stdout.strip()
@@ -73,8 +75,34 @@ def provenance(argv=None) -> dict:
             versions[mod] = getattr(m, "__version__", "?")
     return dict(git_commit=git("rev-parse", "HEAD") or None, git_dirty=bool(git("status", "--porcelain")),
                 time=_dt.datetime.now(_dt.UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
-                host=socket.gethostname(), argv=list(argv if argv is not None else sys.argv),
-                slurm_job=os.environ.get("SLURM_JOB_ID"), versions=versions)
+                command="python -m hwseg.evaluate", slurm_job=os.environ.get("SLURM_JOB_ID"), versions=versions)
+
+
+# an absolute path inside a string: at the start, or after a space, ':', '=', quote, comma or '(' (so 'p01/p99',
+# 'um/px' and URLs are left alone), with at least two segments
+_ABS_PATH = re.compile(r"(?<![\w.~$/)\]])/(?:[^\s:,;'\"()\[\]{}<>|/]+/)+[^\s:,;'\"()\[\]{}<>|/]*")
+
+
+def rel_path(p: str) -> str:
+    """A shareable form of an absolute path: relative to the repository, else ``$HWSEG_WORK/...``, else ``~/...``,
+    else ``.../`` and its last two components."""
+    p = os.path.normpath(p)
+    for base, label in ((ROOT, None), (os.environ.get("HWSEG_WORK"), "$HWSEG_WORK"), (os.path.expanduser("~"), "~")):
+        if base and (p == base or p.startswith(base.rstrip("/") + "/")):
+            r = os.path.relpath(p, base)
+            return r if label is None else f"{label}/{r}"
+    return ".../" + "/".join(p.split("/")[-2:])
+
+
+def scrub_paths(x):
+    """Copy of a JSON-ready object with every absolute path in its strings replaced by :func:`rel_path`."""
+    if isinstance(x, dict):
+        return {k: scrub_paths(v) for k, v in x.items()}
+    if isinstance(x, list):
+        return [scrub_paths(v) for v in x]
+    if isinstance(x, str):
+        return _ABS_PATH.sub(lambda m: rel_path(m.group(0)), x)
+    return x
 
 
 def sha256_file(path) -> str | None:
@@ -94,8 +122,8 @@ def data_summary(views, source, files=None) -> dict:
     from .views import zoom_stacks
     m = [v.meta for v in views]
     stacks = [s for s in zoom_stacks(views) if len(s["levels"]) > 1]
-    return dict(source=source, files={k: dict(path=os.path.relpath(p, ROOT) if p.startswith(ROOT) else p, sha256=sha256_file(p))
-                                      for k, p in (files or {}).items() if p},
+    return dict(source=source, files={k: dict(path=rel_path(os.path.abspath(p)), sha256=sha256_file(p))
+                                      for k, p in (files or {}).items() if isinstance(p, str)},
                 n_views=len(views), n_stacks=len(stacks), n_acquisitions=len({v.group("acquisition") for v in views}),
                 n_donors=len({v.group("donor") for v in views}),
                 splits=dict(Counter(str(x.get("split")) for x in m)), stains=dict(Counter(str(x.get("stain")) for x in m)),
@@ -103,11 +131,11 @@ def data_summary(views, source, files=None) -> dict:
                 train_views=sum(x.get("split") == "train" for x in m))
 
 
-def build(model, data, families, settings=None, argv=None, notes=()) -> dict:
+def build(model, data, families, settings=None, notes=()) -> dict:
     rep = dict(schema=SCHEMA, schema_version=SCHEMA_VERSION, model=model.describe(), data=data,
-               settings=settings or {}, families=families, provenance=provenance(argv),
+               settings=settings or {}, families=families, provenance=provenance(),
                consistency_note=CONSISTENCY_NOTE, notes=list(notes) + default_notes(data, families))
-    return clean(rep)
+    return scrub_paths(clean(rep))
 
 
 def default_notes(data, families) -> list[str]:
@@ -168,12 +196,33 @@ def ci(s, nd=3):
     if not s or s.get("est") is None:
         return "-"
     if s.get("lo") is None:
-        return f"{fmt(s['est'], nd)} (no CI: {s.get('n_clusters', 0)} cluster)"
+        n = s.get("n_clusters")
+        return f"{fmt(s['est'], nd)} (no CI{': ' + _clusters(n) if n else ''})"
     return f"{fmt(s['est'], nd)} [{fmt(s['lo'], nd)}, {fmt(s['hi'], nd)}]"
 
 
 def _clusters(n):
     return f"{n} cluster{'s' if n != 1 else ''}"
+
+
+def ci_units_text(report) -> str:
+    """One sentence naming what the intervals actually resample, read from the families (consistency settings and,
+    for accuracy, the unit each split used after any fallback)."""
+    f = report["families"]
+    cons = sorted({x["settings"]["ci_unit"] for k, x in f.items()
+                   if k not in ("accuracy", "overview") and x.get("status") == "ok" and x.get("settings", {}).get("ci_unit")})
+    parts = []
+    if cons:
+        parts.append("consistency families resample " + " / ".join(f"{u}s" for u in cons))
+    acc = f.get("accuracy", {})
+    if acc.get("status") == "ok":
+        for name, s in acc["splits"].items():
+            u, req = s.get("ci_unit"), s.get("ci_unit_requested", s.get("ci_unit"))
+            parts.append(f"accuracy ({name}) has no CI (fewer than 2 {req}s and 2 acquisitions)" if u is None else
+                         f"accuracy ({name}) resamples {u}s" + (f" (fewer than 2 {req}s)" if u != req else ""))
+    if not parts:
+        return "No bootstrap intervals."
+    return "Intervals are 95 % bootstrap CIs over whole clusters, not voxels: " + "; ".join(parts) + "."
 
 
 def headline(report) -> list[dict]:
@@ -249,7 +298,7 @@ def render_card(report) -> str:
          f"Harness `{report['schema']}` {report['schema_version']}, commit `{commit}`, {p['time']}. "
          f"Data: {d['source']}; {d['n_views']} views ({', '.join(f'{k} {v}' for k, v in d['splits'].items())}), "
          f"{d['n_stacks']} zoom stacks, {d['n_acquisitions']} acquisitions, {d['n_donors']} donor{'s' if d['n_donors'] != 1 else ''}. "
-         "Intervals are 95 % bootstrap CIs over acquisitions (accuracy: donors), not voxels.", "",
+         f"{ci_units_text(report)}", "",
          "### Consistency, not accuracy", "", report["consistency_note"], ""]
     rows = headline(report)
     if rows:
@@ -265,17 +314,32 @@ def render_card(report) -> str:
     if acc.get("status") != "ok":
         L.append(f"Not run: {acc.get('reason', 'the family was not requested')}.")
     else:
-        L += ["| split | items (clusters) | balanced accuracy | macro-F1 | MCC | macro PR-AUC (floor) |", "|---|---|---|---|---|---|"]
+        L += ["| split | items (clusters) | balanced accuracy | macro-F1 | MCC | macro PR-AUC (floor) | foreground FP rate on background |",
+              "|---|---|---|---|---|---|---|"]
         for name, s in acc["splits"].items():
             if s.get("status") == "not run":
-                L.append(f"| {name} | {s['n_items']} | not run: {s['reason']} | | | |")
+                L.append(f"| {name} | {s['n_items']} | not run: {s['reason']} | | | | |")
                 continue
             c, r = s["ci"]["metrics"], s["report"]
-            L.append(f"| {name} | {s['n_items']} ({s['n_clusters']} {s['ci_unit']}) | {ci(c['balanced_accuracy'])} | "
-                     f"{ci(c['macro_f1'])} | {ci(c['mcc'])} | {ci(c.get('macro_pr_auc'))} ({fmt(r.get('macro_pr_auc_floor'))}) |")
+            fp = ci(c.get("foreground_fp_rate"), 4)
+            n = f"{s['n_items']} ({s['n_clusters']} {s['ci_unit']}s)" if s.get("ci_unit") else f"{s['n_items']} (no CI)"
+            if s.get("summary", "ok") != "ok":
+                L.append(f"| {name} | {n} | {s.get('summary_note', s['summary'])} | | | | {fp} |")
+                continue
+            L.append(f"| {name} | {n} | {ci(c['balanced_accuracy'])} | {ci(c['macro_f1'])} | {ci(c['mcc'])} | "
+                     f"{ci(c.get('macro_pr_auc'))} ({fmt(r.get('macro_pr_auc_floor'))}) | {fp} |")
         L.append("")
-        L.append(f"Cutoffs: objective `{acc['settings']['objective']}`, chosen by nested group-wise CV "
+        for name, s in acc["splits"].items():
+            if s.get("ci_note"):
+                L.append(f"- {name}: {s['ci_note']}.")
+            st = [v.get("summary", "ok") for v in (s.get("strata") or {}).values()]
+            if st:
+                L.append(f"- {name}: {len(st)} strata; {st.count('ok')} summarized, {st.count('below minimum')} below "
+                         f"{acc['settings']['min_positives']} positives (per-class numbers only), {st.count('no positives')} "
+                         "with no positives (false positives only).")
+        L.append(f"- Cutoffs: objective `{acc['settings']['objective']}`, chosen by nested group-wise CV "
                  f"({'on a separate tuning set' if acc.get('tuning') else 'within each split, outer-fold numbers only'}).")
+        L.append("- Macro PR-AUC: exact estimate; its CI comes from binned scores and can sit slightly off it.")
     L += ["", "### Limits of this evaluation", ""] + [f"- {n}" for n in report.get("notes", [])]
     L += ["", "Full report: `report.html` / `report.json` next to this file.", ""]
     return "\n".join(L)
@@ -462,11 +526,27 @@ def _strata_html(st):
     return "".join(out)
 
 
+def _fp_text(fp):
+    if not fp:
+        return "-"
+    return (f"{fmt(fp['foreground_fp_rate'], 4)} of {fp['background_voxels']} background voxels; "
+            f"{fp['views_with_fp']} of {fp['n_views']} views with any")
+
+
+def _positives_text(pos):
+    return ", ".join(f"{c} {v['n']} {v['unit']}" for c, v in (pos or {}).items()) or "-"
+
+
 def _accuracy_html(acc):
     if acc.get("status") != "ok":
         return f"<p>Not run: {_e(acc.get('reason'))}</p>"
+    st = acc["settings"]
     out = [f"<p>Truth: {acc['truth']['n_items']} label documents (human / consensus only). Objective for cutoffs: "
-           f"<code>{_e(acc['settings']['objective'])}</code>.</p>"]
+           f"<code>{_e(st['objective'])}</code>. A split or stratum is summarized as a single number only when every "
+           f"foreground class has at least {st['min_positives']} positives (instances for cells and vessels, views for "
+           "regions and layers); otherwise it gets per-class numbers only.</p>"]
+    if st.get("merged_background"):
+        out.append(f"<p class='note'>Background classes merged for evaluation: {_e(', '.join(st['merged_background']))}.</p>")
     if acc["truth"].get("excluded_voxels_by_class_id"):
         out.append(f"<p class='note'>Voxels of truth classes the model does not predict (excluded): "
                    f"{_e(acc['truth']['excluded_voxels_by_class_id'])}</p>")
@@ -476,14 +556,25 @@ def _accuracy_html(acc):
             out.append(f"<p>Not run: {_e(s['reason'])}</p>")
             continue
         r, c = s["report"], s["ci"]["metrics"]
-        out.append(f"<p>{s['n_items']} views, {s['n_voxels']} evaluated voxels, CI over {s['n_clusters']} {_e(s['ci_unit'])}"
-                   f"{'s' if s['n_clusters'] != 1 else ''}. Classes with fewer than {acc['settings']['min_positives']} "
-                   f"positives: {_e(', '.join(s['small_classes']) or 'none')}.</p>")
-        out.append(_table(["quantity", "value [95 % CI]", "floor"],
-                          [["balanced accuracy", ci(c["balanced_accuracy"]), fmt(r["chance_balanced_accuracy"])],
-                           ["macro-F1", ci(c["macro_f1"]), "-"], ["MCC", ci(c["mcc"]), "0"],
-                           ["macro PR-AUC", ci(c.get("macro_pr_auc")), fmt(r.get("macro_pr_auc_floor"))],
-                           ["accuracy", fmt(r["accuracy"]), fmt(r["majority_accuracy"])]]))
+        unit = f"CI over {s['n_clusters']} {_e(s['ci_unit'])}{'s' if s['n_clusters'] != 1 else ''}" if s.get("ci_unit") else "no CI"
+        out.append(f"<p>{s['n_items']} views, {s['n_voxels']} evaluated voxels, {unit}"
+                   f"{'. ' + _e(s['ci_note']) if s.get('ci_note') else ''}. Positives: {_e(_positives_text(s.get('positives')))}.</p>")
+        rows = []
+        if s.get("summary", "ok") == "ok":
+            rows += [["balanced accuracy", ci(c["balanced_accuracy"]), fmt(r["chance_balanced_accuracy"])],
+                     ["macro-F1", ci(c["macro_f1"]), "-"], ["MCC", ci(c["mcc"]), "0"]]
+            if "macro_pr_auc" in c:
+                rows.append(["macro PR-AUC (CI from binned scores)", ci(c["macro_pr_auc"]), fmt(r.get("macro_pr_auc_floor"))])
+            rows.append(["accuracy", fmt(r["accuracy"]), fmt(r["majority_accuracy"])])
+        else:
+            out.append(f"<div class='callout'>{_e(s.get('summary_note'))}.</div>")
+        if "foreground_fp_rate" in c:
+            rows.append(["foreground false-positive rate on background voxels", ci(c["foreground_fp_rate"], 4), "0"])
+        if rows:
+            out.append(_table(["quantity", "value [95 % CI]", "floor"], rows))
+        if s.get("false_positives"):
+            out.append(f"<p class='note'>False positives: {_e(_fp_text(s['false_positives']))}; predicted foreground "
+                       f"fraction {fmt(s['false_positives']['predicted_foreground_fraction'], 4)}.</p>")
         out.append(_report_table(r))
         if s.get("per_class_overlap"):
             out.append(_table(["class", "IoU", "MCC (one vs rest)"], [[c, fmt(o["iou"]), fmt(o["mcc_one_vs_rest"])]
@@ -505,10 +596,15 @@ def _accuracy_html(acc):
                                  cr["how"], fmt(m["mcc"]), fmt(m["f1"]), fmt(m["balanced_accuracy"])])
             out.append(_table(["class", "cutoff", "how", "MCC", "F1", "balanced accuracy"], rows))
         if s.get("strata"):
+            rows = []
+            for k, v in s["strata"].items():
+                ok = v.get("summary", "ok") == "ok"
+                rows.append([k, v["n_items"], v["n_voxels"], v.get("summary", "ok"), fmt(v.get("balanced_accuracy")) if ok else "-",
+                             fmt(v.get("macro_f1")) if ok else "-", fmt(v.get("mcc")) if ok else "-",
+                             _positives_text(v.get("positives")), _fp_text(v.get("false_positives"))])
             out.append("<details><summary>per stratum</summary>" + _table(
-                ["stratum", "views", "voxels", "balanced accuracy", "macro-F1", "MCC", "small classes"],
-                [[k, v["n_items"], v["n_voxels"], fmt(v["balanced_accuracy"]), fmt(v["macro_f1"]), fmt(v["mcc"]), ", ".join(v["small"])]
-                 for k, v in s["strata"].items()]) + "</details>")
+                ["stratum", "views", "voxels", "summary", "balanced accuracy", "macro-F1", "MCC", "positives",
+                 "foreground FP on background"], rows) + "</details>")
     return "".join(out)
 
 
@@ -530,8 +626,8 @@ def render_html(report) -> str:
     title = f"Evaluation report: {m['name']}"
     body = [f"<h1>{_e(title)}</h1>",
             f"<p class='sub'>{_e(report['schema'])} {_e(report['schema_version'])} &middot; commit "
-            f"{_e((p.get('git_commit') or 'unknown')[:10])}{' (dirty)' if p.get('git_dirty') else ''} &middot; {_e(p['time'])} &middot; "
-            f"{_e(p['host'])}</p>",
+            f"{_e((p.get('git_commit') or 'unknown')[:10])}{' (dirty)' if p.get('git_dirty') else ''} &middot; {_e(p['time'])}</p>",
+            f"<p class='sub'>{_e(ci_units_text(report))}</p>",
             _table(["model", "classes", "foreground", "object classes"],
                    [[m["name"], ", ".join(m["classes"]), ", ".join(m["foreground"]), ", ".join(m["object_classes"]) or "-"]]),
             f"<p>Data: {_e(d['source'])}; {d['n_views']} views, {d['n_stacks']} zoom stacks, {d['n_acquisitions']} acquisitions, "

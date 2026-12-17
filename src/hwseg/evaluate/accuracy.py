@@ -5,20 +5,32 @@ read with ``evaluation_labels(..., strict=True)``, which raises if a pseudo or p
 docs/labels/DECISION-pseudo-labels.md). Voxels that are unlabeled, ``unknown`` or ``ignore`` are not evaluated.
 
 Truth class ids are mapped to the model's classes by name, then up the class hierarchy (a ``layer_3`` voxel counts as
-``cortex``, then ``tissue``, for a model without layers); ``background`` maps to the model's first background class.
-Classes that do not map are excluded and counted.
+``cortex``, then ``tissue``, for a model without layers); ``background`` maps to the model's background. A model with
+several background classes (``background``, ``empty``, ...) is evaluated with them merged into one: predicting any of
+them on a background voxel is correct. Classes that do not map are excluded and counted.
 
 Reported per evaluation split (``gold``, ``heldout_subject``, ...; never pooled):
 
 - the imbalance-aware report of ``hwseg.train.metrics.classification_report`` on argmax labels (prevalence, floors and
   lift, balanced accuracy, macro-F1, per-class precision / recall / F1 (= Dice) / PR-AUC, multiclass MCC, confusion
-  matrix), plus per-class IoU and one-vs-rest MCC;
-- cluster-bootstrap 95 % CIs of the headline numbers, resampling donors (or the requested unit) - never voxels;
-- the same report per stratum (stain x level band x tissue) with a flag where a class has fewer than 30 positives;
+  matrix), plus per-class IoU and one-vs-rest MCC. MCC is undefined when the truth or the prediction is constant: it is
+  then null in the JSON (NaN in ``binary_metrics``), never 0;
+- positives per foreground class, counted as QA.md asks: instances (distinct instance ids of cells and vessel
+  segments, or connected components when the truth has no instance ids) or views (regions, layers). A split or stratum
+  where a foreground class has fewer than ``min_positives`` (30) positives is not summarized as a single number: it
+  gets per-class numbers only. One with no foreground positives at all (empty views) is reported by its false
+  positives;
+- false positives on background: the share of truth-background voxels predicted as foreground, the predicted
+  foreground fraction, and the number of views with any false-positive voxel, overall and per stratum;
+- cluster-bootstrap 95 % CIs of the headline numbers, resampling donors (or the requested unit). With fewer than two
+  donors the CI falls back to acquisitions, and with fewer than two acquisitions there is no CI; it never resamples
+  views or voxels, which are not independent;
+- the same per stratum (stain x level band x tissue);
 - per-class probability cutoffs (one class vs the rest) chosen by **nested, subject-grouped cross-validation** with
   the objective declared up front: chosen on a separate tuning set when one is given (then applied unchanged to the
-  evaluation split), otherwise estimated within the split by nested CV (outer-fold numbers only). Cutoffs are never
-  chosen on the gold set and then reported on it.
+  evaluation split), otherwise estimated within the split by nested CV (outer-fold numbers only). Folds hold out whole
+  donors, or whole acquisitions when there are fewer than 3 donors. Cutoffs are never chosen on the gold set and then
+  reported on it, and the tuning set must share no donor and no view with the evaluated items (checked; it raises).
 """
 from __future__ import annotations
 
@@ -30,8 +42,12 @@ import numpy as np
 from . import stats as ST
 
 OBJECTIVES = ("mcc", "f1", "balanced_accuracy")
+CI_UNITS = ("donor", "subject", "acquisition")      # never "view": views of one acquisition are not independent
 LEVEL_BANDS = {0: "fine 0-1", 1: "fine 0-1", 2: "mid 2-3", 3: "mid 2-3", 4: "coarse 4-6", 5: "coarse 4-6",
                6: "coarse 4-6"}
+# single-number summaries of a classification_report, withheld where a class has too few positives
+SUMMARY_KEYS = ("accuracy", "majority_accuracy", "accuracy_lift", "balanced_accuracy", "chance_balanced_accuracy",
+                "balanced_accuracy_lift", "macro_f1", "mcc", "macro_pr_auc", "macro_pr_auc_floor")
 
 
 @dataclass
@@ -40,6 +56,7 @@ class TruthItem:
     truth: np.ndarray                  # (z, y, x) hwseg.labels class ids; 0 = not evaluated
     split: str = "gold"
     source: dict = field(default_factory=dict)
+    instances: np.ndarray | None = None  # (z, y, x) instance ids for instance label sets (0 = none / not evaluated)
 
 
 def truth_from_documents(docs, views_by_id, set_name, split="gold", strict=True) -> list[TruthItem]:
@@ -57,14 +74,75 @@ def truth_from_documents(docs, views_by_id, set_name, split="gold", strict=True)
         if tuple(doc.volume.shape) != tuple(v.volume.shape):
             raise ValueError(f"label document {doc.doc_id}: shape {doc.volume.shape} != view {v.volume.shape}")
         lab = evaluation_labels(doc, set_name, strict=strict)
+        inst = None
+        if doc.label_sets[set_name].kind == "instance":
+            inst = np.asarray(doc.label_sets[set_name].labels.get(None), np.int64)
+            inst[lab == 0] = 0
         ver = doc.version or {}
         out.append(TruthItem(v, lab, split, dict(doc_id=doc.doc_id, content_hash=doc.content_hash(), set=set_name,
-                                                  version=ver.get("number"), committed=ver.get("content_hash"))))
+                                                  version=ver.get("number"), committed=ver.get("content_hash")), inst))
     return out
 
 
+def group_of(view, unit):
+    """The view's cluster label for ``unit`` from its metadata, or None when the metadata lacks it (unlike
+    ``View.group``, never the view id: a missing donor must not silently turn into one cluster per view)."""
+    m = view.meta
+    if unit == "donor":
+        g = m.get("donor") or m.get("subject")
+    elif unit == "subject":
+        g = m.get("subject")
+    elif unit == "acquisition":
+        keys = [m.get(k) for k in ("subject", "stain", "sample", "acquisition")]
+        g = "|".join(str(k) for k in keys) if any(keys) else None
+    else:
+        raise ValueError(f"group unit {unit!r}: accuracy resamples one of {CI_UNITS}")
+    return None if g is None or g == "" else str(g)
+
+
+def choose_groups(views, unit, min_groups):
+    """(unit used, group labels) for resampling or group-wise folds: the requested unit if the views hold at least
+    ``min_groups`` of it, else acquisitions, else (None, None). Never views."""
+    for u in dict.fromkeys([unit, "acquisition"]):
+        g = [group_of(v, u) for v in views]
+        if all(x is not None for x in g) and len(set(g)) >= min_groups:
+            return u, g
+    return None, None
+
+
+def check_disjoint(items, tune_items):
+    """Raise if the tuning items share a view or a donor with the evaluated items (QA.md: cutoffs are chosen on
+    validation data, never on the data they are reported on), or if donors are unknown so this cannot be checked."""
+    ev_v, tu_v = {it.view.id for it in items}, {it.view.id for it in tune_items}
+    ev_d, tu_d = [group_of(it.view, "donor") for it in items], [group_of(it.view, "donor") for it in tune_items]
+    if None in ev_d or None in tu_d:
+        raise ValueError("tuning / evaluation disjointness cannot be checked: some views have no donor or subject")
+    shared_v, shared_d = sorted(ev_v & tu_v), sorted(set(ev_d) & set(tu_d))
+    if shared_v or shared_d:
+        raise ValueError(f"the tuning set overlaps the evaluated items: {len(shared_v)} shared view(s) {shared_v[:5]}, "
+                         f"{len(shared_d)} shared donor(s) {shared_d[:5]}; tune cutoffs on other donors")
+
+
+def eval_classes(model):
+    """(evaluation class names, model class index -> evaluation class index): the model's classes with every
+    background class merged into the first one."""
+    bg = [model.classes.index(b) for b in model.background]
+    names, col = [], []
+    for i, c in enumerate(model.classes):
+        if i in bg[1:]:
+            col.append(None)
+        else:
+            col.append(len(names))
+            names.append(c)
+    for i in bg[1:]:
+        col[i] = col[bg[0]]
+    return names, np.asarray(col, np.int64)
+
+
 def class_lut(model, class_map=None):
-    """{truth class id: model class index} by name, class_map ({truth name: model class}) and hierarchy."""
+    """{truth class id: model class index} by name, class_map ({truth name: model class}) and hierarchy. Truth
+    ``background`` maps to the model's first background class; :func:`eval_classes` merges all background classes, so
+    a prediction of any of them counts as background."""
     from ..labels import CLASSES, ancestors
 
     lut = {}
@@ -82,10 +160,44 @@ def class_lut(model, class_map=None):
     return lut
 
 
+def instance_class_names(model) -> set:
+    """Classes whose positives are counted as instances (cells, vessel segments); the rest count positive views."""
+    from ..labels import CLASSES
+
+    return set(model.object_classes) | {c.name for c in CLASSES if c.kind == "instance"}
+
+
+def _positive_units(tm, it, k, inst):
+    """Per evaluation class: positive instances (instance classes) or 1 / 0 for a positive view (the rest)."""
+    from scipy import ndimage as ndi
+
+    out = np.zeros(k, np.int64)
+    for c in range(k):
+        m = tm == c
+        if not m.any():
+            continue
+        if c in inst:
+            if it.instances is not None:
+                ids = np.unique(np.asarray(it.instances)[m])
+                out[c] = int((ids > 0).sum())
+            else:
+                out[c] = int(ndi.label(m, structure=np.ones((3,) * m.ndim, bool))[1])
+        else:
+            out[c] = 1
+    return out
+
+
 def _predict(model, items, lut):
-    """Per item: model-class truth and probabilities (or one-hot labels) on the evaluated, mappable voxels."""
+    """Per item, on the evaluated, mappable voxels: evaluation-class truth ``y``, probabilities (or one-hot labels)
+    ``p``, positive units per class ``pos`` and false-positive counts ``fp`` = (evaluated voxels, truth-background
+    voxels, of those predicted foreground, voxels predicted foreground), or None without a background class."""
+    names, col = eval_classes(model)
+    k = len(names)
+    merge = np.zeros((len(model.classes), k), np.float32)
+    merge[np.arange(len(model.classes)), col] = 1.0
+    bg = int(col[model.classes.index(model.background[0])]) if model.background else None
+    inst = {i for i, c in enumerate(names) if c in instance_class_names(model)}
     out, excluded = [], {}
-    k = len(model.classes)
     for it in items:
         t = np.asarray(it.truth)
         ev = t > 0
@@ -98,17 +210,34 @@ def _predict(model, items, lut):
         if o.kind != "dense":
             raise ValueError("accuracy needs a dense model (voxel labels or probabilities); view classifiers need "
                              "view-level truth, which the label schema does not define")
-        y = np.vectorize(lut.get, otypes=[np.int64])(t[keep]) if keep.any() else np.zeros(0, np.int64)
-        p = o.proba[:, keep].T if o.proba is not None else np.eye(k, dtype=np.float32)[o.labels[keep]]
-        out.append(dict(y=y, p=p.astype(np.float32), has_proba=o.proba is not None))
+        y = col[np.vectorize(lut.get, otypes=[np.int64])(t[keep])] if keep.any() else np.zeros(0, np.int64)
+        p = o.proba[:, keep].T @ merge if o.proba is not None else np.eye(k, dtype=np.float32)[col[o.labels[keep]]]
+        tm = np.full(t.shape, -1, np.int64)
+        tm[keep] = y
+        fp = None
+        if bg is not None:
+            pred = p.argmax(1)
+            isbg = y == bg
+            fp = (int(y.size), int(isbg.sum()), int((isbg & (pred != bg)).sum()), int((pred != bg).sum()))
+        out.append(dict(y=y, p=p.astype(np.float32), has_proba=o.proba is not None, pos=_positive_units(tm, it, k, inst),
+                        fp=fp))
     return out, excluded
+
+
+def mcc_or_none(cm):
+    """Gorodkin's R_K (``hwseg.train.metrics.mcc_multiclass``), but None where it is undefined (constant truth or
+    prediction) instead of 0, matching ``binary_metrics`` (NaN, null in the JSON)."""
+    from ..train.metrics import mcc_multiclass
+
+    cm = np.asarray(cm, float)
+    t, p, s = cm.sum(1), cm.sum(0), cm.sum()
+    return None if (s * s - p @ p) * (s * s - t @ t) <= 0 else mcc_multiclass(cm)
 
 
 def cm_metrics(cm) -> dict:
     """Balanced accuracy, macro-F1 and MCC from a confusion matrix, with the definitions of
-    ``hwseg.train.metrics.classification_report`` (means over classes present in the truth; Gorodkin's R_K)."""
-    from ..train.metrics import mcc_multiclass
-
+    ``hwseg.train.metrics.classification_report`` (means over classes present in the truth; Gorodkin's R_K, None
+    where undefined)."""
     cm = np.asarray(cm, float)
     sup, pred, tp = cm.sum(1), cm.sum(0), np.diag(cm)
     present = sup > 0
@@ -117,7 +246,7 @@ def cm_metrics(cm) -> dict:
     rec = tp[present] / sup[present]
     prec = np.where(pred > 0, tp / np.maximum(pred, 1), 0.0)[present]
     f1 = np.where(prec + rec > 0, 2 * prec * rec / np.maximum(prec + rec, 1e-300), 0.0)
-    return dict(balanced_accuracy=float(rec.mean()), macro_f1=float(f1.mean()), mcc=mcc_multiclass(cm))
+    return dict(balanced_accuracy=float(rec.mean()), macro_f1=float(f1.mean()), mcc=mcc_or_none(cm))
 
 
 def per_class_overlap(cm, names) -> dict:
@@ -256,77 +385,144 @@ def _counts_by_item(preds, ci, grid):
 def accuracy(model, items, tune_items=None, class_map=None, objective="mcc", unit="donor", n_boot=1000, outer_k=5,
              inner_k=4, grid=None, min_positives=30, seed=0) -> dict:
     """Family 5. ``items``: TruthItems to evaluate (split names kept apart); ``tune_items``: optional TruthItems from
-    training subjects used only to choose cutoffs. See the module docstring."""
+    training subjects used only to choose cutoffs (they must share no donor and no view with ``items``). See the module
+    docstring."""
     from ..train.metrics import classification_report, confusion
 
     if objective not in OBJECTIVES:
         raise ValueError(f"objective {objective!r}: one of {OBJECTIVES}")
+    if unit not in CI_UNITS:
+        raise ValueError(f"ci unit {unit!r}: one of {CI_UNITS} (views of one acquisition are not independent)")
     if not items:
         return dict(kind="accuracy", family="accuracy", status="not run",
                     reason="no annotations: the gold set and held-out subject labels do not exist yet")
+    if tune_items:
+        check_disjoint(items, tune_items)
     grid = np.round(np.linspace(0.02, 0.98, 49), 4) if grid is None else np.asarray(grid, float)
     lut = class_lut(model, class_map)
     preds, excluded = _predict(model, items, lut)
-    names = model.classes
+    names, _ = eval_classes(model)
     fg = [names.index(c) for c in model.foreground]
+    inst = instance_class_names(model)
+    units = ["instances" if c in inst else "views" for c in names]
     res = dict(kind="accuracy", family="accuracy", status="ok",
                settings=dict(objective=objective, ci_unit=unit, n_boot=n_boot, outer_k=outer_k, inner_k=inner_k,
                              cutoff_grid=[float(grid[0]), float(grid[-1]), int(len(grid))], min_positives=min_positives,
-                             class_map=class_map or {}),
+                             class_map=class_map or {}, classes=names,
+                             merged_background=model.background[1:] if len(model.background) > 1 else []),
                truth=dict(n_items=len(items), excluded_voxels_by_class_id=excluded,
                           sources=[dict(view=it.view.id, split=it.split, **it.source) for it in items]),
                splits={})
     tune = None
     if tune_items:
         tpreds, _ = _predict(model, tune_items, lut)
-        tg = [it.view.group(unit) for it in tune_items]
-        tune = {names[ci]: nested_cutoff(_counts_by_item(tpreds, ci, grid), tg, grid, objective, outer_k, inner_k, seed)
-                for ci in fg if tpreds[0]["has_proba"]}
-        res["tuning"] = dict(n_items=len(tune_items), n_groups=len(set(tg)), cutoffs=tune,
+        tu, tg = choose_groups([it.view for it in tune_items], unit, 3)
+        if tg is None:
+            why = f"the tuning set has fewer than 3 {unit}s and fewer than 3 acquisitions"
+            tune = {names[ci]: dict(status="not run", reason=why) for ci in fg}
+        else:
+            tune = {names[ci]: dict(nested_cutoff(_counts_by_item(tpreds, ci, grid), tg, grid, objective, outer_k,
+                                                  inner_k, seed), group_unit=tu)
+                    for ci in fg if tpreds[0]["has_proba"]}
+        res["tuning"] = dict(n_items=len(tune_items), group_unit=tu, n_groups=len(set(tg)) if tg else 0, cutoffs=tune,
                              sources=[dict(view=it.view.id, split=it.split, **it.source) for it in tune_items])
     for split in dict.fromkeys(it.split for it in items):
         idx = [i for i, it in enumerate(items) if it.split == split]
-        res["splits"][split] = _split_report(items, preds, idx, names, fg, tune, grid, objective, unit, n_boot, outer_k,
-                                             inner_k, min_positives, seed, classification_report, confusion)
+        res["splits"][split] = _split_report(items, preds, idx, names, fg, units, tune, grid, objective, unit, n_boot,
+                                             outer_k, inner_k, min_positives, seed, classification_report, confusion)
     return res
 
 
-def _split_report(items, preds, idx, names, fg, tune, grid, objective, unit, n_boot, outer_k, inner_k, min_positives,
-                  seed, classification_report, confusion):
+def _false_positives(preds, sel):
+    """False positives on truth-background voxels over the items ``sel`` (None without a background class)."""
+    f = [preds[i]["fp"] for i in sel]
+    if any(x is None for x in f):
+        return None
+    n, nbg, fp, pfg = (sum(x[j] for x in f) for j in range(4))
+    return dict(background_voxels=int(nbg), foreground_fp_rate=fp / nbg if nbg else None,
+                predicted_foreground_fraction=pfg / n if n else None,
+                views_with_fp=int(sum(x[2] > 0 for x in f)), n_views=len(sel))
+
+
+def _positives_status(preds, sel, names, fg, units, min_positives):
+    """Positives per foreground class (instances or views) and the summary status of the items ``sel``: ``ok``,
+    ``below minimum`` (some class has 1..min_positives-1 positives: per-class numbers only) or ``no positives``."""
+    pos = np.sum([preds[i]["pos"] for i in sel], axis=0)
+    positives = {names[c]: dict(unit=units[c], n=int(pos[c])) for c in fg}
+    below = [names[c] for c in fg if 0 < pos[c] < min_positives]
+    if fg and all(pos[c] == 0 for c in fg):
+        status, why = "no positives", "no foreground positives (empty views): only false positives are reported"
+    elif below:
+        status = "below minimum"
+        why = (f"fewer than {min_positives} positives for " +
+               ", ".join(f"{names[c]} ({int(pos[c])} {units[c]})" for c in fg if names[c] in below) +
+               ": not summarized as a single number")
+    else:
+        status, why = "ok", None
+    return positives, below, status, why
+
+
+def _per_class(rep):
+    return {c: dict(support=s["support"], precision=s["precision"], recall=s["recall"], f1=s["f1"])
+            for c, s in rep["per_class"].items()}
+
+
+def _split_report(items, preds, idx, names, fg, units, tune, grid, objective, unit, n_boot, outer_k, inner_k,
+                  min_positives, seed, classification_report, confusion):
     y, p = _cat(preds, idx)
     has_proba = bool(preds[idx[0]]["has_proba"])
-    groups = [items[i].view.group(unit) for i in idx]
-    g_unit = unit if len(set(groups)) >= 2 else "view"
-    if g_unit != unit:
-        groups = [items[i].view.id for i in idx]
-    out = dict(n_items=len(idx), n_voxels=int(y.size), ci_unit=g_unit, n_clusters=len(set(groups)))
+    views = [items[i].view for i in idx]
+    g_unit, groups = choose_groups(views, unit, 2)
+    out = dict(n_items=len(idx), n_voxels=int(y.size), ci_unit_requested=unit, ci_unit=g_unit,
+               n_clusters=len(set(groups)) if groups else 0)
+    if g_unit is None:
+        out["ci_note"] = f"no CI: fewer than 2 {unit}s and fewer than 2 acquisitions (views are never resampled)"
+        groups = ["all"] * len(idx)                       # one cluster: bootstrap_metric returns estimates only
+    elif g_unit != unit:
+        out["ci_note"] = f"fewer than 2 {unit}s: the CI resamples acquisitions instead (views are never resampled)"
     if y.size == 0:
         out.update(status="not run", reason="no evaluated voxels map to model classes")
         return out
-    out["report"] = classification_report(y, p.argmax(1), p if has_proba else None, names=names)
-    out["positive_items"] = {names[c]: int(sum(bool((preds[i]["y"] == c).any()) for i in idx)) for c in range(len(names))}
-    out["small_classes"] = [n for n, s in out["report"]["per_class"].items() if 0 < s["support"] < min_positives]
+    rep = classification_report(y, p.argmax(1), p if has_proba else None, names=names)
+    rep["mcc"] = mcc_or_none(rep["confusion"])
+    positives, below, status, why = _positives_status(preds, idx, names, fg, units, min_positives)
+    out.update(summary=status, positives=positives, below_minimum=below, false_positives=_false_positives(preds, idx))
+    if why:
+        out["summary_note"] = why
+    if status != "ok":                                    # per-class numbers only
+        rep = {k: v for k, v in rep.items() if k not in SUMMARY_KEYS}
+    out["report"] = rep
 
-    # bootstrap on per-item sufficient statistics (confusion matrices, score histograms): resampling never touches
-    # voxels again, so thousands of replicates stay cheap
+    # bootstrap on per-item sufficient statistics (confusion matrices, score histograms, false-positive counts):
+    # resampling never touches voxels again, so thousands of replicates stay cheap
     k = len(names)
     cms = [confusion(preds[i]["y"], preds[i]["p"].argmax(1), k) for i in idx]
-    hists = [score_histograms(preds[i]["y"], preds[i]["p"]) for i in idx] if has_proba else None
+    hists = [score_histograms(preds[i]["y"], preds[i]["p"]) for i in idx] if has_proba and status == "ok" else None
+    fps = [preds[i]["fp"] for i in idx]
 
     def fn(ix):
-        r = cm_metrics(sum(cms[j] for j in ix))
+        r = cm_metrics(sum(cms[j] for j in ix)) if status == "ok" else {}
         if hists is not None:
             hp, hn = sum(hists[j][0] for j in ix), sum(hists[j][1] for j in ix)
             aps = [ap_from_histograms(hp[c], hn[c]) for c in range(k) if hp[c].sum() > 0]
             r["macro_pr_auc"] = float(np.mean(aps)) if aps else None
+        if fps[0] is not None:
+            nbg = sum(fps[j][1] for j in ix)
+            r["foreground_fp_rate"] = sum(fps[j][2] for j in ix) / nbg if nbg else None
         return r
 
     out["per_class_overlap"] = per_class_overlap(sum(cms), names)
     out["ci"] = ST.bootstrap_metric(groups, fn, n_boot, seed)
-    est = out["report"]                                       # point estimates: the exact report, not the binned one
+    if g_unit is None:
+        out["ci"]["n_clusters"] = 0
+    met = out["ci"]["metrics"]
+    if "macro_pr_auc" in met:                             # CI from binned scores; the estimate is exact
+        met["macro_pr_auc"]["binned_est"] = met["macro_pr_auc"]["est"]
+        met["macro_pr_auc"]["note"] = (f"CI from {HIST_BINS}-bin score histograms; the exact estimate can fall just "
+                                       "outside it")
     for key in ("balanced_accuracy", "macro_f1", "mcc", "macro_pr_auc"):
-        if key in out["ci"]["metrics"] and est.get(key) is not None:
-            out["ci"]["metrics"][key]["est"] = float(est[key])
+        if key in met:
+            met[key]["est"] = None if rep.get(key) is None else float(rep[key])
     strata = {}
     for i in idx:
         m = items[i].view.meta
@@ -335,15 +531,26 @@ def _split_report(items, preds, idx, names, fg, tune, grid, objective, unit, n_b
     out["strata"] = {}
     for key, sel in sorted(strata.items()):
         yy, pp = _cat(preds, sel)
-        if yy.size:
-            r = classification_report(yy, pp.argmax(1), None, names=names)
-            out["strata"][key] = dict(n_items=len(sel), n_voxels=int(yy.size), balanced_accuracy=r["balanced_accuracy"],
-                                      macro_f1=r["macro_f1"], mcc=r["mcc"], prevalence=r["prevalence"],
-                                      small=[n for n, s in r["per_class"].items() if 0 < s["support"] < min_positives])
+        if not yy.size:
+            continue
+        r = classification_report(yy, pp.argmax(1), None, names=names)
+        scm = np.asarray(r["confusion"], float)
+        spos, sbelow, sstatus, swhy = _positives_status(preds, sel, names, fg, units, min_positives)
+        e = dict(n_items=len(sel), n_voxels=int(yy.size), summary=sstatus, positives=spos, below_minimum=sbelow,
+                 prevalence=r["prevalence"], false_positives=_false_positives(preds, sel),
+                 # foreground classes with no positives here: the share of voxels predicted as them (all false)
+                 absent_class_predicted_fraction={names[c]: float(scm[:, c].sum() / yy.size)
+                                                  for c in fg if spos[names[c]]["n"] == 0})
+        if sstatus == "ok":
+            e.update(balanced_accuracy=r["balanced_accuracy"], macro_f1=r["macro_f1"], mcc=mcc_or_none(r["confusion"]))
+        else:
+            e.update(summary_note=swhy, per_class=_per_class(r))
+        out["strata"][key] = e
     if not has_proba:
         out["cutoffs"] = dict(status="not run", reason="the model gives labels, not probabilities")
         return out
     cut = {}
+    cu, cgroups = choose_groups(views, unit, 3)
     for ci in fg:
         name = names[ci]
         counts = _counts_by_item([preds[i] for i in idx], ci, grid)
@@ -356,12 +563,15 @@ def _split_report(items, preds, idx, names, fg, tune, grid, objective, unit, n_b
                 return _scalar(binary_metrics(sum(counts[j][:, gi] for j in ix)))
 
             cut[name] = dict(status="ok", how="cutoff chosen by nested group-wise CV on the tuning set, applied here",
-                             cutoff=t, metrics=met, ci=ST.bootstrap_metric(groups, fb, n_boot, seed))
+                             cutoff=t, metrics=met, ci_unit=g_unit, ci=ST.bootstrap_metric(groups, fb, n_boot, seed))
+        elif cgroups is None:
+            cut[name] = dict(status="not run", reason=f"nested group-wise CV needs at least 3 {unit}s or 3 acquisitions "
+                                                      "(it never splits views of one acquisition across folds)")
         else:
-            r = nested_cutoff(counts, groups, grid, objective, outer_k, inner_k, seed)
-            r["how"] = ("no tuning set: nested group-wise CV within this split; only the held-out (outer-fold) numbers "
-                        "estimate performance")
+            r = nested_cutoff(counts, cgroups, grid, objective, outer_k, inner_k, seed)
+            r["group_unit"] = cu
+            r["how"] = (f"no tuning set: nested CV within this split, folds of whole {cu}s; only the held-out "
+                        "(outer-fold) numbers estimate performance")
             cut[name] = r
     out["cutoffs"] = cut
     return out
-
