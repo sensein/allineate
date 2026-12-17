@@ -34,7 +34,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with: { node-version: 22, cache: npm }
       - name: Install the TypeScript workspace (pinned by package-lock.json)
         run: npm ci --ignore-scripts   # no install scripts; esbuild / rolldown binaries come as optional platform packages
@@ -67,7 +67,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with: { node-version: 22, cache: npm }
       - name: Neuroglancer build (cached by pinned commit)
         id: ngcache
@@ -107,7 +107,7 @@ jobs:
     env: { NG_COMMIT: 547848a }
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with: { node-version: 22 }
       - uses: actions/cache@v6
         with:
