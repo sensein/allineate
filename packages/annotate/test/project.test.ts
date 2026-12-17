@@ -3,8 +3,12 @@ import { deflateSync, inflateSync } from 'node:zlib';
 import { decodeParams, splitSegId, volumeIdOf, type LayerSpec, type ViewState } from '@hwseg/core';
 import { describe, expect, it } from 'vitest';
 import {
+  PROJECT_LIMITS,
   PROJECT_VERSION,
   buildProject,
+  checkLabelFile,
+  checkLabelFileSize,
+  labelDocBytes,
   describeProject,
   readProject,
   readZip,
@@ -26,6 +30,7 @@ import {
   shownText,
   type LabelDocJson,
   type ProjectInput,
+  type ProjectLimits,
   type ProjectManifest,
 } from '../src/index.js';
 import { schemaErrors } from './jsonschema-lite.js';
@@ -497,6 +502,97 @@ describe('project file: refusals', () => {
   it('ignores entries the manifest does not name, with a warning', async () => {
     const extra = await rezip(await good(), (f) => f.set('notes/readme.txt', new TextEncoder().encode('hello')));
     expect((await readProject(extra)).warnings[0]).toMatch(/not named by project\.json ignored \(notes\/readme\.txt\)/);
+  });
+});
+
+describe('label files: caps before anything is decoded (security review F12, #77)', () => {
+  type Doc = Record<string, unknown> & { label_sets: Record<string, Record<string, Record<string, unknown>>> };
+  const mut = (f: (d: Doc) => void): Doc => {
+    const d = JSON.parse(LABELS_TEXT) as Doc;
+    f(d);
+    return d;
+  };
+  const refused = (d: unknown, re: RegExp, limits: Partial<ProjectLimits> = {}) => expect(() => checkLabelFile(d, limits)).toThrow(re);
+
+  it('accepts valid label files, alone or inside a 0.x JSON project, at the caps', () => {
+    expect(checkLabelFile(LABELS)).toEqual(LABELS);
+    expect(checkLabelFile({ schema: 'hwseg.project', schema_version: '0.1.0', labels: LABELS })).toEqual(LABELS);
+    const n = labelDocBytes(LABELS);
+    expect(n).toBeGreaterThan(0);
+    const at = { labelSets: 3, chunks: 17, chunkVoxels: 4 * 32 * 32, provenance: 2, annotationsPerDoc: 3, outlinePoints: 4, labelBytes: n };
+    expect(checkLabelFile(LABELS, at)).toEqual(LABELS);
+  });
+  it('refuses a file over the size cap before it is read, and says why', () => {
+    expect(() => checkLabelFileSize(PROJECT_LIMITS.jsonBytes)).not.toThrow();
+    expect(() => checkLabelFileSize(PROJECT_LIMITS.jsonBytes + 1, 'big.json')).toThrow(
+      /big\.json has 64 MiB; JSON files .* are limited to 64 MiB/,
+    );
+    expect(() => checkLabelFileSize(300 << 20, 'big.json')).toThrow(/300 MiB/);
+  });
+  it('refuses too many label sets, chunks, provenance records, annotations or outline points', () => {
+    refused(LABELS, /label_sets: 3 label sets \(limit 2\)/, { labelSets: 2 });
+    refused(LABELS, /more than 16 stored chunks/, { chunks: 16 });
+    refused(LABELS, /provenance: 2 records \(limit 1\)/, { provenance: 1 });
+    refused(LABELS, /annotations: 3 annotations \(limit 2\)/, { annotationsPerDoc: 2 });
+    refused(LABELS, /annotations\[0\]\.geometry\.vertices_um: 4 points \(limit 3\)/, { outlinePoints: 3 });
+    const longOutline = mut((d) => {
+      const g = (d.annotations as { geometry: { vertices_um: number[][] } }[])[0]!.geometry;
+      g.vertices_um = Array.from({ length: 10001 }, (_, i) => [i, i % 7]);
+    });
+    refused(longOutline, /10001 points \(limit 10000\)/);
+  });
+  it('refuses declared shapes and chunk shapes out of range', () => {
+    refused(
+      mut((d) => (d.label_sets.regions!.labels!.shape = [6, 40, 51])),
+      /must equal volume\.shape/,
+    );
+    refused(
+      mut((d) => (d.label_sets.regions!.labels!.chunks = [0, 32, 32])),
+      /chunks: three positive integers/,
+    );
+    refused(
+      mut((d) => (d.label_sets.regions!.prov!.chunks = [300, 300, 300])),
+      /300 x 300 x 300 is 27000000 voxels per chunk \(limit 16777216\)/,
+    );
+    refused(
+      mut((d) => ((d.label_sets.regions!.labels!.data as Record<string, unknown>)['9.0.0'] = {})),
+      /outside the chunk grid/,
+    );
+    refused(
+      mut((d) => ((d.volume as Record<string, unknown>).shape = [6, 40])),
+      /volume\.shape: three positive integers/,
+    );
+  });
+  it('refuses a file whose chunks would decode to more than the cap, from the declared shapes', () => {
+    refused(LABELS, new RegExp(`label chunks decode to ${labelDocBytes(LABELS)} bytes \\(limit 1000\\)`), { labelBytes: 1000 });
+    // a large volume with a full grid of large chunks: refused by size, nothing decompressed (the data are not even zlib)
+    const big = mut((d) => {
+      (d.volume as Record<string, unknown>).shape = [256, 2048, 2048];
+      const a = d.label_sets.regions!.labels!;
+      a.shape = [256, 2048, 2048];
+      a.chunks = [256, 256, 256];
+      const data: Record<string, unknown> = {};
+      for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) data[`0.${y}.${x}`] = { data: 'AAAA', sha256: '0'.repeat(64) };
+      a.data = data;
+      for (const [n, s] of Object.entries(d.label_sets))
+        for (const k of ['labels', 'prov'] as const)
+          if (s[k] && (n !== 'regions' || k === 'prov')) Object.assign(s[k]!, { shape: [256, 2048, 2048], data: {} });
+    });
+    refused(big, /label chunks decode to 1073741824 bytes/, { labelBytes: 1 << 29 });
+  });
+  it('applies the same caps to label documents inside project files', async () => {
+    const good = (await writeProject(input())).bytes;
+    await expect(readProject(good, { limits: { provenance: 1 } })).rejects.toThrow(/labels\[trace\]\.provenance: 2 records \(limit 1\)/);
+    await expect(readProject(good, { limits: { chunkVoxels: 100 } })).rejects.toThrow(/voxels per chunk \(limit 100\)/);
+    await expect(
+      writeProject(
+        input({
+          labels: [{ name: 'trace', doc: mut((d) => (d.label_sets.regions!.prov!.chunks = [300, 300, 300])) as unknown as LabelDocJson }],
+        }),
+      ),
+    ).rejects.toThrow(/voxels per chunk/);
+    const bigJson = new TextEncoder().encode(' {"x": 1}');
+    await expect(readProject(bigJson, { limits: { jsonBytes: 5 } })).rejects.toThrow(/this JSON file has 0\.00 MiB; JSON files/);
   });
 });
 

@@ -10,6 +10,7 @@
 //              layers, accumulating strokes across planes, with undo / redo; the outlines as a polyline annotation layer; export and
 //              re-import as label-schema JSON (docs/labels/SCHEMA.md; provenance source=human, tool=allineate.trace).
 import { TraceStore, strokeEdit, changedVoxels, viewportToDisplay, displayToGlobal, planeAxis, pathToPlane, constantAxis, fromLevelCoord, inPlaneAxes, AXIS_INDEX, outlineSkipReason, taskBounds } from './trace.js';
+import { PROJECT_LIMITS, checkLabelFile, checkLabelFileSize } from './project.js';   // the caps every label and project file reader shares
 
 // semantic tasks of the label schema and the classes each one allows (hwseg.labels TASKS); instance tasks are not traced here
 export const TRACE_TASKS = { tissue: [4, 1, 254, 255], regions: [5, 6, 1, 254, 255], layers: [7, 8, 9, 10, 11, 12, 6, 1, 254, 255] };
@@ -17,7 +18,7 @@ export const CLASS_NAMES = { 1: 'background', 4: 'tissue', 5: 'cortex', 6: 'whit
 const COLORS = { 1: '#7f7f7f', 4: '#5ac878', 5: '#ffa028', 6: '#3c8cff', 7: '#fde725', 8: '#aadc32', 9: '#5ec962', 10: '#21918c', 11: '#3b528b', 12: '#6e2896', 254: '#c8c8c8', 255: '#ff3c3c' };
 const OUTLINES = 'trace outlines';
 const MAX_BOX = 16e6;                                                            // voxels in one stroke's bounding box
-const MAX_VERTICES = 10000;                                                      // vertices in one outline
+const MAX_VERTICES = PROJECT_LIMITS.outlinePoints;                             // vertices in one outline (drawn, linked or loaded): 10,000
 const LINK_MAX_OUTLINES = 500, LINK_MAX_VOXELS = 64e6;                           // a shared link's rebuild: outlines, and their bounding boxes in total
 const LINE_SHADER = 'void main() { setColor(defaultColor()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0); }';
 
@@ -221,8 +222,25 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     return pyCall(async (py) => { await withLabels(py); const fn = py.pyimport('ng').trace.document_js;
       try { return fn(JSON.stringify(volumeDict()), JSON.stringify(meta), data, opt.annotator || 'anonymous', doc, baseId ? bases.get(baseId) : null); } finally { fn.destroy(); } });
   }
+  // a label file is untrusted input (security review F12, #77): its size is checked before it is read, its structure and caps
+  // (label sets, chunks, chunk shape, provenance records, annotations, points per outline, decoded bytes) before Python sees it,
+  // and Python decompresses each chunk to exactly its size. What it says about who made it is shown as its own claim.
+  const plain = (x, n = 300) => String(x).replace(/[<>&]/g, '').slice(0, n);   // file text in a status line is text, never markup
+  async function loadFile(file) {
+    try { checkLabelFileSize(file.size, file.name); return await loadJson(await file.text()); }
+    catch (e) { note(`trace: did not load ${plain(file.name, 80)}: ${plain(e.message || e)}`); throw e; }
+  }
+  const pyWhy = (e) => {                                                         // a Python traceback -> its last line, without the exception class
+    const m = String((e && e.message) || e).trim();
+    return /^Traceback/.test(m) ? m.split('\n').pop().replace(/^[\w.]*(Error|Exception): /, '') : m;
+  };
+  const madeBy = (items) => {
+    const who = [...new Set(items.map((x) => x.prov && plain([x.prov.annotator || x.prov.source, x.prov.tool && `with ${x.prov.tool}`].filter(Boolean).join(' '), 60)).filter(Boolean))];
+    return who.length ? `; the file says it was made by ${who.slice(0, 3).join(', ')}${who.length > 3 ? ` and ${who.length - 3} more` : ''} (not verified)` : '';
+  };
   async function loadJson(text) {
-    const d = JSON.parse(text), lab = d.schema === 'hwseg.project' ? d.labels : d, vol = lab && lab.volume; if (!vol) throw new Error('not a label document (docs/labels/SCHEMA.md)');
+    const d = JSON.parse(text), lab = d && d.schema === 'hwseg.project' ? d.labels : d, vol = lab && lab.volume; if (!vol) throw new Error('not a label document (docs/labels/SCHEMA.md)');
+    checkLabelFile(d);
     const src = imageSource(core.state());
     if (vol.asset && vol.asset !== src.ids.join('+')) throw new Error(`these labels belong to another volume (${vol.asset.slice(0, 40)}...)`);
     if (hasLoaded()) throw new Error('labels from a file are already loaded: export (or clear) first, then load the next file');
@@ -230,14 +248,16 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     if (!grid || !store.edits.length) grid = await makeGrid(vol.level, src);
     if (String(grid.shape) !== String(vol.shape)) throw new Error(`label grid ${vol.shape} does not match level ${grid.level} of this volume (${grid.shape})`);
     const r = await pyCall(async (py) => { await withLabels(py); const fn = py.pyimport('ng').trace.load_js, t = fn(text);
-      try { const meta = JSON.parse(t.get(0)), m = t.get(1), b = m.getBuffer('u8'); const data = b.data.slice(); b.release(); m.destroy(); return { meta, data }; } finally { t.destroy(); fn.destroy(); } });
+      try { const meta = JSON.parse(t.get(0)), m = t.get(1), b = m.getBuffer('u8'); const data = b.data.slice(); b.release(); m.destroy(); return { meta, data }; } finally { t.destroy(); fn.destroy(); } })
+      .catch((e) => { throw new Error(pyWhy(e)); });
     const bid = nextBase++; bases.set(bid, text);
     // loaded voxels are shown as blocks and loaded outlines drawn (never filled: they may be erase or ignore outlines whose voxels are
     // already in the blocks); both are marked, so export keeps the file as it was and links say they cannot carry them
     const edits = r.meta.blocks.map((b) => ({ id: store.newId(), task: b.task, box: b.box, data: r.data.slice(b.offset, b.offset + b.length), fill: null, prov: b.prov, loaded: bid }));
-    for (const o of r.meta.outlines) if (TRACE_TASKS[o.task] && o.vertices.length >= 3) edits.push({ id: store.newId(), task: o.task, box: [0, 0, 0, 0, 0, 0], data: new Uint8Array(0), fill: null, loaded: bid, stroke: { cls: o.cls, mode: o.mode, axis: o.axis, index: o.index, vertices: o.vertices } });
+    for (const o of r.meta.outlines) if (TRACE_TASKS[o.task] && o.vertices.length >= 3 && o.vertices.length <= MAX_VERTICES) edits.push({ id: store.newId(), task: o.task, box: [0, 0, 0, 0, 0, 0], data: new Uint8Array(0), fill: null, loaded: bid, stroke: { cls: o.cls, mode: o.mode, axis: o.axis, index: o.index, vertices: o.vertices } });
     if (!edits.length) edits.push({ id: store.newId(), task: Object.keys(TRACE_TASKS)[0], box: [0, 0, 0, 0, 0, 0], data: new Uint8Array(0), fill: null, loaded: bid });   // keeps the file for export
-    store.add(...edits); refreshLayers(); note(`trace: loaded ${r.meta.blocks.length} label blocks and ${r.meta.outlines.length} outlines (level ${grid.level}); links cannot carry loaded labels, export instead`);
+    store.add(...edits); refreshLayers();
+    note(`trace: loaded ${r.meta.blocks.length} label blocks and ${r.meta.outlines.length} outlines (level ${grid.level})${madeBy([...r.meta.blocks, ...r.meta.outlines])}; links cannot carry loaded labels, export instead`);
     return { blocks: r.meta.blocks.length, outlines: r.meta.outlines.length };
   }
 
@@ -265,7 +285,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     bounds: (task = opt.task) => taskBounds(store.edits, task),
     valueAt: (task, z, y, x) => store.render(task, x, x + 1, y, y + 1, z, z + 1)[0],
     trace: (points, axis, spec = {}) => addOutline(points, axis, { task: opt.task, cls: opt.cls, mode: opt.mode, ...spec }),    // scripted strokes (global points)
-    fillPolylines, exportJson, loadJson,
+    fillPolylines, exportJson, loadJson, loadFile,
   };
   return { api, serve };
 }

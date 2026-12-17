@@ -6,7 +6,7 @@
 // zarr strip whose origin is not a whole number of label voxels, that Neuroglancer places the painted voxels exactly (0.2 voxel).
 // Env: SITE=<assembled tree> (served locally); SHOT_DIR; PORT
 import { chromium } from 'playwright';
-import http from 'http'; import fs from 'fs'; import path from 'path';
+import http from 'http'; import fs from 'fs'; import os from 'os'; import path from 'path'; import zlib from 'zlib';
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8431), t0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?')[0].split('#')[0]); if (f.endsWith('/')) f += 'index.html';
@@ -198,6 +198,34 @@ const prov = doc && doc.provenance && doc.provenance[0], polys = doc ? doc.annot
 check('export follows the label schema (hwseg.labels 1.x, source=human, tool=allineate.trace)', !!doc && doc.schema === 'hwseg.labels' && /^1\./.test(doc.schema_version) && prov.source === 'human' && prov.tool === 'allineate.trace' && !!prov.annotator
   && doc.label_sets.regions.kind === 'semantic' && Object.keys(doc.label_sets.regions.labels.data).length > 0 && polys.length === 5, doc ? `${(text.length / 1024).toFixed(1)} KB, level ${doc.volume.level}` : text.slice(0, 200));
 check('the erase outline is exported as an explicit subtract', polys.filter((a) => a.properties.mode === 'subtract').length === 1 && polys.filter((a) => a.properties.mode === 'add').length === 4);
+// 7b. "Load labels" refuses unsafe label files with a clear message, and the page stays responsive (security review F12, #77): a
+// file over the size cap is refused before it is read, a chunk shape over the limit before Python sees the file, and a chunk that
+// decompresses past its size (a zlib bomb) by Python without expanding it. The traced labels stay; a valid file still loads.
+{
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'labels-')), big = path.join(tmp, 'oversized-labels.json');
+  fs.writeFileSync(big, ''); fs.truncateSync(big, 65 << 20);                                       // sparse: nothing to read
+  const L0 = doc.label_sets.regions.labels, key = Object.keys(L0.data)[0];
+  const want = key.split('.').map(Number).reduce((n, k, i) => n * Math.min(L0.chunks[i], L0.shape[i] - k * L0.chunks[i]), 1);
+  const variant = (name, f) => { const d = JSON.parse(text); f(d.label_sets.regions); return { name, mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(d)) }; };
+  const cases = [
+    ['oversized-labels.json', big, /oversized-labels\.json has 65 MiB; JSON files .* limited to 64 MiB/, 5000],
+    ['chunk-shape.json', variant('chunk-shape.json', (r) => { r.labels.chunks = [300, 300, 300]; r.prov.chunks = [300, 300, 300]; }), /300 x 300 x 300 is 27000000 voxels per chunk \(limit 16777216\)/, 5000],
+    ['zlib-bomb.json', variant('zlib-bomb.json', (r) => { r.labels.data[key].data = zlib.deflateSync(Buffer.alloc(64 << 20)).toString('base64'); }), new RegExp(`does not decode to exactly ${want} bytes`), 30000],
+  ];
+  for (const [name, file, re, ms] of cases) {
+    const t1 = Date.now(); await page.setInputFiles('#trace-load', file);
+    await until(page, (n) => window.__shell.hook().trace.status.includes(`did not load ${n}`), name, 60000);
+    const dt = Date.now() - t1, st = (await T()).status, timeout = new Promise((r) => setTimeout(() => r(null), 3000));
+    const alive = await Promise.race([Promise.all([page.evaluate(() => 2), frame.evaluate(() => window.viewer.state.toJSON().layers.length)]), timeout]);
+    check(`"Load labels" refuses ${name} with a clear message, and the page stays responsive`, re.test(st) && dt < ms && !!alive && JSON.stringify((await T()).counts) === JSON.stringify(before),
+      `${(dt / 1000).toFixed(1)} s; ${st}`);
+  }
+  fs.rmSync(tmp, { recursive: true, force: true });
+  await page.setInputFiles('#trace-load', { name: 'valid-labels.json', mimeType: 'application/json', buffer: Buffer.from(text) });
+  await until(page, () => /loaded \d+ label blocks/.test(window.__shell.hook().trace.status), null, 60000);
+  const st = (await T()).status;
+  check('"Load labels" still loads a valid file, and shows who made it as the file\'s own claim', /loaded \d+ label blocks and 5 outlines .*the file says it was made by .+ \(not verified\)/.test(st), st);
+}
 await page.evaluate(() => window.__shell.hook().trace.clear());
 s = await T(); check('clear removes the painted labels and layers', !Object.keys(s.counts).length && await frame.evaluate(() => !window.viewer.state.toJSON().layers.some((l) => /^trace: /.test(l.name))));
 const lr = await page.evaluate((t) => window.__shell.hook().trace.loadJson(t), text);
