@@ -20,11 +20,15 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { persist-credentials: false }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        id: py
+        with: { python-version: "3.12" }   # the newest 3.12 patch release, as before (3.12.1 fails the hwseg.train CLI test: argparse)
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with: { version: "0.13.12", require-checksums: true, python-version: "3.12" }   # uv itself checked by SHA-256
+        with: { version: "0.13.12", require-checksums: true }   # uv itself checked by SHA-256
       # exact versions and hashes from uv.lock, torch from the PyTorch CPU index as locked; --locked fails if uv.lock is stale.
       # The package itself is not built (its build backend is not in the lock): the tests import it from src/.
       - name: Install from uv.lock (CPU torch; the onnx group for the ONNX export parity test, #12)
+        env: { UV_PYTHON: "${{ steps.py.outputs.python-path }}" }
         run: uv sync --locked --extra dev --group onnx --no-install-project
       - name: pytest
         # HWSEG_REQUIRE_ONNX: the ONNX test fails instead of skipping when onnx, onnxruntime or onnxscript is missing
