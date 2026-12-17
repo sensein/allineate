@@ -1,0 +1,161 @@
+// Content Security Policy, framing protection and referrer policy (issue #71), end to end:
+//   1. the site runs under its policy with no violation; on a repeat visit the service worker's responses carry the
+//      policy with frame-ancestors 'self', Cross-Origin-Opener-Policy, Referrer-Policy and nosniff (both documents), and
+//      worker scripts carry the worker policy;
+//   2. an injected inline script, a script from another host and a request to a host not in connect-src are refused,
+//      in the shell and in the Neuroglancer frame, and the watcher (csp_watch.mjs) sees each refusal;
+//   3. a page of another origin of the same site, framing the shell once the service worker is installed, is refused by
+//      frame-ancestors;
+//   4. a page of another site framing the shell, with no service worker (only the <meta> policy, no frame-ancestors), gets
+//      the warning, and code from a link does not run: not offered for approval, and refused when approved anyway;
+//   5. a link carrying Python code asks before running when opened in its own tab, and when framed by another site it
+//      does not run (the frame is refused by frame-ancestors, or the frame check refuses the code).
+// Env: SITE (assembled tree), PORT, SHOT_DIR
+import { chromium } from 'playwright';
+import http from 'http'; import fs from 'fs'; import path from 'path';
+import { watchCsp } from './csp_watch.mjs';
+import { headerPolicy, NG, serialize, SHELL, WORKER } from '../csp.js';
+const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8441), t0 = Date.now();
+const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
+const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?')[0].split('#')[0]); if (f.endsWith('/')) f += 'index.html';
+  if (!fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end(); }
+  r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f)); }).listen(PORT);
+// the other origin: a page that frames ?src= (reached as localhost:<port>, same site, or 127.0.0.1:<port>, another site)
+const esc = (s) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+const other = http.createServer((q, r) => { const src = new URL(q.url, 'http://x').searchParams.get('src') || '';
+  r.writeHead(200, { 'content-type': 'text/html' }); r.end(`<!doctype html><title>another site</title><p>another site</p><iframe id="f" src="${esc(src)}" style="width:1400px;height:820px"></iframe>`); });
+await new Promise((ok) => other.listen(0, ok));
+const OP = other.address().port, A = `http://localhost:${PORT}/`;
+const sameSite = (src) => `http://localhost:${OP}/frame.html?src=${encodeURIComponent(src)}`, crossSite = (src) => `http://127.0.0.1:${OP}/frame.html?src=${encodeURIComponent(src)}`;
+
+const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU', '--disable-vulkan-surface', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader'] });
+const csp = watchCsp(browser);
+const checks = [];
+const check = (name, ok, detail = '') => { checks.push({ name, ok }); console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + String(detail).slice(0, 400) : '')); };
+const done = async () => { await browser.close(); srv.close(); other.close();
+  const bad = checks.filter((c) => !c.ok).length; console.log(`csp: ${checks.length - bad}/${checks.length} passed in ${((Date.now() - t0) / 1000).toFixed(0)} s`); process.exit(bad ? 1 : 0); };
+const hookReady = (p, timeout = 150000) => p.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready); }, null, { timeout }).then(() => true, () => false);
+const shellFrame = (p) => p.frames().find((f) => f.url().startsWith(A + 'index.html'));
+const ngFrame = (p) => p.frames().find((f) => f.url().startsWith(A + 'ng/index.html'));
+const watchPage = (p) => { const log = { console: [], dialogs: [], errors: [] };
+  p.on('console', (m) => log.console.push(m.text())); p.on('pageerror', (e) => log.errors.push(e.message.slice(0, 200)));
+  p.on('dialog', (d) => { log.dialogs.push(d.message().slice(0, 120)); d.dismiss().catch(() => {}); }); return log; };
+const CODE = `import numpy as np
+v = await ng.read(depth=1)
+lab = (v.data > np.percentile(v.data, 99.5)).astype(np.uint32)
+print("bright voxels", int(lab.sum()))
+await ng.segmentation(lab, view=v, name="framed")
+`;
+
+// ---- 1. top level, then a repeat visit through the service worker
+const ctx1 = await browser.newContext({ viewport: { width: 1500, height: 900 } }), page = await ctx1.newPage(), log1 = watchPage(page);
+let responses = [];
+page.on('response', (r) => responses.push({ url: r.url(), sw: r.fromServiceWorker(), h: r.headers(), type: r.request().resourceType() }));
+await page.goto(A);
+if (!(await hookReady(page))) { check('page loads and the Neuroglancer hook is ready', false, log1.errors.join(' ; ')); await done(); }
+await page.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: 30000 }).catch(() => {});
+const first = responses.find((r) => r.url === A);
+check('first visit: the document comes from the network, so only its <meta> policy applies', !!first && !first.sw && !first.h['content-security-policy'], JSON.stringify(first && { sw: first.sw }));
+
+responses = [];
+await page.reload();
+check('repeat visit: page and hook ready', await hookReady(page));
+await page.waitForTimeout(5000);
+const py = await page.evaluate((c) => window.__shell.hook().runPython(c), CODE);
+const layers = (p) => ngFrame(p).evaluate(() => (window.viewer.state.toJSON().layers || []).map((l) => l.name));
+check('Python (numpy) runs and adds its layer under the policy', py.ok && (await layers(page)).includes('py: framed'), (py.out || '').slice(-160).replace(/\n/g, ' '));
+const link = await page.evaluate(() => window.__shell.shareUrl());
+const doc = responses.find((r) => r.url === A), ngDoc = responses.find((r) => r.url.startsWith(A + 'ng/index.html'));
+const hdrs = (r) => r && { sw: r.sw, csp: r.h['content-security-policy'], coop: r.h['cross-origin-opener-policy'], ref: r.h['referrer-policy'], nosniff: r.h['x-content-type-options'] };
+const docOk = (r, policy) => !!r && r.sw && r.h['content-security-policy'] === headerPolicy(policy) && r.h['cross-origin-opener-policy'] === 'same-origin' &&
+  r.h['referrer-policy'] === 'strict-origin-when-cross-origin' && r.h['x-content-type-options'] === 'nosniff';
+check("repeat visit: the shell comes from the service worker with the policy, frame-ancestors 'self', COOP, Referrer-Policy and nosniff",
+  docOk(doc, SHELL) && /frame-ancestors 'self'/.test(doc.h['content-security-policy']), JSON.stringify(hdrs(doc)));
+check('repeat visit: the Neuroglancer page likewise, with its own policy', docOk(ngDoc, NG), JSON.stringify(hdrs(ngDoc)));
+const workers = responses.filter((r) => r.h['content-security-policy'] === serialize(WORKER));
+check('worker scripts come with the worker policy', workers.length > 0 && workers.every((r) => r.sw && /\.js$/.test(new URL(r.url).pathname)),
+  workers.map((r) => new URL(r.url).pathname).join(', ') || JSON.stringify(responses.filter((r) => r.type !== 'fetch' && /\.js$/.test(r.url)).slice(0, 4).map((r) => [r.url.slice(-40), r.type])));
+// the worker policy must leave Neuroglancer able to decode and show chunks (its workers generate code: see WORKER in csp.ts)
+const shown = await ngFrame(page).waitForFunction(() => {
+  const v = window.viewer, pos = v.navigationState.position.value, val = (x) => (x != null && typeof x === 'object' && 'value' in x ? x.value : x);
+  const at = (name) => { const m = v.layerManager.getLayerByName(name); return m && m.layer ? val(m.layer.getValueAt(pos, { pickedRenderLayer: null })) : undefined; };
+  const layers = v.state.toJSON().layers || [], img = layers.find((l) => l.type === 'image');
+  return img && at(img.name) != null && at('py: framed') != null;
+}, null, { timeout: 90000 }).then(() => true, () => false);
+check('repeat visit: Neuroglancer shows image and segmentation chunks under the worker policy', shown);
+check('the referrer policy is in force in both documents', await page.evaluate(() => document.querySelector('meta[name=referrer]').content) === 'strict-origin-when-cross-origin' &&
+  await ngFrame(page).evaluate(() => document.querySelector('meta[name=referrer]').content) === 'strict-origin-when-cross-origin');
+check('no Content Security Policy violation while the site runs (first and repeat visit, Python, workers)', csp.ok(), csp.summary());
+await page.screenshot({ path: path.join(OUT, 'csp_repeat.png') });
+
+// ---- 2. what the policy refuses (each refusal must also reach the watcher)
+const before = csp.violations.length;
+const inject = (frame) => frame.evaluate(async () => {
+  const out = {};
+  const s = document.createElement('script'); s.textContent = 'window.__injected = 1;'; document.head.append(s); out.inline = window.__injected === 1;
+  out.remote = await new Promise((ok) => { const r = document.createElement('script'); r.src = 'https://cdn.jsdelivr.net/npm/fzstd@0.1.1/umd/index.js'; r.onload = () => ok(true); r.onerror = () => ok(false); document.head.append(r); });
+  out.connect = await fetch('https://example.com/').then(() => true, () => false);
+  try { out.eval = (0, eval)('1 + 1') === 2; } catch (e) { out.eval = false; }
+  return out;
+});
+const shellInj = await inject(page.mainFrame()), ngInj = await inject(ngFrame(page));
+await page.waitForTimeout(1000);
+check('shell: an injected inline script, a script from a CDN and a request to another host are refused', !shellInj.inline && !shellInj.remote && !shellInj.connect, JSON.stringify(shellInj));
+check('Neuroglancer page (header policy): the same are refused', !ngInj.inline && !ngInj.remote && !ngInj.connect, JSON.stringify(ngInj));
+console.log(`info  eval() from evaluated test code: shell ${shellInj.eval ? 'ran' : 'refused'}, Neuroglancer page ${ngInj.eval ? 'ran' : 'refused'} (the policy grants no 'unsafe-eval')`);
+const seen = csp.violations.slice(before).join(' ');
+check('the watcher saw the refusals', /script-src/.test(seen) && /connect-src/.test(seen) && /jsdelivr/.test(seen), `${csp.violations.length - before} new: ${seen.slice(0, 300)}`);
+
+// ---- 3. another origin of the same site (it shares the service worker) frames the shell: refused by frame-ancestors
+const sp = await ctx1.newPage(), slog = watchPage(sp);
+await sp.goto(sameSite(A + 'index.html')); await sp.waitForTimeout(6000);
+const sf = shellFrame(sp), sameShell = sf ? await sf.evaluate(() => !!window.__shell).catch(() => false) : false;
+check("same site, other origin: the framed shell is refused by frame-ancestors 'self'", !sameShell && slog.console.some((t) => /frame-ancestors/.test(t)),
+  slog.console.filter((t) => /frame|Refused/.test(t)).slice(0, 2).join(' ; ') || `shell ran: ${sameShell}`);
+await sp.close();
+await ctx1.close();
+
+// ---- 4. another site frames the shell and no service worker answers (only the <meta> policy): warning, and no code from a
+// link. With a service worker the Neuroglancer frame is refused outright (step 5); here register() fails, as in a browser
+// that refuses service workers to third-party frames, so the frame loads and the check in script is what stops the code.
+const ctx2 = await browser.newContext({ viewport: { width: 1500, height: 900 } }), p2 = await ctx2.newPage(), log2 = watchPage(p2);
+await ctx2.addInitScript(() => { if (navigator.serviceWorker) navigator.serviceWorker.register = () => Promise.reject(new DOMException('refused in a third-party frame', 'SecurityError')); });
+await p2.goto(crossSite(A + 'index.html'));
+let s2 = null;
+for (let i = 0; i < 60 && !(s2 = shellFrame(p2)); i++) await p2.waitForTimeout(500);
+const warned = s2 && await s2.waitForFunction(() => document.documentElement.dataset.framed === 'cross-origin', null, { timeout: 30000 }).then(() => true, () => false);
+const bnLog = s2 ? await s2.evaluate(() => { document.getElementById('bn-toggle').click(); return document.getElementById('bn-log').textContent; }) : '';
+check('another site frames the shell: it warns', !!warned && /inside a page of another site/.test(bnLog), bnLog.split('\n').filter((l) => /another site/.test(l))[0] || bnLog.slice(-200));
+let n2 = null;
+for (let i = 0; i < 120 && !(n2 = ngFrame(p2)); i++) await p2.waitForTimeout(500);
+const hook2 = n2 && await n2.waitForFunction(() => window.__hwNg && window.__hwNg.pendingPy, null, { timeout: 150000 }).then(() => true, () => false);
+if (!hook2) check('another site frames the shell: the Neuroglancer page loads (to test the refusal)', false, log2.errors.join(' ; '));
+else {
+  // what a link with Python code does (ng-hook.js queues it for approval), then what a click on "run" would do
+  await n2.evaluate(() => window.__hwNg.pendingPy.push({ id: 'framed-test', name: 'framed', code: 'print("this must not run")' }));
+  await p2.waitForTimeout(4000);
+  const pyout = await s2.evaluate(() => document.getElementById('pyout').textContent);
+  check('framed: the code from the link is not offered for approval', log2.dialogs.length === 0 && /will not run while this page is inside a page of another site/.test(pyout), `dialogs ${log2.dialogs.length}; ${pyout.slice(0, 160)}`);
+  const ran = await n2.evaluate(async () => { const runs = window.__hwNg.runs, r = await window.__hwNg.approvePy('framed-test'); return { r, runs: window.__hwNg.runs - runs, status: window.__hwNg.status, framed: window.__hwNg.framed }; });
+  check('framed: approving it anyway is refused', ran.framed && ran.r === 0 && ran.runs === 0 && /^refused/.test(ran.status), JSON.stringify(ran));
+}
+await p2.screenshot({ path: path.join(OUT, 'csp_framed.png') });
+await ctx2.close();
+
+// ---- 5. a real link with Python code: in its own tab it asks first; framed by another site it does not run
+const ctx3 = await browser.newContext({ viewport: { width: 1500, height: 900 } }), p3 = await ctx3.newPage(), log3 = watchPage(p3);
+await p3.goto(link);
+for (let i = 0; i < 360 && !log3.dialogs.length; i++) await p3.waitForTimeout(500);
+check('the link opened in its own tab asks before running its Python code', log3.dialogs.length === 1 && /contains Python code/.test(log3.dialogs[0]), JSON.stringify(log3.dialogs));
+await ctx3.close();
+const ctx4 = await browser.newContext({ viewport: { width: 1500, height: 900 } }), p4 = await ctx4.newPage(), log4 = watchPage(p4);
+await p4.goto(crossSite(link));
+await p4.waitForTimeout(45000);
+const s4 = shellFrame(p4), n4 = ngFrame(p4);
+const ng4 = n4 ? await n4.evaluate(() => window.__hwNg ? { runs: window.__hwNg.runs, framed: window.__hwNg.framed, layers: (window.viewer.state.toJSON().layers || []).map((l) => l.name) } : null).catch(() => null) : null;
+const pyout4 = s4 ? await s4.evaluate(() => document.getElementById('pyout').textContent).catch(() => '') : '';
+const refusedFrame = log4.console.some((t) => /frame-ancestors/.test(t)), refusedCode = /will not run while this page is inside a page of another site/.test(pyout4);
+check('the link framed by another site: its Python code does not run', log4.dialogs.length === 0 && !(ng4 && ng4.runs) && (refusedFrame || refusedCode || !ng4),
+  `dialogs ${log4.dialogs.length}; Neuroglancer frame ${refusedFrame ? "refused by frame-ancestors 'self'" : ng4 ? JSON.stringify(ng4) : 'absent'}; shell: ${pyout4.slice(0, 120)}`);
+await p4.screenshot({ path: path.join(OUT, 'csp_framed_link.png') });
+await done();
