@@ -8,3 +8,4 @@ build/
 .claude/worktrees/
 node_modules
 !bank-manifests/**/*.npz
+!docs/models/runs/

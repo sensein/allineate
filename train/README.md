@@ -159,6 +159,8 @@ the `cls` report has the same intervals for balanced accuracy, MCC and macro PR-
   without host or node names, so a model card can cite them.
 - `python -m hwseg.train.export` checks parity on real views (the bank's public sample) and a random patch, and fails
   if the fp32 or fp16 file is outside `PARITY_TOLERANCE` (the sidecar is written first; `--no-check` keeps the files).
+  The upsampling is exported as 1x1x1 convolutions and a 3-D pixel shuffle (`export.webgpu_graph`, the same function),
+  because onnxruntime-web's WebGPU provider does not run 3-D `ConvTranspose`.
 
 ```bash
 # bank shards rebuilt on ORCD are not byte-identical to the committed SHA256SUMS: point at the local checksums.

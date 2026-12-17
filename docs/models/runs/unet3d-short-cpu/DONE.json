@@ -1,0 +1,13 @@
+{
+ "step": 300,
+ "resumed_from": 0,
+ "exit": 0,
+ "setup_s": 10.6,
+ "train_s": 564.3,
+ "wall_s": 574.9,
+ "gpu": null,
+ "slurm": {
+  "SLURM_JOB_ID": "33308106",
+  "SLURM_JOB_PARTITION": "mit_quicktest"
+ }
+}

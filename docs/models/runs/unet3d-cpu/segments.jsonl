@@ -1,0 +1,4 @@
+{"step": 933, "resumed_from": 0, "exit": 3, "setup_s": 11.2, "train_s": 730.6, "wall_s": 741.7, "gpu": null, "slurm": {"SLURM_JOB_ID": "33310018", "SLURM_JOB_PARTITION": "mit_quicktest"}}
+{"step": 1793, "resumed_from": 933, "exit": 3, "setup_s": 9.9, "train_s": 737.7, "wall_s": 747.6, "gpu": null, "slurm": {"SLURM_JOB_ID": "33310018", "SLURM_JOB_PARTITION": "mit_quicktest", "SLURM_RESTART_COUNT": "1"}}
+{"step": 2538, "resumed_from": 1793, "exit": 3, "setup_s": 10.0, "train_s": 735.4, "wall_s": 745.4, "gpu": null, "slurm": {"SLURM_JOB_ID": "33310018", "SLURM_JOB_PARTITION": "mit_quicktest", "SLURM_RESTART_COUNT": "2"}}
+{"step": 3000, "resumed_from": 2538, "exit": 0, "setup_s": 11.1, "train_s": 831.2, "wall_s": 842.3, "gpu": null, "slurm": {"SLURM_JOB_ID": "33310018", "SLURM_JOB_PARTITION": "mit_quicktest", "SLURM_RESTART_COUNT": "3"}}

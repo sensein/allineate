@@ -1,0 +1,233 @@
+{
+ "exporter": "dynamo",
+ "opset": 18,
+ "multiple": [
+  4,
+  16,
+  16
+ ],
+ "heads": [
+  "cls",
+  "tissue",
+  "nuclei"
+ ],
+ "inputs": [
+  "x"
+ ],
+ "outputs": [
+  "tissue_prob",
+  "nuclei_prob",
+  "nuclei_dist",
+  "cls_prob"
+ ],
+ "metadata": {
+  "hwseg.model": "unet3d",
+  "hwseg.heads": "cls,tissue,nuclei",
+  "hwseg.multiple": "4,16,16",
+  "hwseg.norm": "(log(I+1) - acquisition tissue median) / acquisition robust scale; reference from the slab's coarse levels (hwseg.train.targets.acquisition_stats)",
+  "hwseg.spacing_input": "false",
+  "hwseg.config_hash": "e11b00df5e04b132a048550affcb41f02ecd9056c2b269dba4227ca6126b71c8",
+  "hwseg.checkpoint": "ckpt-0003000.pt",
+  "hwseg.nuclei_valid": "stains YO,NN; in-plane voxel <= 5.25 um",
+  "hwseg.training_data": "DANDI:000108 (CC-BY-4.0), snapshot bank v1 train split; rule-made weak labels",
+  "hwseg.weights_licence": "CC-BY-4.0 proposed (training data CC-BY-4.0); to be confirmed by the maintainers"
+ },
+ "parity_tolerance": {
+  "unet3d.onnx": {
+   "max_abs_diff": 0.01,
+   "agreement_at_0.5": 0.999
+  },
+  "unet3d.fp16.onnx": {
+   "max_abs_diff": 0.03,
+   "agreement_at_0.5": 0.995
+  }
+ },
+ "parity_inputs": "worst over the bank's public-sample middle planes (one per listed level, repeated along z, normalised as data.norm; acquisition norm uses the view median and the median acquisition scale 0.61) and one fixed random patch",
+ "files": {
+  "unet3d.onnx": {
+   "bytes": 22393959,
+   "sha256": "6d5618c843189596e29b247132f86410a9bca28aedef8765fd7c8d683f165d12",
+   "parity": {
+    "16x64x64": {
+     "tissue_prob": {
+      "max_abs_diff": 4.887580871582031e-06,
+      "agreement_at_0.5": 1.0
+     },
+     "nuclei_prob": {
+      "max_abs_diff": 5.364418029785156e-06,
+      "agreement_at_0.5": 1.0
+     },
+     "nuclei_dist": {
+      "max_abs_diff": 1.6093254089355469e-06,
+      "agreement_at_0.5": 1.0
+     },
+     "cls_prob": {
+      "max_abs_diff": 5.960464477539063e-08,
+      "agreement_at_0.5": 1.0
+     },
+     "inputs": [
+      "0005-cortex-0-L0",
+      "0005-cortex-0-L2",
+      "0005-cortex-0-L4",
+      "0005-cortex-0-L6",
+      "random"
+     ]
+    },
+    "16x128x128": {
+     "tissue_prob": {
+      "max_abs_diff": 1.564621925354004e-05,
+      "agreement_at_0.5": 1.0
+     },
+     "nuclei_prob": {
+      "max_abs_diff": 3.3229589462280273e-05,
+      "agreement_at_0.5": 1.0
+     },
+     "nuclei_dist": {
+      "max_abs_diff": 7.748603820800781e-06,
+      "agreement_at_0.5": 1.0
+     },
+     "cls_prob": {
+      "max_abs_diff": 8.940696716308594e-08,
+      "agreement_at_0.5": 1.0
+     },
+     "inputs": [
+      "0005-cortex-0-L0",
+      "0005-cortex-0-L2",
+      "0005-cortex-0-L4",
+      "0005-cortex-0-L6",
+      "random"
+     ]
+    },
+    "32x256x256": {
+     "tissue_prob": {
+      "max_abs_diff": 0.004651427268981934,
+      "agreement_at_0.5": 0.9999637603759766
+     },
+     "nuclei_prob": {
+      "max_abs_diff": 0.002357006072998047,
+      "agreement_at_0.5": 1.0
+     },
+     "nuclei_dist": {
+      "max_abs_diff": 0.0007690191268920898,
+      "agreement_at_0.5": 1.0
+     },
+     "cls_prob": {
+      "max_abs_diff": 2.0682811737060547e-05,
+      "agreement_at_0.5": 1.0
+     },
+     "inputs": [
+      "0005-cortex-0-L0",
+      "0005-cortex-0-L2",
+      "0005-cortex-0-L4",
+      "0005-cortex-0-L6",
+      "random"
+     ]
+    }
+   }
+  },
+  "unet3d.fp16.onnx": {
+   "bytes": 11320409,
+   "sha256": "2286819702619e4c733c887ef9cfb5f6a28429c93d03ee38306d4ff2a6d6612c",
+   "parity": {
+    "16x64x64": {
+     "tissue_prob": {
+      "max_abs_diff": 0.0007995367050170898,
+      "agreement_at_0.5": 0.99993896484375
+     },
+     "nuclei_prob": {
+      "max_abs_diff": 0.0014140009880065918,
+      "agreement_at_0.5": 1.0
+     },
+     "nuclei_dist": {
+      "max_abs_diff": 0.00033220648765563965,
+      "agreement_at_0.5": 1.0
+     },
+     "cls_prob": {
+      "max_abs_diff": 5.24669885635376e-05,
+      "agreement_at_0.5": 1.0
+     },
+     "inputs": [
+      "0005-cortex-0-L0",
+      "0005-cortex-0-L2",
+      "0005-cortex-0-L4",
+      "0005-cortex-0-L6",
+      "random"
+     ]
+    },
+    "16x128x128": {
+     "tissue_prob": {
+      "max_abs_diff": 0.002578914165496826,
+      "agreement_at_0.5": 0.9999809265136719
+     },
+     "nuclei_prob": {
+      "max_abs_diff": 0.0018495917320251465,
+      "agreement_at_0.5": 1.0
+     },
+     "nuclei_dist": {
+      "max_abs_diff": 0.00043329596519470215,
+      "agreement_at_0.5": 1.0
+     },
+     "cls_prob": {
+      "max_abs_diff": 3.7103891372680664e-05,
+      "agreement_at_0.5": 1.0
+     },
+     "inputs": [
+      "0005-cortex-0-L0",
+      "0005-cortex-0-L2",
+      "0005-cortex-0-L4",
+      "0005-cortex-0-L6",
+      "random"
+     ]
+    },
+    "32x256x256": {
+     "tissue_prob": {
+      "max_abs_diff": 0.005595207214355469,
+      "agreement_at_0.5": 0.9999432563781738
+     },
+     "nuclei_prob": {
+      "max_abs_diff": 0.003880143165588379,
+      "agreement_at_0.5": 1.0
+     },
+     "nuclei_dist": {
+      "max_abs_diff": 0.0012203454971313477,
+      "agreement_at_0.5": 1.0
+     },
+     "cls_prob": {
+      "max_abs_diff": 3.378093242645264e-05,
+      "agreement_at_0.5": 1.0
+     },
+     "inputs": [
+      "0005-cortex-0-L0",
+      "0005-cortex-0-L2",
+      "0005-cortex-0-L4",
+      "0005-cortex-0-L6",
+      "random"
+     ]
+    }
+   }
+  }
+ },
+ "parity_ok": true,
+ "webgpu": {
+  "conv_transpose_nodes": 0,
+  "ops": [
+   "Add",
+   "Concat",
+   "Conv",
+   "Div",
+   "Gemm",
+   "InstanceNormalization",
+   "LeakyRelu",
+   "Mul",
+   "ReduceMean",
+   "Reshape",
+   "Shape",
+   "Sigmoid",
+   "Slice",
+   "Softmax",
+   "Squeeze",
+   "Transpose"
+  ],
+  "note": "upsampling exported as 1x1x1 Conv + 3-D pixel shuffle (webgpu_graph), which onnxruntime-web's WebGPU provider runs; the fp16 file needs the shader-f16 feature"
+ }
+}

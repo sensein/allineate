@@ -1,0 +1,16 @@
+{
+ "run": "unet3d-a100",
+ "source": "${HWSEG_WORK}/runs/unet3d-a100",
+ "files": {
+  "config.yaml": "8f44a52660fd85a23bb9536d3bcbde8448ee7d3f9cb941c20561b95719c0c881",
+  "run.json": "a39eeec613fc1523248d1b8ad7f8bd4408249b96bed845aef24bd94d44f85ea2",
+  "starts.jsonl": "f3d77e51f9748ff62069fbc43ad20c8f7680491763cb8901d0af2dc904499116",
+  "segments.jsonl": "b5d662895281725d9e5375f5d93c3015b7087da1d18139c9d308f2cbc4d7b8df",
+  "metrics.jsonl": "60fa3a47810f5ee3f3b4f4470e44b5e7bdd75e9c8643902ebdcb2bcc2cbcf3b9"
+ },
+ "checkpoint": {
+  "name": "ckpt-0000327.pt",
+  "sha256": "761c664fea8b45db054e2f171014ada68900e7c714b49b3b3b89bc063b483f92"
+ },
+ "note": "copies of the run's records by hwseg.train.runrecord: paths made relative to ${REPO} (a checkout of this repository) or ${HWSEG_WORK} (the work directory), host and node names dropped. Weights and ONNX files stay in the work directory; their sha256 are here and in onnx.json."
+}

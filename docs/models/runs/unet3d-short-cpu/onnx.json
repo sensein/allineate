@@ -1,0 +1,157 @@
+{
+ "exporter": "dynamo",
+ "opset": 18,
+ "multiple": [
+  4,
+  16,
+  16
+ ],
+ "heads": [
+  "cls",
+  "tissue",
+  "nuclei"
+ ],
+ "inputs": [
+  "x"
+ ],
+ "outputs": [
+  "tissue_prob",
+  "nuclei_prob",
+  "nuclei_dist",
+  "cls_prob"
+ ],
+ "metadata": {
+  "hwseg.model": "unet3d",
+  "hwseg.heads": "cls,tissue,nuclei",
+  "hwseg.multiple": "4,16,16",
+  "hwseg.norm": "(log(I+1) - acquisition tissue median) / acquisition robust scale; reference from the slab's coarse levels (hwseg.train.targets.acquisition_stats)",
+  "hwseg.spacing_input": "false",
+  "hwseg.config_hash": "92f9c57a21e88a4542f83d9a6dcf1f4b5261fc9b981ecc3193941593784cf9c4",
+  "hwseg.checkpoint": "ckpt-0000300.pt",
+  "hwseg.nuclei_valid": "stains YO,NN; in-plane voxel <= 5.25 um",
+  "hwseg.training_data": "DANDI:000108 (CC-BY-4.0), snapshot bank v1 train split; rule-made weak labels",
+  "hwseg.weights_licence": "CC-BY-4.0 proposed (training data CC-BY-4.0); to be confirmed by the maintainers"
+ },
+ "files": {
+  "unet3d.onnx": {
+   "bytes": 22331065,
+   "sha256": "8ea5496c9a5b1b32b7f94ffd3dcd8740f41b5cd37e8f253935f8ed1b679ce3f5",
+   "parity": {
+    "16x64x64": {
+     "tissue_prob": {
+      "max_abs_diff": 1.0132789611816406e-06,
+      "agreement_at_0.5": 1.0
+     },
+     "nuclei_prob": {
+      "max_abs_diff": 5.960464477539062e-07,
+      "agreement_at_0.5": 1.0
+     },
+     "nuclei_dist": {
+      "max_abs_diff": 3.725290298461914e-07,
+      "agreement_at_0.5": 1.0
+     },
+     "cls_prob": {
+      "max_abs_diff": 5.960464477539063e-08,
+      "agreement_at_0.5": 1.0
+     }
+    },
+    "16x128x128": {
+     "tissue_prob": {
+      "max_abs_diff": 4.231929779052734e-06,
+      "agreement_at_0.5": 1.0
+     },
+     "nuclei_prob": {
+      "max_abs_diff": 3.2782554626464844e-06,
+      "agreement_at_0.5": 1.0
+     },
+     "nuclei_dist": {
+      "max_abs_diff": 2.8014183044433594e-06,
+      "agreement_at_0.5": 1.0
+     },
+     "cls_prob": {
+      "max_abs_diff": 2.9802322387695312e-08,
+      "agreement_at_0.5": 1.0
+     }
+    },
+    "32x256x256": {
+     "tissue_prob": {
+      "max_abs_diff": 4.4733285903930664e-05,
+      "agreement_at_0.5": 0.9999980926513672
+     },
+     "nuclei_prob": {
+      "max_abs_diff": 3.746151924133301e-05,
+      "agreement_at_0.5": 1.0
+     },
+     "nuclei_dist": {
+      "max_abs_diff": 2.016127109527588e-05,
+      "agreement_at_0.5": 1.0
+     },
+     "cls_prob": {
+      "max_abs_diff": 2.9802322387695312e-08,
+      "agreement_at_0.5": 1.0
+     }
+    }
+   }
+  },
+  "unet3d.fp16.onnx": {
+   "bytes": 11257447,
+   "sha256": "7e3d227bd5589983c42d5ee161412a46844639a4621f945292557d5fd77ffea0",
+   "parity": {
+    "16x64x64": {
+     "tissue_prob": {
+      "max_abs_diff": 0.00046694278717041016,
+      "agreement_at_0.5": 0.99993896484375
+     },
+     "nuclei_prob": {
+      "max_abs_diff": 0.0002707540988922119,
+      "agreement_at_0.5": 1.0
+     },
+     "nuclei_dist": {
+      "max_abs_diff": 0.00019356608390808105,
+      "agreement_at_0.5": 1.0
+     },
+     "cls_prob": {
+      "max_abs_diff": 6.765127182006836e-06,
+      "agreement_at_0.5": 1.0
+     }
+    },
+    "16x128x128": {
+     "tissue_prob": {
+      "max_abs_diff": 0.0006072521209716797,
+      "agreement_at_0.5": 0.99993896484375
+     },
+     "nuclei_prob": {
+      "max_abs_diff": 0.00038301944732666016,
+      "agreement_at_0.5": 1.0
+     },
+     "nuclei_dist": {
+      "max_abs_diff": 0.00027780234813690186,
+      "agreement_at_0.5": 1.0
+     },
+     "cls_prob": {
+      "max_abs_diff": 8.07642936706543e-06,
+      "agreement_at_0.5": 1.0
+     }
+    },
+    "32x256x256": {
+     "tissue_prob": {
+      "max_abs_diff": 0.0007845163345336914,
+      "agreement_at_0.5": 0.9999322891235352
+     },
+     "nuclei_prob": {
+      "max_abs_diff": 0.0004724860191345215,
+      "agreement_at_0.5": 0.9999966621398926
+     },
+     "nuclei_dist": {
+      "max_abs_diff": 0.000327378511428833,
+      "agreement_at_0.5": 1.0
+     },
+     "cls_prob": {
+      "max_abs_diff": 6.899237632751465e-06,
+      "agreement_at_0.5": 1.0
+     }
+    }
+   }
+  }
+ }
+}
