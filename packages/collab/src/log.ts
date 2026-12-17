@@ -37,6 +37,8 @@ export interface StoreCaps {
   maxOpBytes: number;
   /** ops waiting for a gap to fill, per log */
   maxPending: number;
+  /** bytes of ops waiting for a gap to fill, all logs together */
+  maxPendingBytes: number;
 }
 
 export const DEFAULT_CAPS: StoreCaps = {
@@ -47,6 +49,7 @@ export const DEFAULT_CAPS: StoreCaps = {
   maxLogs: LIMITS.headsLogs,
   maxOpBytes: LIMITS.bytes.ops,
   maxPending: 1024,
+  maxPendingBytes: 8 * MiB,
 };
 
 /** The op without its signature (a fresh object with exactly the signed fields). */
@@ -144,6 +147,7 @@ export class LogStore {
   private readonly logMap = new Map<string, LogState>();
   private readonly own = new Set<string>();
   private roomBytes = 0;
+  private pendingBytes = 0;
   private readonly appended = new Handlers<[Op, IngestContext]>();
   private readonly flagged = new Handlers<[string, Flag]>();
 
@@ -266,8 +270,17 @@ export class LogStore {
 
   private setFlag(st: LogState, flag: Flag): void {
     st.flag = flag;
-    if (flag.frozen) st.pending.clear();
+    if (flag.frozen) for (const seq of [...st.pending.keys()]) this.unpend(st, seq);
     this.flagged.emit(st.id, flag);
+  }
+
+  private unpend(st: LogState, seq: number): Pending | undefined {
+    const p = st.pending.get(seq);
+    if (p) {
+      st.pending.delete(seq);
+      this.pendingBytes -= p.size;
+    }
+    return p;
   }
 
   // Everything below runs without awaiting, so it sees and changes the state atomically.
@@ -299,15 +312,17 @@ export class LogStore {
       return this.reject(ctx, 'fork', `seq ${op.seq}`);
     }
     if (op.seq > head + 1) {
-      if (st.pending.size >= this.caps.maxPending) return this.reject(ctx, 'gap-overflow');
+      if (st.pending.size >= this.caps.maxPending || this.pendingBytes + size > this.caps.maxPendingBytes) {
+        return this.reject(ctx, 'gap-overflow');
+      }
       st.pending.set(op.seq, { op, hash, size, from: ctx.from });
+      this.pendingBytes += size;
       return { status: 'pending' };
     }
     const r = this.append(st, op, hash, size, ctx);
     if (r) return this.reject(ctx, r.reason, r.detail);
     let applied = 1;
-    for (let p = st.pending.get(st.ops.length + 1); p; p = st.pending.get(st.ops.length + 1)) {
-      st.pending.delete(p.op.seq);
+    for (let p = this.unpend(st, st.ops.length + 1); p; p = this.unpend(st, st.ops.length + 1)) {
       const pctx: IngestContext = p.from ? { via: ctx.via, from: p.from } : { via: ctx.via };
       const pr = this.append(st, p.op, p.hash, p.size, pctx);
       if (pr) {

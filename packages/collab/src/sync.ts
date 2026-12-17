@@ -1,13 +1,16 @@
 // Author-log sync over a Transport (design 4.4, 7; tests T3, T4, T5).
 //
 // - Live ops: an op appended here is pushed to every peer on the `ops` channel. Receivers accept on that channel only
-//   ops of the sender's own logs (the connection's verified userId must own the log).
+//   ops of the sender's own logs (the connection's verified userId must own the log). Pushes are paced by `pushRate`,
+//   half the receivers' ops limit, so a fast writer is never muted: ops written faster wait for the next heads exchange
+//   and are pulled.
 // - Heads: on every join, and every `antiEntropyMs` to everyone, a peer sends its heads {log: [seq, hash]} on `sync`.
 // - Pull: for each log where a peer advertises more than we hold, ask one peer {t: 'req', log, from: head + 1}. The answer
 //   is one chunk of at most `chunkBytes` (1 MiB) with `more` set when the log goes on; the next chunk is asked for once
-//   this one is in, so a request never costs more than one chunk (no amplification) and the receiver sets the pace. A
-//   request not answered within `requestTimeoutMs` goes to another peer. Any peer can answer for any log: every op is
-//   verified, so a relay cannot change what an author wrote.
+//   this one is in, so a request never costs more than one chunk and the receiver sets the pace. Answers to one peer are
+//   limited by a byte budget (`serveRate`); a request over it is not answered and the asker tries again later. At most
+//   `maxOpen` requests are open at once. A request not answered within `requestTimeoutMs` goes to another peer. Any peer
+//   can answer for any log: every op is verified, so a relay cannot change what an author wrote.
 // - A peer that advertises the same seq with another hash holds a contradicting op; we ask it for that op, and the store
 //   freezes the log if it is validly signed (a fork) or counts it if not.
 // - Every received message passes the token bucket of its sender and channel, then the size cap and the schema.
@@ -18,7 +21,7 @@ import { systemClock, type Cancel, type Clock } from './clock.js';
 import type { Counters } from './counters.js';
 import { Handlers, type Unsubscribe } from './events.js';
 import type { LogStore } from './log.js';
-import { RateLimiter } from './ratelimit.js';
+import { RateLimiter, TokenBucket, type BucketSpec } from './ratelimit.js';
 import type { Message, PeerInfo, Transport } from './transport.js';
 
 export interface SyncOptions {
@@ -32,7 +35,15 @@ export interface SyncOptions {
   requestTimeoutMs?: number;
   /** largest sync message sent, in bytes (default and maximum: the sync channel cap, 1 MiB) */
   chunkBytes?: number;
+  /** live pushes of own ops, ops per second (default: half the receivers' ops limit) */
+  pushRate?: BucketSpec;
+  /** bytes of sync answers per asking peer (default: 2 MiB/s, burst 16 MiB) */
+  serveRate?: BucketSpec;
+  /** requests open at once (default 32) */
+  maxOpen?: number;
 }
+
+const MiB = 1024 * 1024;
 
 interface Request {
   peer: string;
@@ -49,6 +60,10 @@ export class LogSync {
   readonly antiEntropyMs: number;
   readonly requestTimeoutMs: number;
   readonly chunkBytes: number;
+  readonly maxOpen: number;
+  private readonly push: TokenBucket;
+  private readonly serveRate: BucketSpec;
+  private readonly serve = new Map<string, TokenBucket>();
   /** peer -> log -> [seq, hash] last advertised */
   private readonly remote = new Map<string, Map<string, [number, string]>>();
   /** log -> the open request for it (at most one per log) */
@@ -69,6 +84,10 @@ export class LogSync {
     this.antiEntropyMs = opts.antiEntropyMs ?? 2000;
     this.requestTimeoutMs = opts.requestTimeoutMs ?? 3000;
     this.chunkBytes = Math.min(opts.chunkBytes ?? LIMITS.bytes.sync, LIMITS.bytes.sync);
+    this.maxOpen = opts.maxOpen ?? 32;
+    const ops = LIMITS.rate.ops;
+    this.push = new TokenBucket(opts.pushRate ?? { rate: ops.rate / 2, burst: ops.burst / 2 }, this.clock.now());
+    this.serveRate = opts.serveRate ?? { rate: 2 * MiB, burst: 16 * MiB };
   }
 
   /** Errors thrown while handling a message (none are expected; with a VirtualClock they surface in `settle`). */
@@ -84,7 +103,7 @@ export class LogSync {
       t.onPeerJoin((p) => this.sendHeads(p.id)),
       t.onPeerLeave((p) => this.peerLeft(p)),
       this.store.onAppend((op, ctx) => {
-        if (ctx.via === 'local') t.broadcast('ops', JSON.stringify(op));
+        if (ctx.via === 'local' && this.push.take(this.clock.now())) t.broadcast('ops', JSON.stringify(op));
       }),
     );
     for (const p of t.peers()) this.sendHeads(p.id);
@@ -128,6 +147,7 @@ export class LogSync {
 
   private peerLeft(p: PeerInfo): void {
     this.remote.delete(p.id);
+    this.serve.delete(p.id);
     this.limiter.forget(p.id);
     for (const [log, r] of [...this.open]) {
       if (r.peer !== p.id) continue;
@@ -190,7 +210,13 @@ export class LogSync {
       case 'req': {
         const envelope = JSON.stringify({ t: 'chunk', id: msg.id, log: msg.log, ops: [], more: false }).length + 16;
         const { ops, more } = this.store.opsFrom(msg.log, msg.from, this.chunkBytes - envelope);
-        this.transport.send('sync', from.id, JSON.stringify({ t: 'chunk', id: msg.id, log: msg.log, ops, more } satisfies SyncMessage));
+        const text = JSON.stringify({ t: 'chunk', id: msg.id, log: msg.log, ops, more } satisfies SyncMessage);
+        let budget = this.serve.get(from.id);
+        if (!budget) {
+          budget = new TokenBucket(this.serveRate, this.clock.now());
+          this.serve.set(from.id, budget);
+        }
+        if (budget.take(this.clock.now(), text.length)) this.transport.send('sync', from.id, text);
         return;
       }
       case 'chunk': {
@@ -236,12 +262,14 @@ export class LogSync {
   }
 
   private request(log: string, from: number, peer: string): void {
-    if (this.open.has(log) || !this.usable(peer)) return;
+    if (this.open.has(log) || this.open.size >= this.maxOpen || !this.usable(peer)) return;
     const id = this.nextId++;
     const cancel = this.clock.schedule(() => {
       if (this.open.get(log)?.id !== id) return;
       this.open.delete(log);
+      this.failed.delete(log);
       this.failed.set(log, peer);
+      if (this.failed.size > 1024) this.failed.delete(this.failed.keys().next().value as string);
       this.pull(log);
     }, this.requestTimeoutMs);
     this.open.set(log, { peer, id, cancel });

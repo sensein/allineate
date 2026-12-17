@@ -268,6 +268,15 @@ describe('ops arriving out of order', () => {
     await c.ingestValid(ops[1]!, { via: 'sync', from });
     await c.ingestValid(ops[2]!, { via: 'sync', from });
     expect(await c.ingestValid(ops[3]!, { via: 'sync', from })).toMatchObject({ reason: 'gap-overflow' });
+
+    // a byte cap over all waiting ops, released as they are applied
+    const size = JSON.stringify(ops[1]).length;
+    const d = new LogStore({ caps: { maxPendingBytes: 2 * size + 10 } });
+    await d.ingestValid(ops[1]!, { via: 'sync', from });
+    await d.ingestValid(ops[2]!, { via: 'sync', from });
+    expect(await d.ingestValid(ops[3]!, { via: 'sync', from })).toMatchObject({ reason: 'gap-overflow' });
+    expect(await d.ingestValid(ops[0]!, { via: 'sync', from })).toEqual({ status: 'accepted', applied: 3 });
+    expect(await d.ingestValid(ops[3]!, { via: 'sync', from })).toEqual({ status: 'accepted', applied: 1 });
   });
 });
 

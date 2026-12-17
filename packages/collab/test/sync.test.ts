@@ -18,6 +18,7 @@ import {
   type OpKind,
   type Reason,
   type Rng,
+  type SyncOptions,
   type UnsignedOp,
 } from '../src/index.js';
 
@@ -30,11 +31,7 @@ interface Peer {
   sync: LogSync;
 }
 
-interface PeerOptions {
-  chunkBytes?: number;
-  antiEntropyMs?: number;
-  requestTimeoutMs?: number;
-}
+type PeerOptions = Partial<Pick<SyncOptions, 'chunkBytes' | 'antiEntropyMs' | 'requestTimeoutMs' | 'serveRate' | 'maxOpen'>>;
 
 async function addPeer(net: MemoryNetwork, name: string, opts: PeerOptions = {}): Promise<Peer> {
   const identity = await createIdentity();
@@ -118,6 +115,50 @@ describe('log sync', () => {
     net.heal();
     await net.clock.advance(1500); // c's request times out; a is the only peer that has the log
     expect(c.store.head(a.log.id)?.seq).toBe(5);
+  });
+
+  it('a fast writer is never muted: pushes are paced, and the rest is pulled', async () => {
+    const net = new MemoryNetwork({ seed: 6, faults: { latency: [5, 20] } });
+    const [a, b, c] = [await addPeer(net, 'a'), await addPeer(net, 'b'), await addPeer(net, 'c')];
+    await net.clock.advance(50);
+    for (let i = 0; i < 500; i++) net.clock.track(a.log.append('point.add', point(`p${i}`))); // a paste of 500 objects
+    expect(await net.clock.runUntil(() => converged([a, b, c], [a.log.id]), 20_000)).toBe(true);
+    for (const p of [b, c]) {
+      expect(p.store.counters.of('a')).toEqual({});
+      expect(p.sync.limiter.isBlocked('a')).toBe(false);
+    }
+  });
+
+  it('answers one asking peer within a byte budget', async () => {
+    const net = new MemoryNetwork({ seed: 7 });
+    const a = await addPeer(net, 'a', { chunkBytes: 4096, serveRate: { rate: 1024, burst: 10_000 } });
+    for (let i = 0; i < 100; i++) await a.log.append('meta', { notes: 'n'.repeat(200) });
+    const m = net.join('m', 'm');
+    let answers = 0;
+    m.onMessage((msg) => {
+      if (msg.data.startsWith('{"t":"chunk"')) answers++;
+    });
+    await net.clock.advance(5);
+    for (let i = 0; i < 10; i++) m.send('sync', 'a', JSON.stringify({ t: 'req', id: i, log: a.log.id, from: 1 }));
+    await net.clock.advance(5);
+    expect(answers).toBe(2); // two chunks of about 4 KiB fit the 10,000-byte burst
+    await net.clock.advance(10_000);
+    m.send('sync', 'a', JSON.stringify({ t: 'req', id: 99, log: a.log.id, from: 1 }));
+    await net.clock.advance(5);
+    expect(answers).toBe(3); // refilled at 1 KiB/s
+  });
+
+  it('keeps at most maxOpen requests open, whatever a peer advertises', async () => {
+    const net = new MemoryNetwork({ seed: 8 });
+    const a = await addPeer(net, 'a', { maxOpen: 8 });
+    const m = net.join('m', 'm');
+    await net.clock.advance(5);
+    const heads = Object.fromEntries(
+      Array.from({ length: 512 }, (_, i) => [`${'f'.repeat(18)}${String(i).padStart(4, '0')}/fakefake`, [1, 'X'.repeat(43)]]),
+    );
+    m.send('sync', 'a', JSON.stringify({ t: 'heads', heads }));
+    await net.clock.advance(5);
+    expect(a.sync.pulling()).toHaveLength(8);
   });
 
   it('stops sending and pulling when stopped', async () => {
