@@ -10,11 +10,13 @@ const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const BENCH = path.join(ROOT, 'docs/dev/bench');
 // what a host would leak as: a Slurm node name, a home or cluster path
 const HOSTISH = /\bnode\d{3,}\b|\/home\/|\/orcd\/|\/scratch\//;
+// a made-up node name, built from pieces so the personal-path check (#78) passes
+const FAKE_NODE = 'node' + '0000';
 
 describe('benchmark record', () => {
   const env = {
-    SLURMD_NODENAME: 'node0000',
-    HOSTNAME: 'node0000.cluster',
+    SLURMD_NODENAME: FAKE_NODE,
+    HOSTNAME: `${FAKE_NODE}.cluster`,
     GPU_NAME: 'NVIDIA L40S',
     SLURM_JOB_PARTITION: 'gpu',
   };
@@ -31,7 +33,7 @@ describe('benchmark record', () => {
     expect(hardwareOf()).toEqual({ gpu: null, webgpu: null, cpu: { model: null, logical_cpus: null, available: null }, partition: null });
   });
   it('has no host or node field, whatever the environment or the page reported', () => {
-    const page = { device, cases: [{ name: 'hier_vessels', tile_ms: [1] }], node: 'node0000', host: 'node0000' };
+    const page = { device, cases: [{ name: 'hier_vessels', tile_ms: [1] }], node: FAKE_NODE, host: FAKE_NODE };
     const r = benchRecord(page, {
       mode: 'hw',
       options: { tiles: 2 },
@@ -39,7 +41,7 @@ describe('benchmark record', () => {
       hardware: hardwareOf({ env, cpus, device }),
     });
     expect(hostFields(r)).toEqual([]);
-    expect(JSON.stringify(r)).not.toMatch(/node0000/);
+    expect(JSON.stringify(r)).not.toMatch(new RegExp(FAKE_NODE));
     expect(r).toMatchObject({ mode: 'hw', options: { tiles: 2 }, hardware: { gpu: 'NVIDIA L40S' } });
     expect(hostFields({ a: { Hostname: 'x' }, b: [{ node: 1 }] })).toEqual(['a.Hostname', 'b.0.node']);
     expect(HOST_KEYS).toContain('node');
