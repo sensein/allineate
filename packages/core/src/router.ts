@@ -12,6 +12,7 @@ import {
   isClaimReply,
   pickOwner,
   type Candidate,
+  type ClaimRank,
   type ClaimRequest,
   type ServeRequest,
   type VolumeErrorNotice,
@@ -78,6 +79,12 @@ export const DEFAULT_ROUTER_OPTIONS: RouterOptions = {
   isHookPage: (url) => /\/ng\//.test(url),
 };
 
+/** A remembered owner: the page, and the claim it was picked on (none: picked without a claim, the legacy fallback). */
+interface Owner {
+  id: string;
+  rank?: ClaimRank;
+}
+
 const short = (id: string) => (id.length > 24 ? id.slice(0, 12) + '...' + id.slice(-8) : id);
 
 export interface Router {
@@ -88,7 +95,7 @@ export interface Router {
 
 export function createRouter(env: RouterEnv, options: Partial<RouterOptions> = {}): Router {
   const o = { ...DEFAULT_ROUTER_OPTIONS, ...options };
-  const owners = new Lru<string, string>(1024); // `<kind>:<volume id with stamp>` -> client id
+  const owners = new Lru<string, Owner>(1024); // `<kind>:<volume id with stamp>` -> page (and the claim it was picked on)
   const ownerKey = (req: Pick<VolumeRequest, 'which' | 'id'>) => `${req.which}:${req.id}`;
   const infos = new Lru<string, PrecomputedInfo>(64); // volume id (with stamp) -> info, to check chunk sizes
   const hosts = new Set<string>(); // client ids that have answered a claim
@@ -128,26 +135,31 @@ export function createRouter(env: RouterEnv, options: Partial<RouterOptions> = {
     return best;
   }
 
-  async function findOwner(req: VolumeRequest, requesterId: string | null | undefined): Promise<ClientLike | null> {
+  async function findOwner(
+    req: VolumeRequest,
+    requesterId: string | null | undefined,
+  ): Promise<{ client: ClientLike; rank?: ClaimRank } | null> {
     const key = ownerKey(req);
     const cached = owners.get(key);
     if (cached) {
-      const c = await env.get(cached);
-      if (c) return c;
+      const c = await env.get(cached.id);
+      if (c) return { client: c, rank: cached.rank };
       owners.delete(key);
     }
     const t0 = env.now();
     for (;;) {
       const { owner, silent, clients } = await claimRound(req, requesterId);
       if (owner) {
-        if (!owner.blocked) owners.set(key, owner.clientId); // a blocked page is asked again next time (it may be approved elsewhere)
-        return clients.find((c) => c.id === owner.clientId) ?? (await env.get(owner.clientId)) ?? null;
+        // a blocked page is asked again next time (it may be approved elsewhere)
+        if (!owner.blocked) owners.set(key, { id: owner.clientId, rank: owner.rank });
+        const c = clients.find((x) => x.id === owner.clientId) ?? (await env.get(owner.clientId));
+        return c ? { client: c, rank: owner.rank } : null;
       }
       const waited = env.now() - t0;
       const legacy = o.legacyAfterMs > 0 && waited >= o.legacyAfterMs ? pickSilent(silent, requesterId) : null;
       if (legacy) {
-        owners.set(key, legacy.id);
-        return legacy;
+        owners.set(key, { id: legacy.id });
+        return { client: legacy };
       }
       if (waited >= (silent.length ? o.waitForBusyMs : o.waitForOwnerMs)) return null;
       await env.sleep(o.retryMs);
@@ -188,8 +200,8 @@ export function createRouter(env: RouterEnv, options: Partial<RouterOptions> = {
   async function route(req: VolumeRequest, requesterId?: string | null): Promise<VolumeReply> {
     const key = ownerKey(req);
     for (let attempt = 0; attempt < 2; attempt++) {
-      const owner = await findOwner(req, requesterId);
-      if (!owner) {
+      const found = await findOwner(req, requesterId);
+      if (!found) {
         const r = errorReply(
           503,
           `no open page can serve ${req.which} volume ${short(req.id)}: open or reload the Neuroglancer page that shows it ` +
@@ -198,7 +210,9 @@ export function createRouter(env: RouterEnv, options: Partial<RouterOptions> = {
         await notify(req, r);
         return r;
       }
+      const owner = found.client;
       const msg: ServeRequest = { kind: 'virtual', v: PROTOCOL_VERSION, which: req.which, ids: req.id, path: req.path };
+      if (found.rank !== undefined) msg.rank = found.rank; // the page answers 421 if its claim dropped since
       let raw: unknown;
       try {
         raw = await env.ask(owner, msg, o.serveTimeoutMs);
@@ -232,5 +246,5 @@ export function createRouter(env: RouterEnv, options: Partial<RouterOptions> = {
     return errorReply(503, `virtual volume ${req.which} ${short(req.id)}: no page holds it any more`);
   }
 
-  return { route, ownerOf: (req) => owners.get(ownerKey(req)) };
+  return { route, ownerOf: (req) => owners.get(ownerKey(req))?.id };
 }

@@ -14,7 +14,7 @@ import { REF, isRef, refTile, fovNorm, ndInfo } from './nd/nd-seg.js';
 import { installTrace } from './trace-ui.js';
 import { fractionalTransform } from './trace.js';
 import {
-  createViewerCore, waitForViewer, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, sourceUrls, sourceUrlsHave,
+  createViewerCore, waitForViewer, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, sourceUrlsHave,
   segLayer as coreSegLayer, replaceLayers, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, CACHE_POLICY, Lru,
 } from './core.js';
 
@@ -51,7 +51,7 @@ const segStore = new SegmentationStore({
   onBlocked: (id, P) => { if (!pyPending.some((p) => p.id === id)) { pyPending.push({ id, name: P.name, code: P.code }); say('this link contains Python code for a segmentation layer: review and approve it to run it'); } },
   onRegenerate: (id, P) => { if (P.kind === 'py') say('python: segmentation requested -> starting regeneration'); },
   render: (P, b, g) => (P.kind === 'trace' ? traceServe(P, b[0], b[1], b[2], b[3], b[4], b[5], g.vo) : null),
-  displayed: () => (core ? sourceUrls(core.layers()) : []),                    // results of layers in the view are never dropped
+  displayed: () => (core ? core.layerSourceUrls() : []),                    // results of layers in the view are never dropped
   sessionLabels: (P) => (P.kind === 'trace' ? !!traceApi && traceApi.info().doc === P.doc : null),   // painted labels: claimed for the exact stamped URL only
 }, SITE);
 const putSeg = (P, blocks) => segStore.put(P, blocks);                         // register a freshly computed segmentation and return its layer source URL
@@ -71,7 +71,7 @@ window.addEventListener('unhandledrejection', (e) => { if (OWN_SCRIPT.test(Strin
 const volumeHost = new VolumeHost({
   provider: (which, id) => registered.get(`${which}:${id.split('.')[0]}`) || (which === 'slab' ? slabProvider(() => { const a = slabArgs(id); return getSlab(a.ids, a.seams); }) : segStore.provider(id)),
   claim: (which, id) => {                                                       // computed segmentations: held > shown (blocked while waiting for approval); painted: exact URL
-    const urls = core ? sourceUrls(core.layers()) : [];
+    const urls = core ? core.layerSourceUrls() : [];
     if (registered.has(`${which}:${id.split('.')[0]}`)) return claimRank(which, id, { holds: true, urls, canCompute: false });
     if (which === 'seg') return segStore.claim(id, urls);
     return claimRank(which, id, { holds: slabs.has(slabKey(slabArgs(id).ids, slabArgs(id).seams)), urls, canCompute: true });
@@ -82,7 +82,7 @@ if ('serviceWorker' in navigator) {
   // requests for volumes this page owns; a failure the worker saw elsewhere is shown here when this page displays that exact volume.
   // A 403 elsewhere (a link's Python waiting for approval) asks for approval here too when this page shows that layer and may not run it either.
   volumeHost.listen(navigator.serviceWorker, (n) => {
-    if (!core) return; const urls = sourceUrls(core.layers());
+    if (!core) return; const urls = core.layerSourceUrls();
     if (n.status === 403) { if (n.which === 'seg' && sourceUrlsHave(urls, n.which, n.id)) segStore.noteRefused(n.id); return; }
     if (sourceUrlsHave(urls, n.which, n.id, true)) say('virtual volume request failed: ' + String(n.message).slice(0, 300));
   });

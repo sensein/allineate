@@ -7,7 +7,8 @@ export const PROTOCOL_VERSION = 1;
 /**
  * How well a page can answer requests for a volume:
  * 3 it holds the result (or is computing it), 2 the volume is in its layer list (it can regenerate it from the parameters
- * in the id), 1 it can compute this kind of volume from scratch (any hook page can stitch a slab), 0 it cannot.
+ * in the id), 1 it can compute this kind of volume from scratch (any hook page can stitch a slab; painted labels: another
+ * revision of a document this page paints), 0 it cannot.
  */
 export type ClaimRank = 0 | 1 | 2 | 3;
 export const CLAIM = { none: 0, canCompute: 1, inLayers: 2, holds: 3 } as const satisfies Record<string, ClaimRank>;
@@ -39,6 +40,12 @@ export interface ServeRequest {
   which: VolumeKind;
   ids: string;
   path: string;
+  /**
+   * the claim the page made when it was picked (absent: picked without a claim, e.g. a page running an older hook). A page
+   * whose claim is lower now (it dropped the result, the layer is gone, it painted on) answers 421 and the worker asks the
+   * pages again, so a remembered owner never answers for a volume it no longer has.
+   */
+  rank?: ClaimRank;
 }
 /** worker -> pages: a request failed before reaching a page (nobody owns the volume, or its page stopped answering). */
 export interface VolumeErrorNotice {
@@ -51,9 +58,11 @@ export interface VolumeErrorNotice {
   message: string;
 }
 
+export const isClaimRank = (x: unknown): x is ClaimRank => x === 0 || x === 1 || x === 2 || x === 3;
+
 export function isClaimReply(x: unknown): x is ClaimReply {
   const r = x as Partial<ClaimReply> | null;
-  return !!r && r.kind === 'hw-claim-reply' && typeof r.rank === 'number' && r.rank >= 0 && r.rank <= 3;
+  return !!r && r.kind === 'hw-claim-reply' && isClaimRank(r.rank);
 }
 
 /** A page that answered a claim. `order` is its position in the worker's client list (stable tie-break). */

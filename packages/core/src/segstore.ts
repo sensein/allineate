@@ -133,8 +133,10 @@ export class SegmentationStore<P extends SegParams = SegParams> {
 
   /**
    * This page's claim on a segmentation volume, given the source URLs of its layers. Computed kinds: holds the result >
-   * shows it (any stamp; blocked while it waits for approval) > none. Painted kinds (`sessionLabels`): only the exact
-   * stamped URL counts: holds when this page holds those labels, in its layers when it would rebuild them from the link.
+   * shows it (any stamp; blocked while it waits for approval) > none. Painted kinds (`sessionLabels`) go by the exact
+   * stamped URL: holds when it is in the layers and this page holds those labels, in its layers when it would rebuild
+   * them from a link; another revision of its own labels ranks lowest (canCompute: answered only when no page shows that
+   * URL, e.g. a late request after the next stroke), so a tab that opened a link to an older revision rebuilds it there.
    */
   claim(idFull: string, urls: readonly string[]): VolumeClaim {
     let P: P;
@@ -144,25 +146,13 @@ export class SegmentationStore<P extends SegParams = SegParams> {
       return { rank: CLAIM.none };
     }
     const own = this.backend.sessionLabels?.(P) ?? null;
-    if (own !== null) return { rank: sourceUrlsHave(urls, 'seg', idFull, true) ? (own ? CLAIM.holds : CLAIM.inLayers) : CLAIM.none };
+    if (own !== null) {
+      if (sourceUrlsHave(urls, 'seg', idFull, true)) return { rank: own ? CLAIM.holds : CLAIM.inLayers };
+      return { rank: own ? CLAIM.canCompute : CLAIM.none };
+    }
     if (this.holds(idFull)) return { rank: CLAIM.holds };
     if (!sourceUrlsHave(urls, 'seg', idFull)) return { rank: CLAIM.none };
     return this.blocked(idFull) ? { rank: CLAIM.inLayers, blocked: true } : { rank: CLAIM.inLayers };
-  }
-
-  /**
-   * 421 (not here) when this page neither holds nor shows the volume: the worker then asks the other pages again. Only when
-   * the page lists its layers (`displayed`). Painted kinds only while the exact stamped URL is in the layers: an older
-   * revision may be shown by another tab that opened a link to it (and rebuilds it from there), never answered with this
-   * page's newer labels.
-   */
-  private checkHere(idFull: string, P: P): void {
-    if (!this.backend.displayed) return;
-    const painted = (this.backend.sessionLabels?.(P) ?? null) !== null;
-    const here = painted
-      ? sourceUrlsHave([...this.backend.displayed()], 'seg', idFull, true)
-      : this.holds(idFull) || this.displayedIds().has(splitSegId(idFull).id);
-    if (!here) throw new VolumeError(421, 'this page neither holds nor shows this segmentation volume');
   }
 
   /** Drop results (all, or one volume id) so the next request recomputes them. Returns the ids dropped. */
@@ -212,14 +202,9 @@ export class SegmentationStore<P extends SegParams = SegParams> {
   provider(idFull: string): VolumeProvider {
     const { id } = splitSegId(idFull);
     return {
-      info: async () => {
-        const P = this.params(id);
-        this.checkHere(idFull, P);
-        return segInfo(await this.geometry(id, P));
-      },
+      info: async () => segInfo(await this.geometry(id, this.params(id))),
       chunk: async (_scale, box) => {
         const P = this.params(id);
-        this.checkHere(idFull, P);
         const g = await this.geometry(id, P);
         const own = this.backend.render ? await this.backend.render(P, box, g) : null;
         if (own) return own;

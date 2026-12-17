@@ -1,7 +1,7 @@
 // Page side of virtual volumes: answers the service worker's claims ("can you serve volume X?") and requests, from the
 // volume providers this page has. Every failure becomes an error reply (and a message for the UI), never bytes.
 // The service worker container is injected, so this runs in node tests with a fake.
-import { CLAIM, PROTOCOL_VERSION, type ClaimRank, type ClaimReply, type VolumeErrorNotice } from './protocol.js';
+import { CLAIM, PROTOCOL_VERSION, isClaimRank, type ClaimRank, type ClaimReply, type VolumeErrorNotice } from './protocol.js';
 import {
   checkReply,
   chunkReply,
@@ -140,7 +140,6 @@ export class VolumeHost {
     return i;
   }
 
-  /** Answer one request. Never throws; errors become non-2xx replies and are reported through onError. */
   /** wait for the page to finish starting; a request that waits longer than `readyTimeoutMs` answers 503 */
   private async started(): Promise<void> {
     const ready = this.options.ready;
@@ -160,13 +159,19 @@ export class VolumeHost {
     }
   }
 
-  async serve(req: VolumeRequest): Promise<VolumeReply> {
+  /**
+   * Answer one request. Never throws; errors become non-2xx replies and are reported through onError. `minRank`: the claim
+   * this page made when the worker picked it; when its claim is lower now, it answers 421 (not here any more).
+   */
+  async serve(req: VolumeRequest, minRank?: ClaimRank): Promise<VolumeReply> {
     const st = this.stat(req);
     st.requests++;
     let r: VolumeReply;
     let expected: number | null = null;
     try {
       await this.started();
+      if (minRank !== undefined && this.claimReply(req.which, req.id).rank < minRank)
+        throw new VolumeError(421, `this page no longer has ${req.which} volume ${req.id.slice(0, 40)}`);
       const p = this.backend.provider(req.which, req.id);
       if (!p) throw new VolumeError(404, `this page has no ${req.which} volume ${req.id.slice(0, 40)}`);
       const info = await this.info(req, p);
@@ -198,12 +203,12 @@ export class VolumeHost {
   /** Answer the service worker's messages on `container` (navigator.serviceWorker). Returns a function that stops it. */
   listen(container: WorkerContainerLike, onNotice?: (n: VolumeErrorNotice) => void): () => void {
     const handler = async (ev: WorkerMessage) => {
-      const m = ev.data as { kind?: string; which?: VolumeKind; id?: string; ids?: string; path?: string } | null;
+      const m = ev.data as { kind?: string; which?: VolumeKind; id?: string; ids?: string; path?: string; rank?: unknown } | null;
       if (!m || typeof m !== 'object') return;
       const port = ev.ports[0];
       if (m.kind === 'hw-claim' && port && m.which && typeof m.id === 'string') port.postMessage(this.claimReply(m.which, m.id));
       else if (m.kind === 'virtual' && port && m.which && typeof m.ids === 'string' && typeof m.path === 'string') {
-        const r = await this.serve({ which: m.which, id: m.ids, path: m.path });
+        const r = await this.serve({ which: m.which, id: m.ids, path: m.path }, isClaimRank(m.rank) ? m.rank : undefined);
         port.postMessage(r, [r.body]);
       } else if (m.kind === 'hw-volume-error' && onNotice) onNotice(m as VolumeErrorNotice);
     };

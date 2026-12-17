@@ -20,7 +20,7 @@ import {
 } from '../src/index.js';
 import { createRouter, type ClientLike, type RouterEnv } from '../src/router.js';
 
-type Handler = (msg: { kind: string; which: VolumeKind; id?: string; ids?: string; path?: string }) => unknown;
+type Handler = (msg: { kind: string; which: VolumeKind; id?: string; ids?: string; path?: string; rank?: ClaimRank }) => unknown;
 interface FakePage extends ClientLike {
   handle: Handler;
   claims: number;
@@ -61,7 +61,7 @@ function hostPage(
       return host.claimReply(m.which, m.id!);
     }
     p.serves++;
-    return host.serve({ which: m.which, id: m.ids!, path: m.path! });
+    return host.serve({ which: m.which, id: m.ids!, path: m.path! }, m.rank);
   });
   return Object.assign(p, { host });
 }
@@ -261,7 +261,7 @@ function segPage(
       return host.claimReply(m.which, m.id!);
     }
     p.serves++;
-    return host.serve({ which: m.which, id: m.ids!, path: m.path! });
+    return host.serve({ which: m.which, id: m.ids!, path: m.path! }, m.rank);
   });
   return Object.assign(p, { host, store, compute, onBlocked, o });
 }
@@ -321,6 +321,9 @@ describe('two tabs on one link: approval, painted labels, stale owners', () => {
     pages.splice(0, 1);
     expect(value(await r2.route(chunk(tr + '.a-1')))).toBe(9);
     expect(D.serves).toBe(dServes);
+    // a late request for a revision nobody shows any more (the next stroke came first) is still answered by its painter
+    const r3 = createRouter(env([A]));
+    expect(value(await r3.route(chunk(tr + '.a-0')))).toBe(1);
   });
   it('a remembered owner that dropped the volume answers 421 and the page that shows it is asked', async () => {
     const id = SegmentationStore.idOf({ kind: 'cells', level: 1 });

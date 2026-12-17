@@ -138,6 +138,21 @@ describe('layer list: never resets the view, survives an active mouse', () => {
       expect(after[k]).toEqual(before[k]);
     expect(core.layers().map((l) => l.name)).toEqual(['slab (2 strips, stitched)', 'hwseg s2', 'hwseg s0', 'hwseg s1']);
   });
+  it('layer source URLs are read once per state change (they are asked per chunk request)', () => {
+    const f = fakeViewer(initial());
+    const core = createViewerCore(f.viewer);
+    core.setLayers(initial().layers);
+    const toJSON = vi.spyOn(f.viewer.state, 'toJSON');
+    const urls = core.layerSourceUrls();
+    expect(urls).toEqual(['precomputed://http://h/virtual/slab/a+b']);
+    urls.push('changed by the caller');
+    expect(core.layerSourceUrls()).toHaveLength(1);
+    expect(toJSON).toHaveBeenCalledTimes(1);
+    core.addLayer(segLayer('hwseg s', 'precomputed://http://h/virtual/seg/X.k1', 0.5));
+    expect(core.layerSourceUrls()).toContain('precomputed://http://h/virtual/seg/X.k1');
+    f.viewer.layerSpecification.restoreState(initial().layers); // a change made in Neuroglancer itself
+    expect(core.layerSourceUrls()).toHaveLength(1);
+  });
   it('function form gets a copy (in-place edits are fine) and an unchanged list is not restored', () => {
     const f = fakeViewer(initial());
     const core = createViewerCore(f.viewer);

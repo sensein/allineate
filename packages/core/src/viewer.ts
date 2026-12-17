@@ -2,7 +2,7 @@
 // view and changes layers through ViewerCore. The viewer is typed structurally (NgViewerLike), so the adapter is tested
 // in node with a fake viewer; the Playwright tests (demo/test/viewer_core_test.mjs) run it against the real build.
 import { fovFromProbes, fovFromState, type Fov, type PanelSize } from './fov.js';
-import { inViewerSpace, isHwLayer, removeLayers, upsertLayer, type LayerSpec } from './layers.js';
+import { inViewerSpace, isHwLayer, removeLayers, sourceUrls, upsertLayer, type LayerSpec } from './layers.js';
 import { cloneState, viewKey, type ViewState } from './view.js';
 
 /** Neuroglancer's NullarySignal: add() returns a function that removes the handler. */
@@ -90,6 +90,11 @@ export interface ViewerCore {
   /** a copy of the layer list */
   layers(): LayerSpec[];
   /**
+   * the source URLs of the layer list, kept until the view state changes: cheap enough to ask per chunk request (layers()
+   * serializes every layer, annotations included)
+   */
+  layerSourceUrls(): string[];
+  /**
    * Replace the layer list (a list, or a function of a copy of the current one). Only the layer list is restored: view,
    * layout and display dimensions are never reset. Returns false when nothing changed.
    */
@@ -153,6 +158,9 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
   };
   const state = () => viewer.state.toJSON() as ViewState;
   const layers = () => cloneState(state().layers ?? []);
+  let urls: string[] | null = null;
+  disposers.push(viewer.state.changed.add(() => (urls = null)));
+  const layerSourceUrls = () => [...(urls ??= sourceUrls(state().layers ?? []))];
 
   function setLayers(next: readonly LayerSpec[] | ((cur: LayerSpec[]) => readonly LayerSpec[] | void)): boolean {
     const st = state();
@@ -167,6 +175,7 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
     patch();
     quietMouse();
     viewer.layerSpecification.restoreState(JSON.parse(text));
+    urls = null;
     patch();
     if (Array.isArray(st.displayDimensions)) keepDisplayDims(st.displayDimensions);
     return true;
@@ -261,6 +270,7 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
     viewer,
     state,
     layers,
+    layerSourceUrls,
     setLayers,
     addLayer: (spec) => setLayers((cur) => upsertLayer(cur, spec)),
     removeLayer(which) {

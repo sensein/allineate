@@ -12,6 +12,7 @@ import {
   replyText,
   segInfo,
   slabProvider,
+  type ClaimRank,
   type LabelBlock,
   type SegBackend,
   type SegParams,
@@ -293,12 +294,13 @@ describe('segmentation store: regeneration from a link', () => {
     s.put({ kind: 'cells', level: 0 }, blocks(1));
     expect(s.claim(cells, [])).toEqual({ rank: CLAIM.holds });
     expect(s.claim(tr + '.n1-3', urls)).toEqual({ rank: CLAIM.holds }); // its own labels, exact URL
-    expect(s.claim(tr + '.n2-1', urls)).toEqual({ rank: CLAIM.none }); // the same document painted in another tab
+    expect(s.claim(tr + '.n2-1', urls)).toEqual({ rank: CLAIM.canCompute }); // another revision of its document: lowest
     doc = 'other';
     expect(s.claim(tr + '.n1-3', urls)).toEqual({ rank: CLAIM.inLayers }); // a link's labels it would rebuild
+    expect(s.claim(tr + '.n2-1', urls)).toEqual({ rank: CLAIM.none });
     expect(s.claim('garbage!', urls)).toEqual({ rank: CLAIM.none });
   });
-  it('a request for a volume the page neither holds nor shows answers 421 (the worker asks the other pages again)', async () => {
+  it('a page picked on a claim it no longer has answers 421 (the worker asks the pages again)', async () => {
     let shown: string[] = [];
     let doc = 'd1';
     const render = vi.fn((p: P, bx: number[]) =>
@@ -306,26 +308,25 @@ describe('segmentation store: regeneration from a link', () => {
     );
     const b = backend({ displayed: () => shown, render, sessionLabels: (p) => (p.kind === 'trace' ? p['doc'] === doc : null) });
     const s = new SegmentationStore<P>(b, 'https://h/');
+    const h = new VolumeHost({ provider: (_w, i) => s.provider(i), claim: (_w, i) => s.claim(i, shown) });
+    const at = (id: string, rank?: ClaimRank, path = box) => h.serve({ which: 'seg', id, path }, rank);
     const id = SegmentationStore.idOf({ kind: 'cells', level: 3 });
-    expect((await serve(s, id + '.s1')).status).toBe(421);
-    expect((await serve(s, id + '.s1', 'info')).status).toBe(421);
     shown = [s.sourceUrl(id + '.s0')];
-    expect((await serve(s, id + '.s1')).status).toBe(200); // shown (any stamp): regenerated
+    expect((await at(id + '.s1', CLAIM.inLayers)).status).toBe(200); // shown (any stamp): regenerated
     shown = [];
-    expect((await serve(s, id + '.s1')).status).toBe(200); // still held
-    s.invalidate(id);
-    expect((await serve(s, id + '.s1')).status).toBe(421);
-    expect(b.compute).toHaveBeenCalledTimes(1);
+    expect((await at(id + '.s1', CLAIM.holds)).status).toBe(200); // still held
+    s.invalidate(id); // dropped, and the layer is gone
+    expect((await at(id + '.s1', CLAIM.holds)).status).toBe(421);
+    expect((await at(id + '.s1', CLAIM.holds, 'info')).status).toBe(421);
+    expect((await at(id + '.s1')).status).toBe(200); // no claim to check (a direct request): served as before
+    expect(b.compute).toHaveBeenCalledTimes(2);
     const tr = SegmentationStore.idOf({ kind: 'trace', level: 0, doc: 'd1' });
     shown = [s.sourceUrl(tr + '.n1-2')];
-    expect((await serve(s, tr + '.n1-2')).status).toBe(200); // its own labels, the revision in the view
-    expect((await serve(s, tr + '.n1-1')).status).toBe(421); // an older revision of them: another tab may show (and rebuild) it
+    expect((await at(tr + '.n1-2', CLAIM.holds)).status).toBe(200); // its own labels, the revision in the view
+    expect((await at(tr + '.n1-1', CLAIM.holds)).status).toBe(421); // remembered for a revision it painted over
+    expect((await at(tr + '.n1-1', CLAIM.canCompute)).status).toBe(200); // ... asked again when no page shows that URL
     doc = 'd2';
-    shown = [s.sourceUrl(tr + '.n1-1')];
-    expect((await serve(s, tr + '.n1-1')).status).toBe(200); // a link's labels in the view: rebuilt from the link (render decides)
-    expect((await serve(s, tr + '.n1-2')).status).toBe(421);
-    const plain = new SegmentationStore<P>(backend(), 'https://h/'); // no `displayed`: every volume is served, as before
-    expect((await serve(plain, id)).status).toBe(200);
+    expect((await at(tr + '.n1-1', CLAIM.canCompute)).status).toBe(421); // another document: not here at all
   });
   it('a refusal elsewhere asks for approval here too, once the page may not run it either', async () => {
     const approved = new Set<string>();

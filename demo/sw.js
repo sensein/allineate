@@ -2,9 +2,10 @@
 
 // packages/core/src/protocol.ts
 var PROTOCOL_VERSION = 1;
+var isClaimRank = (x) => x === 0 || x === 1 || x === 2 || x === 3;
 function isClaimReply(x) {
   const r = x;
-  return !!r && r.kind === "hw-claim-reply" && typeof r.rank === "number" && r.rank >= 0 && r.rank <= 3;
+  return !!r && r.kind === "hw-claim-reply" && isClaimRank(r.rank);
 }
 function pickOwner(cands, requesterId) {
   let best = null;
@@ -189,22 +190,23 @@ function createRouter(env2, options = {}) {
     const key = ownerKey(req);
     const cached = owners.get(key);
     if (cached) {
-      const c = await env2.get(cached);
-      if (c) return c;
+      const c = await env2.get(cached.id);
+      if (c) return { client: c, rank: cached.rank };
       owners.delete(key);
     }
     const t0 = env2.now();
     for (; ; ) {
       const { owner, silent, clients } = await claimRound(req, requesterId);
       if (owner) {
-        if (!owner.blocked) owners.set(key, owner.clientId);
-        return clients.find((c) => c.id === owner.clientId) ?? await env2.get(owner.clientId) ?? null;
+        if (!owner.blocked) owners.set(key, { id: owner.clientId, rank: owner.rank });
+        const c = clients.find((x) => x.id === owner.clientId) ?? await env2.get(owner.clientId);
+        return c ? { client: c, rank: owner.rank } : null;
       }
       const waited = env2.now() - t0;
       const legacy = o.legacyAfterMs > 0 && waited >= o.legacyAfterMs ? pickSilent(silent, requesterId) : null;
       if (legacy) {
-        owners.set(key, legacy.id);
-        return legacy;
+        owners.set(key, { id: legacy.id });
+        return { client: legacy };
       }
       if (waited >= (silent.length ? o.waitForBusyMs : o.waitForOwnerMs)) return null;
       await env2.sleep(o.retryMs);
@@ -240,8 +242,8 @@ function createRouter(env2, options = {}) {
   async function route(req, requesterId) {
     const key = ownerKey(req);
     for (let attempt = 0; attempt < 2; attempt++) {
-      const owner = await findOwner(req, requesterId);
-      if (!owner) {
+      const found = await findOwner(req, requesterId);
+      if (!found) {
         const r2 = errorReply(
           503,
           `no open page can serve ${req.which} volume ${short(req.id)}: open or reload the Neuroglancer page that shows it (segmentations are regenerated from their parameters by a page that has the layer)`
@@ -249,7 +251,9 @@ function createRouter(env2, options = {}) {
         await notify(req, r2);
         return r2;
       }
+      const owner = found.client;
       const msg = { kind: "virtual", v: PROTOCOL_VERSION, which: req.which, ids: req.id, path: req.path };
+      if (found.rank !== void 0) msg.rank = found.rank;
       let raw;
       try {
         raw = await env2.ask(owner, msg, o.serveTimeoutMs);
@@ -280,7 +284,7 @@ function createRouter(env2, options = {}) {
     }
     return errorReply(503, `virtual volume ${req.which} ${short(req.id)}: no page holds it any more`);
   }
-  return { route, ownerOf: (req) => owners.get(ownerKey(req)) };
+  return { route, ownerOf: (req) => owners.get(ownerKey(req))?.id };
 }
 
 // packages/core/src/sw.ts

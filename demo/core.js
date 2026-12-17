@@ -323,9 +323,10 @@ var Lru = class {
 // packages/core/src/protocol.ts
 var PROTOCOL_VERSION = 1;
 var CLAIM = { none: 0, canCompute: 1, inLayers: 2, holds: 3 };
+var isClaimRank = (x) => x === 0 || x === 1 || x === 2 || x === 3;
 function isClaimReply(x) {
   const r = x;
-  return !!r && r.kind === "hw-claim-reply" && typeof r.rank === "number" && r.rank >= 0 && r.rank <= 3;
+  return !!r && r.kind === "hw-claim-reply" && isClaimRank(r.rank);
 }
 function pickOwner(cands, requesterId) {
   let best = null;
@@ -409,7 +410,6 @@ var VolumeHost = class {
     }
     return i;
   }
-  /** Answer one request. Never throws; errors become non-2xx replies and are reported through onError. */
   /** wait for the page to finish starting; a request that waits longer than `readyTimeoutMs` answers 503 */
   async started() {
     const ready = this.options.ready;
@@ -428,13 +428,19 @@ var VolumeHost = class {
       clearTimeout(timer);
     }
   }
-  async serve(req) {
+  /**
+   * Answer one request. Never throws; errors become non-2xx replies and are reported through onError. `minRank`: the claim
+   * this page made when the worker picked it; when its claim is lower now, it answers 421 (not here any more).
+   */
+  async serve(req, minRank) {
     const st = this.stat(req);
     st.requests++;
     let r;
     let expected = null;
     try {
       await this.started();
+      if (minRank !== void 0 && this.claimReply(req.which, req.id).rank < minRank)
+        throw new VolumeError(421, `this page no longer has ${req.which} volume ${req.id.slice(0, 40)}`);
       const p = this.backend.provider(req.which, req.id);
       if (!p) throw new VolumeError(404, `this page has no ${req.which} volume ${req.id.slice(0, 40)}`);
       const info = await this.info(req, p);
@@ -469,7 +475,7 @@ var VolumeHost = class {
       const port = ev.ports[0];
       if (m.kind === "hw-claim" && port && m.which && typeof m.id === "string") port.postMessage(this.claimReply(m.which, m.id));
       else if (m.kind === "virtual" && port && m.which && typeof m.ids === "string" && typeof m.path === "string") {
-        const r = await this.serve({ which: m.which, id: m.ids, path: m.path });
+        const r = await this.serve({ which: m.which, id: m.ids, path: m.path }, isClaimRank(m.rank) ? m.rank : void 0);
         port.postMessage(r, [r.body]);
       } else if (m.kind === "hw-volume-error" && onNotice) onNotice(m);
     };
@@ -571,8 +577,10 @@ var SegmentationStore = class _SegmentationStore {
   }
   /**
    * This page's claim on a segmentation volume, given the source URLs of its layers. Computed kinds: holds the result >
-   * shows it (any stamp; blocked while it waits for approval) > none. Painted kinds (`sessionLabels`): only the exact
-   * stamped URL counts: holds when this page holds those labels, in its layers when it would rebuild them from the link.
+   * shows it (any stamp; blocked while it waits for approval) > none. Painted kinds (`sessionLabels`) go by the exact
+   * stamped URL: holds when it is in the layers and this page holds those labels, in its layers when it would rebuild
+   * them from a link; another revision of its own labels ranks lowest (canCompute: answered only when no page shows that
+   * URL, e.g. a late request after the next stroke), so a tab that opened a link to an older revision rebuilds it there.
    */
   claim(idFull, urls) {
     let P;
@@ -582,22 +590,13 @@ var SegmentationStore = class _SegmentationStore {
       return { rank: CLAIM.none };
     }
     const own = this.backend.sessionLabels?.(P) ?? null;
-    if (own !== null) return { rank: sourceUrlsHave(urls, "seg", idFull, true) ? own ? CLAIM.holds : CLAIM.inLayers : CLAIM.none };
+    if (own !== null) {
+      if (sourceUrlsHave(urls, "seg", idFull, true)) return { rank: own ? CLAIM.holds : CLAIM.inLayers };
+      return { rank: own ? CLAIM.canCompute : CLAIM.none };
+    }
     if (this.holds(idFull)) return { rank: CLAIM.holds };
     if (!sourceUrlsHave(urls, "seg", idFull)) return { rank: CLAIM.none };
     return this.blocked(idFull) ? { rank: CLAIM.inLayers, blocked: true } : { rank: CLAIM.inLayers };
-  }
-  /**
-   * 421 (not here) when this page neither holds nor shows the volume: the worker then asks the other pages again. Only when
-   * the page lists its layers (`displayed`). Painted kinds only while the exact stamped URL is in the layers: an older
-   * revision may be shown by another tab that opened a link to it (and rebuilds it from there), never answered with this
-   * page's newer labels.
-   */
-  checkHere(idFull, P) {
-    if (!this.backend.displayed) return;
-    const painted = (this.backend.sessionLabels?.(P) ?? null) !== null;
-    const here = painted ? sourceUrlsHave([...this.backend.displayed()], "seg", idFull, true) : this.holds(idFull) || this.displayedIds().has(splitSegId(idFull).id);
-    if (!here) throw new VolumeError(421, "this page neither holds nor shows this segmentation volume");
   }
   /** Drop results (all, or one volume id) so the next request recomputes them. Returns the ids dropped. */
   invalidate(only = null) {
@@ -642,14 +641,9 @@ var SegmentationStore = class _SegmentationStore {
   provider(idFull) {
     const { id } = splitSegId(idFull);
     return {
-      info: async () => {
-        const P = this.params(id);
-        this.checkHere(idFull, P);
-        return segInfo(await this.geometry(id, P));
-      },
+      info: async () => segInfo(await this.geometry(id, this.params(id))),
       chunk: async (_scale, box) => {
         const P = this.params(id);
-        this.checkHere(idFull, P);
         const g = await this.geometry(id, P);
         const own = this.backend.render ? await this.backend.render(P, box, g) : null;
         if (own) return own;
@@ -686,6 +680,9 @@ function createViewerCore(viewer) {
   };
   const state = () => viewer.state.toJSON();
   const layers = () => cloneState(state().layers ?? []);
+  let urls = null;
+  disposers.push(viewer.state.changed.add(() => urls = null));
+  const layerSourceUrls = () => [...urls ??= sourceUrls(state().layers ?? [])];
   function setLayers(next) {
     const st = state();
     const cur = cloneState(st.layers ?? []);
@@ -698,6 +695,7 @@ function createViewerCore(viewer) {
     patch();
     quietMouse();
     viewer.layerSpecification.restoreState(JSON.parse(text));
+    urls = null;
     patch();
     if (Array.isArray(st.displayDimensions)) keepDisplayDims(st.displayDimensions);
     return true;
@@ -784,6 +782,7 @@ function createViewerCore(viewer) {
     viewer,
     state,
     layers,
+    layerSourceUrls,
     setLayers,
     addLayer: (spec) => setLayers((cur) => upsertLayer(cur, spec)),
     removeLayer(which) {
@@ -940,6 +939,7 @@ export {
   fovRange,
   imageSource,
   inViewerSpace,
+  isClaimRank,
   isClaimReply,
   isHwLayer,
   isImageLayer,

@@ -94,9 +94,11 @@ Rules the core keeps:
   its stamp (a new stamp is claimed again). A page that shows a link's Python layer it may not run yet claims it as
   *blocked*: it is picked only when no other page can serve the volume, and is never remembered, so once the person
   approves the code in one tab, that tab computes the volume and serves the others (which never run the code themselves).
-  Painted labels (tracing) are claimed only for the exact stamped URL in a page's layers: two tabs painting the same
-  document each serve their own. A remembered page that no longer holds or shows a volume answers 421 and the pages are
-  asked again. The pilot sent every request to the first Neuroglancer tab, which then recomputed (or, for Python,
+  Painted labels (tracing) are claimed by the exact stamped URL in a page's layers: two tabs painting the same document
+  each serve their own, and a tab that opened a link to an older revision rebuilds it rather than getting the newer
+  labels (another revision of a page's own document ranks lowest, for late requests after the next stroke). The worker
+  sends the claim a page was picked on with each request; a remembered page whose claim has dropped since (result
+  dropped, layer gone, painted on) answers 421 and the pages are asked again. The pilot sent every request to the first Neuroglancer tab, which then recomputed (or, for Python,
   refused) volumes it did not have. Tabs still running the hook from before the claim protocol (until reloaded after a
   deploy) never answer claims; after 5 s without an owner the worker sends them the request in the old format, which
   they answer. A page answers claims at once but serves requests only once it has finished starting (`HostOptions.ready`):
