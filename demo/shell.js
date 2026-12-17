@@ -13,6 +13,7 @@ import { parseSlabId, volumeIdOf, withSlabValues } from './core.js';
 import { SP_TOL, offsetTransform, sameSpacing, statedGap, gapText } from './channels.js';
 import { installProject } from './project-ui.js';
 import { shownText } from './project.js';
+import { createStateGuard, watchRunConsent } from './state-guard.js';
 
 const $ = (id) => document.getElementById(id);
 const assets = await (await fetch('assets.json')).json();
@@ -47,6 +48,7 @@ function fillStrips() { $('strip').innerHTML = ''; sel().forEach((a) => $('strip
 // "show experimental models" toggle (and a warning); retired ones never (issue #6, docs/models/STATUS.md).
 let registry = null;
 try { registry = await loadRegistry(new URL('models/', location.href).href); } catch (e) { banner.log('model registry unavailable: ' + e.message, 'error'); }
+const guard = await createStateGuard({ assets, registry, banner });             // shared state is checked before it loads (issue #69, state-guard.js)
 const NONE = { key: '', label: 'None (image only)', stains: null, note: '' };
 let MODELS = [NONE];
 function buildModels() { MODELS = [...(registry ? menuEntries(registry, { experimental: $('showexp').checked }) : []), NONE]; $('expwarn').hidden = !$('showexp').checked; }
@@ -183,7 +185,7 @@ async function hiddenStains(stains, at, sp, off, view, skip) {
  * Open what the pickers name; resolves to the slab on screen, or null when it could not be opened or a newer choice replaced it.
  * stains: other stains as hidden channels (Explore); skip: zarr ids to leave out
  */
-async function open(ngOverride = null, stains = [], skip = []) {
+async function open(ngOverride = null, stains = [], skip = [], what = 'link') {   // what: 'link' or 'project file' (the state guard's prompts)
   const at = pickers(), rows = sel().filter((a) => !skip.includes(a.zarr)), note = nameNote, n = clearView(`Opening ${nameOf(at)}…`), latest = () => n === opens;
   nameNote = note;
   const bt = banner.start('open', `Opening ${at.mode === 'slab' ? `the stitched slab (${rows.length} strips)` : 'one strip'} · ${nameOf(at)}`);
@@ -197,7 +199,7 @@ async function open(ngOverride = null, stains = [], skip = []) {
     const state = at.mode === 'slab' && swOk ? ngStateVirtual(ids, { sp }, view, slabValues()) : ngState(ids, { sp, off }, view, null);   // virtual volume: our blended stitch, not Neuroglancer's native overlap compositing
     const extra = [];
     for (const { stain, layer } of await hiddenStains(stains, { ...at, session: rows[0].session }, sp, off, view, skip)) { state.layers.push(layer); extra.push({ stain, layer: layer.name }); }
-    if (ngOverride) Object.assign(state, ngOverride);                            // a shared link: take its Neuroglancer state as is (layers, view, shader, panels)
+    if (ngOverride) Object.assign(state, admitView(ngOverride, what, src, ids, state));   // a link or project file: its Neuroglancer state once checked (layers, view, shader, panels)
     else if (latest()) extra.push(...await channels.decorate(state, { sp, origin: off, ids }));   // the stains chosen in the channel manager (issue #18), not already in the view
     if (!latest()) return replaced(bt);
     viewStain = at.stain; $('openwait').hidden = true;
@@ -239,6 +241,12 @@ async function updateLacking(on) {
   return lines.join(' ');
 }
 
+/** a link's or project file's state as the guard lets it load; run boxes are checked against the volume just opened; without an image layer of its own the sidebar's stays */
+function admitView(ng, what, src, ids, base) {
+  const s = guard.admit(ng, { what, levelsOf: (v) => (v.ids.join('+') === ids.join('+') && (v.virtual || v.ids.length > 1) === !!src.ids ? src.levels : null) });
+  if (!(s.layers || []).some((l) => l.type === 'image')) s.layers = [...base.layers.filter((l) => l.type === 'image'), ...(s.layers || [])];
+  return s;
+}
 function legend() {
   const m = MODELS.find((x) => x.key === $('model').value);
   $('legend').innerHTML = !m || !m.key ? '' : m.key === 'regions' ? '<span style="background:#ffd23c"></span>tissue outline<span style="background:#3cd2ff"></span>cortex / white-matter boundary'
@@ -624,6 +632,7 @@ setInterval(() => {                                                             
     $('trace-selection').textContent = sh ? `Selected: ${sh.kind}, ${sh.vertices.length} vertices, ${sh.label.text}, ${sh.axis} plane ${sh.index}${s.vertex === null ? '' : `; vertex ${s.vertex + 1}`}` : 'Nothing selected.'; }
 }, 500);
 
+watchRunConsent({ hook, banner });                                              // layers of a link beyond its automatic budget: ask (state-guard.js)
 let askedPy = new Set();
 setInterval(() => {                                                              // a link carrying Python code: show it and ask before anything runs
   const h = hook(); if (!h || !h.pendingPy) return;
@@ -666,7 +675,7 @@ function applyUi(ui, pick = {}) {
 }
 /** open a saved view ({ ui, ng }, as links and project files store it) in a new Neuroglancer frame; Python in it is asked about again.
  * It does not ask about unsaved work: loading a project file asks before it comes here (project-ui.js). */
-async function restore(saved) { askedPy = new Set(); applyUi(named(saved)); return open(saved.ng ? rebase(saved.ng) : null); }
+async function restore(saved) { askedPy = new Set(); applyUi(named(saved)); return open(saved.ng ? rebase(saved.ng) : null, [], [], 'project file'); }
 /**
  * The choices of a saved view, with the slab its image layer reads. The names and the layers are stored side by side; a file or
  * link made while two slabs were being opened (before #247) can name one and hold the other. The image decides, and the page says so.

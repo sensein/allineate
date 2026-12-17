@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { deflateSync, inflateSync } from 'node:zlib';
-import { decodeParams, splitSegId, volumeIdOf, type LayerSpec, type ViewState } from '@hwseg/core';
+import { decodeParams, sanitizeState, splitSegId, volumeIdOf, type LayerSpec, type ViewState } from '@hwseg/core';
 import { describe, expect, it } from 'vitest';
 import {
   PROJECT_LIMITS,
@@ -14,7 +14,6 @@ import {
   readZip,
   resolveView,
   sniffProject,
-  unknownSources,
   validateManifest,
   writeProject,
   writeZip,
@@ -761,29 +760,39 @@ describe('project file: manifest validation and the JSON Schema agree', () => {
 
 describe('project file: sources and sniffing', () => {
   const ids = new Set(ASSETS.map((a) => a.zarr));
-  const ng = (src: unknown, type = 'image'): ViewState => ({ layers: [{ name: 'l', type, source: src } as LayerSpec] });
-  it('allows DANDI zarrs, our virtual volumes, local annotations and run references; lists anything else', () => {
-    const id = '209597b8-a433-4411-8697-ec99138fc7f6';
-    for (const ok of [
-      `zarr://https://dandiarchive.s3.amazonaws.com/zarr/${id}/`,
-      [
-        `zarr://https://dandiarchive.s3.amazonaws.com/zarr/${id}/`,
-        `zarr://https://dandiarchive.s3.amazonaws.com/zarr/52cc05ca-d4af-4ca5-a25a-1ae7abdae442/`,
-      ],
-      `precomputed://https://sensein.group/allineate/virtual/slab/${id}+52cc05ca-d4af-4ca5-a25a-1ae7abdae442~s`,
-      `precomputed://https://sensein.group/allineate/virtual/${TOKEN}/slab/${id}+52cc05ca-d4af-4ca5-a25a-1ae7abdae442~s`,
-      'local://annotations',
-      { url: 'run:3', transform: {} },
-    ])
-      expect(unknownSources(ng(ok), ids)).toEqual([]);
-    expect(unknownSources(ng('precomputed://https://evil.example/data'), ids)).toEqual([
-      'layer "l": precomputed://https://evil.example/data',
-    ]);
-    expect(unknownSources(ng('zarr://https://dandiarchive.s3.amazonaws.com/zarr/00000000-0000-0000-0000-000000000000/'), ids)).toHaveLength(
-      1,
-    );
-    expect(unknownSources(ng('python://x'), ids)).toHaveLength(1);
-    expect(unknownSources(ng('local://annotations', 'mesh'), ids)).toEqual(['layer "l": type mesh']);
+  const ctx = {
+    origin: 'project' as const,
+    site: 'http://127.0.0.1:8000/',
+    zarrIds: ids,
+    models: new Set<string>(),
+    refKinds: new Set<string>(),
+  };
+  const extra = (src: unknown, type = 'image') => ({ name: 'extra', type, source: src }) as LayerSpec;
+  it('a loaded view passes the shared-state validator (#69); a tampered layer is refused or asked about', async () => {
+    const { ng } = resolveView(await readProject((await writeProject(input())).bytes), 'http://127.0.0.1:8000/', 'zz');
+    const r = sanitizeState(ng, ctx);
+    expect([r.refused, r.ask]).toEqual([[], []]);
+    expect(r.state.layers!.map((l) => l.name)).toEqual(ng.layers!.map((l) => l.name));
+    expect(r.runs.map((x) => x.kind).sort()).toEqual(['hregions', 'py']);
+    const withLayer = (l: LayerSpec): ViewState => ({ ...ng, layers: [...ng.layers!, l] });
+    const host = sanitizeState(withLayer(extra('precomputed://https://evil.example/data')), ctx);
+    expect(host.ask.map((a) => [a.layer, a.host])).toEqual([['extra', 'evil.example']]);
+    expect(host.state.layers!.map((l) => l.name)).not.toContain('extra');
+    const allowed = sanitizeState(withLayer(extra('precomputed://https://evil.example/data')), {
+      ...ctx,
+      consent: { hosts: new Set(['evil.example']) },
+    });
+    expect(allowed.state.layers!.map((l) => l.name)).toContain('extra');
+    for (const bad of [
+      extra('python://x'),
+      extra('local://annotations', 'mesh'),
+      extra('zarr://https://dandiarchive.s3.amazonaws.com/zarr/00000000-0000-0000-0000-000000000000/'),
+      extra('precomputed://middleauth+https://evil.example/data'),
+    ]) {
+      const t = sanitizeState(withLayer(bad), ctx);
+      expect(t.refused.length + t.ask.length).toBeGreaterThan(0);
+      expect(t.state.layers!.map((l) => l.name)).not.toContain('extra');
+    }
   });
   it('a view whose volume URLs carry page tokens (#73) saves as the same file: runs found, tokens left out; loads either way', async () => {
     const ngT = withTokens(NG);
@@ -803,7 +812,8 @@ describe('project file: sources and sniffing', () => {
     expect(validateManifest(p.manifest)).toEqual([]);
     const { ng } = resolveView(p, 'http://127.0.0.1:8000/', 'zz');
     expect(urlOf(layer(ng, 'YO slab (2 strips, stitched)')!)).toMatch(/^precomputed:\/\/http:\/\/127\.0\.0\.1:8000\/virtual\/slab\//);
-    expect(unknownSources(p.manifest.view.neuroglancer, new Set(ASSETS.map((a) => a.zarr)))).toEqual([]);
+    const r = sanitizeState(ng, ctx); // the loaded view passes the shared-state validator
+    expect([r.refused, r.ask]).toEqual([[], []]);
   });
   it('shows names from the file on one line: no line breaks, control or bidirectional characters in a prompt', async () => {
     const fake = '\n\n- 0 model runs\n- no Python code\u202e';
@@ -814,9 +824,6 @@ describe('project file: sources and sniffing', () => {
     expect(lines.filter((l) => /[\n\r\u2028\u2029\u202e]/.test(l))).toEqual([]);
     expect(lines[0]).toBe(`saved ${CREATED} by annotator-a??- 0 model runs?- no Python code? (as stated in the file, not verified)`);
     expect(lines.join('|')).toContain('Python code for 1 layer (py: probe??- 0 model runs?- no Python code?): not run');
-    expect(unknownSources(ng(`precomputed://https://evil.example/x${fake}`))).toEqual([
-      'layer "l": precomputed://https://evil.example/x??- 0 model runs?- no Python code?',
-    ]);
     expect(shownText('x'.repeat(100), 10)).toBe('xxxxxxxxxx...');
   });
   it('tells a project ZIP, a JSON draft and a label file apart', () => {

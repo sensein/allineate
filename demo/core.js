@@ -776,7 +776,7 @@ var SegmentationStore = class _SegmentationStore {
       chunk: async (_scale, box) => {
         const P = this.params(id);
         const g = await this.geometry(id, P);
-        const own = this.backend.render ? await this.backend.render(P, box, g) : null;
+        const own = this.backend.render ? await this.backend.render(P, box, g, id) : null;
         if (own) return own;
         return assembleLabels(await this.blocks(id, P), box, g.vo);
       }

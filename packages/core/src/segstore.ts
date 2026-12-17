@@ -42,9 +42,9 @@ export interface SegBackend<P extends SegParams = SegParams> {
   onRegenerate?(id: string, params: P): void;
   /**
    * kinds whose voxels the page renders itself (painted labels from an edit list): the labels of `box` (global voxels,
-   * x fastest), or null for a kind that is computed and kept as blocks
+   * x fastest), or null for a kind that is computed and kept as blocks; `id` is the volume id (without its stamp)
    */
-  render?(params: P, box: Box3, geometry: SegGeometry): Promise<Uint32Array | null> | Uint32Array | null;
+  render?(params: P, box: Box3, geometry: SegGeometry, id: string): Promise<Uint32Array | null> | Uint32Array | null;
   /**
    * source URLs (or volume ids) of the layers in the page's view: their results are kept whatever `maxResults` says (a
    * view with more segmentation layers than that would otherwise recompute them, and re-run Python, on every pan)
@@ -214,7 +214,7 @@ export class SegmentationStore<P extends SegParams = SegParams> {
       chunk: async (_scale, box) => {
         const P = this.params(id);
         const g = await this.geometry(id, P);
-        const own = this.backend.render ? await this.backend.render(P, box, g) : null;
+        const own = this.backend.render ? await this.backend.render(P, box, g, id) : null;
         if (own) return own;
         return assembleLabels(await this.blocks(id, P), box, g.vo);
       },
