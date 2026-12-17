@@ -3,7 +3,7 @@ cortical depth). Like ``hwseg.train.targets`` (issue #12), every target here is 
 (docs/labels/DECISION-pseudo-labels.md): training only, weighted by the pseudo-label policy, never evaluation truth.
 Agreement with them is consistency with the rule, not accuracy.
 
-- ``vessel_target``: bright tubes. A 3-D Frangi vesselness on the acquisition-normalised view (per-slab tissue median
+- ``vessel_target``: bright tubes. A 3-D Frangi vesselness on the acquisition-normalized view (per-slab tissue median
   and robust scale, so one contrast threshold means the same thing in every view of a slab), at in-plane scales of
   1-5 voxels: at each pyramid level it finds the vessels that level resolves (capillaries at 4x level 0, arterioles
   at level 2, large vessels at level 4). Kept inside tissue, small components dropped. Valid on endothelial stains
@@ -31,7 +31,7 @@ def provenance(tool: str, params: dict) -> dict:
 
 
 def hessian_eigs(u, sp, sigma_um):
-    """Eigenvalues (sorted by magnitude, |l1| <= |l2| <= |l3|) of the scale-normalised physical Hessian of ``u`` at a
+    """Eigenvalues (sorted by magnitude, |l1| <= |l2| <= |l3|) of the scale-normalized physical Hessian of ``u`` at a
     physical scale ``sigma_um`` (sigma^2 d^2/dx_a dx_b, so responses compare across scales and voxel sizes)."""
     from scipy.ndimage import gaussian_filter
     sp = np.asarray(sp, float)
@@ -70,7 +70,7 @@ def vesselness(u, sp, scales_vox=(1.0, 1.5, 2.25, 3.4), alpha=0.5, beta=0.5, c=0
 
 
 def vessel_target(u, sp, tissue, **rule):
-    """Vessel foreground (uint8) of an acquisition-normalised view ``u``: vesselness above ``threshold`` inside
+    """Vessel foreground (uint8) of an acquisition-normalized view ``u``: vesselness above ``threshold`` inside
     ``tissue``, components under ``min_volume_vox`` voxels dropped (isolated noise peaks). ``rule`` overrides
     ``VESSEL_DEFAULTS``."""
     from scipy.ndimage import label

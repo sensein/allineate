@@ -4,7 +4,7 @@
 
 Writes, from held-out bank views (no training data):
 
-- ``levels-<head>.png``: for each pyramid level 0-6, the view (middle plane), the rule-made target (grey where the
+- ``levels-<head>.png``: for each pyramid level 0-6, the view (middle plane), the rule-made target (gray where the
   rule gives none) and the model's prediction. The view per level is the one where the rule's target covers the
   most voxels with both classes present (for depth: the widest spread of depth), so these are the rule's best
   cases, not random draws.
@@ -110,7 +110,7 @@ def levels_figure(net, ds, head, out, device=None):
         ax[1, k].set_facecolor("#dddddd")
         ax[2, k].imshow(show_pred(head, pred)[z], cmap=cmap, vmin=0, vmax=vmax, interpolation="nearest")
     ax[0, 0].set_ylabel("view", fontsize=9)
-    ax[1, 0].set_ylabel("rule target\n(grey: none)", fontsize=9)
+    ax[1, 0].set_ylabel("rule target\n(gray: none)", fontsize=9)
     ax[2, 0].set_ylabel("model", fontsize=9)
     fig.suptitle(f"{head} ({LEGEND[head]}): held-out views, best rule case per level (consistency with the rule, "
                  "not accuracy)", fontsize=10)
