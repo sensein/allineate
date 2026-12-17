@@ -177,3 +177,46 @@ form>}`; `from_project` is the inverse. The project-file issue owns the outer sc
 - Different major version: refused with a `SchemaError`. Class ids never change meaning within a major version; new
   classes take new ids.
 - Validation is hand-written (`validate` for structure, `validate_deep` for decoded arrays); no jsonschema dependency.
+
+## Conventions added in 1.1.0 (annotation merge, issue #25)
+
+Status: proposed with the annotation-merge design ([ANNOTATION-MERGE.md](../design/ANNOTATION-MERGE.md), sections 4.1
+and 8.2), not yet adopted by the annotation lead (the design's question 5 asks whether to keep the coverage convention
+or prefer a dedicated annotation type later). These conventions add no field and change no validation, so a 1.0.0
+reader reads such documents unchanged. `hwseg.labels` still writes `schema_version` 1.0.0.
+`hwseg.merge` reads and writes the conventions.
+
+### Coverage regions
+
+A `box` or `polygon` annotation of class `background` with `properties.complete = true` means "every object of this
+task inside this region is annotated". It records where an annotator looked, which points and polylines cannot show by
+themselves. When two annotators are compared, an object that one drew and the other did not counts as a miss only
+inside both annotators' coverage; elsewhere it is single-annotator, not a disagreement.
+
+- The task is the task of the annotation's `label_set`, or else `properties.task` (a task name). A coverage region
+  without a task counts for no task.
+- `properties.mode = "subtract"` (an erase outline) is never a coverage region.
+- The labeled voxels of a task's label sets are coverage too, `background`, `unknown` and `ignore` included (instance
+  sets store those as instances). Labels from weak sources (`pseudo`, `program`) are not.
+
+```json
+{"id": "a000042", "type": "box", "class": "background", "prov": 3,
+ "geometry": {"min_um": [0, 100, 100], "max_um": [40, 300, 300]},
+ "properties": {"complete": true, "task": "cells"}}
+```
+
+### Label set names in merged documents
+
+A merged document holds one view and names its label sets `<task>__<role>`, with a double underscore. Task names
+contain no double underscore, so the first `__` splits the name. The set's `task` field equals the part before it.
+
+| label set | content |
+|---|---|
+| `<task>__<author>` | one annotator's labels on the merge grid; `<author>` is their pseudonymous user id (letters, digits, `_`, `-`) |
+| `<task>__candidate` | the consensus computed by the merge rules, not reviewed |
+| `<task>` | the result a reviewer accepted |
+
+`candidate` is never an author id. Provenance: author sets keep the author's `human` records (`annotator` = the user
+id); candidate and accepted sets use `consensus` records whose `params.status` is `"candidate"` or `"accepted"`, with
+the rule and its parameters. Only an accepted `<task>` set can serve as evaluation truth. Candidate and author sets
+never do. Inter-annotator agreement is computed from the author sets (design step M2, not built yet).
