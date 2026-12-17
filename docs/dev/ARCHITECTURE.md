@@ -139,13 +139,43 @@ export. `zarr.js` and `blosc.js` have not moved.
 ## What stays as it is
 
 - **Neuroglancer**: `scripts/build_neuroglancer.sh` builds the pinned commit (`NG_COMMIT`; in CI only the read-only `build` job);
-  `scripts/assemble_pages.sh` copies `demo/` and injects `<script type="module" src="../ng-hook.js">` into `ng/index.html`.
+  `scripts/assemble_pages.sh` copies `demo/`, adds the pinned runtimes under `vendor/` (see below) and injects
+  `<script type="module" src="../ng-hook.js">` into `ng/index.html`.
 - **Service worker**: `demo/sw.js` (generated from `core/src/sw.ts`) is served from the site root and answers
   `virtual/...` requests (including old shared `virtual/seg/<b64>` links) by asking the Neuroglancer page that owns the
   volume; scope and URL scheme are unchanged.
 - **Deploy**: CI's `build` job uploads the assembled tree as the `github-pages` artifact; `deploy` publishes it with
   `actions/deploy-pages` from `main` only after the Python, JavaScript (including build check, typecheck, lint, unit
   tests) and end-to-end jobs pass (`docs/dev/DEPLOY.md`; the Pages source must be "GitHub Actions").
+
+## Third-party code the site runs
+
+Nothing the pages run is loaded from a CDN (issue #70, security review M4). There are two routes, both pinned by hash:
+
+- **Small libraries, bundled from npm.** `fzstd` (zarr chunk decoding) and `clipper-lib` (StarDist polygon suppression) are
+  `dependencies` in `package.json`, so `package-lock.json` pins them by integrity hash. `scripts/build.mjs` bundles each into
+  `demo/vendor/<name>.js` with its license notices (and `LICENSE-<package>` next to it); the bundles are committed like the
+  other generated modules, and `npm run build:check` fails if one differs from what the locked package builds to. To update
+  one, change its version with `npm install --save-exact`, run `npm run build`, and review the bundle diff.
+- **Large runtimes, served by the site.** Pyodide 314.0.8 (core, plus the numpy and scipy wheels: 30.4 MB) and
+  onnxruntime-web 1.29.0 (the WebGPU bundle and its WebAssembly: 25.9 MB) are too big for the repository. Each file is pinned
+  by size and SHA-256 in `demo/vendor/runtime.js`. `scripts/assemble_pages.sh` runs `scripts/vendor_runtime.mjs`, which
+  downloads them (or reuses `build/vendor-cache`; set `VENDOR_CACHE` to share one), refuses any file that does not match,
+  checks that the Pyodide lock entries the page uses are unchanged from the release's `pyodide-lock.json`, and only then
+  writes them to `vendor/<name>/<version>/` in the site. Assembling therefore needs node and the network (or a filled cache).
+  In the page, the Pyodide `<script>` carries an `integrity` value and `loadPyodide` gets its lock file from `runtime.js`,
+  so the browser also refuses a changed `pyodide.js` or wheel. The other runtime files (`pyodide.asm.*`, the standard
+  library, onnxruntime-web) are checked when the site is assembled, not again in the browser. Python code can import numpy,
+  scipy and the standard library; other Pyodide packages are not served (importing one fails with `ModuleNotFoundError`).
+  To move to a new version, change the version and the pins together, cross-check the digests against the release archives
+  (the npm tarball, whose sha512 must match the registry's integrity, and for Pyodide the GitHub release), and say so in
+  the pull request; `node scripts/vendor_runtime.mjs --sums <dir>` prints the values for downloaded files.
+
+`scripts/check_remote_code.mjs` keeps it that way: it fails on any module, worker or script loaded from another host, any
+`new Function` / `eval`, and any URL whose host is not on its allowlist, in the served files under `demo/`. Vitest runs it
+(`packages/runtime/test/remote-code.test.ts`), so CI does too. `demo/test/vendor_test.mjs` (CI end-to-end job) checks in
+the browser that Python and onnxruntime-web load from `vendor/`, that no request leaves the site except for image data, and
+that a tampered `pyodide.js` or numpy wheel is refused.
 
 ## Dev loop
 
@@ -156,7 +186,7 @@ npm run typecheck            # tsc --noEmit over packages, tests and legacy decl
 npm run lint                 # ESLint (max line 160) + Prettier check; `npm run format` rewrites
 npm test                     # Vitest unit tests (packages/*/test)
 node demo/test/registry_test.mjs                              # pilot node tests still run on the generated modules
-bash scripts/assemble_pages.sh /tmp/site && python -m http.server -d /tmp/site 8000   # the site as deployed
+bash scripts/assemble_pages.sh /tmp/site && python -m http.server -d /tmp/site 8000   # the site as deployed (downloads the pinned runtimes once)
 ```
 
 `npm ci` and `npm install` replace a symlinked `node_modules` with a real directory (npm logs
