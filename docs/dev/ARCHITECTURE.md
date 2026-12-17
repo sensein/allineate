@@ -73,6 +73,8 @@ tracing module (`trace-ui.js`) gets the same core.
 | `host.ts` | page side: `VolumeHost` answers the worker's claims and requests from volume providers; slab volume | unit, e2e |
 | `segstore.ts` | `SegmentationStore`: segmentations named by their run parameters, kept (LRU) or regenerated from a link | unit, e2e |
 | `protocol.ts`, `router.ts`, `sw.ts` | the service worker: routes each request to the page that owns the volume | unit (fake pages), e2e |
+| `sanitize.ts` | `sanitizeState()`: what of a shared state may load, what needs consent, what is refused; `checkRunParams()`, `parseSlabId()`, `classifySource()`; `sanitizePeerState()` for #24 | unit, e2e |
+| `budget.ts` | `RunBudget`: which runs of a link start without asking | unit, e2e |
 
 Rules the core keeps:
 
@@ -107,8 +109,9 @@ Rules the core keeps:
   access 'openedOnce' before initialization" until #42 added a wait). A page opened directly from a link that was not
   controlled by the worker when it loaded reloads once, even if the worker claimed it meanwhile (its first requests went
   to the network).
-- **Errors are responses, never bytes.** A failed request answers 4xx/5xx with the message as text (403: a link carrying
-  Python code waits for approval; 404: unknown volume or chunk; 500: the computation failed; 502: a reply of the wrong
+- **Errors are responses, never bytes.** A failed request answers 4xx/5xx with the message as text (400: a slab id that
+  is not a stitched slab of zarrs this site lists; 403: a link carrying Python code, or a run beyond the link's
+  automatic budget, waits for approval; 404: unknown volume or chunk; 422: run parameters refused (see "Shared state"); 500: the computation failed; 502: a reply of the wrong
   size or type; 503: no open page owns the volume, or its page did not finish starting; 504: the owner stopped
   answering). Chunk sizes are checked against the volume's `info` in the page and again in the worker. The page shows
   the message in its status line (and the shell banner); a failure the worker saw is sent to the pages that display that
@@ -136,6 +139,56 @@ Rules the core keeps:
 Not done yet: the layer manager still rebuilds the whole layer list on each change (Neuroglancer then reloads every layer,
 including the image); adding and removing single managed layers needs Neuroglancer's `makeLayer`, which the build does not
 export. `zarr.js` and `blosc.js` have not moved.
+
+## Shared state (issue #69)
+
+A link, a project file and (later) a peer message carry a Neuroglancer state that someone else wrote. Before any of it
+loads, `sanitizeState(state, ctx)` (`packages/core/src/sanitize.ts`, pure) decides, layer by layer:
+
+- **Loads as is**: layer types image, segmentation and annotation; DANDI S3 zarrs this site lists (`assets.json`); our
+  virtual volumes (`virtual/slab/<uuid>+<uuid>[~s]` of listed zarrs, `virtual/seg/<id>` whose run parameters pass
+  `checkRunParams`), pointed at this site whatever host the link names; `local://annotations`; the app's own shaders
+  (presets) with numeric controls.
+- **Needs consent** (left out, or loaded with the default shader, until the person agrees): a source on any other
+  host (loading from it sends that host the person's IP address); a DANDI zarr this site does not list; any custom
+  shader (it can hide or change what a layer shows).
+- **Refused** (never loads, whatever the person says): other layer types; login-flow schemes (`middleauth+`, `ngauth+`,
+  `brainmaps`, `boss`, `dvid`, `graphene`), `python://` and transports other than http(s); formats other than
+  precomputed, zarr, zarr2, zarr3, n5, nifti, deepzoom; credentials in a URL, `.`/`..` path segments, control
+  characters; local-network addresses unless the site itself is local; run parameters of an unknown kind, at a level
+  or with a box or z range outside the volume (when the page knows the volume), with unknown non-scalar keys, or ids
+  of zarrs this site does not list; malformed annotations; anything over the caps in `STATE_LIMITS` / `RUN_LIMITS`
+  (layers, sources, URL and name lengths, annotations per layer and per view, points per annotation, segments, shader
+  length and controls, Python code length). Memory and download settings of the state (`gpuMemoryLimit`,
+  `systemMemoryLimit`, `concurrentDownloads`) are dropped.
+
+Where it runs:
+
+- **Links and project files, in the app page** (`demo/state-guard.js`, `shell.js`): the state is checked before the
+  Neuroglancer frame is created. Refused parts are named in the banner; one prompt lists the other hosts and custom
+  shaders ("Cancel" leaves them out). Run boxes are checked against the pyramid of the volume the page just opened.
+  Project files no longer use their own allow list (`unknownSources`, removed).
+- **At request time, in the hook** (`ng-hook.js`): every segmentation request is checked again against the schema and
+  the pyramid of its image source (422), and every slab id against `assets.json` (400), so a layer added later (for
+  example in Neuroglancer's state editor) gets the same rules. Zarr ids must be UUIDs (`zarr.js`).
+- **A link opened directly in Neuroglancer** (`ng/index.html#!...`): Neuroglancer restores the state before any of our
+  code runs, so the hook cleans it afterwards (leaves out what the app page would refuse or ask about, and says so). A
+  source on another host may already have been asked for once by then. Share app links (`index.html#s=...`).
+- **Peers** (#24, not built yet): `sanitizePeerState()` is the entry point, with the same rules as links, and Python
+  runs are refused outright (code from a peer never runs).
+
+**Automatic regeneration** (`RunBudget`, `packages/core/src/budget.ts`): a page regenerates the segmentation layers of a
+link from their parameters on the first chunk request. Without asking it starts at most 3 runs per page, never one that
+downloads reference-model weights (unless this page already ran that model), and redraws a link's traced outlines only up
+to 20 outlines and 8M bounding-box voxels (drawing loads Python). The rest answers 403 and waits: the hook lists it in
+`window.__hwNg.pendingRuns`, the app page asks once per layer (`watchRunConsent`), and "Regenerate segmentations" asks
+for all. Python runs keep their own review. Runs the page computed itself or the person approved always start. A failed
+outline redraw is tried again at most 3 times.
+
+Memory (security review L2): one 1 GB chunk cache for all open zarrs (each strip's cache could reach 700 MB before).
+
+Tests: `packages/core/test/sanitize.test.ts`, `budget.test.ts`, `packages/annotate/test/project.test.ts` (a project's
+view passes; tampered layers are refused or asked about); e2e `demo/test/state_guard_test.mjs`.
 
 ## What stays as it is
 

@@ -44,10 +44,13 @@ Use **Load project** or drop the file anywhere on the sidebar. The page:
    and code file matches its SHA-256. A file that fails a check is refused with the reason, and nothing changes.
 2. Shows what the file contains, who saved it and when (as stated in the file, not verified), and asks before it replaces
    the current view.
-3. If the view uses sources this page does not know (anything other than DANDI 000108 zarrs and this site's own virtual
-   volumes), lists them and asks. If you cancel, those layers are left out.
+3. Checks the view like a shared link (see "Security notes"). Parts it refuses are left out and named in the log. If the
+   view loads data from other sites (anything other than DANDI 000108 zarrs this site lists and this site's own virtual
+   volumes) or uses custom shaders, it lists them and asks. If you cancel, those layers are left out and custom shaders
+   are replaced by the default.
 4. Opens the view in a fresh Neuroglancer frame and loads the traced labels. Built-in model layers are recomputed when
-   Neuroglancer asks for them. "Re-run when the view settles" is always off after a load.
+   Neuroglancer asks for them, at most 3 without asking (it asks about the rest, and before downloading model weights).
+   "Re-run when the view settles" is always off after a load.
 5. **Python layers wait for your approval.** The code is shown in the Python panel and in a prompt. Until you approve,
    the layer's volume answers "waiting for approval" and nothing runs. Approval applies to this load and to this exact code:
    loading the file again asks again.
@@ -85,6 +88,11 @@ security-review branch):
 - Who and when are self-asserted. There is no signature.
 - Readers cap the file size (512 MiB), the uncompressed total (1 GiB), entry count, compression ratio, label size, code
   size and annotation count, and refuse entry names with `..`, absolute paths or unusual characters.
+- The view is checked like a shared link before it loads (issue #69; docs/dev/ARCHITECTURE.md, "Shared state"):
+  login-flow schemes, `python://`, local-network addresses, malformed or out-of-range run parameters and oversized
+  lists are left out (the log names them); layers from other sites and custom shaders load only if you agree. At most
+  3 segmentation layers are recomputed without asking; more, model weights to download, or many traced outlines are
+  asked about first.
 - Before sharing, check what the save summary lists. Turn off code and names if they should not travel.
 
 ## Not done yet
@@ -101,8 +109,6 @@ Also not done:
 
 - The code sandbox and the review panel from the security review (F1, F2) are not built. Approval uses the page's
   existing confirmation prompt.
-- The Neuroglancer state is not passed through a full state sanitizer (F4). The loader only checks layer types and
-  sources against an allow list and asks about anything else.
 - The page shows one label document. A file with several (for example, one written by a script) shows the one named
   `trace`, or the first, and keeps the others: **Save project** writes all of them under their own names, unchanged,
   with the shown one as it is now. If you cleared the shown labels, or opened another view after loading, the page asks
