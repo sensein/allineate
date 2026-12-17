@@ -16,6 +16,7 @@
 // - Every received message passes the token bucket of its sender and channel, then the size cap and the schema.
 // Messages may be lost, duplicated or reordered: duplicates are idempotent, and heads exchange repairs losses.
 
+import { utf8Length } from './encoding.js';
 import { LIMITS, parseMessage, type Op, type SyncMessage } from './schema.js';
 import { systemClock, type Cancel, type Clock } from './clock.js';
 import type { Counters } from './counters.js';
@@ -49,6 +50,8 @@ interface Request {
   peer: string;
   id: number;
   cancel: Cancel;
+  /** its answer is being verified: the request stays open (no second pull of the same range), duplicates are refused */
+  answered?: boolean;
 }
 
 export class LogSync {
@@ -216,20 +219,24 @@ export class LogSync {
           budget = new TokenBucket(this.serveRate, this.clock.now());
           this.serve.set(from.id, budget);
         }
-        if (budget.take(this.clock.now(), text.length)) this.transport.send('sync', from.id, text);
+        if (budget.take(this.clock.now(), utf8Length(text))) this.transport.send('sync', from.id, text);
         return;
       }
       case 'chunk': {
         const req = this.open.get(msg.log);
-        if (!req || req.id !== msg.id || req.peer !== from.id) {
+        if (!req || req.id !== msg.id || req.peer !== from.id || req.answered) {
           this.counters.add(from.id, 'unsolicited');
           return;
         }
         req.cancel();
-        this.open.delete(msg.log);
+        req.answered = true;
         this.failed.delete(msg.log);
         const before = this.store.head(msg.log)?.seq ?? 0;
-        for (const op of msg.ops) await this.store.ingestValid(op, { via: 'sync', from });
+        try {
+          for (const op of msg.ops) await this.store.ingestValid(op, { via: 'sync', from });
+        } finally {
+          if (this.open.get(msg.log) === req) this.open.delete(msg.log);
+        }
         const after = this.store.head(msg.log)?.seq ?? 0;
         if (after > before && msg.more) this.pull(msg.log, from.id);
         else if (after > before) this.pull(msg.log);
