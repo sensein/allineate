@@ -179,3 +179,48 @@ samples/s and 8-18% GPU utilization. With `-1` the targets are computed once bef
 
 If the venv does not have this checkout installed, export `PYTHONPATH=$REPO/src` before `sbatch` (sbatch passes the
 environment on). Model card and recorded runs: `docs/models/cards/unet3d_baseline.md`.
+
+## Scale-adaptive candidates (issue #13): `model.arch`
+
+`model.arch` of `unet3d` selects the network; the scale-adaptive design (docs/models/SCALE-ADAPTIVE-PROPOSAL.md,
+under review) proposes two candidates against the baseline. **Neither is trained yet**: the training plan waits for the
+model leads to approve the design.
+
+| `model.arch` | network | parameters / GFLOPs per 16 x 128 x 128 tile (design) | example config |
+|---|---|---|---|
+| `unet` (default) | #12's U-Net, "C2" | 5.55 M / 33.0 (5.55 M / 33) | `unet_baseline.yaml` |
+| `multilevel` | candidate (a): C2 + FiLM + a context U-Net on the view two levels coarser | 5.90 M / 41.7 (5.90 M / 42) | `unet_multilevel.yaml` |
+| `transformer` | candidate (b): hybrid hierarchical 3-D transformer | 5.61 M / 33.6 (5.61 M / 34) | `unet_transformer.yaml` |
+
+Numbers with `spacing_input: true` for the candidates, from `hwseg.train.model.n_params` and `model.flops`
+(`torch.utils.flop_counter` on meta tensors, 2 x multiply-accumulates of convolutions and matrix products, the
+design's method); a test checks them against the design's table.
+
+- **`multilevel`** (`MultiLevelUNet3D`, `model.context`): the context network (width 8, strides [2,2,2], [1,2,2],
+  [1,2,2], FiLM on its own voxel size) runs on the view `offset` (2) levels coarser of the same zoom stack, with the same
+  centre and voxel shape: 4x the extent. Its central quarter per axis is the patch's footprint on that grid; those
+  features go through a zero-initialized 1x1x1 convolution, times `present`, into the main encoder stage with the same
+  grid (stage 2). So it starts as C2 + FiLM, loads a C2 checkpoint with `strict=False`, and `present = 0` (or calling it
+  without a context) is the "context off" ablation with the same weights. `spacing_input: false` is the design's
+  "(a) without FiLM". Inputs must be multiples of (8, 16, 16).
+- **The dataset side** (only with `arch: multilevel`; `BankViews.context_crop`): every item gets `context` (the coarser
+  view cropped around the patch's physical centre, normalized like the patch, zero outside the data) and `present`
+  (0 when the level does not exist, i.e. for levels 5-6, or has no data there). Training crops snap to the coarse grid
+  (at most 3 voxels) so the footprint is exact; flips move the context with the patch; intensity augmentations draw
+  their own values; `context.dropout` (0.2) drops it for that share of training samples. The patch's random draws are
+  the same as without context. Dense evaluation passes each view's (and each tile's) own context.
+- **`transformer`** (`HybridUNet3D`, `model.transformer`): C2's convolutional stages at full and half resolution, then
+  three transformer stages (patch merging by a strided 3^3 convolution, spatial-reduction attention with keys reduced
+  [1,4,4], [1,2,2], [1,1,1], Mix-FFN with a per-plane depthwise 2-D convolution, no position embedding), C2's decoder,
+  heads and FiLM. Inputs must be multiples of (4, 16, 16).
+- **Export**: both go through `python -m hwseg.train.export` to the same file names; `hwseg.arch` in the metadata says
+  which, and candidate (a)'s graph has the inputs `x`, `context`, `present` (and `spacing`). The sidecar's `webgpu`
+  section counts 3-D `ConvTranspose` and grouped 3-D `Conv` nodes, which onnxruntime-web's WebGPU provider rejects;
+  both are zero for every architecture (the depthwise convolutions are 2-D). The fp16 file of the transformer keeps
+  layer norm and softmax in fp32. Not done here: running the candidate graphs in a browser (#15's checks).
+- **Not done**: #16's `EvalModel` adapter for the context input, the a-thin and a3 variants, the rank-normalization
+  channel and #17's slab-context targets in the label mix (design, milestones M1-M2).
+
+`model.arch`, `model.context` and `model.transformer` enter the config hash only when they differ from their defaults,
+so every config written before them keeps its hash and run directory; `context` and `transformer` must stay at their
+defaults unless the architecture reads them.

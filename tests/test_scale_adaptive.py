@@ -13,7 +13,7 @@ import pytest
 from hwseg.train import config as C
 
 torch = pytest.importorskip("torch")
-from hwseg.train import model as MD  # noqa: E402
+MD = pytest.importorskip("hwseg.train.model")
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location("test_unet_helpers", ROOT / "tests" / "test_unet.py")
@@ -245,7 +245,7 @@ def test_multilevel_learns_from_the_context_alone():
         return float(np.mean(losses[-5:]))
     with_ctx, without = run(1), run(0)
     print("context-only toy task, last-5 mean loss with / without context:", with_ctx, without)
-    assert with_ctx < 0.35 < 0.6 < without, (with_ctx, without)            # chance: ln 2 = 0.69
+    assert with_ctx < 0.35 and without > 0.6, (with_ctx, without)          # chance: ln 2 = 0.69
 
 
 def test_transformer_learns_a_dense_toy_task():
@@ -305,6 +305,20 @@ def test_new_keys_keep_existing_hashes_and_enter_only_when_set(monkeypatch):
     wide = C.load_config(ROOT / "train" / "configs" / "unet_baseline.yaml", ["model.arch=multilevel",
                                                                               "model.context.width=16"])
     assert C.config_hash(wide) != C.config_hash(ml)
+
+
+def test_recorded_runs_keep_their_config_hashes(monkeypatch):
+    """Every run recorded in docs/models/runs (configs written before model.arch existed) still resolves to the
+    config hash in its run.json, so its run directory and checkpoints keep their identity."""
+    import yaml
+    monkeypatch.setenv("HWSEG_WORK", "/x")
+    monkeypatch.setenv("REPO", str(ROOT))
+    runs = sorted((ROOT / "docs" / "models" / "runs").glob("*/config.yaml"))
+    assert len(runs) >= 10
+    for p in runs:
+        cfg = C.load_config(None, [yaml.safe_load(p.read_text())])
+        assert cfg["model"].get("arch", "unet") == "unet"
+        assert C.config_hash(cfg) == json.loads((p.parent / "run.json").read_text())["config_hash"], p.parent.name
 
 
 def test_arch_validation():
@@ -395,7 +409,7 @@ def test_context_crop_is_the_patch_footprint_two_levels_up(pyramid):
     the patch: the crop is snapped to the coarse grid, and flips move both. Missing or clipped coarse levels are zero
     outside the data, and present says whether the level exists."""
     from hwseg.train import datasets as D
-    _, rows, arrs = pyramid
+    arrs = pyramid[2]
     ds = _views(pyramid, (16, 32, 32), [{"name": "flip", "p": 1.0}])
     j0 = [r["level"] for r in ds.rows].index("0")
     for i in range(12):
