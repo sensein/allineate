@@ -1,0 +1,39 @@
+# Task heads (issue #17) on the 3-D U-Net baseline (issue #12): the baseline's tissue, nuclei and cls heads plus
+# vessels (Frangi bright-tube rule on LEC/CD31 views), tissue excluding sulci and holes, cortex vs white matter and
+# relative cortical depth (rules applied to whole slabs at ~40 um, scripts/slab_context.py, resampled into each view).
+# Every target is a rule-made weak label (source program, weight 0.1 by the pseudo-label policy); no human labels
+# exist yet, so nothing this run reports is accuracy. Needs the slab-context store (data.context_dir).
+# Model card: docs/models/cards/unet3d_tasks.md.
+seed: 17
+data:
+  kind: bank
+  patch: [16, 64, 64]
+  sampling: uniform              # the bank is stratified by stain x level x tissue: uniform rows = random level
+  dense: [tissue, nuclei, vessels, tissue_sulci, cortex_wm, depth]
+  norm: acquisition
+  target_cache: -1               # all rule targets (vessel filter, context resampling) computed before the workers fork
+  context_dir: ${HWSEG_WORK}/slab-context/v1
+augment:
+  - {name: flip, p: 1.0, axes: [0, 1, 2]}
+  - {name: contrast, p: 0.8, scale: [0.7, 1.4], shift: [-1.5, 1.5]}
+  - {name: gamma, p: 0.5, range: [0.6, 1.6]}
+  - {name: bias, p: 0.5, sigma: [0.0, 0.5], scale_um: [100.0, 3000.0]}
+  - {name: level, p: 0.2, max_steps: 2}
+  - {name: resolution, p: 0.2, factor: [1.0, 3.0], axes: [1, 2]}
+  - {name: blur, p: 0.2, sigma_um: [0.0, 6.0]}
+  - {name: noise, p: 0.7, sigma: [0.01, 0.4]}
+model: {name: unet3d, width: 16, depth: 5, max_width: 256, spacing_input: false,
+        heads: [cls, tissue, nuclei, vessels, tissue_sulci, cortex_wm, depth]}
+loss: {head_weights: {cls: 0.2}, dice: true}
+optim: {lr: 2.0e-3, weight_decay: 3.0e-5, warmup_steps: 100, schedule: cosine}
+train:
+  steps: 3000
+  batch_size: 16
+  num_workers: 8
+  amp: bf16
+  log_every: 25
+  ckpt_every: 250
+  keep_ckpts: 2
+  max_eval_rows: 0               # every held-out view
+run: {name: unet3d-tasks}
+tracking: {gpu_poll_s: 2.0}

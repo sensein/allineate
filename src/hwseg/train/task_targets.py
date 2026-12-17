@@ -5,7 +5,7 @@ Agreement with them is consistency with the rule, not accuracy.
 
 - ``vessel_target``: bright tubes. A 3-D Frangi vesselness on the acquisition-normalised view (per-slab tissue median
   and robust scale, so one contrast threshold means the same thing in every view of a slab), at in-plane scales of
-  1-3.4 voxels: at each pyramid level it finds the vessels that level resolves (capillaries at 4x level 0, arterioles
+  1-5 voxels: at each pyramid level it finds the vessels that level resolves (capillaries at 4x level 0, arterioles
   at level 2, large vessels at level 4). Kept inside tissue, small components dropped. Valid on endothelial stains
   (LEC, CD31) only; elsewhere the weight is 0.
 
@@ -16,9 +16,11 @@ from __future__ import annotations
 import numpy as np
 
 TASK_TARGETS_VERSION = "1"
-# Chosen by eye on LEC views of the training split at levels 0-4 (docs/models/cards/unet3d_tasks.md); weak evidence,
-# hyper-parameters to tune against human vessel labels once they exist.
-VESSEL_DEFAULTS = {"scales_vox": [1.0, 1.5, 2.25, 3.4], "alpha": 0.5, "beta": 0.5, "c": 0.5, "threshold": 0.15,
+# Chosen by eye and by the foreground fraction on LEC and CD31 views of the training split at levels 0-4
+# (docs/models/cards/unet3d_tasks.md): on CD31 it marks 2-4 % of tissue, close to cortical vascular volume fractions;
+# on MITU01 LEC it marks almost nothing below level 3 (a known failure). Weak evidence: hyper-parameters to tune against
+# human vessel labels once they exist.
+VESSEL_DEFAULTS = {"scales_vox": [1.0, 1.5, 2.25, 3.4, 5.0], "alpha": 0.5, "beta": 0.5, "c": 0.25, "threshold": 0.2,
                    "min_volume_vox": 12}
 
 
@@ -67,11 +69,17 @@ def vesselness(u, sp, scales_vox=(1.0, 1.5, 2.25, 3.4), alpha=0.5, beta=0.5, c=0
     return best
 
 
-def vessel_target(u, sp, tissue, scales_vox=(1.0, 1.5, 2.25, 3.4), alpha=0.5, beta=0.5, c=0.5, threshold=0.15,
-                  min_volume_vox=12):
+def vessel_target(u, sp, tissue, **rule):
     """Vessel foreground (uint8) of an acquisition-normalised view ``u``: vesselness above ``threshold`` inside
-    ``tissue``, components under ``min_volume_vox`` voxels dropped (isolated noise peaks)."""
+    ``tissue``, components under ``min_volume_vox`` voxels dropped (isolated noise peaks). ``rule`` overrides
+    ``VESSEL_DEFAULTS``."""
     from scipy.ndimage import label
+    unknown = set(rule) - set(VESSEL_DEFAULTS)
+    if unknown:
+        raise TypeError(f"unknown vessel rule keys {sorted(unknown)}")
+    r = dict(VESSEL_DEFAULTS, **rule)
+    scales_vox, alpha, beta, c = r["scales_vox"], r["alpha"], r["beta"], r["c"]
+    threshold, min_volume_vox = r["threshold"], r["min_volume_vox"]
     fg = (vesselness(u, sp, scales_vox, alpha, beta, c) > float(threshold)) & np.asarray(tissue, bool)
     if not fg.any():
         return np.zeros(fg.shape, np.uint8)
