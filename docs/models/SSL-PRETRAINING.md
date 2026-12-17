@@ -146,7 +146,7 @@ same point from a random start, so in the sweep the pretrained features bring no
 
 ## Weights and configs
 
-Not committed (65-67 MB each); on ORCD under `/orcd/scratch/orcd/010/kabi/allineate-work/runs/`:
+Not committed (65-67 MB each); on ORCD in the run root of the training work directory (`$HWSEG_WORK/runs/`):
 
 | run | checkpoint | sha256 | config hash |
 |---|---|---|---|
