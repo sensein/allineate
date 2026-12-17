@@ -16,6 +16,7 @@
 # Tests are found by glob, so a new test runs without editing this script. demo/test/slurm-only.txt names the tests that CI
 # does not run, with the reason; tests/test_e2e_coverage.py checks that every other test is run in .github/workflows/ci.yml.
 set -uo pipefail
+{   # one compound command: bash reads the whole script before running it, so a checkout or edit mid-run cannot break the run
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TESTS_DIR="$ROOT/demo/test" CI_YML="$ROOT/.github/workflows/ci.yml" SLURM_ONLY="$ROOT/demo/test/slurm-only.txt"
 
@@ -192,3 +193,5 @@ done
 for n in "${SKIPPED[@]}"; do printf '%-8s %-18s %-11s %6s     %s\n' SKIP "$n" manual - "$(slurm_reason "$n" | cut -c1-100)"; done
 echo "==== $pass of ${#SEL[@]} passed, $((${#SEL[@]} - pass)) failed${SKIPPED[0]:+, ${#SKIPPED[@]} manual skipped} ($(($(date +%s) - t_all)) s); out: $OUT"
 [ "$pass" = "${#SEL[@]}" ]
+exit $?
+}

@@ -230,3 +230,14 @@ def test_runner_rejects_bad_usage_and_unclassified_tests(layout, tmp_path):
     (root / "demo/test/extra_test.mjs").write_text("process.exit(0);\n")  # a new test that nobody classified
     r, _ = _run(root, "--list", tmp_path=tmp_path)
     assert r.returncode == 1 and "extra\tunlisted" in r.stdout
+
+
+@needs_bash
+@needs_node
+def test_runner_survives_an_edit_of_itself_mid_run(tmp_path):
+    """bash reads a script as it runs; e2e.sh is one compound command, so an edit or checkout during a long run cannot break it."""
+    stubs = {"smoke": "process.exit(0);", "editor": "fs.appendFileSync(env.E2E_SELF, '\\nfi done (( broken\\n'); process.exit(0);", "omega": ""}
+    root, site = _layout(tmp_path, stubs, ["smoke", "editor", "omega"], [])
+    r, calls = _run(root, "--site", str(site), "--out", str(tmp_path / "o"), tmp_path=tmp_path, env={"E2E_SELF": str(root / "scripts/e2e.sh")})
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert [c["name"] for c in calls] == ["smoke", "editor", "omega"] and "3 of 3 passed" in r.stdout
