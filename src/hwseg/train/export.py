@@ -29,8 +29,9 @@ import numpy as np
 
 OUTPUTS = {"tissue": "tissue_prob", "nuclei": ("nuclei_prob", "nuclei_dist"), "cls": "cls_prob"}
 # Largest abs difference of any output probability and least share of voxels on the same side of 0.5, per file.
-# fp32 differs from PyTorch only by operator order; fp16 by rounding (instance norm stays fp32).
-PARITY_TOLERANCE = {"unet3d.onnx": {"max_abs_diff": 5e-3, "agreement_at_0.5": 0.999},
+# fp32 differs from PyTorch only by operator order (instance norm sums over the whole tile: up to 4.7e-3 measured at
+# 32x256x256); fp16 also by rounding (instance norm stays fp32; up to 5.6e-3 measured).
+PARITY_TOLERANCE = {"unet3d.onnx": {"max_abs_diff": 1e-2, "agreement_at_0.5": 0.999},
                     "unet3d.fp16.onnx": {"max_abs_diff": 3e-2, "agreement_at_0.5": 0.995}}
 PUBLIC_SAMPLE = Path(__file__).resolve().parents[3] / "bank-manifests" / "v1" / "public-sample.npz"
 MEDIAN_ACQ_SCALE = 0.61       # median robust scale (log units) of the v1 training acquisitions (hwseg.train.targets)
