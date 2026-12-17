@@ -21,6 +21,7 @@ maintainers; the labels below use the existing scheme only.
 | F10 | Pin actions and build inputs | area:foundation, size:S, agent-ready | |
 | F11 | Say what copied links and exported label files carry | area:ui, area:annotation, size:S, agent-ready | |
 | F12 | Label-file import: caps on size, entries and decompression | area:annotation, area:foundation, size:S, agent-ready | #22 |
+| F13 | Remove personal paths and host names from committed files; add a check | area:foundation, area:docs, size:S, agent-ready | |
 
 After that come texts to add to existing issues: #3, #4, #20, #22, #23, #24 and #25.
 
@@ -482,6 +483,45 @@ zlib and numpy only), and the volume and grid shape are checked first (`demo/tra
 - `demo/test/trace_test.mjs` still passes (export, reload, shared link).
 
 From the security review (#26), `docs/security/REVIEW.md` L7.
+
+---
+
+## F13. Remove personal paths and host names from committed files, and check for them in CI
+
+- Type: Task
+- Labels: `area:foundation`, `area:docs`, `size:S`, `agent-ready`
+- Milestone: M1 Foundation and cleanup
+- Needs a person for one decision: whether to rewrite git history (not required here).
+
+**Context.** The repository is public. At `c9dcdfb` (files only; the values are not repeated here):
+
+- 24 files hold absolute paths into two personal scratch directories of one cluster user, with the user name in the path:
+  `docs/hierarchical/LOG.md`; in `scripts/`, `compare_regions.py`, `debug_tissue.py`, `eval_tissue_layers.py`,
+  `fable_eval.py`, `fit_exposure.py`, `hier_look.py`, `hier_sb.sh`, `make_golden.py` and `tune_cells_real.py`; in
+  `weights/fable/`, `NOTES.md`, `NOTES_tissue_layers.md`, `fable_check.py`, `tl_look.py`, `sb.sh` and nine `run_*.sh`.
+- A compute node's host name is in `demo/models/registry.json:40` (also served by the site), `docs/models/STATUS.md:51`,
+  `docs/models/gates/coverage.json:3` and `docs/models/gates/gpu_time.json:950`. `scripts/model_gates/gpu_time.mjs:67`
+  records it from `SLURMD_NODENAME`.
+- `bank-manifests/v1/manifest.csv.gz` carries DANDI 000108 subject and sample codes, and donor groups of those subjects.
+  They are public already; no change is needed.
+
+**Scope**
+- Scripts: read the work directory from `HWSEG_WORK` (as `train/README.md` does) or an argument, and stop with a clear
+  message when it is missing. Notes and logs: write `$HWSEG_WORK/...` or `<scratch>/...`.
+- Gates and registry: record the GPU type, not the node name (`gpu_time.mjs`), and clean the four files above.
+- A CI step that searches tracked text files for cluster and home paths (`/orcd/`, `/home/<name>/`) and node names
+  (`node` and four digits), and allows placeholders (`<pi>`, `<you>`, `<scratch>`). Optionally the same check as a
+  pre-commit hook.
+- A sentence in `docs/dev/ARCHITECTURE.md` (or a new contributing note): keep personal paths and host names out of
+  commits.
+- Decide whether to rewrite git history, and record the decision. It is not required: the values are already public,
+  and a rewrite breaks clones and links to old commits.
+
+**Acceptance**
+- The CI check passes on `main` and fails on a test commit that adds a personal path or a node name.
+- The scripts above run with `HWSEG_WORK` set, and say what is missing when it is not.
+
+From the security review (#26), `docs/security/REVIEW.md` L8.
 
 ---
 

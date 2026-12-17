@@ -20,6 +20,8 @@ lists every blocker.
   identical to `demo/index.html`, and the live `ng/index.html` carries the hook tag that `scripts/assemble_pages.sh` adds.
 - Compared the CDN files with the npm registry tarballs (they match), and fetched the pinned Neuroglancer tree
   (`547848ac653071f5b0d4600d18d6117bb1eb0967`, 2026-11-23) to see which data sources and login providers it compiles in.
+- Searched the tree at `c9dcdfb` for cluster and home paths, user names, node and login host names, Slurm accounts and
+  secrets: text files, the gzip manifest and the sample `.npz` (L8). This document names files, never the values.
 - Not done: no browser was run for this review. The bypass analysis comes from reading the code, and the CSP proposal
   below still has to be tested (see the CSP issue).
 
@@ -40,6 +42,7 @@ In scope: the features that run code or exchange code or data.
 - Planned features, reviewed as designs because they have no code yet: project files that may carry code (#22),
   peer-to-peer rooms and signalling (#24), and annotation merge (#25).
 - Privacy: what leaves the browser, and what a shared link reveals.
+- Committed content: personal paths and host names in this public repository (the tree, not the git history).
 
 Out of scope: the Python training code on ORCD, DANDI's own services, and the browser and GPU sandboxes.
 
@@ -101,6 +104,7 @@ Out of scope: the Python training code on ORCD, DANDI's own services, and the br
 | L5 | Low | Neuroglancer pinned by a 7-character SHA and built with install scripts | no | F10 |
 | L6 | Low | Copied links carry the person's Python code without saying so | no | F11 |
 | L7 | Low | Label-file import has no size, entry or decompression caps | no (before #22) | F12 |
+| L8 | Low | Personal scratch paths and a cluster node name are committed to this public repository | no | F13 |
 
 Requirements for the planned features (#20, #22, #24, #25) follow the findings. `findings.md` has them as text ready to
 add to those issues.
@@ -435,6 +439,37 @@ exchange (#22, #25) and what feeds the gold set (#10), so the #22 requirements b
 against the volume and a maximum chunk size; then decompress with a limit (`zlib.decompressobj().decompress(data,
 max_length)`, the expected size plus one). Cap chunks, label sets, annotations and points per outline (reuse
 `MAX_VERTICES`). Show provenance from a loaded file as self-asserted.
+
+### L8. Personal scratch paths and a cluster node name are committed to this public repository
+
+**Evidence** (tree at `c9dcdfb`; files only, not the values):
+
+- 24 files contain absolute paths into two personal scratch directories of one cluster user, with the user name in the
+  path:
+  - `docs/hierarchical/LOG.md`;
+  - in `scripts/`: `compare_regions.py`, `debug_tissue.py`, `eval_tissue_layers.py`, `fable_eval.py`, `fit_exposure.py`,
+    `hier_look.py`, `hier_sb.sh`, `make_golden.py`, `tune_cells_real.py`;
+  - in `weights/fable/`: `NOTES.md`, `NOTES_tissue_layers.md`, `fable_check.py`, `tl_look.py`, `sb.sh` and nine `run_*.sh`.
+- A compute node's host name is in `demo/models/registry.json:40`, `docs/models/STATUS.md:51`,
+  `docs/models/gates/coverage.json:3` and `docs/models/gates/gpu_time.json:950`. `gpu_time.mjs` records it
+  (`scripts/model_gates/gpu_time.mjs:67`, `SLURMD_NODENAME`), and the site serves `registry.json`, because
+  `scripts/assemble_pages.sh:6` copies `demo/`.
+- `bank-manifests/v1/manifest.csv.gz` (3,234 views) has `subject`, `donor` and `sample` columns. The subject and sample
+  codes are the ones DANDI 000108 publishes, and the donor codes group those subjects (`bank-manifests/v1/README.md:46-47`).
+  Nothing new is disclosed; this is noted so nobody has to check again.
+- Fine as they are: placeholders such as `<pi>/<nnn>/<you>` (`train/README.md:10`); generic paths in
+  `bank-manifests/v1/README.md`, `docs/dev/ARCHITECTURE.md` and `scripts/snapshot_bank.sh`; the noreply address in
+  `ci.yml:122`; public partition names in `train/slurm/*.sbatch`. No home directories, login host names, Slurm accounts,
+  tokens or keys were found, and the user name appears nowhere outside those paths.
+
+**Impact.** Low. The paths give a cluster user name and directory layout, and the node name an internal host name. That
+helps targeted phishing or a later intrusion attempt, but grants no access. Scripts with absolute paths also fail for
+everyone else. Git history keeps all of this after the files change.
+
+**Required fix (F13).** Read work directories from an environment variable (`HWSEG_WORK`, as `train/README.md` does) and
+write placeholders in notes. Record the GPU type, not the node name. Add a CI check that fails on cluster or home paths
+and node names outside placeholders. Rewriting git history is the maintainers' decision: the repository is already public,
+so a rewrite mostly limits future copies.
 
 ## Requirements for the planned features
 
