@@ -90,6 +90,13 @@ describe('tilingFor', () => {
     expect(huge.core).toBe(fresh.core);
     expect(huge.replaced).toEqual({ core: 5000, halo: 32, align: 'box' });
   });
+  it('sizes program tiles for at most 1 GiB buffers (memory guard): the same tiles on every larger device', () => {
+    const job = describeJob({ ...P, zA: 0, zB: 25, zA2: 0, zB2: 29 });
+    const big = { maxStorageBufferBindingSize: 4294967292, maxBufferSize: 4294967296 };
+    const capped = tilingFor(job, { ...opts, limits: big });
+    expect(capped.core).toBe(tilingFor(job, opts).core);
+    expect(tilingFor(job, { ...opts, limits: big, maxBufferBytes: 2 ** 32 }).core).toBeGreaterThan(capped.core!);
+  });
   it('one-pass jobs have no tiles; reference models use their fixed cores', () => {
     expect(
       tilingFor(describeJob({ kind: 'hregions', level: 3, zl: 2, box: [0, 10, 0, 10] }), { backend: 'webgpu-hier', levels }).core,

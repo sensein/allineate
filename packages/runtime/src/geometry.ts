@@ -94,6 +94,15 @@ export interface Tiling {
   replaced?: TileSpec;
 }
 
+/**
+ * Memory guard: the programs' tiles are sized for device buffers of at most this many bytes. The engines allocate CPU arrays
+ * of about that size per tile (hier.js: stage-0 features), so a GPU that allows 2-4 GiB bindings would otherwise get tiles of
+ * 1.5 GB arrays on deep slabs, and two of them while a cancelled worker is being replaced ("Array buffer allocation failed"
+ * on an L40S). 1 GiB is SwiftShader's limit, a profile the coverage gate checks; it also makes the tiling of a run the same
+ * on every device with at least 1 GiB buffers, so a link regenerates on the same tiles anywhere.
+ */
+export const TILE_BUFFER_BYTES = 2 ** 30;
+
 export interface TilingRequest {
   backend: string;
   levels: readonly Level[];
@@ -104,6 +113,8 @@ export interface TilingRequest {
   viewIndependent?: boolean;
   /** a new run, not a regeneration (default: job.fresh): view-independent backends then get lattice tiles, so pans reuse tiles */
   fresh?: boolean;
+  /** buffer size the programs' tiles are sized for, at most (default TILE_BUFFER_BYTES) */
+  maxBufferBytes?: number;
 }
 
 /**
@@ -129,8 +140,13 @@ export function tilingFor(job: JobDescription, o: TilingRequest): Tiling {
     const hz = haloOf(o.prog, L.sp)[0]!;
     const zin = Math.min(L.shape[0]!, job.z.zB2 - job.z.zA2 + 2 * hz);
     const d = isHier(o.prog) ? (o.prog as { d: number[] }).d[0]! + 2 : (o.prog as { d: number }).d;
+    const cap = o.maxBufferBytes ?? TILE_BUFFER_BYTES;
+    const lim = {
+      maxStorageBufferBindingSize: Math.min(o.limits.maxStorageBufferBindingSize, cap),
+      maxBufferSize: Math.min(o.limits.maxBufferSize ?? o.limits.maxStorageBufferBindingSize, cap),
+    };
     halo = HAL;
-    core = tileSide(o.limits, d, zin, halo) - 2 * halo;
+    core = tileSide(lim, d, zin, halo) - 2 * halo;
     tokens = (core + 2 * halo) ** 2 * zin;
   }
   const want = job.tile;
