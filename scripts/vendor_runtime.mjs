@@ -16,6 +16,15 @@ import { PYODIDE, RUNTIMES, runtimeDir } from '../demo/vendor/runtime.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
+/**
+ * Where each runtime's files are downloaded from (jsDelivr's copies of the release files). Only this script contacts these
+ * hosts, when the site is assembled; the pins decide what is accepted, so the download source needs no trust.
+ */
+export const SOURCES = {
+  pyodide: (version) => `https://cdn.jsdelivr.net/pyodide/v${version}/full/`,
+  'onnxruntime-web': (version) => `https://cdn.jsdelivr.net/npm/onnxruntime-web@${version}/dist/`,
+};
+
 /** SHA-256 of a buffer, in hex */
 export const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
 
@@ -82,12 +91,12 @@ async function obtain(url, name, pin, { cacheDir, fetchImpl, log, retryMs }) {
 }
 
 /** The README.txt written next to a runtime's files: where they come from, their license, their digests. */
-export const readme = (rt) =>
+export const readme = (rt, from) =>
   [
     `${rt.name} ${rt.version}, served by this site (pinned in demo/vendor/runtime.js, checked by scripts/vendor_runtime.mjs).`,
     `License: ${rt.license}`,
     `Source: ${rt.source}`,
-    `Downloaded from: ${rt.from}`,
+    `Downloaded from: ${from}`,
     '',
     'SHA-256 and size of each file:',
     ...Object.entries(rt.files).map(([name, [bytes, digest]]) => `${digest}  ${name}  (${bytes} bytes)`),
@@ -100,16 +109,18 @@ export const readme = (rt) =>
  */
 export async function vendorRuntimes(
   site,
-  { cacheDir = null, fetchImpl = globalThis.fetch, runtimes = RUNTIMES, log = console.log, retryMs = 1000 } = {},
+  { cacheDir = null, fetchImpl = globalThis.fetch, runtimes = RUNTIMES, log = console.log, retryMs = 1000, sources = SOURCES } = {},
 ) {
   const opts = { cacheDir, fetchImpl, log, retryMs };
   const out = [];
   for (const rt of runtimes) {
+    const from = sources[rt.name]?.(rt.version);
+    if (!from) throw new Error(`${rt.name}: no download source`);
     if (rt.lock)
-      checkLock((await obtain(rt.from + 'pyodide-lock.json', `${rt.name} pyodide-lock.json`, rt.upstreamLock, opts)).toString('utf8'), rt);
+      checkLock((await obtain(from + 'pyodide-lock.json', `${rt.name} pyodide-lock.json`, rt.upstreamLock, opts)).toString('utf8'), rt);
     for (const [name, pin] of Object.entries(rt.files))
-      out.push([runtimeDir(rt) + name, await obtain(rt.from + name, `${rt.name} ${name}`, pin, opts)]);
-    out.push([runtimeDir(rt) + 'README.txt', Buffer.from(readme(rt))]);
+      out.push([runtimeDir(rt) + name, await obtain(from + name, `${rt.name} ${name}`, pin, opts)]);
+    out.push([runtimeDir(rt) + 'README.txt', Buffer.from(readme(rt, from))]);
   }
   for (const [rel, buf] of out) {
     const dest = path.join(site, rel);
