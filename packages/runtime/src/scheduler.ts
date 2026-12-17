@@ -4,7 +4,7 @@
 // - A 'queue' lane (regenerations from a link: one per segmentation layer) runs its jobs in order.
 // Lower priority numbers run first across lanes; ties keep submission order. Every job gets an AbortSignal; progress and
 // state changes are reported as events (for the status line, the shell banner and the tests).
-import { CancelledError, cancel, cancelReason, isCancelled } from './cancel.js';
+import { CancelledError, cancel, cancelReason, isCancelled, raceCancel } from './cancel.js';
 import { PriorityQueue } from './queue.js';
 
 export type LanePolicy = 'latest' | 'queue';
@@ -199,10 +199,11 @@ export class JobScheduler {
           this.emit('progress', e);
         },
       };
-      // the slot frees as soon as the job settles; a cancelled job settles at once when it races its signal (runner.ts)
+      // a cancelled job ends at once, whatever it is waiting for (a fetch, the page's planning): the slot frees and the
+      // next job starts; the job's own code stops at its next cancellation check and its outcome is ignored
       let p: Promise<unknown>;
       try {
-        p = Promise.resolve(e.run(ctx));
+        p = raceCancel(Promise.resolve(e.run(ctx)), e.ctrl.signal);
       } catch (err) {
         p = Promise.reject(err);
       }
