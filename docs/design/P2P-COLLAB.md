@@ -65,7 +65,7 @@ Out of scope: voice and video, chat (a later issue could add it), server-side pe
 |---|---|---|---|
 | Versions | yjs 13.6.33 (2026-09); y-webrtc 10.3.0 (2023-12-28); y-protocols 1.0.7 | 0.27.0 (2026-11-11), split into `@trystero-p2p/*` packages | 1.5.5 (2025-06); 2.0.0-beta.3 (2022-02, stalled); server `peer` 1.0.2 (2024-05) |
 | Maintenance | Yjs core is active. y-webrtc has had no release in three years. It depends on `simple-peer` 9.11.1, whose last release was 2023-01. | Very active in 2026 (0.23 to 0.27 between March and November), mostly one maintainer. 0.27 was a large breaking redesign. | Bug-fix releases only. 2.0 has not moved since 2022. |
-| Licence | MIT (all) | MIT | MIT |
+| License | MIT (all) | MIT | MIT |
 | Bundle (measured: esbuild, minified, ESM; Brotli / gzip) | yjs 25.8 / 28.8 KB; + y-webrtc 56.3 / 63.2 KB | ws-relay strategy 45.5 / 50.7 KB; + `roles()` 51.3 / 57.6 KB; Nostr strategy 50.8 / 56.9 KB | 21.4 / 24.0 KB |
 | Transport | full mesh of `simple-peer` data channels; `maxConns` 20-34 (random) | full mesh of data channels; opt-in multi-hop `scale()` | one `DataConnection` per pair, by peer id; no rooms (the app builds the mesh) |
 | Signaling | y-webrtc's own WebSocket pub/sub server (`bin/server.js`, about 150 lines, no rate limit or Origin check); default public server `wss://y-webrtc-eu.fly.dev` | strategies: Nostr (default; about 30 public relays, 5 used at once), BitTorrent trackers (5 public), MQTT brokers (public), Supabase, Firebase, **self-hosted `ws-relay`**, or custom (`createTopicStrategy`) | PeerServer; default public cloud `0.peerjs.com` |
