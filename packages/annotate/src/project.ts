@@ -24,7 +24,11 @@ export const PROJECT_MANIFEST = 'project.json';
 /** Suffix of downloaded project files: a plain ZIP, so any unzip tool can open it. */
 export const PROJECT_SUFFIX = '.allineate.zip';
 
-/** Caps a reader enforces (security review #26: total size, entry count, compression ratio, code size). */
+/**
+ * Caps a reader enforces (security review #26: total size, entry count, compression ratio, code size). The label-document
+ * caps (label sets to points per outline) also apply to label files ("Load labels", issue #77) and are the numbers of
+ * hwseg.labels.LIMITS in Python; docs/project/SCHEMA.md lists them all.
+ */
 export const PROJECT_LIMITS = {
   /** the file itself */
   fileBytes: 512 << 20,
@@ -34,7 +38,7 @@ export const PROJECT_LIMITS = {
   totalBytes: 1 << 30,
   /** uncompressed / compressed, deflated ZIP entries (made by other tools; ours are stored) */
   ratio: 1000,
-  /** project.json and each label document.json */
+  /** project.json, each label document.json, and a label file (JSON), checked before it is read */
   jsonBytes: 64 << 20,
   /** levels of nested lists and objects in any JSON of the file */
   jsonDepth: 256,
@@ -42,12 +46,22 @@ export const PROJECT_LIMITS = {
   labelBytes: 2 ** 31,
   labelDocs: 16,
   annotationsPerDoc: 200000,
+  /** per label document: label sets, stored chunks (all arrays), voxels per chunk (declared shape), provenance records */
+  labelSets: 64,
+  chunks: 50000,
+  chunkVoxels: 256 ** 3,
+  provenance: 65535,
+  /** points of one polygon or polyline annotation (demo/trace-ui.js draws and loads outlines up to this many) */
+  outlinePoints: 10000,
   codeBytes: 1 << 20,
   runs: 64,
   layers: 100,
   /** annotations in the Neuroglancer state's annotation layers, all together */
   viewAnnotations: 200000,
 } as const;
+
+/** The caps as numbers (PROJECT_LIMITS holds literal types), for readers that take overrides. */
+export type ProjectLimits = { -readonly [K in keyof typeof PROJECT_LIMITS]: number };
 
 /** The tracing module's layers (demo/trace-ui.js): its painted labels and outlines travel as the label document instead. */
 export const TRACE = { layerPrefix: 'trace: ', outlines: 'trace outlines', annotationId: /^trace-/ } as const;
@@ -368,12 +382,22 @@ export function validateManifest(m: unknown): string[] {
 }
 
 /**
- * Structural checks of label document `docName` (hwseg.labels 1.x) in a project file; `form` says whether chunks are inline
- * (the JSON form) or entries of the ZIP. The deep checks (classes per task, provenance of every voxel) are hwseg.labels'.
+ * Structural checks of label document `docName` (hwseg.labels 1.x) in a project file or a label file; `form` says whether
+ * chunks are inline (the JSON form) or entries of the ZIP. Includes the caps of PROJECT_LIMITS that need no decoding (label
+ * sets, chunks, chunk shape, provenance records, annotations, points per outline). The deep checks (classes per task,
+ * provenance of every voxel) are hwseg.labels'.
  */
-export function validateLabelDoc(d: unknown, docName: string, form: 'inline' | 'entries'): string[] {
+export function validateLabelDoc(d: unknown, docName: string, form: 'inline' | 'entries', limits: Partial<ProjectLimits> = {}): string[] {
+  const L = { ...PROJECT_LIMITS, ...limits };
   const where = `labels[${docName}]`;
   if (!isObj(d)) return [`${where}: an object required`];
+  const caps: [string, unknown, number, string][] = [
+    ['label_sets', isObj(d.label_sets) ? Object.keys(d.label_sets) : null, L.labelSets, 'label sets'],
+    ['provenance', d.provenance, L.provenance, 'records'],
+    ['annotations', d.annotations, L.annotationsPerDoc, 'annotations'],
+  ];
+  const over = caps.filter(([, v, cap]) => Array.isArray(v) && v.length > cap);
+  if (over.length) return over.map(([k, v, cap, what]) => `${where}.${k}: ${(v as unknown[]).length} ${what} (limit ${cap})`);
   const e: string[] = [];
   if (d.schema !== LABELS_SCHEMA) e.push(`${where}.schema: ${JSON.stringify(LABELS_SCHEMA)} required`);
   const v = parseVersion(d.schema_version);
@@ -387,9 +411,17 @@ export function validateLabelDoc(d: unknown, docName: string, form: 'inline' | '
   if (!shape) e.push(`${where}.volume.shape: three positive integers required`);
   if (!Array.isArray(d.provenance)) e.push(`${where}.provenance: a list required`);
   if (!Array.isArray(d.annotations)) e.push(`${where}.annotations: a list required`);
-  else if (d.annotations.length > PROJECT_LIMITS.annotationsPerDoc)
-    e.push(`${where}.annotations: ${d.annotations.length} (limit ${PROJECT_LIMITS.annotationsPerDoc})`);
+  else
+    d.annotations.forEach((a, i) => {
+      const g = isObj(a) && isObj(a.geometry) ? a.geometry : {};
+      for (const k of ['vertices_um', 'points_um'] as const) {
+        const pts = g[k];
+        if (Array.isArray(pts) && pts.length > L.outlinePoints)
+          e.push(`${where}.annotations[${i}].geometry.${k}: ${pts.length} points (limit ${L.outlinePoints})`);
+      }
+    });
   if (!isObj(d.label_sets)) return [...e, `${where}.label_sets: an object required`];
+  let nChunks = 0;
   for (const [name, s] of Object.entries(d.label_sets)) {
     const w = `${where}.label_sets[${name}]`;
     if (!NAME.test(name)) e.push(`${w}: invalid name (${NAME_RULE}; this one has ${name.length})`);
@@ -419,12 +451,18 @@ export function validateLabelDoc(d: unknown, docName: string, form: 'inline' | '
           ? (a.chunks as number[])
           : null;
       if (!chunks) e.push(`${wa}.chunks: three positive integers required`);
+      else if (chunks[0]! * chunks[1]! * chunks[2]! > L.chunkVoxels) {
+        e.push(`${wa}.chunks: ${chunks.join(' x ')} is ${chunks[0]! * chunks[1]! * chunks[2]!} voxels per chunk (limit ${L.chunkVoxels})`);
+        continue;
+      }
       const want = form === 'inline' ? 'zlib+base64' : 'zlib';
       if (a.encoding !== want) e.push(`${wa}.encoding: ${want} required`);
       if (!isObj(a.data)) {
         e.push(`${wa}.data: an object required`);
         continue;
       }
+      nChunks += Object.keys(a.data).length;
+      if (nChunks > L.chunks) return [...e, `${where}.label_sets: more than ${L.chunks} stored chunks`];
       for (const [k, rec] of Object.entries(a.data)) {
         // one spelling per chunk ("0.0.0", never "00.0.0"), so a document decodes to at most its grid
         if (!CHUNK_KEY.test(k)) e.push(`${wa}.data[${k.slice(0, 40)}]: chunk key i.j.k (whole numbers, no leading zeros) required`);
@@ -438,6 +476,41 @@ export function validateLabelDoc(d: unknown, docName: string, form: 'inline' | '
     }
   }
   return e;
+}
+
+/** Decoded bytes of a (validated) label document's stored chunks, from the declared shapes only: nothing is decompressed. */
+export function labelDocBytes(doc: LabelDocJson): number {
+  let n = 0;
+  for (const s of Object.values(doc.label_sets))
+    for (const a of [s.labels, s.prov]) if (a) for (const k of Object.keys(a.data)) n += chunkBytes(a, k);
+  return n;
+}
+
+/**
+ * A label file's size, before it is read ("Load labels", a label file dropped on the page): at most `jsonBytes`, the cap of
+ * every JSON document the readers take. Throws ProjectError saying why.
+ */
+export function checkLabelFileSize(bytes: number, name = 'the file', limits: Partial<ProjectLimits> = {}): void {
+  const cap = { ...PROJECT_LIMITS, ...limits }.jsonBytes;
+  const mib = (n: number) => (n / 2 ** 20).toFixed(n < 2 ** 20 ? 2 : 0);
+  if (bytes > cap)
+    throw new ProjectError(`${name} has ${mib(bytes)} MiB; JSON files (labels, 0.x projects) are limited to ${mib(cap)} MiB`);
+}
+
+/**
+ * A parsed label file, before anything decodes it: an hwseg.labels document in JSON form, or a 0.x JSON project holding one
+ * as `labels`. Checks its structure and the caps of PROJECT_LIMITS (validateLabelDoc), and the bytes its chunks decode to,
+ * from the declared shapes; returns the document. Each chunk is then decompressed to exactly its size by hwseg.labels
+ * (Python, in the page), which also runs the deep checks. Throws ProjectError listing what is wrong.
+ */
+export function checkLabelFile(d: unknown, limits: Partial<ProjectLimits> = {}): LabelDocJson {
+  const L = { ...PROJECT_LIMITS, ...limits };
+  const doc = isObj(d) && d.schema === PROJECT_SCHEMA ? d.labels : d;
+  const errs = validateLabelDoc(doc, 'file', 'inline', L);
+  if (errs.length) throw new ProjectError(errs);
+  const n = labelDocBytes(doc as LabelDocJson);
+  if (n > L.labelBytes) throw new ProjectError(`label chunks decode to ${n} bytes (limit ${L.labelBytes})`);
+  return doc as LabelDocJson;
 }
 
 const chunkEntry = (doc: string, set: string, array: string, key: string): string => `labels/${doc}/chunks/${set}/${array}/${key}`;
@@ -851,12 +924,17 @@ export async function writeProject(input: ProjectInput): Promise<{ bytes: Uint8A
 
 // ---------------------------------------------------------------------------------------------------- reading
 
+/** Whether the first non-blank byte (within 64) is `{`. */
+function looksLikeJson(bytes: Uint8Array): boolean {
+  let i = 0;
+  while (i < bytes.length && i < 64 && /\s/.test(String.fromCharCode(bytes[i]!))) i++;
+  return bytes[i] === 0x7b;
+}
+
 /** What a file is: a project ZIP, a JSON project (0.x draft) or label document, or neither (JSON is parsed to tell). */
 export function sniffProject(bytes: Uint8Array): 'zip' | 'project-json' | 'labels-json' | 'unknown' {
   if (bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 3 && bytes[3] === 4) return 'zip';
-  let i = 0;
-  while (i < bytes.length && i < 64 && /\s/.test(String.fromCharCode(bytes[i]!))) i++;
-  if (bytes[i] !== 0x7b || bytes.length > PROJECT_LIMITS.jsonBytes) return 'unknown';
+  if (!looksLikeJson(bytes) || bytes.length > PROJECT_LIMITS.jsonBytes) return 'unknown';
   let schema: unknown;
   try {
     schema = (JSON.parse(strictUtf8(bytes)) as { schema?: unknown }).schema;
@@ -905,7 +983,7 @@ export function migrateProject(d: Record<string, unknown>, labelsText?: string):
 
 export interface ReadOptions {
   inflate?: Inflate;
-  limits?: Partial<typeof PROJECT_LIMITS>;
+  limits?: Partial<ProjectLimits>;
 }
 
 /**
@@ -938,7 +1016,10 @@ export async function readProject(bytes: Uint8Array, opts: ReadOptions = {}): Pr
     p.warnings.unshift(`migrated from project version ${String(d.schema_version)} (the single-JSON draft) to ${PROJECT_VERSION}`);
     return p;
   }
-  if (kind !== 'zip') throw new ProjectError('not a project file (expected a ZIP with project.json)');
+  if (kind !== 'zip') {
+    if (looksLikeJson(bytes)) checkLabelFileSize(bytes.length, 'this JSON file', L); // too large to tell a label file from a JSON project
+    throw new ProjectError('not a project file (expected a ZIP with project.json)');
+  }
   let files: Map<string, Uint8Array>;
   try {
     files = await readZip(
@@ -1003,13 +1084,9 @@ export async function readProject(bytes: Uint8Array, opts: ReadOptions = {}): Pr
       throw new ProjectError(`${ref.entry}: not valid JSON: ${(e as Error).message}`);
     }
     if (nestedDeeper(doc, L.jsonDepth)) throw new ProjectError(`${ref.entry}: nested more than ${L.jsonDepth} levels deep`);
-    const de = validateLabelDoc(doc, ref.name, 'entries');
+    const de = validateLabelDoc(doc, ref.name, 'entries', L);
     if (de.length) throw new ProjectError(de);
-    for (const s of Object.values(doc.label_sets))
-      for (const a of [s.labels, s.prov]) {
-        if (!a) continue;
-        for (const k of Object.keys(a.data)) labelBytes += chunkBytes(a, k);
-      }
+    labelBytes += labelDocBytes(doc);
     if (labelBytes > L.labelBytes) throw new ProjectError(`label chunks decode to more than ${L.labelBytes} bytes`);
     for (const [set, an, k, a, rec] of chunkRecords(tree)) {
       const arr = doc.label_sets[set]![an as 'labels' | 'prov']!;

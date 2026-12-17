@@ -89,7 +89,11 @@ security-review branch):
   if you agree.
 - Who and when are self-asserted. There is no signature.
 - Readers cap the file size (512 MiB), the uncompressed total (1 GiB), entry count, compression ratio, label size, code
-  size and annotation count, and refuse entry names with `..`, absolute paths or unusual characters.
+  size and annotation count, and refuse entry names with `..`, absolute paths or unusual characters. Label documents
+  also have caps on label sets, chunks, chunk shape, provenance records and points per outline. A label file loaded
+  with "Load labels" is checked the same way, and refused before it is read if it is over 64 MiB.
+- Who made the labels is what the file says. After loading, the trace status shows it as "the file says it was made by
+  ...". Nothing verifies it.
 - Before sharing, check what the save summary lists. Turn off code and names if they should not travel.
 
 ## Not done yet
