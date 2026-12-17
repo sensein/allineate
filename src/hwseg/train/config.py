@@ -208,6 +208,9 @@ def validate_arch(cfg: dict) -> None:
     if m["arch"] == "multilevel":
         if d["kind"] != "bank":
             raise ConfigError("model.arch=multilevel reads the coarser view of each zoom stack: needs data.kind=bank")
+        if d["case"]:                                         # issue #155 recipes remove planes the context still holds
+            raise ConfigError("model.arch=multilevel is not combined with data.case (issue #155) yet: the coarser "
+                              "view would hold the planes and voxels the case removes")
         if not _int_triples(c["strides"]) or not c["strides"]:
             raise ConfigError("model.context.strides: a non-empty list of [z, y, x] strides")
         if int(c["width"]) < 1 or int(c["channels"]) < 1 or int(c["offset"]) < 1:

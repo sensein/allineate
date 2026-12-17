@@ -302,6 +302,12 @@ def as_heads(out):
     return out if isinstance(out, dict) else {"cls": out}
 
 
+def model_inputs(b, device):
+    """Model inputs of a batch beyond (x, spacing): the coarser context view and its presence flag of candidate (a)
+    (issue #13, ``model.arch: multilevel``); none for any other model."""
+    return {k: b[k].to(device, non_blocking=True) for k in D.CONTEXT_KEYS if k in b}
+
+
 def eval_indices(ds, max_rows=0):
     """Every row, or a class-stratified deterministic subsample of max_rows (round robin over classes)."""
     n = len(ds)
@@ -328,7 +334,7 @@ def evaluate(model, ds, device, batch_size=32, max_rows=0, amp_dtype=None):
     with torch.no_grad():
         for b in loader:
             with torch.autocast(device.type, dtype=amp_dtype, enabled=amp_dtype is not None):
-                logits = as_heads(model(b["x"].to(device), b["spacing"].to(device)))["cls"]
+                logits = as_heads(model(b["x"].to(device), b["spacing"].to(device), **model_inputs(b, device)))["cls"]
             ps.append(torch.softmax(logits.float(), 1).cpu().numpy())
             ys.append(b["y"].numpy())
     model.train()
@@ -469,14 +475,14 @@ def train(cfg: dict, log=print) -> int:
         x, sp, y = b["x"].to(device, non_blocking=True), b["spacing"].to(device), b["y"].to(device)
         if dense:
             with torch.autocast(device.type, dtype=amp, enabled=amp is not None):
-                heads = as_heads(model(x, sp))
+                heads = as_heads(model(x, sp, **model_inputs(b, device)))
             tb = {k: b[k].to(device, non_blocking=True) for k in D.TARGET_KEYS if k in b}
             loss, terms = LS.total(heads, dict(tb, y=y), cfg, cls_loss)
             for k, v in terms.items():
                 terms_log.setdefault(k, []).append(float(v.detach()))
         else:
             with torch.autocast(device.type, dtype=amp, enabled=amp is not None):
-                loss = lossf(as_heads(model(x, sp))["cls"].float(), y)
+                loss = lossf(as_heads(model(x, sp, **model_inputs(b, device)))["cls"].float(), y)
         opt.zero_grad(set_to_none=True)
         if scaler is not None:
             scaler.scale(loss).backward()
