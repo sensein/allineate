@@ -1,0 +1,135 @@
+{
+ "mode": "hw",
+ "options": {
+  "eps": [
+   "wasm"
+  ],
+  "precisions": [
+   "fp32",
+   "fp16"
+  ],
+  "tiles": 2,
+  "threads": null,
+  "isolate": true,
+  "model": "unet3d_tissue"
+ },
+ "date": "2026-12-17T05:10:19.605Z",
+ "cpu": "INTEL(R) XEON(R) PLATINUM 8562Y+",
+ "gpu": "NVIDIA L40S",
+ "configs": [
+  {
+   "ep": "wasm",
+   "device": {
+    "gpu": true,
+    "where": "worker"
+   },
+   "adapter": {
+    "vendor": "nvidia",
+    "architecture": "lovelace",
+    "description": "",
+    "features": [
+     "bgra8unorm-storage",
+     "chromium-experimental-multi-draw-indirect",
+     "chromium-experimental-subgroup-uniform-control-flow",
+     "chromium-experimental-subgroups",
+     "chromium-experimental-timestamp-query-inside-passes",
+     "clip-distances",
+     "depth-clip-control",
+     "depth32float-stencil8",
+     "dual-source-blending",
+     "float32-filterable",
+     "indirect-first-instance",
+     "rg11b10ufloat-renderable",
+     "subgroups",
+     "texture-compression-bc",
+     "timestamp-query"
+    ]
+   },
+   "crossOriginIsolated": true,
+   "hardwareConcurrency": 16,
+   "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0.6778.33 Safari/537.36",
+   "rows": [
+    {
+     "precision": "fp32",
+     "warmup_ms": 1176,
+     "load_ms": {
+      "fetch": 158,
+      "create": 451
+     },
+     "ep": "wasm",
+     "loaded": "fp32",
+     "epReason": "forced wasm",
+     "tiles": 4,
+     "tile_ms": [
+      470,
+      478,
+      485,
+      493
+     ],
+     "median_tile_ms": 485,
+     "tiles_per_s": 2.062,
+     "last_tile": {
+      "ep": "wasm",
+      "precision": "fp32",
+      "shape": [
+       20,
+       128,
+       128
+      ],
+      "ms": {
+       "read": 7,
+       "model": 469
+      }
+     },
+     "wall_s": 1.95,
+     "tile_input": [
+      20,
+      128,
+      128
+     ],
+     "core_voxels_per_s": 170994
+    },
+    {
+     "precision": "fp16",
+     "warmup_ms": 750,
+     "load_ms": {
+      "fetch": 52,
+      "create": 124
+     },
+     "ep": "wasm",
+     "loaded": "fp16",
+     "epReason": "forced wasm",
+     "tiles": 4,
+     "tile_ms": [
+      504,
+      508,
+      519,
+      543
+     ],
+     "median_tile_ms": 519,
+     "tiles_per_s": 1.926,
+     "last_tile": {
+      "ep": "wasm",
+      "precision": "fp16",
+      "shape": [
+       20,
+       128,
+       128
+      ],
+      "ms": {
+       "read": 6,
+       "model": 501
+      }
+     },
+     "wall_s": 2.09,
+     "tile_input": [
+      20,
+      128,
+      128
+     ],
+     "core_voxels_per_s": 159783
+    }
+   ]
+  }
+ ]
+}

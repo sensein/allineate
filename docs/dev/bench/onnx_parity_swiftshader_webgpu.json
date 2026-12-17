@@ -1,0 +1,230 @@
+{
+ "date": "2026-12-17T05:08:34.830Z",
+ "cpu": "AMD EPYC 9474F 48-Core Processor",
+ "gpu": null,
+ "mode": "swiftshader",
+ "isolate": false,
+ "limits": {
+  "fp32": {
+   "maxAbs": 0.002,
+   "agree": 0.9999,
+   "tissue": 0.9999,
+   "matched": 0.99,
+   "count": 0.02
+  },
+  "fp16": {
+   "maxAbs": 0.01,
+   "agree": 0.9995,
+   "tissue": 0.9995,
+   "matched": 0.98,
+   "count": 0.03
+  }
+ },
+ "configs": [
+  {
+   "ep": "webgpu",
+   "device": {
+    "gpu": true,
+    "where": "worker"
+   },
+   "adapter": {
+    "vendor": "google",
+    "architecture": "swiftshader",
+    "description": "",
+    "features": [
+     "bgra8unorm-storage",
+     "chromium-experimental-subgroups",
+     "chromium-experimental-timestamp-query-inside-passes",
+     "clip-distances",
+     "depth-clip-control",
+     "depth32float-stencil8",
+     "float32-filterable",
+     "indirect-first-instance",
+     "rg11b10ufloat-renderable",
+     "subgroups",
+     "texture-compression-astc",
+     "texture-compression-bc",
+     "texture-compression-etc2",
+     "timestamp-query"
+    ]
+   },
+   "crossOriginIsolated": false,
+   "hardwareConcurrency": 16,
+   "runs": [
+    {
+     "patch": "YO-L4-0035-cortex-0-L4",
+     "run": "patch",
+     "precision": "fp32",
+     "model": "parity_patch",
+     "tiles": 1,
+     "ep": "webgpu",
+     "epReason": "forced webgpu",
+     "loaded": "fp32",
+     "wall_ms": 29041,
+     "tile_ms": [
+      28293
+     ],
+     "load_ms": {
+      "fetch": 160,
+      "create": 568
+     },
+     "outputs": {
+      "tissue_prob": {
+       "max_abs": 0.00000813603,
+       "mean_abs": 2.02578e-7,
+       "agree_05": 1
+      },
+      "nuclei_prob": {
+       "max_abs": 0.00000238419,
+       "mean_abs": 1.11875e-9,
+       "agree_05": 1
+      },
+      "nuclei_dist": {
+       "max_abs": 8.64267e-7,
+       "mean_abs": 4.00733e-9,
+       "agree_05": 1
+      }
+     }
+    },
+    {
+     "patch": "YO-L4-0035-cortex-0-L4",
+     "run": "tiled",
+     "precision": "fp32",
+     "model": "parity_tiled",
+     "tiles": 16,
+     "ep": "webgpu",
+     "epReason": "forced webgpu",
+     "loaded": "fp32",
+     "wall_ms": 86145,
+     "tile_ms": [
+      7047,
+      6944,
+      6862,
+      6774,
+      7055,
+      6903,
+      6982,
+      6826,
+      3609,
+      3639,
+      7022,
+      3579,
+      3597,
+      3594,
+      3641,
+      1922
+     ],
+     "load_ms": {
+      "fetch": 66,
+      "create": 55
+     },
+     "outputs": {
+      "tissue_prob": {
+       "max_abs": 0.00000149012,
+       "mean_abs": 6.14882e-8,
+       "agree_05": 1
+      },
+      "nuclei_prob": {
+       "max_abs": 0.00000146031,
+       "mean_abs": 8.83802e-10,
+       "agree_05": 1
+      },
+      "nuclei_dist": {
+       "max_abs": 6.55651e-7,
+       "mean_abs": 2.28567e-9,
+       "agree_05": 1
+      }
+     },
+     "deterministic": true
+    },
+    {
+     "patch": "YO-L4-0035-cortex-0-L4",
+     "run": "entry",
+     "precision": "fp32",
+     "model": "unet3d_tissue",
+     "tiles": 4,
+     "ep": "webgpu",
+     "epReason": "forced webgpu",
+     "loaded": "fp32",
+     "wall_ms": 42790,
+     "tile_ms": [
+      20244,
+      9795,
+      8723,
+      3904
+     ],
+     "load_ms": {
+      "fetch": 69,
+      "create": 41
+     },
+     "outputs": {
+      "tissue_prob": {
+       "max_abs": 0.00000226498,
+       "mean_abs": 7.12918e-8,
+       "agree_05": 1
+      }
+     },
+     "tissue_mask": {
+      "agree": 1,
+      "fraction_ref": 0.508667
+     }
+    },
+    {
+     "patch": "YO-L4-0035-cortex-0-L4",
+     "run": "entry",
+     "precision": "fp32",
+     "model": "unet3d_nuclei",
+     "tiles": 4,
+     "ep": "webgpu",
+     "epReason": "forced webgpu",
+     "loaded": "fp32",
+     "wall_ms": 42927,
+     "tile_ms": [
+      20366,
+      9152,
+      9211,
+      4027
+     ],
+     "load_ms": {
+      "fetch": 72,
+      "create": 46
+     },
+     "outputs": {
+      "nuclei_prob": {
+       "max_abs": 0.00000172853,
+       "mean_abs": 8.80346e-10,
+       "agree_05": 1
+      },
+      "nuclei_dist": {
+       "max_abs": 5.96046e-7,
+       "mean_abs": 2.62012e-9,
+       "agree_05": 1
+      }
+     },
+     "nuclei": {
+      "n": 55,
+      "n_ref": 55,
+      "fg_agree": 1,
+      "matched_iou05": 1,
+      "mean_best_iou": 1,
+      "same_id": 1,
+      "objects": 55
+     }
+    }
+   ],
+   "decoder": [
+    {
+     "patch": "YO-L4-0035-cortex-0-L4",
+     "n": 55,
+     "n_ref": 55,
+     "fg_agree": 1,
+     "matched_iou05": 1,
+     "mean_best_iou": 1,
+     "same_id": 1,
+     "ref_instances": 55
+    }
+   ],
+   "seconds": 289
+  }
+ ]
+}

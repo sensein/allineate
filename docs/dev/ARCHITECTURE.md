@@ -153,6 +153,7 @@ plans runs and writes layers.
 | `tiler.ts` | `planTiles` (centre first; `box`: the pilot's tiles, `lattice`: a grid at multiples of the core), crop / feather blending, coverage report | unit |
 | `backend.ts` | the backend interface: `prepare(job)` -> tiling and capabilities, `runTile(prep, job, tile)` -> labels of the tile core | |
 | `backends/local.ts` | adapters over the pilot engines: `webgpu-program`, `webgpu-hier`, `composite` (WGSL programs), `onnxruntime-web` / `classical-js` (reference models) | e2e, benchmarks |
+| `backends/onnx.ts`, `backends/ort.ts`, `onnx.ts` | `onnx`: exported networks (issue #15) on ONNX Runtime Web (WebGPU, WASM fallback; vendored, sha256-checked), weights fetched by URL and checked, normalization, feather-blended float tiles, decoders | unit, e2e parity, benchmarks |
 | `runner.ts` | `runJob`: memory guards, the tile loop with cancellation, the tile cache (resume), progress, instance id offsets | unit |
 | `scheduler.ts` | `JobScheduler`: lanes (`view` keeps only the latest job, `link` queues), priorities, events, cancel | unit |
 | `cancel.ts`, `queue.ts`, `cache.ts` | `CancelledError` and `raceCancel`, a stable priority queue, a byte-bounded LRU | unit |
@@ -195,7 +196,8 @@ How the hook uses it:
 - **Tiling**: tiles overlap by 32 voxels (as in the pilot) and keep their core (labels: crop blending). New runs of
   backends whose tiles do not depend on the view (`webgpu-hier`: no exposure window) use lattice tiles, so a pan reuses
   the tiles still in view from the cache. Feather blending (weighted overlap of float outputs) is in the tiler for the
-  exported networks of issue C5; no current backend returns floats.
+  exported networks: the `onnx` backend returns float tiles, and the runner blends them and decodes each core once it is
+  final ([ONNX-BROWSER.md](ONNX-BROWSER.md)).
 - **Memory guards** replace the pilot's 100-tile cap: at most 400 tiles and 768 MiB of labels per run, centre first; a run
   that hits a guard says how many tiles ran and `window.__hwNg.last.complete` is false. Program tiles are sized for device
   buffers of at most 1 GiB (`TILE_BUFFER_BYTES`; the engines allocate CPU arrays of about that size per tile): sized for an
@@ -212,7 +214,7 @@ default limits), runs it through the runner and assembles the result chunk by ch
 every 64 x 64 block of the field of view must be covered exactly once and every voxel of the displayed plane labelled
 (stable models must pass; experimental ones report). `demo/test/runtime_test.mjs` checks the same on real data in the
 browser, plus pan-cancel promptness, continuous mode and main-thread responsiveness. Benchmarks:
-[RUNTIME-BENCHMARKS.md](RUNTIME-BENCHMARKS.md).
+[RUNTIME-BENCHMARKS.md](RUNTIME-BENCHMARKS.md); exported networks: [ONNX-BROWSER.md](ONNX-BROWSER.md).
 
 ## What stays as it is
 

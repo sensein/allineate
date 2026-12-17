@@ -352,6 +352,7 @@ if (PARTS.includes('onnx')) {
     check(`${k.model}: no page errors`, t.errs.length === 0, t.errs.slice(0, 3).join(' ; '));
     const layers = await hwLayers(t);
     check(`${k.model}: result layer written`, layers.some((n) => n.includes(k.model)), JSON.stringify(layers));
+    await sleep(5000);                                                            // the result's chunks load after the run: let them
     await t.page.screenshot({ path: path.join(OUT, `runtime_onnx_${k.model}.png`) });
     await t.page.close();
   }
