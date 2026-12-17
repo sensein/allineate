@@ -298,11 +298,8 @@ function pyBackend() {
 const NO_GPU = { maxStorageBufferBindingSize: 0, maxBufferSize: 0 };
 const REGION_COLORS = { 1: '#fde725', 2: '#aadc32', 3: '#5ec962', 4: '#21918c', 5: '#3b528b', 6: '#6e2896', 7: '#d7d7eb', 8: '#5ac878' };
 const LINE_SHADER = 'void main() { setColor(defaultColor()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0); }';   // thin lines, no endpoint markers
-let applying = false, refInfo = { ep: {} };
-function applyResult(specs, rec) {                                               // our own layer write is not a view change that cancels a run
-  settled.rebase(); applying = true;
-  try { applyHwLayers(specs, rec); } finally { applying = false; }
-}
+let refInfo = { ep: {} };
+function applyResult(specs, rec) { rebaseView(); applyHwLayers(specs, rec); }   // our own layer write is not a view change
 async function detect(ctx) {
   const { signal } = ctx, key = $('hw-m').value, entry = REG.models.find((m) => m.id === key);
   if (!entry) throw new Error(`model '${key}' is not in the model registry`);
@@ -395,7 +392,7 @@ const $ = (id) => document.getElementById(id);
 const MOVED = 'the view moved';
 let viewJobs = 0;
 const run = () => {
-  if (!viewJobs) viewAtRun = viewKey(core.state(), ignoreLayer);               // the view this run starts from (the watcher was off)
+  if (!viewJobs) rebaseView();                                                  // the view this run starts from
   viewJobs++; window.__hwNg.busy = true;
   const h = runtime.scheduler.submit((ctx) => detect(ctx), { lane: 'view', label: 'detect ' + $('hw-m').value });
   return h.promise.then(() => {}, (e) => {
@@ -407,19 +404,29 @@ const run = () => {
 $('hw-run').onclick = run;
 // view changes: position, zoom, layout and the layer list; writing our own result layers is not one (painted labels and outlines,
 // `trace...`, are not either). A change cancels the run in progress; in continuous mode a run starts once the view has settled
-// (600 ms without a change). The cancel watcher is on only while a run from the view is queued or running, and compares the
-// view in the next task, not in the change notification: Neuroglancer notifies in the middle of a layer-list restore (Python
-// or the tracing module adding a layer), and serializing the state there broke the restore. (The core's `enabled` callback
-// runs at every change; returning false keeps the core from reading the state itself.)
+// (600 ms without a change). The watcher is on while a run from the view is queued or running, or continuous mode is on, and
+// compares the view in the next task, never inside Neuroglancer's change notification: Neuroglancer notifies in the middle of a
+// layer-list restore (our result layers, Python or the tracing module adding a layer), and serializing the state there breaks the
+// restore or resets the position to the centre of the data (the position adopts the transient coordinate space). The core's
+// `enabled` callback runs at every change; returning false keeps the core from reading the state itself.
 const ignoreLayer = (n) => isHwLayer(n) || /^trace/.test(n);
-let viewAtRun = null, moveCheck = 0;
-function checkMoved() {
-  moveCheck = 0; if (!viewJobs || applying) return;
-  const k = viewKey(core.state(), ignoreLayer); if (k !== viewAtRun) { viewAtRun = k; runtime.scheduler.cancelLane('view', MOVED); }
+const SETTLE_MS = 600;
+let viewAt = null, viewCheck = 0, settleTimer = 0;
+const rebaseView = () => { viewAt = viewKey(core.state(), ignoreLayer); };     // the view now is the base (never call in a notification)
+function checkView() {
+  viewCheck = 0;
+  const k = viewKey(core.state(), ignoreLayer);
+  if (k === viewAt) return;
+  viewAt = k;
+  if (viewJobs) runtime.scheduler.cancelLane('view', MOVED);
+  if (!$('hw-auto').checked) return;
+  say('view changed: detecting after it settles...');
+  clearTimeout(settleTimer); settleTimer = setTimeout(() => { if ($('hw-auto').checked) run(); }, SETTLE_MS);
 }
-core.onViewSettled(() => {}, { enabled: () => { if (viewJobs && !moveCheck) moveCheck = setTimeout(checkMoved, 0); return false; } });
-const settled = core.onViewSettled(() => run(), { delayMs: 600, enabled: () => $('hw-auto').checked, ignoreLayer,
-  onChange: () => say('view changed: detecting after it settles...') });
+core.onViewSettled(() => {}, { enabled: () => {
+  if ((viewJobs || $('hw-auto').checked) && !viewCheck) viewCheck = setTimeout(checkView, 0);
+  return false;
+} });
 window.__hwNg.run = run; window.__hwNg.runModel = (key) => { $('hw-m').value = ensureOption(key); return run(); };
 window.__hwNg.regenSeg = async (only = null) => {                            // drop kept results and give segmentation layers a fresh source so Neuroglancer refetches (and we recompute)
   const stamp = Date.now().toString(36); let n = 0;
