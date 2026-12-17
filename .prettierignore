@@ -6,6 +6,8 @@
 !types/**
 !scripts/
 !scripts/build.mjs
+!scripts/vendor_runtime.mjs
+!scripts/vendor_runtime.d.mts
 !eslint.config.js
 !vitest.config.ts
 !tsconfig.json
