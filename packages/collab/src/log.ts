@@ -227,7 +227,7 @@ export class LogStore {
     let used = 2;
     let i = from - 1;
     for (; i < st.ops.length; i++) {
-      const size = st.sizes[i]! + 1;
+      const size = st.sizes[i]! + (out.length ? 1 : 0); // the op, and a comma before every op but the first
       if (out.length && used + size > maxBytes) break;
       out.push(st.ops[i]!);
       used += size;
