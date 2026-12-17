@@ -1,8 +1,4 @@
 {
- "date": "2026-12-17T05:07:27.829Z",
- "cpu": "INTEL(R) XEON(R) PLATINUM 8562Y+",
- "gpu": "NVIDIA L40S",
- "mode": "hw",
  "isolate": false,
  "limits": {
   "fp32": {
@@ -31,6 +27,7 @@
     "vendor": "nvidia",
     "architecture": "lovelace",
     "description": "",
+    "isFallbackAdapter": false,
     "features": [
      "bgra8unorm-storage",
      "chromium-experimental-multi-draw-indirect",
@@ -1403,6 +1400,7 @@
     "vendor": "nvidia",
     "architecture": "lovelace",
     "description": "",
+    "isFallbackAdapter": false,
     "features": [
      "bgra8unorm-storage",
      "chromium-experimental-multi-draw-indirect",
@@ -2708,5 +2706,32 @@
    "decoder": [],
    "seconds": 119
   }
- ]
+ ],
+ "mode": "hw",
+ "options": {
+  "eps": [
+   "auto",
+   "wasm"
+  ],
+  "precisions": [
+   "fp32",
+   "fp16"
+  ],
+  "patches": null
+ },
+ "date": "2026-12-17T05:07:27.829Z",
+ "hardware": {
+  "gpu": "NVIDIA L40S",
+  "webgpu": {
+   "vendor": "nvidia",
+   "architecture": "lovelace",
+   "fallback": false
+  },
+  "cpu": {
+   "model": "INTEL(R) XEON(R) PLATINUM 8562Y+",
+   "logical_cpus": 128,
+   "available": 16
+  },
+  "partition": "mit_normal_gpu"
+ }
 }
