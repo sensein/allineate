@@ -7,9 +7,13 @@ mockups, and lists what to ask the two users ([section 11](#11-feedback-from-two
 The screenshots of today's page were taken from `main` (commit c9dcdfb) assembled with `scripts/assemble_pages.sh` and the
 pinned Neuroglancer build (547848a), in headless Chromium on an ORCD CPU node with software WebGPU, 1440 x 900 CSS pixels,
 device scale factor 2. The data are subject MITU01, YO stain, sample 90, the stitched slab (10 strips). The layout checks in
-[section 8](#8-neuroglancer-layouts-in-the-pinned-build) were run in the same job. The mockups are static HTML pages
-(`docs/design/mockups/`) rendered to PNG by Playwright at the same size; the viewer areas inside them are crops of real
-screenshots, everything around them is a mock.
+[section 8](#8-neuroglancer-layouts-in-the-pinned-build) were run in the same job (Slurm job 33364351); the zoomed views
+used in the mockups came from a second job (33366990, plane z 1129 at 20 um per pixel). The mockups are static HTML pages
+(`docs/design/mockups/`, HTML and CSS only) rendered to PNG by Playwright at the same size and scale factor (Slurm jobs
+33367937, 33368115 and 33368122), and stored as JPEG where most of the picture is a photograph, to keep the repository
+small; the viewer areas inside them are crops of those screenshots, everything around them is a mock. In the second job the default model ran on
+the view ("tissue 84%, white matter 44%, bands I-VI 40%", 159 s), but its segmentation overlay did not appear in the
+headless screenshots, so the one overlay in the mockups (Review's yellow outline) is drawn on the mockup.
 
 ## Contents
 
@@ -41,15 +45,15 @@ screenshots, everything around them is a mock.
   layer-group viewers restores from the state, its groups share position and zoom by default, a drag in one moves both,
   a group can be unlinked through the state, and the top bar and layer panel can be hidden through the state
   (`uiControlVisibility`). Swipe or curtain comparison and a per-pane difference do not exist in Neuroglancer.
-- **The mode is part of a link** (`ui.mode` in today's `#s=` link, plus small per-mode state). Links without it open in
-  Explore, exactly as today.
+- **The mode is part of a link** (a new `ui.app` key in today's `#s=` link, because `ui.mode` already means slab or
+  strip, plus small per-mode state). Links without it open in Explore, exactly as today.
 - **Plan:** a mode framework with Explore unchanged first, then Annotate (on the tracing in main, #42, and the drawing
   tools of #21), then Compare. Review and Workbench follow once the evaluation harness (#16) and the project file (#22)
   have settled their formats.
 
 ## 2. Today's page
 
-![Today's page: sidebar on the left, Neuroglancer on the right with its layer panel open on the shader controls](img/today-explore.png)
+![Today's page: sidebar on the left, Neuroglancer on the right with its layer panel open on the shader controls](img/today-explore.jpg)
 
 Today the page has one layout: a 320-pixel sidebar and the Neuroglancer frame. Everything is in the sidebar, top to
 bottom: the data source (stain, subject, sample, acquisition, whole slab or one strip, seam correction, a pasted link),
@@ -63,7 +67,7 @@ person who writes Python scrolls past both. The trace panel and the model panel 
 but nothing tells the person which one is active. In Trace mode a left drag draws instead of panning, and the only way
 to pan is to untick Trace mode.
 
-<img src="img/today-sidebar.png" alt="Today's sidebar with the Trace regions and Python panels open: 2,968 CSS pixels tall" width="220">
+<img src="img/today-sidebar.jpg" alt="Today's sidebar with the Trace regions and Python panels open: 2,968 CSS pixels tall" width="220">
 
 ## 3. Who uses the app, and for what
 
@@ -86,7 +90,7 @@ project file (#22). The bar replaces today's banner row, so the page loses no he
 
 ### Explore (today's page)
 
-![Explore mockup](img/mode-explore.png)
+![Explore mockup](img/mode-explore.jpg)
 
 - **For:** visitors and anyone starting a session. The default mode, and the mode of every link that names no mode.
 - **Tasks:** choose data; look; run a stable model on the view; adjust channels and display; copy a link.
@@ -99,7 +103,7 @@ project file (#22). The bar replaces today's banner row, so the page loses no he
 
 ### Annotate
 
-![Annotate mockup](img/mode-annotate.png)
+![Annotate mockup](img/mode-annotate.jpg)
 
 - **For:** annotators.
 - **Tasks:** trace regions and layers on a plane, move from plane to plane, correct a model result, mark cells, review
@@ -125,7 +129,7 @@ project file (#22). The bar replaces today's banner row, so the page loses no he
 
 ### Compare
 
-![Compare mockup](img/mode-compare.png)
+![Compare mockup](img/mode-compare.jpg)
 
 - **For:** model developers, and anyone comparing stains.
 - **Tasks:** show A and B at the same place and zoom: two models, a model and the image, two runs of one model with
@@ -146,7 +150,7 @@ project file (#22). The bar replaces today's banner row, so the page loses no he
 
 ### Review
 
-![Review mockup](img/mode-review.png)
+![Review mockup](img/mode-review.jpg)
 
 - **For:** curators and QA.
 - **Tasks:** step through a queue of fields of view, look at each result for a few seconds, decide Accept / Reject /
@@ -157,7 +161,7 @@ project file (#22). The bar replaces today's banner row, so the page loses no he
   question asked.
 - **Layout:** a queue list on the left (item, status, a thumbnail); one large chromeless Neuroglancer panel
   (`uiControlVisibility: {"showTopBar": false, "showLayerPanel": false}`, checked); on the right the decision panel:
-  **Accept (A)**, **Reject (R)**, **Unsure (U)**, reason chips (missed objects, false positives, boundary off, artefact,
+  **Accept (A)**, **Reject (R)**, **Unsure (U)**, reason chips (missed regions, false positives, boundary off, artefact,
   wrong scale), a note, the progress, "back to the item's view", and "fix in Annotate".
 - **Output:** one review record per item (item id, decision, reasons, note, reviewer, time, model run or label document,
   view), saved in the project file (#22) and exportable as JSON and CSV. A reviewer's acceptance is the only way an
@@ -167,7 +171,7 @@ project file (#22). The bar replaces today's banner row, so the page loses no he
 
 ### Workbench
 
-![Workbench mockup](img/mode-workbench.png)
+![Workbench mockup](img/mode-workbench.jpg)
 
 - **For:** analysts and developers.
 - **Tasks:** write and run Python on the view (`ng.read()`, `ng.segmentation()`, `ng.annotations()`, the demos), look at
@@ -287,7 +291,7 @@ state back (the `FACT` and `CHECK` lines below are from the job log):
 | Hidden chrome | `uiControlVisibility: {"showTopBar": false, "showLayerPanel": false}` restores and hides the top bar and the layer panel. |
 | Not available | Swipe / curtain between layers; a difference of two layers; per-pane sizes other than `flex` weights. |
 
-![Two layer groups side by side: YO on the left, NN of the same acquisition on the right, linked](img/ng-compare-row.png)
+![Two layer groups side by side: YO on the left, NN of the same acquisition on the right, linked](img/ng-compare-row.jpg)
 
 The right group's NN window was set by hand for this check (lo 2.5, hi 6.8, gamma 0.6) and is too bright; the point is
 the layout. The model hook (`demo/ng-hook.js`) assumes one cross-section panel in a few places (`probeFov` takes the

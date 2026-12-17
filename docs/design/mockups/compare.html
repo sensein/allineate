@@ -1,0 +1,26 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Compare mode (wireframe, issue #19)</title><link rel="stylesheet" href="mock.css"><style>.bar { height:40px; display:flex; align-items:center; gap:8px; padding:0 12px; background:var(--panel); border-bottom:1px solid var(--line); }
+ .heads { height:34px; display:grid; grid-template-columns:1fr 1fr; background:var(--panel); border-bottom:1px solid var(--line); }
+ .heads div { display:flex; align-items:center; gap:8px; padding:0 12px; } .heads div + div { border-left:1px solid var(--line); }
+ .ab { font-weight:700; color:#fff; background:#555; border-radius:4px; padding:0 6px; }
+ .viewer { height:726px; background-image:url(../img/zoom-compare.jpg); background-size:1439.7px 1157px; background-position:0.3px -76px; }
+ .nums { height:56px; display:flex; align-items:center; gap:22px; padding:0 14px; background:var(--panel); border-top:1px solid var(--line); }
+ .nums b { font-size:15px; }</style></head><body>
+<div class="top"><span class="brand">allineate</span><div class="modes">
+<span>Explore</span>
+<span>Annotate</span>
+<span class="on">Compare</span>
+<span>Review</span>
+<span>Workbench</span>
+</div><span class="data"><b>MITU01</b> · YO · sample 90 · whole slab ▾</span><span class="status"><i class="dot"></i>ready</span><span class="btn">Copy link</span><span class="btn">Project ▾</span></div>
+<div class="bar"><span class="muted">linked:</span><span class="btn small on">position</span><span class="btn small on">zoom</span><span class="btn small on">plane</span><span class="btn small">orientation</span>
+ <span style="width:14px"></span><span class="btn small">swap A ↔ B</span><span class="btn small primary">Run both on this view</span><span class="chk" style="margin:0"><i></i>disagreement overlay</span>
+ <span class="chk" style="margin:0"><i></i>flash B <span class="kbd">F</span></span><span style="flex:1"></span><span class="btn small">+ pane</span></div>
+<div class="heads"><div><span class="ab">A</span><span class="sel" style="width:220px">YO slab</span><span class="muted">+</span><span class="sel" style="width:300px">model: tissue / depth bands / white matter</span></div>
+ <div><span class="ab">B</span><span class="sel" style="width:220px">NN slab (same acquisition)</span><span class="muted">+</span><span class="sel" style="width:300px">no model</span><span class="btn small">window: auto</span></div></div>
+<div class="viewer"><span class="mock">viewer: real two-group Neuroglancer layout (pinned build): YO | NN of the same acquisition, linked</span></div>
+<div class="nums"><span class="muted">On this view (evaluation-harness code, #16):</span><span>A <b>—</b> objects</span><span>B <b>—</b> objects</span><span>matched <b>—</b></span><span>Dice <b>—</b></span><span>agree / only A / only B <b>— / — / —</b></span><span class="muted">numbers appear after "Run both"</span></div>
+<span class="tag" data-n="1" style="left:400px;top:330px">each pane is a Neuroglancer layer group</span>
+<span class="tag" data-n="2" style="left:60px;top:176px">↑ Neuroglancer's link types</span>
+<span class="tag" data-n="3" style="left:560px;top:176px">↑ disagreement: a layer computed in the page</span>
+<span class="tag" data-n="4" style="left:380px;top:812px">same numbers as the harness report</span>
+</body></html>
