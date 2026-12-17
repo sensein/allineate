@@ -172,6 +172,30 @@ describe('sanitizeState: what loads as is', () => {
     expect(r.notes.filter((n) => /pointed at this site/.test(n.reason))).toHaveLength(2);
   });
 
+  it('keeps a page token in a virtual volume URL (issue #73) and checks the volume behind it the same way', () => {
+    const tok = '0123456789abcdef0123456789abcdef';
+    const r = sanitizeState(
+      state(
+        image(`precomputed://https://elsewhere.example/virtual/${tok}/slab/${A}+${B}`),
+        seg('s', P.hregions, { source: segUrl(P.hregions).replace('/virtual/', `/virtual/${tok}/`) }),
+      ),
+      ctx,
+    );
+    expect(r.refused).toEqual([]);
+    expect(r.ask).toEqual([]);
+    expect(r.state.layers![0]!.source).toBe(`precomputed://${SITE}virtual/${tok}/slab/${A}+${B}`);
+    expect(r.state.layers![1]!.source).toBe(segUrl(P.hregions).replace('/virtual/', `/virtual/${tok}/`));
+    expect(r.runs.map((x) => x.kind)).toEqual(['hregions']);
+    const refusedAt = (url: string, type = 'image') =>
+      sanitizeState(state({ type, name: 'x', source: url }), ctx)
+        .refused.map((f) => f.reason)
+        .join(' | ');
+    expect(refusedAt(`precomputed://${SITE}virtual/${tok}/slab/${A}+${OTHER}`)).toMatch(/not DANDI zarrs this site lists/);
+    expect(refusedAt(`precomputed://${SITE}virtual/${tok}/slab/../../x`)).toMatch(/\. or \.\. segments/);
+    const level40 = segUrl({ ...P.hregions, level: 40 }).replace('/virtual/', `/virtual/${tok}/`);
+    expect(refusedAt(level40, 'segmentation')).toMatch(/run parameters refused: level/);
+  });
+
   it('drops the viewer memory and download limits, and unknown source keys', () => {
     const r = sanitizeState(
       { ...state(image({ url: slabUrl, evil: 1 })), gpuMemoryLimit: 1e12, systemMemoryLimit: 1e12, concurrentDownloads: 1e4 },
