@@ -5,7 +5,8 @@ import { ngState, ngStateVirtual } from './ng-state.js';
 import { banner } from './banner.js';
 import { loadRegistry, menuEntries } from './registry.js';
 import { installProject } from './project-ui.js';
-import { installReviewPanel, foreignAncestors, withoutUnapproved, sha256Hex } from './review.js';
+import { installReviewPanel, foreignAncestors, sha256Hex } from './review.js';
+import { askChoice, describeLabelExport, describeLink, linkContents, linkLayers } from './share.js';
 
 const $ = (id) => document.getElementById(id);
 const assets = await (await fetch('assets.json')).json();
@@ -117,21 +118,37 @@ $('seams').onchange = () => open();
 // A link = this page + sidebar choices + the full Neuroglancer state (layers, view, shader, panel). Segmentation layers carry their
 // run parameters in the source URL, so opening the link regenerates them on demand; the (large) cell-centre annotation layer is left out.
 const uiState = () => ({ sub: $('sub').value, stain: $('stain').value, sample: $('sample').value, session: $('session').value, mode: $('mode').value, strip: $('strip').value, seams: $('seams').checked, alpha: $('segalpha').value, model: $('model').value, exp: $('showexp').checked, depth: $('depth').value, diam: $('diam').value, auto: $('auto').checked });
-// Python layers whose code was not approved on this page (waiting, or ignored in the review panel) are left out unless the person
-// chose to keep them there (issue #67): a link never passes on code its sharer did not run.
-function shareInfo() {
+// What a link carries is said on copy (issue #76): Python code layers are named with their line counts, and can be left out. Layers
+// whose code was not approved on this page (waiting, or ignored in the review panel of issue #67) are left out unless the person
+// keeps them: a link never passes on code its sharer did not run.
+function linkView() {
   const h = hook(); if (!h || !h.viewState) throw new Error('viewer not ready');   // the view state comes from the viewer core (ng-hook.js)
-  const ng = h.viewState(), shown = (ng.layers || []).filter((l) => !(l.type === 'annotation' && /^hwseg /.test(l.name)));
-  const { layers, left } = withoutUnapproved(shown, (l) => !!h.pyMayRun && h.pyMayRun(l) === false, keepUnapproved); ng.layers = layers;
-  const u = new URL('index.html', location.href); u.search = ''; u.hash = 's=' + encodeURIComponent(JSON.stringify({ v: 1, ui: uiState(), ng }));
-  return { url: u.href, left };
+  const ng = h.viewState(); ng.layers = (ng.layers || []).filter((l) => !(l.type === 'annotation' && /^hwseg /.test(l.name)));
+  const approved = (l) => !h.pyMayRun || h.pyMayRun(l) !== false;               // the viewer's approval record (review panel, issue #67)
+  return { ng, approved };
 }
-const shareUrl = () => shareInfo().url;
+function linkOf(ng) { const u = new URL('index.html', location.href); u.search = ''; u.hash = 's=' + encodeURIComponent(JSON.stringify({ v: 1, ui: uiState(), ng })); return u.href; }
+/** the link to this view; `choice` = { code: keep Python code layers (default true), unapproved: keep layers whose code may not run here (default: the review panel's choice, off) } */
+function shareInfo(choice = {}) { const { ng, approved } = linkView(), r = linkLayers(ng.layers, approved, { unapproved: keepUnapproved, ...choice }); ng.layers = r.layers; return { url: linkOf(ng), left: r.left }; }
+const shareUrl = (choice = {}) => shareInfo(choice).url;
 const LINK_WARN = 32 * 1024;                                                    // bigger links break in some chat tools and browsers
+const FRAGMENT_NOTE = 'Everything after # stays in the browser: it is not sent to the site or to DANDI. Chat logs, browser history and link shorteners keep the whole link.';
+let lastCopied = null;                                                          // for tests
 $('copy').onclick = async () => {
   try {
-    const { url: u, left } = shareInfo(); await navigator.clipboard.writeText(u); banner.log(`copied a link with the full view (${(u.length / 1024).toFixed(1)} KB); segmentations are regenerated when it is opened`);
-    if (left.length) banner.log(`left out ${left.length} Python layer(s) whose code was not approved on this page: ${left.join(', ')} (the review panel can keep them in links)`);
+    const { ng, approved } = linkView(), c = linkContents(ng, approved); let choice = {};
+    if (c.code.length) {                                                         // the link would carry Python code: say which, and offer to leave it out
+      const unapproved = c.code.filter((k) => !k.approved);
+      const r = await askChoice({ doc: document, id: 'share-dialog', title: 'Copy link to this view', intro: 'The link carries:', lines: describeLink(c),
+        checks: unapproved.length ? [{ id: 'unapproved', label: `Also include ${unapproved.length === 1 ? 'the layer' : `the ${unapproved.length} layers`} whose code was not approved on this page (${unapproved.map((k) => k.name).join(', ')}): whoever opens the link is asked again`, checked: keepUnapproved }] : [],
+        buttons: [{ id: 'with', label: 'Copy with code', primary: true }, { id: 'without', label: 'Copy without code layers' }, { id: 'cancel', label: 'Cancel' }], note: FRAGMENT_NOTE });
+      if (!r.button || r.button === 'cancel') { banner.log('copy link: canceled'); return; }
+      choice = { code: r.button === 'with', unapproved: !!r.checks.unapproved };
+    }
+    const { url: u, left } = shareInfo(choice); await navigator.clipboard.writeText(u); lastCopied = u;
+    banner.log(`copied a link with the full view (${(u.length / 1024).toFixed(1)} KB); segmentations are regenerated when it is opened`);
+    if (left.length) banner.log(`the link leaves out ${left.map((x) => `${x.name} (${x.why === 'code' ? 'code layer' : 'code not approved on this page'})`).join(', ')}`);
+    else if (!c.code.length) banner.log(`the link carries ${describeLink(c).join('; ')}`);
     const t = traceApi(), ti = t && t.info();
     if (ti && ti.loaded) banner.log('this view has labels loaded from a file: links do not carry them (only traced outlines); use "Export labels" to share them', 'error');
     if (u.length > LINK_WARN) banner.log(`the link is ${(u.length / 1024).toFixed(0)} KB (traced outlines are part of it); it may be cut off when pasted: use "Export labels" to share the labels instead`, 'error');
@@ -186,22 +203,36 @@ const TRACE_CLS = { tissue: [4, 1, 254, 255], regions: [5, 6, 1, 254, 255], laye
 const CLS_NAME = { 1: 'background', 4: 'tissue', 5: 'cortex', 6: 'white matter', 7: 'layer I', 8: 'layer II', 9: 'layer III', 10: 'layer IV', 11: 'layer V', 12: 'layer VI', 254: 'unknown', 255: 'ignore (artefact)' };
 const fillTraceCls = () => { $('trace-cls').innerHTML = ''; TRACE_CLS[$('trace-task').value].forEach((c) => $('trace-cls').add(new Option(`${CLS_NAME[c]} (${c})`, String(c)))); };
 fillTraceCls();
-try { $('trace-annotator').value = localStorage.getItem('hw-annotator') || ''; } catch (e) { /* private mode */ }
+// The annotator name is kept for this tab only (sessionStorage), not in origin-wide localStorage where other sites on the origin could
+// read or change it (issue #76, until #68 gives allineate an origin of its own); a name kept there by an earlier version is moved.
+try {
+  const old = localStorage.getItem('hw-annotator'); if (old !== null) { if (!sessionStorage.getItem('hw-annotator')) sessionStorage.setItem('hw-annotator', old); localStorage.removeItem('hw-annotator'); }
+  $('trace-annotator').value = sessionStorage.getItem('hw-annotator') || '';
+} catch (e) { /* private mode */ }
 const traceOpts = () => ({ on: $('trace-on').checked, task: $('trace-task').value, cls: +$('trace-cls').value, mode: $('trace-mode').value, simplify: +$('trace-simplify').value, smooth: +$('trace-smooth').value, annotator: $('trace-annotator').value.trim() || 'anonymous' });
 const traceApi = () => { const h = hook(); return h && h.trace; };
 const syncTrace = () => { const t = traceApi(); if (t) t.set(traceOpts()); return t; };
 const traceDo = async (f) => { const t = syncTrace(); if (!t) { banner.log('the Neuroglancer view is not ready yet', 'error'); return; } try { await f(t); } catch (e) { banner.log('trace: ' + (e.message || e), 'error'); } };
 $('trace-task').onchange = () => { fillTraceCls(); syncTrace(); };
 for (const id of ['trace-on', 'trace-cls', 'trace-mode', 'trace-simplify', 'trace-smooth']) $(id).onchange = () => syncTrace();
-$('trace-annotator').onchange = () => { try { localStorage.setItem('hw-annotator', $('trace-annotator').value.trim()); } catch (e) { /* private mode */ } syncTrace(); };
+$('trace-annotator').onchange = () => { try { sessionStorage.setItem('hw-annotator', $('trace-annotator').value.trim()); } catch (e) { /* private mode */ } syncTrace(); };
 $('trace-undo').onclick = () => traceDo((t) => t.undo());
 $('trace-redo').onclick = () => traceDo((t) => t.redo());
 $('trace-polylines').onclick = () => traceDo((t) => t.fillPolylines());
 $('trace-clear').onclick = () => traceDo((t) => { if (window.confirm('Clear all traced labels in this view? This cannot be undone (export them first to keep them).')) t.clear(); });
+// Before a label file is written, say what it records (the labels, the annotator name and the export time, provenance that came with
+// loaded labels) and offer to export it as "anonymous" (issue #76)
 $('trace-export').onclick = () => traceDo(async (t) => {
-  const text = await t.exportJson(), a = document.createElement('a');
+  const since = new Date(Date.now() - 1000).toISOString(), who = traceOpts().annotator;
+  let text = await t.exportJson();
+  const named = who !== 'anonymous', r = await askChoice({ doc: document, id: 'export-dialog', title: 'Export labels', intro: 'The file records:', lines: describeLabelExport(JSON.parse(text), since),
+    buttons: [{ id: 'named', label: named ? `Export as "${who}"` : 'Export', primary: true }, ...(named ? [{ id: 'anon', label: 'Export as anonymous' }] : []), { id: 'cancel', label: 'Cancel' }],
+    note: 'The annotator name is the one typed in this panel (not verified). It is kept for this tab only, not stored in the browser.' });
+  if (!r.button || r.button === 'cancel') { banner.log('trace: export canceled'); return; }
+  if (r.button === 'anon') { t.set({ ...traceOpts(), annotator: 'anonymous' }); try { text = await t.exportJson(); } finally { syncTrace(); } }
+  const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = `labels-trace-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-  banner.log(`trace: exported ${(text.length / 1024).toFixed(1)} KB of label JSON (docs/labels/SCHEMA.md)`);
+  banner.log(`trace: exported ${(text.length / 1024).toFixed(1)} KB of label JSON (docs/labels/SCHEMA.md)${r.button === 'anon' ? ' as anonymous' : ''}`);
 });
 $('trace-load').onchange = () => traceDo(async (t) => { const f = $('trace-load').files[0]; if (f) await t.loadJson(await f.text()); $('trace-load').value = ''; });
 let traceHook = null;
@@ -280,6 +311,6 @@ async function restore(saved, source = 'This view') {
 }
 const linkNotice = applyUi(shared && shared.ui || {}, { id: H.get('id'), stain: q.get('stain'), sub: q.get('sub'), sample: q.get('sample') });
 if (shared && shared.ng) viewSource = 'This link';
-window.__shell = { open, hook, shareUrl, shareInfo, uiState, restore, linkNotice, review, offerEditorCode, get current() { return current; } };
+window.__shell = { open, hook, shareUrl, shareInfo, uiState, restore, linkNotice, review, offerEditorCode, get current() { return current; }, get lastCopied() { return lastCopied; } };
 installProject({ $, hook, uiState, restore, banner, assets, offerEditorCode });   // "Project" in the sidebar: save / load / drop a project file (issue #22)
 await open(shared && shared.ng ? rebase(shared.ng) : null);
