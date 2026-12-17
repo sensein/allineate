@@ -74,7 +74,7 @@ to pan is to untick Trace mode.
 | Who | Typical task | What gets in their way today |
 | --- | --- | --- |
 | **Visitor / explorer** (a neuroscientist, a student, a reviewer of a paper) | Pick a subject and stain, look at a slab, zoom into cortex, run a stable model on the view, copy a link. | Little: the page is built for this. The trace and Python panels are noise for them. |
-| **Annotator** (a trained lab member labelling regions, layers or cells for the gold set or for training) | Trace tissue, cortex, white matter and layers I-VI plane by plane; mark cells; correct a model result; save the work with provenance. QA.md asks for blind gold annotation: no model or pseudo-label overlays. | Controls spread over a long sidebar; no class palette or shortcuts beyond undo/redo; panning needs Trace mode off; no "blind" switch that hides model layers; no plane navigator; no save other than "Export labels". |
+| **Annotator** (a trained lab member labeling regions, layers or cells for the gold set or for training) | Trace tissue, cortex, white matter and layers I-VI plane by plane; mark cells; correct a model result; save the work with provenance. QA.md asks for blind gold annotation: no model or pseudo-label overlays. | Controls spread over a long sidebar; no class palette or shortcuts beyond undo/redo; panning needs Trace mode off; no "blind" switch that hides model layers; no plane navigator; no save other than "Export labels". |
 | **Model developer** (trains and evaluates models, #12, #14, #16) | Put two models, or a model and the image, or two stains side by side at the same place and zoom; run both on the same view; see where they disagree. | One view at a time. Comparing means switching layers on and off, or two browser windows that do not follow each other. |
 | **Reviewer / curator** (QA, adjudication of the gold set) | Step through sampled fields of view (gold-set strata, the harness's worst cases, random views in tissue), accept or reject each model result or annotation, adjudicate between two annotators. | No queue; each view must be opened by hand; decisions are not recorded anywhere. |
 | **Analyst / programmer** | Write Python on the view (Pyodide), produce layers, numbers and figures. | The editor is a 14-row text area in the sidebar; outputs are text only, capped at 12 lines; no figures. |
@@ -202,7 +202,7 @@ a mode shows what its task needs on every visit, folds what it needs sometimes, 
 | Annotator name | hide | show | hide | reviewer name | hide |
 | Python editor, demos, run, self-test, output | hide | hide | hide | hide | show |
 | Info list, legend | show | fold | per group | item info | fold |
-| Notes (models, reference models, licences) | About | hide | hide | hide | hide |
+| Notes (models, reference models, licenses) | About | hide | hide | hide | hide |
 | New: tool rail, plane navigator, blind switch | hide | show | hide | hide | hide |
 | New: A/B pickers, link toggles, swap, disagreement, view numbers | hide | hide | show | hide | hide |
 | New: queue, Accept / Reject / Unsure, reasons, note, progress | hide | hide | hide | show | hide |
