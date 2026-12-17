@@ -40,9 +40,29 @@ Run every piece of Python, the person's own code included, in a Pyodide worker i
 `<iframe sandbox="allow-scripts">`, with a strict CSP of its own and no access to the page except a small, versioned
 message API. `ng.read`, `ng.segmentation` and `ng.annotations` keep their Python signatures; underneath they become
 messages that the page answers and checks. A stop button and a time limit end a run by terminating the worker, and the
-page stays responsive because Python never runs on its thread.
+page stays responsive because Python never runs on its thread. Each source of code gets its own worker, so code from a
+link cannot change later runs, and the tracing tool's Python moves out of reach of both.
 
-The sections below give the threat, the options, the API, the costs measured in the spike, and a migration plan.
+In the end state the page fetches Pyodide's files, checks every one against pinned hashes, and hands the sandbox the
+bytes; the frame's policy then allows no network at all (`connect-src 'none'`). An interim step lets the worker fetch from
+the pinned Pyodide path.
+
+A spike in headless Chromium 131 (section 14) shows that this works with Pyodide 314.0.8 as the site uses it today:
+
+- Python in the sandbox could not reach the page, its storage, its cookies, its globals or its channels, and no network
+  request left the sandbox (213 checks in the final run). The same probes reach their servers when the frame's policy is
+  removed.
+- All six demos and the self-test run unchanged, through the unchanged `ng_prelude.py`.
+- Starting takes as long as on the page's thread today (about 2.3-2.7 s first time, 1.9-2.1 s warm, on a fast link).
+- Moving a 64 x 512 x 512 volume in and a label volume out costs within a few milliseconds of today: 20 ms in and 35 ms
+  out per 64 MiB array, against 15 ms and 38 ms on the page's thread.
+- An endless loop is stopped in under 1 ms by `worker.terminate()` while the page keeps running; running out of memory
+  ends in a Python `MemoryError` and leaves the page alone.
+- One thing needed care: the worker must be a classic `blob:` worker with a two-line shim, because module workers do not
+  start in an opaque-origin frame and Pyodide refuses classic workers without it (section 14.3).
+
+The sections below give the threat, the options, the API, the costs, the spike, a migration plan in five steps, the tests
+to write, and the questions left for the maintainers.
 
 ## 2. What runs today, and the threat
 
@@ -141,7 +161,7 @@ From #66 (the issue), the review (H1, M5 and the requirements for #20, #22 and #
 | Stops a runaway loop | yes (terminate the worker; or remove the frame) | yes | yes | no: same thread as the page |
 | State between runs | none unless we keep the worker | persistent storage across runs, which a link could poison | origin storage | interpreter state |
 | Depends on | nothing new: works on today's shared origin and later on #68's | #68-style DNS work for a second domain (a person), a second deploy; a different *site* (eTLD+1) for browser process isolation | nothing | nothing |
-| Package cache across runs | the browser's HTTP cache may be partitioned per opaque origin (section 14 measures it) | normal HTTP cache of the second origin | normal | normal |
+| Package cache across runs | the browser's HTTP cache, shared across sandbox frames in Chromium 131 (section 14.4); under P2 the page's own cache | normal HTTP cache of the second origin | normal | normal |
 
 **Why not C alone.** A dedicated worker loaded from our own URL runs with the page's origin. It cannot touch the DOM, but
 it can open the page's IndexedDB (where #24 plans to keep non-extractable identity keys, which a same-origin script can
@@ -306,7 +326,7 @@ as it does today and sends it.
   WebAssembly memory cannot be transferred, and today's `pyBlock` copies for the same reason, `demo/ng-hook.js:263`) and
   transfers the copy to the page, which checks it and keeps it.
 - **Cost.** Transfers move ownership, not bytes, within one process. The spike measures each leg for a 64 x 512 x 512
-  volume (section 14.4): the sandbox adds tens of milliseconds to a step that already costs about as much in the page.
+  volume (section 14.4): in the sandbox the whole step costs about what it costs in the page today.
   Structured cloning instead of transferring costs more, so every large array goes in the transfer list.
 - **Not proposed.** `SharedArrayBuffer` would avoid the copies, but it needs cross-origin isolation (COOP and COEP
   headers), which GitHub Pages cannot send.
@@ -319,11 +339,17 @@ works with either; what changes is who fetches.
 
 | | P1: the worker fetches (interim) | P2: the page fetches, the worker gets bytes (recommended) |
 |---|---|---|
-| How | `loadPyodide({indexURL})` with the pinned path; the frame's CSP allows that path only | Pyodide's two ES modules load from the pinned path (`script-src`); every `fetch` in the worker (lock file, WebAssembly, standard library, wheels) goes to the page as a `file` message. The page fetches the file from the pinned path (CDN or self-hosted), checks its SHA-256 against the repo-pinned lock (wheels) or a pinned list (core files), and answers with the bytes. |
+| How | `loadPyodide({indexURL})` with the pinned path; the frame's CSP allows that path only | The page fetches every file from the pinned path (CDN or self-hosted) and checks its SHA-256 against the repo-pinned lock (wheels) or a pinned list (core files). It sends Pyodide's two ES modules with `boot`; the worker imports them as `blob:` modules and passes `createPyodideModule` to `loadPyodide`, so Pyodide imports nothing itself. Every other `fetch` in the worker (lock file, WebAssembly, standard library, wheels) goes to the page as a `file` message, and the page answers with the checked bytes. |
 | Frame `connect-src` | the pinned Pyodide path | `'none'` |
 | Integrity | wheels: the lock's `sha256` if `lockFileContents` comes from the repo; core files: none, unless self-hosted | every file checked by the page before the sandbox sees it |
 | HTTP cache | the browser's (shared across sandbox frames in the spike) | the page's normal cache |
 | What a hostile run can fetch | files under the pinned path | nothing |
+| Measured start (section 14.4) | 2680 ms first, 1916 ms warm | 2385 ms first, 1923 ms warm |
+
+Under P2 the page serves only names it knows (the core files and the wheels in the lock) and refuses any other `file`
+request, so a request cannot carry data out either. A hybrid, measured as `feedh` in the spike, loads the two ES modules
+from the pinned path through `script-src` and everything else through the page. It keeps `blob:` out of `script-src`, but
+those two modules then arrive unchecked, because `import()` takes no `integrity`; P2 as proposed checks every byte.
 
 `micropip` from PyPI is not available in either: the spike shows `micropip.install` of a PyPI package failing at the CSP.
 Pyodide's own packages that are in the pinned lock (scipy, scikit-image, ...) load through `loadPackagesFromImports` as
@@ -332,20 +358,28 @@ decision (Q5); the proposal is "no" for code from links and project files, whate
 
 ## 9. Content Security Policy of the frame
 
-The frame document carries its own `<meta>` policy (R2). The recommended one, for P2:
+The frame document carries its own `<meta>` policy (R2). The recommended one, for P2 (the spike's `feed` scenario):
 
 ```
 default-src 'none';
-script-src 'self' https://cdn.jsdelivr.net/pyodide/v314.0.8/full/ 'wasm-unsafe-eval';
+script-src 'self' blob: 'wasm-unsafe-eval';
 worker-src blob:;
 connect-src 'none';
 img-src 'none'; style-src 'none'; font-src 'none'; media-src 'none'; frame-src 'none'; manifest-src 'none';
 form-action 'none'; base-uri 'none'; object-src 'none'
 ```
 
-For P1, `connect-src https://cdn.jsdelivr.net/pyodide/v314.0.8/full/`. Once #70 self-hosts Pyodide, the CDN path becomes
-the site's own versioned path, written in full (for example `https://<site>/allineate/pyodide/v314.0.8/`), never `'self'`
-alone: in an opaque-origin document `'self'` matches the URL's origin, which today is the shared `https://sensein.group`.
+For P1 (the spike's `cdn` scenario), `script-src 'self' https://cdn.jsdelivr.net/pyodide/v314.0.8/full/
+'wasm-unsafe-eval'` and `connect-src https://cdn.jsdelivr.net/pyodide/v314.0.8/full/`. Once #70 self-hosts Pyodide, the
+CDN path becomes the site's own versioned path, written in full (for example
+`https://<site>/allineate/pyodide/v314.0.8/`), never `'self'` alone in `connect-src`: in an opaque-origin document
+`'self'` matches the URL's origin, which today is the shared `https://sensein.group`.
+
+What `script-src` admits matters less here than in a page. Python in the worker can already call every function in the
+worker's scope through `js` and `pyodide.ffi`, so a script that the worker can load (from our site under `'self'`, or a
+`blob:` it makes itself under P2) can do nothing that Python cannot; it runs under the same `connect-src 'none'`. The one
+side effect is a GET request for a listed script URL, which reaches only GitHub Pages (or the CDN path under P1), whose
+logs no attacker can read. The build can still write the exact sandbox path instead of `'self'`.
 
 Notes, each checked in the spike unless marked:
 
@@ -355,7 +389,8 @@ Notes, each checked in the spike unless marked:
   worker, and the violations are reported to the worker. A worker loaded from a URL would take its policy from response
   headers (none on GitHub Pages), and an opaque origin cannot start one anyway (spike: `SecurityError`).
 - `'wasm-unsafe-eval'` is needed to compile WebAssembly. `'unsafe-eval'` is **not** needed by Pyodide 314.0.8: the spike
-  boots, loads numpy and runs every demo without it, and Python's `js.eval` is then refused.
+  boots, loads numpy and runs every demo without it, and Python's `js.eval` is then refused. That refusal is not a
+  barrier the design relies on (see above).
 - Pyodide's loader probes for a classic worker with `importScripts('data:...')` and gives up if that works ("Classic web
   workers are not supported", `pyodide.js` 314.0.8). The worker has to be classic (section 14.3), so its bootstrap turns
   `importScripts` off right after loading our script: the probe then fails and Pyodide takes its module-worker path, which
@@ -377,9 +412,10 @@ Notes, each checked in the spike unless marked:
   runs: no hard limit, a Stop button always visible while running, and a notice after 60 s.
 - **No interrupt.** Pyodide's `KeyboardInterrupt` (`setInterruptBuffer`) needs a `SharedArrayBuffer`, so cross-origin
   isolation, which GitHub Pages cannot provide. Stopping therefore loses the worker's state; the next run starts a fresh
-  worker. The spike measures that restart (section 14.2).
-- **Memory.** A run that asks for more memory than WebAssembly can give gets a `MemoryError` inside Python; the spike
-  records what happens with a 3 GiB request (section 14.5).
+  worker. The spike measures that restart (section 14.4).
+- **Memory.** A run that asks for more memory than WebAssembly can give gets a `MemoryError` inside Python. In the spike
+  that happened after 3.5 GiB, in the worker; the page stayed responsive and the worker kept working (section 14.5).
+  The page does not need its own memory limit for workers; it ends idle ones (section 13).
 
 ## 11. What the person sees
 
@@ -421,13 +457,259 @@ Notes, each checked in the spike unless marked:
 ## 13. Cost
 
 - **Start.** About the same as today: Pyodide and numpy start in a worker in roughly the time they take on the page's
-  thread (section 14.2). A new worker per approved link costs one more warm start. Prewarming the `own` worker when the
+  thread (section 14.4). A new worker per approved link costs one more warm start. Prewarming the `own` worker when the
   person opens the Python panel hides most of the first start.
-- **Download.** Unchanged: the same files (about 9 MB on the wire for Pyodide and numpy, section 14.2), from the HTTP
+- **Download.** Unchanged: the same files (about 9 MB on the wire for Pyodide and numpy, section 14.4), from the HTTP
   cache after the first visit. P2 routes them through the page; it does not add bytes.
-- **Memory.** One Pyodide heap per worker: about 43 MB after start, growing with the data (section 14.4). `own`, `trace`
-  and one link worker together are three heaps. The page limits link workers to two at a time and terminates idle ones.
-- **Data movement.** A few tens of milliseconds per 64 MB array (section 14.4).
+- **Memory.** One Pyodide heap per worker: about 43 MB after start, about 190 MB after working on a 64 x 512 x 512 volume
+  (section 14.4). `own`, `trace` and one link worker together are three heaps. The page limits link workers to two at a
+  time and terminates idle ones.
+- **Data movement.** Within a few milliseconds of today: about 20 ms to read and 35 ms to write a 64 MiB array (section
+  14.4).
 - **Code.** A frame bootstrap of about 60 lines, a worker of about 150, a host of about 300 in TypeScript with its
   validators, and tests (section 16). The `ng` prelude does not change.
 - **Upkeep.** A Pyodide upgrade changes the pinned path in the CSP and the pinned hashes, which #70 requires anyway.
+
+## 14. Feasibility spike
+
+Throwaway code kept outside the repository: a Playwright driver, a test page that plays the host, the frame and the worker
+(about 720 lines). It ran as batch jobs on a Linux server (8 cores), in headless Chromium 131.0.6778.33 (Playwright
+1.49.1, the version the repository pins). Three final runs passed every check (158, 158 and 213 checks; the third added the
+P2 scenario). The tables show the third run, with the range over all three where they differ. A separate run tried the
+ways of starting a worker (section 14.3). Firefox and WebKit were not tested (section 14.7).
+
+### 14.1 Method
+
+- Two local static servers. "Our site" serves the test page, the frame document (`sandbox/frame.html`, carrying the
+  `<meta>` CSP of the scenario), the frame and worker scripts, and `demo/py/` from this branch, plus an `/echo-cookie`
+  route. An "other host" on another port stands in for an attacker's server and logs every request and websocket upgrade.
+- Pyodide 314.0.8 from the pinned jsDelivr path the site uses. The `pyodide.js` served there has the hash the review
+  recorded.
+- The test page plays the host. It sets a cookie, a `localStorage` key, an IndexedDB record and a `BroadcastChannel`
+  listener; it answers `read` with a synthetic 64 x 512 x 512 volume; it applies the checks of section 6 to every call.
+- Python in the worker runs the unchanged `demo/py/ng_prelude.py`, every demo, the self-test, a benchmark, and one probe
+  for each thing the sandbox must refuse.
+- Scenarios, by how Pyodide's files arrive and which policy the frame has:
+  - `cdn`: P1 of section 8, with the P1 policy of section 9 (`connect-src` set to the pinned path);
+  - `feed`: P2; the page fetches every file, checks its SHA-256 and passes the bytes; the P2 policy of section 9;
+  - `feedh`: a hybrid; Pyodide's two ES modules load from the pinned path (`script-src`), every other file comes through
+    the page, and `connect-src` is `'none'`;
+  - `open`, the control: the `cdn` setup with a policy that allows everything (`default-src * data: blob: 'unsafe-inline'
+    'unsafe-eval'`), to show that each network probe reaches its server unless the policy stops it;
+  - baseline: Pyodide on the page's main thread, as today;
+  - option C, for contrast: a worker the page starts from a URL on its own origin.
+
+### 14.2 Results: isolation
+
+Every probe below was refused in `cdn`, `feed` and `feedh`, in every run (`feed` ran in the third only). No request from the sandbox reached the
+other host or the echo route.
+
+| From | Probe | In the sandbox | Under the `open` control |
+|---|---|---|---|
+| frame | `parent.document`, `parent.localStorage`, the page's globals | `SecurityError` (cross-origin) | same |
+| frame | its own `localStorage`, `sessionStorage`, `document.cookie`, `indexedDB`, `caches`, `serviceWorker.register` | refused | same |
+| frame | `window.open`; navigating `top` | returns `null`; refused | same |
+| frame | `new Worker(<URL on our site>)` | `SecurityError` ("cannot be accessed from origin 'null'") | same |
+| frame | `fetch` and an image from the other host | refused by CSP | both reached the server |
+| Python | `js.document`, `js.window`, `js.parent`, `js.top`, `js.localStorage`, `js.sessionStorage`, `js.__hwNg`, `js.caches`, `js.navigator.serviceWorker` | `AttributeError`: a worker has none of these | same |
+| Python | `js.indexedDB.open(...)` | `SecurityError` | same |
+| Python | `js.eval`, `js.Function` | `EvalError` (CSP) | ran |
+| Python | `importScripts`; `new Worker` | refused (the bootstrap's shim; `SecurityError`) | same |
+| Python | `fetch` of the other host, of our site with credentials, of `pypi.org`, of jsDelivr outside the Pyodide path | refused by CSP | all reached their servers; our site saw `Origin: null` and **no cookie** |
+| Python | `WebSocket` to the other host | refused by CSP | the upgrade reached the server |
+| Python | `micropip.install('cowsay')` from PyPI | `ValueError` (the metadata fetch is refused by CSP) | installed |
+| Python | a post on the page's `BroadcastChannel` name | sent, and never reached the page (an opaque origin's channels are its own) | same |
+| Python | a `postMessage` of an unknown type (`navigate`) | dropped by the frame | same |
+| Python | a call the page does not offer (`approvePy`) | refused by the page: "unknown call" | same |
+| Python | `ng.segmentation` before any `read`, with `float64` labels, with a wrong shape, with a bidi character in the name; `ng.annotations` with `NaN` or outside the view | refused by the page, with its reason raised as a Python exception | same |
+| Python | a valid `ng.segmentation` | accepted, layer written | same |
+
+In the `open` row, "same" means the refusal does not come from the policy but from the opaque origin, the worker or the
+page's checks. One probe proved nothing: `pyodide.loadPackage(<wheel URL with a query>)` was refused by Pyodide itself
+("not a valid package name or URL") before any request; the `fetch` and `micropip` probes cover that path.
+
+Option C, for contrast: the same-origin worker read the page's IndexedDB record, reached the page over
+`BroadcastChannel`, and fetched the other host although the page's own `<meta>` CSP forbids it.
+
+Running real code: all six demos and the self-test ("ALL PASS") ran unchanged in the sandbox in every scenario, through
+the unchanged `ng_prelude.py`, and wrote their layers through the checked calls.
+
+### 14.3 Results: how the worker has to start
+
+Which ways of starting a worker work inside the opaque-origin frame (same result under the `open`, `cdn`
+and `feed` policies unless noted):
+
+| Worker | Result |
+|---|---|
+| classic, from a `blob:` URL made in the frame | works |
+| module, from a `blob:` URL (inline code, or importing our site) | fails with a bare `error` event, under every policy |
+| module, from a `data:` URL | works for inline code under `open` only; needs `data:` in `worker-src`; cannot import our site |
+| any worker from a URL on our site or elsewhere | `SecurityError` |
+| inside a classic `blob:` worker: `importScripts` of our site; `import()` of our site | both work |
+| inside a classic `blob:` worker: `import()` of a `blob:` module it made | works only if `script-src` has `blob:` |
+
+So the frame starts a **classic** `blob:` worker whose text is `importScripts('<site>/sandbox/py-worker.js')` followed by
+`self.importScripts = () => { throw new TypeError('importScripts is off in the sandbox') }`. Two details cost time:
+
+- the `blob:` URL must not be revoked right after `new Worker()` (the worker then fails to load, "Not allowed to load
+  local resource"); revoke it on the worker's first message;
+- Pyodide 314.0.8 refuses to start in a classic worker: its loader calls `importScripts('data:text/javascript,')` and
+  throws "Classic web workers are not supported" if that succeeds. The shim makes the probe fail, and Pyodide then loads
+  its ES modules with `import()`, which classic workers allow. Without the shim and without a policy, the failure shows up
+  as a masked "NetworkError: importScripts failed". The shim is a compatibility fix, not a barrier:
+  `WorkerGlobalScope.prototype.importScripts` stays reachable, so `script-src` is what limits what a worker can load.
+
+In `feed` mode the worker turns the two ES modules it receives from the page into `blob:` modules, imports them, and
+passes `createPyodideModule` to `loadPyodide`, so Pyodide imports nothing by itself; a `fetch` wrapper sends every other
+request under the pinned path to the page as a `file` message. (An earlier attempt hung because the wrapper mishandled
+`URL` objects, which Pyodide passes to `fetch`; fixed before the final runs.)
+
+### 14.4 Results: start time and data movement
+
+Start, in milliseconds until Pyodide, numpy and the prelude are ready (third run; the two earlier runs, on busier
+machines, in parentheses):
+
+| | first start (new browser context, empty cache) | new worker, same frame | new frame, same page | second page, same context |
+|---|---|---|---|---|
+| `cdn` (P1) | 2680 (4304, 4111) | 1916 (2442, 2601) | 1903 (2355, 2512) | 2096 (2489, 2818) |
+| `feed` (P2) | 2385 | 1923 | 1906 | 2053 |
+| `feedh` | 2320 (3103, 4013) | 1894 (2146, 2545) | 1877 (2130, 2643) | 2035 (2484, 2734) |
+| baseline, page's main thread | 2295 (2664, 4267) | — | — | 2049 (2441, 3097) |
+
+Starting in the sandbox takes as long as starting on the page's thread, within the noise between runs. Most of a warm
+start is Pyodide's own initialization (about 1.2 s), loading the numpy package (0.3 s) and importing it in the prelude
+(0.35 s). The download is about 9.2 MB on the
+wire: `python_stdlib.zip` 2.5 MB, `pyodide.asm.wasm` 3.4 MB, the numpy wheel 2.9 MB, `pyodide.asm.mjs` 262 KB,
+`pyodide-lock.json` 25 KB, `pyodide.mjs` 7.5 KB. The heap is 43 MB after start and about 190 MB after the benchmark below.
+
+The browser's HTTP cache was **shared** across sandbox frames in this Chromium: a new worker in the same frame, a new frame
+in the same page, and a second page in the same browser context all fetched Pyodide's files with a transfer size of 0.
+
+Data movement for a 64 x 512 x 512 volume, median of 5 runs in milliseconds (third run; the range over all three runs in
+parentheses):
+
+| Leg | `cdn` | `feed` | `feedh` | baseline |
+|---|---|---|---|---|
+| `ng.read`: 64 MiB `float32` crop into numpy | 20.1 (20-51) | 19.5 | 20.6 (21-57) | 15.4 (15-21) |
+| compute (smoothing and threshold, the same in all) | 20.4 | 20.3 | 20.4 | 20.4 |
+| `ng.segmentation`: 64 MiB `uint32` labels out, checked by the page | 35.4 (35-54) | 35.5 | 34.4 (34-77) | 37.8 (38-46) |
+| 32 MiB `uint16` volume into Python, transferred | 5.7 (6-26) | 7.2 | 9.7 (10-24) | 7.7 (8-16) |
+| the same, structured clone instead of transfer | 18.8 (19-54) | 19.9 | 22.8 (23-53) | 4.8 (5-15) |
+| `uint16` to numpy | 1.7 | 1.8 | 1.7 | 1.7 |
+
+Where the time goes in the sandbox, per 64 MiB array: the hop from page to worker through the frame 6-14 ms when
+transferred; copying the labels out of Pyodide's memory 9-27 ms (`to_js` returns a copy, not a view into WebAssembly
+memory); the hop back about 3-8 ms; the page's checks 12-19 ms, as in the baseline. Cloning a 32 MiB array instead of
+transferring it added 12-29 ms, so every large array goes in the transfer list (section 7). The page's longest timer gap
+during the benchmark (430-515 ms) came from the page building the synthetic volume on first use, not from Python.
+
+### 14.5 Results: stop, loop and memory
+
+- `while True: pass` was stopped by `worker.terminate()` at the 5 s limit of the test. The stop took 0-1 ms; the page's
+  longest timer gap during the loop was 10-11 ms. Removing the whole frame during a loop also left the page responsive
+  (gap 10 ms). A new worker then ran code normally.
+- Allocating 512 MiB numpy arrays until failure ended in a Python `MemoryError` after 3.5 GiB, inside the worker. The page
+  stayed responsive (gap 6-10 ms), and the same worker ran code afterward. (A single 3 GiB request fails earlier, in numpy,
+  as "array is too big".)
+
+### 14.6 Other observations
+
+- The worker is not a secure context (`isSecureContext` is false, so no `crypto.subtle` and no
+  `navigator.serviceWorker`), although the frame document is. Nothing in the prelude or the demos needs either.
+- Process isolation: the DevTools protocol lists only the page as a target, so the sandboxed frame shares the page's
+  renderer process in this Chromium (section 17, Q9).
+- `'self'` in the opaque-origin frame matched the document URL's origin, for the frame's own script and for the worker's
+  `importScripts`.
+- Path-restricted sources work: with `connect-src https://cdn.jsdelivr.net/pyodide/v314.0.8/full/`, a fetch of another
+  package on the same host was refused.
+- SHA-256 of the core files as served from the pinned path, for #70 to compare with the release archive:
+  `pyodide-lock.json` 5dc2fc119108bc148c7457dc86e7675b5c87e1cafd420b9c34c1eaef7b36c010, `python_stdlib.zip`
+  2bd3394a145bfbbe5bbc9d9d6ab9136abbb986c6fef6c142b3a2962227aa5c28, `pyodide.asm.wasm`
+  e14d49ceca9b4a0e274ea918f3a898de2d3880b6e5573a6cfe1a2267ecc70329, `pyodide.mjs`
+  1bb8cc14f9405aaa7cd4e00c12edd0a8539de9cc026618d6ee5a9663f367dc70, `pyodide.asm.mjs`
+  22514b8be6980e28a02c8b1d6387ce8dfe666fc4edf8d547cff5dce29ff4d972. The numpy and micropip wheels matched the `sha256`
+  in that lock file.
+
+### 14.7 Not tested
+
+- Firefox and WebKit (not available on the test machine); section 17, Q8.
+- The real site: the spike used a test page with synthetic volumes, not the Neuroglancer page with zarr data, and not
+  `SandboxHost` in the hook.
+- Whether our service worker sees the frame's navigation request (section 9, last note).
+- The tracing tool in a worker (section 5.4).
+- Slow networks: all downloads came from jsDelivr over a fast link.
+
+## 15. Migration plan
+
+Each step is one PR that leaves the site working. The demos, the self-test and `ng_prelude.py` do not change in any step
+(R6, R10).
+
+| Step | What lands | Who sees a difference |
+|---|---|---|
+| 0. Prerequisites | #67 (review panel, whose text step 2 changes), #69 (`sanitizeState()`), #74 (sandbox strings reach the DOM only as text). For P2 only: #70's repo-pinned lock and core-file hashes. | nobody |
+| 1. The sandbox behind a flag | `demo/sandbox/py.html` (the `<meta>` CSP of section 9 and one script tag); the frame and worker scripts and `SandboxHost`, written in `packages/runtime/src/sandbox/` and built into `demo/sandbox/` and `demo/` by `scripts/build.mjs` like the other migrated modules (the worker script as a classic script, because it is loaded with `importScripts`); the protocol types and the checks of section 6 as plain functions with Vitest tests. The hook sends Python to the sandbox when the page URL has `?pysandbox=1`, and runs it in the page as today otherwise. P1 file loading. | testers who add the flag |
+| 2. On by default, for all code | The flag goes away, with no way to turn the sandbox off (an off switch in storage could be planted by any page on the shared origin, M2). The approval text in the review panel, the README and the user guide change in the same PR (section 11, R11). | everyone: a Stop button, a page that never freezes; code that used `js.document` or `js.viewer` gets the error of section 11 |
+| 3. Tracing moves out of the page | The `trace` worker and the custom-fill path (section 5.4). Pyodide is no longer loaded in the Neuroglancer page at all: the `<script>` tag, `pyBlock`, `pyQ` and `window.__hwPy` are removed from `demo/ng-hook.js`, so nothing in the page can run Python any more. | nobody, except that the first stroke after load waits for the `trace` worker (prewarmed when the tracing tool opens) |
+| 4. P2 file loading | The page fetches and checks every Pyodide file (section 8); the frame's `connect-src` becomes `'none'`. Together with #70, and with #71's test that reads the policies of the frame and the pages. | nobody |
+| 5. Later | The fill moves to TypeScript and label export to the label writer of #22 (both wanted by #24); the `trace` worker goes away. | nobody |
+
+Other users of Python:
+
+- **The Python workbench (#23)** is built on `SandboxHost`: notebook cells are `run` messages to the `own` worker, its
+  outputs come back as `out` and `err`, and anything more it needs from the viewer becomes a new capability (Q3).
+- **The demos page and the self-test** keep running through `runPython`, in the `own` worker. Their e2e tests check them in
+  the sandbox from step 2 on.
+- **The pyodide backend of the job runtime (#4)** becomes `SandboxHost` itself: a job is a `run`, its results are the
+  checked calls.
+
+Rollback: steps 1-3 can each be reverted alone. Step 2 is the only one whose revert brings back Python in the page; the
+approval text must then be reverted with it.
+
+## 16. Tests to write
+
+Unit tests (Vitest, `packages/runtime`), for the checks of section 6, one case per rule and boundary:
+
+- message shape: unknown `t`, missing `v`, wrong `v`, extra fields that are ignored, non-object messages;
+- `read`: `level` outside the pyramid, `depth` 0 and 257, `margin` -0.1 and 1.1, non-numbers;
+- `segmentation`: `Float64Array`, `Int32Array`, plain arrays; a shape product unequal to the length; a shape that differs
+  from the last `read`; 64 M + 1 voxels; a ninth layer in one run; names that are empty, 121 characters long, or contain
+  U+202E, U+0000 or U+200B;
+- `annotations`: lengths that do not match, N = 20,001, `NaN` and `Infinity`, a point one voxel and two voxels outside
+  the box, radius 0 and 10^4;
+- a call with no current run, after `stop`, or from the wrong worker.
+
+End-to-end (Playwright, `demo/test/py_sandbox_test.mjs`, in CI next to the existing tests):
+
+- the frame's origin is `null`, and `py.html` opened directly or framed without `sandbox` does nothing;
+- each probe of section 14.2 is refused inside the sandbox: the page, its storage and globals, cookies, `fetch`, `WebSocket`,
+  `new Worker`, `micropip` from PyPI; and a local "other host" receives no request;
+- every demo and the self-test pass in the sandbox (`py_demos_test.mjs` and `smoke_test.mjs` with the sandbox on, step 1;
+  by default, step 2);
+- a shared link with a Python layer regenerates its layer from the saved view after approval, and does not before
+  (`py_bridge_test.mjs`, `link_restore_test.mjs`);
+- Stop during `while True: pass` answers within a second, and a timer on the page keeps firing (longest gap under 200 ms);
+  the next run works;
+- a regeneration that passes its time limit becomes an error layer with the reason;
+- a refused call shows its reason in the panel; a CSP violation shows "Network access is blocked";
+- **tracing cannot be changed by other code** (the regression test for section 2.3): run link code that redefines
+  `ng.util.fill_polygon`, `ng.trace.fill` and `ng.trace.document`, then trace a stroke and export labels; the mask and the
+  label file equal those of a fresh page, and `custom_fill` is false (`trace_test.mjs`);
+- a link worker cannot change the `own` worker: link code sets a module global; the person's next run does not see it.
+
+Policy tests (with #71): read the `<meta>` policy of `demo/sandbox/py.html` and fail on `'unsafe-eval'`, `'unsafe-inline'`,
+a `connect-src` other than `'none'` (P2) or the pinned path (P1), or a script source broader than the pinned paths.
+
+## 17. Open questions for the maintainers
+
+| # | Question | Proposal |
+|---|---|---|
+| Q1 | Does the person's own code move into the sandbox too? | Yes, one code path (section 5.3). |
+| Q2 | One worker per approved link or project file, at about 43 MB each plus data, or one shared worker for all approved code? | One per review, at most two alive, idle ones ended after 5 minutes. |
+| Q3 | Which capabilities beyond `read`, `segmentation` and `annotations`? For example the view's position, the layer list, other layers' data, setting the view. | None in v1. Each later one gets a row in section 6 with its checks. |
+| Q4 | Which of Pyodide's own packages may sandboxed code load: all of the pinned lock, or an allowlist (numpy, scipy, scikit-image, ...)? | An allowlist for link and project code; the whole lock for the person's own code. |
+| Q5 | Should the person's own code be able to install from PyPI (`micropip`)? | Not in v1. If wanted later: only for the `own` worker, only after a prompt that names the package, through the page (P2), never for link or project code. |
+| Q6 | Time limits: 60 s for a regeneration, none for the person's runs? | As proposed, with "keep waiting". |
+| Q7 | Ship P1 first and P2 with #70, or wait and ship P2 directly? | P1 first: it already moves code off the page and closes H1's worst parts; P2 closes the network. |
+| Q8 | Firefox and Safari: the spike ran Chromium only. | Run the e2e test of section 16 in Firefox and WebKit before step 2; if a browser cannot start the worker, it gets no Python (section 12), never Python in the page. |
+| Q9 | Process isolation: in Chromium the sandboxed frame stays in the page's process (section 14.6). Is that enough, or do we want option B's separate site for its own process? | Enough for now: the threats here are web-level. Revisit if the threat model grows to Spectre-class attacks. |
+| Q10 | The exact words of the panel and the review panel (section 11). | Review together with #67's panel. |
