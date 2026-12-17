@@ -10,11 +10,25 @@ sufficient: a model can be perfectly consistent and consistently wrong. Accuracy
 consensus labels (the gold set and the held-out subject of [docs/labels/QA.md](../labels/QA.md)). Those labels do not
 exist yet, so on real data the accuracy family reports "not run".
 
+**Status: part of #16.** Built: the five families below, the report outputs and the gate mapping. Declared in
+QA.md or the issue but **not built yet** (details under [What is not done](#what-is-not-done)):
+
+- instance detection against truth: precision / recall / F1 at IoU 0.5 and over 0.5-0.9, and counts per area against
+  truth;
+- boundary error for layers and cortex / white matter;
+- ROC-AUC next to PR-AUC;
+- the inter-annotator agreement ceiling shown next to model numbers;
+- a gold-set manifest with a version check (the report records each label document's hash and version, but nothing
+  checks them against a released gold set);
+- any accuracy number on real data (no annotations exist).
+
 ## The five families
 
 All intervals are 95 % percentile bootstrap CIs that resample whole clusters, never voxels. Consistency families
-resample acquisitions by default (`--ci-unit`); accuracy resamples donors (`--accuracy-ci-unit`). If there is only one
-cluster, no interval is given.
+resample acquisitions by default (`--ci-unit`). Accuracy resamples donors (`--accuracy-ci-unit`: donor, subject or
+acquisition; never views). With fewer than 2 donors (the held-out subject split always has one), accuracy CIs resample
+acquisitions instead, and with fewer than 2 acquisitions no interval is given. The report and the card section name
+the unit each split actually used.
 
 | # | family | what is compared | main numbers |
 |---|---|---|---|
@@ -23,7 +37,7 @@ cluster, no interval is given.
 | 3 | **empty views** (`consistency.empty_behavior`) | zeros, flat, dark (I x 0.002), saturated (min(I, q30)) made from each view; the bank's heuristic `empty` stratum | foreground fraction (worst and median); objects found; share over the registry's 0.001 |
 | 4a | **reference agreement** (`consistency.reference_agreement`) | the model and each reference model on the same views | foreground Dice / IoU / Cohen's kappa; Dice per same-name class (or `--class-map`); object F1 at IoU 0.5 and count ratio |
 | 4b | **strata agreement** (`consistency.strata_agreement`) | the model's class against the bank's heuristic stratum of the view (view classifiers), or its majority label in a ~100 um box at the view center (dense models) | the imbalance-aware report of `hwseg.train.metrics`; lenient agreement with any stratum flagged at the center |
-| 5 | **accuracy** (`accuracy.accuracy`) | the model against human / consensus label documents | per split (never pooled): prevalence, floors and lift, balanced accuracy, macro-F1, per-class precision / recall / F1 (= Dice) / IoU / PR-AUC, multiclass and one-vs-rest MCC, with donor-grouped CIs; per stratum (stain x level band x tissue), with classes under 30 positives flagged; per-class cutoffs by nested subject-grouped CV |
+| 5 | **accuracy** (`accuracy.accuracy`) | the model against human / consensus label documents | per split (never pooled): prevalence, floors and lift, balanced accuracy, macro-F1, per-class precision / recall / F1 (= Dice) / IoU / PR-AUC, multiclass and one-vs-rest MCC, with donor-grouped CIs; the false-positive rate on background voxels; positives per class; the same per stratum (stain x level band x tissue); per-class cutoffs by nested subject-grouped CV |
 
 Definitions used throughout:
 
@@ -38,6 +52,21 @@ Definitions used throughout:
 - **IoU** of two empty masks is 1.0, as in content.py. Such cases are counted.
 - **log2 ratios** are capped at +-10. A quantity that vanishes (b = 0 < a) counts as -10 and one that appears
   (a = 0 < b) as +10, so these pairs stay in the medians instead of being dropped.
+- **Positives** (accuracy): for cells and vessel segments, the number of truth instances (distinct instance ids, or
+  3-D connected components when the truth has none); for regions and layers, the number of views where the class is
+  present. A split or stratum where a foreground class has 1 to 29 positives (`--min-positives`, default 30, as in
+  QA.md) is not summarized as a single number: no balanced accuracy, macro-F1, MCC or PR-AUC, only per-class numbers.
+  A stratum with no foreground positives (empty views) reports false positives only.
+- **False positives on background** (accuracy): the share of truth-background voxels predicted as any foreground
+  class, the predicted foreground fraction, and the number of views with any false-positive voxel; for strata without
+  positives, also the share of voxels predicted as each absent class. Balanced accuracy, macro-F1 and MCC cannot show
+  false positives on an empty view, so these numbers are reported overall (with a CI) and per stratum.
+- **Background classes**: a model with several (`background`, `empty`, ...) is evaluated with them merged into one,
+  so predicting any of them on a truth-background voxel is correct.
+- **Undefined MCC** (constant truth or prediction) is null in the JSON, in both the multiclass and the binary
+  metrics, never 0.
+- **Macro PR-AUC**: the estimate is exact; its CI is computed from 512-bin score histograms for speed, so the estimate
+  can sit just outside the interval (`binned_est` gives the binned value).
 - View classifiers (such as hwseg.train's `tiny3d`, which outputs one class per view): scale and contrast report
   whether the predicted class stays the same (`same_top`) and the total-variation distance between the probability
   vectors. Empty-view behavior reports the probability on foreground classes.
@@ -56,17 +85,20 @@ range the model claims; pairs outside it are reported as `both_empty`, not as co
 For probabilistic outputs, each foreground class gets a probability cutoff (that class against the rest). The objective
 is declared before the run: `--objective mcc` (the default), `f1` or `balanced_accuracy`.
 
-- Folds hold out whole groups: donors by default, never voxels or views of a group that also appears in training.
+- Folds hold out whole groups: donors by default, or acquisitions when there are fewer than 3 donors (the cutoff
+  result names its `group_unit`). Folds never split the views of one acquisition, and never voxels.
 - **Outer loop**: for each outer fold, the cutoff is chosen on the other groups only, by an inner group-wise CV. The
   chosen cutoff maximizes the objective averaged over the inner held-out folds; ties go to the cutoff nearest 0.5. It
   is then applied to the held-out groups. The pooled held-out numbers estimate how the whole procedure does on new
   subjects. For a fixed grid of cutoffs, the inner CV amounts to maximizing the group-averaged objective on the
   training groups.
 - **With a tuning set** (`--tune-truth`, labels from training subjects): the nested CV runs on the tuning set. The
-  final cutoff (chosen on all tuning groups) is then applied unchanged to each evaluation split.
+  final cutoff (chosen on all tuning groups) is then applied unchanged to each evaluation split. The run fails if the
+  tuning set shares a donor or a view with the evaluated items, or if donors are missing so this cannot be checked.
 - **Without a tuning set**: the nested CV runs inside each evaluation split, and only its outer-fold numbers are
   reported. Cutoffs are never chosen on the gold set and then reported on it.
-- At least 3 groups are needed. With fewer, the cutoff family reports "not run" and only argmax results are given.
+- At least 3 groups (donors, else acquisitions) are needed. With fewer, the cutoffs report "not run" and only argmax
+  results are given.
 
 ## Models
 
@@ -111,13 +143,16 @@ models). Useful options:
 - `--max-stacks`: the first N zoom stacks per split.
 - `--max-views`: subsample views for the contrast, empty and reference families.
 - `--n-boot`: number of bootstrap replicates.
+- `--min-positives`: positives per foreground class needed to summarize a split or stratum (default 30).
 - `--families`: run a subset of the families.
 
 Outputs in `--out`:
 
 - `report.json`: schema `hwseg.evaluate.report` 1.0.0. It holds per-row details and aggregates for every family, the
   model description, a data summary (counts per split, stain, level and stratum; sha256 of the manifest and split
-  files), the settings, provenance (git commit, dirty flag, host, Slurm job, package versions) and the gate mapping.
+  files), the settings, provenance (git commit, dirty flag, Slurm job, package versions) and the gate mapping. It
+  records no host name and no command line. Paths are made relative: to the repository, else `$HWSEG_WORK/...`, else
+  `~/...`, else `.../` plus the last two components.
 - `report.html`: one file, inline CSS and SVG, no scripts, nothing fetched. It has a summary table and dot-and-interval
   charts for scale and contrast, with the tables as the table view. It follows the light / dark system setting.
 - `card-section.md`: `## Evaluation (hwseg.evaluate)` with "Consistency, not accuracy" and "Accuracy against human
@@ -160,7 +195,7 @@ How the harness differs from `content.py`:
 
 ## Tests
 
-`tests/test_evaluate.py` runs on CPU, with no network and no bank shards, in about 25 s. It covers:
+`tests/test_evaluate.py` runs on CPU, with no network and no bank shards, in about 25 s (35 tests). It covers:
 
 - known-answer synthetic scenes. A scene oracle passes the scale family, the voxel-scale detector fails it, and Otsu
   keeps IoU > 0.95 across levels and monotone intensity maps, where a fixed threshold fails.
@@ -169,6 +204,12 @@ How the harness differs from `content.py`:
 - strata agreement on the public sample.
 - accuracy from label documents: pseudo labels are refused, the class hierarchy is applied, nested CV folds never
   share groups, tuning-set cutoffs are applied, and fewer than 3 groups gives "not run".
+- with one donor, CIs and cutoff folds use acquisitions; with one acquisition there is no CI; `view` is refused.
+- positives counted as instances (by id, and by connected components without ids) or views; splits and strata under
+  the minimum get no single-number summary.
+- false positives on empty views, merged background classes, null MCC where undefined, and the tuning / evaluation
+  disjointness check (in the API and the CLI).
+- no host name and no absolute paths in report.json, report.html and the card section.
 - the bootstrap shortcuts against `hwseg.train.metrics`.
 - the torch-run, dense torch and ONNX adapters (ONNX vs torch parity; skipped without onnxruntime).
 - the CLI end to end. The HTML is self-contained, and `render` reproduces it from the JSON.
@@ -197,6 +238,8 @@ volume at each coarser level, the same trend as the voxel-scale detector.
 
 - **No accuracy on real data**: the gold set and the held-out-subject annotations do not exist yet (issue #10 protocol,
   annotation issues). The code path is tested on synthetic label documents only.
+- **No gold-set manifest or version check**: the report cites each label document's content hash and committed
+  version, but there is no released gold-set manifest to check them against yet.
 - Not implemented from the QA metric list:
   - instance-level detection against truth (precision / recall / F1 over IoU 0.5-0.9, counts per area against truth);
     instance matching exists only for reference agreement, at one IoU threshold.
