@@ -575,7 +575,8 @@ def train(cfg: dict, log=print) -> int:
                     {k: {m: dn[k].get(m) for m in ("dice", "balanced_accuracy")} for k in ("tissue", "nuclei") if k in dn}))
                 if "tasks" in rep[which]:                     # issue #17 task heads
                     log(f"eval {which} task heads (consistency, not accuracy): " + json.dumps(
-                        {h: (r["overall"] or {}).get("dice", r["overall"]) for h, r in rep[which]["tasks"]["rule_agreement"].items()}))
+                        {h: {k: v for k, v in r.get("overall", {}).items() if k in ("dice", "mae", "band_agreement")}
+                         for h, r in rep[which]["tasks"]["rule_agreement"].items()}))
         if rep:
             _atomic_json(rdir / "eval.json", dict(step=step, config_hash=chash, splits=rep))
     if gpu is not None:

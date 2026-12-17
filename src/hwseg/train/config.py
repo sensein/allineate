@@ -149,7 +149,11 @@ TASK_DATA_DEFAULTS = {
 }
 DEFAULTS["data"].update(copy.deepcopy(TASK_DATA_DEFAULTS))
 COMPAT_DEFAULTS["data"].update(copy.deepcopy(TASK_DATA_DEFAULTS))
-TASK_HEADS = ("vessels",)
+# slab context maps of the region heads (scripts/slab_context.sh); a location, so not hashed (its index sha256 and
+# rule parameters enter run.json through the label mix)
+DEFAULTS["data"]["context_dir"] = "${HWSEG_WORK}/slab-context/v1"
+UNHASHED_KEYS["data"] = (*UNHASHED_KEYS["data"], "context_dir")
+TASK_HEADS = ("vessels", "tissue_sulci", "cortex_wm", "depth")
 DENSE = (*DENSE, *TASK_HEADS)
 UNET_HEADS = ("cls", *DENSE)
 LOSS_TERMS = (*LOSS_TERMS, *TASK_HEADS)
