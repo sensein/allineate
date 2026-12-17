@@ -19,11 +19,12 @@ yet.
   resolution, three transformer stages (overlapped patch merging, spatial-reduction attention, Mix-FFN) at in-plane
   strides 4-16, and C2's decoder. 5.6 M parameters, 34 GFLOPs per tile. A pure SegFormer is ruled out: it predicts at a
   quarter of the in-plane resolution, too coarse for nuclei 2-4 voxels across.
-- **Browser probe (onnxruntime-web 1.29, the version the demo pins), with a finding that also affects #12 and #15:**
-  the WebGPU execution provider rejects 3-D `ConvTranspose` and grouped 3-D `Conv`, so #12's exported U-Net does not run
-  on WebGPU as it stands. An exact rewrite (1x1x1 conv + 3-D pixel shuffle) fixes the U-Net family and a per-plane
-  depthwise conv fixes (b). fp16 failed on the L40S test machine (no `shader-f16` in headless Chromium 131), so fp32 is
-  the baseline. Timings are in section 6.
+- **Browser probe (onnxruntime-web 1.29, the version the demo pins), with a finding for #12 and #15:** the WebGPU
+  provider rejects 3-D `ConvTranspose` and grouped 3-D `Conv`, so #12's exported U-Net does not run on WebGPU as it
+  stands. An exact rewrite (1x1x1 conv + 3-D pixel shuffle) converts #12's trained weights with identical outputs, and a
+  per-plane depthwise conv fixes (b). On an RTX PRO 6000 a 16 x 256 x 256 tile takes 228 ms (C2), 245 ms ((a)) and
+  189 ms ((b)) on WebGPU, about 1-1.4 s on WASM with 8 threads: roughly 8-10 s per full view on that GPU. fp16 did not
+  run (no `shader-f16` in headless Chromium 131 on Linux), so fp32 is the baseline.
 - **Decision rule, declared before training:** a candidate replaces C2 only if it beats C2 on the context classes at
   levels 0-2 by more than the training-seed spread on both held-out splits, does not regress tissue, nuclei or the
   consistency checks, and passes the registry gates. If neither does, C2 stays and the negative result is recorded.
@@ -149,33 +150,56 @@ level L+2 view (16x128x128, 4x extent) -> context U-Net, FiLM(log2 voxel + 2) ->
 
 FLOPs are 2 x the multiply-accumulates of conv and matmul layers (norms and activations not counted), per tile of one
 16-plane input, for the WebGPU-compatible graphs. Browser times: onnxruntime-web 1.29.0 in headless Chromium 131,
-hardware WebGPU on an NVIDIA L40S (ORCD node3407), and the WASM provider with 8 threads on the same node; median of 6
-runs after one warm-up, inputs uploaded and all outputs read back each run. Random weights; no tiling, labeling or
-streaming.
+hardware WebGPU on an NVIDIA RTX PRO 6000 Blackwell (ORCD node5103) and the WASM provider with 8 threads on the same
+node; median of 6 runs after one warm-up, the input uploaded and every output read back on each run. The first run of a
+session costs 100-600 ms more (shader compilation). Random weights; no tiling overlap, labeling or streaming.
 
-TABLE
+| model | params | ONNX fp32 / fp16 | GFLOPs 16 x 128^2 / 16 x 256^2 | WebGPU ms 16 x 128^2 / 256^2 / 384^2 | WASM ms 16 x 128^2 / 256^2 |
+|---|---|---|---|---|---|
+| C2 (#12's U-Net, exact WebGPU rewrite) | 5.55 M | 22.3 / 11.3 MB | 33 / 132 | 73 / 228 / 504 | 254 / 998 |
+| (a), context width 8 (proposed) | 5.90 M | 24.0 / 12.2 MB | 42 / 167 | 71 / 245 / 543 | 354 / 1367 |
+| (a), context width 16 | 6.92 M | 28.1 / 14.3 MB | 67 / 270 | 122 / 428 / - | 535 / 2095 |
+| (a-thin), 4-plane context, width 16 | 6.92 M | 28.1 / 14.3 MB | 46 / 186 | 88 / 301 / - | 358 / 1405 |
+| (a3), levels L, L+1, L+2, width 16 | 8.28 M | - | 102 / 407 | not exported | - |
+| (b) | 5.61 M | 23.1 / 12.0 MB | 34 / 146 | 68 / 189 / 428 | 278 / 1147 |
+| (b) + rank channel | 5.61 M | - | 34 / 147 | not exported | - |
+| SegFormer-like, MiT-B0 size (reference, not proposed) | 4.75 M | - | 13 / 66 | not exported | - |
 
 What the probe found about operator support:
 
-- **3-D `ConvTranspose` is not supported** by the WebGPU provider ("Only Conv2d or Conv1d are supported"), and the
-  session fails at run time instead of falling back to the CPU. Every U-Net in this repo upsamples with it, #12's
-  exported `unet3d.onnx` included. **Exact fix:** a 1x1x1 conv to `cout x 8` channels followed by a 3-D pixel shuffle
-  (reshape, transpose, reshape). It reproduces `ConvTranspose3d(k = s, stride s)` exactly (maximum difference 0.0 in
-  PyTorch), so #12's trained weights can be converted without retraining. This belongs in #12's export and #15's checks.
-- **Grouped (depthwise) 3-D `Conv` is not supported.** (b)'s Mix-FFN uses a per-plane depthwise 3x3 `Conv2d`, with the
-  planes folded into the batch; attention mixes along z.
-- **fp16 failed**: the L40S adapter in headless Chromium 131 on Linux/Vulkan does not expose `shader-f16`, and fp16 graphs
-  stop at their first cast. fp16 is therefore an option for devices that report `shader-f16`, not the baseline.
+- **3-D `ConvTranspose` is not supported** by the WebGPU provider ("Only Conv2d or Conv1d are supported"); the session
+  fails at run time instead of falling back to the CPU. Every U-Net in this repo upsamples with it: #12's exported
+  `unet3d.onnx` (the trained `unet3d-a100pre` file) fails this way, in hardware and software WebGPU alike. **Exact fix:**
+  a 1x1x1 conv to `cout x prod(stride)` channels followed by a 3-D pixel shuffle (reshape, transpose, reshape). Applied to
+  #12's trained checkpoint it gives outputs identical to #12's own `unet3d.onnx` in onnxruntime (maximum difference 0.0
+  at 16 x 128 x 128 and 16 x 256 x 256), and the converted graph runs on WebGPU. So #12's weights need no retraining;
+  the rewrite belongs in #12's export and #15's checks. A cheaper non-exact variant (1x1x1 conv + nearest resize) is
+  about 10 % faster at 16 x 256 x 256 and would need retraining.
+- **Grouped (depthwise) 3-D `Conv` is not supported.** (b)'s Mix-FFN therefore uses a per-plane depthwise 3x3 `Conv2d`,
+  with the planes folded into the batch; attention mixes along z.
+- **fp16 did not run**: neither the RTX PRO 6000 nor the L40S (first probe round) nor SwiftShader exposes `shader-f16` in
+  headless Chromium 131 on Linux/Vulkan, and fp16 graphs stop at their first cast. fp16 is an option for devices that
+  report `shader-f16`, not the baseline.
 - Everything else (3-D `Conv`, `InstanceNormalization`, `LayerNormalization`, `MatMul`, `Softmax`, `Erf`, `Gemm`,
-  `Reshape`/`Transpose` up to 8-D) ran on WebGPU, and every graph ran on the WASM provider unchanged.
+  8-D `Reshape` and `Transpose`) ran on WebGPU, and every graph ran on the WASM provider unchanged.
+- **WebGPU does not follow FLOPs**: with about the same FLOPs as C2, (b) is 7-17 % faster on WebGPU, while on WASM it is
+  10-15 % slower. (a) with a width-8 context costs about the same as C2 at 16 x 128 x 128 and 7-8 % more at larger
+  tiles; a width-16 context nearly doubles the cost.
 
 **Memory.** The largest tensors of a tile, in fp32: C2's last decoder concat is 32 channels at full resolution, 128 MiB
-at 16 x 256 x 256, exactly the WebGPU default binding limit; (b)'s stage-2 attention scores are 2 heads x queries x keys,
-2 MiB at 16 x 128 x 128, 128 MiB at 16 x 256 x 256 and 2 GiB at 16 x 512 x 512. Tiles of 16 x 256 x 256 or less fit
-devices with default limits; (b-wide) beyond 256 needs a stronger key reduction at stage 2.
+at 16 x 256 x 256, exactly the WebGPU default binding limit; (b)'s stage-2 attention scores (2 heads x queries x keys)
+are 2 MiB at 16 x 128 x 128, 128 MiB at 16 x 256 x 256 and 2 GiB at 16 x 512 x 512, so (b-wide) beyond 256 needs a
+stronger key reduction at stage 2. The probe could not test default limits: onnxruntime-web ignored the default-limits
+device it was given (16 x 384 x 384 tiles, whose largest tensor is 302 MB, still ran). This is a check for #15 on a real
+laptop GPU.
 
-**Per view.** A 1600 x 900 pixel panel at one voxel per pixel, 9 output planes, 16 x 256 x 256 tiles with a 32-voxel
-overlap is 8 x 5 = 40 tiles (one 16-plane z tile). VIEW
+**Per view.** A 1600 x 900 pixel panel at one voxel per pixel (the coarsest level whose voxel is not larger than a
+pixel), 9 output planes, 16 x 256 x 256 tiles with a 32-voxel overlap is 8 x 5 = 40 tiles, one z tile. On the RTX PRO
+6000 that is about 9 s for C2, 10 s for (a) with a width-8 context (17 s with width 16) and 8 s for (b), model only,
+against the registry's 60 s time budget per view. With WASM on 8 cores it is 40 s (C2), 55 s ((a), width 8) and 46 s
+((b)): usable without a GPU but close to the budget. A laptop GPU will be several times slower than this server-class
+card; #15 measures that. For comparison, the pilot's `hier_vessels` needed 15-26 s per view on an L40S, streaming
+included (#4).
 
 ## 7. Training plan
 
@@ -303,12 +327,16 @@ larger than C2-128's spread over three seeds, at least 0.03 in Dice or balanced 
 ## Appendix: how the numbers in this proposal were measured
 
 - **Models.** Throwaway PyTorch definitions of C2 (#12's `UNet3D`, imported read-only), (a) and (b), with random weights;
-  not committed. Parameters with `numel`; FLOPs with `torch.utils.flop_counter` on meta tensors.
+  not committed (a copy, with the converted #12 graphs, is on ORCD in `allineate-work/scratch/issue13-probe/`).
+  Parameters with `numel`; FLOPs with `torch.utils.flop_counter` on meta tensors.
 - **ONNX.** `torch.onnx.export(..., opset_version=18, dynamo=True)` at static shapes; fp16 with
   `onnxruntime.transformers.float16.convert_float_to_float16` (instance norm, layer norm and softmax kept in fp32, as in
   #12). Parity against PyTorch in onnxruntime 1.32 (CPU): maximum difference 6e-6 to 1e-4 (fp32), 2e-3 to 4e-3 (fp16).
 - **Browser.** onnxruntime-web 1.29.0 (the demo's pinned version) served locally with cross-origin isolation; Playwright
-  Chromium 131 (the build #4's benchmarks use) with the flags of #4's `scripts/bench_runtime.mjs`; ORCD `mit_normal_gpu`,
-  NVIDIA L40S. Slurm jobs JOBS.
+  Chromium 131 (the build #4's benchmarks use) with the flags of #4's `scripts/bench_runtime.mjs`. Slurm jobs: 33364549
+  (first round, L40S node3407: the original graphs failed on WebGPU; this job ran without the group's allocation guard,
+  an oversight corrected in every later GPU job), 33369706 (RTX PRO 6000 node5103: every number in the table), 33368493
+  and 33370308 (SwiftShader on CPU nodes: operator support, and #12's real checkpoint before and after the rewrite).
+- **Training speed.** Job 33367498 (RTX PRO 6000 node5101), synthetic batches, no data loader.
 - **Receptive field.** Analytic sum over C2's 3^3 convs and strides along the path through the bottleneck. A gradient-based
   measurement is uninformative here, because instance norm makes every output depend on the whole tile.
