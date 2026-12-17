@@ -80,3 +80,43 @@ def vessel_target(u, sp, tissue, scales_vox=(1.0, 1.5, 2.25, 3.4), alpha=0.5, be
     keep = sizes >= int(min_volume_vox)
     keep[0] = False
     return keep[lab].astype(np.uint8)
+
+
+# --------------------------------------------------------------------------------------- slab-context targets
+
+REGION_HEADS = ("tissue_sulci", "cortex_wm", "depth")
+TSUL_CLASSES = ("exterior", "sulcus_or_hole", "tissue")
+DEPTH_BANDS = (0.2, 0.4, 0.6, 0.8)                             # five equal bands of relative depth, for reporting
+
+
+def region_targets(ctx_labels, ctx_band, ctx_depth, tissue, present, regions_ok):
+    """Targets of the region heads on one view from its resampled slab context (``hwseg.train.context``) and the
+    view's own tissue rule (``tissue``, at the view's resolution). Returns compact arrays:
+
+    - ``tsul`` (uint8: 0 exterior, 1 sulcus or hole, 2 tissue) and ``tsul_m`` (uint8 mask): tissue from the view's
+      rule; non-tissue is a sulcus or hole where the context says enclosed or tissue (a hole below the context
+      resolution), exterior where it says exterior. Non-tissue within one context voxel of a context boundary is
+      left out (exterior vs sulcus is ambiguous there), as are voxels without context.
+    - ``cwm`` (uint8: 1 white matter, 0 cortex) and ``cwm_m``: the view's tissue where the context says cortex or
+      white matter, away from context boundaries; only when the slab passed the region gates (``regions_ok``).
+    - ``depth`` (float16 in [0, 1], 0 at the pia) and ``depth_m``: the view's tissue inside context cortex with a
+      valid depth, away from context boundaries."""
+    from .context import CORTEX, ENCLOSED, NO_DATA, TISSUE, WM
+    tissue = np.asarray(tissue, bool)
+    have = np.asarray(present, bool) & (ctx_labels != NO_DATA)
+    ctx_tissue = np.isin(ctx_labels, (CORTEX, WM, TISSUE))
+    tsul = np.where(tissue, 2, np.where((ctx_labels == ENCLOSED) | ctx_tissue, 1, 0)).astype(np.uint8)
+    tsul_m = have & (tissue | ~ctx_band)
+    out = {"tsul": tsul, "tsul_m": tsul_m.astype(np.uint8)}
+    reg = have & tissue & ~ctx_band & bool(regions_ok)
+    out["cwm"] = (ctx_labels == WM).astype(np.uint8)
+    out["cwm_m"] = (reg & np.isin(ctx_labels, (CORTEX, WM))).astype(np.uint8)
+    dm = reg & (ctx_labels == CORTEX) & np.isfinite(ctx_depth)
+    out["depth"] = np.where(dm, np.nan_to_num(ctx_depth), 0).astype(np.float16)
+    out["depth_m"] = dm.astype(np.uint8)
+    return out
+
+
+def depth_band(d):
+    """Band index 0-4 of relative depth values (``DEPTH_BANDS``)."""
+    return np.digitize(np.asarray(d, np.float32), DEPTH_BANDS).astype(np.uint8)
