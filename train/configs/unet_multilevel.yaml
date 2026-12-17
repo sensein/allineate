@@ -1,6 +1,6 @@
 # NOT YET TRAINED. Candidate (a) of the scale-adaptive design (issue #13; docs/models/SCALE-ADAPTIVE-PROPOSAL.md,
 # section 4): #12's U-Net (C2) + FiLM on the log2 voxel size (model.spacing_input) + a width-8 context U-Net on the
-# view two pyramid levels coarser with the same centre and voxel shape (4x the extent), added through a
+# view two pyramid levels coarser with the same center and voxel shape (4x the extent), added through a
 # zero-initialized 1x1x1 convolution at the encoder stage whose grid is that level's (hwseg.train.model.MultiLevelUNet3D).
 # The bank dataset returns that view and a presence flag (0 at levels 5-6, which have no L + 2), and drops it for 20 %
 # of the training samples (model.context.dropout). About 5.9 M parameters and 42 GFLOPs per 16 x 128 x 128 tile.

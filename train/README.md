@@ -228,13 +228,13 @@ design's method); a test checks them against the design's table.
 
 - **`multilevel`** (`MultiLevelUNet3D`, `model.context`): the context network (width 8, strides [2,2,2], [1,2,2],
   [1,2,2], FiLM on its own voxel size) runs on the view `offset` (2) levels coarser of the same zoom stack, with the same
-  centre and voxel shape: 4x the extent. Its central quarter per axis is the patch's footprint on that grid; those
+  center and voxel shape: 4x the extent. Its central quarter per axis is the patch's footprint on that grid; those
   features go through a zero-initialized 1x1x1 convolution, times `present`, into the main encoder stage with the same
   grid (stage 2). So it starts as C2 + FiLM, loads a C2 checkpoint with `strict=False`, and `present = 0` (or calling it
   without a context) is the "context off" ablation with the same weights. `spacing_input: false` is the design's
   "(a) without FiLM". Inputs must be multiples of (8, 16, 16).
 - **The dataset side** (only with `arch: multilevel`; `BankViews.context_crop`): every item gets `context` (the coarser
-  view cropped around the patch's physical centre, normalized like the patch, zero outside the data) and `present`
+  view cropped around the patch's physical center, normalized like the patch, zero outside the data) and `present`
   (0 when the level does not exist, i.e. for levels 5-6, or has no data there). Training crops snap to the coarse grid
   (at most 3 voxels) so the footprint is exact; flips move the context with the patch; intensity augmentations draw
   their own values; `context.dropout` (0.2) drops it for that share of training samples. The patch's random draws are

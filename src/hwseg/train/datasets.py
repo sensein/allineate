@@ -14,8 +14,8 @@ annotations. A model that matches them is consistent with the heuristic, not val
 pseudo-label policy.
 
 With ``model.arch: multilevel`` (issue #13, candidate (a)) ``BankViews`` also returns the model's second input: the
-view ``model.context.offset`` levels coarser of the same zoom stack (every bank centre is stored at levels 0-6),
-cropped around the patch's physical centre (``context_crop``), with a presence flag and context dropout. Off for
+view ``model.context.offset`` levels coarser of the same zoom stack (every bank center is stored at levels 0-6),
+cropped around the patch's physical center (``context_crop``), with a presence flag and context dropout. Off for
 every other model, and nothing else changes then."""
 from __future__ import annotations
 
@@ -91,7 +91,7 @@ def origin_of(row):
 
 
 def stack_key(row, level=None):
-    """A zoom stack (one centre of one tissue stratum in one acquisition) at a level."""
+    """A zoom stack (one center of one tissue stratum in one acquisition) at a level."""
     return (row["shard"], T.acq_key(row), row["tissue"], row["center_index"], int(row["level"] if level is None else level))
 
 
@@ -292,16 +292,16 @@ class BankViews:
 
     @staticmethod
     def _context_start(r, rc, corner, size):
-        """First voxel, on the coarser view rc, of the box of ``size`` voxels centred where row r's box [corner,
-        corner + size) is centred (rounded to the nearest voxel)."""
+        """First voxel, on the coarser view rc, of the box of ``size`` voxels centered where row r's box [corner,
+        corner + size) is centered (rounded to the nearest voxel)."""
         size = np.asarray(size, float)
-        centre = origin_of(r) + (np.asarray(corner, float) + size / 2) * spacing_of(r)
-        return [int(np.floor(u + 0.5)) for u in (centre - origin_of(rc)) / spacing_of(rc) - size / 2]
+        center = origin_of(r) + (np.asarray(corner, float) + size / 2) * spacing_of(r)
+        return [int(np.floor(u + 0.5)) for u in (center - origin_of(rc)) / spacing_of(rc) - size / 2]
 
     def context_crop(self, j, corner, size, fn=None):
         """Candidate (a)'s second input for row j's box [corner, corner + size) (voxels of row j; the box may extend
         past the view): the view ``context.offset`` levels coarser of the same zoom stack, cropped to ``size`` voxels
-        around the box's physical centre, normalised like the main input (same acquisition) and zero outside that
+        around the box's physical center, normalized like the main input (same acquisition) and zero outside that
         view. ``fn(x, spacing_um)`` (augmentation or perturbation) runs on the part inside it. Returns
         (array float32 of ``size``, present): present is 1.0 when the coarser level exists and the crop holds data,
         else 0.0 with an all-zero array."""
@@ -327,7 +327,7 @@ class BankViews:
 
     def _snap_to_context(self, j, o, p, shape):
         """Training offsets moved by at most 3 voxels per axis so that the coarser grid of the context is aligned with
-        the patch (its centre on a coarse voxel boundary): the context's central voxels are then exactly the patch's
+        the patch (its center on a coarse voxel boundary): the context's central voxels are then exactly the patch's
         footprint. Unchanged where the patch fills the view or there is no coarser view."""
         rc = self._context_row(j)
         if rc is None:
@@ -345,7 +345,7 @@ class BankViews:
         return out
 
     def sample(self, j, rng=None, ctx_rng=None):
-        """Crop + normalise + augment row j. With rng=None: centre crop, no augmentation (evaluation). ``ctx_rng``
+        """Crop + normalize + augment row j. With rng=None: center crop, no augmentation (evaluation). ``ctx_rng``
         draws the context's dropout and intensity augmentation (training with ``context``)."""
         r = self.rows[j]
         v = self.view(j)
