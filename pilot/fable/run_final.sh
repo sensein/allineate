@@ -1,9 +1,9 @@
 #!/bin/bash
 # run_final.sh PART : final evaluation jobs (outputs under $O)
 set -eo pipefail
-R=/orcd/scratch/bcs/002/satra/hwseg-tmp/run_py.sh
+. "$(dirname "$0")/work.sh"
 W=pilot/fable
-O=/orcd/scratch/bcs/002/satra/hwseg-tmp/fable/out/final
+O=$F/out/final
 mkdir -p $O
 B=$W/fable_blobs.json; V=$W/fable_vessels.json
 case $1 in

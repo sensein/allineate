@@ -43,8 +43,12 @@ for nm in ("fable_blobs", "fable_vessels", "fable_exposure", "fable_blobs_v2", "
     vin, spn = (np.log(vol + 1).astype(np.float32), sp) if nm == "fable_exposure" else (L, sp)        # exposure takes raw log(I+1); the others the display image
     if nm in ("fable_tissue", "fable_cortex_wm", "fable_layers"):
         # coarse-scale programs abstain on a sub-mm phantom: use a real level-6 window of a stitched NN slab (tissue edge + background)
-        # (SLABBANK is the slab bank written by scripts/make_slab_bank.py)
-        bk = os.environ.get("SLABBANK", "/orcd/scratch/bcs/002/satra/hwseg-tmp/fable/slabbank")
+        # (SLABBANK is the slab bank written by scripts/make_slab_bank.py; default $HWSEG_WORK/fable/slabbank)
+        bk = os.environ.get("SLABBANK")
+        if not bk:
+            if not os.environ.get("HWSEG_WORK"):
+                sys.exit("set HWSEG_WORK to your scratch directory (the slab bank is $HWSEG_WORK/fable/slabbank) or SLABBANK to the bank")
+            bk = os.path.join(os.environ["HWSEG_WORK"], "fable", "slabbank")
         bv = np.load(bk + ".npz")["NN_86_L6_full"].astype(np.float32); zc = bv.shape[0] // 2
         vin = display(bv[zc - 1: zc + 2, 95:159, 330:394]); spn = (164.0, 232.0, 164.0)
     r = WiredTransformer(pr, torch.float32, fast=False).forward(torch.as_tensor(vin), spn)

@@ -1,7 +1,8 @@
 """Look at a hier1 program on real bank windows: montage of (percentile display, rank u, score, class map) on the
 centre plane. Only evaluates; never changes weights.
 usage: hier_look.py PROGRAM(cells|vessels|regions|path.json) OUT.png KEY[:zlo:zhi:ylo:yhi:xlo:xhi] ...
-Keys come from $G/fable/slabbank.npz (default) or bank.npz (prefix 'b:')."""
+Keys come from $HWSEG_WORK/fable/slabbank.npz (default), $HWSEG_WORK/fable/bank.npz (prefix 'b:') or
+$HWSEG_WORK/hier/hbank.npz (prefix 'h:'); HWSEG_WORK is your scratch directory (pilot/README.md)."""
 import json, os, sys, time
 import numpy as np, torch
 import matplotlib; matplotlib.use("Agg")
@@ -10,8 +11,7 @@ from hwseg import hier_programs as HP
 from hwseg.hier import HierProgram
 from hwseg.hier_model import HierTransformer
 
-G = os.environ.get("G", "/orcd/scratch/bcs/002/satra/hwseg-tmp")
-BANKS = {"s": f"{G}/fable/slabbank", "b": f"{G}/fable/bank", "h": f"{G}/hier/hbank"}
+BANKS = {"s": "fable/slabbank", "b": "fable/bank", "h": "hier/hbank"}   # under $HWSEG_WORK
 _cache = {}
 
 
@@ -21,7 +21,9 @@ def load(key):
         b, key = key[0], key[2:]
     parts = key.split(":")
     if b not in _cache:
-        _cache[b] = (np.load(BANKS[b] + ".npz"), {m["key"]: m for m in json.load(open(BANKS[b] + ".json"))})
+        work = os.environ.get("HWSEG_WORK") or sys.exit(f"set HWSEG_WORK to your scratch directory: banks are read from $HWSEG_WORK/{BANKS[b]}")
+        bank = os.path.join(work, BANKS[b])
+        _cache[b] = (np.load(bank + ".npz"), {m["key"]: m for m in json.load(open(bank + ".json"))})
     arr, meta = _cache[b]
     v = arr[parts[0]].astype(np.float32)
     if len(parts) > 1:
