@@ -15,35 +15,35 @@ export type StateOrigin = 'link' | 'project' | 'peer';
 /** Caps on a whole state (a project file view can hold more than a link, so the caps are the project file's). */
 export const STATE_LIMITS = {
   /** characters of the state as JSON */
-  stateChars: 32 << 20,
+  stateChars: 33_554_432, // 32 MiB
   layers: 100,
   nameChars: 200,
   sourcesPerLayer: 16,
-  urlChars: 128 << 10,
+  urlChars: 131_072,
   annotationsPerLayer: 50_000,
   /** annotations of all layers together */
   annotations: 200_000,
   pointsPerAnnotation: 10_001,
   descriptionChars: 4096,
-  shaderChars: 16 << 10,
+  shaderChars: 16_384,
   shaderControls: 64,
   /** segment ids listed in a segmentation layer */
   segments: 10_000,
   /** characters of a source's transform as JSON */
-  transformChars: 64 << 10,
+  transformChars: 65_536,
 };
 export type StateLimits = typeof STATE_LIMITS;
 
 /** Caps on the run parameters of a segmentation volume (`virtual/seg/<id>`). */
 export const RUN_LIMITS = {
   /** characters of a volume id (Python runs carry their code) */
-  idChars: 96 << 10,
-  codeChars: 64 << 10,
+  idChars: 98_304,
+  codeChars: 65_536,
   nameChars: 100,
   /** pyramid levels: a level index must be below this (and below the volume's own level count when it is known) */
   levels: 16,
   /** pixels of a run's box (y x) */
-  boxPixels: 64 << 20,
+  boxPixels: 67_108_864, // 8192 x 8192
   /** planes of a run's z range, margins included */
   zPlanes: 256,
   /** zarr ids in one stitched slab */
@@ -79,9 +79,11 @@ const SOURCES_OF: Record<string, readonly string[]> = {
 export const LINE_SHADER =
   'void main() { setColor(defaultColor()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0); }';
 const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
-const PRESETS: Record<string, readonly string[]> = { image: [squash(NG_SHADER)], annotation: [squash(LINE_SHADER)] };
 /** Whether `shader` is one of the app's own shaders for this layer type (whitespace aside). */
-export const isPresetShader = (type: string, shader: string): boolean => (PRESETS[type] ?? []).includes(squash(shader));
+export function isPresetShader(type: string, shader: string): boolean {
+  const presets = type === 'image' ? [NG_SHADER] : type === 'annotation' ? [LINE_SHADER] : [];
+  return presets.some((p) => squash(p) === squash(shader));
+}
 
 type Obj = Record<string, unknown>;
 const isObj = (x: unknown): x is Obj => !!x && typeof x === 'object' && !Array.isArray(x);

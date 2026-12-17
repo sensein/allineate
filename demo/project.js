@@ -33,19 +33,6 @@ function decodeParams(id) {
 var CACHE_POLICY = { headers: { "cache-control": "no-store" }, MAX_SEG_RESULTS: 5, MAX_SLABS: 4 };
 var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nosniff" };
 
-// packages/core/src/ng-state.ts
-var NG_SHADER = `#uicontrol float lo slider(min=0, max=12, step=0.05, default=4)
-#uicontrol float hi slider(min=0, max=12, step=0.05, default=9)
-#uicontrol float contrast slider(min=0.2, max=4, step=0.05, default=1)
-#uicontrol float brightness slider(min=-0.5, max=0.5, step=0.01, default=0)
-#uicontrol float gamma slider(min=0.2, max=3, step=0.05, default=1)
-void main() {
-  float l = log(toNormalized(getDataValue()) * 65535.0 + 1.0);   // uint16 counts
-  float u = clamp((l - lo) / max(hi - lo, 0.01), 0.0, 1.0);
-  u = clamp((u - 0.5) * contrast + 0.5 + brightness, 0.0, 1.0);
-  emitGrayscale(pow(u, gamma));
-}`;
-
 // packages/core/src/csp.ts
 var DATA = "https://dandiarchive.s3.amazonaws.com";
 var WEIGHTS = ["https://huggingface.co", "https://*.hf.co"];
@@ -81,44 +68,6 @@ var WORKER = {
   "worker-src": ["'self'", "blob:"],
   ...LOCKED
 };
-
-// packages/core/src/sanitize.ts
-var STATE_LIMITS = {
-  /** characters of the state as JSON */
-  stateChars: 32 << 20,
-  layers: 100,
-  nameChars: 200,
-  sourcesPerLayer: 16,
-  urlChars: 128 << 10,
-  annotationsPerLayer: 5e4,
-  /** annotations of all layers together */
-  annotations: 2e5,
-  pointsPerAnnotation: 10001,
-  descriptionChars: 4096,
-  shaderChars: 16 << 10,
-  shaderControls: 64,
-  /** segment ids listed in a segmentation layer */
-  segments: 1e4,
-  /** characters of a source's transform as JSON */
-  transformChars: 64 << 10
-};
-var RUN_LIMITS = {
-  /** characters of a volume id (Python runs carry their code) */
-  idChars: 96 << 10,
-  codeChars: 64 << 10,
-  nameChars: 100,
-  /** pyramid levels: a level index must be below this (and below the volume's own level count when it is known) */
-  levels: 16,
-  /** pixels of a run's box (y x) */
-  boxPixels: 64 << 20,
-  /** planes of a run's z range, margins included */
-  zPlanes: 256,
-  /** zarr ids in one stitched slab */
-  slabIds: 64
-};
-var LINE_SHADER = "void main() { setColor(defaultColor()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0); }";
-var squash = (s) => s.replace(/\s+/g, " ").trim();
-var PRESETS = { image: [squash(NG_SHADER)], annotation: [squash(LINE_SHADER)] };
 
 // packages/annotate/src/jsontext.ts
 var JsonTextError = class extends Error {
