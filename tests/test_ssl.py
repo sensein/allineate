@@ -276,12 +276,13 @@ def test_label_subset_is_seeded_nested_and_filtered():
 
 def test_ssl_and_init_config_validation_and_hashes(monkeypatch):
     monkeypatch.setenv("HWSEG_WORK", "/x")
-    base = C.load_config(ROOT / "train" / "configs" / "unet_baseline.yaml")
+    v1 = ROOT / "train" / "configs" / "unet_baseline_v1.yaml"                    # the #12 recipe #14 fine-tunes with
+    base = C.load_config(v1)
     assert "ssl" not in C.hashed_view(base) and "init" not in C.hashed_view(base)
-    a = C.load_config(ROOT / "train" / "configs" / "unet_baseline.yaml", ["init.checkpoint=/a/ckpt.pt"])
-    b = C.load_config(ROOT / "train" / "configs" / "unet_baseline.yaml", ["init.checkpoint=/b/other.pt"])
+    a = C.load_config(v1, ["init.checkpoint=/a/ckpt.pt"])
+    b = C.load_config(v1, ["init.checkpoint=/b/other.pt"])
     assert C.config_hash(a) == C.config_hash(b) != C.config_hash(base)            # the file enters the identity
-    sub = C.load_config(ROOT / "train" / "configs" / "unet_baseline.yaml", ["data.label_subset.fraction=0.1"])
+    sub = C.load_config(v1, ["data.label_subset.fraction=0.1"])
     assert C.config_hash(sub) != C.config_hash(base)
     with pytest.raises(C.ConfigError, match="no labels"):
         C.load_config(None, ["model.name=unet3d", "ssl.enabled=true"])
@@ -297,7 +298,7 @@ def test_ssl_and_init_config_validation_and_hashes(monkeypatch):
         C.load_config(None, ["init.parts=[heads]"])
     with pytest.raises(C.ConfigError, match="init.freeze"):
         C.load_config(None, ["init.freeze=[cls]"])
-    frozen = C.load_config(ROOT / "train" / "configs" / "unet_baseline.yaml", ["init.freeze=[enc]"])
+    frozen = C.load_config(v1, ["init.freeze=[enc]"])
     assert C.config_hash(frozen) != C.config_hash(base)
     with pytest.raises(C.ConfigError, match="fraction"):
         C.load_config(None, ["data.label_subset.fraction=0"])
@@ -306,7 +307,11 @@ def test_ssl_and_init_config_validation_and_hashes(monkeypatch):
         assert cfg["ssl"]["enabled"] and cfg["model"] == base["model"] | {"heads": cfg["model"]["heads"]}
         assert cfg["data"]["patch"] == base["data"]["patch"] and cfg["data"]["norm"] == base["data"]["norm"]
     ft = C.load_config(ROOT / "train" / "configs" / "ssl_finetune.yaml")
-    assert C.config_hash(ft) == C.config_hash(base)                               # fine-tuning = the #12 recipe
+    assert C.config_hash(ft) == C.config_hash(base)                               # fine-tuning = the first #12 recipe
+    # the pretraining checkpoints and fine-tuned runs of docs/models/SSL-PRETRAINING.md are identified by these hashes
+    want = {"ssl_finetune": "bc6ab0a1ea05", "ssl_mae": "5cbcb7850f7b", "ssl_mae_xscale": "960276a46c1b"}
+    for name, h in want.items():
+        assert C.config_hash(C.load_config(ROOT / "train" / "configs" / f"{name}.yaml"))[:12] == h, name
 
 
 # ------------------------------------------------------------------------------------------- loop end to end
