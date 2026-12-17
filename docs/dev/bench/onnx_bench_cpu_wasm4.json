@@ -1,0 +1,114 @@
+{
+ "mode": "none",
+ "options": {
+  "eps": [
+   "wasm"
+  ],
+  "precisions": [
+   "fp32",
+   "fp16"
+  ],
+  "tiles": 2,
+  "threads": null,
+  "isolate": true,
+  "model": "unet3d_tissue"
+ },
+ "date": "2026-12-17T05:09:27.976Z",
+ "cpu": "AMD EPYC 9474F 48-Core Processor",
+ "gpu": null,
+ "configs": [
+  {
+   "ep": "wasm",
+   "device": {
+    "gpu": false,
+    "where": "page"
+   },
+   "adapter": null,
+   "crossOriginIsolated": true,
+   "hardwareConcurrency": 16,
+   "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0.6778.33 Safari/537.36",
+   "rows": [
+    {
+     "precision": "fp32",
+     "warmup_ms": 1514,
+     "load_ms": {
+      "fetch": 151,
+      "create": 473
+     },
+     "ep": "wasm",
+     "loaded": "fp32",
+     "epReason": "forced wasm",
+     "tiles": 4,
+     "tile_ms": [
+      801,
+      803,
+      803,
+      804
+     ],
+     "median_tile_ms": 803,
+     "tiles_per_s": 1.245,
+     "last_tile": {
+      "ep": "wasm",
+      "precision": "fp32",
+      "shape": [
+       20,
+       128,
+       128
+      ],
+      "ms": {
+       "read": 7,
+       "model": 795
+      }
+     },
+     "wall_s": 3.24,
+     "tile_input": [
+      20,
+      128,
+      128
+     ],
+     "core_voxels_per_s": 103280
+    },
+    {
+     "precision": "fp16",
+     "warmup_ms": 712,
+     "load_ms": {
+      "fetch": 45,
+      "create": 137
+     },
+     "ep": "wasm",
+     "loaded": "fp16",
+     "epReason": "forced wasm",
+     "tiles": 4,
+     "tile_ms": [
+      473,
+      473,
+      474,
+      474
+     ],
+     "median_tile_ms": 474,
+     "tiles_per_s": 2.11,
+     "last_tile": {
+      "ep": "wasm",
+      "precision": "fp16",
+      "shape": [
+       20,
+       128,
+       128
+      ],
+      "ms": {
+       "read": 8,
+       "model": 465
+      }
+     },
+     "wall_s": 1.91,
+     "tile_input": [
+      20,
+      128,
+      128
+     ],
+     "core_voxels_per_s": 175013
+    }
+   ]
+  }
+ ]
+}
