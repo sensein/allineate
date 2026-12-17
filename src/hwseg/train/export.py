@@ -44,6 +44,24 @@ OUTPUTS = {"tissue": "tissue_prob", "nuclei": ("nuclei_prob", "nuclei_dist"), "c
 OUTPUTS.update({"vessels": "vessels_prob", "tissue_sulci": "tissue_sulci_prob", "cortex_wm": "wm_prob",
                 "depth": "depth"})                             # issue #17 task heads
 ORDER = ("tissue", "nuclei", "vessels", "tissue_sulci", "cortex_wm", "depth", "cls")
+
+
+def task_metadata(heads, d):
+    """ONNX metadata for the issue #17 task heads present in ``heads`` (``d``: the run's data config)."""
+    out = {}
+    if "vessels" in heads:
+        out["hwseg.vessels_valid"] = (f"stains {','.join(d.get('vessel_stains', ()))}; in-plane voxel <= "
+                                      f"{d.get('vessel_max_voxel_um')} um")
+    if "tissue_sulci" in heads:
+        out["hwseg.tissue_sulci_classes"] = "exterior,sulcus_or_hole,tissue"
+    if "cortex_wm" in heads:
+        out["hwseg.wm_prob"] = "P(white matter) inside tissue; cortex is 1 - wm_prob"
+    if "depth" in heads:
+        out["hwseg.depth"] = "relative cortical depth inside cortex: 0 at the pia, 1 at the white matter (equidistant)"
+    if set(heads) & {"tissue_sulci", "cortex_wm", "depth"}:
+        out["hwseg.regions_valid"] = ("trained on slab-context rule targets of YO, NN, LEC slabs at least 15 mm across; "
+                                      "draft, see docs/models/cards/unet3d_tasks.md")
+    return out
 # Largest abs difference of any output probability and least share of voxels on the same side of 0.5, per file.
 # fp32 differs from PyTorch only by operator order (instance norm sums over the whole tile: up to 4.7e-3 measured at
 # 32x256x256); fp16 also by rounding (instance norm stays fp32; up to 5.6e-3 measured).
@@ -490,6 +508,8 @@ def export_run(rdir, out=None, sizes=((16, 64, 64), (16, 128, 128)), opset=18, t
         meta["hwseg.context"] = (f"view {net.offset} pyramid levels coarser of the same center, same shape as x, "
                                  "normalized like x, zero outside it; present (batch, 1): 1 if that level exists and "
                                  "has data there, else 0 with context all zero (hwseg.train.datasets.BankViews.context_crop)")
+
+    meta.update(task_metadata(net.heads, d))
     set_metadata(f32, meta)
     stripped = strip_provenance(f32)                      # issue #165: no build paths in published files
     to_fp16(f32, f16, FP32_OPS_TRANSFORMER if arch == "transformer" else FP32_OPS)
