@@ -9,9 +9,10 @@ must reproduce the same rules.
   fewer than ``min_votes`` authors is no quorum, a value wins with more than ``threshold`` of the votes, and a tie or a
   missing majority goes to the conflict mask. :func:`implied_tasks` and :func:`derive_labels` give the coarser tasks
   (3.3).
-* :func:`coverage_mask` is where an author looked (4.1). :func:`objects_from_document` turns instances and annotations
-  into :class:`MergeObject` items; :func:`cluster_objects` matches them (4.2): optimal one-to-one assignment
-  (:func:`match_two`, Hungarian) for two authors, clusters that never hold two objects of one author for more.
+* :func:`coverage_mask` and :func:`author_coverage` say where an author looked (4.1). :func:`objects_from_document`
+  turns instances and annotations into :class:`MergeObject` items; :func:`cluster_objects` matches them (4.2): optimal
+  one-to-one assignment (:func:`match_two`, Hungarian) for two authors, clusters that never hold two objects of one
+  author for more.
 * :func:`merge_documents` builds the merged document (8.2) with the label sets ``<task>__<author>`` and
   ``<task>__candidate``; :func:`accept` adds the accepted ``<task>`` set from a reviewer's decisions (7.2).
 * :func:`crop_to_view` copies a document onto a snapshot-bank view's grid (9.1).
@@ -43,6 +44,7 @@ from __future__ import annotations
 
 import copy
 import datetime as _dt
+import hashlib
 import math
 import re
 from collections.abc import Iterable, Mapping, Sequence
@@ -69,6 +71,7 @@ from hwseg.labels import (
     _norm_region,
     ancestors,
     annotation_mask,
+    canonical_json,
     class_id,
     validate,
     validate_deep,
@@ -282,7 +285,7 @@ def _axis_index(src: VolumeRef, dst: VolumeRef, axis: int) -> np.ndarray:
     so, sv, ss = _vol_arrays(src)
     do, dv, ds = _vol_arrays(dst)
     centers = do[axis] + (np.arange(ds[axis]) + 0.5) * dv[axis]
-    idx = np.floor((centers - so[axis]) / sv[axis]).astype(np.int64)
+    idx = np.floor((centers - so[axis]) / sv[axis] + _TOL).astype(np.int64)  # boundaries: the upper voxel, always
     idx[(idx < 0) | (idx >= ss[axis])] = -1
     return idx
 
@@ -554,6 +557,48 @@ def coverage_mask(doc: LabelDocument, task: str, *, set_names: Iterable[str] | N
     return out
 
 
+@dataclass(eq=False)
+class Coverage:
+    """Where one author looked for one task: the voxel ``mask`` of :func:`coverage_mask` and the coverage ``regions``
+    (annotations) themselves. Points and polyline samples are also tested against the regions in micrometers, so a point
+    on a coverage polygon's plane, or in a box thinner than a voxel, is inside whatever voxel convention it falls on."""
+
+    mask: np.ndarray
+    regions: list[Annotation] = field(default_factory=list)
+
+    def any(self) -> bool:
+        return bool(self.regions) or bool(self.mask.any())
+
+
+def author_coverage(doc: LabelDocument, task: str, *, set_names: Iterable[str] | None = None) -> Coverage:
+    """:class:`Coverage` of one author's document for ``task`` (weak-source labels and regions do not count)."""
+    weak = _weak_ids(doc)
+    regions = [a for _, a in sorted(doc.annotations.items())
+               if a.prov not in weak and is_coverage_annotation(a, doc, task)]
+    return Coverage(coverage_mask(doc, task, set_names=set_names), regions)
+
+
+def _in_region_um(p: np.ndarray, a: Annotation, vol: VolumeRef) -> np.ndarray:
+    """Which points (rows of ``p``, micrometers) lie in a coverage box (closed) or on a coverage polygon (within half a
+    voxel of its plane, even-odd rule in the plane)."""
+    g = a.geometry
+    if a.type == "box":
+        lo, hi = np.asarray(g["min_um"], float), np.asarray(g["max_um"], float)
+        return np.all((p >= lo - _TOL) & (p <= hi + _TOL), axis=1)
+    ax = "zyx".index(g["plane"]["axis"])
+    others = [i for i in range(3) if i != ax]
+    near = np.abs(p[:, ax] - g["plane"]["position_um"]) <= vol.voxel_size_um[ax] / 2.0 + _TOL
+    v = np.asarray(g["vertices_um"], float)
+    x, y = p[:, others[0]], p[:, others[1]]
+    inside = np.zeros(len(p), bool)
+    for (x0, y0), (x1, y1) in zip(v, np.roll(v, -1, axis=0)):
+        if y0 == y1:
+            continue
+        crosses = (y >= min(y0, y1)) & (y < max(y0, y1))
+        inside ^= crosses & (x < x0 + (y - y0) * (x1 - x0) / (y1 - y0))
+    return near & inside
+
+
 # --------------------------------------------------------------------------------------------- objects (4.2)
 
 
@@ -706,17 +751,17 @@ def similarity(a: MergeObject, b: MergeObject, params: MergeParams, vol: VolumeR
         raise MergeError(f"similarity: {a.kind} and {b.kind} are not compared")
     if a.kind == "mask":
         s = mask_iou(a.voxels, b.voxels)
-        return s, s, s >= params.iou_threshold
+        return s, s, s >= params.iou_threshold - _TOL
     if a.kind == "box":
         s = box_iou(a.box_um, b.box_um)
-        return s, s, s >= params.iou_threshold
+        return s, s, s >= params.iou_threshold - _TOL
     if a.kind == "point":
         r = max(point_radius(a.cls, params), point_radius(b.cls, params))
         d = float(np.linalg.norm(a.point_um - b.point_um))
         return max(0.0, 1.0 - d / r), d, d <= r + _TOL * max(1.0, r)
     if a.kind == "polyline":
         s = polyline_coverage(a.points_um, b.points_um, polyline_distance(a, b, params, vol))
-        return s, s, s >= params.polyline_threshold
+        return s, s, s >= params.polyline_threshold - _TOL
     raise MergeError(f"unknown object kind {a.kind!r}")
 
 
@@ -782,17 +827,24 @@ def _point_voxel(p_um: np.ndarray, vol: VolumeRef) -> np.ndarray:
     return np.floor((np.atleast_2d(p_um) - org) / vs).astype(np.int64)
 
 
-def _covered_fraction_points(p_um: np.ndarray, cov: np.ndarray, vol: VolumeRef) -> float:
+def _covered_fraction_points(p_um: np.ndarray, cov: np.ndarray, regions: list[Annotation], vol: VolumeRef) -> float:
+    p_um = np.atleast_2d(np.asarray(p_um, float))
     idx = _point_voxel(p_um, vol)
     inside = np.all((idx >= 0) & (idx < np.asarray(cov.shape)), axis=1)
     hit = np.zeros(len(idx), bool)
     hit[inside] = cov[tuple(idx[inside].T)]
+    for a in regions:
+        hit |= _in_region_um(p_um, a, vol)
     return float(hit.mean()) if len(idx) else 0.0
 
 
-def object_coverage(obj: MergeObject, cov: np.ndarray, vol: VolumeRef) -> float:
-    """The fraction of an object inside a coverage mask: of its voxels (masks, boxes), of its samples (polylines), or 0
-    or 1 for the voxel that holds a point."""
+def object_coverage(obj: MergeObject, cov: np.ndarray | Coverage, vol: VolumeRef) -> float:
+    """The fraction of an object inside a coverage (a voxel mask, or a :class:`Coverage`): of its voxels (masks, boxes),
+    of its samples (polylines), or 0 or 1 for a point. Points and samples also count when they lie in a coverage
+    region of a :class:`Coverage`, tested in micrometers."""
+    regions = []
+    if isinstance(cov, Coverage):
+        cov, regions = cov.mask, cov.regions
     if obj.kind == "mask":
         return float(cov.ravel()[obj.voxels].mean()) if obj.voxels.size else 0.0
     if obj.kind == "box":
@@ -800,10 +852,10 @@ def object_coverage(obj: MergeObject, cov: np.ndarray, vol: VolumeRef) -> float:
         m, region = annotation_mask(a, vol)
         return float(cov[region][m].mean()) if m is not None and m.any() else 0.0
     if obj.kind == "point":
-        return _covered_fraction_points(obj.point_um, cov, vol)
+        return _covered_fraction_points(obj.point_um, cov, regions, vol)
     if obj.kind == "polyline":
         step = float(min(vol.voxel_size_um)) / 2.0
-        return _covered_fraction_points(_sample_polyline(obj.points_um, step), cov, vol)
+        return _covered_fraction_points(_sample_polyline(obj.points_um, step), cov, regions, vol)
     raise MergeError(f"unknown object kind {obj.kind!r}")
 
 
@@ -836,13 +888,14 @@ def _merge_geometry(kind: str, members: list[MergeObject]) -> dict | None:
 
 
 def cluster_objects(objects: Sequence[MergeObject], authors: Iterable[str], *, volume: VolumeRef,
-                    params: MergeParams | None = None, coverage: Mapping[str, np.ndarray | None] | None = None,
+                    params: MergeParams | None = None,
+                    coverage: Mapping[str, np.ndarray | Coverage | None] | None = None,
                     method: str = "auto") -> tuple[list[Cluster], dict]:
     """Group the objects (all of one kind) of the participating ``authors`` into clusters (design 4.2).
 
     A pair of objects of two authors is admissible when its similarity passes the threshold and each object lies inside
-    the other author's coverage (``coverage``: author -> boolean mask on ``volume``'s grid, None for "looked
-    everywhere"; ``coverage=None`` for all authors). An object always lies inside its own author's coverage.
+    the other author's coverage (``coverage``: author -> boolean mask on ``volume``'s grid or :class:`Coverage`, None
+    for "looked everywhere"; ``coverage=None`` for all authors). An object always lies inside its own author's coverage.
 
     * Two authors (``method="auto"`` or ``"hungarian"``): optimal one-to-one matching, :func:`match_two`.
     * More (``"auto"`` or ``"clusters"``): admissible pairs, best first (ties in a fixed order of author and object
@@ -997,7 +1050,12 @@ def replay_strokes(strokes: Iterable[Stroke], volume: VolumeRef, *, date: str | 
         pid = doc.add_provenance("human", annotator=author, tool=tool, date=date or _today())
         for s in sorted(by_author[author], key=lambda s: (s.clock, s.log, s.seq)):
             m = np.asarray(s.mask, bool)
-            region = tuple(slice(o, o + n) for o, n in zip(s.offset, m.shape))
+            lo = [max(0, -o) for o in s.offset]  # clip the stroke to the volume
+            hi = [min(n, v - o) for o, n, v in zip(s.offset, m.shape, volume.shape)]
+            if any(h <= l for l, h in zip(lo, hi)):
+                continue
+            m = m[tuple(slice(l, h) for l, h in zip(lo, hi))]
+            region = tuple(slice(o + l, o + h) for o, l, h in zip(s.offset, lo, hi))
             if s.task not in doc.label_sets:
                 doc.add_label_set(s.task, s.task, chunks)
             if s.mode == "subtract":
@@ -1137,7 +1195,10 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
       each with its own ``consensus`` record (``derived_from`` = the members' records; ``params`` = members and
       similarities).
 
-    The result does not depend on the order of ``authors``. ``date`` fixes the provenance dates (reproducible output).
+    The result does not depend on the order of ``authors``. ``date`` fixes the provenance dates; with it, and without
+    ``doc_id`` (default: a hash of the inputs, the parameters and the grid), a rerun gives the same content hash.
+    Point annotations of a class without a typical diameter are not matched unless ``point_radius_um`` is set; the
+    report says so (``stats["point"]["skipped"]``) and the rest of the merge goes on.
     """
     p = params or MergeParams()
     inputs = _normalize_authors(authors)
@@ -1153,6 +1214,11 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
     vols = [a.doc.volume for a in inputs]
     grid = grid or common_grid(vols)
     _check_same_asset([*vols, grid])
+    hashes = {a.author: a.doc.content_hash() for a in inputs}
+    if doc_id is None:  # derived from the inputs, so a rerun gives the same document
+        key = canonical_json({"inputs": hashes, "merged_by": merged_by, "params": p.to_dict(), "grid": grid.to_dict(),
+                              "tasks": sorted(task_filter) if task_filter is not None else None})
+        doc_id = "merge-" + hashlib.sha256(key.encode()).hexdigest()[:16]
     doc = LabelDocument(grid, doc_id=doc_id)
     weak_new: set[int] = set()
     author_sets: dict[str, dict[str, str]] = {}
@@ -1210,7 +1276,7 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
                     an.label_set, an.instance = None, None
             doc.annotations[an.id] = an
         report_authors.append({"author": a.author, "name": a.name, "level": a.doc.volume.level,
-                               "doc_id": a.doc.doc_id, "doc_hash": a.doc.content_hash(),
+                               "doc_id": a.doc.doc_id, "doc_hash": hashes[a.author],
                                "sets": dict(sorted(sets.items())),
                                "params": {k: v for k, v in a.params.items() if k in ("log", "head")}})
 
@@ -1306,9 +1372,8 @@ def _merge_objects(result: MergeResult, task: str, inputs: list[AuthorInput], au
         if a.sets is not None and task in a.sets:
             sets = [a.sets[task]]
         objs = objects_from_document(src, task, a.author, set_names=sets)
-        cov = coverage_mask(src, task, set_names=sets)
-        has_cov_ann = any(is_coverage_annotation(x, src, task) for x in src.annotations.values())
-        if not (sets or objs or has_cov_ann):
+        cov = author_coverage(src, task, set_names=sets)
+        if not (objs or cov.any()):  # nothing human for this task: weak-only material does not take part
             continue
         participants.append(a.author)
         coverage[a.author] = cov
@@ -1334,6 +1399,12 @@ def _merge_objects(result: MergeResult, task: str, inputs: list[AuthorInput], au
         objs = [o for o in objects if o.kind == kind]
         if not objs:
             continue
+        if kind == "point" and p.point_radius_um is None:
+            unknown = sorted({CLASS_BY_ID[o.cls].name for o in objs} - set(TYPICAL_DIAMETER_UM))
+            if unknown:  # not matchable without a radius: reported, and the rest of the merge goes on
+                stats[kind] = {"objects": len(objs), "skipped": f"no typical diameter for {unknown}: "
+                                                                "set MergeParams.point_radius_um"}
+                continue
         clusters, st = cluster_objects(objs, participants, volume=doc.volume, params=p, coverage=coverage)
         stats[kind] = st
         for c in clusters:
@@ -1414,21 +1485,17 @@ def accept(result: MergeResult, task: str, *, reviewer: str, decisions: Sequence
     Records (all ``annotator=reviewer``, ``params.status = "accepted"``, ``params.accept = accept_hash`` when given,
     ``params.self_review``): ``consensus`` with ``params.method = "rule"`` (candidate kept, ``derived_from`` = the
     candidate record), ``"chose"`` (``derived_from`` = the chosen author's records) and ``"redrawn"`` (``derived_from``
-    = the reviewer's own ``human`` record). ``gold=True`` refuses a reviewer who is one of the task's authors; otherwise
-    self-review is allowed and recorded. Undecided conflicts stay unlabeled (counted in the summary) unless
-    ``require_decided``, which refuses them. Returns a summary dict."""
+    = the reviewer's own ``human`` record). ``gold=True`` refuses a reviewer with an author layer in the view (any
+    task); otherwise self-review is allowed and recorded. Undecided conflicts stay unlabeled (counted in the summary)
+    unless ``require_decided``, which refuses them. Returns a summary dict."""
     doc = result.doc
     if not reviewer:
         raise MergeError("accept: reviewer required")
     if task in doc.label_sets:
         raise MergeError(f"accept: label set {task!r} exists")
-    authors = sorted(result.author_sets.get(task, {}))
-    if task in result.candidate_prov and not authors:
-        derived = result.report["tasks"][task]["derived_task_from"]
-        authors = sorted(result.author_sets.get(derived, {}))
-    self_review = reviewer in authors
+    self_review = reviewer in result.authors  # any author layer of the view, not only of this task (design 7.1)
     if gold and self_review:
-        raise MergeError(f"accept: reviewer {reviewer!r} is one of the authors of {task}; "
+        raise MergeError(f"accept: reviewer {reviewer!r} has an author layer in this view; "
                          "gold views need a third person")
     date = date or _today()
     base = {"status": "accepted", "self_review": self_review}
