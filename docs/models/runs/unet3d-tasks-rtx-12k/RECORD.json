@@ -1,0 +1,18 @@
+{
+ "run": "unet3d-tasks-rtx-12k",
+ "source": "${HWSEG_WORK}/runs/unet3d-tasks-rtx-12k",
+ "files": {
+  "config.yaml": "0ff2977190c2b5c5e47fe7af112c1197177152c6f8712c5c37c0db75e93ed17a",
+  "run.json": "01c6426552428cad792e6c231ef9dc0c9b5556d760a403aecfbdb0bb09ece865",
+  "starts.jsonl": "09678d6c664fa6b3fa43bd490ea05873c7b265c3bc7c5e29bbbecd5111dd06e7",
+  "segments.jsonl": "5cf8782e9107abb93ca0ed59350de5ad72102d26f01ef0b6555070cdc499999d",
+  "DONE.json": "7dd3b590084faa86ec6b7340d41c68725ff4f9a03af58ecad38085f90f5e9ee9",
+  "eval.json": "57c412592697c4101bf3228100525d332b213a8a9ba505635e85f60438300efa",
+  "metrics.jsonl": "f71e9f9c7161dab8ac5110bf4bc90ad92f81ab545ff955af0cf0ef8c07f1c003"
+ },
+ "checkpoint": {
+  "name": "ckpt-0012000.pt",
+  "sha256": "a68c4a6df6f5268a14f0fe5e2335e3287c91f584d8ef492a3289ac471d393fc7"
+ },
+ "note": "copies of the run's records by hwseg.train.runrecord: paths made relative to ${REPO} (a checkout of this repository) or ${HWSEG_WORK} (the work directory), host and node names dropped. Weights and ONNX files stay in the work directory; their sha256 are here and in onnx.json."
+}

@@ -68,6 +68,7 @@ The model of this card is **`unet3d-tasks-a100`**: `train/configs/unet_tasks.yam
 | run | config and overrides | steps | hardware | timing | job |
 |---|---|---|---|---|---|
 | **`unet3d-tasks-a100`** | `unet_tasks.yaml`; `train.num_workers=14` | 3000 | A100 80 GB, 16 CPUs (mit_preemptable) | 13 min computing every view's targets in one process before training (12.9 GB), then 110 s of training at 435 samples/s (data wait 4%), then 11 min of held-out evaluation on the CPU side; GPU utilization 2% over the job (35% max) | 33372116 |
+| `unet3d-tasks-rtx-12k` | `unet_tasks.yaml`; `train.num_workers=14 train.steps=12000` | 12000 | RTX PRO 6000 (Blackwell), 16 CPUs (mit_preemptable) | 11 min computing targets, 414 s of training at 464 samples/s (data wait 2%), 9 min of evaluation; GPU utilization 1.4% over the job | 33377263 |
 
 The run started at commit `4b5ac20` and recorded `d6fa058` in `run.json` (the commit after it, which changed only
 `scripts/task_heads_figures.py`; the trainer reads the commit after computing the targets). Both are pre-rebase ids of
@@ -75,6 +76,9 @@ this branch (now `b2f1b51` and `429d3e6`): the rebase onto #12's final commit ch
 run records and spelling, not the training or evaluation code. One earlier submission was refused by the allocation
 guard (an L40S node), and earlier queued submissions were cancelled before they started (the branch was rebased; a
 300-step run became redundant).
+
+`unet3d-tasks-rtx-12k` ran at this branch's commit `04e2fc6` (code as above plus the ONNX metadata, which does not
+touch training). Run record: `docs/models/runs/unet3d-tasks-rtx-12k/`. It was not exported.
 
 The job is CPU-bound: the vessel filter (about 1 s per LEC/CD31 view) and the context resampling run in the main
 process before the workers fork, and evaluation recomputes every held-out view's targets.
@@ -119,6 +123,25 @@ three cells are one view each.
   target, it marks a median of 0.0-1.3% of voxels per level. Its foreground fraction is not consistent across
   levels: from level L to L+1 the same region's fraction changes by 0.4-2.2x (the rule's by 0.6-1.4x).
 
+**Longer training (`unet3d-tasks-rtx-12k`, 12000 steps).** Four times the steps improves agreement for most heads
+but does not fix the two failures:
+
+| head (item) | metric | L0 | L1 | L2 | L3 | L4 | L5 | L6 |
+|---|---|---|---|---|---|---|---|---|
+| vessels | MCC | 0.48 / 0.47 | 0.55 / 0.42 | 0.66 / 0.43 | 0.67 / 0.52 | - / 0.38 | - | - |
+| tissue_sulci (tissue) | MCC | 0.88 / 0.95 | 0.89 / 0.93 | 0.91 / 0.83 | 0.80 / 0.78 | 0.93 / 0.82 | 0.94 / 0.77 | 0.89 / 0.82 |
+| tissue_sulci (sulcus or hole) | MCC | 0.00 / 0.01 | 0.00 / 0.00 | -0.01 / 0.00 | -0.01 / -0.01 | 0.05 / -0.02 | -0.01 / 0.03 | 0.12 / 0.06 |
+| cortex_wm (white matter) | MCC | 0.68 / 0.29 | 0.64 / 0.21 | 0.57 / 0.22 | 0.55 / 0.40 | 0.64 / 0.55 | 0.73 / 0.58 | 0.65 / 0.64 |
+| depth | MAE | 0.35 / 0.11 | 0.31 / 0.13 | 0.24 / 0.17 | 0.13 / 0.22 | 0.14 / 0.18 | 0.15 / 0.17 | 0.14 / 0.17 |
+| depth | five-band agreement | 0.00 / 0.47 | 0.00 / 0.44 | 0.16 / 0.33 | 0.54 / 0.25 | 0.45 / 0.29 | 0.39 / 0.32 | 0.39 / 0.33 |
+
+Cortex vs white matter gains the most (held-out subject MCC 0.21-0.29 at levels 0-2, 0.55-0.64 at levels 4-6).
+The sulcus class appears only at levels 4-6 and barely (MCC up to 0.12); depth stays near the constant reference
+(better only at levels 4-6 of the held-out slab). Outside the vessel rule's range (levels 5-6) the vessel head now
+marks a median 2-4% of voxels, against 0.0-0.3% at 3000 steps. #12's heads recover: tissue Dice 0.939 / 0.924,
+nuclei Dice 0.507 / 0.550 (as #12's 3000-step runs), `cls` balanced accuracy 0.388 / 0.327. The 3000-step run
+stays the card's model because it is the committed config; a longer schedule is the first thing to change.
+
 **Self-consistency (no labels).** Under the #12 perturbations (gamma 0.6 and 1.6, shifts of +-1, a bias field, noise
 0.1, scaling), the prediction agrees with itself with Dice 0.89-1.00 for tissue and white matter, 0.94-1.00 (slab)
 and 0.75-1.00 (subject) for vessels; depth moves by at most 0.016.
@@ -130,10 +153,11 @@ The `cls` head's balanced accuracy is 0.388 / 0.279 (chance 0.143; #12: 0.333-0.
 
 ## Failure cases
 
-1. **Sulci and holes are never predicted** ([figure](figs/unet3d_tasks/tissue_sulci-heldout_subject.png)): the
+1. **Sulci and holes are (almost) never predicted** ([figure](figs/unet3d_tasks/tissue_sulci-heldout_subject.png)): the
    head separates tissue from non-tissue well but labels every non-tissue voxel exterior, including the enclosed
    sulci the rule marks at levels 5-6. The class is a few percent of the voxels and looks like exterior locally; the
-   loss (cross-entropy plus Dice of the sulcus and tissue classes) did not make the head use it in 3000 steps.
+   loss (cross-entropy plus Dice of the sulcus and tissue classes) did not make the head use it in 3000 steps, and
+   12000 steps only start it at levels 4-6. Class weights or a sampler that oversamples sulci are untried.
 2. **Depth is close to a constant at fine levels** ([figure](figs/unet3d_tasks/depth-heldout_slab.png)): at
    levels 0-3 a view is inside the cortex and shows nothing that fixes the distance to the pia or the white matter,
    and the head outputs about 0.55-0.6 everywhere. At levels 4-6 it draws ribbon-shaped bands that follow the cortex,
