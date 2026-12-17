@@ -106,8 +106,8 @@ Out of scope: what the Python training code on ORCD does (its committed paths ar
 | L7 | Low | Label-file import has no size, entry or decompression caps | no (before #22) | F12 (#77) |
 | L8 | Low | Personal scratch paths and a cluster node name are committed to this public repository | no | F13 (#78) |
 
-Requirements for the planned features (#20, #22, #24, #25) follow the findings. `findings.md` has them as text ready to
-add to those issues.
+Requirements for the planned features (#20, #22, #24, #25) follow the findings. They are posted on those issues;
+`findings.md` links the comments.
 
 ## Findings
 
@@ -493,7 +493,7 @@ so a rewrite mostly limits future copies.
 
 ## Requirements for the planned features
 
-These are design requirements, not bugs. `findings.md` has them as text to add to the issues.
+These are design requirements, not bugs. They are posted on the issues (links in `findings.md`).
 
 **Project files (#22)**
 
