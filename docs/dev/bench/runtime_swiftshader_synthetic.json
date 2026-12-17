@@ -216,6 +216,18 @@
   "ref": false
  },
  "date": "2026-12-16T23:30:41.642Z",
- "node": "node3311",
- "gpu": null
+ "hardware": {
+  "gpu": null,
+  "webgpu": {
+   "vendor": "google",
+   "architecture": "swiftshader",
+   "fallback": true
+  },
+  "cpu": {
+   "model": "AMD EPYC 9474F 48-Core Processor",
+   "logical_cpus": 192,
+   "available": null
+  },
+  "partition": "mit_normal"
+ }
 }

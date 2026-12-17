@@ -240,6 +240,18 @@
   "ref": true
  },
  "date": "2026-12-16T23:24:43.499Z",
- "node": "node3407",
- "gpu": "NVIDIA L40S"
+ "hardware": {
+  "gpu": "NVIDIA L40S",
+  "webgpu": {
+   "vendor": "nvidia",
+   "architecture": "lovelace",
+   "fallback": false
+  },
+  "cpu": {
+   "model": "INTEL(R) XEON(R) PLATINUM 8562Y+",
+   "logical_cpus": 128,
+   "available": null
+  },
+  "partition": "mit_normal_gpu"
+ }
 }
