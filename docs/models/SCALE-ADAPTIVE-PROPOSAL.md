@@ -13,7 +13,7 @@ yet.
   test whether **context** (seeing beyond the window) and **scale information** (being told the voxel size) improve
   those classes and cross-level consistency, at an acceptable browser cost.
 - **Candidate (a), built first:** #12's U-Net + FiLM on per-axis log2 voxel size + a small context U-Net on the same
-  centre at level L+2 (4x the extent), added at the encoder stage whose grid equals L+2's. 5.9-6.9 M parameters,
+  center at level L+2 (4x the extent), added at the encoder stage whose grid equals L+2's. 5.9-6.9 M parameters,
   42-67 GFLOPs per 16 x 128 x 128 tile against C2's 33.
 - **Candidate (b), built second:** a hybrid hierarchical 3-D transformer: C2's convolutional stages at full and half
   resolution, three transformer stages (overlapped patch merging, spatial-reduction attention, Mix-FFN) at in-plane
@@ -44,19 +44,19 @@ neither. Three sub-questions, each with its own ablation:
 
 ## 2. What the evidence says
 
-| # | finding | source | consequence for #13 |
-|---|---|---|---|
-| E1 | Acquisition explains 21-26 % of the variance in view median intensity; level 2-4 %. The held-out donor is 0.7-1.0 log units darker. | #9 survey, section 3 | Per-acquisition normalization in every arm; C2's intensity augmentation (shift up to 1.5). |
-| E2 | Per-acquisition normalization beats per-view normalization: +0.10 to +0.12 balanced accuracy in the probe (partly circular with per-slab labels); in #12, tissue Dice 0.755 against 0.613, and the view-level head falls to chance with per-view normalization. | #9 section 4; #12 card | Never per-view standardization. Rank normalization only per acquisition (section 3). |
-| E3 | Level explains 36-43 % of the variance in dynamic range, noise and texture length. | #9 section 3 | Scale changes what a view looks like, so conditioning has something to explain... |
-| E4 | ...but a voxel-size feature added at most +0.015 balanced accuracy in the probe, with inconsistent sign; 4x and 15x data differ at the same voxel size (one acquisition). | #9 section 4 | Voxel size alone does not fix appearance. FiLM stays a hypothesis with a mandatory off-ablation. |
-| E5 | At 4x levels 0-1 (2.4-5 um voxels) a window shows 3-6-voxel cell texture; from level 2 (about 10 um) on, most windows are dominated by structure longer than the window can measure. (Revision 2 withdrew the "fixed physical size, then fixed voxel size" two-regime reading; the break in what a window contains near level 2 survives.) | #9 section 1 | At levels 0-2 the window holds cells but not the tissue around them. Context should matter most there, and for region-type classes. |
-| E6 | C2: tissue Dice 0.88-0.97 against the rule at every level, no trend; adjacent-level tissue-fraction difference 0.00-0.11; agreement under a global intensity scale is exact because of instance norm (structural, not learned). | #12 card | C2 is a strong control on tissue. The tissue rule (50 um smoothed Otsu) is local, so it cannot show the value of context: the comparison needs context-defined targets. |
-| E7 | C2 nuclei: instances merged (0.4-0.7x the rule's density); level 1 / level 0 density ratio 0.67-0.74 for the model, 2.2-8.8 for the rule. | #12 card | The nuclei rule is not scale-consistent. Compare models with each other on nuclei consistency, not with the rule. |
-| E8 | SSL pretraining: no label saving; +0.01 to +0.03 tissue Dice at unlabelled coarse levels; frozen pretrained encoders carry real features. | #14 | Not part of the main comparison. An option for (b) if it underfits. |
-| E9 | C2's theoretical receptive field is about 155 voxels in-plane (analytic, section 5), and instance norm couples every output to the whole tile's statistics. | this proposal | Inside a 128-voxel crop, attention adds no information, only a different way to use it. Context means a wider window: (a) gets it from level L+2, (b) only from larger crops. |
-| E10 | The pilot's hierarchical WGSL programs take about 4 s per 401 x 401 x 13 tile on an L40S; with WebGPU default limits (128 MiB storage bindings) the cell and vessel programs fail coverage. | #4 benchmarks; STATUS.md | Keep the largest tensor of a tile under 128 MiB; measure on default limits. |
-| E11 | The bank's zoom stacks crop the same centre at levels 0-6. | bank README | (a)'s L+2 context comes from the bank with no new streaming (for L of 0-4). |
+| # | finding (source) | consequence for #13 |
+|---|---|---|
+| E1 | Acquisition explains 21-26 % of the variance in view median intensity, level 2-4 %; the held-out donor is 0.7-1.0 log units darker (#9, section 3). | Per-acquisition normalization and C2's intensity augmentation in every arm. |
+| E2 | Per-acquisition beats per-view normalization: +0.10 to +0.12 balanced accuracy in #9's probe (partly circular with per-slab labels); in #12, tissue Dice 0.755 against 0.613, and the view-level head at chance with per-view normalization. | No per-view standardization. Rank normalization only per acquisition (section 3). |
+| E3 | Level explains 36-43 % of the variance in dynamic range, noise and texture length (#9, section 3)... | Scale changes appearance, so conditioning has something to explain... |
+| E4 | ...but a voxel-size feature added at most +0.015 balanced accuracy, with inconsistent sign; 4x and 15x data differ at the same voxel size (one acquisition) (#9, section 4). | FiLM stays a hypothesis with a mandatory off-ablation. |
+| E5 | At 4x levels 0-1 (2.4-5 um voxels) a window shows 3-6-voxel cell texture; from level 2 (about 10 um) on, most windows are dominated by structure longer than the window can measure (#9, section 1; its "fixed physical size, then fixed voxel size" two-regime reading was withdrawn, the break near level 2 was not). | At levels 0-2 the window holds cells but not the tissue around them: context should matter most there, for region classes. |
+| E6 | C2 agrees with the tissue rule at Dice 0.88-0.97 at every level with no trend; adjacent-level tissue-fraction difference 0.00-0.11; agreement under a global intensity scale is exact by instance norm, not learned (#12 card). | A strong control. The tissue rule (50 um smoothed Otsu) is local and cannot show the value of context: the comparison needs context-defined targets. |
+| E7 | C2's nuclei are merged (0.4-0.7x the rule's density); level 1 / level 0 density ratio 0.67-0.74 for the model, 2.2-8.8 for the rule (#12 card). | Compare models with each other on nuclei consistency, not with the rule. |
+| E8 | SSL pretraining saved no labels; +0.01 to +0.03 tissue Dice at unlabeled coarse levels (#14). | Not in the main comparison; an option if (b) underfits. |
+| E9 | C2's theoretical receptive field is about 155 voxels in-plane (section 5), and instance norm couples every output to the whole tile. | In a 128-voxel crop attention adds no information. Context means a wider window: (a) gets it from level L+2, (b) only from larger crops. |
+| E10 | The pilot's hierarchical WGSL programs take about 4 s per 401 x 401 x 13 tile on an L40S; with WebGPU default limits (128 MiB bindings) the cell and vessel programs fail coverage (#4; STATUS.md). | Keep a tile's largest tensor under 128 MiB; test on default limits. |
+| E11 | The bank's zoom stacks crop the same center at levels 0-6 (bank README). | (a)'s L+2 context comes from the bank without new streaming (L of 0-4). |
 
 ## 3. What every arm shares
 
@@ -90,12 +90,12 @@ So that the comparison isolates the architecture and the inputs, every arm uses:
 
 ```
 level L view (16x128x128) -> UNet3D encoder, FiLM(log2 voxel) at every stage -----------> decoder -> heads
-                                    stage 2 (4x32x32, 64 ch) <- + 1x1x1 conv (zero init) <- centre crop 4x32x32
+                                    stage 2 (4x32x32, 64 ch) <- + 1x1x1 conv (zero init) <- center crop 4x32x32
 level L+2 view (16x128x128, 4x extent) -> context U-Net, FiLM(log2 voxel + 2) -> 16 ch on the L+2 grid
 ```
 
 - **Inputs.** `x`, the view at level L, normalized; `spacing`, per-axis log2 voxel size (z, y, x); `ctx`, the view at
-  level L+2 with the same centre and voxel shape, so it covers 4x the extent (about 0.16 x 1.8 x 1.3 mm at 4x level 0);
+  level L+2 with the same center and voxel shape, so it covers 4x the extent (about 0.16 x 1.8 x 1.3 mm at 4x level 0);
   `present`, 0 when L+2 does not exist (L of 5-6) or has no chunks.
 - **Main network.** #12's `UNet3D` unchanged (width 16, 5 stages, strides [2,2,2], [2,2,2], [1,2,2], [1,2,2]) with its
   existing `spacing_input` FiLM, zero-initialized.
@@ -131,15 +131,16 @@ level L+2 view (16x128x128, 4x extent) -> context U-Net, FiLM(log2 voxel + 2) ->
 | 4 | patch merging (stride [1,2,2]), 2 blocks | 4 x 8 x 8 = 256 tokens | 256 | 8 heads, full |
 | dec | #12's decoder (upsampling + ConvBlock with skips), same heads | | | |
 
-- **Blocks.** Pre-norm, spatial-reduction attention, Mix-FFN (linear 4x, depthwise 3x3 conv, GELU, linear). No position
-  embedding; the depthwise conv supplies position, as in SegFormer, so any tile size works. FiLM on voxel size after each
+- **Blocks.** Pre-norm, spatial-reduction attention, Mix-FFN (linear 4x, per-plane depthwise 3x3 conv, GELU, linear;
+  per-plane because WebGPU lacks grouped 3-D convs, section 6). No position embedding; the depthwise conv supplies
+  position, as in SegFormer, so any tile size works. FiLM on voxel size after each
   stage, as in (a). Optional rank channel (section 3) as a second input channel.
 - **Receptive field.** From stage 2 on, every token attends to the whole tile. C2's theoretical receptive field is
   already about 155 voxels in-plane (sum over its 3^3 convs and strides), more than the 128-voxel crop, and instance norm
   couples outputs to the whole tile. So at 16 x 128 x 128, (b) tests the architecture only; its context advantage needs
   larger crops.
 - **(b-wide), conditional.** Train and infer on 16 x 256 x 256 crops. The bank's views are 16 x 128 x 128, so this needs
-  a 16 x 256 x 256 extension of the same centres (about 7 GB in float16, one Slurm array like #8's) or streamed boxes
+  a 16 x 256 x 256 extension of the same centers (about 7 GB in float16, one Slurm array like #8's) or streamed boxes
   with targets computed on the fly. Run only if (b) at 128 is at least as good as C2-128.
 - **Tile dependence.** Global attention, like instance norm, makes a voxel's output depend on the rest of the tile.
   Train and infer at a fixed tile size and measure tiling consistency (section 8).
@@ -149,7 +150,7 @@ level L+2 view (16x128x128, 4x extent) -> context U-Net, FiLM(log2 voxel + 2) ->
 FLOPs are 2 x the multiply-accumulates of conv and matmul layers (norms and activations not counted), per tile of one
 16-plane input, for the WebGPU-compatible graphs. Browser times: onnxruntime-web 1.29.0 in headless Chromium 131,
 hardware WebGPU on an NVIDIA L40S (ORCD node3407), and the WASM provider with 8 threads on the same node; median of 6
-runs after one warm-up, inputs uploaded and all outputs read back each run. Random weights; no tiling, labelling or
+runs after one warm-up, inputs uploaded and all outputs read back each run. Random weights; no tiling, labeling or
 streaming.
 
 TABLE
@@ -239,7 +240,7 @@ larger than C2-128's spread over three seeds, at least 0.03 in Dice or balanced 
   versions. Mitigation: a headless WebGPU smoke run of every exported graph in CI or #15's checks.
 - **Tile dependence and memory.** Instance norm and global attention depend on the tile; 128 MiB bindings cap the tile.
   Fixed tile size, tiling-consistency metric, and a default-limits run in the browser probe.
-- **Data size for a transformer.** 2940 views from 462 centres is small; (b) may underfit or overfit. Mitigation: `val`
+- **Data size for a transformer.** 2940 training views (420 centers x 7 levels) is small; (b) may underfit or overfit. Mitigation: `val`
   curves, #14's pretrained conv body for (b)'s stages 0-1, stronger augmentation.
 - **Missing or empty context.** L+2 is absent for L of 5-6, sometimes chunkless, and past the slab in z for L of 3+.
   Context dropout, the `present` flag and the (a-thin) variant.
