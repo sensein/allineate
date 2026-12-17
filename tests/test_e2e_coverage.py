@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -241,3 +242,53 @@ def test_runner_survives_an_edit_of_itself_mid_run(tmp_path):
     r, calls = _run(root, "--site", str(site), "--out", str(tmp_path / "o"), tmp_path=tmp_path, env={"E2E_SELF": str(root / "scripts/e2e.sh")})
     assert r.returncode == 0, r.stdout + r.stderr
     assert [c["name"] for c in calls] == ["smoke", "editor", "omega"] and "3 of 3 passed" in r.stdout
+
+
+# ---- the Slurm wrappers
+
+
+def _log_text(path, until, seconds=10):
+    """The wrappers copy their output into the log through `tee` in a process substitution, which may finish a moment later."""
+    deadline = time.monotonic() + seconds
+    while True:
+        text = path.read_text() if path.exists() else ""
+        if until in text or time.monotonic() > deadline:
+            return text
+        time.sleep(0.1)
+
+
+def test_slurm_scripts_follow_the_group_rules():
+    e2e, gpu = ((ROOT / "scripts/slurm" / f).read_text() for f in ("e2e.sbatch", "gpu_bench.sbatch"))
+    for s in (e2e, gpu):
+        assert "umask 027" in s and "#SBATCH -o /tmp/" in s  # Slurm's own log never lands in the checkout
+        assert not re.search(r"node\d{3,4}|/orcd/|/home/", s)  # no node names or personal paths (security review F13)
+    assert "#SBATCH -p mit_normal\n" in e2e and "gres" not in e2e  # a CPU partition
+    g = gpu.index('python3 "$GUARD"')  # the allocation guard runs before any GPU work and stops the job if it refuses
+    assert gpu[g:].startswith('python3 "$GUARD" || {') and "exit 1; }" in gpu[g : g + 120]
+    assert all(gpu.index(c) > g for c in ("nvidia-smi", "node scripts/model_gates/gpu_time.mjs", "node demo/test/", "scripts/e2e.sh --only"))
+
+
+@needs_bash
+@needs_node
+def test_e2e_sbatch_runs_the_suite_with_logs_outside_the_checkout(layout, tmp_path):
+    root, site = layout
+    logs = tmp_path / "logs"
+    env = {**os.environ, "E2E_REPO": str(root), "E2E_LOG_DIR": str(logs), "SLURM_JOB_ID": "4242", "RECORD": str(tmp_path / "rec")}
+    cmd = ["bash", str(ROOT / "scripts/slurm/e2e.sbatch"), "--site", str(site)]
+    r = subprocess.run(cmd, check=False, capture_output=True, text=True, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (logs / "e2e-4242/summary.tsv").read_text().count("PASS") == 4
+    assert "e2e job 4242 exit 0" in _log_text(logs / "e2e-4242.log", "exit 0")
+    assert not list(root.glob("**/*.log"))
+
+
+@needs_bash
+def test_gpu_bench_stops_when_the_guard_refuses(layout, tmp_path):
+    root, _ = layout
+    guard = tmp_path / "guard.py"
+    guard.write_text("import sys\nprint('GPU 1 is not in this job')\nsys.exit(1)\n")
+    logs = tmp_path / "logs"
+    env = {**os.environ, "E2E_REPO": str(root), "E2E_LOG_DIR": str(logs), "SLURM_JOB_ID": "77", "HWSEG_ALLOC_GUARD": str(guard)}
+    r = subprocess.run(["bash", str(ROOT / "scripts/slurm/gpu_bench.sbatch")], check=False, capture_output=True, text=True, env=env)
+    log = _log_text(logs / "gpu-bench-77.log", "nothing was run")
+    assert r.returncode == 1 and "refused this node: nothing was run" in log and "== 1." not in log

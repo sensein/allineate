@@ -1,0 +1,115 @@
+# End-to-end tests: where they run and how to run them
+
+Issue #5. The end-to-end tests are the `demo/test/*_test.mjs` scripts: each drives the assembled site in headless Chromium
+through Playwright, with software WebGPU (SwiftShader), and exits nonzero on a failure. They run in four places.
+
+| Where | What runs | Command |
+| ----- | --------- | ------- |
+| CI, every PR and push to `main` | the tests named in the `e2e` job of `.github/workflows/ci.yml` (plus the node-only ones in the `js` job) | automatic |
+| Slurm or a workstation | every test, CI and Slurm-only, in a fixed order with a summary | `scripts/e2e.sh`, `sbatch scripts/slurm/e2e.sbatch` |
+| Nightly, against the deployed site | the tests that support a live URL (today `smoke`) | `.github/workflows/live-check.yml` |
+| An ORCD GPU node | timings with hardware WebGPU | `sbatch scripts/slurm/gpu_bench.sbatch` |
+
+## Set up once
+
+```bash
+npm ci --ignore-scripts && npx playwright install chromium   # Node 22; on a cluster see "Dev loop" in ARCHITECTURE.md
+bash scripts/build_neuroglancer.sh                           # the pinned Neuroglancer build in build/ng-dist (or reuse one: NG_DIST=...)
+```
+
+On ORCD, install the npm packages in a directory outside the checkout and link `node_modules` (ARCHITECTURE.md, "Dev
+loop"), keep the Playwright browsers in a shared directory (`PLAYWRIGHT_BROWSERS_PATH`), and point `NG_DIST` at an existing
+Neuroglancer build instead of building one per checkout. Run suites in batch jobs, not on a login node.
+
+## `scripts/e2e.sh`
+
+```bash
+scripts/e2e.sh                      # assemble the site, run every test (smoke first, then by name), summary, exit 1 on a failure
+scripts/e2e.sh --list               # name, where it runs (ci | slurm-only), live support, reason
+scripts/e2e.sh --only smoke,trace   # a subset, in the same fixed order
+scripts/e2e.sh --all                # also the manual diagnostics (see below)
+scripts/e2e.sh --live https://sensein.github.io/allineate/   # the live-capable tests against a deployed site; builds nothing
+scripts/e2e.sh --live local         # the same against the local tree, assembled and served on 127.0.0.1
+scripts/e2e.sh --serve              # assemble and serve the local tree to look at it in a browser
+sbatch scripts/slurm/e2e.sbatch [same options]   # on a CPU node; E2E_LOG_DIR (default $HWSEG_WORK/logs) holds the results
+```
+
+Options: `--site DIR` (an assembled tree, skips assembly), `--ng-dist DIR` (default `$NG_DIST`, else `build/ng-dist`,
+built from the pinned commit if missing), `--out DIR` (default: a new directory under `$TMPDIR`; never inside the
+checkout), `--timeout SEC` per test (default 2400), `--keep-site`.
+
+The output directory holds `<test>.log`, `<test>/` (screenshots), `<test>.json` (check results, for tests that write one)
+and `summary.tsv` (test, PASS / FAIL / TIMEOUT, exit code, seconds, class). Tests are found by glob, so a new test runs
+without editing the script. Each test gets these variables, and the rest of the environment is passed through (so
+`STAINS=YO PS=150 scripts/e2e.sh --only py_demos` narrows the Python demos):
+
+| Variable | Value |
+| -------- | ----- |
+| `SITE` | the assembled tree (not set in `--live URL` mode) |
+| `LIVE` | the site URL, in `--live` mode only |
+| `PORT` | a port for the test's own server, distinct per test and per Slurm job |
+| `SHOT_DIR` | the test's screenshot directory |
+| `RESULT_JSON` | where to write `{"checks": [{"name": ..., "ok": ...}]}`: check names and results only, never page output |
+| `DEMO_ROOT` | `demo/` of the checkout (for tests that serve the modules directly) |
+
+## Adding a test
+
+1. Name it `demo/test/<name>_test.mjs`; read `SITE` and `PORT`, write screenshots to `SHOT_DIR`, exit nonzero on a failure.
+2. Either add a step to the `e2e` job in `.github/workflows/ci.yml` (`run: node demo/test/<name>_test.mjs`), or add a line
+   `<name> <reason>` to `demo/test/slurm-only.txt` (too slow for CI, needs a GPU, needs network access CI lacks, ...). A
+   reason that starts with `manual:` marks a diagnostic without a pass/fail verdict: `scripts/e2e.sh` runs it only with
+   `--all` or `--only`.
+3. `tests/test_e2e_coverage.py` (in the Python CI job) fails until the test is in exactly one of the two places, and checks
+   that `scripts/e2e.sh --list` agrees.
+4. To have the nightly check run it against the deployed site too, read `LIVE` (load pages only; never write to the site)
+   and write `RESULT_JSON`, so a failure issue can name the failing checks.
+
+The tests listed as manual today are the pilot diagnostics (`ng_auto`, `ng_bridge`, `py_bridge`, `shell`, `shell_link`: they
+print results for a person to read), `ng_link` (the pilot `viewer.html` it opens is gone) and `nd_bridge` (a retired
+Neurodesk model whose weights fetch from Hugging Face fails in headless Chromium on ORCD with HTTP 405). The reasons are in
+`demo/test/slurm-only.txt`.
+
+## The nightly live check
+
+`.github/workflows/live-check.yml` runs at 05:17 UTC and on demand: `scripts/e2e.sh --live https://sensein.github.io/allineate/`.
+Today that is the smoke test: the page loads, the service worker controls it, the Neuroglancer hook is ready, the sidebar
+has choices and an image layer, the Python self-test passes, the hello demo and the blob demo (`03_blobs.py`, through the
+Python panel as a visitor runs it) finish on the default view, the stable `hier_regions` model runs on a small view (a
+640 x 480 window at the default center and zoom), and no page error or failed request appears. It only reads: it loads
+pages and runs models in the browser.
+
+If a check fails, the job fails and opens an issue titled "Nightly live-site check is failing", or comments on the open one.
+The text comes from `scripts/live_check_issue.py`: the run link and the names of the failing tests and checks, reduced to
+plain words. It never quotes logs or page output, so text the page can influence cannot add Markdown, links or @-mentions
+(security review #26, L4 / F10; `tests/test_live_check_issue.py`). The logs and screenshots are in the run's `live-check`
+artifact. The project-file round trip named in issue #5 is not checked yet: the project file (PR #59) is not on `main`.
+
+## Real-GPU recipe (ORCD)
+
+```bash
+export HWSEG_ALLOC_GUARD=~/.orcd-jobs/orcd_alloc_guard.py NG_DIST=... PLAYWRIGHT_BROWSERS_PATH=... E2E_LOG_DIR=...
+sbatch scripts/slurm/gpu_bench.sbatch                       # an L40S by default
+sbatch --gres=gpu:h100:1 scripts/slurm/gpu_bench.sbatch     # another GPU type
+```
+
+The job runs the allocation guard first and stops if it refuses (some nodes lack device confinement: resubmit with another
+GPU type or `--exclude` that node; never bypass the guard). Then, in headless Chromium with hardware WebGPU (Dawn over
+Vulkan), it measures:
+
+1. `gpu_time.json`, from `scripts/model_gates/gpu_time.mjs hw` (the time gate of issue #6): GPU compute and readback per view
+   of each menu model with a gate report, at every zoom of its band, on synthetic data with the gate's standard view
+   (1600 x 900 px panel, 9 planes). Not included: streaming chunks, the exposure program, labelling, drawing.
+2. `hier_gputest.log`, from `demo/test/hier_gputest.mjs hw`: the hierarchical programs on the GPU against the Python golden
+   (pass / fail) and the milliseconds of each program on its golden crop.
+3. `e2e/smoke.json`, from the smoke test with `WEBGPU=hw`: the whole page as a visitor uses it, with the wall time of the
+   blob demo (Pyodide on the CPU) and of the `hier_regions` run on the small view (streaming from DANDI included), and the
+   adapter the page got; a check fails if it is not a hardware adapter.
+
+The summary at the end of `gpu-bench-<job>.log` lists the slowest view per model, the program times and the smoke timings.
+
+## Limits
+
+- `hier_gputest.mjs`, `hier_seg_test.mjs` and `gputest.mjs` listen on fixed ports (8124, 8125, 8123): two jobs running them on
+  the same node at the same moment collide.
+- `--live` runs only tests that read `LIVE`; the other tests need the local tree.
+- A Neuroglancer build given with `--ng-dist` or `NG_DIST` is trusted to be the pinned commit; nothing checks it.
