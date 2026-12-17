@@ -8,8 +8,24 @@ export class Limiter { constructor(n) { this.n = n; this.q = []; this.run = 0; }
   async go(fn) { if (this.run >= this.n) await new Promise((r) => this.q.push(r)); this.run++;
     try { return await fn(); } finally { this.run--; const r = this.q.shift(); if (r) r(); } } }
 
+// One memory budget for the chunk caches of every open zarr, strips and the strips of stitched slabs alike (security review #26,
+// L2: each strip's cache could reach 700 MB): least recently used chunks go first, whichever zarr holds them.
+export const CHUNK_CACHE = { max: 1e9, bytes: 0, lru: new Map() };
+let zarrSerial = 0;
+function cacheTouch(z, key, n) {                                                 // n: bytes of a chunk just added (0: a hit, only moved to the end)
+  const C = CHUNK_CACHE, k = z.uid + '/' + key, e = C.lru.get(k);
+  if (e) { C.lru.delete(k); C.lru.set(k, e); if (!n) return; C.bytes -= e.n; }
+  if (!n) return;
+  C.lru.set(k, { z, key, n }); C.bytes += n;
+  for (const [k2, e2] of C.lru) { if (C.bytes <= C.max) break; C.lru.delete(k2); C.bytes -= e2.n; if (e2.z.cache.delete(e2.key)) e2.z.bytes -= e2.n; }
+}
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
 export class Zarr {
-  constructor(id) { this.stat = { inflight: 0, chunks: 0, bytes: 0 }; this.base = S3 + id; this.cache = new Map(); this.bytes = 0; this.net = 0; this.lim = new Limiter(8); this.inflight = new Map(); }
+  constructor(id) {
+    if (!UUID.test(String(id))) throw new Error(`not a DANDI zarr id: ${String(id).slice(0, 60)}`);   // ids come from links: never a path (security review #26, L2)
+    this.stat = { inflight: 0, chunks: 0, bytes: 0 }; this.base = S3 + id; this.uid = ++zarrSerial; this.cache = new Map(); this.bytes = 0; this.net = 0; this.lim = new Limiter(8); this.inflight = new Map();
+  }
   async init() {
     const attrs = await (await fetch(this.base + '/.zattrs')).json();
     const ds = attrs.multiscales[0].datasets;
@@ -23,7 +39,7 @@ export class Zarr {
   }
   chunk(l, cz, cy, cx) {
     const key = `${l}/${cz}/${cy}/${cx}`, hit = this.cache.get(key);
-    if (hit) { this.cache.delete(key); this.cache.set(key, hit); return Promise.resolve(hit); }
+    if (hit) { this.cache.delete(key); this.cache.set(key, hit); cacheTouch(this, key, 0); return Promise.resolve(hit); }
     if (this.inflight.has(key)) return this.inflight.get(key);
     const L = this.levels[l], n = L.chunks[0] * L.chunks[1] * L.chunks[2];
     this.stat.inflight++;
@@ -38,8 +54,7 @@ export class Zarr {
           arr = new Uint16Array(raw.buffer, raw.byteOffset, raw.byteLength >> 1);
         }
       } catch (e) { arr = new Uint16Array(n); }
-      this.cache.set(key, arr); this.bytes += arr.byteLength;
-      for (const [k, v] of this.cache) { if (this.bytes < 700e6) break; this.cache.delete(k); this.bytes -= v.byteLength; }
+      this.cache.set(key, arr); this.bytes += arr.byteLength; cacheTouch(this, key, arr.byteLength);
       this.inflight.delete(key); this.stat.inflight--; this.stat.chunks++; this.stat.bytes = this.net;
       return arr;
     });

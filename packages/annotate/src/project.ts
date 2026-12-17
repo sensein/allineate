@@ -1044,39 +1044,6 @@ export function resolveView(p: Pick<Project, 'manifest' | 'code'>, base: string,
 }
 
 /**
- * Sources of a view that are not on the allow list (layer types image / segmentation / annotation; DANDI S3 zarrs, among
- * `zarrIds` when given; our virtual slab and segmentation volumes; local annotations; `run:<n>`). The page asks before it
- * loads any of them. A stand-in for the state validator the security review asks for in core (#26, F4).
- */
-export function unknownSources(ng: ViewState, zarrIds?: ReadonlySet<string>): string[] {
-  const out: string[] = [];
-  for (const l of ng.layers ?? []) {
-    const name = shownText(String(l.name));
-    if (!['image', 'segmentation', 'annotation'].includes(l.type)) out.push(`layer "${name}": type ${shownText(String(l.type), 40)}`);
-    const srcs = Array.isArray(l.source) ? l.source : l.source === undefined ? [] : [l.source];
-    for (const s of srcs) {
-      const u = typeof s === 'string' ? s : isObj(s) && typeof s.url === 'string' ? s.url : '';
-      if (u === 'local://annotations' || RUN_REF.test(u)) continue;
-      const vs = u.match(/^precomputed:\/\/https?:\/\/[^\s"]*?\/virtual\/(slab|seg)\/([A-Za-z0-9_~.+-]+)$/);
-      if (vs) {
-        if (
-          vs[1] === 'seg' ||
-          vs[2]!
-            .replace(/~s$/, '')
-            .split('+')
-            .every((id) => UUID.test(id) && (!zarrIds || zarrIds.has(id)))
-        )
-          continue;
-      }
-      const z = u.match(/^(?:zarr2?:\/\/)?https:\/\/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f-]{36})\/?[A-Za-z0-9_/.-]*$/);
-      if (z && UUID.test(z[1]!) && (!zarrIds || zarrIds.has(z[1]!))) continue;
-      out.push(`layer "${name}": ${shownText(u, 120) || '(no source)'}`);
-    }
-  }
-  return out;
-}
-
-/**
  * Text from a file, made safe to show in a prompt: line breaks and other control characters, bidirectional overrides and
  * other invisible format characters become "?", and long text is cut at `max` characters. A name in a file must not be able
  * to add lines to a confirmation prompt or reorder its text.
