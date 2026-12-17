@@ -309,6 +309,30 @@ describe('layer list: never resets the view, survives an active mouse', () => {
     expect((f.viewer.layerManager.managedLayers[1]!.layer as FakeLayer).displayState.selectedAlpha!.value).toBe(0.25);
     expect(core.patchLayer('no such layer', { visible: false })).toBe('none');
   });
+  it('patchLayer leaves what already matches: the same shader is not recompiled, the same visibility not toggled', () => {
+    const f = fakeViewer(initial());
+    const core = createViewerCore(f.viewer);
+    core.setLayers([...initial().layers]);
+    const name = initial().layers[0]!.name;
+    expect(core.patchLayer(name, { shader: 'S', visible: false })).toBe('live');
+    const ml = f.viewer.layerManager.managedLayers[0]!;
+    const setVisible = vi.spyOn(ml, 'setVisible');
+    const fm = (ml.layer as unknown as { fragmentMain: { value: string } }).fragmentMain;
+    const writes: string[] = [];
+    Object.defineProperty(fm, 'value', {
+      get: () => 'S',
+      set: (v: string) => void writes.push(v),
+    });
+    // Neuroglancer recompiles on every fragmentMain write and resets the controls the patch sets right after
+    expect(core.patchLayer(name, { shader: 'S', shaderControls: { lo: 3 }, visible: false })).toBe('live');
+    expect(writes).toEqual([]);
+    expect(setVisible).not.toHaveBeenCalled();
+    expect(core.patchLayer(name, { opacity: 0.25 })).toBe('live');
+    expect(setVisible).not.toHaveBeenCalled();
+    expect(core.patchLayer(name, { shader: 'T', visible: true })).toBe('live');
+    expect(writes).toEqual(['T']);
+    expect(setVisible).toHaveBeenCalledWith(true);
+  });
   it('patchLayer falls back to a layer-list rebuild when the live layer lacks a property', () => {
     const f = fakeViewer(initial());
     const core = createViewerCore(f.viewer);
