@@ -157,8 +157,13 @@ def rows_of(rdir):
 def figure(rows, path):
     """Label-efficiency curves: tissue Dice, nuclei Dice and nuclei instance F1 (agreement with the rule targets,
     mean of the two held-out splits) against the number of labelled training views, one line per initialisation;
-    the band spans the label seeds when there are several."""
-    import matplotlib
+    the band spans the label seeds when there are several. matplotlib is optional (the dev extra): without it the
+    figure is skipped with a message and False is returned."""
+    try:
+        import matplotlib
+    except ImportError:
+        print(f"matplotlib is not installed (pip install -e '.[dev]'): figure {path} skipped", file=sys.stderr)
+        return False
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     colors = {"scratch": "#257de0", "ssl-mae": "#f47230", "ssl-mae-xscale": "#00b894"}   # categorical slots 1-3
@@ -195,6 +200,7 @@ def figure(rows, path):
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, dpi=150)
     plt.close(fig)
+    return True
 
 
 def _f(v, nd=3):
