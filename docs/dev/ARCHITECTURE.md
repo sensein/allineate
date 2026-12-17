@@ -85,9 +85,10 @@ Rules the core keeps:
   space and Neuroglancer moved the position by half a voxel (to a voxel center). The rebuild also empties the global
   coordinate space for a moment, and Neuroglancer then falls back to its default display dimensions (t, z, y on a zarr
   strip); the core puts the view's own back once the space has them again.
-- **Continuous mode** uses `onViewSettled(cb, { delayMs: 600 })`: the callback runs once the view (position, zoom, layout,
-  the person's own layers) has not changed for 600 ms; writing the app's `hwseg ...` result layers (or the tracing
-  module's `trace ...` layers) is not a change.
+- **Continuous mode** runs once the view (position, zoom, layout, the person's own layers) has not changed for 600 ms;
+  writing the app's `hwseg ...` result layers (or the tracing module's `trace ...` layers) is not a change. The core
+  offers `onViewSettled(cb, { delayMs: 600 })` for this, but it reads the state inside Neuroglancer's change
+  notification, so the hook compares the view itself in the next task (see "Segmentation runtime" below).
 - **Each virtual volume is served by the page that owns it.** Neuroglancer fetches `virtual/<slab|seg>/<id>/...` from its
   chunk worker, so the worker cannot tell which tab asked. It asks the Neuroglancer pages which can serve the volume (holds
   the result > has it in its layer list and can regenerate it > can compute it from scratch, as any page can for a slab),
