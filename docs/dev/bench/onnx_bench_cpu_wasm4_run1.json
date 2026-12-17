@@ -1,21 +1,4 @@
 {
- "mode": "none",
- "options": {
-  "eps": [
-   "wasm"
-  ],
-  "precisions": [
-   "fp32",
-   "fp16"
-  ],
-  "tiles": 2,
-  "threads": null,
-  "isolate": true,
-  "model": "unet3d_tissue"
- },
- "date": "2026-12-17T05:01:52.140Z",
- "cpu": "AMD EPYC 9474F 48-Core Processor",
- "gpu": null,
  "configs": [
   {
    "ep": "wasm",
@@ -108,5 +91,30 @@
     }
    ]
   }
- ]
+ ],
+ "mode": "none",
+ "options": {
+  "eps": [
+   "wasm"
+  ],
+  "precisions": [
+   "fp32",
+   "fp16"
+  ],
+  "tiles": 2,
+  "threads": null,
+  "isolate": true,
+  "model": "unet3d_tissue"
+ },
+ "date": "2026-12-17T05:01:52.140Z",
+ "hardware": {
+  "gpu": null,
+  "webgpu": null,
+  "cpu": {
+   "model": "AMD EPYC 9474F 48-Core Processor",
+   "logical_cpus": 192,
+   "available": 16
+  },
+  "partition": "mit_quicktest"
+ }
 }

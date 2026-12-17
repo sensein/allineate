@@ -20,6 +20,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { benchRecord, hardwareOf } from '../../scripts/bench_record.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '../..');
@@ -77,15 +78,8 @@ const check = (name, ok, detail = '') => {
   if (!ok) fails++;
   console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : ''));
 };
-const results = {
-  date: new Date().toISOString(),
-  cpu: os.cpus()[0]?.model || null,
-  gpu: process.env.GPU_NAME || null,
-  mode: GPU,
-  isolate: ISOLATE,
-  limits: LIMITS,
-  configs: [],
-};
+const date = new Date().toISOString();
+const results = { isolate: ISOLATE, limits: LIMITS, configs: [] };
 const patchFilter = process.env.PATCHES ? process.env.PATCHES.split(',') : null;
 let decoderDone = false;
 
@@ -122,7 +116,9 @@ for (const ep of EPS) {
         const a = await navigator.gpu?.requestAdapter();
         if (a) {
           const info = a.info ?? {};
-          adapter = { vendor: info.vendor, architecture: info.architecture, description: info.description, features: [...a.features].sort() };
+          const fallback = !!(info.isFallbackAdapter ?? a.isFallbackAdapter);
+          const features = [...a.features].sort();
+          adapter = { vendor: info.vendor, architecture: info.architecture, description: info.description, isFallbackAdapter: fallback, features };
         }
       } catch {
         /* no WebGPU */
@@ -334,8 +330,12 @@ for (const ep of EPS) {
 await browser.close();
 srv.close();
 if (OUT) {
+  // the hardware (GPU, WebGPU adapter, CPU type, partition), never the host: results are committed (scripts/bench_record.mjs)
+  const adapter = results.configs.map((c) => c.adapter).find(Boolean);
+  const hardware = hardwareOf({ env: process.env, cpus: os.cpus(), available: os.availableParallelism(), device: adapter ? { adapter } : null });
+  const options = { eps: EPS, precisions: PRECISIONS, patches: patchFilter };
   fs.mkdirSync(path.dirname(path.resolve(OUT)), { recursive: true });
-  fs.writeFileSync(OUT, JSON.stringify(results, null, 1) + '\n');
+  fs.writeFileSync(OUT, JSON.stringify(benchRecord(results, { mode: GPU, options, date, hardware }), null, 1) + '\n');
 }
 console.log(fails ? `${fails} FAILED` : 'ALL PASS');
 process.exit(fails ? 1 : 0);

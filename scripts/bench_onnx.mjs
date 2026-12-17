@@ -18,6 +18,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { benchRecord, hardwareOf } from './bench_record.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SITE = path.resolve(process.env.SITE || path.join(ROOT, 'demo'));
@@ -73,7 +74,8 @@ if (mode !== 'none') {
   args.push(...(mode === 'swiftshader' ? SWIFTSHADER : ['--use-angle=vulkan']));
 }
 const browser = await chromium.launch({ args, headless: true });
-const res = { mode, options: opts, date: new Date().toISOString(), cpu: os.cpus()[0]?.model || null, gpu: process.env.GPU_NAME || null, configs: [] };
+const res = { configs: [] };
+const date = new Date().toISOString();
 for (const ep of opts.eps) {
   const page = await browser.newPage();
   page.on('console', (m) => console.log('[page]', m.text().slice(0, 300)));
@@ -92,7 +94,9 @@ for (const ep of opts.eps) {
         const a = await navigator.gpu?.requestAdapter();
         if (a) {
           const info = a.info ?? {};
-          adapter = { vendor: info.vendor, architecture: info.architecture, description: info.description, features: [...a.features].sort() };
+          const fallback = !!(info.isFallbackAdapter ?? a.isFallbackAdapter);
+          const features = [...a.features].sort();
+          adapter = { vendor: info.vendor, architecture: info.architecture, description: info.description, isFallbackAdapter: fallback, features };
         }
       } catch {
         /* no WebGPU */
@@ -172,10 +176,14 @@ for (const ep of opts.eps) {
   res.configs.push(r);
   await page.close();
 }
-console.log(JSON.stringify(res, null, 1));
+// the hardware (GPU, WebGPU adapter, CPU type, partition), never the host: results are committed (scripts/bench_record.mjs)
+const adapter = res.configs.map((c) => c.adapter).find(Boolean);
+const hardware = hardwareOf({ env: process.env, cpus: os.cpus(), available: os.availableParallelism(), device: adapter ? { adapter } : null });
+const record = benchRecord(res, { mode, options: opts, date, hardware });
+console.log(JSON.stringify(record, null, 1));
 if (outFile) {
   fs.mkdirSync(path.dirname(path.resolve(outFile)), { recursive: true });
-  fs.writeFileSync(outFile, JSON.stringify(res, null, 1) + '\n');
+  fs.writeFileSync(outFile, JSON.stringify(record, null, 1) + '\n');
 }
 await browser.close();
 srv.close();

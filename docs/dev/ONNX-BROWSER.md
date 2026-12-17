@@ -135,6 +135,8 @@ own time for 15 tiles is about 2 s (below).
 input and 96 x 96 x 9 output voxels), run through the runtime as the page runs it, on the runtime's synthetic data (the
 network's cost does not depend on the content); a tile's time is reading + normalization + the network + readback +
 transfer. Median of 9 tiles (3 x 3) after a one-tile warm-up (4 tiles with threads, 1 on SwiftShader). Files: `bench/onnx_bench_*.json`.
+Like the parity results, each names the hardware it ran on (`hardware`: GPU, WebGPU adapter, CPU type and the CPUs the job
+could use, Slurm partition; `scripts/bench_record.mjs`), never the host.
 
 | where | provider | weights | ms / tile | tiles / s | session (fetch + create, ms) |
 | ----- | -------- | ------- | --------: | --------: | ---------------------------: |

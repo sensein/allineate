@@ -1,8 +1,4 @@
 {
- "date": "2026-12-17T05:08:34.830Z",
- "cpu": "AMD EPYC 9474F 48-Core Processor",
- "gpu": null,
- "mode": "swiftshader",
  "isolate": false,
  "limits": {
   "fp32": {
@@ -31,6 +27,7 @@
     "vendor": "google",
     "architecture": "swiftshader",
     "description": "",
+    "isFallbackAdapter": true,
     "features": [
      "bgra8unorm-storage",
      "chromium-experimental-subgroups",
@@ -226,5 +223,32 @@
    ],
    "seconds": 289
   }
- ]
+ ],
+ "mode": "swiftshader",
+ "options": {
+  "eps": [
+   "webgpu"
+  ],
+  "precisions": [
+   "fp32"
+  ],
+  "patches": [
+   "YO-L4-0035-cortex-0-L4"
+  ]
+ },
+ "date": "2026-12-17T05:08:34.830Z",
+ "hardware": {
+  "gpu": null,
+  "webgpu": {
+   "vendor": "google",
+   "architecture": "swiftshader",
+   "fallback": true
+  },
+  "cpu": {
+   "model": "AMD EPYC 9474F 48-Core Processor",
+   "logical_cpus": 192,
+   "available": 16
+  },
+  "partition": "mit_quicktest"
+ }
 }

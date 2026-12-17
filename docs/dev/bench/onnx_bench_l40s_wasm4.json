@@ -1,21 +1,4 @@
 {
- "mode": "hw",
- "options": {
-  "eps": [
-   "wasm"
-  ],
-  "precisions": [
-   "fp32",
-   "fp16"
-  ],
-  "tiles": 2,
-  "threads": null,
-  "isolate": true,
-  "model": "unet3d_tissue"
- },
- "date": "2026-12-17T05:10:19.605Z",
- "cpu": "INTEL(R) XEON(R) PLATINUM 8562Y+",
- "gpu": "NVIDIA L40S",
  "configs": [
   {
    "ep": "wasm",
@@ -27,6 +10,7 @@
     "vendor": "nvidia",
     "architecture": "lovelace",
     "description": "",
+    "isFallbackAdapter": false,
     "features": [
      "bgra8unorm-storage",
      "chromium-experimental-multi-draw-indirect",
@@ -131,5 +115,34 @@
     }
    ]
   }
- ]
+ ],
+ "mode": "hw",
+ "options": {
+  "eps": [
+   "wasm"
+  ],
+  "precisions": [
+   "fp32",
+   "fp16"
+  ],
+  "tiles": 2,
+  "threads": null,
+  "isolate": true,
+  "model": "unet3d_tissue"
+ },
+ "date": "2026-12-17T05:10:19.605Z",
+ "hardware": {
+  "gpu": "NVIDIA L40S",
+  "webgpu": {
+   "vendor": "nvidia",
+   "architecture": "lovelace",
+   "fallback": false
+  },
+  "cpu": {
+   "model": "INTEL(R) XEON(R) PLATINUM 8562Y+",
+   "logical_cpus": 128,
+   "available": 16
+  },
+  "partition": "mit_normal_gpu"
+ }
 }
