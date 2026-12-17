@@ -50,18 +50,18 @@ the pinned Pyodide path.
 A spike in headless Chromium 131 (section 14) shows that this works with Pyodide 314.0.8 as the site uses it today:
 
 - Python in the sandbox could not reach the page, its storage, its cookies, its globals or its channels, and no network
-  request left the sandbox (213 checks in the final run). The same probes reach their servers when the frame's policy is
-  removed.
+  request left the sandbox (213 checks in the final run). The same probes reach their servers when the frame's policy
+  allows everything.
 - All six demos and the self-test run unchanged, through the unchanged `ng_prelude.py`.
 - Starting takes as long as on the page's thread today (about 2.3-2.7 s first time, 1.9-2.1 s warm, on a fast link).
 - Moving a 64 x 512 x 512 volume in and a label volume out costs within a few milliseconds of today: 20 ms in and 35 ms
   out per 64 MiB array, against 15 ms and 38 ms on the page's thread.
 - An endless loop is stopped in under 1 ms by `worker.terminate()` while the page keeps running; running out of memory
   ends in a Python `MemoryError` and leaves the page alone.
-- One thing needed care: the worker must be a classic `blob:` worker with a two-line shim, because module workers do not
-  start in an opaque-origin frame and Pyodide refuses classic workers without it (section 14.3).
+- One thing needed care: the worker must be a classic `blob:` worker with a two-line shim, because module workers from
+  `blob:` URLs do not start in an opaque-origin frame and Pyodide refuses classic workers without it (section 14.3).
 
-The sections below give the threat, the options, the API, the costs, the spike, a migration plan in five steps, the tests
+The sections below give the threat, the options, the API, the costs, the spike, a step-by-step migration plan, the tests
 to write, and the questions left for the maintainers.
 
 ## 2. What runs today, and the threat
@@ -284,7 +284,7 @@ unknown type never reaches the page).
 | `ready` | `worker`, `versions`, `heapMB` | worker started |
 | `call` | `worker`, `run`, `cid`, `op`, `args` | a capability call (below) |
 | `out`, `err` | `run`, `text` | stdout and stderr, at most 4 KB a message and 1 MB a run (then "output truncated") |
-| `done` | `run`, `ok`, `error`, `ms` | the run ended |
+| `done` | `run`, `ok`, `error`, `ms`, `heapMB` | the run ended |
 | `fill-result` | `cid`, `r0`, `c0`, `h`, `w`, `mask`, `custom` | a stroke's mask |
 | `file` | `id`, `url` | asks for a file under the pinned Pyodide path (section 8) |
 | `violation` | `where`, `directive`, `blocked` | a CSP violation in the frame or a worker, for the panel |
@@ -396,8 +396,8 @@ Notes, each checked in the spike unless marked:
   `importScripts` off right after loading our script: the probe then fails and Pyodide takes its module-worker path, which
   works in a classic worker because `import()` is allowed there. Without the shim, the policy alone (no `data:` in
   `script-src`) also makes the probe fail, with a `script-src-elem` violation for `data`; with the shim there is none.
-- `style-src 'none'`: the frame has no visible content. If #11's "what the person sees" ever needs the frame to show
-  something (it should not), that is a separate decision.
+- `style-src 'none'`: the frame has no visible content. If what the person sees (section 11) ever needs the frame to
+  show something (it should not), that is a separate decision.
 - `<meta>` CSP cannot carry `frame-ancestors`. Another site could frame `sandbox/py.html` without the `sandbox` attribute;
   the origin check of section 5.1 makes it do nothing then. The service worker of #71 could add a
   `Content-Security-Policy: sandbox allow-scripts` header to that file on repeat visits (not checked: whether the service
@@ -415,7 +415,9 @@ Notes, each checked in the spike unless marked:
   worker. The spike measures that restart (section 14.4).
 - **Memory.** A run that asks for more memory than WebAssembly can give gets a `MemoryError` inside Python. In the spike
   that happened after 3.5 GiB, in the worker; the page stayed responsive and the worker kept working (section 14.5).
-  The page does not need its own memory limit for workers; it ends idle ones (section 13).
+  Several workers near that size at once could still exhaust the tab, because in Chromium the frame shares the page's
+  process (section 14.6). So the page caps the number of workers (section 13), each `ready` and `done` reports the
+  worker's heap, and the panel warns when a worker passes 2 GiB. Not tested: several large workers together.
 
 ## 11. What the person sees
 
@@ -445,6 +447,7 @@ Notes, each checked in the spike unless marked:
 | A file fails its integrity check (P2) | Refused; the panel names the file. No fallback to unchecked files. |
 | The browser cannot start a worker in an opaque-origin frame | No Python, with a message. Never a fallback to running code in the page. |
 | The worker dies (out of memory, a WebAssembly trap) | `error` event or no `done`: "Python stopped unexpectedly"; the next run starts a fresh worker. |
+| Workers together use more memory than the tab has | The tab can crash, page included, since the frame shares its process in Chromium. The cap on workers and the heap warning (section 10) make this unlikely; not tested. |
 | The frame stops answering | The page removes it after one second and makes a new one on the next run. |
 | The frame navigates | A second `load` event: the page drops the frame and its port. |
 | A cached frame or worker of another protocol version | `hello.v` or `ready.versions` mismatch: refused, and the frame is reloaded with a versioned URL (`py.html?v=<build>`). |
@@ -501,8 +504,8 @@ ways of starting a worker (section 14.3). Firefox and WebKit were not tested (se
 
 ### 14.2 Results: isolation
 
-Every probe below was refused in `cdn`, `feed` and `feedh`, in every run (`feed` ran in the third only). No request from the sandbox reached the
-other host or the echo route.
+Every probe below was refused in `cdn`, `feed` and `feedh`, in every run (`feed` ran in the third only). No request from
+the sandbox reached the other host or the echo route.
 
 | From | Probe | In the sandbox | Under the `open` control |
 |---|---|---|---|
@@ -524,7 +527,7 @@ other host or the echo route.
 | Python | `ng.segmentation` before any `read`, with `float64` labels, with a wrong shape, with a bidi character in the name; `ng.annotations` with `NaN` or outside the view | refused by the page, with its reason raised as a Python exception | same |
 | Python | a valid `ng.segmentation` | accepted, layer written | same |
 
-In the `open` row, "same" means the refusal does not come from the policy but from the opaque origin, the worker or the
+In the last column, "same" means the refusal does not come from the policy but from the opaque origin, the worker or the
 page's checks. One probe proved nothing: `pyodide.loadPackage(<wheel URL with a query>)` was refused by Pyodide itself
 ("not a valid package name or URL") before any request; the `fetch` and `micropip` probes cover that path.
 
@@ -578,9 +581,9 @@ machines, in parentheses):
 
 Starting in the sandbox takes as long as starting on the page's thread, within the noise between runs. Most of a warm
 start is Pyodide's own initialization (about 1.2 s), loading the numpy package (0.3 s) and importing it in the prelude
-(0.35 s). The download is about 9.2 MB on the
-wire: `python_stdlib.zip` 2.5 MB, `pyodide.asm.wasm` 3.4 MB, the numpy wheel 2.9 MB, `pyodide.asm.mjs` 262 KB,
-`pyodide-lock.json` 25 KB, `pyodide.mjs` 7.5 KB. The heap is 43 MB after start and about 190 MB after the benchmark below.
+(0.35 s). The download is about 9.2 MB on the wire: `python_stdlib.zip` 2.5 MB, `pyodide.asm.wasm` 3.4 MB, the numpy
+wheel 2.9 MB, `pyodide.asm.mjs` 262 KB, `pyodide-lock.json` 25 KB, `pyodide.mjs` 7.5 KB. The heap is 43 MB after start
+and about 190 MB after the benchmark below.
 
 The browser's HTTP cache was **shared** across sandbox frames in this Chromium: a new worker in the same frame, a new frame
 in the same page, and a second page in the same browser context all fetched Pyodide's files with a transfer size of 0.
@@ -681,8 +684,8 @@ Unit tests (Vitest, `packages/runtime`), for the checks of section 6, one case p
 End-to-end (Playwright, `demo/test/py_sandbox_test.mjs`, in CI next to the existing tests):
 
 - the frame's origin is `null`, and `py.html` opened directly or framed without `sandbox` does nothing;
-- each probe of section 14.2 is refused inside the sandbox: the page, its storage and globals, cookies, `fetch`, `WebSocket`,
-  `new Worker`, `micropip` from PyPI; and a local "other host" receives no request;
+- each probe of section 14.2 is refused inside the sandbox: the page, its storage and globals, cookies, `fetch`,
+  `WebSocket`, `new Worker`, `micropip` from PyPI; and a local "other host" receives no request;
 - every demo and the self-test pass in the sandbox (`py_demos_test.mjs` and `smoke_test.mjs` with the sandbox on, step 1;
   by default, step 2);
 - a shared link with a Python layer regenerates its layer from the saved view after approval, and does not before
@@ -697,7 +700,8 @@ End-to-end (Playwright, `demo/test/py_sandbox_test.mjs`, in CI next to the exist
 - a link worker cannot change the `own` worker: link code sets a module global; the person's next run does not see it.
 
 Policy tests (with #71): read the `<meta>` policy of `demo/sandbox/py.html` and fail on `'unsafe-eval'`, `'unsafe-inline'`,
-a `connect-src` other than `'none'` (P2) or the pinned path (P1), or a script source broader than the pinned paths.
+a missing `default-src 'none'`, a `connect-src` other than `'none'` (P2) or the pinned path (P1), or a `script-src` source
+other than the sandbox's own path (or `'self'`), `blob:` (P2), the pinned Pyodide path (P1) and `'wasm-unsafe-eval'`.
 
 ## 17. Open questions for the maintainers
 
