@@ -9,7 +9,8 @@
 #     so opening a shared link or editing the layer list could silently lose a layer (in the tests, the image layer).
 #   no-eval.patch (issue #94): the pinned source makes code from strings (new Function), which the site's Content Security
 #     Policy refuses. The build also stops if the patched code does not give the same bytes as the generated code
-#     (scripts/neuroglancer/no_eval_test.mjs).
+#     (scripts/neuroglancer/no_eval_test.mjs), or if a built chunk still calls Function( or eval( outside the known
+#     fallbacks (scripts/check_ng_eval.mjs).
 # $NG_SRC is a build checkout: an earlier run's patches and untracked files in it are discarded.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; PIN="${NG_COMMIT:-547848a}"; SRC="${NG_SRC:-$ROOT/build/ng-src}"
@@ -26,4 +27,5 @@ done
 (cd "$SRC" && npm ci --no-audit --no-fund --loglevel=error)
 node "$ROOT/scripts/neuroglancer/no_eval_test.mjs" "$SRC"
 (cd "$SRC" && npm run build -- --output "$OUT")
+node "$ROOT/scripts/check_ng_eval.mjs" "$OUT"
 echo "built neuroglancer $PIN with ${PATCHES[*]} -> $OUT"
