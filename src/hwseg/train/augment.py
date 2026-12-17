@@ -1,9 +1,9 @@
 """Augmentation hooks (numpy only). Each augmentation is ``fn(x, rng, spacing_um, **params) -> x`` on a float32
-(z, y, x) patch of the model input, i.e. log-intensity after the dataset's normalisation; ``spacing_um`` is the
+(z, y, x) patch of the model input, i.e. log-intensity after the dataset's normalization; ``spacing_um`` is the
 (z, y, x) voxel size, so blur and resolution changes are physical, not per-voxel (voxels are anisotropic: y is ~1.4x
 z and x in DANDI 000108).
 
-**Intensity units.** Augmentations run after normalisation, so additive intensity parameters (``contrast.shift``,
+**Intensity units.** Augmentations run after normalization, so additive intensity parameters (``contrast.shift``,
 ``noise.sigma`` and ``noise.floor``, ``bias.sigma``: ``LOG_PARAMS``) are in units of the model input: with
 ``data.norm: acquisition`` one unit is the acquisition's robust scale (0.29-1.32 log units over the training
 acquisitions, median 0.61), with ``data.norm: view`` it is the view's p01-p99 range. With ``data.intensity_units: log``
@@ -91,7 +91,7 @@ def noise(x, rng, spacing_um, sigma=(0.0, 0.1), ref_voxel_um=0.0, per_level=1.7,
     ``per_level`` for every doubling of the voxel size (the zoom survey measured noise 0.06-0.40 log units at 4x level 0,
     0.012-0.08 at level 3, 0.011-0.05 at level 6: about 1.7x per level, then a floor), never below ``floor`` and at
     most 2x ``sigma`` on finer voxels. ``shot`` scales the std per voxel by exp(-d / 2), d being the log-intensity
-    relative to the acquisition's tissue median (``log_scale`` x the normalised value), clipped to [0.5, 4]: darker
+    relative to the acquisition's tissue median (``log_scale`` x the normalized value), clipped to [0.5, 4]: darker
     voxels (background, sulci) are noisier, as for Poisson counts."""
     s = _u(rng, sigma)
     if ref_voxel_um and ref_voxel_um > 0:

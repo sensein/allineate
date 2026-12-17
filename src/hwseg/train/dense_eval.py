@@ -237,8 +237,8 @@ def _dice(a, b):
 
 
 CONTRAST_NOTE = ("agreement of predictions with themselves after the perturbation (no labels); count ratio = median "
-                 "perturbed / unperturbed nuclei count. Perturbations act on the normalised view. ")
-CONTRAST_NOTE_INSTANCE = ("scale_* multiplies the normalised view, which unet3d's first instance norm removes exactly "
+                 "perturbed / unperturbed nuclei count. Perturbations act on the normalized view. ")
+CONTRAST_NOTE_INSTANCE = ("scale_* multiplies the normalized view, which unet3d's first instance norm removes exactly "
                           "(zero padding stays zero): agreement there is by construction, not learned. shift_* is removed "
                           "by instance norm except near the borders (zero padding).")
 CONTRAST_NOTE_BATCH = ("model.norm is batch (fixed running statistics at inference), so scale_* and shift_* reach the "
@@ -360,7 +360,7 @@ def tile_consistency(net, ds, device, amp=None, max_views=40, tile=(16, 64, 64))
             "tissue_prob_mean_abs_diff": float(np.mean(mad)) if mad else None,
             "nuclei_fg_dice": float(np.mean(nd)) if nd else None, "n_nuclei_tiles": len(nd),
             "note": "tile prediction vs whole-view prediction on the same voxels (no labels); with instance norm the "
-                    "tile's own statistics normalise it, with batch norm only the receptive field and padding differ"}
+                    "tile's own statistics normalize it, with batch norm only the receptive field and padding differ"}
 
 
 def report(net, ds, device, amp=None, max_views=0):

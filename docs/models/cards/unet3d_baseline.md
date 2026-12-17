@@ -301,7 +301,7 @@ The export uses opset 18 and the dynamo exporter, with symbolic batch and z/y/x 
 `ConvTranspose`, so this form is the one the browser can run (found by the #13 design probe). The graph's ops are Conv,
 InstanceNormalization, LeakyRelu, Reshape, Transpose, Concat and Gemm, plus shape, reduction and elementwise ops. WebGPU runs the fp16 file only
 with the `shader-f16` feature. The ONNX metadata carries the normalization, the nuclei range, the training data and the
-proposed licence.
+proposed license.
 
 Parity against the PyTorch model (ONNX Runtime 1.32, CPU) for `unet3d-inlog`, largest difference over the four outputs
 and over five inputs per size (public-sample planes at levels 0, 2, 4 and 6, normalized as the model expects, plus one

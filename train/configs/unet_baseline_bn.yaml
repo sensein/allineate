@@ -1,5 +1,5 @@
 # 3-D U-Net baseline with batch norm (issue #12, review of PR #47): unet_baseline.yaml with model.norm: batch, so the
-# absolute level after per-acquisition normalisation reaches the heads and predictions do not depend on the rest of the
+# absolute level after per-acquisition normalization reaches the heads and predictions do not depend on the rest of the
 # tile. It fits the rule-made labels worse on the held-out subject (tissue, nuclei) and better on the cls head; see the
 # model card (docs/models/cards/unet3d_baseline.md). Kept so those runs stay reproducible (hash 67f7edab5fbd).
 seed: 12

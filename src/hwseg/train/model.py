@@ -84,7 +84,7 @@ NORMS = ("instance", "batch")
 
 def norm_layer(kind, c):
     """``instance``: per-sample statistics over the tile (nnU-Net's default). It removes each channel's tile mean and
-    scale, so the absolute input level (kept by per-acquisition normalisation) reaches the output only through
+    scale, so the absolute input level (kept by per-acquisition normalization) reaches the output only through
     zero-padding effects at the tile borders, and a tile that is all tissue looks like one that is all background.
     ``batch``: batch statistics while training, running statistics at inference: a fixed per-voxel affine map at
     inference, so the absolute level survives and a voxel's output does not depend on the rest of the tile."""

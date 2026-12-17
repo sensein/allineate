@@ -192,8 +192,8 @@ def set_metadata(path, meta: dict):
 
 
 def sample_views(norm, sizes, path=PUBLIC_SAMPLE, levels=(0, 2, 4, 6)):
-    """Real normalised inputs for the parity check: middle planes of the bank's public sample (uint8 with their range in
-    log units; one per stain x tissue x level, no data download), mapped back to log(I+1), normalised as the run's
+    """Real normalized inputs for the parity check: middle planes of the bank's public sample (uint8 with their range in
+    log units; one per stain x tissue x level, no data download), mapped back to log(I+1), normalized as the run's
     ``data.norm`` (view: the row's p01/p99; acquisition: the row's median and ``MEDIAN_ACQ_SCALE``, a stand-in for the
     acquisition's statistics, which need the slab's coarse views), repeated along z and edge-padded or cropped to
     each size. One view per level in ``levels`` (cortex first). Returns {size: [(view_id, x (1, 1, z, y, x),
@@ -296,7 +296,7 @@ def export_run(rdir, out=None, sizes=((16, 64, 64), (16, 128, 128)), opset=18, t
               "inputs": ["x", "spacing"] if net.spacing_input else ["x"], "outputs": output_names(net.heads),
               "metadata": meta, "parity_tolerance": tol,
               "parity_inputs": "worst over the bank's public-sample middle planes (one per listed level, repeated along "
-                               "z, normalised as data.norm; acquisition norm uses the view median and the median "
+                               "z, normalized as data.norm; acquisition norm uses the view median and the median "
                                f"acquisition scale {MEDIAN_ACQ_SCALE}) and one fixed random patch", "files": {}}
     bad = []
     for p in (f32, f16):
