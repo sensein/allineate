@@ -170,7 +170,7 @@ export async function runJob(job: JobDescription, backend: Backend, o: RunOption
         const [by0, by1, bx0, bx1] = b.tile.core;
         const d = decodeChannels(prep.decode ?? { kind: 'threshold' }, b.data, [planes, by1 - by0, bx1 - bx0]);
         blocks.push({ x0: bx0, x1: bx1, y0: by0, y1: by1, z0: zA2, z1: zA2 + planes, lab: offsetIds(d.lab, d.n ? idBase : 0) });
-        // objects found in the core (core-local voxels) whose centre lies in the job's slab, in level coordinates
+        // objects found in the core (core-local voxels) whose center lies in the job's slab, in level coordinates
         for (const c of d.objs)
           if (zA2 + c.z >= zA - 0.5 && zA2 + c.z < zB - 0.5) comps.push({ ...c, x: bx0 + c.x, y: by0 + c.y, z: zA2 + c.z });
         idBase += d.n;

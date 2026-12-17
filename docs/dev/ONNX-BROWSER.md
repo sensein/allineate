@@ -43,7 +43,7 @@ look unintended (worth a look in issue #12); the port follows the reference.
 
 ## Weights: where they come from
 
-Hosting the weights is a maintainer decision (licence: CC-BY-4.0 proposed in the model card, not confirmed). Until then
+Hosting the weights is a maintainer decision (license: CC-BY-4.0 proposed in the model card, not confirmed). Until then
 the location is configurable and nothing is fetched from a third party by default:
 
 - default: `models/weights/<name>` on the site itself (the deployed site has no weights there: the entries then say
@@ -185,7 +185,7 @@ build in CI.
 
 ## Not done / open
 
-- Hosting the weights (and confirming their licence): maintainers.
+- Hosting the weights (and confirming their license): maintainers.
 - Gates: the entries stay experimental until the acceptance gates run on them; labels are weak (see the #12 card).
 - Lower-end and integrated GPUs, laptops and other browsers are not measured; fp16 on WebGPU with `shader-f16` is not
   measured (no such adapter here).
