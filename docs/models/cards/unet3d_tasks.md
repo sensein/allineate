@@ -17,11 +17,11 @@ here. One card covers the four heads, with a section per head.
 | architecture | `hwseg.train.model.UNet3D`, width 16, 5 stages, instance norm, one 1x1x1 convolution per head (5.55 M parameters) |
 | input | 1 channel (z, y, x), any multiple of (4, 16, 16), normalized per acquisition as #12 |
 | outputs (ONNX) | `tissue_prob`, `nuclei_prob`, `nuclei_dist`, `vessels_prob`, `tissue_sulci_prob` (3 channels: exterior, sulcus or hole, tissue), `wm_prob`, `depth`, `cls_prob` |
-| trained zoom | snapshot-bank levels 0-6 (in-plane voxels from 0.34 um and about 2.3 um up to about 146 um) |
+| trained zoom | snapshot-bank levels 0-6 (in-plane voxels from 0.34 um (15x) and 2.3 um (3.6x) at level 0 up to 164 um at level 6) |
 | valid range | see each head; outside a head's rule range the head had zero loss weight and its output is untrained |
 | training data | DANDI:000108 (CC-BY-4.0), snapshot bank v1, train split only (2940 views); slab-context maps of the same acquisitions |
 | labels | rule-made weak labels only (source `program`, weight 0.1); no human labels |
-| licence | weights: **not decided** (as #12: CC-BY-4.0 proposed, with attribution to DANDI:000108) |
+| license | weights: **not decided** (as #12: CC-BY-4.0 proposed, with attribution to DANDI:000108) |
 | files | not hosted; on ORCD only, see [Files](#files) |
 
 ## Why slab context
@@ -32,8 +32,8 @@ measure the distance to the edge of the tile, not to the pia. Here the region ru
 whole slab at about 40 um (`hwseg.train.context`, built by `scripts/slab_context.py`), and every view, at any level,
 reads its targets from those maps through its physical coordinates (the bank's origin and voxel size). The maps of
 all 36 bank acquisitions were streamed from DANDI (12-60 s each on 4 CPUs; job array 33365663, rules re-applied
-by 33369920). For every acquisition the maps line up with the bank's own views at the context level: the bank view and
-the same box cut from the streamed slab are identical (max abs difference 0.0; 14 bank views checked per training
+by 33369920). For every acquisition the maps line up with the bank's own views at the context level: the bank
+view and the same box cut from the streamed slab are identical (max abs difference 0.0; 14 bank views checked per training
 acquisition, 7 per held-out one).
 
 ## Training data and labels
@@ -75,6 +75,7 @@ this branch (now `b2f1b51` and `429d3e6`): the rebase onto #12's final commit ch
 run records and spelling, not the training or evaluation code. One earlier submission was refused by the allocation
 guard (an L40S node), and earlier queued submissions were cancelled before they started (the branch was rebased; a
 300-step run became redundant).
+
 The job is CPU-bound: the vessel filter (about 1 s per LEC/CD31 view) and the context resampling run in the main
 process before the workers fork, and evaluation recomputes every held-out view's targets.
 
@@ -147,7 +148,7 @@ The `cls` head's balanced accuracy is 0.388 / 0.279 (chance 0.143; #12: 0.333-0.
    illumination gradient moves the split: in the held-out MITU01 156 NN slab cortex is found along the left border
    but most of the right half is called white matter. In the held-out SChmi53 YO slab the brightness drifts between
    planes, so the cortex class is a wide ribbon in one plane and a thin rim in another. Light-sheet stripes and
-   strip seams are visible at levels 5-6 and are not modelled. A per-plane high-pass (4-6 mm) before the split fixed
+   strip seams are visible at levels 5-6 and are not modeled. A per-plane high-pass (4-6 mm) before the split fixed
    the NN slab but broke white matter into islands in a YO slab, so it was not adopted.
 5. **The bank's strata name cortex and white matter the other way round** (Training data and labels). The `cls`
    head and any analysis by stratum inherit this.
@@ -172,10 +173,10 @@ over the outputs:
 | `unet3d.onnx` | 4e-6 | 2.0e-5 | 2.3e-3 | >= 0.99992 |
 | `unet3d.fp16.onnx` | 2.4e-3 | 2.2e-3 | 4.5e-3 | >= 0.99983 |
 
-Both are within #12's enforced tolerance (`parity_ok`). The metadata adds each task head's valid range, the
-class order of `tissue_sulci_prob` and the meaning of `wm_prob` and `depth` (`hwseg.train.export.task_metadata`). The browser path (#15) has not run this model. The region
-heads need no slab context at inference (the context only made the training targets), but their fine-level output
-is what the failure cases describe.
+Both are within #12's enforced tolerance (`parity_ok`). The metadata adds each task head's valid range, the class
+order of `tissue_sulci_prob` and the meaning of `wm_prob` and `depth` (`hwseg.train.export.task_metadata`). The
+browser path (#15) has not run this model. The region heads need no slab context at inference (the context only made
+the training targets), but their fine-level output is what the failure cases describe.
 
 ## Files
 
@@ -191,18 +192,18 @@ The slab-context store the run trained with (`$HWSEG_WORK/slab-context/v1`, 36 a
 depth maps) has index sha256 `6c0d28f0102807e8b51073ebb093943f4d98eff1ab1fc0899a930a0975679153`, recorded in
 `run.json`.
 
-## Licence
+## License
 
 As #12: the training data are DANDI:000108, "Light sheet imaging of the human brain", by Kamentsky L, Marx S, Park J,
 Su-Arcaro C, Moukheiber M, Zhao V, et al. (2023), DANDI archive, <https://dandiarchive.org/dandiset/000108>,
-CC-BY-4.0. The weights' licence and hosting are for the maintainers to decide.
+CC-BY-4.0. The weights' license and hosting are for the maintainers to decide.
 
 ## Limits
 
 - **No ground truth.** Not validated against human labels; agreement with the rules inherits the rules' errors.
-- **Vessels: the rule is a stand-in.** Tuned by eye and by foreground fraction on a handful of views. On MITU01 LEC it
-  marks almost nothing below level 3, so on the held-out splits (LEC only) the head is compared with a rule that is
-  mostly empty.
+- **Vessels: the rule is a stand-in.** Tuned by eye and by foreground fraction on a handful of views. On the MITU01
+  LEC views of the training split it marks almost nothing below level 3 (median under 0.1% of tissue), and on the
+  held-out LEC views 0.1-0.6%, so the head is compared with a sparse rule that misses dark-lumen vessels.
 - **Regions: one global threshold per slab.** Slab-scale illumination gradients move the cortex/white-matter split
   (see failure cases). A per-plane high-pass before the split fixed one held-out slab and made others worse (white
   matter broken into islands), so it was not adopted.
