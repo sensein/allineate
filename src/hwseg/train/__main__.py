@@ -16,7 +16,7 @@ def main(argv=None):
     ap.add_argument("overrides", nargs="*", help="key.sub=value (value parsed as YAML)")
     ap.add_argument("--print-config", action="store_true", help="print the resolved config and its hash, then exit")
     ap.add_argument("--run-dir", action="store_true", help="print the run directory, then exit")
-    a = ap.parse_args(argv)
+    a = ap.parse_intermixed_args(argv)            # options after the overrides: parse_args refuses them on Python 3.11
     cfg = C.load_config(a.config, a.overrides)
     if a.run_dir:
         print(C.run_dir(cfg))

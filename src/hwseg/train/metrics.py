@@ -70,3 +70,26 @@ def classification_report(y_true, y_pred, proba=None, names=None):
         out["macro_pr_auc"] = float(np.mean(aps)) if aps else float("nan")
         out["macro_pr_auc_floor"] = float(np.mean([per[nm]["prevalence"] for nm, p in zip(names, present) if p]))
     return out
+
+
+def bootstrap_classification(y_true, proba, n_boot=1000, seed=0):
+    """95% percentile intervals of balanced accuracy, MCC and macro PR-AUC (over the classes present in each draw),
+    resampling rows with replacement. Each row is one view, so this is a view-level bootstrap."""
+    y, p = np.asarray(y_true, int), np.asarray(proba, float)
+    n, k = len(y), p.shape[1] if p.ndim == 2 else 0
+    if n == 0:
+        return {}
+    pred, rng = p.argmax(1), np.random.default_rng(seed)
+    ba, mc, ap = [], [], []
+    for _ in range(n_boot):
+        i = rng.integers(0, n, n)
+        cm = confusion(y[i], pred[i], k)
+        sup = cm.sum(1)
+        pres = np.flatnonzero(sup)
+        ba.append(float(np.mean(np.diag(cm)[pres] / sup[pres])))
+        mc.append(mcc_multiclass(cm))
+        ap.append(float(np.mean([average_precision(y[i] == c, p[i, c]) for c in pres])))
+
+    def ci(v):
+        return [float(np.percentile(v, 2.5)), float(np.percentile(v, 97.5))]
+    return {"n_boot": n_boot, "unit": "view", "balanced_accuracy": ci(ba), "mcc": ci(mc), "macro_pr_auc": ci(ap)}

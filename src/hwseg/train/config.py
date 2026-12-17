@@ -9,12 +9,20 @@ from __future__ import annotations
 
 import copy
 import hashlib
-import inspect
 import json
 import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
+
+# Parameters of each model in hwseg.train.model.MODELS (kept in step with the constructors; a test checks). Setting
+# model.name to another model starts that section from the new model's defaults instead of merging into the old one.
+MODEL_DEFAULTS: dict = {
+    "tiny3d": {"width": 16, "depth": 3, "spacing_input": True},
+    "unet3d": {"width": 16, "depth": 5, "max_width": 256, "spacing_input": False, "heads": ["cls", "tissue", "nuclei"],
+               "strides": [],                 # []: nnU-Net pooling plan from data.patch (hwseg.train.model.pool_plan)
+               "norm": "instance"},           # instance | batch (keeps the absolute input level; model.norm_layer)
+}
 
 DEFAULTS: dict = {
     "seed": 0,
@@ -39,10 +47,23 @@ DEFAULTS: dict = {
         "zarr_acquisitions": 2,               # number of train acquisitions to stream from
         "zarr_min_coverage": 0.2,             # resample a box until this fraction of voxels has data
         "zarr_cache_dir": "",                 # optional capped chunk cache (see hwseg.data.StreamedZarr)
+        # dense targets (issue #12, bank only; hwseg.train.targets): rule-made weak labels of source "program"
+        "dense": [],                          # any of tissue, nuclei; each needs the model head of the same name
+        "norm": "view",                       # view: the view's p01/p99; acquisition: per-slab tissue median and scale
+        "nuclei_stains": ["YO", "NN"],        # where the interim nuclei rule is valid (elsewhere weight 0)
+        "nuclei_max_voxel_um": 5.25,          # in-plane voxel limit for nuclei targets (4x levels 0-1, 15x 0-3)
+        "tissue_sigma_um": 50.0,              # smoothing of the tissue rule
+        "nuclei_rule": {},                    # overrides of hwseg.train.targets.NUCLEI_DEFAULTS (e.g. kappa)
+        "intensity_units": "normalized",      # units of intensity augmentation parameters: normalized | log (log(I+1),
+                                              # converted per acquisition by its robust scale; needs norm=acquisition)
+        "target_cache": 128,                  # views whose targets each worker keeps; -1: all, computed before the workers fork
     },
     "augment": [],                            # list of {name, p, ...params}; see hwseg.train.augment.AUGMENTATIONS
-    "model": {"name": "tiny3d", "width": 16, "depth": 3, "spacing_input": True},
-    "loss": {"class_weights": "none"},        # none | balanced (inverse train prevalence)
+    "model": {"name": "tiny3d", **MODEL_DEFAULTS["tiny3d"]},
+    "loss": {"class_weights": "none",        # none | balanced (inverse train prevalence)
+             "head_weights": {},              # multipliers per loss term: cls, tissue, nuclei, dist (default 1)
+             "dice": True,                    # add a soft Dice term to the dense foreground losses (as nnU-Net)
+             "source_weights": {}},           # overrides of PseudoLabelPolicy.source_weight (human, pseudo, program...)
     "optim": {"lr": 1e-3, "weight_decay": 1e-4, "warmup_steps": 0, "schedule": "constant"},  # or cosine
     "train": {
         "steps": 100,
@@ -69,6 +90,19 @@ UNHASHED_KEYS = {"data": ("bank_dir", "manifest", "splits", "sha256sums", "asset
              "train": ("num_workers", "log_every", "stop_after_steps")}
 
 
+# Keys added after run identities existed (issue #12). At these defaults they leave the hash out, so configs written
+# before them (e.g. smoke.yaml) keep their hash and run directory; any other value enters the hash as usual.
+COMPAT_DEFAULTS = {"data": {"dense": [], "norm": "view", "nuclei_stains": ["YO", "NN"], "nuclei_max_voxel_um": 5.25,
+                            "tissue_sigma_um": 50.0, "nuclei_rule": {}},
+                   "loss": {"head_weights": {}, "dice": True, "source_weights": {}}}
+UNHASHED_KEYS["data"] = (*UNHASHED_KEYS["data"], "target_cache")
+COMPAT_DEFAULTS["data"]["intensity_units"] = "normalized"           # review of PR #47 (issue #12)
+COMPAT_DEFAULTS["model"] = {"norm": "instance"}
+DENSE = ("tissue", "nuclei")
+FREE_DICTS = {"loss.head_weights", "loss.source_weights", "data.nuclei_rule"}
+LOSS_TERMS = ("cls", "tissue", "nuclei", "dist")
+
+
 class ConfigError(ValueError):
     pass
 
@@ -76,9 +110,18 @@ class ConfigError(ValueError):
 def _merge(base: dict, over: dict, where: str = "") -> dict:
     out = copy.deepcopy(base)
     for k, v in (over or {}).items():
+        if where == "" and k == "model" and isinstance(v, dict) and v.get("name", base[k]["name"]) != base[k]["name"]:
+            if v["name"] not in MODEL_DEFAULTS:
+                raise ConfigError(f"model.name must be one of {sorted(MODEL_DEFAULTS)}, not {v['name']!r}")
+            out[k] = _merge({"name": v["name"], **MODEL_DEFAULTS[v["name"]]}, v, "model.")
+            continue
         if k not in base:
             raise ConfigError(f"unknown config key {where + k!r}")
-        if isinstance(base[k], dict) and isinstance(v, dict):
+        if where + k in FREE_DICTS:                           # free-form keys: replaced whole, checked in validate()
+            if not isinstance(v, dict):
+                raise ConfigError(f"{where + k} must be a mapping")
+            out[k] = copy.deepcopy(v)
+        elif isinstance(base[k], dict) and isinstance(v, dict):
             out[k] = _merge(base[k], v, where + k + ".")
         else:
             out[k] = copy.deepcopy(v)
@@ -123,7 +166,7 @@ def load_config(path: str | os.PathLike | None = None, overrides=(), expand: boo
 
 
 def validate(cfg: dict) -> None:
-    from .augment import AUGMENTATIONS
+    from .augment import AUGMENTATIONS, params_of
     d, t = cfg["data"], cfg["train"]
     if d["kind"] not in ("bank", "zarr"):
         raise ConfigError(f"data.kind must be bank or zarr, not {d['kind']!r}")
@@ -141,17 +184,51 @@ def validate(cfg: dict) -> None:
     for a in cfg["augment"]:
         if not isinstance(a, dict) or a.get("name") not in AUGMENTATIONS:
             raise ConfigError(f"augment entry {a!r}: name must be one of {sorted(AUGMENTATIONS)}")
-        allowed = set(list(inspect.signature(AUGMENTATIONS[a["name"]]).parameters)[3:]) | {"name", "p"}
+        allowed = set(params_of(a["name"])) | {"name", "p"}
         if set(a) - allowed:
             raise ConfigError(f"augment {a['name']}: unknown parameter(s) {sorted(set(a) - allowed)}; "
                               f"allowed {sorted(allowed)}")
-    known_models = {"tiny3d": ("width", "depth", "spacing_input")}  # kept in step with hwseg.train.model.MODELS
     m = cfg["model"]
-    if m.get("name") not in known_models:
-        raise ConfigError(f"model.name must be one of {sorted(known_models)}")
-    extra = set(m) - {"name", *known_models[m["name"]]}
+    if m.get("name") not in MODEL_DEFAULTS:
+        raise ConfigError(f"model.name must be one of {sorted(MODEL_DEFAULTS)}")
+    extra = set(m) - {"name", *MODEL_DEFAULTS[m["name"]]}
     if extra:
         raise ConfigError(f"model {m['name']}: unknown parameter(s) {sorted(extra)}")
+    if m["name"] == "unet3d":
+        bad = [h for h in m["heads"] if h not in ("cls", "tissue", "nuclei")]
+        if bad or not m["heads"]:
+            raise ConfigError(f"model.heads {m['heads']}: a non-empty subset of cls, tissue, nuclei")
+        if any(len(s) != 3 for s in m["strides"]):
+            raise ConfigError("model.strides: a list of [z, y, x] strides, or [] for the automatic plan")
+        if m["norm"] not in ("instance", "batch"):
+            raise ConfigError("model.norm must be instance or batch")
+    bad = [k for k in d["dense"] if k not in DENSE]
+    if bad:
+        raise ConfigError(f"data.dense {bad}: choose from {list(DENSE)}")
+    if d["norm"] not in ("view", "acquisition"):
+        raise ConfigError("data.norm must be view or acquisition")
+    if d["intensity_units"] not in ("normalized", "log"):
+        raise ConfigError("data.intensity_units must be normalized or log")
+    if d["intensity_units"] == "log" and d["norm"] != "acquisition":
+        raise ConfigError("data.intensity_units=log converts with the acquisition's robust scale: needs data.norm=acquisition")
+    if (d["dense"] or d["norm"] == "acquisition") and d["kind"] != "bank":
+        raise ConfigError("data.dense and data.norm=acquisition need data.kind=bank")
+    heads = set(m["heads"]) if m["name"] == "unet3d" else {"cls"}
+    if set(d["dense"]) != heads - {"cls"}:
+        raise ConfigError(f"data.dense {d['dense']} must match the model's dense heads {sorted(heads - {'cls'})}")
+    if m["name"] == "unet3d" and "cls" in heads and d["task"] == "none":
+        raise ConfigError("model head cls needs data.task=tissue (or drop cls from model.heads)")
+    from ..labels import PseudoLabelPolicy
+    bad = [k for k in cfg["loss"]["head_weights"] if k not in LOSS_TERMS]
+    if bad:
+        raise ConfigError(f"loss.head_weights {bad}: terms are {list(LOSS_TERMS)}")
+    bad = [k for k in cfg["loss"]["source_weights"] if k not in PseudoLabelPolicy().source_weight]
+    if bad:
+        raise ConfigError(f"loss.source_weights {bad}: sources are {sorted(PseudoLabelPolicy().source_weight)}")
+    from .targets import NUCLEI_DEFAULTS
+    bad = [k for k in d["nuclei_rule"] if k not in NUCLEI_DEFAULTS]
+    if bad:
+        raise ConfigError(f"data.nuclei_rule {bad}: parameters are {sorted(NUCLEI_DEFAULTS)}")
     if cfg["loss"]["class_weights"] not in ("none", "balanced"):
         raise ConfigError("loss.class_weights must be none or balanced")
     if cfg["optim"]["schedule"] not in ("constant", "cosine"):
@@ -172,6 +249,10 @@ def hashed_view(cfg: dict) -> dict:
     for sec, keys in UNHASHED_KEYS.items():
         for k in keys:
             out.get(sec, {}).pop(k, None)
+    for sec, kv in COMPAT_DEFAULTS.items():
+        for k, default in kv.items():
+            if sec in out and k in out[sec] and out[sec][k] == default:
+                del out[sec][k]
     return out
 
 
