@@ -118,9 +118,9 @@ export function inViewerSpace(spec: LayerSpec, dims: Dimensions | undefined): La
   return { ...spec, source: { ...(typeof s === 'object' ? s : {}), url, transform: { outputDimensions: dims } } };
 }
 
-const SEG_ID = /(virtual\/seg\/[A-Za-z0-9_-]+)(\.[a-z0-9]+)?/;
+const SEG_ID = /(virtual\/(?:[0-9a-f]{32}\/)?seg\/[A-Za-z0-9_-]+)(\.[a-z0-9]+)?/;
 /**
- * Give the virtual segmentation layers a fresh source URL (`virtual/seg/<id>.<stamp>`) so Neuroglancer fetches them again;
+ * Give the virtual segmentation layers a fresh source URL (`virtual/<token>/seg/<id>.<stamp>`) so Neuroglancer fetches them again;
  * `only` limits it to one volume id. Returns the new list and how many layers changed.
  */
 export function restampSegSources(
@@ -132,7 +132,7 @@ export function restampSegSources(
   const out = layers.map((l) => {
     if (l.type !== 'segmentation') return l;
     const u = layerSourceUrl(l);
-    if (!u || !/virtual\/seg\//.test(u) || (only && !u.includes(only))) return l;
+    if (!u || !/virtual\/(?:[0-9a-f]{32}\/)?seg\//.test(u) || (only && !u.includes(only))) return l;
     if (Array.isArray(l.source)) return l; // virtual volumes are single-source layers; leave anything else alone (not counted)
     const nu = u.replace(SEG_ID, '$1.' + stamp);
     n++;
@@ -154,7 +154,7 @@ export function imageSource(layers: readonly LayerSpec[] | undefined): ImageSour
   const L = (layers ?? []).find((l) => l.type === 'image');
   if (!L) throw new Error('no image layer');
   const txt = JSON.stringify(L.source);
-  const v = txt.match(/virtual\/slab\/([0-9a-f+-]+)(~s)?/);
+  const v = txt.match(/virtual\/(?:[0-9a-f]{32}\/)?slab\/([0-9a-f+-]+)(~s)?/);
   // key order matters: the object is part of the run parameters encoded in segmentation volume ids
   if (v) return { ids: (v[1] ?? '').split('+'), virtual: true, seams: !!v[2] };
   const ids = [...new Set([...txt.matchAll(/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f-]{36})/g)].map((m) => m[1] ?? ''))];

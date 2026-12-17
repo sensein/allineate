@@ -1,17 +1,16 @@
-// Service worker (built into demo/sw.js, served from the site root). Answers `virtual/<slab|seg>/<id>/<path>` requests
-// (Neuroglancer `precomputed` info and chunks) by asking the open page that owns the volume to compute them: no network,
-// no server. Routing and error handling are in router.ts; this file only wires the worker events.
+// Service worker (built into demo/sw.js, served from the site root). Answers `virtual/<page token>/<slab|seg>/<id>/<path>`
+// requests (Neuroglancer `precomputed` info and chunks) of its own origin and scope by asking the page with that token to
+// compute them: no network, no server. Routing and error handling are in router.ts; this file only wires the worker events.
 // It also adds the security headers GitHub Pages does not send (issue #71, csp.ts): on our two documents the Content
 // Security Policy with frame-ancestors 'self' (a <meta> policy cannot carry it), Cross-Origin-Opener-Policy,
 // Referrer-Policy and nosniff, and on worker scripts a policy of their own. Only on responses this worker serves: not on
 // the first visit to a page or a hard reload, which bypass it.
 import { headersFor, withHeaders } from './csp.js';
 import { createRouter, type ClientLike, type RouterEnv } from './router.js';
-import { CACHE_POLICY, parseVirtualPath, scopedPath, type VolumeReply } from './volumes.js';
+import { RESPONSE_HEADERS, scopedPath, virtualRequestOf, type VolumeReply } from './volumes.js';
 
 interface FetchEventLike {
   request: Request;
-  clientId: string;
   respondWith(r: Promise<Response>): void;
 }
 interface WorkerScope {
@@ -48,17 +47,15 @@ const env: RouterEnv = {
 };
 const router = createRouter(env, { isHookPage: (url) => own(url)?.startsWith('ng/') ?? false });
 
-const toResponse = (r: VolumeReply) =>
-  new Response(r.body, { status: r.status, headers: { 'content-type': r.type, ...CACHE_POLICY.headers } });
+const toResponse = (r: VolumeReply) => new Response(r.body, { status: r.status, headers: { 'content-type': r.type, ...RESPONSE_HEADERS } });
 
 sw.addEventListener('install', () => {
   void sw.skipWaiting();
 });
 sw.addEventListener('activate', (e) => e.waitUntil(sw.clients.claim()));
 sw.addEventListener('fetch', (e) => {
-  const rel = own(e.request.url);
-  if (rel === null) return; // another origin, outside the scope, or a nested preview site with its own worker: not ours
-  const req = parseVirtualPath('/' + rel);
+  if (own(e.request.url) === null) return; // another origin, outside the scope, or a nested preview site with its own worker: not ours
+  const req = virtualRequestOf(e.request.url, sw.registration.scope); // directly under this scope only (issue #73)
   if (!req) {
     const picked = headersFor(e.request, sw.registration.scope); // our documents and worker scripts, else null
     if (picked)
@@ -75,13 +72,13 @@ sw.addEventListener('fetch', (e) => {
   }
   e.respondWith(
     router
-      .route(req, e.clientId)
+      .route(req)
       .then(toResponse)
       .catch(
         (err: unknown) =>
           new Response(`virtual volume: ${String(err)}`, {
             status: 500,
-            headers: { 'content-type': 'text/plain', ...CACHE_POLICY.headers },
+            headers: { 'content-type': 'text/plain', ...RESPONSE_HEADERS },
           }),
       ),
   );

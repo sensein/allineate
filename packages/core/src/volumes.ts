@@ -1,16 +1,20 @@
 // Virtual volumes: Neuroglancer `precomputed` volumes that are computed in the page and served by the service worker
-// (sw.js) under `virtual/<kind>/<id>/...`. This module holds the pure parts: URLs and ids, the `info` JSON, chunk paths,
-// label assembly, replies and their validation, and the cache policy. No DOM, no network.
+// (sw.js) under `virtual/<page token>/<kind>/<id>/...`. This module holds the pure parts: URLs, page tokens and ids, the
+// `info` JSON, chunk paths, label assembly, replies and their validation, and the cache policy. No DOM, no network.
 
 /** Kinds of virtual volume: the stitched slab image, and segmentations computed from run parameters. */
 export type VolumeKind = 'slab' | 'seg';
 export const VOLUME_KINDS: readonly VolumeKind[] = ['slab', 'seg'];
 
-/** A request for part of a virtual volume: `path` is `info` or a chunk path `<scale>/<x0>-<x1>_<y0>-<y1>_<z0>-<z1>`. */
+/**
+ * A request for part of a virtual volume: `path` is `info` or a chunk path `<scale>/<x0>-<x1>_<y0>-<y1>_<z0>-<z1>`; `token`
+ * the page token of the URL (null: a URL without one, which the service worker refuses).
+ */
 export interface VolumeRequest {
   which: VolumeKind;
   id: string;
   path: string;
+  token?: string | null;
 }
 
 /** The answer to a request. `status` other than 2xx means an error; `body` then holds the message as UTF-8 text. */
@@ -41,16 +45,71 @@ export function scopedPath(url: string, scope: string): string | null {
   return NESTED_SITE.test(rel) ? null : rel;
 }
 
-const VIRTUAL_PATH = /\/virtual\/(slab|seg)\/([^/]+)\/(.*)$/;
-/** Parse a request URL path (`.../virtual/<kind>/<id>/<path>`), or null when it is not a virtual-volume URL. */
-export function parseVirtualPath(pathname: string): VolumeRequest | null {
-  const m = pathname.match(VIRTUAL_PATH);
-  if (!m) return null;
+// ---- page tokens (issue #73): every Neuroglancer page load picks a random token; the URLs of the volumes it serves carry
+// it, and the service worker sends a request only to the page whose token the URL names (never to another tab).
+
+/** A page token: 32 lowercase hex digits (128 random bits). */
+export const PAGE_TOKEN = /^[0-9a-f]{32}$/;
+
+/** A new page token. `random` fills the array (default: crypto.getRandomValues). */
+export function newPageToken(random: (a: Uint8Array<ArrayBuffer>) => Uint8Array = (a) => crypto.getRandomValues(a)): string {
+  return [...random(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+const VIRTUAL_PATH = /\/virtual\/(?:([0-9a-f]{32})\/)?(slab|seg)\/([^/]+)\/(.*)$/;
+const toRequest = (m: RegExpMatchArray): VolumeRequest | null => {
   try {
-    return { which: m[1] as VolumeKind, id: decodeURIComponent(m[2] ?? ''), path: decodeURIComponent(m[3] ?? '') };
+    return { which: m[2] as VolumeKind, id: decodeURIComponent(m[3] ?? ''), path: decodeURIComponent(m[4] ?? ''), token: m[1] ?? null };
   } catch {
     return null; // malformed percent-encoding
   }
+};
+/** Parse a request URL path (`.../virtual/[<token>/]<kind>/<id>/<path>`), or null when it is not a virtual-volume URL. */
+export function parseVirtualPath(pathname: string): VolumeRequest | null {
+  const m = pathname.match(VIRTUAL_PATH);
+  return m ? toRequest(m) : null;
+}
+
+/**
+ * The virtual-volume request of a URL the service worker intercepted, or null when it must not answer it: only URLs of
+ * its own origin, directly under its scope (`<scope>virtual/<token>/<kind>/<id>/<path>`). Requests to other sites, paths
+ * that merely contain `/virtual/`, and a pull request preview's volumes (`<scope>pr-<n>/virtual/...`, which its own worker
+ * answers; scopedPath) go to the network as usual.
+ */
+export function virtualRequestOf(url: string, scope: string): VolumeRequest | null {
+  let s: URL;
+  try {
+    s = new URL(scope);
+  } catch {
+    return null;
+  }
+  const rel = s.pathname.endsWith('/') ? scopedPath(url, scope) : null;
+  const m = rel === null ? null : ('/' + rel).match(new RegExp('^' + VIRTUAL_PATH.source));
+  return m ? toRequest(m) : null;
+}
+
+const VIRTUAL_SOURCE = /(precomputed:\/\/)https?:\/\/[^"\s]*?\/virtual\/(?:[0-9a-f]{32}\/)?(slab|seg)\//g;
+/**
+ * Point the virtual volume URLs in a text (a Neuroglancer state as JSON) at this site and this page's token, whatever
+ * host and token they name (a link made in another tab, on another host, or before tokens existed).
+ */
+export function withPageToken(text: string, site: string, token: string): string {
+  return text.replace(VIRTUAL_SOURCE, (_m, scheme: string, kind: string) => `${scheme}${new URL(`virtual/${token}/${kind}/`, site).href}`);
+}
+
+/** `withPageToken` for a Neuroglancer URL hash (`#!` + the state as JSON, raw or percent-encoded); other hashes unchanged. */
+export function hashWithPageToken(hash: string, site: string, token: string): string {
+  if (!hash.startsWith('#!')) return hash;
+  const raw = hash.slice(2);
+  let text: string;
+  try {
+    text = decodeURIComponent(raw);
+  } catch {
+    return hash;
+  }
+  const out = withPageToken(text, site, token);
+  if (out === text) return hash;
+  return '#!' + (text === raw ? out : encodeURIComponent(out));
 }
 
 /** The key the service worker routes by: one volume, whatever the chunk (a segmentation id without its `.stamp`). */
@@ -59,8 +118,8 @@ export function volumeKey(which: VolumeKind, id: string): string {
 }
 
 /** A virtual volume as a Neuroglancer source URL. `base` is the site root (the directory that serves sw.js). */
-export function volumeSourceUrl(which: VolumeKind, id: string, base: string): string {
-  return 'precomputed://' + new URL(`virtual/${which}/${id}`, base).href;
+export function volumeSourceUrl(which: VolumeKind, id: string, base: string, token: string | null = null): string {
+  return 'precomputed://' + new URL(`virtual/${token ? token + '/' : ''}${which}/${id}`, base).href;
 }
 
 /** A segmentation volume id is `<base64url run parameters>[.<stamp>]`; a new stamp makes Neuroglancer fetch it again. */
@@ -69,10 +128,10 @@ export function splitSegId(idFull: string): { id: string; stamp: string | null }
   return i < 0 ? { id: idFull, stamp: null } : { id: idFull.slice(0, i), stamp: idFull.slice(i + 1) };
 }
 
-/** The volume id of a virtual source URL (`.../virtual/<kind>/<id>`), or null. */
-export function volumeIdOf(url: string): { which: VolumeKind; id: string } | null {
-  const m = url.match(/virtual\/(slab|seg)\/([^/?#]+)/);
-  return m ? { which: m[1] as VolumeKind, id: m[2] ?? '' } : null;
+/** The volume id (and page token) of a virtual source URL (`.../virtual/[<token>/]<kind>/<id>`), or null. */
+export function volumeIdOf(url: string): { which: VolumeKind; id: string; token: string | null } | null {
+  const m = url.match(/virtual\/(?:([0-9a-f]{32})\/)?(slab|seg)\/([^/?#]+)/);
+  return m ? { which: m[2] as VolumeKind, id: m[3] ?? '', token: m[1] ?? null } : null;
 }
 
 /** Whether any of these source URLs reads the given virtual volume (whatever its stamp, or with this exact stamp). */
@@ -307,6 +366,8 @@ export function checkReply(r: unknown, req: VolumeRequest, expected: number | nu
  * - the page keeps the last MAX_SLABS opened stitched slabs (each holds its own bounded chunk cache in zarr.js).
  */
 export const CACHE_POLICY = { headers: { 'cache-control': 'no-store' }, MAX_SEG_RESULTS: 5, MAX_SLABS: 4 } as const;
+/** Headers of every response the service worker makes up: no caching, and no content sniffing (issue #73). */
+export const RESPONSE_HEADERS = { ...CACHE_POLICY.headers, 'x-content-type-options': 'nosniff' } as const;
 
 /** A small least-recently-used map. */
 export class Lru<K, V> {

@@ -1,5 +1,6 @@
 // Messages between the service worker (sw.js) and the pages that host virtual volumes (the Neuroglancer page with
-// ng-hook.js), and the rule that picks the page that answers a request. Pure.
+// ng-hook.js), and the rule that picks the page that answers a request. Pure. Every message names the page token of the
+// volume URL (issue #73): only the page with that token claims and serves it.
 import type { VolumeKind } from './volumes.js';
 
 export const PROTOCOL_VERSION = 1;
@@ -19,6 +20,8 @@ export interface ClaimRequest {
   v: number;
   which: VolumeKind;
   id: string;
+  /** the page token of the volume URL */
+  token: string;
 }
 /** page -> worker */
 export interface ClaimReply {
@@ -32,6 +35,8 @@ export interface ClaimReply {
    * picked only when no other page can serve the volume, and then answers 403 and asks for approval
    */
   blocked?: boolean;
+  /** the token is this page's own: the volume is this page's to serve (rank 0 then means it cannot, and the request fails at once) */
+  mine?: boolean;
 }
 /** worker -> page: serve this request (answered on the transferred port with a VolumeReply). `ids` is the volume id. */
 export interface ServeRequest {
@@ -40,6 +45,8 @@ export interface ServeRequest {
   which: VolumeKind;
   ids: string;
   path: string;
+  /** the page token of the volume URL: a page answers 421 for any token but its own */
+  token: string;
   /**
    * the claim the page made when it was picked (absent: picked without a claim, e.g. a page running an older hook). A page
    * whose claim is lower now (it dropped the result, the layer is gone, it painted on) answers 421 and the worker asks the
@@ -56,6 +63,8 @@ export interface VolumeErrorNotice {
   path: string;
   status: number;
   message: string;
+  /** the page token of the volume URL: a page ignores notices about other pages' volumes */
+  token?: string | null;
 }
 
 export const isClaimRank = (x: unknown): x is ClaimRank => x === 0 || x === 1 || x === 2 || x === 3;

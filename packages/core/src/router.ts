@@ -1,13 +1,12 @@
-// Service-worker side of virtual volumes: route each request to the page that owns the volume (not to whichever
-// Neuroglancer tab comes first), and turn every failure into an error response. The worker globals are injected
-// (RouterEnv), so the routing runs in node tests with fake clients.
+// Service-worker side of virtual volumes: route each request to the page that opened the volume, and turn every failure
+// into an error response. The worker globals are injected (RouterEnv), so the routing runs in node tests with fake clients.
 //
-// Owners are remembered per volume id with its stamp (a new stamp, after a regeneration or a new paint revision, is
-// claimed again), unless they were picked on a weak claim (can compute). A page that is blocked (shows a link's Python
-// layer it may not run yet) is picked only when no other page can serve the volume, and is never remembered. Each request
-// carries the claim its page was picked on: a remembered page whose claim has dropped since answers 421 and the pages are
-// asked again. Pages running a hook from before the claim protocol never answer claims: after `legacyAfterMs` without an
-// owner, such a silent hook page gets the request as before (it answers the same message).
+// Every volume URL names the token of the page that serves it (`virtual/<token>/<kind>/<id>/...`, issue #73): the worker
+// asks the Neuroglancer pages which one has that token, and sends the request only there, never to another tab (a
+// request without a token is refused). The page also says how well it can serve the volume: one that cannot (rank 0)
+// fails the request at once. Owners are remembered per token, volume id and stamp (a new stamp is claimed again), unless
+// they were picked on a weak claim or are blocked (a link's Python layer waiting for approval). Each request carries the
+// claim its page was picked on: a page whose claim has dropped since answers 421 and is asked again.
 import {
   CLAIM,
   PROTOCOL_VERSION,
@@ -20,6 +19,7 @@ import {
   type VolumeErrorNotice,
 } from './protocol.js';
 import {
+  PAGE_TOKEN,
   checkReply,
   clipToScale,
   errorReply,
@@ -53,20 +53,19 @@ export interface RouterEnv {
 export interface RouterOptions {
   /** how long one claim round waits for the pages' answers */
   claimTimeoutMs: number;
-  /** pause between claim rounds while no page claims the volume */
+  /** pause between claim rounds while no page claims the token */
   retryMs: number;
-  /** give up when no page claimed the volume for this long ... */
+  /** give up when no page claimed the token for this long (its page was closed or reloaded) ... */
   waitForOwnerMs: number;
-  /** ... or for this long while some hook page did not answer (still loading, or busy) */
+  /** ... or for this long while some Neuroglancer page did not answer (still loading, or busy) */
   waitForBusyMs: number;
-  /** longest a page may take to answer one request (segmentations are computed on the first request) */
-  serveTimeoutMs: number;
   /**
-   * when no page claimed the volume for this long but some hook page did not answer the claim, send the request to such a
-   * silent page (a tab still running a hook from before the claim protocol, until it is reloaded; or a busy one, which
-   * answers when it is free, or answers 421 when it does not have the volume). 0: never.
+   * longest a page may take to answer one request (segmentations are computed on the first request; Chrome stops a
+   * service worker's fetch handling after 5 minutes anyway, and Neuroglancer asks again)
    */
-  legacyAfterMs: number;
+  serveTimeoutMs: number;
+  /** requests in flight at most; more answer 503 at once */
+  maxPending: number;
   /** windows that host virtual volumes: the Neuroglancer pages (ng/index.html) */
   isHookPage(url: string): boolean;
 }
@@ -74,73 +73,60 @@ export interface RouterOptions {
 export const DEFAULT_ROUTER_OPTIONS: RouterOptions = {
   claimTimeoutMs: 1000,
   retryMs: 250,
-  waitForOwnerMs: 30_000,
-  waitForBusyMs: 120_000,
-  serveTimeoutMs: 1_800_000,
-  legacyAfterMs: 5_000,
+  waitForOwnerMs: 10_000,
+  waitForBusyMs: 60_000,
+  serveTimeoutMs: 290_000,
+  maxPending: 512,
   isHookPage: (url) => /\/ng\//.test(url),
 };
 
-/** A remembered owner: the page, and the claim it was picked on (none: picked without a claim, the legacy fallback). */
+/** A remembered owner: the page, and the claim it was picked on. */
 interface Owner {
   id: string;
-  rank?: ClaimRank;
+  rank: ClaimRank;
 }
 
 const short = (id: string) => (id.length > 24 ? id.slice(0, 12) + '...' + id.slice(-8) : id);
 
 export interface Router {
-  route(req: VolumeRequest, requesterId?: string | null): Promise<VolumeReply>;
-  /** the page currently answering for a volume id (with its stamp; for tests and diagnostics) */
-  ownerOf(req: Pick<VolumeRequest, 'which' | 'id'>): string | undefined;
+  route(req: VolumeRequest): Promise<VolumeReply>;
+  /** the page currently answering for a volume id (with its token and stamp; for tests and diagnostics) */
+  ownerOf(req: Pick<VolumeRequest, 'which' | 'id' | 'token'>): string | undefined;
 }
 
 export function createRouter(env: RouterEnv, options: Partial<RouterOptions> = {}): Router {
   const o = { ...DEFAULT_ROUTER_OPTIONS, ...options };
-  const owners = new Lru<string, Owner>(1024); // `<kind>:<volume id with stamp>` -> page (and the claim it was picked on)
-  const ownerKey = (req: Pick<VolumeRequest, 'which' | 'id'>) => `${req.which}:${req.id}`;
-  const infos = new Lru<string, PrecomputedInfo>(64); // volume id (with stamp) -> info, to check chunk sizes
+  const owners = new Lru<string, Owner>(1024); // `<token>:<kind>:<volume id with stamp>` -> page (and the claim it was picked on)
+  const ownerKey = (req: Pick<VolumeRequest, 'which' | 'id' | 'token'>) => `${req.token ?? ''}:${req.which}:${req.id}`;
+  const infos = new Lru<string, PrecomputedInfo>(64); // token, volume id (with stamp) -> info, to check chunk sizes
   const hosts = new Set<string>(); // client ids that have answered a claim
+  let pending = 0;
 
-  async function claimRound(req: VolumeRequest, requesterId: string | null | undefined) {
+  /** one claim round: the pages whose token the URL names (normally one), and the hook pages that did not answer */
+  async function claimRound(req: VolumeRequest & { token: string }) {
     const clients = (await env.windows()).filter((c) => hosts.has(c.id) || o.isHookPage(c.url));
-    const msg: ClaimRequest = { kind: 'hw-claim', v: PROTOCOL_VERSION, which: req.which, id: req.id };
-    const silent: ClientLike[] = [];
+    const msg: ClaimRequest = { kind: 'hw-claim', v: PROTOCOL_VERSION, which: req.which, id: req.id, token: req.token };
+    let silent = 0;
     const cands = await Promise.all(
       clients.map(async (c, order): Promise<Candidate | null> => {
         try {
           const r = await env.ask(c, msg, o.claimTimeoutMs);
           if (!isClaimReply(r)) return null;
           hosts.add(c.id);
+          if (r.mine !== true) return null; // another page's token
           return { clientId: c.id, rank: r.rank, visible: !!r.visible, focused: !!r.focused, order, blocked: !!r.blocked };
         } catch {
-          silent.push(c);
+          silent++;
           return null;
         }
       }),
     );
-    return {
-      owner: pickOwner(
-        cands.filter((c): c is Candidate => !!c),
-        requesterId,
-      ),
-      silent,
-      clients,
-    };
+    const mine = cands.filter((c): c is Candidate => !!c);
+    return { owner: pickOwner(mine), cannot: mine.length > 0 && mine.every((c) => c.rank <= 0), silent, clients };
   }
 
-  /** a silent hook page for the legacy fallback: the requester, then a focused one, then a visible one, then list order */
-  function pickSilent(silent: readonly ClientLike[], requesterId: string | null | undefined): ClientLike | null {
-    const score = (c: ClientLike) => (c.id === requesterId ? 4 : 0) + (c.focused ? 2 : 0) + (c.visibilityState === 'visible' ? 1 : 0);
-    let best: ClientLike | null = null;
-    for (const c of silent) if (!best || score(c) > score(best)) best = c;
-    return best;
-  }
-
-  async function findOwner(
-    req: VolumeRequest,
-    requesterId: string | null | undefined,
-  ): Promise<{ client: ClientLike; rank?: ClaimRank } | null> {
+  type Found = { client: ClientLike; rank: ClaimRank } | { error: VolumeReply };
+  async function findOwner(req: VolumeRequest & { token: string }): Promise<Found> {
     const key = ownerKey(req);
     const cached = owners.get(key);
     if (cached) {
@@ -150,28 +136,31 @@ export function createRouter(env: RouterEnv, options: Partial<RouterOptions> = {
     }
     const t0 = env.now();
     for (;;) {
-      const { owner, silent, clients } = await claimRound(req, requesterId);
+      const { owner, cannot, silent, clients } = await claimRound(req);
       if (owner) {
-        // asked again next time: a blocked page (it may be approved elsewhere), and a weak claim (any page can stitch a slab;
-        // another revision of painted labels), which a page that holds the volume, shows it, or is still starting may beat
+        // asked again next time: a blocked page (approved, it gets a new stamp), and a weak claim (painted labels of another
+        // revision), which the same page may hold or show by the next request
         if (!owner.blocked && owner.rank > CLAIM.canCompute) owners.set(key, { id: owner.clientId, rank: owner.rank });
         const c = clients.find((x) => x.id === owner.clientId) ?? (await env.get(owner.clientId));
-        return c ? { client: c, rank: owner.rank } : null;
+        if (c) return { client: c, rank: owner.rank };
       }
+      if (cannot)
+        return { error: errorReply(404, `the page that opened ${req.which} volume ${short(req.id)} cannot serve it (not in its layers)`) };
       const waited = env.now() - t0;
-      const legacy = o.legacyAfterMs > 0 && waited >= o.legacyAfterMs ? pickSilent(silent, requesterId) : null;
-      if (legacy) {
-        owners.set(key, { id: legacy.id });
-        return { client: legacy };
-      }
-      if (waited >= (silent.length ? o.waitForBusyMs : o.waitForOwnerMs)) return null;
+      if (waited >= (silent ? o.waitForBusyMs : o.waitForOwnerMs))
+        return {
+          error: errorReply(
+            503,
+            `no open page can serve ${req.which} volume ${short(req.id)}: the page that opened it was closed or reloaded ` +
+              '(open the link again, or reload the Neuroglancer page that shows it)',
+          ),
+        };
       await env.sleep(o.retryMs);
     }
   }
 
-  /** Tell the hook pages (except the one that produced the error and has shown it already) that a request failed. */
-  async function notify(req: VolumeRequest, r: VolumeReply, exceptId: string | null = null) {
-    const message = new TextDecoder().decode(r.body);
+  /** Tell the page that owns the volume that a request failed before it reached it (it did not answer in time). */
+  function notify(req: VolumeRequest, r: VolumeReply, client: ClientLike) {
     const note: VolumeErrorNotice = {
       kind: 'hw-volume-error',
       v: PROTOCOL_VERSION,
@@ -179,20 +168,18 @@ export function createRouter(env: RouterEnv, options: Partial<RouterOptions> = {
       id: req.id,
       path: req.path,
       status: r.status,
-      message,
+      message: new TextDecoder().decode(r.body),
+      token: req.token ?? null,
     };
-    for (const c of await env.windows().catch(() => [] as ClientLike[]))
-      if (c.id !== exceptId && (hosts.has(c.id) || o.isHookPage(c.url))) {
-        try {
-          c.postMessage(note);
-        } catch {
-          /* a closing page */
-        }
-      }
+    try {
+      client.postMessage(note);
+    } catch {
+      /* a closing page */
+    }
   }
 
   function expected(req: VolumeRequest): number | null {
-    const info = infos.get(req.which + ':' + req.id);
+    const info = infos.get(ownerKey(req));
     const ch = info && parseChunkPath(req.path);
     if (!info || !ch) return null;
     const s = info.scales.find((x) => x.key === ch.scale);
@@ -200,22 +187,21 @@ export function createRouter(env: RouterEnv, options: Partial<RouterOptions> = {
     return box ? expectedBytes(box, info) : null;
   }
 
-  async function route(req: VolumeRequest, requesterId?: string | null): Promise<VolumeReply> {
+  async function routeOnce(req: VolumeRequest & { token: string }): Promise<VolumeReply> {
     const key = ownerKey(req);
     for (let attempt = 0; attempt < 2; attempt++) {
-      const found = await findOwner(req, requesterId);
-      if (!found) {
-        const r = errorReply(
-          503,
-          `no open page can serve ${req.which} volume ${short(req.id)}: open or reload the Neuroglancer page that shows it ` +
-            '(segmentations are regenerated from their parameters by a page that has the layer)',
-        );
-        await notify(req, r);
-        return r;
-      }
+      const found = await findOwner(req);
+      if ('error' in found) return found.error;
       const owner = found.client;
-      const msg: ServeRequest = { kind: 'virtual', v: PROTOCOL_VERSION, which: req.which, ids: req.id, path: req.path };
-      if (found.rank !== undefined) msg.rank = found.rank; // the page answers 421 if its claim dropped since
+      const msg: ServeRequest = {
+        kind: 'virtual',
+        v: PROTOCOL_VERSION,
+        which: req.which,
+        ids: req.id,
+        path: req.path,
+        token: req.token,
+        rank: found.rank, // the page answers 421 if its claim dropped since
+      };
       let raw: unknown;
       try {
         raw = await env.ask(owner, msg, o.serveTimeoutMs);
@@ -225,7 +211,7 @@ export function createRouter(env: RouterEnv, options: Partial<RouterOptions> = {
           504,
           `virtual volume ${req.which}/${req.path}: the page did not answer (${String((e as Error)?.message ?? e)})`,
         );
-        await notify(req, r);
+        notify(req, r, owner);
         return r;
       }
       const r = checkReply(raw, req, expected(req));
@@ -233,20 +219,34 @@ export function createRouter(env: RouterEnv, options: Partial<RouterOptions> = {
         owners.delete(key); // the page no longer has it: ask again once
         continue;
       }
-      if (r.status === 403) owners.delete(key);
-      // the owner has shown the error (or asked for approval) itself; the other pages that show the volume do too (a 403
-      // makes each of them ask its person for approval: one tab's approval then serves them all)
-      if (r.status >= 400) await notify(req, r, owner.id);
+      if (r.status === 403) owners.delete(key); // waiting for approval: once approved the layer gets a new stamp anyway
       if (req.path === 'info' && r.status === 200) {
         try {
-          infos.set(req.which + ':' + req.id, JSON.parse(new TextDecoder().decode(r.body)) as PrecomputedInfo);
+          infos.set(key, JSON.parse(new TextDecoder().decode(r.body)) as PrecomputedInfo);
         } catch {
           return errorReply(502, `virtual volume ${req.which}: info is not valid JSON`);
         }
       }
       return r;
     }
-    return errorReply(503, `virtual volume ${req.which} ${short(req.id)}: no page holds it any more`);
+    return errorReply(503, `virtual volume ${req.which} ${short(req.id)}: its page no longer has it`);
+  }
+
+  async function route(req: VolumeRequest): Promise<VolumeReply> {
+    const token = req.token;
+    if (!token || !PAGE_TOKEN.test(token))
+      return errorReply(
+        400,
+        `virtual volume ${req.which} ${short(req.id)}: the URL names no page (virtual/<page token>/${req.which}/...); ` +
+          'reload the page, which points links at itself',
+      );
+    if (pending >= o.maxPending) return errorReply(503, `too many virtual volume requests at once (${o.maxPending}); try again`);
+    pending++;
+    try {
+      return await routeOnce({ ...req, token });
+    } finally {
+      pending--;
+    }
   }
 
   return { route, ownerOf: (req) => owners.get(ownerKey(req))?.id };

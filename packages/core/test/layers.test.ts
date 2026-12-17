@@ -109,6 +109,9 @@ describe('layer list edits', () => {
     };
     const m = restampSegSources([multi, a], 'k4');
     expect([m.n, m.layers[0]]).toEqual([1, multi]); // left alone, and not counted as restamped
+    const T = 'f'.repeat(32); // URLs with a page token (issue #73)
+    const t = segLayer('hwseg t', `precomputed://http://h/virtual/${T}/seg/TTT.s1`, 0.5);
+    expect(layerSourceUrl(restampSegSources([t], 'k5', 'TTT').layers[0]!)).toBe(`precomputed://http://h/virtual/${T}/seg/TTT.k5`);
   });
 });
 
@@ -139,6 +142,8 @@ describe('image source of a view', () => {
     expect(imageSource(v(`${Z1}+${Z2}`))).toEqual({ ids: [Z1, Z2], virtual: true, seams: false });
     expect(Object.keys(imageSource(v(`${Z1}+${Z2}~s`)))).toEqual(['ids', 'virtual', 'seams']);
     expect(imageSource(v(`${Z1}+${Z2}~s`)).seams).toBe(true);
+    const tok = [{ ...image, source: `precomputed://http://h/virtual/${'e'.repeat(32)}/slab/${Z1}+${Z2}~s` }];
+    expect(imageSource(tok)).toEqual({ ids: [Z1, Z2], virtual: true, seams: true }); // with a page token (issue #73)
   });
   it('throws a readable error for no image layer or a foreign source', () => {
     expect(() => imageSource([det])).toThrow('no image layer');
