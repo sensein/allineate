@@ -152,6 +152,9 @@ def test_onnx_export_with_all_task_heads(tmp_path):
     for out in ("unet3d.onnx", "unet3d.fp16.onnx"):
         par = rep["files"][out]["parity"]
         assert not E.parity_failures(out, par) and set(rep["outputs"]) <= set(par["16x64x64"])
+    meta = rep["metadata"]
+    assert meta["hwseg.tissue_sulci_classes"] == "exterior,sulcus_or_hole,tissue" and "LEC" in meta["hwseg.vessels_valid"]
+    assert "hwseg.depth" in meta and "hwseg.regions_valid" in meta and "hwseg.wm_prob" in meta
 
 
 # ------------------------------------------------------------------------------------- synthetic LEC bank, end to end
