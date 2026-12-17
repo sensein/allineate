@@ -1,5 +1,6 @@
 // Freehand region tracing in the Neuroglancer page (issue #21, first slice). Pilot glue between the viewer and the pure logic in
-// trace.js (generated from packages/annotate/src/trace.ts):
+// trace.js (generated from packages/annotate/src/trace.ts). It reads the view and changes layers through the viewer core
+// (core.js, issue #3), never through Neuroglancer's internals:
 //   capture  - in Trace mode a left-button drag on a 2-D cross-section panel records the pointer path in global coordinates
 //              (through the panel's own inverse view matrix: any of the xy / xz / yz panels, any zoom); Esc cancels, release closes
 //              the outline. Outlines drawn with Neuroglancer's own polyline tool in the "trace outlines" layer are filled on request.
@@ -20,7 +21,8 @@ const MAX_VERTICES = 10000;                                                     
 const LINK_MAX_OUTLINES = 500, LINK_MAX_VOXELS = 64e6;                           // a shared link's rebuild: outlines, and their bounding boxes in total
 const LINE_SHADER = 'void main() { setColor(defaultColor()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0); }';
 
-export function installTrace({ viewer, say, setLayerList, openSource, imageSource, segUrl, segSource, pyCall, here, segAlpha }) {
+export function installTrace({ core, say, openSource, imageSource, segUrl, segSource, pyCall, here, segAlpha }) {
+  const setLayerList = (mutate) => core.setLayers(mutate);                       // only the layer list: view, layout, display dimensions stay
   let store = new TraceStore();
   const opt = { on: false, task: 'regions', cls: 5, mode: 'add', simplify: 0.5, smooth: 0, annotator: 'anonymous' };   // simplify: in label voxels
   let doc = Math.random().toString(36).slice(2, 10), grid = null, drawing = null, rebuilding = null, last = null, lastTry = null, rebuildLog = [], status = 'trace: off', linkNote = '';
@@ -29,7 +31,7 @@ export function installTrace({ viewer, say, setLayerList, openSource, imageSourc
   const note = (t) => { status = t; say(t); };
 
   // ---- the label grid: one pyramid level of the image volume, fixed by the first stroke (or a loaded document)
-  const names = () => { const cs = (viewer.coordinateSpace && viewer.coordinateSpace.value) || viewer.navigationState.position.coordinateSpace.value; return Array.from(cs.names); };
+  const names = () => core.dimensionNames();
   // the global x / y / z indices; while the layer list is being rebuilt the coordinate space is briefly empty, so keep the last full set
   let dimsSeen = null;
   const dimIdx = () => { const n = names(), d = { x: n.indexOf('x'), y: n.indexOf('y'), z: n.indexOf('z') }; if (d.x >= 0 && d.y >= 0 && d.z >= 0) dimsSeen = d; return dimsSeen || d; };
@@ -38,7 +40,7 @@ export function installTrace({ viewer, say, setLayerList, openSource, imageSourc
     return { level: l, f, src: srcSpec, off: s.off.slice(), shape: L.shape.slice(), sp0: L0.sp.slice(), vs: L0.sp.map((v) => v * f), asset: srcSpec.ids.join('+'), z: s.z };
   }
   async function ensureGrid() {
-    const j = viewer.state.toJSON(), src = imageSource(j);
+    const j = core.state(), src = imageSource(j);
     if (grid) { if (grid.asset !== src.ids.join('+')) throw new Error('these labels belong to another volume: clear them (or reload the page) first'); return grid; }
     const d = j.dimensions || {}, s = await openSource(src), umPerPx = (j.crossSectionScale || 1) * ((d.x && d.x[0]) || 1e-6) * 1e6;
     let lv = 0; for (let l = 0; l <= s.z.top; l++) if (s.z.levels[l].sp[2] <= umPerPx) lv = l;      // about one voxel per screen pixel, as ng.read() picks
@@ -60,9 +62,9 @@ export function installTrace({ viewer, say, setLayerList, openSource, imageSourc
   }
 
   // ---- layers: painted volume per task + outlines
-  const keysOf = () => { const d = viewer.state.toJSON().dimensions || {}; return { d, keys: Object.keys(d) }; };
+  const keysOf = () => { const d = core.state().dimensions || {}; return { d, keys: Object.keys(d) }; };
   function outlineAnnotation(e) {
-    const s = e.stroke, [pa, pb] = inPlaneAxes(s.axis), { keys } = keysOf(), pos = Array.from(viewer.navigationState.position.value), g = grid;
+    const s = e.stroke, [pa, pb] = inPlaneAxes(s.axis), { keys } = keysOf(), pos = core.position(), g = grid;
     const at = (ax, v) => fromLevelCoord(v, g.off[AXIS_INDEX[ax]], g.f);
     const pts = [...s.vertices, s.vertices[0]].map(([a, b]) => keys.map((k, q) => (k === s.axis ? at(s.axis, s.index) : k === pa ? at(pa, a) : k === pb ? at(pb, b) : pos[q] || 0)));
     const m = { trace: 1, doc, level: g.level, task: e.task, cls: s.cls, mode: s.mode, ...(e.loaded ? { loaded: 1 } : {}), ...(s.params && s.params.custom_fill ? { custom_fill: 1 } : {}) };
@@ -70,7 +72,7 @@ export function installTrace({ viewer, say, setLayerList, openSource, imageSourc
   }
   const hasLoaded = () => store.edits.some((e) => e.loaded);
   function refreshLayers(drop = new Set(), { segOnly = false } = {}) {
-    const tasks = new Set([...store.edits.filter((e) => e.data.length || e.stroke).map((e) => e.task), ...Object.keys(TRACE_TASKS).filter((t) => (viewer.state.toJSON().layers || []).some((l) => l.name === 'trace: ' + t))]);
+    const tasks = new Set([...store.edits.filter((e) => e.data.length || e.stroke).map((e) => e.task), ...Object.keys(TRACE_TASKS).filter((t) => (core.state().layers || []).some((l) => l.name === 'trace: ' + t))]);
     setLayerList((cur) => {
       const old = cur.find((l) => l.name === OUTLINES), keep = ((old && old.annotations) || []).filter((a) => !/^trace-/.test(a.id || '') && !drop.has(a.id));
       const out = cur.filter((l) => (segOnly || l.name !== OUTLINES) && !/^trace: /.test(l.name)), loaded = hasLoaded();
@@ -114,12 +116,12 @@ export function installTrace({ viewer, say, setLayerList, openSource, imageSourc
   }
 
   // ---- pointer capture on the cross-section panels
-  const slicePanelAt = (t) => [...viewer.display.panels].find((p) => p.sliceView && p.element && p.element.contains(t));
+  const slicePanelAt = (t) => core.slicePanelAt(t);
   function pointerGlobal(panel, cx, cy) {
-    const el = panel.element, pp = panel.sliceView.projectionParameters.value, r = el.getBoundingClientRect();
+    const el = panel.element, pp = panel.projection(), r = el.getBoundingClientRect();
     const sx = pp.logicalWidth && el.clientWidth ? pp.logicalWidth / el.clientWidth : 1, sy = pp.logicalHeight && el.clientHeight ? pp.logicalHeight / el.clientHeight : 1;
     const dx = (cx - (r.left + el.clientLeft + el.clientWidth / 2)) * sx, dy = (cy - (r.top + el.clientTop + el.clientHeight / 2)) * sy;
-    return displayToGlobal(viewportToDisplay(pp.invViewMatrix, dx, dy), viewer.navigationState.position.value, viewer.navigationState.pose.displayDimensions.value.displayDimensionIndices);
+    return displayToGlobal(viewportToDisplay(pp.invViewMatrix, dx, dy), core.position(), core.displayDimensionIndices());
   }
   function overlay(panel) {
     const r = panel.element.getBoundingClientRect(), NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), line = document.createElementNS(NS, 'polyline');
@@ -135,7 +137,7 @@ export function installTrace({ viewer, say, setLayerList, openSource, imageSourc
   const endDrawing = () => { if (drawing) drawing.ov.svg.remove(); const d = drawing; drawing = null; return d; };
   window.addEventListener('mousedown', (ev) => {
     if (!opt.on || ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.altKey) return; const panel = slicePanelAt(ev.target); if (!panel) return;
-    const pp = panel.sliceView.projectionParameters.value, axis = planeAxis(pp.viewportNormalInGlobalCoordinates, viewer.navigationState.pose.displayDimensions.value.displayDimensionIndices, names());
+    const axis = planeAxis(panel.projection().viewportNormal, core.displayDimensionIndices(), names());
     stop(ev); if (!axis) { note('trace: draw on an x-y, x-z or y-z panel (this one is oblique)'); return; }
     drawing = { panel, axis, pts: [], scr: [], ov: overlay(panel), spec: { task: opt.task, cls: opt.cls, mode: opt.mode } }; addPoint(ev);
   }, true);
@@ -166,7 +168,7 @@ export function installTrace({ viewer, say, setLayerList, openSource, imageSourc
     const prev = { store, doc, grid };
     let started; const startedP = new Promise((r) => { started = r; });
     const done = (async () => {
-      const layer = (viewer.state.toJSON().layers || []).find((l) => l.name === OUTLINES);
+      const layer = (core.state().layers || []).find((l) => l.name === OUTLINES);
       const items = ((layer && layer.annotations) || []).map((a) => { try { return { a, m: JSON.parse(a.description || '') }; } catch (e) { return null; } })
         .filter((x) => x && x.m && x.m.trace && x.m.doc === P.doc);
       if (!items.length) { foreign.add(P.doc); started(); return; }               // a request for labels this view does not hold (e.g. a stale one from a previous view): leave this page's labels alone
@@ -219,7 +221,7 @@ export function installTrace({ viewer, say, setLayerList, openSource, imageSourc
   }
   async function loadJson(text) {
     const d = JSON.parse(text), lab = d.schema === 'hwseg.project' ? d.labels : d, vol = lab && lab.volume; if (!vol) throw new Error('not a label document (docs/labels/SCHEMA.md)');
-    const src = imageSource(viewer.state.toJSON());
+    const src = imageSource(core.state());
     if (vol.asset && vol.asset !== src.ids.join('+')) throw new Error(`these labels belong to another volume (${vol.asset.slice(0, 40)}...)`);
     if (hasLoaded()) throw new Error('labels from a file are already loaded: export (or clear) first, then load the next file');
     if (grid && store.edits.length && grid.level !== vol.level) throw new Error(`labels are at level ${vol.level}, the traced labels at level ${grid.level}: clear first`);
@@ -239,7 +241,7 @@ export function installTrace({ viewer, say, setLayerList, openSource, imageSourc
 
   // ---- outlines drawn with Neuroglancer's polyline tool in the "trace outlines" layer
   async function fillPolylines() {
-    const layer = (viewer.state.toJSON().layers || []).find((l) => l.name === OUTLINES), idx = dimIdx(), used = new Set(); let n = 0;
+    const layer = (core.state().layers || []).find((l) => l.name === OUTLINES), idx = dimIdx(), used = new Set(); let n = 0;
     for (const a of (layer && layer.annotations) || []) {
       if (a.type !== 'polyline' || /^trace-/.test(a.id || '')) continue;
       const pts = a.points.length > 3 && a.points[0].every((v, i) => Math.abs(v - a.points[a.points.length - 1][i]) < 1e-6) ? a.points.slice(0, -1) : a.points, ax = constantAxis(pts, idx, 0.5);

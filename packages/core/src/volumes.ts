@@ -1,0 +1,330 @@
+// Virtual volumes: Neuroglancer `precomputed` volumes that are computed in the page and served by the service worker
+// (sw.js) under `virtual/<kind>/<id>/...`. This module holds the pure parts: URLs and ids, the `info` JSON, chunk paths,
+// label assembly, replies and their validation, and the cache policy. No DOM, no network.
+
+/** Kinds of virtual volume: the stitched slab image, and segmentations computed from run parameters. */
+export type VolumeKind = 'slab' | 'seg';
+export const VOLUME_KINDS: readonly VolumeKind[] = ['slab', 'seg'];
+
+/** A request for part of a virtual volume: `path` is `info` or a chunk path `<scale>/<x0>-<x1>_<y0>-<y1>_<z0>-<z1>`. */
+export interface VolumeRequest {
+  which: VolumeKind;
+  id: string;
+  path: string;
+}
+
+/** The answer to a request. `status` other than 2xx means an error; `body` then holds the message as UTF-8 text. */
+export interface VolumeReply {
+  status: number;
+  type: string;
+  body: ArrayBuffer;
+}
+
+const VIRTUAL_PATH = /\/virtual\/(slab|seg)\/([^/]+)\/(.*)$/;
+/** Parse a request URL path (`.../virtual/<kind>/<id>/<path>`), or null when it is not a virtual-volume URL. */
+export function parseVirtualPath(pathname: string): VolumeRequest | null {
+  const m = pathname.match(VIRTUAL_PATH);
+  if (!m) return null;
+  try {
+    return { which: m[1] as VolumeKind, id: decodeURIComponent(m[2] ?? ''), path: decodeURIComponent(m[3] ?? '') };
+  } catch {
+    return null; // malformed percent-encoding
+  }
+}
+
+/** The key the service worker routes by: one volume, whatever the chunk (a segmentation id without its `.stamp`). */
+export function volumeKey(which: VolumeKind, id: string): string {
+  return which + ':' + (which === 'seg' ? splitSegId(id).id : id);
+}
+
+/** A virtual volume as a Neuroglancer source URL. `base` is the site root (the directory that serves sw.js). */
+export function volumeSourceUrl(which: VolumeKind, id: string, base: string): string {
+  return 'precomputed://' + new URL(`virtual/${which}/${id}`, base).href;
+}
+
+/** A segmentation volume id is `<base64url run parameters>[.<stamp>]`; a new stamp makes Neuroglancer fetch it again. */
+export function splitSegId(idFull: string): { id: string; stamp: string | null } {
+  const i = idFull.indexOf('.');
+  return i < 0 ? { id: idFull, stamp: null } : { id: idFull.slice(0, i), stamp: idFull.slice(i + 1) };
+}
+
+/** The volume id of a virtual source URL (`.../virtual/<kind>/<id>`), or null. */
+export function volumeIdOf(url: string): { which: VolumeKind; id: string } | null {
+  const m = url.match(/virtual\/(slab|seg)\/([^/?#]+)/);
+  return m ? { which: m[1] as VolumeKind, id: m[2] ?? '' } : null;
+}
+
+/** Whether any of these source URLs reads the given virtual volume (whatever its stamp, or with this exact stamp). */
+export function sourceUrlsHave(urls: readonly string[], which: VolumeKind, id: string, exact = false): boolean {
+  const key = volumeKey(which, id);
+  return urls.some((u) => {
+    const v = volumeIdOf(u);
+    return !!v && (exact ? v.which === which && v.id === id : volumeKey(v.which, v.id) === key);
+  });
+}
+
+// ---- run parameters <-> volume id (base64url of the JSON, UTF-8, no padding): links made by the pilot keep working
+
+function bytesToBinary(b: Uint8Array): string {
+  let s = '';
+  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
+  return s;
+}
+
+/** Encode run parameters as a volume id. */
+export function encodeParams(o: unknown): string {
+  const b64 = btoa(bytesToBinary(new TextEncoder().encode(JSON.stringify(o))));
+  return b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+/** Decode a volume id (without its stamp) back to run parameters. Throws on anything that is not such an id. */
+export function decodeParams<T = unknown>(id: string): T {
+  if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new Error('not a volume id');
+  const bin = atob(id.replace(/-/g, '+').replace(/_/g, '/'));
+  const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as T;
+}
+
+// ---- precomputed info
+
+export type DataType = 'uint8' | 'uint16' | 'uint32' | 'uint64' | 'float32';
+const BYTES: Record<DataType, number> = { uint8: 1, uint16: 2, uint32: 4, uint64: 8, float32: 4 };
+export const bytesPerVoxel = (t: DataType): number => BYTES[t];
+
+export interface ScaleInfo {
+  key: string;
+  size: [number, number, number];
+  resolution: [number, number, number];
+  chunk_sizes: [number, number, number][];
+  encoding: 'raw';
+  voxel_offset: [number, number, number];
+}
+export interface PrecomputedInfo {
+  '@type': 'neuroglancer_multiscale_volume';
+  type: 'image' | 'segmentation';
+  data_type: DataType;
+  num_channels: number;
+  scales: ScaleInfo[];
+}
+
+/** A pyramid level as the zarr readers describe it: voxel spacing (um) and shape (voxels), both z, y, x. */
+export interface LevelGeometry {
+  sp: readonly number[];
+  shape: readonly number[];
+}
+
+/** `info` of the virtual stitched slab: one scale per pyramid level, uint16 counts, x y z order, origin 0. */
+export function slabInfo(levels: readonly LevelGeometry[]): PrecomputedInfo {
+  const scales = levels.map((L, l): ScaleInfo => ({
+    key: String(l),
+    size: [L.shape[2] ?? 0, L.shape[1] ?? 0, L.shape[0] ?? 0],
+    resolution: [(L.sp[2] ?? 0) * 1000, (L.sp[1] ?? 0) * 1000, (L.sp[0] ?? 0) * 1000],
+    chunk_sizes: [[128, 128, 32]],
+    encoding: 'raw',
+    voxel_offset: [0, 0, 0],
+  }));
+  return { '@type': 'neuroglancer_multiscale_volume', type: 'image', data_type: 'uint16', num_channels: 1, scales };
+}
+
+/** Geometry of a segmentation volume (x, y, z): size in voxels, resolution in nm, voxel offset of its origin. */
+export interface SegGeometry {
+  size: [number, number, number];
+  res: [number, number, number];
+  vo: [number, number, number];
+}
+
+/** `info` of a segmentation volume: one scale, uint32 labels. */
+export function segInfo(g: SegGeometry): PrecomputedInfo {
+  return {
+    '@type': 'neuroglancer_multiscale_volume',
+    type: 'segmentation',
+    data_type: 'uint32',
+    num_channels: 1,
+    scales: [{ key: '0', size: g.size, resolution: g.res, chunk_sizes: [[64, 64, 16]], encoding: 'raw', voxel_offset: g.vo }],
+  };
+}
+
+// ---- chunks
+
+/** A box in voxels, half-open: [x0, x1, y0, y1, z0, z1] (precomputed chunk names use this order). */
+export type Box3 = [number, number, number, number, number, number];
+
+/** Parse `<scale>/<x0>-<x1>_<y0>-<y1>_<z0>-<z1>` (coordinates may be negative). */
+export function parseChunkPath(path: string): { scale: string; box: Box3 } | null {
+  const m = path.match(/^([^/]+)\/(-?\d+)-(-?\d+)_(-?\d+)-(-?\d+)_(-?\d+)-(-?\d+)$/);
+  if (!m) return null;
+  const box = m.slice(2).map(Number) as Box3;
+  if (box[1] <= box[0] || box[3] <= box[2] || box[5] <= box[4]) return null;
+  return { scale: m[1] ?? '', box };
+}
+
+/** A chunk box clipped to a scale's extent (voxel_offset .. voxel_offset + size); null when nothing is left. */
+export function clipToScale(box: Box3, s: ScaleInfo): Box3 | null {
+  const out = box.slice() as Box3;
+  for (let a = 0; a < 3; a++) {
+    const lo = s.voxel_offset[a] ?? 0;
+    const hi = lo + (s.size[a] ?? 0);
+    out[2 * a] = Math.max(lo, box[2 * a] ?? 0);
+    out[2 * a + 1] = Math.min(hi, box[2 * a + 1] ?? 0);
+    if (out[2 * a + 1]! <= out[2 * a]!) return null;
+  }
+  return out;
+}
+
+export const boxVoxels = (b: Box3): number => (b[1] - b[0]) * (b[3] - b[2]) * (b[5] - b[4]);
+
+/** Byte length a raw chunk of `box` must have. */
+export function expectedBytes(box: Box3, info: PrecomputedInfo): number {
+  return boxVoxels(box) * bytesPerVoxel(info.data_type) * info.num_channels;
+}
+
+/** A block of labels in level-local voxel indices (half-open), x fastest: lab[((z - z0) * h + (y - y0)) * w + (x - x0)]. */
+export interface LabelBlock {
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+  z0: number;
+  z1: number;
+  lab: Uint32Array;
+}
+
+/** Fill a chunk (global voxel box, x fastest) from label blocks placed at voxel offset `vo`; voxels no block covers are 0. */
+export function assembleLabels(blocks: readonly LabelBlock[], box: Box3, vo: readonly number[]): Uint32Array {
+  const [x0, x1, y0, y1, z0, z1] = box;
+  const W = x1 - x0;
+  const H = y1 - y0;
+  const out = new Uint32Array(W * H * (z1 - z0));
+  const [ox = 0, oy = 0, oz = 0] = vo;
+  for (const b of blocks) {
+    const gx0 = Math.max(x0, b.x0 + ox);
+    const gx1 = Math.min(x1, b.x1 + ox);
+    const gy0 = Math.max(y0, b.y0 + oy);
+    const gy1 = Math.min(y1, b.y1 + oy);
+    const gz0 = Math.max(z0, b.z0 + oz);
+    const gz1 = Math.min(z1, b.z1 + oz);
+    if (gx0 >= gx1 || gy0 >= gy1 || gz0 >= gz1) continue;
+    const bw = b.x1 - b.x0;
+    const bh = b.y1 - b.y0;
+    for (let z = gz0; z < gz1; z++)
+      for (let y = gy0; y < gy1; y++) {
+        const o = ((z - z0) * H + (y - y0)) * W + (gx0 - x0);
+        const q = ((z - oz - b.z0) * bh + (y - oy - b.y0)) * bw + (gx0 - ox - b.x0);
+        out.set(b.lab.subarray(q, q + (gx1 - gx0)), o);
+      }
+  }
+  return out;
+}
+
+/** log(I + 1) values back to uint16 counts (rounded, clamped). */
+export function countsFromLog(v: ArrayLike<number>): Uint16Array {
+  const out = new Uint16Array(v.length);
+  for (let i = 0; i < v.length; i++) out[i] = Math.max(0, Math.min(65535, Math.round(Math.exp(v[i] ?? 0) - 1)));
+  return out;
+}
+
+// ---- replies
+
+const enc = (s: string): ArrayBuffer => {
+  const u = new TextEncoder().encode(s);
+  return u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength) as ArrayBuffer;
+};
+
+/** A JSON reply. */
+export const jsonReply = (o: unknown): VolumeReply => ({ status: 200, type: 'application/json', body: enc(JSON.stringify(o)) });
+
+/** A raw chunk reply (the bytes of `data`, copied when `data` is a view into a larger buffer). */
+export function chunkReply(data: ArrayBufferView): VolumeReply {
+  const { buffer, byteOffset, byteLength } = data;
+  const body =
+    byteOffset === 0 && byteLength === buffer.byteLength
+      ? (buffer as ArrayBuffer)
+      : (buffer.slice(byteOffset, byteOffset + byteLength) as ArrayBuffer);
+  return { status: 200, type: 'application/octet-stream', body };
+}
+
+/** An error reply: never 2xx, the message as text (Neuroglancer treats it as a failed request, never as data). */
+export function errorReply(status: number, message: string): VolumeReply {
+  const s = status >= 200 && status < 300 ? 500 : status;
+  return { status: s, type: 'text/plain; charset=utf-8', body: enc(message) };
+}
+
+export const replyText = (r: VolumeReply): string => new TextDecoder().decode(r.body);
+
+/**
+ * Check a reply before it reaches Neuroglancer: it must be an object with a numeric status and an ArrayBuffer body; a 2xx
+ * chunk must be binary and, when the expected size is known, exactly that many bytes. Anything else becomes an error reply,
+ * so text can never be decoded as image data or labels.
+ */
+export function checkReply(r: unknown, req: VolumeRequest, expected: number | null = null): VolumeReply {
+  if (!r || typeof r !== 'object') return errorReply(502, `virtual volume ${req.which}/${req.path}: the page sent no reply`);
+  const { status, type, body } = r as Partial<VolumeReply>;
+  if (!(body instanceof ArrayBuffer)) return errorReply(502, `virtual volume ${req.which}/${req.path}: reply without a body`);
+  const st = typeof status === 'number' && status >= 100 && status < 600 ? status : 200;
+  const ty = typeof type === 'string' ? type : 'application/octet-stream';
+  if (st < 200 || st >= 300) return { status: st, type: /^text\//.test(ty) ? ty : 'text/plain; charset=utf-8', body };
+  if (req.path === 'info') {
+    if (!/json/.test(ty)) return errorReply(502, `virtual volume ${req.which}: info is not JSON (${ty})`);
+    return { status: st, type: ty, body };
+  }
+  if (/^text\/|json/.test(ty)) return errorReply(502, `virtual volume ${req.which}/${req.path}: chunk reply is ${ty}, not binary`);
+  if (expected !== null && body.byteLength !== expected)
+    return errorReply(502, `virtual volume ${req.which}/${req.path}: chunk has ${body.byteLength} bytes, expected ${expected}`);
+  return { status: st, type: ty, body };
+}
+
+// ---- cache policy
+
+/**
+ * Cache policy of virtual volumes:
+ * - responses carry `cache-control: no-store`: the browser HTTP cache never keeps them, so a regenerated volume (same
+ *   parameters, new stamp) or a fixed error is always fetched again; Neuroglancer keeps its own in-memory chunk cache;
+ * - error replies are never cached anywhere;
+ * - the page keeps the segmentations of every layer in its view, plus the last MAX_SEG_RESULTS others (least recently used
+ *   dropped first); a dropped one is regenerated from the parameters in its id when it is requested again (a displayed one
+ *   is never dropped: with more layers than that, every pan would recompute them, and re-run Python);
+ * - the page keeps the last MAX_SLABS opened stitched slabs (each holds its own bounded chunk cache in zarr.js).
+ */
+export const CACHE_POLICY = { headers: { 'cache-control': 'no-store' }, MAX_SEG_RESULTS: 5, MAX_SLABS: 4 } as const;
+
+/** A small least-recently-used map. */
+export class Lru<K, V> {
+  private readonly m = new Map<K, V>();
+  /** `pinned`, asked when an entry has to go: keys that are never dropped while it lists them (the map may then exceed `max`) */
+  constructor(
+    readonly max: number,
+    private readonly pinned?: () => ReadonlySet<K>,
+  ) {}
+  get(k: K): V | undefined {
+    const v = this.m.get(k);
+    if (v !== undefined) {
+      this.m.delete(k);
+      this.m.set(k, v);
+    }
+    return v;
+  }
+  has(k: K): boolean {
+    return this.m.has(k);
+  }
+  set(k: K, v: V): this {
+    this.m.delete(k);
+    this.m.set(k, v);
+    if (this.m.size > this.max) {
+      const pin = this.pinned?.();
+      for (const old of [...this.m.keys()]) {
+        if (this.m.size <= this.max) break;
+        if (old !== k && !pin?.has(old)) this.m.delete(old); // least recently used first; never the entry just set
+      }
+    }
+    return this;
+  }
+  delete(k: K): boolean {
+    return this.m.delete(k);
+  }
+  keys(): K[] {
+    return [...this.m.keys()];
+  }
+  get size(): number {
+    return this.m.size;
+  }
+}
