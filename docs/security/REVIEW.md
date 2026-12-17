@@ -40,7 +40,7 @@ In scope: the features that run code or exchange code or data.
 - Third-party code: CDN scripts (fzstd, Pyodide, onnxruntime-web, clipper-lib), model weights, the pinned Neuroglancer
   build (`scripts/build_neuroglancer.sh`), npm, and GitHub Actions (`.github/workflows/`).
 - Planned features, reviewed as designs because they have no code yet: project files that may carry code (#22),
-  peer-to-peer rooms and signalling (#24), and annotation merge (#25).
+  peer-to-peer rooms and signaling (#24), and annotation merge (#25).
 - Privacy: what leaves the browser, and what a shared link reveals.
 - Committed content: personal paths and host names in this public repository (the tree, not the git history).
 
@@ -56,7 +56,7 @@ Out of scope: what the Python training code on ORCD does (its committed paths ar
 | What the person sees: image, labels, annotations | Image streamed from DANDI S3. Labels computed in the page and served by the service worker. |
 | The person's work: code, traced labels, annotator name | Editor, `localStorage` (`hw-py-code`, `hw-annotator`), memory, label and project files (#22) |
 | Annotations that will feed the gold set (#10) | Label files (#42) today; project files and rooms later (#22, #24, #25) |
-| Privacy: what someone looks at, their code, IP, presence | Shared links, DANDI and CDN request logs. Later: peers and signalling servers. |
+| Privacy: what someone looks at, their code, IP, presence | Shared links, DANDI and CDN request logs. Later: peers and signaling servers. |
 | The person's machine: GPU, CPU, memory, bandwidth | Model runs, Pyodide, chunk caches |
 | Build and deploy pipeline | GitHub Actions token, `gh-pages` branch, Neuroglancer build cache |
 
@@ -66,7 +66,7 @@ Out of scope: what the Python training code on ORCD does (its committed paths ar
 |---|---|
 | Link author | Controls the whole `#s=` state: layers, sources, shaders, and Python in `virtual/seg/<b64>`. |
 | Room peer (planned) | Holds the room link. Sends view state, layers and annotations. May turn hostile, or may have received a leaked link. |
-| Signalling, STUN or TURN operator (planned) | Sees room identifiers, IP addresses and timing. Can alter signalling that is not encrypted end to end. |
+| Signaling, STUN or TURN operator (planned) | Sees room identifiers, IP addresses and timing. Can alter signaling that is not encrypted end to end. |
 | Same-origin co-tenant | Any page or script on `https://sensein.group`: the org website (it loads Google Tag Manager) and every sensein project site. |
 | Third-party code host | jsDelivr, Hugging Face, npm, Neuroglancer upstream, GitHub Actions |
 | Hostile web page | Frames the site, or opens it with a crafted fragment, then uses social engineering |
@@ -82,7 +82,7 @@ Out of scope: what the Python training code on ORCD does (its committed paths ar
 | E4 | Python editor: own code, demos, code from links | `demo/shell.js:151-206`, `demo/ng-hook.js:226-315` |
 | E5 | Service worker fetch handler, and the page's handler for its messages | `demo/sw.js:17-25`, `demo/ng-hook.js:90-100` |
 | E6 | Third-party code and weights fetched at run time | `demo/zarr.js:2`, `demo/ng-hook.js:227-234`, `demo/nd/nd-seg.js:13-16,56-80` |
-| E7 | Planned: project files (#22), MicroDraw frame (#20), peer messages and signalling (#24, #25) | none yet (empty packages) |
+| E7 | Planned: project files (#22), MicroDraw frame (#20), peer messages and signaling (#24, #25) | none yet (empty packages) |
 | E8 | Build and deploy: npm, Neuroglancer build, workflows | `scripts/*.sh`, `.github/workflows/*.yml` |
 | E9 | "Load labels": label JSON files from others (#42) | `demo/shell.js:193`, `demo/trace-ui.js:220-238`, `src/hwseg/labels.py` |
 
@@ -509,13 +509,13 @@ These are design requirements, not bugs. `findings.md` has them as text to add t
 - On export, say what the file contains (code, names, times, positions) and offer to strip code and names. Do not load
   project files from URLs automatically.
 
-**Peer-to-peer rooms and signalling (#24)**
+**Peer-to-peer rooms and signaling (#24)**
 
 - Joining:
   - The room secret has at least 128 random bits and lives in the URL fragment, so it is never sent to a server.
-  - Derive a key from the room secret, plus an optional passphrase, and use it to encrypt signalling and room messages end
-    to end. Without that, a signalling server can read session descriptions and insert itself between peers, because
-    WebRTC's DTLS only authenticates what signalling delivered. The passphrase protects a room whose link has leaked.
+  - Derive a key from the room secret, plus an optional passphrase, and use it to encrypt signaling and room messages end
+    to end. Without that, a signaling server can read session descriptions and insert itself between peers, because
+    WebRTC's DTLS only authenticates what signaling delivered. The passphrase protects a room whose link has leaked.
   - The host can lock the room and approve each join ("knock"). The UI always shows who is connected.
   - Kicking someone also rotates the room key. A kicked peer still knows the old secret.
 - Exposure:
@@ -528,11 +528,11 @@ These are design requirements, not bugs. `findings.md` has them as text to add t
   - Validate every message against a schema; drop unknown fields; render strings as text.
   - Cap message size and rate per peer, annotations per layer, and the size of the shared document.
   - A peer may write only to its own layer, and receivers enforce that rule. Code is never sent or run from a peer.
-- Signalling options:
+- Signaling options:
   - Public servers (y-webrtc's demo server; Trystero's public Nostr relays, BitTorrent trackers or MQTT brokers). Their
     operators see IPs, timing and room topics, and their uptime is not ours. Use them only with end-to-end encryption of
-    signalling (the `password` option of y-webrtc and of Trystero; verify this in the chosen version).
-  - A small relay the group runs (the y-webrtc signalling server, or a WebSocket relay). Only we see the metadata.
+    signaling (the `password` option of y-webrtc and of Trystero; verify this in the chosen version).
+  - A small relay the group runs (the y-webrtc signaling server, or a WebSocket relay). Only we see the metadata.
     Recommended default: TLS, an Origin check, rate limits and no logs.
   - No server: session descriptions exchanged by copy-paste or QR code. Nobody sees them; a fallback for two peers.
 
@@ -568,7 +568,7 @@ These are design requirements, not bugs. `findings.md` has them as text to add t
 | `huggingface.co`, then `*.hf.co` | Reference models | IP, which model |
 | Any host named in a shared link's state | When the link opens (M3) | IP and time (a read receipt) |
 | Whoever gets an exported label file | When shared | The labels, the annotator name from the tracing panel, the export time (F11) |
-| Planned: signalling, STUN, TURN, peers | Rooms | IP, room id, timing. Peers also get view, cursor, annotations and presence. |
+| Planned: signaling, STUN, TURN, peers | Rooms | IP, room id, timing. Peers also get view, cursor, annotations and presence. |
 
 - allineate's pages contain no analytics or telemetry (searched `demo/`, `packages/`, `scripts/`). The org website on the
   same origin loads Google Tag Manager, but allineate's pages do not (M2).

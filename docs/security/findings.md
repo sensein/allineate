@@ -604,7 +604,7 @@ These are comments for issues that already exist. They add security requirements
 
 > Security review (#26) requirements, to be met before release:
 > - Room secret: at least 128 random bits, carried in the URL fragment (never sent to servers). A key derived from it, plus
->   an optional passphrase, encrypts signalling and room messages end to end. Without that, a signalling server can read
+>   an optional passphrase, encrypts signaling and room messages end to end. Without that, a signaling server can read
 >   session descriptions and insert itself between peers. The passphrase protects a room whose link has leaked.
 > - The host can lock the room and approve joins. The UI always shows who is connected. Kicking a peer rotates the room
 >   key.
@@ -614,7 +614,7 @@ These are comments for issues that already exist. They add security requirements
 >   per layer and document size. A peer may write only to its own layer, and receivers enforce that.
 > - Peers learn each other's IPs from ICE candidates. Offer a relay-only mode through TURN, and say so in the UI. TURN
 >   credentials are short-lived (token service), never a static secret in the page.
-> - Signalling: prefer a small relay the group runs (TLS, Origin check, rate limits, no logs). Public servers (y-webrtc
+> - Signaling: prefer a small relay the group runs (TLS, Origin check, rate limits, no logs). Public servers (y-webrtc
 >   demo, Trystero's Nostr, tracker or MQTT strategies) are acceptable only with that end-to-end encryption, verified in
 >   the chosen library version. Manual SDP exchange is the two-peer fallback.
 > - Depends on: own origin (draft F3), sandbox (F1), review panel (F2), `sanitizeState()` (F4), CSP baseline (F6),
