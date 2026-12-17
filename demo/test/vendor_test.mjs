@@ -6,6 +6,7 @@
 // to its files. Env: SITE (assembled tree), PORT.
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
+import { watchCsp } from './csp_watch.mjs';
 const ROOT = process.env.SITE, PORT = +(process.env.PORT || 8431);
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?')[0].split('#')[0]); if (f.endsWith('/')) f += 'index.html';
@@ -13,6 +14,7 @@ const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?
   r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f)); }).listen(PORT);
 const base = `http://localhost:${PORT}/`, DATA_HOSTS = ['dandiarchive.s3.amazonaws.com'];
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU', '--disable-vulkan-surface', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--headless=new'] });
+const csp = watchCsp(browser);                                            // the site runs under its own policy (issue #71)
 const checks = [];
 const check = (name, ok, detail = '') => { checks.push(ok); console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + String(detail).slice(0, 300) : '')); };
 const flip = (buf) => { const b = Buffer.from(buf); b[b.length >> 1] ^= 1; return b; };
@@ -88,4 +90,5 @@ const py = (page, code) => page.evaluate((c) => window.__hwNg.runPython(c), code
   await ctx.close();
 }
 await browser.close(); srv.close();
+check('no Content Security Policy violations', csp.ok(), csp.summary());
 const bad = checks.filter((c) => !c).length; console.log(`vendor: ${checks.length - bad}/${checks.length} passed`); process.exit(bad ? 1 : 0);
