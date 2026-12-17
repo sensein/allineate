@@ -292,3 +292,32 @@ def test_gpu_bench_stops_when_the_guard_refuses(layout, tmp_path):
     r = subprocess.run(["bash", str(ROOT / "scripts/slurm/gpu_bench.sbatch")], check=False, capture_output=True, text=True, env=env)
     log = _log_text(logs / "gpu-bench-77.log", "nothing was run")
     assert r.returncode == 1 and "refused this node: nothing was run" in log and "== 1." not in log
+
+
+@needs_node
+def test_serve_site_serves_only_files_under_the_site(tmp_path):
+    import http.client
+
+    site = tmp_path / "site"
+    (site / "py").mkdir(parents=True)
+    (site / "index.html").write_text("<!doctype html>home")
+    (site / "py" / "index.html").write_text("py home")
+    (site / "app.mjs").write_text("export {};")
+    (tmp_path / "secret.txt").write_text("outside the site")
+    p = subprocess.Popen(["node", str(ROOT / "scripts/serve_site.mjs"), str(site)], stdout=subprocess.PIPE, text=True)
+    try:
+        port = int(re.search(r"http://127\.0\.0\.1:(\d+)/", p.stdout.readline()).group(1))
+
+        def get(path):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            c.request("GET", path)
+            r = c.getresponse()
+            return r.status, r.getheader("content-type"), r.read().decode()
+
+        assert get("/") == (200, "text/html; charset=utf-8", "<!doctype html>home")
+        assert get("/py/?x=1#y")[2] == "py home" and get("/app.mjs")[1] == "text/javascript"
+        for bad in ("/../secret.txt", "/%2e%2e/secret.txt", "/py/../../secret.txt", "/missing.js", "/%E0%A4%A"):
+            assert get(bad)[0] == 404, bad
+    finally:
+        p.terminate()
+        p.wait(timeout=10)
