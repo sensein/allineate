@@ -14,19 +14,19 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 SP = np.array([2.5, 3.6, 2.5])
 
 
-def tube(shape, sp, centre_yz, axis_len=None, sigma_um=4.0, amp=2.0, sign=1.0):
+def tube(shape, sp, center_yz, axis_len=None, sigma_um=4.0, amp=2.0, sign=1.0):
     """A straight tube along x with a Gaussian cross-section of physical sigma (z, y offsets in voxels)."""
     zz, yy, _ = np.indices(shape)
-    d2 = ((zz - centre_yz[0]) * sp[0]) ** 2 + ((yy - centre_yz[1]) * sp[1]) ** 2
+    d2 = ((zz - center_yz[0]) * sp[0]) ** 2 + ((yy - center_yz[1]) * sp[1]) ** 2
     out = sign * amp * np.exp(-d2 / (2 * sigma_um ** 2))
     if axis_len is not None:
         out[:, :, axis_len:] = 0
     return out.astype(np.float32)
 
 
-def ball(shape, sp, centre, sigma_um=6.0, amp=2.0):
+def ball(shape, sp, center, sigma_um=6.0, amp=2.0):
     zz, yy, xx = np.indices(shape)
-    d2 = sum(((g - c) * s) ** 2 for g, c, s in zip((zz, yy, xx), centre, sp))
+    d2 = sum(((g - c) * s) ** 2 for g, c, s in zip((zz, yy, xx), center, sp))
     return (amp * np.exp(-d2 / (2 * sigma_um ** 2))).astype(np.float32)
 
 
@@ -60,7 +60,7 @@ def test_vessel_target_stays_in_tissue_and_drops_specks():
 
 
 def test_vessel_contrast_floor():
-    # c is a contrast floor in acquisition-normalised units: a faint tube (as after partial-volume averaging at a
+    # c is a contrast floor in acquisition-normalized units: a faint tube (as after partial-volume averaging at a
     # coarse level) is not a vessel, the same tube at full contrast is
     shape = (16, 48, 64)
     strong = TT.vessel_target(tube(shape, SP, (8, 24), amp=2.0), SP, np.ones(shape, bool))
@@ -162,7 +162,7 @@ LEC_SHARDS = ("shards/shard-0005.npz", "shards/shard-0030.npz", "shards/shard-00
 
 @pytest.fixture(scope="module")
 def lbank(tmp_path_factory):
-    """Real manifest rows of one LEC train acquisition and the two LEC held-out acquisitions (centre 0 of cortex,
+    """Real manifest rows of one LEC train acquisition and the two LEC held-out acquisitions (center 0 of cortex,
     edge and empty, levels 0-6) with synthetic views: tissue (log intensity ~6) for x < 64, background (~2) beyond,
     and two bright tubes in the tissue."""
     import hashlib
@@ -273,7 +273,7 @@ def test_context_maps_on_a_synthetic_slab():
     ok = np.isfinite(d)
     assert ok.sum() >= 15 and np.all(np.diff(d[ok]) > 0) and d[ok][0] < 0.15 and d[ok][-1] > 0.85
     assert np.isnan(depth[labels != X.CORTEX]).all()
-    # a stain without a grey/white rule, and a slab too small to hold anatomy, get no regions
+    # a stain without a gray/white rule, and a slab too small to hold anatomy, get no regions
     assert not X.context_maps(v, sp, "GFAP")[2]["regions"]
     small = X.context_maps(v, sp / 4, "YO")[2]
     assert not small["regions"] and "extent" in small["gate"]
@@ -287,14 +287,14 @@ def test_slab_context_resamples_into_finer_views(tmp_path):
     X.save(path, labels, depth, v, {"tr": [100.0, 0.0, 0.0], "spacing_um": sp.tolist(), "stats": stats})
     ctx = X.SlabContext.load(path)
     fine = np.array([2.5, 3.6, 2.5])
-    # a 16 x 64 x 64 view at 2.5 um centred in the white-matter core (voxel 70, 70 of plane 3)
-    centre = np.array([100.0, 0.0, 0.0]) + (np.array([3, 70, 70]) + 0.5) * sp
-    origin = centre - np.array([16, 64, 64]) / 2 * fine
+    # a 16 x 64 x 64 view at 2.5 um centerd in the white-matter core (voxel 70, 70 of plane 3)
+    center = np.array([100.0, 0.0, 0.0]) + (np.array([3, 70, 70]) + 0.5) * sp
+    origin = center - np.array([16, 64, 64]) / 2 * fine
     lab, band, dep = ctx.sample(origin, fine, (16, 64, 64))
     assert (lab == X.WM).all() and not band.any() and np.isnan(dep).all()
     # a view across the outer cortex: depth grows inwards and is interpolated smoothly
-    centre = np.array([100.0, 0.0, 0.0]) + (np.array([3, 70, 30]) + 0.5) * sp
-    origin = centre - np.array([16, 64, 64]) / 2 * np.array([2.5, 3.6, 40.0])
+    center = np.array([100.0, 0.0, 0.0]) + (np.array([3, 70, 30]) + 0.5) * sp
+    origin = center - np.array([16, 64, 64]) / 2 * np.array([2.5, 3.6, 40.0])
     lab, band, dep = ctx.sample(origin, np.array([2.5, 3.6, 40.0]), (16, 64, 64))
     row = dep[8, 32]
     assert (lab[8, 32] == X.CORTEX).any() and np.nanmax(row) - np.nanmin(row) > 0.3

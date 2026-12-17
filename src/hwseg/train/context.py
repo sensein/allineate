@@ -14,7 +14,7 @@ Rules (``context_maps``), on the slab's log(I+1) volume ``v`` (0 = no data) at t
 2. **enclosed** (sulci and holes): non-tissue that tissue surrounds, per z plane in 2-D (the slab is thin and its cut
    faces are not anatomical surfaces): holes filled by ``binary_fill_holes``, plus a morphological closing of radius
    ``sulcus_um`` (narrow sulci that open to the outside). **exterior** is the rest of the non-tissue with data.
-3. **cortex / white matter**: tissue split by Otsu on the tissue-normalised, ``gm_wm_smooth_um``-smoothed intensity of
+3. **cortex / white matter**: tissue split by Otsu on the tissue-normalized, ``gm_wm_smooth_um``-smoothed intensity of
    the interior tissue (as the bank), only in the slab's core planes (tissue area at least ``core_fraction`` of the
    largest plane's: the planes at the slab's cut faces hold partial tissue). Which class is cortex is not assumed:
    cortex is the class that covers most of the tissue bordering non-tissue (the pial surface, sulci included), the
@@ -22,11 +22,11 @@ Rules (``context_maps``), on the slab's log(I+1) volume ``v`` (0 = no data) at t
    class: at about 40 um the outer ribbon that follows the gyri is darker than the core in all three stains, and in
    the slab imaged in all three (MITU01 156) the same voxels are brighter in each, so this contrast is not the
    stain's target (autofluorescence or scattering, probably) and the bank's strata, which assume brighter =
-   cortex, have the two swapped. Islands under ``min_region_mm2`` are relabelled. Plausibility gates: the tissue must span at least
-   ``min_extent_mm`` along both in-plane axes (the 15x acquisitions image strips a few mm wide, which show no pial
-   surface and white matter to split), and the border must be at least ``min_pial_cortex`` cortex; otherwise the
-   split is probably not grey vs white and the slab gets no region or depth targets. Only stains in
-   ``REGION_STAINS`` (with a grey/white contrast) are split.
+   cortex, have the two swapped. Islands under ``min_region_mm2`` are relabeled. Plausibility gates: the tissue
+   must span at least ``min_extent_mm`` along both in-plane axes (the 15x acquisitions image strips a few mm wide,
+   which show no pial surface and white matter to split), and the border must be at least ``min_pial_cortex``
+   cortex; otherwise the split is probably not gray vs white and the slab gets no region or depth targets. Only
+   stains in ``REGION_STAINS`` (with a gray/white contrast) are split.
 4. **depth**: in each z plane, d_pia = distance from cortex to non-tissue (exterior or sulcus), d_wm = distance to
    white matter, depth = d_pia / (d_pia + d_wm) (the equidistant model: 0 at the pia, 1 at the white matter). It is a
    ratio, so a slab cut obliquely to the cortex, which stretches both distances alike, keeps its depth. Valid only
@@ -48,7 +48,7 @@ CONTEXT_VERSION = "1"
 NO_DATA, EXTERIOR, ENCLOSED, CORTEX, WM, TISSUE = 0, 1, 2, 3, 4, 5
 CODES = {"no_data": NO_DATA, "exterior": EXTERIOR, "enclosed": ENCLOSED, "cortex": CORTEX, "white_matter": WM,
          "tissue": TISSUE}
-# Stains with a grey/white intensity contrast: only these get region and depth targets.
+# Stains with a gray/white intensity contrast: only these get region and depth targets.
 REGION_STAINS = ("YO", "NN", "LEC")
 CONTEXT_DEFAULTS = {"target_um": 40.0, "max_voxels": 60_000_000, "sulcus_um": 400.0, "gm_wm_smooth_um": 300.0,
                     "edge_um": 300.0, "min_region_mm2": 0.5, "min_pial_cortex": 0.6, "thickness_um": [800.0, 5000.0],
@@ -102,8 +102,8 @@ def enclosed_mask(tissue, present, sp, sulcus_um):
 
 
 def region_split(v, tissue, nontissue, sp, polarity=1, gm_wm_smooth_um=300.0, edge_um=300.0, min_region_mm2=0.5):
-    """(cortex bool, white matter bool, threshold): Otsu split of the tissue-normalised smoothed intensity, the
-    threshold set on interior tissue (more than ``edge_um`` from non-tissue), small islands relabelled per plane.
+    """(cortex bool, white matter bool, threshold): Otsu split of the tissue-normalized smoothed intensity, the
+    threshold set on interior tissue (more than ``edge_um`` from non-tissue), small islands relabeled per plane.
     ``polarity`` 1: the brighter class is cortex; -1: the darker."""
     from scipy.ndimage import gaussian_filter, label
 
@@ -216,7 +216,7 @@ def _touches(mask):
 
 
 def view_coords(ctx_tr, ctx_sp, origin_um, view_sp, shape):
-    """Per axis, the (continuous) context-voxel coordinate of each view voxel centre. Convention as the bank
+    """Per axis, the (continuous) context-voxel coordinate of each view voxel center. Convention as the bank
     (hwseg.snapshot.view_box): voxel i of a level spans tr + [i, i + 1) * spacing."""
     return [(float(o) + (np.arange(n) + 0.5) * float(s) - float(t)) / float(c) - 0.5
             for o, s, t, c, n in zip(origin_um, view_sp, ctx_tr, ctx_sp, shape)]
