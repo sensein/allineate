@@ -27,8 +27,8 @@ yet.
 - **Decision rule, declared before training:** a candidate replaces C2 only if it beats C2 on the context classes at
   levels 0-2 by more than the training-seed spread on both held-out splits, does not regress tissue, nuclei or the
   consistency checks, and passes the registry gates. If neither does, C2 stays and the negative result is recorded.
-- **Budget:** about 40-60 GPU-hours on ORCD for the core comparison (6 arms x 3 seeds x 2 training lengths), plus the
-  browser runs.
+- **Budget:** about 35 GPU-hours on ORCD for 6 arms x 3 seeds x 2 training lengths, the conditional arms and the
+  browser runs, with a 30 % margin.
 
 ## 1. The question
 
@@ -249,11 +249,26 @@ larger than C2-128's spread over three seeds, at least 0.03 in Dice or balanced 
 
 ## 10. Compute budget on ORCD
 
-SPEED
+| block | runs | per run | GPU-hours |
+|---|---|---|---|
+| core arms, 3000 steps | 6 arms x 3 seeds = 18 | about 13 min | 4 |
+| core arms, 15 000 steps | 18 | about 45 min | 13.5 |
+| conditional arms (section 7) | about 10 | about 45 min | 7.5 |
+| browser rounds (section 6, M5) | 3 | 30 min | 1.5 |
+| margin for preemption and reruns (30 %) | | | 8 |
+| **total** | | | **about 35** |
 
-Evaluation (#12's `dense_eval` plus the harness on 294 held-out views) runs on CPU nodes, minutes per run. Browser runs
-(section 6) need one GPU node for about 30 minutes per round. Rule targets are computed once and cached for all arms
-(#12 needed 232 s per run for them).
+- **Basis.** GPU compute alone (synthetic batches of 16 at 16 x 128 x 128, bf16, forward, backward and AdamW, RTX PRO 6000
+  Blackwell, job 33367498): C2 456 samples/s, C2 + FiLM 441, (a) 276 (context width 8) to 225 (width 16), (a-thin) 356,
+  (a3) 151, (b) 269; peak memory 2.5-7.2 GB. So 3000 steps need 2-4 minutes of GPU time. The data loader will bind
+  first: #12 reached 559 samples/s at 16 x 64 x 64 with 14 workers, and a 16 x 128 x 128 sample has 4x the voxels to
+  augment ((a) has two views). The table assumes 100 samples/s for every arm, plus about 5 minutes per run for start-up
+  and the in-job evaluation (#12's whole A100 run took 6 min 20 s). Rule targets are computed once and cached for all
+  arms (#12 needed 232 s per run for them).
+- **Placement.** One GPU, 16 CPUs, 64 GB per run, on `mit_preemptable` (checkpoints every 250 steps already make runs
+  preemption-safe). The group's allocation guard refused to start on the L40S nodes of `mit_normal_gpu` and on several
+  A100 nodes during this probe (nodes 3407, 3505, 3511, 4203, 1918); it passed on the RTX PRO 6000 nodes (5101, and
+  others in the logs of #12 and #14), which are fast enough for every arm here.
 
 ## 11. Milestones
 
