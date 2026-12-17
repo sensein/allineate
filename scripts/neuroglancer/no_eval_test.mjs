@@ -1,24 +1,145 @@
-// The code no-eval.patch puts in Neuroglancer gives the same bytes as the code the pinned source generated from strings
-// (issue #94). Two bundles of the same checkout: the patched tree, and the tree with the two patched files read back from
-// the pinned commit (git show HEAD:<file>), which still use `new Function`. On fixed inputs (a seeded generator):
-//   - the compressed-segmentation encoder (encode_common.ts): its index writer on its own, for every width it has a case
-//     for (0, 1, 2, 4, 8, 16, 32 bits) and some it has none for; then encodeChannels on uint32 and uint64 volumes of several
-//     shapes, block sizes and channel counts, with as many distinct values per block as each width up to 16 bits needs
-//     (encodeChannels never picks 32: with more than 65536 values in a block its width search does not end, before and
-//     after the patch); the outputs must be the same words, and the patched output must decode back to the input;
-//   - the annotation property serializers (annotation/index.ts): every property type alone, all together and in groups
-//     past the 255-byte stride, ranks 1-4, several first-group offsets, annotation counts and base offsets, both
-//     endiannesses; serialize must write the same bytes into a pre-filled buffer, deserialize must read the same values
-//     (Object.is) from random bytes.
-// Usage: node scripts/neuroglancer/no_eval_test.mjs <neuroglancer checkout with the patch applied and npm ci run>
+// The code the no-eval patches put in Neuroglancer gives the same bytes as the code it replaces, which made code from
+// strings (issue #94), and runs where code cannot be made from strings. On fixed inputs (a seeded generator):
+//   - no-eval.patch, two bundles of the same checkout: the patched tree, and the tree with the two patched files read back
+//     from the pinned commit (git show HEAD:<file>), which still use `new Function`:
+//     - the compressed-segmentation encoder (encode_common.ts): its index writer on its own, for every width it has a case
+//       for (0, 1, 2, 4, 8, 16, 32 bits) and some it has none for; then encodeChannels on uint32 and uint64 volumes of
+//       several shapes, block sizes and channel counts, with as many distinct values per block as each width up to 16 bits
+//       needs (encodeChannels never picks 32: with more than 65536 values in a block its width search does not end, before
+//       and after the patch); the outputs must be the same words, and the patched output must decode back to the input;
+//     - the annotation property serializers (annotation/index.ts): every property type alone, all together and in groups
+//       past the 255-byte stride, ranks 1-4, several first-group offsets, annotation counts and base offsets, both
+//       endiannesses; serialize must write the same bytes into a pre-filled buffer, deserialize must read the same values
+//       (Object.is) from random bytes;
+//     - msgpackr's no-eval build (icechunk's decode_utils.ts) must read what its default build reads, records included;
+//   - numcodecs-no-eval.patch: the blosc and zstd codecs as installed (patched) and as published (the patch read
+//     backwards), each loaded from its own copy: every blosc compressor, level, shuffle and block size, zstd levels, on
+//     several inputs, and wrong input; the same bytes or the same error, and the input back from either;
+//   - then a child node with --disallow-code-generation-from-strings (as a policy without 'unsafe-eval' does) runs the
+//     same calls on the patched code, which must give the same digest as here; the unpatched code must fail there.
+// Usage: node scripts/neuroglancer/no_eval_test.mjs <neuroglancer checkout with both patches applied and npm ci run>
 // (scripts/build_neuroglancer.sh runs it before every build). Exits 1 on any difference.
 import { Buffer } from 'node:buffer';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const DEPS_PATCH = path.join(HERE, 'numcodecs-no-eval.patch');
+const CODECS = ['blosc.js', 'zstd.js'];
+function rng(seed) {
+  // mulberry32: the same numbers on every run
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const VALUES = {
+  rgb: [0, 0x123456, 0xffffff, 0x1000000, -1, 1.5, 0xabcdef],
+  rgba: [0, 0x12345678, 0xffffffff, -1, 2 ** 32 + 5, 0x80000000],
+  float32: [0, -0, 1.5, -3.25, 1e-40, 3.4e38, 1e39, NaN, Infinity, -Infinity, 0.1],
+  uint32: [0, 1, 2 ** 32 - 1, 2 ** 32, -1, 123.9, 0x89abcdef],
+  int32: [0, -1, 2 ** 31 - 1, -(2 ** 31), 2 ** 31, 7.7, -123456],
+  uint16: [0, 65535, 65536, -1, 3.3, 0x1234],
+  int16: [0, -32768, 32767, 32768, -1, 1000],
+  uint8: [0, 255, 256, -1, 127, 128, 200.5],
+  int8: [0, -128, 127, 128, -1, 64],
+  bool: [0, 1, 2, true, false, -1, NaN],
+};
+const spec = (type, i) => ({ type, identifier: `p${i}`, description: '', default: 0 });
+// a text for any value msgpackr reads (bigints, maps and byte arrays included), to compare and digest
+const canon = (x) =>
+  JSON.stringify(x, (_, v) =>
+    typeof v === 'bigint' ? `${v}n` : v instanceof Map ? ['Map', [...v]] : ArrayBuffer.isView(v) ? [v.constructor.name, [...v]] : v,
+  );
+const bytesOf = (x) => Buffer.from(x.buffer, x.byteOffset, x.byteLength);
+
+/** Each piece of code the patches change, called once on fixed inputs; a digest of all it returns (the run without code
+ * generation compares it with this process's). `parts` picks the pieces: ng (the patched Neuroglancer modules), codecs
+ * (numcodecs blosc and zstd), msgpack (msgpackr's no-eval Unpackr, on `packed`). */
+async function workload(parts, { ng, Blosc, Zstd, Unpackr, packed }) {
+  const hash = createHash('sha256'),
+    add = (x) => hash.update(typeof x === 'string' ? x : bytesOf(x)),
+    random = rng(5);
+  if (parts.includes('ng')) {
+    const encoding = Uint32Array.from({ length: 128 }, () => Math.floor(random() * 300)),
+      index = Uint32Array.from({ length: 256 }, () => Math.floor(random() * 2 ** 32));
+    for (const bits of [0, 1, 2, 4, 8, 16, 32]) {
+      const o = new Uint32Array(8);
+      ng.testOnlyWriteEncodedRepresentation(o, 1, encoding, index, bits, bits ? 3 : 0);
+      add(o);
+    }
+    for (const Arr of [Uint32Array, BigUint64Array]) {
+      const vol = [12, 10, 6, 2],
+        input = new Arr(12 * 10 * 6 * 2);
+      for (let i = 0; i < input.length; ++i) {
+        const v = Math.floor(random() * 40);
+        input[i] = Arr === Uint32Array ? v * 99991 : (BigInt(v) << 40n) | BigInt(v);
+      }
+      const b = new ng.TypedArrayBuilder(Uint32Array);
+      ng.encodeChannels(b, [4, 4, 4], input, vol);
+      add(b.view);
+      add(ng.decodeChannels(new Arr(input.length), b.view, 0, vol, [4, 4, 4]));
+    }
+    const types = Object.keys(ng.annotationPropertyTypeHandlers),
+      props = types.map((t) => VALUES[t][1]);
+    for (const s of Object.values(ng.makeAnnotationPropertySerializers(3, types.map(spec)))) {
+      for (const le of [true, false]) {
+        const dv = new DataView(new ArrayBuffer(4 + 2 * s.serializedBytes)),
+          back = [];
+        s.serialize(dv, 4, 1, 2, le, props);
+        s.deserialize(dv, 4, 1, 2, le, back);
+        add(new Uint8Array(dv.buffer));
+        add(canon(back));
+      }
+    }
+  }
+  if (parts.includes('codecs')) {
+    const data = Uint8Array.from({ length: 5000 }, (_, i) => (i % 97 < 60 ? i % 13 : Math.floor(random() * 256)));
+    for (const cname of Blosc.COMPRESSORS) {
+      const enc = await new Blosc(5, cname, 1, 0).encode(data);
+      add(enc);
+      add(await new Blosc().decode(enc));
+    }
+    const enc = await new Zstd(3).encode(data);
+    add(enc);
+    add(await new Zstd().decode(enc));
+  }
+  if (parts.includes('msgpack'))
+    for (const buf of packed) add(canon(new Unpackr({ mapsAsObjects: false, int64AsType: 'bigint' }).unpack(buf)));
+  return hash.digest('hex');
+}
+
+/** The modules one variant (patched or generated) loads from `dir`, the directory the parent writes them to. */
+async function loadVariant(dir, variant, parts) {
+  const config = JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8')),
+    m = { packed: config.packed.map((b) => Buffer.from(b, 'base64')) };
+  if (parts.includes('ng')) m.ng = await import(pathToFileURL(path.join(dir, `${variant}.mjs`)).href);
+  if (parts.includes('codecs')) {
+    m.Blosc = (await import(pathToFileURL(path.join(dir, `numcodecs-${variant}`, 'blosc.js')).href)).default;
+    m.Zstd = (await import(pathToFileURL(path.join(dir, `numcodecs-${variant}`, 'zstd.js')).href)).default;
+  }
+  if (parts.includes('msgpack')) m.Unpackr = createRequire(import.meta.url)(config.unpackNoEval).Unpackr;
+  return m;
+}
+
+// the child: node --disallow-code-generation-from-strings no_eval_test.mjs --child <dir> <variant> <parts>
+if (process.argv[2] === '--child') {
+  const [dir, variant, parts] = process.argv.slice(3);
+  try {
+    console.log(JSON.stringify({ digest: await workload(parts, await loadVariant(dir, variant, parts)) }));
+  } catch (e) {
+    console.log(JSON.stringify({ error: `${e && e.constructor && e.constructor.name}: ${e && e.message}` }));
+  }
+  process.exit(0);
+}
 
 const SRC = fs.realpathSync(path.resolve(process.argv[2] || process.env.NG_SRC || 'build/ng-src'));
 const FILES = ['src/annotation/index.ts', 'src/sliceview/compressed_segmentation/encode_common.ts'];
@@ -41,7 +162,8 @@ for (const [file, text] of Object.entries(pinned)) {
   if (!text.includes('new Function('))
     fail(`${path.relative(SRC, file)} at the pinned commit has no new Function(: nothing to compare with`);
 }
-const esbuild = createRequire(path.join(SRC, 'package.json'))('esbuild');
+const req = createRequire(path.join(SRC, 'package.json')),
+  esbuild = req('esbuild');
 const ENTRY = `
 export { AnnotationPropertySerializer, annotationPropertyTypeHandlers, makeAnnotationPropertySerializers } from "#src/annotation/index.js";
 export { encodeChannels, testOnlyWriteEncodedRepresentation } from "#src/sliceview/compressed_segmentation/encode_common.js";
@@ -49,6 +171,7 @@ export { decodeChannels } from "#src/sliceview/compressed_segmentation/decode_co
 export { TypedArrayBuilder } from "#src/util/array.js";
 `;
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ng-no-eval-'));
+process.on('exit', () => fs.rmSync(tmp, { recursive: true, force: true }));
 async function load(name, override) {
   const contents = (file) => (override ? pinned[file] : fs.readFileSync(file, 'utf8')) + (file === ENCODER ? WRITER_EXPORT : '');
   const plugins = [
@@ -72,23 +195,61 @@ async function load(name, override) {
   fs.writeFileSync(file, text);
   return import(pathToFileURL(file).href);
 }
-let gen, pat;
-try {
-  [gen, pat] = await Promise.all([load('generated', true), load('patched', false)]);
-} finally {
-  fs.rmSync(tmp, { recursive: true, force: true });
-}
+const [gen, pat] = await Promise.all([load('generated', true), load('patched', false)]);
 
-// ---- helpers
-function rng(seed) {
-  // mulberry32: the same numbers on every run
-  return () => {
-    seed = (seed + 0x6d2b79f5) | 0;
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+// ---- numcodecs: as installed (patched), and as published (numcodecs-no-eval.patch read backwards), each in its own copy
+/** The hunks of a git diff, per file: [{ file, hunks: [{ old, new }] }] (the text before the first diff is a note). */
+function readPatch(text) {
+  const files = [];
+  let hunk = null;
+  for (const line of text.split('\n')) {
+    if (line.startsWith('diff --git ')) {
+      files.push({ file: line.split(' b/')[1], hunks: [] });
+      hunk = null;
+    } else if (!files.length || line.startsWith('--- ') || line.startsWith('+++ ') || line.startsWith('index ')) continue;
+    else if (line.startsWith('@@')) files.at(-1).hunks.push((hunk = { old: '', new: '' }));
+    else if (hunk && /^[ +-]/.test(line)) {
+      if (line[0] !== '+') hunk.old += line.slice(1) + '\n';
+      if (line[0] !== '-') hunk.new += line.slice(1) + '\n';
+    }
+  }
+  return files;
+}
+const DIST = path.join(SRC, 'node_modules/numcodecs/dist'),
+  depsPatch = readPatch(fs.readFileSync(DEPS_PATCH, 'utf8'));
+if (depsPatch.map((f) => path.basename(f.file)).join() !== CODECS.join())
+  fail(`numcodecs-no-eval.patch changes ${depsPatch.map((f) => f.file)}, not ${CODECS}`);
+for (const variant of ['generated', 'patched']) {
+  const dir = path.join(tmp, `numcodecs-${variant}`);
+  fs.cpSync(DIST, dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'package.json'), '{ "type": "module" }\n');
+  for (const { file, hunks } of depsPatch) {
+    let text = fs.readFileSync(path.join(SRC, file), 'utf8');
+    if (variant === 'generated') {
+      for (const h of hunks) {
+        if (text.split(h.new).length !== 2) fail(`${file} is not as numcodecs-no-eval.patch leaves it: apply the patch first`);
+        text = text.replace(h.new, () => h.old);
+      }
+    }
+    if (text.includes('new_ called with constructor type') !== (variant === 'generated'))
+      fail(`the ${variant} ${path.basename(file)} ${variant === 'generated' ? 'lacks' : 'still has'} embind's new_ (Function)`);
+    fs.writeFileSync(path.join(dir, path.basename(file)), text);
+  }
+}
+const codecs = {};
+for (const variant of ['generated', 'patched']) {
+  const dir = path.join(tmp, `numcodecs-${variant}`);
+  codecs[variant] = {
+    Blosc: (await import(pathToFileURL(path.join(dir, 'blosc.js')).href)).default,
+    Zstd: (await import(pathToFileURL(path.join(dir, 'zstd.js')).href)).default,
   };
 }
+
+// ---- msgpackr, its default build (which makes readers for records from strings) and the no-eval one decode_utils.ts uses
+const { Packr, Unpackr: UnpackrDefault } = req('msgpackr'),
+  { Unpackr: UnpackrNoEval } = req('msgpackr/unpack-no-eval');
+
+// ---- helpers
 let compared = 0;
 const failures = [];
 const same = (what, a, b) => {
@@ -179,20 +340,7 @@ for (const bits of [0, 1, 2, 4, 8, 16]) if (!bitsSeen.has(bits)) failures.push(`
 const types = Object.keys(gen.annotationPropertyTypeHandlers);
 if (types.join() !== Object.keys(pat.annotationPropertyTypeHandlers).join())
   fail(`property types differ: ${types} vs ${Object.keys(pat.annotationPropertyTypeHandlers)}`);
-const VALUES = {
-  rgb: [0, 0x123456, 0xffffff, 0x1000000, -1, 1.5, 0xabcdef],
-  rgba: [0, 0x12345678, 0xffffffff, -1, 2 ** 32 + 5, 0x80000000],
-  float32: [0, -0, 1.5, -3.25, 1e-40, 3.4e38, 1e39, NaN, Infinity, -Infinity, 0.1],
-  uint32: [0, 1, 2 ** 32 - 1, 2 ** 32, -1, 123.9, 0x89abcdef],
-  int32: [0, -1, 2 ** 31 - 1, -(2 ** 31), 2 ** 31, 7.7, -123456],
-  uint16: [0, 65535, 65536, -1, 3.3, 0x1234],
-  int16: [0, -32768, 32767, 32768, -1, 1000],
-  uint8: [0, 255, 256, -1, 127, 128, 200.5],
-  int8: [0, -128, 127, 128, -1, 64],
-  bool: [0, 1, 2, true, false, -1, NaN],
-};
 for (const t of types) if (!VALUES[t]) fail(`no test values for property type ${t}`);
-const spec = (type, i) => ({ type, identifier: `p${i}`, description: '', default: 0 });
 const SPEC_SETS = [
   ...types.map((t) => [spec(t, 0)]),
   types.map(spec),
@@ -252,7 +400,162 @@ for (const [si, specs] of SPEC_SETS.entries()) {
 }
 if (maxGroups < 3) failures.push(`the serializer cases reach only ${maxGroups} property groups`);
 
-// ---- 3. the comparison itself catches a difference (one float32 written in the other byte order)
+// ---- 3. numcodecs blosc and zstd: the same bytes or the same error, and the input back
+/** What a call gives: its bytes, or its error's message. */
+const outcome = async (f) => {
+  try {
+    return { bytes: bytesOf(await f()) };
+  } catch (e) {
+    return { error: String(e && e.message) };
+  }
+};
+const sameOutcome = (what, a, b) => {
+  ++compared;
+  if (a.error !== undefined || b.error !== undefined) {
+    if (a.error !== b.error) failures.push(`${what}: ${a.error ?? 'bytes'} vs ${b.error ?? 'bytes'}`);
+  } else if (!a.bytes.equals(b.bytes)) failures.push(`${what}: ${a.bytes.length} vs ${b.bytes.length} bytes, not the same`);
+};
+let codecCases = 0;
+{
+  const random = rng(70),
+    labels = new Uint32Array(16384),
+    wave = Float32Array.from({ length: 6000 }, (_, i) => Math.sin(i / 50) * 1000);
+  for (let i = 0, k = 0; i < labels.length; ++i) labels[i] = random() < 0.1 ? (k = Math.floor(random() * 2 ** 32)) : k;
+  const INPUTS = [
+    ['empty', new Uint8Array(0)],
+    ['one byte', Uint8Array.of(42)],
+    ['zeros', new Uint8Array(10000)],
+    ['random', Uint8Array.from({ length: 4097 }, () => Math.floor(random() * 256))],
+    ['uint16 ramp', new Uint8Array(Uint16Array.from({ length: 10000 }, (_, i) => i * 7).buffer)],
+    ['uint32 labels', new Uint8Array(labels.buffer)],
+    ['float32 wave', new Uint8Array(wave.buffer)],
+  ];
+  // wrong input: not bytes (refused as the invoker wires it); zstd frames that are not (blosc decodes whatever it is given,
+  // not tested: it reads and writes past the buffer)
+  const WRONG = [
+    ['not bytes', new Uint16Array(10), ['blosc', 'zstd'], ['encode', 'decode']],
+    ['garbage', new Uint8Array(40).fill(7), ['zstd'], ['decode']],
+    ['random', Uint8Array.from({ length: 64 }, () => Math.floor(random() * 256)), ['zstd'], ['decode']],
+  ];
+  const { generated: G, patched: P } = codecs;
+  for (const cname of G.Blosc.COMPRESSORS)
+    for (const clevel of [0, 1, 5, 9])
+      for (const shuffle of [0, 1, 2])
+        for (const blocksize of [0, 256])
+          for (const [name, data] of INPUTS) {
+            const what = `blosc ${cname} level ${clevel} shuffle ${shuffle} block ${blocksize} ${name}`;
+            const enc = [G, P].map((m) => outcome(() => new m.Blosc(clevel, cname, shuffle, blocksize).encode(data)));
+            const [eg, ep] = await Promise.all(enc);
+            sameOutcome(`${what}: encode`, eg, ep);
+            if (eg.error) failures.push(`${what}: ${eg.error}`);
+            else {
+              const [dg, dp] = await Promise.all([G, P].map((m) => outcome(() => new m.Blosc().decode(eg.bytes))));
+              sameOutcome(`${what}: decode`, dg, dp);
+              sameOutcome(`${what}: decoded`, dp, { bytes: bytesOf(data) });
+            }
+            ++codecCases;
+          }
+  for (const level of [-3, 0, 1, 3, 9, 19, 22, 30])
+    for (const [name, data] of INPUTS) {
+      const what = `zstd level ${level} ${name}`;
+      const [eg, ep] = await Promise.all([G, P].map((m) => outcome(() => new m.Zstd(level).encode(data))));
+      sameOutcome(`${what}: encode`, eg, ep);
+      if (eg.error) failures.push(`${what}: ${eg.error}`);
+      else {
+        const [dg, dp] = await Promise.all([G, P].map((m) => outcome(() => new m.Zstd().decode(eg.bytes))));
+        sameOutcome(`${what}: decode`, dg, dp);
+        sameOutcome(`${what}: decoded`, dp, { bytes: bytesOf(data) });
+      }
+      ++codecCases;
+    }
+  const make = { blosc: (m) => new m.Blosc(), zstd: (m) => new m.Zstd() };
+  for (const [name, data, which, ops] of WRONG) {
+    for (const codec of which) {
+      for (const op of ops) {
+        const [a, b] = await Promise.all([G, P].map((m) => outcome(() => make[codec](m)[op](data))));
+        sameOutcome(`${codec} ${op} ${name}`, a, b);
+        ++codecCases;
+      }
+    }
+  }
+}
+
+// ---- 4. msgpackr: the no-eval build reads what the default build reads
+let msgpackCases = 0;
+const packed = [];
+{
+  const records = Array.from({ length: 60 }, (_, i) => ({
+    id: i,
+    name: `node ${i}`,
+    offset: BigInt(i) << 40n,
+    bytes: Uint8Array.of(i, i + 1, 255),
+    child: { a: i / 3, b: [i, -i, null, true] },
+  }));
+  const values = [
+    {
+      manifest: [[Uint8Array.of(1, 2, 3)], [Uint8Array.of(9)]],
+      version: 1,
+      extents: [
+        [0, 10],
+        [5, 6],
+      ],
+      tag: null,
+    },
+    new Map([
+      [1, 'a'],
+      ['k', [1, 2, 3]],
+      [2.5, new Map([['nested', false]])],
+    ]),
+    [2n ** 63n - 1n, -(2n ** 63n), 0n, 2 ** 53, -1, 1.5, 'text', '', 'ü€😀'],
+    records,
+  ];
+  for (const useRecords of [false, true]) for (const v of values) packed.push(new Packr({ useRecords, mapsAsObjects: false }).pack(v));
+  for (const [i, buf] of packed.entries()) {
+    const opts = { mapsAsObjects: false, int64AsType: 'bigint' };
+    const a = new UnpackrDefault(opts).unpack(buf),
+      b = new UnpackrNoEval(opts).unpack(buf);
+    ++compared;
+    if (!isDeepStrictEqual(a, b)) failures.push(`msgpackr value ${i}: ${canon(a).slice(0, 80)} vs ${canon(b).slice(0, 80)}`);
+    ++msgpackCases;
+  }
+}
+
+// ---- 5. the patched code where code cannot be made from strings: the same digest as here; the unpatched code fails there
+fs.writeFileSync(
+  path.join(tmp, 'config.json'),
+  JSON.stringify({ unpackNoEval: req.resolve('msgpackr/unpack-no-eval'), packed: packed.map((b) => Buffer.from(b).toString('base64')) }),
+);
+const child = (variant, parts) => {
+  const r = spawnSync(
+    process.execPath,
+    ['--disallow-code-generation-from-strings', fileURLToPath(import.meta.url), '--child', tmp, variant, parts],
+    { encoding: 'utf8' },
+  );
+  try {
+    return JSON.parse(r.stdout.trim().split('\n').at(-1));
+  } catch {
+    return { error: `the child exited ${r.status}: ${r.stderr.trim().slice(0, 300)}` };
+  }
+};
+const ALL = 'ng,codecs,msgpack';
+{
+  const there = child('patched', ALL);
+  let here;
+  try {
+    here = await workload(ALL, { ng: pat, ...codecs.patched, Unpackr: UnpackrNoEval, packed });
+  } catch (e) {
+    here = `failed here too: ${e && e.message}`;
+  }
+  ++compared;
+  if (there.digest !== here) failures.push(`without code generation the patched code ${there.error || 'gave another digest'} (${here})`);
+  for (const parts of ['ng', 'codecs']) {
+    const r = child('generated', parts);
+    if (!/EvalError/.test(r.error || ''))
+      failures.push(`without code generation the unpatched ${parts} did not fail: ${JSON.stringify(r)}`);
+  }
+}
+
+// ---- 6. the comparison itself catches a difference (one float32 written in the other byte order)
 {
   const g = new gen.AnnotationPropertySerializer(3, 0, [spec('float32', 0)]),
     p = new pat.AnnotationPropertySerializer(3, 0, [spec('float32', 0)]);
@@ -273,7 +576,8 @@ for (const f of failures.slice(0, 20)) console.error('FAIL  ' + f);
 console.log(
   `no_eval_test: ${writerCases} index-writer cases, ${encoderCases} encodeChannels cases ` +
     `(index widths ${[...bitsSeen].sort((a, b) => a - b).join(', ')} bits), ` +
-    `${serializerPairs} serializer pairs over ${types.length} property types (up to ${maxGroups} property groups); ` +
+    `${serializerPairs} serializer pairs over ${types.length} property types (up to ${maxGroups} property groups), ` +
+    `${codecCases} blosc / zstd cases, ${msgpackCases} msgpackr values, and the patched code run without code generation; ` +
     `${compared - failures.length}/${compared} comparisons identical in ${((Date.now() - t0) / 1000).toFixed(1)} s`,
 );
 process.exit(failures.length ? 1 : 0);
