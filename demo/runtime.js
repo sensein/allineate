@@ -966,7 +966,7 @@ var JobScheduler = class {
       };
       let p;
       try {
-        p = Promise.resolve(e.run(ctx));
+        p = raceCancel(Promise.resolve(e.run(ctx)), e.ctrl.signal);
       } catch (err) {
         p = Promise.reject(err);
       }
