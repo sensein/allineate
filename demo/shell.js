@@ -5,7 +5,7 @@ import { ngState, ngStateVirtual } from './ng-state.js';
 import { banner } from './banner.js';
 import { loadRegistry, menuEntries } from './registry.js';
 import { installProject } from './project-ui.js';
-import { installReviewPanel, foreignAncestors, linkLayers, sha256Hex } from './review.js';
+import { installReviewPanel, foreignAncestors, withoutUnapproved, sha256Hex } from './review.js';
 
 const $ = (id) => document.getElementById(id);
 const assets = await (await fetch('assets.json')).json();
@@ -122,7 +122,7 @@ const uiState = () => ({ sub: $('sub').value, stain: $('stain').value, sample: $
 function shareInfo() {
   const h = hook(); if (!h || !h.viewState) throw new Error('viewer not ready');   // the view state comes from the viewer core (ng-hook.js)
   const ng = h.viewState(), shown = (ng.layers || []).filter((l) => !(l.type === 'annotation' && /^hwseg /.test(l.name)));
-  const { layers, left } = linkLayers(shown, (l) => !!h.pyMayRun && h.pyMayRun(l) === false, keepUnapproved); ng.layers = layers;
+  const { layers, left } = withoutUnapproved(shown, (l) => !!h.pyMayRun && h.pyMayRun(l) === false, keepUnapproved); ng.layers = layers;
   const u = new URL('index.html', location.href); u.search = ''; u.hash = 's=' + encodeURIComponent(JSON.stringify({ v: 1, ui: uiState(), ng }));
   return { url: u.href, left };
 }

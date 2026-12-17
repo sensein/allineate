@@ -8,7 +8,7 @@ import {
   classifyChar,
   foreignAncestors,
   linePieces,
-  linkLayers,
+  withoutUnapproved,
   markNotApproved,
   scanCode,
   scanWarnings,
@@ -187,7 +187,7 @@ describe('ApprovalRecord', () => {
   });
 });
 
-describe('markNotApproved / linkLayers', () => {
+describe('markNotApproved / withoutUnapproved', () => {
   const layers = [{ name: 'image' }, { name: 'py: a' }, { name: 'py: b' + NOT_APPROVED }, { name: 'py: c' }];
   it('adds the suffix to declined layers and removes it after approval', () => {
     const out = markNotApproved(layers, (l) => (l.name.startsWith('py: a') ? true : l.name.startsWith('py: b') ? false : null));
@@ -196,8 +196,8 @@ describe('markNotApproved / linkLayers', () => {
   });
   it('leaves layers whose code may not run out of links, unless asked to keep them', () => {
     const un = (l: { name: string }) => /py: [ab]/.test(l.name);
-    expect(linkLayers(layers, un)).toEqual({ layers: [layers[0], layers[3]], left: ['py: a', 'py: b' + NOT_APPROVED] });
-    expect(linkLayers(layers, un, true)).toEqual({ layers, left: [] });
+    expect(withoutUnapproved(layers, un)).toEqual({ layers: [layers[0], layers[3]], left: ['py: a', 'py: b' + NOT_APPROVED] });
+    expect(withoutUnapproved(layers, un, true)).toEqual({ layers, left: [] });
   });
 });
 

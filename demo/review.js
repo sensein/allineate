@@ -365,7 +365,7 @@ function markNotApproved(layers, declined) {
     return l;
   });
 }
-function linkLayers(layers, unapproved, keep = false) {
+function withoutUnapproved(layers, unapproved, keep = false) {
   if (keep) return { layers: [...layers], left: [] };
   const left = [];
   const out = layers.filter((l) => unapproved(l) ? (left.push(l.name), false) : true);
@@ -690,10 +690,10 @@ export {
   foreignAncestors,
   installReviewPanel,
   linePieces,
-  linkLayers,
   markNotApproved,
   scanCode,
   scanWarnings,
   sha256Hex,
-  splitPythonLines
+  splitPythonLines,
+  withoutUnapproved
 };
