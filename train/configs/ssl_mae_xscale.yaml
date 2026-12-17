@@ -1,5 +1,5 @@
 # Self-supervised pretraining of the unet3d body (issue #14): masked reconstruction plus cross-scale contrast. Each
-# item is a pair of crops of the same physical centre at adjacent pyramid levels (the bank's zoom stacks); both are
+# item is a pair of crops of the same physical center at adjacent pyramid levels (the bank's zoom stacks); both are
 # masked and reconstructed, and their pooled bottleneck features are pulled together by a symmetric InfoNCE loss, the
 # other pairs of the batch being negatives. Otherwise as ssl_mae.yaml: same data, augmentation, model, budget (32 crops
 # per step). No labels of any kind. 1-page result: docs/models/SSL-PRETRAINING.md.

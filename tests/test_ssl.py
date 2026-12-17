@@ -1,5 +1,5 @@
 """Self-supervised pretraining (issue #14): block masks, the masked-reconstruction and cross-scale contrastive
-objectives, the bank pair dataset, and initialising a unet3d from a pretrained body. CPU only, small widths, a tiny
+objectives, the bank pair dataset, and initializing a unet3d from a pretrained body. CPU only, small widths, a tiny
 synthetic bank built from real manifest rows (so the real splits.json decides the split); no data or GPU."""
 import hashlib
 import pathlib
@@ -154,7 +154,7 @@ def test_load_init_copies_the_body_and_leaves_the_heads(tmp_path):
 
 @pytest.fixture(scope="module")
 def zbank(tmp_path_factory):
-    """Real manifest rows of one YO train acquisition (centre 0 of cortex and edge, levels 0-6) and one YO
+    """Real manifest rows of one YO train acquisition (center 0 of cortex and edge, levels 0-6) and one YO
     acquisition of each held-out split, with synthetic views: tissue (log intensity ~6) for x < 64, background (~2)
     beyond."""
     rows = S.read_manifest_csv_gz(MANIFEST)
@@ -191,7 +191,7 @@ def zcfg(zbank, tmp_path, *over):
     return C.load_config(None, [base, *[C.parse_override(o) for o in over]])
 
 
-def test_bank_pairs_are_the_same_centre_at_adjacent_levels(zbank, tmp_path):
+def test_bank_pairs_are_the_same_center_at_adjacent_levels(zbank, tmp_path):
     ds = SSL.build_dataset(zcfg(zbank, tmp_path))
     assert ds.pairs and len(ds) == 14                                     # 2 tissues x 7 levels, train only
     split = S.load_split(C.load_config(None)["data"]["splits"])
@@ -203,21 +203,21 @@ def test_bank_pairs_are_the_same_centre_at_adjacent_levels(zbank, tmp_path):
         assert (ra["shard"], ra["tissue"], ra["center_index"]) == (rb["shard"], rb["tissue"], rb["center_index"])
         assert it["xa"].shape == it["xb"].shape == (8, 32, 32)
         np.testing.assert_allclose(it["spacingb"] - it["spacinga"], 1.0, atol=0.02)   # log2: twice the voxel
-    # crop geometry with the real manifest origins: a level-3 crop centred on a level-2 crop's physical centre
+    # crop geometry with the real manifest origins: a level-3 crop centered on a level-2 crop's physical center
     rng = np.random.default_rng(0)
     fine = next(j for j, r in enumerate(ds.rows) if r["level"] == "2")
     coarse = next(j for j, r in enumerate(ds.rows) if r["level"] == "3" and r["tissue"] == ds.rows[fine]["tissue"])
     _, off, size, _ = ds._view(fine, rng)
-    c = SSL.centre_um(ds.rows[fine], off, size)
+    c = SSL.center_um(ds.rows[fine], off, size)
     off_b = SSL.offset_for(ds.rows[coarse], c, size, (16, 128, 128))
-    cb = SSL.centre_um(ds.rows[coarse], off_b, size)
-    assert (np.abs(cb - c) <= _spacing(ds.rows[coarse])).all()                # not clipped: the same centre
+    cb = SSL.center_um(ds.rows[coarse], off_b, size)
+    assert (np.abs(cb - c) <= _spacing(ds.rows[coarse])).all()                # not clipped: the same center
     # coarse windows are shifted (and cut) to stay inside the volume, so they are not always concentric; each still
-    # contains the finer window, which is why pairs are matched by physical position (origins), not by array centre
+    # contains the finer window, which is why pairs are matched by physical position (origins), not by array center
     for lv in range(6):
         a, b = (next(r for r in ds.rows if r["level"] == str(v) and r["tissue"] == "cortex") for v in (lv, lv + 1))
-        lo_a, lo_b = (SSL.centre_um(r, [0, 0, 0], [0, 0, 0]) for r in (a, b))
-        hi_a, hi_b = (SSL.centre_um(r, [0, 0, 0], [2 * int(v) for v in r["shape"].split("x")]) for r in (a, b))
+        lo_a, lo_b = (SSL.center_um(r, [0, 0, 0], [0, 0, 0]) for r in (a, b))
+        hi_a, hi_b = (SSL.center_um(r, [0, 0, 0], [2 * int(v) for v in r["shape"].split("x")]) for r in (a, b))
         assert (lo_b <= lo_a + _spacing(b)).all() and (hi_a <= hi_b + _spacing(b)).all(), lv
     a, b = ds[5], ds[5]
     for k in a:
@@ -488,7 +488,7 @@ def test_visible_weight_adds_the_visible_reconstruction_term(zbank, tmp_path):
 
 
 def test_pairs_need_a_center_with_two_levels_and_lone_levels_pair_with_themselves(zbank, tmp_path):
-    with pytest.raises(ValueError, match="no centre has two levels"):
+    with pytest.raises(ValueError, match="no center has two levels"):
         SSL.build_dataset(zcfg(zbank, tmp_path, "data.levels=[3]"))
     assert len(SSL.build_dataset(zcfg(zbank, tmp_path, "data.levels=[3]", "ssl.contrast_weight=0"))) == 2
     ds = SSL.build_dataset(zcfg(zbank, tmp_path, "data.levels=[2,3,5]"))             # level 5 has no adjacent level here

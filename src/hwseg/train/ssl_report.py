@@ -5,7 +5,7 @@
         checkpoint, written to RUN_DIR/eval_groups.json (the training loop's eval.json has only the totals)
     python -m hwseg.train.ssl_report summary RUN_DIR [...] --json OUT.json --figure OUT.png --markdown OUT.md
         one row per (run, held-out split) from eval.json and eval_groups.json, the label-efficiency figure and
-        tables (sweep, transfer to unlabelled stains or levels, frozen encoder)
+        tables (sweep, transfer to unlabeled stains or levels, frozen encoder)
 
 Every number is agreement with rule-made weak labels (source program) or self-consistency. No human labels exist:
 **nothing here is accuracy** (docs/labels/DECISION-pseudo-labels.md)."""
@@ -121,7 +121,7 @@ def _seeds(r):
 
 
 def _sweep(rows):
-    """The label-efficiency sweep: all stains and levels labelled (a random share of the views), nothing frozen."""
+    """The label-efficiency sweep: all stains and levels labeled (a random share of the views), nothing frozen."""
     return [r for r in rows if not r["label_stains"] and not r["label_levels"] and not r.get("frozen")]
 
 
@@ -162,7 +162,7 @@ def rows_of(rdir):
 
 def figure(rows, path):
     """Label-efficiency curves: tissue Dice, nuclei Dice and nuclei instance F1 (agreement with the rule targets,
-    mean of the two held-out splits) against the number of labelled training views, one line per initialisation;
+    mean of the two held-out splits) against the number of labeled training views, one line per initialization;
     the band spans the seeds (label and training) when there are several. matplotlib is optional (the dev extra): without it the
     figure is skipped with a message and False is returned."""
     try:
@@ -194,7 +194,7 @@ def figure(rows, path):
                                 lw=0)
         ax.set_xscale("log")
         ax.set_title(title, fontsize=10, color="#191919")
-        ax.set_xlabel("labelled training views (of 2940)", fontsize=9, color="#666666")
+        ax.set_xlabel("labeled training views (of 2940)", fontsize=9, color="#666666")
         ax.grid(True, color="#e6e6e6", lw=0.8)
         ax.tick_params(colors="#666666", labelsize=8)
         for s in ax.spines.values():
@@ -234,14 +234,14 @@ def transfer(rows):
     ref = [r for r in _sweep(rows) if r["fraction"] == 1.0 and r["label_seed"] == 0]   # every training seed
     for kind, key in (("stains", "by_stain"), ("levels", "by_level")):
         runs = [r for r in rows if r["label_" + kind] and not r.get("frozen")]
-        for labelled in sorted({tuple(str(v) for v in r["label_" + kind]) for r in runs}):
-            g = [r for r in runs if tuple(str(v) for v in r["label_" + kind]) == labelled]
+        for labeled in sorted({tuple(str(v) for v in r["label_" + kind]) for r in runs}):
+            g = [r for r in runs if tuple(str(v) for v in r["label_" + kind]) == labeled]
             names = sorted({n for r in g for n in r.get(key, {})})
-            unseen, seen = [n for n in names if n not in labelled], [n for n in names if n in labelled]
+            unseen, seen = [n for n in names if n not in labeled], [n for n in names if n in labeled]
             head = (f"| labels from | init | tissue Dice, unseen {kind} ({_names(kind, unseen)}) | tissue Dice, seen "
                     f"({_names(kind, seen)}) | nuclei Dice, unseen | nuclei Dice, seen |")
             out += ["", head, "|---|---|---|---|---|---|"]
-            for src, sub in ((f"{kind} {_names(kind, labelled)}", g), ("all (reference)", ref)):
+            for src, sub in ((f"{kind} {_names(kind, labeled)}", g), ("all (reference)", ref)):
                 for init, label in INITS.items():
                     h = [r for r in sub if r["init"] == init]
                     if not h:
@@ -260,7 +260,7 @@ def markdown(rows):
     metrics = ("tissue_dice", "nuclei_dice", "nuclei_instance_f1")
     sweep = _sweep(rows)
     if sweep:
-        out += [("| labelled views | init | runs | tissue Dice | nuclei Dice | nuclei instance F1 | contrast: tissue Dice "
+        out += [("| labeled views | init | runs | tissue Dice | nuclei Dice | nuclei instance F1 | contrast: tissue Dice "
                  "| scale: tissue fraction diff |"), "|---|---|---|---|---|---|---|---|"]
         keys = sorted({(r["fraction"], r["init"]) for r in sweep}, key=lambda k: (k[0], list(INITS).index(k[1])
                                                                                   if k[1] in INITS else 9))
@@ -273,7 +273,7 @@ def markdown(rows):
     out += transfer(rows)
     frozen = [r for r in rows if r.get("frozen")]
     if frozen:
-        out += ["", "| labelled views | init, frozen part | tissue Dice | nuclei Dice | nuclei instance F1 |",
+        out += ["", "| labeled views | init, frozen part | tissue Dice | nuclei Dice | nuclei instance F1 |",
                 "|---|---|---|---|---|"]
         keys = sorted({(r["fraction"], r["init"], tuple(r["frozen"])) for r in frozen},
                       key=lambda k: (k[0], list(INITS).index(k[1]) if k[1] in INITS else 9))

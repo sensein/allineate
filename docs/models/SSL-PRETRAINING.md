@@ -8,7 +8,7 @@ or self-consistency. **None of it is accuracy.**
 within a few hundredths of training from scratch at every label share from 1% to 100%; which views carry labels
 matters far more than the initialization.
 (2) The pretrained features are real: a frozen pretrained encoder beats a frozen random one and nearly matches full
-training at 10% labels. (3) Robustness: a small gain at unlabelled coarse levels (+0.01 to +0.03 tissue Dice, two
+training at 10% labels. (3) Robustness: a small gain at unlabeled coarse levels (+0.01 to +0.03 tissue Dice, two
 training seeds), none across stains (one seed) or under contrast changes.
 
 ## What was run
@@ -55,7 +55,7 @@ consistency checks (tissue Dice under contrast perturbations; tissue-fraction di
 lower is better).
 
 <!-- SWEEP -->
-| labelled views | init | runs | tissue Dice | nuclei Dice | nuclei instance F1 | contrast: tissue Dice | scale: tissue fraction diff |
+| labeled views | init | runs | tissue Dice | nuclei Dice | nuclei instance F1 | contrast: tissue Dice | scale: tissue fraction diff |
 |---|---|---|---|---|---|---|---|
 | 29 (1%) | from scratch | 2 | 0.764 / 0.865 | 0.410 / 0.400 | 0.240 / 0.172 | 0.920 / 0.900 | 0.247 / 0.127 |
 | 29 (1%) | MAE | 2 | 0.770 / 0.864 | 0.398 / 0.386 | 0.247 / 0.181 | 0.920 / 0.889 | 0.210 / 0.127 |
@@ -75,10 +75,10 @@ lower is better).
 <!-- /SWEEP -->
 
 **No 10-100x label saving.** With #12's recipe unchanged, both pretrained bodies match training from scratch
-within a few hundredths at every label share. Which views keep their labels matters far more than the initialization: with 29 labelled views
+within a few hundredths at every label share. Which views keep their labels matters far more than the initialization: with 29 labeled views
 (1%), nuclei instance F1 is 0.36-0.39 for label seed 0 and 0.05 for label seed 1, whatever the init. Up to 30%
 labels, at a fixed label seed, the three inits differ by at most 0.03 in tissue and nuclei Dice and 0.04 in F1.
-From scratch, tissue Dice reaches its plateau (0.91-0.93) with about 300 labelled views (10%), so these rule-made
+From scratch, tissue Dice reaches its plateau (0.91-0.93) with about 300 labeled views (10%), so these rule-made
 targets leave little room to save labels. Nuclei agreement falls beyond 10% labels for every init alike: a property
 of the targets or of the fixed 3000-step recipe (not investigated), not of pretraining. With all labels and three
 training seeds, MAE + cross-scale is slightly ahead: tissue Dice +0.010 to +0.017 on the held-out subject (+0.002
@@ -127,7 +127,7 @@ Encoder frozen after initialization, decoder and heads trained (random encoder f
 whether the pretrained features carry segmentation-relevant information:
 
 <!-- FROZEN -->
-| labelled views | init, frozen part | tissue Dice | nuclei Dice | nuclei instance F1 |
+| labeled views | init, frozen part | tissue Dice | nuclei Dice | nuclei instance F1 |
 |---|---|---|---|---|
 | 29 (1%) | from scratch, enc frozen | 0.698 / 0.829 | 0.460 / 0.462 | 0.352 / 0.268 |
 | 29 (1%) | MAE, enc frozen | 0.747 / 0.846 | 0.489 / 0.489 | 0.400 / 0.321 |
@@ -161,7 +161,7 @@ the tables and figure with `python -m hwseg.train.ssl_report groups RUN...` then
 
 - **Short and small.** One pretraining run per objective, 10,000 steps (10 minutes). Longer pretraining, other mask
   sizes and stronger contrastive setups (larger batches, more levels per item; retrieval is only 0.20-0.29) are untried.
-- **No data beyond the labelled pool.** Pretraining used the same 2940 bank views that fine-tuning draws labels from.
+- **No data beyond the labeled pool.** Pretraining used the same 2940 bank views that fine-tuning draws labels from.
   The case for self-supervision is unlabeled data at scale; streamed pretraining on DANDI 000108 (`data.kind=zarr`,
   `ZarrSSL`, unit-tested on synthetic strips) is implemented but was not run.
 - **Recipe.** Fine-tuning reused #12's from-scratch recipe (lr 2e-3, 3000 steps). A lower learning rate for the body,
