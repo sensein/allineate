@@ -157,15 +157,6 @@ function ensureOption(key) { const s_ = document.getElementById('hw-m'); if (key
 // the run context (issue #69): zarr ids this site lists, program and registry model ids, reference-model kinds. Without assets.json no run is accepted.
 { let zarrIds = new Set(); try { zarrIds = new Set((await (await fetch(HERE('assets.json'))).json()).map((a) => a.zarr)); } catch (e) { say('could not load assets.json: segmentations from links are refused'); }
   runCtx = { origin: 'link', zarrIds, models: new Set([...Object.keys(index), ...regIds]), refKinds: new Set(Object.keys(REF)) }; }
-// Opened directly (not through the app page, which checks a link before Neuroglancer starts): Neuroglancer has already restored the
-// link, so leave out what the app page would have refused or asked about, and say so (issue #69).
-{ let viaShell = false; try { viaShell = EMBEDDED && window.parent !== window && !!window.parent.__shell; } catch (e) { /* framed by another origin */ }
-  const r = viaShell ? null : sanitizeState(core.state(), { ...runCtx, site: SITE });
-  if (r && (r.refused.length || r.ask.length)) {
-    core.setLayers(() => r.state.layers || []);
-    const what = [...r.refused.map((f) => `${f.layer || 'the view'}: ${f.reason}`), ...r.ask.map((a) => `${a.layer}: ${a.what === 'host' ? 'data from ' + a.host : a.detail}`)];
-    say(`left out of this view: ${what.join('; ').slice(0, 600)} (a link opened through the app page asks about other sites and shaders)`);
-  } }
 const getProgram = async (k) => programs[k] ||= (async () => { const t = await (await fetch(HERE(`models/${index[k].file}`))).text(); return isHier(t) ? parseHier(t) : parseProgram(t); })();
 const sources = {};
 
@@ -493,4 +484,21 @@ window.__hwNg.setSegAlpha = setSegAlpha; window.__hwNg.getSegAlpha = () => segAl
 window.__hwNg.setDepth = (n) => { $('hw-nz').value = String(n); };
 window.__hwNg.diamUm = 10; window.__hwNg.setDiam = (um) => { window.__hwNg.diamUm = +um || 10; };   // declared object diameter for the reference models
 window.__hwNg.setAuto = (on, key) => { if (key) $('hw-m').value = ensureOption(key); $('hw-auto').checked = !!on; if (on) run(); };
+// Opened directly (not through the app page, which checks a link before Neuroglancer starts): Neuroglancer has already restored the
+// link, so leave out what the app page would have refused or asked about, and say so (issue #69). Run boxes are checked against
+// the pyramid of the view's image source, as the app page does.
+{ let viaShell = false; try { viaShell = EMBEDDED && window.parent !== window && !!window.parent.__shell; } catch (e) { /* framed by another origin */ }
+  if (!viaShell) {
+    let levelsOf = null;
+    try {
+      const img = imageSource(core.state()), z = (await openSource(img)).z;
+      levelsOf = (v) => (v.ids.join('+') === img.ids.join('+') && !!v.virtual === !!img.virtual ? z.levels : null);
+    } catch (e) { /* no image layer we can open: the schema checks only (requests are checked again when served) */ }
+    const r = sanitizeState(core.state(), { ...runCtx, site: SITE, ...(levelsOf ? { levelsOf } : {}) });
+    if (r.refused.length || r.ask.length) {
+      core.setLayers(() => r.state.layers || []);
+      const what = [...r.refused.map((f) => `${f.layer || 'the view'}: ${f.reason}`), ...r.ask.map((a) => `${a.layer}: ${a.what === 'host' ? 'data from ' + a.host : a.detail}`)];
+      say(`left out of this view: ${what.join('; ').slice(0, 600)} (a link opened through the app page asks about other sites and shaders)`);
+    }
+  } }
 window.__hwNg.ready = true; say('ready'); started();

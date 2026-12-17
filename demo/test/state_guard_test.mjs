@@ -167,25 +167,26 @@ for (const [tag, yes] of [['B', false], ['C', true]]) {
       `${hits} requests to the other site (${otherHits.slice(hits0, hits0 + 3).join(', ')})`);
   check(`${tag}: no request ever goes to the login-flow host`, foreign.length === 0, foreign.slice(0, 3).join(', '));
 
-  // the automatic budget: three of the four segmentation layers start by themselves, the fourth asks
+  // the automatic budget: three of the four segmentation layers start by themselves, the fourth asks (Neuroglancer may ask for
+  // the layers before this test does, and C may have said yes already: which one waits is read from the page)
   const first = {};
   for (const n of BUDGET) first[n] = await probe(f, n);
-  const blocked = BUDGET.filter((n) => first[n].status === 403);
   const asked = await until(() => t.dialogs.find((d) => /asks this page to compute 1 more layer/.test(d.msg)), 15000);
-  const budget = await f.evaluate(() => ({ used: window.__hwNg.volumes.budget.used }));
-  const pendingNow = await pending(f);
-  check(`${tag}: the link regenerates three layers by itself and asks before the fourth (403 until then)`,
-    blocked.length === 1 && /at most 3 layers/.test(first[blocked[0]].text) && budget.used === 3 && !!asked && asked.yes === yes,
-    `chunks ${JSON.stringify(Object.fromEntries(BUDGET.map((n) => [n, first[n].status])))}, ${budget.used} started, pending ${JSON.stringify(pendingNow)}`);
-  if (blocked.length === 1) {
-    const L2 = await layers(f), id = idOfUrl(L2.find((l) => l.name === blocked[0]).url);
-    await sleep(2000);
-    const again = await probe(f, blocked[0]), approved = await f.evaluate((i) => window.__hwNg.volumes.budget.isApproved(i), id), left = await pending(f);
-    if (yes) check('C: after "yes" the fourth layer is computed', approved && left.length === 0 && again.status !== 403,
-      `${JSON.stringify(again)}, pending ${left.length}`);
-    else check('B: after "no" the fourth layer stays waiting (403), nothing else asks', !approved && left.length === 1 && again.status === 403,
-      `${JSON.stringify(again)}, pending ${JSON.stringify(left)}`);
-  }
+  await sleep(2000);
+  const ids = Object.fromEntries((await layers(f)).filter((l) => BUDGET.includes(l.name)).map((l) => [l.name, idOfUrl(l.url)]));
+  const st = await f.evaluate((ids) => { const b = window.__hwNg.volumes.budget;
+    return { used: b.used, approved: Object.entries(ids).filter(([, id]) => b.isApproved(id)).map(([n]) => n) }; }, ids);
+  const left = await pending(f), waiting = yes ? st.approved : left.filter((p) => p.why === 'budget').map((p) => p.name);
+  const again = waiting.length === 1 ? await probe(f, waiting[0]) : null;
+  const detail = `chunks ${JSON.stringify(Object.fromEntries(BUDGET.map((n) => [n, first[n].status])))}, ${st.used} started, `
+    + `approved ${JSON.stringify(st.approved)}, pending ${JSON.stringify(left.map((p) => [p.name, p.why]))}, again ${JSON.stringify(again)}`;
+  if (yes)
+    check('C: the link regenerates three layers by itself, asks before the fourth, and computes it after "yes"',
+      st.used === 3 && !!asked && asked.yes && waiting.length === 1 && left.length === 0 && again.status !== 403, detail);
+  else
+    check('B: the link regenerates three layers by itself and asks before the fourth, which stays waiting (403) after "no"',
+      st.used === 3 && !!asked && !asked.yes && waiting.length === 1 && left.length === 1 && st.approved.length === 0 && again.status === 403
+      && /at most 3 layers/.test(again.text), detail);
   if (!yes) {
     // the page checks again when it serves: a layer added later (e.g. in Neuroglancer's state editor) with a box outside the volume
     await f.evaluate((spec) => window.__hwNg.core.addLayer(spec), seg('added far box', { ...hreg(1), box: [0, 10, 900000, 900010] }));
@@ -269,7 +270,9 @@ for (const [tag, yes] of [['B', false], ['C', true]]) {
     const names = (L || []).map((l) => l.name), notes = (L || []).find((l) => l.name === 'notes'), ev = await events(f);
     check('G: opened directly, the page leaves out what the app page refuses or asks about, and says so',
       !!L && ![...REFUSED, 'other site'].some((n) => names.includes(n)) && BUDGET.every((n) => names.includes(n)) && !!notes && notes.shader !== CUSTOM
-      && ev.some((m) => /left out of this view/.test(m)), `layers ${JSON.stringify(names)}`);
+      && ev.some((m) => /left out of this view/.test(m)),
+      `layers ${JSON.stringify(names)}; notes shader ${JSON.stringify(notes && notes.shader).slice(0, 60)}; `
+      + ev.filter((m) => /left out/.test(m)).join(' | ').slice(0, 300));
   }
   await t.ctx.close();
 }
