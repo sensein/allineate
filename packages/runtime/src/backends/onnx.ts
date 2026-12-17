@@ -15,6 +15,7 @@ import {
   checkBytes,
   checkSpec,
   cropLow,
+  effectivePrecision,
   fileUrl,
   normalizeInput,
   padEdge,
@@ -54,8 +55,8 @@ export interface OnnxHost {
   /** ONNX Runtime (loaded once, integrity-checked: backends/ort.ts) */
   ort(): Promise<OrtLike>;
   fetchBytes(url: string, signal?: AbortSignal): Promise<ArrayBuffer>;
-  /** execution providers to try, in order, and why (onnx.ts chooseProviders) */
-  providers(): Promise<{ order: string[]; reason: string }>;
+  /** execution providers to try, in order, and why (onnx.ts chooseProviders); whether the WebGPU adapter offers 'shader-f16' */
+  providers(): Promise<{ order: string[]; reason: string; f16?: boolean }>;
   /** base of registry `path` files (the site: paths are 'models/...') */
   siteBase: string;
   /** base of registry files given by `name`: weights neither committed nor at a fixed URL (configurable: RuntimeOptions.weightsBase) */
@@ -70,6 +71,8 @@ interface Loaded {
   url: string;
   sha256: string;
   precision: string;
+  /** why the weights loaded differ from the precision asked for (effectivePrecision) */
+  note?: string;
   ms: { fetch: number; create: number };
   /** why each provider tried before `ep` failed */
   failed: string[];
@@ -106,16 +109,20 @@ export class OnnxBackend implements Backend {
 
   /** the session of a model at a precision (fetched, checked and created once) */
   session(job: JobDescription, precision: string, ctx: TileContext = {}): Promise<Loaded> {
-    const f = pickFile(job.files, precision);
-    const key = `${job.model}|${precision}|${f.sha256}`;
+    const asked = pickFile(job.files, precision);
+    const key = `${job.model}|${precision}|${asked.sha256}`;
     let p = this.sessions.get(key);
     if (!p) {
       p = (async (): Promise<Loaded> => {
-        const url = fileUrl(f, this.host);
         const say = ctx.say ?? (() => {});
         const t0 = now();
+        const { order, reason, f16 } = await this.host.providers();
+        this.reason = reason;
+        const eff = effectivePrecision(precision, job.files, order[0], f16);
+        const f = eff.precision === precision ? asked : pickFile(job.files, eff.precision);
+        const url = fileUrl(f, this.host);
         const ort = await this.host.ort();
-        say(`${job.model}: fetching ${f.bytes ? (f.bytes / 1e6).toFixed(1) + ' MB of ' : ''}${precision} weights...`);
+        say(`${job.model}: fetching ${f.bytes ? (f.bytes / 1e6).toFixed(1) + ' MB of ' : ''}${eff.precision} weights...`);
         let buf: ArrayBuffer;
         try {
           buf = await this.host.fetchBytes(url);
@@ -124,20 +131,19 @@ export class OnnxBackend implements Backend {
         }
         const bytes = await checkBytes(buf, f, `${job.model} weights (${url})`);
         const t1 = now();
-        const { order, reason } = await this.host.providers();
-        this.reason = reason;
         const failed: string[] = [];
         for (const ep of order) {
           try {
             const opts = { executionProviders: [ep], graphOptimizationLevel: 'all', ...this.host.sessionOptions };
             const session = await ort.InferenceSession.create(bytes, opts);
-            say(`${job.model}: ONNX Runtime ${ort.env.versions?.web ?? ''} on ${ep} (${precision})`);
+            say(`${job.model}: ONNX Runtime ${ort.env.versions?.web ?? ''} on ${ep} (${eff.precision})`);
             return {
               session,
               ep,
               url,
               sha256: f.sha256,
-              precision,
+              precision: eff.precision,
+              ...(eff.note ? { note: eff.note } : {}),
               ms: { fetch: Math.round(t1 - t0), create: Math.round(now() - t1) },
               failed,
             };
@@ -196,7 +202,8 @@ export class OnnxBackend implements Backend {
         ep: s.ep,
         epReason: this.reason,
         ...(s.failed.length ? { epFailed: s.failed } : {}),
-        precision,
+        precision: s.precision,
+        ...(s.precision !== precision ? { requested: precision, precisionNote: s.note } : {}),
         weights: { url: s.url, sha256: s.sha256 },
         load_ms: s.ms,
         norm,
@@ -234,7 +241,7 @@ export class OnnxBackend implements Backend {
       n: 0,
       float,
       channels: [...spec.outputs],
-      info: { ep: s.ep, precision, shape: pd, ms: { read: Math.round(t1 - t0), model: Math.round(t2 - t1) } },
+      info: { ep: s.ep, precision: s.precision, shape: pd, ms: { read: Math.round(t1 - t0), model: Math.round(t2 - t1) } },
     };
   }
 

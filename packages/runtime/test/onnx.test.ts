@@ -16,6 +16,7 @@ import {
   cropLow,
   decodeInstances,
   decodeThreshold,
+  effectivePrecision,
   fileUrl,
   gaussianKernel,
   label3,
@@ -132,6 +133,19 @@ describe('onnx helpers', () => {
     expect(chooseProviders({ gpu: true, adapter: { isFallbackAdapter: true } }).order).toEqual(['wasm']);
     expect(chooseProviders({ gpu: false }).order).toEqual(['wasm']);
     expect(chooseProviders({ gpu: false, force: 'webgpu' }).order).toEqual(['webgpu']);
+    // fp16 graphs on WebGPU need 'shader-f16': without it the fp32 weights run on WebGPU (if the registry lists them)
+    const files = [
+      { name: 'a.onnx', sha256: 'a'.repeat(64), precision: 'fp32' },
+      { name: 'b.onnx', sha256: 'b'.repeat(64), precision: 'fp16' },
+    ];
+    expect(effectivePrecision('fp16', files, 'webgpu', false)).toMatchObject({
+      precision: 'fp32',
+      note: expect.stringMatching(/shader-f16/),
+    });
+    expect(effectivePrecision('fp16', files, 'webgpu', true)).toEqual({ precision: 'fp16' });
+    expect(effectivePrecision('fp16', files, 'wasm', false)).toEqual({ precision: 'fp16' });
+    expect(effectivePrecision('fp16', files.slice(1), 'webgpu', false)).toEqual({ precision: 'fp16' });
+    expect(effectivePrecision('fp32', files, 'webgpu', false)).toEqual({ precision: 'fp32' });
   });
   it('checks fetched bytes by size and sha256, and resolves file locations', async () => {
     const buf = new TextEncoder().encode('abc');
@@ -461,5 +475,10 @@ describe('OnnxBackend (tiny network, onnxruntime-web WASM in node)', () => {
     const q = await new OnnxBackend(h).prepare(resolveJob(params(), reg()));
     expect(q.info).toMatchObject({ ep: 'wasm' });
     expect((q.info!.epFailed as string[])[0]).toMatch(/^nosuchep/);
+    // fp16 asked for, WebGPU first on an adapter without 'shader-f16': the fp32 weights are loaded, and the info says why
+    const g = host({ providers: async () => ({ order: ['webgpu', 'wasm'], reason: 'test', f16: false }) });
+    const r = await new OnnxBackend(g).prepare(resolveJob(params({ precision: 'fp16' }), reg()));
+    expect(r.info).toMatchObject({ precision: 'fp32', requested: 'fp16', weights: { sha256: TINY.sha256 } });
+    expect(r.info!.precisionNote).toMatch(/shader-f16/);
   });
 });
