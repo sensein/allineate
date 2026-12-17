@@ -111,9 +111,9 @@ without a format change.
 | `editor_code` | The Python panel's code (`code/editor.py`), or `null`. |
 
 A code reference is `{entry: "code/<name>.py", sha256: <64 hex>, bytes: <0..1 MiB>}`. Readers check the hash and that the
-text is UTF-8. **Nothing in a project file is ever run on load.** The viewer asks before running a Python run's code
-(approval per load and per code: the approval is keyed by the layer's parameters, code included), and only places editor
-code in the panel if the person agrees.
+text is UTF-8. **Nothing in a project file is ever run on load.** A Python run's code waits in the viewer's review panel
+(docs/user/PYTHON-REVIEW.md; approval per load and per code: keyed by the SHA-256 of the code), and editor code enters the
+editor only when the person puts it there from the panel.
 
 Rules a JSON Schema cannot express, which both readers check:
 

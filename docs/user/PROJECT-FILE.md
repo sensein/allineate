@@ -48,11 +48,13 @@ Use **Load project** or drop the file anywhere on the sidebar. The page:
    volumes), lists them and asks. If you cancel, those layers are left out.
 4. Opens the view in a fresh Neuroglancer frame and loads the traced labels. Built-in model layers are recomputed when
    Neuroglancer asks for them. "Re-run when the view settles" is always off after a load.
-5. **Python layers wait for your approval.** The code is shown in the Python panel and in a prompt. Until you approve,
-   the layer's volume answers "waiting for approval" and nothing runs. Approval applies to this load and to this exact code:
-   loading the file again asks again.
-6. If the file has code for the Python panel, it asks before putting it there. That code is never run on load. Read it
-   and run it yourself only if you trust it.
+5. **Python layers wait for your review.** A banner says the file carries Python code; the review panel it opens shows the
+   code in full with line numbers, size and SHA-256 (the same hash as in the file's manifest), and marks invisible and
+   bidirectional characters ([PYTHON-REVIEW.md](PYTHON-REVIEW.md)). Until you choose **Run once**, the layer's volume
+   answers "waiting for approval" and nothing runs. Approval applies to this load and to this exact code: loading the
+   file again asks again.
+6. If the file has code for the Python panel, it waits in the same review panel. It enters the editor only when you
+   choose **Put in the editor**, and it is never run on load. Read it and run it yourself only if you trust it.
 
 A label file (`.json` from **Export labels**) dropped on the sidebar is loaded like **Load labels**.
 
@@ -80,8 +82,8 @@ From the command line: `python -m hwseg.project info FILE`. It checks the file a
 A project file is untrusted input, like a shared link (see the security review, docs/security/REVIEW.md on the
 security-review branch):
 
-- Python code never runs on load. Python layers wait for the approval prompt, and editor code is only placed in the panel
-  if you agree.
+- Python code never runs on load. Python layers and editor code wait in the review panel (issue #67), which refuses to
+  approve while the page is framed by another site.
 - Who and when are self-asserted. There is no signature.
 - Readers cap the file size (512 MiB), the uncompressed total (1 GiB), entry count, compression ratio, label size, code
   size and annotation count, and refuse entry names with `..`, absolute paths or unusual characters.
@@ -99,8 +101,7 @@ use until they land:
 
 Also not done:
 
-- The code sandbox and the review panel from the security review (F1, F2) are not built. Approval uses the page's
-  existing confirmation prompt.
+- The code sandbox from the security review (F1, issue #66) is not built: approved code runs in the page.
 - The Neuroglancer state is not passed through a full state sanitizer (F4). The loader only checks layer types and
   sources against an allow list and asks about anything else.
 - The page shows one label document. A file with several (for example, one written by a script) shows the one named
