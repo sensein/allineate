@@ -23,6 +23,19 @@ MODEL_DEFAULTS: dict = {
                "strides": [],                 # []: nnU-Net pooling plan from data.patch (hwseg.train.model.pool_plan)
                "norm": "instance"},           # instance | batch (keeps the absolute input level; model.norm_layer)
 }
+# Issue #13: model.arch picks the network of model.name unet3d: unet (#12's U-Net, C2), multilevel (candidate (a), with
+# model.context) or transformer (candidate (b), with model.transformer); hwseg.train.model.unet3d. The three keys enter
+# COMPAT_DEFAULTS at these defaults, so every config written before them keeps its hash and run directory.
+ARCH_DEFAULTS: dict = {
+    "arch": "unet",
+    "context": {"width": 8, "strides": [[2, 2, 2], [1, 2, 2], [1, 2, 2]], "channels": 16,
+                "offset": 2,                  # the context is the view this many levels coarser (same center and shape)
+                "dropout": 0.2},              # training: share of samples whose context the dataset drops
+    "transformer": {"blocks": [2, 2, 2], "heads": [2, 4, 8], "reduction": [[1, 4, 4], [1, 2, 2], [1, 1, 1]],
+                    "mlp_ratio": 4},
+}
+ARCHS = ("unet", "multilevel", "transformer")
+MODEL_DEFAULTS["unet3d"].update(copy.deepcopy(ARCH_DEFAULTS))
 
 DEFAULTS: dict = {
     "seed": 0,
@@ -98,6 +111,7 @@ COMPAT_DEFAULTS = {"data": {"dense": [], "norm": "view", "nuclei_stains": ["YO",
 UNHASHED_KEYS["data"] = (*UNHASHED_KEYS["data"], "target_cache")
 COMPAT_DEFAULTS["data"]["intensity_units"] = "normalized"           # review of PR #47 (issue #12)
 COMPAT_DEFAULTS["model"] = {"norm": "instance"}
+COMPAT_DEFAULTS["model"].update(copy.deepcopy(ARCH_DEFAULTS))        # issue #13
 DENSE = ("tissue", "nuclei")
 FREE_DICTS = {"loss.head_weights", "loss.source_weights", "data.nuclei_rule"}
 LOSS_TERMS = ("cls", "tissue", "nuclei", "dist")
@@ -165,6 +179,40 @@ def load_config(path: str | os.PathLike | None = None, overrides=(), expand: boo
     return _expand(cfg) if expand else cfg
 
 
+def _int_triples(v) -> bool:
+    return isinstance(v, list) and all(isinstance(s, list) and len(s) == 3 and all(int(a) >= 1 for a in s) for s in v)
+
+
+def validate_arch(cfg: dict) -> None:
+    """Checks of the issue #13 keys model.arch, model.context and model.transformer (unet3d only)."""
+    m, d = cfg["model"], cfg["data"]
+    if m["arch"] not in ARCHS:
+        raise ConfigError(f"model.arch must be one of {list(ARCHS)}, not {m['arch']!r}")
+    for key, arch in (("context", "multilevel"), ("transformer", "transformer")):
+        if m["arch"] != arch and m[key] != ARCH_DEFAULTS[key]:
+            raise ConfigError(f"model.{key} is read only by model.arch={arch}: leave it at its defaults")
+    c, t = m["context"], m["transformer"]
+    if m["arch"] == "multilevel":
+        if d["kind"] != "bank":
+            raise ConfigError("model.arch=multilevel reads the coarser view of each zoom stack: needs data.kind=bank")
+        if not _int_triples(c["strides"]) or not c["strides"]:
+            raise ConfigError("model.context.strides: a non-empty list of [z, y, x] strides")
+        if int(c["width"]) < 1 or int(c["channels"]) < 1 or int(c["offset"]) < 1:
+            raise ConfigError("model.context: width, channels and offset must be >= 1")
+        if not 0.0 <= float(c["dropout"]) < 1.0:
+            raise ConfigError("model.context.dropout must be in [0, 1)")
+    if m["arch"] == "transformer":
+        n = len(t["blocks"])
+        if not n or len(t["heads"]) != n or len(t["reduction"]) != n or not _int_triples(t["reduction"]):
+            raise ConfigError("model.transformer: blocks, heads and reduction ([z, y, x]) need one entry per stage")
+        if n >= int(m["depth"]) or int(t["mlp_ratio"]) < 1:
+            raise ConfigError(f"model.transformer: {n} transformer stages need model.depth > {n}; mlp_ratio >= 1")
+        widths = [min(int(m["width"]) * 2 ** i, int(m["max_width"])) for i in range(int(m["depth"]))]
+        bad = [(w, h) for w, h in zip(widths[-n:], t["heads"]) if int(h) < 1 or w % int(h)]
+        if bad:
+            raise ConfigError(f"model.transformer.heads: stage widths {widths[-n:]} must be divisible by {t['heads']}")
+
+
 def validate(cfg: dict) -> None:
     from .augment import AUGMENTATIONS, params_of
     d, t = cfg["data"], cfg["train"]
@@ -202,6 +250,7 @@ def validate(cfg: dict) -> None:
             raise ConfigError("model.strides: a list of [z, y, x] strides, or [] for the automatic plan")
         if m["norm"] not in ("instance", "batch"):
             raise ConfigError("model.norm must be instance or batch")
+        validate_arch(cfg)
     bad = [k for k in d["dense"] if k not in DENSE]
     if bad:
         raise ConfigError(f"data.dense {bad}: choose from {list(DENSE)}")
