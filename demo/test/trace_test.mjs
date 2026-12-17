@@ -36,11 +36,23 @@ async function slicePanels(fr) {
     });
   });
 }
+// Input that never returns fails the test with what still answers (issue #95). Playwright's mouse calls have no timeout, and
+// Chromium delivers mouse moves with the next frame: a renderer or GPU process that stops producing frames would hang the drag.
+// The slowest moves seen took ~30 s (a zoomed-in view on a loaded machine).
+const STALL_MS = 180000, LATE = Symbol('late');
+async function within(p, what) {
+  let timer; const late = new Promise((r) => { timer = setTimeout(() => r(LATE), STALL_MS); });
+  const r = await Promise.race([p, late]); clearTimeout(timer);
+  if (r !== LATE) return r;
+  const answers = (q) => Promise.race([q.then(() => 'yes', (e) => 'error: ' + String(e.message).slice(0, 80)), new Promise((res) => setTimeout(() => res('no'), 10000))]);
+  const fr = ngFrame(page), [script, frames] = await Promise.all([answers(page.evaluate(() => 1)), fr ? answers(fr.evaluate(() => new Promise((res) => requestAnimationFrame(() => res(1))))) : 'no frame']);
+  check(`${what} returns`, false, `no answer in ${STALL_MS / 1000} s; page script answers: ${script}; Neuroglancer frames: ${frames}`); await done();
+}
 async function drag(pts, { steps = 6, escape = false } = {}) {
-  await page.mouse.move(pts[0][0], pts[0][1]); await page.mouse.down();
-  for (let i = 1; i < pts.length; i++) await page.mouse.move(pts[i][0], pts[i][1], { steps });
-  if (escape) await page.keyboard.press('Escape');
-  await page.mouse.up();
+  await within(page.mouse.move(pts[0][0], pts[0][1]), 'mouse move'); await within(page.mouse.down(), 'mouse down');
+  for (let i = 1; i < pts.length; i++) await within(page.mouse.move(pts[i][0], pts[i][1], { steps }), 'mouse move');
+  if (escape) await within(page.keyboard.press('Escape'), 'Escape key');
+  await within(page.mouse.up(), 'mouse up');
 }
 const sq = (x, y, s) => [[x - s, y - s], [x + s, y - s], [x + s, y + s], [x - s, y + s], [x - s, y - s + 2]];
 const area = (v) => Math.abs(v.reduce((acc, p, i) => { const q = v[(i + 1) % v.length]; return acc + p[0] * q[1] - q[0] * p[1]; }, 0)) / 2;
