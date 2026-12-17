@@ -146,14 +146,12 @@ def test_onnx_export_with_all_task_heads(tmp_path):
     (rdir / "checkpoints").mkdir(parents=True)
     (rdir / "config.yaml").write_text(yaml.safe_dump(cfg))
     torch.save({"step": 1, "model": net.state_dict()}, rdir / "checkpoints" / "ckpt-0000001.pt")
-    rep = E.export_run(rdir, sizes=[(16, 64, 64)])
+    rep = E.export_run(rdir, sizes=[(16, 64, 64)])                 # raises ParityError beyond E.PARITY_TOLERANCE
     assert rep["outputs"] == ["tissue_prob", "nuclei_prob", "nuclei_dist", "vessels_prob", "tissue_sulci_prob",
                               "wm_prob", "depth", "cls_prob"]
     for out in ("unet3d.onnx", "unet3d.fp16.onnx"):
-        tol = 1e-4 if out == "unet3d.onnx" else 1e-2
-        for size, outs in rep["files"][out]["parity"].items():
-            for name, p in outs.items():
-                assert p["max_abs_diff"] < tol, (out, size, name, p)
+        par = rep["files"][out]["parity"]
+        assert not E.parity_failures(out, par) and set(rep["outputs"]) <= set(par["16x64x64"])
 
 
 # ------------------------------------------------------------------------------------- synthetic LEC bank, end to end
