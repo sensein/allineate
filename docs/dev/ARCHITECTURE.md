@@ -138,9 +138,11 @@ export. `zarr.js` and `blosc.js` have not moved.
 
 ## What stays as it is
 
-- **Neuroglancer**: `scripts/build_neuroglancer.sh` builds the pinned commit (`NG_COMMIT`; in CI only the read-only `build` job);
-  `scripts/assemble_pages.sh` copies `demo/`, adds the pinned runtimes under `vendor/` (see below) and injects
-  `<script type="module" src="../ng-hook.js">` into `ng/index.html`.
+- **Neuroglancer**: `scripts/build_neuroglancer.sh` builds the pinned commit (`NG_COMMIT`; in CI only the read-only `build`
+  job) with the patches in `scripts/neuroglancer/` applied (`annotation-to-json.patch`, #95; `no-eval.patch`, see
+  "Neuroglancer without code from strings" below; the CI cache key covers the pin, the build script and
+  `scripts/neuroglancer/`); `scripts/assemble_pages.sh` copies `demo/`, adds the pinned runtimes under `vendor/` (see
+  below) and injects `<script type="module" src="../ng-hook.js">` into `ng/index.html`.
 - **Service worker**: `demo/sw.js` (generated from `core/src/sw.ts`) is served from the site root and answers
   `virtual/...` requests (including old shared `virtual/seg/<b64>` links) by asking the Neuroglancer page that owns the
   volume; scope and URL scheme are unchanged.
@@ -194,17 +196,14 @@ The policies are built in one place, `packages/core/src/csp.ts` (generated into 
 
 | | shell (`index.html`) | Neuroglancer page (`ng/index.html`) | worker scripts |
 | --- | --- | --- | --- |
-| scripts | `'self'` | `'self' 'wasm-unsafe-eval'` | `'self' 'unsafe-eval' 'wasm-unsafe-eval'` |
+| scripts | `'self'` | `'self' 'wasm-unsafe-eval'` | `'self' 'wasm-unsafe-eval'` |
 | connections | `'self'`, DANDI S3 | `'self'`, DANDI S3, `huggingface.co`, `*.hf.co` | as the Neuroglancer page |
 | also | styles `'self' 'unsafe-inline'`, images `data:`, frames and workers `'self'` | styles `'unsafe-inline'`, images `data: blob:`, fonts `data:`, workers `'self' blob:` | workers `'self' blob:` |
 
 Everything else is `'none'` (`default-src`, `base-uri`, `form-action`, `object-src`). No policy allows inline scripts or
-another host's scripts, and neither document allows `'unsafe-eval'`: Pyodide (with numpy and scipy) and onnxruntime-web
-(WASM, and WebGPU on the software adapter of the tests) run without it, served by the site (see above). Worker scripts
-are the exception: Neuroglancer's computation worker builds its compressed-segmentation encoder with `Function()` as it
-starts, and its chunk worker builds annotation (de)serializers the same way; under a worker policy without
-`'unsafe-eval'` no image or segmentation chunk is shown. The workers run only this site's scripts and have no DOM; to drop
-the exception, the Neuroglancer build has to stop generating code from strings (follow-up).
+another host's scripts, and none allows `'unsafe-eval'`: Pyodide (with numpy and scipy) and onnxruntime-web (WASM, and
+WebGPU on the software adapter of the tests) run without it, served by the site (see above), and so does our Neuroglancer
+build, whose workers made code from strings until it was patched (issue #94, next section).
 
 1. **`<meta>` elements.** The policy and `<meta name="referrer" content="strict-origin-when-cross-origin">` are the first
    elements of the `<head>` of `demo/index.html` (`packages/core/test/csp.test.ts` checks they match `csp.ts`) and of
@@ -248,13 +247,57 @@ Until then the policies stay as above: the Neuroglancer page admits no frame.
 Tests: `packages/core/test/csp.test.ts` (the policies, the `<meta>` elements, which responses get which headers, the frame
 check, and the generated `demo/sw.js` run against a fake worker scope); `demo/test/csp_watch.mjs`, used by the end-to-end
 tests, collects every `securitypolicyviolation` (documents, frames, workers) and the browser's console messages, and the
-tests fail on any;
-`demo/test/csp_test.mjs` checks the headers on a repeat visit, that injected or remote scripts and requests to other hosts
-are refused, that a same-site page of another origin cannot frame the shell, and that a page of another site framing it
-gets the warning and cannot make a link's code run. That framing check uses a page on another port of `localhost`, which is
-the same site, so the partitioned case above (a cross-site framer, whose first load has no headers) is not exercised.
-Playwright's `waitForFunction` evaluates its predicate with `eval` in the page, which the policy refuses; `csp_watch.mjs`
-replaces it with a poller built on `evaluateHandle`.
+tests fail on any; `demo/test/csp_test.mjs` checks the headers on a repeat visit (the worker policy without
+`'unsafe-eval'`), that Neuroglancer still shows image and segmentation chunks under it, with segmentation chunks transcoded
+to compressed segmentation in its worker, that injected or remote scripts and requests to other hosts are refused, that a
+same-site page of another origin cannot frame the shell, and that a page of another site framing it gets the warning and
+cannot make a link's code run. That framing check uses a page on another port of `localhost`, which is the same site, so
+the partitioned case above (a cross-site framer, whose first load has no headers) is not exercised. Playwright's
+`waitForFunction` evaluates its predicate with `eval` in the page, which the policy refuses; `csp_watch.mjs` replaces it
+with a poller built on `evaluateHandle`.
+
+### Neuroglancer without code from strings
+
+The pinned Neuroglancer source made code from strings with `new Function`, which a policy without `'unsafe-eval'` refuses:
+its computation worker built the compressed-segmentation index writer as it started (so it failed to start, and no image
+or segmentation chunk was shown on a repeat visit, once the service worker's header applied), and the annotation property
+serializers were generated per layer. `scripts/build_neuroglancer.sh` applies `scripts/neuroglancer/no-eval.patch` to the
+pin and stops if it does not apply. The patch
+
+- replaces the index writer (`src/sliceview/compressed_segmentation/encode_common.ts`) with a plain loop;
+- makes `AnnotationPropertySerializer` (`src/annotation/index.ts`) call a read and a write function per property type, in
+  the order the generated code did (the type handlers' `serializeCode` / `deserializeCode`, code as text, become
+  `serialize` / `deserialize`);
+- imports msgpackr's no-eval build in the icechunk reader (`src/kvstore/icechunk/decode_utils.ts`): the default build
+  probes for eval with `new Function("")` as it loads, which happens as the chunk worker starts, and Chromium reports a
+  refused probe as a `securitypolicyviolation` even though msgpackr catches the error.
+
+Three checks keep it so:
+
+- `scripts/neuroglancer/no_eval_test.mjs` (run by every build, before `npm run build`; by hand:
+  `node scripts/neuroglancer/no_eval_test.mjs <patched checkout>`) bundles the patched files and the same files as
+  committed at the pin, and compares their output on fixed inputs: the index writer at every width it has a case for
+  (0, 1, 2, 4, 8, 16 and 32 bits) and some it has none for; `encodeChannels` on uint32 and uint64 volumes, with every
+  width it can pick (0-16 bits: with more than 65536 values in a block its width search never ends, before and after the
+  patch, but Neuroglancer's own blocks hold at most 512 voxels), and back through the decoder; and the serializers for
+  every property type, alone and together, ranks 1-4, up to 5 property groups, several annotation counts and offsets,
+  and both byte orders (serialize into a pre-filled buffer, deserialize from random bytes). Any difference fails the
+  build. Each kind of mistake tried in the patched code (a width dropped, a byte order or shift changed, a group offset
+  or a bool read differently) made it fail.
+- `scripts/check_ng_eval.mjs <dir>` fails if a built chunk calls `Function(` or `eval(` (also `new Function`,
+  `Function.call` / `apply`, an indirect eval, a string timer) except a fallback named in its `ALLOWED_CALLS`: today only
+  the global-object lookup's last term, `||Function("return this")()` (webpack runtime, lodash, core-js), reached only
+  when `globalThis`, `self` and `window` are all missing. `build_neuroglancer.sh` runs it on its output and
+  `assemble_pages.sh` on `ng/`, so a stale or unpatched `NG_DIST` cannot be assembled into the site or deployed.
+  `packages/core/test/ng-eval.test.ts` tests its rules on the snippets of the unpatched build.
+- `csp_test.mjs` (above) shows the result in the browser. The watcher cannot see everything a worker does: its listener
+  is added once Playwright has attached to the worker, so a refusal the worker raises and catches in its first moments
+  (msgpackr's probe, for one) reaches no listener and no console Playwright shows; it does see a refusal the worker does
+  not catch, as an error. For code made from strings, the static check above is what covers that gap.
+
+Moving to a new pin: apply the patch there (`git apply -3`), resolve, write `git diff <pin>` back under the note at the
+top of `no-eval.patch`, and run the build; the equivalence test and the check say whether the new pin added code from
+strings elsewhere. Upstream Neuroglancer still generated both functions in December 2026 (master at 2f626a5).
 
 ## Dev loop
 
