@@ -22,7 +22,7 @@ jobs:
         env: { LIVE: "https://sensein.github.io/allineate/", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/smoke_test.mjs 2>&1 | tee "$RUNNER_TEMP/smoke.log"
         continue-on-error: true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: live-check, path: "${{ runner.temp }}/smoke.*", if-no-files-found: ignore }
       - name: Open or update the failure issue
