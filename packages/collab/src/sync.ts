@@ -221,7 +221,7 @@ export class LogSync {
     let peer = prefer !== undefined && this.usable(prefer) ? prefer : undefined;
     if (peer === undefined) {
       const failed = this.failed.get(log);
-      let best = -1;
+      let best = -Infinity;
       for (const [p, heads] of this.remote) {
         const seq = heads.get(log)?.[0] ?? 0;
         if (seq <= mine || !this.usable(p)) continue;

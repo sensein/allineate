@@ -1,0 +1,430 @@
+import { describe, expect, it } from 'vitest';
+import {
+  AuthorLog,
+  LogStore,
+  LogSync,
+  MemoryNetwork,
+  b64url,
+  canonicalJson,
+  createIdentity,
+  createRng,
+  signOp,
+  type Faults,
+  type LocalIdentity,
+  type MemoryTransport,
+  type Message,
+  type Op,
+  type OpBodies,
+  type OpKind,
+  type Reason,
+  type Rng,
+  type UnsignedOp,
+} from '../src/index.js';
+
+interface Peer {
+  name: string;
+  identity: LocalIdentity;
+  store: LogStore;
+  log: AuthorLog;
+  transport: MemoryTransport;
+  sync: LogSync;
+}
+
+interface PeerOptions {
+  chunkBytes?: number;
+  antiEntropyMs?: number;
+  requestTimeoutMs?: number;
+}
+
+async function addPeer(net: MemoryNetwork, name: string, opts: PeerOptions = {}): Promise<Peer> {
+  const identity = await createIdentity();
+  const store = new LogStore();
+  const log = new AuthorLog(identity, store, { tabId: name.padEnd(8, '0').slice(0, 8), now: () => net.clock.now() });
+  const transport = net.join(identity.userId, name);
+  const sync = new LogSync({ transport, store, clock: net.clock, antiEntropyMs: 2000, requestTimeoutMs: 1500, ...opts });
+  sync.start();
+  return { name, identity, store, log, transport, sync };
+}
+
+/** heads of every peer, equal and naming every log in `logs` */
+const converged = (peers: Peer[], logs: string[]) => {
+  const ref = canonicalJson(peers[0]!.store.heads());
+  return peers.every((p) => canonicalJson(p.store.heads()) === ref) && logs.every((l) => peers[0]!.store.has(l));
+};
+
+const sameOps = (peers: Peer[]) => {
+  for (const log of peers[0]!.store.logs()) {
+    const ref = JSON.stringify(peers[0]!.store.ops(log));
+    for (const p of peers) expect(JSON.stringify(p.store.ops(log)), `${p.name} ${log}`).toBe(ref);
+  }
+};
+
+/** Only reasons that faults alone can produce: duplicates and late answers. */
+const BENIGN: ReadonlySet<Reason> = new Set<Reason>(['replay', 'unsolicited']);
+const malign = (p: Peer) => Object.fromEntries(Object.entries(p.store.counters.byReason()).filter(([r]) => !BENIGN.has(r as Reason)));
+
+const point = (id: string): OpBodies['point.add'] => ({ id, class: 'soma', geometry: { position_um: [1, 2, 3] } });
+
+describe('log sync', () => {
+  it('pushes live ops to every peer', async () => {
+    const net = new MemoryNetwork({ seed: 1, faults: { latency: [5, 20] } });
+    const [a, b, c] = [await addPeer(net, 'a'), await addPeer(net, 'b'), await addPeer(net, 'c')];
+    await net.clock.advance(50);
+    for (let i = 0; i < 10; i++) net.clock.track(a.log.append('point.add', point(`p${i}`)));
+    await net.clock.advance(100); // well before the first heads exchange
+    expect(b.store.head(a.log.id)?.seq).toBe(10);
+    expect(c.store.head(a.log.id)?.seq).toBe(10);
+    sameOps([a, b, c]);
+    for (const p of [a, b, c]) expect(p.store.counters.total()).toBe(0);
+  });
+
+  it('pulls a long log in chunks that respect the chunk size, asking for the next once one is in', async () => {
+    const net = new MemoryNetwork({ seed: 2, faults: { latency: [5, 20] } });
+    net.record = true;
+    const a = await addPeer(net, 'a', { chunkBytes: 8 * 1024 });
+    for (let i = 0; i < 300; i++) await a.log.append('meta', { notes: `note ${i} `.repeat(10) });
+    const b = await addPeer(net, 'b', { chunkBytes: 8 * 1024 });
+    expect(await net.clock.runUntil(() => converged([a, b], [a.log.id]), 10_000)).toBe(true);
+    const chunks = net.log.filter((d) => d.channel === 'sync' && d.data.startsWith('{"t":"chunk"'));
+    expect(chunks.length).toBeGreaterThan(10);
+    for (const d of net.log) if (d.channel === 'sync') expect(d.data.length).toBeLessThanOrEqual(8 * 1024);
+    const reqs = net.log.filter((d) => d.channel === 'sync' && d.data.startsWith('{"t":"req"'));
+    expect(reqs.length).toBe(chunks.length); // one chunk per request: no amplification
+    sameOps([a, b]);
+  });
+
+  it('a peer that advertises a log but never answers does not stall the sync: the request goes elsewhere', async () => {
+    const net = new MemoryNetwork({ seed: 3 });
+    const a = await addPeer(net, 'a');
+    for (let i = 0; i < 5; i++) await a.log.append('point.add', point(`p${i}`));
+    const liar = net.join('liar', 'liar');
+    const c = await addPeer(net, 'c');
+    await net.clock.advance(1);
+    // the liar claims more than anyone and answers nothing
+    liar.send('sync', 'c', JSON.stringify({ t: 'heads', heads: { [a.log.id]: [99, 'X'.repeat(43)] } }));
+    expect(await net.clock.runUntil(() => c.store.head(a.log.id)?.seq === 5, 10_000)).toBe(true);
+    sameOps([a, c]);
+  });
+
+  it('after a request times out, asks the same peer again when no other peer has the ops', async () => {
+    const net = new MemoryNetwork({ seed: 5 }); // latency 1 ms
+    const a = await addPeer(net, 'a');
+    for (let i = 0; i < 5; i++) await a.log.append('point.add', point(`p${i}`));
+    const c = await addPeer(net, 'c');
+    await net.clock.advance(2); // joined (t = 1), heads exchanged (t = 2); c's request is in flight
+    expect(c.sync.pulling()).toEqual([a.log.id]);
+    net.partition([['a'], ['c']]); // the request is lost
+    await net.clock.advance(100);
+    net.heal();
+    await net.clock.advance(1500); // c's request times out; a is the only peer that has the log
+    expect(c.store.head(a.log.id)?.seq).toBe(5);
+  });
+
+  it('stops sending and pulling when stopped', async () => {
+    const net = new MemoryNetwork({ seed: 4 });
+    const a = await addPeer(net, 'a');
+    const b = await addPeer(net, 'b');
+    await net.clock.advance(10);
+    b.sync.stop();
+    await a.log.append('point.add', point('p'));
+    await net.clock.advance(10_000);
+    expect(b.store.has(a.log.id)).toBe(false);
+    expect(b.sync.pulling()).toEqual([]);
+  });
+});
+
+/** Sign anything as anyone (a test hook for the malicious peer). */
+async function forge<K extends OpKind>(
+  signer: LocalIdentity,
+  f: { log: string; seq: number; prev: string; kind: K; body: OpBodies[K]; pub?: string },
+) {
+  return signOp({ v: 1, hlc: [1, 0], pub: signer.pub, ...f } as UnsignedOp, signer);
+}
+
+describe('T4 at unit level, over the network: a malicious peer’s injections are rejected, counted, and change no one’s log', () => {
+  it('forged-key op, bad signatures (direct and relayed), replays and a fork', async () => {
+    const net = new MemoryNetwork({ seed: 10, faults: { latency: [2, 10] } });
+    const a = await addPeer(net, 'alice');
+    const c = await addPeer(net, 'carol');
+    // Mallory has a real identity and log, but drives her transport by hand (no LogSync)
+    const mIdentity = await createIdentity();
+    const mStore = new LogStore();
+    const mLog = new AuthorLog(mIdentity, mStore, { tabId: 'mallory0' });
+    const m = net.join(mIdentity.userId, 'mallory');
+    const requests: Message[] = [];
+    m.onMessage((msg) => {
+      if (msg.channel === 'sync' && msg.data.startsWith('{"t":"req"')) requests.push(msg);
+    });
+    await net.clock.advance(20);
+    for (let i = 0; i < 3; i++) net.clock.track(a.log.append('point.add', point(`a${i}`)));
+    for (let i = 0; i < 2; i++) m.broadcast('ops', JSON.stringify(await mLog.append('point.add', point(`m${i}`))));
+    await net.clock.advance(3000);
+    expect(c.store.head(a.log.id)?.seq).toBe(3);
+    expect(a.store.head(mLog.id)?.seq).toBe(2);
+    const aHead = a.store.head(a.log.id)!;
+    const before = JSON.stringify(a.store.ops(a.log.id));
+    const injectOps = (op: unknown) => m.broadcast('ops', JSON.stringify(op));
+
+    // (a) an op for Alice's log, signed with Mallory's key
+    injectOps(await forge(mIdentity, { log: a.log.id, seq: aHead.seq + 1, prev: aHead.hash, kind: 'obj.delete', body: { id: 'a0' } }));
+    // (b) an op of Mallory's own log with a bad signature
+    const mHead = mStore.head(mLog.id)!;
+    const good3 = await forge(mIdentity, { log: mLog.id, seq: 3, prev: mHead.hash, kind: 'meta', body: { name: 'M' } });
+    injectOps({ ...good3, sig: b64url(new Uint8Array(64).fill(1)) });
+    // (c) replays: Mallory's own first op, and Alice's second op
+    injectOps(mStore.ops(mLog.id)[0]);
+    injectOps(a.store.ops(a.log.id)[1]);
+    // (d) a fork of Mallory's log: another op with seq 2
+    injectOps(await forge(mIdentity, { log: mLog.id, seq: 2, prev: mStore.ops(mLog.id)[1]!.prev, kind: 'meta', body: { notes: 'other' } }));
+    await net.clock.advance(100);
+    // (b, relayed) Mallory claims Alice's log goes on, and answers the pulls with an op that does not verify
+    m.broadcast('sync', JSON.stringify({ t: 'heads', heads: { [a.log.id]: [aHead.seq + 1, 'X'.repeat(43)] } }));
+    await net.clock.advance(50);
+    const fake = await forge(mIdentity, {
+      log: a.log.id,
+      seq: aHead.seq + 1,
+      prev: aHead.hash,
+      kind: 'meta',
+      body: { name: 'A?' },
+      pub: a.identity.pub,
+    });
+    expect(requests.length).toBe(2);
+    for (const r of requests) {
+      const { id } = JSON.parse(r.data) as { id: number };
+      m.send('sync', r.from.id, JSON.stringify({ t: 'chunk', id, log: a.log.id, ops: [fake], more: false }));
+    }
+    await net.clock.advance(5000);
+
+    for (const victim of [a, c]) {
+      expect(JSON.stringify(victim.store.ops(a.log.id)), victim.name).toBe(before);
+      expect(victim.store.isFrozen(a.log.id)).toBe(false);
+      expect(victim.store.counters.of('mallory'), victim.name).toEqual({ 'bad-key': 1, 'bad-sig': 2, replay: 2, fork: 1 });
+      expect(victim.store.flag(mLog.id)).toMatchObject({ reason: 'fork', seq: 2, frozen: true });
+      expect(victim.store.head(mLog.id)?.seq).toBe(2); // Mallory's copy stays as first received
+    }
+    // the room keeps working
+    await a.log.append('point.add', point('after'));
+    await net.clock.advance(100);
+    expect(c.store.head(a.log.id)?.seq).toBe(aHead.seq + 1);
+  });
+
+  it('a flood above the rate is dropped and counted; the flooder is muted, then blocked; others are not affected', async () => {
+    const net = new MemoryNetwork({ seed: 11 });
+    const a = await addPeer(net, 'alice');
+    const b = await addPeer(net, 'bob');
+    const m = net.join('flood', 'mallory');
+    await net.clock.advance(5);
+    for (let round = 0; round < 3; round++) {
+      for (let i = 0; i < 300; i++) m.send('ops', 'alice', 'x');
+      await net.clock.advance(11_000);
+    }
+    // each round: a full bucket (200) reaches the parser and is refused there, then 1 over + 99 muted; the third
+    // time over is the third strike: blocked
+    const counts = a.store.counters.of('mallory');
+    expect(counts).toEqual({ 'bad-json': 600, rate: 200, blocked: 100 });
+    expect(a.sync.limiter.isBlocked('mallory')).toBe(true);
+    m.send('sync', 'alice', 'not even json');
+    await net.clock.advance(5);
+    expect(a.store.counters.of('mallory').blocked).toBe(counts.blocked! + 1);
+    await b.log.append('point.add', point('p'));
+    await net.clock.advance(50);
+    expect(a.store.head(b.log.id)?.seq).toBe(1);
+  });
+
+  it('malformed messages on the sync channel are refused and counted by reason', async () => {
+    const net = new MemoryNetwork({ seed: 12 });
+    const a = await addPeer(net, 'alice');
+    const m = net.join('m', 'mallory');
+    await net.clock.advance(5);
+    m.send('sync', 'alice', '{"t":"heads","heads":{},"x":1}');
+    m.send('sync', 'alice', '{"t":"req","id":1,"log":"bad","from":1}');
+    m.send('sync', 'alice', '[1,2]');
+    m.send('sync', 'alice', ' '.repeat(2 * 1024 * 1024));
+    m.send('sync', 'alice', JSON.stringify({ t: 'chunk', id: 99, log: a.log.id, ops: [], more: false }));
+    await net.clock.advance(5);
+    expect(a.store.counters.of('mallory')).toEqual({ 'unknown-field': 1, 'bad-value': 1, 'not-object': 1, 'too-large': 1, unsolicited: 1 });
+  });
+});
+
+describe('late joiner', () => {
+  async function room(faults: Partial<Faults>, seed: number) {
+    const net = new MemoryNetwork({ seed, faults });
+    const a = await addPeer(net, 'alice', { chunkBytes: 16 * 1024 });
+    const b = await addPeer(net, 'bob', { chunkBytes: 16 * 1024 });
+    const d = await addPeer(net, 'dave', { chunkBytes: 16 * 1024 });
+    await net.clock.advance(100);
+    const rng = createRng(seed);
+    for (let i = 0; i < 250; i++) {
+      net.clock.track(a.log.append('outline.add', randomOutline(rng, `a${i}`)));
+      net.clock.track(b.log.append('point.add', point(`b${i}`)));
+      if (i < 50) net.clock.track(d.log.append('meta', { notes: `d${i}` }));
+      await net.clock.advance(20);
+    }
+    // everyone has everyone's log; then Dave leaves for good
+    expect(await net.clock.runUntil(() => converged([a, b, d], [a.log.id, b.log.id, d.log.id]), 120_000, 500)).toBe(true);
+    d.sync.stop();
+    d.transport.leave();
+    await net.clock.advance(100);
+    return { net, a, b, d };
+  }
+
+  it('receives every log, including that of an author who has left (relayed and verified), within 10 s', async () => {
+    const { net, a, b, d } = await room({ latency: [5, 50] }, 21);
+    const t0 = net.clock.now();
+    const c = await addPeer(net, 'carol', { chunkBytes: 16 * 1024 });
+    expect(await net.clock.runUntil(() => converged([a, b, c], [a.log.id, b.log.id, d.log.id]), 10_000)).toBe(true);
+    expect(net.clock.now() - t0).toBeLessThan(10_000);
+    expect(c.store.head(a.log.id)?.seq).toBe(250);
+    expect(c.store.head(d.log.id)?.seq).toBe(50);
+    sameOps([a, b, c]);
+    expect(malign(c)).toEqual({});
+  }, 60_000);
+
+  it('receives every log over a network that drops 20% and duplicates 5%', async () => {
+    const faults = {
+      latency: [5, 50] as [number, number],
+      drop: 0.2,
+      duplicate: 0.05,
+      reorder: 0.1,
+      reorderDelay: [50, 300] as [number, number],
+    };
+    const { net, a, b, d } = await room(faults, 22);
+    const c = await addPeer(net, 'carol', { chunkBytes: 16 * 1024 });
+    expect(await net.clock.runUntil(() => converged([a, b, c], [a.log.id, b.log.id, d.log.id]), 60_000, 500)).toBe(true);
+    sameOps([a, b, c]);
+    for (const p of [a, b, c]) expect(malign(p)).toEqual({});
+  }, 60_000);
+});
+
+function randomOutline(rng: Rng, id: string): OpBodies['outline.add'] {
+  const n = rng.int(3, 40);
+  const cx = rng.range(0, 2000);
+  const cy = rng.range(0, 2000);
+  const vertices = Array.from({ length: n }, (_, i): [number, number] => {
+    const t = (2 * Math.PI * i) / n;
+    const r = rng.range(5, 50);
+    return [Math.round((cx + r * Math.cos(t)) * 10) / 10, Math.round((cy + r * Math.sin(t)) * 10) / 10];
+  });
+  return {
+    id,
+    task: 'cells',
+    cls: rng.int(1, 3),
+    mode: rng.chance(0.8) ? 'add' : 'subtract',
+    axis: rng.pick(['z', 'y', 'x']),
+    index: rng.int(0, 500),
+    vertices,
+  };
+}
+
+/** One random edit by a simulated annotator; all random draws happen before the first await. */
+function randomEdit(p: Peer, rng: Rng, n: number): Promise<Op> {
+  const live = [...p.store.live(p.log.id)];
+  const r = rng.next();
+  if (p.log.seq === 0)
+    return p.log.append('grid.set', { asset: 'asset-1', level: 1, off: [0, 0, 0], shape: [256, 2048, 2048], voxel_size_um: [4, 1.3, 1.3] });
+  if (r < 0.4) return p.log.append('outline.add', randomOutline(rng, `${p.name}-o${n}`));
+  if (r < 0.55)
+    return p.log.append('point.add', {
+      id: `${p.name}-p${n}`,
+      class: 'soma',
+      geometry: { position_um: [rng.range(0, 1000), rng.range(0, 2600), rng.range(0, 2600)] },
+    });
+  if (r < 0.65) {
+    const lo: [number, number, number] = [rng.range(0, 900), rng.range(0, 900), rng.range(0, 900)];
+    return p.log.append('box.add', {
+      id: `${p.name}-b${n}`,
+      class: 'vessel_segment',
+      geometry: { min_um: lo, max_um: [lo[0] + 10, lo[1] + 20, lo[2] + 30] },
+    });
+  }
+  if (r < 0.72) {
+    const pts = Array.from({ length: rng.int(2, 12) }, (): [number, number, number] => [
+      rng.range(0, 900),
+      rng.range(0, 900),
+      rng.range(0, 900),
+    ]);
+    return p.log.append('polyline.add', { id: `${p.name}-l${n}`, class: 'vessel_segment', geometry: { points_um: pts, radius_um: 2 } });
+  }
+  if (r < 0.87 && live.length) return p.log.append('obj.delete', { id: rng.pick(live) });
+  if (r < 0.95 && live.length) return p.log.append('obj.update', { id: rng.pick(live), cls: rng.int(1, 3) });
+  return p.log.append('meta', { notes: `edit ${n}` });
+}
+
+interface RunResult {
+  stats: MemoryNetwork['stats'];
+  seqs: number[];
+  convergedAfterMs: number;
+}
+
+/** Design T5 at unit level: three annotators edit for 60 s over a faulty network with a 10 s partition. */
+async function flakyRun(seed: number): Promise<RunResult> {
+  const rng = createRng(seed * 7919 + 1);
+  const drop = rng.range(0.1, 0.3);
+  const net = new MemoryNetwork({ seed, faults: { drop, duplicate: 0.05, reorder: 0.15, latency: [5, 80], reorderDelay: [50, 500] } });
+  const peers = [await addPeer(net, 'alice'), await addPeer(net, 'bob'), await addPeer(net, 'carol')];
+  const EDIT_END = 60_000;
+  let edits = 0;
+  for (const p of peers) {
+    const next = () => {
+      const dt = rng.range(100, 1500);
+      if (net.clock.now() + dt > EDIT_END) return;
+      net.clock.schedule(() => {
+        net.clock.track(randomEdit(p, rng, edits++));
+        next();
+      }, dt);
+    };
+    next();
+  }
+  const start = rng.range(10_000, 40_000);
+  const isolated = rng.pick(peers).transport.self.id;
+  const notify = seed % 2 === 0; // odd seeds: silent partition; even seeds: peers see each other leave and come back
+  net.clock.schedule(() => net.partition([[isolated]], { notify }), start);
+  let isolatedPeersMidway = -1;
+  const lostBefore = { n: 0 };
+  net.clock.schedule(() => (lostBefore.n = net.stats.partitioned), start + 1000);
+  net.clock.schedule(() => {
+    isolatedPeersMidway = peers.find((p) => p.transport.self.id === isolated)!.transport.peers().length;
+  }, start + 5000);
+  net.clock.schedule(() => net.heal(), start + 10_000);
+
+  await net.clock.advance(EDIT_END);
+  const logs = peers.map((p) => p.log.id);
+  const t0 = net.clock.now();
+  const ok = await net.clock.runUntil(() => converged(peers, logs), 60_000, 250);
+  expect(ok, `seed ${seed}: heads ${peers.map((p) => JSON.stringify(p.store.heads())).join(' / ')}`).toBe(true);
+
+  // identical logs: same heads, same ops; nothing an author wrote is missing, partition included
+  sameOps(peers);
+  for (const p of peers) expect(peers[0]!.store.head(p.log.id)?.seq).toBe(p.log.seq);
+  expect(peers.reduce((n, p) => n + p.log.seq, 0)).toBe(edits);
+  for (const p of peers) {
+    expect(malign(p), p.name).toEqual({});
+    for (const l of logs) expect(p.store.flag(l)).toBeUndefined();
+  }
+  // the faults did happen
+  const s = net.stats;
+  expect(s.dropped / s.sent).toBeGreaterThan(drop - 0.05);
+  expect(s.duplicated).toBeGreaterThan(0);
+  expect(s.reordered).toBeGreaterThan(0);
+  if (notify)
+    expect(isolatedPeersMidway).toBe(0); // everyone saw the isolated peer leave
+  else expect(s.partitioned).toBeGreaterThan(lostBefore.n); // messages were lost to the partition while it lasted
+  return { stats: { ...s }, seqs: peers.map((p) => p.log.seq), convergedAfterMs: net.clock.now() - t0 };
+}
+
+describe('T5 at unit level: three peers, 60 s of random edits, 10-30% loss, duplicates, reordering, a 10 s partition', () => {
+  const SEEDS = [1, 2, 3, 4, 5, 6, 7, 8];
+  it.each(SEEDS)(
+    'seed %i: after healing every peer holds identical logs',
+    async (seed) => {
+      const r = await flakyRun(seed);
+      expect(r.seqs.every((n) => n > 20)).toBe(true);
+    },
+    60_000,
+  );
+
+  it('a run is reproducible from its seed', async () => {
+    const [x, y] = [await flakyRun(3), await flakyRun(3)];
+    expect(y).toEqual(x);
+  }, 60_000);
+});
