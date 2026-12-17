@@ -33,7 +33,9 @@ const grid = async () => page.evaluate(async () => {
   const b = window.__hwNg.last.boxG, z = Math.floor(j.position[1]), cells = [];
   for (let iy = 0; iy < 4; iy++) for (let ix = 0; ix < 4; ix++) {
     const x0 = Math.round(b[0][0] + (ix + 0.5) * (b[0][1] - b[0][0]) / 4) - 24, y0 = Math.round(b[1][0] + (iy + 0.5) * (b[1][1] - b[1][0]) / 4) - 24;
-    const a = new Uint32Array(await (await fetch(`${base}/0/${x0}-${x0 + 48}_${y0}-${y0 + 48}_${z}-${z + 1}`)).arrayBuffer());
+    const r = await fetch(`${base}/0/${x0}-${x0 + 48}_${y0}-${y0 + 48}_${z}-${z + 1}`);
+    if (!r.ok) { cells.push(`${r.status}`); continue; }   // errors are responses, never labels
+    const a = new Uint32Array(await r.arrayBuffer());
     cells.push(new Set([...a].filter(Boolean)).size);
   }
   return { layer: l.name, vo, size: s0.size, z, ids: cells };

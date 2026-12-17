@@ -28,7 +28,9 @@ const planes = await page.evaluate(async () => {
   const j = window.viewer.state.toJSON(), l = j.layers.find((x) => x.type === 'segmentation'); if (!l) return null;
   const base = String(l.source.url || l.source).replace(/^precomputed:\/\//, ''), info = await (await fetch(base + '/info')).json(), s0 = info.scales[0], vo = s0.voxel_offset, pos = j.position;
   const x0 = Math.floor((pos[3] - 150) / 64) * 64, y0 = Math.floor((pos[2] - 150) / 64) * 64, z0 = Math.floor(pos[1] / 16) * 16 - 16;
-  const out = {}; for (let zz = z0; zz < z0 + 48; zz += 16) { const u = `${base}/0/${x0}-${x0 + 192}_${y0}-${y0 + 192}_${zz}-${zz + 16}`, b = new Uint32Array(await (await fetch(u)).arrayBuffer());
+  const out = {}; for (let zz = z0; zz < z0 + 48; zz += 16) { const u = `${base}/0/${x0}-${x0 + 192}_${y0}-${y0 + 192}_${zz}-${zz + 16}`, r = await fetch(u);
+    if (!r.ok) { out[`${zz}-${zz + 16}`] = `${r.status} ${(await r.text()).slice(0, 120)}`; continue; }   // errors are responses (e.g. 404 outside the volume), never labels
+    const b = new Uint32Array(await r.arrayBuffer());
     for (let k = 0; k < 16; k++) { let n = 0; for (let i = k * 192 * 192; i < (k + 1) * 192 * 192; i++) if (b[i]) n++; out[zz + k] = n; } }
   return { vo, size: s0.size, pos, counts: out };
 });

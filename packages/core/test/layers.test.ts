@@ -1,0 +1,147 @@
+import { describe, expect, it } from 'vitest';
+import {
+  axisIndex,
+  imageSource,
+  inViewerSpace,
+  isHwLayer,
+  layerSourceUrl,
+  removeLayers,
+  replaceLayers,
+  restampSegSources,
+  segLayer,
+  sourceUrls,
+  upsertLayer,
+  viewKey,
+  withExposure,
+  type LayerSpec,
+  type ViewState,
+} from '../src/index.js';
+
+const Z1 = '0b4c1d8a-1111-4222-8333-944455556666';
+const Z2 = '1c5d2e9b-aaaa-4bbb-8ccc-dddeeeefff00';
+const image: LayerSpec = {
+  type: 'image',
+  name: 'strip',
+  source: `zarr://https://dandiarchive.s3.amazonaws.com/zarr/${Z1}/`,
+  shader: '#uicontrol float lo slider\nvoid main(){}',
+};
+const det: LayerSpec = { type: 'annotation', name: 'hwseg detections', annotations: [] };
+const mine: LayerSpec = { type: 'annotation', name: 'my notes', annotations: [] };
+
+describe('view state', () => {
+  it('finds x, y, z in either dimension order', () => {
+    expect(axisIndex({ t: [1, 's'], z: [1, 'm'], y: [1, 'm'], x: [1, 'm'] })).toEqual({ x: 3, y: 2, z: 1 });
+    expect(axisIndex({ x: [1, 'm'], y: [1, 'm'], z: [1, 'm'] })).toEqual({ x: 0, y: 1, z: 2 });
+    expect(axisIndex(undefined)).toEqual({ x: -1, y: -1, z: -1 });
+  });
+  it('view key ignores the app result layers and changes with position, zoom, layout and the other layers', () => {
+    const s: ViewState = { position: [1, 2, 3], crossSectionScale: 2, layout: 'xy', layers: [image, det] };
+    const k = viewKey(s, isHwLayer);
+    expect(viewKey({ ...s, layers: [image] }, isHwLayer)).toBe(k);
+    expect(viewKey({ ...s, layers: [image, mine] }, isHwLayer)).not.toBe(k);
+    expect(viewKey({ ...s, position: [1, 2, 4] }, isHwLayer)).not.toBe(k);
+    expect(viewKey({ ...s, crossSectionScale: 3 }, isHwLayer)).not.toBe(k);
+    expect(viewKey({ ...s, layout: '4panel' }, isHwLayer)).not.toBe(k);
+  });
+});
+
+describe('layer list edits', () => {
+  it('replace drops the selected layers, keeps order, appends and never mutates the input', () => {
+    const cur = [image, det, mine];
+    const frozen = JSON.stringify(cur);
+    const out = replaceLayers(cur, (l) => isHwLayer(l.name), [{ type: 'segmentation', name: 'hwseg cells' }]);
+    expect(out.map((l) => l.name)).toEqual(['strip', 'my notes', 'hwseg cells']);
+    expect(JSON.stringify(cur)).toBe(frozen);
+  });
+  it('upsert replaces a layer of the same name and puts it last; remove by name or predicate', () => {
+    const out = upsertLayer([image, mine, det], { ...mine, annotationColor: '#fff' });
+    expect(out.map((l) => l.name)).toEqual(['strip', 'hwseg detections', 'my notes']);
+    expect(out[2]!.annotationColor).toBe('#fff');
+    expect(removeLayers(out, 'my notes').map((l) => l.name)).toEqual(['strip', 'hwseg detections']);
+    expect(removeLayers(out, (l) => l.type === 'annotation').map((l) => l.name)).toEqual(['strip']);
+  });
+  it('exposure goes on the first image layer, only when its shader has our sliders', () => {
+    const rec = { lo: 4.12345, hi: 8.98765, gamma: 0.7777 };
+    const out = withExposure([image, { ...image, name: 'second' }], rec);
+    expect(out[0]!.shaderControls).toEqual({ lo: 4.12, hi: 8.99, gamma: 0.78 });
+    expect(out[1]!.shaderControls).toBeUndefined();
+    expect(withExposure([{ ...image, shader: 'void main(){}' }], rec)[0]!.shaderControls).toBeUndefined();
+    expect(withExposure([image], null)).toEqual([image]);
+    expect(image.shaderControls).toBeUndefined();
+  });
+  it('segmentation layer defaults', () => {
+    expect(segLayer('hwseg x', 'precomputed://u', 0.4, { segmentColors: { 1: '#fff' } })).toEqual({
+      type: 'segmentation',
+      name: 'hwseg x',
+      source: 'precomputed://u',
+      selectedAlpha: 0.4,
+      notSelectedAlpha: 0,
+      tab: 'rendering',
+      segmentColors: { 1: '#fff' },
+    });
+  });
+  it('source URLs of string, object and multi-source layers', () => {
+    expect(layerSourceUrl(image)).toMatch(/^zarr:/);
+    expect(layerSourceUrl({ type: 'annotation', name: 'a', source: { url: 'local://annotations' } })).toBe('local://annotations');
+    expect(layerSourceUrl({ type: 'image', name: 'a', source: ['a://1', { url: 'b://2' }] })).toBe('a://1');
+    expect(sourceUrls([image, { type: 'image', name: 'm', source: ['a://1', { url: 'b://2' }] }, det])).toEqual([
+      image.source,
+      'a://1',
+      'b://2',
+    ]);
+  });
+  it('restamp gives virtual segmentation sources a new stamp (string and object sources), optionally for one id', () => {
+    const a = segLayer('hwseg a', 'precomputed://http://h/virtual/seg/AAA', 0.5);
+    const b = segLayer('hwseg b', { url: 'precomputed://http://h/virtual/seg/BBB.old1' }, 0.5);
+    const c = segLayer('other', 'precomputed://http://h/elsewhere/CCC', 0.5);
+    const { layers, n } = restampSegSources([image, a, b, c], 'k2');
+    expect(n).toBe(2);
+    expect(layerSourceUrl(layers[1]!)).toBe('precomputed://http://h/virtual/seg/AAA.k2');
+    expect(layerSourceUrl(layers[2]!)).toBe('precomputed://http://h/virtual/seg/BBB.k2');
+    expect(layers[3]).toBe(c);
+    const one = restampSegSources([a, b], 'k3', 'BBB');
+    expect(one.n).toBe(1);
+    expect(one.layers[0]).toBe(a);
+    const multi: LayerSpec = {
+      type: 'segmentation',
+      name: 'two sources',
+      source: ['precomputed://http://h/virtual/seg/CCC.k1', 'precomputed://x'],
+    };
+    const m = restampSegSources([multi, a], 'k4');
+    expect([m.n, m.layers[0]]).toEqual([1, multi]); // left alone, and not counted as restamped
+  });
+});
+
+describe('annotation layers in the viewer space', () => {
+  const dims = { x: [2.5e-6, 'm'], y: [3.6e-6, 'm'], z: [2.5e-6, 'm'] } as ViewState['dimensions'];
+  it('local annotations without a transform get the viewer dimensions; anything else is left alone', () => {
+    expect(inViewerSpace({ type: 'annotation', name: 'a', source: 'local://annotations' }, dims).source).toEqual({
+      url: 'local://annotations',
+      transform: { outputDimensions: dims },
+    });
+    const own = { type: 'annotation', name: 'a', source: { url: 'local://annotations', transform: { outputDimensions: { x: [1, 'm'] } } } };
+    expect(inViewerSpace(own, dims)).toBe(own);
+    expect(inViewerSpace(image, dims)).toBe(image);
+    const remote = { type: 'annotation', name: 'r', source: 'precomputed://gs://b/ann' };
+    expect(inViewerSpace(remote, dims)).toBe(remote);
+    expect(inViewerSpace({ type: 'annotation', name: 'a', source: 'local://annotations' }, undefined).source).toBe('local://annotations');
+  });
+});
+
+describe('image source of a view', () => {
+  it('DANDI zarr ids, deduplicated, from a single or multi-source image layer', () => {
+    expect(imageSource([det, image])).toEqual({ ids: [Z1], virtual: false, seams: false });
+    const multi = { ...image, source: [Z1, Z2, Z1].map((z) => `zarr://https://dandiarchive.s3.amazonaws.com/zarr/${z}/`) };
+    expect(imageSource([multi])).toEqual({ ids: [Z1, Z2], virtual: false, seams: false });
+  });
+  it('the virtual stitched slab, with and without seam correction; keys in the order the volume ids encode', () => {
+    const v = (s: string) => [{ ...image, source: `precomputed://http://h/virtual/slab/${s}` }];
+    expect(imageSource(v(`${Z1}+${Z2}`))).toEqual({ ids: [Z1, Z2], virtual: true, seams: false });
+    expect(Object.keys(imageSource(v(`${Z1}+${Z2}~s`)))).toEqual(['ids', 'virtual', 'seams']);
+    expect(imageSource(v(`${Z1}+${Z2}~s`)).seams).toBe(true);
+  });
+  it('throws a readable error for no image layer or a foreign source', () => {
+    expect(() => imageSource([det])).toThrow('no image layer');
+    expect(() => imageSource([{ ...image, source: 'precomputed://gs://bucket/x' }])).toThrow('not a DANDI zarr source');
+  });
+});

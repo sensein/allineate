@@ -38,17 +38,18 @@ console.log('layers:', JSON.stringify(layers));
 const stateJson = await page.evaluate(() => JSON.stringify(window.viewer.state.toJSON()));
 const count = (p) => p.evaluate(async () => { const j = window.viewer.state.toJSON(), seg = j.layers.find((l) => l.type === 'segmentation'); if (!seg) return -1;
   const u = String(seg.source.url || seg.source).replace(/^precomputed:\/\//, ''), info = await (await fetch(u + '/info')).json(), sc = info.scales[0], px = j.position, ratio = sc.resolution[0] / (j.dimensions.x[0] * 1e9);
-  const x0 = Math.floor(px[3] / ratio / 64) * 64, y0 = Math.floor(px[2] / ratio / 64) * 64, z0 = Math.floor(px[1] / ratio / 16) * 16; let n = 0, ids = new Set();   // sum over 9 x 7 xy chunks and 2 z chunks around the centre
+  const x0 = Math.floor(px[3] / ratio / 64) * 64, y0 = Math.floor(px[2] / ratio / 64) * 64, z0 = Math.floor(px[1] / ratio / 16) * 16; let n = 0, ids = new Set(), refused = 0;   // sum over 9 x 7 xy chunks and 2 z chunks around the centre
   for (let cx = -4; cx <= 4; cx++) for (let cy = -3; cy <= 3; cy++) for (let cz = -1; cz <= 0; cz++) { const x = x0 + 64 * cx, y = y0 + 64 * cy, z = z0 + 16 * cz;
-    const b = new Uint32Array(await (await fetch(`${u}/0/${x}-${x + 64}_${y}-${y + 64}_${z}-${z + 16}`)).arrayBuffer()); for (const q of b) if (q) { n++; ids.add(q); } }
-  return { voxels: n, objects: ids.size }; });
+    const res = await fetch(`${u}/0/${x}-${x + 64}_${y}-${y + 64}_${z}-${z + 16}`); if (!res.ok) { refused = res.status; continue; }   // errors are responses, never labels
+    const b = new Uint32Array(await res.arrayBuffer()); for (const q of b) if (q) { n++; ids.add(q); } }
+  return { voxels: n, objects: ids.size, ...(refused ? { refused } : {}) }; });
 console.log('A labels:', JSON.stringify(await count(page)));
 await page.screenshot({ path: `${OUT}/py_A.png` });
 // a fresh page opened from the state alone: the Python code must NOT run until approved
 const aEvents = (await page.evaluate(() => window.__hwNg.events.map((e) => e.msg))).filter((m) => /python/.test(m)); console.log('A events:', JSON.stringify(aEvents.slice(-4)));
 await page.close();   // a link is opened in a fresh page; the first page (which holds the original job) is gone
 const page2 = await browser.newPage({ viewport: { width: 1300, height: 800 } }); page2.on('pageerror', (e) => console.log('[B pageerror]', e.message.slice(0, 200)));
-await page2.bringToFront();   // the service worker answers via the most recently focused Neuroglancer page
+await page2.bringToFront();   // (the service worker routes each volume to the page that owns it; focus does not matter)
 await page2.goto(`http://localhost:${PORT}/ng/index.html#!${encodeURIComponent(stateJson)}`);
 await page2.waitForFunction(() => window.__hwNg && window.__hwNg.ready, null, { timeout: 120000 }); await page2.waitForTimeout(8000);
 console.log('B pending approval:', JSON.stringify(await page2.evaluate(() => window.__hwNg.pendingPy.map((p) => ({ name: p.name, codeLen: p.code.length })))), '| B labels before approval:', JSON.stringify(await count(page2)));

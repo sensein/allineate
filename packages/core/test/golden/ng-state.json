@@ -1,0 +1,92 @@
+{
+  "NG_SHADER": "#uicontrol float lo slider(min=0, max=12, step=0.05, default=4)\n#uicontrol float hi slider(min=0, max=12, step=0.05, default=9)\n#uicontrol float contrast slider(min=0.2, max=4, step=0.05, default=1)\n#uicontrol float brightness slider(min=-0.5, max=0.5, step=0.01, default=0)\n#uicontrol float gamma slider(min=0.2, max=3, step=0.05, default=1)\nvoid main() {\n  float l = log(toNormalized(getDataValue()) * 65535.0 + 1.0);   // uint16 counts\n  float u = clamp((l - lo) / max(hi - lo, 0.01), 0.0, 1.0);\n  u = clamp((u - 0.5) * contrast + 0.5 + brightness, 0.0, 1.0);\n  emitGrayscale(pow(u, gamma));\n}",
+  "zarrUrl": "zarr://https://dandiarchive.s3.amazonaws.com/zarr/0b4c1d8a-1111-4222-8333-944455556666/",
+  "strip": {
+    "dimensions": {
+      "t": [1, "s"],
+      "z": [0.0000025632620818012344, "m"],
+      "y": [0.000003625, "m"],
+      "x": [0.0000025632620818012344, "m"]
+    },
+    "position": [0, 71338.3798557416, 8352.103448275862, 24725.539692611746],
+    "crossSectionScale": 1.2093964257535434,
+    "layout": "xy",
+    "displayDimensions": ["x", "y", "z"],
+    "showDefaultAnnotations": false,
+    "selectedLayer": {
+      "visible": true,
+      "layer": "strip"
+    },
+    "layers": [
+      {
+        "type": "image",
+        "name": "strip",
+        "source": "zarr://https://dandiarchive.s3.amazonaws.com/zarr/0b4c1d8a-1111-4222-8333-944455556666/",
+        "tab": "rendering",
+        "shader": "#uicontrol float lo slider(min=0, max=12, step=0.05, default=4)\n#uicontrol float hi slider(min=0, max=12, step=0.05, default=9)\n#uicontrol float contrast slider(min=0.2, max=4, step=0.05, default=1)\n#uicontrol float brightness slider(min=-0.5, max=0.5, step=0.01, default=0)\n#uicontrol float gamma slider(min=0.2, max=3, step=0.05, default=1)\nvoid main() {\n  float l = log(toNormalized(getDataValue()) * 65535.0 + 1.0);   // uint16 counts\n  float u = clamp((l - lo) / max(hi - lo, 0.01), 0.0, 1.0);\n  u = clamp((u - 0.5) * contrast + 0.5 + brightness, 0.0, 1.0);\n  emitGrayscale(pow(u, gamma));\n}",
+        "shaderControls": {}
+      }
+    ]
+  },
+  "slabNative": {
+    "dimensions": {
+      "t": [1, "s"],
+      "z": [0.0000025632620818012344, "m"],
+      "y": [0.000003625, "m"],
+      "x": [0.0000025632620818012344, "m"]
+    },
+    "position": [0, 1019.3901278792754, 1023.551724137931, 24819.170383637826],
+    "crossSectionScale": 1.2093964257535434,
+    "layout": "xy",
+    "displayDimensions": ["x", "y", "z"],
+    "showDefaultAnnotations": false,
+    "selectedLayer": {
+      "visible": true,
+      "layer": "slab (2 strips)"
+    },
+    "layers": [
+      {
+        "type": "image",
+        "name": "slab (2 strips)",
+        "source": [
+          "zarr://https://dandiarchive.s3.amazonaws.com/zarr/0b4c1d8a-1111-4222-8333-944455556666/",
+          "zarr://https://dandiarchive.s3.amazonaws.com/zarr/1c5d2e9b-aaaa-4bbb-8ccc-dddeeeefff00/"
+        ],
+        "tab": "rendering",
+        "shader": "#uicontrol float lo slider(min=0, max=12, step=0.05, default=4)\n#uicontrol float hi slider(min=0, max=12, step=0.05, default=9)\n#uicontrol float contrast slider(min=0.2, max=4, step=0.05, default=1)\n#uicontrol float brightness slider(min=-0.5, max=0.5, step=0.01, default=0)\n#uicontrol float gamma slider(min=0.2, max=3, step=0.05, default=1)\nvoid main() {\n  float l = log(toNormalized(getDataValue()) * 65535.0 + 1.0);   // uint16 counts\n  float u = clamp((l - lo) / max(hi - lo, 0.01), 0.0, 1.0);\n  u = clamp((u - 0.5) * contrast + 0.5 + brightness, 0.0, 1.0);\n  emitGrayscale(pow(u, gamma));\n}",
+        "shaderControls": {
+          "lo": 4.12,
+          "hi": 9.88,
+          "gamma": 1.23
+        }
+      }
+    ]
+  },
+  "slabVirtual": {
+    "dimensions": {
+      "x": [0.0000025632620818012344, "m"],
+      "y": [0.000003625, "m"],
+      "z": [0.0000025632620818012344, "m"]
+    },
+    "position": [24818, 1023, 1019],
+    "crossSectionScale": 1.2093964257535434,
+    "layout": "xy",
+    "displayDimensions": ["x", "y", "z"],
+    "showDefaultAnnotations": false,
+    "selectedLayer": {
+      "visible": true,
+      "layer": "slab (2 strips, stitched)"
+    },
+    "layers": [
+      {
+        "type": "image",
+        "name": "slab (2 strips, stitched)",
+        "source": "precomputed://https://sensein.github.io/allineate/virtual/slab/0b4c1d8a-1111-4222-8333-944455556666+1c5d2e9b-aaaa-4bbb-8ccc-dddeeeefff00~s",
+        "tab": "rendering",
+        "shader": "#uicontrol float lo slider(min=0, max=12, step=0.05, default=4)\n#uicontrol float hi slider(min=0, max=12, step=0.05, default=9)\n#uicontrol float contrast slider(min=0.2, max=4, step=0.05, default=1)\n#uicontrol float brightness slider(min=-0.5, max=0.5, step=0.01, default=0)\n#uicontrol float gamma slider(min=0.2, max=3, step=0.05, default=1)\nvoid main() {\n  float l = log(toNormalized(getDataValue()) * 65535.0 + 1.0);   // uint16 counts\n  float u = clamp((l - lo) / max(hi - lo, 0.01), 0.0, 1.0);\n  u = clamp((u - 0.5) * contrast + 0.5 + brightness, 0.0, 1.0);\n  emitGrayscale(pow(u, gamma));\n}",
+        "shaderControls": {}
+      }
+    ]
+  },
+  "virtualUrl": "http://localhost:8000/virtual/slab/0b4c1d8a-1111-4222-8333-944455556666+1c5d2e9b-aaaa-4bbb-8ccc-dddeeeefff00"
+}

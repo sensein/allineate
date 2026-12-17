@@ -1,0 +1,102 @@
+// Neuroglancer states for a DANDI 000108 slab / strip: our display pipeline as a shader (log window lo/hi from the exposure
+// program, contrast, brightness, gamma as uicontrol sliders), explicit dimensions and displayDimensions.
+// Built into demo/ng-state.js by scripts/build.mjs (the shell and the Playwright tests import it from there).
+import type { Exposure, ImageLayerSpec } from './layers.js';
+import type { ViewState } from './view.js';
+
+export const NG_SHADER = `#uicontrol float lo slider(min=0, max=12, step=0.05, default=4)
+#uicontrol float hi slider(min=0, max=12, step=0.05, default=9)
+#uicontrol float contrast slider(min=0.2, max=4, step=0.05, default=1)
+#uicontrol float brightness slider(min=-0.5, max=0.5, step=0.01, default=0)
+#uicontrol float gamma slider(min=0.2, max=3, step=0.05, default=1)
+void main() {
+  float l = log(toNormalized(getDataValue()) * 65535.0 + 1.0);   // uint16 counts
+  float u = clamp((l - lo) / max(hi - lo, 0.01), 0.0, 1.0);
+  u = clamp((u - 0.5) * contrast + 0.5 + brightness, 0.0, 1.0);
+  emitGrayscale(pow(u, gamma));
+}`;
+export const ZARR_URL = (id: string): string => `zarr://https://dandiarchive.s3.amazonaws.com/zarr/${id}/`;
+
+/** Level-0 geometry: voxel spacing (um, z y x) and, for zarr sources, the translation of the volume origin (um, z y x). */
+export interface Level0 {
+  sp: readonly number[];
+  off?: readonly number[];
+}
+/** A view: centre (um, local to the volume), displayed plane (level-0 index) and zoom (um per CSS pixel). */
+export interface InitialView {
+  cx: number;
+  cy: number;
+  z: number;
+  p: number;
+}
+
+type NgState = ViewState & { layers: ImageLayerSpec[] };
+const um = (v: number) => v * 1e-6;
+const at = (a: readonly number[] | undefined, i: number) => a?.[i] ?? 0;
+
+/**
+ * State for one strip (one zarr id) or a stitched slab shown as Neuroglancer's native multi-source layer (several ids).
+ * Dimension order t, z, y, x as in the zarr; the position includes each volume's OME translation.
+ */
+export function ngState(ids: readonly string[], L0: Level0, view: InitialView, exposure: Exposure | null = null): NgState {
+  const sp = L0.sp;
+  const off = L0.off;
+  const name = ids.length > 1 ? `slab (${ids.length} strips)` : 'strip';
+  return {
+    dimensions: { t: [1, 's'], z: [um(at(sp, 0)), 'm'], y: [um(at(sp, 1)), 'm'], x: [um(at(sp, 2)), 'm'] },
+    position: [
+      0,
+      view.z + at(off, 0) / at(sp, 0),
+      view.cy / at(sp, 1) + at(off, 1) / at(sp, 1),
+      view.cx / at(sp, 2) + at(off, 2) / at(sp, 2),
+    ],
+    crossSectionScale: view.p / at(sp, 2),
+    layout: 'xy',
+    displayDimensions: ['x', 'y', 'z'],
+    showDefaultAnnotations: false,
+    selectedLayer: { visible: true, layer: name }, // opens the layer panel with the shader sliders (lo / hi / contrast / brightness / gamma)
+    layers: [
+      {
+        type: 'image',
+        name,
+        source: ids.length > 1 ? ids.map(ZARR_URL) : ZARR_URL(ids[0] ?? ''),
+        tab: 'rendering',
+        shader: NG_SHADER,
+        shaderControls: exposure ? { lo: +exposure.lo.toFixed(2), hi: +exposure.hi.toFixed(2), gamma: +exposure.gamma.toFixed(2) } : {},
+      },
+    ],
+  };
+}
+
+/**
+ * The whole stitched slab as ONE virtual Neuroglancer `precomputed` volume, computed on demand by our stitcher (smoothstep
+ * cross-fade, optional seam correction) and served by the service worker (sw.js): no native overlap bands. Its coordinate
+ * space is the slab's own level-0 voxel grid (x, y, z; origin 0), so there are no translations to account for.
+ */
+export const virtualUrl = (ids: readonly string[], seams = false, base: string = location.href): string =>
+  new URL(`virtual/slab/${ids.join('+')}${seams ? '~s' : ''}`, base).href;
+
+/** `base`: the page the volume URL is relative to (default: this page). */
+export function ngStateVirtual(ids: readonly string[], L0: Level0, view: InitialView, seams = false, base?: string): NgState {
+  const sp = L0.sp;
+  const name = `slab (${ids.length} strips, stitched)`;
+  return {
+    dimensions: { x: [um(at(sp, 2)), 'm'], y: [um(at(sp, 1)), 'm'], z: [um(at(sp, 0)), 'm'] },
+    position: [view.cx / at(sp, 2), view.cy / at(sp, 1), view.z],
+    crossSectionScale: view.p / at(sp, 2),
+    layout: 'xy',
+    displayDimensions: ['x', 'y', 'z'],
+    showDefaultAnnotations: false,
+    selectedLayer: { visible: true, layer: name },
+    layers: [
+      {
+        type: 'image',
+        name,
+        source: 'precomputed://' + virtualUrl(ids, seams, base),
+        tab: 'rendering',
+        shader: NG_SHADER,
+        shaderControls: {},
+      },
+    ],
+  };
+}
