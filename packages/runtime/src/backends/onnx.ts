@@ -1,0 +1,245 @@
+// The 'onnx' backend (issue #15): exported networks (the U-Net of issue #12: `python -m hwseg.train.export`) run with ONNX
+// Runtime on tiles of a job. Weights are fetched at run time from the registry's location (a hosted URL, a committed path, or
+// a `name` under the configurable weights location) and checked against the registry's size and sha256 before a session is
+// created. The execution provider is WebGPU with WASM as the fallback (WASM only on software adapters). A tile reads its whole
+// read box (core + halo) plus the slab's z context, normalizes it, pads it to the network's multiples, runs the network and
+// returns float outputs over the read box: the runner feather-blends overlapping tiles and decodes the blended probabilities.
+// Environment-neutral: the host gives it ONNX Runtime, the volume reader and fetch (the worker: backends/local.ts; node tests:
+// onnxruntime-web's node build and the synthetic volume).
+import type { Backend, BackendCapabilities, PreparedJob, TileContext, TileOutput } from '../backend.js';
+import { throwIfCancelled } from '../cancel.js';
+import { tilingFor } from '../geometry.js';
+import type { JobDescription, JobSource } from '../job.js';
+import {
+  acquisitionStats,
+  checkBytes,
+  checkSpec,
+  cropLow,
+  fileUrl,
+  normalizeInput,
+  padEdge,
+  paddedShape,
+  pickFile,
+  statsLevel,
+  type NormStats,
+  type OnnxSpec,
+} from '../onnx.js';
+import type { Tile } from '../tiler.js';
+
+/** What the backend reads: a pyramid with a crop of log(I+1) (the zarr strips, stitched slabs and synthetic volumes all are). */
+export interface CropVolume {
+  levels: readonly { sp: readonly number[]; shape: readonly number[] }[];
+  crop(l: number, z0: number, z1: number, y0: number, y1: number, x0: number, x1: number): Promise<Float32Array>;
+}
+
+/** The parts of onnxruntime-web the backend uses. */
+export interface OrtTensorLike {
+  readonly data: unknown;
+  readonly dims: readonly number[];
+}
+export interface OrtSessionLike {
+  readonly inputNames: readonly string[];
+  readonly outputNames: readonly string[];
+  run(feeds: Record<string, unknown>): Promise<Record<string, OrtTensorLike>>;
+  release?(): Promise<void>;
+}
+export interface OrtLike {
+  InferenceSession: { create(model: Uint8Array, options?: Record<string, unknown>): Promise<OrtSessionLike> };
+  Tensor: new (type: 'float32', data: Float32Array, dims: readonly number[]) => unknown;
+  env: { versions?: Record<string, string> };
+}
+
+export interface OnnxHost {
+  open(src: JobSource | null): Promise<CropVolume>;
+  /** ONNX Runtime (loaded once, integrity-checked: backends/ort.ts) */
+  ort(): Promise<OrtLike>;
+  fetchBytes(url: string, signal?: AbortSignal): Promise<ArrayBuffer>;
+  /** execution providers to try, in order, and why (onnx.ts chooseProviders) */
+  providers(): Promise<{ order: string[]; reason: string }>;
+  /** base of registry `path` files (the site: paths are 'models/...') */
+  siteBase: string;
+  /** base of registry files given by `name`: weights neither committed nor at a fixed URL (configurable: RuntimeOptions.weightsBase) */
+  weightsBase: string;
+  /** ONNX Runtime session options added to every session (e.g. graphOptimizationLevel) */
+  sessionOptions?: Record<string, unknown>;
+}
+
+interface Loaded {
+  session: OrtSessionLike;
+  ep: string;
+  url: string;
+  sha256: string;
+  precision: string;
+  ms: { fetch: number; create: number };
+  /** why each provider tried before `ep` failed */
+  failed: string[];
+}
+
+const now = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+
+const CAPS = (ep: string): BackendCapabilities => ({
+  id: 'onnx',
+  gpu: ep === 'webgpu',
+  worker: true,
+  blend: 'feather',
+  viewIndependent: true,
+});
+
+/** onnxruntime-web returns float32 outputs as Float32Array; fp16 graphs exported with fp32 outputs do too. */
+function asFloat32(d: unknown, name: string): Float32Array {
+  if (d instanceof Float32Array) return d;
+  if (ArrayBuffer.isView(d) && !(d instanceof DataView)) return Float32Array.from(d as unknown as ArrayLike<number>);
+  throw new Error(`output ${name}: not a numeric tensor`);
+}
+
+export class OnnxBackend implements Backend {
+  readonly id = 'onnx';
+  private readonly sessions = new Map<string, Promise<Loaded>>();
+  private readonly norms = new Map<string, Promise<NormStats>>();
+  private reason = '';
+
+  constructor(private readonly host: OnnxHost) {}
+
+  private spec(job: JobDescription): OnnxSpec {
+    return checkSpec(job.onnx, job.model);
+  }
+
+  /** the session of a model at a precision (fetched, checked and created once) */
+  session(job: JobDescription, precision: string, ctx: TileContext = {}): Promise<Loaded> {
+    const f = pickFile(job.files, precision);
+    const key = `${job.model}|${precision}|${f.sha256}`;
+    let p = this.sessions.get(key);
+    if (!p) {
+      p = (async (): Promise<Loaded> => {
+        const url = fileUrl(f, this.host);
+        const say = ctx.say ?? (() => {});
+        const t0 = now();
+        const ort = await this.host.ort();
+        say(`${job.model}: fetching ${f.bytes ? (f.bytes / 1e6).toFixed(1) + ' MB of ' : ''}${precision} weights...`);
+        let buf: ArrayBuffer;
+        try {
+          buf = await this.host.fetchBytes(url);
+        } catch (e) {
+          throw new Error(`${job.model}: weights not available at ${url} (${(e as Error).message ?? e})`, { cause: e });
+        }
+        const bytes = await checkBytes(buf, f, `${job.model} weights (${url})`);
+        const t1 = now();
+        const { order, reason } = await this.host.providers();
+        this.reason = reason;
+        const failed: string[] = [];
+        for (const ep of order) {
+          try {
+            const opts = { executionProviders: [ep], graphOptimizationLevel: 'all', ...this.host.sessionOptions };
+            const session = await ort.InferenceSession.create(bytes, opts);
+            say(`${job.model}: ONNX Runtime ${ort.env.versions?.web ?? ''} on ${ep} (${precision})`);
+            return {
+              session,
+              ep,
+              url,
+              sha256: f.sha256,
+              precision,
+              ms: { fetch: Math.round(t1 - t0), create: Math.round(now() - t1) },
+              failed,
+            };
+          } catch (e) {
+            failed.push(`${ep}: ${String((e as Error).message ?? e).slice(0, 200)}`);
+          }
+        }
+        throw new Error(`${job.model}: no ONNX Runtime session (${failed.join('; ')})`);
+      })();
+      this.sessions.set(key, p);
+      p.catch(() => this.sessions.delete(key));
+    }
+    return p;
+  }
+
+  /** the input normalization of a job: the run parameters' `norm`, or the source's acquisition reference (computed once) */
+  private norm(job: JobDescription, vol: CropVolume, spec: OnnxSpec): Promise<NormStats | null> {
+    if (spec.norm === 'none') return Promise.resolve(null);
+    const given = job.params.norm as NormStats | undefined;
+    if (given && Number.isFinite(given.center) && given.scale > 0) return Promise.resolve(given);
+    const key = JSON.stringify(job.src ?? null);
+    let p = this.norms.get(key);
+    if (!p) {
+      p = (async () => {
+        const l = statsLevel(vol.levels);
+        const [nz, ny, nx] = vol.levels[l]!.shape as [number, number, number];
+        const v = await vol.crop(l, 0, nz, 0, ny, 0, nx);
+        return acquisitionStats(v, [nz, ny, nx], vol.levels[l]!.sp, l);
+      })();
+      this.norms.set(key, p);
+      p.catch(() => this.norms.delete(key));
+    }
+    return p;
+  }
+
+  async prepare(job: JobDescription, ctx: TileContext = {}): Promise<PreparedJob> {
+    const spec = this.spec(job);
+    const vol = await this.host.open(job.src);
+    throwIfCancelled(ctx.signal);
+    const precision = String(job.params.precision ?? 'fp32');
+    const s = await this.session(job, precision, ctx);
+    throwIfCancelled(ctx.signal);
+    const norm = await this.norm(job, vol, spec);
+    const t = tilingFor(job, { backend: 'onnx', levels: vol.levels, onnx: spec, viewIndependent: true, fresh: !!job.fresh });
+    const sp = [...vol.levels[job.level]!.sp];
+    return {
+      key: job.key,
+      core: t.core,
+      halo: t.halo,
+      align: t.align,
+      bounds: t.bounds,
+      caps: CAPS(s.ep),
+      decode: { ...spec.decode, sp },
+      params: { norm, precision },
+      info: {
+        ep: s.ep,
+        epReason: this.reason,
+        ...(s.failed.length ? { epFailed: s.failed } : {}),
+        precision,
+        weights: { url: s.url, sha256: s.sha256 },
+        load_ms: s.ms,
+        norm,
+        ...(t.replaced ? { replaced: t.replaced } : {}),
+      },
+    };
+  }
+
+  async runTile(prep: PreparedJob, job: JobDescription, tile: Tile, ctx: TileContext = {}): Promise<TileOutput> {
+    const spec = this.spec(job);
+    const vol = await this.host.open(job.src);
+    const precision = String(prep.params?.precision ?? job.params.precision ?? 'fp32');
+    const s = await this.session(job, precision, ctx);
+    const ort = await this.host.ort();
+    const [Y0, Y1, X0, X1] = tile.read;
+    const { zA2, zB2 } = job.z;
+    const dims = [zB2 - zA2, Y1 - Y0, X1 - X0] as const;
+    const t0 = now();
+    const raw = await vol.crop(job.level, zA2, zB2, Y0, Y1, X0, X1);
+    throwIfCancelled(ctx.signal);
+    const pd = paddedShape(dims, spec.multiple);
+    const x = padEdge(normalizeInput(raw, (prep.params?.norm as NormStats | null | undefined) ?? null), dims, pd);
+    const t1 = now();
+    const res = await s.session.run({ [spec.input ?? 'x']: new ort.Tensor('float32', x, [1, 1, ...pd]) });
+    const t2 = now();
+    const float = spec.outputs.map((name) => {
+      const o = res[name];
+      if (!o) throw new Error(`${job.model}: the network has no output '${name}' (outputs: ${s.session.outputNames.join(', ')})`);
+      return cropLow(asFloat32(o.data, name), pd, dims);
+    });
+    return {
+      lab: new Uint32Array(0),
+      z0: zA2,
+      z1: zB2,
+      n: 0,
+      float,
+      channels: [...spec.outputs],
+      info: { ep: s.ep, precision, shape: pd, ms: { read: Math.round(t1 - t0), model: Math.round(t2 - t1) } },
+    };
+  }
+
+  dispose(): void {
+    for (const p of this.sessions.values()) p.then((s) => s.session.release?.()).catch(() => {});
+    this.sessions.clear();
+  }
+}

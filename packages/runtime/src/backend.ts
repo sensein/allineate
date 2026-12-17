@@ -4,10 +4,11 @@
 // page (Pyodide reads the view through the page's Python bridge).
 import type { LabelBlock } from '@hwseg/core';
 import type { JobDescription } from './job.js';
+import type { OnnxDecode } from './onnx.js';
 import type { Tile } from './tiler.js';
 
 export interface BackendCapabilities {
-  /** registry backend name ('webgpu-program', 'webgpu-hier', 'composite', 'onnxruntime-web', 'classical-js', 'pyodide') */
+  /** registry backend name ('webgpu-program', 'webgpu-hier', 'composite', 'onnx', 'onnxruntime-web', 'classical-js', 'pyodide') */
   id: string;
   /** needs WebGPU */
   gpu: boolean;
@@ -50,6 +51,14 @@ export interface TileOutput {
   blocks?: LabelBlock[];
   /** what the backend reports about how it ran (structured-cloneable; e.g. the ONNX Runtime execution provider) */
   info?: Record<string, unknown>;
+  /**
+   * float outputs over the tile's whole read box (z, y, x; planes [z0, z1)), one array per channel, for backends that blend
+   * ('feather'): the runner averages overlapping tiles and decodes the blended values into labels (PreparedJob.decode); `lab`
+   * is then empty
+   */
+  float?: Float32Array[];
+  /** names of the float channels (network outputs) */
+  channels?: string[];
 }
 
 /** What `prepare` decides for a job: its tiling (one pass when `core` is null) and what the runner needs to know. */
@@ -65,6 +74,10 @@ export interface PreparedJob {
   caps: BackendCapabilities;
   /** extra facts for the status line and benchmarks (device, program, tokens per tile) */
   info?: Record<string, unknown>;
+  /** feather backends: how blended float outputs become labels (`sp`: voxel size of the run level, um, for instance sizes) */
+  decode?: OnnxDecode & { sp?: number[] };
+  /** values the backend derived in prepare that its tiles need (structured-cloneable; e.g. the input normalization) */
+  params?: Record<string, unknown>;
 }
 
 export interface TileContext {
@@ -86,6 +99,7 @@ export interface Backend {
 /** Bytes a tile output holds (labels, masks; objects are small and counted roughly). */
 export function outputBytes(o: TileOutput): number {
   let b = o.lab.byteLength + 64 * (o.objs?.length ?? 0);
+  for (const f of o.float ?? []) b += f.byteLength;
   for (const k of o.blocks ?? []) b += k.lab.byteLength;
   for (const m of Object.values(o.extra ?? {})) b += m.byteLength;
   return b;

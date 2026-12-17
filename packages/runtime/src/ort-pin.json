@@ -1,0 +1,17 @@
+{
+  "about": "ONNX Runtime Web as the site serves it (issue #15): the npm package pinned in package-lock.json, copied into the assembled site by scripts/vendor_ort.mjs and checked against these sha256 sums before it runs (packages/runtime/src/backends/ort.ts). Change together with package.json.",
+  "package": "onnxruntime-web",
+  "version": "1.31.1",
+  "files": {
+    "module": {
+      "name": "ort.webgpu.bundle.min.mjs",
+      "bytes": 122491,
+      "sha256": "c90275ffcd0e74e8929f527840ce9339399bfd45f11a74887e4b81a893907b70"
+    },
+    "wasm": {
+      "name": "ort-wasm-simd-threaded.asyncify.wasm",
+      "bytes": 28747738,
+      "sha256": "ca319e9539cd0f1e291cf56074760121eaf39650f5dbf84b6e52c07f4b2944ec"
+    }
+  }
+}

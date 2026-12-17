@@ -4,6 +4,7 @@
 // the model, so a fresh run and a regeneration from a link go through the same code. Which backend runs a model, and what
 // its output means, comes from the model registry (demo/models/registry.json), not from per-model branches.
 import { canonicalJson } from './cache.js';
+import type { OnnxFile, OnnxSpec } from './onnx.js';
 import type { SyntheticSpec } from './synthetic.js';
 import type { Box } from './plan.js';
 
@@ -64,6 +65,9 @@ export interface JobDescription {
   components?: string[];
   /** a new run (not a regeneration from a link): backends may choose a tiling (TileSpec) that the link then stores */
   fresh?: boolean;
+  /** exported networks (backend 'onnx'): the registry entry's onnx block and weight files */
+  onnx?: OnnxSpec;
+  files?: OnnxFile[];
 }
 
 /** The registry fields dispatch reads (a subset of @hwseg/models ModelEntry). */
@@ -191,8 +195,13 @@ export function resolveJob(P: SegParams, reg: RegistryLike, o: { fresh?: boolean
   const job = describeJob(P);
   job.backend = backendOf(job, reg);
   job.output = outputOf(job, reg);
-  const comps = reg.models.find((m) => m.id === job.model)?.components;
+  const entry = reg.models.find((m) => m.id === job.model);
+  const comps = entry?.components;
   if (comps) job.components = comps.filter((c) => c !== 'exposure');
+  if (entry && job.backend === 'onnx') {
+    job.onnx = entry.onnx as OnnxSpec;
+    job.files = entry.files as OnnxFile[];
+  }
   if (o.fresh) job.fresh = true;
   return job;
 }

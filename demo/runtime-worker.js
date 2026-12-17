@@ -93,6 +93,29 @@ var ByteLru = class {
 // packages/runtime/src/geometry.ts
 import { scaledModel as scaledModel2 } from "./route.js";
 
+// packages/runtime/src/tiler.ts
+function cropToCore(data, read, core, nz) {
+  const rh = read[1] - read[0];
+  const rw = read[3] - read[2];
+  if (data.length !== nz * rh * rw) throw new RangeError(`tile output has ${data.length} values, expected ${nz} x ${rh} x ${rw}`);
+  const ch = core[1] - core[0];
+  const cw = core[3] - core[2];
+  const oy = core[0] - read[0];
+  const ox = core[2] - read[2];
+  if (oy < 0 || ox < 0 || oy + ch > rh || ox + cw > rw) throw new RangeError("tile core is not inside its read box");
+  const out = new data.constructor(nz * ch * cw);
+  for (let z = 0; z < nz; z++) {
+    for (let y = 0; y < ch; y++) {
+      const s = (z * rh + oy + y) * rw + ox;
+      out.set(data.subarray(s, s + cw), (z * ch + y) * cw);
+    }
+  }
+  return out;
+}
+
+// packages/runtime/src/runner.ts
+var DEFAULT_LIMITS = { maxResultBytes: 768 * 2 ** 20, maxTiles: 400 };
+
 // packages/runtime/src/plan.ts
 import { haloFor } from "./engine.js";
 import { haloHier } from "./hier.js";
@@ -119,6 +142,7 @@ var refCore = (M) => M.kind === "vessels" ? 128 : M.dims === 2 ? 160 : 192;
 // packages/runtime/src/geometry.ts
 var PROGRAM_BACKENDS = /* @__PURE__ */ new Set(["webgpu-program", "webgpu-hier"]);
 var REF_BACKENDS = /* @__PURE__ */ new Set(["onnxruntime-web", "classical-js"]);
+var ONNX_BACKENDS = /* @__PURE__ */ new Set(["onnx"]);
 var isHier = (p) => !!p && !!p.hier;
 var TILE_BUFFER_BYTES = 2 ** 30;
 function tilingFor(job, o) {
@@ -129,7 +153,11 @@ function tilingFor(job, o) {
   let core;
   let halo;
   let tokens;
-  if (REF_BACKENDS.has(o.backend)) {
+  if (ONNX_BACKENDS.has(o.backend)) {
+    if (!o.onnx?.tile) throw new RangeError(`${job.model}: onnx block missing`);
+    core = o.onnx.tile.core;
+    halo = o.onnx.tile.halo;
+  } else if (REF_BACKENDS.has(o.backend)) {
     if (!o.M) throw new RangeError(`${job.model}: reference model card missing`);
     core = refCore(o.M);
     halo = o.M.kind === "vessels" ? 0 : 16;
@@ -197,26 +225,6 @@ var SyntheticVolume = class {
     return out;
   }
 };
-
-// packages/runtime/src/tiler.ts
-function cropToCore(data, read, core, nz) {
-  const rh = read[1] - read[0];
-  const rw = read[3] - read[2];
-  if (data.length !== nz * rh * rw) throw new RangeError(`tile output has ${data.length} values, expected ${nz} x ${rh} x ${rw}`);
-  const ch = core[1] - core[0];
-  const cw = core[3] - core[2];
-  const oy = core[0] - read[0];
-  const ox = core[2] - read[2];
-  if (oy < 0 || ox < 0 || oy + ch > rh || ox + cw > rw) throw new RangeError("tile core is not inside its read box");
-  const out = new data.constructor(nz * ch * cw);
-  for (let z = 0; z < nz; z++) {
-    for (let y = 0; y < ch; y++) {
-      const s = (z * rh + oy + y) * rw + ox;
-      out.set(data.subarray(s, s + cw), (z * ch + y) * cw);
-    }
-  }
-  return out;
-}
 
 // packages/runtime/src/backends/local.ts
 var Volumes = class {
@@ -527,6 +535,7 @@ function transferables(o) {
   };
   add(o.lab);
   for (const m of Object.values(o.extra ?? {})) add(m);
+  for (const f of o.float ?? []) add(f);
   return [...out];
 }
 
