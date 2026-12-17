@@ -283,3 +283,31 @@ python -m hwseg.train.ssl_report summary $HWSEG_WORK/runs/ssl-ft-* --json rows.j
 ```
 
 Results, weights and limits: `docs/models/SSL-PRETRAINING.md`.
+
+## Task heads (issue #17)
+
+`model.heads` (and `data.dense`) can add four dense heads to `unet3d`. Their targets are rule-made weak labels
+(source `program`, weight 0.1), like #12's:
+
+- `vessels`: a 3-D Frangi bright-tube rule on the acquisition-normalised view (`hwseg.train.task_targets`), valid
+  on `data.vessel_stains` (LEC, CD31) with in-plane voxels up to `data.vessel_max_voxel_um` (40 um); weight 0
+  elsewhere. `data.vessel_rule` overrides the rule's parameters (`task_targets.VESSEL_DEFAULTS`).
+- `tissue_sulci` (3 classes: exterior, sulcus or hole, tissue), `cortex_wm` (white matter vs cortex) and `depth`
+  (relative cortical depth, 0 at the pia, 1 at the white matter): a view at level 0 covers 0.3 mm and cannot show
+  the pia or the white matter, so these rules run once per acquisition on the whole slab at about 40 um
+  (`hwseg.train.context`) and each view takes its targets from those maps by its physical coordinates.
+
+The slab-context maps are built once on ORCD (streamed from DANDI, about 30 s per acquisition) and read from
+`data.context_dir` (not hashed; the run records the store's version, parameters and index checksum in `run.json`):
+
+```bash
+HWSEG_WORK=/your/scratch bash scripts/slab_context.sh        # -> $HWSEG_WORK/slab-context/v1 (index.json, sheet/*.png)
+sbatch -p mit_preemptable,mit_normal_gpu --gres=gpu:1 -c 16 --mem=64G -o "$HWSEG_WORK/logs/%x-%j.out" \
+    train/slurm/train.sbatch configs/unet_tasks.yaml data.sha256sums=$HWSEG_WORK/snapshot-bank/v1/SHA256SUMS \
+    train.num_workers=14
+python scripts/task_heads_figures.py "$RUN_DIR" --out figs/   # per-level figures of each head (held-out views)
+```
+
+`eval.json` adds, per held-out split, `tasks`: agreement with the rule per head and level, the heads' output on
+views where the rule gives no target, and contrast and scale consistency. Model card:
+`docs/models/cards/unet3d_tasks.md`.

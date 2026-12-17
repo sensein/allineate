@@ -16,10 +16,13 @@ Rules (``context_maps``), on the slab's log(I+1) volume ``v`` (0 = no data) at t
    ``sulcus_um`` (narrow sulci that open to the outside). **exterior** is the rest of the non-tissue with data.
 3. **cortex / white matter**: tissue split by Otsu on the tissue-normalised, ``gm_wm_smooth_um``-smoothed intensity of
    the interior tissue (as the bank), only in the slab's core planes (tissue area at least ``core_fraction`` of the
-   largest plane's: the planes at the slab's cut faces hold partial tissue). Which class is cortex is not fixed per
-   stain (in some YO slabs white matter is the brighter class): cortex is the class that covers most of the tissue
-   bordering non-tissue (the pial surface, sulci included), the anatomical prior that cortex is the outer layer.
-   Islands under ``min_region_mm2`` are relabelled. Plausibility gates: the tissue must span at least
+   largest plane's: the planes at the slab's cut faces hold partial tissue). Which class is cortex is not assumed:
+   cortex is the class that covers most of the tissue bordering non-tissue (the pial surface, sulci included), the
+   anatomical prior that cortex is the outer layer. In every YO, NN and LEC slab of the bank this picks the darker
+   class: at about 40 um the outer ribbon that follows the gyri is darker than the core in all three stains, and in
+   the slab imaged in all three (MITU01 156) the same voxels are brighter in each, so this contrast is not the
+   stain's target (autofluorescence or scattering, probably) and the bank's strata, which assume brighter =
+   cortex, have the two swapped. Islands under ``min_region_mm2`` are relabelled. Plausibility gates: the tissue must span at least
    ``min_extent_mm`` along both in-plane axes (the 15x acquisitions image strips a few mm wide, which show no pial
    surface and white matter to split), and the border must be at least ``min_pial_cortex`` cortex; otherwise the
    split is probably not grey vs white and the slab gets no region or depth targets. Only stains in
