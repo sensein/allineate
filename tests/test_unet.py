@@ -111,7 +111,7 @@ def test_config_switches_model_section_and_builds(tmp_path):
     cfg = C.load_config(None, ["model.name=unet3d", "model.width=4", "data.patch=[16, 64, 64]",
                                "data.dense=[tissue, nuclei]"])
     assert cfg["model"] == {"name": "unet3d", "width": 4, "depth": 5, "max_width": 256, "spacing_input": False,
-                            "heads": ["cls", "tissue", "nuclei"], "strides": []}      # no tiny3d keys carried over
+                            "heads": ["cls", "tissue", "nuclei"], "strides": [], "norm": "instance"}  # no tiny3d keys
     net = MD.build(cfg, 7)
     assert isinstance(net, MD.UNet3D) and net.strides == [(2, 2, 2), (2, 2, 2), (1, 2, 2), (1, 2, 2)]
     with pytest.raises(C.ConfigError, match="unknown"):
@@ -151,6 +151,34 @@ def test_param_count_is_browser_sized():
     n = MD.n_params(m)
     assert 1e6 < n < 2e7, n                                            # default width 16: a few M parameters
     assert np.isfinite(n)
+
+
+def test_norm_batch_keeps_the_input_level_and_the_module_names():
+    """model.norm: instance (default) removes each tile's mean and scale after the bias-free first conv; batch uses
+    fixed running statistics at inference, so the absolute level reaches the heads. Module names are shared."""
+    torch.manual_seed(0)
+    a, b = small(), small(norm="batch")
+    ka, kb = set(a.state_dict()), set(b.state_dict())
+    extra = kb - ka
+    assert ka <= kb and extra and {k.rsplit(".", 1)[1] for k in extra} == {"running_mean", "running_var", "num_batches_tracked"}
+    missing, unexpected = b.load_state_dict(a.state_dict(), strict=False)     # instance weights load by name
+    assert set(missing) == extra and not unexpected
+    assert {type(t).__name__ for t in b.modules()} >= {"BatchNorm3d"} and b.norm == "batch"
+    b.train()
+    with torch.no_grad():
+        for _ in range(3):                                                     # running statistics of some batches
+            b(torch.randn(4, 1, 16, 64, 64) * 0.5 + 1.0)
+    b.eval()
+    x = torch.randn(1, 1, 16, 64, 64) * 0.5 + 1.0
+    with torch.no_grad():
+        da = max((a(x)[h] - a(1.4 * x)[h]).abs().max().item() for h in ("tissue", "nuclei", "cls"))
+        db = max((b(x)[h] - b(1.4 * x)[h]).abs().max().item() for h in ("tissue", "nuclei", "cls"))
+        # inference with batch norm treats every sample alone: batch composition does not change a prediction
+        pair = b(torch.cat([x, 3 * x]))["tissue"][:1]
+    assert da < 1e-3 < 1e-2 < db
+    torch.testing.assert_close(pair, b(x)["tissue"], rtol=1e-4, atol=1e-5)
+    with pytest.raises(ValueError, match="norm"):
+        small(norm="group")
 
 
 # ------------------------------------------------------------------------------------------------ augmentation
@@ -194,6 +222,40 @@ def test_flip_moves_targets_with_the_image_and_keeps_draws():
     y2, _ = A.apply(x.copy(), np.random.default_rng(5), np.ones(3), [{"name": "flip", "p": 1.0}])
     np.testing.assert_array_equal(y1, y2)                             # targets do not change the random stream
     assert A.SPATIAL == {"flip"} and "targets" not in A.params_of("flip")
+
+
+def test_log_units_are_converted_by_the_acquisition_scale():
+    assert A.to_input_units("contrast", {"shift": [-1.0, 1.0], "scale": [0.7, 1.4]}, 0.5) == \
+        {"shift": [-2.0, 2.0], "scale": [0.7, 1.4]}                       # additive: / scale; multiplicative: kept
+    assert A.to_input_units("noise", {}, 0.5) == {"sigma": [0.0, 0.2], "floor": 0.0}    # defaults converted too
+    assert A.to_input_units("bias", {"sigma": [0.0, 0.3]}, 2.0)["sigma"] == [0.0, 0.15]
+    assert A.to_input_units("gamma", {"range": [0.7, 1.5]}, 0.5) == {"range": [0.7, 1.5]}
+    assert set(A.LOG_PARAMS) <= set(A.AUGMENTATIONS) and "log_scale" not in A.params_of("noise")
+    x = np.zeros((4, 8, 8), np.float32)
+    spec = [{"name": "contrast", "shift": [1.0, 1.0], "scale": [1.0, 1.0]}]
+    y, _ = A.apply(x, np.random.default_rng(0), np.ones(3), spec, log_scale=0.5)
+    np.testing.assert_allclose(y, 2.0)                                    # 1 log unit = 2 units of a 0.5-scale input
+    y, _ = A.apply(x, np.random.default_rng(0), np.ones(3), spec)
+    np.testing.assert_allclose(y, 1.0)                                    # no log_scale: input units, as before
+
+
+def test_noise_depends_on_the_level_and_on_darkness():
+    x = np.zeros((8, 64, 64), np.float32)
+    fine, l3, coarse = (2.4, 3.5, 2.3), (19.6, 28.0, 18.4), (156.0, 224.0, 147.2)
+
+    def sd(sp, **kw):
+        return float(A.noise(x, np.random.default_rng(0), np.array(sp), sigma=(0.2, 0.2), **kw).std())
+    assert abs(sd(fine) - 0.2) < 0.01 and abs(sd(coarse) - 0.2) < 0.01  # default: the same at every level
+    kw = dict(ref_voxel_um=2.3, per_level=1.7, floor=0.03)
+    assert abs(sd(fine, **kw) - 0.2) < 0.01
+    assert abs(sd(l3, **kw) - 0.2 / 1.7 ** 3) < 0.005                    # three doublings of the voxel
+    assert abs(sd(coarse, **kw) - 0.03) < 0.003                          # floor
+    assert abs(sd((1.2, 1.7, 1.15), **kw) - 0.34) < 0.01                 # 2x finer: x 1.7 (capped at 2x)
+    dark, bright = np.full_like(x, -2.0), np.full_like(x, 2.0)
+    rng = np.random.default_rng(1)
+    nd = A.noise(dark, rng, np.array(fine), sigma=(0.1, 0.1), shot=True, log_scale=0.5) - dark
+    nb = A.noise(bright, rng, np.array(fine), sigma=(0.1, 0.1), shot=True, log_scale=0.5) - bright
+    assert abs(nd.std() - 0.1 * np.exp(0.5)) < 0.005 and abs(nb.std() - 0.1 * np.exp(-0.5)) < 0.005
 
 
 def test_synthseg_style_list_validates():
@@ -383,6 +445,23 @@ def test_dense_config_validation():
     other = C.load_config(None, ["model.name=unet3d", "model.heads=[tissue]", "data.dense=[tissue]",
                                  "data.norm=acquisition"])
     assert C.config_hash(ok) != C.config_hash(other)                                  # compat keys hash when set
+
+
+def test_norm_and_intensity_units_keys_hash_only_when_set(monkeypatch):
+    monkeypatch.setenv("HWSEG_WORK", "/x")
+    base = ["model.name=unet3d", "data.dense=[tissue, nuclei]", "data.norm=acquisition"]
+    h0 = C.config_hash(C.load_config(None, base))
+    assert C.config_hash(C.load_config(None, [*base, "model.norm=instance", "data.intensity_units=normalized"])) == h0
+    hb = C.config_hash(C.load_config(None, [*base, "model.norm=batch"]))
+    hl = C.config_hash(C.load_config(None, [*base, "data.intensity_units=log"]))
+    assert len({h0, hb, hl}) == 3
+    with pytest.raises(C.ConfigError, match="model.norm"):
+        C.load_config(None, [*base, "model.norm=layer"])
+    with pytest.raises(C.ConfigError, match="intensity_units"):
+        C.load_config(None, [*base, "data.intensity_units=raw"])
+    with pytest.raises(C.ConfigError, match="norm=acquisition"):
+        C.load_config(None, ["data.norm=view", "data.intensity_units=log"])
+    assert MD.build(C.load_config(None, [*base, "model.norm=batch", "model.width=4"]), 7).norm == "batch"
 
 
 def test_train_unet_end_to_end_and_resume(ybank, tmp_path):

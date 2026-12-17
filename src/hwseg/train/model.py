@@ -79,14 +79,31 @@ def pool_plan(patch, n_pool=4, spacing=NOMINAL_SPACING_UM, min_size=4):
     return plan
 
 
-class ConvBlock(nn.Sequential):
-    """Two (conv 3x3x3 -> instance norm -> leaky ReLU) units; the first conv carries the stage's stride."""
+NORMS = ("instance", "batch")
 
-    def __init__(self, cin, cout, stride=1):
+
+def norm_layer(kind, c):
+    """``instance``: per-sample statistics over the tile (nnU-Net's default). It removes each channel's tile mean and
+    scale, so the absolute input level (kept by per-acquisition normalisation) reaches the output only through
+    zero-padding effects at the tile borders, and a tile that is all tissue looks like one that is all background.
+    ``batch``: batch statistics while training, running statistics at inference: a fixed per-voxel affine map at
+    inference, so the absolute level survives and a voxel's output does not depend on the rest of the tile."""
+    if kind == "instance":
+        return nn.InstanceNorm3d(c, affine=True)
+    if kind == "batch":
+        return nn.BatchNorm3d(c)
+    raise ValueError(f"unet3d norm {kind!r}: one of {list(NORMS)}")
+
+
+class ConvBlock(nn.Sequential):
+    """Two (conv 3x3x3 -> norm -> leaky ReLU) units; the first conv carries the stage's stride. Module names do not
+    depend on ``norm`` (indices 1 and 4 are the norms), so state-dict keys match across norms."""
+
+    def __init__(self, cin, cout, stride=1, norm="instance"):
         super().__init__(
-            nn.Conv3d(cin, cout, 3, stride=stride, padding=1, bias=False), nn.InstanceNorm3d(cout, affine=True),
+            nn.Conv3d(cin, cout, 3, stride=stride, padding=1, bias=False), norm_layer(norm, cout),
             nn.LeakyReLU(0.01, inplace=True),
-            nn.Conv3d(cout, cout, 3, padding=1, bias=False), nn.InstanceNorm3d(cout, affine=True),
+            nn.Conv3d(cout, cout, 3, padding=1, bias=False), norm_layer(norm, cout),
             nn.LeakyReLU(0.01, inplace=True))
 
 
@@ -116,14 +133,18 @@ class UNet3D(nn.Module):
 
     Inputs must be divisible by ``multiple`` (the product of the strides per axis) and at least twice it along one
     axis (instance norm needs more than one bottleneck voxel); any such size works, which is what
-    the ONNX export's dynamic shape relies on. ``strides`` overrides the plan derived from ``patch``."""
+    the ONNX export's dynamic shape relies on. ``strides`` overrides the plan derived from ``patch``. ``norm``:
+    ``instance`` (default) or ``batch``; see ``norm_layer``."""
 
     def __init__(self, n_classes=7, width=16, depth=5, max_width=256, spacing_input=False,
-                 heads=("cls", "tissue", "nuclei"), strides=(), patch=(16, 64, 64)):
+                 heads=("cls", "tissue", "nuclei"), strides=(), patch=(16, 64, 64), norm="instance"):
         super().__init__()
         bad = [h for h in heads if h not in HEADS]
         if bad or not heads:
             raise ValueError(f"unet3d heads {list(heads)}: choose from {list(HEADS)}")
+        if norm not in NORMS:
+            raise ValueError(f"unet3d norm {norm!r}: one of {list(NORMS)}")
+        self.norm = norm
         self.strides = [tuple(int(v) for v in s) for s in strides] if strides else \
             [tuple(s) for s in pool_plan(patch, int(depth) - 1)]
         if any(len(s) != 3 for s in self.strides):
@@ -131,8 +152,8 @@ class UNet3D(nn.Module):
         n = len(self.strides)
         widths = [min(int(width) * 2 ** i, int(max_width)) for i in range(n + 1)]
         self.widths, self.heads, self.spacing_input = widths, tuple(heads), bool(spacing_input)
-        self.enc = nn.ModuleList([ConvBlock(1, widths[0])] +
-                                 [ConvBlock(widths[i], widths[i + 1], self.strides[i]) for i in range(n)])
+        self.enc = nn.ModuleList([ConvBlock(1, widths[0], norm=norm)] +
+                                 [ConvBlock(widths[i], widths[i + 1], self.strides[i], norm) for i in range(n)])
         self.film = nn.ModuleList([FiLM(w) for w in widths]) if self.spacing_input else None
         dense = [h for h in self.heads if h in DENSE_HEADS]
         self.up, self.dec = nn.ModuleList(), nn.ModuleList()
@@ -140,7 +161,7 @@ class UNet3D(nn.Module):
             for i in reversed(range(n)):
                 self.up.append(nn.ConvTranspose3d(widths[i + 1], widths[i], self.strides[i], stride=self.strides[i],
                                                   bias=False))
-                self.dec.append(ConvBlock(2 * widths[i], widths[i]))
+                self.dec.append(ConvBlock(2 * widths[i], widths[i], norm=norm))
         self.out = nn.ModuleDict({h: nn.Conv3d(widths[0], DENSE_HEADS[h], 1) for h in dense})
         if "cls" in self.heads:
             c = widths[-1]

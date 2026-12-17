@@ -126,7 +126,7 @@ class BankViews:
 
     def __init__(self, rows, bank_dir, patch=(16, 64, 64), augment=(), seed=0, task="tissue", sampling="uniform",
                  sums=None, verify=True, train=True, split=None, dense=(), norm="view", target_opts=None,
-                 stats_rows=None, target_cache=128):
+                 stats_rows=None, target_cache=128, intensity_units="normalized"):
         if not rows:
             raise ValueError("BankViews: no rows (check data.stains/levels/tissues filters and the split)")
         if train:                                             # training rows must be train, whoever built them
@@ -139,6 +139,9 @@ class BankViews:
         self.targets = np.array([TISSUES.index(r["tissue"]) if task == "tissue" else -1 for r in self.rows])
         self.by_class = {c: np.flatnonzero(self.targets == c) for c in np.unique(self.targets)}
         self.dense, self.norm, self.target_cache = tuple(dense), norm, int(target_cache)
+        if intensity_units == "log" and norm != "acquisition":
+            raise ValueError("intensity_units=log needs norm=acquisition (the conversion uses the acquisition's scale)")
+        self.intensity_units = intensity_units
         self.acq_stats, self.maker, self._tcache = {}, None, OrderedDict()
         if self.dense or norm == "acquisition":
             keys = {T.acq_key(r) for r in self.rows}
@@ -239,7 +242,8 @@ class BankViews:
             tg = self.expand({k: a[crop] for k, a in arrays.items()}, weights)
         x = self.normalize(v[crop], r)
         if rng is not None:
-            x, _ = A.apply(x, rng, sp, self.augment, targets=tg)
+            ls = self.acq_stats[T.acq_key(r)]["scale"] if self.intensity_units == "log" else None
+            x, _ = A.apply(x, rng, sp, self.augment, targets=tg, log_scale=ls)
         out = np.zeros(self.patch, np.float32)               # pad if a view is smaller than the patch
         out[:x.shape[0], :x.shape[1], :x.shape[2]] = x
         item = dict(x=out[None], spacing=np.log2(sp).astype(np.float32), y=int(self.targets[j]), row=j)
@@ -349,7 +353,7 @@ def build(cfg, which="train"):
     return BankViews(sel, d["bank_dir"], d["patch"], cfg["augment"] if which == "train" else (), cfg["seed"],
                      d["task"], d["sampling"], read_sha256sums(d["sha256sums"]), d["verify_shards"],
                      train=which == "train", split=split, dense=d["dense"], norm=d["norm"], target_opts=opts,
-                     stats_rows=stats_rows, target_cache=d["target_cache"])
+                     stats_rows=stats_rows, target_cache=d["target_cache"], intensity_units=d["intensity_units"])
 
 
 def collate(items):

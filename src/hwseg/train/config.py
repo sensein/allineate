@@ -20,7 +20,8 @@ ROOT = Path(__file__).resolve().parents[3]
 MODEL_DEFAULTS: dict = {
     "tiny3d": {"width": 16, "depth": 3, "spacing_input": True},
     "unet3d": {"width": 16, "depth": 5, "max_width": 256, "spacing_input": False, "heads": ["cls", "tissue", "nuclei"],
-               "strides": []},                # []: nnU-Net pooling plan from data.patch (hwseg.train.model.pool_plan)
+               "strides": [],                 # []: nnU-Net pooling plan from data.patch (hwseg.train.model.pool_plan)
+               "norm": "instance"},           # instance | batch (keeps the absolute input level; model.norm_layer)
 }
 
 DEFAULTS: dict = {
@@ -53,6 +54,8 @@ DEFAULTS: dict = {
         "nuclei_max_voxel_um": 5.25,          # in-plane voxel limit for nuclei targets (4x levels 0-1, 15x 0-3)
         "tissue_sigma_um": 50.0,              # smoothing of the tissue rule
         "nuclei_rule": {},                    # overrides of hwseg.train.targets.NUCLEI_DEFAULTS (e.g. kappa)
+        "intensity_units": "normalized",      # units of intensity augmentation parameters: normalized | log (log(I+1),
+                                              # converted per acquisition by its robust scale; needs norm=acquisition)
         "target_cache": 128,                  # views whose targets each worker keeps; -1: all, computed before the workers fork
     },
     "augment": [],                            # list of {name, p, ...params}; see hwseg.train.augment.AUGMENTATIONS
@@ -93,6 +96,8 @@ COMPAT_DEFAULTS = {"data": {"dense": [], "norm": "view", "nuclei_stains": ["YO",
                             "tissue_sigma_um": 50.0, "nuclei_rule": {}},
                    "loss": {"head_weights": {}, "dice": True, "source_weights": {}}}
 UNHASHED_KEYS["data"] = (*UNHASHED_KEYS["data"], "target_cache")
+COMPAT_DEFAULTS["data"]["intensity_units"] = "normalized"           # review of PR #47 (issue #12)
+COMPAT_DEFAULTS["model"] = {"norm": "instance"}
 DENSE = ("tissue", "nuclei")
 FREE_DICTS = {"loss.head_weights", "loss.source_weights", "data.nuclei_rule"}
 LOSS_TERMS = ("cls", "tissue", "nuclei", "dist")
@@ -195,11 +200,17 @@ def validate(cfg: dict) -> None:
             raise ConfigError(f"model.heads {m['heads']}: a non-empty subset of cls, tissue, nuclei")
         if any(len(s) != 3 for s in m["strides"]):
             raise ConfigError("model.strides: a list of [z, y, x] strides, or [] for the automatic plan")
+        if m["norm"] not in ("instance", "batch"):
+            raise ConfigError("model.norm must be instance or batch")
     bad = [k for k in d["dense"] if k not in DENSE]
     if bad:
         raise ConfigError(f"data.dense {bad}: choose from {list(DENSE)}")
     if d["norm"] not in ("view", "acquisition"):
         raise ConfigError("data.norm must be view or acquisition")
+    if d["intensity_units"] not in ("normalized", "log"):
+        raise ConfigError("data.intensity_units must be normalized or log")
+    if d["intensity_units"] == "log" and d["norm"] != "acquisition":
+        raise ConfigError("data.intensity_units=log converts with the acquisition's robust scale: needs data.norm=acquisition")
     if (d["dense"] or d["norm"] == "acquisition") and d["kind"] != "bank":
         raise ConfigError("data.dense and data.norm=acquisition need data.kind=bank")
     heads = set(m["heads"]) if m["name"] == "unet3d" else {"cls"}
