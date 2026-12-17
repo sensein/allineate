@@ -1,5 +1,5 @@
-# Short U-Net run (issue #12): the baseline config for 300 steps, to measure throughput and check the pipeline on
-# real data before a longer run. Same data, targets and augmentation as unet_baseline.yaml.
+# Short U-Net run (issue #12): the first baseline recipe (unet_baseline_v1.yaml) for 300 steps, to measure throughput
+# and check the pipeline on real data before a longer run. Same data, targets and augmentation as unet_baseline_v1.yaml.
 seed: 12
 data:
   kind: bank

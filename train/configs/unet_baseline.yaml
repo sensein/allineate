@@ -3,7 +3,9 @@
 # stacks) so one network serves every zoom. Targets are rule-made weak labels (source program, weight 0.1 by the
 # pseudo-label policy): dense tissue on every view, an interim nuclei rule on YO/NN views with <= 5.25 um voxels, and
 # the bank's view-level stratum for the cls head. No human labels exist yet: nothing this run reports is accuracy.
-# Model card: docs/models/cards/unet3d_baseline.md.
+# Second recipe (review of PR #47): batch norm, so the absolute level after per-acquisition normalisation reaches the
+# heads, and intensity augmentation in log(I+1) units as the zoom survey (#9) specifies. The first recipe is
+# unet_baseline_v1.yaml. Model card: docs/models/cards/unet3d_baseline.md.
 seed: 12
 data:
   kind: bank
@@ -11,17 +13,21 @@ data:
   sampling: uniform              # the bank is stratified by stain x level x tissue: uniform rows = random level
   dense: [tissue, nuclei]
   norm: acquisition              # per-slab tissue median and robust scale (zoom survey recommendation)
+  intensity_units: log           # shift, noise and bias below are log(I+1) units, divided by each acquisition's scale
   target_cache: -1               # all rule targets computed before the workers fork (~4 min, ~4 GB); without it GPUs starve
 augment:
   - {name: flip, p: 1.0, axes: [0, 1, 2]}
-  - {name: contrast, p: 0.8, scale: [0.7, 1.4], shift: [-1.5, 1.5]}
+  - {name: contrast, p: 0.8, scale: [0.7, 1.4], shift: [-1.5, 1.5]}   # survey: >= +-1 (donor shift ~1, slabs 2-3)
   - {name: gamma, p: 0.5, range: [0.6, 1.6]}
   - {name: bias, p: 0.5, sigma: [0.0, 0.5], scale_um: [100.0, 3000.0]}
   - {name: level, p: 0.2, max_steps: 2}
   - {name: resolution, p: 0.2, factor: [1.0, 3.0], axes: [1, 2]}
   - {name: blur, p: 0.2, sigma_um: [0.0, 6.0]}
-  - {name: noise, p: 0.7, sigma: [0.01, 0.4]}
-model: {name: unet3d, width: 16, depth: 5, max_width: 256, spacing_input: false, heads: [cls, tissue, nuclei]}
+  # survey: 0.06-0.40 at level 0 (high end dark views), 0.012-0.08 at level 3, 0.011-0.05 at level 6. sigma holds in
+  # tissue at the 4x level-0 voxel (2.44 um), falls 1.7x per level to a floor, and grows in dark voxels (shot)
+  - {name: noise, p: 0.7, sigma: [0.03, 0.15], ref_voxel_um: 2.44, per_level: 1.7, floor: 0.012, shot: true}
+model: {name: unet3d, width: 16, depth: 5, max_width: 256, spacing_input: false, heads: [cls, tissue, nuclei],
+        norm: batch}                 # running statistics at inference keep the input level (model.norm_layer)
 loss: {head_weights: {cls: 0.2}, dice: true}
 optim: {lr: 2.0e-3, weight_decay: 3.0e-5, warmup_steps: 100, schedule: cosine}
 train:

@@ -135,9 +135,11 @@ def test_existing_config_hashes_unchanged(monkeypatch):
 
 
 def test_unet_configs_validate_and_keep_the_recorded_hashes(monkeypatch):
-    """The model card's runs (docs/models/cards/unet3d_baseline.md) are identified by these hashes."""
+    """The model card's runs (docs/models/cards/unet3d_baseline.md) are identified by these hashes. unet_baseline_v1
+    is the first recipe, which the first card numbers and #14 refer to."""
     monkeypatch.setenv("HWSEG_WORK", "/x")
-    want = {"unet_baseline": "bc6ab0a1ea0571804d2331166d8e022fb622311004511b3026aed7ab7d1c0272",
+    want = {"unet_baseline": "67f7edab5fbdb4d0b865ece39934751ca079f61b24b3ab0361e3d03f686a739a",
+            "unet_baseline_v1": "bc6ab0a1ea0571804d2331166d8e022fb622311004511b3026aed7ab7d1c0272",
             "unet_short": "3b2fa625371e791a10532fbd6c53670eba83175012a21d13bfa5e03942ebe428"}
     for name, h in want.items():
         cfg = C.load_config(ROOT / "train" / "configs" / f"{name}.yaml")
