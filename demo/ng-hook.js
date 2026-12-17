@@ -486,7 +486,7 @@ window.__hwNg.regenSeg = async (only = null) => {                            // 
 window.__hwNg.probe = probeFov;
 window.__hwNg.core = core;                                                       // the viewer core (view state, FOV, layers) for the shell and tests
 window.__hwNg.viewState = () => core.state();
-window.__hwNg.volumes = { host: volumeHost, store: segStore,                     // virtual volumes this page serves
+window.__hwNg.volumes = { host: volumeHost, store: segStore, budget,             // virtual volumes this page serves; budget: what links may start (issue #69)
   register: (which, id, provider) => { registered.set(`${which}:${id}`, provider); return new URL(`virtual/${which}/${id}`, SITE).href; },
   unregister: (which, id) => registered.delete(`${which}:${id}`) };
 window.__hwNg.setSegAlpha = setSegAlpha; window.__hwNg.getSegAlpha = () => segAlpha;
