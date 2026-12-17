@@ -23,6 +23,19 @@ recorded in the provenance ``params`` of every candidate.
 Pseudo-labels and program outputs (weak sources) never vote, never count as coverage and never match: they stay in the
 author sets and nothing else.
 
+Choices where the design is silent, to confirm with the annotation lead together with the defaults:
+
+* the ``ignore`` veto applies before the quorum, so one ``ignore`` alone makes the candidate ``ignore``;
+* hierarchy derivation turns ``background`` and ``unknown`` into abstentions (they say nothing about the coarse class)
+  and keeps ``ignore``. A coarse task with inputs of its own is voted on, not derived; otherwise it is derived from the
+  nearest finer task with inputs;
+* two-author matching maximizes the number of matched pairs first, then their total similarity;
+* an object always lies in its own author's coverage. Two objects are compared only when each lies in the other
+  author's coverage, and a cluster grows only while every member lies in the coverage of every author in it;
+* a coverage region without a task counts for no task;
+* the polyline distance uses the largest voxel size of the grid;
+* at acceptance, conflicts without a decision stay unlabeled (``require_decided=True`` refuses them instead).
+
 Grid convention: voxel ``i`` of a :class:`~hwseg.labels.VolumeRef` covers ``[origin_um + i * voxel_size_um,
 origin_um + (i + 1) * voxel_size_um)``, as in the evaluation harness. A point belongs to the voxel that contains it.
 """
@@ -1258,8 +1271,10 @@ def _vote_task(result: MergeResult, task: str, from_task: str, inputs_rec: dict,
             lab, pr = ls.labels.get(region), ls.prov.get(region)
             if weak_list:
                 lab = np.where(np.isin(pr, weak_list), 0, lab).astype(np.uint8)
-            used.update(np.unique(pr[lab > 0]).tolist())
-            arrs.append(lut[lab] if lut is not None else lab)
+            if lut is not None:
+                lab = lut[lab]
+            used.update(np.unique(pr[lab > 0]).tolist())  # the records whose voxels voted
+            arrs.append(lab)
         r = vote(arrs, task=task, **kw)
         _add_stats(stats, r.stats)
         if r.candidate.any():
@@ -1272,9 +1287,8 @@ def _vote_task(result: MergeResult, task: str, from_task: str, inputs_rec: dict,
     result.status[task], result.votes[task] = status, (win, tot)
     result.candidate_prov[task] = pid
     stats.setdefault("per_class", {})
-    result.report["tasks"][task] = {"kind": "semantic", "candidate_set": cand_name,
-                                                   "authors": authors, "derived_task_from":
-                                                   from_task if from_task != task else None, "stats": stats}
+    result.report["tasks"][task] = {"kind": "semantic", "candidate_set": cand_name, "authors": authors,
+                                    "derived_task_from": from_task if from_task != task else None, "stats": stats}
 
 
 def _merge_objects(result: MergeResult, task: str, inputs: list[AuthorInput], author_docs: dict[str, LabelDocument],
