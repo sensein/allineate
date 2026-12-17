@@ -126,7 +126,9 @@ if (pending.length) {
   while (Date.now() - t0 < 240000 && !(again = (await events(fB)).find((m) => /regenerated segmentation, \d+ labeled voxels/.test(m)))) await sleep(1000);
   check('B: the full link still regenerates the Python layer after approval', !!again, `${again} (${secs(t0)})`);
 }
-check('B: no native dialog, no page errors', !B.dialogs.length && !B.errs.length, [...B.dialogs, ...B.errs].join(' | ').slice(0, 300));
+// the Python approval question itself is a native confirm() until the review panel of issue #67 replaces it (dismissed above: the layer waits)
+const otherB = B.dialogs.filter((m) => !/contains Python code/.test(m));
+check('B: no other native dialog, no page errors', !otherB.length && B.dialogs.length <= 1 && !B.errs.length, [...B.dialogs, ...B.errs].join(' | ').slice(0, 300));
 await B.ctx.close();
 
 // ---------------------------------------------------------------- A: export labels, named and anonymous
