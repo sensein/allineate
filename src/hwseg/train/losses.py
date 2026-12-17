@@ -5,7 +5,7 @@ rule's valid range, padding) do not count. A term whose batch has no weight is 0
 
 Terms: ``cls`` cross-entropy on the view-level stratum (as #11, unweighted); ``tissue`` cross-entropy (+ soft Dice
 on the tissue class); ``nuclei`` binary cross-entropy on the foreground (+ soft Dice); ``dist`` binary
-cross-entropy of the distance logit against the normalised distance target (0 outside nuclei). Issue #17:
+cross-entropy of the distance logit against the normalized distance target (0 outside nuclei). Issue #17:
 ``vessels`` binary cross-entropy (+ soft Dice) on the vessel foreground; ``tissue_sulci`` cross-entropy (+ soft
 Dice on sulcus/hole and tissue); ``cortex_wm`` binary cross-entropy (white matter vs cortex, inside tissue);
 ``depth`` binary cross-entropy against the relative depth (a soft target in [0, 1], inside cortex)."""

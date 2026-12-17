@@ -323,7 +323,7 @@ Results, weights and limits: `docs/models/SSL-PRETRAINING.md`.
 `model.heads` (and `data.dense`) can add four dense heads to `unet3d`. Their targets are rule-made weak labels
 (source `program`, weight 0.1), like #12's:
 
-- `vessels`: a 3-D Frangi bright-tube rule on the acquisition-normalised view (`hwseg.train.task_targets`), valid
+- `vessels`: a 3-D Frangi bright-tube rule on the acquisition-normalized view (`hwseg.train.task_targets`), valid
   on `data.vessel_stains` (LEC, CD31) with in-plane voxels up to `data.vessel_max_voxel_um` (40 um); weight 0
   elsewhere. `data.vessel_rule` overrides the rule's parameters (`task_targets.VESSEL_DEFAULTS`).
 - `tissue_sulci` (3 classes: exterior, sulcus or hole, tissue), `cortex_wm` (white matter vs cortex) and `depth`
