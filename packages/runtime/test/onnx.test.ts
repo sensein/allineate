@@ -30,6 +30,7 @@ import {
   resolveJob,
   runJob,
   sha256Hex,
+  watershedIft,
   type Box,
   type Level,
   type RegistryEntryLike,
@@ -106,6 +107,24 @@ describe('onnx helpers', () => {
     expect(low.n).toBe(1);
     // objects under the minimum volume are dropped
     expect(decodeInstances(prob, dist, dims, [1, 1, 1], { min_volume_um3: 1e6 }).n).toBe(0);
+  });
+  it('watershedIft reproduces scipy.ndimage.watershed_ift exactly (queue order, difference arcs, wrapping neighbors)', () => {
+    // 1-D cases (scipy 1.17): ties go to the marker whose flood reaches a voxel first; arcs weigh input differences
+    const one = (c: number[], m: number[]) => [...watershedIft(Uint16Array.from(c), Int32Array.from(m), [1, 1, c.length])];
+    expect(one([0, 10, 20, 30, 40, 50], [1, 0, 0, 0, 0, -1])).toEqual([1, 1, 1, 1, -1, -1]);
+    expect(one([0, 50, 50, 50, 50, 0], [-1, 0, 0, 0, 0, 1])).toEqual([-1, -1, 1, 1, 1, 1]);
+    expect(one([0, 50, 50, 50, 50, 0], [2, 0, 0, 0, 0, 1])).toEqual([2, 2, 2, 2, 1, 1]);
+    expect(one([60, 50, 40, 30, 20, 0], [2, 0, 0, 0, 0, 1])).toEqual([2, 2, 2, 2, 2, 1]);
+    // a row-wrapping case: scipy's neighbors are flat offsets, so (0, 4) and (1, 0) touch
+    const c = [22269, 31781, 2734, 40062, 31500, 27639, 19949, 26568, 3433, 62144];
+    const m = [0, 0, 0, 0, 0, -1, 0, 0, 4, 0];
+    expect([...watershedIft(Uint16Array.from(c), Int32Array.from(m), [1, 2, 5])]).toEqual([-1, -1, -1, -1, -1, -1, -1, -1, 4, -1]);
+    // random 3-D cases computed by scipy (scripts/make_watershed_cases.py)
+    const ref = JSON.parse(fs.readFileSync(fileURLToPath(new URL('watershed_ift_cases.json', FIX)), 'utf8')) as {
+      cases: { shape: number[]; input: number[]; markers: number[]; labels: number[] }[];
+    };
+    expect(ref.cases.length).toBeGreaterThan(50);
+    for (const k of ref.cases) expect([...watershedIft(Uint16Array.from(k.input), Int32Array.from(k.markers), k.shape)]).toEqual(k.labels);
   });
   it('chooses WebGPU first, WASM without WebGPU or on software adapters, and honours a forced provider', () => {
     expect(chooseProviders({ gpu: true, adapter: { vendor: 'nvidia', architecture: 'lovelace' } }).order).toEqual(['webgpu', 'wasm']);
