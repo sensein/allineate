@@ -523,6 +523,26 @@ def test_detection_split_with_known_pieces():
     assert d["per_threshold"]["0.55"]["recall"] == 0.5 and d["below_minimum"] is False
 
 
+def test_detection_counts_only_the_annotated_part_of_a_view():
+    # 8 cubes; only the left half of each view (x < 20, 4 cubes) is annotated: the model's cubes on the right are not
+    # false positives, they are outside the truth
+    vi = [cube_view(n, d, [(1, 1 + 5 * i) for i in range(8)]) for n, d in (("a", "d0"), ("b", "d1"))]
+    docs = []
+    for v, inst in vi:
+        doc = L.LabelDocument(L.VolumeRef(shape=v.volume.shape, voxel_size_um=v.voxel_um, snapshot_id=v.id))
+        pid = doc.add_provenance("human", date="2026-12-17", annotator="a1")
+        doc.add_label_set("cells", "cells", (4, 16, 40))
+        left = (slice(0, 4), slice(0, 16), slice(0, 20))
+        doc.add_instance("cells", left, "background", pid)
+        for i in range(1, 5):
+            doc.add_instance("cells", left, "nucleus_soma", pid, mask=(inst == i)[left])
+        docs.append(doc)
+    items = A.truth_from_documents(docs, {v.id: v for v, _ in vi}, "cells")
+    d = A.accuracy(threshold_cells(), items, n_boot=10, min_positives=1)["splits"]["gold"]["detection"]["nucleus_soma"]
+    assert (d["n_true"], d["n_pred"], d["precision"], d["recall"]) == (8, 8, 1.0, 1.0)
+    assert d["density_true"] == pytest.approx(8 / (2 * 4 * 16 * 20 * 8e-9))          # per annotated volume
+
+
 def test_detection_without_instance_ids_uses_components_and_shape_options():
     v0 = cube_view("a", "d0", [(1, 1 + 5 * i) for i in range(5)])
     v1 = cube_view("b", "d1", [(1, 1), (8, 1), (10, 3)])                  # the last two touch on an edge only
