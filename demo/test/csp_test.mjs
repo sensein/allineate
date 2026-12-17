@@ -113,14 +113,19 @@ check('repeat visit: segmentation chunks transcoded to compressed segmentation i
 // an annotation layer with properties: Neuroglancer builds its property serializers when the layer is made, and used to
 // generate them from strings, which the Neuroglancer page's own policy refuses; now they run, and read back what they wrote
 const ann = await ngFrame(page).evaluate(async () => {
+  // as ng-hook.js does: rebuild the layer list only, mouse state off. The layer names its own dimensions (the viewer's):
+  // while the list is rebuilt the global coordinate space is empty for a moment, and a local source made then has rank 0
   const v = window.viewer, st = v.state.toJSON(), point = Array.from(v.navigationState.position.value);
   const types = ['float32', 'rgb', 'rgba', 'uint32', 'int32', 'uint16', 'int16', 'uint8', 'int8', 'bool'];
-  st.layers = [...(st.layers || []), { type: 'annotation', name: 'csp: properties', source: 'local://annotations',
+  try { v.mouseState.setActive(false); } catch (e) { /* older builds */ }
+  v.layerSpecification.restoreState([...(st.layers || []), { type: 'annotation', name: 'csp: properties',
+    source: { url: 'local://annotations', transform: { outputDimensions: st.dimensions } },
     annotationProperties: types.map((type, i) => ({ id: `p${i}`, type })),
-    annotations: [{ type: 'point', id: 'a1', point, props: [0.5, '#336699', '#33669980', 4000000000, -7, 65535, -300, 200, -100, true] }] }];
-  v.state.restoreState(st);
+    annotations: [{ type: 'point', id: 'a1', point, props: [0.5, '#336699', '#33669980', 4000000000, -7, 65535, -300, 200, -100, true] }] }]);
+  let info = {};
   for (let i = 0; i < 150; i++, await new Promise((r) => setTimeout(r, 100))) {
     const m = v.layerManager.getLayerByName('csp: properties'), src = m && m.layer && m.layer.localAnnotations, a = src && src.get('a1');
+    info = { layer: !!m, userLayer: !!(m && m.layer), local: !!src, rank: src && src.rank, count: src ? [...src].length : 0, dims: Object.keys(st.dimensions || {}) };
     if (!a) continue;
     const ser = src.annotationPropertySerializers[0], dv = new DataView(new ArrayBuffer(ser.serializedBytes)), out = {};
     for (const le of [true, false]) {
@@ -131,11 +136,11 @@ const ann = await ngFrame(page).evaluate(async () => {
     }
     return { props: a.properties, ...out };
   }
-  return null;
+  return { failed: info };
 });
-const sameProps = (back) => !!ann && back.length === ann.props.length && back.every((x, i) => (typeof x === 'boolean' ? x === !!ann.props[i] : x === ann.props[i]));
+const sameProps = (back) => !!back && back.length === ann.props.length && back.every((x, i) => (typeof x === 'boolean' ? x === !!ann.props[i] : x === ann.props[i]));
 check('an annotation layer with every property type: its serializers run under the policy and read back what they wrote',
-  !!ann && sameProps(ann.little) && sameProps(ann.big), JSON.stringify(ann));
+  !!ann.props && sameProps(ann.little) && sameProps(ann.big), JSON.stringify(ann));
 check('the referrer policy is in force in both documents', await page.evaluate(() => document.querySelector('meta[name=referrer]').content) === 'strict-origin-when-cross-origin' &&
   await ngFrame(page).evaluate(() => document.querySelector('meta[name=referrer]').content) === 'strict-origin-when-cross-origin');
 check('no Content Security Policy violation while the site runs (first and repeat visit, Python, workers)', csp.ok(), csp.summary());
