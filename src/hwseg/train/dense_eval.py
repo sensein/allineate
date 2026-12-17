@@ -3,8 +3,10 @@
 Nothing here is accuracy. There are no human labels yet, so:
 
 - ``evaluate_dense`` compares predictions with the rule-made targets (``hwseg.train.targets``) on whole held-out
-  views: voxel Dice/IoU/balanced accuracy for tissue and nuclei foreground, instance F1 at IoU 0.5 for nuclei, and
-  object density. It is reported as **consistency with the rule, not accuracy** (DECISION-pseudo-labels.md, point 4).
+  views: voxel Dice/IoU/balanced accuracy/MCC and PR-AUC (with its prevalence floor and the lift over it) for tissue
+  and nuclei foreground, instance F1 at IoU 0.5 for nuclei, and object density, each with the number of views and
+  95% intervals from a view-level bootstrap. It is reported as **consistency with the rule, not accuracy**
+  (DECISION-pseudo-labels.md, point 4).
 - ``consistency`` needs no labels at all: (1) contrast consistency, the agreement of predictions on a view with
   predictions on the same view after monotone intensity maps, a bias field and noise; (2) scale consistency, the
   agreement of predictions for the same physical region seen at pyramid levels L and L+1 (every bank centre is
@@ -54,6 +56,13 @@ def predict(net, x, spacing_um, device, amp=None):
     return res
 
 
+def mcc(tp, fp, fn, tn):
+    """Matthews correlation from counts (None when a margin is empty)."""
+    tp, fp, fn, tn = (float(v) for v in (tp, fp, fn, tn))
+    den = np.sqrt((tp + fp) * (tp + fn) * (tn + fp) * (tn + fn))
+    return float((tp * tn - fp * fn) / den) if den > 0 else None
+
+
 def binary_report(tp, fp, fn, tn):
     tp, fp, fn, tn = (int(v) for v in (tp, fp, fn, tn))
     n = tp + fp + fn + tn
@@ -65,11 +74,84 @@ def binary_report(tp, fp, fn, tn):
     return {"n_voxels": n, "prevalence_target": div(pos, n), "prevalence_pred": div(tp + fp, n),
             "dice": div(2 * tp, 2 * tp + fp + fn), "iou": div(tp, tp + fp + fn), "precision": div(tp, tp + fp),
             "recall": rec, "specificity": spec,
-            "balanced_accuracy": (rec + spec) / 2 if rec is not None and spec is not None else None}
+            "balanced_accuracy": (rec + spec) / 2 if rec is not None and spec is not None else None,
+            "mcc": mcc(tp, fp, fn, tn)}
 
 
 def _counts(p, t):
     return np.array([(p & t).sum(), (p & ~t).sum(), (~p & t).sum(), (~p & ~t).sum()], np.int64)
+
+
+BINS = 200                                                    # probability histogram for PR-AUC (bin width 0.005)
+
+
+def _hist(prob, t):
+    """(2, BINS) counts of predicted probabilities for target-negative (row 0) and target-positive (row 1) voxels."""
+    b = np.minimum((np.asarray(prob, np.float64) * BINS).astype(np.int64), BINS - 1)
+    return np.stack([np.bincount(b[~t], minlength=BINS), np.bincount(b[t], minlength=BINS)]).astype(np.int64)
+
+
+def pr_auc(h):
+    """Average precision (step-wise area under the precision-recall curve) from a (2, BINS) histogram, thresholds at
+    the bin edges from high to low. Ties inside a bin are one step; with 200 bins the error is small."""
+    neg, pos = h[..., 0, ::-1].astype(np.float64), h[..., 1, ::-1].astype(np.float64)
+    tp, fp = np.cumsum(pos, -1), np.cumsum(neg, -1)
+    npos = tp[..., -1:]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        prec = np.where(tp + fp > 0, tp / (tp + fp), 1.0)
+        rec_step = np.where(npos > 0, pos / npos, 0.0)
+    ap = (prec * rec_step).sum(-1)
+    return np.where(npos[..., 0] > 0, ap, np.nan)
+
+
+def _ci(v):
+    v = np.asarray(v, float)
+    v = v[np.isfinite(v)]
+    return [float(np.percentile(v, 2.5)), float(np.percentile(v, 97.5))] if v.size else None
+
+
+def view_bootstrap(counts, hists=None, inst=None, n_boot=1000, seed=0):
+    """95% percentile intervals over views: resample views with replacement and recompute the micro-averaged Dice,
+    MCC, PR-AUC (from the views' probability histograms) and instance F1 (from per-view matched / unmatched counts).
+    Voxels within a view are not independent, so the view, not the voxel, is the unit."""
+    counts = np.asarray(counts, np.float64)
+    nv = len(counts)
+    if nv == 0:
+        return {}
+    w = np.random.default_rng(seed).multinomial(nv, np.full(nv, 1.0 / nv), size=n_boot).astype(np.float64)
+    tp, fp, fn, tn = (w @ counts).T
+    with np.errstate(divide="ignore", invalid="ignore"):
+        dice = np.where(2 * tp + fp + fn > 0, 2 * tp / (2 * tp + fp + fn), np.nan)
+        den = np.sqrt((tp + fp) * (tp + fn) * (tn + fp) * (tn + fn))
+        m = np.where(den > 0, (tp * tn - fp * fn) / den, np.nan)
+    out = {"n_boot": n_boot, "dice": _ci(dice), "mcc": _ci(m)}
+    if hists is not None:
+        hb = np.einsum("bv,vkn->bkn", w, np.asarray(hists, np.float64))
+        out["pr_auc"] = _ci(pr_auc(hb))
+    if inst is not None:
+        mt, um, ur = (w @ np.asarray(inst, np.float64)).T               # matched, unmatched model, unmatched rule
+        with np.errstate(divide="ignore", invalid="ignore"):
+            out["instance_f1"] = _ci(np.where(2 * mt + um + ur > 0, 2 * mt / (2 * mt + um + ur), np.nan))
+    return out
+
+
+def _section(per_view, levels):
+    """Report of one binary output from per-view counts and histograms: micro-averaged metrics, PR-AUC with its
+    prevalence floor and lift, per-level Dice with the number of views, and view-level bootstrap intervals."""
+    c = np.array([v["counts"] for v in per_view])
+    h = np.array([v["hist"] for v in per_view])
+    rep = binary_report(*c.sum(0))
+    ap = float(pr_auc(h.sum(0)))
+    floor = rep["prevalence_target"]
+    rep.update(pr_auc=ap, pr_auc_floor=floor, pr_auc_lift=ap / floor if floor else None, n_views=len(per_view))
+    by = {}
+    for v, lv in zip(per_view, levels):
+        by.setdefault(lv, []).append(v["counts"])
+    rep["per_level_dice"] = {k: binary_report(*np.sum(v, 0))["dice"] for k, v in sorted(by.items())}
+    rep["per_level_n_views"] = {k: len(v) for k, v in sorted(by.items())}
+    inst = np.array([v["inst"] for v in per_view]) if per_view and "inst" in per_view[0] else None
+    rep["ci95"] = view_bootstrap(c, h, inst)
+    return rep
 
 
 def pick(ds, max_views=0):
@@ -89,8 +171,11 @@ def pick(ds, max_views=0):
 
 
 def evaluate_dense(net, ds, device, amp=None, max_views=0):
-    """Whole-view predictions against the rule-made targets on rows of ``ds`` (consistency, not accuracy)."""
-    tis, tis_lv, nuc, nuc_lv = np.zeros(4, np.int64), {}, np.zeros(4, np.int64), {}
+    """Whole-view predictions against the rule-made targets on rows of ``ds`` (consistency, not accuracy).
+
+    Voxel metrics are micro-averaged over the views (sums of counts); intervals come from a view-level bootstrap
+    (``view_bootstrap``), because voxels of one view are not independent."""
+    tis, nuc, tis_lv, nuc_lv = [], [], [], []
     inst = {"matched": 0, "unmatched_rule": 0, "unmatched_model": 0}
     frac, dens = [], []
     idx = pick(ds, max_views)
@@ -99,33 +184,30 @@ def evaluate_dense(net, ds, device, amp=None, max_views=0):
         pred, lv = predict(net, x, sp, device, amp), str(int(ds.rows[j]["level"]))
         m = arrays["present"] > 0
         if "tissue" in pred and "tissue" in arrays and m.any():
-            c = _counts(pred["tissue"][m] > 0.5, arrays["tissue"][m] > 0)
-            tis += c
-            tis_lv[lv] = tis_lv.get(lv, 0) + c
-            frac.append(abs(float((pred["tissue"][m] > 0.5).mean()) - float((arrays["tissue"][m] > 0).mean())))
+            t = arrays["tissue"][m] > 0
+            tis.append({"counts": _counts(pred["tissue"][m] > 0.5, t), "hist": _hist(pred["tissue"][m], t)})
+            tis_lv.append(lv)
+            frac.append(abs(float((pred["tissue"][m] > 0.5).mean()) - float(t.mean())))
         if "nuc_fg" in pred and weights.get("w_nuc", 0) > 0 and m.any():
-            c = _counts(pred["nuc_fg"][m] > 0.5, arrays["nuc_fg"][m] > 0)
-            nuc += c
-            nuc_lv[lv] = nuc_lv.get(lv, 0) + c
+            t = arrays["nuc_fg"][m] > 0
             ip = T.decode_instances(pred["nuc_fg"], pred["nuc_dist"], sp)
             ag = instance_agreement(arrays["nuc_inst"], ip)
             inst["matched"] += ag["matched"]
             inst["unmatched_rule"] += ag["unmatched_a"]
             inst["unmatched_model"] += ag["unmatched_b"]
+            nuc.append({"counts": _counts(pred["nuc_fg"][m] > 0.5, t), "hist": _hist(pred["nuc_fg"][m], t),
+                        "inst": [ag["matched"], ag["unmatched_b"], ag["unmatched_a"]]})
+            nuc_lv.append(lv)
             vol = float(np.prod(np.asarray(x.shape) * sp)) * 1e-9
             dens.append((ag["n_a"] / vol, ag["n_b"] / vol))
     out = {"kind": "consistency_not_accuracy", "note": NOTE, "n_views": len(idx)}
-    if tis.sum():
-        out["tissue"] = dict(binary_report(*tis), per_level_dice={k: binary_report(*v)["dice"] for k, v in
-                                                                  sorted(tis_lv.items())},
-                             mean_abs_fraction_diff=float(np.mean(frac)) if frac else None)
-    if nuc.sum():
+    if tis:
+        out["tissue"] = dict(_section(tis, tis_lv), mean_abs_fraction_diff=float(np.mean(frac)) if frac else None)
+    if nuc:
         tp, fp, fn = inst["matched"], inst["unmatched_model"], inst["unmatched_rule"]
         d = np.asarray(dens)
-        out["nuclei"] = dict(binary_report(*nuc), per_level_dice={k: binary_report(*v)["dice"] for k, v in
-                                                                  sorted(nuc_lv.items())},
-                             n_views=len(dens), instances=dict(inst, f1_iou50=2 * tp / (2 * tp + fp + fn) if tp + fp + fn
-                                                               else None),
+        out["nuclei"] = dict(_section(nuc, nuc_lv),
+                             instances=dict(inst, f1_iou50=2 * tp / (2 * tp + fp + fn) if tp + fp + fn else None),
                              density_per_mm3_rule_median=float(np.median(d[:, 0])),
                              density_per_mm3_model_median=float(np.median(d[:, 1])))
     return out
@@ -153,6 +235,15 @@ def _dice(a, b):
     return 2 * int((a & b).sum()) / s if s else 1.0
 
 
+CONTRAST_NOTE = ("agreement of predictions with themselves after the perturbation (no labels); count ratio = median "
+                 "perturbed / unperturbed nuclei count. Perturbations act on the normalised view. ")
+CONTRAST_NOTE_INSTANCE = ("scale_* multiplies the normalised view, which unet3d's first instance norm removes exactly "
+                          "(zero padding stays zero): agreement there is by construction, not learned. shift_* is removed "
+                          "by instance norm except near the borders (zero padding).")
+CONTRAST_NOTE_BATCH = ("model.norm is batch (fixed running statistics at inference), so scale_* and shift_* reach the "
+                       "network: agreement there is learned invariance, not built in.")
+
+
 def contrast_consistency(net, ds, device, amp=None, max_views=40, seed=0):
     idx = pick(ds, max_views)
     res: dict = {}
@@ -175,10 +266,8 @@ def contrast_consistency(net, ds, device, amp=None, max_views=40, seed=0):
     return {"n_views": len(idx), "per_perturbation": {
         k: {m: (float(np.mean(v)) if m != "nuclei_count_ratio" else float(np.median(v))) if v else None
             for m, v in r.items()} for k, r in res.items()},
-        "note": "agreement of predictions with themselves after the perturbation (no labels); count ratio = median "
-                "perturbed / unperturbed nuclei count. scale_* multiplies the normalised view, which unet3d's first "
-                "instance norm removes exactly (zero padding stays zero): agreement there is by construction, not "
-                "learned. shift_* is removed by instance norm except near the borders (zero padding)."}
+        "note": CONTRAST_NOTE + (CONTRAST_NOTE_INSTANCE if getattr(net, "norm", "instance") == "instance" else
+                                 CONTRAST_NOTE_BATCH)}
 
 
 def _origin(r):

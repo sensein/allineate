@@ -464,6 +464,44 @@ def test_norm_and_intensity_units_keys_hash_only_when_set(monkeypatch):
     assert MD.build(C.load_config(None, [*base, "model.norm=batch", "model.width=4"]), 7).norm == "batch"
 
 
+def test_dense_metrics_mcc_pr_auc_and_view_bootstrap():
+    from hwseg.train import dense_eval as DE
+    assert DE.mcc(10, 0, 0, 90) == pytest.approx(1.0) and DE.mcc(0, 10, 10, 80) < 0 and DE.mcc(0, 0, 0, 5) is None
+    rng = np.random.default_rng(0)
+    t = rng.random(20000) < 0.01                                          # 1% prevalence, as nuclei
+    perfect = DE.pr_auc(DE._hist(np.where(t, 0.9, 0.1), t))
+    noise = DE.pr_auc(DE._hist(rng.random(t.size), t))
+    assert perfect == pytest.approx(1.0) and abs(noise - t.mean()) < 0.01   # chance PR-AUC = prevalence (the floor)
+    from hwseg.train.metrics import average_precision
+    score = np.clip(t * 0.3 + rng.random(t.size) * 0.7, 0, 1)
+    assert DE.pr_auc(DE._hist(score, t)) == pytest.approx(average_precision(t, score), abs=0.01)
+    views, levels = [], []
+    for j in range(12):                                                   # 12 views, the last 4 much worse
+        tt = rng.random(5000) < 0.05
+        p = np.clip(tt * (0.8 if j < 8 else 0.2) + rng.random(5000) * 0.4, 0, 1)
+        views.append({"counts": DE._counts(p > 0.5, tt), "hist": DE._hist(p, tt), "inst": [5, 1 + j % 3, 2]})
+        levels.append(str(j % 2))
+    rep = DE._section(views, levels)
+    assert rep["n_views"] == 12 and rep["per_level_n_views"] == {"0": 6, "1": 6}
+    assert rep["pr_auc_floor"] == pytest.approx(rep["prevalence_target"]) and rep["pr_auc_lift"] > 5
+    for k in ("dice", "mcc", "pr_auc"):
+        lo, hi = rep["ci95"][k]
+        assert lo <= rep[k] <= hi and hi - lo > 0.01, k                  # view-to-view spread gives a real interval
+    lo, hi = rep["ci95"]["instance_f1"]
+    assert 0 < lo < hi < 1
+
+
+def test_classification_bootstrap_is_view_level():
+    from hwseg.train import metrics as M
+    rng = np.random.default_rng(0)
+    y = rng.integers(0, 3, 90)
+    p = np.eye(3)[np.where(rng.random(90) < 0.7, y, (y + 1) % 3)] * 0.8 + 0.1
+    ci = M.bootstrap_classification(y, p, n_boot=300)
+    ba = M.classification_report(y, p.argmax(1), p)["balanced_accuracy"]
+    assert ci["unit"] == "view" and ci["balanced_accuracy"][0] < ba < ci["balanced_accuracy"][1]
+    assert 0 < ci["mcc"][0] < ci["mcc"][1] < 1 and M.bootstrap_classification([], np.zeros((0, 3))) == {}
+
+
 def test_train_unet_end_to_end_and_resume(ybank, tmp_path):
     import json
 
@@ -483,6 +521,9 @@ def test_train_unet_end_to_end_and_resume(ybank, tmp_path):
         assert "balanced_accuracy" in e                                               # cls head report, as tiny3d
         assert e["dense"]["kind"] == "consistency_not_accuracy" and e["dense"]["n_views"] == 6
         assert 0 <= e["dense"]["tissue"]["dice"] <= 1
+        for k in ("mcc", "pr_auc", "pr_auc_floor", "pr_auc_lift", "per_level_n_views", "ci95"):
+            assert k in e["dense"]["tissue"], k
+        assert set(e["ci95"]) >= {"balanced_accuracy", "mcc", "macro_pr_auc"}            # cls head, view bootstrap
         assert set(e["consistency"]["contrast"]["per_perturbation"]) >= {"gamma_0.6", "shift_+1", "bias_0.3"}
         assert e["consistency"]["scale"]["per_level_pair"]
     # interrupted and resumed run ends with the same weights (instance norm, CPU)
@@ -494,6 +535,28 @@ def test_train_unet_end_to_end_and_resume(ybank, tmp_path):
     b = torch.load(latest_checkpoint(C.run_dir(cut)), weights_only=True)["model"]
     for k in a:
         torch.testing.assert_close(a[k], b[k], rtol=1e-5, atol=1e-6)
+
+
+def test_train_batch_norm_in_log_units_and_reevaluate(ybank, tmp_path):
+    import json
+
+    from hwseg.train import reeval as R
+    from hwseg.train.loop import train
+    cfg = ucfg(ybank, tmp_path, "train.max_eval_rows=4", "run.id=bn", "train.steps=4", "model.norm=batch",
+               "data.intensity_units=log", "data.eval_splits=[heldout_slab]",
+               "augment=[{name: contrast, p: 1.0, shift: [-1.0, 1.0], scale: [0.7, 1.4]}, "
+               "{name: noise, p: 1.0, sigma: [0.06, 0.4], ref_voxel_um: 2.3, floor: 0.01, shot: true}]")
+    assert train(cfg, log=lambda *a: None) == 0
+    rdir = C.run_dir(cfg)
+    ev = json.loads((rdir / "eval.json").read_text())["splits"]["heldout_slab"]
+    assert "learned invariance" in ev["consistency"]["contrast"]["note"]
+    again = R.reevaluate(rdir, log=lambda *a: None)
+    assert again["config_hash"] == C.config_hash(cfg) and again["step"] == 4
+    re = again["splits"]["heldout_slab"]
+    assert re["dense"]["tissue"]["dice"] == pytest.approx(ev["dense"]["tissue"]["dice"])
+    assert re["balanced_accuracy"] == pytest.approx(ev["balanced_accuracy"])
+    with pytest.raises(ValueError, match="config hash"):
+        R.reevaluate(rdir, overrides=["model.norm=instance"], log=lambda *a: None)
 
 
 # ------------------------------------------------------------------------------------------------------ ONNX

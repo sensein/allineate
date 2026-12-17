@@ -337,6 +337,7 @@ def evaluate(model, ds, device, batch_size=32, max_rows=0, amp_dtype=None):
         m = np.array([int(r["level"]) == lv for r in rows])
         rep["per_level_balanced_accuracy"][str(lv)] = M.classification_report(
             y[m], p[m].argmax(1), names=list(D.TISSUES))["balanced_accuracy"]
+    rep["ci95"] = M.bootstrap_classification(y, p)
     rep["note"] = LABEL_NOTE
     small = min((v["support"] for v in rep["per_class"].values() if v["support"]), default=0)
     rep["sample_size_note"] = (f"{rep['n']} rows, as few as {small} per class (fewer than the 30 positives per label "
