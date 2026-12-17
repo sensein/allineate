@@ -5,7 +5,8 @@ rule's valid range, padding) do not count. A term whose batch has no weight is 0
 
 Terms: ``cls`` cross-entropy on the view-level stratum (as #11, unweighted); ``tissue`` cross-entropy (+ soft Dice
 on the tissue class); ``nuclei`` binary cross-entropy on the foreground (+ soft Dice); ``dist`` binary
-cross-entropy of the distance logit against the normalised distance target (0 outside nuclei)."""
+cross-entropy of the distance logit against the normalised distance target (0 outside nuclei). Issue #17:
+``vessels`` binary cross-entropy (+ soft Dice) on the vessel foreground."""
 from __future__ import annotations
 
 import torch
@@ -40,6 +41,12 @@ def dense_terms(heads: dict, batch: dict, dice: bool = True) -> dict:
         terms["nuclei"] = loss
         terms["dist"], _ = _wmean(F.binary_cross_entropy_with_logits(lg[:, 1], batch["nuc_dist"].float(),
                                                                      reduction="none"), w)
+    if "vessels" in heads and "ves_fg" in batch:                # issue #17
+        lg, t, w = heads["vessels"].float()[:, 0], batch["ves_fg"].float(), batch["ves_w"].float()
+        loss, s = _wmean(F.binary_cross_entropy_with_logits(lg, t, reduction="none"), w)
+        if dice:
+            loss = loss + soft_dice(torch.sigmoid(lg), t, w) * (s > 0)
+        terms["vessels"] = loss
     return terms
 
 
