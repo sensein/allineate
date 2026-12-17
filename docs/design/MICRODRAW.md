@@ -327,7 +327,55 @@ device scale factor 1):
 - The frame is `<iframe sandbox="allow-scripts">` with the CSP of section 10, loading MicroDraw's vendored OpenSeadragon
   6.0.2 and a tile source whose `downloadTileStart` asks the parent over the port.
 
-SPIKE-RESULTS
+Results (Slurm job 33365058, `mit_quicktest`, 1 min 53 s, `DONE fails=0`, no page errors):
+
+![Spike page: the parent's log of frame checks on the left; OpenSeadragon in the sandboxed frame showing plane z = 1129 of the stitched slab, all tiles sent over the port](img/spike-overview.jpg)
+
+| Check | Result |
+| --- | --- |
+| Frame origin | `"null"` (opaque) |
+| `parent.document` from the frame | refused (`SecurityError`, cross-origin frame) |
+| `localStorage`, `document.cookie` | refused ("sandboxed and lacks the 'allow-same-origin' flag") |
+| `navigator.serviceWorker` | refused ("Service worker is disabled because the context is sandboxed") |
+| OpenSeadragon 6.0.2 under `script-src 'self'` | loads |
+| `fetch` from the frame | refused by `connect-src 'none'` |
+| Whole plane from tiles over the port | 49,819 x 26,215 DZI pixels (18,542 voxel rows resampled to square 2.564 um pixels), DZI levels 0 to 16, 39 tiles (28 from zarr level 5, 8 from level 6, 3 coarser), loaded in about 9 s |
+| View set by the parent (center (91,969.9, 51,083.2) um, 8 um per screen pixel), read back from the frame | center error 0.000 um, scale error 0.0000 %; maps to Neuroglancer position `[35869.68, 14091.92, 1129.5]`, `crossSectionScale` 3.1201 |
+| Drag in the frame, 200 px left and 100 px up | reported center moved by (+1,600, +800) um = (200, 100) screen px x 8 um |
+| Neuroglancer set to the mapped view | shows the same field as the frame (picture below) |
+
+![Left: the sandboxed OpenSeadragon frame at 8 um per screen pixel. Right: Neuroglancer set to the position and scale mapped from the frame's view. Same field, same features (Neuroglancer's panel is 100 px wider)](img/spike-vs-ng.jpg)
+
+A polygon drawn as Paper.js points (`magicV` units) and mapped with section 7's formulas:
+
+```json
+{
+  "microdraw": {"magicV": 1000, "segments": [[715.985, 395.898], [724.015, 395.898], [724.015, 403.927], [715.985, 403.927]]},
+  "schema": {"type": "polygon", "class": "cortex", "geometry": {"plane": {"axis": "z", "position_um": 2896.038},
+             "vertices_um": [[50570.41, 91457.06], [50570.41, 92482.66], [51596.01, 92482.66], [51596.01, 91457.06]]}},
+  "neuroglancer": {"type": "polyline", "points": [[35669.68, 13950.46, 1129.5], [36069.68, 13950.46, 1129.5],
+                   [36069.68, 14233.38, 1129.5], [35669.68, 14233.38, 1129.5], [35669.68, 13950.46, 1129.5]]}
+}
+```
+
+What the spike taught:
+
+- **The sandbox and CSP of the security review work with OpenSeadragon as is.** No change to OpenSeadragon was needed; the
+  custom tile source (about 30 lines) is the only frame-side code besides the protocol.
+- **Tile latency is the open cost, not feasibility.** Zoomed in (70 tiles from zarr levels 1 to 4), the median tile took
+  20.6 s and the 95th percentile 29.3 s; at the whole-plane view, 4.4 s and 5.5 s. Each 256-px DZI tile of one plane needs
+  128^3 zarr chunks read from DANDI, and the spike's reader had no cache shared with Neuroglancer. In the design the `dzi`
+  provider runs in the page that already holds the slab and its chunk cache (Neuroglancer reads the same chunks for the
+  same plane), tiles are cut from chunks already fetched, and requests for chunks in flight are joined. Step 1's acceptance
+  includes a latency budget for a warm cache.
+- **Read Neuroglancer's view after it settles.** Read back right after `restoreState`, Neuroglancer's state gave
+  `crossSectionScale` 0.000008 for the 3.12 that was set: 8 um per pixel expressed in meters, probably because
+  `restoreState` rebuilds the layers and the display's canonical voxel size falls back to 1 m until they are back (#19's
+  screenshot job saw the same); the screenshot, taken after loading, shows the requested zoom (the 750 um scale bar is about 96 screen px, 7.8 um
+  per px). Sync must read views on `onViewSettled`, as the demo's `probeFov` does, and the acceptance test compares
+  micrometres per screen pixel, not raw state values.
+- MicroDraw itself (Paper.js, its tools, its UI) was not loaded: without the host API of section 14 it needs its server.
+  The spike checks the parts the host API does not change.
 
 ## 13. Implementation plan and acceptance tests
 
