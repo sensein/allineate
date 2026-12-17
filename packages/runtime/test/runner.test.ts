@@ -225,4 +225,26 @@ describe('JobScheduler', () => {
     await expect(q.promise).resolves.toBe(2);
     await expect(q2.promise).rejects.toThrow('not needed');
   });
+  it('a cancel ends a running job at once, even while it waits on something that ignores the signal', async () => {
+    const s = new JobScheduler({ lanes: { view: 'latest' } });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const h = s.submit(
+      async () => {
+        await gate; // e.g. a fetch or the page's planning, before the job checks its signal again
+        return 'stale';
+      },
+      { lane: 'view' },
+    );
+    await sleep(5);
+    const t0 = performance.now();
+    s.cancelLane('view', 'the view moved');
+    await expect(h.promise).rejects.toThrow('the view moved');
+    expect(performance.now() - t0).toBeLessThan(50);
+    const next = s.submit(async () => 'next', { lane: 'view' }); // the slot is free: it does not wait for the stale job
+    await expect(next.promise).resolves.toBe('next');
+    release();
+    await sleep(5);
+    expect(s.history.map((x) => x.state)).toEqual(['cancelled', 'done']);
+  });
 });

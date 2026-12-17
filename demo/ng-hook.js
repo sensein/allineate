@@ -314,6 +314,7 @@ async function detect(ctx) {
   // the programs the planner sizes levels and tiles with (the worker parses its own copy); reference models: their card and diameter
   const parts = (entry.components || []).filter((c) => c !== 'exposure'), progs = parts.length ? await Promise.all(parts.map(getProgram)) : null;
   const prog = PROGRAM_BACKENDS.has(entry.backend) ? await getProgram(key) : null, M = ref ? REF[key] : null;
+  throwIfCancelled(signal);                                                      // a cancel ends the job at once; stop here too (no stale messages)
   const diamUm = ref ? +window.__hwNg.diamUm || (M.kind === 'vessels' ? 8 : 10) : undefined;
   const { plan, params, needs } = planJob(entry, { prog, progs, M, levels: zarr.levels, view: { gx: gx0, gy: gy0 }, lz: fov.c[A.z] - off[0], fovW: fov.w, off,
     limits: runtime.deviceLimits() || NO_GPU, nz: Math.max(1, +$('hw-nz').value || 1), ...(ref ? { diamUm } : {}), src: srcSpec });
