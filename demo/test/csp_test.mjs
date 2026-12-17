@@ -2,7 +2,8 @@
 //   1. the site runs under its policy with no violation; on a repeat visit the service worker's responses carry the
 //      policy with frame-ancestors 'self', Cross-Origin-Opener-Policy, Referrer-Policy and nosniff (both documents), and
 //      worker scripts carry the worker policy, which grants no 'unsafe-eval' (#94): Neuroglancer's workers still decode and
-//      show image chunks, and transcode segmentation chunks to compressed segmentation (no-eval.patch's encoder);
+//      show image chunks, and transcode segmentation chunks to compressed segmentation (no-eval.patch's encoder), and the
+//      Neuroglancer page makes an annotation layer with properties of every type (the patched serializers);
 //   2. an injected inline script, a script from another host and a request to a host not in connect-src are refused,
 //      in the shell and in the Neuroglancer frame, and the watcher (csp_watch.mjs) sees each refusal;
 //   3. a page of another origin of the same site, framing the shell once the service worker is installed, is refused by
@@ -109,6 +110,32 @@ const cseg = await ngFrame(page).evaluate(() => {
 });
 check('repeat visit: segmentation chunks transcoded to compressed segmentation in the worker reach the viewer',
   cseg.sources > 0 && cseg.chunks > 0, JSON.stringify(cseg));
+// an annotation layer with properties: Neuroglancer builds its property serializers when the layer is made, and used to
+// generate them from strings, which the Neuroglancer page's own policy refuses; now they run, and read back what they wrote
+const ann = await ngFrame(page).evaluate(async () => {
+  const v = window.viewer, st = v.state.toJSON(), point = Array.from(v.navigationState.position.value);
+  const types = ['float32', 'rgb', 'rgba', 'uint32', 'int32', 'uint16', 'int16', 'uint8', 'int8', 'bool'];
+  st.layers = [...(st.layers || []), { type: 'annotation', name: 'csp: properties', source: 'local://annotations',
+    annotationProperties: types.map((type, i) => ({ id: `p${i}`, type })),
+    annotations: [{ type: 'point', id: 'a1', point, props: [0.5, '#336699', '#33669980', 4000000000, -7, 65535, -300, 200, -100, true] }] }];
+  v.state.restoreState(st);
+  for (let i = 0; i < 150; i++, await new Promise((r) => setTimeout(r, 100))) {
+    const m = v.layerManager.getLayerByName('csp: properties'), src = m && m.layer && m.layer.localAnnotations, a = src && src.get('a1');
+    if (!a) continue;
+    const ser = src.annotationPropertySerializers[0], dv = new DataView(new ArrayBuffer(ser.serializedBytes)), out = {};
+    for (const le of [true, false]) {
+      const back = [];
+      ser.serialize(dv, 0, 0, 1, le, a.properties);
+      ser.deserialize(dv, 0, 0, 1, le, back);
+      out[le ? 'little' : 'big'] = back;
+    }
+    return { props: a.properties, ...out };
+  }
+  return null;
+});
+const sameProps = (back) => !!ann && back.length === ann.props.length && back.every((x, i) => (typeof x === 'boolean' ? x === !!ann.props[i] : x === ann.props[i]));
+check('an annotation layer with every property type: its serializers run under the policy and read back what they wrote',
+  !!ann && sameProps(ann.little) && sameProps(ann.big), JSON.stringify(ann));
 check('the referrer policy is in force in both documents', await page.evaluate(() => document.querySelector('meta[name=referrer]').content) === 'strict-origin-when-cross-origin' &&
   await ngFrame(page).evaluate(() => document.querySelector('meta[name=referrer]').content) === 'strict-origin-when-cross-origin');
 check('no Content Security Policy violation while the site runs (first and repeat visit, Python, workers)', csp.ok(), csp.summary());
