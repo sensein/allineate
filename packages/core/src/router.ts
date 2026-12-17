@@ -3,10 +3,11 @@
 // (RouterEnv), so the routing runs in node tests with fake clients.
 //
 // Owners are remembered per volume id with its stamp (a new stamp, after a regeneration or a new paint revision, is
-// claimed again), unless they were picked on a weak claim (can compute). A page that is blocked (shows a link's Python layer it may not run yet) is picked only when no other
-// page can serve the volume, and is never remembered. A remembered page that no longer has the volume answers 421 and
-// the pages are asked again. Pages running a hook from before the claim protocol never answer claims: after
-// `legacyAfterMs` without an owner, such a silent hook page gets the request as before (it answers the same message).
+// claimed again), unless they were picked on a weak claim (can compute). A page that is blocked (shows a link's Python
+// layer it may not run yet) is picked only when no other page can serve the volume, and is never remembered. Each request
+// carries the claim its page was picked on: a remembered page whose claim has dropped since answers 421 and the pages are
+// asked again. Pages running a hook from before the claim protocol never answer claims: after `legacyAfterMs` without an
+// owner, such a silent hook page gets the request as before (it answers the same message).
 import {
   CLAIM,
   PROTOCOL_VERSION,
