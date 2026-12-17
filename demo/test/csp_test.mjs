@@ -1,7 +1,8 @@
 // Content Security Policy, framing protection and referrer policy (issue #71), end to end:
 //   1. the site runs under its policy with no violation; on a repeat visit the service worker's responses carry the
 //      policy with frame-ancestors 'self', Cross-Origin-Opener-Policy, Referrer-Policy and nosniff (both documents), and
-//      worker scripts carry the worker policy;
+//      worker scripts carry the worker policy, which grants no 'unsafe-eval' (#94): Neuroglancer's workers still decode and
+//      show image chunks, and transcode segmentation chunks to compressed segmentation (no-eval.patch's encoder);
 //   2. an injected inline script, a script from another host and a request to a host not in connect-src are refused,
 //      in the shell and in the Neuroglancer frame, and the watcher (csp_watch.mjs) sees each refusal;
 //   3. a page of another origin of the same site, framing the shell once the service worker is installed, is refused by
@@ -84,7 +85,10 @@ check('repeat visit: the service worker serves the same ng/index.html, elements 
 const workers = responses.filter((r) => r.h['content-security-policy'] === serialize(WORKER));
 check('worker scripts come with the worker policy', workers.length > 0 && workers.every((r) => r.sw && /\.js$/.test(new URL(r.url).pathname)),
   workers.map((r) => new URL(r.url).pathname).join(', ') || JSON.stringify(responses.filter((r) => r.type !== 'fetch' && /\.js$/.test(r.url)).slice(0, 4).map((r) => [r.url.slice(-40), r.type])));
-// the worker policy must leave Neuroglancer able to decode and show chunks (its workers generate code: see WORKER in csp.ts)
+const noEval = (policy) => !policy.includes("'unsafe-eval'");
+check("the worker policy grants no 'unsafe-eval' (#94)", noEval(serialize(WORKER)) && workers.every((r) => noEval(r.h['content-security-policy'])), serialize(WORKER));
+// under that policy Neuroglancer's workers must still decode and show chunks: its build makes no code from strings (#94,
+// scripts/neuroglancer/no-eval.patch); without the patch the computation worker fails as it starts and nothing is shown
 const shown = await ngFrame(page).waitForFunction(() => {
   const v = window.viewer, pos = v.navigationState.position.value, val = (x) => (x != null && typeof x === 'object' && 'value' in x ? x.value : x);
   const at = (name) => { const m = v.layerManager.getLayerByName(name); return m && m.layer ? val(m.layer.getValueAt(pos, { pickedRenderLayer: null })) : undefined; };
@@ -92,6 +96,19 @@ const shown = await ngFrame(page).waitForFunction(() => {
   return img && at(img.name) != null && at('py: framed') != null;
 }, null, { timeout: 90000 }).then(() => true, () => false);
 check('repeat visit: Neuroglancer shows image and segmentation chunks under the worker policy', shown);
+// a uint32 segmentation served raw is transcoded to compressed segmentation by the computation worker (the encoder the
+// patch rewrote); the value read above came from such a chunk, and here the transcoded chunks are in the viewer's memory
+const cseg = await ngFrame(page).evaluate(() => {
+  const out = { sources: 0, chunks: 0 };
+  for (const s of window.viewer.chunkManager.memoize.map.values()) {
+    if (!s || !s.spec || s.spec.compressedSegmentationBlockSize === undefined || !s.chunks) continue;
+    out.sources++;
+    for (const c of s.chunks.values()) if (c.data && c.data.length) out.chunks++;
+  }
+  return out;
+});
+check('repeat visit: segmentation chunks transcoded to compressed segmentation in the worker reach the viewer',
+  cseg.sources > 0 && cseg.chunks > 0, JSON.stringify(cseg));
 check('the referrer policy is in force in both documents', await page.evaluate(() => document.querySelector('meta[name=referrer]').content) === 'strict-origin-when-cross-origin' &&
   await ngFrame(page).evaluate(() => document.querySelector('meta[name=referrer]').content) === 'strict-origin-when-cross-origin');
 check('no Content Security Policy violation while the site runs (first and repeat visit, Python, workers)', csp.ok(), csp.summary());
