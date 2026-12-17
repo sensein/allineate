@@ -267,6 +267,37 @@ export function countLabels(edits: readonly Edit[], task: string): Record<number
   return out;
 }
 
+/**
+ * Voxels whose value `edit` would change if it were added after `edits`: a stroke's voxels that really get painted or erased,
+ * not the voxels inside its outline (an erase over unpainted voxels, or an add over voxels that already hold its class, changes
+ * nothing there). Renders the edit's box in slabs of about a million voxels, so it never holds more than that.
+ */
+export function changedVoxels(edits: readonly Edit[], edit: Edit): number {
+  const [z0, y0, x0, nz, ny, nx] = edit.box;
+  const plane = ny * nx;
+  const CHUNK = 1 << 20;
+  const bz = Math.max(1, Math.floor(CHUNK / Math.max(1, plane)));
+  const by = plane > CHUNK ? Math.max(1, Math.floor(CHUNK / Math.max(1, nx))) : ny;
+  let n = 0;
+  for (let z = 0; z < nz; z += bz) {
+    const zb = Math.min(bz, nz - z);
+    for (let y = 0; y < ny; y += by) {
+      const yb = Math.min(by, ny - y);
+      const before = renderBox(edits, edit.task, x0, x0 + nx, y0 + y, y0 + y + yb, z0 + z, z0 + z + zb);
+      let o = 0;
+      for (let zz = z; zz < z + zb; zz++)
+        for (let yy = y; yy < y + yb; yy++) {
+          let q = (zz * ny + yy) * nx;
+          for (let x = 0; x < nx; x++, o++, q++) {
+            const v = edit.data[q]!;
+            if (v && before[o] !== (edit.fill === null ? v : edit.fill)) n++;
+          }
+        }
+    }
+  }
+  return n;
+}
+
 /** The painted volume: an ordered list of edits with undo / redo (snapshots of the list; edits are shared, never copied). */
 export class TraceStore {
   private history: Edit[][] = [[]];
