@@ -99,7 +99,7 @@ DANDI:000108. It holds metadata only, no image data.
 | control | what it does |
 |---|---|
 | **Stain** | LEC (vessels), NN (NeuN) and YO (nuclei) come first, then the other 14 stains in alphabetical order. Most strips are LEC, NN or YO. |
-| **Subject** | MITU01 first. Subjects without the chosen stain are greyed out. Slab numbers repeat across subjects, so choose the subject before the sample. |
+| **Subject** | MITU01 first. Subjects without the chosen stain are grayed out. Slab numbers repeat across subjects, so choose the subject before the sample. |
 | **Sample (slab)** | The slabs of that subject with that stain. |
 | **Acquisition** | The acquisition date and its number of strips. |
 | **View** | *whole slab (strips stitched)* or *one strip* (a **Strip** list then appears). |
@@ -116,7 +116,7 @@ You can also open a dataset from the address bar: `?stain=NN&sub=MITU01&sample=9
 
 | control | what it does |
 |---|---|
-| **Model on the current view** | The models whose status is **stable**. A model made for other stains stays in the list, greyed out and marked *(not for this stain)*. For stains that no model supports, *None (image only)* is selected. |
+| **Model on the current view** | The models whose status is **stable**. A model made for other stains stays in the list, grayed out and marked *(not for this stain)*. For stains that no model supports, *None (image only)* is selected. |
 | **show experimental models** | Adds the **experimental** models, marked *[experimental]*. An orange note warns that they have not passed the acceptance gates. The line under the menu shows the selected model's note, with a warning first if the model is experimental. |
 | **Depth** | How many z planes around the displayed plane the model sees: 1 (2-D), 5, 9 (default), 15 or 25. Cells and vessels are found in 3-D and linked across planes. Region models label the displayed plane only. |
 | **Run on this view** | Runs the model on the visible field of view plus a 15% margin on every side. It is disabled until the viewer is ready and a model is selected. |
@@ -181,7 +181,7 @@ The line under the buttons says what the last action did, for example how many v
 
 **Drawing.** Turn on Trace mode and choose a label set, a class and a stroke. Then hold the left mouse button down on a
 panel and draw around the region. When you release the button, the outline closes and is filled. Press Esc while
-drawing to cancel. A stroke is also cancelled when you release the button outside the viewer.
+drawing to cancel. A stroke is also canceled when you release the button outside the viewer.
 
 - You can draw on any panel that shows an x-y, x-z or y-z plane, in the one-panel or the four-panel layout. Oblique
   panels are refused.
@@ -327,7 +327,7 @@ When you open a link:
 
 For a retired or unknown model, the link's *re-run when the view settles* setting is also switched off.
 
-<img src="img/link-python.jpg" width="750" alt="A link with a Python layer, after the dialog was cancelled: the code from
+<img src="img/link-python.jpg" width="750" alt="A link with a Python layer, after the dialog was canceled: the code from
 the link is in the editor, the panel says it has not been run, and the banner asks for review.">
 
 ## Not built yet
@@ -355,7 +355,7 @@ in a copied link as part of its state. We have not tested them, and nothing else
 - **"The Neuroglancer view is not ready yet"** in the Python panel: wait until the banner says `model: ready`, then run
   again.
 - **Python does not start:** run the self-test. If it fails to load, the page could not reach jsDelivr.
-- **Run is greyed out:** no model is selected, *None (image only)* is selected, or the viewer has not finished loading.
+- **Run is grayed out:** no model is selected, *None (image only)* is selected, or the viewer has not finished loading.
 - **Bright bands where strips overlap**, and no model results: the service worker is not running (see
   [Open the viewer](#open-the-viewer)).
 - **The region model finished but nothing shows.** The region model labels one plane of a coarse pyramid level. At

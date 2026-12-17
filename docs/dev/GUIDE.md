@@ -255,14 +255,14 @@ to 6 below.
 1. **Weights.** Programmed models are exported to `demo/models/<id>.json` and listed in `demo/models/index.json`
    (`scripts/export_models.py`). Networks are not committed. They are fetched at run time from a revision-pinned URL and
    checked against their size and sha256 (see `tests/test_reference_models.py`). Weights with a restrictive or missing
-   licence are not redistributed.
+   license are not redistributed.
 2. **Registry entry** in `demo/models/registry.json`, valid against `registry.schema.json`:
    - required fields: `id`, `label`, `task`, `backend`, `role` (`menu` or `component`), `files` (each with `path` or
      `url`, and its `sha256`), `input` (stains, channels, voxel-size range, normalization), `outputs`, `licence`,
      `training_data`, `status`, `status_reason` and `limits`;
    - for a menu model: `menu.note`, a `zoom_um_per_px` band, `gate_report: docs/models/gates/<id>.json` and
      `card: docs/models/cards/<id>.md`;
-   - start with `"status": "experimental"`. Write the licence, training data and limits honestly, because the card is
+   - start with `"status": "experimental"`. Write the license, training data and limits honestly, because the card is
      generated from them.
 3. **Validate**: `python -m pytest -q tests/test_registry.py` and `node demo/test/registry_test.mjs`. They check the
    schema, the extra rules in `checkRegistry` (for example, stable models need a card and a gate report), and that the
