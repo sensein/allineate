@@ -40,7 +40,7 @@ levels, and fits a time budget per view. **Experimental** models failed at least
 | Model | Status | Task | Notes |
 |---|---|---|---|
 | `hier_vessels` | stable | vessels (LEC, CD31) | Hierarchical transformer with hand-written weights. One file for every zoom. |
-| `hier_regions` | stable | tissue, depth bands, white matter (YO, NN) | Same family. The depth bands are distance-from-pia bands, not cytoarchitectonic layers. |
+| `hier_regions` | stable | tissue, depth bands, white matter (YO, NN) | Same family. Its gates check the tissue map: white matter counts only toward the IoU, and the depth bands (distance-from-pia bands, not cytoarchitectonic layers) are not gated. |
 | `hier_cells` | experimental | nuclei / somata (YO, NN) | Fails the pyramid-level gate: cell density changes with the voxel size. |
 | `fable_blobs_v2` | experimental | nuclei / somata (YO, NN) | Hand-written flat program. Fails the empty-view and level gates. |
 | `fable_vessels_v2` | experimental | vessels (LEC, CD31) | Hand-written flat program. Fails the empty-view gate. |
@@ -52,6 +52,8 @@ Read "stable" narrowly:
 - **The gates ran on a data-center GPU.** Coverage assumed the H100's 2 GiB storage-buffer limit. With WebGPU's default
   limits (128 MiB, as on many laptops) `hier_vessels` also shows partial results. Only the region models still pass there.
 - **Coverage of the test data is narrow.** Only the reference strips (YO, NN and LEC of one subject) were tested.
+- **For `hier_regions`, stable means the tissue map.** The level and intensity gates compare tissue fractions. White
+  matter enters only the IoU, and the cortical depth bands are not gated at all.
 
 Retired models are hidden from the menu: the Neurodesk reference models (Cellpose, StarDist, cellfinder, VesselBoost),
 which fail coverage under the hook's tile cap; the pilot's builder programs and their scale variants; earlier
@@ -63,7 +65,7 @@ automatically.
 
 | Area | State | Where |
 |---|---|---|
-| TypeScript workspace | The model registry and the run planner are migrated, and the build writes them back into `demo/`. `core`, `annotate`, `collab` and `app` are empty packages. | `packages/`, [`docs/dev/ARCHITECTURE.md`](docs/dev/ARCHITECTURE.md) |
+| TypeScript workspace | Migrated: the model registry (`models`), the run planner (`runtime`) and freehand tracing (`annotate/src/trace.ts`, new in #42); the build writes them back into `demo/` (`registry.js`, `plan.js`, `trace.js`). `core` is still a placeholder: zarr access, virtual volumes and view state remain pilot modules in `demo/` until the viewer core (#3) moves them. `collab` and `app` are empty. | `packages/`, [`docs/dev/ARCHITECTURE.md`](docs/dev/ARCHITECTURE.md) |
 | Snapshot bank v1 | Manifests, splits and a small public sample for 3234 multi-zoom views. The image shards stay on ORCD scratch. | [`bank-manifests/v1/`](bank-manifests/v1/README.md) |
 | Training on ORCD | Streaming datasets, configs, Slurm templates and a smoke config. No trained model yet. | [`train/`](train/README.md), `src/hwseg/train/` |
 | Label schema | Schema v1.0.0 with a reader / writer library (proposed). No human labels collected yet. | [`docs/labels/`](docs/labels/SCHEMA.md) |
@@ -90,10 +92,14 @@ uv sync --extra dev && uv run pytest -q       # or: pip install torch (CPU wheel
 JavaScript checks, as in CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)):
 
 ```bash
-npm ci --ignore-scripts
+npm ci --ignore-scripts    # replaces a symlinked node_modules; on a small-quota scratch see the recipe below
 npm run build:check && npm run typecheck && npm run lint && npm test
 node demo/test/hier_cpu_test.mjs && node demo/test/registry_test.mjs
 ```
+
+On a cluster checkout with a small file quota, install `node_modules` in a separate directory and link it, as in the
+dev loop of [`docs/dev/ARCHITECTURE.md`](docs/dev/ARCHITECTURE.md); never run `npm ci` in a checkout whose
+`node_modules` is such a link.
 
 End-to-end, on an assembled site (Playwright with headless Chromium):
 
@@ -135,7 +141,8 @@ Heavy work runs on ORCD under Slurm. Data is streamed from DANDI and never downl
 - **Rules.** TypeScript is strict, with ESLint and Prettier. No code line is over 160 characters, and new Python code is
   ruff-clean. New logic comes with tests. Docs say what is not done. Changes go through pull requests, and CI must be
   green.
-- **Models.** A model reaches the menu only through the registry and the gates. Add an entry to
+- **Models.** A model is listed as stable only through the registry and the gates (otherwise it is experimental, behind
+  the toggle). Add an entry to
   `demo/models/registry.json`, run the gates, then run `scripts/model_gates/report.py`. Weights with restrictive licenses
   are not committed. Model cards state the license, training data and limits.
 
