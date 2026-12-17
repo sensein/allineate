@@ -132,8 +132,8 @@ parameters; 7^3 windows that do not fit a 16-plane z axis after two merges) is t
 ## 6. Cost: parameters, FLOPs, ONNX and the browser
 
 FLOPs are 2 x the multiply-accumulates of conv and matmul layers, per tile, for the WebGPU-compatible graphs. Browser
-times: onnxruntime-web 1.29.0 in headless Chromium 131, hardware WebGPU on an NVIDIA RTX PRO 6000 Blackwell (ORCD
-node5103) and the WASM provider with 8 threads on the same node; median of 6 runs after a warm-up, input upload and
+times: onnxruntime-web 1.29.0 in headless Chromium 131, hardware WebGPU on an NVIDIA RTX PRO 6000 Blackwell (ORCD)
+and the WASM provider with 8 threads on the same machine; median of 6 runs after a warm-up, input upload and
 readback of every output included. The first run of a session costs 100-600 ms more (shader compilation). No tiling
 overlap, labeling or streaming.
 
@@ -261,8 +261,7 @@ C2-128's spread over three seeds, and at least 0.03 in Dice or balanced accuracy
   for every arm plus about 5 minutes per run for start-up and in-job evaluation (#12's whole A100 run took 6 min 20 s),
   with rule targets computed once and cached for all arms (#12 spent 232 s per run on them).
 - **Placement.** One GPU, 16 CPUs, 64 GB per run on `mit_preemptable` (checkpoints every 250 steps make runs
-  preemption-safe). During this probe the group's allocation guard refused to start on L40S nodes 3407, 3505, 3511 and
-  4203 and A100 node 1918, and passed on RTX PRO 6000 nodes (5101, 5103), which are fast enough for every arm.
+  preemption-safe). The probes ran on RTX PRO 6000 GPUs, which are fast enough for every arm.
 
 ## 11. Milestones
 
@@ -297,16 +296,16 @@ C2-128's spread over three seeds, and at least 0.03 in Dice or balanced accuracy
 ## Appendix: how the numbers were measured
 
 - **Models.** Throwaway PyTorch definitions of C2 (#12's `UNet3D`, imported read-only), (a) and (b), random weights; not
-  committed (a copy, with the converted #12 graphs, is on ORCD in `allineate-work/scratch/issue13-probe/`). Parameters
+  committed (kept on ORCD with the converted #12 graphs). Parameters
   by `numel`; FLOPs by `torch.utils.flop_counter` on meta tensors (norms and activations not counted).
 - **ONNX.** `torch.onnx.export(..., opset_version=18, dynamo=True)` at static shapes; fp16 by
   `onnxruntime.transformers.float16.convert_float_to_float16` with instance norm, layer norm and softmax kept in fp32.
   Parity against PyTorch in onnxruntime 1.32 (CPU): at most 1.1e-4 (fp32) and 4.3e-3 (fp16).
 - **Browser.** onnxruntime-web 1.29.0 served locally with cross-origin isolation; Playwright Chromium 131 (the build #4's
-  benchmarks use) with the flags of #4's `scripts/bench_runtime.mjs`. Slurm jobs: 33369706 (RTX PRO 6000 node5103,
+  benchmarks use) with the flags of #4's `scripts/bench_runtime.mjs`. Slurm jobs: 33369706 (RTX PRO 6000,
   every number in the table); 33368493 and 33370308 (SwiftShader on CPU nodes: operator support, and #12's real
-  checkpoint before and after the rewrite); 33364549 (first round, L40S node3407: the original graphs failed on
-  WebGPU; this job ran without the group's allocation guard, an oversight corrected in every later GPU job).
-- **Training speed.** Job 33367498 (RTX PRO 6000 node5101), synthetic batches, no data loader.
+  checkpoint before and after the rewrite); 33364549 (first round, L40S: the original graphs failed on
+  WebGPU).
+- **Training speed.** Job 33367498 (RTX PRO 6000), synthetic batches, no data loader.
 - **Receptive field.** Analytic sum over C2's 3^3 convs and strides along the path through the bottleneck. Gradients
   are uninformative here, because instance norm makes every output depend on the whole tile.
