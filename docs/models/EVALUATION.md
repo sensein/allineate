@@ -161,6 +161,10 @@ In `report.json`, each accuracy split has `detection` (per instance class), `bou
 `detection` and `boundary` point estimates. `report.html` shows the three tables under each split; the card section
 adds a macro ROC-AUC column and instance-detection and boundary-error tables.
 
+Cost: on 48 synthetic views of 16 x 128 x 128 voxels per task (cells with 60 instances per view; regions with one
+boundary), the accuracy family with these metrics and 1000 replicates took about 5 s and 1.4 GB on CPU (Slurm job
+33384872). The bootstrap reuses per-view counts, distances and score histograms, so it never revisits voxels.
+
 ## How the scale family handles the field of view
 
 A zoom stack crops the same physical center at levels 0-6. Each level is 16 x 128 x 128 voxels, so the field of view
