@@ -321,3 +321,16 @@ def test_serve_site_serves_only_files_under_the_site(tmp_path):
     finally:
         p.terminate()
         p.wait(timeout=10)
+
+
+@needs_node
+def test_gpu_time_harness_starts_its_server_before_the_browser(tmp_path):
+    """gpu_time.mjs read the server's port before the server listened (null address); a stub Playwright stops it at launch."""
+    pw = tmp_path / "pw" / "node_modules" / "playwright"
+    pw.mkdir(parents=True)
+    (pw / "index.mjs").write_text("export const chromium = { launch: async () => { console.log('LAUNCH'); process.exit(0); } };\n")
+    r = subprocess.run(
+        ["node", str(ROOT / "scripts/model_gates/gpu_time.mjs"), "swiftshader"],
+        check=False, capture_output=True, text=True, env={**os.environ, "PW_DIR": str(tmp_path / "pw")}, timeout=60,
+    )
+    assert r.returncode == 0 and "LAUNCH" in r.stdout, r.stderr
