@@ -92,7 +92,7 @@ describe('channel shader', () => {
     expect(channelKind({ type: 'image', name: 'x', shader: 'void main() { emitGrayscale(1.0); }' })).toBe('custom');
     expect(channelKind({ type: 'image', name: 'x' })).toBe('custom');
   });
-  it('colours: hex, short hex and a few names; anything else is not a colour', () => {
+  it('colors: hex, short hex and a few names; anything else is not a color', () => {
     expect(normColor('#FF00aa')).toBe('#ff00aa');
     expect(normColor('#f0a')).toBe('#ff00aa');
     expect(normColor('red')).toBe('#ff0000');
@@ -161,7 +161,7 @@ describe('edits', () => {
     const s = setDisplay(s0(), nn, { lo: -3, hi: 7.25, gamma: 0.5, color: '#00F', lut: 'fire', opacity: 2 });
     expect(s.channels[1]).toMatchObject({ lo: 0, hi: 7.25, gamma: 0.5, color: '#0000ff', lut: 'fire', opacity: 1 });
     expect(s.channels[0]).toEqual(s0().channels[0]);
-    expect(setDisplay(s0(), nn, { color: 'not a colour' }).channels[1]!.color).toBe('#ff00ff');
+    expect(setDisplay(s0(), nn, { color: 'not a color' }).channels[1]!.color).toBe('#ff00ff');
   });
   it('a plain channel becomes a channel at its first display edit; a custom one only takes opacity', () => {
     const s = channelState([single(), { type: 'image', name: 'mine', shader: 'void main(){emitGrayscale(1.0);}' }], { stainOf });
@@ -200,10 +200,10 @@ describe('presets', () => {
       stainOf,
     });
   const shown = (s: ChannelState) => s.channels.filter((c) => isShown(s, c)).map((c) => c.layer.split(' ')[0]);
-  it('grey and fire show the active channel alone', () => {
+  it('gray and fire show the active channel alone', () => {
     const base = setSolo(three(), 'NN slab (2 strips, stitched)');
     expect(activeChannel(base)!.stain).toBe('NN');
-    const g = applyPreset(base, 'grey');
+    const g = applyPreset(base, 'gray');
     expect(shown(g)).toEqual(['NN']);
     expect(g.channels[1]).toMatchObject({ color: '#ffffff', lut: 'color' });
     expect(g.solo).toBeNull();
@@ -211,10 +211,10 @@ describe('presets', () => {
     expect(shown(f)).toEqual(['YO']);
     expect(f.channels[0]!.lut).toBe('fire');
   });
-  it('red-green: the first two channels, red and green; composite: every channel in palette colours, additive', () => {
+  it('red-green: the first two channels, red and green; composite: every channel in palette colors, additive', () => {
     const rg = applyPreset(three(), 'red-green');
     expect(shown(rg)).toEqual(['YO', 'NN']);
-    expect(rg.channels.map((c) => c.color)).toEqual(['#ff0000', '#00ff00', '#ffffff']); // LEC muted, its colour kept
+    expect(rg.channels.map((c) => c.color)).toEqual(['#ff0000', '#00ff00', '#ffffff']); // LEC muted, its color kept
     const c = applyPreset(setBlend(rg, 'default'), 'composite');
     expect(shown(c)).toEqual(['YO', 'NN', 'LEC']);
     expect(c.channels.map((q) => q.color)).toEqual(['#00ff00', '#ff00ff', '#00ffff']);
@@ -279,7 +279,7 @@ describe('viewer edits', () => {
     expect(back.solo).toBeNull();
     expect(back.channels.every((c) => c.visible)).toBe(true);
   });
-  it('asChannelLayer keeps the window, sets colour, opacity 1, additive, and names the layer after its stain', () => {
+  it('asChannelLayer keeps the window, sets color, opacity 1, additive, and names the layer after its stain', () => {
     const l = asChannelLayer({ ...single(), shaderControls: { lo: 5, hi: 11, contrast: 1.2, gamma: 0.9 } }, 'YO', '#00ff00');
     expect(l).toMatchObject({ name: 'YO slab (2 strips, stitched)', shader: CHANNEL_SHADER, opacity: 1, blend: 'additive' });
     expect(l.shaderControls).toEqual({ color: '#00ff00', fire: false, lo: 5, hi: 11, contrast: 1.2, brightness: 0, gamma: 0.9 });
@@ -466,7 +466,7 @@ describe('edge cases', () => {
     expect(s.channels[1]).toMatchObject({ kind: 'custom', lo: 2, opacity: 0.4 });
     const full = layerPatches(null, s).find((p) => p.layer === 'mine')!.patch;
     expect(full).toEqual({ visible: true, opacity: 0.4, blend: 'additive' });
-    for (const p of ['grey', 'fire', 'red-green', 'composite'] as const) {
+    for (const p of ['gray', 'fire', 'red-green', 'composite'] as const) {
       const next = applyPreset(setSolo(s, 'mine'), p);
       const mine = layerPatches(s, next).find((q) => q.layer === 'mine')?.patch ?? {};
       expect(Object.keys(mine).filter((k) => k.startsWith('shader'))).toEqual([]);

@@ -84,7 +84,7 @@ var WORKER = {
 
 // packages/app/src/channels.ts
 var CHANNEL_TAG = "// hwseg channel v1";
-var CHANNEL_SHADER = `${CHANNEL_TAG}: one stain of a multi-channel view (colour or fire LUT, log window, gamma)
+var CHANNEL_SHADER = `${CHANNEL_TAG}: one stain of a multi-channel view (color or fire LUT, log window, gamma)
 #uicontrol vec3 color color(default="#ffffff")
 #uicontrol bool fire checkbox(default=false)
 #uicontrol float lo slider(min=0, max=12, step=0.05, default=4)
@@ -100,7 +100,7 @@ void main() {
   emitRGB(fire ? fireLut(u) : color * u);
 }`;
 var LUTS = ["color", "fire"];
-var PRESETS = ["grey", "fire", "red-green", "composite"];
+var PRESETS = ["gray", "fire", "red-green", "composite"];
 var CHANNEL_PALETTE = ["#00ff00", "#ff00ff", "#00ffff", "#ffff00", "#ff8000", "#4080ff"];
 var paletteColor = (i) => CHANNEL_PALETTE[(i % CHANNEL_PALETTE.length + CHANNEL_PALETTE.length) % CHANNEL_PALETTE.length];
 var NG_IMAGE_OPACITY = 0.5;
@@ -243,7 +243,7 @@ function applyPreset(s, p) {
   const act = activeChannel(s)?.layer;
   const pick = (c, i) => {
     switch (p) {
-      case "grey":
+      case "gray":
         return c.layer === act ? { visible: true, d: { color: "#ffffff", lut: "color" } } : { visible: false };
       case "fire":
         return c.layer === act ? { visible: true, d: { lut: "fire" } } : { visible: false };

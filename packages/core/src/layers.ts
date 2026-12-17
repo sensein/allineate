@@ -18,7 +18,7 @@ export interface LayerSpec {
 export interface ImageLayerSpec extends LayerSpec {
   type: 'image';
   shader?: string;
-  /** slider values are numbers; colour controls are '#rrggbb' strings and checkbox controls booleans */
+  /** slider values are numbers; color controls are '#rrggbb' strings and checkbox controls booleans */
   shaderControls?: Record<string, number | string | boolean>;
   opacity?: number;
   blend?: string;
