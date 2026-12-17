@@ -19,7 +19,8 @@ maintainers; the labels below use the existing scheme only.
 | F8 | Service worker routing by page token (or fold into #3) | area:foundation, size:S, agent-ready | |
 | F9 | Remove `innerHTML` sinks, lint against them | area:foundation, area:ui, size:S, agent-ready | #24 |
 | F10 | Pin actions and build inputs | area:foundation, size:S, agent-ready | |
-| F11 | Say when a copied link carries Python code | area:ui, size:S, agent-ready | |
+| F11 | Say what copied links and exported label files carry | area:ui, area:annotation, size:S, agent-ready | |
+| F12 | Label-file import: caps on size, entries and decompression | area:annotation, area:foundation, size:S, agent-ready | #22 |
 
 After that come texts to add to existing issues: #3, #4, #20, #22, #23, #24 and #25.
 
@@ -122,7 +123,8 @@ From the security review (#26), `docs/security/REVIEW.md` M1.
 So the site shares the origin `https://sensein.group` with the sensein website, which loads Google Tag Manager, and with
 every other sensein project site. Any script on any of those pages is same-origin with allineate. It can:
 
-- read or plant `localStorage` (`hw-py-code`, `demo/shell.js:151-152,168`);
+- read or plant `localStorage`: `hw-py-code` (`demo/shell.js:151-152,168`), and `hw-annotator` (`demo/shell.js:176,183`),
+  the name that label exports record as the author;
 - script allineate windows it opens and call `window.__hwNg.approvePy`;
 - answer the service worker's volume requests (`demo/sw.js:8-9`, `includeUncontrolled`).
 
@@ -160,6 +162,11 @@ From the security review (#26), `docs/security/REVIEW.md` M2.
   brainmaps, dvid credential providers), or set any GLSL shader.
 - `virtual/seg/<b64>` layers start built-in model runs on parameters that are not validated (`demo/ng-hook.js:58-74`).
   Reference models download onnxruntime-web and about 26 MB of weights with no click (`demo/nd/nd-seg.js:73-80`).
+- Traced-label layers (`kind: 'trace'`, #42) start a rebuild on the first chunk request (`demo/trace-ui.js:199-200`).
+  Pyodide loads from jsDelivr, and up to 500 outlines (64M bounding-box voxels in total) are filled on the main thread,
+  with no click. A failed rebuild starts again 5 s later on the next chunk request, without limit (`demo/trace-ui.js:197`).
+  No link code runs: the fill is the page's own, and outlines are whitelisted (`demo/trace-ui.js:159-178`).
+- `P.src` and `P.level` reach `openSource` and `makeGrid` unchecked (`demo/ng-hook.js:56,62`, `demo/trace-ui.js:37,179`).
 - Zarr ids from URLs are not checked (`demo/ng-hook.js:22-23`, `demo/zarr.js:12`). The host stays the DANDI bucket.
 - Each strip's chunk cache may reach 700 MB (`demo/zarr.js:42`).
 
@@ -175,19 +182,24 @@ From the security review (#26), `docs/security/REVIEW.md` M2.
 - Shaders: accept known presets (`NG_SHADER`) with numeric `shaderControls`; show and ask for anything else.
 - Caps: number of layers, annotations per layer, total state size.
 - Schema for `virtual/seg` parameter objects:
-  - `kind` in the registry, `REF`, or `py`/`regions`/`hregions`;
+  - `kind` in the registry, `REF`, or a built-in kind (`py`, `hregions`, `trace`);
   - `model` in `models/index.json`;
   - `level`, `box` and z ranges inside the volume;
   - `src.ids` in `assets.json`;
-  - `code` at most 64 KB and `name` at most 100 characters.
+  - `code` at most 64 KB and `name` at most 100 characters;
+  - for `trace`: `doc` a short id and `task` a known label set.
 - Budget: at most a few layers (for example 3) regenerate automatically per link, and the person is asked for more. Ask
-  before downloading reference-model weights for a link. Use one memory budget across chunk caches.
+  before downloading reference-model weights or Pyodide for a link; for traced labels, a banner such as "This link carries
+  N traced outlines: draw them" (or rebuild automatically only under a small budget). Cap rebuild retries. Use one memory
+  budget across chunk caches.
 - Also validate the ids in service-worker requests (`virtual/slab/<ids>`).
 
 **Acceptance**
 - Unit tests (Vitest) cover allowed and refused states:
   - a foreign host, `middleauth+https://`, an unknown shader, a malformed `virtual/seg` object, a `../` id, an oversized
-    annotation list.
+    annotation list, a `trace` object whose `src` names an id outside `assets.json`.
+- A Playwright test: a link with a traced-label layer loads no Pyodide until the person agrees (or stays within the
+  automatic budget), and `trace_test.mjs` still passes.
 - A Playwright test: a link with a foreign-host layer shows the host prompt and makes no request to that host until
   allowed.
 - The existing link tests still pass (`shell_link_test.mjs`, `link_restore_test.mjs`, `ng_link_test.mjs`).
@@ -311,8 +323,11 @@ From the security review (#26), `docs/security/REVIEW.md` M6.
   the same origin.
 - The fetch handler matches `/virtual/(slab|seg)/` in requests to any origin (`demo/sw.js:18`).
 - The page accepts `{kind: 'virtual'}` messages from any service worker of the origin (`demo/ng-hook.js:91-92`).
+- Every `virtual/seg` request waits for the page's hook module for up to 240 s after load (`HOOK_WAIT`,
+  `demo/ng-hook.js:39-49,60`), and the worker waits up to 30 minutes for an answer (`demo/sw.js:14`).
 
-As a result, image or label bytes can come from the wrong page, and Python prompts and approvals cross tabs.
+As a result, image or label bytes can come from the wrong page, Python prompts and approvals cross tabs, and a request
+sent to a slow or broken page stalls its layer for minutes.
 
 **Scope**
 - Each page registers its volumes with the service worker under a random page token. URLs carry the token
@@ -322,7 +337,7 @@ As a result, image or label bytes can come from the wrong page, and Python promp
 - Check `url.origin === self.location.origin` and the scope prefix before answering.
 - In the page, accept messages only from our registration's worker.
 - `X-Content-Type-Options: nosniff` on synthetic responses; a shorter request timeout than 30 minutes; a cap on pending
-  requests.
+  requests; an immediate error when the page that registered the volume cannot serve it.
 
 **Acceptance**
 - In a two-tab Playwright test, each tab gets its own volumes, and a Python prompt shows only in the tab that opened the
@@ -391,31 +406,82 @@ From the security review (#26), `docs/security/REVIEW.md` L4 and L5.
 
 ---
 
-## F11. Say when a copied link carries Python code, and offer to strip it
+## F11. Say what copied links and exported label files carry, and offer to strip it
 
 - Type: Feature
-- Labels: `area:ui`, `size:S`, `agent-ready`
+- Labels: `area:ui`, `area:annotation`, `size:S`, `agent-ready`
 - Milestone: M3 UI and annotation
-- Related: F2.
+- Related: F2, F3, #21 (tracing), #22.
 
 **Context.**
 - A Python layer's parameters, including the full code, are base64-encoded into its source URL (`demo/ng-hook.js:54,84-87,273`).
 - "Copy link" copies the whole state and reports only its size (`demo/shell.js:112-126`).
 - Python annotation layers (`py: ...`) are kept with every point; only `hwseg` layers are dropped (`demo/shell.js:114`).
+- Exported label files (#42) carry the annotator name from the tracing panel and the export time (`demo/trace-ui.js:218`,
+  `demo/py/ng_prelude.py:336-337`, `src/hwseg/labels.py:475-477`). The panel says the name is stored
+  (`demo/index.html:82`) but not the time. The name is kept in origin-wide `localStorage` (`hw-annotator`,
+  `demo/shell.js:176,183`), where other sites on the origin can read or change it (F3).
 
-People can share code, comments or paths without noticing, and they can forward code they never approved.
+People can share code, comments, paths, names or working times without noticing, and they can forward code they never
+approved.
 
 **Scope**
 - On copy, name the layers whose code the link carries (layer names and line counts). Offer "copy without code layers".
 - Never include layers whose code was declined or is still pending (F2), unless the person chooses to.
+- On label export, say what the file records (annotator name, export time, provenance of loaded labels) and offer to
+  export as `anonymous`. Until F3, do not keep the name in `localStorage`, or keep it per session only.
 - A note in the user guide: what a shared link contains (view, layers, parameters, code), and that the fragment is not sent
   to servers but stays in chat logs and browser history.
 
 **Acceptance**
 - A Playwright test: copying a view with one Python layer shows the notice. The stripped link has no `kind: 'py'` layers,
   and the full link still regenerates after approval.
+- Exporting labels shows what the file records, and "export as anonymous" writes `anonymous` as the annotator.
 
-From the security review (#26), `docs/security/REVIEW.md` L6.
+From the security review (#26), `docs/security/REVIEW.md` L6, M2 and the privacy section.
+
+---
+
+## F12. Label-file import: cap size, entries and decompression
+
+- Type: Software
+- Labels: `area:annotation`, `area:foundation`, `size:S`, `agent-ready`
+- Milestone: M3 UI and annotation
+- Blocks: #22 (project files go through the same loader). Related: #21 (tracing), #10 (label schema), #25.
+
+**Context.** "Load labels" (#42) is the first loader for files that other people make, and it accepts `hwseg.project`
+files too (`demo/trace-ui.js:221`):
+
+- the file is read whole with `f.text()`, with no size check (`demo/shell.js:193`), parsed in JavaScript and kept whole
+  for re-export (`demo/trace-ui.js:221,230`), then parsed again in Python (`demo/trace-ui.js:228`,
+  `demo/py/ng_prelude.py:391-430`);
+- `SparseLabelArray.from_dict` decompresses each chunk with `zlib.decompress` and no output limit; the chunk shape comes
+  from the file, and the size check runs after decompression (`src/hwseg/labels.py:340,345,350`; the browser copy in
+  `demo/py/hwseg/` comes from `scripts/sync_browser_py.sh`);
+- nothing caps the number of chunks, label sets, annotations or outline points; loaded outlines need only 3 points
+  (`demo/trace-ui.js:234`).
+
+A crafted file can exhaust memory and freeze or crash the tab (zlib expands up to about 1000 to 1). No code runs (JSON,
+zlib and numpy only), and the volume and grid shape are checked first (`demo/trace-ui.js:223,227`).
+
+**Scope**
+- Refuse files over a documented size (for example 256 MB) before reading them, and say why.
+- In `src/hwseg/labels.py`, before decompressing: the label set's shape matches the volume, and the chunk shape is
+  positive and under a maximum (for example 256^3 voxels). Then decompress with
+  `zlib.decompressobj().decompress(data, max_length=expected + 1)` and refuse a chunk whose output is not exactly the
+  expected size. Sync the browser copy.
+- Caps on chunks, label sets, annotations, provenance records and points per outline (reuse `MAX_VERTICES` from
+  `demo/trace-ui.js`), checked before any large array is built.
+- Show provenance from a loaded file as self-asserted ("says it was made by ...").
+- The same checks serve project files (#22) and room documents (#25).
+
+**Acceptance**
+- Python unit tests (`tests/test_labels.py`): a chunk that decompresses past its expected size, a chunk shape over the
+  maximum, and an outline over the point limit are refused with `SchemaError` before large allocations.
+- A Playwright test: loading an oversized file shows a message, and the page stays responsive.
+- `demo/test/trace_test.mjs` still passes (export, reload, shared link).
+
+From the security review (#26), `docs/security/REVIEW.md` L7.
 
 ---
 
@@ -455,7 +521,8 @@ These are comments for issues that already exist. They add security requirements
 
 > Security review (#26) requirements:
 > - Treat a project file as untrusted input. Validate it against a versioned schema. Cap total uncompressed size, entry
->   count and compression ratio (zip bombs). Check label arrays for dtype and shape against the declared view.
+>   count and compression ratio (zip bombs). Check label arrays for dtype and shape against the declared view. The
+>   "Load labels" import from #42 already reads project files; draft F12 adds these caps there.
 > - Pass the Neuroglancer state inside it through `sanitizeState()` (draft F4); unknown hosts need consent.
 > - Optional Python is stored as its own entry with its SHA-256. It never runs on load or drop, is shown in the review panel
 >   (draft F2) and runs only in the sandbox (draft F1). Approval is per load and per content hash, never per file name.

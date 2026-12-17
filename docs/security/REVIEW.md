@@ -31,6 +31,8 @@ In scope: the features that run code or exchange code or data.
   `demo/py/ng_prelude.py`).
 - Shared links: the `#s=` view, `virtual/seg/<b64>` layer sources and `virtual/slab/<ids>` sources.
 - The service worker and how it routes virtual-volume requests (`demo/sw.js`, `demo/ng-hook.js`).
+- Freehand tracing (#42): traced labels rebuilt from a shared link, and label files exported and loaded (`demo/trace-ui.js`,
+  `demo/trace.js`, the `trace` part of `demo/py/ng_prelude.py`, and `src/hwseg/labels.py`, copied to `demo/py/hwseg/`).
 - Content Security Policy and other browser protections, for the page and for the planned annotator frame (MicroDraw,
   #20). Also the assembly and deployment of the site (`scripts/assemble_pages.sh`, `scripts/deploy_pages.sh`).
 - Third-party code: CDN scripts (fzstd, Pyodide, onnxruntime-web, clipper-lib), model weights, the pinned Neuroglancer
@@ -49,7 +51,7 @@ Out of scope: the Python training code on ORCD, DANDI's own services, and the br
 |---|---|
 | The page's authority: DOM, storage and service worker | Origin `https://sensein.group` (`sensein.github.io/allineate/` redirects there with a 301) |
 | What the person sees: image, labels, annotations | Image streamed from DANDI S3. Labels computed in the page and served by the service worker. |
-| The person's work: Python code, annotations, labels, project files | Editor and `localStorage` (`hw-py-code`), memory, downloaded files (#22) |
+| The person's work: code, traced labels, annotator name | Editor, `localStorage` (`hw-py-code`, `hw-annotator`), memory, label and project files (#22) |
 | Annotations that will feed the gold set (#10) | Planned: project files and rooms (#22, #24, #25) |
 | Privacy: what someone looks at, their code, IP, presence | Shared links, DANDI and CDN request logs. Later: peers and signalling servers. |
 | The person's machine: GPU, CPU, memory, bandwidth | Model runs, Pyodide, chunk caches |
@@ -72,13 +74,14 @@ Out of scope: the Python training code on ORCD, DANDI's own services, and the br
 | # | Entry point | Code |
 |---|---|---|
 | E1 | Page URL: `#s=` (sidebar plus full Neuroglancer state), `?stain=&sub=&sample=`, `#id=` | `demo/shell.js:208-235` |
-| E2 | Layer sources `virtual/seg/<b64>` (model parameters, or Python code and view) and `virtual/slab/<ids>` | `demo/ng-hook.js:22-81` |
+| E2 | Layer sources `virtual/seg/<b64>` (model, trace or Python parameters) and `virtual/slab/<ids>` | `demo/ng-hook.js:22-81`, `demo/trace-ui.js:159-204` |
 | E3 | "Paste a dashboard / Neuroglancer link" field | `demo/shell.js:128-134` |
 | E4 | Python editor: own code, demos, code from links | `demo/shell.js:151-206`, `demo/ng-hook.js:226-315` |
 | E5 | Service worker fetch handler, and the page's handler for its messages | `demo/sw.js:17-25`, `demo/ng-hook.js:90-100` |
 | E6 | Third-party code and weights fetched at run time | `demo/zarr.js:2`, `demo/ng-hook.js:227-234`, `demo/nd/nd-seg.js:13-16,56-80` |
 | E7 | Planned: project files (#22), MicroDraw frame (#20), peer messages and signalling (#24, #25) | none yet (empty packages) |
 | E8 | Build and deploy: npm, Neuroglancer build, workflows | `scripts/*.sh`, `.github/workflows/*.yml` |
+| E9 | "Load labels": label JSON files from others (#42) | `demo/shell.js:193`, `demo/trace-ui.js:220-238`, `src/hwseg/labels.py` |
 
 ## Findings at a glance
 
@@ -91,12 +94,13 @@ Out of scope: the Python training code on ORCD, DANDI's own services, and the br
 | M4 | Medium | Third-party code runs without integrity checks; fzstd loads from jsDelivr on every visit | no | F5 |
 | M5 | Medium | No Content Security Policy, framing protection or referrer policy | yes | F6 |
 | M6 | Medium | The deploy job ran third-party install scripts while a write token sat on disk | no | F7 (partly fixed here) |
-| L1 | Low | The service worker answers from any same-origin `/ng/` window and trusts any same-origin worker's messages | no | F8 (or #3) |
-| L2 | Low | `virtual/seg` links start model runs and downloads with no click; parameters are not validated | yes | F4 |
+| L1 | Low | Service worker routes to any same-origin `/ng/` window, trusts any same-origin worker, holds requests for minutes | no | F8 (or #3) |
+| L2 | Low | `virtual/seg` links start model runs, downloads and traced-label rebuilds (Pyodide) with no click; parameters are not validated | yes | F4 |
 | L3 | Low | `innerHTML` string sinks that become injection points once untrusted strings reach them | yes | F9 |
 | L4 | Low | Actions pinned by tag; CI Python dependencies unpinned | no | F10 |
 | L5 | Low | Neuroglancer pinned by a 7-character SHA and built with install scripts | no | F10 |
 | L6 | Low | Copied links carry the person's Python code without saying so | no | F11 |
+| L7 | Low | Label-file import has no size, entry or decompression caps | no (before #22) | F12 |
 
 Requirements for the planned features (#20, #22, #24, #25) follow the findings. `findings.md` has them as text ready to
 add to those issues.
@@ -161,7 +165,9 @@ peers.
 **Evidence.** `https://sensein.github.io/allineate/` answers 301 to `https://sensein.group/allineate/` (curl,
 2026-12-16). The origin `https://sensein.group` also serves the org website, which loads Google Tag Manager, and every
 other sensein project site. The app keeps state in origin-wide storage: `hw-py-code` in `localStorage`
-(`demo/shell.js:151-152,168`) and `hw-sw-reload` in `sessionStorage` (`demo/ng-hook.js:98`). The service worker hands
+(`demo/shell.js:151-152,168`), `hw-sw-reload` in `sessionStorage` (`demo/ng-hook.js:98`), and, since #42, `hw-annotator`
+in `localStorage` (`demo/shell.js:176,183`). That is the name typed into the tracing panel, and it is written into the
+provenance of exported label files (`demo/trace-ui.js:218`, `demo/py/ng_prelude.py:336-337`). The service worker hands
 work to any same-origin window whose URL contains `/ng/`, including pages outside `/allineate/`
 (`includeUncontrolled: true`, `demo/sw.js:8-9`).
 
@@ -169,6 +175,7 @@ work to any same-origin window whose URL contains `/ng/`, including pages outsid
 this repo, and any XSS in another sensein site. Such a script can:
 
 - read or plant `hw-py-code`, which the editor shows on the next visit;
+- read the annotator's name, or plant another that the next label export records as the author;
 - script any allineate window it opens and call `__hwNg.approvePy`;
 - answer the service worker's volume requests with forged bytes.
 
@@ -312,7 +319,9 @@ pushing `gh-pages` with `contents: write`. Changing the Pages source in the repo
 - The fetch handler matches `/virtual/(slab|seg)/` in the path of any request, whatever its origin (`demo/sw.js:18`).
 - The page accepts `{kind: 'virtual'}` messages from any service worker of the origin without checking `ev.source`
   (`demo/ng-hook.js:91-92`).
-- A pending request may wait up to 30 minutes (`demo/sw.js:14`).
+- Every `virtual/seg` request first waits for the page's hook module, for up to 240 s after the page loaded (`HOOK_WAIT`,
+  `demo/ng-hook.js:39-49,60`), and the service worker waits up to 30 minutes for any answer (`demo/sw.js:14`). A request
+  routed to a page that is slow, broken or not ours stalls its layer for minutes before it fails.
 
 Synthetic responses are binary, JSON or plain text with `no-store` (`demo/sw.js:20-23`), so the service worker never serves
 HTML and caches nothing. That part is good.
@@ -327,7 +336,8 @@ integrity side.
   that registered that token.
 - Check `url.origin === self.location.origin` and the scope prefix.
 - Accept page messages only from our own registration's worker.
-- Add `X-Content-Type-Options: nosniff` to synthetic responses, and use shorter timeouts.
+- Add `X-Content-Type-Options: nosniff` to synthetic responses. Use shorter timeouts, and fail at once when the page that
+  registered the volume cannot serve it.
 
 ### L2. `virtual/seg` links start work with no click; parameters are not validated
 
@@ -337,17 +347,30 @@ integrity side.
   (`demo/ng-hook.js:58-74`).
 - Reference kinds load onnxruntime-web from jsDelivr and about 26 MB of weights from Hugging Face
   (`demo/ng-hook.js:321`, `demo/nd/nd-seg.js:73-80`).
+- Traced labels (#42): for `kind: 'trace'`, the first chunk request calls `startRebuild` (`demo/trace-ui.js:199-200`). It
+  fills the outlines stored in the link's "trace outlines" annotation layer (`demo/trace-ui.js:165-198`). Each fill runs
+  Python (`pyCall`, `demo/trace-ui.js:49-53`), so the first one loads Pyodide and numpy from jsDelivr
+  (`demo/ng-hook.js:230-240,308`), and all of it runs on the page's main thread. The rebuild is bounded: at most 500
+  outlines of at most 10,000 points, 64M bounding-box voxels in total, and only known label sets, classes and modes
+  (`demo/trace-ui.js:18-20,175-178`, `demo/trace.js:55-61`). A rebuild that fails starts again on a later chunk request,
+  5 s after the failure, with no limit on attempts (`demo/trace-ui.js:197,200`).
+- The image source in the parameters is not checked. `P.src` reaches `openSource` for every kind (`demo/ng-hook.js:56,62`;
+  for Python layers `P.view.src`, before the approval check), and for traced labels also `makeGrid`
+  (`demo/trace-ui.js:37,179`). `P.level` is used as given.
 - Zarr ids from the URL are not checked. `virtual/slab/<ids>` is split without validation (`demo/ng-hook.js:22-23`), and ids
   go straight into `S3 + id` (`demo/zarr.js:12`). The host stays fixed to the DANDI bucket, but `../` paths pass.
 - Each strip's chunk cache may grow to 700 MB (`demo/zarr.js:42`).
 
-**Impact.** A link with many layers can use the GPU, network and memory until the tab crashes, and it reveals the
-person's IP to Hugging Face without a click. Model kinds must exist in the registry, so a link can run only built-in
-models; there is no code execution here.
+**Impact.** A link with many layers can use the GPU, network, memory and main thread until the tab freezes or crashes.
+Without a click, it reveals the person's IP to Hugging Face and makes the page download Pyodide (jsDelivr already sees
+every visit, M4). A link can start only built-in work: models from the registry and, for traced labels, the page's own
+fill (`ng.trace.fill`, never code from the link; `demo/trace-ui.js:159-163`). No code from the link runs on this path.
 
-**Required fix (in F4).** Validate the schema of every parameter object: kind in the registry, levels, boxes and z ranges
-inside the volume, ids among the UUIDs in `assets.json`, and code length capped. Regenerate at most a few layers per link
-automatically and ask for more. Ask before downloading reference weights for a link. Use one memory budget across caches.
+**Required fix (in F4).** Validate the schema of every parameter object: kind in the registry or a built-in kind (`py`,
+`hregions`, `trace`), levels, boxes and z ranges inside the volume, `src.ids` among the UUIDs in `assets.json`, and code
+length capped. Regenerate at most a few layers per link automatically and ask for more. Ask before downloading reference
+weights or Pyodide for a link (for traced labels: "This link carries N traced outlines: draw them"). Cap rebuild retries.
+Use one memory budget across caches.
 
 ### L3. HTML string sinks
 
@@ -382,12 +405,36 @@ untrusted state from links (M3), so upstream fixes matter.
 ### L6. Copied links carry the person's Python code without saying so
 
 **Evidence.** A Python layer's parameters include the code (`demo/ng-hook.js:273`) and are base64-encoded into the layer
-URL (`demo/ng-hook.js:54,84-87`). "Copy link" copies the whole state and reports only its size
-(`demo/shell.js:112-126`). Python annotation layers (`py: ...`, with every point) are kept in links; only `hwseg`
+URL (`demo/ng-hook.js:54,84-87`). "Copy link" copies the whole state and reports its size, plus notes about
+loaded labels and long links (`demo/shell.js:112-126`). Python annotation layers (`py: ...`, with every point) are kept in links; only `hwseg`
 annotation layers are dropped (`demo/shell.js:114`).
 
 **Required fix (F11).** On copy, name the layers whose code the link carries and offer "copy without code layers". Never
 re-share layers whose code was not approved.
+
+### L7. Label-file import has no size, entry or decompression caps
+
+**Evidence.**
+
+- "Load labels" (#42) reads the chosen file whole with `f.text()`, with no size check (`demo/shell.js:193`). The text is
+  parsed in JavaScript (`demo/trace-ui.js:221`), kept whole for re-export (`demo/trace-ui.js:230`), and parsed again in
+  Python (`demo/trace-ui.js:228`, `demo/py/ng_prelude.py:391-430`).
+- `SparseLabelArray.from_dict` decompresses each chunk with `zlib.decompress` and no output limit. The chunk shape comes
+  from the file, and the size check runs only after decompression (`src/hwseg/labels.py:340,345,350`).
+- Nothing caps the number of chunks, label sets, annotations or outline points. Loaded outlines need only 3 points
+  (`demo/trace-ui.js:234`); the 10,000-point limit applies to drawn and linked outlines only.
+- What works: the file must name this volume and match the label grid's shape before Python sees it
+  (`demo/trace-ui.js:223,227`), and loading parses JSON, zlib data and numpy arrays only, so no code runs.
+
+**Impact.** A crafted label file, sent as "my labels", can exhaust memory and freeze or crash the tab: zlib expands up to
+about 1000 to 1, and Pyodide's WebAssembly memory is limited to a few GB. Names and dates in a loaded file are
+self-asserted, and re-export passes them through (`demo/trace-ui.js:212-214`). Label files are what annotators will
+exchange (#22, #25) and what feeds the gold set (#10), so the #22 requirements below apply to this loader now.
+
+**Required fix (F12).** Cap the file size before reading it. Before decompressing, check the declared shape and chunk shape
+against the volume and a maximum chunk size; then decompress with a limit (`zlib.decompressobj().decompress(data,
+max_length)`, the expected size plus one). Cap chunks, label sets, annotations and points per outline (reuse
+`MAX_VERTICES`). Show provenance from a loaded file as self-asserted.
 
 ## Requirements for the planned features
 
@@ -396,7 +443,8 @@ These are design requirements, not bugs. `findings.md` has them as text to add t
 **Project files (#22)**
 
 - Treat a project file as untrusted input. Validate it against a versioned schema, and cap its size: total uncompressed
-  size, number of entries and compression ratio, which stops zip bombs. Check label arrays for dtype and shape.
+  size, number of entries and compression ratio, which stops zip bombs. Check label arrays for dtype and shape. The
+  label-file import from #42 already reads `hwseg.project` files, so this applies now (L7).
 - Pass the Neuroglancer state inside it through `sanitizeState()` (M3).
 - Python is optional, stored as its own entry with a SHA-256, and never runs on load or on drop. It is reviewed in the same
   panel as link code (M1) and runs only in the sandbox (H1). Approval holds for one load and one content hash, never for a
@@ -460,9 +508,10 @@ These are design requirements, not bugs. `findings.md` has them as text to add t
 |---|---|---|
 | `sensein.group` (GitHub Pages) | Every visit | IP, user agent, files requested. Never the `#s=` fragment. |
 | `dandiarchive.s3.amazonaws.com` | Every view | IP, and which chunks were read: subject, sample, region and zoom |
-| `cdn.jsdelivr.net` | Every visit (fzstd); Python (Pyodide); reference models (ORT, clipper-lib) | IP, user agent, the origin as `Referer`, features used |
+| `cdn.jsdelivr.net` | Every visit (fzstd); Python, trace links (Pyodide); reference models (ORT, clipper) | IP, user agent, `Referer` origin, features used |
 | `huggingface.co`, then `*.hf.co` | Reference models | IP, which model |
 | Any host named in a shared link's state | When the link opens (M3) | IP and time (a read receipt) |
+| Whoever gets an exported label file | When shared | The labels, the annotator name from the tracing panel, the export time (F11) |
 | Planned: signalling, STUN, TURN, peers | Rooms | IP, room id, timing. Peers also get view, cursor, annotations and presence. |
 
 - allineate's pages contain no analytics or telemetry (searched `demo/`, `packages/`, `scripts/`). The org website on the
@@ -470,8 +519,11 @@ These are design requirements, not bugs. `findings.md` has them as text to add t
 - Browsers never send fragments. Under the default referrer policy, cross-origin requests carry only the origin. F6 makes
   that policy explicit.
 - What a shared link reveals: the sidebar choices, the exact position and zoom, every layer with its run parameters
-  (model, level, box, exposure window, image ids), the code and view of Python layers, and the points of Python annotation
-  layers (L6). It does not carry an identity or a time. Chat logs, browser history and link shorteners keep the whole link.
+  (model, level, box, exposure window, image ids), the code and view of Python layers, the points of Python annotation
+  layers (L6), and traced outlines with their label set, class and mode (`demo/trace-ui.js:64-69`). It does not carry an
+  identity or a time: the annotator name and the export time go only into exported label files
+  (`demo/trace-ui.js:218`, `demo/py/ng_prelude.py:336-337`, `src/hwseg/labels.py:475-477`). The tracing panel says that the
+  name is stored (`demo/index.html:82`); it does not mention the time. Chat logs, browser history and link shorteners keep the whole link.
 
 ## What is already in good shape
 
@@ -488,6 +540,9 @@ These are design requirements, not bugs. `findings.md` has them as text to add t
   `pull_request_target`. In `live-check.yml`, untrusted text reaches the shell only through variables, never through
   `${{ }}`.
 - The service worker never serves HTML and caches nothing (L1).
+- Traced labels from a link (#42): the fill is the page's own code, outlines are limited to known label sets, classes and
+  modes and bounded in number and size, and labels that came from a file are never filled from a link
+  (`demo/trace-ui.js:159-178`, L2). A loaded label file must name this volume and match its grid (L7).
 - Dependabot (`.github/dependabot.yml`, since #33) proposes npm and GitHub Actions updates weekly, with a 7-day cooldown.
 
 ## Changes made in this PR
