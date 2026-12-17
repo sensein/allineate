@@ -37,3 +37,6 @@ Every SSL run has a `CODE.json` (issue #136): the code of its commit is rebuilt 
 main (`python scripts/run_code.py check docs/models/runs/ssl-*/`). Five runs ran with uncommitted changes that were
 never saved, and 33 `eval_groups.json` name no commit; `CODE.json` marks both as not recorded
 (docs/models/SSL-PRETRAINING.md, "Code of the runs").
+
+Issue #17: `unet3d-tasks-a100` (`train/configs/unet_tasks.yaml`, the task heads; card
+`docs/models/cards/unet3d_tasks.md`).
