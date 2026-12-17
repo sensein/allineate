@@ -172,7 +172,8 @@ over the outputs:
 | `unet3d.onnx` | 4e-6 | 2.0e-5 | 2.3e-3 | >= 0.99992 |
 | `unet3d.fp16.onnx` | 2.4e-3 | 2.2e-3 | 4.5e-3 | >= 0.99983 |
 
-Both are within #12's enforced tolerance (`parity_ok`). The browser path (#15) has not run this model. The region
+Both are within #12's enforced tolerance (`parity_ok`). The metadata adds each task head's valid range, the
+class order of `tissue_sulci_prob` and the meaning of `wm_prob` and `depth` (`hwseg.train.export.task_metadata`). The browser path (#15) has not run this model. The region
 heads need no slab context at inference (the context only made the training targets), but their fine-level output
 is what the failure cases describe.
 
@@ -183,8 +184,8 @@ Not committed and not hosted; in the run directory on ORCD (`$HWSEG_WORK/runs/un
 | file | sha256 |
 |---|---|
 | `checkpoints/ckpt-0003000.pt` | `54fe72ccd877770886199a2e404a4a562dd5993934c0cab52dd3c802ce4c9b42` |
-| `onnx/unet3d.onnx` | `a5a56cfdf9b528b21c6d1acb4f6fecdacf02a59f43566bb474e454f679b67f9f` |
-| `onnx/unet3d.fp16.onnx` | `d7bc53a1a39c311670907ecc2f69b148105c66b5605f5e6c33a1b0c0468122c2` |
+| `onnx/unet3d.onnx` | `76040ff83175225a88b910fb05438921ac40f52ec4f57da22fd4cc78a8155bf7` |
+| `onnx/unet3d.fp16.onnx` | `f2d0b18c5f57103aa1b7c93c2a3d3e86b5a5b3c231789c9aa036b6172664a5c1` |
 
 The slab-context store the run trained with (`$HWSEG_WORK/slab-context/v1`, 36 acquisitions, 22 with region and
 depth maps) has index sha256 `6c0d28f0102807e8b51073ebb093943f4d98eff1ab1fc0899a930a0975679153`, recorded in

@@ -38,7 +38,12 @@
   "hwseg.checkpoint": "ckpt-0003000.pt",
   "hwseg.nuclei_valid": "stains YO,NN; in-plane voxel <= 5.25 um",
   "hwseg.training_data": "DANDI:000108 (CC-BY-4.0), snapshot bank v1 train split; rule-made weak labels",
-  "hwseg.weights_licence": "CC-BY-4.0 proposed (training data CC-BY-4.0); to be confirmed by the maintainers"
+  "hwseg.weights_licence": "CC-BY-4.0 proposed (training data CC-BY-4.0); to be confirmed by the maintainers",
+  "hwseg.vessels_valid": "stains LEC,CD31; in-plane voxel <= 40.0 um",
+  "hwseg.tissue_sulci_classes": "exterior,sulcus_or_hole,tissue",
+  "hwseg.wm_prob": "P(white matter) inside tissue; cortex is 1 - wm_prob",
+  "hwseg.depth": "relative cortical depth inside cortex: 0 at the pia, 1 at the white matter (equidistant)",
+  "hwseg.regions_valid": "trained on slab-context rule targets of YO, NN, LEC slabs at least 15 mm across; draft, see docs/models/cards/unet3d_tasks.md"
  },
  "parity_tolerance": {
   "unet3d.onnx": {
@@ -53,8 +58,8 @@
  "parity_inputs": "worst over the bank's public-sample middle planes (one per listed level, repeated along z, normalized as data.norm; acquisition norm uses the view median and the median acquisition scale 0.61) and one fixed random patch",
  "files": {
   "unet3d.onnx": {
-   "bytes": 22406226,
-   "sha256": "a5a56cfdf9b528b21c6d1acb4f6fecdacf02a59f43566bb474e454f679b67f9f",
+   "bytes": 22406685,
+   "sha256": "76040ff83175225a88b910fb05438921ac40f52ec4f57da22fd4cc78a8155bf7",
    "parity": {
     "16x64x64": {
      "tissue_prob": {
@@ -182,8 +187,8 @@
    }
   },
   "unet3d.fp16.onnx": {
-   "bytes": 11333531,
-   "sha256": "d7bc53a1a39c311670907ecc2f69b148105c66b5605f5e6c33a1b0c0468122c2",
+   "bytes": 11333990,
+   "sha256": "f2d0b18c5f57103aa1b7c93c2a3d3e86b5a5b3c231789c9aa036b6172664a5c1",
    "parity": {
     "16x64x64": {
      "tissue_prob": {
