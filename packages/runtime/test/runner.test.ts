@@ -206,6 +206,7 @@ describe('JobScheduler', () => {
       ['link', 'failed'],
     ]);
     expect(s.history[0]!.reason).toBe('the view moved');
+    expect(s.history[2]!.error).toBe('boom');
   });
   it('a job that finishes after its cancel counts as cancelled (its result is never used)', async () => {
     const s = new JobScheduler();

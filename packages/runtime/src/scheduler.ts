@@ -23,6 +23,8 @@ export interface JobInfo {
   reason?: string;
   /** what the job last reported */
   progress?: unknown;
+  /** why it failed */
+  error?: string;
 }
 
 export interface SchedulerEvent {
@@ -170,6 +172,7 @@ export class JobScheduler {
       e.reject(new CancelledError(e.info.reason));
     } else if (state === 'failed') {
       this.stats.failed++;
+      e.info.error = String((v as Error)?.message ?? v);
       e.reject(v);
     } else {
       this.stats.done++;

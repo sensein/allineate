@@ -206,6 +206,7 @@ export class LocalBackends {
         };
       },
       runTile: async (prep, job, tile, ctx = {}): Promise<TileOutput> => {
+        await this.init();
         const engine = this.needEngine();
         const vol = await this.volumes.open(job.src);
         const P = job.params;

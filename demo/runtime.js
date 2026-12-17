@@ -663,6 +663,7 @@ function oneplane(input, level) {
   const nz = L.shape[0];
   return Math.min(Math.max(Math.floor((input.lz ?? 0) / 2 ** level), 0), nz - 1);
 }
+var TILE_BUFFER_BYTES = 2 ** 30;
 function tilingFor(job, o) {
   const L = o.levels[job.level];
   if (!L) throw new RangeError(`level ${job.level} is not in the pyramid`);
@@ -681,8 +682,13 @@ function tilingFor(job, o) {
     const hz = haloOf(o.prog, L.sp)[0];
     const zin = Math.min(L.shape[0], job.z.zB2 - job.z.zA2 + 2 * hz);
     const d = isHier(o.prog) ? o.prog.d[0] + 2 : o.prog.d;
+    const cap = o.maxBufferBytes ?? TILE_BUFFER_BYTES;
+    const lim = {
+      maxStorageBufferBindingSize: Math.min(o.limits.maxStorageBufferBindingSize, cap),
+      maxBufferSize: Math.min(o.limits.maxBufferSize ?? o.limits.maxStorageBufferBindingSize, cap)
+    };
     halo = HAL;
-    core = tileSide(o.limits, d, zin, halo) - 2 * halo;
+    core = tileSide(lim, d, zin, halo) - 2 * halo;
     tokens = (core + 2 * halo) ** 2 * zin;
   }
   const want = job.tile;
@@ -932,6 +938,7 @@ var JobScheduler = class {
       e.reject(new CancelledError(e.info.reason));
     } else if (state === "failed") {
       this.stats.failed++;
+      e.info.error = String(v?.message ?? v);
       e.reject(v);
     } else {
       this.stats.done++;
@@ -1144,6 +1151,7 @@ var LocalBackends = class {
         };
       },
       runTile: async (prep, job, tile, ctx = {}) => {
+        await this.init();
         const engine = this.needEngine();
         const vol = await this.volumes.open(job.src);
         const P = job.params;
@@ -1487,6 +1495,7 @@ export {
   RENDERED_KINDS,
   SegRuntime,
   SyntheticVolume,
+  TILE_BUFFER_BYTES,
   WorkerClient,
   ZOOM_LIMIT,
   backendOf,
