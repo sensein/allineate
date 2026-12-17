@@ -418,6 +418,17 @@ def test_accuracy_reports_boundary_error_with_a_known_shift(k):
     assert "detection" not in s                                           # regions: no instances
 
 
+def test_accuracy_measures_no_boundary_across_an_unannotated_band():
+    edges = [10 + 2 * i for i in range(4)]
+    vs = [edge_view(f"g{i}", f"d{i}", e) for i, e in enumerate(edges)]
+    docs = region_docs(vs, edges)
+    for d, e in zip(docs, edges):                           # annotators left two columns on each side of the edge open
+        d.erase("regions", (slice(0, 4), slice(0, 24), slice(e - 2, e + 2)))
+    items = A.truth_from_documents(docs, {v.id: v for v in vs}, "regions")
+    b = A.accuracy(shifted_tissue(1), items, n_boot=10, min_positives=2)["splits"]["gold"]["boundary"]["tissue"]
+    assert (b["n_used"], b["no_boundary"], b["assd_um"]) == (0, 4, None)
+
+
 def test_accuracy_reports_roc_auc_next_to_pr_auc():
     s = A.accuracy(shifted_tissue(2), region_items(), n_boot=50, min_positives=2)["splits"]["gold"]
     pc = s["report"]["per_class"]["tissue"]
