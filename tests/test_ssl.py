@@ -487,7 +487,7 @@ def test_visible_weight_adds_the_visible_reconstruction_term(zbank, tmp_path):
     assert "visible" not in SSL.step_loss(net, SSL.collate([ds[i] for i in range(3)]), off, torch.device("cpu"))[1]
 
 
-def test_pairs_need_a_centre_with_two_levels_and_lone_levels_pair_with_themselves(zbank, tmp_path):
+def test_pairs_need_a_center_with_two_levels_and_lone_levels_pair_with_themselves(zbank, tmp_path):
     with pytest.raises(ValueError, match="no centre has two levels"):
         SSL.build_dataset(zcfg(zbank, tmp_path, "data.levels=[3]"))
     assert len(SSL.build_dataset(zcfg(zbank, tmp_path, "data.levels=[3]", "ssl.contrast_weight=0"))) == 2
