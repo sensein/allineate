@@ -5,6 +5,8 @@
   python scripts/model_gates/report.py --check    # exit 1 if any generated file (or a registry status) is out of date (used by pytest)
 
 Inputs (committed): docs/models/gates/coverage.json (coverage.mjs), content.json (content.py, Slurm), gpu_time.json (gpu_time.mjs, Slurm GPU).
+Trained models get their content.json entry from the evaluation harness (python -m hwseg.evaluate run ... --gate-content docs/models/gates/content.json
+--gate-model-id ID; mapping in src/hwseg/evaluate/report.py), and docs/models/eval/<id>/card-section.md, when present, is appended to the card.
 Decision rule (issue #6): coverage fails -> retired; every gate passes -> stable; anything else (a failing or unmeasured gate) -> experimental.
 Entries retired by decision of the issue itself (builder variants, the contour-only 'regions' entry) stay retired whatever the gates say."""
 import argparse
@@ -19,6 +21,7 @@ from hwseg.registry import check_registry  # noqa: E402
 GATES = ROOT / "docs/models/gates"
 CARDS = ROOT / "docs/models/cards"
 STATUS = ROOT / "docs/models/STATUS.md"
+EVAL = ROOT / "docs/models/eval"            # <id>/card-section.md written by python -m hwseg.evaluate (issue #16)
 REG = ROOT / "demo/models/registry.json"
 DIRECTIVE_RETIRED = {"regions": "contour-only regions entry (retired by issue #6)"}
 ND_NOTE = ("The coverage failure follows from the hook's settings for reference models (at most REF_MAXT = 36 tiles, accepted up to ZOOM_LIMIT.ref = 8 um per"
@@ -121,6 +124,9 @@ def card(m, rep):
               f"- Coverage assumed the reference GPU's storage-buffer limit (2 GiB, H100); with WebGPU default limits (128 MiB) this model's coverage {'passes' if c.get('low_limit_device') == 'pass' else 'fails'}."]
         if m["id"].startswith("nd_"):
             L.append("- " + ND_NOTE)
+    ev = EVAL / m["id"] / "card-section.md"
+    if ev.exists():
+        L += ["", ev.read_text().rstrip()]
     return "\n".join(L) + "\n"
 
 
