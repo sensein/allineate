@@ -19,8 +19,8 @@ Contract of the exported graph:
   (issue #13, candidate (a)): the view ``hwseg.context_offset`` levels coarser with the same center and shape as
   ``x``, normalized like it, zero where it has no data; ``present`` 1 where that level exists, else 0 (context zeros);
 - outputs, all probabilities: ``tissue_prob`` (batch, 1, z, y, x), ``nuclei_prob`` and ``nuclei_dist`` (same
-  shape; decode instances with ``hwseg.train.targets.decode_instances``), ``cls_prob`` (batch, 7) when the model
-  has those heads.
+  shape; decode instances with ``hwseg.train.targets.decode_instances``), ``vessels_prob`` (same shape, issue #17),
+  ``cls_prob`` (batch, 7) when the model has those heads.
 
 Every ``model.arch`` (issue #13: ``unet``, ``multilevel``, ``transformer``) exports to the same file names; the
 architecture is in the metadata (``hwseg.arch``). The JSON's ``webgpu`` section checks the fp32 graph against the
@@ -39,6 +39,8 @@ from pathlib import Path
 import numpy as np
 
 OUTPUTS = {"tissue": "tissue_prob", "nuclei": ("nuclei_prob", "nuclei_dist"), "cls": "cls_prob"}
+OUTPUTS.update({"vessels": "vessels_prob"})                   # issue #17 task heads
+ORDER = ("tissue", "nuclei", "vessels", "cls")
 # Largest abs difference of any output probability and least share of voxels on the same side of 0.5, per file.
 # fp32 differs from PyTorch only by operator order (instance norm sums over the whole tile: up to 4.7e-3 measured at
 # 32x256x256); fp16 also by rounding (instance norm stays fp32; up to 5.6e-3 measured).
@@ -54,7 +56,7 @@ class ParityError(AssertionError):
 
 def output_names(heads):
     out = []
-    for h in ("tissue", "nuclei", "cls"):
+    for h in ORDER:
         if h in heads:
             o = OUTPUTS[h]
             out += list(o) if isinstance(o, tuple) else [o]
@@ -91,6 +93,8 @@ def wrapper(net):
             if "nuclei" in out:
                 p = torch.sigmoid(out["nuclei"])
                 res += [p[:, 0:1], p[:, 1:2]]
+            if "vessels" in out:
+                res.append(torch.sigmoid(out["vessels"]))
             if "cls" in out:
                 res.append(torch.softmax(out["cls"], 1))
             return tuple(res)

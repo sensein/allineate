@@ -140,6 +140,21 @@ DENSE = ("tissue", "nuclei")
 FREE_DICTS = {"loss.head_weights", "loss.source_weights", "data.nuclei_rule"}
 LOSS_TERMS = ("cls", "tissue", "nuclei", "dist")
 
+# Issue #17 task heads (hwseg.train.task_targets). The new data keys enter COMPAT_DEFAULTS at their defaults, so
+# configs written before them keep their hash and run directory.
+TASK_DATA_DEFAULTS = {
+    "vessel_stains": ["LEC", "CD31"],         # endothelial stains: where the vessel rule is valid (elsewhere weight 0)
+    "vessel_max_voxel_um": 40.0,              # in-plane voxel limit for vessel targets (4x levels 0-4)
+    "vessel_rule": {},                        # overrides of hwseg.train.task_targets.VESSEL_DEFAULTS
+}
+DEFAULTS["data"].update(copy.deepcopy(TASK_DATA_DEFAULTS))
+COMPAT_DEFAULTS["data"].update(copy.deepcopy(TASK_DATA_DEFAULTS))
+TASK_HEADS = ("vessels",)
+DENSE = (*DENSE, *TASK_HEADS)
+UNET_HEADS = ("cls", *DENSE)
+LOSS_TERMS = (*LOSS_TERMS, *TASK_HEADS)
+FREE_DICTS = FREE_DICTS | {"data.vessel_rule"}
+
 
 class ConfigError(ValueError):
     pass
@@ -236,10 +251,21 @@ def validate_arch(cfg: dict) -> None:
         if bad:
             raise ConfigError(f"model.transformer.heads: stage widths {widths[-n:]} must be divisible by {t['heads']}")
 
+def validate_tasks(cfg: dict) -> None:
+    """Checks of the issue #17 task-head keys."""
+    from .task_targets import VESSEL_DEFAULTS
+    d = cfg["data"]
+    bad = [k for k in d["vessel_rule"] if k not in VESSEL_DEFAULTS]
+    if bad:
+        raise ConfigError(f"data.vessel_rule {bad}: parameters are {sorted(VESSEL_DEFAULTS)}")
+    if not isinstance(d["vessel_stains"], list) or float(d["vessel_max_voxel_um"]) <= 0:
+        raise ConfigError("data.vessel_stains must be a list and data.vessel_max_voxel_um > 0")
+
 
 def validate(cfg: dict) -> None:
     from .augment import AUGMENTATIONS, params_of
     d, t = cfg["data"], cfg["train"]
+    validate_tasks(cfg)
     if d["kind"] not in ("bank", "zarr"):
         raise ConfigError(f"data.kind must be bank or zarr, not {d['kind']!r}")
     if d["sampling"] not in ("uniform", "balanced"):
@@ -267,9 +293,9 @@ def validate(cfg: dict) -> None:
     if extra:
         raise ConfigError(f"model {m['name']}: unknown parameter(s) {sorted(extra)}")
     if m["name"] == "unet3d":
-        bad = [h for h in m["heads"] if h not in ("cls", "tissue", "nuclei")]
+        bad = [h for h in m["heads"] if h not in UNET_HEADS]
         if bad or not m["heads"]:
-            raise ConfigError(f"model.heads {m['heads']}: a non-empty subset of cls, tissue, nuclei")
+            raise ConfigError(f"model.heads {m['heads']}: a non-empty subset of {', '.join(UNET_HEADS)}")
         if any(len(s) != 3 for s in m["strides"]):
             raise ConfigError("model.strides: a list of [z, y, x] strides, or [] for the automatic plan")
         if m["norm"] not in ("instance", "batch"):

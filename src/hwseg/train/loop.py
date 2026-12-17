@@ -500,7 +500,7 @@ def train(cfg: dict, log=print) -> int:
             x, sp, y = b["x"].to(device, non_blocking=True), b["spacing"].to(device), b["y"].to(device)
             with torch.autocast(device.type, dtype=amp, enabled=amp is not None):
                 heads = as_heads(model(x, sp, **model_inputs(b, device)))
-            tb = {k: b[k].to(device, non_blocking=True) for k in D.TARGET_KEYS if k in b}
+            tb = {k: b[k].to(device, non_blocking=True) for k in D.ALL_TARGET_KEYS if k in b}
             loss, terms = LS.total(heads, dict(tb, y=y), cfg, cls_loss)
             for k, v in terms.items():
                 terms_log.setdefault(k, []).append(float(v.detach()))
@@ -573,6 +573,9 @@ def train(cfg: dict, log=print) -> int:
                 dn = rep[which]["dense"]
                 log(f"eval {which} dense (consistency with rule targets, not accuracy): " + json.dumps(
                     {k: {m: dn[k].get(m) for m in ("dice", "balanced_accuracy")} for k in ("tissue", "nuclei") if k in dn}))
+                if "tasks" in rep[which]:                     # issue #17 task heads
+                    log(f"eval {which} task heads (consistency, not accuracy): " + json.dumps(
+                        {h: (r["overall"] or {}).get("dice", r["overall"]) for h, r in rep[which]["tasks"]["rule_agreement"].items()}))
         if rep:
             _atomic_json(rdir / "eval.json", dict(step=step, config_hash=chash, splits=rep))
     if gpu is not None:
