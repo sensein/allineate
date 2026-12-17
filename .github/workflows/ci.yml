@@ -71,7 +71,7 @@ jobs:
         with: { node-version: 22, cache: npm }
       - name: Neuroglancer build (cached by pinned commit)
         id: ngcache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: build/ng-dist
           key: ng-dist-${{ env.NG_COMMIT }}-${{ hashFiles('scripts/build_neuroglancer.sh') }}
@@ -109,7 +109,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: build/ng-dist
           key: ng-dist-${{ env.NG_COMMIT }}-${{ hashFiles('scripts/build_neuroglancer.sh') }}
