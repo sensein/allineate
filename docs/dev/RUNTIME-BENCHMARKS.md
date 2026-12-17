@@ -5,7 +5,8 @@ Web Worker, the runner (guards, cache off) and the backend's own tiling, in head
 
 - Script: [`scripts/bench_runtime.mjs`](../../scripts/bench_runtime.mjs); on a Slurm node:
   [`scripts/run_bench_runtime.sh`](../../scripts/run_bench_runtime.sh) (never on a login node).
-- Raw results: [`docs/dev/bench/`](bench/) (one JSON file per run: device, limits, options, every tile's time).
+- Raw results: [`docs/dev/bench/`](bench/) (one JSON file per run: device, limits, options, every tile's time, and the
+  hardware: GPU, WebGPU adapter, CPU model and cores, Slurm partition; never the host).
 - A tile's time is reading the chunks (from memory: see below) + the model on the GPU + readback + labelling (3-D connected
   components for cells, in the worker, on the CPU) + transfer of the labels to the page. The program backends also report
   the model part (`model`: read, GPU and readback) and the labelling part (`labels`).
@@ -31,8 +32,9 @@ Both need Playwright and its Chromium (`PW_DIR`, a directory with `node_modules/
 
 ## Real GPU: NVIDIA L40S
 
-2026-12-16, ORCD node3407 (`mit_normal_gpu`), headless Chromium 131.0.6778.33 (Playwright) with `--enable-unsafe-webgpu
---enable-features=Vulkan,UnsafeWebGPU --use-angle=vulkan --disable-vulkan-surface --ignore-gpu-blocklist --headless=new`.
+2026-12-16, an ORCD GPU node (`mit_normal_gpu`; host CPU Intel Xeon Platinum 8562Y+, 8 CPUs requested), headless
+Chromium 131.0.6778.33 (Playwright) with `--enable-unsafe-webgpu --enable-features=Vulkan,UnsafeWebGPU --use-angle=vulkan
+--disable-vulkan-surface --ignore-gpu-blocklist --headless=new`.
 WebGPU in the runtime's module worker: adapter `nvidia` / `lovelace` (not a fallback adapter), `maxStorageBufferBindingSize`
 4294967292, `maxBufferSize` 4294967296. Hardware WebGPU works in the worker with these flags; no fallback was needed.
 Files: `bench/runtime_l40s_real.json`, `bench/runtime_l40s_synthetic.json`.
@@ -49,7 +51,7 @@ Files: `bench/runtime_l40s_real.json`, `bench/runtime_l40s_synthetic.json`.
 | nd_stardist | onnxruntime-web | | not measured | not measured | | | |
 
 The hierarchical tiles are 401 and 414 voxels wide because program tiles are sized for buffers of at most 1 GiB (the memory
-guard in `geometry.ts`). Sized for the L40S's 4 GiB bindings (512 x 512 x 13, node3502, synthetic data, before the guard),
+guard in `geometry.ts`). Sized for the L40S's 4 GiB bindings (512 x 512 x 13, synthetic data, before the guard),
 a tile took 5471 ms (`hier_vessels`) and 4931 ms (`hier_cells`): per voxel of tile core, the guarded tiles cost 28% and 24%
 more (the 32-voxel overlap is a larger share of a smaller tile). Without the guard the pilot runs out of memory on this GPU:
 `hier_vessels` on 9 planes at 3 um/px stops with "Array buffer allocation failed" in the hook this branch starts from
@@ -57,7 +59,8 @@ more (the 32-voxel overlap is a larger share of a smaller tile). Without the gua
 
 ## Software WebGPU: SwiftShader (as in CI)
 
-2026-12-16, ORCD CPU node node3311 (`mit_normal`, 8 cores), same Chromium; adapter `google` / `swiftshader` (a fallback
+2026-12-16, an ORCD CPU node (`mit_normal`; AMD EPYC 9474F, 8 CPUs requested), same Chromium; adapter `google` /
+`swiftshader` (a fallback
 adapter), 1 GiB buffer limits. One tile of a 128-voxel core (192 x 192 read). Files: `bench/runtime_swiftshader_real.json`,
 `bench/runtime_swiftshader_synthetic.json`.
 
@@ -71,9 +74,10 @@ adapter), 1 GiB buffer limits. One tile of a 128-voxel core (192 x 192 read). Fi
 | regions (composite, one pass, level 5) | composite | 64 x 204 x 1 | 9300 | 8639 | | 0 ms |
 | nd_cellfinder | classical-js | 160 x 160 x 21 | 162 | 166 | | 0 ms |
 
-SwiftShader times depend on the CPU node by about a factor of 2: an earlier run on node1603 (`mit_quicktest`, synthetic
-data) took 68 s (`hier_vessels`), 64 s (`hier_cells`), 4.0 s (`fable_blobs_v2`), 9.7 s (`fable_vessels_v2`), 282 s
-(`hier_regions`) and 5.0 s (composite) for the same tiles.
+SwiftShader times vary by about a factor of 2 between runs: an earlier run on another node with the same CPU (AMD EPYC
+9474F, 8 CPUs requested, `mit_quicktest`, synthetic data) took 68 s (`hier_vessels`), 64 s (`hier_cells`), 4.0 s
+(`fable_blobs_v2`), 9.7 s (`fable_vessels_v2`), 282 s (`hier_regions`) and 5.0 s (composite) for the same tiles. The cause
+was not investigated; the nodes are shared with other jobs.
 
 ## What the numbers say
 
