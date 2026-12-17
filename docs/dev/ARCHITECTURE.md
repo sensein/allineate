@@ -139,10 +139,10 @@ export. `zarr.js` and `blosc.js` have not moved.
 ## What stays as it is
 
 - **Neuroglancer**: `scripts/build_neuroglancer.sh` builds the pinned commit (`NG_COMMIT`; in CI only the read-only `build`
-  job) with the patches in `scripts/neuroglancer/` applied (`annotation-to-json.patch`, #95; `no-eval.patch`, see
-  "Neuroglancer without code from strings" below; the CI cache key covers the pin, the build script and
-  `scripts/neuroglancer/`); `scripts/assemble_pages.sh` copies `demo/`, adds the pinned runtimes under `vendor/` (see
-  below) and injects `<script type="module" src="../ng-hook.js">` into `ng/index.html`.
+  job) with the patches in `scripts/neuroglancer/` applied (`annotation-to-json.patch`, #95; `no-eval.patch` and
+  `numcodecs-no-eval.patch`, see "Neuroglancer without code from strings" below; the CI cache key covers the pin, the
+  build script and `scripts/neuroglancer/`); `scripts/assemble_pages.sh` copies `demo/`, adds the pinned runtimes under
+  `vendor/` (see below) and injects `<script type="module" src="../ng-hook.js">` into `ng/index.html`.
 - **Service worker**: `demo/sw.js` (generated from `core/src/sw.ts`) is served from the site root and answers
   `virtual/...` requests (including old shared `virtual/seg/<b64>` links) by asking the Neuroglancer page that owns the
   volume; scope and URL scheme are unchanged.
@@ -249,7 +249,8 @@ check, and the generated `demo/sw.js` run against a fake worker scope); `demo/te
 tests, collects every `securitypolicyviolation` (documents, frames, workers) and the browser's console messages, and the
 tests fail on any; `demo/test/csp_test.mjs` checks the headers on a repeat visit (the worker policy without
 `'unsafe-eval'`), that Neuroglancer still shows image and segmentation chunks under it, with segmentation chunks transcoded
-to compressed segmentation in its worker, that injected or remote scripts and requests to other hosts are refused, that a
+to compressed segmentation in its worker, that the Neuroglancer page can make an annotation layer with properties of every type (whose serializers it
+builds as it makes the layer), that injected or remote scripts and requests to other hosts are refused, that a
 same-site page of another origin cannot frame the shell, and that a page of another site framing it gets the warning and
 cannot make a link's code run. That framing check uses a page on another port of `localhost`, which is the same site, so
 the partitioned case above (a cross-site framer, whose first load has no headers) is not exercised. Playwright's
@@ -261,8 +262,10 @@ with a poller built on `evaluateHandle`.
 The pinned Neuroglancer source made code from strings with `new Function`, which a policy without `'unsafe-eval'` refuses:
 its computation worker built the compressed-segmentation index writer as it started (so it failed to start, and no image
 or segmentation chunk was shown on a repeat visit, once the service worker's header applied), and the annotation property
-serializers were generated per layer. `scripts/build_neuroglancer.sh` applies `scripts/neuroglancer/no-eval.patch` to the
-pin and stops if it does not apply. The patch
+serializers were generated per layer. So did its numcodecs dependency, which decodes blosc and zstd chunks (the zarr
+volumes of the demos) in the worker. `scripts/build_neuroglancer.sh` applies `scripts/neuroglancer/no-eval.patch` to the
+pin, and `scripts/neuroglancer/numcodecs-no-eval.patch` to `node_modules` after `npm ci`, and stops if either does not
+apply. `no-eval.patch`
 
 - replaces the index writer (`src/sliceview/compressed_segmentation/encode_common.ts`) with a plain loop;
 - makes `AnnotationPropertySerializer` (`src/annotation/index.ts`) call a read and a write function per property type, in
@@ -272,7 +275,14 @@ pin and stops if it does not apply. The patch
   probes for eval with `new Function("")` as it loads, which happens as the chunk worker starts, and Chromium reports a
   refused probe as a `securitypolicyviolation` even though msgpackr catches the error.
 
-Three checks keep it so:
+`numcodecs-no-eval.patch` changes numcodecs' emscripten glue for blosc and zstd (`dist/blosc.js`, `dist/zstd.js`, version
+0.3.2 as Neuroglancer's lock file pins it). Its embind code wrote each bound function's invoker as source text and made it
+with `Function.apply` on an alias of `Function`, so every blosc or zstd chunk failed ("Error retrieving chunk ...
+EvalError"). The patch makes the invoker a closure that does what that source did (check the argument count, convert each
+argument, call, run the destructors, convert the result), as embind does when built with `-sDYNAMIC_EXECUTION=0`, and
+removes the helper that called `Function`.
+
+Four checks keep it so:
 
 - `scripts/neuroglancer/no_eval_test.mjs` (run by every build, before `npm run build`; by hand:
   `node scripts/neuroglancer/no_eval_test.mjs <patched checkout>`) bundles the patched files and the same files as
@@ -281,23 +291,34 @@ Three checks keep it so:
   width it can pick (0-16 bits: with more than 65536 values in a block its width search never ends, before and after the
   patch, but Neuroglancer's own blocks hold at most 512 voxels), and back through the decoder; and the serializers for
   every property type, alone and together, ranks 1-4, up to 5 property groups, several annotation counts and offsets,
-  and both byte orders (serialize into a pre-filled buffer, deserialize from random bytes). Any difference fails the
-  build. Each kind of mistake tried in the patched code (a width dropped, a byte order or shift changed, a group offset
-  or a bool read differently) made it fail.
+  and both byte orders (serialize into a pre-filled buffer, deserialize from random bytes). It loads numcodecs' blosc
+  and zstd as installed and as published (the patch read backwards), each from its own copy, and compares them on every
+  blosc compressor, level, shuffle and block size and on zstd levels, on several inputs, and on wrong input (the same
+  bytes or the same error, and the input back from either); and msgpackr's no-eval build against its default one,
+  records included. Then it runs the patched code in a child `node --disallow-code-generation-from-strings`, where any
+  `Function` or `eval` from a string throws as it does under the policy: the same calls must give the same digest there
+  as in the parent, and the unpatched code must fail there. Any difference fails the build. Each kind of mistake tried in
+  the patched code (a width dropped, a byte order or shift changed, a group offset or a bool read differently, a codec
+  argument or return value lost, a `new Function` added to the invoker) made it fail.
 - `scripts/check_ng_eval.mjs <dir>` fails if a built chunk calls `Function(` or `eval(` (also `new Function`,
-  `Function.call` / `apply`, an indirect eval, a string timer) except a fallback named in its `ALLOWED_CALLS`: today only
-  the global-object lookup's last term, `||Function("return this")()` (webpack runtime, lodash, core-js), reached only
-  when `globalThis`, `self` and `window` are all missing. `build_neuroglancer.sh` runs it on its output and
-  `assemble_pages.sh` on `ng/`, so a stale or unpatched `NG_DIST` cannot be assembled into the site or deployed.
-  `packages/core/test/ng-eval.test.ts` tests its rules on the snippets of the unpatched build.
-- `csp_test.mjs` (above) shows the result in the browser. The watcher cannot see everything a worker does: its listener
-  is added once Playwright has attached to the worker, so a refusal the worker raises and catches in its first moments
-  (msgpackr's probe, for one) reaches no listener and no console Playwright shows; it does see a refusal the worker does
-  not catch, as an error. For code made from strings, the static check above is what covers that gap.
+  `Function.call` / `apply`, an indirect eval, a string timer, a string passed to `.constructor(`) except a fallback
+  named in its `ALLOWED_CALLS`: today only the global-object lookup's last term, `||Function("return this")()` (webpack
+  runtime, lodash, core-js), reached only when `globalThis`, `self` and `window` are all missing. It also fails on any
+  other use of the name `Function` (an alias such as embind's `var I=Function`, an argument, a property) except
+  `instanceof` / `typeof Function`, `Function.prototype` and the word in a message. `build_neuroglancer.sh` runs it on its
+  output and `assemble_pages.sh` on `ng/`, so a stale or unpatched `NG_DIST` cannot be assembled into the site or
+  deployed. `packages/core/test/ng-eval.test.ts` tests its rules on the snippets of the unpatched build.
+- `csp_test.mjs` (above) shows the result in the browser, and every other end-to-end test fails on a violation too: the
+  trace, Python-demo and nd-bridge tests load blosc / zstd zarr chunks, and are what found numcodecs' invokers once the
+  first two checks passed. The watcher cannot see everything a worker does: its listener is added once Playwright has
+  attached to the worker, so a refusal the worker raises and catches in its first moments (msgpackr's probe, for one)
+  reaches no listener and no console Playwright shows; it does see a refusal the worker does not catch, as an error. The
+  static check and the run without code generation are what cover that gap; neither sees a code path no test calls.
 
-Moving to a new pin: apply the patch there (`git apply -3`), resolve, write `git diff <pin>` back under the note at the
-top of `no-eval.patch`, and run the build; the equivalence test and the check say whether the new pin added code from
-strings elsewhere. Upstream Neuroglancer still generated both functions in December 2026 (master at 2f626a5).
+Moving to a new pin: apply `no-eval.patch` there (`git apply -3`), resolve, write `git diff <pin>` back under the note
+at the top of the file, and run the build; if the pin moves numcodecs, edit its two glue files the same way and write
+that diff under the note of `numcodecs-no-eval.patch`. The equivalence test and the check say whether the new pin added
+code from strings elsewhere. Upstream Neuroglancer still generated both functions in December 2026 (master at 2f626a5).
 
 ## Dev loop
 
