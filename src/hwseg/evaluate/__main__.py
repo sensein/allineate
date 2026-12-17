@@ -85,6 +85,8 @@ def cmd_run(a):
     bad = [f for f in fams if f not in FAMILIES]
     if bad:
         sys.exit(f"unknown families {bad}: choose from {FAMILIES}")
+    if a.gate_content and not a.gate_model_id:                 # before any evaluation, which can take hours on the bank
+        sys.exit("--gate-content needs --gate-model-id")
     model = M.resolve(a.model, classes=_csv(a.classes) or None, device=a.device)
     if a.name:
         model.name = a.name
@@ -131,12 +133,12 @@ def cmd_run(a):
     try:
         rep["gates"] = R.gate_content(rep, gates)
     except ValueError as e:
-        rep["gates"] = None
+        rep["gates"], gate_error = None, str(e)
         print(f"gate mapping skipped: {e}", flush=True)
     paths = R.write(rep, a.out)
-    if a.gate_content and rep["gates"]:
-        if not a.gate_model_id:
-            sys.exit("--gate-content needs --gate-model-id")
+    if a.gate_content:
+        if not rep["gates"]:                               # asked for, not written: fail instead of exiting 0
+            sys.exit(f"--gate-content: {gate_error}; {a.gate_content} not changed")
         R.merge_gate_content(a.gate_content, a.gate_model_id, rep["gates"])
         print(f"wrote {a.gate_content}[{a.gate_model_id}]")
     for k, p in paths.items():
