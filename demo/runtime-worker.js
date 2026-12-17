@@ -120,6 +120,7 @@ var refCore = (M) => M.kind === "vessels" ? 128 : M.dims === 2 ? 160 : 192;
 var PROGRAM_BACKENDS = /* @__PURE__ */ new Set(["webgpu-program", "webgpu-hier"]);
 var REF_BACKENDS = /* @__PURE__ */ new Set(["onnxruntime-web", "classical-js"]);
 var isHier = (p) => !!p && !!p.hier;
+var TILE_BUFFER_BYTES = 2 ** 30;
 function tilingFor(job, o) {
   const L = o.levels[job.level];
   if (!L) throw new RangeError(`level ${job.level} is not in the pyramid`);
@@ -138,8 +139,13 @@ function tilingFor(job, o) {
     const hz = haloOf(o.prog, L.sp)[0];
     const zin = Math.min(L.shape[0], job.z.zB2 - job.z.zA2 + 2 * hz);
     const d = isHier(o.prog) ? o.prog.d[0] + 2 : o.prog.d;
+    const cap = o.maxBufferBytes ?? TILE_BUFFER_BYTES;
+    const lim = {
+      maxStorageBufferBindingSize: Math.min(o.limits.maxStorageBufferBindingSize, cap),
+      maxBufferSize: Math.min(o.limits.maxBufferSize ?? o.limits.maxStorageBufferBindingSize, cap)
+    };
     halo = HAL;
-    core = tileSide(o.limits, d, zin, halo) - 2 * halo;
+    core = tileSide(lim, d, zin, halo) - 2 * halo;
     tokens = (core + 2 * halo) ** 2 * zin;
   }
   const want = job.tile;
@@ -375,6 +381,7 @@ var LocalBackends = class {
         };
       },
       runTile: async (prep, job, tile, ctx = {}) => {
+        await this.init();
         const engine = this.needEngine();
         const vol = await this.volumes.open(job.src);
         const P = job.params;
@@ -507,19 +514,33 @@ var scope = globalThis;
 var host = new LocalBackends(new URL("models/", import.meta.url).href, "worker");
 var running = /* @__PURE__ */ new Map();
 var reply = (msg, transfer = []) => scope.postMessage(msg, transfer);
+var gpuChain = Promise.resolve();
+function exclusive(signal, fn) {
+  const run = gpuChain.then(() => {
+    throwIfCancelled(signal);
+    return fn();
+  });
+  gpuChain = run.catch(() => {
+  });
+  return run;
+}
 async function handle(m, signal) {
   const say = (text) => reply({ id: m.id, type: "say", text });
+  if (m.type !== "init") await host.init();
   switch (m.type) {
     case "init":
       return { value: await host.init() };
     case "prepare":
       return { value: await host.backend(m.job.backend ?? "").prepare(m.job, { signal, say }) };
     case "tile": {
-      const out = await host.backend(m.job.backend ?? "").runTile(m.prep, m.job, m.tile, { signal, say });
+      const out = await exclusive(
+        signal,
+        () => host.backend(m.job.backend ?? "").runTile(m.prep, m.job, m.tile, { signal, say })
+      );
       return { value: out, transfer: transferables(out) };
     }
     case "exposure":
-      return { value: await host.exposure(m.src, m.level, m.zl, m.box) };
+      return { value: await exclusive(signal, () => host.exposure(m.src, m.level, m.zl, m.box)) };
   }
 }
 scope.onmessage = (ev) => {
