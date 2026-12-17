@@ -16,8 +16,8 @@ Contract of the exported graph:
   z, y and x must be multiples of the strides' product (``multiple`` in the JSON);
 - input ``spacing`` (batch, 3) float32, log2 voxel size in um (z, y, x), only if the model was trained with it;
 - inputs ``context`` (batch, 1, z, y, x) and ``present`` (batch, 1) float32, only for ``model.arch: multilevel``
-  (issue #13, candidate (a)): the view ``hwseg.context_offset`` levels coarser with the same centre and shape as
-  ``x``, normalised like it, zero where it has no data; ``present`` 1 where that level exists, else 0 (context zeros);
+  (issue #13, candidate (a)): the view ``hwseg.context_offset`` levels coarser with the same center and shape as
+  ``x``, normalized like it, zero where it has no data; ``present`` 1 where that level exists, else 0 (context zeros);
 - outputs, all probabilities: ``tissue_prob`` (batch, 1, z, y, x), ``nuclei_prob`` and ``nuclei_dist`` (same
   shape; decode instances with ``hwseg.train.targets.decode_instances``), ``cls_prob`` (batch, 7) when the model
   has those heads.
@@ -217,7 +217,7 @@ FP32_OPS_TRANSFORMER = ("InstanceNormalization", "LayerNormalization", "Softmax"
 
 
 def to_fp16(src, dst, keep_fp32=FP32_OPS):
-    """fp16 copy with fp32 inputs/outputs; instance normalisation (and for the transformer, layer norm and softmax)
+    """fp16 copy with fp32 inputs/outputs; instance normalization (and for the transformer, layer norm and softmax)
     kept in fp32 (variance and exponent range)."""
     import onnx
     from onnxruntime.transformers.float16 import convert_float_to_float16
@@ -475,7 +475,7 @@ def export_run(rdir, out=None, sizes=((16, 64, 64), (16, 128, 128)), opset=18, t
         meta["hwseg.inputs"] = ",".join(input_names(net))
     if has_context(net):
         meta["hwseg.context_offset"] = str(net.offset)
-        meta["hwseg.context"] = (f"view {net.offset} pyramid levels coarser of the same centre, same shape as x, "
+        meta["hwseg.context"] = (f"view {net.offset} pyramid levels coarser of the same center, same shape as x, "
                                  "normalized like x, zero outside it; present (batch, 1): 1 if that level exists and "
                                  "has data there, else 0 with context all zero (hwseg.train.datasets.BankViews.context_crop)")
     set_metadata(f32, meta)
