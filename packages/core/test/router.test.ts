@@ -330,3 +330,41 @@ describe('two tabs on one link: approval, painted labels, stale owners', () => {
     expect(A.compute).toHaveBeenCalledTimes(1); // only the call that made A's own result
   });
 });
+
+describe('tabs running a hook from before the claim protocol', () => {
+  /** an old page: ignores claims (they time out) and answers requests the old way (no status: 200) */
+  const oldPage = (id: string, v: number, o: { focused?: boolean } = {}) =>
+    Object.assign(
+      page(id, (m) => {
+        if (m.kind === 'hw-claim') return new Error('no answer in 1 s');
+        if (m.path === 'info')
+          return { type: 'application/json', body: new TextEncoder().encode(JSON.stringify(segInfo(geomOf()))).buffer };
+        return { type: 'application/octet-stream', body: new Uint32Array(64 * 64 * 16).fill(v).buffer };
+      }),
+      { focused: !!o.focused, visibilityState: 'visible' },
+    );
+  const geomOf = () => ({
+    size: [256, 256, 32] as [number, number, number],
+    res: [1000, 1000, 1000] as [number, number, number],
+    vo: [0, 0, 0] as [number, number, number],
+  });
+  it('get the request after a short wait instead of a 503 after two minutes, and keep it', async () => {
+    const old = oldPage('O', 6);
+    const e = env([hostPage('A', {}), old]);
+    const r = createRouter(e);
+    expect(value(await r.route(chunk('X')))).toBe(6);
+    expect(e.t()).toBeGreaterThanOrEqual(5000);
+    expect(e.t()).toBeLessThan(10_000);
+    const t1 = e.t();
+    expect(value(await r.route(chunk('X')))).toBe(6);
+    expect(e.t()).toBe(t1); // remembered: no wait
+  });
+  it('a page that claims the volume still wins; among silent pages the focused one; off with legacyAfterMs 0', async () => {
+    const B = hostPage('B', { 'seg:X': CLAIM.inLayers }, { 'seg:X': segVolume(2) });
+    expect(value(await createRouter(env([oldPage('O', 6), B])).route(chunk('X')))).toBe(2);
+    expect(value(await createRouter(env([oldPage('O', 6), oldPage('P', 7, { focused: true })])).route(chunk('X')))).toBe(7);
+    const e = env([oldPage('O', 6)]);
+    expect(value(await createRouter(e, { legacyAfterMs: 0 }).route(chunk('X')))).toBe(503);
+    expect(e.t()).toBeGreaterThanOrEqual(120_000);
+  });
+});

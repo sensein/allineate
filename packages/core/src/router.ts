@@ -5,7 +5,8 @@
 // Owners are remembered per volume id with its stamp (a new stamp, after a regeneration or a new paint revision, is
 // claimed again). A page that is blocked (shows a link's Python layer it may not run yet) is picked only when no other
 // page can serve the volume, and is never remembered. A remembered page that no longer has the volume answers 421 and
-// the pages are asked again.
+// the pages are asked again. Pages running a hook from before the claim protocol never answer claims: after
+// `legacyAfterMs` without an owner, such a silent hook page gets the request as before (it answers the same message).
 import {
   PROTOCOL_VERSION,
   isClaimReply,
@@ -27,11 +28,13 @@ import {
   type VolumeRequest,
 } from './volumes.js';
 
-/** The parts of a service worker `Client` the router uses. */
+/** The parts of a service worker `Client` the router uses (`focused` and `visibilityState`: window clients). */
 export interface ClientLike {
   id: string;
   url: string;
   postMessage(msg: unknown, transfer?: Transferable[]): void;
+  focused?: boolean;
+  visibilityState?: string;
 }
 
 /** Worker globals, injected. `ask` posts a message with a reply port and resolves with the reply (rejects on timeout). */
@@ -55,6 +58,12 @@ export interface RouterOptions {
   waitForBusyMs: number;
   /** longest a page may take to answer one request (segmentations are computed on the first request) */
   serveTimeoutMs: number;
+  /**
+   * when no page claimed the volume for this long but some hook page did not answer the claim, send the request to such a
+   * silent page (a tab still running a hook from before the claim protocol, until it is reloaded; or a busy one, which
+   * answers when it is free, or answers 421 when it does not have the volume). 0: never.
+   */
+  legacyAfterMs: number;
   /** windows that host virtual volumes: the Neuroglancer pages (ng/index.html) */
   isHookPage(url: string): boolean;
 }
@@ -65,6 +74,7 @@ export const DEFAULT_ROUTER_OPTIONS: RouterOptions = {
   waitForOwnerMs: 30_000,
   waitForBusyMs: 120_000,
   serveTimeoutMs: 1_800_000,
+  legacyAfterMs: 5_000,
   isHookPage: (url) => /\/ng\//.test(url),
 };
 
@@ -110,6 +120,14 @@ export function createRouter(env: RouterEnv, options: Partial<RouterOptions> = {
     };
   }
 
+  /** a silent hook page for the legacy fallback: the requester, then a focused one, then a visible one, then list order */
+  function pickSilent(silent: readonly ClientLike[], requesterId: string | null | undefined): ClientLike | null {
+    const score = (c: ClientLike) => (c.id === requesterId ? 4 : 0) + (c.focused ? 2 : 0) + (c.visibilityState === 'visible' ? 1 : 0);
+    let best: ClientLike | null = null;
+    for (const c of silent) if (!best || score(c) > score(best)) best = c;
+    return best;
+  }
+
   async function findOwner(req: VolumeRequest, requesterId: string | null | undefined): Promise<ClientLike | null> {
     const key = ownerKey(req);
     const cached = owners.get(key);
@@ -126,6 +144,11 @@ export function createRouter(env: RouterEnv, options: Partial<RouterOptions> = {
         return clients.find((c) => c.id === owner.clientId) ?? (await env.get(owner.clientId)) ?? null;
       }
       const waited = env.now() - t0;
+      const legacy = o.legacyAfterMs > 0 && waited >= o.legacyAfterMs ? pickSilent(silent, requesterId) : null;
+      if (legacy) {
+        owners.set(key, legacy.id);
+        return legacy;
+      }
       if (waited >= (silent.length ? o.waitForBusyMs : o.waitForOwnerMs)) return null;
       await env.sleep(o.retryMs);
     }

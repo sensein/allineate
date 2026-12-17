@@ -143,6 +143,7 @@ var DEFAULT_ROUTER_OPTIONS = {
   waitForOwnerMs: 3e4,
   waitForBusyMs: 12e4,
   serveTimeoutMs: 18e5,
+  legacyAfterMs: 5e3,
   isHookPage: (url) => /\/ng\//.test(url)
 };
 var short = (id) => id.length > 24 ? id.slice(0, 12) + "..." + id.slice(-8) : id;
@@ -178,6 +179,12 @@ function createRouter(env2, options = {}) {
       clients
     };
   }
+  function pickSilent(silent, requesterId) {
+    const score = (c) => (c.id === requesterId ? 4 : 0) + (c.focused ? 2 : 0) + (c.visibilityState === "visible" ? 1 : 0);
+    let best = null;
+    for (const c of silent) if (!best || score(c) > score(best)) best = c;
+    return best;
+  }
   async function findOwner(req, requesterId) {
     const key = ownerKey(req);
     const cached = owners.get(key);
@@ -194,6 +201,11 @@ function createRouter(env2, options = {}) {
         return clients.find((c) => c.id === owner.clientId) ?? await env2.get(owner.clientId) ?? null;
       }
       const waited = env2.now() - t0;
+      const legacy = o.legacyAfterMs > 0 && waited >= o.legacyAfterMs ? pickSilent(silent, requesterId) : null;
+      if (legacy) {
+        owners.set(key, legacy.id);
+        return legacy;
+      }
       if (waited >= (silent.length ? o.waitForBusyMs : o.waitForOwnerMs)) return null;
       await env2.sleep(o.retryMs);
     }
