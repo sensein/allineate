@@ -1,0 +1,272 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/sensein/allineate/blob/main/packages/annotate/schema/project-1.schema.json",
+  "title": "hwseg.project 1.x: project.json, the manifest of an allineate project file",
+  "description": "The manifest of a project file (a ZIP; docs/project/SCHEMA.md). Unknown keys are allowed everywhere so that files of a newer minor version stay readable. Cross-references (each run:<n> layer source names a run that names the layer back) and the label documents' contents are checked by the readers (packages/annotate/src/project.ts, src/hwseg/project.py), not by this schema.",
+  "type": "object",
+  "required": ["schema", "schema_version", "created", "created_by", "view", "sources", "model_runs", "labels", "editor_code"],
+  "properties": {
+    "schema": {
+      "const": "hwseg.project"
+    },
+    "schema_version": {
+      "description": "Semantic version. Readers accept every 1.x version and refuse other majors (0.x JSON drafts are migrated).",
+      "type": "string",
+      "pattern": "^1\\.\\d+\\.\\d+$"
+    },
+    "created": {
+      "description": "When the file was saved (ISO 8601). Self-asserted by the saving page or script.",
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:?\\d{2})?)?$"
+    },
+    "created_by": {
+      "description": "Who saved it. Self-asserted (no signature); null when names were left out.",
+      "type": ["string", "null"],
+      "maxLength": 200
+    },
+    "app": {
+      "description": "What wrote the file.",
+      "type": ["object", "null"],
+      "required": ["name"],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      }
+    },
+    "title": {
+      "type": "string",
+      "maxLength": 500
+    },
+    "view": {
+      "type": "object",
+      "required": ["ui", "neuroglancer"],
+      "properties": {
+        "ui": {
+          "description": "The sidebar's state, the same object shared links carry as `ui` (stain, subject, sample, session, mode, strip, model, ..., and `ch`, the channel manager's state).",
+          "type": "object"
+        },
+        "neuroglancer": {
+          "description": "The Neuroglancer state without the tracing module's layers. A model-run layer's source (or source.url) is run:<n>, an index into model_runs.",
+          "type": "object",
+          "properties": {
+            "layers": {
+              "type": "array",
+              "maxItems": 100,
+              "items": {
+                "type": "object",
+                "required": ["name", "type"],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "sources": {
+      "description": "The data the view reads: DANDI zarrs (with subject, stain, sample, session and strip when known).",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "anyOf": [
+          {
+            "required": ["zarr"]
+          },
+          {
+            "required": ["url"]
+          },
+          {
+            "required": ["asset"]
+          }
+        ],
+        "properties": {
+          "zarr": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "url": {
+            "type": "string"
+          },
+          "asset": {
+            "type": "string"
+          },
+          "dandiset": {
+            "type": "string"
+          },
+          "layers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "model_runs": {
+      "description": "Run parameters of the segmentation layers (the objects core's SegmentationStore encodes in virtual/seg URLs), so loading recomputes them; Python code is its own entry.",
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "required": ["layer", "params", "code"],
+        "properties": {
+          "layer": {
+            "description": "The view layer this run backs, or null (provenance only).",
+            "type": ["string", "null"],
+            "minLength": 1
+          },
+          "params": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string"
+              }
+            },
+            "not": {
+              "required": ["code"]
+            }
+          },
+          "code": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/code"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "code_stripped": {
+            "type": "boolean"
+          }
+        },
+        "allOf": [
+          {
+            "description": "A Python run that backs a layer carries its code.",
+            "if": {
+              "required": ["layer", "params"],
+              "properties": {
+                "layer": {
+                  "type": "string"
+                },
+                "params": {
+                  "required": ["kind"],
+                  "properties": {
+                    "kind": {
+                      "const": "py"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "code": {
+                  "$ref": "#/$defs/code"
+                }
+              }
+            }
+          },
+          {
+            "description": "A run saved without its code backs no layer.",
+            "if": {
+              "required": ["code_stripped"],
+              "properties": {
+                "code_stripped": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "layer": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "description": "A run that backs a layer names its kind.",
+            "if": {
+              "required": ["layer"],
+              "properties": {
+                "layer": {
+                  "type": "string"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "params": {
+                  "required": ["kind"]
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "labels": {
+      "description": "Label documents (hwseg.labels 1.x, docs/labels/SCHEMA.md) stored at labels/<name>/document.json, with each chunk in labels/<name>/chunks/<set>/<array>/<key>. The viewer's tracing labels are named trace.",
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "required": ["name", "entry"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$"
+          },
+          "entry": {
+            "type": "string",
+            "pattern": "^labels/[A-Za-z0-9_-]{1,64}/document\\.json$"
+          }
+        }
+      }
+    },
+    "editor_code": {
+      "description": "The Python editor's code, if the person chose to save it. Never run on load.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/code"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "code": {
+      "description": "Python code stored as its own entry, with its SHA-256 (lowercase hex) and size in bytes.",
+      "type": "object",
+      "required": ["entry", "sha256", "bytes"],
+      "properties": {
+        "entry": {
+          "type": "string",
+          "pattern": "^code/[A-Za-z0-9_-]{1,64}\\.py$"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1048576
+        }
+      }
+    }
+  }
+}

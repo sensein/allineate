@@ -1,0 +1,15 @@
+{
+ "sub": "MITU01",
+ "stain": "YO",
+ "sample": "90",
+ "session": "20210919h18m20s55",
+ "mode": "slab",
+ "strip": "209597b8-a433-4411-8697-ec99138fc7f6",
+ "seams": false,
+ "alpha": "55",
+ "model": "hier_regions",
+ "exp": false,
+ "depth": "9",
+ "diam": "10",
+ "auto": false
+}
