@@ -1090,10 +1090,15 @@ def _object_tasks(doc: LabelDocument) -> set[str]:
         t = annotation_task(a, doc)
         if t is not None and TASKS[t][0] == "instance":
             out.add(t)
-        for task, (kind, _) in TASKS.items():
-            if kind == "instance" and a.cls in _foreground_ids(task):
-                out.add(task)
+        if _object_task_of_class(a.cls) is not None:
+            out.add(_object_task_of_class(a.cls))
     return out
+
+
+def _object_task_of_class(cls: int) -> str | None:
+    """The instance task whose foreground holds ``cls`` (nucleus_soma -> cells), or None."""
+    tasks = [t for t, (kind, _) in TASKS.items() if kind == "instance" and cls in _foreground_ids(t)]
+    return tasks[0] if len(tasks) == 1 else None
 
 
 def _remap(arr: SparseLabelArray, lut: np.ndarray) -> SparseLabelArray:
@@ -1193,7 +1198,7 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
             author_sets.setdefault(task, {})[a.author] = new_name
         for aid in sorted(src.annotations):
             an = copy.deepcopy(src.annotations[aid])
-            t = annotation_task(an, src)
+            t = annotation_task(an, src) or _object_task_of_class(an.cls)
             if task_filter is not None and t is not None and t not in task_filter:
                 continue
             an.id = f"{a.author}/{aid}"
@@ -1560,7 +1565,7 @@ def _accept_objects(result, task, reviewer, decisions, base, require_decided, da
     recs = _Records(result, task, reviewer, base, date)
     acc = doc.add_label_set(task, task, doc.label_sets[candidate_set_name(task)].labels.chunks)
     counts = {"rule": 0, "chose": 0, "rejected": 0}
-    undecided = 0
+    undecided = overlap = 0
     for cid, c in clusters.items():
         d = chosen.get(cid)
         if d is None:
@@ -1594,6 +1599,7 @@ def _accept_objects(result, task, reviewer, decisions, base, require_decided, da
         if kind == "mask":
             region, mk = _voxels_region(geom["voxels"], doc.volume.shape)
             free = mk & (acc.labels.get(region) == 0)
+            overlap += int(mk.sum() - free.sum())  # voxels already taken by an earlier accepted object
             if free.any():
                 doc.add_instance(task, region, cls, pid, free)
         elif kind == "point":
@@ -1613,7 +1619,7 @@ def _accept_objects(result, task, reviewer, decisions, base, require_decided, da
         raise SchemaError(errs)
     return {"task": task, "set": task, "reviewer": reviewer, "self_review": base["self_review"],
             "accept": base.get("accept"), "decisions": len(decisions), "undecided_clusters": undecided,
-            "objects_by_method": counts}
+            "objects_by_method": counts, "overlap_voxels": overlap}
 
 
 # ----------------------------------------------------------------------------------------- crop to a bank view (9.1)
@@ -1623,8 +1629,9 @@ def crop_to_view(doc: LabelDocument, view: VolumeRef, *, doc_id: str | None = No
     """A new document on ``view``'s grid (for example a snapshot-bank view, with its ``snapshot_id``) holding the labels
     of ``doc`` inside it: label sets resampled by nearest neighbor (the same voxels when the grids align), the
     annotations that intersect the view, instance table entries still present or linked, and the provenance table.
-    Version and history are not copied: the result is a new derived document."""
-    out = resample_document(doc, view, doc_id=doc_id)
+    Version and history are not copied: the result is a new derived document (``doc_id`` default:
+    ``<doc_id>-crop``)."""
+    out = resample_document(doc, view, doc_id=doc_id or f"{doc.doc_id}-crop")
     out.version, out.history = None, []
     org, vs, shp = _vol_arrays(view)
     lo, hi = org, org + vs * shp

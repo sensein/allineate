@@ -195,6 +195,10 @@ def test_several_sets_of_one_task_need_a_choice():
 def test_tasks_filter():
     res = M.merge_documents(three_authors(), merged_by="dave", date=DATE, tasks=["cells"])
     assert sorted(res.doc.label_sets) == ["cells__alice", "cells__bob", "cells__candidate", "cells__carol"]
+    assert sorted(res.doc.annotations) == ["alice/p1", "bob/p1", "candidate/cells/point-0001", "carol/p1"]
+    res = M.merge_documents(three_authors(), merged_by="dave", date=DATE, tasks=["regions"])
+    assert sorted(res.doc.label_sets) == ["regions__alice", "regions__bob", "regions__candidate", "regions__carol"]
+    assert res.doc.annotations == {}  # the cell points belong to the cells task
     with pytest.raises(M.MergeError, match="unknown tasks"):
         M.merge_documents(three_authors(), merged_by="dave", tasks=["nuclei"])
 
@@ -366,6 +370,7 @@ def test_accept_objects(merged):
     doc = merged.doc
     s = M.accept(merged, "cells", reviewer="erin", date=DATE, accept_hash="h")
     assert s["objects_by_method"] == {"rule": 2, "chose": 0, "rejected": 0} and s["undecided_clusters"] == 0
+    assert s["overlap_voxels"] == 0
     acc = doc.label_sets["cells"]
     assert [v["class"] for v in acc.instances.values()] == [C("nucleus_soma")]
     point_cluster = next(c for c in merged.clusters["cells"] if c.kind == "point")
@@ -450,6 +455,7 @@ def test_crop_to_view_copies_labels_inside_the_view():
 def test_crop_to_view_refuses_another_asset():
     with pytest.raises(M.MergeError, match="different assets"):
         M.crop_to_view(big_doc(), L.VolumeRef((4, 16, 16), (4.0, 2.0, 2.0), asset="other"))
+    assert M.crop_to_view(big_doc(), L.VolumeRef((4, 16, 16), (4.0, 2.0, 2.0), asset=ASSET)).doc_id == "adhoc-crop"
 
 
 def test_crop_a_merged_document_to_the_bank_view():
