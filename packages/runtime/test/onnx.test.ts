@@ -380,7 +380,7 @@ describe('OnnxBackend (tiny network, onnxruntime-web WASM in node)', () => {
     expect(norm.level).toBe(2); // the synthetic pyramid's coarsest level (< 5)
     expect(norm.center).toBeGreaterThan(4.5);
     expect(r.nUsed).toBe(9);
-    // the expected output of the centre tile, computed in JS on the same normalized, padded input
+    // the expected output of the center tile, computed in JS on the same normalized, padded input
     const t = planTiles(job.box, { core: 40, halo: 8, bounds: [160, 200] })[0];
     const vol = new SyntheticVolume(SYN);
     const [Y0, Y1, X0, X1] = t!.read;

@@ -136,7 +136,7 @@ export function gaussianFilter3(
   return cur;
 }
 
-/** Otsu threshold over a 256-bin histogram (hwseg.snapshot.otsu): the centre of the bin that maximizes the between-class variance. */
+/** Otsu threshold over a 256-bin histogram (hwseg.snapshot.otsu): the center of the bin that maximizes the between-class variance. */
 export function otsu(x: ArrayLike<number>, bins = 256): number {
   const n = x.length;
   if (!n) return 0;
@@ -194,7 +194,7 @@ export const STATS_SIGMA_UM = 100;
 
 /**
  * The U-Net's per-acquisition intensity reference from one coarse level (log(I+1), z y x): Otsu threshold of the volume
- * smoothed at 100 um (voxels with data only), then centre = median and scale = half the 16-84 percentile range (floor 0.1) of
+ * smoothed at 100 um (voxels with data only), then center = median and scale = half the 16-84 percentile range (floor 0.1) of
  * the smoothed voxels above it. Training computed the same from the acquisition's bank views at levels >= 5.
  */
 export function acquisitionStats(
@@ -419,7 +419,7 @@ export function watershedIft(input: Uint16Array, markers: Int32Array, dims: read
  * scipy's watershed_ift (watershedIft, exact) on cost = round((1 - clip(dist)) * 65000) with the background as a marker
  * of its own, which floods too: foreground voxels it wins end up unlabelled, as in the reference; objects under
  * min_volume_um3 are dropped and the rest renumbered 1..n in seed order. Costs and thresholds are computed in float32 with
- * numpy's rounding, as hwseg does. `objs`: centre and half-extent (voxels) of each object, in the array's coordinates.
+ * numpy's rounding, as hwseg does. `objs`: center and half-extent (voxels) of each object, in the array's coordinates.
  */
 export function decodeInstances(
   prob: Float32Array,
