@@ -527,6 +527,8 @@ def test_train_unet_end_to_end_and_resume(ybank, tmp_path):
         for k in ("mcc", "pr_auc", "pr_auc_floor", "pr_auc_lift", "per_level_n_views", "ci95"):
             assert k in e["dense"]["tissue"], k
         assert set(e["ci95"]) >= {"balanced_accuracy", "mcc", "macro_pr_auc"}            # cls head, view bootstrap
+        tile = e["consistency"]["tile"]
+        assert tile["n_tiles"] > 0 and 0 <= tile["tissue_dice"] <= 1 and tile["tissue_prob_mean_abs_diff"] >= 0
         assert set(e["consistency"]["contrast"]["per_perturbation"]) >= {"gamma_0.6", "shift_+1", "bias_0.3"}
         assert e["consistency"]["scale"]["per_level_pair"]
     # interrupted and resumed run ends with the same weights (instance norm, CPU)
@@ -553,6 +555,7 @@ def test_train_batch_norm_in_log_units_and_reevaluate(ybank, tmp_path):
     rdir = C.run_dir(cfg)
     ev = json.loads((rdir / "eval.json").read_text())["splits"]["heldout_slab"]
     assert "learned invariance" in ev["consistency"]["contrast"]["note"]
+    assert ev["consistency"]["tile"]["n_tiles"] > 0
     again = R.reevaluate(rdir, log=lambda *a: None)
     assert again["config_hash"] == C.config_hash(cfg) and again["step"] == 4
     re = again["splits"]["heldout_slab"]

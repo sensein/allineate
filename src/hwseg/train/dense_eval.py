@@ -10,7 +10,8 @@ Nothing here is accuracy. There are no human labels yet, so:
 - ``consistency`` needs no labels at all: (1) contrast consistency, the agreement of predictions on a view with
   predictions on the same view after monotone intensity maps, a bias field and noise; (2) scale consistency, the
   agreement of predictions for the same physical region seen at pyramid levels L and L+1 (every bank centre is
-  stored at levels 0-6): tissue Dice and tissue-fraction difference, and the ratio of nuclei densities."""
+  stored at levels 0-6): tissue Dice and tissue-fraction difference, and the ratio of nuclei densities; (3) tile
+  consistency, the agreement of predictions on 16 x 64 x 64 tiles with the prediction on the whole view."""
 from __future__ import annotations
 
 import numpy as np
@@ -328,9 +329,45 @@ def scale_consistency(net, ds, device, amp=None, max_pairs=60):
             "medians of (density at L+1) / (density at L): 1 is consistent. The rule's own ratio is given for reference."}
 
 
+def tile_consistency(net, ds, device, amp=None, max_views=40, tile=(16, 64, 64)):
+    """Predictions on a whole view against predictions on its non-overlapping tiles (no labels), as a browser runs
+    tiles: per tile, tissue Dice and mean abs difference of P(tissue), and nuclei foreground Dice, between the tile's
+    own prediction and the whole view's prediction on the same voxels. Dice 1 and difference 0 mean the prediction does
+    not depend on what else is in the input."""
+    import itertools
+    idx = pick(ds, max_views)
+    td, mad, nd = [], [], []
+    for j in idx:
+        x, arrays, weights, sp = ds.full_view(j)
+        if any(n % t for n, t in zip(x.shape, tile)) or tuple(x.shape) == tuple(tile):
+            continue
+        full = predict(net, x, sp, device, amp)
+        m = arrays["present"] > 0 if "present" in arrays else np.ones(x.shape, bool)
+        for corner in itertools.product(*[range(0, n, t) for n, t in zip(x.shape, tile)]):
+            sl = tuple(slice(c, c + t) for c, t in zip(corner, tile))
+            mm = m[sl]
+            if not mm.any():
+                continue
+            p = predict(net, x[sl], sp, device, amp)
+            if "tissue" in p:
+                td.append(_dice(full["tissue"][sl][mm] > 0.5, p["tissue"][mm] > 0.5))
+                mad.append(float(np.abs(full["tissue"][sl][mm] - p["tissue"][mm]).mean()))
+            if "nuc_fg" in p and weights.get("w_nuc", 0) > 0:
+                nd.append(_dice(full["nuc_fg"][sl][mm] > 0.5, p["nuc_fg"][mm] > 0.5))
+    return {"tile": list(tile), "n_views": len(idx), "n_tiles": len(td),
+            "tissue_dice": float(np.mean(td)) if td else None,
+            "tissue_dice_p10": float(np.percentile(td, 10)) if td else None,
+            "tissue_prob_mean_abs_diff": float(np.mean(mad)) if mad else None,
+            "nuclei_fg_dice": float(np.mean(nd)) if nd else None, "n_nuclei_tiles": len(nd),
+            "note": "tile prediction vs whole-view prediction on the same voxels (no labels); with instance norm the "
+                    "tile's own statistics normalise it, with batch norm only the receptive field and padding differ"}
+
+
 def report(net, ds, device, amp=None, max_views=0):
     """Dense and consistency sections of eval.json. ``max_views`` (train.max_eval_rows) caps every part; 0 means all
-    views for the rule comparison, 40 views for contrast consistency and 60 level pairs for scale consistency."""
+    views for the rule comparison, 40 views for contrast and tile consistency and 60 level pairs for scale
+    consistency."""
     return {"dense": evaluate_dense(net, ds, device, amp, max_views),
             "consistency": {"contrast": contrast_consistency(net, ds, device, amp, max_views or 40),
-                            "scale": scale_consistency(net, ds, device, amp, max_views or 60)}}
+                            "scale": scale_consistency(net, ds, device, amp, max_views or 60),
+                            "tile": tile_consistency(net, ds, device, amp, max_views or 40)}}
