@@ -112,7 +112,7 @@ def test_config_switches_model_section_and_builds(tmp_path):
                                "data.dense=[tissue, nuclei]"])
     assert cfg["model"] == {"name": "unet3d", "width": 4, "depth": 5, "max_width": 256, "spacing_input": False,
                             "heads": ["cls", "tissue", "nuclei"], "strides": [], "norm": "instance",
-                            "kernel_z": 3}  # no tiny3d keys
+                            "kernel_z": 3, **C.ARCH_DEFAULTS}     # no tiny3d keys; issue #13's arch keys at defaults
     net = MD.build(cfg, 7)
     assert isinstance(net, MD.UNet3D) and net.strides == [(2, 2, 2), (2, 2, 2), (1, 2, 2), (1, 2, 2)]
     with pytest.raises(C.ConfigError, match="unknown"):
