@@ -1,0 +1,781 @@
+"""Project files (issue #22): read and write the ZIP the viewer saves, so analysis code can use a session's labels, outlines,
+model-run parameters and view, and scripts can make project files the viewer opens.
+
+Format: ``docs/project/SCHEMA.md`` (JSON Schema: ``packages/annotate/schema/project-1.schema.json``). In short, a ZIP with
+
+* ``project.json``: the manifest (``schema`` = ``hwseg.project``, ``schema_version`` 1.x): who and when (self-asserted),
+  the view (sidebar state + Neuroglancer state, model-run layers as ``run:<n>``), data sources, model runs, label
+  documents, Python code references;
+* ``labels/<name>/document.json``: a label document (:mod:`hwseg.labels`, ``docs/labels/SCHEMA.md``) whose chunks are
+  separate entries ``labels/<name>/chunks/<set>/<array>/<i.j.k>`` (each one zlib stream: the bytes the JSON form holds in
+  base64);
+* ``code/*.py``: Python code with its SHA-256 in the manifest. Nothing here runs it.
+
+The same rules as the browser reader (``packages/annotate/src/project.ts``) apply: size, entry-count and compression caps,
+safe entry names, exact chunk sizes and hashes, code hashes, refusal of newer major versions, migration of the 0.x
+single-JSON draft (:func:`hwseg.labels.to_project`). Only numpy (through :mod:`hwseg.labels`) and the standard library.
+
+Example::
+
+    from hwseg import project
+    p = project.read("session.allineate.zip")
+    doc = p.labels["trace"]                       # a hwseg.labels.LabelDocument
+    classes, prov = doc.class_and_prov("regions")
+    for run in p.model_runs: print(run["layer"], run["params"]["kind"])
+    project.write("out.allineate.zip", labels={"pseudo": doc2}, view=p.view, created_by="script")
+"""
+from __future__ import annotations
+
+import base64
+import copy
+import datetime as _dt
+import hashlib
+import io
+import json
+import math
+import os
+import re
+import sys
+import zipfile
+import zlib
+from dataclasses import dataclass, field
+from typing import Any
+
+from . import labels as L
+
+SCHEMA = "hwseg.project"
+SCHEMA_VERSION = "1.0.0"
+MANIFEST = "project.json"
+SUFFIX = ".allineate.zip"
+
+LIMITS = {
+    "file_bytes": 512 << 20, "entries": 50000, "entry_bytes": 256 << 20, "total_bytes": 1 << 30, "ratio": 1000,
+    "json_bytes": 64 << 20, "label_bytes": 2 ** 31, "label_docs": 16, "annotations_per_doc": 200000,
+    "code_bytes": 1 << 20, "runs": 64, "layers": 100, "view_annotations": 200000,
+}
+TRACE_PREFIX, TRACE_OUTLINES = "trace: ", "trace outlines"
+
+_SEMVER = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
+_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$")
+_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+_NAME = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_CODE_ENTRY = re.compile(r"^code/[A-Za-z0-9_-]{1,64}\.py$")
+_CHUNK_KEY = re.compile(r"^\d+\.\d+\.\d+$")
+_RUN_REF = re.compile(r"^run:(\d+)$")
+_SEG_URL = re.compile(r"virtual/seg/([A-Za-z0-9_-]+)")
+_BYTES = {"uint8": 1, "uint16": 2, "uint32": 4}
+
+
+class ProjectError(ValueError):
+    """A file that is not a valid project file (the message lists what is wrong)."""
+
+    def __init__(self, errors: list[str] | str):
+        self.errors = [errors] if isinstance(errors, str) else list(errors)
+        super().__init__("; ".join(self.errors[:8]) + (f"; ... ({len(self.errors) - 8} more)" if len(self.errors) > 8 else ""))
+
+
+def _version(v) -> tuple[int, int, int] | None:
+    m = _SEMVER.match(v) if isinstance(v, str) else None
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def safe_entry_name(name: str) -> bool:
+    """Relative paths of [A-Za-z0-9._-] segments, no '.' or '..' segment (the browser reader's rule)."""
+    if not name or len(name) > 255 or name.startswith("/") or name.endswith("/"):
+        return False
+    return all(re.match(r"^[A-Za-z0-9._-]+$", s) and s not in (".", "..") for s in name.split("/"))
+
+
+def _chunk_entry(doc: str, s: str, array: str, key: str) -> str:
+    return f"labels/{doc}/chunks/{s}/{array}/{key}"
+
+
+def _chunk_bytes(a: dict, key: str) -> int:
+    idx = [int(x) for x in key.split(".")]
+    n = _BYTES.get(a["dtype"], 1)
+    for i in range(3):
+        n *= min(a["chunks"][i], a["shape"][i] - idx[i] * a["chunks"][i])
+    return n
+
+
+def _layer_url(layer: dict) -> str | None:
+    s = layer.get("source")
+    s = s[0] if isinstance(s, list) and s else s
+    if isinstance(s, str):
+        return s
+    if isinstance(s, dict) and isinstance(s.get("url"), str):
+        return s["url"]
+    return None
+
+
+def _with_url(layer: dict, url: str) -> dict:
+    out = dict(layer)
+    s = layer.get("source")
+    if isinstance(s, list) and s:
+        out["source"] = [dict(s[0], url=url) if isinstance(s[0], dict) else url, *s[1:]]
+    elif isinstance(s, dict):
+        out["source"] = dict(s, url=url)
+    else:
+        out["source"] = url
+    return out
+
+
+def encode_params(params: dict) -> str:
+    """Run parameters -> segmentation volume id (base64url of the JSON, no padding), as core's encodeParams."""
+    raw = json.dumps(params, separators=(",", ":"), ensure_ascii=False).encode()
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+def decode_params(vid: str) -> dict:
+    """Segmentation volume id (without its ``.stamp``) -> run parameters."""
+    vid = vid.split(".")[0]
+    return json.loads(base64.urlsafe_b64decode(vid + "=" * (-len(vid) % 4)).decode())
+
+
+def run_params_of(url: str | None) -> dict | None:
+    """Run parameters of a ``virtual/seg/<id>`` layer source, or None."""
+    m = _SEG_URL.search(url or "")
+    if not m:
+        return None
+    try:
+        p = decode_params(m.group(1))
+    except (ValueError, UnicodeDecodeError):
+        return None
+    return p if isinstance(p, dict) and isinstance(p.get("kind"), str) else None
+
+
+# --------------------------------------------------------------------------------------------- validation
+
+
+def _code_ref_errors(c: Any, where: str) -> list[str]:
+    if not isinstance(c, dict):
+        return [f"{where}: {{entry, sha256, bytes}} required"]
+    e = []
+    if not (isinstance(c.get("entry"), str) and _CODE_ENTRY.match(c["entry"])):
+        e.append(f"{where}.entry: a code/<name>.py entry required")
+    if not (isinstance(c.get("sha256"), str) and _HEX64.match(c["sha256"])):
+        e.append(f"{where}.sha256: 64 lowercase hex digits required")
+    b = c.get("bytes")
+    if not (isinstance(b, int) and not isinstance(b, bool) and 0 <= b <= LIMITS["code_bytes"]):
+        e.append(f"{where}.bytes: an integer from 0 to {LIMITS['code_bytes']} required")
+    return e
+
+
+def validate_manifest(m: Any) -> list[str]:
+    """Structural validation of ``project.json`` (version 1.x); the same rules as the browser's ``validateManifest``."""
+    if not isinstance(m, dict):
+        return ["project.json: an object required"]
+    e: list[str] = []
+    if m.get("schema") != SCHEMA:
+        e.append(f"schema: {SCHEMA!r} required")
+    v = _version(m.get("schema_version"))
+    if v is None:
+        e.append("schema_version: MAJOR.MINOR.PATCH required")
+    elif v[0] != 1:
+        e.append(f"schema_version: {m.get('schema_version')} is not a 1.x version (this reader reads {SCHEMA_VERSION})")
+    if not (isinstance(m.get("created"), str) and _DATE.match(m["created"])):
+        e.append("created: an ISO 8601 date or date-time required")
+    cb = m.get("created_by", 0)                   # missing: an error, as null must be written out
+    if cb is not None and not (isinstance(cb, str) and len(cb) <= 200):
+        e.append("created_by: a string (<= 200 characters) or null required")
+    app = m.get("app")
+    if app is not None and not (isinstance(app, dict) and isinstance(app.get("name"), str)):
+        e.append("app: {name, url?} or null required")
+    if "title" in m and not (isinstance(m["title"], str) and len(m["title"]) <= 500):
+        e.append("title: a string (<= 500 characters) required")
+    runs, run_layers = m.get("model_runs"), {}
+    if not isinstance(runs, list):
+        e.append("model_runs: a list required")
+    else:
+        if len(runs) > LIMITS["runs"]:
+            e.append(f"model_runs: {len(runs)} runs (limit {LIMITS['runs']})")
+        for i, r in enumerate(runs):
+            w = f"model_runs[{i}]"
+            if not isinstance(r, dict):
+                e.append(f"{w}: an object required")
+                continue
+            layer = r.get("layer", 0)                 # missing: an error (null means a run without a layer)
+            if layer is not None and not (isinstance(layer, str) and layer):
+                e.append(f"{w}.layer: a layer name or null required")
+            params = r.get("params")
+            if not isinstance(params, dict):
+                e.append(f"{w}.params: an object required")
+            else:
+                if layer is not None and not isinstance(params.get("kind"), str):
+                    e.append(f"{w}.params.kind: a string required for a run that backs a layer")
+                if "code" in params:
+                    e.append(f"{w}.params.code: Python code is stored as its own entry (model_runs[].code), not in the parameters")
+            if "code" not in r:
+                e.append(f"{w}.code: required (null when there is none)")
+            elif r["code"] is not None:
+                e += _code_ref_errors(r["code"], f"{w}.code")
+            if "code_stripped" in r and not isinstance(r["code_stripped"], bool):
+                e.append(f"{w}.code_stripped: true or false required")
+            if r.get("code_stripped") and layer is not None:
+                e.append(f"{w}: a run saved without its code backs no layer (layer: null)")
+            if isinstance(params, dict) and params.get("kind") == "py" and layer is not None and r.get("code") is None:
+                e.append(f"{w}: a Python run that backs a layer needs its code")
+            run_layers[i] = layer if isinstance(layer, str) else None
+    view = m.get("view")
+    if not (isinstance(view, dict) and isinstance(view.get("ui"), dict) and isinstance(view.get("neuroglancer"), dict)):
+        e.append("view: {ui: object, neuroglancer: object} required")
+    else:
+        layers = view["neuroglancer"].get("layers")
+        if layers is not None and not isinstance(layers, list):
+            e.append("view.neuroglancer.layers: a list required")
+        elif isinstance(layers, list):
+            if len(layers) > LIMITS["layers"]:
+                e.append(f"view.neuroglancer.layers: {len(layers)} layers (limit {LIMITS['layers']})")
+            names, used, n_ann = set(), set(), 0
+            for i, lay in enumerate(layers):
+                w = f"view.neuroglancer.layers[{i}]"
+                if not (isinstance(lay, dict) and isinstance(lay.get("name"), str) and isinstance(lay.get("type"), str)):
+                    e.append(f"{w}: {{name, type}} required")
+                    continue
+                if lay["name"] in names:
+                    e.append(f"{w}: duplicate layer name {lay['name']!r}")
+                names.add(lay["name"])
+                if isinstance(lay.get("annotations"), list):
+                    n_ann += len(lay["annotations"])
+                url = _layer_url(lay)
+                ref = _RUN_REF.match(url) if url else None
+                if ref:
+                    k = int(ref.group(1))
+                    if k not in run_layers:
+                        e.append(f"{w}: source run:{k} names no model run")
+                    elif run_layers[k] != lay["name"]:
+                        e.append(f"{w}: source run:{k} belongs to layer {run_layers[k]!r}")
+                    else:
+                        used.add(k)
+                elif url and "virtual/seg/" in url:
+                    e.append(f"{w}: a model-run layer must reference model_runs (source run:<n>), not a virtual/seg URL")
+            if n_ann > LIMITS["view_annotations"]:
+                e.append(f"view: {n_ann} annotations (limit {LIMITS['view_annotations']})")
+            for k, name in run_layers.items():
+                if name is not None and k not in used:
+                    e.append(f"model_runs[{k}].layer: no view layer {name!r} with source run:{k}")
+        else:
+            for k, name in run_layers.items():
+                if name is not None:
+                    e.append(f"model_runs[{k}].layer: the view has no layers")
+    srcs = m.get("sources")
+    if not isinstance(srcs, list):
+        e.append("sources: a list required")
+    else:
+        for i, s in enumerate(srcs):
+            w = f"sources[{i}]"
+            if not isinstance(s, dict):
+                e.append(f"{w}: an object required")
+                continue
+            if not any(isinstance(s.get(k), str) for k in ("zarr", "url", "asset")):
+                e.append(f"{w}: one of zarr, url, asset required")
+            if "zarr" in s and not (isinstance(s["zarr"], str) and _UUID.match(s["zarr"])):
+                e.append(f"{w}.zarr: a DANDI zarr id (UUID) required")
+            if "layers" in s and not (isinstance(s["layers"], list) and all(isinstance(x, str) for x in s["layers"])):
+                e.append(f"{w}.layers: a list of layer names required")
+    labs = m.get("labels")
+    if not isinstance(labs, list):
+        e.append("labels: a list required")
+    else:
+        if len(labs) > LIMITS["label_docs"]:
+            e.append(f"labels: {len(labs)} documents (limit {LIMITS['label_docs']})")
+        seen = set()
+        for i, r in enumerate(labs):
+            w = f"labels[{i}]"
+            if not (isinstance(r, dict) and isinstance(r.get("name"), str) and _NAME.match(r["name"])):
+                e.append(f"{w}.name: [A-Za-z0-9_-]{{1,64}} required")
+                continue
+            if r["name"] in seen:
+                e.append(f"{w}.name: duplicate {r['name']}")
+            seen.add(r["name"])
+            if r.get("entry") != f"labels/{r['name']}/document.json":
+                e.append(f"{w}.entry: labels/{r['name']}/document.json required")
+    if "editor_code" not in m:
+        e.append("editor_code: required (null when there is none)")
+    elif m["editor_code"] is not None:
+        e += _code_ref_errors(m["editor_code"], "editor_code")
+    return e
+
+
+def _label_doc_errors(d: Any, name: str, form: str) -> list[str]:
+    """Structural checks of a label document inside a project (chunks ``inline`` or as ``entries``); hwseg.labels does the rest."""
+    where = f"labels[{name}]"
+    if not isinstance(d, dict):
+        return [f"{where}: an object required"]
+    e = []
+    if d.get("schema") != L.SCHEMA:
+        e.append(f"{where}.schema: {L.SCHEMA!r} required")
+    v = _version(d.get("schema_version"))
+    if v is None or v[0] != _version(L.SCHEMA_VERSION)[0]:
+        e.append(f"{where}.schema_version: a {L.SCHEMA_VERSION.split('.')[0]}.x version required")
+    shape = (d.get("volume") or {}).get("shape") if isinstance(d.get("volume"), dict) else None
+    if not (isinstance(shape, list) and len(shape) == 3 and all(isinstance(s, int) and s > 0 for s in shape)):
+        e.append(f"{where}.volume.shape: three positive integers required")
+        shape = None
+    anns = d.get("annotations")
+    if isinstance(anns, list) and len(anns) > LIMITS["annotations_per_doc"]:
+        e.append(f"{where}.annotations: {len(anns)} (limit {LIMITS['annotations_per_doc']})")
+    sets = d.get("label_sets")
+    if not isinstance(sets, dict):
+        return e + [f"{where}.label_sets: an object required"]
+    for sname, s in sets.items():
+        w = f"{where}.label_sets[{sname}]"
+        if not _NAME.match(sname):
+            e.append(f"{w}: invalid name")
+        if not isinstance(s, dict) or s.get("kind") not in ("semantic", "instance"):
+            e.append(f"{w}.kind: semantic or instance required")
+            continue
+        arrays = [("labels", "uint8"), ("prov", "uint16")] if s["kind"] == "semantic" else [("labels", "uint32")]
+        for an, dtype in arrays:
+            a, wa = s.get(an), f"{w}.{an}"
+            if not isinstance(a, dict):
+                e.append(f"{wa}: an array object required")
+                continue
+            if a.get("dtype") != dtype:
+                e.append(f"{wa}.dtype: {dtype} required")
+            if shape is not None and a.get("shape") != shape:
+                e.append(f"{wa}.shape: must equal volume.shape {shape}")
+            chunks = a.get("chunks")
+            if not (isinstance(chunks, list) and len(chunks) == 3 and all(isinstance(c, int) and c > 0 for c in chunks)):
+                e.append(f"{wa}.chunks: three positive integers required")
+                chunks = None
+            want = "zlib+base64" if form == "inline" else "zlib"
+            if a.get("encoding") != want:
+                e.append(f"{wa}.encoding: {want} required")
+            data = a.get("data")
+            if not isinstance(data, dict):
+                e.append(f"{wa}.data: an object required")
+                continue
+            for k, rec in data.items():
+                if not _CHUNK_KEY.match(k) or (shape and chunks and any(
+                        int(p) >= math.ceil(shape[i] / chunks[i]) for i, p in enumerate(k.split(".")))):
+                    e.append(f"{wa}.data[{k}]: chunk key outside the chunk grid")
+                if not (isinstance(rec, dict) and isinstance(rec.get("sha256"), str) and _HEX64.match(rec["sha256"])):
+                    e.append(f"{wa}.data[{k}].sha256: 64 lowercase hex digits required")
+                elif form == "inline" and not isinstance(rec.get("data"), str):
+                    e.append(f"{wa}.data[{k}]: data (base64) required")
+                elif form == "entries" and rec.get("file") != _chunk_entry(name, sname, an, k):
+                    e.append(f"{wa}.data[{k}]: file (its chunk entry) required")
+    return e
+
+
+# --------------------------------------------------------------------------------------------- the project
+
+
+@dataclass
+class Project:
+    """A project read from a file. ``labels``: name -> :class:`hwseg.labels.LabelDocument` (``"trace"``: the viewer's
+    tracing labels); ``code``: entry -> text (never run here); ``label_json``: name -> the document in JSON form."""
+
+    manifest: dict
+    labels: dict[str, L.LabelDocument] = field(default_factory=dict)
+    code: dict[str, str] = field(default_factory=dict)
+    label_json: dict[str, dict] = field(default_factory=dict)
+    warnings: list[str] = field(default_factory=list)
+
+    @property
+    def view(self) -> dict:
+        return self.manifest["view"]
+
+    @property
+    def model_runs(self) -> list[dict]:
+        return self.manifest["model_runs"]
+
+    @property
+    def sources(self) -> list[dict]:
+        return self.manifest["sources"]
+
+    @property
+    def created(self) -> str:
+        """When the file says it was saved (self-asserted)."""
+        return self.manifest["created"]
+
+    @property
+    def created_by(self) -> str | None:
+        """Who the file says saved it (self-asserted, not verified)."""
+        return self.manifest["created_by"]
+
+    def run_params(self, i: int, *, with_code: bool = True) -> dict:
+        """Parameters of model run ``i`` as the viewer encodes them in a layer URL (Python code put back when present)."""
+        r = self.model_runs[i]
+        p = copy.deepcopy(r["params"])
+        if with_code and r.get("code"):
+            p["code"] = self.code[r["code"]["entry"]]
+        return p
+
+    def neuroglancer_state(self, base: str = "https://sensein.group/allineate/", stamp: str = "p") -> dict:
+        """The Neuroglancer state with model-run layers pointing at ``base``'s virtual volumes (as the viewer loads it)."""
+        ng = copy.deepcopy(self.view["neuroglancer"])
+        out = []
+        for lay in ng.get("layers", []) or []:
+            m = _RUN_REF.match(_layer_url(lay) or "")
+            if m:
+                lay = _with_url(lay, f"precomputed://{base.rstrip('/')}/virtual/seg/{encode_params(self.run_params(int(m.group(1))))}.{stamp}")
+            out.append(lay)
+        if "layers" in ng:
+            ng["layers"] = out
+        return ng
+
+    def summary(self) -> list[str]:
+        m = self.manifest
+        lines = [f"{SCHEMA} {m['schema_version']}, saved {m['created']}" + (f" by {m['created_by']}" if m["created_by"] else "")
+                 + " (self-asserted)",
+                 f"view: {len(m['view']['neuroglancer'].get('layers', []) or [])} layers; sources: "
+                 + (", ".join(s.get("zarr") or s.get("asset") or s.get("url", "?") for s in m["sources"]) or "none")]
+        for i, r in enumerate(m["model_runs"]):
+            lines.append(f"run {i}: {r['params'].get('kind', '?')} -> layer {r['layer']!r}"
+                         + (f", Python code {r['code']['entry']} ({r['code']['bytes']} bytes)" if r.get("code") else "")
+                         + (" (code left out)" if r.get("code_stripped") else ""))
+        for name, doc in self.labels.items():
+            sets = ", ".join(f"{k} ({ls.kind}, {sum(ls.labels.counts().values())} voxels)" for k, ls in sorted(doc.label_sets.items()))
+            lines.append(f"labels {name!r}: level {doc.volume.level}, grid {list(doc.volume.shape)}, {sets or 'no label sets'}, "
+                         f"{len(doc.annotations)} annotations")
+        if m.get("editor_code"):
+            lines.append(f"editor code: {m['editor_code']['entry']} ({m['editor_code']['bytes']} bytes)")
+        return lines + self.warnings
+
+
+def _read_entries(zf: zipfile.ZipFile, lim: dict) -> dict[str, bytes]:
+    infos = [i for i in zf.infolist() if not (i.filename.endswith("/") and i.file_size == 0)]
+    if len(infos) > lim["entries"]:
+        raise ProjectError(f"{len(infos)} entries (limit {lim['entries']})")
+    total, names = 0, set()
+    for i in infos:
+        if not safe_entry_name(i.filename):
+            raise ProjectError(f"unsafe entry name {i.filename[:80]!r}")
+        if i.filename in names:
+            raise ProjectError(f"duplicate entry {i.filename}")
+        names.add(i.filename)
+        if i.flag_bits & 0x41:
+            raise ProjectError(f"{i.filename}: encrypted entries are not supported")
+        if i.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+            raise ProjectError(f"{i.filename}: compression method {i.compress_type} is not supported (stored or deflate only)")
+        if i.file_size > lim["entry_bytes"]:
+            raise ProjectError(f"{i.filename}: {i.file_size} bytes (limit {lim['entry_bytes']})")
+        if i.compress_type == zipfile.ZIP_DEFLATED and i.file_size > max(1, i.compress_size) * lim["ratio"]:
+            raise ProjectError(f"{i.filename}: compression ratio above {lim['ratio']}")
+        total += i.file_size
+        if total > lim["total_bytes"]:
+            raise ProjectError(f"more than {lim['total_bytes']} uncompressed bytes in total")
+    out = {}
+    for i in infos:
+        with zf.open(i) as f:                       # reads at most file_size bytes and checks the CRC
+            b = f.read(i.file_size + 1)
+        if len(b) != i.file_size:
+            raise ProjectError(f"{i.filename}: {len(b)} bytes, the directory says {i.file_size}")
+        out[i.filename] = b
+    return out
+
+
+def _inflate_exact(z: bytes, want: int, where: str) -> bytes:
+    d = zlib.decompressobj()
+    try:
+        raw = d.decompress(z, want + 1)
+    except zlib.error as e:
+        raise ProjectError(f"{where}: corrupt zlib data ({e})") from None
+    if len(raw) != want or not d.eof or d.unconsumed_tail:
+        raise ProjectError(f"{where}: does not decode to exactly {want} bytes")
+    return raw
+
+
+def read(src: str | os.PathLike | bytes, *, limits: dict | None = None) -> Project:
+    """Read a project file (a path or the bytes): a 1.x ZIP, or a 0.x JSON draft (migrated). Validates everything the
+    browser reader does, then the label documents deeply (:func:`hwseg.labels.validate_deep`). Runs no code."""
+    lim = {**LIMITS, **(limits or {})}
+    if isinstance(src, (bytes, bytearray)):
+        data = bytes(src)
+    else:
+        if os.path.getsize(src) > lim["file_bytes"]:
+            raise ProjectError(f"the file is larger than {lim['file_bytes']} bytes")
+        with open(src, "rb") as f:
+            data = f.read()
+    if len(data) > lim["file_bytes"]:
+        raise ProjectError(f"the file has {len(data)} bytes (limit {lim['file_bytes']})")
+    if data.lstrip()[:1] == b"{":
+        d = json.loads(data.decode("utf-8"))
+        if isinstance(d, dict) and d.get("schema") == L.SCHEMA:
+            raise ProjectError("this is a label file (hwseg.labels), not a project: use hwseg.labels.LabelDocument.from_dict")
+        v = _version(d.get("schema_version")) if isinstance(d, dict) else None
+        if not isinstance(d, dict) or d.get("schema") != SCHEMA or v is None or v[0] != 0:
+            raise ProjectError("not a project file (a JSON project must be the 0.x draft; 1.x projects are ZIP files)")
+        p = read(_migrate(d), limits=limits)
+        p.warnings.insert(0, f"migrated from project version {d.get('schema_version')} (the single-JSON draft) to {SCHEMA_VERSION}")
+        return p
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile as e:
+        raise ProjectError(f"not a project file ({e})") from None
+    try:
+        files = _read_entries(zf, lim)
+    except zipfile.BadZipFile as e:                 # CRC errors and truncated entries
+        raise ProjectError(str(e)) from None
+    if MANIFEST not in files:
+        raise ProjectError("project.json missing: not a project file")
+    if len(files[MANIFEST]) > lim["json_bytes"]:
+        raise ProjectError(f"project.json larger than {lim['json_bytes']} bytes")
+    try:
+        m = json.loads(files[MANIFEST].decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as e:
+        raise ProjectError(f"project.json is not valid JSON: {e}") from None
+    v = _version(m.get("schema_version")) if isinstance(m, dict) else None
+    if v and v[0] > 1:
+        raise ProjectError(f"made by a newer version of the format ({m['schema_version']}); this reader reads 1.x: update hwseg")
+    errs = validate_manifest(m)
+    if errs:
+        raise ProjectError(errs)
+    used, p = {MANIFEST}, Project(manifest=m)
+    for ref in [r.get("code") for r in m["model_runs"]] + [m.get("editor_code")]:
+        if not ref or ref["entry"] in p.code:
+            continue
+        b = files.get(ref["entry"])
+        if b is None:
+            raise ProjectError(f"{ref['entry']}: missing")
+        if len(b) != ref["bytes"] or len(b) > lim["code_bytes"]:
+            raise ProjectError(f"{ref['entry']}: {len(b)} bytes, the manifest says {ref['bytes']}")
+        if hashlib.sha256(b).hexdigest() != ref["sha256"]:
+            raise ProjectError(f"{ref['entry']}: SHA-256 does not match the manifest")
+        try:
+            p.code[ref["entry"]] = b.decode("utf-8")
+        except UnicodeDecodeError:
+            raise ProjectError(f"{ref['entry']}: not UTF-8 text") from None
+        used.add(ref["entry"])
+    label_bytes = 0
+    for ref in m["labels"]:
+        b = files.get(ref["entry"])
+        if b is None:
+            raise ProjectError(f"{ref['entry']}: missing")
+        if len(b) > lim["json_bytes"]:
+            raise ProjectError(f"{ref['entry']}: larger than {lim['json_bytes']} bytes")
+        used.add(ref["entry"])
+        try:
+            doc = json.loads(b.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as e:
+            raise ProjectError(f"{ref['entry']}: not valid JSON: {e}") from None
+        errs = _label_doc_errors(doc, ref["name"], "entries")
+        if errs:
+            raise ProjectError(errs)
+        arrays = [a for s in doc["label_sets"].values() for a in (s.get("labels"), s.get("prov")) if a]
+        label_bytes += sum(_chunk_bytes(a, k) for a in arrays for k in a["data"])
+        if label_bytes > lim["label_bytes"]:
+            raise ProjectError(f"label chunks decode to more than {lim['label_bytes']} bytes")
+        for a in arrays:
+            for k, rec in list(a["data"].items()):
+                z = files.get(rec["file"])
+                if z is None:
+                    raise ProjectError(f"{rec['file']}: missing")
+                raw = _inflate_exact(z, _chunk_bytes(a, k), rec["file"])
+                if hashlib.sha256(raw).hexdigest() != rec["sha256"]:
+                    raise ProjectError(f"{rec['file']}: SHA-256 does not match (corrupt or edited)")
+                a["data"][k] = {"data": base64.b64encode(z).decode("ascii"), "sha256": rec["sha256"]}
+                used.add(rec["file"])
+            a["encoding"] = "zlib+base64"
+        p.label_json[ref["name"]] = doc
+        try:
+            p.labels[ref["name"]] = L.LabelDocument.from_dict(copy.deepcopy(doc))
+        except L.SchemaError as e:
+            raise ProjectError([f"labels[{ref['name']}]: {x}" for x in e.errors]) from None
+    unused = sorted(set(files) - used)
+    if unused:
+        p.warnings.append(f"{len(unused)} entries not named by project.json ignored ({', '.join(unused[:3])})")
+    return p
+
+
+# --------------------------------------------------------------------------------------------- writing
+
+
+def _strip_view(ng: dict, include_code: bool) -> tuple[dict, list[dict], dict[str, str]]:
+    """Viewer state -> (state without tracing layers and with run:<n> sources, runs, code entries): the browser's rules."""
+    ng = copy.deepcopy(ng or {})
+    runs, code, layers = [], {}, []
+    for lay in ng.get("layers", []) or []:
+        url = _layer_url(lay)
+        params = run_params_of(url) if lay.get("type") == "segmentation" else None
+        if str(lay.get("name", "")).startswith(TRACE_PREFIX) or (params or {}).get("kind") == "trace":
+            continue
+        if lay.get("name") == TRACE_OUTLINES:
+            own = [a for a in lay.get("annotations", []) or [] if not str((a or {}).get("id", "")).startswith("trace-")]
+            if own:
+                layers.append(dict(lay, annotations=own))
+            continue
+        if params is None:
+            layers.append(lay)
+            continue
+        text = params.pop("code", None)
+        run = {"layer": lay["name"], "params": params, "code": None}
+        if isinstance(text, str):
+            if not include_code:
+                runs.append(dict(run, layer=None, code_stripped=True))
+                continue
+            run["code"] = _code_ref(text, code)
+        layers.append(_with_url(lay, f"run:{len(runs)}"))
+        runs.append(run)
+    if "layers" in ng:
+        ng["layers"] = layers
+    return ng, runs, code
+
+
+def _code_ref(text: str, code: dict[str, str], name: str | None = None) -> dict:
+    b = text.encode()
+    if len(b) > LIMITS["code_bytes"]:
+        raise ProjectError(f"Python code of {len(b)} bytes (limit {LIMITS['code_bytes']})")
+    sha = hashlib.sha256(b).hexdigest()
+    entry = f"code/{name or sha[:16]}.py"
+    code[entry] = text
+    return {"entry": entry, "sha256": sha, "bytes": len(b)}
+
+
+def _view_sources(ng: dict) -> list[dict]:
+    out: dict[str, dict] = {}
+    for lay in ng.get("layers", []) or []:
+        if lay.get("type") != "image":
+            continue
+        txt = json.dumps(lay.get("source", ""))
+        ids = [i for m in re.finditer(r"virtual/slab/([0-9a-f+-]+)", txt) for i in m.group(1).split("+")]
+        ids += re.findall(r"dandiarchive\.s3\.amazonaws\.com/zarr/([0-9a-f-]{36})", txt)
+        for i in ids:
+            if _UUID.match(i):
+                s = out.setdefault(i, {"zarr": i, "url": f"https://dandiarchive.s3.amazonaws.com/zarr/{i}/", "layers": []})
+                if lay["name"] not in s["layers"]:
+                    s["layers"].append(lay["name"])
+    return list(out.values())
+
+
+def build(*, labels: dict[str, L.LabelDocument | dict] | None = None, neuroglancer: dict | None = None,
+          ui: dict | None = None, view: dict | None = None, runs: list[dict] | None = None, code: dict[str, str] | None = None,
+          model_runs: list[dict] | None = None, sources: list[dict] | None = None, editor_code: str | None = None,
+          created_by: str | None = None, created: str | None = None, app: dict | None = None, title: str | None = None,
+          include_code: bool = True, extra: dict | None = None) -> tuple[dict, list[tuple[str, bytes]]]:
+    """A project as (manifest, ZIP entries).
+
+    The view comes either from a viewer state, ``neuroglancer`` (model-run layers as ``virtual/seg`` URLs, as the viewer
+    holds it) plus ``ui``, which is split the way the viewer does it (tracing layers dropped, runs and code taken out); or,
+    already split, from ``view`` ({ui, neuroglancer} of a manifest), ``runs`` (its model runs) and ``code`` (entry ->
+    text), e.g. from a project read earlier. ``model_runs`` are more runs recorded without a layer (provenance only, e.g.
+    the offline Cellpose run that made pseudo-labels: ``{"params": {...}}`` or a bare parameter object)."""
+    if view is not None:
+        ng, ui = copy.deepcopy(view.get("neuroglancer", {})), copy.deepcopy(view.get("ui", {}) if ui is None else ui)
+        runs, code = copy.deepcopy(runs or []), dict(code or {})
+    else:
+        ng, runs, code = _strip_view(neuroglancer or {}, include_code)
+    runs += [{"code": None, **copy.deepcopy(r), "layer": None} if isinstance(r.get("params"), dict)
+             else {"layer": None, "params": copy.deepcopy(r), "code": None} for r in (model_runs or [])]
+    entries: list[tuple[str, bytes]] = []
+    refs = []
+    for name, doc in (labels or {}).items():
+        d = doc.to_dict() if isinstance(doc, L.LabelDocument) else copy.deepcopy(doc)
+        errs = _label_doc_errors(d, name, "inline") if _NAME.match(name) else [f"label document name {name!r}: [A-Za-z0-9_-]{{1,64}} required"]
+        if errs:
+            raise ProjectError(errs)
+        for sname, s in d["label_sets"].items():
+            for an in ("labels", "prov"):
+                a = s.get(an)
+                if not a:
+                    continue
+                for k, rec in list(a["data"].items()):
+                    f = _chunk_entry(name, sname, an, k)
+                    entries.append((f, base64.b64decode(rec["data"])))
+                    a["data"][k] = {"file": f, "sha256": rec["sha256"]}
+                a["encoding"] = "zlib"
+        entries.append((f"labels/{name}/document.json", json.dumps(d, ensure_ascii=False).encode()))
+        refs.append({"name": name, "entry": f"labels/{name}/document.json"})
+    editor = _code_ref(editor_code, code, "editor") if include_code and editor_code and editor_code.strip() else None
+    m = {"schema": SCHEMA, "schema_version": SCHEMA_VERSION,
+         "created": created or _dt.datetime.now(_dt.UTC).isoformat(timespec="seconds").replace("+00:00", "Z"),
+         "created_by": created_by, "app": app if app is not None else {"name": "hwseg.project (Python)"},
+         **({"title": title} if title else {}),
+         "view": {"ui": copy.deepcopy(ui or {}), "neuroglancer": ng},
+         "sources": copy.deepcopy(sources) if sources is not None else _view_sources(ng),
+         "model_runs": runs, "labels": refs, "editor_code": editor}
+    for k, v in (extra or {}).items():
+        m.setdefault(k, copy.deepcopy(v))
+    errs = validate_manifest(m)
+    if errs:
+        raise ProjectError(errs)
+    referenced = {r["code"]["entry"] for r in runs if r.get("code")} | ({editor["entry"]} if editor else set())
+    missing = sorted(referenced - set(code))
+    if missing:
+        raise ProjectError(f"code entries without their text: {missing}")
+    entries = [(MANIFEST, (json.dumps(m, indent=1, ensure_ascii=False) + "\n").encode())] + entries
+    entries += [(k, code[k].encode()) for k in sorted(referenced)]
+    return m, entries
+
+
+def _zip(entries: list[tuple[str, bytes]], created: str) -> bytes:
+    try:
+        t = _dt.datetime.fromisoformat(created)
+        t = t.astimezone(_dt.UTC) if t.tzinfo else t
+        dt = (min(2107, max(1980, t.year)), t.month, t.day, t.hour, t.minute, t.second)
+    except ValueError:
+        dt = (1980, 1, 1, 0, 0, 0)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as zf:
+        for name, data in entries:
+            if not safe_entry_name(name):
+                raise ProjectError(f"invalid entry name {name!r}")
+            zi = zipfile.ZipInfo(name, dt)
+            zi.external_attr = 0o100644 << 16
+            zf.writestr(zi, data)
+    return buf.getvalue()
+
+
+def write(path: str | os.PathLike | None = None, **kw) -> bytes:
+    """Write a project file (arguments: :func:`build`); returns the bytes, and writes them to ``path`` when given."""
+    m, entries = build(**kw)
+    data = _zip(entries, m["created"])
+    if path is not None:
+        with open(path, "wb") as f:
+            f.write(data)
+    return data
+
+
+_KNOWN = frozenset({"schema", "schema_version", "created", "created_by", "app", "title", "view", "sources", "model_runs",
+                    "labels", "editor_code"})
+
+
+def write_project(path: str | os.PathLike | None, p: Project, **changes) -> bytes:
+    """Write a project read earlier, with ``changes`` (any :func:`build` argument, e.g. ``labels=`` or ``created_by=``).
+    Keeps its view, runs, code, sources and the top-level keys of a newer minor version this reader does not know."""
+    m = p.manifest
+    kw = {"labels": dict(p.labels), "view": m["view"], "runs": m["model_runs"], "code": p.code, "sources": m["sources"],
+          "created_by": m["created_by"], "created": m["created"], "app": m.get("app"), "title": m.get("title"),
+          "editor_code": p.code.get((m.get("editor_code") or {}).get("entry", "")),
+          "extra": {k: v for k, v in m.items() if k not in _KNOWN}}
+    kw.update(changes)
+    return write(path, **kw)
+
+
+def _migrate(d: dict) -> bytes:
+    """A 0.x JSON project (hwseg.labels.to_project) -> the bytes of an equivalent 1.0 ZIP."""
+    ng = copy.deepcopy(d.get("neuroglancer_state") or {})
+    if isinstance(ng.get("layers"), list):
+        ng["layers"] = [lay if isinstance(lay, dict) and isinstance(lay.get("name"), str)
+                        else {**(lay if isinstance(lay, dict) else {}), "name": f"layer {i + 1}"} for i, lay in enumerate(ng["layers"])]
+    known = {"schema", "schema_version", "created", "created_by", "sources", "neuroglancer_state", "model_runs", "labels"}
+    created = d.get("created") if isinstance(d.get("created"), str) and _DATE.match(d["created"]) else None
+    old_sources = [s for s in d.get("sources") or [] if isinstance(s, dict) and any(isinstance(s.get(k), str) for k in ("zarr", "url", "asset"))]
+    m, entries = build(labels={"labels": d["labels"]} if isinstance(d.get("labels"), dict) else None, neuroglancer=ng, ui={},
+                       model_runs=[{"params": r} if isinstance(r, dict) else {"params": {"value": r}} for r in d.get("model_runs") or []],
+                       sources=_view_sources(ng) + old_sources,
+                       created_by=d.get("created_by") if isinstance(d.get("created_by"), str) else None, created=created,
+                       app=None, extra={k: v for k, v in d.items() if k not in known})
+    return _zip(entries, m["created"])
+
+
+def main(argv: list[str] | None = None) -> int:
+    """``python -m hwseg.project info FILE``: what a project file holds (validated; nothing is run)."""
+    argv = sys.argv[1:] if argv is None else argv
+    if len(argv) != 2 or argv[0] != "info":
+        print("usage: python -m hwseg.project info FILE", file=sys.stderr)
+        return 2
+    try:
+        p = read(argv[1])
+    except ProjectError as e:
+        print(f"invalid project file: {e}", file=sys.stderr)
+        return 1
+    print("\n".join(p.summary()))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
