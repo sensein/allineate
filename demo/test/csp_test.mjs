@@ -111,21 +111,28 @@ const cseg = await ngFrame(page).evaluate(() => {
 check('repeat visit: segmentation chunks transcoded to compressed segmentation in the worker reach the viewer',
   cseg.sources > 0 && cseg.chunks > 0, JSON.stringify(cseg));
 // an annotation layer with properties: Neuroglancer builds its property serializers when the layer is made, and used to
-// generate them from strings, which the Neuroglancer page's own policy refuses; now they run, and read back what they wrote
+// generate them from strings, which the Neuroglancer page's own policy refuses; now they run, and read back what they wrote.
+// The layer is made in a task of the page's own (setTimeout): code Playwright evaluates may make code from strings until
+// its first await (DevTools' evaluation is exempt from the policy), so a layer made there passed with the unpatched build
 const ann = await ngFrame(page).evaluate(async () => {
   // as ng-hook.js does: rebuild the layer list only, mouse state off. The layer names its own dimensions (the viewer's):
   // while the list is rebuilt the global coordinate space is empty for a moment, and a local source made then has rank 0
   const v = window.viewer, st = v.state.toJSON(), point = Array.from(v.navigationState.position.value);
   const types = ['float32', 'rgb', 'rgba', 'uint32', 'int32', 'uint16', 'int16', 'uint8', 'int8', 'bool'];
   try { v.mouseState.setActive(false); } catch (e) { /* older builds */ }
-  v.layerSpecification.restoreState([...(st.layers || []), { type: 'annotation', name: 'csp: properties',
-    source: { url: 'local://annotations', transform: { outputDimensions: st.dimensions } },
-    annotationProperties: types.map((type, i) => ({ id: `p${i}`, type })),
-    annotations: [{ type: 'point', id: 'a1', point, props: [0.5, '#336699', '#33669980', 4000000000, -7, 65535, -300, 200, -100, true] }] }]);
+  const made = await new Promise((ok) => setTimeout(() => {
+    try {
+      v.layerSpecification.restoreState([...(st.layers || []), { type: 'annotation', name: 'csp: properties',
+        source: { url: 'local://annotations', transform: { outputDimensions: st.dimensions } },
+        annotationProperties: types.map((type, i) => ({ id: `p${i}`, type })),
+        annotations: [{ type: 'point', id: 'a1', point, props: [0.5, '#336699', '#33669980', 4000000000, -7, 65535, -300, 200, -100, true] }] }]);
+      ok('made');
+    } catch (e) { ok(`${e && e.name}: ${e && e.message}`); }
+  }, 0));
   let info = {};
   for (let i = 0; i < 150; i++, await new Promise((r) => setTimeout(r, 100))) {
     const m = v.layerManager.getLayerByName('csp: properties'), src = m && m.layer && m.layer.localAnnotations, a = src && src.get('a1');
-    info = { layer: !!m, userLayer: !!(m && m.layer), local: !!src, rank: src && src.rank, count: src ? [...src].length : 0, dims: Object.keys(st.dimensions || {}) };
+    info = { made, layer: !!m, userLayer: !!(m && m.layer), local: !!src, rank: src && src.rank, count: src ? [...src].length : 0, dims: Object.keys(st.dimensions || {}) };
     if (!a) continue;
     const ser = src.annotationPropertySerializers[0], dv = new DataView(new ArrayBuffer(ser.serializedBytes)), out = {};
     for (const le of [true, false]) {
