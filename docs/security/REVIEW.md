@@ -1,7 +1,9 @@
 # Security and privacy review (issue #26)
 
-Status: review of `main` at `ce8bf3e` and of the deployed site, 2026-12-16. Each required fix is written up as a
-ready-to-file issue in [`findings.md`](findings.md). Severity reflects the site as it is today. "Blocks #24" means the fix
+Status: review of `main` at `c9dcdfb` (after #42, freehand tracing) and of the deployed site, 2026-12-16. Every file:line
+in this document refers to `c9dcdfb`; for `.github/workflows/ci.yml` and `demo/nd/nd-seg.js` that is before this PR changed
+them. Each required fix is written up as a ready-to-file issue in [`findings.md`](findings.md). Severity reflects the site as
+it is today. "Blocks #24" means the fix
 must land before peer-to-peer collaboration ships.
 
 **Bottom line.** The review found no way for a shared link to run Python without the person's approval. The real gap is
@@ -13,7 +15,7 @@ lists every blocker.
 ## Method
 
 - Read the code that handles links, Python, the service worker, the site assembly and the workflows. Every finding below
-  cites file and line at `ce8bf3e`.
+  cites file and line at `c9dcdfb`.
 - Requested the live site with `curl` on 2026-12-16 and checked the response headers and markup. The live `index.html` is
   identical to `demo/index.html`, and the live `ng/index.html` carries the hook tag that `scripts/assemble_pages.sh` adds.
 - Compared the CDN files with the npm registry tarballs (they match), and fetched the pinned Neuroglancer tree
@@ -69,12 +71,12 @@ Out of scope: the Python training code on ORCD, DANDI's own services, and the br
 
 | # | Entry point | Code |
 |---|---|---|
-| E1 | Page URL: `#s=` (sidebar plus full Neuroglancer state), `?stain=&sub=&sample=`, `#id=` | `demo/shell.js:171-198` |
-| E2 | Layer sources `virtual/seg/<b64>` (model parameters, or Python code and view) and `virtual/slab/<ids>` | `demo/ng-hook.js:20-62` |
-| E3 | "Paste a dashboard / Neuroglancer link" field | `demo/shell.js:120-126` |
-| E4 | Python editor: own code, demos, code from links | `demo/shell.js:143-169`, `demo/ng-hook.js:188-273` |
-| E5 | Service worker fetch handler, and the page's handler for its messages | `demo/sw.js:17-25`, `demo/ng-hook.js:69-79` |
-| E6 | Third-party code and weights fetched at run time | `demo/zarr.js:2`, `demo/ng-hook.js:189-196`, `demo/nd/nd-seg.js:13-16,56-80` |
+| E1 | Page URL: `#s=` (sidebar plus full Neuroglancer state), `?stain=&sub=&sample=`, `#id=` | `demo/shell.js:208-235` |
+| E2 | Layer sources `virtual/seg/<b64>` (model parameters, or Python code and view) and `virtual/slab/<ids>` | `demo/ng-hook.js:22-81` |
+| E3 | "Paste a dashboard / Neuroglancer link" field | `demo/shell.js:128-134` |
+| E4 | Python editor: own code, demos, code from links | `demo/shell.js:151-206`, `demo/ng-hook.js:226-315` |
+| E5 | Service worker fetch handler, and the page's handler for its messages | `demo/sw.js:17-25`, `demo/ng-hook.js:90-100` |
+| E6 | Third-party code and weights fetched at run time | `demo/zarr.js:2`, `demo/ng-hook.js:227-234`, `demo/nd/nd-seg.js:13-16,56-80` |
 | E7 | Planned: project files (#22), MicroDraw frame (#20), peer messages and signalling (#24, #25) | none yet (empty packages) |
 | E8 | Build and deploy: npm, Neuroglancer build, workflows | `scripts/*.sh`, `.github/workflows/*.yml` |
 
@@ -92,7 +94,7 @@ Out of scope: the Python training code on ORCD, DANDI's own services, and the br
 | L1 | Low | The service worker answers from any same-origin `/ng/` window and trusts any same-origin worker's messages | no | F8 (or #3) |
 | L2 | Low | `virtual/seg` links start model runs and downloads with no click; parameters are not validated | yes | F4 |
 | L3 | Low | `innerHTML` string sinks that become injection points once untrusted strings reach them | yes | F9 |
-| L4 | Low | Actions pinned by tag; CI Python dependencies unpinned; no Dependabot | no | F10 |
+| L4 | Low | Actions pinned by tag; CI Python dependencies unpinned | no | F10 |
 | L5 | Low | Neuroglancer pinned by a 7-character SHA and built with install scripts | no | F10 |
 | L6 | Low | Copied links carry the person's Python code without saying so | no | F11 |
 
@@ -103,21 +105,21 @@ add to those issues.
 
 ### H1. Approved Python from a link runs with the full authority of the site
 
-**Evidence.** Pyodide runs in the main thread of the Neuroglancer page (`demo/ng-hook.js:188-202`), which has the same
-origin as the shell. Code runs through `runPythonAsync` (`demo/ng-hook.js:254-262`), and the prelude imports `js`
+**Evidence.** Pyodide runs in the main thread of the Neuroglancer page (`demo/ng-hook.js:226-240`), which has the same
+origin as the shell. Code runs through `runPythonAsync` (`demo/ng-hook.js:292-300`), and the prelude imports `js`
 (`demo/py/ng_prelude.py:8`). Python can therefore reach `window`, `parent`, storage, `fetch` and every global the app
-exposes (`window.__hwNg`, `window.__hwPy`, `window.__shell`; `demo/ng-hook.js:228,269-273`, `demo/shell.js:197`). It can
+exposes (`window.__hwNg`, `window.__hwPy`, `window.__shell`; `demo/ng-hook.js:266,307,312-315`, `demo/shell.js:234`). It can
 also install arbitrary wheels with micropip. The prompt understates this: "it can read the page and fetch from the
-network" (`demo/shell.js:168`).
+network" (`demo/shell.js:205`).
 
 **What works today.** A link cannot run code silently. `serveSeg` refuses to compute a `kind: 'py'` layer unless its id is
-in `pyApproved` (`demo/ng-hook.js:50-53`). The id is the base64 of the whole parameter object, code included, so approval
+in `pyApproved` (`demo/ng-hook.js:69-72`). The id is the base64 of the whole parameter object, code included, so approval
 binds the exact code. I checked the other paths, and none skips the gate:
 
-- "Regenerate segmentations" (`demo/ng-hook.js:457-463`) only refetches, so the gate applies again.
-- `approvePy` is called only by the shell after `confirm` (`demo/shell.js:168`).
-- A link's `ui.auto` only ticks a checkbox and never runs Python (`demo/shell.js:196`).
-- The person's own runs mark only their own code as approved (`demo/ng-hook.js:235-236`).
+- "Regenerate segmentations" (`demo/ng-hook.js:499-505`) only refetches, so the gate applies again.
+- `approvePy` is called only by the shell after `confirm` (`demo/shell.js:205`).
+- A link's `ui.auto` only ticks a checkbox and never runs Python (`demo/shell.js:233`).
+- The person's own runs mark only their own code as approved (`demo/ng-hook.js:273-274`).
 - A Neuroglancer page opened directly (`/ng/#!...`) has no shell to ask, so its pending code never runs (fails closed).
 
 **Impact.** One click on OK hands the link author arbitrary script on `https://sensein.group` (see M2 for what else lives
@@ -133,12 +135,12 @@ The person's own code can keep the current fast path, or move to the sandbox too
 
 ### M1. The approval prompt can be gamed, and declined code stays one click from running
 
-**Evidence** (`demo/shell.js:163-169`, `demo/ng-hook.js:44,50-51`):
+**Evidence** (`demo/shell.js:200-206`, `demo/ng-hook.js:59,69-70`):
 
 - `confirm()` shows only the first 1200 characters (`p.code.slice(0, 1200)`). Benign-looking code can push the payload
   past that point. Long lines and invisible or bidirectional Unicode controls are not flagged.
 - The link's code replaces the editor content (`$('pycode').value = p.code`) and stays there after Cancel. "Run Python on
-  this view" (`demo/shell.js:154`) then runs it with no second warning. The person's own code disappears from the editor
+  this view" (`demo/shell.js:162`) then runs it with no second warning. The person's own code disappears from the editor
   (it is still in `localStorage` until they type).
 - The dialog opens on its own at load time, once per Python layer. Prompts are deduplicated by the raw id string, and
   `atob` ignores whitespace, so one payload can be encoded many ways and raise many dialogs (prompt fatigue).
@@ -159,7 +161,7 @@ peers.
 **Evidence.** `https://sensein.github.io/allineate/` answers 301 to `https://sensein.group/allineate/` (curl,
 2026-12-16). The origin `https://sensein.group` also serves the org website, which loads Google Tag Manager, and every
 other sensein project site. The app keeps state in origin-wide storage: `hw-py-code` in `localStorage`
-(`demo/shell.js:143-144,160`) and `hw-sw-reload` in `sessionStorage` (`demo/ng-hook.js:77`). The service worker hands
+(`demo/shell.js:151-152,168`) and `hw-sw-reload` in `sessionStorage` (`demo/ng-hook.js:98`). The service worker hands
 work to any same-origin window whose URL contains `/ng/`, including pages outside `/allineate/`
 (`includeUncontrolled: true`, `demo/sw.js:8-9`).
 
@@ -181,7 +183,7 @@ sensitive in browser storage, and treat stored values as untrusted.
 ### M3. Shared links load any Neuroglancer state
 
 **Evidence.** The shell takes the link's Neuroglancer state as is (`Object.assign(state, ngOverride)`,
-`demo/shell.js:60`). Only `precomputed://.../virtual/` URLs are rewritten (`demo/shell.js:174-177`). The pinned build
+`demo/shell.js:60`). Only `precomputed://.../virtual/` URLs are rewritten (`demo/shell.js:211-214`). The pinned build
 compiles in every upstream data source, plus the `middleauth` and `ngauth` login providers and credential providers for
 boss, brainmaps and dvid (`src/datasource/enabled_frontend_modules.ts` and
 `src/kvstore/enabled_frontend_modules.ts` at `547848ac`).
@@ -206,7 +208,7 @@ same kind of state.
 
 - `demo/zarr.js:2` statically imports `https://cdn.jsdelivr.net/npm/fzstd@0.1.1/esm/index.mjs`. Both the shell and the
   Neuroglancer page import `zarr.js`, so this code runs on every visit.
-- Pyodide is added as a `<script>` with no `integrity` (`demo/ng-hook.js:189,195-196`). It then loads its WebAssembly,
+- Pyodide is added as a `<script>` with no `integrity` (`demo/ng-hook.js:227,233-234`). It then loads its WebAssembly,
   standard library, lock file and wheels from the same CDN.
 - onnxruntime-web is loaded by dynamic `import()`, and its WebAssembly from jsDelivr (`demo/nd/nd-seg.js:13-14,58-59`).
 - clipper-lib was fetched as text and run with `new Function` without a hash check (`demo/nd/nd-seg.js:15,62`), although the
@@ -285,10 +287,10 @@ every side channel, so it is defense in depth and not a sandbox.
 
 ### M6. The deploy job ran third-party install scripts while a write token sat on disk
 
-**Evidence.** The deploy job has `contents: write` (`.github/workflows/ci.yml:103`). Its checkout did not set
-`persist-credentials: false` (`ci.yml:106`), so the token stayed in `.git/config`. When the cache was evicted, the same job
-ran `build_neuroglancer.sh` (`ci.yml:113-114`), and that script runs `npm ci` with install scripts for Neuroglancer's
-dependency tree (`scripts/build_neuroglancer.sh:8`). The job then force-pushes `gh-pages` with a token URL (`ci.yml:117`,
+**Evidence.** The deploy job has `contents: write` (`.github/workflows/ci.yml:106`). Its checkout did not set
+`persist-credentials: false` (`ci.yml:109`), so the token stayed in `.git/config`. When the cache was evicted, the same job
+ran `build_neuroglancer.sh` (`ci.yml:116-117`), and that script runs `npm ci` with install scripts for Neuroglancer's
+dependency tree (`scripts/build_neuroglancer.sh:8`). The job then force-pushes `gh-pages` with a token URL (`ci.yml:120`,
 `scripts/deploy_pages.sh:5,10`).
 
 **Impact.** A compromised package in Neuroglancer's dependency tree could have read the token and pushed to the repository
@@ -309,7 +311,7 @@ pushing `gh-pages` with `contents: write`. Changing the Pages source in the repo
   (`demo/sw.js:6-11`).
 - The fetch handler matches `/virtual/(slab|seg)/` in the path of any request, whatever its origin (`demo/sw.js:18`).
 - The page accepts `{kind: 'virtual'}` messages from any service worker of the origin without checking `ev.source`
-  (`demo/ng-hook.js:70-71`).
+  (`demo/ng-hook.js:91-92`).
 - A pending request may wait up to 30 minutes (`demo/sw.js:14`).
 
 Synthetic responses are binary, JSON or plain text with `no-store` (`demo/sw.js:20-23`), so the service worker never serves
@@ -332,10 +334,10 @@ integrity side.
 **Evidence.**
 
 - For any kind other than `py`, the first chunk request runs `computeSeg(P)` on parameters decoded from the URL
-  (`demo/ng-hook.js:43-55`).
+  (`demo/ng-hook.js:58-74`).
 - Reference kinds load onnxruntime-web from jsDelivr and about 26 MB of weights from Hugging Face
-  (`demo/ng-hook.js:279`, `demo/nd/nd-seg.js:73-80`).
-- Zarr ids from the URL are not checked. `virtual/slab/<ids>` is split without validation (`demo/ng-hook.js:20-21`), and ids
+  (`demo/ng-hook.js:321`, `demo/nd/nd-seg.js:73-80`).
+- Zarr ids from the URL are not checked. `virtual/slab/<ids>` is split without validation (`demo/ng-hook.js:22-23`), and ids
   go straight into `S3 + id` (`demo/zarr.js:12`). The host stays fixed to the DANDI bucket, but `../` paths pass.
 - Each strip's chunk cache may grow to 700 MB (`demo/zarr.js:42`).
 
@@ -351,7 +353,7 @@ automatically and ask for more. Ask before downloading reference weights for a l
 
 **Evidence.** `demo/banner.js:32` builds the task list with `innerHTML` from task labels and details. A detail is the
 hook's latest status line (`demo/shell.js:89`), and status lines include Python stdout and layer names
-(`demo/ng-hook.js:197,238`). `demo/shell.js:79` builds the info panel with `innerHTML`. Today the strings that reach these
+(`demo/ng-hook.js:235,276`). `demo/shell.js:79` builds the info panel with `innerHTML`. Today the strings that reach these
 sinks come from our own code, or from Python that already has full page access. Once Python is sandboxed (H1), or peer
 names reach the banner (#24), these sinks become an escape route and an XSS.
 
@@ -361,17 +363,17 @@ Chromium only).
 
 ### L4. Workflow and dependency pinning
 
-**Evidence.** Every action is pinned by tag, not by commit SHA (`.github/workflows/ci.yml:19,21,35,37,68,70,74,94,106,
-107,109`; `live-check.yml:15,17,25`). The Python job installs `torch` and the package's dependencies unpinned, although
-`uv.lock` exists (`ci.yml:26-27`). There is no `.github/dependabot.yml`.
+**Evidence.** Every action is pinned by tag, not by commit SHA (`.github/workflows/ci.yml:19,21,35,37,68,70,74,97,109,
+110,112`; `live-check.yml:15,17,25`). The Python job installs `torch` and the package's dependencies unpinned, although
+`uv.lock` exists (`ci.yml:26-27`).
 
-**Required fix (F10).** Pin actions to full SHAs with a version comment. Install Python from the lock file. Add Dependabot
-for `github-actions` and `npm`.
+**Required fix (F10).** Pin actions to full SHAs with a version comment. Install Python from the lock file. Dependabot
+(`.github/dependabot.yml`, since #33) already updates `github-actions` and `npm` weekly, and it keeps SHA pins current.
 
 ### L5. Neuroglancer pin
 
-**Evidence.** The pin is `547848a` (`scripts/build_neuroglancer.sh:5`, `ci.yml:66,104`). The build runs `npm ci` with
-install scripts (`build_neuroglancer.sh:8`), and the cache key does not cover Neuroglancer's own lock file (`ci.yml:77`).
+**Evidence.** The pin is `547848a` (`scripts/build_neuroglancer.sh:5`, `ci.yml:66,107`). The build runs `npm ci` with
+install scripts (`build_neuroglancer.sh:8`), and the cache key does not cover Neuroglancer's own lock file (`ci.yml:77,115`).
 
 **Required fix (in F10).** Pin `547848ac653071f5b0d4600d18d6117bb1eb0967` and verify `git rev-parse HEAD` after checkout.
 Try `--ignore-scripts`, and add the lock file's hash to the cache key. Bump the pin on a schedule: Neuroglancer parses
@@ -379,9 +381,9 @@ untrusted state from links (M3), so upstream fixes matter.
 
 ### L6. Copied links carry the person's Python code without saying so
 
-**Evidence.** A Python layer's parameters include the code (`demo/ng-hook.js:235`) and are base64-encoded into the layer
-URL (`demo/ng-hook.js:39,63-66`). "Copy link" copies the whole state and reports only its size
-(`demo/shell.js:112-118`). Python annotation layers (`py: ...`, with every point) are kept in links; only `hwseg`
+**Evidence.** A Python layer's parameters include the code (`demo/ng-hook.js:273`) and are base64-encoded into the layer
+URL (`demo/ng-hook.js:54,84-87`). "Copy link" copies the whole state and reports only its size
+(`demo/shell.js:112-126`). Python annotation layers (`py: ...`, with every point) are kept in links; only `hwseg`
 annotation layers are dropped (`demo/shell.js:114`).
 
 **Required fix (F11).** On copy, name the layers whose code the link carries and offer "copy without code layers". Never
@@ -475,7 +477,7 @@ These are design requirements, not bugs. `findings.md` has them as text to add t
 
 - No silent path from a link to Python (H1).
 - The page's own data access is pinned to the DANDI bucket host (`demo/zarr.js:4,12`). The image URLs it builds come only
-  from `assets.json` or from validated hex ids (`demo/ng-hook.js:135-138`, `demo/shell.js:122`).
+  from `assets.json` or from validated hex ids (`demo/ng-hook.js:154-159`, `demo/shell.js:130`).
 - Reference weights are pinned by revision and checked by size and SHA-256 (`demo/nd/nd-seg.js:22-24,77-79`). Links can name
   only registered models (`isRef`, `demo/nd/nd-seg.js:54`).
 - Strings from links reach the DOM as text: banner log and line (`demo/banner.js:27,34`), and options built with
@@ -486,6 +488,7 @@ These are design requirements, not bugs. `findings.md` has them as text to add t
   `pull_request_target`. In `live-check.yml`, untrusted text reaches the shell only through variables, never through
   `${{ }}`.
 - The service worker never serves HTML and caches nothing (L1).
+- Dependabot (`.github/dependabot.yml`, since #33) proposes npm and GitHub Actions updates weekly, with a 7-day cooldown.
 
 ## Changes made in this PR
 

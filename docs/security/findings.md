@@ -2,7 +2,7 @@
 
 Source: [`REVIEW.md`](REVIEW.md) (issue #26). Each section below is one issue. The fields follow `docs/refactor/issues.py`:
 title, type, labels, milestone, and the issues it is blocked by or blocks. The body is written to be pasted as is. Line
-numbers refer to `main` at `ce8bf3e`.
+numbers refer to `main` at `c9dcdfb`; for `ci.yml` and `demo/nd/nd-seg.js` that is before the #26 PR changed them.
 
 The repository has no `security` label. Adding one would make these issues easy to find, but that is a choice for the
 maintainers; the labels below use the existing scheme only.
@@ -18,7 +18,7 @@ maintainers; the labels below use the existing scheme only.
 | F7 | Deploy without a write token during builds | area:foundation, size:S | |
 | F8 | Service worker routing by page token (or fold into #3) | area:foundation, size:S, agent-ready | |
 | F9 | Remove `innerHTML` sinks, lint against them | area:foundation, area:ui, size:S, agent-ready | #24 |
-| F10 | Pin actions and build inputs, Dependabot | area:foundation, size:S, agent-ready | |
+| F10 | Pin actions and build inputs | area:foundation, size:S, agent-ready | |
 | F11 | Say when a copied link carries Python code | area:ui, size:S, agent-ready | |
 
 After that come texts to add to existing issues: #3, #4, #20, #22, #23, #24 and #25.
@@ -32,7 +32,7 @@ After that come texts to add to existing issues: #3, #4, #20, #22, #23, #24 and 
 - Milestone: M4 Collaboration and scale-adaptive models
 - Blocks: #22 (project files may carry code), #24 (peers). Related: #4 (Pyodide backend in workers), #23 (Python workbench).
 
-**Context.** Python runs through Pyodide in the main thread of the Neuroglancer page (`demo/ng-hook.js:188-202,254-262`),
+**Context.** Python runs through Pyodide in the main thread of the Neuroglancer page (`demo/ng-hook.js:226-240,292-300`),
 with the same origin as the shell. The prelude imports `js` (`demo/py/ng_prelude.py:8`). Once the person clicks OK on a
 link's Python, that code can therefore do anything the site can do:
 
@@ -76,13 +76,13 @@ From the security review (#26), `docs/security/REVIEW.md` H1.
 - Milestone: M3 UI and annotation
 - Blocks: #22, #24. Related: #23.
 
-**Context.** A link carrying Python opens a native `confirm()` on load, once per layer (`demo/shell.js:163-169`). Its
+**Context.** A link carrying Python opens a native `confirm()` on load, once per layer (`demo/shell.js:200-206`). Its
 problems:
 
 - The dialog shows only the first 1200 characters. Invisible and bidirectional Unicode controls are not flagged.
 - The link's code replaces the editor content and stays there after Cancel. "Run Python on this view"
-  (`demo/shell.js:154`) then runs it with no second warning.
-- Prompts are deduplicated by the raw id. `atob` ignores whitespace (`demo/ng-hook.js:44,51`), so one payload can raise
+  (`demo/shell.js:162`) then runs it with no second warning.
+- Prompts are deduplicated by the raw id. `atob` ignores whitespace (`demo/ng-hook.js:59,70`), so one payload can raise
   many dialogs.
 - The prompt can appear in another tab: the service worker picks any `/ng/` window (`demo/sw.js:6-11`).
 - A hostile page can frame the site and present the dialog in its own context.
@@ -122,7 +122,7 @@ From the security review (#26), `docs/security/REVIEW.md` M1.
 So the site shares the origin `https://sensein.group` with the sensein website, which loads Google Tag Manager, and with
 every other sensein project site. Any script on any of those pages is same-origin with allineate. It can:
 
-- read or plant `localStorage` (`hw-py-code`, `demo/shell.js:143-144,160`);
+- read or plant `localStorage` (`hw-py-code`, `demo/shell.js:151-152,168`);
 - script allineate windows it opens and call `window.__hwNg.approvePy`;
 - answer the service worker's volume requests (`demo/sw.js:8-9`, `includeUncontrolled`).
 
@@ -133,7 +133,7 @@ where ours is not installed yet. Room secrets and identity keys (#24) must not l
 - Set a custom domain for this repository's Pages site (for example `allineate.sensein.group`): add the DNS `CNAME`, set
   the domain in the Pages settings, and enforce HTTPS.
 - Check that `sensein.github.io/allineate/` and `sensein.group/allineate/` redirect to the new domain, and that the `#s=`
-  fragment survives the redirect (browsers keep it when the `Location` has none). `demo/shell.js:174-177` already
+  fragment survives the redirect (browsers keep it when the `Location` has none). `demo/shell.js:211-214` already
   rewrites `virtual/` sources from another host.
 - Update the README, `live-check.yml` (`LIVE`) and any links in docs.
 - Note in the docs that the editor's saved code (`hw-py-code`) does not carry over to the new origin.
@@ -158,9 +158,9 @@ From the security review (#26), `docs/security/REVIEW.md` M2.
 - A link can add layers on any host, which turns opening it into a read receipt (IP, time). It can also reach local-network
   addresses, use the login-flow sources compiled into the pinned Neuroglancer build (`middleauth`, `ngauth`, boss,
   brainmaps, dvid credential providers), or set any GLSL shader.
-- `virtual/seg/<b64>` layers start built-in model runs on parameters that are not validated (`demo/ng-hook.js:43-55`).
+- `virtual/seg/<b64>` layers start built-in model runs on parameters that are not validated (`demo/ng-hook.js:58-74`).
   Reference models download onnxruntime-web and about 26 MB of weights with no click (`demo/nd/nd-seg.js:73-80`).
-- Zarr ids from URLs are not checked (`demo/ng-hook.js:20-21`, `demo/zarr.js:12`). The host stays the DANDI bucket.
+- Zarr ids from URLs are not checked (`demo/ng-hook.js:22-23`, `demo/zarr.js:12`). The host stays the DANDI bucket.
 - Each strip's chunk cache may reach 700 MB (`demo/zarr.js:42`).
 
 **Scope**
@@ -206,7 +206,7 @@ From the security review (#26), `docs/security/REVIEW.md` M3 and L2.
 **Context.** These run in the site origin with no integrity check:
 
 - `demo/zarr.js:2` imports fzstd from jsDelivr on every visit, in both documents.
-- Pyodide is added by a `<script>` without `integrity` (`demo/ng-hook.js:189,195-196`). It then loads its WebAssembly,
+- Pyodide is added by a `<script>` without `integrity` (`demo/ng-hook.js:227,233-234`). It then loads its WebAssembly,
   standard library, lock file and wheels from the CDN.
 - onnxruntime-web is loaded by dynamic `import()`, and its WebAssembly from jsDelivr (`demo/nd/nd-seg.js:13-14,58-59`).
 
@@ -276,9 +276,9 @@ From the security review (#26), `docs/security/REVIEW.md` M5.
 - Milestone: M1 Foundation and cleanup
 - Needs a person: switching the Pages source to "GitHub Actions" in the repository settings.
 
-**Context.** The deploy job has `contents: write` (`.github/workflows/ci.yml:103`). When the Neuroglancer cache is evicted,
+**Context.** The deploy job has `contents: write` (`.github/workflows/ci.yml:106`). When the Neuroglancer cache is evicted,
 it runs `scripts/build_neuroglancer.sh`, which runs `npm ci` with install scripts for Neuroglancer's dependency tree
-(`build_neuroglancer.sh:8`). It then force-pushes `gh-pages` with a token URL (`ci.yml:117`, `deploy_pages.sh:5,10`). The
+(`build_neuroglancer.sh:8`). It then force-pushes `gh-pages` with a token URL (`ci.yml:120`, `deploy_pages.sh:5,10`). The
 #26 PR stopped the checkout from storing the token (`persist-credentials: false`), but the token is still in the job, and
 the job still builds third-party code.
 
@@ -310,14 +310,14 @@ From the security review (#26), `docs/security/REVIEW.md` M6.
   `includeUncontrolled: true` (`demo/sw.js:6-11`). That window can be another allineate tab, or a page of another site on
   the same origin.
 - The fetch handler matches `/virtual/(slab|seg)/` in requests to any origin (`demo/sw.js:18`).
-- The page accepts `{kind: 'virtual'}` messages from any service worker of the origin (`demo/ng-hook.js:70-71`).
+- The page accepts `{kind: 'virtual'}` messages from any service worker of the origin (`demo/ng-hook.js:91-92`).
 
 As a result, image or label bytes can come from the wrong page, and Python prompts and approvals cross tabs.
 
 **Scope**
 - Each page registers its volumes with the service worker under a random page token. URLs carry the token
   (`virtual/<token>/seg/...`), and the worker routes only to the window that registered it. On load, a shared link's
-  `virtual/` URLs are rewritten to the opening page's token, the way `demo/shell.js:174-177` already rewrites hosts. Old
+  `virtual/` URLs are rewritten to the opening page's token, the way `demo/shell.js:211-214` already rewrites hosts. Old
   links without a token are handled the same way.
 - Check `url.origin === self.location.origin` and the scope prefix before answering.
 - In the page, accept messages only from our registration's worker.
@@ -342,12 +342,13 @@ From the security review (#26), `docs/security/REVIEW.md` L1.
 
 **Context.** `demo/banner.js:32` builds the task list with `innerHTML` from task labels and details. A detail is the
 hook's latest status line (`demo/shell.js:89`), and status lines include Python stdout and layer names
-(`demo/ng-hook.js:197,238`). `demo/shell.js:79` builds the info panel the same way. Today these strings come from our own
+(`demo/ng-hook.js:235,276`). `demo/shell.js:79` builds the info panel the same way. Today these strings come from our own
 code, or from Python that already has full access. With the sandbox (F1) or peers (#24), they would become an escape route.
 
 **Scope**
-- Build these elements with DOM methods and `textContent`, including the static ones in `demo/ng-hook.js:87` and
-  `demo/shell.js:71`, so a rule can forbid the pattern.
+- Build these elements with DOM methods and `textContent`, including the static ones in `demo/ng-hook.js:101,108` and
+  `demo/shell.js:71`, so a rule can forbid the pattern. Clear lists with `replaceChildren()` instead of `innerHTML = ''`
+  (for example `demo/shell.js:28,30,174`).
 - An ESLint rule (`no-restricted-properties` or `no-restricted-syntax`) against `innerHTML`, `outerHTML` and
   `insertAdjacentHTML` in `packages/*`, applied to modules as they move out of `demo/`.
 - Later, with F6: `require-trusted-types-for 'script'` where supported.
@@ -360,7 +361,7 @@ From the security review (#26), `docs/security/REVIEW.md` L3.
 
 ---
 
-## F10. Pin workflow actions and build inputs; add Dependabot
+## F10. Pin workflow actions and build inputs
 
 - Type: Infrastructure
 - Labels: `area:foundation`, `size:S`, `agent-ready`
@@ -370,13 +371,12 @@ From the security review (#26), `docs/security/REVIEW.md` L3.
 - Every action is pinned by tag (`.github/workflows/ci.yml`, `live-check.yml`).
 - The CI Python job installs `torch` and the package's dependencies unpinned, although `uv.lock` exists
   (`ci.yml:26-27`).
-- Neuroglancer is pinned by the 7-character `547848a` (`scripts/build_neuroglancer.sh:5`, `ci.yml:66,104`), built with
-  install scripts, and cached under a key that ignores its lock file (`ci.yml:77`).
-- There is no `.github/dependabot.yml`.
+- Neuroglancer is pinned by the 7-character `547848a` (`scripts/build_neuroglancer.sh:5`, `ci.yml:66,107`), built with
+  install scripts, and cached under a key that ignores its lock file (`ci.yml:77,115`).
+- Dependabot (`.github/dependabot.yml`, since #33) already covers `npm` and `github-actions`; it also updates SHA pins.
 
 **Scope**
 - Pin every `uses:` to a full commit SHA, with the version as a comment.
-- Add `.github/dependabot.yml` for `github-actions` and `npm`, weekly.
 - Install CI Python from the lock file (for example `uv sync --frozen`, with the CPU torch index).
 - Pin `NG_COMMIT=547848ac653071f5b0d4600d18d6117bb1eb0967` in one place. Verify `git rev-parse HEAD` after checkout. Add
   the hash of Neuroglancer's `package-lock.json` to the cache key. Try `npm ci --ignore-scripts` for the Neuroglancer build,
@@ -384,7 +384,7 @@ From the security review (#26), `docs/security/REVIEW.md` L3.
 - Plan regular pin bumps: Neuroglancer parses untrusted state from links.
 
 **Acceptance**
-- CI is green with SHA-pinned actions. Dependabot opens its first pull requests.
+- CI is green with SHA-pinned actions.
 - The build script fails if the checked-out commit is not the pinned full SHA.
 
 From the security review (#26), `docs/security/REVIEW.md` L4 and L5.
@@ -399,8 +399,8 @@ From the security review (#26), `docs/security/REVIEW.md` L4 and L5.
 - Related: F2.
 
 **Context.**
-- A Python layer's parameters, including the full code, are base64-encoded into its source URL (`demo/ng-hook.js:39,63-66,235`).
-- "Copy link" copies the whole state and reports only its size (`demo/shell.js:112-118`).
+- A Python layer's parameters, including the full code, are base64-encoded into its source URL (`demo/ng-hook.js:54,84-87,273`).
+- "Copy link" copies the whole state and reports only its size (`demo/shell.js:112-126`).
 - Python annotation layers (`py: ...`) are kept with every point; only `hwseg` layers are dropped (`demo/shell.js:114`).
 
 People can share code, comments or paths without noticing, and they can forward code they never approved.
@@ -428,7 +428,7 @@ These are comments for issues that already exist. They add security requirements
 > Security review (#26), finding L1: when the service worker routing is reworked, route by a per-page token rather than by
 > "a window whose URL contains /ng/" (`demo/sw.js:6-11`, `includeUncontrolled` also matches other sites on
 > `sensein.group`). Check the request origin and scope (`demo/sw.js:18`), and accept page messages only from our own
-> worker (`demo/ng-hook.js:70-71`). Draft F8 in `docs/security/findings.md` has the details. If #3 covers it, F8 does not
+> worker (`demo/ng-hook.js:91-92`). Draft F8 in `docs/security/findings.md` has the details. If #3 covers it, F8 does not
 > need to be filed.
 
 ## For #4 (job runtime)
