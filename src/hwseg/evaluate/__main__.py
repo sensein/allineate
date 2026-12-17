@@ -212,7 +212,7 @@ def parser():
                    help="largest centroid distance (um) for matching point-like instances (cells)")
     r.add_argument("--boundary-tol-um", type=float, default=50.0, help="tolerance (um) of the boundary F-score")
     r.add_argument("--split-merge-fraction", type=float, default=0.5,
-                   help="share of an instance inside another that counts toward a split or a merge")
+                   help="an instance counts toward a split or merge when more than this share of it lies in another (0.5-1)")
     r.add_argument("--instance-connectivity", default="full", choices=("full", "face"),
                    help="connected components for predicted instances (and truth without instance ids)")
     r.add_argument("--n-boot", type=int, default=1000)

@@ -206,7 +206,7 @@ class ShapeOptions:
     iou_thresholds: tuple = IN.IOU_THRESHOLDS
     centroid_max_um: float = 5.0          # centroid matching of point-like classes (POINT_LIKE)
     boundary_tol_um: float = 50.0         # boundary F-score tolerance
-    split_merge_fraction: float = 0.5     # share of an instance that must lie in another to count toward a split / merge
+    split_merge_fraction: float = 0.5     # an instance counts toward a split / merge when more than this share lies in another
     connectivity: str = "full"            # predicted instances = connected components of the class (and truth w/o ids)
 
     def describe(self) -> dict:

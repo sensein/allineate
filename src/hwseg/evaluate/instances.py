@@ -18,10 +18,11 @@ model's instances are the connected components of its predicted class (:func:`co
   and the average precision of the 2018 Data Science Bowl, as Cellpose and StarDist report it: AP(t) = TP / (TP + FP
   + FN) at IoU threshold t, averaged over the thresholds (``IOU_THRESHOLDS``, 0.5 to 0.9 in steps of 0.05 as QA.md
   asks). Predicted instances carry no confidence score here, so this is not the score-ranked AP of COCO.
-- **Splits and merges** (:func:`splits_merges`): a predicted instance belongs to the true instance holding at least
+- **Splits and merges** (:func:`splits_merges`): a predicted instance belongs to the true instance holding more than
   ``min_fraction`` (default half) of its voxels; a true instance with two or more predicted instances is **split**.
-  Symmetrically, a true instance belongs to the predicted instance holding at least ``min_fraction`` of it; a
-  predicted instance with two or more true instances is a **merge**.
+  Symmetrically, a true instance belongs to the predicted instance holding more than ``min_fraction`` of it; a
+  predicted instance with two or more true instances is a **merge**. With ``min_fraction`` >= 0.5 an instance
+  belongs to at most one other, so no tie needs breaking and the counts do not depend on the ids.
 
 All of it is a number against truth: it is accuracy when the truth is human or consensus labels, and consistency when
 it is another pipeline (the caller labels it)."""
@@ -173,25 +174,15 @@ def match_points(true_um, pred_um, max_dist_um) -> dict:
 def splits_merges(truth=None, pred=None, min_fraction=0.5, ov=None) -> dict:
     """Splits and merges (see the module docstring): ``splits`` true instances covered by two or more predicted
     instances (``split_pieces`` of those predicted instances), ``merges`` predicted instances covering two or more true
-    instances (``merged_true`` of those true instances)."""
+    instances (``merged_true`` of those true instances). ``min_fraction`` must be in [0.5, 1)."""
+    if not 0.5 <= min_fraction < 1:
+        raise ValueError(f"min_fraction {min_fraction}: in [0.5, 1), so that an instance belongs to at most one other")
     ov = overlaps(truth, pred) if ov is None else ov
     nt, n_p = len(ov["t_ids"]), len(ov["p_ids"])
     ti, pj, inter = ov["ti"], ov["pj"], ov["inter"].astype(float)
-
-    def owners(own_idx, other_idx, size_of_other, n_other, n_own):
-        """For each instance on the 'other' side, the instance on the 'own' side holding >= min_fraction of it
-        (largest overlap first; ties to the lower index), as a count of claimed instances per own instance."""
-        if inter.size == 0:
-            return np.zeros(n_own, np.int64)
-        frac = inter / size_of_other[other_idx]
-        order = np.lexsort((own_idx, -inter, other_idx))      # per other instance: largest overlap, then lower index
-        first = np.r_[True, other_idx[order][1:] != other_idx[order][:-1]]
-        best = order[first]
-        ok = best[frac[best] >= min_fraction]
-        return np.bincount(own_idx[ok], minlength=n_own)
-
-    per_true = owners(ti, pj, ov["p_size"], n_p, nt)         # predicted instances owned by each true instance
-    per_pred = owners(pj, ti, ov["t_size"], nt, n_p)         # true instances owned by each predicted instance
+    # more than half of an instance lies in at most one instance of the other (disjoint) map: no ties to break
+    per_true = np.bincount(ti[inter > min_fraction * ov["p_size"][pj]], minlength=nt)   # predicted owned per true
+    per_pred = np.bincount(pj[inter > min_fraction * ov["t_size"][ti]], minlength=n_p)  # true owned per predicted
     return dict(min_fraction=float(min_fraction), splits=int((per_true >= 2).sum()),
                 split_pieces=int(per_true[per_true >= 2].sum()), merges=int((per_pred >= 2).sum()),
                 merged_true=int(per_pred[per_pred >= 2].sum()))
