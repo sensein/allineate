@@ -1,0 +1,194 @@
+#!/bin/bash
+# One command for the end-to-end suite: every demo/test/*_test.mjs (Playwright + headless Chromium, software WebGPU through
+# SwiftShader), in a fixed order (smoke first, then by name), with a summary at the end. See docs/dev/E2E.md.
+#   scripts/e2e.sh                     assemble the site, run every test, print a summary; exit 1 if any test fails
+#   scripts/e2e.sh --all               also the manual diagnostics (demo/test/slurm-only.txt, reason "manual: ..."), skipped otherwise
+#   scripts/e2e.sh --list              list the tests: name, where it runs (ci | slurm-only), live support, reason
+#   scripts/e2e.sh --only smoke,trace  run only these tests (names without _test.mjs; the fixed order is kept; manual ones too)
+#   scripts/e2e.sh --live URL          run the tests that support a deployed site (they read LIVE) against URL; builds nothing
+#   scripts/e2e.sh --live local        the same against the local tree, assembled and served on 127.0.0.1
+#   scripts/e2e.sh --serve             assemble the local tree and serve it on 127.0.0.1 until interrupted
+# Options: --site DIR      use an assembled tree (scripts/assemble_pages.sh) instead of assembling one
+#          --ng-dist DIR   Neuroglancer build to reuse (default: $NG_DIST, else build/ng-dist, built from the pin if missing)
+#          --out DIR       logs, screenshots and results (default: a new directory under $TMPDIR, never inside the repo)
+#          --timeout SEC   per test (default 2400)          --keep-site   keep the assembled tree in --out
+# Needs Node 22 and the npm packages (npm ci --ignore-scripts) with Playwright's Chromium (npx playwright install chromium).
+# Tests are found by glob, so a new test runs without editing this script. demo/test/slurm-only.txt names the tests that CI
+# does not run, with the reason; tests/test_e2e_coverage.py checks that every other test is run in .github/workflows/ci.yml.
+set -uo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TESTS_DIR="$ROOT/demo/test" CI_YML="$ROOT/.github/workflows/ci.yml" SLURM_ONLY="$ROOT/demo/test/slurm-only.txt"
+
+usage() { sed -n '2,/^set -uo/{/^set -uo/d;s/^# \{0,1\}//;p}' "${BASH_SOURCE[0]}"; }
+die() { echo "e2e.sh: $*" >&2; exit 2; }
+
+LIST=0 SERVE=0 KEEP=0 ALLT=0 ONLY="" LIVE_URL="" SITE_ARG="" NGD="${NG_DIST:-}" OUT="${E2E_OUT:-}" TMO="${E2E_TIMEOUT:-2400}"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --list) LIST=1 ;;
+    --all) ALLT=1 ;;
+    --serve) SERVE=1 ;;
+    --keep-site) KEEP=1 ;;
+    --only | --live | --site | --ng-dist | --out | --timeout)
+      [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value"
+      case "$1" in --only) ONLY="$2" ;; --live) LIVE_URL="$2" ;; --site) SITE_ARG="$2" ;; --ng-dist) NGD="$2" ;; --out) OUT="$2" ;; --timeout) TMO="$2" ;; esac
+      shift ;;
+    -h | --help) usage; exit 0 ;;
+    *) echo "e2e.sh: unknown argument: $1" >&2; usage >&2; exit 2 ;;
+  esac
+  shift
+done
+case "$TMO" in '' | *[!0-9]*) die "--timeout needs a whole number of seconds" ;; esac
+
+# ---- discovery and classification (no node, no site needed)
+discover() {   # smoke first, then every other test in C-locale name order
+  local f n; local -a rest=()
+  for f in "$TESTS_DIR"/*_test.mjs; do
+    [ -f "$f" ] || continue
+    n="$(basename "$f" _test.mjs)"
+    [[ "$n" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "e2e.sh: skipping $f (unexpected characters in the name)" >&2; continue; }
+    if [ "$n" = smoke ]; then echo smoke; else rest+=("$n"); fi
+  done
+  [ ${#rest[@]} -eq 0 ] || printf '%s\n' "${rest[@]}" | LC_ALL=C sort
+}
+slurm_reason() {   # the reason given in demo/test/slurm-only.txt ("<name> <reason>" per line), empty if not listed
+  [ -f "$SLURM_ONLY" ] || return 0
+  awk -v n="$1" '$1 == n && $1 !~ /^#/ { $1 = ""; sub(/^[ \t]+/, ""); print; exit }' "$SLURM_ONLY"
+}
+in_ci() { grep -Eq "demo/test/$1_test\.mjs" "$CI_YML"; }
+supports_live() { grep -q 'process\.env\.LIVE' "$TESTS_DIR/$1_test.mjs"; }
+is_manual() { [[ "$(slurm_reason "$1")" == manual:* ]]; }
+classify() {   # ci | slurm-only | both (an error) | unlisted (an error)
+  local r; r="$(slurm_reason "$1")"
+  if in_ci "$1"; then if [ -n "$r" ]; then echo both; else echo ci; fi
+  elif [ -n "$r" ]; then echo slurm-only; else echo unlisted; fi
+}
+
+mapfile -t ALL < <(discover)
+[ ${#ALL[@]} -gt 0 ] || die "no tests found in $TESTS_DIR"
+
+if [ "$LIST" = 1 ]; then
+  bad=0
+  for n in "${ALL[@]}"; do
+    c="$(classify "$n")"; case "$c" in both | unlisted) bad=1 ;; esac
+    printf '%s\t%s\t%s\t%s\n' "$n" "$c" "$(supports_live "$n" && echo live || echo -)" "$(slurm_reason "$n")"
+  done
+  [ "$bad" = 0 ] || echo "e2e.sh: run every test in .github/workflows/ci.yml or list it in demo/test/slurm-only.txt with a reason (not both)" >&2
+  exit "$bad"
+fi
+
+# ---- selection
+SEL=() SKIPPED=()
+if [ -n "$ONLY" ]; then
+  declare -A WANT=()
+  IFS=',' read -ra req <<<"$ONLY"
+  for w in "${req[@]}"; do
+    w="${w##*/}"; w="${w%.mjs}"; w="${w%_test}"
+    [ -n "$w" ] || continue
+    [ -f "$TESTS_DIR/${w}_test.mjs" ] || die "no test named '$w' (scripts/e2e.sh --list shows them)"
+    WANT[$w]=1
+  done
+  for n in "${ALL[@]}"; do [ -n "${WANT[$n]:-}" ] && SEL+=("$n"); done
+else
+  for n in "${ALL[@]}"; do if [ "$ALLT" = 1 ] || ! is_manual "$n"; then SEL+=("$n"); else SKIPPED+=("$n"); fi; done
+fi
+if [ -n "$LIVE_URL" ]; then
+  case "$LIVE_URL" in local | http://* | https://*) ;; *) die "--live needs an http(s) URL or 'local'" ;; esac
+  LSEL=()
+  for n in "${SEL[@]}"; do
+    if supports_live "$n"; then LSEL+=("$n"); elif [ -n "$ONLY" ]; then die "$n does not support --live (it never reads LIVE)"; fi
+  done
+  SEL=("${LSEL[@]}") SKIPPED=()
+  [ ${#SEL[@]} -gt 0 ] || die "no selected test supports --live"
+fi
+[ "$SERVE" = 1 ] || [ ${#SEL[@]} -gt 0 ] || die "nothing to run"
+
+# ---- prerequisites
+command -v node >/dev/null || die "node is not on PATH (Node 22 needed)"
+(cd "$TESTS_DIR" && node --input-type=module -e "await import('playwright')" 2>/dev/null) ||
+  die "Playwright is not installed for this checkout: run 'npm ci --ignore-scripts && npx playwright install chromium' in $ROOT"
+[ -n "$OUT" ] || OUT="${TMPDIR:-/tmp}/allineate-e2e-$(date +%Y%m%d-%H%M%S)-$$"
+mkdir -p "$OUT" || die "cannot create $OUT"
+OUT="$(cd "$OUT" && pwd)"
+
+SITE="" SERVER_PID="" ASSEMBLED=0
+cleanup() {
+  [ -z "$SERVER_PID" ] || kill "$SERVER_PID" 2>/dev/null
+  [ "$ASSEMBLED" = 0 ] || [ "$KEEP" = 1 ] || rm -rf "$OUT/site"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+assemble() {
+  if [ -n "$SITE_ARG" ]; then
+    [ -f "$SITE_ARG/index.html" ] || die "--site $SITE_ARG holds no assembled site (index.html missing)"
+    SITE="$(cd "$SITE_ARG" && pwd)"; echo "site: $SITE (given)"; return
+  fi
+  local ng="${NGD:-$ROOT/build/ng-dist}"
+  if [ ! -f "$ng/index.html" ]; then
+    [ -z "$NGD" ] || die "--ng-dist $NGD holds no Neuroglancer build (index.html missing)"
+    echo "no Neuroglancer build at $ng: building the pinned commit with scripts/build_neuroglancer.sh"
+    bash "$ROOT/scripts/build_neuroglancer.sh" || die "the Neuroglancer build failed"
+  fi
+  SITE="$OUT/site"; rm -rf "$SITE"; ASSEMBLED=1
+  NG_DIST="$ng" bash "$ROOT/scripts/assemble_pages.sh" "$SITE" || die "site assembly failed"
+  [ -f "$SITE/ng/index.html" ] || die "the assembled site has no Neuroglancer under ng/"
+  echo "site: $SITE (Neuroglancer from $ng)"
+}
+serve() {   # serve $SITE on a free port; sets URL
+  local log="$OUT/serve.log" i
+  node "$ROOT/scripts/serve_site.mjs" "$SITE" 0 >"$log" 2>&1 &
+  SERVER_PID=$!
+  for i in $(seq 1 100); do
+    URL="$(grep -o 'http://127\.0\.0\.1:[0-9]*/' "$log" | head -1)"
+    [ -z "$URL" ] || return 0
+    kill -0 "$SERVER_PID" 2>/dev/null || break
+    sleep 0.1
+  done
+  die "the local server did not start (see $log)"
+}
+
+echo "e2e: $(git -C "$ROOT" log -1 --format='%h %s' 2>/dev/null | cut -c1-100) | node $(node --version) | out: $OUT"
+[ ${#SKIPPED[@]} -eq 0 ] || echo "skipped, manual diagnostics (run them with --all or --only): ${SKIPPED[*]}"
+LIVE=""
+case "$LIVE_URL" in
+  "") assemble ;;
+  local) assemble; serve; LIVE="$URL"; echo "live mode against the local tree at $LIVE" ;;
+  *) LIVE="$LIVE_URL"; echo "live mode against $LIVE (read-only: the tests only load pages and run models in the browser)" ;;
+esac
+if [ "$SERVE" = 1 ]; then
+  [ -n "$SERVER_PID" ] || serve
+  echo "serving $SITE at $URL (Ctrl-C to stop)"
+  wait "$SERVER_PID"; exit 0
+fi
+
+# ---- run
+PORT_BASE="${E2E_PORT_BASE:-$((20000 + (${SLURM_JOB_ID:-$$} % 800) * 50))}"   # distinct per job; each test gets its own PORT
+TO=(); command -v timeout >/dev/null && TO=(timeout --kill-after=30 "$TMO")
+: >"$OUT/summary.tsv"
+declare -A STATUS=() SECS=()
+i=0 t_all=$(date +%s)
+for n in "${SEL[@]}"; do
+  i=$((i + 1)); mkdir -p "$OUT/$n"; rm -f "$OUT/$n.json"
+  echo; echo "=== [$i/${#SEL[@]}] $n"
+  vars=(DEMO_ROOT="$ROOT/demo" SHOT_DIR="$OUT/$n" PORT=$((PORT_BASE + i)) RESULT_JSON="$OUT/$n.json")
+  [ -z "$SITE" ] || vars+=(SITE="$SITE")
+  [ -z "$LIVE" ] || vars+=(LIVE="$LIVE")
+  t0=$(date +%s)
+  (cd "$ROOT" && env "${vars[@]}" "${TO[@]}" node "demo/test/${n}_test.mjs") 2>&1 | tee "$OUT/$n.log"
+  rc=${PIPESTATUS[0]}
+  case "$rc" in 0) s=PASS ;; 124 | 137) s=TIMEOUT ;; *) s=FAIL ;; esac
+  STATUS[$n]=$s SECS[$n]=$(($(date +%s) - t0))
+  printf '%s\t%s\t%s\t%s\t%s\n' "$n" "$s" "$rc" "${SECS[$n]}" "$(classify "$n")" >>"$OUT/summary.tsv"
+  echo "=== $n: $s (exit $rc, ${SECS[$n]} s)"
+done
+
+echo; echo "==== e2e summary${LIVE:+ (live: $LIVE)}"
+pass=0
+for n in "${SEL[@]}"; do
+  printf '%-8s %-18s %-11s %6s s   %s\n' "${STATUS[$n]}" "$n" "$(classify "$n")" "${SECS[$n]}" "$([ "${STATUS[$n]}" = PASS ] || echo "$OUT/$n.log")"
+  [ "${STATUS[$n]}" != PASS ] || pass=$((pass + 1))
+done
+for n in "${SKIPPED[@]}"; do printf '%-8s %-18s %-11s %6s     %s\n' SKIP "$n" manual - "$(slurm_reason "$n" | cut -c1-100)"; done
+echo "==== $pass of ${#SEL[@]} passed, $((${#SEL[@]} - pass)) failed${SKIPPED[0]:+, ${#SKIPPED[@]} manual skipped} ($(($(date +%s) - t_all)) s); out: $OUT"
+[ "$pass" = "${#SEL[@]}" ]
