@@ -1,0 +1,221 @@
+{
+ "device": {
+  "where": "worker",
+  "gpu": true,
+  "limits": {
+   "maxStorageBufferBindingSize": 1073741824,
+   "maxBufferSize": 1073741824
+  },
+  "adapter": {
+   "vendor": "google",
+   "architecture": "swiftshader",
+   "description": "",
+   "isFallbackAdapter": true
+  }
+ },
+ "cases": [
+  {
+   "name": "hier_vessels",
+   "model": "hier_vessels",
+   "backend": "webgpu-hier",
+   "core": 128,
+   "deviceCore": 337,
+   "halo": 32,
+   "tiles": 1,
+   "tile_ms": [
+    129491.7
+   ],
+   "median_tile_ms": 129491.7,
+   "tiles_per_s": 0.008,
+   "last_tile_parts_ms": {
+    "model": 129477,
+    "labels": 14
+   },
+   "z_planes": 13,
+   "z_planes_out": 9,
+   "tile_read": [
+    192,
+    192
+   ],
+   "wall_s": 129.49,
+   "max_main_thread_stall_ms": 0.3
+  },
+  {
+   "name": "hier_cells",
+   "model": "hier_cells",
+   "backend": "webgpu-hier",
+   "core": 128,
+   "deviceCore": 350,
+   "halo": 32,
+   "tiles": 1,
+   "tile_ms": [
+    123895.8
+   ],
+   "median_tile_ms": 123895.8,
+   "tiles_per_s": 0.008,
+   "last_tile_parts_ms": {
+    "model": 123890,
+    "labels": 6
+   },
+   "z_planes": 13,
+   "z_planes_out": 9,
+   "tile_read": [
+    192,
+    192
+   ],
+   "wall_s": 123.9,
+   "max_main_thread_stall_ms": 0.1
+  },
+  {
+   "name": "fable_blobs_v2",
+   "model": "fable_blobs_v2",
+   "backend": "webgpu-program",
+   "core": 128,
+   "deviceCore": 448,
+   "halo": 32,
+   "tiles": 1,
+   "tile_ms": [
+    6433.8
+   ],
+   "median_tile_ms": 6433.8,
+   "tiles_per_s": 0.155,
+   "last_tile_parts_ms": {
+    "model": 6310,
+    "labels": 123
+   },
+   "z_planes": 13,
+   "z_planes_out": 9,
+   "tile_read": [
+    192,
+    192
+   ],
+   "wall_s": 6.43,
+   "max_main_thread_stall_ms": 0.1
+  },
+  {
+   "name": "fable_vessels_v2",
+   "model": "fable_vessels_v2",
+   "backend": "webgpu-program",
+   "core": 128,
+   "deviceCore": 448,
+   "halo": 32,
+   "tiles": 1,
+   "tile_ms": [
+    20015.4
+   ],
+   "median_tile_ms": 20015.4,
+   "tiles_per_s": 0.05,
+   "last_tile_parts_ms": {
+    "model": 20008,
+    "labels": 7
+   },
+   "z_planes": 13,
+   "z_planes_out": 9,
+   "tile_read": [
+    192,
+    192
+   ],
+   "wall_s": 20.02,
+   "max_main_thread_stall_ms": 0.1
+  },
+  {
+   "name": "hier_regions",
+   "model": "hier_regions",
+   "backend": "webgpu-hier",
+   "tiles": 1,
+   "tile_ms": [
+    509910.7
+   ],
+   "median_tile_ms": 509910.7,
+   "tiles_per_s": 0.002,
+   "z_planes": 1,
+   "z_planes_out": 1,
+   "tile_read": [
+    256,
+    800
+   ],
+   "wall_s": 509.91,
+   "max_main_thread_stall_ms": 2.8
+  },
+  {
+   "name": "regions (composite)",
+   "model": "regions",
+   "backend": "composite",
+   "tiles": 1,
+   "tile_ms": [
+    8638.9
+   ],
+   "median_tile_ms": 8638.9,
+   "tiles_per_s": 0.116,
+   "z_planes": 1,
+   "z_planes_out": 1,
+   "tile_read": [
+    64,
+    204
+   ],
+   "wall_s": 8.64,
+   "max_main_thread_stall_ms": 0.1
+  },
+  {
+   "name": "nd_cellfinder",
+   "model": "nd_cellfinder",
+   "backend": "classical-js",
+   "core": 128,
+   "deviceCore": 192,
+   "halo": 16,
+   "tiles": 1,
+   "tile_ms": [
+    166
+   ],
+   "median_tile_ms": 166,
+   "tiles_per_s": 6.024,
+   "z_planes": 21,
+   "z_planes_out": 5,
+   "tile_read": [
+    160,
+    160
+   ],
+   "wall_s": 0.17,
+   "max_main_thread_stall_ms": 0.1
+  }
+ ],
+ "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0.6778.33 Safari/537.36",
+ "stats": {
+  "where": "worker",
+  "scheduler": {
+   "submitted": 0,
+   "started": 0,
+   "done": 0,
+   "failed": 0,
+   "cancelled": 0,
+   "dropped": 0,
+   "running": [],
+   "queued": []
+  },
+  "cache": {
+   "entries": 0,
+   "bytes": 0,
+   "hits": 0,
+   "misses": 14,
+   "evictions": 0
+  },
+  "worker": {
+   "requests": 34,
+   "cancelled": 0,
+   "terminated": 0,
+   "started": 1,
+   "inFlight": 0
+  }
+ },
+ "mode": "swiftshader",
+ "options": {
+  "core": "128",
+  "tiles": 1,
+  "cases": null,
+  "data": "synthetic",
+  "ref": false
+ },
+ "date": "2026-12-16T23:30:41.642Z",
+ "node": "node3311",
+ "gpu": null
+}
