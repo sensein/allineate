@@ -280,7 +280,7 @@ and an API to list the outlines on the current plane for Annotate's list.
 ## 8. Neuroglancer layouts in the pinned build
 
 Checked on the pinned build (547848a) in the running app, by restoring each value through the viewer and reading the
-state back (the `FACT` and `CHECK` lines below are from the job log):
+state back (the `FACT` and `CHECK` lines below are from the log of Slurm job 33364351):
 
 | What | Result |
 | --- | --- |
@@ -294,7 +294,7 @@ state back (the `FACT` and `CHECK` lines below are from the job log):
 ![Two layer groups side by side: YO on the left, NN of the same acquisition on the right, linked](img/ng-compare-row.jpg)
 
 The right group's NN window was set by hand for this check (lo 2.5, hi 6.8, gamma 0.6) and is too bright; the point is
-the layout. The model hook (`demo/ng-hook.js`) assumes one cross-section panel in a few places (`probeFov` takes the
+the layout. The Compare mockup uses a later screenshot of the same layout (job 33366990) with lo 3.6, hi 8.2, gamma 1. The model hook (`demo/ng-hook.js`) assumes one cross-section panel in a few places (`probeFov` takes the
 first panel; a run forces `layout: 'xy'` when it has to reset the view). Compare must go through the viewer core's
 `getFov(panel)` and must not reset the layout; this is part of the Compare work, not of the core PR.
 
