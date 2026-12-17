@@ -3,11 +3,11 @@
 // The downloaded file is read in Node with the same reader (demo/project.js). A fresh browser profile (B) then loads it by
 // dropping it on the sidebar, and another (C) through the "Load project" button. Checks: the view (position, zoom, layout,
 // dimensions, layers and their run parameters) comes back; the traced labels and outlines are identical (counts, served
-// voxels, re-export); hierarchical regions are recomputed to the same labels; the Python layer is not run until approved (the
-// volume answers 403, no Python output; the panel code is placed, never run), and after approval regenerates the same
-// segmentation; a second save without code and names leaves them out. C loads the file rewritten with two label documents
-// (the traced one named "mine", and "second") and saves it again: both come back under their names, unchanged (#128).
-// Env: SITE=<assembled tree>, SHOT_DIR, PORT.
+// voxels, re-export); hierarchical regions are recomputed to the same labels; the Python layer and the editor code wait in the
+// review panel (issue #67: one banner, no native dialog; the volume answers 403, no Python output), the editor code is put in
+// the editor from the panel and never run, and "Run once" in the panel regenerates the same segmentation; a second save
+// without code and names leaves them out. C loads the file rewritten with two label documents (the traced one named "mine",
+// and "second") and saves it again: both come back under their names, unchanged (#128). Env: SITE=<assembled tree>, SHOT_DIR, PORT.
 import { chromium } from 'playwright';
 import http from 'http';
 import fs from 'fs';
@@ -200,7 +200,7 @@ await A.page.screenshot({ path: `${OUT}/project_A.png` });
 await A.ctx.close();
 
 // ---------------------------------------------------------------- B: a fresh profile, the file dropped on the sidebar
-const answerB = (msg) => /^Load the project file/.test(msg) || /code for the Python panel/.test(msg);   // Python layers: dismissed, approved later
+const answerB = (msg) => /^Load the project file/.test(msg);                     // Python goes through the review panel, never a dialog
 const B = await fresh('B', answerB);
 let fB0;
 try { fB0 = await hookOf(B); } catch (e) { check('B: the viewer starts', false, e.message); await finish(); }
@@ -233,24 +233,35 @@ t0 = Date.now();
 let pending = [];
 while (Date.now() - t0 < 120000 && !(pending = await fB.evaluate(() => window.__hwNg.pendingPy.map((p) => ({ id: p.id, name: p.name })))).length) await sleep(500);
 const before = await probeSeg(fB, 'py'), msgsB = await events(fB), pyOutB = await fB.evaluate(() => window.__hwNg.pyOut || '');
-const askedB = B.dialogs.filter((d) => /contains Python code/.test(d.msg));
-check('B: the Python layer waits for approval (asked, volume answers 403, nothing ran)', pending.length === 1 && askedB.length === 1 && !askedB[0].yes && before.status === 403
-  && !msgsB.some((m) => /^python: segmentation/.test(m)) && !/PROJECT-MARKER/.test(pyOutB),
-  `pending ${JSON.stringify(pending.map((p) => p.name))}, asked ${askedB.length}, probe ${JSON.stringify(before)}`);
+const barB = await B.page.evaluate(() => { const b = document.getElementById('rv-bar'); return b && !b.hidden ? b.querySelector('span').textContent : ''; });
+check('B: the Python layer and the editor code wait for review (one banner, no native dialog, volume answers 403, nothing ran)',
+  pending.length === 1 && /^The project file project\.allineate\.zip carries Python for 1 layer and for the Python editor\. Nothing has run\.$/.test(barB)
+  && !B.dialogs.some((d) => /Python/.test(d.msg)) && before.status === 403 && !msgsB.some((m) => /^python: segmentation/.test(m)) && !/PROJECT-MARKER/.test(pyOutB),
+  `pending ${JSON.stringify(pending.map((p) => p.name))}, banner "${barB}", probe ${JSON.stringify(before)}`);
+const pycode0 = await B.page.evaluate(() => document.getElementById('pycode').value);
+await B.page.click('#rv-bar-review');
+await B.page.waitForFunction(() => document.getElementById('rv-dialog').open, null, { timeout: 10000 }).catch(() => null);
+const editorItem = B.page.locator('#rv-dialog .rv-item[data-kind="editor"]');
+const editorSha = await editorItem.getAttribute('data-sha256').catch(() => null);
+await editorItem.locator('button.rv-editor').click().catch(() => null);
 const pycodeB = await B.page.evaluate(() => document.getElementById('pycode').value);
-check('B: the Python panel code is offered and placed, not run', pycodeB === MARK && B.dialogs.some((d) => /code for the Python panel/.test(d.msg)) && !/PROJECT-MARKER/.test(pyOutB));
+check('B: the editor code is shown in the panel and put in the editor from there, not run', pycode0 !== MARK && pycodeB === MARK && P && editorSha === P.manifest.editor_code.sha256
+  && !/PROJECT-MARKER/.test(await fB.evaluate(() => window.__hwNg.pyOut || '')), `sha ${editorSha}`);
+await B.page.click('#rv-close');
 t0 = Date.now();
 const hregB = await probeSegPatient(fB, 'hregions');
 check('B: hierarchical regions are recomputed to the same labels', hregB.status === 200 && isDeepStrictEqual(hregB.hist, hregA.hist), `A ${JSON.stringify(hregA.hist)} | B ${JSON.stringify(hregB.hist)} (${secs(t0)}${hregB.retries ? `, asked ${hregB.retries + 1} times` : ''})`);
 if (pending.length) {
-  await fB.evaluate((id) => window.__hwNg.approvePy(id), pending[0].id);
+  await B.page.click('#rv-bar-review');                                            // "Run once" in the review panel
+  await B.page.waitForFunction(() => document.getElementById('rv-dialog').open, null, { timeout: 10000 }).catch(() => null);
+  await B.page.click('#rv-run');
   t0 = Date.now(); let again = null;
   while (Date.now() - t0 < 300000 && (again = labeledIn(await events(fB), /regenerated segmentation, (\d+) labeled voxels/)) === null) await sleep(1000);
   const after = await probeSeg(fB, 'py');
   check('B: after approval the same Python segmentation is regenerated and served', again === made && after.status === 200 && after.labeled === pyA.labeled,
     `${again} labeled voxels (A: ${made}), chunk ${after.labeled} (A: ${pyA.labeled}), ${secs(t0)}`);
 }
-const unexpected = B.dialogs.filter((d) => !answerB(d.msg) && !/contains Python code/.test(d.msg));
+const unexpected = B.dialogs.filter((d) => !answerB(d.msg));
 check('B: no other prompts, no page errors', !unexpected.length && !B.errs.length, [...unexpected.map((d) => d.msg.slice(0, 120)), ...B.errs].join(' | ').slice(0, 600));
 await B.page.screenshot({ path: `${OUT}/project_B.png` });
 await B.ctx.close();
