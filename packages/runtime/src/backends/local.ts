@@ -12,8 +12,11 @@ import { Slab, Zarr } from '@legacy/zarr.js';
 import type { Backend, BackendCapabilities, Detection, PreparedJob, TileContext, TileOutput } from '../backend.js';
 import { ByteLru } from '../cache.js';
 import { throwIfCancelled } from '../cancel.js';
-import { PROGRAM_BACKENDS, REF_BACKENDS, tilingFor } from '../geometry.js';
+import { ONNX_BACKENDS, PROGRAM_BACKENDS, REF_BACKENDS, tilingFor } from '../geometry.js';
 import type { JobDescription, JobSource } from '../job.js';
+import { chooseProviders } from '../onnx.js';
+import { OnnxBackend, type CropVolume, type OrtLike } from './onnx.js';
+import { loadOrt, ortBase } from './ort.js';
 import { SyntheticVolume } from '../synthetic.js';
 import type { Box, DeviceLimits } from '../plan.js';
 import { cropToCore, type Tile } from '../tiler.js';
@@ -135,6 +138,18 @@ function keepObjects(objs: readonly Detection[], tile: Tile, job: JobDescription
 
 const u32 = (a: Uint8Array | Uint32Array): Uint32Array => (a instanceof Uint32Array ? a : Uint32Array.from(a));
 
+/** Where exported networks get ONNX Runtime and their weights, and how they run (RuntimeOptions.onnx; the worker's URL parameters). */
+export interface OnnxOptions {
+  /** base URL of registry files given by `name` (default: models/weights/ on the site). Hosting the real weights is open (issue #15). */
+  weightsBase?: string;
+  /** base URL of the two ONNX Runtime Web files (default: the site's vendored copy); they are sha256-checked wherever they come from */
+  ortBase?: string;
+  /** force an execution provider ('webgpu' or 'wasm'); default: WebGPU, WASM as fallback and on software adapters */
+  ep?: string | null;
+  /** WASM threads (default: up to 4 if cross-origin isolated, else 1) */
+  threads?: number;
+}
+
 /** The backends of one context, sharing one WebGPU device, the volume readers and the parsed programs. */
 export class LocalBackends {
   engine: GPUEngine | null = null;
@@ -143,9 +158,12 @@ export class LocalBackends {
   private info: Promise<DeviceInfo> | null = null;
   private readonly backends = new Map<string, Backend>();
 
+  private ortP: Promise<OrtLike> | null = null;
+
   constructor(
     readonly modelsBase: string,
     readonly where: 'worker' | 'page',
+    readonly onnx: OnnxOptions = {},
   ) {
     this.programs = new Programs(modelsBase);
   }
@@ -196,6 +214,7 @@ export class LocalBackends {
     if (!b) {
       if (PROGRAM_BACKENDS.has(id) || id === 'composite') b = this.programBackend(id);
       else if (REF_BACKENDS.has(id)) b = this.refBackend(id);
+      else if (ONNX_BACKENDS.has(id)) b = this.onnxBackend();
       else throw new Error(`no backend '${id}' in this context`);
       this.backends.set(id, b);
     }
@@ -267,6 +286,36 @@ export class LocalBackends {
         };
       },
     };
+  }
+
+  /** exported networks: ONNX Runtime Web (one per context, integrity-checked), weights by URL with a sha256 check */
+  private onnxBackend(): Backend {
+    const siteBase = new URL('../', this.modelsBase).href;
+    const o = this.onnx;
+    return new OnnxBackend({
+      open: (src) => this.volumes.open(src) as Promise<CropVolume>,
+      ort: () => {
+        if (!this.ortP) {
+          const p = loadOrt({ base: o.ortBase ?? ortBase(siteBase), ...(o.threads ? { threads: o.threads } : {}) });
+          this.ortP = p;
+          p.catch(() => {
+            if (this.ortP === p) this.ortP = null;
+          });
+        }
+        return this.ortP;
+      },
+      fetchBytes: async (url) => {
+        const r = await fetch(url);
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.arrayBuffer();
+      },
+      providers: async () => {
+        const d = await this.init();
+        return chooseProviders({ force: o.ep ?? null, gpu: d.gpu, adapter: d.adapter });
+      },
+      siteBase,
+      weightsBase: o.weightsBase ?? new URL('weights/', this.modelsBase).href,
+    });
   }
 
   /** one-pass region maps: hierarchical regions (labels 1-6 depth bands, 7 white matter, 8 tissue) or the composite model */

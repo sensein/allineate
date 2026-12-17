@@ -23,13 +23,17 @@ import {
   padEdge,
   paddedShape,
   percentilesSorted,
+  planJob,
   planTiles,
   resolveJob,
   runJob,
   sha256Hex,
   type Box,
+  type Level,
+  type RegistryEntryLike,
   type RegistryLike,
 } from '../src/index.js';
+import { ORT_PIN } from '../src/backends/ort.js';
 
 const FIX = new URL('./fixtures/', import.meta.url);
 const TINY = { sha256: '0b2457b2d74a4ba429c9be767325142d290373ec7fa74ede414e35925fb48f3e', bytes: 903 };
@@ -117,6 +121,59 @@ describe('onnx helpers', () => {
     expect(fileUrl({ name: 'm.onnx', sha256: '' }, o)).toBe('https://w.org/unet/m.onnx');
     expect(fileUrl({ path: 'models/x.json', sha256: '' }, o)).toBe('https://a.org/site/models/x.json');
     expect(fileUrl({ url: 'https://h.org/m.onnx', sha256: '' }, o)).toBe('https://h.org/m.onnx');
+  });
+});
+
+describe('exported networks in the registry and the planner', () => {
+  const registry = JSON.parse(fs.readFileSync(new URL('../../../demo/models/registry.json', import.meta.url), 'utf8')) as RegistryLike;
+  const tissue = registry.models.find((m) => m.id === 'unet3d_tissue') as RegistryEntryLike;
+  const nuclei = registry.models.find((m) => m.id === 'unet3d_nuclei') as RegistryEntryLike;
+  // DANDI 000108-like pyramid: 2.56 x 3.63 um in-plane at level 0, halving per level
+  const levels: Level[] = Array.from({ length: 7 }, (_, l) => ({
+    sp: [2.5 * 2 ** l, 3.63 * 2 ** l, 2.56 * 2 ** l],
+    shape: [400 >> l, 20000 >> l, 30000 >> l],
+  }));
+  const view = (umPerPx: number) => {
+    const w = (1600 * umPerPx) / 2.56;
+    const h = (900 * umPerPx) / 2.56;
+    return { gx: [15000 - w / 2, 15000 + w / 2], gy: [10000 - h / 2, 10000 + h / 2] };
+  };
+  it('plans the level by zoom, the slab with z context and the network tiles; refuses views past the zoom band', () => {
+    const p = planJob(tissue, {
+      levels,
+      view: view(4 / 1.3),
+      lz: 200,
+      fovW: 1600,
+      limits: { maxStorageBufferBindingSize: 0 },
+      nz: 9,
+      src: { ids: ['a'] },
+    });
+    expect(p.needs).toEqual({ exposure: false, norm: false });
+    expect(p.params).toMatchObject({ kind: 'onnx', model: 'unet3d_tissue', level: 1, zA: 96, zB: 105, zA2: 92, zB2: 109 });
+    expect(p.plan).toMatchObject({ accepted: true, core: 96, covers: true });
+    const job = resolveJob(p.params!, registry);
+    expect(job.backend).toBe('onnx');
+    expect(job.onnx?.outputs).toEqual(['tissue_prob']);
+    expect(job.files?.map((f) => f.precision)).toEqual(['fp32', 'fp16']);
+    const far = planJob(tissue, { levels, view: view(400), fovW: 1600, limits: { maxStorageBufferBindingSize: 0 }, src: { ids: ['a'] } });
+    expect(far.params).toBeUndefined();
+    expect(far.plan.reason).toMatch(/zoom in first/);
+    // nuclei: never coarser than the trained voxel range (<= 5.25 um), even where the zoom alone would pick a coarser level
+    const lim = { maxStorageBufferBindingSize: 0 };
+    expect(planJob(nuclei, { levels, view: view(1), fovW: 1600, limits: lim, src: { ids: ['a'] } }).params).toMatchObject({ level: 0 });
+    const wide = { ...nuclei, zoom_um_per_px: [0.5, 20] };
+    expect(planJob(wide, { levels, view: view(12 / 1.3), fovW: 1600, limits: lim, src: { ids: ['a'] } }).params).toMatchObject({
+      level: 1,
+    });
+  });
+  it('ort-pin.json matches the installed onnxruntime-web (the files the site vendors)', async () => {
+    const dir = new URL(`../../../node_modules/${ORT_PIN.package}/`, import.meta.url);
+    expect(JSON.parse(fs.readFileSync(new URL('package.json', dir), 'utf8')).version).toBe(ORT_PIN.version);
+    for (const f of Object.values(ORT_PIN.files)) {
+      const buf = fs.readFileSync(new URL(`dist/${f.name}`, dir));
+      expect(buf.length).toBe(f.bytes);
+      expect(await sha256Hex(new Uint8Array(buf))).toBe(f.sha256);
+    }
   });
 });
 
