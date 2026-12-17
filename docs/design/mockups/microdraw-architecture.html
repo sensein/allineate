@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MicroDraw in allineate: architecture (design #20)</title>
+<!-- Static diagram for docs/design/MICRODRAW.md, 1440 x 900 CSS pixels, rendered to PNG with Playwright. HTML and CSS only. -->
+<style>
+  :root { --ink:#1c1c1a; --muted:#66665f; --line:#cfcfc8; --site:#eef4ff; --siteb:#2a6fdb; --frame:#fff4ec; --frameb:#e8590c; --sw:#f1f7ee; --swb:#2e8b57; --ext:#f4f4f2; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; width:1440px; height:900px; overflow:hidden; background:#fbfbf9; color:var(--ink); font:14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  h1 { position:absolute; left:28px; top:16px; margin:0; font-size:20px; font-weight:650; }
+  .sub { position:absolute; left:28px; top:46px; color:var(--muted); font-size:13.5px; }
+  .zone { position:absolute; border:2px solid; border-radius:14px; padding:12px 14px; }
+  .zone > .t { font-weight:650; font-size:15px; margin-bottom:2px; }
+  .zone > .s { color:var(--muted); font-size:12.5px; }
+  .site { left:28px; top:84px; width:740px; height:720px; background:var(--site); border-color:var(--siteb); }
+  .frame { left:928px; top:84px; width:484px; height:520px; background:var(--frame); border-color:var(--frameb); }
+  .box { position:absolute; background:#fff; border:1px solid var(--line); border-radius:10px; padding:9px 11px; box-shadow:0 1px 2px rgba(0,0,0,.06); }
+  .box .t { font-weight:650; font-size:13.5px; }
+  .box .s { color:var(--muted); font-size:12px; line-height:1.35; margin-top:2px; }
+  .box.new { border:2px dashed var(--siteb); }
+  .box.newf { border:2px dashed var(--frameb); }
+  .box.truth { border:2px solid #7a4fd1; }
+  .mono { font:11.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .pill { display:inline-block; font-size:11px; padding:1px 7px; border-radius:9px; background:#e7e7e2; color:#444; margin:3px 3px 0 0; }
+  .pill.no { background:#fde2e2; color:#a12020; }
+  .pill.yes { background:#e0f2e6; color:#1d6b3c; }
+  .legend { position:absolute; left:928px; top:626px; width:484px; font-size:12.5px; color:var(--muted); }
+  .legend div { margin:5px 0; display:flex; align-items:center; gap:8px; }
+  .legend i { width:26px; height:14px; border-radius:4px; display:inline-block; flex:none; }
+  svg { position:absolute; left:0; top:0; width:1440px; height:900px; pointer-events:none; }
+  .msg { position:absolute; font-size:12px; background:#fff; border:1px solid var(--line); border-radius:8px; padding:6px 9px; line-height:1.45; }
+  .msg b { font-weight:650; }
+  .ext { position:absolute; background:var(--ext); border:1px solid var(--line); border-radius:10px; padding:9px 11px; }
+</style>
+</head>
+<body>
+  <h1>MicroDraw as an optional 2-D editor pane: what runs where</h1>
+  <div class="sub">Proposal for #20. Blue: our page (site origin). Orange: sandboxed frame (opaque origin). Dashed boxes are new. Nothing in the frame can reach the page, its storage or the network.</div>
+
+  <div class="zone site">
+    <div class="t">allineate page — site origin (GitHub Pages)</div>
+    <div class="s">shell (<span class="mono">demo/shell.js</span>, later <span class="mono">packages/app</span>), Annotate mode (#19)</div>
+  </div>
+
+  <div class="box truth" style="left:52px; top:150px; width:330px; height:118px;">
+    <div class="t">Label document — the one source of truth</div>
+    <div class="s"><span class="mono">hwseg.labels</span> (<span class="mono">docs/labels/SCHEMA.md</span>): polygons with plane, class, provenance (<span class="mono">tool: "microdraw"</span>), the original curves in <span class="mono">properties.microdraw</span>; painted label sets; one undo history with #42 traces</div>
+  </div>
+
+  <div class="box" style="left:52px; top:292px; width:330px; height:120px;">
+    <div class="t">ViewerCore + Neuroglancer (iframe <span class="mono">ng/</span>)</div>
+    <div class="s">view, plane, layers; <span class="mono">onViewSettled</span>; layers <span class="mono">trace outlines</span> (polylines) and <span class="mono">trace: &lt;task&gt;</span> (painted labels) show MicroDraw regions at the same place</div>
+  </div>
+
+  <div class="box" style="left:52px; top:436px; width:330px; height:172px;">
+    <div class="t">VolumeHost providers (<span class="mono">packages/core</span>)</div>
+    <div class="s">answer <span class="mono">virtual/&lt;kind&gt;/&lt;id&gt;/…</span>: <span class="mono">slab</span>, <span class="mono">seg</span> (today, PR #48)</div>
+    <div class="box new" style="position:relative; margin-top:8px; padding:6px 9px;">
+      <div class="t" style="font-size:12.5px;">+ <span class="mono">dzi</span> provider (new)</div>
+      <div class="s">one plane as a Deep Zoom pyramid: square pixels of the x voxel, levels from the zarr pyramid, windowed like <span class="mono">NG_SHADER</span>; channels composited (#52)</div>
+    </div>
+  </div>
+
+  <div class="box new" style="left:410px; top:150px; width:334px; height:280px;">
+    <div class="t">MicroDraw bridge (new, <span class="mono">packages/app/src/microdraw/</span>)</div>
+    <div class="s" style="margin-top:6px;">
+      • hands the frame one <span class="mono">MessagePort</span> after its <span class="mono">ready</span>, checking <span class="mono">event.source</span><br>
+      • validates every message against a schema (types, sizes, vertex and region limits)<br>
+      • tile requests → <span class="mono">dzi</span> provider → <span class="mono">ImageBitmap</span> (transferred)<br>
+      • view and plane sync both ways, on settled views, with a loop guard<br>
+      • regions ⇄ schema polygons (MicroDraw units ⇄ µm ⇄ Neuroglancer voxels), CompoundPath → add + subtract<br>
+      • label set for the task's classes and colors
+    </div>
+  </div>
+
+  <div class="box" style="left:410px; top:452px; width:334px; height:112px;">
+    <div class="t">Slab reader and chunk cache (<span class="mono">demo/zarr.js</span>)</div>
+    <div class="s">128³ zarr chunks streamed from DANDI; shared by Neuroglancer's slab requests and the <span class="mono">dzi</span> tiles, so a plane already on screen costs no new reads</div>
+  </div>
+
+  <div class="box" style="left:52px; top:628px; width:520px; height:160px; background:var(--sw); border-color:var(--swb);">
+    <div class="t">Service worker <span class="mono">sw.js</span> (same origin only)</div>
+    <div class="s">routes <span class="mono">virtual/…</span> requests from Neuroglancer to the providers. Also serves <span class="mono">virtual/dzi/&lt;id&gt;/image.dzi</span> and <span class="mono">image_files/&lt;level&gt;/&lt;col&gt;_&lt;row&gt;.png</span> for tests and same-origin tools.</div>
+    <div class="s" style="margin-top:6px;"><b style="color:#a12020;">Not for the frame:</b> an opaque-origin frame is not a client of our service worker; its requests would go to GitHub Pages (spike: <span class="mono">navigator.serviceWorker</span> is refused there).</div>
+  </div>
+
+  <div class="zone frame">
+    <div class="t">Sandboxed frame — <span class="mono">&lt;iframe sandbox="allow-scripts"&gt;</span></div>
+    <div class="s" style="font-size:11.5px;">origin <span class="mono">"null"</span>; own CSP: <span class="mono">default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src blob: data:; connect-src 'none'</span></div>
+  </div>
+
+  <div class="box newf" style="left:950px; top:190px; width:440px; height:140px;">
+    <div class="t">Vendored client-only MicroDraw build</div>
+    <div class="s">pinned upstream release (GPL-3.0-or-later, <span class="mono">LICENSE.md</span> and commit shipped with it, SHA-256s like its <span class="mono">vendor.json</span>); editor and tools: select, draw, polygon, add / subtract / split region, vertices, simplify, Bezier ⇄ polygon, find contours, text, undo. No server, no MongoDB, no login, no WebSocket chat, no analytics.</div>
+  </div>
+
+  <div class="box newf" style="left:950px; top:344px; width:440px; height:96px;">
+    <div class="t">Port-backed host (upstream host API, section 14)</div>
+    <div class="s mono" style="font-size:11px;">labelSet() · dataset() · loadRegions(slice) · saveRegions(slice, …) · viewChanged(…) · regionsChanged(slice) · config() — Microdraw.setView(…) · setSlice(…)</div>
+  </div>
+
+  <div class="box" style="left:950px; top:454px; width:440px; height:68px;">
+    <div class="t">OpenSeadragon 6 + Paper.js</div>
+    <div class="s">tile source whose <span class="mono">downloadTileStart</span> asks the port; <span class="mono">job.finish(bitmap, null, "imageBitmap")</span></div>
+  </div>
+
+  <div style="position:absolute; left:950px; top:532px; width:440px; font-size:12px;">
+    <span class="pill no">parent DOM: refused</span><span class="pill no">localStorage, cookies: refused</span><span class="pill no">service worker: refused</span><span class="pill no">fetch: refused</span><span class="pill yes">OpenSeadragon under script-src 'self': loads</span>
+    <div style="color:var(--muted); margin-top:4px;">(checked in the spike, Slurm job 33365058)</div>
+  </div>
+
+  <div class="ext" style="left:28px; top:820px; width:740px; height:58px;">
+    <div class="t" style="font-weight:650;">DANDI 000108 (public S3)</div>
+    <div class="s" style="color:var(--muted); font-size:12.5px;">OME-Zarr strips read by range; the page streams only the chunks a view needs; no dataset is downloaded</div>
+  </div>
+
+  <div class="msg" style="left:772px; top:150px; width:152px; text-align:center; border-color:var(--frameb);"><b>MessageChannel</b><br>one port, handed over once</div>
+
+  <div class="msg" style="left:772px; top:232px; width:152px;">
+    <b>shell → frame</b><br>tile (bitmap, transferred)<br>set-view, set-slice<br>regions
+  </div>
+  <div class="msg" style="left:772px; top:404px; width:152px;">
+    <b>frame → shell</b><br>ready, tile request<br>view, slice<br>regions (polygons)
+  </div>
+
+  <div class="legend">
+    <div><i style="background:var(--site); border:2px solid var(--siteb);"></i>our page, full authority of the site</div>
+    <div><i style="background:var(--frame); border:2px solid var(--frameb);"></i>MicroDraw, isolated: talks only through the port</div>
+    <div><i style="background:#fff; border:2px dashed #888;"></i>new in this design (bridge, <span class="mono">dzi</span> provider, client-only build, host API)</div>
+    <div><i style="background:#fff; border:2px solid #7a4fd1;"></i>label document: MicroDraw stores nothing itself</div>
+    <div style="margin-top:10px; color:var(--ink);">Without MicroDraw, Annotate mode works as today: #42 tracing and #21's tools in Neuroglancer.</div>
+  </div>
+
+  <svg viewBox="0 0 1440 900" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#555"/></marker>
+      <marker id="o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#e8590c"/></marker>
+    </defs>
+    <!-- the port: bridge to the frame's host -->
+    <path d="M744,392 L950,392" stroke="#e8590c" stroke-width="3" fill="none" marker-end="url(#o)" marker-start="url(#o)"/>
+    <!-- bridge to label document and viewer core -->
+    <path d="M410,210 L382,210" stroke="#555" stroke-width="2" fill="none" marker-end="url(#a)" marker-start="url(#a)"/>
+    <path d="M410,350 L382,350" stroke="#555" stroke-width="2" fill="none" marker-end="url(#a)" marker-start="url(#a)"/>
+    <!-- bridge to dzi provider -->
+    <path d="M410,415 C392,425 396,520 382,528" stroke="#555" stroke-width="2" fill="none" marker-end="url(#a)"/>
+    <!-- dzi provider reads the slab reader -->
+    <path d="M382,580 C395,580 400,560 410,545" stroke="#555" stroke-width="2" fill="none" marker-end="url(#a)"/>
+    <!-- providers to service worker -->
+    <path d="M300,608 L300,628" stroke="#2e8b57" stroke-width="2" fill="none" marker-end="url(#a)" marker-start="url(#a)"/>
+    <!-- slab reader to DANDI -->
+    <path d="M660,564 L660,820" stroke="#555" stroke-width="2" stroke-dasharray="5 4" fill="none" marker-start="url(#a)"/>
+    <!-- label document to viewer core -->
+    <path d="M217,268 L217,292" stroke="#555" stroke-width="2" fill="none" marker-end="url(#a)"/>
+    <!-- frame internals -->
+    <path d="M1170,330 L1170,344" stroke="#e8590c" stroke-width="2" fill="none"/>
+    <path d="M1170,440 L1170,454" stroke="#e8590c" stroke-width="2" fill="none"/>
+  </svg>
+</body>
+</html>

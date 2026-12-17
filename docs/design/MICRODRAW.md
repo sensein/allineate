@@ -2,7 +2,10 @@
 
 Status: design proposal for review, 2026-12-16. No product code. The investigation reads MicroDraw's public source; a
 throwaway spike (kept out of the repo) checks the two questions the design rests on: tiles of our virtual volume served to
-OpenSeadragon in a sandboxed frame, and the coordinate mapping between that frame and Neuroglancer.
+OpenSeadragon in a sandboxed frame, and the coordinate mapping between that frame and Neuroglancer. The two figures in
+sections 1 and 8 are static HTML pages (`docs/design/mockups/`, HTML and CSS only) rendered to PNG by Playwright
+(1440 x 900 CSS pixels, device scale factor 2, Slurm jobs 33367937 and 33368115). The pane wireframe is stored as JPEG to
+keep the repository small; its viewer areas are crops of real screenshots.
 
 ## Contents
 
@@ -64,6 +67,8 @@ system to keep in sync, a licence question, and either upstream changes or a for
 The acceptance criterion of the issue (trace a polygon in MicroDraw on the slab, see it in Neuroglancer at the same place,
 saved in the project file) is reachable with this design; the spike checks the parts that could have made it impossible
 (tiles into a sandboxed frame, and the coordinate mapping).
+
+![What runs where: our page (label document, viewer core, VolumeHost with a new dzi provider, a MicroDraw bridge) and the sandboxed frame (a vendored client-only MicroDraw with a port-backed host), joined by one MessageChannel](img/microdraw-architecture.png)
 
 ## 2. MicroDraw as it is
 
@@ -260,6 +265,12 @@ The label schema's polygon type (`docs/labels/SCHEMA.md`, "MicroDraw polygons ma
 Loop guard: each side ignores a view message that matches what it last sent (within a pixel and 0.1% of scale). Sync is
 by view-settled events, not per frame, so the two viewers move together after a gesture ends, not during it. When both
 viewers are visible, the one under the pointer leads.
+
+![Wireframe: Annotate mode (#19) with Neuroglancer and the MicroDraw pane side by side on plane z 1129, same field and scale. A tissue region being edited vertex by vertex in MicroDraw appears in Neuroglancer as outline and painted labels](img/microdraw-pane.jpg)
+
+The left viewer is a crop of today's page, the right one a crop of the spike's OpenSeadragon frame on the same plane,
+scaled to the same field; the outline is one gyrus traced from that screenshot. MicroDraw's own toolbar and region list
+are drawn as a mock.
 
 ## 9. Annotations: mapping, rasterizing, import, export, project file
 
