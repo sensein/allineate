@@ -73,8 +73,8 @@ saved in the project file) is reachable with this design; the spike checks the p
 ## 2. MicroDraw as it is
 
 Read from a shallow clone of `https://github.com/neuroanatomy/microdraw` at commit
-`34c26803bdfd8315847273b41aaa7f1f8ae5760e` (2026-12-04, "better czi loading"), on ORCD under
-`allineate-work/tmp/microdraw-src/`. Nothing from it was installed or run, except its vendored copy of OpenSeadragon 6.0.2
+`34c26803bdfd8315847273b41aaa7f1f8ae5760e` (2026-12-04, "better czi loading"), kept outside the repo.
+Nothing from it was installed or run, except its vendored copy of OpenSeadragon 6.0.2
 (BSD-3-Clause), which the spike loaded in a headless browser inside a Slurm job.
 
 **Licence.** `LICENSE.md` is the GNU GPL version 3; `package.json` says `"license": "GPL-3.0"`; the README says "GNU GPL v3
@@ -328,7 +328,7 @@ Not legal advice; a decision for the maintainers.
 
 ## 12. Feasibility spike
 
-A throwaway test page (not in the repo; on ORCD under `allineate-work/jobs/issue-20/spike/`) served from the assembled site
+A throwaway test page (kept outside the repo) served from the assembled site
 (`main`, pinned Neuroglancer 547848a) and driven by Playwright in a Slurm job (headless Chromium, software WebGPU, 1440 x 900,
 device scale factor 1):
 
