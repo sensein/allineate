@@ -19,7 +19,7 @@ keep the repository small; its viewer areas are crops of real screenshots.
 8. [Keeping MicroDraw and Neuroglancer in sync](#8-keeping-microdraw-and-neuroglancer-in-sync)
 9. [Annotations: mapping, rasterizing, import, export, project file](#9-annotations-mapping-rasterizing-import-export-project-file)
 10. [Security](#10-security)
-11. [Licence](#11-licence)
+11. [License](#11-license)
 12. [Feasibility spike](#12-feasibility-spike)
 13. [Implementation plan and acceptance tests](#13-implementation-plan-and-acceptance-tests)
 14. [Proposed upstream contribution](#14-proposed-upstream-contribution)
@@ -41,7 +41,7 @@ are Paper.js paths stored per image, slice and project on its server; a browser 
   scripts from absolute paths (`/lib/...`, `/js/...`), and brings its own CSS and toolbar. As a component in our page it
   would share our origin, our globals and our CSP; in a frame it keeps its own.
 - A frame that talks only through messages keeps MicroDraw a separate program from allineate, which is the clearest
-  position under the GPL ([section 11](#11-licence)).
+  position under the GPL ([section 11](#11-license)).
 - Upgrades stay independent: the frame loads a pinned, vendored MicroDraw build; our side only speaks the message
   protocol.
 
@@ -51,14 +51,14 @@ polyline annotations and voxel-editing tools. What MicroDraw adds is **editing o
 add and delete vertices, Bezier and polygon conversion, simplify), **boolean region operations** (add, subtract, split),
 **threshold contour finding**, text and rectangle notes, **label sets with colors and ontology links** and a region list,
 and an annotator interface that people in neuroanatomy already know. It costs a second viewer, a second coordinate
-system to keep in sync, a licence question, and either upstream changes or a fork.
+system to keep in sync, a license question, and either upstream changes or a fork.
 
 **Recommendation.**
 
 1. Keep Neuroglancer with #42 and the drawing tools of #21 as the primary annotator. Do not block #21 or the project
    file (#22) on MicroDraw.
 2. Build MicroDraw as an optional **2-D editor pane** in Annotate mode (#19), with the integration above, once two
-   conditions hold: (a) the maintainers accept the licence position in [section 11](#11-licence), and (b) MicroDraw accepts
+   conditions hold: (a) the maintainers accept the license position in [section 11](#11-license), and (b) MicroDraw accepts
    the host API extension in [section 14](#14-proposed-upstream-contribution), so that we vendor an upstream release instead of
    a fork. Both need people; neither is code.
 3. Before building, ask the two users of #19's questionnaire whether they need vertex editing and region operations. If
@@ -77,10 +77,10 @@ Read from a shallow clone of `https://github.com/neuroanatomy/microdraw` at comm
 Nothing from it was installed or run, except its vendored copy of OpenSeadragon 6.0.2
 (BSD-3-Clause), which the spike loaded in a headless browser inside a Slurm job.
 
-**Licence.** `LICENSE.md` is the GNU GPL version 3; `package.json` says `"license": "GPL-3.0"`; the README says "GNU GPL v3
-or any later version". Vendored libraries keep their own licences: OpenSeadragon 6.0.2 (BSD-3-Clause), Paper.js 0.12.15
+**License.** `LICENSE.md` is the GNU GPL version 3; `package.json` says `"license": "GPL-3.0"`; the README says "GNU GPL v3
+or any later version". Vendored libraries keep their own licenses: OpenSeadragon 6.0.2 (BSD-3-Clause), Paper.js 0.12.15
 (MIT), OMEZarrTileSource 0.2.0 (MIT), Vue 2.7.16 (MIT). `nwl-components` 3.9.0 (the toolbar frame and panels, same
-authors) states no licence in the lock file; that needs checking before vendoring.
+authors) states no license in the lock file; that needs checking before vendoring.
 
 **Server** (`app/app.js`, `app/routes/`, `app/controller/`). Express with Mustache views; MongoDB for annotations, projects
 and users (`MONGODB`); Passport with GitHub and local strategies; a WebSocket server (`microdrawWebsocketServer`) for chat
@@ -184,7 +184,7 @@ value to this project is the second.
 | Security (#26) | meets the review's MicroDraw requirements: opaque origin, own CSP, no storage, no service worker, messages over a port | MicroDraw's ~40 scripts run with the site's full authority; the page CSP must allow all of them | nothing new |
 | Globals and CSS | isolated | `window.Microdraw`, `paper`, OpenSeadragon and its CSS shared with Neuroglancer's page or the shell | — |
 | Tiles | delivered by the shell over the port (the frame is not controlled by our service worker; checked in the spike) | from our service worker by URL | — |
-| Licence | separate programs talking by messages: the clearest separation | one combined program in the page: GPL terms likely apply to the combination | none (our code; reimplement, do not copy, MicroDraw's GPL code) |
+| License | separate programs talking by messages: the clearest separation | one combined program in the page: GPL terms likely apply to the combination | none (our code; reimplement, do not copy, MicroDraw's GPL code) |
 | Upstream changes | host API (section 14) | the same, plus making it work as a module | none |
 | Effort | medium: protocol, tile provider, sync, mapping | medium to large: global state, script loading, CSS | per tool; vertex editing alone is small, boolean operations need a polygon library |
 | Upgrade | replace the vendored build | rebuild and retest our page | — |
@@ -309,13 +309,13 @@ Two more points: MicroDraw's `findContours` reads the canvas pixels, which works
 cross-origin taint); and `'unsafe-inline'` for styles is needed by OpenSeadragon and MicroDraw's inline styles; scripts stay
 `'self'` only.
 
-## 11. Licence
+## 11. License
 
 Not legal advice; a decision for the maintainers.
 
 - MicroDraw is GPL-3.0-or-later. Serving its JavaScript from our site is distributing it, so we must offer its source and
-  licence with it (a vendored copy with `LICENSE.md` and a link to the commit does that).
-- allineate has no licence file yet (`README` on branch `issue-7-archive-pilot`: "The repository has no LICENSE file yet").
+  license with it (a vendored copy with `LICENSE.md` and a link to the commit does that).
+- allineate has no license file yet (`README` on branch `issue-7-archive-pilot`: "The repository has no LICENSE file yet").
 - **Option A (frame + messages):** the FSF's GPL FAQ treats programs that communicate at arm's length (pipes, sockets,
   command-line arguments) as separate programs, but says that exchanging complex internal data structures can make them one
   combined program. Our protocol carries views, tiles and polygons, not MicroDraw's internals, which argues for "separate";
@@ -323,7 +323,7 @@ Not legal advice; a decision for the maintainers.
 - **Option B (component):** MicroDraw's code and ours run as one program in one page; the combination would likely have to
   be distributed under the GPL.
 - **Option C (port tools):** reimplementing tool behavior is fine; copying MicroDraw's code is not, unless our code is GPL.
-- Whatever licence allineate picks, choosing it before MicroDraw is vendored makes the question concrete. Asking Roberto
+- Whatever license allineate picks, choosing it before MicroDraw is vendored makes the question concrete. Asking Roberto
   Toro how he sees an embedding is the simplest step.
 
 ## 12. Feasibility spike
@@ -390,7 +390,7 @@ What the spike taught:
 
 ## 13. Implementation plan and acceptance tests
 
-Preconditions (people): licence position accepted; upstream answer on the host API; the two users' answer on whether
+Preconditions (people): license position accepted; upstream answer on the host API; the two users' answer on whether
 vector editing is needed (#19 questionnaire).
 
 1. **Tile provider** in the viewer core: `dzi` provider kind on `VolumeHost` (pure tile geometry and windowing in
@@ -431,8 +431,8 @@ it after talking with the maintainers, as one PR per piece.
 ## 15. Open questions
 
 - Do the annotators need MicroDraw's vector editing, or is #21 with vertex editing enough? (#19 questionnaire.)
-- Licence of allineate, and the maintainers' view of option A.
-- Upstream's interest in the host API, and whether `nwl-components` can be vendored (its licence is not stated in the lock
+- License of allineate, and the maintainers' view of option A.
+- Upstream's interest in the host API, and whether `nwl-components` can be vendored (its license is not stated in the lock
   file).
 - Slice list size (neighbors on each side) and how far MicroDraw may move away from Neuroglancer's plane.
 - Whether MicroDraw outlines should also appear as editable polylines in Neuroglancer (two editors of one outline need a
