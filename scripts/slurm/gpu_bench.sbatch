@@ -7,7 +7,7 @@
 #   NG_DIST, a Neuroglancer build to reuse; E2E_LOG_DIR as in e2e.sbatch. Results go to $E2E_LOG_DIR/gpu-bench-<job>/ and a
 #   summary to $E2E_LOG_DIR/gpu-bench-<job>.log, never inside the checkout. What is measured (docs/dev/E2E.md):
 #   1. gpu_time.json  scripts/model_gates/gpu_time.mjs hw: GPU compute + readback per view of each menu model with a gate report,
-#      at every zoom of its band (synthetic data, 1600 x 900 px panel, 9 planes). Not streaming, exposure or labelling.
+#      at every zoom of its band (synthetic data, 1600 x 900 px panel, 9 planes). Not streaming, exposure or labeling.
 #   2. hier_gputest.log  demo/test/hier_gputest.mjs hw: the hierarchical programs on the GPU against the Python golden (pass/fail)
 #      and the milliseconds of each program on its golden crop.
 #   3. e2e/smoke.json  demo/test/smoke_test.mjs with WEBGPU=hw on the assembled site: the whole page as a visitor uses it; wall

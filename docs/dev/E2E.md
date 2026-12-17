@@ -98,7 +98,7 @@ Vulkan), it measures:
 
 1. `gpu_time.json`, from `scripts/model_gates/gpu_time.mjs hw` (the time gate of issue #6): GPU compute and readback per view
    of each menu model with a gate report, at every zoom of its band, on synthetic data with the gate's standard view
-   (1600 x 900 px panel, 9 planes). Not included: streaming chunks, the exposure program, labelling, drawing.
+   (1600 x 900 px panel, 9 planes). Not included: streaming chunks, the exposure program, labeling, drawing.
 2. `hier_gputest.log`, from `demo/test/hier_gputest.mjs hw`: the hierarchical programs on the GPU against the Python golden
    (pass / fail) and the milliseconds of each program on its golden crop.
 3. `e2e/smoke.json`, from the smoke test with `WEBGPU=hw`: the whole page as a visitor uses it, with the wall time of the
