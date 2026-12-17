@@ -14,9 +14,16 @@ Contract of the exported graph:
 - input ``x`` (batch, 1, z, y, x) float32: log(I + 1) normalised as the run's ``data.norm`` says (see the JSON);
   z, y and x must be multiples of the strides' product (``multiple`` in the JSON);
 - input ``spacing`` (batch, 3) float32, log2 voxel size in um (z, y, x), only if the model was trained with it;
+- inputs ``context`` (batch, 1, z, y, x) and ``present`` (batch, 1) float32, only for ``model.arch: multilevel``
+  (issue #13, candidate (a)): the view ``hwseg.context_offset`` levels coarser with the same centre and shape as
+  ``x``, normalised like it, zero where it has no data; ``present`` 1 where that level exists, else 0 (context zeros);
 - outputs, all probabilities: ``tissue_prob`` (batch, 1, z, y, x), ``nuclei_prob`` and ``nuclei_dist`` (same
   shape; decode instances with ``hwseg.train.targets.decode_instances``), ``cls_prob`` (batch, 7) when the model
   has those heads.
+
+Every ``model.arch`` (issue #13: ``unet``, ``multilevel``, ``transformer``) exports to the same file names; the
+architecture is in the metadata (``hwseg.arch``). The JSON's ``webgpu`` section counts the operators onnxruntime-web's
+WebGPU provider rejects (3-D ConvTranspose, grouped 3-D Conv; ``webgpu_blockers``), which must be zero.
 
 onnx and onnxruntime are optional dependencies: they are imported only here."""
 from __future__ import annotations
@@ -52,8 +59,19 @@ def output_names(heads):
     return out
 
 
+def has_context(net) -> bool:
+    """Candidate (a) (issue #13): the network takes a coarser context view and its presence flag."""
+    return hasattr(net, "context_features")
+
+
+def input_names(net):
+    """Graph inputs in order: x, then context and present for candidate (a), then spacing if the model takes it."""
+    return ["x", *(["context", "present"] if has_context(net) else []), *(["spacing"] if net.spacing_input else [])]
+
+
 def wrapper(net):
-    """nn.Module returning the probability outputs as a tuple in ``output_names`` order."""
+    """nn.Module returning the probability outputs as a tuple in ``output_names`` order; its positional inputs are
+    ``input_names(net)``."""
     import torch
 
     class Probs(torch.nn.Module):
@@ -62,7 +80,9 @@ def wrapper(net):
             self.net = net
 
         def forward(self, x, spacing=None):
-            out = self.net(x, spacing)
+            return self.probs(self.net(x, spacing))
+
+        def probs(self, out):
             res = []
             if "tissue" in out:
                 res.append(torch.softmax(out["tissue"], 1)[:, 1:2])
@@ -72,7 +92,21 @@ def wrapper(net):
             if "cls" in out:
                 res.append(torch.softmax(out["cls"], 1))
             return tuple(res)
-    return Probs(net).eval()
+
+    class ProbsContext(Probs):
+        def forward(self, x, context, present, spacing=None):
+            return self.probs(self.net(x, spacing, context=context, present=present))
+    return (ProbsContext if has_context(net) else Probs)(net).eval()
+
+
+def feeds_of(net, x, sp, context=None, present=None):
+    """Positional inputs (numpy or torch, in ``input_names`` order) of one example for ``net``."""
+    out = [x]
+    if has_context(net):
+        out += [context, present]
+    if net.spacing_input:
+        out.append(sp)
+    return out
 
 
 def load_run(rdir, device="cpu"):
@@ -140,19 +174,21 @@ def webgpu_graph(net):
 
 
 def export_onnx(net, path, opset=18):
-    """Export ``net`` (an eval-mode UNet3D) to ``path`` with a dynamic batch and spatial shape. Tries the dynamo
-    exporter with derived dimensions (z = mz * k, ...), and falls back to the TorchScript exporter."""
+    """Export ``net`` (an eval-mode unet3d of any ``arch``) to ``path`` with a dynamic batch and spatial shape. Tries
+    the dynamo exporter with derived dimensions (z = mz * k, ...), and falls back to the TorchScript exporter."""
     import torch
     mz, my, mx = net.multiple
-    sp_in = bool(net.spacing_input)
+    sp_in, ctx_in = bool(net.spacing_input), has_context(net)
     w = wrapper(net)
     x = torch.randn(1, 1, 2 * mz, 2 * my, 2 * mx)
-    args = (x, torch.zeros(1, 3)) if sp_in else (x,)
-    names_in = ["x", "spacing"] if sp_in else ["x"]
+    args = tuple(feeds_of(net, x, torch.zeros(1, 3), torch.randn(1, 1, 2 * mz, 2 * my, 2 * mx), torch.ones(1, 1)))
+    names_in = input_names(net)
     names_out = output_names(net.heads)
     try:
         b, kz, ky, kx = (torch.export.Dim(n, min=1, max=4096) for n in ("batch", "kz", "ky", "kx"))
         shapes = {"x": {0: b, 2: mz * kz, 3: my * ky, 4: mx * kx}}
+        if ctx_in:                                            # same shape as x
+            shapes["context"], shapes["present"] = dict(shapes["x"]), {0: b}
         if sp_in:
             shapes["spacing"] = {0: b}
         torch.onnx.export(w, args, str(path), input_names=names_in, output_names=names_out, opset_version=opset,
@@ -162,6 +198,8 @@ def export_onnx(net, path, opset=18):
         print(f"dynamo export failed ({type(e).__name__}: {str(e)[:200]}); using the TorchScript exporter",
               file=sys.stderr)
         axes = {"x": {0: "batch", 2: "z", 3: "y", 4: "x"}}
+        if ctx_in:
+            axes["context"], axes["present"] = dict(axes["x"]), {0: "batch"}
         if sp_in:
             axes["spacing"] = {0: "batch"}
         for n in names_out:
@@ -172,13 +210,39 @@ def export_onnx(net, path, opset=18):
     return how
 
 
-def to_fp16(src, dst):
-    """fp16 copy with fp32 inputs/outputs; instance normalisation kept in fp32 (variance range)."""
+FP32_OPS = ("InstanceNormalization",)
+FP32_OPS_TRANSFORMER = ("InstanceNormalization", "LayerNormalization", "Softmax")   # issue #13 candidate (b)
+
+
+def to_fp16(src, dst, keep_fp32=FP32_OPS):
+    """fp16 copy with fp32 inputs/outputs; instance normalisation (and for the transformer, layer norm and softmax)
+    kept in fp32 (variance and exponent range)."""
     import onnx
     from onnxruntime.transformers.float16 import convert_float_to_float16
     m = onnx.load(str(src))
-    m16 = convert_float_to_float16(m, keep_io_types=True, op_block_list=["InstanceNormalization"])
+    m16 = convert_float_to_float16(m, keep_io_types=True, op_block_list=list(keep_fp32))
     onnx.save(m16, str(dst))
+
+
+def webgpu_blockers(model):
+    """Operators of an onnx ModelProto (or path) that onnxruntime-web's WebGPU provider rejects (#13 design probe,
+    onnxruntime-web 1.29): ``ConvTranspose`` with a 3-D kernel and ``Conv`` with a 3-D kernel and group > 1. Returns
+    {"conv_transpose_3d": n, "grouped_conv_3d": n, "ops": sorted op types}."""
+    import onnx
+    m = onnx.load(str(model)) if not isinstance(model, onnx.ModelProto) else model
+    dims = {t.name: len(t.dims) for t in m.graph.initializer}
+    ct = gc = 0
+    for n in m.graph.node:
+        if n.op_type not in ("Conv", "ConvTranspose"):
+            continue
+        at = {a.name: onnx.helper.get_attribute_value(a) for a in n.attribute}
+        rank = len(at["kernel_shape"]) if "kernel_shape" in at else dims.get(n.input[1], 0) - 2
+        three_d = rank not in (1, 2)                          # 3-D, or a kernel rank that cannot be read: counted
+        if n.op_type == "ConvTranspose" and three_d:
+            ct += 1
+        if n.op_type == "Conv" and int(at.get("group", 1)) > 1 and three_d:
+            gc += 1
+    return {"conv_transpose_3d": ct, "grouped_conv_3d": gc, "ops": sorted({n.op_type for n in m.graph.node})}
 
 
 def set_metadata(path, meta: dict):
@@ -209,21 +273,46 @@ def sample_views(norm, sizes, path=PUBLIC_SAMPLE, levels=(0, 2, 4, 6)):
     for size in sizes:
         out[size] = []
         for r in filter(None, rows):
-            v = float(r["plane_lo"]) + z[r["view_id"]].astype(np.float32) / 255.0 * (float(r["plane_hi"]) - float(r["plane_lo"]))
-            if norm == "acquisition":
-                v = (v - float(r["p50"])) / MEDIAN_ACQ_SCALE
-            else:
-                v = (v - float(r["p01"])) / max(float(r["p99"]) - float(r["p01"]), 0.5)
-            v = np.pad(v, [(0, max(0, n - m)) for n, m in zip(size[1:], v.shape)], mode="edge")[:size[1], :size[2]]
-            x = np.ascontiguousarray(np.broadcast_to(v, size)[None, None], np.float32)
             sp = np.log2(np.array([[r["voxel_z_um"], r["voxel_y_um"], r["voxel_x_um"]]], np.float32))
-            out[size].append((r["view_id"], x, sp))
+            out[size].append((r["view_id"], _sample_input(z, r, norm, size), sp))
     return out
+
+
+def _sample_input(z, r, norm, size):
+    """One public-sample row as a model input of ``size``: its middle plane in log(I+1), normalized, repeated along z
+    and edge-padded or cropped in-plane."""
+    v = float(r["plane_lo"]) + z[r["view_id"]].astype(np.float32) / 255.0 * (float(r["plane_hi"]) - float(r["plane_lo"]))
+    if norm == "acquisition":
+        v = (v - float(r["p50"])) / MEDIAN_ACQ_SCALE
+    else:
+        v = (v - float(r["p01"])) / max(float(r["p99"]) - float(r["p01"]), 0.5)
+    v = np.pad(v, [(0, max(0, n - m)) for n, m in zip(size[1:], v.shape)], mode="edge")[:size[1], :size[2]]
+    return np.ascontiguousarray(np.broadcast_to(v, size)[None, None], np.float32)
+
+
+def sample_context(norm, size, view_id, offset=2, path=PUBLIC_SAMPLE):
+    """Candidate (a)'s context for a ``sample_views`` input: the public sample's view of the same stack ``offset``
+    levels coarser, as (context (1, 1, z, y, x), present (1, 1)); zeros and present 0 when the sample has no such
+    level. A stand-in for parity only (middle planes, not the aligned crop ``BankViews.context_crop`` makes)."""
+    path = Path(path)
+    zero = (np.zeros((1, 1, *size), np.float32), np.zeros((1, 1), np.float32))
+    if not path.is_file():
+        return zero
+    z = np.load(path, allow_pickle=False)
+    meta = json.loads(z["__manifest__"].tobytes())
+    r0 = next((r for r in meta if r["view_id"] == view_id), None)
+    if r0 is None:
+        return zero
+    want = (r0["view_id"].rsplit("-L", 1)[0], int(r0["level"]) + int(offset))
+    rc = next((r for r in meta if (r["view_id"].rsplit("-L", 1)[0], int(r["level"])) == want), None)
+    return zero if rc is None else (_sample_input(z, rc, norm, size), np.ones((1, 1), np.float32))
 
 
 def parity(net, onnx_path, sizes, seed=0, norm="acquisition"):
     """Max abs difference and binarised agreement (at 0.5) between PyTorch and onnxruntime (CPU) per output and size
-    (z, y, x), the worst over the inputs: real views (``sample_views``) and one fixed random patch."""
+    (z, y, x), the worst over the inputs: real views (``sample_views``) and one fixed random patch. Candidate (a)
+    gets each view's coarser view from the sample (``sample_context``; present 0 at the coarsest level) and a random
+    context with present 1 for the random patch."""
     import onnxruntime as ort
     import torch
     so = ort.SessionOptions()
@@ -234,19 +323,20 @@ def parity(net, onnx_path, sizes, seed=0, norm="acquisition"):
     rng = np.random.default_rng(seed)
     views = sample_views(norm, sizes)
     out = {}
+    off = int(getattr(net, "offset", 2))
     for size in sizes:
         inputs = [*views.get(size, []),
                   ("random", rng.standard_normal((1, 1, *size)).astype(np.float32), np.log2(np.array([[2.5, 3.6, 2.5]], np.float32)))]
         key = "x".join(map(str, size))
         out[key] = {n: {"max_abs_diff": 0.0, "agreement_at_0.5": 1.0} for n in names}
         out[key]["inputs"] = [i[0] for i in inputs]
-        for _, x, sp in inputs:
-            feeds = {"x": x}
-            if net.spacing_input:
-                feeds["spacing"] = sp
-            got = sess.run(names, feeds)
+        for vid, x, sp in inputs:
+            ctx, present = (rng.standard_normal((1, 1, *size)).astype(np.float32), np.ones((1, 1), np.float32)) \
+                if vid == "random" else sample_context(norm, size, vid, off)
+            args = feeds_of(net, x, sp, ctx, present)
+            got = sess.run(names, dict(zip(input_names(net), args)))
             with torch.no_grad():
-                ref = w(torch.from_numpy(x), torch.from_numpy(sp) if net.spacing_input else None)
+                ref = w(*[torch.from_numpy(a) for a in args])
             for n, g, r in zip(names, got, ref):
                 r = r.numpy()
                 if g.shape != r.shape:
@@ -278,6 +368,7 @@ def export_run(rdir, out=None, sizes=((16, 64, 64), (16, 128, 128)), opset=18, t
     out.mkdir(parents=True, exist_ok=True)
     f32, f16 = out / "unet3d.onnx", out / "unet3d.fp16.onnx"
     how = export_onnx(webgpu_graph(net), f32, opset)      # parity below compares with the original net
+    arch = cfg["model"].get("arch", "unet")
     d = cfg["data"]
     norm = ("(log(I+1) - acquisition tissue median) / acquisition robust scale; reference from the slab's coarse "
             "levels (hwseg.train.targets.acquisition_stats)") if d["norm"] == "acquisition" else \
@@ -289,11 +380,19 @@ def export_run(rdir, out=None, sizes=((16, 64, 64), (16, 128, 128)), opset=18, t
             "hwseg.nuclei_valid": f"stains {','.join(d['nuclei_stains'])}; in-plane voxel <= {d['nuclei_max_voxel_um']} um",
             "hwseg.training_data": "DANDI:000108 (CC-BY-4.0), snapshot bank v1 train split; rule-made weak labels",
             "hwseg.weights_licence": "CC-BY-4.0 proposed (training data CC-BY-4.0); to be confirmed by the maintainers"}
+    if arch != "unet":                                        # issue #13 candidates (C2's metadata stays as it was)
+        meta["hwseg.arch"] = arch
+        meta["hwseg.inputs"] = ",".join(input_names(net))
+    if has_context(net):
+        meta["hwseg.context_offset"] = str(net.offset)
+        meta["hwseg.context"] = (f"view {net.offset} pyramid levels coarser of the same centre, same shape as x, "
+                                 "normalized like x, zero outside it; present (batch, 1): 1 if that level exists and "
+                                 "has data there, else 0 with context all zero (hwseg.train.datasets.BankViews.context_crop)")
     set_metadata(f32, meta)
-    to_fp16(f32, f16)
+    to_fp16(f32, f16, FP32_OPS_TRANSFORMER if arch == "transformer" else FP32_OPS)
     tol = tolerance or PARITY_TOLERANCE
     report = {"exporter": how, "opset": opset, "multiple": list(net.multiple), "heads": list(net.heads),
-              "inputs": ["x", "spacing"] if net.spacing_input else ["x"], "outputs": output_names(net.heads),
+              "inputs": input_names(net), "outputs": output_names(net.heads),
               "metadata": meta, "parity_tolerance": tol,
               "parity_inputs": "worst over the bank's public-sample middle planes (one per listed level, repeated along "
                                "z, normalized as data.norm; acquisition norm uses the view median and the median "
@@ -306,7 +405,9 @@ def export_run(rdir, out=None, sizes=((16, 64, 64), (16, 128, 128)), opset=18, t
     report["parity_ok"] = not bad
     import onnx
     nodes = [n.op_type for n in onnx.load(str(f32)).graph.node]
+    blk = webgpu_blockers(f32)
     report["webgpu"] = {"conv_transpose_nodes": nodes.count("ConvTranspose"), "ops": sorted(set(nodes)),
+                        "grouped_conv3d_nodes": blk["grouped_conv_3d"], "conv_transpose3d_nodes": blk["conv_transpose_3d"],
                         "note": "upsampling exported as 1x1x1 Conv + 3-D pixel shuffle (webgpu_graph), which "
                                 "onnxruntime-web's WebGPU provider runs; the fp16 file needs the shader-f16 feature"}
     (out / "unet3d.onnx.json").write_text(json.dumps(report, indent=1))

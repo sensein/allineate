@@ -11,7 +11,12 @@ s * global_batch; no sampler or worker state has to be checkpointed, and the res
 Targets in the bank are *heuristic tissue strata* (Otsu masks, distance and top-hat rules on a ~100 um grid), not
 annotations. A model that matches them is consistent with the heuristic, not validated. Dense targets for the U-Net
 (``data.dense``; ``hwseg.train.targets``) are rule-made weak labels too, with per-voxel loss weights from the
-pseudo-label policy."""
+pseudo-label policy.
+
+With ``model.arch: multilevel`` (issue #13, candidate (a)) ``BankViews`` also returns the model's second input: the
+view ``model.context.offset`` levels coarser of the same zoom stack (every bank centre is stored at levels 0-6),
+cropped around the patch's physical centre (``context_crop``), with a presence flag and context dropout. Off for
+every other model, and nothing else changes then."""
 from __future__ import annotations
 
 import hashlib
@@ -30,6 +35,7 @@ from . import targets as T
 TISSUES = S.TISSUES
 DANDI_ZARR = "https://dandiarchive.s3.amazonaws.com/zarr/"
 TARGET_KEYS = ("tissue", "tissue_w", "nuc_fg", "nuc_dist", "nuc_w")      # dense target arrays of a training item
+CONTEXT_KEYS = ("context", "present")     # candidate (a)'s extra model inputs (issue #13; BankViews.context_crop)
 
 
 def item_rng(seed: int, index: int, salt: str = "") -> np.random.Generator:
@@ -77,6 +83,17 @@ def spacing_of(row):
     return np.array([float(row["voxel_z_um"]), float(row["voxel_y_um"]), float(row["voxel_x_um"])], np.float32)
 
 
+def origin_of(row):
+    """Physical position (um, z/y/x) of the view's first voxel corner; voxel i spans origin + [i, i + 1) x spacing on
+    every level (a coarser voxel is the block mean of the finer voxels it covers)."""
+    return np.array([float(row["origin_z_um"]), float(row["origin_y_um"]), float(row["origin_x_um"])])
+
+
+def stack_key(row, level=None):
+    """A zoom stack (one centre of one tissue stratum in one acquisition) at a level."""
+    return (row["shard"], T.acq_key(row), row["tissue"], row["center_index"], int(row["level"] if level is None else level))
+
+
 class ShardCache:
     """Opens shards lazily (per worker process). ``verify(shards)`` checks them against SHA256SUMS once, in the
     process that builds the dataset, so workers do not hash the same files again."""
@@ -122,11 +139,18 @@ class BankViews:
     or -1), ``row`` (index), and with ``dense`` the target arrays of TARGET_KEYS (patch-shaped; 0 weight in padding).
 
     ``stats_rows`` are the rows the per-acquisition statistics come from (default: ``rows``); pass the split's
-    unfiltered rows so a level filter does not change the intensity reference."""
+    unfiltered rows so a level filter does not change the intensity reference.
+
+    ``context`` ({offset, dropout}; issue #13 candidate (a)) adds ``context`` (1, z, y, x) and ``present`` (1,) to
+    every item (``context_crop``); the coarser views are looked up in ``context_rows`` (default: ``rows``; pass the
+    split's unfiltered rows so a level filter does not remove them). Training items drop the context (zeros,
+    present 0) with probability ``dropout``; flips move it with the patch, and it gets the intensity augmentations
+    with draws of its own (``item_rng(seed, i, "context")``), so the patch's draws are those of the same seed without
+    context."""
 
     def __init__(self, rows, bank_dir, patch=(16, 64, 64), augment=(), seed=0, task="tissue", sampling="uniform",
                  sums=None, verify=True, train=True, split=None, dense=(), norm="view", target_opts=None,
-                 stats_rows=None, target_cache=128, intensity_units="normalized"):
+                 stats_rows=None, target_cache=128, intensity_units="normalized", context=None, context_rows=None):
         if not rows:
             raise ValueError("BankViews: no rows (check data.stains/levels/tissues filters and the split)")
         if train:                                             # training rows must be train, whoever built them
@@ -142,6 +166,10 @@ class BankViews:
         if intensity_units == "log" and norm != "acquisition":
             raise ValueError("intensity_units=log needs norm=acquisition (the conversion uses the acquisition's scale)")
         self.intensity_units = intensity_units
+        self.context = {"offset": int(context["offset"]), "dropout": float(context["dropout"])} if context else None
+        if self.context:
+            self.ctx_rows = list(context_rows or self.rows)
+            self.ctx_index = {stack_key(r): k for k, r in enumerate(self.ctx_rows)}
         self.acq_stats, self.maker, self._tcache = {}, None, OrderedDict()
         if self.dense or norm == "acquisition":
             keys = {T.acq_key(r) for r in self.rows}
@@ -225,8 +253,68 @@ class BankViews:
         arrays, weights = self.view_targets(j, v, instances=True) if self.maker else ({}, {})
         return self.normalize(v, r), arrays, weights, spacing_of(r)
 
-    def sample(self, j, rng=None):
-        """Crop + normalise + augment row j. With rng=None: centre crop, no augmentation (evaluation)."""
+    def _context_row(self, j):
+        r = self.rows[j]
+        k = self.ctx_index.get(stack_key(r, int(r["level"]) + self.context["offset"]))
+        return None if k is None else self.ctx_rows[k]
+
+    @staticmethod
+    def _context_start(r, rc, corner, size):
+        """First voxel, on the coarser view rc, of the box of ``size`` voxels centred where row r's box [corner,
+        corner + size) is centred (rounded to the nearest voxel)."""
+        size = np.asarray(size, float)
+        centre = origin_of(r) + (np.asarray(corner, float) + size / 2) * spacing_of(r)
+        return [int(np.floor(u + 0.5)) for u in (centre - origin_of(rc)) / spacing_of(rc) - size / 2]
+
+    def context_crop(self, j, corner, size, fn=None):
+        """Candidate (a)'s second input for row j's box [corner, corner + size) (voxels of row j; the box may extend
+        past the view): the view ``context.offset`` levels coarser of the same zoom stack, cropped to ``size`` voxels
+        around the box's physical centre, normalised like the main input (same acquisition) and zero outside that
+        view. ``fn(x, spacing_um)`` (augmentation or perturbation) runs on the part inside it. Returns
+        (array float32 of ``size``, present): present is 1.0 when the coarser level exists and the crop holds data,
+        else 0.0 with an all-zero array."""
+        size = tuple(int(s) for s in size)
+        out = np.zeros(size, np.float32)
+        rc = self._context_row(j)
+        if rc is None:
+            return out, 0.0
+        v = self.cache.get(rc["shard"], rc["array_key"])
+        st = self._context_start(self.rows[j], rc, corner, size)
+        lo = [max(0, a) for a in st]
+        hi = [min(n, a + p) for n, a, p in zip(v.shape, st, size)]
+        if any(h <= lo_ for lo_, h in zip(lo, hi)):
+            return out, 0.0
+        raw = v[lo[0]:hi[0], lo[1]:hi[1], lo[2]:hi[2]].astype(np.float32)
+        if not (raw > 0).any():                               # no chunks there
+            return out, 0.0
+        sub = self.normalize(raw, rc)
+        if fn is not None:
+            sub = fn(sub, spacing_of(rc))
+        out[tuple(slice(a - s, b - s) for a, b, s in zip(lo, hi, st))] = sub
+        return out, 1.0
+
+    def _snap_to_context(self, j, o, p, shape):
+        """Training offsets moved by at most 3 voxels per axis so that the coarser grid of the context is aligned with
+        the patch (its centre on a coarse voxel boundary): the context's central voxels are then exactly the patch's
+        footprint. Unchanged where the patch fills the view or there is no coarser view."""
+        rc = self._context_row(j)
+        if rc is None:
+            return o
+        r = self.rows[j]
+        f = np.maximum(np.round(spacing_of(rc) / spacing_of(r)), 1).astype(int)
+        out = list(o)
+        for a in range(3):
+            e = (origin_of(r)[a] - origin_of(rc)[a]) / spacing_of(r)[a] + o[a] + p[a] / 2 - f[a] * p[a] / 2
+            d = int(np.floor(e + 0.5)) % f[a]
+            for cand in (o[a] - d, o[a] - d + f[a]):
+                if 0 <= cand <= shape[a] - p[a]:
+                    out[a] = cand
+                    break
+        return out
+
+    def sample(self, j, rng=None, ctx_rng=None):
+        """Crop + normalise + augment row j. With rng=None: centre crop, no augmentation (evaluation). ``ctx_rng``
+        draws the context's dropout and intensity augmentation (training with ``context``)."""
         r = self.rows[j]
         v = self.view(j)
         sp = spacing_of(r)
@@ -235,15 +323,33 @@ class BankViews:
             o = [(s - p) // 2 for s, p in zip(v.shape, (pz, py, px))]
         else:
             o = [int(rng.integers(0, s - p + 1)) for s, p in zip(v.shape, (pz, py, px))]
+            if self.context:
+                o = self._snap_to_context(j, o, (pz, py, px), v.shape)
         crop = (slice(o[0], o[0] + pz), slice(o[1], o[1] + py), slice(o[2], o[2] + px))
         tg = None
         if self.dense:
             arrays, weights = self.view_targets(j, v)
             tg = self.expand({k: a[crop] for k, a in arrays.items()}, weights)
+        ls = self.acq_stats[T.acq_key(r)]["scale"] if rng is not None and self.intensity_units == "log" else None
+        ctx = present = None
+        if self.context:
+            ctx, present = np.zeros(self.patch, np.float32), 0.0
+            # a patch smaller than the patch size is flipped before its padding: the context could not follow it
+            drop = rng is not None and (ctx_rng.random() < self.context["dropout"] or (pz, py, px) != self.patch)
+            if not drop:
+                specs = [a for a in self.augment if a["name"] not in A.SPATIAL] if rng is not None else []
+
+                def fn(c, spc):                               # intensity augmentation with draws of its own
+                    return A.apply(c, ctx_rng, spc, specs, log_scale=ls)[0]
+                ctx, present = self.context_crop(j, o, self.patch, fn if specs else None)
+            if rng is not None:                               # spatial augmentations (flips) move it with the patch
+                tg = {} if tg is None else tg
+                tg["context"] = ctx
         x = self.normalize(v[crop], r)
         if rng is not None:
-            ls = self.acq_stats[T.acq_key(r)]["scale"] if self.intensity_units == "log" else None
             x, _ = A.apply(x, rng, sp, self.augment, targets=tg, log_scale=ls)
+            if ctx is not None:
+                ctx = tg.pop("context")
         out = np.zeros(self.patch, np.float32)               # pad if a view is smaller than the patch
         out[:x.shape[0], :x.shape[1], :x.shape[2]] = x
         item = dict(x=out[None], spacing=np.log2(sp).astype(np.float32), y=int(self.targets[j]), row=j)
@@ -251,6 +357,8 @@ class BankViews:
             pad = np.zeros(self.patch, a.dtype)
             pad[:a.shape[0], :a.shape[1], :a.shape[2]] = a
             item[k] = pad
+        if ctx is not None:
+            item["context"], item["present"] = ctx[None], np.array([present], np.float32)
         return item
 
     def label_mix(self):
@@ -268,7 +376,7 @@ class BankViews:
         if not self.train:                                    # evaluation: item i is row i, deterministic crop
             return self.sample(int(i))
         rng = item_rng(self.seed, int(i), "bank")
-        return self.sample(self._pick(rng), rng)
+        return self.sample(self._pick(rng), rng, item_rng(self.seed, int(i), "context") if self.context else None)
 
 
 class ZarrPatches:
@@ -350,10 +458,13 @@ def build(cfg, which="train"):
     opts = dict(nuclei_stains=d["nuclei_stains"], nuclei_max_voxel_um=d["nuclei_max_voxel_um"],
                 tissue_sigma_um=d["tissue_sigma_um"], nuclei=d["nuclei_rule"], policy=policy)
     stats_rows = select_rows(rows, split, which) if (d["dense"] or d["norm"] == "acquisition") else None
+    m = cfg["model"]
+    ctx = m["context"] if m["name"] == "unet3d" and m.get("arch") == "multilevel" else None   # issue #13 (a)
     return BankViews(sel, d["bank_dir"], d["patch"], cfg["augment"] if which == "train" else (), cfg["seed"],
                      d["task"], d["sampling"], read_sha256sums(d["sha256sums"]), d["verify_shards"],
                      train=which == "train", split=split, dense=d["dense"], norm=d["norm"], target_opts=opts,
-                     stats_rows=stats_rows, target_cache=d["target_cache"], intensity_units=d["intensity_units"])
+                     stats_rows=stats_rows, target_cache=d["target_cache"], intensity_units=d["intensity_units"],
+                     context=ctx, context_rows=select_rows(rows, split, which) if ctx else None)
 
 
 def collate(items):
@@ -363,6 +474,9 @@ def collate(items):
                y=torch.tensor([it["y"] for it in items], dtype=torch.long),
                row=torch.tensor([it["row"] for it in items], dtype=torch.long))
     for k in TARGET_KEYS:
+        if k in items[0]:
+            out[k] = torch.from_numpy(np.stack([it[k] for it in items]))
+    for k in CONTEXT_KEYS:                                    # issue #13 candidate (a)
         if k in items[0]:
             out[k] = torch.from_numpy(np.stack([it[k] for it in items]))
     return out
