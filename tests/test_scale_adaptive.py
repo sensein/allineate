@@ -372,17 +372,17 @@ def _blockmean(v, f):
 @pytest.fixture(scope="module")
 def pyramid(tmp_path_factory):
     """One zoom stack built like an OME-Zarr pyramid (each level the 2x block mean of the one below) with 16 x 64 x 64
-    windows centred on the same point; the level-3 window is clipped by the volume's edge (as the bank's coarse
+    windows centered on the same point; the level-3 window is clipped by the volume's edge (as the bank's coarse
     views at a slab edge) and level 4 is smaller than a window."""
     d = tmp_path_factory.mktemp("pyramid")
     rng = np.random.default_rng(0)
     levels = [rng.uniform(0.1, 1.0, (64, 256, 256)).astype(np.float32)]
     for _ in range(4):
         levels.append(_blockmean(levels[-1], 2))
-    sp0, centre, win = np.array([2.5, 3.6, 2.5]), np.array([32, 128, 128]), np.array([16, 64, 64])
+    sp0, center, win = np.array([2.5, 3.6, 2.5]), np.array([32, 128, 128]), np.array([16, 64, 64])
     rows, arrs = [], {}
     for lv, vol in enumerate(levels):
-        c = centre // 2 ** lv
+        c = center // 2 ** lv
         lo = np.maximum(c - win // 2, 0)
         hi = np.minimum(c + win // 2, vol.shape)
         key = f"0000-cortex-0-L{lv}"
