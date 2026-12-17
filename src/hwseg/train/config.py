@@ -99,15 +99,15 @@ DEFAULTS: dict = {
     "ssl": {"enabled": False,
             "mask_ratio": 0.6,                # share of mask blocks hidden in each patch
             "mask_patch": [4, 8, 8],          # z, y, x voxels per mask block
-            "mask_value": 0.0,                # hidden voxels are set to this (normalised units)
-            "norm_target": True,              # standardise each crop's target (instance norm hides offset and scale)
+            "mask_value": 0.0,                # hidden voxels are set to this (normalized units)
+            "norm_target": True,              # standardize each crop's target (instance norm hides offset and scale)
             "input_only": ["noise"],          # augmentations from the first of these on change the input, not the target
             "recon_weight": 1.0,              # hidden-voxel reconstruction (MSE)
             "visible_weight": 0.0,            # reconstruction of the visible voxels
-            "contrast_weight": 0.0,           # > 0: cross-scale pairs (same centre, adjacent levels) and InfoNCE
+            "contrast_weight": 0.0,           # > 0: cross-scale pairs (same center, adjacent levels) and InfoNCE
             "temperature": 0.1,
             "proj_dim": 128},
-    # initialise a unet3d body from a checkpoint (an SSL run's or a supervised run's); the task heads start fresh
+    # initialize a unet3d body from a checkpoint (an SSL run's or a supervised run's); the task heads start fresh
     "init": {"checkpoint": "",                # path; its sha256 enters the run identity, the path does not enter the hash
              "parts": ["enc", "dec"],         # enc: encoder stages (+ FiLM); dec: decoder and up-convolutions
              "freeze": []},                   # parts kept fixed during training (loaded or, without checkpoint, random)

@@ -8,10 +8,10 @@ No labels are used. Two objectives, on train-split views of every stain and pyra
   (``log(I+1) > 0``). The default block of 4 x 8 x 8 voxels suits the thin 16-plane windows: four blocks along z,
   eight along y and x of a 16 x 64 x 64 patch. Voxels are nearly isotropic in microns (y is about 1.4x z and x), so
   the block is about 10 x 29 x 20 um at level 0 and covers a nucleus.
-- **Cross-scale contrast** (``ssl.contrast_weight`` > 0, bank only): every bank centre is stored at levels 0-6 (coarse
+- **Cross-scale contrast** (``ssl.contrast_weight`` > 0, bank only): every bank center is stored at levels 0-6 (coarse
   windows are shifted, and sometimes cut, to stay inside the volume, so they are matched by physical position, not by
-  array centre). An item is a pair: a crop of the view at level L and a crop of the same centre's view at level L+1
-  centred on the same physical point, clipped to that view (twice the field of view, half the resolution). The
+  array center). An item is a pair: a crop of the view at level L and a crop of the same center's view at level L+1
+  centered on the same physical point, clipped to that view (twice the field of view, half the resolution). The
   pooled bottleneck features of the two crops, through a small projection, are pulled together by a symmetric
   InfoNCE loss (SimCLR's NT-Xent); the other pairs in the batch are the negatives. Both crops are also masked and
   reconstructed, so one forward pass serves both terms.
@@ -19,7 +19,7 @@ No labels are used. Two objectives, on train-split views of every stain and pyra
 Augmentation: the config's ``augment`` list is applied to each crop. Everything up to the first augmentation named in
 ``ssl.input_only`` (default: noise) changes the reconstruction target as well (flips move it; contrast, gamma, bias,
 level, resolution and blur change it). From that augmentation on, only the input changes, so with the default the
-target is the noise-free, contrast-randomised crop and the objective is denoising plus in-painting.
+target is the noise-free, contrast-randomized crop and the objective is denoising plus in-painting.
 
 Data are index-deterministic, as everywhere in the pipeline: item ``i`` (crops, augmentation and masks) is drawn from
 a generator seeded by (seed, i). Training rows pass ``assert_train_only``.
@@ -69,7 +69,7 @@ def split_augment(specs, input_only=("noise",)):
 
 
 def masked_view(x, present, rng, spacing_um, patch, specs_both, specs_input, mask_patch, mask_ratio, mask_value):
-    """One SSL sample from a normalised crop ``x`` (z, y, x) and its data mask ``present``: augment, take the target,
+    """One SSL sample from a normalized crop ``x`` (z, y, x) and its data mask ``present``: augment, take the target,
     augment the input further, hide blocks. Returns patch-sized ``x`` (masked input), ``target``, ``w_mask`` (hidden
     voxels with data) and ``w_vis`` (visible voxels with data); padding carries weight 0."""
     tg = {"present": present.astype(np.float32)}
@@ -89,17 +89,17 @@ def masked_view(x, present, rng, spacing_um, patch, specs_both, specs_input, mas
     return out
 
 
-def centre_um(row, offset, size):
-    """Physical centre (z, y, x um) of a crop at voxel ``offset`` of ``size`` in a bank view (corner convention, as
+def center_um(row, offset, size):
+    """Physical center (z, y, x um) of a crop at voxel ``offset`` of ``size`` in a bank view (corner convention, as
     dense_eval.scale_consistency)."""
     o = np.array([float(row["origin_z_um"]), float(row["origin_y_um"]), float(row["origin_x_um"])])
     return o + (np.asarray(offset, float) + np.asarray(size, float) / 2) * D.spacing_of(row)
 
 
-def offset_for(row, centre, size, shape):
-    """Voxel offset of a ``size`` crop of a bank view centred on the physical point ``centre``, clipped to the view."""
+def offset_for(row, center, size, shape):
+    """Voxel offset of a ``size`` crop of a bank view centered on the physical point ``center``, clipped to the view."""
     o = np.array([float(row["origin_z_um"]), float(row["origin_y_um"]), float(row["origin_x_um"])])
-    off = np.round((np.asarray(centre) - o) / D.spacing_of(row) - np.asarray(size) / 2).astype(int)
+    off = np.round((np.asarray(center) - o) / D.spacing_of(row) - np.asarray(size) / 2).astype(int)
     return [int(np.clip(v, 0, max(0, n - s))) for v, s, n in zip(off, size, shape)]
 
 
@@ -107,10 +107,10 @@ def offset_for(row, centre, size, shape):
 
 
 class BankSSL:
-    """SSL samples from bank views (``D.BankViews`` reads and normalises them). With ``pairs``, item i is a pair of
-    crops of the same physical centre at adjacent levels (``xa`` the finer, ``xb`` the coarser); without, one crop.
+    """SSL samples from bank views (``D.BankViews`` reads and normalizes them). With ``pairs``, item i is a pair of
+    crops of the same physical center at adjacent levels (``xa`` the finer, ``xb`` the coarser); without, one crop.
 
-    The partner of a view at level L is the same centre's view at L-1 or L+1 (drawn at random when both exist)."""
+    The partner of a view at level L is the same center's view at L-1 or L+1 (drawn at random when both exist)."""
 
     def __init__(self, bank, ssl, augment=(), seed=0, pairs=True, train=True):
         self.bank, self.seed, self.pairs, self.train = bank, int(seed), bool(pairs), bool(train)
@@ -123,7 +123,7 @@ class BankSSL:
             by.setdefault((r["shard"], r["tissue"], r["center_index"]), {})[int(r["level"])] = j
         self.levels_of = {j: c for c in by.values() for j in c.values()}
         if self.pairs and not any(len(c) > 1 for c in by.values()):
-            raise ValueError("BankSSL pairs: no centre has two levels among the selected rows (check data.levels)")
+            raise ValueError("BankSSL pairs: no center has two levels among the selected rows (check data.levels)")
         self.acq_stats = bank.acq_stats
 
     @property
@@ -140,7 +140,7 @@ class BankSSL:
         return {"ssl": {"source": "none", "note": NOTE}}
 
     def partner(self, j, rng):
-        """(finer, coarser) row indices of a pair containing j, or (j, None) when the centre has one level."""
+        """(finer, coarser) row indices of a pair containing j, or (j, None) when the center has one level."""
         c, lv = self.levels_of[j], int(self.bank.rows[j]["level"])
         nb = [v for v in (lv - 1, lv + 1) if v in c]
         if not nb:
@@ -175,7 +175,7 @@ class BankSSL:
         rb = self.bank.rows[coarse]
         shape_b = tuple(int(v) for v in rb["shape"].split("x"))
         size_b = [min(p, n) for p, n in zip(self.patch, shape_b)]
-        b, *_ = self._view(coarse, rng, offset_for(rb, centre_um(self.bank.rows[fine], off, size), size_b, shape_b))
+        b, *_ = self._view(coarse, rng, offset_for(rb, center_um(self.bank.rows[fine], off, size), size_b, shape_b))
         item = {k + "a": v for k, v in a.items()}
         item.update({k + "b": v for k, v in b.items()})
         item.update(row=fine, row_b=coarse)
@@ -184,7 +184,7 @@ class BankSSL:
 
 class ZarrSSL(D.ZarrPatches):
     """Masked-reconstruction samples streamed from train-split DANDI 000108 acquisitions (single crops, no pairs):
-    the same box sampling as ``D.ZarrPatches``, then ``masked_view``. Each patch is normalised by its own 1st-99th
+    the same box sampling as ``D.ZarrPatches``, then ``masked_view``. Each patch is normalized by its own 1st-99th
     percentiles (streamed boxes carry no per-acquisition reference)."""
 
     def __init__(self, acqs, ssl, patch=(16, 64, 64), levels=(), augment=(), seed=0, base=D.DANDI_ZARR,
@@ -276,7 +276,7 @@ class SSLNet(nn.Module):
     """unet3d body (``body``: encoder and decoder; the body's own heads are removed), a 1x1 reconstruction conv on the
     full-resolution decoder features and, for the contrastive term, a projection of the pooled bottleneck.
     ``forward(x, spacing)`` returns ``recon`` (B, 1, z, y, x) and, with the projection, ``emb`` (B, proj_dim),
-    L2-normalised. The body's state-dict keys are ``body.<unet3d key>``, which ``load_init`` maps back."""
+    L2-normalized. The body's state-dict keys are ``body.<unet3d key>``, which ``load_init`` maps back."""
 
     def __init__(self, width=16, depth=5, max_width=256, spacing_input=False, strides=(), patch=(16, 64, 64),
                  proj_dim=128, contrast=True, norm="instance"):
@@ -311,13 +311,13 @@ def masked_mse(pred, target, w):
     return ((pred - target) ** 2 * w).sum() / s.clamp(min=1e-6)
 
 
-NORM_FLOOR = 0.1                                               # floor of the per-sample scale (normalised units)
+NORM_FLOOR = 0.1                                               # floor of the per-sample scale (normalized units)
 
 
 def standardize(t, w, floor=NORM_FLOOR):
     """Each sample's target minus the mean of its ``w``-weighted voxels, divided by their standard deviation (floored).
     unet3d's first instance norm removes a crop's offset and scale, so the network cannot predict absolute
-    intensities; it is asked for the crop's standardised intensities instead (as MAE's normalised-pixel loss)."""
+    intensities; it is asked for the crop's standardized intensities instead (as MAE's normalized-pixel loss)."""
     mu, sd = crop_stats(t, w, floor)
     return (t - mu) / sd
 
@@ -346,7 +346,7 @@ def relative_error(pred, target, w):
 
 
 def info_nce(za, zb, temperature=0.1):
-    """Symmetric NT-Xent over the 2B embeddings (rows L2-normalised): the positive of za[i] is zb[i] and vice versa;
+    """Symmetric NT-Xent over the 2B embeddings (rows L2-normalized): the positive of za[i] is zb[i] and vice versa;
     the other 2B - 2 embeddings are negatives. Returns (loss, top-1 retrieval accuracy of the partner)."""
     z = torch.cat([za, zb]).float()
     n = za.shape[0]
@@ -362,7 +362,7 @@ def step_loss(model, b, cfg, device, amp=None):
     """(loss, {term: value}) of one SSL batch. Terms: ``recon`` (hidden voxels), ``visible`` (when
     ssl.visible_weight > 0), ``contrast`` (pairs, ssl.contrast_weight > 0); logged only: ``recon_rel`` (relative
     error of the hidden voxels, 1 = predicting each crop's mean) and ``xscale_acc`` (partner retrieval accuracy).
-    With ssl.norm_target the target is standardised per crop over its visible voxels with data."""
+    With ssl.norm_target the target is standardized per crop over its visible voxels with data."""
     s = cfg["ssl"]
     pairs = "xb" in b
 
@@ -396,7 +396,7 @@ def step_loss(model, b, cfg, device, amp=None):
 def load_init(net, path, parts=("enc", "dec"), log=print):
     """Copy the body parts ``parts`` from the checkpoint at ``path`` (an SSL run's, keys ``body.*``, or a supervised
     unet3d run's) into ``net`` (a fresh UNet3D). Every tensor of the chosen parts must be present with the same shape;
-    task heads are left as initialised. Returns a provenance record."""
+    task heads are left as initialized. Returns a provenance record."""
     bad = [p for p in parts if p not in PARTS]
     if bad or not parts:
         raise ValueError(f"init.parts {list(parts)}: choose from {sorted(PARTS)}")
@@ -409,7 +409,7 @@ def load_init(net, path, parts=("enc", "dec"), log=print):
     missing = [k for k in want if k not in src]
     shape = [k for k in want if k in src and tuple(src[k].shape) != tuple(own[k].shape)]
     if missing or shape:
-        raise ValueError(f"{path}: cannot initialise {list(parts)}: missing {missing[:5]}, shape mismatch {shape[:5]} "
+        raise ValueError(f"{path}: cannot initialize {list(parts)}: missing {missing[:5]}, shape mismatch {shape[:5]} "
                          "(the model section must match the pretraining run's)")
     own.update({k: src[k].to(own[k].dtype) for k in want})
     net.load_state_dict(own)
@@ -437,7 +437,7 @@ def freeze(net, parts, log=print):
 
 def blur_fill(x, w_vis, sigma=(2.0, 4.0, 4.0)):
     """Baseline in-painting: hidden voxels filled by a Gaussian-weighted mean of the visible voxels with data
-    (normalised convolution), per sample of a (B, z, y, x) array."""
+    (normalized convolution), per sample of a (B, z, y, x) array."""
     from scipy.ndimage import gaussian_filter
     out = np.empty_like(x)
     for k in range(x.shape[0]):
@@ -497,6 +497,6 @@ def evaluate(net, ds, device, amp=None, batch_size=16, max_rows=0, norm_target=T
             "blur_fill_rel_per_level": {k: rel(v, 2) for k, v in lv.items()},
             "xscale_acc": float(np.mean(acc)) if acc else None, "batch_size": batch_size,
             "note": "pooled relative error of hidden voxels (1 = predicting each crop's mean of them; targets "
-                    "standardised per crop when ssl.norm_target); blur_fill_rel: the same for a Gaussian-weighted fill "
+                    "standardized per crop when ssl.norm_target); blur_fill_rel: the same for a Gaussian-weighted fill "
                     "from the visible voxels (a baseline that knows nothing); xscale_acc: top-1 retrieval of the same "
-                    "centre at the adjacent level among the batch (chance about 1/(2*batch_size-1))."}
+                    "center at the adjacent level among the batch (chance about 1/(2*batch_size-1))."}
