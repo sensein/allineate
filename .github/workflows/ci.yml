@@ -112,7 +112,8 @@ jobs:
     permissions: { contents: write }
     env: { NG_COMMIT: 547848a }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4   # no stored token: the Neuroglancer build below runs npm install scripts; deploy_pages.sh pushes via DEPLOY_REMOTE
+        with: { persist-credentials: false }
       - uses: actions/setup-node@v7
         with: { node-version: 22 }
       - uses: actions/cache@v6
