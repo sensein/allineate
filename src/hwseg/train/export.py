@@ -1,5 +1,6 @@
 """ONNX export of a trained U-Net run (issue #12): fp32 and fp16 files with a dynamic batch and spatial shape, and a
-parity check against PyTorch on fixed patches.
+parity check against PyTorch on real views (the bank's public sample) and a fixed random patch, with a tolerance
+(``PARITY_TOLERANCE``) that ``export_run`` enforces.
 
     python -m hwseg.train.export RUN_DIR [--out DIR] [--sizes 16x64x64,16x128x128,32x256x256] [--opset 18]
 
@@ -27,6 +28,16 @@ from pathlib import Path
 import numpy as np
 
 OUTPUTS = {"tissue": "tissue_prob", "nuclei": ("nuclei_prob", "nuclei_dist"), "cls": "cls_prob"}
+# Largest abs difference of any output probability and least share of voxels on the same side of 0.5, per file.
+# fp32 differs from PyTorch only by operator order; fp16 by rounding (instance norm stays fp32).
+PARITY_TOLERANCE = {"unet3d.onnx": {"max_abs_diff": 5e-3, "agreement_at_0.5": 0.999},
+                    "unet3d.fp16.onnx": {"max_abs_diff": 3e-2, "agreement_at_0.5": 0.995}}
+PUBLIC_SAMPLE = Path(__file__).resolve().parents[3] / "bank-manifests" / "v1" / "public-sample.npz"
+MEDIAN_ACQ_SCALE = 0.61       # median robust scale (log units) of the v1 training acquisitions (hwseg.train.targets)
+
+
+class ParityError(AssertionError):
+    pass
 
 
 def output_names(heads):
@@ -139,9 +150,39 @@ def set_metadata(path, meta: dict):
     onnx.save(m, str(path))
 
 
-def parity(net, onnx_path, sizes, seed=0):
-    """Max abs difference and binarised agreement (at 0.5) between PyTorch and onnxruntime (CPU) per output, on
-    random-but-fixed patches of each size (z, y, x)."""
+def sample_views(norm, sizes, path=PUBLIC_SAMPLE, levels=(0, 2, 4, 6)):
+    """Real normalised inputs for the parity check: middle planes of the bank's public sample (uint8 with their range in
+    log units; one per stain x tissue x level, no data download), mapped back to log(I+1), normalised as the run's
+    ``data.norm`` (view: the row's p01/p99; acquisition: the row's median and ``MEDIAN_ACQ_SCALE``, a stand-in for the
+    acquisition's statistics, which need the slab's coarse views), repeated along z and edge-padded or cropped to
+    each size. One view per level in ``levels`` (cortex first). Returns {size: [(view_id, x (1, 1, z, y, x),
+    log2 spacing (1, 3))]}; {} when the sample is not there (an installed package without the repository)."""
+    path = Path(path)
+    if not path.is_file():
+        return {}
+    z = np.load(path, allow_pickle=False)
+    meta = json.loads(z["__manifest__"].tobytes())
+    rows = [next((r for r in sorted(meta, key=lambda r: (r["tissue"] != "cortex", r["view_id"]))
+                  if int(r["level"]) == lv), None) for lv in levels]
+    out = {}
+    for size in sizes:
+        out[size] = []
+        for r in filter(None, rows):
+            v = float(r["plane_lo"]) + z[r["view_id"]].astype(np.float32) / 255.0 * (float(r["plane_hi"]) - float(r["plane_lo"]))
+            if norm == "acquisition":
+                v = (v - float(r["p50"])) / MEDIAN_ACQ_SCALE
+            else:
+                v = (v - float(r["p01"])) / max(float(r["p99"]) - float(r["p01"]), 0.5)
+            v = np.pad(v, [(0, max(0, n - m)) for n, m in zip(size[1:], v.shape)], mode="edge")[:size[1], :size[2]]
+            x = np.ascontiguousarray(np.broadcast_to(v, size)[None, None], np.float32)
+            sp = np.log2(np.array([[r["voxel_z_um"], r["voxel_y_um"], r["voxel_x_um"]]], np.float32))
+            out[size].append((r["view_id"], x, sp))
+    return out
+
+
+def parity(net, onnx_path, sizes, seed=0, norm="acquisition"):
+    """Max abs difference and binarised agreement (at 0.5) between PyTorch and onnxruntime (CPU) per output and size
+    (z, y, x), the worst over the inputs: real views (``sample_views``) and one fixed random patch."""
     import onnxruntime as ort
     import torch
     so = ort.SessionOptions()
@@ -150,29 +191,47 @@ def parity(net, onnx_path, sizes, seed=0):
     names = [o.name for o in sess.get_outputs()]
     w = wrapper(net)
     rng = np.random.default_rng(seed)
+    views = sample_views(norm, sizes)
     out = {}
     for size in sizes:
-        x = rng.standard_normal((1, 1, *size)).astype(np.float32)
-        sp = np.log2(np.array([[2.5, 3.6, 2.5]], np.float32))
-        feeds = {"x": x}
-        if net.spacing_input:
-            feeds["spacing"] = sp
-        got = sess.run(names, feeds)
-        with torch.no_grad():
-            ref = w(torch.from_numpy(x), torch.from_numpy(sp) if net.spacing_input else None)
+        inputs = [*views.get(size, []),
+                  ("random", rng.standard_normal((1, 1, *size)).astype(np.float32), np.log2(np.array([[2.5, 3.6, 2.5]], np.float32)))]
         key = "x".join(map(str, size))
-        out[key] = {}
-        for n, g, r in zip(names, got, ref):
-            r = r.numpy()
-            if g.shape != r.shape:
-                raise AssertionError(f"{n}: onnx shape {g.shape} != torch {r.shape}")
-            out[key][n] = {"max_abs_diff": float(np.abs(g - r).max()),
-                           "agreement_at_0.5": float(((g > 0.5) == (r > 0.5)).mean())}
+        out[key] = {n: {"max_abs_diff": 0.0, "agreement_at_0.5": 1.0} for n in names}
+        out[key]["inputs"] = [i[0] for i in inputs]
+        for _, x, sp in inputs:
+            feeds = {"x": x}
+            if net.spacing_input:
+                feeds["spacing"] = sp
+            got = sess.run(names, feeds)
+            with torch.no_grad():
+                ref = w(torch.from_numpy(x), torch.from_numpy(sp) if net.spacing_input else None)
+            for n, g, r in zip(names, got, ref):
+                r = r.numpy()
+                if g.shape != r.shape:
+                    raise AssertionError(f"{n}: onnx shape {g.shape} != torch {r.shape}")
+                o = out[key][n]
+                o["max_abs_diff"] = max(o["max_abs_diff"], float(np.abs(g - r).max()))
+                o["agreement_at_0.5"] = min(o["agreement_at_0.5"], float(((g > 0.5) == (r > 0.5)).mean()))
     return out
 
 
-def export_run(rdir, out=None, sizes=((16, 64, 64), (16, 128, 128)), opset=18):
-    """Export a run (fp32 + fp16), check parity, write the JSON sidecar. Returns the sidecar dict."""
+def parity_failures(name, par, tol=None):
+    """Outputs of one file whose parity numbers break ``PARITY_TOLERANCE`` (or ``tol``): a list of strings."""
+    t = (tol or PARITY_TOLERANCE)[name]
+    bad = []
+    for size, outs in par.items():
+        for n, p in outs.items():
+            if n == "inputs":
+                continue
+            if p["max_abs_diff"] > t["max_abs_diff"] or p["agreement_at_0.5"] < t["agreement_at_0.5"]:
+                bad.append(f"{name} {size} {n}: max_abs_diff {p['max_abs_diff']:.2e}, agreement {p['agreement_at_0.5']:.4f}")
+    return bad
+
+
+def export_run(rdir, out=None, sizes=((16, 64, 64), (16, 128, 128)), opset=18, tolerance=None, check=True):
+    """Export a run (fp32 + fp16), check parity, write the JSON sidecar. Returns the sidecar dict. Raises
+    ``ParityError`` (after writing the sidecar, which records the numbers) when parity breaks the tolerance."""
     net, cfg, ck = load_run(rdir)
     out = Path(out or Path(rdir) / "onnx")
     out.mkdir(parents=True, exist_ok=True)
@@ -191,12 +250,22 @@ def export_run(rdir, out=None, sizes=((16, 64, 64), (16, 128, 128)), opset=18):
             "hwseg.weights_licence": "CC-BY-4.0 proposed (training data CC-BY-4.0); to be confirmed by the maintainers"}
     set_metadata(f32, meta)
     to_fp16(f32, f16)
+    tol = tolerance or PARITY_TOLERANCE
     report = {"exporter": how, "opset": opset, "multiple": list(net.multiple), "heads": list(net.heads),
               "inputs": ["x", "spacing"] if net.spacing_input else ["x"], "outputs": output_names(net.heads),
-              "metadata": meta, "files": {}}
+              "metadata": meta, "parity_tolerance": tol,
+              "parity_inputs": "worst over the bank's public-sample middle planes (one per listed level, repeated along "
+                               "z, normalised as data.norm; acquisition norm uses the view median and the median "
+                               f"acquisition scale {MEDIAN_ACQ_SCALE}) and one fixed random patch", "files": {}}
+    bad = []
     for p in (f32, f16):
-        report["files"][p.name] = {"bytes": p.stat().st_size, "sha256": sha256(p), "parity": parity(net, p, sizes)}
+        par = parity(net, p, sizes, norm=d["norm"])
+        report["files"][p.name] = {"bytes": p.stat().st_size, "sha256": sha256(p), "parity": par}
+        bad += parity_failures(p.name, par, tol)
+    report["parity_ok"] = not bad
     (out / "unet3d.onnx.json").write_text(json.dumps(report, indent=1))
+    if bad and check:
+        raise ParityError("ONNX parity outside tolerance:\n" + "\n".join(bad))
     return report
 
 
@@ -207,9 +276,10 @@ def main(argv=None):
     ap.add_argument("--out")
     ap.add_argument("--sizes", default="16x64x64,16x128x128,32x256x256")
     ap.add_argument("--opset", type=int, default=18)
+    ap.add_argument("--no-check", action="store_true", help="write the files even if parity breaks the tolerance")
     a = ap.parse_args(argv)
     sizes = [tuple(int(v) for v in s.split("x")) for s in a.sizes.split(",")]
-    rep = export_run(a.run_dir, a.out, sizes, a.opset)
+    rep = export_run(a.run_dir, a.out, sizes, a.opset, check=not a.no_check)
     print(json.dumps({k: v for k, v in rep.items() if k != "metadata"}, indent=1))
     return 0
 

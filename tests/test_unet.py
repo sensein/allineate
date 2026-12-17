@@ -562,16 +562,51 @@ def test_train_batch_norm_in_log_units_and_reevaluate(ybank, tmp_path):
 # ------------------------------------------------------------------------------------------------------ ONNX
 
 
-def test_onnx_export_dynamic_shape_fp32_fp16_parity(tmp_path):
-    onnx = pytest.importorskip("onnx")
-    pytest.importorskip("onnxruntime")
+def test_parity_inputs_are_real_views_and_tolerance_is_checked():
+    from hwseg.train import export as E
+    v = E.sample_views("acquisition", [(16, 64, 64), (8, 256, 32)])
+    assert [i[0] for i in v[(16, 64, 64)]] == ["0005-cortex-0-L0", "0005-cortex-0-L2", "0005-cortex-0-L4",
+                                               "0005-cortex-0-L6"]       # public sample: no data download
+    for size, items in v.items():
+        for _, x, sp in items:
+            assert x.shape == (1, 1, *size) and x.dtype == np.float32 and np.isfinite(x).all() and sp.shape == (1, 3)
+    x = v[(16, 64, 64)][0][1]
+    assert -6 < x.min() < 0 < x.max() < 6 and x.std() > 0.05            # around the median, a few scales wide
+    view = E.sample_views("view", [(16, 64, 64)])[(16, 64, 64)][0][1]
+    assert -0.5 < float(np.median(view)) < 1.5                           # p01-p99 range maps to about [0, 1]
+    assert E.sample_views("view", [(16, 64, 64)], path="/nonexistent.npz") == {}
+    ok = {"16x64x64": {"inputs": ["random"], "tissue_prob": {"max_abs_diff": 1e-4, "agreement_at_0.5": 1.0}}}
+    bad = {"16x64x64": {"inputs": ["random"], "tissue_prob": {"max_abs_diff": 0.2, "agreement_at_0.5": 0.9}}}
+    assert E.parity_failures("unet3d.onnx", ok) == [] and len(E.parity_failures("unet3d.fp16.onnx", bad)) == 1
+
+
+def _onnx_module(name):
+    """CI sets HWSEG_REQUIRE_ONNX=1 and installs pinned onnx / onnxruntime / onnxscript: there a missing one fails."""
+    import importlib
+    import os
+    if os.environ.get("HWSEG_REQUIRE_ONNX") == "1":
+        return importlib.import_module(name)
+    return pytest.importorskip(name)
+
+
+@pytest.mark.parametrize("norm", ["instance", "batch"])
+def test_onnx_export_dynamic_shape_fp32_fp16_parity(tmp_path, norm):
+    onnx = _onnx_module("onnx")
+    _onnx_module("onnxruntime")
+    _onnx_module("onnxscript")
     import yaml
 
     from hwseg.train import export as E
     torch.manual_seed(0)
     cfg = C.load_config(None, ["model.name=unet3d", "model.width=4", "model.depth=4", "model.max_width=16",
-                               "data.dense=[tissue, nuclei]", "data.patch=[16, 64, 64]", "data.norm=acquisition"])
+                               "data.dense=[tissue, nuclei]", "data.patch=[16, 64, 64]", "data.norm=acquisition",
+                               f"model.norm={norm}"])
     net = MD.build(cfg, 7)
+    if norm == "batch":                                                   # non-trivial running statistics
+        with torch.no_grad():
+            for _ in range(3):
+                net(torch.randn(4, 1, 16, 64, 64) * 0.7 + 0.3)
+    net.eval()
     rdir = tmp_path / "run"
     (rdir / "checkpoints").mkdir(parents=True)
     (rdir / "config.yaml").write_text(yaml.safe_dump(cfg))
@@ -579,17 +614,22 @@ def test_onnx_export_dynamic_shape_fp32_fp16_parity(tmp_path):
     rep = E.export_run(rdir, sizes=[(16, 64, 64), (8, 32, 48)])            # two shapes: one graph, dynamic axes
     assert rep["outputs"] == ["tissue_prob", "nuclei_prob", "nuclei_dist", "cls_prob"] and rep["inputs"] == ["x"]
     f32, f16 = rep["files"]["unet3d.onnx"], rep["files"]["unet3d.fp16.onnx"]
+    assert rep["parity_ok"] and rep["parity_tolerance"] == E.PARITY_TOLERANCE
+    assert f32["parity"]["8x32x48"]["inputs"][:-1] == [f"0005-cortex-0-L{lv}" for lv in (0, 2, 4, 6)]  # real views
     for size, outs in f32["parity"].items():
         for name, p in outs.items():
-            assert p["max_abs_diff"] < 1e-4 and p["agreement_at_0.5"] == 1.0, (size, name, p)
+            if name != "inputs":
+                assert p["max_abs_diff"] < 1e-4 and p["agreement_at_0.5"] == 1.0, (size, name, p)
     for size, outs in f16["parity"].items():
         for name, p in outs.items():
-            assert p["max_abs_diff"] < 1e-2 and p["agreement_at_0.5"] > 0.99, (size, name, p)
+            if name != "inputs":
+                assert p["max_abs_diff"] < 1e-2 and p["agreement_at_0.5"] > 0.99, (size, name, p)
     assert f16["bytes"] < f32["bytes"] and len(f32["sha256"]) == 64
     m = onnx.load(str(rdir / "onnx" / "unet3d.onnx"))
     onnx.checker.check_model(m)
     dims = m.graph.input[0].type.tensor_type.shape.dim
-    assert [bool(d.dim_param) for d in dims] == [True, False, True, True, True]   # batch, z, y, x are symbolic
+    assert [bool(d.dim_param) for d in dims] == [True, False, True, True, True]   # (batch, channel, z, y, x): channel is 1
+    assert dims[1].dim_value == 1
     meta = {p.key: p.value for p in m.metadata_props}
     assert meta["hwseg.multiple"] == "4,8,8" and "acquisition" in meta["hwseg.norm"]
     assert "CC-BY-4.0" in meta["hwseg.training_data"]
