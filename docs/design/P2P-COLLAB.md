@@ -239,6 +239,9 @@ kind / body:
   meta            { name?, notes? }
 ```
 
+The merge design (#25) adds `submit`, `suggest`, `review.decide` and `review.accept` ops, plus a `deps` field (the heads
+the author had seen) on ops in shared review layers.
+
 Why this shape:
 
 - **Nothing to merge inside a layer.** One writer per log, ordered by `seq`, so every receiver reaches the same state
