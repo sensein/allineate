@@ -13,6 +13,6 @@ cd "$ROOT"
 export PW_DIR=${PW_DIR:-$ROOT}
 GPU_NAME=$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -1 || true)
 export GPU_NAME
-echo "node ${SLURMD_NODENAME:-?} gpu ${GPU_NAME:-none}"
-nvidia-smi -L 2>/dev/null || true
+# hardware, not the host: results are committed (scripts/bench_record.mjs)
+echo "partition ${SLURM_JOB_PARTITION:-?} gpu ${GPU_NAME:-none} cpu $(lscpu 2>/dev/null | sed -n 's/^Model name: *//p' | head -1)"
 node scripts/bench_runtime.mjs "$@"

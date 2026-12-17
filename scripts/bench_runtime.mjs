@@ -9,12 +9,15 @@
 // --core N    use N-voxel tile cores (default: the core the backend picks on this device; SwiftShader runs use 128)
 // --tiles K   K x K tiles per tiled job (default 2); one-pass models always run one tile
 // --ref       also the ONNX Runtime Web reference model (downloads ONNX Runtime and 5.7 MB of StarDist weights)
-// Runs on a Slurm node: scripts/run_bench_runtime.sh.
+// Runs on a Slurm node: scripts/run_bench_runtime.sh. The record names the hardware (GPU, WebGPU adapter, CPU model), never
+// the host (scripts/bench_record.mjs).
 /* global fetch, location, navigator, performance, setInterval, clearInterval -- page.evaluate runs in the browser */
 import http from 'http';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { benchRecord, hardwareOf } from './bench_record.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEMO = path.join(ROOT, 'demo');
@@ -169,12 +172,9 @@ const res = await page.evaluate(async (opts) => {
   }
   return { device, cases: out, ua: navigator.userAgent, stats: rt.stats() };
 }, opts);
-res.mode = mode;
-res.options = opts;
-res.date = new Date().toISOString();
-res.node = process.env.SLURMD_NODENAME || null;
-res.gpu = process.env.GPU_NAME || null;
-console.log(JSON.stringify(res, null, 1));
-if (outFile) fs.writeFileSync(outFile, JSON.stringify(res, null, 1) + '\n');
+const hardware = hardwareOf({ env: process.env, cpus: os.cpus(), available: os.availableParallelism(), device: res.device });
+const record = benchRecord(res, { mode, options: opts, hardware });
+console.log(JSON.stringify(record, null, 1));
+if (outFile) fs.writeFileSync(outFile, JSON.stringify(record, null, 1) + '\n');
 await browser.close();
 srv.close();
