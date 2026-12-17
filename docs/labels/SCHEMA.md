@@ -208,10 +208,10 @@ changed. `read_store` refuses a store whose chunk files disagree with the manife
 
 ### Project file (issue #22)
 
-`to_project(doc, view_state=..., model_runs=...)` returns a JSON dict `{"schema": "hwseg.project",
-"schema_version": "0.1.0", "created", "created_by", "sources", "neuroglancer_state", "model_runs", "labels": <JSON
-form>}`; `from_project` is the inverse. The project-file issue owns the outer schema; this module only fixes the
-`labels` part.
+Project files are ZIPs in the format `hwseg.project` 1.x ([docs/project/SCHEMA.md](../project/SCHEMA.md)). They hold
+label documents in this JSON form, with chunks stored as separate entries, and `hwseg.project` reads and writes them.
+`to_project(doc, view_state=..., model_runs=...)` here still returns the earlier single-JSON draft (`"schema_version":
+"0.1.0"`), and `from_project` reads it. Both project readers migrate that draft to 1.0.0.
 
 ## Versions and diffs
 
