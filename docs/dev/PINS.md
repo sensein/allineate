@@ -30,20 +30,27 @@ points at the commit directly. Write the version after the SHA: `uses: actions/c
 
 ## Python
 
-`uv sync --locked --extra dev --no-install-project` installs the exact versions and hashes in `uv.lock`; torch comes
-from the PyTorch CPU index named in `pyproject.toml` (`[tool.uv.sources]`), as `torch==<version>+cpu` for Linux. The
-package itself is not built in CI, because its build backend (hatchling) is not in the lock; the tests import it from
-`src/` (`PYTHONPATH`). After changing dependencies in `pyproject.toml`, run `uv lock` and commit `uv.lock`.
+`uv sync --locked --extra dev --group onnx --no-install-project` installs the exact versions and hashes in `uv.lock`;
+torch comes from the PyTorch CPU index named in `pyproject.toml` (`[tool.uv.sources]`), as `torch==<version>+cpu` for
+Linux. The `onnx` dependency group (onnx, onnxruntime, onnxscript, exact versions in `pyproject.toml`) is for the ONNX
+export parity test (#12), which CI runs with `HWSEG_REQUIRE_ONNX=1` so that it fails instead of skipping without them.
+The package itself is not built in CI, because its build backend (hatchling) is not in the lock; the tests import it
+from `src/` (`PYTHONPATH`). After changing dependencies in `pyproject.toml`, run `uv lock` and commit `uv.lock`.
 
 setup-uv checks the uv download against checksums it ships with (`require-checksums: true`). It only knows uv versions
 released before it, so bump setup-uv first (or pass the release's SHA-256 as `checksum:`) when moving to a newer uv.
 
 ## Neuroglancer
 
-`scripts/build_neuroglancer.sh` fetches exactly the pinned commit, checks `git rev-parse HEAD` against the full SHA and
-that no tracked file is modified, and only then installs and builds. It refuses a short SHA, a tag or a branch name.
-`--fetch-only` stops after that check; CI uses it to key the build cache on the commit, Neuroglancer's
-`package-lock.json` and the build script.
+`scripts/build_neuroglancer.sh` fetches exactly the pinned commit and checks it out over the build checkout
+(`checkout --force`, then `git clean`, so an earlier run's patches and untracked files go). It checks
+`git rev-parse HEAD` against the full SHA and that no tracked file is modified, and only then patches, installs and
+builds: `annotation-to-json.patch` and `no-eval.patch` to the source, `npm ci --ignore-scripts`,
+`numcodecs-no-eval.patch` to the installed numcodecs, `no_eval_test.mjs`, `npm run build`, `check_ng_eval.mjs`
+(`docs/dev/ARCHITECTURE.md`, "Neuroglancer without code from strings"). It refuses a short SHA, a tag or a branch name.
+`--fetch-only` stops after the checks; the CI `build` job uses it to key the build cache on the commit, Neuroglancer's
+`package-lock.json`, the build script and `scripts/neuroglancer/` (and restores that cache in pull request runs only,
+`docs/dev/DEPLOY.md`).
 
 **Bump the pin regularly**: Neuroglancer parses untrusted state from shared links (REVIEW.md M3), so upstream fixes
 matter. Dependabot cannot see this pin. Check once a month, and soon after a Neuroglancer release that fixes a security
@@ -55,7 +62,9 @@ NG_COMMIT=<full sha> NG_SRC=/tmp/ng-src bash scripts/build_neuroglancer.sh  # bu
 scripts/e2e.sh --ng-dist build/ng-dist                                     # every end-to-end test against it
 ```
 
-If the tests pass, change the one `NG_COMMIT=` line in the script and open a pull request; CI rebuilds, since the key
+The build stops if a patch in `scripts/neuroglancer/` does not apply to the new commit: move each one there
+(`git apply -3`, resolve, and write `git diff <pin>` back under the note at the top of the patch). If the build and the
+tests pass, change the one `NG_COMMIT=` line in the script and open a pull request; CI rebuilds, since the key
 changes.
 
 ### Building without install scripts
@@ -63,7 +72,8 @@ changes.
 `npm ci --ignore-scripts` gives the same Neuroglancer. Tried on the pinned commit for issue #75: built twice at the same
 path, once with install scripts and once without, the outputs were byte-identical, source maps included. A second build
 without scripts was identical too, so the build is deterministic at a fixed path. (Builds made in different directories
-differ only in the content hashes of the chunk file names.) The CI end-to-end tests pass on the build without scripts.
+differ only in the content hashes of the chunk file names.) The CI end-to-end tests pass on the build without scripts,
+and so does the patched build (#94, #95), whose checks run after the install.
 
 Seven packages in Neuroglancer's dependency tree have install scripts. None of them matters for the client build:
 
