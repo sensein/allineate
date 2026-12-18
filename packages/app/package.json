@@ -2,6 +2,7 @@
   "name": "@hwseg/app",
   "version": "0.0.0",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "description": "the shell: UI modes, channel manager, sidebar, Python workbench",
   "exports": {
