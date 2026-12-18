@@ -9,7 +9,9 @@ permissions: { contents: read }   # least privilege; only the deploy job asks fo
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # a new push to a pull request cancels its older run; on main a run is never cancelled once started (it may be deploying),
+  # and a newer push waits for it
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   python:
@@ -75,15 +77,25 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-node@v7
         with: { node-version: 22 }
-      - name: Neuroglancer build cache (written only by this job; the old e2e-written key is not reused)
+      # Any job of a run on main can write cache entries, and this key is predictable, so a run on main (the only runs that
+      # deploy) never restores it: it builds Neuroglancer afresh. Pull request runs, whose site is tested but never deployed,
+      # restore it; a fresh build is saved for them.
+      - name: Neuroglancer build cache (pull requests only; a run on main builds afresh)
         id: ngcache
-        uses: actions/cache@v6
+        if: github.ref != 'refs/heads/main'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/ng-dist
           key: ng-dist-build-job-${{ env.NG_COMMIT }}-${{ hashFiles('scripts/build_neuroglancer.sh', 'scripts/neuroglancer/**') }}
       - name: Build Neuroglancer
         if: steps.ngcache.outputs.cache-hit != 'true'
         run: bash scripts/build_neuroglancer.sh
+      - name: Save the fresh build for pull request runs
+        if: steps.ngcache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/ng-dist
+          key: ng-dist-build-job-${{ env.NG_COMMIT }}-${{ hashFiles('scripts/build_neuroglancer.sh', 'scripts/neuroglancer/**') }}
       - name: Assemble the site
         run: bash scripts/assemble_pages.sh "$RUNNER_TEMP/site"
       - name: Upload the site (artifact github-pages, used by e2e and deploy)

@@ -7,6 +7,9 @@
 - e2e tests that artifact and deploy publishes it with actions/deploy-pages (`pages: write`, `id-token: write`, the
   `github-pages` environment). Deploy checks nothing out and runs no repository code, npm or build, so no job that runs
   third-party code holds a write token, and the deployed site is the one this run built and tested.
+- Any job of a run on main can write cache entries, and the Neuroglancer cache key is predictable, so a run on main (the
+  only runs that deploy) never restores the build from the cache: it builds afresh. Pull request runs restore it.
+- A run on main is never cancelled by a newer push (it may be deploying).
 - Nothing pushes `gh-pages` any more: scripts/deploy_pages.sh is retired (docs/dev/DEPLOY.md)."""
 import pathlib
 import re
@@ -36,6 +39,12 @@ def _uses(step, action):
 
 def _steps_using(job, action):
     return [s for s in job.get("steps", []) if _uses(s, action)]
+
+
+def _ng_cache_steps(job):
+    """Steps of actions/cache, actions/cache/restore or actions/cache/save that hold the Neuroglancer build."""
+    return [s for s in job.get("steps", []) if re.fullmatch(r"actions/cache(/restore|/save)?", str(s.get("uses", "")).split("@")[0])
+            and "ng-dist" in str((s.get("with") or {}).get("path", ""))]
 
 
 def _runs(job):
@@ -109,11 +118,41 @@ def test_neuroglancer_is_built_once_in_the_build_job_only():
     built = [j for j, job in jobs.items() if "build_neuroglancer.sh" in _runs(job)]
     assert built == ["build"], f"Neuroglancer must be built by the build job only, found in {built}"
     assert _permissions(_load(CI), jobs["build"]) == {"contents": "read"}
-    # its cache is written and read by the build job alone, so nothing published comes from a cache a test job wrote
-    cached = [j for j, job in jobs.items() for s in _steps_using(job, "actions/cache") if "ng-dist" in str(s["with"]["path"])]
+    # its cache is written and read by the build job alone
+    cached = sorted({j for j, job in jobs.items() if _ng_cache_steps(job)})
     assert cached == ["build"], cached
-    key = _steps_using(jobs["build"], "actions/cache")[0]["with"]["key"]
-    assert key.startswith("ng-dist-build-job-"), f"keep the key apart from the old one the e2e job wrote: {key}"
+    for step in _ng_cache_steps(jobs["build"]):
+        key = step["with"]["key"]
+        assert key.startswith("ng-dist-build-job-"), f"keep the key apart from the old one the e2e job wrote: {key}"
+
+
+def test_a_run_on_main_builds_neuroglancer_afresh():
+    """Any job of a run on main holds a token that can write cache entries, and the key is predictable: a run that can
+    deploy must not restore the build from the cache (review of #82). Pull request runs restore it; a fresh build is saved."""
+    jobs = _jobs()
+    deploy_if = jobs["deploy"]["if"]
+    assert deploy_if.startswith("github.ref == 'refs/heads/main' && "), f"deploy must run on main only: {deploy_if}"
+    steps = jobs["build"]["steps"]
+    caches = _ng_cache_steps(jobs["build"])
+    kinds = [str(s["uses"]).split("@")[0] for s in caches]
+    assert kinds == ["actions/cache/restore", "actions/cache/save"], f"no plain actions/cache (it restores on main too): {kinds}"
+    restore, save = caches
+    assert restore["if"] == "github.ref != 'refs/heads/main'", restore.get("if")
+    assert restore["id"] == "ngcache" and save["if"] == "steps.ngcache.outputs.cache-hit != 'true'", (restore, save)
+    assert restore["with"] == save["with"], "the save writes the key the restore reads"
+    build = [s for s in steps if "build_neuroglancer.sh" in str(s.get("run", ""))]
+    assert len(build) == 1 and build[0]["if"] == "steps.ngcache.outputs.cache-hit != 'true'", build
+    # in order: restore, build, save, then the assembly that puts the build in the site
+    order = [steps.index(restore), steps.index(build[0]), steps.index(save)]
+    assembly = [i for i, s in enumerate(steps) if "assemble_pages.sh" in str(s.get("run", ""))]
+    assert order == sorted(order) and assembly and assembly[0] > order[-1], (order, assembly)
+
+
+def test_a_run_on_main_is_never_cancelled():
+    """A newer push cancels the older run of a pull request, never a run on main, which may be deploying (review of #82)."""
+    conc = _load(CI)["concurrency"]
+    assert conc["group"] == "ci-${{ github.ref }}", conc
+    assert conc["cancel-in-progress"] == "${{ github.ref != 'refs/heads/main' }}", conc
 
 
 def test_build_job_assembles_and_uploads_the_site():
@@ -183,11 +222,7 @@ def test_deploy_doc_names_the_settings_switch():
 def test_every_neuroglancer_cache_key_covers_the_patches():
     """build_neuroglancer.sh patches the source (scripts/neuroglancer/*.patch, issue #95): a key without the patches would
     reuse a build made before a patch changed, i.e. an unpatched Neuroglancer, without a word."""
-    keys = []
-    for job_id, job in _load(ROOT / ".github/workflows/ci.yml")["jobs"].items():
-        for step in job.get("steps", []):
-            if str(step.get("uses", "")).startswith("actions/cache@") and "ng-dist" in str(step["with"]["path"]):
-                keys.append((job_id, step["with"]["key"]))
+    keys = [(job_id, s["with"]["key"]) for job_id, job in _jobs().items() for s in _ng_cache_steps(job)]
     assert keys, "no Neuroglancer build cache found"
     for job_id, key in keys:
         assert re.search(r"hashFiles\([^)]*'scripts/build_neuroglancer\.sh'[^)]*'scripts/neuroglancer/\*\*'", key), f"{job_id}: {key}"
