@@ -21,7 +21,7 @@ rules for issues, branches and pull requests. Paths below are as on `main` in De
 
 | path | what it holds |
 |---|---|
-| `demo/` | The site as deployed: the shell (`index.html`, `shell.js`, `banner.js`), the Neuroglancer hook (`ng-hook.js`), the service worker (`sw.js`), zarr streaming, the WebGPU engines, the tracing glue (`trace-ui.js`), and the modules generated from `packages/` (`registry.js`, `plan.js`, `trace.js`). |
+| `demo/` | The site as deployed: the shell (`index.html`, `shell.js`, `banner.js`), the Neuroglancer hook (`ng-hook.js`), the service worker (`sw.js`), zarr streaming, the WebGPU engines, the tracing glue (`trace-ui.js`), and the modules generated from `packages/` (`registry.js`, `plan.js`, `trace.js`, `core.js`, `ng-state.js`, `sw.js`). |
 | `demo/models/` | `registry.json` and `registry.schema.json`, the weight files of the programmed models, and `index.json` (the hook's list of weight files). |
 | `demo/py/` | Python for the page: `ng_prelude.py` (the `ng` module, including the tracing fill `ng.trace`), `selftest.py`, `demos/`, and `hwseg/` (copies of modules from `src/hwseg/`). |
 | `demo/test/` | Playwright end-to-end tests and node tests (`*.mjs`), with their golden data. |
@@ -47,8 +47,9 @@ How the page works at run time:
 2. The shell opens our own Neuroglancer build in an iframe (`ng/index.html?embedded=1#!<state>`). The state comes from
    `ng-state.js`: an image layer with our display shader. A whole slab is a virtual `precomputed` volume under
    `virtual/slab/...`.
-3. `assemble_pages.sh` injects `ng-hook.js` into the Neuroglancer page. The hook waits for `window.viewer` and exposes
-   `window.__hwNg`. The shell drives everything through it: `runModel`, `setAuto`, `setDepth`, `regenSeg`, `runPython`,
+3. `assemble_pages.sh` injects `ng-hook.js` into the Neuroglancer page. The hook waits for `window.viewer`, creates one
+   viewer core over it (`demo/core.js`, built from `packages/core`, #3: view state, field of view, layers and virtual
+   volumes go through it; see "Viewer core" in ARCHITECTURE.md), and exposes `window.__hwNg`. The shell drives everything through it: `runModel`, `setAuto`, `setDepth`, `regenSeg`, `runPython`,
    `approvePy`, and `trace` for the tracing panel. It also polls the hook's status events, which feed the banner.
 4. Neuroglancer requests `virtual/...` URLs. `sw.js` answers each one by asking the open Neuroglancer page through a
    message channel. The hook computes the chunk: a stitched-slab chunk, or a segmentation chunk computed from the run
@@ -110,7 +111,7 @@ into the checkout. The recipe is under "Dev loop" in [ARCHITECTURE.md](ARCHITECT
 
 | generated | from | command |
 |---|---|---|
-| `demo/registry.js`, `demo/plan.js`, `demo/trace.js` | `packages/models`, `packages/runtime`, `packages/annotate` | `npm run build` |
+| `demo/registry.js`, `demo/plan.js`, `demo/trace.js`, `demo/core.js`, `demo/ng-state.js`, `demo/sw.js` | `packages/models`, `packages/runtime`, `packages/annotate`, `packages/core` | `npm run build` |
 | `docs/models/STATUS.md`, `docs/models/cards/*.md`, `docs/models/gates/<id>.json` | the registry and the committed gate outputs | `python scripts/model_gates/report.py` |
 | `demo/py/hwseg/*.py` | `src/hwseg/{program,wiring,programs,exposure,labels}.py` | `scripts/sync_browser_py.sh` (also run by `assemble_pages.sh`) |
 | `demo/models/*.json`, `demo/models/index.json` | `src/hwseg` programs and `weights/fable/` | `python scripts/export_models.py` |
@@ -150,7 +151,7 @@ python -m http.server -d /tmp/site 8000       # open http://localhost:8000
 | syntax of every demo module | `for f in demo/*.js demo/nd/*.js demo/test/*.mjs; do node --check "$f"; done` | yes |
 | hierarchical programs, JS CPU engine vs Python golden | `node demo/test/hier_cpu_test.mjs` | yes |
 | registry, menus and coverage gate (node) | `node demo/test/registry_test.mjs` | yes |
-| end to end: `smoke_test.mjs`, `trace_test.mjs` (freehand tracing), `link_restore_test.mjs`, `py_demos_test.mjs` | see [below](#end-to-end-tests-on-slurm) | yes (e2e job) |
+| end to end: the tests named in the `e2e` job of `ci.yml` (smoke, tracing, shared links, viewer core, fresh link, Python demos, `hier_seg`) | `scripts/e2e.sh` (see [below](#end-to-end-tests-on-slurm)) | yes (e2e job) |
 
 What pytest covers (`tests/`):
 
@@ -167,7 +168,8 @@ What pytest covers (`tests/`):
 
 None of these tests needs the network.
 
-The remaining files in `demo/test/` are run by hand when you change what they cover. Each file's header names its
+The remaining files in `demo/test/` are run by hand when you change what they cover; `demo/test/slurm-only.txt` lists the
+end-to-end ones CI does not run, with the reason, and `scripts/e2e.sh --all` runs them. Each file's header names its
 environment variables, usually `SITE` (an assembled tree), `SHOT_DIR`, `PORT`, and `DEMO_ROOT` for the engine tests.
 
 | test | covers |
@@ -175,7 +177,7 @@ environment variables, usually `SITE` (an assembled tree), `SHOT_DIR`, `PORT`, a
 | `shell_test.mjs`, `shell_link_test.mjs` | the shell: dataset choice, a model run on a whole slab, links between two pages |
 | `ng_bridge_test.mjs`, `ng_auto_test.mjs` | the hook: read the view, run a model, write layers back |
 | `py_bridge_test.mjs` | the Python bridge, and regenerating a Python layer from a link |
-| `gputest.mjs`, `hier_gputest.mjs`, `hier_seg_test.mjs` | the WebGPU engines against the Python golden outputs (SwiftShader by default, `hw` for a GPU) |
+| `gputest.mjs`, `hier_gputest.mjs` | the WebGPU engines against the Python golden outputs (SwiftShader by default, `hw` for a GPU); `hier_seg_test.mjs` runs in CI |
 | `nd_bridge_test.mjs`, `nd_compare.mjs` | the retired Neurodesk reference models |
 | `ng_link_test.mjs` | the stand-alone viewer (`viewer.html`), which was removed. This test no longer runs. |
 
@@ -186,52 +188,24 @@ Every feature that touches the page needs a headless end-to-end test (see the [p
 
 ## End-to-end tests on Slurm
 
-There is no one-command runner yet. Issue [#5](https://github.com/sensein/allineate/issues/5) adds `scripts/e2e.sh`.
-Until then, this batch script runs the same steps as the CI `e2e` job on a CPU node, with software WebGPU
-(SwiftShader). Save it outside the checkout, for example as `$WORK/e2e.sbatch`.
+`scripts/e2e.sh` (issue #5) assembles the site and runs every end-to-end test in a fixed order (smoke first), with a
+summary, and exits 1 if any fails. On ORCD, run it in a CPU job with software WebGPU (SwiftShader):
 
 ```bash
-#!/bin/bash
-#SBATCH -J allineate-e2e
-#SBATCH -p mit_normal
-#SBATCH -c 8
-#SBATCH --mem=16G
-#SBATCH -t 01:00:00
-# The CI end-to-end job on a Slurm CPU node, with software WebGPU (SwiftShader).
-# Submit from the checkout:  WORK=/path/on/scratch sbatch -o "$WORK/logs/%x-%j.out" e2e.sbatch
-set -euo pipefail
-umask 027
-cd "$SLURM_SUBMIT_DIR"                                   # the checkout, with node_modules installed
-WORK=${WORK:?set WORK to a scratch directory}            # Neuroglancer build, browsers, outputs
-export PLAYWRIGHT_BROWSERS_PATH=$WORK/pw-browsers TMPDIR=$WORK/tmp npm_config_cache=$WORK/npm-cache
-mkdir -p "$TMPDIR"
-if [ ! -d "$WORK/ng-dist" ]; then                        # once: pinned Neuroglancer (Node >= 22.18), source kept on scratch
-  NG_SRC=$WORK/ng-src bash scripts/build_neuroglancer.sh && mv build/ng-dist "$WORK/ng-dist"
-fi
-ls "$PLAYWRIGHT_BROWSERS_PATH"/chromium-* >/dev/null 2>&1 || npx playwright install chromium
-export SITE=$WORK/site-$SLURM_JOB_ID SHOT_DIR=$WORK/e2e-$SLURM_JOB_ID PORT=$((20000 + SLURM_JOB_ID % 20000))
-mkdir -p "$SHOT_DIR"
-NG_DIST=$WORK/ng-dist bash scripts/assemble_pages.sh "$SITE"
-fail=0
-node demo/test/smoke_test.mjs || fail=1
-node demo/test/trace_test.mjs || fail=1
-node demo/test/link_restore_test.mjs || fail=1
-STAINS=YO,NN PS=150,1.2 node demo/test/py_demos_test.mjs || fail=1
-rm -rf "$SITE"
-echo "e2e exit $fail (screenshots in $SHOT_DIR)"
-exit $fail
+sbatch scripts/slurm/e2e.sbatch                 # every test CI runs, and the Slurm-only ones
+sbatch scripts/slurm/e2e.sbatch --only smoke,trace
+scripts/e2e.sh --list                           # each test: where it runs (ci | slurm-only), live support, reason
 ```
+
+[`docs/dev/E2E.md`](E2E.md) gives the options (`--ng-dist` to reuse a Neuroglancer build, `--out`, `--live` against the
+deployed site, as the nightly `live-check.yml` does), the one-time setup, and the GPU benchmark job.
 
 Notes:
 
 - **Prerequisites.** Node must be on `PATH` when you submit; Slurm copies your shell's environment into the job.
-  `mkdir -p "$WORK/logs"` before the first run.
-- **Ports.** The job picks its own port, so jobs that share a node do not collide.
-- **Run against the live site.** To check the deployed page instead, run `LIVE=https://sensein.github.io/allineate/ node
-  demo/test/smoke_test.mjs`. This is what the nightly workflow (`.github/workflows/live-check.yml`) does.
-- **Real GPU.** For runs on a GPU node, launch Chromium with hardware WebGPU (Vulkan) as `scripts/model_gates/gpu_time.mjs`
-  does. The CI tests use SwiftShader, which is correct but slow.
-- **Reporting.** Put the job id and the PASS/FAIL lines from the log in your PR.
+- **Real GPU.** The CI tests use SwiftShader, which is correct but slow. For timings with hardware WebGPU, use
+  `scripts/slurm/gpu_bench.sbatch` (E2E.md).
+- **Reporting.** Put the job id and the summary lines from the log in your PR.
 
 ## Adding a model
 
