@@ -1,6 +1,7 @@
 {
   "name": "allineate",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "description": "TypeScript workspace (packages/*) that builds modules into demo/, plus the Playwright end-to-end test tooling.",
   "workspaces": [

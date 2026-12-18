@@ -2,6 +2,7 @@
   "name": "@hwseg/core",
   "version": "0.0.0",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "description": "zarr + pyramid access, virtual volumes (service worker), view state, FOV, layer manager",
   "exports": {

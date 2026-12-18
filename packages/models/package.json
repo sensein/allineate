@@ -2,6 +2,7 @@
   "name": "@hwseg/models",
   "version": "0.0.0",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "description": "model registry, model cards and acceptance gates; only stable models are listed",
   "exports": {
