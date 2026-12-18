@@ -9,7 +9,7 @@ const srv = http.createServer((q, r) => { const f = path.join(ROOT, q.url.split(
   r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f)); }).listen(8124);
 const flags = (process.argv[2] || 'swiftshader').split(',');
 const args = ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU', '--disable-vulkan-surface',
-  ...(flags.includes('swiftshader') ? ['--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader'] : []),
+  ...(flags.includes('swiftshader') ? ['--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader'] : ['--use-angle=vulkan']),
   '--ignore-gpu-blocklist', '--headless=new'];
 const browser = await chromium.launch({ args, headless: true });
 const page = await browser.newPage();
