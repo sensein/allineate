@@ -31,6 +31,7 @@ import sys
 import numpy as np
 
 from . import CONSISTENCY_NOTE, SCHEMA, SCHEMA_VERSION
+from . import stats as ST
 from .views import ROOT
 
 FAMILY_TITLES = {"scale": "1. Scale consistency", "contrast": "2. Contrast consistency", "empty": "3. Empty-view behavior",
@@ -144,8 +145,8 @@ def default_notes(data, families) -> list[str]:
         n.append(f"{data['train_views']} of the {data['n_views']} views are from the train split: a model trained on the "
                  "bank has seen them. Use the held-out splits for numbers that describe new data.")
     if data.get("n_acquisitions", 0) < 6:
-        n.append(f"Only {data.get('n_acquisitions')} acquisitions: bootstrap CIs over so few clusters under-cover; read "
-                 "them as optimistic.")
+        n.append(f"Only {data.get('n_acquisitions')} acquisitions: intervals over fewer than {ST.MIN_CI_CLUSTERS} clusters are "
+                 "withheld (estimates only), and bootstrap CIs over a few more under-cover; read them as optimistic.")
     if data.get("n_donors", 0) < 3:
         nd = data.get("n_donors")
         n.append(f"{nd} donor{'s' if nd != 1 else ''}: CIs describe variation between acquisitions, not between people.")
@@ -608,7 +609,8 @@ def _roc_rows(roc):
     rows = []
     for c, r in ((roc or {}).get("per_class") or {}).items():
         k = r.get("ci", {})
-        rows.append([c, fmt(r["prevalence"], 4), f"{r['n_pos']} / {r['n_neg']}", ci(k.get("pr_auc")), fmt(r["pr_auc_floor"], 4),
+        name = c + (" (below minimum)" if r.get("below_minimum") else "")
+        rows.append([name, fmt(r["prevalence"], 4), f"{r['n_pos']} / {r['n_neg']}", ci(k.get("pr_auc")), fmt(r["pr_auc_floor"], 4),
                      ci(k.get("roc_auc")), ci(k.get("pauc_std")), fmt(r["fpr_max"], 4)])
     return rows
 
@@ -668,7 +670,8 @@ def _accuracy_html(acc):
             out.append(f"<p>Not run: {_e(s['reason'])}</p>")
             continue
         r, c = s["report"], s["ci"]["metrics"]
-        unit = f"CI over {s['n_clusters']} {_e(s['ci_unit'])}{'s' if s['n_clusters'] != 1 else ''}" if s.get("ci_unit") else "no CI"
+        n_u = f"{s['n_clusters']} {_e(s['ci_unit'])}{'s' if s['n_clusters'] != 1 else ''}"
+        unit = "no CI" if not s.get("ci_unit") else (f"no CI ({n_u})" if s["ci"].get("ci_withheld") else f"CI over {n_u}")
         out.append(f"<p>{s['n_items']} views, {s['n_voxels']} evaluated voxels, {unit}"
                    f"{'. ' + _e(s['ci_note']) if s.get('ci_note') else ''}. Positives: {_e(_positives_text(s.get('positives')))}.</p>")
         rows = []

@@ -42,14 +42,14 @@ def test_summary_without_finite_values_is_empty():
 def test_summary_with_one_cluster_has_an_estimate_but_no_interval():
     r = ST.summary([1.0, 2.0, 6.0, np.nan], ["a"] * 4, stat="mean", n_boot=50)
     assert r == dict(est=3.0, lo=None, hi=None, n=3, n_clusters=1, stat="mean")
-    r = ST.summary([1.0, 2.0, 3.0, 4.0], ["a", "a", "b", "b"], stat="max", n_boot=200)
+    r = ST.summary([1.0, 2.0, 3.0, 4.0], ["a", "a", "b", "b"], stat="max", n_boot=200, min_clusters=2)
     assert r["est"] == 4.0 and r["lo"] <= r["est"] <= r["hi"] == 4.0 and r["n_clusters"] == 2
     with pytest.raises(KeyError):
         ST.summary([1.0], ["a"], stat="mode")
 
 
 def test_share_ignores_missing_flags():
-    r = ST.share([True, None, False, True, None], ["a", "a", "b", "b", "c"], n_boot=100)
+    r = ST.share([True, None, False, True, None], ["a", "a", "b", "b", "c"], n_boot=100, min_clusters=2)
     assert r["est"] == pytest.approx(2 / 3) and r["n"] == 3 and r["n_clusters"] == 2   # cluster c has no flag left
     assert 0.0 <= r["lo"] <= r["est"] <= r["hi"] <= 1.0
 
@@ -64,7 +64,7 @@ def test_bootstrap_metric_resamples_whole_clusters_and_skips_undefined_draws():
         u = vals[ix]
         return dict(mean=float(u.mean()), undefined_unless_c=float(u.max()) if (u == 5).any() else None)
 
-    r = ST.bootstrap_metric(clusters, fn, n_boot=300, seed=1)
+    r = ST.bootstrap_metric(clusters, fn, n_boot=300, seed=1, min_clusters=3)
     assert r["n_clusters"] == 3 and r["n_boot"] == 300
     m = r["metrics"]["mean"]
     assert m["est"] == pytest.approx(2.0) and 0.0 <= m["lo"] < m["est"] < m["hi"] <= 5.0
@@ -72,13 +72,55 @@ def test_bootstrap_metric_resamples_whole_clusters_and_skips_undefined_draws():
         assert len(ix) == 9 and all(np.sum(np.isin(ix, [3 * j, 3 * j + 1, 3 * j + 2])) % 3 == 0 for j in range(3))
     u = r["metrics"]["undefined_unless_c"]
     assert u["est"] == 5.0 and u["lo"] == u["hi"] == 5.0    # draws without cluster c are left out of the quantiles
-    assert ST.bootstrap_metric(clusters, fn, n_boot=300, seed=1) == r
+    assert ST.bootstrap_metric(clusters, fn, n_boot=300, seed=1, min_clusters=3) == r
 
 
 def test_bootstrap_metric_with_one_cluster_gives_estimates_only():
     r = ST.bootstrap_metric(["x"] * 4, lambda ix: dict(n=len(ix), none=None, nan=float("nan")), n_boot=100)
     assert r == dict(metrics=dict(n=dict(est=4.0, lo=None, hi=None), none=dict(est=None, lo=None, hi=None),
                                   nan=dict(est=None, lo=None, hi=None)), n_clusters=1, n_boot=0)
+
+
+@pytest.mark.parametrize("n_clusters", [2, 3, 4])
+def test_cis_over_fewer_than_five_clusters_are_withheld(n_clusters):
+    clusters = [f"c{i // 2}" for i in range(2 * n_clusters)]
+    vals = np.arange(2 * n_clusters, dtype=float)
+    calls = []
+
+    def fn(ix):
+        calls.append(len(ix))
+        return dict(mean=float(vals[ix].mean()), none=None)
+
+    r = ST.bootstrap_metric(clusters, fn, n_boot=200)
+    assert ST.MIN_CI_CLUSTERS == 5 and calls == [2 * n_clusters]           # the estimate only: no draw is made
+    assert r["n_clusters"] == n_clusters and r["n_boot"] == 0 and "fewer than 5" in r["ci_withheld"]
+    assert r["metrics"]["mean"] == dict(est=pytest.approx(vals.mean()), lo=None, hi=None, n_clusters=n_clusters)
+    assert r["metrics"]["none"] == dict(est=None, lo=None, hi=None, n_clusters=n_clusters)
+    s = ST.summary(vals, clusters, "median", n_boot=200)
+    assert s == dict(est=pytest.approx(np.median(vals)), lo=None, hi=None, n=2 * n_clusters, n_clusters=n_clusters,
+                     stat="median")
+    sh = ST.share([v > 2 for v in vals], clusters, n_boot=200)
+    assert sh["lo"] is None and sh["hi"] is None and sh["n_clusters"] == n_clusters
+    assert R.ci(r["metrics"]["mean"]) == f"{R.fmt(float(vals.mean()))} (no CI: {n_clusters} clusters)"
+    assert R.ci(s).endswith(f"(no CI: {n_clusters} clusters)")
+
+
+def test_cis_from_five_clusters_on_and_the_rule_is_read_at_call_time(monkeypatch):
+    clusters = [f"c{i // 2}" for i in range(10)]
+    vals = np.arange(10, dtype=float)
+    r = ST.bootstrap_metric(clusters, lambda ix: dict(mean=float(vals[ix].mean())), n_boot=200)
+    assert r["n_clusters"] == 5 and r["n_boot"] == 200 and "ci_withheld" not in r
+    assert r["metrics"]["mean"]["lo"] < r["metrics"]["mean"]["est"] < r["metrics"]["mean"]["hi"]
+    assert "n_clusters" not in r["metrics"]["mean"]
+    s = ST.summary(vals, clusters, "median", n_boot=200)
+    assert s["lo"] <= s["est"] <= s["hi"] and s["n_clusters"] == 5
+    # NaN values do not count: a cluster with no finite value is not a cluster of the summary
+    s4 = ST.summary(np.where(np.arange(10) < 2, np.nan, vals), clusters, "median", n_boot=200)
+    assert s4["n_clusters"] == 4 and s4["lo"] is None and s4["n"] == 8
+    monkeypatch.setattr(ST, "MIN_CI_CLUSTERS", 6)
+    assert ST.bootstrap_metric(clusters, lambda ix: dict(m=1.0), n_boot=50)["n_boot"] == 0
+    assert ST.summary(vals, clusters, n_boot=50)["lo"] is None
+    assert ST.summary(vals, clusters, n_boot=50, min_clusters=2)["lo"] is not None   # an explicit rule wins
 
 
 def test_grouped_folds_partition_items_and_never_split_a_group():

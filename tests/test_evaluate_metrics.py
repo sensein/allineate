@@ -18,6 +18,7 @@ from hwseg.evaluate import instances as IN
 from hwseg.evaluate import models as M
 from hwseg.evaluate import report as R
 from hwseg.evaluate import roc as RC
+from hwseg.evaluate import stats as ST
 from hwseg.evaluate import views as V
 
 
@@ -382,6 +383,13 @@ def shifted_tissue(k):
     return M.EvalModel(fn, ["background", "tissue"], name=f"tissue-shift-{k}")
 
 
+@pytest.fixture
+def cis_from_two_clusters(monkeypatch):
+    """The synthetic splits here have 2-4 donors, below the 5 clusters a CI needs (stats.MIN_CI_CLUSTERS): tests of
+    the intervals themselves lower the rule."""
+    monkeypatch.setattr(ST, "MIN_CI_CLUSTERS", 2)
+
+
 def region_docs(views, edges):
     """Contiguous region truth: background left of the edge, cortex from the edge on (no unlabeled band)."""
     docs = []
@@ -403,7 +411,7 @@ def region_items(n=4):
 
 
 @pytest.mark.parametrize("k", [0, 2])
-def test_accuracy_reports_boundary_error_with_a_known_shift(k):
+def test_accuracy_reports_boundary_error_with_a_known_shift(k, cis_from_two_clusters):
     s = A.accuracy(shifted_tissue(k), region_items(), n_boot=50, min_positives=2)["splits"]["gold"]
     b = s["boundary"]["tissue"]
     assert (b["n_views"], b["n_used"], b["one_sided"], b["views_with_class"]) == (4, 4, 0, 4)
@@ -429,7 +437,7 @@ def test_accuracy_measures_no_boundary_across_an_unannotated_band():
     assert (b["n_used"], b["no_boundary"], b["assd_um"]) == (0, 4, None)
 
 
-def test_accuracy_reports_roc_auc_next_to_pr_auc():
+def test_accuracy_reports_roc_auc_next_to_pr_auc(cis_from_two_clusters):
     s = A.accuracy(shifted_tissue(2), region_items(), n_boot=50, min_positives=2)["splits"]["gold"]
     pc = s["report"]["per_class"]["tissue"]
     assert {"pr_auc", "pr_auc_floor", "roc_auc", "roc_auc_floor", "roc_pauc_std", "roc_fpr_max"} <= set(pc)
@@ -450,6 +458,46 @@ def test_accuracy_reports_roc_auc_next_to_pr_auc():
     lab = M.EvalModel(lambda v, sp: (v > 5.5).astype(np.int32), ["background", "tissue"])
     s2 = A.accuracy(lab, region_items(), n_boot=10, min_positives=2)["splits"]["gold"]
     assert "roc" not in s2 and "roc_auc" not in s2["report"]["per_class"]["tissue"]
+
+
+def test_roc_entries_below_the_minimum_of_positives_are_flagged():
+    # 4 views with tissue: 4 positives (views) for a region class, below the default minimum of 30
+    s = A.accuracy(shifted_tissue(2), region_items(), n_boot=10)["splits"]["gold"]
+    assert s["summary"] == "below minimum" and s["below_minimum"] == ["tissue"]
+    t, bg = s["roc"]["per_class"]["tissue"], s["roc"]["per_class"]["background"]
+    assert t["below_minimum"] is True and t["positives"] == dict(unit="views", n=4) and t["roc_auc"] is not None
+    assert bg["below_minimum"] is False and bg["positives"] is None        # background has no positives count
+    ok = A.accuracy(shifted_tissue(2), region_items(), n_boot=10, min_positives=4)["splits"]["gold"]
+    assert ok["summary"] == "ok" and ok["roc"]["per_class"]["tissue"]["below_minimum"] is False
+    rows = R._roc_rows(s["roc"])
+    assert [r[0] for r in rows] == ["background", "tissue (below minimum)"]
+    html = R.render_html(R.build(shifted_tissue(2), R.data_summary([it.view for it in region_items()], "test"),
+                                 {"accuracy": A.accuracy(shifted_tissue(2), region_items(), n_boot=10)}))
+    assert "<td>tissue (below minimum)</td>" in html
+
+
+def test_accuracy_withholds_cis_with_fewer_than_five_donors():
+    s = A.accuracy(shifted_tissue(2), region_items(4), n_boot=50, min_positives=2)
+    assert s["settings"]["min_ci_clusters"] == 5
+    g = s["splits"]["gold"]
+    assert g["n_clusters"] == 4 and "no CIs: 4 donors, fewer than 5" in g["ci_note"] and "fewer than 5" in g["ci"]["ci_withheld"]
+    for m in ("balanced_accuracy", "macro_f1", "mcc", "macro_roc_auc", "foreground_fp_rate"):
+        e = g["ci"]["metrics"][m]
+        assert e["est"] is not None and e["lo"] is None and e["hi"] is None and e["n_clusters"] == 4, m
+    assert g["shape_ci"] == dict(n_clusters=4, n_boot=0)
+    assert g["boundary"]["tissue"]["ci"]["assd_um"]["lo"] is None
+    assert g["roc"]["per_class"]["tissue"]["ci"]["roc_auc"]["lo"] is None
+    rep = R.build(shifted_tissue(2), R.data_summary([it.view for it in region_items(4)], "test"), {"accuracy": s})
+    html, card = R.render_html(rep), R.render_card(rep)
+    assert "no CI (4 donors)" in html and "CI over 4 donors" not in html and "(no CI: 4 clusters)" in card
+    assert "withheld (estimates only)" in " ".join(rep["notes"])
+    five = A.accuracy(shifted_tissue(2), region_items(5), n_boot=50, min_positives=2)["splits"]["gold"]
+    assert five["n_clusters"] == 5 and "ci_note" not in five and "ci_withheld" not in five["ci"]
+    b = five["ci"]["metrics"]["balanced_accuracy"]
+    assert b["lo"] is not None and b["lo"] <= b["hi"] and five["shape_ci"]["n_boot"] == 50
+    assert "CI over 5 donors" in R.render_html(R.build(shifted_tissue(2), R.data_summary(
+        [it.view for it in region_items(5)], "test"), {"accuracy": A.accuracy(shifted_tissue(2), region_items(5), n_boot=20,
+                                                                               min_positives=2)}))
 
 
 def cube_view(vid, donor, cells, shape=(4, 16, 40)):
@@ -483,7 +531,7 @@ def threshold_cells(t=6.0):
     return M.EvalModel(fn, ["background", "nucleus_soma"], name="cells", object_classes=["nucleus_soma"])
 
 
-def test_accuracy_reports_detection_splits_and_merges():
+def test_accuracy_reports_detection_splits_and_merges(cis_from_two_clusters):
     # view 0: 6 separate cubes; view 1: 4 separate cubes plus two touching (one predicted component: a merge);
     # view 2: one long true cell that the model sees as two (a split: the truth lists it as one instance)
     v0 = cube_view("a", "d0", [(1, 1 + 5 * i) for i in range(6)])
@@ -571,7 +619,7 @@ def soft_otsu():
     return M.EvalModel(fn, ["background", "tissue"], name="soft-otsu")
 
 
-def test_report_html_and_card_show_the_new_sections():
+def test_report_html_and_card_show_the_new_sections(cis_from_two_clusters):
     acc = A.accuracy(shifted_tissue(2), region_items(), n_boot=20, min_positives=2)
     cells = A.accuracy(threshold_cells(), cell_items([cube_view("a", "d0", [(1, 1), (1, 6)]),
                                                       cube_view("b", "d1", [(1, 1), (1, 3)])]), n_boot=20, min_positives=1)
@@ -587,7 +635,7 @@ def test_report_html_and_card_show_the_new_sections():
     assert json.loads(json.dumps(rep, allow_nan=False))["families"]["accuracy"]["splits"]["gold"]["boundary"]
 
 
-def test_cli_accuracy_writes_detection_boundary_and_roc_sections(tmp_path):
+def test_cli_accuracy_writes_detection_boundary_and_roc_sections(tmp_path, cis_from_two_clusters):
     from hwseg.evaluate.__main__ import main
     vs = []
     for s in range(3):

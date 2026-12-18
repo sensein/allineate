@@ -35,8 +35,12 @@ Declared in QA.md or the issue but **not built yet** (details under [What is not
 All intervals are 95 % percentile bootstrap CIs that resample whole clusters, never voxels. Consistency families
 resample acquisitions by default (`--ci-unit`). Accuracy resamples donors (`--accuracy-ci-unit`: donor, subject or
 acquisition; never views). With fewer than 2 donors (the held-out subject split always has one), accuracy CIs resample
-acquisitions instead, and with fewer than 2 acquisitions no interval is given. The report and the card section name
-the unit each split actually used.
+acquisitions instead, and with fewer than 2 acquisitions no interval is given. With 2 to 4 clusters no interval is
+given either (`stats.MIN_CI_CLUSTERS` = 5): a percentile bootstrap over so few clusters has only 3 to 35 distinct
+draws, so its interval is the spread of those clusters, not a 95 % CI. Such numbers keep their estimate, with `lo` and
+`hi` null and `n_clusters` next to them; the report prints "no CI: 3 clusters", and an accuracy split says so in its
+`ci_note` and in `ci.ci_withheld`. This applies to every family (`stats.summary`, `stats.share` and
+`stats.bootstrap_metric`). The report and the card section name the unit each split actually used.
 
 | # | family | what is compared | main numbers |
 |---|---|---|---|
@@ -119,7 +123,8 @@ for 6). So a model's object outside the annotated part of a view is neither a hi
 - **Counts per area against truth**: the numbers of true and predicted instances, their ratio (with a CI), and both as
   densities per mm^3 of annotated voxels (per mm^2 for single-plane views).
 - A class with 1 to 29 true instances in a split is flagged `below_minimum` (QA.md); its numbers are still shown, since
-  they are per class.
+  they are per class. ROC entries carry the same flag, counted in the class's positives unit (instances, or views for
+  region classes), and `report.html` marks both "(below minimum)".
 
 **Boundary error** (`boundary.py`), for the other foreground classes (tissue, cortex, white matter, layers):
 
@@ -385,6 +390,7 @@ volume at each coarser level, the same trend as the voxel-scale detector.
 - The public sample holds single middle planes as uint8 with a per-plane contrast stretch. It exercises the code, but
   numbers from it describe that rendering, not the 16-plane float views.
 - Bootstrap CIs over the bank's few acquisitions (6 per main stain in train; 3 per held-out split) and 1-2 donors
-  under-cover. The report says so whenever there are fewer than 6 acquisitions or 3 donors.
+  under-cover, and with fewer than 5 clusters they are withheld (estimates only). The report says so whenever there
+  are fewer than 6 acquisitions or 3 donors.
 - `torch-run:` depends on `hwseg.train`'s config and model registry. When #12 adds the U-Net there, the adapter picks it
   up if `hwseg.train.model.build(cfg, n_classes)` and the checkpoint layout (`model` state dict) stay as they are.
