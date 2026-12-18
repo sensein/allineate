@@ -16,7 +16,8 @@ The format is described in [docs/project/SCHEMA.md](../project/SCHEMA.md). This 
      code: those layers are left out, and the file lists their runs as "saved without code".
    - **include the code in the Python panel** (off by default). Stores what is in the editor. It is never run on load.
    - **include names** (on by default). Stores the annotator name from **Trace regions** as the file's author and in the
-     label provenance. Turn it off and the file says `anonymous`.
+     label provenance. Turn it off and the file says `anonymous`. If the labels carry a version (`hwseg.labels.commit`),
+     the file records a new version for the change, so the version history still checks out.
 3. Click **Save project**. The browser downloads `allineate-project-<date>.allineate.zip`. The sidebar then lists what
    the file contains: the view, the number of model runs, painted labels and outlines, Python code (layers, editor) and names.
 
@@ -83,6 +84,16 @@ security-review branch):
 - Before sharing, check what the save summary lists. Turn off code and names if they should not travel.
 
 ## Not done yet
+
+**Do not use project files from other people as gold-set labels yet.** Two checks are still missing, and both block that
+use until they land:
+
+- A label file dropped on the sidebar goes to the same loader as **Load labels**, which does not yet cap its size, chunk
+  count and decompression (issue #77, pull request #89). A project file's own labels are capped.
+- The run parameters and the Neuroglancer state in a file are not validated yet: zarr ids are not checked against
+  `assets.json`, and the state does not go through `sanitizeState()` (issue #69, pull request #88).
+
+Also not done:
 
 - The code sandbox and the review panel from the security review (F1, F2) are not built. Approval uses the page's
   existing confirmation prompt.

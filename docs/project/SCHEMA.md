@@ -40,6 +40,14 @@ base64 string decodes to. `sha256` is unchanged: the hash of the decompressed ch
 Readers turn the document back into the JSON form exactly as it was written. Number literals are kept as written (`26.0`
 stays `26.0`), so the document's `version.content_hash` still verifies in `hwseg.labels`.
 
+Saving without names (the page's "include names" off) sets every provenance `annotator` and every `version` / `history`
+`author` to `anonymous`. Annotators are part of the content the hash covers, so when the document's version held
+(`hwseg.labels.verify_version`), the writer records a new version: `number` + 1, `parent` the previous `content_hash`,
+`author` `anonymous`, `date` the save's `created`, and the message "names removed when the project was saved". The previous
+version moves to `history`. The document then still verifies, and the version chain continues. A version that did not hold
+before (edits since the last commit) is left as it was. The browser computes the hash as `hwseg.labels` does: SHA-256 of
+the canonical JSON (sorted keys, one-space indent) without `version` and `history`, numbers as written.
+
 The browser writes one document, `trace`, the tracing module's export. Brush painting (issue #21) will add edits to the
 same document, so project files will carry painted labels without a format change.
 
@@ -94,8 +102,9 @@ Rules a JSON Schema cannot express, which both readers check:
 - a `py` run that backs a layer has `code`;
 - `params` has no `code` key;
 - label documents: `hwseg.labels` 1.x, semantic sets with `uint8` labels and `uint16` provenance, instance sets with
-  `uint32` labels, array shapes equal to `volume.shape`, chunk keys inside the chunk grid, every chunk entry decompressing
-  to exactly its size and matching its SHA-256.
+  `uint32` labels, array shapes equal to `volume.shape`, chunk keys `i.j.k` (whole numbers without leading zeros) inside
+  the chunk grid, every chunk entry decompressing to exactly its size and matching its SHA-256. One spelling per chunk
+  means a document decodes to at most its grid: `volume.shape` times the bytes per voxel of its arrays.
 
 ## Limits
 
@@ -108,8 +117,9 @@ Readers refuse files over these limits (`PROJECT_LIMITS` in project.ts, `LIMITS`
 | One uncompressed entry | 256 MiB |
 | All uncompressed entries | 1 GiB |
 | Compression ratio of a deflated entry | 1000:1 |
-| `project.json`, each `document.json` | 64 MiB |
-| Decoded label voxels, all documents | 2 GiB (checked before decompressing) |
+| `project.json`, each `document.json`, a 0.x JSON project | 64 MiB |
+| Nesting of lists and objects in that JSON | 256 levels |
+| Decoded label voxels | each document at most its grid; all documents together 2 GiB (checked before decompressing) |
 | Label documents | 16 |
 | Annotations per label document | 200,000 |
 | Annotations in the view | 200,000 |
