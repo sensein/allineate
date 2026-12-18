@@ -264,17 +264,19 @@ Why this shape:
   RLE planes, capped like `MAX_BOX`).
 - **Late joiners and reconnects** exchange heads: `{log: [seq, hash]}`. A peer then requests what it lacks with `sync`,
   from any peer that has it, in 1 MiB chunks, and verifies every op. Heads are claims: a peer can advertise logs it
-  never serves. So each peer has a small cap on the requests open to it, and a log it left unanswered is next asked of
-  another peer that advertised it, not of the same one again. One silent peer cannot hold up the others' sync. Ops are
-  idempotent by `(log, seq)`. A fork is two validly signed ops with the same `(log, seq)` and different signed bytes,
+  never serves. So each peer has a small cap on the requests open to it (4 of 32), and a log it left unanswered is
+  next asked of another peer that advertised it; the silent peer is asked for it again only when no one else has it,
+  after a wait that doubles with each miss. One silent peer cannot hold up the others' sync. A tab never pulls its own
+  log. Ops are idempotent by `(log, seq)`. A fork is two validly signed ops with the same `(log, seq)` and different signed bytes,
   or an op whose `prev` does not match. The signature is never compared or hashed: ECDSA signatures are randomized and
   malleable (`(r, s)` and `(r, n - s)` both verify), so a relay could change one without the key, and an honest author
   would look forked. Only a buggy or malicious author can produce a fork, so the log is frozen and flagged.
 - **Caps**, following the tracing module (`MAX_VERTICES` 10,000, `LINK_MAX_OUTLINES` 500): at most 5,000 vertices per
   outline over the wire, 20,000 ops and 5,000 live objects per log, 16 MiB per log, 64 MiB per room. Each author
-  (`userId`) also has a byte budget and a log budget, so one admitted peer cannot use up the room's bytes or log slots.
-  An op over a cap or a budget is refused and counted, and the receiver shows why; the log itself stays open, so later
-  ops that fit are still accepted. Only a fork freezes a log.
+  (`userId`) also has a budget over all of their logs (16 MiB, 32 logs), so one admitted peer cannot use up the room's
+  bytes or log slots. An op over a cap or a budget is refused and counted, and the receiver shows why. The log is not
+  frozen: it waits at that op, and when there is room again (the host or the person drops a layer, which frees its
+  author's and the room's budget) the op is asked for again and the log goes on. Only a fork freezes a log.
 - **Persistence**: a peer keeps its own logs, and the copies it received, in IndexedDB (only once the site has its own
   origin, F3). Annotations then survive a crash or reload, and a room can be re-formed. Export to the project file
   carries the ops and their signatures (#25).
