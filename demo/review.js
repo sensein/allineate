@@ -296,8 +296,9 @@ function scanWarnings(s) {
 var ApprovalRecord = class {
   byHash = /* @__PURE__ */ new Map();
   hashOfId = /* @__PURE__ */ new Map();
-  /** The hash of a layer's code (computed once per layer id). */
+  /** The hash of a layer's code (computed once per layer id). Code that is not text is refused (see pythonCodeOf). */
   hashFor(id, code) {
+    if (typeof code !== "string") throw new TypeError("Python code must be text");
     let h = this.hashOfId.get(id);
     if (!h) {
       h = sha256Hex(code);
@@ -354,6 +355,14 @@ var ApprovalRecord = class {
     return [...this.byHash.entries()].filter(([, it]) => !only || it.decision === only).map(([sha256, it]) => ({ sha256, code: it.code, decision: it.decision, layers: [...it.layers].map(([id, name]) => ({ id, name })) })).sort((a, b) => order[a.decision] - order[b.decision]);
   }
 };
+function pythonCodeOf(params) {
+  const code = params !== null && typeof params === "object" ? params.code : void 0;
+  return typeof code === "string" ? code : null;
+}
+function arrivedSince(shown, now) {
+  const seen = new Set(shown.map((e) => e.sha256));
+  return now.filter((e) => e.decision === "pending" && !seen.has(e.sha256));
+}
 var NOT_APPROVED = " (not approved)";
 function markNotApproved(layers, declined) {
   return layers.map((l) => {
@@ -425,9 +434,14 @@ var STYLE = `
 #rv-dialog .rv-actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:10px 18px; border-top:1px solid var(--line,#d9d9d3); }
 #rv-dialog .rv-actions button, #rv-dialog .rv-item button { width:auto; margin:0; padding:5px 12px; }
 #rv-dialog .rv-actions .rv-note { flex-basis:100%; color:var(--muted,#6b6b66); font-size:12px; margin:0; }
+#rv-dialog .rv-actions .rv-stale { flex-basis:100%; min-height:2.2em; box-sizing:border-box; margin:0; padding:4px 8px; border-radius:6px;
+  background:#fff4d6; color:#3a2a00; font-size:13px; }
+#rv-dialog .rv-actions .rv-stale.rv-off { visibility:hidden; }
+#rv-dialog .rv-actions .rv-stale button { margin-left:8px; }
 #rv-dialog label.rv-keep { display:flex; gap:6px; align-items:center; margin:12px 0 0; color:var(--ink,#1c1c1a); font-size:13px; }
 #rv-dialog label.rv-keep input { width:auto; }
 `;
+var RUN_HOLD_MS = 1e3;
 var plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 var hexCp = (cp) => "U+" + cp.toString(16).toUpperCase().padStart(4, "0");
 function installReviewPanel(o) {
@@ -463,6 +477,8 @@ function installReviewPanel(o) {
   dialog.setAttribute("aria-labelledby", "rv-title");
   doc.body.append(dialog);
   let shown = "";
+  let shownEntries = [];
+  let heldUntil = 0;
   let dismissed = "";
   const scans = /* @__PURE__ */ new Map();
   const scanOf = (e) => {
@@ -589,12 +605,12 @@ function installReviewPanel(o) {
         put.disabled = framed.length > 0;
         put.onclick = () => {
           o.toEditor(e.sha256);
-          refresh();
+          update();
         };
         const drop = el("button", "rv-discard", "Discard");
         drop.onclick = () => {
           o.discard(e.sha256);
-          refresh();
+          update();
         };
         const row = el("p");
         row.append(put, " ", drop);
@@ -620,7 +636,7 @@ function installReviewPanel(o) {
     run.disabled = !n || framed.length > 0;
     if (framed.length) run.title = "Refused: this page is framed by another site";
     run.onclick = async () => {
-      if (o.framedBy().length) return;
+      if (o.framedBy().length || Date.now() < heldUntil) return;
       close();
       await o.run(open2.map((e) => e.sha256));
       refresh();
@@ -639,10 +655,14 @@ function installReviewPanel(o) {
     const cls = el("button", "", "Close");
     cls.id = "rv-close";
     cls.onclick = () => close();
+    const stale = el("p", "rv-stale rv-off");
+    stale.id = "rv-stale";
+    stale.setAttribute("role", "status");
     act.append(
       run,
       ign,
       cls,
+      stale,
       el(
         "p",
         "rv-note",
@@ -651,11 +671,40 @@ function installReviewPanel(o) {
     );
     dialog.replaceChildren(body, act);
     shown = signature(es);
+    shownEntries = es;
+  }
+  function noteChange(es) {
+    const stale = dialog.querySelector("#rv-stale");
+    if (!stale) return;
+    const arrived = arrivedSince(shownEntries, es);
+    const n = layerCount(arrived);
+    const text = arrived.length ? `${plural(arrived.length, "more piece")} of Python code${n ? ` (${plural(n, "layer")})` : ""} arrived while this panel was open. It is not shown here, and "Run once" does not approve it.` : 'The view changed while this panel was open. "Run once" approves only the code shown here.';
+    if (!stale.classList.contains("rv-off") && stale.dataset.text === text) return;
+    stale.dataset.text = text;
+    stale.replaceChildren(text);
+    const show = el("button", "", "Show the update");
+    show.id = "rv-update";
+    show.onclick = () => update();
+    stale.append(show);
+    stale.classList.remove("rv-off");
+  }
+  function update() {
+    const es = o.entries();
+    renderBar(es);
+    if (!dialog.open) return;
+    renderPanel(es);
+    const run = dialog.querySelector("#rv-run");
+    if (!run || run.disabled) return;
+    heldUntil = Date.now() + RUN_HOLD_MS;
+    run.disabled = true;
+    setTimeout(() => {
+      if (run.isConnected && !o.framedBy().length) run.disabled = false;
+    }, RUN_HOLD_MS);
   }
   function refresh() {
     const es = o.entries();
     renderBar(es);
-    if (dialog.open && signature(es) !== shown) renderPanel(es);
+    if (dialog.open && signature(es) !== shown) noteChange(es);
   }
   function open() {
     renderPanel(o.entries());
@@ -686,11 +735,14 @@ export {
   GAP,
   LONG_LINE,
   NOT_APPROVED,
+  RUN_HOLD_MS,
+  arrivedSince,
   classifyChar,
   foreignAncestors,
   installReviewPanel,
   linePieces,
   markNotApproved,
+  pythonCodeOf,
   scanCode,
   scanWarnings,
   sha256Hex,

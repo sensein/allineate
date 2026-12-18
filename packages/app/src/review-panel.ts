@@ -3,9 +3,11 @@
 // and later peers (#24). A banner says that code is waiting; it never opens anything by itself. The panel, opened from the
 // banner, shows each piece of code in full, read-only, with line numbers, its size and SHA-256, and visible markers for
 // invisible, bidirectional and control characters (review.ts). "Run once" approves the code shown for this page load;
-// "Ignore" declines it. When the page is framed by another origin, approval is refused and the panel says why.
+// "Ignore" declines it. When the page is framed by another origin, approval is refused and the panel says why. While the panel is
+// open it does not change under the pointer: code that arrives meanwhile is announced, not shown, and "Run once" approves only the
+// code on screen; the person shows the update, and "Run once" then waits a moment before it takes a click (RUN_HOLD_MS).
 // Built into demo/review.js (scripts/build.mjs). The DOM is built with createElement and textContent only.
-import { linePieces, scanCode, scanWarnings, type CodeMark, type CodeScan, type Decision } from './review.js';
+import { arrivedSince, linePieces, scanCode, scanWarnings, type CodeMark, type CodeScan, type Decision } from './review.js';
 
 export * from './review.js';
 
@@ -45,7 +47,7 @@ export interface ReviewPanelOptions {
 }
 
 export interface ReviewPanel {
-  /** read the entries again and update the banner (and the panel, if open and something changed) */
+  /** read the entries again and update the banner; an open panel keeps what it shows and says that something changed */
   refresh(): void;
   open(): void;
   close(): void;
@@ -86,9 +88,16 @@ const STYLE = `
 #rv-dialog .rv-actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:10px 18px; border-top:1px solid var(--line,#d9d9d3); }
 #rv-dialog .rv-actions button, #rv-dialog .rv-item button { width:auto; margin:0; padding:5px 12px; }
 #rv-dialog .rv-actions .rv-note { flex-basis:100%; color:var(--muted,#6b6b66); font-size:12px; margin:0; }
+#rv-dialog .rv-actions .rv-stale { flex-basis:100%; min-height:2.2em; box-sizing:border-box; margin:0; padding:4px 8px; border-radius:6px;
+  background:#fff4d6; color:#3a2a00; font-size:13px; }
+#rv-dialog .rv-actions .rv-stale.rv-off { visibility:hidden; }
+#rv-dialog .rv-actions .rv-stale button { margin-left:8px; }
 #rv-dialog label.rv-keep { display:flex; gap:6px; align-items:center; margin:12px 0 0; color:var(--ink,#1c1c1a); font-size:13px; }
 #rv-dialog label.rv-keep input { width:auto; }
 `;
+
+/** After the open panel shows an update, "Run once" takes no click for this long (ms): a click meant for what was there lands on nothing. */
+export const RUN_HOLD_MS = 1000;
 
 const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 const hexCp = (cp: number) => 'U+' + cp.toString(16).toUpperCase().padStart(4, '0');
@@ -129,6 +138,8 @@ export function installReviewPanel(o: ReviewPanelOptions): ReviewPanel {
   doc.body.append(dialog);
 
   let shown = ''; // signature of what the panel shows
+  let shownEntries: ReviewEntry[] = []; // the entries the open panel shows ("Run once" approves these, and only these)
+  let heldUntil = 0; // "Run once" takes no click before this time (after an update of the open panel)
   let dismissed = ''; // signature of the declined notice the person hid
   const scans = new Map<string, CodeScan>();
   const scanOf = (e: ReviewEntry) => {
@@ -270,12 +281,12 @@ export function installReviewPanel(o: ReviewPanelOptions): ReviewPanel {
         put.disabled = framed.length > 0;
         put.onclick = () => {
           o.toEditor(e.sha256);
-          refresh();
+          update();
         };
         const drop = el('button', 'rv-discard', 'Discard');
         drop.onclick = () => {
           o.discard(e.sha256);
-          refresh();
+          update();
         };
         const row = el('p');
         row.append(put, ' ', drop);
@@ -301,7 +312,7 @@ export function installReviewPanel(o: ReviewPanelOptions): ReviewPanel {
     run.disabled = !n || framed.length > 0;
     if (framed.length) run.title = 'Refused: this page is framed by another site';
     run.onclick = async () => {
-      if (o.framedBy().length) return; // checked again at the click
+      if (o.framedBy().length || Date.now() < heldUntil) return; // checked again at the click
       close();
       await o.run(open.map((e) => e.sha256));
       refresh();
@@ -320,10 +331,14 @@ export function installReviewPanel(o: ReviewPanelOptions): ReviewPanel {
     const cls = el('button', '', 'Close');
     cls.id = 'rv-close';
     cls.onclick = () => close();
+    const stale = el('p', 'rv-stale rv-off'); // below the buttons, its room kept: when it appears, nothing moves
+    stale.id = 'rv-stale';
+    stale.setAttribute('role', 'status');
     act.append(
       run,
       ign,
       cls,
+      stale,
       el(
         'p',
         'rv-note',
@@ -333,12 +348,47 @@ export function installReviewPanel(o: ReviewPanelOptions): ReviewPanel {
     );
     dialog.replaceChildren(body, act);
     shown = signature(es);
+    shownEntries = es;
+  }
+
+  /** The open panel keeps what it shows; when the entries change it says so, and the person chooses to see the update. */
+  function noteChange(es: ReviewEntry[]) {
+    const stale = dialog.querySelector<HTMLElement>('#rv-stale');
+    if (!stale) return;
+    const arrived = arrivedSince(shownEntries, es);
+    const n = layerCount(arrived);
+    const text = arrived.length
+      ? `${plural(arrived.length, 'more piece')} of Python code${n ? ` (${plural(n, 'layer')})` : ''} arrived while this panel was open. ` +
+        'It is not shown here, and "Run once" does not approve it.'
+      : 'The view changed while this panel was open. "Run once" approves only the code shown here.';
+    if (!stale.classList.contains('rv-off') && stale.dataset.text === text) return; // unchanged: keep the button under the pointer
+    stale.dataset.text = text;
+    stale.replaceChildren(text);
+    const show = el('button', '', 'Show the update');
+    show.id = 'rv-update';
+    show.onclick = () => update();
+    stale.append(show);
+    stale.classList.remove('rv-off');
+  }
+  /** Show the entries as they are now in the open panel; "Run once" then waits RUN_HOLD_MS before it takes a click. */
+  function update() {
+    const es = o.entries();
+    renderBar(es);
+    if (!dialog.open) return;
+    renderPanel(es);
+    const run = dialog.querySelector<HTMLButtonElement>('#rv-run');
+    if (!run || run.disabled) return;
+    heldUntil = Date.now() + RUN_HOLD_MS;
+    run.disabled = true;
+    setTimeout(() => {
+      if (run.isConnected && !o.framedBy().length) run.disabled = false;
+    }, RUN_HOLD_MS);
   }
 
   function refresh() {
     const es = o.entries();
     renderBar(es);
-    if (dialog.open && signature(es) !== shown) renderPanel(es);
+    if (dialog.open && signature(es) !== shown) noteChange(es);
   }
   function open() {
     renderPanel(o.entries());
