@@ -1,0 +1,162 @@
+{
+ "config_hash": "0fa759676187578060be380d5df8a79083b6a278a5932bfb296c6ccb786af337",
+ "identity": {
+  "config_hash": "0fa759676187578060be380d5df8a79083b6a278a5932bfb296c6ccb786af337",
+  "data": {
+   "manifest": "89027b647808ff9e54dd6003c440db99ab464e88f35c70bf34a3f6198ed56d46",
+   "splits": "44f73e6fcdafa2e949786f37f825aeb7a39fe8c7e46a6d5a2e900038f3e023ef",
+   "sha256sums": "61eb95d2c293a468110ffb7aa862eac979d0f1692ec26c0290df0f304597301c"
+  },
+  "world_size": 1,
+  "sha256": "21618bc46592302eae731333f4f59ace973a03839eba250e1bdd5c73e91a5b54"
+ },
+ "seed": 12,
+ "git_commit": "b5bed6dbfed10808a0ebaeb3855184e29ec574b7",
+ "git_dirty": false,
+ "data": {
+  "manifest": {
+   "path": "manifest.csv.gz",
+   "sha256": "89027b647808ff9e54dd6003c440db99ab464e88f35c70bf34a3f6198ed56d46"
+  },
+  "splits": {
+   "path": "splits.json",
+   "sha256": "44f73e6fcdafa2e949786f37f825aeb7a39fe8c7e46a6d5a2e900038f3e023ef"
+  },
+  "sha256sums": {
+   "path": "SHA256SUMS",
+   "sha256": "61eb95d2c293a468110ffb7aa862eac979d0f1692ec26c0290df0f304597301c"
+  }
+ },
+ "n_train_rows": 588,
+ "train_class_counts": [
+  84,
+  84,
+  84,
+  84,
+  84,
+  84,
+  84
+ ],
+ "classes": [
+  "cortex",
+  "white_matter",
+  "edge",
+  "sulci",
+  "vessels",
+  "empty",
+  "seam"
+ ],
+ "label_note": "Targets are heuristic tissue strata of the snapshot bank (Otsu, distance and top-hat rules on a ~100 um grid), not annotations: agreement with them is consistency with the heuristic, not validation.",
+ "world_size": 1,
+ "created_utc": "2026-12-17T00:10:59Z",
+ "updated_utc": "2026-12-17T00:10:59Z",
+ "resumed_from": 0,
+ "label_subset": {
+  "fraction": 1.0,
+  "seed": 0,
+  "stains": [
+   "YO"
+  ],
+  "levels": [],
+  "n_labelled_rows": 588
+ },
+ "label_mix": {
+  "cls": {
+   "source": "program",
+   "tool": "hwseg.snapshot.tissue_masks (bank strata)",
+   "weight": "unweighted (view-level head, as in #11)"
+  },
+  "tissue": {
+   "source": "program",
+   "tool": "hwseg.train.targets.tissue_target",
+   "tool_version": "1",
+   "params": {
+    "sigma_um": 50.0,
+    "threshold": "per-acquisition Otsu, acquisition_stats"
+   },
+   "weight": 0.1
+  },
+  "nuclei": {
+   "source": "program",
+   "tool": "hwseg.train.targets.nuclei_target",
+   "tool_version": "1",
+   "params": {
+    "sigma_um": 3.5,
+    "ratio": 1.6,
+    "kappa": 1.0,
+    "tau0": 0.03,
+    "min_volume_um3": 50.0,
+    "seed_sep_um": 3.5,
+    "stains": [
+     "NN",
+     "YO"
+    ],
+    "max_voxel_um": 5.25
+   },
+   "weight": 0.1
+  }
+ },
+ "acquisition_stats": {
+  "MITU01h3|YO|4|20211209h18m42s25": {
+   "threshold": 4.6942,
+   "center": 6.8629,
+   "scale": 0.6625,
+   "n_views": 28,
+   "levels": [
+    5,
+    6
+   ]
+  },
+  "MITU01h3|YO|6|20211221h07m39s36": {
+   "threshold": 5.0062,
+   "center": 7.4667,
+   "scale": 1.3208,
+   "n_views": 28,
+   "levels": [
+    5,
+    6
+   ]
+  },
+  "MITU01|YO|124|20210809h18m30s07": {
+   "threshold": 4.9038,
+   "center": 6.1858,
+   "scale": 0.5295,
+   "n_views": 28,
+   "levels": [
+    5,
+    6
+   ]
+  },
+  "MITU01|YO|28|20211007h18m22s29": {
+   "threshold": 5.4286,
+   "center": 6.8466,
+   "scale": 0.6163,
+   "n_views": 28,
+   "levels": [
+    5,
+    6
+   ]
+  },
+  "U01hm15x|YO|mEhmAD062x15R4_YO|20220904h22m58s53": {
+   "threshold": 2.3444,
+   "center": 3.1889,
+   "scale": 0.2935,
+   "n_views": 28,
+   "levels": [
+    5,
+    6
+   ]
+  },
+  "mEhm|YO|ADO6R3|20220825h13m50s21": {
+   "threshold": 3.5631,
+   "center": 5.7032,
+   "scale": 1.2397,
+   "n_views": 28,
+   "levels": [
+    5,
+    6
+   ]
+  }
+ },
+ "model_params": 5549947
+}

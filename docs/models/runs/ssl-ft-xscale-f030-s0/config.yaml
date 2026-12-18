@@ -1,0 +1,155 @@
+seed: 12
+data:
+  kind: bank
+  bank_dir: ${HWSEG_WORK}/snapshot-bank/v1
+  manifest: ${REPO}/bank-manifests/v1/manifest.csv.gz
+  splits: ${REPO}/bank-manifests/v1/splits.json
+  sha256sums: ${HWSEG_WORK}/snapshot-bank/v1/SHA256SUMS
+  verify_shards: true
+  stains: []
+  levels: []
+  tissues: []
+  max_shards: 0
+  sampling: uniform
+  patch:
+  - 16
+  - 64
+  - 64
+  task: tissue
+  eval_splits:
+  - heldout_subject
+  - heldout_slab
+  assets: ${REPO}/demo/assets.json
+  zarr_base: https://dandiarchive.s3.amazonaws.com/zarr/
+  zarr_acquisitions: 2
+  zarr_min_coverage: 0.2
+  zarr_cache_dir: ''
+  dense:
+  - tissue
+  - nuclei
+  norm: acquisition
+  nuclei_stains:
+  - YO
+  - NN
+  nuclei_max_voxel_um: 5.25
+  tissue_sigma_um: 50.0
+  nuclei_rule: {}
+  target_cache: -1
+  label_subset:
+    fraction: 0.3
+    seed: 0
+    stains: []
+    levels: []
+augment:
+- name: flip
+  p: 1.0
+  axes:
+  - 0
+  - 1
+  - 2
+- name: contrast
+  p: 0.8
+  scale:
+  - 0.7
+  - 1.4
+  shift:
+  - -1.5
+  - 1.5
+- name: gamma
+  p: 0.5
+  range:
+  - 0.6
+  - 1.6
+- name: bias
+  p: 0.5
+  sigma:
+  - 0.0
+  - 0.5
+  scale_um:
+  - 100.0
+  - 3000.0
+- name: level
+  p: 0.2
+  max_steps: 2
+- name: resolution
+  p: 0.2
+  factor:
+  - 1.0
+  - 3.0
+  axes:
+  - 1
+  - 2
+- name: blur
+  p: 0.2
+  sigma_um:
+  - 0.0
+  - 6.0
+- name: noise
+  p: 0.7
+  sigma:
+  - 0.01
+  - 0.4
+model:
+  name: unet3d
+  width: 16
+  depth: 5
+  max_width: 256
+  spacing_input: false
+  heads:
+  - cls
+  - tissue
+  - nuclei
+  strides: []
+loss:
+  class_weights: none
+  head_weights:
+    cls: 0.2
+  dice: true
+  source_weights: {}
+optim:
+  lr: 0.002
+  weight_decay: 3.0e-05
+  warmup_steps: 100
+  schedule: cosine
+train:
+  steps: 3000
+  batch_size: 16
+  num_workers: 10
+  amp: bf16
+  log_every: 25
+  ckpt_every: 250
+  keep_ckpts: 2
+  eval_batch_size: 32
+  max_eval_rows: 0
+  stop_after_steps: 0
+ssl:
+  enabled: false
+  mask_ratio: 0.6
+  mask_patch:
+  - 4
+  - 8
+  - 8
+  mask_value: 0.0
+  norm_target: true
+  input_only:
+  - noise
+  recon_weight: 1.0
+  visible_weight: 0.0
+  contrast_weight: 0.0
+  temperature: 0.1
+  proj_dim: 128
+init:
+  checkpoint: ${HWSEG_WORK}/runs/ssl-mae-xscale-v2/checkpoints/ckpt-0010000.pt
+  parts:
+  - enc
+  - dec
+  freeze: []
+run:
+  root: ${HWSEG_WORK}/runs
+  name: ssl-ft
+  id: xscale-f030-s0
+tracking:
+  wandb: false
+  mlflow: false
+  project: hwseg
+  gpu_poll_s: 2.0

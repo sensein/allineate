@@ -372,9 +372,9 @@ def test_pretrain_resume_and_finetune_end_to_end(zbank, tmp_path):
     rows = R.rows_of(fdir)
     assert {r["split"] for r in rows} == {"heldout_subject", "heldout_slab"} and rows[0]["init"] == "s-straight"
     assert rows[0]["fraction"] == 0.5 and rows[0]["n_labelled_views"] == 7 and "by_stain" in rows[0]
-    other = tmp_path / "other.pt"                                               # same run id, other init: refused
+    other = tmp_path / "other.pt"            # same run id, other init: refused (its name enters the hash, its sha256 the data)
     other.write_bytes(ck.read_bytes() + b"x")
-    with pytest.raises(RuntimeError, match="differs in data"):
+    with pytest.raises(RuntimeError, match="differs in config_hash, data"):
         train(zcfg(zbank, tmp_path, *ft_over[:-4], f"init.checkpoint={other}", *ft_over[-3:]), **quiet)
 
 
@@ -581,3 +581,23 @@ def test_frozen_encoder_fine_tune_keeps_the_pretrained_encoder_and_the_report_cl
     assert capsys.readouterr().out.count(fdir.name) == 2
     assert R.main(["groups", str(tmp_path / "not-a-run")]) == 0 and "not finished, skipped" in capsys.readouterr().err
     assert R.init_of({}) == "scratch" and R.init_of({"init": {"checkpoint": "/r/ssl-mae-xscale-7/checkpoints/c.pt"}}) == "ssl-mae-xscale"
+
+
+def test_result_page_tables_and_summary_come_from_the_committed_run_records():
+    """The SWEEP, TRANSFER and FROZEN tables of docs/models/SSL-PRETRAINING.md and docs/models/runs/ssl-summary.json
+    are made from the run records in docs/models/runs/ssl-ft-* alone (review of PR #50):
+    ``python -m hwseg.train.ssl_report tables docs/models/runs/ssl-ft-* --doc docs/models/SSL-PRETRAINING.md --check``."""
+    import json
+
+    from hwseg.train import ssl_report as R
+    runs = sorted((ROOT / "docs/models/runs").glob("ssl-ft-*"))
+    assert len(runs) == 45 and all((r / "eval_groups.json").is_file() for r in runs)
+    rows = [row for r in runs for row in R.rows_of(r)]
+    doc = (ROOT / "docs/models/SSL-PRETRAINING.md").read_text()
+    assert R.sync_doc(doc, rows) == doc
+    key = lambda r: (r["run"], r["split"])                                                     # noqa: E731
+    summary = json.loads((ROOT / "docs/models/runs/ssl-summary.json").read_text())["rows"]
+    assert json.dumps(sorted(summary, key=key), sort_keys=True) == json.dumps(sorted(rows, key=key), sort_keys=True)
+    for name in ("ssl-mae-v2", "ssl-mae-xscale-v2"):                                 # the two pretraining runs
+        rec = json.loads((ROOT / "docs/models/runs" / name / "RECORD.json").read_text())
+        assert {"config.yaml", "run.json", "eval.json"} <= set(rec["files"]) and rec["checkpoint"]["sha256"] in doc

@@ -1,0 +1,20 @@
+{
+ "step": 3000,
+ "resumed_from": 0,
+ "exit": 0,
+ "setup_s": 54.5,
+ "train_s": 137.0,
+ "wall_s": 191.6,
+ "gpu": {
+  "samples": 67,
+  "util_mean_pct": 41.3,
+  "util_max_pct": 81.0,
+  "mem_max_mib": 1905.0
+ },
+ "slurm": {
+  "SLURM_JOB_ID": "33330459",
+  "SLURM_JOB_PARTITION": "mit_preemptable",
+  "SLURM_JOB_GPUS": "1",
+  "SLURM_GPUS_ON_NODE": "1"
+ }
+}
