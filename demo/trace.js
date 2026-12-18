@@ -141,6 +141,31 @@ function countLabels(edits, task) {
   }
   return out;
 }
+function changedVoxels(edits, edit) {
+  const [z0, y0, x0, nz, ny, nx] = edit.box;
+  const plane = ny * nx;
+  const CHUNK = 1 << 20;
+  const bz = Math.max(1, Math.floor(CHUNK / Math.max(1, plane)));
+  const by = plane > CHUNK ? Math.max(1, Math.floor(CHUNK / Math.max(1, nx))) : ny;
+  let n = 0;
+  for (let z = 0; z < nz; z += bz) {
+    const zb = Math.min(bz, nz - z);
+    for (let y = 0; y < ny; y += by) {
+      const yb = Math.min(by, ny - y);
+      const before = renderBox(edits, edit.task, x0, x0 + nx, y0 + y, y0 + y + yb, z0 + z, z0 + z + zb);
+      let o = 0;
+      for (let zz = z; zz < z + zb; zz++)
+        for (let yy = y; yy < y + yb; yy++) {
+          let q = (zz * ny + yy) * nx;
+          for (let x = 0; x < nx; x++, o++, q++) {
+            const v = edit.data[q];
+            if (v && before[o] !== (edit.fill === null ? v : edit.fill)) n++;
+          }
+        }
+    }
+  }
+  return n;
+}
 var TraceStore = class {
   history = [[]];
   at = 0;
@@ -197,6 +222,7 @@ var TraceStore = class {
 export {
   AXIS_INDEX,
   TraceStore,
+  changedVoxels,
   constantAxis,
   countLabels,
   displayToGlobal,

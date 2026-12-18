@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   TraceStore,
+  changedVoxels,
   constantAxis,
   countLabels,
   displayToGlobal,
@@ -177,6 +178,57 @@ describe('TraceStore', () => {
     expect(s.tasks()).toEqual(['regions', 'tissue']);
     s.clear('tissue');
     expect(s.tasks()).toEqual(['regions']);
+  });
+});
+
+describe('voxels a stroke changes (#79)', () => {
+  const ones = (n: number) => new Uint8Array(n).fill(1);
+  const drop = (before: readonly Edit[], e: Edit, cls: number) =>
+    (countLabels(before, 'regions')[cls] ?? 0) - (countLabels([...before, e], 'regions')[cls] ?? 0);
+
+  it('counts an erase by the painted voxels it clears, not the voxels inside its outline', () => {
+    const a = strokeEdit(1, 'regions', 'add', 5, 'z', 0, 0, 0, 4, 4, square(4), []);
+    const e = strokeEdit(2, 'regions', 'subtract', 5, 'z', 0, 0, 2, 4, 4, square(4), []); // half outside the painted square
+    expect(changedVoxels([a], e)).toBe(8);
+    expect(drop([a], e, 5)).toBe(8);
+    expect(changedVoxels([], e)).toBe(0); // nothing painted: nothing erased
+    // an erase clears every class of its label set
+    const b = strokeEdit(3, 'regions', 'add', 6, 'z', 0, 0, 4, 4, 2, ones(8), []);
+    expect(changedVoxels([a, b], e)).toBe(16);
+  });
+
+  it('counts an add by the voxels it newly paints or relabels', () => {
+    const a = strokeEdit(1, 'regions', 'add', 5, 'z', 0, 0, 0, 4, 4, square(4), []);
+    const same = strokeEdit(2, 'regions', 'add', 5, 'z', 0, 2, 2, 4, 4, square(4), []);
+    expect(changedVoxels([a], same)).toBe(12);
+    expect(-drop([a], same, 5)).toBe(12);
+    expect(changedVoxels([a], strokeEdit(3, 'regions', 'add', 6, 'z', 0, 2, 2, 4, 4, square(4), []))).toBe(16);
+    expect(changedVoxels([a, same], same)).toBe(0); // the same stroke again changes nothing
+    // a mask with holes: only its set voxels count
+    const holes = strokeEdit(4, 'regions', 'add', 5, 'z', 0, 3, 3, 2, 2, new Uint8Array([1, 0, 0, 1]), []);
+    expect(changedVoxels([a], holes)).toBe(1);
+  });
+
+  it('ignores other label sets and other planes, and compares a loaded block value by value', () => {
+    const e = strokeEdit(1, 'regions', 'subtract', 5, 'z', 0, 0, 0, 4, 4, square(4), []);
+    expect(changedVoxels([strokeEdit(2, 'tissue', 'add', 4, 'z', 0, 0, 0, 4, 4, square(4), [])], e)).toBe(0);
+    expect(changedVoxels([strokeEdit(3, 'regions', 'add', 5, 'z', 1, 0, 0, 4, 4, square(4), [])], e)).toBe(0);
+    const a = strokeEdit(4, 'regions', 'add', 5, 'z', 0, 0, 0, 4, 4, square(4), []);
+    const blk: Edit = { id: 5, task: 'regions', box: [0, 0, 0, 1, 1, 3], data: new Uint8Array([5, 6, 0]), fill: null };
+    expect(changedVoxels([a], blk)).toBe(1);
+  });
+
+  it('gives the same count when it renders the box in slabs (x planes, planes over a million voxels)', () => {
+    // an x plane: box (h, 1 column of x): several rows of the plane per slab
+    const ax = strokeEdit(1, 'regions', 'add', 5, 'x', 7, 0, 0, 30, 20, ones(600), []);
+    const ex = strokeEdit(2, 'regions', 'subtract', 5, 'x', 7, 10, 10, 30, 20, ones(600), []);
+    expect(changedVoxels([ax], ex)).toBe(200);
+    expect(drop([ax], ex, 5)).toBe(200);
+    // a z plane of 1.1 M voxels is rendered in two bands of rows; the erase overlaps both
+    const a = strokeEdit(3, 'regions', 'add', 5, 'z', 0, 0, 0, 1100, 1000, ones(1.1e6), []);
+    const e = strokeEdit(4, 'regions', 'subtract', 5, 'z', 0, 20, 0, 1100, 1000, ones(1.1e6), []); // its rows 0-1079 overlap: bands 0-1047, 1048-1099
+    expect(changedVoxels([a], e)).toBe(1080000);
+    expect(drop([a], e, 5)).toBe(1080000);
   });
 });
 

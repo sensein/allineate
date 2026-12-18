@@ -1,6 +1,6 @@
 // Freehand tracing end to end (issue #21): synthetic drags on the Neuroglancer cross-section panels (x-y, then x-z and y-z in
 // the 4-panel layout) through the shell's "Trace regions" controls. Checks that the painted layer, fetched through the service
-// worker as Neuroglancer gets it, holds exactly the voxels of the filled outlines; erase, undo / redo, Esc, a release outside
+// worker as Neuroglancer gets it, holds exactly the voxels of the filled outlines; erase, undo / redo, the reported counts, Esc, a release outside
 // the view, an outline from Neuroglancer's polyline annotation, a shared link rebuilt over the whole layer, export / clear /
 // reload, a link after loading (flagged, not painted), a second pyramid level and a zoom change mid-session; and, on a single
 // zarr strip whose origin is not a whole number of label voxels, that Neuroglancer places the painted voxels exactly (0.2 voxel).
@@ -45,7 +45,7 @@ async function drag(pts, { steps = 6, escape = false } = {}) {
 const sq = (x, y, s) => [[x - s, y - s], [x + s, y - s], [x + s, y + s], [x - s, y + s], [x - s, y - s + 2]];
 const area = (v) => Math.abs(v.reduce((acc, p, i) => { const q = v[(i + 1) % v.length]; return acc + p[0] * q[1] - q[0] * p[1]; }, 0)) / 2;
 const perim = (v) => v.reduce((acc, p, i) => { const q = v[(i + 1) % v.length]; return acc + Math.hypot(q[0] - p[0], q[1] - p[1]); }, 0);
-const areaOk = (L) => L && Math.abs(L.voxels - area(L.vertices)) <= perim(L.vertices) / 2 + 4;
+const areaOk = (L) => L && Math.abs(L.inside - area(L.vertices)) <= perim(L.vertices) / 2 + 4;     // inside: voxels inside the outline
 // a box of the painted layer as Neuroglancer fetches it (info + chunk through the service worker); box in local level voxels z0,y0,x0,z1,y1,x1
 const fetchBox = (fr, box, task = 'regions') => fr.evaluate(async ([b, t]) => {
   const lay = (window.viewer.state.toJSON().layers || []).find((l) => l.name === 'trace: ' + t); if (!lay) return null;
@@ -76,9 +76,9 @@ const cx = fb.x + pr.x + pr.w * 0.4, cy = fb.y + pr.y + pr.h * 0.5;
 // 1. an add stroke: a 120 px square on the x-y panel
 await drag(sq(cx, cy, 60)); await strokeDone(1);
 let s = await T(); const A = s.info.last;
-check('drag on the panel fills a region', !!A && A.voxels > 0 && s.counts[5] === A.voxels && A.axis === 'z', s.status);
+check('drag on the panel fills a region', !!A && A.voxels > 0 && s.counts[5] === A.voxels && A.inside === A.voxels && A.axis === 'z', s.status);
 if (!A) await done();
-check('painted voxel count matches the outline area', areaOk(A), `${A.voxels} voxels, polygon area ${area(A.vertices).toFixed(0)}, level ${A.level}, plane ${A.axis}=${A.index}`);
+check('painted voxel count matches the outline area', areaOk(A), `${A.inside} voxels, polygon area ${area(A.vertices).toFixed(0)}, level ${A.level}, plane ${A.axis}=${A.index}`);
 check('outline vertices are stored on a 0.1-voxel grid', A.vertices.every((v) => v.every((c) => Math.abs(c * 10 - Math.round(c * 10)) < 1e-6)));
 const zoomGeo = () => frame.evaluate(() => { const j = window.viewer.state.toJSON(); return { s: j.crossSectionScale, dx: j.dimensions.x[0] }; });
 let geo = await zoomGeo();
@@ -106,7 +106,24 @@ await page.click('#trace-undo'); await until(page, () => window.__shell.hook().t
 s = await T(); sv = await fetchBox(frame, strokeBox(A)); check('undo restores the erased voxels (store and served layer)', s.counts[5] === A.voxels && sv && sv.cnt[5] === A.voxels, JSON.stringify(sv && sv.cnt));
 await page.click('#trace-redo'); await until(page, () => window.__shell.hook().trace.info().edits === 2);
 s = await T(); check('redo erases again', s.counts[5] === A.voxels - B.voxels);
+
+// 2b. the count a stroke reports (status line and last.voxels) is the voxels it changed, not the voxels inside its outline (#79):
+// an erase half outside the painted square, then an add half over it; both undone after
+let c0 = s.counts[5];
+await drag(sq(cx + 60, cy, 20)); await strokeDone(3);
+s = await T(); const B2 = s.info.last, drop = c0 - s.counts[5];
+check('an erase half outside the painted region reports exactly the drop in counts()', !!B2 && B2.mode === 'subtract' && drop > 0 && B2.voxels === drop && s.status.includes(`erased ${drop} voxels`)
+  && area(B2.vertices) > 1.5 * drop, B2 && `reported ${B2.voxels}, counts() dropped by ${drop}, outline area ${area(B2.vertices).toFixed(0)}; ${s.status}`);
+check('the voxels inside the erase outline are kept as their own field', !!B2 && B2.inside > drop && areaOk(B2), B2 && `inside ${B2.inside}`);
+await page.click('#trace-undo'); await until(page, () => window.__shell.hook().trace.info().edits === 2);
 await page.selectOption('#trace-mode', 'add'); await until(page, () => window.__shell.hook().trace.options().mode === 'add', null, 5000);
+c0 = (await T()).counts[5];
+await drag(sq(cx - 60, cy, 20)); await strokeDone(3);
+s = await T(); const A2 = s.info.last, rise = s.counts[5] - c0;
+check('an add over already painted voxels reports only the new ones', !!A2 && A2.mode === 'add' && rise > 0 && A2.voxels === rise && s.status.includes(`filled ${rise} voxels`)
+  && A2.inside > rise && areaOk(A2), A2 && `reported ${A2.voxels}, counts() rose by ${rise}, inside ${A2.inside}; ${s.status}`);
+await page.click('#trace-undo'); await until(page, () => window.__shell.hook().trace.info().edits === 2);
+s = await T(); check('undoing both restores the counts', s.counts[5] === A.voxels - B.voxels);
 
 // 3. Esc, and a button released outside the view
 await drag(sq(cx + 150, cy, 30), { escape: true });
