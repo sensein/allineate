@@ -293,7 +293,8 @@ describe('caps', () => {
     const b = new LogStore({ caps: { maxOps: 3 } });
     for (const op of big.store.ops(big.log.id)) await b.ingestValid(op, { via: 'sync', from });
     expect(b.head(big.log.id)?.seq).toBe(3);
-    expect(b.flag(big.log.id)).toMatchObject({ reason: 'cap', detail: 'more than 3 ops', frozen: true });
+    expect(b.flag(big.log.id)).toMatchObject({ reason: 'cap', detail: 'more than 3 ops', frozen: false });
+    expect(b.isStalled(big.log.id)).toBe(true);
     expect(b.counters.of('r')).toEqual({ 'over-cap': 1 });
   });
 
@@ -329,7 +330,7 @@ describe('caps', () => {
     await feed(perRoom);
     expect(perRoom.head(w1.log.id)?.seq).toBe(3);
     expect(perRoom.head(w2.log.id)?.seq).toBe(1);
-    expect(perRoom.flag(w2.log.id)).toMatchObject({ reason: 'cap', seq: 2, detail: expect.stringMatching(/in the room/) });
+    expect(perRoom.flag(w2.log.id)).toMatchObject({ reason: 'cap', seq: 2, detail: expect.stringMatching(/in the room/), frozen: false });
     expect(perRoom.bytes).toBeLessThanOrEqual(roomCap);
     const fewLogs = new LogStore({ caps: { maxLogs: 1 } });
     await feed(fewLogs);
@@ -337,6 +338,62 @@ describe('caps', () => {
     expect(fewLogs.counters.of('r')).toEqual({ 'over-cap': 3 });
     const smallOps = new LogStore({ caps: { maxOpBytes: 200 } });
     expect(await smallOps.ingestValid(w1.store.ops(w1.log.id)[0]!, { via: 'sync', from })).toMatchObject({ reason: 'too-large' });
+  });
+
+  it('budgets bytes and logs per author: one author cannot use up the room, and the others are not affected', async () => {
+    const mallory = await createIdentity();
+    const tabs = Array.from({ length: 5 }, (_, i) => new AuthorLog(mallory, new LogStore(), { tabId: `mtab000${i}` }));
+    for (const t of tabs) for (let i = 0; i < 4; i++) await t.append('meta', { notes: 'm'.repeat(400) });
+    const alice = await writer('alicetab');
+    for (let i = 0; i < 4; i++) await alice.log.append('meta', { notes: 'a'.repeat(400) });
+    const mOps = tabs.flatMap((t) => t.store.ops(t.id));
+    const sizeOf = (ops: readonly Op[]) => ops.reduce((n, op) => n + JSON.stringify(op).length, 0);
+    const caps = { maxUserLogs: 3, maxUserBytes: sizeOf(mOps.slice(0, 10)), maxRoomBytes: 4 * sizeOf(mOps) };
+    const s = new LogStore({ caps });
+    for (const t of tabs) for (const op of t.store.ops(t.id)) await s.ingestValid(op, { via: 'sync', from });
+    // three logs (the author's log budget), and ten ops over them (the byte budget); the rest refused
+    expect(s.logs().filter((l) => l.startsWith(mallory.userId))).toHaveLength(3);
+    expect(tabs.map((t) => s.head(t.id)?.seq ?? 0)).toEqual([4, 4, 2, 0, 0]);
+    expect(s.bytesOf(mallory.userId)).toBe(caps.maxUserBytes);
+    expect(s.counters.of('r')).toEqual({ 'over-cap': 20 - 10 });
+    expect(s.flag(tabs[2]!.id)).toMatchObject({ reason: 'cap', seq: 3, detail: expect.stringMatching(/of one author/) });
+    expect(s.bytes).toBeLessThan(caps.maxRoomBytes / 2);
+    // another author is not affected by the first one's budget
+    for (const op of alice.store.ops(alice.log.id)) await s.ingestValid(op, { via: 'sync', from });
+    expect(s.head(alice.log.id)?.seq).toBe(4);
+    expect(s.flag(alice.log.id)).toBeUndefined();
+    // the author's logs are stalled at their budget, none is frozen
+    for (const l of s.logs()) expect(s.isFrozen(l)).toBe(false);
+  });
+
+  it('a log stalled at a cap is refused there, not frozen, and goes on once a dropped log frees the budget', async () => {
+    const w1 = await writer('tab00001');
+    const w2 = await writer('tab00002');
+    for (let i = 0; i < 3; i++) {
+      await w1.log.append('meta', { notes: 'x'.repeat(500) });
+      await w2.log.append('meta', { notes: 'y'.repeat(500) });
+    }
+    const size = (ops: readonly Op[]) => ops.reduce((n, op) => n + JSON.stringify(op).length, 0);
+    const ops2 = w2.store.ops(w2.log.id);
+    const s = new LogStore({ caps: { maxRoomBytes: size(w1.store.ops(w1.log.id)) + size(ops2.slice(0, 1)) + 10 } });
+    for (const op of w1.store.ops(w1.log.id)) await s.ingestValid(op, { via: 'sync', from });
+    for (const op of ops2) await s.ingestValid(op, { via: 'sync', from });
+    expect(s.head(w2.log.id)?.seq).toBe(1);
+    expect(s.flag(w2.log.id)).toMatchObject({ reason: 'cap', seq: 2, frozen: false });
+    expect(s.isStalled(w2.log.id) && !s.wants(w2.log.id)).toBe(true);
+    // nothing waits behind the refused op
+    expect(await s.ingestValid(ops2[2]!, { via: 'ops', from: w2.peer })).toMatchObject({ status: 'rejected', reason: 'over-cap' });
+    // dropping the other log frees the room's bytes: the refused op fits now, and the log goes on
+    s.drop(w1.log.id);
+    expect(s.bytes).toBe(size(ops2.slice(0, 1)));
+    expect(s.isStalled(w2.log.id) || !s.wants(w2.log.id)).toBe(false);
+    for (const op of ops2.slice(1)) expect((await s.ingestValid(op, { via: 'sync', from })).status).toBe('accepted');
+    expect(s.head(w2.log.id)?.seq).toBe(3);
+    expect(s.flag(w2.log.id)).toBeUndefined();
+    // a dropped log is refused from then on, and a log written here cannot be dropped
+    expect(await s.ingestValid(w1.store.ops(w1.log.id)[0]!, { via: 'sync', from })).toMatchObject({ reason: 'dropped' });
+    expect(s.has(w1.log.id) || s.wants(w1.log.id)).toBe(false);
+    expect(() => w1.store.drop(w1.log.id)).toThrow(/written here/);
   });
 
   it('hands out ops in chunks that fit a byte budget, at least one op each', async () => {

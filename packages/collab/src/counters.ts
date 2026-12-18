@@ -20,11 +20,15 @@ export type Reason =
   | 'replay'
   /** a validly signed op that contradicts one already held: same seq with other bytes, or a prev that does not match */
   | 'fork'
-  /** an op for a log frozen after a fork or a cap */
+  /** an op for a log frozen after a fork */
   | 'frozen'
+  /** an op for a log dropped here (LogStore.drop) */
+  | 'dropped'
+  /** a log-sync message from a peer that is not admitted to the room (in the lobby) */
+  | 'not-admitted'
   /** an op on the ops channel from a peer that is not the log's author (relays go through sync) */
   | 'wrong-sender'
-  /** over a cap: ops, live objects or bytes per log, bytes or logs per room */
+  /** over a cap: ops, live objects or bytes per log; bytes or logs per author; bytes or logs per room */
   | 'over-cap'
   /** too many ops waiting for a gap to fill */
   | 'gap-overflow';

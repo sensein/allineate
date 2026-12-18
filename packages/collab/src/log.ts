@@ -15,6 +15,11 @@
 // is the next seq and its prev is the hash of the op before. Ops are idempotent by (log, seq). A validly signed op that
 // contradicts one already held is a fork: only the author's key can make one, so the log is frozen and both ops are kept
 // as evidence. Ops that arrive ahead of a gap wait (bounded) until the gap fills.
+//
+// Caps and budgets (design 4.4): per log (ops, live objects, bytes), per author (bytes and logs over all of a userId's
+// logs, so one peer cannot use up the room) and per room (bytes, logs). An op over one is refused and the log is flagged
+// as stalled at that seq, not frozen: once there is room again (a log is dropped, freeing its author's and the room's
+// budget) the sync asks for the op again and the log goes on. Only a fork freezes a log.
 
 import { canonicalJson, b64url, utf8, utf8Length } from './encoding.js';
 import { Handlers, type Unsubscribe } from './events.js';
@@ -27,11 +32,15 @@ export const OP_DOMAIN = 'allineate/op/v1\n';
 
 const MiB = 1024 * 1024;
 
-/** Caps per log and per room (design 4.4); receivers stop accepting a log that goes over one, and say why. */
+/** Caps per log, per author and per room (design 4.4); an op over one is refused, and the receiver says why. */
 export interface StoreCaps {
   maxOps: number;
   maxLive: number;
   maxLogBytes: number;
+  /** bytes of all the logs of one author (userId) */
+  maxUserBytes: number;
+  /** logs of one author (userId): one per tab session */
+  maxUserLogs: number;
   maxRoomBytes: number;
   maxLogs: number;
   maxOpBytes: number;
@@ -45,6 +54,8 @@ export const DEFAULT_CAPS: StoreCaps = {
   maxOps: 20_000,
   maxLive: 5_000,
   maxLogBytes: 16 * MiB,
+  maxUserBytes: 16 * MiB,
+  maxUserLogs: 32,
   maxRoomBytes: 64 * MiB,
   maxLogs: LIMITS.headsLogs,
   maxOpBytes: LIMITS.bytes.ops,
@@ -106,7 +117,8 @@ export interface Flag {
   detail: string;
   /** the seq where it happened */
   seq: number;
-  /** frozen logs accept no more ops (a fork of one's own log is flagged, not frozen: one keeps writing it) */
+  /** frozen logs accept no more ops: forks only (a fork of one's own log is flagged, not frozen: one keeps writing it).
+   *  A cap flag marks a stalled log; it is cleared when the log goes on. */
   frozen: boolean;
   /** for forks: the op held and the contradicting op */
   evidence?: Op[];
@@ -130,6 +142,7 @@ interface Pending {
 
 interface LogState {
   readonly id: string;
+  readonly owner: string;
   readonly ops: Op[];
   readonly hashes: string[];
   readonly sizes: number[];
@@ -137,6 +150,8 @@ interface LogState {
   readonly live: Set<string>;
   readonly pending: Map<number, Pending>;
   flag?: Flag;
+  /** the op refused for a cap: the log waits there until it fits */
+  stall?: { seq: number; size: number; adds: boolean };
 }
 
 /** Every author log a peer holds: its own and the copies it received. Verifies everything it is given. */
@@ -146,6 +161,9 @@ export class LogStore {
   private readonly keys = new KeyCache();
   private readonly logMap = new Map<string, LogState>();
   private readonly own = new Set<string>();
+  private readonly dropped = new Set<string>();
+  private readonly userBytes = new Map<string, number>();
+  private readonly userLogs = new Map<string, number>();
   private roomBytes = 0;
   private pendingBytes = 0;
   private readonly appended = new Handlers<[Op, IngestContext]>();
@@ -218,9 +236,46 @@ export class LogStore {
     return this.logMap.get(log)?.flag?.frozen ?? false;
   }
 
+  /** The log waits at an op refused for a cap, and that op still would not fit. */
+  isStalled(log: string): boolean {
+    const st = this.logMap.get(log);
+    return st?.stall !== undefined && this.overCap(st, st.stall.seq, st.stall.size, st.stall.adds) !== null;
+  }
+
+  /** The log was dropped here (drop()); its ops are refused. */
+  isDropped(log: string): boolean {
+    return this.dropped.has(log);
+  }
+
+  /** Logs worth asking peers for: not frozen, not dropped, not stalled. */
+  wants(log: string): boolean {
+    return !this.dropped.has(log) && !this.isFrozen(log) && !this.isStalled(log);
+  }
+
   /** Bytes of every op held. */
   get bytes(): number {
     return this.roomBytes;
+  }
+
+  /** Bytes of the logs of one author. */
+  bytesOf(userId: string): number {
+    return this.userBytes.get(userId) ?? 0;
+  }
+
+  /**
+   * Remove a received log and refuse its ops from now on (a layer the host or the person drops, design S6). Its bytes
+   * and log slot go back to its author's and the room's budgets, so logs stalled at a cap can go on.
+   */
+  drop(log: string): void {
+    if (this.own.has(log)) throw new Error(`cannot drop a log written here: ${log}`);
+    this.dropped.add(log);
+    const st = this.logMap.get(log);
+    if (!st) return;
+    for (const seq of [...st.pending.keys()]) this.unpend(st, seq);
+    this.logMap.delete(log);
+    this.roomBytes -= st.bytes;
+    this.userBytes.set(st.owner, this.bytesOf(st.owner) - st.bytes);
+    this.userLogs.set(st.owner, (this.userLogs.get(st.owner) ?? 1) - 1);
   }
 
   /** Ops of `log` from seq `from` on, as many as fit in `maxBytes` of JSON (at least one when any is there). */
@@ -255,6 +310,7 @@ export class LogStore {
     const bytes = signedBytes(unsignedOf(op));
     const hash = b64url(await sha256(bytes));
     // cheap refusals before the signature check (the state is checked again below, after the last await)
+    if (this.dropped.has(op.log)) return this.reject(ctx, 'dropped');
     const st = this.logMap.get(op.log);
     if (st?.flag?.frozen) return this.reject(ctx, 'frozen', st.flag.detail);
     if (st && (st.hashes[op.seq - 1] === hash || st.pending.get(op.seq)?.hash === hash)) return this.reject(ctx, 'replay');
@@ -285,11 +341,16 @@ export class LogStore {
 
   // Everything below runs without awaiting, so it sees and changes the state atomically.
   private apply(op: Op, hash: string, size: number, ctx: IngestContext): IngestResult {
+    if (this.dropped.has(op.log)) return this.reject(ctx, 'dropped');
     let st = this.logMap.get(op.log);
     if (!st) {
+      const owner = logOwner(op.log);
       if (this.logMap.size >= this.caps.maxLogs) return this.reject(ctx, 'over-cap', `more than ${this.caps.maxLogs} logs`);
-      st = { id: op.log, ops: [], hashes: [], sizes: [], bytes: 0, live: new Set(), pending: new Map() };
+      const n = this.userLogs.get(owner) ?? 0;
+      if (n >= this.caps.maxUserLogs) return this.reject(ctx, 'over-cap', `more than ${this.caps.maxUserLogs} logs of one author`);
+      st = { id: op.log, owner, ops: [], hashes: [], sizes: [], bytes: 0, live: new Set(), pending: new Map() };
       this.logMap.set(op.log, st);
+      this.userLogs.set(owner, n + 1);
     }
     if (st.flag?.frozen) return this.reject(ctx, 'frozen', st.flag.detail);
     const head = st.ops.length;
@@ -312,6 +373,8 @@ export class LogStore {
       return this.reject(ctx, 'fork', `seq ${op.seq}`);
     }
     if (op.seq > head + 1) {
+      // nothing waits behind an op refused for a cap: it would only fill the pending buffer
+      if (st.stall) return this.reject(ctx, 'over-cap', `waiting for room for op ${st.stall.seq}`);
       if (st.pending.size >= this.caps.maxPending || this.pendingBytes + size > this.caps.maxPendingBytes) {
         return this.reject(ctx, 'gap-overflow');
       }
@@ -349,33 +412,44 @@ export class LogStore {
       });
       return { reason: 'fork', detail: 'prev does not match' };
     }
-    const c = this.caps;
     const id = (op.body as { id?: string }).id;
     const adds = ADD_KINDS.has(op.kind) && id !== undefined && !st.live.has(id);
-    const over =
-      op.seq > c.maxOps
-        ? `more than ${c.maxOps} ops`
-        : st.bytes + size > c.maxLogBytes
-          ? `more than ${c.maxLogBytes} bytes in the log`
-          : this.roomBytes + size > c.maxRoomBytes
-            ? `more than ${c.maxRoomBytes} bytes in the room`
-            : adds && st.live.size >= c.maxLive
-              ? `more than ${c.maxLive} live objects`
-              : null;
+    const over = this.overCap(st, op.seq, size, adds);
     if (over) {
-      // the writer's own append fails (AppendError) and nothing is sent; a receiver stops accepting the log
-      if (!local) this.setFlag(st, { reason: 'cap', detail: over, seq: op.seq, frozen: true });
+      // the writer's own append fails (AppendError) and nothing is sent; a receiver refuses the op and the log waits
+      // there (not frozen) until it fits
+      if (!local) {
+        const again = st.stall?.seq === op.seq;
+        st.stall = { seq: op.seq, size, adds };
+        if (!again) this.setFlag(st, { reason: 'cap', detail: over, seq: op.seq, frozen: false });
+      }
       return { reason: 'over-cap', detail: over };
+    }
+    if (st.stall) {
+      st.stall = undefined;
+      if (st.flag?.reason === 'cap') st.flag = undefined;
     }
     st.ops.push(op);
     st.hashes.push(hash);
     st.sizes.push(size);
     st.bytes += size;
     this.roomBytes += size;
+    this.userBytes.set(st.owner, this.bytesOf(st.owner) + size);
     if (adds) st.live.add(id);
     else if (op.kind === 'obj.delete') st.live.delete(op.body.id);
     this.appended.emit(op, ctx);
     return undefined;
+  }
+
+  /** Why op `seq` of `size` bytes would go over a cap of its log, its author or the room; null if it fits. */
+  private overCap(st: LogState, seq: number, size: number, adds: boolean): string | null {
+    const c = this.caps;
+    if (seq > c.maxOps) return `more than ${c.maxOps} ops`;
+    if (st.bytes + size > c.maxLogBytes) return `more than ${c.maxLogBytes} bytes in the log`;
+    if (this.bytesOf(st.owner) + size > c.maxUserBytes) return `more than ${c.maxUserBytes} bytes of one author`;
+    if (this.roomBytes + size > c.maxRoomBytes) return `more than ${c.maxRoomBytes} bytes in the room`;
+    if (adds && st.live.size >= c.maxLive) return `more than ${c.maxLive} live objects`;
+    return null;
   }
 }
 
