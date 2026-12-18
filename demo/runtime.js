@@ -1268,9 +1268,61 @@ var LocalBackends = class {
   }
 };
 
+// packages/runtime/src/protocol.ts
+var isObj = (x) => typeof x === "object" && x !== null && !Array.isArray(x);
+var isNum = (x) => typeof x === "number" && Number.isFinite(x);
+var isId = (x) => Number.isSafeInteger(x);
+function requestProblem(m) {
+  if (!isObj(m)) return "the message is not an object";
+  if (!isId(m["id"])) return "the request has no numeric id";
+  switch (m["type"]) {
+    case "init":
+      return null;
+    case "prepare":
+      return isObj(m["job"]) ? null : "'prepare' needs a job";
+    case "tile":
+      return isObj(m["prep"]) && isObj(m["job"]) && isObj(m["tile"]) ? null : "'tile' needs prep, job and tile";
+    case "exposure":
+      return isObj(m["src"]) && isNum(m["level"]) && isNum(m["zl"]) && Array.isArray(m["box"]) ? null : "'exposure' needs src, level, zl and box";
+    case "cancel":
+      return isId(m["target"]) ? null : "'cancel' needs a target id";
+    default:
+      return `unknown request type ${JSON.stringify(m["type"])}`;
+  }
+}
+function replyProblem(m) {
+  if (!isObj(m)) return "the reply is not an object";
+  if (!isId(m["id"])) return "the reply has no numeric id";
+  switch (m["type"]) {
+    case "ok":
+      return "value" in m ? null : "'ok' without a value";
+    case "error":
+      return typeof m["message"] === "string" ? null : "'error' without a message";
+    case "say":
+      return typeof m["text"] === "string" ? null : "'say' without text";
+    default:
+      return `unknown reply type ${JSON.stringify(m["type"])}`;
+  }
+}
+function transferables(o) {
+  const out = /* @__PURE__ */ new Set();
+  const add = (a) => {
+    if (a.buffer instanceof ArrayBuffer && a.byteOffset === 0 && a.byteLength === a.buffer.byteLength) out.add(a.buffer);
+  };
+  add(o.lab);
+  for (const m of Object.values(o.extra ?? {})) add(m);
+  return [...out];
+}
+
 // packages/runtime/src/client.ts
+var DEFAULT_GRACE_MS = {
+  "webgpu-program": 1500,
+  "webgpu-hier": 1500,
+  exposure: 1500,
+  default: 3e4
+};
 var WorkerClient = class {
-  constructor(spawn, graceMs = 1500) {
+  constructor(spawn, graceMs = DEFAULT_GRACE_MS) {
     this.spawn = spawn;
     this.graceMs = graceMs;
   }
@@ -1281,6 +1333,14 @@ var WorkerClient = class {
   pending = /* @__PURE__ */ new Map();
   initValue = null;
   stats = { requests: 0, cancelled: 0, terminated: 0, started: 0 };
+  /** the grace time of a request (ms), or null: never replace the worker for it */
+  graceFor(body) {
+    if (body.type === "prepare") return null;
+    const g = this.graceMs;
+    if (typeof g === "number") return g;
+    const key = body.type === "tile" ? body.job.backend ?? "" : body.type;
+    return g[key] ?? g["default"] ?? 1500;
+  }
   worker() {
     if (this.w) return this.w;
     const w = this.spawn();
@@ -1310,9 +1370,22 @@ var WorkerClient = class {
     const id = this.nextId++;
     this.stats.requests++;
     return new Promise((resolve, reject) => {
-      const p = { body, resolve, reject, ...o.say ? { say: o.say } : {} };
+      const onAbort = () => this.cancelRequest(id, signal && cancelReason(signal) || "cancelled");
+      const detach = () => signal?.removeEventListener("abort", onAbort);
+      const p = {
+        body,
+        resolve: (v) => {
+          detach();
+          resolve(v);
+        },
+        reject: (e) => {
+          detach();
+          reject(e);
+        },
+        ...o.say ? { say: o.say } : {}
+      };
       this.pending.set(id, p);
-      signal?.addEventListener("abort", () => this.cancelRequest(id, cancelReason(signal) || "cancelled"), { once: true });
+      signal?.addEventListener("abort", onAbort, { once: true });
       w.postMessage({ ...body, id });
     });
   }
@@ -1323,9 +1396,11 @@ var WorkerClient = class {
     this.stats.cancelled++;
     const w = this.w;
     w?.postMessage({ id: this.nextId++, type: "cancel", target: id, reason });
+    const grace = this.graceFor(p.body);
+    if (grace === null) return;
     setTimeout(() => {
       if (this.pending.get(id) === p && this.w === w) this.restart();
-    }, this.graceMs);
+    }, grace);
   }
   /** terminate a worker kept busy by a cancelled request; a fresh one takes over the requests that were not cancelled */
   restart() {
@@ -1347,7 +1422,18 @@ var WorkerClient = class {
       w.postMessage({ ...p.body, id });
     }
   }
-  onReply(m) {
+  onReply(raw) {
+    const problem = replyProblem(raw);
+    if (problem) {
+      const id = raw?.id;
+      const p2 = typeof id === "number" ? this.pending.get(id) : void 0;
+      if (p2 && typeof id === "number") {
+        this.pending.delete(id);
+        p2.reject(new Error(`runtime worker sent a bad reply: ${problem}`));
+      }
+      return;
+    }
+    const m = raw;
     const p = this.pending.get(m.id);
     if (!p) return;
     if (m.type === "say") {
@@ -1390,17 +1476,6 @@ var WorkerClient = class {
   }
 };
 
-// packages/runtime/src/protocol.ts
-function transferables(o) {
-  const out = /* @__PURE__ */ new Set();
-  const add = (a) => {
-    if (a.buffer instanceof ArrayBuffer && a.byteOffset === 0 && a.byteLength === a.buffer.byteLength) out.add(a.buffer);
-  };
-  add(o.lab);
-  for (const m of Object.values(o.extra ?? {})) add(m);
-  return [...out];
-}
-
 // packages/runtime/src/runtime.ts
 var SegRuntime = class {
   constructor(o) {
@@ -1425,7 +1500,10 @@ var SegRuntime = class {
     const pageGpu = !!globalThis.navigator?.gpu;
     if (this.o.workerUrl && typeof Worker !== "undefined") {
       const url = this.o.workerUrl;
-      const client = new WorkerClient(() => new Worker(url, { type: "module" }), this.o.graceMs ?? 1500);
+      const client = new WorkerClient(
+        () => new Worker(url, { type: "module" }),
+        this.o.graceMs ?? DEFAULT_GRACE_MS
+      );
       try {
         const timeout = new Promise(
           (_, rej) => setTimeout(() => rej(new Error("the runtime worker did not start")), this.o.initTimeoutMs ?? 6e4)
@@ -1483,6 +1561,7 @@ export {
   Blender,
   ByteLru,
   CancelledError,
+  DEFAULT_GRACE_MS,
   DEFAULT_LIMITS,
   HAL,
   JobScheduler,
@@ -1525,6 +1604,8 @@ export {
   raceCancel,
   refCore,
   refLevel,
+  replyProblem,
+  requestProblem,
   resolveJob,
   runJob,
   throwIfCancelled,

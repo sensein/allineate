@@ -6,7 +6,7 @@ import type { Backend, TileOutput } from './backend.js';
 import { LocalBackends, type DeviceInfo } from './backends/local.js';
 import { ByteLru } from './cache.js';
 import { raceCancel } from './cancel.js';
-import { WorkerClient, type WorkerLike } from './client.js';
+import { DEFAULT_GRACE_MS, WorkerClient, type GraceMs, type WorkerLike } from './client.js';
 import { resolveJob, type JobDescription, type JobSource, type RegistryLike, type SegParams } from './job.js';
 import type { Box, DeviceLimits } from './plan.js';
 import { DEFAULT_LIMITS, runJob, type JobResult, type RunLimits, type RunProgress } from './runner.js';
@@ -23,8 +23,8 @@ export interface RuntimeOptions {
   limits?: Partial<RunLimits>;
   /** tile cache budget (bytes; default 512 MiB) */
   cacheBytes?: number;
-  /** how long a worker may stay busy with a cancelled tile before it is replaced (ms) */
-  graceMs?: number;
+  /** how long a worker may stay busy with a cancelled tile before it is replaced (ms; per backend: client.ts GraceMs) */
+  graceMs?: GraceMs;
   /** how long the worker may take to start (ms) before the page runs the backends itself */
   initTimeoutMs?: number;
   onEvent?: (e: SchedulerEvent) => void;
@@ -63,7 +63,10 @@ export class SegRuntime {
     const pageGpu = !!(globalThis.navigator as { gpu?: unknown } | undefined)?.gpu;
     if (this.o.workerUrl && typeof Worker !== 'undefined') {
       const url = this.o.workerUrl;
-      const client = new WorkerClient(() => new Worker(url, { type: 'module' }) as unknown as WorkerLike, this.o.graceMs ?? 1500);
+      const client = new WorkerClient(
+        () => new Worker(url, { type: 'module' }) as unknown as WorkerLike,
+        this.o.graceMs ?? DEFAULT_GRACE_MS,
+      );
       try {
         const timeout = new Promise<never>((_, rej) =>
           setTimeout(() => rej(new Error('the runtime worker did not start')), this.o.initTimeoutMs ?? 60000),
