@@ -496,12 +496,14 @@ export function checkLabelFileSize(bytes: number, name = 'the file', limits: Par
 
 /**
  * A parsed label file, before anything decodes it: an hwseg.labels document in JSON form, or a 0.x JSON project holding one
- * as `labels`. Checks its structure and the caps of PROJECT_LIMITS (validateLabelDoc), and the bytes its chunks decode to,
- * from the declared shapes; returns the document. Each chunk is then decompressed to exactly its size by hwseg.labels
- * (Python, in the page), which also runs the deep checks. Throws ProjectError listing what is wrong.
+ * as `labels`. Checks its nesting (jsonDepth, as for every JSON of a project), its structure and the caps of PROJECT_LIMITS
+ * (validateLabelDoc), and the bytes its chunks decode to, from the declared shapes; returns the document. Each chunk is
+ * then decompressed to exactly its size by hwseg.labels (Python, in the page), which also runs the deep checks. Throws
+ * ProjectError listing what is wrong.
  */
 export function checkLabelFile(d: unknown, limits: Partial<ProjectLimits> = {}): LabelDocJson {
   const L = { ...PROJECT_LIMITS, ...limits };
+  if (nestedDeeper(d, L.jsonDepth)) throw new ProjectError(`the file: nested more than ${L.jsonDepth} levels deep`);
   const doc = isObj(d) && d.schema === PROJECT_SCHEMA ? d.labels : d;
   const errs = validateLabelDoc(doc, 'file', 'inline', L);
   if (errs.length) throw new ProjectError(errs);

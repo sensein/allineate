@@ -175,6 +175,7 @@ in `packages/annotate/src/project.ts` for the page; security review finding F12,
 | Cap | Value |
 | --- | --- |
 | A label file (JSON), checked before the page reads it | 64 MiB |
+| Nesting of lists and objects in it (the page) | 256 levels |
 | Label sets | 64 |
 | Stored chunks, all arrays together | 50,000 |
 | Voxels in one chunk (its declared chunk shape) | 256^3 = 16,777,216 |
