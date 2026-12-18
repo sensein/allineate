@@ -815,6 +815,7 @@ function checkLabelFileSize(bytes, name = "the file", limits = {}) {
 }
 function checkLabelFile(d, limits = {}) {
   const L = { ...PROJECT_LIMITS, ...limits };
+  if (nestedDeeper(d, L.jsonDepth)) throw new ProjectError(`the file: nested more than ${L.jsonDepth} levels deep`);
   const doc = isObj(d) && d.schema === PROJECT_SCHEMA ? d.labels : d;
   const errs = validateLabelDoc(doc, "file", "inline", L);
   if (errs.length) throw new ProjectError(errs);

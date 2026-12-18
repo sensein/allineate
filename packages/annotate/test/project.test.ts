@@ -587,6 +587,11 @@ describe('label files: caps before anything is decoded (security review F12, #77
     );
     expect(() => checkLabelFileSize(300 << 20, 'big.json')).toThrow(/300 MiB/);
   });
+  it('refuses a label file nested deeper than the JSON limit, like every JSON of a project file', () => {
+    const deep = mut((d) => (d.extra = JSON.parse('['.repeat(300) + ']'.repeat(300)) as unknown));
+    refused(deep, /the file: nested more than 256 levels deep/);
+    expect(checkLabelFile(mut((d) => (d.extra = JSON.parse('['.repeat(200) + ']'.repeat(200)) as unknown)))).toBeTruthy();
+  });
   it('refuses too many label sets, chunks, provenance records, annotations or outline points', () => {
     refused(LABELS, /label_sets: 3 label sets \(limit 2\)/, { labelSets: 2 });
     refused(LABELS, /more than 16 stored chunks/, { chunks: 16 });
