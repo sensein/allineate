@@ -163,10 +163,16 @@ Nothing the pages run is loaded from a CDN (issue #70, security review M4). Ther
   downloads them (or reuses `build/vendor-cache`; set `VENDOR_CACHE` to share one), refuses any file that does not match,
   checks that the Pyodide lock entries the page uses are unchanged from the release's `pyodide-lock.json`, and only then
   writes them to `vendor/<name>/<version>/` in the site. Assembling therefore needs node and the network (or a filled cache).
-  In the page, the Pyodide `<script>` carries an `integrity` value and `loadPyodide` gets its lock file from `runtime.js`,
-  so the browser also refuses a changed `pyodide.js` or wheel. The other runtime files (`pyodide.asm.*`, the standard
-  library, onnxruntime-web) are checked when the site is assembled, not again in the browser. Python code can import numpy,
-  scipy and the standard library; other Pyodide packages are not served (importing one fails with `ModuleNotFoundError`).
+  In the browser only two kinds of file are checked again: the Pyodide `<script>` carries an `integrity` value for
+  `pyodide.js`, and `loadPyodide` gets its lock file from `runtime.js`, so Pyodide fetches each wheel (numpy, scipy) with
+  the `integrity` of its lock entry and the browser refuses a changed one. The other runtime files (`pyodide.asm.mjs`,
+  `pyodide.asm.wasm`, `python_stdlib.zip`, and the three onnxruntime-web files) get no Subresource Integrity in the
+  browser: they are checked when the site is assembled, and in the browser they are same-origin files of the deployed site,
+  as `ng-hook.js` is, so whoever could change them could change the page that checks them. Each runtime's license text is
+  committed as `demo/vendor/LICENSE-<name>` (the npm packages ship none) and written next to its files as
+  `vendor/<name>/<version>/LICENSE`, with a `README.txt` that lists the files and their digests. Python code can import
+  numpy, scipy and the standard library; other Pyodide packages are not served (importing one fails with
+  `ModuleNotFoundError`).
   To move to a new version, change the version and the pins together, cross-check the digests against the release archives
   (the npm tarball, whose sha512 must match the registry's integrity, and for Pyodide the GitHub release), and say so in
   the pull request; `node scripts/vendor_runtime.mjs --sums <dir>` prints the values for downloaded files.
@@ -174,8 +180,10 @@ Nothing the pages run is loaded from a CDN (issue #70, security review M4). Ther
 `scripts/check_remote_code.mjs` keeps it that way: it fails on any module, worker or script loaded from another host, any
 `new Function` / `eval`, and any URL whose host is not on its allowlist, in the served files under `demo/`. Vitest runs it
 (`packages/runtime/test/remote-code.test.ts`), so CI does too. `demo/test/vendor_test.mjs` (CI end-to-end job) checks in
-the browser that Python and onnxruntime-web load from `vendor/`, that no request leaves the site except for image data, and
-that a tampered `pyodide.js` or numpy wheel is refused.
+the browser that Python and onnxruntime-web load from `vendor/`, that one tiny onnxruntime-web session (two nodes) runs on
+the WebAssembly backend with the expected output, that the license files are served, that no request leaves the site except
+for image data, and that a tampered `pyodide.js` or numpy wheel is refused. It runs only the tiny model: the reference
+models with their real weights are checked by `demo/test/nd_bridge_test.mjs`, which is not in CI (weights from Hugging Face).
 
 ## Dev loop
 
