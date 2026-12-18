@@ -1,8 +1,18 @@
 // Page side of virtual volumes: answers the service worker's claims ("can you serve volume X?") and requests, from the
 // volume providers this page has. Every failure becomes an error reply (and a message for the UI), never bytes. A page
-// with a token (issue #73) claims and serves only the volume URLs that carry it, and listens only to its own worker.
+// with a token (issue #73) tells its own worker that token (and no other worker), claims and serves only the volume URLs
+// that carry it, and listens only to its own worker.
 // The service worker container is injected, so this runs in node tests with a fake.
-import { CLAIM, PROTOCOL_VERSION, isClaimRank, type ClaimRank, type ClaimReply, type VolumeErrorNotice } from './protocol.js';
+import {
+  CLAIM,
+  PROTOCOL_VERSION,
+  isClaimRank,
+  type ClaimRank,
+  type ClaimReply,
+  type RegisterMessage,
+  type VolumeErrorNotice,
+  type WhoReply,
+} from './protocol.js';
 import {
   checkReply,
   chunkReply,
@@ -86,6 +96,8 @@ export interface WorkerContainerLike {
   addEventListener(type: 'message', cb: (ev: WorkerMessage) => void): void;
   removeEventListener(type: 'message', cb: (ev: WorkerMessage) => void): void;
   startMessages?(): void;
+  /** the registration of this page's scope, once it has an active worker: the page registers its token with it */
+  ready?: Promise<{ active?: { scriptURL?: string; postMessage(msg: unknown): void } | null }>;
 }
 export interface PortLike {
   postMessage(msg: unknown, transfer?: Transferable[]): void;
@@ -219,7 +231,9 @@ export class VolumeHost {
 
   /**
    * Answer the service worker's messages on `container` (navigator.serviceWorker). Returns a function that stops it. With
-   * `HostOptions.workerUrl`, messages from any other sender (another service worker of the origin) are ignored.
+   * `HostOptions.workerUrl`, messages from any other sender (another service worker of the origin) are ignored. With a
+   * token, the page registers it with its worker (only one whose script is `workerUrl`) and tells it again when the worker
+   * asks (hw-who: a restarted worker has forgotten it).
    */
   listen(container: WorkerContainerLike, onNotice?: (n: VolumeErrorNotice) => void): () => void {
     const handler = async (ev: WorkerMessage) => {
@@ -240,7 +254,11 @@ export class VolumeHost {
       if (!m || typeof m !== 'object') return;
       const port = ev.ports[0];
       const token = typeof m.token === 'string' ? m.token : null;
-      if (m.kind === 'hw-claim' && port && m.which && typeof m.id === 'string') port.postMessage(this.claimReply(m.which, m.id, token));
+      const own = this.options.token;
+      if (m.kind === 'hw-who' && port && own !== undefined)
+        port.postMessage({ kind: 'hw-who-reply', v: PROTOCOL_VERSION, token: own } satisfies WhoReply);
+      else if (m.kind === 'hw-claim' && port && m.which && typeof m.id === 'string')
+        port.postMessage(this.claimReply(m.which, m.id, token));
       else if (m.kind === 'virtual' && port && m.which && typeof m.ids === 'string' && typeof m.path === 'string') {
         const r = await this.serve({ which: m.which, id: m.ids, path: m.path, token }, isClaimRank(m.rank) ? m.rank : undefined);
         port.postMessage(r, [r.body]);
@@ -248,6 +266,15 @@ export class VolumeHost {
     };
     container.addEventListener('message', handler);
     container.startMessages?.(); // deliver messages queued before this listener existed
+    const token = this.options.token;
+    if (token !== undefined)
+      container.ready
+        ?.then((reg) => {
+          const w = reg.active;
+          if (w && (this.options.workerUrl === undefined || w.scriptURL === this.options.workerUrl))
+            w.postMessage({ kind: 'hw-register', v: PROTOCOL_VERSION, token } satisfies RegisterMessage);
+        })
+        .catch(() => {});
     return () => container.removeEventListener('message', handler);
   }
 }

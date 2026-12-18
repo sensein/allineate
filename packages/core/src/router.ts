@@ -1,12 +1,16 @@
 // Service-worker side of virtual volumes: route each request to the page that opened the volume, and turn every failure
 // into an error response. The worker globals are injected (RouterEnv), so the routing runs in node tests with fake clients.
 //
-// Every volume URL names the token of the page that serves it (`virtual/<token>/<kind>/<id>/...`, issue #73): the worker
-// asks the Neuroglancer pages which one has that token, and sends the request only there, never to another tab (a
-// request without a token is refused). The page also says how well it can serve the volume: one that cannot (rank 0)
-// fails the request at once. Owners are remembered per token, volume id and stamp (a new stamp is claimed again), unless
-// they were picked on a weak claim or are blocked (a link's Python layer waiting for approval). Each request carries the
-// claim its page was picked on: a page whose claim has dropped since answers 421 and is asked again.
+// Every volume URL names the token of the page that serves it (`virtual/<token>/<kind>/<id>/...`, issue #73). Each
+// Neuroglancer page of this site (a window under `<scope>ng/`) tells the worker its own token: it registers it when it
+// starts (hw-register; the worker binds the token to the sending window, `event.source.id`), or answers hw-who when the
+// worker, restarted and without bindings, asks the site's Neuroglancer pages. A token stays bound to the first window that
+// registered it while that window is open, and claims and requests for it go to that window only: a token is never sent
+// to another window, and no other window's answer counts. A request without a token is refused. The page also says how
+// well it can serve the volume: one that cannot (rank 0) fails the request at once. Owners are remembered per token,
+// volume id and stamp (a new stamp is claimed again), unless they were picked on a weak claim or are blocked (a link's
+// Python layer waiting for approval). Each request carries the claim its page was picked on: a page whose claim has
+// dropped since answers 421 and is asked again.
 import {
   CLAIM,
   PROTOCOL_VERSION,
@@ -15,8 +19,11 @@ import {
   type Candidate,
   type ClaimRank,
   type ClaimRequest,
+  type RegisterMessage,
   type ServeRequest,
   type VolumeErrorNotice,
+  type WhoReply,
+  type WhoRequest,
 } from './protocol.js';
 import {
   PAGE_TOKEN,
@@ -66,8 +73,11 @@ export interface RouterOptions {
   serveTimeoutMs: number;
   /** requests in flight at most; more answer 503 at once */
   maxPending: number;
-  /** windows that host virtual volumes: the Neuroglancer pages (ng/index.html) */
-  isHookPage(url: string): boolean;
+  /**
+   * the worker's scope (the site root). Only windows under `<scope>ng/` (this site's Neuroglancer pages) may bind a page
+   * token or are asked for theirs; '' binds none.
+   */
+  scope: string;
 }
 
 export const DEFAULT_ROUTER_OPTIONS: RouterOptions = {
@@ -77,7 +87,7 @@ export const DEFAULT_ROUTER_OPTIONS: RouterOptions = {
   waitForBusyMs: 60_000,
   serveTimeoutMs: 290_000,
   maxPending: 512,
-  isHookPage: (url) => /\/ng\//.test(url),
+  scope: '',
 };
 
 /** A remembered owner: the page, and the claim it was picked on. */
@@ -90,6 +100,13 @@ const short = (id: string) => (id.length > 24 ? id.slice(0, 12) + '...' + id.sli
 
 export interface Router {
   route(req: VolumeRequest): Promise<VolumeReply>;
+  /**
+   * A message a window posted to the worker (`event.source`, `event.data`): binds the page token of a hw-register message
+   * to that window. False when refused (not a Neuroglancer page of this site, a bad token, or a token another open window has).
+   */
+  register(source: unknown, data: unknown): Promise<boolean>;
+  /** the window a page token is bound to (for tests and diagnostics) */
+  windowOf(token: string): string | undefined;
   /** the page currently answering for a volume id (with its token and stamp; for tests and diagnostics) */
   ownerOf(req: Pick<VolumeRequest, 'which' | 'id' | 'token'>): string | undefined;
 }
@@ -99,30 +116,85 @@ export function createRouter(env: RouterEnv, options: Partial<RouterOptions> = {
   const owners = new Lru<string, Owner>(1024); // `<token>:<kind>:<volume id with stamp>` -> page (and the claim it was picked on)
   const ownerKey = (req: Pick<VolumeRequest, 'which' | 'id' | 'token'>) => `${req.token ?? ''}:${req.which}:${req.id}`;
   const infos = new Lru<string, PrecomputedInfo>(64); // token, volume id (with stamp) -> info, to check chunk sizes
-  const hosts = new Set<string>(); // client ids that have answered a claim
+  const windowOf = new Map<string, string>(); // page token -> the window (client id) it is bound to
+  const tokenOf = new Map<string, string>(); // window -> its token (one per window: a page has one token)
+  const isHookPage = (url: string) => !!o.scope && url.startsWith(o.scope + 'ng/');
   let pending = 0;
 
-  /** one claim round: the pages whose token the URL names (normally one), and the hook pages that did not answer */
-  async function claimRound(req: VolumeRequest & { token: string }) {
-    const clients = (await env.windows()).filter((c) => hosts.has(c.id) || o.isHookPage(c.url));
-    const msg: ClaimRequest = { kind: 'hw-claim', v: PROTOCOL_VERSION, which: req.which, id: req.id, token: req.token };
+  function unbind(clientId: string) {
+    const t = tokenOf.get(clientId);
+    if (t !== undefined && windowOf.get(t) === clientId) windowOf.delete(t);
+    tokenOf.delete(clientId);
+  }
+  /** Bind `token` to window `c`: a Neuroglancer page of this site, and no other open window holds the token. */
+  async function bind(c: Pick<ClientLike, 'id' | 'url'>, token: unknown): Promise<boolean> {
+    if (typeof token !== 'string' || !PAGE_TOKEN.test(token) || !isHookPage(c.url)) return false;
+    const cur = windowOf.get(token);
+    if (cur === c.id) return true;
+    if (cur !== undefined) {
+      if (await env.get(cur)) return false; // first come, first served, while that window is open
+      unbind(cur);
+    }
+    unbind(c.id);
+    windowOf.set(token, c.id);
+    tokenOf.set(c.id, token);
+    return true;
+  }
+  async function register(source: unknown, data: unknown): Promise<boolean> {
+    const c = source as Partial<ClientLike> | null | undefined;
+    const m = data as Partial<RegisterMessage> | null | undefined;
+    if (!c || typeof c.id !== 'string' || typeof c.url !== 'string' || !m || m.kind !== 'hw-register') return false;
+    return bind({ id: c.id, url: c.url }, m.token);
+  }
+  /** the open window a token is bound to (a closed one is forgotten) */
+  async function boundWindow(token: string): Promise<ClientLike | undefined> {
+    const id = windowOf.get(token);
+    if (id === undefined) return undefined;
+    const c = await env.get(id);
+    if (!c) unbind(id);
+    return c;
+  }
+  /** Ask the Neuroglancer pages without a bound token for theirs (no token is sent). Returns how many did not answer. */
+  async function whoRound(): Promise<number> {
+    const open = (await env.windows()).filter((c) => isHookPage(c.url));
+    const ids = new Set(open.map((c) => c.id));
+    for (const id of [...tokenOf.keys()]) if (!ids.has(id)) unbind(id);
+    const msg: WhoRequest = { kind: 'hw-who', v: PROTOCOL_VERSION };
     let silent = 0;
-    const cands = await Promise.all(
-      clients.map(async (c, order): Promise<Candidate | null> => {
-        try {
-          const r = await env.ask(c, msg, o.claimTimeoutMs);
-          if (!isClaimReply(r)) return null;
-          hosts.add(c.id);
-          if (r.mine !== true) return null; // another page's token
-          return { clientId: c.id, rank: r.rank, visible: !!r.visible, focused: !!r.focused, order, blocked: !!r.blocked };
-        } catch {
-          silent++;
-          return null;
-        }
-      }),
+    await Promise.all(
+      open
+        .filter((c) => !tokenOf.has(c.id))
+        .map(async (c) => {
+          try {
+            const r = (await env.ask(c, msg, o.claimTimeoutMs)) as Partial<WhoReply> | null;
+            if (r?.kind === 'hw-who-reply') await bind(c, r.token);
+          } catch {
+            silent++;
+          }
+        }),
     );
-    const mine = cands.filter((c): c is Candidate => !!c);
-    return { owner: pickOwner(mine), cannot: mine.length > 0 && mine.every((c) => c.rank <= 0), silent, clients };
+    return silent;
+  }
+
+  /** one claim round: the window the URL's token is bound to (asked for its token first if none is), if it answers */
+  async function claimRound(req: VolumeRequest & { token: string }) {
+    let silent = 0;
+    let c = await boundWindow(req.token);
+    if (!c) {
+      silent = await whoRound();
+      c = await boundWindow(req.token);
+    }
+    if (!c) return { owner: null, cannot: false, silent, client: undefined };
+    const msg: ClaimRequest = { kind: 'hw-claim', v: PROTOCOL_VERSION, which: req.which, id: req.id, token: req.token };
+    let mine: Candidate | null = null;
+    try {
+      const r = await env.ask(c, msg, o.claimTimeoutMs);
+      if (isClaimReply(r) && r.mine === true)
+        mine = { clientId: c.id, rank: r.rank, visible: !!r.visible, focused: !!r.focused, order: 0, blocked: !!r.blocked };
+    } catch {
+      silent++;
+    }
+    return { owner: mine && pickOwner([mine]), cannot: !!mine && mine.rank <= 0, silent, client: c };
   }
 
   type Found = { client: ClientLike; rank: ClaimRank } | { error: VolumeReply };
@@ -130,19 +202,18 @@ export function createRouter(env: RouterEnv, options: Partial<RouterOptions> = {
     const key = ownerKey(req);
     const cached = owners.get(key);
     if (cached) {
-      const c = await env.get(cached.id);
+      const c = windowOf.get(req.token) === cached.id ? await env.get(cached.id) : undefined;
       if (c) return { client: c, rank: cached.rank };
       owners.delete(key);
     }
     const t0 = env.now();
     for (;;) {
-      const { owner, cannot, silent, clients } = await claimRound(req);
-      if (owner) {
+      const { owner, cannot, silent, client } = await claimRound(req);
+      if (owner && client) {
         // asked again next time: a blocked page (approved, it gets a new stamp), and a weak claim (painted labels of another
         // revision), which the same page may hold or show by the next request
         if (!owner.blocked && owner.rank > CLAIM.canCompute) owners.set(key, { id: owner.clientId, rank: owner.rank });
-        const c = clients.find((x) => x.id === owner.clientId) ?? (await env.get(owner.clientId));
-        if (c) return { client: c, rank: owner.rank };
+        return { client, rank: owner.rank };
       }
       if (cannot)
         return { error: errorReply(404, `the page that opened ${req.which} volume ${short(req.id)} cannot serve it (not in its layers)`) };
@@ -249,5 +320,5 @@ export function createRouter(env: RouterEnv, options: Partial<RouterOptions> = {
     }
   }
 
-  return { route, ownerOf: (req) => owners.get(ownerKey(req))?.id };
+  return { route, register, windowOf: (token) => windowOf.get(token), ownerOf: (req) => owners.get(ownerKey(req))?.id };
 }

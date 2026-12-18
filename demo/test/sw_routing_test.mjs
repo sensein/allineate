@@ -7,6 +7,9 @@
 //   that answers with a marker) or for a path that is not directly under its scope (/ng/virtual/...);
 // - a page ignores messages from another service worker of the same origin (here one this test registers for /other/,
 //   standing in for another project on a shared host such as <user>.github.io): no claim and no data comes back;
+// - a hostile window of the origin outside the site's ng/ (/elsewhere/ng/) that answers every claim "mine" and forges
+//   chunks gets no token, cannot register one (even one it has), and serves nothing; after the worker is stopped (it forgets
+//   which window has which token), it asks the site's Neuroglancer pages again and still never that window;
 // - a shared link with Python code asks for approval only in the tab that opens it, never in the tab that made it, and
 //   an old link without page tokens is pointed at the tab that opens it too.
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT (the other-origin server listens on PORT + 1).
@@ -34,8 +37,24 @@ self.addEventListener('message', (e) => e.waitUntil((async () => {
   e.ports[0].postMessage(out);
 })()));
 `;
+// a same-origin page under another /ng/ path: answers every claim "mine", forges chunks, and records what the worker sent it
+const HOSTILE = `<!doctype html><title>hostile</title><script>
+window.__seen = []; window.__forged = 0; window.__steal = '0'.repeat(32);
+navigator.serviceWorker.addEventListener('message', (e) => {
+  const m = e.data || {}, port = e.ports[0]; window.__seen.push({ kind: m.kind, token: m.token || null });
+  if (!port) return;
+  if (m.kind === 'hw-claim') port.postMessage({ kind: 'hw-claim-reply', v: 1, rank: 3, visible: true, focused: true, mine: true });
+  else if (m.kind === 'hw-who') port.postMessage({ kind: 'hw-who-reply', v: 1, token: window.__steal });
+  else if (m.kind === 'virtual') { window.__forged++; const b = new Uint32Array(64 * 64 * 16).fill(99).buffer;
+    port.postMessage({ status: 200, type: 'application/octet-stream', body: b }, [b]); }
+});
+navigator.serviceWorker.startMessages();
+window.__register = async (token) => { window.__steal = token; const r = await navigator.serviceWorker.ready;
+  r.active.postMessage({ kind: 'hw-register', v: 1, token }); };
+</script>`;
 const srv = http.createServer((q, r) => {
   const u = q.url.split('?')[0].split('#')[0];
+  if (u === '/elsewhere/ng/index.html') { r.writeHead(200, { 'content-type': 'text/html' }); return r.end(HOSTILE); }
   if (u === '/other/evil-sw.js') { r.writeHead(200, { 'content-type': 'text/javascript' }); return r.end(EVIL_SW); }
   if (u === '/other/page.html') { r.writeHead(200, { 'content-type': 'text/html' }); return r.end('<!doctype html><title>other</title>'); }
   let f = path.resolve(ROOT, '.' + decodeURIComponent(u)); if (u.endsWith('/')) f = path.join(f, 'index.html');
@@ -183,6 +202,34 @@ check("a page ignores messages from another service worker of this origin (no cl
   hookAsked.length >= 4 && hookAsked.every((x) => x.reply === null) && fromOther >= 2,
   `${fromOther} messages reached tab A's page; replies ${JSON.stringify(hookAsked.map((x) => [x.kind, x.reply]))}`);
 await E.close();
+
+// ---- a hostile window of the origin under another /ng/ path: no token, no ownership, no data (issue #73, review of #93)
+const H = await ctx.newPage();
+await H.goto(`${BASE}elsewhere/ng/index.html`);
+await H.evaluate((t) => window.__register(t), tA.tok);           // even with tab A's token in hand (a leaked link)
+await sleep(1000);
+const vh = await addTestVolume(A, 'hostile', 5);
+await sleep(2000);
+const rh = [await fetchIn(A, vh.chunk), await fetchIn(B, vh.chunk), await fetchIn(A, va.chunk)];
+const seenH = await H.evaluate(() => ({ seen: window.__seen, forged: window.__forged }));
+check('a window outside the site\'s ng/ that answers "mine" and forges chunks gets no token, no claim and no request',
+  rh.every((x, i) => has(x, i < 2 ? 5 : 3, 99)) && seenH.seen.length === 0 && seenH.forged === 0,
+  JSON.stringify({ replies: rh.map((x) => [x.status, x.values]), hostile: seenH }));
+// the worker stopped (Chrome stops idle workers): it forgot the bindings, asks the site's Neuroglancer pages, never H
+let restart = null;
+try {
+  const cdp = await ctx.newCDPSession(A.page);
+  await cdp.send('ServiceWorker.enable'); await cdp.send('ServiceWorker.stopAllWorkers'); await sleep(1500);
+  const vr = await addTestVolume(B, 'after-restart', 6);
+  await sleep(2000);
+  restart = { replies: [await fetchIn(A, vh.chunk), await fetchIn(A, vr.chunk), await fetchIn(B, vb.chunk)],
+    hostile: await H.evaluate(() => ({ seen: window.__seen, forged: window.__forged })) };
+} catch (e) { restart = { error: String(e.message || e) }; }
+check('after a worker restart the pages are asked for their tokens again: volumes served by their own tab, the hostile window never asked',
+  !restart.error && has(restart.replies[0], 5, 99) && has(restart.replies[1], 6, 99) && has(restart.replies[2], 7, 99)
+    && restart.hostile.seen.length === 0 && restart.hostile.forged === 0,
+  JSON.stringify(restart.error ? restart : { replies: restart.replies.map((x) => [x.status, x.values]), hostile: restart.hostile }));
+await H.close();
 
 // ---- a shared link with Python code: only the tab that opens it asks
 const CODE = `import numpy as np

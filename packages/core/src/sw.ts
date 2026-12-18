@@ -1,6 +1,7 @@
 // Service worker (built into demo/sw.js, served from the site root). Answers `virtual/<page token>/<slab|seg>/<id>/<path>`
 // requests (Neuroglancer `precomputed` info and chunks) of its own origin and scope by asking the page with that token to
-// compute them: no network, no server. Routing and error handling are in router.ts; this file only wires the worker events.
+// compute them: no network, no server. Routing and error handling are in router.ts; this file only wires the worker events
+// (a page's hw-register message binds its token to that window, `event.source.id`).
 import { createRouter, type ClientLike, type RouterEnv } from './router.js';
 import { RESPONSE_HEADERS, virtualRequestOf, type VolumeReply } from './volumes.js';
 
@@ -19,6 +20,7 @@ interface WorkerScope {
   addEventListener(type: 'install', cb: () => void): void;
   addEventListener(type: 'activate', cb: (e: { waitUntil(p: Promise<unknown>): void }) => void): void;
   addEventListener(type: 'fetch', cb: (e: FetchEventLike) => void): void;
+  addEventListener(type: 'message', cb: (e: { source: unknown; data: unknown; waitUntil(p: Promise<unknown>): void }) => void): void;
 }
 const sw = self as unknown as WorkerScope;
 
@@ -38,7 +40,7 @@ const env: RouterEnv = {
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   now: () => Date.now(),
 };
-const router = createRouter(env);
+const router = createRouter(env, { scope: sw.registration.scope }); // tokens bind only to windows under <scope>ng/
 
 const toResponse = (r: VolumeReply) => new Response(r.body, { status: r.status, headers: { 'content-type': r.type, ...RESPONSE_HEADERS } });
 
@@ -46,6 +48,7 @@ sw.addEventListener('install', () => {
   void sw.skipWaiting();
 });
 sw.addEventListener('activate', (e) => e.waitUntil(sw.clients.claim()));
+sw.addEventListener('message', (e) => e.waitUntil(router.register(e.source, e.data)));
 sw.addEventListener('fetch', (e) => {
   const req = virtualRequestOf(e.request.url, sw.registration.scope); // this origin and scope only (issue #73)
   if (!req) return;
