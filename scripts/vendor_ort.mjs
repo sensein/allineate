@@ -2,7 +2,8 @@
 // from the npm package that package-lock.json pins (npm ci first), checked against packages/runtime/src/ort-pin.json. The runtime
 // checks the same sha256 sums again in the browser before it runs them.
 //   node scripts/vendor_ort.mjs OUT_DIR      -> OUT_DIR/vendor/onnxruntime-web/<version>/
-// Exit 2 when the package is not installed (the site then cannot run the 'onnx' models; everything else works).
+// Exit 2 when the package is not installed, 1 when its version or a file does not match the pin; scripts/assemble_pages.sh
+// stops on either, so no site is assembled (or deployed) whose 'onnx' models cannot run.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
