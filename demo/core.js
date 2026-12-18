@@ -956,7 +956,52 @@ var LAYER_TYPES = /* @__PURE__ */ new Set(["image", "segmentation", "annotation"
 var FORMATS = /* @__PURE__ */ new Set(["precomputed", "zarr", "zarr2", "zarr3", "n5", "nifti", "deepzoom"]);
 var ZARR_FORMATS = /* @__PURE__ */ new Set(["zarr", "zarr2", "zarr3"]);
 var LOGIN_SCHEME = /middleauth|ngauth|brainmaps|boss|dvid|graphene/;
+var words = (s) => s.trim().split(/\s+/);
 var RESOURCE_KEYS = ["gpuMemoryLimit", "systemMemoryLimit", "concurrentDownloads"];
+var TOP_KEYS = /* @__PURE__ */ new Set(
+  /* @__PURE__ */ words(`
+    title dimensions relativeDisplayScales displayDimensions position velocity crossSectionOrientation crossSectionScale
+    crossSectionDepth projectionOrientation projectionScale projectionDepth layers showAxisLines wireFrame
+    enableAdaptiveDownsampling showScaleBar showDefaultAnnotations showSlices hideCrossSectionBackground3D prefetch
+    selectedLayer crossSectionBackgroundColor projectionBackgroundColor layout statistics helpPanel settingsPanel selection
+    layerListPanel partialViewport toolBindings toolPalettes uiControlVisibility showLayerPanel showTopBar navigation
+    perspectiveOrientation perspectiveZoom perspectiveViewBackgroundColor
+  `)
+);
+var COMMON_LAYER_KEYS = `
+  type name source visible archived tab panels tool toolBindings localDimensions localPosition localVelocity pick accordions
+  annotationColor annotationsExpanded relatedSegmentsExpanded spacingExpanded
+`;
+function layerKeys(own) {
+  return Object.fromEntries(Object.entries(own).map(([type, keys]) => [type, new Set(words(COMMON_LAYER_KEYS + keys))]));
+}
+var LAYER_KEYS = /* @__PURE__ */ layerKeys({
+  image: `
+    opacity blend shader shaderControls hideInactiveShaderControls codeVisible crossSectionRenderScale channelDimensions
+    volumeRendering volumeRenderingGain volumeRenderingDepthSamples sliceExpanded volumeRenderingExpanded shaderExpanded
+  `,
+  segmentation: `
+    selectedAlpha notSelectedAlpha objectAlpha saturation hoverHighlight hideSegmentZero baseSegmentColoring
+    ignoreNullVisibleSet segments equivalences colorSeed segmentColors meshRenderScale crossSectionRenderScale
+    segmentColorShader skeletonRendering skeletonShader codeVisible segmentQuery meshSilhouetteRendering
+    linkedSegmentationGroup linkedSegmentationColorGroup segmentDefaultColor anchorSegment shaderControls visibilityExpanded
+    appearanceExpanded sliceRenderingExpanded meshRenderingExpanded skeletonsExpanded
+  `,
+  annotation: `
+    annotations annotationProperties annotationRelationships crossSectionAnnotationSpacing projectionAnnotationSpacing shader
+    shaderControls hideInactiveShaderControls linkedSegmentationLayer filterBySegmentation ignoreNullSegmentFilter
+    codeVisible shaderExpanded
+  `
+});
+var RENDER_LIMITS = {
+  /** samples per ray of volume rendering (3-D panels) */
+  volumeRenderingDepthSamples: [1, 2048],
+  /** screen pixels per rendered voxel (smaller loads finer data) */
+  crossSectionRenderScale: [0.25, 1024],
+  meshRenderScale: [0.25, 1024],
+  crossSectionAnnotationSpacing: [0.25, 1024],
+  projectionAnnotationSpacing: [0.25, 1024]
+};
 var SOURCE_KEYS = /* @__PURE__ */ new Set(["url", "transform", "subsources", "enableDefaultSubsources"]);
 var ANNOTATION_TYPES = /* @__PURE__ */ new Set(["point", "line", "axis_aligned_bounding_box", "ellipsoid", "polyline"]);
 var POINT_KEYS = ["point", "pointA", "pointB", "center", "radii"];
@@ -1123,15 +1168,49 @@ function checkRunParams(p, ctx, levels = null) {
   return e;
 }
 var refused = (reason) => ({ kind: "refused", reason });
+function isLocalV4(a, b, c) {
+  return a === 0 || a === 10 || a === 127 || a === 169 && b === 254 || a === 172 && b >= 16 && b <= 31 || a === 192 && b === 168 || a === 192 && b === 0 && c === 0 || a === 100 && b >= 64 && b <= 127 || a === 198 && (b === 18 || b === 19) || a >= 224;
+}
+function ipv6Words(h) {
+  const halves = h.split("::");
+  if (halves.length > 2) return null;
+  const part = (x) => {
+    if (!x) return [];
+    const out = [];
+    const items = x.split(":");
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (i === items.length - 1 && it.includes(".")) {
+        const q = it.split(".");
+        if (q.length !== 4 || !q.every((n) => /^\d{1,3}$/.test(n) && +n <= 255)) return null;
+        out.push(+q[0] << 8 | +q[1], +q[2] << 8 | +q[3]);
+      } else if (/^[0-9a-f]{1,4}$/.test(it)) out.push(parseInt(it, 16));
+      else return null;
+    }
+    return out;
+  };
+  const head = part(halves[0]);
+  const tail = halves.length === 2 ? part(halves[1]) : [];
+  if (!head || !tail) return null;
+  const fill = 8 - head.length - tail.length;
+  if (halves.length === 2 ? fill < 1 : fill !== 0) return null;
+  return [...head, ...Array(fill).fill(0), ...tail];
+}
 function isLocalNetworkHost(hostname) {
-  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
   if (h === "localhost" || /\.(localhost|local|internal|lan|home\.arpa)$/.test(h)) return true;
-  const v4 = h.match(/^(?:::ffff:)?(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
-  if (v4) {
-    const [a, b] = [+v4[1], +v4[2]];
-    return a === 0 || a === 10 || a === 127 || a === 169 && b === 254 || a === 172 && b >= 16 && b <= 31 || a === 192 && b === 168 || a === 100 && b >= 64 && b <= 127;
+  const v4 = h.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+  if (v4) return isLocalV4(+v4[1], +v4[2], +v4[3]);
+  if (h.includes(":")) {
+    const w = ipv6Words(h);
+    if (!w) return true;
+    const v4of = (hi, lo) => isLocalV4(hi >> 8, hi & 255, lo >> 8);
+    if (w.slice(0, 6).every((x) => x === 0)) return true;
+    if (w.slice(0, 5).every((x) => x === 0) && w[5] === 65535) return true;
+    if (w[0] === 100 && w[1] === 65435) return w.slice(2, 6).every((x) => x === 0) ? v4of(w[6], w[7]) : w[2] === 1;
+    if (w[0] === 8194) return v4of(w[1], w[2]);
+    return (w[0] & 65024) === 64512 || (w[0] & 65472) === 65152 || (w[0] & 65472) === 65216 || (w[0] & 65280) === 65280;
   }
-  if (h.includes(":")) return h === "::" || h === "::1" || /^f[cd]/.test(h) || /^fe[89ab]/.test(h) || h.startsWith("::ffff:");
   return !h.includes(".");
 }
 function classifySource(url, ctx) {
@@ -1232,6 +1311,11 @@ function sanitizeState(state, ctx) {
       delete out[k];
       res.notes.push({ layer: null, reason: `${k} ignored (the viewer's own limits apply)` });
     }
+  for (const k of Object.keys(out))
+    if (!TOP_KEYS.has(k) && !RESOURCE_KEYS.includes(k)) {
+      delete out[k];
+      res.notes.push({ layer: null, reason: `${short(k, 40)} ignored (not a view setting this page takes from a shared state)` });
+    }
   const raw = out.layers === void 0 ? [] : Array.isArray(out.layers) ? out.layers : [];
   if (out.layers !== void 0 && !Array.isArray(out.layers)) res.refused.push({ layer: null, reason: "layers is not a list" });
   if (raw.length > limits.layers)
@@ -1295,6 +1379,19 @@ function sanitizeState(state, ctx) {
     }
     if (need.length) continue;
     const layer = { ...l };
+    const allowed = LAYER_KEYS[type];
+    const dropped = Object.keys(layer).filter((k) => !allowed.has(k));
+    for (const k of dropped) delete layer[k];
+    if (dropped.length)
+      res.notes.push({ layer: layer.name, reason: `${dropped.map((k) => short(k, 40)).join(", ")} ignored (not ${type} layer settings)` });
+    for (const [k, [lo, hi]] of Object.entries(RENDER_LIMITS)) {
+      const v = layer[k];
+      if (v === void 0) continue;
+      if (!isNum(v)) delete layer[k];
+      else if (v < lo || v > hi) layer[k] = Math.min(hi, Math.max(lo, v));
+      else continue;
+      res.notes.push({ layer: layer.name, reason: `${k} ${isNum(v) ? `${v} kept within ${lo} to ${hi}` : "ignored (not a number)"}` });
+    }
     if (l.source !== void 0) layer.source = Array.isArray(l.source) ? sources : sources[0];
     if ("annotations" in layer) {
       const a = layer.annotations;
@@ -1321,10 +1418,12 @@ function sanitizeState(state, ctx) {
       continue;
     }
     const shaders = [];
-    if (layer.shader !== void 0) shaders.push({ where: "shader", text: typeof layer.shader === "string" ? layer.shader : "" });
+    const str = (v) => typeof v === "string" ? v : "";
+    if (layer.shader !== void 0) shaders.push({ where: "shader", text: str(layer.shader) });
     const sk = layer.skeletonRendering;
-    if (isObj(sk) && sk.shader !== void 0)
-      shaders.push({ where: "skeleton shader", text: typeof sk.shader === "string" ? sk.shader : "" });
+    if (isObj(sk) && sk.shader !== void 0) shaders.push({ where: "skeleton shader", text: str(sk.shader) });
+    if (layer.skeletonShader !== void 0) shaders.push({ where: "skeleton shader", text: str(layer.skeletonShader) });
+    if (layer.segmentColorShader !== void 0) shaders.push({ where: "segment color shader", text: str(layer.segmentColorShader) });
     let custom = false;
     let dropShader = false;
     for (const s of shaders) {
@@ -1342,9 +1441,7 @@ function sanitizeState(state, ctx) {
       if (!ctx.consent?.shaders) dropShader = true;
     }
     if (dropShader) {
-      delete layer.shader;
-      delete layer.shaderControls;
-      delete layer.skeletonRendering;
+      for (const k of ["shader", "shaderControls", "skeletonRendering", "skeletonShader", "segmentColorShader"]) delete layer[k];
     } else if (layer.shaderControls !== void 0) {
       const c = cleanControls(layer.shaderControls, custom, limits);
       if (c) layer.shaderControls = c;
@@ -1418,6 +1515,7 @@ export {
   Lru,
   NG_SHADER,
   PROTOCOL_VERSION,
+  RENDER_LIMITS,
   RUN_BUDGET,
   RUN_LIMITS,
   RunBudget,

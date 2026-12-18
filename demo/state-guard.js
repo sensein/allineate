@@ -55,7 +55,7 @@ export async function createStateGuard({ assets, registry, banner, site = new UR
         }
       }
       for (const f of r.refused) banner.log(`${what}: left out ${f.layer ? `layer "${f.layer}"` : 'part of the view'}: ${f.reason}`, 'error');
-      guard.last = { refused: r.refused, ask: r.ask, hosts: r.hosts, consented, runs: r.runs, layers: (r.state.layers || []).map((l) => l.name) };
+      guard.last = { refused: r.refused, ask: r.ask, hosts: r.hosts, consented, runs: r.runs, notes: r.notes, layers: (r.state.layers || []).map((l) => l.name) };
       return r.state;
     },
   };
