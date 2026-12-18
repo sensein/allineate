@@ -101,7 +101,7 @@ def levels_figure(net, ds, head, out, device=None):
         r = ds.rows[j]
         x, arrays, weights, sp = ds.full_view(j)
         t, m = target_of(head, arrays, weights)
-        pred = DE.predict(net, x, sp, device)
+        pred = DE.predict(net, x, sp, device, None, DE.context_of(ds, j))   # candidate (a): the view's own context
         z = x.shape[0] // 2
         lo, hi = np.percentile(x[z], [1, 99.5])
         ax[0, k].imshow(x[z], cmap="gray", vmin=lo, vmax=hi)

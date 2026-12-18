@@ -155,6 +155,90 @@ def test_onnx_export_with_all_task_heads(tmp_path):
     meta = rep["metadata"]
     assert meta["hwseg.tissue_sulci_classes"] == "exterior,sulcus_or_hole,tissue" and "LEC" in meta["hwseg.vessels_valid"]
     assert "hwseg.depth" in meta and "hwseg.regions_valid" in meta and "hwseg.wm_prob" in meta
+    for k in ("depth", "wm_prob"):                         # not valid at levels 0-3 (review of PR #60, follow-up 3)
+        assert float(meta[f"hwseg.{k}_min_voxel_um"]) == 30.0 and "not valid" in meta[f"hwseg.{k}_valid"]
+
+
+def test_pseudo_label_weight_is_relative_and_cancels_when_every_target_is_pseudo():
+    """Documents the behavior the review of PR #60 (follow-up 5) found: _wmean divides by the weight sum, so 0.1 on
+    every voxel gives the same term as 1.0; only a mix of sources makes the weight matter."""
+    from hwseg.train import losses as LS
+    g = torch.Generator().manual_seed(0)
+    loss, valid = torch.rand(2, 4, 8, 8, generator=g), (torch.rand(2, 4, 8, 8, generator=g) > 0.3).float()
+    pseudo, _ = LS._wmean(loss, 0.1 * valid)
+    plain, _ = LS._wmean(loss, valid)
+    assert torch.allclose(pseudo, plain)
+    p, t = torch.rand(2, 4, 8, 8, generator=g), (torch.rand(2, 4, 8, 8, generator=g) > 0.5).float()
+    assert torch.allclose(LS.soft_dice(p, t, 0.1 * valid, eps=0.0), LS.soft_dice(p, t, valid, eps=0.0))
+    human = valid.clone()
+    human[0] = 0.0                                                  # sample 0 pseudo (0.1), sample 1 human (1.0)
+    mixed, _ = LS._wmean(loss, 0.1 * valid * (human == 0) + human)
+    assert not torch.allclose(mixed, plain)
+
+
+def test_task_metadata_marks_fine_levels_not_valid_for_depth_and_cortex_wm():
+    from hwseg.train import export as E
+    meta = E.task_metadata(("cls", "tissue", "cortex_wm", "depth"), {"vessel_stains": ["LEC"], "vessel_max_voxel_um": 40})
+    assert meta["hwseg.depth_min_voxel_um"] == meta["hwseg.wm_prob_min_voxel_um"] == "30"
+    assert "levels 0-3" in meta["hwseg.depth_valid"] and "vessels_valid" not in str(meta)
+    assert "hwseg.depth_min_voxel_um" not in E.task_metadata(("tissue", "vessels"), {"vessel_stains": ["LEC"]})
+
+
+@pytest.mark.parametrize("arch", ["multilevel", "transformer"])
+def test_scale_adaptive_candidates_take_the_task_heads(arch):
+    """#13's candidates inherit the U-Net's heads, so the #17 task heads build and run on them too."""
+    heads = ("cls", "tissue", "vessels", "tissue_sulci", "cortex_wm", "depth")
+    net = MD.unet3d(width=4, depth=5, max_width=32, heads=heads, patch=(16, 64, 64), arch=arch).eval()
+    args, kw = MD.example_inputs(net, (16, 64, 64))
+    with torch.no_grad():
+        out = net(*args, **kw)
+    assert set(out) == set(heads) and out["tissue_sulci"].shape[1] == 3 and out["depth"].shape[2:] == (16, 64, 64)
+
+
+class _ContextViews:
+    """Two held-out-like views of one center at levels 4 and 5 with depth and cortex/WM targets, and a context for
+    candidate (a) that records every request (``dense_eval.context_of`` calls ``context_crop``)."""
+    context = {"offset": 2}
+
+    def __init__(self):
+        o = {"origin_z_um": "0", "origin_y_um": "0", "origin_x_um": "0"}
+        self.rows = [dict(o, stain="YO", level=str(lv), shard="s", tissue="cortex", center_index="0") for lv in (4, 5)]
+        self.calls = []
+
+    def full_view(self, j):
+        rng = np.random.default_rng(j)
+        x = rng.normal(size=(16, 64, 64)).astype(np.float32)
+        one = np.ones(x.shape, np.uint8)
+        arrays = {"present": one, "depth": rng.uniform(size=x.shape).astype(np.float32), "depth_m": one,
+                  "cwm": (x > 0).astype(np.uint8), "cwm_m": one}
+        return x, arrays, {"w_dep": 0.1, "w_cwm": 0.1}, np.array([40.0, 40.0, 40.0]) * 2 ** j
+
+    def context_crop(self, j, corner, size, fn=None):
+        self.calls.append((j, fn is not None))
+        return np.ones(size, np.float32), 1.0
+
+
+def test_task_eval_gives_candidate_a_its_context():
+    """Review of PR #60, follow-up 4: task_eval passed no context, so candidate (a) was evaluated with it off."""
+    from hwseg.train import dense_eval as DE
+    from hwseg.train import task_eval as TE
+    net = MD.unet3d(width=4, depth=5, max_width=32, heads=("tissue", "cortex_wm", "depth"), patch=(16, 64, 64),
+                    arch="multilevel").eval()
+    torch.nn.init.normal_(net.fuse.weight, std=1.0)            # so the context changes the output
+    ds = _ContextViews()
+    ev = TE.evaluate(net, ds, torch.device("cpu"))
+    assert ds.calls == [(0, False), (1, False)] and set(ev) == {"cortex_wm/wm", "depth"}
+    ds.calls.clear()
+    TE.contrast_consistency(net, ds, torch.device("cpu"), max_views=1)
+    n_pert = len(DE._perturbations(0))
+    assert len(ds.calls) == 1 + n_pert and sum(c[1] for c in ds.calls) == n_pert   # perturbed views: perturbed context
+    ds.calls.clear()
+    TE.scale_consistency(net, ds, torch.device("cpu"))
+    assert sorted(c[0] for c in ds.calls) == [0, 1]
+    x, _, _, sp = ds.full_view(0)
+    on = DE.predict(net, x, sp, torch.device("cpu"), None, DE.context_of(ds, 0))["depth"]
+    off = DE.predict(net, x, sp, torch.device("cpu"))["depth"]
+    assert not np.allclose(on, off)                            # context off is a different evaluation
 
 
 # ------------------------------------------------------------------------------------- synthetic LEC bank, end to end

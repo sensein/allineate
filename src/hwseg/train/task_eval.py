@@ -12,7 +12,10 @@ Items (a head can give several):
   equal depth bands of ``hwseg.train.task_targets.DEPTH_BANDS``).
 
 For each item and level: agreement where the rule gives a target, and the predicted foreground fraction on the views
-where it gives none (what a head does outside the rule's range: other stains, other levels)."""
+where it gives none (what a head does outside the rule's range: other stains, other levels).
+
+Every prediction gets the view's own context when the dataset has one (candidate (a) of issue #13,
+``dense_eval.context_of``), so a multi-level model is not evaluated with its context off."""
 from __future__ import annotations
 
 import numpy as np
@@ -62,7 +65,7 @@ def evaluate(net, ds, device, amp=None, max_views=0):
     off: dict = {}
     for j in DE.pick(ds, max_views):
         x, arrays, weights, sp = ds.full_view(j)
-        pred, lv = DE.predict(net, x, sp, device, amp), str(int(ds.rows[j]["level"]))
+        pred, lv = DE.predict(net, x, sp, device, amp, DE.context_of(ds, j)), str(int(ds.rows[j]["level"]))
         for item, (p, t, m) in masks_of(pred, arrays, weights).items():
             if not m.any():
                 continue
@@ -112,9 +115,9 @@ def contrast_consistency(net, ds, device, amp=None, max_views=40, seed=0):
     res: dict = {}
     for j in DE.pick(ds, max_views):
         x, arrays, weights, sp = ds.full_view(j)
-        base = masks_of(DE.predict(net, x, sp, device, amp), arrays, weights)
-        for name, f in DE._perturbations(seed + j).items():
-            pert = masks_of(DE.predict(net, f(x, sp), sp, device, amp), arrays, weights)
+        base = masks_of(DE.predict(net, x, sp, device, amp, DE.context_of(ds, j)), arrays, weights)
+        for name, f in DE._perturbations(seed + j).items():                  # the context gets the perturbation too
+            pert = masks_of(DE.predict(net, f(x, sp), sp, device, amp, DE.context_of(ds, j, fn=f)), arrays, weights)
             for item, (p0, t, m) in base.items():
                 if t is not None and m.any():
                     res.setdefault(name, {}).setdefault(item, []).append(_agree(item, p0, pert[item][0], m))
@@ -148,8 +151,8 @@ def scale_consistency(net, ds, device, amp=None, max_pairs=60):
         if (off < 0).any() or any(o + s > n for o, s, n in zip(off, size, x1.shape)):
             continue
         sl = tuple(slice(o, o + s) for o, s in zip(off, size))
-        i0 = masks_of(DE.predict(net, x0, sp0, device, amp), a0, w0)
-        i1 = masks_of(DE.predict(net, x1, sp1, device, amp), a1, w1)
+        i0 = masks_of(DE.predict(net, x0, sp0, device, amp, DE.context_of(ds, j0)), a0, w0)
+        i1 = masks_of(DE.predict(net, x1, sp1, device, amp, DE.context_of(ds, j1)), a1, w1)
         for item, (p0, t0, m0) in i0.items():
             p1, t1, m1 = i1[item]
             m1 = m1[sl]
