@@ -18,15 +18,17 @@ Rules (``context_maps``), on the slab's log(I+1) volume ``v`` (0 = no data) at t
    the interior tissue (as the bank), only in the slab's core planes (tissue area at least ``core_fraction`` of the
    largest plane's: the planes at the slab's cut faces hold partial tissue). Which class is cortex is not assumed:
    cortex is the class that covers most of the tissue bordering non-tissue (the pial surface, sulci included), the
-   anatomical prior that cortex is the outer layer. In every YO, NN and LEC slab of the bank this picks the darker
-   class: at about 40 um the outer ribbon that follows the gyri is darker than the core in all three stains, and in
-   the slab imaged in all three (MITU01 156) the same voxels are brighter in each, so this contrast is not the
-   stain's target (autofluorescence or scattering, probably) and the bank's strata, which assume brighter =
-   cortex, have the two swapped. Islands under ``min_region_mm2`` are relabeled. Plausibility gates: the tissue
-   must span at least ``min_extent_mm`` along both in-plane axes (the 15x acquisitions image strips a few mm wide,
-   which show no pial surface and white matter to split), and the border must be at least ``min_pial_cortex``
-   cortex; otherwise the split is probably not gray vs white and the slab gets no region or depth targets. Only
-   stains in ``REGION_STAINS`` (with a gray/white contrast) are split.
+   anatomical prior that cortex is the outer layer. In every YO, NN and LEC slab of the bank that passes the gates
+   this picks the darker class: at about 40 um the outer ribbon that follows the gyri is darker than the core in all
+   three stains. In the co-acquired train-split pair on one grid (MITU01h3 slab 8, LEC and NN) the core of either
+   channel's split is brighter in the other channel too, so this contrast is not the stain's target
+   (autofluorescence or scattering, probably), and the bank's strata, which assume brighter = cortex, have the two
+   swapped (issue #80). Islands under ``min_region_mm2`` are relabeled. Plausibility gates: the tissue must span at
+   least ``min_extent_mm`` along both in-plane axes (the 15x acquisitions image strips a few mm wide, which show no
+   pial surface and white matter to split), and the border must be at least ``min_pial_cortex`` cortex; otherwise
+   the split is probably not gray vs white and the slab gets no region or depth targets. Only stains in
+   ``REGION_STAINS`` (with a gray/white contrast) are split. Each choice is checked on the train split alone by
+   ``scripts/slab_context_train_check.py`` (docs/models/cards/unet3d_tasks.md, split hygiene).
 4. **depth**: in each z plane, d_pia = distance from cortex to non-tissue (exterior or sulcus), d_wm = distance to
    white matter, depth = d_pia / (d_pia + d_wm) (the equidistant model: 0 at the pia, 1 at the white matter). It is a
    ratio, so a slab cut obliquely to the cortex, which stretches both distances alike, keeps its depth. Valid only

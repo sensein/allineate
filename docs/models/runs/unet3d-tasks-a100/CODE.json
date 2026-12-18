@@ -1,0 +1,17 @@
+{
+ "run_commit": "d6fa05828be1633691fd3f5cf74ce3f44a29967c",
+ "base": "ce8bf3eb152d56ae8b3d3d44f6baa475153417ef",
+ "paths": [
+  "src",
+  "train",
+  "scripts"
+ ],
+ "trees": {
+  "src": "faf69bb446a0094ac6d685bfac27d22e610fc88f",
+  "train": "2b6ff740284bbfbbd120749aed86509788408959",
+  "scripts": "24cad53495deff410b89a6dfafd1cc2eb75399fe"
+ },
+ "patch": "code.patch",
+ "patch_sha256": "af684356151f73960f48070caa04dd8b2bcbfbe75963f360b16d2545a93f2b44",
+ "note": "the run's code is <base> (a commit on main) with code.patch applied; python scripts/run_code.py check <this directory> verifies it by git tree ids"
+}
