@@ -533,7 +533,9 @@ var VolumeHost = class {
   }
   /**
    * Answer the service worker's messages on `container` (navigator.serviceWorker). Returns a function that stops it. With
-   * `HostOptions.workerUrl`, messages from any other sender (another service worker of the origin) are ignored.
+   * `HostOptions.workerUrl`, messages from any other sender (another service worker of the origin) are ignored. With a
+   * token, the page registers it with its worker (only one whose script is `workerUrl`) and tells it again when the worker
+   * asks (hw-who: a restarted worker has forgotten it).
    */
   listen(container, onNotice) {
     const handler = async (ev) => {
@@ -542,15 +544,27 @@ var VolumeHost = class {
       const m = ev.data;
       if (!m || typeof m !== "object") return;
       const port = ev.ports[0];
-      const token = typeof m.token === "string" ? m.token : null;
-      if (m.kind === "hw-claim" && port && m.which && typeof m.id === "string") port.postMessage(this.claimReply(m.which, m.id, token));
+      const token2 = typeof m.token === "string" ? m.token : null;
+      const own = this.options.token;
+      if (m.kind === "hw-who" && port && own !== void 0)
+        port.postMessage({ kind: "hw-who-reply", v: PROTOCOL_VERSION, token: own });
+      else if (m.kind === "hw-claim" && port && m.which && typeof m.id === "string")
+        port.postMessage(this.claimReply(m.which, m.id, token2));
       else if (m.kind === "virtual" && port && m.which && typeof m.ids === "string" && typeof m.path === "string") {
-        const r = await this.serve({ which: m.which, id: m.ids, path: m.path, token }, isClaimRank(m.rank) ? m.rank : void 0);
+        const r = await this.serve({ which: m.which, id: m.ids, path: m.path, token: token2 }, isClaimRank(m.rank) ? m.rank : void 0);
         port.postMessage(r, [r.body]);
-      } else if (m.kind === "hw-volume-error" && onNotice && (token === null || this.isMine(token))) onNotice(m);
+      } else if (m.kind === "hw-volume-error" && onNotice && (token2 === null || this.isMine(token2))) onNotice(m);
     };
     container.addEventListener("message", handler);
     container.startMessages?.();
+    const token = this.options.token;
+    if (token !== void 0)
+      container.ready?.then((reg) => {
+        const w = reg.active;
+        if (w && (this.options.workerUrl === void 0 || w.scriptURL === this.options.workerUrl))
+          w.postMessage({ kind: "hw-register", v: PROTOCOL_VERSION, token });
+      }).catch(() => {
+      });
     return () => container.removeEventListener("message", handler);
   }
 };

@@ -151,6 +151,31 @@ describe('VolumeHost.serve', () => {
     expect(onNotice).toHaveBeenCalledTimes(1);
     expect(onNotice).toHaveBeenCalledWith(expect.objectContaining({ token: TA }));
   });
+  it('a page tells its token to its own worker only: hw-register when it starts, hw-who when the worker asks (issue #73)', async () => {
+    const TA = 'a'.repeat(32),
+      SW = 'https://h/allineate/sw.js';
+    const setup = (scriptURL: string) => {
+      const listeners: ((ev: WorkerMessage) => void)[] = [];
+      const active = { scriptURL, postMessage: vi.fn() };
+      const container = {
+        addEventListener: (_t: 'message', cb: (ev: WorkerMessage) => void) => listeners.push(cb),
+        removeEventListener: vi.fn(),
+        ready: Promise.resolve({ active }),
+      };
+      new VolumeHost({ provider: () => null, claim: () => CLAIM.none }, { token: TA, workerUrl: SW }).listen(container);
+      return { listeners, active };
+    };
+    const ours = setup(SW);
+    const other = setup('https://h/other-site/sw.js'); // another worker controls the page (it never should): told nothing
+    await new Promise((r) => setTimeout(r, 0));
+    expect(ours.active.postMessage.mock.calls).toEqual([[{ kind: 'hw-register', v: 1, token: TA }]]);
+    expect(other.active.postMessage).not.toHaveBeenCalled();
+    const port = { postMessage: vi.fn() };
+    ours.listeners[0]!({ data: { kind: 'hw-who', v: 1 }, ports: [port], source: { scriptURL: 'https://h/other-site/sw.js' } });
+    expect(port.postMessage).not.toHaveBeenCalled();
+    ours.listeners[0]!({ data: { kind: 'hw-who', v: 1 }, ports: [port], source: { scriptURL: SW } });
+    expect(port.postMessage.mock.calls).toEqual([[{ kind: 'hw-who-reply', v: 1, token: TA }]]);
+  });
   it('requests wait until the page has started (a shared link restores layers before the page exists), and claims do not', async () => {
     let started!: () => void;
     const ready = new Promise<void>((r) => (started = r));

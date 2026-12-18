@@ -248,7 +248,7 @@ var DEFAULT_ROUTER_OPTIONS = {
   waitForBusyMs: 6e4,
   serveTimeoutMs: 29e4,
   maxPending: 512,
-  isHookPage: (url) => /\/ng\//.test(url)
+  scope: ""
 };
 var short = (id) => id.length > 24 ? id.slice(0, 12) + "..." + id.slice(-8) : id;
 function createRouter(env2, options = {}) {
@@ -256,44 +256,92 @@ function createRouter(env2, options = {}) {
   const owners = new Lru(1024);
   const ownerKey = (req) => `${req.token ?? ""}:${req.which}:${req.id}`;
   const infos = new Lru(64);
-  const hosts = /* @__PURE__ */ new Set();
+  const windowOf = /* @__PURE__ */ new Map();
+  const tokenOf = /* @__PURE__ */ new Map();
+  const isHookPage = (url) => !!o.scope && url.startsWith(o.scope + "ng/");
   let pending = 0;
-  async function claimRound(req) {
-    const clients = (await env2.windows()).filter((c) => hosts.has(c.id) || o.isHookPage(c.url));
-    const msg = { kind: "hw-claim", v: PROTOCOL_VERSION, which: req.which, id: req.id, token: req.token };
+  function unbind(clientId) {
+    const t = tokenOf.get(clientId);
+    if (t !== void 0 && windowOf.get(t) === clientId) windowOf.delete(t);
+    tokenOf.delete(clientId);
+  }
+  async function bind(c, token) {
+    if (typeof token !== "string" || !PAGE_TOKEN.test(token) || !isHookPage(c.url)) return false;
+    const cur = windowOf.get(token);
+    if (cur === c.id) return true;
+    if (cur !== void 0) {
+      if (await env2.get(cur)) return false;
+      unbind(cur);
+    }
+    unbind(c.id);
+    windowOf.set(token, c.id);
+    tokenOf.set(c.id, token);
+    return true;
+  }
+  async function register(source, data) {
+    const c = source;
+    const m = data;
+    if (!c || typeof c.id !== "string" || typeof c.url !== "string" || !m || m.kind !== "hw-register") return false;
+    return bind({ id: c.id, url: c.url }, m.token);
+  }
+  async function boundWindow(token) {
+    const id = windowOf.get(token);
+    if (id === void 0) return void 0;
+    const c = await env2.get(id);
+    if (!c) unbind(id);
+    return c;
+  }
+  async function whoRound() {
+    const open = (await env2.windows()).filter((c) => isHookPage(c.url));
+    const ids = new Set(open.map((c) => c.id));
+    for (const id of [...tokenOf.keys()]) if (!ids.has(id)) unbind(id);
+    const msg = { kind: "hw-who", v: PROTOCOL_VERSION };
     let silent = 0;
-    const cands = await Promise.all(
-      clients.map(async (c, order) => {
+    await Promise.all(
+      open.filter((c) => !tokenOf.has(c.id)).map(async (c) => {
         try {
           const r = await env2.ask(c, msg, o.claimTimeoutMs);
-          if (!isClaimReply(r)) return null;
-          hosts.add(c.id);
-          if (r.mine !== true) return null;
-          return { clientId: c.id, rank: r.rank, visible: !!r.visible, focused: !!r.focused, order, blocked: !!r.blocked };
+          if (r?.kind === "hw-who-reply") await bind(c, r.token);
         } catch {
           silent++;
-          return null;
         }
       })
     );
-    const mine = cands.filter((c) => !!c);
-    return { owner: pickOwner(mine), cannot: mine.length > 0 && mine.every((c) => c.rank <= 0), silent, clients };
+    return silent;
+  }
+  async function claimRound(req) {
+    let silent = 0;
+    let c = await boundWindow(req.token);
+    if (!c) {
+      silent = await whoRound();
+      c = await boundWindow(req.token);
+    }
+    if (!c) return { owner: null, cannot: false, silent, client: void 0 };
+    const msg = { kind: "hw-claim", v: PROTOCOL_VERSION, which: req.which, id: req.id, token: req.token };
+    let mine = null;
+    try {
+      const r = await env2.ask(c, msg, o.claimTimeoutMs);
+      if (isClaimReply(r) && r.mine === true)
+        mine = { clientId: c.id, rank: r.rank, visible: !!r.visible, focused: !!r.focused, order: 0, blocked: !!r.blocked };
+    } catch {
+      silent++;
+    }
+    return { owner: mine && pickOwner([mine]), cannot: !!mine && mine.rank <= 0, silent, client: c };
   }
   async function findOwner(req) {
     const key = ownerKey(req);
     const cached = owners.get(key);
     if (cached) {
-      const c = await env2.get(cached.id);
+      const c = windowOf.get(req.token) === cached.id ? await env2.get(cached.id) : void 0;
       if (c) return { client: c, rank: cached.rank };
       owners.delete(key);
     }
     const t0 = env2.now();
     for (; ; ) {
-      const { owner, cannot, silent, clients } = await claimRound(req);
-      if (owner) {
+      const { owner, cannot, silent, client } = await claimRound(req);
+      if (owner && client) {
         if (!owner.blocked && owner.rank > CLAIM.canCompute) owners.set(key, { id: owner.clientId, rank: owner.rank });
-        const c = clients.find((x) => x.id === owner.clientId) ?? await env2.get(owner.clientId);
-        if (c) return { client: c, rank: owner.rank };
+        return { client, rank: owner.rank };
       }
       if (cannot)
         return { error: errorReply(404, `the page that opened ${req.which} volume ${short(req.id)} cannot serve it (not in its layers)`) };
@@ -392,7 +440,7 @@ function createRouter(env2, options = {}) {
       pending--;
     }
   }
-  return { route, ownerOf: (req) => owners.get(ownerKey(req))?.id };
+  return { route, register, windowOf: (token) => windowOf.get(token), ownerOf: (req) => owners.get(ownerKey(req))?.id };
 }
 
 // packages/core/src/sw.ts
@@ -413,12 +461,13 @@ var env = {
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   now: () => Date.now()
 };
-var router = createRouter(env, { isHookPage: (url) => own(url)?.startsWith("ng/") ?? false });
+var router = createRouter(env, { scope: sw.registration.scope });
 var toResponse = (r) => new Response(r.body, { status: r.status, headers: { "content-type": r.type, ...RESPONSE_HEADERS } });
 sw.addEventListener("install", () => {
   void sw.skipWaiting();
 });
 sw.addEventListener("activate", (e) => e.waitUntil(sw.clients.claim()));
+sw.addEventListener("message", (e) => e.waitUntil(router.register(e.source, e.data)));
 sw.addEventListener("fetch", (e) => {
   if (own(e.request.url) === null) return;
   const req = virtualRequestOf(e.request.url, sw.registration.scope);

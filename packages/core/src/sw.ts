@@ -1,6 +1,7 @@
 // Service worker (built into demo/sw.js, served from the site root). Answers `virtual/<page token>/<slab|seg>/<id>/<path>`
 // requests (Neuroglancer `precomputed` info and chunks) of its own origin and scope by asking the page with that token to
-// compute them: no network, no server. Routing and error handling are in router.ts; this file only wires the worker events.
+// compute them: no network, no server. Routing and error handling are in router.ts; this file only wires the worker events
+// (a page's hw-register message binds its token to that window, `event.source.id`).
 // It also adds the security headers GitHub Pages does not send (issue #71, csp.ts): on our two documents the Content
 // Security Policy with frame-ancestors 'self' (a <meta> policy cannot carry it), Cross-Origin-Opener-Policy,
 // Referrer-Policy and nosniff, and on worker scripts a policy of their own. Only on responses this worker serves: not on
@@ -24,6 +25,7 @@ interface WorkerScope {
   addEventListener(type: 'install', cb: () => void): void;
   addEventListener(type: 'activate', cb: (e: { waitUntil(p: Promise<unknown>): void }) => void): void;
   addEventListener(type: 'fetch', cb: (e: FetchEventLike) => void): void;
+  addEventListener(type: 'message', cb: (e: { source: unknown; data: unknown; waitUntil(p: Promise<unknown>): void }) => void): void;
 }
 const sw = self as unknown as WorkerScope;
 
@@ -45,7 +47,7 @@ const env: RouterEnv = {
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   now: () => Date.now(),
 };
-const router = createRouter(env, { isHookPage: (url) => own(url)?.startsWith('ng/') ?? false });
+const router = createRouter(env, { scope: sw.registration.scope }); // tokens bind only to windows under <scope>ng/
 
 const toResponse = (r: VolumeReply) => new Response(r.body, { status: r.status, headers: { 'content-type': r.type, ...RESPONSE_HEADERS } });
 
@@ -53,6 +55,7 @@ sw.addEventListener('install', () => {
   void sw.skipWaiting();
 });
 sw.addEventListener('activate', (e) => e.waitUntil(sw.clients.claim()));
+sw.addEventListener('message', (e) => e.waitUntil(router.register(e.source, e.data)));
 sw.addEventListener('fetch', (e) => {
   if (own(e.request.url) === null) return; // another origin, outside the scope, or a nested preview site with its own worker: not ours
   const req = virtualRequestOf(e.request.url, sw.registration.scope); // directly under this scope only (issue #73)

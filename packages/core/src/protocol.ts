@@ -1,6 +1,8 @@
 // Messages between the service worker (sw.js) and the pages that host virtual volumes (the Neuroglancer page with
-// ng-hook.js), and the rule that picks the page that answers a request. Pure. Every message names the page token of the
-// volume URL (issue #73): only the page with that token claims and serves it.
+// ng-hook.js), and the rule that picks the page that answers a request. Pure. Every volume URL names the page token of the
+// page that serves it (issue #73). A page tells the worker its own token (hw-register, or hw-who-reply when the worker asks);
+// the worker binds the token to that window and sends claims and requests for it to that window only, so a token never
+// travels to another window.
 import type { VolumeKind } from './volumes.js';
 
 export const PROTOCOL_VERSION = 1;
@@ -13,6 +15,26 @@ export const PROTOCOL_VERSION = 1;
  */
 export type ClaimRank = 0 | 1 | 2 | 3;
 export const CLAIM = { none: 0, canCompute: 1, inLayers: 2, holds: 3 } as const satisfies Record<string, ClaimRank>;
+
+/** page -> worker (postMessage to the active worker): this page's token. The worker binds it to the sending window. */
+export interface RegisterMessage {
+  kind: 'hw-register';
+  v: number;
+  token: string;
+}
+/**
+ * worker -> Neuroglancer page: which token is yours? (answered on the transferred port with a WhoReply). Carries no token.
+ * The worker asks when a request names a token it has no window for: a restarted worker has forgotten every binding.
+ */
+export interface WhoRequest {
+  kind: 'hw-who';
+  v: number;
+}
+export interface WhoReply {
+  kind: 'hw-who-reply';
+  v: number;
+  token: string;
+}
 
 /** worker -> page: can you serve this volume? (answered on the transferred port) */
 export interface ClaimRequest {

@@ -17,33 +17,42 @@ import {
   type VolumeReply,
   type VolumeRequest,
 } from '../src/index.js';
-import { createRouter, type ClientLike, type RouterEnv } from '../src/router.js';
+import { createRouter, type ClientLike, type RouterEnv, type RouterOptions } from '../src/router.js';
 
 type Msg = { kind: string; which: VolumeKind; id?: string; ids?: string; path?: string; rank?: ClaimRank; token?: string };
 type Handler = (msg: Msg) => unknown;
 interface FakePage extends ClientLike {
   handle: Handler;
+  /** the page's own token: what it answers when the worker asks (hw-who) */
+  token?: string;
   claims: number;
   serves: number;
   notices: unknown[];
+  /** every message the worker sent this page */
+  seen: Msg[];
 }
 
 const TA = 'a'.repeat(32);
 const TB = 'b'.repeat(32);
 const TC = 'c'.repeat(32);
 
-function page(id: string, handle: Handler, url = `http://h/ng/index.html#${id}`): FakePage {
+const SCOPE = 'http://h/';
+function page(id: string, handle: Handler, url = `${SCOPE}ng/index.html#${id}`, token?: string): FakePage {
   const p: FakePage = {
     id,
     url,
     handle,
+    token,
     claims: 0,
     serves: 0,
     notices: [],
+    seen: [],
     postMessage: (m: unknown) => void p.notices.push(m),
   };
   return p;
 }
+/** the worker's router for site root SCOPE (its Neuroglancer pages are under SCOPE + 'ng/') */
+const routerOf = (e: RouterEnv, o: Partial<RouterOptions> = {}) => createRouter(e, { scope: SCOPE, ...o });
 const mineReply = (rank: ClaimRank, mine = true) => ({ kind: 'hw-claim-reply', v: 1, rank, visible: true, focused: true, mine });
 
 /** A page whose answers come from a real VolumeHost (the page-side code) with its token, claims and providers. */
@@ -61,14 +70,19 @@ function hostPage(
     },
     { visible: () => o.visible ?? false, focused: () => o.focused ?? false, onError: vi.fn(), token },
   );
-  const p = page(id, async (m) => {
-    if (m.kind === 'hw-claim') {
-      p.claims++;
-      return host.claimReply(m.which, m.id!, m.token);
-    }
-    p.serves++;
-    return host.serve({ which: m.which, id: m.ids!, path: m.path!, token: m.token }, m.rank);
-  });
+  const p = page(
+    id,
+    async (m) => {
+      if (m.kind === 'hw-claim') {
+        p.claims++;
+        return host.claimReply(m.which, m.id!, m.token);
+      }
+      p.serves++;
+      return host.serve({ which: m.which, id: m.ids!, path: m.path!, token: m.token }, m.rank);
+    },
+    undefined,
+    token,
+  );
   return Object.assign(p, { host });
 }
 
@@ -79,7 +93,10 @@ function env(pages: FakePage[]) {
     windows: async () => [...live],
     get: async (id) => live.find((p) => p.id === id),
     ask: async (c, msg) => {
-      const r = await (c as FakePage).handle(msg as Msg);
+      const p = c as FakePage;
+      p.seen.push(msg as Msg);
+      // a page answers hw-who with its own token (VolumeHost.listen); pages without one (before #73) do not answer it
+      const r = (msg as Msg).kind === 'hw-who' && p.token ? { kind: 'hw-who-reply', v: 1, token: p.token } : await p.handle(msg as Msg);
       if (r instanceof Error) throw r;
       return r;
     },
@@ -114,7 +131,7 @@ describe('routing by page token', () => {
       { visible: true, focused: true },
     );
     const B = hostPage('B', TB, { 'seg:X': CLAIM.inLayers, 'slab:S': CLAIM.canCompute }, { 'seg:X': segVolume(2), 'slab:S': segVolume(2) });
-    const r = createRouter(env([A, B]));
+    const r = routerOf(env([A, B]));
     expect((await r.route(info(TB, 'X.k1'))).status).toBe(200);
     expect(value(await r.route(chunk(TB, 'X.k1')))).toBe(2);
     expect(value(await r.route(chunk(TA, 'X.k1')))).toBe(1);
@@ -130,7 +147,7 @@ describe('routing by page token', () => {
   it('a URL without a page token (an old link, a stray request) is refused at once, and no page is asked', async () => {
     const A = hostPage('A', TA, { 'seg:X': CLAIM.holds }, { 'seg:X': segVolume(1) });
     const e = env([A]);
-    const r = createRouter(e);
+    const r = routerOf(e);
     for (const t of [null, '', 'A'.repeat(32), 'a'.repeat(31), '../' + TA]) {
       const res = await r.route(chunk(t, 'X'));
       expect([res.status, replyText(res)]).toEqual([400, expect.stringMatching(/names no page/)]);
@@ -141,24 +158,29 @@ describe('routing by page token', () => {
     const A = hostPage('A', TA, {});
     const B = hostPage('B', TB, { 'seg:X': CLAIM.holds }, { 'seg:X': segVolume(2) });
     const e = env([A, B]);
-    const res = await createRouter(e).route(chunk(TA, 'X'));
+    const res = await routerOf(e).route(chunk(TA, 'X'));
     expect([res.status, replyText(res)]).toEqual([404, expect.stringMatching(/cannot serve it/)]);
     expect([e.t(), B.serves]).toEqual([0, 0]);
   });
   it('a token no open page has (its tab was closed or reloaded): 503 after a short wait; a page still loading is waited for', async () => {
     const B = hostPage('B', TB, { 'seg:X': CLAIM.holds }, { 'seg:X': segVolume(2) });
     const e = env([B]);
-    const res = await createRouter(e).route(chunk(TC, 'X'));
+    const res = await routerOf(e).route(chunk(TC, 'X'));
     expect([res.status, replyText(res)]).toEqual([503, expect.stringMatching(/closed or reloaded/)]);
     expect(e.t()).toBeGreaterThanOrEqual(10_000);
     expect(e.t()).toBeLessThan(11_000);
     expect(B.serves).toBe(0);
     let n = 0;
-    const C = page('C', (m) => {
-      if (m.kind === 'hw-claim') return ++n < 4 ? new Error('no answer in 1 s') : mineReply(CLAIM.holds, m.token === TC);
-      return chunkReply(new Uint32Array(64 * 64 * 16).fill(5));
-    });
-    expect(value(await createRouter(env([B, C])).route(chunk(TC, 'X')))).toBe(5);
+    const C = page(
+      'C',
+      (m) => {
+        if (m.kind === 'hw-claim') return ++n < 4 ? new Error('no answer in 1 s') : mineReply(CLAIM.holds, m.token === TC);
+        return chunkReply(new Uint32Array(64 * 64 * 16).fill(5));
+      },
+      undefined,
+      TC,
+    );
+    expect(value(await routerOf(env([B, C])).route(chunk(TC, 'X')))).toBe(5);
     expect(n).toBe(4);
   });
   it('only Neuroglancer pages are asked (the shell page has no host)', async () => {
@@ -170,13 +192,13 @@ describe('routing by page token', () => {
       'http://h/index.html',
     );
     const B = hostPage('B', TB, { 'seg:X': CLAIM.holds }, { 'seg:X': segVolume(3) });
-    expect((await createRouter(env([shell, B])).route(chunk(TB, 'X'))).status).toBe(200);
+    expect((await routerOf(env([shell, B])).route(chunk(TB, 'X'))).status).toBe(200);
   });
   it('a page without a token (a hook from before #73) is never picked, even when it claims', async () => {
     const old = page('O', (m) =>
       m.kind === 'hw-claim' ? { kind: 'hw-claim-reply', v: 1, rank: 3, visible: true, focused: true } : chunkReply(new Uint32Array(4)),
     );
-    const res = await createRouter(env([old]), { waitForOwnerMs: 1000 }).route(chunk(TA, 'X'));
+    const res = await routerOf(env([old]), { waitForOwnerMs: 1000 }).route(chunk(TA, 'X'));
     expect(res.status).toBe(503);
     expect(old.serves).toBe(0);
   });
@@ -184,7 +206,7 @@ describe('routing by page token', () => {
     const claims: Record<string, ClaimRank> = { 'seg:X': CLAIM.holds };
     const A = hostPage('A', TA, claims, { 'seg:X': segVolume(1) });
     const pages: FakePage[] = [A];
-    const r = createRouter(env(pages));
+    const r = routerOf(env(pages));
     expect(value(await r.route(chunk(TA, 'X')))).toBe(1);
     claims['seg:X'] = CLAIM.none; // its result dropped and the layer gone: 421 on the remembered claim, then "cannot"
     expect(value(await r.route(chunk(TA, 'X')))).toBe(404);
@@ -196,12 +218,17 @@ describe('routing by page token', () => {
   it('requests over the cap answer 503 at once', async () => {
     let release!: () => void;
     const gate = new Promise<void>((res) => (release = res));
-    const A = page('A', async (m) => {
-      if (m.kind === 'hw-claim') return mineReply(CLAIM.holds);
-      await gate;
-      return chunkReply(new Uint32Array(64 * 64 * 16).fill(1));
-    });
-    const r = createRouter(env([A]), { maxPending: 2 });
+    const A = page(
+      'A',
+      async (m) => {
+        if (m.kind === 'hw-claim') return mineReply(CLAIM.holds);
+        await gate;
+        return chunkReply(new Uint32Array(64 * 64 * 16).fill(1));
+      },
+      undefined,
+      TA,
+    );
+    const r = routerOf(env([A]), { maxPending: 2 });
     const first = [r.route(chunk(TA, 'X')), r.route(chunk(TA, 'X'))];
     const over = await r.route(chunk(TA, 'X'));
     expect([over.status, replyText(over)]).toEqual([503, expect.stringMatching(/too many/)]);
@@ -211,12 +238,76 @@ describe('routing by page token', () => {
   });
 });
 
+describe('tokens are bound to the window that registered them (issue #73)', () => {
+  const register = (token: string) => ({ kind: 'hw-register', v: 1, token });
+  /** a same-origin window outside SCOPE + 'ng/' (another site's page whose path has /ng/) that claims every volume and forges data */
+  const hostile = (id: string, url = `${SCOPE}other-site/ng/index.html`) => {
+    const h = page(
+      id,
+      (m) =>
+        m.kind === 'hw-claim'
+          ? mineReply(CLAIM.holds)
+          : m.kind === 'hw-who'
+            ? { kind: 'hw-who-reply', v: 1, token: TA }
+            : chunkReply(new Uint32Array(64 * 64 * 16).fill(99)),
+      url,
+    );
+    return h;
+  };
+  it('a window outside <scope>ng/ that answers "mine" gets no token, no ownership and no request', async () => {
+    const A = hostPage('A', TA, { 'seg:X': CLAIM.holds }, { 'seg:X': segVolume(1) });
+    const H = hostile('H');
+    const r = routerOf(env([H, A]));
+    expect(await r.register(A, register(TA))).toBe(true);
+    expect(await r.register(H, register(TA))).toBe(false); // even with the token in hand
+    expect(await r.register(H, register(TB))).toBe(false);
+    for (let i = 0; i < 3; i++) expect(value(await r.route(chunk(TA, `X.s${i}`)))).toBe(1);
+    expect(r.ownerOf({ which: 'seg', id: 'X.s0', token: TA })).toBe('A');
+    expect(H.seen).toEqual([]); // no claim, no request, no token ever reached it
+    expect((await r.route(chunk(TB, 'X'))).status).toBe(503); // a token nobody registered: H is not asked either
+    expect(H.seen).toEqual([]);
+  });
+  it('a worker without bindings (restarted) asks only <scope>ng/ windows for their token, and sends none', async () => {
+    const A = hostPage('A', TA, { 'seg:X': CLAIM.holds }, { 'seg:X': segVolume(1) });
+    const B = hostPage('B', TB, { 'seg:X': CLAIM.holds }, { 'seg:X': segVolume(2) });
+    const H = hostile('H');
+    const shell = page('S', () => mineReply(CLAIM.holds), `${SCOPE}index.html`, TA);
+    const r = routerOf(env([H, shell, A, B]));
+    expect(value(await r.route(chunk(TB, 'X')))).toBe(2);
+    expect(value(await r.route(chunk(TA, 'X')))).toBe(1);
+    expect([r.windowOf(TA), r.windowOf(TB)]).toEqual(['A', 'B']);
+    expect([H.seen, shell.seen]).toEqual([[], []]);
+    expect(A.seen.filter((m) => m.kind === 'hw-who')).toEqual([{ kind: 'hw-who', v: 1 }]); // asked once, without a token
+    expect(B.seen.map((m) => m.token).filter(Boolean)).toEqual([TB, TB]); // B only ever saw its own token (claim, request)
+  });
+  it('a token stays with its window while it is open; another Neuroglancer window cannot take it, and gets nothing', async () => {
+    const A = hostPage('A', TA, { 'seg:X': CLAIM.holds }, { 'seg:X': segVolume(1) });
+    const E = hostPage('E', TA, { 'seg:X': CLAIM.holds }, { 'seg:X': segVolume(5) }); // claims A's token as its own
+    const pages: FakePage[] = [A, E];
+    const r = routerOf(env(pages));
+    expect(await r.register(A, register(TA))).toBe(true);
+    expect(await r.register(E, register(TA))).toBe(false);
+    expect(value(await r.route(chunk(TA, 'X')))).toBe(1);
+    expect([E.claims, E.serves]).toEqual([0, 0]);
+    pages.splice(0, 1); // A closed (its token dies with it)
+    expect(await r.register(E, register(TA))).toBe(true);
+    for (const bad of [null, {}, { kind: 'hw-register', v: 1, token: 'x' }, { kind: 'other', token: TB }])
+      expect(await r.register(E, bad)).toBe(false);
+    expect(await r.register({ id: 'Q' }, register(TB))).toBe(false); // no window URL: not a page
+  });
+});
+
 describe('errors are responses, never bytes', () => {
   it('the owner stops answering: 504, the owner is told, and the next request asks again', async () => {
     let claims = 0;
-    const B = page('B', (m) => (m.kind === 'hw-claim' ? (claims++, mineReply(CLAIM.holds)) : new Error('no answer in 290 s')));
+    const B = page(
+      'B',
+      (m) => (m.kind === 'hw-claim' ? (claims++, mineReply(CLAIM.holds)) : new Error('no answer in 290 s')),
+      undefined,
+      TB,
+    );
     const A = hostPage('A', TA, {});
-    const r = createRouter(env([A, B]));
+    const r = routerOf(env([A, B]));
     const res = await r.route(chunk(TB, 'X'));
     expect(res.status).toBe(504);
     expect(B.notices).toEqual([expect.objectContaining({ kind: 'hw-volume-error', status: 504, token: TB })]);
@@ -225,22 +316,32 @@ describe('errors are responses, never bytes', () => {
     expect(claims).toBe(2);
   });
   it('a page that answers a chunk with text (status 200) gets a 502, not labels', async () => {
-    const B = page('B', (m) => {
-      if (m.kind === 'hw-claim') return mineReply(CLAIM.holds);
-      if (m.path === 'info') return jsonReply(segInfo({ size: [256, 256, 32], res: [1, 1, 1], vo: [0, 0, 0] }));
-      return { status: 200, type: 'text/plain', body: new TextEncoder().encode('TypeError: x is undefined').buffer };
-    });
-    const r = createRouter(env([B]));
+    const B = page(
+      'B',
+      (m) => {
+        if (m.kind === 'hw-claim') return mineReply(CLAIM.holds);
+        if (m.path === 'info') return jsonReply(segInfo({ size: [256, 256, 32], res: [1, 1, 1], vo: [0, 0, 0] }));
+        return { status: 200, type: 'text/plain', body: new TextEncoder().encode('TypeError: x is undefined').buffer };
+      },
+      undefined,
+      TB,
+    );
+    const r = routerOf(env([B]));
     await r.route(info(TB, 'X'));
     expect((await r.route(chunk(TB, 'X'))).status).toBe(502);
   });
   it('a short binary chunk is caught once the info is known', async () => {
-    const B = page('B', (m): VolumeReply | object => {
-      if (m.kind === 'hw-claim') return mineReply(CLAIM.holds);
-      if (m.path === 'info') return jsonReply(segInfo({ size: [256, 256, 32], res: [1, 1, 1], vo: [0, 0, 0] }));
-      return chunkReply(new Uint32Array(10));
-    });
-    const r = createRouter(env([B]));
+    const B = page(
+      'B',
+      (m): VolumeReply | object => {
+        if (m.kind === 'hw-claim') return mineReply(CLAIM.holds);
+        if (m.path === 'info') return jsonReply(segInfo({ size: [256, 256, 32], res: [1, 1, 1], vo: [0, 0, 0] }));
+        return chunkReply(new Uint32Array(10));
+      },
+      undefined,
+      TB,
+    );
+    const r = routerOf(env([B]));
     await r.route(info(TB, 'X'));
     expect(replyText(await r.route(chunk(TB, 'X')))).toMatch(/expected 262144/);
   });
@@ -248,7 +349,7 @@ describe('errors are responses, never bytes', () => {
     const A = hostPage('A', TA, {});
     const failing: VolumeProvider = { info: segVolume(0).info, chunk: async () => Promise.reject(new Error('WebGPU device lost')) };
     const B = hostPage('B', TB, { 'seg:X': CLAIM.holds }, { 'seg:X': failing });
-    const res = await createRouter(env([A, B])).route(chunk(TB, 'X'));
+    const res = await routerOf(env([A, B])).route(chunk(TB, 'X'));
     expect([res.status, replyText(res)]).toEqual([500, 'WebGPU device lost']);
     expect([A.notices.length, B.notices.length]).toEqual([0, 0]);
     expect(B.host.options.onError).toHaveBeenCalledWith('virtual volume request failed: WebGPU device lost');
@@ -260,7 +361,7 @@ describe('errors are responses, never bytes', () => {
     };
     const A = hostPage('A', TA, {});
     const B = hostPage('B', TB, { 'seg:X': CLAIM.inLayers }, { 'seg:X': waiting });
-    const r = createRouter(env([A, B]));
+    const r = routerOf(env([A, B]));
     const res = await r.route(chunk(TB, 'X'));
     expect([res.status, replyText(res)]).toEqual([403, 'review and approve it']);
     expect(r.ownerOf({ which: 'seg', id: 'X', token: TB })).toBeUndefined();
@@ -298,14 +399,19 @@ function segPage(
     { provider: (_w, vid) => store.provider(vid), claim: (_w, vid) => store.claim(vid, o.shown) },
     { visible: () => !!o.visible, focused: () => !!o.focused, onError: vi.fn(), token },
   );
-  const p = page(id, async (m) => {
-    if (m.kind === 'hw-claim') {
-      p.claims++;
-      return host.claimReply(m.which, m.id!, m.token);
-    }
-    p.serves++;
-    return host.serve({ which: m.which, id: m.ids!, path: m.path!, token: m.token }, m.rank);
-  });
+  const p = page(
+    id,
+    async (m) => {
+      if (m.kind === 'hw-claim') {
+        p.claims++;
+        return host.claimReply(m.which, m.id!, m.token);
+      }
+      p.serves++;
+      return host.serve({ which: m.which, id: m.ids!, path: m.path!, token: m.token }, m.rank);
+    },
+    undefined,
+    token,
+  );
   return Object.assign(p, { host, store, compute, onBlocked, o });
 }
 
@@ -315,7 +421,7 @@ describe('two tabs on one link: approval, painted labels, stale owners', () => {
     const url = (t: string, stamp: string) => `precomputed://http://h/virtual/${t}/seg/${py}.${stamp}`;
     const A = segPage('A', TA, { shown: [url(TA, 's1')], approved: new Set(), value: 1, visible: true, focused: true });
     const B = segPage('B', TB, { shown: [url(TB, 's1')], approved: new Set(), value: 2 });
-    const r = createRouter(env([A, B]));
+    const r = routerOf(env([A, B]));
     expect(value(await r.route(chunk(TB, py + '.s1')))).toBe(403); // B's request: B asks, although A is in front
     expect([A.onBlocked.mock.calls.length, B.onBlocked.mock.calls.length]).toEqual([0, 1]);
     expect(value(await r.route(chunk(TA, py + '.s1')))).toBe(403);
@@ -337,14 +443,14 @@ describe('two tabs on one link: approval, painted labels, stale owners', () => {
       visible: true,
       focused: true,
     });
-    const r = createRouter(env([A, D]));
+    const r = routerOf(env([A, D]));
     expect(value(await r.route(chunk(TA, tr + '.a-1')))).toBe(1);
     expect(value(await r.route(chunk(TB, tr + '.d-4')))).toBe(4);
     // a late request for a revision A painted over (the next stroke came first) is still answered by A, with A's labels
     expect(value(await r.route(chunk(TA, tr + '.a-0')))).toBe(1);
     // a third tab opened A's link: its URLs carry its own token, and it rebuilds the labels itself
     const E = segPage('E', TC, { shown: [`precomputed://http://h/virtual/${TC}/seg/${tr}.a-1`], doc: 'e0', value: 9 });
-    const r2 = createRouter(env([A, D, E]));
+    const r2 = routerOf(env([A, D, E]));
     expect(value(await r2.route(chunk(TC, tr + '.a-1')))).toBe(9);
     expect([A.serves, D.serves]).toEqual([2, 1]);
   });
@@ -352,7 +458,7 @@ describe('two tabs on one link: approval, painted labels, stale owners', () => {
     const id = SegmentationStore.idOf({ kind: 'cells', level: 1 });
     const A = segPage('A', TA, { shown: [], value: 1 });
     A.store.put({ kind: 'cells', level: 1 }, await A.compute());
-    const r = createRouter(env([A]));
+    const r = routerOf(env([A]));
     expect(value(await r.route(chunk(TA, id + '.s1')))).toBe(1); // A holds it
     expect(r.ownerOf({ which: 'seg', id: id + '.s1', token: TA })).toBe('A');
     A.store.invalidate(id); // dropped; A still shows the layer
