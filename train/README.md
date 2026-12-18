@@ -345,3 +345,8 @@ python scripts/task_heads_figures.py "$RUN_DIR" --out figs/   # per-level figure
 `eval.json` adds, per held-out split, `tasks`: agreement with the rule per head and level, the heads' output on
 views where the rule gives no target, and contrast and scale consistency. Model card:
 `docs/models/cards/unet3d_tasks.md`.
+
+`scripts/slab_context_train_check.py --store DIR --out FILE` checks the region rules' choices (polarity, gates,
+no high-pass) on the store's train acquisitions alone and never opens a held-out file (the card's split hygiene
+section). A run record whose `git_commit` was rebased away keeps its code as `code.patch` and `CODE.json`
+(`python scripts/run_code.py make|check docs/models/runs/<run>`; `check` rebuilds the code and compares git tree ids).
