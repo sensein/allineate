@@ -1,5 +1,5 @@
 """Montages of tissue (bg/gray/white) and layers on real crops fed the display image (for visual calibration)."""
-import json, sys, numpy as np, torch
+import json, os, sys, numpy as np, torch
 import matplotlib; matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from hwseg.exposure import display
@@ -7,7 +7,8 @@ from hwseg.model import WiredTransformer
 from hwseg.programs import layers, tissue
 
 out = sys.argv[1]; kb = float(sys.argv[2]); kg = float(sys.argv[3]); lv = int(sys.argv[4]) if len(sys.argv) > 4 else 4
-bank = np.load("/orcd/scratch/bcs/002/satra/hwseg-tmp/fable/bank.npz"); meta = [m for m in json.load(open("/orcd/scratch/bcs/002/satra/hwseg-tmp/fable/bank.json")) if m["level"] == lv]
+W = os.environ.get("HWSEG_WORK") or sys.exit("set HWSEG_WORK to your scratch directory: this script reads $HWSEG_WORK/fable/bank.{npz,json}")
+bank = np.load(f"{W}/fable/bank.npz"); meta = [m for m in json.load(open(f"{W}/fable/bank.json")) if m["level"] == lv]
 T = WiredTransformer(tissue(kappa_bg=kb, kappa_gm=kg), torch.float32); Ly = WiredTransformer(layers(kappa_bg=kb, kappa_gm=kg), torch.float32)
 def slab(prog, u, sp):
     """Crop z to +-(sum of head z-radii in voxels) around the centre plane, as the viewer does."""

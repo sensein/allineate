@@ -7,6 +7,7 @@
 """
 import argparse
 import json
+import os
 
 import numpy as np
 import torch
@@ -16,11 +17,15 @@ from hwseg.model import Program, WiredTransformer
 
 ap = argparse.ArgumentParser()
 ap.add_argument("mode"); ap.add_argument("weights")
-ap.add_argument("--bank", default="/orcd/scratch/bcs/002/satra/hwseg-tmp/fable/bank")
+ap.add_argument("--bank", default=None, help="crop bank prefix (.npz + .json); default $HWSEG_WORK/fable/bank")
 ap.add_argument("--levels", default="0,2,4"); ap.add_argument("--stains", default="YO,NN,LEC")
 ap.add_argument("--kind", default="balls"); ap.add_argument("--level", type=int, default=0)
 ap.add_argument("--out", default="seg"); ap.add_argument("--sizes", default="")
 a = ap.parse_args()
+if a.bank is None:   # the pilot's crop banks live in the work directory (pilot/README.md)
+    if not os.environ.get("HWSEG_WORK"):
+        ap.error("set HWSEG_WORK to your scratch directory (the default bank is $HWSEG_WORK/fable/bank) or pass --bank PATH")
+    a.bank = os.path.join(os.environ["HWSEG_WORK"], "fable", "bank")
 prog = Program.from_json(open(a.weights).read()); model = WiredTransformer(prog, torch.float32, fast=True)
 bank = np.load(a.bank + ".npz"); meta = json.load(open(a.bank + ".json"))
 levels = [int(x) for x in a.levels.split(",")]

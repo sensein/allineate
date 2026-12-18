@@ -1,9 +1,9 @@
 #!/bin/bash
 # usage: run_vessels_iter.sh TAG [quick]
 set -eo pipefail
-R=/orcd/scratch/bcs/002/satra/hwseg-tmp/run_py.sh
+. "$(dirname "$0")/work.sh"
 W=pilot/fable
-O=/orcd/scratch/bcs/002/satra/hwseg-tmp/fable/out/$1
+O=$F/out/$1
 mkdir -p $O
 $R $W/make_vessels.py $W/fable_vessels.json
 cp $W/fable_vessels.json $O/fable_vessels_$1.json
