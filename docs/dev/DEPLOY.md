@@ -35,8 +35,15 @@ one the `build` job of the same run built and the `e2e` job tested: the line
 `<sha256>  site artifact (github-pages/artifact.tar)` is the same in the three jobs' logs.
 
 Neuroglancer is built once per run, in `build`. A cache (`build/ng-dist`, key `ng-dist-build-job-<commit>-<hash of the
-build script>`) can skip the build; only the `build` job reads or writes it. The key differs from the one the `e2e` job
-used to write, so a cache written by a test job is never published. `tests/test_ci_workflows.py` checks this structure.
+build script and scripts/neuroglancer/>`) can skip the build, but only in pull request runs, whose site is tested and
+never deployed. A run on `main` (push or Run workflow, the only runs that deploy) does not restore it and builds
+Neuroglancer afresh: every job of a run on `main` holds a token that can write cache entries, and the key is
+predictable, so a cache entry could have been written by any of them, including third-party code in a read-only job.
+The fresh build is then saved under the key for pull request runs to restore. Only the `build` job reads or writes the
+cache. `tests/test_ci_workflows.py` checks this structure.
+
+A run on `main` is never cancelled once started (`cancel-in-progress` is false there), so a newer push cannot stop a
+deploy halfway; it waits for the running one. In a pull request a newer push still cancels the older run.
 
 The artifact is kept for one day (the `upload-pages-artifact` default). Re-running only a failed `e2e` or `deploy` job
 later than that fails; re-run all jobs instead.
