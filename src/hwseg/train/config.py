@@ -131,6 +131,7 @@ COMPAT_DEFAULTS = {"data": {"dense": [], "norm": "view", "nuclei_stains": ["YO",
                    "loss": {"head_weights": {}, "dice": True, "source_weights": {}}}
 COMPAT_DEFAULTS["data"]["label_subset"] = DEFAULTS["data"]["label_subset"]        # issue #14
 OPTIONAL_SECTIONS = ("ssl", "init")           # issue #14: left out of the hash at their defaults, as COMPAT_DEFAULTS
+COMPAT_DEFAULTS["ssl"] = {"norm_target": False}  # issue #14: ssl-mae-v1 predates the key (unstandardized target)
 UNHASHED_KEYS["data"] = (*UNHASHED_KEYS["data"], "target_cache")
 COMPAT_DEFAULTS["data"]["intensity_units"] = "normalized"           # review of PR #47 (issue #12)
 COMPAT_DEFAULTS["model"] = {"norm": "instance"}
