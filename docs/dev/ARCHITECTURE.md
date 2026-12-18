@@ -174,6 +174,10 @@ How the hook uses it:
   restores, and in continuous mode it made writing a result look like a view change (another run of the same view, at
   times with the position reset to the centre of the data). `core.onViewSettled` reads the state in the notification, so
   the hook does not use it to read the view.
+- **The registry gate**: the menu, runs from the view and regenerations all use the checked registry (`loadRegistry`:
+  the schema checks). If it cannot be loaded or fails its checks, the menu offers no model, Detect is disabled, the panel
+  says why, and runs of registry models fail with that message (Python code from a link still runs); the raw
+  `registry.json` is never used instead.
 - **Regeneration from a link**: `SegmentationStore.compute` submits the parameters to the `link` lane (after a run from
   the view) and calls the same `runtime.run`. A link made by the pilot has no `tile` and regenerates on box-aligned tiles
   sized by the pilot's rule within the 1 GiB tile buffer guard (below): the pilot's tiles wherever that guard does not bind

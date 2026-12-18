@@ -112,13 +112,16 @@ if (FRAMED) say('this page is inside a page of another site, which can cover and
 
 const HERE = (p) => new URL(p, import.meta.url).href;                     // the page is /ng/index.html; models live next to this module
 const index = await (await fetch(HERE('models/index.json'))).json(), programs = {};
-// The registry decides how every model runs (backend, task, components): runs and regenerations dispatch on it. If the checked
-// registry cannot be loaded, the raw file is used; without either, nothing can run.
-let REG = { models: [] };
+// The registry decides how every model runs (backend, task, components): the menu, runs and regenerations all come from the
+// checked registry only (loadRegistry: schema and acceptance-gate checks). If it cannot be loaded or fails its checks, no
+// registry model can run and the panel says why; the raw registry.json is never used instead, as it skips those checks.
+let REG = { models: [] }, REG_ERROR = null;
 try { REG = await loadRegistry(HERE('models/')); } catch (e) {
-  say('model registry unavailable: ' + e.message);
-  try { REG = await (await fetch(HERE('models/registry.json'))).json(); } catch (e2) { /* runs fail with "not in the model registry" */ }
+  REG_ERROR = 'model registry unavailable, no model can run: ' + e.message;
+  say(REG_ERROR);
 }
+window.__hwNg.registryError = REG_ERROR;
+const needRegistry = () => { if (REG_ERROR) throw new Error(REG_ERROR); };
 // The runtime runs the backends in a module Web Worker (demo/runtime-worker.js; the page stays responsive) or, where a worker
 // cannot run them, on the page. Python code reads the view through the page's Python bridge, so its backend lives here.
 // The execution provider of the reference models can be forced with ?ndep= (nd/nd-seg.js reads it in the worker).
@@ -138,7 +141,8 @@ try {
     if (m.status === 'stable') sel_.add(o); else if (m.status === 'experimental') grp.append(o); else { o.hidden = true; o.dataset.retired = '1'; sel_.add(o); }
   }
   if (grp.children.length) sel_.append(grp);
-  const first = [...sel_.options].find((o) => !o.hidden && !(o.parentElement && o.parentElement.hidden)); if (first) sel_.value = first.value;
+  if (REG_ERROR) { const o = new Option('no models: the model registry failed its checks', ''); o.disabled = true; sel_.add(o); sel_.value = ''; document.getElementById('hw-run').disabled = true; }
+  const first = [...sel_.options].find((o) => !o.hidden && !o.disabled && !(o.parentElement && o.parentElement.hidden)); if (first) sel_.value = first.value;
   document.getElementById('hw-exp').onchange = (ev) => { grp.hidden = !ev.target.checked; document.getElementById('hw-expwarn').hidden = !ev.target.checked; };
 } catch (e) { say('model menu unavailable: ' + e.message + ' (models can still be run by name)'); }
 // a registry key that is not in the select (retired, or named by a script) gets a hidden option of its own
@@ -279,6 +283,7 @@ window.__hwNg.approvePy = async (id) => {                                       
 // description run by the same runtime (packages/runtime: the registry picks the backend; no per-model code here). Regenerations
 // queue in the runtime's 'link' lane, after a run from the view.
 function computeSeg(P) {
+  if (P.kind !== 'py' && REG_ERROR) return Promise.reject(new Error(REG_ERROR));   // Python code needs no registry entry
   return runtime.scheduler.submit((ctx) => runtime.run(P, { signal: ctx.signal, say, onProgress: (p) => ctx.progress(p) }),
     { lane: 'link', priority: 1, label: `regenerate ${P.kind}` }).promise;
 }
@@ -301,6 +306,7 @@ const LINE_SHADER = 'void main() { setColor(defaultColor()); setLineWidth(1.5); 
 let refInfo = { ep: {} };
 function applyResult(specs, rec) { rebaseView(); applyHwLayers(specs, rec); }   // our own layer write is not a view change
 async function detect(ctx) {
+  needRegistry();
   const { signal } = ctx, key = $('hw-m').value, entry = REG.models.find((m) => m.id === key);
   if (!entry) throw new Error(`model '${key}' is not in the model registry`);
   const ref = REF_BACKENDS.has(entry.backend), gpu = !!(device && device.gpu);
@@ -446,4 +452,4 @@ window.__hwNg.setSegAlpha = setSegAlpha; window.__hwNg.getSegAlpha = () => segAl
 window.__hwNg.setDepth = (n) => { $('hw-nz').value = String(n); };
 window.__hwNg.diamUm = 10; window.__hwNg.setDiam = (um) => { window.__hwNg.diamUm = +um || 10; };   // declared object diameter for the reference models
 window.__hwNg.setAuto = (on, key) => { if (key) $('hw-m').value = ensureOption(key); $('hw-auto').checked = !!on; if (on) run(); };
-window.__hwNg.ready = true; say('ready'); started();
+window.__hwNg.ready = true; say(REG_ERROR || 'ready'); started();
