@@ -14,7 +14,7 @@
 
 /** @typedef {[bytes: number, sha256: string]} Pin */
 /**
- * @typedef {{ name: string, version: string, license: string, source: string, files: Record<string, Pin>,
+ * @typedef {{ name: string, version: string, license: string, licenseFile?: string, source: string, files: Record<string, Pin>,
  *   upstreamLock?: Pin, lock?: { info: object, packages: Record<string, { file_name: string, sha256: string, depends: string[] }> } }} Runtime
  */
 
@@ -26,6 +26,8 @@ export const PYODIDE = {
   name: 'pyodide',
   version: '314.0.8',
   license: 'MPL-2.0 (Pyodide); numpy and scipy: BSD-3-Clause; the license files are inside each wheel',
+  /** the license text, committed in demo/vendor/ and served next to the files as LICENSE (the npm package ships none) */
+  licenseFile: 'LICENSE-pyodide',
   source: 'https://github.com/pyodide/pyodide/releases/tag/314.0.8',
   /** @type {Record<string, Pin>} */
   files: {
@@ -79,6 +81,7 @@ export const ORT = {
   name: 'onnxruntime-web',
   version: '1.29.0',
   license: 'MIT (Copyright (c) Microsoft Corporation; the notice is at the top of ort.webgpu.min.mjs)',
+  licenseFile: 'LICENSE-onnxruntime-web',
   source: 'https://www.npmjs.com/package/onnxruntime-web/v/1.29.0',
   /** @type {Record<string, Pin>} */
   files: {

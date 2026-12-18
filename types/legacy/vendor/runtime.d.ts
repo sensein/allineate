@@ -22,6 +22,8 @@ export interface Runtime {
   name: string;
   version: string;
   license: string;
+  /** the license text, a file committed in demo/vendor/; scripts/vendor_runtime.mjs serves it as LICENSE next to the files */
+  licenseFile?: string;
   source: string;
   files: Record<string, Pin>;
   /** Pyodide: the release's pyodide-lock.json (checked, not served) */
