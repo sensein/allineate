@@ -39,6 +39,16 @@ const NO_CODE_FROM_STRINGS_TYPED = { ...NO_CODE_FROM_STRINGS, '@typescript-eslin
  */
 const HTML_SINKS = ['innerHTML', 'outerHTML', 'insertAdjacentHTML'];
 const SINK_MESSAGE = 'HTML string sink: build elements with DOM methods and textContent (security review F9, #74).';
+const SINK_NAME = `/^(${HTML_SINKS.join('|')})$/`;
+/** What no-restricted-properties misses: a sink named in a string or an object key, and write() on any document. */
+const SINK_SYNTAX = [
+  `Literal[value=${SINK_NAME}]`, // Reflect.set(el, 'innerHTML', s)
+  `Property > Identifier.key[name=${SINK_NAME}]`, // Object.assign(el, { innerHTML: s })
+  "MemberExpression[property.name='writeln']",
+  "MemberExpression[property.name='write'][object.name=/[dD]oc/]", // doc.write(s), iframeDoc.write(s)
+  "MemberExpression[property.name='write'][object.property.name=/[dD]oc/]", // window.document.write(s), f.contentDocument.write(s)
+  'MemberExpression[computed=true][property.value=/^write(ln)?$/]', // x['write'](s)
+];
 const NO_HTML_FROM_STRINGS = {
   'no-restricted-properties': [
     'error',
@@ -49,6 +59,7 @@ const NO_HTML_FROM_STRINGS = {
     })),
     ...HTML_SINKS.map((property) => ({ property, message: SINK_MESSAGE })),
   ],
+  'no-restricted-syntax': ['error', ...SINK_SYNTAX.map((selector) => ({ selector, message: SINK_MESSAGE }))],
 };
 
 export default tseslint.config(

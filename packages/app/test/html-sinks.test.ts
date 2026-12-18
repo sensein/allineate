@@ -1,6 +1,8 @@
 // No HTML string sinks in the page (security review F9, issue #74). Status lines, layer names, Python output and, later, peer
 // names and messages reach the page's panels; written through innerHTML they would be parsed as markup. The packages are
-// covered by an ESLint rule (eslint.config.js); the pilot modules in demo/ are not linted yet, so this test scans them.
+// covered by ESLint rules (eslint.config.js); the pilot modules in demo/ are not linted yet, so this test scans them. The scan
+// is a line regex, so it is strict on purpose: the sink names may not appear in a page source at all (a property, a bracket, a
+// string or a comment; say "HTML string sink" in prose), and no write() or writeln() call is allowed on any receiver.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,7 +10,7 @@ import { ESLint } from 'eslint';
 import { describe, expect, it } from 'vitest';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
-const SINK = /\.\s*(innerHTML|outerHTML|insertAdjacentHTML)\b|\bdocument\s*\.\s*write(ln)?\s*\(/;
+const SINK = /\b(innerHTML|outerHTML|insertAdjacentHTML)\b|\.\s*write(ln)?\s*\(|\[\s*(['"`])write(ln)?\3\s*\]/;
 /**
  * Lines allowed to keep a sink, as '<file>: <trimmed line>' -> why. Keep it short and justified: static markup only, never
  * text from a file, a link, Python, a model or another person. Empty: every sink in demo/ was replaced.
@@ -53,9 +55,32 @@ describe('HTML string sinks', () => {
       'document.write(s)',
       'document.writeln(s)',
       'a. innerHTML=b',
+      // any spelling that reaches the property (review of #91)
+      "el['innerHTML'] = s",
+      'el["outerHTML"]',
+      "el[`insertAdjacentHTML`]('beforeend', s)",
+      'el?.innerHTML',
+      "Reflect.set(el, 'innerHTML', s)",
+      'Object.assign(el, { innerHTML: s })',
+      // write() through any name for the document (review of #91)
+      'doc.write(s)',
+      'window.document.write(s)',
+      'frame.contentDocument.writeln(s)',
+      'el.ownerDocument?.write(s)',
+      'd . write (s)',
+      "document['write'](s)",
+      'd["writeln"](s)',
     ])
       expect(SINK.test(s), s).toBe(true);
-    for (const s of ['el.textContent = s', 'el.replaceChildren()', "const innerHTMLish = 'x'", 'doc.writeFile(s)'])
+    for (const s of [
+      'el.textContent = s',
+      'el.replaceChildren()',
+      "const innerHTMLish = 'x'",
+      'doc.writeFile(s)',
+      'stream.writable',
+      "const mode = 'write'",
+      '// rewrite the label (s)',
+    ])
       expect(SINK.test(s), s).toBe(false);
   });
 
@@ -67,9 +92,19 @@ describe('HTML string sinks', () => {
       'console.log(e.outerHTML);',
       "document.write('z');",
       "e.textContent = '<b>x</b>';",
+      "e['innerHTML'] = 'a';",
+      "Reflect.set(e, 'outerHTML', 'b');",
+      "Object.assign(e, { innerHTML: 'c' });",
+      "window.document.write('d');",
+      "const doc = document; doc.writeln('e');",
+      "const f = document.createElement('iframe'); f.contentDocument?.write('g');",
+      "document['write']('h');",
+      'const writer = new WritableStream().getWriter(); void writer.write(1);',
       '',
     ].join('\n');
     const [r] = await new ESLint({ cwd: ROOT }).lintText(code, { filePath: path.join(ROOT, 'packages/app/src/probe.ts') });
-    expect(r!.messages.filter((m) => m.ruleId === 'no-restricted-properties').map((m) => m.line)).toEqual([2, 3, 4, 5]);
+    const lines = (rule: string) => [...new Set(r!.messages.filter((m) => m.ruleId === rule).map((m) => m.line))];
+    expect(lines('no-restricted-properties')).toEqual([2, 3, 4, 5, 7, 13]);
+    expect(lines('no-restricted-syntax')).toEqual([5, 7, 8, 9, 10, 11, 12, 13]);
   });
 });
