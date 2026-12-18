@@ -11,7 +11,9 @@ import {
   FeatherAssembler,
   SyntheticVolume,
   acquisitionStats,
+  CancelledError,
   checkBytes,
+  checkSpec,
   chooseProviders,
   cropLow,
   decodeInstances,
@@ -25,6 +27,7 @@ import {
   paddedShape,
   percentilesSorted,
   RawVolume,
+  readCapped,
   describeJob,
   planJob,
   planTiles,
@@ -480,5 +483,124 @@ describe('OnnxBackend (tiny network, onnxruntime-web WASM in node)', () => {
     const r = await new OnnxBackend(g).prepare(resolveJob(params({ precision: 'fp16' }), reg()));
     expect(r.info).toMatchObject({ precision: 'fp32', requested: 'fp16', weights: { sha256: TINY.sha256 } });
     expect(r.info!.precisionNote).toMatch(/shader-f16/);
+  });
+});
+
+describe('onnx review fixes (#58): spec checks, capped and cancellable weight downloads', () => {
+  const registry = JSON.parse(fs.readFileSync(new URL('../../../demo/models/registry.json', import.meta.url), 'utf8')) as RegistryLike;
+  const spec = (o: Record<string, unknown> = {}) => ({ ...(entry().onnx as Record<string, unknown>), ...o });
+
+  it('checkSpec wants whole, bounded tiles and decode channels that index the outputs', () => {
+    for (const m of registry.models.filter((x) => x.backend === 'onnx')) expect(() => checkSpec(m.onnx, m.id)).not.toThrow();
+    expect(() => checkSpec(spec())).not.toThrow();
+    const bad: [Record<string, unknown>, RegExp][] = [
+      [{ tile: { core: 40.5, halo: 8 } }, /whole core/],
+      [{ tile: { core: 40, halo: -1 } }, /whole core/],
+      [{ tile: { core: 1000, halo: 100 } }, /core \+ 2 halo <= 1024/],
+      [{ tile: { core: '96', halo: 16 } }, /whole core/],
+      [{ multiple: [4, 16, 1.5] }, /three integers/],
+      [{ z_context: 1e6 }, /z_context/],
+      [{ px_per_voxel: 0 }, /px_per_voxel/],
+      [{ norm: 'zscore' }, /onnx\.norm/],
+      [{ outputs: [] }, /outputs/],
+      [{ decode: { kind: 'threshold', channel: 1 } }, /decode\.channel must index onnx\.outputs \(0-0\), not 1/],
+      [{ decode: { kind: 'threshold', threshold: Number.NaN } }, /decode\.threshold must be a finite number/],
+      [{ decode: { kind: 'instances' } }, /decode\.dist must index onnx\.outputs \(0-0\), not 1/],
+      [{ outputs: ['p', 'd'], decode: { kind: 'instances', prob: 1, dist: 1 } }, /different outputs/],
+      [{ outputs: ['p', 'd'], decode: { kind: 'instances', min_volume_um3: -5 } }, /min_volume_um3/],
+      [{ decode: { kind: 'watershed' } }, /decode\.kind/],
+    ];
+    for (const [o, re] of bad) expect(() => checkSpec(spec(o), 'm'), JSON.stringify(o)).toThrow(re);
+    expect(() => checkSpec(spec({ outputs: ['p', 'd'], decode: { kind: 'instances' } }))).not.toThrow();
+  });
+
+  it('readCapped refuses a body larger than the limit: by its Content-Length before reading, or as it streams', async () => {
+    const bytes = new Uint8Array(1000).map((_, i) => i % 251);
+    expect(await readCapped(new Response(bytes), 1000)).toEqual(bytes);
+    let pulled = 0;
+    let cancelled = false;
+    const endless = () =>
+      new ReadableStream<Uint8Array>({
+        pull(c) {
+          pulled++;
+          c.enqueue(new Uint8Array(256));
+        },
+        cancel() {
+          cancelled = true;
+        },
+      });
+    await expect(readCapped(new Response(endless()), 1000)).rejects.toThrow(/larger than 1000 bytes \(at least 1024\): refused/);
+    expect(cancelled).toBe(true);
+    expect(pulled).toBeLessThan(8);
+    pulled = 0;
+    const declared = new Response(endless(), { headers: { 'content-length': '5000000000' } });
+    await expect(readCapped(declared, 1000)).rejects.toThrow(/Content-Length 5000000000/);
+    expect(pulled).toBeLessThanOrEqual(1); // the stream's first pull starts on construction; nothing is read
+    const noBody = { headers: new Headers(), body: null, arrayBuffer: async () => new ArrayBuffer(2000) };
+    await expect(readCapped(noBody, 1000)).rejects.toThrow(/larger than 1000 bytes \(2000\)/);
+  });
+
+  it("limits a download to the registry's size, and refuses a larger file at that location", async () => {
+    const asked: number[] = [];
+    const big = new Uint8Array(TINY.bytes + 4096);
+    const h = host({
+      fetchBytes: async (_url, o) => {
+        asked.push(o.maxBytes);
+        return readCapped(new Response(big), o.maxBytes);
+      },
+    });
+    await expect(new OnnxBackend(h).prepare(resolveJob(params(), reg()))).rejects.toThrow(
+      new RegExp(`weights not available at .*tiny3d\\.onnx \\(larger than ${TINY.bytes} bytes \\(at least`),
+    );
+    expect(asked).toEqual([TINY.bytes]);
+    const noSize = entry({}, [{ name: 'tiny3d.onnx', precision: 'fp32', sha256: TINY.sha256 }]);
+    const h2 = host();
+    const seen: number[] = [];
+    const inner = h2.fetchBytes;
+    h2.fetchBytes = (url, o) => (seen.push(o.maxBytes), inner(url, o));
+    await new OnnxBackend(h2).prepare(resolveJob(params(), reg(noSize)));
+    expect(seen).toEqual([2 ** 30]);
+  });
+
+  it('a cancelled run stops waiting for its weights; the download stops once no run waits for it, and starts again later', async () => {
+    const signals: AbortSignal[] = [];
+    let release: (() => void) | null = null;
+    const h = host();
+    const real = h.fetchBytes;
+    h.fetchBytes = (url, o) => {
+      signals.push(o.signal!);
+      return new Promise((resolve, reject) => {
+        o.signal!.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true });
+        release = () => resolve(real(url, o));
+      });
+    };
+    const b = new OnnxBackend(h);
+    const job = resolveJob(params(), reg());
+    // two runs wait for the same download; cancelling one leaves the download running for the other
+    const a = new AbortController();
+    const c = new AbortController();
+    const pa = b.session(job, 'fp32', { signal: a.signal });
+    const pc = b.session(job, 'fp32', { signal: c.signal });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(signals).toHaveLength(1);
+    a.abort(new CancelledError('the view moved'));
+    await expect(pa).rejects.toThrow(/the view moved/);
+    expect(signals[0]!.aborted).toBe(false);
+    // the last one cancels too: the download is stopped
+    c.abort(new CancelledError('superseded'));
+    await expect(pc).rejects.toBeInstanceOf(CancelledError);
+    expect(signals[0]!.aborted).toBe(true);
+    // a later run fetches again and gets its session
+    const pd = b.session(job, 'fp32', {});
+    await new Promise((r) => setTimeout(r, 20));
+    expect(signals).toHaveLength(2);
+    expect(signals[1]!.aborted).toBe(false);
+    release!();
+    expect((await pd).sha256).toBe(TINY.sha256);
+    // once loaded, a cancelled run does not touch the shared session
+    const e = new AbortController();
+    e.abort(new CancelledError('gone'));
+    expect((await b.session(job, 'fp32', { signal: e.signal })).sha256).toBe(TINY.sha256);
+    b.dispose();
   });
 });
