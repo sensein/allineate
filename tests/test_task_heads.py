@@ -470,3 +470,92 @@ def test_train_with_all_task_heads_end_to_end(lbank, tmp_path):
     ra = json.loads((rdir / "eval.json").read_text())["splits"]["heldout_slab"]["tasks"]["rule_agreement"]
     assert {"tissue_sulci/tissue", "cortex_wm/wm", "depth"} <= set(ra)
     assert all("mae" in v for v in ra["depth"]["per_level"].values())
+
+
+# ------------------------------------------------------------------ split hygiene and run code (review of PR #60)
+
+def _script(name):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / f"{name}.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_train_check_reads_train_acquisitions_only_and_finds_the_extent_gap():
+    tc = _script("slab_context_train_check")
+    index = {"acquisitions": {"a|YO|1|t": {"split": "train"}, "b|NN|2|t": {"split": "heldout_slab"},
+                              "c|LEC|3|t": {"split": "heldout_subject"}, "d|YO|4|t": {"split": "train"}}}
+    assert tc.train_keys(index) == ["a|YO|1|t", "d|YO|4|t"]
+    thr, lo, hi = tc.gap_threshold([6.1, 6.4, 19.0, 25.0, 65.2])
+    assert (lo, hi) == (6.4, 19.0) and lo < thr < hi and thr == pytest.approx((6.4 * 19.0) ** 0.5)
+    with pytest.raises(ValueError):
+        tc.gap_threshold([10.0])
+
+
+def test_run_code_rebuilds_a_commit_that_was_rebased_away(tmp_path, monkeypatch):
+    import json
+    import shutil
+    import subprocess
+    if not shutil.which("git"):
+        pytest.skip("git not available")
+    rc = _script("run_code")
+    for k, v in (("GIT_AUTHOR_NAME", "t"), ("GIT_AUTHOR_EMAIL", "t@example.org"), ("GIT_COMMITTER_NAME", "t"),
+                 ("GIT_COMMITTER_EMAIL", "t@example.org")):
+        monkeypatch.setenv(k, v)
+    repo = tmp_path / "repo"
+    (repo / "src").mkdir(parents=True)
+    (repo / "train").mkdir()
+    (repo / "docs").mkdir()
+
+    def g(*a):
+        return subprocess.run(["git", *a], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+    g("init", "-q", "-b", "main")
+    (repo / "src" / "a.py").write_text("x = 1\n")
+    (repo / "src" / "gone.py").write_text("old\n")
+    (repo / "train" / "c.yaml").write_text("steps: 3\n")
+    g("add", "-A")
+    g("commit", "-q", "-m", "base")
+    base = g("rev-parse", "HEAD")
+    g("checkout", "-q", "-b", "work")
+    (repo / "src" / "a.py").write_text("x = 2\n")
+    (repo / "src" / "gone.py").unlink()
+    (repo / "scripts").mkdir()
+    (repo / "scripts" / "s.py").write_bytes(b"\x00\x01binary\n")
+    g("add", "-A")
+    g("commit", "-q", "-m", "run")
+    run = g("rev-parse", "HEAD")
+    rec = repo / "docs" / "rec"
+    rec.mkdir()
+    info = rc.make(rec, run, base, cwd=repo)
+    assert info["run_commit"] == run and info["trees"]["src"] == g("rev-parse", f"{run}:src")
+    g("checkout", "-q", "main")
+    g("branch", "-q", "-D", "work")                      # the run commit is no longer on any branch
+    g("reflog", "expire", "--expire=now", "--all")
+    g("gc", "-q", "--prune=now")
+    with pytest.raises(subprocess.CalledProcessError):
+        g("cat-file", "-e", run)
+    assert rc.check(rec, cwd=repo) == []
+    bad = json.loads((rec / "CODE.json").read_text())
+    bad["trees"]["train"] = "0" * 40
+    (rec / "CODE.json").write_text(json.dumps(bad))
+    assert rc.check(rec, cwd=repo) == ["train"]
+    (rec / "code.patch").write_bytes((rec / "code.patch").read_bytes() + b"\n")
+    assert rc.check(rec, cwd=repo) == ["code.patch (sha256 differs from CODE.json)"]
+
+
+@pytest.mark.parametrize("run", ["unet3d-tasks-a100", "unet3d-tasks-rtx-12k"])
+def test_recorded_runs_carry_their_code(run):
+    """The two recorded runs' commits were rebased away: their code is a commit on main plus code.patch, checked by
+    tree ids (scripts/run_code.py check) when the clone has that commit."""
+    import hashlib
+    import json
+    import subprocess
+    rec = ROOT / "docs/models/runs" / run
+    info = json.loads((rec / "CODE.json").read_text())
+    assert info["run_commit"] == json.loads((rec / "run.json").read_text())["git_commit"]
+    assert hashlib.sha256((rec / "code.patch").read_bytes()).hexdigest() == info["patch_sha256"]
+    have = subprocess.run(["git", "cat-file", "-e", f"{info['base']}^{{commit}}"], cwd=ROOT, capture_output=True)
+    if have.returncode != 0:
+        pytest.skip(f"base commit {info['base'][:12]} not in this clone (shallow)")
+    assert _script("run_code").check(rec, cwd=ROOT) == []
