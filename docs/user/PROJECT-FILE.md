@@ -101,7 +101,8 @@ security-review branch):
   login-flow schemes, `python://`, local-network addresses, malformed or out-of-range run parameters and oversized
   lists are left out (the log names them); layers from other sites and custom shaders load only if you agree. At most
   3 segmentation layers are recomputed without asking; more, model weights to download, or many traced outlines are
-  asked about first.
+  asked about first. Up to 20 traced outlines are redrawn without asking, and drawing them first downloads Pyodide and
+  numpy (tens of MB from the jsDelivr CDN).
 - Before sharing, check what the save summary lists. Turn off code and names if they should not travel.
 
 ## Not done yet

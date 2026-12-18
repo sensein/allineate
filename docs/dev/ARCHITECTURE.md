@@ -304,6 +304,12 @@ loads, `sanitizeState(state, ctx)` (`packages/core/src/sanitize.ts`, pure) decid
   (layers, sources, URL and name lengths, annotations per layer and per view, points per annotation, segments, shader
   length and controls, Python code length). Memory and download settings of the state (`gpuMemoryLimit`,
   `systemMemoryLimit`, `concurrentDownloads`) are dropped.
+- **Dropped or kept within limits** (the layer still loads, the change is noted): top-level and layer keys that are not
+  Neuroglancer's own for that layer type (`TOP_KEYS`, `LAYER_KEYS`, from Neuroglancer's source at the pinned commit), and
+  some of its own: `selectedStateServer` (where "share" would upload the state), the legacy `mesh`, `skeletons` and
+  layer-level `transform` keys (they add data sources the rules above would not see) and voxel editing. Render settings
+  stay within `RENDER_LIMITS` (volume-rendering depth samples at most 2048, render scales at least 1/4 screen pixel), so
+  a link cannot stall the GPU. Segment-color and skeleton shaders count as custom shaders.
 
 Where it runs:
 
@@ -317,7 +323,16 @@ Where it runs:
 - **A link opened directly in Neuroglancer** (`ng/index.html#!...`): Neuroglancer restores the state before any of our
   code runs, so the hook cleans it afterwards, once it has opened the image source (it leaves out what the app page
   would refuse or ask about, run boxes checked against that volume, and says so). A source on another host may already
-  have been asked for once by then. Share app links (`index.html#s=...`).
+  have been asked for once by then, and a state stored at a URL (`#!https://...`) has been fetched from that URL. From
+  then on every whole-state restore on that page is checked first (a state Neuroglancer was still loading from a URL,
+  its state editor). Share app links (`index.html#s=...`).
+- **A changed hash, on every Neuroglancer page** (the app's frame and a page opened directly): Neuroglancer restores a
+  new `#!{...}` at once, and a page that opened ours (`window.open`) can set one at any time. `demo/ng-early.js`, the
+  first script of `ng/index.html` (put before Neuroglancer's by `scripts/assemble_pages.sh`), keeps the change from
+  Neuroglancer: window listeners run in the order they were added, so its listener runs first and stops the event. The
+  hook restores the new state only once it is checked like a link opened directly; nothing in it is contacted before
+  that. A state stored at a URL is not fetched, and `#!+{...}` changes only what it names. Until the hook is ready, the
+  latest hash waits.
 - **Peers** (#24, not built yet): `sanitizePeerState()` is the entry point, with the same rules as links, and Python
   runs are refused outright (code from a peer never runs).
 
@@ -327,12 +342,15 @@ downloads reference-model weights (unless this page already ran that model), and
 to 20 outlines and 8M bounding-box voxels (drawing loads Python). The rest answers 403 and waits: the hook lists it in
 `window.__hwNg.pendingRuns`, the app page asks once per layer (`watchRunConsent`), and "Regenerate segmentations" asks
 for all. Python runs keep their own review. Runs the page computed itself or the person approved always start. A failed
-outline redraw is tried again at most 3 times.
+outline redraw is tried again at most 3 times. Redrawing outlines loads Python first: a link with up to 20 traced
+outlines makes the page download Pyodide and numpy (tens of MB, from the jsDelivr CDN, which sees the person's IP
+address) without asking. Over 20, the prompt says that drawing loads Python.
 
 Memory (security review L2): one 1 GB chunk cache for all open zarrs (each strip's cache could reach 700 MB before).
 
-Tests: `packages/core/test/sanitize.test.ts`, `budget.test.ts`, `packages/annotate/test/project.test.ts` (a project's
-view passes; tampered layers are refused or asked about); e2e `demo/test/state_guard_test.mjs`.
+Tests: `packages/core/test/sanitize.test.ts` (also: run parameters as every earlier version of the page wrote them
+still pass), `budget.test.ts`, `viewer.test.ts` (the restore guard and `ng-early.js`), `packages/annotate/test/project.test.ts` (a
+project's view passes; tampered layers are refused or asked about); e2e `demo/test/state_guard_test.mjs`.
 
 ## What stays as it is
 
@@ -344,8 +362,9 @@ view passes; tampered layers are refused or asked about); e2e `demo/test/state_g
   below) and injects `<script type="module" src="../ng-hook.js">` into `ng/index.html` (and, since #73,
   `<script src="../ng-token.js">` before Neuroglancer's own scripts: `scripts/inject_ng_scripts.py` puts it right after
   the opening `<head ...>` tag and the policy `<meta>` elements that lead it, finds the tag with an HTML parser and fails
-  the assembly if there is none; `scripts/check_ng_index.mjs` then fails the assembly unless it is there once, as a
-  classic script, before Neuroglancer's first script).
+  the assembly if there is none; since #69, `<script src="../ng-early.js">` before Neuroglancer's first script too;
+  `scripts/check_ng_index.mjs` then fails the assembly unless each is there once, as a classic script, before
+  Neuroglancer's first script).
 - **Service worker**: `demo/sw.js` (generated from `core/src/sw.ts`) is served from the site root and answers
   `virtual/<token>/...` requests by asking the Neuroglancer page with that token; its scope is unchanged. Old shared
   `virtual/seg/<b64>` links are pointed at the opening page's token when they load (#73).
