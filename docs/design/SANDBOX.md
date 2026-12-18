@@ -199,9 +199,11 @@ shell (index.html, site origin)
 | `sandbox/py-worker.js` | each worker | Loads Pyodide (section 8), runs `ng_prelude.py`, installs `self.__hwPy` (the three calls as messages, section 6), runs code on `run`. |
 | `SandboxHost` | the Neuroglancer page: the hook today, the `pyodide` backend of `packages/runtime` later (#4) | Creates the frame, owns the port, answers `read`, `segmentation` and `annotations` with the existing page code after the checks of section 6, enforces time limits, reports status. |
 
-The sandbox frame belongs to the Neuroglancer page because that page owns what the calls need: the viewer, the layer
-list, the image source and the `SegmentationStore` that regenerates link layers (#3). The shell's Python panel keeps
-calling `__hwNg.runPython(code)`; the hook forwards to the sandbox.
+The diagram puts the sandbox frame in the Neuroglancer page, because that page owns what the calls need: the viewer, the
+layer list, the image source and the `SegmentationStore` that regenerates link layers (#3). The shell's Python panel keeps
+calling `__hwNg.runPython(code)`; the hook forwards to the sandbox. Whether the frame can live there is not settled: the
+Neuroglancer page's policy from #71 (PR #92) admits no frame. The other place is the shell. Section 9.1 gives both; the
+maintainers pick one before step 1 (Q11).
 
 ### 5.2 Handshake
 
@@ -403,6 +405,24 @@ Notes, each checked in the spike unless marked:
   `Content-Security-Policy: sandbox allow-scripts` header to that file on repeat visits (not checked: whether the service
   worker sees the frame's navigation request at all).
 
+### 9.1 The page that holds the frame (open, Q11)
+
+The policies of #71 (PR #92, `packages/core/src/csp.ts`; `docs/dev/ARCHITECTURE.md`, "Open choice: where the Python
+sandbox frame goes") give the Neuroglancer page `default-src 'none'` and no `frame-src`, so that page refuses
+`sandbox/py.html`; the shell's policy has `frame-src 'self'`, which admits it. There are two ways, and this design does
+not pick one. The maintainers pick before step 1 of section 15, and #92's text and this section say the same thing.
+
+- **(a) The frame lives in the Neuroglancer page**, next to the viewer and the data it reads, as Python does today
+  (section 5.1). The Neuroglancer page's policy then gets a `frame-src`. CSP cannot name a path relative to the page, so
+  it is either `'self'` (any page of the origin; on a shared origin such as a custom domain, also the other sites served
+  there) or the deployed host with the path, `https://<host>/<base>/sandbox/py.html`, written into the policy when the
+  site is assembled.
+- **(b) The frame lives in the shell**, whose `frame-src 'self'` already admits it: no policy change, but the shell has
+  to relay every request and reply between the Neuroglancer page and the sandbox (two frames apart), and the sandbox no
+  longer sits next to the viewer. The checks of section 6 stay in the Neuroglancer page, which answers the calls.
+
+Until the choice is made, the policies stay as #92 has them: the Neuroglancer page admits no frame.
+
 ## 10. Stop button, time limit and restarts
 
 - **Stop.** The page posts `stop`; the frame calls `worker.terminate()` and answers `stopped`. Without an answer within one
@@ -476,7 +496,9 @@ Notes, each checked in the spike unless marked:
 ## 14. Feasibility spike
 
 Throwaway code kept outside the repository: a Playwright driver, a test page that plays the host, the frame and the worker
-(about 720 lines). It ran as batch jobs on a Linux server (8 cores), in headless Chromium 131.0.6778.33 (Playwright
+(about 720 lines). The numbers in this section are a one-time snapshot: the spike code is not committed, so they cannot
+be re-run from the repository, and nobody has re-run them since. The tests of section 16 are what will check the design
+once it is built. It ran as batch jobs on a Linux server (8 cores), in headless Chromium 131.0.6778.33 (Playwright
 1.49.1, the version the repository pins). Three final runs passed every check (158, 158 and 213 checks; the third added the
 P2 scenario). The tables show the third run, with the range over all three where they differ. A separate run tried the
 ways of starting a worker (section 14.3). Firefox and WebKit were not tested (section 14.7).
@@ -641,6 +663,7 @@ during the benchmark (430-515 ms) came from the page building the synthetic volu
 - Whether our service worker sees the frame's navigation request (section 9, last note).
 - The tracing tool in a worker (section 5.4).
 - Slow networks: all downloads came from jsDelivr over a fast link.
+- Several large workers at once (section 10, "Memory").
 
 ## 15. Migration plan
 
@@ -649,9 +672,9 @@ Each step is one PR that leaves the site working. The demos, the self-test and `
 
 | Step | What lands | Who sees a difference |
 |---|---|---|
-| 0. Prerequisites | #67 (review panel, whose text step 2 changes), #69 (`sanitizeState()`), #74 (sandbox strings reach the DOM only as text). For P2 only: #70's repo-pinned lock and core-file hashes. | nobody |
+| 0. Prerequisites | #67 (review panel, whose text step 2 changes), #69 (`sanitizeState()`), #74 (sandbox strings reach the DOM only as text). Q11 answered: where the frame lives (section 9.1), and, for (a), the Neuroglancer page's policy in #71 given its `frame-src`. For P2 only: #70's repo-pinned lock and core-file hashes. | nobody |
 | 1. The sandbox behind a flag | `demo/sandbox/py.html` (the `<meta>` CSP of section 9 and one script tag); the frame and worker scripts and `SandboxHost`, written in `packages/runtime/src/sandbox/` and built into `demo/sandbox/` and `demo/` by `scripts/build.mjs` like the other migrated modules (the worker script as a classic script, because it is loaded with `importScripts`); the protocol types and the checks of section 6 as plain functions with Vitest tests. The hook sends Python to the sandbox when the page URL has `?pysandbox=1`, and runs it in the page as today otherwise. P1 file loading. | testers who add the flag |
-| 2. On by default, for all code | The flag goes away, with no way to turn the sandbox off (an off switch in storage could be planted by any page on the shared origin, M2). The approval text in the review panel, the README and the user guide change in the same PR (section 11, R11). | everyone: a Stop button, a page that never freezes; code that used `js.document` or `js.viewer` gets the error of section 11 |
+| 2. On by default, for all code | Only once the end-to-end tests of section 16 pass in Firefox and WebKit as well as Chromium (Q8). The flag goes away, with no way to turn the sandbox off (an off switch in storage could be planted by any page on the shared origin, M2). The approval text of the #67 review panel, the README and the user guide change in the same PR, so in the same release (section 11, R11): the panel must not promise the old rights or the new limits before the code matches. | everyone: a Stop button, a page that never freezes. What people lose: `js.*` access to the page (code that used `js.document` or `js.viewer` gets the error of section 11), installs from PyPI (`micropip`), and the variables of a run that was stopped |
 | 3. Tracing moves out of the page | The `trace` worker and the custom-fill path (section 5.4). Pyodide is no longer loaded in the Neuroglancer page at all: the `<script>` tag, `pyBlock`, `pyQ` and `window.__hwPy` are removed from `demo/ng-hook.js`, so nothing in the page can run Python any more. | nobody, except that the first stroke after load waits for the `trace` worker (prewarmed when the tracing tool opens) |
 | 4. P2 file loading | The page fetches and checks every Pyodide file (section 8); the frame's `connect-src` becomes `'none'`. Together with #70, and with #71's test that reads the policies of the frame and the pages. | nobody |
 | 5. Later | The fill moves to TypeScript and label export to the label writer of #22 (both wanted by #24); the `trace` worker goes away. | nobody |
@@ -709,11 +732,12 @@ other than the sandbox's own path (or `'self'`), `blob:` (P2), the pinned Pyodid
 |---|---|---|
 | Q1 | Does the person's own code move into the sandbox too? | Yes, one code path (section 5.3). |
 | Q2 | One worker per approved link or project file, at about 43 MB each plus data, or one shared worker for all approved code? | One per review, at most two alive, idle ones ended after 5 minutes. |
-| Q3 | Which capabilities beyond `read`, `segmentation` and `annotations`? For example the view's position, the layer list, other layers' data, setting the view. | None in v1. Each later one gets a row in section 6 with its checks. |
-| Q4 | Which of Pyodide's own packages may sandboxed code load: all of the pinned lock, or an allowlist (numpy, scipy, scikit-image, ...)? | An allowlist for link and project code; the whole lock for the person's own code. |
+| Q3 | Which capabilities beyond `read`, `segmentation` and `annotations`? For example the view's position, the layer list, other layers' data, setting the view. | None in v1. Each later one gets a row in section 6 with its checks. This conflicts with the "Figures" of #54's workbench, which needs a figure or image message out of the sandbox (and matplotlib, Q4): either v1 adds that message, or Figures waits for a later version. |
+| Q4 | Which of Pyodide's own packages may sandboxed code load: all of the pinned lock, or an allowlist (numpy, scipy, scikit-image, ...)? | An allowlist for link and project code; the whole lock for the person's own code. #54's Figures needs matplotlib, which an allowlist for link code would have to name. |
 | Q5 | Should the person's own code be able to install from PyPI (`micropip`)? | Not in v1. If wanted later: only for the `own` worker, only after a prompt that names the package, through the page (P2), never for link or project code. |
 | Q6 | Time limits: 60 s for a regeneration, none for the person's runs? | As proposed, with "keep waiting". |
 | Q7 | Ship P1 first and P2 with #70, or wait and ship P2 directly? | P1 first: it already moves code off the page and closes H1's worst parts; P2 closes the network. |
-| Q8 | Firefox and Safari: the spike ran Chromium only. | Run the e2e test of section 16 in Firefox and WebKit before step 2; if a browser cannot start the worker, it gets no Python (section 12), never Python in the page. |
+| Q8 | Firefox and Safari: the spike ran Chromium only. | Step 2 waits for it: the e2e test of section 16 passes in Firefox and WebKit first (section 15). If a browser cannot start the worker, it gets no Python (section 12), never Python in the page. |
 | Q9 | Process isolation: in Chromium the sandboxed frame stays in the page's process (section 14.6). Is that enough, or do we want option B's separate site for its own process? | Enough for now: the threats here are web-level. Revisit if the threat model grows to Spectre-class attacks. |
 | Q10 | The exact words of the panel and the review panel (section 11). | Review together with #67's panel. |
+| Q11 | Where does the frame live: (a) in the Neuroglancer page, whose policy then gets a `frame-src` (`'self'`, or the host and path written at assembly), or (b) in the shell, whose `frame-src 'self'` admits it, with the shell relaying every call (section 9.1)? | No proposal here: the maintainers pick before step 1. #92's CSP documentation states the same two options. |
