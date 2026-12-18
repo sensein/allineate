@@ -2,8 +2,9 @@
 
 - actions/checkout stores the job's token in .git/config unless `persist-credentials: false` is set, and every later step
   (npm install scripts included) can then read it. No checkout keeps it.
-- Building Neuroglancer runs `npm ci` with install scripts, i.e. third-party code. Only the `build` job does that, with a
-  read-only token and no secrets. It uploads the assembled site as the `github-pages` artifact.
+- Building Neuroglancer runs third-party code (its build tools and dependencies; `npm ci --ignore-scripts` keeps their
+  install scripts from running, test_ci_pins.py). Only the `build` job does that, with a read-only token and no secrets.
+  It uploads the assembled site as the `github-pages` artifact.
 - e2e tests that artifact and deploy publishes it with actions/deploy-pages (`pages: write`, `id-token: write`, the
   `github-pages` environment). Deploy checks nothing out and runs no repository code, npm or build, so no job that runs
   third-party code holds a write token, and the deployed site is the one this run built and tested.
@@ -102,7 +103,7 @@ def test_only_the_deploy_job_holds_pages_or_id_token_write():
 
 
 def test_no_job_that_runs_third_party_code_holds_a_write_token():
-    """npm ci with install scripts, the Neuroglancer build, Playwright: none of it may run next to a write token."""
+    """npm installs, the Neuroglancer build, Playwright: none of it may run next to a write token."""
     wf = _load(CI)
     builders = []
     for job_id, job in wf["jobs"].items():
@@ -142,10 +143,13 @@ def test_a_run_on_main_builds_neuroglancer_afresh():
     assert restore["if"] == "github.ref != 'refs/heads/main'", restore.get("if")
     assert restore["id"] == "ngcache" and save["if"] == "steps.ngcache.outputs.cache-hit != 'true'", (restore, save)
     assert restore["with"] == save["with"], "the save writes the key the restore reads"
-    build = [s for s in steps if "build_neuroglancer.sh" in str(s.get("run", ""))]
+    build = [s for s in steps if str(s.get("run", "")).strip() == "bash scripts/build_neuroglancer.sh"]
     assert len(build) == 1 and build[0]["if"] == "steps.ngcache.outputs.cache-hit != 'true'", build
-    # in order: restore, build, save, then the assembly that puts the build in the site
-    order = [steps.index(restore), steps.index(build[0]), steps.index(save)]
+    # the fetch of the pinned source, whose lock file the key covers, runs on main too (the save step needs the key)
+    fetch = [s for s in steps if s.get("id") == "ngsrc"]
+    assert len(fetch) == 1 and "if" not in fetch[0], fetch
+    # in order: fetch, restore, build, save, then the assembly that puts the build in the site
+    order = [steps.index(fetch[0]), steps.index(restore), steps.index(build[0]), steps.index(save)]
     assembly = [i for i, s in enumerate(steps) if "assemble_pages.sh" in str(s.get("run", ""))]
     assert order == sorted(order) and assembly and assembly[0] > order[-1], (order, assembly)
 

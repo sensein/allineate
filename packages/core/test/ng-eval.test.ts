@@ -169,9 +169,9 @@ describe('the patched Neuroglancer build', () => {
       expect(sh, cmd).toContain(cmd);
       return sh.indexOf(cmd);
     };
-    expect(at('apply "$ANNOTATION_PATCH"')).toBeLessThan(at('npm ci --no-audit'));
-    expect(at('apply "$PATCH"')).toBeLessThan(at('npm ci --no-audit'));
-    expect(at('apply --check "$DEPS_PATCH"')).toBeGreaterThan(at('npm ci --no-audit'));
+    expect(at('apply "$ANNOTATION_PATCH"')).toBeLessThan(at('npm ci --ignore-scripts'));
+    expect(at('apply "$PATCH"')).toBeLessThan(at('npm ci --ignore-scripts'));
+    expect(at('apply --check "$DEPS_PATCH"')).toBeGreaterThan(at('npm ci --ignore-scripts'));
     const test = at('node "$ROOT/scripts/neuroglancer/no_eval_test.mjs" "$SRC"');
     expect(test).toBeGreaterThan(at('apply "$DEPS_PATCH"'));
     expect(test).toBeLessThan(at('npm run build -- --output "$OUT"'));
