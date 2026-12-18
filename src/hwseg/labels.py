@@ -80,8 +80,9 @@ LIMITS = {
 _DTYPE_BYTES = {"uint8": 1, "uint16": 2, "uint32": 4}
 
 
-def _int_list(x, n: int) -> bool:
-    """A list of ``n`` positive integers."""
+def positive_ints(x, n: int) -> bool:
+    """A list of ``n`` positive integers: JSON integers only, so not ``10.0`` (equal to ``10`` in Python, but the caps
+    count it as nothing) nor ``true``. Shapes and chunk shapes of label arrays must be these (issue #77)."""
     return isinstance(x, list) and len(x) == n and all(isinstance(v, int) and not isinstance(v, bool) and v > 0
                                                        for v in x)
 
@@ -91,7 +92,7 @@ def chunk_nbytes(a: dict, key: str) -> int:
     for a key outside the chunk grid or a malformed array (validation reports those)."""
     shape, ch = a.get("shape"), a.get("chunks")
     parts = key.split(".") if isinstance(key, str) else []
-    if not (_int_list(shape, len(parts)) and _int_list(ch, len(parts)) and all(p.isdigit() for p in parts)):
+    if not (positive_ints(shape, len(parts)) and positive_ints(ch, len(parts)) and all(p.isdigit() for p in parts)):
         return 0
     n = _DTYPE_BYTES.get(a.get("dtype"), 4)
     for i, p in enumerate(parts):
@@ -102,7 +103,7 @@ def chunk_nbytes(a: dict, key: str) -> int:
 def _array_caps(a: Any, where: str, lim: dict) -> tuple[list[str], int, int]:
     """(errors, stored chunks, decoded bytes) of one array dict, from its declared chunk shape and chunk keys only."""
     ch = a.get("chunks") if isinstance(a, dict) else None
-    if not (isinstance(ch, list) and _int_list(ch, len(ch)) and isinstance(a.get("data"), dict)):
+    if not (isinstance(ch, list) and positive_ints(ch, len(ch)) and isinstance(a.get("data"), dict)):
         return [], 0, 0
     vox = math.prod(a["chunks"])
     if vox > lim["chunk_voxels"]:
@@ -440,8 +441,12 @@ class SparseLabelArray:
     @classmethod
     def from_dict(cls, d: dict) -> SparseLabelArray:
         """Decode an array dict. The caps of :data:`LIMITS` (chunk shape, chunk count, decoded bytes) are checked
-        before anything is decompressed; each chunk decompresses to exactly its size or is refused (:func:`inflate_exact`)."""
-        a = cls(d["shape"], d["chunks"], d["dtype"])
+        before anything is decompressed; each chunk decompresses to exactly its size or is refused (:func:`inflate_exact`).
+        Shape and chunk shape must be lists of positive integers (:func:`positive_ints`): the caps count them as declared."""
+        shape = d.get("shape")
+        if not (isinstance(shape, list) and positive_ints(shape, len(shape)) and positive_ints(d.get("chunks"), len(shape))):
+            raise SchemaError("array: shape and chunks must be lists of positive integers, one per axis")
+        a = cls(shape, d["chunks"], d["dtype"])
         if d.get("encoding", "zlib+base64") != "zlib+base64":
             raise SchemaError(f"unsupported chunk encoding {d.get('encoding')!r}")
         errs, n, nbytes = _array_caps({**d, "chunks": list(a.chunks), "data": d.get("data", {})}, "array", LIMITS)
@@ -852,10 +857,10 @@ def _validate_array(d: Any, where: str, dtype: str, shape: list) -> list[str]:
     e = []
     if d.get("dtype") != dtype:
         e.append(f"{where}.dtype: {dtype} required, got {d.get('dtype')!r}")
-    if d.get("shape") != shape:
-        e.append(f"{where}.shape: must equal volume shape {shape}")
+    if not (positive_ints(d.get("shape"), len(shape)) and d["shape"] == shape):
+        e.append(f"{where}.shape: must equal volume shape {shape} (integers)")
     ch = d.get("chunks")
-    if not (isinstance(ch, list) and len(ch) == len(shape) and all(isinstance(c, int) and c > 0 for c in ch)):
+    if not positive_ints(ch, len(shape)):
         e.append(f"{where}.chunks: positive integers, one per axis")
         return e
     if d.get("encoding", "zlib+base64") != "zlib+base64":
@@ -898,8 +903,7 @@ def validate(d: Any) -> list[str]:
     if not isinstance(vol, dict):
         e.append("volume: object required")
     else:
-        if not (isinstance(vol.get("shape"), list) and len(vol["shape"]) == 3
-                and all(isinstance(s, int) and not isinstance(s, bool) and s > 0 for s in vol["shape"])):
+        if not positive_ints(vol.get("shape"), 3):
             e.append("volume.shape: three positive integers required")
         else:
             shape = vol["shape"]

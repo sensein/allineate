@@ -257,6 +257,45 @@ def test_counts_and_decoded_size_are_capped(monkeypatch, cap, value, msg):
         L.LabelDocument.from_dict(d)
 
 
+def _arrays(d):
+    return [s[an] for s in d["label_sets"].values() for an in ("labels", "prov") if an in s]
+
+
+def test_float_array_shapes_cannot_bypass_the_decoded_size_cap(monkeypatch):
+    # review of #89: in Python 10.0 == 10, so [10.0, 40.0, 50.0] passed as the volume shape, but the caps counted such an
+    # array as 0 bytes and the file loaded under a cap that refuses the same file with integer shapes
+    d = make_doc().to_dict()
+    f = copy.deepcopy(d)
+    for a in _arrays(f):
+        a["shape"] = [float(x) for x in a["shape"]]
+    f = json.loads(json.dumps(f))                        # as a file: the JSON text holds 10.0, 40.0, 50.0
+    assert isinstance(f["label_sets"]["regions"]["labels"]["shape"][0], float)
+    monkeypatch.setitem(L.LIMITS, "label_bytes", 1000)
+    assert any("the chunks decode to" in e for e in L.validate(d))
+    errs = L.validate(f)
+    assert any("labels.shape: must equal volume shape [10, 40, 50] (integers)" in e for e in errs), errs
+    for doc in (d, f):
+        with pytest.raises(L.SchemaError):
+            L.LabelDocument.from_dict(doc)
+    with pytest.raises(L.SchemaError, match="shape and chunks must be lists of positive integers"):
+        L.SparseLabelArray.from_dict(f["label_sets"]["regions"]["labels"])
+
+
+def test_bool_chunk_shapes_cannot_bypass_the_chunk_count_cap(monkeypatch):
+    # true == 1 in Python: chunk shapes of true passed validation, but the caps counted none of the array's chunks
+    d = make_doc().to_dict()
+    for a in _arrays(d):
+        a["chunks"] = [True, True, True]
+    monkeypatch.setitem(L.LIMITS, "chunks", 1)
+    errs = L.validate(d)
+    assert any("labels.chunks: positive integers, one per axis" in e for e in errs), errs
+    with pytest.raises(L.SchemaError):
+        L.LabelDocument.from_dict(d)
+    with pytest.raises(L.SchemaError, match="shape and chunks must be lists of positive integers"):
+        L.SparseLabelArray.from_dict(d["label_sets"]["regions"]["labels"])
+    assert not L.positive_ints([1, 2.0, 3], 3) and not L.positive_ints([1, True, 3], 3) and L.positive_ints([1, 2, 3], 3)
+
+
 def test_documents_within_the_caps_still_load():
     doc = make_doc(chunks=(256, 256, 256))              # exactly the largest chunk shape (clipped to the volume)
     d = json.loads(json.dumps(doc.to_dict()))

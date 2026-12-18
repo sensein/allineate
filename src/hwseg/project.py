@@ -307,7 +307,7 @@ def _label_doc_errors(d: Any, name: str, form: str) -> list[str]:
     if v is None or v[0] != _version(L.SCHEMA_VERSION)[0]:
         e.append(f"{where}.schema_version: a {L.SCHEMA_VERSION.split('.')[0]}.x version required")
     shape = (d.get("volume") or {}).get("shape") if isinstance(d.get("volume"), dict) else None
-    if not (isinstance(shape, list) and len(shape) == 3 and all(isinstance(s, int) and s > 0 for s in shape)):
+    if not L.positive_ints(shape, 3):         # integers, not 10.0 or true: the caps count shapes as declared (#77)
         e.append(f"{where}.volume.shape: three positive integers required")
         shape = None
     caps = L.limit_errors(d, {"annotations": LIMITS["annotations_per_doc"], "label_bytes": LIMITS["label_bytes"]})
@@ -331,10 +331,10 @@ def _label_doc_errors(d: Any, name: str, form: str) -> list[str]:
                 continue
             if a.get("dtype") != dtype:
                 e.append(f"{wa}.dtype: {dtype} required")
-            if shape is not None and a.get("shape") != shape:
-                e.append(f"{wa}.shape: must equal volume.shape {shape}")
+            if shape is not None and not (L.positive_ints(a.get("shape"), 3) and a["shape"] == shape):
+                e.append(f"{wa}.shape: must equal volume.shape {shape} (integers)")
             chunks = a.get("chunks")
-            if not (isinstance(chunks, list) and len(chunks) == 3 and all(isinstance(c, int) and c > 0 for c in chunks)):
+            if not L.positive_ints(chunks, 3):
                 e.append(f"{wa}.chunks: three positive integers required")
                 chunks = None
             want = "zlib+base64" if form == "inline" else "zlib"
