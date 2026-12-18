@@ -1,4 +1,4 @@
-# Run records of `hwseg.train` runs (issues #12, #14)
+# Run records of `hwseg.train` runs (issues #12, #14, #17)
 
 One directory per training run, made by `python -m hwseg.train.runrecord` from the run directory on ORCD. The model
 card (`docs/models/cards/unet3d_baseline.md`) cites these files.
@@ -44,5 +44,9 @@ main (`python scripts/run_code.py check docs/models/runs/ssl-*/`). Five runs ran
 never saved, and 33 `eval_groups.json` name no commit; `CODE.json` marks both as not recorded
 (docs/models/SSL-PRETRAINING.md, "Code of the runs").
 
-Issue #17: `unet3d-tasks-a100` and `unet3d-tasks-rtx-12k` (`train/configs/unet_tasks.yaml`, the task heads, 3000 and
-12000 steps; card `docs/models/cards/unet3d_tasks.md`).
+## Task heads (issue #17)
+
+`unet3d-tasks-a100` and `unet3d-tasks-rtx-12k` (`train/configs/unet_tasks.yaml`, the task heads, 3000 and 12000
+steps; card `docs/models/cards/unet3d_tasks.md`). The commits these runs recorded were rebased away, so each
+directory adds `code.patch` (the run's `src`, `train` and `scripts` as a diff from a commit on main) and `CODE.json`
+(their git tree ids): `python scripts/run_code.py check docs/models/runs/unet3d-tasks-*` rebuilds and compares them.
