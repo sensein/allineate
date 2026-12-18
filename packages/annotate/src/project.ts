@@ -25,9 +25,10 @@ export const PROJECT_MANIFEST = 'project.json';
 export const PROJECT_SUFFIX = '.allineate.zip';
 
 /**
- * Caps a reader enforces (security review #26: total size, entry count, compression ratio, code size). The label-document
- * caps (label sets to points per outline) also apply to label files ("Load labels", issue #77) and are the numbers of
- * hwseg.labels.LIMITS in Python; docs/project/SCHEMA.md lists them all.
+ * Caps the page's reader enforces (security review #26: total size, entry count, compression ratio, code size). The
+ * label-document caps (label sets to points per outline) also apply to label files ("Load labels", issue #77) and are the
+ * numbers of hwseg.labels.LIMITS in Python, except labelBytes: 256 MiB in the page, 2 GiB in hwseg offline.
+ * docs/project/SCHEMA.md lists them all.
  */
 export const PROJECT_LIMITS = {
   /** the file itself */
@@ -42,8 +43,12 @@ export const PROJECT_LIMITS = {
   jsonBytes: 64 << 20,
   /** levels of nested lists and objects in any JSON of the file */
   jsonDepth: 256,
-  /** decoded label voxels of all label documents (bytes; chunks are checked against it before they are decompressed) */
-  labelBytes: 2 ** 31,
+  /**
+   * decoded label voxels of all label documents (bytes; chunks are checked against it before they are decompressed). The
+   * page's cap: Python in the page (WebAssembly) decodes what passes, and a few MB of highly compressed chunks could
+   * otherwise ask it for gigabytes. hwseg reads up to 2 GiB offline (hwseg.labels.LIMITS).
+   */
+  labelBytes: 256 << 20,
   labelDocs: 16,
   annotationsPerDoc: 200000,
   /** per label document: label sets, stored chunks (all arrays), voxels per chunk (declared shape), provenance records */

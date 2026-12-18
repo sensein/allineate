@@ -1,9 +1,13 @@
 """Freehand tracing (issue #21): the fill, outline and label-schema export / import in demo/py/ng_prelude.py (`ng.trace`,
 `ng.util.fill_polygon`). The viewer calls these through Pyodide; here they run in CPython against a stub `js` module."""
+import base64
+import hashlib
 import json
 import pathlib
 import sys
+import tracemalloc
 import types
+import zlib
 
 import numpy as np
 import pytest
@@ -173,6 +177,49 @@ def test_load_refuses_labels_that_need_too_much_memory_to_display(ng, monkeypatc
     assert L.validate(d) == []
     with pytest.raises(L.SchemaError, match="to display"):
         ng.trace.load(d)
+
+
+def dense_doc(shape, chunks=(16, 256, 256)):
+    """A label document whose every chunk is full of cortex from one human record: a small file (a constant chunk
+    compresses about 1000 to 1) that decodes to 3 bytes per voxel (uint8 labels, uint16 provenance)."""
+    doc = L.LabelDocument(L.VolumeRef.from_dict({**VOLUME, "shape": list(shape)}), doc_id="dense")
+    pid = doc.add_provenance("human", annotator="a")
+    doc.add_label_set("regions", "regions", chunks=chunks)
+    d = json.loads(L.canonical_json(doc.to_dict()))
+    keys = [f"{i}.{j}.{k}" for i in range(shape[0] // chunks[0]) for j in range(shape[1] // chunks[1])
+            for k in range(shape[2] // chunks[2])]
+    for an, val, dt in (("labels", L.class_id("cortex"), "<u1"), ("prov", pid, "<u2")):
+        raw = np.full(chunks, val, dt).tobytes()
+        rec = {"data": base64.b64encode(zlib.compress(raw, 9)).decode(), "sha256": hashlib.sha256(raw).hexdigest()}
+        d["label_sets"]["regions"][an]["data"] = {k: dict(rec) for k in keys}
+    return json.loads(json.dumps(d))
+
+
+def test_the_page_loads_a_large_label_file_within_its_cap(ng):
+    # review of #89: the page's cap on decoded label bytes is 256 MiB (hwseg allows 2 GiB offline); a large file within it
+    # still loads: 48 x 1024 x 1024 voxels, 144 MiB decoded, from a file of a few hundred KB
+    d = dense_doc((48, 1024, 1024))
+    n = 48 * 1024 * 1024
+    assert len(json.dumps(d)) < 1 << 20 and L.limit_errors(d, {"label_bytes": ng.trace.PAGE_LABEL_BYTES}) == []
+    _, blocks, outlines = ng.trace.load(d)
+    assert len(blocks) == 48 and sum(b["data"].size for b in blocks) == n and not outlines
+    assert all(int(b["data"].min()) == L.class_id("cortex") for b in blocks)
+
+
+def test_the_page_refuses_a_label_file_over_its_cap_before_decoding(ng):
+    # 96 x 1024 x 1024 voxels decode to 288 MiB: within hwseg's offline cap (2 GiB), over the page's (256 MiB)
+    d = dense_doc((96, 1024, 1024))
+    assert ng.trace.PAGE_LABEL_BYTES == 256 << 20 and L.limit_errors(d) == []
+    tracemalloc.start()
+    try:
+        with pytest.raises(L.SchemaError, match=r"the chunks decode to 301989888 bytes \(limit 268435456\)"):
+            ng.trace.load(d)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 16 << 20, peak                                         # refused from the declared shapes: nothing decoded
+    with pytest.raises(L.SchemaError, match="268435456"):               # a 0.x JSON project holding it: the same cap
+        ng.trace.load({"schema": L.PROJECT_SCHEMA, "schema_version": "0.1.0", "labels": d})
 
 
 def test_self_intersecting_outlines_match_the_label_library(ng):

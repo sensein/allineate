@@ -143,7 +143,7 @@ size cap is the JSON cap below (64 MiB):
 | Compression ratio of a deflated entry | 1000:1 |
 | `project.json`, each `document.json`, a 0.x JSON project | 64 MiB |
 | Nesting of lists and objects in that JSON | 256 levels |
-| Decoded label voxels | each document at most its grid; all documents together 2 GiB (checked before decompressing) |
+| Decoded label voxels | each document at most its grid; all documents together 256 MiB in the page, 2 GiB in `hwseg` (checked before decompressing) |
 | Label documents | 16 |
 | Annotations per label document | 200,000 |
 | Label sets per label document | 64 |

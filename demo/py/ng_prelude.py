@@ -259,6 +259,8 @@ class trace:
     Shared links redraw their labels from the stored outlines with the fill of the page that opens them, i.e. the default
     `fill` (a link never carries code); strokes made with a custom fill are flagged so the link says so."""
 
+    PAGE_LABEL_BYTES = 256 << 20     # decoded label bytes a file may hold in the page (PROJECT_LIMITS.labelBytes, #77)
+
     TOOL = "allineate.trace"
     TOOL_VERSION = "1"
     GRID = 0.1                                                           # outline vertices are rounded to 0.1 voxel
@@ -394,6 +396,12 @@ class trace:
         mode, axis, index, vertices, prov}. Re-export starts from the document itself (`document(..., base=d)`), so
         nothing here needs to be complete."""
         from hwseg import labels as L
+        # the page's cap on decoded bytes, before anything is decoded: offline readers allow L.LIMITS (2 GiB), but here
+        # Python runs in WebAssembly, and a few MB of highly compressed chunks could ask it for gigabytes (#77)
+        cap = min(L.LIMITS["label_bytes"], trace.PAGE_LABEL_BYTES)
+        errs = L.limit_errors(d.get("labels") if d.get("schema") == L.PROJECT_SCHEMA else d, {"label_bytes": cap})
+        if errs:
+            raise L.SchemaError(errs)
         doc = L.from_project(d)[0] if d.get("schema") == L.PROJECT_SCHEMA else L.LabelDocument.from_dict(d)
         blocks, outlines, shown = [], [], 0
         for name, ls in sorted(doc.label_sets.items()):
@@ -404,8 +412,8 @@ class trace:
                 lab, prov = ls.labels.data[key], ls.prov.get(sl)
                 pids = np.unique(prov[lab > 0])
                 shown += len(pids) * lab.size                            # one chunk-sized block per provenance record (#77)
-                if shown > L.LIMITS["label_bytes"]:
-                    raise L.SchemaError(f"the labels need more than {L.LIMITS['label_bytes']} bytes to display (chunks with many provenance records)")
+                if shown > cap:
+                    raise L.SchemaError(f"the labels need more than {cap} bytes to display (chunks with many provenance records)")
                 for pid in pids:
                     vals = np.where(prov == pid, lab, 0).astype(np.uint8)
                     if vals.any():

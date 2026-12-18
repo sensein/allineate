@@ -580,6 +580,23 @@ describe('label files: caps before anything is decoded (security review F12, #77
     });
     refused(big, /label chunks decode to 1073741824 bytes/, { labelBytes: 1 << 29 });
   });
+  it('caps decoded label bytes at 256 MiB in the page by default (review of #89: 2 GiB could exhaust WebAssembly memory)', () => {
+    // n chunks of 256^3 uint8 labels, 16 MiB each, declared only: nothing is decompressed (the data are not even zlib)
+    const declared = (n: number) =>
+      mut((d) => {
+        (d.volume as Record<string, unknown>).shape = [256, 2048, 4096];
+        for (const s of Object.values(d.label_sets))
+          for (const k of ['labels', 'prov'] as const) if (s[k]) Object.assign(s[k]!, { shape: [256, 2048, 4096], data: {} });
+        const a = d.label_sets.regions!.labels!;
+        a.chunks = [256, 256, 256];
+        a.data = Object.fromEntries(
+          Array.from({ length: n }, (_, i) => [`0.${i >> 4}.${i & 15}`, { data: 'AAAA', sha256: '0'.repeat(64) }]),
+        );
+      });
+    expect(PROJECT_LIMITS.labelBytes).toBe(256 * 2 ** 20);
+    expect(labelDocBytes(checkLabelFile(declared(16)))).toBe(256 * 2 ** 20); // at the cap: still loads
+    refused(declared(17), /label chunks decode to 285212672 bytes \(limit 268435456\)/);
+  });
   it('applies the same caps to label documents inside project files', async () => {
     const good = (await writeProject(input())).bytes;
     await expect(readProject(good, { limits: { provenance: 1 } })).rejects.toThrow(/labels\[trace\]\.provenance: 2 records \(limit 1\)/);
