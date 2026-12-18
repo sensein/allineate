@@ -302,8 +302,9 @@ fine-tuned run and its from-scratch control are `init.checkpoint` and the label 
 seeded random share of the training views, nested across shares, or only some `stains` / `levels`).
 `init.freeze=[enc]` keeps the encoder fixed (a probe of the pretrained features). The config hash keeps the
 checkpoint's run and file name (`config.init_identity`: `ssl-mae-xscale-v2/ckpt-0010000.pt`, not the machine path),
-so fine-tunes from different pretraining runs get different default run directories; the recorded #14 runs predate
-this and hashed only whether a checkpoint was loaded (they set `run.id`). SSL and `init.*` need `model.arch: unet`
+so fine-tunes from different pretraining runs get different default run directories. The recorded #14 runs predate
+this and hashed only whether a checkpoint was loaded (they set `run.id`); resume and `reeval` accept that earlier
+hash for a run whose `run.json` holds it (`config.recorded_hash`). SSL and `init.*` need `model.arch: unet`
 (the #13 candidates are refused):
 
 ```bash

@@ -67,11 +67,12 @@ def data_identity(cfg) -> dict:
     return out
 
 
-def run_identity(cfg, world) -> dict:
-    """What must not change between the starts of one run: config hash, input-file hashes and world size (the data
-    stream is split by rank, so a different GPU count is a different run)."""
-    ident = dict(config_hash=C.config_hash(cfg), data={k: v.get("sha256", v.get("url"))
-                                                       for k, v in data_identity(cfg).items()}, world_size=world)
+def run_identity(cfg, world, chash=None) -> dict:
+    """What must not change between the starts of one run: config hash (``chash``, default ``C.config_hash``),
+    input-file hashes and world size (the data stream is split by rank, so a different GPU count is a different
+    run)."""
+    data = {k: v.get("sha256", v.get("url")) for k, v in data_identity(cfg).items()}
+    ident = dict(config_hash=chash or C.config_hash(cfg), data=data, world_size=world)
     ident["sha256"] = hashlib.sha256(C.canonical(ident).encode()).hexdigest()
     return ident
 
@@ -378,8 +379,10 @@ def train(cfg: dict, log=print) -> int:
     world, rank, local = _dist()
     main = rank == 0
     rdir = C.run_dir(cfg)
-    t, chash = cfg["train"], C.config_hash(cfg)
-    ident = run_identity(cfg, world)
+    old_run = rdir / "run.json"                              # a run recorded under an earlier hash rule keeps it
+    t, chash = cfg["train"], C.recorded_hash(cfg, json.loads(old_run.read_text()).get("config_hash")
+                                             if old_run.is_file() else None)
+    ident = run_identity(cfg, world, chash)
     check_identity(rdir, ident)                              # before DONE.json and before any collective
     if (rdir / "DONE.json").exists():
         log(f"{rdir}: DONE.json present, nothing to do")
