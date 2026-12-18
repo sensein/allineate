@@ -2,11 +2,15 @@
 
 Runs scripts/check_no_personal_paths.py over the tracked files (this is the CI check) and tests the matcher. The
 personal-looking examples are fake and built from pieces, so that this file passes its own check."""
+import gzip
 import importlib.util
+import io
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,6 +41,14 @@ def test_tracked_files_have_no_personal_paths_or_node_names():
     "file://" + HOME + "someone/x.html",
     "measured on " + NODE + "1234, 2026-12-16",
     "exclude " + NODE + "2003-2005 and " + NODE + "2101",
+    "ran on " + NODE + "123",                                # three digits
+    "ran on " + NODE + "12345",                              # five digits
+    "SLURM_JOB_NODELIST=" + NODE + "[1234-1240]",           # a Slurm node list
+    "submitted from " + "login" + "009",                    # a login node
+    "/" + "scratch/someone/run1",                           # other cluster scratch roots
+    'out="/' + 'nobackup/someone/x"',
+    "/" + "pool001/someone/x",
+    "/" + "om2/user/someone/x",
 ])
 def test_flags_personal_paths_and_node_names(line):
     assert C.scan_text(line)
@@ -50,8 +62,10 @@ def test_flags_personal_paths_and_node_names(line):
     "<scratch>/hwseg-tmp/fable/bank and $HWSEG_WORK/fable/out",
     HOME + "<name>/x " + HOME + "runner/work/x " + USERS + "<you>/x",
     "https://example.org" + HOME + "docs/page/",           # a URL path, not a home directory
-    "node_modules/x, node 22, " + NODE + "12345, " + NODE + "s 4",
+    "node_modules/x, node 22, " + NODE + "22, " + NODE + "123456, " + NODE + "s 4, login 2",
     "NVIDIA H100 80GB on a Slurm GPU node",
+    "/" + "scratch/<you>/x " + "/" + "om2/user/$USER/x " + "/" + "nobackup/${USER}/x",
+    "$HWSEG_WORK/scratch/x and https://example.org/" + "scratch/someone/ and <scratch>/someone",   # not at a path start
 ])
 def test_allows_placeholders_and_ordinary_text(line):
     assert C.scan_text(line) == []
@@ -83,7 +97,7 @@ def test_cli_fails_on_a_commit_that_adds_a_personal_path_or_node_name(tmp_path):
     _git(repo, "commit", "-qm", "clean")
     r = _check(repo)
     assert r.returncode == 0, r.stdout + r.stderr
-    assert "text files scanned: 1" in r.stdout                       # README.md; REVIEW.md excluded, blob.bin binary
+    assert "files scanned: 1" in r.stdout                            # README.md; REVIEW.md excluded, blob.bin binary
 
     (repo / "run.sh").write_text("#!/bin/bash\nO=" + ORCD + "scratch/abc/001/someone/out\n")
     _git(repo, "add", "-A")
@@ -105,3 +119,21 @@ def test_cli_checks_only_the_files_it_is_given(tmp_path):
     ok = subprocess.run([sys.executable, str(SCRIPT), "--root", str(tmp_path), "a.md"], check=False, capture_output=True, text=True)
     bad = subprocess.run([sys.executable, str(SCRIPT), "--root", str(tmp_path), "a.md", "b.md"], check=False, capture_output=True, text=True)
     assert ok.returncode == 0 and bad.returncode == 1 and "b.md:1: node name" in bad.stdout
+
+
+def test_scans_inside_gzip_and_zip_files(tmp_path):
+    """Compressed files are not skipped as binary: a .csv.gz row and an .npz member are read after decompressing."""
+    (tmp_path / "clean.csv.gz").write_bytes(gzip.compress(b"view,shard\nv1,shards/shard-0000.npz\n"))
+    (tmp_path / "rows.csv.gz").write_bytes(gzip.compress(("view,shard\nv1," + ORCD + "scratch/abc/001/someone/s.npz\n").encode()))
+    buf = io.BytesIO()
+    np.savez_compressed(buf, img=np.zeros((4, 4), np.uint8), meta=np.frombuffer(("ran on " + NODE + "1234").encode(), np.uint8))
+    (tmp_path / "sample.npz").write_bytes(buf.getvalue())
+    clean = io.BytesIO()
+    np.savez(clean, img=np.arange(256, dtype=np.uint8))
+    (tmp_path / "clean.npz").write_bytes(clean.getvalue())
+    with zipfile.ZipFile(tmp_path / "named.zip", "w") as z:
+        z.writestr(HOME.strip("/") + "/someone/x.txt", b"fine")
+    scanned, findings = C.scan_files(["clean.csv.gz", "rows.csv.gz", "sample.npz", "clean.npz", "named.zip"], tmp_path)
+    assert scanned == 5
+    assert [f.split(": ")[0].rsplit(":", 1)[0] for f in findings] == ["rows.csv.gz", "sample.npz!meta.npy"], findings
+    assert C.scan_files(["named.zip"], tmp_path)[1] == []     # a member name without a leading slash is not a path

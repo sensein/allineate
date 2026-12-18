@@ -250,16 +250,16 @@ def test_provenance_names_no_host_or_node(monkeypatch):
     import socket
     for k in [k for k in os.environ if k.startswith("SLURM")]:   # the suite may itself run in a Slurm job
         monkeypatch.delenv(k)
-    node = "node" + "4321"                    # made up, and built from pieces so the personal-path check passes
+    node, login = "node" + "4321", "login" + "123"   # made up, and built from pieces so the personal-path check passes
     monkeypatch.setenv("SLURM_JOB_ID", "123")
     monkeypatch.setenv("SLURMD_NODENAME", node)
     monkeypatch.setenv("SLURM_JOB_NODELIST", node)
-    monkeypatch.setenv("SLURM_SUBMIT_HOST", "login123")
+    monkeypatch.setenv("SLURM_SUBMIT_HOST", login)
     prov = S.provenance(argv=["snapshot_bank.py", "sample"])
     assert prov["slurm"] == {"SLURM_JOB_ID": "123"}
     assert "host" not in prov and "hostname" not in prov
     text = json.dumps(prov)
-    assert node not in text and "login123" not in text and socket.gethostname() not in text
+    assert node not in text and login not in text and socket.gethostname() not in text
 
 
 def test_split_pinned_donors_and_adjacent_slabs():
