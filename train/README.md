@@ -216,6 +216,9 @@ environment on). Model card and recorded runs: `docs/models/cards/unet3d_baselin
 under review) proposes two candidates against the baseline. **Neither is trained yet**: the training plan waits for the
 model leads to approve the design.
 
+Naming: "C2" is #12's U-Net, the control (its key in docs/refactor/PLAN.md), not the survey's "candidate 2"
+(docs/survey/ZOOM-SURVEY.md), which is candidate (a) here, `multilevel`.
+
 | `model.arch` | network | parameters / GFLOPs per 16 x 128 x 128 tile (design) | example config |
 |---|---|---|---|
 | `unet` (default) | #12's U-Net, "C2" | 5.55 M / 33.0 (5.55 M / 33) | `unet_baseline.yaml` |
