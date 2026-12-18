@@ -515,8 +515,12 @@ var PROJECT_LIMITS = {
   jsonBytes: 64 << 20,
   /** levels of nested lists and objects in any JSON of the file */
   jsonDepth: 256,
-  /** decoded label voxels of all label documents (bytes; chunks are checked against it before they are decompressed) */
-  labelBytes: 2 ** 31,
+  /**
+   * decoded label voxels of all label documents (bytes; chunks are checked against it before they are decompressed). The
+   * page's cap: Python in the page (WebAssembly) decodes what passes, and a few MB of highly compressed chunks could
+   * otherwise ask it for gigabytes. hwseg reads up to 2 GiB offline (hwseg.labels.LIMITS).
+   */
+  labelBytes: 256 << 20,
   labelDocs: 16,
   annotationsPerDoc: 2e5,
   /** per label document: label sets, stored chunks (all arrays), voxels per chunk (declared shape), provenance records */

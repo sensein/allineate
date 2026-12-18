@@ -6,7 +6,7 @@
 // zarr strip whose origin is not a whole number of label voxels, that Neuroglancer places the painted voxels exactly (0.2 voxel).
 // Env: SITE=<assembled tree> (served locally); SHOT_DIR; PORT
 import { chromium } from 'playwright';
-import http from 'http'; import fs from 'fs'; import os from 'os'; import path from 'path'; import zlib from 'zlib';
+import http from 'http'; import fs from 'fs'; import os from 'os'; import path from 'path'; import zlib from 'zlib'; import crypto from 'crypto';
 import { watchCsp } from './csp_watch.mjs';
 import { ctl, inWorkbench, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8431), t0 = Date.now();
@@ -222,11 +222,19 @@ check('the erase outline is exported as an explicit subtract', polys.filter((a) 
   fs.writeFileSync(big, ''); fs.truncateSync(big, 65 << 20);                                       // sparse: nothing to read
   const L0 = doc.label_sets.regions.labels, key = Object.keys(L0.data)[0];
   const want = key.split('.').map(Number).reduce((n, k, i) => n * Math.min(L0.chunks[i], L0.shape[i] - k * L0.chunks[i]), 1);
-  const variant = (name, f) => { const d = JSON.parse(text); f(d.label_sets.regions); return { name, mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(d)) }; };
+  const variant = (name, f) => { const d = JSON.parse(text); f(d.label_sets.regions, d); return { name, mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(d)) }; };
+  // over the page's cap on decoded bytes (256 MiB; hwseg allows 2 GiB offline): 17 declared 256^3 chunks of uint8 labels in a
+  // large declared volume, refused from the declared shapes before the grid is compared or anything is decoded (review of #89)
+  const overCap = variant('over-page-cap.json', (r, d) => {
+    const big = [256, 2048, 4096]; d.volume.shape = big; d.annotations = [];
+    for (const s of Object.values(d.label_sets)) for (const k of ['labels', 'prov']) if (s[k]) Object.assign(s[k], { shape: big, chunks: [256, 256, 256], data: {} });
+    for (let i = 0; i < 17; i++) r.labels.data[`0.${i >> 4}.${i & 15}`] = { data: 'AAAA', sha256: '0'.repeat(64) };
+  });
   const cases = [
     ['oversized-labels.json', big, /oversized-labels\.json has 65 MiB; JSON files .* limited to 64 MiB/, 5000],
     ['chunk-shape.json', variant('chunk-shape.json', (r) => { r.labels.chunks = [300, 300, 300]; r.prov.chunks = [300, 300, 300]; }), /300 x 300 x 300 is 27000000 voxels per chunk \(limit 16777216\)/, 5000],
     ['zlib-bomb.json', variant('zlib-bomb.json', (r) => { r.labels.data[key].data = zlib.deflateSync(Buffer.alloc(64 << 20)).toString('base64'); }), new RegExp(`does not decode to exactly ${want} bytes`), 30000],
+    ['over-page-cap.json', overCap, /label chunks decode to 285212672 bytes \(limit 268435456\)/, 5000],
   ];
   for (const [name, file, re, ms] of cases) {
     const t1 = Date.now(); await page.setInputFiles('#trace-load', file);
@@ -244,6 +252,31 @@ check('the erase outline is exported as an explicit subtract', polys.filter((a) 
 }
 await page.evaluate(() => window.__shell.hook().trace.clear());
 s = await T(); check('clear removes the painted labels and layers', !Object.keys(s.counts).length && await frame.evaluate(() => !window.viewer.state.toJSON().layers.some((l) => /^trace: /.test(l.name))));
+// 7c. a large label file within the page's caps still loads, and the page stays responsive (review of #89): every chunk of the label
+// grid full of cortex (or as many as decode to ~200 MiB, uint8 labels + uint16 provenance), from a file of a few hundred KB
+{
+  const big = JSON.parse(text), r = big.label_sets.regions, shape = big.volume.shape, ch = r.labels.chunks, pid = big.provenance[0].id;
+  const grid = shape.map((n, i) => Math.ceil(n / ch[i])), cache = new Map(), sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
+  const rec = (n, bytes, val) => { const k = `${n}:${bytes}`; if (!cache.has(k)) { const raw = Buffer.alloc(n * bytes); if (bytes === 1) raw.fill(val); else for (let i = 0; i < n; i++) raw.writeUInt16LE(val, 2 * i);
+    cache.set(k, { data: zlib.deflateSync(raw, { level: 9 }).toString('base64'), sha256: sha(raw) }); } return cache.get(k); };
+  for (const s of Object.values(big.label_sets)) for (const k of ['labels', 'prov']) if (s[k]) s[k].data = {};
+  big.annotations = [];
+  let voxels = 0, nChunks = 0;
+  for (let i = 0; i < grid[0]; i++) for (let j = 0; j < grid[1]; j++) for (let k = 0; k < grid[2]; k++) {
+    const n = [i, j, k].reduce((m, c, a) => m * Math.min(ch[a], shape[a] - c * ch[a]), 1);
+    if (3 * (voxels + n) > 200 * 2 ** 20) continue;
+    r.labels.data[`${i}.${j}.${k}`] = rec(n, 1, 5); r.prov.data[`${i}.${j}.${k}`] = rec(n, 2, pid); voxels += n; nChunks++;
+  }
+  const buf = Buffer.from(JSON.stringify(big)), t1 = Date.now();
+  await page.setInputFiles('#trace-load', { name: 'large-labels.json', mimeType: 'application/json', buffer: buf });
+  const ok = await until(page, () => /loaded \d+ label blocks|did not load/.test(window.__shell.hook().trace.status), null, 240000);
+  const dt = Date.now() - t1, timeout = new Promise((res) => setTimeout(() => res(null), 3000));
+  const alive = await Promise.race([Promise.all([page.evaluate(() => 2), frame.evaluate(() => window.viewer.state.toJSON().layers.length)]), timeout]);
+  const { status: st, counts: cnt } = await T();
+  check('a large label file within the page\'s caps loads, and the page stays responsive', ok && new RegExp(`loaded ${nChunks} label blocks and 0 outlines`).test(st) && !!alive && cnt && cnt['5'] === voxels,
+    `${nChunks} chunks, ${voxels} voxels, ${(3 * voxels / 2 ** 20).toFixed(0)} MiB decoded from ${(buf.length / 1024).toFixed(0)} KB in ${(dt / 1000).toFixed(1)} s; ${st}`);
+  await page.evaluate(() => window.__shell.hook().trace.clear());
+}
 const lr = await page.evaluate((t) => window.__shell.hook().trace.loadJson(t), text);
 s = await T(); sv = await fetchBox(frame, allBox(fullBox));
 check('reloading the JSON restores every labelled voxel and the outlines', JSON.stringify(s.counts) === JSON.stringify(before) && lr.outlines === 5 && JSON.stringify(sv.cnt) === JSON.stringify(fullServed.cnt), `${JSON.stringify(s.counts)} vs ${JSON.stringify(before)}`);
