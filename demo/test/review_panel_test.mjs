@@ -6,7 +6,9 @@
 // was, marks the layers "not approved", leaves them out of copied links, and leaves nothing one click from running ("Run
 // Python on this view" runs the person's own code; "Regenerate segmentations" runs nothing); "Run once" from the banner
 // approves by content hash (the re-encoded layer and a layer added later with the same code run without being asked again).
-// A shell framed by a page of another origin (F) refuses approval and says why. Env: SITE=<assembled tree>, SHOT_DIR, PORT.
+// A layer whose code is not text is refused outright (never shown as empty code, never run). Code that arrives while the panel is
+// open is announced, not shown, and "Run once" approves only the code on screen; after "Show the update", "Run once" takes no click
+// for a moment. A shell framed by a page of another origin (F) refuses approval and says why. Env: SITE=<assembled tree>, SHOT_DIR, PORT.
 import { chromium } from 'playwright';
 import http from 'http';
 import fs from 'fs';
@@ -229,6 +231,76 @@ while (Date.now() - t0 < 240000 && !((lateProbe = await probe(fB, 'py: review lo
 await sleep(1500); bar = await barOf(B.page);
 check('B: approval is per content hash: a later layer with the same code runs without asking again', late && lateProbe.status === 200 && lateProbe.labeled > 0 && !bar.shown
   && !(await dialogOpen(B.page)) && (await fB.evaluate(() => window.__hwNg.pendingPy.length)) === 0, `${JSON.stringify(lateProbe)} (${secs(t0)})`);
+// ---- code that is not text (a list here) is refused outright: never shown as empty code, never approvable, never run (#87 review)
+const variant = (name, tag) => CODE.replace('review probe', name).replace('short', tag);
+const addPy = (name, P) => fB.evaluate((l) => !!window.__hwNg.core.addLayer(JSON.parse(l)), JSON.stringify(withParams(pyL, name, P)));
+const decisionOf = async (code) => { const it = (await fB.evaluate(() => window.__hwNg.pyReview())).find((i) => i.sha256 === sha(code)); return it ? it.decision : null; };
+const HIDDEN = variant('review hidden', 'hidden');
+s0 = await seqOf(fB);
+await addPy('py: review hidden', { ...P1, name: 'review hidden', code: [HIDDEN] });
+t0 = Date.now(); let hiddenMsgs = [];
+while (Date.now() - t0 < 30000 && !(hiddenMsgs = (await eventsSince(fB, s0)).filter((m) => /review hidden/.test(m))).some((m) => /^refused/.test(m))) await sleep(500);
+await sleep(2500);
+const review = await fB.evaluate(() => window.__hwNg.pyReview()), hiddenProbe = await probe(fB, 'py: review hidden');
+const hiddenId = await fB.evaluate(() => { const l = (window.__hwNg.viewState().layers || []).find((q) => /^py: review hidden/.test(q.name));
+  return l && String(l.source.url || l.source).split('/virtual/seg/')[1].split('.')[0]; });
+const hiddenApprove = await fB.evaluate((i) => window.__hwNg.approvePy(i).then(() => 'approved', (e) => String(e.message)), hiddenId);
+const hiddenShare = await B.page.evaluate(() => window.__shell.shareInfo().left);
+bar = await barOf(B.page);
+check('B: a layer whose Python code is not text is refused: not offered for review, marked, left out of links, never approvable',
+  hiddenMsgs.some((m) => /^refused the layer "py: review hidden": its Python code is not text \(a list\)/.test(m))
+  && !review.some((i) => i.code === '' || i.layers.some((l) => /review hidden/.test(l.name))) && !bar.shown
+  && (await pyLayerNames(fB)).includes('py: review hidden' + NA) && hiddenShare.includes('py: review hidden' + NA)
+  && /not text/.test(hiddenApprove) && hiddenProbe.status === 403,
+  `${JSON.stringify(hiddenMsgs)} | review ${JSON.stringify(review.map((i) => [i.sha256.slice(0, 8), i.decision, i.layers.map((l) => l.name)]))} | approve: ${hiddenApprove} | probe ${JSON.stringify(hiddenProbe)} | bar ${JSON.stringify(bar)}`);
+
+// ---- the open panel does not change under the pointer: code that arrives while it is open is announced, not shown, and "Run once"
+// approves only the code on screen; after "Show the update", "Run once" takes no click for a moment (#87 review)
+const FIRST = variant('arrived first', 'first'), LATER = variant('arrived later', 'later'), LAST = variant('arrived last', 'last');
+await addPy('py: arrived first', { ...P1, name: 'arrived first', code: FIRST });
+t0 = Date.now(); bar = await barOf(B.page);
+while (Date.now() - t0 < 60000 && !(bar.shown && bar.state === 'pending')) { await sleep(500); bar = await barOf(B.page); }
+await B.page.click('#rv-bar-review');
+await B.page.waitForFunction(() => document.getElementById('rv-dialog').open, null, { timeout: 10000 }).catch(() => null);
+const pendingShown = async () => (await panelItems(B.page)).filter((i) => i.decision === 'pending').map((i) => i.sha);
+const shown1 = await pendingShown(), run1 = await B.page.textContent('#rv-run');
+await addPy('py: arrived later', { ...P1, name: 'arrived later', code: LATER });
+const staleOn = () => B.page.waitForFunction(() => { const e = document.getElementById('rv-stale'); return e && !e.classList.contains('rv-off') && getComputedStyle(e).visibility === 'visible'; },
+  null, { timeout: 15000 }).then(() => true, () => false);
+const announced = await staleOn();
+await sleep(2500);                                                               // several refreshes of the banner and the panel
+const shown2 = await pendingShown(), run2 = await B.page.textContent('#rv-run'), staleText = await B.page.textContent('#rv-stale').catch(() => '');
+check('B: code that arrives while the panel is open is announced, not shown, and "Run once" still offers only the code shown',
+  JSON.stringify(shown1) === JSON.stringify([sha(FIRST)]) && JSON.stringify(shown2) === JSON.stringify(shown1) && announced && run1 === 'Run once (1 layer)' && run2 === run1
+  && /^1 more piece of Python code \(1 layer\) arrived while this panel was open\. It is not shown here, and "Run once" does not approve it\./.test(staleText),
+  `shown ${JSON.stringify(shown1.map((h) => h.slice(0, 8)))} -> ${JSON.stringify(shown2.map((h) => h.slice(0, 8)))}; "${run1}" -> "${run2}"; "${staleText}"`);
+s0 = await seqOf(fB);
+await B.page.click('#rv-run');
+await sleep(1000);
+const d1 = [await decisionOf(FIRST), await decisionOf(LATER)];
+check('B: "Run once" then approves the code that was shown and not the code that arrived', JSON.stringify(d1) === JSON.stringify(['approved', 'pending']), JSON.stringify(d1));
+t0 = Date.now(); bar = await barOf(B.page);
+while (Date.now() - t0 < 30000 && !(bar.shown && bar.state === 'pending')) { await sleep(500); bar = await barOf(B.page); }
+await B.page.click('#rv-bar-review', { timeout: 10000 }).catch(() => null);
+await B.page.waitForFunction(() => document.getElementById('rv-dialog').open, null, { timeout: 10000 }).catch(() => null);
+await addPy('py: arrived last', { ...P1, name: 'arrived last', code: LAST });
+const announced2 = await staleOn();
+await B.page.click('#rv-update', { timeout: 5000 }).catch(() => null);
+const held = await B.page.evaluate(() => { const r = document.getElementById('rv-run'); const was = !!r && r.disabled; if (r) r.click(); return was; });
+await sleep(400);
+const d2 = [await decisionOf(LATER), await decisionOf(LAST)];
+const enabledAgain = await B.page.waitForFunction(() => !document.getElementById('rv-run').disabled, null, { timeout: 5000 }).then(() => true, () => false);
+const shown3 = await pendingShown(), run3 = await B.page.textContent('#rv-run');
+check('B: "Show the update" shows the new code; "Run once" takes no click for a moment, then offers what is shown',
+  announced2 && held && JSON.stringify(d2) === JSON.stringify(['pending', 'pending']) && enabledAgain && JSON.stringify([...shown3].sort()) === JSON.stringify([sha(LATER), sha(LAST)].sort())
+  && run3 === 'Run once (2 layers)', `held ${held}, decisions ${JSON.stringify(d2)}, then "${run3}" with ${shown3.length} pending`);
+await B.page.click('#rv-ignore', { timeout: 10000 }).catch(() => null);
+t0 = Date.now(); let firstProbe = null;
+while (Date.now() - t0 < 240000 && (firstProbe = await probe(fB, 'py: arrived first')).status !== 200) await sleep(2000);
+const ranHidden = /LINK-CODE-RAN hidden/.test(await fB.evaluate(() => window.__hwNg.pyOut || '')) || (await eventsSince(fB, 0)).some((m) => /review hidden/.test(m) && /regenerat/.test(m));
+check('B: the approved code runs; the ignored code and the refused layer stay empty, and the refused code never ran',
+  firstProbe.status === 200 && firstProbe.labeled > 0 && (await probe(fB, 'py: arrived later')).status === 403 && (await probe(fB, 'py: review hidden')).status === 403 && !ranHidden
+  && [await decisionOf(LATER), await decisionOf(LAST)].every((d) => d === 'declined'), `first ${JSON.stringify(firstProbe)}, hidden ran: ${ranHidden} (${secs(t0)})`);
 check('B: no native dialog at any point, no page errors', !B.dialogs.length && !B.errs.length, [...B.dialogs, ...B.errs].join(' | ').slice(0, 400));
 await B.page.screenshot({ path: `${OUT}/review_panel_B_approved.png` });
 await B.ctx.close();

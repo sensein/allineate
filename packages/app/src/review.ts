@@ -330,8 +330,9 @@ export class ApprovalRecord {
   private readonly byHash = new Map<string, { code: string; decision: Decision; layers: Map<string, string> }>();
   private readonly hashOfId = new Map<string, string>();
 
-  /** The hash of a layer's code (computed once per layer id). */
+  /** The hash of a layer's code (computed once per layer id). Code that is not text is refused (see pythonCodeOf). */
   hashFor(id: string, code: string): string {
+    if (typeof code !== 'string') throw new TypeError('Python code must be text');
     let h = this.hashOfId.get(id);
     if (!h) {
       h = sha256Hex(code);
@@ -398,6 +399,25 @@ export class ApprovalRecord {
       .map(([sha256, it]) => ({ sha256, code: it.code, decision: it.decision, layers: [...it.layers].map(([id, name]) => ({ id, name })) }))
       .sort((a, b) => order[a.decision] - order[b.decision]);
   }
+}
+
+/**
+ * The Python code in a layer's run parameters, or null when its `code` is not text (a number, a list, an object). Such a layer is
+ * refused outright, never offered for review: the panel could only show something other than what Python would be given (Pyodide
+ * turns a list into text of its own), so the code shown and hashed would not be the code that runs.
+ */
+export function pythonCodeOf(params: unknown): string | null {
+  const code = params !== null && typeof params === 'object' ? (params as { code?: unknown }).code : undefined;
+  return typeof code === 'string' ? code : null;
+}
+
+/**
+ * Entries that wait for a decision in `now` but were not among the `shown` ones (by hash): code that arrived while the panel was
+ * open. The open panel does not show them, and "Run once" does not approve them, until the person asks to see them.
+ */
+export function arrivedSince<E extends { sha256: string; decision: Decision }>(shown: readonly E[], now: readonly E[]): E[] {
+  const seen = new Set(shown.map((e) => e.sha256));
+  return now.filter((e) => e.decision === 'pending' && !seen.has(e.sha256));
 }
 
 // ---------------------------------------------------------------------------------------------- layers and links

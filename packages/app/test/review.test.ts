@@ -2,6 +2,7 @@ import { createHash, webcrypto } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
   ApprovalRecord,
+  arrivedSince,
   GAP,
   LONG_LINE,
   NOT_APPROVED,
@@ -10,6 +11,7 @@ import {
   linePieces,
   withoutUnapproved,
   markNotApproved,
+  pythonCodeOf,
   scanCode,
   scanWarnings,
   sha256Hex,
@@ -184,6 +186,32 @@ describe('ApprovalRecord', () => {
     expect(r.allowed('x', 'boom()\n')).toBe(true);
     expect(r.decision('0'.repeat(64))).toBeNull();
     expect(r.approve(['0'.repeat(64)])).toEqual([]);
+  });
+});
+
+describe('pythonCodeOf', () => {
+  it('gives the code only when it is text; anything else is refused, never shown as empty code', () => {
+    expect(pythonCodeOf({ kind: 'py', code: 'print(1)\n' })).toBe('print(1)\n');
+    expect(pythonCodeOf({ kind: 'py', code: '' })).toBe(''); // empty text is text (it shows as empty and runs as empty)
+    // a list would be shown (and hashed) as something other than what Pyodide is given: String(['x']) is 'x'
+    for (const code of [['print("hidden")'], { toString: () => 'print(1)' }, 42, true, null, undefined])
+      expect(pythonCodeOf({ kind: 'py', code })).toBeNull();
+    for (const P of [null, undefined, 'print(1)', 7]) expect(pythonCodeOf(P)).toBeNull();
+  });
+  it('is enforced by the approval record too', () => {
+    const r = new ApprovalRecord();
+    expect(() => r.note('id', 'py: x', ['print(1)'] as unknown as string)).toThrow(/must be text/);
+    expect(() => r.allowed('id', 7 as unknown as string)).toThrow(/must be text/);
+    expect(r.items()).toEqual([]);
+  });
+});
+
+describe('arrivedSince', () => {
+  const e = (sha256: string, decision: 'pending' | 'approved' | 'declined' = 'pending') => ({ sha256, decision });
+  it('lists code that waits for a decision and was not shown (what the open panel announces but does not approve)', () => {
+    expect(arrivedSince([e('a'), e('b', 'declined')], [e('a'), e('b', 'declined'), e('c'), e('d', 'declined')])).toEqual([e('c')]);
+    expect(arrivedSince([], [e('a', 'approved')])).toEqual([]);
+    expect(arrivedSince([e('a')], [e('b'), e('a')])).toEqual([e('b')]);
   });
 });
 

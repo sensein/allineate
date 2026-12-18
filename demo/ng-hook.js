@@ -18,7 +18,7 @@ import {
   segLayer as coreSegLayer, replaceLayers, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, CACHE_POLICY, Lru,
   layerSourceUrl, volumeIdOf, splitSegId,
 } from './core.js';
-import { ApprovalRecord, foreignAncestors, markNotApproved, NOT_APPROVED, installReviewPanel } from './review.js';
+import { ApprovalRecord, foreignAncestors, markNotApproved, NOT_APPROVED, installReviewPanel, pythonCodeOf } from './review.js';
 
 const LAYER = 'hwseg detections';
 const axisIdx = axisIndex;   // dimension order differs between the zarr state (t,z,y,x) and the virtual volume (x,y,z)
@@ -47,13 +47,20 @@ let segAlpha = 0.55, traceServe = null, traceApi = null;
 // came with the view (a link, a project file) keyed by its SHA-256 with the person's decision (review.js); the shell's review panel
 // shows the layers waiting in pyPending. Approval holds for this page load and this code; a decline is not asked again.
 const pyApproved = new Set(), pyPending = [], pyRecord = new ApprovalRecord();
-const pyCode_ = (P) => (typeof P.code === 'string' ? P.code : '');
-const pyAllowed = (id, P) => pyApproved.has(id) || pyRecord.allowed(id, pyCode_(P));
+// A layer whose "code" is not text (a number, a list, an object) is refused outright: the panel could only show something other than
+// what Python would run (a list's text, say), so it is never offered for review and never runs (#87 review).
+const pyRefused = new Set();
+const pyAllowed = (id, P) => pythonCodeOf(P) !== null && (pyApproved.has(id) || pyRecord.allowed(id, P.code));
 function notePy(id, P, name) {                                                  // a Python layer this page may not run yet (asked per chunk: cheap when known)
-  if (!name && pyRecord.has(id)) return;
+  if (!name && (pyRecord.has(id) || pyRefused.has(id))) return;
   if (!name && core) { const l = core.layers().find((q) => { const y = pyLayer(q); return y && y.id === id; }); if (l) name = l.name; }
-  const nm = (name || 'py: ' + P.name).replace(NOT_APPROVED, ''), r = pyRecord.note(id, nm, pyCode_(P));
-  if (r.decision === 'pending' && !pyPending.some((p) => p.id === id)) { pyPending.push({ id, name: nm, code: pyCode_(P), sha256: r.sha256 }); say(`this view carries Python code for the layer "${nm}": it has not run; review it first`); }
+  const nm = (name || 'py: ' + P.name).replace(NOT_APPROVED, ''), code = pythonCodeOf(P);
+  if (code === null) {
+    if (!pyRefused.has(id)) { pyRefused.add(id); say(`refused the layer "${nm}": its Python code is not text (${Array.isArray(P.code) ? 'a list' : typeof P.code}), so it cannot be reviewed and will not run`); setTimeout(markPy, 0); }
+    return;
+  }
+  const r = pyRecord.note(id, nm, code);
+  if (r.decision === 'pending' && !pyPending.some((p) => p.id === id)) { pyPending.push({ id, name: nm, code, sha256: r.sha256 }); say(`this view carries Python code for the layer "${nm}": it has not run; review it first`); }
   if (r.decision === 'declined' && r.added) setTimeout(markPy, 0);                // (not inside a volume request)
 }
 async function segMeta(P) { const lvl = P.kind === 'py' ? P.view.level : P.level, src = await openSource(P.kind === 'py' ? P.view.src : P.src), L = src.z.levels[lvl], f = 2 ** lvl;
@@ -251,7 +258,8 @@ async function runPyCode(code, ctx) {                                           
   pyQ = job.catch(() => {}); return job;
 }
 async function computePy(P) {                                                    // regenerate a Python segmentation from its saved code + view
-  const capture = []; await runPyCode(P.code, { forced: P.view, capture });
+  const code = pythonCodeOf(P); if (code === null) throw new Error('refused: the Python code of this layer is not text');
+  const capture = []; await runPyCode(code, { forced: P.view, capture });
   const mine = capture.filter((c) => c.name === P.name), blocks = (mine.length ? mine : capture).map((c) => c.block);   // only this layer's ng.segmentation call(s)
   if (!blocks.length) throw new Error('the Python code produced no segmentation');
   { let nz = 0, mx = 0; for (const q of blocks[0].lab) { if (q) nz++; if (q > mx) mx = q; } say(`python: regenerated segmentation, ${nz} labeled voxels, max id ${mx}, view ${JSON.stringify(P.view.box)} z ${P.view.zA}-${P.view.zB}`); }
@@ -277,8 +285,8 @@ function scanPy() {                                                             
 }
 function markPy() {                                                              // names say which Python layers were not approved (and stop saying it once they are)
   if (!core) return;
-  core.setLayers((cur) => markNotApproved(cur, (l) => { const q = pyLayer(l); if (!q) return null; if (pyAllowed(q.id, q.P)) return false;
-    return pyRecord.decision(pyRecord.hashFor(q.id, pyCode_(q.P))) === 'declined' ? true : null; }));
+  core.setLayers((cur) => markNotApproved(cur, (l) => { const q = pyLayer(l); if (!q) return null; if (pythonCodeOf(q.P) === null) return true;
+    if (pyAllowed(q.id, q.P)) return false; return pyRecord.decision(pyRecord.hashFor(q.id, q.P.code)) === 'declined' ? true : null; }));
 }
 const dropPending = (ids) => { for (let i = pyPending.length - 1; i >= 0; i--) if (ids.has(pyPending[i].id)) pyPending.splice(i, 1); };
 const framedBy = () => foreignAncestors(window);
@@ -300,8 +308,9 @@ window.__hwNg.declinePyCode = (hashes) => {                                     
 window.__hwNg.approvePy = async (id) => {                                        // approve the code of one waiting layer (all layers with the same code follow)
   let P = null; try { P = SegmentationStore.paramsOf(id); } catch (e) { /* checked below */ }
   if (!P || P.kind !== 'py') throw new Error('not a Python segmentation layer');
+  if (pythonCodeOf(P) === null) throw new Error('refused: the Python code of this layer is not text');
   const bare = splitSegId(id).id; notePy(bare, P);
-  return window.__hwNg.approvePyCode([pyRecord.hashFor(bare, pyCode_(P))]);
+  return window.__hwNg.approvePyCode([pyRecord.hashFor(bare, P.code)]);
 };
 if (!EMBEDDED) {                                                                 // a Neuroglancer page of its own (no shell): the same review panel, floating
   const panel = installReviewPanel({ doc: document, barBefore: document.body.firstElementChild || box, floating: true, source: () => 'This link',
