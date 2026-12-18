@@ -84,7 +84,7 @@ jobs:
         run: npm ci --ignore-scripts && npx playwright install --with-deps chromium
       - name: Assemble the site
         run: bash scripts/assemble_pages.sh "$RUNNER_TEMP/site"
-      - name: Smoke test (page, service worker, Python self-test, hello demo)
+      - name: Smoke test (page, service worker, Python self-test, hello and blob demos, the stable hier_regions model on a small view)
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/smoke_test.mjs
       - name: Freehand tracing (drag on a panel, painted layer via the service worker, undo, export / reload, shared link)
@@ -102,6 +102,8 @@ jobs:
       - name: Python demos in Pyodide (YO + NN, coarse and fine zoom)
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}", STAINS: "YO,NN", PS: "150,1.2" }
         run: node demo/test/py_demos_test.mjs
+      - name: Hierarchical programs through the viewer path (seg.js on WebGPU vs the Python golden, mock zarr, seconds)
+        run: node demo/test/hier_seg_test.mjs
       - uses: actions/upload-artifact@v7
         if: always()
         with: { name: e2e-screenshots, path: "${{ runner.temp }}/*.png", if-no-files-found: ignore }

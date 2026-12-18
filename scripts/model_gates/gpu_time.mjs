@@ -14,7 +14,8 @@ const GATES_DIR = path.join(ROOT, 'docs/models/gates');
 const srv = http.createServer((q, r) => {
   const u = decodeURIComponent(q.url.split('?')[0]), g = u.startsWith('/gates/'), base = g ? GATES_DIR : DEMO, f = path.resolve(base, '.' + (g ? u.slice(6) : u));
   if (!f.startsWith(base + path.sep) || !fs.existsSync(f) || !fs.statSync(f).isFile()) { r.writeHead(404); return r.end(); }   // only files under demo/ and docs/models/gates/
-  r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f)); }).listen(0, '127.0.0.1');
+  r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f)); });
+await new Promise((res) => srv.listen(0, '127.0.0.1', res));   // address() is null until the server listens
 const port = srv.address().port;
 const args = ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU', '--disable-vulkan-surface', '--ignore-gpu-blocklist', '--headless=new',
   ...(mode === 'swiftshader' ? ['--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader'] : ['--use-angle=vulkan'])];

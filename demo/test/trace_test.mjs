@@ -138,6 +138,11 @@ check('a release outside the view ends the stroke (closed or cancelled, never st
 if (s.info.edits === 3) { await page.click('#trace-undo'); await until(page, () => window.__shell.hook().trace.info().edits === 2); }
 
 // 4. an outline drawn with Neuroglancer's polyline annotation tool: added to the "trace outlines" layer the way the tool adds it
+// (the layer list is rebuilt after an undo: wait for the layer, and report the list instead of crashing if it never comes back)
+if (!(await until(frame, () => !!window.viewer.layerManager.getLayerByName('trace outlines'), null, 20000))) {
+  check('the "trace outlines" layer is in the view', false, JSON.stringify(await frame.evaluate(() => window.viewer.state.toJSON().layers.map((l) => `${l.type}:${l.name}`))));
+  await done();
+}
 await frame.evaluate(() => {
   const v = window.viewer, j = v.state.toJSON(), n = Object.keys(j.dimensions), pos = j.position, ix = n.indexOf('x'), iy = n.indexOf('y'), st = j.crossSectionScale;
   const at = (dx, dy) => { const p = pos.slice(); p[ix] += dx * st; p[iy] += (dy * st * j.dimensions.x[0]) / j.dimensions.y[0]; return Float32Array.from(p); };

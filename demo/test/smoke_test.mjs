@@ -1,6 +1,8 @@
 // Smoke test of the whole page (local tree or the live site): the shell loads, the service worker is active, the Neuroglancer
-// hook is ready, Python runs (self-test + the hello demo) and no page errors appear.
-// Env: SITE=<assembled tree> (served locally)  or  LIVE=<url>;  SHOT_DIR
+// hook is ready, Python runs (self-test, the hello demo and the blob demo through the panel), the stable hier_regions model runs on
+// a small view, and no page errors appear. The nightly live check runs it against the deployed site (scripts/e2e.sh --live).
+// Env: SITE=<assembled tree> (served locally)  or  LIVE=<url>;  SHOT_DIR;  RESULT_JSON (write the check names, results and timings
+// there, never page output);  WEBGPU=hw (hardware WebGPU on a GPU node instead of SwiftShader; scripts/slurm/gpu_bench.sbatch)
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 const LIVE = process.env.LIVE, ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8421);
@@ -12,13 +14,26 @@ if (!LIVE) {
     r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f)); }).listen(PORT);
   base = `http://localhost:${PORT}/`;
 }
-const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU', '--disable-vulkan-surface', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader'] });
+const HW = process.env.WEBGPU === 'hw', t0 = Date.now();
+const gpuArgs = HW ? ['--ignore-gpu-blocklist', '--use-angle=vulkan']
+  : ['--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader'];
+const browser = await chromium.launch({
+  headless: true, args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU', '--disable-vulkan-surface', ...gpuArgs] });
 const page = await browser.newPage({ viewport: { width: 1500, height: 900 } });
 const problems = [];
 page.on('pageerror', (e) => problems.push('pageerror: ' + e.message.slice(0, 200)));
 page.on('response', (r) => { if (r.status() >= 400 && !/favicon|\.map$/.test(r.url())) problems.push(`http ${r.status()}: ${r.url().slice(0, 120)}`); });
 const checks = [];
-const check = (name, ok, detail = '') => { checks.push({ name, ok }); console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
+const check = (name, ok, detail = '', s = null) => {   // s: seconds the check took, when timed
+  checks.push({ name, ok: !!ok, ...(s === null ? {} : { s: +s.toFixed(1) }) });
+  console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (s === null ? '' : ` (${s.toFixed(1)} s)`) + (detail ? ' | ' + detail : ''));
+};
+const step = async (name, fn) => {   // a timed check; fn returns [ok, detail], and an exception fails the check instead of the run
+  const ts = Date.now(); let r;
+  try { r = await fn(); } catch (e) { r = [false, 'error: ' + String(e.message || e).split('\n')[0].slice(0, 160)]; }
+  check(name, r[0], r[1], (Date.now() - ts) / 1000);
+};
+const ngLayers = () => page.evaluate(() => (document.getElementById('ng').contentWindow.viewer.state.toJSON().layers || []).map((l) => l.name));
 await page.goto(base);
 try { await page.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready; }, null, { timeout: 150000 }); check('page loads and the Neuroglancer hook is ready', true); } catch (e) { check('page loads and the Neuroglancer hook is ready', false); }
 await page.waitForTimeout(8000);
@@ -28,11 +43,46 @@ check('image layer present', await page.evaluate(() => (document.getElementById(
 await page.evaluate(() => { document.getElementById('pypanel').open = true; });
 await page.click('#pyselftest'); await page.waitForFunction(() => /ALL PASS|FAIL|Error/.test(document.getElementById('pyout').textContent), null, { timeout: 150000 }).catch(() => {});
 const st = await page.textContent('#pyout'); check('Python self-test passes', /ALL PASS/.test(st), st.slice(-120).replace(/\n/g, ' '));
-await page.selectOption('#pydemo', '00_hello.py'); await page.click('#pyrun');
+await page.selectOption('#pydemo', '00_hello.py');   // the demo's code is fetched on change: wait for it, or the previous code runs
+await page.waitForFunction(() => /marked the centre/.test(document.getElementById('pycode').value), null, { timeout: 30000 }).catch(() => {});
+await page.click('#pyrun');
 await page.waitForFunction(() => /marked the centre|Error/.test(document.getElementById('pyout').textContent), null, { timeout: 150000 }).catch(() => {});
 const ho = await page.textContent('#pyout'); check('hello demo runs on the default view', /marked the centre/.test(ho), ho.slice(-120).replace(/\n/g, ' '));
 check('hello demo added its layer', await page.evaluate(() => (document.getElementById('ng').contentWindow.viewer.state.toJSON().layers || []).some((l) => /^py: /.test(l.name))));
+// a real analysis through the Python panel, as a visitor runs it: the blob demo (the one a new visitor starts on; any zoom)
+await step('Python demo 03_blobs finds blobs on the default view', async () => {
+  await page.selectOption('#pydemo', '03_blobs.py');   // the demo's code is fetched on change: wait for it, or the previous code runs
+  await page.waitForFunction(() => /blobs above/.test(document.getElementById('pycode').value), null, { timeout: 30000 });
+  await page.click('#pyrun');
+  await page.waitForFunction(() => /blobs above|Error/.test(document.getElementById('pyout').textContent), null, { timeout: 150000 });
+  const out = await page.textContent('#pyout'), n = +((out.match(/(\d+) blobs above/) || [])[1] || 0);
+  return [n > 0 && (await ngLayers()).some((l) => /^py: .*blobs/.test(l)), out.slice(-120).replace(/\n/g, ' ')];
+});
+// one stable model (registry status 'stable') on a small view: hierarchical tissue / depth bands / white matter. A 640 x 480 window
+// at the same center and zoom shows the middle of the slab: seconds on SwiftShader (4 CPUs), where the whole slab takes minutes.
+await step('stable model hier_regions runs on a small view', async () => {
+  await page.setViewportSize({ width: 640, height: 480 }); await page.waitForTimeout(3000);
+  await page.selectOption('#model', 'hier_regions');
+  const since = await page.evaluate(() => Date.now()); await page.click('#run');
+  const done = (t) => page.evaluate((t_) => (window.__shell.hook().events || [])
+    .filter((e) => e.t >= t_ && /hierarchical regions|error|zoom in/.test(e.msg)).map((e) => e.msg).pop(), t);
+  let msg = null; const ts = Date.now();
+  while (!msg && Date.now() - ts < 300000) { await page.waitForTimeout(1000); msg = await done(since); }
+  const last = await page.evaluate(() => window.__shell.hook().last), c = (last && last.counts) || [], n = c.reduce((a, b) => a + b, 0);
+  const ok = !!msg && /hierarchical regions/.test(msg) && !!(last && last.hregions) && n - (c[0] || 0) > 0;   // c[0]: background voxels
+  return [ok && (await ngLayers()).some((l) => /^hwseg /.test(l)), String(msg).slice(0, 160)];
+});
+const adapter = await page.evaluate(async () => {   // which WebGPU adapter the page got (SwiftShader reports architecture "swiftshader")
+  const a = navigator.gpu && (await navigator.gpu.requestAdapter()), i = (a && a.info) || {};
+  return a ? { vendor: i.vendor || '', architecture: i.architecture || '', description: i.description || '', fallback: !!a.isFallbackAdapter } : null;
+}).catch(() => null);
+if (HW) check('hardware WebGPU adapter (WEBGPU=hw)', adapter && !adapter.fallback && !/swiftshader/i.test(adapter.architecture + adapter.description),
+  JSON.stringify(adapter));
 await page.screenshot({ path: path.join(OUT, 'smoke.png') });
 check('no page errors or failed requests', problems.length === 0, problems.slice(0, 4).join(' ; '));
 await browser.close(); if (srv) srv.close();
-const bad = checks.filter((c) => !c.ok).length; console.log(`smoke: ${checks.length - bad}/${checks.length} passed`); process.exit(bad ? 1 : 0);
+const bad = checks.filter((c) => !c.ok).length, total = Math.round((Date.now() - t0) / 1000);
+console.log(`smoke: ${checks.length - bad}/${checks.length} passed in ${total} s`);
+const result = { test: 'smoke', mode: LIVE ? 'live' : 'local', webgpu: HW ? 'hw' : 'swiftshader', adapter, total_s: total, checks };   // no page output
+if (process.env.RESULT_JSON) fs.writeFileSync(process.env.RESULT_JSON, JSON.stringify(result, null, 1) + '\n');
+process.exit(bad ? 1 : 0);
