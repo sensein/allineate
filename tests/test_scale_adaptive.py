@@ -353,7 +353,8 @@ def test_new_keys_keep_existing_hashes_and_enter_only_when_set(monkeypatch):
 
 def test_recorded_runs_keep_their_config_hashes(monkeypatch):
     """Every run recorded in docs/models/runs (configs written before model.arch existed) still resolves to the
-    config hash in its run.json, so its run directory and checkpoints keep their identity."""
+    config hash in its run.json, so its run directory and checkpoints keep their identity. #14's fine-tunes that load
+    a pretrained body predate config.init_identity: their hash is the earlier rule's, which recorded_hash accepts."""
     import yaml
     monkeypatch.setenv("HWSEG_WORK", "/x")
     monkeypatch.setenv("REPO", str(ROOT))
@@ -362,7 +363,12 @@ def test_recorded_runs_keep_their_config_hashes(monkeypatch):
     for p in runs:
         cfg = C.load_config(None, [yaml.safe_load(p.read_text())])
         assert cfg["model"].get("arch", "unet") == "unet"
-        assert C.config_hash(cfg) == json.loads((p.parent / "run.json").read_text())["config_hash"], p.parent.name
+        rec = json.loads((p.parent / "run.json").read_text())["config_hash"]
+        if cfg["init"]["checkpoint"]:
+            assert C.config_hash(cfg, init_rule="loaded") == rec != C.config_hash(cfg), p.parent.name
+        else:
+            assert C.config_hash(cfg) == rec == C.config_hash(cfg, init_rule="loaded"), p.parent.name
+        assert C.recorded_hash(cfg, rec) == rec
 
 
 def test_arch_validation():

@@ -29,7 +29,7 @@ def reevaluate(rdir, splits=None, device=None, overrides=(), log=print) -> dict:
     raw = yaml.safe_load((rdir / "config.yaml").read_text())
     cfg = C.load_config(None, [raw, *[C.parse_override(o) for o in overrides]])
     want = json.loads((rdir / "run.json").read_text()).get("config_hash") if (rdir / "run.json").is_file() else None
-    chash = C.config_hash(cfg)
+    chash = C.recorded_hash(cfg, want)
     if want and chash != want:
         raise ValueError(f"config hash {chash[:12]} != the run's {want[:12]}: overrides may change data paths and "
                          "evaluation settings only")
