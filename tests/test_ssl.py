@@ -376,6 +376,17 @@ def test_pretrain_resume_and_finetune_end_to_end(zbank, tmp_path):
     other.write_bytes(ck.read_bytes() + b"x")
     with pytest.raises(RuntimeError, match="differs in config_hash, data"):
         train(zcfg(zbank, tmp_path, *ft_over[:-4], f"init.checkpoint={other}", *ft_over[-3:]), **quiet)
+    # a fine-tune recorded before init.checkpoint entered the hash by name keeps its identity: resume and reeval
+    from hwseg.train import reeval as RE
+    from hwseg.train.loop import run_identity
+    legacy = C.config_hash(ft, init_rule="loaded")
+    prov = json.loads((fdir / "run.json").read_text())
+    prov.update(config_hash=legacy, identity=run_identity(ft, prov["identity"]["world_size"], legacy))
+    (fdir / "run.json").write_text(json.dumps(prov))
+    assert train(ft, **quiet) == 0                                             # finished: identity check passes
+    assert RE.reevaluate(fdir, log=lambda *a: None)["config_hash"] == legacy
+    with pytest.raises(RuntimeError, match="differs in data"):        # the earlier rule: the sha256 still refuses
+        train(zcfg(zbank, tmp_path, *ft_over[:-4], f"init.checkpoint={other}", *ft_over[-3:]), **quiet)
 
 
 def _report_row(init, split, fraction=1.0, stains=(), frozen=(), tissue=0.5, seed=0):
@@ -476,6 +487,15 @@ def test_init_checkpoint_hash_keeps_the_pretraining_run_not_the_machine_path(mon
     assert C.hashed_view(xs)["init"]["checkpoint"] == "ssl-mae-xscale-v2/ckpt-0010000.pt"
     assert C.init_identity("") == "" and C.init_identity("/a/b/ckpt.pt") == "b/ckpt.pt"
     assert "init" not in C.hashed_view(C.load_config(ft))                         # from scratch: hash unchanged
+    frozen = C.load_config(ft, ["init.freeze=[enc]"])                              # from scratch, frozen: unchanged
+    assert C.hashed_view(frozen)["init"]["checkpoint"] is False
+    assert C.config_hash(frozen) == C.config_hash(frozen, init_rule="loaded")
+    # a fine-tune recorded under the earlier rule (whether a body is loaded) keeps its hash; others get the current one
+    legacy = C.config_hash(mae, init_rule="loaded")
+    assert legacy == C.config_hash(xs, init_rule="loaded") != C.config_hash(mae)
+    assert C.recorded_hash(mae, legacy) == legacy and C.recorded_hash(mae, None) == C.config_hash(mae)
+    assert C.recorded_hash(mae, "0" * 64) == C.config_hash(mae)
+    assert C.recorded_hash(C.load_config(ft), legacy) == C.config_hash(C.load_config(ft))   # no body: no earlier rule
 
 
 @pytest.mark.parametrize("arch", ["multilevel", "transformer"])

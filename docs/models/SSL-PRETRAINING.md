@@ -186,8 +186,8 @@ branch from before later rebases. GitHub still holds all eight as unreachable co
 repository cannot check them out. Five runs (`ssl-mae-v1`, `ssl-ft-scratch-f001-s0`, `ssl-ft-scratch-f003-s0`,
 `ssl-ft-mae-f100-t14`, `ssl-ft-xscale-f100-t14`) also record `git_dirty: true`: they ran with uncommitted changes
 in the checkout, which were not recorded. The runs that load a pretrained body computed their config hashes before
-`init.checkpoint` entered the hash by run and file name (`config.init_identity`, train/README.md), so this code gives
-them other hashes.
+`init.checkpoint` entered the hash by run and file name (`config.init_identity`, train/README.md); resume and
+`hwseg.train.reeval` recognize the earlier rule (`config.recorded_hash`), so these runs keep their recorded hashes.
 
 ## Limits and next steps
 

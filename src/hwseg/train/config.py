@@ -368,13 +368,13 @@ def hashed_view(cfg: dict) -> dict:
             if sec in out and k in out[sec] and out[sec][k] == default:
                 del out[sec][k]
     if "init" in out:                         # which body is loaded, by run and file name (not the machine path)
-        out["init"]["checkpoint"] = init_identity(out["init"]["checkpoint"])
+        out["init"]["checkpoint"] = init_identity(out["init"]["checkpoint"]) or False    # False: none, as before
         if out["init"].get("freeze") == []:   # added after the first #14 runs: left out at its default
             del out["init"]["freeze"]
     for sec in OPTIONAL_SECTIONS:
         default = dict(DEFAULTS[sec])
         if sec == "init":
-            default = {"checkpoint": "", "parts": default["parts"]}
+            default = {"checkpoint": False, "parts": default["parts"]}
         if sec in out and out[sec] == default:
             del out[sec]
     return out
@@ -385,7 +385,8 @@ def init_identity(path: str) -> str:
     (``.../ssl-mae-v2/checkpoints/ckpt-0010000.pt`` -> ``ssl-mae-v2/ckpt-0010000.pt``), else ``<directory>/<file>``;
     "" without a checkpoint. So fine-tunes from different pretraining runs get different hashes and default run
     directories, while the same run's checkpoint under another work directory keeps the hash. The file's sha256 is
-    part of the run identity (``run.json``) as before. Runs recorded before this rule (issue #14's) hashed a bool."""
+    part of the run identity (``run.json``) as before. Runs recorded before this rule (issue #14's fine-tunes) hashed
+    only whether a body is loaded: ``recorded_hash`` recognizes their hashes."""
     if not path:
         return ""
     p = Path(str(path))
@@ -393,8 +394,25 @@ def init_identity(path: str) -> str:
     return f"{parent.name}/{p.name}"
 
 
-def config_hash(cfg: dict) -> str:
-    return hashlib.sha256(canonical(hashed_view(cfg)).encode()).hexdigest()
+def config_hash(cfg: dict, init_rule: str = "identity") -> str:
+    """sha256 of ``hashed_view``. ``init_rule="loaded"`` is the rule before ``init_identity``: ``init.checkpoint``
+    entered the hash only as whether a body is loaded (issue #14's recorded fine-tunes)."""
+    view = hashed_view(cfg)
+    if init_rule == "loaded" and view.get("init", {}).get("checkpoint"):
+        view["init"]["checkpoint"] = True
+    elif init_rule not in ("identity", "loaded"):
+        raise ValueError(f"init_rule {init_rule!r}: identity or loaded")
+    return hashlib.sha256(canonical(view).encode()).hexdigest()
+
+
+def recorded_hash(cfg: dict, recorded: str | None) -> str:
+    """The config hash of ``cfg`` under the rule its run was recorded with: ``recorded`` when the earlier rule
+    (``init_rule="loaded"``, a run that loads a body and predates ``init_identity``) gives it, else the current
+    hash. Resume and ``reeval`` compare against this, so the recorded #14 fine-tunes keep their identity."""
+    h = config_hash(cfg)
+    if recorded and recorded != h and config_hash(cfg, init_rule="loaded") == recorded:
+        return recorded
+    return h
 
 
 def require_path(value: str, key: str) -> str:
