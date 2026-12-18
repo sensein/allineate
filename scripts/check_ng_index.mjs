@@ -17,12 +17,12 @@ import { fileURLToPath } from 'node:url';
 
 /**
  * Scripts of ours that must run before Neuroglancer. `required: true`: the assembly injects it (#73's page token, by
- * scripts/inject_ng_scripts.py), so a page that lost it in a merge fails. `required: false`: the branch that adds it (#69's
- * early state guard) is not merged yet, so the check applies only when the script is present; that branch sets `required: true`.
+ * scripts/inject_ng_scripts.py; #69's early state guard, by scripts/assemble_pages.sh), so a page that lost one in a merge
+ * fails. A script with `required: false` would be checked only when present (for a branch that adds one before it is merged).
  */
 export const EARLY = [
   { src: '../ng-token.js', what: 'the page-token script (#73)', required: true },
-  { src: '../ng-early.js', what: 'the early state guard (#69)', required: false },
+  { src: '../ng-early.js', what: 'the early state guard (#69)', required: true },
 ];
 export const HOOK = '../ng-hook.js';
 /** Neuroglancer's main script, as its build names it: main.js or main.<content hash>.js, next to index.html */

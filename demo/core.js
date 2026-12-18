@@ -1068,6 +1068,16 @@ async function waitForViewer(w = globalThis, intervalMs = 100) {
   while (!w.viewer) await sleep(intervalMs);
   return w.viewer;
 }
+function guardStateRestore(viewer, check) {
+  const st = viewer.state;
+  const restore = st.restoreState.bind(st);
+  if (check)
+    st.restoreState = (state) => {
+      const ok = check(state);
+      if (ok !== null && ok !== void 0) restore(ok);
+    };
+  return { restore, reset: () => st.reset() };
+}
 
 // packages/core/src/ng-state.ts
 var NG_SHADER = `#uicontrol float lo slider(min=0, max=12, step=0.05, default=4)
@@ -1780,6 +1790,20 @@ function sanitizeState(state, ctx) {
   res.hosts = [...new Set(res.ask.filter((a) => a.what === "host").map((a) => a.host))].sort();
   return res;
 }
+function parseNgHash(hash) {
+  const s = hash.startsWith("#") ? hash.slice(1) : hash;
+  if (s === "" || s === "!") return { kind: "state", state: {}, merge: false };
+  if (!s.startsWith("!")) return { kind: "refused", reason: "not a Neuroglancer state (#!{...})" };
+  if (/^!([a-z][a-z\d+.-]*):\/\//i.test(s)) return { kind: "url", url: s.slice(1) };
+  const merge = s.startsWith("!+");
+  let state;
+  try {
+    state = JSON.parse(decodeURIComponent(s.slice(merge ? 2 : 1)));
+  } catch {
+    return { kind: "refused", reason: "the state is not JSON" };
+  }
+  return isObj(state) ? { kind: "state", state, merge } : { kind: "refused", reason: "not a Neuroglancer state (an object)" };
+}
 var sanitizePeerState = (state, ctx) => sanitizeState(state, { ...ctx, origin: "peer" });
 
 // packages/core/src/budget.ts
@@ -1883,6 +1907,7 @@ export {
   fovFromProbes,
   fovFromState,
   fovRange,
+  guardStateRestore,
   hashWithPageToken,
   headerPolicy,
   headersFor,
@@ -1904,6 +1929,7 @@ export {
   ngStateVirtual,
   padRange,
   parseChunkPath,
+  parseNgHash,
   parseVirtualPath,
   patchLayerSpec,
   permuteSpace,

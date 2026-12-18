@@ -1,11 +1,13 @@
 // The viewer adapter against a fake Neuroglancer viewer that reproduces the parts that matter: the two-pass layer-list
 // restore (create + add every layer, then initialize them) and the hover state that reads every layer's selection state
 // whenever the mouse is active (LayerSelectedValues.update in neuroglancer/src/layer/index.ts).
+import fs from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   cloneState,
   createViewerCore,
   ensureSelectionStates,
+  guardStateRestore,
   ngStateVirtual,
   permuteSpace,
   restampSegSources,
@@ -694,5 +696,48 @@ describe('layer list: keeps a reordered global coordinate space', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('guardStateRestore and the hash gate (issue #69)', () => {
+  const fakeState = () => {
+    const calls: unknown[] = [];
+    return { calls, state: { restoreState: (x: unknown) => void calls.push(x), reset: () => void calls.push('reset') } };
+  };
+  it('routes every whole-state restore through the check; the returned restore is unchecked', () => {
+    const v = fakeState();
+    const raw = guardStateRestore(v, (x) => ((x as { bad?: boolean }).bad ? null : { ...(x as object), checked: true }));
+    v.state.restoreState({ a: 1 });
+    v.state.restoreState({ bad: true });
+    raw.restore({ b: 2 });
+    raw.reset();
+    expect(v.calls).toEqual([{ a: 1, checked: true }, { b: 2 }, 'reset']);
+  });
+  it('without a check nothing is routed', () => {
+    const v = fakeState();
+    const before = v.state.restoreState;
+    guardStateRestore(v).restore({ c: 3 });
+    expect(v.state.restoreState).toBe(before);
+    expect(v.calls).toEqual([{ c: 3 }]);
+  });
+  it('ng-early.js keeps hash changes from Neuroglancer, whose listener comes later, and hands them to the hook', () => {
+    type Gate = { hash: string | null; onHash: ((h: string) => void) | null };
+    const win = new EventTarget() as EventTarget & { location: { hash: string }; __hwHashGate?: Gate };
+    win.location = { hash: '' };
+    const src = fs.readFileSync(new URL('../../../demo/ng-early.js', import.meta.url), 'utf8');
+    new Function('window', src)(win);
+    const ng = vi.fn(); // Neuroglancer's listener, added after the gate (window listeners run in the order they were added)
+    win.addEventListener('hashchange', ng);
+    const gate = win.__hwHashGate!;
+    win.location.hash = '#!{"layers":[]}';
+    win.dispatchEvent(new Event('hashchange'));
+    expect(ng).not.toHaveBeenCalled();
+    expect(gate.hash).toBe('#!{"layers":[]}'); // waits for the hook
+    const seen: string[] = [];
+    gate.onHash = (h) => void seen.push(h);
+    win.location.hash = '#!+{"position":[1,2,3]}';
+    win.dispatchEvent(new Event('hashchange'));
+    expect(seen).toEqual(['#!+{"position":[1,2,3]}']);
+    expect(ng).not.toHaveBeenCalled();
   });
 });

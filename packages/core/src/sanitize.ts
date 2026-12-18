@@ -742,6 +742,29 @@ export function sanitizeState(state: unknown, ctx: SanitizeContext): SanitizeRes
   return res;
 }
 
+/** What a Neuroglancer URL hash asks the viewer to restore (src/ui/url_hash_binding.ts at the pinned commit). */
+export type NgHash = { kind: 'state'; state: Obj; merge: boolean } | { kind: 'url'; url: string } | { kind: 'refused'; reason: string };
+
+/**
+ * Read a Neuroglancer URL hash: `#!{...}` (the whole state), `#!+{...}` (merged into the current one), `#!` or nothing (the
+ * empty state), or `#!<scheme>://...` (a state stored at a URL, which Neuroglancer would fetch). Only plain JSON is read;
+ * Neuroglancer's URL-safe and Python-literal forms are refused here, as is anything that is not an object.
+ */
+export function parseNgHash(hash: string): NgHash {
+  const s = hash.startsWith('#') ? hash.slice(1) : hash;
+  if (s === '' || s === '!') return { kind: 'state', state: {}, merge: false };
+  if (!s.startsWith('!')) return { kind: 'refused', reason: 'not a Neuroglancer state (#!{...})' };
+  if (/^!([a-z][a-z\d+.-]*):\/\//i.test(s)) return { kind: 'url', url: s.slice(1) };
+  const merge = s.startsWith('!+');
+  let state: unknown;
+  try {
+    state = JSON.parse(decodeURIComponent(s.slice(merge ? 2 : 1)));
+  } catch {
+    return { kind: 'refused', reason: 'the state is not JSON' };
+  }
+  return isObj(state) ? { kind: 'state', state, merge } : { kind: 'refused', reason: 'not a Neuroglancer state (an object)' };
+}
+
 /**
  * Entry point for peer messages (#24, not built yet): the same rules as links, and Python runs are refused (code is never
  * sent or run from a peer). The room code must pass every state or layer a peer sends through it before applying any of it;

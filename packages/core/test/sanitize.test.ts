@@ -12,6 +12,7 @@ import {
   encodeParams,
   isLocalNetworkHost,
   isPresetShader,
+  parseNgHash,
   parseSlabId,
   runSource,
   sanitizePeerState,
@@ -522,6 +523,31 @@ describe('sanitizeState: Neuroglancer keys only, render settings within limits',
     expect(r.state.layers![0]).not.toHaveProperty('skeletonShader');
     const ok = sanitizeState(state(seg('s', P.hregions, { segmentColorShader: custom })), { ...ctx, consent: { shaders: true } });
     expect(ok.state.layers![0]!.segmentColorShader).toBe(custom);
+  });
+});
+
+describe('parseNgHash: what a changed URL hash asks Neuroglancer to restore', () => {
+  const st = { layers: [{ type: 'image', name: 'x', source: 'precomputed://https://foreign.example/v' }] };
+  it('a state, a merged state, the empty state', () => {
+    expect(parseNgHash('#!' + encodeURIComponent(JSON.stringify(st)))).toEqual({ kind: 'state', state: st, merge: false });
+    expect(parseNgHash('#!' + JSON.stringify(st))).toEqual({ kind: 'state', state: st, merge: false });
+    expect(parseNgHash('#!+' + encodeURIComponent('{"position":[1,2,3]}'))).toEqual({
+      kind: 'state',
+      state: { position: [1, 2, 3] },
+      merge: true,
+    });
+    for (const h of ['', '#', '#!']) expect(parseNgHash(h)).toEqual({ kind: 'state', state: {}, merge: false });
+  });
+  it('a state stored at a URL is named, not fetched', () => {
+    expect(parseNgHash('#!https://foreign.example/state.json')).toEqual({ kind: 'url', url: 'https://foreign.example/state.json' });
+    expect(parseNgHash('#!gs://bucket/state.json')).toMatchObject({ kind: 'url' });
+    expect(parseNgHash('#!HTTPS://foreign.example/s.json')).toMatchObject({ kind: 'url' });
+  });
+  it('anything else is refused', () => {
+    expect(parseNgHash('#s=x')).toMatchObject({ kind: 'refused', reason: expect.stringMatching(/not a Neuroglancer state/) });
+    expect(parseNgHash("#!{'a':1}")).toMatchObject({ kind: 'refused', reason: 'the state is not JSON' });
+    expect(parseNgHash('#!%E0%A4%A')).toMatchObject({ kind: 'refused' });
+    expect(parseNgHash('#![1,2]')).toMatchObject({ kind: 'refused', reason: expect.stringMatching(/an object/) });
   });
 });
 
