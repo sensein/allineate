@@ -1161,26 +1161,46 @@ def annotation_mask(a: Annotation, vol: VolumeRef) -> tuple[np.ndarray | None, R
 # --------------------------------------------------------------------------------------------- training / evaluation policy
 
 
+MERGE_SET_SEP = "__"  # SCHEMA.md 1.1.0: <task>__<author> and <task>__candidate sets of a merged document
+ACCEPTED = "accepted"  # SCHEMA.md 1.1.0: params.status of a consensus record a reviewer accepted
+
+
+def is_accepted_consensus(p: Provenance) -> bool:
+    """A consensus record that a reviewer accepted: ``params.status == "accepted"`` (SCHEMA.md 1.1.0). The merge's
+    candidates (``"candidate"``) and consensus records without a status are not: only a reviewer's acceptance
+    promotes annotations to truth (docs/security/REVIEW.md)."""
+    return p.source == "consensus" and (p.params or {}).get("status") == ACCEPTED
+
+
+def _unaccepted_consensus_ids(doc: LabelDocument) -> list[int]:
+    return [pid for pid, p in doc.provenance.items() if p.source == "consensus" and not is_accepted_consensus(p)]
+
+
 @dataclass
 class PseudoLabelPolicy:
     """How labels of each source enter training (decision recorded in docs/labels/QA.md).
 
     weight(voxel) = source_weight[source] * (confidence if use_confidence and given, else 1), set to 0 when
     confidence < min_confidence, and 0 for unlabelled / unknown / ignore voxels. Defaults: human and consensus 1.0,
-    pseudo 0.25, program 0.1. Weak labels never override human labels: where a human label exists in another
-    document or set, merge with :func:`merge_for_training` (human wins). Evaluation never uses weak labels
-    (:func:`evaluation_labels`)."""
+    pseudo 0.25, program 0.1. A consensus record that no reviewer accepted (:func:`is_accepted_consensus` is false:
+    the merge's candidates, or no ``params.status``) is not truth: it takes ``unaccepted_consensus_weight`` (default 0)
+    instead of ``source_weight["consensus"]``. Weak labels never override human labels: where a human label exists
+    in another document or set, merge with :func:`merge_for_training` (human wins). Evaluation never uses weak labels
+    or unaccepted consensus (:func:`evaluation_labels`)."""
 
     source_weight: dict = field(default_factory=lambda: {"human": 1.0, "consensus": 1.0, "pseudo": 0.25,
                                                          "program": 0.1})
     use_confidence: bool = True
     min_confidence: float = 0.0
     exclude_tools: frozenset = frozenset()
+    unaccepted_consensus_weight: float = 0.0
 
     def prov_weights(self, doc: LabelDocument) -> dict[int, float]:
         out = {0: 0.0}
         for pid, p in doc.provenance.items():
             w = float(self.source_weight.get(p.source, 0.0))
+            if p.source == "consensus" and not is_accepted_consensus(p):
+                w = float(self.unaccepted_consensus_weight)
             if p.tool in self.exclude_tools:
                 w = 0.0
             if p.confidence is not None:
@@ -1219,16 +1239,25 @@ def merge_for_training(strong: LabelDocument, weak: LabelDocument, set_name: str
 
 
 def evaluation_labels(doc: LabelDocument, set_name: str, region=None, *, strict: bool = False) -> np.ndarray:
-    """Class ids usable as evaluation truth: human and consensus labels only. Voxels from pseudo or program
-    sources, and unknown/ignore voxels, become 0 (not evaluated). ``strict=True`` raises instead if any
-    weak-source voxel is present in the region (use for the gold set, which must contain no pseudo-labels)."""
+    """Class ids usable as evaluation truth: human labels and accepted consensus only. Voxels from pseudo or program
+    sources, from consensus records no reviewer accepted (:func:`is_accepted_consensus`), and unknown/ignore voxels
+    become 0 (not evaluated). ``strict=True`` (the gold set, used by ``hwseg.evaluate``) raises instead: for a merge
+    author or candidate set (a name with ``__``, SCHEMA.md 1.1.0: only the accepted ``<task>`` set is truth), and if
+    any weak-source or unaccepted-consensus voxel is present in the region."""
+    if strict and MERGE_SET_SEP in set_name:
+        raise SchemaError(f"{set_name}: a merge author or candidate set (name with '{MERGE_SET_SEP}') is never evaluation "
+                          "truth; only the accepted <task> set is (SCHEMA.md 1.1.0)")
     cls, prov = doc.class_and_prov(set_name, region)
     weak_ids = [pid for pid, p in doc.provenance.items() if p.is_weak]
     weak = np.isin(prov, weak_ids)
     if strict and weak.any():
         raise SchemaError(f"{set_name}: {int(weak.sum())} voxels from pseudo/program sources in an evaluation region")
+    unaccepted = np.isin(prov, _unaccepted_consensus_ids(doc))
+    if strict and unaccepted.any():
+        raise SchemaError(f"{set_name}: {int(unaccepted.sum())} voxels from consensus records no reviewer accepted "
+                          f"(params.status is not {ACCEPTED!r}) in an evaluation region")
     out = cls.copy()
-    out[weak | np.isin(cls, [UNKNOWN, IGNORE])] = 0
+    out[weak | unaccepted | np.isin(cls, [UNKNOWN, IGNORE])] = 0
     return out
 
 

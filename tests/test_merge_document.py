@@ -466,3 +466,71 @@ def test_crop_a_merged_document_to_the_bank_view():
     assert out.volume.shape == (2, 8, 8)
     assert (out.label_sets["regions__candidate"].labels.get()[0, 0:4, 0:4] == C("cortex")).all()
     assert L.validate(out.to_dict()) == []
+
+
+# ------------------------------------------------------------------ only an accepted <task> set is truth (review of #63)
+# SCHEMA.md 1.1.0; each test below failed before its fix.
+
+
+def test_strict_evaluation_refuses_merge_author_and_candidate_sets(merged):
+    doc = merged.doc
+    for name in ("regions__candidate", "regions__alice", "cells__candidate", "cells__bob", "tissue__candidate"):
+        with pytest.raises(L.SchemaError, match="never evaluation truth"):
+            L.evaluation_labels(doc, name, strict=True)
+    # without strict: the candidate's consensus voxels are not truth (0); an author's human labels are kept
+    assert not L.evaluation_labels(doc, "regions__candidate").any()
+    assert (L.evaluation_labels(doc, "regions__alice")[0, 0:4, 0:4] == C("cortex")).all()
+    M.accept(merged, "regions", reviewer="erin", date=DATE)
+    assert (L.evaluation_labels(doc, "regions", strict=True)[0, 0:4, 0:4] == C("cortex")).all()  # the accepted set
+
+
+def plain_doc(status):
+    """A plain 'regions' set (no merge): human white matter on plane 0, cortex from one consensus record on plane 1
+    with params.status = status (None: no status, as written before 1.1.0)."""
+    d = L.LabelDocument(VOL, doc_id=f"plain-{status}")
+    h = d.add_provenance("human", annotator="a1", date=DATE)
+    c = d.add_provenance("consensus", annotator="adj", date=DATE, derived_from=[h],
+                         params={} if status is None else {"status": status})
+    d.add_label_set("regions", "regions", (4, 16, 24))
+    d.paint("regions", (slice(0, 1), slice(0, 4), slice(0, 4)), "white_matter", h)
+    d.paint("regions", (slice(1, 2), slice(0, 4), slice(0, 4)), "cortex", c)
+    return d
+
+
+@pytest.mark.parametrize("status", [None, "candidate", "rejected"])
+def test_strict_evaluation_refuses_consensus_no_reviewer_accepted(status):
+    d = plain_doc(status)
+    with pytest.raises(L.SchemaError, match="16 voxels from consensus records no reviewer accepted"):
+        L.evaluation_labels(d, "regions", strict=True)
+    ev = L.evaluation_labels(d, "regions")
+    assert not ev[1].any() and (ev[0, 0:4, 0:4] == C("white_matter")).all()
+    L.evaluation_labels(d, "regions", (slice(0, 1), slice(0, 16), slice(0, 24)), strict=True)  # human only: passes
+    ok = L.evaluation_labels(plain_doc("accepted"), "regions", strict=True)
+    assert (ok[1, 0:4, 0:4] == C("cortex")).all() and (ok[0, 0:4, 0:4] == C("white_matter")).all()
+
+
+def test_training_does_not_weight_unaccepted_consensus_as_truth(merged):
+    for status, want in ((None, 0.0), ("candidate", 0.0), ("accepted", 1.0)):
+        cls, w = L.training_targets(plain_doc(status), "regions")
+        assert np.all(w[1, 0:4, 0:4] == want) and np.all(w[0, 0:4, 0:4] == 1.0), status
+    pol = L.PseudoLabelPolicy(unaccepted_consensus_weight=0.3)
+    assert np.allclose(L.training_targets(plain_doc("candidate"), "regions", policy=pol)[1][1, 0:4, 0:4], 0.3)
+    cls, w = L.training_targets(merged.doc, "regions__candidate")  # the merge's candidate: no weight
+    assert (cls == C("cortex")).any() and not w.any()
+    M.accept(merged, "regions", reviewer="erin", date=DATE)
+    cls, w = L.training_targets(merged.doc, "regions")  # accepted: full weight
+    assert (cls == C("cortex")).any() and np.all(w[cls == C("cortex")] == 1.0)
+
+
+def test_truth_from_documents_takes_only_the_accepted_set(merged):
+    A = pytest.importorskip("hwseg.evaluate.accuracy", reason="hwseg.evaluate (main, #46) is not under this branch yet")
+    from types import SimpleNamespace
+
+    doc = merged.doc
+    views = {doc.volume.snapshot_id: SimpleNamespace(id=doc.volume.snapshot_id, volume=np.zeros(doc.volume.shape))}
+    for name in ("regions__candidate", "regions__bob"):
+        with pytest.raises(L.SchemaError, match="never evaluation truth"):
+            A.truth_from_documents([doc], views, name)
+    M.accept(merged, "regions", reviewer="erin", date=DATE)
+    (item,) = A.truth_from_documents([doc], views, "regions")
+    assert (item.truth[0, 0:4, 0:4] == C("cortex")).all()
