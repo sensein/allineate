@@ -18,6 +18,8 @@ import {
   type OpKind,
   type Reason,
   type Rng,
+  type PeerInfo,
+  type StoreCaps,
   type SyncOptions,
   type UnsignedOp,
 } from '../src/index.js';
@@ -31,11 +33,13 @@ interface Peer {
   sync: LogSync;
 }
 
-type PeerOptions = Partial<Pick<SyncOptions, 'chunkBytes' | 'antiEntropyMs' | 'requestTimeoutMs' | 'serveRate' | 'maxOpen'>>;
+type PeerOptions = Partial<
+  Pick<SyncOptions, 'chunkBytes' | 'antiEntropyMs' | 'requestTimeoutMs' | 'serveRate' | 'maxOpen' | 'maxOpenPerPeer' | 'isAdmitted'>
+> & { caps?: Partial<StoreCaps> };
 
-async function addPeer(net: MemoryNetwork, name: string, opts: PeerOptions = {}): Promise<Peer> {
+async function addPeer(net: MemoryNetwork, name: string, { caps, ...opts }: PeerOptions = {}): Promise<Peer> {
   const identity = await createIdentity();
-  const store = new LogStore();
+  const store = new LogStore(caps ? { caps } : {});
   const log = new AuthorLog(identity, store, { tabId: name.padEnd(8, '0').slice(0, 8), now: () => net.clock.now() });
   const transport = net.join(identity.userId, name);
   const sync = new LogSync({ transport, store, clock: net.clock, antiEntropyMs: 2000, requestTimeoutMs: 1500, ...opts });
@@ -148,17 +152,155 @@ describe('log sync', () => {
     expect(answers).toBe(3); // refilled at 1 KiB/s
   });
 
-  it('keeps at most maxOpen requests open, whatever a peer advertises', async () => {
+  it('keeps at most maxOpenPerPeer requests open to one peer, and maxOpen in all, whatever peers advertise', async () => {
     const net = new MemoryNetwork({ seed: 8 });
-    const a = await addPeer(net, 'a', { maxOpen: 8 });
-    const m = net.join('m', 'm');
+    const a = await addPeer(net, 'a', { maxOpen: 8, maxOpenPerPeer: 3 });
+    const ms = ['m1', 'm2', 'm3', 'm4'].map((id) => net.join(id, id));
     await net.clock.advance(5);
-    const heads = Object.fromEntries(
-      Array.from({ length: 512 }, (_, i) => [`${'f'.repeat(18)}${String(i).padStart(4, '0')}/fakefake`, [1, 'X'.repeat(43)]]),
-    );
-    m.send('sync', 'a', JSON.stringify({ t: 'heads', heads }));
+    ms[0]!.send('sync', 'a', JSON.stringify({ t: 'heads', heads: fakeHeads(512, 0) }));
+    await net.clock.advance(5);
+    expect(a.sync.pulling()).toHaveLength(3);
+    for (const [i, m] of ms.entries()) m.send('sync', 'a', JSON.stringify({ t: 'heads', heads: fakeHeads(512, i) }));
     await net.clock.advance(5);
     expect(a.sync.pulling()).toHaveLength(8);
+    for (const m of ms) expect(a.sync.openRequests(m.self.id)).toBeLessThanOrEqual(3);
+  });
+
+  it('a peer that advertises 64 fake logs and never answers cannot starve a late joiner (the review’s attack)', async () => {
+    async function run(attack: boolean) {
+      const net = new MemoryNetwork({ seed: 13, faults: { latency: [5, 20] } });
+      const a = await addPeer(net, 'alice');
+      const b = await addPeer(net, 'bob');
+      for (let i = 0; i < 15; i++) await a.log.append('point.add', point(`a${i}`));
+      for (let i = 0; i < 15; i++) await b.log.append('point.add', point(`b${i}`));
+      const asked: string[] = [];
+      if (attack) {
+        // Mallory claims 64 logs nobody has, and more of Alice's and Bob's logs than they wrote; she answers nothing
+        const m = net.join('mallory', 'mallory');
+        const heads = { ...fakeHeads(64, 9), [a.log.id]: [999, 'X'.repeat(43)], [b.log.id]: [999, 'X'.repeat(43)] };
+        const advertise = () => m.broadcast('sync', JSON.stringify({ t: 'heads', heads }));
+        m.onPeerJoin(() => advertise());
+        net.clock.schedule(function again() {
+          advertise();
+          net.clock.schedule(again, 2000);
+        }, 2000);
+        m.onMessage((msg) => {
+          if (msg.from.id === 'carol' && msg.data.startsWith('{"t":"req"')) asked.push((JSON.parse(msg.data) as { log: string }).log);
+        });
+      }
+      await net.clock.advance(100);
+      // Carol joins while Alice's and Bob's messages to her are lost (a silent partition), so Mallory's heads come first
+      net.partition([['alice', 'bob']]);
+      const joined = net.clock.now();
+      const c = await addPeer(net, 'carol');
+      let mostOpen = 0;
+      net.clock.schedule(function sample() {
+        mostOpen = Math.max(mostOpen, c.sync.openRequests('mallory'));
+        net.clock.schedule(sample, 10);
+      }, 10);
+      await net.clock.advance(3000);
+      net.heal();
+      const t0 = net.clock.now();
+      const ok = await net.clock.runUntil(() => converged([a, b, c], [a.log.id, b.log.id]), 10_000);
+      const took = net.clock.now() - t0;
+      await net.clock.advance(60_000 - took);
+      return { ok, took, c, a, b, asked, mostOpen, elapsed: net.clock.now() - joined };
+    }
+    const calm = await run(false);
+    const r = await run(true);
+    expect(calm.ok && r.ok).toBe(true);
+    expect(r.took).toBeLessThan(10_000);
+    expect(r.c.store.head(r.a.log.id)?.seq).toBe(15);
+    expect(r.c.store.head(r.b.log.id)?.seq).toBe(15);
+    sameOps([r.a, r.b, r.c]);
+    // Mallory never holds more than her share of Carol's request slots: at most 4 open at once, each for the 1.5 s
+    // timeout; and a log she lied about is asked of her less and less often
+    expect(r.mostOpen).toBeLessThanOrEqual(r.c.sync.maxOpenPerPeer);
+    expect(r.asked.length).toBeLessThanOrEqual(r.c.sync.maxOpenPerPeer * (Math.floor(r.elapsed / 1500) + 1));
+    const perLog = new Map<string, number>();
+    for (const l of r.asked) perLog.set(l, (perLog.get(l) ?? 0) + 1);
+    expect(Math.max(...perLog.values())).toBeLessThanOrEqual(8);
+    expect(perLog.get(r.a.log.id) ?? 0).toBeLessThanOrEqual(8);
+  });
+
+  it('a peer that left a log unanswered is asked for it again only after a wait that grows with each miss', async () => {
+    const net = new MemoryNetwork({ seed: 14 });
+    const a = await addPeer(net, 'a');
+    for (let i = 0; i < 5; i++) await a.log.append('point.add', point(`p${i}`));
+    const liar = net.join('liar', 'liar');
+    const times: number[] = [];
+    liar.onMessage((msg) => {
+      if (msg.data.startsWith('{"t":"req"')) times.push(net.clock.now());
+    });
+    const fromA: string[] = [];
+    liar.onMessage((msg) => {
+      if (msg.from.id === 'a' && msg.data.startsWith('{"t":"req"')) fromA.push(msg.data);
+    });
+    const heads = JSON.stringify({ t: 'heads', heads: { [a.log.id]: [99, 'X'.repeat(43)] } });
+    liar.onPeerJoin((p) => liar.send('sync', p.id, heads));
+    net.clock.schedule(function again() {
+      liar.broadcast('sync', heads);
+      net.clock.schedule(again, 2000);
+    }, 2000);
+    const c = await addPeer(net, 'c');
+    expect(await net.clock.runUntil(() => c.store.head(a.log.id)?.seq === 5, 5000)).toBe(true);
+    await net.clock.advance(60_000);
+    // asked first (it claims the most), then only when no one else has more: waits of 0, 3, 6, 12, 24, 30 s (+ heads)
+    expect(times.length).toBeGreaterThanOrEqual(3);
+    expect(times.length).toBeLessThanOrEqual(7);
+    const gaps = times.slice(1).map((t, i) => t - times[i]!);
+    for (let i = 2; i < gaps.length; i++) expect(gaps[i]!).toBeGreaterThanOrEqual(gaps[i - 1]!);
+    expect(c.store.counters.of('liar')).toEqual({});
+    expect(fromA).toEqual([]); // Alice never asks anyone for her own log
+  });
+
+  it('a log stalled at a store cap is not pulled again until there is room; then it syncs', async () => {
+    const net = new MemoryNetwork({ seed: 15 });
+    net.record = true;
+    const a = await addPeer(net, 'a');
+    const b = await addPeer(net, 'b');
+    for (let i = 0; i < 4; i++) await a.log.append('meta', { notes: 'x'.repeat(500) });
+    for (let i = 0; i < 4; i++) await b.log.append('meta', { notes: 'y'.repeat(500) });
+    const size = (ops: readonly Op[]) => ops.reduce((n, op) => n + JSON.stringify(op).length, 0);
+    const room = size(a.store.ops(a.log.id)) + size(b.store.ops(b.log.id).slice(0, 2)) + 10;
+    const c = await addPeer(net, 'c', { caps: { maxRoomBytes: room } });
+    await net.clock.advance(10_000);
+    const stalled = [a, b].find((p) => (c.store.head(p.log.id)?.seq ?? 0) < 4)!;
+    expect(c.store.isStalled(stalled.log.id)).toBe(true);
+    const reqs = () => net.log.filter((d) => d.from === 'c' && d.data.startsWith('{"t":"req"') && d.data.includes(stalled.log.id)).length;
+    const before = reqs();
+    await net.clock.advance(20_000);
+    expect(reqs()).toBe(before); // no refetch loop
+    c.store.drop(stalled === a ? b.log.id : a.log.id);
+    expect(await net.clock.runUntil(() => c.store.head(stalled.log.id)?.seq === 4, 5000)).toBe(true);
+    expect(c.store.flag(stalled.log.id)).toBeUndefined();
+  });
+
+  it('sends ops, heads and answers only to admitted peers, and ignores the log sync of others', async () => {
+    const net = new MemoryNetwork({ seed: 16 });
+    net.record = true;
+    const admitted = new Set(['alice', 'bob']);
+    const isAdmitted = (p: PeerInfo) => admitted.has(p.id);
+    const a = await addPeer(net, 'alice', { isAdmitted });
+    const b = await addPeer(net, 'bob', { isAdmitted });
+    const l = await addPeer(net, 'lobby', { isAdmitted }); // runs the same code; alice and bob do not admit it
+    await net.clock.advance(10);
+    for (let i = 0; i < 3; i++) await a.log.append('point.add', point(`p${i}`));
+    await l.log.append('point.add', point('q'));
+    await net.clock.advance(5000);
+    l.transport.send('sync', 'alice', JSON.stringify({ t: 'req', id: 7, log: a.log.id, from: 1 }));
+    await net.clock.advance(100);
+    const toLobby = net.log.filter((d) => d.to === 'lobby' && (d.channel === 'ops' || d.channel === 'sync'));
+    expect(toLobby.filter((d) => d.from === 'alice' || d.from === 'bob')).toEqual([]);
+    expect(l.store.has(a.log.id)).toBe(false);
+    expect(b.store.head(a.log.id)?.seq).toBe(3);
+    expect(a.store.has(l.log.id) || b.store.has(l.log.id)).toBe(false);
+    expect(a.store.counters.of('lobby')['not-admitted']).toBeGreaterThan(0);
+    // the host admits the peer: it gets heads at once, and the logs flow both ways
+    admitted.add('lobby');
+    a.sync.admissionChanged('lobby');
+    b.sync.admissionChanged('lobby');
+    expect(await net.clock.runUntil(() => converged([a, b, l], [a.log.id, l.log.id]), 5000)).toBe(true);
   });
 
   it('stops sending and pulling when stopped', async () => {
@@ -173,6 +315,12 @@ describe('log sync', () => {
     expect(b.sync.pulling()).toEqual([]);
   });
 });
+
+/** `n` log ids that nobody writes, each advertised with seq 1000 (`tag` keeps sets apart). */
+function fakeHeads(n: number, tag: number): Record<string, [number, string]> {
+  const id = (i: number) => `${'f'.repeat(16)}${String(tag).padStart(2, '0')}${String(i).padStart(4, '0')}/fakefake`;
+  return Object.fromEntries(Array.from({ length: n }, (_, i) => [id(i), [1000, 'X'.repeat(43)]]));
+}
 
 /** Sign anything as anyone (a test hook for the malicious peer). */
 async function forge<K extends OpKind>(
@@ -229,7 +377,7 @@ describe('T4 at unit level, over the network: a malicious peer’s injections ar
       body: { name: 'A?' },
       pub: a.identity.pub,
     });
-    expect(requests.length).toBe(2);
+    expect(requests.map((r) => r.from.id)).toEqual(['carol']); // Alice never asks anyone for her own log
     for (const r of requests) {
       const { id } = JSON.parse(r.data) as { id: number };
       m.send('sync', r.from.id, JSON.stringify({ t: 'chunk', id, log: a.log.id, ops: [fake], more: false }));
@@ -239,7 +387,8 @@ describe('T4 at unit level, over the network: a malicious peer’s injections ar
     for (const victim of [a, c]) {
       expect(JSON.stringify(victim.store.ops(a.log.id)), victim.name).toBe(before);
       expect(victim.store.isFrozen(a.log.id)).toBe(false);
-      expect(victim.store.counters.of('mallory'), victim.name).toEqual({ 'bad-key': 1, 'bad-sig': 2, replay: 2, fork: 1 });
+      const badSig = victim === a ? 1 : 2; // (b) direct, and for Carol (b) relayed
+      expect(victim.store.counters.of('mallory'), victim.name).toEqual({ 'bad-key': 1, 'bad-sig': badSig, replay: 2, fork: 1 });
       expect(victim.store.flag(mLog.id)).toMatchObject({ reason: 'fork', seq: 2, frozen: true });
       expect(victim.store.head(mLog.id)?.seq).toBe(2); // Mallory's copy stays as first received
     }
