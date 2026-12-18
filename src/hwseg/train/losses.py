@@ -3,6 +3,13 @@ masks (``hwseg.train.targets``) and normalised by the sum of the weights, so the
 relative weights between label sources (human 1.0, program 0.1, ...) and voxels with weight 0 (no data, outside a
 rule's valid range, padding) do not count. A term whose batch has no weight is 0 but stays in the graph.
 
+Consequence (review of PR #60, follow-up 5): the source weight is relative only. While every target is a rule-made
+pseudo-label (source ``program``, weight 0.1, true of every run so far), the 0.1 cancels in ``_wmean`` and each term
+is the plain mean over valid voxels, exactly as with weight 1.0; the pseudo-label weight changes nothing until human
+labels (1.0) share a batch with pseudo-labels. Kept as is: a fixed denominator would scale every head's loss and
+learning rate with the label mix and change #12's recipe. A constant weight moves the soft Dice terms only through
+their smoothing constant (eps = 1 against weight sums over many voxels).
+
 Terms: ``cls`` cross-entropy on the view-level stratum (as #11, unweighted); ``tissue`` cross-entropy (+ soft Dice
 on the tissue class); ``nuclei`` binary cross-entropy on the foreground (+ soft Dice); ``dist`` binary
 cross-entropy of the distance logit against the normalized distance target (0 outside nuclei). Issue #17:
