@@ -1,4 +1,4 @@
-# Run records of the 3-D U-Net baseline (issue #12)
+# Run records of `hwseg.train` runs (issues #12, #14)
 
 One directory per training run, made by `python -m hwseg.train.runrecord` from the run directory on ORCD. The model
 card (`docs/models/cards/unet3d_baseline.md`) cites these files.
@@ -22,3 +22,13 @@ Runs: `unet3d-a100pre`, `unet3d-v1-s13`, `unet3d-v1-s14` (first recipe, `train/c
 `unet3d-v2-s13`, `unet3d-v2-s14` (batch norm, `unet_baseline_bn.yaml`); `unet3d-bn` (first recipe with
 `model.norm=batch`); `unet3d-cpu`, `unet3d-short-a100`, `unet3d-short-cpu`, `unet3d-short-cpu-viewnorm`,
 `unet3d-a100` (CPU replicate, 300-step runs, the per-view normalization ablation, and a run stopped at step 327).
+
+## Self-supervised pretraining (issue #14)
+
+`ssl-mae-v1` (stopped first run), `ssl-mae-v2` and `ssl-mae-xscale-v2` (pretraining, `train/configs/ssl_mae.yaml`,
+`ssl_mae_xscale.yaml`) and the 45 `ssl-ft-*` fine-tuning runs (`ssl_finetune.yaml`), made by the same
+`runrecord`. The fine-tuning runs add `eval_groups.json` (per-stain and per-level values,
+`python -m hwseg.train.ssl_report groups`). `ssl-summary.json` holds the summary rows of the fine-tuning runs
+(`python -m hwseg.train.ssl_report summary docs/models/runs/ssl-ft-* --json docs/models/runs/ssl-summary.json`), and
+the tables of `docs/models/SSL-PRETRAINING.md` are made from these records
+(`python -m hwseg.train.ssl_report tables docs/models/runs/ssl-ft-* --doc docs/models/SSL-PRETRAINING.md --check`).

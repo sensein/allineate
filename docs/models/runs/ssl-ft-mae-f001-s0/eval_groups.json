@@ -1,0 +1,161 @@
+{
+ "step": 3000,
+ "checkpoint": "ckpt-0003000.pt",
+ "code_commit": "873f8c18d9f0232f13b2fbead9f948ad7678159a",
+ "code_tree": "8a0d2457cbbe30b2417172424c36e7193c498467",
+ "note": "Agreement with the rule-made targets of hwseg.train.targets (weak labels of source program) and self-consistency; not accuracy: there are no human labels yet.",
+ "splits": {
+  "heldout_subject": {
+   "by_stain": {
+    "LEC": {
+     "n_views": 49,
+     "tissue_dice": 0.6118917840916513,
+     "n_nuclei_views": 0,
+     "nuclei_dice": null,
+     "nuclei_instance_f1": null
+    },
+    "NN": {
+     "n_views": 49,
+     "tissue_dice": 0.738042811833315,
+     "n_nuclei_views": 14,
+     "nuclei_dice": 0.2383748238609676,
+     "nuclei_instance_f1": 0.20998217468805705
+    },
+    "YO": {
+     "n_views": 49,
+     "tissue_dice": 0.836610490738044,
+     "n_nuclei_views": 14,
+     "nuclei_dice": 0.5390959541549353,
+     "nuclei_instance_f1": 0.49508105309276296
+    }
+   },
+   "by_level": {
+    "0": {
+     "n_views": 21,
+     "tissue_dice": 0.6293624070948572,
+     "n_nuclei_views": 14,
+     "nuclei_dice": 0.36716840344783225,
+     "nuclei_instance_f1": 0.20250723240115717
+    },
+    "1": {
+     "n_views": 21,
+     "tissue_dice": 0.7584193859470348,
+     "n_nuclei_views": 14,
+     "nuclei_dice": 0.5970169677066228,
+     "nuclei_instance_f1": 0.48056005118747414
+    },
+    "2": {
+     "n_views": 21,
+     "tissue_dice": 0.7664912334687463,
+     "n_nuclei_views": 0,
+     "nuclei_dice": null,
+     "nuclei_instance_f1": null
+    },
+    "3": {
+     "n_views": 21,
+     "tissue_dice": 0.7464085542842177,
+     "n_nuclei_views": 0,
+     "nuclei_dice": null,
+     "nuclei_instance_f1": null
+    },
+    "4": {
+     "n_views": 21,
+     "tissue_dice": 0.702784404598589,
+     "n_nuclei_views": 0,
+     "nuclei_dice": null,
+     "nuclei_instance_f1": null
+    },
+    "5": {
+     "n_views": 21,
+     "tissue_dice": 0.7871718904308955,
+     "n_nuclei_views": 0,
+     "nuclei_dice": null,
+     "nuclei_instance_f1": null
+    },
+    "6": {
+     "n_views": 21,
+     "tissue_dice": 0.7614837024407194,
+     "n_nuclei_views": 0,
+     "nuclei_dice": null,
+     "nuclei_instance_f1": null
+    }
+   }
+  },
+  "heldout_slab": {
+   "by_stain": {
+    "LEC": {
+     "n_views": 49,
+     "tissue_dice": 0.8556142305997146,
+     "n_nuclei_views": 0,
+     "nuclei_dice": null,
+     "nuclei_instance_f1": null
+    },
+    "NN": {
+     "n_views": 49,
+     "tissue_dice": 0.8716550555160648,
+     "n_nuclei_views": 14,
+     "nuclei_dice": 0.30466487561494715,
+     "nuclei_instance_f1": 0.17505890566367047
+    },
+    "YO": {
+     "n_views": 49,
+     "tissue_dice": 0.9082056805924126,
+     "n_nuclei_views": 14,
+     "nuclei_dice": 0.5383259264700481,
+     "nuclei_instance_f1": 0.3789338471419396
+    }
+   },
+   "by_level": {
+    "0": {
+     "n_views": 21,
+     "tissue_dice": 0.9021228629915446,
+     "n_nuclei_views": 14,
+     "nuclei_dice": 0.42936146846564166,
+     "nuclei_instance_f1": 0.22744260544580885
+    },
+    "1": {
+     "n_views": 21,
+     "tissue_dice": 0.8476833334990186,
+     "n_nuclei_views": 14,
+     "nuclei_dice": 0.5251510216339212,
+     "nuclei_instance_f1": 0.32944402473488343
+    },
+    "2": {
+     "n_views": 21,
+     "tissue_dice": 0.8930776897726755,
+     "n_nuclei_views": 0,
+     "nuclei_dice": null,
+     "nuclei_instance_f1": null
+    },
+    "3": {
+     "n_views": 21,
+     "tissue_dice": 0.9410711052292636,
+     "n_nuclei_views": 0,
+     "nuclei_dice": null,
+     "nuclei_instance_f1": null
+    },
+    "4": {
+     "n_views": 21,
+     "tissue_dice": 0.910033926397023,
+     "n_nuclei_views": 0,
+     "nuclei_dice": null,
+     "nuclei_instance_f1": null
+    },
+    "5": {
+     "n_views": 21,
+     "tissue_dice": 0.8448235824443018,
+     "n_nuclei_views": 0,
+     "nuclei_dice": null,
+     "nuclei_instance_f1": null
+    },
+    "6": {
+     "n_views": 21,
+     "tissue_dice": 0.7896650017684514,
+     "n_nuclei_views": 0,
+     "nuclei_dice": null,
+     "nuclei_instance_f1": null
+    }
+   }
+  }
+ }
+}
