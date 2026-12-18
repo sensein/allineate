@@ -15,6 +15,11 @@ they were trained on rule-made weak labels, and their weights are not hosted yet
 2. **Weights** (`backends/onnx.ts`): the registry lists one file per precision by `name`, with its size and sha256. The
    worker fetches it from the weights location (below), checks size and sha256 (Web Crypto) and creates one ONNX Runtime
    session per model and precision. A file that does not match is refused; a missing one says where it was looked for.
+   The download reads at most the registry's size (1 GiB for a file listed without one: `MAX_WEIGHT_BYTES`): a larger
+   Content-Length is refused before reading, and a body that streams past it is cut off, so a `?weights=` link cannot make
+   the tab download without end. A run that is cancelled stops waiting at once, and the download itself stops when no run
+   waits for it any more. The `onnx` block is checked again in the worker (`checkSpec`): whole tile sizes with
+   core + 2 halo <= 1024, bounded multiples and z context, and decode channels that index `outputs`.
 3. **Normalization**: `(log(I + 1) - center) / scale` with the source's acquisition reference, a port of
    `hwseg.train.targets.acquisition_stats` (Otsu threshold on the 100 um-smoothed coarse level, median and half the 16-84%
    range of the tissue above it, scale at least 0.1), computed once per source on level 5 (or the coarsest level, or a

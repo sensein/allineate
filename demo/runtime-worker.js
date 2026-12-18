@@ -18,6 +18,35 @@ var reasonText = (r) => r instanceof CancelledError ? r.reason : r instanceof Er
 function throwIfCancelled(signal) {
   if (signal?.aborted) throw new CancelledError(reasonText(signal.reason));
 }
+function cancel(ctrl, reason) {
+  if (!ctrl.signal.aborted) ctrl.abort(new CancelledError(reason));
+}
+function raceCancel(p, signal) {
+  if (!signal) return p;
+  if (signal.aborted) {
+    p.catch(() => {
+    });
+    return Promise.reject(new CancelledError(reasonText(signal.reason)));
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      p.catch(() => {
+      });
+      reject(new CancelledError(reasonText(signal.reason)));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    p.then(
+      (v) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(v);
+      },
+      (e) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(e instanceof Error ? e : new Error(String(e)));
+      }
+    );
+  });
+}
 
 // packages/runtime/src/backends/local.ts
 import { GPUEngine, parseProgram } from "./engine.js";
@@ -94,16 +123,87 @@ var ByteLru = class {
 import { scaledModel as scaledModel2 } from "./route.js";
 
 // packages/runtime/src/onnx.ts
+var MAX_ONNX_READ = 1024;
+var isInt = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
+var isNum = (v) => typeof v === "number" && Number.isFinite(v);
 function checkSpec(v, what = "onnx") {
   const s = v;
   if (!s || typeof s !== "object") throw new RangeError(`${what}: the registry entry has no onnx block`);
-  if (!Array.isArray(s.outputs) || !s.outputs.length) throw new RangeError(`${what}: onnx.outputs is empty`);
-  if (!Array.isArray(s.multiple) || s.multiple.length !== 3 || !s.multiple.every((m) => Number.isInteger(m) && m >= 1)) {
-    throw new RangeError(`${what}: onnx.multiple must be three positive integers`);
+  if (!Array.isArray(s.outputs) || !s.outputs.length || !s.outputs.every((o) => typeof o === "string" && o)) {
+    throw new RangeError(`${what}: onnx.outputs must be a non-empty list of output names`);
   }
-  if (!s.tile || !(s.tile.core >= 1) || !(s.tile.halo >= 0)) throw new RangeError(`${what}: onnx.tile needs core >= 1 and halo >= 0`);
-  if (!s.decode || s.decode.kind !== "threshold" && s.decode.kind !== "instances") throw new RangeError(`${what}: onnx.decode.kind`);
+  if (!Array.isArray(s.multiple) || s.multiple.length !== 3 || !s.multiple.every((m) => isInt(m, 1, 256))) {
+    throw new RangeError(`${what}: onnx.multiple must be three integers from 1 to 256`);
+  }
+  const t = s.tile;
+  if (!t || !isInt(t.core, 1, MAX_ONNX_READ) || !isInt(t.halo, 0, MAX_ONNX_READ) || t.core + 2 * t.halo > MAX_ONNX_READ) {
+    throw new RangeError(`${what}: onnx.tile needs whole core >= 1 and halo >= 0 with core + 2 halo <= ${MAX_ONNX_READ}`);
+  }
+  if (s.z_context !== void 0 && !isInt(s.z_context, 0, 64))
+    throw new RangeError(`${what}: onnx.z_context must be an integer from 0 to 64`);
+  if (s.px_per_voxel !== void 0 && !(isNum(s.px_per_voxel) && s.px_per_voxel >= 1)) {
+    throw new RangeError(`${what}: onnx.px_per_voxel must be a number >= 1`);
+  }
+  if (s.norm !== "acquisition" && s.norm !== "none") throw new RangeError(`${what}: onnx.norm must be 'acquisition' or 'none'`);
+  const d = s.decode;
+  const n = s.outputs.length;
+  const channel = (k, c) => {
+    if (!isInt(c, 0, n - 1)) throw new RangeError(`${what}: onnx.decode.${k} must index onnx.outputs (0-${n - 1}), not ${String(c)}`);
+  };
+  const number = (k, x) => {
+    if (x !== void 0 && !isNum(x)) throw new RangeError(`${what}: onnx.decode.${k} must be a finite number`);
+  };
+  if (d?.kind === "threshold") {
+    channel("channel", d.channel ?? 0);
+    number("threshold", d.threshold);
+  } else if (d?.kind === "instances") {
+    channel("prob", d.prob ?? 0);
+    channel("dist", d.dist ?? 1);
+    if ((d.prob ?? 0) === (d.dist ?? 1)) throw new RangeError(`${what}: onnx.decode.prob and dist must be different outputs`);
+    number("fg_thr", d.fg_thr);
+    number("seed_thr", d.seed_thr);
+    number("min_volume_um3", d.min_volume_um3);
+    if ((d.min_volume_um3 ?? 0) < 0) throw new RangeError(`${what}: onnx.decode.min_volume_um3 must be >= 0`);
+  } else {
+    throw new RangeError(`${what}: onnx.decode.kind must be 'threshold' or 'instances'`);
+  }
   return s;
+}
+var MAX_WEIGHT_BYTES = 1 << 30;
+async function readCapped(r, max) {
+  const tooLarge = (n2) => new RangeError(`larger than ${max} bytes (${n2}): refused`);
+  const declared = Number(r.headers.get("content-length") ?? NaN);
+  if (declared > max) {
+    await r.body?.cancel().catch(() => {
+    });
+    throw tooLarge(`Content-Length ${declared}`);
+  }
+  if (!r.body) {
+    const u = new Uint8Array(await r.arrayBuffer());
+    if (u.byteLength > max) throw tooLarge(u.byteLength);
+    return u;
+  }
+  const reader = r.body.getReader();
+  const parts = [];
+  let n = 0;
+  for (; ; ) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.byteLength;
+    if (n > max) {
+      await reader.cancel().catch(() => {
+      });
+      throw tooLarge(`at least ${n}`);
+    }
+    parts.push(value);
+  }
+  const out = new Uint8Array(n);
+  let o = 0;
+  for (const p of parts) {
+    out.set(p, o);
+    o += p.byteLength;
+  }
+  return out;
 }
 function pickFile(files, precision = "fp32") {
   const f = (files ?? []).find((x) => (x.precision ?? "fp32") === precision);
@@ -449,57 +549,88 @@ var OnnxBackend = class {
   spec(job) {
     return checkSpec(job.onnx, job.model);
   }
-  /** the session of a model at a precision (fetched, checked and created once) */
+  /**
+   * The session of a model at a precision (fetched, checked and created once, shared by the jobs that ask for it). A job that
+   * is cancelled stops waiting at once; when every job waiting for a download has been cancelled, the download stops too
+   * (a later job starts it again). Weights larger than the registry's size (or MAX_WEIGHT_BYTES without one) are refused
+   * while they stream.
+   */
   session(job, precision, ctx = {}) {
     const asked = pickFile(job.files, precision);
     const key = `${job.model}|${precision}|${asked.sha256}`;
-    let p = this.sessions.get(key);
-    if (!p) {
-      p = (async () => {
-        const say = ctx.say ?? (() => {
-        });
-        const t0 = now();
-        const { order, reason, f16 } = await this.host.providers();
-        this.reason = reason;
-        const eff = effectivePrecision(precision, job.files, order[0], f16);
-        const f = eff.precision === precision ? asked : pickFile(job.files, eff.precision);
-        const url = fileUrl(f, this.host);
-        const ort = await this.host.ort();
-        say(`${job.model}: fetching ${f.bytes ? (f.bytes / 1e6).toFixed(1) + " MB of " : ""}${eff.precision} weights...`);
-        let buf;
-        try {
-          buf = await this.host.fetchBytes(url);
-        } catch (e) {
-          throw new Error(`${job.model}: weights not available at ${url} (${e.message ?? e})`, { cause: e });
+    let l = this.sessions.get(key);
+    if (!l) {
+      const ctrl = new AbortController();
+      const entry2 = { ctrl, waiting: 0, done: false, p: this.load(job, precision, asked, ctrl.signal, ctx) };
+      entry2.p.then(
+        () => entry2.done = true,
+        () => {
+          if (this.sessions.get(key) === entry2) this.sessions.delete(key);
         }
-        const bytes = await checkBytes(buf, f, `${job.model} weights (${url})`);
-        const t1 = now();
-        const failed = [];
-        for (const ep of order) {
-          try {
-            const opts = { executionProviders: [ep], graphOptimizationLevel: "all", ...this.host.sessionOptions };
-            const session = await ort.InferenceSession.create(bytes, opts);
-            say(`${job.model}: ONNX Runtime ${ort.env.versions?.web ?? ""} on ${ep} (${eff.precision})`);
-            return {
-              session,
-              ep,
-              url,
-              sha256: f.sha256,
-              precision: eff.precision,
-              ...eff.note ? { note: eff.note } : {},
-              ms: { fetch: Math.round(t1 - t0), create: Math.round(now() - t1) },
-              failed
-            };
-          } catch (e) {
-            failed.push(`${ep}: ${String(e.message ?? e).slice(0, 200)}`);
-          }
-        }
-        throw new Error(`${job.model}: no ONNX Runtime session (${failed.join("; ")})`);
-      })();
-      this.sessions.set(key, p);
-      p.catch(() => this.sessions.delete(key));
+      );
+      this.sessions.set(key, entry2);
+      l = entry2;
     }
-    return p;
+    if (l.done) return l.p;
+    const entry = l;
+    entry.waiting++;
+    const waited = raceCancel(entry.p, ctx.signal);
+    const leave = () => {
+      entry.waiting--;
+      if (entry.waiting === 0 && !entry.done && ctx.signal?.aborted) {
+        if (this.sessions.get(key) === entry) this.sessions.delete(key);
+        cancel(entry.ctrl, "every run waiting for these weights was cancelled");
+      }
+    };
+    waited.then(leave, leave);
+    return waited;
+  }
+  async load(job, precision, asked, signal, ctx) {
+    const say = ctx.say ?? (() => {
+    });
+    const t0 = now();
+    const { order, reason, f16 } = await this.host.providers();
+    this.reason = reason;
+    const eff = effectivePrecision(precision, job.files, order[0], f16);
+    const f = eff.precision === precision ? asked : pickFile(job.files, eff.precision);
+    const url = fileUrl(f, this.host);
+    const ort = await this.host.ort();
+    throwIfCancelled(signal);
+    say(`${job.model}: fetching ${f.bytes ? (f.bytes / 1e6).toFixed(1) + " MB of " : ""}${eff.precision} weights...`);
+    let buf;
+    try {
+      buf = await this.host.fetchBytes(url, { signal, maxBytes: f.bytes ?? MAX_WEIGHT_BYTES });
+    } catch (e) {
+      if (isCancelled(e) || signal.aborted) {
+        throwIfCancelled(signal);
+        throw e;
+      }
+      throw new Error(`${job.model}: weights not available at ${url} (${e.message ?? e})`, { cause: e });
+    }
+    const bytes = await checkBytes(buf, f, `${job.model} weights (${url})`);
+    throwIfCancelled(signal);
+    const t1 = now();
+    const failed = [];
+    for (const ep of order) {
+      try {
+        const opts = { executionProviders: [ep], graphOptimizationLevel: "all", ...this.host.sessionOptions };
+        const session = await ort.InferenceSession.create(bytes, opts);
+        say(`${job.model}: ONNX Runtime ${ort.env.versions?.web ?? ""} on ${ep} (${eff.precision})`);
+        return {
+          session,
+          ep,
+          url,
+          sha256: f.sha256,
+          precision: eff.precision,
+          ...eff.note ? { note: eff.note } : {},
+          ms: { fetch: Math.round(t1 - t0), create: Math.round(now() - t1) },
+          failed
+        };
+      } catch (e) {
+        failed.push(`${ep}: ${String(e.message ?? e).slice(0, 200)}`);
+      }
+    }
+    throw new Error(`${job.model}: no ONNX Runtime session (${failed.join("; ")})`);
   }
   /** the input normalization of a job: the run parameters' `norm`, or the source's acquisition reference (computed once) */
   norm(job, vol, spec) {
@@ -585,8 +716,11 @@ var OnnxBackend = class {
     };
   }
   dispose() {
-    for (const p of this.sessions.values()) p.then((s) => s.session.release?.()).catch(() => {
-    });
+    for (const l of this.sessions.values()) {
+      cancel(l.ctrl, "the backend was disposed");
+      l.p.then((s) => s.session.release?.()).catch(() => {
+      });
+    }
     this.sessions.clear();
   }
 };
@@ -933,10 +1067,10 @@ var LocalBackends = class {
         }
         return this.ortP;
       },
-      fetchBytes: async (url) => {
-        const r = await fetch(url);
+      fetchBytes: async (url, { signal, maxBytes }) => {
+        const r = await fetch(url, signal ? { signal } : {});
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        return r.arrayBuffer();
+        return readCapped(r, maxBytes);
       },
       providers: async () => {
         const d = await this.init();
@@ -1048,7 +1182,7 @@ var LocalBackends = class {
 
 // packages/runtime/src/protocol.ts
 var isObj = (x) => typeof x === "object" && x !== null && !Array.isArray(x);
-var isNum = (x) => typeof x === "number" && Number.isFinite(x);
+var isNum2 = (x) => typeof x === "number" && Number.isFinite(x);
 var isId = (x) => Number.isSafeInteger(x);
 function requestProblem(m) {
   if (!isObj(m)) return "the message is not an object";
@@ -1061,7 +1195,7 @@ function requestProblem(m) {
     case "tile":
       return isObj(m["prep"]) && isObj(m["job"]) && isObj(m["tile"]) ? null : "'tile' needs prep, job and tile";
     case "exposure":
-      return isObj(m["src"]) && isNum(m["level"]) && isNum(m["zl"]) && Array.isArray(m["box"]) ? null : "'exposure' needs src, level, zl and box";
+      return isObj(m["src"]) && isNum2(m["level"]) && isNum2(m["zl"]) && Array.isArray(m["box"]) ? null : "'exposure' needs src, level, zl and box";
     case "cancel":
       return isId(m["target"]) ? null : "'cancel' needs a target id";
     default:

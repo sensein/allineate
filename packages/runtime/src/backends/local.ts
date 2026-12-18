@@ -14,7 +14,7 @@ import { ByteLru } from '../cache.js';
 import { throwIfCancelled } from '../cancel.js';
 import { ONNX_BACKENDS, PROGRAM_BACKENDS, REF_BACKENDS, tilingFor } from '../geometry.js';
 import type { JobDescription, JobSource } from '../job.js';
-import { chooseProviders } from '../onnx.js';
+import { chooseProviders, readCapped } from '../onnx.js';
 import { OnnxBackend, type CropVolume, type OrtLike } from './onnx.js';
 import { loadOrt, ortBase } from './ort.js';
 import { RawVolume } from '../raw.js';
@@ -317,10 +317,10 @@ export class LocalBackends {
         }
         return this.ortP;
       },
-      fetchBytes: async (url) => {
-        const r = await fetch(url);
+      fetchBytes: async (url, { signal, maxBytes }) => {
+        const r = await fetch(url, signal ? { signal } : {});
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        return r.arrayBuffer();
+        return readCapped(r, maxBytes);
       },
       providers: async () => {
         const d = await this.init();

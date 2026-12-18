@@ -60,17 +60,108 @@ export interface NormStats {
   level?: number;
 }
 
-/** The registry's onnx block, checked enough that a malformed entry fails with a message instead of NaN tiles. */
+/** Largest in-plane tile read (core + 2 halo, voxels) an onnx block may ask for: 8x the U-Net's 128, far below any memory guard. */
+export const MAX_ONNX_READ = 1024;
+
+const isInt = (v: unknown, lo: number, hi: number): v is number => Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi;
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+/**
+ * The registry's onnx block, checked enough that a malformed entry fails with a message instead of NaN tiles, a huge read or
+ * an output that does not exist: whole, bounded tile sizes, multiples and context, and decode channels that index `outputs`.
+ * The worker checks it again on every job it receives (the registry schema checks it on the page).
+ */
 export function checkSpec(v: unknown, what = 'onnx'): OnnxSpec {
   const s = v as Partial<OnnxSpec> | null;
   if (!s || typeof s !== 'object') throw new RangeError(`${what}: the registry entry has no onnx block`);
-  if (!Array.isArray(s.outputs) || !s.outputs.length) throw new RangeError(`${what}: onnx.outputs is empty`);
-  if (!Array.isArray(s.multiple) || s.multiple.length !== 3 || !s.multiple.every((m) => Number.isInteger(m) && m >= 1)) {
-    throw new RangeError(`${what}: onnx.multiple must be three positive integers`);
+  if (!Array.isArray(s.outputs) || !s.outputs.length || !s.outputs.every((o) => typeof o === 'string' && o)) {
+    throw new RangeError(`${what}: onnx.outputs must be a non-empty list of output names`);
   }
-  if (!s.tile || !(s.tile.core >= 1) || !(s.tile.halo >= 0)) throw new RangeError(`${what}: onnx.tile needs core >= 1 and halo >= 0`);
-  if (!s.decode || (s.decode.kind !== 'threshold' && s.decode.kind !== 'instances')) throw new RangeError(`${what}: onnx.decode.kind`);
+  if (!Array.isArray(s.multiple) || s.multiple.length !== 3 || !s.multiple.every((m) => isInt(m, 1, 256))) {
+    throw new RangeError(`${what}: onnx.multiple must be three integers from 1 to 256`);
+  }
+  const t = s.tile;
+  if (!t || !isInt(t.core, 1, MAX_ONNX_READ) || !isInt(t.halo, 0, MAX_ONNX_READ) || t.core + 2 * t.halo > MAX_ONNX_READ) {
+    throw new RangeError(`${what}: onnx.tile needs whole core >= 1 and halo >= 0 with core + 2 halo <= ${MAX_ONNX_READ}`);
+  }
+  if (s.z_context !== undefined && !isInt(s.z_context, 0, 64))
+    throw new RangeError(`${what}: onnx.z_context must be an integer from 0 to 64`);
+  if (s.px_per_voxel !== undefined && !(isNum(s.px_per_voxel) && s.px_per_voxel >= 1)) {
+    throw new RangeError(`${what}: onnx.px_per_voxel must be a number >= 1`);
+  }
+  if (s.norm !== 'acquisition' && s.norm !== 'none') throw new RangeError(`${what}: onnx.norm must be 'acquisition' or 'none'`);
+  const d = s.decode;
+  const n = s.outputs.length;
+  const channel = (k: string, c: unknown) => {
+    if (!isInt(c, 0, n - 1)) throw new RangeError(`${what}: onnx.decode.${k} must index onnx.outputs (0-${n - 1}), not ${String(c)}`);
+  };
+  const number = (k: string, x: unknown) => {
+    if (x !== undefined && !isNum(x)) throw new RangeError(`${what}: onnx.decode.${k} must be a finite number`);
+  };
+  if (d?.kind === 'threshold') {
+    channel('channel', d.channel ?? 0);
+    number('threshold', d.threshold);
+  } else if (d?.kind === 'instances') {
+    channel('prob', d.prob ?? 0);
+    channel('dist', d.dist ?? 1);
+    if ((d.prob ?? 0) === (d.dist ?? 1)) throw new RangeError(`${what}: onnx.decode.prob and dist must be different outputs`);
+    number('fg_thr', d.fg_thr);
+    number('seed_thr', d.seed_thr);
+    number('min_volume_um3', d.min_volume_um3);
+    if ((d.min_volume_um3 ?? 0) < 0) throw new RangeError(`${what}: onnx.decode.min_volume_um3 must be >= 0`);
+  } else {
+    throw new RangeError(`${what}: onnx.decode.kind must be 'threshold' or 'instances'`);
+  }
   return s as OnnxSpec;
+}
+
+/** Largest weights file fetched when the registry entry gives no size (with a size, that size is the limit). */
+export const MAX_WEIGHT_BYTES = 1 << 30;
+
+/** The parts of a fetch Response that readCapped uses. */
+export interface ResponseLike {
+  headers: { get(name: string): string | null };
+  body: ReadableStream<Uint8Array> | null;
+  arrayBuffer(): Promise<ArrayBuffer>;
+}
+
+/**
+ * The body of a response, refused as soon as it is known to exceed `max` bytes: a larger Content-Length is refused before any
+ * byte is read, and a body that streams past `max` is cancelled there. So a weights location (a `?weights=` link can name any
+ * host) cannot make the tab download without end. The sha256 check still decides whether the bytes are used.
+ */
+export async function readCapped(r: ResponseLike, max: number): Promise<Uint8Array> {
+  const tooLarge = (n: number | string) => new RangeError(`larger than ${max} bytes (${n}): refused`);
+  const declared = Number(r.headers.get('content-length') ?? NaN);
+  if (declared > max) {
+    await r.body?.cancel().catch(() => {});
+    throw tooLarge(`Content-Length ${declared}`);
+  }
+  if (!r.body) {
+    const u = new Uint8Array(await r.arrayBuffer());
+    if (u.byteLength > max) throw tooLarge(u.byteLength);
+    return u;
+  }
+  const reader = r.body.getReader();
+  const parts: Uint8Array[] = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.byteLength;
+    if (n > max) {
+      await reader.cancel().catch(() => {});
+      throw tooLarge(`at least ${n}`);
+    }
+    parts.push(value);
+  }
+  const out = new Uint8Array(n);
+  let o = 0;
+  for (const p of parts) {
+    out.set(p, o);
+    o += p.byteLength;
+  }
+  return out;
 }
 
 /** The file of a precision ('fp32' also matches a file without a precision). */
