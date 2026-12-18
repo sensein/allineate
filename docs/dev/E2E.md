@@ -38,6 +38,12 @@ Options: `--site DIR` (an assembled tree, skips assembly), `--ng-dist DIR` (defa
 built from the pinned commit if missing), `--out DIR` (default: a new directory under `$TMPDIR`; never inside the
 checkout), `--timeout SEC` per test (default 2400), `--keep-site`.
 
+In CI each test step has a time limit of its own (issue #95): the `e2e` job preloads `demo/test/watchdog.mjs` into every
+node process (`NODE_OPTIONS=--import=...`), which stops a `demo/test/*_test.mjs` still running after `E2E_TEST_MINUTES`
+(default 20; 0 turns it off) with exit status 124 and a line naming the test. To use it outside CI:
+`NODE_OPTIONS=--import=$PWD/demo/test/watchdog.mjs node demo/test/smoke_test.mjs`. The `js` job runs its self-test,
+`demo/test/watchdog_test.mjs` (no browser, seconds).
+
 The output directory holds `<test>.log`, `<test>/` (screenshots), `<test>.json` (check results, for tests that write one)
 and `summary.tsv` (test, PASS / FAIL / TIMEOUT, exit code, seconds, class). Tests are found by glob, so a new test runs
 without editing the script. Each test gets these variables, and the rest of the environment is passed through (so
