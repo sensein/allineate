@@ -42,7 +42,7 @@ acquisition, 7 per held-out one).
 |---|---|---|---|---|
 | vessels | program | `task_targets.vessel_target`: 3-D Frangi vesselness on the acquisition-normalized view (alpha 0.5, beta 0.5, c 0.25), in-plane scales 1-5 voxels, above 0.2, inside tissue, components of 12 voxels or more | 0.1 | LEC and CD31 with in-plane voxels <= 40 um: 476 of 2940 (levels 0-4) |
 | tissue_sulci | program | the view's own tissue rule (#12) for tissue; non-tissue is sulcus-or-hole where the slab context says enclosed (per-plane hole filling plus a 400 um closing) and exterior elsewhere; non-tissue within one context voxel of a context boundary is left out | 0.1 | every view: 2940 |
-| cortex_wm | program | slab context: Otsu split of the 300 um smoothed, tissue-normalized intensity in the slab's core planes; cortex is the class that covers most of the tissue next to non-tissue | 0.1 | 22 acquisitions (YO, NN, LEC with tissue >= 15 mm across and a pial border >= 60% cortex): 1568 of 2940 |
+| cortex_wm | program | slab context: Otsu split of the 300 um smoothed, tissue-normalized intensity in the slab's core planes; cortex is the class that covers most of the tissue next to non-tissue | 0.1 | 22 acquisitions (YO, NN, LEC with tissue >= 15 mm across and a pial border >= 60% cortex; 16 train, 6 held-out): 1568 of 2940 training views |
 | depth | program | slab context: d_pia / (d_pia + d_wm) per plane inside context cortex (equidistant model), valid where d_pia + d_wm is 0.8-5 mm | 0.1 | the same 1568 views, cortex voxels only |
 
 The label mix (tool, version, parameters, and for the region heads the context store's version, parameters and
@@ -52,12 +52,47 @@ vessel targets exist on 28 (`heldout_slab`, LEC levels 0-3) and 35 (`heldout_sub
 CD31 view is held out.
 
 **Cortex is the darker class.** The rule does not assume which class is cortex: it takes the class that borders
-non-tissue (cortex is the outer layer). In every YO, NN and LEC slab this is the darker class. At about 40 um the
-outer ribbon that follows the gyri is darker than the core in all three stains, and in the slab imaged in all three
-stains (MITU01 156) the same voxels are brighter in each, so this contrast is not the stain's target
+non-tissue (cortex is the outer layer). In all 16 train acquisitions that pass the gates this is the darker class
+(mean log intensity 0.7-2.2 below white matter's), as it is in the 6 held-out ones. At about 40 um the outer ribbon
+that follows the gyri is darker than the core in all three stains. In the one co-acquired train pair on a common grid
+(MITU01h3 slab 8, LEC and NN), either channel's cortex is darker in the other channel too (NN: 3.84 in LEC's cortex
+against 5.83 in its white matter; LEC: 5.80 against 6.77 in NN's), so this contrast is not the stain's target
 (autofluorescence or scattering, probably). The bank's heuristic strata assume the opposite (brighter = cortex):
-222 of the 266 bank views in the `cortex` stratum of these 22 slabs lie in context white matter. The `cls` head
-inherits those strata unchanged.
+222 of the 266 bank views in the `cortex` stratum of these 22 slabs lie in context white matter (issue #80). The
+`cls` head inherits those strata unchanged.
+
+## Split hygiene: which held-out data the rules saw
+
+The model trained on the train split only. The rules that make the targets were not all chosen blind: while they were
+written, contact sheets and images of held-out acquisitions were on screen. After the review of PR #60 every rule
+choice was checked again on the **train acquisitions alone** (`scripts/slab_context_train_check.py`, which never opens
+a held-out file; job 33538049), with the high-pass decision rule written into the script before its first run:
+
+| choice | held-out material seen when it was made | train-only check | targets changed |
+|---|---|---|---|
+| cortex = the outer class (polarity) | A first rule (brighter = cortex) failed on train slab MITU01 YO 124, which led to the outer-class rule. It was then argued from held-out MITU01 156 (co-channel means in YO, NN, LEC), briefly replaced by a brighter-plus-rim rule, and restored after images of held-out MITU01 156 NN and LEC. | Outer class darker on all 16 passing train acquisitions; co-channel pair MITU01h3 slab 8 (above). | no |
+| no per-plane high-pass | Tried because the held-out MITU01 156 NN split was poor (failure 4); first judged on held-out MITU01 156 NN and SChmi53 NN 24 next to train MITU01 YO 124, LEC 100 and MITU01h3 YO 4. | Pre-declared rule (adopt only if no slab loses its regions, the median pial cortex fraction does not fall, the median share of cortex with a plausible thickness rises by 0.05 or more, and the median white-matter share in its plane's largest component falls by 0.05 or less). All three variants (4 and 6 mm; islands of 0.5 and 2 mm^2) raise the thickness share (0.48 to 0.63-0.68) but fragment white matter (0.90 to 0.79-0.84) and lower the pial cortex fraction (0.99 to 0.91-0.92): not adopted. | no |
+| `min_extent_mm` 15 | Set after three contact sheets: two train acquisitions and held-out SChmi53 YO 5. | Train extents (smaller in-plane side) split at a gap from 6.4 mm (two 15x strips) to 19.0 mm (MITU01h3 YO 4); any threshold in it gates the train acquisitions alike (the script's gap rule gives 11.0 mm). Held-out slabs are 24-60 mm, so they pass either way. | no |
+| `min_pial_cortex` 0.6 | Set before any slab map existed. | Train values 0.86-1.0: the gate rejects none. Held-out MITU01 156 NN (0.62) is the only acquisition near it. Three held-out acquisitions lie below every train value (MITU01 156 NN 0.62 and YO 0.75, SChmi53 NN 24 0.82), so a gate drawn from the train values would have excluded them. It is kept at the value fixed beforehand. | no |
+| other parameters (40 um, smoothing, edge, islands, sulcus closing, thickness range) | Set before any slab map; `core_fraction` 0.7 after a train slab. | Not re-derived. | no |
+| vessel rule (c 0.25, threshold 0.2, scales 1-5) | An early sweep of `c` and a look at dark vessel lumens included views of one held-out acquisition (SChmi53 LEC slab 19). | The final values came from a sweep on train views only; not re-derived. | no |
+
+Held-out material that was viewed: contact sheets of MITU01 156 NN and SChmi53 YO 5 (the two figures of failure case
+4), the high-pass comparisons above, images of MITU01 156 NN and LEC, MITU01 156's co-channel means, SChmi53 LEC 19
+views in the early vessel sweep, and the bank-strata count (222 of 266), which pools all splits.
+
+**What is a clean held-out estimate.** The held-out targets are the ones the train-only checks give (no target
+changed), and no held-out view was used in training. So the tables measure agreement with rules that the train
+split supports on acquisitions the model never saw.
+
+**What is not.** (1) The checks were run after the held-out maps had been seen, and the high-pass decision rule was
+written knowing that the high-pass had been dropped; it is a consistency check, not a blind choice. (2) The
+`heldout_slab` NN numbers rest on MITU01 156 NN, which passes the pial gate at 0.62 only through its a-priori value
+and whose split is visibly wrong (failure 4); two more held-out acquisitions lie below every train pial fraction. (3)
+The vessel numbers on `heldout_subject` come from SChmi53 LEC 19, whose views were in an early sweep. (4) The 3000-
+against 12000-step comparison is read off the held-out splits (there is no validation split), so it is not a
+model-selection result. (5) One training seed per run, no confidence intervals, and some cells are one view (depth on
+`heldout_slab` at levels 0-2).
 
 ## Training runs
 
@@ -70,15 +105,21 @@ The model of this card is **`unet3d-tasks-a100`**: `train/configs/unet_tasks.yam
 | **`unet3d-tasks-a100`** | `unet_tasks.yaml`; `train.num_workers=14` | 3000 | A100 80 GB, 16 CPUs (mit_preemptable) | 13 min computing every view's targets in one process before training (12.9 GB), then 110 s of training at 435 samples/s (data wait 4%), then 11 min of held-out evaluation on the CPU side; GPU utilization 2% over the job (35% max) | 33372116 |
 | `unet3d-tasks-rtx-12k` | `unet_tasks.yaml`; `train.num_workers=14 train.steps=12000` | 12000 | RTX PRO 6000 (Blackwell), 16 CPUs (mit_preemptable) | 11 min computing targets, 414 s of training at 464 samples/s (data wait 2%), 9 min of evaluation; GPU utilization 1.4% over the job | 33377263 |
 
-The run started at commit `4b5ac20` and recorded `d6fa058` in `run.json` (the commit after it, which changed only
-`scripts/task_heads_figures.py`; the trainer reads the commit after computing the targets). Both are pre-rebase ids of
-this branch (now `b2f1b51` and `429d3e6`): the rebase onto #12's final commit changed the ONNX upsampling graph,
-run records and spelling, not the training or evaluation code. One earlier submission was refused by the allocation
-guard (an L40S node), and earlier queued submissions were cancelled before they started (the branch was rebased; a
-300-step run became redundant).
+`unet3d-tasks-rtx-12k` is the same config at 12000 steps. Run record: `docs/models/runs/unet3d-tasks-rtx-12k/`. It
+was not exported. One earlier submission was refused by the allocation guard (an L40S node), and earlier queued
+submissions were cancelled before they started (the branch was rebased; a 300-step run became redundant).
 
-`unet3d-tasks-rtx-12k` ran at this branch's commit `04e2fc6` (code as above plus the ONNX metadata, which does not
-touch training). Run record: `docs/models/runs/unet3d-tasks-rtx-12k/`. It was not exported.
+**Code of the runs.** `unet3d-tasks-a100` recorded commit `d6fa058` in `run.json` (it started at `4b5ac20`; the commit
+after it changed only `scripts/task_heads_figures.py`, and the trainer reads the commit after computing the
+targets); `unet3d-tasks-rtx-12k` recorded `04e2fc6` (the same code plus the ONNX metadata). Both are commits of this
+branch from before later rebases, so a clone cannot check them out: GitHub still holds `04e2fc6` as an unreachable
+commit, and `d6fa058` was never pushed. Each run record therefore carries its code: `code.patch`, the diff over
+`src`, `train` and `scripts` from the run commit's merge base with main (`ce8bf3e`), and `CODE.json`, the git tree
+ids of those paths at the run commit. `python scripts/run_code.py check docs/models/runs/unet3d-tasks-a100
+docs/models/runs/unet3d-tasks-rtx-12k` rebuilds both in a temporary worktree and compares the tree ids; both match.
+This branch's code differs from the runs' code: #13's candidates and #14's pretraining underneath, the ONNX
+upsampling graph and metadata, spelling, and evaluation that passes the context to candidate (a). The rules and
+their parameters are the same; the runs were not repeated with this branch's code.
 
 The job is CPU-bound: the vessel filter (about 1 s per LEC/CD31 view) and the context resampling run in the main
 process before the workers fork, and evaluation recomputes every held-out view's targets.
@@ -140,7 +181,8 @@ The sulcus class appears only at levels 4-6 and barely (MCC up to 0.12); depth s
 (better only at levels 4-6 of the held-out slab). Outside the vessel rule's range (levels 5-6) the vessel head now
 marks a median 2-4% of voxels, against 0.0-0.3% at 3000 steps. #12's heads recover: tissue Dice 0.939 / 0.924,
 nuclei Dice 0.507 / 0.550 (as #12's 3000-step runs), `cls` balanced accuracy 0.388 / 0.327. The 3000-step run
-stays the card's model because it is the committed config; a longer schedule is the first thing to change.
+stays the card's model because it is the committed config. This comparison is read off the held-out splits, so it
+does not select a schedule: that needs a donor- or acquisition-grouped validation split first (split hygiene).
 
 **Self-consistency (no labels).** Under the #12 perturbations (gamma 0.6 and 1.6, shifts of +-1, a bias field, noise
 0.1, scaling), the prediction agrees with itself with Dice 0.89-1.00 for tissue and white matter, 0.94-1.00 (slab)
@@ -172,10 +214,11 @@ The `cls` head's balanced accuracy is 0.388 / 0.279 (chance 0.143; #12: 0.333-0.
    illumination gradient moves the split: in the held-out MITU01 156 NN slab cortex is found along the left border
    but most of the right half is called white matter. In the held-out SChmi53 YO slab the brightness drifts between
    planes, so the cortex class is a wide ribbon in one plane and a thin rim in another. Light-sheet stripes and
-   strip seams are visible at levels 5-6 and are not modeled. A per-plane high-pass (4-6 mm) before the split fixed
-   the NN slab but broke white matter into islands in a YO slab, so it was not adopted.
-5. **The bank's strata name cortex and white matter the other way round** (Training data and labels). The `cls`
-   head and any analysis by stratum inherit this.
+   strip seams are visible at levels 5-6 and are not modeled. A per-plane high-pass (4-6 mm) before the split was
+   tried because of the NN slab; decided on the train acquisitions alone, it fragments white matter and lowers the
+   pial cortex fraction, so it is not used (split hygiene).
+5. **The bank's strata name cortex and white matter the other way round** (Training data and labels; issue #80). The
+   `cls` head and any analysis by stratum inherit this.
 6. **Vessels on LEC** ([figure](figs/unet3d_tasks/vessels-heldout_slab.png)): the held-out splits have only LEC, where
    the rule marks 0.1-0.6% of tissue: thin bright vessels at levels 0-3, while larger vessels that show as dark
    lumens at levels 2-4 are not detected (the rule looks for bright tubes only), and light-sheet stripes give
@@ -195,12 +238,14 @@ over the outputs:
 | file | 16x64x64 | 16x128x128 | 32x256x256 | agreement at 0.5 |
 |---|---|---|---|---|
 | `unet3d.onnx` | 4e-6 | 2.0e-5 | 2.3e-3 | >= 0.99992 |
-| `unet3d.fp16.onnx` | 2.4e-3 | 2.2e-3 | 4.5e-3 | >= 0.99983 |
+| `unet3d.fp16.onnx` | 2.4e-3 | 2.0e-3 | 4.5e-3 | >= 0.99983 |
 
 Both are within #12's enforced tolerance (`parity_ok`). The metadata adds each task head's valid range, the class
 order of `tissue_sulci_prob` and the meaning of `wm_prob` and `depth` (`hwseg.train.export.task_metadata`). The
-browser path (#15) has not run this model. The region heads need no slab context at inference (the context only made
-the training targets), but their fine-level output is what the failure cases describe.
+browser path (#15) has not run this model. The region heads take no slab context as input, and at fine levels they
+fail (failures 2 and 3): the metadata marks `depth` and `wm_prob` as not valid at in-plane voxels under 30 um (bank
+levels 0-3 of 4x data; `hwseg.depth_valid`, `hwseg.depth_min_voxel_um`, `hwseg.wm_prob_valid`,
+`hwseg.wm_prob_min_voxel_um`). A viewer should take them from the slab context there.
 
 ## Files
 
@@ -209,8 +254,12 @@ Not committed and not hosted; in the run directory on ORCD (`$HWSEG_WORK/runs/un
 | file | sha256 |
 |---|---|
 | `checkpoints/ckpt-0003000.pt` | `54fe72ccd877770886199a2e404a4a562dd5993934c0cab52dd3c802ce4c9b42` |
-| `onnx/unet3d.onnx` | `76040ff83175225a88b910fb05438921ac40f52ec4f57da22fd4cc78a8155bf7` |
-| `onnx/unet3d.fp16.onnx` | `f2d0b18c5f57103aa1b7c93c2a3d3e86b5a5b3c231789c9aa036b6172664a5c1` |
+| `onnx/unet3d.onnx` | `614a20bf88dff3f04ce18393f0d60fca35c9361a77de322347fe23c7881988a8` |
+| `onnx/unet3d.fp16.onnx` | `1d739bab11edcdc4fda46a80a358bf26166e1f48ec95ada983cd55a4c4def4b5` |
+
+The ONNX files were exported again on 2026-12-18 with this branch's exporter (job 33539435), which adds the
+fine-level metadata above; parity is unchanged but for the fp16 file at 16x128x128 (2.2e-3 before, 2.0e-3 now). The
+first export (`76040ff8...`, `f2d0b18c...`) is kept in `onnx-2026-12-17/` next to them.
 
 The slab-context store the run trained with (`$HWSEG_WORK/slab-context/v1`, 36 acquisitions, 22 with region and
 depth maps) has index sha256 `6c0d28f0102807e8b51073ebb093943f4d98eff1ab1fc0899a930a0975679153`, recorded in
@@ -229,8 +278,10 @@ CC-BY-4.0. The weights' license and hosting are for the maintainers to decide.
   LEC views of the training split it marks almost nothing below level 3 (median under 0.1% of tissue), and on the
   held-out LEC views 0.1-0.6%, so the head is compared with a sparse rule that misses dark-lumen vessels.
 - **Regions: one global threshold per slab.** Slab-scale illumination gradients move the cortex/white-matter split
-  (see failure cases). A per-plane high-pass before the split fixed one held-out slab and made others worse (white
-  matter broken into islands), so it was not adopted.
+  (see failure cases). A per-plane high-pass before the split, decided on the train acquisitions alone, fragments
+  white matter and lowers the pial cortex fraction, so it is not used.
+- **Held-out estimates are not blind.** Held-out maps were seen while the rules were written; the train-only checks
+  give the same targets (split hygiene). No validation split, one seed per run, no confidence intervals.
 - **Depth is geometric.** Equidistant depth from the pia and the white matter at 40 um; not cytoarchitectonic layers.
   Cut faces through cortex count as pia.
 - **Gates not run.** Coverage, detects-something, empty views, intensity, levels and time (#6) and the browser path
@@ -248,4 +299,6 @@ sbatch -p mit_preemptable --gres=gpu:a100:1 -c 16 --mem=96G -t 02:00:00 -o "$HWS
 python -m hwseg.train.export "$HWSEG_WORK/runs/unet3d-tasks-a100"           # CPU job
 python scripts/task_heads_figures.py "$HWSEG_WORK/runs/unet3d-tasks-a100" --out figs --split heldout_slab
 python -m hwseg.train.runrecord "$HWSEG_WORK/runs/unet3d-tasks-a100"        # path-free copy for docs/models/runs
+python scripts/slab_context_train_check.py --store "$HWSEG_WORK/slab-context/v1" --out train_check.json --jobs 8
+python scripts/run_code.py check docs/models/runs/unet3d-tasks-a100 docs/models/runs/unet3d-tasks-rtx-12k
 ```
