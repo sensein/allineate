@@ -34,6 +34,7 @@ function runOf(l) {
   }
 }
 var isCodeLayer = (l) => runOf(l)?.params.kind === "py";
+var isPyPointsLayer = (l) => l.type === "annotation" && /^py: /.test(l.name);
 function pythonLines(code) {
   if (!code) return 0;
   const breaks = code.match(/\r\n|\r|\n/g)?.length ?? 0;
@@ -53,7 +54,7 @@ function linkContents(ng, approved = () => true) {
     else if (l.type === "annotation") {
       const n = Array.isArray(l.annotations) ? l.annotations.length : 0;
       if (l.name === "trace outlines") c.outlines += n;
-      else if (/^py: /.test(l.name)) c.pyAnnotations.push({ name: l.name, points: n });
+      else if (isPyPointsLayer(l)) c.pyAnnotations.push({ name: l.name, points: n });
       else c.other.push(l.name);
     } else c.other.push(l.name);
   }
@@ -74,26 +75,30 @@ function describeLink(c) {
   if (c.other.length) out.push(`other layers: ${c.other.join(", ")}`);
   return out;
 }
+var hasPython = (c) => c.code.length > 0 || c.pyAnnotations.length > 0;
 function linkLayers(layers, approved, choice = {}) {
-  const keepCode = choice.code ?? true;
+  const keepPython = choice.python ?? true;
   const keepUnapproved = choice.unapproved ?? false;
   const left = [];
   const out = layers.filter((l) => {
+    if (isPyPointsLayer(l)) return keepPython || (left.push({ name: l.name, why: "points" }), false);
     if (!isCodeLayer(l)) return true;
-    if (!keepCode) return left.push({ name: l.name, why: "code" }), false;
+    if (!keepPython) return left.push({ name: l.name, why: "code" }), false;
     if (!keepUnapproved && !approved(l)) return left.push({ name: l.name, why: "not approved" }), false;
     return true;
   });
   return { layers: out, left };
 }
-function describeLabelExport(doc, since) {
+function describeLabelExport(doc, since, until = (/* @__PURE__ */ new Date()).toISOString()) {
   const sets = Object.entries(doc.label_sets ?? {}).map(([k, s]) => `${k} (${plural(Object.keys(s.labels?.data ?? {}).length, "chunk")})`);
   const out = [
     `the labels: ${sets.join(", ") || "no label sets"}; ${plural(doc.annotations?.length ?? 0, "outline")}/annotations, with their positions in the volume`
   ];
   const t0 = Date.parse(since);
+  const t1 = Date.parse(until);
   const prov = doc.provenance ?? [];
-  const mine = prov.filter((p) => typeof p.date === "string" && Date.parse(p.date) >= t0 - 1e3);
+  const at = (p) => typeof p.date === "string" ? Date.parse(p.date) : NaN;
+  const mine = prov.filter((p) => at(p) >= t0 - 1e3 && at(p) <= t1 + 1e3);
   const loaded = prov.filter((p) => !mine.includes(p));
   for (const p of mine)
     out.push(
@@ -104,12 +109,6 @@ function describeLabelExport(doc, since) {
   const authors = [doc.version?.author, ...(doc.history ?? []).map((h) => h.author)].filter((a) => typeof a === "string");
   if (authors.length) out.push(`version history authors: ${[...new Set(authors)].join(", ")}`);
   return out;
-}
-function namesIn(doc) {
-  const all = [...(doc.provenance ?? []).map((p) => p.annotator), doc.version?.author, ...(doc.history ?? []).map((h) => h.author)].filter(
-    (a) => typeof a === "string"
-  );
-  return [...new Set(all)];
 }
 
 // packages/app/src/share-dialog.ts
@@ -182,26 +181,31 @@ function askChoice(o) {
       resolve({ button, checks });
     };
     pending.set(d, finish);
+    let first = null;
     for (const b of o.buttons) {
       const btn = el("button", b.primary ? "primary" : "", b.label);
       btn.id = `${o.id}-${b.id}`;
       btn.onclick = () => finish(b.id);
+      if (b.id === (o.focus ?? o.buttons[0]?.id)) first = btn;
       act.append(btn);
     }
     if (o.note) act.append(el("p", "sh-note", o.note));
+    if (first) first.autofocus = true;
     d.replaceChildren(body, act);
     d.addEventListener("close", onClose);
     d.showModal();
+    first?.focus();
   });
 }
 export {
   askChoice,
   describeLabelExport,
   describeLink,
+  hasPython,
   isCodeLayer,
+  isPyPointsLayer,
   linkContents,
   linkLayers,
-  namesIn,
   pythonLines,
   runOf
 };

@@ -210,16 +210,14 @@ const out = await B.page.textContent('#pyout'), pyOut = await fB.evaluate(() => 
 check('B: after Ignore, "Run Python on this view" runs the person\'s own code, not the link\'s', /OWN-CODE-RAN/.test(out) && !/LINK-CODE-RAN/.test(out + pyOut),
   `${out.replace(/\n/g, ' ').slice(0, 160)} (${secs(t0)})`);
 
-// ---- review again: keep in links, then allow
+// ---- review again (a link copied with "Also include" keeps the layers), then allow
 await B.page.click('#rv-bar-review');
 await B.page.waitForFunction(() => document.getElementById('rv-dialog').open, null, { timeout: 10000 }).catch(() => null);
 const again = await panelItems(B.page);
-await B.page.check('#rv-keep');
-const kept = await B.page.evaluate(() => window.__shell.shareInfo());
+const kept = await B.page.evaluate(() => window.__shell.shareInfo({ unapproved: true }));   // the copy notice's "Also include" box (issue #76)
 const keptState = JSON.parse(decodeURIComponent(new URL(kept.url).hash.replace(/^#s=/, '')));
-check('B: "Review again" lists the code as not approved; "keep in copied links" keeps the layers (by the person\'s choice)',
+check('B: "Review again" lists the code as not approved; a link copied with "Also include" keeps the layers (by the person\'s choice)',
   again.length === 2 && again.every((i) => i.decision === 'declined') && kept.left.length === 0 && keptState.ng.layers.filter((l) => /^py: /.test(l.name)).length === 3);
-await B.page.uncheck('#rv-keep');
 s0 = await seqOf(fB); t0 = Date.now();
 await B.page.click('#rv-run');
 let regenerated = [];
@@ -260,7 +258,7 @@ bar = await barOf(B.page);
 check('B: a layer whose Python code is not text is refused: not offered for review, marked, left out of links, never approvable',
   hiddenMsgs.some((m) => /^refused the layer "py: review hidden": its Python code is not text \(a list\)/.test(m))
   && !review.some((i) => i.code === '' || i.layers.some((l) => /review hidden/.test(l.name))) && !bar.shown
-  && (await pyLayerNames(fB)).includes('py: review hidden' + NA) && hiddenShare.includes('py: review hidden' + NA)
+  && (await pyLayerNames(fB)).includes('py: review hidden' + NA) && hiddenShare.some((x) => x.name === 'py: review hidden' + NA && x.why === 'not approved')
   && /not text/.test(hiddenApprove) && hiddenProbe.status === 403,
   `${JSON.stringify(hiddenMsgs)} | review ${JSON.stringify(review.map((i) => [i.sha256.slice(0, 8), i.decision, i.layers.map((l) => l.name)]))} | approve: ${hiddenApprove} | probe ${JSON.stringify(hiddenProbe)} | bar ${JSON.stringify(bar)}`);
 

@@ -102,7 +102,7 @@ jobs:
       - name: Python review panel (one banner, full code with markers, Ignore, Run once by content hash, framed shell refuses; issue #67)
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/review_panel_test.mjs
-      - name: What links and label files carry (copy notice, copy without code layers, export as anonymous; issue #76)
+      - name: What links and label files carry (copy notice, copy without Python layers, export as anonymous; issue #76)
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/link_contents_test.mjs
       - name: Project file (save, reload in fresh profiles by drop and button, labels and runs identical, Python gated; issue #22)

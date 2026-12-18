@@ -1,8 +1,9 @@
 // What copied links and exported label files carry (issue #76, security review L6 and M2), end to end. Tab A (whose browser still
 // has an annotator name in localStorage from an earlier version) runs a Python segmentation and a Python annotation layer, then
-// clicks "Copy link": a notice names the Python layer with its line count and the annotation points; "Copy without code layers"
-// copies a link with no kind 'py' layer, "Copy with code" the full link. A fresh profile (B) opens the full link: its Python
-// layer waits for approval, so B's own copy leaves it out unless asked; after approval it regenerates. A traces a region and
+// clicks "Copy link": a notice names the Python layer with its line count and the annotation points; "Copy without Python layers"
+// has the focus (Enter) and copies a link with no kind 'py' layer and no Python points, "Copy with Python layers" the full link; with
+// only Python points in the view the notice still comes. A fresh profile (B) opens the full link: its Python layer waits in the
+// review panel, so B's own copy leaves it out unless the one box in the notice is ticked; after approval it regenerates. A traces a region and
 // clicks "Export labels": the dialog says what the file records (the annotator name, the export time), and "Export as
 // anonymous" writes "anonymous". The name lives in sessionStorage only. Env: SITE=<assembled tree>, SHOT_DIR, PORT.
 import { chromium } from 'playwright';
@@ -59,11 +60,13 @@ const layersOf = (url) => JSON.parse(decodeURIComponent(new URL(url).hash.replac
 });
 const dialogLines = (p, id) => p.evaluate((i) => { const d = document.getElementById(i); return d && d.open ? [...d.querySelectorAll('li')].map((li) => li.textContent) : null; }, id);
 const dialogText = (p, id) => p.evaluate((i) => { const d = document.getElementById(i); return d && d.open ? d.textContent : ''; }, id);
-async function copyWith(p, button) {                                              // click "Copy link", answer the notice, return what was copied
+async function copyWith(p, button) {                                              // click "Copy link", answer the notice ('enter': press Enter), return what was copied
   const before = await p.evaluate(() => window.__shell.lastCopied);
   await p.click('#copy');
-  if (button) { await p.waitForFunction(() => document.getElementById('share-dialog') && document.getElementById('share-dialog').open, null, { timeout: 10000 }); }
-  return { before, wait: async () => { if (button) await p.click(`#share-dialog-${button}`);
+  let shown = true;
+  if (button) shown = await p.waitForFunction(() => document.getElementById('share-dialog') && document.getElementById('share-dialog').open, null, { timeout: 10000 }).then(() => true, () => false);
+  return { before, shown, focus: await p.evaluate(() => document.activeElement && document.activeElement.id), wait: async () => {
+    if (button === 'enter') await p.keyboard.press('Enter'); else if (button && shown) await p.click(`#share-dialog-${button}`);
     await p.waitForFunction((b) => window.__shell.lastCopied && window.__shell.lastCopied !== b, before, { timeout: 10000 }).catch(() => null);
     return { copied: await p.evaluate(() => window.__shell.lastCopied), clip: await p.evaluate(() => navigator.clipboard.readText()).catch(() => null) }; } };
 }
@@ -84,22 +87,34 @@ let t0 = Date.now();
 const ran = await fA.evaluate((c) => window.__hwNg.runPython(c), CODE);
 check('A: a Python segmentation and a Python annotation layer', ran.ok, `${String(ran.out).slice(-160)} (${secs(t0)})`);
 await sleep(1500);
-let cp = await copyWith(A.page, 'without');
+let cp = await copyWith(A.page, 'enter');
 const lines = await dialogLines(A.page, 'share-dialog'), note = await dialogText(A.page, 'share-dialog');
 check('A: "Copy link" names the Python layer with its line count, and the annotation points, before copying',
   !!lines && lines.includes('Python code of "py: contents probe": 6 lines') && lines.includes('Python annotation layer "py: contents points": 1 point')
   && /not sent to the site/.test(note) && /Chat logs, browser history/.test(note) && cp.before === (await A.page.evaluate(() => window.__shell.lastCopied)),
   JSON.stringify(lines));
+check('A: the notice opens with "Copy without Python layers" focused (Enter copies without the code)', cp.focus === 'share-dialog-without'
+  && (await A.page.textContent('#share-dialog-without')) === 'Copy without Python layers', `focus on ${cp.focus}`);
 await A.page.screenshot({ path: `${OUT}/link_contents_notice.png` });
 let got = await cp.wait();
 const stripped = got.copied ? layersOf(got.copied) : [];
-check('A: "Copy without code layers" copies a link with no kind \'py\' layer (the image, models and points stay)',
-  !!got.copied && !stripped.some((l) => l.params && l.params.kind === 'py') && stripped.some((l) => l.type === 'image') && stripped.some((l) => l.name === 'py: contents points' && l.points === 1)
+check('A: Enter ("Copy without Python layers") copies a link with no kind \'py\' layer and no Python points (the image and models stay)',
+  !!got.copied && !stripped.some((l) => l.params && l.params.kind === 'py') && stripped.some((l) => l.type === 'image') && !stripped.some((l) => /^py: /.test(l.name))
   && (got.clip === null || got.clip === got.copied), `${stripped.map((l) => l.name).join(', ')} | clipboard ${got.clip === null ? 'unreadable' : got.clip === got.copied ? 'same' : 'differs'}`);
 cp = await copyWith(A.page, 'with'); got = await cp.wait();
 const full = got.copied ? layersOf(got.copied) : [];
-check('A: "Copy with code" copies the full link (the Python layer with its code)', full.some((l) => l.params && l.params.kind === 'py' && l.params.code === CODE), full.map((l) => l.name).join(', '));
+check('A: "Copy with Python layers" copies the full link (the Python layer with its code, the points)', full.some((l) => l.params && l.params.kind === 'py' && l.params.code === CODE)
+  && full.some((l) => l.name === 'py: contents points' && l.points === 1), full.map((l) => l.name).join(', '));
 const fullLink = got.copied;
+// only Python points left in the view (the code layer removed): the notice still says what the link carries, and can leave them out
+await fA.evaluate(() => window.__hwNg.core.setLayers((cur) => cur.filter((l) => l.name !== 'py: contents probe')));
+await sleep(500);
+cp = await copyWith(A.page, 'without');
+const linesP = await dialogLines(A.page, 'share-dialog'); got = await cp.wait();
+const pointsOut = got.copied ? layersOf(got.copied) : [];
+check('A: with only a Python annotation layer, "Copy link" still names its points and copies without them on request',
+  cp.shown && !!linesP && linesP.includes('Python annotation layer "py: contents points": 1 point') && !linesP.some((l) => /Python code of/.test(l))
+  && !!got.copied && got.copied !== fullLink && !pointsOut.some((l) => /^py: /.test(l.name)), `${JSON.stringify(linesP)} | ${pointsOut.map((l) => l.name).join(', ')}`);
 
 // ---------------------------------------------------------------- B: the full link; the Python layer waits for approval
 const B = await fresh('B', fullLink);
@@ -126,9 +141,7 @@ if (pending.length) {
   while (Date.now() - t0 < 240000 && !(again = (await events(fB)).find((m) => /regenerated segmentation, \d+ labeled voxels/.test(m)))) await sleep(1000);
   check('B: the full link still regenerates the Python layer after approval', !!again, `${again} (${secs(t0)})`);
 }
-// the Python approval question itself is a native confirm() until the review panel of issue #67 replaces it (dismissed above: the layer waits)
-const otherB = B.dialogs.filter((m) => !/contains Python code/.test(m));
-check('B: no other native dialog, no page errors', !otherB.length && B.dialogs.length <= 1 && !B.errs.length, [...B.dialogs, ...B.errs].join(' | ').slice(0, 300));
+check('B: no native dialog (the Python layer waits in the review panel), no page errors', !B.dialogs.length && !B.errs.length, [...B.dialogs, ...B.errs].join(' | ').slice(0, 300));
 await B.ctx.close();
 
 // ---------------------------------------------------------------- A: export labels, named and anonymous
