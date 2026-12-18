@@ -1,0 +1,53 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Annotate mode (wireframe, issue #19)</title><link rel="stylesheet" href="mock.css"><style>.grid { display:grid; grid-template-columns:52px 1fr 300px; grid-template-rows:30px 1fr 42px; height:856px; }
+ .rail { grid-row:1 / 4; background:var(--panel); border-right:1px solid var(--line); display:flex; flex-direction:column; gap:4px; padding:8px 5px; }
+ .rail span { border:1px solid var(--line); border-radius:6px; padding:7px 0; text-align:center; font-size:10.5px; background:var(--bg); }
+ .rail span.on { background:var(--accent); color:#fff; border-color:var(--accent); }
+ .tabs { display:flex; gap:0; background:#1d1f26; } .tabs span { color:#ccc; padding:6px 14px; font-size:12px; } .tabs span.on { color:#fff; background:#000; border-top:2px solid var(--accent); }
+ .viewer { background-image:url(../img/today-trace.jpg); background-size:2304px 1440px; background-position:-608px -405px; }
+ .plane { background:var(--panel); border-top:1px solid var(--line); display:flex; align-items:center; gap:10px; padding:0 12px; }
+ .side.right { grid-row:1 / 4; grid-column:3; }
+ .cls { display:flex; align-items:center; padding:4px 6px; border-radius:6px; margin:2px 0; } .cls.on { background:#e7effc; outline:1px solid var(--accent); } .cls .kbd { margin-left:auto; }</style></head><body>
+<div class="top"><span class="brand">allineate</span><div class="modes">
+<span>Explore</span>
+<span class="on">Annotate</span>
+<span>Compare</span>
+<span>Review</span>
+<span>Workbench</span>
+</div><span class="data"><b>MITU01</b> · YO · sample 90 · whole slab ▾</span><span class="status"><i class="dot"></i>ready</span><span class="btn">Copy link</span><span class="btn">Project ▾</span></div>
+<div class="grid">
+ <div class="rail"><span>Pan</span><span class="on">Free&shy;hand</span><span>Poly&shy;gon</span><span>Brush</span><span>Erase</span><span>Fill</span><span>Point</span><span style="margin-top:auto">xy ▾</span></div>
+ <div class="tabs"><span class="on">Neuroglancer</span><span>MicroDraw (2-D editor, #20)</span></div>
+ <div class="viewer"><span class="mock">viewer: real trace from #42 on today's page (zoomed crop)</span></div>
+ <div class="plane"><span class="btn small">«</span><span class="btn small">‹ [</span><b>plane z 1129</b><span class="muted">of 0 – 2258</span><div class="slider" style="flex:1;--v:50%"></div><span class="btn small">] ›</span><span class="btn small">»</span><span class="muted">x-y panel</span></div>
+ <div class="side right">
+  <div class="sec open"><h3>Label set</h3><div class="sel">regions (cortex, white matter)</div></div>
+  <div class="sec open"><h3>Class</h3>
+   <div class="cls on"><i class="sw" style="background:#ffa028"></i>cortex<span class="kbd">1</span></div>
+   <div class="cls"><i class="sw" style="background:#3c8cff"></i>white matter<span class="kbd">2</span></div>
+   <div class="cls"><i class="sw" style="background:#7f7f7f"></i>background<span class="kbd">3</span></div>
+   <div class="cls"><i class="sw" style="background:#c8c8c8"></i>unknown<span class="kbd">4</span></div>
+   <div class="cls"><i class="sw" style="background:#ff3c3c"></i>ignore (artefact)<span class="kbd">5</span></div>
+  </div>
+  <div class="sec open"><h3>Stroke</h3>
+   <div class="row"><span class="btn on" style="text-align:center">Add <span class="kbd">A</span></span><span class="btn" style="text-align:center">Subtract <span class="kbd">S</span></span></div>
+   <div class="row" style="margin-top:6px"><span class="btn" style="text-align:center">Undo <span class="kbd">⌃Z</span></span><span class="btn" style="text-align:center">Redo <span class="kbd">⌃Y</span></span></div>
+  </div>
+  <div class="sec open"><h3>Reference overlay</h3>
+   <div class="sel">none</div><div class="muted" style="font-size:12px;margin-top:3px">or a model result to correct · <span class="kbd">M</span> flashes it</div>
+   <div class="chk"><i class="on"></i><b>blind</b>&nbsp;(gold set: hides model and other annotators' layers)</div>
+  </div>
+  <div class="sec open"><h3>On this plane</h3>
+   <div style="font-size:12px"><i class="sw" style="background:#ffa028"></i>cortex: 1 outline, 25,724 voxels (level 6)</div>
+  </div>
+  <div class="sec fold"><h3>Advanced</h3><div class="muted">simplify · smooth · fill polylines · export / load JSON</div></div>
+  <div class="sec open"><h3>Annotator</h3><div class="sel muted" style="justify-content:flex-start">anonymous</div>
+   <div class="row" style="margin-top:8px"><span class="btn primary" style="text-align:center">Save to project</span><span class="btn" style="text-align:center">Export labels</span></div>
+   <div class="muted" style="font-size:12px;margin-top:5px">unsaved: 1 stroke</div></div>
+ </div>
+</div>
+<span class="tag" data-n="1" style="left:60px;top:300px">tools: left drag draws, Space + drag pans</span>
+<span class="tag" data-n="2" style="left:915px;top:150px">class palette with number keys →</span>
+<span class="tag" data-n="3" style="left:905px;top:487px">blind mode for gold annotation →</span>
+<span class="tag" data-n="4" style="left:330px;top:822px">plane navigator</span>
+<span class="tag" data-n="5" style="left:330px;top:52px">optional MicroDraw pane</span>
+</body></html>

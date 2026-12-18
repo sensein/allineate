@@ -1,0 +1,40 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>What carries over a mode switch (issue #19)</title><link rel="stylesheet" href="mock.css">
+<style>
+ body { background:#fff; }
+ h1 { position:absolute; left:40px; top:24px; margin:0; font-size:22px; font-weight:650; }
+ .sub { position:absolute; left:40px; top:58px; color:var(--muted); font-size:14px; }
+ .core { position:absolute; left:430px; top:250px; width:580px; height:420px; border:2px solid var(--accent); border-radius:14px; background:#f4f8ff; padding:16px 20px; }
+ .core h2 { margin:0 0 4px; font-size:17px; } .core .muted { font-size:13px; }
+ .core ul { margin:10px 0 0; padding-left:18px; font-size:14px; line-height:1.7; }
+ .m { position:absolute; width:300px; border:1.5px solid var(--line); border-radius:12px; background:#fff; padding:10px 14px; box-shadow:0 1px 4px rgba(0,0,0,.08); }
+ .m h3 { margin:0 0 4px; font-size:15px; color:var(--accent); }
+ .m div { font-size:12.5px; line-height:1.45; } .m b { font-weight:600; }
+ svg { position:absolute; inset:0; }
+</style></head><body>
+<h1>A mode is a view of one session</h1>
+<div class="sub">Switching modes changes the shell's layout, Neuroglancer's layout and chrome, and which layers are visible. The Neuroglancer frame is never reloaded.</div>
+<svg width="1440" height="900"><g stroke="#9db7e5" stroke-width="2" fill="none">
+ <path d="M340 190 C 420 200, 470 230, 520 250"/><path d="M1100 190 C 1020 200, 970 230, 920 250"/>
+ <path d="M340 470 L 430 470"/><path d="M1100 470 L 1010 470"/><path d="M720 760 L 720 670"/></g></svg>
+<div class="core"><h2>Session (shared by every mode)</h2><div class="muted">kept on every switch; never deleted by a mode</div>
+<ul>
+ <li><b>Data selection</b>: subject, stains, sample, acquisition, slab or strip, seams</li>
+ <li><b>View</b>: position, zoom as a scale (µm per pixel), orientation, plane</li>
+ <li><b>Layers</b>: image and channel layers with their windows (#52), model results (<code>hwseg …</code>)</li>
+ <li><b>Labels</b>: traced label sets and outlines (#42), with their undo / redo</li>
+ <li><b>Python runtime</b> (Pyodide in the Neuroglancer page) and the editor's code</li>
+ <li><b>Project file</b> (#22): what Save writes, from any mode</li>
+</ul>
+<div style="border-top:1px solid var(--line);margin:12px 0 0;padding-top:10px"><h2 style="font-size:15px">A switch changes only</h2>
+<ul style="margin-top:4px">
+ <li>the shell's panels (sidebar sections, tool rail, queue, editor)</li>
+ <li>Neuroglancer's layout and chrome (<code>layout</code>, <code>uiControlVisibility</code>)</li>
+ <li>which layers are <b>visible</b>, through the mode's remembered list</li>
+</ul>
+<div class="muted" style="margin-top:6px">In a link: <code>ui.app</code> names the mode; the view and layers stay in <code>ng</code>, as today.</div></div></div>
+<div class="m" style="left:40px;top:110px"><h3>Explore</h3><div>sets: sidebar sections, Neuroglancer as is<br><b>remembers</b>: last layout</div></div>
+<div class="m" style="left:1100px;top:110px"><h3>Annotate</h3><div>sets: one 2-D panel, layer panel hidden, tool rail<br><b>remembers</b>: task, class, stroke, simplify, smooth, blind; layers it hid (restored on leaving)</div></div>
+<div class="m" style="left:40px;top:410px"><h3>Compare</h3><div>sets: a row of Neuroglancer layer groups, linked<br><b>remembers</b>: A and B, link flags; B's extra layers (hidden, not deleted, outside Compare)</div></div>
+<div class="m" style="left:1100px;top:410px"><h3>Review</h3><div>sets: chromeless panel, queue and decision panel<br><b>remembers</b>: queue, cursor, decisions (also in the project file)</div></div>
+<div class="m" style="left:570px;top:760px"><h3>Workbench</h3><div>sets: Python panel beside Neuroglancer<br><b>remembers</b>: console, figures, layers written</div></div>
+</body></html>

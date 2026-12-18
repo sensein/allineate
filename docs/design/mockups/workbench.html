@@ -1,0 +1,32 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Workbench mode (wireframe, issue #19)</title><link rel="stylesheet" href="mock.css"><style>.grid { display:grid; grid-template-columns:760px 1fr; height:856px; }
+ .viewer { background-image:url(../img/zoom-model.jpg); background-size:1120px 900px; background-position:0px -37px; }
+ .py { background:var(--panel); border-left:1px solid var(--line); display:grid; grid-template-rows:44px 1fr 34px 250px; }
+ .pyhead { display:flex; align-items:center; gap:8px; padding:0 12px; border-bottom:1px solid var(--line); }
+ .ed { background:#fbfbf9; padding:8px 0; overflow:hidden; border-bottom:1px solid var(--line); }
+ .ed pre { margin:0; counter-reset:l; } .ed pre > span { display:block; min-height:1.45em; padding-left:46px; position:relative; white-space:pre; }
+ .ed pre > span::before { counter-increment:l; content:counter(l); position:absolute; left:0; width:34px; text-align:right; color:#aaa; }
+ .cm { color:#6a737d; } .kw { color:#a626a4; } .st { color:#50a14f; }
+ .otabs { display:flex; gap:0; border-bottom:1px solid var(--line); } .otabs span { padding:7px 14px; color:var(--muted); } .otabs span.on { color:var(--ink); border-bottom:2px solid var(--accent); font-weight:600; }
+ .out { display:grid; grid-template-columns:1fr 250px; gap:10px; padding:10px 12px; }
+ .fig { border:1.5px dashed #bbb; border-radius:8px; display:flex; align-items:center; justify-content:center; text-align:center; color:var(--muted); padding:10px; }</style></head><body>
+<div class="top"><span class="brand">allineate</span><div class="modes">
+<span>Explore</span>
+<span>Annotate</span>
+<span>Compare</span>
+<span>Review</span>
+<span class="on">Workbench</span>
+</div><span class="data"><b>MITU01</b> · YO · sample 90 · whole slab ▾</span><span class="status"><i class="dot"></i>ready</span><span class="btn">Copy link</span><span class="btn">Project ▾</span></div>
+<div class="grid">
+ <div class="viewer"><span class="mock">viewer: screenshot of today's page (main)</span></div>
+ <div class="py">
+  <div class="pyhead"><span class="lab" style="margin:0">Demo</span><span class="sel" style="width:210px">03 blobs (any zoom)</span><span class="btn primary">Run <span class="kbd" style="color:var(--ink)">⌃↵</span></span><span class="btn">Self-test</span><span style="flex:1"></span><span class="muted">Python 3 (Pyodide) · numpy, scipy</span></div>
+  <div class="ed mono"><pre><span><span class="kw">import</span> numpy <span class="kw">as</span> np</span><span><span class="kw">from</span> scipy <span class="kw">import</span> ndimage <span class="kw">as</span> ndi              <span class="cm"># loaded on first import (a few seconds)</span></span><span></span><span>v = <span class="kw">await</span> ng.read(depth=7)                    <span class="cm"># log(I+1) under the current view: v.data[z, y, x]</span></span><span>print(v)</span><span>sig = 3.0 / np.mean(v.spacing_um)             <span class="cm"># ~3 um smoothing, in voxels</span></span><span>g = ndi.gaussian_filter(v.data, sig)</span><span>bg = ndi.gaussian_filter(v.data, 4 * sig)</span><span>mask = (g - bg) &gt; 0.25                        <span class="cm"># local-contrast threshold</span></span><span>labels, n = ndi.label(mask)                   <span class="cm"># one id per connected blob</span></span><span>print(n, <span class="st">"blobs at level"</span>, v.level)</span><span><span class="kw">await</span> ng.segmentation(labels.astype(np.uint32), view=v, name=<span class="st">"python blobs"</span>)</span><span>cm = np.array(ndi.center_of_mass(mask, labels, range(1, n + 1)))</span><span><span class="kw">if</span> n: <span class="kw">await</span> ng.annotations(cm, view=v, radii_um=5, name=<span class="st">"python centroids"</span>)</span></pre></div>
+  <div class="otabs"><span class="on">Console</span><span>Figures</span><span>Layers (2)</span><span style="flex:1"></span><span class="muted" style="font-size:12px">code from a link: shown, never run without approval</span></div>
+  <div class="out"><div class="mono muted" style="border:1px solid var(--line);border-radius:6px;padding:8px;background:#fbfbf9">The output of the last run appears here (stdout and errors), not cut at 12 lines.</div>
+   <div class="fig">Figures: PNG images the code emits (for example a matplotlib plot) appear here and in the Figures tab</div></div>
+ </div>
+</div>
+<span class="tag" data-n="1" style="left:1000px;top:360px">editor gets most of the screen</span>
+<span class="tag" data-n="2" style="left:880px;top:585px">↓ Console, Figures, Layers written by the code</span>
+<span class="tag" data-n="3" style="left:240px;top:120px">same view, layers and channels as Explore</span>
+</body></html>
