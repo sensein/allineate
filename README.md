@@ -65,12 +65,13 @@ automatically.
 
 | Area | State | Where |
 |---|---|---|
-| TypeScript workspace | Migrated: the model registry (`models`), the run planner (`runtime`) and freehand tracing (`annotate/src/trace.ts`, new in #42); the build writes them back into `demo/` (`registry.js`, `plan.js`, `trace.js`). `core` is still a placeholder: zarr access, virtual volumes and view state remain pilot modules in `demo/` until the viewer core (#3) moves them. `collab` and `app` are empty. | `packages/`, [`docs/dev/ARCHITECTURE.md`](docs/dev/ARCHITECTURE.md) |
+| TypeScript workspace | Migrated: the model registry (`models`), the run planner (`runtime`), freehand tracing (`annotate/src/trace.ts`, #42) and the viewer core (`core`, #3: view state, field of view, layers, virtual volumes, the service worker); the build writes them back into `demo/` (`registry.js`, `plan.js`, `trace.js`, `core.js`, `sw.js`). Zarr access is still a pilot module in `demo/`. `collab` and `app` are empty. | `packages/`, [`docs/dev/ARCHITECTURE.md`](docs/dev/ARCHITECTURE.md) |
 | Snapshot bank v1 | Manifests, splits and a small public sample for 3234 multi-zoom views. The image shards stay on ORCD scratch. | [`bank-manifests/v1/`](bank-manifests/v1/README.md) |
-| Training on ORCD | Streaming datasets, configs, Slurm templates and a smoke config. No trained model yet. | [`train/`](train/README.md), `src/hwseg/train/` |
+| Training on ORCD | Streaming datasets, configs, Slurm templates, and a 3-D U-Net baseline (#12) trained on the snapshot bank with ONNX export. Its runs are recorded, but it is not in the viewer and was not checked against labels. | [`train/`](train/README.md), [`docs/models/runs/`](docs/models/runs/README.md) |
+| Evaluation | A harness (#16) for consistency metrics and reports; accuracy waits for human labels. | [`docs/models/EVALUATION.md`](docs/models/EVALUATION.md) |
 | Label schema | Schema v1.0.0 with a reader / writer library (proposed). No human labels collected yet. | [`docs/labels/`](docs/labels/SCHEMA.md) |
 | Zoom and content survey | The statistics are done. The per-level model probes and browser cost are still open. | [`docs/survey/ZOOM-SURVEY.md`](docs/survey/ZOOM-SURVEY.md) |
-| Annotation, project file, collaboration | Freehand region tracing exists (part of #21). Other drawing tools, the project file and collaboration are not started (plan milestones M3, M4). | [`docs/refactor/PLAN.md`](docs/refactor/PLAN.md) |
+| Annotation, project file, collaboration | Freehand region tracing exists (part of #21). The project file (#22) and the first collaboration layer (#24, no network code yet) are in open pull requests; other drawing tools are not started (plan milestones M3, M4). | [`docs/refactor/PLAN.md`](docs/refactor/PLAN.md) |
 
 ## Run it
 
@@ -101,13 +102,13 @@ On a cluster checkout with a small file quota, install `node_modules` in a separ
 dev loop of [`docs/dev/ARCHITECTURE.md`](docs/dev/ARCHITECTURE.md); never run `npm ci` in a checkout whose
 `node_modules` is such a link.
 
-End-to-end, on an assembled site (Playwright with headless Chromium):
+End-to-end (Playwright with headless Chromium and software WebGPU); [`docs/dev/E2E.md`](docs/dev/E2E.md) says what CI
+runs and how to run the rest on Slurm:
 
 ```bash
 npx playwright install chromium
-SITE=/tmp/site node demo/test/smoke_test.mjs
-SITE=/tmp/site node demo/test/link_restore_test.mjs
-SITE=/tmp/site STAINS=YO,NN PS=150,1.2 node demo/test/py_demos_test.mjs
+scripts/e2e.sh                                # assemble the site, run every test, print a summary
+scripts/e2e.sh --only smoke,link_restore      # a subset
 ```
 
 The model gates are in `scripts/model_gates/` (Slurm; see the header of each script), and `report.py` rewrites the status
@@ -146,9 +147,16 @@ Heavy work runs on ORCD under Slurm. Data is streamed from DANDI and never downl
   `demo/models/registry.json`, run the gates, then run `scripts/model_gates/report.py`. Weights with restrictive licenses
   are not committed. Model cards state the license, training data and limits.
 
-## Data and licenses
+## License
 
-The image data is [DANDI:000108](https://dandiarchive.org/dandiset/000108), read chunk by chunk from the public S3 bucket.
-The retired reference models fetch their weights at run time from revision-pinned, checksummed URLs and ship none here.
-The repository has no LICENSE file yet. The registry gives the license of the hand-written weight files as "same as this
-repository".
+allineate is licensed under the [Apache License 2.0](LICENSE) (#98): the code, the docs and the hand-written weight files
+in `demo/models/` (the registry gives their license as "same as this repository"). The npm packages and `pyproject.toml`
+declare `Apache-2.0`.
+
+## Data and third-party software
+
+The image data is [DANDI:000108](https://dandiarchive.org/dandiset/000108), read chunk by chunk from the public S3 bucket
+under the license stated on its DANDI page. Only small derived samples are committed (the snapshot bank's public sample
+and figures in `docs/`); the volumes stay on DANDI. Neuroglancer is built from a pinned commit
+and is not committed. The retired reference models fetch their weights at run time from revision-pinned, checksummed
+URLs, under their own licenses (listed in the registry), and ship none here.
