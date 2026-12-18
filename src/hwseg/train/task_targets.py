@@ -17,9 +17,10 @@ import numpy as np
 
 TASK_TARGETS_VERSION = "1"
 # Chosen by eye and by the foreground fraction on LEC and CD31 views of the training split at levels 0-4
-# (docs/models/cards/unet3d_tasks.md): on CD31 it marks 2-4 % of tissue, close to cortical vascular volume fractions;
-# on MITU01 LEC it marks almost nothing below level 3 (a known failure). Weak evidence: hyper-parameters to tune against
-# human vessel labels once they exist.
+# (docs/models/cards/unet3d_tasks.md); an earlier sweep of c and a look at dark vessel lumens also showed one held-out
+# view (SChmi53 LEC slab 19), the final sweep used training views only. On CD31 it marks 2-4 % of tissue, close to
+# cortical vascular volume fractions; on MITU01 LEC it marks almost nothing below level 3 (a known failure). Weak
+# evidence: hyper-parameters to tune against human vessel labels once they exist.
 VESSEL_DEFAULTS = {"scales_vox": [1.0, 1.5, 2.25, 3.4, 5.0], "alpha": 0.5, "beta": 0.5, "c": 0.25, "threshold": 0.2,
                    "min_volume_vox": 12}
 
