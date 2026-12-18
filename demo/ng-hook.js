@@ -16,7 +16,7 @@ import { fractionalTransform } from './trace.js';
 import {
   createViewerCore, waitForViewer, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, sourceUrls as coreSourceUrls, sourceUrlsHave,
   segLayer as coreSegLayer, replaceLayers, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, CACHE_POLICY, Lru,
-  VolumeError, RunBudget, runWaitText, checkRunParams, parseSlabId, sanitizeState,
+  VolumeError, RunBudget, runWaitText, checkRunParams, parseSlabId, sanitizeState, parseNgHash, guardStateRestore,
 } from './core.js';
 
 const LAYER = 'hwseg detections';
@@ -26,6 +26,12 @@ const SITE = new URL('./', import.meta.url).href;   // site root: sw.js and the 
 const early = []; let sayImpl = null;
 const say = (t) => { if (sayImpl) sayImpl(t); else early.push(t); };
 let core = null;                                   // the viewer core, once Neuroglancer has created window.viewer
+// A changed URL hash (issue #69): Neuroglancer would restore it at once, unchecked, and a page that opened this one may set it at
+// any time. ng-early.js keeps the change from Neuroglancer (its listener comes first); the hook restores the new state once it is
+// checked like a link (applyHash, at the end of start-up; until then the latest hash waits).
+const hashGate = window.__hwHashGate || null;
+let hashWaiting = hashGate ? hashGate.hash : null, applyHash = null;
+if (hashGate) hashGate.onHash = (h) => { hashWaiting = h; if (applyHash) applyHash(); };
 
 // ---- virtual stitched-slab volume: this page computes the chunks the service worker (sw.js) is asked for
 const slabs = new Lru(CACHE_POLICY.MAX_SLABS);
@@ -484,21 +490,54 @@ window.__hwNg.setSegAlpha = setSegAlpha; window.__hwNg.getSegAlpha = () => segAl
 window.__hwNg.setDepth = (n) => { $('hw-nz').value = String(n); };
 window.__hwNg.diamUm = 10; window.__hwNg.setDiam = (um) => { window.__hwNg.diamUm = +um || 10; };   // declared object diameter for the reference models
 window.__hwNg.setAuto = (on, key) => { if (key) $('hw-m').value = ensureOption(key); $('hw-auto').checked = !!on; if (on) run(); };
-// Opened directly (not through the app page, which checks a link before Neuroglancer starts): Neuroglancer has already restored the
-// link, so leave out what the app page would have refused or asked about, and say so (issue #69). Run boxes are checked against
-// the pyramid of the view's image source, as the app page does.
+// Shared state that reaches this page (issue #69) is checked like a link: what the app page would refuse or ask about is left out
+// (there is no one to ask here), and the page says so. Run boxes are checked against the pyramid of the state's image source when it
+// is a DANDI zarr this site lists (`levelsFor`; requests are checked again when served).
+// - Opened directly (not through the app page, which checks a link before Neuroglancer starts): Neuroglancer has already restored
+//   the link, so it is cleaned here; from now on every other whole-state restore is checked first (a state Neuroglancer was still
+//   loading from a URL, its state editor).
+// - Every page: a changed URL hash (applyHash) is checked before anything in it loads, and a state stored at a URL is not fetched.
+const leftOut = (r) => [...r.refused.map((f) => `${f.layer || 'the view'}: ${f.reason}`), ...r.ask.map((a) => `${a.layer}: ${a.what === 'host' ? 'data from ' + a.host : a.detail}`)];
+let lastLevels = null;                                                           // { key, levels } of the last image source opened for a check
+const srcKey = (v) => `${v.ids.join('+')}|${!!v.virtual}|${!!v.seams}`;
+const levelsOfKnown = (v) => (lastLevels && srcKey(v) === lastLevels.key ? lastLevels.levels : null);
+async function levelsFor(st) {                                                   // the pyramid of a state's image source, when this site lists it
+  let img; try { img = imageSource(st); } catch (e) { return; }
+  if (!img.ids.every((id) => runCtx.zarrIds.has(id)) || levelsOfKnown(img)) return;
+  try { lastLevels = { key: srcKey(img), levels: (await openSource(img)).z.levels }; } catch (e) { /* the schema checks only */ }
+}
+const checkState = (st) => sanitizeState(st, { ...runCtx, site: SITE, levelsOf: levelsOfKnown });
 { let viaShell = false; try { viaShell = EMBEDDED && window.parent !== window && !!window.parent.__shell; } catch (e) { /* framed by another origin */ }
+  const guarded = (st) => {                                                     // a whole-state restore on a page opened directly
+    if (!st || typeof st !== 'object' || Array.isArray(st)) return null;         // not a state: nothing restored
+    const r = checkState(st); if (r.refused.length || r.ask.length) say(`left out of this view: ${leftOut(r).join('; ').slice(0, 600)}`);
+    if (!('layers' in st)) delete r.state.layers;                                // a merge (#!+{...}) changes only what it names
+    return r.state;
+  };
+  const raw = guardStateRestore(viewer, viaShell ? undefined : guarded);
   if (!viaShell) {
-    let levelsOf = null;
-    try {
-      const img = imageSource(core.state()), z = (await openSource(img)).z;
-      levelsOf = (v) => (v.ids.join('+') === img.ids.join('+') && !!v.virtual === !!img.virtual ? z.levels : null);
-    } catch (e) { /* no image layer we can open: the schema checks only (requests are checked again when served) */ }
-    const r = sanitizeState(core.state(), { ...runCtx, site: SITE, ...(levelsOf ? { levelsOf } : {}) });
+    await levelsFor(core.state());
+    const r = checkState(core.state());
+    core.setLayers(() => r.state.layers || []);                                 // no change when nothing was left out, dropped or clamped
     if (r.refused.length || r.ask.length) {
-      core.setLayers(() => r.state.layers || []);
-      const what = [...r.refused.map((f) => `${f.layer || 'the view'}: ${f.reason}`), ...r.ask.map((a) => `${a.layer}: ${a.what === 'host' ? 'data from ' + a.host : a.detail}`)];
-      say(`left out of this view: ${what.join('; ').slice(0, 600)} (a link opened through the app page asks about other sites and shaders)`);
+      say(`left out of this view: ${leftOut(r).join('; ').slice(0, 600)} (a link opened through the app page asks about other sites and shaders)`);
     }
-  } }
+  }
+  let gen = 0;
+  applyHash = async () => {
+    const h = hashWaiting; hashWaiting = null; if (h === null) return;
+    const my = ++gen, p = parseNgHash(h);
+    if (p.kind === 'url') { say(`the link now names a state stored at ${p.url.slice(0, 100)}: not loaded (open a link to the app page instead)`); return; }
+    if (p.kind !== 'state') { say(`the changed link was not loaded: ${p.reason}`); return; }
+    if (/virtual\/(?:[0-9a-f]{32}\/)?seg\//.test(JSON.stringify(p.state))) await levelsFor(p.state);   // run boxes: checked against the volume
+    if (my !== gen) return;                                                      // a newer hash came meanwhile
+    const r = checkState(p.state), st = r.state;
+    if (p.merge && !('layers' in p.state)) delete st.layers;                    // `#!+{...}` changes only what it names
+    if (!p.merge) raw.reset();
+    raw.restore(st);
+    say(r.refused.length || r.ask.length ? `the link changed; left out of the new view: ${leftOut(r).join('; ').slice(0, 600)}` : 'the link changed: view restored');
+  };
+}
 window.__hwNg.ready = true; say('ready'); started();
+if (!hashGate) say('hash changes are not checked on this page (ng-early.js did not run before Neuroglancer)');
+if (hashWaiting !== null) applyHash();                                       // a hash that changed during start-up

@@ -10,6 +10,8 @@
 //    and nothing is downloaded (no weights, no Pyodide); E (24 outlines only) accepts, and the outlines are redrawn. E is
 //    also a normal link: nothing in it is refused or asked about besides the redraw.
 //  - the tampered state opened directly in Neuroglancer (G): the page leaves out what the app page would refuse or ask about.
+//  - a clean state opened directly, then a new hash set (H): the tampered state is checked before it loads, a state stored at a URL
+//    is not fetched, and a merged state changes only what it names.
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT.
 import { chromium } from 'playwright';
 import http from 'http';
@@ -274,6 +276,45 @@ for (const [tag, yes] of [['B', false], ['C', true]]) {
       && ev.some((m) => /left out of this view/.test(m)),
       `layers ${JSON.stringify(names)}; notes shader ${JSON.stringify(notes && notes.shader).slice(0, 60)}; `
       + ev.filter((m) => /left out/.test(m)).join(' | ').slice(0, 300));
+  }
+  await t.ctx.close();
+}
+
+// ---------------------------------------------------------------- H: opened directly, then the hash changes (review of #88)
+// A page that opened ours (window.open) can set a new #!{...} at any time, and Neuroglancer would restore it at once. The hook
+// checks it like a link first: refused parts and the other site never load and the other site is never asked; a state stored at a
+// URL is not fetched; a merged state (#!+{...}) changes only what it names.
+{
+  const clean = { ...base.ng, layers: base.ng.layers.filter((l) => l.type === 'image') };
+  const t = await fresh('H', `${SITE_URL}ng/index.html#!${encodeURIComponent(JSON.stringify(clean))}`);
+  let f = null;
+  try { f = await hookOf(t); } catch (e) { check('H: the hook starts', false, e.message); }
+  if (f) {
+    const hits0 = otherHits.length, req0 = t.requests.length;
+    await f.evaluate((h) => { location.hash = h; }, '#!' + encodeURIComponent(JSON.stringify(tampered)));
+    const L = await until(async () => { const x = await layers(f); return x.some((l) => BUDGET.includes(l.name)) ? x : null; }, 30000);
+    await sleep(5000);
+    const L2 = await layers(f), names = L2.map((l) => l.name), notes = L2.find((l) => l.name === 'notes'), ev = await events(f);
+    const foreign = t.requests.slice(req0).filter((u) => /foreign\.example/.test(u)), hits = otherHits.length - hits0;
+    check('H: a new #!{...} set after opening is checked before it loads: refused parts and the other site left out, never asked',
+      !!L && ![...REFUSED, 'other site'].some((n) => names.includes(n)) && BUDGET.every((n) => names.includes(n)) && !!notes && notes.shader !== CUSTOM
+      && hits === 0 && foreign.length === 0 && ev.some((m) => /the link changed; left out of the new view/.test(m)),
+      `layers ${JSON.stringify(names)}; ${hits} requests to the other site, ${foreign.length} to the login host; `
+      + ev.filter((m) => /link changed/.test(m)).join(' | ').slice(0, 300));
+    const hits1 = otherHits.length;
+    await f.evaluate((h) => { location.hash = h; }, `#!http://localhost:${OTHER}/state.json`);
+    const said = await until(async () => (await events(f)).some((m) => /stored at .*not loaded/.test(m)), 10000);
+    await sleep(3000);
+    const L3 = await layers(f);
+    check('H: a hash naming a state stored at a URL is not fetched', !!said && otherHits.length === hits1 && L3.length === L2.length,
+      `${otherHits.length - hits1} requests to the other site ${JSON.stringify(otherHits.slice(hits1, hits1 + 3))}; said ${!!said}; layers ${L3.length} (were ${L2.length})`);
+    const pos = (await f.evaluate(() => window.__hwNg.viewState().position)) || [];
+    const moved = pos.map((v, i) => (i === pos.length - 1 ? v + 7 : v));
+    await f.evaluate((h) => { location.hash = h; }, '#!+' + encodeURIComponent(JSON.stringify({ position: moved })));
+    const p2 = pos.length ? await until(async () => { const s = await f.evaluate(() => window.__hwNg.viewState()); return s.position && Math.abs(s.position[pos.length - 1] - moved[pos.length - 1]) < 1e-6 ? s : null; }, 10000) : null;
+    check('H: a merged state changes only what it names', !!p2 && JSON.stringify((p2.layers || []).map((l) => l.name)) === JSON.stringify(names),
+      p2 ? `layers ${JSON.stringify((p2.layers || []).map((l) => l.name))}` : `position not changed (${JSON.stringify(pos)})`);
+    await t.page.screenshot({ path: `${OUT}/state_guard_H.png` });
   }
   await t.ctx.close();
 }
