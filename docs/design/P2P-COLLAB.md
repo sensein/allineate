@@ -1,15 +1,16 @@
 # Peer-to-peer collaboration: rooms, presence, view sync, per-peer annotation layers (design, issue #24)
 
-Status: design proposal for issue #24 (`needs-design`), 2026-12-16. No product code is in this PR. Two throwaway spikes
-on an ORCD compute node informed it (section 2.3). Their code is outside the repository.
+Status: proposed (design for issue #24, `needs-design`), first written 2026-12-16, updated 2026-12-18 after review. The
+decisions in section 10 are open. No product code is in this PR; the first phase (P1, `packages/collab`) is PR #62, built
+on it. Two throwaway spikes on an ORCD compute node informed the design (section 2.3).
 
 Related work:
 
-- viewer core: #3, PR #48 (`packages/core`)
-- project file: #22 (branch `issue-22-project-file`, no commits yet)
-- annotation merge: #25 (`docs/design/ANNOTATION-MERGE.md`, a separate PR built on this data model)
-- security review: #26, PR #44 (`docs/security/REVIEW.md` and `docs/security/findings.md`; section 6 below answers every
-  requirement it sets for #24)
+- viewer core: #3, merged in PR #48 (`packages/core`)
+- project file: #22, PR #59
+- annotation merge: #25, PR #57 (`docs/design/ANNOTATION-MERGE.md`, built on this data model)
+- security review: #26, merged in PR #44 (`docs/security/REVIEW.md` and `docs/security/findings.md`; section 6 below
+  answers every requirement it sets for #24). Its findings are filed as issues #66-#78.
 - freehand tracing: #42, merged (`packages/annotate/src/trace.ts`, `demo/trace-ui.js`)
 
 **Summary.** Use **Trystero 0.27** as the WebRTC layer, behind a small `Transport` interface in `packages/collab`. For
@@ -36,7 +37,7 @@ viewer core (section 4.6).
 | R7 | Host controls: lock the room, approve each join ("knock"), kick, end the room. | Kicking rotates the room key (section 6). |
 | R8 | Late joiners get the current presence, view and every annotation layer. | Any connected peer can serve them. |
 | R9 | Save: anyone can export the room's layers with provenance and signatures to the project file (#22). | #25 defines the merged export. |
-| R10 | Blind mode for gold-set double annotation: annotators do not see each other's layers. | `docs/labels/QA.md` requires gold annotators to be blind to each other. |
+| R10 | Blind mode for gold-set double annotation: annotators do not receive each other's layers until the blind phase ends. | `docs/labels/QA.md` requires gold annotators to be blind to each other. Withheld, not hidden (4.4). |
 
 ### 1.2 Non-functional
 
@@ -115,13 +116,14 @@ Trystero's docs `docs/signaling.md`, `docs/identity.md` and `docs/roles.md`. Bun
 
 ### 2.3 Spikes (throwaway, ORCD compute node)
 
-Two Playwright runs (Chromium from `allineate-work/pw-browsers`, Playwright 1.49.1) on `mit_quicktest`. Three to five
-browser contexts joined Trystero 0.27 rooms through a local `ws-relay`, which logged every frame it received. The code is
-in `allineate-work/jobs/issue-24/spike/` on ORCD scratch, not in the repository. Jobs: 33364339 (install, bundle sizes),
-33364427 (spike 1) and 33364827 (spike 2). Results are in `allineate-work/jobs/issue-24/out/`.
+Two Playwright runs (Playwright 1.49.1 with its Chromium) on `mit_quicktest`, Slurm jobs 33364339 (install, bundle
+sizes), 33364427 (spike 1) and 33364827 (spike 2). Three to five browser contexts joined Trystero 0.27 rooms through a
+local `ws-relay`, which logged every frame it received.
 
-All peers ran on one node over loopback, so the times below say nothing about real networks. They show that each
-mechanism works, and they settle a few questions for the test plan.
+**These numbers are a one-time snapshot (2026-12-16).** The spike code was throwaway and is not in the repository, so
+they cannot be rerun from it. P2's Playwright harness (section 9) replaces them with tests that run again. All peers ran
+on one node over loopback, so the times below say nothing about real networks. They show that each mechanism works,
+and they settle a few questions for the test plan. The bundle sizes in 2.1 come from the same jobs.
 
 | Question | Result |
 |---|---|
@@ -150,7 +152,7 @@ delivered.
 | Option | What the operator learns | Availability and cost | Fit |
 |---|---|---|---|
 | **A. Public servers**: Trystero's Nostr relays (default, 5 of about 30 at once), BitTorrent trackers or MQTT brokers; y-webrtc's `y-webrtc-eu.fly.dev`; PeerJS cloud | IPs, timing, number of peers, the hashed room topic (linkable across sessions of the same room), per-tab peer ids. With Trystero, offers are encrypted. With PeerJS, everything is readable. Trystero signs its Nostr events with a random throwaway key and uses kinds 20000-29999, which Nostr relays treat as ephemeral (not stored), though any relay may log them. | No ops work. Uptime, rate limits and policy are not ours, and a relay can disappear or start refusing such traffic. Several third parties see every join. | Development, and an opt-in fallback with consent. Not the default. |
-| **B. A small relay the group runs**: Trystero `ws-relay` (or y-webrtc's server) behind TLS | Only the group sees IPs, timing and hashed topics. Signaling stays encrypted end to end, so even we cannot read session descriptions. | One small always-on process; costs little; a person must host and operate it. Built in: per-socket rate limit (200 messages/s), 256 KiB frame cap, no logging. To add: TLS (a reverse proxy), an `Origin` check (`ws` `verifyClient`), a connection cap per IP, and log retention of zero. | **Recommended default.** |
+| **B. A small relay the group runs**: Trystero `ws-relay` (or y-webrtc's server) behind TLS | Only the group sees IPs, timing and hashed topics. Signaling stays encrypted end to end, so even we cannot read session descriptions. | One small always-on process; costs little; a person must host and operate it. Built in: per-socket rate limit (200 messages/s), 256 KiB frame cap, no logging. To add: TLS (a reverse proxy), a connection cap per IP and in total, an `Origin` check (`ws` `verifyClient`), and log retention of zero. The `Origin` check only stops other web pages from using the relay through their visitors' browsers; a script or any non-browser client sets whatever `Origin` it likes. The rate limits and connection caps are what bound abuse. | **Recommended default.** |
 | **C. No server: manual offer/answer** (copy and paste, or a QR code) | Nobody | Always available. Clumsy: about 2 KB of text per direction, ICE gathered in full before sending, and n(n-1)/2 exchanges for n peers. | Fallback for two peers, and for tests. Trystero has no manual strategy; it would be a custom one (`createStrategy`). Stretch goal. |
 
 Notes common to all options:
@@ -183,7 +185,7 @@ reorder and partition messages on a seeded schedule.
 
 | Channel | Mechanism | Content | Late joiners | Limits (receivers enforce) |
 |---|---|---|---|---|
-| `presence` | per-user state (signed, owner-only) | protocol version; display name (at most 40 characters, shown as text); color; identity public key; role (`host`, `member`, `lobby`); what the person shares (`view`, `cursor`, `layers`); whom they follow; `blind` flag | yes (Trystero state sync) | at most 1 KiB; 2 updates/s |
+| `presence` | per-user state (signed, owner-only) | protocol version; display name (at most 40 characters, shown as text); color; identity public key; role (`host`, `cohost`, `member`, `lobby`; a cohost can admit, lock and kick, 7); what the person shares (`view`, `cursor`, `layers`); whom they follow; `blind` flag | yes (Trystero state sync) | at most 1 KiB; 2 updates/s |
 | `view` | action, sent only to admitted peers | `seq`, image id (main source), dimensions digest, position, `crossSectionScale`, `crossSectionOrientation`, `projectionScale`, `projectionOrientation`, layout, display dimensions, visible layers (names of known layers only), shader preset id with numeric controls | via `sync` (current view of each sharer) | at most 4 KiB; 10 updates/s while moving, plus the settled view |
 | `cur` | action, sent only to admitted peers | `seq`, global position of the pointer, panel kind, timestamp | no (ephemeral) | at most 256 B; 20/s; older `seq` dropped |
 | `ops` | action, sent only to admitted peers | signed operations of the sender's own logs (4.4) | via `sync` | at most 128 KiB per op (an outline of 5,000 vertices at 0.1-voxel precision takes up to about 90 KB); 20 ops/s, burst 200 |
@@ -191,15 +193,18 @@ reorder and partition messages on a seeded schedule.
 | `ctl` | room state (`roles()`: host-only writes) plus targeted actions | room locked; admission list; ended. Targeted: rotation secret (6) | yes (room state) | at most 4 KiB |
 
 **Admitted peers.** In an unlocked room, every peer that holds the secret (and passphrase) is admitted. In a locked room,
-only peers with the `member` role (or the host) are. Everything except `presence` and `ctl` is sent only to admitted
-peers, with targeted sends. Views therefore do not use Trystero's per-user state: that state is synced to every
+only peers with the `member` role (or the host or a cohost) are. Everything except `presence` and `ctl` is sent only to
+admitted peers, with targeted sends, and messages on those channels from peers that are not admitted are dropped. The
+log sync takes the admission rule as a hook (`isAdmitted(peer)`), so ops, heads and `sync` answers never reach the
+lobby. Views therefore do not use Trystero's per-user state: that state is synced to every
 connected peer, lobby peers included. The spikes used per-user state for views, and it worked; the reason not to use it
 is confidentiality, not function. A peer in the lobby sees only the roster.
 
 Per-sender limits use a token bucket per channel. A peer that goes over a limit is muted for that channel for 10 s; a
-peer that keeps going over is disconnected locally and flagged in the roster. Trystero's own limits apply too (64 KiB of
-user state per person, 60 live records/s). Receivers set the action receive cap to 16 MiB (`maxReceiveBytes`, default
-256 MiB).
+peer that keeps going over is disconnected locally and flagged in the roster. Limits are kept per connection, so a peer
+that reconnects, or comes back under a new identity, starts with fresh buckets; the roster shows reconnects and new
+fingerprints, so the host can see this and kick (S6). Trystero's own limits apply too (64 KiB of user state per person,
+60 live records/s). Receivers set the action receive cap to 16 MiB (`maxReceiveBytes`, default 256 MiB).
 
 ### 4.3 View sharing and follow mode
 
@@ -258,21 +263,33 @@ Why this shape:
   in the pilot. They cannot be reproduced, so they are not shared until a brush tool sends masks (a later `mask.add` op:
   RLE planes, capped like `MAX_BOX`).
 - **Late joiners and reconnects** exchange heads: `{log: [seq, hash]}`. A peer then requests what it lacks with `sync`,
-  from any peer that has it, in 1 MiB chunks, and verifies every op. Ops are idempotent by `(log, seq)`. A fork is two
-  validly signed ops with the same `(log, seq)` and different signed bytes, or an op whose `prev` does not match. The
-  signature is never compared or hashed: ECDSA signatures are randomized and malleable (`(r, s)` and `(r, n - s)` both
-  verify), so a relay could change one without the key, and an honest author would look forked. Only a buggy or
-  malicious author can produce a fork, so the log is frozen and flagged.
+  from any peer that has it, in 1 MiB chunks, and verifies every op. Heads are claims: a peer can advertise logs it
+  never serves. So each peer has a small cap on the requests open to it, and a log it left unanswered is next asked of
+  another peer that advertised it, not of the same one again. One silent peer cannot hold up the others' sync. Ops are
+  idempotent by `(log, seq)`. A fork is two validly signed ops with the same `(log, seq)` and different signed bytes,
+  or an op whose `prev` does not match. The signature is never compared or hashed: ECDSA signatures are randomized and
+  malleable (`(r, s)` and `(r, n - s)` both verify), so a relay could change one without the key, and an honest author
+  would look forked. Only a buggy or malicious author can produce a fork, so the log is frozen and flagged.
 - **Caps**, following the tracing module (`MAX_VERTICES` 10,000, `LINK_MAX_OUTLINES` 500): at most 5,000 vertices per
-  outline over the wire, 20,000 ops and 5,000 live objects per log, 16 MiB per log, 64 MiB per room. Over a cap, the
-  receiver stops accepting that log and shows why.
+  outline over the wire, 20,000 ops and 5,000 live objects per log, 16 MiB per log, 64 MiB per room. Each author
+  (`userId`) also has a byte budget and a log budget, so one admitted peer cannot use up the room's bytes or log slots.
+  An op over a cap or a budget is refused and counted, and the receiver shows why; the log itself stays open, so later
+  ops that fit are still accepted. Only a fork freezes a log.
 - **Persistence**: a peer keeps its own logs, and the copies it received, in IndexedDB (only once the site has its own
   origin, F3). Annotations then survive a crash or reload, and a room can be re-formed. Export to the project file
   carries the ops and their signatures (#25).
 
 Display: each author's layer appears as `trace: <task> (<name>)` (painted) and `trace outlines (<name>)`. Both are
-read-only, toggled from the roster. Blind mode (R10) keeps other authors' layers hidden. The room can be set so that ops
-are not even sent until the host ends the blind phase; logs are then exchanged with `sync`.
+read-only, toggled from the roster.
+
+**Blind mode (R10) withholds; it does not hide.** A layer that is received but hidden can still be read in the browser's
+developer tools, so hiding does not keep annotators blind. In blind mode each peer sends no ops, no heads and no `sync`
+answers for its own logs to anyone until the host ends the blind phase. Presence still works; view sharing and cursors
+start off in a gold room, since they show where the other annotator looks. Each
+annotator's work stays in their own browser meanwhile (persisted once F3 is done; until then the export reminder
+applies). When the host ends the blind phase, logs are exchanged with `sync` as for a late joiner. Withholding is the
+default for rooms opened from gold-set tasks (proposed; section 10, question 6), and #25's review protocol relies on it.
+Hiding without withholding remains available for ordinary rooms, where it is only a display choice.
 
 ### 4.5 Presence and cursors in the UI
 
@@ -286,8 +303,8 @@ are not even sent until the host ends the blind phase; logs are then exchanged w
 
 ### 4.6 What the viewer core (#3) needs to provide
 
-The core in PR #48 has `state()`, `layers()`, `setLayers()`, `onViewSettled()`, `position()` and `slicePanelAt()`. For
-collaboration it also needs:
+The core (#3, merged in PR #48) has `state()`, `layers()`, `setLayers()`, `onViewSettled()`, `position()` and
+`slicePanelAt()`. For collaboration it also needs:
 
 1. `setView(fields)`: set position, scales, orientations, layout and display dimensions without touching the layer list.
    This belongs in the core because it touches Neuroglancer internals.
@@ -334,11 +351,11 @@ Source: `docs/security/REVIEW.md` ("Peer-to-peer rooms and signaling (#24)" and 
 | S8 | Followers apply only view fields; new sources or shaders go through `sanitizeState()` and consent | 4.3: view fields only; layers matched by source; offers go through F4 and a click; known shader presets only. | T2, T10 |
 | S9 | Code from peers is never run | No channel carries code. A layer offer whose source carries code (`virtual/seg` of kind `py`) is refused outright, not offered for review. Python layers are never in a shared view. | T10 |
 | S10 | Peers learn each other's IPs; offer relay-only mode through TURN and say so in the UI | Setting "Hide my address from other participants" sets `iceTransportPolicy: 'relay'` with TURN servers. The roster shows who is relay-only. The setting is disabled, with the reason shown, while no TURN service is configured. | T13 |
-| S11 | TURN credentials are short-lived, from a token service, never a static secret in the page | coturn with `use-auth-secret` (TURN REST scheme): username = `<expiry>:<random>`, password = HMAC(secret, username), valid for 1 h. Issued by a small endpoint next to the relay that checks the `Origin` and rate-limits per IP. It cannot check room membership, so anyone can obtain credentials, but they expire within the hour and the rate limit bounds abuse of the relay. | T13 (needs the service) |
+| S11 | TURN credentials are short-lived, from a token service, never a static secret in the page | coturn with `use-auth-secret` (TURN REST scheme): username = `<expiry>:<random>`, password = HMAC(secret, username), valid for 1 h. Issued by a small endpoint next to the relay that rate-limits per IP and caps allocations. It also checks the `Origin`, which only stops other web pages; a script sets any `Origin`. It cannot check room membership, so anyone can obtain credentials: they expire within the hour, and the rate limits and quotas (`user-quota`, `total-quota`, `max-bps`) bound abuse. **The TURN server must not become a relay into the host's network**, since anyone can get credentials: coturn denies peers in private, loopback, link-local and internal ranges with `denied-peer-ip` (one `<first>-<last>` line per range: 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 127.0.0.0/8, 0.0.0.0/8, 169.254.0.0/16, 100.64.0.0/10, `::1`, `fc00::/7`, `fe80::/10`, and the hosting institution's own internal ranges), refuses multicast peers (`no-multicast-peers`), and allows no exceptions with `allowed-peer-ip`. | T13 (needs the service) |
 | S12 | Validate every message against a schema; drop unknown fields; render strings as text | Hand-written validators per channel in `packages/collab` (no dependency, like `hwseg.labels`). A message with an unknown field or a wrong type is rejected and counted per peer (stripping unknown fields would hide probing and break op signatures). Names and notes reach the DOM only through `textContent` (F9). | T10 |
 | S13 | Cap message size and rate per peer, annotations per layer and document size | 4.2 and 4.4: per-channel size and token-bucket limits; ops and live objects per log; bytes per log and per room; receive cap 16 MiB. | T10 |
 | S14 | A peer writes only to its own layer, and receivers enforce it | Signed single-writer logs (4.4): every receiver checks signature, key-to-log binding, `seq` and `prev`, also for logs relayed by third peers. Spike 2: a forged op was rejected. | T4 |
-| S15 | Signaling: prefer a small relay the group runs (TLS, Origin check, rate limits, no logs). Public servers only with that end-to-end encryption, verified in the chosen version. Manual exchange as the two-peer fallback. | Default: our `ws-relay` (section 3, option B). Verified for Trystero 0.27.0 with the ws-relay strategy (spike 1). From the source, encryption happens in the shared strategy layer of `@trystero-p2p/core`, so the Nostr and tracker strategies use the same code; T11 re-checks whichever strategy is enabled. Public Nostr relays: off by default, opt-in with a warning. Manual exchange: stretch goal (3, option C). | T11 |
+| S15 | Signaling: prefer a small relay the group runs (TLS, Origin check, rate limits, no logs). The Origin check stops only browser clients, so the rate limits and connection caps carry the protection. Public servers only with that end-to-end encryption, verified in the chosen version. Manual exchange as the two-peer fallback. | Default: our `ws-relay` (section 3, option B). Verified for Trystero 0.27.0 with the ws-relay strategy (spike 1). From the source, encryption happens in the shared strategy layer of `@trystero-p2p/core`, so the Nostr and tracker strategies use the same code; T11 re-checks whichever strategy is enabled. Public Nostr relays: off by default, opt-in with a warning. Manual exchange: stretch goal (3, option C). | T11 |
 | S16 | Identity keys as non-extractable WebCrypto keys in IndexedDB, only on an origin of our own (M2) | Section 5. Until F3 lands, keys are per session and nothing is stored. | T12 |
 
 Blocking findings, and how they relate to this design:
@@ -377,11 +394,11 @@ Blocking findings, and how they relate to this design:
 
 1. **Transport**: Trystero 0.27.0 (exact pin, through npm and the lock file), with `roles()`, behind a `Transport`
    interface in `packages/collab`. Revisit at each Trystero minor release.
-2. **Signaling**: a `ws-relay` run by the group behind TLS, with an Origin check, connection caps and no logs. STUN from
-   the same host. Public Nostr relays only as an opt-in fallback with a warning. Manual copy-paste signaling is a stretch
-   goal.
-3. **TURN**: optional at first. Relay-only mode ships when a coturn instance and the token service exist. Until then the
-   setting is visible but disabled, with the reason.
+2. **Signaling**: a `ws-relay` run by the group behind TLS, with rate limits, connection caps (these are the real
+   protection), an Origin check (which stops only browser clients) and no logs. STUN from the same host. Public Nostr
+   relays only as an opt-in fallback with a warning. Manual copy-paste signaling is a stretch goal.
+3. **TURN**: optional at first. Relay-only mode ships when a coturn instance and the token service exist, configured to
+   deny private, loopback and internal peers (S11). Until then the setting is visible but disabled, with the reason.
 4. **Data**: presence as signed per-user state; views and cursors as messages to admitted peers (cursors not kept);
    annotations as signed single-writer author logs with head exchange and chunked `sync`; outlines only, filled locally
    by a TypeScript port of the fill.
@@ -431,7 +448,8 @@ rotation tests). Unit tests run in CI.
   then joins and syncs.
 - **T8 secrets**: a joiner with the link but no passphrase connects to no one, and its UI says why. With the passphrase,
   it joins.
-- **T9 host controls**: with the room locked, C waits in the lobby, receives only presence, and sees no layers or views.
+- **T9 host controls**: with the room locked, C waits in the lobby, receives only presence (no ops, heads or `sync`
+  answers), and sees no layers or views.
   The host admits C. Then the host kicks C. C is disconnected, and A and B move to the rotated room within 3 s. C,
   rejoining with the old link and a fresh identity, sees 0 peers for 15 s.
 - **T10 validation and limits**: oversized messages, a flood above each rate, unknown fields, wrong types, HTML and
@@ -443,10 +461,16 @@ rotation tests). Unit tests run in CI.
 - **T12 storage**: on the project's own origin, identity keys are `CryptoKey`s with `extractable: false`, and nothing
   sensitive is in `localStorage`.
 - **T13 relay-only**: with a local coturn and the token service, every selected candidate pair is of type `relay`, and
-  the roster marks relay-only peers. Skipped, with the reason, when no TURN service is configured.
+  the roster marks relay-only peers. A TURN allocation that asks to relay to a loopback or private address is refused.
+  Skipped, with the reason, when no TURN service is configured.
 - **T14 CSP**: no `securitypolicyviolation` event during T1-T9.
+- **T15 blind withholding**: in a gold room, A and B trace while blind. Neither receives any op, head or `sync` answer
+  of the other's logs (counted at the transport). After the host ends the blind phase, both hold both logs.
 
 ## 10. Open questions and decisions that need a person
+
+These are open; the maintainer decides them (the review of PR #56 lists the same six). The design states a proposal for
+each, not a decision.
 
 1. **Who hosts and operates the signaling relay**, and where: a lab or MIT machine, a small cloud VM, or a Cloudflare
    Worker. This also fixes the relay's origin for the CSP. Same question for TURN, if relay-only mode is wanted.
@@ -457,5 +481,5 @@ rotation tests). Unit tests run in CI.
    the annotation lead enough? This affects #25.
 5. **A persistent peer**: Trystero can run a passive peer on a server that keeps room state warm. That gives
    availability but a copy of every annotation outside the browsers. Not proposed; say if wanted.
-6. **Blind mode default** for rooms opened from gold-set tasks (R10): proposed on, so a gold room cannot leak layers
-   between annotators by mistake.
+6. **Blind mode default** for rooms opened from gold-set tasks (R10): proposed on, as withholding (no ops sent until
+   the blind phase ends, 4.4), so a gold room cannot leak layers between annotators by mistake. #25 relies on it.
