@@ -1,17 +1,20 @@
 # Annotation merge: per-annotator layers, consensus, concurrent edits, review, merged export (design, issue #25)
 
-Status: design proposal for issue #25 (`needs-design`), 2026-12-16. No product code is in this PR.
+Status: proposed (design for issue #25, `needs-design`), first written 2026-12-16, updated 2026-12-18 after review. The
+decisions in section 11 are open. No product code is in this PR.
 
 It builds on:
 
 - label schema and QA protocol (#10): `docs/labels/SCHEMA.md`, `docs/labels/QA.md`,
   `docs/labels/DECISION-pseudo-labels.md`, `src/hwseg/labels.py`
 - freehand tracing (#42): `packages/annotate/src/trace.ts`, `demo/trace-ui.js`, `trace` in `demo/py/ng_prelude.py`
-- project file (#22): work in progress, not committed at the time of writing. It is a ZIP with `project.json` and one or
-  more label documents under `labels/<name>/`.
-- peer-to-peer data model (#24): `docs/design/P2P-COLLAB.md` on branch `issue-24-p2p-design`
-- evaluation harness (#16, PR #46): `src/hwseg/evaluate`, `docs/models/EVALUATION.md`
-- security review (#26, PR #44): `docs/security/REVIEW.md` ("Annotation merge (#25)") and `docs/security/findings.md`
+- project file (#22): PR #59. It is a ZIP with `project.json` and one or more label documents under `labels/<name>/`.
+- peer-to-peer data model (#24): `docs/design/P2P-COLLAB.md`, PR #56; its first phase (signed author logs and sync in
+  `packages/collab`) is PR #62
+- UI modes (#19, merged in PR #54): `docs/design/UI-MODES.md`, whose Review mode writes the review records of 7.3
+- evaluation harness (#16, merged in PR #46): `src/hwseg/evaluate`, `docs/models/EVALUATION.md`
+- security review (#26, merged in PR #44): `docs/security/REVIEW.md` ("Annotation merge (#25)") and
+  `docs/security/findings.md`
 
 **Summary.** Per-annotator layers are always kept, unchanged, with their signatures. A consensus is computed from them
 as a **candidate**; it becomes gold only when a reviewer from the gold-set manifest accepts it with a signed decision.
@@ -211,7 +214,7 @@ version and document hashes, like the accuracy truth (`truth_from_documents` rec
   Geometry has no meaningful merge at the vertex level.
 - **Last-writer-wins on the whole object with history** keeps both versions. The later one (by hybrid logical clock,
   ties broken by the author's key) is shown, and the other is listed as a conflicting version for the reviewer. Nothing
-  is lost, and what is shown is something a person drew.
+  is lost, and what is shown is something a person drew. The author sets the clock, so receivers bound it (6.3).
 
 **Painted voxels** (the result of replaying strokes, `renderBox` in `trace.ts`):
 
@@ -231,6 +234,13 @@ resolved.** Each op in a shared layer carries `deps`, the heads of all logs its 
 when neither depends on the other. Concurrent ops that touch the same object, or overlapping voxels with different
 classes, appear in the review queue with both versions. A concurrent delete and update resolve to the update
 (add-wins, as in an observed-remove set), so no one's work disappears without a review entry.
+
+**Clocks are bounded.** The hybrid logical clock in each op is set by its author, so a reviewer with a far-future clock
+would always win. Receivers therefore do not apply an op whose clock is more than 60 s ahead of their own (the bound
+Trystero uses for its user state; #24's `Hlc.observe` ignores such values already). The op waits until the receiver's
+clock catches up, which an honest skew of a few seconds does, so replicas still converge; a far-future op is never
+applied, and its author is flagged in the roster and the review queue. A clock up to 60 s fast still wins ties within
+that minute, but only for what is shown first: concurrent changes are flagged for review whatever their clocks say.
 
 Not chosen: Yjs or another general CRDT library for this. Our ops must be signed one by one and attributed (security
 review, #25 text). Yjs updates are opaque binary diffs that merge with each other, so per-op signatures would not
@@ -257,8 +267,10 @@ Per view and task: `annotating` -> `submitted` (every assigned annotator has sub
 `sent back` (to one or more annotators, with a note) -> ... Per conflict item (a conflict region or object cluster):
 `open` -> `decided` (choice recorded) or `deferred`.
 
-1. **Blind annotation** (gold mode, #24 R10): annotators do not see each other's layers or the candidate. Each ends with
-   a signed `submit` op naming the view, the task and their heads. Later edits by that author are allowed but marked as
+1. **Blind annotation** (gold mode, #24 R10): annotators do not see each other's layers or the candidate. Their ops are
+   withheld, not only hidden (#24 4.4): no peer sends ops of its logs until the blind phase ends, because a received but
+   hidden layer can be read in the browser's developer tools. Each ends with a signed `submit` op naming the view, the
+   task and their heads. Later edits by that author are allowed but marked as
    made after submission, and do not change what was submitted.
 2. **Candidate**: once the assigned annotators have submitted, the candidate is computed from the submitted heads.
    Python and the browser use the same rules and must agree (section 10).
@@ -271,13 +283,44 @@ Per view and task: `annotating` -> `submitted` (every assigned annotator has sub
 5. **Sent back**: the annotators see the reviewer's note on the item, edit, and submit again (new heads). The review
    starts again from the new candidate; earlier decisions are kept where their item did not change.
 
+### 7.3 One format for review records (shared with Review mode, #54)
+
+Review mode (`docs/design/UI-MODES.md`, #54) records one decision per queue item (accept, reject or unsure, with
+reasons and a note) for model runs and label documents. The merge records conflict decisions and acceptances. Both use
+one record format, so the project file, the JSON and CSV exports and the gold-set check read one thing:
+
+```
+review record v1 = {
+  v: 1,
+  item:     id of the queue item or conflict item,
+  subject:  { kind: "model-run" | "labels" | "conflict" | "view-task", ref: run parameters hash | doc_id and content hash
+              | conflict id | view and task, heads: input heads, when the subject is collaborative },
+  decision: "accept" | "reject" | "unsure"                                   (model runs, label documents)
+            | "candidate" | "author" | "redrawn" | "unknown" | "ignore" | "send-back"   (conflict items)
+            | "accept-view"                                                  (review.accept),
+  author?:  the chosen author's userId (decision "author"),
+  reasons?: [chip ids],  note?: text,  view?: the item's view,
+  content_hash?, decisions?:   (accept-view: hash of the accepted label set; hashes of the review.decide ops it rests on)
+}
+```
+
+- **Signed** (in a room): the record is the body of a `review.decide` op (one item) or a `review.accept` op (decision
+  `accept-view`) in the reviewer's own log. The reviewer's key, the signature and the clock come from the op.
+- **Unsigned local fallback** (no room open, or no key on this origin yet): the same record with
+  `reviewer: {name (self-asserted), signed: false}` and `time`, appended to `reviews/records.jsonl` in the project file.
+  CSV export flattens the same fields. Unsigned records serve QA and model review, and they are kept, but they never
+  promote anything to the gold set (section 9 needs a signed `review.accept` by a key in the manifest). A reviewer who
+  later opens a room can re-issue them as signed ops; the signed op cites the unsigned record's `item`.
+
 ## 8. Merged export: format and provenance
 
 ### 8.1 Where it goes
 
-The project file (#22, work in progress) is a ZIP with `project.json` and label documents under `labels/<name>/`. Its
-reader keeps unknown top-level manifest keys, and ignores ZIP entries it does not know, with a warning. It allows at most
-16 label documents per file, so one file holds at most 16 merged views. The merge adds:
+The project file (#22, PR #59) is a ZIP with `project.json` and label documents under `labels/<name>/`. Its reader
+keeps unknown top-level manifest keys, and ignores ZIP entries it does not know, with a warning. It allows at most 16
+label documents per file, so one file holds at most 16 merged views. A writer that does not know `collab/` would
+therefore drop `collab/logs/*` when it re-saves the file, and with them the signatures: this design depends on #59's
+writer keeping them (open question 6). The merge adds:
 
 ```
 project.json
@@ -353,7 +396,7 @@ exported.
 | M1 | `src/hwseg/merge.py`: common grid, semantic vote (3.2) with hierarchy (3.3), coverage (4.1), matching and clusters (4.2), merged document builder (8.2), `crop_to_view`. pytest. | `labels.py` |
 | M2 | `hwseg.evaluate.agreement`: pairwise and N-annotator agreement (5), report section, model-vs-each-annotator table. pytest; the harness's synthetic fixtures. | M1, #16 |
 | M3 | `packages/collab` (TypeScript): the same semantic vote over rendered chunks for the Review preview; shared-layer ops with `deps`, LWW with history, ordered stroke set, conflict detection (6). Vitest. Parity tests against Python on golden fixtures. | #24 P1 and P4 |
-| M4 | Review mode UI (#19): conflict queue, side-by-side author versions, decide, accept, send back; `submit` in gold mode. | M3, #19 |
+| M4 | Review mode UI (#19): conflict queue, side-by-side author versions, decide, accept, send back; `submit` in gold mode; review records (7.3), signed in a room and unsigned otherwise. | M3, #19 |
 | M5 | Merged export into the project file (8.1) and `hwseg.merge.verify` (8.3); ECDSA verification through `cryptography` (a new optional extra `collab`). | M1, #22 |
 | M6 | Gold-set manifest support: reviewers list, entries (9.4), the `verify` gate in the harness's truth loader. | M5, #16 |
 | M7 | `SCHEMA.md` 1.1.0: the `properties.complete` coverage convention; label-set naming `<task>__<author>`, `__candidate`. Documentation only. | M1 |
@@ -369,9 +412,10 @@ Tests (each step lands with its tests):
   distance threshold; a cluster that would take two objects from one author is refused; objects outside shared coverage
   never count as misses.
 - **Agreement**: Krippendorff's alpha on the worked example of Krippendorff (2011), "Computing Krippendorff's
-  Alpha-Reliability" (4 observers, 12 units, 40 pairable values): nominal alpha 0.743 (checked with a throwaway script
-  while writing this design). Two annotators give the same Dice and kappa as `semantic_agreement`. Model-vs-annotator
-  rows equal the accuracy code's numbers on the same arrays.
+  Alpha-Reliability" (4 observers, 12 units, 40 pairable values): nominal alpha 0.743, the published value. It was
+  checked once, with a throwaway script that is not in the repository, while writing this design; M2's test pins it.
+  Two annotators give the same Dice and kappa as `semantic_agreement`. Model-vs-annotator rows equal the accuracy
+  code's numbers on the same arrays.
 - **Concurrency** (M3): two simulated reviewers change the class of one outline concurrently. Both versions are kept,
   the later one is shown, and a conflict item exists. A delete and an update are concurrent: the update survives with
   a conflict item. Overlapping concurrent strokes of different classes render identically on every replica, and the
@@ -381,12 +425,20 @@ Tests (each step lands with its tests):
   its own check: a changed voxel in an author set (2), a changed parameter (3), a changed accepted voxel (4), an op with
   a bad signature (1), an acceptance by a key outside the manifest or by one of the authors (5).
 - **Gold entry** (M6): a verified accepted set loads through `truth_from_documents(strict=True)`. A candidate set, an
-  author set, or a document with a pseudo record is refused. The cropped document's shape equals the bank view's.
+  author set, or a document with a pseudo record is refused. The cropped document's shape equals the bank view's. An
+  unsigned review record never promotes a set.
+- **Clock bound** (M3): an op whose clock is 61 s ahead of the receiver's is not applied and its author is flagged; one
+  10 s ahead is applied; replicas whose clocks differ by 10 s converge to the same layer.
+- **Re-save** (M5, with #59): opening and saving a merged project file with #59's writer keeps every `collab/` entry
+  byte for byte, and `verify` still passes.
 - **End to end** (with #24's harness): two Playwright contexts annotate one bank view blind and submit. A third, listed
   as reviewer, sees the same number of conflict items as `hwseg.merge` computes, decides them, and accepts. The exported
   file passes `verify` in Python.
 
 ## 11. Open questions and decisions that need a person
+
+Questions 1, 2, 3 and 5 are open for the maintainer and the annotation lead (the review of PR #57 lists them); the design
+states proposals, not decisions. Question 6 is a dependency on #59 rather than a choice.
 
 1. **Defaults**: `ignore` veto, strict majority, `min_votes = 2`, IoU 0.5, point radius 0.5 x the nucleus diameter.
    The annotation lead should confirm these before the first gold round. They are recorded with every candidate, so they
@@ -398,6 +450,8 @@ Tests (each step lands with its tests):
    here.
 5. **Coverage convention** (`properties.complete` on a background box or polygon): adopt it in `SCHEMA.md` 1.1.0, or
    prefer a dedicated annotation type in a later major version?
-6. **Project file**: #22 decides the final placement of `collab/` entries. Its reader would have to list them as known
-   entries (today it would skip them with a warning). This design assumes the layout of the work in progress:
+6. **Project file (a dependency on #59's writer)**: #59 ignores ZIP entries that the manifest does not reference and keeps
+   only unknown top-level manifest keys, so a writer unaware of `collab/` drops `collab/logs/*` and the review records
+   on re-save. #59 must either list `collab/` (and `reviews/`) as known prefixes or keep every unreferenced entry as it
+   is. Until it does, a merged project must not be re-saved by an older writer. This design assumes #59's layout:
    `labels/<name>/document.json`, unknown manifest keys kept, at most 16 label documents.
