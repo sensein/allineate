@@ -152,6 +152,7 @@ function malformed(channel: Channel): Case[] {
       ['unknown field in shader', { ...good, shader: { preset: 'x', code: 'void main(){}' } }, 'unknown-field'],
       ['shader control as a string', { ...good, shader: { preset: 'x', controls: { a: '1' } } }, 'bad-type'],
       ['shader control with a bad key', { ...good, shader: { preset: 'x', controls: { 'a-b': 1 } } }, 'bad-value'],
+      ['shader control keyed by __proto__', { ...good, shader: { preset: 'x', controls: JSON.parse('{"__proto__":1}') } }, 'bad-value'],
       ['too many layers', { ...good, layers: Array.from({ length: 33 }, (_, i) => `l${i}`) }, 'bad-value'],
       ['bidi control in a layer name', { ...good, layers: ['a\u2066b'] }, 'bad-value'],
     ],
@@ -207,6 +208,12 @@ function malformed(channel: Channel): Case[] {
       ],
       ['custom fill', op('outline.add', { body: { ...BODIES['outline.add'], params: { custom_fill: 1 } } }), 'bad-value'],
       ['param object value', op('outline.add', { body: { ...BODIES['outline.add'], params: { a: {} } } }), 'bad-type'],
+      // JSON.parse makes "__proto__" an own key; copying it into a fresh object would drop it (or set a prototype)
+      [
+        'param keyed by __proto__',
+        op('outline.add', { body: { ...BODIES['outline.add'], params: JSON.parse('{"__proto__":1}') } }),
+        'bad-value',
+      ],
       [
         'box with min above max',
         op('box.add', { body: { id: 'b', class: 'soma', geometry: { min_um: [0, 5, 0], max_um: [1, 2, 3] } } }),

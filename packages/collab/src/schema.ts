@@ -301,6 +301,8 @@ function record<T>(keyRe: RegExp, val: Check<T>, maxKeys: number): Check<Record<
     const out: Record<string, T> = {};
     for (const k of keys) {
       if (!keyRe.test(k)) throw new Invalid('bad-value', `${path}.${k}`, 'malformed key');
+      // `out.__proto__ = x` would set the prototype or be dropped, not add a key: refuse it instead of losing it
+      if (k === '__proto__') throw new Invalid('bad-value', `${path}.${k}`, 'reserved key');
       out[k] = val(v[k], `${path}.${k}`);
     }
     return out;
