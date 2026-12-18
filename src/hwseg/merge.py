@@ -1159,6 +1159,17 @@ def _object_task_of_class(cls: int) -> str | None:
     return tasks[0] if len(tasks) == 1 else None
 
 
+MAX_PROV_ID = 65535  # provenance arrays are uint16: a merged document holds at most this many records
+
+
+def _add_prov(doc: LabelDocument, source: str, **kw) -> int:
+    """``doc.add_provenance`` with a clear error when the uint16 provenance arrays could not hold the new id."""
+    if max(doc.provenance, default=0) >= MAX_PROV_ID:
+        raise MergeError(f"the merged document would need more than {MAX_PROV_ID:,} provenance records (label sets store "
+                         "provenance ids as uint16): merge fewer or smaller author documents, or crop them first")
+    return doc.add_provenance(source, **kw)
+
+
 def _remap(arr: SparseLabelArray, lut: np.ndarray) -> SparseLabelArray:
     out = SparseLabelArray(arr.shape, arr.chunks, arr.dtype)
     for key, ch in arr.data.items():
@@ -1242,8 +1253,8 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
                     prm["exported_annotator"] = ann
                 ann = a.author
             notes = a.name if (a.name and r.source == "human") else r.notes
-            pmap[old] = doc.add_provenance(r.source, date=r.date, tool=r.tool, tool_version=r.tool_version,
-                                           annotator=ann, confidence=r.confidence, params=prm, notes=notes)
+            pmap[old] = _add_prov(doc, r.source, date=r.date, tool=r.tool, tool_version=r.tool_version,
+                                  annotator=ann, confidence=r.confidence, params=prm, notes=notes)
             if r.is_weak:
                 weak_new.add(pmap[old])
         for old, new in pmap.items():
@@ -1334,7 +1345,7 @@ def _vote_task(result: MergeResult, task: str, from_task: str, inputs_rec: dict,
     prm = {"status": "candidate", **p.vote_record(), "inputs": [inputs_rec[a] | {"set": members[a]} for a in authors]}
     if from_task != task:
         prm["derived_task_from"] = from_task
-    pid = doc.add_provenance("consensus", annotator=merged_by, date=date, params=prm)
+    pid = _add_prov(doc, "consensus", annotator=merged_by, date=date, params=prm)
     for key in keys:
         region = cand.labels.chunk_slices(key)
         arrs = []
@@ -1413,8 +1424,8 @@ def _merge_objects(result: MergeResult, task: str, inputs: list[AuthorInput], au
             prm = {"status": "candidate", "rule": "match", "kind": kind, "cluster": c.id,
                    "members": [{"author": m.author, "object": m.id} | _log_of(inputs, m.author) for m in c.members],
                    "similarities": [[x, y, s] for x, y, s in c.similarities], **_object_record(kind, p)}
-            pid = doc.add_provenance("consensus", annotator=merged_by, date=date,
-                                     derived_from=sorted({int(m.prov) for m in c.members}), params=prm)
+            pid = _add_prov(doc, "consensus", annotator=merged_by, date=date,
+                            derived_from=sorted({int(m.prov) for m in c.members}), params=prm)
             cprov[c.id] = pid
             if kind == "mask":
                 region, m = _voxels_region(c.geometry["voxels"], doc.volume.shape)
@@ -1518,29 +1529,26 @@ class _Records:
     def get(self, method: str, derived_from: list[int], **extra) -> int:
         key = (method, tuple(derived_from), tuple(sorted(extra.items())))
         if key not in self.cache:
-            self.cache[key] = self.result.doc.add_provenance(
-                "consensus", annotator=self.reviewer, date=self.date, derived_from=list(derived_from),
+            self.cache[key] = _add_prov(
+                self.result.doc, "consensus", annotator=self.reviewer, date=self.date, derived_from=list(derived_from),
                 params={**self.base, "method": method, **extra})
         return self.cache[key]
 
     def reviewer_human(self) -> int:
         if "human" not in self.cache:
-            self.cache["human"] = self.result.doc.add_provenance("human", annotator=self.reviewer, date=self.date,
+            self.cache["human"] = _add_prov(self.result.doc, "human", annotator=self.reviewer, date=self.date,
                                                                  tool=REVIEW_TOOL, params={"task": self.task})
         return self.cache["human"]
 
     def redrawn(self) -> int:
         return self.get("redrawn", [self.reviewer_human()])
 
-    def chose(self, author: str, set_name: str) -> int:
-        ls = self.result.doc.label_sets[set_name]
-        ids = set()
-        if ls.prov is not None:
-            for ch in ls.prov.data.values():
-                ids.update(np.unique(ch).tolist())
-        ids.update(r["prov"] for r in ls.instances.values())
+    def chose(self, author: str, prov_ids: np.ndarray) -> int:
+        """The record of voxels taken from ``author``'s set: ``derived_from`` lists the author's (non-weak) records
+        behind the chosen voxels only, ``prov_ids``, not every record of the set."""
+        ids = set(np.unique(np.asarray(prov_ids)).tolist())
         weak = _weak_ids(self.result.doc)
-        return self.get("chose", sorted(ids - {0} - weak), author=author)
+        return self.get("chose", sorted(int(i) for i in ids - {0} - weak), author=author)
 
 
 def _author_set(result: MergeResult, task: str, author: str | None) -> str:
@@ -1576,8 +1584,9 @@ def _accept_semantic(result, task, reviewer, decisions, base, require_decided, d
             ls = doc.label_sets[sname]
             vals, pr = ls.labels.get(region), ls.prov.get(region)
             vals = np.where(np.isin(pr, weak), 0, vals).astype(np.uint8)
+            used = pr[m & (vals > 0)]  # the author's records behind the voxels this decision takes
             vals = lut[vals] if lut is not None else vals
-            pid = recs.chose(d.author, sname)
+            pid = recs.chose(d.author, used) if used.size else 0  # nothing of theirs here: no record
         elif d.choice in ("redraw", "unknown", "ignore"):
             if d.choice == "redraw":
                 if d.labels is None:
