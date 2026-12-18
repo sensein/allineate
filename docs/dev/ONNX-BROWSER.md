@@ -78,7 +78,8 @@ tables. Whether and when to switch is a maintainer decision; both entries say so
 
 `onnxruntime-web` 1.31.1 is an npm dependency pinned by `package-lock.json`. `scripts/assemble_pages.sh` copies its two
 files (`ort.webgpu.bundle.min.mjs`, 122 KB, and `ort-wasm-simd-threaded.asyncify.wasm`, 28.7 MB) into the site under
-`vendor/onnxruntime-web/1.31.1/` (`scripts/vendor_ort.mjs`); the deploy job runs `npm ci --ignore-scripts` first. The
+`vendor/onnxruntime-web/1.31.1/` (`scripts/vendor_ort.mjs`); the deploy job runs `npm ci --ignore-scripts` first. If the
+package is missing, or its version or a file does not match the pin, the assembly stops (no site is deployed). The
 worker fetches both, checks them against `packages/runtime/src/ort-pin.json`, imports the module from a `blob:` URL and
 hands it the checked WASM binary, so no CDN code runs (security review, M4/F5). A future Content-Security-Policy must allow
 `blob:` scripts and `'wasm-unsafe-eval'` for this. WASM threads need cross-origin isolation (COOP/COEP headers), which
