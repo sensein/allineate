@@ -1,8 +1,10 @@
 // sanitizeState / checkRunParams / classifySource (security review #26, F4, issue #69): accepted and refused states, rule by rule.
+import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   LINE_SHADER,
   NG_SHADER,
+  RENDER_LIMITS,
   RUN_LIMITS,
   STATE_LIMITS,
   checkRunParams,
@@ -445,6 +447,84 @@ describe('sanitizeState: shaders', () => {
   });
 });
 
+describe('sanitizeState: Neuroglancer keys only, render settings within limits', () => {
+  const golden = JSON.parse(fs.readFileSync(new URL('./golden/ng-state.json', import.meta.url), 'utf8')) as unknown;
+  const fixture = JSON.parse(fs.readFileSync(new URL('../../../tests/fixtures/project/ng-state.json', import.meta.url), 'utf8')) as unknown;
+  it('the states the app and Neuroglancer write keep every key (no notes beyond pointing volumes at this site)', () => {
+    const g = golden as Record<string, unknown>;
+    for (const st of [
+      g.strip,
+      g.slabNative,
+      g.slabVirtual,
+      fixture,
+      state(image(), ...Object.entries(P).map(([k, p]) => seg(k, p)), ann(2)),
+    ]) {
+      const ids = JSON.stringify(st).match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g) ?? [];
+      const r = sanitizeState(st, { ...ctx, zarrIds: new Set([...ctx.zarrIds, ...ids]) });
+      expect(r.refused).toEqual([]);
+      expect(r.notes.filter((n) => !/pointed at this site/.test(n.reason))).toEqual([]);
+      expect(names(r)).toEqual(((st as { layers: { name: string }[] }).layers ?? []).map((l) => l.name));
+    }
+  });
+  it('unknown top-level keys are dropped, and so is selectedStateServer (where "share" would upload the state)', () => {
+    const r = sanitizeState({ ...state(image()), selectedStateServer: 'https://evil.example/', __proto__x: 1, crossSectionScale: 2 }, ctx);
+    expect(r.state).not.toHaveProperty('selectedStateServer');
+    expect(r.state).not.toHaveProperty('__proto__x');
+    expect(r.state.crossSectionScale).toBe(2);
+    expect(r.notes.map((n) => n.reason)).toEqual(
+      expect.arrayContaining([expect.stringMatching(/^selectedStateServer ignored/), expect.stringMatching(/^__proto__x ignored/)]),
+    );
+  });
+  it('unknown layer keys are dropped with a note; the layer loads', () => {
+    const r = sanitizeState(state(image(slabUrl, { evil: { a: 1 }, voxelEditing: true, brushRadius: 1e6 })), ctx);
+    expect(names(r)).toEqual(['slab']);
+    for (const k of ['evil', 'voxelEditing', 'brushRadius']) expect(r.state.layers![0]).not.toHaveProperty(k);
+    expect(r.notes).toContainEqual({ layer: 'slab', reason: 'evil, voxelEditing, brushRadius ignored (not image layer settings)' });
+  });
+  it('the legacy mesh, skeletons and transform keys (more data sources the source rules would not see) are dropped', () => {
+    const l = seg('s', P.hregions, {
+      mesh: 'precomputed://http://localhost:8080/mesh',
+      skeletons: 'precomputed://https://foreign.example/sk',
+      transform: [[1, 0, 0, 0]],
+    });
+    const r = sanitizeState(state(l), ctx);
+    expect(r.refused).toEqual([]);
+    expect(r.ask).toEqual([]);
+    expect(Object.keys(r.state.layers![0]!).sort()).toEqual(['name', 'source', 'type']);
+  });
+  it('render settings are kept within RENDER_LIMITS; values that are not numbers are dropped', () => {
+    const r = sanitizeState(
+      state(
+        image(slabUrl, { volumeRendering: 'on', volumeRenderingDepthSamples: 1e9, crossSectionRenderScale: 1e-6 }),
+        seg('s', P.hregions, { meshRenderScale: 'x', crossSectionRenderScale: 2 }),
+        ann(1, { crossSectionAnnotationSpacing: 1e-9, projectionAnnotationSpacing: 3 }),
+      ),
+      ctx,
+    );
+    const [im, sg, an] = r.state.layers!;
+    expect(im).toMatchObject({ volumeRendering: 'on', volumeRenderingDepthSamples: RENDER_LIMITS.volumeRenderingDepthSamples[1] });
+    expect(im!.crossSectionRenderScale).toBe(RENDER_LIMITS.crossSectionRenderScale[0]);
+    expect(sg).not.toHaveProperty('meshRenderScale');
+    expect(sg!.crossSectionRenderScale).toBe(2);
+    expect(an).toMatchObject({ crossSectionAnnotationSpacing: 0.25, projectionAnnotationSpacing: 3 });
+    expect(r.notes.map((n) => n.reason)).toEqual(
+      expect.arrayContaining(['volumeRenderingDepthSamples 1000000000 kept within 1 to 2048', 'meshRenderScale ignored (not a number)']),
+    );
+  });
+  it('segment-color and legacy skeleton shaders on segmentation layers count as custom shaders', () => {
+    const custom = 'vec3 segmentColor(vec3 c, bool h) { return vec3(1.0); }';
+    const r = sanitizeState(state(seg('s', P.hregions, { segmentColorShader: custom, skeletonShader: 'void main() {}' })), ctx);
+    expect(r.ask.map((a) => a.detail)).toEqual([
+      expect.stringMatching(/custom skeleton shader/),
+      expect.stringMatching(/custom segment color shader/),
+    ]);
+    expect(r.state.layers![0]).not.toHaveProperty('segmentColorShader');
+    expect(r.state.layers![0]).not.toHaveProperty('skeletonShader');
+    const ok = sanitizeState(state(seg('s', P.hregions, { segmentColorShader: custom })), { ...ctx, consent: { shaders: true } });
+    expect(ok.state.layers![0]!.segmentColorShader).toBe(custom);
+  });
+});
+
 describe('sanitizeState: caps and layer rules', () => {
   it('an oversized annotation list is refused; the total over all layers is capped', () => {
     const r = sanitizeState(state(image(), ann(STATE_LIMITS.annotationsPerLayer + 1)), ctx);
@@ -511,6 +591,115 @@ describe('checkRunParams, classifySource and helpers', () => {
       expect(checkRunParams(p, ctx, pyramid)).toEqual([]);
     }
   });
+  it('run parameters as every earlier version of the page wrote them still pass (older links are not refused, no 422)', () => {
+    // Since links first carried runs (commit fc0ee7b, "Shareable views"), each kind has written the keys checkRunParams requires:
+    // cells / vessels with zA2 / zB2 (rec optional since 504d109), regions with zl and rec, reference models (2a3532b), Python
+    // (afefa63) with view.zl, hregions (504d109), traced labels (c9dcdfb); boxes and planes were always whole numbers. Model ids are
+    // checked against this site's real lists, which still hold every id those versions could write.
+    const demo = (f: string) => JSON.parse(fs.readFileSync(new URL(`../../../demo/models/${f}`, import.meta.url), 'utf8')) as unknown;
+    const reg = (demo('registry.json') as { models: { id: string }[] }).models.map((m) => m.id);
+    const site: SanitizeContext = {
+      ...ctx,
+      models: new Set([...Object.keys(demo('index.json') as object), ...reg]),
+      refKinds: new Set(reg.filter((id) => id.startsWith('nd_'))),
+    };
+    const rec = { lo: 4.1234, hi: 9.0001, gamma: 1.2 };
+    const old = [
+      { kind: 'regions', level: 5, zl: 3, box: [0, 100, 0, 120], rec, src: stripSrc }, // fc0ee7b
+      {
+        kind: 'cells',
+        family: 'cells',
+        model: 'cells_x2',
+        level: 1,
+        box: [10, 200, 20, 300],
+        zA: 4,
+        zB: 13,
+        zA2: 0,
+        zB2: 17,
+        rec,
+        src: slabSrc,
+      },
+      {
+        kind: 'vessels',
+        family: 'vessels_26dir',
+        model: 'vessels_26dir_x4',
+        level: 2,
+        box: [0, 64, 0, 64],
+        zA: 0,
+        zB: 1,
+        zA2: 0,
+        zB2: 1,
+        rec,
+        src: stripSrc,
+      },
+      {
+        kind: 'vessels',
+        family: 'fable_vessels',
+        model: 'fable_vessels',
+        level: 0,
+        box: [0, 64, 0, 64],
+        zA: 2,
+        zB: 11,
+        zA2: 0,
+        zB2: 15,
+        rec,
+        src: slabSrc,
+      },
+      {
+        kind: 'nd_cellpose',
+        model: 'nd_cellpose',
+        level: 0,
+        box: [0, 192, 0, 192],
+        zA: 3,
+        zB: 4,
+        zA2: 3,
+        zB2: 4,
+        diamUm: 10,
+        norm: null,
+        rec: null,
+        src: stripSrc,
+      }, // 2a3532b
+      {
+        kind: 'nd_vesselboost',
+        model: 'nd_vesselboost',
+        level: 1,
+        box: [0, 96, 0, 96],
+        zA: 0,
+        zB: 9,
+        zA2: 0,
+        zB2: 13,
+        diamUm: 8,
+        norm: { lo: 1, hi: 8 },
+        rec,
+        src: slabSrc,
+      },
+      {
+        kind: 'py',
+        name: 'blobs',
+        code: 'print(1)\n',
+        view: { level: 2, box: [0, 50, 0, 60], zA: 0, zB: 3, zl: 1, src: slabSrc, umPerPx: 5.1 },
+      }, // afefa63
+      { kind: 'hregions', level: 4, zl: 10, box: [5, 90, 7, 400], src: slabSrc }, // 504d109
+      {
+        kind: 'cells',
+        family: 'hier_cells',
+        model: 'hier_cells',
+        level: 1,
+        box: [10, 200, 20, 300],
+        zA: 4,
+        zB: 13,
+        zA2: 2,
+        zB2: 15,
+        src: slabSrc,
+      },
+      { kind: 'trace', task: 'regions', doc: 'k3j9x0ab', level: 3, src: slabSrc }, // c9dcdfb
+      { kind: 'trace', task: 'layers', doc: '7f2', level: 2, src: stripSrc, loaded: 1 },
+    ];
+    for (const p of old) {
+      expect(checkRunParams(p, site), JSON.stringify(p)).toEqual([]);
+      expect(checkRunParams(p, site, pyramid), JSON.stringify(p)).toEqual([]);
+    }
+  });
   it('runSource reads view.src for Python runs', () => {
     expect(runSource(P.py)).toBe(slabSrc);
     expect(runSource(P.trace)).toBe(slabSrc);
@@ -541,6 +730,44 @@ describe('checkRunParams, classifySource and helpers', () => {
       expect(isLocalNetworkHost(h), h).toBe(true);
     for (const h of ['sensein.github.io', 'dandiarchive.s3.amazonaws.com', '8.8.8.8', '172.32.0.1', '2001:db8::1'])
       expect(isLocalNetworkHost(h), h).toBe(false);
+  });
+  it('isLocalNetworkHost: trailing dots and IPv6 forms that carry a local IPv4 address (review of #88)', () => {
+    for (const h of [
+      'localhost.',
+      'foo.localhost.',
+      'nas.',
+      '127.0.0.1.',
+      '[::127.0.0.1]', // IPv4-compatible, as written
+      '[::7f00:1]', // ... and as URL() writes it
+      '::10.1.2.3',
+      '[::ffff:7f00:1]',
+      '[64:ff9b::7f00:1]', // NAT64, well-known prefix
+      '64:ff9b::192.168.0.1',
+      '64:ff9b:1::5', // NAT64, local-use prefix
+      '2002:7f00:1::1', // 6to4 of 127.0.0.1
+      '2002:c0a8:101::', // 6to4 of 192.168.1.1
+      'fec0::1',
+      'ff02::1',
+      '198.18.0.1',
+      '192.0.0.8',
+      '224.0.0.1',
+      '255.255.255.255',
+      '1:2:3', // not an address
+    ])
+      expect(isLocalNetworkHost(h), h).toBe(true);
+    for (const h of ['example.com.', '64:ff9b::808:808', '2002:808:808::1', '2600:1f18::1', '198.20.0.1'])
+      expect(isLocalNetworkHost(h), h).toBe(false);
+  });
+  it('the loopback forms of the review are refused as sources (URL() writes them as checked here)', () => {
+    for (const u of [
+      'precomputed://http://localhost./v',
+      'precomputed://https://foo.localhost./v',
+      'zarr://http://[::127.0.0.1]/v',
+      'n5://https://[64:ff9b::7f00:1]:8443/v',
+      'precomputed://http://[::ffff:127.0.0.1]/v',
+      'precomputed://http://[2002:7f00:1::1]/v',
+    ])
+      expect(classifySource(u, ctx), u).toMatchObject({ kind: 'refused', reason: expect.stringMatching(/local-network address/) });
   });
   it('classifySource names what it found', () => {
     expect(classifySource('local://annotations', ctx)).toEqual({ kind: 'local', url: 'local://annotations' });

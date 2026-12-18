@@ -63,8 +63,70 @@ const LAYER_TYPES = new Set(['image', 'segmentation', 'annotation']);
 const FORMATS = new Set(['precomputed', 'zarr', 'zarr2', 'zarr3', 'n5', 'nifti', 'deepzoom']);
 const ZARR_FORMATS = new Set(['zarr', 'zarr2', 'zarr3']);
 const LOGIN_SCHEME = /middleauth|ngauth|brainmaps|boss|dvid|graphene/;
+/** The words of a list written as text. */
+const words = (s: string): string[] => s.trim().split(/\s+/);
 /** Top-level keys that set the viewer's resource limits: never taken from shared state. */
 const RESOURCE_KEYS = ['gpuMemoryLimit', 'systemMemoryLimit', 'concurrentDownloads'];
+/**
+ * Top-level keys a shared state may set: Neuroglancer's viewer state (src/viewer.ts at the pinned commit, its legacy keys
+ * included), without the resource limits and `selectedStateServer` (where "share" would upload the state). Others are dropped.
+ */
+const TOP_KEYS = /* @__PURE__ */ new Set(
+  /* @__PURE__ */ words(`
+    title dimensions relativeDisplayScales displayDimensions position velocity crossSectionOrientation crossSectionScale
+    crossSectionDepth projectionOrientation projectionScale projectionDepth layers showAxisLines wireFrame
+    enableAdaptiveDownsampling showScaleBar showDefaultAnnotations showSlices hideCrossSectionBackground3D prefetch
+    selectedLayer crossSectionBackgroundColor projectionBackgroundColor layout statistics helpPanel settingsPanel selection
+    layerListPanel partialViewport toolBindings toolPalettes uiControlVisibility showLayerPanel showTopBar navigation
+    perspectiveOrientation perspectiveZoom perspectiveViewBackgroundColor
+  `),
+);
+/** Layer keys of every type: Neuroglancer's UserLayer and its side panels, and the annotation display all layers have. */
+const COMMON_LAYER_KEYS = `
+  type name source visible archived tab panels tool toolBindings localDimensions localPosition localVelocity pick accordions
+  annotationColor annotationsExpanded relatedSegmentsExpanded spacingExpanded
+`;
+/** The key set of each layer type: the common keys and the type's own. */
+function layerKeys(own: Record<string, string>): Record<string, ReadonlySet<string>> {
+  return Object.fromEntries(Object.entries(own).map(([type, keys]) => [type, new Set(words(COMMON_LAYER_KEYS + keys))]));
+}
+/**
+ * Layer keys per type (Neuroglancer's layer/image, layer/segmentation and layer/annotation at the pinned commit). Left out on
+ * purpose: the legacy `mesh` and `skeletons` keys of segmentation layers and the layer-level `transform` (they name more data
+ * sources, which the source rules here would not see), and voxel editing (`voxelEditing`, `paintValue`, `brush*`, `floodFill*`,
+ * `erasePaintValueOnly`). Anything else is dropped with a note.
+ */
+const LAYER_KEYS: Record<string, ReadonlySet<string>> = /* @__PURE__ */ layerKeys({
+  image: `
+    opacity blend shader shaderControls hideInactiveShaderControls codeVisible crossSectionRenderScale channelDimensions
+    volumeRendering volumeRenderingGain volumeRenderingDepthSamples sliceExpanded volumeRenderingExpanded shaderExpanded
+  `,
+  segmentation: `
+    selectedAlpha notSelectedAlpha objectAlpha saturation hoverHighlight hideSegmentZero baseSegmentColoring
+    ignoreNullVisibleSet segments equivalences colorSeed segmentColors meshRenderScale crossSectionRenderScale
+    segmentColorShader skeletonRendering skeletonShader codeVisible segmentQuery meshSilhouetteRendering
+    linkedSegmentationGroup linkedSegmentationColorGroup segmentDefaultColor anchorSegment shaderControls visibilityExpanded
+    appearanceExpanded sliceRenderingExpanded meshRenderingExpanded skeletonsExpanded
+  `,
+  annotation: `
+    annotations annotationProperties annotationRelationships crossSectionAnnotationSpacing projectionAnnotationSpacing shader
+    shaderControls hideInactiveShaderControls linkedSegmentationLayer filterBySegmentation ignoreNullSegmentFilter
+    codeVisible shaderExpanded
+  `,
+});
+/**
+ * Numbers that set how much a layer renders: kept inside these ranges (a link must not make the GPU stall). Neuroglancer's
+ * own ranges are wider (depth samples up to 2^21, render scales down to 1/16 of a screen pixel); its defaults are 64 and 1.
+ */
+export const RENDER_LIMITS = {
+  /** samples per ray of volume rendering (3-D panels) */
+  volumeRenderingDepthSamples: [1, 2048],
+  /** screen pixels per rendered voxel (smaller loads finer data) */
+  crossSectionRenderScale: [0.25, 1024],
+  meshRenderScale: [0.25, 1024],
+  crossSectionAnnotationSpacing: [0.25, 1024],
+  projectionAnnotationSpacing: [0.25, 1024],
+} as const satisfies Record<string, readonly [number, number]>;
 const SOURCE_KEYS = new Set(['url', 'transform', 'subsources', 'enableDefaultSubsources']);
 const ANNOTATION_TYPES = new Set(['point', 'line', 'axis_aligned_bounding_box', 'ellipsoid', 'polyline']);
 const POINT_KEYS = ['point', 'pointA', 'pointB', 'center', 'radii'];
@@ -294,24 +356,72 @@ export type SourceClass =
 
 const refused = (reason: string): SourceClass => ({ kind: 'refused', reason });
 
-/** Loopback, private, link-local and local-name hosts: a shared state never reaches into the person's network. */
+/** Whether an IPv4 address (four numbers) is loopback, private, link-local, shared (CGNAT), benchmarking or not unicast. */
+function isLocalV4(a: number, b: number, c: number): boolean {
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 192 && b === 0 && c === 0) ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 198 && (b === 18 || b === 19)) ||
+    a >= 224
+  );
+}
+
+/** The eight 16-bit words of an IPv6 address (a dotted IPv4 tail allowed), or null when it is not one. */
+function ipv6Words(h: string): number[] | null {
+  const halves = h.split('::');
+  if (halves.length > 2) return null;
+  const part = (x: string): number[] | null => {
+    if (!x) return [];
+    const out: number[] = [];
+    const items = x.split(':');
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i]!;
+      if (i === items.length - 1 && it.includes('.')) {
+        const q = it.split('.');
+        if (q.length !== 4 || !q.every((n) => /^\d{1,3}$/.test(n) && +n <= 255)) return null;
+        out.push((+q[0]! << 8) | +q[1]!, (+q[2]! << 8) | +q[3]!);
+      } else if (/^[0-9a-f]{1,4}$/.test(it)) out.push(parseInt(it, 16));
+      else return null;
+    }
+    return out;
+  };
+  const head = part(halves[0]!);
+  const tail = halves.length === 2 ? part(halves[1]!) : [];
+  if (!head || !tail) return null;
+  const fill = 8 - head.length - tail.length;
+  if (halves.length === 2 ? fill < 1 : fill !== 0) return null;
+  return [...head, ...Array<number>(fill).fill(0), ...tail];
+}
+
+/**
+ * Loopback, private, link-local and local-name hosts: a shared state never reaches into the person's network. IPv6 forms
+ * that carry an IPv4 address count by that address (IPv4-compatible `::a.b.c.d` and IPv4-mapped `::ffff:a.b.c.d` always,
+ * NAT64 `64:ff9b::/96` and 6to4 `2002::/16` when it is local), as do names with a trailing dot (`localhost.`).
+ */
 export function isLocalNetworkHost(hostname: string): boolean {
-  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const h = hostname
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.+$/, '');
   if (h === 'localhost' || /\.(localhost|local|internal|lan|home\.arpa)$/.test(h)) return true;
-  const v4 = h.match(/^(?:::ffff:)?(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
-  if (v4) {
-    const [a, b] = [+v4[1]!, +v4[2]!];
-    return (
-      a === 0 ||
-      a === 10 ||
-      a === 127 ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) ||
-      (a === 100 && b >= 64 && b <= 127)
-    );
+  const v4 = h.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+  if (v4) return isLocalV4(+v4[1]!, +v4[2]!, +v4[3]!);
+  if (h.includes(':')) {
+    const w = ipv6Words(h);
+    if (!w) return true; // not an address we can read: never contacted without the rules
+    const v4of = (hi: number, lo: number) => isLocalV4(hi >> 8, hi & 255, lo >> 8);
+    if (w.slice(0, 6).every((x) => x === 0)) return true; // ::, ::1 and IPv4-compatible ::a.b.c.d (deprecated)
+    if (w.slice(0, 5).every((x) => x === 0) && w[5] === 0xffff) return true; // IPv4-mapped
+    if (w[0] === 0x64 && w[1] === 0xff9b) return w.slice(2, 6).every((x) => x === 0) ? v4of(w[6]!, w[7]!) : w[2] === 1; // NAT64 (RFC 6052, 8215)
+    if (w[0] === 0x2002) return v4of(w[1]!, w[2]!); // 6to4
+    return (w[0]! & 0xfe00) === 0xfc00 || (w[0]! & 0xffc0) === 0xfe80 || (w[0]! & 0xffc0) === 0xfec0 || (w[0]! & 0xff00) === 0xff00;
   }
-  if (h.includes(':')) return h === '::' || h === '::1' || /^f[cd]/.test(h) || /^fe[89ab]/.test(h) || h.startsWith('::ffff:');
   return !h.includes('.'); // a single-label name resolves on the local network
 }
 
@@ -460,8 +570,10 @@ function annotationOk(a: unknown, limits: StateLimits): boolean {
  * - sources: DANDI zarrs in assets.json, our virtual slab and segmentation volumes (run parameters checked by
  *   checkRunParams, the URL pointed at this site), `local://annotations`; any other host needs consent; login-flow schemes,
  *   python://, other schemes and local-network addresses are refused;
- * - shaders: the app's own presets with numeric controls; any other shader needs consent, and is dropped without it;
- * - the viewer's memory and download limits are never taken from shared state.
+ * - shaders: the app's own presets with numeric controls; any other shader (layer, skeleton or segment-color shader) needs
+ *   consent, and is dropped without it;
+ * - keys: Neuroglancer's own top-level and layer keys only (TOP_KEYS, LAYER_KEYS; others are dropped with a note), render
+ *   settings within RENDER_LIMITS; the viewer's memory and download limits are never taken from shared state.
  */
 export function sanitizeState(state: unknown, ctx: SanitizeContext): SanitizeResult {
   const limits: StateLimits = { ...STATE_LIMITS, ...ctx.limits };
@@ -480,6 +592,11 @@ export function sanitizeState(state: unknown, ctx: SanitizeContext): SanitizeRes
     if (k in out) {
       delete out[k];
       res.notes.push({ layer: null, reason: `${k} ignored (the viewer's own limits apply)` });
+    }
+  for (const k of Object.keys(out))
+    if (!TOP_KEYS.has(k) && !RESOURCE_KEYS.includes(k)) {
+      delete out[k];
+      res.notes.push({ layer: null, reason: `${short(k, 40)} ignored (not a view setting this page takes from a shared state)` });
     }
   const raw: unknown[] = out.layers === undefined ? [] : Array.isArray(out.layers) ? out.layers : [];
   if (out.layers !== undefined && !Array.isArray(out.layers)) res.refused.push({ layer: null, reason: 'layers is not a list' });
@@ -546,6 +663,19 @@ export function sanitizeState(state: unknown, ctx: SanitizeContext): SanitizeRes
     }
     if (need.length) continue; // asked for (res.ask); loads once the person allows these hosts
     const layer = { ...l } as LayerSpec;
+    const allowed = LAYER_KEYS[type]!;
+    const dropped = Object.keys(layer).filter((k) => !allowed.has(k));
+    for (const k of dropped) delete layer[k];
+    if (dropped.length)
+      res.notes.push({ layer: layer.name, reason: `${dropped.map((k) => short(k, 40)).join(', ')} ignored (not ${type} layer settings)` });
+    for (const [k, [lo, hi]] of Object.entries(RENDER_LIMITS)) {
+      const v = layer[k];
+      if (v === undefined) continue;
+      if (!isNum(v)) delete layer[k];
+      else if (v < lo || v > hi) layer[k] = Math.min(hi, Math.max(lo, v));
+      else continue;
+      res.notes.push({ layer: layer.name, reason: `${k} ${isNum(v) ? `${v} kept within ${lo} to ${hi}` : 'ignored (not a number)'}` });
+    }
     if (l.source !== undefined) layer.source = (Array.isArray(l.source) ? sources : sources[0]) as LayerSpec['source'];
     // annotations
     if ('annotations' in layer) {
@@ -574,10 +704,12 @@ export function sanitizeState(state: unknown, ctx: SanitizeContext): SanitizeRes
     }
     // shaders: the app's presets load as they are; anything else only with consent
     const shaders: { where: string; text: string }[] = [];
-    if (layer.shader !== undefined) shaders.push({ where: 'shader', text: typeof layer.shader === 'string' ? layer.shader : '' });
+    const str = (v: unknown) => (typeof v === 'string' ? v : '');
+    if (layer.shader !== undefined) shaders.push({ where: 'shader', text: str(layer.shader) });
     const sk = layer.skeletonRendering;
-    if (isObj(sk) && sk.shader !== undefined)
-      shaders.push({ where: 'skeleton shader', text: typeof sk.shader === 'string' ? sk.shader : '' });
+    if (isObj(sk) && sk.shader !== undefined) shaders.push({ where: 'skeleton shader', text: str(sk.shader) });
+    if (layer.skeletonShader !== undefined) shaders.push({ where: 'skeleton shader', text: str(layer.skeletonShader) });
+    if (layer.segmentColorShader !== undefined) shaders.push({ where: 'segment color shader', text: str(layer.segmentColorShader) });
     let custom = false;
     let dropShader = false;
     for (const s of shaders) {
@@ -595,9 +727,7 @@ export function sanitizeState(state: unknown, ctx: SanitizeContext): SanitizeRes
       if (!ctx.consent?.shaders) dropShader = true;
     }
     if (dropShader) {
-      delete layer.shader;
-      delete layer.shaderControls;
-      delete layer.skeletonRendering;
+      for (const k of ['shader', 'shaderControls', 'skeletonRendering', 'skeletonShader', 'segmentColorShader']) delete layer[k];
     } else if (layer.shaderControls !== undefined) {
       const c = cleanControls(layer.shaderControls, custom, limits);
       if (c) layer.shaderControls = c;

@@ -240,9 +240,10 @@ for (const [tag, yes] of [['B', false], ['C', true]]) {
   if (f) {
     const g = await t.page.evaluate(() => window.__stateGuard.last);
     const L = await layers(f);
-    check('E: a normal link: nothing refused or asked about, every layer kept',
-      g.refused.length === 0 && g.ask.length === 0 && traceShared.ng.layers.every((l) => L.some((x) => x.name === l.name)),
-      `refused ${JSON.stringify(g.refused)}, ask ${JSON.stringify(g.ask)}, layers ${JSON.stringify(L.map((l) => l.name))}`);
+    const dropped = (g.notes || []).filter((n) => !/pointed at this site/.test(n.reason));
+    check('E: a normal link: nothing refused or asked about, every layer and every key kept',
+      g.refused.length === 0 && g.ask.length === 0 && dropped.length === 0 && traceShared.ng.layers.every((l) => L.some((x) => x.name === l.name)),
+      `refused ${JSON.stringify(g.refused)}, ask ${JSON.stringify(g.ask)}, notes ${JSON.stringify(dropped)}, layers ${JSON.stringify(L.map((l) => l.name))}`);
     await probe(f, 'trace: regions');
     const asked = await until(() => t.dialogs.find((d) => /redraws 24 traced outlines/.test(d.msg)), 20000);
     const t0 = Date.now();
