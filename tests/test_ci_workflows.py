@@ -1,8 +1,16 @@
-"""GitHub Actions hardening from the security review (issue #26, docs/security/REVIEW.md M6 / F7).
+"""GitHub Actions hardening from the security review (issue #26, docs/security/REVIEW.md M6; F7 = #72).
 
-actions/checkout stores the job's token in .git/config unless `persist-credentials: false` is set, and every later step
-(npm install scripts in the Neuroglancer build included) can then read it. The deploy job holds `contents: write`, so its
-checkout must not keep the token; deploy_pages.sh pushes with the token URL it gets in DEPLOY_REMOTE instead."""
+- actions/checkout stores the job's token in .git/config unless `persist-credentials: false` is set, and every later step
+  (npm install scripts included) can then read it. No checkout keeps it.
+- Building Neuroglancer runs `npm ci` with install scripts, i.e. third-party code. Only the `build` job does that, with a
+  read-only token and no secrets. It uploads the assembled site as the `github-pages` artifact.
+- e2e tests that artifact and deploy publishes it with actions/deploy-pages (`pages: write`, `id-token: write`, the
+  `github-pages` environment). Deploy checks nothing out and runs no repository code, npm or build, so no job that runs
+  third-party code holds a write token, and the deployed site is the one this run built and tested.
+- Any job of a run on main can write cache entries, and the Neuroglancer cache key is predictable, so a run on main (the
+  only runs that deploy) never restores the build from the cache: it builds afresh. Pull request runs restore it.
+- A run on main is never cancelled by a newer push (it may be deploying).
+- Nothing pushes `gh-pages` any more: scripts/deploy_pages.sh is retired (docs/dev/DEPLOY.md)."""
 import pathlib
 import re
 
@@ -10,17 +18,50 @@ import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 WORKFLOWS = sorted((ROOT / ".github/workflows").glob("*.yml"))
+CI = ROOT / ".github/workflows/ci.yml"
+PAGES_ARTIFACT = "github-pages"   # the default name of upload-pages-artifact, download-artifact here and deploy-pages
+SITE = "${{ runner.temp }}/site"
+# commands that run code from packages (npm install scripts, build tools, Playwright, pip) or build Neuroglancer
+THIRD_PARTY = re.compile(r"\bnpm (ci|install|i|run|exec|test)\b|\bnpx\b|\bnode\b|build_neuroglancer\.sh|assemble_pages\.sh|pip install|uv (sync|pip)")
 
 
 def _load(path):
     return yaml.safe_load(path.read_text())
 
 
-def _checkouts(workflow):
-    for job_id, job in workflow["jobs"].items():
-        for step in job.get("steps", []):
-            if str(step.get("uses", "")).startswith("actions/checkout@"):
-                yield job_id, step
+def _jobs(path=CI):
+    return _load(path)["jobs"]
+
+
+def _uses(step, action):
+    return str(step.get("uses", "")).split("@")[0] == action
+
+
+def _steps_using(job, action):
+    return [s for s in job.get("steps", []) if _uses(s, action)]
+
+
+def _ng_cache_steps(job):
+    """Steps of actions/cache, actions/cache/restore or actions/cache/save that hold the Neuroglancer build."""
+    return [s for s in job.get("steps", []) if re.fullmatch(r"actions/cache(/restore|/save)?", str(s.get("uses", "")).split("@")[0])
+            and "ng-dist" in str((s.get("with") or {}).get("path", ""))]
+
+
+def _runs(job):
+    return "\n".join(str(s.get("run", "")) for s in job.get("steps", []))
+
+
+def _permissions(workflow, job):
+    """The job's token permissions: its own block if it has one (it then replaces the workflow default), else the default."""
+    perms = job.get("permissions", workflow.get("permissions"))
+    if isinstance(perms, str):   # read-all / write-all
+        return {"*": perms.split("-")[0]}
+    return perms or {}
+
+
+def _mentions_a_token(job):
+    text = yaml.safe_dump(job)
+    return [t for t in ("secrets.", "github.token", "GITHUB_TOKEN", "GH_TOKEN", "x-access-token") if t in text]
 
 
 def test_workflows_are_found():
@@ -31,51 +72,157 @@ def test_workflows_are_found():
 def test_every_checkout_drops_the_token():
     kept = []
     for path in WORKFLOWS:
-        for job_id, step in _checkouts(_load(path)):
-            if (step.get("with") or {}).get("persist-credentials") is not False:
-                kept.append(f"{path.name}:{job_id}")
+        for job_id, job in _load(path)["jobs"].items():
+            for step in _steps_using(job, "actions/checkout"):
+                if (step.get("with") or {}).get("persist-credentials") is not False:
+                    kept.append(f"{path.name}:{job_id}")
     assert not kept, f"actions/checkout keeps the job token in .git/config (set persist-credentials: false): {kept}"
 
 
-def test_deploy_job_has_write_access_and_a_token_free_checkout():
-    deploy = _load(ROOT / ".github/workflows/ci.yml")["jobs"]["deploy"]
-    assert deploy["permissions"] == {"contents": "write"}
-    checkouts = [s for s in deploy["steps"] if str(s.get("uses", "")).startswith("actions/checkout@")]
-    assert len(checkouts) == 1 and checkouts[0]["with"]["persist-credentials"] is False
-
-
-def test_only_the_deploy_job_can_write():
+def test_default_permissions_are_read_only_and_no_job_writes_contents():
     for path in WORKFLOWS:
         wf = _load(path)
         assert wf["permissions"] == {"contents": "read"}, f"{path.name}: default permissions must be contents: read"
-        for job_id, job in wf["jobs"].items():
-            perms = job.get("permissions") or {}
-            if (path.name, job_id) != ("ci.yml", "deploy"):
-                assert perms.get("contents", "read") == "read", f"{path.name}:{job_id} asks for contents: {perms['contents']}"
         assert "pull_request_target" not in (wf.get(True) or wf.get("on") or {}), f"{path.name} runs on pull_request_target"
+        for job_id, job in wf["jobs"].items():
+            perms = _permissions(wf, job)
+            assert perms.get("contents", "read") == "read" and "*" not in perms, f"{path.name}:{job_id} asks for {perms}"
 
 
-def test_deploy_pushes_with_the_token_url_it_is_given():
-    """Without a stored credential the push must use DEPLOY_REMOTE: the publish step passes it, deploy_pages.sh pushes to it."""
-    deploy = _load(ROOT / ".github/workflows/ci.yml")["jobs"]["deploy"]
-    publish = [s for s in deploy["steps"] if "deploy_pages.sh" in str(s.get("run", ""))]
-    assert len(publish) == 1
-    remote = publish[0]["env"]["DEPLOY_REMOTE"]
-    assert "${{ github.token }}" in remote and remote.endswith("github.com/${{ github.repository }}.git"), remote
-    script = (ROOT / "scripts/deploy_pages.sh").read_text()
-    assert re.search(r'^REMOTE="\$\{DEPLOY_REMOTE:-', script, re.MULTILINE), "deploy_pages.sh must prefer DEPLOY_REMOTE"
-    pushes = re.findall(r"^\s*git push .*$", script, re.MULTILINE)
-    assert pushes and all('"$REMOTE"' in p for p in pushes), pushes
+def test_only_the_deploy_job_holds_pages_or_id_token_write():
+    wf = _load(CI)
+    for job_id, job in wf["jobs"].items():
+        perms = _permissions(wf, job)
+        if job_id == "deploy":
+            assert perms == {"pages": "write", "id-token": "write"}, perms
+        else:
+            assert all(v != "write" for v in perms.values()), f"ci.yml:{job_id} asks for {perms}"
+
+
+def test_no_job_that_runs_third_party_code_holds_a_write_token():
+    """npm ci with install scripts, the Neuroglancer build, Playwright: none of it may run next to a write token."""
+    wf = _load(CI)
+    builders = []
+    for job_id, job in wf["jobs"].items():
+        if not THIRD_PARTY.search(_runs(job)):
+            continue
+        builders.append(job_id)
+        perms = _permissions(wf, job)
+        assert all(v != "write" for v in perms.values()), f"ci.yml:{job_id} runs npm / the build and asks for {perms}"
+        assert not _mentions_a_token(job), f"ci.yml:{job_id} runs npm / the build and gets a token: {_mentions_a_token(job)}"
+    assert {"js", "build", "e2e"} <= set(builders), builders   # the check really looked at the jobs that build
+
+
+def test_neuroglancer_is_built_once_in_the_build_job_only():
+    jobs = _jobs()
+    built = [j for j, job in jobs.items() if "build_neuroglancer.sh" in _runs(job)]
+    assert built == ["build"], f"Neuroglancer must be built by the build job only, found in {built}"
+    assert _permissions(_load(CI), jobs["build"]) == {"contents": "read"}
+    # its cache is written and read by the build job alone
+    cached = sorted({j for j, job in jobs.items() if _ng_cache_steps(job)})
+    assert cached == ["build"], cached
+    for step in _ng_cache_steps(jobs["build"]):
+        key = step["with"]["key"]
+        assert key.startswith("ng-dist-build-job-"), f"keep the key apart from the old one the e2e job wrote: {key}"
+
+
+def test_a_run_on_main_builds_neuroglancer_afresh():
+    """Any job of a run on main holds a token that can write cache entries, and the key is predictable: a run that can
+    deploy must not restore the build from the cache (review of #82). Pull request runs restore it; a fresh build is saved."""
+    jobs = _jobs()
+    deploy_if = jobs["deploy"]["if"]
+    assert deploy_if.startswith("github.ref == 'refs/heads/main' && "), f"deploy must run on main only: {deploy_if}"
+    steps = jobs["build"]["steps"]
+    caches = _ng_cache_steps(jobs["build"])
+    kinds = [str(s["uses"]).split("@")[0] for s in caches]
+    assert kinds == ["actions/cache/restore", "actions/cache/save"], f"no plain actions/cache (it restores on main too): {kinds}"
+    restore, save = caches
+    assert restore["if"] == "github.ref != 'refs/heads/main'", restore.get("if")
+    assert restore["id"] == "ngcache" and save["if"] == "steps.ngcache.outputs.cache-hit != 'true'", (restore, save)
+    assert restore["with"] == save["with"], "the save writes the key the restore reads"
+    build = [s for s in steps if "build_neuroglancer.sh" in str(s.get("run", ""))]
+    assert len(build) == 1 and build[0]["if"] == "steps.ngcache.outputs.cache-hit != 'true'", build
+    # in order: restore, build, save, then the assembly that puts the build in the site
+    order = [steps.index(restore), steps.index(build[0]), steps.index(save)]
+    assembly = [i for i, s in enumerate(steps) if "assemble_pages.sh" in str(s.get("run", ""))]
+    assert order == sorted(order) and assembly and assembly[0] > order[-1], (order, assembly)
+
+
+def test_a_run_on_main_is_never_cancelled():
+    """A newer push cancels the older run of a pull request, never a run on main, which may be deploying (review of #82)."""
+    conc = _load(CI)["concurrency"]
+    assert conc["group"] == "ci-${{ github.ref }}", conc
+    assert conc["cancel-in-progress"] == "${{ github.ref != 'refs/heads/main' }}", conc
+
+
+def test_build_job_assembles_and_uploads_the_site():
+    build = _jobs()["build"]
+    assert re.search(r'assemble_pages\.sh "\$RUNNER_TEMP/site"', _runs(build))
+    uploads = _steps_using(build, "actions/upload-pages-artifact")
+    assert len(uploads) == 1 and uploads[0]["with"]["path"] == SITE, uploads
+    assert uploads[0]["with"].get("name", PAGES_ARTIFACT) == PAGES_ARTIFACT
+    assert 'sha256sum "$RUNNER_TEMP/artifact.tar"' in _runs(build), "the build job prints the artifact digest"
+
+
+def test_e2e_tests_the_build_artifact():
+    e2e = _jobs()["e2e"]
+    assert "build" in ([e2e["needs"]] if isinstance(e2e["needs"], str) else e2e["needs"])
+    runs = _runs(e2e)
+    assert "build_neuroglancer.sh" not in runs and "assemble_pages.sh" not in runs, "e2e must not build its own site"
+    downloads = _steps_using(e2e, "actions/download-artifact")
+    assert len(downloads) == 1 and downloads[0]["with"]["name"] == PAGES_ARTIFACT, downloads
+    tar = downloads[0]["with"]["path"].replace("${{ runner.temp }}", "$RUNNER_TEMP") + "/artifact.tar"
+    assert f'sha256sum "{tar}"' in runs, "e2e prints the digest of the artifact it tests"
+    assert f'tar -xf "{tar}" -C "$RUNNER_TEMP/site"' in runs, "e2e unpacks the artifact where the tests read the site"
+    sites = {s["env"]["SITE"] for s in e2e["steps"] if "SITE" in (s.get("env") or {})}
+    assert sites == {SITE}, sites
+    # the unpacking happens before the first test reads the site
+    order = [i for i, s in enumerate(e2e["steps"]) if "tar -xf" in str(s.get("run", "")) or "SITE" in (s.get("env") or {})]
+    assert "tar -xf" in str(e2e["steps"][order[0]].get("run", ""))
+
+
+def test_deploy_publishes_the_build_artifact_and_runs_no_repository_code():
+    jobs = _jobs()
+    deploy = jobs["deploy"]
+    assert {"build", "e2e", "python", "js"} <= set(deploy["needs"]), deploy["needs"]
+    assert "refs/heads/main" in deploy["if"] and "pull_request" not in deploy["if"], deploy["if"]
+    assert deploy["environment"]["name"] == "github-pages"
+    assert deploy["environment"]["url"] == "${{ steps.deployment.outputs.page_url }}"
+    actions = [str(s["uses"]).split("@")[0] for s in deploy["steps"] if "uses" in s]
+    assert actions == ["actions/download-artifact", "actions/deploy-pages"], actions
+    deploys = _steps_using(deploy, "actions/deploy-pages")
+    assert (deploys[0].get("with") or {}).get("artifact_name", PAGES_ARTIFACT) == PAGES_ARTIFACT
+    assert deploys[0]["id"] == "deployment"
+    assert _steps_using(deploy, "actions/download-artifact")[0]["with"]["name"] == PAGES_ARTIFACT
+    runs = [str(s["run"]) for s in deploy["steps"] if "run" in s]
+    assert runs == ['sha256sum "$RUNNER_TEMP/pages/artifact.tar" | sed \'s#  .*#  site artifact (github-pages/artifact.tar)#\''], runs
+    assert not _mentions_a_token(deploy), "deploy-pages takes github.token by default; nothing else may pass one"
+
+
+def test_the_three_jobs_print_the_same_digest_line():
+    jobs = _jobs()
+    label = "| sed 's#  .*#  site artifact (github-pages/artifact.tar)#'"
+    for job_id in ("build", "e2e", "deploy"):
+        assert label in _runs(jobs[job_id]), job_id
+
+
+def test_nothing_pushes_gh_pages_any_more():
+    assert not (ROOT / "scripts/deploy_pages.sh").exists(), "deploy_pages.sh is retired: the site deploys through Actions only"
+    for path in WORKFLOWS:
+        text = path.read_text()
+        for word in ("gh-pages", "deploy_pages.sh", "contents: write", "x-access-token", "git push"):
+            assert word not in text, f"{path.name} still mentions {word!r}"
+
+
+def test_deploy_doc_names_the_settings_switch():
+    doc = (ROOT / "docs/dev/DEPLOY.md").read_text()
+    assert '"GitHub Actions"' in doc and "Settings" in doc and "github-pages" in doc
 
 
 def test_every_neuroglancer_cache_key_covers_the_patches():
     """build_neuroglancer.sh patches the source (scripts/neuroglancer/*.patch, issue #95): a key without the patches would
     reuse a build made before a patch changed, i.e. an unpatched Neuroglancer, without a word."""
-    keys = []
-    for job_id, job in _load(ROOT / ".github/workflows/ci.yml")["jobs"].items():
-        for step in job.get("steps", []):
-            if str(step.get("uses", "")).startswith("actions/cache@") and "ng-dist" in str(step["with"]["path"]):
-                keys.append((job_id, step["with"]["key"]))
+    keys = [(job_id, s["with"]["key"]) for job_id, job in _jobs().items() for s in _ng_cache_steps(job)]
     assert keys, "no Neuroglancer build cache found"
     for job_id, key in keys:
         assert re.search(r"hashFiles\([^)]*'scripts/build_neuroglancer\.sh'[^)]*'scripts/neuroglancer/\*\*'", key), f"{job_id}: {key}"
