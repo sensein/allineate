@@ -43,6 +43,26 @@ Then choose:
 For code a project file offers for the Python editor, the panel has **Put in the editor (does not run it)** and
 **Discard**. Putting it in the editor replaces the code there. You still run it yourself with **Run Python on this view**.
 
+While the panel is open, it does not change under your pointer. If more code arrives meanwhile (for example a layer added to
+the view), a note below the buttons says so, but the new code is not shown and **Run once** does not approve it. **Show the
+update** shows it; **Run once** then waits a second before it takes a click, so a click meant for what was there before
+lands on nothing.
+
+A layer whose "code" is not text (a number, a list, an object) is refused outright: it is never shown for review and never
+runs. The panel could only show something other than what Python would be given. The layer is marked `(not approved)`,
+stays empty, and is left out of copied links.
+
+## What an approval covers
+
+**Run once** approves a piece of code by its SHA-256, and nothing else. Each layer also carries view parameters (the
+pyramid level, the box and the z range it reads). They are not part of the approval and the panel does not show them. So,
+in the same page load, a layer added later with the same code but other view parameters runs without another review.
+The reasoning: the code is what can do harm, and the view parameters only choose which image data the approved code
+reads. Their bounds and size are checked by the shared-state checks of issue #69 (a separate pull request), not here.
+
+Approving the code together with its view parameters would show and ask about each new region. This is an open decision
+for the maintainers (review of PR #87). Until it is made, approval stays keyed on the code alone.
+
 ## Copied links
 
 **Copy link to this view** leaves out Python layers whose code was not approved in this page (waiting or ignored), so a link
