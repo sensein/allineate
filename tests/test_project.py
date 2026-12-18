@@ -276,6 +276,35 @@ def test_label_document_caps_apply_to_project_files():
         P.read(good, limits={"label_bytes": 3})
 
 
+def test_float_shapes_and_bool_chunks_are_refused_before_the_caps():
+    """Review of #89: array shapes of 10.0 (equal to 10 in Python) counted as 0 decoded bytes, so they slipped past the
+    decoded-size cap; chunk shapes of true (equal to 1) skipped the chunk count. Both are refused as not integers."""
+    good = project_bytes()
+
+    def float_shapes(d):
+        for s in d["label_sets"].values():
+            for an in ("labels", "prov"):
+                if an in s:
+                    s[an]["shape"] = [float(x) for x in s[an]["shape"]]
+
+    def bool_chunks(d):
+        for s in d["label_sets"].values():
+            for an in ("labels", "prov"):
+                if an in s:
+                    s[an]["chunks"] = [True, True, True]
+
+    with pytest.raises(P.ProjectError, match="decode to more than 3 bytes"):
+        P.read(good, limits={"label_bytes": 3})
+    for edit, msg in [(float_shapes, "shape: must equal volume.shape"), (bool_chunks, "chunks: three positive integers")]:
+        for limits in ({"label_bytes": 3}, None):
+            with pytest.raises(P.ProjectError, match=re.escape(msg)):
+                P.read(rezip(good, _with_doc(edit)), limits=limits)
+        doc = copy.deepcopy(LABELS)
+        edit(doc)
+        with pytest.raises(P.ProjectError, match=re.escape(msg)):
+            P.build(labels={"trace": doc})
+
+
 def test_manifest_validation_matches_the_browser_rules():
     m = json.loads(zipfile.ZipFile(io.BytesIO(project_bytes())).read("project.json"))
     assert P.validate_manifest(m) == []
