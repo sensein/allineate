@@ -16,6 +16,8 @@ export interface ChoiceOptions {
   checks?: { id: string; label: string; checked: boolean }[];
   /** buttons, in order; the dialog closes on any of them */
   buttons: { id: string; label: string; primary?: boolean }[];
+  /** id of the button that has the focus when the dialog opens (Enter clicks it); default: the first button */
+  focus?: string;
   /** small print under the buttons */
   note?: string;
 }
@@ -99,15 +101,19 @@ export function askChoice(o: ChoiceOptions): Promise<Choice> {
       resolve({ button, checks });
     };
     pending.set(d, finish);
+    let first: HTMLButtonElement | null = null;
     for (const b of o.buttons) {
       const btn = el('button', b.primary ? 'primary' : '', b.label);
       btn.id = `${o.id}-${b.id}`;
       btn.onclick = () => finish(b.id);
+      if (b.id === (o.focus ?? o.buttons[0]?.id)) first = btn;
       act.append(btn);
     }
     if (o.note) act.append(el('p', 'sh-note', o.note));
+    if (first) first.autofocus = true;
     d.replaceChildren(body, act);
     d.addEventListener('close', onClose);
     d.showModal();
+    first?.focus(); // not a checkbox or the first button by document order: the button asked for
   });
 }

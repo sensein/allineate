@@ -19,18 +19,20 @@ before you share it (issue #76, from the security review findings L6 and M2 and 
 
 It does not carry your name, the time, labels loaded from a file, or the hidden `hwseg detections` layer.
 
-When the view has Python layers, **Copy link** first shows what the link carries, naming each Python layer with the number of
-lines of its code, and offers:
+When the view has Python layers (code layers, or annotation layers made by Python), **Copy link** first shows what the link
+carries, naming each Python code layer with the number of lines of its code and each Python annotation layer with its number
+of points, and offers:
 
 | Button | What it copies |
 | --- | --- |
-| **Copy with code** | The full view, Python code included. |
-| **Copy without code layers** | The view without its Python segmentation layers: no code at all. Python annotation layers (points, not code) stay. |
+| **Copy without Python layers** | The view without its Python layers: no code and no Python annotation points. This button has the focus, so Enter picks it. |
+| **Copy with Python layers** | The full view, Python code and points included. |
 | **Cancel** | Nothing. |
 
-A Python layer whose code was not approved on this page (it came with a link or a project file and is waiting for your
-approval) is always left out, so you never pass on code you did not run, unless you tick **Also include** in that notice.
-Whoever opens such a link is asked again before the code runs.
+A Python layer whose code was not approved on this page (it came with a link or a project file and is waiting in the review
+panel, you chose **Ignore** there, or it was refused) is left out even with **Copy with Python layers**, so you never pass on
+code you did not run, unless you tick **Also include** in that notice. That box is the only control for it; the review panel
+has none. Whoever opens such a link reviews the code again before it runs.
 
 **Where the link goes.** Browsers never send the part after `#` to a server: the site (GitHub Pages) and DANDI do not see it.
 But the whole link stays wherever you paste it: chat logs, email, browser history, bookmarks, link shorteners. Treat a link
@@ -61,4 +63,4 @@ stored there by an earlier version is moved into the tab's session the next time
 
 - The notice does not show the code itself. A link's or a file's code is shown in full in the review panel of the person
   who opens it (issue #67).
-- A link cannot leave out traced outlines or Python annotation points; remove those layers first if they should not travel.
+- A link cannot leave out traced outlines; remove that layer first if it should not travel.

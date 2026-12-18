@@ -1,6 +1,16 @@
 import { encodeParams, type LayerSpec, type ViewState } from '@hwseg/core';
 import { describe, expect, it } from 'vitest';
-import { describeLabelExport, describeLink, isCodeLayer, linkContents, linkLayers, namesIn, pythonLines, runOf } from '../src/index.js';
+import {
+  describeLabelExport,
+  describeLink,
+  hasPython,
+  isCodeLayer,
+  isPyPointsLayer,
+  linkContents,
+  linkLayers,
+  pythonLines,
+  runOf,
+} from '../src/index.js';
 
 const BASE = 'https://example.org/allineate/';
 const seg = (name: string, params: Record<string, unknown>, stamp = 'k1'): LayerSpec => ({
@@ -34,6 +44,7 @@ describe('runOf / isCodeLayer / pythonLines', () => {
     expect(runOf({ name: 'x', type: 'segmentation', source: 'precomputed://https://other.example/seg' })).toBeNull();
     expect(runOf({ name: 'x', type: 'segmentation', source: `precomputed://${BASE}virtual/seg/not*base64` })).toBeNull();
     expect(view.layers!.filter(isCodeLayer).map((l) => l.name)).toEqual(['py: blobs', 'py: other']);
+    expect(view.layers!.filter(isPyPointsLayer).map((l) => l.name)).toEqual(['py: centroids']);
   });
   it('counts lines as Python does', () => {
     expect(pythonLines('')).toBe(0);
@@ -65,6 +76,13 @@ describe('linkContents / describeLink', () => {
   });
   it('says only the view for an empty view', () => {
     expect(describeLink(linkContents({}))).toHaveLength(1);
+    expect(hasPython(linkContents({}))).toBe(false);
+  });
+  it('counts Python annotation points as Python too: the copy notice is shown for them alone', () => {
+    const points = linkContents({ layers: view.layers!.filter((l) => !isCodeLayer(l)) });
+    expect(points.code).toEqual([]);
+    expect(hasPython(points)).toBe(true);
+    expect(hasPython(linkContents({ layers: view.layers!.filter((l) => !isCodeLayer(l) && !isPyPointsLayer(l)) }))).toBe(false);
   });
 });
 
@@ -80,16 +98,20 @@ describe('linkLayers', () => {
   it('keeps them when the person asks', () => {
     expect(linkLayers(layers, approved, { unapproved: true }).left).toEqual([]);
   });
-  it('without code layers: no kind py layer is left, everything else is kept', () => {
-    const r = linkLayers(layers, approved, { code: false });
-    expect(r.layers.filter((l) => runOf(l)?.params.kind === 'py')).toEqual([]);
-    expect(r.layers).toHaveLength(layers.length - 2);
-    expect(r.left.map((x) => x.why)).toEqual(['code', 'code']);
-    expect(r.layers.map((l) => l.name)).toContain('py: centroids'); // points, not code: kept (and named in the notice)
+  it('without Python layers: no kind py layer and no Python annotation points are left, everything else is kept', () => {
+    const r = linkLayers(layers, approved, { python: false });
+    expect(r.layers.filter((l) => runOf(l)?.params.kind === 'py' || isPyPointsLayer(l))).toEqual([]);
+    expect(r.layers).toHaveLength(layers.length - 3);
+    expect(r.left).toEqual([
+      { name: 'py: blobs', why: 'code' },
+      { name: 'py: other', why: 'code' },
+      { name: 'py: centroids', why: 'points' },
+    ]);
+    expect(r.layers.map((l) => l.name)).toEqual(['image', 'hwseg regions', 'trace outlines', 'trace: regions', 'notes']);
   });
 });
 
-describe('describeLabelExport / namesIn', () => {
+describe('describeLabelExport', () => {
   const since = '2026-12-17T10:00:00Z';
   const doc = {
     label_sets: { regions: { kind: 'semantic', labels: { data: { '0.0.0': {}, '0.0.1': {} } } } },
@@ -100,15 +122,22 @@ describe('describeLabelExport / namesIn', () => {
     annotations: [{}, {}, {}],
     version: { author: 'e2e person' },
   };
+  const until = '2026-12-17T10:00:04Z';
   it('says what the file records: labels, the annotator and export time, loaded provenance', () => {
-    const lines = describeLabelExport(doc, since);
+    const lines = describeLabelExport(doc, since, until);
     expect(lines[0]).toMatch(/regions \(2 chunks\); 3 outlines/);
     expect(lines.some((l) => /annotator "e2e person".*export time 2026-12-17T10:00:03Z/.test(l))).toBe(true);
     expect(lines.some((l) => /loaded from a file keep their provenance: "earlier person" \(2026-12-01T09:00:00Z\)/.test(l))).toBe(true);
     expect(lines.some((l) => /version history authors: e2e person/.test(l))).toBe(true);
   });
-  it('lists every name in the file once', () => {
-    expect(namesIn(doc)).toEqual(['earlier person', 'e2e person']);
-    expect(namesIn({})).toEqual([]);
+  it("takes a loaded record dated in the future for a loaded one, not for the person's own", () => {
+    const future = {
+      ...doc,
+      provenance: [...doc.provenance, { id: 3, source: 'human', annotator: 'time traveller', date: '2099-01-01T00:00:00Z' }],
+    };
+    const lines = describeLabelExport(future, since, until);
+    expect(lines.filter((l) => /^your labels/.test(l))).toHaveLength(1);
+    expect(lines.some((l) => /^your labels.*time traveller/.test(l))).toBe(false);
+    expect(lines.some((l) => /loaded from a file keep their provenance: .*"time traveller" \(2099-01-01T00:00:00Z\)/.test(l))).toBe(true);
   });
 });

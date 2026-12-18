@@ -1,7 +1,8 @@
 // What a copied link and an exported label file carry (issue #76, security review L6, M2 and its privacy section). Pure logic,
 // no DOM: the layers of a view grouped by what they reveal (Python code, Python annotation points, model parameters, traced
-// outlines), the layer list a link is copied with (with or without code layers; layers whose code this page may not run are
-// left out unless the person keeps them), and a plain-language list of what a label file records (names, times, provenance).
+// outlines), the layer list a link is copied with (with or without its Python layers, code and points; layers whose code this page
+// may not run are left out unless the person keeps them), and a plain-language list of what a label file records (names, times,
+// provenance).
 // The dialogs are share-dialog.ts; both build into demo/share.js.
 import { decodeParams, splitSegId, volumeIdOf, type LayerSpec, type ViewState } from '@hwseg/core';
 
@@ -60,6 +61,9 @@ export function runOf(l: LayerSpec): { id: string; params: Record<string, unknow
 /** Whether a layer carries Python code (a Python segmentation layer). */
 export const isCodeLayer = (l: LayerSpec): boolean => runOf(l)?.params.kind === 'py';
 
+/** Whether a layer holds the points of a Python annotation layer (`ng.annotations()`, named "py: ..."): every point travels in a link. */
+export const isPyPointsLayer = (l: LayerSpec): boolean => l.type === 'annotation' && /^py: /.test(l.name);
+
 /** Lines of code as Python counts them (\r\n, \r and \n end a line; a final line break does not start a new line). */
 export function pythonLines(code: string): number {
   if (!code) return 0;
@@ -85,7 +89,7 @@ export function linkContents(ng: ViewState, approved: (l: LayerSpec) => boolean 
     else if (l.type === 'annotation') {
       const n = Array.isArray(l.annotations) ? l.annotations.length : 0;
       if (l.name === 'trace outlines') c.outlines += n;
-      else if (/^py: /.test(l.name)) c.pyAnnotations.push({ name: l.name, points: n });
+      else if (isPyPointsLayer(l)) c.pyAnnotations.push({ name: l.name, points: n });
       else c.other.push(l.name);
     } else c.other.push(l.name);
   }
@@ -110,29 +114,36 @@ export function describeLink(c: LinkContents): string[] {
   return out;
 }
 
+/** Whether the link carries anything of Python: code layers or Python annotation points (the copy notice is shown then). */
+export const hasPython = (c: LinkContents): boolean => c.code.length > 0 || c.pyAnnotations.length > 0;
+
 export interface LinkChoice {
-  /** keep Python code layers (default true) */
-  code?: boolean;
+  /** keep the Python layers: code layers and Python annotation points (default true) */
+  python?: boolean;
   /** keep Python layers whose code this page may not run (default false) */
   unapproved?: boolean;
 }
 
+/** Why a layer was left out of a copied link. */
+export type LeftOut = { name: string; why: 'code' | 'points' | 'not approved' };
+
 /**
- * The layers a link is copied with. Python layers whose code this page may not run (`approved` false: waiting for approval or
- * declined) are left out unless `choice.unapproved`; with `choice.code` false every Python code layer is left out. Returns
- * the layers and the names left out, each with why.
+ * The layers a link is copied with. Python layers whose code this page may not run (`approved` false: waiting for approval,
+ * declined, or refused) are left out unless `choice.unapproved`; with `choice.python` false every Python code layer and every
+ * Python annotation layer is left out. Returns the layers and the names left out, each with why.
  */
 export function linkLayers<L extends LayerSpec>(
   layers: readonly L[],
   approved: (l: L) => boolean,
   choice: LinkChoice = {},
-): { layers: L[]; left: { name: string; why: 'code' | 'not approved' }[] } {
-  const keepCode = choice.code ?? true;
+): { layers: L[]; left: LeftOut[] } {
+  const keepPython = choice.python ?? true;
   const keepUnapproved = choice.unapproved ?? false;
-  const left: { name: string; why: 'code' | 'not approved' }[] = [];
+  const left: LeftOut[] = [];
   const out = layers.filter((l) => {
+    if (isPyPointsLayer(l)) return keepPython || (left.push({ name: l.name, why: 'points' }), false);
     if (!isCodeLayer(l)) return true;
-    if (!keepCode) return (left.push({ name: l.name, why: 'code' }), false);
+    if (!keepPython) return (left.push({ name: l.name, why: 'code' }), false);
     if (!keepUnapproved && !approved(l)) return (left.push({ name: l.name, why: 'not approved' }), false);
     return true;
   });
@@ -151,18 +162,20 @@ export interface LabelDocLike {
 }
 
 /**
- * What an exported label file records, for the person about to download it. `since` is the time the export started (ISO):
- * provenance records dated from then on were made by this export (the person's own labels); older ones came with labels
- * loaded from a file.
+ * What an exported label file records, for the person about to download it. `since` and `until` (ISO) are when the export
+ * started and ended: provenance records dated in between (give or take a second) were made by this export (the person's own
+ * labels); the others, older or dated in the future, came with labels loaded from a file.
  */
-export function describeLabelExport(doc: LabelDocLike, since: string): string[] {
+export function describeLabelExport(doc: LabelDocLike, since: string, until: string = new Date().toISOString()): string[] {
   const sets = Object.entries(doc.label_sets ?? {}).map(([k, s]) => `${k} (${plural(Object.keys(s.labels?.data ?? {}).length, 'chunk')})`);
   const out = [
     `the labels: ${sets.join(', ') || 'no label sets'}; ${plural(doc.annotations?.length ?? 0, 'outline')}/annotations, with their positions in the volume`,
   ];
   const t0 = Date.parse(since);
+  const t1 = Date.parse(until);
   const prov = doc.provenance ?? [];
-  const mine = prov.filter((p) => typeof p.date === 'string' && Date.parse(p.date) >= t0 - 1000);
+  const at = (p: (typeof prov)[number]) => (typeof p.date === 'string' ? Date.parse(p.date) : NaN);
+  const mine = prov.filter((p) => at(p) >= t0 - 1000 && at(p) <= t1 + 1000);
   const loaded = prov.filter((p) => !mine.includes(p));
   for (const p of mine)
     out.push(
@@ -173,12 +186,4 @@ export function describeLabelExport(doc: LabelDocLike, since: string): string[] 
   const authors = [doc.version?.author, ...(doc.history ?? []).map((h) => h.author)].filter((a): a is string => typeof a === 'string');
   if (authors.length) out.push(`version history authors: ${[...new Set(authors)].join(', ')}`);
   return out;
-}
-
-/** Annotator names a label document records (provenance, version and history authors), each once. */
-export function namesIn(doc: LabelDocLike): string[] {
-  const all = [...(doc.provenance ?? []).map((p) => p.annotator), doc.version?.author, ...(doc.history ?? []).map((h) => h.author)].filter(
-    (a): a is string => typeof a === 'string',
-  );
-  return [...new Set(all)];
 }
