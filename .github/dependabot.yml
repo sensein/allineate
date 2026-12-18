@@ -8,6 +8,15 @@ updates:
     versioning-strategy: increase
     groups:
       dev-tools: { patterns: ["*"] }
+    ignore:
+      # typescript-eslint 8.75.0 accepts typescript <6.1.0: TypeScript 7 breaks npm ci and the lint. Remove this once a
+      # typescript-eslint release supports it (#41).
+      - dependency-name: typescript
+        versions: [">=7"]
+      # The engines floor is Node 22 and CI runs Node 22: newer types would let APIs of later Node versions pass the
+      # typecheck (#41).
+      - dependency-name: "@types/node"
+        versions: [">=23"]
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
