@@ -1,5 +1,5 @@
 Neuroglancer without code made from strings (allineate issue #94). scripts/build_neuroglancer.sh applies this patch to
-the pinned commit (NG_COMMIT in .github/workflows/ci.yml) and stops if it does not apply. The site's Content Security
+the Neuroglancer commit it pins and stops if it does not apply. The site's Content Security
 Policy grants 'unsafe-eval' to no document and no worker (packages/core/src/csp.ts), and the pinned source made code
 from strings with new Function:
   * src/sliceview/compressed_segmentation/encode_common.ts: the writer of the encoded indices is a plain loop, not a

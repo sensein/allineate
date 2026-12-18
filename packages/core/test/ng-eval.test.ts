@@ -153,11 +153,12 @@ describe('the patched Neuroglancer build', () => {
     expect(added.filter((l) => /(?<![\w$])Function(?![\w$])|(?<![\w$])eval\s*[()]/.test(l))).toEqual([]);
     expect(added.filter((l) => l.includes('var rv = invoker(fn, ...wired);'))).toHaveLength(2);
   });
-  it('build_neuroglancer.sh applies both (or stops), runs the equivalence test, and checks its output', () => {
+  it('build_neuroglancer.sh applies the three patches (or stops), runs the equivalence test, and checks its output', () => {
     const sh = read('scripts/build_neuroglancer.sh');
+    expect(sh).toContain('ANNOTATION_PATCH="$ROOT/scripts/neuroglancer/annotation-to-json.patch"');
     expect(sh).toContain('PATCH="$ROOT/scripts/neuroglancer/no-eval.patch"');
     expect(sh).toContain('DEPS_PATCH="$ROOT/scripts/neuroglancer/numcodecs-no-eval.patch"');
-    for (const v of ['PATCH', 'DEPS_PATCH']) {
+    for (const v of ['ANNOTATION_PATCH', 'PATCH', 'DEPS_PATCH']) {
       const apply = `git -C "$SRC" apply "$${v}"\n`;
       expect(sh).toContain(`if ! git -C "$SRC" apply --check "$${v}"; then\n`);
       const check = sh.indexOf(`if ! git -C "$SRC" apply --check "$${v}"; then\n`);
@@ -168,6 +169,7 @@ describe('the patched Neuroglancer build', () => {
       expect(sh, cmd).toContain(cmd);
       return sh.indexOf(cmd);
     };
+    expect(at('apply "$ANNOTATION_PATCH"')).toBeLessThan(at('npm ci --no-audit'));
     expect(at('apply "$PATCH"')).toBeLessThan(at('npm ci --no-audit'));
     expect(at('apply --check "$DEPS_PATCH"')).toBeGreaterThan(at('npm ci --no-audit'));
     const test = at('node "$ROOT/scripts/neuroglancer/no_eval_test.mjs" "$SRC"');
@@ -175,15 +177,16 @@ describe('the patched Neuroglancer build', () => {
     expect(test).toBeLessThan(at('npm run build -- --output "$OUT"'));
     expect(at('node "$ROOT/scripts/check_ng_eval.mjs" "$OUT"')).toBeGreaterThan(at('npm run build -- --output "$OUT"'));
   });
-  it('assemble_pages.sh checks ng/ before anything else uses it, and the CI cache key covers the patch (both jobs)', () => {
+  it('assemble_pages.sh checks ng/ before anything else uses it, and every CI cache key covers the patches', () => {
     const asm = read('scripts/assemble_pages.sh');
     expect(asm).toContain('node "$ROOT/scripts/check_ng_eval.mjs" --quiet "$OUT/ng"');
     expect(asm.indexOf('check_ng_eval.mjs')).toBeLessThan(asm.indexOf('inject_csp.mjs'));
     const ci = read('.github/workflows/ci.yml');
-    const keys = [...ci.matchAll(/key: ng-dist-\$\{\{ env\.NG_COMMIT \}\}-\$\{\{ hashFiles\(([^)]*)\) \}\}/g)].map((m) => m[1]);
-    expect(keys).toEqual([
-      "'scripts/build_neuroglancer.sh', 'scripts/neuroglancer/**'",
-      "'scripts/build_neuroglancer.sh', 'scripts/neuroglancer/**'",
-    ]);
+    const keys = [...ci.matchAll(/^\s*key: (ng-dist-.*)$/gm)].map((m) => m[1]);
+    expect(keys.length).toBeGreaterThan(0);
+    for (const key of keys) {
+      expect(key).toMatch(/hashFiles\([^)]*'scripts\/build_neuroglancer\.sh'/);
+      expect(key).toMatch(/hashFiles\([^)]*'scripts\/neuroglancer\/\*\*'/);
+    }
   });
 });
