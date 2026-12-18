@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Annotate mode with the MicroDraw pane (wireframe, design #20)</title>
+<!-- Static wireframe for docs/design/MICRODRAW.md, 1440 x 900 CSS pixels, rendered to PNG with Playwright. HTML and CSS only.
+     Left viewer: crop of today's page (Neuroglancer, plane z 1129). Right viewer: crop of the spike's sandboxed OpenSeadragon frame,
+     same plane, scaled to the same field. The outline is one gyrus traced from that screenshot. Orange tags are notes for the reader. -->
+<style>
+  :root { --bg:#f6f6f4; --panel:#fff; --ink:#1c1c1a; --muted:#6b6b66; --line:#d9d9d3; --accent:#2a6fdb; --note:#e8590c; --sandbox:#e8590c; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; width:1440px; height:900px; overflow:hidden; background:var(--bg); color:var(--ink); font:13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .top { position:absolute; left:0; top:0; width:1440px; height:44px; display:flex; align-items:center; gap:14px; padding:0 12px; background:var(--panel); border-bottom:1px solid var(--line); }
+  .brand { font-weight:650; font-size:14px; }
+  .modes { display:flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  .modes span { padding:5px 13px; border-right:1px solid var(--line); color:var(--muted); }
+  .modes span:last-child { border-right:0; }
+  .modes span.on { background:var(--accent); color:#fff; font-weight:600; }
+  .data { padding:4px 10px; border:1px solid var(--line); border-radius:6px; background:var(--bg); white-space:nowrap; }
+  .status { flex:1; color:var(--muted); white-space:nowrap; }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:#2e9d5b; margin-right:6px; }
+  .btn { display:inline-block; padding:5px 10px; border:1px solid var(--line); border-radius:6px; background:var(--bg); white-space:nowrap; }
+  .btn.small { padding:2px 7px; font-size:12px; }
+  .tabs { position:absolute; left:0; top:44px; width:1440px; height:32px; background:#1d1f26; display:flex; align-items:stretch; }
+  .tabs span { color:#ccc; padding:7px 14px; font-size:12px; }
+  .tabs span.on { color:#fff; background:#000; border-top:2px solid var(--accent); }
+  .tabs .right { margin-left:auto; color:#9fd3a8; }
+  .nglayers { position:absolute; left:0; top:76px; width:716px; height:24px; background:#000; color:#ddd; font:12px/24px system-ui, sans-serif; padding-left:6px; white-space:nowrap; overflow:hidden; }
+  .nglayers b { display:inline-block; background:#333; color:#fff; padding:0 6px; margin-right:4px; border:1px solid #5a5; line-height:20px; }
+  .nglayers b i { font-style:normal; color:#fc0; margin-right:4px; }
+  .ngview { position:absolute; left:0; top:100px; width:716px; height:756px; background:#808080 url(../img/ng-whole-plane.jpg) no-repeat; background-size:1834.4px 1835.5px; background-position:-1034.6px -643.6px; overflow:hidden; }
+  .divider { position:absolute; left:716px; top:76px; width:8px; height:780px; background:#2b2d33; }
+  .md { position:absolute; left:724px; top:76px; width:716px; height:780px; border:3px solid var(--sandbox); background:#111; }
+  .mdhead { position:absolute; left:0; top:0; width:710px; height:24px; background:#fff4ec; color:#7a2d00; font-size:12px; line-height:24px; padding-left:8px; white-space:nowrap; }
+  .mdtools { position:absolute; left:0; top:24px; width:44px; height:710px; background:#2a2a2a; display:flex; flex-direction:column; gap:3px; padding:5px 4px; }
+  .mdtools span { display:block; color:#ddd; font-size:9.5px; line-height:1.15; text-align:center; padding:5px 0; border-radius:4px; background:#3a3a3a; }
+  .mdtools span.on { background:#4f7cc4; color:#fff; }
+  .mdtools hr { border:0; border-top:1px solid #555; margin:2px 0; }
+  .mdview { position:absolute; left:44px; top:24px; width:666px; height:710px; background:#000 url(../img/spike-overview.jpg) no-repeat; background-size:2400.0px 1500.0px; background-position:-1693.0px -501.6px; overflow:hidden; }
+  .mdslider { position:absolute; left:44px; top:734px; width:666px; height:40px; background:#222; color:#ddd; display:flex; align-items:center; gap:8px; padding:0 10px; font-size:12px; }
+  .mdslider .sl { flex:1; display:flex; gap:4px; }
+  .mdslider .sl span { flex:1; text-align:center; background:#333; border-radius:4px; padding:3px 0; }
+  .mdslider .sl span.on { background:#4f7cc4; color:#fff; font-weight:600; }
+  .regions { position:absolute; right:8px; top:34px; width:214px; background:rgba(255,255,255,.95); border-radius:8px; padding:8px 10px; font-size:12px; box-shadow:0 2px 8px rgba(0,0,0,.35); }
+  .regions h4 { margin:0 0 4px; font-size:11px; text-transform:uppercase; letter-spacing:.5px; color:var(--muted); }
+  .regions .r { display:flex; align-items:center; gap:6px; padding:3px 4px; border-radius:5px; }
+  .regions .r.on { background:#e7effc; outline:1px solid var(--accent); }
+  .sw { display:inline-block; width:12px; height:12px; border-radius:3px; flex:none; }
+  .muted { color:var(--muted); }
+  .mono { font:11.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .bottom { position:absolute; left:0; top:856px; width:1440px; height:44px; background:var(--panel); border-top:1px solid var(--line); display:flex; align-items:center; gap:10px; padding:0 12px; white-space:nowrap; }
+  .tag { position:absolute; z-index:20; background:var(--note); color:#fff; font:600 12px/1.25 system-ui, sans-serif; padding:3px 7px; border-radius:10px; box-shadow:0 1px 3px rgba(0,0,0,.3); white-space:nowrap; }
+  .tag::before { content:attr(data-n); display:inline-block; background:#fff; color:var(--note); border-radius:50%; width:16px; height:16px; text-align:center; margin-right:5px; font-size:11px; line-height:16px; }
+  .mock { position:absolute; z-index:15; right:8px; bottom:6px; color:rgba(255,255,255,.8); font-size:11px; background:rgba(0,0,0,.5); padding:2px 6px; border-radius:4px; }
+  svg { position:absolute; left:0; top:0; }
+</style>
+</head>
+<body>
+  <div class="top"><span class="brand">allineate</span>
+    <div class="modes"><span>Explore</span><span class="on">Annotate</span><span>Compare</span><span>Review</span><span>Workbench</span></div>
+    <span class="data"><b>MITU01</b> · YO · sample 90 · whole slab ▾</span>
+    <span class="status"><i class="dot"></i>task: tissue · class: tissue · annotator: anonymous</span>
+    <span class="btn">Copy link</span><span class="btn">Project ▾</span>
+  </div>
+  <div class="tabs"><span>Neuroglancer</span><span>MicroDraw</span><span class="on">Side by side</span><span class="right">● views linked · plane z 1129</span></div>
+
+  <div class="nglayers"><b><i>1</i>slab (10 strips, stitched)</b><b><i>2</i>trace: tissue</b><b><i>3</i>trace outlines</b></div>
+  <div class="ngview">
+    <svg width="716" height="756" viewBox="0 0 716 756"><polygon points="384.9,360.6 394.3,360.0 404.4,360.0 414.6,360.0 424.8,360.0 434.9,360.0 445.1,360.0 455.3,360.0 465.4,360.0 475.6,360.0 485.8,360.0 495.9,360.2 501.6,364.4 507.2,369.1 512.9,374.0 517.4,379.2 521.9,385.1 527.5,389.4 535.5,391.5 544.5,392.8 551.3,396.1 558.0,400.0 563.0,404.6 567.1,411.0 569.5,418.2 571.0,427.2 571.0,437.4 568.4,445.3 564.8,451.8 561.4,458.3 558.1,465.6 555.2,472.4 552.1,479.2 548.1,486.0 544.7,492.7 541.1,498.9 536.6,504.9 532.1,510.1 526.9,515.3 521.9,520.4 516.5,525.5 509.9,528.9 501.6,530.5 493.7,528.7 484.6,529.7 478.1,533.4 470.5,532.3 462.6,530.0 455.0,531.1 447.8,534.5 440.6,537.1 434.9,541.5 427.9,541.3 422.7,535.7 418.2,530.0 414.3,524.4 410.9,517.6 407.5,510.8 403.5,504.0 399.3,498.4 395.4,492.2 392.0,485.4 389.2,478.1 388.0,469.0 386.4,460.6 384.5,452.1 383.5,443.0 383.5,432.9 383.5,422.7 383.5,412.5 383.5,402.4 383.5,392.2 383.5,382.0 383.5,371.9 383.9,361.7" fill="rgba(43,179,163,.45)" stroke="#8ff0e4" stroke-width="2"/></svg>
+    <span class="mock">Neuroglancer: crop of today's page, plane z 1129</span>
+  </div>
+  <div class="divider"></div>
+
+  <div class="md">
+    <div class="mdhead">MicroDraw · sandboxed frame (origin "null", own CSP) · vendored upstream build, GPL-3.0-or-later</div>
+    <div class="mdtools">
+      <span>Select</span><span>Move</span><span>Draw</span><span>Poly&shy;gon</span><hr>
+      <span>Add region</span><span>Sub. region</span><span>Split</span><hr>
+      <span class="on">Add point</span><span>Del. point</span><span>Sim&shy;plify</span><span>Bezier</span><span>To poly&shy;gon</span><hr>
+      <span>Con&shy;tours</span><span>Text</span><hr>
+      <span>Undo</span><span>Redo</span>
+    </div>
+    <div class="mdview">
+      <svg width="666" height="710" viewBox="0 0 666 710"><polygon points="359.9,337.6 369.3,337.0 379.4,337.0 389.6,337.0 399.8,337.0 409.9,337.0 420.1,337.0 430.3,337.0 440.4,337.0 450.6,337.0 460.8,337.0 470.9,337.2 476.6,341.4 482.2,346.1 487.9,351.0 492.4,356.2 496.9,362.1 502.5,366.4 510.5,368.5 519.5,369.8 526.3,373.1 533.0,377.0 538.0,381.6 542.1,388.0 544.5,395.2 546.0,404.2 546.0,414.4 543.4,422.3 539.8,428.8 536.4,435.3 533.1,442.6 530.2,449.4 527.1,456.2 523.1,463.0 519.7,469.7 516.1,475.9 511.6,481.9 507.1,487.1 501.9,492.3 496.9,497.4 491.5,502.5 484.9,505.9 476.6,507.5 468.7,505.7 459.6,506.7 453.1,510.4 445.5,509.3 437.6,507.0 430.0,508.1 422.8,511.5 415.6,514.1 409.9,518.5 402.9,518.3 397.7,512.7 393.2,507.0 389.3,501.4 385.9,494.6 382.5,487.8 378.5,481.0 374.3,475.4 370.4,469.2 367.0,462.4 364.2,455.1 363.0,446.0 361.4,437.6 359.5,429.1 358.5,420.0 358.5,409.9 358.5,399.7 358.5,389.5 358.5,379.4 358.5,369.2 358.5,359.0 358.5,348.9 358.9,338.7" fill="rgba(43,179,163,.25)" stroke="#2bb3a3" stroke-width="2"/><rect x="356.9" y="334.6" width="6" height="6" fill="#fff" stroke="#1d4fa0" stroke-width="1.2"/><rect x="376.4" y="334.0" width="6" height="6" fill="#fff" stroke="#1d4fa0" stroke-width="1.2"/><rect x="396.8" y="334.0" width="6" height="6" fill="#fff" stroke="#1d4fa0" stroke-width="1.2"/><rect x="417.1" y="334.0" width="6" height="6" fill="#fff" stroke="#1d4fa0" stroke-width="1.2"/><rect x="437.4" y="334.0" width="6" height="6" fill="#fff" stroke="#1d4fa0" stroke-width="1.2"/><rect x="457.8" y="334.0" width="6" height="6" fill="#fff" stroke="#1d4fa0" stroke-width="1.2"/><rect x="473.6" y="338.4" width="6" height="6" fill="#fff" stroke="#1d4fa0" stroke-width="1.2"/><rect x="484.9" y="348.0" width="6" height="6" fill="#fff" stroke="#1d4fa0" stroke-width="1.2"/><rect x="493.9" y="359.1" width="6" height="6" fill="#fff" stroke="#1d4fa0" stroke-width="1.2"/><rect x="507.5" y="365.5" width="6" height="6" fill="#fff" stroke="#1d4fa0" stroke-width="1.2"/><rect x="523.3" y="370.1" width="6" height="6" fill="#fff" stroke="#1d4fa0" stroke-width="1.2"/><rect x="535.0" y="378.6" width="6" height="6" fill="#fff" stroke="#1d4fa0" stroke-width="1.2"/><rect x="541.5" y="392.2" width="6" height="6" fill="#fff" stroke="#1d4fa0" stroke-width="1.2"/><rect x="543.0" y="411.4" width="6" height="6" fill="#fff" stroke="#1d4fa0" stroke-width="1.2"/><rect x="536.8" y="425.8" width="6" height="6" fill="#fff" stroke="#1d4fa0" stroke-width="1.2"/><rect x="530.1" y="439.6" width="6" height="6" fill="#fff" stroke="#1d4fa0" stroke-width="1.2"/><rect x="524.1" y="453.2" width="6" height="6" fill="#fff" stroke="#1d4fa0" stroke-width="1.2"/><rect x="516.7" y="466.7" width="6" height="6" fill="#fff" stroke="#1d4fa0" stroke-width="1.2"/><rect x="508.6" y="478.9" width="6" height="6" fill="#fff" stroke="#1d4fa0" stroke-width="1.2"/><rect x="498.9" y="489.3" width="6" height="6" fill="#fff" stroke="#1d4fa0" stroke-width="1.2"/><rect x="488.5" y="499.5" width="6" height="6" fill="#fff" stroke="#1d4fa0" stroke-width="1.2"/><rect x="473.6" y="504.5" width="6" height="6" fill="#fff" stroke="#1d4fa0" stroke-width="1.2"/><rect x="456.6" y="503.7" width="6" height="6" fill="#fff" stroke="#1d4fa0" stroke-width="1.2"/><rect x="442.5" y="506.3" width="6" height="6" fill="#fff" stroke="#1d4fa0" stroke-width="1.2"/><rect x="427.0" y="505.1" width="6" height="6" fill="#fff" stroke="#1d4fa0" stroke-width="1.2"/><rect x="412.6" y="511.1" width="6" height="6" fill="#fff" stroke="#1d4fa0" stroke-width="1.2"/><rect x="399.9" y="515.3" width="6" height="6" fill="#fff" stroke="#1d4fa0" stroke-width="1.2"/><rect x="390.2" y="504.0" width="6" height="6" fill="#fff" stroke="#1d4fa0" stroke-width="1.2"/><rect x="382.9" y="491.6" width="6" height="6" fill="#fff" stroke="#1d4fa0" stroke-width="1.2"/><rect x="375.5" y="478.0" width="6" height="6" fill="#fff" stroke="#1d4fa0" stroke-width="1.2"/><rect x="367.4" y="466.2" width="6" height="6" fill="#fff" stroke="#1d4fa0" stroke-width="1.2"/><rect x="361.2" y="452.1" width="6" height="6" fill="#fff" stroke="#1d4fa0" stroke-width="1.2"/><rect x="358.4" y="434.6" width="6" height="6" fill="#fff" stroke="#1d4fa0" stroke-width="1.2"/><rect x="355.5" y="417.0" width="6" height="6" fill="#fff" stroke="#1d4fa0" stroke-width="1.2"/><rect x="355.5" y="396.7" width="6" height="6" fill="#fff" stroke="#1d4fa0" stroke-width="1.2"/><rect x="355.5" y="376.4" width="6" height="6" fill="#fff" stroke="#1d4fa0" stroke-width="1.2"/><rect x="355.5" y="356.0" width="6" height="6" fill="#fff" stroke="#1d4fa0" stroke-width="1.2"/><rect x="355.9" y="335.7" width="6" height="6" fill="#fff" stroke="#1d4fa0" stroke-width="1.2"/><circle cx="409.9" cy="532.5" r="6" fill="#4f7cc4" stroke="#fff" stroke-width="2"/><path d="M409.9,518.5 L409.9,532.5" stroke="#4f7cc4" stroke-width="1.5" stroke-dasharray="3 2"/></svg>
+      <div class="regions">
+        <h4>Label set (from the schema)</h4>
+        <div class="muted" style="margin-bottom:6px">task: tissue (background, tissue, unknown, ignore)</div>
+        <h4>Regions on z 1129</h4>
+        <div class="r on"><i class="sw" style="background:#2bb3a3"></i>tissue <span class="muted mono" style="margin-left:auto">md-7f3a</span></div>
+        <div class="r"><i class="sw" style="background:#ff3c3c"></i>ignore (artefact) <span class="muted mono" style="margin-left:auto">md-80c1</span></div>
+        <div class="muted" style="margin-top:6px">75 vertices · edited in MicroDraw</div>
+      </div>
+      <span class="mock">MicroDraw side: crop of the spike's OpenSeadragon frame, same plane</span>
+    </div>
+    <div class="mdslider"><span>slice</span><div class="sl"><span>z 1127</span><span>z 1128</span><span class="on">z 1129</span><span>z 1130</span><span>z 1131</span></div></div>
+  </div>
+
+  <div class="bottom">
+    <span class="btn small">‹ [</span><b>plane z 1129</b><span class="muted">of 0 – 2258</span><span class="btn small">] ›</span>
+    <span class="muted">·</span><span>region <span class="mono">md-7f3a</span> → 1 <span class="mono">add</span> polygon, class tissue, plane <span class="mono">position_um</span> 2896.0, <span class="mono">tool: "microdraw"</span></span>
+    <span class="muted" style="margin-left:auto">label document: 1 unsaved change</span><span class="btn">Save to project</span>
+  </div>
+
+  <span class="tag" data-n="1" style="left:300px; top:250px">same field and scale: views linked both ways, on settled views</span>
+  <span class="tag" data-n="2" style="left:1099px; top:655px">vertex editing after drawing (MicroDraw)</span>
+  <span class="tag" data-n="3" style="left:183px; top:659px">the region in Neuroglancer: outline + painted labels</span>
+  <span class="tag" data-n="4" style="left:778px; top:430px">MicroDraw's own tools, inside its frame</span>
+  <span class="tag" data-n="5" style="left:930px; top:160px">classes and colors from the label schema →</span>
+  <span class="tag" data-n="6" style="left:985px; top:112px">orange border: sandboxed frame</span>
+  <span class="tag" data-n="7" style="left:790px; top:788px">neighbor planes as MicroDraw slices</span>
+</body>
+</html>
