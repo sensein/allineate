@@ -7,6 +7,7 @@ import {
   LONG_LINE,
   NOT_APPROVED,
   classifyChar,
+  displayName,
   foreignAncestors,
   linePieces,
   withoutUnapproved,
@@ -186,6 +187,15 @@ describe('ApprovalRecord', () => {
     expect(r.allowed('x', 'boom()\n')).toBe(true);
     expect(r.decision('0'.repeat(64))).toBeNull();
     expect(r.approve(['0'.repeat(64)])).toEqual([]);
+  });
+});
+
+describe('displayName', () => {
+  it('replaces characters that could reorder or hide text, and cuts long names', () => {
+    expect(displayName('py: blobs')).toBe('py: blobs');
+    expect(displayName('py: caf\u00e9 \u7d30\u80de')).toBe('py: caf\u00e9 \u7d30\u80de'); // ordinary letters stay
+    expect(displayName('py: a\u202eb\u200bc\nd\u2028e\u0007')).toBe('py: a?b?c?d?e?');
+    expect(displayName('x'.repeat(130))).toBe('x'.repeat(120) + '…');
   });
 });
 

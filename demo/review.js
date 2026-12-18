@@ -355,6 +355,13 @@ var ApprovalRecord = class {
     return [...this.byHash.entries()].filter(([, it]) => !only || it.decision === only).map(([sha256, it]) => ({ sha256, code: it.code, decision: it.decision, layers: [...it.layers].map(([id, name]) => ({ id, name })) })).sort((a, b) => order[a.decision] - order[b.decision]);
   }
 };
+function displayName(name, max = 120) {
+  const out = [...name].map((ch) => {
+    const k = classifyChar(ch.codePointAt(0))?.kind;
+    return k === "bidi" || k === "invisible" || k === "control" || k === "linebreak" ? "?" : ch;
+  });
+  return out.length > max ? out.slice(0, max).join("") + "…" : out.join("");
+}
 function pythonCodeOf(params) {
   const code = params !== null && typeof params === "object" ? params.code : void 0;
   return typeof code === "string" ? code : null;
@@ -586,7 +593,7 @@ function installReviewPanel(o) {
       sec.dataset.sha256 = e.sha256;
       sec.dataset.kind = e.kind;
       sec.dataset.decision = e.decision;
-      const title = e.kind === "editor" ? "Code for the Python editor" : `${plural(e.layers.length, "layer")}: ${e.layers.join(", ")}`;
+      const title = e.kind === "editor" ? "Code for the Python editor" : `${plural(e.layers.length, "layer")}: ${e.layers.map((n2) => displayName(n2)).join(", ")}`;
       sec.append(el("h3", "", es.length > 1 ? `Code ${i + 1} of ${es.length}. ${title}` : title));
       const meta = el("p", "rv-meta", `${plural(s.lines.length, "line")} · ${s.bytes.toLocaleString("en-US")} bytes · SHA-256 `);
       meta.append(el("span", "rv-sha", s.sha256));
@@ -738,6 +745,7 @@ export {
   RUN_HOLD_MS,
   arrivedSince,
   classifyChar,
+  displayName,
   foreignAncestors,
   installReviewPanel,
   linePieces,

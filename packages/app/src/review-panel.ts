@@ -7,7 +7,7 @@
 // open it does not change under the pointer: code that arrives meanwhile is announced, not shown, and "Run once" approves only the
 // code on screen; the person shows the update, and "Run once" then waits a moment before it takes a click (RUN_HOLD_MS).
 // Built into demo/review.js (scripts/build.mjs). The DOM is built with createElement and textContent only.
-import { arrivedSince, linePieces, scanCode, scanWarnings, type CodeMark, type CodeScan, type Decision } from './review.js';
+import { arrivedSince, displayName, linePieces, scanCode, scanWarnings, type CodeMark, type CodeScan, type Decision } from './review.js';
 
 export * from './review.js';
 
@@ -255,7 +255,10 @@ export function installReviewPanel(o: ReviewPanelOptions): ReviewPanel {
       sec.dataset.sha256 = e.sha256;
       sec.dataset.kind = e.kind;
       sec.dataset.decision = e.decision;
-      const title = e.kind === 'editor' ? 'Code for the Python editor' : `${plural(e.layers.length, 'layer')}: ${e.layers.join(', ')}`;
+      const title =
+        e.kind === 'editor'
+          ? 'Code for the Python editor'
+          : `${plural(e.layers.length, 'layer')}: ${e.layers.map((n) => displayName(n)).join(', ')}`;
       sec.append(el('h3', '', es.length > 1 ? `Code ${i + 1} of ${es.length}. ${title}` : title));
       const meta = el('p', 'rv-meta', `${plural(s.lines.length, 'line')} · ${s.bytes.toLocaleString('en-US')} bytes · SHA-256 `);
       meta.append(el('span', 'rv-sha', s.sha256));
