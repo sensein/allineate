@@ -50,7 +50,7 @@ SUFFIX = ".allineate.zip"
 
 LIMITS = {
     "file_bytes": 512 << 20, "entries": 50000, "entry_bytes": 256 << 20, "total_bytes": 1 << 30, "ratio": 1000,
-    "json_bytes": 64 << 20, "label_bytes": 2 ** 31, "label_docs": 16, "annotations_per_doc": 200000,
+    "json_bytes": 64 << 20, "json_depth": 256, "label_bytes": 2 ** 31, "label_docs": 16, "annotations_per_doc": 200000,
     "code_bytes": 1 << 20, "runs": 64, "layers": 100, "view_annotations": 200000,
 }
 TRACE_PREFIX, TRACE_OUTLINES = "trace: ", "trace outlines"
@@ -61,7 +61,7 @@ _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 _NAME = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _CODE_ENTRY = re.compile(r"^code/[A-Za-z0-9_-]{1,64}\.py$")
-_CHUNK_KEY = re.compile(r"^\d+\.\d+\.\d+$")
+_CHUNK_KEY = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
 _RUN_REF = re.compile(r"^run:(\d+)$")
 _SEG_URL = re.compile(r"virtual/seg/([A-Za-z0-9_-]+)")
 _BYTES = {"uint8": 1, "uint16": 2, "uint32": 4}
@@ -348,8 +348,9 @@ def _label_doc_errors(d: Any, name: str, form: str) -> list[str]:
                 e.append(f"{wa}.data: an object required")
                 continue
             for k, rec in data.items():
-                if not _CHUNK_KEY.match(k) or (shape and chunks and any(
-                        int(p) >= math.ceil(shape[i] / chunks[i]) for i, p in enumerate(k.split(".")))):
+                if not _CHUNK_KEY.match(k):          # one spelling per chunk: a document decodes to at most its grid
+                    e.append(f"{wa}.data[{k[:40]}]: chunk key i.j.k (whole numbers, no leading zeros) required")
+                elif shape and chunks and any(int(p) >= math.ceil(shape[i] / chunks[i]) for i, p in enumerate(k.split("."))):
                     e.append(f"{wa}.data[{k}]: chunk key outside the chunk grid")
                 if not (isinstance(rec, dict) and isinstance(rec.get("sha256"), str) and _HEX64.match(rec["sha256"])):
                     e.append(f"{wa}.data[{k}].sha256: 64 lowercase hex digits required")
@@ -468,6 +469,26 @@ def _read_entries(zf: zipfile.ZipFile, lim: dict) -> dict[str, bytes]:
     return out
 
 
+def _json(b: bytes, where: str, lim: dict) -> Any:
+    """JSON from the file, within the size and nesting limits; any failure is a ProjectError (never a RecursionError)."""
+    if len(b) > lim["json_bytes"]:
+        raise ProjectError(f"{where}: {len(b)} bytes (limit {lim['json_bytes']})")
+    try:
+        d = json.loads(b.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as e:
+        raise ProjectError(f"{where}: not valid JSON: {e}") from None
+    except RecursionError:
+        raise ProjectError(f"{where}: nested more than {lim['json_depth']} levels deep") from None
+    stack = [(d, 1)]
+    while stack:                                    # iterative: deep nesting must not reach Python's recursion limit later
+        v, depth = stack.pop()
+        if isinstance(v, (dict, list)):
+            if depth > lim["json_depth"]:
+                raise ProjectError(f"{where}: nested more than {lim['json_depth']} levels deep")
+            stack.extend((c, depth + 1) for c in (v.values() if isinstance(v, dict) else v))
+    return d
+
+
 def _inflate_exact(z: bytes, want: int, where: str) -> bytes:
     d = zlib.decompressobj()
     try:
@@ -493,7 +514,7 @@ def read(src: str | os.PathLike | bytes, *, limits: dict | None = None) -> Proje
     if len(data) > lim["file_bytes"]:
         raise ProjectError(f"the file has {len(data)} bytes (limit {lim['file_bytes']})")
     if data.lstrip()[:1] == b"{":
-        d = json.loads(data.decode("utf-8"))
+        d = _json(data, "the JSON project", lim)
         if isinstance(d, dict) and d.get("schema") == L.SCHEMA:
             raise ProjectError("this is a label file (hwseg.labels), not a project: use hwseg.labels.LabelDocument.from_dict")
         v = _version(d.get("schema_version")) if isinstance(d, dict) else None
@@ -512,12 +533,7 @@ def read(src: str | os.PathLike | bytes, *, limits: dict | None = None) -> Proje
         raise ProjectError(str(e)) from None
     if MANIFEST not in files:
         raise ProjectError("project.json missing: not a project file")
-    if len(files[MANIFEST]) > lim["json_bytes"]:
-        raise ProjectError(f"project.json larger than {lim['json_bytes']} bytes")
-    try:
-        m = json.loads(files[MANIFEST].decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as e:
-        raise ProjectError(f"project.json is not valid JSON: {e}") from None
+    m = _json(files[MANIFEST], MANIFEST, lim)
     v = _version(m.get("schema_version")) if isinstance(m, dict) else None
     if v and v[0] > 1:
         raise ProjectError(f"made by a newer version of the format ({m['schema_version']}); this reader reads 1.x: update hwseg")
@@ -545,13 +561,8 @@ def read(src: str | os.PathLike | bytes, *, limits: dict | None = None) -> Proje
         b = files.get(ref["entry"])
         if b is None:
             raise ProjectError(f"{ref['entry']}: missing")
-        if len(b) > lim["json_bytes"]:
-            raise ProjectError(f"{ref['entry']}: larger than {lim['json_bytes']} bytes")
         used.add(ref["entry"])
-        try:
-            doc = json.loads(b.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as e:
-            raise ProjectError(f"{ref['entry']}: not valid JSON: {e}") from None
+        doc = _json(b, ref["entry"], lim)
         errs = _label_doc_errors(doc, ref["name"], "entries")
         if errs:
             raise ProjectError(errs)

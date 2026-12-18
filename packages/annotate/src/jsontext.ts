@@ -151,6 +151,59 @@ export function stringifyJsonText(n: JsonNode): string {
   return parts.join('');
 }
 
+/** Python's key order (sort_keys): by code point, which differs from UTF-16 order only past U+FFFF. */
+function byCodePoint(a: string, b: string): number {
+  for (let i = 0; i < a.length && i < b.length; i++) {
+    const x = a.codePointAt(i)!;
+    const y = b.codePointAt(i)!;
+    if (x !== y) return x - y;
+    if (x > 0xffff) i++;
+  }
+  return a.length - b.length;
+}
+
+/**
+ * The tree as hwseg.labels.canonical_json writes it, byte for byte: Python's json.dumps(sort_keys=True, indent=1,
+ * separators=(",", ": "), ensure_ascii=False) plus a newline, numbers as written. A repeated key keeps its last value, as
+ * Python's json.loads does. Label document content hashes are SHA-256 of this text.
+ */
+export function canonicalJsonText(n: JsonNode): string {
+  const parts: string[] = [];
+  const walk = (x: JsonNode, depth: number): void => {
+    const pad = '\n' + ' '.repeat(depth + 1);
+    switch (x.t) {
+      case 'obj': {
+        const last = new Map(x.e);
+        if (!last.size) return void parts.push('{}');
+        [...last.keys()].sort(byCodePoint).forEach((k, j) => {
+          parts.push(j ? ',' + pad : '{' + pad, JSON.stringify(k), ': ');
+          walk(last.get(k)!, depth + 1);
+        });
+        parts.push('\n' + ' '.repeat(depth) + '}');
+        break;
+      }
+      case 'arr':
+        if (!x.e.length) return void parts.push('[]');
+        x.e.forEach((v, j) => {
+          parts.push(j ? ',' + pad : '[' + pad);
+          walk(v, depth + 1);
+        });
+        parts.push('\n' + ' '.repeat(depth) + ']');
+        break;
+      case 'num':
+        parts.push(x.raw);
+        break;
+      case 'str':
+        parts.push(JSON.stringify(x.v));
+        break;
+      default:
+        parts.push(String(x.v));
+    }
+  };
+  walk(n, 0);
+  return parts.join('') + '\n';
+}
+
 /** The member `key` of an object node (undefined when absent or not an object). */
 export function member(n: JsonNode | undefined, key: string): JsonNode | undefined {
   return n?.t === 'obj' ? n.e.find(([k]) => k === key)?.[1] : undefined;

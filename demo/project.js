@@ -164,6 +164,51 @@ function stringifyJsonText(n) {
   walk(n);
   return parts.join("");
 }
+function byCodePoint(a, b) {
+  for (let i = 0; i < a.length && i < b.length; i++) {
+    const x = a.codePointAt(i);
+    const y = b.codePointAt(i);
+    if (x !== y) return x - y;
+    if (x > 65535) i++;
+  }
+  return a.length - b.length;
+}
+function canonicalJsonText(n) {
+  const parts = [];
+  const walk = (x, depth) => {
+    const pad = "\n" + " ".repeat(depth + 1);
+    switch (x.t) {
+      case "obj": {
+        const last = new Map(x.e);
+        if (!last.size) return void parts.push("{}");
+        [...last.keys()].sort(byCodePoint).forEach((k, j) => {
+          parts.push(j ? "," + pad : "{" + pad, JSON.stringify(k), ": ");
+          walk(last.get(k), depth + 1);
+        });
+        parts.push("\n" + " ".repeat(depth) + "}");
+        break;
+      }
+      case "arr":
+        if (!x.e.length) return void parts.push("[]");
+        x.e.forEach((v, j) => {
+          parts.push(j ? "," + pad : "[" + pad);
+          walk(v, depth + 1);
+        });
+        parts.push("\n" + " ".repeat(depth) + "]");
+        break;
+      case "num":
+        parts.push(x.raw);
+        break;
+      case "str":
+        parts.push(JSON.stringify(x.v));
+        break;
+      default:
+        parts.push(String(x.v));
+    }
+  };
+  walk(n, 0);
+  return parts.join("") + "\n";
+}
 function member(n, key) {
   return n?.t === "obj" ? n.e.find(([k]) => k === key)?.[1] : void 0;
 }
@@ -427,6 +472,8 @@ var PROJECT_LIMITS = {
   ratio: 1e3,
   /** project.json and each label document.json */
   jsonBytes: 64 << 20,
+  /** levels of nested lists and objects in any JSON of the file */
+  jsonDepth: 256,
   /** decoded label voxels of all label documents (bytes; chunks are checked against it before they are decompressed) */
   labelBytes: 2 ** 31,
   labelDocs: 16,
@@ -459,10 +506,20 @@ var HEX64 = /^[0-9a-f]{64}$/;
 var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var NAME = /^[A-Za-z0-9_-]{1,64}$/;
 var CODE_ENTRY = /^code\/[A-Za-z0-9_-]{1,64}\.py$/;
-var CHUNK_KEY = /^\d+(\.\d+)*$/;
+var CHUNK_KEY = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 var RUN_REF = /^run:(\d+)$/;
 var enc = new TextEncoder();
 var strictUtf8 = (b) => new TextDecoder("utf-8", { fatal: true }).decode(b);
+function nestedDeeper(x, max) {
+  const stack = [[x, 1]];
+  while (stack.length) {
+    const [v, d] = stack.pop();
+    if (!v || typeof v !== "object") continue;
+    if (d > max) return true;
+    for (const c of Array.isArray(v) ? v : Object.values(v)) stack.push([c, d + 1]);
+  }
+  return false;
+}
 async function sha256Hex(data) {
   const b = typeof data === "string" ? enc.encode(data) : data;
   const h = new Uint8Array(await crypto.subtle.digest("SHA-256", b));
@@ -654,8 +711,8 @@ function validateLabelDoc(d, docName, form) {
         continue;
       }
       for (const [k, rec] of Object.entries(a.data)) {
-        const parts = k.split(".");
-        if (!CHUNK_KEY.test(k) || parts.length !== 3 || shape && chunks && parts.some((p, i) => +p >= Math.ceil(shape[i] / chunks[i])))
+        if (!CHUNK_KEY.test(k)) e.push(`${wa}.data[${k.slice(0, 40)}]: chunk key i.j.k (whole numbers, no leading zeros) required`);
+        else if (shape && chunks && k.split(".").some((p, i) => +p >= Math.ceil(shape[i] / chunks[i])))
           e.push(`${wa}.data[${k}]: chunk key outside the chunk grid`);
         if (!isObj(rec) || typeof rec.sha256 !== "string" || !HEX64.test(rec.sha256))
           e.push(`${wa}.data[${k}].sha256: 64 lowercase hex digits required`);
@@ -686,14 +743,35 @@ function summarizeLabels(name, doc) {
     annotators
   };
 }
-function anonymize(tree) {
+async function labelContentHash(tree) {
+  if (tree.t !== "obj") throw new ProjectError("a label document must be an object");
+  return sha256Hex(canonicalJsonText({ t: "obj", e: tree.e.filter(([k]) => k !== "version" && k !== "history") }));
+}
+var ANON = "anonymous";
+var ANONYMIZED_MESSAGE = "names removed when the project was saved (annotators and authors: anonymous)";
+async function anonymize(tree, date) {
+  const list = (n2) => n2?.t === "arr" ? n2.e : [];
   const anon = (o, key) => {
-    if (o && member(o, key)?.t === "str") setMember(o, key, { t: "str", v: "anonymous" });
+    const v = member(o, key);
+    if (!o || v?.t !== "str" || v.v === ANON) return false;
+    setMember(o, key, { t: "str", v: ANON });
+    return true;
   };
-  const list = (n) => n?.t === "arr" ? n.e : [];
-  for (const p of list(member(tree, "provenance"))) anon(p, "annotator");
-  anon(member(tree, "version"), "author");
+  const ver = member(tree, "version");
+  const oldHash = strOf(member(ver, "content_hash"));
+  const number = member(ver, "number");
+  const held = !!oldHash && number?.t === "num" && await labelContentHash(tree) === oldHash;
+  let changed = false;
+  for (const p of list(member(tree, "provenance"))) changed = anon(p, "annotator") || changed;
+  anon(ver, "author");
   for (const h of list(member(tree, "history"))) anon(h, "author");
+  const n = Number(number?.t === "num" ? number.raw : NaN);
+  if (!held || !changed || !ver || !Number.isSafeInteger(n)) return;
+  const history = member(tree, "history");
+  if (history?.t === "arr") history.e.push(ver);
+  else setMember(tree, "history", { t: "arr", e: [ver] });
+  const content_hash = await labelContentHash(tree);
+  setMember(tree, "version", toJsonNode({ number: n + 1, content_hash, parent: oldHash, author: ANON, date, message: ANONYMIZED_MESSAGE }));
 }
 function* chunkRecords(tree) {
   const sets = member(tree, "label_sets");
@@ -732,6 +810,7 @@ function viewSources(ng, assets = [], dandiset) {
 async function buildProject(input) {
   const includeCode = input.includeCode !== false;
   const includeNames = input.includeNames !== false;
+  const created = input.created ?? (/* @__PURE__ */ new Date()).toISOString();
   const ng = clone(input.ng);
   const entries = [];
   const codeEntries = /* @__PURE__ */ new Map();
@@ -792,7 +871,7 @@ async function buildProject(input) {
     const errs2 = validateLabelDoc(JSON.parse(text), name, "inline");
     if (!NAME.test(name)) errs2.unshift(`label document name ${JSON.stringify(name)}: [A-Za-z0-9_-]{1,64} required`);
     if (errs2.length) throw new ProjectError(errs2);
-    if (!includeNames) anonymize(tree);
+    if (!includeNames) await anonymize(tree, created);
     for (const [set, an, k, a, rec] of chunkRecords(tree)) {
       const file = chunkEntry(name, set, an, k);
       entries.push({ name: file, data: base64Decode(strOf(member(rec, "data"))) });
@@ -810,7 +889,7 @@ async function buildProject(input) {
   const manifest = {
     schema: PROJECT_SCHEMA,
     schema_version: PROJECT_VERSION,
-    created: input.created ?? (/* @__PURE__ */ new Date()).toISOString(),
+    created,
     created_by: includeNames && input.createdBy ? input.createdBy : null,
     app: input.app ?? null,
     ...input.title ? { title: input.title } : {},
@@ -900,9 +979,15 @@ async function readProject(bytes, opts = {}) {
     if (bytes.length > L.jsonBytes) throw new ProjectError(`the JSON project has ${bytes.length} bytes (limit ${L.jsonBytes})`);
     const text = strictUtf8(bytes);
     const d = JSON.parse(text);
+    if (nestedDeeper(d, L.jsonDepth)) throw new ProjectError(`the JSON project: nested more than ${L.jsonDepth} levels deep`);
     const v2 = parseVersion(d.schema_version);
     if (v2 && v2[0] > 0) throw new ProjectError(`a ${String(d.schema_version)} project is a ZIP file, not JSON`);
-    const lab = member(parseJsonText(text), "labels");
+    let lab;
+    try {
+      lab = member(parseJsonText(text, L.jsonDepth + 1), "labels");
+    } catch (e) {
+      throw new ProjectError(`the JSON project: ${e.message}`);
+    }
     const { bytes: zipped } = await writeProject(migrateProject(d, lab ? stringifyJsonText(lab) : void 0));
     const p = await readProject(zipped, opts);
     p.warnings.unshift(`migrated from project version ${String(d.schema_version)} (the single-JSON draft) to ${PROJECT_VERSION}`);
@@ -928,6 +1013,7 @@ async function readProject(bytes, opts = {}) {
   } catch (e) {
     throw new ProjectError(`project.json is not valid JSON: ${e.message}`);
   }
+  if (nestedDeeper(manifest, L.jsonDepth)) throw new ProjectError(`project.json: nested more than ${L.jsonDepth} levels deep`);
   const v = isObj(manifest) ? parseVersion(manifest.schema_version) : null;
   if (v && v[0] > 1)
     throw new ProjectError(
@@ -965,10 +1051,11 @@ async function readProject(bytes, opts = {}) {
     try {
       const text2 = strictUtf8(b);
       doc = JSON.parse(text2);
-      tree = parseJsonText(text2);
+      tree = parseJsonText(text2, L.jsonDepth + 1);
     } catch (e) {
       throw new ProjectError(`${ref.entry}: not valid JSON: ${e.message}`);
     }
+    if (nestedDeeper(doc, L.jsonDepth)) throw new ProjectError(`${ref.entry}: nested more than ${L.jsonDepth} levels deep`);
     const de = validateLabelDoc(doc, ref.name, "entries");
     if (de.length) throw new ProjectError(de);
     for (const s of Object.values(doc.label_sets))
@@ -1037,7 +1124,8 @@ function resolveView(p, base, stamp) {
 function unknownSources(ng, zarrIds) {
   const out = [];
   for (const l of ng.layers ?? []) {
-    if (!["image", "segmentation", "annotation"].includes(l.type)) out.push(`layer "${l.name}": type ${l.type}`);
+    const name = shownText(String(l.name));
+    if (!["image", "segmentation", "annotation"].includes(l.type)) out.push(`layer "${name}": type ${shownText(String(l.type), 40)}`);
     const srcs = Array.isArray(l.source) ? l.source : l.source === void 0 ? [] : [l.source];
     for (const s of srcs) {
       const u = typeof s === "string" ? s : isObj(s) && typeof s.url === "string" ? s.url : "";
@@ -1049,16 +1137,20 @@ function unknownSources(ng, zarrIds) {
       }
       const z = u.match(/^(?:zarr2?:\/\/)?https:\/\/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f-]{36})\/?[A-Za-z0-9_/.-]*$/);
       if (z && UUID.test(z[1]) && (!zarrIds || zarrIds.has(z[1]))) continue;
-      out.push(`layer "${l.name}": ${u.slice(0, 120) || "(no source)"}`);
+      out.push(`layer "${name}": ${shownText(u, 120) || "(no source)"}`);
     }
   }
   return out;
 }
+function shownText(s, max = 80) {
+  const cps = [...s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "?")];
+  return cps.length > max ? cps.slice(0, max).join("") + "..." : cps.join("");
+}
 function describeProject(p) {
   const m = p.manifest;
-  const py = m.model_runs.filter((r) => r.code && r.layer).map((r) => r.layer);
+  const py = m.model_runs.filter((r) => r.code && r.layer).map((r) => shownText(r.layer));
   const lines = [
-    `saved ${m.created}${m.created_by ? ` by ${m.created_by}` : ""} (as stated in the file, not verified)`,
+    `saved ${m.created}${m.created_by ? ` by ${shownText(m.created_by)}` : ""} (as stated in the file, not verified)`,
     `view: ${(m.view.neuroglancer.layers ?? []).length} layers, ${m.sources.length} DANDI source${m.sources.length === 1 ? "" : "s"}`
   ];
   if (m.model_runs.length)
@@ -1080,6 +1172,7 @@ function describeProject(p) {
   return [...lines, ...p.warnings];
 }
 export {
+  ANONYMIZED_MESSAGE,
   LABELS_SCHEMA,
   PROJECT_LIMITS,
   PROJECT_MANIFEST,
@@ -1092,6 +1185,7 @@ export {
   base64Encode,
   buildProject,
   describeProject,
+  labelContentHash,
   listProject,
   migrateProject,
   parseVersion,
@@ -1099,6 +1193,7 @@ export {
   resolveView,
   runParamsOf,
   sha256Hex,
+  shownText,
   sniffProject,
   summarizeLabels,
   unknownSources,

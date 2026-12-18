@@ -71,6 +71,25 @@ def test_typescript_and_python_writers_agree():
     assert ts.code == py.code and ts.label_json == py.label_json
 
 
+def test_names_left_out_keep_a_verifiable_version_chain():
+    """The page saved without names (ts-anon-v1.allineate.zip, written by project.test.ts): annotators and authors are
+    "anonymous", and a new version records that change, so verify_version holds and the version chain (#10) continues."""
+    data = (DATA / "ts-anon-v1.allineate.zip").read_bytes()
+    assert b"annotator-a" not in data
+    p = P.read(data)
+    doc, ref = p.labels["trace"], L.LabelDocument.from_dict(LABELS)
+    assert p.created_by is None
+    assert L.verify_version(doc)
+    assert doc.version["number"] == ref.version["number"] + 1 and doc.version["parent"] == ref.version["content_hash"]
+    assert [(h["number"], h["content_hash"], h["author"]) for h in doc.history] == [(1, ref.version["content_hash"], "anonymous")]
+    assert {pr.annotator for pr in doc.provenance.values()} == {"anonymous", None}
+    d = L.diff(ref, doc)                                         # only the names changed: same voxels, same annotations
+    assert d["provenance"]["changed"] == [1] and not d["annotations"]["changed"] and not d["identical"]
+    assert all(s["status"] == "same" for s in d["label_sets"].values())
+    L.commit(doc, "reviewer", "after review")                    # the chain goes on from the anonymous version
+    assert L.verify_version(doc) and doc.version["number"] == 3
+
+
 def test_roundtrip_and_neuroglancer_state():
     data = project_bytes()
     p = P.read(data)
@@ -161,9 +180,37 @@ def test_refusals():
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
             z.writestr("project.json", b" " * (8 << 20))
         P.read(buf.getvalue())
+    def twice(f):                       # the same chunk under a second spelling, with its own entry: past the grid
+        d = json.loads(f["labels/trace/document.json"])
+        data = d["label_sets"]["regions"]["labels"]["data"]
+        data["00.0.0"] = {**data["0.0.0"], "file": CHUNK.replace("0.0.0", "00.0.0")}
+        f[CHUNK.replace("0.0.0", "00.0.0")] = f[CHUNK]
+        f["labels/trace/document.json"] = json.dumps(d).encode()
+    with pytest.raises(P.ProjectError, match=r"chunk key i\.j\.k \(whole numbers, no leading zeros\) required"):
+        P.read(rezip(good, twice))
     with pytest.raises(P.ProjectError, match="dtype: uint8 required"):
         P.read(rezip(good, lambda f: f.update({"labels/trace/document.json": f["labels/trace/document.json"].replace(
             b'"dtype": "uint8"', b'"dtype": "uint32"', 1)})))
+
+
+def test_json_size_and_nesting_are_project_errors():
+    """The 0.x JSON path and the ZIP's JSON entries: size cap, deep nesting and bad JSON raise ProjectError, never RecursionError."""
+    deep = b'{"schema": "hwseg.project", "schema_version": "0.1.0", "x": ' + b"[" * 100000 + b"]" * 100000 + b"}"
+    with pytest.raises(P.ProjectError, match="nested more than 256 levels deep"):
+        P.read(deep)
+    shallow_but_deep = b'{"schema": "hwseg.project", "schema_version": "0.1.0", "x": ' + b"[" * 300 + b"]" * 300 + b"}"
+    with pytest.raises(P.ProjectError, match="nested more than 256 levels deep"):
+        P.read(shallow_but_deep)                   # parses, but deeper than the readers accept
+    with pytest.raises(P.ProjectError, match=r"the JSON project: \d+ bytes \(limit 1000\)"):
+        P.read(json.dumps({"schema": "hwseg.project", "schema_version": "0.1.0", "pad": "x" * 2000}).encode(), limits={"json_bytes": 1000})
+    with pytest.raises(P.ProjectError, match="the JSON project: not valid JSON"):
+        P.read(b'{"schema": "hwseg.project", ')
+    good = project_bytes()
+    nested = rezip(good, lambda f: f.update({"project.json": f["project.json"][:-2] + b', "x": ' + b"[" * 5000 + b"]" * 5000 + b"}\n"}))
+    with pytest.raises(P.ProjectError, match="project.json: nested more than 256 levels deep"):
+        P.read(nested)
+    with pytest.raises(P.ProjectError, match=r"labels/trace/document\.json: \d+ bytes \(limit 5100\)"):
+        P.read(good, limits={"json_bytes": 5100})      # project.json is smaller than the label document
 
 
 def test_manifest_validation_matches_the_browser_rules():

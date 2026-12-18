@@ -4,8 +4,9 @@
 
 Fixtures (small, committed): a label document, a viewer state with every kind of layer the project file treats specially,
 a 0.1 draft project (hwseg.labels.to_project), a project ZIP written by Python and the same re-zipped with deflate. The
-TypeScript tests read them (packages/annotate/test/project.test.ts) and write ts-v1.allineate.zip
-(UPDATE_PROJECT_FIXTURES=1 npx vitest run packages/annotate), which the Python tests read (tests/test_project.py).
+TypeScript tests read them (packages/annotate/test/project.test.ts) and write ts-v1.allineate.zip and
+ts-anon-v1.allineate.zip, saved without names (UPDATE_PROJECT_FIXTURES=1 npx vitest run packages/annotate), which the
+Python tests read (tests/test_project.py).
 """
 from __future__ import annotations
 
