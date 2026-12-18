@@ -4,12 +4,19 @@
 agreement with the rule-made weak labels that #12 trains on (source `program`, docs/labels/DECISION-pseudo-labels.md)
 or self-consistency. **None of it is accuracy.**
 
+**How much the numbers can carry.** Each held-out split is one independent unit: one donor (`heldout_subject`) or
+one slab (`heldout_slab`). Every comparison rests on these two units and on 1-3 runs per cell (two label seeds at
+1-10%, one at 30%, three training seeds at 100%, two for the level transfer, one for the stain transfer and the frozen
+encoder). The ranges below are min-max over those runs, not confidence intervals. Differences of a few hundredths are
+therefore **suggestive at best**; only the absence of a large (10-100x) label saving is a robust reading.
+
 **In short.** (1) No 10-100x label saving: fine-tuned from either pretrained body, the U-Net agrees with the targets
 within a few hundredths of training from scratch at every label share from 1% to 100%; which views carry labels
 matters far more than the initialization.
-(2) The pretrained features are real: a frozen pretrained encoder beats a frozen random one and nearly matches full
-training at 10% labels. (3) Robustness: a small gain at unlabeled coarse levels (+0.01 to +0.03 tissue Dice, two
-training seeds), none across stains (one seed) or under contrast changes.
+(2) Suggestive: the pretrained features carry some information, since a frozen pretrained encoder beats a frozen
+random one and comes close to full training at 10% labels (one run per cell). (3) Robustness, suggestive only: a small
+gain at unlabeled coarse levels (+0.01 to +0.03 tissue Dice, two training runs, one donor and one slab), none across
+stains (one run) or under contrast changes.
 
 ## What was run
 
@@ -81,10 +88,11 @@ labels, at a fixed label seed, the three inits differ by at most 0.03 in tissue 
 From scratch, tissue Dice reaches its plateau (0.91-0.93) with about 300 labeled views (10%), so these rule-made
 targets leave little room to save labels. Nuclei agreement falls beyond 10% labels for every init alike: a property
 of the targets or of the fixed 3000-step recipe (not investigated), not of pretraining. With all labels and three
-training seeds, MAE + cross-scale is slightly ahead: tissue Dice +0.010 to +0.017 on the held-out subject (+0.002
-to +0.007 on the slab) with every seed, and nuclei Dice up to +0.03 and F1 up to +0.06 with seeds 12 and 14 but
-0.005-0.009 lower with seed 13. MAE alone lies in between. These gains are of the size of the training-seed spread
-from scratch (subject: tissue 0.909-0.917, nuclei 0.514-0.531, F1 0.267-0.301).
+training seeds, MAE + cross-scale is ahead by a margin that is suggestive, not established: tissue Dice
+higher by 0.010-0.017 on the held-out subject (0.002-0.007 on the slab) in each of the three seeds (one donor, one
+slab), and nuclei Dice up to +0.03 and F1 up to +0.06 with seeds 12 and 14 but 0.005-0.009 lower with seed 13.
+MAE alone lies in between. These gains are of the size of the training-seed spread from scratch (subject: tissue
+0.909-0.917, nuclei 0.514-0.531, F1 0.267-0.301).
 
 ## Robustness
 
@@ -111,11 +119,11 @@ those that had (seen), mean of the per-group values and of the two held-out spli
 | all (reference) (2940 views) | MAE + cross-scale | 0.922 | 0.945 | - | 0.527 |
 <!-- /TRANSFER -->
 
-- **Cross-scale: a small, repeatable gain.** With labels from levels 0-2 only, both pretrained bodies agree better
-  at the unseen levels 3-6 with both training seeds: 0.809 / 0.799 (MAE) and 0.827 / 0.798 (MAE + cross-scale)
-  against 0.800 / 0.768 from scratch (seeds 12 / 13), i.e. +0.01 to +0.03 tissue Dice. The cross-scale term adds
-  over MAE only with seed 12. With all labels the inits tie at levels 3-6. The scale-consistency column of the
-  sweep does not improve with pretraining.
+- **Cross-scale: a small gain, suggestive only.** With labels from levels 0-2 only, both pretrained bodies agree
+  better at the unseen levels 3-6 in both training runs (one donor and one slab, two seeds): 0.809 / 0.799 (MAE)
+  and 0.827 / 0.798 (MAE + cross-scale) against 0.800 / 0.768 from scratch (seeds 12 / 13), i.e. +0.01 to +0.03
+  tissue Dice. The cross-scale term adds over MAE only with seed 12. With all labels the inits tie at levels 3-6. The
+  scale-consistency column of the sweep does not improve with pretraining.
 - **Cross-stain:** with labels from YO only, no init helps on the unseen stains LEC and NN (tissue Dice
   0.885-0.890; NN nuclei Dice 0.39-0.41).
 - **Contrast:** no consistent effect. Tissue Dice under #12's contrast perturbations moves by up to 0.09 between
@@ -137,7 +145,8 @@ whether the pretrained features carry segmentation-relevant information:
 | 294 (10%) | MAE + cross-scale, enc frozen | 0.910 / 0.923 | 0.540 / 0.504 | 0.384 / 0.272 |
 <!-- /FROZEN -->
 
-The pretrained encoders do carry useful features. Frozen, they beat a frozen random encoder at both shares
+This suggests that the pretrained encoders carry useful features (one run per cell, so suggestive). Frozen, they beat
+a frozen random encoder at both shares
 (nuclei Dice +0.01-0.04, F1 +0.03-0.10, tissue Dice up to +0.05 on the held-out subject and about equal on the
 slab; MAE best), and with 10% labels the frozen MAE encoder comes within 0.03 of training everything from scratch
 (same label seed: tissue 0.929 / 0.931, nuclei 0.578 / 0.539, F1 0.460 / 0.324). Training everything reaches the
@@ -167,7 +176,9 @@ the tables and figure with `python -m hwseg.train.ssl_report groups RUN...` then
 - **Recipe.** Fine-tuning reused #12's from-scratch recipe (lr 2e-3, 3000 steps). A lower learning rate for the body,
   layer-wise decay or a shorter schedule may keep more of the pretrained features; not tried.
 - **Seeds.** Two label seeds at 1-10% and one at 30%; three training seeds with all labels, two for the level
-  transfer and one elsewhere (stain transfer, frozen encoder). Differences below the seed spread are noise.
+  transfer and one elsewhere (stain transfer, frozen encoder). Differences below the seed spread are noise; the
+  independent units are one held-out donor and one held-out slab, so no confidence interval can be given. Prevalence,
+  balanced accuracy, MCC and PR-AUC (`hwseg.train.reeval`) were not computed for these runs.
 - **Targets.** Agreement with rule-made targets rewards copying the rules. Pretraining may matter more against human
   labels, which do not exist yet; this study cannot say.
 - A first MAE run (`runs/ssl-mae-v1`, unstandardized target) only matched predicting each crop's mean and was stopped
