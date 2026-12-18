@@ -9,7 +9,7 @@
 //   output   - a painted segmentation layer per task ("trace: <task>"), served from memory by the service worker like the model
 //              layers, accumulating strokes across planes, with undo / redo; the outlines as a polyline annotation layer; export and
 //              re-import as label-schema JSON (docs/labels/SCHEMA.md; provenance source=human, tool=allineate.trace).
-import { TraceStore, strokeEdit, viewportToDisplay, displayToGlobal, planeAxis, pathToPlane, constantAxis, fromLevelCoord, inPlaneAxes, AXIS_INDEX, outlineSkipReason, taskBounds } from './trace.js';
+import { TraceStore, strokeEdit, changedVoxels, viewportToDisplay, displayToGlobal, planeAxis, pathToPlane, constantAxis, fromLevelCoord, inPlaneAxes, AXIS_INDEX, outlineSkipReason, taskBounds } from './trace.js';
 
 // semantic tasks of the label schema and the classes each one allows (hwseg.labels TASKS); instance tasks are not traced here
 export const TRACE_TASKS = { tissue: [4, 1, 254, 255], regions: [5, 6, 1, 254, 255], layers: [7, 8, 9, 10, 11, 12, 6, 1, 254, 255] };
@@ -109,9 +109,11 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     let n = 0; for (const v of r.mask) n += v ? 1 : 0;
     if (!n) return fail('trace: the outline encloses no voxel centre');
     const e = strokeEdit(store.newId(), spec.task, spec.mode, spec.cls, axis, index, r.a0, r.b0, r.h, r.w, r.mask, r.vertices, { simplify_um: +simplifyUm.toFixed(4), smooth, ...(r.custom_fill ? { custom_fill: true } : {}) });
-    store.add(e); last = { id: e.id, task: e.task, cls: spec.cls, mode: spec.mode, axis, index, a0: r.a0, b0: r.b0, h: r.h, w: r.w, voxels: n, vertices: r.vertices, level: g.level };
+    const changed = changedVoxels(store.edits, e);                               // voxels whose label the stroke changes; n: voxels inside the outline
+    store.add(e); last = { id: e.id, task: e.task, cls: spec.cls, mode: spec.mode, axis, index, a0: r.a0, b0: r.b0, h: r.h, w: r.w, voxels: changed, inside: n, vertices: r.vertices, level: g.level };
     if (refresh) refreshLayers();
-    if (!quiet) note(`trace: ${spec.mode === 'add' ? 'filled' : 'erased'} ${n} voxels of ${CLASS_NAMES[spec.cls] || spec.cls} on ${axis} plane ${index} (level ${g.level}, ${store.edits.length} edits)`);
+    if (!quiet) note(`trace: ${spec.mode === 'add' ? 'filled' : 'erased'} ${changed} voxels of ${CLASS_NAMES[spec.cls] || spec.cls} on ${axis} plane ${index} `
+      + `(${changed === n ? '' : `${n} inside the outline; `}level ${g.level}, ${store.edits.length} edits)`);
     return e;
   }
 
