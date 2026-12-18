@@ -534,3 +534,33 @@ def test_truth_from_documents_takes_only_the_accepted_set(merged):
     M.accept(merged, "regions", reviewer="erin", date=DATE)
     (item,) = A.truth_from_documents([doc], views, "regions")
     assert (item.truth[0, 0:4, 0:4] == C("cortex")).all()
+
+
+def test_more_provenance_records_than_uint16_holds_is_a_clear_error(monkeypatch):
+    d = L.LabelDocument(VOL, doc_id="full")
+    d.provenance[M.MAX_PROV_ID - 1] = L.Provenance(M.MAX_PROV_ID - 1, "human", DATE, annotator="a")
+    assert M._add_prov(d, "human", annotator="b", date=DATE) == 65535  # the last id a uint16 array holds
+    with pytest.raises(M.MergeError, match="more than 65,535 provenance records"):
+        M._add_prov(d, "human", annotator="c", date=DATE)
+    monkeypatch.setattr(M, "MAX_PROV_ID", 4)  # three authors' records and the candidates need more than 4
+    with pytest.raises(M.MergeError, match="more than 4 provenance records"):
+        M.merge_documents(three_authors(), merged_by="dave", date=DATE)
+
+
+def test_a_chose_decision_cites_only_the_records_behind_the_voxels_it_takes():
+    layers = M.replay_strokes([S("alice", 1, "cortex", 1, 0, 0), S("bob", 1, "white_matter", 1, 0, 0)], VOL, date=DATE)
+    p2 = layers["bob"].add_provenance("human", annotator="bob", date=DATE, notes="second session")
+    layers["bob"].paint("regions", (slice(3, 4), slice(8, 12), slice(8, 12)), "white_matter", p2)
+    res = M.merge_documents(layers, merged_by="dave", date=DATE)
+    doc = res.doc
+    bob = {p.notes: p.id for p in doc.provenance.values() if p.source == "human" and p.annotator == "bob"}
+    assert len(bob) == 2
+    M.accept(res, "regions", reviewer="erin", date=DATE, decisions=[
+        M.Decision("author", region=(slice(1, 2), slice(0, 4), slice(0, 4)), author="bob"),  # the tie: bob's first
+        M.Decision("author", region=(slice(0, 1), slice(0, 4), slice(0, 4)), author="bob"),  # nothing of bob's here
+    ])
+    cls, prov = doc.class_and_prov("regions")
+    rec = doc.provenance[int(prov[1, 0, 0])]
+    assert cls[1, 0, 0] == C("white_matter") and rec.params["method"] == "chose"
+    assert rec.derived_from == [bob[""]]  # not bob's second-session record
+    assert [p.derived_from for p in doc.provenance.values() if p.params.get("method") == "chose"] == [[bob[""]]]
