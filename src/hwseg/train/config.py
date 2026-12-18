@@ -115,7 +115,7 @@ DEFAULTS: dict = {
             "temperature": 0.1,
             "proj_dim": 128},
     # initialize a unet3d body from a checkpoint (an SSL run's or a supervised run's); the task heads start fresh
-    "init": {"checkpoint": "",                # path; its sha256 enters the run identity, the path does not enter the hash
+    "init": {"checkpoint": "",                # path; <run>/<file> enters the hash (init_identity), its sha256 the run identity
              "parts": ["enc", "dec"],         # enc: encoder stages (+ FiLM); dec: decoder and up-convolutions
              "freeze": []},                   # parts kept fixed during training (loaded or, without checkpoint, random)
     "run": {"root": "${HWSEG_WORK}/runs", "name": "run", "id": ""},   # run dir = root/name-<id or config hash[:10]>
@@ -330,6 +330,10 @@ def validate(cfg: dict) -> None:
         raise ConfigError(f"init.freeze {ini['freeze']}: a subset of enc, dec (unet3d only)")
     if ini["checkpoint"] and m["name"] != "unet3d":
         raise ConfigError("init.checkpoint needs model.name unet3d")
+    used = [k for k, on in (("ssl.enabled", cfg["ssl"]["enabled"]), ("init.checkpoint", ini["checkpoint"]),
+                            ("init.freeze", ini["freeze"])) if on]
+    if used and m["name"] == "unet3d" and m.get("arch", "unet") != "unet":     # issue #14 works on #12's body only
+        raise ConfigError(f"{', '.join(used)} work on #12's U-Net body only: needs model.arch=unet, not {m['arch']!r}")
     from ..labels import PseudoLabelPolicy
     bad = [k for k in cfg["loss"]["head_weights"] if k not in LOSS_TERMS]
     if bad:
@@ -389,17 +393,30 @@ def hashed_view(cfg: dict) -> dict:
         for k, default in kv.items():
             if sec in out and k in out[sec] and out[sec][k] == default:
                 del out[sec][k]
-    if "init" in out:                         # whether a body is loaded; which file is part of the run identity
-        out["init"]["checkpoint"] = bool(out["init"]["checkpoint"])
+    if "init" in out:                         # which body is loaded, by run and file name (not the machine path)
+        out["init"]["checkpoint"] = init_identity(out["init"]["checkpoint"])
         if out["init"].get("freeze") == []:   # added after the first #14 runs: left out at its default
             del out["init"]["freeze"]
     for sec in OPTIONAL_SECTIONS:
         default = dict(DEFAULTS[sec])
         if sec == "init":
-            default = {"checkpoint": False, "parts": default["parts"]}
+            default = {"checkpoint": "", "parts": default["parts"]}
         if sec in out and out[sec] == default:
             del out[sec]
     return out
+
+
+def init_identity(path: str) -> str:
+    """What of ``init.checkpoint`` enters the config hash: ``<run directory>/<file>`` for a run's checkpoint
+    (``.../ssl-mae-v2/checkpoints/ckpt-0010000.pt`` -> ``ssl-mae-v2/ckpt-0010000.pt``), else ``<directory>/<file>``;
+    "" without a checkpoint. So fine-tunes from different pretraining runs get different hashes and default run
+    directories, while the same run's checkpoint under another work directory keeps the hash. The file's sha256 is
+    part of the run identity (``run.json``) as before. Runs recorded before this rule (issue #14's) hashed a bool."""
+    if not path:
+        return ""
+    p = Path(str(path))
+    parent = p.parent.parent if p.parent.name == "checkpoints" else p.parent
+    return f"{parent.name}/{p.name}"
 
 
 def config_hash(cfg: dict) -> str:

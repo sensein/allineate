@@ -283,7 +283,7 @@ def test_ssl_and_init_config_validation_and_hashes(monkeypatch):
     assert "ssl" not in C.hashed_view(base) and "init" not in C.hashed_view(base)
     a = C.load_config(v1, ["init.checkpoint=/a/ckpt.pt"])
     b = C.load_config(v1, ["init.checkpoint=/b/other.pt"])
-    assert C.config_hash(a) == C.config_hash(b) != C.config_hash(base)            # the file enters the identity
+    assert len({C.config_hash(a), C.config_hash(b), C.config_hash(base)}) == 3    # which body is loaded is in the hash
     sub = C.load_config(v1, ["data.label_subset.fraction=0.1"])
     assert C.config_hash(sub) != C.config_hash(base)
     with pytest.raises(C.ConfigError, match="no labels"):
@@ -451,6 +451,36 @@ def test_zarr_ssl_streams_masked_crops_from_train_acquisitions_only(tmp_path):
 def test_ssl_config_refuses_impossible_settings(over, msg):
     with pytest.raises(C.ConfigError, match=msg):
         C.load_config(None, ["model.name=unet3d", "ssl.enabled=true", "data.task=none", *over])
+
+
+def test_init_checkpoint_hash_keeps_the_pretraining_run_not_the_machine_path(monkeypatch):
+    """MAE and MAE + cross-scale fine-tunes used to share a config hash (and default run directory): the hash kept only
+    whether a checkpoint was loaded (review of PR #50). It now keeps <run>/<file>, without the work directory."""
+    monkeypatch.setenv("HWSEG_WORK", "/x")
+    ft = ROOT / "train" / "configs" / "ssl_finetune.yaml"
+    mae = C.load_config(ft, ["init.checkpoint=/w1/runs/ssl-mae-v2/checkpoints/ckpt-0010000.pt"])
+    xs = C.load_config(ft, ["init.checkpoint=/w1/runs/ssl-mae-xscale-v2/checkpoints/ckpt-0010000.pt"])
+    moved = C.load_config(ft, ["init.checkpoint=/w2/elsewhere/runs/ssl-mae-v2/checkpoints/ckpt-0010000.pt"])
+    other_step = C.load_config(ft, ["init.checkpoint=/w1/runs/ssl-mae-v2/checkpoints/ckpt-0005000.pt"])
+    assert C.config_hash(mae) != C.config_hash(xs) and C.run_dir(mae) != C.run_dir(xs)
+    assert C.config_hash(mae) == C.config_hash(moved)                              # same run, another work directory
+    assert C.config_hash(mae) != C.config_hash(other_step)
+    assert C.hashed_view(xs)["init"]["checkpoint"] == "ssl-mae-xscale-v2/ckpt-0010000.pt"
+    assert C.init_identity("") == "" and C.init_identity("/a/b/ckpt.pt") == "b/ckpt.pt"
+    assert "init" not in C.hashed_view(C.load_config(ft))                         # from scratch: hash unchanged
+
+
+@pytest.mark.parametrize("arch", ["multilevel", "transformer"])
+@pytest.mark.parametrize("over", [["ssl.enabled=true", "data.task=none", "data.dense=[]", "model.heads=[tissue]"],
+                                  ["init.checkpoint=/x/runs/ssl-mae-v2/checkpoints/ckpt-0010000.pt"],
+                                  ["init.freeze=[enc]"]])
+def test_ssl_and_init_refuse_the_scale_adaptive_candidates(monkeypatch, arch, over):
+    """#14's objectives and body loading work on #12's U-Net only (review of PR #64, item 5; of PR #50, item 4)."""
+    monkeypatch.setenv("HWSEG_WORK", "/x")
+    cfg = ROOT / "train" / "configs" / ("unet_multilevel.yaml" if arch == "multilevel" else "unet_transformer.yaml")
+    C.load_config(cfg)                                                             # the candidate itself is valid
+    with pytest.raises(C.ConfigError, match="model.arch=unet"):
+        C.load_config(cfg, over)
 
 
 def test_init_and_label_subset_config_refuse_other_models_and_scalars():
