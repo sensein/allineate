@@ -26,6 +26,14 @@ let r = await load({ model: expId, auto: true });
 check(`experimental link (${expId}) keeps its model and turns on the toggle`, r.model === expId && r.exp && !r.notice && r.auto, JSON.stringify(r));
 r = await load({ model: retId, auto: true });
 check(`retired link (${retId}) keeps its model, labelled, with a notice and no auto re-run`, r.model === retId && /\[retired\]/.test(r.label) && /retired/.test(r.notice) && !r.auto, JSON.stringify(r));
+{   // a project file or a second link naming the same retired model: the menu still lists it once
+  const page = await browser.newPage(); await page.goto(link({ model: retId })); await page.waitForFunction(() => !!window.__shell, null, { timeout: 60000 });
+  const n = await page.evaluate((id) => { const ui = { sub: 'MITU01', stain: 'YO', sample: '90', model: id };
+    window.__shell.restore({ ui }); window.__shell.restore({ ui });                        // applyUi runs before restore's first await
+    return { options: [...document.getElementById('model').options].filter((o) => o.value === id).length, model: document.getElementById('model').value }; }, retId);
+  await page.close();
+  check(`retired model restored three times (link, then two loads): listed once and kept (${retId})`, n.options === 1 && n.model === retId, JSON.stringify(n));
+}
 r = await load({ model: 'no_such_model' });
 check('unknown model: visible notice', /unknown model/.test(r.notice) && !r.auto, JSON.stringify(r));
 r = await load({});

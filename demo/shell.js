@@ -5,6 +5,7 @@ import { ngState, ngStateVirtual } from './ng-state.js';
 import { banner } from './banner.js';
 import { loadRegistry, menuEntries } from './registry.js';
 import { installProject } from './project-ui.js';
+import { shownText } from './project.js';
 
 const $ = (id) => document.getElementById(id);
 const assets = await (await fetch('assets.json')).json();
@@ -208,8 +209,8 @@ let askedPy = new Set();
 setInterval(() => {                                                              // a link carrying Python code: show it and ask before anything runs
   const h = hook(); if (!h || !h.pendingPy) return;
   for (const p of [...h.pendingPy]) { if (askedPy.has(p.id)) continue; askedPy.add(p.id);
-    $('pypanel').open = true; $('pycode').value = p.code; $('pyout').textContent = `This view (a link or a project file) carries Python code for the layer "${p.name}". It has not been run. Read it above, then approve or ignore.`;
-    if (window.confirm(`This view (a link or a project file) contains Python code that builds the segmentation layer "${p.name}".\n\nIt would run in your browser (it can read the page and fetch from the network). Only run code you trust.\n\n${p.code.slice(0, 1200)}${p.code.length > 1200 ? '\n...' : ''}\n\nRun it?`)) h.approvePy(p.id); }
+    $('pypanel').open = true; $('pycode').value = p.code; $('pyout').textContent = `This view (a link or a project file) carries Python code for the layer "${shownText(String(p.name))}". It has not been run. Read it above, then approve or ignore.`;
+    if (window.confirm(`This view (a link or a project file) contains Python code that builds the segmentation layer "${shownText(String(p.name))}".\n\nIt would run in your browser (it can read the page and fetch from the network). Only run code you trust.\n\n${p.code.slice(0, 1200)}${p.code.length > 1200 ? '\n...' : ''}\n\nRun it?`)) h.approvePy(p.id); }
 }, 1500);
 
 // deep link: #s=<shared view>, ?stain=YO&sample=90  (or #id=<zarr id>); a project file (demo/project-ui.js) is restored the same way
@@ -231,8 +232,9 @@ function applyUi(ui, pick = {}) {
   if (ui.seams !== undefined) $('seams').checked = !!ui.seams;
   let notice = '';
   if (ui.model && linkModel && linkModel.status === 'retired') {           // keep the link's model, labelled, and do not re-run it automatically
-    MODELS.splice(MODELS.length - 1, 0, { key: linkModel.id, label: linkModel.label + ' [retired]', stains: linkModel.input.stains, note: linkModel.status_reason, ref: !!(linkModel.menu && linkModel.menu.ref), diam: !!(linkModel.menu && linkModel.menu.diam), status: 'retired' });
-    $('model').add(new Option(linkModel.label + ' [retired]', linkModel.id), $('model').options.length - 1);
+    if (!MODELS.some((m) => m.key === linkModel.id))                        // once, however many links or project files name it
+      MODELS.splice(MODELS.length - 1, 0, { key: linkModel.id, label: linkModel.label + ' [retired]', stains: linkModel.input.stains, note: linkModel.status_reason, ref: !!(linkModel.menu && linkModel.menu.ref), diam: !!(linkModel.menu && linkModel.menu.diam), status: 'retired' });
+    if (![...$('model').options].some((o) => o.value === linkModel.id)) $('model').add(new Option(linkModel.label + ' [retired]', linkModel.id), $('model').options.length - 1);
     notice = `This link uses the retired model "${linkModel.label}" (${linkModel.status_reason}). It is kept for this link only and is not re-run automatically.`;
   }
   if (ui.model !== undefined && [...$('model').options].some((o) => o.value === ui.model && !o.disabled)) $('model').value = ui.model;
