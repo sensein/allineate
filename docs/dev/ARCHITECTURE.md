@@ -190,7 +190,7 @@ models with their real weights are checked by `demo/test/nd_bridge_test.mjs`, wh
 
 GitHub Pages cannot set response headers, so the pages protect themselves in three layers (issue #71, security review M5).
 The policies are built in one place, `packages/core/src/csp.ts` (generated into `demo/csp.js` for the pages and
-`scripts/inject_csp.mjs`, and into the classic script `demo/sw-csp.js` for the service worker):
+`scripts/inject_csp.mjs`; the service worker's source, `packages/core/src/sw.ts`, imports it, so `demo/sw.js` carries it):
 
 | | shell (`index.html`) | Neuroglancer page (`ng/index.html`) | worker scripts |
 | --- | --- | --- | --- |
@@ -216,8 +216,10 @@ the exception, the Neuroglancer build has to stop generating code from strings (
    `X-Content-Type-Options: nosniff` to the two documents, and the worker policy and `nosniff` to worker scripts
    (`headersFor`, `withHeaders`). A service worker only sees requests from pages it controls: not the first visit, not a
    hard reload (Shift+Reload), and not a page of ours framed by another site before the worker was registered in that
-   site's storage partition (browsers partition service workers of third-party frames by the top-level site). Other files
-   in `ng/` (Neuroglancer's `bossauth.html` and `google_oauth2_redirect.html`) get neither layer.
+   site's storage partition (browsers partition service workers of third-party frames by the top-level site). So against
+   a site that frames ours on purpose, `frame-ancestors` does little: the first framed load has no headers, and the
+   framing site decides when that is. The frame check below is the real protection. Other files in `ng/` (Neuroglancer's
+   `bossauth.html` and `google_oauth2_redirect.html`) get neither layer.
 3. **A frame check in script.** `crossOriginFramed()` (`location.ancestorOrigins`, else a comparison with `top`): when a
    page of another origin frames the shell or the Neuroglancer page, the shell warns and does not offer the Python code of
    a link for approval, and `approvePy` in `ng-hook.js` refuses it, so a framing page cannot click it into running. The
@@ -228,13 +230,31 @@ send data away in a URL it navigates to), WebRTC, or every side channel, so it i
 from a link runs in the page with the page's policy; its own sandbox is separate work (#66). `'unsafe-inline'` for styles
 stays because the shell's `<style>` block and Neuroglancer set inline styles.
 
+**Open choice: where the Python sandbox frame goes (#66, design in #84).** The sandbox design runs code from a link in an
+opaque-origin frame, `sandbox/py.html`. The Neuroglancer page's policy above has `default-src 'none'` and no `frame-src`,
+so it refuses that frame; the shell's policy has `frame-src 'self'`, which admits it. There are two ways, and the maintainer
+has to pick one before step 1 of #66 starts:
+
+- (a) The frame lives in the Neuroglancer page, next to the viewer and the data it reads, as Python does today. `NG` in
+  `csp.ts` then gets a `frame-src`. CSP cannot name a path relative to the page, so it is either `'self'` (any page of the
+  origin; on a shared origin such as a custom domain, also the other sites served there) or the deployed host with the
+  path, `https://<host>/<base>/sandbox/py.html`, written into the policy when the site is assembled.
+- (b) The frame lives in the shell, whose `frame-src 'self'` already admits it: no policy change, but the shell has to
+  relay every request and reply between the Neuroglancer page and the sandbox (two frames apart), and the sandbox no
+  longer sits next to the viewer.
+
+Until then the policies stay as above: the Neuroglancer page admits no frame.
+
 Tests: `packages/core/test/csp.test.ts` (the policies, the `<meta>` elements, which responses get which headers, the frame
-check, the generated builds); `demo/test/csp_watch.mjs`, used by the end-to-end tests, collects every
-`securitypolicyviolation` (documents, frames, workers) and the browser's console messages, and the tests fail on any;
+check, and the generated `demo/sw.js` run against a fake worker scope); `demo/test/csp_watch.mjs`, used by the end-to-end
+tests, collects every `securitypolicyviolation` (documents, frames, workers) and the browser's console messages, and the
+tests fail on any;
 `demo/test/csp_test.mjs` checks the headers on a repeat visit, that injected or remote scripts and requests to other hosts
 are refused, that a same-site page of another origin cannot frame the shell, and that a page of another site framing it
-gets the warning and cannot make a link's code run. Playwright's `waitForFunction` evaluates its predicate with `eval` in the
-page, which the policy refuses; `csp_watch.mjs` replaces it with a poller built on `evaluateHandle`.
+gets the warning and cannot make a link's code run. That framing check uses a page on another port of `localhost`, which is
+the same site, so the partitioned case above (a cross-site framer, whose first load has no headers) is not exercised.
+Playwright's `waitForFunction` evaluates its predicate with `eval` in the page, which the policy refuses; `csp_watch.mjs`
+replaces it with a poller built on `evaluateHandle`.
 
 ## Dev loop
 
