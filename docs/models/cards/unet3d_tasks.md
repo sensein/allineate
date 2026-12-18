@@ -110,16 +110,16 @@ was not exported. One earlier submission was refused by the allocation guard (an
 submissions were cancelled before they started (the branch was rebased; a 300-step run became redundant).
 
 **Code of the runs.** `unet3d-tasks-a100` recorded commit `d6fa058` in `run.json` (it started at `4b5ac20`; the commit
-after it changed only `scripts/task_heads_figures.py`, and the trainer reads the commit after computing the
-targets); `unet3d-tasks-rtx-12k` recorded `04e2fc6` (the same code plus the ONNX metadata). Both are commits of this
-branch from before later rebases, so a clone cannot check them out: GitHub still holds `04e2fc6` as an unreachable
-commit, and `d6fa058` was never pushed. Each run record therefore carries its code: `code.patch`, the diff over
-`src`, `train` and `scripts` from the run commit's merge base with main (`ce8bf3e`), and `CODE.json`, the git tree
-ids of those paths at the run commit. `python scripts/run_code.py check docs/models/runs/unet3d-tasks-a100
-docs/models/runs/unet3d-tasks-rtx-12k` rebuilds both in a temporary worktree and compares the tree ids; both match.
-This branch's code differs from the runs' code: #13's candidates and #14's pretraining underneath, the ONNX
-upsampling graph and metadata, spelling, and evaluation that passes the context to candidate (a). The rules and
-their parameters are the same; the runs were not repeated with this branch's code.
+after it changed only `scripts/task_heads_figures.py`, and the trainer reads the commit after computing the targets);
+`unet3d-tasks-rtx-12k` recorded `04e2fc6` (the same training code; the ONNX metadata, the figure script and spelling in
+comments differ). Both are commits of this branch from before later rebases, so a clone cannot check them out: GitHub
+still holds `04e2fc6` as an unreachable commit, and `d6fa058` was never pushed. Each run record therefore carries its
+code: `code.patch`, the diff over `src`, `train` and `scripts` from the run commit's merge base with main (`ce8bf3e`),
+and `CODE.json`, the git tree ids of those paths at the run commit. `python scripts/run_code.py check
+docs/models/runs/unet3d-tasks-a100 docs/models/runs/unet3d-tasks-rtx-12k` rebuilds both in a temporary worktree and
+compares the tree ids; both match. This branch's code differs from the runs' code: #13's candidates and #14's
+pretraining underneath, the ONNX upsampling graph and metadata, spelling, and evaluation that passes the context to
+candidate (a). The rules and their parameters are the same; the runs were not repeated with this branch's code.
 
 The job is CPU-bound: the vessel filter (about 1 s per LEC/CD31 view) and the context resampling run in the main
 process before the workers fork, and evaluation recomputes every held-out view's targets.
