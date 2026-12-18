@@ -2,9 +2,9 @@
 // arrives for the cache), and the stuck-worker guard (a worker busy with a cancelled tile past the grace time is replaced
 // and the requests that were not cancelled move to the new one).
 import { describe, expect, it } from 'vitest';
-import { WorkerClient, type WorkerLike } from '../src/client.js';
+import { DEFAULT_GRACE_MS, WorkerClient, type WorkerLike } from '../src/client.js';
 import { ByteLru, CancelledError, cancel, describeJob, isCancelled, runJob, type TileOutput } from '../src/index.js';
-import type { WorkerReply, WorkerRequest } from '../src/protocol.js';
+import { replyProblem, requestProblem, type WorkerReply, type WorkerRequest } from '../src/protocol.js';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -153,5 +153,135 @@ describe('WorkerClient', () => {
     w.onerror?.({ message: 'script error' });
     await expect(q).rejects.toThrow(/runtime worker failed: script error/);
     await expect(c2.request({ type: 'init' }, { signal: ctrl.signal })).rejects.toBeInstanceOf(CancelledError);
+  });
+});
+
+const tileReq = (backend: string, i = 0) => ({
+  type: 'tile' as const,
+  prep: {} as never,
+  job: { ...job(), backend },
+  tile: {
+    index: i,
+    row: 0,
+    col: 0,
+    core: [0, 2, 0, 2] as [number, number, number, number],
+    read: [0, 2, 0, 2] as [number, number, number, number],
+    priority: 0,
+  },
+});
+
+/** abort listeners currently attached to a signal (add minus remove, by listener) */
+function listenerCount(signal: AbortSignal): () => number {
+  const live = new Set<unknown>();
+  const add = signal.addEventListener.bind(signal);
+  const remove = signal.removeEventListener.bind(signal);
+  signal.addEventListener = ((t: string, l: EventListenerOrEventListenerObject, o?: AddEventListenerOptions) => {
+    live.add(l);
+    add(t, l, o);
+  }) as typeof signal.addEventListener;
+  signal.removeEventListener = ((t: string, l: EventListenerOrEventListenerObject, o?: EventListenerOptions) => {
+    live.delete(l);
+    remove(t, l, o);
+  }) as typeof signal.removeEventListener;
+  return () => live.size;
+}
+
+describe('WorkerClient: review fixes (#51)', () => {
+  it('a long-lived job signal keeps no abort listener per settled request', async () => {
+    const c = new WorkerClient(() => new FakeWorker(1));
+    const ctrl = new AbortController();
+    const live = listenerCount(ctrl.signal);
+    for (let i = 0; i < 20; i++) await c.request(tileReq('webgpu-hier', i), { signal: ctrl.signal });
+    expect(live()).toBe(0);
+    const r = await runJob(job(), c.backend('webgpu-hier'), { signal: ctrl.signal });
+    expect(r.nTiles).toBe(4);
+    expect(live()).toBe(0);
+    // a pending request keeps its listener until it settles
+    const p = c.request(tileReq('webgpu-hier'), { signal: ctrl.signal });
+    expect(live()).toBe(1);
+    await p;
+    expect(live()).toBe(0);
+  });
+
+  it('a reply of an unknown type fails its request instead of leaving it waiting', async () => {
+    const w = new FakeWorker(1);
+    const c = new WorkerClient(() => w);
+    w.postMessage = (m: WorkerRequest) => {
+      setTimeout(() => w.onmessage?.({ data: { id: m.id, type: 'done', value: 1 } as unknown as WorkerReply }), 0);
+    };
+    await expect(c.request({ type: 'init' })).rejects.toThrow(/bad reply: unknown reply type "done"/);
+    expect(c.inFlight).toBe(0);
+    w.postMessage = (m: WorkerRequest) => {
+      setTimeout(() => w.onmessage?.({ data: { id: m.id, type: 'error' } as unknown as WorkerReply }), 0);
+    };
+    await expect(c.request({ type: 'init' })).rejects.toThrow(/'error' without a message/);
+  });
+
+  it('a cancelled prepare never replaces the worker; a slow backend gets a longer grace than the program backends', async () => {
+    expect(DEFAULT_GRACE_MS['webgpu-hier']).toBe(1500);
+    const c = new WorkerClient(() => new FakeWorker(10));
+    expect(c.graceFor({ type: 'prepare', job: job() })).toBeNull();
+    expect(c.graceFor(tileReq('webgpu-program'))).toBe(1500);
+    expect(c.graceFor(tileReq('onnxruntime-web'))).toBe(30000);
+    expect(c.graceFor(tileReq('onnx'))).toBe(30000); // a backend the table does not name: the default
+    expect(c.graceFor({ type: 'exposure', src: { ids: ['x'] }, level: 0, zl: 0, box: [0, 1, 0, 1] })).toBe(1500);
+    expect(new WorkerClient(() => new FakeWorker(1), 20).graceFor(tileReq('onnx'))).toBe(20);
+    // a worker that never answers a prepare: cancelling it leaves the worker alone (its session work is kept)
+    const workers: FakeWorker[] = [];
+    const quiet = new WorkerClient(
+      () => {
+        const w = new FakeWorker(10);
+        const post = w.postMessage.bind(w);
+        w.postMessage = (m: WorkerRequest) => (m.type === 'prepare' ? void w.seen.push(m) : post(m));
+        workers.push(w);
+        return w;
+      },
+      { default: 30 },
+    );
+    const ctrl = new AbortController();
+    const prep = quiet.request({ type: 'prepare', job: job() }, { signal: ctrl.signal });
+    prep.catch(() => {});
+    cancel(ctrl, 'the view moved');
+    await sleep(100);
+    expect(workers).toHaveLength(1);
+    expect(quiet.stats).toMatchObject({ cancelled: 1, terminated: 0 });
+    // ... while a cancelled tile of the same backend table is replaced after its grace
+    const ctrl2 = new AbortController();
+    const stuck = new WorkerClient(
+      () => {
+        const w = new FakeWorker(workers.length > 1 ? 5 : 1000);
+        workers.push(w);
+        return w;
+      },
+      { default: 30 },
+    );
+    const t = stuck.request(tileReq('onnx'), { signal: ctrl2.signal });
+    t.catch(() => {});
+    cancel(ctrl2, 'superseded');
+    await sleep(100);
+    expect(stuck.stats).toMatchObject({ terminated: 1 });
+  });
+});
+
+describe('protocol checks', () => {
+  it('names what is wrong with a request or a reply', () => {
+    expect(requestProblem({ id: 1, type: 'init' })).toBeNull();
+    expect(requestProblem({ id: 2, type: 'tile', prep: {}, job: {}, tile: {} })).toBeNull();
+    expect(requestProblem({ id: 3, type: 'cancel', target: 2, reason: 'x' })).toBeNull();
+    expect(requestProblem({ id: 4, type: 'exposure', src: {}, level: 0, zl: 1, box: [0, 1, 0, 1] })).toBeNull();
+    expect(requestProblem(null)).toMatch(/not an object/);
+    expect(requestProblem({ type: 'init' })).toMatch(/no numeric id/);
+    expect(requestProblem({ id: 1.5, type: 'init' })).toMatch(/no numeric id/);
+    expect(requestProblem({ id: 1, type: 'run' })).toBe('unknown request type "run"');
+    expect(requestProblem({ id: 1, type: 'tile', job: {} })).toMatch(/needs prep, job and tile/);
+    expect(requestProblem({ id: 1, type: 'prepare' })).toMatch(/needs a job/);
+    expect(requestProblem({ id: 1, type: 'exposure', src: {}, level: '0', zl: 1, box: [] })).toMatch(/needs src, level/);
+    expect(requestProblem({ id: 1, type: 'cancel' })).toMatch(/needs a target/);
+    expect(replyProblem({ id: 1, type: 'ok', value: undefined })).toBeNull();
+    expect(replyProblem({ id: 1, type: 'say', text: 'x' })).toBeNull();
+    expect(replyProblem({ id: 1, type: 'ok' })).toMatch(/without a value/);
+    expect(replyProblem({ id: 1, type: 'say' })).toMatch(/without text/);
+    expect(replyProblem({ type: 'ok', value: 1 })).toMatch(/no numeric id/);
+    expect(replyProblem([1])).toMatch(/not an object/);
   });
 });
