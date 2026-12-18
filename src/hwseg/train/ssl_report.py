@@ -6,6 +6,11 @@
     python -m hwseg.train.ssl_report summary RUN_DIR [...] --json OUT.json --figure OUT.png --markdown OUT.md
         one row per (run, held-out split) from eval.json and eval_groups.json, the label-efficiency figure and
         tables (sweep, transfer to unlabeled stains or levels, frozen encoder)
+    python -m hwseg.train.ssl_report tables RUN_DIR [...] --doc docs/models/SSL-PRETRAINING.md [--check]
+        rewrite (or, with --check, compare) the doc's SWEEP, TRANSFER and FROZEN tables, between their
+        <!-- NAME --> markers, from the runs; the run records in docs/models/runs/ssl-* are enough:
+
+        python -m hwseg.train.ssl_report tables docs/models/runs/ssl-ft-* --doc docs/models/SSL-PRETRAINING.md --check
 
 Every number is agreement with rule-made weak labels (source program) or self-consistency. No human labels exist:
 **nothing here is accuracy** (docs/labels/DECISION-pseudo-labels.md)."""
@@ -88,7 +93,9 @@ def groups(rdir, device=None, log=print):
     net = MD.build(cfg, len(D.TISSUES)).to(device)
     net.load_state_dict(st["model"])
     net.eval()
-    rep = {"step": int(st["step"]), "checkpoint": ck.name, "note": NOTE, "splits": {}}
+    from .loop import _git
+    rep = {"step": int(st["step"]), "checkpoint": ck.name, "code_commit": _git("rev-parse", "HEAD"),
+           "code_tree": _git("rev-parse", "HEAD:src"), "note": NOTE, "splits": {}}
     for which in cfg["data"]["eval_splits"]:
         rep["splits"][which] = group_report(net, D.build(cfg, which), device, amp)
         log(f"{rdir.name} {which}: " + json.dumps({k: v["tissue_dice"] for k, v in rep["splits"][which]["by_stain"].items()}))
@@ -253,11 +260,13 @@ def transfer(rows):
     return out
 
 
-def markdown(rows):
-    """Markdown tables of the summary: the label-efficiency sweep (mean over runs with other label or training seeds,
-    held-out subject / slab), the transfer runs (labels from some stains or levels only) and the frozen-encoder runs."""
+METRICS = ("tissue_dice", "nuclei_dice", "nuclei_instance_f1")
+
+
+def sweep_table(rows):
+    """The label-efficiency sweep: mean over runs with other label or training seeds, held-out subject / slab."""
     out = []
-    metrics = ("tissue_dice", "nuclei_dice", "nuclei_instance_f1")
+    metrics = METRICS
     sweep = _sweep(rows)
     if sweep:
         out += [("| labeled views | init | runs | tissue Dice | nuclei Dice | nuclei instance F1 | contrast: tissue Dice "
@@ -270,7 +279,12 @@ def markdown(rows):
             n = int(np.mean([r["n_labelled_views"] for r in g]))
             out.append(f"| {n} ({f:.0%}) | {INITS.get(init, init)} | {len({_seeds(r) for r in g})} | "
                        + " | ".join(cells) + " |")
-    out += transfer(rows)
+    return out
+
+
+def frozen_table(rows):
+    """Encoder frozen after initialization: held-out subject / slab."""
+    out, metrics = [], METRICS
     frozen = [r for r in rows if r.get("frozen")]
     if frozen:
         out += ["", "| labeled views | init, frozen part | tissue Dice | nuclei Dice | nuclei instance F1 |",
@@ -282,17 +296,41 @@ def markdown(rows):
             n = int(np.mean([r["n_labelled_views"] for r in g]))
             out.append(f"| {n} ({f:.0%}) | {INITS.get(init, init)}, {'+'.join(part)} frozen | "
                        + " | ".join(_split_mean(g, m) for m in metrics) + " |")
-    return "\n".join(out)
+    return out
+
+
+def markdown(rows):
+    """Markdown tables of the summary: the label-efficiency sweep, the transfer runs (labels from some stains or
+    levels only) and the frozen-encoder runs."""
+    return "\n".join(sweep_table(rows) + transfer(rows) + frozen_table(rows))
+
+
+TABLES = {"SWEEP": sweep_table, "TRANSFER": transfer, "FROZEN": frozen_table}
+
+
+def sync_doc(text, rows):
+    """``text`` with every <!-- NAME --> ... <!-- /NAME --> block of ``TABLES`` replaced by the table made from
+    ``rows`` (leading blank lines dropped); a marker pair that is missing is an error."""
+    import re
+    for name, fn in TABLES.items():
+        pat = re.compile(rf"(<!-- {name} -->\n)(.*?)(<!-- /{name} -->)", re.S)
+        if not pat.search(text):
+            raise ValueError(f"no <!-- {name} --> ... <!-- /{name} --> block")
+        body = "\n".join(fn(rows)).strip("\n") + "\n"
+        text = pat.sub(lambda m: m.group(1) + body + m.group(3), text, count=1)
+    return text
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m hwseg.train.ssl_report", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=["groups", "summary"])
+    ap.add_argument("command", choices=["groups", "summary", "tables"])
     ap.add_argument("runs", nargs="+")
     ap.add_argument("--json", help="summary: write the rows here")
     ap.add_argument("--figure", help="summary: write the label-efficiency figure here (PNG)")
     ap.add_argument("--markdown", help="summary: write markdown tables here")
+    ap.add_argument("--doc", help="tables: the result page whose marked tables are rewritten (or checked)")
+    ap.add_argument("--check", action="store_true", help="tables: exit 1 if the doc's tables differ from the runs'")
     a = ap.parse_args(argv)
     if a.command == "groups":
         for r in a.runs:
@@ -302,6 +340,17 @@ def main(argv=None):
                 print(f"{r}: not finished, skipped", file=sys.stderr)
         return 0
     rows = [row for r in a.runs if (Path(r) / "eval.json").exists() for row in rows_of(r)]
+    if a.command == "tables":
+        if not a.doc:
+            ap.error("tables needs --doc")
+        old = Path(a.doc).read_text()
+        new = sync_doc(old, rows)
+        if a.check:
+            print(f"{a.doc}: tables {'match' if new == old else 'DIFFER from'} the {len(rows)} rows of the runs")
+            return 0 if new == old else 1
+        Path(a.doc).write_text(new)
+        print(f"{a.doc}: tables rewritten from {len(rows)} rows")
+        return 0
     if a.json:
         Path(a.json).write_text(json.dumps({"note": NOTE, "rows": rows}, indent=1))
     if a.figure:
