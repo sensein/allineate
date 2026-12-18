@@ -95,9 +95,15 @@ Rules the core keeps:
   site and this page's token (`hashWithPageToken`): a shared link made in another tab, on another host or before tokens
   existed (`virtual/<slab|seg>/...`) then asks for its volumes from the page that opened it, from the first request on;
   the hook does the same for the restored layer list (`withPageToken`). Neuroglancer fetches from its chunk worker, so
-  the service worker cannot tell which tab asked, and does not need to: it asks the Neuroglancer pages whether they can
-  serve the volume and counts only the reply of the page whose token the URL names (`mine`); if that page cannot serve
-  it (not in its layers), the request answers 404 at once. The owner is remembered per token, volume id and stamp (a new
+  the service worker cannot tell which tab asked, and does not need to: each Neuroglancer page tells the worker its own
+  token (`hw-register` when it starts, sent only to a worker whose script is this site's `sw.js`), and the worker binds
+  the token to the sending window (`event.source.id`). Only windows under `<scope>ng/` (this site's Neuroglancer pages)
+  can bind a token, and a token stays with the first window that bound it while that window is open. Claims and requests
+  for a token go to its window only: a token is never sent to another window, and no other window's "mine" counts. A
+  worker that Chrome stopped and restarted has no bindings; it then asks the `<scope>ng/` windows without one for theirs
+  (`hw-who`, which carries no token). The window URL is not the secret (a same-origin page can change its own path with
+  `history.pushState`); the token is, and it leaves the page only to its own worker. If the token's page cannot serve
+  the volume (not in its layers), the request answers 404 at once. The owner is remembered per token, volume id and stamp (a new
   stamp is claimed again). A link's Python layer waits in the tab that opened it: approving the code there computes it
   there, and no other tab is asked to run it or serves it. Two tabs painting the same tracing document each serve their
   own labels, and a tab that opened a link to an older revision rebuilds it. The worker sends the claim a page was picked
@@ -119,7 +125,8 @@ Rules the core keeps:
   gets no claims and no data. The worker gives up on a page after 290 s (Chrome stops a service worker fetch after
   5 min) and keeps at most 512 requests waiting (503 beyond). Replies carry `x-content-type-options: nosniff`. Tests:
   `router.test.ts`, `volumes.test.ts`, `host.test.ts`; e2e `demo/test/sw_routing_test.mjs` (two tabs, refused URLs,
-  another origin, messages from another worker of the origin, a Python link asking only in the tab that opened it).
+  another origin, messages from another worker of the origin, a hostile window under another `/ng/` path that answers
+  every claim "mine" and forges chunks, a worker restart, a Python link asking only in the tab that opened it).
 - **Errors are responses, never bytes.** A failed request answers 4xx/5xx with the message as text (400: the URL names
   no page token; 403: a link carrying Python code waits for approval; 404: unknown volume or chunk, or the page that
   opened the volume cannot serve it; 500: the computation failed; 502: a reply of the wrong size or type; 503: no open
@@ -154,7 +161,8 @@ export. `zarr.js` and `blosc.js` have not moved.
 
 - **Neuroglancer**: `scripts/build_neuroglancer.sh` builds the pinned commit (`NG_COMMIT`, CI caches `build/ng-dist` by it);
   `scripts/assemble_pages.sh` copies `demo/` and injects `<script type="module" src="../ng-hook.js">` into `ng/index.html`
-  (and, since #73, `<script src="../ng-token.js">` at the start of its head).
+  (and, since #73, `<script src="../ng-token.js">` right after its opening `<head ...>` tag; `scripts/inject_ng_scripts.py`
+  finds the tag with an HTML parser and fails the assembly if there is none).
 - **Service worker**: `demo/sw.js` (generated from `core/src/sw.ts`) is served from the site root and answers
   `virtual/<token>/...` requests by asking the Neuroglancer page with that token; its scope is unchanged. Old shared
   `virtual/seg/<b64>` links are pointed at the opening page's token when they load (#73).
