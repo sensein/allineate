@@ -56,6 +56,24 @@ Hosting them means copying `unet3d.onnx` and `unet3d.fp16.onnx` (from the #12 ru
 location and, if it is not the site, pointing the default `weightsBase` there. Other options: `?precision=fp16` (half the
 download), `?ortep=webgpu|wasm` (force a provider).
 
+### Which run: a100pre, not the card's inlog (open decision)
+
+The registry entries list the files of #12's run `unet3d-a100pre` (first recipe, `train/configs/unet_baseline_v1.yaml`;
+sha256 `214d2ad8...` fp32, `8476216c...` fp16). The #12 model card (`docs/models/cards/unet3d_baseline.md`) describes
+`unet3d-inlog` (second recipe, `unet_baseline.yaml`; `6d5618c8...` fp32, `22868197...` fp16). Why a100pre stays for now:
+
+- **Same input.** Both runs take `(log(I+1) - m) / s` with the acquisition's tissue median `m` and robust scale `s`
+  (`hwseg.train.datasets` normalizes every sample with `norm: acquisition` in both recipes, and both exports carry the
+  same `hwseg.norm` metadata). The second recipe's "log units" are the units of the intensity augmentation during
+  training (`data.intensity_units: log`), not of the input. So the browser normalization above is right for either run;
+  it is not why a100pre was chosen.
+- **What was tested.** The PyTorch references, the browser parity table and the benchmarks on this page were all run on
+  the a100pre files. None has been run on the inlog files.
+
+Switching to inlog means: the inlog files' names, sizes and sha256 in both entries, the references again
+(`scripts/onnx_parity_golden.py <runs>/unet3d-inlog ...`), the parity test and the benchmarks again, and this page's
+tables. Whether and when to switch is a maintainer decision; both entries say so in their limits.
+
 ## ONNX Runtime Web: vendored and checked
 
 `onnxruntime-web` 1.31.1 is an npm dependency pinned by `package-lock.json`. `scripts/assemble_pages.sh` copies its two
@@ -118,7 +136,16 @@ Chromium 131.0.6778.33. Files: `bench/onnx_parity_l40s.json`, `bench/onnx_parity
 | decoder alone (PyTorch outputs) | | | | | identical to hwseg (434, 706, 227, 55) | |
 
 The test's pass limits are fp32: max |difference| <= 2e-3, agreement >= 0.9999, at least 99% of objects matched and counts
-within 2%; fp16: 1e-2, 0.9995, 98%, 3%. The WASM provider differs from PyTorch more than WebGPU does (ONNX Runtime's CPU
+within 2%; fp16: 1e-2, 0.9995, 98%, 3%.
+
+**Not run in CI.** CI runs neither this test nor `runtime_test.mjs` with `PARTS=onnx`: both need the weights and the
+PyTorch references, and the weights are not hosted. The test is listed as manual in `demo/test/slurm-only.txt`. What CI
+does run for this backend is `packages/runtime/test/onnx.test.ts`: a tiny synthetic network (one convolution and a
+sigmoid) on ONNX Runtime's node build, compared with the same network computed in the test. That checks the runtime's
+plumbing (weights check, normalization, padding, blending, decoding, fp16), not agreement with PyTorch on the real
+weights. So the agreement in the table above holds for the run it records and is checked again only when someone reruns
+the test by hand (commands below). Running it in CI needs hosted weights (a maintainer decision) and the references (a
+few MB, from `scripts/onnx_parity_golden.py`). The WASM provider differs from PyTorch more than WebGPU does (ONNX Runtime's CPU
 kernels in Python differ by about 1e-4 on the same patches); either is far below what changes a label. The WASM results
 were the same on the Intel and the AMD node, to the last digit of every statistic.
 
@@ -190,6 +217,9 @@ build in CI.
 ## Not done / open
 
 - Hosting the weights (and confirming their license): maintainers.
+- Which run the entries ship: `unet3d-a100pre` (tested here) or the card's `unet3d-inlog`: maintainers (see
+  [Which run](#which-run-a100pre-not-the-cards-inlog-open-decision)).
+- The PyTorch parity test is not in CI (it needs the hosted weights); it is rerun by hand only.
 - Gates: the entries stay experimental until the acceptance gates run on them; labels are weak (see the #12 card).
 - Lower-end and integrated GPUs, laptops and other browsers are not measured; fp16 on WebGPU with `shader-f16` is not
   measured (no such adapter here).
