@@ -46,9 +46,17 @@ OUTPUTS.update({"vessels": "vessels_prob", "tissue_sulci": "tissue_sulci_prob", 
 ORDER = ("tissue", "nuclei", "vessels", "tissue_sulci", "cortex_wm", "depth", "cls")
 
 
+# Finest in-plane voxel (um) at which the depth and cortex/white-matter heads are valid: bank levels 4-6 of the 4x data
+# (36.6-164 um); at levels 0-3 (2.3-20.5 um) depth is no better than a constant and cortex vs white matter fails on the
+# held-out subject (docs/models/cards/unet3d_tasks.md, failure cases 2-3). Review of PR #60, follow-up 3.
+REGION_MIN_VOXEL_UM = 30.0
+
+
 def task_metadata(heads, d):
     """ONNX metadata for the issue #17 task heads present in ``heads`` (``d``: the run's data config)."""
     out = {}
+    fine = (f"not valid at in-plane voxels under {REGION_MIN_VOXEL_UM:g} um (bank levels 0-3 of 4x data): a view "
+            "that fine does not show the pia and the white matter; take the value from slab context instead")
     if "vessels" in heads:
         out["hwseg.vessels_valid"] = (f"stains {','.join(d.get('vessel_stains', ()))}; in-plane voxel <= "
                                       f"{d.get('vessel_max_voxel_um')} um")
@@ -56,8 +64,12 @@ def task_metadata(heads, d):
         out["hwseg.tissue_sulci_classes"] = "exterior,sulcus_or_hole,tissue"
     if "cortex_wm" in heads:
         out["hwseg.wm_prob"] = "P(white matter) inside tissue; cortex is 1 - wm_prob"
+        out["hwseg.wm_prob_min_voxel_um"] = f"{REGION_MIN_VOXEL_UM:g}"
+        out["hwseg.wm_prob_valid"] = fine
     if "depth" in heads:
         out["hwseg.depth"] = "relative cortical depth inside cortex: 0 at the pia, 1 at the white matter (equidistant)"
+        out["hwseg.depth_min_voxel_um"] = f"{REGION_MIN_VOXEL_UM:g}"
+        out["hwseg.depth_valid"] = fine
     if set(heads) & {"tissue_sulci", "cortex_wm", "depth"}:
         out["hwseg.regions_valid"] = ("trained on slab-context rule targets of YO, NN, LEC slabs at least 15 mm across; "
                                       "draft, see docs/models/cards/unet3d_tasks.md")
@@ -508,7 +520,6 @@ def export_run(rdir, out=None, sizes=((16, 64, 64), (16, 128, 128)), opset=18, t
         meta["hwseg.context"] = (f"view {net.offset} pyramid levels coarser of the same center, same shape as x, "
                                  "normalized like x, zero outside it; present (batch, 1): 1 if that level exists and "
                                  "has data there, else 0 with context all zero (hwseg.train.datasets.BankViews.context_crop)")
-
     meta.update(task_metadata(net.heads, d))
     set_metadata(f32, meta)
     stripped = strip_provenance(f32)                      # issue #165: no build paths in published files
