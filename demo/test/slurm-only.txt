@@ -5,6 +5,7 @@
 nd_bridge   manual: the retired Neurodesk StarDist model through onnxruntime-web; downloads its weights from Hugging Face (the fetch fails in headless Chromium on ORCD with HTTP 405) and takes minutes on SwiftShader
 ng_auto     manual: pilot diagnostic of continuous mode with the retired regions model; prints, no verdict; needs ASSET (a zarr asset id)
 ng_bridge   manual: pilot diagnostic of the hook (MODEL, default the retired cells model); prints per-plane label counts, no verdict; needs ASSET
+onnx_parity manual: browser parity of the U-Net export (issue #15) with PyTorch; needs WEIGHTS and GOLDEN (the weights are not hosted, a maintainer decision), so CI cannot run it; scripts/run_onnx_browser.sh runs it on Slurm
 py_bridge   manual: pilot diagnostic of Python in the hook and of approving Python from a link; prints, no verdict; needs ASSET
 shell       manual: pilot diagnostic of the shell page (hier_regions on the slab, LEC model menu); prints, no verdict
 shell_link  manual: pilot diagnostic of a shared shell link opened in a second browser context; prints, no verdict

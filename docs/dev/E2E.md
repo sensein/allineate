@@ -71,9 +71,10 @@ without editing the script. Each test gets these variables, and the rest of the 
    and write `RESULT_JSON`, so a failure issue can name the failing checks.
 
 The tests listed as manual today are the pilot diagnostics (`ng_auto`, `ng_bridge`, `py_bridge`, `shell`, `shell_link`: they
-print results for a person to read) and `nd_bridge` (a retired Neurodesk model whose weights fetch from Hugging Face fails
-in headless Chromium on ORCD with HTTP 405). The reasons are in `demo/test/slurm-only.txt`. `ng_link`, whose pilot
-`viewer.html` was gone, was deleted with the pilot archive (#7).
+print results for a person to read), `nd_bridge` (a retired Neurodesk model whose weights fetch from Hugging Face fails
+in headless Chromium on ORCD with HTTP 405) and `onnx_parity` (the U-Net export against PyTorch, issue #15: it needs the
+weights, which are not hosted, and the PyTorch references). The reasons are in `demo/test/slurm-only.txt`. `ng_link`,
+whose pilot `viewer.html` was gone, was deleted with the pilot archive (#7).
 
 ## The nightly live check
 

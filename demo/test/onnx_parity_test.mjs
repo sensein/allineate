@@ -14,6 +14,12 @@
 // demo/, with ONNX Runtime Web from node_modules), GPU=hw|swiftshader|none, EPS=auto,wasm (auto: the backend's own choice;
 // webgpu / wasm: forced), PRECISIONS=fp32,fp16, ISOLATE=1 (cross-origin isolation: WASM threads), PATCHES=<names>,
 // OUT=<results JSON>, PORT. Thresholds: see LIMITS. Runs on Slurm: jobs in docs/dev/ONNX-BROWSER.md.
+// NOT RUN IN CI: it needs the weights and the PyTorch references, and the weights are not hosted (where to host them is a
+// maintainer decision). It is listed as manual in demo/test/slurm-only.txt; CI runs only onnx.test.ts, a tiny synthetic
+// network, which checks the runtime's plumbing but not agreement with PyTorch. Run it by hand (npm ci, Playwright's Chromium):
+//   PYTHONPATH=<checkout with hwseg.train>/src python scripts/onnx_parity_golden.py <runs>/unet3d-a100pre <golden dir>
+//   GOLDEN=<golden dir> WEIGHTS=<runs>/unet3d-a100pre/onnx node demo/test/onnx_parity_test.mjs
+// or on Slurm with scripts/run_onnx_browser.sh (hardware WebGPU and CPU nodes; docs/dev/ONNX-BROWSER.md).
 import { chromium } from 'playwright';
 import http from 'http';
 import fs from 'fs';
