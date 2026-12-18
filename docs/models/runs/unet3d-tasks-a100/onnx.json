@@ -42,7 +42,11 @@
   "hwseg.vessels_valid": "stains LEC,CD31; in-plane voxel <= 40.0 um",
   "hwseg.tissue_sulci_classes": "exterior,sulcus_or_hole,tissue",
   "hwseg.wm_prob": "P(white matter) inside tissue; cortex is 1 - wm_prob",
+  "hwseg.wm_prob_min_voxel_um": "30",
+  "hwseg.wm_prob_valid": "not valid at in-plane voxels under 30 um (bank levels 0-3 of 4x data): a view that fine does not show the pia and the white matter; take the value from slab context instead",
   "hwseg.depth": "relative cortical depth inside cortex: 0 at the pia, 1 at the white matter (equidistant)",
+  "hwseg.depth_min_voxel_um": "30",
+  "hwseg.depth_valid": "not valid at in-plane voxels under 30 um (bank levels 0-3 of 4x data): a view that fine does not show the pia and the white matter; take the value from slab context instead",
   "hwseg.regions_valid": "trained on slab-context rule targets of YO, NN, LEC slabs at least 15 mm across; draft, see docs/models/cards/unet3d_tasks.md"
  },
  "parity_tolerance": {
@@ -58,8 +62,8 @@
  "parity_inputs": "worst over the bank's public-sample middle planes (one per listed level, repeated along z, normalized as data.norm; acquisition norm uses the view median and the median acquisition scale 0.61) and one fixed random patch",
  "files": {
   "unet3d.onnx": {
-   "bytes": 22406685,
-   "sha256": "76040ff83175225a88b910fb05438921ac40f52ec4f57da22fd4cc78a8155bf7",
+   "bytes": 22402236,
+   "sha256": "614a20bf88dff3f04ce18393f0d60fca35c9361a77de322347fe23c7881988a8",
    "parity": {
     "16x64x64": {
      "tissue_prob": {
@@ -112,7 +116,7 @@
       "agreement_at_0.5": 1.0
      },
      "nuclei_dist": {
-      "max_abs_diff": 3.4570693969726562e-06,
+      "max_abs_diff": 3.5315752029418945e-06,
       "agreement_at_0.5": 1.0
      },
      "vessels_prob": {
@@ -150,7 +154,7 @@
      },
      "nuclei_prob": {
       "max_abs_diff": 0.0022054314613342285,
-      "agreement_at_0.5": 0.9999995231628418
+      "agreement_at_0.5": 1.0
      },
      "nuclei_dist": {
       "max_abs_diff": 0.0005545616149902344,
@@ -187,8 +191,8 @@
    }
   },
   "unet3d.fp16.onnx": {
-   "bytes": 11333990,
-   "sha256": "f2d0b18c5f57103aa1b7c93c2a3d3e86b5a5b3c231789c9aa036b6172664a5c1",
+   "bytes": 11329541,
+   "sha256": "1d739bab11edcdc4fda46a80a358bf26166e1f48ec95ada983cd55a4c4def4b5",
    "parity": {
     "16x64x64": {
      "tissue_prob": {
@@ -233,7 +237,7 @@
     },
     "16x128x128": {
      "tissue_prob": {
-      "max_abs_diff": 0.0022066831588745117,
+      "max_abs_diff": 0.0015087723731994629,
       "agreement_at_0.5": 0.9999771118164062
      },
      "nuclei_prob": {
@@ -249,16 +253,16 @@
       "agreement_at_0.5": 1.0
      },
      "tissue_sulci_prob": {
-      "max_abs_diff": 0.002033233642578125,
+      "max_abs_diff": 0.0020295679569244385,
       "agreement_at_0.5": 0.9999923706054688
      },
      "wm_prob": {
-      "max_abs_diff": 0.0007517337799072266,
+      "max_abs_diff": 0.0006389617919921875,
       "agreement_at_0.5": 0.9999542236328125
      },
      "depth": {
-      "max_abs_diff": 0.0003020763397216797,
-      "agreement_at_0.5": 0.9999885559082031
+      "max_abs_diff": 0.00024020671844482422,
+      "agreement_at_0.5": 0.9999656677246094
      },
      "cls_prob": {
       "max_abs_diff": 2.2932887077331543e-05,
@@ -279,7 +283,7 @@
      },
      "nuclei_prob": {
       "max_abs_diff": 0.004450410604476929,
-      "agreement_at_0.5": 0.9999995231628418
+      "agreement_at_0.5": 0.9999990463256836
      },
      "nuclei_dist": {
       "max_abs_diff": 0.001054316759109497,
@@ -337,6 +341,10 @@
    "Squeeze",
    "Transpose"
   ],
+  "ort_web": "1.31.1",
+  "ok": true,
+  "unverified_ops": [],
+  "grouped_conv3d_nodes": 0,
   "note": "upsampling exported as 1x1x1 Conv + 3-D pixel shuffle (webgpu_graph), which onnxruntime-web's WebGPU provider runs; the fp16 file needs the shader-f16 feature"
  }
 }
