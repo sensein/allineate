@@ -131,7 +131,7 @@ jobs:
       - name: Smoke test (page, service worker, Python self-test, hello and blob demos, the stable hier_regions model on a small view)
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/smoke_test.mjs
-      - name: Vendored runtimes (Pyodide, onnxruntime-web and fzstd from the site, no CDN; tampered files refused)
+      - name: Vendored runtimes (Pyodide, onnxruntime-web, fzstd from the site, no CDN; a tiny onnxruntime-web session on WebAssembly; tampering refused)
         env: { SITE: "${{ runner.temp }}/site" }
         run: node demo/test/vendor_test.mjs
       - name: Freehand tracing (drag on a panel, painted layer via the service worker, undo, export / reload, shared link)

@@ -1,7 +1,9 @@
 // Third-party runtimes served by the site itself (issue #70): in the Neuroglancer page, Python (Pyodide, numpy, scipy) and the
 // reference-model runtime (onnxruntime-web) load from <site>/vendor/ and nothing comes from a CDN; a tampered pyodide.js or
 // numpy wheel is refused by the browser (the script tag's integrity, and Pyodide's integrity check on each wheel from the
-// lock file in demo/vendor/runtime.js), and the zarr chunks decode with the bundled fzstd. Env: SITE (assembled tree), PORT.
+// lock file in demo/vendor/runtime.js), and the zarr chunks decode with the bundled fzstd. One tiny onnxruntime-web session
+// runs on its WebAssembly backend (as the reference models do on a software GPU), and each runtime's license is served next
+// to its files. Env: SITE (assembled tree), PORT.
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 const ROOT = process.env.SITE, PORT = +(process.env.PORT || 8431);
@@ -14,6 +16,11 @@ const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '
 const checks = [];
 const check = (name, ok, detail = '') => { checks.push(ok); console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + String(detail).slice(0, 300) : '')); };
 const flip = (buf) => { const b = Buffer.from(buf); b[b.length >> 1] ^= 1; return b; };
+// A two-node ONNX model (opset 13): y = Relu(x @ W), x float32 [1, 4], W = [[1,2,0,0],[0,1,0,0],[0,0,1,3],[0,0,0,1]]. Made with
+// onnx.helper (make_node MatMul and Relu, make_graph, make_model, ir_version 8) and checked with onnx.checker; for
+// x = [1, -3, 3, -4], onnxruntime (Python) gives y = [1, 0, 3, 5].
+const TINY_MODEL = 'CAgSFWFsbGluZWF0ZS12ZW5kb3ItdGVzdDqeAQoRCgF4CgF3EgFtIgZNYXRNdWwKDAoBbRIBeSIEUmVsdRIEdGlueSpLCAQIBBABIkAAAIA/AAAAQAAAAAAAAAAAAAAA'
+  + 'AAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAQEAAAAAAAAAAAAAAAAAAAIA/QgF3WhMKAXgSDgoMCAESCAoCCAEKAggEYhMKAXkSDgoMCAESCAoCCAEKAggEQgQKABAN';
 
 // one fresh browser context per case (no service worker: Playwright routes then see every request), on the Neuroglancer page
 async function openNg(tamper) {
@@ -35,13 +42,35 @@ const py = (page, code) => page.evaluate((c) => window.__hwNg.runPython(c), code
   check('Python runs numpy and scipy from the site', r.ok && /labels 4 2\.4\.6/.test(r.out), r.out);
   const ort = await page.evaluate(async () => { const m = await import('/nd/nd-seg.js'); const o = await import(new URL('../vendor/onnxruntime-web/' + m.ORT_VERSION + '/ort.webgpu.min.mjs', location.href).href); return { v: m.ORT_VERSION, ok: typeof o.InferenceSession?.create === 'function' }; });
   check('onnxruntime-web loads from the site', ort.ok, JSON.stringify(ort));
+  // the inference path itself: a session on the WebAssembly execution provider, set up as nd-seg.js sets it up (one thread
+  // when the page is not cross-origin isolated), so its glue module and its WebAssembly load from vendor/ and run here
+  const sess = await page.evaluate(async (b64) => {
+    const { ORT_VERSION } = await import('/nd/nd-seg.js');
+    const base = new URL('../vendor/onnxruntime-web/' + ORT_VERSION + '/', location.href).href;
+    const ort = await import(base + 'ort.webgpu.min.mjs');
+    ort.env.wasm.wasmPaths = base; ort.env.wasm.numThreads = 1;
+    try {
+      const s = await ort.InferenceSession.create(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)), { executionProviders: ['wasm'] });
+      const out = await s.run({ x: new ort.Tensor('float32', new Float32Array([1, -3, 3, -4]), [1, 4]) });
+      return { ok: true, y: Array.from(out.y.data), dims: out.y.dims };
+    } catch (e) { return { ok: false, err: String(e && e.message || e) }; }
+  }, TINY_MODEL);
+  check('a tiny onnxruntime-web session runs on WebAssembly and gives the expected output',
+    sess.ok && JSON.stringify(sess.y) === '[1,0,3,5]', JSON.stringify(sess));
+  const lic = await page.evaluate(async () => Promise.all(['pyodide/314.0.8', 'onnxruntime-web/1.29.0'].map(async (d) => {
+    const r = await fetch('/vendor/' + d + '/LICENSE'); return { d, status: r.status, text: (await r.text()).slice(0, 4000) }; })));
+  check('each runtime\'s license is served next to its files (vendor/<name>/<version>/LICENSE)',
+    lic[0].status === 200 && /Mozilla Public License Version 2\.0/.test(lic[0].text)
+    && lic[1].status === 200 && /MIT License\s+Copyright \(c\) Microsoft Corporation/.test(lic[1].text), lic.map((l) => `${l.d} ${l.status}`).join(', '));
   const fz = await page.evaluate(async () => { const { Zarr } = await import('/zarr.js'); const a = await (await fetch('/assets.json')).json(), z = new Zarr(a[0].zarr); await z.init(); const L = z.levels[z.top], v = await z.crop(z.top, 0, 1, 0, Math.min(64, L.shape[1]), 0, Math.min(64, L.shape[2])); let s = 0; for (const x of v) s += x; return { n: v.length, s }; });
   check('zarr chunks decode with the bundled fzstd', fz.n > 0 && fz.s > 0, JSON.stringify(fz));
   const hosts = [...new Set(requests.map((u) => new URL(u).host))], foreign = hosts.filter((h) => h !== `localhost:${PORT}` && !DATA_HOSTS.includes(h));
   check('no request leaves the site except for image data', foreign.length === 0, 'hosts: ' + hosts.join(', '));
   const vend = requests.filter((u) => /\/vendor\//.test(u)).map((u) => new URL(u).pathname);
   check('Pyodide, its wheels and onnxruntime-web came from vendor/<name>/<version>/', ['/vendor/pyodide/314.0.8/pyodide.js', '/vendor/pyodide/314.0.8/pyodide.asm.wasm', '/vendor/pyodide/314.0.8/numpy-2.4.6-cp314-cp314-pyemscripten_2026_0_wasm32.whl',
-    '/vendor/pyodide/314.0.8/scipy-1.18.0-cp314-cp314-pyemscripten_2026_0_wasm32.whl', '/vendor/onnxruntime-web/1.29.0/ort.webgpu.min.mjs'].every((p) => vend.includes(p)), vend.join(' '));
+    '/vendor/pyodide/314.0.8/scipy-1.18.0-cp314-cp314-pyemscripten_2026_0_wasm32.whl', '/vendor/onnxruntime-web/1.29.0/ort.webgpu.min.mjs',
+    '/vendor/onnxruntime-web/1.29.0/ort-wasm-simd-threaded.asyncify.mjs',
+    '/vendor/onnxruntime-web/1.29.0/ort-wasm-simd-threaded.asyncify.wasm'].every((p) => vend.includes(p)), vend.join(' '));
   await ctx.close();
 }
 // 2. a tampered pyodide.js: the script tag's integrity value refuses it
