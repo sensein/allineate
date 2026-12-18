@@ -19,9 +19,22 @@ PATH = re.compile(r"(?<![\w./$~-])((?:scripts|weights|docs|demo|src|tests|train|
 NOT_FILES = {
     "docs/models/gates/gpu_time_swiftshader.json",   # written by scripts/model_gates/run_gpu_time.sh
     "packages/vesselboost/src/pipeline.js",          # planned port named in demo/nd/nd-seg.js
-    "scripts/e2e.sh",                                # planned in docs/refactor/issues.py
-    "src/index.ts",                                  # packages/<name>/src/index.ts, written relative in ARCHITECTURE.md
+    "demo/channels-ui.js",                           # in PR #52 (issue #18), cited by docs/design/UI-MODES.md
+    "packages/app/src/modes.ts",                     # step 1 of docs/design/UI-MODES.md
 }
+# example and fixture paths, each exempt only in the one test file that makes it up; any other file naming it is checked
+FIXTURES = {
+    "tests/test_e2e_coverage.py": {"demo/test/extra_test.mjs"},  # a test written into a temporary copy of the repo
+    "tests/test_evaluate_units.py": {"docs/x.md"},               # an example path for rel_path()
+    "tests/test_unet.py": {"train/configs/u.yaml"},              # a command line in a made-up run record
+}
+
+
+def external(ref):
+    """A path in another repository. Our root src/ holds only the Python package, and TypeScript lives in packages/<name>/src/,
+    so a root-relative src/...ts names Neuroglancer's source tree (cited in reviews and designs) or a package-relative file
+    (packages/<name>/src/index.ts written as src/index.ts). test_the_exemptions_stay_narrow keeps this rule sound."""
+    return ref.startswith("src/") and ref.endswith(".ts")
 FABLE = ("fable_blobs", "fable_vessels", "fable_exposure", "fable_blobs_v2", "fable_vessels_v2", "fable_tissue",
          "fable_cortex_wm", "fable_layers")
 
@@ -41,10 +54,25 @@ def test_live_files_name_only_existing_repo_paths():
     for p in live_files():
         if p.name == Path(__file__).name:                    # this file names stale paths on purpose (the scan's own test)
             continue
+        rel = p.relative_to(ROOT).as_posix()
         for ref in PATH.findall(p.read_text(errors="replace")):
-            if ref not in NOT_FILES and not (ROOT / ref).exists() and not (p.parent / ref).exists():
-                missing.setdefault(ref, []).append(str(p.relative_to(ROOT)))
+            if ref in NOT_FILES or ref in FIXTURES.get(rel, ()) or external(ref):
+                continue
+            if not (ROOT / ref).exists() and not (p.parent / ref).exists():
+                missing.setdefault(ref, []).append(rel)
     assert not missing, f"paths that do not exist (moved to pilot/? update the reference): {missing}"
+
+
+def test_the_exemptions_stay_narrow():
+    """A fixture entry must still be named by its file and must not be a real file; the src/...ts rule needs a TypeScript-free src/."""
+    for rel, refs in FIXTURES.items():
+        named = set(PATH.findall((ROOT / rel).read_text()))
+        for ref in refs:
+            assert ref in named, f"{rel} no longer names {ref}: drop it from FIXTURES"
+            assert not (ROOT / ref).exists(), f"{ref} is a real file now: drop it from FIXTURES"
+    assert not list((ROOT / "src").rglob("*.ts")), "TypeScript under src/: external() can no longer tell Neuroglancer paths apart"
+    assert external("src/ui/voxel_editing.ts") and not external("src/hwseg/labels.py")
+    assert not external("packages/core/src/viewer.ts") and not external("scripts/src/x.ts")
 
 
 def test_the_path_scan_sees_the_references_it_checks():
@@ -68,7 +96,7 @@ def test_nothing_outside_the_archive_imports_it():
 
 def test_export_models_indexes_the_shipped_hand_written_weights(tmp_path):
     out = tmp_path / "models"
-    r = subprocess.run([sys.executable, str(ROOT / "scripts/export_models.py"), str(out)], cwd=ROOT, capture_output=True,
+    r = subprocess.run([sys.executable, str(ROOT / "scripts/export_models.py"), str(out)], check=False, cwd=ROOT, capture_output=True,
                        text=True, timeout=600)
     assert r.returncode == 0, r.stderr[-2000:]
     for name in FABLE:
@@ -88,7 +116,7 @@ def test_export_models_into_demo_models_leaves_the_shipped_files_in_place(tmp_pa
     for name in FABLE:
         shutil.copy(ROOT / "demo/models" / f"{name}.json", models)
     before = {n: (models / f"{n}.json").stat().st_mtime_ns for n in FABLE}
-    r = subprocess.run([sys.executable, str(tmp_path / "scripts/export_models.py"), "demo/models"], cwd=tmp_path,
+    r = subprocess.run([sys.executable, str(tmp_path / "scripts/export_models.py"), "demo/models"], check=False, cwd=tmp_path,
                        capture_output=True, text=True, timeout=600)
     assert r.returncode == 0, r.stderr[-2000:]
     assert {n: (models / f"{n}.json").stat().st_mtime_ns for n in FABLE} == before
