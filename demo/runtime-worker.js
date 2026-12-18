@@ -499,6 +499,27 @@ var LocalBackends = class {
 };
 
 // packages/runtime/src/protocol.ts
+var isObj = (x) => typeof x === "object" && x !== null && !Array.isArray(x);
+var isNum = (x) => typeof x === "number" && Number.isFinite(x);
+var isId = (x) => Number.isSafeInteger(x);
+function requestProblem(m) {
+  if (!isObj(m)) return "the message is not an object";
+  if (!isId(m["id"])) return "the request has no numeric id";
+  switch (m["type"]) {
+    case "init":
+      return null;
+    case "prepare":
+      return isObj(m["job"]) ? null : "'prepare' needs a job";
+    case "tile":
+      return isObj(m["prep"]) && isObj(m["job"]) && isObj(m["tile"]) ? null : "'tile' needs prep, job and tile";
+    case "exposure":
+      return isObj(m["src"]) && isNum(m["level"]) && isNum(m["zl"]) && Array.isArray(m["box"]) ? null : "'exposure' needs src, level, zl and box";
+    case "cancel":
+      return isId(m["target"]) ? null : "'cancel' needs a target id";
+    default:
+      return `unknown request type ${JSON.stringify(m["type"])}`;
+  }
+}
 function transferables(o) {
   const out = /* @__PURE__ */ new Set();
   const add = (a) => {
@@ -541,18 +562,29 @@ async function handle(m, signal) {
     }
     case "exposure":
       return { value: await exclusive(signal, () => host.exposure(m.src, m.level, m.zl, m.box)) };
+    default:
+      throw new Error(`unknown request type ${JSON.stringify(m.type)}`);
   }
 }
 scope.onmessage = (ev) => {
   const m = ev.data;
-  if (m.type === "cancel") {
-    running.get(m.target)?.abort(m.reason);
+  const problem = requestProblem(m);
+  if (problem) {
+    const id = m?.id;
+    if (Number.isSafeInteger(id)) reply({ id, type: "error", message: `runtime worker: ${problem}` });
+    return;
+  }
+  const req = m;
+  if (req.type === "cancel") {
+    running.get(req.target)?.abort(req.reason);
     return;
   }
   const ctrl = new AbortController();
-  running.set(m.id, ctrl);
-  handle(m, ctrl.signal).then(
-    (r) => reply({ id: m.id, type: "ok", value: r.value }, r.transfer ?? []),
-    (e) => reply({ id: m.id, type: "error", message: String(e?.message ?? e), cancelled: isCancelled(e) || ctrl.signal.aborted })
-  ).finally(() => running.delete(m.id));
+  running.set(req.id, ctrl);
+  handle(req, ctrl.signal).then(
+    (r) => reply({ id: req.id, type: "ok", value: r.value }, r.transfer ?? []),
+    (e) => reply({ id: req.id, type: "error", message: String(e?.message ?? e), cancelled: isCancelled(e) || ctrl.signal.aborted })
+  ).catch(
+    (e) => reply({ id: req.id, type: "error", message: `runtime worker: the reply could not be sent (${String(e?.message ?? e)})` })
+  ).finally(() => running.delete(req.id));
 };

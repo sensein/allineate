@@ -1,13 +1,15 @@
 // The page side of the runtime worker: requests over postMessage, cancellation, and a stuck-worker guard. On cancel the worker
 // is told to stop; the request's promise stays open so that a tile that finishes anyway still reaches the tile cache (the
-// runner itself rejects at once, runner.ts). If the worker is still busy with a cancelled request after `graceMs` (a GPU tile
-// cannot be interrupted), it is terminated and a fresh one takes over the requests that were not cancelled, so a cancel never
-// leaves the next run waiting for long.
+// runner itself rejects at once, runner.ts). If the worker is still busy with a cancelled request after its grace time (a GPU
+// tile cannot be interrupted), it is terminated and a fresh one takes over the requests that were not cancelled, so a cancel
+// never leaves the next run waiting for long. A fresh worker loses the WebGPU device, the compiled programs and any ONNX
+// session, so the grace time depends on the backend (DEFAULT_GRACE_MS), and a cancelled 'prepare' (weights, sessions,
+// programs) never replaces the worker. Replies are checked (protocol.ts): a bad one fails its request instead of hanging it.
 import type { Backend, PreparedJob, TileContext, TileOutput } from './backend.js';
 import { CancelledError, cancelReason, raceCancel } from './cancel.js';
 import type { JobDescription, JobSource } from './job.js';
 import type { Box } from './plan.js';
-import type { WorkerReply, WorkerRequest } from './protocol.js';
+import { replyProblem, type WorkerReply, type WorkerRequest } from './protocol.js';
 import type { Tile } from './tiler.js';
 
 /** The parts of the Worker API the client uses (a fake implements it in the unit tests). */
@@ -19,6 +21,24 @@ export interface WorkerLike {
 }
 
 type RequestBody = WorkerRequest extends infer R ? (R extends { id: number } ? Omit<R, 'id'> : never) : never;
+
+/**
+ * How long the worker may stay busy with a cancelled request before it is replaced (ms): one number for every request, or
+ * a table keyed by the backend of a tile ('webgpu-hier', ...) or by the request type ('exposure'), with 'default' for the
+ * rest. A cancelled 'prepare' never replaces the worker.
+ */
+export type GraceMs = number | Readonly<Record<string, number>>;
+
+/**
+ * The WGSL program backends (tiles of seconds; the device and programs are quick to rebuild) are replaced after 1.5 s; the
+ * reference and network backends, whose tiles take seconds to minutes and whose sessions cost seconds to rebuild, after 30 s.
+ */
+export const DEFAULT_GRACE_MS: Readonly<Record<string, number>> = {
+  'webgpu-program': 1500,
+  'webgpu-hier': 1500,
+  exposure: 1500,
+  default: 30000,
+};
 interface Pending {
   body: RequestBody;
   resolve: (v: unknown) => void;
@@ -45,14 +65,23 @@ export class WorkerClient {
 
   constructor(
     private readonly spawn: () => WorkerLike,
-    readonly graceMs = 1500,
+    readonly graceMs: GraceMs = DEFAULT_GRACE_MS,
   ) {}
+
+  /** the grace time of a request (ms), or null: never replace the worker for it */
+  graceFor(body: RequestBody): number | null {
+    if (body.type === 'prepare') return null;
+    const g = this.graceMs;
+    if (typeof g === 'number') return g;
+    const key = body.type === 'tile' ? (body.job.backend ?? '') : body.type;
+    return g[key] ?? g['default'] ?? 1500;
+  }
 
   private worker(): WorkerLike {
     if (this.w) return this.w;
     const w = this.spawn();
     this.stats.started++;
-    w.onmessage = (ev) => this.onReply(ev.data);
+    w.onmessage = (ev) => this.onReply(ev.data as unknown);
     w.onerror = (ev) => this.fail(new Error(`runtime worker failed: ${ev.message ?? 'error'}`));
     this.w = w;
     return w;
@@ -79,9 +108,23 @@ export class WorkerClient {
     const id = this.nextId++;
     this.stats.requests++;
     return new Promise<T>((resolve, reject) => {
-      const p: Pending = { body, resolve: resolve as (v: unknown) => void, reject, ...(o.say ? { say: o.say } : {}) };
+      // the job's signal outlives its requests (one per tile): the listener goes once the request settles
+      const onAbort = (): void => this.cancelRequest(id, (signal && cancelReason(signal)) || 'cancelled');
+      const detach = (): void => signal?.removeEventListener('abort', onAbort);
+      const p: Pending = {
+        body,
+        resolve: (v) => {
+          detach();
+          resolve(v as T);
+        },
+        reject: (e) => {
+          detach();
+          reject(e);
+        },
+        ...(o.say ? { say: o.say } : {}),
+      };
       this.pending.set(id, p);
-      signal?.addEventListener('abort', () => this.cancelRequest(id, cancelReason(signal) || 'cancelled'), { once: true });
+      signal?.addEventListener('abort', onAbort, { once: true });
       w.postMessage({ ...body, id } as WorkerRequest);
     });
   }
@@ -93,9 +136,11 @@ export class WorkerClient {
     this.stats.cancelled++;
     const w = this.w;
     w?.postMessage({ id: this.nextId++, type: 'cancel', target: id, reason });
+    const grace = this.graceFor(p.body);
+    if (grace === null) return;
     setTimeout(() => {
       if (this.pending.get(id) === p && this.w === w) this.restart();
-    }, this.graceMs);
+    }, grace);
   }
 
   /** terminate a worker kept busy by a cancelled request; a fresh one takes over the requests that were not cancelled */
@@ -119,7 +164,19 @@ export class WorkerClient {
     }
   }
 
-  private onReply(m: WorkerReply): void {
+  private onReply(raw: unknown): void {
+    const problem = replyProblem(raw);
+    if (problem) {
+      // a reply with an id fails that request; one without an id cannot be matched to a request and is dropped
+      const id = (raw as { id?: unknown } | null)?.id;
+      const p = typeof id === 'number' ? this.pending.get(id) : undefined;
+      if (p && typeof id === 'number') {
+        this.pending.delete(id);
+        p.reject(new Error(`runtime worker sent a bad reply: ${problem}`));
+      }
+      return;
+    }
+    const m = raw as WorkerReply;
     const p = this.pending.get(m.id);
     if (!p) return;
     if (m.type === 'say') {

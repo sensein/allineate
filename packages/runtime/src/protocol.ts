@@ -17,6 +17,51 @@ export type WorkerReply =
   | { id: number; type: 'error'; message: string; cancelled?: boolean }
   | { id: number; type: 'say'; text: string };
 
+const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
+const isNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
+const isId = (x: unknown): x is number => Number.isSafeInteger(x);
+
+/**
+ * Why a message is not a request the worker can handle, or null when it is one. The worker answers a bad request that
+ * carries an id with an error (the page's promise fails instead of waiting forever) and drops one without an id.
+ */
+export function requestProblem(m: unknown): string | null {
+  if (!isObj(m)) return 'the message is not an object';
+  if (!isId(m['id'])) return 'the request has no numeric id';
+  switch (m['type']) {
+    case 'init':
+      return null;
+    case 'prepare':
+      return isObj(m['job']) ? null : "'prepare' needs a job";
+    case 'tile':
+      return isObj(m['prep']) && isObj(m['job']) && isObj(m['tile']) ? null : "'tile' needs prep, job and tile";
+    case 'exposure':
+      return isObj(m['src']) && isNum(m['level']) && isNum(m['zl']) && Array.isArray(m['box'])
+        ? null
+        : "'exposure' needs src, level, zl and box";
+    case 'cancel':
+      return isId(m['target']) ? null : "'cancel' needs a target id";
+    default:
+      return `unknown request type ${JSON.stringify(m['type'])}`;
+  }
+}
+
+/** Why a message from the worker is not a reply the page can use, or null when it is one. */
+export function replyProblem(m: unknown): string | null {
+  if (!isObj(m)) return 'the reply is not an object';
+  if (!isId(m['id'])) return 'the reply has no numeric id';
+  switch (m['type']) {
+    case 'ok':
+      return 'value' in m ? null : "'ok' without a value";
+    case 'error':
+      return typeof m['message'] === 'string' ? null : "'error' without a message";
+    case 'say':
+      return typeof m['text'] === 'string' ? null : "'say' without text";
+    default:
+      return `unknown reply type ${JSON.stringify(m['type'])}`;
+  }
+}
+
 /** The buffers of a tile output, transferred (not copied) to the page. */
 export function transferables(o: TileOutput): ArrayBuffer[] {
   const out = new Set<ArrayBuffer>();

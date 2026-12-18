@@ -4,7 +4,7 @@
 // the order (runner.ts) and cancels (a cancelled request stops at its next check; the page may terminate a busy worker).
 import { isCancelled, throwIfCancelled } from './cancel.js';
 import { LocalBackends } from './backends/local.js';
-import { transferables, type WorkerReply, type WorkerRequest } from './protocol.js';
+import { requestProblem, transferables, type WorkerReply, type WorkerRequest } from './protocol.js';
 import type { TileOutput } from './backend.js';
 
 interface WorkerScope {
@@ -51,22 +51,36 @@ async function handle(
     }
     case 'exposure':
       return { value: await exclusive(signal, () => host.exposure(m.src, m.level, m.zl, m.box)) };
+    default:
+      throw new Error(`unknown request type ${JSON.stringify((m as { type?: unknown }).type)}`);
   }
 }
 
 scope.onmessage = (ev) => {
-  const m = ev.data;
-  if (m.type === 'cancel') {
-    running.get(m.target)?.abort(m.reason);
+  const m: unknown = ev.data;
+  // a malformed request is answered with an error (when it has an id to answer), so the page never waits on it forever
+  const problem = requestProblem(m);
+  if (problem) {
+    const id = (m as { id?: unknown } | null)?.id;
+    if (Number.isSafeInteger(id)) reply({ id: id as number, type: 'error', message: `runtime worker: ${problem}` });
+    return;
+  }
+  const req = m as WorkerRequest;
+  if (req.type === 'cancel') {
+    running.get(req.target)?.abort(req.reason);
     return;
   }
   const ctrl = new AbortController();
-  running.set(m.id, ctrl);
-  handle(m, ctrl.signal)
+  running.set(req.id, ctrl);
+  handle(req, ctrl.signal)
     .then(
-      (r) => reply({ id: m.id, type: 'ok', value: r.value }, r.transfer ?? []),
+      (r) => reply({ id: req.id, type: 'ok', value: r.value }, r.transfer ?? []),
       (e: unknown) =>
-        reply({ id: m.id, type: 'error', message: String((e as Error)?.message ?? e), cancelled: isCancelled(e) || ctrl.signal.aborted }),
+        reply({ id: req.id, type: 'error', message: String((e as Error)?.message ?? e), cancelled: isCancelled(e) || ctrl.signal.aborted }),
     )
-    .finally(() => running.delete(m.id));
+    // a result that cannot be posted (not cloneable) still answers the request
+    .catch((e: unknown) =>
+      reply({ id: req.id, type: 'error', message: `runtime worker: the reply could not be sent (${String((e as Error)?.message ?? e)})` }),
+    )
+    .finally(() => running.delete(req.id));
 };

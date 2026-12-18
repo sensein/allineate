@@ -168,8 +168,12 @@ How the hook uses it:
   newer run replaces a queued one and cancels a running one, so continuous mode never queues stale jobs.
 - **Moving the view cancels the run in progress** (position, zoom, layout, the person's layers; the hook's own result
   layers are not a change). The run rejects at once and shows nothing; the tile in flight finishes in the worker and goes to
-  the tile cache; a worker still busy 1.5 s after a cancel is terminated and replaced (its other requests are re-sent). In
-  continuous mode a new run starts once the view has settled (600 ms), as before. The hook compares the view in the next
+  the tile cache; a worker still busy with a cancelled tile after its grace time is terminated and replaced (its other
+  requests are re-sent). The grace time is per backend (`DEFAULT_GRACE_MS` in `client.ts`): 1.5 s for the WGSL program
+  backends, 30 s for the others (reference models, ONNX networks), whose tiles take seconds and whose sessions would be
+  lost with the worker; a cancelled `prepare` (weights, sessions, programs) never replaces the worker. Messages between
+  page and worker are checked (`protocol.ts`): a bad or unknown request or reply fails its request instead of leaving it
+  waiting. In continuous mode a new run starts once the view has settled (600 ms), as before. The hook compares the view in the next
   task, never inside Neuroglancer's change notification: serializing the state in the middle of a layer-list restore broke
   restores, and in continuous mode it made writing a result look like a view change (another run of the same view, at
   times with the position reset to the centre of the data). `core.onViewSettled` reads the state in the notification, so
