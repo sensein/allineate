@@ -361,6 +361,14 @@ def test_pretrain_resume_and_finetune_end_to_end(zbank, tmp_path):
     grp = R.groups(fdir, torch.device("cpu"), log=lambda *a: None)["splits"]["heldout_slab"]
     assert set(grp["by_stain"]) == {"YO"} and set(grp["by_level"]) <= set("0123456")
     assert sum(v["n_views"] for v in grp["by_level"].values()) == 14
+    import yaml                                        # a run written before #12's data.intensity_units and #13's arch
+    old = yaml.safe_load((fdir / "config.yaml").read_text())
+    old["data"].pop("intensity_units", None)
+    for k in ("arch", "context", "transformer"):
+        old["model"].pop(k, None)
+    (fdir / "config.yaml").write_text(yaml.safe_dump(old))
+    again = R.groups(fdir, torch.device("cpu"), log=lambda *a: None)["splits"]["heldout_slab"]
+    assert json.dumps(again, sort_keys=True) == json.dumps(grp, sort_keys=True)
     rows = R.rows_of(fdir)
     assert {r["split"] for r in rows} == {"heldout_subject", "heldout_slab"} and rows[0]["init"] == "s-straight"
     assert rows[0]["fraction"] == 0.5 and rows[0]["n_labelled_views"] == 7 and "by_stain" in rows[0]
@@ -500,6 +508,10 @@ def test_ssl_net_needs_unet3d_and_keeps_the_body_multiple(zbank, tmp_path):
     bad = copy.deepcopy(cfg)
     bad["model"]["name"] = "tiny3d"
     with pytest.raises(ValueError, match="needs model.name unet3d"):
+        SSL.build(bad)
+    bad = copy.deepcopy(cfg)
+    bad["model"]["arch"] = "transformer"                                            # issue #13's candidates
+    with pytest.raises(ValueError, match="U-Net body only"):
         SSL.build(bad)
 
 

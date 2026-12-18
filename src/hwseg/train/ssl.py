@@ -268,6 +268,10 @@ def build(cfg):
     if m.pop("name") != "unet3d":
         raise ValueError("ssl pretraining needs model.name unet3d")
     m.pop("heads", None)
+    arch = m.pop("arch", "unet")                      # issue #13's keys: SSL pretrains #12's U-Net body (C2) only
+    m.pop("context", None), m.pop("transformer", None)
+    if arch != "unet":
+        raise ValueError(f"ssl pretraining works on #12's U-Net body only: model.arch=unet, not {arch!r}")
     return SSLNet(patch=tuple(cfg["data"]["patch"]), proj_dim=int(cfg["ssl"]["proj_dim"]),
                   contrast=float(cfg["ssl"]["contrast_weight"]) > 0, **m)
 
