@@ -84,8 +84,10 @@ def groups(rdir, device=None, log=print):
     from . import datasets as D
     from . import model as MD
     from .loop import latest_checkpoint
+    from . import config as C
     rdir = Path(rdir)
-    cfg = yaml.safe_load((rdir / "config.yaml").read_text())
+    # the run's config with the defaults of keys added since it ran (they default to the behavior it trained with)
+    cfg = C.load_config(None, [yaml.safe_load((rdir / "config.yaml").read_text())])
     device = device or torch.device("cuda" if torch.cuda.is_available() else "cpu")
     amp = torch.bfloat16 if device.type == "cuda" and cfg["train"]["amp"] == "bf16" else None
     ck = latest_checkpoint(rdir)
