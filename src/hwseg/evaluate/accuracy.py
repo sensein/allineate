@@ -474,7 +474,7 @@ def accuracy(model, items, tune_items=None, class_map=None, objective="mcc", uni
     res = dict(kind="accuracy", family="accuracy", status="ok",
                settings=dict(objective=objective, ci_unit=unit, n_boot=n_boot, outer_k=outer_k, inner_k=inner_k,
                              cutoff_grid=[float(grid[0]), float(grid[-1]), int(len(grid))], min_positives=min_positives,
-                             class_map=class_map or {}, classes=names,
+                             min_ci_clusters=ST.MIN_CI_CLUSTERS, class_map=class_map or {}, classes=names,
                              merged_background=model.background[1:] if len(model.background) > 1 else [],
                              shape=shape.describe()),
                truth=dict(n_items=len(items), excluded_voxels_by_class_id=excluded,
@@ -582,9 +582,11 @@ def _shape_values(preds, ix, det_names, bnd_names, roc_names, hists):
     return r
 
 
-def _shape_and_roc(preds, idx, names, fg, units, roc, hists, groups, n_boot, seed, min_positives) -> dict:
+def _shape_and_roc(preds, idx, names, fg, units, roc, hists, groups, n_boot, seed, min_positives, positives) -> dict:
     """The split's ``detection`` (instance classes), ``boundary`` (other foreground classes) and ``roc`` (every class
-    with probabilities) blocks, each per class with cluster-bootstrap CIs over the same groups as the split's CI."""
+    with probabilities) blocks, each per class with cluster-bootstrap CIs over the same groups as the split's CI.
+    Detection and ROC entries of a foreground class with 1..min_positives-1 positives (instances or views, as in
+    ``positives``) carry ``below_minimum``: their numbers and CIs are reported but are not a summary."""
     first = preds[idx[0]]
     det_names = [n for n in names if n in first.get("det", {})]
     bnd_names = [n for n in names if n in first.get("bnd", {})]
@@ -615,7 +617,9 @@ def _shape_and_roc(preds, idx, names, fg, units, roc, hists, groups, n_boot, see
                               "binned value). ROC-AUC ignores prevalence: read it with PR-AUC and the partial AUC up "
                               "to fpr_max, the FPR at which false positives equal the positives.", "per_class": {}}
         for _, nm in roc_names:
-            e = dict(roc[nm], pr_auc_floor=roc[nm]["prevalence"], ci=ci.get("roc", {}).get(nm, {}))
+            n = positives[nm]["n"] if nm in positives else None   # background: no positives count, never flagged
+            e = dict(roc[nm], pr_auc_floor=roc[nm]["prevalence"], positives=positives.get(nm),
+                     below_minimum=n is not None and 0 < n < min_positives, ci=ci.get("roc", {}).get(nm, {}))
             for m in ("roc_auc", "pauc_std", "pr_auc"):
                 exact = roc[nm][m]
                 if m in e["ci"]:
@@ -657,6 +661,10 @@ def _split_report(items, preds, idx, names, fg, units, tune, grid, objective, un
         groups = ["all"] * len(idx)                       # one cluster: bootstrap_metric returns estimates only
     elif g_unit != unit:
         out["ci_note"] = f"fewer than 2 {unit}s: the CI resamples acquisitions instead (views are never resampled)"
+    if g_unit is not None and out["n_clusters"] < ST.MIN_CI_CLUSTERS:
+        few = (f"no CIs: {out['n_clusters']} {g_unit}s, fewer than {ST.MIN_CI_CLUSTERS} (a percentile bootstrap over "
+               "so few clusters is not a confidence interval); estimates only")
+        out["ci_note"] = f"{out['ci_note']}; {few}" if out.get("ci_note") else few
     if y.size == 0:
         out.update(status="not run", reason="no evaluated voxels map to model classes")
         return out
@@ -704,7 +712,7 @@ def _split_report(items, preds, idx, names, fg, units, tune, grid, objective, un
     for key in ("balanced_accuracy", "macro_f1", "mcc", "macro_pr_auc", "macro_roc_auc"):
         if key in met:
             met[key]["est"] = None if rep.get(key) is None else float(rep[key])
-    out.update(_shape_and_roc(preds, idx, names, fg, units, roc, hists, groups, n_boot, seed, min_positives))
+    out.update(_shape_and_roc(preds, idx, names, fg, units, roc, hists, groups, n_boot, seed, min_positives, positives))
     strata = {}
     for i in idx:
         m = items[i].view.meta
