@@ -315,3 +315,13 @@ contain no double underscore, so the first `__` splits the name. The set's `task
 id); candidate and accepted sets use `consensus` records whose `params.status` is `"candidate"` or `"accepted"`, with
 the rule and its parameters. Only an accepted `<task>` set can serve as evaluation truth. Candidate and author sets
 never do. Inter-annotator agreement is computed from the author sets (design step M2, not built yet).
+
+How `hwseg.labels` enforces this:
+
+- `evaluation_labels(..., strict=True)`, the gold-set gate that `hwseg.evaluate.accuracy.truth_from_documents` uses,
+  refuses a label set whose name contains `__` and any voxel whose provenance is a `consensus` record with a
+  `params.status` other than `"accepted"`. A consensus record without `params.status` (written before 1.1.0) counts as
+  not accepted. Without `strict`, those consensus voxels become 0 (not evaluated), as weak-source voxels do.
+- `training_targets` gives a consensus record that is not accepted `PseudoLabelPolicy.unaccepted_consensus_weight`
+  (default 0) instead of the consensus weight, so a candidate never trains as truth.
+- Human records are truth as before, in a plain set outside a merge too; their author sets are refused by name.
