@@ -188,6 +188,8 @@ repository cannot check them out. Five runs (`ssl-mae-v1`, `ssl-ft-scratch-f001-
 in the checkout, which were not recorded. The runs that load a pretrained body computed their config hashes before
 `init.checkpoint` entered the hash by run and file name (`config.init_identity`, train/README.md); resume and
 `hwseg.train.reeval` recognize the earlier rule (`config.recorded_hash`), so these runs keep their recorded hashes.
+`ssl-mae-v1` also predates `ssl.norm_target`: its `config.yaml` has no such key, and it ran with
+`ssl.norm_target=false` (the setting that gives its recorded hash), not the default.
 
 ## Limits and next steps
 
