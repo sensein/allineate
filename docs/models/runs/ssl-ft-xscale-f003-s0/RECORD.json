@@ -1,0 +1,19 @@
+{
+ "run": "ssl-ft-xscale-f003-s0",
+ "source": "${HWSEG_WORK}/runs/ssl-ft-xscale-f003-s0",
+ "files": {
+  "config.yaml": "2d281861d529fedaec4c170acdb89b9a0c76e19ba192ef8426dc42d28d2959c2",
+  "run.json": "919631e37b0344299832f1fe8467d417447ff44f950d3be6c1fb622a978c77f1",
+  "starts.jsonl": "4741c6d57b5552210f4e6621c434c2c59afe228c42c6956ba5975c16a1c7019e",
+  "segments.jsonl": "b99e9c21e48038218da40e29a11e1d2805b9ba975a5b60dcb7baf95be09565bd",
+  "DONE.json": "68db87ca33ac09b7f31388e48dc0468a0161d4df1ec5f5b39b4f17cabae2313d",
+  "eval.json": "c419f6e74d7bebddaba82a6d15fce2ff31ed4c932a36dc1256896bdcb22a4559",
+  "eval_groups.json": "83afba9c5242801abea20a1862160d76acaf2447711265341371b4695e90ea89",
+  "metrics.jsonl": "8edb922c31867259a562deed7e171af7b07a5cdff285bd14ce4d5008b3002628"
+ },
+ "checkpoint": {
+  "name": "ckpt-0003000.pt",
+  "sha256": "fedf97b812eea053262094fb158e53d808d2c15718ae28346549b949566c16e1"
+ },
+ "note": "copies of the run's records by hwseg.train.runrecord: paths made relative to ${REPO} (a checkout of this repository) or ${HWSEG_WORK} (the work directory), host and node names dropped. Weights and ONNX files stay in the work directory; their sha256 are here and in onnx.json."
+}

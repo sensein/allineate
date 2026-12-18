@@ -1,0 +1,18 @@
+{
+ "run": "ssl-mae-v2",
+ "source": "${HWSEG_WORK}/runs/ssl-mae-v2",
+ "files": {
+  "config.yaml": "755c7fc8685e5f8ccdddf627275e7b9efa211c985e71368e8761831ba972c4e6",
+  "run.json": "ef9c9927f90974ae51364ccd2481e456b4ee7222784034a2132c4070542c05e7",
+  "starts.jsonl": "26a72680b48883d5ebac22e2196791eb76ede606c4f1f55b45fec679279e0d40",
+  "segments.jsonl": "aa2b331c70cd174ff034afa0924aedb49adb49f8d4d500894e5b4373d48d4e29",
+  "DONE.json": "fc9762524c70af658b810694490042a12525e4901ca7e43f84c6c2fadf724192",
+  "eval.json": "f53e7634639f0bc2537eb10795626af15af17a23f9856725ef6bfbf2c822cdc8",
+  "metrics.jsonl": "98beb679921260de073124c554a045deb281b36d3e414460b5d3007000707e2d"
+ },
+ "checkpoint": {
+  "name": "ckpt-0010000.pt",
+  "sha256": "eeaf2d5ecf2ba41c78cb41d450447ed9cf6125c842b27db31873c2ca03d3aadb"
+ },
+ "note": "copies of the run's records by hwseg.train.runrecord: paths made relative to ${REPO} (a checkout of this repository) or ${HWSEG_WORK} (the work directory), host and node names dropped. Weights and ONNX files stay in the work directory; their sha256 are here and in onnx.json."
+}

@@ -1,0 +1,60 @@
+{
+ "step": 10000,
+ "config_hash": "5cbcb7850f7bee2ce3fc12e03a043ac64019de40bfe7fbce4b56560d44de7cd3",
+ "splits": {
+  "heldout_subject": {
+   "kind": "self_supervised_check",
+   "n_samples": 147,
+   "recon_rel": 0.32625281710689497,
+   "blur_fill_rel": 0.4217765999361342,
+   "recon_rel_per_level": {
+    "0": 0.7746679249226914,
+    "1": 0.6658775030309804,
+    "2": 0.5153847714543633,
+    "3": 0.19120604891297988,
+    "4": 0.07491216358905206,
+    "5": 0.039240513680258125,
+    "6": 0.043649006618885905
+   },
+   "blur_fill_rel_per_level": {
+    "0": 0.865046283699095,
+    "1": 0.7512791062986482,
+    "2": 0.5513090847149731,
+    "3": 0.2603050156080205,
+    "4": 0.1749546028345279,
+    "5": 0.1708594215529158,
+    "6": 0.19411658105873789
+   },
+   "xscale_acc": null,
+   "batch_size": 32,
+   "note": "pooled relative error of hidden voxels (1 = predicting each crop's mean of them; targets standardised per crop when ssl.norm_target); blur_fill_rel: the same for a Gaussian-weighted fill from the visible voxels (a baseline that knows nothing); xscale_acc: top-1 retrieval of the same centre at the adjacent level among the batch (chance about 1/(2*batch_size-1))."
+  },
+  "heldout_slab": {
+   "kind": "self_supervised_check",
+   "n_samples": 147,
+   "recon_rel": 0.2065273357127372,
+   "blur_fill_rel": 0.32362165144373767,
+   "recon_rel_per_level": {
+    "0": 0.5944597500621074,
+    "1": 0.45381987799695445,
+    "2": 0.22701801529946766,
+    "3": 0.09412143761794231,
+    "4": 0.05246152753382769,
+    "5": 0.04410443627171317,
+    "6": 0.05371805443462153
+   },
+   "blur_fill_rel_per_level": {
+    "0": 0.7010989843092745,
+    "1": 0.5656339742469734,
+    "2": 0.31099913137364343,
+    "3": 0.17908150875720627,
+    "4": 0.14669028855789557,
+    "5": 0.18154923686388136,
+    "6": 0.24889506893927407
+   },
+   "xscale_acc": null,
+   "batch_size": 32,
+   "note": "pooled relative error of hidden voxels (1 = predicting each crop's mean of them; targets standardised per crop when ssl.norm_target); blur_fill_rel: the same for a Gaussian-weighted fill from the visible voxels (a baseline that knows nothing); xscale_acc: top-1 retrieval of the same centre at the adjacent level among the batch (chance about 1/(2*batch_size-1))."
+  }
+ }
+}

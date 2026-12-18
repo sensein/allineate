@@ -162,9 +162,32 @@ Not committed (65-67 MB each); on ORCD in the run root of the training work dire
 | MAE | `ssl-mae-v2/checkpoints/ckpt-0010000.pt` | `eeaf2d5ecf2ba41c78cb41d450447ed9cf6125c842b27db31873c2ca03d3aadb` | `5cbcb7850f7b` |
 | MAE + cross-scale | `ssl-mae-xscale-v2/checkpoints/ckpt-0010000.pt` | `4fc2f03765a7e7e440d1b604a74070ecd2dc40ddb222aa6d420c41721e4012a4` | `960276a46c1b` |
 
-Fine-tuned runs are `runs/ssl-ft-<id>/` (ids like `mae-f010-s0`); `train/README.md` has the commands. Reproduce
-the tables and figure with `python -m hwseg.train.ssl_report groups RUN...` then
-`python -m hwseg.train.ssl_report summary runs/ssl-ft-* --figure ... --markdown ...`.
+Fine-tuned runs are `runs/ssl-ft-<id>/` (ids like `mae-f010-s0`); `train/README.md` has the commands.
+
+**Run records.** `docs/models/runs/` holds a path-free copy of every run's records (`python -m
+hwseg.train.runrecord`): `ssl-mae-v1` (stopped), `ssl-mae-v2`, `ssl-mae-xscale-v2` and the 45 `ssl-ft-*` runs,
+each with `config.yaml`, `run.json`, the training log, `eval.json`, `eval_groups.json` (fine-tuning runs) and
+`RECORD.json` (sha256 of the copies and of the newest checkpoint). `docs/models/runs/ssl-summary.json` holds the
+summary rows. The three tables above are made from those records alone, and `tests/test_ssl.py` checks that they
+still are:
+
+```bash
+python -m hwseg.train.ssl_report tables docs/models/runs/ssl-ft-* --doc docs/models/SSL-PRETRAINING.md --check
+python -m hwseg.train.ssl_report summary docs/models/runs/ssl-ft-* --json docs/models/runs/ssl-summary.json \
+    --figure docs/models/figs/ssl_label_efficiency.png
+```
+
+From the run directories on ORCD: `python -m hwseg.train.ssl_report groups RUN...` (per-stain and per-level
+values), then `runrecord` and the commands above. Twelve runs got their `eval_groups.json` later than the others,
+from this branch's code after its rebase (`code_commit` and `code_tree` in the file); they feed no table.
+
+**Code of the runs.** Each `run.json` names the commit the run trained at (`git_commit`): eight commits of this
+branch from before later rebases. GitHub still holds all eight as unreachable commits, but a clone of the
+repository cannot check them out. Five runs (`ssl-mae-v1`, `ssl-ft-scratch-f001-s0`, `ssl-ft-scratch-f003-s0`,
+`ssl-ft-mae-f100-t14`, `ssl-ft-xscale-f100-t14`) also record `git_dirty: true`: they ran with uncommitted changes
+in the checkout, which were not recorded. The runs that load a pretrained body computed their config hashes before
+`init.checkpoint` entered the hash by run and file name (`config.init_identity`, train/README.md), so this code gives
+them other hashes.
 
 ## Limits and next steps
 
