@@ -10,6 +10,8 @@
 //   the tiles of the run (window.__hwNg.last.coverage) and no tile was left out.
 // - the other output kinds run through the same dispatch: the composite regions model (outlines from its masks), a reference
 //   model (normalization on the page, the model in the worker) and a class-label vessel model (PARTS=kinds).
+// - a model registry that fails its checks is never used: the menu offers no model, the panel says why, and neither a run by
+//   name nor the Detect button runs anything (the hook no longer falls back to the raw registry.json; PARTS=registry).
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT, GPU=hw (hardware WebGPU; default SwiftShader), PARTS=cancel,continuous,coverage,kinds,
 // COVER=<model>@<um per px>,... (default hier_regions@24,hier_vessels@1.2), DEPTH (planes of the coverage runs, default 1: SwiftShader
 // is slow), CANCEL_MS (default 500).
@@ -20,7 +22,7 @@ import path from 'path';
 import { ngState } from '../ng-state.js';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8451);
-const PARTS = (process.env.PARTS || 'cancel,continuous,coverage,kinds').split(','), CANCEL_MS = +(process.env.CANCEL_MS || 500);
+const PARTS = (process.env.PARTS || 'registry,cancel,continuous,coverage,kinds').split(','), CANCEL_MS = +(process.env.CANCEL_MS || 500);
 const DEPTH = +(process.env.DEPTH || 1);
 const GPU = process.env.GPU === 'hw';
 // runs that must still be computing when the test pans: one plane on SwiftShader, a deep slab of a slower model on a real GPU
@@ -29,8 +31,10 @@ const COVER = (process.env.COVER || 'hier_regions@24,hier_vessels@1.2').split(',
 const ID = '1764d98c-6cdf-43f1-b2bc-382354e32f0b';                                // YO strip (docs/models/gates/reference_strips.json)
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css',
   '.wasm': 'application/wasm', '.py': 'text/plain' };
+let badRegistry = null;                                                          // a registry that fails its checks, served while set
 const srv = http.createServer((q, r) => {
   const u = q.url.split('?')[0].split('#')[0];
+  if (badRegistry && u === '/models/registry.json') { r.writeHead(200, { 'content-type': 'application/json' }); return r.end(badRegistry); }
   let f = path.resolve(ROOT, '.' + decodeURIComponent(u)); if (u.endsWith('/')) f = path.join(f, 'index.html');
   if (!f.startsWith(ROOT) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end(); }
   r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f));
@@ -77,6 +81,39 @@ const waitIdle = (t, ms) => t.page.waitForFunction(() => !window.__hwNg.busy, nu
 /** resolve once the running view job has a tile computing in the worker */
 const waitTile = (t, ms) => t.page.waitForFunction(() => { const s = window.__hwNg.runtime;
   return s.scheduler.running.some((j) => j.lane === 'view') && !!s.client && s.client.inFlightOps.includes('tile'); }, null, { timeout: ms, polling: 100 });
+
+// ---- 0. the registry gate: a registry that fails its checks (a model with an unknown status) drives neither the menu nor a run
+if (PARTS.includes('registry')) {
+  const reg = JSON.parse(fs.readFileSync(path.join(ROOT, 'models/registry.json'), 'utf8'));
+  reg.models.find((m) => m.id === 'hier_regions').status = 'bogus';
+  badRegistry = JSON.stringify(reg);
+  const c2 = await browser.newContext({ viewport: { width: 1100, height: 700 } });   // a fresh profile: nothing cached
+  const page = await c2.newPage(), errs = [];
+  page.on('pageerror', (e) => errs.push(`pageerror: ${e.message}`));
+  await page.goto(`${base}/ng/index.html#!${encodeURIComponent(JSON.stringify(stateAt(0.5, 0.5, 24)))}`);
+  await page.waitForFunction(() => window.__hwNg && window.__hwNg.ready, null, { timeout: 240000 });
+  badRegistry = null;
+  const r = await page.evaluate(async () => {
+    const sel = document.getElementById('hw-m'), button = document.getElementById('hw-run');
+    const menu = [...sel.options].filter((o) => !o.disabled && !o.hidden).map((o) => o.value);
+    const shown = window.__hwNg.events.filter((e) => e.msg === window.__hwNg.registryError).length;   // at load and at ready
+    const jobs0 = window.__hwNg.runtime.scheduler.history.length;
+    button.click();                                                              // disabled: nothing happens
+    await new Promise((res) => setTimeout(res, 500));
+    const afterClick = window.__hwNg.runtime.scheduler.history.length;
+    await window.__hwNg.runModel('hier_vessels');                                // stable, valid in the file: still refused
+    return { menu, shown, error: window.__hwNg.registryError, disabled: button.disabled, clicked: afterClick - jobs0,
+      status: window.__hwNg.status, runs: window.__hwNg.runs, layers: window.__hwNg.core.layers().filter((l) => /^hwseg /.test(l.name)).length };
+  });
+  check('a registry that fails its checks is never used: the menu offers no model', r.menu.length === 0, JSON.stringify(r.menu));
+  check('... the panel says why', /^model registry unavailable, no model can run: model registry is invalid: .*status: "bogus"/.test(r.error || '')
+    && r.shown >= 2, `${r.error} | shown ${r.shown}x`);
+  check('... the Detect button is disabled and does nothing', r.disabled && r.clicked === 0, JSON.stringify(r));
+  check('... and a run by name fails with that error, runs nothing and writes no layer',
+    /^error: model registry unavailable/.test(r.status) && r.runs === 0 && r.layers === 0, `${r.status} | runs ${r.runs}, layers ${r.layers}`);
+  check('registry: no page errors', errs.length === 0, errs.slice(0, 3).join(' ; '));
+  await c2.close();
+}
 
 // ---- 1. pan during a run: prompt cancel, nothing stale written, the worker replaced, the next run works
 if (PARTS.includes('cancel')) {
