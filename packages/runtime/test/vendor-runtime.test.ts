@@ -55,6 +55,17 @@ describe('the pins in demo/vendor/runtime.js', () => {
     expect(() => checkLock(JSON.stringify(upstream))).not.toThrow(); // the release lock has more packages; ours is a part of it
   });
 
+  it('name a license text for each runtime, committed in demo/vendor/ (the npm packages ship none)', () => {
+    expect(RUNTIMES.map((rt) => rt.licenseFile)).toEqual(['LICENSE-pyodide', 'LICENSE-onnxruntime-web']);
+    const pyodide = read('demo/vendor/LICENSE-pyodide');
+    expect(pyodide).toContain('Pyodide 314.0.8');
+    expect(pyodide).toContain('Mozilla Public License Version 2.0');
+    expect(pyodide).toContain('Exhibit A - Source Code Form License Notice');
+    const ortLicense = read('demo/vendor/LICENSE-onnxruntime-web');
+    expect(ortLicense).toContain('onnxruntime-web 1.29.0');
+    expect(ortLicense).toMatch(/MIT License\n\nCopyright \(c\) Microsoft Corporation\n\nPermission is hereby granted, free of charge/);
+  });
+
   it('give Subresource Integrity values the browser accepts (sha256-<base64>)', () => {
     const data = bytes('pyodide');
     expect(sri(hex(data))).toBe('sha256-' + createHash('sha256').update(data).digest('base64'));
@@ -147,6 +158,7 @@ const locked: Runtime = {
   name: 'py',
   version: '2.0.0',
   license: 'MPL-2.0',
+  licenseFile: 'LICENSE-py',
   source: 'https://example.org/py',
   files: { 'core.js': pin(C), 'pkg-1.0-py3-none-any.whl': pin(WHL) },
   upstreamLock: pin(LOCK_TEXT),
@@ -180,12 +192,16 @@ describe('vendorRuntimes (scripts/vendor_runtime.mjs)', () => {
   let tmp = '';
   let site = '';
   let cacheDir = '';
+  let licenseDir = '';
   const run = (fetchImpl: ReturnType<typeof fakeFetch>, runtimes = [plain, locked]) =>
-    vendorRuntimes(site, { cacheDir, fetchImpl, runtimes, sources, log: () => {}, retryMs: 1 });
+    vendorRuntimes(site, { cacheDir, fetchImpl, runtimes, sources, log: () => {}, retryMs: 1, licenseDir });
   beforeEach(() => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vendor-runtime-'));
     site = path.join(tmp, 'site');
     cacheDir = path.join(tmp, 'cache');
+    licenseDir = path.join(tmp, 'licenses');
+    fs.mkdirSync(licenseDir);
+    fs.writeFileSync(path.join(licenseDir, 'LICENSE-py'), 'the license of py\n');
   });
   afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
@@ -198,8 +214,12 @@ describe('vendorRuntimes (scripts/vendor_runtime.mjs)', () => {
       'vendor/rt/1.0.0/README.txt',
       'vendor/py/2.0.0/core.js',
       'vendor/py/2.0.0/pkg-1.0-py3-none-any.whl',
+      'vendor/py/2.0.0/LICENSE',
       'vendor/py/2.0.0/README.txt',
     ]);
+    expect(fs.readFileSync(path.join(site, 'vendor/py/2.0.0/LICENSE'), 'utf8')).toBe('the license of py\n');
+    expect(readme(locked, 'https://cdn.test/py/')).toContain('License text: LICENSE in this directory (LICENSE-py');
+    expect(readme(plain, 'https://cdn.test/rt/')).not.toContain('License text');
     expect(new Uint8Array(fs.readFileSync(path.join(site, 'vendor/py/2.0.0/pkg-1.0-py3-none-any.whl')))).toEqual(WHL);
     expect(fs.readFileSync(path.join(site, 'vendor/rt/1.0.0/README.txt'), 'utf8')).toBe(readme(plain, 'https://cdn.test/rt/'));
     expect(readme(plain, 'https://cdn.test/rt/')).toContain(`${hex(A)}  a.mjs  (${A.length} bytes)`);
@@ -207,6 +227,12 @@ describe('vendorRuntimes (scripts/vendor_runtime.mjs)', () => {
     expect(f).toHaveBeenCalledTimes(5);
     await run(f); // a second run uses the cache: no download
     expect(f).toHaveBeenCalledTimes(5);
+  });
+
+  it('refuses a runtime whose license text is missing, and writes nothing', async () => {
+    fs.rmSync(path.join(licenseDir, 'LICENSE-py'));
+    await expect(run(fakeFetch())).rejects.toThrow(`py: its license text LICENSE-py is missing from ${licenseDir}`);
+    expect(fs.existsSync(site)).toBe(false);
   });
 
   it('refuses a tampered file and writes nothing', async () => {

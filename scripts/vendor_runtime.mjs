@@ -4,7 +4,8 @@
 // site, and nothing is written unless every file passed. scripts/assemble_pages.sh runs this.
 //   node scripts/vendor_runtime.mjs <site>          download (or reuse from the cache), check, write
 //   node scripts/vendor_runtime.mjs --sums <dir>    print the size and SHA-256 of each file in <dir> (to write new pins)
-// Downloads are kept in $VENDOR_CACHE (default build/vendor-cache) and checked again each time they are used.
+// Downloads are kept in $VENDOR_CACHE (default build/vendor-cache) and checked again each time they are used. Each runtime's
+// license text (committed in demo/vendor/, as the npm packages ship none) is written next to its files as LICENSE.
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -15,6 +16,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { PYODIDE, RUNTIMES, runtimeDir } from '../demo/vendor/runtime.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const LICENSE_DIR = path.join(ROOT, 'demo', 'vendor');
 
 /**
  * Where each runtime's files are downloaded from (jsDelivr's copies of the release files). Only this script contacts these
@@ -95,6 +97,7 @@ export const readme = (rt, from) =>
   [
     `${rt.name} ${rt.version}, served by this site (pinned in demo/vendor/runtime.js, checked by scripts/vendor_runtime.mjs).`,
     `License: ${rt.license}`,
+    ...(rt.licenseFile ? [`License text: LICENSE in this directory (${rt.licenseFile} in the repository's demo/vendor/)`] : []),
     `Source: ${rt.source}`,
     `Downloaded from: ${from}`,
     '',
@@ -109,7 +112,15 @@ export const readme = (rt, from) =>
  */
 export async function vendorRuntimes(
   site,
-  { cacheDir = null, fetchImpl = globalThis.fetch, runtimes = RUNTIMES, log = console.log, retryMs = 1000, sources = SOURCES } = {},
+  {
+    cacheDir = null,
+    fetchImpl = globalThis.fetch,
+    runtimes = RUNTIMES,
+    log = console.log,
+    retryMs = 1000,
+    sources = SOURCES,
+    licenseDir = LICENSE_DIR,
+  } = {},
 ) {
   const opts = { cacheDir, fetchImpl, log, retryMs };
   const out = [];
@@ -120,6 +131,11 @@ export async function vendorRuntimes(
       checkLock((await obtain(from + 'pyodide-lock.json', `${rt.name} pyodide-lock.json`, rt.upstreamLock, opts)).toString('utf8'), rt);
     for (const [name, pin] of Object.entries(rt.files))
       out.push([runtimeDir(rt) + name, await obtain(from + name, `${rt.name} ${name}`, pin, opts)]);
+    if (rt.licenseFile) {
+      const license = path.join(licenseDir, rt.licenseFile);
+      if (!fs.existsSync(license)) throw new Error(`${rt.name}: its license text ${rt.licenseFile} is missing from ${licenseDir}`);
+      out.push([runtimeDir(rt) + 'LICENSE', fs.readFileSync(license)]);
+    }
     out.push([runtimeDir(rt) + 'README.txt', Buffer.from(readme(rt, from))]);
   }
   for (const [rel, buf] of out) {

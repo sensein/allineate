@@ -33,7 +33,7 @@ const VENDOR = {
     pkg: 'clipper-lib', // CommonJS: esbuild wraps it, so it runs as a module instead of through new Function
     entry: "import ClipperLib from 'clipper-lib';\nexport default ClipperLib;",
     header: 'clipper.js', // the copyright and license notices at the top of this file
-    license: null, // the package has no license file: demo/vendor/LICENSE-clipper-lib (Boost 1.0) is committed
+    license: null, // the package has no license file: demo/vendor/LICENSE-clipper-lib (Boost 1.0, and JSBN's) is committed
   },
 };
 

@@ -17,6 +17,8 @@ export interface VendorOptions {
   retryMs?: number;
   /** download base URL of each runtime, by name (default SOURCES) */
   sources?: Record<string, (version: string) => string>;
+  /** where each runtime's licenseFile is read from (default demo/vendor) */
+  licenseDir?: string;
 }
 /** Obtains and checks every pinned file, then writes them under <site>/vendor/<name>/<version>/. */
 export function vendorRuntimes(site: string, options?: VendorOptions): Promise<{ path: string; bytes: number }[]>;
