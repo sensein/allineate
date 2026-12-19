@@ -1,6 +1,6 @@
 # Self-supervised pretraining of the U-Net body (issue #14)
 
-**Status: short-budget experiment, few seeds.** There are no human labels. Every fine-tuning number below is
+**Status: exploratory comparison; short budget, few seeds.** It does not close #14. There are no human labels. Every fine-tuning number below is
 agreement with the rule-made weak labels that #12 trains on (source `program`, docs/labels/DECISION-pseudo-labels.md)
 or self-consistency. **None of it is accuracy.**
 
@@ -183,13 +183,73 @@ from this branch's code after its rebase (`code_commit` and `code_tree` in the f
 
 **Code of the runs.** Each `run.json` names the commit the run trained at (`git_commit`): eight commits of this
 branch from before later rebases. GitHub still holds all eight as unreachable commits, but a clone of the
-repository cannot check them out. Five runs (`ssl-mae-v1`, `ssl-ft-scratch-f001-s0`, `ssl-ft-scratch-f003-s0`,
-`ssl-ft-mae-f100-t14`, `ssl-ft-xscale-f100-t14`) also record `git_dirty: true`: they ran with uncommitted changes
-in the checkout, which were not recorded. The runs that load a pretrained body computed their config hashes before
+repository cannot check them out; `docs/models/runs/patches-ssl/` and each run's `CODE.json` keep their code (next
+section). Five runs (`ssl-mae-v1`, `ssl-ft-scratch-f001-s0`, `ssl-ft-scratch-f003-s0`, `ssl-ft-mae-f100-t14`,
+`ssl-ft-xscale-f100-t14`) also record `git_dirty: true`: they ran with uncommitted changes in the checkout, which
+were not recorded. The runs that load a pretrained body computed their config hashes before
 `init.checkpoint` entered the hash by run and file name (`config.init_identity`, train/README.md); resume and
 `hwseg.train.reeval` recognize the earlier rule (`config.recorded_hash`), so these runs keep their recorded hashes.
 `ssl-mae-v1` also predates `ssl.norm_target`: its `config.yaml` has no such key, and it ran with
 `ssl.norm_target=false` (the setting that gives its recorded hash), not the default.
+
+## Code of the runs (issue #136)
+
+**What is archived.** The eight run commits were rebased away, so this branch keeps their code instead:
+`docs/models/runs/patches-ssl/` holds one patch per commit (`git diff --binary` of `src`, `train` and `scripts`),
+each from the previous commit of the chain and the first from `ce8bf3e`, a commit on main. Every run record has a
+`CODE.json`: its commit, the patches to apply in order to `ce8bf3e`, the git tree ids of the three paths at the run
+commit, the patches' sha256 and the run's `git_dirty`. `scripts/run_code.py` writes these files (`chain`, the
+multi-run form of #60's `make`) and checks them:
+
+```bash
+python scripts/run_code.py check docs/models/runs/ssl-*/
+```
+
+`check` applies the patches in a temporary worktree of the base and compares the tree ids. Tree ids name content,
+so a match proves the rebuilt files are the commit's, byte for byte. It needs a full clone, which has `ce8bf3e`,
+but not the run commits. `tests/test_ssl.py` runs it on every record when the clone has the base, and skips that part
+in a shallow clone. A test repository whose run commits are garbage-collected covers the chain, a dirty run and a
+file that names no commit. All 48 records give "code reproduced exactly" for their commit.
+
+| run commit | runs | uncommitted changes |
+|---|---|---|
+| `1bba869` | `ssl-mae-v1`, `ssl-ft-scratch-f001-s0`, `ssl-ft-scratch-f003-s0` | **not recorded** (`git_dirty`) |
+| `2fcb1de` | `ssl-mae-v2`, `ssl-mae-xscale-v2`, `ssl-ft-scratch-` f010-s0, f030-s0, f100-s0 | none |
+| `b949468` | `ssl-ft-xscale-f001-s0` | none |
+| `79828b3` | `ssl-ft-mae-` f010-s0, f030-s0, f100-s0; `ssl-ft-xscale-` f003-s0, f010-s0, f030-s0, f100-s0 | none |
+| `09b04bf` | `ssl-ft-mae-` f003-s0, f003-s1, lv012, yo; `ssl-ft-xscale-` f001-s1, lv012 | none |
+| `b5bed6d` (same code as `09b04bf`) | `ssl-ft-mae-` f001-s0, f001-s1, f010-s1; `ssl-ft-scratch-` f001-s1, f003-s1, f010-s1, lv012, yo; `ssl-ft-xscale-` f003-s1, f010-s1, yo | none |
+| `7b250b6` | the 13 `-t13`, `scratch-f100-t14` and `frozenenc` runs | none |
+| `e77b012` | `ssl-ft-mae-f100-t14`, `ssl-ft-xscale-f100-t14` | **not recorded** (`git_dirty`) |
+
+**What is missing, per record.**
+
+- **Five dirty runs.** `git_dirty: true` means that `git status --porcelain --untracked-files=no` listed changed
+  tracked files when the run started. Nothing saved those changes. The local clone's stashes, reflogs and
+  unreachable objects hold no version of the code from those minutes (its one unreachable SSL `config.py` has keys
+  of #13 that were added later), so no patch can be made for them, and none is offered. Their
+  `CODE.json` says `uncommitted_changes: "not recorded"`, and `check` reports that their commit's code is rebuilt,
+  not theirs. What is known does not show the content. The three `1bba869` runs started 5-10 minutes after that
+  commit and 1-6 minutes before the next one (`2fcb1de`, which changed `ssl.py`, `loop.py` and `config.py`). The two
+  `e77b012` runs started 19 minutes after that commit and 7 minutes before the next one (`03199e0`, which changed
+  only this page and its figure). `git_dirty` also counts edits to docs, so whether the uncommitted changes touched
+  code cannot be decided now.
+- **`eval_groups.json`.** These files feed the two TRANSFER tables. 33 of the 45 name no commit: `ssl_report
+  groups` wrote them from the branch's checkout between 2026-12-16 22:28 and 2026-12-17 02:26 UTC, and did not
+  record that checkout. Their `CODE.json` marks this as `files: eval_groups.json: code: "not recorded"`. The other 12
+  (`ssl-ft-mae-` f001-s0, f001-s1, f010-s1; `ssl-ft-scratch-f010-s1`; `ssl-ft-xscale-` f003-s1, f010-s1; and the six
+  `frozenenc` runs) name `873f8c1`, an id from before this branch's latest rebase. Its code is rebuilt from
+  `patches-ssl/873f8c18d9f0.patch` on main's `8373996` and checked the same way.
+- `eval.json` comes from the training process itself, so its code is the run's code, with the same gap for the
+  dirty runs. `git_dirty` does not cover untracked files. Checkpoints are on ORCD only, with their sha256 in
+  `RECORD.json`.
+
+**Not re-run.** No training was repeated for this. A decisive comparison (from scratch against MAE against MAE +
+cross-scale at matched annotation budgets) needs runs from clean, reachable commits, with the config and weight
+digests linked. That is the scope of #136 and #123, with grouped validation inside training (#122). GPU jobs on ORCD
+have also been failing the group's allocation guard. Until then, the results above stay an exploratory comparison.
+The dirty runs are the weakest records in it: the from-scratch 1% and 3% runs of label seed 0, and the
+training-seed-14 pretrained runs with all labels. `ssl-mae-v1`, the stopped first pretraining run, feeds no table.
 
 ## Limits and next steps
 
