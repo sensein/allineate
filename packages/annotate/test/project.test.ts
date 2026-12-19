@@ -282,12 +282,15 @@ describe('project file: names left out of a merged document (#129)', () => {
 });
 
 describe('project file: label set names at the shared limit (#130)', () => {
-  /** the fixture with its tissue set under each of `names` */
+  /** the fixture with its tissue set under each of `names`, and an empty set (a merge candidate where every voxel conflicts) */
+  const EMPTY = 'regions__candidate';
   const withSets = (names: string[]): LabelDocJson => {
     const d = JSON.parse(LABELS_TEXT) as LabelDocJson;
     const t = d.label_sets.tissue!;
     delete d.label_sets.tissue;
     for (const n of names) d.label_sets[n] = t;
+    const r = d.label_sets.regions!;
+    d.label_sets[EMPTY] = { ...r, labels: { ...r.labels, data: {} }, prov: { ...r.prov!, data: {} } };
     return d;
   };
   const LONGEST = ['tissue__' + 'p'.repeat(55) + 'x', 'tissue__' + 'p'.repeat(55) + 'y']; // the same first 63 characters
@@ -300,8 +303,9 @@ describe('project file: label set names at the shared limit (#130)', () => {
     if (process.env.UPDATE_PROJECT_FIXTURES) fs.writeFileSync(FIX('ts-setnames-v1.allineate.zip'), bytes); // test_project.py reads it
     expect(bytes).toEqual(readBytes('ts-setnames-v1.allineate.zip'));
     const sets = (await readProject(bytes)).labels[0]!.doc.label_sets;
-    expect(Object.keys(sets).sort()).toEqual(['cells', 'regions', ...LONGEST].sort());
+    expect(Object.keys(sets).sort()).toEqual(['cells', 'regions', EMPTY, ...LONGEST].sort());
     for (const n of LONGEST) expect(sets[n]).toEqual(LABELS.label_sets.tissue);
+    expect(sets[EMPTY]).toEqual(withSets([]).label_sets[EMPTY]); // a set without chunks round-trips too (zlib+base64 again)
   });
 
   it('refuses one character more in the writer and in the reader', async () => {
