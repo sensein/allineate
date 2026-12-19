@@ -1,0 +1,38 @@
+{
+ "run_commit": "09b04bf7741f6985e42bf9e3d844678ba8be2111",
+ "base": "ce8bf3eb152d56ae8b3d3d44f6baa475153417ef",
+ "paths": [
+  "src",
+  "train",
+  "scripts"
+ ],
+ "trees": {
+  "src": "f0826054a07459870df8c77e174e5c54586143ab",
+  "train": "e563b9145cf0e52d167999ba483bc476563dcc8f",
+  "scripts": "169beb71e8c64e402a3c5671c97cd593ec3cafaf"
+ },
+ "patch": [
+  "../patches-ssl/1bba8697351f.patch",
+  "../patches-ssl/2fcb1de2c5a7.patch",
+  "../patches-ssl/b949468d59fd.patch",
+  "../patches-ssl/79828b3d8a41.patch",
+  "../patches-ssl/09b04bf7741f.patch"
+ ],
+ "patch_sha256": [
+  "86bc1cdcbc738b613c0493ce416ac4a41c3b5aa5aa8421388c07b1754c417e16",
+  "71576b7edc16dfceeed2b9923bf74c583522450b98a0011aa364b6de18f63c28",
+  "6268f61849c0fd008c42427860da44939b6496c2e5bc7d721f15980172607de7",
+  "5f64f422d4257b31de47c4b7971268e6ab4860720b584afcaa548a66b4ea2b82",
+  "1f43763b774c1a00e69cab038a3157685f90d14a61e73d2776e0605e00e71343"
+ ],
+ "git_dirty": false,
+ "uncommitted_changes": "none (git_dirty false)",
+ "note": "the code of run_commit is <base> (a commit on main) with the patches applied in order; python scripts/run_code.py check <this directory> verifies it by git tree ids. git_dirty was false (no uncommitted change to a tracked file), so this is the run's code.",
+ "files": {
+  "eval_groups.json": {
+   "commit": null,
+   "code": "not recorded",
+   "note": "eval_groups.json names no commit"
+  }
+ }
+}

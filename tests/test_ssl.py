@@ -621,3 +621,133 @@ def test_result_page_tables_and_summary_come_from_the_committed_run_records():
     for name in ("ssl-mae-v2", "ssl-mae-xscale-v2"):                                 # the two pretraining runs
         rec = json.loads((ROOT / "docs/models/runs" / name / "RECORD.json").read_text())
         assert {"config.yaml", "run.json", "eval.json"} <= set(rec["files"]) and rec["checkpoint"]["sha256"] in doc
+
+
+# ------------------------------------------------------------------------------------------------------ run code
+
+
+def _run_code():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("run_code", ROOT / "scripts" / "run_code.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_run_code_chain_rebuilds_rebased_commits_and_marks_what_was_not_recorded(tmp_path, monkeypatch):
+    """Issue #136: runs at several commits of a rebased-away branch keep their code as one patch per commit (each from
+    the previous), rebuilt exactly from a commit that stays on main; a dirty run says its own changes are missing."""
+    import json
+    import shutil
+    import subprocess
+    if not shutil.which("git"):
+        pytest.skip("git not available")
+    rc = _run_code()
+    rc._BUILT.clear()
+    for k, v in (("GIT_AUTHOR_NAME", "t"), ("GIT_AUTHOR_EMAIL", "t@example.org"), ("GIT_COMMITTER_NAME", "t"),
+                 ("GIT_COMMITTER_EMAIL", "t@example.org")):
+        monkeypatch.setenv(k, v)
+    repo = tmp_path / "repo"
+    for d in ("src", "train", "docs/runs"):
+        (repo / d).mkdir(parents=True)
+
+    def g(*a):
+        return subprocess.run(["git", *a], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(msg, **files):
+        for name, text in files.items():
+            p = repo / name.replace("__", "/")
+            if text is None:
+                p.unlink()
+            else:
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(text) if isinstance(text, bytes) else p.write_text(text)
+        g("add", "-A")
+        g("commit", "-q", "-m", msg)
+        return g("rev-parse", "HEAD")
+
+    g("init", "-q", "-b", "main")
+    base = commit("base", src__a="x = 1\n", src__gone="old\n", train__c="steps: 3\n")
+    g("checkout", "-q", "-b", "work")
+    c1 = commit("one", src__a="x = 2\n", src__gone=None, scripts__s=b"\x00\x01binary\n")
+    c2 = commit("two", train__c="steps: 4\n")
+    c3 = commit("docs only", docs__note="paths unchanged\n")
+    g("checkout", "-q", "main")
+    later = commit("main moves on", src__b="y = 1\n")
+    g("checkout", "-q", "-b", "eval", later)
+    ev = commit("eval code", src__b="y = 2\n")
+    runs = {"r1": (c1, True, ev), "r2": (c2, False, None), "r3": (c3, False, "none"), "r4": (c1, False, False)}
+    recs = []
+    for name, (c, dirty, evc) in runs.items():
+        r = repo / "docs" / "runs" / name
+        r.mkdir()
+        (r / "run.json").write_text(json.dumps({"git_commit": c, "git_dirty": dirty}))
+        if evc:
+            (r / "eval_groups.json").write_text(json.dumps({"code_commit": None if evc == "none" else evc}))
+        recs.append(r)
+    shared = repo / "docs" / "runs" / "patches"
+    infos = rc.chain(recs, shared, base, files=[("eval_groups.json", "code_commit")], file_base=later, cwd=repo)
+    assert sorted(p.name for p in shared.iterdir()) == sorted(f"{c[:12]}.patch" for c in (c1, c2, ev))  # c3: no change
+    assert infos[c3]["patches"] == infos[c2]["patches"] == [f"{c1[:12]}.patch", f"{c2[:12]}.patch"]
+    assert infos[ev]["base"] == g("rev-parse", later)
+    g("checkout", "-q", "main")
+    for b in ("work", "eval"):                           # the run commits are no longer on any branch
+        g("branch", "-q", "-D", b)
+    g("reflog", "expire", "--expire=now", "--all")
+    g("gc", "-q", "--prune=now")
+    for c in (c1, c2, c3, ev):
+        with pytest.raises(subprocess.CalledProcessError):
+            g("cat-file", "-e", c)
+    assert all(rc.check(r, cwd=repo) == [] for r in recs)
+    info = {r.name: json.loads((r / "CODE.json").read_text()) for r in recs}
+    assert info["r1"]["uncommitted_changes"] == "not recorded" and info["r1"]["git_dirty"] is True
+    assert info["r2"]["uncommitted_changes"].startswith("none") and "files" not in info["r2"]
+    assert info["r1"]["files"]["eval_groups.json"]["commit"] == ev
+    assert info["r3"]["files"]["eval_groups.json"] == {"commit": None, "code": "not recorded",
+                                                       "note": "eval_groups.json names no commit"}
+    assert info["r1"]["trees"] == info["r4"]["trees"] and info["r1"]["patch"] == ["../patches/" + f"{c1[:12]}.patch"]
+    bad = dict(info["r1"], files={"eval_groups.json": dict(info["r1"]["files"]["eval_groups.json"],
+                                                           trees={"src": "0" * 40, "train": None, "scripts": None})})
+    (recs[0] / "CODE.json").write_text(json.dumps(bad))                 # the eval code has a train dir, no scripts
+    rc._BUILT.clear()
+    assert rc.check(recs[0], cwd=repo) == ["eval_groups.json:src", "eval_groups.json:train"]
+    (shared / f"{c2[:12]}.patch").write_text("tampered\n")
+    assert rc.check(recs[1], cwd=repo) == [f"{c2[:12]}.patch (sha256 differs from CODE.json)"]
+
+
+DIRTY_SSL_RUNS = {"ssl-ft-mae-f100-t14", "ssl-ft-scratch-f001-s0", "ssl-ft-scratch-f003-s0", "ssl-ft-xscale-f100-t14",
+                  "ssl-mae-v1"}                      # review of PR #50: git_dirty, uncommitted changes not recorded
+
+
+def test_ssl_run_records_carry_their_code_and_mark_missing_states():
+    """Every SSL run record has CODE.json (issue #136): its commit's code from patches on a commit of main, its
+    uncommitted changes marked as not recorded where git_dirty, and the code of eval_groups.json where the file names
+    it. With the base commit in the clone (a full clone), the code is rebuilt and checked by tree ids."""
+    import hashlib
+    import json
+    import subprocess
+    runs = sorted(p for p in (ROOT / "docs/models/runs").glob("ssl-*") if p.is_dir())
+    assert len(runs) == 48
+    dirty, bases = set(), set()
+    for r in runs:
+        info, run = json.loads((r / "CODE.json").read_text()), json.loads((r / "run.json").read_text())
+        assert info["run_commit"] == run["git_commit"] and info["git_dirty"] == run["git_dirty"], r.name
+        if info["uncommitted_changes"] == "not recorded":
+            dirty.add(r.name)
+        for e in [info] + [e for e in (info.get("files") or {}).values() if e.get("commit")]:
+            bases.add(e["base"])
+            for p, s in zip(e["patch"], e["patch_sha256"]):
+                assert hashlib.sha256((r / p).read_bytes()).hexdigest() == s, (r.name, p)
+        eg = r / "eval_groups.json"
+        if eg.exists():
+            named = json.loads(eg.read_text()).get("code_commit")
+            assert info["files"]["eval_groups.json"].get("commit") == named, r.name
+            assert named or info["files"]["eval_groups.json"]["code"] == "not recorded"
+    assert dirty == DIRTY_SSL_RUNS
+    assert len({json.loads((r / "CODE.json").read_text())["run_commit"] for r in runs}) == 8
+    missing = [b for b in bases if subprocess.run(["git", "cat-file", "-e", f"{b}^{{commit}}"], cwd=ROOT,
+                                                   capture_output=True).returncode]
+    if missing:
+        pytest.skip(f"base commit(s) {[b[:12] for b in missing]} not in this clone (shallow)")
+    rc = _run_code()
+    assert {r.name: rc.check(r, cwd=ROOT) for r in runs} == {r.name: [] for r in runs}

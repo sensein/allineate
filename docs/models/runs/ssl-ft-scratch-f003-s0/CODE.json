@@ -1,0 +1,30 @@
+{
+ "run_commit": "1bba8697351fa302d1cc9fdb6b509354c643f314",
+ "base": "ce8bf3eb152d56ae8b3d3d44f6baa475153417ef",
+ "paths": [
+  "src",
+  "train",
+  "scripts"
+ ],
+ "trees": {
+  "src": "c662b9f6819ae60414b6bf1c4698bac4a6b4aab8",
+  "train": "acbaa20e377370aaab245739d1fb922419ca03c1",
+  "scripts": "169beb71e8c64e402a3c5671c97cd593ec3cafaf"
+ },
+ "patch": [
+  "../patches-ssl/1bba8697351f.patch"
+ ],
+ "patch_sha256": [
+  "86bc1cdcbc738b613c0493ce416ac4a41c3b5aa5aa8421388c07b1754c417e16"
+ ],
+ "git_dirty": true,
+ "uncommitted_changes": "not recorded",
+ "note": "the code of run_commit is <base> (a commit on main) with the patches applied in order; python scripts/run_code.py check <this directory> verifies it by git tree ids. This run started with uncommitted changes to tracked files (git_dirty), which were not saved: its own code cannot be rebuilt, only its commit's.",
+ "files": {
+  "eval_groups.json": {
+   "commit": null,
+   "code": "not recorded",
+   "note": "eval_groups.json names no commit"
+  }
+ }
+}
