@@ -3,6 +3,7 @@
 // Built into demo/ng-state.js by scripts/build.mjs (the shell and the Playwright tests import it from there).
 import type { Exposure, ImageLayerSpec } from './layers.js';
 import type { ViewState } from './view.js';
+import { slabVolumeId, volumeUrl } from './volumes.js';
 
 export const NG_SHADER = `#uicontrol float lo slider(min=0, max=12, step=0.05, default=4)
 #uicontrol float hi slider(min=0, max=12, step=0.05, default=9)
@@ -72,9 +73,12 @@ export function ngState(ids: readonly string[], L0: Level0, view: InitialView, e
  * The whole stitched slab as ONE virtual Neuroglancer `precomputed` volume, computed on demand by our stitcher (smoothstep
  * cross-fade, optional seam correction) and served by the service worker (sw.js): no native overlap bands. Its coordinate
  * space is the slab's own level-0 voxel grid (x, y, z; origin 0), so there are no translations to account for.
+ * `token`: the page token of the Neuroglancer page that serves it (issue #73). A new view's state goes without one (its page
+ * picks a token when it starts and points the state at it); a layer added to an open view needs its page's token, which the
+ * hook's `volumes.sourceUrl` / `volumes.slabUrl` put in.
  */
-export const virtualUrl = (ids: readonly string[], seams = false, base: string = location.href): string =>
-  new URL(`virtual/slab/${ids.join('+')}${seams ? '~s' : ''}`, base).href;
+export const virtualUrl = (ids: readonly string[], seams = false, base: string = location.href, token: string | null = null): string =>
+  volumeUrl('slab', slabVolumeId(ids, seams), base, token);
 
 /** `base`: the page the volume URL is relative to (default: this page). */
 export function ngStateVirtual(ids: readonly string[], L0: Level0, view: InitialView, seams = false, base?: string): NgState {

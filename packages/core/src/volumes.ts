@@ -117,9 +117,32 @@ export function volumeKey(which: VolumeKind, id: string): string {
   return which + ':' + (which === 'seg' ? splitSegId(id).id : id);
 }
 
-/** A virtual volume as a Neuroglancer source URL. `base` is the site root (the directory that serves sw.js). */
+/**
+ * The URL of a virtual volume (`<base>virtual/[<token>/]<kind>/<id>`): `base` is the site root (the directory that serves
+ * sw.js), `token` the page token of the page that serves it (null: no token, which only a page rewrites before use).
+ */
+export function volumeUrl(which: VolumeKind, id: string, base: string, token: string | null = null): string {
+  return new URL(`virtual/${token ? token + '/' : ''}${which}/${id}`, base).href;
+}
+
+/**
+ * A virtual volume as a Neuroglancer source URL. This is the one builder of volume URLs: a layer added at runtime (a
+ * channel, a result, a test volume) gets its URL from here with its page's token (the hook's `volumes.sourceUrl`), so the
+ * service worker routes it to that page; `volumeIdOf` parses both forms back.
+ */
 export function volumeSourceUrl(which: VolumeKind, id: string, base: string, token: string | null = null): string {
-  return 'precomputed://' + new URL(`virtual/${token ? token + '/' : ''}${which}/${id}`, base).href;
+  return 'precomputed://' + volumeUrl(which, id, base, token);
+}
+
+/** The volume id of a stitched slab: its strips' zarr ids in slab order joined by `+`, then `~s` with seam correction. */
+export function slabVolumeId(ids: readonly string[], seams = false): string {
+  return ids.join('+') + (seams ? '~s' : '');
+}
+
+/** The strips and seam correction of a stitched slab's volume id (`slabVolumeId` back), or null when it is not one. */
+export function parseSlabId(id: string): { ids: string[]; seams: boolean } | null {
+  const m = id.match(/^([0-9a-f-]+(?:\+[0-9a-f-]+)*)(~s)?$/);
+  return m ? { ids: (m[1] ?? '').split('+'), seams: !!m[2] } : null;
 }
 
 /** A segmentation volume id is `<base64url run parameters>[.<stamp>]`; a new stamp makes Neuroglancer fetch it again. */
@@ -128,7 +151,10 @@ export function splitSegId(idFull: string): { id: string; stamp: string | null }
   return i < 0 ? { id: idFull, stamp: null } : { id: idFull.slice(0, i), stamp: idFull.slice(i + 1) };
 }
 
-/** The volume id (and page token) of a virtual source URL (`.../virtual/[<token>/]<kind>/<id>`), or null. */
+/**
+ * The volume id (and page token) of a virtual source URL, in either form: `.../virtual/<token>/<kind>/<id>` (issue #73) or
+ * `.../virtual/<kind>/<id>` (links made before page tokens; token null). Null when it is not a virtual volume URL.
+ */
 export function volumeIdOf(url: string): { which: VolumeKind; id: string; token: string | null } | null {
   const m = url.match(/virtual\/(?:([0-9a-f]{32})\/)?(slab|seg)\/([^/?#]+)/);
   return m ? { which: m[2] as VolumeKind, id: m[3] ?? '', token: m[1] ?? null } : null;

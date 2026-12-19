@@ -14,7 +14,7 @@ import { fractionalTransform } from './trace.js';
 import {
   createViewerCore, waitForViewer, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, sourceUrls as coreSourceUrls, sourceUrlsHave,
   segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, CACHE_POLICY, Lru,
-  PAGE_TOKEN, newPageToken, withPageToken, volumeIdOf,
+  PAGE_TOKEN, newPageToken, withPageToken, volumeIdOf, volumeSourceUrl, slabVolumeId,
 } from './core.js';
 import { PYODIDE, runtimeUrl, sri } from './vendor/runtime.js';
 import { crossOriginFramed } from './csp.js';
@@ -522,8 +522,14 @@ window.__hwNg.probe = probeFov;
 window.__hwNg.runtime = runtime;                                                 // the segmentation runtime (scheduler, tile cache, worker) for the shell and tests
 window.__hwNg.core = core;                                                       // the viewer core (view state, FOV, layers) for the shell and tests
 window.__hwNg.viewState = () => core.state();
-window.__hwNg.volumes = { host: volumeHost, store: segStore, token: TOKEN,       // virtual volumes this page serves (URLs carry its token)
-  register: (which, id, provider) => { registered.set(`${which}:${id}`, provider); return new URL(`virtual/${TOKEN}/${which}/${id}`, SITE).href; },
+// Virtual volumes this page serves: their URLs carry its token. A layer added to the open view at runtime (a channel from the
+// sidebar, a test volume) takes its source URL from sourceUrl / slabUrl, the core's one builder with this page's token, so the
+// service worker routes it here (a URL without the token is refused); parse any volume URL with the core's volumeIdOf.
+const pageSourceUrl = (which, id) => volumeSourceUrl(which, id, SITE, TOKEN);
+window.__hwNg.volumes = { host: volumeHost, store: segStore, token: TOKEN,
+  sourceUrl: pageSourceUrl,                                                      // precomputed://<site>virtual/<token>/<kind>/<id>
+  slabUrl: (ids, seams = false) => pageSourceUrl('slab', slabVolumeId(ids, seams)),   // the stitched slab of these strips
+  register: (which, id, provider) => { registered.set(`${which}:${id}`, provider); return pageSourceUrl(which, id).replace(/^precomputed:\/\//, ''); },
   unregister: (which, id) => registered.delete(`${which}:${id}`) };
 window.__hwNg.setSegAlpha = setSegAlpha; window.__hwNg.getSegAlpha = () => segAlpha;
 window.__hwNg.setDepth = (n) => { $('hw-nz').value = String(n); };

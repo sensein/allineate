@@ -11,118 +11,6 @@ function viewKey(state, ignoreLayer = () => false) {
 }
 var cloneState = (x) => JSON.parse(JSON.stringify(x));
 
-// packages/core/src/layers.ts
-var HW_PREFIX = "hwseg ";
-var isHwLayer = (name) => name.startsWith(HW_PREFIX);
-var isImageLayer = (l) => l.type === "image";
-var isSegmentationLayer = (l) => l.type === "segmentation";
-function segLayer(name, source, alpha, extra = {}) {
-  return { type: "segmentation", name, source, selectedAlpha: alpha, notSelectedAlpha: 0, tab: "rendering", ...extra };
-}
-function layerSourceUrl(l) {
-  const s = Array.isArray(l.source) ? l.source[0] : l.source;
-  return typeof s === "string" ? s : s?.url;
-}
-function sourceUrls(layers) {
-  const out = [];
-  for (const l of layers)
-    for (const s of Array.isArray(l.source) ? l.source : l.source === void 0 ? [] : [l.source])
-      out.push(typeof s === "string" ? s : s.url);
-  return out;
-}
-function replaceLayers(layers, drop, add = []) {
-  const names = new Set(add.map((l) => l.name));
-  return [...layers.filter((l) => !drop(l) && !names.has(l.name)), ...add];
-}
-var upsertLayer = (layers, spec) => replaceLayers(layers, () => false, [spec]);
-function removeLayers(layers, which) {
-  const drop = typeof which === "string" ? (l) => l.name === which : which;
-  return layers.filter((l) => !drop(l));
-}
-function withExposure(layers, rec) {
-  if (!rec) return [...layers];
-  let done = false;
-  return layers.map((l) => {
-    if (done || !isImageLayer(l)) return l;
-    done = true;
-    if (!/uicontrol float lo/.test(String(l.shader ?? ""))) return l;
-    return {
-      ...l,
-      shaderControls: { ...l.shaderControls ?? {}, lo: +rec.lo.toFixed(2), hi: +rec.hi.toFixed(2), gamma: +rec.gamma.toFixed(2) }
-    };
-  });
-}
-function inViewerSpace(spec, dims) {
-  if (spec.type !== "annotation" || !dims || Array.isArray(spec.source)) return spec;
-  const s = spec.source;
-  const url = typeof s === "string" ? s : s?.url;
-  if (url !== "local://annotations" || typeof s === "object" && s.transform) return spec;
-  return { ...spec, source: { ...typeof s === "object" ? s : {}, url, transform: { outputDimensions: dims } } };
-}
-var SEG_ID = /(virtual\/(?:[0-9a-f]{32}\/)?seg\/[A-Za-z0-9_-]+)(\.[a-z0-9]+)?/;
-function restampSegSources(layers, stamp, only = null) {
-  let n = 0;
-  const out = layers.map((l) => {
-    if (l.type !== "segmentation") return l;
-    const u = layerSourceUrl(l);
-    if (!u || !/virtual\/(?:[0-9a-f]{32}\/)?seg\//.test(u) || only && !u.includes(only)) return l;
-    if (Array.isArray(l.source)) return l;
-    const nu = u.replace(SEG_ID, "$1." + stamp);
-    n++;
-    if (typeof l.source === "string") return { ...l, source: nu };
-    return { ...l, source: { ...l.source, url: nu } };
-  });
-  return { layers: out, n };
-}
-function imageSource(layers) {
-  const L = (layers ?? []).find((l) => l.type === "image");
-  if (!L) throw new Error("no image layer");
-  const txt = JSON.stringify(L.source);
-  const v = txt.match(/virtual\/(?:[0-9a-f]{32}\/)?slab\/([0-9a-f+-]+)(~s)?/);
-  if (v) return { ids: (v[1] ?? "").split("+"), virtual: true, seams: !!v[2] };
-  const ids = [...new Set([...txt.matchAll(/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f-]{36})/g)].map((m) => m[1] ?? ""))];
-  if (!ids.length) throw new Error("image layer is not a DANDI zarr source");
-  return { ids, virtual: false, seams: false };
-}
-
-// packages/core/src/fov.ts
-function fovFromState(state, panel) {
-  const d = state.dimensions ?? {};
-  const keys = Object.keys(d);
-  const s = state.crossSectionScale;
-  const pos = state.position;
-  const { x: ix, y: iy } = axisIndex(d);
-  const dispOk = Array.isArray(state.displayDimensions) ? state.displayDimensions.slice(0, 2).join() === "x,y" : true;
-  if (!pos || !(typeof s === "number" && s > 0) || ix < 0 || iy < 0 || !dispOk || keys.length !== pos.length) return null;
-  const dx = d.x?.[0];
-  const dy = d.y?.[0];
-  if (!dx || !dy) return null;
-  const ex = s * panel.width;
-  const ey = s * (dx / dy) * panel.height;
-  const tl = pos.slice();
-  const br = pos.slice();
-  tl[ix] = (pos[ix] ?? 0) - ex / 2;
-  br[ix] = (pos[ix] ?? 0) + ex / 2;
-  tl[iy] = (pos[iy] ?? 0) - ey / 2;
-  br[iy] = (pos[iy] ?? 0) + ey / 2;
-  return { tl, br, c: pos.slice(), w: panel.width, h: panel.height };
-}
-function fovFromProbes(c, a, b, panel, inset = 0.02) {
-  const span = 1 - 2 * inset;
-  const tl = c.map((v, i) => v - (v - (a[i] ?? v)) / span);
-  const br = c.map((v, i) => v + ((b[i] ?? v) - v) / span);
-  return { tl, br, c: c.slice(), w: panel.width, h: panel.height };
-}
-function fovRange(fov, axis) {
-  const a = fov.tl[axis] ?? 0;
-  const b = fov.br[axis] ?? 0;
-  return a <= b ? [a, b] : [b, a];
-}
-function padRange([a, b], margin = 0.15) {
-  const m = margin * (b - a);
-  return [a - m, b + m];
-}
-
 // packages/core/src/volumes.ts
 var VOLUME_KINDS = ["slab", "seg"];
 var NESTED_SITE = /^pr-\d+\//;
@@ -185,8 +73,18 @@ function hashWithPageToken(hash, site, token) {
 function volumeKey(which, id) {
   return which + ":" + (which === "seg" ? splitSegId(id).id : id);
 }
+function volumeUrl(which, id, base, token = null) {
+  return new URL(`virtual/${token ? token + "/" : ""}${which}/${id}`, base).href;
+}
 function volumeSourceUrl(which, id, base, token = null) {
-  return "precomputed://" + new URL(`virtual/${token ? token + "/" : ""}${which}/${id}`, base).href;
+  return "precomputed://" + volumeUrl(which, id, base, token);
+}
+function slabVolumeId(ids, seams = false) {
+  return ids.join("+") + (seams ? "~s" : "");
+}
+function parseSlabId(id) {
+  const m = id.match(/^([0-9a-f-]+(?:\+[0-9a-f-]+)*)(~s)?$/);
+  return m ? { ids: (m[1] ?? "").split("+"), seams: !!m[2] } : null;
 }
 function splitSegId(idFull) {
   const i = idFull.indexOf(".");
@@ -367,6 +265,121 @@ var Lru = class {
     return this.m.size;
   }
 };
+
+// packages/core/src/layers.ts
+var HW_PREFIX = "hwseg ";
+var isHwLayer = (name) => name.startsWith(HW_PREFIX);
+var isImageLayer = (l) => l.type === "image";
+var isSegmentationLayer = (l) => l.type === "segmentation";
+function segLayer(name, source, alpha, extra = {}) {
+  return { type: "segmentation", name, source, selectedAlpha: alpha, notSelectedAlpha: 0, tab: "rendering", ...extra };
+}
+function layerSourceUrl(l) {
+  const s = Array.isArray(l.source) ? l.source[0] : l.source;
+  return typeof s === "string" ? s : s?.url;
+}
+function sourceUrls(layers) {
+  const out = [];
+  for (const l of layers)
+    for (const s of Array.isArray(l.source) ? l.source : l.source === void 0 ? [] : [l.source])
+      out.push(typeof s === "string" ? s : s.url);
+  return out;
+}
+function replaceLayers(layers, drop, add = []) {
+  const names = new Set(add.map((l) => l.name));
+  return [...layers.filter((l) => !drop(l) && !names.has(l.name)), ...add];
+}
+var upsertLayer = (layers, spec) => replaceLayers(layers, () => false, [spec]);
+function removeLayers(layers, which) {
+  const drop = typeof which === "string" ? (l) => l.name === which : which;
+  return layers.filter((l) => !drop(l));
+}
+function withExposure(layers, rec) {
+  if (!rec) return [...layers];
+  let done = false;
+  return layers.map((l) => {
+    if (done || !isImageLayer(l)) return l;
+    done = true;
+    if (!/uicontrol float lo/.test(String(l.shader ?? ""))) return l;
+    return {
+      ...l,
+      shaderControls: { ...l.shaderControls ?? {}, lo: +rec.lo.toFixed(2), hi: +rec.hi.toFixed(2), gamma: +rec.gamma.toFixed(2) }
+    };
+  });
+}
+function inViewerSpace(spec, dims) {
+  if (spec.type !== "annotation" || !dims || Array.isArray(spec.source)) return spec;
+  const s = spec.source;
+  const url = typeof s === "string" ? s : s?.url;
+  if (url !== "local://annotations" || typeof s === "object" && s.transform) return spec;
+  return { ...spec, source: { ...typeof s === "object" ? s : {}, url, transform: { outputDimensions: dims } } };
+}
+var SEG_ID = /(virtual\/(?:[0-9a-f]{32}\/)?seg\/[A-Za-z0-9_-]+)(\.[a-z0-9]+)?/;
+function restampSegSources(layers, stamp, only = null) {
+  let n = 0;
+  const out = layers.map((l) => {
+    if (l.type !== "segmentation") return l;
+    const u = layerSourceUrl(l);
+    if (!u || volumeIdOf(u)?.which !== "seg" || only && !u.includes(only)) return l;
+    if (Array.isArray(l.source)) return l;
+    const nu = u.replace(SEG_ID, "$1." + stamp);
+    n++;
+    if (typeof l.source === "string") return { ...l, source: nu };
+    return { ...l, source: { ...l.source, url: nu } };
+  });
+  return { layers: out, n };
+}
+function imageSource(layers) {
+  const L = (layers ?? []).find((l) => l.type === "image");
+  if (!L) throw new Error("no image layer");
+  for (const u of sourceUrls([L])) {
+    const v = volumeIdOf(u);
+    const slab = v && v.which === "slab" ? parseSlabId(v.id) : null;
+    if (slab) return { ids: slab.ids, virtual: true, seams: slab.seams };
+  }
+  const txt = JSON.stringify(L.source);
+  const ids = [...new Set([...txt.matchAll(/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f-]{36})/g)].map((m) => m[1] ?? ""))];
+  if (!ids.length) throw new Error("image layer is not a DANDI zarr source");
+  return { ids, virtual: false, seams: false };
+}
+
+// packages/core/src/fov.ts
+function fovFromState(state, panel) {
+  const d = state.dimensions ?? {};
+  const keys = Object.keys(d);
+  const s = state.crossSectionScale;
+  const pos = state.position;
+  const { x: ix, y: iy } = axisIndex(d);
+  const dispOk = Array.isArray(state.displayDimensions) ? state.displayDimensions.slice(0, 2).join() === "x,y" : true;
+  if (!pos || !(typeof s === "number" && s > 0) || ix < 0 || iy < 0 || !dispOk || keys.length !== pos.length) return null;
+  const dx = d.x?.[0];
+  const dy = d.y?.[0];
+  if (!dx || !dy) return null;
+  const ex = s * panel.width;
+  const ey = s * (dx / dy) * panel.height;
+  const tl = pos.slice();
+  const br = pos.slice();
+  tl[ix] = (pos[ix] ?? 0) - ex / 2;
+  br[ix] = (pos[ix] ?? 0) + ex / 2;
+  tl[iy] = (pos[iy] ?? 0) - ey / 2;
+  br[iy] = (pos[iy] ?? 0) + ey / 2;
+  return { tl, br, c: pos.slice(), w: panel.width, h: panel.height };
+}
+function fovFromProbes(c, a, b, panel, inset = 0.02) {
+  const span = 1 - 2 * inset;
+  const tl = c.map((v, i) => v - (v - (a[i] ?? v)) / span);
+  const br = c.map((v, i) => v + ((b[i] ?? v) - v) / span);
+  return { tl, br, c: c.slice(), w: panel.width, h: panel.height };
+}
+function fovRange(fov, axis) {
+  const a = fov.tl[axis] ?? 0;
+  const b = fov.br[axis] ?? 0;
+  return a <= b ? [a, b] : [b, a];
+}
+function padRange([a, b], margin = 0.15) {
+  const m = margin * (b - a);
+  return [a - m, b + m];
+}
 
 // packages/core/src/protocol.ts
 var PROTOCOL_VERSION = 1;
@@ -1033,7 +1046,7 @@ function ngState(ids, L0, view, exposure = null) {
     ]
   };
 }
-var virtualUrl = (ids, seams = false, base = location.href) => new URL(`virtual/slab/${ids.join("+")}${seams ? "~s" : ""}`, base).href;
+var virtualUrl = (ids, seams = false, base = location.href, token = null) => volumeUrl("slab", slabVolumeId(ids, seams), base, token);
 function ngStateVirtual(ids, L0, view, seams = false, base) {
   const sp = L0.sp;
   const name = `slab (${ids.length} strips, stitched)`;
@@ -1212,6 +1225,7 @@ export {
   ngStateVirtual,
   padRange,
   parseChunkPath,
+  parseSlabId,
   parseVirtualPath,
   permuteSpace,
   pickOwner,
@@ -1226,6 +1240,7 @@ export {
   serialize,
   slabInfo,
   slabProvider,
+  slabVolumeId,
   sourceUrls,
   sourceUrlsHave,
   splitSegId,
@@ -1236,6 +1251,7 @@ export {
   volumeIdOf,
   volumeKey,
   volumeSourceUrl,
+  volumeUrl,
   waitForViewer,
   withExposure,
   withHeaders,

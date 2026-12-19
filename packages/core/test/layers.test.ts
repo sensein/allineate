@@ -144,6 +144,19 @@ describe('image source of a view', () => {
     expect(imageSource(v(`${Z1}+${Z2}~s`)).seams).toBe(true);
     const tok = [{ ...image, source: `precomputed://http://h/virtual/${'e'.repeat(32)}/slab/${Z1}+${Z2}~s` }];
     expect(imageSource(tok)).toEqual({ ids: [Z1, Z2], virtual: true, seams: true }); // with a page token (issue #73)
+    // a channel added at runtime: a source object with the stitched offset, both URL forms read through the core parser
+    const t = {
+      matrix: [
+        [1, 0, 0, 12],
+        [0, 1, 0, -40],
+        [0, 0, 1, 0],
+      ],
+    };
+    for (const url of [
+      `precomputed://http://h/virtual/${'e'.repeat(32)}/slab/${Z2}+${Z1}`,
+      `precomputed://http://h/virtual/slab/${Z2}+${Z1}`,
+    ])
+      expect(imageSource([{ ...image, source: { url, transform: t } }])).toEqual({ ids: [Z2, Z1], virtual: true, seams: false });
   });
   it('throws a readable error for no image layer or a foreign source', () => {
     expect(() => imageSource([det])).toThrow('no image layer');
