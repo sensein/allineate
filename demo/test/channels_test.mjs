@@ -479,11 +479,15 @@ check('unticking LEC removes it', im.length === 1, im.map((l) => l.name).join(' 
       const c = window.__hwNg.core, f = await c.getFov(), i = c.dimensionNames().indexOf('y'); return [f.tl[i], f.br[i]]; });
     return { fov: fov.map((v) => v - off[1]), inside: fov[0] - off[1] >= L0.end1 && fov[1] - off[1] <= L0.start3 };
   };
-  /** chunk requests Neuroglancer made since `from` that lie in strip two only (at their level), and how many there were */
+  /**
+   * chunk requests Neuroglancer made since `from`: how many lie in strip two only, and how many miss strip two, at the finest level
+   * asked for (the one on screen; coarser chunks still queued from the zoomed-out view may arrive after the move), per level
+   */
   const loads = (t, from) => t.frame().evaluate(([from, levels]) => {
-    const r = window.__nnReq.slice(from);
-    return { n: r.length, strip2: r.filter((q) => q.y[0] >= levels[q.l].end1 && q.y[1] <= levels[q.l].start3).length,
-      others: r.filter((q) => q.y[1] <= levels[q.l].start2 || q.y[0] >= levels[q.l].start3).length };
+    const r = window.__nnReq.slice(from), fine = r.length ? Math.min(...r.map((q) => q.l)) : null, by = {};
+    const in2 = (q) => q.y[0] >= levels[q.l].end1 && q.y[1] <= levels[q.l].start3, miss = (q) => q.y[1] <= levels[q.l].start2 || q.y[0] >= levels[q.l].start3;
+    for (const q of r) { const b = (by[q.l] ||= { n: 0, strip2: 0, miss: 0 }); b.n++; if (in2(q)) b.strip2++; if (miss(q)) b.miss++; }
+    return { n: r.length, fine, strip2: r.filter((q) => q.l === fine && in2(q)).length, others: r.filter((q) => q.l === fine && miss(q)).length, by };
   }, [from, g.levels]);
   const nreq = (t) => t.frame().evaluate(() => window.__nnReq.length);
   /** reset NN's window, run Auto, and return the window it set and the status line */
