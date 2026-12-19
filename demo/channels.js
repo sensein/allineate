@@ -421,7 +421,7 @@ function sampleBox(xr, yr, levels, maxVoxels = 512 * 512) {
 }
 function channelVolume(l) {
   const u = layerSourceUrl(l);
-  if (u && /\/virtual\/slab\//.test(u) && !Array.isArray(l.source)) {
+  if (u && volumeIdOf(u)?.which === "slab" && !Array.isArray(l.source)) {
     const m = (typeof l.source === "object" ? l.source.transform?.matrix : void 0) ?? [];
     const t = (i) => Number(m[i]?.[3] ?? 0) || 0;
     return { kind: "virtual", url: u.replace(/^precomputed:\/\//, ""), offset: [t(0), t(1), t(2)] };

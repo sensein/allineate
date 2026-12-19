@@ -12,6 +12,7 @@ import {
   type ImageLayerSpec,
   type LayerPatch,
   type LayerSpec,
+  volumeIdOf,
 } from '@hwseg/core';
 
 /** First line of the channel shader: marks an image layer as a channel the sidebar may edit. */
@@ -545,11 +546,16 @@ export function sampleBox(
   return last;
 }
 
-/** Where a channel's voxels come from: our virtual slab (its URL and the offset of its grid, voxels x y z) or DANDI zarr ids. */
+/**
+ * Where a channel's voxels come from: our virtual slab (its URL and the offset of its grid, voxels x y z) or DANDI zarr ids.
+ * The slab URL is read with the core's parser, so both forms count: with this page's token (`virtual/<token>/slab/...`, every
+ * layer of an open view since #73) and without one (a state written before its page rewrote it). Reading only the plain form
+ * made a tokenized stitched channel fall back to its zarr ids, and the automatic window then sampled the first strip.
+ */
 export type ChannelVolume = { kind: 'virtual'; url: string; offset: [number, number, number] } | { kind: 'zarr'; ids: string[] };
 export function channelVolume(l: LayerSpec): ChannelVolume | null {
   const u = layerSourceUrl(l);
-  if (u && /\/virtual\/slab\//.test(u) && !Array.isArray(l.source)) {
+  if (u && volumeIdOf(u)?.which === 'slab' && !Array.isArray(l.source)) {
     const m = (typeof l.source === 'object' ? (l.source.transform as { matrix?: number[][] } | undefined)?.matrix : undefined) ?? [];
     const t = (i: number) => Number(m[i]?.[3] ?? 0) || 0;
     return { kind: 'virtual', url: u.replace(/^precomputed:\/\//, ''), offset: [t(0), t(1), t(2)] };
