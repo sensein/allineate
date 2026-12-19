@@ -1,0 +1,2303 @@
+{
+ "step": 12000,
+ "config_hash": "329042fc38730a89f9eb22422f08e100859b82350117e30ce607b2a638e187e5",
+ "splits": {
+  "heldout_subject": {
+   "n": 147,
+   "classes": [
+    "cortex",
+    "white_matter",
+    "edge",
+    "sulci",
+    "vessels",
+    "empty",
+    "seam"
+   ],
+   "prevalence": {
+    "cortex": 0.14285714285714285,
+    "white_matter": 0.14285714285714285,
+    "edge": 0.14285714285714285,
+    "sulci": 0.14285714285714285,
+    "vessels": 0.14285714285714285,
+    "empty": 0.14285714285714285,
+    "seam": 0.14285714285714285
+   },
+   "accuracy": 0.32653061224489793,
+   "majority_accuracy": 0.14285714285714285,
+   "accuracy_lift": 2.2857142857142856,
+   "balanced_accuracy": 0.32653061224489793,
+   "chance_balanced_accuracy": 0.14285714285714285,
+   "balanced_accuracy_lift": 2.2857142857142856,
+   "macro_f1": 0.2469332218842982,
+   "mcc": 0.2315717445798774,
+   "per_class": {
+    "cortex": {
+     "support": 21,
+     "prevalence": 0.14285714285714285,
+     "precision": 0.3333333333333333,
+     "recall": 0.7142857142857143,
+     "f1": 0.4545454545454545,
+     "pr_auc": 0.34616221354270954,
+     "pr_auc_floor": 0.14285714285714285,
+     "pr_auc_lift": 2.423135494798967
+    },
+    "white_matter": {
+     "support": 21,
+     "prevalence": 0.14285714285714285,
+     "precision": 0.21428571428571427,
+     "recall": 0.14285714285714285,
+     "f1": 0.17142857142857143,
+     "pr_auc": 0.2638845797333201,
+     "pr_auc_floor": 0.14285714285714285,
+     "pr_auc_lift": 1.8471920581332406
+    },
+    "edge": {
+     "support": 21,
+     "prevalence": 0.14285714285714285,
+     "precision": 0.25,
+     "recall": 0.3333333333333333,
+     "f1": 0.28571428571428575,
+     "pr_auc": 0.3001947452015886,
+     "pr_auc_floor": 0.14285714285714285,
+     "pr_auc_lift": 2.1013632164111207
+    },
+    "sulci": {
+     "support": 21,
+     "prevalence": 0.14285714285714285,
+     "precision": 0.6666666666666666,
+     "recall": 0.19047619047619047,
+     "f1": 0.2962962962962963,
+     "pr_auc": 0.22011869104759885,
+     "pr_auc_floor": 0.14285714285714285,
+     "pr_auc_lift": 1.540830837333192
+    },
+    "vessels": {
+     "support": 21,
+     "prevalence": 0.14285714285714285,
+     "precision": 0.0,
+     "recall": 0.0,
+     "f1": 0.0,
+     "pr_auc": 0.34502983842350277,
+     "pr_auc_floor": 0.14285714285714285,
+     "pr_auc_lift": 2.4152088689645197
+    },
+    "empty": {
+     "support": 21,
+     "prevalence": 0.14285714285714285,
+     "precision": 0.36538461538461536,
+     "recall": 0.9047619047619048,
+     "f1": 0.5205479452054794,
+     "pr_auc": 0.7171723538406951,
+     "pr_auc_floor": 0.14285714285714285,
+     "pr_auc_lift": 5.020206476884866
+    },
+    "seam": {
+     "support": 21,
+     "prevalence": 0.14285714285714285,
+     "precision": 0.0,
+     "recall": 0.0,
+     "f1": 0.0,
+     "pr_auc": 0.2770231407988255,
+     "pr_auc_floor": 0.14285714285714285,
+     "pr_auc_lift": 1.9391619855917785
+    }
+   },
+   "confusion": [
+    [
+     15,
+     4,
+     2,
+     0,
+     0,
+     0,
+     0
+    ],
+    [
+     2,
+     3,
+     6,
+     0,
+     0,
+     10,
+     0
+    ],
+    [
+     3,
+     4,
+     7,
+     2,
+     0,
+     5,
+     0
+    ],
+    [
+     0,
+     2,
+     6,
+     4,
+     0,
+     9,
+     0
+    ],
+    [
+     14,
+     0,
+     1,
+     0,
+     0,
+     6,
+     0
+    ],
+    [
+     0,
+     0,
+     2,
+     0,
+     0,
+     19,
+     0
+    ],
+    [
+     11,
+     1,
+     4,
+     0,
+     2,
+     3,
+     0
+    ]
+   ],
+   "macro_pr_auc": 0.35279793751260574,
+   "macro_pr_auc_floor": 0.14285714285714282,
+   "per_level_balanced_accuracy": {
+    "0": 0.3333333333333333,
+    "1": 0.42857142857142855,
+    "2": 0.3333333333333333,
+    "3": 0.38095238095238093,
+    "4": 0.38095238095238093,
+    "5": 0.23809523809523808,
+    "6": 0.19047619047619047
+   },
+   "ci95": {
+    "n_boot": 1000,
+    "unit": "view",
+    "balanced_accuracy": [
+     0.2745750960463237,
+     0.38175898906993627
+    ],
+    "mcc": [
+     0.15468500282705389,
+     0.3103656502526118
+    ],
+    "macro_pr_auc": [
+     0.3262228586442745,
+     0.421510126900914
+    ]
+   },
+   "note": "Targets are heuristic tissue strata of the snapshot bank (Otsu, distance and top-hat rules on a ~100 um grid), not annotations: agreement with them is consistency with the heuristic, not validation.",
+   "sample_size_note": "147 rows, as few as 21 per class (fewer than the 30 positives per label guideline): treat per-class numbers as rough. Predictions are argmax; there is no validation split for tuning thresholds.",
+   "dense": {
+    "kind": "consistency_not_accuracy",
+    "note": "Consistency with the rule-made targets of hwseg.train.targets (weak labels of source program), not accuracy: there are no human labels yet.",
+    "n_views": 147,
+    "tissue": {
+     "n_voxels": 36252963,
+     "prevalence_target": 0.4406500235580744,
+     "prevalence_pred": 0.4593694589873937,
+     "dice": 0.9238043833812982,
+     "iou": 0.8583982029993753,
+     "precision": 0.9049817383777011,
+     "recall": 0.943426640932079,
+     "specificity": 0.9219656936199231,
+     "balanced_accuracy": 0.932696167276001,
+     "mcc": 0.8621253353948567,
+     "pr_auc": 0.9844472640534943,
+     "pr_auc_floor": 0.4406500235580744,
+     "pr_auc_lift": 2.2340796809778256,
+     "n_views": 147,
+     "per_level_dice": {
+      "0": 0.9437791394429718,
+      "1": 0.9576781107237031,
+      "2": 0.9659471928084852,
+      "3": 0.9309612488677945,
+      "4": 0.8971488722033549,
+      "5": 0.8724078018839513,
+      "6": 0.8931531707589442
+     },
+     "per_level_n_views": {
+      "0": 21,
+      "1": 21,
+      "2": 21,
+      "3": 21,
+      "4": 21,
+      "5": 21,
+      "6": 21
+     },
+     "ci95": {
+      "n_boot": 1000,
+      "dice": [
+       0.892980917969457,
+       0.9481448709148228
+      ],
+      "mcc": [
+       0.8157189202788065,
+       0.902344080931841
+      ],
+      "pr_auc": [
+       0.9731576425093172,
+       0.9919592912022527
+      ]
+     },
+     "mean_abs_fraction_diff": 0.06765931938398875
+    },
+    "nuclei": {
+     "n_voxels": 6834069,
+     "prevalence_target": 0.008907870260016397,
+     "prevalence_pred": 0.00929607236918445,
+     "dice": 0.550290578504425,
+     "iou": 0.379586812601883,
+     "precision": 0.5388005666614198,
+     "recall": 0.5622813213528919,
+     "specificity": 0.9956741223340487,
+     "balanced_accuracy": 0.7789777218434704,
+     "mcc": 0.5462881550620229,
+     "pr_auc": 0.5083749527152666,
+     "pr_auc_floor": 0.008907870260016397,
+     "pr_auc_lift": 57.07031398932058,
+     "n_views": 28,
+     "per_level_dice": {
+      "0": 0.6073180508102537,
+      "1": 0.5088035992001777
+     },
+     "per_level_n_views": {
+      "0": 14,
+      "1": 14
+     },
+     "ci95": {
+      "n_boot": 1000,
+      "dice": [
+       0.4992158153322819,
+       0.5875484891087669
+      ],
+      "mcc": [
+       0.4975940325438551,
+       0.5855694563010667
+      ],
+      "pr_auc": [
+       0.44331130429894333,
+       0.559660456000427
+      ],
+      "instance_f1": [
+       0.30438227501689763,
+       0.40633062967669137
+      ]
+     },
+     "instances": {
+      "matched": 5056,
+      "unmatched_rule": 13563,
+      "unmatched_model": 4302,
+      "f1_iou50": 0.3614397540837116
+     },
+     "density_per_mm3_rule_median": 1778.975620396061,
+     "density_per_mm3_model_median": 0.0
+    }
+   },
+   "consistency": {
+    "contrast": {
+     "n_views": 40,
+     "per_perturbation": {
+      "gamma_0.6": {
+       "tissue_dice": 0.8835615754702756,
+       "nuclei_fg_dice": 0.933066068096869,
+       "nuclei_count_ratio": 0.8710153482880756
+      },
+      "gamma_1.6": {
+       "tissue_dice": 0.8869837179823833,
+       "nuclei_fg_dice": 0.9231318899118575,
+       "nuclei_count_ratio": 1.1066706021251476
+      },
+      "scale_0.7": {
+       "tissue_dice": 0.9955190138647414,
+       "nuclei_fg_dice": 0.9969741205192296,
+       "nuclei_count_ratio": 0.9972255017709564
+      },
+      "scale_1.4": {
+       "tissue_dice": 0.9956890025160096,
+       "nuclei_fg_dice": 0.9972169154782361,
+       "nuclei_count_ratio": 0.9982290436835891
+      },
+      "shift_-1": {
+       "tissue_dice": 0.8738045169505593,
+       "nuclei_fg_dice": 0.9121720911047793,
+       "nuclei_count_ratio": 1.1433293978748522
+      },
+      "shift_+1": {
+       "tissue_dice": 0.8531218496400145,
+       "nuclei_fg_dice": 0.9517029991662822,
+       "nuclei_count_ratio": 0.9431510189415327
+      },
+      "noise_0.1": {
+       "tissue_dice": 0.9158310750457833,
+       "nuclei_fg_dice": 0.8688240268738232,
+       "nuclei_count_ratio": 0.8151711924439198
+      },
+      "bias_0.3": {
+       "tissue_dice": 0.8622031222421629,
+       "nuclei_fg_dice": 0.9107964799182116,
+       "nuclei_count_ratio": 0.8440377804014167
+      }
+     },
+     "note": "agreement of predictions with themselves after the perturbation (no labels); count ratio = median perturbed / unperturbed nuclei count. Perturbations act on the normalized view. scale_* multiplies the normalized view, which unet3d's first instance norm removes exactly (zero padding stays zero): agreement there is by construction, not learned. shift_* is removed by instance norm except near the borders (zero padding)."
+    },
+    "scale": {
+     "per_level_pair": {
+      "0-1": {
+       "n_pairs": 10,
+       "tissue_dice": 0.8801886479125842,
+       "tissue_fraction_abs_diff": 0.005092174667939995,
+       "nuclei_density_ratio": 1.8545454545454547,
+       "rule_nuclei_density_ratio": 2.175757575757576
+      },
+      "1-2": {
+       "n_pairs": 10,
+       "tissue_dice": 0.7940556230192815,
+       "tissue_fraction_abs_diff": 0.010556615971839961,
+       "nuclei_density_ratio": null,
+       "rule_nuclei_density_ratio": null
+      },
+      "2-3": {
+       "n_pairs": 10,
+       "tissue_dice": 0.7970531799646249,
+       "tissue_fraction_abs_diff": 0.04816340731272537,
+       "nuclei_density_ratio": null,
+       "rule_nuclei_density_ratio": null
+      },
+      "3-4": {
+       "n_pairs": 10,
+       "tissue_dice": 0.7826576510704812,
+       "tissue_fraction_abs_diff": 0.08382218747710515,
+       "nuclei_density_ratio": null,
+       "rule_nuclei_density_ratio": null
+      },
+      "4-5": {
+       "n_pairs": 10,
+       "tissue_dice": 0.6933741262702845,
+       "tissue_fraction_abs_diff": 0.17723374318296853,
+       "nuclei_density_ratio": null,
+       "rule_nuclei_density_ratio": null
+      },
+      "5-6": {
+       "n_pairs": 10,
+       "tissue_dice": 0.8593070096257455,
+       "tissue_fraction_abs_diff": 0.1414267360037318,
+       "nuclei_density_ratio": null,
+       "rule_nuclei_density_ratio": null
+      }
+     },
+     "note": "same physical region at levels L and L+1 (no labels); density ratios are medians of (density at L+1) / (density at L): 1 is consistent. The rule's own ratio is given for reference."
+    },
+    "tile": {
+     "tile": [
+      16,
+      64,
+      64
+     ],
+     "n_views": 40,
+     "n_tiles": 160,
+     "tissue_dice": 0.81268621392251,
+     "tissue_dice_p10": 0.0,
+     "tissue_prob_mean_abs_diff": 0.08947296217811526,
+     "nuclei_fg_dice": 0.9097857295042246,
+     "n_nuclei_tiles": 32,
+     "note": "tile prediction vs whole-view prediction on the same voxels (no labels); with instance norm the tile's own statistics normalize it, with batch norm only the receptive field and padding differ"
+    }
+   },
+   "tasks": {
+    "note": "Consistency with the rule-made targets (weak labels of source program) and self-consistency, not accuracy: there are no human labels yet.",
+    "rule_agreement": {
+     "cortex_wm/wm": {
+      "per_level": {
+       "0": {
+        "n_voxels": 1637493,
+        "prevalence_target": 0.8004431163980549,
+        "prevalence_pred": 0.9783021973223702,
+        "dice": 0.8994978169612003,
+        "iou": 0.8173521423441714,
+        "precision": 0.8177317453649054,
+        "recall": 0.999432373046875,
+        "specificity": 0.10645310353058546,
+        "balanced_accuracy": 0.5529427382887302,
+        "mcc": 0.29046285188753773,
+        "n_views": 8
+       },
+       "1": {
+        "n_voxels": 1617506,
+        "prevalence_target": 0.7937157574685967,
+        "prevalence_pred": 0.9874553788363073,
+        "dice": 0.8907424537192105,
+        "iou": 0.8030077926499265,
+        "precision": 0.8033602238897081,
+        "recall": 0.9994539818045862,
+        "specificity": 0.05871140601679524,
+        "balanced_accuracy": 0.5290826939106907,
+        "mcc": 0.21146701816407737,
+        "n_views": 8
+       },
+       "2": {
+        "n_voxels": 1574687,
+        "prevalence_target": 0.7686403710705683,
+        "prevalence_pred": 0.9818751282000804,
+        "dice": 0.8766492751351889,
+        "iou": 0.7803878661676998,
+        "precision": 0.7814578959554919,
+        "recall": 0.9982484665820643,
+        "specificity": 0.07252160880986169,
+        "balanced_accuracy": 0.535385037695963,
+        "mcc": 0.2237120832505784,
+        "n_views": 8
+       },
+       "3": {
+        "n_voxels": 1529147,
+        "prevalence_target": 0.7952616720302234,
+        "prevalence_pred": 0.9503932584637056,
+        "dice": 0.9064492165359301,
+        "iou": 0.8289045467687809,
+        "precision": 0.8324698907514049,
+        "recall": 0.9948596793610904,
+        "specificity": 0.22232691847001518,
+        "balanced_accuracy": 0.6085932989155528,
+        "mcc": 0.4036134222598751,
+        "n_views": 12
+       },
+       "4": {
+        "n_voxels": 1454820,
+        "prevalence_target": 0.8200677747075239,
+        "prevalence_pred": 0.8615876878239233,
+        "dice": 0.9269946609572999,
+        "iou": 0.863923623888334,
+        "precision": 0.9046587232888297,
+        "recall": 0.9504614639273593,
+        "specificity": 0.5434677139004237,
+        "balanced_accuracy": 0.7469645889138915,
+        "mcc": 0.5494231148254252,
+        "n_views": 16
+       },
+       "5": {
+        "n_voxels": 1391531,
+        "prevalence_target": 0.7238789505947046,
+        "prevalence_pred": 0.8291119637291587,
+        "dice": 0.8984333895563931,
+        "iou": 0.8155960620434829,
+        "precision": 0.8414176565675827,
+        "recall": 0.9637377146828154,
+        "specificity": 0.5238229086148697,
+        "balanced_accuracy": 0.7437803116488426,
+        "mcc": 0.5790938260097662,
+        "n_views": 17
+       },
+       "6": {
+        "n_voxels": 1407961,
+        "prevalence_target": 0.6894956607462849,
+        "prevalence_pred": 0.8010314206146335,
+        "dice": 0.900045935297941,
+        "iou": 0.8182577474648757,
+        "precision": 0.8373846558984094,
+        "recall": 0.972843570602287,
+        "specificity": 0.5804889541559731,
+        "balanced_accuracy": 0.7766662623791301,
+        "mcc": 0.6413111324054516,
+        "n_views": 21
+       }
+      },
+      "no_target_views": {},
+      "overall": {
+       "n_voxels": 10613145,
+       "prevalence_target": 0.7718856192014714,
+       "prevalence_pred": 0.9171292769485389,
+       "dice": 0.8993008943553857,
+       "iou": 0.8170270056036055,
+       "precision": 0.8280907854893952,
+       "recall": 0.9839104194340571,
+       "specificity": 0.308842462921482,
+       "balanced_accuracy": 0.6463764411777695,
+       "mcc": 0.4455927790060133
+      }
+     },
+     "depth": {
+      "per_level": {
+       "0": {
+        "n_views": 3,
+        "n_voxels": 303644,
+        "mae": 0.11202096939086914,
+        "band_agreement": 0.4705576266944185
+       },
+       "1": {
+        "n_views": 3,
+        "n_voxels": 302273,
+        "mae": 0.12541645765304565,
+        "band_agreement": 0.44023779828168574
+       },
+       "2": {
+        "n_views": 3,
+        "n_voxels": 286239,
+        "mae": 0.1663418412208557,
+        "band_agreement": 0.3310415422077355
+       },
+       "3": {
+        "n_views": 8,
+        "n_voxels": 203743,
+        "mae": 0.21824580430984497,
+        "band_agreement": 0.25358908036104305
+       },
+       "4": {
+        "n_views": 12,
+        "n_voxels": 170684,
+        "mae": 0.1800522804260254,
+        "band_agreement": 0.28538117222469594
+       },
+       "5": {
+        "n_views": 16,
+        "n_voxels": 194111,
+        "mae": 0.172011598944664,
+        "band_agreement": 0.31661781145839235
+       },
+       "6": {
+        "n_views": 21,
+        "n_voxels": 147463,
+        "mae": 0.16828790307044983,
+        "band_agreement": 0.32865193302726786
+       }
+      },
+      "no_target_views": {},
+      "overall": {
+       "mae": 0.15728670358657837,
+       "band_agreement": 0.36128997355357717,
+       "n_voxels": 1608157
+      }
+     },
+     "tissue_sulci/sulcus": {
+      "per_level": {
+       "0": {
+        "n_voxels": 2895330,
+        "prevalence_target": 0.10609429667775348,
+        "prevalence_pred": 1.4160734700362307e-05,
+        "dice": 0.00026691057519228955,
+        "iou": 0.00013347310028712995,
+        "precision": 1.0,
+        "recall": 0.00013347310028712995,
+        "specificity": 1.0,
+        "balanced_accuracy": 0.5000667365501436,
+        "mcc": 0.010923097324543473,
+        "n_views": 15
+       },
+       "1": {
+        "n_voxels": 3236286,
+        "prevalence_target": 0.12718035427029625,
+        "prevalence_pred": 1.2359847059252489e-05,
+        "dice": 8.259804874256617e-05,
+        "iou": 4.130073005114002e-05,
+        "precision": 0.425,
+        "recall": 4.1303037959921475e-05,
+        "specificity": 0.9999918575250983,
+        "balanced_accuracy": 0.5000165802815292,
+        "mcc": 0.0031426086628645556,
+        "n_views": 17
+       },
+       "2": {
+        "n_voxels": 3709820,
+        "prevalence_target": 0.14060466545546685,
+        "prevalence_pred": 0.00011968235655638279,
+        "dice": 0.0001110979155732461,
+        "iou": 5.5552043644750424e-05,
+        "precision": 0.06531531531531531,
+        "recall": 5.5596240927268615e-05,
+        "specificity": 0.9998698325890266,
+        "balanced_accuracy": 0.4999627144149769,
+        "mcc": -0.002369617470985215,
+        "n_views": 21
+       },
+       "3": {
+        "n_voxels": 4048632,
+        "prevalence_target": 0.11509517288802737,
+        "prevalence_pred": 0.0012278221384408362,
+        "dice": 0.0007729074698109562,
+        "iou": 0.00038660313913252203,
+        "precision": 0.036612351639509155,
+        "recall": 0.00039057637914236297,
+        "specificity": 0.9986632814667562,
+        "balanced_accuracy": 0.4995269289229493,
+        "mcc": -0.008622481700918908,
+        "n_views": 21
+       },
+       "4": {
+        "n_voxels": 4330997,
+        "prevalence_target": 0.11203609700029808,
+        "prevalence_pred": 0.00579381606590815,
+        "dice": 0.0029981129524358197,
+        "iou": 0.0015013070202293762,
+        "precision": 0.030486589885625474,
+        "recall": 0.0015765784332313882,
+        "specificity": 0.9936740870291482,
+        "balanced_accuracy": 0.49762533273118975,
+        "mcc": -0.019737349029823114,
+        "n_views": 21
+       },
+       "5": {
+        "n_voxels": 4527075,
+        "prevalence_target": 0.09456503371382184,
+        "prevalence_pred": 0.007718228657576912,
+        "dice": 0.031336114926443275,
+        "iou": 0.015917453031995068,
+        "precision": 0.2076357287999771,
+        "recall": 0.016946856247211536,
+        "specificity": 0.9932456235368282,
+        "balanced_accuracy": 0.5050962398920199,
+        "mcc": 0.03407983266820594,
+        "n_views": 21
+       },
+       "6": {
+        "n_voxels": 4674056,
+        "prevalence_target": 0.07944170972705504,
+        "prevalence_pred": 0.016460863969109483,
+        "dice": 0.07012541996278895,
+        "iou": 0.03633677581339862,
+        "precision": 0.20427871430613864,
+        "recall": 0.042327942582443476,
+        "specificity": 0.9857713954895263,
+        "balanced_accuracy": 0.5140496690359849,
+        "mcc": 0.0597205627720819,
+        "n_views": 21
+       }
+      },
+      "no_target_views": {},
+      "overall": {
+       "n_voxels": 27422196,
+       "prevalence_target": 0.10907266507758898,
+       "prevalence_pred": 0.00519538989510541,
+       "dice": 0.015322256621310294,
+       "iou": 0.007720274322835848,
+       "precision": 0.16849981399462338,
+       "recall": 0.008026046033917617,
+       "specificity": 0.9951511559980065,
+       "balanced_accuracy": 0.501588601015962,
+       "mcc": 0.013776724342021677
+      }
+     },
+     "tissue_sulci/tissue": {
+      "per_level": {
+       "0": {
+        "n_voxels": 2895330,
+        "prevalence_target": 0.7690142401729682,
+        "prevalence_pred": 0.7872909132983115,
+        "dice": 0.9882461606336594,
+        "iou": 0.9767654168256935,
+        "precision": 0.9767752724650105,
+        "recall": 0.9999896701174463,
+        "specificity": 0.920840934238464,
+        "balanced_accuracy": 0.9604153021779551,
+        "mcc": 0.9483723821123309,
+        "n_views": 15
+       },
+       "1": {
+        "n_voxels": 3236286,
+        "prevalence_target": 0.7112409101049784,
+        "prevalence_pred": 0.732212480602765,
+        "dice": 0.9806864196558311,
+        "iou": 0.9621047326031943,
+        "precision": 0.9666423170688992,
+        "recall": 0.995144625092157,
+        "specificity": 0.9154142237564834,
+        "balanced_accuracy": 0.9552794244243201,
+        "mcc": 0.9319025200932326,
+        "n_views": 17
+       },
+       "2": {
+        "n_voxels": 3709820,
+        "prevalence_target": 0.6545131569725755,
+        "prevalence_pred": 0.6902245931069432,
+        "dice": 0.9449493709327114,
+        "iou": 0.8956436259064539,
+        "precision": 0.9205040675870467,
+        "recall": 0.970728454783648,
+        "specificity": 0.8411805001817907,
+        "balanced_accuracy": 0.9059544774827193,
+        "mcc": 0.8349560113927875,
+        "n_views": 21
+       },
+       "3": {
+        "n_voxels": 4048632,
+        "prevalence_target": 0.6071586649515194,
+        "prevalence_pred": 0.6295086834268958,
+        "dice": 0.9161655992207415,
+        "iou": 0.8453003508303797,
+        "precision": 0.8999018695787454,
+        "recall": 0.9330280103589592,
+        "specificity": 0.8395977289731966,
+        "balanced_accuracy": 0.8863128696660779,
+        "mcc": 0.7813380613540027,
+        "n_views": 21
+       },
+       "4": {
+        "n_voxels": 4330997,
+        "prevalence_target": 0.5467380836329372,
+        "prevalence_pred": 0.5881031550010309,
+        "dice": 0.9192483246164695,
+        "iou": 0.8505638673104553,
+        "precision": 0.8869200058262955,
+        "recall": 0.9540225370694377,
+        "specificity": 0.8532797507585035,
+        "balanced_accuracy": 0.9036511439139706,
+        "mcc": 0.8165437788367389,
+        "n_views": 21
+       },
+       "5": {
+        "n_voxels": 4527075,
+        "prevalence_target": 0.48285195186737573,
+        "prevalence_pred": 0.5547906760988055,
+        "dice": 0.8850291411193136,
+        "iou": 0.7937688541992837,
+        "precision": 0.8276490606108746,
+        "recall": 0.9509581148694798,
+        "specificity": 0.8151038285163644,
+        "balanced_accuracy": 0.8830309716929221,
+        "mcc": 0.7702498565879283,
+        "n_views": 21
+       },
+       "6": {
+        "n_voxels": 4674056,
+        "prevalence_target": 0.42907829944698994,
+        "prevalence_pred": 0.5150053829051257,
+        "dice": 0.8955936274843067,
+        "iou": 0.8109276166564138,
+        "precision": 0.820880089599213,
+        "recall": 0.9852692746477749,
+        "specificity": 0.8384231708962271,
+        "balanced_accuracy": 0.911846222772001,
+        "mcc": 0.815731607090667,
+        "n_views": 21
+       }
+      },
+      "no_target_views": {},
+      "overall": {
+       "n_voxels": 27422196,
+       "prevalence_target": 0.5825201234795346,
+       "prevalence_pred": 0.6281112570269719,
+       "dice": 0.932669694363584,
+       "iou": 0.8738341724565406,
+       "precision": 0.898821018579103,
+       "recall": 0.9691675481522107,
+       "specificity": 0.8477731244565201,
+       "balanced_accuracy": 0.9084703363043654,
+       "mcc": 0.8335640066647049
+      }
+     },
+     "vessels": {
+      "per_level": {
+       "0": {
+        "n_voxels": 1800246,
+        "prevalence_target": 0.0008204434282870229,
+        "prevalence_pred": 0.002375230940660332,
+        "dice": 0.41334955675299845,
+        "iou": 0.2605170902716915,
+        "precision": 0.27806361085126285,
+        "recall": 0.8050101557210562,
+        "specificity": 0.9982838263278943,
+        "balanced_accuracy": 0.9016469910244752,
+        "mcc": 0.4724806977888453,
+        "n_views": 7
+       },
+       "1": {
+        "n_voxels": 1807359,
+        "prevalence_target": 0.0023476243513325242,
+        "prevalence_pred": 0.004240441439691838,
+        "dice": 0.4051398337112623,
+        "iou": 0.25402843601895736,
+        "precision": 0.3147181628392484,
+        "recall": 0.5684657082253123,
+        "specificity": 0.9970872644910256,
+        "balanced_accuracy": 0.782776486358169,
+        "mcc": 0.4212058902878006,
+        "n_views": 7
+       },
+       "2": {
+        "n_voxels": 1708032,
+        "prevalence_target": 0.00263753840677458,
+        "prevalence_pred": 0.005479405538069544,
+        "dice": 0.40464512406231967,
+        "iou": 0.2536395695813365,
+        "precision": 0.2997115076397051,
+        "recall": 0.6226415094339622,
+        "specificity": 0.9961526879233497,
+        "balanced_accuracy": 0.809397098678656,
+        "mcc": 0.4299307667642505,
+        "n_views": 7
+       },
+       "3": {
+        "n_voxels": 1642496,
+        "prevalence_target": 0.0020456670822942644,
+        "prevalence_pred": 0.004255718126558603,
+        "dice": 0.49120772946859903,
+        "iou": 0.3255635245901639,
+        "precision": 0.3636623748211731,
+        "recall": 0.756547619047619,
+        "specificity": 0.9972863752611132,
+        "balanced_accuracy": 0.8769169971543661,
+        "mcc": 0.5232246455848273,
+        "n_views": 7
+       },
+       "4": {
+        "n_voxels": 1630780,
+        "prevalence_target": 0.0033278553820870996,
+        "prevalence_pred": 0.006377929579710322,
+        "dice": 0.36302754612079857,
+        "iou": 0.22176765727518333,
+        "precision": 0.276223440053841,
+        "recall": 0.529390086604017,
+        "specificity": 0.9953683907434262,
+        "balanced_accuracy": 0.7623792386737216,
+        "mcc": 0.3796359847263524,
+        "n_views": 7
+       }
+      },
+      "no_target_views": {
+       "0": {
+        "n_views": 14,
+        "median": 0.0004673004150390625
+       },
+       "1": {
+        "n_views": 14,
+        "median": 0.0032672882080078125
+       },
+       "2": {
+        "n_views": 14,
+        "median": 0.0003662109375
+       },
+       "3": {
+        "n_views": 14,
+        "median": 0.0010833740234375
+       },
+       "4": {
+        "n_views": 14,
+        "median": 0.0029299444796137344
+       },
+       "5": {
+        "n_views": 21,
+        "median": 0.020111083984375
+       },
+       "6": {
+        "n_views": 21,
+        "median": 0.04136003098634243
+       }
+      },
+      "overall": {
+       "n_voxels": 8588913,
+       "prevalence_target": 0.0022135513539373376,
+       "prevalence_pred": 0.004504644534180285,
+       "dice": 0.40972583272676855,
+       "iou": 0.2576447767049541,
+       "precision": 0.30553114499870765,
+       "recall": 0.6217652009257311,
+       "specificity": 0.996864724574998,
+       "balanced_accuracy": 0.8093149627503645,
+       "mcc": 0.43415483725502746
+      }
+     }
+    },
+    "contrast": {
+     "gamma_0.6": {
+      "vessels": 0.7423096189570213,
+      "tissue_sulci/tissue": 0.9067997564800917,
+      "tissue_sulci/sulcus": 0.5557361728767005,
+      "cortex_wm/wm": 0.9512657639821699,
+      "depth": 0.022166600827837273
+     },
+     "gamma_1.6": {
+      "vessels": 0.8348013353703084,
+      "tissue_sulci/tissue": 0.9200404505705287,
+      "tissue_sulci/sulcus": 0.4826912413371977,
+      "cortex_wm/wm": 0.9330001196941826,
+      "depth": 0.021377209817901963
+     },
+     "scale_0.7": {
+      "vessels": 0.9986306199590883,
+      "tissue_sulci/tissue": 0.9707054121651242,
+      "tissue_sulci/sulcus": 0.9816543634412028,
+      "cortex_wm/wm": 0.9994384873439228,
+      "depth": 0.0003734635503774154
+     },
+     "scale_1.4": {
+      "vessels": 0.9985586429441812,
+      "tissue_sulci/tissue": 0.9678988374950475,
+      "tissue_sulci/sulcus": 0.9861098910977052,
+      "cortex_wm/wm": 0.9994418716658634,
+      "depth": 0.00037618735985320414
+     },
+     "shift_-1": {
+      "vessels": 0.8105721355585084,
+      "tissue_sulci/tissue": 0.9059292277275716,
+      "tissue_sulci/sulcus": 0.6623429468192596,
+      "cortex_wm/wm": 0.9269309434947322,
+      "depth": 0.01108501838254077
+     },
+     "shift_+1": {
+      "vessels": 0.6862334866342931,
+      "tissue_sulci/tissue": 0.9257006655768591,
+      "tissue_sulci/sulcus": 0.6703917453466348,
+      "cortex_wm/wm": 0.9679529061290675,
+      "depth": 0.015059970807106722
+     },
+     "noise_0.1": {
+      "vessels": 0.8528339671897648,
+      "tissue_sulci/tissue": 0.9657598948159737,
+      "tissue_sulci/sulcus": 0.839111504449323,
+      "cortex_wm/wm": 0.992035849836226,
+      "depth": 0.005416407504872907
+     },
+     "bias_0.3": {
+      "vessels": 0.8275901586690697,
+      "tissue_sulci/tissue": 0.9120064564109274,
+      "tissue_sulci/sulcus": 0.6655984527364831,
+      "cortex_wm/wm": 0.9762772158829739,
+      "depth": 0.014357538649901039
+     }
+    },
+    "scale": {
+     "0-1": {
+      "vessels": {
+       "model": 1.1594970218398413,
+       "rule": 1.2024373730534867,
+       "n_pairs": 3,
+       "statistic": "median fraction ratio"
+      },
+      "tissue_sulci/tissue": {
+       "model": 1.0,
+       "rule": 1.0,
+       "n_pairs": 6,
+       "statistic": "median fraction ratio"
+      },
+      "tissue_sulci/sulcus": {
+       "model": 0.0,
+       "rule": 1.0,
+       "n_pairs": 1,
+       "statistic": "median fraction ratio"
+      },
+      "cortex_wm/wm": {
+       "model": 1.0019500630902765,
+       "rule": 1.0,
+       "n_pairs": 3,
+       "statistic": "median fraction ratio"
+      },
+      "depth": {
+       "model": 0.021816730499267578,
+       "rule": 0.00439453125,
+       "n_pairs": 1,
+       "statistic": "median depth difference"
+      }
+     },
+     "1-2": {
+      "vessels": {
+       "model": 0.44635926695401407,
+       "rule": 0.9319435928877988,
+       "n_pairs": 4,
+       "statistic": "median fraction ratio"
+      },
+      "tissue_sulci/tissue": {
+       "model": 1.0,
+       "rule": 1.0,
+       "n_pairs": 5,
+       "statistic": "median fraction ratio"
+      },
+      "tissue_sulci/sulcus": {
+       "model": 5.948919954881664,
+       "rule": 1.0,
+       "n_pairs": 1,
+       "statistic": "median fraction ratio"
+      },
+      "cortex_wm/wm": {
+       "model": 1.0000839303835618,
+       "rule": 1.0,
+       "n_pairs": 3,
+       "statistic": "median fraction ratio"
+      },
+      "depth": {
+       "model": -0.009218573570251465,
+       "rule": 0.000732421875,
+       "n_pairs": 1,
+       "statistic": "median depth difference"
+      }
+     },
+     "2-3": {
+      "vessels": {
+       "model": 1.7101325096144069,
+       "rule": 0.7985879959169321,
+       "n_pairs": 4,
+       "statistic": "median fraction ratio"
+      },
+      "tissue_sulci/tissue": {
+       "model": 1.0,
+       "rule": 1.0,
+       "n_pairs": 7,
+       "statistic": "median fraction ratio"
+      },
+      "tissue_sulci/sulcus": {
+       "model": 0.764622017315408,
+       "rule": 1.0,
+       "n_pairs": 2,
+       "statistic": "median fraction ratio"
+      },
+      "cortex_wm/wm": {
+       "model": 0.9999122402023817,
+       "rule": 1.0,
+       "n_pairs": 3,
+       "statistic": "median fraction ratio"
+      },
+      "depth": {
+       "model": -0.026894688606262207,
+       "rule": 0.0008544921875,
+       "n_pairs": 1,
+       "statistic": "median depth difference"
+      }
+     },
+     "3-4": {
+      "vessels": {
+       "model": 1.3411655702770315,
+       "rule": 0.6353106353106353,
+       "n_pairs": 4,
+       "statistic": "median fraction ratio"
+      },
+      "tissue_sulci/tissue": {
+       "model": 1.0000038147118175,
+       "rule": 1.0,
+       "n_pairs": 7,
+       "statistic": "median fraction ratio"
+      },
+      "tissue_sulci/sulcus": {
+       "model": 1.33873459326212,
+       "rule": 0.999640569169292,
+       "n_pairs": 4,
+       "statistic": "median fraction ratio"
+      },
+      "cortex_wm/wm": {
+       "model": 0.8991672678983169,
+       "rule": 1.0,
+       "n_pairs": 4,
+       "statistic": "median fraction ratio"
+      },
+      "depth": {
+       "model": 0.014385446906089783,
+       "rule": -0.000244140625,
+       "n_pairs": 2,
+       "statistic": "median depth difference"
+      }
+     },
+     "4-5": {
+      "vessels": {
+       "model": 4.69729406943563,
+       "rule": null,
+       "n_pairs": 6,
+       "statistic": "median fraction ratio"
+      },
+      "tissue_sulci/tissue": {
+       "model": 1.0037319919209693,
+       "rule": 1.0,
+       "n_pairs": 9,
+       "statistic": "median fraction ratio"
+      },
+      "tissue_sulci/sulcus": {
+       "model": 2.2586940884453677,
+       "rule": 0.988838951805655,
+       "n_pairs": 5,
+       "statistic": "median fraction ratio"
+      },
+      "cortex_wm/wm": {
+       "model": 0.9982277029970839,
+       "rule": 1.0039519858318848,
+       "n_pairs": 6,
+       "statistic": "median fraction ratio"
+      },
+      "depth": {
+       "model": 0.015215516090393066,
+       "rule": 0.00634765625,
+       "n_pairs": 3,
+       "statistic": "median depth difference"
+      }
+     },
+     "5-6": {
+      "vessels": {
+       "model": 2.484252711321658,
+       "rule": null,
+       "n_pairs": 6,
+       "statistic": "median fraction ratio"
+      },
+      "tissue_sulci/tissue": {
+       "model": 1.0384703435239162,
+       "rule": 1.0076524031677911,
+       "n_pairs": 10,
+       "statistic": "median fraction ratio"
+      },
+      "tissue_sulci/sulcus": {
+       "model": 0.37599544536653745,
+       "rule": 0.9777990018928635,
+       "n_pairs": 9,
+       "statistic": "median fraction ratio"
+      },
+      "cortex_wm/wm": {
+       "model": 0.9747470277860385,
+       "rule": 1.0037255013338005,
+       "n_pairs": 9,
+       "statistic": "median fraction ratio"
+      },
+      "depth": {
+       "model": -0.022628426551818848,
+       "rule": 0.0015869140625,
+       "n_pairs": 8,
+       "statistic": "median depth difference"
+      }
+     }
+    }
+   }
+  },
+  "heldout_slab": {
+   "n": 147,
+   "classes": [
+    "cortex",
+    "white_matter",
+    "edge",
+    "sulci",
+    "vessels",
+    "empty",
+    "seam"
+   ],
+   "prevalence": {
+    "cortex": 0.14285714285714285,
+    "white_matter": 0.14285714285714285,
+    "edge": 0.14285714285714285,
+    "sulci": 0.14285714285714285,
+    "vessels": 0.14285714285714285,
+    "empty": 0.14285714285714285,
+    "seam": 0.14285714285714285
+   },
+   "accuracy": 0.3877551020408163,
+   "majority_accuracy": 0.14285714285714285,
+   "accuracy_lift": 2.7142857142857144,
+   "balanced_accuracy": 0.38775510204081637,
+   "chance_balanced_accuracy": 0.14285714285714285,
+   "balanced_accuracy_lift": 2.714285714285715,
+   "macro_f1": 0.27249621687755565,
+   "mcc": 0.3185965464321549,
+   "per_class": {
+    "cortex": {
+     "support": 21,
+     "prevalence": 0.14285714285714285,
+     "precision": 0.3333333333333333,
+     "recall": 1.0,
+     "f1": 0.5,
+     "pr_auc": 0.447472608192786,
+     "pr_auc_floor": 0.14285714285714285,
+     "pr_auc_lift": 3.1323082573495022
+    },
+    "white_matter": {
+     "support": 21,
+     "prevalence": 0.14285714285714285,
+     "precision": 0.25,
+     "recall": 0.09523809523809523,
+     "f1": 0.13793103448275862,
+     "pr_auc": 0.23492401290096748,
+     "pr_auc_floor": 0.14285714285714285,
+     "pr_auc_lift": 1.6444680903067725
+    },
+    "edge": {
+     "support": 21,
+     "prevalence": 0.14285714285714285,
+     "precision": 0.3333333333333333,
+     "recall": 0.6666666666666666,
+     "f1": 0.4444444444444444,
+     "pr_auc": 0.46476725014001347,
+     "pr_auc_floor": 0.14285714285714285,
+     "pr_auc_lift": 3.2533707509800944
+    },
+    "sulci": {
+     "support": 21,
+     "prevalence": 0.14285714285714285,
+     "precision": 0.25,
+     "recall": 0.047619047619047616,
+     "f1": 0.08,
+     "pr_auc": 0.3713955666051763,
+     "pr_auc_floor": 0.14285714285714285,
+     "pr_auc_lift": 2.599768966236234
+    },
+    "vessels": {
+     "support": 21,
+     "prevalence": 0.14285714285714285,
+     "precision": 0.0,
+     "recall": 0.0,
+     "f1": 0.0,
+     "pr_auc": 0.33155120616564127,
+     "pr_auc_floor": 0.14285714285714285,
+     "pr_auc_lift": 2.320858443159489
+    },
+    "empty": {
+     "support": 21,
+     "prevalence": 0.14285714285714285,
+     "precision": 0.6333333333333333,
+     "recall": 0.9047619047619048,
+     "f1": 0.7450980392156863,
+     "pr_auc": 0.6738218146667183,
+     "pr_auc_floor": 0.14285714285714285,
+     "pr_auc_lift": 4.716752702667028
+    },
+    "seam": {
+     "support": 21,
+     "prevalence": 0.14285714285714285,
+     "precision": 0.0,
+     "recall": 0.0,
+     "f1": 0.0,
+     "pr_auc": 0.21976918948034097,
+     "pr_auc_floor": 0.14285714285714285,
+     "pr_auc_lift": 1.5383843263623869
+    }
+   },
+   "confusion": [
+    [
+     21,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    [
+     7,
+     2,
+     11,
+     0,
+     0,
+     1,
+     0
+    ],
+    [
+     3,
+     1,
+     14,
+     0,
+     0,
+     3,
+     0
+    ],
+    [
+     2,
+     2,
+     9,
+     1,
+     0,
+     7,
+     0
+    ],
+    [
+     18,
+     2,
+     0,
+     1,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     2,
+     0,
+     19,
+     0
+    ],
+    [
+     12,
+     1,
+     8,
+     0,
+     0,
+     0,
+     0
+    ]
+   ],
+   "macro_pr_auc": 0.3919573783073777,
+   "macro_pr_auc_floor": 0.14285714285714282,
+   "per_level_balanced_accuracy": {
+    "0": 0.42857142857142855,
+    "1": 0.3333333333333333,
+    "2": 0.38095238095238093,
+    "3": 0.38095238095238093,
+    "4": 0.42857142857142855,
+    "5": 0.42857142857142855,
+    "6": 0.33333333333333337
+   },
+   "ci95": {
+    "n_boot": 1000,
+    "unit": "view",
+    "balanced_accuracy": [
+     0.34478015588212957,
+     0.4292828540507112
+    ],
+    "mcc": [
+     0.23955102239957346,
+     0.39704563168623463
+    ],
+    "macro_pr_auc": [
+     0.36487002120554957,
+     0.4669847227474071
+    ]
+   },
+   "note": "Targets are heuristic tissue strata of the snapshot bank (Otsu, distance and top-hat rules on a ~100 um grid), not annotations: agreement with them is consistency with the heuristic, not validation.",
+   "sample_size_note": "147 rows, as few as 21 per class (fewer than the 30 positives per label guideline): treat per-class numbers as rough. Predictions are argmax; there is no validation split for tuning thresholds.",
+   "dense": {
+    "kind": "consistency_not_accuracy",
+    "note": "Consistency with the rule-made targets of hwseg.train.targets (weak labels of source program), not accuracy: there are no human labels yet.",
+    "n_views": 147,
+    "tissue": {
+     "n_voxels": 38367672,
+     "prevalence_target": 0.5030608581099213,
+     "prevalence_pred": 0.4924842455909235,
+     "dice": 0.9394208637866239,
+     "iou": 0.8857621574007878,
+     "precision": 0.9495083849179967,
+     "recall": 0.9295454279339281,
+     "specificity": 0.9499610256745925,
+     "balanced_accuracy": 0.9397532268042603,
+     "mcc": 0.8795893490962954,
+     "pr_auc": 0.9878808185633585,
+     "pr_auc_floor": 0.5030608581099213,
+     "pr_auc_lift": 1.963740177033415,
+     "n_views": 147,
+     "per_level_dice": {
+      "0": 0.9257036056744227,
+      "1": 0.9229432714334123,
+      "2": 0.9188883193179758,
+      "3": 0.9466290625615981,
+      "4": 0.97077441072568,
+      "5": 0.9562979550453465,
+      "6": 0.9479410775252001
+     },
+     "per_level_n_views": {
+      "0": 21,
+      "1": 21,
+      "2": 21,
+      "3": 21,
+      "4": 21,
+      "5": 21,
+      "6": 21
+     },
+     "ci95": {
+      "n_boot": 1000,
+      "dice": [
+       0.9133465505367337,
+       0.9586287981461751
+      ],
+      "mcc": [
+       0.8333116895866091,
+       0.9157193485933567
+      ],
+      "pr_auc": [
+       0.9796942477445775,
+       0.9934535060833674
+      ]
+     },
+     "mean_abs_fraction_diff": 0.05707925190233581
+    },
+    "nuclei": {
+     "n_voxels": 7339997,
+     "prevalence_target": 0.009500957561699276,
+     "prevalence_pred": 0.010244418356029301,
+     "dice": 0.506930884351864,
+     "iou": 0.3395227180302414,
+     "precision": 0.48853631938718517,
+     "recall": 0.5267648450607282,
+     "specificity": 0.994710092899016,
+     "balanced_accuracy": 0.760737468979872,
+     "mcc": 0.5023848422917196,
+     "pr_auc": 0.43448075888526394,
+     "pr_auc_floor": 0.009500957561699276,
+     "pr_auc_lift": 45.730207304236785,
+     "n_views": 28,
+     "per_level_dice": {
+      "0": 0.5658041714735667,
+      "1": 0.4713358871592746
+     },
+     "per_level_n_views": {
+      "0": 14,
+      "1": 14
+     },
+     "ci95": {
+      "n_boot": 1000,
+      "dice": [
+       0.44735260162198115,
+       0.551351451922785
+      ],
+      "mcc": [
+       0.44577751480510475,
+       0.5489819471065497
+      ],
+      "pr_auc": [
+       0.3464883264042782,
+       0.5096513161830857
+      ],
+      "instance_f1": [
+       0.21139805144313073,
+       0.32736858724118745
+      ]
+     },
+     "instances": {
+      "matched": 5189,
+      "unmatched_rule": 21230,
+      "unmatched_model": 6167,
+      "f1_iou50": 0.27473196558570484
+     },
+     "density_per_mm3_rule_median": 23950.811111310642,
+     "density_per_mm3_model_median": 7573.41855107024
+    }
+   },
+   "consistency": {
+    "contrast": {
+     "n_views": 40,
+     "per_perturbation": {
+      "gamma_0.6": {
+       "tissue_dice": 0.9053750164378436,
+       "nuclei_fg_dice": 0.9059352574365154,
+       "nuclei_count_ratio": 0.9021843297867387
+      },
+      "gamma_1.6": {
+       "tissue_dice": 0.9101868358197709,
+       "nuclei_fg_dice": 0.891574802172123,
+       "nuclei_count_ratio": 1.0305686081252483
+      },
+      "scale_0.7": {
+       "tissue_dice": 0.9945491864333714,
+       "nuclei_fg_dice": 0.9970149530318462,
+       "nuclei_count_ratio": 0.9993787884274736
+      },
+      "scale_1.4": {
+       "tissue_dice": 0.9946143889120809,
+       "nuclei_fg_dice": 0.9968832275344119,
+       "nuclei_count_ratio": 1.0016455052022044
+      },
+      "shift_-1": {
+       "tissue_dice": 0.8890283410214911,
+       "nuclei_fg_dice": 0.9017360161070012,
+       "nuclei_count_ratio": 0.9877075580683458
+      },
+      "shift_+1": {
+       "tissue_dice": 0.869217456177062,
+       "nuclei_fg_dice": 0.7854225248148865,
+       "nuclei_count_ratio": 0.9496866048384809
+      },
+      "noise_0.1": {
+       "tissue_dice": 0.8563281094962688,
+       "nuclei_fg_dice": 0.7083872696877134,
+       "nuclei_count_ratio": 0.9835084833288081
+      },
+      "bias_0.3": {
+       "tissue_dice": 0.882883001204436,
+       "nuclei_fg_dice": 0.8640218017989814,
+       "nuclei_count_ratio": 0.9891516138821012
+      }
+     },
+     "note": "agreement of predictions with themselves after the perturbation (no labels); count ratio = median perturbed / unperturbed nuclei count. Perturbations act on the normalized view. scale_* multiplies the normalized view, which unet3d's first instance norm removes exactly (zero padding stays zero): agreement there is by construction, not learned. shift_* is removed by instance norm except near the borders (zero padding)."
+    },
+    "scale": {
+     "per_level_pair": {
+      "0-1": {
+       "n_pairs": 10,
+       "tissue_dice": 0.8999969481490524,
+       "tissue_fraction_abs_diff": 4.57763671875e-05,
+       "nuclei_density_ratio": 2.380952380952381,
+       "rule_nuclei_density_ratio": 8.817668207498716
+      },
+      "1-2": {
+       "n_pairs": 10,
+       "tissue_dice": 0.8027655701411355,
+       "tissue_fraction_abs_diff": 4.8828125e-05,
+       "nuclei_density_ratio": null,
+       "rule_nuclei_density_ratio": null
+      },
+      "2-3": {
+       "n_pairs": 10,
+       "tissue_dice": 0.834389834068473,
+       "tissue_fraction_abs_diff": 0.0160003662109375,
+       "nuclei_density_ratio": null,
+       "rule_nuclei_density_ratio": null
+      },
+      "3-4": {
+       "n_pairs": 10,
+       "tissue_dice": 0.9377952517050991,
+       "tissue_fraction_abs_diff": 0.04246826171875,
+       "nuclei_density_ratio": null,
+       "rule_nuclei_density_ratio": null
+      },
+      "4-5": {
+       "n_pairs": 10,
+       "tissue_dice": 0.8834893994186889,
+       "tissue_fraction_abs_diff": 0.0655029296875,
+       "nuclei_density_ratio": null,
+       "rule_nuclei_density_ratio": null
+      },
+      "5-6": {
+       "n_pairs": 10,
+       "tissue_dice": 0.7656642191907633,
+       "tissue_fraction_abs_diff": 0.044620349919684575,
+       "nuclei_density_ratio": null,
+       "rule_nuclei_density_ratio": null
+      }
+     },
+     "note": "same physical region at levels L and L+1 (no labels); density ratios are medians of (density at L+1) / (density at L): 1 is consistent. The rule's own ratio is given for reference."
+    },
+    "tile": {
+     "tile": [
+      16,
+      64,
+      64
+     ],
+     "n_views": 40,
+     "n_tiles": 160,
+     "tissue_dice": 0.8924508006145604,
+     "tissue_dice_p10": 0.6851358640055335,
+     "tissue_prob_mean_abs_diff": 0.04054940877540503,
+     "nuclei_fg_dice": 0.904388656496427,
+     "n_nuclei_tiles": 32,
+     "note": "tile prediction vs whole-view prediction on the same voxels (no labels); with instance norm the tile's own statistics normalize it, with batch norm only the receptive field and padding differ"
+    }
+   },
+   "tasks": {
+    "note": "Consistency with the rule-made targets (weak labels of source program) and self-consistency, not accuracy: there are no human labels yet.",
+    "rule_agreement": {
+     "cortex_wm/wm": {
+      "per_level": {
+       "0": {
+        "n_voxels": 1041125,
+        "prevalence_target": 0.5429203986072758,
+        "prevalence_pred": 0.7136789530555889,
+        "dice": 0.8616065252236338,
+        "iou": 0.7568617919150439,
+        "precision": 0.7585302861664888,
+        "recall": 0.9971021569293478,
+        "specificity": 0.6229719024033521,
+        "balanced_accuracy": 0.8100370296663499,
+        "mcc": 0.683328416473326,
+        "n_views": 7
+       },
+       "1": {
+        "n_voxels": 1105836,
+        "prevalence_target": 0.5613852325299592,
+        "prevalence_pred": 0.753290723036689,
+        "dice": 0.8513759650464708,
+        "iou": 0.7412137820021463,
+        "precision": 0.7429293074802885,
+        "recall": 0.9968943298969072,
+        "specificity": 0.5584987506082023,
+        "balanced_accuracy": 0.7776965402525547,
+        "mcc": 0.6392909136974843,
+        "n_views": 7
+       },
+       "2": {
+        "n_voxels": 1121488,
+        "prevalence_target": 0.5946670851582897,
+        "prevalence_pred": 0.8029332458305394,
+        "dice": 0.8427655621567547,
+        "iou": 0.7282582807744895,
+        "precision": 0.7334665955934613,
+        "recall": 0.9903435535722854,
+        "specificity": 0.47201788039843723,
+        "balanced_accuracy": 0.7311807169853614,
+        "mcc": 0.5706608597926588,
+        "n_views": 8
+       },
+       "3": {
+        "n_voxels": 1006846,
+        "prevalence_target": 0.6130629709012103,
+        "prevalence_pred": 0.8314210912095792,
+        "dice": 0.8447104009769159,
+        "iou": 0.7311676671297007,
+        "precision": 0.7337862391337848,
+        "recall": 0.9951430515504002,
+        "specificity": 0.42797995821205076,
+        "balanced_accuracy": 0.7115615048812255,
+        "mcc": 0.5504618109310827,
+        "n_views": 8
+       },
+       "4": {
+        "n_voxels": 973236,
+        "prevalence_target": 0.6318508563185086,
+        "prevalence_pred": 0.8007636380076364,
+        "dice": 0.8780065869500355,
+        "iou": 0.7825416591023573,
+        "precision": 0.7854033967551698,
+        "recall": 0.9953654015025856,
+        "specificity": 0.5332295085627525,
+        "balanced_accuracy": 0.7642974550326691,
+        "mcc": 0.6382718485010335,
+        "n_views": 10
+       },
+       "5": {
+        "n_voxels": 940678,
+        "prevalence_target": 0.7031428395263841,
+        "prevalence_pred": 0.7953550524196378,
+        "dice": 0.9264843175813916,
+        "iou": 0.8630375249796463,
+        "precision": 0.8727767508316927,
+        "recall": 0.9872352520519903,
+        "specificity": 0.6591368931447786,
+        "balanced_accuracy": 0.8231860725983844,
+        "mcc": 0.7319765041656585,
+        "n_views": 17
+       },
+       "6": {
+        "n_voxels": 656339,
+        "prevalence_target": 0.7578202727553901,
+        "prevalence_pred": 0.7976442052049322,
+        "dice": 0.9205808140172709,
+        "iou": 0.8528482965393578,
+        "precision": 0.8975999235948617,
+        "recall": 0.9447693646999218,
+        "specificity": 0.662734662036338,
+        "balanced_accuracy": 0.80375201336813,
+        "mcc": 0.6477967029632139,
+        "n_views": 20
+       }
+      },
+      "no_target_views": {},
+      "overall": {
+       "n_voxels": 6845548,
+       "prevalence_target": 0.6199617620094111,
+       "prevalence_pred": 0.7836725416285153,
+       "dice": 0.872591205878539,
+       "iou": 0.773979421154427,
+       "precision": 0.781448171629633,
+       "recall": 0.9878020102837479,
+       "specificity": 0.5493267526916439,
+       "balanced_accuracy": 0.7685643814876959,
+       "mcc": 0.633215256598302
+      }
+     },
+     "depth": {
+      "per_level": {
+       "0": {
+        "n_views": 1,
+        "n_voxels": 205855,
+        "mae": 0.3475014269351959,
+        "band_agreement": 0.0
+       },
+       "1": {
+        "n_views": 1,
+        "n_voxels": 142924,
+        "mae": 0.3149338364601135,
+        "band_agreement": 0.0
+       },
+       "2": {
+        "n_views": 1,
+        "n_voxels": 90317,
+        "mae": 0.24034589529037476,
+        "band_agreement": 0.1603352635716421
+       },
+       "3": {
+        "n_views": 4,
+        "n_voxels": 54756,
+        "mae": 0.1347236931324005,
+        "band_agreement": 0.5374570823288772
+       },
+       "4": {
+        "n_views": 9,
+        "n_voxels": 82843,
+        "mae": 0.14071743190288544,
+        "band_agreement": 0.4541844211339522
+       },
+       "5": {
+        "n_views": 15,
+        "n_voxels": 121345,
+        "mae": 0.15107770264148712,
+        "band_agreement": 0.3864436111912316
+       },
+       "6": {
+        "n_views": 20,
+        "n_voxels": 62057,
+        "mae": 0.14003115892410278,
+        "band_agreement": 0.39213948466732196
+       }
+      },
+      "no_target_views": {},
+      "overall": {
+       "mae": 0.24248307943344116,
+       "band_agreement": 0.20097961181270285,
+       "n_voxels": 760097
+      }
+     },
+     "tissue_sulci/sulcus": {
+      "per_level": {
+       "0": {
+        "n_voxels": 4984592,
+        "prevalence_target": 0.06558952066688709,
+        "prevalence_pred": 4.012364502450752e-07,
+        "dice": 0.0,
+        "iou": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "specificity": 0.9999995705993682,
+        "balanced_accuracy": 0.4999997852996841,
+        "mcc": -0.0001678219083387367,
+        "n_views": 20
+       },
+       "1": {
+        "n_voxels": 4992471,
+        "prevalence_target": 0.07650960816797935,
+        "prevalence_pred": 3.0045242125592717e-06,
+        "dice": 1.5707340825734908e-05,
+        "iou": 7.853732093490826e-06,
+        "precision": 0.2,
+        "recall": 7.853978825673087e-06,
+        "specificity": 0.9999973972448536,
+        "balanced_accuracy": 0.5000026256118396,
+        "mcc": 0.000805281080188948,
+        "n_views": 21
+       },
+       "2": {
+        "n_voxels": 4818826,
+        "prevalence_target": 0.07368765753318339,
+        "prevalence_pred": 0.0004613156814543625,
+        "dice": 0.0,
+        "iou": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "specificity": 0.9995019868997688,
+        "balanced_accuracy": 0.4997509934498844,
+        "mcc": -0.006059237219724159,
+        "n_views": 21
+       },
+       "3": {
+        "n_voxels": 4764128,
+        "prevalence_target": 0.05373973999019338,
+        "prevalence_pred": 0.000709468763223826,
+        "dice": 0.0,
+        "iou": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "specificity": 0.9992502392912321,
+        "balanced_accuracy": 0.49962511964561607,
+        "mcc": -0.006349846589958465,
+        "n_views": 21
+       },
+       "4": {
+        "n_voxels": 4867753,
+        "prevalence_target": 0.04878472675174767,
+        "prevalence_pred": 0.0040232115310698795,
+        "dice": 0.03213307606124736,
+        "iou": 0.016328886709946783,
+        "precision": 0.21088643790849673,
+        "recall": 0.01739152405336208,
+        "specificity": 0.9966624055861837,
+        "balanced_accuracy": 0.5070269648197728,
+        "mcc": 0.04782644259003345,
+        "n_views": 21
+       },
+       "5": {
+        "n_voxels": 4938661,
+        "prevalence_target": 0.05147933822548258,
+        "prevalence_pred": 0.003141539781734361,
+        "dice": 0.0035291413658370217,
+        "iou": 0.0017676898966866956,
+        "precision": 0.030679987109249112,
+        "recall": 0.001872254060155995,
+        "specificity": 0.9967895719044954,
+        "balanced_accuracy": 0.4993309129823257,
+        "mcc": -0.005284019883339142,
+        "n_views": 21
+       },
+       "6": {
+        "n_voxels": 4977208,
+        "prevalence_target": 0.036003920270159494,
+        "prevalence_pred": 0.005982269577642726,
+        "dice": 0.09215500492884282,
+        "iou": 0.04830319295693396,
+        "precision": 0.323392107472712,
+        "recall": 0.053733558781019986,
+        "specificity": 0.995801175029059,
+        "balanced_accuracy": 0.5247673669050394,
+        "mcc": 0.11967193346489675,
+        "n_views": 21
+       }
+      },
+      "no_target_views": {},
+      "overall": {
+       "n_voxels": 34343639,
+       "prevalence_target": 0.05797085160369872,
+       "prevalence_pred": 0.002052607180037037,
+       "dice": 0.013813752047128586,
+       "iou": 0.006954912743639317,
+       "precision": 0.2019746361392459,
+       "recall": 0.007151431742954298,
+       "specificity": 0.9982611657033109,
+       "balanced_accuracy": 0.5027062987231327,
+       "mcc": 0.027947051364668886
+      }
+     },
+     "tissue_sulci/tissue": {
+      "per_level": {
+       "0": {
+        "n_voxels": 4984592,
+        "prevalence_target": 0.6714643846477304,
+        "prevalence_pred": 0.6368396851738317,
+        "dice": 0.9580786958307176,
+        "iou": 0.9195307668601593,
+        "precision": 0.9841238589131882,
+        "recall": 0.9333765763483216,
+        "specificity": 0.9692253861711171,
+        "balanced_accuracy": 0.9513009812597193,
+        "mcc": 0.8815252193000465,
+        "n_views": 20
+       },
+       "1": {
+        "n_voxels": 4992471,
+        "prevalence_target": 0.6607587705567043,
+        "prevalence_pred": 0.6379904860739302,
+        "dice": 0.9618425013818699,
+        "iou": 0.9264899619394538,
+        "precision": 0.9790053777703963,
+        "recall": 0.9452710197194815,
+        "specificity": 0.9605166822936471,
+        "balanced_accuracy": 0.9528938510065643,
+        "mcc": 0.8923497555194615,
+        "n_views": 21
+       },
+       "2": {
+        "n_voxels": 4818826,
+        "prevalence_target": 0.6521111158610001,
+        "prevalence_pred": 0.6571934740951427,
+        "dice": 0.9676768192279632,
+        "iou": 0.9373777875493149,
+        "precision": 0.9639350898559822,
+        "recall": 0.9714477105151779,
+        "specificity": 0.9318701324730855,
+        "balanced_accuracy": 0.9516589214941317,
+        "mcc": 0.9064638833782255,
+        "n_views": 21
+       },
+       "3": {
+        "n_voxels": 4764128,
+        "prevalence_target": 0.6317951574768772,
+        "prevalence_pred": 0.6958331094378657,
+        "dice": 0.9302931814448432,
+        "iou": 0.8696711709301634,
+        "precision": 0.8874854526554447,
+        "recall": 0.9774398470673794,
+        "specificity": 0.7873701312582838,
+        "balanced_accuracy": 0.8824049891628316,
+        "mcc": 0.8018219222931473,
+        "n_views": 21
+       },
+       "4": {
+        "n_voxels": 4867753,
+        "prevalence_target": 0.5676054228717028,
+        "prevalence_pred": 0.5924556977315817,
+        "dice": 0.9692554717277171,
+        "iou": 0.9403450080422616,
+        "precision": 0.9489279898804686,
+        "recall": 0.9904729089748939,
+        "specificity": 0.9300224725507058,
+        "balanced_accuracy": 0.9602476907627999,
+        "mcc": 0.9280463093882702,
+        "n_views": 21
+       },
+       "5": {
+        "n_voxels": 4938661,
+        "prevalence_target": 0.4514225617024534,
+        "prevalence_pred": 0.47591705525040084,
+        "dice": 0.9681777608532744,
+        "iou": 0.9383183693093469,
+        "precision": 0.9432626799007655,
+        "recall": 0.9944447509512551,
+        "specificity": 0.9507776725411352,
+        "balanced_accuracy": 0.9726112117461951,
+        "mcc": 0.9418439874688308,
+        "n_views": 21
+       },
+       "6": {
+        "n_voxels": 4977208,
+        "prevalence_target": 0.3035296093713584,
+        "prevalence_pred": 0.3517526291848763,
+        "dice": 0.9237308506945935,
+        "iou": 0.8582712338179935,
+        "precision": 0.860412075766559,
+        "recall": 0.9971093444890881,
+        "specificity": 0.9295010670773044,
+        "balanced_accuracy": 0.9633052057831962,
+        "mcc": 0.8921953962763894,
+        "n_views": 21
+       }
+      },
+      "no_target_views": {},
+      "overall": {
+       "n_voxels": 34343639,
+       "prevalence_target": 0.5620043350676962,
+       "prevalence_pred": 0.5772987830439285,
+       "dice": 0.9556906257096135,
+       "iou": 0.9151412878573556,
+       "precision": 0.9430310108051626,
+       "recall": 0.9686947607707139,
+       "specificity": 0.9249122062920292,
+       "balanced_accuracy": 0.9468034835313716,
+       "mcc": 0.8974994990896474
+      }
+     },
+     "vessels": {
+      "per_level": {
+       "0": {
+        "n_voxels": 1834993,
+        "prevalence_target": 0.004759146220176317,
+        "prevalence_pred": 0.012218575220722913,
+        "dice": 0.4317262630801823,
+        "iou": 0.2752875680543616,
+        "precision": 0.2999420186432363,
+        "recall": 0.7700675598305279,
+        "specificity": 0.991405385870577,
+        "balanced_accuracy": 0.8807364728505525,
+        "mcc": 0.47702637138102183,
+        "n_views": 7
+       },
+       "1": {
+        "n_voxels": 1835008,
+        "prevalence_target": 0.006143842424665179,
+        "prevalence_pred": 0.01348114013671875,
+        "dice": 0.513551038542708,
+        "iou": 0.34548851111526246,
+        "precision": 0.3737973967176004,
+        "recall": 0.8202057832180237,
+        "specificity": 0.9915058884683841,
+        "balanced_accuracy": 0.9058558358432038,
+        "mcc": 0.5500061981121888,
+        "n_views": 7
+       },
+       "2": {
+        "n_voxels": 1835008,
+        "prevalence_target": 0.006076267787388393,
+        "prevalence_pred": 0.009034837995256697,
+        "dice": 0.6516643225503985,
+        "iou": 0.48331015299026425,
+        "precision": 0.5449665239157971,
+        "recall": 0.8103139013452915,
+        "specificity": 0.9958637130741538,
+        "balanced_accuracy": 0.9030888072097226,
+        "mcc": 0.6621194405495227,
+        "n_views": 7
+       },
+       "3": {
+        "n_voxels": 1835008,
+        "prevalence_target": 0.004692622593470982,
+        "prevalence_pred": 0.006491524832589286,
+        "dice": 0.662281342883594,
+        "iou": 0.49508268376192904,
+        "precision": 0.5705171255876427,
+        "recall": 0.7892230867495065,
+        "specificity": 0.9971988565465231,
+        "balanced_accuracy": 0.8932109716480148,
+        "mcc": 0.6692415535406734,
+        "n_views": 7
+       }
+      },
+      "no_target_views": {
+       "0": {
+        "n_views": 14,
+        "median": 0.017900466918945312
+       },
+       "1": {
+        "n_views": 14,
+        "median": 0.019189834594726562
+       },
+       "2": {
+        "n_views": 14,
+        "median": 0.0025424957275390625
+       },
+       "3": {
+        "n_views": 14,
+        "median": 0.002307891845703125
+       },
+       "4": {
+        "n_views": 21,
+        "median": 0.008190155029296875
+       },
+       "5": {
+        "n_views": 21,
+        "median": 0.028057098388671875
+       },
+       "6": {
+        "n_views": 21,
+        "median": 0.034423828125
+       }
+      },
+      "overall": {
+       "n_voxels": 7340017,
+       "prevalence_target": 0.005417971102791724,
+       "prevalence_pred": 0.010306515638860238,
+       "dice": 0.5510925505553727,
+       "iou": 0.3803504155952879,
+       "precision": 0.42039656311962986,
+       "recall": 0.7997133373566687,
+       "specificity": 0.9939937665139915,
+       "balanced_accuracy": 0.8968535519353301,
+       "mcc": 0.576889486901319
+      }
+     }
+    },
+    "contrast": {
+     "gamma_0.6": {
+      "vessels": 0.9242845576839591,
+      "tissue_sulci/tissue": 0.9453773299799284,
+      "tissue_sulci/sulcus": 0.6826345762695011,
+      "cortex_wm/wm": 0.8847227992230604,
+      "depth": 0.017378416222830612
+     },
+     "gamma_1.6": {
+      "vessels": 0.953080539807702,
+      "tissue_sulci/tissue": 0.9239776692857006,
+      "tissue_sulci/sulcus": 0.6218384814425316,
+      "cortex_wm/wm": 0.8694405390535709,
+      "depth": 0.017835052489923935
+     },
+     "scale_0.7": {
+      "vessels": 0.9995391802449896,
+      "tissue_sulci/tissue": 0.9971320478367138,
+      "tissue_sulci/sulcus": 0.992561456143551,
+      "cortex_wm/wm": 0.9939359399145953,
+      "depth": 0.0006115324544629806
+     },
+     "scale_1.4": {
+      "vessels": 0.9994947641805864,
+      "tissue_sulci/tissue": 0.997120902731563,
+      "tissue_sulci/sulcus": 0.9928535639403026,
+      "cortex_wm/wm": 0.9936801792995219,
+      "depth": 0.0006131947674374613
+     },
+     "shift_-1": {
+      "vessels": 0.9650114154424356,
+      "tissue_sulci/tissue": 0.9116455791806755,
+      "tissue_sulci/sulcus": 0.7480861246514638,
+      "cortex_wm/wm": 0.829617811584122,
+      "depth": 0.012629018656702505
+     },
+     "shift_+1": {
+      "vessels": 0.9237306522003245,
+      "tissue_sulci/tissue": 0.9376015624892791,
+      "tissue_sulci/sulcus": 0.8387525893059273,
+      "cortex_wm/wm": 0.8738562306920202,
+      "depth": 0.011341981020652585
+     },
+     "noise_0.1": {
+      "vessels": 0.9712674388218214,
+      "tissue_sulci/tissue": 0.9144133255787039,
+      "tissue_sulci/sulcus": 0.883531645594116,
+      "cortex_wm/wm": 0.8608836107265202,
+      "depth": 0.007695601476977269
+     },
+     "bias_0.3": {
+      "vessels": 0.9732101425337817,
+      "tissue_sulci/tissue": 0.8905051367214047,
+      "tissue_sulci/sulcus": 0.7136678272197822,
+      "cortex_wm/wm": 0.8340534652012387,
+      "depth": 0.019452418278281886
+     }
+    },
+    "scale": {
+     "0-1": {
+      "vessels": {
+       "model": 1.0575559390577203,
+       "rule": 1.4145347520941816,
+       "n_pairs": 4,
+       "statistic": "median fraction ratio"
+      },
+      "tissue_sulci/tissue": {
+       "model": 1.0,
+       "rule": 1.0,
+       "n_pairs": 6,
+       "statistic": "median fraction ratio"
+      },
+      "tissue_sulci/sulcus": {
+       "model": 0.0,
+       "rule": 0.5243225095047909,
+       "n_pairs": 2,
+       "statistic": "median fraction ratio"
+      },
+      "cortex_wm/wm": {
+       "model": 0.997670913512062,
+       "rule": 1.0,
+       "n_pairs": 4,
+       "statistic": "median fraction ratio"
+      },
+      "depth": {
+       "model": 0.0066874027252197266,
+       "rule": -0.0006103515625,
+       "n_pairs": 1,
+       "statistic": "median depth difference"
+      }
+     },
+     "1-2": {
+      "vessels": {
+       "model": 0.6879954084603576,
+       "rule": 0.8417865253595761,
+       "n_pairs": 4,
+       "statistic": "median fraction ratio"
+      },
+      "tissue_sulci/tissue": {
+       "model": 1.0,
+       "rule": 1.0,
+       "n_pairs": 6,
+       "statistic": "median fraction ratio"
+      },
+      "tissue_sulci/sulcus": {
+       "model": 0.0,
+       "rule": 1.0404463194429359,
+       "n_pairs": 2,
+       "statistic": "median fraction ratio"
+      },
+      "cortex_wm/wm": {
+       "model": 0.9959207406994662,
+       "rule": 1.0,
+       "n_pairs": 4,
+       "statistic": "median fraction ratio"
+      },
+      "depth": {
+       "model": -0.0009570121765136719,
+       "rule": 0.003173828125,
+       "n_pairs": 1,
+       "statistic": "median depth difference"
+      }
+     },
+     "2-3": {
+      "vessels": {
+       "model": 0.48042984574821257,
+       "rule": 0.6947040498442367,
+       "n_pairs": 4,
+       "statistic": "median fraction ratio"
+      },
+      "tissue_sulci/tissue": {
+       "model": 1.0,
+       "rule": 1.0,
+       "n_pairs": 6,
+       "statistic": "median fraction ratio"
+      },
+      "tissue_sulci/sulcus": {
+       "model": null,
+       "rule": 0.9847865682021393,
+       "n_pairs": 0,
+       "statistic": "median fraction ratio"
+      },
+      "cortex_wm/wm": {
+       "model": 1.001378423668008,
+       "rule": 1.0,
+       "n_pairs": 4,
+       "statistic": "median fraction ratio"
+      },
+      "depth": {
+       "model": 0.010483741760253906,
+       "rule": -0.00390625,
+       "n_pairs": 1,
+       "statistic": "median depth difference"
+      }
+     },
+     "3-4": {
+      "vessels": {
+       "model": 0.8955681643919644,
+       "rule": null,
+       "n_pairs": 5,
+       "statistic": "median fraction ratio"
+      },
+      "tissue_sulci/tissue": {
+       "model": 1.0000038147263697,
+       "rule": 1.0,
+       "n_pairs": 6,
+       "statistic": "median fraction ratio"
+      },
+      "tissue_sulci/sulcus": {
+       "model": 2.6539064713434635,
+       "rule": 1.2064027396432158,
+       "n_pairs": 1,
+       "statistic": "median fraction ratio"
+      },
+      "cortex_wm/wm": {
+       "model": 0.9982425745039765,
+       "rule": 1.0,
+       "n_pairs": 5,
+       "statistic": "median fraction ratio"
+      },
+      "depth": {
+       "model": -0.004768311977386475,
+       "rule": 0.0029296875,
+       "n_pairs": 3,
+       "statistic": "median depth difference"
+      }
+     },
+     "4-5": {
+      "vessels": {
+       "model": 0.5987479425388689,
+       "rule": null,
+       "n_pairs": 6,
+       "statistic": "median fraction ratio"
+      },
+      "tissue_sulci/tissue": {
+       "model": 1.0,
+       "rule": 1.0035952013523004,
+       "n_pairs": 7,
+       "statistic": "median fraction ratio"
+      },
+      "tissue_sulci/sulcus": {
+       "model": 0.0,
+       "rule": 0.9735142357799283,
+       "n_pairs": 3,
+       "statistic": "median fraction ratio"
+      },
+      "cortex_wm/wm": {
+       "model": 1.0100934293573838,
+       "rule": 1.0091431132107525,
+       "n_pairs": 6,
+       "statistic": "median fraction ratio"
+      },
+      "depth": {
+       "model": -0.05352586507797241,
+       "rule": -0.01611328125,
+       "n_pairs": 5,
+       "statistic": "median depth difference"
+      }
+     },
+     "5-6": {
+      "vessels": {
+       "model": 2.0929066302021004,
+       "rule": null,
+       "n_pairs": 8,
+       "statistic": "median fraction ratio"
+      },
+      "tissue_sulci/tissue": {
+       "model": 1.0919300033816877,
+       "rule": 1.0344006806501855,
+       "n_pairs": 9,
+       "statistic": "median fraction ratio"
+      },
+      "tissue_sulci/sulcus": {
+       "model": 18.57698351515833,
+       "rule": 0.8416769016141807,
+       "n_pairs": 5,
+       "statistic": "median fraction ratio"
+      },
+      "cortex_wm/wm": {
+       "model": 1.0029153436085037,
+       "rule": 1.0,
+       "n_pairs": 7,
+       "statistic": "median fraction ratio"
+      },
+      "depth": {
+       "model": -0.039098650217056274,
+       "rule": 0.071044921875,
+       "n_pairs": 6,
+       "statistic": "median depth difference"
+      }
+     }
+    }
+   }
+  }
+ }
+}

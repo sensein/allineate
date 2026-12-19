@@ -58,6 +58,13 @@ def predict(net, x, spacing_um, device, amp=None, context=None):
     if "nuclei" in out:
         s = torch.sigmoid(out["nuclei"].float()).cpu().numpy()
         res["nuc_fg"], res["nuc_dist"] = s[:, 0][crop], s[:, 1][crop]
+    if "vessels" in out:                                      # issue #17 task heads
+        res["vessels"] = torch.sigmoid(out["vessels"].float())[:, 0].cpu().numpy()[crop]
+    if "tissue_sulci" in out:                                 # (3, z, y, x) class probabilities
+        res["tissue_sulci"] = out["tissue_sulci"].float().softmax(1)[0].cpu().numpy()[(slice(None), *crop[1:])]
+    for h in ("cortex_wm", "depth"):
+        if h in out:
+            res[h] = torch.sigmoid(out[h].float())[:, 0].cpu().numpy()[crop]
     if "cls" in out:
         res["cls"] = out["cls"].float().softmax(1)[0].cpu().numpy()
     return res
@@ -380,8 +387,12 @@ def tile_consistency(net, ds, device, amp=None, max_views=40, tile=(16, 64, 64))
 def report(net, ds, device, amp=None, max_views=0):
     """Dense and consistency sections of eval.json. ``max_views`` (train.max_eval_rows) caps every part; 0 means all
     views for the rule comparison, 40 views for contrast and tile consistency and 60 level pairs for scale
-    consistency."""
-    return {"dense": evaluate_dense(net, ds, device, amp, max_views),
-            "consistency": {"contrast": contrast_consistency(net, ds, device, amp, max_views or 40),
-                            "scale": scale_consistency(net, ds, device, amp, max_views or 60),
-                            "tile": tile_consistency(net, ds, device, amp, max_views or 40)}}
+    consistency. With any issue #17 task head, a ``tasks`` section (``hwseg.train.task_eval``) too."""
+    out = {"dense": evaluate_dense(net, ds, device, amp, max_views),
+           "consistency": {"contrast": contrast_consistency(net, ds, device, amp, max_views or 40),
+                           "scale": scale_consistency(net, ds, device, amp, max_views or 60),
+                           "tile": tile_consistency(net, ds, device, amp, max_views or 40)}}
+    from . import task_eval as TE
+    if set(TE.TASK_HEADS) & set(getattr(net, "heads", ())):
+        out["tasks"] = TE.report(net, ds, device, amp, max_views)
+    return out

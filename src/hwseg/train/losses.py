@@ -3,9 +3,19 @@ masks (``hwseg.train.targets``) and normalised by the sum of the weights, so the
 relative weights between label sources (human 1.0, program 0.1, ...) and voxels with weight 0 (no data, outside a
 rule's valid range, padding) do not count. A term whose batch has no weight is 0 but stays in the graph.
 
+Consequence (review of PR #60, follow-up 5): the source weight is relative only. While every target is a rule-made
+pseudo-label (source ``program``, weight 0.1, true of every run so far), the 0.1 cancels in ``_wmean`` and each term
+is the plain mean over valid voxels, exactly as with weight 1.0; the pseudo-label weight changes nothing until human
+labels (1.0) share a batch with pseudo-labels. Kept as is: a fixed denominator would scale every head's loss and
+learning rate with the label mix and change #12's recipe. A constant weight moves the soft Dice terms only through
+their smoothing constant (eps = 1 against weight sums over many voxels).
+
 Terms: ``cls`` cross-entropy on the view-level stratum (as #11, unweighted); ``tissue`` cross-entropy (+ soft Dice
 on the tissue class); ``nuclei`` binary cross-entropy on the foreground (+ soft Dice); ``dist`` binary
-cross-entropy of the distance logit against the normalised distance target (0 outside nuclei)."""
+cross-entropy of the distance logit against the normalized distance target (0 outside nuclei). Issue #17:
+``vessels`` binary cross-entropy (+ soft Dice) on the vessel foreground; ``tissue_sulci`` cross-entropy (+ soft
+Dice on sulcus/hole and tissue); ``cortex_wm`` binary cross-entropy (white matter vs cortex, inside tissue);
+``depth`` binary cross-entropy against the relative depth (a soft target in [0, 1], inside cortex)."""
 from __future__ import annotations
 
 import torch
@@ -40,6 +50,25 @@ def dense_terms(heads: dict, batch: dict, dice: bool = True) -> dict:
         terms["nuclei"] = loss
         terms["dist"], _ = _wmean(F.binary_cross_entropy_with_logits(lg[:, 1], batch["nuc_dist"].float(),
                                                                      reduction="none"), w)
+    if "vessels" in heads and "ves_fg" in batch:                # issue #17
+        lg, t, w = heads["vessels"].float()[:, 0], batch["ves_fg"].float(), batch["ves_w"].float()
+        loss, s = _wmean(F.binary_cross_entropy_with_logits(lg, t, reduction="none"), w)
+        if dice:
+            loss = loss + soft_dice(torch.sigmoid(lg), t, w) * (s > 0)
+        terms["vessels"] = loss
+    if "tissue_sulci" in heads and "tsul" in batch:          # 3 classes: exterior, sulcus or hole, tissue
+        lg, t, w = heads["tissue_sulci"].float(), batch["tsul"].long(), batch["tsul_w"].float()
+        loss, s = _wmean(F.cross_entropy(lg, t, reduction="none"), w)
+        if dice:                                              # Dice on the two minority classes' union of evidence
+            p = lg.softmax(1)
+            loss = loss + 0.5 * (soft_dice(p[:, 1], (t == 1).float(), w) + soft_dice(p[:, 2], (t == 2).float(), w)) * (s > 0)
+        terms["tissue_sulci"] = loss
+    if "cortex_wm" in heads and "cwm" in batch:
+        lg, t, w = heads["cortex_wm"].float()[:, 0], batch["cwm"].float(), batch["cwm_w"].float()
+        terms["cortex_wm"], _ = _wmean(F.binary_cross_entropy_with_logits(lg, t, reduction="none"), w)
+    if "depth" in heads and "dep" in batch:                   # soft target in [0, 1], as the nuclei distance
+        lg, t, w = heads["depth"].float()[:, 0], batch["dep"].float(), batch["dep_w"].float()
+        terms["depth"], _ = _wmean(F.binary_cross_entropy_with_logits(lg, t, reduction="none"), w)
     return terms
 
 

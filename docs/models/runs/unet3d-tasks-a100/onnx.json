@@ -1,0 +1,350 @@
+{
+ "exporter": "dynamo",
+ "opset": 18,
+ "multiple": [
+  4,
+  16,
+  16
+ ],
+ "heads": [
+  "cls",
+  "tissue",
+  "nuclei",
+  "vessels",
+  "tissue_sulci",
+  "cortex_wm",
+  "depth"
+ ],
+ "inputs": [
+  "x"
+ ],
+ "outputs": [
+  "tissue_prob",
+  "nuclei_prob",
+  "nuclei_dist",
+  "vessels_prob",
+  "tissue_sulci_prob",
+  "wm_prob",
+  "depth",
+  "cls_prob"
+ ],
+ "metadata": {
+  "hwseg.model": "unet3d",
+  "hwseg.heads": "cls,tissue,nuclei,vessels,tissue_sulci,cortex_wm,depth",
+  "hwseg.multiple": "4,16,16",
+  "hwseg.norm": "(log(I+1) - acquisition tissue median) / acquisition robust scale; reference from the slab's coarse levels (hwseg.train.targets.acquisition_stats)",
+  "hwseg.spacing_input": "false",
+  "hwseg.config_hash": "13fa710741384d398877593d5f14c836c3ada3825328063d14771a02f9019cac",
+  "hwseg.checkpoint": "ckpt-0003000.pt",
+  "hwseg.nuclei_valid": "stains YO,NN; in-plane voxel <= 5.25 um",
+  "hwseg.training_data": "DANDI:000108 (CC-BY-4.0), snapshot bank v1 train split; rule-made weak labels",
+  "hwseg.weights_licence": "CC-BY-4.0 proposed (training data CC-BY-4.0); to be confirmed by the maintainers",
+  "hwseg.vessels_valid": "stains LEC,CD31; in-plane voxel <= 40.0 um",
+  "hwseg.tissue_sulci_classes": "exterior,sulcus_or_hole,tissue",
+  "hwseg.wm_prob": "P(white matter) inside tissue; cortex is 1 - wm_prob",
+  "hwseg.wm_prob_min_voxel_um": "30",
+  "hwseg.wm_prob_valid": "not valid at in-plane voxels under 30 um (bank levels 0-3 of 4x data): a view that fine does not show the pia and the white matter; take the value from slab context instead",
+  "hwseg.depth": "relative cortical depth inside cortex: 0 at the pia, 1 at the white matter (equidistant)",
+  "hwseg.depth_min_voxel_um": "30",
+  "hwseg.depth_valid": "not valid at in-plane voxels under 30 um (bank levels 0-3 of 4x data): a view that fine does not show the pia and the white matter; take the value from slab context instead",
+  "hwseg.regions_valid": "trained on slab-context rule targets of YO, NN, LEC slabs at least 15 mm across; draft, see docs/models/cards/unet3d_tasks.md"
+ },
+ "parity_tolerance": {
+  "unet3d.onnx": {
+   "max_abs_diff": 0.01,
+   "agreement_at_0.5": 0.999
+  },
+  "unet3d.fp16.onnx": {
+   "max_abs_diff": 0.03,
+   "agreement_at_0.5": 0.995
+  }
+ },
+ "parity_inputs": "worst over the bank's public-sample middle planes (one per listed level, repeated along z, normalized as data.norm; acquisition norm uses the view median and the median acquisition scale 0.61) and one fixed random patch",
+ "files": {
+  "unet3d.onnx": {
+   "bytes": 22402236,
+   "sha256": "614a20bf88dff3f04ce18393f0d60fca35c9361a77de322347fe23c7881988a8",
+   "parity": {
+    "16x64x64": {
+     "tissue_prob": {
+      "max_abs_diff": 4.410743713378906e-06,
+      "agreement_at_0.5": 1.0
+     },
+     "nuclei_prob": {
+      "max_abs_diff": 3.248453140258789e-06,
+      "agreement_at_0.5": 1.0
+     },
+     "nuclei_dist": {
+      "max_abs_diff": 1.4603137969970703e-06,
+      "agreement_at_0.5": 1.0
+     },
+     "vessels_prob": {
+      "max_abs_diff": 3.7550926208496094e-06,
+      "agreement_at_0.5": 1.0
+     },
+     "tissue_sulci_prob": {
+      "max_abs_diff": 4.291534423828125e-06,
+      "agreement_at_0.5": 1.0
+     },
+     "wm_prob": {
+      "max_abs_diff": 2.086162567138672e-06,
+      "agreement_at_0.5": 1.0
+     },
+     "depth": {
+      "max_abs_diff": 8.344650268554688e-07,
+      "agreement_at_0.5": 1.0
+     },
+     "cls_prob": {
+      "max_abs_diff": 5.960464477539063e-08,
+      "agreement_at_0.5": 1.0
+     },
+     "inputs": [
+      "0005-cortex-0-L0",
+      "0005-cortex-0-L2",
+      "0005-cortex-0-L4",
+      "0005-cortex-0-L6",
+      "random"
+     ]
+    },
+    "16x128x128": {
+     "tissue_prob": {
+      "max_abs_diff": 1.7464160919189453e-05,
+      "agreement_at_0.5": 1.0
+     },
+     "nuclei_prob": {
+      "max_abs_diff": 1.3113021850585938e-05,
+      "agreement_at_0.5": 1.0
+     },
+     "nuclei_dist": {
+      "max_abs_diff": 3.5315752029418945e-06,
+      "agreement_at_0.5": 1.0
+     },
+     "vessels_prob": {
+      "max_abs_diff": 1.6510486602783203e-05,
+      "agreement_at_0.5": 1.0
+     },
+     "tissue_sulci_prob": {
+      "max_abs_diff": 1.9788742065429688e-05,
+      "agreement_at_0.5": 1.0
+     },
+     "wm_prob": {
+      "max_abs_diff": 5.424022674560547e-06,
+      "agreement_at_0.5": 1.0
+     },
+     "depth": {
+      "max_abs_diff": 2.4139881134033203e-06,
+      "agreement_at_0.5": 1.0
+     },
+     "cls_prob": {
+      "max_abs_diff": 1.6391277313232422e-07,
+      "agreement_at_0.5": 1.0
+     },
+     "inputs": [
+      "0005-cortex-0-L0",
+      "0005-cortex-0-L2",
+      "0005-cortex-0-L4",
+      "0005-cortex-0-L6",
+      "random"
+     ]
+    },
+    "32x256x256": {
+     "tissue_prob": {
+      "max_abs_diff": 0.0022126436233520508,
+      "agreement_at_0.5": 0.9999613761901855
+     },
+     "nuclei_prob": {
+      "max_abs_diff": 0.0022054314613342285,
+      "agreement_at_0.5": 1.0
+     },
+     "nuclei_dist": {
+      "max_abs_diff": 0.0005545616149902344,
+      "agreement_at_0.5": 1.0
+     },
+     "vessels_prob": {
+      "max_abs_diff": 0.002336442470550537,
+      "agreement_at_0.5": 0.9999985694885254
+     },
+     "tissue_sulci_prob": {
+      "max_abs_diff": 0.00207480788230896,
+      "agreement_at_0.5": 0.9999753634134928
+     },
+     "wm_prob": {
+      "max_abs_diff": 0.00198209285736084,
+      "agreement_at_0.5": 0.9999175071716309
+     },
+     "depth": {
+      "max_abs_diff": 0.0006694197654724121,
+      "agreement_at_0.5": 0.9999880790710449
+     },
+     "cls_prob": {
+      "max_abs_diff": 8.627772331237793e-06,
+      "agreement_at_0.5": 1.0
+     },
+     "inputs": [
+      "0005-cortex-0-L0",
+      "0005-cortex-0-L2",
+      "0005-cortex-0-L4",
+      "0005-cortex-0-L6",
+      "random"
+     ]
+    }
+   }
+  },
+  "unet3d.fp16.onnx": {
+   "bytes": 11329541,
+   "sha256": "1d739bab11edcdc4fda46a80a358bf26166e1f48ec95ada983cd55a4c4def4b5",
+   "parity": {
+    "16x64x64": {
+     "tissue_prob": {
+      "max_abs_diff": 0.001009911298751831,
+      "agreement_at_0.5": 0.999969482421875
+     },
+     "nuclei_prob": {
+      "max_abs_diff": 0.0015838146209716797,
+      "agreement_at_0.5": 1.0
+     },
+     "nuclei_dist": {
+      "max_abs_diff": 0.00030143558979034424,
+      "agreement_at_0.5": 1.0
+     },
+     "vessels_prob": {
+      "max_abs_diff": 0.0023839473724365234,
+      "agreement_at_0.5": 1.0
+     },
+     "tissue_sulci_prob": {
+      "max_abs_diff": 0.0010790526866912842,
+      "agreement_at_0.5": 0.9999796549479166
+     },
+     "wm_prob": {
+      "max_abs_diff": 0.00046056509017944336,
+      "agreement_at_0.5": 0.9998779296875
+     },
+     "depth": {
+      "max_abs_diff": 0.00019252300262451172,
+      "agreement_at_0.5": 0.999969482421875
+     },
+     "cls_prob": {
+      "max_abs_diff": 2.9280781745910645e-05,
+      "agreement_at_0.5": 1.0
+     },
+     "inputs": [
+      "0005-cortex-0-L0",
+      "0005-cortex-0-L2",
+      "0005-cortex-0-L4",
+      "0005-cortex-0-L6",
+      "random"
+     ]
+    },
+    "16x128x128": {
+     "tissue_prob": {
+      "max_abs_diff": 0.0015087723731994629,
+      "agreement_at_0.5": 0.9999771118164062
+     },
+     "nuclei_prob": {
+      "max_abs_diff": 0.0013428330421447754,
+      "agreement_at_0.5": 1.0
+     },
+     "nuclei_dist": {
+      "max_abs_diff": 0.0003784000873565674,
+      "agreement_at_0.5": 1.0
+     },
+     "vessels_prob": {
+      "max_abs_diff": 0.0017613619565963745,
+      "agreement_at_0.5": 1.0
+     },
+     "tissue_sulci_prob": {
+      "max_abs_diff": 0.0020295679569244385,
+      "agreement_at_0.5": 0.9999923706054688
+     },
+     "wm_prob": {
+      "max_abs_diff": 0.0006389617919921875,
+      "agreement_at_0.5": 0.9999542236328125
+     },
+     "depth": {
+      "max_abs_diff": 0.00024020671844482422,
+      "agreement_at_0.5": 0.9999656677246094
+     },
+     "cls_prob": {
+      "max_abs_diff": 2.2932887077331543e-05,
+      "agreement_at_0.5": 1.0
+     },
+     "inputs": [
+      "0005-cortex-0-L0",
+      "0005-cortex-0-L2",
+      "0005-cortex-0-L4",
+      "0005-cortex-0-L6",
+      "random"
+     ]
+    },
+    "32x256x256": {
+     "tissue_prob": {
+      "max_abs_diff": 0.0031319856643676758,
+      "agreement_at_0.5": 0.9999375343322754
+     },
+     "nuclei_prob": {
+      "max_abs_diff": 0.004450410604476929,
+      "agreement_at_0.5": 0.9999990463256836
+     },
+     "nuclei_dist": {
+      "max_abs_diff": 0.001054316759109497,
+      "agreement_at_0.5": 1.0
+     },
+     "vessels_prob": {
+      "max_abs_diff": 0.004491925239562988,
+      "agreement_at_0.5": 0.9999985694885254
+     },
+     "tissue_sulci_prob": {
+      "max_abs_diff": 0.00291559100151062,
+      "agreement_at_0.5": 0.9999842643737793
+     },
+     "wm_prob": {
+      "max_abs_diff": 0.002010524272918701,
+      "agreement_at_0.5": 0.9998311996459961
+     },
+     "depth": {
+      "max_abs_diff": 0.0008724331855773926,
+      "agreement_at_0.5": 0.9999279975891113
+     },
+     "cls_prob": {
+      "max_abs_diff": 1.8209218978881836e-05,
+      "agreement_at_0.5": 1.0
+     },
+     "inputs": [
+      "0005-cortex-0-L0",
+      "0005-cortex-0-L2",
+      "0005-cortex-0-L4",
+      "0005-cortex-0-L6",
+      "random"
+     ]
+    }
+   }
+  }
+ },
+ "parity_ok": true,
+ "webgpu": {
+  "conv_transpose_nodes": 0,
+  "ops": [
+   "Add",
+   "Concat",
+   "Conv",
+   "Div",
+   "Gemm",
+   "InstanceNormalization",
+   "LeakyRelu",
+   "Mul",
+   "ReduceMean",
+   "Reshape",
+   "Shape",
+   "Sigmoid",
+   "Slice",
+   "Softmax",
+   "Squeeze",
+   "Transpose"
+  ],
+  "ort_web": "1.31.1",
+  "ok": true,
+  "unverified_ops": [],
+  "grouped_conv3d_nodes": 0,
+  "note": "upsampling exported as 1x1x1 Conv + 3-D pixel shuffle (webgpu_graph), which onnxruntime-web's WebGPU provider runs; the fp16 file needs the shader-f16 feature"
+ }
+}

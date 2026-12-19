@@ -248,23 +248,49 @@ class TargetMaker:
 
     ``tissue``/``tissue_w``: 0/1 and weight (0 where no data). ``nuc_fg``/``nuc_dist``/``nuc_w``: foreground,
     normalised distance and weight (0 outside the rule's valid stains and voxel sizes). ``nuc_inst`` (uint16) only
-    when ``instances=True`` (evaluation)."""
+    when ``instances=True`` (evaluation). Issue #17: ``ves_fg``/``ves_w`` (vessel foreground, weight 0 outside the
+    vessel rule's stains and voxel sizes; ``hwseg.train.task_targets``), and with ``context`` the region targets
+    ``tsul``, ``cwm``, ``depth`` with their masks (``hwseg.train.task_targets.region_targets``)."""
 
     def __init__(self, stats, which=("tissue", "nuclei"), nuclei_stains=("YO", "NN"), nuclei_max_voxel_um=5.25,
-                 tissue_sigma_um=TISSUE_SIGMA_UM, nuclei=None, policy=None):
+                 tissue_sigma_um=TISSUE_SIGMA_UM, nuclei=None, policy=None, vessel_stains=("LEC", "CD31"),
+                 vessel_max_voxel_um=40.0, vessel_rule=None, context=None):
+        from . import task_targets as TT
         self.stats, self.which = stats, tuple(which)
         self.nuclei_stains, self.nuclei_max_voxel_um = set(nuclei_stains), float(nuclei_max_voxel_um)
         self.tissue_sigma_um = float(tissue_sigma_um)
         self.nuclei = dict(NUCLEI_DEFAULTS, **(nuclei or {}))
+        self.vessel_stains, self.vessel_max_voxel_um = set(vessel_stains), float(vessel_max_voxel_um)
+        self.vessels = dict(TT.VESSEL_DEFAULTS, **(vessel_rule or {}))
         self.policy = policy or PseudoLabelPolicy()
         self.prov = {"tissue": program_provenance("tissue", {"sigma_um": self.tissue_sigma_um,
                                                              "threshold": "per-acquisition Otsu, acquisition_stats"}),
                      "nuclei": program_provenance("nuclei", dict(self.nuclei, stains=sorted(self.nuclei_stains),
-                                                                 max_voxel_um=self.nuclei_max_voxel_um))}
+                                                                 max_voxel_um=self.nuclei_max_voxel_um)),
+                     "vessels": TT.provenance("vessel_target", dict(self.vessels, stains=sorted(self.vessel_stains),
+                                                                    max_voxel_um=self.vessel_max_voxel_um))}
+        self.context = context                                # hwseg.train.context.ContextStore (region heads)
+        if set(TT.REGION_HEADS) & set(self.which):
+            if context is None:
+                raise ValueError(f"heads {sorted(set(TT.REGION_HEADS) & set(self.which))} need slab context maps "
+                                 "(data.context_dir; scripts/slab_context.sh)")
+            ident = context.identity()
+            for h in TT.REGION_HEADS:
+                self.prov[h] = {"source": "program", "tool": f"hwseg.train.context.context_maps ({h})",
+                                "tool_version": ident["version"], "params": dict(ident["params"],
+                                                                                 index_sha256=ident["index_sha256"])}
         self.weight = {k: policy_weight(p, self.policy) for k, p in self.prov.items()}
 
     def nuclei_valid(self, row) -> bool:
         return row["stain"] in self.nuclei_stains and float(row["voxel_x_um"]) <= self.nuclei_max_voxel_um
+
+    def vessels_valid(self, row) -> bool:
+        return row["stain"] in self.vessel_stains and float(row["voxel_x_um"]) <= self.vessel_max_voxel_um
+
+    def regions_valid(self, row) -> bool:
+        """The acquisition has context maps and its slab passed the region gates (cortex / white matter, depth)."""
+        ctx = self.context.get(acq_key(row)) if self.context is not None else None
+        return bool(ctx is not None and ctx.meta.get("stats", {}).get("regions"))
 
     def __call__(self, v, row, instances=False):
         sp = spacing_um(row)
@@ -285,4 +311,22 @@ class TargetMaker:
             out["nuc_w"] = w
             if instances:
                 out["nuc_inst"] = inst
+        if "vessels" in self.which:
+            from .task_targets import vessel_target
+            if self.vessels_valid(row):
+                fg = vessel_target(normalize_acquisition(v, st), sp, tissue, **self.vessels)
+                w = present.astype(np.float32) * self.weight["vessels"]
+            else:
+                fg, w = np.zeros(v.shape, np.uint8), np.zeros(v.shape, np.float32)
+            out["ves_fg"], out["ves_w"] = fg, w
+        if set(self.which) & {"tissue_sulci", "cortex_wm", "depth"}:
+            from .task_targets import region_targets
+            ctx = self.context.get(acq_key(row))
+            if ctx is None:
+                z = np.zeros(v.shape, np.uint8)
+                out.update(tsul=z, tsul_m=z, cwm=z, cwm_m=z, depth=z.astype(np.float16), depth_m=z)
+            else:
+                org = [float(row[f"origin_{a}_um"]) for a in "zyx"]
+                lab, band, dep = ctx.sample(org, sp, v.shape)
+                out.update(region_targets(lab, band, dep, tissue, present, self.regions_valid(row)))
         return out

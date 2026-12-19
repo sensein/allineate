@@ -30,6 +30,17 @@ jobs:
         env: { HWSEG_REQUIRE_ONNX: "1" }   # the ONNX test fails instead of skipping when these are missing
         run: python -m pytest -q
 
+  run-code:
+    name: Run records rebuild their code (full history)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 0 }   # the patches apply to commits on main, absent from a shallow clone
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.12" }
+      - name: scripts/run_code.py check on every run record with a CODE.json (#60, #136)
+        run: git ls-files 'docs/models/runs/*/CODE.json' | xargs -n1 dirname | xargs python scripts/run_code.py check
+
   js:
     name: JavaScript checks
     runs-on: ubuntu-latest
