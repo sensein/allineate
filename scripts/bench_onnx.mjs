@@ -19,6 +19,7 @@ import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { benchRecord, hardwareOf } from './bench_record.mjs';
+import { ORT_ONNX } from '../demo/vendor/runtime.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SITE = path.resolve(process.env.SITE || path.join(ROOT, 'demo'));
@@ -42,7 +43,7 @@ const opts = {
   model: flag('--model', 'unet3d_tissue'),
 };
 if (!fs.existsSync(path.join(WEIGHTS, 'unet3d.onnx'))) throw new Error(`WEIGHTS=${WEIGHTS}: no unet3d.onnx`);
-const PIN = JSON.parse(fs.readFileSync(path.join(ROOT, 'packages/runtime/src/ort-pin.json'), 'utf8'));
+const PIN = ORT_ONNX;                                                              // the build the site vendors (demo/vendor/runtime.js)
 const ortDir = path.join(ROOT, 'node_modules/onnxruntime-web/dist');
 const ortPrefix = `/vendor/onnxruntime-web/${PIN.version}/`;
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.wasm': 'application/wasm' };

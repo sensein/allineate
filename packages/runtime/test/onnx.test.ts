@@ -204,7 +204,7 @@ describe('exported networks in the registry and the planner', () => {
       level: 1,
     });
   });
-  it('ort-pin.json matches the installed onnxruntime-web (the files the site vendors)', async () => {
+  it('the ORT_ONNX pins (demo/vendor/runtime.js) match the installed onnxruntime-web: the Node tests run the build the site vendors', async () => {
     const dir = new URL(`../../../node_modules/${ORT_PIN.package}/`, import.meta.url);
     expect(JSON.parse(fs.readFileSync(new URL('package.json', dir), 'utf8')).version).toBe(ORT_PIN.version);
     for (const f of Object.values(ORT_PIN.files)) {

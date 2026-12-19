@@ -27,6 +27,7 @@ import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { benchRecord, hardwareOf } from '../../scripts/bench_record.mjs';
+import { ORT_ONNX } from '../vendor/runtime.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '../..');
@@ -39,7 +40,7 @@ const PRECISIONS = (process.env.PRECISIONS || 'fp32,fp16').split(',');
 const ISOLATE = process.env.ISOLATE === '1';
 const PORT = +(process.env.PORT || 8467);
 const OUT = process.env.OUT || null;
-const PIN = JSON.parse(fs.readFileSync(path.join(REPO, 'packages/runtime/src/ort-pin.json'), 'utf8'));
+const PIN = ORT_ONNX;                                                              // the build the site vendors (demo/vendor/runtime.js)
 // pass limits (per precision): float outputs, thresholded masks, nuclei instances
 // (measured 2026-12-17, docs/dev/ONNX-BROWSER.md: fp32 at most 1.1e-3 on WASM and 1.4e-5 on WebGPU, fp16 3.1e-3)
 const LIMITS = {

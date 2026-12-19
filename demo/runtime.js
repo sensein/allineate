@@ -1406,7 +1406,8 @@ function onnxLevel(levels, umPerVoxel) {
 }
 function planOnnx(entry, input) {
   const spec = checkSpec(entry.onnx, entry.id);
-  const { levels, view, lz = 0, fovW, off = [0, 0, 0], nz = 9, src } = input;
+  const { levels, view, lz = 0, fovW, off = [0, 0, 0], nz = 9, src, precision } = input;
+  if (precision !== void 0) pickFile(entry.files, precision);
   const needs = { exposure: false, norm: false };
   const pad = (r) => {
     const m = 0.15 * (r[1] - r[0]);
@@ -1428,7 +1429,18 @@ function planOnnx(entry, input) {
   const tiles = Math.ceil((box[1] - box[0]) / core) * Math.ceil((box[3] - box[2]) / core);
   const used = Math.min(tiles, DEFAULT_LIMITS.maxTiles);
   const plan = { accepted: true, umPerPx, level, box, core, tiles, used, covers: used === tiles, ...z };
-  const params = { kind: "onnx", model: entry.id, level, box, zA: z.zA, zB: z.zB, zA2: z.zA2, zB2: z.zB2, src };
+  const params = {
+    kind: "onnx",
+    model: entry.id,
+    level,
+    box,
+    zA: z.zA,
+    zB: z.zB,
+    zA2: z.zA2,
+    zB2: z.zB2,
+    src,
+    ...precision !== void 0 ? { precision } : {}
+  };
   return { plan, params, needs };
 }
 function oneplane(input, level) {
@@ -1866,54 +1878,55 @@ var OnnxBackend = class {
   }
 };
 
-// packages/runtime/src/ort-pin.json
-var ort_pin_default = {
-  about: "ONNX Runtime Web as the site serves it (issue #15): the npm package pinned in package-lock.json, copied into the assembled site by scripts/vendor_ort.mjs and checked against these sha256 sums before it runs (packages/runtime/src/backends/ort.ts). Change together with package.json.",
-  package: "onnxruntime-web",
-  version: "1.31.1",
-  files: {
-    module: {
-      name: "ort.webgpu.bundle.min.mjs",
-      bytes: 122491,
-      sha256: "c90275ffcd0e74e8929f527840ce9339399bfd45f11a74887e4b81a893907b70"
-    },
-    wasm: {
-      name: "ort-wasm-simd-threaded.asyncify.wasm",
-      bytes: 28747738,
-      sha256: "ca319e9539cd0f1e291cf56074760121eaf39650f5dbf84b6e52c07f4b2944ec"
-    }
-  }
-};
-
 // packages/runtime/src/backends/ort.ts
-var ORT_PIN = ort_pin_default;
-var ortBase = (siteBase) => new URL(`vendor/${ORT_PIN.package}/${ORT_PIN.version}/`, siteBase).href;
+import { ORT_ONNX, runtimeDir } from "./vendor/runtime.js";
+var ORT_FILES = { module: "ort.webgpu.bundle.min.mjs", wasm: "ort-wasm-simd-threaded.asyncify.wasm" };
+var pinned = (name) => {
+  const p = ORT_ONNX.files[name];
+  if (!p) throw new Error(`demo/vendor/runtime.js: ORT_ONNX pins no ${name}`);
+  return { name, bytes: p[0], sha256: p[1] };
+};
+var ORT_PIN = {
+  package: ORT_ONNX.name,
+  version: ORT_ONNX.version,
+  files: { module: pinned(ORT_FILES.module), wasm: pinned(ORT_FILES.wasm) }
+};
+var ortBase = (siteBase) => new URL(runtimeDir(ORT_ONNX), siteBase).href;
 function defaultThreads() {
   const g = globalThis;
   return g.crossOriginIsolated ? Math.max(1, Math.min(4, g.navigator?.hardwareConcurrency ?? 1)) : 1;
 }
 async function loadOrt(o) {
+  const v = ORT_PIN.version;
+  const here = globalThis.location;
+  const origin = o.origin ?? here?.origin;
+  const base = new URL(o.base, here?.href);
+  if (!origin || base.origin !== origin)
+    throw new Error(
+      `ONNX Runtime Web ${v}: ${base.href} is not on this site (${origin ?? "no origin"}); it must be served by the site itself`
+    );
   const f = o.fetchFn ?? ((u) => fetch(u));
   const get = async (file) => {
-    const url2 = new URL(file.name, o.base).href;
+    const url2 = new URL(file.name, base).href;
     let r;
     try {
       r = await f(url2);
     } catch (e) {
-      throw new Error(`ONNX Runtime Web ${ORT_PIN.version}: ${url2} could not be fetched (${e.message ?? e})`, { cause: e });
+      throw new Error(`ONNX Runtime Web ${v}: ${url2} could not be fetched (${e.message ?? e})`, { cause: e });
     }
     if (!r.ok)
-      throw new Error(
-        `ONNX Runtime Web ${ORT_PIN.version}: HTTP ${r.status} for ${url2} (the site serves it from vendor/: scripts/vendor_ort.mjs)`
-      );
+      throw new Error(`ONNX Runtime Web ${v}: HTTP ${r.status} for ${url2} (the site serves it from vendor/: scripts/vendor_runtime.mjs)`);
     return checkBytes(await r.arrayBuffer(), file, `ONNX Runtime Web ${file.name}`);
   };
-  const [mod, wasm] = await Promise.all([get(ORT_PIN.files.module), get(ORT_PIN.files.wasm)]);
-  const url = URL.createObjectURL(new Blob([mod], { type: "text/javascript" }));
-  const ort = await import(
+  const [, wasm] = await Promise.all([get(ORT_PIN.files.module), get(ORT_PIN.files.wasm)]);
+  const url = new URL(ORT_PIN.files.module.name, base).href;
+  const imp = o.importFn ?? ((u) => import(
     /* @vite-ignore */
-    url
-  );
+    u
+  ));
+  const ort = await imp(url);
+  const got = ort.env?.versions?.web;
+  if (got !== void 0 && got !== v) throw new Error(`ONNX Runtime Web: ${url} reports version ${got}, ${v} is pinned`);
   ort.env.wasm.wasmBinary = wasm;
   ort.env.wasm.numThreads = o.threads ?? defaultThreads();
   ort.env.wasm.proxy = false;

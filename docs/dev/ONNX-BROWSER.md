@@ -81,14 +81,37 @@ tables. Whether and when to switch is a maintainer decision; both entries say so
 
 ## ONNX Runtime Web: vendored and checked
 
-`onnxruntime-web` 1.31.1 is an npm dependency pinned by `package-lock.json`. `scripts/assemble_pages.sh` copies its two
-files (`ort.webgpu.bundle.min.mjs`, 122 KB, and `ort-wasm-simd-threaded.asyncify.wasm`, 28.7 MB) into the site under
-`vendor/onnxruntime-web/1.31.1/` (`scripts/vendor_ort.mjs`); the deploy job runs `npm ci --ignore-scripts` first. If the
-package is missing, or its version or a file does not match the pin, the assembly stops (no site is deployed). The
-worker fetches both, checks them against `packages/runtime/src/ort-pin.json`, imports the module from a `blob:` URL and
-hands it the checked WASM binary, so no CDN code runs (security review, M4/F5). A future Content-Security-Policy must allow
-`blob:` scripts and `'wasm-unsafe-eval'` for this. WASM threads need cross-origin isolation (COOP/COEP headers), which
-GitHub Pages cannot send: on the deployed site WASM runs on one thread.
+The site serves two builds of `onnxruntime-web`, each pinned file by size and SHA-256 in `demo/vendor/runtime.js` and
+each under its own versioned directory: 1.29.0 (`ORT`) for the reference models (`demo/nd/nd-seg.js`) and 1.31.1
+(`ORT_ONNX`) for the exported networks here, whose 3-D `ConvTranspose` 1.29.0 cannot run on WebGPU (below). The exported
+networks load two files from `vendor/onnxruntime-web/1.31.1/`: `ort.webgpu.bundle.min.mjs` (122 KB, the WebAssembly glue
+built in) and `ort-wasm-simd-threaded.asyncify.wasm` (28.7 MB), with the license text (`LICENSE`, committed as
+`demo/vendor/LICENSE-onnxruntime-web-1.31.1`) and a `README.txt` of the digests next to them. One packaging step puts
+both builds in the site: `scripts/assemble_pages.sh` runs `scripts/vendor_runtime.mjs`, which downloads every pinned file
+(or reuses `VENDOR_CACHE`), refuses any that does not match, and writes nothing unless all passed; it reads no
+`node_modules`, so the Pages build job needs no root `npm ci` for it. `node scripts/vendor_runtime.mjs --check <site>`
+checks an assembled site or an unpacked Pages artifact: every pinned file of every runtime present with its pinned size
+and digest, and each runtime's `LICENSE` and `README.txt`. The npm package `onnxruntime-web` 1.31.1 stays a dependency
+in `package-lock.json` for the Node tests and the benchmark and parity harnesses; a unit test checks that its two files
+are the pinned ones.
+
+In the browser (`packages/runtime/src/backends/ort.ts`) the worker fetches both files from the site, checks them against
+the same pins, then imports the module from its own same-origin URL and hands ONNX Runtime the checked WebAssembly bytes
+(`env.wasm.wasmBinary`); the imported module must report version 1.31.1, and a base URL of another origin is refused.
+An import from a `blob:` URL of the checked bytes, as before, is not allowed by the site's policy: the pages and the
+worker scripts the service worker serves have `script-src 'self' 'wasm-unsafe-eval'` (#71, #94), and `worker-src blob:`
+governs creating workers, not module imports inside one. The same-origin import keeps that policy narrow; the module is
+then checked as the site's other same-origin scripts are (the check before the import catches a stale or mismatched
+deploy; whoever could change the file on the site could change the worker that checks it). WASM threads need cross-origin
+isolation (COOP/COEP headers), which GitHub Pages cannot send: on the deployed site WASM runs on one thread.
+`demo/test/onnx_csp_test.mjs` runs `unet3d_tissue` in the Neuroglancer page's runtime worker on a first visit and on a
+reload under the service worker (whose worker scripts carry the worker policy), fails on any policy violation in the page
+or a worker, checks that ONNX Runtime came from `vendor/onnxruntime-web/1.31.1/`, and compares the output on a fixed
+patch with PyTorch at the parity test's limits. It needs the weights and the references, so it is not in CI
+(`demo/test/slurm-only.txt`; `SITE=<assembled site> scripts/run_onnx_browser.sh` runs it).
+
+Moving both consumers to one version would drop 26 MB from the site, but needs the reference models checked on 1.31.1 (or
+the U-Net graph rewritten for 1.29.0, as #13 did) and their parity references again: a maintainer decision.
 
 ## Execution providers and precision
 
