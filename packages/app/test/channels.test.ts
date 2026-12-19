@@ -422,6 +422,20 @@ describe('automatic window', () => {
       offset: [2, -10, 0],
     });
     expect(channelVolume(nnLayer())).toMatchObject({ kind: 'virtual', offset: [0, 0, 0] });
+    // with a page token (#73; review of #52, #134): still the stitched slab with its offset, not a fallback to the first strip
+    const T = 'ab'.repeat(16);
+    const url = `http://h/virtual/${T}/slab/${NN[0]}+${NN[1]}`;
+    expect(channelVolume({ ...nnLayer(), source: { url: 'precomputed://' + url, transform: t } })).toEqual({
+      kind: 'virtual',
+      url,
+      offset: [2, -10, 0],
+    });
+    expect(channelVolume({ ...nnLayer(), source: 'precomputed://' + url + '~s' })).toEqual({
+      kind: 'virtual',
+      url: url + '~s',
+      offset: [0, 0, 0],
+    });
+    expect(channelVolume({ ...nnLayer(), source: `precomputed://http://h/virtual/${T}/seg/AAAA` })).toBeNull();
     expect(channelVolume({ type: 'image', name: 's', source: `zarr://https://dandiarchive.s3.amazonaws.com/zarr/${YO[0]}/` })).toEqual({
       kind: 'zarr',
       ids: [YO[0]],
