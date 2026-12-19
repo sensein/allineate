@@ -66,9 +66,10 @@ def test_author_provenance_and_author_sets(merged):
     rec = {p.annotator: p for p in doc.provenance.values() if p.source == "human"}
     assert sorted(rec) == ["alice", "bob", "carol"]
     a = rec["alice"]
-    assert a.tool == "allineate.trace" and a.notes == "Alice A."
+    assert a.tool == "allineate.trace" and a.notes == ""  # the display name is not free text (#129)
     assert a.params == {"log": "log-a", "head": [7, "h7"], "key": "pub-a", "sig": "ecdsa-p256-sha256", "level": 3,
-                        "doc_id": "layer-alice"}
+                        "doc_id": "layer-alice", "identity": {"display_name": "Alice A."}}
+    assert M.IDENTITY not in rec["bob"].params  # no display name, and the annotator is the author id
     cls, prov = doc.class_and_prov("regions__alice")
     assert set(np.unique(prov[cls > 0]).tolist()) == {a.id}
     src = {x.author: x.doc for x in three_authors()}
