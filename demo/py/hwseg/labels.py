@@ -65,6 +65,103 @@ class SchemaError(ValueError):
         super().__init__("; ".join(self.errors))
 
 
+# Caps a reader enforces on a label document before it decodes anything (security review F12, issue #77): label
+# files are exchanged between people, and zlib expands up to about 1000 to 1. The project file readers (hwseg.project,
+# and PROJECT_LIMITS in packages/annotate/src/project.ts for the page) use the same numbers (docs/project/SCHEMA.md).
+LIMITS = {
+    "label_sets": 64,               # label sets in one document
+    "chunks": 50000,                # stored chunks of all arrays together (as many as a project file has entries)
+    "chunk_voxels": 256 ** 3,       # voxels in one chunk, from the declared chunk shape
+    "label_bytes": 2 ** 31,         # decoded bytes of all stored chunks, from the declared shapes
+    "provenance": 65535,            # provenance records (their ids are uint16 voxel values)
+    "annotations": 200000,
+    "outline_points": 10000,        # points of one polygon or polyline (MAX_VERTICES of the page's tracing)
+}
+_DTYPE_BYTES = {"uint8": 1, "uint16": 2, "uint32": 4}
+
+
+def positive_ints(x, n: int) -> bool:
+    """A list of ``n`` positive integers: JSON integers only, so not ``10.0`` (equal to ``10`` in Python, but the caps
+    count it as nothing) nor ``true``. Shapes and chunk shapes of label arrays must be these (issue #77)."""
+    return isinstance(x, list) and len(x) == n and all(isinstance(v, int) and not isinstance(v, bool) and v > 0
+                                                       for v in x)
+
+
+def chunk_nbytes(a: dict, key: str) -> int:
+    """Decoded bytes of chunk ``key`` ("i.j.k") of an array dict, clipped to the array bounds as chunks are stored; 0
+    for a key outside the chunk grid or a malformed array (validation reports those)."""
+    shape, ch = a.get("shape"), a.get("chunks")
+    parts = key.split(".") if isinstance(key, str) else []
+    if not (positive_ints(shape, len(parts)) and positive_ints(ch, len(parts)) and all(p.isdigit() for p in parts)):
+        return 0
+    n = _DTYPE_BYTES.get(a.get("dtype"), 4)
+    for i, p in enumerate(parts):
+        n *= max(0, min(ch[i], shape[i] - int(p) * ch[i]))
+    return n
+
+
+def _array_caps(a: Any, where: str, lim: dict) -> tuple[list[str], int, int]:
+    """(errors, stored chunks, decoded bytes) of one array dict, from its declared chunk shape and chunk keys only."""
+    ch = a.get("chunks") if isinstance(a, dict) else None
+    if not (isinstance(ch, list) and positive_ints(ch, len(ch)) and isinstance(a.get("data"), dict)):
+        return [], 0, 0
+    vox = math.prod(a["chunks"])
+    if vox > lim["chunk_voxels"]:
+        return [f"{where}.chunks: {a['chunks']} is {vox} voxels per chunk (limit {lim['chunk_voxels']})"], 0, 0
+    n = len(a["data"])
+    if n > lim["chunks"]:
+        return [], n, 0                 # reported with the document's total; not worth summing
+    return [], n, sum(chunk_nbytes(a, k) for k in a["data"])
+
+
+def limit_errors(d: Any, limits: dict | None = None) -> list[str]:
+    """The caps of :data:`LIMITS` on a label document dict (the JSON form or a project's ``entries`` form), from
+    declared shapes and list lengths only: nothing is decoded, so a reader can refuse an oversized document before it
+    allocates anything for it. Malformed parts are skipped (:func:`validate` reports them). ``limits`` overrides caps."""
+    lim = {**LIMITS, **(limits or {})}
+    if not isinstance(d, dict):
+        return []
+    e = []
+    for key, cap, what in (("label_sets", "label_sets", "label sets"), ("provenance", "provenance", "records"),
+                           ("annotations", "annotations", "annotations")):
+        v = d.get(key)
+        if isinstance(v, (list, dict)) and len(v) > lim[cap]:
+            e.append(f"{key}: {len(v)} {what} (limit {lim[cap]})")
+    if e:
+        return e
+    chunks = nbytes = 0
+    sets = d.get("label_sets")
+    for name, s in sets.items() if isinstance(sets, dict) else ():
+        for an in ("labels", "prov"):
+            ae, n, b = _array_caps(s.get(an) if isinstance(s, dict) else None, f"label_sets[{name}].{an}", lim)
+            e += ae
+            chunks, nbytes = chunks + n, nbytes + b
+    if chunks > lim["chunks"]:
+        e.append(f"label_sets: {chunks} stored chunks (limit {lim['chunks']})")
+    elif nbytes > lim["label_bytes"]:
+        e.append(f"label_sets: the chunks decode to {nbytes} bytes (limit {lim['label_bytes']})")
+    for i, a in enumerate(d.get("annotations") or []):
+        g = a.get("geometry") if isinstance(a, dict) else None
+        for key in ("vertices_um", "points_um"):
+            pts = g.get(key) if isinstance(g, dict) else None
+            if isinstance(pts, list) and len(pts) > lim["outline_points"]:
+                e.append(f"annotations[{i}].geometry.{key}: {len(pts)} points (limit {lim['outline_points']})")
+    return e
+
+
+def inflate_exact(z: bytes, want: int, where: str) -> bytes:
+    """Decompress one zlib stream that must hold exactly ``want`` bytes. It never expands past ``want + 1`` bytes: a
+    stream that would decompress further (a zlib bomb, or a chunk shape that does not match its data) is refused."""
+    d = zlib.decompressobj()
+    try:
+        raw = d.decompress(z, want + 1)
+    except zlib.error as e:
+        raise SchemaError(f"{where}: corrupt zlib data ({e})") from None
+    if len(raw) != want or not d.eof or d.unconsumed_tail:
+        raise SchemaError(f"{where}: does not decode to exactly {want} bytes")
+    return raw
+
+
 # --------------------------------------------------------------------------------------------- classes
 
 
@@ -343,19 +440,29 @@ class SparseLabelArray:
 
     @classmethod
     def from_dict(cls, d: dict) -> SparseLabelArray:
-        a = cls(d["shape"], d["chunks"], d["dtype"])
+        """Decode an array dict. The caps of :data:`LIMITS` (chunk shape, chunk count, decoded bytes) are checked
+        before anything is decompressed; each chunk decompresses to exactly its size or is refused (:func:`inflate_exact`).
+        Shape and chunk shape must be lists of positive integers (:func:`positive_ints`): the caps count them as declared."""
+        shape = d.get("shape")
+        if not (isinstance(shape, list) and positive_ints(shape, len(shape)) and positive_ints(d.get("chunks"), len(shape))):
+            raise SchemaError("array: shape and chunks must be lists of positive integers, one per axis")
+        a = cls(shape, d["chunks"], d["dtype"])
         if d.get("encoding", "zlib+base64") != "zlib+base64":
             raise SchemaError(f"unsupported chunk encoding {d.get('encoding')!r}")
+        errs, n, nbytes = _array_caps({**d, "chunks": list(a.chunks), "data": d.get("data", {})}, "array", LIMITS)
+        if errs or n > LIMITS["chunks"] or nbytes > LIMITS["label_bytes"]:
+            raise SchemaError(errs or f"array: {n} chunks decoding to {nbytes} bytes "
+                                      f"(limits {LIMITS['chunks']} chunks, {LIMITS['label_bytes']} bytes)")
+        grid = [math.ceil(s / c) for s, c in zip(a.shape, a.chunks)]
         for skey, rec in d.get("data", {}).items():
             key = tuple(int(x) for x in skey.split("."))
-            raw = zlib.decompress(base64.b64decode(rec["data"]))
+            if len(key) != len(grid) or not all(0 <= k < g for k, g in zip(key, grid)):
+                raise SchemaError(f"chunk {skey}: outside the chunk grid {grid}")
+            shp = [c.stop - c.start for c in a.chunk_slices(key)]
+            raw = inflate_exact(base64.b64decode(rec["data"]), int(np.prod(shp)) * a.dtype.itemsize, f"chunk {skey}")
             if hashlib.sha256(raw).hexdigest() != rec["sha256"]:
                 raise SchemaError(f"chunk {skey}: sha256 mismatch (corrupt or edited data)")
-            shp = [c.stop - c.start for c in a.chunk_slices(key)]
-            ch = np.frombuffer(raw, a.dtype.newbyteorder("<")).astype(a.dtype)
-            if ch.size != int(np.prod(shp)):
-                raise SchemaError(f"chunk {skey}: wrong size")
-            ch = ch.reshape(shp).copy()
+            ch = np.frombuffer(raw, a.dtype.newbyteorder("<")).astype(a.dtype).reshape(shp)
             if ch.any():
                 a.data[key] = ch
         return a
@@ -750,10 +857,10 @@ def _validate_array(d: Any, where: str, dtype: str, shape: list) -> list[str]:
     e = []
     if d.get("dtype") != dtype:
         e.append(f"{where}.dtype: {dtype} required, got {d.get('dtype')!r}")
-    if d.get("shape") != shape:
-        e.append(f"{where}.shape: must equal volume shape {shape}")
+    if not (positive_ints(d.get("shape"), len(shape)) and d["shape"] == shape):
+        e.append(f"{where}.shape: must equal volume shape {shape} (integers)")
     ch = d.get("chunks")
-    if not (isinstance(ch, list) and len(ch) == len(shape) and all(isinstance(c, int) and c > 0 for c in ch)):
+    if not positive_ints(ch, len(shape)):
         e.append(f"{where}.chunks: positive integers, one per axis")
         return e
     if d.get("encoding", "zlib+base64") != "zlib+base64":
@@ -779,7 +886,9 @@ def validate(d: Any) -> list[str]:
     Major-version mismatches are errors; a newer minor/patch version is accepted (unknown keys go to ``extra``)."""
     if not isinstance(d, dict):
         return ["document must be an object"]
-    e: list[str] = []
+    e: list[str] = limit_errors(d)
+    if e:                               # an oversized document: say so, without walking its lists
+        return e
     if d.get("schema") != SCHEMA:
         e.append(f"schema: {SCHEMA!r} required")
     v = _parse_version(d.get("schema_version"))
@@ -794,8 +903,7 @@ def validate(d: Any) -> list[str]:
     if not isinstance(vol, dict):
         e.append("volume: object required")
     else:
-        if not (isinstance(vol.get("shape"), list) and len(vol["shape"]) == 3
-                and all(isinstance(s, int) and not isinstance(s, bool) and s > 0 for s in vol["shape"])):
+        if not positive_ints(vol.get("shape"), 3):
             e.append("volume.shape: three positive integers required")
         else:
             shape = vol["shape"]

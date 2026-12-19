@@ -166,6 +166,33 @@ label documents in this JSON form, with chunks stored as separate entries, and `
 `to_project(doc, view_state=..., model_runs=...)` here still returns the earlier single-JSON draft (`"schema_version":
 "0.1.0"`), and `from_project` reads it. Both project readers migrate that draft to 1.0.0.
 
+### Limits on files from others
+
+Label files are untrusted input: people exchange them, and zlib expands data up to about 1000 to 1. Readers refuse a
+document over these caps before they decode anything (`LIMITS` and `limit_errors` in `hwseg.labels`, `PROJECT_LIMITS`
+in `packages/annotate/src/project.ts` for the page; security review finding F12, issue #77):
+
+| Cap | Value |
+| --- | --- |
+| A label file (JSON), checked before the page reads it | 64 MiB |
+| Nesting of lists and objects in it (the page) | 256 levels |
+| Label sets | 64 |
+| Stored chunks, all arrays together | 50,000 |
+| Voxels in one chunk (its declared chunk shape) | 256^3 = 16,777,216 |
+| Decoded bytes of all stored chunks, from the declared shapes | 256 MiB in the page, 2 GiB in `hwseg` |
+| Provenance records | 65,535 |
+| Annotations | 200,000 |
+| Points of one polygon or polyline | 10,000 |
+
+The page's cap on decoded bytes is lower because Python in the page runs in WebAssembly: a file of a few MB whose chunks
+compress 1000 to 1 could otherwise ask it for gigabytes. `hwseg` reads files up to 2 GiB offline.
+
+Shapes and chunk shapes must be JSON integers (`10`, not `10.0` or `true`), so the caps count them as declared. Array
+shapes must equal `volume.shape`, and in the page `volume.shape` must match the label level of the volume on
+screen. Each chunk is then decompressed to at most its expected size plus one byte, and refused unless it is exactly
+that size (`inflate_exact`). Who made the labels (`provenance`) is the file's own claim: the page shows it as "the file
+says it was made by ...", and nothing verifies it.
+
 ## Versions and diffs
 
 - `commit(doc, author, message)` records a version: `content_hash` is the sha256 of the canonical JSON content
