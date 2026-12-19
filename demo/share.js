@@ -163,6 +163,7 @@ var NAME_FIELDS = [
 var NOTES_FIELD = "provenance[].notes (free text)";
 var PSEUDONYM_SEP = "__";
 var SIGNING_PARAMS = ["key", "sig", "log", "head"];
+var NAMES_REMOVED_MESSAGE = "names removed when the project was saved (annotators and authors: anonymous)";
 function namesInLabels(doc) {
   const out = /* @__PURE__ */ new Map();
   const add = (v, f) => {
@@ -185,7 +186,8 @@ function namesInLabels(doc) {
   return [...out].map(([name, fields]) => ({ name, fields }));
 }
 function otherIdentifiers(doc) {
-  const messages = [doc.version, ...doc.history ?? []].filter((v) => typeof v?.message === "string" && v.message !== "").length;
+  const said = (m) => typeof m === "string" && m !== "" && m !== NAMES_REMOVED_MESSAGE;
+  const messages = [doc.version, ...doc.history ?? []].filter((v) => said(v?.message)).length;
   const ids = new Set(
     Object.keys(doc.label_sets ?? {}).map((k) => k.split(PSEUDONYM_SEP).slice(1).join(PSEUDONYM_SEP)).filter((id) => id && id !== "candidate")
   );

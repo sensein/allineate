@@ -63,8 +63,8 @@ the very file **Omit my current name** writes, with its field. The fields are th
 - `version.author` and `history[].author`: the authors of the document's versions;
 - and, as free text that can hold a name, `provenance[].notes`.
 
-It also says what else is kept as written: version messages, the pseudonymous author ids in merged label set names
-(`<task>__<id>`), and signing records.
+It also says what else is kept as written: version messages (not the one a project saved without names records), the
+pseudonymous author ids in merged label set names (`<task>__<id>`), and signing records.
 
 For example: you load a file by Alice that holds a merged record, trace as Bob, and omit your name. The file then has
 `anonymous` for your records, and still names Alice, her author id, her display name and her original annotator name. An

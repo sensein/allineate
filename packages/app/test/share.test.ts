@@ -1,3 +1,4 @@
+import { ANONYMIZED_MESSAGE } from '@hwseg/annotate';
 import { encodeParams, type LayerSpec, type ViewState } from '@hwseg/core';
 import { describe, expect, it } from 'vitest';
 import {
@@ -196,6 +197,10 @@ describe('namesInLabels / describeKeptNames ("Omit my current name", review of #
       'signing keys and signatures (1 provenance record)',
     ]);
     expect(otherIdentifiers({ label_sets: { regions: {} }, provenance: [{ params: { level: 3 } }] })).toEqual([]);
+    // the message a project saved without names records (#59) names nobody; any other message counts
+    const saved = ANONYMIZED_MESSAGE;
+    expect(otherIdentifiers({ version: { author: 'anonymous', message: saved }, history: [{ message: '' }] })).toEqual([]);
+    expect(otherIdentifiers({ version: { message: saved }, history: [{ message: 'traced by Alice' }] })).toEqual(['version messages (1)']);
   });
   it('says that omitting the current name changes only the records this export adds, and names what stays', () => {
     const k = describeKeptNames(omitted, 'Bob');
