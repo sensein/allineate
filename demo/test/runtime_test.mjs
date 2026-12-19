@@ -14,6 +14,7 @@
 //   name nor the Detect button runs anything (the hook no longer falls back to the raw registry.json; PARTS=registry).
 // - a copied link of a tiled run regenerates on exactly the stored tiles with the same labels; without `tile` it uses the derived
 //   box-aligned tiles (PARTS=replay, with coverage: the hier_vessels coverage run).
+// - everything runs under the site's own Content Security Policy (#71): no violation in a page or in the runtime's worker.
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT, GPU=hw (hardware WebGPU; default SwiftShader), PARTS=cancel,continuous,coverage,replay,kinds,
 // COVER=<model>@<um per px>,... (default hier_regions@24,hier_vessels@1.2), DEPTH (planes of the coverage runs, default 1: SwiftShader
 // is slow), CANCEL_MS (default 500).
@@ -22,6 +23,7 @@ import http from 'http';
 import fs from 'fs';
 import path from 'path';
 import { ngState } from '../ng-state.js';
+import { watchCsp } from './csp_watch.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8451);
 const PARTS = (process.env.PARTS || 'registry,cancel,continuous,coverage,replay,kinds').split(','), CANCEL_MS = +(process.env.CANCEL_MS || 500);
@@ -46,6 +48,7 @@ const args = ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulka
   ...(GPU ? ['--use-angle=vulkan']
     : ['--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'])];
 const browser = await chromium.launch({ headless: true, args });
+const csp = watchCsp(browser);                                            // the site runs under its own policy (issue #71)
 const ctx = await browser.newContext({ viewport: { width: 1100, height: 700 } });
 let fails = 0;
 const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
@@ -296,6 +299,7 @@ if (PARTS.includes('kinds')) {
   }
 }
 
+check('no Content Security Policy violations (pages and the runtime worker)', csp.ok(), csp.summary());
 console.log(fails ? `${fails} check(s) FAILED` : 'all checks passed', `(${el()})`);
 await browser.close(); srv.close();
 process.exit(fails ? 1 : 0);
