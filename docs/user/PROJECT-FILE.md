@@ -50,9 +50,10 @@ Use **Load project** or drop the file anywhere on the sidebar. The page:
    Neuroglancer asks for them. "Re-run when the view settles" is always off after a load.
 5. **Python layers wait for your review.** A banner says the file carries Python code; the review panel it opens shows the
    code in full with line numbers, size and SHA-256 (the same hash as in the file's manifest), and marks invisible and
-   bidirectional characters ([PYTHON-REVIEW.md](PYTHON-REVIEW.md)). Until you choose **Run once**, the layer's volume
-   answers "waiting for approval" and nothing runs. Approval applies to this load and to this exact code: loading the
-   file again asks again.
+   bidirectional characters ([PYTHON-REVIEW.md](PYTHON-REVIEW.md)), with the data each layer reads. Until you choose
+   **Allow on this data until reload**, the layer's volume answers "waiting for approval" and nothing runs. Approval
+   applies to this load, to this exact code and to that data: the same code on other data is asked about again, and
+   loading the file again asks again.
 6. If the file has code for the Python panel, it waits in the same review panel. It enters the editor only when you
    choose **Put in the editor**, and it is never run on load. Read it and run it yourself only if you trust it.
 

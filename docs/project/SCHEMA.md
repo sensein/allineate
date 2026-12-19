@@ -112,8 +112,9 @@ without a format change.
 
 A code reference is `{entry: "code/<name>.py", sha256: <64 hex>, bytes: <0..1 MiB>}`. Readers check the hash and that the
 text is UTF-8. **Nothing in a project file is ever run on load.** A Python run's code waits in the viewer's review panel
-(docs/user/PYTHON-REVIEW.md; approval per load and per code: keyed by the SHA-256 of the code), and editor code enters the
-editor only when the person puts it there from the panel.
+(docs/user/PYTHON-REVIEW.md; approval per load, per code and per data scope: keyed by the SHA-256 of the code and the
+source, level, box and planes its layers read), and editor code enters the editor only when the person puts it there from
+the panel.
 
 Rules a JSON Schema cannot express, which both readers check:
 
