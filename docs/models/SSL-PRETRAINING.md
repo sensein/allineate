@@ -211,6 +211,13 @@ but not the run commits. `tests/test_ssl.py` runs it on every record when the cl
 in a shallow clone. A test repository whose run commits are garbage-collected covers the chain, a dirty run and a
 file that names no commit. All 48 records give "code reproduced exactly" for their commit.
 
+**Checked from a fresh clone.** On 2026-12-19, a new full-history clone of the repository from GitHub (`git clone`,
+not shallow) had none of the eight run commits, nor `873f8c1` (`git cat-file -e` fails for each), and had `ce8bf3e`
+and `8373996` on main. At `6c8d7a4`, the commit that added this archive, `check` on all 48 records gave: 14 exact;
+29 exact, with the code of `eval_groups.json` not recorded; and the five dirty runs, whose commit's code is exact and
+whose uncommitted changes were not recorded (four of them also without a recorded `eval_groups.json` code). The two
+`run_code` tests in `tests/test_ssl.py` passed in that clone, with the full check, not skipped.
+
 | run commit | runs | uncommitted changes |
 |---|---|---|
 | `1bba869` | `ssl-mae-v1`, `ssl-ft-scratch-f001-s0`, `ssl-ft-scratch-f003-s0` | **not recorded** (`git_dirty`) |
