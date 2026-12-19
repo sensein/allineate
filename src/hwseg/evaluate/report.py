@@ -193,13 +193,21 @@ def fmt(x, nd=3):
 
 
 def ci(s, nd=3):
-    """'est [lo, hi]' for a stats.summary / share dict."""
+    """'est [lo, hi]' for a stats.summary / share / bootstrap_metric dict; without an interval, why: the clusters
+    (and, when fewer than the split's, how many of them inform the metric)."""
     if not s or s.get("est") is None:
         return "-"
     if s.get("lo") is None:
-        n = s.get("n_clusters")
+        n, tot = s.get("n_clusters"), s.get("n_clusters_total")
+        if n is not None and tot is not None and n < tot:
+            return f"{fmt(s['est'], nd)} (no CI: {n} of {_clusters(tot)} inform it)"
         return f"{fmt(s['est'], nd)} (no CI{': ' + _clusters(n) if n else ''})"
     return f"{fmt(s['est'], nd)} [{fmt(s['lo'], nd)}, {fmt(s['hi'], nd)}]"
+
+
+def _ap(d):
+    """The detection score ``ap_dsb`` of a detection or CI dict (``map`` in reports written before it was renamed)."""
+    return d.get("ap_dsb", d.get("map"))
 
 
 def _clusters(n):
@@ -356,14 +364,15 @@ def _card_shape(acc) -> list[str]:
     det = [(n, s) for n, s in acc["splits"].items() if s.get("detection")]
     if det:
         h = _det_head(det[0][1]["detection"])
-        L += ["Instance detection (one-to-one matching; AP = TP / (TP + FP + FN) per IoU threshold):", "",
+        L += ["Instance detection (one-to-one matching; AP(t) = TP / (TP + FP + FN) per IoU threshold t, averaged as "
+              "AP_DSB, the fixed-threshold Data Science Bowl score, not a ranked mAP):", "",
               f"| split | class | true / predicted | {h[4]} | {h[5]} | splits / merges | count ratio | centroid F1 |",
               "|---|---|---|---|---|---|---|---|"]
         for n, s in det:
             for c, d in s["detection"].items():
                 k = d.get("ci", {})
                 L.append(f"| {n} | {c} | {d['n_true']} / {d['n_pred']}{' (below minimum)' if d.get('below_minimum') else ''} | "
-                         f"{ci(k.get('f1'))} | {ci(k.get('map'))} | {d['splits']} / {d['merges']} | {ci(k.get('count_ratio'))} | "
+                         f"{ci(k.get('f1'))} | {ci(_ap(k))} | {d['splits']} / {d['merges']} | {ci(k.get('count_ratio'))} | "
                          f"{ci(k.get('centroid_f1')) if 'centroid' in d else '-'} |")
         L.append("")
     bnd = [(n, s) for n, s in acc["splits"].items() if s.get("boundary")]
@@ -559,9 +568,10 @@ def _report_table(rep):
 
 
 DET_NOTE = ("Instances are matched one to one: by IoU (masks; greedy at IoU >= 0.5, which is optimal there) and, for "
-            "point-like classes, by centroid distance. AP is TP / (TP + FP + FN) at each IoU threshold (Data Science "
-            "Bowl 2018, Cellpose, StarDist), averaged over the thresholds as mAP; predicted instances have no score, "
-            "so it is not COCO's ranked AP. A split is a true instance holding most of two or more predicted ones; a "
+            "point-like classes, by centroid distance. AP(t) is TP / (TP + FP + FN) at IoU threshold t (Data Science "
+            "Bowl 2018, Cellpose, StarDist), averaged over the thresholds as AP_DSB (ap_dsb in report.json); predicted "
+            "instances have no score, so it is a fixed-threshold score, not COCO's ranked AP or mAP. A split is a true "
+            "instance holding most of two or more predicted ones; a "
             "merge is a predicted instance holding most of two or more true ones.")
 BND_NOTE = ("Boundaries are voxels of a class with a face neighbor that is annotated and of another class, so they are "
             "measured only where the annotation covers both sides. ASSD pools the distances of all boundary voxels; "
@@ -576,7 +586,7 @@ def _detection_rows(det):
         k = d.get("ci", {})
         cen = d.get("centroid")
         rows.append([c, f"{d['n_true']} / {d['n_pred']}" + (" (below minimum)" if d.get("below_minimum") else ""),
-                     ci(k.get("precision")), ci(k.get("recall")), ci(k.get("f1")), ci(k.get("map")),
+                     ci(k.get("precision")), ci(k.get("recall")), ci(k.get("f1")), ci(_ap(k)),
                      f"{d['splits']} / {d['merges']}", ci(k.get("count_ratio")),
                      "-" if not d.get("density_unit") else f"{fmt(d['density_true'], 4)} / {fmt(d['density_pred'], 4)} {d['density_unit']}",
                      "-" if not cen else f"{ci(k.get('centroid_f1'))} (mean distance {fmt(cen['mean_dist_um'], 2)} um)"])
@@ -588,7 +598,7 @@ def _det_head(det):
     t, ts = fmt(d["threshold"], 2), d["thresholds"]
     rng = f"IoU {fmt(ts[0], 2)}-{fmt(ts[-1], 2)}" if len(ts) > 1 else f"IoU {fmt(ts[0], 2)}"
     return ["class", "true / predicted instances", f"precision at IoU {t}", f"recall at IoU {t}", f"F1 at IoU {t}",
-            f"mAP ({rng})", "splits / merges", "count ratio (predicted / true)", "density true / predicted",
+            f"AP_DSB (mean AP over {rng})", "splits / merges", "count ratio (predicted / true)", "density true / predicted",
             "centroid F1"]
 
 
@@ -640,7 +650,7 @@ def _fp_text(fp):
 
 def _shape_text(v):
     """Detection and boundary point estimates of one stratum, as one cell of text."""
-    parts = [f"{c}: F1 {fmt(d.get('f1'))}, mAP {fmt(d.get('map'))}, splits {d.get('splits')}, merges {d.get('merges')}"
+    parts = [f"{c}: F1 {fmt(d.get('f1'))}, AP_DSB {fmt(_ap(d))}, splits {d.get('splits')}, merges {d.get('merges')}"
              for c, d in (v.get("detection") or {}).items()]
     parts += [f"{c}: ASSD {fmt(b.get('assd_um'), 1)} um, HD95 {fmt(b.get('hd95_um'), 1)} um, BF {fmt(b.get('bf'))}"
               for c, b in (v.get("boundary") or {}).items() if b.get("n_used")]

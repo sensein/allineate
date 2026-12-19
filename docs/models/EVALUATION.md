@@ -42,6 +42,18 @@ draws, so its interval is the spread of those clusters, not a 95 % CI. Such numb
 `ci_note` and in `ci.ci_withheld`. This applies to every family (`stats.summary`, `stats.share` and
 `stats.bootstrap_metric`). The report and the card section name the unit each split actually used.
 
+The threshold counts the clusters that inform each metric, not the clusters in the split (#131). With five donors and
+all truth positives in one of them, recall is one donor's recall: every draw without that donor has no recall and is
+dropped, and every other draw repeats the same donor, so the percentile interval collapses onto the estimate (0.40 with
+"0.40-0.40" in the review's case). `stats.bootstrap_metric` therefore records, for every metric, `n_clusters` (the
+clusters that inform it), `n_clusters_total` and `n_valid_draws` (the finite draws, out of `n_boot`, that the interval
+is taken from), and withholds the interval of a metric with fewer than 5 contributing clusters while keeping its
+estimate; the report prints "no CI: 1 of 5 clusters inform it". A cluster informs a metric when the metric is defined
+on that cluster alone: donors with truth positives for recall, F1, `ap_dsb` and the count ratio; donors with predicted
+instances for precision; donors with background voxels for the false-positive rate, so donors without positives stay
+in the false-positive metrics. For the class-averaged summaries (balanced accuracy, macro-F1, MCC, macro PR-AUC and
+ROC-AUC) it is the fewest donors holding any one class present in the split.
+
 | # | family | what is compared | main numbers |
 |---|---|---|---|
 | 1 | **scale** (`consistency.scale_consistency`) | each pair of levels (a < b) of a zoom stack, over the physical region both views cover (from origins and voxel sizes) | absolute difference of each class fraction; log2 ratio of the gate quantity (b / a); IoU per foreground class after resampling level a's labels to level b's grid (area-weighted); object density ratio; share of pairs inside the registry's levels range |
@@ -65,7 +77,8 @@ Definitions used throughout:
 - **log2 ratios** are capped at +-10. A quantity that vanishes (b = 0 < a) counts as -10 and one that appears
   (a = 0 < b) as +10, so these pairs stay in the medians instead of being dropped.
 - **Positives** (accuracy): for cells and vessel segments, the number of truth instances (distinct instance ids, or
-  3-D connected components when the truth has none); for regions and layers, the number of views where the class is
+  3-D connected components with `--instance-connectivity` when the truth has none, the same instances detection
+  matches); for regions and layers, the number of views where the class is
   present. A split or stratum where a foreground class has 1 to 29 positives (`--min-positives`, default 30, as in
   QA.md) is not summarized as a single number: no balanced accuracy, macro-F1, MCC or PR-AUC, only per-class numbers.
   A stratum with no foreground positives (empty views) reports false positives only.
@@ -95,8 +108,11 @@ else acquisitions; never views or voxels). Strata get point estimates. Defaults 
 **Instance detection** (`instances.py`), for the instance classes (`nucleus_soma`, `vessel_segment` and the model's
 object classes). The true instances are the instance ids of the label set (or its connected components when it has
 none), restricted to the annotated voxels. The model's instances are the connected components of its predicted class
-inside the annotated voxels (26-connected by default, as the positives are counted; `--instance-connectivity face`
-for 6). So a model's object outside the annotated part of a view is neither a hit nor a false positive.
+inside the annotated voxels (26-connected by default; `--instance-connectivity face` for 6). The same setting makes
+the true instances of a label set without ids, and the positives of the split and its strata are counted on those same
+maps, so the summary and the detection table always count the same objects and flag the same minimum (#132: a diagonal
+line of 30 voxels is 30 nuclei with face connectivity and one with full connectivity, in both). So a model's object
+outside the annotated part of a view is neither a hit nor a false positive.
 
 - **Matching by IoU**: one to one, pairs need IoU >= the threshold, and the matching maximizes the number of pairs,
   then their summed IoU. At thresholds of 0.5 and above, greedy matching by decreasing IoU gives exactly that
@@ -113,9 +129,11 @@ for 6). So a model's object outside the annotated part of a view is neither a hi
   5 um, about a soma radius), the most pairs, then the smallest summed distance. A cell is one voxel or less from
   level 2 on, where IoU says little and the centroid still does; raise the distance for coarse levels.
 - **Scores**: precision, recall and F1 at the first threshold (`--iou-thresholds`, default 0.50, 0.55, ..., 0.90, as
-  QA.md asks), per threshold, and **mAP**, the mean over thresholds of AP(t) = TP / (TP + FP + FN). This is the
-  average precision of the 2018 Data Science Bowl, as Cellpose and StarDist report it. The model's instances have no
-  confidence score, so it is not COCO's score-ranked AP.
+  QA.md asks), per threshold, and **AP_DSB** (`ap_dsb` in `report.json`), the mean over thresholds of AP(t) = TP /
+  (TP + FP + FN). This is the fixed-threshold score of the 2018 Data Science Bowl, as Cellpose and StarDist report it.
+  The model's instances have no confidence score, so it is not the score-ranked AP or mAP of COCO or PASCAL VOC, and
+  the report does not call it mAP. Reports written before the rename used the key `map`; `instances.summarize` still
+  writes `map` as an alias, and `render` reads either.
 - **Splits and merges**: a predicted instance belongs to the true instance that holds more than half of its voxels
   (`--split-merge-fraction`, 0.5 to 1). A true instance with two or more predicted instances is a split. A predicted
   instance holding more than half of each of two or more true instances is a merge. More than half of an instance can
@@ -321,8 +339,8 @@ How the harness differs from `content.py`:
 - the CLI end to end. The HTML is self-contained, and `render` reproduces it from the JSON.
 - the gate mapping, read back through `scripts/model_gates/report.py`.
 
-`tests/test_evaluate_units.py` covers the helpers and edge branches. `tests/test_evaluate_metrics.py` (28 test
-functions, 37 cases, a few seconds) covers instance detection, boundary error and ROC-AUC:
+`tests/test_evaluate_units.py` covers the helpers and edge branches. `tests/test_evaluate_metrics.py` (34 test
+functions, 48 cases, a few seconds) covers instance detection, boundary error and ROC-AUC:
 
 - known answers: a perfect match, a split, a merge, empty prediction or truth (both for detection and boundaries), a
   shift by 1, 2 or 4 voxels along each axis with anisotropic voxels (ASSD = HD95 = k x voxel size, the boundary F-score
@@ -334,7 +352,12 @@ functions, 37 cases, a few seconds) covers instance detection, boundary error an
   scores, and the partial AUC reacting to prevalence where ROC-AUC does not;
 - invariance of every detection count to relabeling the instance ids;
 - the accuracy family (detection with a merge, a split and the annotated part of a view; boundary error with a known
-  shift; ROC-AUC next to PR-AUC, withheld below the minimum), the HTML and card sections, and the CLI end to end.
+  shift; ROC-AUC next to PR-AUC, withheld below the minimum), the HTML and card sections, and the CLI end to end;
+- the review cases of #131 and #132: five donors with all positives in one (recall 0.40 keeps its estimate, its
+  interval is withheld with 1 of 5 contributing donors, the false-positive rate keeps all five) against positives
+  spread over five donors (every metric gets its interval); the positives and the detection count the same truth
+  instances, with the same minimum flag, for face and full connectivity and for explicit instance ids;
+- the detection score under its name `ap_dsb`, and a report with the earlier key `map` rendering the same page.
 
 The tests were run against deliberately broken versions of the code, one change at a time: greedy matching below
 0.5, no IoU tie-break in the Hungarian matching, centroids at voxel corners, ties broken by id in splits and merges,
@@ -379,7 +402,7 @@ volume at each coarser level, the same trend as the voxel-scale detector.
     does not exist yet;
   - point annotations (`type: point` in the label schema) are not read as truth; centroid matching uses the centroids
     of the true instance masks;
-  - AP has no score ranking (COCO-style AP would need a confidence per predicted instance);
+  - AP_DSB has no score ranking (COCO-style AP would need a confidence per predicted instance);
   - the boundary tolerance is one number in micrometers for every level;
   - the reference-agreement family still reports object F1 at one IoU threshold (`instance_agreement`) and no
     boundary error; it is consistency either way.

@@ -68,11 +68,41 @@ def test_bootstrap_metric_resamples_whole_clusters_and_skips_undefined_draws():
     assert r["n_clusters"] == 3 and r["n_boot"] == 300
     m = r["metrics"]["mean"]
     assert m["est"] == pytest.approx(2.0) and 0.0 <= m["lo"] < m["est"] < m["hi"] <= 5.0
-    for ix in seen[1:]:                                    # each draw takes all three items of every cluster it picks
+    assert (m["n_clusters"], m["n_clusters_total"], m["n_valid_draws"]) == (3, 3, 300)
+    assert [len(ix) for ix in seen[:4]] == [9, 3, 3, 3]     # the estimate, then each cluster alone (its support)
+    for ix in seen[4:]:                                    # each draw takes all three items of every cluster it picks
         assert len(ix) == 9 and all(np.sum(np.isin(ix, [3 * j, 3 * j + 1, 3 * j + 2])) % 3 == 0 for j in range(3))
+    # only cluster c informs this metric: draws without c are undefined, and every draw with c gives 5. The "interval"
+    # [5, 5] would be the one cluster repeated, so it is withheld (#131); the estimate and the valid draws stay
     u = r["metrics"]["undefined_unless_c"]
-    assert u["est"] == 5.0 and u["lo"] == u["hi"] == 5.0    # draws without cluster c are left out of the quantiles
+    assert u["est"] == 5.0 and u["lo"] is None and u["hi"] is None and u["n_clusters"] == 1
+    assert 0 < u["n_valid_draws"] < 300 and "1 of 3 clusters inform this metric" in u["ci_withheld"]
+    assert R.ci(u) == "5.000 (no CI: 1 of 3 clusters inform it)"
     assert ST.bootstrap_metric(clusters, fn, n_boot=300, seed=1, min_clusters=3) == r
+
+
+def test_bootstrap_metric_counts_contributing_clusters_per_metric():
+    # 6 clusters of 2 items; positives only in clusters 0 and 1, background (negatives) everywhere
+    clusters = [f"c{i // 2}" for i in range(12)]
+    pos = np.array([3, 1, 2, 2] + [0] * 8, float)
+    hit = np.array([2, 1, 1, 2] + [0] * 8, float)
+    neg = np.full(12, 10.0)
+    fpos = np.array([0, 1] * 6, float)
+
+    def fn(ix):
+        p, h, n, f = pos[ix].sum(), hit[ix].sum(), neg[ix].sum(), fpos[ix].sum()
+        return dict(recall=h / p if p else None, fp_rate=f / n if n else None)
+
+    r = ST.bootstrap_metric(clusters, fn, n_boot=400, seed=3)
+    rec, fp = r["metrics"]["recall"], r["metrics"]["fp_rate"]
+    assert rec["est"] == pytest.approx(6 / 8) and rec["n_clusters"] == 2 and rec["lo"] is None
+    assert 0 < rec["n_valid_draws"] < 400
+    # the false-positive rate keeps the four clusters without positives: all six inform it
+    assert fp["n_clusters"] == 6 and fp["n_valid_draws"] == 400 and fp["lo"] <= fp["est"] <= fp["hi"]
+    # a caller's own count overrides the default for the metrics it names
+    r2 = ST.bootstrap_metric(clusters, fn, n_boot=400, seed=3, support=lambda idx_by: {"fp_rate": 1})
+    assert r2["metrics"]["fp_rate"]["n_clusters"] == 1 and r2["metrics"]["fp_rate"]["lo"] is None
+    assert r2["metrics"]["recall"] == rec
 
 
 def test_bootstrap_metric_with_one_cluster_gives_estimates_only():
@@ -92,10 +122,11 @@ def test_cis_over_fewer_than_five_clusters_are_withheld(n_clusters):
         return dict(mean=float(vals[ix].mean()), none=None)
 
     r = ST.bootstrap_metric(clusters, fn, n_boot=200)
-    assert ST.MIN_CI_CLUSTERS == 5 and calls == [2 * n_clusters]           # the estimate only: no draw is made
+    assert ST.MIN_CI_CLUSTERS == 5 and calls == [2 * n_clusters] + [2] * n_clusters   # estimate and support: no draw
     assert r["n_clusters"] == n_clusters and r["n_boot"] == 0 and "fewer than 5" in r["ci_withheld"]
-    assert r["metrics"]["mean"] == dict(est=pytest.approx(vals.mean()), lo=None, hi=None, n_clusters=n_clusters)
-    assert r["metrics"]["none"] == dict(est=None, lo=None, hi=None, n_clusters=n_clusters)
+    assert r["metrics"]["mean"] == dict(est=pytest.approx(vals.mean()), lo=None, hi=None, n_clusters=n_clusters,
+                                        n_clusters_total=n_clusters)
+    assert r["metrics"]["none"] == dict(est=None, lo=None, hi=None, n_clusters=0, n_clusters_total=n_clusters)
     s = ST.summary(vals, clusters, "median", n_boot=200)
     assert s == dict(est=pytest.approx(np.median(vals)), lo=None, hi=None, n=2 * n_clusters, n_clusters=n_clusters,
                      stat="median")
@@ -111,7 +142,7 @@ def test_cis_from_five_clusters_on_and_the_rule_is_read_at_call_time(monkeypatch
     r = ST.bootstrap_metric(clusters, lambda ix: dict(mean=float(vals[ix].mean())), n_boot=200)
     assert r["n_clusters"] == 5 and r["n_boot"] == 200 and "ci_withheld" not in r
     assert r["metrics"]["mean"]["lo"] < r["metrics"]["mean"]["est"] < r["metrics"]["mean"]["hi"]
-    assert "n_clusters" not in r["metrics"]["mean"]
+    assert (r["metrics"]["mean"]["n_clusters"], r["metrics"]["mean"]["n_valid_draws"]) == (5, 200)
     s = ST.summary(vals, clusters, "median", n_boot=200)
     assert s["lo"] <= s["est"] <= s["hi"] and s["n_clusters"] == 5
     # NaN values do not count: a cluster with no finite value is not a cluster of the summary

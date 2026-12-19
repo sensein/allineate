@@ -214,7 +214,7 @@ def parser():
     r.add_argument("--split-merge-fraction", type=float, default=0.5,
                    help="an instance counts toward a split or merge when more than this share of it lies in another (0.5-1)")
     r.add_argument("--instance-connectivity", default="full", choices=("full", "face"),
-                   help="connected components for predicted instances (and truth without instance ids)")
+                   help="connected components for predicted instances, and for truth instances and positives without ids")
     r.add_argument("--n-boot", type=int, default=1000)
     r.add_argument("--seed", type=int, default=0)
     r.add_argument("--registry", help="registry.json for gate thresholds (default demo/models/registry.json)")
