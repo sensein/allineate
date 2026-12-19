@@ -4,11 +4,13 @@
 // whose editor holds its own code opens the link. Checks: one banner and no native dialog; the panel opens only from the
 // banner and shows every line (line numbers, size, SHA-256, markers for the hidden characters); Ignore leaves the editor as it
 // was, marks the layers "not approved", leaves them out of copied links, and leaves nothing one click from running ("Run
-// Python on this view" runs the person's own code; "Regenerate segmentations" runs nothing); "Run once" from the banner
-// approves by content hash (the re-encoded layer and a layer added later with the same code run without being asked again).
-// A layer whose code is not text is refused outright (never shown as empty code, never run). Code that arrives while the panel is
-// open is announced, not shown, and "Run once" approves only the code on screen; after "Show the update", "Run once" takes no click
-// for a moment. A shell framed by a page of another origin (F) refuses approval and says why. Env: SITE=<assembled tree>, SHOT_DIR, PORT.
+// Python on this view" runs the person's own code; "Regenerate segmentations" runs nothing); "Allow on this data until reload"
+// from the banner approves by content hash and data scope (the re-encoded layer and a layer added later with the same code on the
+// same data run without being asked again). A layer whose code is not text is refused outright (never shown as empty code, never
+// run). Code that arrives while the panel is open is announced, not shown, and the allow button approves only the code on screen;
+// after "Show the update", it takes no click for a moment. The same approved code on another source volume or on a larger box is
+// asked about again and does not run (review of PR #87), and after a reload every layer waits for review again. A shell framed by
+// a page of another origin (F) refuses approval and says why. Env: SITE=<assembled tree>, SHOT_DIR, PORT.
 import { chromium } from 'playwright';
 import http from 'http';
 import fs from 'fs';
@@ -66,6 +68,7 @@ const events = (f) => f.evaluate(() => window.__hwNg.events.map((e) => e.msg));
 const seqOf = (f) => f.evaluate(() => window.__hwNg.seq);
 const eventsSince = (f, n) => f.evaluate((k) => window.__hwNg.events.filter((e) => e.n > k).map((e) => e.msg), n);
 const NA = ' (not approved)';
+const ALLOW = 'Allow on this data until reload';
 /** the center chunk of the segmentation layer named `name` (with or without the "not approved" mark), fetched as Neuroglancer does */
 const probe = (f, name) => f.evaluate(async ([name, NA]) => {
   const j = window.__hwNg.viewState(), seg = (j.layers || []).find((l) => l.type === 'segmentation' && (l.name === name || l.name === name + NA));
@@ -91,6 +94,7 @@ const panelItems = (p) => p.evaluate(() => [...document.querySelectorAll('#rv-di
   const text = rows.map((r) => [...r.querySelector('.rv-tx').childNodes].map((n) => (n.nodeType === 1 && n.matches('mark.rv-mark')
     ? (n.dataset.cp === 'U+000D' ? '' : String.fromCodePoint(parseInt(n.dataset.cp.slice(2), 16))) : n.textContent)).join('')).join('\n');
   return { kind: sec.dataset.kind, decision: sec.dataset.decision, title: sec.querySelector('h3').textContent, meta: sec.querySelector('.rv-meta').textContent,
+    scope: sec.querySelector('.rv-scope') ? sec.querySelector('.rv-scope').textContent : '',
     sha: sec.querySelector('.rv-sha').textContent, rows: rows.length, first: rows[0] && rows[0].querySelector('.rv-no').textContent,
     last: rows.length && rows[rows.length - 1].querySelector('.rv-no').textContent, text, raw: sec.querySelector('.rv-code').textContent,
     marks: [...sec.querySelectorAll('mark.rv-mark')].map((m) => `${m.dataset.cp}:${m.textContent}:${m.className}`),
@@ -170,7 +174,13 @@ check('B: the bidirectional control and the zero-width space are marked, never s
   !!long && long.marks.some((m) => m.startsWith('U+202E:RLO:') && /rv-bidi/.test(m)) && long.marks.some((m) => m.startsWith('U+200B:ZWSP:'))
   && !/[\u202e\u200b]/.test(long.raw) && long.warn.some((w) => /bidirectional/.test(w)) && long.warn.some((w) => /invisible/.test(w)),
   long ? `${JSON.stringify(long.marks)} | ${JSON.stringify(long.warn)}` : '');
-check('B: "Run once" offers exactly the three layers', (await B.page.textContent('#rv-run')) === 'Run once (3 layers)' && !(await B.page.isDisabled('#rv-run')));
+const srcText = (s) => (s.virtual ? `the stitched slab of ${s.ids.length === 1 ? 'strip' : 'strips'} ${s.ids.join(', ')}${s.seams ? ' (seams on)' : ''}`
+  : s.ids.length > 1 ? `the strips ${s.ids.join(', ')}` : `the volume ${s.ids[0]}`);
+const scopeText = (v) => `Reads ${srcText(v.src)}, level ${v.level}: planes ${v.zA}–${v.zB - 1}, y ${v.box[0]}–${v.box[1] - 1}, x ${v.box[2]}–${v.box[3] - 1}`;
+check('B: each piece of code is shown with the data it reads (volume, level, planes, box)',
+  items.every((i) => i.scope.startsWith(scopeText(P1.view) + ' (')), items.map((i) => i.scope).join(' | '));
+check('B: the allow button names what it approves and for how long, and offers exactly the three layers',
+  (await B.page.textContent('#rv-run')) === `${ALLOW} (3 layers)` && !(await B.page.isDisabled('#rv-run')), await B.page.textContent('#rv-run'));
 await B.page.screenshot({ path: `${OUT}/review_panel_B.png` });
 
 // ---- Ignore
@@ -200,7 +210,7 @@ const out = await B.page.textContent('#pyout'), pyOut = await fB.evaluate(() => 
 check('B: after Ignore, "Run Python on this view" runs the person\'s own code, not the link\'s', /OWN-CODE-RAN/.test(out) && !/LINK-CODE-RAN/.test(out + pyOut),
   `${out.replace(/\n/g, ' ').slice(0, 160)} (${secs(t0)})`);
 
-// ---- review again: keep in links, then Run once
+// ---- review again: keep in links, then allow
 await B.page.click('#rv-bar-review');
 await B.page.waitForFunction(() => document.getElementById('rv-dialog').open, null, { timeout: 10000 }).catch(() => null);
 const again = await panelItems(B.page);
@@ -218,18 +228,18 @@ await sleep(2000);
 const served = [];
 for (const n of ['py: review probe', 'py: review long', 'py: review long (copy)']) served.push(await probe(fB, n));
 bar = await barOf(B.page);
-check('B: "Run once" regenerates the three layers (the re-encoded one without another review) and they are served',
+check('B: the allow button regenerates the three layers (the re-encoded one without another review) and they are served',
   regenerated.length >= 3 && served.every((r) => r.status === 200 && r.labeled > 0) && !bar.shown && (await fB.evaluate(() => window.__hwNg.pendingPy.length)) === 0,
   `${regenerated.length} regenerations, chunks ${JSON.stringify(served)}, banner ${JSON.stringify(bar)} (${secs(t0)})`);
 check('B: the "not approved" marks are gone', JSON.stringify(await pyLayerNames(fB)) === JSON.stringify(['py: review long', 'py: review long (copy)', 'py: review probe']));
-// a layer added later with the same code under another id: approved by content hash, not asked about again
+// a layer added later with the same code on the same data under another id: covered by the approval, not asked about again
 const late = await fB.evaluate(([l, NA]) => {
   const L = JSON.parse(l); L.name = 'py: review long (late)'; return window.__hwNg.core.addLayer(L);
 }, [JSON.stringify(withParams(pyL, 'x', { ...P2, encoding: 'late' })), NA]);
 t0 = Date.now(); let lateProbe = null;
 while (Date.now() - t0 < 240000 && !((lateProbe = await probe(fB, 'py: review long (late)')).status === 200)) await sleep(2000);
 await sleep(1500); bar = await barOf(B.page);
-check('B: approval is per content hash: a later layer with the same code runs without asking again', late && lateProbe.status === 200 && lateProbe.labeled > 0 && !bar.shown
+check('B: approval covers the same code on the same data: a later layer with it runs without asking again', late && lateProbe.status === 200 && lateProbe.labeled > 0 && !bar.shown
   && !(await dialogOpen(B.page)) && (await fB.evaluate(() => window.__hwNg.pendingPy.length)) === 0, `${JSON.stringify(lateProbe)} (${secs(t0)})`);
 // ---- code that is not text (a list here) is refused outright: never shown as empty code, never approvable, never run (#87 review)
 const variant = (name, tag) => CODE.replace('review probe', name).replace('short', tag);
@@ -254,8 +264,8 @@ check('B: a layer whose Python code is not text is refused: not offered for revi
   && /not text/.test(hiddenApprove) && hiddenProbe.status === 403,
   `${JSON.stringify(hiddenMsgs)} | review ${JSON.stringify(review.map((i) => [i.sha256.slice(0, 8), i.decision, i.layers.map((l) => l.name)]))} | approve: ${hiddenApprove} | probe ${JSON.stringify(hiddenProbe)} | bar ${JSON.stringify(bar)}`);
 
-// ---- the open panel does not change under the pointer: code that arrives while it is open is announced, not shown, and "Run once"
-// approves only the code on screen; after "Show the update", "Run once" takes no click for a moment (#87 review)
+// ---- the open panel does not change under the pointer: code that arrives while it is open is announced, not shown, and the allow
+// button approves only the code on screen; after "Show the update", the allow button takes no click for a moment (#87 review)
 const FIRST = variant('arrived first', 'first'), LATER = variant('arrived later', 'later'), LAST = variant('arrived last', 'last');
 await addPy('py: arrived first', { ...P1, name: 'arrived first', code: FIRST });
 t0 = Date.now(); bar = await barOf(B.page);
@@ -270,15 +280,15 @@ const staleOn = () => B.page.waitForFunction(() => { const e = document.getEleme
 const announced = await staleOn();
 await sleep(2500);                                                               // several refreshes of the banner and the panel
 const shown2 = await pendingShown(), run2 = await B.page.textContent('#rv-run'), staleText = await B.page.textContent('#rv-stale').catch(() => '');
-check('B: code that arrives while the panel is open is announced, not shown, and "Run once" still offers only the code shown',
-  JSON.stringify(shown1) === JSON.stringify([sha(FIRST)]) && JSON.stringify(shown2) === JSON.stringify(shown1) && announced && run1 === 'Run once (1 layer)' && run2 === run1
-  && /^1 more piece of Python code \(1 layer\) arrived while this panel was open\. It is not shown here, and "Run once" does not approve it\./.test(staleText),
+check('B: code that arrives while the panel is open is announced, not shown, and the allow button still offers only the code shown',
+  JSON.stringify(shown1) === JSON.stringify([sha(FIRST)]) && JSON.stringify(shown2) === JSON.stringify(shown1) && announced && run1 === `${ALLOW} (1 layer)` && run2 === run1
+  && staleText.startsWith(`1 more piece of Python code (1 layer) arrived while this panel was open. It is not shown here, and "${ALLOW}" does not approve it.`),
   `shown ${JSON.stringify(shown1.map((h) => h.slice(0, 8)))} -> ${JSON.stringify(shown2.map((h) => h.slice(0, 8)))}; "${run1}" -> "${run2}"; "${staleText}"`);
 s0 = await seqOf(fB);
 await B.page.click('#rv-run');
 await sleep(1000);
 const d1 = [await decisionOf(FIRST), await decisionOf(LATER)];
-check('B: "Run once" then approves the code that was shown and not the code that arrived', JSON.stringify(d1) === JSON.stringify(['approved', 'pending']), JSON.stringify(d1));
+check('B: the allow button then approves the code that was shown and not the code that arrived', JSON.stringify(d1) === JSON.stringify(['approved', 'pending']), JSON.stringify(d1));
 t0 = Date.now(); bar = await barOf(B.page);
 while (Date.now() - t0 < 30000 && !(bar.shown && bar.state === 'pending')) { await sleep(500); bar = await barOf(B.page); }
 await B.page.click('#rv-bar-review', { timeout: 10000 }).catch(() => null);
@@ -291,9 +301,9 @@ await sleep(400);
 const d2 = [await decisionOf(LATER), await decisionOf(LAST)];
 const enabledAgain = await B.page.waitForFunction(() => !document.getElementById('rv-run').disabled, null, { timeout: 5000 }).then(() => true, () => false);
 const shown3 = await pendingShown(), run3 = await B.page.textContent('#rv-run');
-check('B: "Show the update" shows the new code; "Run once" takes no click for a moment, then offers what is shown',
+check('B: "Show the update" shows the new code; the allow button takes no click for a moment, then offers what is shown',
   announced2 && held && JSON.stringify(d2) === JSON.stringify(['pending', 'pending']) && enabledAgain && JSON.stringify([...shown3].sort()) === JSON.stringify([sha(LATER), sha(LAST)].sort())
-  && run3 === 'Run once (2 layers)', `held ${held}, decisions ${JSON.stringify(d2)}, then "${run3}" with ${shown3.length} pending`);
+  && run3 === `${ALLOW} (2 layers)`, `held ${held}, decisions ${JSON.stringify(d2)}, then "${run3}" with ${shown3.length} pending`);
 await B.page.click('#rv-ignore', { timeout: 10000 }).catch(() => null);
 t0 = Date.now(); let firstProbe = null;
 while (Date.now() - t0 < 240000 && (firstProbe = await probe(fB, 'py: arrived first')).status !== 200) await sleep(2000);
@@ -301,8 +311,60 @@ const ranHidden = /LINK-CODE-RAN hidden/.test(await fB.evaluate(() => window.__h
 check('B: the approved code runs; the ignored code and the refused layer stay empty, and the refused code never ran',
   firstProbe.status === 200 && firstProbe.labeled > 0 && (await probe(fB, 'py: arrived later')).status === 403 && (await probe(fB, 'py: review hidden')).status === 403 && !ranHidden
   && [await decisionOf(LATER), await decisionOf(LAST)].every((d) => d === 'declined'), `first ${JSON.stringify(firstProbe)}, hidden ran: ${ranHidden} (${secs(t0)})`);
-check('B: no native dialog at any point, no page errors', !B.dialogs.length && !B.errs.length, [...B.dialogs, ...B.errs].join(' | ').slice(0, 400));
 await B.page.screenshot({ path: `${OUT}/review_panel_B_approved.png` });
+
+// ---- the same approved code on other data is asked about again (review of PR #87): another source volume, and a larger box.
+// The long code was approved on P2's data above; these two layers carry it byte for byte.
+const OTHER = ['4d19a07b-60b1-44e6-9904-7d5cb10f7963', 'bcf26517-0801-4019-a3e4-791540e92cc9'].find((z) => !P2.view.src.ids.includes(z));
+const otherView = { ...P2.view, src: { ids: [OTHER], virtual: false, seams: false } };
+const widerView = { ...P2.view, box: [P2.view.box[0], P2.view.box[1] + 8, P2.view.box[2], P2.view.box[3] + 8] };
+s0 = await seqOf(fB);
+await addPy('py: review long (other volume)', { ...P2, encoding: 'other volume', view: otherView });
+await addPy('py: review long (wider)', { ...P2, encoding: 'wider', view: widerView });
+t0 = Date.now(); bar = await barOf(B.page);
+while (Date.now() - t0 < 60000 && !(bar.shown && bar.state === 'pending' && /2 layers/.test(bar.text))) { await sleep(500); bar = await barOf(B.page); }
+await sleep(3000); bar = await barOf(B.page);
+const longItems = (await fB.evaluate(() => window.__hwNg.pyReview())).filter((i) => i.sha256 === sha(LONG));
+const scopeKey = (s) => JSON.stringify(s && [s.ids, s.level, s.box, s.z]);
+const wantScopes = [otherView, widerView].map((v) => scopeKey({ ids: v.src.ids, level: v.level, box: v.box, z: [v.zA, v.zB] }));
+const otherProbe = await probe(fB, 'py: review long (other volume)'), widerProbe = await probe(fB, 'py: review long (wider)');
+const ranMore = (await eventsSince(fB, s0)).filter((m) => /starting regeneration|regenerated segmentation/.test(m));
+check('B: the same approved code on another source volume, or on a box larger by 8 voxels, is asked about again and does not run',
+  bar.shown && bar.state === 'pending' && /^This link carries Python for 2 layers\. Nothing has run\.$/.test(bar.text)
+  && JSON.stringify(longItems.filter((i) => i.decision === 'pending').map((i) => scopeKey(i.scope)).sort()) === JSON.stringify([...wantScopes].sort())
+  && longItems.some((i) => i.decision === 'approved') && widerProbe.status === 403 && !otherProbe.error && otherProbe.status !== 200 && !ranMore.length
+  && !(await pyLayerNames(fB)).some((n) => n.endsWith(NA) && /other volume|wider/.test(n)),
+  `bar ${JSON.stringify(bar)} | items ${JSON.stringify(longItems.map((i) => [i.decision, scopeKey(i.scope)]))} | probes ${JSON.stringify([otherProbe, widerProbe])} | ran ${JSON.stringify(ranMore)}`);
+await B.page.click('#rv-bar-review');
+await B.page.waitForFunction(() => document.getElementById('rv-dialog').open, null, { timeout: 10000 }).catch(() => null);
+const moreItems = (await panelItems(B.page)).filter((i) => i.decision === 'pending'), runMore = await B.page.textContent('#rv-run');
+// the allow button offers every layer not approved: these two, and the two ignored earlier (code "arrived later" and "last")
+const notApproved = (await fB.evaluate(() => window.__hwNg.pyReview())).filter((i) => i.decision !== 'approved').reduce((n, i) => n + i.layers.length, 0);
+check('B: the panel shows that code again, with the new data it would read, as waiting for review',
+  moreItems.length === 2 && moreItems.every((i) => i.sha === sha(LONG) && /the same code as code \d+, on other data/.test(i.title))
+  && moreItems.some((i) => i.scope.startsWith(scopeText(otherView))) && moreItems.some((i) => i.scope.startsWith(scopeText(widerView)))
+  && notApproved === 4 && runMore === `${ALLOW} (4 layers)`,
+  `"${runMore}" | ${moreItems.map((i) => `${i.title} :: ${i.scope}`).join(' | ')}`);
+await B.page.screenshot({ path: `${OUT}/review_panel_B_other_data.png` });
+await B.page.click('#rv-ignore');
+await sleep(2000);
+check('B: ignored, those two layers stay empty and are marked; the layers on the approved data still run',
+  (await probe(fB, 'py: review long (wider)')).status === 403 && (await pyLayerNames(fB)).includes('py: review long (wider)' + NA)
+  && (await probe(fB, 'py: review long')).status === 200);
+
+// ---- a reload is a new page load: nothing approved before is remembered, so the link's layers wait for review again
+await B.page.reload();
+try { fB = await hookOf(B); } catch (e) { check('B: the viewer starts again after a reload', false, e.message); await finish(); }
+s0 = await seqOf(fB); t0 = Date.now(); bar = await barOf(B.page);
+while (Date.now() - t0 < 120000 && !(bar.shown && bar.state === 'pending' && /3 layers/.test(bar.text))) { await sleep(500); bar = await barOf(B.page); }
+await sleep(3000); bar = await barOf(B.page);
+const reloaded = await fB.evaluate(() => window.__hwNg.pyReview()), reProbe = await probe(fB, 'py: review long');
+const ranAfter = /LINK-CODE-RAN/.test(await fB.evaluate(() => window.__hwNg.pyOut || '')) || (await eventsSince(fB, 0)).some((m) => /starting regeneration|regenerated segmentation/.test(m));
+check('B: after a reload, the code approved before waits for review again (banner, 403) and nothing runs',
+  bar.shown && bar.state === 'pending' && /^This link carries Python for 3 layers\. Nothing has run\.$/.test(bar.text) && reloaded.length === 2
+  && reloaded.every((i) => i.decision === 'pending') && reProbe.status === 403 && !ranAfter && !(await dialogOpen(B.page)),
+  `bar ${JSON.stringify(bar)} | ${JSON.stringify(reloaded.map((i) => [i.sha256.slice(0, 8), i.decision, i.layers.map((l) => l.name)]))} | probe ${JSON.stringify(reProbe)} | ran ${ranAfter}`);
+check('B: no native dialog at any point, no page errors', !B.dialogs.length && !B.errs.length, [...B.dialogs, ...B.errs].join(' | ').slice(0, 400));
 await B.ctx.close();
 
 // ---------------------------------------------------------------- F: the shell framed by a page of another origin refuses approval

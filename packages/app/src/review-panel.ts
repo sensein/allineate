@@ -2,22 +2,39 @@
 // of such code: Python segmentation layers of a shared link or a project file, code a project file offers for the editor,
 // and later peers (#24). A banner says that code is waiting; it never opens anything by itself. The panel, opened from the
 // banner, shows each piece of code in full, read-only, with line numbers, its size and SHA-256, and visible markers for
-// invisible, bidirectional and control characters (review.ts). "Run once" approves the code shown for this page load;
-// "Ignore" declines it. When the page is framed by another origin, approval is refused and the panel says why. While the panel is
-// open it does not change under the pointer: code that arrives meanwhile is announced, not shown, and "Run once" approves only the
-// code on screen; the person shows the update, and "Run once" then waits a moment before it takes a click (RUN_HOLD_MS).
+// invisible, bidirectional and control characters (review.ts), and the data each piece of code asks to read (its data scope).
+// "Allow on this data until reload" approves the code shown on the data shown with it, for this page load; the same code on other
+// or more data is asked about again (review of PR #87). "Ignore" declines it. When the page is framed by another origin, approval
+// is refused and the panel says why. While the panel is open it does not change under the pointer: code that arrives meanwhile is
+// announced, not shown, and the allow button approves only the code on screen; the person shows the update, and the allow button
+// then waits a moment before it takes a click (RUN_HOLD_MS).
 // Built into demo/review.js (scripts/build.mjs). The DOM is built with createElement and textContent only.
-import { arrivedSince, displayName, linePieces, scanCode, scanWarnings, type CodeMark, type CodeScan, type Decision } from './review.js';
+import {
+  arrivedSince,
+  describeScope,
+  displayName,
+  linePieces,
+  scanCode,
+  scanWarnings,
+  type CodeMark,
+  type CodeScan,
+  type DataScope,
+  type Decision,
+} from './review.js';
 
 export * from './review.js';
 
 /** One piece of code waiting for (or past) the person's decision. */
 export interface ReviewEntry {
+  /** what the decision is about: for layers, this code on this data scope (ApprovalRecord keys); for editor code, its SHA-256 */
+  key: string;
   sha256: string;
   code: string;
   decision: Decision;
-  /** 'layers': code that builds segmentation layers (Run once / Ignore); 'editor': code offered for the Python editor */
+  /** 'layers': code that builds segmentation layers (allow / Ignore); 'editor': code offered for the Python editor */
   kind: 'layers' | 'editor';
+  /** the data the layers read (kind 'layers'); null when their view cannot be read as a scope */
+  scope?: DataScope | null;
   /** names of the layers built by this code (kind 'layers') */
   layers: string[];
 }
@@ -34,10 +51,10 @@ export interface ReviewPanelOptions {
   entries(): ReviewEntry[];
   /** origins of the pages framing this one (foreignAncestors); approval is refused when there is any */
   framedBy(): string[];
-  /** approve code that builds layers (by hash) for this page load; returns how many layers start to regenerate */
-  run(hashes: string[]): Promise<number> | number;
-  /** decline code that builds layers (by hash) */
-  ignore(hashes: string[]): void;
+  /** approve code that builds layers on its data (by key) for this page load; returns how many layers start to regenerate */
+  run(keys: string[]): Promise<number> | number;
+  /** decline code that builds layers on its data (by key) */
+  ignore(keys: string[]): void;
   /** put offered editor code into the Python editor (it is not run) */
   toEditor(sha256: string): void;
   /** drop offered editor code */
@@ -72,6 +89,7 @@ const STYLE = `
 #rv-dialog .rv-framed { border:1px solid #d33; background:#fde8e8; color:#6b0000; padding:8px 10px; border-radius:6px; margin:8px 0; }
 #rv-dialog .rv-meta { margin:2px 0; color:var(--muted,#6b6b66); font-size:12.5px; word-break:break-all; }
 #rv-dialog .rv-sha { font:12px ui-monospace,monospace; color:var(--ink,#1c1c1a); }
+#rv-dialog .rv-scope { margin:2px 0; font-size:12.5px; word-break:break-all; }
 #rv-dialog .rv-state { display:inline-block; margin-left:6px; padding:0 6px; border-radius:8px; border:1px solid currentColor; }
 #rv-dialog ul.rv-warn { margin:4px 0; padding-left:20px; color:#a33; font-size:13px; }
 #rv-dialog .rv-ok { margin:4px 0; color:var(--muted,#6b6b66); font-size:12.5px; }
@@ -96,8 +114,10 @@ const STYLE = `
 #rv-dialog label.rv-keep input { width:auto; }
 `;
 
-/** After the open panel shows an update, "Run once" takes no click for this long (ms): a click meant for what was there lands on nothing. */
+/** After the open panel shows an update, the allow button takes no click for this long (ms): a click meant for what was there lands on nothing. */
 export const RUN_HOLD_MS = 1000;
+/** The allow button: what it approves (this code on this data) and for how long (until the page is reloaded). */
+export const ALLOW_LABEL = 'Allow on this data until reload';
 
 const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 const hexCp = (cp: number) => 'U+' + cp.toString(16).toUpperCase().padStart(4, '0');
@@ -138,8 +158,8 @@ export function installReviewPanel(o: ReviewPanelOptions): ReviewPanel {
   doc.body.append(dialog);
 
   let shown = ''; // signature of what the panel shows
-  let shownEntries: ReviewEntry[] = []; // the entries the open panel shows ("Run once" approves these, and only these)
-  let heldUntil = 0; // "Run once" takes no click before this time (after an update of the open panel)
+  let shownEntries: ReviewEntry[] = []; // the entries the open panel shows (the allow button approves these, and only these)
+  let heldUntil = 0; // the allow button takes no click before this time (after an update of the open panel)
   let dismissed = ''; // signature of the declined notice the person hid
   const scans = new Map<string, CodeScan>();
   const scanOf = (e: ReviewEntry) => {
@@ -151,7 +171,7 @@ export function installReviewPanel(o: ReviewPanelOptions): ReviewPanel {
     return s;
   };
   const signature = (es: ReviewEntry[]) =>
-    JSON.stringify([o.source(), o.framedBy(), es.map((e) => [e.sha256, e.decision, e.kind, e.layers])]);
+    JSON.stringify([o.source(), o.framedBy(), es.map((e) => [e.key, e.sha256, e.decision, e.kind, e.layers])]);
   const layerCount = (es: ReviewEntry[]) => es.filter((e) => e.kind === 'layers').reduce((n, e) => n + e.layers.length, 0);
 
   function renderBar(es: ReviewEntry[]) {
@@ -252,13 +272,16 @@ export function installReviewPanel(o: ReviewPanelOptions): ReviewPanel {
     es.forEach((e, i) => {
       const s = scanOf(e);
       const sec = el('section', 'rv-item');
+      sec.dataset.key = e.key;
       sec.dataset.sha256 = e.sha256;
       sec.dataset.kind = e.kind;
       sec.dataset.decision = e.decision;
+      const twin = e.kind === 'layers' ? es.findIndex((x, j) => j !== i && x.kind === 'layers' && x.sha256 === e.sha256) : -1;
       const title =
-        e.kind === 'editor'
+        (e.kind === 'editor'
           ? 'Code for the Python editor'
-          : `${plural(e.layers.length, 'layer')}: ${e.layers.map((n) => displayName(n)).join(', ')}`;
+          : `${plural(e.layers.length, 'layer')}: ${e.layers.map((n) => displayName(n)).join(', ')}`) +
+        (twin >= 0 ? ` (the same code as code ${twin + 1}, on other data)` : '');
       sec.append(el('h3', '', es.length > 1 ? `Code ${i + 1} of ${es.length}. ${title}` : title));
       const meta = el('p', 'rv-meta', `${plural(s.lines.length, 'line')} · ${s.bytes.toLocaleString('en-US')} bytes · SHA-256 `);
       meta.append(el('span', 'rv-sha', s.sha256));
@@ -266,12 +289,13 @@ export function installReviewPanel(o: ReviewPanelOptions): ReviewPanel {
         e.decision === 'approved'
           ? e.kind === 'editor'
             ? 'placed in the editor'
-            : 'approved for this page'
+            : 'approved on this data until reload'
           : e.decision === 'declined'
             ? 'not approved'
             : 'waiting for your review';
       meta.append(el('span', 'rv-state', state));
       sec.append(meta);
+      if (e.kind === 'layers') sec.append(el('p', 'rv-scope', describeScope(e.scope ?? null)));
       const warn = scanWarnings(s);
       if (warn.length) {
         const ul = el('ul', 'rv-warn');
@@ -310,14 +334,14 @@ export function installReviewPanel(o: ReviewPanelOptions): ReviewPanel {
     }
     const act = el('div', 'rv-actions');
     const n = layerCount(open);
-    const run = el('button', 'primary', n ? `Run once (${plural(n, 'layer')})` : 'Run once');
+    const run = el('button', 'primary', n ? `${ALLOW_LABEL} (${plural(n, 'layer')})` : ALLOW_LABEL);
     run.id = 'rv-run';
     run.disabled = !n || framed.length > 0;
     if (framed.length) run.title = 'Refused: this page is framed by another site';
     run.onclick = async () => {
       if (o.framedBy().length || Date.now() < heldUntil) return; // checked again at the click
       close();
-      await o.run(open.map((e) => e.sha256));
+      await o.run(open.map((e) => e.key));
       refresh();
     };
     const ign = el('button', '', 'Ignore');
@@ -325,8 +349,8 @@ export function installReviewPanel(o: ReviewPanelOptions): ReviewPanel {
     const pendingAny = es.some((e) => e.decision === 'pending');
     ign.disabled = !pendingAny;
     ign.onclick = () => {
-      const layerHashes = es.filter((e) => e.kind === 'layers' && e.decision === 'pending').map((e) => e.sha256);
-      if (layerHashes.length) o.ignore(layerHashes);
+      const layerKeys = es.filter((e) => e.kind === 'layers' && e.decision === 'pending').map((e) => e.key);
+      if (layerKeys.length) o.ignore(layerKeys);
       for (const e of es) if (e.kind === 'editor' && e.decision === 'pending') o.discard(e.sha256);
       close();
       refresh();
@@ -345,8 +369,11 @@ export function installReviewPanel(o: ReviewPanelOptions): ReviewPanel {
       el(
         'p',
         'rv-note',
-        'Run once approves this code, by its SHA-256, for this page until you reload it or open another view; nothing is remembered. ' +
-          'Ignore leaves your editor as it is, marks the layers "not approved" and leaves them out of copied links. Close decides nothing.',
+        `${ALLOW_LABEL} lets this code (by its SHA-256) run on the data listed with it, or on part of that data, until you reload ` +
+          'the page or open another view; nothing is remembered. The same code on other volumes, another level, or a larger box or ' +
+          'more planes is asked about again. The data listed is what the layers ask to read: approved code still runs with the ' +
+          'page\'s access. Ignore leaves your editor as it is, marks the layers "not approved" and leaves them out of copied links. ' +
+          'Close decides nothing.',
       ),
     );
     dialog.replaceChildren(body, act);
@@ -362,8 +389,8 @@ export function installReviewPanel(o: ReviewPanelOptions): ReviewPanel {
     const n = layerCount(arrived);
     const text = arrived.length
       ? `${plural(arrived.length, 'more piece')} of Python code${n ? ` (${plural(n, 'layer')})` : ''} arrived while this panel was open. ` +
-        'It is not shown here, and "Run once" does not approve it.'
-      : 'The view changed while this panel was open. "Run once" approves only the code shown here.';
+        `It is not shown here, and "${ALLOW_LABEL}" does not approve it.`
+      : `The view changed while this panel was open. "${ALLOW_LABEL}" approves only the code shown here.`;
     if (!stale.classList.contains('rv-off') && stale.dataset.text === text) return; // unchanged: keep the button under the pointer
     stale.dataset.text = text;
     stale.replaceChildren(text);
@@ -373,7 +400,7 @@ export function installReviewPanel(o: ReviewPanelOptions): ReviewPanel {
     stale.append(show);
     stale.classList.remove('rv-off');
   }
-  /** Show the entries as they are now in the open panel; "Run once" then waits RUN_HOLD_MS before it takes a click. */
+  /** Show the entries as they are now in the open panel; the allow button then waits RUN_HOLD_MS before it takes a click. */
   function update() {
     const es = o.entries();
     renderBar(es);

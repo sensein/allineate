@@ -293,9 +293,34 @@ function scanWarnings(s) {
     w.push(`${n(s.counts.nonascii, "other non-ASCII character")} (underlined: letters that look like ASCII can hide a different name)`);
   return w;
 }
+var isIndex = (v) => Number.isSafeInteger(v) && v >= 0;
+function scopeOf(params) {
+  const v = params !== null && typeof params === "object" ? params.view : void 0;
+  if (!v || typeof v !== "object") return null;
+  const { level, box, zA, zB, src } = v;
+  if (!isIndex(level) || !isIndex(zA) || !isIndex(zB) || zB <= zA) return null;
+  if (!Array.isArray(box) || box.length !== 4 || !box.every(isIndex)) return null;
+  const [y0, y1, x0, x1] = box;
+  if (y1 <= y0 || x1 <= x0) return null;
+  const { ids, virtual, seams } = src && typeof src === "object" ? src : {};
+  if (!Array.isArray(ids) || !ids.length || !ids.every((x) => typeof x === "string")) return null;
+  return { ids: [...ids], virtual: !!virtual, seams: !!seams, level, box: [y0, y1, x0, x1], z: [zA, zB] };
+}
+function scopeCovers(a, b) {
+  return a.ids.length === b.ids.length && a.ids.every((id, i) => id === b.ids[i]) && a.virtual === b.virtual && a.seams === b.seams && a.level === b.level && a.box[0] <= b.box[0] && b.box[1] <= a.box[1] && a.box[2] <= b.box[2] && b.box[3] <= a.box[3] && a.z[0] <= b.z[0] && b.z[1] <= a.z[1];
+}
+function describeScope(s) {
+  if (!s) return "Reads: a view that cannot be read as a data scope, so an approval covers this layer only";
+  const src = s.virtual ? `the stitched slab of ${s.ids.length === 1 ? "strip" : "strips"} ${s.ids.join(", ")}${s.seams ? " (seams on)" : ""}` : s.ids.length > 1 ? `the strips ${s.ids.join(", ")}` : `the volume ${s.ids[0]}`;
+  const [y0, y1, x0, x1] = s.box;
+  const size = [s.z[1] - s.z[0], y1 - y0, x1 - x0].map((n) => n.toLocaleString("en-US")).join(" × ");
+  return `Reads ${src}, level ${s.level}: planes ${s.z[0]}–${s.z[1] - 1}, y ${y0}–${y1 - 1}, x ${x0}–${x1 - 1} (${size} voxels)`;
+}
+var scopeText = (s, id) => s ? JSON.stringify([s.ids, s.virtual, s.seams, s.level, s.box, s.z]) : JSON.stringify(["layer", id]);
 var ApprovalRecord = class {
-  byHash = /* @__PURE__ */ new Map();
+  byKey = /* @__PURE__ */ new Map();
   hashOfId = /* @__PURE__ */ new Map();
+  keyOfId = /* @__PURE__ */ new Map();
   /** The hash of a layer's code (computed once per layer id). Code that is not text is refused (see pythonCodeOf). */
   hashFor(id, code) {
     if (typeof code !== "string") throw new TypeError("Python code must be text");
@@ -308,51 +333,94 @@ var ApprovalRecord = class {
   }
   /** Whether a layer id was noted. */
   has(id) {
-    const h = this.hashOfId.get(id);
-    return !!h && !!this.byHash.get(h)?.layers.has(id);
+    const k = this.keyOfId.get(id);
+    return !!k && !!this.byKey.get(k)?.layers.has(id);
   }
-  /** A layer whose code waits to run: kept under its code's hash. Returns the decision and whether the layer is new here. */
-  note(id, name, code) {
+  /** The key a layer's code and data scope are decided under (the item that holds it, or the key a new item would get). */
+  keyFor(id, code, scope = null) {
+    const known = this.keyOfId.get(id);
+    if (known) return known;
     const sha256 = this.hashFor(id, code);
-    let it = this.byHash.get(sha256);
-    if (!it) {
-      it = { code, decision: "pending", layers: /* @__PURE__ */ new Map() };
-      this.byHash.set(sha256, it);
+    return this.holder(sha256, scope, id)?.[0] ?? `${sha256}:${sha256Hex(scopeText(scope, id)).slice(0, 16)}`;
+  }
+  /** The item a layer belongs to: the same code with the same scope, or else one whose scope holds the layer's (approved first). */
+  holder(sha256, scope, id) {
+    const same = [...this.byKey].filter(([, it]) => it.sha256 === sha256);
+    if (!scope) return same.find(([, it]) => !it.scope && it.layers.has(id));
+    const exact = same.find(([, it]) => !!it.scope && scopeText(it.scope, "") === scopeText(scope, ""));
+    if (exact) return exact;
+    const rank = { approved: 0, pending: 1, declined: 2 };
+    return same.filter(([, it]) => it.scope && scopeCovers(it.scope, scope)).sort(([, a], [, b]) => rank[a.decision] - rank[b.decision])[0];
+  }
+  /**
+   * A layer whose code waits to run: kept under its code's hash and data scope. A layer reading data inside an item's scope joins
+   * that item; other data makes a new item, pending, or declined when this code was declined in this page load. Returns the key,
+   * the decision and whether the layer is new here.
+   */
+  note(id, name, code, scope = null) {
+    const sha256 = this.hashFor(id, code);
+    const known = this.keyOfId.get(id);
+    let found = known ? [known, this.byKey.get(known)] : this.holder(sha256, scope, id);
+    if (!found) {
+      const declined = [...this.byKey.values()].some((it2) => it2.sha256 === sha256 && it2.decision === "declined");
+      const key2 = this.keyFor(id, code, scope);
+      found = [key2, { sha256, code, scope, decision: declined ? "declined" : "pending", layers: /* @__PURE__ */ new Map() }];
+      this.byKey.set(key2, found[1]);
     }
+    const [key, it] = found;
     const added = !it.layers.has(id);
     it.layers.set(id, name);
-    return { sha256, decision: it.decision, added };
+    this.keyOfId.set(id, key);
+    return { key, sha256, decision: it.decision, added };
   }
-  /** The decision about a piece of code (by hash), or null when it was never seen. */
-  decision(sha256) {
-    return this.byHash.get(sha256)?.decision ?? null;
+  /** The decision under a key, or null when it was never seen. */
+  decision(key) {
+    return this.byKey.get(key)?.decision ?? null;
   }
-  /** Whether a layer's code was approved (its hash), so it may run. */
-  allowed(id, code) {
-    return this.decision(this.hashFor(id, code)) === "approved";
+  /** The decision that applies to a layer: approved when an approval holds its code and data, else its item's (null: never seen). */
+  decisionFor(id, code, scope = null) {
+    if (this.allowed(id, code, scope)) return "approved";
+    const k = this.keyOfId.get(id);
+    return k ? this.decision(k) : null;
   }
-  decide(hashes, d) {
+  /** Whether a layer's code may run on its data: an approval of the same code (by hash) whose data scope holds the layer's. */
+  allowed(id, code, scope = null) {
+    const sha256 = this.hashFor(id, code);
+    for (const it of this.byKey.values()) {
+      if (it.sha256 !== sha256 || it.decision !== "approved") continue;
+      if (scope ? !!it.scope && scopeCovers(it.scope, scope) : !it.scope && it.layers.has(id)) return true;
+    }
+    return false;
+  }
+  decide(keys, d) {
     const out = [];
-    for (const h of hashes) {
-      const it = this.byHash.get(h);
+    for (const k of keys) {
+      const it = this.byKey.get(k);
       if (!it) continue;
       it.decision = d;
       for (const [id, name] of it.layers) out.push({ id, name });
     }
     return out;
   }
-  /** Approve code (by hash) for this page load. Returns its layers (to regenerate). */
-  approve(hashes) {
-    return this.decide(hashes, "approved");
+  /** Approve code on its data scope (by key) for this page load. Returns its layers (to regenerate). */
+  approve(keys) {
+    return this.decide(keys, "approved");
   }
-  /** Decline code (by hash): it is not asked about again in this page load. Returns its layers (to mark). */
-  decline(hashes) {
-    return this.decide(hashes, "declined");
+  /** Decline code on its data scope (by key): it is not asked about again in this page load. Returns its layers (to mark). */
+  decline(keys) {
+    return this.decide(keys, "declined");
   }
-  /** Every piece of code seen, optionally only those with one decision; pending first, in the order they arrived. */
+  /** Every piece of code seen on each data scope, optionally only those with one decision; pending first, in the order they arrived. */
   items(only = null) {
     const order = { pending: 0, declined: 1, approved: 2 };
-    return [...this.byHash.entries()].filter(([, it]) => !only || it.decision === only).map(([sha256, it]) => ({ sha256, code: it.code, decision: it.decision, layers: [...it.layers].map(([id, name]) => ({ id, name })) })).sort((a, b) => order[a.decision] - order[b.decision]);
+    return [...this.byKey.entries()].filter(([, it]) => !only || it.decision === only).map(([key, it]) => ({
+      key,
+      sha256: it.sha256,
+      code: it.code,
+      scope: it.scope,
+      decision: it.decision,
+      layers: [...it.layers].map(([id, name]) => ({ id, name }))
+    })).sort((a, b) => order[a.decision] - order[b.decision]);
   }
 };
 function displayName(name, max = 120) {
@@ -367,8 +435,8 @@ function pythonCodeOf(params) {
   return typeof code === "string" ? code : null;
 }
 function arrivedSince(shown, now) {
-  const seen = new Set(shown.map((e) => e.sha256));
-  return now.filter((e) => e.decision === "pending" && !seen.has(e.sha256));
+  const seen = new Set(shown.map((e) => e.key));
+  return now.filter((e) => e.decision === "pending" && !seen.has(e.key));
 }
 var NOT_APPROVED = " (not approved)";
 function markNotApproved(layers, declined) {
@@ -425,6 +493,7 @@ var STYLE = `
 #rv-dialog .rv-framed { border:1px solid #d33; background:#fde8e8; color:#6b0000; padding:8px 10px; border-radius:6px; margin:8px 0; }
 #rv-dialog .rv-meta { margin:2px 0; color:var(--muted,#6b6b66); font-size:12.5px; word-break:break-all; }
 #rv-dialog .rv-sha { font:12px ui-monospace,monospace; color:var(--ink,#1c1c1a); }
+#rv-dialog .rv-scope { margin:2px 0; font-size:12.5px; word-break:break-all; }
 #rv-dialog .rv-state { display:inline-block; margin-left:6px; padding:0 6px; border-radius:8px; border:1px solid currentColor; }
 #rv-dialog ul.rv-warn { margin:4px 0; padding-left:20px; color:#a33; font-size:13px; }
 #rv-dialog .rv-ok { margin:4px 0; color:var(--muted,#6b6b66); font-size:12.5px; }
@@ -449,6 +518,7 @@ var STYLE = `
 #rv-dialog label.rv-keep input { width:auto; }
 `;
 var RUN_HOLD_MS = 1e3;
+var ALLOW_LABEL = "Allow on this data until reload";
 var plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 var hexCp = (cp) => "U+" + cp.toString(16).toUpperCase().padStart(4, "0");
 function installReviewPanel(o) {
@@ -496,7 +566,7 @@ function installReviewPanel(o) {
     }
     return s;
   };
-  const signature = (es) => JSON.stringify([o.source(), o.framedBy(), es.map((e) => [e.sha256, e.decision, e.kind, e.layers])]);
+  const signature = (es) => JSON.stringify([o.source(), o.framedBy(), es.map((e) => [e.key, e.sha256, e.decision, e.kind, e.layers])]);
   const layerCount = (es) => es.filter((e) => e.kind === "layers").reduce((n, e) => n + e.layers.length, 0);
   function renderBar(es) {
     const pending = es.filter((e) => e.decision === "pending");
@@ -590,16 +660,19 @@ function installReviewPanel(o) {
     es.forEach((e, i) => {
       const s = scanOf(e);
       const sec = el("section", "rv-item");
+      sec.dataset.key = e.key;
       sec.dataset.sha256 = e.sha256;
       sec.dataset.kind = e.kind;
       sec.dataset.decision = e.decision;
-      const title = e.kind === "editor" ? "Code for the Python editor" : `${plural(e.layers.length, "layer")}: ${e.layers.map((n2) => displayName(n2)).join(", ")}`;
+      const twin = e.kind === "layers" ? es.findIndex((x, j) => j !== i && x.kind === "layers" && x.sha256 === e.sha256) : -1;
+      const title = (e.kind === "editor" ? "Code for the Python editor" : `${plural(e.layers.length, "layer")}: ${e.layers.map((n2) => displayName(n2)).join(", ")}`) + (twin >= 0 ? ` (the same code as code ${twin + 1}, on other data)` : "");
       sec.append(el("h3", "", es.length > 1 ? `Code ${i + 1} of ${es.length}. ${title}` : title));
       const meta = el("p", "rv-meta", `${plural(s.lines.length, "line")} · ${s.bytes.toLocaleString("en-US")} bytes · SHA-256 `);
       meta.append(el("span", "rv-sha", s.sha256));
-      const state = e.decision === "approved" ? e.kind === "editor" ? "placed in the editor" : "approved for this page" : e.decision === "declined" ? "not approved" : "waiting for your review";
+      const state = e.decision === "approved" ? e.kind === "editor" ? "placed in the editor" : "approved on this data until reload" : e.decision === "declined" ? "not approved" : "waiting for your review";
       meta.append(el("span", "rv-state", state));
       sec.append(meta);
+      if (e.kind === "layers") sec.append(el("p", "rv-scope", describeScope(e.scope ?? null)));
       const warn = scanWarnings(s);
       if (warn.length) {
         const ul = el("ul", "rv-warn");
@@ -638,14 +711,14 @@ function installReviewPanel(o) {
     }
     const act = el("div", "rv-actions");
     const n = layerCount(open2);
-    const run = el("button", "primary", n ? `Run once (${plural(n, "layer")})` : "Run once");
+    const run = el("button", "primary", n ? `${ALLOW_LABEL} (${plural(n, "layer")})` : ALLOW_LABEL);
     run.id = "rv-run";
     run.disabled = !n || framed.length > 0;
     if (framed.length) run.title = "Refused: this page is framed by another site";
     run.onclick = async () => {
       if (o.framedBy().length || Date.now() < heldUntil) return;
       close();
-      await o.run(open2.map((e) => e.sha256));
+      await o.run(open2.map((e) => e.key));
       refresh();
     };
     const ign = el("button", "", "Ignore");
@@ -653,8 +726,8 @@ function installReviewPanel(o) {
     const pendingAny = es.some((e) => e.decision === "pending");
     ign.disabled = !pendingAny;
     ign.onclick = () => {
-      const layerHashes = es.filter((e) => e.kind === "layers" && e.decision === "pending").map((e) => e.sha256);
-      if (layerHashes.length) o.ignore(layerHashes);
+      const layerKeys = es.filter((e) => e.kind === "layers" && e.decision === "pending").map((e) => e.key);
+      if (layerKeys.length) o.ignore(layerKeys);
       for (const e of es) if (e.kind === "editor" && e.decision === "pending") o.discard(e.sha256);
       close();
       refresh();
@@ -673,7 +746,7 @@ function installReviewPanel(o) {
       el(
         "p",
         "rv-note",
-        'Run once approves this code, by its SHA-256, for this page until you reload it or open another view; nothing is remembered. Ignore leaves your editor as it is, marks the layers "not approved" and leaves them out of copied links. Close decides nothing.'
+        `${ALLOW_LABEL} lets this code (by its SHA-256) run on the data listed with it, or on part of that data, until you reload the page or open another view; nothing is remembered. The same code on other volumes, another level, or a larger box or more planes is asked about again. The data listed is what the layers ask to read: approved code still runs with the page's access. Ignore leaves your editor as it is, marks the layers "not approved" and leaves them out of copied links. Close decides nothing.`
       )
     );
     dialog.replaceChildren(body, act);
@@ -685,7 +758,7 @@ function installReviewPanel(o) {
     if (!stale) return;
     const arrived = arrivedSince(shownEntries, es);
     const n = layerCount(arrived);
-    const text = arrived.length ? `${plural(arrived.length, "more piece")} of Python code${n ? ` (${plural(n, "layer")})` : ""} arrived while this panel was open. It is not shown here, and "Run once" does not approve it.` : 'The view changed while this panel was open. "Run once" approves only the code shown here.';
+    const text = arrived.length ? `${plural(arrived.length, "more piece")} of Python code${n ? ` (${plural(n, "layer")})` : ""} arrived while this panel was open. It is not shown here, and "${ALLOW_LABEL}" does not approve it.` : `The view changed while this panel was open. "${ALLOW_LABEL}" approves only the code shown here.`;
     if (!stale.classList.contains("rv-off") && stale.dataset.text === text) return;
     stale.dataset.text = text;
     stale.replaceChildren(text);
@@ -738,6 +811,7 @@ function installReviewPanel(o) {
   };
 }
 export {
+  ALLOW_LABEL,
   ApprovalRecord,
   GAP,
   LONG_LINE,
@@ -745,6 +819,7 @@ export {
   RUN_HOLD_MS,
   arrivedSince,
   classifyChar,
+  describeScope,
   displayName,
   foreignAncestors,
   installReviewPanel,
@@ -753,6 +828,8 @@ export {
   pythonCodeOf,
   scanCode,
   scanWarnings,
+  scopeCovers,
+  scopeOf,
   sha256Hex,
   splitPythonLines,
   withoutUnapproved
