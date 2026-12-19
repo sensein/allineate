@@ -204,8 +204,13 @@ design's method); a test checks them against the design's table.
   center and voxel shape: 4x the extent. Its central quarter per axis is the patch's footprint on that grid; those
   features go through a zero-initialized 1x1x1 convolution, times `present`, into the main encoder stage with the same
   grid (stage 2). So it starts as C2 + FiLM, loads a C2 checkpoint with `strict=False`, and `present = 0` (or calling it
-  without a context) is the "context off" ablation with the same weights. `spacing_input: false` is the design's
-  "(a) without FiLM". Inputs must be multiples of (8, 16, 16).
+  without a context) is the "context off" ablation with the same weights. Because the projection starts at zero,
+  "context on equals context off" says nothing about the wiring at initialization; `tests/test_scale_adaptive.py` has
+  the positive control a context on/off check (#125) needs: in eval mode with one crop and voxel size, on equals off at
+  initialization; with a fixed nonzero projection (the identity) and a nonzero context, turning the context on, or
+  changing only its data, changes every head; with `present = 0`, changing only the context data changes nothing; and
+  with the branch disconnected the same check reports no change. `spacing_input: false` is the design's "(a) without
+  FiLM". Inputs must be multiples of (8, 16, 16).
 - **The dataset side** (only with `arch: multilevel`; `BankViews.context_crop`): every item gets `context` (the coarser
   view cropped around the patch's physical center, normalized like the patch, zero outside the data) and `present`
   (0 when the level does not exist, i.e. for levels 5-6, or has no data there). Training crops snap to the coarse grid
