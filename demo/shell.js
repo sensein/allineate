@@ -6,7 +6,7 @@ import { banner } from './banner.js';
 import { loadRegistry, menuEntries } from './registry.js';
 import { installProject } from './project-ui.js';
 import { installReviewPanel, foreignAncestors, sha256Hex } from './review.js';
-import { askChoice, describeLabelExport, describeLink, hasPython, linkContents, linkLayers } from './share.js';
+import { askChoice, describeKeptNames, describeLabelExport, describeLink, hasPython, linkContents, linkLayers } from './share.js';
 
 const $ = (id) => document.getElementById(id);
 const assets = await (await fetch('assets.json')).json();
@@ -225,18 +225,25 @@ $('trace-redo').onclick = () => traceDo((t) => t.redo());
 $('trace-polylines').onclick = () => traceDo((t) => t.fillPolylines());
 $('trace-clear').onclick = () => traceDo((t) => { if (window.confirm('Clear all traced labels in this view? This cannot be undone (export them first to keep them).')) t.clear(); });
 // Before a label file is written, say what it records (the labels, the annotator name and the export time, provenance that came with
-// loaded labels) and offer to export it as "anonymous" (issue #76)
+// loaded labels) and offer to omit the current name (issue #76). "Omit my current name" writes the file exported with the panel's
+// name replaced by "anonymous"; the names still in that file (loaded labels and what was merged into them: provenance annotators,
+// notes, params.exported_annotator, version and history authors) are listed, read from that very file. It is not a de-identified
+// export (#121, #129): records that came with loaded labels pass through untouched.
 $('trace-export').onclick = () => traceDo(async (t) => {
   const since = new Date(Date.now() - 1000).toISOString(), who = traceOpts().annotator;
-  let text = await t.exportJson();
-  const named = who !== 'anonymous', r = await askChoice({ doc: document, id: 'export-dialog', title: 'Export labels', intro: 'The file records:', lines: describeLabelExport(JSON.parse(text), since, new Date().toISOString()),
-    buttons: [{ id: 'named', label: named ? `Export as "${who}"` : 'Export', primary: true }, ...(named ? [{ id: 'anon', label: 'Export as anonymous' }] : []), { id: 'cancel', label: 'Cancel' }],
+  let text = await t.exportJson(), omitted = text;
+  const named = who !== 'anonymous';
+  if (named) { t.set({ ...traceOpts(), annotator: 'anonymous' }); try { omitted = await t.exportJson(); } finally { syncTrace(); } }
+  const kept = describeKeptNames(JSON.parse(omitted), who);
+  const r = await askChoice({ doc: document, id: 'export-dialog', title: 'Export labels', intro: 'The file records:', lines: describeLabelExport(JSON.parse(text), since, new Date().toISOString()),
+    sections: [{ id: 'kept', ...kept }],
+    buttons: [{ id: 'named', label: named ? `Export as "${who}"` : 'Export', primary: true }, ...(named ? [{ id: 'omit', label: 'Omit my current name' }] : []), { id: 'cancel', label: 'Cancel' }],
     note: 'The annotator name is the one typed in this panel (not verified). It is kept for this tab only, not stored in the browser.' });
   if (!r.button || r.button === 'cancel') { banner.log('trace: export canceled'); return; }
-  if (r.button === 'anon') { t.set({ ...traceOpts(), annotator: 'anonymous' }); try { text = await t.exportJson(); } finally { syncTrace(); } }
+  if (r.button === 'omit') text = omitted;
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = `labels-trace-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-  banner.log(`trace: exported ${(text.length / 1024).toFixed(1)} KB of label JSON (docs/labels/SCHEMA.md)${r.button === 'anon' ? ' as anonymous' : ''}`);
+  banner.log(`trace: exported ${(text.length / 1024).toFixed(1)} KB of label JSON (docs/labels/SCHEMA.md)${r.button === 'omit' ? ' without the current name' : ''}`);
 });
 $('trace-load').onchange = () => traceDo(async (t) => { const f = $('trace-load').files[0]; if (f) await t.loadJson(await f.text()); $('trace-load').value = ''; });
 let traceHook = null;

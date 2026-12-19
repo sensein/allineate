@@ -1,6 +1,7 @@
 import { encodeParams, type LayerSpec, type ViewState } from '@hwseg/core';
 import { describe, expect, it } from 'vitest';
 import {
+  describeKeptNames,
   describeLabelExport,
   describeLink,
   hasPython,
@@ -8,8 +9,12 @@ import {
   isPyPointsLayer,
   linkContents,
   linkLayers,
+  namesInLabels,
+  NOTES_FIELD,
+  otherIdentifiers,
   pythonLines,
   runOf,
+  shownName,
 } from '../src/index.js';
 
 const BASE = 'https://example.org/allineate/';
@@ -139,5 +144,93 @@ describe('describeLabelExport', () => {
     expect(lines.filter((l) => /^your labels/.test(l))).toHaveLength(1);
     expect(lines.some((l) => /^your labels.*time traveller/.test(l))).toBe(false);
     expect(lines.some((l) => /loaded from a file keep their provenance: .*"time traveller" \(2099-01-01T00:00:00Z\)/.test(l))).toBe(true);
+  });
+});
+
+describe('namesInLabels / describeKeptNames ("Omit my current name", review of #90)', () => {
+  // the review's case: a label file credited to Alice, with a merged record (hwseg.merge, #63: a pseudonymous author id as
+  // annotator, params.identity with the display name and the original annotator; a draft's params.exported_annotator; a
+  // display name written into notes), loaded in a tab where Bob traces and then omits his name. This is the file that
+  // button writes.
+  const omitted = {
+    label_sets: { regions: {}, regions__a7: {}, regions__candidate: {} },
+    provenance: [
+      { id: 1, source: 'human', annotator: 'Alice', date: '2026-12-01T09:00:00Z', tool: 'allineate.trace' },
+      {
+        id: 2,
+        source: 'human',
+        annotator: 'a7',
+        date: '2026-12-02T09:00:00Z',
+        tool: 'allineate.trace',
+        notes: 'Alice Liddell',
+        params: {
+          identity: { annotator: 'alice.l', display_name: 'Alice L.' },
+          exported_annotator: 'alice.old',
+          key: 'pub-a7',
+          sig: 'ecdsa',
+        },
+      },
+      { id: 3, source: 'human', annotator: 'anonymous', date: '2026-12-19T10:00:00Z', tool: 'allineate.trace' },
+    ],
+    version: { author: 'Alice', message: 'merged' },
+    history: [{ author: 'Alice A.', message: 'first labels' }, { author: 'anonymous' }],
+  };
+  it('finds every name in the name fields (as a project saved without names changes them), then the notes', () => {
+    expect(namesInLabels(omitted)).toEqual([
+      { name: 'Alice', fields: ['provenance[].annotator', 'version.author'] },
+      { name: 'a7', fields: ['provenance[].annotator'] },
+      { name: 'alice.l', fields: ['provenance[].params.identity.annotator'] },
+      { name: 'Alice L.', fields: ['provenance[].params.identity.display_name'] },
+      { name: 'alice.old', fields: ['provenance[].params.exported_annotator'] },
+      { name: 'Alice A.', fields: ['history[].author'] },
+      { name: 'Alice Liddell', fields: [NOTES_FIELD] },
+    ]);
+    expect(
+      namesInLabels({ provenance: [{ annotator: 'anonymous', notes: '  ', params: { exported_annotator: 7, identity: 'x' } }] }),
+    ).toEqual([]);
+  });
+  it('lists what else may identify someone: messages, pseudonymous ids in set names, signing records', () => {
+    expect(otherIdentifiers(omitted)).toEqual([
+      'version messages (2)',
+      'pseudonymous author ids in label set names (a7)',
+      'signing keys and signatures (1 provenance record)',
+    ]);
+    expect(otherIdentifiers({ label_sets: { regions: {} }, provenance: [{ params: { level: 3 } }] })).toEqual([]);
+  });
+  it('says that omitting the current name changes only the records this export adds, and names what stays', () => {
+    const k = describeKeptNames(omitted, 'Bob');
+    expect(k.intro).toBe(
+      '"Omit my current name" writes "anonymous" instead of "Bob" in the records this export adds, and changes nothing else. ' +
+        'These names stay in the file either way:',
+    );
+    expect(k.lines).toEqual([
+      '"Alice": provenance[].annotator, version.author',
+      '"a7": provenance[].annotator',
+      '"alice.l": provenance[].params.identity.annotator',
+      '"Alice L.": provenance[].params.identity.display_name',
+      '"alice.old": provenance[].params.exported_annotator',
+      '"Alice A.": history[].author',
+      '"Alice Liddell": provenance[].notes (free text)',
+      'also kept as written: version messages (2); pseudonymous author ids in label set names (a7); signing keys and signatures (1 provenance record)',
+      'A de-identified export, which would remove every name, is not built yet (issues #121 and #129).',
+    ]);
+    expect(k.lines.some((l) => l.includes('Bob'))).toBe(false);
+  });
+  it('says so when no other name is in the file, and when the panel has no name', () => {
+    const own = { provenance: [{ id: 1, annotator: 'anonymous' }] };
+    expect(describeKeptNames(own, 'Bob')).toEqual({
+      intro:
+        '"Omit my current name" writes "anonymous" instead of "Bob" in the records this export adds, and changes nothing else. No other names are in the file.',
+      lines: [],
+    });
+    expect(describeKeptNames(own, 'anonymous')).toEqual({ intro: 'No names are in the file.', lines: [] });
+    expect(describeKeptNames(omitted, 'anonymous').intro).toBe('These names stay in the file:');
+  });
+  it('shows names from a file with characters that could reorder the sentence as "?"', () => {
+    const k = describeKeptNames({ provenance: [{ annotator: 'Al\u202eice' }] }, 'B\u200bob');
+    expect(k.lines[0]).toBe('"Al?ice": provenance[].annotator');
+    expect(k.intro).toContain('instead of "B?ob"');
+    expect(shownName('a\nb\u2028c\u0007d\ue000e caf\u00e9')).toBe('a?b?c?d?e caf\u00e9');
+    expect(shownName('x'.repeat(130))).toBe('x'.repeat(120) + '…');
   });
 });

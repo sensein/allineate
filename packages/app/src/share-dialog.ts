@@ -12,6 +12,8 @@ export interface ChoiceOptions {
   intro: string;
   /** what it carries, one line each */
   lines: string[];
+  /** more lists after the first, each with its own sentence (element id `<id>-<section id>`) */
+  sections?: { id: string; intro: string; lines: string[] }[];
   /** optional checkboxes, read when a button is clicked */
   checks?: { id: string; label: string; checked: boolean }[];
   /** buttons, in order; the dialog closes on any of them */
@@ -75,6 +77,15 @@ export function askChoice(o: ChoiceOptions): Promise<Choice> {
   const ul = el('ul');
   for (const line of o.lines) ul.append(el('li', '', line));
   body.append(h, el('p', '', o.intro), ul);
+  for (const sec of o.sections ?? []) {
+    const div = el('div', 'sh-section');
+    div.id = `${o.id}-${sec.id}`;
+    const list = el('ul');
+    for (const line of sec.lines) list.append(el('li', '', line));
+    div.append(el('p', '', sec.intro));
+    if (sec.lines.length) div.append(list);
+    body.append(div);
+  }
   const boxes = new Map<string, HTMLInputElement>();
   for (const c of o.checks ?? []) {
     const lab = el('label');
