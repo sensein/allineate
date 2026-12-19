@@ -37,7 +37,9 @@ const serve = (patch = {}) => (q, r) => {
 };
 const srv = http.createServer(serve()).listen(PORT, '127.0.0.1');
 // the same site on PORT + 1 with #58's two exported networks in its registry (the combined tree's registry has them; this branch's
-// schema is widened for their onnx block and weights precision, and their files get a path, which this branch's registry rules need)
+// schema is widened for their onnx block and weights precision, and their files get a path, which this branch's registry rules need:
+// models/weights/<name>, the site-relative path of where the runtime fetches a named file by default, so the prompt's URL and the
+// request watch below are the runtime's)
 const ONNX_PORT = PORT + 1, ONNX_URL = `http://127.0.0.1:${ONNX_PORT}/`, weightHits = [];
 const onnxRegistry = (() => {
   const reg = JSON.parse(fs.readFileSync(path.join(ROOT, 'models/registry.json'), 'utf8'));
@@ -46,7 +48,7 @@ const onnxRegistry = (() => {
   const m = schema.$defs.model;
   m.properties.backend.enum.push('onnx'); m.properties.onnx = { type: 'object' };
   Object.assign(m.properties.files.items.properties, { name: { type: 'string' }, precision: { type: 'string' } });
-  for (const e of add) reg.models.push({ ...e, role: 'component', files: e.files.map((f) => ({ ...f, path: `weights/${f.name}` })),
+  for (const e of add) reg.models.push({ ...e, role: 'component', files: e.files.map((f) => ({ ...f, path: `models/weights/${f.name}` })),
     input: { ...e.input, normalization: 'acquisition' }, outputs: { type: 'semantic', classes: ['x'] }, licence: 'test', training_data: 'test',
     status_reason: 'e2e test entry (#133)', limits: ['e2e test entry'] });
   return { '/models/registry.json': JSON.stringify(reg), '/models/registry.schema.json': JSON.stringify(schema) };
