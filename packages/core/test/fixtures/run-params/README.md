@@ -31,10 +31,14 @@ are in one tree, an end-to-end test should check, on the strip above:
 3. Tiled: the regenerated labels equal those of a fresh run of the same view, and the runtime uses the stored tiling
    (core 337, halo 32, lattice) instead of planning another (`tileOf(R.prep)` equals `P.tile`).
 4. ONNX, before consent: the page asks before any request to the weights location; the volume answers 403 with the reason
-   (fp16 weights of unet3d_tissue, 11.3 MB); dismissing it leaves no weights request.
+   (fp16 weights of unet3d_tissue, 11.3 MB, the file's URL under `models/weights/` or the `?weights=` base, and the fp32 size
+   taken instead without fp16 support); dismissing it leaves no weights request. The URL named is the one the runtime fetches.
 5. ONNX, after consent: one request for the fp16 file (size and SHA-256 as in the registry), then labels. A second layer
    of the same model and precision starts without asking (the backend's completion marks those weights loaded); fp32
    asks again.
 6. The refusals of section R (`demo/test/state_guard_test.mjs`) hold in the combined tree, plus an ONNX run on a model
    whose backend is not `onnx` and one at a level coarser than the model takes: refused, nothing computed or fetched.
 7. The runtime's `packages/runtime/test/fixtures/run-params/` files equal these, byte for byte.
+8. With page tokens (#93): the same three layers with token URLs (`virtual/<token>/seg/<id>`, `virtual/<token>/slab/<ids>`)
+   pass the same checks and keep their token. Core then has volumes.ts's `parseSlabId` (#93, the grammar) next to
+   sanitize.ts's `checkSlabId` (this branch, which also checks the ids against assets.json).
