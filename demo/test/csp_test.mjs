@@ -15,6 +15,7 @@ import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
 import { headerPolicy, NG, serialize, SHELL, WORKER } from '../csp.js';
+import { checkNgIndex } from '../../scripts/check_ng_index.mjs';
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8441), t0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?')[0].split('#')[0]); if (f.endsWith('/')) f += 'index.html';
@@ -47,6 +48,11 @@ print("bright voxels", int(lab.sum()))
 await ng.segmentation(lab, view=v, name="framed")
 `;
 
+// ---- 0. the generated ng/index.html in the site: policy and referrer <meta> before every script, early scripts once before
+// Neuroglancer's, one hook (scripts/check_ng_index.mjs, which the assembly also runs)
+const NG_HTML = fs.readFileSync(path.join(ROOT, 'ng/index.html'), 'utf8'), ngOrder = checkNgIndex(NG_HTML);
+check("site's ng/index.html: policy and referrer first, early scripts once before Neuroglancer's, one hook", !ngOrder.length, ngOrder.join(' ; '));
+
 // ---- 1. top level, then a repeat visit through the service worker
 const ctx1 = await browser.newContext({ viewport: { width: 1500, height: 900 } }), page = await ctx1.newPage(), log1 = watchPage(page);
 let responses = [];
@@ -72,6 +78,9 @@ const docOk = (r, policy) => !!r && r.sw && r.h['content-security-policy'] === h
 check("repeat visit: the shell comes from the service worker with the policy, frame-ancestors 'self', COOP, Referrer-Policy and nosniff",
   docOk(doc, SHELL) && /frame-ancestors 'self'/.test(doc.h['content-security-policy']), JSON.stringify(hdrs(doc)));
 check('repeat visit: the Neuroglancer page likewise, with its own policy', docOk(ngDoc, NG), JSON.stringify(hdrs(ngDoc)));
+const viaSw = await ngFrame(page).evaluate(() => fetch(location.href).then((r) => r.text()));
+check('repeat visit: the service worker serves the same ng/index.html, elements in the same order',
+  viaSw === NG_HTML && !checkNgIndex(viaSw).length, viaSw.slice(0, 200));
 const workers = responses.filter((r) => r.h['content-security-policy'] === serialize(WORKER));
 check('worker scripts come with the worker policy', workers.length > 0 && workers.every((r) => r.sw && /\.js$/.test(new URL(r.url).pathname)),
   workers.map((r) => new URL(r.url).pathname).join(', ') || JSON.stringify(responses.filter((r) => r.type !== 'fetch' && /\.js$/.test(r.url)).slice(0, 4).map((r) => [r.url.slice(-40), r.type])));
