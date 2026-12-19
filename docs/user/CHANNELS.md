@@ -109,7 +109,9 @@ Neuroglancer does for any stack of image layers.
 view, read at the finest resolution level at which this is at most 512 x 512 voxels. The window runs from the 0.5th to the
 99.8th percentile of log(I + 1) over the voxels inside the data (counts of 10 or more), and gamma brings the mean of the
 windowed intensity to 0.4, the same form as the exposure program of the models. Zoom into the region you care about first,
-then press **auto**. A new channel starts with the window 4 to 9; it is not set automatically yet.
+then press **auto**. In a stitched view it reads the stitched slab of that stain at the place in view (the strip under the
+field of view), served by the Neuroglancer page of this tab. A new channel starts with the window 4 to 9; it is not set
+automatically yet.
 
 ## Model results
 
@@ -172,7 +174,7 @@ There are two ways to show several stains in Neuroglancer: one image layer per s
 
 - **A muted channel costs nothing.** Neuroglancer does not fetch the data of a hidden layer. With one multi-channel volume
   every chunk request would carry every stain, so looking at one stain would stream two or three.
-- **Each stain keeps its own virtual volume.** The stitched slab of a stain (`virtual/slab/<ids>`) has its own strips, seam
+- **Each stain keeps its own virtual volume.** The stitched slab of a stain (`virtual/<page token>/slab/<ids>`) has its own strips, seam
   correction and cache, and slabs of two stains of one acquisition can start at different strips (re-imaged or missing
   strips). Separate layers place each slab by its own offset; one volume would need one strip list for all stains.
 - **It works without the service worker and in strip mode.** Then the layers are Neuroglancer's own zarr layers, which have
