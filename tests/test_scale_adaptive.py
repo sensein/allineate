@@ -167,6 +167,49 @@ def test_context_branch_is_used_and_present_zero_removes_it():
         assert (mixed[k][0] - on[k][0]).abs().max() == 0 and (mixed[k][1] - off[k][1]).abs().max() == 0
 
 
+def test_context_on_off_check_has_a_positive_control():
+    """The context on/off comparison planned for the evaluation adapter (#125) needs a positive control: with the
+    zero-initialized projection (``fuse``) the branch adds nothing even when it is wired correctly, so equal outputs
+    alone prove nothing. Eval mode, one main crop and one voxel size throughout; only the context changes."""
+    torch.manual_seed(0)
+    net = small("multilevel")
+    assert not net.training
+    x, sp, kw = inputs(net, (16, 64, 64))
+    ctx, ctx2 = kw["context"], torch.randn_like(kw["context"])
+    one, zero = torch.ones(2, 1), torch.zeros(2, 1)
+
+    def run(c=None, p=None):
+        with torch.no_grad():
+            return net(x, sp) if c is None else net(x, sp, context=c, present=p)
+
+    # 1. at initialization: context on and off give the same output (zero projection)
+    off = run()
+    assert maxdiff(run(ctx, one), off) == 0.0 and maxdiff(run(ctx2, one), off) == 0.0
+    # 2. a controlled nonzero projection (the identity: context map i is added to encoder channel i) and a nonzero
+    # context signal at the fusion stage: turning the context on changes every head, and so does changing only its
+    # data. Unchanged outputs are bit-identical here, so 1e-4 is far above rounding; the dense heads move by > 1e-2
+    assert net.fuse.in_channels == net.fuse.out_channels == 16
+    with torch.no_grad():
+        net.fuse.weight.copy_(torch.eye(16)[:, :, None, None, None])
+        net.fuse.bias.zero_()
+        signal = net.fuse(net.context_features(ctx, sp))
+    assert signal.abs().mean().item() > 1e-2
+    on, other = run(ctx, one), run(ctx2, one)
+    assert maxdiff(run(), off) == 0.0                                  # the projection alone leaves "off" unchanged
+    for k in off:
+        floor = 1e-4 if k == "cls" else 1e-2                           # cls pools the whole tile
+        assert (on[k] - off[k]).abs().max().item() > floor, k
+        assert (other[k] - on[k]).abs().max().item() > floor, k
+    # 3. present = 0: changing only the context data has no effect, and the output is the context-free one
+    gone = run(ctx, zero)
+    assert maxdiff(gone, off) == 0.0 and maxdiff(run(ctx2, zero), gone) == 0.0
+    assert maxdiff(run(torch.zeros_like(ctx), zero), gone) == 0.0
+    # the control discriminates: with the branch disconnected (no encoder stage receives it) the same nonzero
+    # projection leaves "on" equal to "off", which step 2 would report
+    net.fuse_at = len(net.enc)
+    assert maxdiff(run(ctx, one), off) == 0.0
+
+
 def test_multilevel_warm_starts_from_a_c2_checkpoint():
     """A C2 (+ FiLM) checkpoint loads into candidate (a) by name; only the context branch is new, and the network then
     computes C2 exactly, with or without a context."""
