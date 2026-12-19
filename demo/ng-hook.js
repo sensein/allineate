@@ -8,7 +8,7 @@ import { parseHier, isHier } from './hier.js';
 import { loadRegistry } from './registry.js';
 import { Zarr, Slab, clamp } from './zarr.js';
 import { REF, fovNorm } from './nd/nd-seg.js';
-import { SegRuntime, planJob, boxAt, coverage, isCancelled, throwIfCancelled, PROGRAM_BACKENDS, REF_BACKENDS } from './runtime.js';
+import { SegRuntime, planJob, tileOf, boxAt, coverage, isCancelled, throwIfCancelled, PROGRAM_BACKENDS, REF_BACKENDS } from './runtime.js';
 import { installTrace } from './trace-ui.js';
 import { fractionalTransform } from './trace.js';
 import {
@@ -105,7 +105,7 @@ const EMBEDDED = new URLSearchParams(location.search).has('embedded');    // the
 document.body.append(box); if (EMBEDDED) box.style.display = 'none';
 // framed by a page of another origin (issue #71), which can overlay and click this one: Python code from a link does not run
 const FRAMED = crossOriginFramed(window);
-window.__hwNg = { status: '', runs: 0, busy: false, events: [], seq: 0, last: null, framed: FRAMED };   // events: the last 200 status messages, numbered by seq
+window.__hwNg = { status: '', runs: 0, busy: false, events: [], seq: 0, last: null, framed: FRAMED, regens: [] };   // events: the last 200 status messages, numbered by seq
 sayImpl = (t) => { document.getElementById('hw-s').textContent = t; window.__hwNg.status = t; window.__hwNg.events.push({ t: Date.now(), msg: t, n: ++window.__hwNg.seq }); if (window.__hwNg.events.length > 200) window.__hwNg.events.shift(); };
 for (const t of early.splice(0)) say(t);
 if (FRAMED) say('this page is inside a page of another site, which can cover and click it: Python code from links will not run here');
@@ -285,7 +285,12 @@ window.__hwNg.approvePy = async (id) => {                                       
 function computeSeg(P) {
   if (P.kind !== 'py' && REG_ERROR) return Promise.reject(new Error(REG_ERROR));   // Python code needs no registry entry
   return runtime.scheduler.submit((ctx) => runtime.run(P, { signal: ctx.signal, say, onProgress: (p) => ctx.progress(p) }),
-    { lane: 'link', priority: 1, label: `regenerate ${P.kind}` }).promise;
+    { lane: 'link', priority: 1, label: `regenerate ${P.kind}` }).promise.then((r) => {
+    // the tiling a regeneration ran on (the link's own when it carries one that fits; else derived): tests compare it with the run's
+    window.__hwNg.regens.push({ id: SegmentationStore.idOf(P), tile: tileOf(r.prep), replaced: (r.prep.info && r.prep.info.replaced) || null });
+    if (window.__hwNg.regens.length > 20) window.__hwNg.regens.shift();
+    return r;
+  });
 }
 // Python code as a runtime backend that runs on the page: one pass, whose blocks have their own extent; never cached (user code)
 function pyBackend() {
@@ -339,7 +344,7 @@ async function detect(ctx) {
     ctx.progress(p);
     if (p.phase === 'tile' && p.total > 1) say(`${label}: ${p.done}/${p.total} tiles${p.cached ? ` (${p.cached} from cache)` : ''}, level ${P.level}...`);
   } });
-  if (R.prep.core !== null) P.tile = { core: R.prep.core, halo: R.prep.halo, align: R.prep.align };   // a link regenerates on exactly these tiles
+  const tile = tileOf(R.prep); if (tile) P.tile = tile;                         // a link regenerates on exactly these tiles
   throwIfCancelled(signal);                                                      // the view moved while the last tile finished: show nothing stale
   // what was run, and whether it covers the field of view the person sees (unpadded, level voxels, 64-voxel blocks)
   const f = 2 ** P.level, cov = coverage(R.blocks.map((b) => [b.y0, b.y1, b.x0, b.x1]), boxAt(zarr.levels, P.level, gx0, gy0, off), 64);
