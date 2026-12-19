@@ -545,7 +545,9 @@ function parseVersion(v) {
 var DATE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
 var HEX64 = /^[0-9a-f]{64}$/;
 var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-var NAME = /^[A-Za-z0-9_-]{1,64}$/;
+var SET_NAME_MAX = 64;
+var NAME = new RegExp(`^[A-Za-z0-9_-]{1,${SET_NAME_MAX}}$`);
+var NAME_RULE = `letters, digits, _ and -, 1 to ${SET_NAME_MAX} characters`;
 var CODE_ENTRY = /^code\/[A-Za-z0-9_-]{1,64}\.py$/;
 var CHUNK_KEY = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 var RUN_REF = /^run:(\d+)$/;
@@ -697,7 +699,7 @@ function validateManifest(m) {
     const seen = /* @__PURE__ */ new Set();
     m.labels.forEach((r, i) => {
       const w = `labels[${i}]`;
-      if (!isObj(r) || typeof r.name !== "string" || !NAME.test(r.name)) return void e.push(`${w}.name: [A-Za-z0-9_-]{1,64} required`);
+      if (!isObj(r) || typeof r.name !== "string" || !NAME.test(r.name)) return void e.push(`${w}.name: ${NAME_RULE} required`);
       if (seen.has(r.name)) e.push(`${w}.name: duplicate ${r.name}`);
       seen.add(r.name);
       if (r.entry !== `labels/${r.name}/document.json`) e.push(`${w}.entry: labels/${r.name}/document.json required`);
@@ -724,7 +726,7 @@ function validateLabelDoc(d, docName, form) {
   if (!isObj(d.label_sets)) return [...e, `${where}.label_sets: an object required`];
   for (const [name, s] of Object.entries(d.label_sets)) {
     const w = `${where}.label_sets[${name}]`;
-    if (!NAME.test(name)) e.push(`${w}: invalid name`);
+    if (!NAME.test(name)) e.push(`${w}: invalid name (${NAME_RULE}; this one has ${name.length})`);
     if (!isObj(s) || s.kind !== "semantic" && s.kind !== "instance") {
       e.push(`${w}.kind: semantic or instance required`);
       continue;
@@ -790,6 +792,10 @@ async function labelContentHash(tree) {
 }
 var ANON = "anonymous";
 var ANONYMIZED_MESSAGE = "names removed when the project was saved (annotators and authors: anonymous)";
+var NAME_PARAMS = ["identity", "exported_annotator"];
+var SIGNING_PARAMS = ["key", "sig", "log", "head"];
+var MERGE_SEP = "__";
+var CANDIDATE_SET = "candidate";
 async function anonymize(tree, date) {
   const list = (n2) => n2?.t === "arr" ? n2.e : [];
   const anon = (o, key) => {
@@ -803,7 +809,16 @@ async function anonymize(tree, date) {
   const number = member(ver, "number");
   const held = !!oldHash && number?.t === "num" && await labelContentHash(tree) === oldHash;
   let changed = false;
-  for (const p of list(member(tree, "provenance"))) changed = anon(p, "annotator") || changed;
+  for (const p of list(member(tree, "provenance"))) {
+    changed = anon(p, "annotator") || changed;
+    const prm = member(p, "params");
+    if (p.t !== "obj" || prm?.t !== "obj") continue;
+    const keep = prm.e.filter(([k]) => !NAME_PARAMS.includes(k));
+    if (keep.length === prm.e.length) continue;
+    changed = true;
+    if (keep.length) prm.e = keep;
+    else p.e = p.e.filter(([k]) => k !== "params");
+  }
   anon(ver, "author");
   for (const h of list(member(tree, "history"))) anon(h, "author");
   const n = Number(number?.t === "num" ? number.raw : NaN);
@@ -813,6 +828,27 @@ async function anonymize(tree, date) {
   else setMember(tree, "history", { t: "arr", e: [ver] });
   const content_hash = await labelContentHash(tree);
   setMember(tree, "version", toJsonNode({ number: n + 1, content_hash, parent: oldHash, author: ANON, date, message: ANONYMIZED_MESSAGE }));
+}
+function hasNames(doc) {
+  const named = (v) => typeof v === "string" && v !== "" && v !== ANON;
+  return (doc.provenance ?? []).some((p) => named(p.annotator) || NAME_PARAMS.some((k) => isObj(p.params) && k in p.params)) || named(doc.version?.author) || (doc.history ?? []).some((h) => named(h?.author));
+}
+function keptIdentifiers(doc) {
+  const prov = doc.provenance ?? [];
+  const said = (v) => typeof v === "string" && v !== "" && v !== ANONYMIZED_MESSAGE;
+  const notes = prov.filter((p) => said(p.notes)).length;
+  const messages = [doc.version, ...doc.history ?? []].filter((v) => said(v?.message)).length;
+  const ids = new Set(
+    Object.keys(doc.label_sets ?? {}).map((k) => k.split(MERGE_SEP).slice(1).join(MERGE_SEP)).filter((id) => id && id !== CANDIDATE_SET)
+  );
+  const signed = prov.filter((p) => isObj(p.params) && SIGNING_PARAMS.some((k) => k in p.params)).length;
+  const out = [];
+  const s = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+  if (notes) out.push(`free-text notes (${s(notes, "provenance record")})`);
+  if (messages) out.push(`version messages (${messages})`);
+  if (ids.size) out.push(`pseudonymous author ids (${s(ids.size, "author")}, in label set names)`);
+  if (signed) out.push(`signing keys and signatures (${s(signed, "provenance record")})`);
+  return out;
 }
 function* chunkRecords(tree) {
   const sets = member(tree, "label_sets");
@@ -900,6 +936,8 @@ async function buildProject(input) {
   for (const r of input.extraRuns ?? []) runs.push({ ...clone(r), layer: null });
   const labels = [];
   const summaries = [];
+  const kept = [];
+  let namedDocs = false;
   for (const item of input.labels ?? []) {
     const name = item.name;
     const text = "text" in item ? item.text : JSON.stringify(item.doc);
@@ -910,7 +948,7 @@ async function buildProject(input) {
       throw new ProjectError(`label document ${name}: ${e.message}`);
     }
     const errs2 = validateLabelDoc(JSON.parse(text), name, "inline");
-    if (!NAME.test(name)) errs2.unshift(`label document name ${JSON.stringify(name)}: [A-Za-z0-9_-]{1,64} required`);
+    if (!NAME.test(name)) errs2.unshift(`label document name ${JSON.stringify(name)}: ${NAME_RULE} required`);
     if (errs2.length) throw new ProjectError(errs2);
     if (!includeNames) await anonymize(tree, created);
     for (const [set, an, k, a, rec] of chunkRecords(tree)) {
@@ -924,7 +962,10 @@ async function buildProject(input) {
     const out = stringifyJsonText(tree);
     entries.push({ name: entry, data: enc.encode(out) });
     labels.push({ name, entry });
-    summaries.push(summarizeLabels(name, JSON.parse(out)));
+    const saved = JSON.parse(out);
+    summaries.push(summarizeLabels(name, saved));
+    namedDocs = namedDocs || hasNames(saved);
+    for (const k of keptIdentifiers(saved)) kept.push(`"${name}": ${k}`);
   }
   const editor = includeCode && input.editorCode && input.editorCode.trim() ? await addCode(input.editorCode, "editor") : null;
   const manifest = {
@@ -945,7 +986,7 @@ async function buildProject(input) {
   if (errs.length) throw new ProjectError(errs);
   entries.unshift({ name: PROJECT_MANIFEST, data: enc.encode(JSON.stringify(manifest, null, 1) + "\n") });
   const pythonRuns = runs.filter((r) => r.code).length;
-  const names = !!manifest.created_by || summaries.some((s) => s.annotators.some((a) => a !== "anonymous"));
+  const names = !!manifest.created_by || namedDocs;
   const contains = [
     "view (position, zoom, layers)",
     ...runs.length ? [`${runs.length} model run${runs.length > 1 ? "s" : ""} (parameters)`] : [],
@@ -953,13 +994,14 @@ async function buildProject(input) {
     ...pythonRuns || editor ? [
       `Python code (${[pythonRuns ? `${pythonRuns} layer${pythonRuns > 1 ? "s" : ""}` : "", editor ? "editor" : ""].filter(Boolean).join(", ")})`
     ] : [],
-    ...names ? ["names (author, annotators)"] : [],
+    ...names ? ["names (file author, annotators, display names)"] : summaries.length ? ["no names (file author, annotators, display names)"] : [],
+    ...!names && kept.length ? [`kept as written: ${kept.join(", ")}`] : [],
     "times"
   ];
   return {
     manifest,
     entries,
-    report: { runs: runs.length, pythonRuns, strippedLayers: stripped, labels: summaries, editorCode: !!editor, names, contains }
+    report: { runs: runs.length, pythonRuns, strippedLayers: stripped, labels: summaries, editorCode: !!editor, names, kept, contains }
   };
 }
 async function writeProject(input) {
@@ -1215,17 +1257,22 @@ function describeProject(p) {
 export {
   ANONYMIZED_MESSAGE,
   LABELS_SCHEMA,
+  NAME_PARAMS,
   PROJECT_LIMITS,
   PROJECT_MANIFEST,
   PROJECT_SCHEMA,
   PROJECT_SUFFIX,
   PROJECT_VERSION,
   ProjectError,
+  SET_NAME_MAX,
+  SIGNING_PARAMS,
   TRACE,
   base64Decode,
   base64Encode,
   buildProject,
   describeProject,
+  hasNames,
+  keptIdentifiers,
   labelContentHash,
   listProject,
   migrateProject,
