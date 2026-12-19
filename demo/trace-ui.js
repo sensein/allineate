@@ -21,7 +21,9 @@ const MAX_VERTICES = 10000;                                                     
 const LINK_MAX_OUTLINES = 500, LINK_MAX_VOXELS = 64e6;                           // a shared link's rebuild: outlines, and their bounding boxes in total
 const LINE_SHADER = 'void main() { setColor(defaultColor()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0); }';
 
-export function installTrace({ core, say, openSource, imageSource, segUrl, segSource, pyCall, here, segAlpha }) {
+// linkGate(P, { outlines, voxels }, id): asked before a link's outlines are redrawn (issue #69); throws (a 403) while the person has not
+// agreed, i.e. beyond the automatic budget of the hook's RunBudget. Drawing loads Python (Pyodide) and fills on the main thread.
+export function installTrace({ core, say, openSource, imageSource, segUrl, segSource, pyCall, here, segAlpha, linkGate = () => {} }) {
   const setLayerList = (mutate) => core.setLayers(mutate);                       // only the layer list: view, layout, display dimensions stay
   let store = new TraceStore();
   const opt = { on: false, task: 'regions', cls: 5, mode: 'add', simplify: 0.5, smooth: 0, annotator: 'anonymous' };   // simplify: in label voxels
@@ -165,14 +167,31 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   // outlines of at most MAX_VERTICES points and LINK_MAX_VOXELS bounding-box voxels in total; outlines of labels loaded from a
   // file are never filled (their voxels travel in the exported JSON). Chunks are served as strokes arrive (the layer URL is
   // bumped as the rebuild goes), and a failed rebuild can be retried.
-  let failedAt = 0; const foreign = new Set();
+  // A failed rebuild is tried again on a later chunk request, 5 s after the failure, at most MAX_REBUILD_TRIES times (issue #69).
+  const MAX_REBUILD_TRIES = 3;
+  let failedAt = 0, tries = 0, gaveUp = false; const foreign = new Set();
+  /** the outlines of document P.doc in the view's outline layer, with their metadata */
+  function linkItems(P) {
+    const layer = (core.state().layers || []).find((l) => l.name === OUTLINES);
+    return ((layer && layer.annotations) || []).map((a) => { try { return { a, m: JSON.parse(a.description || '') }; } catch (e) { return null; } })
+      .filter((x) => x && x.m && x.m.trace && x.m.doc === P.doc);
+  }
+  /** outlines a rebuild would fill and their bounding boxes in label voxels at the label level (for the automatic budget) */
+  function estimate(items, level) {
+    const idx = dimIdx(), f = 2 ** Math.max(0, Math.round(+level) || 0); let outlines = 0, voxels = 0;
+    for (const { a, m } of items) {
+      if (outlineSkipReason(m, TRACE_TASKS) || !Array.isArray(a.points) || a.points.length < 4) continue;
+      const pts = a.points.slice(0, -1), ax = constantAxis(pts, idx, 0.1); if (!ax) continue;
+      const span = (i) => { let lo = Infinity, hi = -Infinity; for (const p of pts) { lo = Math.min(lo, p[i]); hi = Math.max(hi, p[i]); } return (hi - lo) / f + 2; };
+      const [pa, pb] = inPlaneAxes(ax); outlines++; voxels += span(idx[pa]) * span(idx[pb]);
+    }
+    return { outlines: Math.min(outlines, LINK_MAX_OUTLINES), voxels: Math.round(voxels) };
+  }
   function startRebuild(P) {
     const prev = { store, doc, grid };
     let started; const startedP = new Promise((r) => { started = r; });
     const done = (async () => {
-      const layer = (core.state().layers || []).find((l) => l.name === OUTLINES);
-      const items = ((layer && layer.annotations) || []).map((a) => { try { return { a, m: JSON.parse(a.description || '') }; } catch (e) { return null; } })
-        .filter((x) => x && x.m && x.m.trace && x.m.doc === P.doc);
+      const items = linkItems(P);
       if (!items.length) { foreign.add(P.doc); started(); return; }               // a request for labels this view does not hold (e.g. a stale one from a previous view): leave this page's labels alone
       const skipped = {}; let ok = [];
       for (const x of items) {
@@ -198,10 +217,14 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     })();
     rebuilding = { started: Promise.race([startedP, done]), done };
     done.then(() => { if (foreign.has(P.doc)) rebuilding = null; }, () => {});
-    done.catch((e) => { failedAt = Date.now(); store = prev.store; doc = prev.doc; grid = prev.grid; rebuilding = null; started(); note('trace: could not redraw the link\'s labels (will retry): ' + (e.message || e)); });
+    done.then(() => { tries = 0; }, () => {});
+    done.catch((e) => { failedAt = Date.now(); store = prev.store; doc = prev.doc; grid = prev.grid; rebuilding = null; started(); note(`trace: could not redraw the link's labels (${tries < MAX_REBUILD_TRIES ? 'will retry' : 'gave up'}): ` + (e.message || e)); });
   }
-  async function serve(P, x0, x1, y0, y1, z0, z1, vo) {
-    if (P.doc !== doc && !foreign.has(P.doc) && !store.edits.length && !rebuilding && Date.now() - failedAt > 5000) startRebuild(P);
+  async function serve(P, x0, x1, y0, y1, z0, z1, vo, id) {
+    if (P.doc !== doc && !foreign.has(P.doc) && !store.edits.length && !rebuilding && Date.now() - failedAt > 5000) {
+      if (tries >= MAX_REBUILD_TRIES) { if (!gaveUp) { gaveUp = true; note(`trace: could not redraw the link's labels in ${MAX_REBUILD_TRIES} attempts; reload the page to try again`); } }
+      else { const items = linkItems(P); if (items.length) linkGate(P, estimate(items, P.level), id); tries++; startRebuild(P); }   // linkGate throws while the person has not agreed
+    }
     if (rebuilding) await rebuilding.started.catch(() => {});
     if (P.doc !== doc) return new Uint32Array((x1 - x0) * (y1 - y0) * (z1 - z0));
     return store.render(P.task, x0 - vo[0], x1 - vo[0], y0 - vo[1], y1 - vo[1], z0 - vo[2], z1 - vo[2]);

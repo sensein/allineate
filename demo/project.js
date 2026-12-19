@@ -1172,27 +1172,6 @@ function resolveView(p, base, stamp) {
   });
   return { ng, pythonLayers };
 }
-function unknownSources(ng, zarrIds) {
-  const out = [];
-  for (const l of ng.layers ?? []) {
-    const name = shownText(String(l.name));
-    if (!["image", "segmentation", "annotation"].includes(l.type)) out.push(`layer "${name}": type ${shownText(String(l.type), 40)}`);
-    const srcs = Array.isArray(l.source) ? l.source : l.source === void 0 ? [] : [l.source];
-    for (const s of srcs) {
-      const u = typeof s === "string" ? s : isObj(s) && typeof s.url === "string" ? s.url : "";
-      if (u === "local://annotations" || RUN_REF.test(u)) continue;
-      const vs = u.match(/^precomputed:\/\/https?:\/\/[^\s"]*?\/virtual\/(slab|seg)\/([A-Za-z0-9_~.+-]+)$/);
-      if (vs) {
-        if (vs[1] === "seg" || vs[2].replace(/~s$/, "").split("+").every((id) => UUID.test(id) && (!zarrIds || zarrIds.has(id))))
-          continue;
-      }
-      const z = u.match(/^(?:zarr2?:\/\/)?https:\/\/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f-]{36})\/?[A-Za-z0-9_/.-]*$/);
-      if (z && UUID.test(z[1]) && (!zarrIds || zarrIds.has(z[1]))) continue;
-      out.push(`layer "${name}": ${shownText(u, 120) || "(no source)"}`);
-    }
-  }
-  return out;
-}
 function shownText(s, max = 80) {
   const cps = [...s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "?")];
   return cps.length > max ? cps.slice(0, max).join("") + "..." : cps.join("");
@@ -1252,7 +1231,6 @@ export {
   shownText,
   sniffProject,
   summarizeLabels,
-  unknownSources,
   validateLabelDoc,
   validateManifest,
   viewSources,

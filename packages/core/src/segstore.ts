@@ -36,13 +36,15 @@ export interface SegBackend<P extends SegParams = SegParams> {
   allowed?(id: string, params: P): boolean;
   /** called when a request was refused because `allowed` said no (e.g. to ask for approval) */
   onBlocked?(id: string, params: P): void;
+  /** the message of the 403 reply when `allowed` says no (default: the one for a link's Python code) */
+  blockedMessage?(id: string, params: P): string | undefined;
   /** called when a run starts because a request needs it (regeneration from a link) */
   onRegenerate?(id: string, params: P): void;
   /**
    * kinds whose voxels the page renders itself (painted labels from an edit list): the labels of `box` (global voxels,
-   * x fastest), or null for a kind that is computed and kept as blocks
+   * x fastest), or null for a kind that is computed and kept as blocks; `id` is the volume id (without its stamp)
    */
-  render?(params: P, box: Box3, geometry: SegGeometry): Promise<Uint32Array | null> | Uint32Array | null;
+  render?(params: P, box: Box3, geometry: SegGeometry, id: string): Promise<Uint32Array | null> | Uint32Array | null;
   /**
    * source URLs (or volume ids) of the layers in the page's view: their results are kept whatever `maxResults` says (a
    * view with more segmentation layers than that would otherwise recompute them, and re-run Python, on every pan)
@@ -189,7 +191,11 @@ export class SegmentationStore<P extends SegParams = SegParams> {
     if (!r) {
       if (this.backend.allowed && !this.backend.allowed(id, P)) {
         this.backend.onBlocked?.(id, P);
-        throw new VolumeError(403, 'this segmentation layer comes from a link that carries Python code: review and approve it to run it');
+        throw new VolumeError(
+          403,
+          this.backend.blockedMessage?.(id, P) ??
+            'this segmentation layer comes from a link that carries Python code: review and approve it to run it',
+        );
       }
       this.backend.onRegenerate?.(id, P);
       r = this.backend.compute(P);
@@ -206,7 +212,7 @@ export class SegmentationStore<P extends SegParams = SegParams> {
       chunk: async (_scale, box) => {
         const P = this.params(id);
         const g = await this.geometry(id, P);
-        const own = this.backend.render ? await this.backend.render(P, box, g) : null;
+        const own = this.backend.render ? await this.backend.render(P, box, g, id) : null;
         if (own) return own;
         return assembleLabels(await this.blocks(id, P), box, g.vo);
       },
