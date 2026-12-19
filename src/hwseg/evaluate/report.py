@@ -31,6 +31,7 @@ import sys
 import numpy as np
 
 from . import CONSISTENCY_NOTE, SCHEMA, SCHEMA_VERSION
+from . import stats as ST
 from .views import ROOT
 
 FAMILY_TITLES = {"scale": "1. Scale consistency", "contrast": "2. Contrast consistency", "empty": "3. Empty-view behavior",
@@ -144,8 +145,8 @@ def default_notes(data, families) -> list[str]:
         n.append(f"{data['train_views']} of the {data['n_views']} views are from the train split: a model trained on the "
                  "bank has seen them. Use the held-out splits for numbers that describe new data.")
     if data.get("n_acquisitions", 0) < 6:
-        n.append(f"Only {data.get('n_acquisitions')} acquisitions: bootstrap CIs over so few clusters under-cover; read "
-                 "them as optimistic.")
+        n.append(f"Only {data.get('n_acquisitions')} acquisitions: intervals over fewer than {ST.MIN_CI_CLUSTERS} clusters are "
+                 "withheld (estimates only), and bootstrap CIs over a few more under-cover; read them as optimistic.")
     if data.get("n_donors", 0) < 3:
         nd = data.get("n_donors")
         n.append(f"{nd} donor{'s' if nd != 1 else ''}: CIs describe variation between acquisitions, not between people.")
@@ -192,13 +193,21 @@ def fmt(x, nd=3):
 
 
 def ci(s, nd=3):
-    """'est [lo, hi]' for a stats.summary / share dict."""
+    """'est [lo, hi]' for a stats.summary / share / bootstrap_metric dict; without an interval, why: the clusters
+    (and, when fewer than the split's, how many of them inform the metric)."""
     if not s or s.get("est") is None:
         return "-"
     if s.get("lo") is None:
-        n = s.get("n_clusters")
+        n, tot = s.get("n_clusters"), s.get("n_clusters_total")
+        if n is not None and tot is not None and n < tot:
+            return f"{fmt(s['est'], nd)} (no CI: {n} of {_clusters(tot)} inform it)"
         return f"{fmt(s['est'], nd)} (no CI{': ' + _clusters(n) if n else ''})"
     return f"{fmt(s['est'], nd)} [{fmt(s['lo'], nd)}, {fmt(s['hi'], nd)}]"
+
+
+def _ap(d):
+    """The detection score ``ap_dsb`` of a detection or CI dict (``map`` in reports written before it was renamed)."""
+    return d.get("ap_dsb", d.get("map"))
 
 
 def _clusters(n):
@@ -314,21 +323,23 @@ def render_card(report) -> str:
     if acc.get("status") != "ok":
         L.append(f"Not run: {acc.get('reason', 'the family was not requested')}.")
     else:
-        L += ["| split | items (clusters) | balanced accuracy | macro-F1 | MCC | macro PR-AUC (floor) | foreground FP rate on background |",
-              "|---|---|---|---|---|---|---|"]
+        L += ["| split | items (clusters) | balanced accuracy | macro-F1 | MCC | macro PR-AUC (floor) | macro ROC-AUC (chance 0.5) "
+              "| foreground FP rate on background |",
+              "|---|---|---|---|---|---|---|---|"]
         for name, s in acc["splits"].items():
             if s.get("status") == "not run":
-                L.append(f"| {name} | {s['n_items']} | not run: {s['reason']} | | | | |")
+                L.append(f"| {name} | {s['n_items']} | not run: {s['reason']} | | | | | |")
                 continue
             c, r = s["ci"]["metrics"], s["report"]
             fp = ci(c.get("foreground_fp_rate"), 4)
             n = f"{s['n_items']} ({s['n_clusters']} {s['ci_unit']}s)" if s.get("ci_unit") else f"{s['n_items']} (no CI)"
             if s.get("summary", "ok") != "ok":
-                L.append(f"| {name} | {n} | {s.get('summary_note', s['summary'])} | | | | {fp} |")
+                L.append(f"| {name} | {n} | {s.get('summary_note', s['summary'])} | | | | | {fp} |")
                 continue
             L.append(f"| {name} | {n} | {ci(c['balanced_accuracy'])} | {ci(c['macro_f1'])} | {ci(c['mcc'])} | "
-                     f"{ci(c.get('macro_pr_auc'))} ({fmt(r.get('macro_pr_auc_floor'))}) | {fp} |")
+                     f"{ci(c.get('macro_pr_auc'))} ({fmt(r.get('macro_pr_auc_floor'))}) | {ci(c.get('macro_roc_auc'))} | {fp} |")
         L.append("")
+        L += _card_shape(acc)
         for name, s in acc["splits"].items():
             if s.get("ci_note"):
                 L.append(f"- {name}: {s['ci_note']}.")
@@ -339,10 +350,46 @@ def render_card(report) -> str:
                          "with no positives (false positives only).")
         L.append(f"- Cutoffs: objective `{acc['settings']['objective']}`, chosen by nested group-wise CV "
                  f"({'on a separate tuning set' if acc.get('tuning') else 'within each split, outer-fold numbers only'}).")
-        L.append("- Macro PR-AUC: exact estimate; its CI comes from binned scores and can sit slightly off it.")
+        L.append("- Macro PR-AUC and ROC-AUC: exact estimates; their CIs come from binned scores and can sit slightly off "
+                 "them. ROC-AUC ignores prevalence; the report gives, per class, the partial ROC-AUC up to the FPR at "
+                 "which false positives equal the positives.")
     L += ["", "### Limits of this evaluation", ""] + [f"- {n}" for n in report.get("notes", [])]
     L += ["", "Full report: `report.html` / `report.json` next to this file.", ""]
     return "\n".join(L)
+
+
+def _card_shape(acc) -> list[str]:
+    """Card tables for instance detection and boundary error (per split and class), when the splits have them."""
+    L = []
+    det = [(n, s) for n, s in acc["splits"].items() if s.get("detection")]
+    if det:
+        h = _det_head(det[0][1]["detection"])
+        L += ["Instance detection (one-to-one matching; AP(t) = TP / (TP + FP + FN) per IoU threshold t, averaged as "
+              "AP_DSB, the fixed-threshold Data Science Bowl score, not a ranked mAP):", "",
+              f"| split | class | true / predicted | {h[4]} | {h[5]} | splits / merges | count ratio | centroid F1 |",
+              "|---|---|---|---|---|---|---|---|"]
+        for n, s in det:
+            for c, d in s["detection"].items():
+                k = d.get("ci", {})
+                L.append(f"| {n} | {c} | {d['n_true']} / {d['n_pred']}{' (below minimum)' if d.get('below_minimum') else ''} | "
+                         f"{ci(k.get('f1'))} | {ci(_ap(k))} | {d['splits']} / {d['merges']} | {ci(k.get('count_ratio'))} | "
+                         f"{ci(k.get('centroid_f1')) if 'centroid' in d else '-'} |")
+        L.append("")
+    bnd = [(n, s) for n, s in acc["splits"].items() if s.get("boundary")]
+    if bnd:
+        tol = next(iter(bnd[0][1]["boundary"].values()))["tol_um"]
+        L += [f"Boundary error in micrometers (boundary F at {fmt(tol, 1)} um):", "",
+              "| split | class | views with a boundary | ASSD (um) | HD95 (um) | boundary F |", "|---|---|---|---|---|---|"]
+        for n, s in bnd:
+            for c, b in s["boundary"].items():
+                k = b.get("ci", {})
+                L.append(f"| {n} | {c} | {b['n_used']} of {b['n_views']} ({b['one_sided']} one-sided) | {ci(k.get('assd_um'), 1)} | "
+                         f"{ci(k.get('hd95_um'), 1)} | {ci(k.get('bf'))} |")
+        L.append("")
+    if det or bnd:
+        L += ["Inter-annotator agreement for these numbers (the ceiling a model is compared with) is not shown yet: it "
+              "comes from the agreement step of issue #25.", ""]
+    return L
 
 
 # ------------------------------------------------------------------------------------------------ HTML
@@ -358,7 +405,7 @@ CSS = """
 --grid:#303030;--axis:#474747;--series-1:#338ced;--band:rgba(51,140,237,.12);--row:#222222}
 html,body{margin:0;background:var(--surface-1)}
 h1{font-size:22px;margin:0 0 4px}h2{font-size:18px;margin:28px 0 6px;border-bottom:1px solid var(--grid);padding-bottom:4px}
-h3{font-size:15px;margin:18px 0 6px}.sub,.note,figcaption{color:var(--text-secondary)}
+h3{font-size:15px;margin:18px 0 6px}h4{font-size:14px;margin:14px 0 4px}.sub,.note,figcaption{color:var(--text-secondary)}
 .callout{border-left:3px solid var(--axis);padding:6px 12px;margin:10px 0;color:var(--text-secondary)}
 table{border-collapse:collapse;margin:8px 0 12px;font-variant-numeric:tabular-nums}
 th,td{border-bottom:1px solid var(--grid);padding:4px 10px;text-align:left;vertical-align:top}
@@ -509,9 +556,77 @@ def _reference_html(rf):
 
 
 def _report_table(rep):
+    roc = any("roc_auc" in s for s in rep["per_class"].values())
     rows = [[c, s["support"], fmt(s["prevalence"]), fmt(s["precision"]), fmt(s["recall"]), fmt(s["f1"]),
-             fmt(s.get("pr_auc")), fmt(s.get("pr_auc_floor"))] for c, s in rep["per_class"].items()]
-    return _table(["class", "support", "prevalence", "precision", "recall", "F1", "PR-AUC", "PR-AUC floor"], rows)
+             fmt(s.get("pr_auc")), fmt(s.get("pr_auc_floor"))]
+            + ([fmt(s.get("roc_auc")), fmt(s.get("roc_pauc_std")), fmt(s.get("roc_fpr_max"))] if roc else [])
+            for c, s in rep["per_class"].items()]
+    head = ["class", "support", "prevalence", "precision", "recall", "F1", "PR-AUC", "PR-AUC floor"]
+    if roc:
+        head += ["ROC-AUC (chance 0.5)", "partial ROC-AUC, standardized", "up to FPR"]
+    return _table(head, rows)
+
+
+DET_NOTE = ("Instances are matched one to one: by IoU (masks; greedy at IoU >= 0.5, which is optimal there) and, for "
+            "point-like classes, by centroid distance. AP(t) is TP / (TP + FP + FN) at IoU threshold t (Data Science "
+            "Bowl 2018, Cellpose, StarDist), averaged over the thresholds as AP_DSB (ap_dsb in report.json); predicted "
+            "instances have no score, so it is a fixed-threshold score, not COCO's ranked AP or mAP. A split is a true "
+            "instance holding most of two or more predicted ones; a "
+            "merge is a predicted instance holding most of two or more true ones.")
+BND_NOTE = ("Boundaries are voxels of a class with a face neighbor that is annotated and of another class, so they are "
+            "measured only where the annotation covers both sides. ASSD pools the distances of all boundary voxels; "
+            "HD95 is the larger directed 95th percentile per view, averaged over views; the boundary F-score counts "
+            "boundary voxels within the tolerance. A view where only one side has a boundary counts with the view's "
+            "diagonal as its distance.")
+
+
+def _detection_rows(det):
+    rows = []
+    for c, d in (det or {}).items():
+        k = d.get("ci", {})
+        cen = d.get("centroid")
+        rows.append([c, f"{d['n_true']} / {d['n_pred']}" + (" (below minimum)" if d.get("below_minimum") else ""),
+                     ci(k.get("precision")), ci(k.get("recall")), ci(k.get("f1")), ci(_ap(k)),
+                     f"{d['splits']} / {d['merges']}", ci(k.get("count_ratio")),
+                     "-" if not d.get("density_unit") else f"{fmt(d['density_true'], 4)} / {fmt(d['density_pred'], 4)} {d['density_unit']}",
+                     "-" if not cen else f"{ci(k.get('centroid_f1'))} (mean distance {fmt(cen['mean_dist_um'], 2)} um)"])
+    return rows
+
+
+def _det_head(det):
+    d = next(iter(det.values()))
+    t, ts = fmt(d["threshold"], 2), d["thresholds"]
+    rng = f"IoU {fmt(ts[0], 2)}-{fmt(ts[-1], 2)}" if len(ts) > 1 else f"IoU {fmt(ts[0], 2)}"
+    return ["class", "true / predicted instances", f"precision at IoU {t}", f"recall at IoU {t}", f"F1 at IoU {t}",
+            f"AP_DSB (mean AP over {rng})", "splits / merges", "count ratio (predicted / true)", "density true / predicted",
+            "centroid F1"]
+
+
+def _boundary_rows(bnd):
+    rows = []
+    for c, b in (bnd or {}).items():
+        k = b.get("ci", {})
+        rows.append([c, f"{b['n_used']} of {b['n_views']}", b["one_sided"], ci(k.get("assd_um"), 1), ci(k.get("hd95_um"), 1),
+                     ci(k.get("bf")), fmt(b.get("tol_um"), 1)])
+    return rows
+
+
+BND_HEAD = ["class", "views with a boundary", "one-sided views", "ASSD (um)", "HD95 (um, mean over views)", "boundary F",
+            "tolerance (um)"]
+
+
+def _roc_rows(roc):
+    rows = []
+    for c, r in ((roc or {}).get("per_class") or {}).items():
+        k = r.get("ci", {})
+        name = c + (" (below minimum)" if r.get("below_minimum") else "")
+        rows.append([name, fmt(r["prevalence"], 4), f"{r['n_pos']} / {r['n_neg']}", ci(k.get("pr_auc")), fmt(r["pr_auc_floor"], 4),
+                     ci(k.get("roc_auc")), ci(k.get("pauc_std")), fmt(r["fpr_max"], 4)])
+    return rows
+
+
+ROC_HEAD = ["class", "prevalence", "positive / negative voxels", "PR-AUC", "PR-AUC floor", "ROC-AUC (chance 0.5)",
+            "partial ROC-AUC, standardized (chance 0.5)", "up to FPR (false positives = positives)"]
 
 
 def _strata_html(st):
@@ -531,6 +646,15 @@ def _fp_text(fp):
         return "-"
     return (f"{fmt(fp['foreground_fp_rate'], 4)} of {fp['background_voxels']} background voxels; "
             f"{fp['views_with_fp']} of {fp['n_views']} views with any")
+
+
+def _shape_text(v):
+    """Detection and boundary point estimates of one stratum, as one cell of text."""
+    parts = [f"{c}: F1 {fmt(d.get('f1'))}, AP_DSB {fmt(_ap(d))}, splits {d.get('splits')}, merges {d.get('merges')}"
+             for c, d in (v.get("detection") or {}).items()]
+    parts += [f"{c}: ASSD {fmt(b.get('assd_um'), 1)} um, HD95 {fmt(b.get('hd95_um'), 1)} um, BF {fmt(b.get('bf'))}"
+              for c, b in (v.get("boundary") or {}).items() if b.get("n_used")]
+    return "; ".join(parts) or "-"
 
 
 def _positives_text(pos):
@@ -556,7 +680,8 @@ def _accuracy_html(acc):
             out.append(f"<p>Not run: {_e(s['reason'])}</p>")
             continue
         r, c = s["report"], s["ci"]["metrics"]
-        unit = f"CI over {s['n_clusters']} {_e(s['ci_unit'])}{'s' if s['n_clusters'] != 1 else ''}" if s.get("ci_unit") else "no CI"
+        n_u = f"{s['n_clusters']} {_e(s['ci_unit'])}{'s' if s['n_clusters'] != 1 else ''}"
+        unit = "no CI" if not s.get("ci_unit") else (f"no CI ({n_u})" if s["ci"].get("ci_withheld") else f"CI over {n_u}")
         out.append(f"<p>{s['n_items']} views, {s['n_voxels']} evaluated voxels, {unit}"
                    f"{'. ' + _e(s['ci_note']) if s.get('ci_note') else ''}. Positives: {_e(_positives_text(s.get('positives')))}.</p>")
         rows = []
@@ -565,6 +690,9 @@ def _accuracy_html(acc):
                      ["macro-F1", ci(c["macro_f1"]), "-"], ["MCC", ci(c["mcc"]), "0"]]
             if "macro_pr_auc" in c:
                 rows.append(["macro PR-AUC (CI from binned scores)", ci(c["macro_pr_auc"]), fmt(r.get("macro_pr_auc_floor"))])
+            if "macro_roc_auc" in c:
+                rows.append(["macro ROC-AUC (CI from binned scores; ignores prevalence, read with PR-AUC)",
+                             ci(c["macro_roc_auc"]), "0.5"])
             rows.append(["accuracy", fmt(r["accuracy"]), fmt(r["majority_accuracy"])])
         else:
             out.append(f"<div class='callout'>{_e(s.get('summary_note'))}.</div>")
@@ -576,6 +704,15 @@ def _accuracy_html(acc):
             out.append(f"<p class='note'>False positives: {_e(_fp_text(s['false_positives']))}; predicted foreground "
                        f"fraction {fmt(s['false_positives']['predicted_foreground_fraction'], 4)}.</p>")
         out.append(_report_table(r))
+        if s.get("roc"):
+            out.append("<h4>ROC-AUC next to PR-AUC</h4><p class='note'>" + _e(s["roc"]["note"]) + "</p>"
+                       + _table(ROC_HEAD, _roc_rows(s["roc"])))
+        if s.get("detection"):
+            out.append("<h4>Instance detection</h4><p class='note'>" + _e(DET_NOTE) + "</p>"
+                       + _table(_det_head(s["detection"]), _detection_rows(s["detection"])))
+        if s.get("boundary"):
+            out.append("<h4>Boundary error</h4><p class='note'>" + _e(BND_NOTE) + "</p>"
+                       + _table(BND_HEAD, _boundary_rows(s["boundary"])))
         if s.get("per_class_overlap"):
             out.append(_table(["class", "IoU", "MCC (one vs rest)"], [[c, fmt(o["iou"]), fmt(o["mcc_one_vs_rest"])]
                                                                       for c, o in s["per_class_overlap"].items()]))
@@ -601,10 +738,10 @@ def _accuracy_html(acc):
                 ok = v.get("summary", "ok") == "ok"
                 rows.append([k, v["n_items"], v["n_voxels"], v.get("summary", "ok"), fmt(v.get("balanced_accuracy")) if ok else "-",
                              fmt(v.get("macro_f1")) if ok else "-", fmt(v.get("mcc")) if ok else "-",
-                             _positives_text(v.get("positives")), _fp_text(v.get("false_positives"))])
+                             _positives_text(v.get("positives")), _fp_text(v.get("false_positives")), _shape_text(v)])
             out.append("<details><summary>per stratum</summary>" + _table(
                 ["stratum", "views", "voxels", "summary", "balanced accuracy", "macro-F1", "MCC", "positives",
-                 "foreground FP on background"], rows) + "</details>")
+                 "foreground FP on background", "detection / boundary"], rows) + "</details>")
     return "".join(out)
 
 
