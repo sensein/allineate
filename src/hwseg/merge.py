@@ -14,7 +14,12 @@ must reproduce the same rules.
   one-to-one assignment (:func:`match_two`, Hungarian) for two authors, clusters that never hold two objects of one
   author for more.
 * :func:`merge_documents` builds the merged document (8.2) with the label sets ``<task>__<author>`` and
-  ``<task>__candidate``; :func:`accept` adds the accepted ``<task>`` set from a reviewer's decisions (7.2).
+  ``<task>__candidate`` (whole names at most :data:`hwseg.labels.SET_NAME_MAX` characters); :func:`accept` adds the
+  accepted ``<task>`` set from a reviewer's decisions (7.2), atomically. Display names go to ``params.identity``
+  (:data:`IDENTITY`), the one field a save without names removes.
+* :func:`gold_problems` and :func:`gold_labels` are the gold gate (9.7, M6): manifest entry and content hash, an
+  independent listed reviewer, a signed acceptance. Signature verification (M5) is not implemented, so the gate
+  refuses every document until a verifier exists; local review uses the accepted set without it.
 * :func:`crop_to_view` copies a document onto a snapshot-bank view's grid (9.1).
 
 Every default (``ignore`` veto, strict majority, two votes minimum, IoU 0.5, point radius) is a field of
@@ -43,6 +48,7 @@ origin_um + (i + 1) * voxel_size_um)``, as in the evaluation harness. A point be
 from __future__ import annotations
 
 import copy
+import dataclasses
 import datetime as _dt
 import hashlib
 import math
@@ -56,10 +62,13 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment
 
 from hwseg.labels import (
+    ACCEPTED,
     BACKGROUND,
     CLASS_BY_ID,
     CLASS_BY_NAME,
     IGNORE,
+    MERGE_SET_SEP,
+    SET_NAME_MAX,
     TASKS,
     UNKNOWN,
     Annotation,
@@ -73,17 +82,25 @@ from hwseg.labels import (
     annotation_mask,
     canonical_json,
     class_id,
+    evaluation_labels,
+    is_accepted_consensus,
     validate,
     validate_deep,
 )
 
-SEP = "__"  # label set names: <task>__<author>, <task>__candidate; the accepted set is <task>
+SEP = MERGE_SET_SEP  # label set names: <task>__<author>, <task>__candidate; the accepted set is <task>
 CANDIDATE = "candidate"
 RULE = "majority"
 SEMANTIC_TASKS = ("layers", "regions", "tissue")  # fine to coarse
 OBJECT_KINDS = ("mask", "box", "point", "polyline")
 DEFAULT_CHUNKS = (32, 128, 128)
 REVIEW_TOOL = "allineate.review"
+# Provenance params key that holds names (issue #129): {"display_name": the author's self-asserted display name,
+# "annotator": the input record's own annotator when it differs from the author id}. Names live only here, so a save
+# without names (the project file, docs/project/SCHEMA.md "Names") removes them by deleting this one key; the source
+# record's notes and other params are copied as they are.
+IDENTITY = "identity"
+ACCEPT_PARAM = "accept"  # params.accept of an acceptance record: the hash of the signed review.accept op (design 7.2)
 # Typical diameters for the default point radius (design 4.2: 0.5 x the diameter; nucleus 10 um, so 5 um). Classes not
 # listed here need an explicit MergeParams.point_radius_um.
 TYPICAL_DIAMETER_UM = {"nucleus_soma": 10.0}
@@ -211,7 +228,16 @@ def _fraction(x) -> Fraction:
 
 
 def author_set_name(task: str, author: str) -> str:
-    return f"{task}{SEP}{author}"
+    """``<task>__<author>``. The whole name must fit :data:`hwseg.labels.SET_NAME_MAX` (64 characters, the limit of the
+    label schema and of both project readers, issue #130), so an author id of task ``t`` has at most
+    ``64 - len(t) - 2`` characters (55 for ``regions``)."""
+    name = f"{task}{SEP}{author}"
+    if len(name) > SET_NAME_MAX:
+        raise MergeError(f"an author id of {len(author)} characters makes the label set name {task}{SEP}<author> "
+                         f"{len(name)} characters long; label set names have at most {SET_NAME_MAX} (label schema and "
+                         f"project files), so author ids of task {task} have at most "
+                         f"{SET_NAME_MAX - len(task) - len(SEP)} characters")
+    return name
 
 
 def candidate_set_name(task: str) -> str:
@@ -1074,9 +1100,9 @@ def replay_strokes(strokes: Iterable[Stroke], volume: VolumeRef, *, date: str | 
 @dataclass
 class AuthorInput:
     """One author layer: ``author`` (pseudonymous user id; part of label set names), the author's ``doc``, an optional
-    self-asserted display ``name`` (provenance ``notes``), ``params`` copied into the author's provenance records (for
-    example ``log``, ``head``, ``key``, ``sig``), and ``sets`` (task -> set name) when the document has several label
-    sets of one task."""
+    self-asserted display ``name`` (provenance ``params.identity.display_name``, see :data:`IDENTITY`), ``params`` copied
+    into the author's provenance records (for example ``log``, ``head``, ``key``, ``sig``), and ``sets`` (task -> set
+    name) when the document has several label sets of one task."""
 
     author: str
     doc: LabelDocument
@@ -1195,9 +1221,10 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
     """Merge author layers into one label document (design 8.2).
 
     * ``<task>__<author>``: each author's label sets, on the common grid (:func:`common_grid`, or ``grid``), with their
-      provenance records copied (human records get ``annotator=<author>``, ``notes`` = display name, and ``params``
-      from :class:`AuthorInput` plus the input's ``level`` and ``doc_id``). Annotations are copied with the id
-      ``<author>/<id>``, their own provenance and label set links.
+      provenance records copied (human records get ``annotator=<author>`` and ``params.identity`` with the display
+      name and the record's own annotator when it differs, :data:`IDENTITY`; every record gets ``params`` from
+      :class:`AuthorInput` plus the input's ``level`` and ``doc_id``; ``notes`` stay the record's own). Annotations
+      are copied with the id ``<author>/<id>``, their own provenance and label set links.
     * ``<task>__candidate`` for semantic tasks: :func:`vote` over the authors' sets (weak-source voxels abstain), with a
       ``consensus`` record (``annotator=merged_by``, ``derived_from`` = the authors' records, ``params`` = status,
       rule, threshold, min_votes, ignore_policy, inputs). Coarser tasks that no author labeled are derived (3.3) and
@@ -1221,6 +1248,9 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
     task_filter = None if tasks is None else set(tasks)
     if task_filter is not None and task_filter - set(TASKS):
         raise MergeError(f"unknown tasks {sorted(task_filter - set(TASKS))}")
+    for a in inputs:  # every <task>__<author> name fits the set-name limit, checked before anything is built (#130)
+        for task in _task_sets(a, a.doc, task_filter):
+            author_set_name(task, a.author)
     date = date or _today()
     vols = [a.doc.volume for a in inputs]
     grid = grid or common_grid(vols)
@@ -1244,17 +1274,21 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
         pmap: dict[int, int] = {}
         for old in sorted(src.provenance):
             r = src.provenance[old]
-            prm = dict(r.params)
+            prm = copy.deepcopy(r.params)
             prm.update(copy.deepcopy(a.params))
             prm.update(level=a.doc.volume.level, doc_id=a.doc.doc_id)
             ann = r.annotator
             if r.source == "human":
+                ident = dict(prm.get(IDENTITY) or {})  # an input that is itself a merge keeps what it recorded
                 if ann not in (None, "", "anonymous", a.author):
-                    prm["exported_annotator"] = ann
+                    ident.setdefault("annotator", ann)  # the first name recorded for this record wins
+                if a.name:
+                    ident["display_name"] = a.name
+                if ident:
+                    prm[IDENTITY] = ident
                 ann = a.author
-            notes = a.name if (a.name and r.source == "human") else r.notes
             pmap[old] = _add_prov(doc, r.source, date=r.date, tool=r.tool, tool_version=r.tool_version,
-                                  annotator=ann, confidence=r.confidence, params=prm, notes=notes)
+                                  annotator=ann, confidence=r.confidence, params=prm, notes=r.notes)
             if r.is_weak:
                 weak_new.add(pmap[old])
         for old, new in pmap.items():
@@ -1498,7 +1532,15 @@ def accept(result: MergeResult, task: str, *, reviewer: str, decisions: Sequence
     candidate record), ``"chose"`` (``derived_from`` = the chosen author's records) and ``"redrawn"`` (``derived_from``
     = the reviewer's own ``human`` record). ``gold=True`` refuses a reviewer with an author layer in the view (any
     task); otherwise self-review is allowed and recorded. Undecided conflicts stay unlabeled (counted in the summary)
-    unless ``require_decided``, which refuses them. Returns a summary dict."""
+    unless ``require_decided``, which refuses them. Returns a summary dict.
+
+    Atomic (issue #127): the accepted set, its provenance records and its annotations are built on a staged copy of the
+    document's tables and published to ``result.doc`` only after every decision and the validation (structure and deep)
+    succeeded. A refused acceptance leaves the document as it was (same content hash, no ``<task>`` set), so a corrected
+    retry works.
+
+    A self-reviewed acceptance (``params.self_review``) is fine for local review and training targets, but never gold:
+    :func:`gold_problems` refuses it, with the other checks of the design's gold gate (M6)."""
     doc = result.doc
     if not reviewer:
         raise MergeError("accept: reviewer required")
@@ -1509,14 +1551,43 @@ def accept(result: MergeResult, task: str, *, reviewer: str, decisions: Sequence
         raise MergeError(f"accept: reviewer {reviewer!r} has an author layer in this view; "
                          "gold views need a third person")
     date = date or _today()
-    base = {"status": "accepted", "self_review": self_review}
+    base = {"status": ACCEPTED, "self_review": self_review}
     if accept_hash is not None:
-        base["accept"] = accept_hash
+        base[ACCEPT_PARAM] = accept_hash
     if task in result.candidate_prov:
-        return _accept_semantic(result, task, reviewer, list(decisions), base, require_decided, date)
-    if task in result.clusters:
-        return _accept_objects(result, task, reviewer, list(decisions), base, require_decided, date)
-    raise MergeError(f"accept: no candidate for task {task!r}")
+        run = _accept_semantic
+    elif task in result.clusters:
+        run = _accept_objects
+    else:
+        raise MergeError(f"accept: no candidate for task {task!r}")
+    staged = _staged(doc)
+    summary = run(dataclasses.replace(result, doc=staged), task, reviewer, list(decisions), base, require_decided, date)
+    errs = validate(staged.to_dict()) + validate_deep(staged)
+    if errs:
+        raise SchemaError(errs)
+    _publish(staged, doc)
+    return summary
+
+
+_TABLES = ("label_sets", "provenance", "annotations")
+
+
+def _staged(doc: LabelDocument) -> LabelDocument:
+    """A copy of ``doc`` with its own label set, provenance and annotation tables (the records and arrays in them are
+    shared, and an acceptance only adds entries): what :func:`accept` builds on before it publishes."""
+    out = copy.copy(doc)
+    for t in _TABLES:
+        setattr(out, t, dict(getattr(doc, t)))
+    return out
+
+
+def _publish(staged: LabelDocument, doc: LabelDocument) -> None:
+    """Add the entries ``staged`` has and ``doc`` has not to ``doc``, in their order."""
+    for t in _TABLES:
+        old = getattr(doc, t)
+        for k, v in getattr(staged, t).items():
+            if k not in old:
+                old[k] = v
 
 
 class _Records:
@@ -1620,9 +1691,6 @@ def _accept_semantic(result, task, reviewer, decisions, base, require_decided, d
         for v, n in zip(*np.unique(ch[ch > 0], return_counts=True)):
             meth = doc.provenance[int(v)].params.get("method", "redrawn")
             methods[meth] = methods.get(meth, 0) + int(n)
-    errs = validate_deep(doc)
-    if errs:
-        raise SchemaError(errs)
     return {"task": task, "set": task, "reviewer": reviewer, "self_review": base["self_review"],
             "accept": base.get("accept"), "decisions": len(decisions), "undecided_conflict_voxels": undecided,
             "voxels_by_method": dict(sorted(methods.items()))}
@@ -1690,12 +1758,123 @@ def _accept_objects(result, task, reviewer, decisions, base, require_decided, da
             doc.add_annotation("polyline", cls, pid, g, ann_id=aid, label_set=task)
     if require_decided and undecided:
         raise MergeError(f"accept: {undecided} clusters of {task} are undecided")
-    errs = validate_deep(doc)
-    if errs:
-        raise SchemaError(errs)
     return {"task": task, "set": task, "reviewer": reviewer, "self_review": base["self_review"],
             "accept": base.get("accept"), "decisions": len(decisions), "undecided_clusters": undecided,
             "objects_by_method": counts, "overlap_voxels": overlap}
+
+
+# ----------------------------------------------------------------------------------------- gold eligibility (9, M6)
+
+
+class GoldError(MergeError):
+    """A document whose accepted set may not enter the gold set; ``problems`` lists every reason."""
+
+    def __init__(self, problems: list[str]):
+        self.problems = list(problems)
+        super().__init__("not gold-eligible: " + "; ".join(self.problems))
+
+
+def _accept_op_hash(op: Mapping) -> str:
+    return hashlib.sha256(canonical_json(dict(op)).encode()).hexdigest()
+
+
+def _set_prov_ids(doc: LabelDocument, task: str) -> set[int]:
+    """Provenance ids behind the accepted set ``task``: its voxels (semantic) or instances, and its annotations."""
+    ls = doc.label_sets[task]
+    ids: set[int] = set()
+    if ls.kind == "semantic":
+        for ch in ls.prov.data.values():
+            ids.update(np.unique(ch).tolist())
+    else:
+        ids.update(int(r["prov"]) for r in ls.instances.values())
+    ids.update(a.prov for a in doc.annotations.values() if a.label_set == task)
+    return ids - {0}
+
+
+def gold_problems(doc: LabelDocument, task: str, *, manifest: Mapping, accept_op: Mapping | None = None,
+                  verify_signature=None) -> list[str]:
+    """Why the accepted ``task`` set of a merged ``doc`` may not enter the gold set; an empty list means it may.
+
+    Local review and training use the accepted set as it is (:func:`hwseg.labels.evaluation_labels`, also with a
+    self-reviewed acceptance). The gold set needs more (design #25, sections 7.1, 8.3 check 5 and 9.7; step M6):
+
+    1. **Manifest entry**: ``manifest["entries"]`` has an entry with this ``doc_id`` and ``task`` whose
+       ``content_hash`` is the document's (:meth:`~hwseg.labels.LabelDocument.content_hash`). A document changed after
+       it was listed is refused.
+    2. **Only accepted records**: the set ``task`` exists, and every voxel, instance and annotation in it comes from a
+       consensus record a reviewer accepted (``params.status == "accepted"``); strict evaluation passes.
+    3. **Independent, authorized reviewer**: the acceptance records name one reviewer, the entry's ``reviewer``, who is
+       in ``manifest["reviewers"]`` (``[{"id", "key"}]``), whose acceptance is not ``self_review``, and who has no
+       author layer (``<task>__<id>``) and no ``human`` record in the document other than their review records.
+    4. **Signed decision**: every acceptance record cites the entry's ``accept`` hash (``params.accept``);
+       ``accept_op`` is that ``review.accept`` op (SHA-256 of its canonical JSON equals the hash), names this ``task``
+       and the reviewer's ``key`` from the manifest; and ``verify_signature(accept_op)`` returns True.
+
+    Signature verification (ECDSA P-256 over the op, with the replay of the signed logs: design step M5) is not
+    implemented yet. Without ``verify_signature`` check 4 always fails, so **no merged document is gold-eligible
+    today**; the other checks run either way, so the reasons are complete. Who maintains the reviewers list is an open
+    decision (design section 11).
+    """
+    out: list[str] = []
+    entries = [e for e in (manifest.get("entries") or []) if e.get("doc_id") == doc.doc_id and e.get("task") == task]
+    entry = entries[0] if len(entries) == 1 else None
+    if entry is None:
+        out.append(f"the manifest has {len(entries)} entries for document {doc.doc_id!r} and task {task!r} "
+                   "(one required)")
+    elif entry.get("content_hash") != doc.content_hash():
+        out.append("the document's content hash differs from its manifest entry (changed after it was listed)")
+    if task not in doc.label_sets or SEP in task:
+        return out + [f"no accepted set {task!r} in the document"]
+    try:
+        evaluation_labels(doc, task, strict=True)
+    except SchemaError as e:
+        out.append(f"strict evaluation refuses the set: {e}")
+    recs = [doc.provenance[i] for i in sorted(_set_prov_ids(doc, task)) if i in doc.provenance]
+    acc = [r for r in recs if is_accepted_consensus(r)]
+    if len(acc) != len(recs):
+        out.append(f"{len(recs) - len(acc)} provenance records behind the set are not accepted consensus records")
+    reviewers = {r.annotator for r in acc}
+    if len(reviewers) != 1:
+        return out + [f"the acceptance records name {len(reviewers)} reviewers (one required)"]
+    reviewer = reviewers.pop()
+    listed = {str(r.get("id")): r for r in (manifest.get("reviewers") or []) if isinstance(r, Mapping)}
+    if entry is not None and entry.get("reviewer") != reviewer:
+        out.append(f"the manifest entry names reviewer {entry.get('reviewer')!r}, the acceptance {reviewer!r}")
+    if reviewer not in listed:
+        out.append(f"reviewer {reviewer!r} is not in the manifest's reviewers list")
+    if any(r.params.get("self_review", True) for r in acc):
+        out.append(f"self-review: reviewer {reviewer!r} accepted a view with their own author layer (fine for local "
+                   "review, never for gold)")
+    authors = {parse_set_name(n)[1] for n in doc.label_sets if SEP in n} - {CANDIDATE}
+    authors |= {p.annotator for p in doc.provenance.values() if p.source == "human" and p.tool != REVIEW_TOOL}
+    if reviewer in authors:
+        out.append(f"reviewer {reviewer!r} is also an author in this document (gold needs a third person)")
+    cited = {r.params.get(ACCEPT_PARAM) for r in acc}
+    want = entry.get("accept") if entry is not None else None
+    if cited != {want} or not want:
+        out.append("unsigned acceptance: the acceptance records do not all cite the manifest entry's review.accept "
+                   "hash")
+    elif accept_op is None or _accept_op_hash(accept_op) != want:
+        out.append("unsigned acceptance: no review.accept op with the cited hash")
+    elif accept_op.get("op") != "review.accept" or accept_op.get("task") != task or (
+            reviewer in listed and accept_op.get("key") != listed[reviewer].get("key")):
+        out.append("the review.accept op does not name this task and the reviewer's key from the manifest")
+    elif verify_signature is None:
+        out.append("unsigned acceptance: signature verification (design step M5) is not implemented yet, so no "
+                   "acceptance can be verified as signed")
+    elif not verify_signature(accept_op):
+        out.append("the review.accept op's signature does not verify")
+    return out
+
+
+def gold_labels(doc: LabelDocument, task: str, region=None, *, manifest: Mapping, accept_op: Mapping | None = None,
+                verify_signature=None) -> np.ndarray:
+    """The accepted ``task`` set as gold truth: :func:`gold_problems` must return nothing (else :class:`GoldError`),
+    then :func:`hwseg.labels.evaluation_labels` with ``strict=True``."""
+    problems = gold_problems(doc, task, manifest=manifest, accept_op=accept_op, verify_signature=verify_signature)
+    if problems:
+        raise GoldError(problems)
+    return evaluation_labels(doc, task, region, strict=True)
 
 
 # ----------------------------------------------------------------------------------------- crop to a bank view (9.1)
