@@ -17,6 +17,7 @@ import {
   createViewerCore, waitForViewer, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, sourceUrls as coreSourceUrls, sourceUrlsHave,
   segLayer as coreSegLayer, replaceLayers, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, CACHE_POLICY, Lru,
 } from './core.js';
+import { PYODIDE, runtimeUrl, sri } from './vendor/runtime.js';
 
 const LAYER = 'hwseg detections';
 const axisIdx = axisIndex;   // dimension order differs between the zarr state (t,z,y,x) and the virtual volume (x,y,z)
@@ -162,14 +163,17 @@ function setSegAlpha(a) {                                                      /
 // layer list: view, layout and display dimensions are never reset, and the mouse hover state cannot break on the new layers.
 function applyHwLayers(specs, rec) { core.setLayers((cur) => withExposure(replaceLayers(cur, (l) => isHwLayer(l.name), specs), rec)); }
 // ---- Python bridge: Pyodide runs inside this page; `ng` (demo/py/ng_prelude.py) reads the current view and writes back layers
-const PYO = 'https://cdn.jsdelivr.net/pyodide/v314.0.8/full/';
+// Pyodide is served by this site (issue #70): <site>/vendor/pyodide/<version>/ holds the files pinned in demo/vendor/runtime.js. The
+// script tag carries the pinned digest, and the lock file comes from that module, so each wheel is fetched with `integrity`.
+const PYO = runtimeUrl(PYODIDE);
 let pyP = null, pyCtx = null, pyCode = '', pyQ = Promise.resolve(), lastPyView = null;
 window.__hwNg.pendingPy = pyPending;
 function getPy() {
   return pyP ||= (async () => {
     say('python: loading Pyodide + numpy (first use, a few seconds)...');
-    await new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = PYO + 'pyodide.js'; sc.onload = res; sc.onerror = () => rej(new Error('could not load Pyodide from the CDN')); document.head.append(sc); });
-    const py = await window.loadPyodide({ indexURL: PYO }); await py.loadPackage('numpy');
+    await new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = PYO + 'pyodide.js'; sc.integrity = sri(PYODIDE.files['pyodide.js'][1]);
+      sc.onload = res; sc.onerror = () => rej(new Error('could not load Pyodide (' + PYO + 'pyodide.js missing or not the pinned file)')); document.head.append(sc); });
+    const py = await window.loadPyodide({ indexURL: PYO, lockFileContents: JSON.stringify(PYODIDE.lock), packageBaseUrl: PYO }); await py.loadPackage('numpy');
     py.setStdout({ batched: (t) => { window.__hwNg.pyOut = (window.__hwNg.pyOut || '') + t + '\n'; say('python: ' + t); } });
     py.setStderr({ batched: (t) => { window.__hwNg.pyOut = (window.__hwNg.pyOut || '') + t + '\n'; } });
     py.runPython(await (await fetch(HERE('py/ng_prelude.py'))).text());
