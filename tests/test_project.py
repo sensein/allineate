@@ -297,6 +297,8 @@ def test_set_names_at_the_limit_round_trip_and_one_more_character_is_refused():
     tissue = L.LabelDocument.from_dict(LABELS).label_sets["tissue"].labels.get()
     for n in LONGEST:
         assert np.array_equal(ts.labels["trace"].label_sets[n].labels.get(), tissue)
+    empty = ts.label_json["trace"]["label_sets"]["regions__candidate"]  # a set without chunks (all conflicts)
+    assert empty["labels"]["data"] == {} and empty["labels"]["encoding"] == "zlib+base64"
     why = r"invalid name \(letters, digits, '_' and '-', 1 to 64 characters; this one has 65\)"
     with pytest.raises(P.ProjectError, match=why):
         project_bytes(labels={"trace": with_sets([OVER])})

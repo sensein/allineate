@@ -809,6 +809,15 @@ function keptIdentifiers(doc) {
   if (signed) out.push(`signing keys and signatures (${s(signed, "provenance record")})`);
   return out;
 }
+function* labelArrays(tree) {
+  const sets = member(tree, "label_sets");
+  if (sets?.t !== "obj") return;
+  for (const [, s] of sets.e)
+    for (const an of ["labels", "prov"]) {
+      const a = member(s, an);
+      if (a?.t === "obj") yield a;
+    }
+}
 function* chunkRecords(tree) {
   const sets = member(tree, "label_sets");
   if (sets?.t !== "obj") return;
@@ -915,8 +924,8 @@ async function buildProject(input) {
       entries.push({ name: file, data: base64Decode(strOf(member(rec, "data"))) });
       const data = member(a, "data");
       data.e[data.e.findIndex(([kk]) => kk === k)] = [k, toJsonNode({ file, sha256: strOf(member(rec, "sha256")) })];
-      setMember(a, "encoding", { t: "str", v: "zlib" });
     }
+    for (const a of labelArrays(tree)) setMember(a, "encoding", { t: "str", v: "zlib" });
     const entry = `labels/${name}/document.json`;
     const out = stringifyJsonText(tree);
     entries.push({ name: entry, data: enc.encode(out) });
@@ -1123,9 +1132,9 @@ async function readProject(bytes, opts = {}) {
       if (await sha256Hex(rawChunk) !== sha) throw new ProjectError(`${file}: SHA-256 does not match (corrupt or edited)`);
       const data = member(a, "data");
       data.e[data.e.findIndex(([kk]) => kk === k)] = [k, toJsonNode({ data: base64Encode(z), sha256: sha })];
-      setMember(a, "encoding", { t: "str", v: "zlib+base64" });
       used.add(file);
     }
+    for (const a of labelArrays(tree)) setMember(a, "encoding", { t: "str", v: "zlib+base64" });
     const text = stringifyJsonText(tree);
     labels.push({ name: ref.name, doc: JSON.parse(text), text });
   }
