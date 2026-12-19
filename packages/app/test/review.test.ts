@@ -14,9 +14,13 @@ import {
   markNotApproved,
   pythonCodeOf,
   scanCode,
+  scopeCovers,
+  scopeOf,
+  describeScope,
   scanWarnings,
   sha256Hex,
   splitPythonLines,
+  type DataScope,
   type FrameLike,
 } from '../src/index.js';
 
@@ -155,38 +159,157 @@ describe('linePieces', () => {
 });
 
 describe('ApprovalRecord', () => {
-  it('keys decisions by the hash of the code, not by the layer id', () => {
+  const A = '1764d98c-6cdf-43f1-b2bc-382354e32f0b';
+  const B = '0b7a3c2e-5f6d-4e8a-9b1c-2d3e4f5a6b7c';
+  /** a data scope as scopeOf reads it from a Python layer's view */
+  const sc = (over: Partial<DataScope> = {}): DataScope => ({
+    ids: [A],
+    virtual: false,
+    seams: false,
+    level: 2,
+    box: [100, 300, 1000, 1400],
+    z: [20, 29],
+    ...over,
+  });
+  it('keys decisions by the hash of the code and the data it reads, not by the layer id', () => {
     const r = new ApprovalRecord();
     const code = 'print(1)\n';
-    expect(r.note('id-a', 'py: a', code)).toEqual({ sha256: nodeSha(code), decision: 'pending', added: true });
+    const a = r.note('id-a', 'py: a', code, sc());
+    expect(a).toMatchObject({ sha256: nodeSha(code), decision: 'pending', added: true });
+    expect(a.key.startsWith(nodeSha(code) + ':')).toBe(true);
     expect(r.has('id-a') && !r.has('id-b')).toBe(true);
-    expect(r.note('id-a', 'py: a', code).added).toBe(false);
-    expect(r.note('id-b', 'py: b', code)).toMatchObject({ decision: 'pending', added: true }); // another encoding of the same code
-    expect(r.note('id-c', 'py: c', 'print(2)\n').decision).toBe('pending');
+    expect(r.note('id-a', 'py: a', code, sc()).added).toBe(false);
+    expect(r.note('id-b', 'py: b', code, sc())).toMatchObject({ key: a.key, decision: 'pending', added: true }); // another encoding, the same data
+    expect(r.note('id-c', 'py: c', 'print(2)\n', sc()).decision).toBe('pending');
     expect(r.items('pending')).toHaveLength(2);
     expect(r.items()[0]!.layers.map((l) => l.name)).toEqual(['py: a', 'py: b']);
-    expect(r.allowed('id-a', code)).toBe(false);
-    const regen = r.approve([nodeSha(code)]);
+    expect(r.items()[0]!.scope).toEqual(sc());
+    expect(r.allowed('id-a', code, sc())).toBe(false);
+    const regen = r.approve([a.key]);
     expect(regen.map((l) => l.id)).toEqual(['id-a', 'id-b']);
-    expect(r.allowed('id-a', code) && r.allowed('id-b', code)).toBe(true);
-    expect(r.allowed('id-new', code)).toBe(true); // same code, same page load: not asked again
+    expect(r.allowed('id-a', code, sc()) && r.allowed('id-b', code, sc())).toBe(true);
+    expect(r.allowed('id-new', code, sc())).toBe(true); // same code, same data, same page load: not asked again
+    expect(r.allowed('id-part', code, sc({ box: [150, 250, 1100, 1300], z: [22, 25] }))).toBe(true); // part of that data
     expect(r.has('id-new')).toBe(false); // checking does not note it
-    expect(r.allowed('id-c', 'print(2)\n')).toBe(false);
+    expect(r.allowed('id-c', 'print(2)\n', sc())).toBe(false);
     expect(r.items().map((i) => i.decision)).toEqual(['pending', 'approved']);
   });
-  it('remembers a decline for the page load, and a later approval replaces it', () => {
+  it('asks again for the same code on another volume, or on more data (review of PR #87)', () => {
+    // the review's case: two layers with byte-identical Python and different source volumes or bounds; approve the first,
+    // then request the second in the same page load
     const r = new ApprovalRecord();
-    r.note('x', 'py: x', 'boom()\n');
-    const h = nodeSha('boom()\n');
-    expect(r.decline([h]).map((l) => l.name)).toEqual(['py: x']);
-    expect(r.note('y', 'py: y', 'boom()\n')).toMatchObject({ decision: 'declined', added: true });
-    expect(r.allowed('y', 'boom()\n')).toBe(false);
-    expect(r.decision(h)).toBe('declined');
+    const code = 'v = await ng.read()\n';
+    const first = r.note('id-1', 'py: first', code, sc());
+    r.approve([first.key]);
+    const more: [string, DataScope][] = [
+      ['another volume', sc({ ids: [B] })],
+      ['the same volume stitched into a slab', sc({ virtual: true })],
+      ['two strips', sc({ ids: [A, B] })],
+      ['another level', sc({ level: 1 })],
+      ['a box larger by one voxel', sc({ box: [100, 301, 1000, 1400] })],
+      ['a box moved', sc({ box: [99, 299, 1000, 1400] })],
+      ['one more plane', sc({ z: [19, 29] })],
+    ];
+    for (const [what, s] of more) {
+      expect(r.allowed(`id-${what}`, code, s), what).toBe(false);
+      const n = r.note(`id-${what}`, `py: ${what}`, code, s);
+      expect(n.decision, what).toBe('pending');
+      expect(n.key, what).not.toBe(first.key);
+    }
+    const pending = r.items('pending');
+    expect(pending).toHaveLength(more.length);
+    expect(pending.every((i) => i.sha256 === nodeSha(code))).toBe(true);
+    expect(pending.map((i) => i.scope)).toEqual(more.map(([, s]) => s));
+    // approving one of them covers that data only
+    r.approve([pending[0]!.key]);
+    expect(r.allowed('id-x', code, sc({ ids: [B] }))).toBe(true);
+    expect(r.allowed('id-y', code, sc({ ids: [B], level: 1 }))).toBe(false);
+    // a reload (a new page load) starts with nothing approved
+    expect(new ApprovalRecord().allowed('id-1', code, sc())).toBe(false);
+  });
+  it('puts a layer inside a known scope under that item, and keys a layer without a readable view by its own id', () => {
+    const r = new ApprovalRecord();
+    const code = 'print(3)\n';
+    const wide = r.note('w', 'py: wide', code, sc());
+    expect(r.note('n', 'py: narrow', code, sc({ box: [120, 200, 1000, 1100] })).key).toBe(wide.key);
+    expect(r.keyFor('n2', code, sc({ z: [21, 22] }))).toBe(wide.key);
+    const lone = r.note('x', 'py: x', code, null);
+    const lone2 = r.note('y', 'py: y', code, null);
+    expect(lone.key).not.toBe(lone2.key);
+    expect(lone.key).not.toBe(wide.key);
+    r.approve([lone.key, wide.key]);
+    expect(r.allowed('x', code, null)).toBe(true);
+    expect(r.allowed('y', code, null)).toBe(false); // an approval without a scope holds for its own layer only
+    expect(r.allowed('z', code, null)).toBe(false);
+    expect(r.decisionFor('y', code, null)).toBe('pending');
+    expect(r.decisionFor('n', code, sc({ box: [120, 200, 1000, 1100] }))).toBe('approved');
+  });
+  it('remembers a decline for the page load, also for the same code on other data, and a later approval replaces it', () => {
+    const r = new ApprovalRecord();
+    const x = r.note('x', 'py: x', 'boom()\n', sc());
+    expect(r.decline([x.key]).map((l) => l.name)).toEqual(['py: x']);
+    expect(r.note('y', 'py: y', 'boom()\n', sc())).toMatchObject({ key: x.key, decision: 'declined', added: true });
+    expect(r.note('z', 'py: z', 'boom()\n', sc({ ids: [B] }))).toMatchObject({ decision: 'declined', added: true }); // declined code: not asked again
+    expect(r.allowed('y', 'boom()\n', sc())).toBe(false);
+    expect(r.decision(x.key)).toBe('declined');
     expect(r.items('pending')).toEqual([]);
-    expect(r.approve([h]).map((l) => l.id)).toEqual(['x', 'y']);
-    expect(r.allowed('x', 'boom()\n')).toBe(true);
+    expect(r.approve([x.key]).map((l) => l.id)).toEqual(['x', 'y']);
+    expect(r.allowed('x', 'boom()\n', sc())).toBe(true);
+    expect(r.allowed('z', 'boom()\n', sc({ ids: [B] }))).toBe(false); // its own decision stays until the person changes it
     expect(r.decision('0'.repeat(64))).toBeNull();
     expect(r.approve(['0'.repeat(64)])).toEqual([]);
+  });
+});
+
+describe('scopeOf / scopeCovers / describeScope', () => {
+  const src = { ids: ['1764d98c-6cdf-43f1-b2bc-382354e32f0b'], virtual: false, seams: false };
+  const view = { level: 2, box: [94, 418, 5799, 6611], zA: 21, zB: 30, zl: 25, src, umPerPx: 4 };
+  it('reads the data a Python layer asks for from its saved view', () => {
+    expect(scopeOf({ kind: 'py', name: 'n', code: 'x', view })).toEqual({
+      ids: ['1764d98c-6cdf-43f1-b2bc-382354e32f0b'],
+      virtual: false,
+      seams: false,
+      level: 2,
+      box: [94, 418, 5799, 6611],
+      z: [21, 30],
+    });
+    expect(scopeOf({ view: { ...view, src: { ids: ['a', 'b'], virtual: true, seams: true } } })).toMatchObject({
+      ids: ['a', 'b'],
+      virtual: true,
+      seams: true,
+    });
+  });
+  it('gives null for a view it cannot read as a scope', () => {
+    for (const v of [
+      undefined,
+      null,
+      'view',
+      { ...view, level: -1 },
+      { ...view, level: 1.5 },
+      { ...view, box: [1, 2, 3] },
+      { ...view, box: [5, 5, 0, 10] },
+      { ...view, box: [0, 10, 0, '10'] },
+      { ...view, zA: 3, zB: 3 },
+      { ...view, src: undefined },
+      { ...view, src: { ids: [] } },
+      { ...view, src: { ids: [7] } },
+    ])
+      expect(scopeOf({ kind: 'py', view: v })).toBeNull();
+    expect(scopeOf(null)).toBeNull();
+  });
+  it('covers a scope with the same source and level and the box and planes inside', () => {
+    const s = scopeOf({ view })!;
+    expect(scopeCovers(s, s)).toBe(true);
+    expect(scopeCovers(s, { ...s, box: [100, 400, 5800, 6600], z: [22, 29] })).toBe(true);
+    expect(scopeCovers({ ...s, box: [100, 400, 5800, 6600] }, s)).toBe(false);
+    expect(scopeCovers(s, { ...s, ids: ['other'] })).toBe(false);
+    expect(scopeCovers(s, { ...s, seams: true })).toBe(false);
+  });
+  it('says which data, in words, with ends included and the size', () => {
+    expect(describeScope(scopeOf({ view }))).toBe(
+      'Reads the volume 1764d98c-6cdf-43f1-b2bc-382354e32f0b, level 2: planes 21–29, y 94–417, x 5799–6610 (9 × 324 × 812 voxels)',
+    );
+    expect(describeScope(null)).toMatch(/covers this layer only/);
   });
 });
 
@@ -217,8 +340,8 @@ describe('pythonCodeOf', () => {
 });
 
 describe('arrivedSince', () => {
-  const e = (sha256: string, decision: 'pending' | 'approved' | 'declined' = 'pending') => ({ sha256, decision });
-  it('lists code that waits for a decision and was not shown (what the open panel announces but does not approve)', () => {
+  const e = (key: string, decision: 'pending' | 'approved' | 'declined' = 'pending') => ({ key, decision });
+  it('lists code (on its data) that waits for a decision and was not shown (what the open panel announces but does not approve)', () => {
     expect(arrivedSince([e('a'), e('b', 'declined')], [e('a'), e('b', 'declined'), e('c'), e('d', 'declined')])).toEqual([e('c')]);
     expect(arrivedSince([], [e('a', 'approved')])).toEqual([]);
     expect(arrivedSince([e('a')], [e('b'), e('a')])).toEqual([e('b')]);

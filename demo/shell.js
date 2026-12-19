@@ -212,21 +212,22 @@ setInterval(() => {                                                             
 
 // ---- Python the person did not type (issue #67): code that came with the view (a link's or a project file's Python layers, a project
 // file's editor code) never runs or enters the editor by itself. A banner says it is there; the review panel (demo/review.js) shows it
-// in full and the person runs it once, ignores it, or (editor code) puts it in the editor. Refused while the page is framed by another site.
+// in full with the data it reads, and the person allows it on that data until reload, ignores it, or (editor code) puts it in the editor.
+// Refused while the page is framed by another site.
 let viewSource = 'This view', keepUnapproved = false;
 const editorOffers = new Map();                                                   // sha256 -> { code, source, decision } offered for the Python editor
 const review = installReviewPanel({
   doc: document, barBefore: $('app'), source: () => viewSource, framedBy: () => foreignAncestors(window),
   entries: () => {
     const h = hook(); let items = []; try { items = h && h.pyReview ? h.pyReview() : []; } catch (e) { /* the frame is starting */ }
-    return [...items.map((it) => ({ sha256: it.sha256, code: it.code, decision: it.decision, kind: 'layers', layers: it.layers.map((l) => l.name) })),
-      ...[...editorOffers].map(([sha256, o]) => ({ sha256, code: o.code, decision: o.decision, kind: 'editor', layers: [] }))];
+    return [...items.map((it) => ({ key: it.key, sha256: it.sha256, code: it.code, scope: it.scope, decision: it.decision, kind: 'layers', layers: it.layers.map((l) => l.name) })),
+      ...[...editorOffers].map(([sha256, o]) => ({ key: sha256, sha256, code: o.code, decision: o.decision, kind: 'editor', layers: [] }))];
   },
-  run: async (hashes) => {
+  run: async (keys) => {
     const h = hook(); if (!h || !h.approvePyCode) return 0;
-    try { const n = await h.approvePyCode(hashes); banner.log(`Python approved for this page: regenerating ${n} layer(s)`); return n; } catch (e) { banner.log('Python not approved: ' + (e.message || e), 'error'); return 0; }
+    try { const n = await h.approvePyCode(keys); banner.log(`Python approved on its data until reload: regenerating ${n} layer(s)`); return n; } catch (e) { banner.log('Python not approved: ' + (e.message || e), 'error'); return 0; }
   },
-  ignore: (hashes) => { const h = hook(); const n = h && h.declinePyCode ? h.declinePyCode(hashes) : 0; banner.log(`Python not approved: ${n} layer(s) stay empty and are left out of copied links`); },
+  ignore: (keys) => { const h = hook(); const n = h && h.declinePyCode ? h.declinePyCode(keys) : 0; banner.log(`Python not approved: ${n} layer(s) stay empty and are left out of copied links`); },
   toEditor: (sha) => {
     const o = editorOffers.get(sha); if (!o || foreignAncestors(window).length) return;
     o.decision = 'approved'; $('pycode').value = o.code; $('pypanel').open = true;

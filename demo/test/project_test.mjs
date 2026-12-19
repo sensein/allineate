@@ -5,7 +5,7 @@
 // dimensions, layers and their run parameters) comes back; the traced labels and outlines are identical (counts, served
 // voxels, re-export); hierarchical regions are recomputed to the same labels; the Python layer and the editor code wait in the
 // review panel (issue #67: one banner, no native dialog; the volume answers 403, no Python output), the editor code is put in
-// the editor from the panel and never run, and "Run once" in the panel regenerates the same segmentation; a second save
+// the editor from the panel and never run, and the allow button in the panel regenerates the same segmentation; a second save
 // without code and names leaves them out. C loads the file rewritten with two label documents (the traced one named "mine",
 // and "second") and saves it again: both come back under their names, unchanged (#128). Env: SITE=<assembled tree>, SHOT_DIR, PORT.
 import { chromium } from 'playwright';
@@ -256,7 +256,7 @@ t0 = Date.now();
 const hregB = await probeSegPatient(fB, 'hregions');
 check('B: hierarchical regions are recomputed to the same labels', hregB.status === 200 && isDeepStrictEqual(hregB.hist, hregA.hist), `A ${JSON.stringify(hregA.hist)} | B ${JSON.stringify(hregB.hist)} (${secs(t0)}${hregB.retries ? `, asked ${hregB.retries + 1} times` : ''})`);
 if (pending.length) {
-  await B.page.click('#rv-bar-review');                                            // "Run once" in the review panel
+  await B.page.click('#rv-bar-review');                                            // "Allow on this data until reload" in the review panel
   await B.page.waitForFunction(() => document.getElementById('rv-dialog').open, null, { timeout: 10000 }).catch(() => null);
   await B.page.click('#rv-run');
   t0 = Date.now(); let again = null;
