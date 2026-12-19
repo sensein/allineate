@@ -1,0 +1,2703 @@
+diff --git a/src/hwseg/train/config.py b/src/hwseg/train/config.py
+index f4f2273..f8a3a84 100644
+--- a/src/hwseg/train/config.py
++++ b/src/hwseg/train/config.py
+@@ -23,6 +23,19 @@ MODEL_DEFAULTS: dict = {
+                "strides": [],                 # []: nnU-Net pooling plan from data.patch (hwseg.train.model.pool_plan)
+                "norm": "instance"},           # instance | batch (keeps the absolute input level; model.norm_layer)
+ }
++# Issue #13: model.arch picks the network of model.name unet3d: unet (#12's U-Net, C2), multilevel (candidate (a), with
++# model.context) or transformer (candidate (b), with model.transformer); hwseg.train.model.unet3d. The three keys enter
++# COMPAT_DEFAULTS at these defaults, so every config written before them keeps its hash and run directory.
++ARCH_DEFAULTS: dict = {
++    "arch": "unet",
++    "context": {"width": 8, "strides": [[2, 2, 2], [1, 2, 2], [1, 2, 2]], "channels": 16,
++                "offset": 2,                  # the context is the view this many levels coarser (same center and shape)
++                "dropout": 0.2},              # training: share of samples whose context the dataset drops
++    "transformer": {"blocks": [2, 2, 2], "heads": [2, 4, 8], "reduction": [[1, 4, 4], [1, 2, 2], [1, 1, 1]],
++                    "mlp_ratio": 4},
++}
++ARCHS = ("unet", "multilevel", "transformer")
++MODEL_DEFAULTS["unet3d"].update(copy.deepcopy(ARCH_DEFAULTS))
+ 
+ DEFAULTS: dict = {
+     "seed": 0,
+@@ -57,6 +70,11 @@ DEFAULTS: dict = {
+         "intensity_units": "normalized",      # units of intensity augmentation parameters: normalized | log (log(I+1),
+                                               # converted per acquisition by its robust scale; needs norm=acquisition)
+         "target_cache": 128,                  # views whose targets each worker keeps; -1: all, computed before the workers fork
++        # label-efficiency runs (issue #14): the training rows that keep their labels (hwseg.train.datasets.label_subset)
++        "label_subset": {"fraction": 1.0,     # share of the (filtered) training views, a seeded random draw, nested
++                         "seed": 0,
++                         "stains": [],        # empty: all; else only these stains keep labels
++                         "levels": []},       # empty: all; else only these levels keep labels
+     },
+     "augment": [],                            # list of {name, p, ...params}; see hwseg.train.augment.AUGMENTATIONS
+     "model": {"name": "tiny3d", **MODEL_DEFAULTS["tiny3d"]},
+@@ -77,6 +95,22 @@ DEFAULTS: dict = {
+         "max_eval_rows": 0,                   # 0: every held-out row
+         "stop_after_steps": 0,                # testing aid: request a stop (as on preemption) after N steps
+     },
++    # self-supervised pretraining of the unet3d body (issue #14, hwseg.train.ssl); needs data.task=none, no dense
++    "ssl": {"enabled": False,
++            "mask_ratio": 0.6,                # share of mask blocks hidden in each patch
++            "mask_patch": [4, 8, 8],          # z, y, x voxels per mask block
++            "mask_value": 0.0,                # hidden voxels are set to this (normalized units)
++            "norm_target": True,              # standardize each crop's target (instance norm hides offset and scale)
++            "input_only": ["noise"],          # augmentations from the first of these on change the input, not the target
++            "recon_weight": 1.0,              # hidden-voxel reconstruction (MSE)
++            "visible_weight": 0.0,            # reconstruction of the visible voxels
++            "contrast_weight": 0.0,           # > 0: cross-scale pairs (same center, adjacent levels) and InfoNCE
++            "temperature": 0.1,
++            "proj_dim": 128},
++    # initialize a unet3d body from a checkpoint (an SSL run's or a supervised run's); the task heads start fresh
++    "init": {"checkpoint": "",                # path; <run>/<file> enters the hash (init_identity), its sha256 the run identity
++             "parts": ["enc", "dec"],         # enc: encoder stages (+ FiLM); dec: decoder and up-convolutions
++             "freeze": []},                   # parts kept fixed during training (loaded or, without checkpoint, random)
+     "run": {"root": "${HWSEG_WORK}/runs", "name": "run", "id": ""},   # run dir = root/name-<id or config hash[:10]>
+     "tracking": {"wandb": False, "mlflow": False, "project": "hwseg", "gpu_poll_s": 5.0},
+ }
+@@ -95,9 +129,12 @@ UNHASHED_KEYS = {"data": ("bank_dir", "manifest", "splits", "sha256sums", "asset
+ COMPAT_DEFAULTS = {"data": {"dense": [], "norm": "view", "nuclei_stains": ["YO", "NN"], "nuclei_max_voxel_um": 5.25,
+                             "tissue_sigma_um": 50.0, "nuclei_rule": {}},
+                    "loss": {"head_weights": {}, "dice": True, "source_weights": {}}}
++COMPAT_DEFAULTS["data"]["label_subset"] = DEFAULTS["data"]["label_subset"]        # issue #14
++OPTIONAL_SECTIONS = ("ssl", "init")           # issue #14: left out of the hash at their defaults, as COMPAT_DEFAULTS
+ UNHASHED_KEYS["data"] = (*UNHASHED_KEYS["data"], "target_cache")
+ COMPAT_DEFAULTS["data"]["intensity_units"] = "normalized"           # review of PR #47 (issue #12)
+ COMPAT_DEFAULTS["model"] = {"norm": "instance"}
++COMPAT_DEFAULTS["model"].update(copy.deepcopy(ARCH_DEFAULTS))        # issue #13
+ DENSE = ("tissue", "nuclei")
+ FREE_DICTS = {"loss.head_weights", "loss.source_weights", "data.nuclei_rule"}
+ LOSS_TERMS = ("cls", "tissue", "nuclei", "dist")
+@@ -165,6 +202,40 @@ def load_config(path: str | os.PathLike | None = None, overrides=(), expand: boo
+     return _expand(cfg) if expand else cfg
+ 
+ 
++def _int_triples(v) -> bool:
++    return isinstance(v, list) and all(isinstance(s, list) and len(s) == 3 and all(int(a) >= 1 for a in s) for s in v)
++
++
++def validate_arch(cfg: dict) -> None:
++    """Checks of the issue #13 keys model.arch, model.context and model.transformer (unet3d only)."""
++    m, d = cfg["model"], cfg["data"]
++    if m["arch"] not in ARCHS:
++        raise ConfigError(f"model.arch must be one of {list(ARCHS)}, not {m['arch']!r}")
++    for key, arch in (("context", "multilevel"), ("transformer", "transformer")):
++        if m["arch"] != arch and m[key] != ARCH_DEFAULTS[key]:
++            raise ConfigError(f"model.{key} is read only by model.arch={arch}: leave it at its defaults")
++    c, t = m["context"], m["transformer"]
++    if m["arch"] == "multilevel":
++        if d["kind"] != "bank":
++            raise ConfigError("model.arch=multilevel reads the coarser view of each zoom stack: needs data.kind=bank")
++        if not _int_triples(c["strides"]) or not c["strides"]:
++            raise ConfigError("model.context.strides: a non-empty list of [z, y, x] strides")
++        if int(c["width"]) < 1 or int(c["channels"]) < 1 or int(c["offset"]) < 1:
++            raise ConfigError("model.context: width, channels and offset must be >= 1")
++        if not 0.0 <= float(c["dropout"]) < 1.0:
++            raise ConfigError("model.context.dropout must be in [0, 1)")
++    if m["arch"] == "transformer":
++        n = len(t["blocks"])
++        if not n or len(t["heads"]) != n or len(t["reduction"]) != n or not _int_triples(t["reduction"]):
++            raise ConfigError("model.transformer: blocks, heads and reduction ([z, y, x]) need one entry per stage")
++        if n >= int(m["depth"]) or int(t["mlp_ratio"]) < 1:
++            raise ConfigError(f"model.transformer: {n} transformer stages need model.depth > {n}; mlp_ratio >= 1")
++        widths = [min(int(m["width"]) * 2 ** i, int(m["max_width"])) for i in range(int(m["depth"]))]
++        bad = [(w, h) for w, h in zip(widths[-n:], t["heads"]) if int(h) < 1 or w % int(h)]
++        if bad:
++            raise ConfigError(f"model.transformer.heads: stage widths {widths[-n:]} must be divisible by {t['heads']}")
++
++
+ def validate(cfg: dict) -> None:
+     from .augment import AUGMENTATIONS, params_of
+     d, t = cfg["data"], cfg["train"]
+@@ -202,6 +273,7 @@ def validate(cfg: dict) -> None:
+             raise ConfigError("model.strides: a list of [z, y, x] strides, or [] for the automatic plan")
+         if m["norm"] not in ("instance", "batch"):
+             raise ConfigError("model.norm must be instance or batch")
++        validate_arch(cfg)
+     bad = [k for k in d["dense"] if k not in DENSE]
+     if bad:
+         raise ConfigError(f"data.dense {bad}: choose from {list(DENSE)}")
+@@ -214,10 +286,28 @@ def validate(cfg: dict) -> None:
+     if (d["dense"] or d["norm"] == "acquisition") and d["kind"] != "bank":
+         raise ConfigError("data.dense and data.norm=acquisition need data.kind=bank")
+     heads = set(m["heads"]) if m["name"] == "unet3d" else {"cls"}
+-    if set(d["dense"]) != heads - {"cls"}:
++    if cfg["ssl"]["enabled"]:
++        validate_ssl(cfg)
++    elif set(d["dense"]) != heads - {"cls"}:
+         raise ConfigError(f"data.dense {d['dense']} must match the model's dense heads {sorted(heads - {'cls'})}")
+-    if m["name"] == "unet3d" and "cls" in heads and d["task"] == "none":
++    elif m["name"] == "unet3d" and "cls" in heads and d["task"] == "none":
+         raise ConfigError("model head cls needs data.task=tissue (or drop cls from model.heads)")
++    ls = d["label_subset"]
++    if not 0 < float(ls["fraction"]) <= 1:
++        raise ConfigError("data.label_subset.fraction must be in (0, 1]")
++    if not isinstance(ls["stains"], list) or not isinstance(ls["levels"], list):
++        raise ConfigError("data.label_subset.stains and .levels are lists")
++    ini = cfg["init"]
++    if not ini["parts"] or any(p not in ("enc", "dec") for p in ini["parts"]):
++        raise ConfigError(f"init.parts {ini['parts']}: a non-empty subset of enc, dec")
++    if any(p not in ("enc", "dec") for p in ini["freeze"]) or (ini["freeze"] and m["name"] != "unet3d"):
++        raise ConfigError(f"init.freeze {ini['freeze']}: a subset of enc, dec (unet3d only)")
++    if ini["checkpoint"] and m["name"] != "unet3d":
++        raise ConfigError("init.checkpoint needs model.name unet3d")
++    used = [k for k, on in (("ssl.enabled", cfg["ssl"]["enabled"]), ("init.checkpoint", ini["checkpoint"]),
++                            ("init.freeze", ini["freeze"])) if on]
++    if used and m["name"] == "unet3d" and m.get("arch", "unet") != "unet":     # issue #14 works on #12's body only
++        raise ConfigError(f"{', '.join(used)} work on #12's U-Net body only: needs model.arch=unet, not {m['arch']!r}")
+     from ..labels import PseudoLabelPolicy
+     bad = [k for k in cfg["loss"]["head_weights"] if k not in LOSS_TERMS]
+     if bad:
+@@ -240,6 +330,30 @@ def validate(cfg: dict) -> None:
+             raise ConfigError(f"train.{k} must be >= 1")
+ 
+ 
++def validate_ssl(cfg: dict) -> None:
++    from .augment import AUGMENTATIONS
++    s, d = cfg["ssl"], cfg["data"]
++    if cfg["model"]["name"] != "unet3d":
++        raise ConfigError("ssl.enabled needs model.name unet3d")
++    if d["task"] != "none" or d["dense"]:
++        raise ConfigError("ssl.enabled uses no labels: set data.task=none and data.dense=[]")
++    if not 0 <= float(s["mask_ratio"]) < 1:
++        raise ConfigError("ssl.mask_ratio must be in [0, 1)")
++    if len(s["mask_patch"]) != 3 or any(int(v) < 1 for v in s["mask_patch"]):
++        raise ConfigError("ssl.mask_patch must be three positive ints (z, y, x)")
++    bad = [a for a in s["input_only"] if a not in AUGMENTATIONS]
++    if bad:
++        raise ConfigError(f"ssl.input_only {bad}: augmentation names are {sorted(AUGMENTATIONS)}")
++    if min(float(s[k]) for k in ("recon_weight", "visible_weight", "contrast_weight")) < 0:
++        raise ConfigError("ssl weights must be >= 0")
++    if float(s["recon_weight"]) + float(s["visible_weight"]) + float(s["contrast_weight"]) <= 0:
++        raise ConfigError("ssl: every term has weight 0")
++    if float(s["contrast_weight"]) > 0 and d["kind"] != "bank":
++        raise ConfigError("ssl.contrast_weight > 0 needs data.kind=bank (cross-scale pairs come from its zoom stacks)")
++    if float(s["temperature"]) <= 0 or int(s["proj_dim"]) < 1:
++        raise ConfigError("ssl.temperature must be > 0 and ssl.proj_dim >= 1")
++
++
+ def canonical(obj) -> str:
+     return json.dumps(obj, sort_keys=True, separators=(",", ":"), default=str)
+ 
+@@ -253,9 +367,32 @@ def hashed_view(cfg: dict) -> dict:
+         for k, default in kv.items():
+             if sec in out and k in out[sec] and out[sec][k] == default:
+                 del out[sec][k]
++    if "init" in out:                         # which body is loaded, by run and file name (not the machine path)
++        out["init"]["checkpoint"] = init_identity(out["init"]["checkpoint"])
++        if out["init"].get("freeze") == []:   # added after the first #14 runs: left out at its default
++            del out["init"]["freeze"]
++    for sec in OPTIONAL_SECTIONS:
++        default = dict(DEFAULTS[sec])
++        if sec == "init":
++            default = {"checkpoint": "", "parts": default["parts"]}
++        if sec in out and out[sec] == default:
++            del out[sec]
+     return out
+ 
+ 
++def init_identity(path: str) -> str:
++    """What of ``init.checkpoint`` enters the config hash: ``<run directory>/<file>`` for a run's checkpoint
++    (``.../ssl-mae-v2/checkpoints/ckpt-0010000.pt`` -> ``ssl-mae-v2/ckpt-0010000.pt``), else ``<directory>/<file>``;
++    "" without a checkpoint. So fine-tunes from different pretraining runs get different hashes and default run
++    directories, while the same run's checkpoint under another work directory keeps the hash. The file's sha256 is
++    part of the run identity (``run.json``) as before. Runs recorded before this rule (issue #14's) hashed a bool."""
++    if not path:
++        return ""
++    p = Path(str(path))
++    parent = p.parent.parent if p.parent.name == "checkpoints" else p.parent
++    return f"{parent.name}/{p.name}"
++
++
+ def config_hash(cfg: dict) -> str:
+     return hashlib.sha256(canonical(hashed_view(cfg)).encode()).hexdigest()
+ 
+diff --git a/src/hwseg/train/datasets.py b/src/hwseg/train/datasets.py
+index 35b1b54..b55ac4a 100644
+--- a/src/hwseg/train/datasets.py
++++ b/src/hwseg/train/datasets.py
+@@ -11,7 +11,12 @@ s * global_batch; no sampler or worker state has to be checkpointed, and the res
+ Targets in the bank are *heuristic tissue strata* (Otsu masks, distance and top-hat rules on a ~100 um grid), not
+ annotations. A model that matches them is consistent with the heuristic, not validated. Dense targets for the U-Net
+ (``data.dense``; ``hwseg.train.targets``) are rule-made weak labels too, with per-voxel loss weights from the
+-pseudo-label policy."""
++pseudo-label policy.
++
++With ``model.arch: multilevel`` (issue #13, candidate (a)) ``BankViews`` also returns the model's second input: the
++view ``model.context.offset`` levels coarser of the same zoom stack (every bank center is stored at levels 0-6),
++cropped around the patch's physical center (``context_crop``), with a presence flag and context dropout. Off for
++every other model, and nothing else changes then."""
+ from __future__ import annotations
+ 
+ import hashlib
+@@ -30,6 +35,7 @@ from . import targets as T
+ TISSUES = S.TISSUES
+ DANDI_ZARR = "https://dandiarchive.s3.amazonaws.com/zarr/"
+ TARGET_KEYS = ("tissue", "tissue_w", "nuc_fg", "nuc_dist", "nuc_w")      # dense target arrays of a training item
++CONTEXT_KEYS = ("context", "present")     # candidate (a)'s extra model inputs (issue #13; BankViews.context_crop)
+ 
+ 
+ def item_rng(seed: int, index: int, salt: str = "") -> np.random.Generator:
+@@ -73,10 +79,37 @@ def select_rows(rows, split, which="train", stains=(), levels=(), tissues=(), ma
+     return out
+ 
+ 
++def label_subset(rows, fraction=1.0, seed=0, stains=(), levels=()):
++    """The training rows that keep their labels in a label-efficiency run (issue #14): the rows of ``stains`` and
++    ``levels`` (all when empty), then a random ``fraction`` of them (at least one). Rows are ranked by a permutation
++    of their sorted view ids seeded by ``seed`` alone, so for one seed a smaller fraction is a subset of a larger one."""
++    st, lv = set(stains or ()), {int(v) for v in levels or ()}
++    out = [r for r in rows if (not st or r["stain"] in st) and (not lv or int(r["level"]) in lv)]
++    if not out:
++        raise ValueError("data.label_subset: no training rows left (check its stains and levels)")
++    if float(fraction) >= 1:
++        return out
++    out = sorted(out, key=lambda r: r["view_id"])
++    order = np.random.default_rng([int(seed) & 0xFFFFFFFF, 14]).permutation(len(out))
++    n = max(1, round(float(fraction) * len(out)))
++    return [out[i] for i in sorted(order[:n])]
++
++
+ def spacing_of(row):
+     return np.array([float(row["voxel_z_um"]), float(row["voxel_y_um"]), float(row["voxel_x_um"])], np.float32)
+ 
+ 
++def origin_of(row):
++    """Physical position (um, z/y/x) of the view's first voxel corner; voxel i spans origin + [i, i + 1) x spacing on
++    every level (a coarser voxel is the block mean of the finer voxels it covers)."""
++    return np.array([float(row["origin_z_um"]), float(row["origin_y_um"]), float(row["origin_x_um"])])
++
++
++def stack_key(row, level=None):
++    """A zoom stack (one center of one tissue stratum in one acquisition) at a level."""
++    return (row["shard"], T.acq_key(row), row["tissue"], row["center_index"], int(row["level"] if level is None else level))
++
++
+ class ShardCache:
+     """Opens shards lazily (per worker process). ``verify(shards)`` checks them against SHA256SUMS once, in the
+     process that builds the dataset, so workers do not hash the same files again."""
+@@ -122,11 +155,18 @@ class BankViews:
+     or -1), ``row`` (index), and with ``dense`` the target arrays of TARGET_KEYS (patch-shaped; 0 weight in padding).
+ 
+     ``stats_rows`` are the rows the per-acquisition statistics come from (default: ``rows``); pass the split's
+-    unfiltered rows so a level filter does not change the intensity reference."""
++    unfiltered rows so a level filter does not change the intensity reference.
++
++    ``context`` ({offset, dropout}; issue #13 candidate (a)) adds ``context`` (1, z, y, x) and ``present`` (1,) to
++    every item (``context_crop``); the coarser views are looked up in ``context_rows`` (default: ``rows``; pass the
++    split's unfiltered rows so a level filter does not remove them). Training items drop the context (zeros,
++    present 0) with probability ``dropout``; flips move it with the patch, and it gets the intensity augmentations
++    with draws of its own (``item_rng(seed, i, "context")``), so the patch's draws are those of the same seed without
++    context."""
+ 
+     def __init__(self, rows, bank_dir, patch=(16, 64, 64), augment=(), seed=0, task="tissue", sampling="uniform",
+                  sums=None, verify=True, train=True, split=None, dense=(), norm="view", target_opts=None,
+-                 stats_rows=None, target_cache=128, intensity_units="normalized"):
++                 stats_rows=None, target_cache=128, intensity_units="normalized", context=None, context_rows=None):
+         if not rows:
+             raise ValueError("BankViews: no rows (check data.stains/levels/tissues filters and the split)")
+         if train:                                             # training rows must be train, whoever built them
+@@ -142,6 +182,10 @@ class BankViews:
+         if intensity_units == "log" and norm != "acquisition":
+             raise ValueError("intensity_units=log needs norm=acquisition (the conversion uses the acquisition's scale)")
+         self.intensity_units = intensity_units
++        self.context = {"offset": int(context["offset"]), "dropout": float(context["dropout"])} if context else None
++        if self.context:
++            self.ctx_rows = list(context_rows or self.rows)
++            self.ctx_index = {stack_key(r): k for k, r in enumerate(self.ctx_rows)}
+         self.acq_stats, self.maker, self._tcache = {}, None, OrderedDict()
+         if self.dense or norm == "acquisition":
+             keys = {T.acq_key(r) for r in self.rows}
+@@ -225,8 +269,68 @@ class BankViews:
+         arrays, weights = self.view_targets(j, v, instances=True) if self.maker else ({}, {})
+         return self.normalize(v, r), arrays, weights, spacing_of(r)
+ 
+-    def sample(self, j, rng=None):
+-        """Crop + normalise + augment row j. With rng=None: centre crop, no augmentation (evaluation)."""
++    def _context_row(self, j):
++        r = self.rows[j]
++        k = self.ctx_index.get(stack_key(r, int(r["level"]) + self.context["offset"]))
++        return None if k is None else self.ctx_rows[k]
++
++    @staticmethod
++    def _context_start(r, rc, corner, size):
++        """First voxel, on the coarser view rc, of the box of ``size`` voxels centered where row r's box [corner,
++        corner + size) is centered (rounded to the nearest voxel)."""
++        size = np.asarray(size, float)
++        center = origin_of(r) + (np.asarray(corner, float) + size / 2) * spacing_of(r)
++        return [int(np.floor(u + 0.5)) for u in (center - origin_of(rc)) / spacing_of(rc) - size / 2]
++
++    def context_crop(self, j, corner, size, fn=None):
++        """Candidate (a)'s second input for row j's box [corner, corner + size) (voxels of row j; the box may extend
++        past the view): the view ``context.offset`` levels coarser of the same zoom stack, cropped to ``size`` voxels
++        around the box's physical center, normalized like the main input (same acquisition) and zero outside that
++        view. ``fn(x, spacing_um)`` (augmentation or perturbation) runs on the part inside it. Returns
++        (array float32 of ``size``, present): present is 1.0 when the coarser level exists and the crop holds data,
++        else 0.0 with an all-zero array."""
++        size = tuple(int(s) for s in size)
++        out = np.zeros(size, np.float32)
++        rc = self._context_row(j)
++        if rc is None:
++            return out, 0.0
++        v = self.cache.get(rc["shard"], rc["array_key"])
++        st = self._context_start(self.rows[j], rc, corner, size)
++        lo = [max(0, a) for a in st]
++        hi = [min(n, a + p) for n, a, p in zip(v.shape, st, size)]
++        if any(h <= lo_ for lo_, h in zip(lo, hi)):
++            return out, 0.0
++        raw = v[lo[0]:hi[0], lo[1]:hi[1], lo[2]:hi[2]].astype(np.float32)
++        if not (raw > 0).any():                               # no chunks there
++            return out, 0.0
++        sub = self.normalize(raw, rc)
++        if fn is not None:
++            sub = fn(sub, spacing_of(rc))
++        out[tuple(slice(a - s, b - s) for a, b, s in zip(lo, hi, st))] = sub
++        return out, 1.0
++
++    def _snap_to_context(self, j, o, p, shape):
++        """Training offsets moved by at most 3 voxels per axis so that the coarser grid of the context is aligned with
++        the patch (its center on a coarse voxel boundary): the context's central voxels are then exactly the patch's
++        footprint. Unchanged where the patch fills the view or there is no coarser view."""
++        rc = self._context_row(j)
++        if rc is None:
++            return o
++        r = self.rows[j]
++        f = np.maximum(np.round(spacing_of(rc) / spacing_of(r)), 1).astype(int)
++        out = list(o)
++        for a in range(3):
++            e = (origin_of(r)[a] - origin_of(rc)[a]) / spacing_of(r)[a] + o[a] + p[a] / 2 - f[a] * p[a] / 2
++            d = int(np.floor(e + 0.5)) % f[a]
++            for cand in (o[a] - d, o[a] - d + f[a]):
++                if 0 <= cand <= shape[a] - p[a]:
++                    out[a] = cand
++                    break
++        return out
++
++    def sample(self, j, rng=None, ctx_rng=None):
++        """Crop + normalize + augment row j. With rng=None: center crop, no augmentation (evaluation). ``ctx_rng``
++        draws the context's dropout and intensity augmentation (training with ``context``)."""
+         r = self.rows[j]
+         v = self.view(j)
+         sp = spacing_of(r)
+@@ -235,15 +339,33 @@ class BankViews:
+             o = [(s - p) // 2 for s, p in zip(v.shape, (pz, py, px))]
+         else:
+             o = [int(rng.integers(0, s - p + 1)) for s, p in zip(v.shape, (pz, py, px))]
++            if self.context:
++                o = self._snap_to_context(j, o, (pz, py, px), v.shape)
+         crop = (slice(o[0], o[0] + pz), slice(o[1], o[1] + py), slice(o[2], o[2] + px))
+         tg = None
+         if self.dense:
+             arrays, weights = self.view_targets(j, v)
+             tg = self.expand({k: a[crop] for k, a in arrays.items()}, weights)
++        ls = self.acq_stats[T.acq_key(r)]["scale"] if rng is not None and self.intensity_units == "log" else None
++        ctx = present = None
++        if self.context:
++            ctx, present = np.zeros(self.patch, np.float32), 0.0
++            # a patch smaller than the patch size is flipped before its padding: the context could not follow it
++            drop = rng is not None and (ctx_rng.random() < self.context["dropout"] or (pz, py, px) != self.patch)
++            if not drop:
++                specs = [a for a in self.augment if a["name"] not in A.SPATIAL] if rng is not None else []
++
++                def fn(c, spc):                               # intensity augmentation with draws of its own
++                    return A.apply(c, ctx_rng, spc, specs, log_scale=ls)[0]
++                ctx, present = self.context_crop(j, o, self.patch, fn if specs else None)
++            if rng is not None:                               # spatial augmentations (flips) move it with the patch
++                tg = {} if tg is None else tg
++                tg["context"] = ctx
+         x = self.normalize(v[crop], r)
+         if rng is not None:
+-            ls = self.acq_stats[T.acq_key(r)]["scale"] if self.intensity_units == "log" else None
+             x, _ = A.apply(x, rng, sp, self.augment, targets=tg, log_scale=ls)
++            if ctx is not None:
++                ctx = tg.pop("context")
+         out = np.zeros(self.patch, np.float32)               # pad if a view is smaller than the patch
+         out[:x.shape[0], :x.shape[1], :x.shape[2]] = x
+         item = dict(x=out[None], spacing=np.log2(sp).astype(np.float32), y=int(self.targets[j]), row=j)
+@@ -251,6 +373,8 @@ class BankViews:
+             pad = np.zeros(self.patch, a.dtype)
+             pad[:a.shape[0], :a.shape[1], :a.shape[2]] = a
+             item[k] = pad
++        if ctx is not None:
++            item["context"], item["present"] = ctx[None], np.array([present], np.float32)
+         return item
+ 
+     def label_mix(self):
+@@ -268,7 +392,7 @@ class BankViews:
+         if not self.train:                                    # evaluation: item i is row i, deterministic crop
+             return self.sample(int(i))
+         rng = item_rng(self.seed, int(i), "bank")
+-        return self.sample(self._pick(rng), rng)
++        return self.sample(self._pick(rng), rng, item_rng(self.seed, int(i), "context") if self.context else None)
+ 
+ 
+ class ZarrPatches:
+@@ -343,6 +467,8 @@ def build(cfg, which="train"):
+     rows = S.read_manifest_csv_gz(d["manifest"])
+     sel = select_rows(rows, split, which, d["stains"], d["levels"], d["tissues"],
+                       d["max_shards"] if which == "train" else 0)
++    if which == "train":                                     # label-efficiency runs keep labels on a subset only
++        sel = label_subset(sel, **d["label_subset"])
+     C.require_path(d["bank_dir"], "data.bank_dir")
+     from ..labels import PseudoLabelPolicy
+     policy = PseudoLabelPolicy()
+@@ -350,10 +476,13 @@ def build(cfg, which="train"):
+     opts = dict(nuclei_stains=d["nuclei_stains"], nuclei_max_voxel_um=d["nuclei_max_voxel_um"],
+                 tissue_sigma_um=d["tissue_sigma_um"], nuclei=d["nuclei_rule"], policy=policy)
+     stats_rows = select_rows(rows, split, which) if (d["dense"] or d["norm"] == "acquisition") else None
++    m = cfg["model"]
++    ctx = m["context"] if m["name"] == "unet3d" and m.get("arch") == "multilevel" else None   # issue #13 (a)
+     return BankViews(sel, d["bank_dir"], d["patch"], cfg["augment"] if which == "train" else (), cfg["seed"],
+                      d["task"], d["sampling"], read_sha256sums(d["sha256sums"]), d["verify_shards"],
+                      train=which == "train", split=split, dense=d["dense"], norm=d["norm"], target_opts=opts,
+-                     stats_rows=stats_rows, target_cache=d["target_cache"], intensity_units=d["intensity_units"])
++                     stats_rows=stats_rows, target_cache=d["target_cache"], intensity_units=d["intensity_units"],
++                     context=ctx, context_rows=select_rows(rows, split, which) if ctx else None)
+ 
+ 
+ def collate(items):
+@@ -365,4 +494,7 @@ def collate(items):
+     for k in TARGET_KEYS:
+         if k in items[0]:
+             out[k] = torch.from_numpy(np.stack([it[k] for it in items]))
++    for k in CONTEXT_KEYS:                                    # issue #13 candidate (a)
++        if k in items[0]:
++            out[k] = torch.from_numpy(np.stack([it[k] for it in items]))
+     return out
+diff --git a/src/hwseg/train/dense_eval.py b/src/hwseg/train/dense_eval.py
+index 57197b6..75d5002 100644
+--- a/src/hwseg/train/dense_eval.py
++++ b/src/hwseg/train/dense_eval.py
+@@ -32,17 +32,23 @@ def _pad_to(x, multiple):
+     return np.pad(x, [(0, s - n) for s, n in zip(size, x.shape)], mode="edge")
+ 
+ 
+-def predict(net, x, spacing_um, device, amp=None):
++def predict(net, x, spacing_um, device, amp=None, context=None):
+     """Probabilities for one normalised view ``x`` (z, y, x): ``tissue`` (P(tissue)), ``nuc_fg``, ``nuc_dist``,
+-    ``cls`` (stratum probabilities). The view is edge-padded to a multiple of the network's strides."""
++    ``cls`` (stratum probabilities). The view is edge-padded to a multiple of the network's strides. ``context``
++    (candidate (a), issue #13): ``fn(size) -> (array, present)``, the coarser view for the padded box (``context_of``)."""
+     import torch
+     mult = tuple(getattr(net, "multiple", (1, 1, 1)))
+     xp = _pad_to(np.asarray(x, np.float32), mult)
+     sp = torch.from_numpy(np.log2(np.asarray(spacing_um, np.float32))[None]).to(device)
++    kw = {}
++    if context is not None:
++        c, present = context(xp.shape)
++        kw = {"context": torch.from_numpy(np.ascontiguousarray(c, np.float32)[None, None]).to(device),
++              "present": torch.tensor([[float(present)]], device=device)}
+     was = net.training
+     net.eval()
+     with torch.no_grad(), torch.autocast(device.type, dtype=amp, enabled=amp is not None):
+-        out = net(torch.from_numpy(xp[None, None]).to(device), sp)
++        out = net(torch.from_numpy(xp[None, None]).to(device), sp, **kw)
+     net.train(was)
+     out = out if isinstance(out, dict) else {"cls": out}
+     crop = (0, *[slice(0, n) for n in x.shape])
+@@ -57,6 +63,14 @@ def predict(net, x, spacing_um, device, amp=None):
+     return res
+ 
+ 
++def context_of(ds, j, corner=(0, 0, 0), fn=None):
++    """``predict``'s context for row j's box starting at ``corner`` (whole view: (0, 0, 0)), or None when the dataset
++    has no context (any model but candidate (a)). ``fn(x, spacing_um)`` perturbs the context like the view."""
++    if not getattr(ds, "context", None):
++        return None
++    return lambda size: ds.context_crop(j, corner, size, fn)
++
++
+ def mcc(tp, fp, fn, tn):
+     """Matthews correlation from counts (None when a margin is empty)."""
+     tp, fp, fn, tn = (float(v) for v in (tp, fp, fn, tn))
+@@ -182,7 +196,7 @@ def evaluate_dense(net, ds, device, amp=None, max_views=0):
+     idx = pick(ds, max_views)
+     for j in idx:
+         x, arrays, weights, sp = ds.full_view(j)
+-        pred, lv = predict(net, x, sp, device, amp), str(int(ds.rows[j]["level"]))
++        pred, lv = predict(net, x, sp, device, amp, context_of(ds, j)), str(int(ds.rows[j]["level"]))
+         m = arrays["present"] > 0
+         if "tissue" in pred and "tissue" in arrays and m.any():
+             t = arrays["tissue"][m] > 0
+@@ -250,12 +264,12 @@ def contrast_consistency(net, ds, device, amp=None, max_views=40, seed=0):
+     res: dict = {}
+     for j in idx:
+         x, arrays, weights, sp = ds.full_view(j)
+-        base = predict(net, x, sp, device, amp)
++        base = predict(net, x, sp, device, amp, context_of(ds, j))
+         m = arrays["present"] > 0 if "present" in arrays else np.ones(x.shape, bool)
+         nb = int(T.decode_instances(base["nuc_fg"], base["nuc_dist"], sp).max()) \
+             if "nuc_fg" in base and weights.get("w_nuc", 0) > 0 else None
+         for name, f in _perturbations(seed + j).items():
+-            p = predict(net, f(x, sp), sp, device, amp)
++            p = predict(net, f(x, sp), sp, device, amp, context_of(ds, j, fn=f))   # the context gets it too
+             r = res.setdefault(name, {"tissue_dice": [], "nuclei_fg_dice": [], "nuclei_count_ratio": []})
+             if "tissue" in p:
+                 r["tissue_dice"].append(_dice(base["tissue"][m] > 0.5, p["tissue"][m] > 0.5))
+@@ -290,7 +304,7 @@ def scale_consistency(net, ds, device, amp=None, max_pairs=60):
+ 
+     def get(j):
+         x, arrays, weights, sp = ds.full_view(j)
+-        return predict(net, x, sp, device, amp), arrays, weights, sp
++        return predict(net, x, sp, device, amp, context_of(ds, j)), arrays, weights, sp
+     for lv, j0, j1 in pairs:
+         p0, a0, w0, sp0 = get(j0)
+         p1, a1, w1, sp1 = get(j1)
+@@ -341,14 +355,14 @@ def tile_consistency(net, ds, device, amp=None, max_views=40, tile=(16, 64, 64))
+         x, arrays, weights, sp = ds.full_view(j)
+         if any(n % t for n, t in zip(x.shape, tile)) or tuple(x.shape) == tuple(tile):
+             continue
+-        full = predict(net, x, sp, device, amp)
++        full = predict(net, x, sp, device, amp, context_of(ds, j))
+         m = arrays["present"] > 0 if "present" in arrays else np.ones(x.shape, bool)
+         for corner in itertools.product(*[range(0, n, t) for n, t in zip(x.shape, tile)]):
+             sl = tuple(slice(c, c + t) for c, t in zip(corner, tile))
+             mm = m[sl]
+             if not mm.any():
+                 continue
+-            p = predict(net, x[sl], sp, device, amp)
++            p = predict(net, x[sl], sp, device, amp, context_of(ds, j, corner))   # (a): the tile's own context
+             if "tissue" in p:
+                 td.append(_dice(full["tissue"][sl][mm] > 0.5, p["tissue"][mm] > 0.5))
+                 mad.append(float(np.abs(full["tissue"][sl][mm] - p["tissue"][mm]).mean()))
+diff --git a/src/hwseg/train/export.py b/src/hwseg/train/export.py
+index d4730c2..3305261 100644
+--- a/src/hwseg/train/export.py
++++ b/src/hwseg/train/export.py
+@@ -7,17 +7,26 @@ parity check against PyTorch on real views (the bank's public sample) and a fixe
+ Writes ``unet3d.onnx`` (fp32), ``unet3d.fp16.onnx`` (fp16 weights and compute; inputs and outputs stay fp32;
+ instance norm stays fp32 for range) and ``unet3d.onnx.json`` (sha256, sizes, input contract, parity numbers). The
+ upsampling is exported as 1x1x1 convolutions and a 3-D pixel shuffle (``webgpu_graph``, exact), because
+-onnxruntime-web's WebGPU provider does not run 3-D ConvTranspose; WebGPU runs the fp16 file only with shader-f16.
++onnxruntime-web 1.29.0's WebGPU provider does not run 3-D ConvTranspose (1.31.1 does); WebGPU runs the fp16 file only
++with shader-f16.
+ 
+ Contract of the exported graph:
+ 
+ - input ``x`` (batch, 1, z, y, x) float32: log(I + 1) normalised as the run's ``data.norm`` says (see the JSON);
+   z, y and x must be multiples of the strides' product (``multiple`` in the JSON);
+ - input ``spacing`` (batch, 3) float32, log2 voxel size in um (z, y, x), only if the model was trained with it;
++- inputs ``context`` (batch, 1, z, y, x) and ``present`` (batch, 1) float32, only for ``model.arch: multilevel``
++  (issue #13, candidate (a)): the view ``hwseg.context_offset`` levels coarser with the same center and shape as
++  ``x``, normalized like it, zero where it has no data; ``present`` 1 where that level exists, else 0 (context zeros);
+ - outputs, all probabilities: ``tissue_prob`` (batch, 1, z, y, x), ``nuclei_prob`` and ``nuclei_dist`` (same
+   shape; decode instances with ``hwseg.train.targets.decode_instances``), ``cls_prob`` (batch, 7) when the model
+   has those heads.
+ 
++Every ``model.arch`` (issue #13: ``unet``, ``multilevel``, ``transformer``) exports to the same file names; the
++architecture is in the metadata (``hwseg.arch``). The JSON's ``webgpu`` section checks the fp32 graph against the
++operators verified on onnxruntime-web ``WEBGPU_ORT_WEB``'s WebGPU provider (``webgpu_support``): grouped 3-D Conv,
++which that version fails on, and operator types outside ``WEBGPU_OPS`` must both be absent.
++
+ onnx and onnxruntime are optional dependencies: they are imported only here."""
+ from __future__ import annotations
+ 
+@@ -52,8 +61,19 @@ def output_names(heads):
+     return out
+ 
+ 
++def has_context(net) -> bool:
++    """Candidate (a) (issue #13): the network takes a coarser context view and its presence flag."""
++    return hasattr(net, "context_features")
++
++
++def input_names(net):
++    """Graph inputs in order: x, then context and present for candidate (a), then spacing if the model takes it."""
++    return ["x", *(["context", "present"] if has_context(net) else []), *(["spacing"] if net.spacing_input else [])]
++
++
+ def wrapper(net):
+-    """nn.Module returning the probability outputs as a tuple in ``output_names`` order."""
++    """nn.Module returning the probability outputs as a tuple in ``output_names`` order; its positional inputs are
++    ``input_names(net)``."""
+     import torch
+ 
+     class Probs(torch.nn.Module):
+@@ -62,7 +82,9 @@ def wrapper(net):
+             self.net = net
+ 
+         def forward(self, x, spacing=None):
+-            out = self.net(x, spacing)
++            return self.probs(self.net(x, spacing))
++
++        def probs(self, out):
+             res = []
+             if "tissue" in out:
+                 res.append(torch.softmax(out["tissue"], 1)[:, 1:2])
+@@ -72,7 +94,21 @@ def wrapper(net):
+             if "cls" in out:
+                 res.append(torch.softmax(out["cls"], 1))
+             return tuple(res)
+-    return Probs(net).eval()
++
++    class ProbsContext(Probs):
++        def forward(self, x, context, present, spacing=None):
++            return self.probs(self.net(x, spacing, context=context, present=present))
++    return (ProbsContext if has_context(net) else Probs)(net).eval()
++
++
++def feeds_of(net, x, sp, context=None, present=None):
++    """Positional inputs (numpy or torch, in ``input_names`` order) of one example for ``net``."""
++    out = [x]
++    if has_context(net):
++        out += [context, present]
++    if net.spacing_input:
++        out.append(sp)
++    return out
+ 
+ 
+ def load_run(rdir, device="cpu"):
+@@ -140,19 +176,21 @@ def webgpu_graph(net):
+ 
+ 
+ def export_onnx(net, path, opset=18):
+-    """Export ``net`` (an eval-mode UNet3D) to ``path`` with a dynamic batch and spatial shape. Tries the dynamo
+-    exporter with derived dimensions (z = mz * k, ...), and falls back to the TorchScript exporter."""
++    """Export ``net`` (an eval-mode unet3d of any ``arch``) to ``path`` with a dynamic batch and spatial shape. Tries
++    the dynamo exporter with derived dimensions (z = mz * k, ...), and falls back to the TorchScript exporter."""
+     import torch
+     mz, my, mx = net.multiple
+-    sp_in = bool(net.spacing_input)
++    sp_in, ctx_in = bool(net.spacing_input), has_context(net)
+     w = wrapper(net)
+     x = torch.randn(1, 1, 2 * mz, 2 * my, 2 * mx)
+-    args = (x, torch.zeros(1, 3)) if sp_in else (x,)
+-    names_in = ["x", "spacing"] if sp_in else ["x"]
++    args = tuple(feeds_of(net, x, torch.zeros(1, 3), torch.randn(1, 1, 2 * mz, 2 * my, 2 * mx), torch.ones(1, 1)))
++    names_in = input_names(net)
+     names_out = output_names(net.heads)
+     try:
+         b, kz, ky, kx = (torch.export.Dim(n, min=1, max=4096) for n in ("batch", "kz", "ky", "kx"))
+         shapes = {"x": {0: b, 2: mz * kz, 3: my * ky, 4: mx * kx}}
++        if ctx_in:                                            # same shape as x
++            shapes["context"], shapes["present"] = dict(shapes["x"]), {0: b}
+         if sp_in:
+             shapes["spacing"] = {0: b}
+         torch.onnx.export(w, args, str(path), input_names=names_in, output_names=names_out, opset_version=opset,
+@@ -162,6 +200,8 @@ def export_onnx(net, path, opset=18):
+         print(f"dynamo export failed ({type(e).__name__}: {str(e)[:200]}); using the TorchScript exporter",
+               file=sys.stderr)
+         axes = {"x": {0: "batch", 2: "z", 3: "y", 4: "x"}}
++        if ctx_in:
++            axes["context"], axes["present"] = dict(axes["x"]), {0: "batch"}
+         if sp_in:
+             axes["spacing"] = {0: "batch"}
+         for n in names_out:
+@@ -172,15 +212,61 @@ def export_onnx(net, path, opset=18):
+     return how
+ 
+ 
+-def to_fp16(src, dst):
+-    """fp16 copy with fp32 inputs/outputs; instance normalisation kept in fp32 (variance range)."""
++FP32_OPS = ("InstanceNormalization",)
++FP32_OPS_TRANSFORMER = ("InstanceNormalization", "LayerNormalization", "Softmax")   # issue #13 candidate (b)
++
++
++def to_fp16(src, dst, keep_fp32=FP32_OPS):
++    """fp16 copy with fp32 inputs/outputs; instance normalization (and for the transformer, layer norm and softmax)
++    kept in fp32 (variance and exponent range)."""
+     import onnx
+     from onnxruntime.transformers.float16 import convert_float_to_float16
+     m = onnx.load(str(src))
+-    m16 = convert_float_to_float16(m, keep_io_types=True, op_block_list=["InstanceNormalization"])
++    m16 = convert_float_to_float16(m, keep_io_types=True, op_block_list=list(keep_fp32))
+     onnx.save(m16, str(dst))
+ 
+ 
++# The onnxruntime-web version the WebGPU checks refer to: the one the browser runtime pins (#15).
++WEBGPU_ORT_WEB = "1.31.1"
++# Operator types (as exported, before onnxruntime's own fusions) verified on that version's WebGPU provider: every
++# compute node placed on WebGpuExecutionProvider and outputs within 2.1e-6 of onnxruntime CPU, for both #13 candidates
++# at 16x128x128 with and without the ConvTranspose rewrite (SwiftShader); #15 checked C2's graphs the same way. Only
++# shape arithmetic (Squeeze, Gather, Concat, Reshape, ... of shape tensors) goes to CPU, which onnxruntime does on
++# purpose. 3-D ConvTranspose is in the list: 1.31.1 runs it, 1.29.0 rejected it ("Only Conv2d or Conv1d are
++# supported"). Grouped Conv runs with a 2-D kernel (candidate (b)'s depthwise convolutions) but fails at run time with
++# a 3-D kernel ("Conv3D does not support grouped convolution"), so ``webgpu_support`` counts that case apart.
++WEBGPU_OPS = frozenset({
++    "Add", "Concat", "Conv", "ConvTranspose", "Div", "Erf", "Gather", "Gemm", "InstanceNormalization",
++    "LayerNormalization", "LeakyRelu", "MatMul", "Mul", "ReduceMean", "Reshape", "Shape", "Sigmoid", "Slice", "Softmax",
++    "Split", "Squeeze", "Sub", "Transpose", "Unsqueeze"})
++
++
++def webgpu_support(model):
++    """Checks an onnx ModelProto (or path) against onnxruntime-web ``WEBGPU_ORT_WEB``'s WebGPU provider. Returns
++    {"ort_web": version, "ops": sorted op types, "unverified_ops": op types outside ``WEBGPU_OPS``,
++    "grouped_conv_3d": n Conv nodes with a 3-D kernel and group > 1 (fail on WebGPU), "conv_transpose_3d": n
++    ConvTranspose nodes with a 3-D kernel (run on 1.31.1; 1.29.0 rejected them), "ok": no unverified op and no
++    grouped 3-D Conv}. A kernel rank that cannot be read counts as 3-D."""
++    import onnx
++    m = onnx.load(str(model)) if not isinstance(model, onnx.ModelProto) else model
++    dims = {t.name: len(t.dims) for t in m.graph.initializer}
++    ct = gc = 0
++    for n in m.graph.node:
++        if n.op_type not in ("Conv", "ConvTranspose"):
++            continue
++        at = {a.name: onnx.helper.get_attribute_value(a) for a in n.attribute}
++        rank = len(at["kernel_shape"]) if "kernel_shape" in at else dims.get(n.input[1], 0) - 2
++        three_d = rank not in (1, 2)
++        if n.op_type == "ConvTranspose" and three_d:
++            ct += 1
++        if n.op_type == "Conv" and int(at.get("group", 1)) > 1 and three_d:
++            gc += 1
++    ops = sorted({n.op_type for n in m.graph.node})
++    unverified = [o for o in ops if o not in WEBGPU_OPS]
++    return {"ort_web": WEBGPU_ORT_WEB, "ops": ops, "unverified_ops": unverified, "grouped_conv_3d": gc,
++            "conv_transpose_3d": ct, "ok": not unverified and not gc}
++
++
+ def set_metadata(path, meta: dict):
+     import onnx
+     m = onnx.load(str(path))
+@@ -209,21 +295,46 @@ def sample_views(norm, sizes, path=PUBLIC_SAMPLE, levels=(0, 2, 4, 6)):
+     for size in sizes:
+         out[size] = []
+         for r in filter(None, rows):
+-            v = float(r["plane_lo"]) + z[r["view_id"]].astype(np.float32) / 255.0 * (float(r["plane_hi"]) - float(r["plane_lo"]))
+-            if norm == "acquisition":
+-                v = (v - float(r["p50"])) / MEDIAN_ACQ_SCALE
+-            else:
+-                v = (v - float(r["p01"])) / max(float(r["p99"]) - float(r["p01"]), 0.5)
+-            v = np.pad(v, [(0, max(0, n - m)) for n, m in zip(size[1:], v.shape)], mode="edge")[:size[1], :size[2]]
+-            x = np.ascontiguousarray(np.broadcast_to(v, size)[None, None], np.float32)
+             sp = np.log2(np.array([[r["voxel_z_um"], r["voxel_y_um"], r["voxel_x_um"]]], np.float32))
+-            out[size].append((r["view_id"], x, sp))
++            out[size].append((r["view_id"], _sample_input(z, r, norm, size), sp))
+     return out
+ 
+ 
++def _sample_input(z, r, norm, size):
++    """One public-sample row as a model input of ``size``: its middle plane in log(I+1), normalized, repeated along z
++    and edge-padded or cropped in-plane."""
++    v = float(r["plane_lo"]) + z[r["view_id"]].astype(np.float32) / 255.0 * (float(r["plane_hi"]) - float(r["plane_lo"]))
++    if norm == "acquisition":
++        v = (v - float(r["p50"])) / MEDIAN_ACQ_SCALE
++    else:
++        v = (v - float(r["p01"])) / max(float(r["p99"]) - float(r["p01"]), 0.5)
++    v = np.pad(v, [(0, max(0, n - m)) for n, m in zip(size[1:], v.shape)], mode="edge")[:size[1], :size[2]]
++    return np.ascontiguousarray(np.broadcast_to(v, size)[None, None], np.float32)
++
++
++def sample_context(norm, size, view_id, offset=2, path=PUBLIC_SAMPLE):
++    """Candidate (a)'s context for a ``sample_views`` input: the public sample's view of the same stack ``offset``
++    levels coarser, as (context (1, 1, z, y, x), present (1, 1)); zeros and present 0 when the sample has no such
++    level. A stand-in for parity only (middle planes, not the aligned crop ``BankViews.context_crop`` makes)."""
++    path = Path(path)
++    zero = (np.zeros((1, 1, *size), np.float32), np.zeros((1, 1), np.float32))
++    if not path.is_file():
++        return zero
++    z = np.load(path, allow_pickle=False)
++    meta = json.loads(z["__manifest__"].tobytes())
++    r0 = next((r for r in meta if r["view_id"] == view_id), None)
++    if r0 is None:
++        return zero
++    want = (r0["view_id"].rsplit("-L", 1)[0], int(r0["level"]) + int(offset))
++    rc = next((r for r in meta if (r["view_id"].rsplit("-L", 1)[0], int(r["level"])) == want), None)
++    return zero if rc is None else (_sample_input(z, rc, norm, size), np.ones((1, 1), np.float32))
++
++
+ def parity(net, onnx_path, sizes, seed=0, norm="acquisition"):
+     """Max abs difference and binarised agreement (at 0.5) between PyTorch and onnxruntime (CPU) per output and size
+-    (z, y, x), the worst over the inputs: real views (``sample_views``) and one fixed random patch."""
++    (z, y, x), the worst over the inputs: real views (``sample_views``) and one fixed random patch. Candidate (a)
++    gets each view's coarser view from the sample (``sample_context``; present 0 at the coarsest level) and a random
++    context with present 1 for the random patch."""
+     import onnxruntime as ort
+     import torch
+     so = ort.SessionOptions()
+@@ -234,19 +345,20 @@ def parity(net, onnx_path, sizes, seed=0, norm="acquisition"):
+     rng = np.random.default_rng(seed)
+     views = sample_views(norm, sizes)
+     out = {}
++    off = int(getattr(net, "offset", 2))
+     for size in sizes:
+         inputs = [*views.get(size, []),
+                   ("random", rng.standard_normal((1, 1, *size)).astype(np.float32), np.log2(np.array([[2.5, 3.6, 2.5]], np.float32)))]
+         key = "x".join(map(str, size))
+         out[key] = {n: {"max_abs_diff": 0.0, "agreement_at_0.5": 1.0} for n in names}
+         out[key]["inputs"] = [i[0] for i in inputs]
+-        for _, x, sp in inputs:
+-            feeds = {"x": x}
+-            if net.spacing_input:
+-                feeds["spacing"] = sp
+-            got = sess.run(names, feeds)
++        for vid, x, sp in inputs:
++            ctx, present = (rng.standard_normal((1, 1, *size)).astype(np.float32), np.ones((1, 1), np.float32)) \
++                if vid == "random" else sample_context(norm, size, vid, off)
++            args = feeds_of(net, x, sp, ctx, present)
++            got = sess.run(names, dict(zip(input_names(net), args)))
+             with torch.no_grad():
+-                ref = w(torch.from_numpy(x), torch.from_numpy(sp) if net.spacing_input else None)
++                ref = w(*[torch.from_numpy(a) for a in args])
+             for n, g, r in zip(names, got, ref):
+                 r = r.numpy()
+                 if g.shape != r.shape:
+@@ -278,6 +390,7 @@ def export_run(rdir, out=None, sizes=((16, 64, 64), (16, 128, 128)), opset=18, t
+     out.mkdir(parents=True, exist_ok=True)
+     f32, f16 = out / "unet3d.onnx", out / "unet3d.fp16.onnx"
+     how = export_onnx(webgpu_graph(net), f32, opset)      # parity below compares with the original net
++    arch = cfg["model"].get("arch", "unet")
+     d = cfg["data"]
+     norm = ("(log(I+1) - acquisition tissue median) / acquisition robust scale; reference from the slab's coarse "
+             "levels (hwseg.train.targets.acquisition_stats)") if d["norm"] == "acquisition" else \
+@@ -289,11 +402,19 @@ def export_run(rdir, out=None, sizes=((16, 64, 64), (16, 128, 128)), opset=18, t
+             "hwseg.nuclei_valid": f"stains {','.join(d['nuclei_stains'])}; in-plane voxel <= {d['nuclei_max_voxel_um']} um",
+             "hwseg.training_data": "DANDI:000108 (CC-BY-4.0), snapshot bank v1 train split; rule-made weak labels",
+             "hwseg.weights_licence": "CC-BY-4.0 proposed (training data CC-BY-4.0); to be confirmed by the maintainers"}
++    if arch != "unet":                                        # issue #13 candidates (C2's metadata stays as it was)
++        meta["hwseg.arch"] = arch
++        meta["hwseg.inputs"] = ",".join(input_names(net))
++    if has_context(net):
++        meta["hwseg.context_offset"] = str(net.offset)
++        meta["hwseg.context"] = (f"view {net.offset} pyramid levels coarser of the same center, same shape as x, "
++                                 "normalized like x, zero outside it; present (batch, 1): 1 if that level exists and "
++                                 "has data there, else 0 with context all zero (hwseg.train.datasets.BankViews.context_crop)")
+     set_metadata(f32, meta)
+-    to_fp16(f32, f16)
++    to_fp16(f32, f16, FP32_OPS_TRANSFORMER if arch == "transformer" else FP32_OPS)
+     tol = tolerance or PARITY_TOLERANCE
+     report = {"exporter": how, "opset": opset, "multiple": list(net.multiple), "heads": list(net.heads),
+-              "inputs": ["x", "spacing"] if net.spacing_input else ["x"], "outputs": output_names(net.heads),
++              "inputs": input_names(net), "outputs": output_names(net.heads),
+               "metadata": meta, "parity_tolerance": tol,
+               "parity_inputs": "worst over the bank's public-sample middle planes (one per listed level, repeated along "
+                                "z, normalized as data.norm; acquisition norm uses the view median and the median "
+@@ -306,7 +427,10 @@ def export_run(rdir, out=None, sizes=((16, 64, 64), (16, 128, 128)), opset=18, t
+     report["parity_ok"] = not bad
+     import onnx
+     nodes = [n.op_type for n in onnx.load(str(f32)).graph.node]
++    wg = webgpu_support(f32)
+     report["webgpu"] = {"conv_transpose_nodes": nodes.count("ConvTranspose"), "ops": sorted(set(nodes)),
++                        "ort_web": wg["ort_web"], "ok": wg["ok"], "unverified_ops": wg["unverified_ops"],
++                        "grouped_conv3d_nodes": wg["grouped_conv_3d"],
+                         "note": "upsampling exported as 1x1x1 Conv + 3-D pixel shuffle (webgpu_graph), which "
+                                 "onnxruntime-web's WebGPU provider runs; the fp16 file needs the shader-f16 feature"}
+     (out / "unet3d.onnx.json").write_text(json.dumps(report, indent=1))
+diff --git a/src/hwseg/train/loop.py b/src/hwseg/train/loop.py
+index a6bcb74..eaf1a70 100644
+--- a/src/hwseg/train/loop.py
++++ b/src/hwseg/train/loop.py
+@@ -58,6 +58,9 @@ def data_identity(cfg) -> dict:
+            for k in files}
+     if d["kind"] == "zarr":
+         out["zarr_base"] = dict(url=d["zarr_base"])
++    ck = cfg.get("init", {}).get("checkpoint")
++    if ck:                                                    # a pretrained body (issue #14) is an input file too
++        out["init"] = {"path": os.path.basename(ck), "sha256": D.sha256_file(ck) if os.path.exists(ck) else None}
+     return out
+ 
+ 
+@@ -299,6 +302,12 @@ def as_heads(out):
+     return out if isinstance(out, dict) else {"cls": out}
+ 
+ 
++def model_inputs(b, device):
++    """Model inputs of a batch beyond (x, spacing): the coarser context view and its presence flag of candidate (a)
++    (issue #13, ``model.arch: multilevel``); none for any other model."""
++    return {k: b[k].to(device, non_blocking=True) for k in D.CONTEXT_KEYS if k in b}
++
++
+ def eval_indices(ds, max_rows=0):
+     """Every row, or a class-stratified deterministic subsample of max_rows (round robin over classes)."""
+     n = len(ds)
+@@ -325,7 +334,7 @@ def evaluate(model, ds, device, batch_size=32, max_rows=0, amp_dtype=None):
+     with torch.no_grad():
+         for b in loader:
+             with torch.autocast(device.type, dtype=amp_dtype, enabled=amp_dtype is not None):
+-                logits = as_heads(model(b["x"].to(device), b["spacing"].to(device)))["cls"]
++                logits = as_heads(model(b["x"].to(device), b["spacing"].to(device), **model_inputs(b, device)))["cls"]
+             ps.append(torch.softmax(logits.float(), 1).cpu().numpy())
+             ys.append(b["y"].numpy())
+     model.train()
+@@ -383,10 +392,21 @@ def train(cfg: dict, log=print) -> int:
+     if world > 1:
+         torch.distributed.barrier()
+ 
++    ssl_on = bool(cfg["ssl"]["enabled"])                     # self-supervised pretraining (issue #14)
++    if ssl_on or cfg["init"]["checkpoint"] or cfg["init"]["freeze"]:
++        from . import ssl as SSL
+     torch.manual_seed(cfg["seed"] + rank)
+-    ds = D.build(cfg, "train")
++    ds = SSL.build_dataset(cfg) if ssl_on else D.build(cfg, "train")
+     n_classes = len(D.TISSUES)
+-    net = MD.build(cfg, n_classes).to(device)
++    net = SSL.build(cfg) if ssl_on else MD.build(cfg, n_classes)
++    init_rec = None
++    if cfg["init"]["checkpoint"]:                             # pretrained body; a resumed run overwrites it below
++        init_rec = SSL.load_init(net.body if ssl_on else net, cfg["init"]["checkpoint"], cfg["init"]["parts"],
++                                 log if main else (lambda *a: None))
++    if cfg["init"]["freeze"]:
++        n_frozen = SSL.freeze(net.body if ssl_on else net, cfg["init"]["freeze"], log if main else (lambda *a: None))
++        init_rec = {**(init_rec or {}), "frozen": list(cfg["init"]["freeze"]), "n_frozen_params": n_frozen}
++    net = net.to(device)
+     dense = bool(cfg["data"]["dense"])
+     model = torch.nn.parallel.DistributedDataParallel(net, device_ids=[local] if device.type == "cuda" else None) \
+         if world > 1 else net
+@@ -435,9 +455,14 @@ def train(cfg: dict, log=print) -> int:
+         prov = dict(config_hash=chash, identity=ident, seed=cfg["seed"], git_commit=_git("rev-parse", "HEAD"),
+                     git_dirty=bool(_git("status", "--porcelain", "--untracked-files=no")), data=data_identity(cfg),
+                     n_train_rows=len(ds),
+-                    train_class_counts=ds.class_counts(n_classes).tolist() if cfg["data"]["kind"] == "bank" else None,
+-                    classes=list(D.TISSUES), label_note=LABEL_NOTE, world_size=world, created_utc=created,
+-                    updated_utc=now, resumed_from=start)
++                    train_class_counts=ds.class_counts(n_classes).tolist()
++                    if cfg["data"]["kind"] == "bank" and not ssl_on else None,
++                    classes=list(D.TISSUES), label_note=SSL.NOTE if ssl_on else LABEL_NOTE, world_size=world,
++                    created_utc=created, updated_utc=now, resumed_from=start)
++        if init_rec:
++            prov["init"] = init_rec
++        if cfg["data"]["label_subset"] != C.DEFAULTS["data"]["label_subset"] and not ssl_on:
++            prov["label_subset"] = {**cfg["data"]["label_subset"], "n_labelled_rows": len(ds)}
+         if cfg["data"]["kind"] == "bank":                     # DECISION-pseudo-labels.md: declare the label mix
+             prov["label_mix"] = ds.label_mix()
+             if ds.acq_stats:
+@@ -455,7 +480,7 @@ def train(cfg: dict, log=print) -> int:
+     sampler = StepSampler(start, t["steps"], t["batch_size"], rank, world)
+     nw = int(t["num_workers"])
+     loader = torch.utils.data.DataLoader(ds, batch_size=t["batch_size"], sampler=sampler, num_workers=nw,
+-                                         collate_fn=D.collate, pin_memory=device.type == "cuda",
++                                         collate_fn=SSL.collate if ssl_on else D.collate, pin_memory=device.type == "cuda",
+                                          persistent_workers=False, prefetch_factor=4 if nw else None)
+     model.train()
+     step, t0, seen, losses, code = start, time.time(), 0, [], 0
+@@ -463,17 +488,23 @@ def train(cfg: dict, log=print) -> int:
+     t_data, t_last = 0.0, time.time()
+     for b in loader:
+         t_data += time.time() - t_last
+-        x, sp, y = b["x"].to(device, non_blocking=True), b["spacing"].to(device), b["y"].to(device)
+-        if dense:
++        n_b = len(b["row"])
++        if ssl_on:
++            loss, terms = SSL.step_loss(model, b, cfg, device, amp)
++            for k, v in terms.items():
++                terms_log.setdefault(k, []).append(float(v.detach()))
++        elif dense:
++            x, sp, y = b["x"].to(device, non_blocking=True), b["spacing"].to(device), b["y"].to(device)
+             with torch.autocast(device.type, dtype=amp, enabled=amp is not None):
+-                heads = as_heads(model(x, sp))
++                heads = as_heads(model(x, sp, **model_inputs(b, device)))
+             tb = {k: b[k].to(device, non_blocking=True) for k in D.TARGET_KEYS if k in b}
+             loss, terms = LS.total(heads, dict(tb, y=y), cfg, cls_loss)
+             for k, v in terms.items():
+                 terms_log.setdefault(k, []).append(float(v.detach()))
+         else:
++            x, sp, y = b["x"].to(device, non_blocking=True), b["spacing"].to(device), b["y"].to(device)
+             with torch.autocast(device.type, dtype=amp, enabled=amp is not None):
+-                loss = lossf(as_heads(model(x, sp))["cls"].float(), y)
++                loss = lossf(as_heads(model(x, sp, **model_inputs(b, device)))["cls"].float(), y)
+         opt.zero_grad(set_to_none=True)
+         if scaler is not None:
+             scaler.scale(loss).backward()
+@@ -484,7 +515,7 @@ def train(cfg: dict, log=print) -> int:
+             opt.step()
+         sched.step()
+         step += 1
+-        seen += len(y)
++        seen += n_b
+         losses.append(float(loss.detach()))
+         if t["stop_after_steps"] and step - start >= int(t["stop_after_steps"]) and step < t["steps"]:
+             stop["flag"], stop["why"] = True, "stop_after_steps"
+@@ -519,6 +550,11 @@ def train(cfg: dict, log=print) -> int:
+ 
+     if code == 0 and main:
+         rep = {}
++        for which in cfg["data"]["eval_splits"] if ssl_on and cfg["data"]["kind"] == "bank" else ():
++            rep[which] = SSL.evaluate(net, SSL.build_dataset(cfg, which), device, amp, t["batch_size"], t["max_eval_rows"],
++                                      cfg["ssl"]["norm_target"])
++            log(f"eval {which} (self-supervised check, no labels): recon_rel={rep[which]['recon_rel']:.3f} "
++                f"(blur fill {rep[which]['blur_fill_rel']:.3f}) xscale_acc={rep[which]['xscale_acc']}")
+         has_cls = "cls" in getattr(net, "heads", ("cls",))
+         for which in cfg["data"]["eval_splits"] if cfg["data"]["kind"] == "bank" and cfg["data"]["task"] != "none" else ():
+             eds = D.build(cfg, which)
+diff --git a/src/hwseg/train/model.py b/src/hwseg/train/model.py
+index ff263e6..9791709 100644
+--- a/src/hwseg/train/model.py
++++ b/src/hwseg/train/model.py
+@@ -15,10 +15,17 @@
+ The voxel size (log2 um, z/y/x) can be fed in (``spacing_input``). tiny3d appends it to the pooled features; unet3d
+ modulates every encoder stage with it (FiLM, initialised to the identity). unet3d leaves it off by default: the
+ zoom survey (docs/survey/ZOOM-SURVEY.md) names the U-Net with level randomisation and no conditioning as the
+-control for the scale-conditioned model (#13)."""
++control for the scale-conditioned model (#13).
++
++``model.arch`` of unet3d (issue #13, the scale-adaptive design) selects the network: ``unet`` (the default, the
++baseline above, "C2"), ``multilevel`` (candidate (a): C2 + FiLM + a context U-Net on the view two levels coarser,
++``MultiLevelUNet3D``) or ``transformer`` (candidate (b): a hybrid hierarchical 3-D transformer, ``HybridUNet3D``).
++Both candidates keep C2's heads and outputs; neither is trained yet."""
+ from __future__ import annotations
+ 
+ import inspect
++import math
++from types import MappingProxyType
+ 
+ import torch
+ from torch import nn
+@@ -126,7 +133,6 @@ DENSE_HEADS = {"tissue": 2, "nuclei": 2}                       # output channels
+ HEADS = ("cls", *DENSE_HEADS)
+ 
+ 
+-@register("unet3d")
+ class UNet3D(nn.Module):
+     """nnU-Net-style 3-D U-Net. ``forward(x, spacing)`` returns a dict with one entry per head: ``cls`` (B, n_classes),
+     ``tissue`` (B, 2, z, y, x), ``nuclei`` (B, 2, z, y, x; channel 0 foreground, 1 distance), all logits.
+@@ -134,7 +140,7 @@ class UNet3D(nn.Module):
+     Inputs must be divisible by ``multiple`` (the product of the strides per axis) and at least twice it along one
+     axis (instance norm needs more than one bottleneck voxel); any such size works, which is what
+     the ONNX export's dynamic shape relies on. ``strides`` overrides the plan derived from ``patch``. ``norm``:
+-    ``instance`` (default) or ``batch``; see ``norm_layer``."""
++    ``instance`` (default) or ``batch``; see ``norm_layer``. Built through ``unet3d`` (``model.arch: unet``)."""
+ 
+     def __init__(self, n_classes=7, width=16, depth=5, max_width=256, spacing_input=False,
+                  heads=("cls", "tissue", "nuclei"), strides=(), patch=(16, 64, 64), norm="instance"):
+@@ -152,8 +158,8 @@ class UNet3D(nn.Module):
+         n = len(self.strides)
+         widths = [min(int(width) * 2 ** i, int(max_width)) for i in range(n + 1)]
+         self.widths, self.heads, self.spacing_input = widths, tuple(heads), bool(spacing_input)
+-        self.enc = nn.ModuleList([ConvBlock(1, widths[0], norm=norm)] +
+-                                 [ConvBlock(widths[i], widths[i + 1], self.strides[i], norm) for i in range(n)])
++        self.enc = nn.ModuleList([self.stage(0, 1, widths[0], 1, norm)] +
++                                 [self.stage(i + 1, widths[i], widths[i + 1], self.strides[i], norm) for i in range(n)])
+         self.film = nn.ModuleList([FiLM(w) for w in widths]) if self.spacing_input else None
+         dense = [h for h in self.heads if h in DENSE_HEADS]
+         self.up, self.dec = nn.ModuleList(), nn.ModuleList()
+@@ -168,6 +174,11 @@ class UNet3D(nn.Module):
+             self.cls = nn.Sequential(nn.Linear(c + (3 if self.spacing_input else 0), c), nn.LeakyReLU(0.01),
+                                      nn.Linear(c, n_classes))
+ 
++    def stage(self, i, cin, cout, stride, norm):
++        """Encoder stage ``i`` (0: full resolution; the first convolution carries ``stride``). A ConvBlock here;
++        ``HybridUNet3D`` makes the coarse stages transformer stages."""
++        return ConvBlock(cin, cout, stride, norm)
++
+     @property
+     def multiple(self):
+         m = [1, 1, 1]
+@@ -175,7 +186,8 @@ class UNet3D(nn.Module):
+             m = [a * b for a, b in zip(m, s)]
+         return tuple(m)
+ 
+-    def forward(self, x, spacing=None):
++    def encode(self, x, spacing=None):
++        """Encoder features of every stage, finest first; the last one is the bottleneck."""
+         if self.spacing_input and spacing is None:
+             raise ValueError("unet3d was built with spacing_input: pass the log2 voxel size (B, 3)")
+         skips, h = [], x
+@@ -184,19 +196,344 @@ class UNet3D(nn.Module):
+             if self.film is not None:
+                 h = self.film[i](h, spacing)
+             skips.append(h)
++        return skips
++
++    def decode(self, skips):
++        """Full-resolution decoder features (B, widths[0], z, y, x) from ``encode``'s output."""
++        h = skips[-1]
++        for up, dec, skip in zip(self.up, self.dec, reversed(skips[:-1])):
++            h = dec(torch.cat([up(h), skip], dim=1))
++        return h
++
++    def head_outputs(self, skips, spacing=None):
++        """The heads' logits from ``encode``'s output: ``cls`` from the pooled bottleneck, dense heads from ``decode``."""
+         out = {}
+         if "cls" in self.heads:
+-            g = h.mean(dim=(2, 3, 4))
++            g = skips[-1].mean(dim=(2, 3, 4))
+             if self.spacing_input:
+                 g = torch.cat([g, spacing.to(g.dtype)], dim=1)
+             out["cls"] = self.cls(g)
+         if len(self.out):
+-            for up, dec, skip in zip(self.up, self.dec, reversed(skips[:-1])):
+-                h = dec(torch.cat([up(h), skip], dim=1))
++            h = self.decode(skips)
+             for name, conv in self.out.items():
+                 out[name] = conv(h)
+         return out
+ 
++    def forward(self, x, spacing=None):
++        return self.head_outputs(self.encode(x, spacing), spacing)
++
++
++# ------------------------------------------------------------------------- issue #13: scale-adaptive candidates
++#
++# Two candidates of the scale-adaptive design (docs/models/SCALE-ADAPTIVE-PROPOSAL.md, issue #13), selected by
++# ``model.arch`` of ``model.name: unet3d``; ``unet`` (the default) is #12's U-Net, C2. Neither is trained yet.
++#
++# - ``multilevel``, candidate (a): C2 (+ FiLM on the log2 voxel size with ``spacing_input``) and a small context U-Net
++#   on the view ``offset`` levels coarser with the same center and voxel shape (2^offset times the extent). The
++#   context's central voxels are the main window's footprint on the coarser grid; they are added, through a
++#   zero-initialized 1x1x1 convolution and multiplied by ``present``, to the main encoder stage with the same grid.
++#   So it starts as C2 (+ FiLM), loads a C2 checkpoint (``strict=False``), and ``present = 0`` (or no context at all)
++#   is the "context off" ablation with the same weights.
++# - ``transformer``, candidate (b): C2 with its coarse encoder stages replaced by transformer stages (patch merging by
++#   a strided 3^3 convolution, spatial-reduction attention, Mix-FFN with a per-plane depthwise 2-D convolution, no
++#   position embedding), C2's decoder and heads. No grouped 3-D convolution: onnxruntime-web 1.31.1's WebGPU provider
++#   fails on it (it runs 3-D ConvTranspose, which 1.29.0 rejected; the export rewrites the decoder's anyway).
++
++# Defaults of ``model.context`` and ``model.transformer`` (the design's numbers; config.MODEL_DEFAULTS repeats them).
++CONTEXT_DEFAULTS = MappingProxyType({
++    "width": 8,                                   # context U-Net width (16 is the design's wider variant)
++    "strides": [[2, 2, 2], [1, 2, 2], [1, 2, 2]],  # its 4 stages
++    "channels": 16,                               # context feature maps added to the main encoder
++    "offset": 2,                                  # pyramid levels coarser: L + 2 (4x the extent per axis)
++    "dropout": 0.2})                              # training: share of samples whose context is dropped (dataset)
++TRANSFORMER_DEFAULTS = MappingProxyType({
++    "blocks": [2, 2, 2],                          # transformer blocks per stage (the last len(blocks) stages)
++    "heads": [2, 4, 8],                           # attention heads per stage
++    "reduction": [[1, 4, 4], [1, 2, 2], [1, 1, 1]],  # spatial reduction of keys and values per stage (z, y, x)
++    "mlp_ratio": 4})                              # Mix-FFN hidden width / stage width
++ARCHS = ("unet", "multilevel", "transformer")
++
++
++def _lcm3(a, b):
++    return tuple(math.lcm(int(u), int(v)) for u, v in zip(a, b))
++
++
++class ContextUNet(nn.Module):
++    """Candidate (a)'s context network: a small U-Net (``ConvBlock`` stages, transposed-convolution upsampling, skips)
++    on the coarser view, FiLM on its own voxel size with ``spacing_input``, and ``channels`` linear feature maps at its
++    input resolution."""
++
++    def __init__(self, width=8, strides=((2, 2, 2), (1, 2, 2), (1, 2, 2)), channels=16, max_width=256,
++                 spacing_input=False, norm="instance"):
++        super().__init__()
++        self.strides = [tuple(int(v) for v in s) for s in strides]
++        if not self.strides or any(len(s) != 3 for s in self.strides):
++            raise ValueError(f"context strides {strides}: a non-empty list of [z, y, x] strides")
++        n = len(self.strides)
++        self.widths = [min(int(width) * 2 ** i, int(max_width)) for i in range(n + 1)]
++        w = self.widths
++        self.enc = nn.ModuleList([ConvBlock(1, w[0], norm=norm)] +
++                                 [ConvBlock(w[i], w[i + 1], self.strides[i], norm) for i in range(n)])
++        self.film = nn.ModuleList([FiLM(c) for c in w]) if spacing_input else None
++        self.up, self.dec = nn.ModuleList(), nn.ModuleList()
++        for i in reversed(range(n)):
++            self.up.append(nn.ConvTranspose3d(w[i + 1], w[i], self.strides[i], stride=self.strides[i], bias=False))
++            self.dec.append(ConvBlock(2 * w[i], w[i], norm=norm))
++        self.out = nn.Conv3d(w[0], int(channels), 1)
++
++    @property
++    def multiple(self):
++        m = [1, 1, 1]
++        for s in self.strides:
++            m = [a * b for a, b in zip(m, s)]
++        return tuple(m)
++
++    def forward(self, x, spacing=None):
++        skips, h = [], x
++        for i, blk in enumerate(self.enc):
++            h = blk(h)
++            if self.film is not None:
++                h = self.film[i](h, spacing)
++            skips.append(h)
++        for up, dec, skip in zip(self.up, self.dec, reversed(skips[:-1])):
++            h = dec(torch.cat([up(h), skip], dim=1))
++        return self.out(h)
++
++
++class MultiLevelUNet3D(UNet3D):
++    """Candidate (a). ``forward(x, spacing, context, present)``: ``context`` (B, 1, z, y, x) is the view ``offset``
++    levels coarser with the same center and shape as ``x``, normalized like it (``BankViews.context_crop``);
++    ``present`` (B, 1) is 1 where that view exists and has data, 0 otherwise (context all zero). Without
++    ``context`` the context branch is skipped: the same as ``present = 0``.
++
++    The context network sees the voxel size of its own level (``spacing + offset``: every axis doubles per level in
++    DANDI 000108). Inputs must be multiples of ``multiple``, which adds the context network's strides and an even
++    footprint of the main window inside the context (2 x 2^offset) to the U-Net's."""
++
++    def __init__(self, n_classes=7, width=16, depth=5, max_width=256, spacing_input=False,
++                 heads=("cls", "tissue", "nuclei"), strides=(), patch=(16, 64, 64), norm="instance",
++                 context=CONTEXT_DEFAULTS):
++        super().__init__(n_classes, width, depth, max_width, spacing_input, heads, strides, patch, norm)
++        c = {**CONTEXT_DEFAULTS, **dict(context)}
++        bad = set(c) - set(CONTEXT_DEFAULTS)
++        if bad:
++            raise ValueError(f"multilevel context: unknown parameter(s) {sorted(bad)}")
++        self.offset, self.context_dropout = int(c["offset"]), float(c["dropout"])
++        if self.offset < 1:
++            raise ValueError("multilevel context offset must be >= 1 (a coarser level)")
++        f, cum, self.fuse_at = 2 ** self.offset, (1, 1, 1), None
++        for i, s in enumerate(self.strides):
++            cum = tuple(a * b for a, b in zip(cum, s))
++            if cum == (f, f, f):
++                self.fuse_at = i + 1
++                break
++        if self.fuse_at is None:
++            raise ValueError(f"multilevel: no encoder stage has the context grid (stride {f} on every axis) with "
++                             f"strides {self.strides}; use a deeper plan, e.g. a 16-plane patch")
++        self.ctx = ContextUNet(c["width"], c["strides"], c["channels"], max_width, self.spacing_input, norm)
++        self.fuse = nn.Conv3d(int(c["channels"]), self.widths[self.fuse_at], 1)
++        nn.init.zeros_(self.fuse.weight)                       # starts as C2 (+ FiLM)
++        nn.init.zeros_(self.fuse.bias)
++
++    @property
++    def multiple(self):
++        f = 2 * 2 ** self.offset                               # the footprint (size / 2^offset) is centered: even margins
++        return _lcm3(_lcm3(super().multiple, self.ctx.multiple), (f, f, f))
++
++    def context_features(self, context, spacing=None):
++        """The context network's ``channels`` maps on the whole coarser view (B, channels, z, y, x)."""
++        return self.ctx(context, spacing + self.offset if self.spacing_input else None)
++
++    def encode(self, x, spacing=None, context=None, present=None):
++        """As ``UNet3D.encode``; with ``context``, the central footprint of its features, through ``fuse`` and times
++        ``present``, is added to encoder stage ``fuse_at`` (whose grid is the context's)."""
++        if context is None:
++            return super().encode(x, spacing)
++        if self.spacing_input and spacing is None:
++            raise ValueError("unet3d was built with spacing_input: pass the log2 voxel size (B, 3)")
++        feat = self.context_features(context, spacing)
++        skips, h = [], x
++        for i, blk in enumerate(self.enc):
++            h = blk(h)
++            if self.film is not None:
++                h = self.film[i](h, spacing)
++            if i == self.fuse_at:
++                (zs, ys, xs), (zc, yc, xc) = h.shape[2:], feat.shape[2:]
++                oz, oy, ox = (zc - zs) // 2, (yc - ys) // 2, (xc - xs) // 2
++                add = self.fuse(feat[:, :, oz:oz + zs, oy:oy + ys, ox:ox + xs])
++                if present is not None:
++                    add = add * present.to(add.dtype)[:, :, None, None, None]
++                h = h + add
++            skips.append(h)
++        return skips
++
++    def forward(self, x, spacing=None, context=None, present=None):
++        return self.head_outputs(self.encode(x, spacing, context, present), spacing)
++
++
++class SRAttention(nn.Module):
++    """Multi-head attention whose keys and values come from the stage's map reduced by a strided convolution
++    (``reduction`` = kernel = stride per axis; none when all 1), as in PVT and SegFormer. Plain MatMul and Softmax."""
++
++    def __init__(self, c, heads, reduction):
++        super().__init__()
++        if c % heads:
++            raise ValueError(f"transformer stage width {c} is not divisible by its {heads} heads")
++        self.heads, self.scale = int(heads), (c // heads) ** -0.5
++        self.q, self.kv, self.proj = nn.Linear(c, c), nn.Linear(c, 2 * c), nn.Linear(c, c)
++        r = tuple(int(v) for v in reduction)
++        self.sr = nn.Conv3d(c, c, r, stride=r) if any(v > 1 for v in r) else None
++        self.sr_norm = nn.LayerNorm(c) if self.sr is not None else None
++
++    def forward(self, t, dhw):
++        b, n, c = t.shape
++        hd = c // self.heads
++        q = self.q(t).reshape(b, n, self.heads, hd).transpose(1, 2)              # (B, heads, N, hd)
++        if self.sr is not None:
++            m = self.sr(t.transpose(1, 2).reshape(b, c, *dhw))
++            t = self.sr_norm(m.flatten(2).transpose(1, 2))
++        kv = self.kv(t).reshape(b, -1, 2, self.heads, hd).permute(2, 0, 3, 1, 4)  # (2, B, heads, M, hd)
++        a = torch.softmax((q * self.scale) @ kv[0].transpose(-2, -1), dim=-1)
++        return self.proj((a @ kv[1]).transpose(1, 2).reshape(b, n, c))
++
++
++class MixFFN(nn.Module):
++    """Linear (c -> hidden), depthwise 3x3 convolution per z-plane (planes folded into the batch: onnxruntime-web
++    1.31.1's WebGPU provider has no grouped 3-D convolution; attention mixes along z), GELU, linear (hidden -> c). The
++    convolution gives position, so there is no position embedding and any tile size works."""
++
++    def __init__(self, c, hidden):
++        super().__init__()
++        self.fc1, self.fc2 = nn.Linear(c, hidden), nn.Linear(hidden, c)
++        self.dw = nn.Conv2d(hidden, hidden, 3, padding=1, groups=hidden)
++        self.act = nn.GELU()
++
++    def forward(self, t, dhw):
++        b, n, _ = t.shape
++        d, h, w = dhw
++        u = self.fc1(t)
++        k = u.shape[-1]
++        u = self.dw(u.reshape(b * d, h, w, k).permute(0, 3, 1, 2)).permute(0, 2, 3, 1).reshape(b, n, k)
++        return self.fc2(self.act(u))
++
++
++class TransformerBlock(nn.Module):
++    def __init__(self, c, heads, reduction, mlp_ratio):
++        super().__init__()
++        self.norm1, self.attn = nn.LayerNorm(c), SRAttention(c, heads, reduction)
++        self.norm2, self.ffn = nn.LayerNorm(c), MixFFN(c, int(mlp_ratio) * c)
++
++    def forward(self, t, dhw):
++        t = t + self.attn(self.norm1(t), dhw)
++        return t + self.ffn(self.norm2(t), dhw)
++
++
++class TransformerStage(nn.Module):
++    """Patch merging (3^3 convolution with the stage's stride, layer norm), ``blocks`` pre-norm transformer blocks and
++    a final layer norm; (B, cin, z, y, x) in, (B, cout, z / sz, y / sy, x / sx) out."""
++
++    def __init__(self, cin, cout, stride, blocks=2, heads=2, reduction=(1, 1, 1), mlp_ratio=4):
++        super().__init__()
++        self.merge = nn.Conv3d(cin, cout, 3, stride=stride, padding=1)
++        self.merge_norm = nn.LayerNorm(cout)
++        self.blocks = nn.ModuleList([TransformerBlock(cout, heads, reduction, mlp_ratio) for _ in range(int(blocks))])
++        self.norm = nn.LayerNorm(cout)
++        for m in self.modules():
++            if isinstance(m, nn.Linear):
++                nn.init.trunc_normal_(m.weight, std=0.02)
++                nn.init.zeros_(m.bias)
++
++    def forward(self, x):
++        x = self.merge(x)
++        b, c, d, h, w = x.shape
++        t = self.merge_norm(x.flatten(2).transpose(1, 2))                       # (B, N, C) tokens
++        for blk in self.blocks:
++            t = blk(t, (d, h, w))
++        return self.norm(t).transpose(1, 2).reshape(b, c, d, h, w)
++
++
++class HybridUNet3D(UNet3D):
++    """Candidate (b): C2's convolutional stages at the finest levels, transformer stages for the last
++    ``len(transformer["blocks"])`` encoder stages (from stage 2 on with the default depth 5: in-plane strides 4-16),
++    C2's decoder, heads and FiLM. Inputs must be multiples of ``multiple`` (the strides, and the key reductions on
++    each stage's grid)."""
++
++    def __init__(self, n_classes=7, width=16, depth=5, max_width=256, spacing_input=False,
++                 heads=("cls", "tissue", "nuclei"), strides=(), patch=(16, 64, 64), norm="instance",
++                 transformer=TRANSFORMER_DEFAULTS):
++        t = {**TRANSFORMER_DEFAULTS, **dict(transformer)}
++        bad = set(t) - set(TRANSFORMER_DEFAULTS)
++        if bad:
++            raise ValueError(f"transformer: unknown parameter(s) {sorted(bad)}")
++        n_tf = len(t["blocks"])
++        if not n_tf or len(t["heads"]) != n_tf or len(t["reduction"]) != n_tf:
++            raise ValueError("transformer blocks, heads and reduction: one entry per transformer stage")
++        if any(len(r) != 3 for r in t["reduction"]):
++            raise ValueError("transformer reduction: [z, y, x] per stage")
++        self.tf = t                                            # read by stage() during UNet3D.__init__
++        n_stages = len(strides) + 1 if strides else len(pool_plan(patch, int(depth) - 1)) + 1
++        self.n_conv = n_stages - n_tf
++        if self.n_conv < 1:
++            raise ValueError(f"transformer: {n_tf} transformer stages need at least {n_tf + 1} encoder stages")
++        super().__init__(n_classes, width, depth, max_width, spacing_input, heads, strides, patch, norm)
++
++    def stage(self, i, cin, cout, stride, norm):
++        if i < self.n_conv:
++            return ConvBlock(cin, cout, stride, norm)
++        k = i - self.n_conv
++        return TransformerStage(cin, cout, stride, self.tf["blocks"][k], self.tf["heads"][k], self.tf["reduction"][k],
++                                self.tf["mlp_ratio"])
++
++    @property
++    def multiple(self):
++        m, cum = super().multiple, (1, 1, 1)
++        for i, s in enumerate(self.strides):
++            cum = tuple(a * b for a, b in zip(cum, s))
++            if i + 1 >= self.n_conv:
++                m = _lcm3(m, tuple(c * int(r) for c, r in zip(cum, self.tf["reduction"][i + 1 - self.n_conv])))
++        return m
++
++
++@register("unet3d")
++def unet3d(n_classes=7, width=16, depth=5, max_width=256, spacing_input=False, heads=("cls", "tissue", "nuclei"),
++           strides=(), patch=(16, 64, 64), norm="instance", arch="unet", context=CONTEXT_DEFAULTS,
++           transformer=TRANSFORMER_DEFAULTS):
++    """``model.name: unet3d``. ``arch`` (issue #13) picks the network: ``unet`` (#12's U-Net, C2), ``multilevel``
++    (candidate (a), reads ``context``) or ``transformer`` (candidate (b), reads ``transformer``)."""
++    common = {"n_classes": n_classes, "width": width, "depth": depth, "max_width": max_width,
++              "spacing_input": spacing_input, "heads": heads, "strides": strides, "patch": patch, "norm": norm}
++    if arch == "unet":
++        return UNet3D(**common)
++    if arch == "multilevel":
++        return MultiLevelUNet3D(**common, context=context)
++    if arch == "transformer":
++        return HybridUNet3D(**common, transformer=transformer)
++    raise ValueError(f"unet3d arch {arch!r}: one of {list(ARCHS)}")
++
++
++def example_inputs(net, size=(16, 128, 128), batch=1, device="cpu"):
++    """(args, kwargs) of a forward call on zeros of ``size`` (z, y, x): spacing when the net takes it, the context and
++    ``present`` for candidate (a)."""
++    x = torch.zeros(batch, 1, *size, device=device)
++    sp = torch.zeros(batch, 3, device=device) if getattr(net, "spacing_input", False) else None
++    kw = {}
++    if isinstance(net, MultiLevelUNet3D):
++        kw = {"context": torch.zeros(batch, 1, *size, device=device), "present": torch.ones(batch, 1, device=device)}
++    return (x, sp), kw
++
++
++def flops(net, size=(16, 128, 128), batch=1):
++    """FLOPs of one forward pass (2 x multiply-accumulates of convolutions and matrix products; norms and activations
++    are not counted) by ``torch.utils.flop_counter`` on meta tensors, the design's method. No memory or compute."""
++    import copy
++
++    from torch.utils.flop_counter import FlopCounterMode
++    m = copy.deepcopy(net).to("meta").eval()
++    args, kw = example_inputs(m, size, batch, "meta")
++    with torch.no_grad(), FlopCounterMode(display=False) as fc:
++        m(*args, **kw)
++    return int(fc.get_total_flops())
++
+ 
+ def n_params(model) -> int:
+     return sum(p.numel() for p in model.parameters())
+diff --git a/src/hwseg/train/runrecord.py b/src/hwseg/train/runrecord.py
+index 742b311..0dc0d23 100644
+--- a/src/hwseg/train/runrecord.py
++++ b/src/hwseg/train/runrecord.py
+@@ -26,7 +26,7 @@ import sys
+ from pathlib import Path
+ 
+ FILES = ("config.yaml", "run.json", "starts.jsonl", "segments.jsonl", "DONE.json", "eval.json", "eval_reeval.json",
+-         "metrics.jsonl", "onnx/unet3d.onnx.json")
++         "eval_groups.json", "metrics.jsonl", "onnx/unet3d.onnx.json")   # eval_groups.json: hwseg.train.ssl_report (#14)
+ DROP_KEYS = {"host", "hostname", "SLURMD_NODENAME", "SLURM_JOB_NODELIST", "SLURM_NODELIST", "SLURM_TOPOLOGY_ADDR",
+              "SLURM_SUBMIT_HOST"}
+ REPO_MARKERS = ("bank-manifests/", "src/hwseg/", "train/configs/", "demo/", "docs/")
+diff --git a/src/hwseg/train/ssl.py b/src/hwseg/train/ssl.py
+new file mode 100644
+index 0000000..462d070
+--- /dev/null
++++ b/src/hwseg/train/ssl.py
+@@ -0,0 +1,506 @@
++"""Self-supervised pretraining of the unet3d body (issue #14), and fine-tuning from it.
++
++No labels are used. Two objectives, on train-split views of every stain and pyramid level:
++
++- **Masked reconstruction** (``ssl.mask_ratio``, ``ssl.mask_patch``): blocks of the input patch are hidden (set to
++  ``ssl.mask_value``) and the whole U-Net (encoder and decoder) predicts the hidden voxels, as in SimMIM or Models
++  Genesis' in-painting for convolutional networks. The loss is the mean squared error on hidden voxels that have data
++  (``log(I+1) > 0``). The default block of 4 x 8 x 8 voxels suits the thin 16-plane windows: four blocks along z,
++  eight along y and x of a 16 x 64 x 64 patch. Voxels are nearly isotropic in microns (y is about 1.4x z and x), so
++  the block is about 10 x 29 x 20 um at level 0 and covers a nucleus.
++- **Cross-scale contrast** (``ssl.contrast_weight`` > 0, bank only): every bank center is stored at levels 0-6 (coarse
++  windows are shifted, and sometimes cut, to stay inside the volume, so they are matched by physical position, not by
++  array center). An item is a pair: a crop of the view at level L and a crop of the same center's view at level L+1
++  centered on the same physical point, clipped to that view (twice the field of view, half the resolution). The
++  pooled bottleneck features of the two crops, through a small projection, are pulled together by a symmetric
++  InfoNCE loss (SimCLR's NT-Xent); the other pairs in the batch are the negatives. Both crops are also masked and
++  reconstructed, so one forward pass serves both terms.
++
++Augmentation: the config's ``augment`` list is applied to each crop. Everything up to the first augmentation named in
++``ssl.input_only`` (default: noise) changes the reconstruction target as well (flips move it; contrast, gamma, bias,
++level, resolution and blur change it). From that augmentation on, only the input changes, so with the default the
++target is the noise-free, contrast-randomized crop and the objective is denoising plus in-painting.
++
++Data are index-deterministic, as everywhere in the pipeline: item ``i`` (crops, augmentation and masks) is drawn from
++a generator seeded by (seed, i). Training rows pass ``assert_train_only``.
++
++Fine-tuning: ``load_init`` copies the body (``init.parts``: ``enc`` = encoder stages and FiLM, ``dec`` = decoder and
++up-convolutions) from an SSL checkpoint, or from a supervised unet3d checkpoint, into a fresh unet3d; the task heads
++start from scratch. The checkpoint's sha256 is part of the run identity."""
++from __future__ import annotations
++
++import numpy as np
++import torch
++import torch.nn.functional as F
++from torch import nn
++
++from .. import snapshot as S
++from . import augment as A
++from . import datasets as D
++from . import model as MD
++
++NOTE = ("Self-supervised pretraining: no labels of any kind were used (masked reconstruction and cross-scale "
++        "contrast on train-split views).")
++PARTS = {"enc": ("enc.", "film."), "dec": ("up.", "dec.")}       # init.parts -> unet3d state-dict prefixes
++
++
++# ------------------------------------------------------------------------------------------------ masks and views
++
++
++def block_mask(shape, block, ratio, rng):
++    """Boolean (z, y, x) mask, True where hidden. The patch is tiled by ``block`` (the last block along an axis may be
++    cut) and exactly round(ratio * n_blocks) blocks are hidden, chosen with ``rng``."""
++    nb = [max(1, -(-int(s) // int(b))) for s, b in zip(shape, block)]
++    n = int(np.prod(nb))
++    k = min(n, max(0, round(float(ratio) * n)))
++    flat = np.zeros(n, bool)
++    flat[rng.choice(n, size=k, replace=False)] = True
++    m = flat.reshape(nb)
++    for a, b in enumerate(block):
++        m = np.repeat(m, int(b), axis=a)
++    return np.ascontiguousarray(m[:shape[0], :shape[1], :shape[2]])
++
++
++def split_augment(specs, input_only=("noise",)):
++    """(target-and-input specs, input-only specs): the list is cut at the first augmentation named in input_only."""
++    specs = list(specs or ())
++    cut = next((i for i, s in enumerate(specs) if s.get("name") in set(input_only)), len(specs))
++    return specs[:cut], specs[cut:]
++
++
++def masked_view(x, present, rng, spacing_um, patch, specs_both, specs_input, mask_patch, mask_ratio, mask_value):
++    """One SSL sample from a normalized crop ``x`` (z, y, x) and its data mask ``present``: augment, take the target,
++    augment the input further, hide blocks. Returns patch-sized ``x`` (masked input), ``target``, ``w_mask`` (hidden
++    voxels with data) and ``w_vis`` (visible voxels with data); padding carries weight 0."""
++    tg = {"present": present.astype(np.float32)}
++    x, _ = A.apply(np.asarray(x, np.float32), rng, spacing_um, specs_both, targets=tg)
++    target = x.copy()
++    x, _ = A.apply(x, rng, spacing_um, specs_input)
++    out = {}
++    for k, a in (("x", x), ("target", target), ("present", tg["present"])):
++        p = np.zeros(patch, np.float32)
++        p[:a.shape[0], :a.shape[1], :a.shape[2]] = a
++        out[k] = p
++    m = block_mask(patch, mask_patch, mask_ratio, rng)
++    out["x"] = np.where(m, np.float32(mask_value), out["x"]).astype(np.float32)
++    pres = out.pop("present") > 0.5
++    out["w_mask"] = (m & pres).astype(np.float32)
++    out["w_vis"] = (~m & pres).astype(np.float32)
++    return out
++
++
++def center_um(row, offset, size):
++    """Physical center (z, y, x um) of a crop at voxel ``offset`` of ``size`` in a bank view (corner convention, as
++    dense_eval.scale_consistency)."""
++    o = np.array([float(row["origin_z_um"]), float(row["origin_y_um"]), float(row["origin_x_um"])])
++    return o + (np.asarray(offset, float) + np.asarray(size, float) / 2) * D.spacing_of(row)
++
++
++def offset_for(row, center, size, shape):
++    """Voxel offset of a ``size`` crop of a bank view centered on the physical point ``center``, clipped to the view."""
++    o = np.array([float(row["origin_z_um"]), float(row["origin_y_um"]), float(row["origin_x_um"])])
++    off = np.round((np.asarray(center) - o) / D.spacing_of(row) - np.asarray(size) / 2).astype(int)
++    return [int(np.clip(v, 0, max(0, n - s))) for v, s, n in zip(off, size, shape)]
++
++
++# --------------------------------------------------------------------------------------------------- datasets
++
++
++class BankSSL:
++    """SSL samples from bank views (``D.BankViews`` reads and normalizes them). With ``pairs``, item i is a pair of
++    crops of the same physical center at adjacent levels (``xa`` the finer, ``xb`` the coarser); without, one crop.
++
++    The partner of a view at level L is the same center's view at L-1 or L+1 (drawn at random when both exist)."""
++
++    def __init__(self, bank, ssl, augment=(), seed=0, pairs=True, train=True):
++        self.bank, self.seed, self.pairs, self.train = bank, int(seed), bool(pairs), bool(train)
++        self.patch = bank.patch
++        self.mask_patch = tuple(int(v) for v in ssl["mask_patch"])
++        self.mask_ratio, self.mask_value = float(ssl["mask_ratio"]), float(ssl["mask_value"])
++        self.specs_both, self.specs_input = split_augment(augment, ssl["input_only"])
++        by: dict = {}
++        for j, r in enumerate(bank.rows):
++            by.setdefault((r["shard"], r["tissue"], r["center_index"]), {})[int(r["level"])] = j
++        self.levels_of = {j: c for c in by.values() for j in c.values()}
++        if self.pairs and not any(len(c) > 1 for c in by.values()):
++            raise ValueError("BankSSL pairs: no center has two levels among the selected rows (check data.levels)")
++        self.acq_stats = bank.acq_stats
++
++    @property
++    def rows(self):
++        return self.bank.rows
++
++    def __len__(self):
++        return len(self.bank.rows)
++
++    def class_counts(self, n_classes=7):
++        return np.zeros(n_classes, int)
++
++    def label_mix(self):
++        return {"ssl": {"source": "none", "note": NOTE}}
++
++    def partner(self, j, rng):
++        """(finer, coarser) row indices of a pair containing j, or (j, None) when the center has one level."""
++        c, lv = self.levels_of[j], int(self.bank.rows[j]["level"])
++        nb = [v for v in (lv - 1, lv + 1) if v in c]
++        if not nb:
++            return j, None
++        other = nb[int(rng.integers(len(nb)))]
++        return (j, c[other]) if other > lv else (c[other], j)
++
++    def _view(self, j, rng, offset=None):
++        r = self.bank.rows[j]
++        v = self.bank.view(j)
++        size = [min(p, s) for p, s in zip(self.patch, v.shape)]
++        if offset is None:
++            offset = [int(rng.integers(0, s - p + 1)) if rng is not None else (s - p) // 2
++                      for s, p in zip(v.shape, size)]
++        crop = tuple(slice(o, o + p) for o, p in zip(offset, size))
++        sp = D.spacing_of(r)
++        out = masked_view(self.bank.normalize(v[crop], r), v[crop] > 0, rng, sp, self.patch, self.specs_both,
++                          self.specs_input, self.mask_patch, self.mask_ratio, self.mask_value)
++        out["spacing"] = np.log2(sp).astype(np.float32)
++        return out, offset, size, v.shape
++
++    def __getitem__(self, i):
++        rng = D.item_rng(self.seed, int(i), "ssl")
++        j = int(rng.integers(len(self.bank.rows))) if self.train else int(i)
++        if not self.pairs:
++            a, *_ = self._view(j, rng)
++            return {**{k + "a": v for k, v in a.items()}, "row": j}
++        fine, coarse = self.partner(j, rng)
++        if coarse is None:                                    # no partner: the same crop twice (still a positive)
++            coarse = fine
++        a, off, size, _ = self._view(fine, rng)
++        rb = self.bank.rows[coarse]
++        shape_b = tuple(int(v) for v in rb["shape"].split("x"))
++        size_b = [min(p, n) for p, n in zip(self.patch, shape_b)]
++        b, *_ = self._view(coarse, rng, offset_for(rb, center_um(self.bank.rows[fine], off, size), size_b, shape_b))
++        item = {k + "a": v for k, v in a.items()}
++        item.update({k + "b": v for k, v in b.items()})
++        item.update(row=fine, row_b=coarse)
++        return item
++
++
++class ZarrSSL(D.ZarrPatches):
++    """Masked-reconstruction samples streamed from train-split DANDI 000108 acquisitions (single crops, no pairs):
++    the same box sampling as ``D.ZarrPatches``, then ``masked_view``. Each patch is normalized by its own 1st-99th
++    percentiles (streamed boxes carry no per-acquisition reference)."""
++
++    def __init__(self, acqs, ssl, patch=(16, 64, 64), levels=(), augment=(), seed=0, base=D.DANDI_ZARR,
++                 min_coverage=0.2, cache_dir=None, split=None):
++        super().__init__(acqs, patch, levels, (), seed, base, min_coverage, cache_dir, split=split)
++        self.mask_patch = tuple(int(v) for v in ssl["mask_patch"])
++        self.mask_ratio, self.mask_value = float(ssl["mask_ratio"]), float(ssl["mask_value"])
++        self.specs_both, self.specs_input = split_augment(augment, ssl["input_only"])
++        self.acq_stats = {}
++
++    def class_counts(self, n_classes=7):
++        return np.zeros(n_classes, int)
++
++    def label_mix(self):
++        return {"ssl": {"source": "none", "note": NOTE}}
++
++    def __getitem__(self, i):
++        rng = D.item_rng(self.seed, int(i), "zarr-ssl")
++        k = int(rng.integers(len(self.acqs)))
++        slab = self.slab(k)
++        levels = [lv for lv in (self.levels or range(len(slab.levels))) if lv < len(slab.levels)]
++        x = None
++        for _ in range(self.tries):
++            lv = int(levels[int(rng.integers(len(levels)))])
++            L = slab.levels[lv]
++            p = [min(a, b) for a, b in zip(self.patch, L.shape)]
++            o = [int(rng.integers(0, s - q + 1)) for s, q in zip(L.shape, p)]
++            x = slab.crop(lv, *[(a, a + q) for a, q in zip(o, p)])
++            if (x > 0).mean() >= self.min_coverage:
++                break
++        sp = np.asarray(L.spacing_um, np.float32)
++        present = x > 0
++        out = masked_view(A.normalize(x), present, rng, sp, self.patch, self.specs_both, self.specs_input,
++                          self.mask_patch, self.mask_ratio, self.mask_value)
++        out["spacing"] = np.log2(sp).astype(np.float32)
++        return {**{k2 + "a": v for k2, v in out.items()}, "row": k}
++
++
++def build_dataset(cfg, which="train"):
++    """SSL dataset of a resolved config: bank pairs (or single crops when ssl.contrast_weight is 0), or streamed zarr
++    crops. ``which`` other than train gives held-out bank views (one deterministic sample per row, for monitoring)."""
++    import json
++    d, s = cfg["data"], cfg["ssl"]
++    split = S.load_split(d["splits"])
++    if d["kind"] == "zarr":
++        with open(d["assets"]) as f:
++            assets = json.load(f)
++        acqs = D.train_acquisitions(assets, split, d["zarr_acquisitions"], d["stains"], cfg["seed"])
++        return ZarrSSL(acqs, s, d["patch"], d["levels"], cfg["augment"], cfg["seed"], d["zarr_base"],
++                       d["zarr_min_coverage"], d["zarr_cache_dir"], split=split)
++    rows = S.read_manifest_csv_gz(d["manifest"])
++    sel = D.select_rows(rows, split, which, d["stains"], d["levels"], d["tissues"],
++                        d["max_shards"] if which == "train" else 0)
++    D.C.require_path(d["bank_dir"], "data.bank_dir")
++    stats_rows = D.select_rows(rows, split, which) if d["norm"] == "acquisition" else None
++    bank = D.BankViews(sel, d["bank_dir"], d["patch"], (), cfg["seed"], "none", "uniform",
++                       D.read_sha256sums(d["sha256sums"]), d["verify_shards"], train=which == "train", split=split,
++                       norm=d["norm"], stats_rows=stats_rows)
++    return BankSSL(bank, s, cfg["augment"] if which == "train" else (), cfg["seed"],
++                   pairs=float(s["contrast_weight"]) > 0, train=which == "train")
++
++
++def collate(items):
++    out = {}
++    for k in items[0]:
++        v = [it[k] for it in items]
++        if isinstance(v[0], np.ndarray):
++            a = np.stack(v)
++            out[k] = torch.from_numpy(a[:, None] if k in ("xa", "xb") else a)
++        else:
++            out[k] = torch.tensor(v, dtype=torch.long)
++    return out
++
++
++# ------------------------------------------------------------------------------------------------------ model
++
++
++def build(cfg):
++    """The SSL network for a resolved config (model section of unet3d)."""
++    m = dict(cfg["model"])
++    if m.pop("name") != "unet3d":
++        raise ValueError("ssl pretraining needs model.name unet3d")
++    m.pop("heads", None)
++    arch = m.pop("arch", "unet")                      # issue #13's keys: SSL pretrains #12's U-Net body (C2) only
++    m.pop("context", None), m.pop("transformer", None)
++    if arch != "unet":
++        raise ValueError(f"ssl pretraining works on #12's U-Net body only: model.arch=unet, not {arch!r}")
++    return SSLNet(patch=tuple(cfg["data"]["patch"]), proj_dim=int(cfg["ssl"]["proj_dim"]),
++                  contrast=float(cfg["ssl"]["contrast_weight"]) > 0, **m)
++
++
++class SSLNet(nn.Module):
++    """unet3d body (``body``: encoder and decoder; the body's own heads are removed), a 1x1 reconstruction conv on the
++    full-resolution decoder features and, for the contrastive term, a projection of the pooled bottleneck.
++    ``forward(x, spacing)`` returns ``recon`` (B, 1, z, y, x) and, with the projection, ``emb`` (B, proj_dim),
++    L2-normalized. The body's state-dict keys are ``body.<unet3d key>``, which ``load_init`` maps back."""
++
++    def __init__(self, width=16, depth=5, max_width=256, spacing_input=False, strides=(), patch=(16, 64, 64),
++                 proj_dim=128, contrast=True, norm="instance"):
++        super().__init__()
++        self.body = MD.UNet3D(n_classes=1, width=width, depth=depth, max_width=max_width, spacing_input=spacing_input,
++                              heads=("tissue",), strides=strides, patch=patch, norm=norm)
++        self.body.out = nn.ModuleDict()
++        w = self.body.widths
++        self.recon = nn.Conv3d(w[0], 1, 1)
++        self.proj = nn.Sequential(nn.Linear(w[-1], w[-1]), nn.LeakyReLU(0.01), nn.Linear(w[-1], int(proj_dim))) \
++            if contrast else None
++        self.heads = ()
++
++    @property
++    def multiple(self):
++        return self.body.multiple
++
++    def forward(self, x, spacing=None):
++        skips = self.body.encode(x, spacing)
++        out = {"recon": self.recon(self.body.decode(skips))}
++        if self.proj is not None:
++            out["emb"] = F.normalize(self.proj(skips[-1].float().mean(dim=(2, 3, 4))), dim=1)
++        return out
++
++
++# ------------------------------------------------------------------------------------------------------ losses
++
++
++def masked_mse(pred, target, w):
++    """Mean squared error over voxels weighted by ``w`` (0 where not counted)."""
++    s = w.sum()
++    return ((pred - target) ** 2 * w).sum() / s.clamp(min=1e-6)
++
++
++NORM_FLOOR = 0.1                                               # floor of the per-sample scale (normalized units)
++
++
++def standardize(t, w, floor=NORM_FLOOR):
++    """Each sample's target minus the mean of its ``w``-weighted voxels, divided by their standard deviation (floored).
++    unet3d's first instance norm removes a crop's offset and scale, so the network cannot predict absolute
++    intensities; it is asked for the crop's standardized intensities instead (as MAE's normalized-pixel loss)."""
++    mu, sd = crop_stats(t, w, floor)
++    return (t - mu) / sd
++
++
++def crop_stats(t, w, floor=NORM_FLOOR):
++    """Per-sample mean and floored standard deviation of the ``w``-weighted voxels of ``t`` (B, ...)."""
++    dims = tuple(range(1, t.dim()))
++    s = w.sum(dim=dims, keepdim=True).clamp(min=1.0)
++    mu = (t * w).sum(dim=dims, keepdim=True) / s
++    return mu, (((t - mu) ** 2 * w).sum(dim=dims, keepdim=True) / s).sqrt().clamp(min=floor)
++
++
++def error_sums(pred, target, w):
++    """(sum of squared errors, sum of squared deviations from each sample's weighted mean) over weighted voxels."""
++    dims = tuple(range(1, target.dim()))
++    s = w.sum(dim=dims, keepdim=True).clamp(min=1e-6)
++    mu = (target * w).sum(dim=dims, keepdim=True) / s
++    return float(((pred - target) ** 2 * w).sum()), float(((target - mu) ** 2 * w).sum())
++
++
++def relative_error(pred, target, w):
++    """Pooled over the batch: squared error over the weighted voxels divided by the target's squared deviation from
++    each sample's mean of those voxels. 1 is what predicting that mean would score, 0 is perfect."""
++    num, den = error_sums(pred, target, w)
++    return torch.tensor(num / max(den, 1e-6))
++
++
++def info_nce(za, zb, temperature=0.1):
++    """Symmetric NT-Xent over the 2B embeddings (rows L2-normalized): the positive of za[i] is zb[i] and vice versa;
++    the other 2B - 2 embeddings are negatives. Returns (loss, top-1 retrieval accuracy of the partner)."""
++    z = torch.cat([za, zb]).float()
++    n = za.shape[0]
++    sim = z @ z.t() / float(temperature)
++    sim = sim.masked_fill(torch.eye(2 * n, dtype=torch.bool, device=z.device), float("-inf"))
++    tgt = torch.cat([torch.arange(n, 2 * n), torch.arange(0, n)]).to(z.device)
++    loss = F.cross_entropy(sim, tgt)
++    acc = (sim.argmax(1) == tgt).float().mean()
++    return loss, acc
++
++
++def step_loss(model, b, cfg, device, amp=None):
++    """(loss, {term: value}) of one SSL batch. Terms: ``recon`` (hidden voxels), ``visible`` (when
++    ssl.visible_weight > 0), ``contrast`` (pairs, ssl.contrast_weight > 0); logged only: ``recon_rel`` (relative
++    error of the hidden voxels, 1 = predicting each crop's mean) and ``xscale_acc`` (partner retrieval accuracy).
++    With ssl.norm_target the target is standardized per crop over its visible voxels with data."""
++    s = cfg["ssl"]
++    pairs = "xb" in b
++
++    def cat(k):
++        v = torch.cat([b[k + "a"], b[k + "b"]]) if pairs else b[k + "a"]
++        return v.to(device, non_blocking=True)
++    x, t, wm, wv, sp = cat("x"), cat("target"), cat("w_mask"), cat("w_vis"), cat("spacing")
++    if s["norm_target"]:
++        t = standardize(t, wv)
++    with torch.autocast(device.type, dtype=amp, enabled=amp is not None):
++        out = model(x, sp)
++    rec = out["recon"].float()[:, 0]
++    terms = {"recon": masked_mse(rec, t, wm)}
++    loss = float(s["recon_weight"]) * terms["recon"]
++    if float(s["visible_weight"]) > 0:
++        terms["visible"] = masked_mse(rec, t, wv)
++        loss = loss + float(s["visible_weight"]) * terms["visible"]
++    log = {}
++    if pairs and "emb" in out:
++        n = b["xa"].shape[0]
++        terms["contrast"], log["xscale_acc"] = info_nce(out["emb"][:n], out["emb"][n:], s["temperature"])
++        loss = loss + float(s["contrast_weight"]) * terms["contrast"]
++    with torch.no_grad():
++        log["recon_rel"] = relative_error(rec.detach(), t, wm)
++    return loss, {**terms, **log}
++
++
++# --------------------------------------------------------------------------------------------- fine-tuning init
++
++
++def load_init(net, path, parts=("enc", "dec"), log=print):
++    """Copy the body parts ``parts`` from the checkpoint at ``path`` (an SSL run's, keys ``body.*``, or a supervised
++    unet3d run's) into ``net`` (a fresh UNet3D). Every tensor of the chosen parts must be present with the same shape;
++    task heads are left as initialized. Returns a provenance record."""
++    bad = [p for p in parts if p not in PARTS]
++    if bad or not parts:
++        raise ValueError(f"init.parts {list(parts)}: choose from {sorted(PARTS)}")
++    st = torch.load(path, map_location="cpu", weights_only=True)
++    sd = st.get("model", st)
++    src = {k[len("body."):]: v for k, v in sd.items() if k.startswith("body.")} or sd
++    prefixes = tuple(p for part in parts for p in PARTS[part])
++    own = net.state_dict()
++    want = [k for k in own if k.startswith(prefixes)]
++    missing = [k for k in want if k not in src]
++    shape = [k for k in want if k in src and tuple(src[k].shape) != tuple(own[k].shape)]
++    if missing or shape:
++        raise ValueError(f"{path}: cannot initialize {list(parts)}: missing {missing[:5]}, shape mismatch {shape[:5]} "
++                         "(the model section must match the pretraining run's)")
++    own.update({k: src[k].to(own[k].dtype) for k in want})
++    net.load_state_dict(own)
++    n = sum(int(src[k].numel()) for k in want)
++    log(f"init: {len(want)} tensors ({n} parameters, parts {list(parts)}) from {path}")
++    return {"checkpoint": str(path), "sha256": D.sha256_file(path), "parts": list(parts), "n_tensors": len(want),
++            "n_params": n, "source_config_hash": st.get("config_hash"), "source_step": st.get("step")}
++
++
++def freeze(net, parts, log=print):
++    """Keep the parameters of body ``parts`` (``PARTS``) fixed: requires_grad False, so AdamW neither steps nor decays
++    them. Instance-norm statistics are per input, so a frozen part behaves the same in training and evaluation."""
++    prefixes = tuple(p for part in parts for p in PARTS[part])
++    n = 0
++    for k, p in net.named_parameters():
++        if k.startswith(prefixes):
++            p.requires_grad_(False)
++            n += p.numel()
++    log(f"freeze: {n} parameters of {list(parts)} kept fixed")
++    return n
++
++
++# --------------------------------------------------------------------------------------------- held-out check
++
++
++def blur_fill(x, w_vis, sigma=(2.0, 4.0, 4.0)):
++    """Baseline in-painting: hidden voxels filled by a Gaussian-weighted mean of the visible voxels with data
++    (normalized convolution), per sample of a (B, z, y, x) array."""
++    from scipy.ndimage import gaussian_filter
++    out = np.empty_like(x)
++    for k in range(x.shape[0]):
++        num = gaussian_filter(x[k] * w_vis[k], sigma, mode="constant")
++        den = gaussian_filter(w_vis[k], sigma, mode="constant")
++        mu = float((x[k] * w_vis[k]).sum() / max(w_vis[k].sum(), 1.0))
++        out[k] = np.where(den > 1e-3, num / np.maximum(den, 1e-6), mu)
++    return out
++
++
++def evaluate(net, ds, device, amp=None, batch_size=16, max_rows=0, norm_target=True):
++    """Label-free check of an SSL network on held-out views (one deterministic sample per row): relative error of the
++    hidden voxels, pooled overall and per level, next to the same error of a blur fill of the visible voxels
++    (``blur_fill``), and partner retrieval accuracy for pairs (in batches of ``batch_size``). Nothing here is
++    selected on; it shows whether the objective transfers to the held-out subject and slab."""
++    idx = list(range(len(ds))) if not max_rows or max_rows >= len(ds) else \
++        list(np.linspace(0, len(ds) - 1, int(max_rows)).round().astype(int))
++    was = net.training
++    net.eval()
++    sums: dict = {}
++    acc, n_samples = [], 0
++    with torch.no_grad():
++        for s in range(0, len(idx), batch_size):
++            b = collate([ds[i] for i in idx[s:s + batch_size]])
++            pairs = "xb" in b
++
++            def cat(k, b=b, pairs=pairs):
++                return torch.cat([b[k + "a"], b[k + "b"]]) if pairs else b[k + "a"]
++            x, t, wm, wv, sp = cat("x"), cat("target"), cat("w_mask"), cat("w_vis"), cat("spacing")
++            fill = torch.from_numpy(blur_fill(x[:, 0].numpy(), wv.numpy()))
++            if norm_target:
++                mu, sd = crop_stats(t, wv)
++                fill, t = (fill - mu) / sd, (t - mu) / sd
++            with torch.autocast(device.type, dtype=amp, enabled=amp is not None):
++                out = net(x.to(device), sp.to(device))
++            rec = out["recon"].float()[:, 0].cpu()
++            rows = list(b["row"].tolist()) + (list(b["row_b"].tolist()) if pairs else [])
++            n_samples += len(rows)
++            for k, j in enumerate(rows):
++                sl = slice(k, k + 1)
++                for key in ("all", str(ds.rows[j]["level"])):
++                    a = sums.setdefault(key, np.zeros(3))
++                    num, den = error_sums(rec[sl], t[sl], wm[sl])
++                    a += [num, den, error_sums(fill[sl], t[sl], wm[sl])[0]]
++            if pairs and "emb" in out and len(b["row"]) > 1:
++                n = b["xa"].shape[0]
++                acc.append(float(info_nce(out["emb"][:n], out["emb"][n:], 0.1)[1]))
++    net.train(was)
++
++    def rel(a, i):
++        return float(a[i] / a[1]) if a[1] > 0 else None
++    lv = {k: v for k, v in sorted(sums.items()) if k != "all"}
++    return {"kind": "self_supervised_check", "n_samples": n_samples,
++            "recon_rel": rel(sums["all"], 0) if "all" in sums else None,
++            "blur_fill_rel": rel(sums["all"], 2) if "all" in sums else None,
++            "recon_rel_per_level": {k: rel(v, 0) for k, v in lv.items()},
++            "blur_fill_rel_per_level": {k: rel(v, 2) for k, v in lv.items()},
++            "xscale_acc": float(np.mean(acc)) if acc else None, "batch_size": batch_size,
++            "note": "pooled relative error of hidden voxels (1 = predicting each crop's mean of them; targets "
++                    "standardized per crop when ssl.norm_target); blur_fill_rel: the same for a Gaussian-weighted fill "
++                    "from the visible voxels (a baseline that knows nothing); xscale_acc: top-1 retrieval of the same "
++                    "center at the adjacent level among the batch (chance about 1/(2*batch_size-1))."}
+diff --git a/src/hwseg/train/ssl_report.py b/src/hwseg/train/ssl_report.py
+new file mode 100644
+index 0000000..1a7fba4
+--- /dev/null
++++ b/src/hwseg/train/ssl_report.py
+@@ -0,0 +1,369 @@
++"""Label-efficiency and robustness report of the self-supervised pretraining study (issue #14).
++
++    python -m hwseg.train.ssl_report groups RUN_DIR [RUN_DIR ...]
++        per-stain and per-level agreement with the rule-made targets on the held-out splits, from each run's final
++        checkpoint, written to RUN_DIR/eval_groups.json (the training loop's eval.json has only the totals)
++    python -m hwseg.train.ssl_report summary RUN_DIR [...] --json OUT.json --figure OUT.png --markdown OUT.md
++        one row per (run, held-out split) from eval.json and eval_groups.json, the label-efficiency figure and
++        tables (sweep, transfer to unlabeled stains or levels, frozen encoder)
++    python -m hwseg.train.ssl_report tables RUN_DIR [...] --doc docs/models/SSL-PRETRAINING.md [--check]
++        rewrite (or, with --check, compare) the doc's SWEEP, TRANSFER and FROZEN tables, between their
++        <!-- NAME --> markers, from the runs; the run records in docs/models/runs/ssl-* are enough:
++
++        python -m hwseg.train.ssl_report tables docs/models/runs/ssl-ft-* --doc docs/models/SSL-PRETRAINING.md --check
++
++Every number is agreement with rule-made weak labels (source program) or self-consistency. No human labels exist:
++**nothing here is accuracy** (docs/labels/DECISION-pseudo-labels.md)."""
++from __future__ import annotations
++
++import argparse
++import json
++import os
++import sys
++from pathlib import Path
++
++import numpy as np
++
++NOTE = ("Agreement with the rule-made targets of hwseg.train.targets (weak labels of source program) and "
++        "self-consistency; not accuracy: there are no human labels yet.")
++INITS = {"scratch": "from scratch", "ssl-mae": "MAE", "ssl-mae-xscale": "MAE + cross-scale"}
++
++
++# ---------------------------------------------------------------------------------------------- per-group eval
++
++
++def _binary(c):
++    tp, fp, fn, _ = (int(v) for v in c)
++    return 2 * tp / (2 * tp + fp + fn) if 2 * tp + fp + fn else None
++
++
++def group_report(net, ds, device, amp=None):
++    """Per-view agreement with the rule targets (tissue Dice; nuclei foreground Dice and instance matches where the
++    nuclei rule is valid), summed by stain and by level."""
++    from ..labels import instance_agreement
++    from . import dense_eval as DE
++    from . import targets as T
++    recs = []
++    for j in range(len(ds.rows)):
++        x, arrays, weights, sp = ds.full_view(j)
++        pred = DE.predict(net, x, sp, device, amp)
++        m = arrays["present"] > 0
++        r = {"stain": ds.rows[j]["stain"], "level": str(int(ds.rows[j]["level"]))}
++        if m.any() and "tissue" in pred and "tissue" in arrays:
++            r["tissue"] = DE._counts(pred["tissue"][m] > 0.5, arrays["tissue"][m] > 0)
++        if m.any() and "nuc_fg" in pred and weights.get("w_nuc", 0) > 0:
++            r["nuclei"] = DE._counts(pred["nuc_fg"][m] > 0.5, arrays["nuc_fg"][m] > 0)
++            ag = instance_agreement(arrays["nuc_inst"], T.decode_instances(pred["nuc_fg"], pred["nuc_dist"], sp))
++            r["inst"] = np.array([ag["matched"], ag["unmatched_b"], ag["unmatched_a"]])
++        recs.append(r)
++    out = {}
++    for key in ("stain", "level"):
++        g: dict = {}
++        for r in recs:
++            a = g.setdefault(r[key], {"n_views": 0, "tissue": np.zeros(4, np.int64), "nuclei": np.zeros(4, np.int64),
++                                      "inst": np.zeros(3, np.int64), "n_nuclei_views": 0})
++            a["n_views"] += 1
++            for k in ("tissue", "nuclei", "inst"):
++                if k in r:
++                    a[k] += r[k]
++            a["n_nuclei_views"] += "nuclei" in r
++        out[f"by_{key}"] = {k: {"n_views": a["n_views"], "tissue_dice": _binary(a["tissue"]),
++                                "n_nuclei_views": a["n_nuclei_views"],
++                                "nuclei_dice": _binary(a["nuclei"]) if a["n_nuclei_views"] else None,
++                                "nuclei_instance_f1": (2 * a["inst"][0] / (2 * a["inst"][0] + a["inst"][1] + a["inst"][2])
++                                                       if a["inst"].sum() else None)}
++                            for k, a in sorted(g.items())}
++    return out
++
++
++def groups(rdir, device=None, log=print):
++    """Write RUN_DIR/eval_groups.json from the run's newest checkpoint."""
++    import torch
++    import yaml
++
++    from . import datasets as D
++    from . import model as MD
++    from .loop import latest_checkpoint
++    from . import config as C
++    rdir = Path(rdir)
++    # the run's config with the defaults of keys added since it ran (they default to the behavior it trained with)
++    cfg = C.load_config(None, [yaml.safe_load((rdir / "config.yaml").read_text())])
++    device = device or torch.device("cuda" if torch.cuda.is_available() else "cpu")
++    amp = torch.bfloat16 if device.type == "cuda" and cfg["train"]["amp"] == "bf16" else None
++    ck = latest_checkpoint(rdir)
++    st = torch.load(ck, map_location=device, weights_only=True)
++    net = MD.build(cfg, len(D.TISSUES)).to(device)
++    net.load_state_dict(st["model"])
++    net.eval()
++    from .loop import _git
++    rep = {"step": int(st["step"]), "checkpoint": ck.name, "code_commit": _git("rev-parse", "HEAD"),
++           "code_tree": _git("rev-parse", "HEAD:src"), "note": NOTE, "splits": {}}
++    for which in cfg["data"]["eval_splits"]:
++        rep["splits"][which] = group_report(net, D.build(cfg, which), device, amp)
++        log(f"{rdir.name} {which}: " + json.dumps({k: v["tissue_dice"] for k, v in rep["splits"][which]["by_stain"].items()}))
++    tmp = rdir / "eval_groups.json.tmp"
++    tmp.write_text(json.dumps(rep, indent=1))
++    os.replace(tmp, rdir / "eval_groups.json")
++    return rep
++
++
++# ---------------------------------------------------------------------------------------------- summary
++
++
++def init_of(cfg):
++    """scratch, or the pretraining run's config name (ssl-mae, ssl-mae-xscale) from the init checkpoint's path."""
++    ck = (cfg.get("init") or {}).get("checkpoint") or ""
++    if not ck:
++        return "scratch"
++    run = Path(ck).parent.parent.name                         # .../runs/<name>-<id>/checkpoints/ckpt-*.pt
++    return "ssl-mae-xscale" if run.startswith("ssl-mae-xscale") else "ssl-mae" if run.startswith("ssl-mae") else run
++
++
++def _mean(v):
++    v = [x for x in v if x is not None]
++    return float(np.mean(v)) if v else None
++
++
++def _seeds(r):
++    """(label seed, training seed): which views keep labels, and the fine-tuning run's own seed."""
++    return r["label_seed"], r.get("train_seed", 0)
++
++
++def _sweep(rows):
++    """The label-efficiency sweep: all stains and levels labeled (a random share of the views), nothing frozen."""
++    return [r for r in rows if not r["label_stains"] and not r["label_levels"] and not r.get("frozen")]
++
++
++def rows_of(rdir):
++    """One summary row per held-out split of a finished fine-tuning run."""
++    import yaml
++    rdir = Path(rdir)
++    cfg = yaml.safe_load((rdir / "config.yaml").read_text())
++    prov = json.loads((rdir / "run.json").read_text())
++    ev = json.loads((rdir / "eval.json").read_text())["splits"]
++    grp = json.loads((rdir / "eval_groups.json").read_text())["splits"] if (rdir / "eval_groups.json").exists() else {}
++    ls = cfg["data"].get("label_subset") or {"fraction": 1.0, "seed": 0, "stains": [], "levels": []}
++    out = []
++    for which, e in ev.items():
++        dn, cons = e.get("dense", {}), e.get("consistency", {})
++        contrast = cons.get("contrast", {}).get("per_perturbation", {})
++        scale = cons.get("scale", {}).get("per_level_pair", {})
++        row = {"run": rdir.name, "init": init_of(cfg), "fraction": float(ls["fraction"]), "label_seed": int(ls["seed"]),
++               "train_seed": int(cfg["seed"]),
++               "label_stains": ls["stains"], "label_levels": ls["levels"], "n_labelled_views": prov["n_train_rows"],
++               "frozen": list((cfg.get("init") or {}).get("freeze") or []), "split": which,
++               "tissue_dice": dn.get("tissue", {}).get("dice"), "nuclei_dice": dn.get("nuclei", {}).get("dice"),
++               "nuclei_instance_f1": dn.get("nuclei", {}).get("instances", {}).get("f1_iou50"),
++               "tissue_per_level_dice": dn.get("tissue", {}).get("per_level_dice"),
++               "cls_balanced_accuracy": e.get("balanced_accuracy"),
++               "contrast_tissue_dice": _mean([v.get("tissue_dice") for k, v in contrast.items()
++                                              if not k.startswith("scale")]),
++               "contrast_nuclei_fg_dice": _mean([v.get("nuclei_fg_dice") for k, v in contrast.items()
++                                                 if not k.startswith("scale")]),
++               "scale_tissue_fraction_diff": _mean([v.get("tissue_fraction_abs_diff") for v in scale.values()]),
++               "scale_nuclei_density_ratio_0_1": scale.get("0-1", {}).get("nuclei_density_ratio"),
++               "init_sha256": (prov.get("init") or {}).get("sha256")}
++        if which in grp:
++            row["by_stain"], row["by_level"] = grp[which]["by_stain"], grp[which]["by_level"]
++        out.append(row)
++    return out
++
++
++def figure(rows, path):
++    """Label-efficiency curves: tissue Dice, nuclei Dice and nuclei instance F1 (agreement with the rule targets,
++    mean of the two held-out splits) against the number of labeled training views, one line per initialization;
++    the band spans the seeds (label and training) when there are several. matplotlib is optional (the dev extra): without it the
++    figure is skipped with a message and False is returned."""
++    try:
++        import matplotlib
++    except ImportError:
++        print(f"matplotlib is not installed (pip install -e '.[dev]'): figure {path} skipped", file=sys.stderr)
++        return False
++    matplotlib.use("Agg")
++    import matplotlib.pyplot as plt
++    colors = {"scratch": "#257de0", "ssl-mae": "#f47230", "ssl-mae-xscale": "#00b894"}   # categorical slots 1-3
++    markers = {"scratch": "o", "ssl-mae": "s", "ssl-mae-xscale": "D"}
++    metrics = [("tissue_dice", "Tissue Dice"), ("nuclei_dice", "Nuclei foreground Dice"),
++               ("nuclei_instance_f1", "Nuclei instance F1 (IoU 0.5)")]
++    sweep = _sweep(rows)
++    fig, axes = plt.subplots(1, 3, figsize=(11, 3.6), constrained_layout=True)
++    for ax, (m, title) in zip(axes, metrics):
++        for init in [k for k in colors if any(r["init"] == k for r in sweep)]:
++            by: dict = {}
++            for r in sweep:
++                if r["init"] == init and r[m] is not None:
++                    by.setdefault(r["fraction"], {}).setdefault(_seeds(r), []).append(r[m])
++            fr = sorted(by)
++            n = [np.mean([r["n_labelled_views"] for r in sweep if r["init"] == init and r["fraction"] == f]) for f in fr]
++            seeds = [[float(np.mean(v)) for v in by[f].values()] for f in fr]           # split mean per seed pair
++            mid = [float(np.mean(s)) for s in seeds]
++            ax.plot(n, mid, color=colors[init], marker=markers[init], lw=2, ms=6, label=INITS[init])
++            if any(len(s) > 1 for s in seeds):
++                ax.fill_between(n, [min(s) for s in seeds], [max(s) for s in seeds], color=colors[init], alpha=0.15,
++                                lw=0)
++        ax.set_xscale("log")
++        ax.set_title(title, fontsize=10, color="#191919")
++        ax.set_xlabel("labeled training views (of 2940)", fontsize=9, color="#666666")
++        ax.grid(True, color="#e6e6e6", lw=0.8)
++        ax.tick_params(colors="#666666", labelsize=8)
++        for s in ax.spines.values():
++            s.set_color("#cccccc")
++    axes[0].set_ylabel("agreement with the rule targets", fontsize=9, color="#666666")
++    axes[0].legend(fontsize=8, frameon=False, loc="lower right")
++    fig.suptitle("Fine-tuning with fewer labels (held-out subject and slab, mean); rule-made weak labels, not accuracy",
++                 fontsize=10, color="#191919")
++    Path(path).parent.mkdir(parents=True, exist_ok=True)
++    fig.savefig(path, dpi=150)
++    plt.close(fig)
++    return True
++
++
++def _f(v, nd=3):
++    return "-" if v is None else f"{v:.{nd}f}"
++
++
++def _split_mean(g, m):
++    return " / ".join(_f(_mean([r[m] for r in g if r["split"] == sp])) for sp in ("heldout_subject", "heldout_slab"))
++
++
++def _group_mean(r, key, names, m):
++    """Unweighted mean over the named groups (stains or levels) of one row's per-group metric."""
++    return _mean([r.get(key, {}).get(n, {}).get(m) for n in names])
++
++
++def _names(kind, v):
++    return ", ".join(v) if kind == "stains" else ",".join(f"L{n}" for n in v)
++
++
++def transfer(rows):
++    """Labels from some stains or levels only: agreement on the held-out groups that had no labels (unseen) and on
++    those that had (seen), mean of the per-group values and of the two held-out splits, next to the runs with all
++    labels on the same groups."""
++    out = []
++    ref = [r for r in _sweep(rows) if r["fraction"] == 1.0 and r["label_seed"] == 0]   # every training seed
++    for kind, key in (("stains", "by_stain"), ("levels", "by_level")):
++        runs = [r for r in rows if r["label_" + kind] and not r.get("frozen")]
++        for labeled in sorted({tuple(str(v) for v in r["label_" + kind]) for r in runs}):
++            g = [r for r in runs if tuple(str(v) for v in r["label_" + kind]) == labeled]
++            names = sorted({n for r in g for n in r.get(key, {})})
++            unseen, seen = [n for n in names if n not in labeled], [n for n in names if n in labeled]
++            head = (f"| labels from | init | tissue Dice, unseen {kind} ({_names(kind, unseen)}) | tissue Dice, seen "
++                    f"({_names(kind, seen)}) | nuclei Dice, unseen | nuclei Dice, seen |")
++            out += ["", head, "|---|---|---|---|---|---|"]
++            for src, sub in ((f"{kind} {_names(kind, labeled)}", g), ("all (reference)", ref)):
++                for init, label in INITS.items():
++                    h = [r for r in sub if r["init"] == init]
++                    if not h:
++                        continue
++                    cells = [_f(_mean([_group_mean(r, key, nm, m) for r in h]))
++                             for m in ("tissue_dice", "nuclei_dice") for nm in (unseen, seen)]
++                    n = int(np.mean([r["n_labelled_views"] for r in h]))
++                    out.append(f"| {src} ({n} views) | {label} | " + " | ".join(cells) + " |")
++    return out
++
++
++METRICS = ("tissue_dice", "nuclei_dice", "nuclei_instance_f1")
++
++
++def sweep_table(rows):
++    """The label-efficiency sweep: mean over runs with other label or training seeds, held-out subject / slab."""
++    out = []
++    metrics = METRICS
++    sweep = _sweep(rows)
++    if sweep:
++        out += [("| labeled views | init | runs | tissue Dice | nuclei Dice | nuclei instance F1 | contrast: tissue Dice "
++                 "| scale: tissue fraction diff |"), "|---|---|---|---|---|---|---|---|"]
++        keys = sorted({(r["fraction"], r["init"]) for r in sweep}, key=lambda k: (k[0], list(INITS).index(k[1])
++                                                                                  if k[1] in INITS else 9))
++        for f, init in keys:
++            g = [r for r in sweep if r["fraction"] == f and r["init"] == init]
++            cells = [_split_mean(g, m) for m in (*metrics, "contrast_tissue_dice", "scale_tissue_fraction_diff")]
++            n = int(np.mean([r["n_labelled_views"] for r in g]))
++            out.append(f"| {n} ({f:.0%}) | {INITS.get(init, init)} | {len({_seeds(r) for r in g})} | "
++                       + " | ".join(cells) + " |")
++    return out
++
++
++def frozen_table(rows):
++    """Encoder frozen after initialization: held-out subject / slab."""
++    out, metrics = [], METRICS
++    frozen = [r for r in rows if r.get("frozen")]
++    if frozen:
++        out += ["", "| labeled views | init, frozen part | tissue Dice | nuclei Dice | nuclei instance F1 |",
++                "|---|---|---|---|---|"]
++        keys = sorted({(r["fraction"], r["init"], tuple(r["frozen"])) for r in frozen},
++                      key=lambda k: (k[0], list(INITS).index(k[1]) if k[1] in INITS else 9))
++        for f, init, part in keys:
++            g = [r for r in frozen if (r["fraction"], r["init"], tuple(r["frozen"])) == (f, init, part)]
++            n = int(np.mean([r["n_labelled_views"] for r in g]))
++            out.append(f"| {n} ({f:.0%}) | {INITS.get(init, init)}, {'+'.join(part)} frozen | "
++                       + " | ".join(_split_mean(g, m) for m in metrics) + " |")
++    return out
++
++
++def markdown(rows):
++    """Markdown tables of the summary: the label-efficiency sweep, the transfer runs (labels from some stains or
++    levels only) and the frozen-encoder runs."""
++    return "\n".join(sweep_table(rows) + transfer(rows) + frozen_table(rows))
++
++
++TABLES = {"SWEEP": sweep_table, "TRANSFER": transfer, "FROZEN": frozen_table}
++
++
++def sync_doc(text, rows):
++    """``text`` with every <!-- NAME --> ... <!-- /NAME --> block of ``TABLES`` replaced by the table made from
++    ``rows`` (leading blank lines dropped); a marker pair that is missing is an error."""
++    import re
++    for name, fn in TABLES.items():
++        pat = re.compile(rf"(<!-- {name} -->\n)(.*?)(<!-- /{name} -->)", re.S)
++        if not pat.search(text):
++            raise ValueError(f"no <!-- {name} --> ... <!-- /{name} --> block")
++        body = "\n".join(fn(rows)).strip("\n") + "\n"
++        text = pat.sub(lambda m: m.group(1) + body + m.group(3), text, count=1)
++    return text
++
++
++def main(argv=None):
++    ap = argparse.ArgumentParser(prog="python -m hwseg.train.ssl_report", description=__doc__,
++                                 formatter_class=argparse.RawDescriptionHelpFormatter)
++    ap.add_argument("command", choices=["groups", "summary", "tables"])
++    ap.add_argument("runs", nargs="+")
++    ap.add_argument("--json", help="summary: write the rows here")
++    ap.add_argument("--figure", help="summary: write the label-efficiency figure here (PNG)")
++    ap.add_argument("--markdown", help="summary: write markdown tables here")
++    ap.add_argument("--doc", help="tables: the result page whose marked tables are rewritten (or checked)")
++    ap.add_argument("--check", action="store_true", help="tables: exit 1 if the doc's tables differ from the runs'")
++    a = ap.parse_args(argv)
++    if a.command == "groups":
++        for r in a.runs:
++            if (Path(r) / "DONE.json").exists():
++                groups(r)
++            else:
++                print(f"{r}: not finished, skipped", file=sys.stderr)
++        return 0
++    rows = [row for r in a.runs if (Path(r) / "eval.json").exists() for row in rows_of(r)]
++    if a.command == "tables":
++        if not a.doc:
++            ap.error("tables needs --doc")
++        old = Path(a.doc).read_text()
++        new = sync_doc(old, rows)
++        if a.check:
++            print(f"{a.doc}: tables {'match' if new == old else 'DIFFER from'} the {len(rows)} rows of the runs")
++            return 0 if new == old else 1
++        Path(a.doc).write_text(new)
++        print(f"{a.doc}: tables rewritten from {len(rows)} rows")
++        return 0
++    if a.json:
++        Path(a.json).write_text(json.dumps({"note": NOTE, "rows": rows}, indent=1))
++    if a.figure:
++        figure(rows, a.figure)
++    if a.markdown:
++        Path(a.markdown).write_text(markdown(rows) + "\n")
++    for r in rows:
++        print(f"{r['run']:40s} {r['split']:16s} n={r['n_labelled_views']:5d} tissue={r['tissue_dice']:.3f} "
++              f"nuclei={r['nuclei_dice'] or 0:.3f} f1={r['nuclei_instance_f1'] or 0:.3f}")
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/train/README.md b/train/README.md
+index a15875c..50c5bd9 100644
+--- a/train/README.md
++++ b/train/README.md
+@@ -4,6 +4,8 @@ Issue #11. Streaming datasets, a config system, Slurm templates that survive pre
+ imbalance-aware evaluation. The code is in `src/hwseg/train/` (importable, tested in CI); this directory holds the
+ configs and Slurm templates. The smoke config only shows that the pipeline works. The 3-D U-Net baseline (#12) is
+ `configs/unet_short.yaml` / `configs/unet_baseline.yaml`; see [3-D U-Net baseline](#3-d-u-net-baseline-issue-12).
++Self-supervised pretraining and label-efficiency runs (#14) are `configs/ssl_*.yaml`; see
++[Self-supervised pretraining](#self-supervised-pretraining-issue-14).
+ 
+ ## Set up once (on ORCD)
+ 
+@@ -74,6 +76,9 @@ locations, `run`, `tracking`, `num_workers` and logging cadence. Input files are
+ | `loss` / `optim` | `class_weights` (`none` or `balanced`), `head_weights` (per term: `cls`, `tissue`, `nuclei`, `dist`), `dice`, `source_weights` (pseudo-label policy overrides); `lr`, `weight_decay`, `warmup_steps`, `schedule` (`constant` or `cosine`) |
+ | `train` | `steps`, `batch_size` (per GPU), `num_workers`, `amp` (`bf16`, `fp16` or `none`), `log_every`, `ckpt_every`, `keep_ckpts`, `eval_batch_size`, `max_eval_rows`, `stop_after_steps` (test aid) |
+ | `tracking` | `wandb`, `mlflow` (off by default, imported only when on), `project`, `gpu_poll_s` |
++| `ssl` (#14) | `enabled`, `mask_ratio`, `mask_patch` (z, y, x), `mask_value`, `input_only` (augmentations that change the input but not the target), `recon_weight`, `visible_weight`, `contrast_weight` (> 0: cross-scale pairs), `temperature`, `proj_dim` |
++| `init` (#14) | `checkpoint` (a pretrained body; its sha256 joins the run identity), `parts` (`enc`, `dec`), `freeze` (parts kept fixed) |
++| `data.label_subset` (#14) | `fraction`, `seed`, `stains`, `levels`: the training views that keep their labels (seeded, nested across fractions) |
+ 
+ ## Data
+ 
+@@ -160,7 +165,7 @@ the `cls` report has the same intervals for balanced accuracy, MCC and macro PR-
+ - `python -m hwseg.train.export` checks parity on real views (the bank's public sample) and a random patch, and fails
+   if the fp32 or fp16 file is outside `PARITY_TOLERANCE` (the sidecar is written first; `--no-check` keeps the files).
+   The upsampling is exported as 1x1x1 convolutions and a 3-D pixel shuffle (`export.webgpu_graph`, the same function),
+-  because onnxruntime-web's WebGPU provider does not run 3-D `ConvTranspose`.
++  because onnxruntime-web 1.29.0's WebGPU provider does not run 3-D `ConvTranspose` (1.31.1, which #15 pins, does).
+ 
+ ```bash
+ # bank shards rebuilt on ORCD are not byte-identical to the committed SHA256SUMS: point at the local checksums.
+@@ -179,3 +184,96 @@ samples/s and 8-18% GPU utilization. With `-1` the targets are computed once bef
+ 
+ If the venv does not have this checkout installed, export `PYTHONPATH=$REPO/src` before `sbatch` (sbatch passes the
+ environment on). Model card and recorded runs: `docs/models/cards/unet3d_baseline.md`.
++
++## Scale-adaptive candidates (issue #13): `model.arch`
++
++`model.arch` of `unet3d` selects the network; the scale-adaptive design (docs/models/SCALE-ADAPTIVE-PROPOSAL.md,
++under review) proposes two candidates against the baseline. **Neither is trained yet**: the training plan waits for the
++model leads to approve the design.
++
++Naming: "C2" is #12's U-Net, the control (its key in docs/refactor/PLAN.md), not the survey's "candidate 2"
++(docs/survey/ZOOM-SURVEY.md), which is candidate (a) here, `multilevel`.
++
++| `model.arch` | network | parameters / GFLOPs per 16 x 128 x 128 tile (design) | example config |
++|---|---|---|---|
++| `unet` (default) | #12's U-Net, "C2" | 5.55 M / 33.0 (5.55 M / 33) | `unet_baseline.yaml` |
++| `multilevel` | candidate (a): C2 + FiLM + a context U-Net on the view two levels coarser | 5.90 M / 41.7 (5.90 M / 42) | `unet_multilevel.yaml` |
++| `transformer` | candidate (b): hybrid hierarchical 3-D transformer | 5.61 M / 33.6 (5.61 M / 34) | `unet_transformer.yaml` |
++
++Numbers with `spacing_input: true` for the candidates, from `hwseg.train.model.n_params` and `model.flops`
++(`torch.utils.flop_counter` on meta tensors, 2 x multiply-accumulates of convolutions and matrix products, the
++design's method); a test checks them against the design's table.
++
++- **`multilevel`** (`MultiLevelUNet3D`, `model.context`): the context network (width 8, strides [2,2,2], [1,2,2],
++  [1,2,2], FiLM on its own voxel size) runs on the view `offset` (2) levels coarser of the same zoom stack, with the same
++  center and voxel shape: 4x the extent. Its central quarter per axis is the patch's footprint on that grid; those
++  features go through a zero-initialized 1x1x1 convolution, times `present`, into the main encoder stage with the same
++  grid (stage 2). So it starts as C2 + FiLM, loads a C2 checkpoint with `strict=False`, and `present = 0` (or calling it
++  without a context) is the "context off" ablation with the same weights. `spacing_input: false` is the design's
++  "(a) without FiLM". Inputs must be multiples of (8, 16, 16).
++- **The dataset side** (only with `arch: multilevel`; `BankViews.context_crop`): every item gets `context` (the coarser
++  view cropped around the patch's physical center, normalized like the patch, zero outside the data) and `present`
++  (0 when the level does not exist, i.e. for levels 5-6, or has no data there). Training crops snap to the coarse grid
++  (at most 3 voxels) so the footprint is exact; flips move the context with the patch; intensity augmentations draw
++  their own values; `context.dropout` (0.2) drops it for that share of training samples. The patch's random draws are
++  the same as without context. Dense evaluation passes each view's (and each tile's) own context.
++- **`transformer`** (`HybridUNet3D`, `model.transformer`): C2's convolutional stages at full and half resolution, then
++  three transformer stages (patch merging by a strided 3^3 convolution, spatial-reduction attention with keys reduced
++  [1,4,4], [1,2,2], [1,1,1], Mix-FFN with a per-plane depthwise 2-D convolution, no position embedding), C2's decoder,
++  heads and FiLM. Inputs must be multiples of (4, 16, 16).
++- **Export**: both go through `python -m hwseg.train.export` to the same file names; `hwseg.arch` in the metadata says
++  which, and candidate (a)'s graph has the inputs `x`, `context`, `present` (and `spacing`). The fp16 file of the
++  transformer keeps layer norm and softmax in fp32. The sidecar's `webgpu` section checks the fp32 graph against
++  onnxruntime-web 1.31.1 (`export.webgpu_support`): no grouped 3-D `Conv` (that version fails on it at run time; the
++  transformer's depthwise convolutions are 2-D, which it runs) and no operator type outside `export.WEBGPU_OPS`. That
++  list comes from running full-size (16x128x128) random-weight exports of both candidates, with and without the
++  `ConvTranspose` rewrite, in headless Chromium on SwiftShader (software WebGPU) with onnxruntime-web 1.31.1: every
++  compute node was on the WebGPU provider (only shape arithmetic went to CPU, as onnxruntime does on purpose) and the
++  outputs were within 2.1e-6 of onnxruntime on CPU (Slurm job 33379227). Not checked: the fp16 files in a browser,
++  and timing on a real GPU (#15).
++- **Not done**: #16's `EvalModel` adapter for the context input, the a-thin and a3 variants, the rank-normalization
++  channel and #17's slab-context targets in the label mix (design, milestones M1-M2).
++
++`model.arch`, `model.context` and `model.transformer` enter the config hash only when they differ from their defaults,
++so every config written before them keeps its hash and run directory; `context` and `transformer` must stay at their
++defaults unless the architecture reads them.
++
++## Self-supervised pretraining (issue #14)
++
++`ssl.enabled: true` trains the unet3d body without labels (`src/hwseg/train/ssl.py`), through the same loop,
++checkpoints, requeue and provenance as supervised runs:
++
++- **Masked reconstruction**: 60% of the 4 x 8 x 8-voxel blocks of each 16 x 64 x 64 crop are set to 0, and the U-Net
++  predicts them (mean squared error on hidden voxels that have data). Augmentations before `noise` change the target
++  too; `noise` changes only the input, so the objective is in-painting plus denoising.
++- **Cross-scale contrast** (`ssl.contrast_weight` > 0): an item is a pair of crops of the same physical point at
++  adjacent levels, from the bank's zoom stacks (matched by origin, since coarse windows are shifted to stay inside the
++  volume). A symmetric InfoNCE loss pulls their pooled bottleneck features together, with the batch's other pairs as
++  negatives.
++- **Data**: train-split views of every stain and level. `data.kind: zarr` streams random boxes from DANDI instead
++  (masked reconstruction only); the recorded runs used the bank.
++- **Target**: standardized per crop over its visible voxels (`ssl.norm_target`), because instance norm hides each
++  crop's offset and scale; an unstandardized target only learned the crop mean.
++- **Held-out check**: `eval.json` of an SSL run has, per held-out split, the relative reconstruction error of the hidden
++  voxels (1 = predicting each crop's mean) per level, the same for a blur fill from the visible voxels (a baseline that
++  knows nothing), and the cross-scale retrieval accuracy. No labels are involved.
++
++Fine-tuning starts a unet3d from the pretrained body (`init.checkpoint`); the task heads start fresh.
++`configs/ssl_finetune.yaml` is the `unet_baseline_v1.yaml` recipe (same hash), so the only differences between a
++fine-tuned run and its from-scratch control are `init.checkpoint` and the label subset (`data.label_subset`: a
++seeded random share of the training views, nested across shares, or only some `stains` / `levels`).
++`init.freeze=[enc]` keeps the encoder fixed (a probe of the pretrained features). The config hash keeps the
++checkpoint's run and file name (`config.init_identity`: `ssl-mae-xscale-v2/ckpt-0010000.pt`, not the machine path),
++so fine-tunes from different pretraining runs get different default run directories; the recorded #14 runs predate
++this and hashed only whether a checkpoint was loaded (they set `run.id`). SSL and `init.*` need `model.arch: unet`
++(the #13 candidates are refused):
++
++```bash
++sbatch ... train/slurm/train.sbatch configs/ssl_mae_xscale.yaml run.id=v2 data.sha256sums=...
++sbatch ... train/slurm/train.sbatch configs/ssl_finetune.yaml run.id=xscale-f010-s0 data.sha256sums=... \
++    init.checkpoint=$HWSEG_WORK/runs/ssl-mae-xscale-v2/checkpoints/ckpt-0010000.pt data.label_subset.fraction=0.1
++python -m hwseg.train.ssl_report groups $HWSEG_WORK/runs/ssl-ft-*        # per-stain / per-level eval_groups.json
++python -m hwseg.train.ssl_report summary $HWSEG_WORK/runs/ssl-ft-* --json rows.json --figure fig.png --markdown t.md
++```
++
++Results, weights and limits: `docs/models/SSL-PRETRAINING.md`.
+diff --git a/train/configs/ssl_finetune.yaml b/train/configs/ssl_finetune.yaml
+new file mode 100644
+index 0000000..96e033f
+--- /dev/null
++++ b/train/configs/ssl_finetune.yaml
+@@ -0,0 +1,39 @@
++# Fine-tuning recipe of the label-efficiency study (issue #14). Identical to unet_baseline_v1.yaml (#12's first recipe):
++# same targets, augmentation, model, optimizer and 3000 steps, and the same config hash (bc6ab0a1ea05). Each run adds
++#   init.checkpoint=RUN_DIR/checkpoints/ckpt-XXXXXXX.pt   a pretrained body from ssl_mae.yaml / ssl_mae_xscale.yaml
++#                                                          (leave it out for the from-scratch control)
++#   data.label_subset.fraction=0.01 ... 1.0               the share of training views that keep their labels
++#   data.label_subset.seed=N                              which views (nested across fractions for one seed)
++# Targets are rule-made weak labels (source program, weight 0.1); no human labels exist. Nothing these runs report is
++# accuracy (docs/labels/DECISION-pseudo-labels.md). 1-page result: docs/models/SSL-PRETRAINING.md.
++seed: 12
++data:
++  kind: bank
++  patch: [16, 64, 64]
++  sampling: uniform              # the bank is stratified by stain x level x tissue: uniform rows = random level
++  dense: [tissue, nuclei]
++  norm: acquisition              # per-slab tissue median and robust scale (zoom survey recommendation)
++  target_cache: -1               # all rule targets computed before the workers fork (~4 min, ~4 GB); without it GPUs starve
++augment:
++  - {name: flip, p: 1.0, axes: [0, 1, 2]}
++  - {name: contrast, p: 0.8, scale: [0.7, 1.4], shift: [-1.5, 1.5]}
++  - {name: gamma, p: 0.5, range: [0.6, 1.6]}
++  - {name: bias, p: 0.5, sigma: [0.0, 0.5], scale_um: [100.0, 3000.0]}
++  - {name: level, p: 0.2, max_steps: 2}
++  - {name: resolution, p: 0.2, factor: [1.0, 3.0], axes: [1, 2]}
++  - {name: blur, p: 0.2, sigma_um: [0.0, 6.0]}
++  - {name: noise, p: 0.7, sigma: [0.01, 0.4]}
++model: {name: unet3d, width: 16, depth: 5, max_width: 256, spacing_input: false, heads: [cls, tissue, nuclei]}
++loss: {head_weights: {cls: 0.2}, dice: true}
++optim: {lr: 2.0e-3, weight_decay: 3.0e-5, warmup_steps: 100, schedule: cosine}
++train:
++  steps: 3000
++  batch_size: 16
++  num_workers: 8
++  amp: bf16
++  log_every: 25
++  ckpt_every: 250                # a few minutes of work: preemption loses at most this much
++  keep_ckpts: 2
++  max_eval_rows: 0               # every held-out view
++run: {name: ssl-ft}
++tracking: {gpu_poll_s: 2.0}
+diff --git a/train/configs/ssl_mae.yaml b/train/configs/ssl_mae.yaml
+new file mode 100644
+index 0000000..ba85403
+--- /dev/null
++++ b/train/configs/ssl_mae.yaml
+@@ -0,0 +1,38 @@
++# Self-supervised pretraining of the unet3d body (issue #14): masked reconstruction only. 60% of 4 x 8 x 8 blocks of
++# each 16 x 64 x 64 crop are hidden and the U-Net fills them in (loss on hidden voxels with data). Train-split views
++# of every stain (15) and level (0-6) of snapshot bank v1, no labels of any kind. The augmentation is the first
++# baseline recipe's (unet_baseline_v1.yaml); everything before noise also changes the target, so the target is the
++# noise-free crop. Model, patch and normalization match unet_baseline_v1.yaml, so ssl_finetune.yaml can load the
++# body. 1-page result: docs/models/SSL-PRETRAINING.md.
++seed: 14
++data:
++  kind: bank
++  patch: [16, 64, 64]
++  sampling: uniform
++  task: none
++  dense: []
++  norm: acquisition              # per-slab tissue median and robust scale, as the fine-tuning runs
++augment:
++  - {name: flip, p: 1.0, axes: [0, 1, 2]}
++  - {name: contrast, p: 0.8, scale: [0.7, 1.4], shift: [-1.5, 1.5]}
++  - {name: gamma, p: 0.5, range: [0.6, 1.6]}
++  - {name: bias, p: 0.5, sigma: [0.0, 0.5], scale_um: [100.0, 3000.0]}
++  - {name: level, p: 0.2, max_steps: 2}
++  - {name: resolution, p: 0.2, factor: [1.0, 3.0], axes: [1, 2]}
++  - {name: blur, p: 0.2, sigma_um: [0.0, 6.0]}
++  - {name: noise, p: 0.7, sigma: [0.01, 0.4]}
++model: {name: unet3d, width: 16, depth: 5, max_width: 256, spacing_input: false, heads: [tissue]}   # heads unused here
++ssl: {enabled: true, mask_ratio: 0.6, mask_patch: [4, 8, 8], mask_value: 0.0, input_only: [noise], recon_weight: 1.0,
++      visible_weight: 0.0, contrast_weight: 0.0}
++optim: {lr: 2.0e-3, weight_decay: 3.0e-5, warmup_steps: 500, schedule: cosine}
++train:
++  steps: 10000
++  batch_size: 32                 # crops per step (ssl_mae_xscale.yaml: 16 pairs, the same 32 crops)
++  num_workers: 8
++  amp: bf16
++  log_every: 50
++  ckpt_every: 1000
++  keep_ckpts: 2
++  max_eval_rows: 0
++run: {name: ssl-mae}
++tracking: {gpu_poll_s: 2.0}
+diff --git a/train/configs/ssl_mae_xscale.yaml b/train/configs/ssl_mae_xscale.yaml
+new file mode 100644
+index 0000000..fa4541b
+--- /dev/null
++++ b/train/configs/ssl_mae_xscale.yaml
+@@ -0,0 +1,37 @@
++# Self-supervised pretraining of the unet3d body (issue #14): masked reconstruction plus cross-scale contrast. Each
++# item is a pair of crops of the same physical center at adjacent pyramid levels (the bank's zoom stacks); both are
++# masked and reconstructed, and their pooled bottleneck features are pulled together by a symmetric InfoNCE loss, the
++# other pairs of the batch being negatives. Otherwise as ssl_mae.yaml: same data, augmentation, model, budget (32 crops
++# per step). No labels of any kind. 1-page result: docs/models/SSL-PRETRAINING.md.
++seed: 14
++data:
++  kind: bank
++  patch: [16, 64, 64]
++  sampling: uniform
++  task: none
++  dense: []
++  norm: acquisition
++augment:
++  - {name: flip, p: 1.0, axes: [0, 1, 2]}
++  - {name: contrast, p: 0.8, scale: [0.7, 1.4], shift: [-1.5, 1.5]}
++  - {name: gamma, p: 0.5, range: [0.6, 1.6]}
++  - {name: bias, p: 0.5, sigma: [0.0, 0.5], scale_um: [100.0, 3000.0]}
++  - {name: level, p: 0.2, max_steps: 2}
++  - {name: resolution, p: 0.2, factor: [1.0, 3.0], axes: [1, 2]}
++  - {name: blur, p: 0.2, sigma_um: [0.0, 6.0]}
++  - {name: noise, p: 0.7, sigma: [0.01, 0.4]}
++model: {name: unet3d, width: 16, depth: 5, max_width: 256, spacing_input: false, heads: [tissue]}   # heads unused here
++ssl: {enabled: true, mask_ratio: 0.6, mask_patch: [4, 8, 8], mask_value: 0.0, input_only: [noise], recon_weight: 1.0,
++      visible_weight: 0.0, contrast_weight: 0.1, temperature: 0.1, proj_dim: 128}
++optim: {lr: 2.0e-3, weight_decay: 3.0e-5, warmup_steps: 500, schedule: cosine}
++train:
++  steps: 10000
++  batch_size: 16                 # pairs per step: 32 crops
++  num_workers: 8
++  amp: bf16
++  log_every: 50
++  ckpt_every: 1000
++  keep_ckpts: 2
++  max_eval_rows: 0
++run: {name: ssl-mae-xscale}
++tracking: {gpu_poll_s: 2.0}
+diff --git a/train/configs/unet_multilevel.yaml b/train/configs/unet_multilevel.yaml
+new file mode 100644
+index 0000000..6c387a0
+--- /dev/null
++++ b/train/configs/unet_multilevel.yaml
+@@ -0,0 +1,49 @@
++# NOT YET TRAINED. Candidate (a) of the scale-adaptive design (issue #13; docs/models/SCALE-ADAPTIVE-PROPOSAL.md,
++# section 4): #12's U-Net (C2) + FiLM on the log2 voxel size (model.spacing_input) + a width-8 context U-Net on the
++# view two pyramid levels coarser with the same center and voxel shape (4x the extent), added through a
++# zero-initialized 1x1x1 convolution at the encoder stage whose grid is that level's (hwseg.train.model.MultiLevelUNet3D).
++# The bank dataset returns that view and a presence flag (0 at levels 5-6, which have no L + 2), and drops it for 20 %
++# of the training samples (model.context.dropout). About 5.9 M parameters and 42 GFLOPs per 16 x 128 x 128 tile.
++# Everything else is the baseline's second recipe (unet_baseline.yaml) at the design's 16 x 128 x 128 crop (the whole
++# bank view). Labels: #12's rule targets; the design adds #17's slab-context targets once they exist. Do not train
++# before the model leads approve the design (the training plan of section 7 is about 35 GPU-hours).
++seed: 12
++data:
++  kind: bank
++  patch: [16, 128, 128]
++  sampling: uniform
++  dense: [tissue, nuclei]
++  norm: acquisition
++  intensity_units: log
++  target_cache: -1
++augment:
++  - {name: flip, p: 1.0, axes: [0, 1, 2]}
++  - {name: contrast, p: 0.8, scale: [0.7, 1.4], shift: [-1.5, 1.5]}
++  - {name: gamma, p: 0.5, range: [0.6, 1.6]}
++  - {name: bias, p: 0.5, sigma: [0.0, 0.5], scale_um: [100.0, 3000.0]}
++  - {name: level, p: 0.2, max_steps: 2}
++  - {name: resolution, p: 0.2, factor: [1.0, 3.0], axes: [1, 2]}
++  - {name: blur, p: 0.2, sigma_um: [0.0, 6.0]}
++  - {name: noise, p: 0.7, sigma: [0.03, 0.15], ref_voxel_um: 2.44, per_level: 1.7, floor: 0.012, shot: true}
++model:
++  name: unet3d
++  arch: multilevel               # issue #13 candidate (a); unet (the default) is C2
++  width: 16
++  depth: 5
++  max_width: 256
++  spacing_input: true            # FiLM; false gives the design's "(a) without FiLM" arm
++  heads: [cls, tissue, nuclei]
++  context: {width: 8, strides: [[2, 2, 2], [1, 2, 2], [1, 2, 2]], channels: 16, offset: 2, dropout: 0.2}
++loss: {head_weights: {cls: 0.2}, dice: true}
++optim: {lr: 2.0e-3, weight_decay: 3.0e-5, warmup_steps: 100, schedule: cosine}
++train:
++  steps: 3000
++  batch_size: 16
++  num_workers: 14
++  amp: bf16
++  log_every: 25
++  ckpt_every: 250
++  keep_ckpts: 2
++  max_eval_rows: 0
++run: {name: unet3d-multilevel}
++tracking: {gpu_poll_s: 2.0}
+diff --git a/train/configs/unet_transformer.yaml b/train/configs/unet_transformer.yaml
+new file mode 100644
+index 0000000..b7c786b
+--- /dev/null
++++ b/train/configs/unet_transformer.yaml
+@@ -0,0 +1,48 @@
++# NOT YET TRAINED. Candidate (b) of the scale-adaptive design (issue #13; docs/models/SCALE-ADAPTIVE-PROPOSAL.md,
++# section 5): a hybrid hierarchical 3-D transformer. C2's convolutional stages at full and half resolution, three
++# transformer stages (patch merging by a strided 3^3 convolution, spatial-reduction attention with keys reduced to 256
++# per tile, Mix-FFN with a per-plane depthwise 2-D convolution, no position embedding) at in-plane strides 4-16, C2's
++# decoder and heads, FiLM on the voxel size after every stage (hwseg.train.model.HybridUNet3D). No 3-D ConvTranspose
++# in the exported graph and no grouped 3-D convolution (onnxruntime-web's WebGPU provider rejects both). About 5.6 M
++# parameters and 34 GFLOPs per 16 x 128 x 128 tile. Everything else is the baseline's second recipe
++# (unet_baseline.yaml) at the design's 16 x 128 x 128 crop. Do not train before the model leads approve the design.
++seed: 12
++data:
++  kind: bank
++  patch: [16, 128, 128]
++  sampling: uniform
++  dense: [tissue, nuclei]
++  norm: acquisition
++  intensity_units: log
++  target_cache: -1
++augment:
++  - {name: flip, p: 1.0, axes: [0, 1, 2]}
++  - {name: contrast, p: 0.8, scale: [0.7, 1.4], shift: [-1.5, 1.5]}
++  - {name: gamma, p: 0.5, range: [0.6, 1.6]}
++  - {name: bias, p: 0.5, sigma: [0.0, 0.5], scale_um: [100.0, 3000.0]}
++  - {name: level, p: 0.2, max_steps: 2}
++  - {name: resolution, p: 0.2, factor: [1.0, 3.0], axes: [1, 2]}
++  - {name: blur, p: 0.2, sigma_um: [0.0, 6.0]}
++  - {name: noise, p: 0.7, sigma: [0.03, 0.15], ref_voxel_um: 2.44, per_level: 1.7, floor: 0.012, shot: true}
++model:
++  name: unet3d
++  arch: transformer              # issue #13 candidate (b); unet (the default) is C2
++  width: 16
++  depth: 5
++  max_width: 256
++  spacing_input: true
++  heads: [cls, tissue, nuclei]
++  transformer: {blocks: [2, 2, 2], heads: [2, 4, 8], reduction: [[1, 4, 4], [1, 2, 2], [1, 1, 1]], mlp_ratio: 4}
++loss: {head_weights: {cls: 0.2}, dice: true}
++optim: {lr: 2.0e-3, weight_decay: 3.0e-5, warmup_steps: 100, schedule: cosine}
++train:
++  steps: 3000
++  batch_size: 16
++  num_workers: 14
++  amp: bf16
++  log_every: 25
++  ckpt_every: 250
++  keep_ckpts: 2
++  max_eval_rows: 0
++run: {name: unet3d-transformer}
++tracking: {gpu_poll_s: 2.0}

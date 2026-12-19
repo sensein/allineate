@@ -26,7 +26,7 @@ import sys
 from pathlib import Path
 
 FILES = ("config.yaml", "run.json", "starts.jsonl", "segments.jsonl", "DONE.json", "eval.json", "eval_reeval.json",
-         "metrics.jsonl", "onnx/unet3d.onnx.json")
+         "eval_groups.json", "metrics.jsonl", "onnx/unet3d.onnx.json")   # eval_groups.json: hwseg.train.ssl_report (#14)
 DROP_KEYS = {"host", "hostname", "SLURMD_NODENAME", "SLURM_JOB_NODELIST", "SLURM_NODELIST", "SLURM_TOPOLOGY_ADDR",
              "SLURM_SUBMIT_HOST"}
 REPO_MARKERS = ("bank-manifests/", "src/hwseg/", "train/configs/", "demo/", "docs/")

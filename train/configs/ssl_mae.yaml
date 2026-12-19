@@ -1,0 +1,38 @@
+# Self-supervised pretraining of the unet3d body (issue #14): masked reconstruction only. 60% of 4 x 8 x 8 blocks of
+# each 16 x 64 x 64 crop are hidden and the U-Net fills them in (loss on hidden voxels with data). Train-split views
+# of every stain (15) and level (0-6) of snapshot bank v1, no labels of any kind. The augmentation is the first
+# baseline recipe's (unet_baseline_v1.yaml); everything before noise also changes the target, so the target is the
+# noise-free crop. Model, patch and normalization match unet_baseline_v1.yaml, so ssl_finetune.yaml can load the
+# body. 1-page result: docs/models/SSL-PRETRAINING.md.
+seed: 14
+data:
+  kind: bank
+  patch: [16, 64, 64]
+  sampling: uniform
+  task: none
+  dense: []
+  norm: acquisition              # per-slab tissue median and robust scale, as the fine-tuning runs
+augment:
+  - {name: flip, p: 1.0, axes: [0, 1, 2]}
+  - {name: contrast, p: 0.8, scale: [0.7, 1.4], shift: [-1.5, 1.5]}
+  - {name: gamma, p: 0.5, range: [0.6, 1.6]}
+  - {name: bias, p: 0.5, sigma: [0.0, 0.5], scale_um: [100.0, 3000.0]}
+  - {name: level, p: 0.2, max_steps: 2}
+  - {name: resolution, p: 0.2, factor: [1.0, 3.0], axes: [1, 2]}
+  - {name: blur, p: 0.2, sigma_um: [0.0, 6.0]}
+  - {name: noise, p: 0.7, sigma: [0.01, 0.4]}
+model: {name: unet3d, width: 16, depth: 5, max_width: 256, spacing_input: false, heads: [tissue]}   # heads unused here
+ssl: {enabled: true, mask_ratio: 0.6, mask_patch: [4, 8, 8], mask_value: 0.0, input_only: [noise], recon_weight: 1.0,
+      visible_weight: 0.0, contrast_weight: 0.0}
+optim: {lr: 2.0e-3, weight_decay: 3.0e-5, warmup_steps: 500, schedule: cosine}
+train:
+  steps: 10000
+  batch_size: 32                 # crops per step (ssl_mae_xscale.yaml: 16 pairs, the same 32 crops)
+  num_workers: 8
+  amp: bf16
+  log_every: 50
+  ckpt_every: 1000
+  keep_ckpts: 2
+  max_eval_rows: 0
+run: {name: ssl-mae}
+tracking: {gpu_poll_s: 2.0}

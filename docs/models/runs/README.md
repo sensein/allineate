@@ -1,4 +1,4 @@
-# Run records of the 3-D U-Net baseline (issue #12)
+# Run records of `hwseg.train` runs (issues #12, #14)
 
 One directory per training run, made by `python -m hwseg.train.runrecord` from the run directory on ORCD. The model
 card (`docs/models/cards/unet3d_baseline.md`) cites these files.
@@ -13,6 +13,7 @@ card (`docs/models/cards/unet3d_baseline.md`) cites these files.
 | `eval_reeval.json` | the same run evaluated again by `python -m hwseg.train.reeval` with the code named in its `code_commit` (MCC, PR-AUC with floor and lift, view-level bootstrap intervals, tile consistency) |
 | `onnx.json` | the ONNX export sidecar (sha256, parity, metadata), where the run was exported |
 | `RECORD.json` | sha256 of these copies and of the newest checkpoint |
+| `CODE.json`, `code.patch` | the run's code when its commit is not reachable: patches from a commit on main and the tree ids they must rebuild (`python scripts/run_code.py check <run>`); for the SSL runs the patches are shared in `patches-ssl/`, and `CODE.json` marks what was not recorded (uncommitted changes of `git_dirty` runs, code of files that name no commit) |
 
 Paths read `${REPO}` (a checkout of this repository) and `${HWSEG_WORK}` (the work directory); host and node names
 are dropped. Checkpoints and ONNX files are not in the repository; their sha256 are in `RECORD.json` and `onnx.json`.
@@ -22,3 +23,17 @@ Runs: `unet3d-a100pre`, `unet3d-v1-s13`, `unet3d-v1-s14` (first recipe, `train/c
 `unet3d-v2-s13`, `unet3d-v2-s14` (batch norm, `unet_baseline_bn.yaml`); `unet3d-bn` (first recipe with
 `model.norm=batch`); `unet3d-cpu`, `unet3d-short-a100`, `unet3d-short-cpu`, `unet3d-short-cpu-viewnorm`,
 `unet3d-a100` (CPU replicate, 300-step runs, the per-view normalization ablation, and a run stopped at step 327).
+
+## Self-supervised pretraining (issue #14)
+
+`ssl-mae-v1` (stopped first run), `ssl-mae-v2` and `ssl-mae-xscale-v2` (pretraining, `train/configs/ssl_mae.yaml`,
+`ssl_mae_xscale.yaml`) and the 45 `ssl-ft-*` fine-tuning runs (`ssl_finetune.yaml`), made by the same
+`runrecord`. The fine-tuning runs add `eval_groups.json` (per-stain and per-level values,
+`python -m hwseg.train.ssl_report groups`). `ssl-summary.json` holds the summary rows of the fine-tuning runs
+(`python -m hwseg.train.ssl_report summary docs/models/runs/ssl-ft-* --json docs/models/runs/ssl-summary.json`), and
+the tables of `docs/models/SSL-PRETRAINING.md` are made from these records
+(`python -m hwseg.train.ssl_report tables docs/models/runs/ssl-ft-* --doc docs/models/SSL-PRETRAINING.md --check`).
+Every SSL run has a `CODE.json` (issue #136): the code of its commit is rebuilt from `patches-ssl/` on a commit of
+main (`python scripts/run_code.py check docs/models/runs/ssl-*/`). Five runs ran with uncommitted changes that were
+never saved, and 33 `eval_groups.json` name no commit; `CODE.json` marks both as not recorded
+(docs/models/SSL-PRETRAINING.md, "Code of the runs").

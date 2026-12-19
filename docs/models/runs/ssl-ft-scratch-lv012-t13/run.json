@@ -1,0 +1,404 @@
+{
+ "config_hash": "36263085bc3737962b9477717ffbb8e9c38113127faf8d8b94e2c8259b1b807c",
+ "identity": {
+  "config_hash": "36263085bc3737962b9477717ffbb8e9c38113127faf8d8b94e2c8259b1b807c",
+  "data": {
+   "manifest": "89027b647808ff9e54dd6003c440db99ab464e88f35c70bf34a3f6198ed56d46",
+   "splits": "44f73e6fcdafa2e949786f37f825aeb7a39fe8c7e46a6d5a2e900038f3e023ef",
+   "sha256sums": "61eb95d2c293a468110ffb7aa862eac979d0f1692ec26c0290df0f304597301c"
+  },
+  "world_size": 1,
+  "sha256": "ff26969af89d98767439bba6ea6360079ad8a2f55d36642cf6d039bb1ad2af17"
+ },
+ "seed": 13,
+ "git_commit": "7b250b625e19796ea9dc98177c45d2f1a6d8c033",
+ "git_dirty": false,
+ "data": {
+  "manifest": {
+   "path": "manifest.csv.gz",
+   "sha256": "89027b647808ff9e54dd6003c440db99ab464e88f35c70bf34a3f6198ed56d46"
+  },
+  "splits": {
+   "path": "splits.json",
+   "sha256": "44f73e6fcdafa2e949786f37f825aeb7a39fe8c7e46a6d5a2e900038f3e023ef"
+  },
+  "sha256sums": {
+   "path": "SHA256SUMS",
+   "sha256": "61eb95d2c293a468110ffb7aa862eac979d0f1692ec26c0290df0f304597301c"
+  }
+ },
+ "n_train_rows": 1260,
+ "train_class_counts": [
+  180,
+  180,
+  180,
+  180,
+  180,
+  180,
+  180
+ ],
+ "classes": [
+  "cortex",
+  "white_matter",
+  "edge",
+  "sulci",
+  "vessels",
+  "empty",
+  "seam"
+ ],
+ "label_note": "Targets are heuristic tissue strata of the snapshot bank (Otsu, distance and top-hat rules on a ~100 um grid), not annotations: agreement with them is consistency with the heuristic, not validation.",
+ "world_size": 1,
+ "created_utc": "2026-12-17T01:42:43Z",
+ "updated_utc": "2026-12-17T01:42:43Z",
+ "resumed_from": 0,
+ "label_subset": {
+  "fraction": 1.0,
+  "seed": 0,
+  "stains": [],
+  "levels": [
+   0,
+   1,
+   2
+  ],
+  "n_labelled_rows": 1260
+ },
+ "label_mix": {
+  "cls": {
+   "source": "program",
+   "tool": "hwseg.snapshot.tissue_masks (bank strata)",
+   "weight": "unweighted (view-level head, as in #11)"
+  },
+  "tissue": {
+   "source": "program",
+   "tool": "hwseg.train.targets.tissue_target",
+   "tool_version": "1",
+   "params": {
+    "sigma_um": 50.0,
+    "threshold": "per-acquisition Otsu, acquisition_stats"
+   },
+   "weight": 0.1
+  },
+  "nuclei": {
+   "source": "program",
+   "tool": "hwseg.train.targets.nuclei_target",
+   "tool_version": "1",
+   "params": {
+    "sigma_um": 3.5,
+    "ratio": 1.6,
+    "kappa": 1.0,
+    "tau0": 0.03,
+    "min_volume_um3": 50.0,
+    "seed_sep_um": 3.5,
+    "stains": [
+     "NN",
+     "YO"
+    ],
+    "max_voxel_um": 5.25
+   },
+   "weight": 0.1
+  }
+ },
+ "acquisition_stats": {
+  "MITU01h3|IBA1|12|20220219h16m37s36": {
+   "threshold": 5.0042,
+   "center": 6.7224,
+   "scale": 0.6201,
+   "n_views": 28,
+   "levels": [
+    5,
+    6
+   ]
+  },
+  "MITU01h3|LEC|20|20211215h22m29s44": {
+   "threshold": 4.1443,
+   "center": 5.3195,
+   "scale": 0.7189,
+   "n_views": 28,
+   "levels": [
+    5,
+    6
+   ]
+  },
+  "MITU01h3|LEC|5|20211220h11m59s14": {
+   "threshold": 4.8851,
+   "center": 6.6072,
+   "scale": 0.9025,
+   "n_views": 28,
+   "levels": [
+    5,
+    6
+   ]
+  },
+  "MITU01h3|LEC|8|20211218h15m13s31": {
+   "threshold": 4.6336,
+   "center": 6.4759,
+   "scale": 0.752,
+   "n_views": 28,
+   "levels": [
+    5,
+    6
+   ]
+  },
+  "MITU01h3|NN|6|20211220h22m46s54": {
+   "threshold": 4.9419,
+   "center": 6.9798,
+   "scale": 0.6122,
+   "n_views": 28,
+   "levels": [
+    5,
+    6
+   ]
+  },
+  "MITU01h3|NN|8|20211218h15m13s31": {
+   "threshold": 4.0853,
+   "center": 5.7056,
+   "scale": 0.8133,
+   "n_views": 28,
+   "levels": [
+    5,
+    6
+   ]
+  },
+  "MITU01h3|NN|9|20220201h17m50s40": {
+   "threshold": 3.7878,
+   "center": 5.5534,
+   "scale": 0.6485,
+   "n_views": 28,
+   "levels": [
+    5,
+    6
+   ]
+  },
+  "MITU01h3|SST|25|20220313h17m18s08": {
+   "threshold": 4.3146,
+   "center": 5.9318,
+   "scale": 0.8149,
+   "n_views": 28,
+   "levels": [
+    5,
+    6
+   ]
+  },
+  "MITU01h3|YO|4|20211209h18m42s25": {
+   "threshold": 4.6942,
+   "center": 6.8629,
+   "scale": 0.6625,
+   "n_views": 28,
+   "levels": [
+    5,
+    6
+   ]
+  },
+  "MITU01h3|YO|6|20211221h07m39s36": {
+   "threshold": 5.0062,
+   "center": 7.4667,
+   "scale": 1.3208,
+   "n_views": 28,
+   "levels": [
+    5,
+    6
+   ]
+  },
+  "MITU01|CR|150R2|20210707h09m25s26": {
+   "threshold": 5.1957,
+   "center": 6.5017,
+   "scale": 0.5604,
+   "n_views": 28,
+   "levels": [
+    5,
+    6
+   ]
+  },
+  "MITU01|LEC|100|20211016h18m33s42": {
+   "threshold": 4.1943,
+   "center": 5.2241,
+   "scale": 0.5887,
+   "n_views": 28,
+   "levels": [
+    5,
+    6
+   ]
+  },
+  "MITU01|LEC|20|20220311h18m03s49": {
+   "threshold": 5.6134,
+   "center": 6.8699,
+   "scale": 0.6067,
+   "n_views": 28,
+   "levels": [
+    5,
+    6
+   ]
+  },
+  "MITU01|LEC|57|20220118h15m27s25": {
+   "threshold": 4.6376,
+   "center": 6.0627,
+   "scale": 0.9369,
+   "n_views": 28,
+   "levels": [
+    5,
+    6
+   ]
+  },
+  "MITU01|NN|163|20210703h01m05s04": {
+   "threshold": 4.6634,
+   "center": 6.1556,
+   "scale": 0.4707,
+   "n_views": 28,
+   "levels": [
+    5,
+    6
+   ]
+  },
+  "MITU01|NN|23|20220321h14m52s06": {
+   "threshold": 4.0385,
+   "center": 5.7912,
+   "scale": 0.7835,
+   "n_views": 28,
+   "levels": [
+    5,
+    6
+   ]
+  },
+  "MITU01|NN|72|20211113h13m49s50": {
+   "threshold": 5.0393,
+   "center": 6.7554,
+   "scale": 0.5246,
+   "n_views": 28,
+   "levels": [
+    5,
+    6
+   ]
+  },
+  "MITU01|NPY|176R2|20210626h17m19s58": {
+   "threshold": 4.2934,
+   "center": 5.7571,
+   "scale": 0.388,
+   "n_views": 28,
+   "levels": [
+    5,
+    6
+   ]
+  },
+  "MITU01|YO|124|20210809h18m30s07": {
+   "threshold": 4.9038,
+   "center": 6.1858,
+   "scale": 0.5295,
+   "n_views": 28,
+   "levels": [
+    5,
+    6
+   ]
+  },
+  "MITU01|YO|28|20211007h18m22s29": {
+   "threshold": 5.4286,
+   "center": 6.8466,
+   "scale": 0.6163,
+   "n_views": 28,
+   "levels": [
+    5,
+    6
+   ]
+  },
+  "U01hm15x|ABETA|mEhmAD06x15R2_ABETA|20220819h15m29s47": {
+   "threshold": 2.8838,
+   "center": 3.6972,
+   "scale": 0.3019,
+   "n_views": 28,
+   "levels": [
+    5,
+    6
+   ]
+  },
+  "U01hm15x|GFAP|mEhmAD062x15R4_GFAP|20220904h22m58s53": {
+   "threshold": 3.0764,
+   "center": 3.945,
+   "scale": 0.5002,
+   "n_views": 28,
+   "levels": [
+    5,
+    6
+   ]
+  },
+  "U01hm15x|MBP|mEhm11206x15R5_MBP|20220907h15m24s27": {
+   "threshold": 3.8424,
+   "center": 4.9599,
+   "scale": 0.5234,
+   "n_views": 28,
+   "levels": [
+    5,
+    6
+   ]
+  },
+  "U01hm15x|PTAU|mEhm11206x15R4_PTAU|20220902h11m49s46": {
+   "threshold": 2.8019,
+   "center": 3.5089,
+   "scale": 0.3204,
+   "n_views": 28,
+   "levels": [
+    5,
+    6
+   ]
+  },
+  "U01hm15x|PV|mEhmAD062x15R4_PV|20220904h22m58s53": {
+   "threshold": 2.8169,
+   "center": 3.6924,
+   "scale": 0.3737,
+   "n_views": 28,
+   "levels": [
+    5,
+    6
+   ]
+  },
+  "U01hm15x|SMI|mEhm11206x15R5_SMI|20220907h15m24s27": {
+   "threshold": 3.6496,
+   "center": 4.7167,
+   "scale": 0.4431,
+   "n_views": 28,
+   "levels": [
+    5,
+    6
+   ]
+  },
+  "U01hm15x|YO|mEhmAD062x15R4_YO|20220904h22m58s53": {
+   "threshold": 2.3444,
+   "center": 3.1889,
+   "scale": 0.2935,
+   "n_views": 28,
+   "levels": [
+    5,
+    6
+   ]
+  },
+  "mEhm|CD31|controlO6R7|20220915h16m40s53": {
+   "threshold": 3.0969,
+   "center": 4.882,
+   "scale": 0.6601,
+   "n_views": 28,
+   "levels": [
+    5,
+    6
+   ]
+  },
+  "mEhm|SMI312|112O6R8|20220923h14m06s10": {
+   "threshold": 3.7051,
+   "center": 5.7934,
+   "scale": 1.1456,
+   "n_views": 28,
+   "levels": [
+    5,
+    6
+   ]
+  },
+  "mEhm|YO|ADO6R3|20220825h13m50s21": {
+   "threshold": 3.5631,
+   "center": 5.7032,
+   "scale": 1.2397,
+   "n_views": 28,
+   "levels": [
+    5,
+    6
+   ]
+  }
+ },
+ "model_params": 5549947
+}

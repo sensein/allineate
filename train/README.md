@@ -4,6 +4,8 @@ Issue #11. Streaming datasets, a config system, Slurm templates that survive pre
 imbalance-aware evaluation. The code is in `src/hwseg/train/` (importable, tested in CI); this directory holds the
 configs and Slurm templates. The smoke config only shows that the pipeline works. The 3-D U-Net baseline (#12) is
 `configs/unet_short.yaml` / `configs/unet_baseline.yaml`; see [3-D U-Net baseline](#3-d-u-net-baseline-issue-12).
+Self-supervised pretraining and label-efficiency runs (#14) are `configs/ssl_*.yaml`; see
+[Self-supervised pretraining](#self-supervised-pretraining-issue-14).
 
 ## Set up once (on ORCD)
 
@@ -74,6 +76,9 @@ locations, `run`, `tracking`, `num_workers` and logging cadence. Input files are
 | `loss` / `optim` | `class_weights` (`none` or `balanced`), `head_weights` (per term: `cls`, `tissue`, `nuclei`, `dist`), `dice`, `source_weights` (pseudo-label policy overrides); `lr`, `weight_decay`, `warmup_steps`, `schedule` (`constant` or `cosine`) |
 | `train` | `steps`, `batch_size` (per GPU), `num_workers`, `amp` (`bf16`, `fp16` or `none`), `log_every`, `ckpt_every`, `keep_ckpts`, `eval_batch_size`, `max_eval_rows`, `stop_after_steps` (test aid) |
 | `tracking` | `wandb`, `mlflow` (off by default, imported only when on), `project`, `gpu_poll_s` |
+| `ssl` (#14) | `enabled`, `mask_ratio`, `mask_patch` (z, y, x), `mask_value`, `input_only` (augmentations that change the input but not the target), `recon_weight`, `visible_weight`, `contrast_weight` (> 0: cross-scale pairs), `temperature`, `proj_dim` |
+| `init` (#14) | `checkpoint` (a pretrained body; its sha256 joins the run identity), `parts` (`enc`, `dec`), `freeze` (parts kept fixed) |
+| `data.label_subset` (#14) | `fraction`, `seed`, `stains`, `levels`: the training views that keep their labels (seeded, nested across fractions) |
 
 ## Data
 
@@ -237,3 +242,44 @@ design's method); a test checks them against the design's table.
 `model.arch`, `model.context` and `model.transformer` enter the config hash only when they differ from their defaults,
 so every config written before them keeps its hash and run directory; `context` and `transformer` must stay at their
 defaults unless the architecture reads them.
+
+## Self-supervised pretraining (issue #14)
+
+`ssl.enabled: true` trains the unet3d body without labels (`src/hwseg/train/ssl.py`), through the same loop,
+checkpoints, requeue and provenance as supervised runs:
+
+- **Masked reconstruction**: 60% of the 4 x 8 x 8-voxel blocks of each 16 x 64 x 64 crop are set to 0, and the U-Net
+  predicts them (mean squared error on hidden voxels that have data). Augmentations before `noise` change the target
+  too; `noise` changes only the input, so the objective is in-painting plus denoising.
+- **Cross-scale contrast** (`ssl.contrast_weight` > 0): an item is a pair of crops of the same physical point at
+  adjacent levels, from the bank's zoom stacks (matched by origin, since coarse windows are shifted to stay inside the
+  volume). A symmetric InfoNCE loss pulls their pooled bottleneck features together, with the batch's other pairs as
+  negatives.
+- **Data**: train-split views of every stain and level. `data.kind: zarr` streams random boxes from DANDI instead
+  (masked reconstruction only); the recorded runs used the bank.
+- **Target**: standardized per crop over its visible voxels (`ssl.norm_target`), because instance norm hides each
+  crop's offset and scale; an unstandardized target only learned the crop mean.
+- **Held-out check**: `eval.json` of an SSL run has, per held-out split, the relative reconstruction error of the hidden
+  voxels (1 = predicting each crop's mean) per level, the same for a blur fill from the visible voxels (a baseline that
+  knows nothing), and the cross-scale retrieval accuracy. No labels are involved.
+
+Fine-tuning starts a unet3d from the pretrained body (`init.checkpoint`); the task heads start fresh.
+`configs/ssl_finetune.yaml` is the `unet_baseline_v1.yaml` recipe (same hash), so the only differences between a
+fine-tuned run and its from-scratch control are `init.checkpoint` and the label subset (`data.label_subset`: a
+seeded random share of the training views, nested across shares, or only some `stains` / `levels`).
+`init.freeze=[enc]` keeps the encoder fixed (a probe of the pretrained features). The config hash keeps the
+checkpoint's run and file name (`config.init_identity`: `ssl-mae-xscale-v2/ckpt-0010000.pt`, not the machine path),
+so fine-tunes from different pretraining runs get different default run directories. The recorded #14 runs predate
+this and hashed only whether a checkpoint was loaded (they set `run.id`); resume and `reeval` accept that earlier
+hash for a run whose `run.json` holds it (`config.recorded_hash`). SSL and `init.*` need `model.arch: unet`
+(the #13 candidates are refused):
+
+```bash
+sbatch ... train/slurm/train.sbatch configs/ssl_mae_xscale.yaml run.id=v2 data.sha256sums=...
+sbatch ... train/slurm/train.sbatch configs/ssl_finetune.yaml run.id=xscale-f010-s0 data.sha256sums=... \
+    init.checkpoint=$HWSEG_WORK/runs/ssl-mae-xscale-v2/checkpoints/ckpt-0010000.pt data.label_subset.fraction=0.1
+python -m hwseg.train.ssl_report groups $HWSEG_WORK/runs/ssl-ft-*        # per-stain / per-level eval_groups.json
+python -m hwseg.train.ssl_report summary $HWSEG_WORK/runs/ssl-ft-* --json rows.json --figure fig.png --markdown t.md
+```
+
+Results, weights and limits: `docs/models/SSL-PRETRAINING.md`.

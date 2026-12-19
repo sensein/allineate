@@ -70,6 +70,11 @@ DEFAULTS: dict = {
         "intensity_units": "normalized",      # units of intensity augmentation parameters: normalized | log (log(I+1),
                                               # converted per acquisition by its robust scale; needs norm=acquisition)
         "target_cache": 128,                  # views whose targets each worker keeps; -1: all, computed before the workers fork
+        # label-efficiency runs (issue #14): the training rows that keep their labels (hwseg.train.datasets.label_subset)
+        "label_subset": {"fraction": 1.0,     # share of the (filtered) training views, a seeded random draw, nested
+                         "seed": 0,
+                         "stains": [],        # empty: all; else only these stains keep labels
+                         "levels": []},       # empty: all; else only these levels keep labels
     },
     "augment": [],                            # list of {name, p, ...params}; see hwseg.train.augment.AUGMENTATIONS
     "model": {"name": "tiny3d", **MODEL_DEFAULTS["tiny3d"]},
@@ -90,6 +95,22 @@ DEFAULTS: dict = {
         "max_eval_rows": 0,                   # 0: every held-out row
         "stop_after_steps": 0,                # testing aid: request a stop (as on preemption) after N steps
     },
+    # self-supervised pretraining of the unet3d body (issue #14, hwseg.train.ssl); needs data.task=none, no dense
+    "ssl": {"enabled": False,
+            "mask_ratio": 0.6,                # share of mask blocks hidden in each patch
+            "mask_patch": [4, 8, 8],          # z, y, x voxels per mask block
+            "mask_value": 0.0,                # hidden voxels are set to this (normalized units)
+            "norm_target": True,              # standardize each crop's target (instance norm hides offset and scale)
+            "input_only": ["noise"],          # augmentations from the first of these on change the input, not the target
+            "recon_weight": 1.0,              # hidden-voxel reconstruction (MSE)
+            "visible_weight": 0.0,            # reconstruction of the visible voxels
+            "contrast_weight": 0.0,           # > 0: cross-scale pairs (same center, adjacent levels) and InfoNCE
+            "temperature": 0.1,
+            "proj_dim": 128},
+    # initialize a unet3d body from a checkpoint (an SSL run's or a supervised run's); the task heads start fresh
+    "init": {"checkpoint": "",                # path; <run>/<file> enters the hash (init_identity), its sha256 the run identity
+             "parts": ["enc", "dec"],         # enc: encoder stages (+ FiLM); dec: decoder and up-convolutions
+             "freeze": []},                   # parts kept fixed during training (loaded or, without checkpoint, random)
     "run": {"root": "${HWSEG_WORK}/runs", "name": "run", "id": ""},   # run dir = root/name-<id or config hash[:10]>
     "tracking": {"wandb": False, "mlflow": False, "project": "hwseg", "gpu_poll_s": 5.0},
 }
@@ -108,6 +129,9 @@ UNHASHED_KEYS = {"data": ("bank_dir", "manifest", "splits", "sha256sums", "asset
 COMPAT_DEFAULTS = {"data": {"dense": [], "norm": "view", "nuclei_stains": ["YO", "NN"], "nuclei_max_voxel_um": 5.25,
                             "tissue_sigma_um": 50.0, "nuclei_rule": {}},
                    "loss": {"head_weights": {}, "dice": True, "source_weights": {}}}
+COMPAT_DEFAULTS["data"]["label_subset"] = DEFAULTS["data"]["label_subset"]        # issue #14
+OPTIONAL_SECTIONS = ("ssl", "init")           # issue #14: left out of the hash at their defaults, as COMPAT_DEFAULTS
+COMPAT_DEFAULTS["ssl"] = {"norm_target": False}  # issue #14: ssl-mae-v1 predates the key (unstandardized target)
 UNHASHED_KEYS["data"] = (*UNHASHED_KEYS["data"], "target_cache")
 COMPAT_DEFAULTS["data"]["intensity_units"] = "normalized"           # review of PR #47 (issue #12)
 COMPAT_DEFAULTS["model"] = {"norm": "instance"}
@@ -263,10 +287,28 @@ def validate(cfg: dict) -> None:
     if (d["dense"] or d["norm"] == "acquisition") and d["kind"] != "bank":
         raise ConfigError("data.dense and data.norm=acquisition need data.kind=bank")
     heads = set(m["heads"]) if m["name"] == "unet3d" else {"cls"}
-    if set(d["dense"]) != heads - {"cls"}:
+    if cfg["ssl"]["enabled"]:
+        validate_ssl(cfg)
+    elif set(d["dense"]) != heads - {"cls"}:
         raise ConfigError(f"data.dense {d['dense']} must match the model's dense heads {sorted(heads - {'cls'})}")
-    if m["name"] == "unet3d" and "cls" in heads and d["task"] == "none":
+    elif m["name"] == "unet3d" and "cls" in heads and d["task"] == "none":
         raise ConfigError("model head cls needs data.task=tissue (or drop cls from model.heads)")
+    ls = d["label_subset"]
+    if not 0 < float(ls["fraction"]) <= 1:
+        raise ConfigError("data.label_subset.fraction must be in (0, 1]")
+    if not isinstance(ls["stains"], list) or not isinstance(ls["levels"], list):
+        raise ConfigError("data.label_subset.stains and .levels are lists")
+    ini = cfg["init"]
+    if not ini["parts"] or any(p not in ("enc", "dec") for p in ini["parts"]):
+        raise ConfigError(f"init.parts {ini['parts']}: a non-empty subset of enc, dec")
+    if any(p not in ("enc", "dec") for p in ini["freeze"]) or (ini["freeze"] and m["name"] != "unet3d"):
+        raise ConfigError(f"init.freeze {ini['freeze']}: a subset of enc, dec (unet3d only)")
+    if ini["checkpoint"] and m["name"] != "unet3d":
+        raise ConfigError("init.checkpoint needs model.name unet3d")
+    used = [k for k, on in (("ssl.enabled", cfg["ssl"]["enabled"]), ("init.checkpoint", ini["checkpoint"]),
+                            ("init.freeze", ini["freeze"])) if on]
+    if used and m["name"] == "unet3d" and m.get("arch", "unet") != "unet":     # issue #14 works on #12's body only
+        raise ConfigError(f"{', '.join(used)} work on #12's U-Net body only: needs model.arch=unet, not {m['arch']!r}")
     from ..labels import PseudoLabelPolicy
     bad = [k for k in cfg["loss"]["head_weights"] if k not in LOSS_TERMS]
     if bad:
@@ -289,6 +331,30 @@ def validate(cfg: dict) -> None:
             raise ConfigError(f"train.{k} must be >= 1")
 
 
+def validate_ssl(cfg: dict) -> None:
+    from .augment import AUGMENTATIONS
+    s, d = cfg["ssl"], cfg["data"]
+    if cfg["model"]["name"] != "unet3d":
+        raise ConfigError("ssl.enabled needs model.name unet3d")
+    if d["task"] != "none" or d["dense"]:
+        raise ConfigError("ssl.enabled uses no labels: set data.task=none and data.dense=[]")
+    if not 0 <= float(s["mask_ratio"]) < 1:
+        raise ConfigError("ssl.mask_ratio must be in [0, 1)")
+    if len(s["mask_patch"]) != 3 or any(int(v) < 1 for v in s["mask_patch"]):
+        raise ConfigError("ssl.mask_patch must be three positive ints (z, y, x)")
+    bad = [a for a in s["input_only"] if a not in AUGMENTATIONS]
+    if bad:
+        raise ConfigError(f"ssl.input_only {bad}: augmentation names are {sorted(AUGMENTATIONS)}")
+    if min(float(s[k]) for k in ("recon_weight", "visible_weight", "contrast_weight")) < 0:
+        raise ConfigError("ssl weights must be >= 0")
+    if float(s["recon_weight"]) + float(s["visible_weight"]) + float(s["contrast_weight"]) <= 0:
+        raise ConfigError("ssl: every term has weight 0")
+    if float(s["contrast_weight"]) > 0 and d["kind"] != "bank":
+        raise ConfigError("ssl.contrast_weight > 0 needs data.kind=bank (cross-scale pairs come from its zoom stacks)")
+    if float(s["temperature"]) <= 0 or int(s["proj_dim"]) < 1:
+        raise ConfigError("ssl.temperature must be > 0 and ssl.proj_dim >= 1")
+
+
 def canonical(obj) -> str:
     return json.dumps(obj, sort_keys=True, separators=(",", ":"), default=str)
 
@@ -302,11 +368,52 @@ def hashed_view(cfg: dict) -> dict:
         for k, default in kv.items():
             if sec in out and k in out[sec] and out[sec][k] == default:
                 del out[sec][k]
+    if "init" in out:                         # which body is loaded, by run and file name (not the machine path)
+        out["init"]["checkpoint"] = init_identity(out["init"]["checkpoint"]) or False    # False: none, as before
+        if out["init"].get("freeze") == []:   # added after the first #14 runs: left out at its default
+            del out["init"]["freeze"]
+    for sec in OPTIONAL_SECTIONS:
+        default = dict(DEFAULTS[sec])
+        if sec == "init":
+            default = {"checkpoint": False, "parts": default["parts"]}
+        if sec in out and out[sec] == default:
+            del out[sec]
     return out
 
 
-def config_hash(cfg: dict) -> str:
-    return hashlib.sha256(canonical(hashed_view(cfg)).encode()).hexdigest()
+def init_identity(path: str) -> str:
+    """What of ``init.checkpoint`` enters the config hash: ``<run directory>/<file>`` for a run's checkpoint
+    (``.../ssl-mae-v2/checkpoints/ckpt-0010000.pt`` -> ``ssl-mae-v2/ckpt-0010000.pt``), else ``<directory>/<file>``;
+    "" without a checkpoint. So fine-tunes from different pretraining runs get different hashes and default run
+    directories, while the same run's checkpoint under another work directory keeps the hash. The file's sha256 is
+    part of the run identity (``run.json``) as before. Runs recorded before this rule (issue #14's fine-tunes) hashed
+    only whether a body is loaded: ``recorded_hash`` recognizes their hashes."""
+    if not path:
+        return ""
+    p = Path(str(path))
+    parent = p.parent.parent if p.parent.name == "checkpoints" else p.parent
+    return f"{parent.name}/{p.name}"
+
+
+def config_hash(cfg: dict, init_rule: str = "identity") -> str:
+    """sha256 of ``hashed_view``. ``init_rule="loaded"`` is the rule before ``init_identity``: ``init.checkpoint``
+    entered the hash only as whether a body is loaded (issue #14's recorded fine-tunes)."""
+    view = hashed_view(cfg)
+    if init_rule == "loaded" and view.get("init", {}).get("checkpoint"):
+        view["init"]["checkpoint"] = True
+    elif init_rule not in ("identity", "loaded"):
+        raise ValueError(f"init_rule {init_rule!r}: identity or loaded")
+    return hashlib.sha256(canonical(view).encode()).hexdigest()
+
+
+def recorded_hash(cfg: dict, recorded: str | None) -> str:
+    """The config hash of ``cfg`` under the rule its run was recorded with: ``recorded`` when the earlier rule
+    (``init_rule="loaded"``, a run that loads a body and predates ``init_identity``) gives it, else the current
+    hash. Resume and ``reeval`` compare against this, so the recorded #14 fine-tunes keep their identity."""
+    h = config_hash(cfg)
+    if recorded and recorded != h and config_hash(cfg, init_rule="loaded") == recorded:
+        return recorded
+    return h
 
 
 def require_path(value: str, key: str) -> str:

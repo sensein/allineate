@@ -1,0 +1,159 @@
+{
+ "step": 3000,
+ "checkpoint": "ckpt-0003000.pt",
+ "note": "Agreement with the rule-made targets of hwseg.train.targets (weak labels of source program) and self-consistency; not accuracy: there are no human labels yet.",
+ "splits": {
+  "heldout_subject": {
+   "by_stain": {
+    "LEC": {
+     "n_views": 49,
+     "tissue_dice": 0.7969603887378578,
+     "n_nuclei_views": 0,
+     "nuclei_dice": null,
+     "nuclei_instance_f1": null
+    },
+    "NN": {
+     "n_views": 49,
+     "tissue_dice": 0.8734933335404778,
+     "n_nuclei_views": 14,
+     "nuclei_dice": 0.3709584056892417,
+     "nuclei_instance_f1": 0.3140433553251649
+    },
+    "YO": {
+     "n_views": 49,
+     "tissue_dice": 0.8596584194488449,
+     "n_nuclei_views": 14,
+     "nuclei_dice": 0.5756912127018888,
+     "nuclei_instance_f1": 0.5530751708428246
+    }
+   },
+   "by_level": {
+    "0": {
+     "n_views": 21,
+     "tissue_dice": 0.8569475379679827,
+     "n_nuclei_views": 14,
+     "nuclei_dice": 0.4190200556221313,
+     "nuclei_instance_f1": 0.21586616297895306
+    },
+    "1": {
+     "n_views": 21,
+     "tissue_dice": 0.9155615073767512,
+     "n_nuclei_views": 14,
+     "nuclei_dice": 0.6331852922949803,
+     "nuclei_instance_f1": 0.5524177672787144
+    },
+    "2": {
+     "n_views": 21,
+     "tissue_dice": 0.891213312024067,
+     "n_nuclei_views": 0,
+     "nuclei_dice": null,
+     "nuclei_instance_f1": null
+    },
+    "3": {
+     "n_views": 21,
+     "tissue_dice": 0.8058893108174675,
+     "n_nuclei_views": 0,
+     "nuclei_dice": null,
+     "nuclei_instance_f1": null
+    },
+    "4": {
+     "n_views": 21,
+     "tissue_dice": 0.8474031733063248,
+     "n_nuclei_views": 0,
+     "nuclei_dice": null,
+     "nuclei_instance_f1": null
+    },
+    "5": {
+     "n_views": 21,
+     "tissue_dice": 0.8089683201729662,
+     "n_nuclei_views": 0,
+     "nuclei_dice": null,
+     "nuclei_instance_f1": null
+    },
+    "6": {
+     "n_views": 21,
+     "tissue_dice": 0.7982990785500275,
+     "n_nuclei_views": 0,
+     "nuclei_dice": null,
+     "nuclei_instance_f1": null
+    }
+   }
+  },
+  "heldout_slab": {
+   "by_stain": {
+    "LEC": {
+     "n_views": 49,
+     "tissue_dice": 0.839410465587957,
+     "n_nuclei_views": 0,
+     "nuclei_dice": null,
+     "nuclei_instance_f1": null
+    },
+    "NN": {
+     "n_views": 49,
+     "tissue_dice": 0.8736440645223461,
+     "n_nuclei_views": 14,
+     "nuclei_dice": 0.32901761452638983,
+     "nuclei_instance_f1": 0.24385293888064943
+    },
+    "YO": {
+     "n_views": 49,
+     "tissue_dice": 0.9094603385246768,
+     "n_nuclei_views": 14,
+     "nuclei_dice": 0.5561306901615272,
+     "nuclei_instance_f1": 0.4270532713136183
+    }
+   },
+   "by_level": {
+    "0": {
+     "n_views": 21,
+     "tissue_dice": 0.9234230433840592,
+     "n_nuclei_views": 14,
+     "nuclei_dice": 0.3974192467216892,
+     "nuclei_instance_f1": 0.20672097759674135
+    },
+    "1": {
+     "n_views": 21,
+     "tissue_dice": 0.8991536157497911,
+     "n_nuclei_views": 14,
+     "nuclei_dice": 0.5612358518102115,
+     "nuclei_instance_f1": 0.38840776293823037
+    },
+    "2": {
+     "n_views": 21,
+     "tissue_dice": 0.9058302821044714,
+     "n_nuclei_views": 0,
+     "nuclei_dice": null,
+     "nuclei_instance_f1": null
+    },
+    "3": {
+     "n_views": 21,
+     "tissue_dice": 0.8572589275497907,
+     "n_nuclei_views": 0,
+     "nuclei_dice": null,
+     "nuclei_instance_f1": null
+    },
+    "4": {
+     "n_views": 21,
+     "tissue_dice": 0.8667144732383801,
+     "n_nuclei_views": 0,
+     "nuclei_dice": null,
+     "nuclei_instance_f1": null
+    },
+    "5": {
+     "n_views": 21,
+     "tissue_dice": 0.817606737817718,
+     "n_nuclei_views": 0,
+     "nuclei_dice": null,
+     "nuclei_instance_f1": null
+    },
+    "6": {
+     "n_views": 21,
+     "tissue_dice": 0.8396204915780231,
+     "n_nuclei_views": 0,
+     "nuclei_dice": null,
+     "nuclei_instance_f1": null
+    }
+   }
+  }
+ }
+}
