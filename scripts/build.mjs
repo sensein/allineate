@@ -17,6 +17,7 @@ const MODULES = {
   'packages/runtime/src/plan.ts': 'demo/plan.js',
   'packages/annotate/src/trace.ts': 'demo/trace.js',
   'packages/annotate/src/project.ts': 'demo/project.js',
+  'packages/app/src/review-panel.ts': 'demo/review.js',
   'packages/core/src/ng-state.ts': 'demo/ng-state.js',
   'packages/core/src/index.ts': 'demo/core.js',
   'packages/core/src/sw.ts': 'demo/sw.js',

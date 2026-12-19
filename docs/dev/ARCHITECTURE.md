@@ -27,6 +27,7 @@ WebGPU and Neuroglancer code is tested end to end with Playwright (`demo/test/*.
 | `plan.js`                                    | `runtime/src/plan.ts`     | moved (generated) |
 | `trace.js` (new: tracing geometry, painted-label store, undo) | `annotate/src/trace.ts` | new (generated); its DOM / viewer glue is the pilot module `trace-ui.js` |
 | `project.js` (new: project file: read, write, validate, migrate; issue #22) | `annotate/src/project.ts` (+ `zip.ts`, `jsontext.ts`) | new (generated); its sidebar glue is the pilot module `project-ui.js` |
+| `review.js` (new: review panel for Python code from links and files; issue #67) | `app/src/review.ts` (pure: scan, SHA-256, approval record, framing) + `app/src/review-panel.ts` (DOM) | new (generated); used by `shell.js` and `ng-hook.js` |
 | `route.js`, `engine.js`, `hier.js`, `seg.js`, `instances.js`, `nd/` | `runtime`  | pilot |
 | `ng-state.js`                                | `core/src/ng-state.ts`    | moved (generated) |
 | `sw.js`                                      | `core/src/sw.ts` (+ `router.ts`) | moved (generated), rewritten (issue #3) |
@@ -112,8 +113,9 @@ Rules the core keeps:
   size or type; 503: no open page owns the volume, or its page did not finish starting; 504: the owner stopped
   answering). Chunk sizes are checked against the volume's `info` in the page and again in the worker. The page shows
   the message in its status line (and the shell banner); a failure the worker saw is sent to the pages that display that
-  volume (that exact URL). A 403 is not reported per chunk: the page asks the person for approval once, and the other
-  pages that show the layer are told, so each asks its own person (421: not this page, used only between the worker and
+  volume (that exact URL). A 403 is not reported per chunk: the page notes the layer for the review panel once
+  (`ApprovalRecord` in `app/src/review.ts`, keyed by the SHA-256 of the code, per page load), and the other pages that
+  show the layer are told, so each shows its own person the panel (421: not this page, used only between the worker and
   the pages).
 - **Cache policy** (`CACHE_POLICY`): responses are `cache-control: no-store` (a regenerated volume gets a new `.stamp` in
   its URL; Neuroglancer keeps its own chunk cache); errors are never cached; a page keeps the segmentation results of
