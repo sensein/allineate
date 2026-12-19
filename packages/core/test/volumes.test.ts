@@ -17,15 +17,18 @@ import {
   jsonReply,
   newPageToken,
   parseChunkPath,
+  parseSlabId,
   parseVirtualPath,
   replyText,
   segInfo,
   slabInfo,
+  slabVolumeId,
   sourceUrlsHave,
   splitSegId,
   volumeIdOf,
   volumeKey,
   volumeSourceUrl,
+  volumeUrl,
   virtualRequestOf,
   withPageToken,
   type LabelBlock,
@@ -85,6 +88,37 @@ describe('volume URLs and ids', () => {
     expect(parseVirtualPath('/virtual/other/x/info')).toBeNull();
     expect(parseVirtualPath('/ng/index.html')).toBeNull();
     expect(parseVirtualPath('/virtual/seg/%E0%A4%A/info')).toBeNull();
+  });
+  it('one builder for layers added at runtime: the page token goes in, and the core parser reads both URL forms back', () => {
+    // the review of #93: a channel added after startup (#52) built `virtual/slab/...` without the token, and #52's own regex
+    // did not read the tokenized form. Every runtime layer now takes its URL from volumeSourceUrl with its page's token.
+    const site = 'https://sensein.github.io/allineate/';
+    const [z1, z2] = ['0b4c1d8a-1111-4222-8333-944455556666', '1c5d2e9b-aaaa-4bbb-8ccc-dddeeeefff00'];
+    const id = slabVolumeId([z1, z2], true);
+    expect(id).toBe(`${z1}+${z2}~s`);
+    expect(slabVolumeId([z1])).toBe(z1);
+    const withTok = volumeSourceUrl('slab', id, site, T);
+    const without = volumeSourceUrl('slab', id, site);
+    expect(withTok).toBe(`precomputed://${site}virtual/${T}/slab/${id}`);
+    expect(without).toBe(`precomputed://${site}virtual/slab/${id}`);
+    expect(volumeUrl('slab', id, site, T)).toBe(withTok.replace('precomputed://', ''));
+    for (const [u, token] of [
+      [withTok, T],
+      [without, null],
+    ] as const) {
+      const v = volumeIdOf(u);
+      expect(v).toEqual({ which: 'slab', id, token });
+      expect(parseSlabId(v!.id)).toEqual({ ids: [z1, z2], seams: true });
+      expect(parseVirtualPath(new URL(u.replace('precomputed://', '') + '/0/0-64_0-64_0-16').pathname)).toMatchObject({
+        which: 'slab',
+        id,
+        token,
+      });
+    }
+    // the token never leaks into the id, and withPageToken turns the plain form into the builder's tokenized form
+    expect(JSON.parse(withPageToken(JSON.stringify({ source: without }), site, T)).source).toBe(withTok);
+    expect(parseSlabId(`${z1}+${z2}`)).toEqual({ ids: [z1, z2], seams: false });
+    for (const bad of ['', 'same', `${z1}+`, `${z1}~x`, `${z1}.k2`, `${T}/slab/${z1}`]) expect(parseSlabId(bad)).toBeNull();
   });
   it('routes by volume: a segmentation id with any stamp is the same volume', () => {
     expect(volumeKey('seg', 'ABC.k1')).toBe(volumeKey('seg', 'ABC'));

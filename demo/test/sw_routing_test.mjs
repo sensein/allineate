@@ -1,6 +1,7 @@
 // Virtual volume routing by page token (issue #73), on the assembled site. Checks:
 // - each Neuroglancer page has its own token and its layers' virtual volume URLs carry it; a test volume with the same name in
-//   two tabs gets two URLs, each answered by the tab that registered it, whichever tab asks;
+//   two tabs gets two URLs, each answered by the tab that registered it, whichever tab asks; a stitched slab added to an open
+//   view at runtime takes its URL from the hook's builder (volumes.slabUrl) with the tab's token, also after a worker restart;
 // - the worker refuses a virtual volume URL without a page token (400), answers 503 for a token no open page has, and sends
 //   its replies with nosniff and no-store;
 // - it does not answer requests for another origin (http://other.example:<port>/virtual/..., mapped to a local test server
@@ -105,6 +106,24 @@ const addTestVolume = (t, name, value) => t.frame.evaluate(([name, value]) => {
   core.addLayer({ type: 'segmentation', name: 'hwseg test ' + name, source: 'precomputed://' + url, selectedAlpha: 0.4, notSelectedAlpha: 0 });
   return { url, chunk: `${url}/0/${vo[0]}-${vo[0] + 64}_${vo[1]}-${vo[1] + 64}_${vo[2]}-${vo[2] + 16}` };
 }, [name, value]);
+/**
+ * a stitched slab added to this tab's open view at runtime (as the channel manager adds a stain): its source URL comes from
+ * the hook's builder (volumes.slabUrl, with this page's token), its data from a test provider this tab registers under that
+ * slab id: `value` counts everywhere. Returns the URL the layer holds in the view state, and a chunk URL around the view center.
+ */
+const addRuntimeSlab = (t, ids, value) => t.frame.evaluate(([ids, value]) => {
+  const vols = window.__hwNg.volumes, core = window.__hwNg.core, st = core.state(), d = st.dimensions, keys = Object.keys(d), pos = st.position;
+  const source = vols.slabUrl(ids), id = source.slice(source.indexOf('/slab/') + 6);
+  const at = (k) => Math.floor(pos[keys.indexOf(k)]);
+  const vo = [at('x') - 128, at('y') - 128, at('z') - 8], size = [256, 256, 16];
+  const info = { '@type': 'neuroglancer_multiscale_volume', type: 'image', data_type: 'uint16', num_channels: 1,
+    scales: [{ key: '0', size, resolution: [d.x[0] * 1e9, d.y[0] * 1e9, d.z[0] * 1e9], chunk_sizes: [[64, 64, 16]], encoding: 'raw', voxel_offset: vo }] };
+  const url = vols.register('slab', id, { info: async () => info,
+    chunk: async (s, b) => new Uint16Array((b[1] - b[0]) * (b[3] - b[2]) * (b[5] - b[4])).fill(value) });
+  core.addLayer({ type: 'image', name: 'runtime slab ' + value, source, opacity: 0.2 });
+  const held = JSON.stringify(core.layers().find((l) => l.name === 'runtime slab ' + value).source);
+  return { source, url, held, chunk: `${url}/0/${vo[0]}-${vo[0] + 64}_${vo[1]}-${vo[1] + 64}_${vo[2]}-${vo[2] + 16}` };
+}, [ids, value]);
 /** fetch a URL from a tab: status, headers that matter, text or the first label values */
 const fetchIn = (t, url) => t.frame.evaluate(async (u) => {
   const t0 = Date.now();
@@ -157,6 +176,18 @@ check("a volume with the same name in two tabs has two URLs; each is answered by
   va.url !== vb.url && va.url.includes(`/virtual/${tA.tok}/seg/same`) && vb.url.includes(`/virtual/${tB.tok}/seg/same`)
     && has(r1[0], 3, 7) && has(r1[1], 3, 7) && has(r1[2], 7, 3) && has(r1[3], 7, 3),
   JSON.stringify({ urls: [va.url, vb.url], replies: r1.map((r) => [r.status, r.values]) }));
+// a stitched slab added after startup in each tab (the review of #93, #134): the hook's builder puts the tab's own token in,
+// and each tab's layer is answered by that tab, whichever tab asks (same strips in both tabs, different data)
+const SLAB = ['0a0a0a0a-0000-4000-8000-00000000000a', '0b0b0b0b-0000-4000-8000-00000000000b'];
+const sa = await addRuntimeSlab(A, SLAB, 300), sb = await addRuntimeSlab(B, SLAB, 900);
+await sleep(3000);
+const r2 = [await fetchIn(A, sa.chunk), await fetchIn(B, sa.chunk), await fetchIn(A, sb.chunk), await fetchIn(B, sb.chunk)];
+const u16 = (r, v) => r.status === 200 && r.values.length === 1 && r.values[0] === v * 65536 + v;   // two uint16 values per uint32 read
+check("a stitched slab added at runtime gets the tab's token from the hook's builder; each tab's layer is answered by that tab",
+  sa.source === `precomputed://${BASE}virtual/${tA.tok}/slab/${SLAB.join('+')}` && sb.source === `precomputed://${BASE}virtual/${tB.tok}/slab/${SLAB.join('+')}`
+    && sa.held.includes(`/virtual/${tA.tok}/slab/`) && sb.held.includes(`/virtual/${tB.tok}/slab/`) && sa.url === sa.source.replace('precomputed://', '')
+    && u16(r2[0], 300) && u16(r2[1], 300) && u16(r2[2], 900) && u16(r2[3], 900),
+  JSON.stringify({ sources: [sa.source, sb.source], replies: r2.map((r) => [r.status, r.values, r.text]) }));
 const info = await fetchIn(A, va.url + '/info');
 check('the worker sends its replies with nosniff and no-store', info.status === 200 && info.nosniff === 'nosniff' && /no-store/.test(info.cache || ''),
   JSON.stringify(info).slice(0, 300));
@@ -222,11 +253,12 @@ try {
   await cdp.send('ServiceWorker.enable'); await cdp.send('ServiceWorker.stopAllWorkers'); await sleep(1500);
   const vr = await addTestVolume(B, 'after-restart', 6);
   await sleep(2000);
-  restart = { replies: [await fetchIn(A, vh.chunk), await fetchIn(A, vr.chunk), await fetchIn(B, vb.chunk)],
+  restart = { replies: [await fetchIn(A, vh.chunk), await fetchIn(A, vr.chunk), await fetchIn(B, vb.chunk), await fetchIn(B, sa.chunk), await fetchIn(A, sb.chunk)],
     hostile: await H.evaluate(() => ({ seen: window.__seen, forged: window.__forged })) };
 } catch (e) { restart = { error: String(e.message || e) }; }
 check('after a worker restart the pages are asked for their tokens again: volumes served by their own tab, the hostile window never asked',
   !restart.error && has(restart.replies[0], 5, 99) && has(restart.replies[1], 6, 99) && has(restart.replies[2], 7, 99)
+    && u16(restart.replies[3], 300) && u16(restart.replies[4], 900)
     && restart.hostile.seen.length === 0 && restart.hostile.forged === 0,
   JSON.stringify(restart.error ? restart : { replies: restart.replies.map((x) => [x.status, x.values]), hostile: restart.hostile }));
 await H.close();

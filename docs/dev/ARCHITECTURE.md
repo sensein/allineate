@@ -94,7 +94,11 @@ Rules the core keeps:
   under the site root. Before Neuroglancer reads the URL hash, that script points every virtual volume URL in it at this
   site and this page's token (`hashWithPageToken`): a shared link made in another tab, on another host or before tokens
   existed (`virtual/<slab|seg>/...`) then asks for its volumes from the page that opened it, from the first request on;
-  the hook does the same for the restored layer list (`withPageToken`). Neuroglancer fetches from its chunk worker, so
+  the hook does the same for the restored layer list (`withPageToken`). A layer added to an open view later (a channel
+  from the sidebar, a test volume) takes its source URL from the hook's `volumes.sourceUrl(kind, id)` or
+  `volumes.slabUrl(ids, seams)`: the core's one builder (`volumeSourceUrl`, `slabVolumeId`) with this page's token. Code
+  that reads a volume URL uses the core's `volumeIdOf` (and `parseSlabId`), which reads both forms, with and without a
+  token; `imageSource` reads the stitched slab through it. Neuroglancer fetches from its chunk worker, so
   the service worker cannot tell which tab asked, and does not need to: each Neuroglancer page tells the worker its own
   token (`hw-register` when it starts, sent only to a worker whose script is this site's `sw.js`), and the worker binds
   the token to the sending window (`event.source.id`). Only windows under `<scope>ng/` (this site's Neuroglancer pages)
