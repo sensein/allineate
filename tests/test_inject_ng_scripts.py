@@ -1,6 +1,7 @@
 """scripts/inject_ng_scripts.py (assemble_pages.sh): our scripts go into Neuroglancer's index.html at the right places (issue #73)."""
 import importlib.util
 import pathlib
+import re
 
 import pytest
 
@@ -27,6 +28,29 @@ def test_the_real_head_tag_with_attributes_upper_case_and_lines_not_a_comment():
     assert out.startswith("<!DOCTYPE html>\n<!-- <head> in a comment -->\n")   # not before the doctype (quirks mode)
     assert '<HEAD data-x="1">' + I.TOKEN + "\n<script defer" in out
     assert I.HOOK + "</BODY>" in out
+
+
+# what issue #71's scripts/inject_csp.mjs puts first in <head> (branch issue-71-csp): the policy, then the referrer policy
+CSP = ('<meta http-equiv="Content-Security-Policy" content="default-src \'self\'; script-src \'self\'">'
+       '<meta name="referrer" content="no-referrer">')
+
+
+def _inject_csp(html):
+    """inject_csp.mjs's rule: drop any earlier copy, then the two <meta> elements right after the <head ...> tag."""
+    html = re.sub(r'<meta http-equiv="Content-Security-Policy"[^>]*>\n?', "", html, flags=re.IGNORECASE)
+    html = re.sub(r'<meta name="referrer"[^>]*>\n?', "", html, flags=re.IGNORECASE)
+    m = re.search(r"<head(\s[^>]*)?>", html, re.IGNORECASE)
+    return html[: m.end()] + CSP + html[m.end():]
+
+
+@pytest.mark.parametrize("csp_first", [True, False])
+def test_policy_meta_stays_ahead_of_the_token_script_in_either_order(csp_first):
+    # the combined assembly (#92 with #93): CSP and referrer <meta> first, then ng-token.js, then Neuroglancer's scripts,
+    # each once, whichever of the two steps runs first
+    out = I.inject(_inject_csp(NG)) if csp_first else _inject_csp(I.inject(NG))
+    assert out.startswith("<!doctype html><html><head>" + CSP + I.TOKEN + '<meta charset="utf-8">')
+    assert out.count(I.TOKEN) == 1 and out.count(CSP) == 1 and out.index(I.TOKEN) < out.index("main.js")
+    assert I.inject(out) == out and _inject_csp(out) == out
 
 
 @pytest.mark.parametrize("page", ["<!doctype html><html><body><header>x</header></body></html>", "<script src='main.js'></script>", ""])

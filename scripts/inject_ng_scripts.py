@@ -5,6 +5,8 @@
 - the page-token script (../ng-token.js) right after the opening <head ...> tag, before Neuroglancer's own scripts
   (issue #73). The tag is found by an HTML parser, so attributes, upper case and comments do not fool it. A page without
   a <head> tag fails the assembly: the script would otherwise land before the doctype and switch the page to quirks mode.
+  Content Security Policy and referrer <meta> elements directly after the tag (issue #71's inject_csp.mjs puts them
+  first in <head>) stay first: the script goes after them, so the policy covers it whichever script runs first.
 - the hook module (../ng-hook.js) before the last </body>, or at the end without one.
 Running it again changes nothing. Standard library only, Python 3.6 and later (the system python3 of some clusters).
 """
@@ -14,6 +16,8 @@ from html.parser import HTMLParser
 
 TOKEN = '<script src="../ng-token.js"></script>'
 HOOK = '<script type="module" src="../ng-hook.js"></script>'
+# policy <meta> elements that must stay ahead of every script (a CSP <meta> applies only to what follows it)
+_POLICY_META = re.compile(r'\s*<meta\s+(?:http-equiv\s*=\s*"content-security-policy"|name\s*=\s*"referrer")[^>]*>', re.IGNORECASE)
 
 
 class _HeadTag(HTMLParser):
@@ -39,6 +43,11 @@ def inject(html):
             raise ValueError("Neuroglancer's index.html has no <head> tag: cannot put the page-token script before its scripts")
         line, col = p.end                           # the parser counts lines by "\n" only
         at = ([0] + [m.end() for m in re.finditer("\n", html)])[line - 1] + col
+        while True:                                 # after the policy <meta> elements that lead the head, if any
+            m = _POLICY_META.match(html, at)
+            if not m:
+                break
+            at = m.end()
         html = html[:at] + TOKEN + html[at:]
     if HOOK not in html:
         ends = [m.start() for m in re.finditer(r"</body\s*>", html, re.IGNORECASE)]
