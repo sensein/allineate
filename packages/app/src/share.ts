@@ -232,6 +232,8 @@ export interface NameInFile {
 
 const PSEUDONYM_SEP = '__';
 const SIGNING_PARAMS = ['key', 'sig', 'log', 'head'];
+/** The version message a project saved without names records (ANONYMIZED_MESSAGE of the project writer, #59): it names nobody. */
+const NAMES_REMOVED_MESSAGE = 'names removed when the project was saved (annotators and authors: anonymous)';
 
 /**
  * Every name a label document carries in the fields that hold one (NAME_FIELDS), then the text of provenance notes, in the
@@ -265,7 +267,8 @@ export function namesInLabels(doc: LabelDocLike): NameInFile[] {
  * (`<task>__<id>`), and signing records (provenance params key, sig, log, head).
  */
 export function otherIdentifiers(doc: LabelDocLike): string[] {
-  const messages = [doc.version, ...(doc.history ?? [])].filter((v) => typeof v?.message === 'string' && v.message !== '').length;
+  const said = (m: unknown) => typeof m === 'string' && m !== '' && m !== NAMES_REMOVED_MESSAGE;
+  const messages = [doc.version, ...(doc.history ?? [])].filter((v) => said(v?.message)).length;
   const ids = new Set(
     Object.keys(doc.label_sets ?? {})
       .map((k) => k.split(PSEUDONYM_SEP).slice(1).join(PSEUDONYM_SEP))
