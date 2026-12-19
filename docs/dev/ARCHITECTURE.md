@@ -170,7 +170,8 @@ Nothing the pages run is loaded from a CDN (issue #70, security review M4). Ther
   browser: they are checked when the site is assembled, and in the browser they are same-origin files of the deployed site,
   as `ng-hook.js` is, so whoever could change them could change the page that checks them. Each runtime's license text is
   committed as `demo/vendor/LICENSE-<name>` (the npm packages ship none) and written next to its files as
-  `vendor/<name>/<version>/LICENSE`, with a `README.txt` that lists the files and their digests. Python code can import
+  `vendor/<name>/<version>/LICENSE`, with a `README.txt` that lists the files and their digests. CI checks the uploaded
+  site artifact once more (`scripts/check_site_artifact.mjs`, `docs/dev/DEPLOY.md`). Python code can import
   numpy, scipy and the standard library; other Pyodide packages are not served (importing one fails with
   `ModuleNotFoundError`).
   To move to a new version, change the version and the pins together, cross-check the digests against the release archives
