@@ -160,7 +160,7 @@ the `cls` report has the same intervals for balanced accuracy, MCC and macro PR-
 - `python -m hwseg.train.export` checks parity on real views (the bank's public sample) and a random patch, and fails
   if the fp32 or fp16 file is outside `PARITY_TOLERANCE` (the sidecar is written first; `--no-check` keeps the files).
   The upsampling is exported as 1x1x1 convolutions and a 3-D pixel shuffle (`export.webgpu_graph`, the same function),
-  because onnxruntime-web's WebGPU provider does not run 3-D `ConvTranspose`.
+  because onnxruntime-web 1.29.0's WebGPU provider does not run 3-D `ConvTranspose` (1.31.1, which #15 pins, does).
 
 ```bash
 # bank shards rebuilt on ORCD are not byte-identical to the committed SHA256SUMS: point at the local checksums.
@@ -179,3 +179,61 @@ samples/s and 8-18% GPU utilization. With `-1` the targets are computed once bef
 
 If the venv does not have this checkout installed, export `PYTHONPATH=$REPO/src` before `sbatch` (sbatch passes the
 environment on). Model card and recorded runs: `docs/models/cards/unet3d_baseline.md`.
+
+## Scale-adaptive candidates (issue #13): `model.arch`
+
+`model.arch` of `unet3d` selects the network; the scale-adaptive design (docs/models/SCALE-ADAPTIVE-PROPOSAL.md,
+under review) proposes two candidates against the baseline. **Neither is trained yet**: the training plan waits for the
+model leads to approve the design.
+
+Naming: "C2" is #12's U-Net, the control (its key in docs/refactor/PLAN.md), not the survey's "candidate 2"
+(docs/survey/ZOOM-SURVEY.md), which is candidate (a) here, `multilevel`.
+
+| `model.arch` | network | parameters / GFLOPs per 16 x 128 x 128 tile (design) | example config |
+|---|---|---|---|
+| `unet` (default) | #12's U-Net, "C2" | 5.55 M / 33.0 (5.55 M / 33) | `unet_baseline.yaml` |
+| `multilevel` | candidate (a): C2 + FiLM + a context U-Net on the view two levels coarser | 5.90 M / 41.7 (5.90 M / 42) | `unet_multilevel.yaml` |
+| `transformer` | candidate (b): hybrid hierarchical 3-D transformer | 5.61 M / 33.6 (5.61 M / 34) | `unet_transformer.yaml` |
+
+Numbers with `spacing_input: true` for the candidates, from `hwseg.train.model.n_params` and `model.flops`
+(`torch.utils.flop_counter` on meta tensors, 2 x multiply-accumulates of convolutions and matrix products, the
+design's method); a test checks them against the design's table.
+
+- **`multilevel`** (`MultiLevelUNet3D`, `model.context`): the context network (width 8, strides [2,2,2], [1,2,2],
+  [1,2,2], FiLM on its own voxel size) runs on the view `offset` (2) levels coarser of the same zoom stack, with the same
+  center and voxel shape: 4x the extent. Its central quarter per axis is the patch's footprint on that grid; those
+  features go through a zero-initialized 1x1x1 convolution, times `present`, into the main encoder stage with the same
+  grid (stage 2). So it starts as C2 + FiLM, loads a C2 checkpoint with `strict=False`, and `present = 0` (or calling it
+  without a context) is the "context off" ablation with the same weights. Because the projection starts at zero,
+  "context on equals context off" says nothing about the wiring at initialization; `tests/test_scale_adaptive.py` has
+  the positive control a context on/off check (#125) needs: in eval mode with one crop and voxel size, on equals off at
+  initialization; with a fixed nonzero projection (the identity) and a nonzero context, turning the context on, or
+  changing only its data, changes every head; with `present = 0`, changing only the context data changes nothing; and
+  with the branch disconnected the same check reports no change. `spacing_input: false` is the design's "(a) without
+  FiLM". Inputs must be multiples of (8, 16, 16).
+- **The dataset side** (only with `arch: multilevel`; `BankViews.context_crop`): every item gets `context` (the coarser
+  view cropped around the patch's physical center, normalized like the patch, zero outside the data) and `present`
+  (0 when the level does not exist, i.e. for levels 5-6, or has no data there). Training crops snap to the coarse grid
+  (at most 3 voxels) so the footprint is exact; flips move the context with the patch; intensity augmentations draw
+  their own values; `context.dropout` (0.2) drops it for that share of training samples. The patch's random draws are
+  the same as without context. Dense evaluation passes each view's (and each tile's) own context.
+- **`transformer`** (`HybridUNet3D`, `model.transformer`): C2's convolutional stages at full and half resolution, then
+  three transformer stages (patch merging by a strided 3^3 convolution, spatial-reduction attention with keys reduced
+  [1,4,4], [1,2,2], [1,1,1], Mix-FFN with a per-plane depthwise 2-D convolution, no position embedding), C2's decoder,
+  heads and FiLM. Inputs must be multiples of (4, 16, 16).
+- **Export**: both go through `python -m hwseg.train.export` to the same file names; `hwseg.arch` in the metadata says
+  which, and candidate (a)'s graph has the inputs `x`, `context`, `present` (and `spacing`). The fp16 file of the
+  transformer keeps layer norm and softmax in fp32. The sidecar's `webgpu` section checks the fp32 graph against
+  onnxruntime-web 1.31.1 (`export.webgpu_support`): no grouped 3-D `Conv` (that version fails on it at run time; the
+  transformer's depthwise convolutions are 2-D, which it runs) and no operator type outside `export.WEBGPU_OPS`. That
+  list comes from running full-size (16x128x128) random-weight exports of both candidates, with and without the
+  `ConvTranspose` rewrite, in headless Chromium on SwiftShader (software WebGPU) with onnxruntime-web 1.31.1: every
+  compute node was on the WebGPU provider (only shape arithmetic went to CPU, as onnxruntime does on purpose) and the
+  outputs were within 2.1e-6 of onnxruntime on CPU (Slurm job 33379227). Not checked: the fp16 files in a browser,
+  and timing on a real GPU (#15).
+- **Not done**: #16's `EvalModel` adapter for the context input, the a-thin and a3 variants, the rank-normalization
+  channel and #17's slab-context targets in the label mix (design, milestones M1-M2).
+
+`model.arch`, `model.context` and `model.transformer` enter the config hash only when they differ from their defaults,
+so every config written before them keeps its hash and run directory; `context` and `transformer` must stay at their
+defaults unless the architecture reads them.

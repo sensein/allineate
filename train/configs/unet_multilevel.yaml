@@ -1,0 +1,49 @@
+# NOT YET TRAINED. Candidate (a) of the scale-adaptive design (issue #13; docs/models/SCALE-ADAPTIVE-PROPOSAL.md,
+# section 4): #12's U-Net (C2) + FiLM on the log2 voxel size (model.spacing_input) + a width-8 context U-Net on the
+# view two pyramid levels coarser with the same center and voxel shape (4x the extent), added through a
+# zero-initialized 1x1x1 convolution at the encoder stage whose grid is that level's (hwseg.train.model.MultiLevelUNet3D).
+# The bank dataset returns that view and a presence flag (0 at levels 5-6, which have no L + 2), and drops it for 20 %
+# of the training samples (model.context.dropout). About 5.9 M parameters and 42 GFLOPs per 16 x 128 x 128 tile.
+# Everything else is the baseline's second recipe (unet_baseline.yaml) at the design's 16 x 128 x 128 crop (the whole
+# bank view). Labels: #12's rule targets; the design adds #17's slab-context targets once they exist. Do not train
+# before the model leads approve the design (the training plan of section 7 is about 35 GPU-hours).
+seed: 12
+data:
+  kind: bank
+  patch: [16, 128, 128]
+  sampling: uniform
+  dense: [tissue, nuclei]
+  norm: acquisition
+  intensity_units: log
+  target_cache: -1
+augment:
+  - {name: flip, p: 1.0, axes: [0, 1, 2]}
+  - {name: contrast, p: 0.8, scale: [0.7, 1.4], shift: [-1.5, 1.5]}
+  - {name: gamma, p: 0.5, range: [0.6, 1.6]}
+  - {name: bias, p: 0.5, sigma: [0.0, 0.5], scale_um: [100.0, 3000.0]}
+  - {name: level, p: 0.2, max_steps: 2}
+  - {name: resolution, p: 0.2, factor: [1.0, 3.0], axes: [1, 2]}
+  - {name: blur, p: 0.2, sigma_um: [0.0, 6.0]}
+  - {name: noise, p: 0.7, sigma: [0.03, 0.15], ref_voxel_um: 2.44, per_level: 1.7, floor: 0.012, shot: true}
+model:
+  name: unet3d
+  arch: multilevel               # issue #13 candidate (a); unet (the default) is C2
+  width: 16
+  depth: 5
+  max_width: 256
+  spacing_input: true            # FiLM; false gives the design's "(a) without FiLM" arm
+  heads: [cls, tissue, nuclei]
+  context: {width: 8, strides: [[2, 2, 2], [1, 2, 2], [1, 2, 2]], channels: 16, offset: 2, dropout: 0.2}
+loss: {head_weights: {cls: 0.2}, dice: true}
+optim: {lr: 2.0e-3, weight_decay: 3.0e-5, warmup_steps: 100, schedule: cosine}
+train:
+  steps: 3000
+  batch_size: 16
+  num_workers: 14
+  amp: bf16
+  log_every: 25
+  ckpt_every: 250
+  keep_ckpts: 2
+  max_eval_rows: 0
+run: {name: unet3d-multilevel}
+tracking: {gpu_poll_s: 2.0}

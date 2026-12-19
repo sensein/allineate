@@ -1,0 +1,48 @@
+# NOT YET TRAINED. Candidate (b) of the scale-adaptive design (issue #13; docs/models/SCALE-ADAPTIVE-PROPOSAL.md,
+# section 5): a hybrid hierarchical 3-D transformer. C2's convolutional stages at full and half resolution, three
+# transformer stages (patch merging by a strided 3^3 convolution, spatial-reduction attention with keys reduced to 256
+# per tile, Mix-FFN with a per-plane depthwise 2-D convolution, no position embedding) at in-plane strides 4-16, C2's
+# decoder and heads, FiLM on the voxel size after every stage (hwseg.train.model.HybridUNet3D). No 3-D ConvTranspose
+# in the exported graph and no grouped 3-D convolution (onnxruntime-web's WebGPU provider rejects both). About 5.6 M
+# parameters and 34 GFLOPs per 16 x 128 x 128 tile. Everything else is the baseline's second recipe
+# (unet_baseline.yaml) at the design's 16 x 128 x 128 crop. Do not train before the model leads approve the design.
+seed: 12
+data:
+  kind: bank
+  patch: [16, 128, 128]
+  sampling: uniform
+  dense: [tissue, nuclei]
+  norm: acquisition
+  intensity_units: log
+  target_cache: -1
+augment:
+  - {name: flip, p: 1.0, axes: [0, 1, 2]}
+  - {name: contrast, p: 0.8, scale: [0.7, 1.4], shift: [-1.5, 1.5]}
+  - {name: gamma, p: 0.5, range: [0.6, 1.6]}
+  - {name: bias, p: 0.5, sigma: [0.0, 0.5], scale_um: [100.0, 3000.0]}
+  - {name: level, p: 0.2, max_steps: 2}
+  - {name: resolution, p: 0.2, factor: [1.0, 3.0], axes: [1, 2]}
+  - {name: blur, p: 0.2, sigma_um: [0.0, 6.0]}
+  - {name: noise, p: 0.7, sigma: [0.03, 0.15], ref_voxel_um: 2.44, per_level: 1.7, floor: 0.012, shot: true}
+model:
+  name: unet3d
+  arch: transformer              # issue #13 candidate (b); unet (the default) is C2
+  width: 16
+  depth: 5
+  max_width: 256
+  spacing_input: true
+  heads: [cls, tissue, nuclei]
+  transformer: {blocks: [2, 2, 2], heads: [2, 4, 8], reduction: [[1, 4, 4], [1, 2, 2], [1, 1, 1]], mlp_ratio: 4}
+loss: {head_weights: {cls: 0.2}, dice: true}
+optim: {lr: 2.0e-3, weight_decay: 3.0e-5, warmup_steps: 100, schedule: cosine}
+train:
+  steps: 3000
+  batch_size: 16
+  num_workers: 14
+  amp: bf16
+  log_every: 25
+  ckpt_every: 250
+  keep_ckpts: 2
+  max_eval_rows: 0
+run: {name: unet3d-transformer}
+tracking: {gpu_poll_s: 2.0}
