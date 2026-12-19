@@ -191,7 +191,9 @@ How the hook uses it:
 - **The run parameters are a shared schema** (issue #133): the hook writes them (`planJob`, then `tileOf` of the backend's
   tiling) and the shared-state validator reads them from links and projects. `packages/runtime/test/run-params.test.ts` pins
   the writer to the fixtures in `packages/runtime/test/fixtures/run-params/` (`legacy.json`: no `tile`, as the pilot wrote;
-  `tiled.json`: `tile: { core, halo, align }`), values and key order, and checks that a copied link regenerates on the stored tiles;
+  `tiled.json`: `tile: { core, halo, align }`; `onnx.json`: an exported network, `kind: 'onnx'` with the registry `model`, the
+  `precision` when one was asked for and the entry's tile geometry), values and key order, and checks that a copied link
+  regenerates on the stored tiles (and, for `onnx`, with the stored precision);
   the e2e runtime test (`PARTS=replay`) checks the same in a fresh browser profile. The validator's tests read the same files.
 - **Tiling**: tiles overlap by 32 voxels (as in the pilot) and keep their core (labels: crop blending). New runs of
   backends whose tiles do not depend on the view (`webgpu-hier`: no exposure window) use lattice tiles, so a pan reuses

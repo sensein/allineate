@@ -333,15 +333,15 @@ async function detect(ctx) {
   const parts = (entry.components || []).filter((c) => c !== 'exposure'), progs = parts.length ? await Promise.all(parts.map(getProgram)) : null;
   const prog = PROGRAM_BACKENDS.has(entry.backend) ? await getProgram(key) : null, M = ref ? REF[key] : null;
   throwIfCancelled(signal);                                                      // a cancel ends the job at once; stop here too (no stale messages)
+  const onnxRun = onnxOpt.precision ? { precision: onnxOpt.precision } : {};        // exported networks: the weights' precision is a run parameter (links keep it)
   const diamUm = ref ? +window.__hwNg.diamUm || (M.kind === 'vessels' ? 8 : 10) : undefined;
   const { plan, params, needs } = planJob(entry, { prog, progs, M, levels: zarr.levels, view: { gx: gx0, gy: gy0 }, lz: fov.c[A.z] - off[0], fovW: fov.w, off,
-    limits: runtime.deviceLimits() || NO_GPU, nz: Math.max(1, +$('hw-nz').value || 1), ...(ref ? { diamUm } : {}), src: srcSpec });
+    limits: runtime.deviceLimits() || NO_GPU, nz: Math.max(1, +$('hw-nz').value || 1), ...(ref ? { diamUm } : {}), ...(onnx ? onnxRun : {}), src: srcSpec });
   if (!params) {
     say(`zoom in first: ${ref ? 'the reference models run at full resolution and need a field of view of about 1-3 mm' : 'cells and vessels need a field of view of a few mm'} (this view is ${plan.umPerPx.toFixed(0)} um/px)`);
     return;
   }
   const P = { ...params }, label = P.model || key, zl = P.zl ?? plan.zl, [y0, y1, x0, x1] = P.box;
-  if (onnx && onnxOpt.precision) P.precision = onnxOpt.precision;                 // a run parameter: links keep it
   let rec = null;
   if (needs.exposure && gpu) { say(`${label}: streaming exposure window over ${x1 - x0}x${y1 - y0} voxels at level ${P.level}...`); rec = P.rec = await runtime.exposure(srcSpec, P.level, zl, P.box, signal); }
   if (needs.norm) {                                                              // the model's own percentiles over the displayed plane of the whole field of view
