@@ -1,7 +1,7 @@
 # Annotation merge: per-annotator layers, consensus, concurrent edits, review, merged export (design, issue #25)
 
-Status: proposed (design for issue #25, `needs-design`), first written 2026-12-16, updated 2026-12-18 after review. The
-decisions in section 11 are open. No product code is in this PR.
+Status: proposed (design for issue #25, `needs-design`), first written 2026-12-16, updated 2026-12-19 after the second
+review. The decisions in section 11 are open. No product code is in this PR.
 
 It builds on:
 
@@ -254,12 +254,17 @@ survive. The structures above need about a hundred lines on top of the #24 logs.
 |---|---|---|
 | annotator | draw in their own layer, submit it, suggest changes to others | holding a key; in gold mode, being assigned the view |
 | reviewer | decide conflicts, correct in the review layer, accept or send back | their key fingerprint in the **reviewers list of the gold-set manifest** (committed to git, so repository review controls it) |
-| annotation lead | edit the manifest (assign views, list reviewers, record guideline versions) | write access to the repository |
+| annotation lead | edit the manifest (assign views, list reviewers, record guideline versions) | proposed: changes to the manifest through reviewed pull requests (who maintains the reviewers list is open question 2, for the maintainer) |
 
 In a room, the host can mark someone as reviewer (#24 `roles()`) to unlock the Review UI. For the gold set, only an
 acceptance signed by a key in the manifest counts. A room role is a convenience, not an authority. **For gold views, a
 reviewer may not accept a view whose author layers include their own** (QA.md: a third person adjudicates). For
 training views, self-review is allowed and recorded (`params.self_review = true`).
+
+**Local review and benchmark eligibility are two different checks.** An accepted set is truth for local review and
+for training as soon as someone accepts it, self-review included (`evaluation_labels(..., strict=True)` reads it). It
+enters the gold set only through the gold gate of 9.7, which checks the reviewer, the signature and the manifest.
+Every check of the gate has a test that fails without it.
 
 ### 7.2 States and steps
 
@@ -279,7 +284,8 @@ Per view and task: `annotating` -> `submitted` (every assigned annotator has sub
    X's version, redraw (in the review layer), mark `unknown` or `ignore`, or send back. Each choice is a signed
    `review.decide` op: target item, input heads, choice, optional note.
 4. **Accept**: a signed `review.accept` op names the view, the task, the input heads, the decisions, and the content
-   hash of the accepted label set. That op is what promotes the result.
+   hash of the accepted label set. That op is what promotes the result. Acceptance is atomic: if any decision or check
+   fails, the document is left exactly as it was, and a corrected retry works (#127).
 5. **Sent back**: the annotators see the reviewer's note on the item, edit, and submit again (new heads). The review
    starts again from the new candidate; earlier decisions are kept where their item did not change.
 
@@ -337,11 +343,13 @@ collab/logs/<log>.jsonl               the signed ops of each log (authors and re
 
 ### 8.2 The merged label document
 
-One document per view. Label set names follow the schema's rule (`^[A-Za-z0-9_-]+$`):
+One document per view. Label set names follow the schema's rule (`^[A-Za-z0-9_-]{1,64}$`, the project file's limit),
+so a user id has at most `64 - len(task) - 2` characters (55 for `regions`); the merge refuses a longer one before it
+builds anything (#130):
 
 | Label set | Content | Provenance of its voxels or instances |
 |---|---|---|
-| `<task>__<userId>` (for example `regions__0QxQa9CKK8dPqnHizYqZbF`) | one author's labels, replayed from their logs | `source=human`, `annotator=<userId>`, `tool=allineate.trace` (or the tool that made them), `notes` = display name (self-asserted), `params = {log, head, key: <compact P-256 public key>, sig: "ecdsa-p256-sha256"}` |
+| `<task>__<userId>` (for example `regions__0QxQa9CKK8dPqnHizYqZbF`) | one author's labels, replayed from their logs | `source=human`, `annotator=<userId>`, `tool=allineate.trace` (or the tool that made them), `params = {log, head, key: <compact P-256 public key>, sig: "ecdsa-p256-sha256", identity: {display_name (self-asserted), annotator (the input record's own, when it differs)}}`; `notes` stay the input's |
 | `<task>__candidate` | rule output, unreviewed | `source=consensus`, `annotator` = the person who ran the merge, `derived_from` = the authors' ids, `params = {status: "candidate", rule, threshold, min_votes, ignore_policy, inputs}` |
 | `<task>` | accepted result | consensus records, split by how each voxel was decided: (a) `params.method = "rule"` (agreement), (b) `"chose"` with `derived_from` = the chosen author's id, (c) `"redrawn"` with the reviewer's own human record in `derived_from`. `annotator` = the reviewer; `params.accept` = the hash of the `review.accept` op. |
 
@@ -364,8 +372,10 @@ The merged document is derived data and is not signed itself. Its correctness re
 keep signatures in the merged export so that the gold set records who made what. Checks 1, 4 and 5 do that.
 
 Privacy (security review, #22 text): on export, list what the file contains (names, keys, times, positions) and offer
-to strip display names. Fingerprints stay, because attribution depends on them. The room secret and passphrase are never
-exported.
+to strip names. Names live only in removable fields: `annotator`, version and history `author`, and `params.identity`
+(display names and original annotators, #129). A save without names clears those and lists what stays: free text,
+the pseudonymous user ids in set names, and the keys and signatures, because attribution depends on them. The room
+secret and passphrase are never exported.
 
 ## 9. How merged labels enter the gold set
 
@@ -375,8 +385,9 @@ exported.
    Ad hoc rooms on other regions are cropped at export: `hwseg.merge.crop_to_view(doc, view)` builds a document with the
    view's `VolumeRef` and copies the labels inside it.
 2. **Only accepted sets.** The truth for a view and task is the `<task>` set of a merged document whose acceptance
-   passes `verify` and whose reviewer is listed in the manifest. Candidate sets and author sets never serve as truth.
-   Author sets are kept in the same document, and the agreement module (section 5) reads them.
+   passes `verify` and the gate of 9.7 (reviewer listed in the manifest, independent, signed). Candidate sets and
+   author sets never serve as truth. Author sets are kept in the same document, and the agreement module (section 5)
+   reads them.
 3. **No weak sources.** The accepted set contains only `human` and `consensus` records, so
    `evaluation_labels(doc, task, strict=True)` passes. Pseudo-labels and program outputs never vote, never fill gaps,
    and never break ties (DECISION-pseudo-labels.md, points 3 and 4).
@@ -388,6 +399,41 @@ exported.
 6. **Training views** (the 20% double-annotated in QA.md) follow the same flow without the blind and third-person rules.
    Training targets use the accepted set where it exists. Elsewhere, each author's labels are used, with conflict voxels
    at weight 0. `merge_for_training` then adds weak labels only where no human label exists, as it does today.
+7. **The gold gate** (9.7) decides, for one document and task, whether the accepted set may enter the gold set. Local
+   review never needs it.
+
+### 9.7 The gold gate: checks and fixtures
+
+Local review stops at an accepted set. The gold loader adds a gate, `hwseg.merge.gold_problems(doc, task, manifest=...,
+accept_op=..., verify_signature=...)`, which returns every reason a document may not enter the gold set (empty: it
+may), and `gold_labels(...)`, which raises with those reasons or returns the strict evaluation labels. The gate checks,
+in this order:
+
+| # | Check | Refused when |
+|---|---|---|
+| G1 | manifest entry | the manifest has no single entry for the document's `doc_id` and the task |
+| G2 | content hash | the entry's `content_hash` differs from the document's (`LabelDocument.content_hash`): changed after listing |
+| G3 | accepted set only | there is no accepted `<task>` set (a candidate or author set is named), strict evaluation refuses it, or a record behind it is not an accepted consensus record |
+| G4 | one reviewer | the acceptance records name more than one reviewer, or another one than the entry |
+| G5 | authorized | the reviewer is not in the manifest's reviewers list |
+| G6 | independent | an acceptance record says `self_review`, or the reviewer has an author layer or a `human` record in the document (other than their own review records) |
+| G7 | signed | the acceptance records do not all cite the entry's `review.accept` hash, no op with that hash is given, the op names another task or a key other than the reviewer's in the manifest, or its signature does not verify |
+
+Fixtures the gate must pass (`tests/test_merge_gold.py` in #63; each negative asserts the reason of its own check):
+
+- positive control: two authors, a third person from the reviewers list adjudicates the conflict, the acceptance cites
+  the hash of its `review.accept` op, the manifest entry has the document's hash; with a signature verifier, the gate
+  returns nothing and `gold_labels` equals `evaluation_labels(strict=True)`;
+- self-review: one of the authors accepts outside gold mode; `evaluation_labels(strict=True)` still returns the labels
+  (local review), and the gate refuses it (G6);
+- changed document: a voxel of an author set changes after the manifest entry was written (G2, the only reason);
+- unlisted reviewer (G5), no manifest entry (G1), an entry naming another reviewer (G4), an acceptance without the op
+  hash, a different op, an op with another key, a bad signature (G7), and candidate or author sets (G3).
+
+**Until signature verification exists (M5), nothing is gold.** Without `verify_signature`, G7 refuses every document
+and says that verification is not implemented; for the positive control that is the only reason (a test checks it).
+The other checks still run, so the list of reasons is complete. The positive control passes only with the test's
+stand-in verifier.
 
 ## 10. Implementation plan and tests
 
@@ -398,7 +444,7 @@ exported.
 | M3 | `packages/collab` (TypeScript): the same semantic vote over rendered chunks for the Review preview; shared-layer ops with `deps`, LWW with history, ordered stroke set, conflict detection (6). Vitest. Parity tests against Python on golden fixtures. | #24 P1 and P4 |
 | M4 | Review mode UI (#19): conflict queue, side-by-side author versions, decide, accept, send back; `submit` in gold mode; review records (7.3), signed in a room and unsigned otherwise. | M3, #19 |
 | M5 | Merged export into the project file (8.1) and `hwseg.merge.verify` (8.3); ECDSA verification through `cryptography` (a new optional extra `collab`). | M1, #22 |
-| M6 | Gold-set manifest support: reviewers list, entries (9.4), the `verify` gate in the harness's truth loader. | M5, #16 |
+| M6 | Gold-set manifest support: reviewers list, entries (9.4), the gate of 9.7 in the harness's truth loader. The gate and its fixtures exist (#63, `gold_problems`); it refuses everything until M5 supplies signature verification, and the harness does not call it yet. | M5, #16 |
 | M7 | `SCHEMA.md` 1.1.0: the `properties.complete` coverage convention; label-set naming `<task>__<author>`, `__candidate`. Documentation only. | M1 |
 
 Tests (each step lands with its tests):
@@ -424,9 +470,10 @@ Tests (each step lands with its tests):
 - **Export and verify** (M5): round trip of a three-author, one-reviewer project passes `verify`. Each tampering fails
   its own check: a changed voxel in an author set (2), a changed parameter (3), a changed accepted voxel (4), an op with
   a bad signature (1), an acceptance by a key outside the manifest or by one of the authors (5).
-- **Gold entry** (M6): a verified accepted set loads through `truth_from_documents(strict=True)`. A candidate set, an
-  author set, or a document with a pseudo record is refused. The cropped document's shape equals the bank view's. An
-  unsigned review record never promotes a set.
+- **Gold entry** (M6): the fixtures of 9.7 (positive control; self-review; changed document; unlisted reviewer,
+  missing entry, unsigned or wrongly signed acceptance; candidate and author sets). A verified accepted set loads
+  through `truth_from_documents(strict=True)`; a document with a pseudo record is refused. The cropped document's shape
+  equals the bank view's. An unsigned review record never promotes a set.
 - **Clock bound** (M3): an op whose clock is 61 s ahead of the receiver's is not applied and its author is flagged; one
   10 s ahead is applied; replicas whose clocks differ by 10 s converge to the same layer.
 - **Re-save** (M5, with #59): opening and saving a merged project file with #59's writer keeps every `collab/` entry
@@ -444,6 +491,10 @@ states proposals, not decisions. Question 6 is a dependency on #59 rather than a
    The annotation lead should confirm these before the first gold round. They are recorded with every candidate, so they
    can change later without ambiguity.
 2. **Reviewer governance**: is the reviewers list in the gold-set manifest (git) the right anchor, and who maintains it?
+   This is the maintainer's decision. A proposal: keep the list in one file (for example `data/gold/manifest.json`),
+   owned in CODEOWNERS by the annotation lead and a maintainer, with branch protection that requires a code owner's
+   review, so the list changes only through a reviewed pull request and git history records who added each key. The
+   gate of 9.7 reads whatever list the manifest holds; it does not decide who may edit it.
 3. **Identity**: are pseudonymous key fingerprints, with a list kept by the lead, enough for gold provenance? Or should
    keys be bound to ORCID or GitHub (#24 section 5)?
 4. **Confidence**: should per-object confidence ever weight votes, for example after a calibration study? Off by default
