@@ -77,10 +77,10 @@ view parameters themselves are checked by the shared-state checks of issue #69 (
 
 ## Copied links
 
-**Copy link to this view** leaves out Python layers whose code was not approved in this page (waiting or ignored), so a link
-never passes on code you did not run. The banner log names the layers it left out. To keep them anyway, tick **Keep layers
-whose code I did not approve in copied links** in the panel; whoever opens that link is asked again, and sees the
-`(not approved)` mark in the layer name.
+**Copy link to this view** leaves out Python layers whose code was not approved in this page (waiting, ignored or refused),
+so a link never passes on code you did not run. The banner log names the layers it left out. To keep them anyway, tick
+**Also include** in the notice that **Copy link** shows (the only control for this; see [SHARING.md](SHARING.md)); whoever
+opens that link reviews the code again, and sees the `(not approved)` mark in the layer name.
 
 ## When allineate is shown inside another site
 
