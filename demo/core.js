@@ -951,9 +951,7 @@ var TILE_ALIGNS = ["box", "lattice"];
 var TILE_RULES = {
   program: { core: [96, 448], halo: 32 },
   refVessels: { core: [64, 128], halo: 0 },
-  ref: { core: [64, 192], halo: 16 },
-  /** smallest core of an exported network's stored tiling (unless the registry entry's own core is smaller) */
-  onnxMinCore: 64
+  ref: { core: [64, 192], halo: 16 }
 };
 function registryMap(models) {
   return new Map((models ?? []).map((m) => [m.id, m]));
@@ -965,7 +963,16 @@ function onnxTileRule(e) {
   const core = t?.core;
   const halo = t?.halo;
   if (!Number.isInteger(core) || !Number.isInteger(halo) || core < 1 || halo < 0) return null;
-  return { core: [Math.min(TILE_RULES.onnxMinCore, core), core], halo };
+  return { core: [core, core], halo };
+}
+function weightsUrl(f, o) {
+  try {
+    if (typeof f.url === "string") return new URL(f.url).href;
+    if (typeof f.path === "string" && o.siteBase) return new URL(f.path, o.siteBase).href;
+    if (typeof f.name === "string" && o.weightsBase) return new URL(f.name, o.weightsBase).href;
+  } catch {
+  }
+  return void 0;
 }
 function runWeights(p, ctx) {
   if (!p || typeof p !== "object" || Array.isArray(p)) return null;
@@ -974,13 +981,18 @@ function runWeights(p, ctx) {
   if (ctx.refKinds.has(P.kind)) return { key: `ref:${P.kind}`, model: P.kind, what: "reference" };
   if (P.kind !== "onnx" || typeof P.model !== "string") return null;
   const precision = typeof P.precision === "string" ? P.precision : "fp32";
-  const f = ctx.registry?.get(P.model)?.files?.find((x) => filePrecision(x) === precision);
+  const files = ctx.registry?.get(P.model)?.files ?? [];
+  const f = files.find((x) => filePrecision(x) === precision);
+  const fp32 = precision === "fp16" ? files.find((x) => filePrecision(x) === "fp32") : void 0;
+  const from = f ? weightsUrl(f, ctx) : void 0;
   return {
     key: `onnx:${P.model}:${precision}`,
     model: P.model,
     what: "onnx",
     precision,
-    ...f && typeof f.bytes === "number" ? { bytes: f.bytes } : {}
+    ...f && typeof f.bytes === "number" ? { bytes: f.bytes } : {},
+    ...from ? { from } : {},
+    ...fp32 && typeof fp32.bytes === "number" ? { fallbackBytes: fp32.bytes } : {}
   };
 }
 
@@ -1099,7 +1111,7 @@ function runSource(p) {
   if (!isObj(p)) return void 0;
   return p.kind === "py" ? isObj(p.view) ? p.view.src : void 0 : p.src;
 }
-function parseSlabId(id, zarrIds) {
+function checkSlabId(id, zarrIds) {
   const seams = id.endsWith("~s");
   const ids = (seams ? id.slice(0, -2) : id).split("+");
   if (!ids.length || ids.length > RUN_LIMITS.slabIds) return null;
@@ -1206,8 +1218,10 @@ function checkRunParams(p, ctx, levels = null) {
       if (k in p && since > p.v) e.push(`${k}: not in run schema v${p.v}`);
   }
   for (const [k, v] of Object.entries(p))
-    if (k !== "kind" && k !== "v" && !spec.includes(k) && !smallScalar(v))
-      e.push(`${k}: unexpected ${Array.isArray(v) ? "list" : typeof v}`);
+    if (k !== "kind" && k !== "v" && !spec.includes(k) && (okey === "onnx" || !smallScalar(v)))
+      e.push(
+        `${k}: unexpected ${v === null ? "null" : Array.isArray(v) ? "list" : typeof v}${okey === "onnx" ? " (not a field of an ONNX run)" : ""}`
+      );
   for (const k of spec) if (!(k in p) && !RUN_OPTIONAL.has(`${k}:${okey}`)) e.push(`${k}: required`);
   if (e.length) return e;
   if (kind === "py") {
@@ -1361,7 +1375,7 @@ function classifySource(url, ctx) {
     const id = v[3];
     const at2 = (kind) => "precomputed://" + new URL(`virtual/${v[1] ? v[1] + "/" : ""}${kind}/${id}`, ctx.site).href;
     if (v[2] === "slab") {
-      const s = parseSlabId(id, ctx.zarrIds);
+      const s = checkSlabId(id, ctx.zarrIds);
       if (!s) return refused(`the stitched slab ${short(id, 80)} names ids that are not DANDI zarrs this site lists`);
       return { kind: "slab", ids: s.ids, seams: s.seams, url: at2("slab") };
     }
@@ -1631,8 +1645,11 @@ var RunBudget = class {
 function runWaitText(why, r, limits = RUN_BUDGET) {
   const w = r.weights;
   if (why === "weights" && w && w.what === "onnx") {
-    const size = w.bytes ? `${(w.bytes / 1e6).toFixed(1)} MB` : "size not given";
-    return `it downloads the ${w.precision ?? "fp32"} weights of the exported network ${w.model} (${size}, from this site's weights location) before it runs`;
+    const mb = (b) => `${(b / 1e6).toFixed(1)} MB`;
+    const size = w.bytes ? mb(w.bytes) : "size not given";
+    const from = w.from ? w.from.length > 160 ? w.from.slice(0, 157) + "..." : w.from : "this site's weights location";
+    const fallback = w.fallbackBytes ? `; ${mb(w.fallbackBytes)} of fp32 weights instead on a device without fp16 support` : "";
+    return `it downloads the ${w.precision ?? "fp32"} weights of the exported network ${w.model} (${size}, from ${from}${fallback}) before it runs`;
   }
   if (why === "weights") return "it downloads reference-model weights (tens of MB, from Hugging Face) before it runs";
   if (why === "outlines") {
@@ -1678,6 +1695,7 @@ export {
   bytesPerVoxel,
   checkReply,
   checkRunParams,
+  checkSlabId,
   chunkReply,
   claimRank,
   classifySource,
@@ -1712,7 +1730,6 @@ export {
   padRange,
   parseChunkPath,
   parseNgHash,
-  parseSlabId,
   parseVirtualPath,
   pickOwner,
   precisionsOf,
@@ -1741,5 +1758,6 @@ export {
   volumeKey,
   volumeSourceUrl,
   waitForViewer,
+  weightsUrl,
   withExposure
 };

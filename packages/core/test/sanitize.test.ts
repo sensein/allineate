@@ -13,7 +13,7 @@ import {
   isLocalNetworkHost,
   isPresetShader,
   parseNgHash,
-  parseSlabId,
+  checkSlabId,
   registryMap,
   runSource,
   sanitizePeerState,
@@ -735,13 +735,13 @@ describe('checkRunParams, classifySource and helpers', () => {
     expect(runSource(P.trace)).toBe(slabSrc);
     expect(runSource(null)).toBeUndefined();
   });
-  it('parseSlabId', () => {
-    expect(parseSlabId(`${A}+${B}~s`, ctx.zarrIds)).toEqual({ ids: [A, B], seams: true });
-    expect(parseSlabId(A)).toEqual({ ids: [A], seams: false });
-    expect(parseSlabId(`${A}+${OTHER}`, ctx.zarrIds)).toBeNull();
-    expect(parseSlabId('../x')).toBeNull();
-    expect(parseSlabId(`${A}+`)).toBeNull();
-    expect(parseSlabId(Array.from({ length: 65 }, () => A).join('+'))).toBeNull();
+  it('checkSlabId', () => {
+    expect(checkSlabId(`${A}+${B}~s`, ctx.zarrIds)).toEqual({ ids: [A, B], seams: true });
+    expect(checkSlabId(A)).toEqual({ ids: [A], seams: false });
+    expect(checkSlabId(`${A}+${OTHER}`, ctx.zarrIds)).toBeNull();
+    expect(checkSlabId('../x')).toBeNull();
+    expect(checkSlabId(`${A}+`)).toBeNull();
+    expect(checkSlabId(Array.from({ length: 65 }, () => A).join('+'))).toBeNull();
   });
   it('isLocalNetworkHost', () => {
     for (const h of [

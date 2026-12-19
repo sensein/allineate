@@ -198,8 +198,12 @@ export function runSource(p: unknown): unknown {
   return p.kind === 'py' ? (isObj(p.view) ? p.view.src : undefined) : p.src;
 }
 
-/** The zarr ids and seam flag of a stitched-slab volume id (`<uuid>+<uuid>...[~s]`), or null when it is not one. */
-export function parseSlabId(id: string, zarrIds?: ReadonlySet<string>): { ids: string[]; seams: boolean } | null {
+/**
+ * The zarr ids and seam flag of a stitched-slab volume id (`<uuid>+<uuid>...[~s]`) when every strip is a zarr id (and, with
+ * `zarrIds`, one this site lists), at most RUN_LIMITS.slabIds of them; null otherwise. The grammar is volumes.ts's parseSlabId
+ * of #93 (page tokens), which does not check the ids; this check is named apart so the two can sit side by side.
+ */
+export function checkSlabId(id: string, zarrIds?: ReadonlySet<string>): { ids: string[]; seams: boolean } | null {
   const seams = id.endsWith('~s');
   const ids = (seams ? id.slice(0, -2) : id).split('+');
   if (!ids.length || ids.length > RUN_LIMITS.slabIds) return null;
@@ -327,9 +331,14 @@ export function checkRunParams(p: unknown, ctx: RunContext, levels: readonly Lev
     for (const [k, since] of Object.entries(RUN_FIELD_SINCE))
       if (k in p && since > (p.v as number)) e.push(`${k}: not in run schema v${p.v as number}`);
   }
+  // other fields: small scalars are tolerated (kept, never read) on the pilot's kinds, whose old links may carry them; an ONNX run
+  // (schema v2, no old links) has exactly its fields, so family, rec and norm, which the runtime would read (norm overrides the
+  // input normalization in backends/onnx.ts, #58), are refused whatever their value
   for (const [k, v] of Object.entries(p))
-    if (k !== 'kind' && k !== 'v' && !spec.includes(k) && !smallScalar(v))
-      e.push(`${k}: unexpected ${Array.isArray(v) ? 'list' : typeof v}`);
+    if (k !== 'kind' && k !== 'v' && !spec.includes(k) && (okey === 'onnx' || !smallScalar(v)))
+      e.push(
+        `${k}: unexpected ${v === null ? 'null' : Array.isArray(v) ? 'list' : typeof v}${okey === 'onnx' ? ' (not a field of an ONNX run)' : ''}`,
+      );
   for (const k of spec) if (!(k in p) && !RUN_OPTIONAL.has(`${k}:${okey}`)) e.push(`${k}: required`);
   if (e.length) return e;
   if (kind === 'py') {
@@ -541,7 +550,7 @@ export function classifySource(url: unknown, ctx: SourceContext): SourceClass {
     const id = v[3]!;
     const at = (kind: string) => 'precomputed://' + new URL(`virtual/${v[1] ? v[1] + '/' : ''}${kind}/${id}`, ctx.site).href;
     if (v[2] === 'slab') {
-      const s = parseSlabId(id, ctx.zarrIds);
+      const s = checkSlabId(id, ctx.zarrIds);
       if (!s) return refused(`the stitched slab ${short(id, 80)} names ids that are not DANDI zarrs this site lists`);
       return { kind: 'slab', ids: s.ids, seams: s.seams, url: at('slab') };
     }

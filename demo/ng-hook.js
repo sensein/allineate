@@ -16,7 +16,7 @@ import { fractionalTransform } from './trace.js';
 import {
   createViewerCore, waitForViewer, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, sourceUrls as coreSourceUrls, sourceUrlsHave,
   segLayer as coreSegLayer, replaceLayers, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, CACHE_POLICY, Lru,
-  VolumeError, RunBudget, runWaitText, checkRunParams, parseSlabId, sanitizeState, parseNgHash, guardStateRestore, registryMap, runWeights,
+  VolumeError, RunBudget, runWaitText, checkRunParams, checkSlabId, sanitizeState, parseNgHash, guardStateRestore, registryMap, runWeights,
 } from './core.js';
 
 const LAYER = 'hwseg detections';
@@ -42,7 +42,7 @@ function getSlab(ids, seams) {
   return p;
 }
 // the zarr ids of a slab volume id: DANDI zarrs this site lists, never a path (issue #69); 400 otherwise
-const slabArgs = (idsStr) => { const a = parseSlabId(idsStr, runCtx ? runCtx.zarrIds : undefined); if (!a) throw new VolumeError(400, `not a stitched slab of DANDI zarrs this site lists: ${idsStr.slice(0, 80)}`); return a; };
+const slabArgs = (idsStr) => { const a = checkSlabId(idsStr, runCtx ? runCtx.zarrIds : undefined); if (!a) throw new VolumeError(400, `not a stitched slab of DANDI zarrs this site lists: ${idsStr.slice(0, 80)}`); return a; };
 
 // ---- shared state (issue #69, security review #26 F4): what a link may make this page compute. Run parameters are checked against the
 // schema and the volume's own pyramid before anything opens (checkRunParams); a link regenerates at most a few layers without asking,
@@ -165,7 +165,12 @@ function ensureOption(key) { const s_ = document.getElementById('hw-m'); if (key
 // the run context (issue #69): zarr ids this site lists, program and registry model ids, reference-model kinds, and the registry entries run
 // parameters are checked against (backend, precision, tiling: runschema.ts, #133). Without assets.json no run is accepted.
 { let zarrIds = new Set(); try { zarrIds = new Set((await (await fetch(HERE('assets.json'))).json()).map((a) => a.zarr)); } catch (e) { say('could not load assets.json: segmentations from links are refused'); }
-  runCtx = { origin: 'link', zarrIds, models: new Set([...Object.keys(index), ...regIds]), refKinds: new Set(Object.keys(REF)), registry: registryMap(regEntries) }; }
+  // where exported networks' weights come from, as the runtime works it out (#58): registry paths against the site, file names against
+  // models/weights/ or the page's ?weights= base; the consent prompt names the file's URL
+  let weightsBase = HERE('models/weights/');
+  try { const wb = new URLSearchParams(location.search).get('weights') || (globalThis.__hwOnnx && globalThis.__hwOnnx.weightsBase); if (wb) weightsBase = new URL(wb, location.href).href; } catch { /* keep the site's */ }
+  runCtx = { origin: 'link', zarrIds, models: new Set([...Object.keys(index), ...regIds]), refKinds: new Set(Object.keys(REF)), registry: registryMap(regEntries),
+    siteBase: HERE('./'), weightsBase }; }
 const getProgram = async (k) => programs[k] ||= (async () => { const t = await (await fetch(HERE(`models/${index[k].file}`))).text(); return isHier(t) ? parseHier(t) : parseProgram(t); })();
 const sources = {};
 
