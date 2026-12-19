@@ -1,0 +1,98 @@
+{
+  "about": "The two exported-network entries of PR #58 (demo/models/registry.json at e7c2d6e), with the fields run parameters are checked against (#133). Test data: not loaded by the page.",
+  "models": [
+    {
+      "id": "unet3d_tissue",
+      "label": "Tissue: 3-D U-Net baseline (ONNX, weak labels)",
+      "task": "regions",
+      "backend": "onnx",
+      "role": "menu",
+      "files": [
+        {
+          "name": "unet3d.onnx",
+          "precision": "fp32",
+          "bytes": 22331065,
+          "sha256": "214d2ad8139ce7d5d0ddf35175fb1fabb78021696b4b23d6c79fb07af8207d0e"
+        },
+        {
+          "name": "unet3d.fp16.onnx",
+          "precision": "fp16",
+          "bytes": 11257447,
+          "sha256": "8476216c562fe4da5b31e27df5139027470d1697e0825061794748067e9af2f4"
+        }
+      ],
+      "input": {
+        "stains": ["ABETA", "CD31", "CR", "GFAP", "IBA1", "LEC", "MBP", "NN", "NPY", "PTAU", "PV", "SMI", "SMI312", "SST", "YO"],
+        "channels": 1,
+        "spacing_um": [0.34, 164.1]
+      },
+      "zoom_um_per_px": [0.5, 160],
+      "status": "experimental",
+      "onnx": {
+        "input": "x",
+        "outputs": ["tissue_prob"],
+        "multiple": [4, 16, 16],
+        "decode": {
+          "kind": "threshold",
+          "channel": 0,
+          "threshold": 0.5
+        },
+        "tile": {
+          "core": 96,
+          "halo": 16
+        },
+        "z_context": 4,
+        "norm": "acquisition",
+        "px_per_voxel": 2
+      }
+    },
+    {
+      "id": "unet3d_nuclei",
+      "label": "Nuclei: 3-D U-Net baseline (ONNX, weak labels)",
+      "task": "cells",
+      "backend": "onnx",
+      "role": "menu",
+      "files": [
+        {
+          "name": "unet3d.onnx",
+          "precision": "fp32",
+          "bytes": 22331065,
+          "sha256": "214d2ad8139ce7d5d0ddf35175fb1fabb78021696b4b23d6c79fb07af8207d0e"
+        },
+        {
+          "name": "unet3d.fp16.onnx",
+          "precision": "fp16",
+          "bytes": 11257447,
+          "sha256": "8476216c562fe4da5b31e27df5139027470d1697e0825061794748067e9af2f4"
+        }
+      ],
+      "input": {
+        "stains": ["YO", "NN"],
+        "channels": 1,
+        "spacing_um": [0.34, 5.25]
+      },
+      "zoom_um_per_px": [0.5, 1.5],
+      "status": "experimental",
+      "onnx": {
+        "input": "x",
+        "outputs": ["nuclei_prob", "nuclei_dist"],
+        "multiple": [4, 16, 16],
+        "decode": {
+          "kind": "instances",
+          "prob": 0,
+          "dist": 1,
+          "fg_thr": 0.5,
+          "seed_thr": 0.6,
+          "min_volume_um3": 50
+        },
+        "tile": {
+          "core": 96,
+          "halo": 16
+        },
+        "z_context": 4,
+        "norm": "acquisition",
+        "px_per_voxel": 1
+      }
+    }
+  ]
+}

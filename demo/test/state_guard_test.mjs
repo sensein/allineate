@@ -12,7 +12,13 @@
 //  - the tampered state opened directly in Neuroglancer (G): the page leaves out what the app page would refuse or ask about.
 //  - a clean state opened directly, then a new hash set (H): the tampered state is checked before it loads, a state stored at a URL
 //    is not fetched, and a merged state changes only what it names.
-// Env: SITE=<assembled tree>, SHOT_DIR, PORT.
+//  - run parameters of the job runtime and of exported networks (R, issue #133): on a second origin whose registry has #58's two
+//    ONNX entries (packages/core/test/fixtures/registry-onnx.json), a link with a legacy and a tiled vessels layer (#51's tile) and
+//    an ONNX layer (#58's model, precision and tile) loads them; malformed variants are refused; the page accepts the legacy and
+//    tiled volumes against the real pyramid, the ONNX layer waits for consent to download its weights (the prompt names the model
+//    and the size; dismissed: nothing is fetched from the weights location), and a layer added later with a bad tile gets 422. On
+//    the site's own registry (no ONNX entries) the ONNX layer is refused with the reason (R2).
+// Env: SITE=<assembled tree>, SHOT_DIR, PORT (PORT + 1 serves the site with the ONNX registry entries, PORT + 200 is the other site).
 import { chromium } from 'playwright';
 import http from 'http';
 import fs from 'fs';
@@ -22,12 +28,31 @@ const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', 
 const SITE_URL = `http://127.0.0.1:${PORT}/`;
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css',
   '.wasm': 'application/wasm', '.py': 'text/plain' };
-const srv = http.createServer((q, r) => {
+const serve = (patch = {}) => (q, r) => {
   const u = q.url.split('?')[0].split('#')[0];
+  if (patch[u]) { r.writeHead(200, { 'content-type': 'application/json' }); return r.end(patch[u]); }
   let f = path.resolve(ROOT, '.' + decodeURIComponent(u)); if (u.endsWith('/')) f = path.join(f, 'index.html');
   if (!f.startsWith(ROOT) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end(); }
   r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f));
-}).listen(PORT, '127.0.0.1');
+};
+const srv = http.createServer(serve()).listen(PORT, '127.0.0.1');
+// the same site on PORT + 1 with #58's two exported networks in its registry (the combined tree's registry has them; this branch's
+// schema is widened for their onnx block and weights precision, and their files get a path, which this branch's registry rules need)
+const ONNX_PORT = PORT + 1, ONNX_URL = `http://127.0.0.1:${ONNX_PORT}/`, weightHits = [];
+const onnxRegistry = (() => {
+  const reg = JSON.parse(fs.readFileSync(path.join(ROOT, 'models/registry.json'), 'utf8'));
+  const schema = JSON.parse(fs.readFileSync(path.join(ROOT, 'models/registry.schema.json'), 'utf8'));
+  const add = JSON.parse(fs.readFileSync(new URL('../../packages/core/test/fixtures/registry-onnx.json', import.meta.url), 'utf8')).models;
+  const m = schema.$defs.model;
+  m.properties.backend.enum.push('onnx'); m.properties.onnx = { type: 'object' };
+  Object.assign(m.properties.files.items.properties, { name: { type: 'string' }, precision: { type: 'string' } });
+  for (const e of add) reg.models.push({ ...e, role: 'component', files: e.files.map((f) => ({ ...f, path: `weights/${f.name}` })),
+    input: { ...e.input, normalization: 'acquisition' }, outputs: { type: 'semantic', classes: ['x'] }, licence: 'test', training_data: 'test',
+    status_reason: 'e2e test entry (#133)', limits: ['e2e test entry'] });
+  return { '/models/registry.json': JSON.stringify(reg), '/models/registry.schema.json': JSON.stringify(schema) };
+})();
+const srvOnnx = http.createServer((q, r) => { if (/\/models\/weights\//.test(q.url)) weightHits.push(q.url); return serve(onnxRegistry)(q, r); })
+  .listen(ONNX_PORT, '127.0.0.1');
 // "another site": a second server (localhost, another port) that counts the requests it gets and has no data
 const otherHits = [];
 const others = ['127.0.0.1', '::1'].map((host) => {
@@ -41,7 +66,7 @@ let fails = 0;
 const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const b64url = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
-const shellLink = (ui, ng) => `${SITE_URL}index.html#s=${encodeURIComponent(JSON.stringify({ v: 1, ui, ng }))}`;
+const shellLink = (ui, ng, site = SITE_URL) => `${site}index.html#s=${encodeURIComponent(JSON.stringify({ v: 1, ui, ng }))}`;
 
 /** a fresh profile on `url`: dialogs answered by `answer(message)` (true: accept) and logged; every request URL recorded */
 async function fresh(tag, url, answer = () => false) {
@@ -319,6 +344,72 @@ for (const [tag, yes] of [['B', false], ['C', true]]) {
   await t.ctx.close();
 }
 
-await browser.close(); srv.close(); for (const s of others) s.close();
+// ---------------------------------------------------------------- R: legacy, tiled and ONNX runs (issue #133, review of #88)
+// The run parameters of the producers' fixtures (packages/core/test/fixtures/run-params: #51's tile, #58's ONNX model, precision and tile) on
+// this slab, at the test level, with small boxes. The vessels layers are hidden, so Neuroglancer computes nothing: this branch has no
+// tiled runtime (#51) or ONNX backend (#58), so comparing regenerated labels needs the combined tree (see the PR text).
+{
+  const fx = (f) => JSON.parse(fs.readFileSync(new URL(`../../packages/core/test/fixtures/run-params/${f}.json`, import.meta.url), 'utf8'));
+  const at = (P, k) => ({ ...P, level: lv, box: hreg(k).box, zA: zl, zB: zl + 1, zA2: zl, zB2: zl + 1, src });
+  const legacyP = at(fx('legacy'), 0), tiledP = at(fx('tiled'), 1), onnxP = at(fx('onnx'), 2);
+  const hidden = (name, P) => ({ ...seg(name, P), visible: false });
+  const BAD = {
+    'bad tile key': at({ ...fx('tiled'), tile: { ...fx('tiled').tile, extra: 1 } }, 3),
+    'bad tile core': at({ ...fx('tiled'), tile: { ...fx('tiled').tile, core: 4096 } }, 3),
+    'bad onnx precision': at({ ...fx('onnx'), precision: 'fp8' }, 3),
+    'bad onnx halo': at({ ...fx('onnx'), tile: { ...fx('onnx').tile, halo: 32 } }, 3),
+  };
+  const ng = { ...base.ng, layers: [...base.ng.layers.filter((l) => l.type === 'image'), hidden('run legacy', legacyP), hidden('run tiled', tiledP),
+    seg('run onnx', onnxP), ...Object.entries(BAD).map(([n, P]) => hidden(n, P))] };
+  const infoOf = (f, name) => f.evaluate(async (n) => { const l = (window.__hwNg.viewState().layers || []).find((x) => x.name === n);
+    if (!l) return { status: 'no layer' };
+    const r = await fetch(String((l.source && l.source.url) || l.source).replace(/^precomputed:\/\//, '') + '/info'); return { status: r.status, text: r.ok ? '' : (await r.text()).slice(0, 300) }; }, name);
+  const t = await fresh('R', shellLink(ui, ng, ONNX_URL), () => false);
+  let f = null;
+  try { f = await hookOf(t); } catch (e) { check('R: the hook starts', false, e.message); }
+  if (f) {
+    const g = await t.page.evaluate(() => window.__stateGuard.last), L = (await layers(f)).map((l) => l.name);
+    const refusedR = Object.fromEntries(g.refused.map((x) => [x.layer, x.reason]));
+    check('R: the legacy, tiled and ONNX layers load; each malformed variant is refused with its reason',
+      ['run legacy', 'run tiled', 'run onnx'].every((n) => L.includes(n) && !refusedR[n]) && Object.keys(BAD).every((n) => !L.includes(n))
+      && /tile\.extra: unexpected/.test(refusedR['bad tile key'] || '') && /tile\.core \(a WGSL program\)/.test(refusedR['bad tile core'] || '')
+      && /precision: one of fp32, fp16/.test(refusedR['bad onnx precision'] || '') && /tile\.halo \(the exported network unet3d_tissue\): 16 required/.test(refusedR['bad onnx halo'] || ''),
+      `layers ${JSON.stringify(L)} | refused ${JSON.stringify(refusedR).slice(0, 900)}`);
+    const infos = { legacy: await infoOf(f, 'run legacy'), tiled: await infoOf(f, 'run tiled') };
+    check('R: the page itself accepts the legacy and tiled volumes against the slab\'s pyramid (info 200, nothing computed)',
+      infos.legacy.status === 200 && infos.tiled.status === 200, JSON.stringify(infos));
+    const onnx = await probe(f, 'run onnx');
+    const asked = await until(() => t.dialogs.find((d) => /exported network unet3d_tissue/.test(d.msg)), 20000);
+    const p = await pending(f);
+    await sleep(3000);
+    check('R: the ONNX layer waits for consent to download its weights (403 with the reason; the prompt names the model, precision and size)',
+      onnx.status === 403 && /downloads the fp16 weights of the exported network unet3d_tissue \(11\.3 MB/.test(onnx.text)
+      && !!asked && !asked.yes && /fp16 weights of the exported network unet3d_tissue \(11\.3 MB/.test(asked.msg)
+      && p.some((x) => x.kind === 'onnx' && x.why === 'weights'),
+      `chunk ${JSON.stringify(onnx)} | pending ${JSON.stringify(p)} | asked ${asked ? asked.msg.slice(0, 300) : 'no'}`);
+    check('R: dismissed, nothing is fetched from the weights location', weightHits.length === 0 && !t.requests.some((u) => /\/models\/weights\//.test(u)),
+      weightHits.slice(0, 3).join(', '));
+    await f.evaluate((spec) => window.__hwNg.core.addLayer(spec), hidden('added bad tile', at({ ...fx('tiled'), tile: { core: 337, halo: 16, align: 'lattice' } }, 3)));
+    await sleep(1000);
+    const bad = await infoOf(f, 'added bad tile');
+    check('R: a layer added later with a tile of another halo is refused by the page (422)', bad.status === 422 && /tile\.halo/.test(bad.text), JSON.stringify(bad));
+    await t.page.screenshot({ path: `${OUT}/state_guard_R.png` });
+  }
+  await t.ctx.close();
+  // R2: the same link on the site's own registry (no exported networks): the ONNX layer is refused with the reason, the others load
+  const t2 = await fresh('R2', shellLink(ui, ng), () => false);
+  let f2 = null;
+  try { f2 = await hookOf(t2); } catch (e) { check('R2: the hook starts', false, e.message); }
+  if (f2) {
+    const g = await t2.page.evaluate(() => window.__stateGuard.last), L = (await layers(f2)).map((l) => l.name);
+    const why = (g.refused.find((x) => x.layer === 'run onnx') || {}).reason || '';
+    check('R2: without the registry entry, the ONNX layer is refused and says why; the legacy and tiled layers load',
+      !L.includes('run onnx') && /unet3d_tissue" is not an exported network \(backend onnx\) in this site's model registry/.test(why)
+      && L.includes('run legacy') && L.includes('run tiled'), `${why} | ${JSON.stringify(L)}`);
+  }
+  await t2.ctx.close();
+}
+
+await browser.close(); srv.close(); srvOnnx.close(); for (const s of others) s.close();
 console.log(fails ? `${fails} check(s) failed` : 'all checks passed');
 process.exit(fails ? 1 : 0);

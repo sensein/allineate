@@ -14,11 +14,13 @@ import {
   isPresetShader,
   parseNgHash,
   parseSlabId,
+  registryMap,
   runSource,
   sanitizePeerState,
   sanitizeState,
   type LayerSpec,
   type LevelGeometry,
+  type RunModelEntry,
   type SanitizeContext,
 } from '../src/index.js';
 
@@ -623,11 +625,13 @@ describe('checkRunParams, classifySource and helpers', () => {
     // (afefa63) with view.zl, hregions (504d109), traced labels (c9dcdfb); boxes and planes were always whole numbers. Model ids are
     // checked against this site's real lists, which still hold every id those versions could write.
     const demo = (f: string) => JSON.parse(fs.readFileSync(new URL(`../../../demo/models/${f}`, import.meta.url), 'utf8')) as unknown;
-    const reg = (demo('registry.json') as { models: { id: string }[] }).models.map((m) => m.id);
+    const entries = (demo('registry.json') as { models: RunModelEntry[] }).models;
+    const reg = entries.map((m) => m.id);
     const site: SanitizeContext = {
       ...ctx,
       models: new Set([...Object.keys(demo('index.json') as object), ...reg]),
       refKinds: new Set(reg.filter((id) => id.startsWith('nd_'))),
+      registry: registryMap(entries), // their families' backends and tasks are checked too (#133)
     };
     const rec = { lo: 4.1234, hi: 9.0001, gamma: 1.2 };
     const old = [

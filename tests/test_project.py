@@ -131,6 +131,24 @@ def test_roundtrip_and_neuroglancer_state():
     assert "self-asserted" in summary and "Python code code/" in summary
 
 
+RUNS = pathlib.Path(__file__).resolve().parents[1] / "packages" / "core" / "test" / "fixtures" / "run-params"
+
+
+@pytest.mark.parametrize("name", ["legacy", "tiled", "onnx"])
+def test_runs_of_the_job_runtime_and_exported_networks_round_trip(name):
+    """Run parameters as the #51 and #58 writers produce them (a tile, an ONNX model with precision) are kept byte for byte:
+    the volume id, and so the regenerated labels, stay the same after a save and a load (#133)."""
+    params = json.loads((RUNS / f"{name}.json").read_text())
+    url = "precomputed://http://127.0.0.1:8000/virtual/seg/" + P.encode_params(params)
+    ng = copy.deepcopy(NG)
+    ng["layers"].append({"type": "segmentation", "name": f"run {name}", "source": url})
+    p = P.read(project_bytes(neuroglancer=ng))
+    run = next(r for r in p.model_runs if r["layer"] == f"run {name}")
+    assert run["params"] == params
+    back = P._layer_url(layer(p.neuroglancer_state(base="http://127.0.0.1:8000/", stamp="zz"), f"run {name}"))
+    assert back == url + ".zz"                                  # same encoding: the same volume id as the TypeScript writer's
+
+
 def test_label_document_objects_and_extra_runs():
     doc = L.LabelDocument.from_dict(LABELS)
     doc.paint("tissue", (slice(0, 1), slice(0, 4), slice(0, 4)), "tissue", 1)
