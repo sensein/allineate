@@ -16,7 +16,7 @@ import { fractionalTransform } from './trace.js';
 import {
   createViewerCore, waitForViewer, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, sourceUrls as coreSourceUrls, sourceUrlsHave,
   segLayer as coreSegLayer, replaceLayers, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, CACHE_POLICY, Lru,
-  VolumeError, RunBudget, runWaitText, checkRunParams, parseSlabId, sanitizeState, parseNgHash, guardStateRestore,
+  VolumeError, RunBudget, runWaitText, checkRunParams, parseSlabId, sanitizeState, parseNgHash, guardStateRestore, registryMap, runWeights,
 } from './core.js';
 
 const LAYER = 'hwseg detections';
@@ -46,11 +46,13 @@ const slabArgs = (idsStr) => { const a = parseSlabId(idsStr, runCtx ? runCtx.zar
 
 // ---- shared state (issue #69, security review #26 F4): what a link may make this page compute. Run parameters are checked against the
 // schema and the volume's own pyramid before anything opens (checkRunParams); a link regenerates at most a few layers without asking,
-// never downloads model weights without asking, and redraws traced outlines only in small numbers (RunBudget); the rest waits for the
-// person (pendingRuns, asked by the shell; approveRuns). Python layers keep their own review (pendingPy / approvePy).
-let runCtx = null;                                                              // zarr ids (assets.json) and models, loaded before requests are served
-const budget = new RunBudget(), refRan = new Set(), runPending = [];
-const runRequest = (P) => ({ kind: P.kind, download: isRef(P.kind) && !refRan.has(P.kind) ? 'weights' : null });
+// never downloads model weights without asking (reference models, exported networks: runWeights), and redraws traced outlines only in
+// small numbers (RunBudget); the rest waits for the person (pendingRuns, asked by the shell; approveRuns). Python layers keep their own
+// review (pendingPy / approvePy).
+let runCtx = null;                                                              // zarr ids (assets.json), models and the registry, loaded before requests are served
+const budget = new RunBudget(), weightsLoaded = new Set(), runPending = [];       // weightsLoaded: runWeights keys of weights this page has (links need not ask again)
+const runRequest = (P) => { const w = runCtx ? runWeights(P, runCtx) : null; return { kind: P.kind, download: w && !weightsLoaded.has(w.key) ? 'weights' : null, weights: w }; };
+const noteWeights = (P) => { const w = runCtx ? runWeights(P, runCtx) : null; if (w) weightsLoaded.add(w.key); };
 function refuseRun(P, levels) {
   const e = runCtx ? checkRunParams(P, runCtx, levels) : ['this page has not loaded its list of DANDI zarrs (assets.json)'];
   if (e.length) throw new VolumeError(422, 'run parameters refused: ' + e.slice(0, 3).join('; '));
@@ -76,7 +78,7 @@ async function segMeta(P) {
   return { size: [L.shape[2], L.shape[1], L.shape[0]], res: [L.sp[2] * 1000, L.sp[1] * 1000, L.sp[0] * 1000], vo: [Math.round(src.off[2] / f), Math.round(src.off[1] / f), Math.round(src.off[0] / f)] }; }
 const segStore = new SegmentationStore({
   geometry: segMeta,
-  compute: (P) => computeSeg(P).then((r) => r.blocks),                          // regenerated on first request when this page did not compute it
+  compute: (P) => computeSeg(P).then((r) => { noteWeights(P); return r.blocks; }),   // regenerated on first request when this page did not compute it
   allowed: (id, P) => (P.kind === 'py' ? pyApproved.has(id) : P.kind === 'trace' || budget.check(id, runRequest(P)) === null),   // Python: the person's say-so; traced labels: linkGate; others: RunBudget
   onBlocked: (id, P) => {
     if (P.kind !== 'py') { askRun(id, P, budget.check(id, runRequest(P)) || 'budget', runRequest(P)); return; }
@@ -88,7 +90,7 @@ const segStore = new SegmentationStore({
   displayed: () => (core ? core.layerSourceUrls() : []),                    // results of layers in the view are never dropped
   sessionLabels: (P) => (P.kind === 'trace' ? !!traceApi && traceApi.info().doc === P.doc : null),   // painted labels: claimed for the exact stamped URL only
 }, SITE);
-const putSeg = (P, blocks) => { budget.approve(SegmentationStore.idOf(P)); return segStore.put(P, blocks); };   // a freshly computed segmentation: its layer source URL
+const putSeg = (P, blocks) => { budget.approve(SegmentationStore.idOf(P)); noteWeights(P); return segStore.put(P, blocks); };   // a freshly computed segmentation: its layer source URL
 // voxel_offset in the info is round(off / f); the source transform adds the fractional rest, so the layer sits exactly on the image
 const segSource = (url, off, level, z) => { const t = fractionalTransform(off, 2 ** level, z.levels[level].sp); return t ? { url, transform: t } : url; };
 const segLayer = (name, source, extra = {}) => coreSegLayer(name, source, segAlpha, extra);
@@ -146,9 +148,9 @@ const HERE = (p) => new URL(p, import.meta.url).href;                     // the
 const index = await (await fetch(HERE('models/index.json'))).json(), programs = {};
 // model menu from the registry (issue #6): stable models listed; experimental ones only behind the "experimental" toggle, with a warning;
 // retired ones present but hidden (so a shared link or a script can still name them; a person never sees them)
-let regIds = [];
+let regIds = [], regEntries = [];
 try {
-  const reg = await loadRegistry(HERE('models/')), sel_ = document.getElementById('hw-m'), grp = el('optgroup'); regIds = reg.models.map((m) => m.id);
+  const reg = await loadRegistry(HERE('models/')), sel_ = document.getElementById('hw-m'), grp = el('optgroup'); regIds = reg.models.map((m) => m.id); regEntries = reg.models;
   grp.label = 'experimental: failed at least one acceptance gate (docs/models/STATUS.md)'; grp.hidden = true; grp.dataset.experimental = '1';
   for (const m of reg.models.filter((x) => x.role === 'menu')) {
     const o = new Option((m.menu && m.menu.hook_label) || m.label, m.id);
@@ -160,9 +162,10 @@ try {
 } catch (e) { say('model registry unavailable: ' + e.message + ' (models can still be run by name)'); }
 // runs never depend on the registry having loaded: a key that is not in the select gets an option of its own
 function ensureOption(key) { const s_ = document.getElementById('hw-m'); if (key && ![...s_.options].some((o) => o.value === key)) { const o = new Option(key, key); o.hidden = true; s_.add(o); } return key; }
-// the run context (issue #69): zarr ids this site lists, program and registry model ids, reference-model kinds. Without assets.json no run is accepted.
+// the run context (issue #69): zarr ids this site lists, program and registry model ids, reference-model kinds, and the registry entries run
+// parameters are checked against (backend, precision, tiling: runschema.ts, #133). Without assets.json no run is accepted.
 { let zarrIds = new Set(); try { zarrIds = new Set((await (await fetch(HERE('assets.json'))).json()).map((a) => a.zarr)); } catch (e) { say('could not load assets.json: segmentations from links are refused'); }
-  runCtx = { origin: 'link', zarrIds, models: new Set([...Object.keys(index), ...regIds]), refKinds: new Set(Object.keys(REF)) }; }
+  runCtx = { origin: 'link', zarrIds, models: new Set([...Object.keys(index), ...regIds]), refKinds: new Set(Object.keys(REF)), registry: registryMap(regEntries) }; }
 const getProgram = async (k) => programs[k] ||= (async () => { const t = await (await fetch(HERE(`models/${index[k].file}`))).text(); return isHier(t) ? parseHier(t) : parseProgram(t); })();
 const sources = {};
 
@@ -359,7 +362,7 @@ async function computeRef(P, zarr) {
     for (let z = 0; z < Z; z++) for (let y = 0; y < chh; y++) { const sx = (z * H + ly0 + y) * W + lx0, dst = (z * chh + y) * cw; for (let x = 0; x < cw; x++) lab[dst + x] = full[sx + x]; }
     blocks.push({ x0: cx_0, x1: cx_1, y0: cy_0, y1: cy_1, z0: P.zA2, z1: P.zB2, lab });
   }
-  refRan.add(P.kind);                                                            // its weights are loaded now: links need not ask again
+  noteWeights(P);                                                                // its weights are loaded now: links need not ask again
   return { blocks, comps, nTiles: tiles.length, nUsed: use.length, seconds: (performance.now() - t0) / 1000 };
 }
 async function detectRegions(j, fov, zarr, off, d, umPerPx, sp0) {

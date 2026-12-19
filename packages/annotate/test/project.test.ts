@@ -1,6 +1,16 @@
 import fs from 'node:fs';
 import { deflateSync, inflateSync } from 'node:zlib';
-import { decodeParams, sanitizeState, splitSegId, volumeIdOf, type LayerSpec, type ViewState } from '@hwseg/core';
+import {
+  decodeParams,
+  encodeParams,
+  registryMap,
+  sanitizeState,
+  splitSegId,
+  volumeIdOf,
+  type LayerSpec,
+  type RunModelEntry,
+  type ViewState,
+} from '@hwseg/core';
 import { describe, expect, it } from 'vitest';
 import {
   PROJECT_VERSION,
@@ -573,6 +583,49 @@ describe('project file: manifest validation and the JSON Schema agree', () => {
       'schema_version',
       'sources',
       'view',
+    ]);
+  });
+});
+
+describe('project file: legacy, tiled and ONNX runs (#133)', () => {
+  // run parameters exactly as the #51 and #58 writers produce them, and #58's registry entries (packages/core/test/fixtures)
+  const core = (f: string) => JSON.parse(fs.readFileSync(new URL(`../../core/test/fixtures/${f}`, import.meta.url), 'utf8')) as unknown;
+  const RUNS = ['legacy', 'tiled', 'onnx'].map((n) => [n, core(`run-params/${n}.json`) as Record<string, unknown>] as const);
+  const siteReg = JSON.parse(fs.readFileSync(new URL('../../../demo/models/registry.json', import.meta.url), 'utf8')) as {
+    models: RunModelEntry[];
+  };
+  const registry = registryMap([...siteReg.models, ...(core('registry-onnx.json') as { models: RunModelEntry[] }).models]);
+  const base = 'http://127.0.0.1:8000/';
+  it('a saved project keeps their parameters byte for byte, and the loaded view passes the validator with the registry', async () => {
+    const runLayer = (n: string, P: unknown) =>
+      ({ type: 'segmentation', name: `run ${n}`, source: `precomputed://${base}virtual/seg/${encodeParams(P)}` }) as LayerSpec;
+    const ng: ViewState = { ...NG, layers: [...NG.layers!, ...RUNS.map(([n, P]) => runLayer(n, P))] };
+    const p = await readProject((await writeProject(input({ ng }))).bytes);
+    for (const [n, P] of RUNS) expect(p.manifest.model_runs.find((r) => r.layer === `run ${n}`)!.params).toEqual(P);
+    const { ng: back } = resolveView(p, base, 'zz');
+    for (const [n, P] of RUNS) expect(JSON.stringify(paramsOfUrl(urlOf(layer(back, `run ${n}`)!)))).toBe(JSON.stringify(P));
+    const ctx = {
+      origin: 'project' as const,
+      site: base,
+      zarrIds: new Set(ASSETS.map((a) => a.zarr)),
+      models: new Set(registry.keys()),
+      refKinds: new Set<string>(),
+      registry,
+    };
+    const r = sanitizeState(back, ctx);
+    expect([r.refused, r.ask]).toEqual([[], []]);
+    expect(r.runs.filter((x) => x.layer.startsWith('run ')).map((x) => [x.layer, x.kind])).toEqual([
+      ['run legacy', 'vessels'],
+      ['run tiled', 'vessels'],
+      ['run onnx', 'onnx'],
+    ]);
+    // a tampered tile in the saved project is refused when the project is loaded
+    const bad = JSON.parse(JSON.stringify(back)) as ViewState;
+    const t = layer(bad, 'run tiled')!;
+    const P = { ...paramsOfUrl(urlOf(t)), tile: { core: 4096, halo: 32, align: 'box' } };
+    t.source = `precomputed://${base}virtual/seg/${encodeParams(P)}`;
+    expect(sanitizeState(bad, ctx).refused.map((f) => [f.layer, f.reason])).toEqual([
+      ['run tiled', expect.stringMatching(/tile\.core \(a WGSL program\): an integer from 96 to 448 required \(got 4096\)/)],
     ]);
   });
 });

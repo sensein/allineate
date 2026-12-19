@@ -920,6 +920,70 @@ function ngStateVirtual(ids, L0, view, seams = false, base) {
   };
 }
 
+// packages/core/src/runschema.ts
+var RUN_SCHEMA_VERSION = 2;
+var RUN_FIELDS = {
+  cells: ["family", "model", "level", "box", "zA", "zB", "zA2", "zB2", "rec", "src", "tile"],
+  vessels: ["family", "model", "level", "box", "zA", "zB", "zA2", "zB2", "rec", "src", "tile"],
+  regions: ["level", "zl", "box", "rec", "src"],
+  hregions: ["level", "zl", "box", "src"],
+  ref: ["model", "level", "box", "zA", "zB", "zA2", "zB2", "diamUm", "norm", "rec", "src", "tile"],
+  onnx: ["model", "level", "box", "zA", "zB", "zA2", "zB2", "src", "precision", "tile"],
+  py: ["name", "code", "view"],
+  trace: ["task", "doc", "level", "src", "loaded"]
+};
+var RUN_OPTIONAL = /* @__PURE__ */ new Set([
+  "rec:cells",
+  "rec:vessels",
+  "loaded:trace",
+  "tile:cells",
+  "tile:vessels",
+  "tile:ref",
+  "tile:onnx",
+  "precision:onnx"
+]);
+var RUN_FIELD_SINCE = { tile: 2, precision: 2 };
+var RUN_KIND_SINCE = { onnx: 2 };
+var PROGRAM_BACKENDS = /* @__PURE__ */ new Set(["webgpu-program", "webgpu-hier"]);
+var REF_BACKENDS = /* @__PURE__ */ new Set(["onnxruntime-web", "classical-js"]);
+var ONNX_BACKENDS = /* @__PURE__ */ new Set(["onnx"]);
+var TILE_ALIGNS = ["box", "lattice"];
+var TILE_RULES = {
+  program: { core: [96, 448], halo: 32 },
+  refVessels: { core: [64, 128], halo: 0 },
+  ref: { core: [64, 192], halo: 16 },
+  /** smallest core of an exported network's stored tiling (unless the registry entry's own core is smaller) */
+  onnxMinCore: 64
+};
+function registryMap(models) {
+  return new Map((models ?? []).map((m) => [m.id, m]));
+}
+var filePrecision = (f) => f.precision ?? "fp32";
+var precisionsOf = (e) => [...new Set((e.files ?? []).map(filePrecision))];
+function onnxTileRule(e) {
+  const t = e.onnx?.tile;
+  const core = t?.core;
+  const halo = t?.halo;
+  if (!Number.isInteger(core) || !Number.isInteger(halo) || core < 1 || halo < 0) return null;
+  return { core: [Math.min(TILE_RULES.onnxMinCore, core), core], halo };
+}
+function runWeights(p, ctx) {
+  if (!p || typeof p !== "object" || Array.isArray(p)) return null;
+  const P = p;
+  if (typeof P.kind !== "string") return null;
+  if (ctx.refKinds.has(P.kind)) return { key: `ref:${P.kind}`, model: P.kind, what: "reference" };
+  if (P.kind !== "onnx" || typeof P.model !== "string") return null;
+  const precision = typeof P.precision === "string" ? P.precision : "fp32";
+  const f = ctx.registry?.get(P.model)?.files?.find((x) => filePrecision(x) === precision);
+  return {
+    key: `onnx:${P.model}:${precision}`,
+    model: P.model,
+    what: "onnx",
+    precision,
+    ...f && typeof f.bytes === "number" ? { bytes: f.bytes } : {}
+  };
+}
+
 // packages/core/src/sanitize.ts
 var STATE_LIMITS = {
   /** characters of the state as JSON */
@@ -960,7 +1024,7 @@ var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var STAMP = /^[a-z0-9]{1,32}$/;
 var DOC_ID = /^[a-z0-9]{1,16}$/;
 var DANDI_HOST = "dandiarchive.s3.amazonaws.com";
-var BUILTIN_KINDS = ["cells", "vessels", "regions", "hregions", "py", "trace"];
+var BUILTIN_KINDS = ["cells", "vessels", "regions", "hregions", "onnx", "py", "trace"];
 var TRACE_TASK_NAMES = ["tissue", "regions", "layers"];
 var LAYER_TYPES = /* @__PURE__ */ new Set(["image", "segmentation", "annotation"]);
 var FORMATS = /* @__PURE__ */ new Set(["precomputed", "zarr", "zarr2", "zarr3", "n5", "nifti", "deepzoom"]);
@@ -1106,29 +1170,45 @@ function checkRec(e, v, where, nullable) {
   num(e, v.hi, `${where}.hi`, -100, 100);
   num(e, v.gamma, `${where}.gamma`, 1e-3, 100);
 }
-var SPECS = {
-  cells: ["family", "model", "level", "box", "zA", "zB", "zA2", "zB2", "rec", "src"],
-  vessels: ["family", "model", "level", "box", "zA", "zB", "zA2", "zB2", "rec", "src"],
-  regions: ["level", "zl", "box", "rec", "src"],
-  hregions: ["level", "zl", "box", "src"],
-  ref: ["model", "level", "box", "zA", "zB", "zA2", "zB2", "diamUm", "norm", "rec", "src"],
-  py: ["name", "code", "view"],
-  trace: ["task", "doc", "level", "src", "loaded"]
-};
-var OPTIONAL = /* @__PURE__ */ new Set(["rec:cells", "rec:vessels", "loaded:trace"]);
 var smallScalar = (v) => v === null || typeof v === "boolean" || isNum(v) || typeof v === "string" && v.length <= 100;
+var PRECISION = /^[a-z0-9]{1,16}$/;
+function checkTile(e, v, rule, what) {
+  if (!isObj(v)) {
+    e.push("tile: {core, halo, align} required");
+    return;
+  }
+  for (const k of Object.keys(v)) if (!["core", "halo", "align"].includes(k)) e.push(`tile.${short(k, 40)}: unexpected`);
+  if (!TILE_ALIGNS.includes(v.align)) e.push(`tile.align: one of ${TILE_ALIGNS.join(", ")} required`);
+  if (!rule) {
+    e.push(`tile: ${what} has no tiling to check it against`);
+    return;
+  }
+  int(e, v.core, `tile.core (${what})`, rule.core[0], rule.core[1]);
+  if (v.halo !== rule.halo) e.push(`tile.halo (${what}): ${rule.halo} required (got ${short(json(v.halo) ?? String(v.halo), 40)})`);
+}
+var KIND_TASK = { cells: "cells", vessels: "vessels" };
 function checkRunParams(p, ctx, levels = null) {
   if (!isObj(p) || typeof p.kind !== "string") return ["run parameters: an object with a kind required"];
   const kind = p.kind;
   const ref = ctx.refKinds.has(kind);
-  const spec = ref ? SPECS.ref : Object.hasOwn(SPECS, kind) ? SPECS[kind] : void 0;
-  if (!spec) return [`kind ${short(json(kind), 40)} is neither a built-in kind nor a reference model`];
+  const okey = ref ? "ref" : kind;
+  const spec = Object.hasOwn(RUN_FIELDS, okey) ? RUN_FIELDS[okey] : void 0;
+  if (!spec || !ref && okey === "ref") return [`kind ${short(json(kind), 40)} is neither a built-in kind nor a reference model`];
   if (kind === "py" && ctx.origin === "peer") return ["Python code is never run from a peer"];
   const e = [];
-  const okey = ref ? "ref" : kind;
+  if (p.v !== void 0) {
+    if (!isInt(p.v) || p.v < 1)
+      return [`v: a run schema version (an integer from 1) required (got ${short(json(p.v) ?? "", 20)})`];
+    if (p.v > RUN_SCHEMA_VERSION)
+      return [`made by a newer version of allineate (run schema v${p.v}; this page reads up to v${RUN_SCHEMA_VERSION})`];
+    if ((RUN_KIND_SINCE[okey] ?? 1) > p.v) e.push(`kind ${kind}: not in run schema v${p.v}`);
+    for (const [k, since] of Object.entries(RUN_FIELD_SINCE))
+      if (k in p && since > p.v) e.push(`${k}: not in run schema v${p.v}`);
+  }
   for (const [k, v] of Object.entries(p))
-    if (k !== "kind" && !spec.includes(k) && !smallScalar(v)) e.push(`${k}: unexpected ${Array.isArray(v) ? "list" : typeof v}`);
-  for (const k of spec) if (!(k in p) && !OPTIONAL.has(`${k}:${okey}`)) e.push(`${k}: required`);
+    if (k !== "kind" && k !== "v" && !spec.includes(k) && !smallScalar(v))
+      e.push(`${k}: unexpected ${Array.isArray(v) ? "list" : typeof v}`);
+  for (const k of spec) if (!(k in p) && !RUN_OPTIONAL.has(`${k}:${okey}`)) e.push(`${k}: required`);
   if (e.length) return e;
   if (kind === "py") {
     if (typeof p.name !== "string" || !p.name || p.name.length > RUN_LIMITS.nameChars)
@@ -1158,13 +1238,21 @@ function checkRunParams(p, ctx, levels = null) {
   if (kind === "regions" || kind === "hregions") checkZ(e, p, "", ["zl"], L);
   else checkZ(e, p, "", ["zA", "zB", "zA2", "zB2"], L);
   if (kind === "regions") checkRec(e, p.rec, "rec", false);
+  const reg = ctx.registry;
   if (kind === "cells" || kind === "vessels") {
     for (const k of ["family", "model"])
       if (typeof p[k] !== "string" || !ctx.models.has(p[k])) e.push(`${k}: ${short(json(p[k]) ?? "", 40)} is not a known model`);
+    const fam = typeof p.family === "string" ? reg?.get(p.family) : void 0;
+    if (fam && !PROGRAM_BACKENDS.has(fam.backend)) e.push(`family: ${fam.id} runs on ${short(fam.backend, 40)}, not on a WGSL program`);
+    if (fam && fam.task !== void 0 && fam.task !== KIND_TASK[kind])
+      e.push(`family: ${fam.id} is a ${short(String(fam.task), 40)} model, not ${kind}`);
     if (p.rec !== void 0) checkRec(e, p.rec, "rec", false);
+    if (p.tile !== void 0) checkTile(e, p.tile, TILE_RULES.program, "a WGSL program");
   }
   if (ref) {
     if (p.model !== kind) e.push("model: must equal kind for a reference model");
+    const ent = reg?.get(kind);
+    if (ent && !REF_BACKENDS.has(ent.backend)) e.push(`model: ${kind} runs on ${short(ent.backend, 40)}, not as a reference model`);
     num(e, p.diamUm, "diamUm", 0.1, 1e3);
     if (p.norm !== null) {
       if (!isObj(p.norm)) e.push("norm: {lo, hi} or null required");
@@ -1174,6 +1262,24 @@ function checkRunParams(p, ctx, levels = null) {
       }
     }
     checkRec(e, p.rec, "rec", true);
+    const vessels = ent ? ent.task === "vessels" : /vessel/.test(kind);
+    if (p.tile !== void 0) checkTile(e, p.tile, vessels ? TILE_RULES.refVessels : TILE_RULES.ref, `the reference model ${kind}`);
+  }
+  if (kind === "onnx") {
+    const ent = typeof p.model === "string" ? reg?.get(p.model) : void 0;
+    if (!ent || !ONNX_BACKENDS.has(ent.backend)) {
+      e.push(`model: ${short(json(p.model) ?? "", 40)} is not an exported network (backend onnx) in this site's model registry`);
+      return e;
+    }
+    const precision = p.precision === void 0 ? "fp32" : p.precision;
+    const have = precisionsOf(ent);
+    if (typeof precision !== "string" || !PRECISION.test(precision) || !have.includes(precision))
+      e.push(`precision: one of ${have.join(", ") || "(none)"} required for ${ent.id} (got ${short(json(precision) ?? "", 20)})`);
+    if (p.tile !== void 0) checkTile(e, p.tile, onnxTileRule(ent), `the exported network ${ent.id}`);
+    const hi = ent.input?.spacing_um?.[1];
+    const sp = L?.sp[2];
+    if (L && isInt(p.level) && p.level > 0 && isNum(hi) && isNum(sp) && sp > hi * (1 + 1e-6))
+      e.push(`level: ${p.level} has ${sp} um voxels, coarser than the ${hi} um ${ent.id} takes`);
   }
   return e;
 }
@@ -1523,6 +1629,11 @@ var RunBudget = class {
   }
 };
 function runWaitText(why, r, limits = RUN_BUDGET) {
+  const w = r.weights;
+  if (why === "weights" && w && w.what === "onnx") {
+    const size = w.bytes ? `${(w.bytes / 1e6).toFixed(1)} MB` : "size not given";
+    return `it downloads the ${w.precision ?? "fp32"} weights of the exported network ${w.model} (${size}, from this site's weights location) before it runs`;
+  }
   if (why === "weights") return "it downloads reference-model weights (tens of MB, from Hugging Face) before it runs";
   if (why === "outlines") {
     const v = ((r.voxels ?? 0) / 1e6).toFixed(1);
@@ -1538,13 +1649,23 @@ export {
   LINE_SHADER,
   Lru,
   NG_SHADER,
+  ONNX_BACKENDS,
+  PROGRAM_BACKENDS,
   PROTOCOL_VERSION,
+  REF_BACKENDS,
   RENDER_LIMITS,
   RUN_BUDGET,
+  RUN_FIELDS,
+  RUN_FIELD_SINCE,
+  RUN_KIND_SINCE,
   RUN_LIMITS,
+  RUN_OPTIONAL,
+  RUN_SCHEMA_VERSION,
   RunBudget,
   STATE_LIMITS,
   SegmentationStore,
+  TILE_ALIGNS,
+  TILE_RULES,
   TRACE_TASK_NAMES,
   UUID,
   VOLUME_KINDS,
@@ -1569,6 +1690,7 @@ export {
   ensureSelectionStates,
   errorReply,
   expectedBytes,
+  filePrecision,
   fovFromProbes,
   fovFromState,
   fovRange,
@@ -1586,19 +1708,23 @@ export {
   layerSourceUrl,
   ngState,
   ngStateVirtual,
+  onnxTileRule,
   padRange,
   parseChunkPath,
   parseNgHash,
   parseSlabId,
   parseVirtualPath,
   pickOwner,
+  precisionsOf,
   registerVolumeWorker,
+  registryMap,
   removeLayers,
   replaceLayers,
   replyText,
   restampSegSources,
   runSource,
   runWaitText,
+  runWeights,
   sanitizePeerState,
   sanitizeState,
   segInfo,

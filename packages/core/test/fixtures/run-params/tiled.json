@@ -1,0 +1,21 @@
+{
+  "kind": "vessels",
+  "family": "hier_vessels",
+  "model": "hier_vessels",
+  "level": 1,
+  "box": [189, 835, 11598, 13222],
+  "zA": 46,
+  "zB": 55,
+  "zA2": 44,
+  "zB2": 57,
+  "src": {
+    "ids": ["1764d98c-6cdf-43f1-b2bc-382354e32f0b"],
+    "virtual": false,
+    "seams": false
+  },
+  "tile": {
+    "core": 337,
+    "halo": 32,
+    "align": "lattice"
+  }
+}

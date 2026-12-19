@@ -4,7 +4,7 @@
 // oversized lists) are left out and named in the banner; sources on other hosts and custom shaders load only if the person
 // agrees. The frame's hook regenerates at most a few layers of a link without asking (RunBudget); the layers beyond that,
 // model weights to download and many traced outlines are asked about here too (watchRunConsent).
-import { sanitizeState } from './core.js';
+import { registryMap, sanitizeState } from './core.js';
 import { shownText } from './project.js';
 
 const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
@@ -29,7 +29,7 @@ export function runText(pending) {
 
 /**
  * The validator with this site's context: the DANDI zarrs of assets.json, the model ids of models/index.json and the
- * registry, and the reference models. `admit(ng, { what, levelsOf })` returns the state that may load.
+ * registry, the reference models, and the registry entries run parameters are checked against. `admit(ng, { what, levelsOf })` returns the state that may load.
  */
 export async function createStateGuard({ assets, registry, banner, site = new URL('.', location.href).href, confirm = (m) => window.confirm(m) }) {
   let index = {};
@@ -39,6 +39,7 @@ export async function createStateGuard({ assets, registry, banner, site = new UR
     site, zarrIds: new Set(assets.map((a) => a.zarr)),
     models: new Set([...Object.keys(index), ...models.map((m) => m.id)]),
     refKinds: new Set(models.filter((m) => /^nd_/.test(m.id)).map((m) => m.id)),     // the reference models (nd/nd-seg.js REF) are the registry's nd_* entries
+    registry: registryMap(models),                                                // backend, precision and tiling of each model (runschema.ts, #133)
   };
   const guard = {
     ctx, last: null,
