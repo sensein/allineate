@@ -605,6 +605,114 @@ def test_detection_without_instance_ids_uses_components_and_shape_options():
     assert face["settings"]["shape"]["connectivity"] == "face"
 
 
+def line_view(vid, donor, shape=(1, 3, 60)):
+    meta = dict(donor=donor, subject=donor, stain="YO", sample="0", acquisition=f"acq-{donor}", tissue="cortex", split="gold")
+    return V.View(id=vid, volume=np.zeros(shape, np.float32), voxel_um=(2.0, 2.0, 2.0), origin_um=(0.0, 0.0, 0.0), level=0,
+                  meta=meta)
+
+
+BG, NUC = L.class_id("background"), L.class_id("nucleus_soma")
+# labels only: a voxel is a nucleus where the view is bright, so the test sets exactly what the model finds
+LIT_CELLS = M.EvalModel(lambda v, sp: (v > 0.5).astype(np.int32), ["background", "nucleus_soma"], name="lit",
+                        object_classes=["nucleus_soma"])
+
+
+def nuclei_items(per_donor):
+    """Five donors with one (1, 3, 60) view each, fully annotated (background or nucleus). ``per_donor[d]`` = (true
+    nuclei, of those found): single-voxel nuclei at [0, 1, 0::2], the model finding the first ones (x < 2 * found)."""
+    items = []
+    for d, (n_true, found) in enumerate(per_donor):
+        v = line_view(f"v{d}", f"d{d}")
+        t = np.full(v.volume.shape, BG, np.int64)
+        t[0, 1, 0:2 * n_true:2] = NUC
+        v.volume[0, 1, 0:2 * found:2] = 1.0
+        items.append(A.TruthItem(v, t, "gold"))
+    return items
+
+
+def test_cis_need_five_donors_that_inform_the_metric_not_five_in_the_split():
+    # #131: five donors, all 30 nuclei in donor 1, 12 of them found. Recall 0.40 used to come with "0.40-0.40": every
+    # draw without donor 1 has no recall and was dropped, every other draw repeats donor 1
+    s = A.accuracy(LIT_CELLS, nuclei_items([(30, 12)] + [(0, 0)] * 4), n_boot=300)["splits"]["gold"]
+    assert s["n_clusters"] == 5 and "ci_note" not in s and s["summary"] == "ok"
+    d = s["detection"]["nucleus_soma"]
+    assert (d["n_true"], d["n_pred"], d["recall"]) == (30, 12, pytest.approx(0.4))
+    for m in ("recall", "precision", "f1", "ap_dsb", "count_ratio"):
+        e = d["ci"][m]
+        assert e["est"] == d[m] and e["lo"] is None and e["hi"] is None, m          # the estimate stays
+        assert (e["n_clusters"], e["n_clusters_total"]) == (1, 5) and "1 of 5 clusters" in e["ci_withheld"], m
+        assert 0 < e["n_valid_draws"] < 300, m                                       # draws with donor 1 only
+    for m in A.MACRO_KEYS[:3]:                       # class-averaged: the nucleus class lives in one donor
+        assert s["ci"]["metrics"][m]["n_clusters"] == 1 and s["ci"]["metrics"][m]["lo"] is None, m
+    # the false-positive rate keeps the four empty donors: all five inform it
+    fp = s["ci"]["metrics"]["foreground_fp_rate"]
+    assert (fp["n_clusters"], fp["n_valid_draws"], fp["lo"], fp["hi"]) == (5, 300, 0.0, 0.0)
+    html = R.render_html(R.build(LIT_CELLS, R.data_summary([it.view for it in nuclei_items([(1, 1)] * 5)], "test"),
+                                 {"accuracy": A.accuracy(LIT_CELLS, nuclei_items([(30, 12)] + [(0, 0)] * 4), n_boot=50)}))
+    assert "0.400 (no CI: 1 of 5 clusters inform it)" in html
+
+
+def test_cis_with_positives_spread_over_five_donors():
+    # the contrast: 6 nuclei in each donor, 1 to 5 of them found (recall 15 / 30); every donor informs every metric
+    s = A.accuracy(LIT_CELLS, nuclei_items([(6, f) for f in range(1, 6)]), n_boot=300)["splits"]["gold"]
+    d = s["detection"]["nucleus_soma"]
+    assert (d["n_true"], d["recall"], d["precision"]) == (30, pytest.approx(0.5), 1.0)
+    r = d["ci"]["recall"]
+    assert (r["n_clusters"], r["n_valid_draws"]) == (5, 300) and "ci_withheld" not in r
+    assert r["lo"] < r["est"] < r["hi"]
+    assert d["ci"]["precision"]["lo"] == d["ci"]["precision"]["hi"] == 1.0
+    b = s["ci"]["metrics"]["balanced_accuracy"]
+    assert b["n_clusters"] == 5 and b["lo"] is not None and b["lo"] <= b["hi"]
+
+
+def diagonal_item(ids=None):
+    v = line_view("diag", "d0", (1, 30, 30))
+    eye = np.eye(30, dtype=bool)[None]
+    t = np.full(v.volume.shape, BG, np.int64)
+    t[eye] = NUC
+    v.volume[eye] = 1.0
+    inst = None
+    if ids is not None:
+        inst = np.zeros(v.volume.shape, np.int64)
+        inst[eye] = ids
+    return A.TruthItem(v, t, "gold", instances=inst)
+
+
+@pytest.mark.parametrize("conn, ids, n", [("face", None, 30), ("full", None, 1),              # components
+                                          ("face", np.arange(1, 31), 30), ("full", np.arange(1, 31), 30),
+                                          ("face", 7, 1), ("full", 7, 1)])                     # explicit instance ids
+def test_positives_and_detection_count_the_same_truth_instances(conn, ids, n):
+    # #132: a diagonal of 30 nucleus voxels is 30 objects with face connectivity and one with full connectivity; the
+    # summary counted it with full connectivity whatever the setting, the detection with the setting. Instance ids,
+    # when the label set has them, decide in both paths, whatever the connectivity
+    s = A.accuracy(LIT_CELLS, [diagonal_item(ids)], n_boot=10, shape=A.ShapeOptions(connectivity=conn))["splits"]["gold"]
+    d = s["detection"]["nucleus_soma"]
+    assert s["positives"]["nucleus_soma"]["n"] == d["n_true"] == n
+    assert d["below_minimum"] == ("nucleus_soma" in s["below_minimum"]) == (n < 30)
+    assert s["summary"] == ("ok" if n >= 30 else "below minimum")
+    (st,) = s["strata"].values()
+    assert st["positives"]["nucleus_soma"]["n"] == st["detection"]["nucleus_soma"]["n_true"] == n
+
+
+def test_the_fixed_threshold_detection_score_is_named_ap_dsb():
+    t = boxes((4, 12), (1, (slice(0, 2), slice(0, 2))), (2, (slice(0, 2), slice(4, 8))))
+    p = boxes((4, 12), (1, (slice(0, 2), slice(0, 2))), (2, (slice(0, 2), slice(4, 6))))
+    s = IN.summarize([IN.detect(t, p, (1.0, 1.0))])
+    assert s["ap_dsb"] == pytest.approx((1.0 + 8 / 3) / 9)           # both matched at IoU 0.50, one from 0.55 on
+    assert s["ap_dsb"] == pytest.approx(np.mean([v["ap"] for v in s["per_threshold"].values()]))
+    assert s["map"] == s["ap_dsb"]                                   # compatibility alias for earlier reports
+    acc = A.accuracy(LIT_CELLS, nuclei_items([(6, f) for f in range(1, 6)]), n_boot=20)
+    g = acc["splits"]["gold"]
+    assert "ap_dsb" in g["detection"]["nucleus_soma"]["ci"] and "map" not in g["detection"]["nucleus_soma"]["ci"]
+    assert "ap_dsb" in next(iter(g["strata"].values()))["detection"]["nucleus_soma"]
+    rep = R.build(LIT_CELLS, R.data_summary([it.view for it in nuclei_items([(1, 1)] * 5)], "test"), {"accuracy": acc})
+    html, card = R.render_html(rep), R.render_card(rep)
+    assert "AP_DSB (mean AP over IoU 0.50-0.90)" in html and "mAP (IoU" not in html and "AP_DSB" in card
+    # a report written before the rename (key "map") renders the same numbers
+    old = json.loads(json.dumps(rep).replace('"ap_dsb"', '"map"'))
+    assert R.render_html(old) == html
+
+
 # ------------------------------------------------------------------------------------------------ report and CLI
 
 
@@ -626,7 +734,8 @@ def test_report_html_and_card_show_the_new_sections(cis_from_two_clusters):
     acc["splits"]["cells"] = cells["splits"]["gold"]
     rep = R.build(shifted_tissue(2), R.data_summary([it.view for it in region_items()], "test"), {"accuracy": acc})
     html, card = R.render_html(rep), R.render_card(rep)
-    for text in ("Instance detection", "Boundary error", "ROC-AUC next to PR-AUC", "macro ROC-AUC", "mAP (IoU 0.50-0.90)",
+    for text in ("Instance detection", "Boundary error", "ROC-AUC next to PR-AUC", "macro ROC-AUC",
+                 "AP_DSB (mean AP over IoU 0.50-0.90)",
                  "partial ROC-AUC, standardized"):
         assert text in html
     for text in ("Instance detection", "Boundary error in micrometers", "macro ROC-AUC (chance 0.5)", "issue #25",

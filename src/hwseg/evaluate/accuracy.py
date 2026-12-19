@@ -24,7 +24,10 @@ Reported per evaluation split (``gold``, ``heldout_subject``, ...; never pooled)
   foreground fraction, and the number of views with any false-positive voxel, overall and per stratum;
 - cluster-bootstrap 95 % CIs of the headline numbers, resampling donors (or the requested unit). With fewer than two
   donors the CI falls back to acquisitions, and with fewer than two acquisitions there is no CI; it never resamples
-  views or voxels, which are not independent;
+  views or voxels, which are not independent. A metric's interval also needs ``stats.MIN_CI_CLUSTERS`` clusters that
+  inform it (``stats.bootstrap_metric``: donors with truth positives for recall, any donor with background voxels
+  for the false-positive rate, the fewest donors holding any one class for the class-averaged summaries); below that
+  it keeps its estimate, with the contributing clusters and the number of finite draws;
 - the same per stratum (stain x level band x tissue);
 - per-class probability cutoffs (one class vs the rest) chosen by **nested, subject-grouped cross-validation** with
   the objective declared up front: chosen on a separate tuning set when one is given (then applied unchanged to the
@@ -34,8 +37,9 @@ Reported per evaluation split (``gold``, ``heldout_subject``, ...; never pooled)
 - per class with probabilities: ROC-AUC next to PR-AUC, with the prevalence, the FPR at which false positives equal
   the positives and the standardized partial ROC-AUC up to it (``roc``);
 - instance detection for cells and vessel segments (``instances``): one-to-one matching by IoU and, for point-like
-  objects, by centroid distance; precision / recall / F1, AP over IoU 0.5-0.9, splits, merges, counts per unit area
-  or volume against truth;
+  objects, by centroid distance; precision / recall / F1, ``ap_dsb`` (the Data Science Bowl's fixed-threshold AP,
+  averaged over IoU 0.5-0.9), splits, merges, counts per unit area or volume against truth. Truth instances (ids, or
+  components with ``ShapeOptions.connectivity``) are the same objects the positives count;
 - boundary error for regions and layers (``boundary``): ASSD, HD95 and boundary F-score in micrometers.
 
 Detection and boundary numbers are computed per view and pooled; their CIs resample the same clusters as the rest.
@@ -179,22 +183,28 @@ def instance_class_names(model) -> set:
     return set(model.object_classes) | {c.name for c in CLASSES if c.kind == "instance"}
 
 
-def _positive_units(tm, it, k, inst):
-    """Per evaluation class: positive instances (instance classes) or 1 / 0 for a positive view (the rest)."""
-    from scipy import ndimage as ndi
+def _truth_instances(tm, it, inst, connectivity):
+    """{instance class: truth instance label map} of one view: the label set's instance ids inside the class where it
+    has them, else the connected components of the class with ``connectivity`` (the setting detection uses for the
+    model's instances). Positives are counted and detections matched on these same maps, so both count the same
+    objects and apply the same minimum."""
+    out = {}
+    for c in inst:
+        m = tm == c
+        if m.any():
+            out[c] = np.where(m, np.asarray(it.instances), 0) if it.instances is not None else IN.components(m, connectivity)[0]
+    return out
 
+
+def _positive_units(tm, k, inst, tins):
+    """Per evaluation class: positive instances (instance classes, the distinct ids of ``tins``, the maps of
+    :func:`_truth_instances`) or 1 / 0 for a positive view (the rest)."""
     out = np.zeros(k, np.int64)
     for c in range(k):
-        m = tm == c
-        if not m.any():
-            continue
         if c in inst:
-            if it.instances is not None:
-                ids = np.unique(np.asarray(it.instances)[m])
-                out[c] = int((ids > 0).sum())
-            else:
-                out[c] = int(ndi.label(m, structure=np.ones((3,) * m.ndim, bool))[1])
-        else:
+            if c in tins:
+                out[c] = int(np.unique(tins[c][tins[c] > 0]).size)
+        elif (tm == c).any():
             out[c] = 1
     return out
 
@@ -207,7 +217,7 @@ class ShapeOptions:
     centroid_max_um: float = 5.0          # centroid matching of point-like classes (POINT_LIKE)
     boundary_tol_um: float = 50.0         # boundary F-score tolerance
     split_merge_fraction: float = 0.5     # an instance counts toward a split / merge when more than this share lies in another
-    connectivity: str = "full"            # predicted instances = connected components of the class (and truth w/o ids)
+    connectivity: str = "full"            # instances = connected components of the class (predicted, and truth w/o ids)
 
     def describe(self) -> dict:
         return dict(iou_thresholds=[float(t) for t in self.iou_thresholds], centroid_max_um=self.centroid_max_um,
@@ -223,19 +233,17 @@ def _region_size(keep, voxel_um):
     return float(keep.sum()) * vz * vy * vx * 1e-9, "per mm^3"
 
 
-def _shape_stats(tm, pl, keep, it, names, fg, inst, opts):
-    """Per foreground class of one view: instance detection (instance classes) or boundary statistics (the rest)."""
+def _shape_stats(tm, pl, keep, it, names, fg, inst, opts, tins):
+    """Per foreground class of one view: instance detection (instance classes, against the truth maps ``tins`` of
+    :func:`_truth_instances`) or boundary statistics (the rest)."""
     det, bnd = {}, {}
     for c in fg:
         name = names[c]
         tmask, pmask = tm == c, (pl == c) & keep
         if c in inst:
-            if it.instances is not None:
-                tins = np.where(tmask, np.asarray(it.instances), 0)
-            else:
-                tins = IN.components(tmask, opts.connectivity)[0]
+            t_c = tins.get(c, np.zeros(tm.shape, np.int64))
             pins = IN.components(pmask, opts.connectivity)[0]
-            det[name] = IN.detect(tins, pins, it.view.voxel_um, opts.iou_thresholds,
+            det[name] = IN.detect(t_c, pins, it.view.voxel_um, opts.iou_thresholds,
                                   opts.centroid_max_um if name in POINT_LIKE else None, opts.split_merge_fraction)
         else:
             bnd[name] = BD.boundary_stats(tmask, pmask, it.view.voxel_um, keep, opts.boundary_tol_um)
@@ -248,7 +256,9 @@ def _predict(model, items, lut, opts=None):
     ``p``, positive units per class ``pos`` and false-positive counts ``fp`` = (evaluated voxels, truth-background
     voxels, of those predicted foreground, voxels predicted foreground), or None without a background class. With
     ``opts`` (:class:`ShapeOptions`), also per-class detection (``det``) and boundary (``bnd``) statistics and the
-    size of the evaluated region (``size``, ``size_unit``)."""
+    size of the evaluated region (``size``, ``size_unit``). Truth instances without ids are connected components with
+    ``opts.connectivity`` (full without ``opts``), for the positives and the detections alike."""
+    conn = opts.connectivity if opts is not None else ShapeOptions.connectivity
     names, col = eval_classes(model)
     k = len(names)
     merge = np.zeros((len(model.classes), k), np.float32)
@@ -278,12 +288,13 @@ def _predict(model, items, lut, opts=None):
             pred = p.argmax(1)
             isbg = y == bg
             fp = (int(y.size), int(isbg.sum()), int((isbg & (pred != bg)).sum()), int((pred != bg).sum()))
-        row = dict(y=y, p=p.astype(np.float32), has_proba=o.proba is not None, pos=_positive_units(tm, it, k, inst), fp=fp)
+        tins = _truth_instances(tm, it, inst, conn)
+        row = dict(y=y, p=p.astype(np.float32), has_proba=o.proba is not None, pos=_positive_units(tm, k, inst, tins), fp=fp)
         if opts is not None:
             # predicted evaluation class at every voxel, as the confusion matrix sees it (argmax after merging the
             # background classes)
             pl = np.tensordot(merge.T, o.proba, 1).argmax(0) if o.proba is not None else col[o.labels]
-            row["det"], row["bnd"] = _shape_stats(tm, pl, keep, it, names, fg, inst, opts)
+            row["det"], row["bnd"] = _shape_stats(tm, pl, keep, it, names, fg, inst, opts, tins)
             row["size"], row["size_unit"] = _region_size(keep, it.view.voxel_um)
         out.append(row)
     return out, excluded
@@ -549,7 +560,9 @@ def _roc_exact(y, p, names, rep) -> dict:
     return out
 
 
-DET_CI = ("precision", "recall", "f1", "map", "count_ratio")
+DET_CI = ("precision", "recall", "f1", "ap_dsb", "count_ratio")
+# class-averaged summaries: a donor informs them only through the classes it holds (see _macro_support)
+MACRO_KEYS = ("balanced_accuracy", "macro_f1", "mcc", "macro_pr_auc", "macro_roc_auc")
 BND_CI = ("assd_um", "hd95_um", "bf")
 
 
@@ -602,7 +615,7 @@ def _shape_and_roc(preds, idx, names, fg, units, roc, hists, groups, n_boot, see
         out["detection"] = {}
         for nm in det_names:
             d = _det_summary(preds, idx, nm)
-            n = d["n_true"]
+            n = positives[nm]["n"]                         # = d["n_true"]: both count the same truth instances
             d.update(below_minimum=0 < n < min_positives, ci=ci.get("detection", {}).get(nm, {}))
             out["detection"][nm] = d
     if bnd_names:
@@ -637,7 +650,7 @@ def _shape_strata(preds, sel) -> dict:
         out["detection"] = {}
         for nm in first["det"]:
             d = _det_summary(preds, sel, nm)
-            out["detection"][nm] = {k: d.get(k) for k in ("n_true", "n_pred", "precision", "recall", "f1", "map",
+            out["detection"][nm] = {k: d.get(k) for k in ("n_true", "n_pred", "precision", "recall", "f1", "ap_dsb",
                                                           "splits", "merges", "count_ratio")}
             if "centroid" in d:
                 out["detection"][nm]["centroid_f1"] = d["centroid"]["f1"]
@@ -700,8 +713,17 @@ def _split_report(items, preds, idx, names, fg, units, tune, grid, objective, un
             r["foreground_fp_rate"] = sum(fps[j][2] for j in ix) / nbg if nbg else None
         return r
 
+    def macro_support(idx_by):
+        """A class-averaged metric is informed by a class only through the clusters holding it: its contributing
+        clusters are the fewest clusters holding any one class present in the split (one donor with all the
+        positives makes it one)."""
+        has = np.array([[sum(cms[j] for j in ix)[c].sum() > 0 for c in range(k)] for ix in idx_by])
+        present = has.any(0)
+        n = int(has[:, present].sum(0).min()) if present.any() else 0
+        return {m: n for m in MACRO_KEYS}
+
     out["per_class_overlap"] = per_class_overlap(sum(cms), names)
-    out["ci"] = ST.bootstrap_metric(groups, fn, n_boot, seed)
+    out["ci"] = ST.bootstrap_metric(groups, fn, n_boot, seed, support=macro_support)
     if g_unit is None:
         out["ci"]["n_clusters"] = 0
     met = out["ci"]["metrics"]

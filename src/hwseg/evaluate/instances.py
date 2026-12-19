@@ -17,7 +17,9 @@ model's instances are the connected components of its predicted class (:func:`co
 - **Scores** (:func:`detection_scores`): precision TP / (TP + FP), recall TP / (TP + FN), F1 2TP / (2TP + FP + FN),
   and the average precision of the 2018 Data Science Bowl, as Cellpose and StarDist report it: AP(t) = TP / (TP + FP
   + FN) at IoU threshold t, averaged over the thresholds (``IOU_THRESHOLDS``, 0.5 to 0.9 in steps of 0.05 as QA.md
-  asks). Predicted instances carry no confidence score here, so this is not the score-ranked AP of COCO.
+  asks), reported as ``ap_dsb``. Predicted instances carry no confidence score here, so this is a fixed-threshold
+  score, not the score-ranked AP (or mAP) of COCO or PASCAL VOC; ``map`` is kept as an alias of ``ap_dsb`` for readers
+  of earlier reports.
 - **Splits and merges** (:func:`splits_merges`): a predicted instance belongs to the true instance holding more than
   ``min_fraction`` (default half) of its voxels; a true instance with two or more predicted instances is **split**.
   Symmetrically, a true instance belongs to the predicted instance holding more than ``min_fraction`` of it; a
@@ -223,7 +225,8 @@ def detect(truth, pred, voxel_um, thresholds=IOU_THRESHOLDS, centroid_max_um=Non
 
 def summarize(rows, volume_mm=None, unit="per mm^3") -> dict:
     """Pooled detection numbers over views (counts summed, then scores): per threshold precision / recall / F1 / AP,
-    mAP (mean AP over thresholds), mean IoU of the matches at the first threshold, splits and merges, centroid
+    ``ap_dsb`` (the Data Science Bowl score: AP(t) = TP / (TP + FP + FN) averaged over the thresholds; ``map`` is the
+    same value under its earlier name), mean IoU of the matches at the first threshold, splits and merges, centroid
     matching, and counts (and, with ``volume_mm``, densities) of true and predicted instances."""
     rows = list(rows)
     if not rows:
@@ -233,9 +236,10 @@ def summarize(rows, volume_mm=None, unit="per mm^3") -> dict:
     n_t, n_p = sum(r["n_true"] for r in rows), sum(r["n_pred"] for r in rows)
     per = {f"{t:.2f}": detection_scores(int(a), int(b), int(c)) for t, a, b, c in zip(thr, tp, fp, fn)}
     aps = [v["ap"] for v in per.values()]
+    ap_dsb = float(np.mean(aps)) if all(a is not None for a in aps) else None
     out = dict(n_views=len(rows), n_true=int(n_t), n_pred=int(n_p), thresholds=thr, per_threshold=per,
                **{k: v for k, v in per[f"{thr[0]:.2f}"].items()},
-               map=float(np.mean(aps)) if all(a is not None for a in aps) else None,
+               ap_dsb=ap_dsb, map=ap_dsb,                  # map: compatibility alias of ap_dsb (earlier reports)
                mean_matched_iou=_div(sum(r["iou_sum"] for r in rows), int(tp[0])),
                count_ratio=_div(n_p, n_t),
                splits=int(sum(r["splits"] for r in rows)), split_pieces=int(sum(r["split_pieces"] for r in rows)),
