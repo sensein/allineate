@@ -1,0 +1,143 @@
+diff --git a/src/hwseg/train/ssl_report.py b/src/hwseg/train/ssl_report.py
+index a6ae330..ab2e715 100644
+--- a/src/hwseg/train/ssl_report.py
++++ b/src/hwseg/train/ssl_report.py
+@@ -3,8 +3,9 @@
+     python -m hwseg.train.ssl_report groups RUN_DIR [RUN_DIR ...]
+         per-stain and per-level agreement with the rule-made targets on the held-out splits, from each run's final
+         checkpoint, written to RUN_DIR/eval_groups.json (the training loop's eval.json has only the totals)
+-    python -m hwseg.train.ssl_report summary RUN_DIR [...] --json OUT.json --figure OUT.png
+-        one row per (run, held-out split) from eval.json and eval_groups.json, and the label-efficiency figure
++    python -m hwseg.train.ssl_report summary RUN_DIR [...] --json OUT.json --figure OUT.png --markdown OUT.md
++        one row per (run, held-out split) from eval.json and eval_groups.json, the label-efficiency figure and
++        tables (sweep, transfer to unlabelled stains or levels, frozen encoder)
+ 
+ Every number is agreement with rule-made weak labels (source program) or self-consistency. No human labels exist:
+ **nothing here is accuracy** (docs/labels/DECISION-pseudo-labels.md)."""
+@@ -114,6 +115,11 @@ def _mean(v):
+     return float(np.mean(v)) if v else None
+ 
+ 
++def _sweep(rows):
++    """The label-efficiency sweep: all stains and levels labelled (a random share of the views), nothing frozen."""
++    return [r for r in rows if not r["label_stains"] and not r["label_levels"] and not r.get("frozen")]
++
++
+ def rows_of(rdir):
+     """One summary row per held-out split of a finished fine-tuning run."""
+     import yaml
+@@ -130,7 +136,7 @@ def rows_of(rdir):
+         scale = cons.get("scale", {}).get("per_level_pair", {})
+         row = {"run": rdir.name, "init": init_of(cfg), "fraction": float(ls["fraction"]), "label_seed": int(ls["seed"]),
+                "label_stains": ls["stains"], "label_levels": ls["levels"], "n_labelled_views": prov["n_train_rows"],
+-               "split": which,
++               "frozen": list((cfg.get("init") or {}).get("freeze") or []), "split": which,
+                "tissue_dice": dn.get("tissue", {}).get("dice"), "nuclei_dice": dn.get("nuclei", {}).get("dice"),
+                "nuclei_instance_f1": dn.get("nuclei", {}).get("instances", {}).get("f1_iou50"),
+                "tissue_per_level_dice": dn.get("tissue", {}).get("per_level_dice"),
+@@ -159,7 +165,7 @@ def figure(rows, path):
+     markers = {"scratch": "o", "ssl-mae": "s", "ssl-mae-xscale": "D"}
+     metrics = [("tissue_dice", "Tissue Dice"), ("nuclei_dice", "Nuclei foreground Dice"),
+                ("nuclei_instance_f1", "Nuclei instance F1 (IoU 0.5)")]
+-    sweep = [r for r in rows if not r["label_stains"] and not r["label_levels"]]
++    sweep = _sweep(rows)
+     fig, axes = plt.subplots(1, 3, figsize=(11, 3.6), constrained_layout=True)
+     for ax, (m, title) in zip(axes, metrics):
+         for init in [k for k in colors if any(r["init"] == k for r in sweep)]:
+@@ -195,11 +201,52 @@ def _f(v, nd=3):
+     return "-" if v is None else f"{v:.{nd}f}"
+ 
+ 
++def _split_mean(g, m):
++    return " / ".join(_f(_mean([r[m] for r in g if r["split"] == sp])) for sp in ("heldout_subject", "heldout_slab"))
++
++
++def _group_mean(r, key, names, m):
++    """Unweighted mean over the named groups (stains or levels) of one row's per-group metric."""
++    return _mean([r.get(key, {}).get(n, {}).get(m) for n in names])
++
++
++def _names(kind, v):
++    return ", ".join(v) if kind == "stains" else ",".join(f"L{n}" for n in v)
++
++
++def transfer(rows):
++    """Labels from some stains or levels only: agreement on the held-out groups that had no labels (unseen) and on
++    those that had (seen), mean of the per-group values and of the two held-out splits, next to the runs with all
++    labels on the same groups."""
++    out = []
++    ref = [r for r in _sweep(rows) if r["fraction"] == 1.0 and r["label_seed"] == 0]
++    for kind, key in (("stains", "by_stain"), ("levels", "by_level")):
++        runs = [r for r in rows if r["label_" + kind] and not r.get("frozen")]
++        for labelled in sorted({tuple(str(v) for v in r["label_" + kind]) for r in runs}):
++            g = [r for r in runs if tuple(str(v) for v in r["label_" + kind]) == labelled]
++            names = sorted({n for r in g for n in r.get(key, {})})
++            unseen, seen = [n for n in names if n not in labelled], [n for n in names if n in labelled]
++            head = (f"| labels from | init | tissue Dice, unseen {kind} ({_names(kind, unseen)}) | tissue Dice, seen "
++                    f"({_names(kind, seen)}) | nuclei Dice, unseen | nuclei Dice, seen |")
++            out += ["", head, "|---|---|---|---|---|---|"]
++            for src, sub in ((f"{kind} {_names(kind, labelled)}", g), ("all (reference)", ref)):
++                for init, label in INITS.items():
++                    h = [r for r in sub if r["init"] == init]
++                    if not h:
++                        continue
++                    cells = [_f(_mean([_group_mean(r, key, nm, m) for r in h]))
++                             for m in ("tissue_dice", "nuclei_dice") for nm in (unseen, seen)]
++                    n = int(np.mean([r["n_labelled_views"] for r in h]))
++                    out.append(f"| {src} ({n} views) | {label} | " + " | ".join(cells) + " |")
++    return out
++
++
+ def markdown(rows):
+-    """Markdown tables of the summary: the label-efficiency sweep (mean over label seeds, held-out subject / slab) and
+-    the transfer runs (labels from some stains or levels only), per stain and per level."""
++    """Markdown tables of the summary: the label-efficiency sweep (mean over label seeds, held-out subject / slab),
++    the transfer runs (labels from some stains or levels only) and the frozen-encoder runs."""
+     out = []
+-    sweep = [r for r in rows if not r["label_stains"] and not r["label_levels"]]
++    metrics = ("tissue_dice", "nuclei_dice", "nuclei_instance_f1")
++    sweep = _sweep(rows)
+     if sweep:
+         out += [("| labelled views | init | seeds | tissue Dice | nuclei Dice | nuclei instance F1 | contrast: tissue Dice "
+                  "| scale: tissue fraction diff |"), "|---|---|---|---|---|---|---|---|"]
+@@ -207,27 +254,22 @@ def markdown(rows):
+                                                                                   if k[1] in INITS else 9))
+         for f, init in keys:
+             g = [r for r in sweep if r["fraction"] == f and r["init"] == init]
+-            cells = []
+-            for m in ("tissue_dice", "nuclei_dice", "nuclei_instance_f1", "contrast_tissue_dice",
+-                      "scale_tissue_fraction_diff"):
+-                cells.append(" / ".join(_f(_mean([r[m] for r in g if r["split"] == sp]))
+-                                        for sp in ("heldout_subject", "heldout_slab")))
++            cells = [_split_mean(g, m) for m in (*metrics, "contrast_tissue_dice", "scale_tissue_fraction_diff")]
+             n = int(np.mean([r["n_labelled_views"] for r in g]))
+             out.append(f"| {n} ({f:.0%}) | {INITS.get(init, init)} | {len({r['label_seed'] for r in g})} | "
+                        + " | ".join(cells) + " |")
+-    other = [r for r in rows if r["label_stains"] or r["label_levels"]]
+-    if other:
+-        out += ["", "| labels from | init | split | tissue Dice per stain | nuclei Dice per stain | tissue Dice per level |",
+-                "|---|---|---|---|---|---|"]
+-        for r in sorted(other, key=lambda r: (str(r["label_stains"]), str(r["label_levels"]), r["split"],
+-                                              list(INITS).index(r["init"]) if r["init"] in INITS else 9)):
+-            src = ("stains " + ",".join(r["label_stains"])) if r["label_stains"] else \
+-                ("levels " + ",".join(str(v) for v in r["label_levels"]))
+-            bs, bl = r.get("by_stain", {}), r.get("by_level", {})
+-            out.append(f"| {src} ({r['n_labelled_views']} views) | {INITS.get(r['init'], r['init'])} | {r['split']} | "
+-                       + ", ".join(f"{k} {_f(v['tissue_dice'], 2)}" for k, v in bs.items()) + " | "
+-                       + ", ".join(f"{k} {_f(v['nuclei_dice'], 2)}" for k, v in bs.items() if v["nuclei_dice"] is not None)
+-                       + " | " + ", ".join(f"L{k} {_f(v['tissue_dice'], 2)}" for k, v in bl.items()) + " |")
++    out += transfer(rows)
++    frozen = [r for r in rows if r.get("frozen")]
++    if frozen:
++        out += ["", "| labelled views | init, frozen part | tissue Dice | nuclei Dice | nuclei instance F1 |",
++                "|---|---|---|---|---|"]
++        keys = sorted({(r["fraction"], r["init"], tuple(r["frozen"])) for r in frozen},
++                      key=lambda k: (k[0], list(INITS).index(k[1]) if k[1] in INITS else 9))
++        for f, init, part in keys:
++            g = [r for r in frozen if (r["fraction"], r["init"], tuple(r["frozen"])) == (f, init, part)]
++            n = int(np.mean([r["n_labelled_views"] for r in g]))
++            out.append(f"| {n} ({f:.0%}) | {INITS.get(init, init)}, {'+'.join(part)} frozen | "
++                       + " | ".join(_split_mean(g, m) for m in metrics) + " |")
+     return "\n".join(out)
+ 
+ 

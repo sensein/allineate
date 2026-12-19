@@ -1,0 +1,84 @@
+diff --git a/src/hwseg/train/config.py b/src/hwseg/train/config.py
+index aba277e..cddebd3 100644
+--- a/src/hwseg/train/config.py
++++ b/src/hwseg/train/config.py
+@@ -93,7 +93,8 @@ DEFAULTS: dict = {
+             "proj_dim": 128},
+     # initialise a unet3d body from a checkpoint (an SSL run's or a supervised run's); the task heads start fresh
+     "init": {"checkpoint": "",                # path; its sha256 enters the run identity, the path does not enter the hash
+-             "parts": ["enc", "dec"]},        # enc: encoder stages (+ FiLM); dec: decoder and up-convolutions
++             "parts": ["enc", "dec"],         # enc: encoder stages (+ FiLM); dec: decoder and up-convolutions
++             "freeze": []},                   # parts kept fixed during training (loaded or, without checkpoint, random)
+     "run": {"root": "${HWSEG_WORK}/runs", "name": "run", "id": ""},   # run dir = root/name-<id or config hash[:10]>
+     "tracking": {"wandb": False, "mlflow": False, "project": "hwseg", "gpu_poll_s": 5.0},
+ }
+@@ -239,6 +240,8 @@ def validate(cfg: dict) -> None:
+     ini = cfg["init"]
+     if not ini["parts"] or any(p not in ("enc", "dec") for p in ini["parts"]):
+         raise ConfigError(f"init.parts {ini['parts']}: a non-empty subset of enc, dec")
++    if any(p not in ("enc", "dec") for p in ini["freeze"]) or (ini["freeze"] and m["name"] != "unet3d"):
++        raise ConfigError(f"init.freeze {ini['freeze']}: a subset of enc, dec (unet3d only)")
+     if ini["checkpoint"] and m["name"] != "unet3d":
+         raise ConfigError("init.checkpoint needs model.name unet3d")
+     from ..labels import PseudoLabelPolicy
+@@ -302,8 +305,12 @@ def hashed_view(cfg: dict) -> dict:
+                 del out[sec][k]
+     if "init" in out:                         # whether a body is loaded; which file is part of the run identity
+         out["init"]["checkpoint"] = bool(out["init"]["checkpoint"])
++        if out["init"].get("freeze") == []:   # added after the first #14 runs: left out at its default
++            del out["init"]["freeze"]
+     for sec in OPTIONAL_SECTIONS:
+-        default = dict(DEFAULTS[sec], **({"checkpoint": False} if sec == "init" else {}))
++        default = dict(DEFAULTS[sec])
++        if sec == "init":
++            default = {"checkpoint": False, "parts": default["parts"]}
+         if sec in out and out[sec] == default:
+             del out[sec]
+     return out
+diff --git a/src/hwseg/train/loop.py b/src/hwseg/train/loop.py
+index 1009e89..aaf137e 100644
+--- a/src/hwseg/train/loop.py
++++ b/src/hwseg/train/loop.py
+@@ -386,7 +386,7 @@ def train(cfg: dict, log=print) -> int:
+         torch.distributed.barrier()
+ 
+     ssl_on = bool(cfg["ssl"]["enabled"])                     # self-supervised pretraining (issue #14)
+-    if ssl_on or cfg["init"]["checkpoint"]:
++    if ssl_on or cfg["init"]["checkpoint"] or cfg["init"]["freeze"]:
+         from . import ssl as SSL
+     torch.manual_seed(cfg["seed"] + rank)
+     ds = SSL.build_dataset(cfg) if ssl_on else D.build(cfg, "train")
+@@ -396,6 +396,9 @@ def train(cfg: dict, log=print) -> int:
+     if cfg["init"]["checkpoint"]:                             # pretrained body; a resumed run overwrites it below
+         init_rec = SSL.load_init(net.body if ssl_on else net, cfg["init"]["checkpoint"], cfg["init"]["parts"],
+                                  log if main else (lambda *a: None))
++    if cfg["init"]["freeze"]:
++        n_frozen = SSL.freeze(net.body if ssl_on else net, cfg["init"]["freeze"], log if main else (lambda *a: None))
++        init_rec = {**(init_rec or {}), "frozen": list(cfg["init"]["freeze"]), "n_frozen_params": n_frozen}
+     net = net.to(device)
+     dense = bool(cfg["data"]["dense"])
+     model = torch.nn.parallel.DistributedDataParallel(net, device_ids=[local] if device.type == "cuda" else None) \
+diff --git a/src/hwseg/train/ssl.py b/src/hwseg/train/ssl.py
+index 4bc9e14..98aa687 100644
+--- a/src/hwseg/train/ssl.py
++++ b/src/hwseg/train/ssl.py
+@@ -419,6 +419,19 @@ def load_init(net, path, parts=("enc", "dec"), log=print):
+             "n_params": n, "source_config_hash": st.get("config_hash"), "source_step": st.get("step")}
+ 
+ 
++def freeze(net, parts, log=print):
++    """Keep the parameters of body ``parts`` (``PARTS``) fixed: requires_grad False, so AdamW neither steps nor decays
++    them. Instance-norm statistics are per input, so a frozen part behaves the same in training and evaluation."""
++    prefixes = tuple(p for part in parts for p in PARTS[part])
++    n = 0
++    for k, p in net.named_parameters():
++        if k.startswith(prefixes):
++            p.requires_grad_(False)
++            n += p.numel()
++    log(f"freeze: {n} parameters of {list(parts)} kept fixed")
++    return n
++
++
+ # --------------------------------------------------------------------------------------------- held-out check
+ 
+ 

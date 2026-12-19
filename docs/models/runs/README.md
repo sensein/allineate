@@ -13,6 +13,7 @@ card (`docs/models/cards/unet3d_baseline.md`) cites these files.
 | `eval_reeval.json` | the same run evaluated again by `python -m hwseg.train.reeval` with the code named in its `code_commit` (MCC, PR-AUC with floor and lift, view-level bootstrap intervals, tile consistency) |
 | `onnx.json` | the ONNX export sidecar (sha256, parity, metadata), where the run was exported |
 | `RECORD.json` | sha256 of these copies and of the newest checkpoint |
+| `CODE.json`, `code.patch` | the run's code when its commit is not reachable: patches from a commit on main and the tree ids they must rebuild (`python scripts/run_code.py check <run>`); for the SSL runs the patches are shared in `patches-ssl/`, and `CODE.json` marks what was not recorded (uncommitted changes of `git_dirty` runs, code of files that name no commit) |
 
 Paths read `${REPO}` (a checkout of this repository) and `${HWSEG_WORK}` (the work directory); host and node names
 are dropped. Checkpoints and ONNX files are not in the repository; their sha256 are in `RECORD.json` and `onnx.json`.
@@ -38,3 +39,7 @@ features came from). See [FOV-LABELS.md](../FOV-LABELS.md).
 (`python -m hwseg.train.ssl_report summary docs/models/runs/ssl-ft-* --json docs/models/runs/ssl-summary.json`), and
 the tables of `docs/models/SSL-PRETRAINING.md` are made from these records
 (`python -m hwseg.train.ssl_report tables docs/models/runs/ssl-ft-* --doc docs/models/SSL-PRETRAINING.md --check`).
+Every SSL run has a `CODE.json` (issue #136): the code of its commit is rebuilt from `patches-ssl/` on a commit of
+main (`python scripts/run_code.py check docs/models/runs/ssl-*/`). Five runs ran with uncommitted changes that were
+never saved, and 33 `eval_groups.json` name no commit; `CODE.json` marks both as not recorded
+(docs/models/SSL-PRETRAINING.md, "Code of the runs").
