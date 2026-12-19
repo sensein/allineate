@@ -24,12 +24,12 @@ subjects.forEach((s_) => $('sub').add(new Option(s_, s_)));
 const inSub = (a) => a.stain === $('stain').value && a.sub === $('sub').value;                      // slab numbers repeat across subjects: always select by (subject, stain, sample)
 const sel = () => assets.filter((a) => inSub(a) && a.sample === $('sample').value && (!$('session').value || a.session === $('session').value)).sort((a, b) => a.chunk - b.chunk);
 function fillSubjects() { const have = new Set(assets.filter((a) => a.stain === $('stain').value).map((a) => a.sub)), cur = $('sub').value; [...$('sub').options].forEach((o) => { o.disabled = !have.has(o.value); }); if (!have.has(cur)) $('sub').value = subjects.find((x) => have.has(x)); }
-function fillSamples() { fillSubjects(); const ss = [...new Set(assets.filter(inSub).map((a) => a.sample))].sort((a, b) => +a - +b); $('sample').innerHTML = ''; ss.forEach((v) => $('sample').add(new Option('sample ' + v, v))); fillSessions(); }
+function fillSamples() { fillSubjects(); const ss = [...new Set(assets.filter(inSub).map((a) => a.sample))].sort((a, b) => +a - +b); $('sample').replaceChildren(); ss.forEach((v) => $('sample').add(new Option('sample ' + v, v))); fillSessions(); }
 function fillSessions() {
   const rows = assets.filter((a) => inSub(a) && a.sample === $('sample').value), ss = [...new Set(rows.map((a) => a.session))].sort();
-  $('session').innerHTML = ''; ss.forEach((v) => $('session').add(new Option(`${v.slice(0, 4)}-${v.slice(4, 6)}-${v.slice(6, 8)} (${rows.filter((a) => a.session === v).length} strips)`, v))); fillStrips();
+  $('session').replaceChildren(); ss.forEach((v) => $('session').add(new Option(`${v.slice(0, 4)}-${v.slice(4, 6)}-${v.slice(6, 8)} (${rows.filter((a) => a.session === v).length} strips)`, v))); fillStrips();
 }
-function fillStrips() { $('strip').innerHTML = ''; sel().forEach((a) => $('strip').add(new Option('strip ' + a.chunk, a.zarr))); }
+function fillStrips() { $('strip').replaceChildren(); sel().forEach((a) => $('strip').add(new Option('strip ' + a.chunk, a.zarr))); }
 
 // ---- models: generated from the registry (demo/models/registry.json). Stable models are listed; experimental ones only with the
 // "show experimental models" toggle (and a warning); retired ones never (issue #6, docs/models/STATUS.md).
@@ -40,7 +40,7 @@ let MODELS = [NONE];
 function buildModels() { MODELS = [...(registry ? menuEntries(registry, { experimental: $('showexp').checked }) : []), NONE]; $('expwarn').hidden = !$('showexp').checked; }
 const DIAM = { YO: 10, NN: 16 };                                                  // declared nucleus / soma diameter (um) per stain for the reference models
 function fillModels() {
-  buildModels(); const st = $('stain').value, ok = (m) => !m.stains || m.stains.includes(st); $('model').innerHTML = '';
+  buildModels(); const st = $('stain').value, ok = (m) => !m.stains || m.stains.includes(st); $('model').replaceChildren();
   MODELS.forEach((m) => { const o = new Option(m.label + (ok(m) ? '' : ' (not for this stain)'), m.key); o.disabled = !ok(m); $('model').add(o); });
   $('model').value = (MODELS.find((m) => m.stains && m.stains.includes(st)) || MODELS[0]).key;
   if (!MODELS.find((m) => m.key === $('model').value && ok(m))) $('model').value = '';
@@ -68,12 +68,11 @@ async function open(ngOverride = null) {
   } catch (e) { banner.finish(bt, false, e.message); }
 }
 
-function legend() {
-  const m = MODELS.find((x) => x.key === $('model').value);
-  $('legend').innerHTML = !m || !m.key ? '' : m.key === 'regions' ? '<span style="background:#ffd23c"></span>tissue outline<span style="background:#3cd2ff"></span>cortex / white-matter boundary'
-    : m.key === 'hier_regions' ? '<span style="background:linear-gradient(90deg,#fde725,#5ec962,#3b528b,#6e2896)"></span>depth bands I-VI'
-      + '<span style="background:#d7d7eb"></span>white matter<span style="background:#5ac878"></span>other tissue'
-    : '<span style="background:#ff3cc8"></span>detections';
+function legend() {                                                             // color swatches and their names, built as elements (#74)
+  const m = MODELS.find((x) => x.key === $('model').value), sw = (bg, text) => { const s = document.createElement('span'); s.style.background = bg; return [s, text]; };
+  $('legend').replaceChildren(...(!m || !m.key ? [] : m.key === 'regions' ? [...sw('#ffd23c', 'tissue outline'), ...sw('#3cd2ff', 'cortex / white-matter boundary')]
+    : m.key === 'hier_regions' ? [...sw('linear-gradient(90deg,#fde725,#5ec962,#3b528b,#6e2896)', 'depth bands I-VI'), ...sw('#d7d7eb', 'white matter'), ...sw('#5ac878', 'other tissue')]
+    : sw('#ff3cc8', 'detections')));
 }
 function updateInfo() {
   const h = hook(), rows = [];
@@ -84,7 +83,7 @@ function updateInfo() {
   const pct = (c, k) => (100 * k / sum(c)).toFixed(0);   // hierarchical regions: voxels per label 0 (background) .. 8 (other tissue)
   const hreg = (c) => `tissue ${pct(c, sum(c.slice(1)))}%, white matter ${pct(c, c[7])}%, bands I-VI ${pct(c, sum(c.slice(1, 7)))}%`;
   if (h && h.last) rows.push(['Last run', h.last.hregions ? `${hreg(h.last.counts)} (level ${h.last.level})` : h.last.regions ? `tissue ${h.last.tissuePct.toFixed(0)}%, white matter ${h.last.wmPct.toFixed(0)}% (level ${h.last.level})` : `${h.last.n} detections (${h.last.model}, level ${h.last.level}${h.last.ref ? `, ${h.last.ref.seconds.toFixed(0)} s, ${Object.values(h.last.ref.ep).join('/')}` : ''})`]);
-  $('info').innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
+  $('info').replaceChildren(...rows.flatMap(([k, v]) => { const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = k; dd.textContent = v; return [dt, dd]; }));   // values are text (#74)
 }
 
 // ---- bridge to the hook inside the iframe: status events -> banner, busy flag -> a banner task
@@ -179,7 +178,7 @@ try {                                                                           
 // ---- freehand tracing (issue #21): the controls drive window.__hwNg.trace inside the Neuroglancer frame (demo/trace-ui.js)
 const TRACE_CLS = { tissue: [4, 1, 254, 255], regions: [5, 6, 1, 254, 255], layers: [7, 8, 9, 10, 11, 12, 6, 1, 254, 255] };
 const CLS_NAME = { 1: 'background', 4: 'tissue', 5: 'cortex', 6: 'white matter', 7: 'layer I', 8: 'layer II', 9: 'layer III', 10: 'layer IV', 11: 'layer V', 12: 'layer VI', 254: 'unknown', 255: 'ignore (artefact)' };
-const fillTraceCls = () => { $('trace-cls').innerHTML = ''; TRACE_CLS[$('trace-task').value].forEach((c) => $('trace-cls').add(new Option(`${CLS_NAME[c]} (${c})`, String(c)))); };
+const fillTraceCls = () => { $('trace-cls').replaceChildren(); TRACE_CLS[$('trace-task').value].forEach((c) => $('trace-cls').add(new Option(`${CLS_NAME[c]} (${c})`, String(c)))); };
 fillTraceCls();
 try { $('trace-annotator').value = localStorage.getItem('hw-annotator') || ''; } catch (e) { /* private mode */ }
 const traceOpts = () => ({ on: $('trace-on').checked, task: $('trace-task').value, cls: +$('trace-cls').value, mode: $('trace-mode').value, simplify: +$('trace-simplify').value, smooth: +$('trace-smooth').value, annotator: $('trace-annotator').value.trim() || 'anonymous' });
