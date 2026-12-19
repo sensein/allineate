@@ -73,7 +73,7 @@ tracing module (`trace-ui.js`) gets the same core.
 | `host.ts` | page side: `VolumeHost` answers the worker's claims and requests from volume providers; slab volume | unit, e2e |
 | `segstore.ts` | `SegmentationStore`: segmentations named by their run parameters, kept (LRU) or regenerated from a link | unit, e2e |
 | `protocol.ts`, `router.ts`, `sw.ts` | the service worker: routes each request to the page that owns the volume | unit (fake pages), e2e |
-| `sanitize.ts` | `sanitizeState()`: what of a shared state may load, what needs consent, what is refused; `checkRunParams()`, `parseSlabId()`, `classifySource()`; `sanitizePeerState()` for #24 | unit, e2e |
+| `sanitize.ts` | `sanitizeState()`: what of a shared state may load, what needs consent, what is refused; `checkRunParams()`, `checkSlabId()`, `classifySource()`; `sanitizePeerState()` for #24 | unit, e2e |
 | `runschema.ts` | the run-parameter schema shared by the writers (hook, job runtime #4) and `checkRunParams()`: version, fields per kind, tiling rules, registry fields of exported networks, `runWeights()` (#133) | unit, e2e |
 | `budget.ts` | `RunBudget`: which runs of a link start without asking | unit, e2e |
 
@@ -203,10 +203,14 @@ the pilot's kinds; version 2 adds:
 - `tile: {core, halo, align}` on tiled runs (cells, vessels, reference models, ONNX): exactly those three keys, `align` box
   or lattice, and the halo and core range of the run's backend (`TILE_RULES`): WGSL programs 96-448 voxels with a 32-voxel
   halo (the planner's tile sides minus the halo), reference models at most 128 (vessels, halo 0) or 192 (halo 16), exported
-  networks at most their registry entry's `onnx.tile.core` with exactly its halo;
+  networks exactly their registry entry's `onnx.tile` core and halo (96 and 16 for the 3-D U-Nets; the planner writes
+  nothing else);
 - `kind: 'onnx'` with `model` (a registry entry with backend `onnx`; refused when the page's registry has none), an optional
-  `precision` (one the entry has weights for; default fp32) and `tile`; the level may not be coarser than the entry's input
-  spacing once the volume is known.
+  `precision` (one the entry has weights for; absent: fp32, which is what the runtime regenerates with, whatever the page's
+  `?precision=`) and `tile`; the level may not be coarser than the entry's input spacing once the volume is known. An ONNX
+  run has exactly these fields: `family`, `rec` and `norm` (which the runtime would read: `norm` overrides the input
+  normalization) are refused whatever their value, and so is `src.raw` on any run. The pilot's kinds still tolerate extra
+  small scalars, which old links may carry.
 
 With the registry (`RunContext.registry`, `registryMap()`), the family of a cells or vessels run must be a WGSL-program entry
 of that task, and a reference model an onnxruntime-web or classical-js entry. Unknown nested structures are still refused
@@ -218,7 +222,9 @@ round trip in `packages/annotate/test/project.test.ts` and `tests/test_project.p
 **Automatic regeneration** (`RunBudget`, `packages/core/src/budget.ts`): a page regenerates the segmentation layers of a
 link from their parameters on the first chunk request. Without asking it starts at most 3 runs per page, never one that
 downloads model weights unless this page already loaded them (reference models, and exported networks at the precision
-the run names: `runWeights()`; the prompt names the model, the precision and the size), and redraws a link's traced
+the run names: `runWeights()`; the prompt names the model, the precision, the size, the file's URL as the runtime fetches
+it (`models/weights/` on the site, or the page's `?weights=` base) and, for fp16, the fp32 size it takes instead on a
+device without fp16 support), and redraws a link's traced
 outlines only up to 20 outlines and 8M bounding-box voxels (drawing loads Python). The rest answers 403 and waits: the hook lists it in
 `window.__hwNg.pendingRuns`, the app page asks once per layer (`watchRunConsent`), and "Regenerate segmentations" asks
 for all. Python runs keep their own review. Runs the page computed itself or the person approved always start. A failed
