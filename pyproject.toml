@@ -11,6 +11,10 @@ dependencies = ["numpy", "scipy", "torch", "zarr>=2.18,<3", "fsspec", "aiohttp",
 [project.optional-dependencies]
 dev = ["pytest", "ruff", "matplotlib"]
 
+[dependency-groups]
+# the ONNX export parity test (#12): CI installs this group (uv sync --group onnx) and sets HWSEG_REQUIRE_ONNX=1
+onnx = ["onnx==1.23.2", "onnxruntime==1.32.0", "onnxscript==0.7.2"]
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
