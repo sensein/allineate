@@ -9,10 +9,11 @@ updates:
     groups:
       dev-tools: { patterns: ["*"] }
     ignore:
-      # typescript-eslint 8.75.0 accepts typescript <6.1.0: TypeScript 7 breaks npm ci and the lint. Remove this once a
-      # typescript-eslint release supports it (#41).
+      # The locked typescript-eslint (8.75.0) accepts typescript >=4.8.4 <6.1.0, so hold everything from 6.1.0 on: 6.1.x
+      # would break npm ci and the lint just as TypeScript 7 did in #41. Move this to the new ceiling (or remove it) when
+      # typescript-eslint is bumped; tests/test_ci_dependabot.py checks the two agree.
       - dependency-name: typescript
-        versions: [">=7"]
+        versions: [">=6.1.0"]
       # The engines floor is Node 22 and CI runs Node 22: newer types would let APIs of later Node versions pass the
       # typecheck (#41).
       - dependency-name: "@types/node"
