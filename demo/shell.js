@@ -4,11 +4,15 @@ import { Zarr, Slab } from './zarr.js';
 import { ngState, ngStateVirtual } from './ng-state.js';
 import { banner } from './banner.js';
 import { loadRegistry, menuEntries } from './registry.js';
+import { crossOriginFramed } from './csp.js';
 
 const $ = (id) => document.getElementById(id);
 const assets = await (await fetch('assets.json')).json();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 banner.init(); banner.setStream(() => null);
+// framed by a page of another origin (issue #71): that page can overlay and click this one, so warn, and run no code from a link
+const FRAMED = crossOriginFramed(window);
+if (FRAMED) { document.documentElement.dataset.framed = 'cross-origin'; banner.log('This page is shown inside a page of another site, which can cover and click it: code from links will not run here. Open the link in its own tab.', 'error'); }
 // the stitched slab is served to Neuroglancer as a virtual volume by sw.js; register it before any iframe is created
 let swOk = false;
 try { if ('serviceWorker' in navigator) { await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready; swOk = true; } } catch (e) { banner.log('service worker unavailable: whole slabs fall back to Neuroglancer\'s native multi-source layer (overlaps show as bright bands)', 'error'); }
@@ -208,6 +212,7 @@ setInterval(() => {                                                             
   const h = hook(); if (!h || !h.pendingPy) return;
   for (const p of [...h.pendingPy]) { if (askedPy.has(p.id)) continue; askedPy.add(p.id);
     $('pypanel').open = true; $('pycode').value = p.code; $('pyout').textContent = `This link carries Python code for the layer "${p.name}". It has not been run. Read it above, then approve or ignore.`;
+    if (FRAMED) { $('pyout').textContent = `This link carries Python code for the layer "${p.name}". It will not run while this page is inside a page of another site: open the link in its own tab.`; continue; }
     if (window.confirm(`This link contains Python code that builds the segmentation layer "${p.name}".\n\nIt would run in your browser (it can read the page and fetch from the network). Only run code you trust.\n\n${p.code.slice(0, 1200)}${p.code.length > 1200 ? '\n...' : ''}\n\nRun it?`)) h.approvePy(p.id); }
 }, 1500);
 

@@ -12,6 +12,10 @@
 !scripts/check_remote_code.d.mts
 !scripts/check_site_artifact.mjs
 !scripts/check_site_artifact.d.mts
+!scripts/inject_csp.mjs
+!scripts/inject_csp.d.mts
+!scripts/check_ng_index.mjs
+!scripts/check_ng_index.d.mts
 !eslint.config.js
 !vitest.config.ts
 !tsconfig.json
