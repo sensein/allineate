@@ -40,16 +40,36 @@ base64 string decodes to. `sha256` is unchanged: the hash of the decompressed ch
 Readers turn the document back into the JSON form exactly as it was written. Number literals are kept as written (`26.0`
 stays `26.0`), so the document's `version.content_hash` still verifies in `hwseg.labels`.
 
-Saving without names (the page's "include names" off) sets every provenance `annotator` and every `version` / `history`
-`author` to `anonymous`. Annotators are part of the content the hash covers, so when the document's version held
+### Names
+
+Saving without names (the page's "include names" off) changes exactly these fields:
+
+| Field | Change |
+| --- | --- |
+| `created_by` (manifest) | `null` |
+| every provenance `annotator` | `anonymous` |
+| provenance `params.identity` (display names and the input records' own annotators, written by `hwseg.merge`) | removed (and `params` too, when nothing else is left in it) |
+| provenance `params.exported_annotator` (where earlier merge drafts put the original annotator) | removed |
+| `version.author` and every `history[].author` | `anonymous` |
+
+Everything else stays as written, and the save report lists what may still identify someone (`report.kept`, shown as
+"kept as written"): free text (provenance `notes`, version and history messages), the pseudonymous author ids in the
+label set names of a merged document (`<task>__<id>`), and signing records (provenance `params.key`, `sig`, `log`,
+`head`), which signature checks need. Layer names, the title and code are not label fields and are not changed either.
+`report.names` is true when any field in the table still holds a name.
+
+Annotators are part of the content the hash covers, so when the document's version held
 (`hwseg.labels.verify_version`), the writer records a new version: `number` + 1, `parent` the previous `content_hash`,
 `author` `anonymous`, `date` the save's `created`, and the message "names removed when the project was saved". The previous
 version moves to `history`. The document then still verifies, and the version chain continues. A version that did not hold
 before (edits since the last commit) is left as it was. The browser computes the hash as `hwseg.labels` does: SHA-256 of
 the canonical JSON (sorted keys, one-space indent) without `version` and `history`, numbers as written.
 
-The browser writes one document, `trace`, the tracing module's export. Brush painting (issue #21) will add edits to the
-same document, so project files will carry painted labels without a format change.
+The browser writes the tracing module's export as `trace`. A project it loaded keeps all its label documents: saving it
+again writes every document under its own name, unchanged, and replaces only the one the page shows (`trace`, or else
+the first) with the tracing module's export, under that document's name. The page asks before it leaves a document out
+(issue #128). Brush painting (issue #21) will add edits to the same document, so project files will carry painted labels
+without a format change.
 
 ## `project.json`
 
@@ -87,6 +107,7 @@ same document, so project files will carry painted labels without a format chang
 | `sources` | The DANDI zarr assets the view reads (`zarr` UUID, or `url` / `asset`), with the layers that read them and descriptive fields from `assets.json`. |
 | `model_runs[]` | `layer`: the view layer it backs, or `null` for a run kept for provenance only. `params`: the parameters the viewer's `SegmentationStore` computes the layer from (packages/core), without Python code. `code`: the Python code entry for `kind: "py"` runs, else `null`. `code_stripped: true`: saved without its code. Such a run backs no layer, and its layer was left out of the view. |
 | `labels[]` | `{name, entry}`, with `name` matching `[A-Za-z0-9_-]{1,64}` and `entry` equal to `labels/<name>/document.json`. |
+| label set names | `[A-Za-z0-9_-]{1,64}`: `SET_NAME_MAX` (64) in `hwseg.labels`, `hwseg.project` and project.ts, the limit `hwseg.merge` keeps for `<task>__<author>` names (issue #130). |
 | `editor_code` | The Python panel's code (`code/editor.py`), or `null`. |
 
 A code reference is `{entry: "code/<name>.py", sha256: <64 hex>, bytes: <0..1 MiB>}`. Readers check the hash and that the

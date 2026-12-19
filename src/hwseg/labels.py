@@ -50,6 +50,12 @@ BACKGROUND = 1
 UNKNOWN = 254
 IGNORE = 255
 
+# Label set names: letters, digits, "_" and "-", 1 to SET_NAME_MAX characters. Project files use set names as path
+# segments with this limit; both project readers (hwseg.project and packages/annotate project.ts) and the merge's
+# <task>__<author> names share it (issue #130).
+SET_NAME_MAX = 64
+SET_NAME_RE = re.compile(rf"^[A-Za-z0-9_-]{{1,{SET_NAME_MAX}}}$")
+
 
 class SchemaError(ValueError):
     """Raised when a document or project dict does not follow the label schema."""
@@ -489,8 +495,8 @@ class LabelDocument:
     def add_label_set(self, name: str, task: str, chunks=(32, 128, 128)) -> LabelSet:
         if task not in TASKS:
             raise SchemaError(f"unknown task {task!r}; one of {sorted(TASKS)}")
-        if not re.match(r"^[A-Za-z0-9_-]+$", name):
-            raise SchemaError("label set names: letters, digits, '_' and '-' only")
+        if not SET_NAME_RE.match(name):
+            raise SchemaError(f"label set names: letters, digits, '_' and '-' only, 1 to {SET_NAME_MAX} characters")
         if name in self.label_sets:
             raise SchemaError(f"label set {name!r} exists")
         kind = TASKS[task][0]
@@ -828,8 +834,8 @@ def validate(d: Any) -> list[str]:
     else:
         for name, s in sets.items():
             w = f"label_sets[{name}]"
-            if not re.match(r"^[A-Za-z0-9_-]+$", name):
-                e.append(f"{w}: invalid name")
+            if not SET_NAME_RE.match(name):
+                e.append(f"{w}: invalid name (letters, digits, '_' and '-', 1 to {SET_NAME_MAX} characters)")
             if not isinstance(s, dict) or s.get("task") not in TASKS:
                 e.append(f"{w}.task: one of {sorted(TASKS)} required")
                 continue

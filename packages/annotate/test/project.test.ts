@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { deflateSync } from 'node:zlib';
+import { deflateSync, inflateSync } from 'node:zlib';
 import { decodeParams, splitSegId, volumeIdOf, type LayerSpec, type ViewState } from '@hwseg/core';
 import { describe, expect, it } from 'vitest';
 import {
@@ -22,6 +22,7 @@ import {
   setMember,
   sha256Hex,
   ANONYMIZED_MESSAGE,
+  SET_NAME_MAX,
   shownText,
   type LabelDocJson,
   type ProjectInput,
@@ -189,6 +190,141 @@ describe('project file: build', () => {
     const bad = { ...LABELS, schema_version: '2.0.0' };
     await expect(buildProject(input({ labels: [{ name: 'trace', text: '{"schema": ' }] }))).rejects.toThrow(/invalid JSON/);
     await expect(buildProject(input({ labels: [{ name: 'trace', doc: bad }] }))).rejects.toThrow(/schema_version/);
+  });
+});
+
+// tests/fixtures/project/merged-names.json: hwseg.merge's seeded merge (a copy of tests/fixtures/merge/merged-names.json from
+// the merge, #63): two authors whose records name a person, display names, a merger, a reviewer, two commits.
+const MERGED_TEXT = fs.readFileSync(FIX('merged-names.json'), 'utf8');
+const SEEDS = ['Seeded Original Alpha', 'Seeded Original Beta', 'Seeded Display Alpha', 'Seeded Display Beta', 'Seeded Merger'];
+const MORE_SEEDS = ['Seeded Reviewer', 'Seeded Committer', 'Seeded Saver'];
+/** every entry of a project ZIP as text: JSON as it is stored, chunks inflated */
+async function decodedEntries(bytes: Uint8Array): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  for (const [name, data] of await readZip(bytes))
+    out.set(name, name.includes('/chunks/') ? inflateSync(data).toString('latin1') : new TextDecoder().decode(data));
+  return out;
+}
+
+describe('project file: names left out of a merged document (#129)', () => {
+  it('no seeded name in any decoded entry, a new version that holds, and the report lists what stays', async () => {
+    const labels = [{ name: 'merged', text: MERGED_TEXT }];
+    const named = await writeProject(input({ labels, createdBy: 'Seeded Saver' }));
+    const all = [...(await decodedEntries(named.bytes)).values()].join('\n');
+    expect([...SEEDS, ...MORE_SEEDS].filter((n) => !all.includes(n))).toEqual([]); // the names are there with names on
+    expect(named.report.names).toBe(true);
+    expect(named.report.contains).toContain('names (file author, annotators, display names)');
+
+    const { bytes, report } = await writeProject(input({ labels, createdBy: 'Seeded Saver', includeNames: false }));
+    if (process.env.UPDATE_PROJECT_FIXTURES) fs.writeFileSync(FIX('ts-anon-merged-v1.allineate.zip'), bytes); // test_project.py reads it
+    expect(bytes).toEqual(readBytes('ts-anon-merged-v1.allineate.zip'));
+    const entries = await decodedEntries(bytes);
+    for (const [name, text] of entries)
+      expect(
+        [...SEEDS, ...MORE_SEEDS, 'Seeded'].filter((n) => text.includes(n)),
+        name,
+      ).toEqual([]);
+    expect(report.names).toBe(false);
+    expect(report.kept).toEqual([
+      '"merged": free-text notes (2 provenance records)',
+      '"merged": version messages (2)',
+      '"merged": pseudonymous author ids (2 authors, in label set names)',
+      '"merged": signing keys and signatures (1 provenance record)',
+    ]);
+    expect(report.contains).toContain('no names (file author, annotators, display names)');
+    expect(report.contains.find((c) => c.startsWith('kept as written: '))).toContain('pseudonymous author ids');
+
+    const p = await readProject(bytes);
+    const { doc, text } = p.labels[0]!;
+    const old = (JSON.parse(MERGED_TEXT) as LabelDocJson).version!;
+    expect(await versionHolds(MERGED_TEXT)).toBe(true);
+    expect(await versionHolds(text)).toBe(true); // the derived version's hash is the saved content's (hwseg.labels verify_version)
+    expect(doc.version).toEqual({
+      number: (old.number as number) + 1,
+      content_hash: await labelContentHash(parseJsonText(text)),
+      parent: old.content_hash,
+      author: 'anonymous',
+      date: CREATED,
+      message: ANONYMIZED_MESSAGE,
+    });
+    expect(doc.history!.map((h) => [h.author, h.message])).toEqual([
+      ['anonymous', 'merged'],
+      ['anonymous', 'reviewed'],
+    ]);
+    expect(doc.provenance.filter((r) => r.params && ('identity' in r.params || 'exported_annotator' in r.params))).toEqual([]);
+    expect(new Set(doc.provenance.map((r) => r.annotator))).toEqual(new Set(['anonymous']));
+    expect(doc.provenance.filter((r) => r.notes).map((r) => r.notes)).toEqual(Array(2).fill('second session (free text kept as written)'));
+    expect(doc.provenance.find((r) => r.params?.key)!.params).toMatchObject({ key: 'pub-a1', sig: 'ecdsa-p256-sha256', log: 'log-a1' });
+    // nothing but names changed: same label sets, annotations and provenance otherwise
+    const src = JSON.parse(MERGED_TEXT) as LabelDocJson;
+    const rest = (d: LabelDocJson) => ({
+      ...d,
+      provenance: d.provenance.map(({ annotator, params, ...r }) => {
+        const { identity, ...kept } = params ?? {};
+        void annotator;
+        void identity;
+        return { ...r, ...(Object.keys(kept).length ? { params: kept } : {}) };
+      }),
+      version: 0,
+      history: 0,
+    });
+    expect(rest(doc)).toEqual(rest(src));
+  });
+
+  it('removes the original annotator that earlier merge drafts wrote to params.exported_annotator', async () => {
+    const d = JSON.parse(MERGED_TEXT) as LabelDocJson;
+    for (const r of d.provenance)
+      if (r.params?.identity) r.params = { ...r.params, exported_annotator: (r.params.identity as { annotator: string }).annotator };
+    const { bytes, report } = await writeProject(input({ labels: [{ name: 'merged', doc: d }], includeNames: false }));
+    expect(report.names).toBe(false);
+    expect([...(await decodedEntries(bytes)).values()].join('\n')).not.toContain('Seeded');
+  });
+});
+
+describe('project file: label set names at the shared limit (#130)', () => {
+  /** the fixture with its tissue set under each of `names` */
+  const withSets = (names: string[]): LabelDocJson => {
+    const d = JSON.parse(LABELS_TEXT) as LabelDocJson;
+    const t = d.label_sets.tissue!;
+    delete d.label_sets.tissue;
+    for (const n of names) d.label_sets[n] = t;
+    return d;
+  };
+  const LONGEST = ['tissue__' + 'p'.repeat(55) + 'x', 'tissue__' + 'p'.repeat(55) + 'y']; // the same first 63 characters
+  const OVER = 'tissue__' + 'p'.repeat(57);
+
+  it('takes the longest names (also distinct ones sharing a prefix) both ways; the Python tests read the same file', async () => {
+    expect(SET_NAME_MAX).toBe(64);
+    expect(LONGEST.map((n) => n.length)).toEqual([SET_NAME_MAX, SET_NAME_MAX]);
+    const { bytes } = await writeProject(input({ labels: [{ name: 'trace', doc: withSets(LONGEST) }] }));
+    if (process.env.UPDATE_PROJECT_FIXTURES) fs.writeFileSync(FIX('ts-setnames-v1.allineate.zip'), bytes); // test_project.py reads it
+    expect(bytes).toEqual(readBytes('ts-setnames-v1.allineate.zip'));
+    const sets = (await readProject(bytes)).labels[0]!.doc.label_sets;
+    expect(Object.keys(sets).sort()).toEqual(['cells', 'regions', ...LONGEST].sort());
+    for (const n of LONGEST) expect(sets[n]).toEqual(LABELS.label_sets.tissue);
+  });
+
+  it('refuses one character more in the writer and in the reader', async () => {
+    expect(OVER.length).toBe(SET_NAME_MAX + 1);
+    const why = /label_sets\[tissue__p+\]: invalid name \(letters, digits, _ and -, 1 to 64 characters; this one has 65\)/;
+    await expect(buildProject(input({ labels: [{ name: 'trace', doc: withSets([OVER]) }] }))).rejects.toThrow(why);
+    const good = (await writeProject(input({ labels: [{ name: 'trace', doc: withSets([LONGEST[0]!]) }] }))).bytes;
+    const crafted = await rezip(good, (files) => {
+      const doc = 'labels/trace/document.json';
+      const d = JSON.parse(new TextDecoder().decode(files.get(doc))) as LabelDocJson;
+      const s = d.label_sets[LONGEST[0]!]!;
+      delete d.label_sets[LONGEST[0]!];
+      for (const a of [s.labels, s.prov!])
+        for (const rec of Object.values(a.data) as { file: string }[]) {
+          const file = rec.file.replace(`/chunks/${LONGEST[0]}/`, `/chunks/${OVER}/`);
+          files.set(file, files.get(rec.file)!);
+          files.delete(rec.file);
+          rec.file = file;
+        }
+      d.label_sets[OVER] = s;
+      files.set(doc, new TextEncoder().encode(JSON.stringify(d)));
+    });
+    await expect(readProject(crafted)).rejects.toThrow(why);
   });
 });
 

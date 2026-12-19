@@ -59,7 +59,11 @@ _SEMVER = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-_NAME = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+# label set and label document names: hwseg.labels.SET_NAME_MAX, the limit the TypeScript reader (project.ts SET_NAME_MAX)
+# and the merge's <task>__<author> names share (issue #130)
+SET_NAME_MAX = L.SET_NAME_MAX
+_NAME = L.SET_NAME_RE
+_NAME_RULE = f"letters, digits, '_' and '-', 1 to {SET_NAME_MAX} characters"
 _CODE_ENTRY = re.compile(r"^code/[A-Za-z0-9_-]{1,64}\.py$")
 _CHUNK_KEY = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
 _RUN_REF = re.compile(r"^run:(\d+)$")
@@ -284,7 +288,7 @@ def validate_manifest(m: Any) -> list[str]:
         for i, r in enumerate(labs):
             w = f"labels[{i}]"
             if not (isinstance(r, dict) and isinstance(r.get("name"), str) and _NAME.match(r["name"])):
-                e.append(f"{w}.name: [A-Za-z0-9_-]{{1,64}} required")
+                e.append(f"{w}.name: {_NAME_RULE} required")
                 continue
             if r["name"] in seen:
                 e.append(f"{w}.name: duplicate {r['name']}")
@@ -322,7 +326,7 @@ def _label_doc_errors(d: Any, name: str, form: str) -> list[str]:
     for sname, s in sets.items():
         w = f"{where}.label_sets[{sname}]"
         if not _NAME.match(sname):
-            e.append(f"{w}: invalid name")
+            e.append(f"{w}: invalid name ({_NAME_RULE}; this one has {len(sname)})")
         if not isinstance(s, dict) or s.get("kind") not in ("semantic", "instance"):
             e.append(f"{w}.kind: semantic or instance required")
             continue
@@ -675,7 +679,7 @@ def build(*, labels: dict[str, L.LabelDocument | dict] | None = None, neuroglanc
     refs = []
     for name, doc in (labels or {}).items():
         d = doc.to_dict() if isinstance(doc, L.LabelDocument) else copy.deepcopy(doc)
-        errs = _label_doc_errors(d, name, "inline") if _NAME.match(name) else [f"label document name {name!r}: [A-Za-z0-9_-]{{1,64}} required"]
+        errs = _label_doc_errors(d, name, "inline") if _NAME.match(name) else [f"label document name {name!r}: {_NAME_RULE} required"]
         if errs:
             raise ProjectError(errs)
         for sname, s in d["label_sets"].items():

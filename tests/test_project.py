@@ -237,3 +237,80 @@ def test_cli(capsys):
     assert "run 1: py -> layer 'py: probe'" in capsys.readouterr().out
     assert P.main(["info", str(DATA / "labels-small.json")]) == 1
     assert P.main([]) == 2
+
+
+# ---------------------------------------------------------------- names left out of a merged document (#129)
+
+SEEDS = (b"Seeded Original Alpha", b"Seeded Original Beta", b"Seeded Display Alpha", b"Seeded Display Beta",
+         b"Seeded Merger", b"Seeded Reviewer", b"Seeded Committer", b"Seeded Saver")
+
+
+def test_names_left_out_of_a_merged_document():
+    """hwseg.merge's seeded merge (merged-names.json) saved by the page without names (ts-anon-merged-v1.allineate.zip,
+    written by project.test.ts): no seeded name in any entry, decoded; the identity fields are gone; the new version
+    the save recorded verifies here, and the rest of the document is unchanged."""
+    data = (DATA / "ts-anon-merged-v1.allineate.zip").read_bytes()
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        for i in z.infolist():
+            raw = z.read(i)
+            text = zlib.decompress(raw) if "/chunks/" in i.filename else raw
+            assert [s for s in SEEDS if s in text] == [], i.filename
+            assert b"Seeded" not in text, i.filename
+    src = L.LabelDocument.from_dict(json.loads((DATA / "merged-names.json").read_text()))
+    assert L.verify_version(src) and b"Seeded Display Alpha" in (DATA / "merged-names.json").read_bytes()
+    p = P.read(data)
+    doc = p.labels["merged"]
+    assert p.created_by is None
+    assert L.verify_version(doc)
+    assert doc.version["number"] == src.version["number"] + 1 and doc.version["parent"] == src.version["content_hash"]
+    assert all("identity" not in pr.params and "exported_annotator" not in pr.params for pr in doc.provenance.values())
+    assert {pr.annotator for pr in doc.provenance.values()} == {"anonymous"}
+    d = L.diff(src, doc)  # only the names changed
+    assert not d["annotations"]["changed"] and all(s["status"] == "same" for s in d["label_sets"].values())
+    assert sorted(doc.label_sets) == sorted(src.label_sets)
+
+
+# ---------------------------------------------------------------- label set names at the shared limit (#130)
+
+LONGEST = ["tissue__" + "p" * 55 + "x", "tissue__" + "p" * 55 + "y"]  # 64 characters, the same first 63
+OVER = "tissue__" + "p" * 57
+
+
+def with_sets(names):
+    d = copy.deepcopy(LABELS)
+    t = d["label_sets"].pop("tissue")
+    for n in names:
+        d["label_sets"][n] = copy.deepcopy(t)
+    return d
+
+
+def test_the_set_name_limit_is_shared_with_the_label_schema_and_the_typescript_reader():
+    ts = (pathlib.Path(__file__).resolve().parents[1] / "packages" / "annotate" / "src" / "project.ts").read_text()
+    assert P.SET_NAME_MAX == L.SET_NAME_MAX == int(ts.split("export const SET_NAME_MAX = ")[1].split(";")[0]) == 64
+
+
+def test_set_names_at_the_limit_round_trip_and_one_more_character_is_refused():
+    assert [len(n) for n in LONGEST] == [64, 64] and len(OVER) == 65
+    back = P.read(project_bytes(labels={"trace": with_sets(LONGEST)}))
+    assert sorted(back.labels["trace"].label_sets) == sorted(["cells", "regions", *LONGEST])
+    ts = P.read(DATA / "ts-setnames-v1.allineate.zip")  # the same names, written by the TypeScript writer
+    tissue = L.LabelDocument.from_dict(LABELS).label_sets["tissue"].labels.get()
+    for n in LONGEST:
+        assert np.array_equal(ts.labels["trace"].label_sets[n].labels.get(), tissue)
+    why = r"invalid name \(letters, digits, '_' and '-', 1 to 64 characters; this one has 65\)"
+    with pytest.raises(P.ProjectError, match=why):
+        project_bytes(labels={"trace": with_sets([OVER])})
+
+    def rename(f):
+        doc = "labels/trace/document.json"
+        d = json.loads(f[doc])
+        s = d["label_sets"].pop(LONGEST[0])
+        for a in (s["labels"], s["prov"]):
+            for rec in a["data"].values():
+                new = rec["file"].replace(f"/chunks/{LONGEST[0]}/", f"/chunks/{OVER}/")
+                f[new] = f.pop(rec["file"])
+                rec["file"] = new
+        d["label_sets"][OVER] = s
+        f[doc] = json.dumps(d).encode()
+    with pytest.raises(P.ProjectError, match=why):
+        P.read(rezip(project_bytes(labels={"trace": with_sets(LONGEST[:1])}), rename))

@@ -16,10 +16,14 @@ The format is described in [docs/project/SCHEMA.md](../project/SCHEMA.md). This 
      code: those layers are left out, and the file lists their runs as "saved without code".
    - **include the code in the Python panel** (off by default). Stores what is in the editor. It is never run on load.
    - **include names** (on by default). Stores the annotator name from **Trace regions** as the file's author and in the
-     label provenance. Turn it off and the file says `anonymous`. If the labels carry a version (`hwseg.labels.commit`),
-     the file records a new version for the change, so the version history still checks out.
+     label provenance. Turn it off and the file's author, the annotators, the version authors and the display names a
+     merge recorded are left out (`anonymous`). Free-text notes and version messages, the pseudonymous author ids of a
+     merged document and its signing keys stay as written; the save summary lists them under "kept as written". If the
+     labels carry a version (`hwseg.labels.commit`), the file records a new version for the change, so the version
+     history still checks out. The full list of fields is in [docs/project/SCHEMA.md](../project/SCHEMA.md), "Names".
 3. Click **Save project**. The browser downloads `allineate-project-<date>.allineate.zip`. The sidebar then lists what
-   the file contains: the view, the number of model runs, painted labels and outlines, Python code (layers, editor) and names.
+   the file contains: the view, the number of model runs, painted labels and outlines, Python code (layers, editor),
+   names, and each label document with what happened to it (as loaded, with your changes, left out).
 
 What is saved:
 
@@ -99,8 +103,10 @@ Also not done:
   existing confirmation prompt.
 - The Neuroglancer state is not passed through a full state sanitizer (F4). The loader only checks layer types and
   sources against an allow list and asks about anything else.
-- The page shows one label document. A file with several (for example, one written by a script) loads the one named
-  `trace`, or the first, and says how many it skipped. `hwseg.project` reads all of them.
+- The page shows one label document. A file with several (for example, one written by a script) shows the one named
+  `trace`, or the first, and keeps the others: **Save project** writes all of them under their own names, unchanged,
+  with the shown one as it is now. If you cleared the shown labels, or opened another view after loading, the page asks
+  before it leaves any of them out. `hwseg.project` reads all of them.
 - Brush painting (issue #21) is not built yet. It will add edits to the same label document, so project files will carry
   painted labels without a format change.
 - Saving from the page writes what the page holds. Top-level keys that a newer minor version added are kept by

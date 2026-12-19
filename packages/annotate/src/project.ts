@@ -125,10 +125,10 @@ export interface LabelDocJson {
   doc_id: string;
   volume: { shape: number[]; level?: number; asset?: string; [k: string]: unknown };
   label_sets: Record<string, LabelSetJson>;
-  provenance: { id: number; source: string; annotator?: string; [k: string]: unknown }[];
+  provenance: { id: number; source: string; annotator?: string; params?: Record<string, unknown>; notes?: string; [k: string]: unknown }[];
   annotations: unknown[];
-  version?: { author?: string; [k: string]: unknown } | null;
-  history?: { author?: string; [k: string]: unknown }[];
+  version?: { author?: string; message?: string; [k: string]: unknown } | null;
+  history?: { author?: string; message?: string; [k: string]: unknown }[];
   [k: string]: unknown;
 }
 export interface LabelSetJson {
@@ -172,7 +172,14 @@ export function parseVersion(v: unknown): [number, number, number] | null {
 const DATE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
 const HEX64 = /^[0-9a-f]{64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const NAME = /^[A-Za-z0-9_-]{1,64}$/;
+/**
+ * Longest name of a label set or label document: letters, digits, `_` and `-`, 1 to SET_NAME_MAX characters. Set names
+ * are path segments of chunk entries. hwseg.labels.SET_NAME_MAX is the same limit: the Python reader and writer
+ * (hwseg.project) and the merge, whose `<task>__<author>` names must fit (hwseg.merge, issue #130), use it.
+ */
+export const SET_NAME_MAX = 64;
+const NAME = new RegExp(`^[A-Za-z0-9_-]{1,${SET_NAME_MAX}}$`);
+const NAME_RULE = `letters, digits, _ and -, 1 to ${SET_NAME_MAX} characters`;
 const CODE_ENTRY = /^code\/[A-Za-z0-9_-]{1,64}\.py$/;
 const CHUNK_KEY = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const RUN_REF = /^run:(\d+)$/;
@@ -342,7 +349,7 @@ export function validateManifest(m: unknown): string[] {
     const seen = new Set<string>();
     m.labels.forEach((r, i) => {
       const w = `labels[${i}]`;
-      if (!isObj(r) || typeof r.name !== 'string' || !NAME.test(r.name)) return void e.push(`${w}.name: [A-Za-z0-9_-]{1,64} required`);
+      if (!isObj(r) || typeof r.name !== 'string' || !NAME.test(r.name)) return void e.push(`${w}.name: ${NAME_RULE} required`);
       if (seen.has(r.name)) e.push(`${w}.name: duplicate ${r.name}`);
       seen.add(r.name);
       if (r.entry !== `labels/${r.name}/document.json`) e.push(`${w}.entry: labels/${r.name}/document.json required`);
@@ -377,7 +384,7 @@ export function validateLabelDoc(d: unknown, docName: string, form: 'inline' | '
   if (!isObj(d.label_sets)) return [...e, `${where}.label_sets: an object required`];
   for (const [name, s] of Object.entries(d.label_sets)) {
     const w = `${where}.label_sets[${name}]`;
-    if (!NAME.test(name)) e.push(`${w}: invalid name`);
+    if (!NAME.test(name)) e.push(`${w}: invalid name (${NAME_RULE}; this one has ${name.length})`);
     if (!isObj(s) || (s.kind !== 'semantic' && s.kind !== 'instance')) {
       e.push(`${w}.kind: semantic or instance required`);
       continue;
@@ -459,7 +466,11 @@ export interface ProjectInput {
   title?: string;
   /** keep Python code (default true): without it, Python layers are left out and their runs marked code_stripped */
   includeCode?: boolean;
-  /** keep names (default true): without them, created_by is null and label provenance says annotator "anonymous" */
+  /**
+   * keep names (default true). Without them created_by is null, every label document's annotators and version authors
+   * are "anonymous" and its NAME_PARAMS (merge display names, original annotators) are removed; free text, pseudonymous
+   * author ids and signing records stay, and the report lists them (`kept`). docs/project/SCHEMA.md, "Names".
+   */
   includeNames?: boolean;
   /** DANDI zarr rows (assets.json) to describe the sources with (subject, stain, sample, ...); dandiset added to each */
   assets?: readonly AssetRow[];
@@ -480,8 +491,11 @@ export interface ProjectReport {
   strippedLayers: string[];
   labels: LabelSummary[];
   editorCode: boolean;
+  /** a name is in the file: created_by, or a label document's annotator, version or history author, or NAME_PARAMS key */
   names: boolean;
-  /** plain-language list: "Python code (2 layers)", "names (annotator, author)", ... */
+  /** what may still identify people when names are left out (keptIdentifiers over every label document, per document) */
+  kept: string[];
+  /** plain-language list: "Python code (2 layers)", "names (file author, annotators, display names)", ... */
   contains: string[];
 }
 
@@ -521,12 +535,24 @@ export async function labelContentHash(tree: JsonNode): Promise<string> {
 const ANON = 'anonymous';
 /** The version record when names leave a document (the date is the save's). */
 export const ANONYMIZED_MESSAGE = 'names removed when the project was saved (annotators and authors: anonymous)';
+/**
+ * Provenance `params` keys that hold names (docs/project/SCHEMA.md, "Names"): `identity` holds the display name and the
+ * original annotator that hwseg.merge records for an author layer (issue #129); `exported_annotator` is where earlier
+ * drafts of the merge put the original annotator.
+ */
+export const NAME_PARAMS: readonly string[] = ['identity', 'exported_annotator'];
+/** Provenance `params` keys of signed author logs (hwseg.merge, design #25 8.2): kept, so signatures still verify. */
+export const SIGNING_PARAMS: readonly string[] = ['key', 'sig', 'log', 'head'];
+const MERGE_SEP = '__';
+const CANDIDATE_SET = 'candidate';
 
 /**
- * Names out of a label document (tree): annotators and version authors become "anonymous" (the person chose to leave names
- * out). Annotators are content, so the document's hash changes: when its version held before (hwseg.labels
- * verify_version), a new version records the change (number + 1, parent = the old hash), so it still holds and the version
- * chain (#10) continues. A version that did not hold before (edits since the last commit) is left as it was.
+ * Names out of a label document (tree), for a save without names: every provenance `annotator`, the version author and
+ * the history authors become "anonymous", and the NAME_PARAMS keys leave provenance `params` (a `params` left empty
+ * goes too, as hwseg.labels writes it). What stays is listed by keptIdentifiers. Names are content, so the document's
+ * hash changes: when its version held before (hwseg.labels verify_version), a new version records the change
+ * (number + 1, parent = the old hash), so it still holds and the version chain (#10) continues. A version that did
+ * not hold before (edits since the last commit) is left as it was.
  */
 async function anonymize(tree: JsonNode, date: string): Promise<void> {
   const list = (n: JsonNode | undefined): JsonNode[] => (n?.t === 'arr' ? n.e : []);
@@ -541,7 +567,16 @@ async function anonymize(tree: JsonNode, date: string): Promise<void> {
   const number = member(ver, 'number');
   const held = !!oldHash && number?.t === 'num' && (await labelContentHash(tree)) === oldHash;
   let changed = false;
-  for (const p of list(member(tree, 'provenance'))) changed = anon(p, 'annotator') || changed;
+  for (const p of list(member(tree, 'provenance'))) {
+    changed = anon(p, 'annotator') || changed;
+    const prm = member(p, 'params');
+    if (p.t !== 'obj' || prm?.t !== 'obj') continue;
+    const keep = prm.e.filter(([k]) => !NAME_PARAMS.includes(k));
+    if (keep.length === prm.e.length) continue;
+    changed = true;
+    if (keep.length) prm.e = keep;
+    else p.e = p.e.filter(([k]) => k !== 'params');
+  }
   anon(ver, 'author');
   for (const h of list(member(tree, 'history'))) anon(h, 'author');
   const n = Number(number?.t === 'num' ? number.raw : NaN);
@@ -551,6 +586,42 @@ async function anonymize(tree: JsonNode, date: string): Promise<void> {
   else setMember(tree, 'history', { t: 'arr', e: [ver] });
   const content_hash = await labelContentHash(tree);
   setMember(tree, 'version', toJsonNode({ number: n + 1, content_hash, parent: oldHash, author: ANON, date, message: ANONYMIZED_MESSAGE }));
+}
+
+/** True when a label document holds a name: an annotator, version or history author other than "anonymous", or a NAME_PARAMS key. */
+export function hasNames(doc: LabelDocJson): boolean {
+  const named = (v: unknown) => typeof v === 'string' && v !== '' && v !== ANON;
+  return (
+    (doc.provenance ?? []).some((p) => named(p.annotator) || NAME_PARAMS.some((k) => isObj(p.params) && k in p.params)) ||
+    named(doc.version?.author) ||
+    (doc.history ?? []).some((h) => named(h?.author))
+  );
+}
+
+/**
+ * What still identifies people in a label document after its names are removed (docs/project/SCHEMA.md, "Names"): the
+ * save report lists these, so "no names" never claims more than it does. Free text (provenance `notes`, version and
+ * history messages) is kept as written; pseudonymous author ids (merge label sets `<task>__<id>`) and signing records
+ * (SIGNING_PARAMS) are kept, because attribution and signature checks depend on them.
+ */
+export function keptIdentifiers(doc: LabelDocJson): string[] {
+  const prov = doc.provenance ?? [];
+  const said = (v: unknown) => typeof v === 'string' && v !== '' && v !== ANONYMIZED_MESSAGE;
+  const notes = prov.filter((p) => said(p.notes)).length;
+  const messages = [doc.version, ...(doc.history ?? [])].filter((v) => said(v?.message)).length;
+  const ids = new Set(
+    Object.keys(doc.label_sets ?? {})
+      .map((k) => k.split(MERGE_SEP).slice(1).join(MERGE_SEP))
+      .filter((id) => id && id !== CANDIDATE_SET),
+  );
+  const signed = prov.filter((p) => isObj(p.params) && SIGNING_PARAMS.some((k) => k in p.params!)).length;
+  const out: string[] = [];
+  const s = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+  if (notes) out.push(`free-text notes (${s(notes, 'provenance record')})`);
+  if (messages) out.push(`version messages (${messages})`);
+  if (ids.size) out.push(`pseudonymous author ids (${s(ids.size, 'author')}, in label set names)`);
+  if (signed) out.push(`signing keys and signatures (${s(signed, 'provenance record')})`);
+  return out;
 }
 
 /** Chunk records of a label document tree: (set, array, key, the array node, the record node), in document order. */
@@ -650,6 +721,8 @@ export async function buildProject(
   // label documents: chunks out of the JSON into entries
   const labels: LabelsRef[] = [];
   const summaries: LabelSummary[] = [];
+  const kept: string[] = [];
+  let namedDocs = false;
   for (const item of input.labels ?? []) {
     const name = item.name;
     const text = 'text' in item ? item.text : JSON.stringify(item.doc);
@@ -660,7 +733,7 @@ export async function buildProject(
       throw new ProjectError(`label document ${name}: ${(e as Error).message}`);
     }
     const errs = validateLabelDoc(JSON.parse(text), name, 'inline');
-    if (!NAME.test(name)) errs.unshift(`label document name ${JSON.stringify(name)}: [A-Za-z0-9_-]{1,64} required`);
+    if (!NAME.test(name)) errs.unshift(`label document name ${JSON.stringify(name)}: ${NAME_RULE} required`);
     if (errs.length) throw new ProjectError(errs);
     if (!includeNames) await anonymize(tree, created);
     for (const [set, an, k, a, rec] of chunkRecords(tree)) {
@@ -674,7 +747,10 @@ export async function buildProject(
     const out = stringifyJsonText(tree);
     entries.push({ name: entry, data: enc.encode(out) });
     labels.push({ name, entry });
-    summaries.push(summarizeLabels(name, JSON.parse(out) as LabelDocJson));
+    const saved = JSON.parse(out) as LabelDocJson;
+    summaries.push(summarizeLabels(name, saved));
+    namedDocs = namedDocs || hasNames(saved);
+    for (const k of keptIdentifiers(saved)) kept.push(`"${name}": ${k}`);
   }
   const editor = includeCode && input.editorCode && input.editorCode.trim() ? await addCode(input.editorCode, 'editor') : null;
   const manifest: ProjectManifest = {
@@ -695,7 +771,7 @@ export async function buildProject(
   if (errs.length) throw new ProjectError(errs);
   entries.unshift({ name: PROJECT_MANIFEST, data: enc.encode(JSON.stringify(manifest, null, 1) + '\n') });
   const pythonRuns = runs.filter((r) => r.code).length;
-  const names = !!manifest.created_by || summaries.some((s) => s.annotators.some((a) => a !== 'anonymous'));
+  const names = !!manifest.created_by || namedDocs;
   const contains = [
     'view (position, zoom, layers)',
     ...(runs.length ? [`${runs.length} model run${runs.length > 1 ? 's' : ''} (parameters)`] : []),
@@ -705,13 +781,18 @@ export async function buildProject(
           `Python code (${[pythonRuns ? `${pythonRuns} layer${pythonRuns > 1 ? 's' : ''}` : '', editor ? 'editor' : ''].filter(Boolean).join(', ')})`,
         ]
       : []),
-    ...(names ? ['names (author, annotators)'] : []),
+    ...(names
+      ? ['names (file author, annotators, display names)']
+      : summaries.length
+        ? ['no names (file author, annotators, display names)']
+        : []),
+    ...(!names && kept.length ? [`kept as written: ${kept.join(', ')}`] : []),
     'times',
   ];
   return {
     manifest,
     entries,
-    report: { runs: runs.length, pythonRuns, strippedLayers: stripped, labels: summaries, editorCode: !!editor, names, contains },
+    report: { runs: runs.length, pythonRuns, strippedLayers: stripped, labels: summaries, editorCode: !!editor, names, kept, contains },
   };
 }
 
