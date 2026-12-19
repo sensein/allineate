@@ -12,7 +12,9 @@
 //   model (normalization on the page, the model in the worker) and a class-label vessel model (PARTS=kinds).
 // - a model registry that fails its checks is never used: the menu offers no model, the panel says why, and neither a run by
 //   name nor the Detect button runs anything (the hook no longer falls back to the raw registry.json; PARTS=registry).
-// Env: SITE=<assembled tree>, SHOT_DIR, PORT, GPU=hw (hardware WebGPU; default SwiftShader), PARTS=cancel,continuous,coverage,kinds,
+// - a copied link of a tiled run regenerates on exactly the stored tiles with the same labels; without `tile` it uses the derived
+//   box-aligned tiles (PARTS=replay, with coverage: the hier_vessels coverage run).
+// Env: SITE=<assembled tree>, SHOT_DIR, PORT, GPU=hw (hardware WebGPU; default SwiftShader), PARTS=cancel,continuous,coverage,replay,kinds,
 // COVER=<model>@<um per px>,... (default hier_regions@24,hier_vessels@1.2), DEPTH (planes of the coverage runs, default 1: SwiftShader
 // is slow), CANCEL_MS (default 500).
 import { chromium } from 'playwright';
@@ -22,7 +24,7 @@ import path from 'path';
 import { ngState } from '../ng-state.js';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8451);
-const PARTS = (process.env.PARTS || 'registry,cancel,continuous,coverage,kinds').split(','), CANCEL_MS = +(process.env.CANCEL_MS || 500);
+const PARTS = (process.env.PARTS || 'registry,cancel,continuous,coverage,replay,kinds').split(','), CANCEL_MS = +(process.env.CANCEL_MS || 500);
 const DEPTH = +(process.env.DEPTH || 1);
 const GPU = process.env.GPU === 'hw';
 // runs that must still be computing when the test pans: one plane on SwiftShader, a deep slab of a slower model on a real GPU
@@ -199,7 +201,63 @@ if (PARTS.includes('continuous')) {
   await t.page.close();
 }
 
-// ---- 3. full-view coverage of the stable models on real data
+// Deterministic replay (part 3 with PARTS=replay) (issue #133): the run parameters of a new hier_vessels run carry the tiling it ran on,
+// in the shape of the producer fixture packages/runtime/test/fixtures/run-params/tiled.json; its copied link, opened in a fresh
+// profile, regenerates on exactly those tiles and gives the same labels. Control: the same link without `tile` (a link from before
+// the runtime) regenerates on the derived box-aligned tiles.
+/** the run's segmentation layer: its volume id (without stamp), its parameters and a hash of its labels (once computed) */
+const segOf = (f) => f.evaluate(async () => {
+  const S = window.__hwNg.volumes.store, seg = (window.__hwNg.viewState().layers || []).find((l) => l.type === 'segmentation' && /^hwseg /.test(l.name));
+  if (!seg) return null;
+  const url = String(seg.source.url || seg.source), id = url.split('/virtual/seg/')[1].split('.')[0];
+  const r = S.results.get(id), blocks = r ? await r : null;
+  let h = 0x811c9dc5, n = 0;
+  const mix = (v) => { h = Math.imul(h ^ (v >>> 0), 16777619) >>> 0; };
+  for (const b of blocks || []) { for (const k of ['z0', 'z1', 'y0', 'y1', 'x0', 'x1']) mix(b[k] ?? -1); for (const q of b.lab) { mix(q); if (q) n++; } }
+  return { url, id, P: S.constructor.paramsOf(id), labels: blocks ? { hash: h, labeled: n, blocks: blocks.length } : null };
+});
+async function replay(t) {
+  const fx = JSON.parse(fs.readFileSync(new URL('../../packages/runtime/test/fixtures/run-params/tiled.json', import.meta.url), 'utf8'));
+  const a = await segOf(t.page), L = (await status(t)).last || {};
+  const tile = a && a.P.tile;
+  check('replay: the run stores the tiling it ran on, in the fixture shape (keys and order of tiled.json and of its tile)',
+    !!tile && JSON.stringify(tile) === JSON.stringify(L.tile) && JSON.stringify(Object.keys(a.P)) === JSON.stringify(Object.keys(fx)) &&
+    JSON.stringify(Object.keys(tile)) === JSON.stringify(Object.keys(fx.tile)) && tile.align === 'lattice' && !!a.labels && a.labels.labeled > 0,
+    JSON.stringify({ P: a && a.P, last: L.tile, labels: a && a.labels }));
+  if (!a || !tile) return;
+  const state = await H(t, () => window.__hwNg.viewState());
+  const linkTo = (id) => `${base}/ng/index.html#!` + encodeURIComponent(JSON.stringify(state).split(a.id).join(id));
+  const { tile: _drop, ...legacy } = a.P;
+  const legacyId = await H(t, (Q) => window.__hwNg.volumes.store.constructor.idOf(Q), legacy);
+  for (const [tag, id] of [['copied link', a.id], ['old link without tile (control)', legacyId]]) {
+    const c = await browser.newContext({ viewport: { width: 1100, height: 700 } }), page = await c.newPage(), errs = [];   // a fresh profile
+    page.on('pageerror', (e) => errs.push(`pageerror: ${e.message}`));
+    await page.goto(linkTo(id));
+    let f = null, b = null, rg = null;
+    const t0 = Date.now();
+    while (Date.now() - t0 < 1800000) {
+      f = page.frames().find((x) => /\/ng\/index\.html/.test(x.url())) || page.mainFrame();
+      try {
+        rg = await f.evaluate((id) => window.__hwNg && window.__hwNg.ready ? window.__hwNg.regens.find((r) => r.id === id) || null : null, id);
+        if (rg) { b = await segOf(f); if (b && b.labels) break; }
+      } catch { /* the page reloads once to come under the service worker */ }
+      await sleep(2000);
+    }
+    if (id === a.id) {
+      check(`replay, ${tag}: a fresh profile regenerates on exactly the stored tiles and gets the same labels (${el()})`,
+        !!rg && JSON.stringify(rg.tile) === JSON.stringify(tile) && !rg.replaced && !!b && !!b.labels && b.labels.hash === a.labels.hash &&
+        b.labels.labeled === a.labels.labeled, JSON.stringify({ regen: rg, labels: b && b.labels, run: a.labels }));
+    } else {
+      check(`replay, ${tag}: regenerates on the derived box-aligned tiles of the same size (${el()})`,
+        !!rg && !!rg.tile && rg.tile.align === 'box' && rg.tile.core === tile.core && rg.tile.halo === tile.halo && !!b && !!b.labels && b.labels.labeled > 0,
+        JSON.stringify({ regen: rg, labels: b && b.labels }));
+    }
+    check(`replay, ${tag}: no page errors`, errs.length === 0, errs.slice(0, 3).join(' ; '));
+    await c.close();
+  }
+}
+
+// ---- 3. full-view coverage of the stable models on real data (and, PARTS=replay, the copied link of the hier_vessels run)
 if (PARTS.includes('coverage')) {
   for (const { model, p } of COVER) {
     const t = await open(0.5, 0.5, p, 'coverage ' + model);
@@ -213,6 +271,7 @@ if (PARTS.includes('coverage')) {
       !!(L.model === model && L.covers && c.complete && L.complete), `${s.status} | ${JSON.stringify(c)}`);
     check(`${model}: no page errors`, t.errs.length === 0, t.errs.slice(0, 3).join(' ; '));
     await t.page.screenshot({ path: path.join(OUT, `runtime_coverage_${model}.png`) });
+    if (model === 'hier_vessels' && PARTS.includes('replay')) await replay(t);
     await t.page.close();
   }
 }
