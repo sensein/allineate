@@ -18,3 +18,23 @@ centered on it, nine planes around plane 101.7.
 
 `registry-onnx.json` (one directory up) holds the two exported-network entries of PR #58's `demo/models/registry.json`, with
 the fields run parameters are checked against.
+
+## What this branch cannot check, and the combined end-to-end test must
+
+This branch has neither the job runtime (#51) nor the ONNX backend (#58), so its tests stop at the checks: the three runs
+pass, malformed variants are refused, the ONNX run waits for consent and nothing is fetched. Once #51, #58 and this branch
+are in one tree, an end-to-end test should check, on the strip above:
+
+1. The three files, as layers of a copied link (`index.html#s=`) and of a saved and reloaded project file, load without a
+   refusal; their volume ids are unchanged by the round trip.
+2. Legacy: the job runtime regenerates the run (no `tile` stored before the run, one after it).
+3. Tiled: the regenerated labels equal those of a fresh run of the same view, and the runtime uses the stored tiling
+   (core 337, halo 32, lattice) instead of planning another (`tileOf(R.prep)` equals `P.tile`).
+4. ONNX, before consent: the page asks before any request to the weights location; the volume answers 403 with the reason
+   (fp16 weights of unet3d_tissue, 11.3 MB); dismissing it leaves no weights request.
+5. ONNX, after consent: one request for the fp16 file (size and SHA-256 as in the registry), then labels. A second layer
+   of the same model and precision starts without asking (the backend's completion marks those weights loaded); fp32
+   asks again.
+6. The refusals of section R (`demo/test/state_guard_test.mjs`) hold in the combined tree, plus an ONNX run on a model
+   whose backend is not `onnx` and one at a level coarser than the model takes: refused, nothing computed or fetched.
+7. The runtime's `packages/runtime/test/fixtures/run-params/` files equal these, byte for byte.

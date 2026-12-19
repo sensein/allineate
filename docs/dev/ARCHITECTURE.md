@@ -74,6 +74,7 @@ tracing module (`trace-ui.js`) gets the same core.
 | `segstore.ts` | `SegmentationStore`: segmentations named by their run parameters, kept (LRU) or regenerated from a link | unit, e2e |
 | `protocol.ts`, `router.ts`, `sw.ts` | the service worker: routes each request to the page that owns the volume | unit (fake pages), e2e |
 | `sanitize.ts` | `sanitizeState()`: what of a shared state may load, what needs consent, what is refused; `checkRunParams()`, `parseSlabId()`, `classifySource()`; `sanitizePeerState()` for #24 | unit, e2e |
+| `runschema.ts` | the run-parameter schema shared by the writers (hook, job runtime #4) and `checkRunParams()`: version, fields per kind, tiling rules, registry fields of exported networks, `runWeights()` (#133) | unit, e2e |
 | `budget.ts` | `RunBudget`: which runs of a link start without asking | unit, e2e |
 
 Rules the core keeps:
@@ -194,10 +195,31 @@ Where it runs:
 - **Peers** (#24, not built yet): `sanitizePeerState()` is the entry point, with the same rules as links, and Python
   runs are refused outright (code from a peer never runs).
 
+**Run schema** (`packages/core/src/runschema.ts`, issue #133): the run parameters in `virtual/seg/<id>` follow one versioned
+schema that the writers (the hook, the job runtime of #4, exported networks of #15) and `checkRunParams()` share
+(`RUN_SCHEMA_VERSION` 2; a writer may record it as `v`, and a page refuses a newer one with a clear message). Version 1 is
+the pilot's kinds; version 2 adds:
+
+- `tile: {core, halo, align}` on tiled runs (cells, vessels, reference models, ONNX): exactly those three keys, `align` box
+  or lattice, and the halo and core range of the run's backend (`TILE_RULES`): WGSL programs 96-448 voxels with a 32-voxel
+  halo (the planner's tile sides minus the halo), reference models at most 128 (vessels, halo 0) or 192 (halo 16), exported
+  networks at most their registry entry's `onnx.tile.core` with exactly its halo;
+- `kind: 'onnx'` with `model` (a registry entry with backend `onnx`; refused when the page's registry has none), an optional
+  `precision` (one the entry has weights for; default fp32) and `tile`; the level may not be coarser than the entry's input
+  spacing once the volume is known.
+
+With the registry (`RunContext.registry`, `registryMap()`), the family of a cells or vessels run must be a WGSL-program entry
+of that task, and a reference model an onnxruntime-web or classical-js entry. Unknown nested structures are still refused
+(a tile with another key, a tile on a one-pass kind). Tests: `packages/core/test/runschema.test.ts` (the review's fixture,
+the producers' fixtures in `packages/core/test/fixtures/run-params/` through a copied link, malformed variants), the project
+round trip in `packages/annotate/test/project.test.ts` and `tests/test_project.py`, and section R of
+`demo/test/state_guard_test.mjs`.
+
 **Automatic regeneration** (`RunBudget`, `packages/core/src/budget.ts`): a page regenerates the segmentation layers of a
 link from their parameters on the first chunk request. Without asking it starts at most 3 runs per page, never one that
-downloads reference-model weights (unless this page already ran that model), and redraws a link's traced outlines only up
-to 20 outlines and 8M bounding-box voxels (drawing loads Python). The rest answers 403 and waits: the hook lists it in
+downloads model weights unless this page already loaded them (reference models, and exported networks at the precision
+the run names: `runWeights()`; the prompt names the model, the precision and the size), and redraws a link's traced
+outlines only up to 20 outlines and 8M bounding-box voxels (drawing loads Python). The rest answers 403 and waits: the hook lists it in
 `window.__hwNg.pendingRuns`, the app page asks once per layer (`watchRunConsent`), and "Regenerate segmentations" asks
 for all. Python runs keep their own review. Runs the page computed itself or the person approved always start. A failed
 outline redraw is tried again at most 3 times. Redrawing outlines loads Python first: a link with up to 20 traced
