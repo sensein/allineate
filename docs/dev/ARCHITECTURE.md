@@ -68,10 +68,11 @@ tracing module (`trace-ui.js`) gets the same core.
 | `layers.ts` | layer specs (image, segmentation, annotation) and pure layer-list edits; the image source of a view | unit |
 | `fov.ts` | field of view from position, zoom and panel size (hover probing only as a fallback) | unit, vs the pilot formula |
 | `viewer.ts` | `createViewerCore(viewer)`: `state()`, `layers()`, `setLayers()` / `addLayer()` / `removeLayer()`, `setSelectedAlpha()`, `getFov()`, `onViewSettled()`; for pointer tracking (tracing) `position()`, `dimensionNames()`, `displayDimensionIndices()`, `slicePanelAt()` | unit (fake viewer), e2e |
-| `volumes.ts` | virtual-volume URLs and ids, `info`, chunk paths, label assembly, replies and their validation, cache policy | unit |
+| `volumes.ts` | virtual-volume URLs and ids (with the page token), `info`, chunk paths, label assembly, replies and their validation, cache policy | unit |
 | `host.ts` | page side: `VolumeHost` answers the worker's claims and requests from volume providers; slab volume | unit, e2e |
 | `segstore.ts` | `SegmentationStore`: segmentations named by their run parameters, kept (LRU) or regenerated from a link | unit, e2e |
-| `protocol.ts`, `router.ts`, `sw.ts` | the service worker: routes each request to the page that owns the volume | unit (fake pages), e2e |
+| `protocol.ts`, `router.ts`, `sw.ts` | the service worker: routes each request to the page whose token the URL names | unit (fake pages), e2e |
+| `page-token.ts` | `demo/ng-token.js`: this page's token, and the link in the URL hash pointed at it before Neuroglancer starts | unit (`volumes.ts`), e2e |
 
 Rules the core keeps:
 
@@ -87,33 +88,57 @@ Rules the core keeps:
 - **Continuous mode** uses `onViewSettled(cb, { delayMs: 600 })`: the callback runs once the view (position, zoom, layout,
   the person's own layers) has not changed for 600 ms; writing the app's `hwseg ...` result layers (or the tracing
   module's `trace ...` layers) is not a change.
-- **Each virtual volume is served by the page that owns it.** Neuroglancer fetches `virtual/<slab|seg>/<id>/...` from its
-  chunk worker, so the worker cannot tell which tab asked. It asks the Neuroglancer pages which can serve the volume (holds
-  the result > has it in its layer list and can regenerate it > can compute it from scratch, as any page can for a slab),
-  picks the best (the requesting window, a visible, a focused page break ties) and remembers the owner per volume id with
-  its stamp (a new stamp is claimed again). A page that shows a link's Python layer it may not run yet claims it as
-  *blocked*: it is picked only when no other page can serve the volume, and is never remembered, so once the person
-  approves the code in one tab, that tab computes the volume and serves the others (which never run the code themselves).
-  Painted labels (tracing) are claimed by the exact stamped URL in a page's layers: two tabs painting the same document
-  each serve their own, and a tab that opened a link to an older revision rebuilds it rather than getting the newer
-  labels (another revision of a page's own document ranks lowest, for late requests after the next stroke). The worker
-  sends the claim a page was picked on with each request; a remembered page whose claim has dropped since (result
-  dropped, layer gone, painted on) answers 421 and the pages are asked again. The pilot sent every request to the first Neuroglancer tab, which then recomputed (or, for Python,
-  refused) volumes it did not have. Tabs still running the hook from before the claim protocol (until reloaded after a
-  deploy) never answer claims; after 5 s without an owner the worker sends them the request in the old format, which
-  they answer. A page answers claims at once but serves requests only once it has finished starting (`HostOptions.ready`):
-  Neuroglancer asks for a shared link's volumes before the rest of the hook exists (the pilot failed them with "Cannot
-  access 'openedOnce' before initialization" until #42 added a wait). A page opened directly from a link that was not
-  controlled by the worker when it loaded reloads once, even if the worker claimed it meanwhile (its first requests went
-  to the network).
-- **Errors are responses, never bytes.** A failed request answers 4xx/5xx with the message as text (403: a link carrying
-  Python code waits for approval; 404: unknown volume or chunk; 500: the computation failed; 502: a reply of the wrong
-  size or type; 503: no open page owns the volume, or its page did not finish starting; 504: the owner stopped
+- **Each virtual volume is served by the page that registered it** (issue #73). Every Neuroglancer page picks a random
+  page token when it loads (`demo/ng-token.js`, built from `core/src/page-token.ts`: a classic script that
+  `assemble_pages.sh` puts before Neuroglancer's own) and builds its volume URLs as `virtual/<token>/<slab|seg>/<id>/...`
+  under the site root. Before Neuroglancer reads the URL hash, that script points every virtual volume URL in it at this
+  site and this page's token (`hashWithPageToken`): a shared link made in another tab, on another host or before tokens
+  existed (`virtual/<slab|seg>/...`) then asks for its volumes from the page that opened it, from the first request on;
+  the hook does the same for the restored layer list (`withPageToken`). A layer added to an open view later (a channel
+  from the sidebar, a test volume) takes its source URL from the hook's `volumes.sourceUrl(kind, id)` or
+  `volumes.slabUrl(ids, seams)`: the core's one builder (`volumeSourceUrl`, `slabVolumeId`) with this page's token. Code
+  that reads a volume URL uses the core's `volumeIdOf` (and `parseSlabId`), which reads both forms, with and without a
+  token; `imageSource` reads the stitched slab through it. Neuroglancer fetches from its chunk worker, so
+  the service worker cannot tell which tab asked, and does not need to: each Neuroglancer page tells the worker its own
+  token (`hw-register` when it starts, sent only to a worker whose script is this site's `sw.js`), and the worker binds
+  the token to the sending window (`event.source.id`). Only windows under `<scope>ng/` (this site's Neuroglancer pages)
+  can bind a token, and a token stays with the first window that bound it while that window is open. Claims and requests
+  for a token go to its window only: a token is never sent to another window, and no other window's "mine" counts. A
+  worker that Chrome stopped and restarted has no bindings; it then asks the `<scope>ng/` windows without one for theirs
+  (`hw-who`, which carries no token). The window URL is not the secret (a same-origin page can change its own path with
+  `history.pushState`); the token is, and it leaves the page only to its own worker. If the token's page cannot serve
+  the volume (not in its layers), the request answers 404 at once. The owner is remembered per token, volume id and stamp (a new
+  stamp is claimed again). A link's Python layer waits in the tab that opened it: approving the code there computes it
+  there, and no other tab is asked to run it or serves it. Two tabs painting the same tracing document each serve their
+  own labels, and a tab that opened a link to an older revision rebuilds it. The worker sends the claim a page was picked
+  on with each request; a remembered page whose claim has dropped since (result dropped, layer gone, painted on) answers
+  421 and the page is asked again. The pilot sent every request to the first Neuroglancer tab, which then recomputed
+  (or, for Python, refused) volumes it did not have; between #3 and #73 the worker picked among all pages, so one tab
+  could show what another tab computed or the person approved there. A page answers claims at once but serves requests
+  only once it has finished starting (`HostOptions.ready`): Neuroglancer asks for a shared link's volumes before the rest
+  of the hook exists (the pilot failed them with "Cannot access 'openedOnce' before initialization" until #42 added a
+  wait). A page opened directly from a link that was not controlled by the worker when it loaded reloads once, even if
+  the worker claimed it meanwhile (its first requests went to the network).
+- **The worker answers only its own origin and scope** (`virtualRequestOf`, issue #73). A request is a virtual volume
+  request only when its origin is the worker's and its path is `virtual/...` directly under the worker's scope (the site
+  root); anything else (another origin such as `https://other.example/virtual/...`, or `.../ng/virtual/...`) goes to the
+  network untouched. A URL without a valid page token answers 400 (pages from before #73 are never asked); a token no
+  open page has, 503 after 10 s (60 s while some page does not answer claims). Pages accept the worker's messages only
+  from this site's worker (`HostOptions.workerUrl` against the message's `source.scriptURL`): another service worker of
+  the same origin (another project on a shared host such as `<user>.github.io` can message every window of the origin)
+  gets no claims and no data. The worker gives up on a page after 290 s (Chrome stops a service worker fetch after
+  5 min) and keeps at most 512 requests waiting (503 beyond). Replies carry `x-content-type-options: nosniff`. Tests:
+  `router.test.ts`, `volumes.test.ts`, `host.test.ts`; e2e `demo/test/sw_routing_test.mjs` (two tabs, refused URLs,
+  another origin, messages from another worker of the origin, a hostile window under another `/ng/` path that answers
+  every claim "mine" and forges chunks, a worker restart, a Python link asking only in the tab that opened it).
+- **Errors are responses, never bytes.** A failed request answers 4xx/5xx with the message as text (400: the URL names
+  no page token; 403: a link carrying Python code waits for approval; 404: unknown volume or chunk, or the page that
+  opened the volume cannot serve it; 500: the computation failed; 502: a reply of the wrong size or type; 503: no open
+  page has the URL's token, its page did not finish starting, or too many requests are waiting; 504: the owner stopped
   answering). Chunk sizes are checked against the volume's `info` in the page and again in the worker. The page shows
-  the message in its status line (and the shell banner); a failure the worker saw is sent to the pages that display that
-  volume (that exact URL). A 403 is not reported per chunk: the page asks the person for approval once, and the other
-  pages that show the layer are told, so each asks its own person (421: not this page, used only between the worker and
-  the pages).
+  the message in its status line (and the shell banner); a failure the worker saw (504) is sent to the page that owns
+  the volume, and to no other. A 403 is not reported per chunk: the page asks the person for approval once (421: not
+  this page, used only between the worker and the pages).
 - **Cache policy** (`CACHE_POLICY`): responses are `cache-control: no-store` (a regenerated volume gets a new `.stamp` in
   its URL; Neuroglancer keeps its own chunk cache); errors are never cached; a page keeps the segmentation results of
   every layer in its view, plus its last 5 others, and 4 stitched slabs (least recently used dropped), and regenerates a
@@ -123,10 +148,10 @@ Rules the core keeps:
   under the site root. `SegmentationStore` keeps what this page computed, regenerates the rest through the page's
   `SegBackend` (`geometry`, `compute`, `allowed` for approval of Python code), and fails a run once, not per chunk. Kinds
   the page renders itself (`render`: painted labels of the tracing module, `trace-ui.js`) bypass the kept results. Ids
-  made by the pilot decode unchanged, and its URLs (one directory above the site root on the project site) still work:
-  the worker intercepts every request of the pages it controls, whatever the URL (its scope only decides which pages it
-  controls), and `parseVirtualPath` finds `virtual/<kind>/<id>/...` anywhere in the path. The core builds them under
-  the site root.
+  made by the pilot decode unchanged. Its URLs (one directory above the site root on the project site, without a page
+  token) are no longer answered by the worker as they stand (outside its scope); a link carrying them still works,
+  because the page that opens it points them at this site and its own token. The core builds volume URLs under the
+  site root.
 - **Displayed z plane**: Neuroglancer voxel k spans [k, k+1), so the plane on screen is `floor(z)` at level 0 and
   `floor(z / 2^level)` at coarser levels. Every model run uses it: cell models through `zSlab` (`plan.ts`, floor since the
   pilot), regions, hierarchical regions and Python reads (`ng.read`) in the hook. The pilot rounded for hierarchical
@@ -139,10 +164,12 @@ export. `zarr.js` and `blosc.js` have not moved.
 ## What stays as it is
 
 - **Neuroglancer**: `scripts/build_neuroglancer.sh` builds the pinned commit (`NG_COMMIT`, CI caches `build/ng-dist` by it);
-  `scripts/assemble_pages.sh` copies `demo/` and injects `<script type="module" src="../ng-hook.js">` into `ng/index.html`.
+  `scripts/assemble_pages.sh` copies `demo/` and injects `<script type="module" src="../ng-hook.js">` into `ng/index.html`
+  (and, since #73, `<script src="../ng-token.js">` right after its opening `<head ...>` tag; `scripts/inject_ng_scripts.py`
+  finds the tag with an HTML parser and fails the assembly if there is none).
 - **Service worker**: `demo/sw.js` (generated from `core/src/sw.ts`) is served from the site root and answers
-  `virtual/...` requests (including old shared `virtual/seg/<b64>` links) by asking the Neuroglancer page that owns the
-  volume; scope and URL scheme are unchanged.
+  `virtual/<token>/...` requests by asking the Neuroglancer page with that token; its scope is unchanged. Old shared
+  `virtual/seg/<b64>` links are pointed at the opening page's token when they load (#73).
 - **Deploy**: `scripts/deploy_pages.sh` publishes the assembled tree to `gh-pages`; CI deploys from `main` only after the
   Python, JavaScript (including build check, typecheck, lint, unit tests) and end-to-end jobs pass.
 

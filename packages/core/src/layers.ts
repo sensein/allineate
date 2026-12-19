@@ -1,6 +1,7 @@
 // Layer specifications (the JSON Neuroglancer keeps in `state.layers`) and pure edits of a layer list. The viewer adapter
 // (viewer.ts) applies an edited list without touching the view; nothing here reads or writes the viewer.
 import type { Dimensions } from './view.js';
+import { parseSlabId, volumeIdOf } from './volumes.js';
 
 /** A data source as written in a layer spec: a URL, an object with a URL (and an optional transform), or several. */
 export type SourceObject = { url: string; transform?: Record<string, unknown>; [k: string]: unknown };
@@ -118,9 +119,9 @@ export function inViewerSpace(spec: LayerSpec, dims: Dimensions | undefined): La
   return { ...spec, source: { ...(typeof s === 'object' ? s : {}), url, transform: { outputDimensions: dims } } };
 }
 
-const SEG_ID = /(virtual\/seg\/[A-Za-z0-9_-]+)(\.[a-z0-9]+)?/;
+const SEG_ID = /(virtual\/(?:[0-9a-f]{32}\/)?seg\/[A-Za-z0-9_-]+)(\.[a-z0-9]+)?/;
 /**
- * Give the virtual segmentation layers a fresh source URL (`virtual/seg/<id>.<stamp>`) so Neuroglancer fetches them again;
+ * Give the virtual segmentation layers a fresh source URL (`virtual/<token>/seg/<id>.<stamp>`) so Neuroglancer fetches them again;
  * `only` limits it to one volume id. Returns the new list and how many layers changed.
  */
 export function restampSegSources(
@@ -132,7 +133,7 @@ export function restampSegSources(
   const out = layers.map((l) => {
     if (l.type !== 'segmentation') return l;
     const u = layerSourceUrl(l);
-    if (!u || !/virtual\/seg\//.test(u) || (only && !u.includes(only))) return l;
+    if (!u || volumeIdOf(u)?.which !== 'seg' || (only && !u.includes(only))) return l;
     if (Array.isArray(l.source)) return l; // virtual volumes are single-source layers; leave anything else alone (not counted)
     const nu = u.replace(SEG_ID, '$1.' + stamp);
     n++;
@@ -153,10 +154,14 @@ export interface ImageSource {
 export function imageSource(layers: readonly LayerSpec[] | undefined): ImageSource {
   const L = (layers ?? []).find((l) => l.type === 'image');
   if (!L) throw new Error('no image layer');
+  // our stitched slab, with or without a page token (the core's parser, so both URL forms mean the same here and everywhere)
+  for (const u of sourceUrls([L])) {
+    const v = volumeIdOf(u);
+    const slab = v && v.which === 'slab' ? parseSlabId(v.id) : null;
+    // key order matters: the object is part of the run parameters encoded in segmentation volume ids
+    if (slab) return { ids: slab.ids, virtual: true, seams: slab.seams };
+  }
   const txt = JSON.stringify(L.source);
-  const v = txt.match(/virtual\/slab\/([0-9a-f+-]+)(~s)?/);
-  // key order matters: the object is part of the run parameters encoded in segmentation volume ids
-  if (v) return { ids: (v[1] ?? '').split('+'), virtual: true, seams: !!v[2] };
   const ids = [...new Set([...txt.matchAll(/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f-]{36})/g)].map((m) => m[1] ?? ''))];
   if (!ids.length) throw new Error('image layer is not a DANDI zarr source');
   return { ids, virtual: false, seams: false };

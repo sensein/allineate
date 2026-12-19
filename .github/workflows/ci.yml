@@ -99,6 +99,9 @@ jobs:
       - name: Shared link in a fresh browser profile (requests wait for the hook, Python asks for approval, regeneration; issue #3)
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/fresh_link_test.mjs
+      - name: Virtual volumes routed by page token (two tabs, refused URLs, other origin, messages from another worker; issue #73)
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/sw_routing_test.mjs
       - name: Python demos in Pyodide (YO + NN, coarse and fine zoom)
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}", STAINS: "YO,NN", PS: "150,1.2" }
         run: node demo/test/py_demos_test.mjs
