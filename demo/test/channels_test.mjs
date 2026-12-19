@@ -8,7 +8,9 @@
 // - a model result (segmentation layer) is listed as an overlay with visibility and opacity;
 // - the state round trips through a shared link opened in a fresh browser profile (solo included);
 // - "make model input" swaps the first channel; strip mode uses the same strip of each stain, and its auto window reads the zarr
-//   strip directly; a single-stain view is unchanged.
+//   strip directly; a single-stain view is unchanged;
+// - in two tabs of one browser, a stain added to an open stitched view carries its tab's page token, its chunks over the second
+//   strip come from that tab, and Auto over the second strip reads that strip, also after the service worker is stopped (#134).
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT, DSF (device scale factor of the screenshots, default 1), DOCS=1 (zoomed screenshots for
 // docs/user/CHANNELS.md; on by default with DSF >= 2), MODEL=1 (also run the stable hier_regions model for the overlay screenshot;
 // needs WebGPU, slow on SwiftShader).
@@ -97,7 +99,7 @@ const goToAbs = (t, x, y, scale) => t.frame().evaluate(([x, y, scale]) => {
  * inside the data, the one at the 95th percentile of mean brightness (dense nuclei, not a bright speck); its center in global voxels */
 const grayMatterNN = (t) => t.page.evaluate(async () => {
   const core = window.__shell.hook().core, l = core.layers().find((q) => /^NN /.test(q.name));
-  const url = JSON.stringify(l.source).match(/(http[^"]*virtual\/slab\/[^"]+?)"/)[1], m = (l.source.transform || {}).matrix || [];
+  const url = JSON.stringify(l.source).match(/(http[^"]*virtual\/(?:[0-9a-f]{32}\/)?slab\/[^"]+?)"/)[1], m = (l.source.transform || {}).matrix || [];
   const off = [0, 1, 2].map((i) => Number((m[i] || [])[3] || 0));
   const info = await (await fetch(url + '/info')).json(), r0 = info.scales[0].resolution, sc = info.scales[info.scales.length - 1];
   const [W, H, D] = sc.size, fx = sc.resolution[0] / r0[0], fy = sc.resolution[1] / r0[1], [cx, cy, cz] = sc.chunk_sizes[0];
@@ -128,8 +130,15 @@ const setValue = (loc, v) => loc.evaluate((el, v) => { el.value = String(v); el.
 const setRange = (t, stain, cls, v) => setValue(row(t, stain).locator('.' + cls), v);
 /** shader controls with the channel shader's defaults filled in (Neuroglancer leaves defaults out of its JSON) */
 const DFLT = { color: '#ffffff', fire: false, lo: 4, hi: 9, contrast: 1, brightness: 0, gamma: 1 };
+// sources compared without the page token: each Neuroglancer page puts its own in its volume URLs (issue #73)
+const PAGE_TOKEN_IN_URL = /\/virtual\/[0-9a-f]{32}\//g;
 const view = (l) => ({ name: l.name, tag: String(l.shader || '').split('\n')[0], controls: { ...DFLT, ...(l.shaderControls || {}) },
-  opacity: l.opacity ?? 0.5, blend: l.blend || 'default', visible: l.visible !== false, source: JSON.stringify(l.source) });
+  opacity: l.opacity ?? 0.5, blend: l.blend || 'default', visible: l.visible !== false,
+  source: JSON.stringify(l.source).replace(PAGE_TOKEN_IN_URL, '/virtual/<token>/') });
+/** whether every virtual volume URL of a tab's layers carries that tab's own page token */
+const ownTokens = (t) => t.frame().evaluate(() => {
+  const tok = window.__hwNg.volumes.token, urls = JSON.stringify(window.__hwNg.core.layers()).match(/virtual\/[^"]*?\/(?:slab|seg)\//g) || [];
+  return { tok, n: urls.length, own: urls.every((u) => u === `virtual/${tok}/slab/` || u === `virtual/${tok}/seg/`) }; });
 const shaderProblems = (t) => t.frame().evaluate(() => window.viewer.layerManager.managedLayers.filter((ml) => ml.layer && ml.layer.shaderError)
   .map((ml) => { const e = ml.layer.shaderError.value, p = ml.layer.shaderControlState.parseErrors.value;
     return e || (p && p.length) ? `${ml.name}: ${e ? e.message || JSON.stringify(e) : ''} ${p && p.length ? JSON.stringify(p) : ''}` : null; })
@@ -148,7 +157,7 @@ check('?channels=NN opens two channel layers: YO first (model input), then NN',
 check('both are additive, opacity 1, green and magenta',
   im.every((l) => l.blend === 'additive' && l.opacity === 1) && im[0].shaderControls.color === '#00ff00' && im[1].shaderControls.color === '#ff00ff',
   JSON.stringify(im.map((l) => [l.blend, l.opacity, l.shaderControls.color])));
-const nnIds = JSON.stringify(im[1].source).match(/virtual\/slab\/([0-9a-f+-]+)/)?.[1] || '';
+const nnIds = JSON.stringify(im[1].source).match(/virtual\/(?:[0-9a-f]{32}\/)?slab\/([0-9a-f+-]+)/)?.[1] || '';
 const assets = JSON.parse(fs.readFileSync(path.join(ROOT, 'assets.json'), 'utf8'));
 check('the NN channel is the stitched slab of the NN strips of the same acquisition',
   nnIds && nnIds.split('+').every((id) => {
@@ -315,9 +324,12 @@ const B = await openShell(ctxB, url.replace(/^https?:\/\/[^/]+\//, BASE), 'B');
 await B.page.click('#chanpanel summary');
 await sleep(3000);
 const imB = (await images(B)).map(view), psB = await panelState(B);
+const [okA, okB] = [await ownTokens(A), await ownTokens(B)];
 check('fresh profile: the same channel layers (names, shader, controls, opacity, blending, visibility, sources)',
   JSON.stringify(imB) === JSON.stringify(imA),
   JSON.stringify(imB) === JSON.stringify(imA) ? '' : `${JSON.stringify(imA)} -> ${JSON.stringify(imB)}`);
+check('... each page\'s stitched slabs carry its own page token', okA.own && okB.own && okA.n >= 2 && okB.n >= 2 && okA.tok !== okB.tok,
+  JSON.stringify({ okA, okB }));
 const strip = (s) => JSON.stringify({ ...s, preset: null });
 check('fresh profile: the same channel state in the panel (solo NN, YO visible under it)',
   strip(psB) === strip(psA) && /^NN/.test(psB.solo) && psB.channels[0].visible,
@@ -407,6 +419,136 @@ await C.page.click('#ch-stains input[data-stain="LEC"]');
 await sleep(1500);
 im = await images(C);
 check('unticking LEC removes it', im.length === 1, im.map((l) => l.name).join(' | '));
+
+// ---- 10. a second stain added to an open stitched view in each of two tabs of one browser (one service worker), then the automatic
+// window over the second strip (issue #134; reviews of #52 and #93). In each tab the NN slab is a test volume that the tab serves
+// itself under the slab's real id and geometry, with distinct intensities per strip: strip two at a level of its own per tab, every
+// other strip at one shared level. The chunks Neuroglancer asks for, and the window Auto reads, then show which strip and which tab
+// they came from (the channel's URL needs this tab's token; Auto must read the stitched slab, not fall back to the first strip's
+// zarr). Then again after the service worker is stopped (it forgets which page has which token and asks the pages again).
+{
+  const ctxD = await newCtx();
+  const P = await openShell(ctxD, BASE + 'index.html?sub=MITU01&stain=YO&sample=90', 'P');
+  const Q = await openShell(ctxD, BASE + 'index.html?sub=MITU01&stain=YO&sample=90', 'Q');
+  const yo = assets.find((a) => a.stain === 'YO' && a.sub === 'MITU01' && a.sample === '90');
+  const nnRows = assets.filter((a) => a.stain === 'NN' && a.sub === yo.sub && a.sample === yo.sample && a.session === yo.session)
+    .sort((a, b) => a.chunk - b.chunk).map((a) => a.zarr);
+  // the NN slab as the shell opens it (strip order, levels, where each strip starts in y), and whether seam correction is on
+  const g = await P.page.evaluate(async (ids) => {
+    const { Slab } = await import('./zarr.js'); const z = new Slab(ids); await z.init();
+    return { ids: z.ids, seams: document.getElementById('seams').checked,
+      levels: z.levels.map((L, l) => ({ shape: L.shape, sp: L.sp, start2: L.offs[1][1], end1: L.offs[0][1] + z.members[0].levels[l].shape[1],
+        start3: L.offs[2] ? L.offs[2][1] : L.shape[1] })) };
+  }, nnRows);
+  const OTHER = 150, STRIP2 = { P: 2500, Q: 700 };                              // counts; +0..39 of texture so the histogram has a width
+  const level = (v) => [Math.log(v + 1), Math.log(v + 40)];
+  /** the test NN slab of this tab, registered before NN is added: strip two at `strip2` counts, the other strips at OTHER */
+  const serveNN = (t, strip2) => t.frame().evaluate(([g, strip2, other]) => {
+    const vols = window.__hwNg.volumes, src = vols.slabUrl(g.ids, g.seams), id = src.slice(src.indexOf('/slab/') + 6);
+    const info = { '@type': 'neuroglancer_multiscale_volume', type: 'image', data_type: 'uint16', num_channels: 1,
+      scales: g.levels.map((L, l) => ({ key: String(l), size: [L.shape[2], L.shape[1], L.shape[0]],
+        resolution: [L.sp[2] * 1000, L.sp[1] * 1000, L.sp[0] * 1000],
+        chunk_sizes: [[128, 128, 32]], encoding: 'raw', voxel_offset: [0, 0, 0] })) };
+    window.__nnReq = [];
+    vols.register('slab', id, { info: async () => info, chunk: async (sc, b) => {
+      const l = +sc.key, L = g.levels[l], w = b[1] - b[0], h = b[3] - b[2], out = new Uint16Array(w * h * (b[5] - b[4]));
+      window.__nnReq.push({ l, y: [b[2], b[3]] });
+      for (let i = 0; i < out.length; i++) {
+        const x = b[0] + (i % w), y = b[2] + (Math.floor(i / w) % h);
+        out[i] = (y >= L.start2 && y < L.start3 ? strip2 : other) + ((x * 31 + y * 17) % 40);
+      }
+      return out;
+    } });
+    return { id, src, token: vols.token };
+  }, [g, strip2, OTHER]);
+  /** the NN channel of a tab: its source URL, the offset of its grid (stitched slab on YO's grid), and what the panel reads it as */
+  const nnChannel = (t) => t.page.evaluate(async () => {
+    const { channelVolume } = await import('./channels.js'), l = window.__shell.hook().core.layers().find((x) => /^NN /.test(x.name));
+    if (!l) return null;
+    const m = (l.source.transform || {}).matrix || [];
+    return { url: typeof l.source === 'string' ? l.source : l.source.url, offset: [0, 1, 2].map((i) => Number((m[i] || [])[3] || 0)),
+      volume: channelVolume(l) };
+  });
+  /** center the view on strip two of the NN slab (where no other strip overlaps it), zoomed in so the field of view stays inside it */
+  const toStripTwo = async (t, off, dx = 0) => {
+    const L0 = g.levels[0], yc = (L0.end1 + L0.start3) / 2 + off[1], xc = L0.shape[2] / 2 + off[0] + dx;
+    const ph = await t.frame().evaluate(() => document.querySelector('.neuroglancer-rendered-data-panel').getBoundingClientRect().height);
+    await goToAbs(t, xc, yc, Math.max(0.5, Math.min(4, (0.5 * (L0.start3 - L0.end1)) / ph)));
+    await sleep(1500);
+    const fov = await t.frame().evaluate(async () => {
+      const c = window.__hwNg.core, f = await c.getFov(), i = c.dimensionNames().indexOf('y'); return [f.tl[i], f.br[i]]; });
+    return { fov: fov.map((v) => v - off[1]), inside: fov[0] - off[1] >= L0.end1 && fov[1] - off[1] <= L0.start3 };
+  };
+  /** chunk requests Neuroglancer made since `from` that lie in strip two only (at their level), and how many there were */
+  const loads = (t, from) => t.frame().evaluate(([from, levels]) => {
+    const r = window.__nnReq.slice(from);
+    return { n: r.length, strip2: r.filter((q) => q.y[0] >= levels[q.l].end1 && q.y[1] <= levels[q.l].start3).length,
+      others: r.filter((q) => q.y[1] <= levels[q.l].start2 || q.y[0] >= levels[q.l].start3).length };
+  }, [from, g.levels]);
+  const nreq = (t) => t.frame().evaluate(() => window.__nnReq.length);
+  /** reset NN's window, run Auto, and return the window it set and the status line */
+  const autoNN = async (t) => {
+    await setRange(t, 'NN', 'ch-lo', 4); await setRange(t, 'NN', 'ch-hi', 9); await sleep(500);
+    await t.page.evaluate(() => { document.getElementById('ch-status').textContent = ''; });
+    await row(t, 'NN').locator('.ch-auto').click();
+    await t.page.waitForFunction(autoDone, null, { timeout: 120000 }).catch(() => {});
+    const c = { ...DFLT, ...(await images(t)).find((l) => /^NN /.test(l.name)).shaderControls };
+    return { lo: c.lo, hi: c.hi, msg: await t.page.textContent('#ch-status') };
+  };
+  const res = {};
+  for (const [tag, t] of [['P', P], ['Q', Q]]) {
+    await t.page.bringToFront();
+    const reg = await serveNN(t, STRIP2[tag]);
+    await t.page.click('#chanpanel summary');
+    await t.page.waitForSelector('#ch-stains input[data-stain="NN"]', { timeout: 60000 });
+    await t.page.click('#ch-stains input[data-stain="NN"]');
+    await t.page.waitForFunction(() => window.__shell.hook().core.layers().filter((l) => l.type === 'image').length === 2, null, { timeout: 180000 })
+      .catch(() => {});
+    const ch = await nnChannel(t);
+    await settle(t, 90000);                                                      // the zoomed-out view's chunks first (all strips)
+    const n0 = await nreq(t), pos = ch ? await toStripTwo(t, ch.offset) : null;
+    await settle(t, 90000);
+    const ld = await loads(t, n0), w = await autoNN(t);
+    res[tag] = { reg, ch, pos, ld, w };
+  }
+  const inLevel = (w, v) => w.lo >= level(v)[0] - 0.1 && w.lo <= level(v)[1] + 0.1;
+  for (const tag of ['P', 'Q']) {
+    const { reg, ch, pos, ld } = res[tag], other = tag === 'P' ? res.Q.reg : res.P.reg;
+    check(`tab ${tag}: NN added after startup is the stitched slab with this tab's token (the hook's builder) and its stitched offset`,
+      !!ch && ch.url === reg.src && reg.src.includes(`/virtual/${reg.token}/slab/`) && reg.token !== other.token
+        && ch.volume && ch.volume.kind === 'virtual' && ch.volume.url === reg.src.replace('precomputed://', '')
+        && JSON.stringify(ch.volume.offset) === JSON.stringify(ch.offset),
+      JSON.stringify({ ch, src: reg.src }));
+    check(`tab ${tag}: the loaded channel comes from strip two: Neuroglancer's chunks for the view over strip two were served by this tab`,
+      !!pos && pos.inside && ld.n > 0 && ld.strip2 > 0 && ld.others === 0, JSON.stringify({ pos, ld }));
+  }
+  check('Auto over strip two reads strip two of each tab\'s own slab (distinct levels per strip and per tab), not the first strip',
+    inLevel(res.P.w, STRIP2.P) && inLevel(res.Q.w, STRIP2.Q) && !inLevel(res.P.w, OTHER) && !inLevel(res.Q.w, OTHER),
+    JSON.stringify({ P: res.P.w, Q: res.Q.w, expect: { P: level(STRIP2.P), Q: level(STRIP2.Q), other: level(OTHER) } }));
+  // the worker stopped: the pages tell it their tokens again; new chunks (the view moved along strip two) and Auto come from the same tab
+  let again = null;
+  try {
+    const cdp = await ctxD.newCDPSession(P.page);
+    await cdp.send('ServiceWorker.enable'); await cdp.send('ServiceWorker.stopAllWorkers'); await sleep(1500);
+    again = {};
+    for (const [tag, t] of [['P', P], ['Q', Q]]) {
+      await t.page.bringToFront();
+      const n0 = await nreq(t), pos = await toStripTwo(t, res[tag].ch.offset, 300);
+      await settle(t, 90000);
+      again[tag] = { pos, ld: await loads(t, n0), w: await autoNN(t), stats: await t.frame().evaluate((id) => {
+        const s = window.__hwNg.volumes.host.stats.get('slab:' + id); return s ? { requests: s.requests, errors: s.errors } : null; }, res[tag].reg.id) };
+    }
+  } catch (e) { again = { error: String(e.message || e) }; }
+  check('after a worker restart: each tab\'s new chunks over strip two come from that tab, and Auto gives the same window',
+    !again.error && ['P', 'Q'].every((tag) => { const a = again[tag], b = res[tag].w;
+      return a.pos.inside && a.ld.n > 0 && a.ld.others === 0 && Math.abs(a.w.lo - b.lo) < 0.02 && Math.abs(a.w.hi - b.hi) < 0.02
+        && a.stats && a.stats.errors === 0; }),
+    JSON.stringify(again));
+  const errsD = [...P.errs, ...Q.errs].filter((e) => !/WebGPU|webgpu|GPUAdapter/.test(e));
+  check('no page errors in the two tabs', errsD.length === 0, errsD.slice(0, 3).join(' ; '));
+  await P.page.screenshot({ path: shot('channels_two_tabs_strip2.png') });
+  await ctxD.close();
+}
 
 const errs = [...A.errs, ...C.errs].filter((e) => !/WebGPU|webgpu|GPUAdapter/.test(e));
 check('no page errors', errs.length === 0, errs.slice(0, 3).join(' ; '));
