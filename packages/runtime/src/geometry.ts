@@ -3,7 +3,7 @@
 // Both reuse the pilot's planner (plan.ts) so levels, boxes, z slabs and tile sides stay what the acceptance gates checked.
 import { scaledModel } from '@legacy/route.js';
 import type { JobDescription, JobSource, RegistryEntryLike, SegParams, TileSpec } from './job.js';
-import { checkSpec, type OnnxSpec } from './onnx.js';
+import { checkSpec, pickFile, type OnnxFile, type OnnxSpec } from './onnx.js';
 import { DEFAULT_LIMITS } from './runner.js';
 import {
   HAL,
@@ -52,6 +52,8 @@ export interface PlanJobInput extends Omit<PlanInput, 'key' | 'M' | 'prog' | 'pr
   /** reference-model card (nd/nd-seg.js REF entry) */
   M?: RefModel | null;
   src: JobSource;
+  /** exported networks: the weights' precision asked for (?precision=; absent: fp32), stored in the run parameters */
+  precision?: string;
 }
 
 /**
@@ -95,7 +97,8 @@ export function onnxLevel(levels: readonly Level[], umPerVoxel: number): number 
  */
 export function planOnnx(entry: RegistryEntryLike, input: PlanJobInput): JobPlan {
   const spec: OnnxSpec = checkSpec(entry.onnx, entry.id);
-  const { levels, view, lz = 0, fovW, off = [0, 0, 0], nz = 9, src } = input;
+  const { levels, view, lz = 0, fovW, off = [0, 0, 0], nz = 9, src, precision } = input;
+  if (precision !== undefined) pickFile(entry.files as OnnxFile[] | undefined, precision); // RangeError: the entry has no such weights
   const needs: JobNeeds = { exposure: false, norm: false };
   const pad = (r: readonly number[]): [number, number] => {
     const m = 0.15 * (r[1]! - r[0]!);
@@ -117,7 +120,20 @@ export function planOnnx(entry: RegistryEntryLike, input: PlanJobInput): JobPlan
   const tiles = Math.ceil((box[1] - box[0]) / core) * Math.ceil((box[3] - box[2]) / core);
   const used = Math.min(tiles, DEFAULT_LIMITS.maxTiles);
   const plan: PlanResult = { accepted: true, umPerPx, level, box, core, tiles, used, covers: used === tiles, ...z };
-  const params: SegParams = { kind: 'onnx', model: entry.id, level, box, zA: z.zA, zB: z.zB, zA2: z.zA2, zB2: z.zB2, src };
+  // the run parameters of an exported network (the shared run schema, issue #133): `precision` only when one was asked for;
+  // the tiling (`tile`) is added after the run, like every tiled run (tileOf)
+  const params: SegParams = {
+    kind: 'onnx',
+    model: entry.id,
+    level,
+    box,
+    zA: z.zA,
+    zB: z.zB,
+    zA2: z.zA2,
+    zB2: z.zB2,
+    src,
+    ...(precision !== undefined ? { precision } : {}),
+  };
   return { plan, params, needs };
 }
 
