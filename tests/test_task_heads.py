@@ -544,6 +544,20 @@ def test_run_code_rebuilds_a_commit_that_was_rebased_away(tmp_path, monkeypatch)
     assert rc.check(rec, cwd=repo) == ["code.patch (sha256 differs from CODE.json)"]
 
 
+def test_ci_rebuilds_every_recorded_run_from_full_history():
+    """The pytest job checks out a shallow clone, so the full check of the records above skips there. A separate CI
+    job (review of PR #60) checks out the whole history and runs scripts/run_code.py check on every record with a
+    CODE.json: the task-head runs and the SSL runs."""
+    import yaml
+    job = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["run-code"]
+    co = [st for st in job["steps"] if str(st.get("uses", "")).startswith("actions/checkout@")]
+    assert len(co) == 1 and co[0]["with"]["fetch-depth"] == 0 and co[0]["with"]["persist-credentials"] is False
+    (run,) = [st["run"] for st in job["steps"] if "run" in st]
+    assert "docs/models/runs/*/CODE.json" in run and "scripts/run_code.py check" in run
+    assert {"unet3d-tasks-a100", "unet3d-tasks-rtx-12k", "ssl-mae-v1"} <= {
+        p.parent.name for p in (ROOT / "docs/models/runs").glob("*/CODE.json")}
+
+
 @pytest.mark.parametrize("run", ["unet3d-tasks-a100", "unet3d-tasks-rtx-12k"])
 def test_recorded_runs_carry_their_code(run):
     """The two recorded runs' commits were rebased away: their code is a commit on main plus code.patch, checked by

@@ -5,7 +5,10 @@ run and the model is not offered in the viewer. The gates need the browser path 
 entry; until then this hand-written card holds what that entry needs. Nothing here is marked stable.
 
 There are no human labels. Every number below is agreement with rule-made weak labels (consistency with the rule) or
-self-consistency. **None of it is accuracy** (docs/labels/DECISION-pseudo-labels.md).
+self-consistency. **None of it is accuracy** (docs/labels/DECISION-pseudo-labels.md). The held-out numbers are
+exploratory agreement with the rules, not a confirmatory estimate (split hygiene). Two of the four heads fail even
+against their own rules: the sulcus-or-hole class is almost never predicted, and depth is no better than a constant
+0.5 at most levels (failure cases 1 and 2). The card works toward #17 but does not close it.
 
 The model is the #12 baseline (`docs/models/cards/unet3d_baseline.md`: architecture, input, normalization,
 augmentation, export) with four more dense output heads. Cells are #12's `nuclei` head, unchanged and not covered
@@ -59,7 +62,13 @@ that follows the gyri is darker than the core in all three stains. In the one co
 against 5.83 in its white matter; LEC: 5.80 against 6.77 in NN's), so this contrast is not the stain's target
 (autofluorescence or scattering, probably). The bank's heuristic strata assume the opposite (brighter = cortex):
 222 of the 266 bank views in the `cortex` stratum of these 22 slabs lie in context white matter (issue #80). The
-`cls` head inherits those strata unchanged.
+maintainer's follow-up counts on #80 point the same way: of the evaluable bank centers, 31 of 32 `cortex` centers and
+21 of 24 `white_matter` centers fall in the opposite class under the comparison rule, which is itself a weak label.
+The `cls` head inherits those strata unchanged. The strata are **not** swapped here, and must not be swapped
+globally, because a swap would also relabel tears, rims and other artifacts. Under #80 the bank needs an audit first:
+a blinded sample across stains and scales (the ~80 um bank level and the ~40 um level of these rules), with room
+for unclassified regions near tears and rims. Then the corrected bank needs a new version, with the affected strata
+and view-class results recomputed. Until then, nothing should be resampled or weighted by these strata.
 
 ## Split hygiene: which held-out data the rules saw
 
@@ -81,9 +90,19 @@ Held-out material that was viewed: contact sheets of MITU01 156 NN and SChmi53 Y
 4), the high-pass comparisons above, images of MITU01 156 NN and LEC, MITU01 156's co-channel means, SChmi53 LEC 19
 views in the early vessel sweep, and the bank-strata count (222 of 266), which pools all splits.
 
-**What is a clean held-out estimate.** The held-out targets are the ones the train-only checks give (no target
-changed), and no held-out view was used in training. So the tables measure agreement with rules that the train
-split supports on acquisitions the model never saw.
+**What the train-only checks show: exploratory agreement, not confirmation.** The checks give the same held-out
+targets from the train acquisitions alone (no target changed), and no held-out view was used in training. That shows
+the rules are consistent with the train split. It does not make the held-out numbers confirmatory: held-out images
+were looked at while the rules were developed (table above), and repeating the checks on training data cannot undo
+that influence. The tables are exploratory agreement with the rules, on acquisitions the model did not train on.
+
+**What a confirmatory estimate needs.** (1) The rules and the model choices (schedule, loss weights, gates,
+thresholds) frozen before any untouched data is opened, chosen with donor- or acquisition-grouped folds inside the
+training split (#122). (2) The prespecified seeds (#124), run once on untouched material: acquisitions that nobody
+looked at while the rules were developed. (3) Donor and slab support reported with every number: how many
+independent donors and slabs each cell rests on, and intervals over them. Today each value rests on one slab
+(`heldout_slab`) or one donor (`heldout_subject`). (4) For any claim about tissue accuracy, as opposed to agreement
+with a rule, independently adjudicated human labels (#25).
 
 **What is not.** (1) The checks were run after the held-out maps had been seen, and the high-pass decision rule was
 written knowing that the high-pass had been dropped; it is a consistency check, not a blind choice. (2) The
@@ -217,8 +236,9 @@ The `cls` head's balanced accuracy is 0.388 / 0.279 (chance 0.143; #12: 0.333-0.
    strip seams are visible at levels 5-6 and are not modeled. A per-plane high-pass (4-6 mm) before the split was
    tried because of the NN slab; decided on the train acquisitions alone, it fragments white matter and lowers the
    pial cortex fraction, so it is not used (split hygiene).
-5. **The bank's strata name cortex and white matter the other way round** (Training data and labels; issue #80). The
-   `cls` head and any analysis by stratum inherit this.
+5. **The bank's strata name cortex and white matter the other way round** (Training data and labels; issue #80:
+   31 of 32 cortex and 21 of 24 white-matter centers fall in the opposite class). The `cls` head and any analysis by
+   stratum inherit this. The fix is an audited, versioned bank under #80, not a global swap.
 6. **Vessels on LEC** ([figure](figs/unet3d_tasks/vessels-heldout_slab.png)): the held-out splits have only LEC, where
    the rule marks 0.1-0.6% of tissue: thin bright vessels at levels 0-3, while larger vessels that show as dark
    lumens at levels 2-4 are not detected (the rule looks for bright tubes only), and light-sheet stripes give
@@ -280,8 +300,12 @@ CC-BY-4.0. The weights' license and hosting are for the maintainers to decide.
 - **Regions: one global threshold per slab.** Slab-scale illumination gradients move the cortex/white-matter split
   (see failure cases). A per-plane high-pass before the split, decided on the train acquisitions alone, fragments
   white matter and lowers the pial cortex fraction, so it is not used.
-- **Held-out estimates are not blind.** Held-out maps were seen while the rules were written; the train-only checks
-  give the same targets (split hygiene). No validation split, one seed per run, no confidence intervals.
+- **Held-out estimates are exploratory.** Held-out maps were seen while the rules were written. The train-only checks
+  give the same targets, which shows agreement with the rules, not confirmation (split hygiene). No validation
+  split, one seed per run, no confidence intervals. A confirmatory estimate needs #122, #124 and untouched material,
+  and accuracy needs adjudicated labels (#25).
+- **Bank strata.** The `cls` head trains on bank strata that disagree with the slab context (#80). Audit and version
+  the bank before using the strata for resampling.
 - **Depth is geometric.** Equidistant depth from the pia and the white matter at 40 um; not cytoarchitectonic layers.
   Cut faces through cortex count as pia.
 - **Gates not run.** Coverage, detects-something, empty views, intensity, levels and time (#6) and the browser path
