@@ -45,14 +45,31 @@ like the code and the view it contains.
 - the labels: the label sets with their chunks, and the outlines with their positions in the volume;
 - for your labels, the **annotator name** typed in the tracing panel and the **export time**;
 - for labels loaded from a file, the provenance that came with them (the names and times recorded by whoever made them);
-- version history authors, if the document has any.
+- version history authors, if the document has any;
+- every name that stays in the file if you omit yours, with the field it is in (see below).
 
-Then choose **Export as "your name"**, **Export as anonymous** (your labels are recorded with the annotator `anonymous`) or
-**Cancel**. Provenance of loaded labels is kept as it was. The file name carries the export time as well.
+Then choose **Export as "your name"**, **Omit my current name** or **Cancel**. The file name carries the export time as well.
 
-The annotator name is kept for this browser tab only. It is no longer stored in the browser's `localStorage`, which other
-sites on the same web origin can read until allineate has an origin of its own (security review M2, issue #68). A name
-stored there by an earlier version is moved into the tab's session the next time you open the page.
+**Omit my current name** writes `anonymous` instead of the name typed in the tracing panel, in the records this export adds
+(your labels), and changes nothing else. It is not an anonymous or de-identified export. Records that came with labels
+loaded from a file pass through untouched, with every name in them. The notice lists each name still in the file, read from
+the very file **Omit my current name** writes, with its field. The fields are those a project saved without names changes
+([../project/SCHEMA.md](../project/SCHEMA.md), "Names"):
+
+- `provenance[].annotator`: who made each loaded record (for a merged record, the author's pseudonymous id);
+- `provenance[].params.identity.display_name` and `.annotator`: the display name and the original annotator that a merge
+  (`hwseg.merge`, issue #63) records;
+- `provenance[].params.exported_annotator`: where earlier merge drafts put the original annotator;
+- `version.author` and `history[].author`: the authors of the document's versions;
+- and, as free text that can hold a name, `provenance[].notes`.
+
+It also says what else is kept as written: version messages, the pseudonymous author ids in merged label set names
+(`<task>__<id>`), and signing records.
+
+For example: you load a file by Alice that holds a merged record, trace as Bob, and omit your name. The file then has
+`anonymous` for your records, and still names Alice, her author id, her display name and her original annotator name. An
+export that removes every name (a separate file, with imported records marked explicitly) is not built yet: issues #121
+and #129.
 
 ## A project file
 
