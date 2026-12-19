@@ -20,6 +20,7 @@ const MODULES = {
   'packages/core/src/index.ts': 'demo/core.js',
   'packages/core/src/sw.ts': 'demo/sw.js',
   'packages/core/src/page-token.ts': { out: 'demo/ng-token.js', format: 'iife' },
+  'packages/app/src/channels.ts': 'demo/channels.js',
 };
 
 const DEMO = path.join(ROOT, 'demo');

@@ -18,7 +18,10 @@ export interface LayerSpec {
 export interface ImageLayerSpec extends LayerSpec {
   type: 'image';
   shader?: string;
-  shaderControls?: Record<string, number>;
+  /** slider values are numbers; color controls are '#rrggbb' strings and checkbox controls booleans */
+  shaderControls?: Record<string, number | string | boolean>;
+  opacity?: number;
+  blend?: string;
 }
 export interface SegmentationLayerSpec extends LayerSpec {
   type: 'segmentation';
@@ -89,6 +92,33 @@ export const upsertLayer = (layers: readonly LayerSpec[], spec: LayerSpec): Laye
 export function removeLayers(layers: readonly LayerSpec[], which: string | ((l: LayerSpec) => boolean)): LayerSpec[] {
   const drop = typeof which === 'string' ? (l: LayerSpec) => l.name === which : which;
   return layers.filter((l) => !drop(l));
+}
+
+/** Neuroglancer's blend modes of an image layer: `default` draws over the layers below, `additive` adds to them. */
+export type BlendMode = 'default' | 'additive';
+/**
+ * Display properties of one layer that can change without reloading its data (ViewerCore.patchLayer applies them to the live
+ * layer). `shaderControls` is the whole control map: controls it leaves out go back to their shader defaults.
+ */
+export interface LayerPatch {
+  visible?: boolean;
+  /** image layers */
+  opacity?: number;
+  blend?: BlendMode;
+  shader?: string;
+  shaderControls?: Record<string, unknown>;
+  /** segmentation layers: opacity of the selected segments */
+  selectedAlpha?: number;
+}
+
+/** A layer spec with a patch applied (as Neuroglancer writes it: `visible` only when false). */
+export function patchLayerSpec<T extends LayerSpec>(spec: T, patch: LayerPatch): T {
+  const out: LayerSpec = { ...spec };
+  for (const k of ['opacity', 'blend', 'shader', 'selectedAlpha'] as const) if (patch[k] !== undefined) out[k] = patch[k];
+  if (patch.shaderControls !== undefined) out.shaderControls = { ...patch.shaderControls };
+  if (patch.visible === false) out.visible = false;
+  else if (patch.visible === true) delete out.visible;
+  return out as T;
 }
 
 /** Set the exposure window (2 decimals) on the first image layer whose shader has our `lo` / `hi` / `gamma` sliders. */

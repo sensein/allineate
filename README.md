@@ -268,6 +268,10 @@ region programs are not tested there.
     "correct strip seams" toggle. Tried and rejected: chained per-strip gain offsets (accumulate a ramp; detrended they vanish) and a
     common flat-field profile along the strip (worse on NN). The banding therefore is not a simple per-strip gain or vignette; its
     cause is not established. Neuroglancer's native multi-source layer has no seam handling at all.
+* **Multi-channel views** (issue #18): the sidebar's "Channels" panel adds the other stains of the same acquisition (e.g. NN next
+    to YO, or `?channels=NN` in a deep link) as additive channel layers with their own color, window, gamma and opacity, solo /
+    mute, presets (gray, fire, red-green, composite) and model results as overlays; saved in links. Models still run on the first
+    channel. See [docs/user/CHANNELS.md](docs/user/CHANNELS.md).
 
 Zoom routing (µm per screen pixel `p`): `p ≥ 8.5` tissue (`fable_tissue`); `p < 8.5` cells (YO/NN/other stains) or vessels
 (LEC/CD31); layers only by explicit choice; the scale family and pyramid level are then chosen from `p` (`demo/route.js`).

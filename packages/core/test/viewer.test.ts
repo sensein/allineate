@@ -28,6 +28,7 @@ interface FakeLayer {
   selectionState?: Record<string, unknown>;
   initializeSelectionState(s: Record<string, unknown>): void;
   displayState: { selectedAlpha?: { value: number } };
+  opacity?: { value: number };
 }
 
 function fakeViewer(initial: ViewState) {
@@ -59,14 +60,46 @@ function fakeViewer(initial: ViewState) {
     }
   }
   layersChanged.add(hover); // registered at viewer construction, before anything the core adds
-  const make = (spec: LayerSpec) => ({
-    name: spec.name,
-    spec,
-    layer: {
-      initializeSelectionState: (s: Record<string, unknown>) => void (s.generation = -1),
-      displayState: spec.type === 'segmentation' ? { selectedAlpha: { value: 0.5 } } : {},
-    } as FakeLayer,
-  });
+  // image layers carry the display trackables patchLayer edits in place; their values show in toJSON like Neuroglancer's
+  const make = (spec: LayerSpec) => {
+    const ml = {
+      name: spec.name,
+      spec,
+      visible: spec.visible !== false,
+      setVisible(v: boolean) {
+        ml.visible = v;
+        if (v) delete ml.spec.visible;
+        else ml.spec.visible = false;
+      },
+      layer: {
+        initializeSelectionState: (s: Record<string, unknown>) => void (s.generation = -1),
+        displayState: spec.type === 'segmentation' ? { selectedAlpha: { value: 0.5 } } : {},
+        ...(spec.type === 'image'
+          ? {
+              opacity: {
+                set value(v: number) {
+                  ml.spec.opacity = v;
+                },
+                get value() {
+                  return Number(ml.spec.opacity ?? 0.5);
+                },
+              },
+              blendMode: { restoreState: (x: unknown) => void (ml.spec.blend = x) },
+              fragmentMain: {
+                set value(v: string) {
+                  ml.spec.shader = v;
+                },
+                get value() {
+                  return String(ml.spec.shader ?? '');
+                },
+              },
+              shaderControlState: { restoreState: (x: unknown) => void (ml.spec.shaderControls = x as Record<string, unknown>) },
+            }
+          : {}),
+      } as FakeLayer,
+    };
+    return ml;
+  };
   const viewer = {
     state: {
       toJSON: () => ({ ...cloneState(st), layers: managed.map((m) => cloneState(m.spec)) }),
@@ -252,6 +285,55 @@ describe('layer list: never resets the view, survives an active mouse', () => {
     expect(ensureSelectionStates(ml)).toBe(1);
     expect(ml[0]!.layer!.selectionState).toEqual({ generation: -1 });
     expect(ensureSelectionStates(ml)).toBe(0);
+  });
+  it('patchLayer edits the live layer: no layer-list restore, the view untouched', () => {
+    const f = fakeViewer(initial());
+    const core = createViewerCore(f.viewer);
+    core.setLayers([...initial().layers, segLayer('hwseg a', 'precomputed://a', 0.5)]);
+    const restores = f.viewer.layerSpecification.restoreState.mock.calls.length;
+    const name = initial().layers[0]!.name;
+    const before = f.viewer.layerManager.managedLayers[0];
+    const r = core.patchLayer(name, { opacity: 1.5, blend: 'additive', shader: 'S', shaderControls: { lo: 2 }, visible: false });
+    expect(r).toBe('live');
+    expect(core.patchLayer('hwseg a', { selectedAlpha: 0.25, visible: false })).toBe('live');
+    expect(f.viewer.layerSpecification.restoreState.mock.calls.length).toBe(restores);
+    expect(f.viewer.layerManager.managedLayers[0]).toBe(before);
+    expect(core.layers()[0]).toMatchObject({ name, opacity: 1, blend: 'additive', shader: 'S', shaderControls: { lo: 2 }, visible: false });
+    expect((f.viewer.layerManager.managedLayers[1]!.layer as FakeLayer).displayState.selectedAlpha!.value).toBe(0.25);
+    expect(core.patchLayer('no such layer', { visible: false })).toBe('none');
+  });
+  it('patchLayer leaves what already matches: the same shader is not recompiled, the same visibility not toggled', () => {
+    const f = fakeViewer(initial());
+    const core = createViewerCore(f.viewer);
+    core.setLayers([...initial().layers]);
+    const name = initial().layers[0]!.name;
+    expect(core.patchLayer(name, { shader: 'S', visible: false })).toBe('live');
+    const ml = f.viewer.layerManager.managedLayers[0]!;
+    const setVisible = vi.spyOn(ml, 'setVisible');
+    const fm = (ml.layer as unknown as { fragmentMain: { value: string } }).fragmentMain;
+    const writes: string[] = [];
+    Object.defineProperty(fm, 'value', {
+      get: () => 'S',
+      set: (v: string) => void writes.push(v),
+    });
+    // Neuroglancer recompiles on every fragmentMain write and resets the controls the patch sets right after
+    expect(core.patchLayer(name, { shader: 'S', shaderControls: { lo: 3 }, visible: false })).toBe('live');
+    expect(writes).toEqual([]);
+    expect(setVisible).not.toHaveBeenCalled();
+    expect(core.patchLayer(name, { opacity: 0.25 })).toBe('live');
+    expect(setVisible).not.toHaveBeenCalled();
+    expect(core.patchLayer(name, { shader: 'T', visible: true })).toBe('live');
+    expect(writes).toEqual(['T']);
+    expect(setVisible).toHaveBeenCalledWith(true);
+  });
+  it('patchLayer falls back to a layer-list rebuild when the live layer lacks a property', () => {
+    const f = fakeViewer(initial());
+    const core = createViewerCore(f.viewer);
+    core.setLayers([...initial().layers, { type: 'annotation', name: 'notes', source: 'local://annotations', annotations: [] }]);
+    const restores = f.viewer.layerSpecification.restoreState.mock.calls.length;
+    expect(core.patchLayer('notes', { opacity: 0.3 })).toBe('rebuilt');
+    expect(f.viewer.layerSpecification.restoreState.mock.calls.length).toBe(restores + 1);
+    expect(core.layers()[1]).toMatchObject({ name: 'notes', opacity: 0.3 });
   });
   it('segment opacity goes to every segmentation layer', () => {
     const f = fakeViewer(initial());

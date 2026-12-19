@@ -1,0 +1,347 @@
+// Channel manager (issue #18): a sidebar panel next to the Neuroglancer view. It offers the other stains imaged in the same
+// acquisition as the sidebar's stain (same voxel grid) as channels, and lists every channel (image layer) and model result
+// (segmentation layer) of the view with its display: color or fire LUT, window, gamma, opacity, solo / mute, presets and
+// blending. Edits go to the live layers through the viewer core (core.patchLayer: the image is not reloaded); adding or
+// removing a channel rebuilds the layer list (core.setLayers). The pure logic (state, presets, shader, link form) is
+// demo/channels.js, built from packages/app/src/channels.ts. Docs: docs/user/CHANNELS.md.
+import {
+  CHANNEL_SHADER, PRESETS, acquisitionStains, applyPreset, asChannelLayer, autoWindow, channelControls, channelKind, channelState, channelVolume,
+  isShown, layerPatches, memoryOf, offsetTransform, paletteColor, parseChannelState, parseStainList, sameSpacing, sampleBox, serializeChannelState,
+  setBlend, setDisplay, setMuted, setOverlay, setSolo, zarrIdsOf,
+} from './channels.js';
+import { Slab, Zarr } from './zarr.js';
+import { ZARR_URL, virtualUrl } from './ng-state.js';
+
+const CSS = `
+#chanpanel .ch-bar { display:flex; flex-wrap:wrap; gap:4px; margin-top:6px; }
+#chanpanel .ch-bar button { width:auto; margin:0; padding:2px 8px; font-size:12px; }
+#chanpanel .ch-stains label { display:inline-flex; gap:4px; align-items:center; margin:4px 10px 0 0; color:var(--ink); font-size:12.5px; }
+#chanpanel .ch-stains input { width:auto; margin:0; }
+#chanpanel .ch-row { border:1px solid var(--line); border-radius:6px; padding:6px 7px; margin-top:6px; }
+#chanpanel .ch-row.off { opacity:.55; }
+#chanpanel .ch-head { display:flex; align-items:center; gap:6px; }
+#chanpanel .ch-head input[type=color] { width:26px; height:22px; padding:0 1px; border:1px solid var(--line); border-radius:4px; flex:none; }
+#chanpanel .ch-name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12.5px; }
+#chanpanel .ch-head button { width:auto; margin:0; padding:1px 7px; font:600 11px/1.6 system-ui; flex:none; }
+#chanpanel button.on { background:var(--accent); color:#fff; border-color:var(--accent); }
+#chanpanel .ch-grid { display:grid; grid-template-columns:52px 1fr 34px; gap:1px 6px; align-items:center; margin-top:4px; font-size:11.5px;
+  color:var(--muted); }
+#chanpanel .ch-grid input[type=range] { width:100%; margin:0; }
+#chanpanel .ch-grid select { padding:1px 4px; font-size:12px; }
+#chanpanel .ch-grid output { font:11px ui-monospace, monospace; text-align:right; }
+#chanpanel .ch-grid button { width:auto; margin:0; padding:0 4px; font-size:11px; }
+#chanpanel .ch-note { font-size:11.5px; color:var(--muted); margin-top:3px; }
+#chanpanel .ch-ov { display:flex; align-items:center; gap:6px; margin-top:5px; font-size:12px; }
+#chanpanel .ch-ov input[type=checkbox] { width:auto; margin:0; }
+#chanpanel .ch-ov span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#chanpanel .ch-ov input[type=range] { width:90px; margin:0; }
+`;
+const PRESET_LABEL = { gray: 'Gray', fire: 'Fire', 'red-green': 'Red-green', composite: 'Composite' };
+const SLIDERS = [['lo', 'window lo', 0, 12, 0.05], ['hi', 'window hi', 0, 12, 0.05], ['gamma', 'gamma', 0.2, 3, 0.05], ['opacity', 'opacity', 0, 1, 0.01]];
+const fmtSp = (sp) => sp.map((x) => x.toFixed(3)).join(' x ');
+/** an element with attributes (strings) and children (elements or text, never parsed as markup) */
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
+  e.append(...kids);
+  return e;
+}
+
+/**
+ * o.root: the <details id="chanpanel"> element; o.assets: demo/assets.json rows; o.hook(): the Neuroglancer page's window.__hwNg
+ * (null while it starts); o.at(): the sidebar choice { sub, sample, session, stain, mode, swOk, seams }; o.geometry(): level-0 grid
+ * of the open view { sp, origin, ids } (null before the first open); o.order: stain order; o.log(msg, kind); o.setPrimary(stain).
+ */
+export function installChannels(o) {
+  const style = document.createElement('style'); style.textContent = CSS; document.head.append(style);
+  const byZarr = new Map(o.assets.map((a) => [a.zarr, a]));
+  const known = [...new Set(o.assets.map((a) => a.stain))];
+  const stainOf = (l) => { for (const id of zarrIdsOf(l)) { const a = byZarr.get(id); if (a) return a.stain; } return undefined; };
+  let extras = [];          // stains shown as channels next to the sidebar's stain (kept when the sample changes)
+  let memory = null;        // what the viewer does not show: solo, the visibility under it, the last preset (channels.js)
+  let state = null;         // the channel state on screen
+  let sig = '';             // the layer list `state` was read from
+  let rowsKey = '';         // channels and overlays the rows were built for
+  let stainsKey = '';
+  let dragging = false;
+  const core = () => { const h = o.hook(); return h && h.ready && h.core ? h.core : null; };
+  const available = () => { const a = o.at(); return acquisitionStains(o.assets, a, a.stain, o.order); };
+
+  o.root.replaceChildren(
+    el('summary', { style: 'cursor:pointer;font-weight:600' }, 'Channels ', el('span', { id: 'ch-sum', style: 'font-weight:400;color:var(--muted)' })),
+    el('p', { class: 'note' }, 'Stains imaged in the same acquisition share one voxel grid: add them as channels, blended additively. '
+      + "The first channel is the sidebar's stain and the model input."),
+    el('div', { class: 'ch-stains', id: 'ch-stains' }),
+    el('div', { class: 'ch-bar', id: 'ch-presets' }, ...PRESETS.map((p) => el('button', { 'data-preset': p, title: `preset: ${p}` }, PRESET_LABEL[p]))),
+    el('label', { class: 'check' }, el('input', { type: 'checkbox', id: 'ch-additive', checked: '' }),
+      ' additive blending (off: each channel over the ones before it)'),
+    el('div', { id: 'ch-rows' }),
+    el('div', { id: 'ch-ovs' }),
+    el('p', { class: 'note', id: 'ch-status' }));
+  const $ = (id) => o.root.querySelector('#' + id);
+  const status = (t, err = false) => {
+    $('ch-status').textContent = t; $('ch-status').style.color = err ? '#d33' : '';
+    if (t) o.log('channels: ' + t, err ? 'error' : 'info');
+  };
+
+  // ---- reading the view
+  function read(force = false) {
+    const c = core(); if (!c) return false;
+    const layers = c.layers();
+    const s = JSON.stringify(layers.map((l) => [l.name, l.type, l.visible, l.opacity, l.blend, l.shader && l.shader.slice(0, 40), l.shaderControls,
+      l.selectedAlpha, l.source]));
+    if (!force && s === sig) return false;
+    sig = s; state = channelState(layers, { stainOf, memory }); memory = memoryOf(state);
+    const first = state.channels[0];
+    if (first && first.stain === o.at().stain) {                              // the view is the sidebar's: its channels are the extras
+      const av = new Set(available().map((x) => x.stain));
+      extras = state.channels.slice(1).map((ch) => ch.stain).filter((st) => st && av.has(st));
+    }
+    return true;
+  }
+  function commit(next) {
+    const c = core(); if (!c || !state) return;
+    for (const { layer, patch } of layerPatches(state, next)) c.patchLayer(layer, patch);
+    state = next; memory = memoryOf(next); sig = '';
+    render();
+  }
+  const edit = (f) => { if (!state && !read(true)) return; commit(f(state)); };
+
+  // ---- channel layers: build, add, remove
+  /**
+   * the image layer of `stain` in the open view's acquisition (g: sidebar choice + level-0 grid of the first channel). `live`: the
+   * view is open, so the stitched slab's URL comes from its Neuroglancer page's builder, with that page's token (issue #73: the
+   * service worker refuses a URL without one); a new view's state goes without one (its page points it at its own token).
+   */
+  async function channelLayer(stain, g, idx, live = false) {
+    const rows = available().find((x) => x.stain === stain)?.rows;
+    if (!rows) throw new Error(`${stain} was not imaged in this acquisition`);
+    let source, name;
+    if (g.mode === 'slab' && g.swOk) {                                         // our stitched slab of this stain, on the first channel's grid
+      const z = new Slab(rows.map((r) => r.zarr)); await z.init();
+      const L0 = z.levels[0];
+      if (!sameSpacing(L0.sp, g.sp)) throw new Error(`${stain} has voxel size ${fmtSp(L0.sp)} um, the view ${fmtSp(g.sp)} um`);
+      const h = live ? o.hook() : null;
+      if (live && !(h && h.volumes && h.volumes.slabUrl)) throw new Error('the viewer has not started');
+      const url = live ? h.volumes.slabUrl(z.ids, g.seams) : 'precomputed://' + virtualUrl(z.ids, g.seams, location.href);
+      const t = offsetTransform(g.origin, L0.origin, g.sp);
+      source = t ? { url, transform: t } : url; name = `${stain} slab (${z.ids.length} strips, stitched)`;
+    } else if (g.mode === 'slab') {                                            // no service worker: Neuroglancer's own multi-source layer
+      source = rows.map((r) => ZARR_URL(r.zarr)); name = `${stain} slab (${rows.length} strips)`;
+    } else {                                                                   // one strip: the same strip (chunk) of this stain
+      const chunk = byZarr.get(g.ids[0])?.chunk, row = rows.find((r) => r.chunk === chunk);
+      if (!row) throw new Error(`${stain} has no strip ${chunk}`);
+      source = ZARR_URL(row.zarr); name = `${stain} strip`;
+    }
+    const d = { color: paletteColor(idx), lut: 'color', lo: 4, hi: 9, contrast: 1, brightness: 0, gamma: 1 };
+    return { type: 'image', name, source, tab: 'rendering', shader: CHANNEL_SHADER, shaderControls: channelControls(d), opacity: 1, blend: 'additive' };
+  }
+  /** a new view (shell open(), not a link): the extra channels this acquisition has, after the first image layer */
+  async function decorate(st, g) {
+    const a = o.at(), have = new Set(available().map((x) => x.stain)), want = extras.filter((s) => s !== a.stain && have.has(s));
+    const i = st.layers.findIndex((l) => l.type === 'image');
+    if (!want.length || i < 0) return;
+    const made = [], failed = [];
+    for (const s of want) { try { made.push(await channelLayer(s, { ...a, ...g }, made.length + 1)); } catch (e) { failed.push(e.message); } }
+    if (made.length) {
+      const first = asChannelLayer(st.layers[i], a.stain, paletteColor(0));
+      st.layers.splice(i, 1, first, ...made);
+      if (st.selectedLayer) st.selectedLayer.layer = first.name;
+      memory = null;
+    }
+    if (failed.length) status('left out: ' + failed.join('; '), true);
+  }
+  async function addStain(stain) {
+    const c = core(), g = o.geometry(); if (!c || !g) return;
+    status(`adding ${stain}...`);
+    try {
+      const n = c.layers().filter((l) => l.type === 'image').length, layer = await channelLayer(stain, { ...o.at(), ...g }, n, true);
+      c.setLayers((cur) => {
+        const i = cur.findIndex((l) => l.type === 'image');
+        if (i >= 0 && channelKind(cur[i]) === 'plain') cur[i] = asChannelLayer(cur[i], o.at().stain, paletteColor(0));
+        let last = -1; cur.forEach((l, k) => { if (l.type === 'image') last = k; });
+        cur.splice(last + 1, 0, layer); return cur;                            // after the channels, below the model results
+      });
+      status(`${stain} added`);
+    } catch (e) { extras = extras.filter((s) => s !== stain); status(`could not add ${stain}: ${e.message}`, true); }
+    read(true); render();
+  }
+  function removeStain(stain) {
+    const c = core(); if (!c || !state) return;
+    const names = state.channels.slice(1).filter((ch) => ch.stain === stain).map((ch) => ch.layer);
+    c.removeLayer((l) => names.includes(l.name)); status(`${stain} removed`); read(true);
+    if (state && state.channels.length === 1 && state.channels[0].kind === 'channel') edit((s) => applyPreset(s, 'gray'));   // one channel left: white again
+    render();
+  }
+
+  // ---- automatic window: the displayed plane of the channel over the field of view, at the finest level where that is at most
+  // 512 x 512 voxels (the virtual slab through the service worker, which asks the Neuroglancer page that already holds it; a zarr
+  // strip directly), then percentiles (channels.js autoWindow)
+  async function samplePlane(layer) {
+    const c = core(), l = c && c.layers().find((x) => x.name === layer), vol = l && channelVolume(l);
+    if (!vol) throw new Error('not a DANDI image');
+    const names = c.dimensionNames(), [ix, iy, iz] = ['x', 'y', 'z'].map((k) => names.indexOf(k)), pos = c.position();
+    let fov = null; try { fov = await c.getFov(); } catch { /* no x-y panel: the whole plane */ }
+    const range = (i, o) => (fov ? [fov.tl[i] - o, fov.br[i] - o] : [-Infinity, Infinity]);
+    if (vol.kind === 'zarr') {
+      const zr = new Zarr(vol.ids[0]); await zr.init();
+      const L0 = zr.levels[0], off = L0.tr.map((t, a) => t / L0.sp[a]);          // global voxel = local index + translation / voxel size
+      const levels = zr.levels.map((L, k) => ({ factor: 2 ** k, size: [L.shape[2], L.shape[1]] }));
+      const b = sampleBox(range(ix, off[2]), range(iy, off[1]), levels); if (!b) return new Float32Array(0);
+      const L = zr.levels[b.level], z = Math.max(0, Math.min(L.shape[0] - 1, Math.floor((pos[iz] - off[0]) / 2 ** b.level)));
+      return zr.crop(b.level, z, z + 1, b.box[2], b.box[3], b.box[0], b.box[1]);    // log(I+1) already
+    }
+    const info = await (await fetch(vol.url + '/info')).json(), r0 = info.scales[0].resolution;
+    const levels = info.scales.map((sc) => ({ factor: sc.resolution[0] / r0[0], size: [sc.size[0], sc.size[1]] }));
+    const b = sampleBox(range(ix, vol.offset[0]), range(iy, vol.offset[1]), levels); if (!b) return new Float32Array(0);
+    const sc = info.scales[b.level], [cx, cy, cz] = sc.chunk_sizes[0], D = sc.size[2], [bx0, bx1, by0, by1] = b.box;
+    const z = Math.max(0, Math.min(D - 1, Math.floor((pos[iz] - vol.offset[2]) / (sc.resolution[2] / r0[2]))));
+    const z0 = Math.floor(z / cz) * cz, z1 = Math.min(D, z0 + cz), parts = [];
+    for (let y = Math.floor(by0 / cy) * cy; y < by1; y += cy) for (let x = Math.floor(bx0 / cx) * cx; x < bx1; x += cx) {
+      const x1 = Math.min(sc.size[0], x + cx), y1 = Math.min(sc.size[1], y + cy), w = x1 - x, n = w * (y1 - y);
+      parts.push(fetch(`${vol.url}/${sc.key}/${x}-${x1}_${y}-${y1}_${z0}-${z1}`).then(async (r) => {
+        if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
+        const a = new Uint16Array(await r.arrayBuffer()), out = [];
+        for (let yy = Math.max(y, by0); yy < Math.min(y1, by1); yy++)                // the plane, inside the box
+          for (let xx = Math.max(x, bx0); xx < Math.min(x1, bx1); xx++) out.push(Math.log(a[(z - z0) * n + (yy - y) * w + (xx - x)] + 1));
+        return out;
+      }));
+    }
+    return Float32Array.from((await Promise.all(parts)).flat());
+  }
+  async function autoChannel(layer) {
+    status('auto window: reading the image...');
+    try {
+      const w = autoWindow(await samplePlane(layer));
+      if (!w) { status('auto window: no image data in view', true); return; }
+      edit((s) => setDisplay(s, layer, w)); status(`auto window: ${w.lo.toFixed(2)}..${w.hi.toFixed(2)}, gamma ${w.gamma.toFixed(2)}`);
+    } catch (e) { status('auto window failed: ' + e.message, true); }
+  }
+
+  // ---- rendering
+  function renderStains() {
+    const a = o.at(), av = available(), inView = new Set((state ? state.channels : []).map((ch) => ch.stain));
+    const key = JSON.stringify([a.sub, a.sample, a.session, a.stain, av.map((x) => x.stain), [...inView]]);
+    if (key === stainsKey) return; stainsKey = key;
+    const box = $('ch-stains'); box.replaceChildren();
+    if (av.length < 2) { box.replaceChildren(el('span', { class: 'note' }, 'Only one stain was imaged in this acquisition.')); return; }
+    for (const { stain, rows } of av) {
+      const lab = document.createElement('label'), cb = document.createElement('input');
+      cb.type = 'checkbox'; cb.dataset.stain = stain; cb.checked = stain === a.stain || inView.has(stain); cb.disabled = stain === a.stain;
+      lab.title = stain === a.stain ? 'the sidebar stain: first channel and model input' : `${rows.length} strip(s)`;
+      cb.onchange = () => {
+        if (cb.checked) { extras = [...new Set([...extras, stain])]; addStain(stain); } else { extras = extras.filter((s) => s !== stain); removeStain(stain); }
+      };
+      lab.append(cb, document.createTextNode(stain + (stain === a.stain ? ' (model input)' : ''))); box.append(lab);
+    }
+  }
+  function channelRow(ch, i) {
+    const row = el('div', { class: 'ch-row', 'data-layer': ch.layer },
+      el('div', { class: 'ch-head' }, el('input', { type: 'color', class: 'ch-color', title: 'color of this channel' }), el('span', { class: 'ch-name' }),
+        el('button', { class: 'ch-solo', title: 'solo: show only this channel' }, 'S'),
+        el('button', { class: 'ch-mute', title: 'mute: hide this channel' }, 'M')),
+      el('div', { class: 'ch-grid' }, el('span', {}, 'LUT'),
+        el('select', { class: 'ch-lut' }, el('option', { value: 'color' }, 'color'), el('option', { value: 'fire' }, 'fire')),
+        el('button', { class: 'ch-auto', title: 'window and gamma from the image in view (this plane)' }, 'auto'),
+        ...SLIDERS.flatMap(([k, label, lo, hi, step]) => [el('span', {}, label.replace('window ', '')),
+          el('input', { type: 'range', class: `ch-${k}`, min: lo, max: hi, step, title: label }), el('output', { class: `ch-${k}-v` })])),
+      el('div', { class: 'ch-note' }));
+    const q = (c) => row.querySelector('.' + c);
+    q('ch-name').textContent = ch.layer; q('ch-name').title = ch.layer;
+    q('ch-color').oninput = (e) => edit((s) => setDisplay(s, ch.layer, { color: e.target.value }));
+    q('ch-lut').onchange = (e) => edit((s) => setDisplay(s, ch.layer, { lut: e.target.value }));
+    q('ch-solo').onclick = () => edit((s) => setSolo(s, ch.layer));
+    q('ch-mute').onclick = () => edit((s) => { const c = s.channels.find((x) => x.layer === ch.layer); return setMuted(s, ch.layer, !!c && c.visible); });
+    for (const [k] of SLIDERS) q('ch-' + k).oninput = (e) => edit((s) => setDisplay(s, ch.layer, { [k]: +e.target.value }));
+    q('ch-auto').onclick = () => autoChannel(ch.layer);
+    const custom = ch.kind === 'custom';
+    for (const c of ['ch-color', 'ch-lut', 'ch-lo', 'ch-hi', 'ch-gamma', 'ch-auto']) q(c).disabled = custom;
+    q('ch-note').textContent = [i === 0 ? 'model input' : '', custom ? 'own shader: only visibility and opacity are set here' : ''].filter(Boolean).join('; ');
+    if (i > 0 && ch.stain && ch.stain !== o.at().stain) {                     // run models on this stain instead: it becomes the sidebar stain
+      const b = document.createElement('button'); b.textContent = 'make model input'; b.className = 'ch-primary';
+      b.title = `make ${ch.stain} the sidebar stain (the first channel, which models run on)`;
+      b.style.cssText = 'width:auto;margin:3px 0 0;padding:1px 7px;font-size:11px'; b.onclick = () => o.setPrimary(ch.stain); q('ch-note').append(b);
+    }
+    return row;
+  }
+  function overlayRow(ov) {
+    const row = el('div', { class: 'ch-ov', 'data-layer': ov.layer },
+      el('input', { type: 'checkbox', class: 'ov-vis', title: 'show this result' }), el('span', { title: ov.layer }, ov.layer),
+      el('input', { type: 'range', class: 'ov-op', min: 0, max: 1, step: 0.01, title: 'opacity of the segments' }), el('output', { class: 'ov-op-v' }));
+    row.querySelector('.ov-vis').onchange = (e) => edit((s) => setOverlay(s, ov.layer, { visible: e.target.checked }));
+    row.querySelector('.ov-op').oninput = (e) => edit((s) => setOverlay(s, ov.layer, { opacity: +e.target.value }));
+    return row;
+  }
+  const setVal = (el, v) => {                                                 // leave alone what the person is editing
+    if (!el || document.activeElement === el || (dragging && el.type === 'range')) return;
+    if (el.type === 'checkbox') el.checked = !!v; else el.value = String(v);
+  };
+  function render() {
+    renderStains();
+    const s = state, n = s ? s.channels.length : 0;
+    const more = available().length - 1;
+    $('ch-sum').textContent = !s ? '' : n > 1 ? '· ' + s.channels.map((c) => c.stain || '?').join(' + ') + (s.solo ? ' (solo)' : '')
+      : more > 0 ? `· ${more} more stain(s) here` : '';
+    if (!s) return;
+    const key = JSON.stringify([s.channels.map((c) => [c.layer, c.kind, c.stain]), s.overlays.map((v) => v.layer), o.at().stain]);
+    if (key !== rowsKey) {
+      rowsKey = key;
+      $('ch-rows').replaceChildren(...s.channels.map(channelRow));
+      const title = Object.assign(document.createElement('div'), { className: 'note', textContent: 'Model results' });
+      $('ch-ovs').replaceChildren(...(s.overlays.length ? [title] : []), ...s.overlays.map(overlayRow));
+    }
+    setVal($('ch-additive'), s.blend === 'additive');
+    for (const p of o.root.querySelectorAll('[data-preset]')) p.classList.toggle('on', s.preset === p.dataset.preset);
+    for (const ch of s.channels) {
+      const row = [...$('ch-rows').children].find((r) => r.dataset.layer === ch.layer); if (!row) continue;
+      const q = (c) => row.querySelector('.' + c);
+      setVal(q('ch-color'), ch.color); setVal(q('ch-lut'), ch.lut);
+      for (const [k] of SLIDERS) { setVal(q('ch-' + k), ch[k]); q('ch-' + k + '-v').textContent = (+ch[k]).toFixed(2); }
+      q('ch-solo').classList.toggle('on', s.solo === ch.layer); q('ch-solo').setAttribute('aria-pressed', String(s.solo === ch.layer));
+      q('ch-mute').classList.toggle('on', !ch.visible); q('ch-mute').setAttribute('aria-pressed', String(!ch.visible));
+      row.classList.toggle('off', !isShown(s, ch));
+    }
+    for (const ov of s.overlays) {
+      const row = [...$('ch-ovs').children].find((r) => r.dataset.layer === ov.layer); if (!row) continue;
+      setVal(row.querySelector('.ov-vis'), ov.visible); setVal(row.querySelector('.ov-op'), ov.opacity);
+      row.querySelector('.ov-op-v').textContent = ov.opacity.toFixed(2);
+    }
+  }
+
+  for (const b of o.root.querySelectorAll('[data-preset]')) b.onclick = () => edit((s) => applyPreset(s, b.dataset.preset));
+  $('ch-additive').onchange = (e) => edit((s) => setBlend(s, e.target.checked ? 'additive' : 'default'));
+  o.root.addEventListener('pointerdown', () => { dragging = true; });
+  window.addEventListener('pointerup', () => { dragging = false; });
+  o.root.addEventListener('toggle', () => { if (o.root.open) { read(true); render(); } });
+  let tick = 0;
+  setInterval(() => {                                                          // follow the view (model runs, Neuroglancer's own panel, links)
+    tick++;
+    if (document.visibilityState !== 'visible' || (!o.root.open && tick % 4)) return;
+    if (read() || !state) render(); else renderStains();
+  }, 700);
+
+  return {
+    decorate,
+    /** a new Neuroglancer frame (open()): forget the previous view's layers, and drop their rows (until the new view is read,
+     * their controls would act on layers that are gone: "auto" failed with "not a DANDI image") */
+    reset() { state = null; sig = ''; rowsKey = ''; $('ch-rows').replaceChildren(); $('ch-ovs').replaceChildren(); },
+    /** channel state for a link (`ui.ch`), or null for a plain single-stain view */
+    linkState() {
+      read();
+      if (!state || !(state.channels.length > 1 || state.solo || state.channels.some((c) => c.kind === 'channel'))) return null;
+      return serializeChannelState(state);
+    },
+    /** before the first open: a link's channel state (solo, visibility under it) and a deep link's `?channels=` */
+    restore(ch, list) {
+      const p = parseChannelState(ch);
+      if (p) { memory = memoryOf(p); extras = p.channels.slice(1).map((c) => c.stain).filter(Boolean); }
+      const l = parseStainList(list, known); if (l.length) extras = l;
+    },
+    /** the sidebar stain becomes `stain`: the previous one becomes an extra channel in its place */
+    swap(prev, stain) { if (prev && prev !== stain && extras.includes(stain)) extras = extras.map((s) => (s === stain ? prev : s)); },
+    get state() { return state; },
+    auto: autoChannel,
+    get extras() { return [...extras]; },
+    refresh() { read(true); render(); },
+  };
+}

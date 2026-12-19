@@ -33,6 +33,7 @@ WebGPU and Neuroglancer code is tested end to end with Playwright (`demo/test/*.
 | `ng-hook.js`: view, field of view, layer list, virtual volumes, segmentation ids | `core` (`demo/core.js`, generated from `core/src/index.ts`) | moved: the hook calls the viewer core |
 | `ng-hook.js`: model runs, Python bridge, its small UI | `runtime` + `app` | pilot |
 | `shell.js`, `banner.js`, `index.html`, `py/` | `app`                     | pilot |
+| `channels.js` (new: channel state, shader, presets, link form; issue #18) | `app/src/channels.ts` | new (generated); its sidebar glue is the pilot module `channels-ui.js` |
 
 A moved module is written in TypeScript under `packages/*/src` and **built back to the same path** in `demo/` by
 `scripts/build.mjs` (esbuild, one ES module per entry, no minification). The generated file starts with a
@@ -65,9 +66,9 @@ tracing module (`trace-ui.js`) gets the same core.
 | Module | What it does | Tests |
 | ------ | ------------ | ----- |
 | `view.ts` | typed view state (`ViewState`, dimensions), axis index, the view key that decides "the view moved" | unit |
-| `layers.ts` | layer specs (image, segmentation, annotation) and pure layer-list edits; the image source of a view | unit |
+| `layers.ts` | layer specs (image, segmentation, annotation) and pure layer-list edits; the image source of a view; `LayerPatch` (display properties) | unit |
 | `fov.ts` | field of view from position, zoom and panel size (hover probing only as a fallback) | unit, vs the pilot formula |
-| `viewer.ts` | `createViewerCore(viewer)`: `state()`, `layers()`, `setLayers()` / `addLayer()` / `removeLayer()`, `setSelectedAlpha()`, `getFov()`, `onViewSettled()`; for pointer tracking (tracing) `position()`, `dimensionNames()`, `displayDimensionIndices()`, `slicePanelAt()` | unit (fake viewer), e2e |
+| `viewer.ts` | `createViewerCore(viewer)`: `state()`, `layers()`, `setLayers()` / `addLayer()` / `removeLayer()`, `patchLayer()`, `setSelectedAlpha()`, `getFov()`, `onViewSettled()`; for pointer tracking (tracing) `position()`, `dimensionNames()`, `displayDimensionIndices()`, `slicePanelAt()` | unit (fake viewer), e2e |
 | `volumes.ts` | virtual-volume URLs and ids (with the page token), `info`, chunk paths, label assembly, replies and their validation, cache policy | unit |
 | `host.ts` | page side: `VolumeHost` answers the worker's claims and requests from volume providers; slab volume | unit, e2e |
 | `segstore.ts` | `SegmentationStore`: segmentations named by their run parameters, kept (LRU) or regenerated from a link | unit, e2e |
@@ -157,7 +158,12 @@ Rules the core keeps:
   pilot), regions, hierarchical regions and Python reads (`ng.read`) in the hook. The pilot rounded for hierarchical
   regions and Python reads, which picked the next plane in the upper half of each voxel.
 
-Not done yet: the layer manager still rebuilds the whole layer list on each change (Neuroglancer then reloads every layer,
+- **Display edits are live.** `patchLayer(name, patch)` sets visibility, opacity, blending, shader and shader controls (image
+  layers) and selected-segment opacity (segmentation layers) on the live layer, so its data is not reloaded; it falls back to
+  `setLayers` when the live layer lacks a property. The channel manager (issue #18, `app/src/channels.ts`) edits channels
+  this way.
+
+Not done yet: adding or removing a layer still rebuilds the whole layer list (Neuroglancer then reloads every layer,
 including the image); adding and removing single managed layers needs Neuroglancer's `makeLayer`, which the build does not
 export. `zarr.js` and `blosc.js` have not moved.
 
