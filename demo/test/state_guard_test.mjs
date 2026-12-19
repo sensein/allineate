@@ -358,6 +358,10 @@ for (const [tag, yes] of [['B', false], ['C', true]]) {
     'bad tile core': at({ ...fx('tiled'), tile: { ...fx('tiled').tile, core: 4096 } }, 3),
     'bad onnx precision': at({ ...fx('onnx'), precision: 'fp8' }, 3),
     'bad onnx halo': at({ ...fx('onnx'), tile: { ...fx('onnx').tile, halo: 32 } }, 3),
+    'bad onnx core': at({ ...fx('onnx'), tile: { ...fx('onnx').tile, core: 64 } }, 3),      // the planner writes exactly the entry's core (96)
+    'bad onnx norm': at({ ...fx('onnx'), norm: null }, 3),                                  // fields the runtime reads but no writer stores
+    'bad onnx family': at({ ...fx('onnx'), family: 'unet3d_tissue' }, 3),
+    'bad onnx raw': { ...at(fx('onnx'), 3), src: { ...src, raw: 'volume.f32' } },
   };
   const ng = { ...base.ng, layers: [...base.ng.layers.filter((l) => l.type === 'image'), hidden('run legacy', legacyP), hidden('run tiled', tiledP),
     seg('run onnx', onnxP), ...Object.entries(BAD).map(([n, P]) => hidden(n, P))] };
@@ -373,7 +377,10 @@ for (const [tag, yes] of [['B', false], ['C', true]]) {
     check('R: the legacy, tiled and ONNX layers load; each malformed variant is refused with its reason',
       ['run legacy', 'run tiled', 'run onnx'].every((n) => L.includes(n) && !refusedR[n]) && Object.keys(BAD).every((n) => !L.includes(n))
       && /tile\.extra: unexpected/.test(refusedR['bad tile key'] || '') && /tile\.core \(a WGSL program\)/.test(refusedR['bad tile core'] || '')
-      && /precision: one of fp32, fp16/.test(refusedR['bad onnx precision'] || '') && /tile\.halo \(the exported network unet3d_tissue\): 16 required/.test(refusedR['bad onnx halo'] || ''),
+      && /precision: one of fp32, fp16/.test(refusedR['bad onnx precision'] || '') && /tile\.halo \(the exported network unet3d_tissue\): 16 required/.test(refusedR['bad onnx halo'] || '')
+      && /tile\.core \(the exported network unet3d_tissue\): an integer from 96 to 96/.test(refusedR['bad onnx core'] || '')
+      && /norm: unexpected null \(not a field of an ONNX run\)/.test(refusedR['bad onnx norm'] || '')
+      && /family: unexpected string \(not a field of an ONNX run\)/.test(refusedR['bad onnx family'] || '') && /src\.raw: unexpected/.test(refusedR['bad onnx raw'] || ''),
       `layers ${JSON.stringify(L)} | refused ${JSON.stringify(refusedR).slice(0, 900)}`);
     const infos = { legacy: await infoOf(f, 'run legacy'), tiled: await infoOf(f, 'run tiled') };
     check('R: the page itself accepts the legacy and tiled volumes against the slab\'s pyramid (info 200, nothing computed)',
@@ -382,9 +389,11 @@ for (const [tag, yes] of [['B', false], ['C', true]]) {
     const asked = await until(() => t.dialogs.find((d) => /exported network unet3d_tissue/.test(d.msg)), 20000);
     const p = await pending(f);
     await sleep(3000);
-    check('R: the ONNX layer waits for consent to download its weights (403 with the reason; the prompt names the model, precision and size)',
-      onnx.status === 403 && /downloads the fp16 weights of the exported network unet3d_tissue \(11\.3 MB/.test(onnx.text)
-      && !!asked && !asked.yes && /fp16 weights of the exported network unet3d_tissue \(11\.3 MB/.test(asked.msg)
+    // the size and the file's URL as the runtime works them out (models/weights/ on this site), and the fp32 size it takes instead without fp16
+    const said = /fp16 weights of the exported network unet3d_tissue \(11\.3 MB, from http:\/\/127\.0\.0\.1:\d+\/[^ ]*models\/weights\/unet3d\.fp16\.onnx; 22\.3 MB of fp32 weights instead on a device without fp16 support\)/;
+    check('R: the ONNX layer waits for consent to download its weights (403 with the reason; the prompt names the model, precision, size and URL)',
+      onnx.status === 403 && /downloads the fp16 weights/.test(onnx.text) && said.test(onnx.text)
+      && !!asked && !asked.yes && said.test(asked.msg)
       && p.some((x) => x.kind === 'onnx' && x.why === 'weights'),
       `chunk ${JSON.stringify(onnx)} | pending ${JSON.stringify(p)} | asked ${asked ? asked.msg.slice(0, 300) : 'no'}`);
     check('R: dismissed, nothing is fetched from the weights location', weightHits.length === 0 && !t.requests.some((u) => /\/models\/weights\//.test(u)),

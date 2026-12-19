@@ -62,8 +62,8 @@ export interface TileRule {
  *   (HAL) on each side;
  * - reference models: fixed cores (refCore: 128 for vessels, 160 for 2-D and 192 for 3-D networks) with a halo of 0 (vessels)
  *   or 16; at least 64 voxels;
- * - exported networks: the registry entry's `onnx.tile` (core at most that, at least 64 voxels or that core when smaller;
- *   halo exactly that).
+ * - exported networks: exactly the registry entry's `onnx.tile` core and halo (96 and 16 for the 3-D U-Nets): the runtime's
+ *   planner writes nothing else (tilingFor, #58).
  * The runtime uses a stored tiling only when it fits the device (otherwise it derives its own and says so); these bounds keep
  * a link from asking for more tiles, or other halos, than any writer makes.
  */
@@ -71,8 +71,6 @@ export const TILE_RULES = {
   program: { core: [96, 448], halo: 32 },
   refVessels: { core: [64, 128], halo: 0 },
   ref: { core: [64, 192], halo: 16 },
-  /** smallest core of an exported network's stored tiling (unless the registry entry's own core is smaller) */
-  onnxMinCore: 64,
 } as const;
 
 /** The fields of a registry entry (demo/models/registry.json, @hwseg/models ModelEntry) that run parameters are checked against. */
@@ -80,7 +78,7 @@ export interface RunModelEntry {
   id: string;
   backend: string;
   task?: string;
-  files?: readonly { precision?: string; bytes?: number; [k: string]: unknown }[];
+  files?: readonly { precision?: string; bytes?: number; name?: string; path?: string; url?: string; [k: string]: unknown }[];
   input?: { spacing_um?: readonly number[]; [k: string]: unknown };
   onnx?: { tile?: { core?: unknown; halo?: unknown }; [k: string]: unknown } | null;
   [k: string]: unknown;
@@ -96,13 +94,13 @@ export const filePrecision = (f: { precision?: string }): string => f.precision 
 /** The precisions an exported network's registry entry has weights for. */
 export const precisionsOf = (e: RunModelEntry): string[] => [...new Set((e.files ?? []).map(filePrecision))];
 
-/** The tiling an exported network's registry entry allows, or null when its onnx block has none. */
+/** The tiling an exported network's registry entry allows (exactly its onnx.tile core and halo), or null when it has none. */
 export function onnxTileRule(e: RunModelEntry): TileRule | null {
   const t = e.onnx?.tile;
   const core = t?.core;
   const halo = t?.halo;
   if (!Number.isInteger(core) || !Number.isInteger(halo) || (core as number) < 1 || (halo as number) < 0) return null;
-  return { core: [Math.min(TILE_RULES.onnxMinCore, core as number), core as number], halo: halo as number };
+  return { core: [core as number, core as number], halo: halo as number };
 }
 
 /** What a run downloads before it can start: model weights, named so a page can tell runs of the same weights apart. */
@@ -115,16 +113,41 @@ export interface RunWeights {
   precision?: string;
   /** size of the file, when the registry entry gives it */
   bytes?: number;
+  /** where the file comes from (exported networks: the runtime's fileUrl, #58), when the registry entry and the context say */
+  from?: string;
+  /** fp16 asked for on a device without fp16 support: the runtime takes the fp32 file instead (effectivePrecision, #58), this size */
+  fallbackBytes?: number;
+}
+
+/**
+ * Where an exported network's weights file is fetched from, as the runtime's fileUrl (#58) works it out: `url` as is, `path`
+ * against the site (`siteBase`), `name` against the weights location (`models/weights/` on the site, or the page's `?weights=`).
+ */
+export function weightsUrl(
+  f: { name?: string; path?: string; url?: string },
+  o: { siteBase?: string; weightsBase?: string },
+): string | undefined {
+  try {
+    if (typeof f.url === 'string') return new URL(f.url).href;
+    if (typeof f.path === 'string' && o.siteBase) return new URL(f.path, o.siteBase).href;
+    if (typeof f.name === 'string' && o.weightsBase) return new URL(f.name, o.weightsBase).href;
+  } catch {
+    /* a malformed registry entry or base: no location to show */
+  }
+  return undefined;
 }
 
 /**
  * The model weights a run needs before it starts, or null when it needs none: reference models (kinds in `refKinds`) and
  * exported networks (`kind: 'onnx'`, the file of the requested precision in `registry`). A page asks the person before a link
- * starts a download (RunBudget, 'weights'), unless it already loaded those weights.
+ * starts a download (RunBudget, 'weights'), unless it already loaded those weights. A run without `precision` regenerates with
+ * the fp32 weights: the runtime reads the stored precision only (`params.precision ?? 'fp32'`, backends/onnx.ts, #58); the
+ * page's `?precision=` applies to new runs, which then store it. `siteBase` (registry paths: the directory above models/) and
+ * `weightsBase` (file names: models/weights/, or the page's `?weights=`), absolute URLs as the runtime's, locate the file.
  */
 export function runWeights(
   p: unknown,
-  ctx: { refKinds: ReadonlySet<string>; registry?: ReadonlyMap<string, RunModelEntry> | null },
+  ctx: { refKinds: ReadonlySet<string>; registry?: ReadonlyMap<string, RunModelEntry> | null; siteBase?: string; weightsBase?: string },
 ): RunWeights | null {
   if (!p || typeof p !== 'object' || Array.isArray(p)) return null;
   const P = p as { kind?: unknown; model?: unknown; precision?: unknown };
@@ -132,12 +155,17 @@ export function runWeights(
   if (ctx.refKinds.has(P.kind)) return { key: `ref:${P.kind}`, model: P.kind, what: 'reference' };
   if (P.kind !== 'onnx' || typeof P.model !== 'string') return null;
   const precision = typeof P.precision === 'string' ? P.precision : 'fp32';
-  const f = ctx.registry?.get(P.model)?.files?.find((x) => filePrecision(x) === precision);
+  const files = ctx.registry?.get(P.model)?.files ?? [];
+  const f = files.find((x) => filePrecision(x) === precision);
+  const fp32 = precision === 'fp16' ? files.find((x) => filePrecision(x) === 'fp32') : undefined;
+  const from = f ? weightsUrl(f, ctx) : undefined;
   return {
     key: `onnx:${P.model}:${precision}`,
     model: P.model,
     what: 'onnx',
     precision,
     ...(f && typeof f.bytes === 'number' ? { bytes: f.bytes } : {}),
+    ...(from ? { from } : {}),
+    ...(fp32 && typeof fp32.bytes === 'number' ? { fallbackBytes: fp32.bytes } : {}),
   };
 }

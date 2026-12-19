@@ -18,6 +18,7 @@ import {
   sanitizeState,
   splitSegId,
   volumeIdOf,
+  weightsUrl,
   type LayerSpec,
   type LevelGeometry,
   type RunContext,
@@ -127,6 +128,22 @@ describe('run parameters as the #51 and #58 writers produce them', () => {
     expect(JSON.stringify(back)).toBe(JSON.stringify(P)); // key order too: the volume id (the cache key) is unchanged
     if (P.tile) expect((back as Run).tile).toEqual(P.tile);
   });
+  it.each(Object.keys(RUNS))('%s passes with a page token in its URLs (virtual/<token>/..., #93), which is kept', (name) => {
+    const tok = 'abcdef0123456789abcdef0123456789';
+    const P = RUNS[name]!;
+    const slab = `precomputed://${SITE}virtual/${tok}/slab/${ZARR}`;
+    const seg = `precomputed://${SITE}virtual/${tok}/seg/${encodeParams(P)}`;
+    const r = sanitizeState(
+      state({ type: 'image', name: 'slab', source: slab } as LayerSpec, { type: 'segmentation', name, source: seg } as LayerSpec),
+      {
+        ...ctx,
+        levelsOf: () => pyramid,
+      },
+    );
+    expect([r.refused, r.ask]).toEqual([[], []]);
+    expect(r.state.layers!.map((l) => l.source)).toEqual([slab, seg]);
+    expect(r.runs).toEqual([{ layer: name, id: encodeParams(P), kind: P.kind }]);
+  });
   it('a project file keeps them too (packages/annotate/test/project.test.ts writes, reads and checks them)', () => {
     expect(fs.existsSync(new URL('../../annotate/test/project.test.ts', import.meta.url))).toBe(true);
   });
@@ -169,8 +186,24 @@ describe('malformed variants are refused', () => {
     [
       'ONNX: a core larger than the entry',
       { ...O, tile: { core: 128, halo: 16, align: 'lattice' } },
-      /tile\.core \(the exported network unet3d_\w+\): an integer from 64 to 96/,
+      /tile\.core \(the exported network unet3d_\w+\): an integer from 96 to 96/,
     ],
+    // the planner writes exactly the entry's onnx.tile (tilingFor, #58); a smaller core would only ask for more tiles
+    [
+      'ONNX: a core smaller than the entry',
+      { ...O, tile: { core: 64, halo: 16, align: 'lattice' } },
+      /tile\.core .*: an integer from 96 to 96/,
+    ],
+    ['ONNX: a tile without a core', { ...O, tile: { halo: 16, align: 'lattice' } }, /tile\.core/],
+    // fields of other kinds, which the runtime reads when present but no writer stores on an ONNX run, refused whatever their value
+    ['ONNX: norm (overrides the input normalization)', { ...O, norm: null }, /norm: unexpected null \(not a field of an ONNX run\)/],
+    ['ONNX: norm as center and scale', { ...O, norm: { center: 0, scale: 1 } }, /norm: unexpected object/],
+    ['ONNX: a family', { ...O, family: 'unet3d_tissue' }, /family: unexpected string \(not a field of an ONNX run\)/],
+    ['ONNX: an exposure window', { ...O, rec: { lo: 0, hi: 1, gamma: 1 } }, /rec: unexpected object/],
+    ['ONNX: another scalar', { ...O, stain: 'YO' }, /stain: unexpected string/],
+    ['ONNX: a raw file as the source', { ...O, src: { ...(O.src as object), raw: 'volume.f32' } }, /src\.raw: unexpected/],
+    ['ONNX: an empty z range', { ...O, zA: 30, zB: 21 }, /zA\.\.zB: an empty z range/],
+    ['ONNX: margins inside the slab', { ...O, zA2: 22 }, /zA2\.\.zB2: the margins must enclose zA\.\.zB/],
     ['ONNX: tile with an extra key', { ...O, tile: { core: 96, halo: 16, align: 'lattice', blend: 'max' } }, /tile\.blend: unexpected/],
     ['ONNX: a field of another kind as an object', { ...O, norm: { lo: 0, hi: 1 } }, /norm: unexpected object/],
     ['ONNX: no model', { ...O, model: undefined }, /model: required|not an exported network/],
@@ -226,8 +259,22 @@ describe('ONNX weight downloads go through the consent budget', () => {
     const w = runWeights(O, ctx)!;
     const precision = (O.precision as string | undefined) ?? 'fp32';
     const file = REGISTRY.get(O.model as string)!.files!.find((f) => (f.precision ?? 'fp32') === precision)!;
-    expect(w).toEqual({ key: `onnx:${O.model as string}:${precision}`, model: O.model, what: 'onnx', precision, bytes: file.bytes });
-    expect(runWeights({ ...O, precision: undefined }, ctx)).toMatchObject({ key: `onnx:${O.model as string}:fp32`, bytes: 22331065 });
+    expect(w).toEqual({
+      key: `onnx:${O.model as string}:${precision}`,
+      model: O.model,
+      what: 'onnx',
+      precision,
+      bytes: file.bytes,
+      fallbackBytes: 22331065, // fp16 on a device without fp16 support: the runtime takes the fp32 file (effectivePrecision, #58)
+    });
+    // no precision stored: the runtime regenerates with fp32 (params.precision ?? 'fp32', #58), whatever the page's ?precision=
+    expect(runWeights({ ...O, precision: undefined }, ctx)).toEqual({
+      key: `onnx:${O.model as string}:fp32`,
+      model: O.model,
+      what: 'onnx',
+      precision: 'fp32',
+      bytes: 22331065,
+    });
     expect(runWeights({ kind: 'nd_cellpose', model: 'nd_cellpose' }, ctx)).toEqual({
       key: 'ref:nd_cellpose',
       model: 'nd_cellpose',
@@ -236,16 +283,35 @@ describe('ONNX weight downloads go through the consent budget', () => {
     expect(runWeights(RUNS.tiled, ctx)).toBeNull();
     expect(runWeights(RUNS.legacy, ctx)).toBeNull();
   });
+  it("names where the file comes from, as the runtime fetches it: models/weights/ on the site, or the page's ?weights= base", () => {
+    const site = { siteBase: 'https://example.org/allineate/ng/', weightsBase: 'https://example.org/allineate/ng/models/weights/' };
+    expect(runWeights(RUNS.onnx, { ...ctx, ...site })!.from).toBe('https://example.org/allineate/ng/models/weights/unet3d.fp16.onnx');
+    expect(runWeights(RUNS.onnx, { ...ctx, ...site, weightsBase: 'https://weights.example/w/' })!.from).toBe(
+      'https://weights.example/w/unet3d.fp16.onnx',
+    );
+    expect(weightsUrl({ path: 'models/x.onnx' }, site)).toBe('https://example.org/allineate/ng/models/x.onnx');
+    expect(weightsUrl({ url: 'https://hf.example/x.onnx', name: 'x.onnx' }, site)).toBe('https://hf.example/x.onnx');
+    expect(weightsUrl({ name: 'x.onnx' }, {})).toBeUndefined();
+    expect(weightsUrl({ url: 'not a url' }, site)).toBeUndefined();
+  });
   it('a link that would download them waits for the person, within the automatic budget too, with the model and the size named', () => {
     const b = new RunBudget();
     const w = runWeights(RUNS.onnx, ctx)!;
     const req = { kind: 'onnx', download: 'weights' as const, weights: w };
     expect(b.take('onnx-layer', req)).toBe('weights');
     expect(b.used).toBe(0);
-    expect(runWaitText('weights', req)).toMatch(
-      new RegExp(
-        `downloads the ${w.precision!} weights of the exported network ${w.model} \\(${(w.bytes! / 1e6).toFixed(1)} MB, from this site's weights location\\)`,
-      ),
+    expect(runWaitText('weights', req)).toBe(
+      `it downloads the fp16 weights of the exported network unet3d_tissue (11.3 MB, from this site's weights location; 22.3 MB of fp32 ` +
+        'weights instead on a device without fp16 support) before it runs',
+    );
+    const at = runWeights(RUNS.onnx, {
+      ...ctx,
+      siteBase: 'https://example.org/ng/',
+      weightsBase: 'https://example.org/ng/models/weights/',
+    })!;
+    expect(runWaitText('weights', { ...req, weights: { ...at, fallbackBytes: undefined } })).toBe(
+      'it downloads the fp16 weights of the exported network unet3d_tissue (11.3 MB, from ' +
+        'https://example.org/ng/models/weights/unet3d.fp16.onnx) before it runs',
     );
     b.approve('onnx-layer');
     expect(b.take('onnx-layer', req)).toBeNull();

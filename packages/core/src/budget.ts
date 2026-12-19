@@ -75,8 +75,12 @@ export class RunBudget {
 export function runWaitText(why: RunWait, r: RunRequest, limits: RunBudgetLimits = RUN_BUDGET): string {
   const w = r.weights;
   if (why === 'weights' && w && w.what === 'onnx') {
-    const size = w.bytes ? `${(w.bytes / 1e6).toFixed(1)} MB` : 'size not given';
-    return `it downloads the ${w.precision ?? 'fp32'} weights of the exported network ${w.model} (${size}, from this site's weights location) before it runs`;
+    const mb = (b: number) => `${(b / 1e6).toFixed(1)} MB`;
+    const size = w.bytes ? mb(w.bytes) : 'size not given';
+    // the location may come from the page's ?weights= base: shown as text, shortened
+    const from = w.from ? (w.from.length > 160 ? w.from.slice(0, 157) + '...' : w.from) : "this site's weights location";
+    const fallback = w.fallbackBytes ? `; ${mb(w.fallbackBytes)} of fp32 weights instead on a device without fp16 support` : '';
+    return `it downloads the ${w.precision ?? 'fp32'} weights of the exported network ${w.model} (${size}, from ${from}${fallback}) before it runs`;
   }
   if (why === 'weights') return 'it downloads reference-model weights (tens of MB, from Hugging Face) before it runs';
   if (why === 'outlines') {
