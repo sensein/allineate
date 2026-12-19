@@ -126,8 +126,15 @@ const needRegistry = () => { if (REG_ERROR) throw new Error(REG_ERROR); };
 // cannot run them, on the page. Python code reads the view through the page's Python bridge, so its backend lives here.
 // The execution provider of the reference models can be forced with ?ndep= (nd/nd-seg.js reads it in the worker).
 const ndep = new URLSearchParams(location.search).get('ndep') || globalThis.__hwNdEP;
+// Exported networks (backend 'onnx', issue #15): where their weights are fetched from (?weights=<base URL>; they are not hosted yet and
+// are sha256-checked wherever they come from), a forced execution provider (?ortep=webgpu|wasm) and the weights' precision
+// (?precision=fp16: half the download; default fp32)
+const qs = new URLSearchParams(location.search), onnxOpt = { ...(globalThis.__hwOnnx || {}) };
+if (qs.get('weights')) onnxOpt.weightsBase = qs.get('weights');
+if (qs.get('ortep')) onnxOpt.ep = qs.get('ortep');
+if (qs.get('precision')) onnxOpt.precision = qs.get('precision');
 runtime = new SegRuntime({ registry: REG, workerUrl: HERE('runtime-worker.js' + (ndep ? `?ndep=${encodeURIComponent(ndep)}` : '')), modelsBase: HERE('models/'),
-  pageBackends: { pyodide: pyBackend() } });
+  pageBackends: { pyodide: pyBackend() }, onnx: onnxOpt });
 let device = null;
 try { device = await runtime.init(); } catch (e) { say('segmentation runtime unavailable: ' + e.message); }
 if (!device || !device.gpu) say('no WebGPU: detection unavailable' + (device && device.error ? ` (${device.error})` : ''));
@@ -314,8 +321,8 @@ async function detect(ctx) {
   needRegistry();
   const { signal } = ctx, key = $('hw-m').value, entry = REG.models.find((m) => m.id === key);
   if (!entry) throw new Error(`model '${key}' is not in the model registry`);
-  const ref = REF_BACKENDS.has(entry.backend), gpu = !!(device && device.gpu);
-  if (!gpu && !ref) { say('no WebGPU: only the Neurodesk reference models (onnxruntime-web) can run here'); return; }
+  const ref = REF_BACKENDS.has(entry.backend), gpu = !!(device && device.gpu), onnx = entry.backend === 'onnx';
+  if (!gpu && !ref && !onnx) { say('no WebGPU: only the ONNX models (WASM) can run here'); return; }
   window.__hwNg.runs++;
   const j = core.state(), fov = await probeFov(), d = j.dimensions || {};
   if (!(d.x && d.y && d.z)) throw new Error('state has no x/y/z dimensions');
@@ -326,9 +333,10 @@ async function detect(ctx) {
   const parts = (entry.components || []).filter((c) => c !== 'exposure'), progs = parts.length ? await Promise.all(parts.map(getProgram)) : null;
   const prog = PROGRAM_BACKENDS.has(entry.backend) ? await getProgram(key) : null, M = ref ? REF[key] : null;
   throwIfCancelled(signal);                                                      // a cancel ends the job at once; stop here too (no stale messages)
+  const onnxRun = onnxOpt.precision ? { precision: onnxOpt.precision } : {};        // exported networks: the weights' precision is a run parameter (links keep it)
   const diamUm = ref ? +window.__hwNg.diamUm || (M.kind === 'vessels' ? 8 : 10) : undefined;
   const { plan, params, needs } = planJob(entry, { prog, progs, M, levels: zarr.levels, view: { gx: gx0, gy: gy0 }, lz: fov.c[A.z] - off[0], fovW: fov.w, off,
-    limits: runtime.deviceLimits() || NO_GPU, nz: Math.max(1, +$('hw-nz').value || 1), ...(ref ? { diamUm } : {}), src: srcSpec });
+    limits: runtime.deviceLimits() || NO_GPU, nz: Math.max(1, +$('hw-nz').value || 1), ...(ref ? { diamUm } : {}), ...(onnx ? onnxRun : {}), src: srcSpec });
   if (!params) {
     say(`zoom in first: ${ref ? 'the reference models run at full resolution and need a field of view of about 1-3 mm' : 'cells and vessels need a field of view of a few mm'} (this view is ${plan.umPerPx.toFixed(0)} um/px)`);
     return;
@@ -353,7 +361,8 @@ async function detect(ctx) {
     complete: R.complete, reason: R.reason || null, seconds: R.seconds, tileMs: R.tileMs, tile: P.tile || null, fovG: [gx0, gy0], boxG, covers: R.complete && cov.complete,
     coverage: { complete: cov.complete, blocks: cov.blocks, covered: cov.coveredBlocks, uncovered: cov.uncovered, overlapped: cov.overlapped } };
   if (!R.complete) say(`field of view needs ${R.nTiles} tiles; the ${R.nUsed} nearest the centre were run (${R.reason}) - zoom in for full coverage`);
-  const c = { P, R, rec, j, d, off, zarr, umPerPx: plan.umPerPx, info, key, ref, M, diamUm };
+  if (onnx) info.onnx = R.prep.info || null;                                    // execution provider, precision, weights, normalization
+  const c = { P, R, rec, j, d, off, zarr, umPerPx: plan.umPerPx, info, key, ref, M, diamUm, entry };
   if (P.kind === 'regions') showRegions(c); else if (P.kind === 'hregions') showHRegions(c); else showObjects(c);
 }
 // composite regions model: gray / white matter labels plus outlines (Neuroglancer annotations have no region type: contour lines)
@@ -377,8 +386,9 @@ function showHRegions({ P, R, off, zarr, umPerPx, info }) {
   window.__hwNg.last = { ...info, hregions: true, fov: [P.box[3] - P.box[2], P.box[1] - P.box[0]], counts: cnt };
 }
 // cells (one id per linked object, plus a hidden layer of object centres / extents) and vessels (class labels)
-function showObjects({ P, R, rec, j, d, off, zarr, umPerPx, info, key, ref, M, diamUm }) {
-  const isVessel = ref ? M.kind === 'vessels' : P.kind === 'vessels', f = 2 ** P.level, sL = zarr.levels[P.level].sp, L0 = zarr.levels[0], comps = R.comps;
+function showObjects({ P, R, rec, j, d, off, zarr, umPerPx, info, key, ref, M, diamUm, entry }) {
+  const onnx = !!entry && entry.backend === 'onnx', semantic = onnx && entry.outputs.type === 'semantic';   // ONNX networks: a class mask or instances
+  const isVessel = ref ? M.kind === 'vessels' : P.kind === 'vessels' || semantic, f = 2 ** P.level, sL = zarr.levels[P.level].sp, L0 = zarr.levels[0], comps = R.comps;
   // voxel (run level, local) -> Neuroglancer global voxel (level 0 + translation); the radii are the measured 3-D extents.
   // Annotation space = the viewer's own dimensions in the same order (t, z, y, x): any other space reorders the global
   // dimensions and resets the view. Dimensions we do not segment (t) take the current position and radius 1.
@@ -387,12 +397,14 @@ function showObjects({ P, R, rec, j, d, off, zarr, umPerPx, info, key, ref, M, d
     const rad = { z: Math.max(1, c.rz * sL[0] / L0.sp[0]), y: Math.max(1, c.ry * sL[1] / L0.sp[1]), x: Math.max(1, c.rx * sL[2] / L0.sp[2]) };
     return { type: 'ellipsoid', id: 'd' + i, center: keys.map((kk, q) => (g[kk] !== undefined ? g[kk] : pos[q] || 0)), radii: keys.map((kk) => rad[kk] || 1) }; });
   // the segmentation (voxel labels) is the result; the object centres / extents are an optional, hidden annotation layer
-  const specs = [segLayer((isVessel ? 'hwseg vessel segmentation' : 'hwseg cell segmentation') + (ref ? ` (${key.replace('nd_', '')})` : ''), segSource(putSeg(P, R.blocks), off, P.level, zarr))];
+  const name = onnx ? `hwseg ${entry.outputs.classes[0]} segmentation (${key})` : (isVessel ? 'hwseg vessel segmentation' : 'hwseg cell segmentation') + (ref ? ` (${key.replace('nd_', '')})` : '');
+  const specs = [segLayer(name, segSource(putSeg(P, R.blocks), off, P.level, zarr))];
   if (!isVessel) specs.push({ type: 'annotation', name: LAYER, visible: false, annotationColor: '#ff3cc8', source: { url: 'local://annotations', transform: { outputDimensions: dimJSON } }, annotations: ann });
   applyResult(specs, rec);
   if (ref && R.info) refInfo = R.info;                                           // ONNX Runtime version / execution provider, as reported where it ran
   const nz = P.zB - P.zA, tiles = `${R.nUsed} tile${R.nUsed === 1 ? '' : 's'}${R.cached ? `, ${R.cached} from cache` : ''}`;
-  say(`segmentation: ${isVessel ? 'vessel mask' : ann.length + ' cells'} over ${ref ? P.zB2 - P.zA2 : nz} planes (${P.model}, level ${P.level}, ${umPerPx.toFixed(1)} um/px, ${ref ? `object diameter ${diamUm} um, ${R.seconds.toFixed(0)} s, ${JSON.stringify(refInfo.ep)}` : (rec ? `exposure gamma ${rec.gamma.toFixed(2)}` : 'in-model contrast normalisation')}, ${tiles})`);
+  const oi = onnx ? R.prep.info || {} : null, how = onnx ? `ONNX Runtime ${oi.ep} ${oi.precision}, ${R.seconds.toFixed(0)} s` : ref ? `object diameter ${diamUm} um, ${R.seconds.toFixed(0)} s, ${JSON.stringify(refInfo.ep)}` : (rec ? `exposure gamma ${rec.gamma.toFixed(2)}` : 'in-model contrast normalisation');
+  say(`segmentation: ${semantic ? entry.outputs.classes[0] + ' mask' : isVessel ? 'vessel mask' : ann.length + (onnx ? ' nuclei' : ' cells')} over ${ref || onnx ? P.zB2 - P.zA2 : nz} planes (${P.model}, level ${P.level}, ${umPerPx.toFixed(1)} um/px, ${how}, ${tiles})`);
   window.__hwNg.last = { ...info, n: ann.length, model: P.model, planes: nz, fov: [P.box[3] - P.box[2], P.box[1] - P.box[0]],
     zspan: ann.length ? [Math.min(...comps.map((c) => c.z)), Math.max(...comps.map((c) => c.z))] : null, meanRz: comps.length ? comps.reduce((a_, c) => a_ + c.rz, 0) / comps.length : 0,
     edgeZ: comps.filter((c) => c.edgeZ).length, ...(ref ? { ref: { key, diamUm, seconds: R.seconds, nTiles: R.nTiles, ...refInfo } } : {}) };

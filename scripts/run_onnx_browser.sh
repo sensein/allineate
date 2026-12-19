@@ -1,0 +1,27 @@
+#!/bin/bash
+# Browser parity and benchmarks of the 'onnx' backend (issue #15) on a Slurm node, never on a login node:
+#   sbatch -p mit_normal_gpu --gres=gpu:l40s:1 -t 60 -c 8 --mem 32G scripts/run_onnx_browser.sh hw OUT_DIR           # hardware WebGPU
+#   sbatch -p mit_normal -t 60 -c 8 --mem 32G scripts/run_onnx_browser.sh swiftshader OUT_DIR                        # CPU node: WASM
+# Needs GOLDEN (the output of scripts/onnx_parity_golden.py), WEIGHTS (a directory with unet3d.onnx and unet3d.fp16.onnx),
+# npm ci in this checkout (Playwright, ONNX Runtime Web) and PLAYWRIGHT_BROWSERS_PATH. Writes OUT_DIR/onnx_parity_<mode>.json
+# and OUT_DIR/onnx_bench_<mode>*.json (docs/dev/ONNX-BROWSER.md). With SITE (an assembled site: bash scripts/assemble_pages.sh
+# <dir>) it also runs demo/test/onnx_csp_test.mjs: unet3d_tissue in the page's runtime worker under the site's policy.
+set -uo pipefail
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# sbatch runs a copy of this script from its spool directory: then the checkout is the directory it was submitted from
+[ -f "$ROOT/scripts/bench_onnx.mjs" ] || ROOT=${SLURM_SUBMIT_DIR:-$ROOT}
+cd "$ROOT"
+MODE=${1:?hw or swiftshader}; OUT=${2:?output directory}; mkdir -p "$OUT"
+: "${GOLDEN:?set GOLDEN}" "${WEIGHTS:?set WEIGHTS}"
+GPU_NAME=$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -1 || true); export GPU_NAME
+echo "gpu ${GPU_NAME:-none}"
+rc=0
+if [ "$MODE" = hw ]; then EPS=auto,wasm; else EPS=auto; fi
+GPU=$MODE EPS=$EPS OUT="$OUT/onnx_parity_$MODE.json" node demo/test/onnx_parity_test.mjs || rc=1
+if [ "$MODE" = hw ]; then node scripts/bench_onnx.mjs hw "$OUT/onnx_bench_hw.json" --eps auto,wasm --tiles 3 || rc=1
+else node scripts/bench_onnx.mjs swiftshader "$OUT/onnx_bench_swiftshader.json" --eps auto,webgpu --tiles 1 || rc=1; fi
+node scripts/bench_onnx.mjs "$MODE" "$OUT/onnx_bench_${MODE}_wasm4.json" --eps wasm --tiles 2 --isolate || rc=1
+if [ -n "${SITE:-}" ]; then
+  GPU=$MODE SHOT_DIR="$OUT" node demo/test/onnx_csp_test.mjs || rc=1
+else echo "onnx_csp: skipped (set SITE to an assembled site)"; fi
+exit $rc

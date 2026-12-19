@@ -396,6 +396,193 @@
    "gate_report": "docs/models/gates/hier_regions.json"
   },
   {
+   "id": "unet3d_tissue",
+   "label": "Tissue: 3-D U-Net baseline (ONNX, weak labels)",
+   "task": "regions",
+   "backend": "onnx",
+   "role": "menu",
+   "files": [
+    {
+     "name": "unet3d.onnx",
+     "precision": "fp32",
+     "bytes": 22331065,
+     "sha256": "214d2ad8139ce7d5d0ddf35175fb1fabb78021696b4b23d6c79fb07af8207d0e"
+    },
+    {
+     "name": "unet3d.fp16.onnx",
+     "precision": "fp16",
+     "bytes": 11257447,
+     "sha256": "8476216c562fe4da5b31e27df5139027470d1697e0825061794748067e9af2f4"
+    }
+   ],
+   "input": {
+    "stains": [
+     "ABETA",
+     "CD31",
+     "CR",
+     "GFAP",
+     "IBA1",
+     "LEC",
+     "MBP",
+     "NN",
+     "NPY",
+     "PTAU",
+     "PV",
+     "SMI",
+     "SMI312",
+     "SST",
+     "YO"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     0.34,
+     164.1
+    ],
+    "normalization": "(log(I+1) - tissue median) / robust tissue scale of the source: hwseg.train.targets.acquisition_stats ported to the browser, on the source's level 5 (or its coarsest) smoothed at 100 um; training computed it from the acquisition's bank views at levels >= 5"
+   },
+   "outputs": {
+    "type": "semantic",
+    "classes": [
+     "tissue"
+    ]
+   },
+   "licence": "not decided: CC-BY-4.0 proposed (training data DANDI:000108, CC-BY-4.0, with attribution); the maintainers decide before the weights are hosted",
+   "training_data": "DANDI:000108 snapshot bank v1, train split (2940 views of 16 x 128 x 128, 4 subjects, 15 stains); rule-made weak labels only, no human labels",
+   "author": "hwseg 3-D U-Net baseline (issue #12, run unet3d-a100pre, checkpoint 3000; ONNX export with python -m hwseg.train.export)",
+   "status": "experimental",
+   "status_reason": "gates not run; trained on rule-made weak labels (issue #12); weights not hosted; run unet3d-a100pre, not the card's unet3d-inlog (see limits)",
+   "limits": [
+    "these are the files of run unet3d-a100pre (first recipe, train/configs/unet_baseline_v1.yaml), not of the model card's run unet3d-inlog (second recipe; docs/models/cards/unet3d_baseline.md): both runs take the same input, (log(I+1) - acquisition tissue median) / robust scale, as this entry's normalization computes it (the recipes differ only in the units of the intensity augmentation during training), and issue #15's browser checks (PyTorch references, browser parity, benchmarks) were run on the a100pre files; switching to inlog (its files, sha256 and sizes, then the references, parity and benchmarks again) is an open maintainer decision",
+    "weights are not hosted: they are fetched at run time from the configurable weights location (RuntimeOptions.onnx.weightsBase, page parameter ?weights=; default models/weights/ on the site) and checked against the sha256 above; where to host them is a maintainer decision",
+    "trained on rule-made weak labels only: agreement with those rules is consistency, not accuracy (full card of the network: docs/models/cards/unet3d_baseline.md, issue #12)",
+    "instance normalization over each 128 x 128 tile: predictions depend on the tile's content; overlapping tiles are feather-blended over a 16-voxel halo",
+    "no acceptance gate has been run (coverage, empty views, intensity, levels, time)"
+   ],
+   "zoom_um_per_px": [
+    0.5,
+    160
+   ],
+   "menu": {
+    "note": "3-D U-Net (issue #12) run with ONNX Runtime Web (WebGPU, WASM fallback): tissue probability > 0.5; 22 MB fp32 / 11 MB fp16 weights fetched at run time",
+    "hook_label": "tissue (3-D U-Net, ONNX)"
+   },
+   "card": "docs/models/cards/unet3d_tissue.md",
+   "onnx": {
+    "about": "U-Net export of issue #12: input x (1, 1, z, y, x), outputs tissue_prob, nuclei_prob, nuclei_dist (1, 1, z, y, x) and cls_prob (1, 7)",
+    "input": "x",
+    "outputs": [
+     "tissue_prob"
+    ],
+    "multiple": [
+     4,
+     16,
+     16
+    ],
+    "decode": {
+     "kind": "threshold",
+     "channel": 0,
+     "threshold": 0.5
+    },
+    "tile": {
+     "core": 96,
+     "halo": 16
+    },
+    "z_context": 4,
+    "norm": "acquisition",
+    "px_per_voxel": 2
+   }
+  },
+  {
+   "id": "unet3d_nuclei",
+   "label": "Nuclei: 3-D U-Net baseline (ONNX, weak labels)",
+   "task": "cells",
+   "backend": "onnx",
+   "role": "menu",
+   "files": [
+    {
+     "name": "unet3d.onnx",
+     "precision": "fp32",
+     "bytes": 22331065,
+     "sha256": "214d2ad8139ce7d5d0ddf35175fb1fabb78021696b4b23d6c79fb07af8207d0e"
+    },
+    {
+     "name": "unet3d.fp16.onnx",
+     "precision": "fp16",
+     "bytes": 11257447,
+     "sha256": "8476216c562fe4da5b31e27df5139027470d1697e0825061794748067e9af2f4"
+    }
+   ],
+   "input": {
+    "stains": [
+     "YO",
+     "NN"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     0.34,
+     5.25
+    ],
+    "normalization": "(log(I+1) - tissue median) / robust tissue scale of the source: hwseg.train.targets.acquisition_stats ported to the browser, on the source's level 5 (or its coarsest) smoothed at 100 um; training computed it from the acquisition's bank views at levels >= 5"
+   },
+   "outputs": {
+    "type": "instance",
+    "classes": [
+     "nucleus"
+    ]
+   },
+   "licence": "not decided: CC-BY-4.0 proposed (training data DANDI:000108, CC-BY-4.0, with attribution); the maintainers decide before the weights are hosted",
+   "training_data": "DANDI:000108 snapshot bank v1, train split (2940 views of 16 x 128 x 128, 4 subjects, 15 stains); rule-made weak labels only, no human labels",
+   "author": "hwseg 3-D U-Net baseline (issue #12, run unet3d-a100pre, checkpoint 3000; ONNX export with python -m hwseg.train.export)",
+   "status": "experimental",
+   "status_reason": "gates not run; trained on rule-made weak labels (issue #12); weights not hosted; run unet3d-a100pre, not the card's unet3d-inlog (see limits)",
+   "limits": [
+    "nuclei were trained only on YO and NN with in-plane voxels of 5.25 um or less: elsewhere the output is untrained",
+    "instances are decoded per tile core (an object crossing a core boundary gets two ids); instance F1 against the rule was 0.19-0.28 (issue #12)",
+    "these are the files of run unet3d-a100pre (first recipe, train/configs/unet_baseline_v1.yaml), not of the model card's run unet3d-inlog (second recipe; docs/models/cards/unet3d_baseline.md): both runs take the same input, (log(I+1) - acquisition tissue median) / robust scale, as this entry's normalization computes it (the recipes differ only in the units of the intensity augmentation during training), and issue #15's browser checks (PyTorch references, browser parity, benchmarks) were run on the a100pre files; switching to inlog (its files, sha256 and sizes, then the references, parity and benchmarks again) is an open maintainer decision",
+    "weights are not hosted: they are fetched at run time from the configurable weights location (RuntimeOptions.onnx.weightsBase, page parameter ?weights=; default models/weights/ on the site) and checked against the sha256 above; where to host them is a maintainer decision",
+    "trained on rule-made weak labels only: agreement with those rules is consistency, not accuracy (full card of the network: docs/models/cards/unet3d_baseline.md, issue #12)",
+    "instance normalization over each 128 x 128 tile: predictions depend on the tile's content; overlapping tiles are feather-blended over a 16-voxel halo",
+    "no acceptance gate has been run (coverage, empty views, intensity, levels, time)"
+   ],
+   "zoom_um_per_px": [
+    0.5,
+    1.5
+   ],
+   "menu": {
+    "note": "3-D U-Net (issue #12) run with ONNX Runtime Web: nuclei foreground and distance, decoded into instances (seeded watershed); YO / NN, fine zoom",
+    "hook_label": "nuclei (3-D U-Net, ONNX)"
+   },
+   "card": "docs/models/cards/unet3d_nuclei.md",
+   "onnx": {
+    "about": "U-Net export of issue #12: input x (1, 1, z, y, x), outputs tissue_prob, nuclei_prob, nuclei_dist (1, 1, z, y, x) and cls_prob (1, 7)",
+    "input": "x",
+    "outputs": [
+     "nuclei_prob",
+     "nuclei_dist"
+    ],
+    "multiple": [
+     4,
+     16,
+     16
+    ],
+    "decode": {
+     "kind": "instances",
+     "prob": 0,
+     "dist": 1,
+     "fg_thr": 0.5,
+     "seed_thr": 0.6,
+     "min_volume_um3": 50
+    },
+    "tile": {
+     "core": 96,
+     "halo": 16
+    },
+    "z_context": 4,
+    "norm": "acquisition",
+    "px_per_voxel": 1
+   }
+  },
+  {
    "id": "nd_cellpose",
    "label": "Reference: Cellpose 3 nuclei (Neurodesk)",
    "task": "cells",

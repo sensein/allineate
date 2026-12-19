@@ -3,8 +3,11 @@
 // Both reuse the pilot's planner (plan.ts) so levels, boxes, z slabs and tile sides stay what the acceptance gates checked.
 import { scaledModel } from '@legacy/route.js';
 import type { JobDescription, JobSource, RegistryEntryLike, SegParams, TileSpec } from './job.js';
+import { checkSpec, pickFile, type OnnxFile, type OnnxSpec } from './onnx.js';
+import { DEFAULT_LIMITS } from './runner.js';
 import {
   HAL,
+  boxAt,
   haloOf,
   planRun,
   refCore,
@@ -15,12 +18,15 @@ import {
   type PlanInput,
   type PlanResult,
   type RefModel,
+  zSlab,
 } from './plan.js';
 
 /** Backends whose models are WGSL programs run on tiles (the composite regions model is one pass). */
 export const PROGRAM_BACKENDS: ReadonlySet<string> = new Set(['webgpu-program', 'webgpu-hier']);
 /** Backends of the reference models (onnxruntime-web networks, classical JS). */
 export const REF_BACKENDS: ReadonlySet<string> = new Set(['onnxruntime-web', 'classical-js']);
+/** Backends of exported networks run on feather-blended tiles (issue #15). */
+export const ONNX_BACKENDS: ReadonlySet<string> = new Set(['onnx']);
 
 const isHier = (p: AnyProgram | null | undefined): boolean => !!p && !!(p as { hier?: unknown }).hier;
 
@@ -46,6 +52,8 @@ export interface PlanJobInput extends Omit<PlanInput, 'key' | 'M' | 'prog' | 'pr
   /** reference-model card (nd/nd-seg.js REF entry) */
   M?: RefModel | null;
   src: JobSource;
+  /** exported networks: the weights' precision asked for (?precision=; absent: fp32), stored in the run parameters */
+  precision?: string;
 }
 
 /**
@@ -55,6 +63,7 @@ export interface PlanJobInput extends Omit<PlanInput, 'key' | 'M' | 'prog' | 'pr
 export function planJob(entry: RegistryEntryLike, input: PlanJobInput): JobPlan {
   const { src, ...rest } = input;
   const key = entry.id;
+  if (ONNX_BACKENDS.has(entry.backend)) return planOnnx(entry, input);
   const plan = planRun({ ...rest, key });
   const ref = REF_BACKENDS.has(entry.backend);
   // hierarchical programs normalize contrast themselves; the pilot also stored an exposure window for reference runs (display)
@@ -72,6 +81,60 @@ export function planJob(entry: RegistryEntryLike, input: PlanJobInput): JobPlan 
   const model = scaledModel(key, plan.umPerPx, pyramid).model;
   const kind = entry.task === 'vessels' ? 'vessels' : 'cells';
   return { plan, params: { kind, family: key, model, level, box, ...z, src }, needs };
+}
+
+/** The coarsest level whose in-plane (x) voxel is at most `umPerVoxel` (the finest when none is). */
+export function onnxLevel(levels: readonly Level[], umPerVoxel: number): number {
+  let l = 0;
+  for (let k = 0; k < levels.length; k++) if (levels[k]!.sp[2]! <= umPerVoxel) l = k;
+  return l;
+}
+
+/**
+ * Plan a run of an exported network (backend 'onnx'): the level where a voxel spans about `px_per_voxel` screen pixels (not
+ * coarser than the entry's in-plane voxel range), the padded field of view as the box (as planRun pads it), the slab of
+ * `nz` planes plus `z_context` planes on each side, and the network's fixed tiles. Refuses views coarser than the entry's zoom band.
+ */
+export function planOnnx(entry: RegistryEntryLike, input: PlanJobInput): JobPlan {
+  const spec: OnnxSpec = checkSpec(entry.onnx, entry.id);
+  const { levels, view, lz = 0, fovW, off = [0, 0, 0], nz = 9, src, precision } = input;
+  if (precision !== undefined) pickFile(entry.files as OnnxFile[] | undefined, precision); // RangeError: the entry has no such weights
+  const needs: JobNeeds = { exposure: false, norm: false };
+  const pad = (r: readonly number[]): [number, number] => {
+    const m = 0.15 * (r[1]! - r[0]!);
+    return [r[0]! - m, r[1]! + m];
+  };
+  const gx = pad(view.gx);
+  const gy = pad(view.gy);
+  const umPerPx = ((gx[1] - gx[0]) * levels[0]!.sp[2]!) / fovW;
+  const zoom = entry.zoom_um_per_px as [number, number] | undefined;
+  if (zoom && umPerPx > zoom[1])
+    return { plan: { accepted: false, umPerPx, reason: `zoom in first (${umPerPx.toFixed(1)} um/px)`, covers: false }, needs };
+  let level = onnxLevel(levels, umPerPx * (spec.px_per_voxel ?? 2));
+  const hi = (entry.input as { spacing_um?: number[] } | undefined)?.spacing_um?.[1];
+  while (level > 0 && hi !== undefined && levels[level]!.sp[2]! > hi) level--;
+  const L = levels[level]!;
+  const box = boxAt(levels, level, gx, gy, off);
+  const z = zSlab(L, lz, 2 ** level, Math.max(1, nz), { zCtx: spec.z_context ?? 4 });
+  const core = spec.tile.core;
+  const tiles = Math.ceil((box[1] - box[0]) / core) * Math.ceil((box[3] - box[2]) / core);
+  const used = Math.min(tiles, DEFAULT_LIMITS.maxTiles);
+  const plan: PlanResult = { accepted: true, umPerPx, level, box, core, tiles, used, covers: used === tiles, ...z };
+  // the run parameters of an exported network (the shared run schema, issue #133): `precision` only when one was asked for;
+  // the tiling (`tile`) is added after the run, like every tiled run (tileOf)
+  const params: SegParams = {
+    kind: 'onnx',
+    model: entry.id,
+    level,
+    box,
+    zA: z.zA,
+    zB: z.zB,
+    zA2: z.zA2,
+    zB2: z.zB2,
+    src,
+    ...(precision !== undefined ? { precision } : {}),
+  };
+  return { plan, params, needs };
 }
 
 /** the displayed plane at a level (Neuroglancer voxel k spans [k, k + 1): floor, not round) */
@@ -124,6 +187,8 @@ export interface TilingRequest {
   fresh?: boolean;
   /** buffer size the programs' tiles are sized for, at most (default TILE_BUFFER_BYTES) */
   maxBufferBytes?: number;
+  /** exported networks: the registry entry's onnx block (its tile core and halo) */
+  onnx?: Pick<OnnxSpec, 'tile'> | null;
 }
 
 /**
@@ -139,7 +204,11 @@ export function tilingFor(job: JobDescription, o: TilingRequest): Tiling {
   let core: number;
   let halo: number;
   let tokens: number | undefined;
-  if (REF_BACKENDS.has(o.backend)) {
+  if (ONNX_BACKENDS.has(o.backend)) {
+    if (!o.onnx?.tile) throw new RangeError(`${job.model}: onnx block missing`);
+    core = o.onnx.tile.core;
+    halo = o.onnx.tile.halo;
+  } else if (REF_BACKENDS.has(o.backend)) {
     if (!o.M) throw new RangeError(`${job.model}: reference model card missing`);
     core = refCore(o.M);
     halo = o.M.kind === 'vessels' ? 0 : 16;

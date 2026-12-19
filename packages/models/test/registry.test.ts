@@ -55,6 +55,18 @@ describe('checkRegistry', () => {
     expect(errs).toContain(`${m.id}: unknown component nope`);
     expect(errs).toContain(`${m.id}: zoom range reversed`);
   });
+  it('checks exported networks: files by name, and an onnx block with backend onnx only (issue #15)', () => {
+    const onnx = reg.models.find((m) => m.backend === 'onnx')!;
+    expect(onnx.files.every((f) => f.name && !f.path && !f.url && f.precision)).toBe(true);
+    expect(onnx.status).not.toBe('stable');
+    const both = { ...onnx, files: [{ ...onnx.files[0]!, url: 'https://x.org/m.onnx' }] };
+    expect(checkRegistry({ models: [both] })).toContain(`${onnx.id}: each file needs exactly one of path / url / name`);
+    const { onnx: block, ...bare } = onnx;
+    expect(checkRegistry({ models: [bare] })).toContain(`${onnx.id}: an onnx block goes with backend onnx, and only with it`);
+    expect(checkRegistry({ models: [{ ...first(reg), onnx: block }] })).toContain(
+      `${first(reg).id}: an onnx block goes with backend onnx, and only with it`,
+    );
+  });
 });
 
 describe('menuEntries', () => {

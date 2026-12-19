@@ -70,5 +70,6 @@ export function transferables(o: TileOutput): ArrayBuffer[] {
   };
   add(o.lab);
   for (const m of Object.values(o.extra ?? {})) add(m);
+  for (const f of o.float ?? []) add(f);
   return [...out];
 }

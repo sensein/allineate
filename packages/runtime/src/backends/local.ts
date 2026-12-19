@@ -12,8 +12,12 @@ import { Slab, Zarr } from '@legacy/zarr.js';
 import type { Backend, BackendCapabilities, Detection, PreparedJob, TileContext, TileOutput } from '../backend.js';
 import { ByteLru } from '../cache.js';
 import { throwIfCancelled } from '../cancel.js';
-import { PROGRAM_BACKENDS, REF_BACKENDS, tilingFor } from '../geometry.js';
+import { ONNX_BACKENDS, PROGRAM_BACKENDS, REF_BACKENDS, tilingFor } from '../geometry.js';
 import type { JobDescription, JobSource } from '../job.js';
+import { chooseProviders, readCapped } from '../onnx.js';
+import { OnnxBackend, type CropVolume, type OrtLike } from './onnx.js';
+import { loadOrt, ortBase } from './ort.js';
+import { RawVolume } from '../raw.js';
 import { SyntheticVolume } from '../synthetic.js';
 import type { Box, DeviceLimits } from '../plan.js';
 import { cropToCore, type Tile } from '../tiler.js';
@@ -23,7 +27,7 @@ export interface DeviceInfo {
   where: 'worker' | 'page';
   gpu: boolean;
   limits: DeviceLimits | null;
-  adapter: { vendor?: string; architecture?: string; description?: string; isFallbackAdapter?: boolean } | null;
+  adapter: { vendor?: string; architecture?: string; description?: string; isFallbackAdapter?: boolean; f16?: boolean } | null;
   error?: string;
 }
 
@@ -36,10 +40,16 @@ interface Rec {
 /** Volumes by source (zarr strip or stitched slab), opened once (a few kept). */
 class Volumes {
   private readonly m = new ByteLru<Promise<VolumeLike>>(6, 6);
+  constructor(private readonly base: string) {}
   open(src: JobSource | null): Promise<VolumeLike> {
-    if (!src || (!src.ids.length && !src.synthetic)) return Promise.reject(new Error('the job names no image source'));
+    if (!src || (!src.ids.length && !src.synthetic && !src.raw)) return Promise.reject(new Error('the job names no image source'));
     if (src.synthetic) return Promise.resolve(new SyntheticVolume(src.synthetic));
-    const key = src.ids.join('+') + (src.virtual ? 'v' : '') + (src.seams ? 's' : '');
+    const key = src.raw ? 'raw:' + src.raw.url : src.ids.join('+') + (src.virtual ? 'v' : '') + (src.seams ? 's' : '');
+    if (src.raw) {
+      let r = this.m.get(key);
+      if (!r) this.m.set(key, (r = Promise.resolve(new RawVolume(src.raw, this.base) as unknown as VolumeLike)), 1);
+      return r;
+    }
     let p = this.m.get(key);
     if (!p) {
       p = (async () => {
@@ -111,19 +121,35 @@ function keepObjects(objs: readonly Detection[], tile: Tile, job: JobDescription
 
 const u32 = (a: Uint8Array | Uint32Array): Uint32Array => (a instanceof Uint32Array ? a : Uint32Array.from(a));
 
+/** Where exported networks get ONNX Runtime and their weights, and how they run (RuntimeOptions.onnx; the worker's URL parameters). */
+export interface OnnxOptions {
+  /** base URL of registry files given by `name` (default: models/weights/ on the site). Hosting the real weights is open (issue #15). */
+  weightsBase?: string;
+  /** base URL of the two ONNX Runtime Web files (default: the site's vendored copy); they are sha256-checked wherever they come from */
+  ortBase?: string;
+  /** force an execution provider ('webgpu' or 'wasm'); default: WebGPU, WASM as fallback and on software adapters */
+  ep?: string | null;
+  /** WASM threads (default: up to 4 if cross-origin isolated, else 1) */
+  threads?: number;
+}
+
 /** The backends of one context, sharing one WebGPU device, the volume readers and the parsed programs. */
 export class LocalBackends {
   engine: GPUEngine | null = null;
-  readonly volumes = new Volumes();
+  readonly volumes: Volumes;
   readonly programs: Programs;
   private info: Promise<DeviceInfo> | null = null;
   private readonly backends = new Map<string, Backend>();
 
+  private ortP: Promise<OrtLike> | null = null;
+
   constructor(
     readonly modelsBase: string,
     readonly where: 'worker' | 'page',
+    readonly onnx: OnnxOptions = {},
   ) {
     this.programs = new Programs(modelsBase);
+    this.volumes = new Volumes(modelsBase);
   }
 
   /** create the WebGPU device (once); the reference models run without one */
@@ -133,7 +159,11 @@ export class LocalBackends {
       if (!gpu) return { where: this.where, gpu: false, limits: null, adapter: null, error: 'WebGPU not available' };
       try {
         this.engine = await GPUEngine.create();
-        const ad = (await gpu.requestAdapter()) as { info?: Record<string, unknown>; isFallbackAdapter?: boolean } | null;
+        const ad = (await gpu.requestAdapter()) as {
+          info?: Record<string, unknown>;
+          isFallbackAdapter?: boolean;
+          features?: { has(f: string): boolean };
+        } | null;
         const i = ad?.info ?? {};
         return {
           where: this.where,
@@ -144,6 +174,7 @@ export class LocalBackends {
             architecture: String(i.architecture ?? ''),
             description: String(i.description ?? ''),
             isFallbackAdapter: !!(i.isFallbackAdapter ?? ad?.isFallbackAdapter),
+            f16: !!ad?.features?.has('shader-f16'),
           },
         };
       } catch (e) {
@@ -170,6 +201,7 @@ export class LocalBackends {
     if (!b) {
       if (PROGRAM_BACKENDS.has(id) || id === 'composite') b = this.programBackend(id);
       else if (REF_BACKENDS.has(id)) b = this.refBackend(id);
+      else if (ONNX_BACKENDS.has(id)) b = this.onnxBackend();
       else throw new Error(`no backend '${id}' in this context`);
       this.backends.set(id, b);
     }
@@ -239,6 +271,39 @@ export class LocalBackends {
         };
       },
     };
+  }
+
+  /** exported networks: ONNX Runtime Web (one per context, integrity-checked), weights by URL with a sha256 check */
+  private onnxBackend(): Backend {
+    const siteBase = new URL('../', this.modelsBase).href;
+    const o = this.onnx;
+    return new OnnxBackend({
+      open: (src) => this.volumes.open(src) as Promise<CropVolume>,
+      ort: () => {
+        if (!this.ortP) {
+          const p = loadOrt({ base: o.ortBase ?? ortBase(siteBase), ...(o.threads ? { threads: o.threads } : {}) });
+          this.ortP = p;
+          p.catch(() => {
+            if (this.ortP === p) this.ortP = null;
+          });
+        }
+        return this.ortP;
+      },
+      fetchBytes: async (url, { signal, maxBytes }) => {
+        const r = await fetch(url, signal ? { signal } : {});
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return readCapped(r, maxBytes);
+      },
+      providers: async () => {
+        const d = await this.init();
+        return {
+          ...chooseProviders({ force: o.ep ?? null, gpu: d.gpu, adapter: d.adapter }),
+          ...(d.adapter ? { f16: !!d.adapter.f16 } : {}),
+        };
+      },
+      siteBase,
+      weightsBase: o.weightsBase ?? new URL('weights/', this.modelsBase).href,
+    });
   }
 
   /** one-pass region maps: hierarchical regions (labels 1-6 depth bands, 7 white matter, 8 tissue) or the composite model */

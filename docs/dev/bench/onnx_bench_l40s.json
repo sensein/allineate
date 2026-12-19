@@ -1,0 +1,285 @@
+{
+ "configs": [
+  {
+   "ep": "auto",
+   "device": {
+    "gpu": true,
+    "where": "worker"
+   },
+   "adapter": {
+    "vendor": "nvidia",
+    "architecture": "lovelace",
+    "description": "",
+    "isFallbackAdapter": false,
+    "features": [
+     "bgra8unorm-storage",
+     "chromium-experimental-multi-draw-indirect",
+     "chromium-experimental-subgroup-uniform-control-flow",
+     "chromium-experimental-subgroups",
+     "chromium-experimental-timestamp-query-inside-passes",
+     "clip-distances",
+     "depth-clip-control",
+     "depth32float-stencil8",
+     "dual-source-blending",
+     "float32-filterable",
+     "indirect-first-instance",
+     "rg11b10ufloat-renderable",
+     "subgroups",
+     "texture-compression-bc",
+     "timestamp-query"
+    ]
+   },
+   "crossOriginIsolated": false,
+   "hardwareConcurrency": 16,
+   "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0.6778.33 Safari/537.36",
+   "rows": [
+    {
+     "precision": "fp32",
+     "warmup_ms": 937,
+     "load_ms": {
+      "fetch": 167,
+      "create": 599
+     },
+     "ep": "webgpu",
+     "loaded": "fp32",
+     "epReason": "WebGPU, WASM if the session cannot be created on it",
+     "tiles": 9,
+     "tile_ms": [
+      115,
+      115,
+      116,
+      116,
+      117,
+      117,
+      118,
+      118,
+      119
+     ],
+     "median_tile_ms": 117,
+     "tiles_per_s": 8.532,
+     "last_tile": {
+      "ep": "webgpu",
+      "precision": "fp32",
+      "shape": [
+       20,
+       128,
+       128
+      ],
+      "ms": {
+       "read": 6,
+       "model": 112
+      }
+     },
+     "wall_s": 1.09,
+     "tile_input": [
+      20,
+      128,
+      128
+     ],
+     "core_voxels_per_s": 707713
+    },
+    {
+     "precision": "fp16",
+     "warmup_ms": 303,
+     "load_ms": {
+      "fetch": 88,
+      "create": 70
+     },
+     "ep": "webgpu",
+     "loaded": "fp32",
+     "precisionNote": "fp16 needs WebGPU 'shader-f16', which this adapter lacks: fp32 weights on WebGPU",
+     "epReason": "WebGPU, WASM if the session cannot be created on it",
+     "tiles": 9,
+     "tile_ms": [
+      116,
+      117,
+      118,
+      119,
+      119,
+      121,
+      121,
+      127,
+      128
+     ],
+     "median_tile_ms": 119,
+     "tiles_per_s": 8.439,
+     "last_tile": {
+      "ep": "webgpu",
+      "precision": "fp32",
+      "shape": [
+       20,
+       128,
+       128
+      ],
+      "ms": {
+       "read": 8,
+       "model": 110
+      }
+     },
+     "wall_s": 1.11,
+     "tile_input": [
+      20,
+      128,
+      128
+     ],
+     "core_voxels_per_s": 699949
+    }
+   ]
+  },
+  {
+   "ep": "wasm",
+   "device": {
+    "gpu": true,
+    "where": "worker"
+   },
+   "adapter": {
+    "vendor": "nvidia",
+    "architecture": "lovelace",
+    "description": "",
+    "isFallbackAdapter": false,
+    "features": [
+     "bgra8unorm-storage",
+     "chromium-experimental-multi-draw-indirect",
+     "chromium-experimental-subgroup-uniform-control-flow",
+     "chromium-experimental-subgroups",
+     "chromium-experimental-timestamp-query-inside-passes",
+     "clip-distances",
+     "depth-clip-control",
+     "depth32float-stencil8",
+     "dual-source-blending",
+     "float32-filterable",
+     "indirect-first-instance",
+     "rg11b10ufloat-renderable",
+     "subgroups",
+     "texture-compression-bc",
+     "timestamp-query"
+    ]
+   },
+   "crossOriginIsolated": false,
+   "hardwareConcurrency": 16,
+   "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0.6778.33 Safari/537.36",
+   "rows": [
+    {
+     "precision": "fp32",
+     "warmup_ms": 2345,
+     "load_ms": {
+      "fetch": 163,
+      "create": 385
+     },
+     "ep": "wasm",
+     "loaded": "fp32",
+     "epReason": "forced wasm",
+     "tiles": 9,
+     "tile_ms": [
+      1545,
+      1563,
+      1572,
+      1584,
+      1602,
+      1605,
+      1610,
+      1622,
+      1690
+     ],
+     "median_tile_ms": 1602,
+     "tiles_per_s": 0.624,
+     "last_tile": {
+      "ep": "wasm",
+      "precision": "fp32",
+      "shape": [
+       20,
+       128,
+       128
+      ],
+      "ms": {
+       "read": 6,
+       "model": 1555
+      }
+     },
+     "wall_s": 14.45,
+     "tile_input": [
+      20,
+      128,
+      128
+     ],
+     "core_voxels_per_s": 51785
+    },
+    {
+     "precision": "fp16",
+     "warmup_ms": 1782,
+     "load_ms": {
+      "fetch": 47,
+      "create": 121
+     },
+     "ep": "wasm",
+     "loaded": "fp16",
+     "epReason": "forced wasm",
+     "tiles": 9,
+     "tile_ms": [
+      1581,
+      1589,
+      1590,
+      1591,
+      1603,
+      1618,
+      1620,
+      1635,
+      1636
+     ],
+     "median_tile_ms": 1603,
+     "tiles_per_s": 0.624,
+     "last_tile": {
+      "ep": "wasm",
+      "precision": "fp16",
+      "shape": [
+       20,
+       128,
+       128
+      ],
+      "ms": {
+       "read": 6,
+       "model": 1628
+      }
+     },
+     "wall_s": 14.49,
+     "tile_input": [
+      20,
+      128,
+      128
+     ],
+     "core_voxels_per_s": 51737
+    }
+   ]
+  }
+ ],
+ "mode": "hw",
+ "options": {
+  "eps": [
+   "auto",
+   "wasm"
+  ],
+  "precisions": [
+   "fp32",
+   "fp16"
+  ],
+  "tiles": 3,
+  "threads": null,
+  "isolate": false,
+  "model": "unet3d_tissue"
+ },
+ "date": "2026-12-17T05:09:41.116Z",
+ "hardware": {
+  "gpu": "NVIDIA L40S",
+  "webgpu": {
+   "vendor": "nvidia",
+   "architecture": "lovelace",
+   "fallback": false
+  },
+  "cpu": {
+   "model": "INTEL(R) XEON(R) PLATINUM 8562Y+",
+   "logical_cpus": 128,
+   "available": 16
+  },
+  "partition": "mit_normal_gpu"
+ }
+}

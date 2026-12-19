@@ -1,0 +1,251 @@
+{
+ "configs": [
+  {
+   "ep": "auto",
+   "device": {
+    "gpu": true,
+    "where": "worker"
+   },
+   "adapter": {
+    "vendor": "google",
+    "architecture": "swiftshader",
+    "description": "",
+    "isFallbackAdapter": true,
+    "features": [
+     "bgra8unorm-storage",
+     "chromium-experimental-subgroups",
+     "chromium-experimental-timestamp-query-inside-passes",
+     "clip-distances",
+     "depth-clip-control",
+     "depth32float-stencil8",
+     "float32-filterable",
+     "indirect-first-instance",
+     "rg11b10ufloat-renderable",
+     "subgroups",
+     "texture-compression-astc",
+     "texture-compression-bc",
+     "texture-compression-etc2",
+     "timestamp-query"
+    ]
+   },
+   "crossOriginIsolated": false,
+   "hardwareConcurrency": 16,
+   "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0.6778.33 Safari/537.36",
+   "rows": [
+    {
+     "precision": "fp32",
+     "warmup_ms": 2285,
+     "load_ms": {
+      "fetch": 156,
+      "create": 425
+     },
+     "ep": "wasm",
+     "loaded": "fp32",
+     "epReason": "software WebGPU adapter: WASM",
+     "tiles": 1,
+     "tile_ms": [
+      1603
+     ],
+     "median_tile_ms": 1603,
+     "tiles_per_s": 0.624,
+     "last_tile": {
+      "ep": "wasm",
+      "precision": "fp32",
+      "shape": [
+       20,
+       128,
+       128
+      ],
+      "ms": {
+       "read": 10,
+       "model": 1591
+      }
+     },
+     "wall_s": 1.61,
+     "tile_input": [
+      20,
+      128,
+      128
+     ],
+     "core_voxels_per_s": 51759
+    },
+    {
+     "precision": "fp16",
+     "warmup_ms": 1755,
+     "load_ms": {
+      "fetch": 61,
+      "create": 125
+     },
+     "ep": "wasm",
+     "loaded": "fp16",
+     "epReason": "software WebGPU adapter: WASM",
+     "tiles": 1,
+     "tile_ms": [
+      1523
+     ],
+     "median_tile_ms": 1523,
+     "tiles_per_s": 0.657,
+     "last_tile": {
+      "ep": "wasm",
+      "precision": "fp16",
+      "shape": [
+       20,
+       128,
+       128
+      ],
+      "ms": {
+       "read": 7,
+       "model": 1515
+      }
+     },
+     "wall_s": 1.53,
+     "tile_input": [
+      20,
+      128,
+      128
+     ],
+     "core_voxels_per_s": 54457
+    }
+   ]
+  },
+  {
+   "ep": "webgpu",
+   "device": {
+    "gpu": true,
+    "where": "worker"
+   },
+   "adapter": {
+    "vendor": "google",
+    "architecture": "swiftshader",
+    "description": "",
+    "isFallbackAdapter": true,
+    "features": [
+     "bgra8unorm-storage",
+     "chromium-experimental-subgroups",
+     "chromium-experimental-timestamp-query-inside-passes",
+     "clip-distances",
+     "depth-clip-control",
+     "depth32float-stencil8",
+     "float32-filterable",
+     "indirect-first-instance",
+     "rg11b10ufloat-renderable",
+     "subgroups",
+     "texture-compression-astc",
+     "texture-compression-bc",
+     "texture-compression-etc2",
+     "timestamp-query"
+    ]
+   },
+   "crossOriginIsolated": false,
+   "hardwareConcurrency": 16,
+   "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0.6778.33 Safari/537.36",
+   "rows": [
+    {
+     "precision": "fp32",
+     "warmup_ms": 39201,
+     "load_ms": {
+      "fetch": 156,
+      "create": 564
+     },
+     "ep": "webgpu",
+     "loaded": "fp32",
+     "epReason": "forced webgpu",
+     "tiles": 1,
+     "tile_ms": [
+      38580
+     ],
+     "median_tile_ms": 38580,
+     "tiles_per_s": 0.026,
+     "last_tile": {
+      "ep": "webgpu",
+      "precision": "fp32",
+      "shape": [
+       20,
+       128,
+       128
+      ],
+      "ms": {
+       "read": 11,
+       "model": 38568
+      }
+     },
+     "wall_s": 38.59,
+     "tile_input": [
+      20,
+      128,
+      128
+     ],
+     "core_voxels_per_s": 2150
+    },
+    {
+     "precision": "fp16",
+     "warmup_ms": 46065,
+     "load_ms": {
+      "fetch": 67,
+      "create": 71
+     },
+     "ep": "webgpu",
+     "loaded": "fp32",
+     "precisionNote": "fp16 needs WebGPU 'shader-f16', which this adapter lacks: fp32 weights on WebGPU",
+     "epReason": "forced webgpu",
+     "tiles": 1,
+     "tile_ms": [
+      37312
+     ],
+     "median_tile_ms": 37312,
+     "tiles_per_s": 0.027,
+     "last_tile": {
+      "ep": "webgpu",
+      "precision": "fp32",
+      "shape": [
+       20,
+       128,
+       128
+      ],
+      "ms": {
+       "read": 7,
+       "model": 37304
+      }
+     },
+     "wall_s": 37.32,
+     "tile_input": [
+      20,
+      128,
+      128
+     ],
+     "core_voxels_per_s": 2223
+    }
+   ]
+  }
+ ],
+ "mode": "swiftshader",
+ "options": {
+  "eps": [
+   "auto",
+   "webgpu"
+  ],
+  "precisions": [
+   "fp32",
+   "fp16"
+  ],
+  "tiles": 1,
+  "threads": null,
+  "isolate": false,
+  "model": "unet3d_tissue"
+ },
+ "date": "2026-12-17T05:06:38.129Z",
+ "hardware": {
+  "gpu": null,
+  "webgpu": {
+   "vendor": "google",
+   "architecture": "swiftshader",
+   "fallback": true
+  },
+  "cpu": {
+   "model": "AMD EPYC 9474F 48-Core Processor",
+   "logical_cpus": 192,
+   "available": 16
+  },
+  "partition": "mit_quicktest"
+ }
+}
