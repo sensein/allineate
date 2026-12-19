@@ -6,6 +6,15 @@
 // The dialogs are share-dialog.ts; both build into demo/share.js.
 import { decodeParams, splitSegId, volumeIdOf, type LayerSpec, type ViewState } from '@hwseg/core';
 
+/** Characters that could reorder or hide the text around a name: bidirectional and other format characters, controls, private-use
+ * characters, line and paragraph separators. */
+const HIDDEN = /[\p{Cc}\p{Cf}\p{Co}\p{Zl}\p{Zp}]/gu;
+/** A name from a file, safe to show in a sentence: such characters become "?", and a long name is cut at `max` characters. */
+export function shownName(name: string, max = 120): string {
+  const chars = [...name.replace(HIDDEN, '?')];
+  return chars.length > max ? chars.slice(0, max).join('') + '…' : chars.join('');
+}
+
 /** A Python segmentation layer: its code travels in the link (base64 in the layer's source URL). */
 export interface CodeLayer {
   name: string;
@@ -155,7 +164,18 @@ export function linkLayers<L extends LayerSpec>(
 /** The parts of a label document (docs/labels/SCHEMA.md) this description reads. */
 export interface LabelDocLike {
   label_sets?: Record<string, { kind?: string; labels?: { data?: Record<string, unknown> } }>;
-  provenance?: { id?: number; source?: string; annotator?: string; date?: string; tool?: string; [k: string]: unknown }[];
+  provenance?: {
+    id?: number;
+    source?: string;
+    annotator?: string;
+    date?: string;
+    tool?: string;
+    /** free text (a person can write a name here) */
+    notes?: string;
+    /** hwseg.merge (#63) writes params.identity {display_name, annotator}; earlier drafts params.exported_annotator */
+    params?: { identity?: unknown; exported_annotator?: unknown; [k: string]: unknown };
+    [k: string]: unknown;
+  }[];
   annotations?: unknown[];
   version?: { author?: string; [k: string]: unknown } | null;
   history?: { author?: string; [k: string]: unknown }[];
@@ -177,13 +197,108 @@ export function describeLabelExport(doc: LabelDocLike, since: string, until: str
   const at = (p: (typeof prov)[number]) => (typeof p.date === 'string' ? Date.parse(p.date) : NaN);
   const mine = prov.filter((p) => at(p) >= t0 - 1000 && at(p) <= t1 + 1000);
   const loaded = prov.filter((p) => !mine.includes(p));
-  for (const p of mine)
-    out.push(
-      `your labels: annotator "${p.annotator ?? 'anonymous'}" (from the tracing panel) and the export time ${p.date}${p.tool ? `, tool ${p.tool}` : ''}`,
-    );
-  const who = (p: (typeof prov)[number]) => `"${p.annotator ?? p.source ?? 'unknown'}"${p.date ? ` (${p.date})` : ''}`;
+  for (const p of mine) {
+    const name = shownName(p.annotator ?? 'anonymous');
+    out.push(`your labels: annotator "${name}" (from the tracing panel) and the export time ${p.date}${p.tool ? `, tool ${p.tool}` : ''}`);
+  }
+  const who = (p: (typeof prov)[number]) =>
+    `"${shownName(p.annotator ?? p.source ?? 'unknown')}"${p.date ? ` (${shownName(p.date)})` : ''}`;
   if (loaded.length) out.push(`labels loaded from a file keep their provenance: ${loaded.map(who).join(', ')}`);
   const authors = [doc.version?.author, ...(doc.history ?? []).map((h) => h.author)].filter((a): a is string => typeof a === 'string');
-  if (authors.length) out.push(`version history authors: ${[...new Set(authors)].join(', ')}`);
+  if (authors.length) out.push(`version history authors: ${[...new Set(authors)].map((a) => shownName(a)).join(', ')}`);
   return out;
+}
+
+/**
+ * The fields of a label document that hold names, as paths: the fields a project saved without names changes (#59,
+ * docs/project/SCHEMA.md "Names"), with `identity.<key>` for each text in the `params.identity` that hwseg.merge (#63) writes
+ * (display_name, the input record's own annotator). Provenance `notes` is free text: a person can write a name there, so its
+ * text is listed too (NOTES_FIELD).
+ */
+export const NAME_FIELDS = [
+  'provenance[].annotator',
+  'provenance[].params.identity',
+  'provenance[].params.exported_annotator',
+  'version.author',
+  'history[].author',
+] as const;
+export const NOTES_FIELD = 'provenance[].notes (free text)';
+
+/** A name (or a note) found in a label document, with the fields it is in. */
+export interface NameInFile {
+  name: string;
+  fields: string[];
+}
+
+const PSEUDONYM_SEP = '__';
+const SIGNING_PARAMS = ['key', 'sig', 'log', 'head'];
+
+/**
+ * Every name a label document carries in the fields that hold one (NAME_FIELDS), then the text of provenance notes, in the
+ * order first found. "anonymous" and empty text are not names.
+ */
+export function namesInLabels(doc: LabelDocLike): NameInFile[] {
+  const out = new Map<string, string[]>();
+  const add = (v: unknown, f: string) => {
+    if (typeof v !== 'string' || !v.trim() || v === 'anonymous') return;
+    const fs = out.get(v) ?? [];
+    if (!fs.includes(f)) fs.push(f);
+    out.set(v, fs);
+  };
+  const prov = doc.provenance ?? [];
+  for (const p of prov) {
+    add(p.annotator, 'provenance[].annotator');
+    const id = p.params?.identity;
+    if (id && typeof id === 'object' && !Array.isArray(id))
+      for (const [k, v] of Object.entries(id as Record<string, unknown>)) add(v, `provenance[].params.identity.${k}`);
+    add(p.params?.exported_annotator, 'provenance[].params.exported_annotator');
+  }
+  add(doc.version?.author, 'version.author');
+  for (const h of doc.history ?? []) add(h.author, 'history[].author');
+  for (const p of prov) add(p.notes, NOTES_FIELD);
+  return [...out].map(([name, fields]) => ({ name, fields }));
+}
+
+/**
+ * Other things in a label document that may identify someone and that no export changes (the same list as a project saved
+ * without names keeps, #59): version and history messages, the pseudonymous author ids in merged label set names
+ * (`<task>__<id>`), and signing records (provenance params key, sig, log, head).
+ */
+export function otherIdentifiers(doc: LabelDocLike): string[] {
+  const messages = [doc.version, ...(doc.history ?? [])].filter((v) => typeof v?.message === 'string' && v.message !== '').length;
+  const ids = new Set(
+    Object.keys(doc.label_sets ?? {})
+      .map((k) => k.split(PSEUDONYM_SEP).slice(1).join(PSEUDONYM_SEP))
+      .filter((id) => id && id !== 'candidate'),
+  );
+  const signed = (doc.provenance ?? []).filter((p) => p.params && SIGNING_PARAMS.some((k) => k in p.params!)).length;
+  const out: string[] = [];
+  if (messages) out.push(`version messages (${messages})`);
+  if (ids.size) out.push(`pseudonymous author ids in label set names (${[...ids].map((i) => shownName(i, 40)).join(', ')})`);
+  if (signed) out.push(`signing keys and signatures (${plural(signed, 'provenance record')})`);
+  return out;
+}
+
+/**
+ * What "Omit my current name" leaves in a label file, for the export notice. `omitted` is the same export with the tracing
+ * panel's name replaced by "anonymous" (the file that button writes): every name still in it came with labels loaded from a
+ * file (their records pass through untouched) or is merged into them, and is listed with its fields. It is not a de-identified
+ * export: that would need a separate file with imported records marked explicitly (issues #121 and #129).
+ */
+export function describeKeptNames(omitted: LabelDocLike, current: string): { intro: string; lines: string[] } {
+  const kept = namesInLabels(omitted);
+  const other = otherIdentifiers(omitted);
+  const named = current !== 'anonymous';
+  const any = kept.length > 0 || other.length > 0;
+  const intro = named
+    ? `"Omit my current name" writes "anonymous" instead of "${shownName(current)}" in the records this export adds, and changes nothing else. ` +
+      (any ? 'These names stay in the file either way:' : 'No other names are in the file.')
+    : any
+      ? 'These names stay in the file:'
+      : 'No names are in the file.';
+  // names come from files: characters that could reorder or hide the sentence are shown as "?" (shownName)
+  const lines = kept.map((k) => `"${shownName(k.name, 80)}": ${k.fields.join(', ')}`);
+  if (other.length) lines.push(`also kept as written: ${other.join('; ')}`);
+  if (any) lines.push('A de-identified export, which would remove every name, is not built yet (issues #121 and #129).');
+  return { intro, lines };
 }

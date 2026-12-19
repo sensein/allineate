@@ -4,8 +4,12 @@
 // has the focus (Enter) and copies a link with no kind 'py' layer and no Python points, "Copy with Python layers" the full link; with
 // only Python points in the view the notice still comes. A fresh profile (B) opens the full link: its Python layer waits in the
 // review panel, so B's own copy leaves it out unless the one box in the notice is ticked; after approval it regenerates. A traces a region and
-// clicks "Export labels": the dialog says what the file records (the annotator name, the export time), and "Export as
-// anonymous" writes "anonymous". The name lives in sessionStorage only. Env: SITE=<assembled tree>, SHOT_DIR, PORT.
+// clicks "Export labels": the dialog says what the file records (the annotator name, the export time), and "Omit my current
+// name" writes "anonymous". The name lives in sessionStorage only. Then (review of #90) A loads a label file credited to "Alice"
+// with a merged record (hwseg.merge: a pseudonymous author id, params.identity with the display name and the original annotator;
+// a draft's params.exported_annotator; a display name written into notes), traces as "Bob" and omits the name: the notice names
+// each name that stays, with its field, and the file holds exactly those names and not "Bob".
+// Env: SITE=<assembled tree>, SHOT_DIR, PORT.
 import { chromium } from 'playwright';
 import http from 'http';
 import fs from 'fs';
@@ -144,39 +148,97 @@ if (pending.length) {
 check('B: no native dialog (the Python layer waits in the review panel), no page errors', !B.dialogs.length && !B.errs.length, [...B.dialogs, ...B.errs].join(' | ').slice(0, 300));
 await B.ctx.close();
 
-// ---------------------------------------------------------------- A: export labels, named and anonymous
+// ---------------------------------------------------------------- A: export labels, named and without the current name
 await A.page.evaluate(() => { document.getElementById('tracepanel').open = true; });
 await A.page.fill('#trace-annotator', 'e2e person'); await A.page.dispatchEvent('#trace-annotator', 'change');
 await A.page.check('#trace-on'); await A.page.selectOption('#trace-task', 'regions'); await A.page.selectOption('#trace-cls', '5'); await A.page.selectOption('#trace-mode', 'add');
 await A.page.waitForFunction(() => window.__shell.hook().trace.options().on, null, { timeout: 5000 });
 await fA.waitForFunction(() => [...window.viewer.display.panels].some((p) => p.sliceView && p.element.getBoundingClientRect().width > 100), null, { timeout: 60000 });
 const panel = await fA.evaluate(() => { const p = [...window.viewer.display.panels].find((q) => q.sliceView && q.element.getBoundingClientRect().width > 100), b = p.element.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; });
-const fb = await (await A.page.$('#ng')).boundingBox(), cx = fb.x + panel.x + panel.w * 0.4, cy = fb.y + panel.y + panel.h * 0.5;
-const sq = [[cx - 50, cy - 50], [cx + 50, cy - 50], [cx + 50, cy + 50], [cx - 50, cy + 50], [cx - 50, cy - 48]];
-await A.page.mouse.move(sq[0][0], sq[0][1]); await A.page.mouse.down(); for (const p of sq.slice(1)) await A.page.mouse.move(p[0], p[1], { steps: 6 }); await A.page.mouse.up();
-await A.page.waitForFunction(() => { const t = window.__shell.hook().trace; return t.info().edits >= 1 || /error|no voxel|outside|limit|too short/.test(t.status); }, null, { timeout: 120000 }).catch(() => null);
+const fb = await (await A.page.$('#ng')).boundingBox();
+/** one square stroke in the slice panel, `fx` across it (0..1); waits until the trace has `n` edits */
+async function stroke(fx, n) {
+  const cx = fb.x + panel.x + panel.w * fx, cy = fb.y + panel.y + panel.h * 0.5;
+  const sq = [[cx - 50, cy - 50], [cx + 50, cy - 50], [cx + 50, cy + 50], [cx - 50, cy + 50], [cx - 50, cy - 48]];
+  await A.page.mouse.move(sq[0][0], sq[0][1]); await A.page.mouse.down(); for (const p of sq.slice(1)) await A.page.mouse.move(p[0], p[1], { steps: 6 }); await A.page.mouse.up();
+  await A.page.waitForFunction((k) => { const t = window.__shell.hook().trace; return t.info().edits >= k || /error|no voxel|outside|limit|too short/.test(t.status); }, n, { timeout: 120000 }).catch(() => null);
+}
+await stroke(0.4, 1);
 await A.page.uncheck('#trace-on');
 check('A: a traced region to export', (await A.page.evaluate(() => window.__shell.hook().trace.info().edits)) >= 1, await A.page.evaluate(() => window.__shell.hook().trace.status));
 async function exportAs(button) {
   await A.page.click('#trace-export');
   await A.page.waitForFunction(() => document.getElementById('export-dialog') && document.getElementById('export-dialog').open, null, { timeout: 120000 });
   const said = await dialogLines(A.page, 'export-dialog'), names = await A.page.evaluate(() => [...document.querySelectorAll('#export-dialog .sh-actions button')].map((b) => b.textContent));
+  const kept = await A.page.evaluate(() => { const d = document.getElementById('export-dialog-kept');
+    return d ? { intro: d.querySelector('p').textContent, lines: [...d.querySelectorAll('li')].map((li) => li.textContent) } : null; });
   const [dl] = await Promise.all([A.page.waitForEvent('download', { timeout: 120000 }), A.page.click(`#export-dialog-${button}`)]);
-  const file = path.join(OUT, `link_contents_${button}.json`); await dl.saveAs(file);
-  return { said, names, text: fs.readFileSync(file, 'utf8') };
+  const file = path.join(OUT, `link_contents_${button}${exports++ ? `_${exports}` : ''}.json`); await dl.saveAs(file);
+  return { said, names, kept, text: fs.readFileSync(file, 'utf8') };
 }
-const anon = await exportAs('anon');
+let exports = 0;
+const anon = await exportAs('omit');
 check('A: "Export labels" first says what the file records: the annotator name and the export time',
   !!anon.said && anon.said.some((l) => /annotator "e2e person".*export time \d{4}-\d\d-\d\dT/.test(l)) && anon.said.some((l) => /^the labels: regions/.test(l))
-  && JSON.stringify(anon.names) === JSON.stringify(['Export as "e2e person"', 'Export as anonymous', 'Cancel']), JSON.stringify(anon.said));
+  && JSON.stringify(anon.names) === JSON.stringify(['Export as "e2e person"', 'Omit my current name', 'Cancel']), JSON.stringify(anon.said));
+check('A: without loaded labels, the notice says that no other names are in the file',
+  !!anon.kept && /^"Omit my current name" writes "anonymous" instead of "e2e person" in the records this export adds, and changes nothing else\. No other names are in the file\.$/.test(anon.kept.intro)
+  && !anon.kept.lines.length, JSON.stringify(anon.kept));
 const anonDoc = JSON.parse(anon.text);
-check('A: "Export as anonymous" writes "anonymous" as the annotator, and the name nowhere',
+check('A: "Omit my current name" writes "anonymous" as the annotator, and the name nowhere',
   anonDoc.provenance.length > 0 && anonDoc.provenance.every((p) => p.annotator === 'anonymous') && !anon.text.includes('e2e person'), JSON.stringify(anonDoc.provenance));
 const named = await exportAs('named');
 check('A: "Export as <name>" writes the name typed in the panel', JSON.parse(named.text).provenance.some((p) => p.annotator === 'e2e person'));
 const store2 = await A.page.evaluate(() => ({ local: localStorage.getItem('hw-annotator'), session: sessionStorage.getItem('hw-annotator') }));
 check('A: the name is kept in sessionStorage only, never in localStorage', store2.local === null && store2.session === 'e2e person', JSON.stringify(store2));
-check('A: no native dialog, no page errors', !A.dialogs.length && !A.errs.length, [...A.dialogs, ...A.errs].join(' | ').slice(0, 300));
 await A.page.screenshot({ path: `${OUT}/link_contents_A.png` });
+
+// ---------------------------------------------------------------- A: names that came with loaded labels (review of #90)
+// A label file credited to "Alice" (the export above, renamed), with a record merged from another file (hwseg.merge, #63): the
+// author id as annotator, params.identity with the display name and the original annotator, a draft's params.exported_annotator,
+// and a display name written into notes; a version and a history by Alice.
+const alice = JSON.parse(named.text), pid = Math.max(...alice.provenance.map((p) => p.id)) + 1;
+for (const p of alice.provenance) { p.annotator = 'Alice'; p.date = '2026-12-01T09:00:00Z'; }
+alice.provenance.push({ id: pid, source: 'human', date: '2026-12-02T09:00:00Z', tool: 'allineate.trace', annotator: 'a7', notes: 'Alice Liddell',
+  params: { identity: { annotator: 'alice.l', display_name: 'Alice L.' }, exported_annotator: 'alice.old' } });
+alice.version = { number: 2, content_hash: 'a'.repeat(64), parent: 'b'.repeat(64), author: 'Alice', date: '2026-12-02T09:00:00Z', message: 'merged' };
+alice.history = [{ number: 1, content_hash: 'b'.repeat(64), parent: null, author: 'Alice A.', date: '2026-12-01T09:00:00Z', message: 'first labels' }];
+const aliceFile = path.join(OUT, 'link_contents_alice.json'); fs.writeFileSync(aliceFile, JSON.stringify(alice));
+const ALICE_NAMES = { Alice: 'provenance[].annotator, version.author', a7: 'provenance[].annotator', 'alice.l': 'provenance[].params.identity.annotator',
+  'Alice L.': 'provenance[].params.identity.display_name', 'alice.old': 'provenance[].params.exported_annotator', 'Alice A.': 'history[].author',
+  'Alice Liddell': 'provenance[].notes (free text)' };
+await A.page.setInputFiles('#trace-load', aliceFile);
+await A.page.waitForFunction(() => window.__shell.hook().trace.info().loaded, null, { timeout: 120000 }).catch(() => null);
+await A.page.fill('#trace-annotator', 'Bob'); await A.page.dispatchEvent('#trace-annotator', 'change');
+const before = await A.page.evaluate(() => window.__shell.hook().trace.info().edits);
+await A.page.check('#trace-on'); await A.page.waitForFunction(() => window.__shell.hook().trace.options().on, null, { timeout: 5000 });
+await stroke(0.65, before + 1);
+await A.page.uncheck('#trace-on');
+check('A: Alice\'s file is loaded and Bob adds a stroke', (await A.page.evaluate(() => window.__shell.hook().trace.info())).loaded
+  && (await A.page.evaluate(() => window.__shell.hook().trace.info().edits)) === before + 1, await A.page.evaluate(() => window.__shell.hook().trace.status));
+const bob = await exportAs('omit');
+const bobDoc = JSON.parse(bob.text);
+const wantLines = [...Object.entries(ALICE_NAMES).map(([n, f]) => `"${n}": ${f}`), 'also kept as written: version messages (2)',
+  'A de-identified export, which would remove every name, is not built yet (issues #121 and #129).'];
+check('A: the notice says "Omit my current name" changes only Bob\'s records, and names every name that stays, with its field',
+  JSON.stringify(bob.names) === JSON.stringify(['Export as "Bob"', 'Omit my current name', 'Cancel']) && !!bob.kept
+  && bob.kept.intro === '"Omit my current name" writes "anonymous" instead of "Bob" in the records this export adds, and changes nothing else. These names stay in the file either way:'
+  && JSON.stringify(bob.kept.lines) === JSON.stringify(wantLines), JSON.stringify(bob.kept));
+// the written file, read field by field (independently of the page's own scan); the file is canonical JSON (sorted keys)
+const canon = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
+const ident = (p) => p && { annotator: p.annotator, notes: p.notes, params: p.params, date: p.date, tool: p.tool };
+const inFile = new Map(), addName = (v, f) => { if (typeof v === 'string' && v && v !== 'anonymous') inFile.set(v, [...(inFile.get(v) || []), f]); };
+for (const p of bobDoc.provenance) { addName(p.annotator, 'provenance[].annotator'); addName(p.notes, 'provenance[].notes');
+  for (const [k, v] of Object.entries((p.params && p.params.identity) || {})) addName(v, `provenance[].params.identity.${k}`);
+  addName(p.params && p.params.exported_annotator, 'provenance[].params.exported_annotator'); }
+addName(bobDoc.version && bobDoc.version.author, 'version.author'); for (const h of bobDoc.history || []) addName(h.author, 'history[].author');
+check('A: the file holds exactly the names the notice listed, and "Bob" nowhere; the loaded records pass through untouched',
+  JSON.stringify([...inFile.keys()].sort()) === JSON.stringify(Object.keys(ALICE_NAMES).sort()) && !bob.text.includes('Bob')
+  && bobDoc.provenance.some((p) => p.annotator === 'anonymous' && p.tool === 'allineate.trace' && p.date > '2026-12-10')
+  && canon(ident(bobDoc.provenance.find((p) => p.id === pid))) === canon(ident(alice.provenance.find((p) => p.id === pid)))
+  && canon(bobDoc.version) === canon(alice.version) && canon(bobDoc.history) === canon(alice.history),
+  `${JSON.stringify([...inFile])} | ${JSON.stringify(bobDoc.provenance)}`);
+check('A: no native dialog, no page errors', !A.dialogs.length && !A.errs.length, [...A.dialogs, ...A.errs].join(' | ').slice(0, 300));
+await A.page.screenshot({ path: `${OUT}/link_contents_A_names.png` });
 await A.ctx.close();
 await finish();

@@ -55,6 +55,11 @@ var WORKER = {
 };
 
 // packages/app/src/share.ts
+var HIDDEN = /[\p{Cc}\p{Cf}\p{Co}\p{Zl}\p{Zp}]/gu;
+function shownName(name, max = 120) {
+  const chars = [...name.replace(HIDDEN, "?")];
+  return chars.length > max ? chars.slice(0, max).join("") + "…" : chars.join("");
+}
 var sourceUrl = (l) => {
   const s = Array.isArray(l.source) ? l.source[0] : l.source;
   return typeof s === "string" ? s : s && typeof s === "object" && typeof s.url === "string" ? s.url : "";
@@ -138,15 +143,69 @@ function describeLabelExport(doc, since, until = (/* @__PURE__ */ new Date()).to
   const at = (p) => typeof p.date === "string" ? Date.parse(p.date) : NaN;
   const mine = prov.filter((p) => at(p) >= t0 - 1e3 && at(p) <= t1 + 1e3);
   const loaded = prov.filter((p) => !mine.includes(p));
-  for (const p of mine)
-    out.push(
-      `your labels: annotator "${p.annotator ?? "anonymous"}" (from the tracing panel) and the export time ${p.date}${p.tool ? `, tool ${p.tool}` : ""}`
-    );
-  const who = (p) => `"${p.annotator ?? p.source ?? "unknown"}"${p.date ? ` (${p.date})` : ""}`;
+  for (const p of mine) {
+    const name = shownName(p.annotator ?? "anonymous");
+    out.push(`your labels: annotator "${name}" (from the tracing panel) and the export time ${p.date}${p.tool ? `, tool ${p.tool}` : ""}`);
+  }
+  const who = (p) => `"${shownName(p.annotator ?? p.source ?? "unknown")}"${p.date ? ` (${shownName(p.date)})` : ""}`;
   if (loaded.length) out.push(`labels loaded from a file keep their provenance: ${loaded.map(who).join(", ")}`);
   const authors = [doc.version?.author, ...(doc.history ?? []).map((h) => h.author)].filter((a) => typeof a === "string");
-  if (authors.length) out.push(`version history authors: ${[...new Set(authors)].join(", ")}`);
+  if (authors.length) out.push(`version history authors: ${[...new Set(authors)].map((a) => shownName(a)).join(", ")}`);
   return out;
+}
+var NAME_FIELDS = [
+  "provenance[].annotator",
+  "provenance[].params.identity",
+  "provenance[].params.exported_annotator",
+  "version.author",
+  "history[].author"
+];
+var NOTES_FIELD = "provenance[].notes (free text)";
+var PSEUDONYM_SEP = "__";
+var SIGNING_PARAMS = ["key", "sig", "log", "head"];
+function namesInLabels(doc) {
+  const out = /* @__PURE__ */ new Map();
+  const add = (v, f) => {
+    if (typeof v !== "string" || !v.trim() || v === "anonymous") return;
+    const fs = out.get(v) ?? [];
+    if (!fs.includes(f)) fs.push(f);
+    out.set(v, fs);
+  };
+  const prov = doc.provenance ?? [];
+  for (const p of prov) {
+    add(p.annotator, "provenance[].annotator");
+    const id = p.params?.identity;
+    if (id && typeof id === "object" && !Array.isArray(id))
+      for (const [k, v] of Object.entries(id)) add(v, `provenance[].params.identity.${k}`);
+    add(p.params?.exported_annotator, "provenance[].params.exported_annotator");
+  }
+  add(doc.version?.author, "version.author");
+  for (const h of doc.history ?? []) add(h.author, "history[].author");
+  for (const p of prov) add(p.notes, NOTES_FIELD);
+  return [...out].map(([name, fields]) => ({ name, fields }));
+}
+function otherIdentifiers(doc) {
+  const messages = [doc.version, ...doc.history ?? []].filter((v) => typeof v?.message === "string" && v.message !== "").length;
+  const ids = new Set(
+    Object.keys(doc.label_sets ?? {}).map((k) => k.split(PSEUDONYM_SEP).slice(1).join(PSEUDONYM_SEP)).filter((id) => id && id !== "candidate")
+  );
+  const signed = (doc.provenance ?? []).filter((p) => p.params && SIGNING_PARAMS.some((k) => k in p.params)).length;
+  const out = [];
+  if (messages) out.push(`version messages (${messages})`);
+  if (ids.size) out.push(`pseudonymous author ids in label set names (${[...ids].map((i) => shownName(i, 40)).join(", ")})`);
+  if (signed) out.push(`signing keys and signatures (${plural(signed, "provenance record")})`);
+  return out;
+}
+function describeKeptNames(omitted, current) {
+  const kept = namesInLabels(omitted);
+  const other = otherIdentifiers(omitted);
+  const named = current !== "anonymous";
+  const any = kept.length > 0 || other.length > 0;
+  const intro = named ? `"Omit my current name" writes "anonymous" instead of "${shownName(current)}" in the records this export adds, and changes nothing else. ` + (any ? "These names stay in the file either way:" : "No other names are in the file.") : any ? "These names stay in the file:" : "No names are in the file.";
+  const lines = kept.map((k) => `"${shownName(k.name, 80)}": ${k.fields.join(", ")}`);
+  if (other.length) lines.push(`also kept as written: ${other.join("; ")}`);
+  if (any) lines.push("A de-identified export, which would remove every name, is not built yet (issues #121 and #129).");
+  return { intro, lines };
 }
 
 // packages/app/src/share-dialog.ts
@@ -193,6 +252,15 @@ function askChoice(o) {
   const ul = el("ul");
   for (const line of o.lines) ul.append(el("li", "", line));
   body.append(h, el("p", "", o.intro), ul);
+  for (const sec of o.sections ?? []) {
+    const div = el("div", "sh-section");
+    div.id = `${o.id}-${sec.id}`;
+    const list = el("ul");
+    for (const line of sec.lines) list.append(el("li", "", line));
+    div.append(el("p", "", sec.intro));
+    if (sec.lines.length) div.append(list);
+    body.append(div);
+  }
   const boxes = /* @__PURE__ */ new Map();
   for (const c of o.checks ?? []) {
     const lab = el("label");
@@ -236,7 +304,10 @@ function askChoice(o) {
   });
 }
 export {
+  NAME_FIELDS,
+  NOTES_FIELD,
   askChoice,
+  describeKeptNames,
   describeLabelExport,
   describeLink,
   hasPython,
@@ -244,6 +315,9 @@ export {
   isPyPointsLayer,
   linkContents,
   linkLayers,
+  namesInLabels,
+  otherIdentifiers,
   pythonLines,
-  runOf
+  runOf,
+  shownName
 };
