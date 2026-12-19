@@ -242,8 +242,9 @@ Nothing the pages run is loaded from a CDN (issue #70, security review M4). Ther
   `demo/vendor/<name>.js` with its license notices (and `LICENSE-<package>` next to it); the bundles are committed like the
   other generated modules, and `npm run build:check` fails if one differs from what the locked package builds to. To update
   one, change its version with `npm install --save-exact`, run `npm run build`, and review the bundle diff.
-- **Large runtimes, served by the site.** Pyodide 314.0.8 (core, plus the numpy and scipy wheels: 30.4 MB) and
-  onnxruntime-web 1.29.0 (the WebGPU bundle and its WebAssembly: 25.9 MB) are too big for the repository. Each file is pinned
+- **Large runtimes, served by the site.** Pyodide 314.0.8 (core, plus the numpy and scipy wheels: 30.4 MB),
+  onnxruntime-web 1.29.0 for the reference models (the WebGPU bundle and its WebAssembly: 25.9 MB) and onnxruntime-web
+  1.31.1 for the exported networks (28.9 MB, `ORT_ONNX`; docs/dev/ONNX-BROWSER.md) are too big for the repository. Each file is pinned
   by size and SHA-256 in `demo/vendor/runtime.js`. `scripts/assemble_pages.sh` runs `scripts/vendor_runtime.mjs`, which
   downloads them (or reuses `build/vendor-cache`; set `VENDOR_CACHE` to share one), refuses any file that does not match,
   checks that the Pyodide lock entries the page uses are unchanged from the release's `pyodide-lock.json`, and only then
@@ -251,8 +252,8 @@ Nothing the pages run is loaded from a CDN (issue #70, security review M4). Ther
   In the browser only two kinds of file are checked again: the Pyodide `<script>` carries an `integrity` value for
   `pyodide.js`, and `loadPyodide` gets its lock file from `runtime.js`, so Pyodide fetches each wheel (numpy, scipy) with
   the `integrity` of its lock entry and the browser refuses a changed one. The other runtime files (`pyodide.asm.mjs`,
-  `pyodide.asm.wasm`, `python_stdlib.zip`, and the three onnxruntime-web files) get no Subresource Integrity in the
-  browser: they are checked when the site is assembled, and in the browser they are same-origin files of the deployed site,
+  `pyodide.asm.wasm`, `python_stdlib.zip`, and the three onnxruntime-web 1.29.0 files) get no Subresource Integrity in the
+  browser (the segmentation runtime checks the two 1.31.1 files itself before it imports the module from its URL): they are checked when the site is assembled, and in the browser they are same-origin files of the deployed site,
   as `ng-hook.js` is, so whoever could change them could change the page that checks them. Each runtime's license text is
   committed as `demo/vendor/LICENSE-<name>` (the npm packages ship none) and written next to its files as
   `vendor/<name>/<version>/LICENSE`, with a `README.txt` that lists the files and their digests. CI checks the uploaded

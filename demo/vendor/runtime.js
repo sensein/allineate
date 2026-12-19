@@ -1,7 +1,8 @@
 // Third-party runtimes this site serves itself (issue #70, docs/security/REVIEW.md M4): Pyodide with the numpy and scipy
-// wheels, and onnxruntime-web. The page loads nothing from a CDN. When the site is assembled, scripts/vendor_runtime.mjs
-// downloads each file below (it holds the download addresses), refuses it unless its size and SHA-256 match, and writes it
-// to <site>/vendor/<name>/<version>/ (runtimeDir). The pages import this module for those paths and for the Pyodide lock file.
+// wheels, and onnxruntime-web (1.29.0 for the reference models, 1.31.1 for the exported networks). The page loads nothing
+// from a CDN. When the site is assembled, scripts/vendor_runtime.mjs downloads each file below (it holds the download
+// addresses), refuses it unless its size and SHA-256 match, and writes it to <site>/vendor/<name>/<version>/ (runtimeDir).
+// The pages and the segmentation runtime import this module for those paths and pins, and for the Pyodide lock file.
 //
 // The pins were checked on 2026-12-17 against the release archives: every file equals the one in the npm tarball
 // (pyodide-314.0.8.tgz, onnxruntime-web-1.29.0.tgz, each matching the registry's sha512 integrity), the Pyodide files also
@@ -9,8 +10,9 @@
 // pyodide-lock.json. To move to a new version, change `version` and the pins together, cross-check them the same way,
 // and say so in the pull request: `node scripts/vendor_runtime.mjs --sums <dir>` prints sizes and digests of downloaded files.
 //
-// Sizes served: Pyodide 30.4 MB (core 13.4 MB, numpy 3.0 MB, scipy 14.0 MB), onnxruntime-web 25.9 MB. A browser fetches
-// Pyodide on the first Python run (scipy only when the code imports it), onnxruntime-web on the first reference-model run.
+// Sizes served: Pyodide 30.4 MB (core 13.4 MB, numpy 3.0 MB, scipy 14.0 MB), onnxruntime-web 1.29.0 25.9 MB and 1.31.1 28.9 MB.
+// A browser fetches Pyodide on the first Python run (scipy only when the code imports it), onnxruntime-web 1.29.0 on the first
+// reference-model run and 1.31.1 on the first run of an exported network.
 
 /** @typedef {[bytes: number, sha256: string]} Pin */
 /**
@@ -91,8 +93,29 @@ export const ORT = {
   },
 };
 
+/**
+ * onnxruntime-web for the exported networks (registry backend 'onnx', issue #15; packages/runtime/src/backends/ort.ts): the
+ * WebGPU bundle (its WebAssembly glue built in) and the WebAssembly build. A second version next to ORT, each under its own
+ * versioned directory: the U-Net exports of issue #12 run entirely on WebGPU with 1.31.1, while the reference models were
+ * checked with 1.29.0. Moving both to one version needs both consumers checked again (docs/dev/ONNX-BROWSER.md).
+ * The pins were checked on 2026-12-19: each file equals the one in onnxruntime-web-1.31.1.tgz (the registry's sha512 integrity
+ * in package-lock.json, which also pins the package for the Node tests), and jsDelivr serves the same bytes.
+ */
+export const ORT_ONNX = {
+  name: 'onnxruntime-web',
+  version: '1.31.1',
+  license: 'MIT (Copyright (c) Microsoft Corporation; the notice is at the top of ort.webgpu.bundle.min.mjs)',
+  licenseFile: 'LICENSE-onnxruntime-web-1.31.1',
+  source: 'https://www.npmjs.com/package/onnxruntime-web/v/1.31.1',
+  /** @type {Record<string, Pin>} */
+  files: {
+    'ort.webgpu.bundle.min.mjs': [122491, 'c90275ffcd0e74e8929f527840ce9339399bfd45f11a74887e4b81a893907b70'],
+    'ort-wasm-simd-threaded.asyncify.wasm': [28747738, 'ca319e9539cd0f1e291cf56074760121eaf39650f5dbf84b6e52c07f4b2944ec'],
+  },
+};
+
 /** @type {Runtime[]} */
-export const RUNTIMES = [PYODIDE, ORT];
+export const RUNTIMES = [PYODIDE, ORT, ORT_ONNX];
 
 /** The directory a runtime is served from, relative to the site root (versioned, so a new version never mixes with an old one). */
 export const runtimeDir = (/** @type {Runtime} */ rt) => `vendor/${rt.name}/${rt.version}/`;
