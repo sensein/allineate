@@ -5,13 +5,15 @@
 // dimensions, layers and their run parameters) comes back; the traced labels and outlines are identical (counts, served
 // voxels, re-export); hierarchical regions are recomputed to the same labels; the Python layer is not run until approved (the
 // volume answers 403, no Python output; the panel code is placed, never run), and after approval regenerates the same
-// segmentation; a second save without code and names leaves them out. Env: SITE=<assembled tree>, SHOT_DIR, PORT.
+// segmentation; a second save without code and names leaves them out. C loads the file rewritten with two label documents
+// (the traced one named "mine", and "second") and saves it again: both come back under their names, unchanged (#128).
+// Env: SITE=<assembled tree>, SHOT_DIR, PORT.
 import { chromium } from 'playwright';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
 import { isDeepStrictEqual } from 'util';
-import { readProject } from '../project.js';
+import { readProject, resolveView, writeProject } from '../project.js';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8471), T0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css',
@@ -254,15 +256,32 @@ await B.page.screenshot({ path: `${OUT}/project_B.png` });
 await B.ctx.close();
 
 // ---------------------------------------------------------------- C: a fresh profile, the "Load project" button
+// A's file with two label documents: the traced one under the name "mine" (no "trace" key) and a second one
+let FILE3 = FILE, two = null;
+if (P) {
+  const ed = P.manifest.editor_code, mine = P.labels[0].text, second = mine.replace(/"doc_id":\s*"[^"]*"/, '"doc_id": "second-document"');
+  const { bytes } = await writeProject({ ng: resolveView(P, `http://127.0.0.1:${PORT}/`, 'c').ng, ui: P.manifest.view.ui, created: P.manifest.created,
+    labels: [{ name: 'mine', text: mine }, { name: 'second', text: second }], editorCode: ed ? P.code.get(ed.entry) : null, createdBy: P.manifest.created_by });
+  FILE3 = path.join(OUT, 'project-two-documents.allineate.zip'); fs.writeFileSync(FILE3, bytes);
+  two = Object.fromEntries((await readProject(bytes)).labels.map((l) => [l.name, l.text]));
+}
 const C = await fresh('C', answerB);
 try {
   await hookOf(C); t0 = Date.now();
   await C.page.evaluate(() => { document.getElementById('projpanel').open = true; });
-  await C.page.setInputFiles('#proj-load', FILE);
+  await C.page.setInputFiles('#proj-load', FILE3);
   await C.page.waitForFunction(() => window.__project.last && !window.__project.busy, null, { timeout: 400000 }).catch(() => null);
   const lastC = await C.page.evaluate(() => window.__project.last), fC = await hookOf(C), trC = await traceOf(C.page);
   check('C: "Load project" loads the same view and labels', !!lastC && lastC.ok && isDeepStrictEqual(namesOf(await fC.evaluate(() => window.__hwNg.viewState())), namesOf(stateA)) && isDeepStrictEqual(trC.counts, trA.counts),
     `${lastC && lastC.msg} (${secs(t0)})`);
+  if (two) {
+    const [dl3] = await Promise.all([C.page.waitForEvent('download', { timeout: 120000 }), C.page.click('#proj-save')]);
+    const R = await readProject(new Uint8Array(fs.readFileSync(await dl3.path()))), got = Object.fromEntries(R.labels.map((l) => [l.name, l.text]));
+    const lastC2 = await C.page.evaluate(() => window.__project.last);
+    check('C: saving the loaded two-document file keeps both under their names, unchanged (#128)', isDeepStrictEqual(Object.keys(got).sort(), ['mine', 'second'])
+      && got.mine === two.mine && got.second === two.second && !C.dialogs.some((d) => /cleared|new view/.test(d.msg)),
+      `${Object.keys(got).join(', ')} | mine ${got.mine === two.mine ? 'same' : 'differs'}, second ${got.second === two.second ? 'same' : 'differs'} | ${lastC2 && lastC2.msg}`);
+  }
 } catch (e) { check('C: "Load project" loads the file', false, e.message); }
 await C.ctx.close();
 await finish();
