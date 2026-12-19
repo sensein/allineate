@@ -1,0 +1,20 @@
+// Types for the page glue demo/project-ui.js (issue #22), so tests can drive its real load and save handlers.
+export interface ProjectUiHook {
+  ready: boolean;
+  viewState: () => unknown;
+  trace: {
+    readonly rev: number;
+    info: () => { grid: unknown; edits: number; doc: string };
+    clear: () => void;
+    loadJson: (text: string) => Promise<{ blocks: number; outlines: number }>;
+    exportJson: () => Promise<string>;
+  };
+}
+export function installProject(opts: {
+  $: (id: string) => unknown;
+  hook: () => ProjectUiHook | null;
+  uiState: () => Record<string, unknown>;
+  restore: (saved: { ui: Record<string, unknown>; ng: unknown }) => Promise<void>;
+  banner: { log: (msg: string, level?: string) => void };
+  assets: { zarr: string }[];
+}): void;

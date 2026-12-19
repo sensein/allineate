@@ -1,0 +1,114 @@
+"""Write the project-file test fixtures (issue #22) into tests/fixtures/project/.
+
+    PYTHONPATH=src python scripts/make_project_fixtures.py
+
+Fixtures (small, committed): a label document, a viewer state with every kind of layer the project file treats specially,
+a 0.1 draft project (hwseg.labels.to_project), a project ZIP written by Python and the same re-zipped with deflate. The
+TypeScript tests read them (packages/annotate/test/project.test.ts) and write ts-v1.allineate.zip and
+ts-anon-v1.allineate.zip, saved without names (UPDATE_PROJECT_FIXTURES=1 npx vitest run packages/annotate), which the
+Python tests read (tests/test_project.py).
+"""
+from __future__ import annotations
+
+import io
+import json
+import pathlib
+import zipfile
+
+import numpy as np
+
+from hwseg import labels as L
+from hwseg import project as P
+
+OUT = pathlib.Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "project"
+CREATED = "2026-12-16T12:00:00Z"
+IDS = ["209597b8-a433-4411-8697-ec99138fc7f6", "52cc05ca-d4af-4ca5-a25a-1ae7abdae442"]   # YO MITU01 sample 90, strips 1-2
+SITE = "https://sensein.group/allineate/"
+PY_CODE = "import numpy as np\nv = await ng.read(depth=3)\nawait ng.segmentation((v.data > 5).astype(np.uint32), view=v, name=\"probe\")\n"
+EDITOR_CODE = "print('editor code: never run on load')\n"
+
+
+def label_doc() -> L.LabelDocument:
+    """A small document like the viewer's tracing export (semantic sets, add / subtract outlines) plus an instance set."""
+    vol = L.VolumeRef(shape=(6, 40, 50), voxel_size_um=(8.0, 5.0, 5.0), origin_um=(2.0, 1.25, 1.25), dandiset="000108",
+                      asset="+".join(IDS), level=2)
+    doc = L.LabelDocument(vol, doc_id="fixture1")
+    h = doc.add_provenance("human", annotator="annotator-a", date=CREATED, tool="allineate.trace", tool_version="1")
+    cp = doc.add_provenance("pseudo", tool="cellpose", tool_version="3.0.10", date="2026-12-14", params={"diameter": 12})
+    doc.add_label_set("regions", "regions", (4, 32, 32))           # edge chunks are clipped: 6 % 4, 40 % 32, 50 % 32
+    doc.add_label_set("tissue", "tissue", (4, 32, 32))
+    doc.add_label_set("cells", "cells", (4, 32, 32))
+    m = np.zeros((1, 30, 40), bool)
+    m[0, 2:28, 3:38] = True
+    doc.paint("regions", (slice(3, 4), slice(5, 35), slice(5, 45)), "cortex", h, m)
+    doc.erase("regions", (slice(3, 4), slice(12, 20), slice(12, 22)))
+    doc.paint("tissue", (slice(0, 6), slice(30, 40), slice(40, 50)), "tissue", h)
+    doc.add_instance("cells", (slice(1, 3), slice(8, 12), slice(8, 12)), "nucleus_soma", cp)
+    for mode, verts in (("add", [[7.5, 7.5], [7.5, 227.5], [177.5, 227.5], [177.5, 7.5]]),
+                        ("subtract", [[61.25, 61.25], [61.25, 111.25], [101.25, 111.25], [101.25, 61.25]])):
+        doc.add_annotation("polygon", "cortex", h, {"plane": {"axis": "z", "position_um": 26.0}, "vertices_um": verts},
+                           label_set="regions", properties={"mode": mode, "tool": "trace", "level": 2})
+    doc.add_annotation("point", "nucleus_soma", cp, {"position_um": [18.0, 51.25, 51.25]}, label_set="cells", instance=1)
+    L.commit(doc, "annotator-a", "fixture", date=CREATED)
+    return doc
+
+
+def seg_url(params: dict, stamp: str) -> str:
+    return f"precomputed://{SITE}virtual/seg/{P.encode_params(params)}.{stamp}"
+
+
+def viewer_state() -> dict:
+    src = {"ids": IDS, "virtual": True, "seams": False}
+    hreg = {"kind": "hregions", "level": 4, "zl": 3, "box": [10, 60, 20, 90], "src": src}
+    py = {"kind": "py", "name": "probe", "code": PY_CODE, "view": {"level": 3, "box": [5, 25, 7, 31], "zA": 1, "zB": 4, "zl": 2, "src": src,
+                                                                   "umPerPx": 12.5}}
+    trace = {"kind": "trace", "task": "regions", "doc": "abc12345", "level": 2, "src": src}
+    dims = {"x": [2.5e-6, "m"], "y": [2.5e-6, "m"], "z": [4e-6, "m"]}
+    tf = {"outputDimensions": {"x": [1e-5, "m"], "y": [1e-5, "m"], "z": [1.6e-5, "m"]}, "matrix": [[1, 0, 0, 0.5], [0, 1, 0, 0.5], [0, 0, 1, 0]]}
+    return {
+        "dimensions": dims, "position": [1500.5, 900.25, 12.5], "crossSectionScale": 3.2, "projectionScale": 4096,
+        "layout": "xy",
+        "layers": [
+            {"type": "image", "name": "YO slab (2 strips, stitched)", "source": f"precomputed://{SITE}virtual/slab/{'+'.join(IDS)}",
+             "shaderControls": {"lo": 4.2, "hi": 9.1, "gamma": 0.8}},
+            {"type": "segmentation", "name": "hwseg regions (hierarchical): depth bands / white matter", "source": seg_url(hreg, "m1"),
+             "selectedAlpha": 0.55, "segmentColors": {"1": "#fde725"}},
+            {"type": "segmentation", "name": "py: probe", "source": {"url": seg_url(py, "m2"), "transform": tf}, "selectedAlpha": 0.55},
+            {"type": "segmentation", "name": "trace: regions", "source": seg_url(trace, "x9"), "selectedAlpha": 0.55},
+            {"type": "annotation", "name": "trace outlines", "source": {"url": "local://annotations", "transform": {"outputDimensions": dims}},
+             "annotations": [{"type": "polyline", "id": "trace-1", "points": [[0, 0, 12], [10, 0, 12], [10, 10, 12]], "description": "{\"trace\":1}"},
+                             {"type": "polyline", "id": "userpoly1", "points": [[50, 50, 12], [60, 50, 12], [60, 60, 12]]}]},
+            {"type": "annotation", "name": "hwseg detections", "visible": False, "source": {"url": "local://annotations", "transform": {"outputDimensions": dims}},
+             "annotations": [{"type": "ellipsoid", "id": "d0", "center": [100, 100, 12], "radii": [3, 3, 2]}]},
+        ],
+        "selectedLayer": {"visible": True, "layer": "YO slab (2 strips, stitched)"},
+    }
+
+
+UI = {"sub": "MITU01", "stain": "YO", "sample": "90", "session": "20210919h18m20s55", "mode": "slab", "strip": IDS[0], "seams": False,
+      "alpha": "55", "model": "hier_regions", "exp": False, "depth": "9", "diam": "10", "auto": False}
+
+
+def main() -> None:
+    OUT.mkdir(parents=True, exist_ok=True)
+    doc = label_doc()
+    (OUT / "labels-small.json").write_text(L.canonical_json(doc.to_dict()))
+    ng = viewer_state()
+    (OUT / "ng-state.json").write_text(json.dumps(ng, indent=1) + "\n")
+    (OUT / "ui.json").write_text(json.dumps(UI, indent=1) + "\n")
+    old = L.to_project(doc, view_state=ng, model_runs=[{"model": "cellpose", "version": "3.0.10", "params": {"diameter": 12}}],
+                       created_by="annotator-a")
+    old["created"] = CREATED
+    (OUT / "project-0.1.json").write_text(json.dumps(old, indent=1) + "\n")
+    data = P.write(OUT / "python-v1.allineate.zip", neuroglancer=ng, ui=UI, labels={"trace": doc}, editor_code=EDITOR_CODE,
+                   created=CREATED, created_by="annotator-a", app={"name": "make_project_fixtures.py"})
+    buf = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(data)) as src, zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as dst:
+        for i in src.infolist():
+            dst.writestr(i.filename, src.read(i), compress_type=zipfile.ZIP_DEFLATED)
+    (OUT / "deflated.allineate.zip").write_bytes(buf.getvalue())
+    print("\n".join(sorted(f"{p.name} {p.stat().st_size}" for p in OUT.iterdir())))
+
+
+if __name__ == "__main__":
+    main()

@@ -35,6 +35,7 @@
   button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
   .check { display:flex; gap:6px; align-items:center; color:var(--ink); margin-top:10px; } .check input { width:auto; }
   dl { margin:12px 0 0; display:grid; grid-template-columns:auto 1fr; gap:2px 10px; font-size:12.5px; } dt { color:var(--muted); } dd { margin:0; word-break:break-word; }
+  aside.drop { outline:2px dashed var(--accent); outline-offset:-4px; }
   .note { color:var(--muted); font-size:12px; margin-top:10px; } .note a { color:var(--accent); }
   .legend span { display:inline-block; width:10px; height:10px; border-radius:2px; margin:0 4px 0 8px; vertical-align:-1px; }
   main { position:relative; min-width:0; min-height:0; } iframe { position:absolute; inset:0; width:100%; height:100%; border:0; background:#000; }
@@ -71,6 +72,15 @@
     <button id="fit">Fit whole slab</button>
     <button id="copy">Copy link to this view</button>
     <button id="regen" title="Recompute the segmentation layers from their stored parameters (they are held in memory, not uploaded)">Regenerate segmentations</button>
+    <details id="projpanel" style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">Project file</summary>
+      <p class="note">One file with this view, its model runs (segmentations are recomputed from their parameters), the traced labels and outlines, and who saved it when (as typed here, not verified). Load it with the button or drop it on this sidebar; Python code in a project never runs until you approve it. See docs/user/PROJECT-FILE.md.</p>
+      <label class="check"><input type="checkbox" id="proj-code" checked> include the Python code of segmentation layers</label>
+      <label class="check"><input type="checkbox" id="proj-editor"> include the code in the Python panel</label>
+      <label class="check"><input type="checkbox" id="proj-names" checked> include names (file author, annotators, display names)</label>
+      <button id="proj-save">Save project</button>
+      <label for="proj-load">Load project</label><input id="proj-load" type="file" accept=".zip,.json,application/zip,application/json">
+      <p class="note" id="proj-status"></p>
+    </details>
     <details id="tracepanel" style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">Trace regions</summary>
       <p class="note">Freehand outlines on any 2-D panel (x-y, x-z, y-z), filled in Python (<code>ng.trace.fill</code>, editable in the Python panel) on the voxel grid of the level the first stroke picks. Esc cancels a stroke; Ctrl+Z / Ctrl+Y undo and redo.</p>
       <label class="check"><input type="checkbox" id="trace-on"> Trace mode (drag on a panel)</label>

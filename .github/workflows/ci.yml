@@ -99,6 +99,9 @@ jobs:
       - name: Shared link in a fresh browser profile (requests wait for the hook, Python asks for approval, regeneration; issue #3)
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/fresh_link_test.mjs
+      - name: Project file (save, reload in fresh profiles by drop and button, labels and runs identical, Python gated; issue #22)
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/project_test.mjs
       - name: Python demos in Pyodide (YO + NN, coarse and fine zoom)
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}", STAINS: "YO,NN", PS: "150,1.2" }
         run: node demo/test/py_demos_test.mjs

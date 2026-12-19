@@ -1,0 +1,188 @@
+# Project file format (`hwseg.project` 1.x)
+
+A project file holds a viewer session: the view, model runs, label documents, data sources, Python code and who saved it
+when. The user guide is [docs/user/PROJECT-FILE.md](../user/PROJECT-FILE.md). This page is the reference.
+
+| | |
+| --- | --- |
+| Schema id | `hwseg.project` |
+| Version | `1.0.0` (semantic versioning, see [Versions](#versions)) |
+| JSON Schema | [packages/annotate/schema/project-1.schema.json](../../packages/annotate/schema/project-1.schema.json) (draft 2020-12, for `project.json`) |
+| Reader and writer, browser | `packages/annotate/src/project.ts` (built to `demo/project.js`), zip handling in `packages/annotate/src/zip.ts` |
+| Reader and writer, Python | `src/hwseg/project.py` (`python -m hwseg.project info FILE`) |
+| Label documents | `hwseg.labels` 1.x, [docs/labels/SCHEMA.md](../labels/SCHEMA.md) |
+| File name | `*.allineate.zip` (a plain ZIP: any unzip tool opens it) |
+
+## Layout
+
+```
+project.json                                  the manifest (always the first entry)
+labels/<name>/document.json                   a label document, its chunks moved out (one per label document)
+labels/<name>/chunks/<set>/<array>/<i.j.k>    one zlib stream per non-empty chunk
+code/<sha256 prefix>.py                       Python code of a model run
+code/editor.py                                the Python panel's code (optional)
+```
+
+- Writers store entries without compression (method 0). The chunks are zlib streams already, and other entries are small.
+  Readers also accept deflated entries (method 8), for files repacked by other tools.
+- Entry names are `/`-separated segments of `[A-Za-z0-9._-]`, without `.` or `..` segments, a leading `/` or a
+  trailing `/`. Directory entries are ignored. Duplicates, encryption, ZIP64, multi-disk archives and other compression
+  methods are refused.
+- Entries not referenced by the manifest are ignored, with a warning.
+
+### Label documents
+
+`labels/<name>/document.json` is the JSON form of a `hwseg.labels` document (docs/labels/SCHEMA.md), with one change.
+Each chunk record `{"data": <base64>, "sha256": ...}` becomes `{"file": "labels/<name>/chunks/<set>/<array>/<key>",
+"sha256": ...}`, and the array's `encoding` is `zlib` instead of `zlib+base64`. The chunk entry holds the bytes the
+base64 string decodes to. `sha256` is unchanged: the hash of the decompressed chunk, as in the JSON form.
+
+Readers turn the document back into the JSON form exactly as it was written. Number literals are kept as written (`26.0`
+stays `26.0`), so the document's `version.content_hash` still verifies in `hwseg.labels`.
+
+### Names
+
+Saving without names (the page's "include names" off) changes exactly these fields:
+
+| Field | Change |
+| --- | --- |
+| `created_by` (manifest) | `null` |
+| every provenance `annotator` | `anonymous` |
+| provenance `params.identity` (display names and the input records' own annotators, written by `hwseg.merge`) | removed (and `params` too, when nothing else is left in it) |
+| provenance `params.exported_annotator` (where earlier merge drafts put the original annotator) | removed |
+| `version.author` and every `history[].author` | `anonymous` |
+
+Everything else stays as written, and the save report lists what may still identify someone (`report.kept`, shown as
+"kept as written"): free text (provenance `notes`, version and history messages), the pseudonymous author ids in the
+label set names of a merged document (`<task>__<id>`), and signing records (provenance `params.key`, `sig`, `log`,
+`head`), which signature checks need. Layer names, the title and code are not label fields and are not changed either.
+`report.names` is true when any field in the table still holds a name.
+
+Annotators are part of the content the hash covers, so when the document's version held
+(`hwseg.labels.verify_version`), the writer records a new version: `number` + 1, `parent` the previous `content_hash`,
+`author` `anonymous`, `date` the save's `created`, and the message "names removed when the project was saved". The previous
+version moves to `history`. The document then still verifies, and the version chain continues. A version that did not hold
+before (edits since the last commit) is left as it was. The browser computes the hash as `hwseg.labels` does: SHA-256 of
+the canonical JSON (sorted keys, one-space indent) without `version` and `history`, numbers as written.
+
+The browser writes the tracing module's export as `trace`. A project it loaded keeps all its label documents: saving it
+again writes every document under its own name, unchanged, and replaces only the one the page shows (`trace`, or else
+the first) with the tracing module's export, under that document's name. The page asks before it leaves a document out
+(issue #128). Brush painting (issue #21) will add edits to the same document, so project files will carry painted labels
+without a format change.
+
+## `project.json`
+
+```json
+{
+ "schema": "hwseg.project",
+ "schema_version": "1.0.0",
+ "created": "2026-12-16T15:04:05Z",
+ "created_by": "annotator name or null",
+ "app": {"name": "allineate", "url": "https://sensein.group/allineate/"},
+ "view": {
+  "ui": {"stain": "YO", "sub": "MITU01", "sample": "90", "mode": "slab", "model": "hier_regions", "...": "..."},
+  "neuroglancer": {"position": [], "layers": [{"name": "hwseg regions (hierarchical)", "type": "segmentation", "source": "run:0"}]}
+ },
+ "sources": [{"zarr": "<uuid>", "dandiset": "000108", "sub": "MITU01", "stain": "YO", "sample": "90", "layers": ["..."]}],
+ "model_runs": [
+  {"layer": "hwseg regions (hierarchical)", "params": {"kind": "hregions", "level": 3, "...": "..."}, "code": null},
+  {"layer": "py: blobs", "params": {"kind": "py", "name": "blobs", "view": {}}, "code": {"entry": "code/1f2e....py", "sha256": "...", "bytes": 512}},
+  {"layer": null, "params": {"model": "cellpose", "...": "..."}, "code": null}
+ ],
+ "labels": [{"name": "trace", "entry": "labels/trace/document.json"}],
+ "editor_code": {"entry": "code/editor.py", "sha256": "...", "bytes": 300}
+}
+```
+
+| Key | Meaning |
+| --- | --- |
+| `schema`, `schema_version` | `hwseg.project` and `MAJOR.MINOR.PATCH`. |
+| `created` | ISO 8601 date or date-time of saving. Self-asserted. |
+| `created_by` | Who saved it (at most 200 characters), or `null` when names were left out. Self-asserted: there is no signature. |
+| `app` | The writer (`{name, url?}`) or `null`. |
+| `title` | Optional, at most 500 characters. |
+| `view.ui` | The sidebar state, as shared links store it (`ui` in `#s=`). Loading never turns on "re-run when the view settles". |
+| `view.neuroglancer` | The Neuroglancer state, minus the tracing module's own layers (`trace: <set>` and the `trace-*` outlines in `trace outlines`; the label document holds them). A layer backed by a model run has the source `run:<n>`, an index into `model_runs`. Raw `virtual/seg` URLs are refused. |
+| `sources` | The DANDI zarr assets the view reads (`zarr` UUID, or `url` / `asset`), with the layers that read them and descriptive fields from `assets.json`. |
+| `model_runs[]` | `layer`: the view layer it backs, or `null` for a run kept for provenance only. `params`: the parameters the viewer's `SegmentationStore` computes the layer from (packages/core), without Python code. `code`: the Python code entry for `kind: "py"` runs, else `null`. `code_stripped: true`: saved without its code. Such a run backs no layer, and its layer was left out of the view. |
+| `labels[]` | `{name, entry}`, with `name` matching `[A-Za-z0-9_-]{1,64}` and `entry` equal to `labels/<name>/document.json`. |
+| label set names | `[A-Za-z0-9_-]{1,64}`: `SET_NAME_MAX` (64) in `hwseg.labels`, `hwseg.project` and project.ts, the limit `hwseg.merge` keeps for `<task>__<author>` names (issue #130). |
+| `editor_code` | The Python panel's code (`code/editor.py`), or `null`. |
+
+A code reference is `{entry: "code/<name>.py", sha256: <64 hex>, bytes: <0..1 MiB>}`. Readers check the hash and that the
+text is UTF-8. **Nothing in a project file is ever run on load.** The viewer asks before running a Python run's code
+(approval per load and per code: the approval is keyed by the layer's parameters, code included), and only places editor
+code in the panel if the person agrees.
+
+Rules a JSON Schema cannot express, which both readers check:
+
+- each `run:<n>` source names an existing run whose `layer` is that layer's name, and each run with a `layer` has such a
+  layer;
+- layer names are unique;
+- a `py` run that backs a layer has `code`;
+- `params` has no `code` key;
+- label documents: `hwseg.labels` 1.x, semantic sets with `uint8` labels and `uint16` provenance, instance sets with
+  `uint32` labels, array shapes equal to `volume.shape`, chunk keys `i.j.k` (whole numbers without leading zeros) inside
+  the chunk grid, every chunk entry decompressing to exactly its size and matching its SHA-256. One spelling per chunk
+  means a document decodes to at most its grid: `volume.shape` times the bytes per voxel of its arrays.
+
+## Limits
+
+Readers refuse files over these limits (`PROJECT_LIMITS` in project.ts, `LIMITS` in project.py):
+
+| Limit | Value |
+| --- | --- |
+| File size | 512 MiB |
+| Entries | 50,000 |
+| One uncompressed entry | 256 MiB |
+| All uncompressed entries | 1 GiB |
+| Compression ratio of a deflated entry | 1000:1 |
+| `project.json`, each `document.json`, a 0.x JSON project | 64 MiB |
+| Nesting of lists and objects in that JSON | 256 levels |
+| Decoded label voxels | each document at most its grid; all documents together 2 GiB (checked before decompressing) |
+| Label documents | 16 |
+| Annotations per label document | 200,000 |
+| Annotations in the view | 200,000 |
+| Code entry | 1 MiB |
+| Model runs | 64 |
+| View layers | 100 |
+
+## Versions
+
+- **Same major version (1.x):** readable. A newer minor or patch version is accepted. Unknown keys are allowed
+  everywhere and kept in the manifest a reader returns. `hwseg.project.write_project` writes unknown top-level keys
+  back. The page writes what it holds.
+- **Newer major version:** refused with a message naming the version.
+- **0.x (the single-JSON draft of `hwseg.labels.to_project`, 0.1.0):** migrated on read to 1.0.0, with a warning.
+  Its `neuroglancer_state` becomes `view.neuroglancer`, its `labels` become the document `labels`, and its
+  `model_runs` become runs with `layer: null` (provenance only).
+- A label file (`hwseg.labels`) given as a project is refused with a pointer to "Load labels". The page's drop zone loads
+  it as labels.
+
+A change that old readers would misread (a key whose meaning changes, a new required key) needs a new major version and
+a migration in both readers. Adding optional keys is a minor version.
+
+## Python
+
+```python
+from hwseg import project
+
+p = project.read("session.allineate.zip")        # validated; raises project.ProjectError
+p.manifest, p.view, p.model_runs, p.sources, p.created, p.created_by
+p.labels                                         # {name: hwseg.labels.LabelDocument}
+p.label_json                                     # {name: JSON form, numbers as written}
+p.code                                           # {entry: text}
+p.run_params(0)                                  # parameters of run 0, code included for Python runs
+p.neuroglancer_state(base="http://localhost:8000/")   # the view with run:<n> resolved to virtual/seg URLs
+print("\n".join(p.summary()))
+
+# a new file from a viewer state, or a project read earlier with changes
+project.write("new.allineate.zip", neuroglancer=state, ui={}, labels={"pseudo": doc}, created_by="script")
+project.write_project("out.allineate.zip", p, labels={**p.labels, "pseudo": doc})
+```
+
+`write_project` keeps the view, runs, code, sources, author and unknown top-level keys of `p`. `created` is the time of the
+new save unless given. Files written by Python open in the viewer, and the reverse. The shared fixtures in
+`tests/fixtures/project/` are read by both test suites (`packages/annotate/test/project.test.ts`, `tests/test_project.py`).
+Regenerate them with `python scripts/make_project_fixtures.py` and `UPDATE_PROJECT_FIXTURES=1 npx vitest run packages/annotate`.

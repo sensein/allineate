@@ -1,0 +1,318 @@
+"""Project files (issue #22): the Python reader and writer, against the fixtures both languages share (tests/fixtures/project)."""
+import copy
+import io
+import json
+import pathlib
+import zipfile
+import zlib
+
+import numpy as np
+import pytest
+
+from hwseg import labels as L
+from hwseg import project as P
+
+DATA = pathlib.Path(__file__).resolve().parent / "fixtures" / "project"
+LABELS = json.loads((DATA / "labels-small.json").read_text())
+NG = json.loads((DATA / "ng-state.json").read_text())
+UI = json.loads((DATA / "ui.json").read_text())
+PY = "py: probe"
+HREG = "hwseg regions (hierarchical): depth bands / white matter"
+CHUNK = "labels/trace/chunks/regions/labels/0.0.0"
+
+
+def layer(ng, name):
+    return next((lay for lay in ng.get("layers", []) if lay["name"] == name), None)
+
+
+def orig_params(name):
+    return P.run_params_of(P._layer_url(layer(NG, name)))
+
+
+def project_bytes(**kw):
+    args = {"neuroglancer": NG, "ui": UI, "labels": {"trace": LABELS}, "editor_code": "print('hi')\n",
+            "created": "2026-12-16T12:00:00Z", "created_by": "annotator-a"}
+    args.update(kw)
+    return P.write(**args)
+
+
+def rezip(data: bytes, edit) -> bytes:
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        files = {i.filename: z.read(i) for i in z.infolist()}
+    edit(files)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for k, v in files.items():
+            z.writestr(k, v)
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize("name", ["ts-v1.allineate.zip", "python-v1.allineate.zip", "deflated.allineate.zip"])
+def test_reads_the_shared_fixtures_to_the_same_content(name):
+    p = P.read(DATA / name)
+    ref = L.LabelDocument.from_dict(LABELS)
+    assert p.labels["trace"].equals(ref) and p.labels["trace"].version == ref.version
+    assert p.label_json["trace"] == LABELS                       # the JSON form comes back exactly
+    assert L.verify_version(p.labels["trace"])
+    assert [r["layer"] for r in p.model_runs] == [HREG, PY]
+    assert p.run_params(1) == orig_params(PY) and p.run_params(0) == orig_params(HREG)
+    assert "code" not in p.model_runs[1]["params"] and p.code[p.manifest["editor_code"]["entry"]].startswith("print(")
+    assert [s["zarr"] for s in p.sources] == ["209597b8-a433-4411-8697-ec99138fc7f6", "52cc05ca-d4af-4ca5-a25a-1ae7abdae442"]
+    assert p.created == "2026-12-16T12:00:00Z" and p.created_by == "annotator-a"
+    assert p.view["ui"] == UI and p.warnings == []
+    names = [lay["name"] for lay in p.view["neuroglancer"]["layers"]]
+    assert names == ["YO slab (2 strips, stitched)", HREG, PY, "trace outlines", "hwseg detections"]
+
+
+def test_typescript_and_python_writers_agree():
+    ts, py = P.read(DATA / "ts-v1.allineate.zip"), P.read(DATA / "python-v1.allineate.zip")
+    for k in ("view", "model_runs", "labels", "editor_code", "created", "created_by", "sources", "schema_version"):
+        assert ts.manifest[k] == py.manifest[k], k
+    assert ts.code == py.code and ts.label_json == py.label_json
+
+
+def test_names_left_out_keep_a_verifiable_version_chain():
+    """The page saved without names (ts-anon-v1.allineate.zip, written by project.test.ts): annotators and authors are
+    "anonymous", and a new version records that change, so verify_version holds and the version chain (#10) continues."""
+    data = (DATA / "ts-anon-v1.allineate.zip").read_bytes()
+    assert b"annotator-a" not in data
+    p = P.read(data)
+    doc, ref = p.labels["trace"], L.LabelDocument.from_dict(LABELS)
+    assert p.created_by is None
+    assert L.verify_version(doc)
+    assert doc.version["number"] == ref.version["number"] + 1 and doc.version["parent"] == ref.version["content_hash"]
+    assert [(h["number"], h["content_hash"], h["author"]) for h in doc.history] == [(1, ref.version["content_hash"], "anonymous")]
+    assert {pr.annotator for pr in doc.provenance.values()} == {"anonymous", None}
+    d = L.diff(ref, doc)                                         # only the names changed: same voxels, same annotations
+    assert d["provenance"]["changed"] == [1] and not d["annotations"]["changed"] and not d["identical"]
+    assert all(s["status"] == "same" for s in d["label_sets"].values())
+    L.commit(doc, "reviewer", "after review")                    # the chain goes on from the anonymous version
+    assert L.verify_version(doc) and doc.version["number"] == 3
+
+
+def test_roundtrip_and_neuroglancer_state():
+    data = project_bytes()
+    p = P.read(data)
+    ng = p.neuroglancer_state(base="http://127.0.0.1:8000/", stamp="zz")
+    for name in (HREG, PY):
+        url = P._layer_url(layer(ng, name))
+        assert url.startswith("precomputed://http://127.0.0.1:8000/virtual/seg/") and url.endswith(".zz")
+        assert P.run_params_of(url) == orig_params(name)       # same parameters and code: the same segmentation
+    assert layer(ng, "trace: regions") is None
+    assert [a["id"] for a in layer(ng, "trace outlines")["annotations"]] == ["userpoly1"]
+    assert layer(ng, "hwseg detections") == layer(NG, "hwseg detections")
+    for k in ("position", "crossSectionScale", "layout", "dimensions"):
+        assert ng[k] == NG[k]
+    summary = "\n".join(p.summary())
+    assert "self-asserted" in summary and "Python code code/" in summary
+
+
+def test_label_document_objects_and_extra_runs():
+    doc = L.LabelDocument.from_dict(LABELS)
+    doc.paint("tissue", (slice(0, 1), slice(0, 4), slice(0, 4)), "tissue", 1)
+    data = P.write(labels={"pseudo": doc}, model_runs=[{"params": {"model": "cellpose", "diameter": 12}}], created_by=None)
+    p = P.read(data)
+    assert p.labels["pseudo"].equals(doc)
+    assert p.model_runs == [{"code": None, "params": {"model": "cellpose", "diameter": 12}, "layer": None}]
+    assert p.view == {"ui": {}, "neuroglancer": {}} and p.created_by is None
+
+
+def test_without_code():
+    p = P.read(project_bytes(include_code=False))
+    assert layer(p.view["neuroglancer"], PY) is None
+    assert p.model_runs[1] == {"layer": None, "params": {k: v for k, v in orig_params(PY).items() if k != "code"}, "code": None,
+                               "code_stripped": True}
+    assert p.code == {} and p.manifest["editor_code"] is None
+
+
+def test_write_project_keeps_unknown_keys_runs_and_code():
+    data = rezip(project_bytes(), lambda f: f.update({"project.json": json.dumps(
+        {**json.loads(f["project.json"]), "schema_version": "1.3.0", "future": {"a": 1}}).encode()}))
+    p = P.read(data)
+    assert p.manifest["future"] == {"a": 1}
+    doc = copy.deepcopy(p.labels["trace"])
+    doc.erase("regions", None)
+    q = P.read(P.write_project(None, p, labels={"trace": doc}, created_by="reviewer"))
+    assert q.manifest["future"] == {"a": 1} and q.created_by == "reviewer" and q.manifest["schema_version"] == P.SCHEMA_VERSION
+    assert q.created > p.created                  # the time of this save
+    assert q.model_runs == p.model_runs and q.code == p.code and q.view == p.view
+    assert not q.labels["trace"].label_sets["regions"].labels.data
+
+
+def test_migrates_the_01_draft():
+    p = P.read(DATA / "project-0.1.json")
+    assert p.manifest["schema_version"] == P.SCHEMA_VERSION and "migrated from project version 0.1.0" in p.warnings[0]
+    assert [(r["layer"], r["params"].get("kind", r["params"].get("model"))) for r in p.model_runs] == [
+        (HREG, "hregions"), (PY, "py"), (None, "cellpose")]
+    assert p.run_params(1) == orig_params(PY)
+    assert p.labels["labels"].equals(L.LabelDocument.from_dict(LABELS))
+    # the draft writer's own output (hwseg.labels.to_project) migrates too
+    d = L.to_project(L.LabelDocument.from_dict(LABELS))
+    assert P.read(json.dumps(d).encode()).labels["labels"].equals(L.LabelDocument.from_dict(LABELS))
+
+
+def test_refusals():
+    good = project_bytes()
+    newer = rezip(good, lambda f: f.update({"project.json": json.dumps({**json.loads(f["project.json"]), "schema_version": "2.0.0"}).encode()}))
+    with pytest.raises(P.ProjectError, match="newer version"):
+        P.read(newer)
+    with pytest.raises(P.ProjectError, match="label file"):
+        P.read(DATA / "labels-small.json")
+    with pytest.raises(P.ProjectError, match="not a project file"):
+        P.read(b"PK\x03\x04garbage")
+    with pytest.raises(P.ProjectError, match="limit 100"):
+        P.read(good, limits={"file_bytes": 100})
+    raw = np.zeros(4 * 32 * 32, np.uint8)
+    raw[5] = 5
+    with pytest.raises(P.ProjectError, match="SHA-256 does not match"):
+        P.read(rezip(good, lambda f: f.update({CHUNK: zlib.compress(raw.tobytes())})))
+    with pytest.raises(P.ProjectError, match="exactly 4096 bytes"):
+        P.read(rezip(good, lambda f: f.update({CHUNK: zlib.compress(bytes(64 << 20))})))
+    with pytest.raises(P.ProjectError, match="missing"):
+        P.read(rezip(good, lambda f: f.pop(CHUNK)))
+    with pytest.raises(P.ProjectError, match="unsafe entry name"):
+        P.read(rezip(good, lambda f: f.update({"../evil.py": b"x"})))
+    entry = json.loads(zipfile.ZipFile(io.BytesIO(good)).read("project.json"))["model_runs"][1]["code"]["entry"]
+    with pytest.raises(P.ProjectError, match="SHA-256 does not match the manifest|the manifest says"):
+        P.read(rezip(good, lambda f: f.update({entry: f[entry].replace(b"np", b"os")})))
+    with pytest.raises(P.ProjectError, match="ratio above"):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("project.json", b" " * (8 << 20))
+        P.read(buf.getvalue())
+    def twice(f):                       # the same chunk under a second spelling, with its own entry: past the grid
+        d = json.loads(f["labels/trace/document.json"])
+        data = d["label_sets"]["regions"]["labels"]["data"]
+        data["00.0.0"] = {**data["0.0.0"], "file": CHUNK.replace("0.0.0", "00.0.0")}
+        f[CHUNK.replace("0.0.0", "00.0.0")] = f[CHUNK]
+        f["labels/trace/document.json"] = json.dumps(d).encode()
+    with pytest.raises(P.ProjectError, match=r"chunk key i\.j\.k \(whole numbers, no leading zeros\) required"):
+        P.read(rezip(good, twice))
+    with pytest.raises(P.ProjectError, match="dtype: uint8 required"):
+        P.read(rezip(good, lambda f: f.update({"labels/trace/document.json": f["labels/trace/document.json"].replace(
+            b'"dtype": "uint8"', b'"dtype": "uint32"', 1)})))
+
+
+def test_json_size_and_nesting_are_project_errors():
+    """The 0.x JSON path and the ZIP's JSON entries: size cap, deep nesting and bad JSON raise ProjectError, never RecursionError."""
+    deep = b'{"schema": "hwseg.project", "schema_version": "0.1.0", "x": ' + b"[" * 100000 + b"]" * 100000 + b"}"
+    with pytest.raises(P.ProjectError, match="nested more than 256 levels deep"):
+        P.read(deep)
+    shallow_but_deep = b'{"schema": "hwseg.project", "schema_version": "0.1.0", "x": ' + b"[" * 300 + b"]" * 300 + b"}"
+    with pytest.raises(P.ProjectError, match="nested more than 256 levels deep"):
+        P.read(shallow_but_deep)                   # parses, but deeper than the readers accept
+    with pytest.raises(P.ProjectError, match=r"the JSON project: \d+ bytes \(limit 1000\)"):
+        P.read(json.dumps({"schema": "hwseg.project", "schema_version": "0.1.0", "pad": "x" * 2000}).encode(), limits={"json_bytes": 1000})
+    with pytest.raises(P.ProjectError, match="the JSON project: not valid JSON"):
+        P.read(b'{"schema": "hwseg.project", ')
+    good = project_bytes()
+    nested = rezip(good, lambda f: f.update({"project.json": f["project.json"][:-2] + b', "x": ' + b"[" * 5000 + b"]" * 5000 + b"}\n"}))
+    with pytest.raises(P.ProjectError, match="project.json: nested more than 256 levels deep"):
+        P.read(nested)
+    with pytest.raises(P.ProjectError, match=r"labels/trace/document\.json: \d+ bytes \(limit 5100\)"):
+        P.read(good, limits={"json_bytes": 5100})      # project.json is smaller than the label document
+
+
+def test_manifest_validation_matches_the_browser_rules():
+    m = json.loads(zipfile.ZipFile(io.BytesIO(project_bytes())).read("project.json"))
+    assert P.validate_manifest(m) == []
+    for k in ("schema", "schema_version", "created", "created_by", "view", "sources", "model_runs", "labels", "editor_code"):
+        assert P.validate_manifest({kk: v for kk, v in m.items() if kk != k}), k
+    bad = copy.deepcopy(m)
+    bad["model_runs"][1]["params"]["code"] = "print(1)"
+    assert any("stored as its own entry" in e for e in P.validate_manifest(bad))
+    bad = copy.deepcopy(m)
+    bad["view"]["neuroglancer"]["layers"][1]["source"] = "run:7"
+    assert any("names no model run" in e for e in P.validate_manifest(bad))
+    bad = copy.deepcopy(m)
+    bad["model_runs"][1]["code"] = None
+    assert any("needs its code" in e for e in P.validate_manifest(bad))
+    schema = json.loads((DATA.parents[2] / "packages/annotate/schema/project-1.schema.json").read_text())
+    assert sorted(schema["required"]) == sorted(["schema", "schema_version", "created", "created_by", "view", "sources", "model_runs",
+                                                 "labels", "editor_code"])
+
+
+def test_cli(capsys):
+    assert P.main(["info", str(DATA / "ts-v1.allineate.zip")]) == 0
+    assert "run 1: py -> layer 'py: probe'" in capsys.readouterr().out
+    assert P.main(["info", str(DATA / "labels-small.json")]) == 1
+    assert P.main([]) == 2
+
+
+# ---------------------------------------------------------------- names left out of a merged document (#129)
+
+SEEDS = (b"Seeded Original Alpha", b"Seeded Original Beta", b"Seeded Display Alpha", b"Seeded Display Beta",
+         b"Seeded Merger", b"Seeded Reviewer", b"Seeded Committer", b"Seeded Saver")
+
+
+def test_names_left_out_of_a_merged_document():
+    """hwseg.merge's seeded merge (merged-names.json) saved by the page without names (ts-anon-merged-v1.allineate.zip,
+    written by project.test.ts): no seeded name in any entry, decoded; the identity fields are gone; the new version
+    the save recorded verifies here, and the rest of the document is unchanged."""
+    data = (DATA / "ts-anon-merged-v1.allineate.zip").read_bytes()
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        for i in z.infolist():
+            raw = z.read(i)
+            text = zlib.decompress(raw) if "/chunks/" in i.filename else raw
+            assert [s for s in SEEDS if s in text] == [], i.filename
+            assert b"Seeded" not in text, i.filename
+    src = L.LabelDocument.from_dict(json.loads((DATA / "merged-names.json").read_text()))
+    assert L.verify_version(src) and b"Seeded Display Alpha" in (DATA / "merged-names.json").read_bytes()
+    p = P.read(data)
+    doc = p.labels["merged"]
+    assert p.created_by is None
+    assert L.verify_version(doc)
+    assert doc.version["number"] == src.version["number"] + 1 and doc.version["parent"] == src.version["content_hash"]
+    assert all("identity" not in pr.params and "exported_annotator" not in pr.params for pr in doc.provenance.values())
+    assert {pr.annotator for pr in doc.provenance.values()} == {"anonymous"}
+    d = L.diff(src, doc)  # only the names changed
+    assert not d["annotations"]["changed"] and all(s["status"] == "same" for s in d["label_sets"].values())
+    assert sorted(doc.label_sets) == sorted(src.label_sets)
+
+
+# ---------------------------------------------------------------- label set names at the shared limit (#130)
+
+LONGEST = ["tissue__" + "p" * 55 + "x", "tissue__" + "p" * 55 + "y"]  # 64 characters, the same first 63
+OVER = "tissue__" + "p" * 57
+
+
+def with_sets(names):
+    d = copy.deepcopy(LABELS)
+    t = d["label_sets"].pop("tissue")
+    for n in names:
+        d["label_sets"][n] = copy.deepcopy(t)
+    return d
+
+
+def test_the_set_name_limit_is_shared_with_the_label_schema_and_the_typescript_reader():
+    ts = (pathlib.Path(__file__).resolve().parents[1] / "packages" / "annotate" / "src" / "project.ts").read_text()
+    assert P.SET_NAME_MAX == L.SET_NAME_MAX == int(ts.split("export const SET_NAME_MAX = ")[1].split(";")[0]) == 64
+
+
+def test_set_names_at_the_limit_round_trip_and_one_more_character_is_refused():
+    assert [len(n) for n in LONGEST] == [64, 64] and len(OVER) == 65
+    back = P.read(project_bytes(labels={"trace": with_sets(LONGEST)}))
+    assert sorted(back.labels["trace"].label_sets) == sorted(["cells", "regions", *LONGEST])
+    ts = P.read(DATA / "ts-setnames-v1.allineate.zip")  # the same names, written by the TypeScript writer
+    tissue = L.LabelDocument.from_dict(LABELS).label_sets["tissue"].labels.get()
+    for n in LONGEST:
+        assert np.array_equal(ts.labels["trace"].label_sets[n].labels.get(), tissue)
+    empty = ts.label_json["trace"]["label_sets"]["regions__candidate"]  # a set without chunks (all conflicts)
+    assert empty["labels"]["data"] == {} and empty["labels"]["encoding"] == "zlib+base64"
+    why = r"invalid name \(letters, digits, '_' and '-', 1 to 64 characters; this one has 65\)"
+    with pytest.raises(P.ProjectError, match=why):
+        project_bytes(labels={"trace": with_sets([OVER])})
+
+    def rename(f):
+        doc = "labels/trace/document.json"
+        d = json.loads(f[doc])
+        s = d["label_sets"].pop(LONGEST[0])
+        for a in (s["labels"], s["prov"]):
+            for rec in a["data"].values():
+                new = rec["file"].replace(f"/chunks/{LONGEST[0]}/", f"/chunks/{OVER}/")
+                f[new] = f.pop(rec["file"])
+                rec["file"] = new
+        d["label_sets"][OVER] = s
+        f[doc] = json.dumps(d).encode()
+    with pytest.raises(P.ProjectError, match=why):
+        P.read(rezip(project_bytes(labels={"trace": with_sets(LONGEST[:1])}), rename))

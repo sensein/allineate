@@ -55,6 +55,10 @@ A document holds any number of named *label sets*. Each has a *task*, which fixe
 Tasks overlap in space on purpose: a voxel can be a nucleus (cells), cortex (regions) and layer III (layers) at once.
 One label set per task avoids a single exclusive label map that could not express that.
 
+Label set names use letters, digits, `_` and `-`, 1 to 64 characters (`SET_NAME_MAX`). Project files use set names as
+path segments with the same limit, so every valid document can be saved in one; `validate` and `add_label_set` refuse
+longer names (issue #130).
+
 - **Semantic** sets: `labels` is a uint8 array of class ids; `prov` is a uint16 array of provenance ids, voxel by voxel.
   Every labelled voxel has a provenance id, and unlabelled voxels have none (checked by `validate_deep`).
 - **Instance** sets: `labels` is a uint32 array of instance ids; an *instance table* maps each id to
@@ -157,10 +161,10 @@ changed. `read_store` refuses a store whose chunk files disagree with the manife
 
 ### Project file (issue #22)
 
-`to_project(doc, view_state=..., model_runs=...)` returns a JSON dict `{"schema": "hwseg.project",
-"schema_version": "0.1.0", "created", "created_by", "sources", "neuroglancer_state", "model_runs", "labels": <JSON
-form>}`; `from_project` is the inverse. The project-file issue owns the outer schema; this module only fixes the
-`labels` part.
+Project files are ZIPs in the format `hwseg.project` 1.x ([docs/project/SCHEMA.md](../project/SCHEMA.md)). They hold
+label documents in this JSON form, with chunks stored as separate entries, and `hwseg.project` reads and writes them.
+`to_project(doc, view_state=..., model_runs=...)` here still returns the earlier single-JSON draft (`"schema_version":
+"0.1.0"`), and `from_project` reads it. Both project readers migrate that draft to 1.0.0.
 
 ## Versions and diffs
 

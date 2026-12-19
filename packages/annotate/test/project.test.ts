@@ -1,0 +1,626 @@
+import fs from 'node:fs';
+import { deflateSync, inflateSync } from 'node:zlib';
+import { decodeParams, splitSegId, volumeIdOf, type LayerSpec, type ViewState } from '@hwseg/core';
+import { describe, expect, it } from 'vitest';
+import {
+  PROJECT_VERSION,
+  buildProject,
+  describeProject,
+  readProject,
+  readZip,
+  resolveView,
+  sniffProject,
+  unknownSources,
+  validateManifest,
+  writeProject,
+  writeZip,
+  parseJsonText,
+  stringifyJsonText,
+  canonicalJsonText,
+  labelContentHash,
+  member,
+  setMember,
+  sha256Hex,
+  ANONYMIZED_MESSAGE,
+  SET_NAME_MAX,
+  shownText,
+  type LabelDocJson,
+  type ProjectInput,
+  type ProjectManifest,
+} from '../src/index.js';
+import { schemaErrors } from './jsonschema-lite.js';
+
+// Fixtures: tests/fixtures/project (scripts/make_project_fixtures.py writes all but ts-v1.allineate.zip and ts-anon-v1.allineate.zip,
+// which this file writes with UPDATE_PROJECT_FIXTURES=1 and the Python tests read).
+const FIX = (f: string) => new URL(`../../../tests/fixtures/project/${f}`, import.meta.url);
+const readJson = <T>(f: string): T => JSON.parse(fs.readFileSync(FIX(f), 'utf8')) as T;
+const readBytes = (f: string) => new Uint8Array(fs.readFileSync(FIX(f)));
+const LABELS = readJson<LabelDocJson>('labels-small.json');
+const LABELS_TEXT = fs.readFileSync(FIX('labels-small.json'), 'utf8');
+const NG = readJson<ViewState>('ng-state.json');
+const UI = readJson<Record<string, unknown>>('ui.json');
+const SCHEMA = JSON.parse(fs.readFileSync(new URL('../schema/project-1.schema.json', import.meta.url), 'utf8')) as Record<string, unknown>;
+const ASSETS = JSON.parse(fs.readFileSync(new URL('../../../demo/assets.json', import.meta.url), 'utf8')) as { zarr: string }[];
+const CREATED = '2026-12-16T12:00:00Z';
+const EDITOR = "print('editor code: never run on load')\n";
+
+const input = (over: Partial<ProjectInput> = {}): ProjectInput => ({
+  ng: NG,
+  ui: UI,
+  labels: [{ name: 'trace', text: LABELS_TEXT }],
+  editorCode: EDITOR,
+  createdBy: 'annotator-a',
+  created: CREATED,
+  app: { name: 'make_project_fixtures.py' },
+  ...over,
+});
+const urlOf = (l: LayerSpec): string => {
+  const s = l.source as unknown;
+  return typeof s === 'string' ? s : (s as { url: string }).url;
+};
+const paramsOfUrl = (u: string) => decodeParams<Record<string, unknown>>(splitSegId(volumeIdOf(u)!.id).id);
+const layer = (ng: ViewState, name: string) => (ng.layers ?? []).find((l) => l.name === name);
+const origParams = (name: string) => paramsOfUrl(urlOf(layer(NG, name)!));
+const PY = 'py: probe';
+const HREG = 'hwseg regions (hierarchical): depth bands / white matter';
+async function rezip(bytes: Uint8Array, edit: (files: Map<string, Uint8Array>) => void): Promise<Uint8Array> {
+  const files = await readZip(bytes);
+  edit(files);
+  return writeZip([...files].map(([name, data]) => ({ name, data })));
+}
+const docs = (p: { labels: { name: string; doc: LabelDocJson }[] }) => p.labels.map(({ name, doc }) => ({ name, doc }));
+/** hwseg.labels.verify_version, for the JSON text of a label document (chunks inline). */
+async function versionHolds(text: string): Promise<boolean> {
+  type V = { number: number; content_hash: string; parent: string | null };
+  const d = JSON.parse(text) as { version?: V | null; history?: V[] };
+  if (!d.version) return false;
+  const all = parseJsonText(text) as Extract<ReturnType<typeof parseJsonText>, { t: 'obj' }>;
+  const content = { t: 'obj' as const, e: all.e.filter(([k]) => k !== 'version' && k !== 'history') };
+  if ((await sha256Hex(canonicalJsonText(content))) !== d.version.content_hash) return false;
+  const chain = [...(d.history ?? []), d.version];
+  return chain.every((v, i) => (i ? v.parent === chain[i - 1]!.content_hash && v.number === chain[i - 1]!.number + 1 : v.parent === null));
+}
+const json = (b: Uint8Array) => JSON.parse(new TextDecoder().decode(b)) as Record<string, unknown>;
+const bytesOf = (o: unknown) => new TextEncoder().encode(JSON.stringify(o));
+
+describe('project file: build', () => {
+  it('splits the view: tracing layers out, model runs out of the segmentation layers, Python code into its own entry', async () => {
+    const { manifest: m, entries, report } = await buildProject(input({ assets: ASSETS, dandiset: '000108' }));
+    expect(validateManifest(m)).toEqual([]);
+    expect(schemaErrors(SCHEMA, m)).toEqual([]);
+    const names = (m.view.neuroglancer.layers ?? []).map((l) => l.name);
+    expect(names).toEqual(['YO slab (2 strips, stitched)', HREG, PY, 'trace outlines', 'hwseg detections']);
+    expect(
+      (layer(m.view.neuroglancer, 'trace outlines') as unknown as { annotations: { id: string }[] }).annotations.map((a) => a.id),
+    ).toEqual(['userpoly1']);
+    expect(urlOf(layer(m.view.neuroglancer, HREG)!)).toBe('run:0');
+    expect(urlOf(layer(m.view.neuroglancer, PY)!)).toBe('run:1');
+    expect((layer(m.view.neuroglancer, PY)!.source as { transform?: unknown }).transform).toBeTruthy();
+    expect(m.model_runs.map((r) => [r.layer, r.params.kind, !!r.code])).toEqual([
+      [HREG, 'hregions', false],
+      [PY, 'py', true],
+    ]);
+    expect(JSON.stringify(m)).not.toContain('ng.segmentation'); // no code anywhere in the manifest
+    const code = entries.find((e) => e.name === m.model_runs[1]!.code!.entry)!;
+    expect(new TextDecoder().decode(code.data)).toBe(origParams(PY).code);
+    expect(m.editor_code!.entry).toBe('code/editor.py');
+    expect(m.sources.map((s) => [s.zarr, s.stain, s.chunk, s.dandiset])).toEqual([
+      ['209597b8-a433-4411-8697-ec99138fc7f6', 'YO', 1, '000108'],
+      ['52cc05ca-d4af-4ca5-a25a-1ae7abdae442', 'YO', 2, '000108'],
+    ]);
+    expect(entries[0]!.name).toBe('project.json');
+    expect(entries.filter((e) => e.name.startsWith('labels/trace/chunks/')).length).toBe(17);
+    expect(report).toMatchObject({ runs: 2, pythonRuns: 1, strippedLayers: [], editorCode: true, names: true });
+    expect(report.contains.join('; ')).toMatch(/Python code \(1 layer, editor\).*names/);
+  });
+
+  it('leaves code and names out when asked: Python layers dropped, their runs marked, annotators anonymous', async () => {
+    const { bytes, manifest: m, report } = await writeProject(input({ includeCode: false, includeNames: false }));
+    expect(validateManifest(m)).toEqual([]);
+    expect(schemaErrors(SCHEMA, m)).toEqual([]);
+    expect(layer(m.view.neuroglancer, PY)).toBeUndefined();
+    expect(m.model_runs[1]).toMatchObject({ layer: null, code: null, code_stripped: true, params: { kind: 'py' } });
+    expect(m.editor_code).toBeNull();
+    expect(m.created_by).toBeNull();
+    expect(report).toMatchObject({ strippedLayers: [PY], pythonRuns: 0, editorCode: false, names: false });
+    const p = await readProject(bytes);
+    expect([...p.code.keys()]).toEqual([]);
+    expect(p.labels[0]!.doc.provenance.map((x) => x.annotator).filter(Boolean)).toEqual(['anonymous']);
+    expect(p.labels[0]!.doc.version!.author).toBe('anonymous');
+  });
+
+  it('computes hwseg.labels content hashes and canonical JSON exactly as Python does (the fixture was committed by Python)', async () => {
+    const tree = parseJsonText(LABELS_TEXT);
+    expect(canonicalJsonText(tree)).toBe(LABELS_TEXT); // labels-small.json is hwseg.labels.canonical_json output
+    expect(await labelContentHash(tree)).toBe(LABELS.version!.content_hash);
+    expect(canonicalJsonText(parseJsonText('{"b": [], "a": {}, "\\u00e9": "\\n\\u0001\\"", "Z": [1.5, {"y": null, "x": true}]}'))).toBe(
+      '{\n "Z": [\n  1.5,\n  {\n   "x": true,\n   "y": null\n  }\n ],\n "a": {},\n "b": [],\n "é": "\\n\\u0001\\""\n}\n',
+    );
+    expect(canonicalJsonText(parseJsonText('{"\\ud83d\\ude00": 1, "\\uffff": 2, "a": 0, "a": 3}'))).toBe(
+      '{\n "a": 3,\n "\uffff": 2,\n "😀": 1\n}\n',
+    );
+  });
+
+  it('names left out: a new version records the change, so verify_version and the version chain (#10) hold', async () => {
+    const { bytes } = await writeProject(input({ includeNames: false }));
+    if (process.env.UPDATE_PROJECT_FIXTURES) fs.writeFileSync(FIX('ts-anon-v1.allineate.zip'), bytes); // tests/test_project.py checks it in Python
+    expect(bytes).toEqual(readBytes('ts-anon-v1.allineate.zip'));
+    expect(new TextDecoder().decode(bytes)).not.toContain('annotator-a'); // entries are stored: the JSON is plain text in the ZIP
+    const p = await readProject(bytes);
+    const { doc, text } = p.labels[0]!;
+    const old = LABELS.version!;
+    expect(await versionHolds(text)).toBe(true);
+    expect(doc.version).toEqual({
+      number: (old.number as number) + 1,
+      content_hash: await labelContentHash(parseJsonText(text)),
+      parent: old.content_hash,
+      author: 'anonymous',
+      date: CREATED,
+      message: ANONYMIZED_MESSAGE,
+    });
+    expect(doc.history).toEqual([{ ...old, author: 'anonymous' }]);
+    expect(doc.provenance.map((x) => x.annotator)).toEqual(['anonymous', undefined]);
+    const rest = (d: LabelDocJson) => ({
+      ...d,
+      provenance: d.provenance.map((r) => ({ ...r, annotator: undefined })),
+      version: 0,
+      history: 0,
+    });
+    expect(rest(doc)).toEqual(rest(LABELS)); // only the names changed
+  });
+
+  it('names left out: no new version when no content changes, and none over a version that did not hold', async () => {
+    const tree = parseJsonText(LABELS_TEXT);
+    for (const pr of (member(tree, 'provenance') as Extract<typeof tree, { t: 'arr' }>).e)
+      if (member(pr, 'annotator')) setMember(pr, 'annotator', { t: 'str', v: 'anonymous' });
+    setMember(member(tree, 'version')!, 'content_hash', { t: 'str', v: await labelContentHash(tree) });
+    const nameless = stringifyJsonText(tree);
+    const a = await readProject((await writeProject(input({ labels: [{ name: 'trace', text: nameless }], includeNames: false }))).bytes);
+    expect(a.labels[0]!.doc.version).toMatchObject({ number: 1, author: 'anonymous' });
+    expect(await versionHolds(a.labels[0]!.text)).toBe(true);
+    const edited = LABELS_TEXT.replace('"doc_id": "fixture1"', '"doc_id": "fixture2"'); // edits after the last commit
+    expect(await versionHolds(edited)).toBe(false);
+    const b = await readProject((await writeProject(input({ labels: [{ name: 'trace', text: edited }], includeNames: false }))).bytes);
+    expect(b.labels[0]!.doc.version).toMatchObject({ number: 1, content_hash: LABELS.version!.content_hash, author: 'anonymous' });
+    expect(b.labels[0]!.doc.history).toEqual([]);
+  });
+
+  it('refuses label documents that are not hwseg.labels 1.x or have a bad name', async () => {
+    await expect(buildProject(input({ labels: [{ name: 'a b', doc: LABELS }] }))).rejects.toThrow(/label document name/);
+    const bad = { ...LABELS, schema_version: '2.0.0' };
+    await expect(buildProject(input({ labels: [{ name: 'trace', text: '{"schema": ' }] }))).rejects.toThrow(/invalid JSON/);
+    await expect(buildProject(input({ labels: [{ name: 'trace', doc: bad }] }))).rejects.toThrow(/schema_version/);
+  });
+});
+
+// tests/fixtures/project/merged-names.json: hwseg.merge's seeded merge (a copy of tests/fixtures/merge/merged-names.json from
+// the merge, #63): two authors whose records name a person, display names, a merger, a reviewer, two commits.
+const MERGED_TEXT = fs.readFileSync(FIX('merged-names.json'), 'utf8');
+const SEEDS = ['Seeded Original Alpha', 'Seeded Original Beta', 'Seeded Display Alpha', 'Seeded Display Beta', 'Seeded Merger'];
+const MORE_SEEDS = ['Seeded Reviewer', 'Seeded Committer', 'Seeded Saver'];
+/** every entry of a project ZIP as text: JSON as it is stored, chunks inflated */
+async function decodedEntries(bytes: Uint8Array): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  for (const [name, data] of await readZip(bytes))
+    out.set(name, name.includes('/chunks/') ? inflateSync(data).toString('latin1') : new TextDecoder().decode(data));
+  return out;
+}
+
+describe('project file: names left out of a merged document (#129)', () => {
+  it('no seeded name in any decoded entry, a new version that holds, and the report lists what stays', async () => {
+    const labels = [{ name: 'merged', text: MERGED_TEXT }];
+    const named = await writeProject(input({ labels, createdBy: 'Seeded Saver' }));
+    const all = [...(await decodedEntries(named.bytes)).values()].join('\n');
+    expect([...SEEDS, ...MORE_SEEDS].filter((n) => !all.includes(n))).toEqual([]); // the names are there with names on
+    expect(named.report.names).toBe(true);
+    expect(named.report.contains).toContain('names (file author, annotators, display names)');
+
+    const { bytes, report } = await writeProject(input({ labels, createdBy: 'Seeded Saver', includeNames: false }));
+    if (process.env.UPDATE_PROJECT_FIXTURES) fs.writeFileSync(FIX('ts-anon-merged-v1.allineate.zip'), bytes); // test_project.py reads it
+    expect(bytes).toEqual(readBytes('ts-anon-merged-v1.allineate.zip'));
+    const entries = await decodedEntries(bytes);
+    for (const [name, text] of entries)
+      expect(
+        [...SEEDS, ...MORE_SEEDS, 'Seeded'].filter((n) => text.includes(n)),
+        name,
+      ).toEqual([]);
+    expect(report.names).toBe(false);
+    expect(report.kept).toEqual([
+      '"merged": free-text notes (2 provenance records)',
+      '"merged": version messages (2)',
+      '"merged": pseudonymous author ids (2 authors, in label set names)',
+      '"merged": signing keys and signatures (1 provenance record)',
+    ]);
+    expect(report.contains).toContain('no names (file author, annotators, display names)');
+    expect(report.contains.find((c) => c.startsWith('kept as written: '))).toContain('pseudonymous author ids');
+
+    const p = await readProject(bytes);
+    const { doc, text } = p.labels[0]!;
+    const old = (JSON.parse(MERGED_TEXT) as LabelDocJson).version!;
+    expect(await versionHolds(MERGED_TEXT)).toBe(true);
+    expect(await versionHolds(text)).toBe(true); // the derived version's hash is the saved content's (hwseg.labels verify_version)
+    expect(doc.version).toEqual({
+      number: (old.number as number) + 1,
+      content_hash: await labelContentHash(parseJsonText(text)),
+      parent: old.content_hash,
+      author: 'anonymous',
+      date: CREATED,
+      message: ANONYMIZED_MESSAGE,
+    });
+    expect(doc.history!.map((h) => [h.author, h.message])).toEqual([
+      ['anonymous', 'merged'],
+      ['anonymous', 'reviewed'],
+    ]);
+    expect(doc.provenance.filter((r) => r.params && ('identity' in r.params || 'exported_annotator' in r.params))).toEqual([]);
+    expect(new Set(doc.provenance.map((r) => r.annotator))).toEqual(new Set(['anonymous']));
+    expect(doc.provenance.filter((r) => r.notes).map((r) => r.notes)).toEqual(Array(2).fill('second session (free text kept as written)'));
+    expect(doc.provenance.find((r) => r.params?.key)!.params).toMatchObject({ key: 'pub-a1', sig: 'ecdsa-p256-sha256', log: 'log-a1' });
+    // nothing but names changed: same label sets, annotations and provenance otherwise
+    const src = JSON.parse(MERGED_TEXT) as LabelDocJson;
+    const rest = (d: LabelDocJson) => ({
+      ...d,
+      provenance: d.provenance.map(({ annotator, params, ...r }) => {
+        const { identity, ...kept } = params ?? {};
+        void annotator;
+        void identity;
+        return { ...r, ...(Object.keys(kept).length ? { params: kept } : {}) };
+      }),
+      version: 0,
+      history: 0,
+    });
+    expect(rest(doc)).toEqual(rest(src));
+  });
+
+  it('removes the original annotator that earlier merge drafts wrote to params.exported_annotator', async () => {
+    const d = JSON.parse(MERGED_TEXT) as LabelDocJson;
+    for (const r of d.provenance)
+      if (r.params?.identity) r.params = { ...r.params, exported_annotator: (r.params.identity as { annotator: string }).annotator };
+    const { bytes, report } = await writeProject(input({ labels: [{ name: 'merged', doc: d }], includeNames: false }));
+    expect(report.names).toBe(false);
+    expect([...(await decodedEntries(bytes)).values()].join('\n')).not.toContain('Seeded');
+  });
+});
+
+describe('project file: label set names at the shared limit (#130)', () => {
+  /** the fixture with its tissue set under each of `names`, and an empty set (a merge candidate where every voxel conflicts) */
+  const EMPTY = 'regions__candidate';
+  const withSets = (names: string[]): LabelDocJson => {
+    const d = JSON.parse(LABELS_TEXT) as LabelDocJson;
+    const t = d.label_sets.tissue!;
+    delete d.label_sets.tissue;
+    for (const n of names) d.label_sets[n] = t;
+    const r = d.label_sets.regions!;
+    d.label_sets[EMPTY] = { ...r, labels: { ...r.labels, data: {} }, prov: { ...r.prov!, data: {} } };
+    return d;
+  };
+  const LONGEST = ['tissue__' + 'p'.repeat(55) + 'x', 'tissue__' + 'p'.repeat(55) + 'y']; // the same first 63 characters
+  const OVER = 'tissue__' + 'p'.repeat(57);
+
+  it('takes the longest names (also distinct ones sharing a prefix) both ways; the Python tests read the same file', async () => {
+    expect(SET_NAME_MAX).toBe(64);
+    expect(LONGEST.map((n) => n.length)).toEqual([SET_NAME_MAX, SET_NAME_MAX]);
+    const { bytes } = await writeProject(input({ labels: [{ name: 'trace', doc: withSets(LONGEST) }] }));
+    if (process.env.UPDATE_PROJECT_FIXTURES) fs.writeFileSync(FIX('ts-setnames-v1.allineate.zip'), bytes); // test_project.py reads it
+    expect(bytes).toEqual(readBytes('ts-setnames-v1.allineate.zip'));
+    const sets = (await readProject(bytes)).labels[0]!.doc.label_sets;
+    expect(Object.keys(sets).sort()).toEqual(['cells', 'regions', EMPTY, ...LONGEST].sort());
+    for (const n of LONGEST) expect(sets[n]).toEqual(LABELS.label_sets.tissue);
+    expect(sets[EMPTY]).toEqual(withSets([]).label_sets[EMPTY]); // a set without chunks round-trips too (zlib+base64 again)
+  });
+
+  it('refuses one character more in the writer and in the reader', async () => {
+    expect(OVER.length).toBe(SET_NAME_MAX + 1);
+    const why = /label_sets\[tissue__p+\]: invalid name \(letters, digits, _ and -, 1 to 64 characters; this one has 65\)/;
+    await expect(buildProject(input({ labels: [{ name: 'trace', doc: withSets([OVER]) }] }))).rejects.toThrow(why);
+    const good = (await writeProject(input({ labels: [{ name: 'trace', doc: withSets([LONGEST[0]!]) }] }))).bytes;
+    const crafted = await rezip(good, (files) => {
+      const doc = 'labels/trace/document.json';
+      const d = JSON.parse(new TextDecoder().decode(files.get(doc))) as LabelDocJson;
+      const s = d.label_sets[LONGEST[0]!]!;
+      delete d.label_sets[LONGEST[0]!];
+      for (const a of [s.labels, s.prov!])
+        for (const rec of Object.values(a.data) as { file: string }[]) {
+          const file = rec.file.replace(`/chunks/${LONGEST[0]}/`, `/chunks/${OVER}/`);
+          files.set(file, files.get(rec.file)!);
+          files.delete(rec.file);
+          rec.file = file;
+        }
+      d.label_sets[OVER] = s;
+      files.set(doc, new TextEncoder().encode(JSON.stringify(d)));
+    });
+    await expect(readProject(crafted)).rejects.toThrow(why);
+  });
+});
+
+describe('project file: read and load', () => {
+  it('round-trips: label document, code, view and run parameters come back identical', async () => {
+    const { bytes, manifest } = await writeProject(input());
+    expect(sniffProject(bytes)).toBe('zip');
+    const p = await readProject(bytes);
+    expect(p.warnings).toEqual([]);
+    expect(p.manifest).toEqual(manifest);
+    expect(docs(p)).toEqual([{ name: 'trace', doc: LABELS }]);
+    // numbers exactly as written (26.0 stays 26.0), so the document's content hash still holds in hwseg.labels
+    expect(p.labels[0]!.text).toBe(stringifyJsonText(parseJsonText(LABELS_TEXT)));
+    expect(p.labels[0]!.text).toContain('"voxel_size_um":[8.0,5.0,5.0]');
+    expect(p.labels[0]!.text).toContain('"position_um":26.0');
+    expect(p.code.get(p.manifest.editor_code!.entry)).toBe(EDITOR);
+    const { ng, pythonLayers } = resolveView(p, 'http://127.0.0.1:8000/', 'zz');
+    expect(pythonLayers).toEqual([PY]);
+    for (const name of [HREG, PY]) {
+      const u = urlOf(layer(ng, name)!);
+      expect(u).toMatch(/^precomputed:\/\/http:\/\/127\.0\.0\.1:8000\/virtual\/seg\/[A-Za-z0-9_-]+\.zz$/);
+      expect(paramsOfUrl(u)).toEqual(origParams(name)); // the same parameters (and code), so the same segmentation
+    }
+    expect(urlOf(layer(ng, 'YO slab (2 strips, stitched)')!)).toMatch(/^precomputed:\/\/http:\/\/127\.0\.0\.1:8000\/virtual\/slab\//);
+    for (const k of ['position', 'crossSectionScale', 'projectionScale', 'layout', 'dimensions', 'selectedLayer'])
+      expect(ng[k]).toEqual(NG[k]);
+    expect(layer(ng, 'hwseg detections')).toEqual(layer(NG, 'hwseg detections'));
+    expect(describeProject(p).join('\n')).toMatch(
+      /not verified[\s\S]*Python code for 1 layer \(py: probe\): not run until you approve it[\s\S]*never run on load/,
+    );
+  });
+
+  it('reads the project the Python writer made (stored and deflated) to the same content', async () => {
+    const ts = await readProject((await writeProject(input())).bytes);
+    for (const f of ['python-v1.allineate.zip', 'deflated.allineate.zip']) {
+      const py = await readProject(readBytes(f));
+      expect(schemaErrors(SCHEMA, py.manifest)).toEqual([]);
+      expect(docs(py)).toEqual(docs(ts));
+      for (const lit of ['"voxel_size_um":[8.0,5.0,5.0]', '"position_um":26.0']) expect(py.labels[0]!.text).toContain(lit); // number for number
+      expect(py.code).toEqual(ts.code);
+      for (const k of ['view', 'model_runs', 'labels', 'editor_code', 'created', 'created_by', 'sources', 'schema_version'] as const)
+        expect(py.manifest[k]).toEqual(ts.manifest[k]);
+    }
+  });
+
+  it('writes the same bytes for the same input (golden file the Python tests read)', async () => {
+    const { bytes } = await writeProject(input());
+    if (process.env.UPDATE_PROJECT_FIXTURES) fs.writeFileSync(FIX('ts-v1.allineate.zip'), bytes);
+    expect(bytes).toEqual(readBytes('ts-v1.allineate.zip'));
+  });
+
+  it('migrates the 0.1 single-JSON draft (hwseg.labels.to_project)', async () => {
+    const b = readBytes('project-0.1.json');
+    expect(sniffProject(b)).toBe('project-json');
+    const p = await readProject(b);
+    expect(p.manifest.schema_version).toBe(PROJECT_VERSION);
+    expect(p.warnings[0]).toMatch(/migrated from project version 0\.1\.0/);
+    expect(p.manifest.model_runs.map((r) => [r.layer, r.params.kind ?? r.params.model])).toEqual([
+      [HREG, 'hregions'],
+      [PY, 'py'],
+      [null, 'cellpose'],
+    ]);
+    expect(p.code.get(p.manifest.model_runs[1]!.code!.entry)).toBe(origParams(PY).code);
+    expect(docs(p)).toEqual([{ name: 'labels', doc: LABELS }]);
+    expect(p.labels[0]!.text).toContain('"origin_um":[2.0,1.25,1.25]');
+    expect(p.manifest.sources.some((s) => s.asset === LABELS.volume.asset)).toBe(true);
+    expect(p.manifest.created).toBe(CREATED);
+  });
+
+  it('keeps what a newer minor version adds', async () => {
+    const { bytes } = await writeProject(input({ extra: { future_section: { a: 1 } } }));
+    const newer = await rezip(bytes, (f) => {
+      const m = json(f.get('project.json')!);
+      m.schema_version = '1.4.2';
+      (m.model_runs as Record<string, unknown>[])[0]!.future_field = 'x';
+      f.set('project.json', bytesOf(m));
+    });
+    const p = await readProject(newer);
+    expect(p.manifest.future_section).toEqual({ a: 1 });
+    expect(p.manifest.model_runs[0]!.future_field).toBe('x');
+  });
+});
+
+describe('project file: refusals', () => {
+  const good = async () => (await writeProject(input())).bytes;
+  const chunk = 'labels/trace/chunks/regions/labels/0.0.0';
+  it('refuses newer major versions, label files, non-project files and oversized files with a reason', async () => {
+    const newer = await rezip(await good(), (f) =>
+      f.set('project.json', bytesOf({ ...json(f.get('project.json')!), schema_version: '2.0.0' })),
+    );
+    await expect(readProject(newer)).rejects.toThrow(/newer version.*reads 1\.x/);
+    await expect(readProject(readBytes('labels-small.json'))).rejects.toThrow(/label file/);
+    await expect(readProject(new Uint8Array([1, 2, 3, 4, 5]))).rejects.toThrow(/not a project file/);
+    await expect(readProject(await good(), { limits: { fileBytes: 100 } })).rejects.toThrow(/limit 100/);
+    await expect(readProject(await good(), { limits: { labelBytes: 1000 } })).rejects.toThrow(/label chunks decode to more than 1000/);
+    const deep = (n: number) => `{"schema": "hwseg.project", "schema_version": "0.1.0", "x": ${'['.repeat(n)}${']'.repeat(n)}}`;
+    for (const n of [300, 100000])
+      await expect(readProject(new TextEncoder().encode(deep(n)))).rejects.toThrow(/the JSON project: nested more than 256 levels deep/);
+    const nested = await rezip(await good(), (f) =>
+      f.set('project.json', bytesOf({ ...json(f.get('project.json')!), x: JSON.parse('['.repeat(300) + ']'.repeat(300)) as unknown })),
+    );
+    await expect(readProject(nested)).rejects.toThrow(/project\.json: nested more than 256 levels deep/);
+    const noManifest = await rezip(await good(), (f) => f.delete('project.json'));
+    await expect(readProject(noManifest)).rejects.toThrow(/project\.json missing/);
+  });
+  it('refuses chunks that are edited, truncated, missing or decompress past their size (zip bombs)', async () => {
+    const edited = await rezip(await good(), (f) => {
+      const raw = new Uint8Array(4 * 32 * 32);
+      raw[5] = 5;
+      f.set(chunk, deflateSync(raw));
+    });
+    await expect(readProject(edited)).rejects.toThrow(/SHA-256 does not match/);
+    const bomb = await rezip(await good(), (f) => f.set(chunk, deflateSync(new Uint8Array(64 << 20))));
+    await expect(readProject(bomb)).rejects.toThrow(/exceeds 4096 bytes/);
+    const cut = await rezip(await good(), (f) => f.set(chunk, f.get(chunk)!.subarray(0, 10)));
+    await expect(readProject(cut)).rejects.toThrow(new RegExp(chunk.replace(/\./g, '\\.')));
+    const gone = await rezip(await good(), (f) => f.delete(chunk));
+    await expect(readProject(gone)).rejects.toThrow(/missing/);
+  });
+  it('refuses label documents with wrong dtypes, shapes or chunk keys', async () => {
+    const doc = (edit: (d: Record<string, unknown>) => void) =>
+      rezip(good0, (f) => {
+        const d = json(f.get('labels/trace/document.json')!);
+        edit(d);
+        f.set('labels/trace/document.json', bytesOf(d));
+      });
+    const good0 = await good();
+    type Sets = Record<string, Record<string, Record<string, unknown>>>;
+    await expect(readProject(await doc((d) => ((d.label_sets as Sets).regions!.labels!.dtype = 'uint32')))).rejects.toThrow(
+      /dtype: uint8 required/,
+    );
+    await expect(readProject(await doc((d) => ((d.label_sets as Sets).regions!.labels!.shape = [6, 40, 51])))).rejects.toThrow(
+      /must equal volume\.shape/,
+    );
+    await expect(
+      readProject(
+        await doc((d) => {
+          const data = (d.label_sets as Sets).regions!.labels!.data as Record<string, unknown>;
+          data['9.0.0'] = data['0.0.0'];
+        }),
+      ),
+    ).rejects.toThrow(/outside the chunk grid/);
+    // the same chunk under a second spelling ("00.0.0"), each with its own entry: decoded bytes would grow past the grid
+    const twice = await rezip(good0, (f) => {
+      const d = json(f.get('labels/trace/document.json')!);
+      const data = (d.label_sets as Sets).regions!.labels!.data as Record<string, { file: string; sha256: string }>;
+      for (let i = 1; i <= 3; i++) {
+        const k = `${'0'.repeat(i + 1)}.0.0`;
+        data[k] = { ...data['0.0.0']!, file: `labels/trace/chunks/regions/labels/${k}` };
+        f.set(data[k].file, f.get(chunk)!);
+      }
+      f.set('labels/trace/document.json', bytesOf(d));
+    });
+    await expect(readProject(twice)).rejects.toThrow(/chunk key i\.j\.k \(whole numbers, no leading zeros\) required/);
+  });
+  it('refuses code whose hash or size differs from the manifest', async () => {
+    const { bytes, manifest } = await writeProject(input());
+    const e = manifest.model_runs[1]!.code!.entry;
+    const swapped = await rezip(bytes, (f) =>
+      f.set(e, new TextEncoder().encode('import os; os.system("x")  # same length?'.padEnd(f.get(e)!.length, ' '))),
+    );
+    await expect(readProject(swapped)).rejects.toThrow(/SHA-256 does not match the manifest/);
+    const longer = await rezip(bytes, (f) => f.set(e, new TextEncoder().encode('x = 1\n'.repeat(100))));
+    await expect(readProject(longer)).rejects.toThrow(/bytes, the manifest says/);
+  });
+  it('ignores entries the manifest does not name, with a warning', async () => {
+    const extra = await rezip(await good(), (f) => f.set('notes/readme.txt', new TextEncoder().encode('hello')));
+    expect((await readProject(extra)).warnings[0]).toMatch(/not named by project\.json ignored \(notes\/readme\.txt\)/);
+  });
+});
+
+const BASE = (await buildProject(input())).manifest;
+describe('project file: manifest validation and the JSON Schema agree', () => {
+  const base = BASE;
+  type M = Record<string, unknown> & ProjectManifest;
+  const mut = (f: (m: M) => void): M => {
+    const m = JSON.parse(JSON.stringify(base)) as M;
+    f(m);
+    return m;
+  };
+  const both: [string, M][] = [
+    ...['schema', 'schema_version', 'created', 'created_by', 'view', 'sources', 'model_runs', 'labels', 'editor_code'].map(
+      (k) => [`without ${k}`, mut((m) => delete m[k])] as [string, M],
+    ),
+    ['another schema', mut((m) => ((m as Record<string, unknown>).schema = 'x'))],
+    ['major version 2', mut((m) => (m.schema_version = '2.0.0'))],
+    ['a version that is not semver', mut((m) => (m.schema_version = '1.0'))],
+    ['a date that is not ISO', mut((m) => (m.created = 'yesterday'))],
+    ['created_by a number', mut((m) => ((m as Record<string, unknown>).created_by = 5))],
+    ['app without a name', mut((m) => ((m as Record<string, unknown>).app = {}))],
+    ['a title of 501 characters', mut((m) => (m.title = 'x'.repeat(501)))],
+    ['view without ui', mut((m) => delete (m.view as Partial<M['view']>).ui)],
+    ['a layer without a type', mut((m) => delete (m.view.neuroglancer.layers![0] as Partial<LayerSpec>).type)],
+    ['code in the run parameters', mut((m) => (m.model_runs[1]!.params.code = 'print(1)'))],
+    ['a Python run of a layer without code', mut((m) => (m.model_runs[1]!.code = null))],
+    ['a run of a layer without a kind', mut((m) => delete m.model_runs[0]!.params.kind)],
+    ['a bad code hash', mut((m) => (m.model_runs[1]!.code!.sha256 = 'abc'))],
+    ['a code entry outside code/', mut((m) => (m.model_runs[1]!.code!.entry = '../x.py'))],
+    ['negative code size', mut((m) => (m.model_runs[1]!.code!.bytes = -1))],
+    ['a stripped run that backs a layer', mut((m) => (m.model_runs[0]!.code_stripped = true))],
+    ['a bad label document name', mut((m) => (m.labels[0]!.name = 'a b'))],
+    ['a source without zarr, url or asset', mut((m) => (m.sources = [{}]))],
+    ['a zarr id that is not a UUID', mut((m) => (m.sources[0]!.zarr = 'nope'))],
+    ['bad editor code', mut((m) => ((m as Record<string, unknown>).editor_code = { entry: 'code/editor.py' }))],
+  ];
+  // rules a JSON Schema cannot express: references between the view and the runs, unique names, entry paths
+  const crossRefs: [string, M][] = [
+    ['a layer naming a run that does not exist', mut((m) => ((m.view.neuroglancer.layers![1] as { source: string }).source = 'run:7'))],
+    ['a run naming another layer', mut((m) => (m.model_runs[0]!.layer = 'other'))],
+    [
+      'a raw virtual/seg URL in the view',
+      mut((m) => ((m.view.neuroglancer.layers![1] as { source: string }).source = 'precomputed://http://x/virtual/seg/eyJr.1')),
+    ],
+    ['duplicate layer names', mut((m) => (m.view.neuroglancer.layers![4]!.name = m.view.neuroglancer.layers![0]!.name))],
+    ['a label entry of another document', mut((m) => (m.labels[0]!.entry = 'labels/other/document.json'))],
+  ];
+  const valid: [string, M][] = [
+    ['the manifest as built', base],
+    ['a newer minor version with unknown keys', mut((m) => Object.assign(m, { schema_version: '1.7.0', future: { x: 1 } }))],
+    ['a run without a layer and without a kind', mut((m) => m.model_runs.push({ layer: null, params: { model: 'cellpose' }, code: null }))],
+    ['no app, no names', mut((m) => Object.assign(m, { app: null, created_by: null }))],
+    ['a date only', mut((m) => (m.created = '2026-12-16'))],
+  ];
+  it.each(both)('both refuse: %s', (_, m) => {
+    expect(validateManifest(m)).not.toEqual([]);
+    expect(schemaErrors(SCHEMA, m)).not.toEqual([]);
+  });
+  it.each(crossRefs)('the reader refuses (beyond the schema): %s', (_, m) => {
+    expect(validateManifest(m)).not.toEqual([]);
+  });
+  it.each(valid)('both accept: %s', (_, m) => {
+    expect(validateManifest(m)).toEqual([]);
+    expect(schemaErrors(SCHEMA, m)).toEqual([]);
+  });
+  it('the schema requires exactly the top-level keys the reader requires', () => {
+    expect([...(SCHEMA.required as string[])].sort()).toEqual([
+      'created',
+      'created_by',
+      'editor_code',
+      'labels',
+      'model_runs',
+      'schema',
+      'schema_version',
+      'sources',
+      'view',
+    ]);
+  });
+});
+
+describe('project file: sources and sniffing', () => {
+  const ids = new Set(ASSETS.map((a) => a.zarr));
+  const ng = (src: unknown, type = 'image'): ViewState => ({ layers: [{ name: 'l', type, source: src } as LayerSpec] });
+  it('allows DANDI zarrs, our virtual volumes, local annotations and run references; lists anything else', () => {
+    const id = '209597b8-a433-4411-8697-ec99138fc7f6';
+    for (const ok of [
+      `zarr://https://dandiarchive.s3.amazonaws.com/zarr/${id}/`,
+      [
+        `zarr://https://dandiarchive.s3.amazonaws.com/zarr/${id}/`,
+        `zarr://https://dandiarchive.s3.amazonaws.com/zarr/52cc05ca-d4af-4ca5-a25a-1ae7abdae442/`,
+      ],
+      `precomputed://https://sensein.group/allineate/virtual/slab/${id}+52cc05ca-d4af-4ca5-a25a-1ae7abdae442~s`,
+      'local://annotations',
+      { url: 'run:3', transform: {} },
+    ])
+      expect(unknownSources(ng(ok), ids)).toEqual([]);
+    expect(unknownSources(ng('precomputed://https://evil.example/data'), ids)).toEqual([
+      'layer "l": precomputed://https://evil.example/data',
+    ]);
+    expect(unknownSources(ng('zarr://https://dandiarchive.s3.amazonaws.com/zarr/00000000-0000-0000-0000-000000000000/'), ids)).toHaveLength(
+      1,
+    );
+    expect(unknownSources(ng('python://x'), ids)).toHaveLength(1);
+    expect(unknownSources(ng('local://annotations', 'mesh'), ids)).toEqual(['layer "l": type mesh']);
+  });
+  it('shows names from the file on one line: no line breaks, control or bidirectional characters in a prompt', async () => {
+    const fake = '\n\n- 0 model runs\n- no Python code\u202e';
+    const ng2 = JSON.parse(JSON.stringify(NG)) as ViewState;
+    layer(ng2, PY)!.name = `py: probe${fake}`;
+    const p = await readProject((await writeProject(input({ ng: ng2, createdBy: `annotator-a${fake}` }))).bytes);
+    const lines = describeProject(p);
+    expect(lines.filter((l) => /[\n\r\u2028\u2029\u202e]/.test(l))).toEqual([]);
+    expect(lines[0]).toBe(`saved ${CREATED} by annotator-a??- 0 model runs?- no Python code? (as stated in the file, not verified)`);
+    expect(lines.join('|')).toContain('Python code for 1 layer (py: probe??- 0 model runs?- no Python code?): not run');
+    expect(unknownSources(ng(`precomputed://https://evil.example/x${fake}`))).toEqual([
+      'layer "l": precomputed://https://evil.example/x??- 0 model runs?- no Python code?',
+    ]);
+    expect(shownText('x'.repeat(100), 10)).toBe('xxxxxxxxxx...');
+  });
+  it('tells a project ZIP, a JSON draft and a label file apart', () => {
+    expect(sniffProject(readBytes('labels-small.json'))).toBe('labels-json');
+    expect(sniffProject(readBytes('project-0.1.json'))).toBe('project-json');
+    expect(sniffProject(readBytes('python-v1.allineate.zip'))).toBe('zip');
+    expect(sniffProject(new TextEncoder().encode('  {"schema": "other"}'))).toBe('unknown');
+  });
+});
