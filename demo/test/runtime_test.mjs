@@ -13,11 +13,12 @@
 // - a model registry that fails its checks is never used: the menu offers no model, the panel says why, and neither a run by
 //   name nor the Detect button runs anything (the hook no longer falls back to the raw registry.json; PARTS=registry).
 // - a copied link of a tiled run regenerates on exactly the stored tiles with the same labels; without `tile` it uses the derived
-//   box-aligned tiles (PARTS=replay, with coverage: the hier_vessels coverage run).
+//   box-aligned tiles (PARTS=replay: its own hier_vessels run on a small view, REPLAY_VIEW, so that the run and both
+//   regenerations take few tiles; only when COVER includes hier_vessels, which CI's runner leaves out for time).
 // - everything runs under the site's own Content Security Policy (#71): no violation in a page or in the runtime's worker.
-// Env: SITE=<assembled tree>, SHOT_DIR, PORT, GPU=hw (hardware WebGPU; default SwiftShader), PARTS=cancel,continuous,coverage,replay,kinds,
+// Env: SITE=<assembled tree>, SHOT_DIR, PORT, GPU=hw (hardware WebGPU; default SwiftShader), PARTS=registry,cancel,continuous,coverage,replay,kinds,
 // COVER=<model>@<um per px>,... (default hier_regions@24,hier_vessels@1.2), DEPTH (planes of the coverage runs, default 1: SwiftShader
-// is slow), CANCEL_MS (default 500).
+// is slow), CANCEL_MS (default 500), REPLAY_VIEW=<width>x<height> (default 480x320).
 import { chromium } from 'playwright';
 import http from 'http';
 import fs from 'fs';
@@ -28,6 +29,7 @@ import { watchCsp } from './csp_watch.mjs';
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8451);
 const PARTS = (process.env.PARTS || 'registry,cancel,continuous,coverage,replay,kinds').split(','), CANCEL_MS = +(process.env.CANCEL_MS || 500);
 const DEPTH = +(process.env.DEPTH || 1);
+const [RW, RH] = (process.env.REPLAY_VIEW || '480x320').split('x').map(Number), REPLAY_VIEW = { width: RW, height: RH };
 const GPU = process.env.GPU === 'hw';
 // runs that must still be computing when the test pans: one plane on SwiftShader, a deep slab of a slower model on a real GPU
 const SLOW = GPU ? { depth: 25, model: 'hier_vessels', settle: 200 } : { depth: 1, model: 'fable_blobs_v2', settle: 1500 };
@@ -65,8 +67,8 @@ await probe.close();
 const stateAt = (fx, fy, p) => ngState([ID], { sp: meta.sp, off: meta.tr },
   { cx: fx * meta.shape[2] * meta.sp[2], cy: fy * meta.shape[1] * meta.sp[1], z: meta.shape[0] >> 1, p });
 
-async function open(fx, fy, p, tag) {
-  const page = await ctx.newPage(), errs = [];
+async function open(fx, fy, p, tag, c = ctx) {
+  const page = await c.newPage(), errs = [];
   page.on('pageerror', (e) => errs.push(`pageerror: ${e.message}`));
   page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errs.push(`console: ${m.text().slice(0, 200)}`); });
   await page.goto(`${base}/ng/index.html#!${encodeURIComponent(JSON.stringify(stateAt(fx, fy, p)))}`);
@@ -204,7 +206,7 @@ if (PARTS.includes('continuous')) {
   await t.page.close();
 }
 
-// Deterministic replay (part 3 with PARTS=replay) (issue #133): the run parameters of a new hier_vessels run carry the tiling it ran on,
+// Deterministic replay (part 3b, PARTS=replay) (issue #133): the run parameters of a new hier_vessels run carry the tiling it ran on,
 // in the shape of the producer fixture packages/runtime/test/fixtures/run-params/tiled.json; its copied link, opened in a fresh
 // profile, regenerates on exactly those tiles and gives the same labels. Control: the same link without `tile` (a link from before
 // the runtime) regenerates on the derived box-aligned tiles.
@@ -219,7 +221,7 @@ const segOf = (f) => f.evaluate(async () => {
   for (const b of blocks || []) { for (const k of ['z0', 'z1', 'y0', 'y1', 'x0', 'x1']) mix(b[k] ?? -1); for (const q of b.lab) { mix(q); if (q) n++; } }
   return { url, id, P: S.constructor.paramsOf(id), labels: blocks ? { hash: h, labeled: n, blocks: blocks.length } : null };
 });
-async function replay(t) {
+async function replay(t, viewport) {
   const fx = JSON.parse(fs.readFileSync(new URL('../../packages/runtime/test/fixtures/run-params/tiled.json', import.meta.url), 'utf8'));
   const a = await segOf(t.page), L = (await status(t)).last || {};
   const tile = a && a.P.tile;
@@ -233,7 +235,7 @@ async function replay(t) {
   const { tile: _drop, ...legacy } = a.P;
   const legacyId = await H(t, (Q) => window.__hwNg.volumes.store.constructor.idOf(Q), legacy);
   for (const [tag, id] of [['copied link', a.id], ['old link without tile (control)', legacyId]]) {
-    const c = await browser.newContext({ viewport: { width: 1100, height: 700 } }), page = await c.newPage(), errs = [];   // a fresh profile
+    const c = await browser.newContext({ viewport }), page = await c.newPage(), errs = [];   // a fresh profile, the same view size
     page.on('pageerror', (e) => errs.push(`pageerror: ${e.message}`));
     await page.goto(linkTo(id));
     let f = null, b = null, rg = null;
@@ -260,7 +262,7 @@ async function replay(t) {
   }
 }
 
-// ---- 3. full-view coverage of the stable models on real data (and, PARTS=replay, the copied link of the hier_vessels run)
+// ---- 3. full-view coverage of the stable models on real data
 if (PARTS.includes('coverage')) {
   for (const { model, p } of COVER) {
     const t = await open(0.5, 0.5, p, 'coverage ' + model);
@@ -274,10 +276,25 @@ if (PARTS.includes('coverage')) {
       !!(L.model === model && L.covers && c.complete && L.complete), `${s.status} | ${JSON.stringify(c)}`);
     check(`${model}: no page errors`, t.errs.length === 0, t.errs.slice(0, 3).join(' ; '));
     await t.page.screenshot({ path: path.join(OUT, `runtime_coverage_${model}.png`) });
-    if (model === 'hier_vessels' && PARTS.includes('replay')) await replay(t);
     await t.page.close();
   }
 }
+
+// ---- 3b. deterministic replay (PARTS=replay, issue #133) of a hier_vessels run on its own small view: on SwiftShader each tile of
+// hier_vessels at level 0 takes minutes, and the full view of the coverage run has six
+if (PARTS.includes('replay') && COVER.some((c) => c.model === 'hier_vessels')) {
+  const small = await browser.newContext({ viewport: REPLAY_VIEW });
+  const t = await open(0.5, 0.5, 1.2, 'replay hier_vessels', small);
+  await H(t, (n) => window.__hwNg.setDepth(n), 1);
+  await H(t, (m) => window.__hwNg.runModel(m), 'hier_vessels');
+  await waitIdle(t, 1800000);
+  const s = await status(t), L = s.last || {};
+  check(`replay: hier_vessels at 1.2 um/px on a ${RW} x ${RH} view (${L.tiles}/${L.nTiles} tiles, level ${L.level}, ${el()})`,
+    L.model === 'hier_vessels' && !!L.complete, `${s.status} | ${JSON.stringify(L.tile)}`);
+  await replay(t, REPLAY_VIEW);
+  await t.page.close();
+  await small.close();
+} else if (PARTS.includes('replay')) console.log('skip  replay: COVER leaves out hier_vessels (as on CI), the model whose run it replays');
 
 // ---- 4. the other output kinds through the same dispatch (retired and experimental models, run by name)
 if (PARTS.includes('kinds')) {
