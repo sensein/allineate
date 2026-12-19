@@ -663,6 +663,9 @@ function oneplane(input, level) {
   const nz = L.shape[0];
   return Math.min(Math.max(Math.floor((input.lz ?? 0) / 2 ** level), 0), nz - 1);
 }
+function tileOf(t) {
+  return t.core === null ? null : { core: t.core, halo: t.halo, align: t.align };
+}
 var TILE_BUFFER_BYTES = 2 ** 30;
 function tilingFor(job, o) {
   const L = o.levels[job.level];
@@ -1611,6 +1614,7 @@ export {
   throwIfCancelled,
   tileKey,
   tileKeyPrefix,
+  tileOf,
   tilePlan,
   tileSide,
   tilesFor,

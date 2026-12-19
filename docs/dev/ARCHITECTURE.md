@@ -187,6 +187,11 @@ How the hook uses it:
   sized by the pilot's rule within the 1 GiB tile buffer guard (below): the pilot's tiles wherever that guard does not bind
   (SwiftShader, thin slabs); on a GPU with larger buffers and a deep slab the tiles are smaller than the pilot's, so labels
   can differ next to tile seams. A stored tiling that does not fit the device is replaced by the device's own.
+- **The run parameters are a shared schema** (issue #133): the hook writes them (`planJob`, then `tileOf` of the backend's
+  tiling) and the shared-state validator reads them from links and projects. `packages/runtime/test/run-params.test.ts` pins
+  the writer to the fixtures in `packages/runtime/test/fixtures/run-params/` (`legacy.json`: no `tile`, as the pilot wrote;
+  `tiled.json`: `tile: { core, halo, align }`), byte for byte, and checks that a copied link regenerates on the stored tiles;
+  the e2e runtime test (`PARTS=replay`) checks the same in a fresh browser profile. The validator's tests read the same files.
 - **Tiling**: tiles overlap by 32 voxels (as in the pilot) and keep their core (labels: crop blending). New runs of
   backends whose tiles do not depend on the view (`webgpu-hier`: no exposure window) use lattice tiles, so a pan reuses
   the tiles still in view from the cache. Feather blending (weighted overlap of float outputs) is in the tiler for the

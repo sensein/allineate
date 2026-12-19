@@ -95,6 +95,15 @@ export interface Tiling {
 }
 
 /**
+ * The tiling a new run stores in its parameters (`P.tile`), so a copied link or a saved project regenerates on exactly these
+ * tiles; null for one pass over the box (nothing to store). The fields and their order are part of the run parameters (they
+ * are encoded in segmentation volume ids, and the shared-state validator reads them): `{ core, halo, align }`.
+ */
+export function tileOf(t: Pick<Tiling, 'core' | 'halo' | 'align'>): TileSpec | null {
+  return t.core === null ? null : { core: t.core, halo: t.halo, align: t.align };
+}
+
+/**
  * Memory guard: the programs' tiles are sized for device buffers of at most this many bytes. The engines allocate CPU arrays
  * of about that size per tile (hier.js: stage-0 features), so a GPU that allows 2-4 GiB bindings would otherwise get tiles of
  * 1.5 GB arrays on deep slabs, and two of them while a cancelled worker is being replaced ("Array buffer allocation failed"
