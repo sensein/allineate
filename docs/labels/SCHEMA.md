@@ -55,6 +55,10 @@ A document holds any number of named *label sets*. Each has a *task*, which fixe
 Tasks overlap in space on purpose: a voxel can be a nucleus (cells), cortex (regions) and layer III (layers) at once.
 One label set per task avoids a single exclusive label map that could not express that.
 
+Label set names use letters, digits, `_` and `-`, 1 to 64 characters (`SET_NAME_MAX`). Project files use set names as
+path segments with the same limit, so every valid document can be saved in one; `validate` and `add_label_set` refuse
+longer names (issue #130).
+
 - **Semantic** sets: `labels` is a uint8 array of class ids; `prov` is a uint16 array of provenance ids, voxel by voxel.
   Every labelled voxel has a provenance id, and unlabelled voxels have none (checked by `validate_deep`).
 - **Instance** sets: `labels` is a uint32 array of instance ids; an *instance table* maps each id to
@@ -182,8 +186,9 @@ form>}`; `from_project` is the inverse. The project-file issue owns the outer sc
 
 Status: proposed with the annotation-merge design ([ANNOTATION-MERGE.md](../design/ANNOTATION-MERGE.md), sections 4.1
 and 8.2), not yet adopted by the annotation lead (the design's question 5 asks whether to keep the coverage convention
-or prefer a dedicated annotation type later). These conventions add no field and change no validation, so a 1.0.0
-reader reads such documents unchanged. `hwseg.labels` still writes `schema_version` 1.0.0.
+or prefer a dedicated annotation type later). These conventions add no field and change no validation (the set-name
+length limit above applies to every document), so a 1.0.0 reader reads such documents unchanged. `hwseg.labels` still
+writes `schema_version` 1.0.0.
 `hwseg.merge` reads and writes the conventions.
 
 ### Coverage regions
@@ -212,13 +217,23 @@ contain no double underscore, so the first `__` splits the name. The set's `task
 
 | label set | content |
 |---|---|
-| `<task>__<author>` | one annotator's labels on the merge grid; `<author>` is their pseudonymous user id (letters, digits, `_`, `-`) |
+| `<task>__<author>` | one annotator's labels on the merge grid; `<author>` is their pseudonymous user id (letters, digits, `_`, `-`; at most `64 - len(task) - 2` characters, 55 for `regions`, so the whole name fits the set-name limit) |
 | `<task>__candidate` | the consensus computed by the merge rules, not reviewed |
 | `<task>` | the result a reviewer accepted |
 
-`candidate` is never an author id. Provenance: author sets keep the author's `human` records (`annotator` = the user
-id); candidate and accepted sets use `consensus` records whose `params.status` is `"candidate"` or `"accepted"`, with
-the rule and its parameters. Only an accepted `<task>` set can serve as evaluation truth. Candidate and author sets
+`candidate` is never an author id, and `hwseg.merge` refuses an author id whose `<task>__<author>` name would be longer
+than 64 characters before it builds anything. Provenance: author sets keep the author's `human` records (`annotator` =
+the user id); candidate and accepted sets use `consensus` records whose `params.status` is `"candidate"` or
+`"accepted"`, with the rule and its parameters.
+
+### Names in merged documents
+
+Names live in one removable place, never in free text (issue #129). An author's `human` records carry
+`params.identity = {"display_name": <self-asserted display name>, "annotator": <the input record's own annotator, when
+it differs from the user id>}`; the record's `notes` and other `params` stay as the input had them. Signing records
+(`params.key`, `sig`, `log`, `head`) are copied too. A save without names (the project file, #22) deletes
+`params.identity`, makes every `annotator` and version or history `author` `"anonymous"`, and lists what it keeps:
+free text (notes, version messages), the pseudonymous user ids in set names, and the signing records. Only an accepted `<task>` set can serve as evaluation truth. Candidate and author sets
 never do. Inter-annotator agreement is computed from the author sets (design step M2, not built yet).
 
 How `hwseg.labels` enforces this:
@@ -230,3 +245,10 @@ How `hwseg.labels` enforces this:
 - `training_targets` gives a consensus record that is not accepted `PseudoLabelPolicy.unaccepted_consensus_weight`
   (default 0) instead of the consensus weight, so a candidate never trains as truth.
 - Human records are truth as before, in a plain set outside a merge too; their author sets are refused by name.
+
+`hwseg.merge.accept` adds the accepted set atomically: a refused acceptance leaves the document unchanged. An
+acceptance by one of the authors (`params.self_review = true`, allowed outside gold mode) is truth for local review and
+training. The gold set needs more: `hwseg.merge.gold_problems` / `gold_labels` require a manifest entry with the
+document's content hash, only accepted records behind the set, one reviewer listed in the manifest who is not an author
+and did not self-review, and a signed `review.accept` op whose hash the acceptance records cite (design section 9.7, step
+M6). Signature verification (step M5) is not implemented yet, so no merged document passes that gate today.
