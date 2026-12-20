@@ -51,6 +51,8 @@ interface Pending {
   cancelled?: string;
   /** the worker reported that the request's GPU work is running (it cannot be interrupted) */
   gpu?: boolean;
+  /** the pending restart check of a cancelled request (its grace time, or the GPU ceiling) */
+  timer?: ReturnType<typeof setTimeout>;
 }
 
 export interface WorkerClientStats {
@@ -60,22 +62,34 @@ export interface WorkerClientStats {
   terminated: number;
   /** workers started */
   started: number;
+  /** of those terminated, workers terminated while GPU work was running (only after gpuCeilingMs: a hung device) */
+  terminatedDuringGpu: number;
 }
 
 /** How long a worker may take to start (load, then answer its 'init' with the device report) before it is given up (ms). */
 export const DEFAULT_START_TIMEOUT_MS = 60000;
+
+/**
+ * How long a cancelled request may wait on running GPU work before the worker is terminated anyway (ms): 10 min. GPU work
+ * normally ends (seconds on a real GPU; the longest tile measured on SwiftShader, a 33-plane hier_vessels slab, ran over
+ * 3.5 min), and terminating during it stalls the GPU process (#141), so the ceiling is only for work that never ends (a lost
+ * device, a mapAsync that never settles): the worker can then still be replaced. Counted in stats.terminatedDuringGpu.
+ */
+export const DEFAULT_GPU_CEILING_MS = 600000;
 
 export class WorkerClient {
   private w: WorkerLike | null = null;
   private nextId = 1;
   private readonly pending = new Map<number, Pending>();
   private initValue: Promise<unknown> | null = null;
-  readonly stats: WorkerClientStats = { requests: 0, cancelled: 0, terminated: 0, started: 0 };
+  private startTimer: ReturnType<typeof setTimeout> | undefined;
+  readonly stats: WorkerClientStats = { requests: 0, cancelled: 0, terminated: 0, started: 0, terminatedDuringGpu: 0 };
 
   constructor(
     private readonly spawn: () => WorkerLike,
     readonly graceMs: GraceMs = DEFAULT_GRACE_MS,
     readonly startTimeoutMs: number = DEFAULT_START_TIMEOUT_MS,
+    readonly gpuCeilingMs: number = DEFAULT_GPU_CEILING_MS,
   ) {}
 
   /** the grace time of a request (ms), or null: never replace the worker for it */
@@ -97,11 +111,18 @@ export class WorkerClient {
     const w = this.spawn();
     this.stats.started++;
     const replacement = this.stats.started > 1;
-    w.onmessage = (ev) => this.onReply(ev.data as unknown);
-    w.onerror = (ev) => this.fail(new Error(`runtime worker failed: ${ev.message ?? 'error'}`));
+    // only the current worker is heard: a late reply or error of a terminated one (whose request ids its replacement reuses)
+    // must not settle, mark or fail the replacement's requests
+    w.onmessage = (ev) => {
+      if (this.w === w) this.onReply(ev.data as unknown);
+    };
+    w.onerror = (ev) => {
+      if (this.w === w) this.fail(new Error(`runtime worker failed: ${ev.message ?? 'error'}`));
+    };
     this.w = w;
     const ms = this.startTimeoutMs;
-    const timer = setTimeout(() => {
+    clearTimeout(this.startTimer);
+    const timer = (this.startTimer = setTimeout(() => {
       if (this.w !== w) return;
       this.fail(
         new Error(
@@ -109,7 +130,7 @@ export class WorkerClient {
             (replacement ? ' (it replaced a worker kept busy by a cancelled request)' : ''),
         ),
       );
-    }, ms);
+    }, ms));
     const started = this.ask(w);
     started.then(
       () => clearTimeout(timer),
@@ -184,21 +205,43 @@ export class WorkerClient {
    * Replace the worker if cancelled request `id` still keeps it busy after its grace time, unless GPU work of the worker is
    * running: work already on the device cannot be interrupted, and terminating its worker does not stop it but stalls the
    * browser's GPU process (with a software adapter, for many minutes; issue #141), so the client waits for it to end and
-   * gives the cancelled requests their grace time again from there.
+   * gives the cancelled requests their grace time again from there. GPU work still running gpuCeilingMs later is taken
+   * for hung, and the worker is replaced anyway. One check per request at a time (re-arming replaces it).
    */
   private armRestart(id: number, p: Pending): void {
     const grace = this.graceFor(p.body);
     if (grace === null) return;
     const w = this.w;
-    setTimeout(() => {
-      if (this.pending.get(id) === p && this.w === w && ![...this.pending.values()].some((q) => q.gpu)) this.restart();
+    const live = (): boolean => this.pending.get(id) === p && this.w === w;
+    clearTimeout(p.timer);
+    p.timer = setTimeout(() => {
+      p.timer = undefined;
+      if (!live()) return;
+      if (!this.gpuBusy) return this.restart();
+      p.timer = setTimeout(() => {
+        p.timer = undefined;
+        if (live() && this.gpuBusy) this.restart();
+      }, this.gpuCeilingMs);
     }, grace);
+  }
+
+  /** the worker reported GPU work running for some request */
+  private get gpuBusy(): boolean {
+    return [...this.pending.values()].some((q) => q.gpu);
+  }
+
+  /** the restart checks of the pending requests (they are being dropped) */
+  private clearTimers(): void {
+    for (const p of this.pending.values()) clearTimeout(p.timer);
   }
 
   /** terminate a worker kept busy by a cancelled request; a fresh one takes over the requests that were not cancelled */
   private restart(): void {
     if (!this.w) return;
     this.stats.terminated++;
+    if (this.gpuBusy) this.stats.terminatedDuringGpu++;
+    this.clearTimers();
+    clearTimeout(this.startTimer);
     this.w.terminate();
     this.w = null;
     this.initValue = null;
@@ -211,6 +254,7 @@ export class WorkerClient {
     if (!keep.length) return;
     const w = this.worker();
     for (const [id, p] of keep) {
+      p.gpu = false;
       this.pending.set(id, p);
       w.postMessage({ ...p.body, id } as WorkerRequest);
     }
@@ -224,6 +268,7 @@ export class WorkerClient {
       const p = typeof id === 'number' ? this.pending.get(id) : undefined;
       if (p && typeof id === 'number') {
         this.pending.delete(id);
+        clearTimeout(p.timer);
         p.reject(new Error(`runtime worker sent a bad reply: ${problem}`));
       }
       return;
@@ -241,11 +286,14 @@ export class WorkerClient {
       return;
     }
     this.pending.delete(m.id);
+    clearTimeout(p.timer);
     if (m.type === 'ok') p.resolve(m.value);
     else p.reject(m.cancelled ? new CancelledError(p.cancelled ?? m.message) : new Error(m.message));
   }
 
   private fail(e: Error): void {
+    this.clearTimers();
+    clearTimeout(this.startTimer);
     for (const p of this.pending.values()) p.reject(e);
     this.pending.clear();
     this.w?.terminate();

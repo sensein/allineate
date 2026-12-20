@@ -30,15 +30,21 @@ export interface DeviceInfo {
 /**
  * Run one call of the legacy segmentation code (segVolume, segRegion, recommendExposure) around its GPU work: a cancelled
  * request stops when its crop has been read, before any work reaches the device (submitted GPU work cannot be interrupted,
- * and terminating the worker then stalls the browser's GPU process: issue #141), and ctx.gpu is told while the work runs.
+ * and terminating the worker then stalls the browser's GPU process: issue #141), and ctx.gpu is told while the work runs on
+ * `engine` (never when there is none).
  */
-export async function onDevice<T>(ctx: TileContext, call: (onStage: (stage: 'fetch' | 'run') => void) => Promise<T>): Promise<T> {
+export async function onDevice<T>(
+  ctx: TileContext,
+  engine: GPUEngine | null,
+  call: (onStage: (stage: 'fetch' | 'run') => void) => Promise<T>,
+): Promise<T> {
   let on = false;
   try {
     return await call((stage) => {
       if (stage !== 'run') return;
       throwIfCancelled(ctx.signal);
-      if (!on) ctx.gpu?.((on = true));
+      // only work on a real device holds the worker: a call that runs on the CPU (no engine) may be replaced as before
+      if (engine && !on) ctx.gpu?.((on = true));
     });
   } finally {
     if (on) ctx.gpu?.(false);
@@ -180,7 +186,8 @@ export class LocalBackends {
     await this.init();
     const vol = await this.volumes.open(src);
     const prog = (await this.programs.get('exposure')) as Program;
-    const r = await onDevice(ctx, (onStage) => recommendExposure(vol, this.needEngine(), prog, level, zl, ...box, { onStage }));
+    const engine = this.needEngine();
+    const r = await onDevice(ctx, engine, (onStage) => recommendExposure(vol, engine, prog, level, zl, ...box, { onStage }));
     return { lo: +r.lo.toFixed(4), hi: +r.hi.toFixed(4), gamma: +r.gamma.toFixed(4) };
   }
 
@@ -237,7 +244,7 @@ export class LocalBackends {
         const [Y0, Y1, X0, X1] = tile.read;
         const { zA2, zB2 } = job.z;
         const t0 = performance.now();
-        const r = await onDevice(ctx, (onStage) =>
+        const r = await onDevice(ctx, engine, (onStage) =>
           segVolume(vol, engine, prog, job.level, zA2, zB2, Y0, Y1, X0, X1, adjust, { halo: false, onStage }),
         );
         const t1 = performance.now();
@@ -275,7 +282,7 @@ export class LocalBackends {
     const zl = job.z.zA;
     if (job.backend !== 'composite') {
       const prog = await this.programs.get(job.model);
-      const r = await onDevice(ctx, (onStage) =>
+      const r = await onDevice(ctx, engine, (onStage) =>
         segRegion(vol, engine, prog, job.level, zl, y0, y1, x0, x1, null, { halo: false, onStage }),
       );
       const { w, h } = r;
@@ -300,10 +307,10 @@ export class LocalBackends {
     // composite regions: tissue program + cortex / white-matter program; 1 = gray matter, 2 = white matter
     const [kt, kc] = job.components ?? ['fable_tissue', 'fable_cortex_wm'];
     const [pT, pC] = [await this.programs.get(kt!), await this.programs.get(kc!)];
-    const rT = await onDevice(ctx, (onStage) =>
+    const rT = await onDevice(ctx, engine, (onStage) =>
       segRegion(vol, engine, pT, job.level, zl, y0, y1, x0, x1, adjust, { halo: false, onStage }),
     );
-    const rC = await onDevice(ctx, (onStage) =>
+    const rC = await onDevice(ctx, engine, (onStage) =>
       segRegion(vol, engine, pC, job.level, zl, y0, y1, x0, x1, adjust, { halo: false, onStage }),
     );
     const { w, h } = rT;

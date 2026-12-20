@@ -429,6 +429,7 @@ describe('WorkerClient: a cancelled tile whose GPU work is running (#141)', () =
 });
 
 describe('onDevice: the GPU work of a worker request (#141)', () => {
+  const engine = {} as never; // a device (only its presence matters)
   /** a legacy call: reads its crop, then runs on the device */
   const call = (log: string[]) => async (onStage: (s: 'fetch' | 'run') => void) => {
     onStage('fetch');
@@ -442,16 +443,107 @@ describe('onDevice: the GPU work of a worker request (#141)', () => {
 
   it('reports the start and end of the GPU work', async () => {
     const log: string[] = [];
-    expect(await onDevice({ gpu: (on) => log.push(`gpu ${on}`) }, call(log))).toBe(7);
+    expect(await onDevice({ gpu: (on) => log.push(`gpu ${on}`) }, engine, call(log))).toBe(7);
     expect(log).toEqual(['read', 'gpu true', 'gpu', 'gpu false']);
   });
 
   it('a request cancelled while its crop is read stops before any GPU work', async () => {
     const log: string[] = [];
     const ctrl = new AbortController();
-    const p = onDevice({ signal: ctrl.signal, gpu: (on) => log.push(`gpu ${on}`) }, call(log));
+    const p = onDevice({ signal: ctrl.signal, gpu: (on) => log.push(`gpu ${on}`) }, engine, call(log));
     cancel(ctrl, 'the view moved');
     expect(isCancelled(await p.catch((e: unknown) => e))).toBe(true);
     expect(log).toEqual(['read']);
+  });
+
+  it('without a device (the CPU path) reports no GPU work, so the worker can still be replaced', async () => {
+    const log: string[] = [];
+    expect(await onDevice({ gpu: (on) => log.push(`gpu ${on}`) }, null, call(log))).toBe(7);
+    expect(log).toEqual(['read', 'gpu']);
+  });
+});
+
+describe('WorkerClient: review fixes (#141)', () => {
+  it('ignores late replies and errors of a terminated worker (its replacement reuses the request ids)', async () => {
+    const workers: FakeWorker[] = [];
+    const c = new WorkerClient(() => {
+      const w = new FakeWorker(workers.length ? 30 : 1000);
+      workers.push(w);
+      return w;
+    }, 20);
+    const ctrl = new AbortController();
+    const stuck = c.request(tileReq('webgpu-hier'), { signal: ctrl.signal });
+    stuck.catch(() => {});
+    const keep = c.request(tileReq('webgpu-hier', 1));
+    cancel(ctrl, 'the view moved');
+    await sleep(25); // replaced; `keep` moved to the new worker under its old id
+    expect(workers).toHaveLength(2);
+    const id = workers[1]!.seen.find((m) => m.type === 'tile')!.id;
+    const old = workers[0]!;
+    old.onmessage?.({ data: { id, type: 'gpu', on: true } });
+    old.onmessage?.({ data: { id, type: 'ok', value: 'stale' } });
+    old.onerror?.({ message: 'late error of the old worker' });
+    const out = (await keep) as { lab: Uint32Array }; // answered by the new worker, not failed nor settled by the old one
+    expect(out.lab).toHaveLength(4);
+    expect(c.inFlight).toBe(0);
+    expect(workers[1]!.terminated).toBe(false);
+    expect(c.stats).toMatchObject({ terminated: 1, terminatedDuringGpu: 0, started: 2 });
+  });
+
+  it('GPU work that never ends: the worker is replaced after the GPU ceiling, and counted', async () => {
+    const workers: FakeWorker[] = [];
+    const c = new WorkerClient(
+      () => {
+        const w = new FakeWorker(workers.length ? 5 : 10000);
+        const post = w.postMessage.bind(w);
+        // the first worker reports GPU work for its tile and never ends it (a lost device)
+        if (!workers.length)
+          w.postMessage = (m: WorkerRequest) => {
+            post(m);
+            if (m.type === 'tile') setTimeout(() => w.onmessage?.({ data: { id: m.id, type: 'gpu', on: true } }), 0);
+          };
+        workers.push(w);
+        return w;
+      },
+      20,
+      60000,
+      100,
+    );
+    const ctrl = new AbortController();
+    const stuck = c.request(tileReq('webgpu-hier'), { signal: ctrl.signal });
+    stuck.catch(() => {});
+    await sleep(5);
+    cancel(ctrl, 'the view moved');
+    await sleep(60); // grace over, GPU work running: kept
+    expect(c.stats.terminated).toBe(0);
+    await sleep(120); // grace + ceiling over
+    expect(c.stats).toMatchObject({ terminated: 1, terminatedDuringGpu: 1 });
+    expect(workers[0]!.terminated).toBe(true);
+    expect(((await c.request(tileReq('webgpu-hier', 1))) as { lab: Uint32Array }).lab).toHaveLength(4);
+  });
+
+  it('dispose drops the restart checks; repeated ends of GPU work keep one check per request', async () => {
+    const workers: FakeWorker[] = [];
+    const c = new WorkerClient(() => {
+      const w = new FakeWorker(1000);
+      workers.push(w);
+      return w;
+    }, 30);
+    const ctrl = new AbortController();
+    const stuck = c.request(tileReq('webgpu-hier'), { signal: ctrl.signal });
+    stuck.catch(() => {});
+    await sleep(5);
+    const id = workers[0]!.seen.find((m) => m.type === 'tile')!.id;
+    cancel(ctrl, 'the view moved');
+    for (let i = 0; i < 5; i++) workers[0]!.onmessage?.({ data: { id, type: 'gpu', on: false } });
+    await sleep(60);
+    expect(c.stats.terminated).toBe(1); // one restart, not one per re-arm
+    const c2 = new WorkerClient(() => new FakeWorker(1000), 20);
+    const ctrl2 = new AbortController();
+    c2.request(tileReq('webgpu-hier'), { signal: ctrl2.signal }).catch(() => {});
+    cancel(ctrl2, 'x');
+    c2.dispose();
+    await sleep(40);
+    expect(c2.stats.terminated).toBe(0);
   });
 });

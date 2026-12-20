@@ -219,13 +219,13 @@ function cropToCore(data, read, core, nz) {
 }
 
 // packages/runtime/src/backends/local.ts
-async function onDevice(ctx, call) {
+async function onDevice(ctx, engine, call) {
   let on = false;
   try {
     return await call((stage) => {
       if (stage !== "run") return;
       throwIfCancelled(ctx.signal);
-      if (!on) ctx.gpu?.(on = true);
+      if (engine && !on) ctx.gpu?.(on = true);
     });
   } finally {
     if (on) ctx.gpu?.(false);
@@ -351,7 +351,8 @@ var LocalBackends = class {
     await this.init();
     const vol = await this.volumes.open(src);
     const prog = await this.programs.get("exposure");
-    const r = await onDevice(ctx, (onStage) => recommendExposure(vol, this.needEngine(), prog, level, zl, ...box, { onStage }));
+    const engine = this.needEngine();
+    const r = await onDevice(ctx, engine, (onStage) => recommendExposure(vol, engine, prog, level, zl, ...box, { onStage }));
     return { lo: +r.lo.toFixed(4), hi: +r.hi.toFixed(4), gamma: +r.gamma.toFixed(4) };
   }
   backend(id) {
@@ -408,6 +409,7 @@ var LocalBackends = class {
         const t0 = performance.now();
         const r = await onDevice(
           ctx,
+          engine,
           (onStage) => segVolume(vol, engine, prog, job.level, zA2, zB2, Y0, Y1, X0, X1, adjust, { halo: false, onStage })
         );
         const t1 = performance.now();
@@ -438,6 +440,7 @@ var LocalBackends = class {
       const prog = await this.programs.get(job.model);
       const r = await onDevice(
         ctx,
+        engine,
         (onStage) => segRegion(vol, engine, prog, job.level, zl, y0, y1, x0, x1, null, { halo: false, onStage })
       );
       const { w: w2, h: h2 } = r;
@@ -463,10 +466,12 @@ var LocalBackends = class {
     const [pT, pC] = [await this.programs.get(kt), await this.programs.get(kc)];
     const rT = await onDevice(
       ctx,
+      engine,
       (onStage) => segRegion(vol, engine, pT, job.level, zl, y0, y1, x0, x1, adjust, { halo: false, onStage })
     );
     const rC = await onDevice(
       ctx,
+      engine,
       (onStage) => segRegion(vol, engine, pC, job.level, zl, y0, y1, x0, x1, adjust, { halo: false, onStage })
     );
     const { w, h } = rT;

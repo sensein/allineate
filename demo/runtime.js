@@ -992,13 +992,13 @@ import { REF, ndInfo, refTile } from "./nd/nd-seg.js";
 import { FAMILIES as FAMILIES2 } from "./route.js";
 import { adjustLogVol, labelVolume, recommendExposure, segRegion, segVolume } from "./seg.js";
 import { Slab, Zarr } from "./zarr.js";
-async function onDevice(ctx, call) {
+async function onDevice(ctx, engine, call) {
   let on = false;
   try {
     return await call((stage) => {
       if (stage !== "run") return;
       throwIfCancelled(ctx.signal);
-      if (!on) ctx.gpu?.(on = true);
+      if (engine && !on) ctx.gpu?.(on = true);
     });
   } finally {
     if (on) ctx.gpu?.(false);
@@ -1124,7 +1124,8 @@ var LocalBackends = class {
     await this.init();
     const vol = await this.volumes.open(src);
     const prog = await this.programs.get("exposure");
-    const r = await onDevice(ctx, (onStage) => recommendExposure(vol, this.needEngine(), prog, level, zl, ...box, { onStage }));
+    const engine = this.needEngine();
+    const r = await onDevice(ctx, engine, (onStage) => recommendExposure(vol, engine, prog, level, zl, ...box, { onStage }));
     return { lo: +r.lo.toFixed(4), hi: +r.hi.toFixed(4), gamma: +r.gamma.toFixed(4) };
   }
   backend(id) {
@@ -1181,6 +1182,7 @@ var LocalBackends = class {
         const t0 = performance.now();
         const r = await onDevice(
           ctx,
+          engine,
           (onStage) => segVolume(vol, engine, prog, job.level, zA2, zB2, Y0, Y1, X0, X1, adjust, { halo: false, onStage })
         );
         const t1 = performance.now();
@@ -1211,6 +1213,7 @@ var LocalBackends = class {
       const prog = await this.programs.get(job.model);
       const r = await onDevice(
         ctx,
+        engine,
         (onStage) => segRegion(vol, engine, prog, job.level, zl, y0, y1, x0, x1, null, { halo: false, onStage })
       );
       const { w: w2, h: h2 } = r;
@@ -1236,10 +1239,12 @@ var LocalBackends = class {
     const [pT, pC] = [await this.programs.get(kt), await this.programs.get(kc)];
     const rT = await onDevice(
       ctx,
+      engine,
       (onStage) => segRegion(vol, engine, pT, job.level, zl, y0, y1, x0, x1, adjust, { halo: false, onStage })
     );
     const rC = await onDevice(
       ctx,
+      engine,
       (onStage) => segRegion(vol, engine, pC, job.level, zl, y0, y1, x0, x1, adjust, { halo: false, onStage })
     );
     const { w, h } = rT;
@@ -1353,20 +1358,24 @@ var DEFAULT_GRACE_MS = {
   default: 3e4
 };
 var DEFAULT_START_TIMEOUT_MS = 6e4;
+var DEFAULT_GPU_CEILING_MS = 6e5;
 var WorkerClient = class {
-  constructor(spawn, graceMs = DEFAULT_GRACE_MS, startTimeoutMs = DEFAULT_START_TIMEOUT_MS) {
+  constructor(spawn, graceMs = DEFAULT_GRACE_MS, startTimeoutMs = DEFAULT_START_TIMEOUT_MS, gpuCeilingMs = DEFAULT_GPU_CEILING_MS) {
     this.spawn = spawn;
     this.graceMs = graceMs;
     this.startTimeoutMs = startTimeoutMs;
+    this.gpuCeilingMs = gpuCeilingMs;
   }
   spawn;
   graceMs;
   startTimeoutMs;
+  gpuCeilingMs;
   w = null;
   nextId = 1;
   pending = /* @__PURE__ */ new Map();
   initValue = null;
-  stats = { requests: 0, cancelled: 0, terminated: 0, started: 0 };
+  startTimer;
+  stats = { requests: 0, cancelled: 0, terminated: 0, started: 0, terminatedDuringGpu: 0 };
   /** the grace time of a request (ms), or null: never replace the worker for it */
   graceFor(body) {
     if (body.type === "prepare") return null;
@@ -1385,11 +1394,16 @@ var WorkerClient = class {
     const w = this.spawn();
     this.stats.started++;
     const replacement = this.stats.started > 1;
-    w.onmessage = (ev) => this.onReply(ev.data);
-    w.onerror = (ev) => this.fail(new Error(`runtime worker failed: ${ev.message ?? "error"}`));
+    w.onmessage = (ev) => {
+      if (this.w === w) this.onReply(ev.data);
+    };
+    w.onerror = (ev) => {
+      if (this.w === w) this.fail(new Error(`runtime worker failed: ${ev.message ?? "error"}`));
+    };
     this.w = w;
     const ms = this.startTimeoutMs;
-    const timer = setTimeout(() => {
+    clearTimeout(this.startTimer);
+    const timer = this.startTimer = setTimeout(() => {
       if (this.w !== w) return;
       this.fail(
         new Error(
@@ -1465,20 +1479,40 @@ var WorkerClient = class {
    * Replace the worker if cancelled request `id` still keeps it busy after its grace time, unless GPU work of the worker is
    * running: work already on the device cannot be interrupted, and terminating its worker does not stop it but stalls the
    * browser's GPU process (with a software adapter, for many minutes; issue #141), so the client waits for it to end and
-   * gives the cancelled requests their grace time again from there.
+   * gives the cancelled requests their grace time again from there. GPU work still running gpuCeilingMs later is taken
+   * for hung, and the worker is replaced anyway. One check per request at a time (re-arming replaces it).
    */
   armRestart(id, p) {
     const grace = this.graceFor(p.body);
     if (grace === null) return;
     const w = this.w;
-    setTimeout(() => {
-      if (this.pending.get(id) === p && this.w === w && ![...this.pending.values()].some((q) => q.gpu)) this.restart();
+    const live = () => this.pending.get(id) === p && this.w === w;
+    clearTimeout(p.timer);
+    p.timer = setTimeout(() => {
+      p.timer = void 0;
+      if (!live()) return;
+      if (!this.gpuBusy) return this.restart();
+      p.timer = setTimeout(() => {
+        p.timer = void 0;
+        if (live() && this.gpuBusy) this.restart();
+      }, this.gpuCeilingMs);
     }, grace);
+  }
+  /** the worker reported GPU work running for some request */
+  get gpuBusy() {
+    return [...this.pending.values()].some((q) => q.gpu);
+  }
+  /** the restart checks of the pending requests (they are being dropped) */
+  clearTimers() {
+    for (const p of this.pending.values()) clearTimeout(p.timer);
   }
   /** terminate a worker kept busy by a cancelled request; a fresh one takes over the requests that were not cancelled */
   restart() {
     if (!this.w) return;
     this.stats.terminated++;
+    if (this.gpuBusy) this.stats.terminatedDuringGpu++;
+    this.clearTimers();
+    clearTimeout(this.startTimer);
     this.w.terminate();
     this.w = null;
     this.initValue = null;
@@ -1491,6 +1525,7 @@ var WorkerClient = class {
     if (!keep.length) return;
     const w = this.worker();
     for (const [id, p] of keep) {
+      p.gpu = false;
       this.pending.set(id, p);
       w.postMessage({ ...p.body, id });
     }
@@ -1502,6 +1537,7 @@ var WorkerClient = class {
       const p2 = typeof id === "number" ? this.pending.get(id) : void 0;
       if (p2 && typeof id === "number") {
         this.pending.delete(id);
+        clearTimeout(p2.timer);
         p2.reject(new Error(`runtime worker sent a bad reply: ${problem}`));
       }
       return;
@@ -1521,10 +1557,13 @@ var WorkerClient = class {
       return;
     }
     this.pending.delete(m.id);
+    clearTimeout(p.timer);
     if (m.type === "ok") p.resolve(m.value);
     else p.reject(m.cancelled ? new CancelledError(p.cancelled ?? m.message) : new Error(m.message));
   }
   fail(e) {
+    this.clearTimers();
+    clearTimeout(this.startTimer);
     for (const p of this.pending.values()) p.reject(e);
     this.pending.clear();
     this.w?.terminate();
@@ -1639,6 +1678,7 @@ export {
   Blender,
   ByteLru,
   CancelledError,
+  DEFAULT_GPU_CEILING_MS,
   DEFAULT_GRACE_MS,
   DEFAULT_LIMITS,
   DEFAULT_START_TIMEOUT_MS,
