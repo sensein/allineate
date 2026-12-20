@@ -64,8 +64,8 @@ the previews.
 
 Each open pull request from a branch of this repository gets a preview at `https://sensein.github.io/allineate/pr-<n>/`
 (`.github/workflows/pr-preview.yml`, `scripts/pr_previews.py`). One comment on the pull request gives the link and is
-edited in place. The preview is updated after each push that passes CI, and removed when the pull request closes,
-whether it was merged or not. Pull requests from forks and from Dependabot get no preview.
+edited in place. The preview is updated after each push that passes CI, and removed once the pull request closes:
+when `main`'s CI completes after a merge, or at the next deployment (at the latest the daily run) otherwise. Pull requests from forks and from Dependabot get no preview.
 
 **How it works.** Pages serves one artifact per deployment, so every deployment holds the production site at the root
 and every live preview under `pr-<n>/`. Nothing stores the previews. Each deployment collects them again: the
@@ -77,9 +77,9 @@ The site lists what a deployment holds in `pr-previews.json`.
 
 - **When.** The workflow runs when CI completes successfully for a pull request from this repository or for `main`.
   After a `main` deployment it deploys again, in case a preview deployment that started earlier published the older
-  production site. It also runs when a pull request closes. That `pull_request_target` job runs no pull request code. It
-  only starts the workflow on `main` (Run workflow), because the `github-pages` environment admits only `main`. The
-  workflow also runs daily, to catch a missed event, and by hand (Actions > PR previews > Run workflow on `main`).
+  production site. A merged pull request drops out when `main`'s CI completes, since that run triggers a deployment.
+  A pull request closed without merging drops out at the next deployment of any kind, at the latest the daily run, which
+  also catches a missed event. It also runs by hand (Actions > PR previews > Run workflow on `main`).
 - **Jobs.** `assemble` (read-only: main's script, the API, CI's artifacts) checks each artifact's sizes before
   extracting it. It extracts only regular files and directories with relative paths, no `..`, no name used twice and no name
 that is both a file and a directory. A malformed or failed artifact skips only its own pull request. It uploads the
@@ -120,7 +120,7 @@ preview is served on the production origin, `https://sensein.group`, by decision
 (and the site) to an origin of their own is #68 (docs/security/REVIEW.md, M2).
 
 **Settings.** None beyond those above: the Pages source is "GitHub Actions", and the `github-pages` environment admits
-`main`. All preview deployments run on `main`. `workflow_run` and `pull_request_target` workflows run from the default
+`main`. All preview deployments run on `main`. `workflow_run` workflows run from the default
 branch's copy of the file, so previews start once `pr-preview.yml` is on `main`.
 
 To try a preview locally, serve an assembled site under both paths:
