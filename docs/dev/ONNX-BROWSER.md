@@ -204,12 +204,13 @@ below). The WASM provider differs from PyTorch more than WebGPU does (ONNX Runti
 1e-4 on the same patches); either is far below what changes most labels. The WASM results were the same on both Intel
 nodes, to the last digit of every statistic.
 
-The viewer path is covered by `demo/test/runtime_test.mjs` with `PARTS=onnx` (weights copied into the site's
-`models/weights/`): both entries run from the hook on the DANDI 000108 YO strip and cover the view (tissue at 4 um/px:
-level 2, 15 tiles; nuclei at 1 um/px: level 0, 15 tiles, about 1480 nuclei): 9 s and 7 s on the L40S (WebGPU), 27 s and
-25 s on SwiftShader nodes (WASM, one thread), data streamed from DANDI included. With WebGPU, streaming dominates: eleven
-later runs on L40S nodes took 8-87 s (tissue) and 7-37 s (nuclei), following DANDI's response times, while the network's
-own time for 15 tiles is about 2 s (below).
+The viewer path is covered by `demo/test/runtime_test.mjs` with `PARTS=onnx` (the registry's Hugging Face files, or
+`WEIGHTS`): both entries run from the hook on the DANDI 000108 YO strip and cover the view (tissue at 4 um/px: level 2,
+15 tiles; nuclei at 1 um/px: level 0, 15 tiles, 1624 nuclei with the regenerated files). 2026-12-20, data streamed from
+DANDI included: 19 s and 14 s on the L40S (WebGPU; Slurm job 33851604), 37-49 s and 32-36 s on a CPU node (WASM, one
+thread; jobs 33850659 and 33851602). With WebGPU, streaming dominates: on the first export, eleven runs on L40S nodes
+took 8-87 s (tissue) and 7-37 s (nuclei), following DANDI's response times, while the network's own time for 15 tiles
+is about 2 s (below).
 
 ## Benchmarks
 
