@@ -36,7 +36,9 @@ const until = (fn, arg, timeout = 60000) => page.waitForFunction(fn, arg, { time
 const visible = (sel) => page.evaluate((s) => { const e = document.querySelector(s); return !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden'; }, sel);
 const ready = () => until(() => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready && h.core && h.trace); }, null, 150000);
 const presets = () => page.$$eval('#hw-presets button', (bs) => Object.fromEntries(bs.map((b) => [b.dataset.preset, { on: !b.disabled, text: b.textContent, title: b.title, pressed: b.getAttribute('aria-pressed') }])));
-const groups = () => page.evaluate(() => { const l = window.__shell.hook().core.viewer.layout.toJSON(); return l && l.type === 'row' ? l.children.map((g) => g.layers) : null; });
+// the A / B layer lists of the Compare row (null while Neuroglancer rebuilds the layout: its toJSON can throw half-way)
+const groupsNow = () => page.evaluate(() => { try { const l = window.__shell.hook().core.viewer.layout.toJSON(); return l && l.type === 'row' ? l.children.map((g) => g.layers) : null; } catch (e) { return null; } });
+const groups = async (want, timeout = 15000) => { const t = Date.now(); let g = null; while (Date.now() - t < timeout) { g = await groupsNow(); if (g && want(g)) return g; await page.waitForTimeout(250); } return g; };
 const layerVisible = (name) => page.evaluate((n) => window.__shell.hook().core.layers().find((l) => l.name === n)?.visible !== false, name);
 const preset = async (id) => { await page.click(`#hw-presets button[data-preset="${id}"]`); await page.waitForTimeout(800); };
 
@@ -61,7 +63,7 @@ const ch = await page.evaluate(() => window.__shell.current.channels);
 check('opening MITU01 sample 90 with its channels enables "two stains" and hides the empty state', opened && await until(() => { const b = document.querySelector('#hw-presets button[data-preset="two-stains"]'); return !!b && !b.disabled && /YO vs NN/.test(b.textContent); }, null, 10000)
   && !(await visible('#hw-cmp-empty')));
 await preset('two-stains');
-let g = await groups();
+let g = await groups((x) => JSON.stringify(x[1]) === JSON.stringify([ch[1].layer]));
 check('one click on "two stains" fills both sides (A: YO, B: NN, both shown)', g && JSON.stringify(g[0]) === JSON.stringify([ch[0].layer]) && JSON.stringify(g[1]) === JSON.stringify([ch[1].layer]) && await layerVisible(ch[1].layer)
   && (await presets())['two-stains'].pressed === 'true', JSON.stringify(g));
 await shot('two-stains');
@@ -81,12 +83,12 @@ const added = await page.evaluate(() => { const c = window.__shell.hook().core, 
 await page.click('#hw-modeswitch button[data-mode="compare"]'); await page.waitForTimeout(1000);
 check('with labels and model output, "model vs labels" and "two models" are on', added && await until(() => { const b = (id) => document.querySelector(`#hw-presets button[data-preset="${id}"]`); return !b('model-vs-labels').disabled && !b('two-models').disabled; }, null, 10000));
 await preset('model-vs-labels');
-g = await groups();
 const img = ch[0].layer;
+g = await groups((x) => x[1].includes('hwseg stand-in model A'));
 check('one click on "model vs labels" fills both sides (A: image + your labels, B: image + model)', g && g[0][0] === img && g[0].some((n) => n.startsWith('trace: ')) && JSON.stringify(g[1]) === JSON.stringify([img, 'hwseg stand-in model A']), JSON.stringify(g));
 await shot('model-vs-labels');
 await preset('two-models');
-g = await groups();
+g = await groups((x) => x[1].includes('hwseg stand-in model B'));
 check('one click on "two models" fills both sides (one model each over the image)', g && JSON.stringify(g) === JSON.stringify([[img, 'hwseg stand-in model A'], [img, 'hwseg stand-in model B']]), JSON.stringify(g));
 check('the pairing travels in a copied link', await page.evaluate(() => { const u = JSON.parse(decodeURIComponent(new URL(window.__shell.shareUrl()).hash.slice(3))).ui; return u.app === 'compare' && u.compare.b.includes('hwseg stand-in model B'); }));
 check('two annotators stays disabled (#25)', !(await presets())['two-annotators'].on);
