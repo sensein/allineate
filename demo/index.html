@@ -40,11 +40,20 @@
   .note { color:var(--muted); font-size:12px; margin-top:10px; } .note a { color:var(--accent); }
   .legend span { display:inline-block; width:10px; height:10px; border-radius:2px; margin:0 4px 0 8px; vertical-align:-1px; }
   main { position:relative; min-width:0; min-height:0; } iframe { position:absolute; inset:0; width:100%; height:100%; border:0; background:#000; }
+  #bn-about { width:auto; margin:0; padding:1px 8px; font-size:12px; flex:none; }
+  #about { width:min(900px, 94vw); max-height:88vh; padding:0; border:1px solid var(--line); border-radius:8px; background:var(--panel); color:var(--ink); }
+  #about::backdrop { background:rgba(0,0,0,.45); }
+  #about header { position:sticky; top:0; display:flex; align-items:center; gap:10px; padding:10px 16px; background:var(--panel); border-bottom:1px solid var(--line); }
+  #about header h2 { margin:0; font-size:16px; flex:1; } #about-close { width:auto; margin:0; }
+  #about-body { padding:4px 16px 16px; font-size:13px; } #about-body a { color:var(--accent); }
+  .about-sec h3 { font-size:14px; margin:16px 0 4px; } .about-sec h4 { font-size:13px; margin:10px 0 2px; }
+  .about-list { margin:4px 0; padding-left:18px; } .about-entry { margin:3px 0; } .about-name { font-weight:600; }
+  .about-meta, .about-note { color:var(--muted); font-size:12px; } .about-note { margin:4px 0; }
 </style>
 </head>
 <body>
 <div id="banner" data-state="idle" role="status" aria-live="polite">
-  <div class="row"><button id="bn-toggle" aria-expanded="false" title="Show details">▸</button><span id="bn-dot"></span><span id="bn-line">Starting…</span><span id="bn-meta"></span></div>
+  <div class="row"><button id="bn-toggle" aria-expanded="false" title="Show details">▸</button><span id="bn-dot"></span><span id="bn-line">Starting…</span><span id="bn-meta"></span><button id="bn-about" type="button" aria-haspopup="dialog" title="About: data, software, models, publications, how AI was used, people and licences">About</button></div>
   <div id="bn-bar"><i></i></div>
   <div id="bn-detail" hidden><ul id="bn-tasks"></ul><pre id="bn-log"></pre></div>
 </div>
@@ -103,6 +112,8 @@
   </aside>
   <main><iframe id="ng" title="Neuroglancer" allow="fullscreen"></iframe></main>
 </div>
+<dialog id="about" aria-labelledby="about-title"><header><h2 id="about-title">About allineate</h2><button id="about-close" type="button">Close</button></header><div id="about-body"><p class="about-note">Loading the credits…</p></div></dialog>
+<script type="module" src="about.js"></script>
 <script type="module" src="shell.js"></script>
 </body>
 </html>

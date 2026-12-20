@@ -1,0 +1,118 @@
+cff-version: 1.2.0
+message: >-
+  If you use allineate, please cite it with the metadata in this file, and cite the dataset and the software it builds
+  on (listed under references, and in full in demo/credits.json and the About panel of the app).
+title: "allineate: a browser workbench to annotate and segment light-sheet images of the human brain"
+type: software
+authors:
+  - given-names: Satrajit
+    family-names: Ghosh
+  - given-names: Kabilar
+    family-names: Gunalan
+repository-code: "https://github.com/sensein/allineate"
+url: "https://sensein.github.io/allineate/"
+license: Apache-2.0
+keywords:
+  - light-sheet microscopy
+  - human brain
+  - segmentation
+  - annotation
+  - Neuroglancer
+  - WebGPU
+  - DANDI
+references:
+  - type: data
+    title: Light sheet imaging of the human brain
+    authors:
+      - family-names: Kamentsky
+        given-names: Lee
+      - family-names: Marx
+        given-names: Slayton
+      - family-names: Park
+        given-names: Juhyuk
+      - family-names: Su-Arcaro
+        given-names: Clover
+      - family-names: Moukheiber
+        given-names: Mira
+      - family-names: Zhao
+        given-names: Victor
+    year: 2023
+    version: draft
+    publisher:
+      name: DANDI Archive
+    identifiers:
+      - type: other
+        value: "DANDI:000108"
+    url: "https://dandiarchive.org/dandiset/000108/draft"
+    license: CC-BY-4.0
+  - type: software
+    title: Neuroglancer
+    authors:
+      - name: Neuroglancer contributors
+    version: 2.41.2
+    commit: 547848ac653071f5b0d4600d18d6117bb1eb0967
+    repository-code: "https://github.com/google/neuroglancer"
+    license: Apache-2.0
+  - type: software
+    title: Pyodide
+    authors:
+      - name: The Pyodide development team
+    version: 314.0.8
+    doi: 10.5281/zenodo.5135071
+    repository-code: "https://github.com/pyodide/pyodide"
+    license: MPL-2.0
+  - type: software
+    title: ONNX Runtime
+    authors:
+      - name: ONNX Runtime developers
+    version: 1.29.0
+    url: "https://onnxruntime.ai"
+    repository-code: "https://github.com/microsoft/onnxruntime"
+    license: MIT
+  - type: article
+    title: Array programming with NumPy
+    authors:
+      - family-names: Harris
+        given-names: Charles R.
+      - name: et al.
+    journal: Nature
+    volume: 585
+    start: 357
+    end: 362
+    year: 2020
+    doi: 10.1038/s41586-020-2649-2
+  - type: article
+    title: "SciPy 1.0: fundamental algorithms for scientific computing in Python"
+    authors:
+      - family-names: Virtanen
+        given-names: Pauli
+      - name: et al.
+    journal: Nature Methods
+    volume: 17
+    start: 261
+    end: 272
+    year: 2020
+    doi: 10.1038/s41592-019-0686-2
+  - type: conference-paper
+    title: "PyTorch 2: Faster Machine Learning Through Dynamic Python Bytecode Transformation and Graph Compilation"
+    authors:
+      - family-names: Ansel
+        given-names: Jason
+      - name: et al.
+    collection-title: >-
+      Proceedings of the 29th ACM International Conference on Architectural Support for Programming Languages and
+      Operating Systems, Volume 2
+    year: 2024
+    doi: 10.1145/3620665.3640366
+  - type: article
+    title: "Neurodesk: an accessible, flexible and portable data analysis environment for reproducible neuroimaging"
+    authors:
+      - family-names: Renton
+        given-names: Angela I.
+      - name: et al.
+    journal: Nature Methods
+    volume: 21
+    start: 804
+    end: 808
+    year: 2024
+    doi: 10.1038/s41592-023-02145-x
