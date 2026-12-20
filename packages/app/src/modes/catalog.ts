@@ -1,8 +1,9 @@
-// Explore mode (issue #150): the DANDI 000108 catalog, pure (no DOM, no network). demo/catalog.json is built by
-// scripts/build_catalog.py from the DANDI API listing and each slab's BIDS sidecar; the page reads it, groups its rows into
-// samples (one slab, all its stains), filters them, and fetches each sidecar itself (S3, which the page's CSP allows) for
-// the details. Everything read from the catalog or a sidecar is checked here, so the DOM code only ever sees plain strings
-// and numbers.
+// Explore mode (issue #150): the DANDI 000108 catalog, pure (no DOM, no network). The page lists the dandiset live from the
+// DANDI API (listing pages checked here: parseListingPage, nextListingUrl; joined by liveCatalog) and falls back to
+// demo/catalog.json, a snapshot built by scripts/build_catalog.py from the same listing and each slab's BIDS sidecar, when
+// the API does not answer. It groups the rows into samples (one slab, all its stains), filters them, and fetches each
+// sidecar itself (S3) for the details. Everything read from the API, the catalog or a sidecar is checked here, so the DOM
+// code only ever sees plain strings and numbers.
 
 /** One (subject, sample, stain) slab, as the catalog lists it. */
 export interface CatalogSlab {
@@ -26,6 +27,8 @@ export interface Catalog {
   version: string;
   built: string;
   slabs: CatalogSlab[];
+  /** listed live from the DANDI API (else the snapshot, demo/catalog.json) */
+  live?: boolean;
 }
 /** A sample: one slab of tissue from one subject, with every stain imaged on it. */
 export interface Sample {
@@ -225,4 +228,131 @@ export function sidecarRows(json: unknown): [string, string][] {
     if (text) rows.push([label, text]);
   }
   return rows;
+}
+
+// ------------------------------------------------------------ the live listing (DANDI API)
+
+export const DANDI_API = 'https://api.dandiarchive.org';
+const API_HOST = 'api.dandiarchive.org';
+export const LISTING = `${DANDI_API}/api/dandisets/000108/versions/draft/assets/`;
+/** 1000 assets a page: 000108 has under 9000 */
+export const LISTING_MAX_PAGES = 50;
+export const listingUrl = (glob: string): string => `${LISTING}?page_size=1000&glob=${encodeURIComponent(glob)}`;
+
+/** One asset of a listing page, checked: a BIDS path, its zarr or blob id (UUIDs) and its size. */
+export interface ListedAsset {
+  path: string;
+  zarr: string | null;
+  blob: string | null;
+  size: number;
+}
+
+/** A listing page's `next` link: null at the end; an error unless it is an https URL on the DANDI API host. */
+export function nextListingUrl(next: unknown): string | null {
+  if (next === null || next === undefined || next === '') return null;
+  let u: URL | null;
+  try {
+    u = typeof next === 'string' ? new URL(next) : null;
+  } catch {
+    u = null;
+  }
+  if (!u || u.protocol !== 'https:' || u.hostname !== API_HOST || u.port || u.username || u.password)
+    throw new Error('listing: refusing to follow a next link off the DANDI API');
+  return u.href;
+}
+
+const PATH = /^[A-Za-z0-9._/-]{1,300}$/;
+/** A listing page: its checked assets (others dropped) and its next link. */
+export function parseListingPage(json: unknown): { results: ListedAsset[]; next: string | null } {
+  const o = (json && typeof json === 'object' && !Array.isArray(json) ? json : null) as Record<string, unknown> | null;
+  if (!o || !Array.isArray(o.results)) throw new Error('listing: not a DANDI asset page');
+  const results: ListedAsset[] = [];
+  for (const r of o.results as Record<string, unknown>[]) {
+    if (!r || typeof r !== 'object') continue;
+    const path = str(r.path, PATH);
+    if (!path || path.includes('..')) continue;
+    results.push({ path, zarr: str(r.zarr, UUID), blob: str(r.blob, UUID), size: finite(r.size) && r.size >= 0 ? r.size : 0 });
+  }
+  return { results, next: nextListingUrl(o.next) };
+}
+
+const STRIP =
+  /^sub-([A-Za-z0-9]+)\/ses-([A-Za-z0-9]+)\/micr\/sub-\1_ses-\2_sample-([A-Za-z0-9]+)_stain-([A-Za-z0-9]+)_run-\d+_chunk-(\d+)_SPIM\.ome\.zarr$/;
+/** A strip's BIDS path -> its entities, or null. */
+export function parseStripPath(path: string): { sub: string; session: string; sample: string; stain: string; chunk: number } | null {
+  const m = STRIP.exec(path);
+  return m ? { sub: m[1]!, session: m[2]!, sample: m[3]!, stain: m[4]!, chunk: Number(m[5]) } : null;
+}
+
+/** A strip of the page's asset table (demo/assets.json): its zarr id and the labels the page opens it by. */
+export interface TableStrip {
+  zarr: string;
+  sub: string;
+  sample: string;
+  stain: string;
+  session: string;
+  chunk: number;
+}
+
+/**
+ * The catalog from the live listing: one row per (subject, sample, stain) of the page's asset table (`table`, the strips it
+ * can open, matched to the listing by zarr id, so the labels are the ones the page opens by), with sessions, strips, bytes
+ * and the sidecar's blob id (the *_SPIM.json next to its first strip) from the listing. The voxel size, region and
+ * incomplete strips are not in the listing: they come from the snapshot's row for the same slab (null for a slab the
+ * snapshot does not have). `extra`: slabs listed that the table does not have (the page cannot open them yet).
+ */
+export function liveCatalog(
+  zarrs: readonly ListedAsset[],
+  sidecars: readonly ListedAsset[],
+  snapshot: Catalog,
+  table: readonly TableStrip[],
+  built: string,
+): Catalog & { extra: number } {
+  const blobs = new Map(sidecars.filter((s) => s.blob).map((s) => [s.path, s.blob!]));
+  const prev = new Map(snapshot.slabs.map((s) => [`${s.sub}/${s.sample}/${s.stain}`, s]));
+  const byZarr = new Map(table.map((t) => [t.zarr, t]));
+  const groups = new Map<string, { a: ListedAsset; t: TableStrip }[]>();
+  const others = new Set<string>();
+  for (const a of zarrs) {
+    if (!a.zarr) continue;
+    const t = byZarr.get(a.zarr);
+    if (!t) {
+      const p = parseStripPath(a.path);
+      others.add(p ? `${p.sub}/${p.sample}/${p.stain}` : a.zarr);
+      continue;
+    }
+    const k = `${t.sub}/${t.sample}/${t.stain}`;
+    const list = groups.get(k);
+    if (list) list.push({ a, t });
+    else groups.set(k, [{ a, t }]);
+  }
+  const slabs: CatalogSlab[] = [];
+  for (const k of [...groups.keys()].sort()) {
+    const xs = groups.get(k)!.sort((x, y) => x.t.session.localeCompare(y.t.session) || x.t.chunk - y.t.chunk);
+    const first = xs[0]!;
+    const old = prev.get(k);
+    const ids = new Set(xs.map((x) => x.a.zarr));
+    slabs.push({
+      sub: first.t.sub,
+      sample: first.t.sample,
+      stain: first.t.stain,
+      sessions: [...new Set(xs.map((x) => x.t.session))].sort(),
+      strips: xs.length,
+      bytes: xs.reduce((n, x) => n + x.a.size, 0),
+      sidecar: blobs.get(first.a.path.replace(/\.ome\.zarr$/, '.json')) ?? null,
+      voxel: old?.voxel ?? null,
+      region: old?.region ?? null,
+      broken: (old?.broken ?? []).filter((z) => ids.has(z)),
+    });
+  }
+  // a slab of the table that is also listed under other ids is not "extra"
+  for (const k of groups.keys()) others.delete(k);
+  return {
+    dandiset: '000108',
+    version: 'draft',
+    built: /^\d{4}-\d{2}-\d{2}$/.test(built) ? built : '',
+    slabs,
+    live: true,
+    extra: others.size,
+  };
 }

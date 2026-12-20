@@ -3,9 +3,9 @@
 One row per (subject, sample, stain) of demo/assets.json, from the DANDI API listing (asset paths and sizes) and each slab's
 BIDS sidecar (the *_SPIM.json next to its first strip): sessions, strips, bytes, voxel size, the body part the sidecar
 states, the sidecar's blob id, and the strips whose zarr has no `.zattrs` on S3 (a few uploads are incomplete: the page
-leaves them out of thumbnails and of the slab it opens). The page's Content Security Policy does not allow the DANDI API
-host, so the listing is taken here; the page fetches the sidecars themselves (on S3, which it may reach) and the zarr
-metadata as it shows a slab.
+leaves them out of thumbnails and of the slab it opens). The page lists the dandiset live from the DANDI API and uses this
+snapshot when the API does not answer; either way it takes the voxel size, region and incomplete strips from here, and
+fetches the sidecars themselves (on S3) and the zarr metadata as it shows a slab.
 
 Deterministic for the same DANDI state: the listing is sorted, rows and lists are in a fixed order, and the date written
 is --built (or $CATALOG_BUILT, or the date of $SOURCE_DATE_EPOCH), today's only if none is given. The listing follows

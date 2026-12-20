@@ -257,6 +257,89 @@ function sidecarRows(json) {
   }
   return rows;
 }
+var DANDI_API = "https://api.dandiarchive.org";
+var API_HOST = "api.dandiarchive.org";
+var LISTING = `${DANDI_API}/api/dandisets/000108/versions/draft/assets/`;
+var LISTING_MAX_PAGES = 50;
+var listingUrl = (glob) => `${LISTING}?page_size=1000&glob=${encodeURIComponent(glob)}`;
+function nextListingUrl(next) {
+  if (next === null || next === void 0 || next === "") return null;
+  let u;
+  try {
+    u = typeof next === "string" ? new URL(next) : null;
+  } catch {
+    u = null;
+  }
+  if (!u || u.protocol !== "https:" || u.hostname !== API_HOST || u.port || u.username || u.password)
+    throw new Error("listing: refusing to follow a next link off the DANDI API");
+  return u.href;
+}
+var PATH = /^[A-Za-z0-9._/-]{1,300}$/;
+function parseListingPage(json) {
+  const o = json && typeof json === "object" && !Array.isArray(json) ? json : null;
+  if (!o || !Array.isArray(o.results)) throw new Error("listing: not a DANDI asset page");
+  const results = [];
+  for (const r of o.results) {
+    if (!r || typeof r !== "object") continue;
+    const path = str(r.path, PATH);
+    if (!path || path.includes("..")) continue;
+    results.push({ path, zarr: str(r.zarr, UUID), blob: str(r.blob, UUID), size: finite(r.size) && r.size >= 0 ? r.size : 0 });
+  }
+  return { results, next: nextListingUrl(o.next) };
+}
+var STRIP = /^sub-([A-Za-z0-9]+)\/ses-([A-Za-z0-9]+)\/micr\/sub-\1_ses-\2_sample-([A-Za-z0-9]+)_stain-([A-Za-z0-9]+)_run-\d+_chunk-(\d+)_SPIM\.ome\.zarr$/;
+function parseStripPath(path) {
+  const m = STRIP.exec(path);
+  return m ? { sub: m[1], session: m[2], sample: m[3], stain: m[4], chunk: Number(m[5]) } : null;
+}
+function liveCatalog(zarrs, sidecars2, snapshot, table, built) {
+  const blobs = new Map(sidecars2.filter((s) => s.blob).map((s) => [s.path, s.blob]));
+  const prev = new Map(snapshot.slabs.map((s) => [`${s.sub}/${s.sample}/${s.stain}`, s]));
+  const byZarr = new Map(table.map((t) => [t.zarr, t]));
+  const groups = /* @__PURE__ */ new Map();
+  const others = /* @__PURE__ */ new Set();
+  for (const a of zarrs) {
+    if (!a.zarr) continue;
+    const t = byZarr.get(a.zarr);
+    if (!t) {
+      const p = parseStripPath(a.path);
+      others.add(p ? `${p.sub}/${p.sample}/${p.stain}` : a.zarr);
+      continue;
+    }
+    const k = `${t.sub}/${t.sample}/${t.stain}`;
+    const list = groups.get(k);
+    if (list) list.push({ a, t });
+    else groups.set(k, [{ a, t }]);
+  }
+  const slabs = [];
+  for (const k of [...groups.keys()].sort()) {
+    const xs = groups.get(k).sort((x, y) => x.t.session.localeCompare(y.t.session) || x.t.chunk - y.t.chunk);
+    const first = xs[0];
+    const old = prev.get(k);
+    const ids = new Set(xs.map((x) => x.a.zarr));
+    slabs.push({
+      sub: first.t.sub,
+      sample: first.t.sample,
+      stain: first.t.stain,
+      sessions: [...new Set(xs.map((x) => x.t.session))].sort(),
+      strips: xs.length,
+      bytes: xs.reduce((n, x) => n + x.a.size, 0),
+      sidecar: blobs.get(first.a.path.replace(/\.ome\.zarr$/, ".json")) ?? null,
+      voxel: old?.voxel ?? null,
+      region: old?.region ?? null,
+      broken: (old?.broken ?? []).filter((z) => ids.has(z))
+    });
+  }
+  for (const k of groups.keys()) others.delete(k);
+  return {
+    dandiset: "000108",
+    version: "draft",
+    built: /^\d{4}-\d{2}-\d{2}$/.test(built) ? built : "",
+    slabs,
+    live: true,
+    extra: others.size
+  };
+}
 
 // packages/app/src/modes/explore.ts
 var CACHE = "hw-explore-v1:";
@@ -295,6 +378,19 @@ function sidecar(id) {
     sidecars.set(id, p);
   }
   return p;
+}
+async function listAll(glob, signal) {
+  const out = [];
+  let url = listingUrl(glob);
+  for (let i = 0; i < LISTING_MAX_PAGES && url; i++) {
+    const r = await fetch(url, { credentials: "omit", referrerPolicy: "no-referrer", signal });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const page = parseListingPage(await r.json());
+    out.push(...page.results);
+    url = page.next;
+  }
+  if (url) throw new Error(`more than ${LISTING_MAX_PAGES} pages`);
+  return out;
 }
 var assets = null;
 var thumbs = /* @__PURE__ */ new Map();
@@ -633,13 +729,32 @@ function buildExplore(d) {
         fetch(new URL("assets.json", d.catalogUrl).href).then((r) => r.ok ? r.json() : [])
       ]);
       assets = Array.isArray(assetJson) ? assetJson : [];
-      const cat = parseCatalog(catJson);
+      const snapshot = parseCatalog(catJson);
+      let cat = snapshot;
+      let why = "";
+      const keptLive = kept.get("catalog:live");
+      if (keptLive) {
+        const extra = keptLive.extra;
+        cat = { ...parseCatalog(keptLive), live: true, extra: typeof extra === "number" && extra >= 0 ? Math.round(extra) : 0 };
+      } else {
+        try {
+          const signal = AbortSignal.timeout(3e4);
+          const [zarrs, side] = await Promise.all([listAll("*.ome.zarr", signal), listAll("*_SPIM.json", signal)]);
+          const live = liveCatalog(zarrs, side, snapshot, assets, (/* @__PURE__ */ new Date()).toISOString().slice(0, 10));
+          if (!live.slabs.length) throw new Error("no slab this page can open");
+          cat = live;
+          kept.set("catalog:live", live);
+        } catch (e) {
+          why = e instanceof Error ? e.message : String(e);
+        }
+      }
+      intro.dataset.source = cat.live ? "live" : "snapshot";
       samples = samplesOf(cat.slabs);
       const o = filterOptions(samples);
       fill(fSub.s, "all subjects", o.subs);
       fill(fStain.s, "all stains", o.stains, (v) => STAIN_NOTES[v] ? ` (${STAIN_NOTES[v]})` : "");
       fill(fRegion.s, "all regions", o.regions);
-      intro.textContent = `${samples.length} samples (slabs) from ${o.subs.length} subjects, ${o.stains.length} stains, streamed from DANDI ${cat.dandiset}. Pick one to open it in the viewer with its channels. Catalog of ${cat.built || "unknown date"}.`;
+      intro.textContent = `${samples.length} samples (slabs) from ${o.subs.length} subjects, ${o.stains.length} stains, streamed from DANDI ${cat.dandiset}. Pick one to open it in the viewer with its channels. ` + (cat.live ? `Listed live from the DANDI API (${cat.built || "today"})` + (cat.extra ? `; ${cat.extra} more slabs on DANDI are not in this page's data table yet.` : ".") : `The DANDI API did not answer (${why || "unknown error"}): this is the catalog snapshot of ${snapshot.built || "unknown date"}.`);
       renderList();
     } catch (e) {
       intro.textContent = `The catalog is unavailable (${e instanceof Error ? e.message : String(e)}); the data pickers are in Workbench.`;

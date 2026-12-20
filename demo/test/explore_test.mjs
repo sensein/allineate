@@ -1,9 +1,10 @@
 // Explore mode (issue #150), behind ?ui=modes: a browser for DANDI 000108. The list shows every sample with its stains and
-// key metadata (from demo/catalog.json), each card's sidecar is fetched once and kept for the session, a thumbnail is
+// key metadata (listed live from the DANDI API, kept for the session; the snapshot demo/catalog.json when the API fails), each card's sidecar is fetched once and kept for the session, a thumbnail is
 // rendered from the coarsest level, the filters (subject, stain, region, text) narrow the list, and "Open" loads the sample
 // in the viewer with its channels (the other stains of its acquisition) and switches to the viewing layout. The old full
 // panel is in Workbench ("Show all controls").
-// Hermetic: nothing leaves the machine. The sidecars (DANDI blobs on S3) are stubbed, and every zarr is a small synthetic
+// Hermetic: nothing leaves the machine. The DANDI API listing is stubbed from the page's own tables (every strip 1 byte, so a
+// card's size counts its strips, plus one slab the page cannot open), then made to fail for a second tab. The sidecars (DANDI blobs on S3) are stubbed, and every zarr is a small synthetic
 // OME-Zarr served by Playwright routing (two levels, one memcpy-Blosc chunk each, strips stacked along y with an overlap),
 // so the thumbnails and the opened slab need no DANDI. The service worker's requests (it stitches the slab Neuroglancer
 // shows) go through the same routes (Playwright's service-worker network events, Chromium); any other off-site request
@@ -38,6 +39,7 @@ const assetRows = JSON.parse(fs.readFileSync(path.join(ROOT, 'assets.json'), 'ut
 const stripOf = new Map(assetRows.map((a) => [a.zarr, a.chunk]));
 const SP = [2.564, 3.625, 2.564], L0 = [32, 64, 128];   // z, y, x
 const zarrHits = { meta: 0, chunks: 0 };
+const CORS = { 'access-control-allow-origin': '*' };
 const blosc = (u16) => { const raw = Buffer.from(u16.buffer, u16.byteOffset, u16.byteLength), h = Buffer.alloc(16);
   h[0] = 2; h[1] = 1; h[2] = 0x02; h[3] = 2; h.writeUInt32LE(raw.length, 4); h.writeUInt32LE(raw.length, 8); h.writeUInt32LE(raw.length + 16, 12); return Buffer.concat([h, raw]); };   // memcpyed
 const chunkFor = (lvl, k) => { const f = 2 ** lvl, [nz, ny, nx] = L0.map((n) => n / f), out = new Uint16Array(nz * ny * nx);
@@ -60,6 +62,23 @@ await ctx.route('https://dandiarchive.s3.amazonaws.com/zarr/**', (route) => {
   if (ch) { zarrHits.chunks++; return route.fulfill({ status: 200, contentType: 'application/octet-stream', headers: { 'access-control-allow-origin': '*' }, body: chunkFor(+ch[1], k) }); }
   return route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' }, body: '' });   // e.g. a zarr v3 probe (zarr.json)
 });
+// the DANDI API listing (paged as the API pages it)
+const slabSidecar = new Map(cat.slabs.map((s) => [`${s.sub}/${s.sample}/${s.stain}`, s.sidecar]));
+const bids = (a) => `sub-${a.sub}/ses-${a.session}/micr/sub-${a.sub}_ses-${a.session}_sample-${a.sample}_stain-${a.stain}_run-1_chunk-${a.chunk}_SPIM`;
+const notOpenable = { zarr: '00000000-0000-4000-8000-000000000999', sub: 'MITU01', session: '20990101h00m00s00', sample: '999', stain: 'YO', chunk: 1 };
+const LIST = {
+  '*.ome.zarr': [...assetRows, notOpenable].map((a) => ({ asset_id: a.zarr, path: bids(a) + '.ome.zarr', zarr: a.zarr, blob: null, size: 1 })),
+  '*_SPIM.json': assetRows.filter((a) => slabSidecar.get(`${a.sub}/${a.sample}/${a.stain}`)).map((a) => ({ path: bids(a) + '.json', zarr: null, blob: slabSidecar.get(`${a.sub}/${a.sample}/${a.stain}`), size: 300 })),
+};
+const api = { hits: 0, fail: false, leaks: [] };
+await ctx.route('https://api.dandiarchive.org/**', (route) => {
+  const req = route.request(), u = new URL(req.url()), hd = req.headers(); api.hits++;
+  if (hd.cookie || hd.referer || hd.authorization) api.leaks.push(Object.keys(hd).join(','));
+  if (api.fail) return route.fulfill({ status: 503, headers: CORS, body: 'unavailable (stub)' });
+  const all = LIST[u.searchParams.get('glob')] || [], n = +u.searchParams.get('page_size') || 100, p = +u.searchParams.get('page') || 1;
+  let next = null; if (p * n < all.length) { const v = new URL(u); v.searchParams.set('page', String(p + 1)); next = v.href; }
+  return route.fulfill({ status: 200, contentType: 'application/json', headers: CORS, body: JSON.stringify({ count: all.length, next, previous: null, results: all.slice((p - 1) * n, p * n) }) });
+});
 const blobHits = new Map();
 await ctx.route('https://dandiarchive.s3.amazonaws.com/blobs/**', (route) => {
   const u = route.request().url(); blobHits.set(u, (blobHits.get(u) || 0) + 1);
@@ -73,7 +92,8 @@ page.on('response', (r) => { if (r.status() >= 400 && !/favicon|\.map$/.test(r.u
 const check = (name, ok, detail = '') => { checks.push({ name, ok: !!ok }); console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
 const shot = (name) => page.screenshot({ path: path.join(OUT, `explore-${name}.png`) }).catch(() => {});
 const done = async () => {
-  check('hermetic: no request left the machine; the zarrs were the synthetic ones', !offsite.length && zarrHits.meta > 0 && zarrHits.chunks > 0, `${offsite.slice(0, 3).join(' ; ')} | ${JSON.stringify(zarrHits)}`);
+  check('hermetic: no request left the machine; the zarrs and the API listing were the stubs', !offsite.length && zarrHits.meta > 0 && zarrHits.chunks > 0 && api.hits > 0, `${offsite.slice(0, 3).join(' ; ')} | ${JSON.stringify(zarrHits)} | api ${api.hits}`);
+  check('the API was asked with no credentials and no referrer', !api.leaks.length, api.leaks.slice(0, 2).join(' ; '));
   check('no page errors or failed requests', !problems.length, problems.slice(0, 5).join(' ; '));
   check('no Content Security Policy violations', csp.ok(), csp.summary());
   await browser.close(); srv.close();
@@ -96,8 +116,12 @@ let cs = await cards();
 check(`Explore lists every sample (${samples.size}) with its stains`, listed && (await page.evaluate(() => document.body.dataset.hwMode === 'explore' && document.body.dataset.hwExplore === 'browse'))
   && cs.every((c) => c.stains.length > 0 && JSON.stringify([...c.stains].sort()) === JSON.stringify([...samples.get(`${c.sub}/${c.sample}`).stains].sort())), `${cs.length} cards`);
 const c90 = cs.find((c) => c.sub === 'MITU01' && c.sample === '90');
-check('a card shows subject, sample, stains and key metadata (strips, voxel size, size, region)', c90 && c90.stains.join() === 'YO,NN,LEC'
-  && /MITU01 · sample 90/.test(c90.text) && /strips/.test(c90.text) && /voxel [\d.]+ x [\d.]+ x [\d.]+ µm/.test(c90.text) && /\d (GB|TB)/.test(c90.text) && /region: Entire brain/.test(c90.text), c90 && c90.text.slice(0, 200));
+const n90 = assetRows.filter((a) => a.sub === 'MITU01' && a.sample === '90').length;   // its size, live: 1 byte a strip
+check('a card shows subject, sample, stains and key metadata (strips, voxel size, size from the live listing, region)', c90 && c90.stains.join() === 'YO,NN,LEC'
+  && /MITU01 · sample 90/.test(c90.text) && /strips/.test(c90.text) && /voxel [\d.]+ x [\d.]+ x [\d.]+ µm/.test(c90.text) && c90.text.includes(`${n90} B`) && /region: Entire brain/.test(c90.text), c90 && c90.text.slice(0, 200));
+const intro = () => page.evaluate(() => { const e = document.getElementById('hw-ex-intro'); return { source: e.dataset.source, text: e.textContent }; });
+let it0 = await intro();
+check('the list is the live DANDI API listing (paged), and says so; a listed slab the page cannot open is counted', it0.source === 'live' && /Listed live from the DANDI API/.test(it0.text) && /1 more slabs/.test(it0.text) && api.hits >= 2 + 2 * Math.floor(LIST['*.ome.zarr'].length / 1000), `${api.hits} requests | ${it0.text.slice(-160)}`);
 check('the old full panel is not in Explore (data pickers, models)', !(await visible('#stain')) && !(await visible('#model')) && await visible('#hw-ex-all'));
 check('About stays in the top bar', await visible('#bn-about'));
 await shot('list');
@@ -156,4 +180,22 @@ check('"All samples" returns to the list', await until(() => document.body.datas
 await page.click('#hw-ex-all');
 check('"Show all controls" opens Workbench with the data pickers and the models', await until(() => document.body.dataset.hwMode === 'workbench', null, 5000)
   && await visible('#stain') && await visible('#model') && await visible('#run') && await visible('#pycode'));
+
+// 6. the listing is kept for the session: a reload asks the API nothing
+const hits0 = api.hits;
+await page.reload();
+await until((n) => document.querySelectorAll('#hw-ex-list li').length === n, samples.size, 60000);
+it0 = await intro();
+check('a reload lists from the session copy (no API request)', it0.source === 'live' && api.hits === hits0, `${api.hits - hits0} requests`);
+
+// 7. the API fails (a new tab: its own session): the snapshot is listed, and the page says so
+api.fail = true;
+const p2 = await ctx.newPage();
+await p2.goto(`http://localhost:${PORT}/?ui=modes`);
+const snapListed = await p2.waitForFunction((n) => document.querySelectorAll('#hw-ex-list li').length === n, samples.size, { timeout: 90000 }).then(() => true, () => false);
+const it2 = await p2.evaluate(() => { const e = document.getElementById('hw-ex-intro'); return { source: e?.dataset.source, text: e?.textContent || '' }; });
+const big = await p2.evaluate(() => document.querySelector('#hw-ex-list li[data-sub="MITU01"][data-sample="90"]')?.textContent || '');
+check('the API failing: the snapshot is listed (every sample, its sizes), and the page says so', snapListed && it2.source === 'snapshot'
+  && /DANDI API did not answer \(HTTP 503\)/.test(it2.text) && it2.text.includes(`snapshot of ${cat.built}`) && /\d (GB|TB)/.test(big), it2.text.slice(-160));
+await p2.close();
 await done();

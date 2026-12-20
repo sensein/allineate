@@ -8,9 +8,14 @@ import {
   filterSamples,
   formatBytes,
   formatVoxel,
+  liveCatalog,
+  listingUrl,
+  nextListingUrl,
   NO_REGION,
   openStain,
   parseCatalog,
+  parseListingPage,
+  parseStripPath,
   samplesOf,
   sessionDate,
   sidecarRows,
@@ -146,5 +151,110 @@ describe('demo/catalog.json', () => {
     expect(cat.dropped).toBe(0);
     const have = new Set(cat.slabs.map((s) => `${s.sub}/${s.sample}/${s.stain}`));
     for (const a of assets) expect(have.has(`${a.sub}/${a.sample}/${a.stain}`)).toBe(true);
+  });
+});
+
+describe('the live listing (DANDI API)', () => {
+  const Z1 = '4d19a07b-60b1-44e6-9904-7d5cb10f7963';
+  const Z2 = 'bf47be1a-4fed-4105-bcb4-c52534a45b82';
+  const Z3 = 'f7e3a560-c4a6-4652-b8c8-66afe580e4cb';
+  const strip = (ses: string, stain: string, chunk: number, sample = '90') =>
+    `sub-MITU01/ses-${ses}/micr/sub-MITU01_ses-${ses}_sample-${sample}_stain-${stain}_run-1_chunk-${chunk}_SPIM.ome.zarr`;
+  it('asks for 1000 assets a page, the glob escaped', () => {
+    expect(listingUrl('*_SPIM.json')).toBe(
+      'https://api.dandiarchive.org/api/dandisets/000108/versions/draft/assets/?page_size=1000&glob=*_SPIM.json',
+    );
+    expect(listingUrl('a&b=c')).toContain('glob=a%26b%3Dc');
+  });
+  it('follows next links only on the DANDI API host, over https', () => {
+    expect(nextListingUrl(null)).toBeNull();
+    expect(nextListingUrl(undefined)).toBeNull();
+    const ok = 'https://api.dandiarchive.org/api/dandisets/000108/versions/draft/assets/?page=2&page_size=1000';
+    expect(nextListingUrl(ok)).toBe(ok);
+    for (const bad of [
+      'http://api.dandiarchive.org/api/x',
+      'https://evil.example/api/x',
+      'https://api.dandiarchive.org.evil.example/x',
+      'https://user@api.dandiarchive.org/x',
+      'https://api.dandiarchive.org:8443/x',
+      'javascript:alert(1)',
+      42,
+    ])
+      expect(() => nextListingUrl(bad), String(bad)).toThrow('refusing');
+  });
+  it('checks each asset of a page and drops the rest', () => {
+    const p = parseListingPage({
+      next: null,
+      results: [
+        { path: strip('20210919h18m20s55', 'YO', 1), zarr: Z1, blob: null, size: 10 },
+        { path: '../etc/passwd', zarr: Z2, size: 1 },
+        { path: 'sub-x/<script>', zarr: Z2, size: 1 },
+        { path: strip('20210919h18m20s55', 'YO', 2), zarr: 'nope', size: -5 },
+        null,
+      ],
+    });
+    expect(p.results).toEqual([
+      { path: strip('20210919h18m20s55', 'YO', 1), zarr: Z1, blob: null, size: 10 },
+      { path: strip('20210919h18m20s55', 'YO', 2), zarr: null, blob: null, size: 0 },
+    ]);
+    expect(() => parseListingPage({ detail: 'Not found.' })).toThrow('not a DANDI asset page');
+    expect(() => parseListingPage({ results: [], next: 'https://evil.example/' })).toThrow('refusing');
+  });
+  it('reads a strip path', () => {
+    expect(parseStripPath(strip('20210919h18m20s55', 'NN', 7, '112O6R2'))).toEqual({
+      sub: 'MITU01',
+      session: '20210919h18m20s55',
+      sample: '112O6R2',
+      stain: 'NN',
+      chunk: 7,
+    });
+    expect(parseStripPath('sub-MITU01/ses-1/micr/sub-OTHER_ses-1_sample-1_stain-YO_run-1_chunk-1_SPIM.ome.zarr')).toBeNull();
+    expect(parseStripPath(strip('1', 'YO', 1).replace('.ome.zarr', '.json'))).toBeNull();
+  });
+  it("joins the listing into the slabs of the page's table (by zarr id), keeping what only the snapshot knows", () => {
+    const snap = parseCatalog({ built: '2026-12-20', slabs: [row({ broken: [Z2, Z3], strips: 99, bytes: 1 })] });
+    const zarrs = [
+      { path: strip('20220101h00m00s00', 'YO', 1), zarr: Z1, blob: null, size: 5 },
+      { path: strip('20210919h18m20s55', 'YO', 2), zarr: Z2, blob: null, size: 7 },
+      { path: strip('20210919h18m20s55', 'YO', 1, '91'), zarr: Z3, blob: null, size: 1 },
+      { path: strip('20210919h18m20s55', 'LEC', 1), zarr: null, blob: null, size: 1 },
+    ];
+    const sidecars = [{ path: strip('20210919h18m20s55', 'YO', 2).replace('.ome.zarr', '.json'), zarr: null, blob: U, size: 1 }];
+    const table = [
+      { zarr: Z1, sub: 'MITU01', sample: '90', stain: 'YO', session: '20220101h00m00s00', chunk: 1 },
+      { zarr: Z2, sub: 'MITU01', sample: '90', stain: 'YO', session: '20210919h18m20s55', chunk: 2 },
+    ];
+    const c = liveCatalog(zarrs, sidecars, snap, table, '2026-12-21');
+    expect(c.live).toBe(true);
+    expect(c.built).toBe('2026-12-21');
+    expect(c.extra).toBe(1); // sample 91 is listed but not in the table; the LEC strip has no zarr id
+    expect(c.slabs).toEqual([
+      {
+        sub: 'MITU01',
+        sample: '90',
+        stain: 'YO',
+        sessions: ['20210919h18m20s55', '20220101h00m00s00'],
+        strips: 2,
+        bytes: 12,
+        sidecar: U, // next to the first strip (earliest session, lowest chunk)
+        voxel: [2.564, 3.625, 2.564],
+        region: 'Entire brain',
+        broken: [Z2], // Z3 is not a strip of this slab on DANDI now
+      },
+    ]);
+    // a catalog kept for the session reads back through the same checks
+    expect(parseCatalog(JSON.parse(JSON.stringify(c))).slabs).toEqual(c.slabs);
+  });
+  it("keeps the table's labels where they differ from the BIDS path", () => {
+    const path = strip('20220808h22m40s52', 'ABETA', 1, 'mEhm11206x15R2');
+    const c = liveCatalog(
+      [{ path, zarr: Z1, blob: null, size: 3 }],
+      [],
+      parseCatalog({ slabs: [] }),
+      [{ zarr: Z1, sub: 'MITU01', sample: 'mEhm11206x15R2_ABETA', stain: 'ABETA', session: '20220808h22m40s52', chunk: 1 }],
+      'x',
+    );
+    expect(c.slabs.map((s) => [s.sample, s.bytes, s.voxel])).toEqual([['mEhm11206x15R2_ABETA', 3, null]]);
+    expect([c.built, c.extra]).toEqual(['', 0]);
   });
 });

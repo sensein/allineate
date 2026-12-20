@@ -1,7 +1,9 @@
 // Explore mode (issue #150): a browser for DANDI 000108. The list (subjects, samples, stains, key metadata, a thumbnail
-// each) comes from demo/catalog.json; a sample's sidecar and its zarr metadata are fetched from DANDI's S3 bucket when its
-// card scrolls into view, and kept for the browser session (sessionStorage), so nothing is downloaded wholesale and a
-// metadata request is made once. The thumbnail is the slab's coarsest pyramid level, its middle plane, rendered here.
+// each) is listed live from the DANDI API (paged and bounded, no credentials or referrer, checked in catalog.ts, kept for
+// the browser session), or from the snapshot demo/catalog.json when the API does not answer. A sample's sidecar and its
+// zarr metadata are fetched from DANDI's S3 bucket when its card scrolls into view, and kept for the browser session
+// (sessionStorage), so nothing is downloaded wholesale and a metadata request is made once. The thumbnail is the slab's
+// coarsest pyramid level, its middle plane, rendered here.
 // "Open" selects the slab in the shell's pickers and opens it with the other stains of its acquisition as channels; the
 // mode then shows the viewing layout (the sample's details and channels beside a large view).
 //
@@ -21,7 +23,13 @@ import {
   sessionDate,
   sidecarRows,
   STAIN_NOTES,
+  LISTING_MAX_PAGES,
+  liveCatalog,
+  listingUrl,
+  parseListingPage,
+  type Catalog,
   type CatalogSlab,
+  type ListedAsset,
   type Filters,
   type Sample,
 } from './catalog.js';
@@ -123,6 +131,21 @@ interface Thumb {
   shape: number[];
 }
 /** the stain's slab ids for the shell's default acquisition (its first session), as the shell would open it */
+/** every asset matching `glob`, paged from the DANDI API: at most LISTING_MAX_PAGES pages, each checked; `signal` ends it */
+async function listAll(glob: string, signal: AbortSignal): Promise<ListedAsset[]> {
+  const out: ListedAsset[] = [];
+  let url: string | null = listingUrl(glob);
+  for (let i = 0; i < LISTING_MAX_PAGES && url; i++) {
+    const r = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer', signal });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const page = parseListingPage(await r.json());
+    out.push(...page.results);
+    url = page.next;
+  }
+  if (url) throw new Error(`more than ${LISTING_MAX_PAGES} pages`);
+  return out;
+}
+
 type AssetRow = { zarr: string; sub: string; sample: string; stain: string; session: string; chunk: number };
 let assets: AssetRow[] | null = null;
 const thumbs = new Map<string, Promise<Thumb | null>>();
@@ -489,7 +512,26 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
         fetch(new URL('assets.json', d.catalogUrl).href).then((r) => (r.ok ? r.json() : [])),
       ]);
       assets = Array.isArray(assetJson) ? (assetJson as AssetRow[]) : [];
-      const cat = parseCatalog(catJson);
+      const snapshot = parseCatalog(catJson);
+      let cat: Catalog & { extra?: number } = snapshot;
+      let why = '';
+      const keptLive = kept.get<unknown>('catalog:live');
+      if (keptLive) {
+        const extra = (keptLive as { extra?: unknown }).extra;
+        cat = { ...parseCatalog(keptLive), live: true, extra: typeof extra === 'number' && extra >= 0 ? Math.round(extra) : 0 };
+      } else {
+        try {
+          const signal = AbortSignal.timeout(30000); // the whole listing: past it, the snapshot
+          const [zarrs, side] = await Promise.all([listAll('*.ome.zarr', signal), listAll('*_SPIM.json', signal)]);
+          const live = liveCatalog(zarrs, side, snapshot, assets, new Date().toISOString().slice(0, 10));
+          if (!live.slabs.length) throw new Error('no slab this page can open');
+          cat = live;
+          kept.set('catalog:live', live);
+        } catch (e) {
+          why = e instanceof Error ? e.message : String(e);
+        }
+      }
+      intro.dataset.source = cat.live ? 'live' : 'snapshot';
       samples = samplesOf(cat.slabs);
       const o = filterOptions(samples);
       fill(fSub.s, 'all subjects', o.subs);
@@ -497,7 +539,11 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       fill(fRegion.s, 'all regions', o.regions);
       intro.textContent =
         `${samples.length} samples (slabs) from ${o.subs.length} subjects, ${o.stains.length} stains, streamed from DANDI ` +
-        `${cat.dandiset}. Pick one to open it in the viewer with its channels. Catalog of ${cat.built || 'unknown date'}.`;
+        `${cat.dandiset}. Pick one to open it in the viewer with its channels. ` +
+        (cat.live
+          ? `Listed live from the DANDI API (${cat.built || 'today'})` +
+            (cat.extra ? `; ${cat.extra} more slabs on DANDI are not in this page's data table yet.` : '.')
+          : `The DANDI API did not answer (${why || 'unknown error'}): this is the catalog snapshot of ${snapshot.built || 'unknown date'}.`);
       renderList();
     } catch (e) {
       intro.textContent = `The catalog is unavailable (${e instanceof Error ? e.message : String(e)}); the data pickers are in Workbench.`;
