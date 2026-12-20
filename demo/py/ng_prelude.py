@@ -28,6 +28,15 @@ async def read(level=None, depth=9, margin=0.15):
     return View(await js.__hwPy.read(level, depth, margin))
 
 
+def _fallback_label(L, task, cls):
+    """A label record for a shape whose own label is missing or invalid: from its label set's list when it has one,
+    else free text; both pass hwseg.labels validation."""
+    name = L.CLASS_BY_ID[int(cls)].name
+    if task:
+        return {"source": "list", "list": task, "text": name, "class": int(cls)}
+    return {"source": "text", "text": name, "class": int(cls)}
+
+
 async def segmentation(labels, view, name="python segmentation"):
     """Add `labels` (integer array, shape == view.data.shape, 0 = background) as a Neuroglancer segmentation layer."""
     lab = np.ascontiguousarray(labels, dtype=np.uint32)
@@ -303,8 +312,12 @@ class trace:
     @staticmethod
     def document(volume, edits, annotator="anonymous", doc_id=None, base=None):
         """Painted edits -> a hwseg.labels LabelDocument. volume: dict for VolumeRef; edits: list of dicts with task, box
-        [z0, y0, x0, nz, ny, nx], data (uint8, C order), fill (class id, 0 = erase, None = data values), optional stroke
-        {cls, mode, axis, index, vertices} and prov (provenance dict of a block).
+        [z0, y0, x0, nz, ny, nx], data (uint8, C order), fill (class id, 0 = erase, None = data values), optional shape
+        {id, kind, closed, fill, mode, cls, label, axis, index, vertices, author, created, params} (issue #145; an older
+        `stroke` {cls, mode, axis, index, vertices} is a filled freehand shape) and prov (provenance dict of a block).
+
+        Shapes become annotations with the shape's id: closed ones (polygon, freehand) polygons, open lines polylines bound
+        to their plane; properties {mode, tool: "trace", level, kind, fill, params}, plus label, author and created.
 
         base: a label document (dict) loaded earlier. It is the starting point and passes through untouched (its
         provenance ids, annotations with their ids, instance sets, points, boxes, polylines, derived_from, version);
@@ -358,16 +371,36 @@ class trace:
                     doc.erase(task, region, mask=data != 0)
                 else:
                     doc.paint(task, region, int(fill), prov_for(e), mask=data != 0)
-            st = e.get("stroke")
-            if st and len(st["vertices"]) >= 3:
-                ax = "zyx".index(st["axis"]); others = [i for i in range(3) if i != ax]
-                verts = np.asarray(st["vertices"], float) * vs[others] + org[others]
-                props = {"mode": st["mode"], "tool": "trace", "level": doc.volume.level}
-                if st.get("params"):
-                    props["params"] = st["params"]
-                doc.add_annotation("polygon", int(st["cls"]), prov_for(e), {
-                    "plane": {"axis": st["axis"], "position_um": float(org[ax] + st["index"] * vs[ax])},
-                    "vertices_um": [[round(float(a), 4), round(float(b), 4)] for a, b in verts]}, label_set=task, properties=props)
+            st = e.get("shape") or e.get("stroke")
+            if not st:
+                continue
+            kind = st.get("kind", "freehand")
+            closed = kind != "line"
+            if len(st["vertices"]) < (3 if closed else 2):
+                continue
+            ax = "zyx".index(st["axis"]); others = [i for i in range(3) if i != ax]
+            verts = np.asarray(st["vertices"], float) * vs[others] + org[others]
+            pos = float(org[ax] + st["index"] * vs[ax])
+            props = {"mode": st.get("mode", "add"), "tool": "trace", "level": doc.volume.level, "kind": kind,
+                     "fill": bool(st.get("fill", True)) and closed}
+            if st.get("params"):
+                props["params"] = st["params"]
+            if closed:
+                geom = {"plane": {"axis": st["axis"], "position_um": pos},
+                        "vertices_um": [[round(float(a), 4), round(float(b), 4)] for a, b in verts]}
+            else:
+                pts = np.zeros((len(verts), 3)); pts[:, ax] = pos; pts[:, others] = verts
+                geom = {"plane": {"axis": st["axis"], "position_um": pos},
+                        "points_um": [[round(float(c), 4) for c in p] for p in pts]}
+            sid = st.get("id")
+            extra = {k: st[k] for k in ("author", "created") if isinstance(st.get(k), str) and st[k]}
+            lab = st.get("label")
+            if lab and not L._validate_label(lab, "label"):
+                extra["label"] = lab
+            elif lab:                                                    # a label this schema cannot hold: keep the class
+                extra["label"] = _fallback_label(L, task, int(st["cls"]))
+            doc.add_annotation("polygon" if closed else "polyline", int(st["cls"]), prov_for(e), geom, label_set=task,
+                               properties=props, ann_id=sid if sid and sid not in doc.annotations else None, **extra)
         return doc
 
     @staticmethod
@@ -390,9 +423,11 @@ class trace:
     @staticmethod
     def load(d):
         """Label JSON (a document or a project file) -> (volume dict, blocks, outlines), for display. Blocks: one per (task,
-        chunk, provenance id) with class values of semantic sets; outlines: every polygon annotation as {id, task, cls,
-        mode, axis, index, vertices, prov}. Re-export starts from the document itself (`document(..., base=d)`), so
-        nothing here needs to be complete."""
+        chunk, provenance id) with class values of semantic sets; outlines: every shape on a plane (polygon annotations,
+        and polylines bound to a plane) as {id, task, cls, mode, kind, fill, label, author, created, axis, index,
+        vertices, prov, params}. Older documents (1.0) have no kind, label, author or created: a polygon is then a filled
+        freehand region labelled with its class from its label set's list. Re-export starts from the document itself
+        (`document(..., base=d)`), so nothing here needs to be complete."""
         from hwseg import labels as L
         doc = L.from_project(d)[0] if d.get("schema") == L.PROJECT_SCHEMA else L.LabelDocument.from_dict(d)
         blocks, outlines = [], []
@@ -409,13 +444,27 @@ class trace:
                                        "prov": doc.provenance[int(pid)].to_dict()})
         vs, org = np.asarray(doc.volume.voxel_size_um, float), np.asarray(doc.volume.origin_um, float)
         for a in doc.annotations.values():
-            if a.type != "polygon":
-                continue
+            traced = a.properties.get("tool") == "trace"
+            if a.type not in ("polygon", "polyline") or "plane" not in a.geometry:
+                continue                                                 # polylines in 3-D (vessel centrelines) pass through
+            if a.type == "polyline" and not (traced and a.properties.get("kind") == "line"):
+                continue                                                 # only traced lines are shapes
             ax = "zyx".index(a.geometry["plane"]["axis"]); others = [i for i in range(3) if i != ax]
-            v = (np.asarray(a.geometry["vertices_um"], float) - org[others]) / vs[others]
-            outlines.append({"id": a.id, "task": a.label_set or "", "cls": a.cls, "mode": a.properties.get("mode", "add"),
-                             "axis": "zyx"[ax], "index": int(round((a.geometry["plane"]["position_um"] - org[ax]) / vs[ax])),
-                             "vertices": v.tolist(), "prov": doc.provenance[a.prov].to_dict()})
+            raw = a.geometry["vertices_um"] if a.type == "polygon" else [[p[i] for i in others] for p in a.geometry["points_um"]]
+            v = (np.asarray(raw, float) - org[others]) / vs[others]
+            kind = a.properties.get("kind") if traced else None
+            if kind not in (("polygon", "freehand") if a.type == "polygon" else ("line",)):
+                kind = "freehand" if a.type == "polygon" else "line"
+            fill = a.properties.get("fill", True) if traced else True
+            label = a.label if a.label and not L._validate_label(a.label, "label") else _fallback_label(L, a.label_set, a.cls)
+            o = {"id": a.id, "task": a.label_set or "", "cls": a.cls, "mode": a.properties.get("mode", "add"), "kind": kind,
+                 "fill": (fill if isinstance(fill, bool) else True) and a.type == "polygon", "label": label,
+                 "author": a.author or doc.provenance[a.prov].annotator or "", "created": a.created or "",
+                 "axis": "zyx"[ax], "index": int(round((a.geometry["plane"]["position_um"] - org[ax]) / vs[ax])),
+                 "vertices": [[round(float(x), 4), round(float(y), 4)] for x, y in v], "prov": doc.provenance[a.prov].to_dict()}
+            if a.properties.get("params"):
+                o["params"] = a.properties["params"]
+            outlines.append(o)
         return doc.volume.to_dict(), blocks, outlines
 
     @staticmethod
