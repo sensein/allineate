@@ -219,6 +219,18 @@ function cropToCore(data, read, core, nz) {
 }
 
 // packages/runtime/src/backends/local.ts
+async function onDevice(ctx, engine, call) {
+  let on = false;
+  try {
+    return await call((stage) => {
+      if (stage !== "run") return;
+      throwIfCancelled(ctx.signal);
+      if (engine && !on) ctx.gpu?.(on = true);
+    });
+  } finally {
+    if (on) ctx.gpu?.(false);
+  }
+}
 var Volumes = class {
   m = new ByteLru(6, 6);
   open(src) {
@@ -335,10 +347,12 @@ var LocalBackends = class {
     return this.engine;
   }
   /** the exposure window of a field of view (the `exposure` program over a mosaic of patches), rounded as links store it */
-  async exposure(src, level, zl, box) {
+  async exposure(src, level, zl, box, ctx = {}) {
     await this.init();
     const vol = await this.volumes.open(src);
-    const r = await recommendExposure(vol, this.needEngine(), await this.programs.get("exposure"), level, zl, ...box);
+    const prog = await this.programs.get("exposure");
+    const engine = this.needEngine();
+    const r = await onDevice(ctx, engine, (onStage) => recommendExposure(vol, engine, prog, level, zl, ...box, { onStage }));
     return { lo: +r.lo.toFixed(4), hi: +r.hi.toFixed(4), gamma: +r.gamma.toFixed(4) };
   }
   backend(id) {
@@ -388,12 +402,16 @@ var LocalBackends = class {
         const rec = P.rec;
         const adjust = rec ? (v) => adjustLogVol(v, rec.lo, rec.hi, { b: 0, c: 1, g: rec.gamma }) : null;
         throwIfCancelled(ctx.signal);
-        if (job.onePass) return this.regionsTile(job, tile, vol, engine, adjust);
+        if (job.onePass) return this.regionsTile(job, tile, vol, engine, adjust, ctx);
         const prog = await this.programs.get(job.model);
         const [Y0, Y1, X0, X1] = tile.read;
         const { zA2, zB2 } = job.z;
         const t0 = performance.now();
-        const r = await segVolume(vol, engine, prog, job.level, zA2, zB2, Y0, Y1, X0, X1, adjust, { halo: false });
+        const r = await onDevice(
+          ctx,
+          engine,
+          (onStage) => segVolume(vol, engine, prog, job.level, zA2, zB2, Y0, Y1, X0, X1, adjust, { halo: false, onStage })
+        );
         const t1 = performance.now();
         const info = () => ({ ms: { model: Math.round(t1 - t0), labels: Math.round(performance.now() - t1) } });
         if (job.output === "classes" || job.kind === "vessels") {
@@ -415,12 +433,16 @@ var LocalBackends = class {
     };
   }
   /** one-pass region maps: hierarchical regions (labels 1-6 depth bands, 7 white matter, 8 tissue) or the composite model */
-  async regionsTile(job, tile, vol, engine, adjust) {
+  async regionsTile(job, tile, vol, engine, adjust, ctx) {
     const [y0, y1, x0, x1] = tile.core;
     const zl = job.z.zA;
     if (job.backend !== "composite") {
       const prog = await this.programs.get(job.model);
-      const r = await segRegion(vol, engine, prog, job.level, zl, y0, y1, x0, x1, null, { halo: false });
+      const r = await onDevice(
+        ctx,
+        engine,
+        (onStage) => segRegion(vol, engine, prog, job.level, zl, y0, y1, x0, x1, null, { halo: false, onStage })
+      );
       const { w: w2, h: h2 } = r;
       const lab2 = new Uint32Array(w2 * h2);
       const names = ["L1", "L2", "L3", "L4", "L5", "L6", "WM"];
@@ -441,8 +463,17 @@ var LocalBackends = class {
       return { lab: lab2, z0: zl, z1: zl + 1, n: 0 };
     }
     const [kt, kc] = job.components ?? ["fable_tissue", "fable_cortex_wm"];
-    const rT = await segRegion(vol, engine, await this.programs.get(kt), job.level, zl, y0, y1, x0, x1, adjust, { halo: false });
-    const rC = await segRegion(vol, engine, await this.programs.get(kc), job.level, zl, y0, y1, x0, x1, adjust, { halo: false });
+    const [pT, pC] = [await this.programs.get(kt), await this.programs.get(kc)];
+    const rT = await onDevice(
+      ctx,
+      engine,
+      (onStage) => segRegion(vol, engine, pT, job.level, zl, y0, y1, x0, x1, adjust, { halo: false, onStage })
+    );
+    const rC = await onDevice(
+      ctx,
+      engine,
+      (onStage) => segRegion(vol, engine, pC, job.level, zl, y0, y1, x0, x1, adjust, { halo: false, onStage })
+    );
     const { w, h } = rT;
     const tis = new Uint8Array(w * h);
     const wm = new Uint8Array(w * h);
@@ -547,6 +578,7 @@ function exclusive(signal, fn) {
 }
 async function handle(m, signal) {
   const say = (text) => reply({ id: m.id, type: "say", text });
+  const gpu = (on) => reply({ id: m.id, type: "gpu", on });
   if (m.type !== "init") await host.init();
   switch (m.type) {
     case "init":
@@ -556,12 +588,12 @@ async function handle(m, signal) {
     case "tile": {
       const out = await exclusive(
         signal,
-        () => host.backend(m.job.backend ?? "").runTile(m.prep, m.job, m.tile, { signal, say })
+        () => host.backend(m.job.backend ?? "").runTile(m.prep, m.job, m.tile, { signal, say, gpu })
       );
       return { value: out, transfer: transferables(out) };
     }
     case "exposure":
-      return { value: await exclusive(signal, () => host.exposure(m.src, m.level, m.zl, m.box)) };
+      return { value: await exclusive(signal, () => host.exposure(m.src, m.level, m.zl, m.box, { signal, gpu })) };
     default:
       throw new Error(`unknown request type ${JSON.stringify(m.type)}`);
   }

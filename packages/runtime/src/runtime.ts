@@ -6,7 +6,7 @@ import type { Backend, TileOutput } from './backend.js';
 import { LocalBackends, type DeviceInfo } from './backends/local.js';
 import { ByteLru } from './cache.js';
 import { raceCancel } from './cancel.js';
-import { DEFAULT_GRACE_MS, WorkerClient, type GraceMs, type WorkerLike } from './client.js';
+import { DEFAULT_GRACE_MS, DEFAULT_START_TIMEOUT_MS, WorkerClient, type GraceMs, type WorkerLike } from './client.js';
 import { resolveJob, type JobDescription, type JobSource, type RegistryLike, type SegParams } from './job.js';
 import type { Box, DeviceLimits } from './plan.js';
 import { DEFAULT_LIMITS, runJob, type JobResult, type RunLimits, type RunProgress } from './runner.js';
@@ -25,7 +25,10 @@ export interface RuntimeOptions {
   cacheBytes?: number;
   /** how long a worker may stay busy with a cancelled tile before it is replaced (ms; per backend: client.ts GraceMs) */
   graceMs?: GraceMs;
-  /** how long the worker may take to start (ms) before the page runs the backends itself */
+  /**
+   * how long a worker may take to start (ms; default 60 s): the first one, after which the page runs the backends itself, and
+   * each replacement, after which the requests waiting on it fail
+   */
   initTimeoutMs?: number;
   onEvent?: (e: SchedulerEvent) => void;
 }
@@ -63,15 +66,15 @@ export class SegRuntime {
     const pageGpu = !!(globalThis.navigator as { gpu?: unknown } | undefined)?.gpu;
     if (this.o.workerUrl && typeof Worker !== 'undefined') {
       const url = this.o.workerUrl;
+      // the same start budget bounds the first worker and every replacement (client.ts): a worker that does not start in time
+      // fails what waits on it
       const client = new WorkerClient(
         () => new Worker(url, { type: 'module' }) as unknown as WorkerLike,
         this.o.graceMs ?? DEFAULT_GRACE_MS,
+        this.o.initTimeoutMs ?? DEFAULT_START_TIMEOUT_MS,
       );
       try {
-        const timeout = new Promise<never>((_, rej) =>
-          setTimeout(() => rej(new Error('the runtime worker did not start')), this.o.initTimeoutMs ?? 60000),
-        );
-        const info = (await Promise.race([client.init(), timeout])) as DeviceInfo;
+        const info = (await client.init()) as DeviceInfo;
         if (info.gpu || !pageGpu) {
           this.client = client;
           return (this.device = info);
