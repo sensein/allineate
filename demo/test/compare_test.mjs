@@ -40,6 +40,12 @@ const presets = () => page.$$eval('#hw-presets button', (bs) => Object.fromEntri
 const groupsNow = () => page.evaluate(() => { try { const l = window.__shell.hook().core.viewer.layout.toJSON(); return l && l.type === 'row' ? l.children.map((g) => g.layers) : null; } catch (e) { return null; } });
 const groups = async (want, timeout = 15000) => { const t = Date.now(); let g = null; while (Date.now() - t < timeout) { g = await groupsNow(); if (g && want(g)) return g; await page.waitForTimeout(250); } return g; };
 const layerVisible = (name) => page.evaluate((n) => window.__shell.hook().core.layers().find((l) => l.name === n)?.visible !== false, name);
+// A and B as the person sees them: the groups' lists, less the layers Compare keeps hidden at the end of A (no group shows them)
+const sides = async (want) => { const g = await groups(want); if (!g) return null;
+  const hidden = await page.evaluate((ns) => ns.filter((n) => window.__shell.hook().core.layers().find((l) => l.name === n)?.visible === false), g[0]);
+  const a = [...g[0]]; while (a.length && hidden.includes(a[a.length - 1])) a.pop();
+  const s = await page.evaluate(() => window.__modes.session.compare);
+  return JSON.stringify(s.a) === JSON.stringify(a) && JSON.stringify(s.b) === JSON.stringify(g[1]) ? [a, g[1]] : null; };
 const preset = async (id) => { await page.click(`#hw-presets button[data-preset="${id}"]`); await page.waitForTimeout(800); };
 
 await page.goto(`http://localhost:${PORT}/?ui=modes`);
@@ -65,7 +71,7 @@ check('opening MITU01 sample 90 with its channels enables "two stains" and hides
   && !(await visible('#hw-cmp-empty')), JSON.stringify(diag));
 if (!opened) await done();
 await preset('two-stains');
-let g = await groups((x) => JSON.stringify(x[1]) === JSON.stringify([ch[1].layer]));
+let g = await sides((x) => JSON.stringify(x[1]) === JSON.stringify([ch[1].layer]));
 check('one click on "two stains" fills both sides (A: YO, B: NN, both shown)', g && JSON.stringify(g[0]) === JSON.stringify([ch[0].layer]) && JSON.stringify(g[1]) === JSON.stringify([ch[1].layer]) && await layerVisible(ch[1].layer)
   && (await presets())['two-stains'].pressed === 'true', JSON.stringify(g));
 await shot('two-stains');
@@ -86,12 +92,13 @@ await page.click('#hw-modeswitch button[data-mode="compare"]'); await page.waitF
 check('with labels and model output, "model vs labels" and "two models" are on', added && await until(() => { const b = (id) => document.querySelector(`#hw-presets button[data-preset="${id}"]`); return !b('model-vs-labels').disabled && !b('two-models').disabled; }, null, 10000));
 await preset('model-vs-labels');
 const img = ch[0].layer;
-g = await groups((x) => x[1].includes('hwseg stand-in model A'));
+g = await sides((x) => x[1].includes('hwseg stand-in model A'));
 check('one click on "model vs labels" fills both sides (A: image + your labels, B: image + model)', g && g[0][0] === img && g[0].some((n) => n.startsWith('trace: ')) && JSON.stringify(g[1]) === JSON.stringify([img, 'hwseg stand-in model A']), JSON.stringify(g));
 await shot('model-vs-labels');
 await preset('two-models');
-g = await groups((x) => x[1].includes('hwseg stand-in model B'));
+g = await sides((x) => x[1].includes('hwseg stand-in model B'));
 check('one click on "two models" fills both sides (one model each over the image)', g && JSON.stringify(g) === JSON.stringify([[img, 'hwseg stand-in model A'], [img, 'hwseg stand-in model B']]), JSON.stringify(g));
+check('the layers a preset leaves out stay in the view, hidden (nothing is dropped)', await page.evaluate((names) => names.every((n) => window.__shell.hook().core.layers().some((l) => l.name === n)), [...ch.map((c) => c.layer), 'trace outlines', 'hwseg stand-in model A', 'hwseg stand-in model B']));
 check('the pairing travels in a copied link', await page.evaluate(() => { const u = JSON.parse(decodeURIComponent(new URL(window.__shell.shareUrl()).hash.slice(3))).ui; return u.app === 'compare' && u.compare.b.includes('hwseg stand-in model B'); }));
 check('two annotators stays disabled (#25)', !(await presets())['two-annotators'].on);
 await done();
