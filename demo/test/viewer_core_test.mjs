@@ -122,6 +122,22 @@ const after = await viewOf(A);
 check('adding and removing layers leaves position, zoom, layout and dimensions as they were', after === before,
   after === before ? '' : `${before} -> ${after}`);
 
+// ---- a layer-list restore while Neuroglancer's URL-hash update is overdue (a busy main thread: here on purpose) keeps every
+// layer. The update then runs inside the restore, and an annotation layer not restored yet threw in toJSON, so Neuroglancer
+// deleted the layer being restored: the image layer (issue #95, scripts/neuroglancer/annotation-to-json.patch).
+const overdue = await A.frame.evaluate(() => {
+  const v = window.viewer, c = window.__hwNg.core, lm = v.layerManager, names = () => c.state().layers.map((l) => l.name), want = [...names(), 'hwseg overdue'];
+  let busy = true;
+  const off = lm.layersChanged.add(() => {                                    // once the new layer exists, before any layer is restored
+    if (busy && lm.managedLayers.some((m) => m.name === 'hwseg overdue')) { busy = false; const t = performance.now(); while (performance.now() - t < 450); }
+  });
+  v.state.changed.dispatch();                                                 // the URL-hash update is pending
+  c.addLayer({ type: 'annotation', name: 'hwseg overdue', source: { url: 'local://annotations' }, annotations: [] });
+  off(); const got = names(); c.removeLayer((l) => l.name === 'hwseg overdue');
+  return { lost: want.filter((n) => !got.includes(n)), busyWaited: !busy };
+});
+check('a layer-list restore while the URL-hash update is overdue keeps every layer', overdue.busyWaited && overdue.lost.length === 0, JSON.stringify(overdue));
+
 // ---- hover + layer add / remove while panning, in both tabs at once. The selection panel is unpinned (it then follows the mouse),
 // the condition under which Neuroglancer reads every layer's hover state synchronously while a layer list is restored.
 const unpin = (t) => t.frame.evaluate(() => { window.viewer.selectionDetailsState.pin.value = false; });

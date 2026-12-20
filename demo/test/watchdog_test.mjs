@@ -1,0 +1,54 @@
+// The per-test time limit (demo/test/watchdog.mjs, issue #95), without a browser: child node processes preload the watchdog the
+// way CI does and run small scripts from a scratch demo/test/ folder. A hanging *_test.mjs is stopped within its limit with a line
+// naming it; a test that finishes is not kept alive; scripts that are not demo/test/*_test.mjs, and a limit of 0, are left alone.
+// Run: node demo/test/watchdog_test.mjs (a few seconds)
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const WATCHDOG = pathToFileURL(fileURLToPath(new URL('./watchdog.mjs', import.meta.url))).href;
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'watchdog-test-'));
+const write = (rel, text) => { const f = path.join(dir, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); return f; };
+const HANG = "console.log('started'); setInterval(() => {}, 1000);\n";            // an await on the browser that never returns, as far as node can tell
+const hangTest = write('demo/test/hang_test.mjs', HANG), quickTest = write('demo/test/quick_test.mjs', "console.log('done');\n");
+const hangHelper = write('demo/test/hang.mjs', HANG), hangElsewhere = write('scripts/hang_test.mjs', HANG);
+
+let fails = 0;
+const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
+/** run `node <script>` with the watchdog preloaded; kill it after `killAfterMs` if it is still running */
+function run(script, env, { viaNodeOptions = false, killAfterMs = 4000 } = {}) {
+  return new Promise((resolve) => {
+    const base = { ...process.env, ...env };
+    delete base.GITHUB_ACTIONS; if (env.GITHUB_ACTIONS) base.GITHUB_ACTIONS = env.GITHUB_ACTIONS;
+    if (viaNodeOptions) base.NODE_OPTIONS = `--import=${WATCHDOG}`; else delete base.NODE_OPTIONS;
+    const args = viaNodeOptions ? [script] : [`--import=${WATCHDOG}`, script];
+    const p = spawn(process.execPath, args, { env: base, stdio: ['ignore', 'pipe', 'pipe'] }), t0 = Date.now();
+    let out = '', err = '', killed = false;
+    p.stdout.on('data', (d) => { out += d; }); p.stderr.on('data', (d) => { err += d; });
+    const t = setTimeout(() => { killed = true; p.kill('SIGKILL'); }, killAfterMs);
+    p.on('close', (code) => { clearTimeout(t); resolve({ code, out, err, killed, ms: Date.now() - t0 }); });
+  });
+}
+const brief = (r) => JSON.stringify({ code: r.code, killed: r.killed, ms: r.ms, out: r.out.slice(0, 200), err: r.err.slice(0, 300) });
+
+let r = await run(hangTest, { E2E_TEST_MINUTES: '0.02' });                       // 1.2 s
+check('a hanging test is stopped within its limit, exit 124, with a line naming the test and the limit',
+  !r.killed && r.code === 124 && r.ms >= 1000 && /^TIMEOUT {2}hang_test\.mjs did not finish within its time limit of 0\.02 min/m.test(r.err) && !/::error/.test(r.out), brief(r));
+r = await run(hangTest, { E2E_TEST_MINUTES: '0.02', GITHUB_ACTIONS: 'true' }, { viaNodeOptions: true });
+check('preloaded through NODE_OPTIONS (as in CI), on GitHub Actions it also writes an error annotation',
+  !r.killed && r.code === 124 && /^::error title=End-to-end test time limit::hang_test\.mjs did not finish/m.test(r.out) && /^TIMEOUT {2}hang_test\.mjs/m.test(r.err), brief(r));
+r = await run(quickTest, {});
+check('a test that finishes exits at once with its own status and no watchdog output (the timer is unref\'d)',
+  !r.killed && r.code === 0 && r.out === 'done\n' && r.err === '' && r.ms < 3000, brief(r));
+r = await run(quickTest, { E2E_TEST_MINUTES: 'soon' });
+check('a limit that is not a number is reported and the default is used', !r.killed && r.code === 0 && /E2E_TEST_MINUTES="soon" is not a number of minutes; using 20/.test(r.err), brief(r));
+for (const [name, script, env] of [['a script in demo/test that is not *_test.mjs', hangHelper, { E2E_TEST_MINUTES: '0.02' }],
+  ['a *_test.mjs outside demo/test', hangElsewhere, { E2E_TEST_MINUTES: '0.02' }], ['a test with E2E_TEST_MINUTES=0 (limit off)', hangTest, { E2E_TEST_MINUTES: '0' }]]) {
+  r = await run(script, env, { viaNodeOptions: true, killAfterMs: 3000 });
+  check(`${name} is left alone`, r.killed && r.out === 'started\n' && !/TIMEOUT/.test(r.err), brief(r));
+}
+fs.rmSync(dir, { recursive: true, force: true });
+console.log(`watchdog: ${fails ? fails + ' check(s) failed' : 'all checks passed'}`);
+process.exit(fails ? 1 : 0);
