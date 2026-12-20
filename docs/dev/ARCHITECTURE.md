@@ -138,11 +138,12 @@ export. `zarr.js` and `blosc.js` have not moved.
 
 ## What stays as it is
 
-- **Neuroglancer**: `scripts/build_neuroglancer.sh` builds the pinned commit (`NG_COMMIT`; in CI only the read-only `build`
-  job) with the patches in `scripts/neuroglancer/` applied (`annotation-to-json.patch`, #95; `no-eval.patch` and
-  `numcodecs-no-eval.patch`, see "Neuroglancer without code from strings" below; the CI cache key covers the pin, the
-  build script and `scripts/neuroglancer/`); `scripts/assemble_pages.sh` copies `demo/`, adds the pinned runtimes under
-  `vendor/` (see below) and injects `<script type="module" src="../ng-hook.js">` into `ng/index.html`.
+- **Neuroglancer**: `scripts/build_neuroglancer.sh` builds the pinned commit (a full SHA in the script,
+  `docs/dev/PINS.md`; in CI only the read-only `build` job) with the patches in `scripts/neuroglancer/` applied
+  (`annotation-to-json.patch`, #95; `no-eval.patch` and `numcodecs-no-eval.patch`, see "Neuroglancer without code from
+  strings" below; the CI cache key covers the pin, Neuroglancer's lock file, the build script and
+  `scripts/neuroglancer/`); `scripts/assemble_pages.sh` copies `demo/`, adds the pinned runtimes under `vendor/` (see
+  below) and injects `<script type="module" src="../ng-hook.js">` into `ng/index.html`.
 - **Service worker**: `demo/sw.js` (generated from `core/src/sw.ts`) is served from the site root and answers
   `virtual/...` requests (including old shared `virtual/seg/<b64>` links) by asking the Neuroglancer page that owns the
   volume; scope and URL scheme are unchanged.

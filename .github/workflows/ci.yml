@@ -18,27 +18,30 @@ jobs:
     name: Python tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { persist-credentials: false }
-      - uses: actions/setup-python@v7
-        with: { python-version: "3.12", cache: pip, cache-dependency-path: pyproject.toml }
-      - name: Install (CPU torch)
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install -e . pytest
-          python -m pip install onnx==1.23.2 onnxruntime==1.32.0 onnxscript==0.7.2   # ONNX export parity test (#12)
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        id: py
+        with: { python-version: "3.12" }   # the newest 3.12 patch release, as before (3.12.1 fails the hwseg.train CLI test: argparse)
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: { version: "0.13.12", require-checksums: true }   # uv itself checked by SHA-256
+      # exact versions and hashes from uv.lock, torch from the PyTorch CPU index as locked; --locked fails if uv.lock is stale.
+      # The package itself is not built (its build backend is not in the lock): the tests import it from src/.
+      - name: Install from uv.lock (CPU torch; the onnx group for the ONNX export parity test, #12)
+        env: { UV_PYTHON: "${{ steps.py.outputs.python-path }}" }
+        run: uv sync --locked --extra dev --group onnx --no-install-project
       - name: pytest
-        env: { HWSEG_REQUIRE_ONNX: "1" }   # the ONNX test fails instead of skipping when these are missing
-        run: python -m pytest -q
+        # HWSEG_REQUIRE_ONNX: the ONNX test fails instead of skipping when onnx, onnxruntime or onnxscript is missing
+        env: { PYTHONPATH: "${{ github.workspace }}/src", HWSEG_REQUIRE_ONNX: "1" }
+        run: .venv/bin/python -m pytest -q
 
   js:
     name: JavaScript checks
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { persist-credentials: false }
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22, cache: npm }
       - name: Install the TypeScript workspace (pinned by package-lock.json)
         run: npm ci --ignore-scripts   # no install scripts; esbuild / rolldown binaries come as optional platform packages
@@ -65,18 +68,21 @@ jobs:
           node demo/test/registry_test.mjs
 
   build:
-    # The only job that builds Neuroglancer (npm ci with install scripts runs third-party code): read-only token, no secrets.
-    # e2e and deploy both take the site from this job's artifact, so the deployed ng/ is the one this run built and tested.
+    # The only job that builds Neuroglancer, i.e. runs third-party code (its build tools and dependencies, installed without
+    # their install scripts): read-only token, no secrets. e2e and deploy both take the site from this job's artifact, so the
+    # deployed ng/ is the one this run built and tested. The pin is in scripts/build_neuroglancer.sh only.
     name: Build Neuroglancer and assemble the site
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions: { contents: read }
-    env: { NG_COMMIT: 547848a }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { persist-credentials: false }
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
+      - name: Neuroglancer source at the pinned commit (the script checks git rev-parse HEAD; the cache key needs its lock file)
+        id: ngsrc
+        run: bash scripts/build_neuroglancer.sh --fetch-only
       # Any job of a run on main can write cache entries, and this key is predictable, so a run on main (the only runs that
       # deploy) never restores it: it builds Neuroglancer afresh. Pull request runs, whose site is tested but never deployed,
       # restore it; a fresh build is saved for them.
@@ -86,7 +92,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/ng-dist
-          key: ng-dist-build-job-${{ env.NG_COMMIT }}-${{ hashFiles('scripts/build_neuroglancer.sh', 'scripts/neuroglancer/**') }}
+          key: ng-dist-build-job-${{ steps.ngsrc.outputs.commit }}-${{ hashFiles('build/ng-src/package-lock.json', 'scripts/build_neuroglancer.sh', 'scripts/neuroglancer/**') }}
       - name: Build Neuroglancer
         if: steps.ngcache.outputs.cache-hit != 'true'
         run: bash scripts/build_neuroglancer.sh
@@ -95,7 +101,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/ng-dist
-          key: ng-dist-build-job-${{ env.NG_COMMIT }}-${{ hashFiles('scripts/build_neuroglancer.sh', 'scripts/neuroglancer/**') }}
+          key: ng-dist-build-job-${{ steps.ngsrc.outputs.commit }}-${{ hashFiles('build/ng-src/package-lock.json', 'scripts/build_neuroglancer.sh', 'scripts/neuroglancer/**') }}
       # This job starts on a fresh runner: the Neuroglancer build installs only its own checkout (build/ng-src), and the js job's
       # install is on another runner. The assembly gets the root workspace as package-lock.json pins it, so a step that copies a
       # locked npm package into the site (as #58's first packaging did) has its input, whether the build was restored or fresh.
@@ -122,10 +128,10 @@ jobs:
       # a demo/test/*_test.mjs step stops after E2E_TEST_MINUTES (default 20) with a line naming the test (demo/test/watchdog.mjs)
       NODE_OPTIONS: --import=${{ github.workspace }}/demo/test/watchdog.mjs
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { persist-credentials: false }
         env: { NODE_OPTIONS: "" }   # the runner's node starts this action before the watchdog file is checked out
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22, cache: npm }
       - name: The site from the build job (the artifact deploy publishes)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -163,7 +169,7 @@ jobs:
         run: node demo/test/py_demos_test.mjs
       - name: Hierarchical programs through the viewer path (seg.js on WebGPU vs the Python golden, mock zarr, seconds)
         run: node demo/test/hier_seg_test.mjs
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: { name: e2e-screenshots, path: "${{ runner.temp }}/*.png", if-no-files-found: ignore }
 

@@ -22,13 +22,13 @@ the `gh-pages` branch is no longer served and can be deleted.
 ## What CI does
 
 - **`build`** (`contents: read`): builds Neuroglancer at the pinned commit (`scripts/build_neuroglancer.sh`, which runs
-  `npm ci` with install scripts, i.e. third-party code), installs the root workspace from `package-lock.json`
-  (`npm ci --ignore-scripts`: the runner is fresh, and the Neuroglancer build fills only its own checkout), assembles the
-  site (`scripts/assemble_pages.sh`), uploads it as the `github-pages` artifact with `actions/upload-pages-artifact`, and
-  prints the artifact's SHA-256. Last, `scripts/check_site_artifact.mjs` reads that tar and fails the job unless it holds
-  every onnxruntime-web build the site loads (`ORT_PAIRS`: the JS files and the WebAssembly they load, each with its pinned
-  size and SHA-256, and the license notice next to them), so `e2e` and `deploy` never start on an artifact without them.
-  A second runtime version is one more entry in `ORT_PAIRS`.
+  third-party code: Neuroglancer's build tools and dependencies, installed with `npm ci --ignore-scripts`), installs the
+  root workspace from `package-lock.json` (`npm ci --ignore-scripts`: the runner is fresh, and the Neuroglancer build fills
+  only its own checkout), assembles the site (`scripts/assemble_pages.sh`), uploads it as the `github-pages` artifact with
+  `actions/upload-pages-artifact`, and prints the artifact's SHA-256. Last, `scripts/check_site_artifact.mjs` reads that
+  tar and fails the job unless it holds every onnxruntime-web build the site loads (`ORT_PAIRS`: the JS files and the
+  WebAssembly they load, each with its pinned size and SHA-256, and the license notice next to them), so `e2e` and
+  `deploy` never start on an artifact without them. A second runtime version is one more entry in `ORT_PAIRS`.
 - **`e2e`** (`contents: read`): downloads that artifact, prints the same SHA-256, unpacks it and runs the Playwright tests
   against it.
 - **`deploy`** (`pages: write`, `id-token: write`): only on `main` (push or Run workflow), after `python`, `js`, `build`
@@ -39,8 +39,9 @@ So no job that runs `npm ci` or the Neuroglancer build holds a write token or a 
 one the `build` job of the same run built and the `e2e` job tested: the line
 `<sha256>  site artifact (github-pages/artifact.tar)` is the same in the three jobs' logs.
 
-Neuroglancer is built once per run, in `build`. A cache (`build/ng-dist`, key `ng-dist-build-job-<commit>-<hash of the
-build script and scripts/neuroglancer/>`) can skip the build, but only in pull request runs, whose site is tested and
+Neuroglancer is built once per run, in `build`. A cache (`build/ng-dist`, key `ng-dist-build-job-<commit>-<hash of
+Neuroglancer's package-lock.json, the build script and scripts/neuroglancer/>`, the commit as `build_neuroglancer.sh
+--fetch-only` checked it out) can skip the build, but only in pull request runs, whose site is tested and
 never deployed. A run on `main` (push or Run workflow, the only runs that deploy) does not restore it and builds
 Neuroglancer afresh: every job of a run on `main` holds a token that can write cache entries, and the key is
 predictable, so a cache entry could have been written by any of them, including third-party code in a read-only job.
