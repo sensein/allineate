@@ -21,6 +21,7 @@ import { crossOriginFramed } from './csp.js';
 const LAYER = 'hwseg detections';
 const axisIdx = axisIndex;   // dimension order differs between the zarr state (t,z,y,x) and the virtual volume (x,y,z)
 const SITE = new URL('./', import.meta.url).href;   // site root: sw.js and the virtual volumes (virtual/slab, virtual/seg) live here
+const SW_RELOAD_KEY = 'hw-sw-reload:' + new URL(SITE).pathname;   // reloaded once for this site (registerVolumeWorker)
 // status line: messages before the UI exists (a volume request can arrive first) are kept and shown once it does
 const early = []; let sayImpl = null;
 const say = (t) => { if (sayImpl) sayImpl(t); else early.push(t); };
@@ -90,8 +91,9 @@ if ('serviceWorker' in navigator) {
   // a shared link opened directly: the first load is not controlled yet, so reload once (registerVolumeWorker)
   registerVolumeWorker(navigator.serviceWorker, new URL('sw.js', import.meta.url).href, {
     // the state in the hash may be URI-encoded (the shell and shared links encode it)
-    shouldReload: () => /virtual(\/|%2F)(slab|seg)/i.test(location.href) && !sessionStorage.getItem('hw-sw-reload'),
-    reload: () => { sessionStorage.setItem('hw-sw-reload', '1'); location.reload(); },
+    // the flag is per site: production and a pull request preview (pr-<n>/) share the tab's sessionStorage (one origin)
+    shouldReload: () => /virtual(\/|%2F)(slab|seg)/i.test(location.href) && !sessionStorage.getItem(SW_RELOAD_KEY),
+    reload: () => { sessionStorage.setItem(SW_RELOAD_KEY, '1'); location.reload(); },
   });
 }
 const el = (t, css, html) => { const e = document.createElement(t); if (css) e.style.cssText = css; if (html) e.innerHTML = html; return e; };

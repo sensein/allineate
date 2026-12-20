@@ -243,15 +243,18 @@ export function slabProvider(open: () => Promise<SlabLike>): VolumeProvider {
   };
 }
 
-/** Register the service worker. A page opened directly from a link is not controlled on its first load, so its virtual
- * volume requests went to the network and failed: reload once in that case (`shouldReload` decides, e.g. from the URL).
- * What counts is control at load time: the worker claims the page on activation, but the failed requests stay failed. */
+/** Register the service worker. A page opened directly from a link is not controlled by this site's worker on its first
+ * load, so its virtual volume requests went to the network and failed: reload once in that case (`shouldReload` decides,
+ * e.g. from the URL). What counts is control at load time: the worker claims the page on activation, but the failed
+ * requests stay failed. */
 export async function registerVolumeWorker(
-  container: { register(url: string): Promise<unknown>; ready: Promise<unknown>; controller: unknown | null },
+  container: { register(url: string): Promise<unknown>; ready: Promise<unknown>; controller: { scriptURL: string } | null },
   swUrl: string,
   o: { shouldReload: () => boolean; reload: () => void },
 ): Promise<boolean> {
-  const controlledAtLoad = !!container.controller;
+  // controlled by this site's worker: a pull request preview (pr-<n>/) first opened in a browser that has the production
+  // worker is controlled by that one, which leaves the preview's requests alone (scopedPath), so it counts as not controlled
+  const controlledAtLoad = container.controller?.scriptURL === swUrl;
   try {
     await container.register(swUrl);
     await container.ready;

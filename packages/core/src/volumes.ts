@@ -20,6 +20,27 @@ export interface VolumeReply {
   body: ArrayBuffer;
 }
 
+/** A site nested under this one: the preview of pull request <n>, deployed at `pr-<n>/` (docs/dev/DEPLOY.md), with its own worker. */
+const NESTED_SITE = /^pr-\d+\//;
+/**
+ * The path of `url` relative to a service worker's `scope`, or null when the URL is on another origin, outside the scope, or
+ * inside a preview site nested under it. The production worker's scope (`/allineate/`) also covers the previews under
+ * `/allineate/pr-<n>/`: each preview has its own worker and pages, which the production worker must leave alone (and the
+ * reverse holds by the scope check).
+ */
+export function scopedPath(url: string, scope: string): string | null {
+  let u: URL, s: URL;
+  try {
+    u = new URL(url);
+    s = new URL(scope);
+  } catch {
+    return null;
+  }
+  if (u.origin !== s.origin || !u.pathname.startsWith(s.pathname)) return null;
+  const rel = u.pathname.slice(s.pathname.length);
+  return NESTED_SITE.test(rel) ? null : rel;
+}
+
 const VIRTUAL_PATH = /\/virtual\/(slab|seg)\/([^/]+)\/(.*)$/;
 /** Parse a request URL path (`.../virtual/<kind>/<id>/<path>`), or null when it is not a virtual-volume URL. */
 export function parseVirtualPath(pathname: string): VolumeRequest | null {

@@ -354,13 +354,18 @@ describe('worker registration', () => {
     const c = { register: vi.fn(async () => ({})), ready: Promise.resolve({}), controller: null };
     expect(await registerVolumeWorker(c, '/sw.js', { shouldReload: () => true, reload })).toBe(true);
     expect(reload).toHaveBeenCalledTimes(1);
-    expect(await registerVolumeWorker({ ...c, controller: {} }, '/sw.js', { shouldReload: () => true, reload })).toBe(true);
+    const own = { scriptURL: 'https://h/allineate/pr-7/sw.js' };
+    expect(await registerVolumeWorker({ ...c, controller: own }, own.scriptURL, { shouldReload: () => true, reload })).toBe(true);
     expect(reload).toHaveBeenCalledTimes(1);
-    // claimed by the worker during registration: its earlier requests still missed the worker, so it reloads
-    const claimed = { register: vi.fn(async () => ({})), ready: Promise.resolve({}), controller: null as unknown };
-    claimed.register.mockImplementation(async () => ((claimed.controller = {}), {}));
-    expect(await registerVolumeWorker(claimed, '/sw.js', { shouldReload: () => true, reload })).toBe(true);
+    // a preview page first opened under the production worker (it leaves the preview alone): not controlled, so it reloads
+    const prod = { scriptURL: 'https://h/allineate/sw.js' };
+    expect(await registerVolumeWorker({ ...c, controller: prod }, own.scriptURL, { shouldReload: () => true, reload })).toBe(true);
     expect(reload).toHaveBeenCalledTimes(2);
+    // claimed by the worker during registration: its earlier requests still missed the worker, so it reloads
+    const claimed = { register: vi.fn(async () => ({})), ready: Promise.resolve({}), controller: null as { scriptURL: string } | null };
+    claimed.register.mockImplementation(async () => ((claimed.controller = own), {}));
+    expect(await registerVolumeWorker(claimed, own.scriptURL, { shouldReload: () => true, reload })).toBe(true);
+    expect(reload).toHaveBeenCalledTimes(3);
     expect(
       await registerVolumeWorker({ ...c, register: async () => Promise.reject(new Error('insecure')) }, '/sw.js', {
         shouldReload: () => true,
