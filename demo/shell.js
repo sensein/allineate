@@ -48,7 +48,7 @@ function fillModels() {
   if (!MODELS.find((m) => m.key === $('model').value && ok(m))) $('model').value = '';
   $('diam').value = DIAM[st] || 10; showDiam();
 }
-const showDiam = () => { const m = MODELS.find((x) => x.key === $('model').value); $('diam').hidden = $('diamlab').hidden = !(m && m.diam); $('modelnote').textContent = m && m.key ? (m.status === 'experimental' ? 'Experimental (failed at least one acceptance gate): ' : m.status === 'retired' ? 'Retired: ' : '') + m.note : ''; };
+const showDiam = () => { const m = MODELS.find((x) => x.key === $('model').value); $('diam').hidden = $('diamlab').hidden = !(m && m.diam); $('modelnote').textContent = m && m.key ? (m.status === 'experimental' ? 'Experimental (acceptance gates not passed): ' : m.status === 'retired' ? 'Retired: ' : '') + m.note : ''; };
 const hook = () => { const f = $('ng'); try { return f && f.contentWindow && f.contentWindow.__hwNg; } catch (e) { return null; } };
 let current = null, polled = 0, wasBusy = false, runTask = null, infoHook = null;
 

@@ -153,6 +153,7 @@ plans runs and writes layers.
 | `tiler.ts` | `planTiles` (centre first; `box`: the pilot's tiles, `lattice`: a grid at multiples of the core), crop / feather blending, coverage report | unit |
 | `backend.ts` | the backend interface: `prepare(job)` -> tiling and capabilities, `runTile(prep, job, tile)` -> labels of the tile core | |
 | `backends/local.ts` | adapters over the pilot engines: `webgpu-program`, `webgpu-hier`, `composite` (WGSL programs), `onnxruntime-web` / `classical-js` (reference models) | e2e, benchmarks |
+| `backends/onnx.ts`, `backends/ort.ts`, `onnx.ts` | `onnx`: exported networks (issue #15) on ONNX Runtime Web (WebGPU, WASM fallback; vendored, sha256-checked), weights fetched by URL and checked, normalization, feather-blended float tiles, decoders | unit, e2e parity, benchmarks |
 | `runner.ts` | `runJob`: memory guards, the tile loop with cancellation, the tile cache (resume), progress, instance id offsets | unit |
 | `scheduler.ts` | `JobScheduler`: lanes (`view` keeps only the latest job, `link` queues), priorities, events, cancel | unit |
 | `cancel.ts`, `queue.ts`, `cache.ts` | `CancelledError` and `raceCancel`, a stable priority queue, a byte-bounded LRU | unit |
@@ -190,12 +191,15 @@ How the hook uses it:
 - **The run parameters are a shared schema** (issue #133): the hook writes them (`planJob`, then `tileOf` of the backend's
   tiling) and the shared-state validator reads them from links and projects. `packages/runtime/test/run-params.test.ts` pins
   the writer to the fixtures in `packages/runtime/test/fixtures/run-params/` (`legacy.json`: no `tile`, as the pilot wrote;
-  `tiled.json`: `tile: { core, halo, align }`), values and key order, and checks that a copied link regenerates on the stored tiles;
+  `tiled.json`: `tile: { core, halo, align }`; `onnx.json`: an exported network, `kind: 'onnx'` with the registry `model`, the
+  `precision` when one was asked for and the entry's tile geometry), values and key order, and checks that a copied link
+  regenerates on the stored tiles (and, for `onnx`, with the stored precision);
   the e2e runtime test (`PARTS=replay`) checks the same in a fresh browser profile. The validator's tests read the same files.
 - **Tiling**: tiles overlap by 32 voxels (as in the pilot) and keep their core (labels: crop blending). New runs of
   backends whose tiles do not depend on the view (`webgpu-hier`: no exposure window) use lattice tiles, so a pan reuses
   the tiles still in view from the cache. Feather blending (weighted overlap of float outputs) is in the tiler for the
-  exported networks of issue C5; no current backend returns floats.
+  exported networks: the `onnx` backend returns float tiles, and the runner blends them and decodes each core once it is
+  final ([ONNX-BROWSER.md](ONNX-BROWSER.md)).
 - **Memory guards** replace the pilot's 100-tile cap: at most 400 tiles and 768 MiB of labels per run, centre first; a run
   that hits a guard says how many tiles ran and `window.__hwNg.last.complete` is false. Program tiles are sized for device
   buffers of at most 1 GiB (`TILE_BUFFER_BYTES`; the engines allocate CPU arrays of about that size per tile): sized for an
@@ -212,7 +216,7 @@ default limits), runs it through the runner and assembles the result chunk by ch
 every 64 x 64 block of the field of view must be covered exactly once and every voxel of the displayed plane labelled
 (stable models must pass; experimental ones report). `demo/test/runtime_test.mjs` checks the same on real data in the
 browser, plus pan-cancel promptness, continuous mode and main-thread responsiveness. Benchmarks:
-[RUNTIME-BENCHMARKS.md](RUNTIME-BENCHMARKS.md).
+[RUNTIME-BENCHMARKS.md](RUNTIME-BENCHMARKS.md); exported networks: [ONNX-BROWSER.md](ONNX-BROWSER.md).
 
 ## What stays as it is
 
@@ -238,8 +242,9 @@ Nothing the pages run is loaded from a CDN (issue #70, security review M4). Ther
   `demo/vendor/<name>.js` with its license notices (and `LICENSE-<package>` next to it); the bundles are committed like the
   other generated modules, and `npm run build:check` fails if one differs from what the locked package builds to. To update
   one, change its version with `npm install --save-exact`, run `npm run build`, and review the bundle diff.
-- **Large runtimes, served by the site.** Pyodide 314.0.8 (core, plus the numpy and scipy wheels: 30.4 MB) and
-  onnxruntime-web 1.29.0 (the WebGPU bundle and its WebAssembly: 25.9 MB) are too big for the repository. Each file is pinned
+- **Large runtimes, served by the site.** Pyodide 314.0.8 (core, plus the numpy and scipy wheels: 30.4 MB),
+  onnxruntime-web 1.29.0 for the reference models (the WebGPU bundle and its WebAssembly: 25.9 MB) and onnxruntime-web
+  1.31.1 for the exported networks (28.9 MB, `ORT_ONNX`; docs/dev/ONNX-BROWSER.md) are too big for the repository. Each file is pinned
   by size and SHA-256 in `demo/vendor/runtime.js`. `scripts/assemble_pages.sh` runs `scripts/vendor_runtime.mjs`, which
   downloads them (or reuses `build/vendor-cache`; set `VENDOR_CACHE` to share one), refuses any file that does not match,
   checks that the Pyodide lock entries the page uses are unchanged from the release's `pyodide-lock.json`, and only then
@@ -247,8 +252,8 @@ Nothing the pages run is loaded from a CDN (issue #70, security review M4). Ther
   In the browser only two kinds of file are checked again: the Pyodide `<script>` carries an `integrity` value for
   `pyodide.js`, and `loadPyodide` gets its lock file from `runtime.js`, so Pyodide fetches each wheel (numpy, scipy) with
   the `integrity` of its lock entry and the browser refuses a changed one. The other runtime files (`pyodide.asm.mjs`,
-  `pyodide.asm.wasm`, `python_stdlib.zip`, and the three onnxruntime-web files) get no Subresource Integrity in the
-  browser: they are checked when the site is assembled, and in the browser they are same-origin files of the deployed site,
+  `pyodide.asm.wasm`, `python_stdlib.zip`, and the three onnxruntime-web 1.29.0 files) get no Subresource Integrity in the
+  browser (the segmentation runtime checks the two 1.31.1 files itself before it imports the module from its URL): they are checked when the site is assembled, and in the browser they are same-origin files of the deployed site,
   as `ng-hook.js` is, so whoever could change them could change the page that checks them. Each runtime's license text is
   committed as `demo/vendor/LICENSE-<name>` (the npm packages ship none) and written next to its files as
   `vendor/<name>/<version>/LICENSE`, with a `README.txt` that lists the files and their digests. CI checks the uploaded

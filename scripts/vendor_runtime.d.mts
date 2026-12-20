@@ -22,3 +22,5 @@ export interface VendorOptions {
 }
 /** Obtains and checks every pinned file, then writes them under <site>/vendor/<name>/<version>/. */
 export function vendorRuntimes(site: string, options?: VendorOptions): Promise<{ path: string; bytes: number }[]>;
+/** Problems with the runtimes an assembled site serves: missing or changed pinned files, missing LICENSE or README.txt. */
+export function checkSite(site: string, options?: { runtimes?: Runtime[] }): string[];

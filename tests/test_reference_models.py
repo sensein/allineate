@@ -6,8 +6,14 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 SRC = (ROOT / "demo/nd/nd-seg.js").read_text()
 
 
+def _test_fixture(p):
+    """Tiny synthetic networks the unit tests run (packages/*/test/fixtures, scripts/make_tiny_onnx.py): not model weights."""
+    return "fixtures" in p.parts and "test" in p.parts and p.stat().st_size < 16384
+
+
 def test_no_network_weights_in_the_repository():
-    tracked = [p for p in ROOT.rglob("*") if p.suffix in (".onnx", ".pt", ".pth", ".h5", ".safetensors") and ".venv" not in p.parts and "build" not in p.parts]
+    tracked = [p for p in ROOT.rglob("*") if p.suffix in (".onnx", ".pt", ".pth", ".h5", ".safetensors") and ".venv" not in p.parts
+               and "build" not in p.parts and "node_modules" not in p.parts and not _test_fixture(p)]
     assert not tracked, f"model weights must not be vendored: {tracked}"
 
 

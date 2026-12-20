@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ORT, runtimeDir } from '@legacy/vendor/runtime.js';
+import { ORT, ORT_ONNX, runtimeDir } from '@legacy/vendor/runtime.js';
 import { checkSite, ORT_PAIRS, readTar, type OrtPair } from '../../../scripts/check_site_artifact.mjs';
 
 const REPO = fileURLToPath(new URL('../../../', import.meta.url));
@@ -99,16 +99,24 @@ beforeEach(() => {
 afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 describe('ORT_PAIRS, the builds the site must carry', () => {
-  it("hold the reference models' onnxruntime-web from demo/vendor/runtime.js: every pinned file, one JS/WASM pair", () => {
-    expect(ORT_PAIRS).toHaveLength(1);
-    const [ref] = ORT_PAIRS;
+  it('hold both onnxruntime-web builds of demo/vendor/runtime.js (reference models, exported U-Nets): every pinned file, one JS/WASM pair each', () => {
+    expect(ORT_PAIRS).toHaveLength(2);
+    const [ref, unets] = ORT_PAIRS;
     expect(ref!.dir).toBe(runtimeDir(ORT));
     expect(ref!.pins).toBe(ORT.files);
     expect([...ref!.js, ref!.wasm].sort()).toEqual(Object.keys(ORT.files).sort());
     expect(ref!.js[0]).toBe('ort.webgpu.min.mjs'); // the module runtime.js consumers import
-    expect(ref!.wasm).toMatch(/\.wasm$/);
     expect(ref!.notice).toEqual({ file: 'LICENSE', text: `demo/vendor/${ORT.licenseFile}` });
-    expect(fs.existsSync(path.join(REPO, ref!.notice.text))).toBe(true);
+    expect(unets!.dir).toBe(runtimeDir(ORT_ONNX));
+    expect(unets!.dir).not.toBe(ref!.dir);
+    expect(unets!.pins).toBe(ORT_ONNX.files);
+    expect([...unets!.js, unets!.wasm].sort()).toEqual(Object.keys(ORT_ONNX.files).sort());
+    expect(unets!.js[0]).toBe('ort.webgpu.bundle.min.mjs'); // the module backends/ort.ts imports
+    expect(unets!.notice).toEqual({ file: 'LICENSE', text: `demo/vendor/${ORT_ONNX.licenseFile}` });
+    for (const p of ORT_PAIRS) {
+      expect(p.wasm).toMatch(/\.wasm$/);
+      expect(fs.existsSync(path.join(REPO, p.notice.text))).toBe(true);
+    }
   });
 });
 
@@ -222,7 +230,8 @@ describe('the command line', () => {
     const empty = site({ [ORT_PAIRS[0]!.dir + 'README.txt']: 'x' }, 'empty');
     const r = run(artifact(empty));
     expect(r.status).toBe(1);
-    expect(r.stderr.trim().split('\n')).toHaveLength(Object.keys(ORT.files).length + 1); // each file, and the notice
+    const lines = ORT_PAIRS.reduce((n, p) => n + Object.keys(p.pins).length + 1, 0); // each file of each build, and its notice
+    expect(r.stderr.trim().split('\n')).toHaveLength(lines);
     expect(r.stderr).toContain('ort-wasm-simd-threaded.asyncify.wasm is missing from the artifact');
   });
 });

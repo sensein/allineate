@@ -7,7 +7,8 @@ import { outputBytes, type Backend, type Detection, type PreparedJob, type TileO
 import { ByteLru } from './cache.js';
 import { raceCancel, throwIfCancelled } from './cancel.js';
 import { tileKeyPrefix, type JobDescription } from './job.js';
-import { boxArea, planTiles, type Tile } from './tiler.js';
+import { decodeChannels } from './onnx.js';
+import { FeatherAssembler, boxArea, planTiles, type Tile } from './tiler.js';
 
 export interface RunLimits {
   /** memory guard: most bytes of labels one result may hold (4 bytes per voxel); farther tiles are not run beyond it */
@@ -38,6 +39,19 @@ export interface RunOptions extends Partial<RunLimits> {
   say?: (text: string) => void;
   /** priority centre (y, x) in level voxels (default: the box centre) */
   center?: readonly [number, number];
+  /** feather backends: also return the blended float outputs (JobResult.float; for parity tests) */
+  keepFloat?: boolean;
+}
+
+/** Blended float outputs over one tile core (level voxels, half-open), one array per channel (z, y, x). */
+export interface FloatBlock {
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+  z0: number;
+  z1: number;
+  data: Float32Array[];
 }
 
 export interface JobResult {
@@ -59,6 +73,9 @@ export interface JobResult {
   /** compute time of each tile that was not cached (ms) */
   tileMs: number[];
   prep: PreparedJob;
+  /** feather backends with keepFloat: the blended outputs per core, and the names of their channels */
+  float?: FloatBlock[];
+  channels?: string[];
 }
 
 /** The tiles of a prepared job, centre first (one tile over the whole box for a one-pass job). */
@@ -126,6 +143,11 @@ export async function runJob(job: JobDescription, backend: Backend, o: RunOption
   let info: Record<string, unknown> | undefined;
   let idBase = 0;
   let cached = 0;
+  // float outputs (backend blend 'feather'): overlapping tiles are averaged, and each core is decoded into labels once final
+  const asm = prep.caps.blend === 'feather' ? new FeatherAssembler(use, job.box, prep.halo, planes) : null;
+  const float: FloatBlock[] = [];
+  let channels: string[] | undefined;
+  const { zA, zB, zA2 } = job.z;
   for (let i = 0; i < use.length; i++) {
     const t = use[i]!;
     throwIfCancelled(signal);
@@ -141,7 +163,20 @@ export async function runJob(job: JobDescription, backend: Backend, o: RunOption
       tileMs.push(now() - ts);
     }
     const [y0, y1, x0, x1] = t.core;
-    if (out.blocks) blocks.push(...out.blocks);
+    if (asm) {
+      if (!out.float) throw new Error(`${backend.id}: a blending backend returned no float outputs`);
+      channels ??= out.channels;
+      for (const b of asm.add(t, out.float)) {
+        const [by0, by1, bx0, bx1] = b.tile.core;
+        const d = decodeChannels(prep.decode ?? { kind: 'threshold' }, b.data, [planes, by1 - by0, bx1 - bx0]);
+        blocks.push({ x0: bx0, x1: bx1, y0: by0, y1: by1, z0: zA2, z1: zA2 + planes, lab: offsetIds(d.lab, d.n ? idBase : 0) });
+        // objects found in the core (core-local voxels) whose center lies in the job's slab, in level coordinates
+        for (const c of d.objs)
+          if (zA2 + c.z >= zA - 0.5 && zA2 + c.z < zB - 0.5) comps.push({ ...c, x: bx0 + c.x, y: by0 + c.y, z: zA2 + c.z });
+        idBase += d.n;
+        if (o.keepFloat) float.push({ x0: bx0, x1: bx1, y0: by0, y1: by1, z0: zA2, z1: zA2 + planes, data: b.data });
+      }
+    } else if (out.blocks) blocks.push(...out.blocks);
     else blocks.push({ x0, x1, y0, y1, z0: out.z0, z1: out.z1, lab: offsetIds(out.lab, out.n ? idBase : 0) });
     for (const c of out.objs ?? []) comps.push({ ...c });
     if (out.extra && prep.core === null) extra = out.extra;
@@ -164,5 +199,7 @@ export async function runJob(job: JobDescription, backend: Backend, o: RunOption
     seconds: seconds(),
     tileMs,
     prep,
+    ...(o.keepFloat && asm ? { float } : {}),
+    ...(channels ? { channels } : {}),
   };
 }
