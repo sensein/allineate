@@ -3,22 +3,31 @@
 One row per (subject, sample, stain) of demo/assets.json, from the DANDI API listing (asset paths and sizes) and each slab's
 BIDS sidecar (the *_SPIM.json next to its first strip): sessions, strips, bytes, voxel size, the body part the sidecar
 states, the sidecar's blob id, and the strips whose zarr has no `.zattrs` on S3 (a few uploads are incomplete: the page
-leaves them out of thumbnails and of the slab it opens). The page's Content Security Policy does not allow the DANDI API host, so the listing is
-taken here; the page fetches the sidecars themselves (on S3, which it may reach) and the zarr metadata as it shows a slab.
+leaves them out of thumbnails and of the slab it opens). The page's Content Security Policy does not allow the DANDI API
+host, so the listing is taken here; the page fetches the sidecars themselves (on S3, which it may reach) and the zarr
+metadata as it shows a slab.
 
-    python3 scripts/build_catalog.py demo/catalog.json [--assets demo/assets.json]
+Deterministic for the same DANDI state: the listing is sorted, rows and lists are in a fixed order, and the date written
+is --built (or $CATALOG_BUILT, or the date of $SOURCE_DATE_EPOCH), today's only if none is given. The listing follows
+`next` links only on the DANDI API host, for at most MAX_PAGES pages; ids are checked before they go into a URL.
+
+    python3 scripts/build_catalog.py demo/catalog.json [--assets demo/assets.json] [--built YYYY-MM-DD]
 """
 
 import argparse
 import concurrent.futures as cf
 import datetime as dt
 import json
+import os
 import re
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 API = "https://api.dandiarchive.org/api/dandisets/000108/versions/draft"
+API_HOST = "api.dandiarchive.org"
+MAX_PAGES = 50  # 1000 assets a page: 000108 has under 9000
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 
@@ -46,16 +55,25 @@ def get_json(url):
 
 
 def listing(glob):
-    out, url = [], f"{API}/assets/?page_size=1000&glob={glob}"
-    while url:
+    """Every asset matching `glob`, sorted by path. Follows `next` only on the DANDI API host, for at most MAX_PAGES pages."""
+    out, url = [], f"{API}/assets/?page_size=1000&glob={urllib.parse.quote(glob)}"
+    for _ in range(MAX_PAGES):
+        u = urllib.parse.urlsplit(url)
+        if u.scheme != "https" or u.hostname != API_HOST:
+            raise ValueError(f"listing: refusing to follow {url!r} (not the DANDI API)")
         d = get_json(url)
         out += d["results"]
-        url = d["next"]
-    return out
+        url = d.get("next")
+        if not url:
+            return sorted(out, key=lambda r: r["path"])
+    raise RuntimeError(f"listing: more than {MAX_PAGES} pages for {glob!r}")
 
 
 def has_zattrs(zarr):
+    if not UUID.match(zarr):
+        raise ValueError(f"not a zarr id: {zarr!r}")
     req = urllib.request.Request(f"https://dandiarchive.s3.amazonaws.com/zarr/{zarr}/.zattrs", method="HEAD")
+
     def once():
         with urllib.request.urlopen(req, timeout=60) as r:
             return r.status == 200
@@ -86,9 +104,16 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("out")
     ap.add_argument("--assets", default="demo/assets.json")
+    ap.add_argument("--built", default=None, help="the catalog's date (YYYY-MM-DD); default $CATALOG_BUILT, $SOURCE_DATE_EPOCH, today")
     a = ap.parse_args()
+    built = a.built or os.environ.get("CATALOG_BUILT")
+    if not built and os.environ.get("SOURCE_DATE_EPOCH"):
+        built = dt.datetime.fromtimestamp(int(os.environ["SOURCE_DATE_EPOCH"]), dt.timezone.utc).date().isoformat()
+    built = built or dt.date.today().isoformat()
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", built):
+        ap.error(f"--built: not a date: {built!r}")
     with open(a.assets) as f:
-        assets = json.load(f)
+        assets = [x for x in json.load(f) if isinstance(x.get("zarr"), str) and UUID.match(x["zarr"])]  # ids go into URLs
     zarrs = {r["zarr"]: r for r in listing("*.ome.zarr") if r.get("zarr")}
     sidecars = {r["path"]: r for r in listing("*_SPIM.json") if r.get("blob")}
     groups = {}
@@ -121,7 +146,7 @@ def main():
         "dandiset": "000108",
         "version": "draft",
         "source": f"{API}/assets/",
-        "built": dt.date.today().isoformat(),
+        "built": built,
         "note": "voxel: the sidecar's PixelSize (um, x y z); region: its BodyPartDetails, else BodyPart (null if not stated); broken: strips without .zattrs on S3",
         "slabs": rows,
     }

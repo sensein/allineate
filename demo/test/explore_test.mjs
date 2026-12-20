@@ -3,12 +3,16 @@
 // rendered from the coarsest level, the filters (subject, stain, region, text) narrow the list, and "Open" loads the sample
 // in the viewer with its channels (the other stains of its acquisition) and switches to the viewing layout. The old full
 // panel is in Workbench ("Show all controls").
-// The sidecars (DANDI blobs on S3) are stubbed with Playwright routing, so the metadata needs no live network; the image
-// data (zarr) streams from DANDI as in the other end-to-end tests.
+// Hermetic: nothing leaves the machine. The sidecars (DANDI blobs on S3) are stubbed, and every zarr is a small synthetic
+// OME-Zarr served by Playwright routing (two levels, one memcpy-Blosc chunk each, strips stacked along y with an overlap),
+// so the thumbnails and the opened slab need no DANDI. The service worker's requests (it stitches the slab Neuroglancer
+// shows) go through the same routes (Playwright's service-worker network events, Chromium); any other off-site request
+// fails the test.
 // Env: SITE=<assembled tree> (served locally); SHOT_DIR; PORT
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
+process.env.PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS = '1';   // route the service worker's fetches too (read as it starts)
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8441), t0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?')[0].split('#')[0]); if (f.endsWith('/')) f += 'index.html';
@@ -26,6 +30,36 @@ const SIDECAR = { PixelSize: [2.564, 3.625, 2.564], PixelSizeUnits: 'um', FieldO
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU', '--disable-vulkan-surface', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader'] });
 const csp = watchCsp(browser);
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+// any request off this machine that no stub below answers: recorded (a failure) and refused
+const offsite = [];
+await ctx.route((u) => u.hostname !== 'localhost' && u.hostname !== '127.0.0.1', (route) => { offsite.push(route.request().url().slice(0, 120)); return route.abort('blockedbyclient'); });
+// the synthetic zarrs: strip k of a slab sits at y = (k - 1) * 0.9 * its height
+const assetRows = JSON.parse(fs.readFileSync(path.join(ROOT, 'assets.json'), 'utf8'));
+const stripOf = new Map(assetRows.map((a) => [a.zarr, a.chunk]));
+const SP = [2.564, 3.625, 2.564], L0 = [32, 64, 128];   // z, y, x
+const zarrHits = { meta: 0, chunks: 0 };
+const blosc = (u16) => { const raw = Buffer.from(u16.buffer, u16.byteOffset, u16.byteLength), h = Buffer.alloc(16);
+  h[0] = 2; h[1] = 1; h[2] = 0x02; h[3] = 2; h.writeUInt32LE(raw.length, 4); h.writeUInt32LE(raw.length, 8); h.writeUInt32LE(raw.length + 16, 12); return Buffer.concat([h, raw]); };   // memcpyed
+const chunkFor = (lvl, k) => { const f = 2 ** lvl, [nz, ny, nx] = L0.map((n) => n / f), out = new Uint16Array(nz * ny * nx);
+  for (let z = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) {
+    const X = x * f, Y = y * f + (k - 1) * 0.9 * L0[1];
+    out[(z * ny + y) * nx + x] = 200 + 3000 * (0.5 + 0.5 * Math.sin(X / 9) * Math.cos(Y / 7));
+  }
+  return blosc(out); };
+await ctx.route('https://dandiarchive.s3.amazonaws.com/zarr/**', (route) => {
+  const m = /\/zarr\/([0-9a-f-]{36})\/(.*)$/.exec(new URL(route.request().url()).pathname), k = m && stripOf.get(m[1]);
+  const json = (o) => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(o) });
+  if (!m || !k) return route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' }, body: '' });
+  const rest = m[2], ty = (k - 1) * 0.9 * L0[1] * SP[1];
+  if (rest === '.zattrs') { zarrHits.meta++; return json({ multiscales: [{ version: '0.4', axes: [{ name: 't', type: 'time', unit: 'second' }, { name: 'c', type: 'channel' }, ...['z', 'y', 'x'].map((n) => ({ name: n, type: 'space', unit: 'micrometer' }))],
+    datasets: [0, 1].map((l) => ({ path: String(l), coordinateTransformations: [{ type: 'scale', scale: [1, 1, ...SP.map((v) => v * 2 ** l)] }, { type: 'translation', translation: [0, 0, 0, ty, 0] }] })) }] }); }
+  if (rest === '.zgroup') return json({ zarr_format: 2 });
+  const za = /^([01])\/\.zarray$/.exec(rest);
+  if (za) { const sh = [1, 1, ...L0.map((n) => n / 2 ** +za[1])]; return json({ zarr_format: 2, shape: sh, chunks: sh, dtype: '<u2', compressor: { id: 'blosc', cname: 'zstd', clevel: 5, shuffle: 0, blocksize: 0 }, fill_value: 0, order: 'C', filters: null, dimension_separator: '/' }); }
+  const ch = /^([01])\/0\/0\/0\/0\/0$/.exec(rest);
+  if (ch) { zarrHits.chunks++; return route.fulfill({ status: 200, contentType: 'application/octet-stream', headers: { 'access-control-allow-origin': '*' }, body: chunkFor(+ch[1], k) }); }
+  return route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' }, body: '' });   // e.g. a zarr v3 probe (zarr.json)
+});
 const blobHits = new Map();
 await ctx.route('https://dandiarchive.s3.amazonaws.com/blobs/**', (route) => {
   const u = route.request().url(); blobHits.set(u, (blobHits.get(u) || 0) + 1);
@@ -33,12 +67,13 @@ await ctx.route('https://dandiarchive.s3.amazonaws.com/blobs/**', (route) => {
 });
 const page = await ctx.newPage();
 const problems = [], checks = [];
-const chunk = /dandiarchive\.s3\.amazonaws\.com\/zarr\/[^?]*\/\d+\/\d+\/\d+$/;   // a zarr chunk that was never written: normal, read as zeros
+const chunk = /dandiarchive\.s3\.amazonaws\.com\/zarr\/[^?]*\/(zarr\.json|\.zarray|\.zattrs|\.zgroup|\d+\/\d+\/\d+)$/;   // a probe for another zarr version, or a chunk never written: normal
 page.on('pageerror', (e) => problems.push(`pageerror: ${e.message.slice(0, 200)}`));
 page.on('response', (r) => { if (r.status() >= 400 && !/favicon|\.map$/.test(r.url()) && !(chunk.test(r.url()) && [403, 404].includes(r.status()))) problems.push(`http ${r.status()}: ${r.url().slice(0, 120)}`); });
 const check = (name, ok, detail = '') => { checks.push({ name, ok: !!ok }); console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
 const shot = (name) => page.screenshot({ path: path.join(OUT, `explore-${name}.png`) }).catch(() => {});
 const done = async () => {
+  check('hermetic: no request left the machine; the zarrs were the synthetic ones', !offsite.length && zarrHits.meta > 0 && zarrHits.chunks > 0, `${offsite.slice(0, 3).join(' ; ')} | ${JSON.stringify(zarrHits)}`);
   check('no page errors or failed requests', !problems.length, problems.slice(0, 5).join(' ; '));
   check('no Content Security Policy violations', csp.ok(), csp.summary());
   await browser.close(); srv.close();
@@ -67,7 +102,7 @@ check('the old full panel is not in Explore (data pickers, models)', !(await vis
 check('About stays in the top bar', await visible('#bn-about'));
 await shot('list');
 
-// 2. sidecars (stubbed) and thumbnails (streamed): fetched for the cards in view, once per session
+// 2. sidecars (stubbed) and thumbnails (from the synthetic zarrs): fetched for the cards in view, once per session
 check('a card shows its sidecar metadata (fetched from DANDI S3; stubbed), as text', await until(() => { const l = document.querySelector('#hw-ex-list li[data-sidecar="yes"]'); return !!l && /Fixation: PFA \(stubbed sidecar\)/.test(l.textContent) && /Pathology: <b>none<\/b>/.test(l.textContent) && !l.querySelector('b b'); }, null, 30000));
 const thumbOk = await until(() => !!document.querySelector('#hw-ex-list li[data-thumb="yes"] .hw-ex-thumb img[src^="data:image/jpeg"]'), null, 180000);
 check('a thumbnail is rendered from the coarsest pyramid level', thumbOk, await page.evaluate(() => [...document.querySelectorAll('#hw-ex-list li')].slice(0, 4).map((l) => l.dataset.thumb || '-').join(',')));
