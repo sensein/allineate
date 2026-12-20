@@ -6,8 +6,8 @@ one-to-one by maximal overlap (Hungarian on IoU, pairs under ``min_iou`` rejecte
 with a union-find into 3-D tracks. Plane spacing matters: with compact sparse stacks (spacing up to 8x the voxel)
 a nucleus may sit on one plane only, and linking then degrades gracefully to per-plane instances.
 
-``max_gap`` lets a track skip a plane with no data (masked layouts): planes whose ``observed`` share is below 0.5
-are skipped, and the next observed plane is linked to the last observed one."""
+With ``observed`` (the case's observed-voxel mask), a track skips a plane with no data (masked layouts): planes
+whose observed share is below 0.5 are left out, and the next observed plane is linked to the last observed one."""
 from __future__ import annotations
 
 import numpy as np

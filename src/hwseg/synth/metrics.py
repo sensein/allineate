@@ -1,7 +1,8 @@
 """Instance detection metrics on known truth (issue #157).
 
-``match`` pairs true and predicted instances one-to-one by maximizing the total IoU (Hungarian assignment, as
-StarDist's matching), then counts a pair as a true positive at threshold t when its IoU >= t. Per threshold: TP, FP,
+``match`` pairs true and predicted instances one-to-one separately at each IoU threshold t, as StarDist does: among
+pairs with IoU >= t, the matching with the most pairs (ties broken by total IoU, Hungarian assignment); its pairs are
+the true positives at t. Per threshold: TP, FP,
 FN, precision, recall, F1 and the mean IoU of the matched pairs; plus the true and predicted counts. Detection has
 no true negatives, so F1 / precision / recall are the imbalance-aware summaries here; voxel foreground scores use
 ``hwseg.evaluate.protocol.binary_from_counts`` (prevalence, Dice, balanced accuracy, MCC, PR-AUC with its floor).
@@ -37,26 +38,49 @@ def _compact(lab):
     return relabel(lab)
 
 
-def match(gt, pred, thresholds=THRESHOLDS, mask=None) -> dict:
-    """Instance matching of ``pred`` against ``gt`` (label volumes of one shape). ``mask``: score only these voxels
-    (both volumes are cut to it first, e.g. the observed voxels of a case)."""
+def _match_at(m, t):
+    """IoUs of a one-to-one matching restricted to pairs with IoU >= ``t`` that has the most pairs, then the largest
+    total IoU (StarDist's per-threshold matching). Solved per connected component of the bipartite graph of eligible
+    pairs, so the cost stays small for thousands of instances; for t > 0.5 every eligible pair is its own component
+    (an object can overlap only one other by more than half)."""
     from scipy.optimize import linear_sum_assignment
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    gi, pj = np.nonzero(m >= t)
+    if not gi.size:
+        return np.zeros(0, np.float32)
+    ng, npr = m.shape
+    adj = coo_matrix((np.ones(gi.size), (gi, ng + pj)), shape=(ng + npr, ng + npr))
+    _, comp = connected_components(adj, directed=False)
+    out = []
+    for c in np.unique(comp[gi]):
+        rows = np.unique(gi[comp[gi] == c])
+        cols = np.unique(pj[comp[ng + pj] == c])
+        sub = m[np.ix_(rows, cols)]
+        score = np.where(sub >= t, 1.0 + sub, 0.0)          # cardinality first, IoU breaks ties
+        r, k = linear_sum_assignment(-score)
+        v = sub[r, k]
+        out.append(v[v >= t])
+    return np.concatenate(out).astype(np.float32)
+
+
+def match(gt, pred, thresholds=THRESHOLDS, mask=None) -> dict:
+    """Instance matching of ``pred`` against ``gt`` (label volumes of one shape), one matching per IoU threshold
+    (``_match_at``). ``mask``: score only these voxels (both volumes are cut to it first, e.g. the observed voxels
+    of a case)."""
     gt, pred = np.asarray(gt), np.asarray(pred)
     if mask is not None:
         gt, pred = np.where(mask, gt, 0), np.where(mask, pred, 0)
     gt, pred = _compact(gt), _compact(pred)
     m, _, _ = iou_matrix(gt, pred)
     ng, npr = m.shape
-    ious = np.zeros(0, np.float32)
-    if ng and npr:
-        r, c = linear_sum_assignment(-m)
-        ious = m[r, c]
     out = dict(n_true=ng, n_pred=npr, thresholds={})
     for t in thresholds:
-        tp = int((ious >= t).sum())
+        ious = _match_at(m, t) if ng and npr else np.zeros(0, np.float32)
+        tp = int(ious.size)
         fp, fn = npr - tp, ng - tp
         out["thresholds"][f"{t:g}"] = dict(tp=tp, fp=fp, fn=fn, **_prf(tp, fp, fn),
-                                           mean_matched_iou=float(ious[ious >= t].mean()) if tp else None)
+                                           mean_matched_iou=float(ious.mean()) if tp else None)
     return out
 
 

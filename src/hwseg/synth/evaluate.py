@@ -41,9 +41,9 @@ from . import generator as G
 from . import link as L
 from . import metrics as MT
 from . import priors as PR
+from .train import EVAL_SEED_BASE, VAL_SEED_BASE  # disjoint from training seeds (train.check_seeds)
 
-EVAL_SEED_BASE = 9_000_000
-VAL_SEED_BASE = 8_000_000
+MAX_PER_CELL = 100                                       # volume seeds stay inside [base, base + 1M)
 CASES = {"vol3d": ("full", None), "vol3d_gaps/planes": ("planes", None), "vol3d_gaps/chunk": ("chunk", None),
          "stack2d_gaps/s2 masked": ("stride_masked", 2), "stack2d_gaps/s4 masked": ("stride_masked", 4),
          "stack2d_gaps/s8 masked": ("stride_masked", 8), "stack2d_gaps/s2 compact": ("stride_compact", 2),
@@ -68,9 +68,15 @@ def _job(args):
                 sp=s["spacing_um"], meta=s["meta"])
 
 
-def volumes(base, per_cell, cases=tuple(CASES), stains=G.STAINS, workers=8):
-    jobs = [(base + 1000 * ci + 100 * si + k, c, st) for ci, c in enumerate(cases) for si, st in enumerate(stains)
+def volume_seeds(base, per_cell, cases=tuple(CASES), stains=G.STAINS):
+    if not 0 < per_cell <= MAX_PER_CELL or len(stains) > 10 or len(cases) > 1000:
+        raise ValueError(f"per_cell must be 1-{MAX_PER_CELL} (seeds stay within one held-out range)")
+    return [(base + 1000 * ci + 100 * si + k, c, st) for ci, c in enumerate(cases) for si, st in enumerate(stains)
             for k in range(per_cell)]
+
+
+def volumes(base, per_cell, cases=tuple(CASES), stains=G.STAINS, workers=8):
+    jobs = volume_seeds(base, per_cell, cases, stains)
     with ProcessPoolExecutor(workers) as ex:
         yield from ex.map(_job, jobs, chunksize=2)
 

@@ -98,6 +98,19 @@ def test_match_counts():
     assert (t5["tp"], t5["fp"], t5["fn"]) == (1, 1, 1) and (t7["tp"], t7["fp"], t7["fn"]) == (0, 2, 2)
     agg = MT.aggregate([m, MT.match(gt, gt)], groups=["a", "b"], n_boot=50, min_positives=1)
     assert agg["thresholds"]["0.5"]["tp"] == 3 and agg["n_true"] == 4 and agg["thresholds"]["0.5"]["f1"] == 0.75
+    one = np.zeros_like(gt)                              # two predictions over one truth: only one can match
+    one[0, 2:6, 2:5], one[0, 2:6, 4:7] = 1, 2
+    t1 = MT.match(gt[:, :, :10], one[:, :, :10])["thresholds"]["0.3"]
+    assert (t1["tp"], t1["fp"], t1["fn"]) == (1, 1, 0)
+    # at 0.1 the weak pair (IoU 0.2) counts too; at 0.5 only the strong one
+    g2 = np.zeros((1, 1, 10), np.uint16)
+    g2[0, 0, 0:4], g2[0, 0, 4:6] = 1, 2
+    p2 = np.zeros_like(g2)
+    p2[0, 0, 1:5], p2[0, 0, 5:9] = 1, 2                   # IoU(1,1)=0.6, IoU(2,1)=0.2, IoU(2,2)=0.2
+    t01 = MT.match(g2, p2)["thresholds"]["0.1"]
+    assert (t01["tp"], t01["fp"], t01["fn"]) == (2, 0, 0)
+    t05 = MT.match(g2, p2)["thresholds"]["0.5"]
+    assert (t05["tp"], t05["fp"], t05["fn"]) == (1, 1, 1)
     held = MT.aggregate([m, MT.match(gt, gt)], groups=["a", "b"])                  # 2 volumes < 30: withheld
     assert held["summary_withheld"] and held["thresholds"]["0.5"]["f1"] is None and held["thresholds"]["0.5"]["tp"] == 3
 
@@ -108,6 +121,11 @@ def test_link_merges_overlapping_plane_instances():
     p[1, 14:17, 14:17] = 4                                         # another on one plane
     lab = L.link(p)
     assert lab.max() == 2 and len(np.unique(lab[:, 4:9, 6])) == 1
+    c = np.zeros((2, 20, 20), np.uint32)                          # two instances compete for one partner
+    c[0, 4:9, 2:7], c[0, 4:9, 8:13] = 1, 2
+    c[1, 4:9, 3:11] = 3                                            # overlaps 1 (IoU 4/9) more than 2 (IoU 3/10)
+    lab2 = L.link(c)
+    assert lab2.max() == 2 and lab2[1, 6, 5] == lab2[0, 6, 4] and lab2[0, 6, 10] != lab2[1, 6, 5]
     obs = np.ones(p.shape, bool)
     obs[1] = False                                                 # a missing plane is skipped, not a break
     p2 = p.copy()
@@ -139,26 +157,113 @@ def test_kernel_z_default_keeps_config_hashes():
     assert C.config_hash(a) != C.config_hash(c)
 
 
-def test_synth_training_resumes_and_strips_on_export(tmp_path):
-    pytest.importorskip("torch")
+def test_synth_training_resume_matches_uninterrupted_run_and_export_strips(tmp_path):
+    torch = pytest.importorskip("torch")
     from hwseg.synth import train as T
     ov = ["synth.shape=[4, 32, 32]", "model.width=4", "model.depth=3", "model.max_width=8", "train.batch_size=2",
-          "train.num_workers=0", "train.log_every=1", "train.ckpt_every=1", "train.amp=none",
-          f"run.root={tmp_path}", "run.name=r"]
-    cfg = T.load(None, ov + ["train.steps=2"])
-    assert T.train(cfg, log=lambda *_: None) == 0
-    assert (tmp_path / "r" / "DONE.json").exists() and (tmp_path / "r" / "config.yaml").exists()
-    s1, s2 = T.SynthNuclei(cfg).sample(3), T.SynthNuclei(cfg).sample(3)
+          "train.num_workers=0", "train.log_every=1", "train.ckpt_every=2", "train.keep_ckpts=3", "train.amp=none",
+          "train.steps=3", f"run.root={tmp_path}"]
+    quiet = lambda *_: None                                                  # noqa: E731
+    a = T.load(None, [*ov, "run.name=a"])                                   # uninterrupted
+    assert T.train(a, log=quiet) == 0
+    b = T.load(None, [*ov, "run.name=b"])                                   # stopped after step 1, then resumed
+    (tmp_path / "b").mkdir()
+    (tmp_path / "b" / "STOP").touch()
+    assert T.train(b, log=quiet) == 3
+    assert [p.name for p in (tmp_path / "b" / "checkpoints").glob("ckpt-*.pt")] == ["ckpt-0000001.pt"]
+    assert not (tmp_path / "b" / "DONE.json").exists()
+    assert T.train(b, log=quiet) == 0
+    sa, sb = (torch.load(tmp_path / r / "checkpoints" / "ckpt-0000003.pt", weights_only=True) for r in "ab")
+    assert sa["step"] == sb["step"] == 3
+    for k, v in sa["model"].items():
+        assert torch.equal(v, sb["model"][k]), k
+    s1, s2 = T.SynthNuclei(a).sample(3), T.SynthNuclei(a).sample(3)
     assert all(np.array_equal(s1[k], s2[k]) for k in s1)
     if os.environ.get("HWSEG_REQUIRE_ONNX") != "1":
         pytest.importorskip("onnxruntime")
     import getpass
 
     from hwseg.synth import export as X
-    rep = X.export(tmp_path / "r", tmp_path / "onnx", "tiny")
+    rep = X.export(tmp_path / "a", tmp_path / "onnx", "tiny")
     assert rep["parity_ok"] and rep["stripped"]["outputs_bit_identical_after_strip"]
     for f in ("tiny.onnx", "tiny.fp16.onnx"):
         data = (tmp_path / "onnx" / f).read_bytes()
         for needle in {os.getcwd(), os.path.expanduser("~"), getpass.getuser(), str(tmp_path)}:
             if len(needle) >= 4:
                 assert needle.encode() not in data, (f, needle)
+
+
+def test_seed_ranges_never_overlap():
+    from hwseg.synth import evaluate as EV
+    from hwseg.synth import train as T
+    held = range(*T.HELD_OUT_SEEDS)
+    for per_cell in (1, 14, EV.MAX_PER_CELL):
+        for base in (EV.VAL_SEED_BASE, EV.EVAL_SEED_BASE):
+            seeds = [s for s, _, _ in EV.volume_seeds(base, per_cell)]
+            assert min(seeds) >= base and max(seeds) < base + 1_000_000 and all(s in held for s in seeds)
+    with pytest.raises(ValueError):
+        EV.volume_seeds(EV.EVAL_SEED_BASE, EV.MAX_PER_CELL + 1)
+    refused = 0
+    for seed in range(0, 400):
+        for steps, bs in ((6000, 16), (100, 2), (50_000, 32)):
+            ov = [f"seed={seed}", f"train.steps={steps}", f"train.batch_size={bs}"]
+            try:
+                cfg = T.load(None, ov)
+            except ValueError:
+                refused += 1
+                continue
+            lo, hi = T.train_seed_range(cfg)
+            assert hi <= T.HELD_OUT_SEEDS[0] or lo >= T.HELD_OUT_SEEDS[1], (seed, steps, bs)
+    assert refused > 0
+    assert T.load("train/synth/configs/det3d.yaml") and T.load("train/synth/configs/det2d.yaml")
+    with pytest.raises(ValueError):
+        T.load(None, ["seed=-1"])
+
+
+def test_strip_provenance_cleans_subgraphs_and_keeps_attributes(tmp_path):
+    onnx = pytest.importorskip("onnx")
+    from onnx import TensorProto, helper, numpy_helper
+
+    from hwseg.train.export import strip_provenance
+    trace = "File " + "/".join(["", "ho" + "me", "someone", "project", "model.py"]) + ", line 1"   # a build path
+    w = numpy_helper.from_array(np.ones((1, 1, 3, 3), np.float32), "w")
+    w.doc_string = trace
+    conv = helper.make_node("Conv", ["x", "w"], ["y"], kernel_shape=[3, 3], pads=[1, 1, 1, 1], strides=[1, 1],
+                            doc_string=trace)
+    p = conv.metadata_props.add()
+    p.key, p.value = "pkg.torch.onnx.stack_trace", trace
+
+    def branch(name):
+        n = helper.make_node("Identity", ["y"], [f"{name}_out"], doc_string=trace)
+        g = helper.make_graph([n], name, [], [helper.make_tensor_value_info(f"{name}_out", TensorProto.FLOAT, None)])
+        g.doc_string = trace
+        return g
+    cond = helper.make_node("Constant", [], ["c"], value=helper.make_tensor("c", TensorProto.BOOL, [], [True]))
+    iff = helper.make_node("If", ["c"], ["z"], then_branch=branch("then"), else_branch=branch("else"),
+                           doc_string=trace)
+    fnode = helper.make_node("Identity", ["a"], ["b"], doc_string=trace)
+    func = helper.make_function("local", "F", ["a"], ["b"], [fnode], [helper.make_opsetid("", 18)])
+    func.doc_string = trace
+    call = helper.make_node("F", ["z"], ["out"], domain="local")
+    graph = helper.make_graph([conv, cond, iff, call], "g",
+                              [helper.make_tensor_value_info("x", TensorProto.FLOAT, [1, 1, 8, 8])],
+                              [helper.make_tensor_value_info("out", TensorProto.FLOAT, None)], [w])
+    graph.doc_string = trace
+    m = helper.make_model(graph, functions=[func], opset_imports=[helper.make_opsetid("", 18),
+                                                                  helper.make_opsetid("local", 1)])
+    m.doc_string = trace
+    keep = m.metadata_props.add()
+    keep.key, keep.value = "hwseg.model", "tiny"
+    path = tmp_path / "m.onnx"
+    onnx.save(m, str(path))
+    before = onnx.load(str(path))
+    n = strip_provenance(path)
+    after = onnx.load(str(path))
+    assert n >= 10 and trace.encode() not in path.read_bytes()
+    assert [(a.name, a.ints) for a in after.graph.node[0].attribute] == \
+        [(a.name, a.ints) for a in before.graph.node[0].attribute]                  # Conv attributes untouched
+    assert np.array_equal(numpy_helper.to_array(after.graph.initializer[0]), np.ones((1, 1, 3, 3), np.float32))
+    for g in (a.g for a in after.graph.node[2].attribute):
+        assert g.doc_string == "" and g.node[0].doc_string == "" and g.node[0].op_type == "Identity"
+    assert after.functions[0].doc_string == "" and after.functions[0].node[0].doc_string == ""
+    assert [(q.key, q.value) for q in after.metadata_props] == [("hwseg.model", "tiny")]

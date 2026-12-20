@@ -32,7 +32,27 @@ from . import generator as G
 from . import priors as PR
 
 TRAIN_SEED_BASE = 1_000_000
-EVAL_SEED_BASE = 9_000_000
+SEED_STRIDE = 100_003                 # generator seed of training sample i: base + cfg.seed * stride + i
+VAL_SEED_BASE = 8_000_000             # threshold selection (hwseg.synth.evaluate), [8M, 9M)
+EVAL_SEED_BASE = 9_000_000            # synthetic held-out test, [9M, 10M)
+HELD_OUT_SEEDS = (VAL_SEED_BASE, EVAL_SEED_BASE + 1_000_000)
+
+
+def train_seed_range(cfg) -> tuple:
+    """[lo, hi) of the generator seeds a training run draws (every sample of every step)."""
+    lo = TRAIN_SEED_BASE + int(cfg["seed"]) * SEED_STRIDE
+    return lo, lo + int(cfg["train"]["steps"]) * int(cfg["train"]["batch_size"])
+
+
+def check_seeds(cfg):
+    """Training seeds must never reach the validation and test ranges (``HELD_OUT_SEEDS``): a run whose range
+    would overlap them (cfg.seed about 69-89 at the default steps) is refused, as is a negative seed."""
+    if int(cfg["seed"]) < 0:
+        raise ValueError("seed must be >= 0")
+    lo, hi = train_seed_range(cfg)
+    if lo < HELD_OUT_SEEDS[1] and hi > HELD_OUT_SEEDS[0]:
+        raise ValueError(f"seed {cfg['seed']}: training seeds [{lo}, {hi}) overlap the held-out seeds "
+                         f"[{HELD_OUT_SEEDS[0]}, {HELD_OUT_SEEDS[1]}); choose another seed")
 
 SYNTH_DEFAULTS = {
     "seed": 157,
@@ -61,6 +81,7 @@ def load(path=None, overrides=()):
         cfg = C._merge(cfg, C.parse_override(o))
     if cfg["synth"]["mode"] not in ("3d", "2d"):
         raise ValueError("synth.mode: 3d or 2d")
+    check_seeds(cfg)
     return cfg
 
 
@@ -105,7 +126,7 @@ class SynthNuclei:
     def sample(self, i):
         from ..train.augment import apply
         from ..train.targets import distance_target
-        seed = self.base + self.seed * 100_003 + int(i)
+        seed = self.base + self.seed * SEED_STRIDE + int(i)
         rng = np.random.default_rng(np.random.SeedSequence([seed, 1]))
         stain = self.stains[int(rng.integers(len(self.stains)))]
         if self.mode == "2d":

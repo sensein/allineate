@@ -87,7 +87,8 @@ steps, the `hwseg.train.loop` format), index-deterministic samples.
 
 Run: `det3d` and `det2d` trained 6000 steps each on one GPU (about 25 min each); evaluation on 420 synthetic
 held-out volumes (16 x 128 x 128; 14 per stain and case) and on all 56 nuclei-valid held-out views of the benchmark
-(28 per split, YO and NN). Records: `$HWSEG_WORK/synth-detect-run/eval/{params,synthetic,benchmark}.json`.
+(28 per split, YO and NN). Records: `$HWSEG_WORK/synth-detect-run/eval/{params,synthetic,benchmark}.json`. Re-run after
+the matching became per threshold (review of PR #168): F1 changed by at most 0.001, thresholds did not change.
 
 **Decoding thresholds** (objective declared first: micro instance F1 at IoU 0.5 on 60 validation volumes, seeds
 disjoint from training and test): `det3d` foreground 0.6, seed 0.6; `det2d` and `det2d_link` foreground 0.6, seed
@@ -95,7 +96,8 @@ disjoint from training and test): `det3d` foreground 0.6, seed 0.6; `det2d` and 
 
 ### Synthetic held-out volumes (accuracy, known truth)
 
-Instance F1 at IoU 0.5 (micro over the case's 42 volumes, all with true instances, so the 30-positive rule is met),
+Instance F1 at IoU 0.5 (one-to-one matching computed separately at each IoU threshold, as StarDist;
+micro over the case's 42 volumes, all with true instances, so the 30-positive rule is met),
 with 95 % intervals over volumes; precision / recall at 0.5; predicted / true count. "3-D" scores 3-D instances;
 "per plane" scores each observed plane's 2-D instances against the truth's plane slice. Best per case in bold.
 
@@ -104,11 +106,11 @@ with 95 % intervals over volumes; precision / recall at 0.5; predicted / true co
 | `vol3d` | **0.48** [0.30, 0.62] | 0.43 [0.25, 0.56] | **0.53** [0.37, 0.65] | 0.50 [0.34, 0.63] | 0.77 / 0.35, 0.46 | 0.75 / 0.38, 0.50 |
 | `vol3d_gaps` planes | **0.46** [0.32, 0.56] | 0.38 [0.24, 0.49] | **0.52** [0.38, 0.61] | 0.47 [0.33, 0.55] | 0.69 / 0.35, 0.50 | 0.61 / 0.38, 0.61 |
 | `vol3d_gaps` chunk | **0.44** [0.31, 0.57] | 0.40 [0.26, 0.53] | **0.50** [0.37, 0.61] | 0.46 [0.32, 0.57] | 0.70 / 0.32, 0.46 | 0.73 / 0.34, 0.46 |
-| `stack2d_gaps` s2 masked | **0.44** [0.26, 0.61] | 0.24 [0.13, 0.38] | **0.51** [0.33, 0.66] | 0.27 [0.16, 0.42] | 0.62 / 0.35, 0.56 | 0.20 / 0.44, 2.20 |
+| `stack2d_gaps` s2 masked | **0.45** [0.26, 0.61] | 0.24 [0.13, 0.38] | **0.51** [0.33, 0.66] | 0.27 [0.16, 0.42] | 0.62 / 0.35, 0.56 | 0.20 / 0.44, 2.20 |
 | `stack2d_gaps` s4 masked | **0.54** [0.35, 0.65] | 0.12 [0.06, 0.19] | **0.55** [0.36, 0.65] | 0.12 [0.06, 0.19] | 0.68 / 0.45, 0.66 | 0.07 / 0.58, 8.75 |
 | `stack2d_gaps` s8 masked | **0.50** [0.19, 0.65] | 0.10 [0.03, 0.17] | **0.50** [0.19, 0.65] | 0.09 [0.03, 0.17] | 0.66 / 0.41, 0.62 | 0.05 / 0.45, 8.52 |
 | `stack2d_gaps` s2 compact | 0.40 [0.25, 0.54] | 0.39 [0.26, 0.51] | 0.45 [0.30, 0.57] | 0.44 [0.32, 0.55] | 0.66 / 0.29, 0.44 | 0.67 / 0.33, 0.49 |
-| `stack2d_gaps` s4 compact | 0.49 [0.33, 0.63] | **0.51** [0.34, 0.64] | 0.50 [0.33, 0.63] | **0.52** [0.36, 0.66] | 0.73 / 0.38, 0.52 | 0.76 / 0.40, 0.53 |
+| `stack2d_gaps` s4 compact | 0.50 [0.33, 0.63] | **0.51** [0.34, 0.64] | 0.50 [0.33, 0.63] | **0.52** [0.36, 0.66] | 0.73 / 0.38, 0.52 | 0.76 / 0.40, 0.53 |
 | `stack2d_gaps` s8 compact | 0.29 [0.16, 0.39] | **0.35** [0.22, 0.45] | 0.30 [0.16, 0.40] | **0.36** [0.22, 0.47] | 0.45 / 0.21, 0.46 | 0.58 / 0.26, 0.45 |
 | `plane2d` (one plane) | 0.15 [0.08, 0.23] | **0.45** [0.24, 0.62] | 0.15 | **0.45** | 0.11 / 0.22, 1.99 | 0.66 / 0.34, 0.51 |
 
@@ -150,10 +152,12 @@ F1 at IoU 0.5 with the rule's instances, predicted / rule count, and voxel Dice 
 PR-AUC against the rule (floor about 0.01): baseline 0.48 on `vol3d`, `det3d` 0.28, `det2d` 0.22; on masked stacks
 `det3d` 0.14-0.24 where the baseline is at the floor.
 
-Reading (consistency only): the synthetic detectors agree with the rule less voxel-wise than the baseline does (the
-baseline was trained on that rule, so it should), but about as well or better instance-wise (F1 0.30 vs 0.29 on
-`vol3d`; 0.29-0.31 vs 0.17-0.31 on compact stacks), and their counts are closer to the rule's (0.7-1.1 vs 0.35-0.46
-for the baseline, except `det3d` on compact sparse stacks, 1.0-2.8). They over-segment relative to the rule
+Reading (consistency only, not accuracy): the synthetic detectors agree with the rule less voxel-wise than the
+baseline does (the baseline was trained on that rule, so it should). Instance-wise their agreement with the rule is
+in the same range as the baseline's (F1 0.30 vs 0.29 on `vol3d`; 0.24-0.31 vs 0.17-0.31 on compact stacks):
+differences of this size against a weak-label rule are within noise and say nothing about which model is more
+accurate. Their counts are closer to the rule's (0.7-1.1 vs 0.35-0.46 for the baseline, except `det3d` on compact
+sparse stacks, 1.0-2.8). They over-segment relative to the rule
 (predicted foreground 2.6 % vs 0.9 % rule prevalence on `vol3d`): bigger and more nuclei than the rule finds, which
 is in the direction of the literature densities, but neither reference is truth. On masked gaps the synthetic `det3d`
 is the only model that still detects anything, which is what training with the case recipes was for.

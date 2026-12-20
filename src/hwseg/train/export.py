@@ -181,21 +181,32 @@ def to_fp16(src, dst):
     onnx.save(m16, str(dst))
 
 
+def _clean_node(node):
+    n = 0
+    if node.doc_string:
+        node.doc_string, n = "", n + 1
+    if len(node.metadata_props):
+        n += len(node.metadata_props)
+        del node.metadata_props[:]
+    for a in node.attribute:                                  # subgraphs (If / Loop / Scan bodies)
+        if a.HasField("g"):
+            n += _clean_graph(a.g)
+        for sg in a.graphs:
+            n += _clean_graph(sg)
+        if a.HasField("t") and a.t.doc_string:                # tensor-valued attributes (Constant)
+            a.t.doc_string, n = "", n + 1
+    return n
+
+
 def _clean_graph(g):
     n = 0
     if g.doc_string:
         g.doc_string, n = "", n + 1
     for node in g.node:
-        if node.doc_string:
-            node.doc_string, n = "", n + 1
-        if len(node.metadata_props):
-            n += len(node.metadata_props)
-            del node.metadata_props[:]
-        for a in node.attribute:                              # subgraphs (If / Loop / Scan bodies)
-            if a.g is not None and a.HasField("g"):
-                n += _clean_graph(a.g)
-            for sg in a.graphs:
-                n += _clean_graph(sg)
+        n += _clean_node(node)
+    for t in g.initializer:
+        if t.doc_string:
+            t.doc_string, n = "", n + 1
     for vi in (*g.input, *g.output, *g.value_info):
         if vi.doc_string:
             vi.doc_string, n = "", n + 1
@@ -209,11 +220,12 @@ def _clean_graph(g):
 
 
 def strip_provenance(path) -> int:
-    """Remove exporter debug information from an ONNX file in place (issue #165): every doc_string and every
-    node / value / graph ``metadata_props`` entry (PyTorch stack traces, source locations, module paths: they hold
-    absolute paths of the machine that exported, and with them its user name), recursing into subgraphs and
-    functions; model-level ``metadata_props`` are kept except exporter (``pkg.torch``) entries. Weights and
-    operators are not touched. Returns the number of entries removed."""
+    """Remove exporter debug information from an ONNX file in place (issue #165): every doc_string (model, graphs,
+    nodes, initializers, values, functions) and every node / value / graph / function ``metadata_props`` entry
+    (PyTorch stack traces, source locations, module paths: they hold absolute paths of the machine that exported,
+    and with them its user name), recursing into subgraphs and into the nodes of local functions; model-level
+    ``metadata_props`` are kept except exporter (``pkg.torch``) entries. Weights, attributes and operators are not
+    touched. Returns the number of entries removed."""
     import onnx
     m = onnx.load(str(path))
     n = _clean_graph(m.graph)
@@ -221,11 +233,7 @@ def strip_provenance(path) -> int:
         if f.doc_string:
             f.doc_string, n = "", n + 1
         for node in f.node:
-            if node.doc_string:
-                node.doc_string, n = "", n + 1
-            if len(node.metadata_props):
-                n += len(node.metadata_props)
-                del node.metadata_props[:]
+            n += _clean_node(node)
         if len(f.metadata_props):
             n += len(f.metadata_props)
             del f.metadata_props[:]
