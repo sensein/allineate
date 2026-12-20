@@ -9,10 +9,11 @@
 // - ONNX Runtime Web came from vendor/onnxruntime-web/1.31.1/ (no other host, no blob: module);
 // - the output on a fixed patch against the PyTorch reference (scripts/onnx_parity_golden.py, the parity test's limits):
 //   max |difference| of tissue_prob and agreement of the tissue mask; and both visits give identical labels.
-// Env: SITE (assembled tree with ng/), GOLDEN (dir with index.json), WEIGHTS (dir with unet3d.onnx, unet3d.fp16.onnx),
+// Env: SITE (assembled tree with ng/), GOLDEN (dir with index.json), WEIGHTS (optional: dir with unet3d.onnx, unet3d.fp16.onnx,
+// which then answer the registry's Hugging Face downloads; scripts/weights_route.mjs),
 // PRECISION (fp32 | fp16, default fp32), PATCH (default YO-L4-0035-cortex-0-L4: about half tissue), EP (?ortep=: wasm | webgpu;
 // default the backend's choice, WASM on SwiftShader), GPU=hw (hardware WebGPU; default SwiftShader), PORT, SHOT_DIR.
-// NOT RUN IN CI: the weights and references are not hosted (demo/test/slurm-only.txt); scripts/run_onnx_browser.sh runs it.
+// NOT RUN IN CI: the PyTorch references are not hosted (demo/test/slurm-only.txt); scripts/run_onnx_browser.sh runs it.
 import { chromium } from 'playwright';
 import http from 'http';
 import fs from 'fs';
@@ -20,22 +21,23 @@ import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
 import { serialize, WORKER } from '../csp.js';
 import { ORT_ONNX } from '../vendor/runtime.js';
+import { routeWeights } from '../../scripts/weights_route.mjs';
 
-const SITE = path.resolve(process.env.SITE), GOLDEN = path.resolve(process.env.GOLDEN || ''), WEIGHTS = path.resolve(process.env.WEIGHTS || '');
+const SITE = path.resolve(process.env.SITE), GOLDEN = path.resolve(process.env.GOLDEN || ''), WEIGHTS = process.env.WEIGHTS || '';
 const PORT = +(process.env.PORT || 8473), OUT = process.env.SHOT_DIR || '.';
 const PRECISION = process.env.PRECISION || 'fp32', PATCH = process.env.PATCH || 'YO-L4-0035-cortex-0-L4';
 const EP = process.env.EP || '', GPU = process.env.GPU === 'hw';
 const LIMITS = { fp32: { maxAbs: 2e-3, tissue: 0.9999 }, fp16: { maxAbs: 1e-2, tissue: 0.9995 } };   // per loaded precision, as onnx_parity_test.mjs
-for (const [k, d, f] of [['SITE', SITE, 'ng/index.html'], ['GOLDEN', GOLDEN, 'index.json'], ['WEIGHTS', WEIGHTS, 'unet3d.onnx']])
+for (const [k, d, f] of [['SITE', SITE, 'ng/index.html'], ['GOLDEN', GOLDEN, 'index.json'], ...(WEIGHTS ? [['WEIGHTS', WEIGHTS, 'unet3d.onnx']] : [])])
   if (!fs.existsSync(path.join(d, f))) throw new Error(`${k}=${d}: no ${f}`);
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css',
   '.wasm': 'application/wasm', '.py': 'text/plain' };
 const under = (root, rel) => { const f = path.resolve(root, '.' + rel); return f.startsWith(root + path.sep) && fs.existsSync(f) && fs.statSync(f).isFile() ? f : null; };
-// the site as GitHub Pages serves it (no headers of its own), with the weights where the runtime looks for them by default
-// (models/weights/, not hosted yet) and the PyTorch references under golden/ (the raw source must be same-origin)
+// the site as GitHub Pages serves it (no headers of its own), with the PyTorch references under golden/ (the raw source must
+// be same-origin); the weights come from the registry's Hugging Face URLs (or WEIGHTS, routed in the browser context)
 const srv = http.createServer((q, r) => {
   let u = decodeURIComponent(q.url.split('?')[0].split('#')[0]); if (u.endsWith('/')) u += 'index.html';
-  const f = u.startsWith('/models/weights/') ? under(WEIGHTS, u.slice(15)) : u.startsWith('/golden/') ? under(GOLDEN, u.slice(7)) : under(SITE, u);
+  const f = u.startsWith('/golden/') ? under(GOLDEN, u.slice(7)) : under(SITE, u);
   if (!f) { r.writeHead(404); return r.end(); }
   r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f));
 });
@@ -49,7 +51,9 @@ let fails = 0;
 const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + String(detail).slice(0, 600) : '')); };
 const T0 = Date.now(), el = () => `${((Date.now() - T0) / 1000).toFixed(0)} s`;
 
-const ctx = await browser.newContext({ viewport: { width: 1200, height: 800 } }), page = await ctx.newPage(), errs = [];
+const ctx = await browser.newContext({ viewport: { width: 1200, height: 800 } });
+await routeWeights(ctx, WEIGHTS);
+const page = await ctx.newPage(), errs = [];
 page.on('pageerror', (e) => errs.push(e.message.slice(0, 200)));
 let responses = [], requests = [];
 page.on('response', (r) => responses.push({ url: r.url(), sw: r.fromServiceWorker(), csp: r.headers()['content-security-policy'] || null }));
@@ -77,6 +81,7 @@ const runPatch = () => page.evaluate(async (o) => {
   for (let i = 0; i < gt.length; i++) { if (lab[i] === gt[i]) agree++; tissue += lab[i]; h = Math.imul(h ^ lab[i], 16777619) >>> 0; }
   const info = r.prep.info || {};
   return { inWorker: rt.stats().worker.requests > before, ep: info.ep, precision: info.precision, note: info.precisionNote, weights: info.weights && info.weights.sha256,
+    weightsUrl: info.weights && info.weights.url,
     tiles: r.nUsed, maxAbs: mx, tissueAgree: agree / gt.length, tissueFraction: tissue / gt.length, hash: h };
 }, { patch: PATCH, precision: PRECISION });
 
@@ -95,6 +100,8 @@ for (const visit of ['first visit', 'reload under the service worker']) {
     !res.error && res.inWorker && !!res.ep && (res.precision === PRECISION || !!res.note) && /^[0-9a-f]{64}$/.test(res.weights || ''), JSON.stringify(res));
   check(`${visit}: tissue_prob matches PyTorch (max |difference| ${res.maxAbs} <= ${L.maxAbs}) and the tissue mask agrees (${res.tissueAgree} >= ${L.tissue})`,
     !res.error && res.maxAbs <= L.maxAbs && res.tissueAgree >= L.tissue, `patch ${PATCH}, tissue ${res.tissueFraction}`);
+  check(`${visit}: the weights came from the registry's commit-pinned Hugging Face URL`,
+    /^https:\/\/huggingface\.co\/[^/]+\/[^/]+\/resolve\/[0-9a-f]{40}\//.test(res.weightsUrl || ''), res.weightsUrl);
   check(`${visit}: ONNX Runtime Web came from ${ortDir.slice(A.length - 1)} only (its module by URL, no blob: module)`,
     ortReq.includes(ortDir + 'ort.webgpu.bundle.min.mjs') && ortReq.every((u) => u.startsWith(ortDir)),
     ortReq.map((u) => u.replace(A, '/')).join(' '));

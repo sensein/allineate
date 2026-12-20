@@ -4,8 +4,9 @@
 // 16-voxel halos (128 x 128 read) on a 17-plane slab (9 planes + 4 context planes on each side, padded to 20 for the
 // network). A tile's time is reading + normalization + the network + readback + transfer to the page; decoding (on the
 // page) is included in the run's wall time. Data: the runtime's synthetic pyramid (the network's cost does not depend on
-// the content). Weights: WEIGHTS (unet3d.onnx, unet3d.fp16.onnx).
-//   WEIGHTS=<dir> PW_DIR=<dir with node_modules/playwright> node scripts/bench_onnx.mjs [hw|swiftshader|none] [OUT.json]
+// the content). Weights: the registry's pinned Hugging Face URLs, or WEIGHTS (a directory with the same files, answered
+// locally by weights_route.mjs; the backend checks size and sha256 either way).
+//   [WEIGHTS=<dir>] PW_DIR=<dir with node_modules/playwright> node scripts/bench_onnx.mjs [hw|swiftshader|none] [OUT.json]
 //     [--eps auto,wasm] [--precisions fp32,fp16] [--tiles K] [--threads N] [--isolate] [--model unet3d_tissue|unet3d_nuclei]
 // --eps        execution providers: auto (the backend's choice), webgpu, wasm (forced)
 // --tiles K    K x K tiles per timed run (default 3), after a warm-up run of one tile (session creation, shader compilation)
@@ -19,11 +20,12 @@ import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { benchRecord, hardwareOf } from './bench_record.mjs';
+import { routeWeights } from './weights_route.mjs';
 import { ORT_ONNX } from '../demo/vendor/runtime.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SITE = path.resolve(process.env.SITE || path.join(ROOT, 'demo'));
-const WEIGHTS = path.resolve(process.env.WEIGHTS || '');
+const WEIGHTS = process.env.WEIGHTS || '';
 const { chromium } = await import(path.join(process.env.PW_DIR || ROOT, 'node_modules/playwright/index.mjs'));
 const argv = process.argv.slice(2);
 const flag = (n, d) => {
@@ -42,7 +44,7 @@ const opts = {
   isolate: argv.includes('--isolate'),
   model: flag('--model', 'unet3d_tissue'),
 };
-if (!fs.existsSync(path.join(WEIGHTS, 'unet3d.onnx'))) throw new Error(`WEIGHTS=${WEIGHTS}: no unet3d.onnx`);
+if (WEIGHTS && !fs.existsSync(path.join(WEIGHTS, 'unet3d.onnx'))) throw new Error(`WEIGHTS=${WEIGHTS}: no unet3d.onnx`);
 const PIN = ORT_ONNX;                                                              // the build the site vendors (demo/vendor/runtime.js)
 const ortDir = path.join(ROOT, 'node_modules/onnxruntime-web/dist');
 const ortPrefix = `/vendor/onnxruntime-web/${PIN.version}/`;
@@ -55,7 +57,6 @@ const srv = http.createServer((q, r) => {
   const u = decodeURIComponent(q.url.split('?')[0]);
   let f;
   if (u === '/test/blank.html') f = path.join(ROOT, 'demo/test/blank.html');
-  else if (u.startsWith('/weights/')) f = under(WEIGHTS, u.slice(8));
   else f = under(SITE, u) ?? (u.startsWith(ortPrefix) ? under(ortDir, '/' + u.slice(ortPrefix.length)) : null);
   if (!f) {
     r.writeHead(404);
@@ -76,9 +77,13 @@ if (mode !== 'none') {
 }
 const browser = await chromium.launch({ args, headless: true });
 const res = { configs: [] };
+// which weights ran: the registry's files (the backend refuses any other bytes)
+const registry = JSON.parse(fs.readFileSync(path.join(SITE, 'models/registry.json'), 'utf8'));
+res.weights = registry.models.find((m) => m.id === opts.model).files.map(({ url, precision, bytes, sha256 }) => ({ url, precision, bytes, sha256 }));
 const date = new Date().toISOString();
 for (const ep of opts.eps) {
   const page = await browser.newPage();
+  await routeWeights(page.context(), WEIGHTS);
   page.on('console', (m) => console.log('[page]', m.text().slice(0, 300)));
   page.on('pageerror', (e) => console.log('[pageerror]', e.message));
   await page.goto(`http://127.0.0.1:${port}/test/blank.html`);
@@ -87,7 +92,7 @@ for (const ep of opts.eps) {
       const R = await import('/runtime.js');
       const reg = await (await fetch('/models/registry.json')).json();
       const here = (p) => new URL(p, location.href).href;
-      const onnx = { weightsBase: here('/weights/'), ...(o.ep === 'auto' ? {} : { ep: o.ep }), ...(o.threads ? { threads: o.threads } : {}) };
+      const onnx = { ...(o.ep === 'auto' ? {} : { ep: o.ep }), ...(o.threads ? { threads: o.threads } : {}) };
       const rt = new R.SegRuntime({ registry: reg, workerUrl: '/runtime-worker.js', modelsBase: here('/models/'), cacheBytes: 0, onnx });
       const device = await rt.init();
       let adapter = null;

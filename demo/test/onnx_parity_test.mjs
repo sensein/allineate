@@ -9,16 +9,17 @@
 //   mask (agreement) and the nuclei instances (count, foreground agreement, objects matched at IoU >= 0.5, identical ids);
 // - decoder: the runtime's instance decoder on PyTorch's own outputs must give hwseg's instances exactly.
 // The raw patches come from GOLDEN through the runtime's raw float32 source (same origin), normalized with the patch's
-// acquisition reference as in training; weights from WEIGHTS (sha256-checked by the backend).
-// Env: GOLDEN=<dir with index.json>, WEIGHTS=<dir with unet3d.onnx, unet3d.fp16.onnx>, SITE=<assembled site> (default:
+// acquisition reference as in training; weights from the registry's pinned Hugging Face URLs, or from WEIGHTS when set
+// (scripts/weights_route.mjs answers the downloads from local copies; the backend checks size and sha256 either way).
+// Env: GOLDEN=<dir with index.json>, WEIGHTS=<dir with unet3d.onnx, unet3d.fp16.onnx> (optional), SITE=<assembled site> (default:
 // demo/, with ONNX Runtime Web from node_modules), GPU=hw|swiftshader|none, EPS=auto,wasm (auto: the backend's own choice;
 // webgpu / wasm: forced), PRECISIONS=fp32,fp16, ISOLATE=1 (cross-origin isolation: WASM threads), PATCHES=<names>,
 // OUT=<results JSON>, PORT. Thresholds: see LIMITS. Runs on Slurm: jobs in docs/dev/ONNX-BROWSER.md.
-// NOT RUN IN CI: it needs the weights and the PyTorch references, and the weights are not hosted (where to host them is a
-// maintainer decision). It is listed as manual in demo/test/slurm-only.txt; CI runs only onnx.test.ts, a tiny synthetic
+// NOT RUN IN CI: it needs the PyTorch references (tens of MB from scripts/onnx_parity_golden.py and the run's checkpoint,
+// neither hosted). It is listed as manual in demo/test/slurm-only.txt; CI runs only onnx.test.ts, a tiny synthetic
 // network, which checks the runtime's plumbing but not agreement with PyTorch. Run it by hand (npm ci, Playwright's Chromium):
-//   PYTHONPATH=<checkout with hwseg.train>/src python scripts/onnx_parity_golden.py <runs>/unet3d-a100pre <golden dir>
-//   GOLDEN=<golden dir> WEIGHTS=<runs>/unet3d-a100pre/onnx node demo/test/onnx_parity_test.mjs
+//   PYTHONPATH=<checkout with hwseg.train>/src python scripts/onnx_parity_golden.py <runs>/unet3d-inlog <golden dir>
+//   GOLDEN=<golden dir> WEIGHTS=<dir with the Hub files> node demo/test/onnx_parity_test.mjs
 // or on Slurm with scripts/run_onnx_browser.sh (hardware WebGPU and CPU nodes; docs/dev/ONNX-BROWSER.md).
 import { chromium } from 'playwright';
 import http from 'http';
@@ -27,13 +28,14 @@ import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { benchRecord, hardwareOf } from '../../scripts/bench_record.mjs';
+import { routeWeights } from '../../scripts/weights_route.mjs';
 import { ORT_ONNX } from '../vendor/runtime.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '../..');
 const SITE = path.resolve(process.env.SITE || path.join(REPO, 'demo'));
 const GOLDEN = path.resolve(process.env.GOLDEN || '');
-const WEIGHTS = path.resolve(process.env.WEIGHTS || '');
+const WEIGHTS = process.env.WEIGHTS || '';
 const GPU = process.env.GPU || 'swiftshader';
 const EPS = (process.env.EPS || 'auto,wasm').split(',');
 const PRECISIONS = (process.env.PRECISIONS || 'fp32,fp16').split(',');
@@ -42,7 +44,8 @@ const PORT = +(process.env.PORT || 8467);
 const OUT = process.env.OUT || null;
 const PIN = ORT_ONNX;                                                              // the build the site vendors (demo/vendor/runtime.js)
 // pass limits (per precision): float outputs, thresholded masks, nuclei instances
-// (measured 2026-12-17, docs/dev/ONNX-BROWSER.md: fp32 at most 1.1e-3 on WASM and 1.4e-5 on WebGPU, fp16 3.1e-3)
+// (measured 2026-12-20 on the unet3d-inlog files, docs/dev/ONNX-BROWSER.md: fp32 at most 1.3e-3 on WASM and 5.8e-6 on WebGPU,
+// fp16 3.0e-3; fp32 agreement at 0.5 down to 0.99993 on WASM, close to its limit)
 const LIMITS = {
   fp32: { maxAbs: 2e-3, agree: 0.9999, tissue: 0.9999, matched: 0.99, count: 0.02 },
   fp16: { maxAbs: 1e-2, agree: 0.9995, tissue: 0.9995, matched: 0.98, count: 0.03 },
@@ -61,7 +64,6 @@ const srv = http.createServer((q, r) => {
   let f = null;
   if (u === '/test/blank.html') f = path.join(HERE, 'blank.html');
   else if (u.startsWith('/golden/')) f = under(GOLDEN, u.slice(7));
-  else if (u.startsWith('/weights/')) f = under(WEIGHTS, u.slice(8));
   else f = under(SITE, u) ?? (u.startsWith(ortPrefix) ? under(ortDir, '/' + u.slice(ortPrefix.length)) : null);
   if (!f) {
     r.writeHead(404);
@@ -87,11 +89,15 @@ const check = (name, ok, detail = '') => {
 };
 const date = new Date().toISOString();
 const results = { isolate: ISOLATE, limits: LIMITS, configs: [] };
+// which weights ran: the registry's files (the backend refuses any other bytes)
+const registry = JSON.parse(fs.readFileSync(path.join(SITE, 'models/registry.json'), 'utf8'));
+results.weights = registry.models.find((m) => m.id === 'unet3d_tissue').files.map(({ url, precision, bytes, sha256 }) => ({ url, precision, bytes, sha256 }));
 const patchFilter = process.env.PATCHES ? process.env.PATCHES.split(',') : null;
 let decoderDone = false;
 
 for (const ep of EPS) {
   const page = await browser.newPage();
+  await routeWeights(page.context(), WEIGHTS);
   page.on('console', (m) => console.log('[page]', m.text().slice(0, 300)));
   page.on('pageerror', (e) => console.log('[pageerror]', e.message));
   await page.goto(`http://127.0.0.1:${PORT}/test/blank.html`);
@@ -115,7 +121,7 @@ for (const ep of EPS) {
         workerUrl: '/runtime-worker.js',
         modelsBase: here('/models/'),
         cacheBytes: 0,
-        onnx: { weightsBase: here('/weights/'), ...(o.ep === 'auto' ? {} : { ep: o.ep }) },
+        onnx: o.ep === 'auto' ? {} : { ep: o.ep },
       });
       const device = await rt.init();
       let adapter = null;

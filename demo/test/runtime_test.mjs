@@ -19,13 +19,15 @@
 // - everything runs under the site's own Content Security Policy (#71): no violation in a page or in the runtime's worker.
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT, GPU=hw (hardware WebGPU; default SwiftShader), PARTS=registry,cancel,continuous,coverage,replay,kinds(,onnx),
 // COVER=<model>@<um per px>,... (default hier_regions@24,hier_vessels@1.2), DEPTH (planes of the coverage runs, default 1: SwiftShader
-// is slow), CANCEL_MS (default 500), REPLAY_VIEW=<width>x<height> (default 480x320).
+// is slow), CANCEL_MS (default 500), REPLAY_VIEW=<width>x<height> (default 480x320), WEIGHTS (PARTS=onnx: a directory with the
+// registry's Hugging Face files, answered locally by scripts/weights_route.mjs; without it they are downloaded from the Hub).
 import { chromium } from 'playwright';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
 import { ngState } from '../ng-state.js';
 import { watchCsp } from './csp_watch.mjs';
+import { routeWeights } from '../../scripts/weights_route.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8451);
 const PARTS = (process.env.PARTS || 'registry,cancel,continuous,coverage,replay,kinds').split(','), CANCEL_MS = +(process.env.CANCEL_MS || 500);
@@ -54,6 +56,7 @@ const args = ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulka
 const browser = await chromium.launch({ headless: true, args });
 const csp = watchCsp(browser);                                            // the site runs under its own policy (issue #71)
 const ctx = await browser.newContext({ viewport: { width: 1100, height: 700 } });
+if (PARTS.includes('onnx')) await routeWeights(ctx, process.env.WEIGHTS);
 let fails = 0;
 const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -334,8 +337,8 @@ if (PARTS.includes('kinds')) {
   }
 }
 
-// ---- 5. exported networks (backend 'onnx', issue #15) through the hook: only with their weights under models/weights/ on the
-// site (they are not hosted; PARTS=onnx), on WebGPU or WASM as the backend chooses
+// ---- 5. exported networks (backend 'onnx', issue #15) through the hook, with their weights from the registry's Hugging Face
+// URLs or WEIGHTS (PARTS=onnx; not in CI's default PARTS), on WebGPU or WASM as the backend chooses
 if (PARTS.includes('onnx')) {
   const NETS = [
     { model: 'unet3d_tissue', p: 4, ok: (s) => /^segmentation: tissue mask/.test(s.status) && s.last.covers },

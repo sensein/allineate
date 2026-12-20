@@ -613,7 +613,7 @@ var OnnxBackend = class {
     const failed = [];
     for (const ep of order) {
       try {
-        const opts = { executionProviders: [ep], graphOptimizationLevel: "all", ...this.host.sessionOptions };
+        const opts = { executionProviders: [ep], graphOptimizationLevel: "all", logSeverityLevel: 3, ...this.host.sessionOptions };
         const session = await ort.InferenceSession.create(bytes, opts);
         say(`${job.model}: ONNX Runtime ${ort.env.versions?.web ?? ""} on ${ep} (${eff.precision})`);
         return {

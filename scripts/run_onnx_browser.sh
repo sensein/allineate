@@ -1,8 +1,9 @@
 #!/bin/bash
 # Browser parity and benchmarks of the 'onnx' backend (issue #15) on a Slurm node, never on a login node:
-#   sbatch -p mit_normal_gpu --gres=gpu:l40s:1 -t 60 -c 8 --mem 32G scripts/run_onnx_browser.sh hw OUT_DIR           # hardware WebGPU
-#   sbatch -p mit_normal -t 60 -c 8 --mem 32G scripts/run_onnx_browser.sh swiftshader OUT_DIR                        # CPU node: WASM
-# Needs GOLDEN (the output of scripts/onnx_parity_golden.py), WEIGHTS (a directory with unet3d.onnx and unet3d.fp16.onnx),
+#   sbatch -p <gpu partition> --gres=gpu:l40s:1 -t 60 -c 8 --mem 32G scripts/run_onnx_browser.sh hw OUT_DIR       # hardware WebGPU
+#   sbatch -p <cpu partition> -t 60 -c 8 --mem 32G scripts/run_onnx_browser.sh swiftshader OUT_DIR                # CPU node: WASM
+# Needs GOLDEN (the output of scripts/onnx_parity_golden.py); WEIGHTS (a directory with the registry's unet3d.onnx and
+# unet3d.fp16.onnx from Hugging Face) answers the weight downloads locally when set (scripts/weights_route.mjs);
 # npm ci in this checkout (Playwright, ONNX Runtime Web) and PLAYWRIGHT_BROWSERS_PATH. Writes OUT_DIR/onnx_parity_<mode>.json
 # and OUT_DIR/onnx_bench_<mode>*.json (docs/dev/ONNX-BROWSER.md). With SITE (an assembled site: bash scripts/assemble_pages.sh
 # <dir>) it also runs demo/test/onnx_csp_test.mjs: unet3d_tissue in the page's runtime worker under the site's policy.
@@ -12,8 +13,9 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 [ -f "$ROOT/scripts/bench_onnx.mjs" ] || ROOT=${SLURM_SUBMIT_DIR:-$ROOT}
 cd "$ROOT"
 MODE=${1:?hw or swiftshader}; OUT=${2:?output directory}; mkdir -p "$OUT"
-: "${GOLDEN:?set GOLDEN}" "${WEIGHTS:?set WEIGHTS}"
-GPU_NAME=$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -1 || true); export GPU_NAME
+: "${GOLDEN:?set GOLDEN}"
+# nvidia-smi prints "No devices were found" on stdout on a node without a GPU: keep the name only when it succeeds
+GPU_NAME=$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null) && GPU_NAME=$(head -1 <<<"$GPU_NAME") || GPU_NAME=""; export GPU_NAME
 echo "gpu ${GPU_NAME:-none}"
 rc=0
 if [ "$MODE" = hw ]; then EPS=auto,wasm; else EPS=auto; fi
