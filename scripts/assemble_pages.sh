@@ -9,6 +9,7 @@ mkdir -p "$OUT" && cp -r "$ROOT/demo/." "$OUT/" && rm -rf "$OUT/test" && touch "
 node "$ROOT/scripts/vendor_runtime.mjs" "$OUT"
 if [ -d "$NG" ]; then
   mkdir -p "$OUT/ng" && rsync -a --exclude='*.map' "$NG/" "$OUT/ng/"
+  node "$ROOT/scripts/check_ng_eval.mjs" --quiet "$OUT/ng"   # fails if a chunk makes code from strings (#94)
   python3 - "$OUT/ng/index.html" <<'PY'
 import sys
 p = sys.argv[1]; s = open(p).read()

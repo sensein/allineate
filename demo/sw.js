@@ -28,7 +28,7 @@ var NG = {
 };
 var WORKER = {
   "default-src": ["'none'"],
-  "script-src": ["'self'", "'unsafe-eval'", "'wasm-unsafe-eval'"],
+  "script-src": ["'self'", "'wasm-unsafe-eval'"],
   "connect-src": ["'self'", DATA, ...WEIGHTS],
   "worker-src": ["'self'", "blob:"],
   ...LOCKED

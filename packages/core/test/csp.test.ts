@@ -33,12 +33,13 @@ describe('the policies', () => {
       for (const d of ['base-uri', 'form-action', 'object-src']) expect(p[d], `${name} ${d}`).toEqual(["'none'"]);
     }
   });
-  it("run scripts of this site only: no CDN, no inline script, no 'unsafe-eval' in either document (the runtimes are served by the site, #70)", () => {
+  it("run scripts of this site only: no CDN, no inline script, no 'unsafe-eval' in either document or the workers (#70, #94)", () => {
     expect(SHELL['script-src']).toEqual(["'self'"]);
     expect(NG['script-src']).toEqual(["'self'", "'wasm-unsafe-eval'"]);
-    expect(serialize(SHELL) + serialize(NG)).not.toContain("'unsafe-eval'");
-    // only Neuroglancer's workers, which generate code with Function() (see WORKER in csp.ts)
-    expect(WORKER['script-src']).toEqual(["'self'", "'unsafe-eval'", "'wasm-unsafe-eval'"]);
+    // Neuroglancer's workers too, now that its build makes no code from strings (scripts/neuroglancer/no-eval.patch)
+    expect(WORKER['script-src']).toEqual(["'self'", "'wasm-unsafe-eval'"]);
+    expect(serialize(SHELL) + serialize(NG) + serialize(WORKER)).not.toContain("'unsafe-eval'");
+    expect(workerHeaders()['Content-Security-Policy']).not.toContain("'unsafe-eval'");
     for (const [name, p] of Object.entries(POLICIES)) {
       const all = serialize(p);
       expect(all, name).not.toMatch(/jsdelivr|unpkg|cdnjs|\bhttp:|'strict-dynamic'/);
