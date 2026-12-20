@@ -1,6 +1,7 @@
 """The #158 experiment on ORCD: frozen U-Net features, then the probe, the CNN and the scale-rule baseline, each with
-nested group-wise threshold selection, scored on the CV pool (out-of-fold), the bank's held-out splits (weak labels
-and head pseudo-labels: consistency) and the synthetic test views (truth: accuracy).
+nested group-wise threshold selection per domain (bank cutoffs on bank items, synthetic cutoffs on synthetic items),
+scored on the CV pool (out-of-fold), the bank's held-out splits (weak labels and head pseudo-labels: consistency) and
+the synthetic test views (truth: accuracy).
 
 Pool: bank train views (groups: acquisitions, since the train split has only two donors) and synthetic train views
 (groups: specimens of 40 seeds). The held-out donor, the held-out slab and the synthetic test seeds are never used
@@ -22,6 +23,12 @@ from . import manifest as MF
 from . import models as MO
 
 EXTERNAL = ("heldout_subject", "heldout_slab", "synth_test")
+POOL_SPLITS = ("train", "synth_train")   # the only splits any fit or cutoff sees; EXTERNAL stays held out
+
+
+def pool_indices(split):
+    """Indices of the training pool (bank train views and synthetic train views); never a held-out split."""
+    return np.flatnonzero(np.isin(np.asarray(split), POOL_SPLITS))
 
 
 def log(*a):
@@ -97,7 +104,7 @@ def load_all(cache_dir):
 
 def method_fit(name, d, ext_idx, device, seed=0, epochs=15):
     """fit_predict(train_idx) -> {"pool": probs for every item of the pool, "<split>": probs for each external set}."""
-    pool = np.flatnonzero(np.isin(d["split"], ["train", "synth_train"]))
+    pool = pool_indices(d["split"])
 
     def fit_predict(tr):
         g = pool[tr]
@@ -127,23 +134,38 @@ def run_method(name, d, device, out_dir, seed=0, epochs=15):
     ext_idx = {s: np.flatnonzero(d["split"] == s) for s in EXTERNAL}
     pool, fp = method_fit(name, d, ext_idx, device, seed, epochs)
     cache = EV.PredCache(fp)
-    sel, oof = EV.nested_thresholds(cache, d["Y"][pool], d["group"][pool], seed=seed)
-    final_cut = {k: float(sel[k].get("final_choice", 0.5)) for k in LB.IDS}
+    # cutoffs per domain (shared folds and fits): bank cutoffs are chosen on bank items only and used for every bank
+    # report; synthetic cutoffs on synthetic items only, for every synthetic report. The deployed cutoffs (ONNX
+    # metadata) are the synthetic ones: chosen against truth, for every label (bank cutoffs are tuned to weak labels,
+    # and the bank has no positives for five labels).
+    src_pool = d["source"][pool]
+    sel, oof = EV.nested_thresholds(cache, d["Y"][pool], d["group"][pool], seed=seed, domains=src_pool)
+    cut_by = {src: {k: float(sel[src][k]["final_choice"]) if sel[src][k].get("status") == "ok" else None
+                    for k in LB.IDS} for src in ("bank", "synthetic")}
+    final_cut = {k: cut_by["synthetic"][k] if cut_by["synthetic"][k] is not None else 0.5 for k in LB.IDS}
+    bank_cut = {k: v if v is not None else 0.5 for k, v in cut_by["bank"].items()}
+    synth_cut = {k: v if v is not None else 0.5 for k, v in cut_by["synthetic"].items()}
     final = cache.get(np.arange(len(pool)))
-    # out-of-fold predictions of the pool with each fold's own cutoffs
+    # out-of-fold predictions of the pool with each fold's own cutoffs (of the item's own domain)
     oof_p = np.zeros((len(pool), len(LB.IDS)), np.float32)
     oof_pred = np.zeros_like(oof_p)
     for f, (te, p, cut) in oof.items():
         oof_p[te] = p
-        oof_pred[te] = p >= np.array([cut[k] for k in LB.IDS])[None]
+        thr = np.array([[cut[src][k] for k in LB.IDS] for src in src_pool[te]])
+        oof_pred[te] = p >= thr
     res = dict(method=name, objective=EV.OBJECTIVE.__dict__, thresholds=final_cut,
-               selection={k: dict(frequency=sel[k].get("selection_frequency"),
-                                  held_out_objective=sel[k].get("held_out_objective"),
-                                  status=sel[k].get("status")) for k in LB.IDS},
+               thresholds_by_domain=cut_by,
+               threshold_rule="nested CV per domain on shared folds: bank reports use bank cutoffs, synthetic "
+                              "reports synthetic cutoffs; 'thresholds' (deployed, ONNX) = synthetic; a domain "
+                              "without both classes for a label has no cutoff there (null; its reports use 0.5)",
+               selection={src: {k: dict(frequency=sel[src][k].get("selection_frequency"),
+                                        held_out_objective=sel[src][k].get("held_out_objective"),
+                                        status=sel[src][k].get("status")) for k in LB.IDS}
+                          for src in ("bank", "synthetic")},
                fits=len(cache.store), seconds=None)
     rep = {}
     for src in ("bank", "synthetic"):
-        m = d["source"][pool] == src
+        m = src_pool == src
         # out-of-fold: the fold's own cutoff is already applied, so score the binary predictions at 0.5 and keep
         # PR-AUC from the probabilities
         rep[f"cv_{src}"] = {}
@@ -154,25 +176,26 @@ def run_method(name, d, device, out_dir, seed=0, epochs=15):
             rp = EV.label_report(yk, oof_p[m, j], 0.5, None, unit, kind, n_boot=0)  # PR-AUC from the probabilities
             for key in ("pr_auc", "pr_auc_floor", "pr_auc_lift"):
                 r[key] = rp.get(key)
-            r["threshold"] = "per fold (nested)"
+            r["threshold"] = f"per fold (nested, {src} items)"
             rep[f"cv_{src}"][k] = r
     for s in ("heldout_subject", "heldout_slab"):
         ix = ext_idx[s]
-        rep[f"{s}_weak"] = report_set(d["Y"][ix], final[s], final_cut, d["group"][ix], "acquisition", "pseudo")
+        rep[f"{s}_weak"] = report_set(d["Y"][ix], final[s], bank_cut, d["group"][ix], "acquisition", "pseudo")
         bank_pos = {i: n for n, i in enumerate(np.flatnonzero(d["source"] == "bank"))}
         ps = d["pseudo"][[bank_pos[i] for i in ix]]
-        rep[f"{s}_heads"] = report_set(ps, final[s], final_cut, d["group"][ix], "acquisition", "pseudo")
+        rep[f"{s}_heads"] = report_set(ps, final[s], bank_cut, d["group"][ix], "acquisition", "pseudo")
     ix = ext_idx["synth_test"]
-    rep["synth_test"] = report_set(d["Y"][ix], final["synth_test"], final_cut, d["group"][ix], "specimen",
+    rep["synth_test"] = report_set(d["Y"][ix], final["synth_test"], synth_cut, d["group"][ix], "specimen",
                                    "synthetic")
     # content only: the same views restricted, per label, to those whose scale rule passes (there the label depends on
     # what is in view, and the scale rule alone cannot tell)
     ok = np.array([[LB.scale_visible(lab, p, f) for lab in LB.LABELS] for p, f in zip(d["um_per_px"], d["fov"])])
-    for sub, ix, src, unit in (("synth_test_scale_ok", ext_idx["synth_test"], "synthetic", "specimen"),
-                                ("heldout_subject_weak_scale_ok", ext_idx["heldout_subject"], "pseudo", "acquisition"),
-                                ("heldout_slab_weak_scale_ok", ext_idx["heldout_slab"], "pseudo", "acquisition")):
+    for sub, ix, src, unit, cut in (
+            ("synth_test_scale_ok", ext_idx["synth_test"], "synthetic", "specimen", synth_cut),
+            ("heldout_subject_weak_scale_ok", ext_idx["heldout_subject"], "pseudo", "acquisition", bank_cut),
+            ("heldout_slab_weak_scale_ok", ext_idx["heldout_slab"], "pseudo", "acquisition", bank_cut)):
         Yk = np.where(ok[ix], d["Y"][ix], np.nan)
-        rep[sub] = report_set(Yk, final[sub.split("_weak")[0].replace("_scale_ok", "")], final_cut,
+        rep[sub] = report_set(Yk, final[sub.split("_weak")[0].replace("_scale_ok", "")], cut,
                                d["group"][ix], unit, src)
     res["reports"] = rep
     res["seconds"] = round(time.time() - t0, 1)
@@ -184,5 +207,5 @@ def run_method(name, d, device, out_dir, seed=0, epochs=15):
 
 
 def train_final_cnn(d, device, epochs=15, seed=0):
-    pool = np.flatnonzero(np.isin(d["split"], ["train", "synth_train"]))
+    pool = pool_indices(d["split"])
     return MO.train_cnn(d["X"][pool], d["logp"][pool], d["Y"][pool], device, epochs=epochs, seed=seed, log=log)

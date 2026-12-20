@@ -1,6 +1,6 @@
 // Field-of-view visibility line (issue #158): scale rules from demo/models/fov_labels.json, content from the last model run.
 import fs from 'node:fs';
-import { contentFromRun, scaleVisible, viewScale, visibleLabels, visibleText, type FovRules } from '@legacy/visible.js';
+import { contentFromRun, runMatchesView, scaleVisible, viewScale, visibleLabels, visibleText, type FovRules } from '@legacy/visible.js';
 import { describe, expect, it } from 'vitest';
 
 const rules = JSON.parse(fs.readFileSync(new URL('../../../demo/models/fov_labels.json', import.meta.url), 'utf8')) as FovRules;
@@ -66,14 +66,54 @@ describe('content from a model run', () => {
     expect(ids(2.4, 300, contentFromRun({ n: 0, model: 'hier_cells', level: 0 }))).toEqual(['vessels']);
     expect(contentFromRun(null)).toBeNull();
   });
+  it('names the labels the run checked and the ones by scale only', () => {
+    const hreg = contentFromRun({ hregions: true, level: 3, counts: [0, 100, 100, 100, 100, 100, 100, 400, 0] });
+    const res = visibleLabels(rules, { umPerPx: 20, fovUm: 2560, content: hreg });
+    expect(res.checked).toEqual(['cerebral cortex', 'white matter']);
+    expect(res.scaleOnly).toEqual(['layer of neocortex', 'blood vessel']);
+    expect(visibleText(res)).toBe(
+      'cerebral cortex, white matter, layer of neocortex, blood vessel ' +
+        '(cerebral cortex, white matter checked by the last run; layer of neocortex, blood vessel by scale only)',
+    );
+    const cells = visibleLabels(rules, { umPerPx: 2.4, fovUm: 300, content: contentFromRun({ n: 12, model: 'hier_cells', level: 0 }) });
+    expect(visibleText(cells)).toBe('cell, blood vessel (cell checked by the last run; blood vessel by scale only)');
+    expect(contentFromRun({ regions: true, tissuePct: 50, wmPct: 10, level: 2 })!.checked).toEqual(['background', 'white_matter']);
+  });
   it('writes the line with its basis', () => {
     expect(visibleText(visibleLabels(rules, { umPerPx: 20, fovUm: 2560 }))).toBe(
       'cerebral cortex, white matter, layer of neocortex, blood vessel (by scale only; run a model to check the content)',
     );
-    expect(visibleText({ labels: [], basis: 'scale+model' })).toBe('nothing at this scale (by scale and the last model run)');
+    expect(visibleText(visibleLabels(rules, { umPerPx: 20, fovUm: 2560, stale: true }))).toBe(
+      'cerebral cortex, white matter, layer of neocortex, blood vessel (by scale only; the last model run was on another view)',
+    );
+    expect(visibleText({ labels: [], basis: 'scale+model' })).toBe('nothing at this scale (checked by the last run)');
     expect(visibleText(visibleLabels(rules, { umPerPx: 185, fovUm: 20000 }))).toBe(
       'cerebral cortex, white matter (by scale only; run a model to check the content; brain regions not checked)',
     );
+  });
+});
+
+describe('runMatchesView', () => {
+  const last = {
+    hregions: true,
+    level: 2,
+    umPerPx: 10,
+    fovG: [
+      [1000, 2000],
+      [500, 1500],
+    ],
+    zG: 40,
+    counts: [1, 1, 0, 0, 0, 0, 0, 0, 0],
+  };
+  const view = (umPerPx: number, x: number, y: number, z: number) => ({ umPerPx, fovUm: 1000, center: { x, y, z } });
+  it('uses a run only on its own level, place and plane', () => {
+    expect(runMatchesView(last, view(10, 1500, 1000, 41.5))).toBe(true);
+    expect(runMatchesView(last, view(12, 1500, 1000, 41.5))).toBe(true);
+    expect(runMatchesView(last, view(20, 1500, 1000, 41.5))).toBe(false);
+    expect(runMatchesView(last, view(10, 2500, 1000, 41.5))).toBe(false);
+    expect(runMatchesView(last, view(10, 1500, 1000, 60))).toBe(false);
+    expect(runMatchesView({ hregions: true, level: 2, counts: [] }, view(10, 1500, 1000, 41.5))).toBe(false);
+    expect(runMatchesView(null, view(10, 1500, 1000, 41.5))).toBe(false);
   });
 });
 
@@ -82,6 +122,12 @@ describe('viewScale', () => {
     const v = viewScale({ dimensions: { x: [2.5e-6, 'm'] }, crossSectionScale: 4 }, { width: 800, height: 600 })!;
     expect(v.umPerPx).toBeCloseTo(10, 9);
     expect(v.fovUm).toBeCloseTo(6000, 6);
+    expect(v.center).toBeNull();
+    const w = viewScale(
+      { dimensions: { x: [2.5e-6, 'm'], y: [2.5e-6, 'm'], z: [5e-6, 'm'] }, crossSectionScale: 4, position: [10, 20, 30] },
+      { width: 800, height: 600 },
+    )!;
+    expect(w.center).toEqual({ x: 10, y: 20, z: 30 });
     expect(viewScale({}, { width: 800, height: 600 })).toBeNull();
   });
 });

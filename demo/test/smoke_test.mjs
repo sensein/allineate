@@ -76,8 +76,8 @@ await step('stable model hier_regions runs on a small view', async () => {
   const ok = !!msg && /hierarchical regions/.test(msg) && !!(last && last.hregions) && n - (c[0] || 0) > 0;   // c[0]: background voxels
   return [ok && (await ngLayers()).some((l) => /^hwseg /.test(l)), String(msg).slice(0, 160)];
 });
-await page.waitForFunction(() => { const dt = [...document.querySelectorAll('#info dt')].find((d) => d.textContent === 'Visible'); return dt && /last model run/.test(dt.nextElementSibling.textContent); }, null, { timeout: 15000 }).catch(() => {});
-const vis1 = await visibleLine(); check('the Visible line uses the model run (issue #158)', /by scale and the last model run/.test(vis1), vis1.slice(0, 160));
+await page.waitForFunction(() => { const dt = [...document.querySelectorAll('#info dt')].find((d) => d.textContent === 'Visible'); return dt && /\((?!by scale only;)[^()]*\)$/.test(dt.nextElementSibling.textContent); }, null, { timeout: 15000 }).catch(() => {});
+const vis1 = await visibleLine(); check('the Visible line uses the model run on this view and says what it checked (issue #158)', /\((?!by scale only;)[^()]*(checked by the last run|by scale only)[^()]*\)$/.test(vis1), vis1.slice(0, 160));
 const adapter = await page.evaluate(async () => {   // which WebGPU adapter the page got (SwiftShader reports architecture "swiftshader")
   const a = navigator.gpu && (await navigator.gpu.requestAdapter()), i = (a && a.info) || {};
   return a ? { vendor: i.vendor || '', architecture: i.architecture || '', description: i.description || '', fallback: !!a.isFallbackAdapter } : null;

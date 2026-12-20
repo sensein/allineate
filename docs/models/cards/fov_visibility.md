@@ -11,7 +11,7 @@ concept, not a release: the weights are not published and the viewer does not ru
 | architecture | `hwseg.fov.models.FovCNN`: 5 stride-2 stages (16, 32, 64, 96, 128 channels, BatchNorm, GELU), FiLM from the pixel size after each stage, mean and max pooling plus the pixel-size embedding, linear head | logistic regression or one hidden layer of 256 on frozen features of the #12 U-Net body (`unet3d-inlog`, step 3000): mean and standard deviation of each encoder stage (992) and log2 voxel size (3) |
 | parameters | 0.50 M | 11 k (linear), 258 k (MLP); the frozen U-Net has 5.6 M |
 | input | `x` (1, 1, 128, 128): a 128 x 128 view, log(I + 1) normalized by its p01 / p99 (`(x - p01) / max(p99 - p01, 0.5)`, clipped to [-1, 2]); `logp` (1, 1): `(log10(um per pixel) - 1.0) / 1.2` | the 16 x 128 x 128 bank view in the U-Net's acquisition normalization, with its voxel size |
-| output | `visible_prob` (1, 11), label order of `hwseg.fov.labels.IDS`; cutoffs per label chosen by nested CV, stored in the ONNX metadata (`hwseg.thresholds`) | same (no ONNX) |
+| output | `visible_prob` (1, 11), label order of `hwseg.fov.labels.IDS`; cutoffs per label chosen by nested CV on synthetic items (against truth), stored in the ONNX metadata (`hwseg.thresholds`); bank cutoffs, chosen on bank items, are in the records | same (no ONNX) |
 | ONNX | opset 18, dynamo exporter, exporter debug information removed (`hwseg.train.export.strip_provenance`), parity with PyTorch checked (max abs diff and decision agreement); file and hashes in FOV-LABELS.md | - |
 
 ## Training data
@@ -37,14 +37,22 @@ intervals over acquisitions (bank: the train split has two donors) or synthetic 
 items per class. Consistency (weak labels, U-Net head pseudo-labels) and accuracy (synthetic truth) are reported
 separately; see FOV-LABELS.md. Short version:
 
-- **Synthetic truth (accuracy on phantoms)**, 4400 test views: CNN MCC 0.76-0.96 per label (balanced accuracy
-  0.91-0.98), with specimen intervals; where the scale rule passes (content decides) CNN MCC 0.65-0.90 against 0 for
-  the scale rule alone; the probe MLP is within 0.13 of the CNN on every label.
-- **Bank weak labels (consistency)**: CNN out-of-fold MCC 0.95 cortex, 0.98 white matter and laminae, 0.89 cells,
-  0.84 vessels, 0.62 background; the scale rule alone scores 1.00 on the first three (see Limits). Held-out donor and
-  slab: most labels have under 30 positives or negatives, so only per-class F1 is reported (0.80-1.00).
-- **ONNX** `fov_cnn.onnx`: 1 996 036 bytes, sha256 `9a345529e8f079a5831d7e46c389351811cc43a2a15838a32fdf5e1481fb563a`,
-  parity max abs difference 1.6e-7, decisions identical. Not uploaded.
+- **Synthetic truth, content only (the headline; accuracy on phantoms)**: on the synthetic test views where a
+  label's scale rule passes (so what is in view decides), CNN MCC 0.65 (cells) to 0.96 (background), 0.74-0.90 for the
+  structure labels, with specimen intervals; the probe MLP is within 0.06 of the CNN on most labels. On this subset the
+  scale rule predicts 1 for every view: a constant, trivial baseline (MCC 0).
+- **Whole synthetic test set** (4400 views): CNN MCC 0.77-0.96. These are inflated against the content-only numbers:
+  the synthetic truth is 0 wherever the scale rule fails, and the log voxel-size input makes those views easy
+  negatives (cells 0.79 against 0.65 content-only).
+- **Bank weak labels (consistency, not accuracy)**: CNN out-of-fold MCC 0.99 cortex and white matter, 0.98 laminae,
+  0.88 cells, 0.84 vessels, 0.65 background, with cutoffs chosen on bank items only; the scale rule alone scores 1.00
+  on the first three (see Limits). The cells and vessels weak labels come from the stain, not the view's content.
+  Held-out donor and slab: the content-only subsets have 0 negatives for cortex, white matter and laminae and 6 for
+  cells and vessels, so there is no accuracy on real anatomy; only per-class F1 is reported.
+- **Thresholds**: nested CV per domain on shared folds (bank cutoffs for bank reports, synthetic cutoffs for synthetic
+  reports and the ONNX file), so the larger synthetic set does not set the bank cutoffs.
+- **ONNX** `fov_cnn.onnx`: 1 996 037 bytes, sha256 `6ff8ce8cadf77d629222e7530b1e3131bc4a984f6b033f186d77ddb609496b0e`,
+  parity max abs difference 2.4e-7, decisions identical. Not uploaded.
 
 ## Limits
 
@@ -52,6 +60,8 @@ separately; see FOV-LABELS.md. Short version:
   because those labels are 0 exactly where the rule fails and positive only where it passes. Agreement there is
   consistency with the rule, not evidence that a model reads anatomy. The content-only rows (views where the scale
   rule passes) are the informative ones, and on real views most of them have too few negatives to summarize.
+- The cells and vessels weak labels are set by the stain (nuclear and cell-type stains, vessel stains), not by what
+  the view shows; agreement with them says a model learned the stain and the scale.
 - Synthetic accuracy is accuracy on the phantoms (ellipses with folds, procedural laminae, cells and vessels), not on
   brains.
 - The scale rules are set from feature sizes, not measured on people.

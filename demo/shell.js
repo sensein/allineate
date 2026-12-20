@@ -7,7 +7,7 @@ import { loadRegistry, menuEntries } from './registry.js';
 import { crossOriginFramed } from './csp.js';
 import { paletteLists, suggestLabels, parseOlsSearch, olsSearchUrl, olsOntologyUrl, olsVersion, pushRecent, sourceBadge, itemLabel, cleanLabels, textLabel, matchScore } from './labels.js';
 import { TRACE_TASKS, CLASS_NAMES } from './trace-ui.js';
-import { viewScale, visibleLabels, visibleText, contentFromRun } from './visible.js';
+import { viewScale, visibleLabels, visibleText, contentFromRun, runMatchesView } from './visible.js';
 
 const $ = (id) => document.getElementById(id);
 const assets = await (await fetch('assets.json')).json();
@@ -105,7 +105,9 @@ function viewScaleNow(h) {
 }
 function visibleRow(h) {
   const sc = fovRules && viewScaleNow(h);
-  return sc ? visibleText(visibleLabels(fovRules, { ...sc, content: contentFromRun(h && h.last) })) : null;
+  if (!sc) return null;
+  const last = h && h.last, here = runMatchesView(last, sc);   // a run on another level or place does not check this view
+  return visibleText(visibleLabels(fovRules, { umPerPx: sc.umPerPx, fovUm: sc.fovUm, content: here ? contentFromRun(last) : null, stale: !!last && !here }));
 }
 let lastScaleKey = '';
 
@@ -113,8 +115,8 @@ let lastScaleKey = '';
 setInterval(() => {
   const h = hook(); $('run').disabled = !(h && h.ready) || !$('model').value;
   if (!h) return;
-  if (h.ready && h !== infoHook) { infoHook = h; updateInfo(); }
-  if (h.ready && fovRules) { const sc = viewScaleNow(h), key = sc ? `${sc.umPerPx.toPrecision(3)}|${sc.fovUm.toPrecision(3)}` : ''; if (key !== lastScaleKey) { lastScaleKey = key; updateInfo(); } }   // zoom changed: refresh the Visible line                // a new viewer is ready: its window (from a link, say) joins the info rows
+  if (h.ready && h !== infoHook) { infoHook = h; updateInfo(); }                // a new viewer is ready: its window (from a link, say) joins the info rows
+  if (h.ready && fovRules) { const sc = viewScaleNow(h), c = sc && sc.center, key = sc ? `${sc.umPerPx.toPrecision(3)}|${sc.fovUm.toPrecision(3)}|${c ? [c.x, c.y, c.z].map(Math.round).join(',') : ''}` : ''; if (key !== lastScaleKey) { lastScaleKey = key; updateInfo(); } }   // zoom or pan changed: refresh the Visible line
   for (const e of h.events) if (e.n > polled) { polled = e.n; banner.log('model: ' + e.msg, /^error|request failed:/.test(e.msg) ? 'error' : 'info'); }   // numbered: the hook keeps only the last 200
   if (h.busy && !wasBusy) runTask = banner.start('infer', `${MODELS.find((m) => m.key === $('model').value)?.label || 'model'} on the current view`);
   if (!h.busy && wasBusy && runTask) { const last = h.events[h.events.length - 1]; banner.finish(runTask, !/^error/.test(last ? last.msg : ''), last ? last.msg : ''); runTask = null; updateInfo(); }

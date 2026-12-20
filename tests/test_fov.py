@@ -137,6 +137,18 @@ def test_label_report_withholds_thin_labels_and_names_the_kind():
     assert r["kind"] == "accuracy" and not r["withheld"] and r["mcc"] > 0.5 and r["ci95"]["unit"] == "specimen"
 
 
+class _Scored:
+    """A fit's pool probabilities that record which items they are scored on (to check group separation)."""
+
+    def __init__(self, probs, tr, log):
+        self.probs, self.tr, self.log = probs, np.asarray(tr), log
+
+    def __getitem__(self, key):
+        te = key[0] if isinstance(key, tuple) else key
+        self.log.append((self.tr, np.atleast_1d(np.arange(len(self.probs))[te])))
+        return self.probs[key]
+
+
 def test_nested_thresholds_choose_cutoffs_on_inner_groups_only():
     rng = np.random.default_rng(1)
     n = 240
@@ -144,16 +156,61 @@ def test_nested_thresholds_choose_cutoffs_on_inner_groups_only():
     Y = (rng.random((n, len(LB.IDS))) < 0.4).astype(np.float32)
     Y[rng.random(Y.shape) < 0.1] = np.nan
     noisy = np.clip(np.nan_to_num(Y) * 0.6 + rng.normal(0.2, 0.15, Y.shape), 0, 1)
-    seen = []
+    seen, scored = [], []
 
     def fit_predict(tr):
         seen.append(set(np.unique(g[tr])))
-        return {"pool": noisy}
+        return {"pool": _Scored(noisy, tr, scored)}
     sel, oof = EV.nested_thresholds(EV.PredCache(fit_predict), Y, g, outer_k=4, inner_k=3)
+    sel = sel["all"]
     assert all(sel[k]["status"] == "ok" and sel[k]["objective"]["metric"] == "mcc" for k in LB.IDS)
     assert all(float(sel[k]["final_choice"]) in EV.THRESHOLDS for k in LB.IDS)
     assert sorted(np.concatenate([te for te, _, _ in oof.values()]).tolist()) == list(range(n))
     assert len(seen) <= 4 * 3 + 4 + 1
+    # every score (inner folds, outer folds, out-of-fold predictions) is on groups its fit never trained on
+    assert scored and all(not set(g[tr]) & set(g[te]) for tr, te in scored)
+    # each outer fold's held-out groups are exactly its out-of-fold items' groups, and the fit that predicts them
+    # never trained on them
+    for k in LB.IDS:
+        for fold in sel[k]["folds"]:
+            held = {int(x) for x in fold["test_groups"]}
+            assert held == {int(x) for x in np.unique(g[oof[fold["fold"]][0]])}
+    assert any(not ({int(x) for x in np.unique(g[te])} & {int(x) for x in np.unique(g[tr])}) for tr, te in scored)
+
+
+def test_nested_thresholds_per_domain_score_each_domain_on_its_own_items():
+    rng = np.random.default_rng(2)
+    n = 300
+    g = np.repeat(np.arange(30), 10)
+    dom = np.where(g % 2 == 0, "bank", "synthetic")
+    Y = (rng.random((n, len(LB.IDS))) < 0.5).astype(np.float32)
+    j_bg = LB.IDS.index("background")
+    Y[dom == "bank", j_bg] = np.nan                       # a label the bank has no values for
+    Y[dom == "bank", LB.IDS.index("whole_brain")] = 0     # and one it knows only negatives of (no cutoff can be scored)
+    # bank probabilities sit low, synthetic high: pooled selection would pick one cutoff for both
+    probs = np.where((dom == "bank")[:, None], 0.05 + 0.3 * np.nan_to_num(Y), 0.6 + 0.3 * np.nan_to_num(Y))
+    probs = np.clip(probs + rng.normal(0, 0.02, probs.shape), 0, 1)
+    sel, oof = EV.nested_thresholds(EV.PredCache(lambda tr: {"pool": probs}), Y, g, outer_k=4, inner_k=3,
+                                    domains=dom)
+    assert set(sel) == {"bank", "synthetic"}
+    assert sel["bank"]["background"]["status"] == "no labels"
+    assert sel["bank"]["whole_brain"]["status"] == "no labels" and sel["synthetic"]["whole_brain"]["status"] == "ok"
+    assert float(sel["bank"]["cortex"]["final_choice"]) < 0.5 < float(sel["synthetic"]["cortex"]["final_choice"])
+    assert all(set(cut) == {"bank", "synthetic"} and cut["bank"]["background"] == 0.5 for _, _, cut in oof.values())
+
+
+def test_training_pool_excludes_held_out_splits():
+    pytest.importorskip("torch")
+    from hwseg.fov import experiment as XE
+    split = np.array(["train", "heldout_subject", "synth_train", "heldout_slab", "synth_test", "train"])
+    pool = XE.pool_indices(split)
+    assert pool.tolist() == [0, 2, 5]
+    assert not set(split[pool]) & {"heldout_subject", "heldout_slab", "synth_test"}
+    assert set(XE.POOL_SPLITS).isdisjoint(XE.EXTERNAL)
+    assert set(XE.EXTERNAL) == {"heldout_subject", "heldout_slab", "synth_test"}
+    # the committed manifests name exactly these splits, so nothing else can slip into the pool
+    names = {r["split"] for r in MF.read_csv_gz(MF.VIEWS)} | {r["split"] for r in MF.read_csv_gz(MF.SYNTH)}
+    assert names == set(XE.POOL_SPLITS) | set(XE.EXTERNAL)
 
 
 def test_cnn_masked_loss_and_onnx_parity(tmp_path):

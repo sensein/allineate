@@ -96,6 +96,11 @@ consistency.
 | `strata` | the bank's heuristic tissue type and flags at the view centre (`snapshot.tissue_masks`, about 100 um grid): a flag gives a positive (cortex, white matter, vessels); a view wholly inside the empty stratum (more than 500 um from tissue, so field of view up to 1 mm) gives background 1 and every other label 0; any tissue flag gives background 0; otherwise unknown (the centre says nothing about the rest of a wide view) |
 | `stain` | cells for nuclear and cell-type stains (YO, NN, CR, GFAP, IBA1, NPY, PV, SST), vessels for vessel stains (LEC, CD31), laminae by cytoarchitecture for YO and NN in cortex |
 
+The cells and vessels weak labels come from the stain, not from what is in the view: a YO view at cell scale is
+called "cells" because the stain labels nuclei, and a LEC view "vessels" because the stain labels vessels, whether or
+not the view shows any. A model that learns the stain (and the scale) matches them; matching them says nothing about
+reading cells or vessels in the image.
+
 Known weak labels per split (positives / negatives; the rest unknown) are in `bank-manifests/v1/fov/summary.json`.
 Train: cortex 499 / 1134, white matter 376 / 1134, laminae 142 / 1778, cells 540 / 1968, vessels 608 / 1394,
 background 162 / 2520; coarse labels and striatum 0 positives. Each held-out split (147 views) has 6-36 positives per
@@ -161,71 +166,96 @@ Rules of #155 (`hwseg.evaluate.protocol`), per label as a binary problem:
 - **Groups**: donor, else acquisition. The bank train split has two donors (MITU01, mEhm), so `protocol.groups_for`
   falls back to acquisitions; synthetic views are grouped by specimen (40 consecutive seeds).
 - **Thresholds**: chosen per label by nested group-wise CV (`protocol.nested_select`, 4 outer by 3 inner folds over
-  19 cutoffs from 0.05 to 0.95). Objective, declared before any model was scored: per-label MCC of the thresholded
-  probability against the training labels (weak for bank views, truth for synthetic views) on inner held-out groups,
-  unknown labels excluded.
+  19 cutoffs from 0.05 to 0.95), **separately per domain**. The folds and the fits are shared, but the bank cutoff is
+  scored only on bank items of the held-out folds and the synthetic cutoff only on synthetic items, so the larger
+  synthetic set (9200 train views against 2940 bank views) cannot set the bank cutoff. Bank reports (CV and held-out
+  splits) use bank cutoffs; synthetic reports use synthetic cutoffs. A domain where a label has only one class among
+  its known values (the five region labels in the bank: all 0 by scale) gets no cutoff there. The ONNX file carries
+  the synthetic cutoffs (chosen against truth, for every label). Objective, declared before any model was scored:
+  per-label MCC of the thresholded probability against the training labels (weak for bank views, truth for synthetic
+  views) on inner held-out groups, unknown labels excluded; the split by domain was added in review, after the first
+  results.
 - **Kinds kept apart**: rows against bank weak labels or head pseudo-labels are consistency; rows against synthetic
   truth are accuracy on phantoms. Nothing here is accuracy on real anatomy.
 
 ## Results
 
-One run on ORCD (one A100; features 1 min, all four methods with nested CV 6.5 min: 17 fits per method). Records:
-`docs/models/runs/fov-visibility/` (`table.md` has every report: out-of-fold CV on the bank and on synthetic views,
-each held-out split against weak labels and against the head pseudo-labels, the synthetic test set, and the
-content-only subsets). "w" = withheld (a class under 30 items; per-class F1 and PR-AUC are in the records).
+One run on ORCD (one A100; features 1 min, all four methods with nested CV about 7 min: 17 fits per method; CNN
+training on a GPU is not bit-for-bit repeatable, so a rerun moves the CNN numbers by about 0.01-0.04). Records:
+`docs/models/runs/fov-visibility/` (`table.md` has every report: the content-only synthetic subset, the whole
+synthetic test set, out-of-fold CV on synthetic and on bank views, each held-out split against weak labels and against
+the head pseudo-labels, and the held-out content-only subsets). "w" = withheld (a class under 30 items; per-class F1
+and PR-AUC are in the records).
 
-**Accuracy on synthetic truth** (synthetic test set: 4400 views, specimen-grouped 95 % intervals). The content-only
-columns keep, per label, the views whose scale rule passes: there the label depends on what is in view, and the
-scale rule alone is at chance (MCC 0).
+**Accuracy on synthetic truth, content only** (the headline). Per label, the synthetic test views whose scale rule
+passes: there the label depends on what is in view. On this subset the scale rule predicts 1 for every view, a
+constant, so it is the trivial baseline (MCC 0, PR-AUC = the floor). Specimen-grouped 95 % intervals; synthetic
+cutoffs.
 
-| label | test positives (content-only n) | MCC content-only: scale rule / probe linear / probe MLP / CNN | CNN MCC, whole test set | CNN PR-AUC (floor) |
+| label | content-only n (positives) | MCC: scale rule / probe linear / probe MLP / CNN | CNN MCC [95 % CI] | CNN PR-AUC (floor) |
 |---|---|---|---|---|
-| whole_brain | 38 (491) | 0.00 / 0.81 / 0.81 / 0.90 | 0.90 [0.83, 0.97] | 0.98 (0.01) |
-| hemisphere | 51 (510) | 0.00 / 0.64 / 0.81 / 0.77 | 0.76 [0.67, 0.84] | 0.85 (0.01) |
-| brainstem | 71 (804) | 0.00 / 0.65 / 0.78 / 0.90 | 0.89 [0.82, 0.94] | 0.97 (0.02) |
-| cerebellum | 103 (764) | 0.00 / 0.70 / 0.87 / 0.79 | 0.79 [0.72, 0.84] | 0.91 (0.02) |
-| cortex | 531 (2072) | 0.00 / 0.70 / 0.84 / 0.81 | 0.83 [0.81, 0.85] | 0.95 (0.12) |
-| white_matter | 1067 (2072) | 0.00 / 0.68 / 0.79 / 0.74 | 0.84 [0.82, 0.85] | 0.94 (0.24) |
-| striatum | 132 (614) | 0.00 / 0.74 / 0.83 / 0.78 | 0.83 [0.78, 0.87] | 0.90 (0.03) |
-| laminae | 260 (1087) | 0.00 / 0.75 / 0.85 / 0.76 | 0.80 [0.77, 0.83] | 0.91 (0.06) |
-| cells | 611 (1386) | 0.00 / 0.58 / 0.64 / 0.65 | 0.79 [0.77, 0.81] | 0.85 (0.14) |
-| vessels | 972 (1861) | 0.00 / 0.70 / 0.79 / 0.78 | 0.85 [0.81, 0.91] | 0.96 (0.22) |
-| background | 1170 (4400) | 0.00 / 0.98 / 0.99 / 0.96 | 0.96 [0.95, 0.97] | 0.99 (0.27) |
+| whole_brain | 491 (38) | 0.00 / 0.81 / 0.81 / 0.87 | 0.87 [0.79, 0.96] | 0.98 (0.08) |
+| hemisphere | 510 (51) | 0.00 / 0.64 / 0.81 / 0.76 | 0.76 [0.67, 0.84] | 0.90 (0.10) |
+| brainstem | 804 (71) | 0.00 / 0.67 / 0.78 / 0.90 | 0.90 [0.84, 0.95] | 0.98 (0.09) |
+| cerebellum | 764 (103) | 0.00 / 0.73 / 0.87 / 0.82 | 0.82 [0.76, 0.88] | 0.94 (0.13) |
+| cortex | 2072 (531) | 0.00 / 0.69 / 0.84 / 0.83 | 0.83 [0.80, 0.85] | 0.94 (0.26) |
+| white_matter | 2072 (1067) | 0.00 / 0.68 / 0.80 / 0.74 | 0.74 [0.70, 0.77] | 0.94 (0.51) |
+| striatum | 614 (132) | 0.00 / 0.77 / 0.83 / 0.78 | 0.78 [0.72, 0.84] | 0.87 (0.21) |
+| laminae | 1087 (260) | 0.00 / 0.70 / 0.85 / 0.80 | 0.80 [0.76, 0.83] | 0.92 (0.24) |
+| cells | 1386 (611) | 0.00 / 0.59 / 0.65 / 0.65 | 0.65 [0.61, 0.69] | 0.87 (0.44) |
+| vessels | 1861 (972) | 0.00 / 0.70 / 0.79 / 0.78 | 0.78 [0.71, 0.85] | 0.97 (0.52) |
+| background | 4400 (1170) | 0.00 / 0.99 / 0.99 / 0.96 | 0.96 [0.95, 0.97] | 0.99 (0.27) |
 
-CNN balanced accuracy on the whole synthetic test set is 0.91-0.98 per label (F1 0.76-0.97). The probe MLP and the
-CNN are close on the phantoms (the MLP is ahead on cerebellum, hemisphere and laminae; the CNN on whole brain and
-brainstem); the linear probe is behind both. Cells are the hardest content decision (MCC 0.58-0.65 where the scale
-allows cells): the fine views are 2-D planes of #157 volumes with dim, sparse nuclei.
+The probe MLP and the CNN are close on the phantoms: the MLP is ahead on most labels by 0.01-0.06, the CNN on whole
+brain and brainstem (by 0.06 and 0.12), level on cells; the linear probe is behind both. Cells are the hardest content decision
+(MCC 0.59-0.65 where the scale allows cells): the fine views are 2-D planes of #157 volumes with dim, sparse nuclei.
+
+**Whole synthetic test set** (4400 views): CNN MCC 0.77-0.96 per label (balanced accuracy 0.88-0.99). These numbers
+are inflated against the content-only ones: on synthetic views the truth is 0 wherever the scale rule fails, and the
+models take log voxel size as an input, so every view outside a label's scale range is an easy negative. The gap is
+largest where many views fall outside the range (cells 0.79 against 0.65 content-only, white matter 0.83 against 0.74,
+vessels 0.85 against 0.78). Read the content-only table for what the models see in the image.
 
 **Consistency with bank weak labels** (MCC; out-of-fold over acquisition groups on the train split, then each
-held-out split with the cutoffs chosen on the pool):
+held-out split with the bank cutoffs):
 
 | label | train CV: scale rule / probe MLP / CNN | held-out subject: scale rule / probe MLP / CNN | held-out slab: scale rule / probe MLP / CNN |
 |---|---|---|---|
-| cortex | 1.00 / 0.81 / 0.95 | 1.00 / 0.95 / 1.00 | 1.00 / 0.97 / 1.00 |
-| white_matter | 1.00 / 0.81 / 0.98 | w (F1 1.00 / 0.95 / 1.00) | w (F1 1.00 / 0.94 / 1.00) |
-| laminae | 1.00 / 0.59 / 0.98 | w (F1 1.00 / 0.80 / 1.00) | w (F1 1.00 / 0.76 / 1.00) |
-| cells | 0.84 / 0.71 / 0.89 | w (F1 0.89 / 0.87 / 0.96) | w (F1 0.89 / 0.96 / 0.98) |
-| vessels | 0.86 / 0.67 / 0.84 | 0.88 / 0.74 / 0.83 | 0.88 / 0.82 / 0.86 |
-| background | 0.00 / 0.70 / 0.62 | w (F1 0.09 / 0.63 / 0.80) | w (F1 0.09 / 0.80 / 0.80) |
+| cortex | 1.00 / 0.81 / 0.99 | 1.00 / 1.00 / 1.00 | 1.00 / 0.97 / 1.00 |
+| white_matter | 1.00 / 0.82 / 0.99 | w (F1 1.00 / 0.92 / 1.00) | w (F1 1.00 / 0.94 / 1.00) |
+| laminae | 1.00 / 0.58 / 0.98 | w (F1 1.00 / 0.80 / 1.00) | w (F1 1.00 / 0.76 / 1.00) |
+| cells | 0.84 / 0.73 / 0.88 | w (F1 0.89 / 0.87 / 0.96) | w (F1 0.89 / 0.96 / 0.98) |
+| vessels | 0.86 / 0.67 / 0.84 | 0.88 / 0.75 / 0.87 | 0.88 / 0.91 / 0.91 |
+| background | 0.00 / 0.69 / 0.65 | w (F1 0.09 / 0.55 / 0.80) | w (F1 0.09 / 0.67 / 0.60) |
 | coarse labels, striatum | no positives: withheld | no positives | no positives |
 
-How to read it: the scale rule alone matches the weak labels perfectly for cortex, white matter and laminae because
-those weak labels are 0 exactly where the rule fails and are known to be positive only where it passes. This
-consistency says the models learned the scale rules, not that they read anatomy. The informative bank rows are
-background (decided by content: the CNN finds the empty views the strata mark, MCC 0.62 out of fold) and the
-content-only held-out subsets (`*_weak_scale_ok` in `table.md`), which have 0-6 negatives per label: withheld.
-Against the U-Net head pseudo-labels the CNN agrees on cells (F1 0.70 / 0.88 on the two held-out splits, withheld
-summaries) and disagrees on background (MCC 0.26 / 0.28): the tissue head calls 39-42 held-out views nearly empty
-where the strata mark 6, so the two weak sources disagree with each other more than the models do with either.
+How to read it:
 
-**Thresholds** (CNN, nested choice on the pool, objective declared above): 0.95 whole brain; 0.85 hemisphere and
-background; 0.9 brainstem, cerebellum, striatum and laminae; 0.8 cortex; 0.7 white matter, cells and vessels. They
-are high because positive weights push probabilities up. Selection frequencies across outer folds are in the records.
+- The scale rule alone matches the weak labels perfectly for cortex, white matter and laminae, because those weak
+  labels are 0 exactly where the rule fails and are known to be positive only where it passes. This consistency says
+  the models learned the scale rules, not that they read anatomy.
+- The cells and vessels weak labels come from the stain (a nuclear stain at cell scale is "cells", a vessel stain is
+  "vessels"), not from what the view shows, so agreement there says a model learned the stain and the scale.
+- **No accuracy on real anatomy exists here.** The held-out content-only subsets (`*_weak_scale_ok` in `table.md`:
+  the held-out views whose scale rule passes) have 0 negatives for cortex, white matter and laminae and 6 for cells
+  and vessels (background: 6 positives), so every summary is withheld. Only a human-labeled set (not made yet; see
+  the dataset manifest) can give accuracy on real views.
+- Background is the one bank label decided by content (the strata mark empty views); the CNN finds them at MCC 0.65
+  out of fold. Against the U-Net head pseudo-labels the CNN agrees on cells (F1 0.70 / 0.88 on the two held-out
+  splits, withheld summaries) and disagrees on background (MCC 0.26 / 0.28): the tissue head calls 39-42 held-out
+  views nearly empty where the strata mark 6, so the two weak sources disagree with each other more than the models do
+  with either.
 
-**ONNX** (CNN, not uploaded; under `$HWSEG_WORK/fov-run/` on ORCD): `fov_cnn.onnx`, 1 996 036 bytes, sha256
-`9a345529e8f079a5831d7e46c389351811cc43a2a15838a32fdf5e1481fb563a`, opset 18, 495 675 parameters, 615 exporter
-debug entries removed, no path strings left; parity with PyTorch: max abs difference 1.6e-7, decision agreement 1.0.
+**Thresholds** (CNN, nested choice per domain). Synthetic, in the ONNX file: 0.95 whole brain, cerebellum and
+laminae; 0.9 hemisphere, brainstem, cortex, striatum and background; 0.8 vessels; 0.75 white matter; 0.6 cells. Bank
+(used for the bank rows): 0.15 cortex, 0.45 white matter, 0.4 laminae, 0.7 cells, 0.65 vessels, 0.75 background;
+none for the five region labels (only negatives). The bank cutoffs for cortex, white matter and laminae are low
+because their weak labels follow the scale rule, which the log voxel-size input already gives. Synthetic cutoffs are
+high because positive weights push probabilities up. Selection frequencies per domain are in the records.
+
+**ONNX** (CNN, not uploaded; under `$HWSEG_WORK/fov-run/` on ORCD): `fov_cnn.onnx`, 1 996 037 bytes, sha256
+`6ff8ce8cadf77d629222e7530b1e3131bc4a984f6b033f186d77ddb609496b0e`, opset 18, 495 675 parameters, 615 exporter
+debug entries removed, no path strings left; parity with PyTorch: max abs difference 2.4e-7, decision agreement 1.0.
 The PyTorch weights (`fov_cnn.pt`) are next to it.
 
 ## Viewer: the "Visible" line
@@ -235,12 +265,23 @@ The info panel under the sidebar has a line `Visible: ...` (`demo/visible.js`, w
 micrometers per CSS pixel = `crossSectionScale` x the x voxel, field of view = that x the panel's shorter side. It
 lists the labels whose scale rule passes, except the five that need the brain region (brain, hemisphere, brainstem,
 cerebellum, striatum: `needs_region` in the table), which the browser has no source for yet; when their rule passes
-the line adds "brain regions not checked". When a model has run on the view, it drops the labels the run contradicts:
-under 1 % tissue leaves only "nothing / background" (hierarchical regions or the tissue model), white matter under 2 %
-drops white matter, cortical bands under 2 % drop cortex and under 5 % laminae, no detections from a cell model drop
-cells. It says which basis it used, for example `cerebral cortex, white matter, layer of neocortex, blood vessel (by
-scale only; run a model to check the content)`. It refreshes when the zoom changes. When a narrow layout leaves the
-viewer panel without a size, the window's size stands in for the field of view.
+the line adds "brain regions not checked".
+
+A model run is used only on its own view: the hook records the plane and pixel size of each run (`zG`, `umPerPx`
+next to its field of view `fovG` and level), and the line uses the run only while the pixel size is within a factor
+of 2^0.5 of the run's (the same pyramid level) and the view centre is inside the run's field of view on the plane it
+ran on. After a pan, zoom or plane change the line falls back to the scale rules and says so ("by scale only; the
+last model run was on another view").
+
+On its own view a run checks only the labels it covers: hierarchical regions check tissue (so background), cortex and
+white matter; the regions model checks tissue and white matter; a cell model checks cells; a vessel model checks
+vessels. Nothing in the viewer checks laminae. The line drops labels the run contradicts (under 1 % tissue leaves only
+"nothing / background"; white matter under 2 % drops white matter; cortical bands under 2 % drop cortex and under 5 %
+laminae; no detections drop cells or vessels) and then names, per label, how it was decided, for example `cerebral
+cortex, white matter, layer of neocortex, blood vessel (cerebral cortex, white matter checked by the last run; layer
+of neocortex, blood vessel by scale only)`. Without a run: `... (by scale only; run a model to check the content)`.
+It refreshes when the zoom, the position or the run changes. When a narrow layout leaves the viewer panel without a
+size, the window's size stands in for the field of view.
 
 **Gap**: the trained CNN is not in the viewer. Its ONNX file exists (below) and runs in ONNX Runtime with outputs equal
 to PyTorch, but the weights are not uploaded anywhere, so no registry entry was added: an entry needs a URL and a

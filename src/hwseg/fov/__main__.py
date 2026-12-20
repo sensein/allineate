@@ -15,8 +15,9 @@ import sys
 
 def table(out_dir, methods=("scale_rule", "probe_linear", "probe_mlp", "cnn"), sets=None):
     from . import labels as LB
-    sets = sets or ("cv_bank", "heldout_subject_weak", "heldout_slab_weak", "heldout_subject_heads", "heldout_slab_heads",
-                    "heldout_subject_weak_scale_ok", "cv_synthetic", "synth_test", "synth_test_scale_ok")
+    # content-only synthetic accuracy first (the scale rule is a constant there); consistency sets after
+    sets = sets or ("synth_test_scale_ok", "synth_test", "cv_synthetic", "cv_bank", "heldout_subject_weak",
+                    "heldout_slab_weak", "heldout_subject_heads", "heldout_slab_heads", "heldout_subject_weak_scale_ok")
 
     def bad(v):
         return v is None or (isinstance(v, float) and math.isnan(v))
@@ -100,7 +101,8 @@ def main(argv=None):
                 torch.save(net.state_dict(), os.path.join(a.out, "fov_cnn.pt"))
                 rec = XP.export(net, os.path.join(a.out, "fov_cnn.onnx"), res["thresholds"])
                 with open(os.path.join(a.out, "fov_cnn.onnx.json"), "w") as f:
-                    json.dump(dict(rec, thresholds=res["thresholds"]), f, indent=1)
+                    json.dump(dict(rec, thresholds=res["thresholds"],
+                                   thresholds_by_domain=res["thresholds_by_domain"]), f, indent=1)
                 EX.log(f"exported: {rec}")
     elif a.step == "table":
         print(table(a.out))

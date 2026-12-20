@@ -22,18 +22,32 @@ export interface Content {
   wm?: number;
   cortex?: number;
   cells?: number;
+  vessels?: number;
   level?: number;
+  checked?: string[];
 }
 export interface Visible {
   labels: { id: string; text: string; term: string | null }[];
   basis: 'scale' | 'scale+model';
+  checked?: string[];
+  scaleOnly?: string[];
   unchecked?: string[];
+  stale?: boolean;
+}
+export interface ViewScale {
+  umPerPx: number;
+  fovUm: number;
+  center: { x: number; y: number; z: number } | null;
 }
 export function scaleVisible(label: FovLabel, umPerPx: number, fovUm: number): boolean;
 export function viewScale(
-  state: { dimensions?: Record<string, [number, string]>; crossSectionScale?: number } | null,
+  state: { dimensions?: Record<string, [number, string]>; crossSectionScale?: number; position?: number[] } | null,
   panel: { width: number; height: number } | null,
-): { umPerPx: number; fovUm: number } | null;
+): ViewScale | null;
+export function runMatchesView(last: unknown, view: ViewScale | null): boolean;
 export function contentFromRun(last: unknown): Content | null;
-export function visibleLabels(rules: FovRules, opts: { umPerPx: number; fovUm: number; content?: Content | null }): Visible;
+export function visibleLabels(
+  rules: FovRules,
+  opts: { umPerPx: number; fovUm: number; content?: Content | null; stale?: boolean },
+): Visible;
 export function visibleText(res: Visible): string;
