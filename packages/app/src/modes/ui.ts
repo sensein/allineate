@@ -577,10 +577,19 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     }
     return compareLayout([...p.a, ...parked], p.b, session.compare.link, camera());
   };
+  /** leaving Compare: show the parked layers this page hid, and hide again the ones a preset showed (as they were) */
   function unparkAll() {
     const v = viewer();
-    if (v) setLayersVisible(v, [...parkedHidden], true);
+    if (v) {
+      setLayersVisible(
+        v,
+        [...parkedHidden].filter((n) => !presetShown.has(n)),
+        true,
+      );
+      setLayersVisible(v, [...presetShown], false);
+    }
     parkedHidden.clear();
+    presetShown.clear();
     parked = [];
   }
 
@@ -795,6 +804,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   let presets: Preset[] = [];
   let presetKey = '';
   let presetOn = '';
+  /** layers a preset made visible (a channel that opened hidden): hidden again on leaving Compare */
+  const presetShown = new Set<string>();
   function renderPresets(force = false) {
     const c = core();
     const layers = c ? c.layers() : [];
@@ -827,7 +838,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const p = presets.find((x) => x.id === id);
     const v = viewer();
     if (!p || !p.enabled || !v) return;
-    if (p.show.length) setLayersVisible(v, p.show, true);
+    for (const n of setLayersVisible(v, p.show, true)) presetShown.add(n);
     presetOn = p.id;
     session.compare = { ...session.compare, a: [...p.a], b: [...p.b] };
     relayoutCompare();
@@ -1113,6 +1124,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       byId<HTMLIFrameElement>('ng')?.contentWindow?.addEventListener('keydown', onKey, true);
       blindHidden = [];
       parkedHidden.clear(); // the old frame's layers
+      presetShown.clear();
       parked = [];
       applyViewer(planSwitch(session, session.mode, undefined, session.mode === 'compare' ? compareNow() : 'xy'));
       if (session.mode === 'annotate') enterAnnotate();

@@ -78,6 +78,7 @@ await shot('two-stains');
 
 // 3. your labels (a freehand stroke in Annotate) and model output (stand-ins): "model vs labels", then "two models"
 await page.click('#hw-modeswitch button[data-mode="annotate"]'); await page.waitForTimeout(1000);
+check('leaving Compare hides again the channel the preset showed (NN), as it was', !(await layerVisible(ch[1].layer)) && await layerVisible(ch[0].layer));
 const fb = await page.$('#ng').then((e) => e.boundingBox());
 const cx = fb.x + fb.width * 0.45, cy = fb.y + fb.height * 0.5, sq = [[cx - 50, cy - 50], [cx + 50, cy - 50], [cx + 50, cy + 50], [cx - 50, cy + 50], [cx - 50, cy - 48]];
 await page.mouse.move(sq[0][0], sq[0][1]); await page.mouse.down();
