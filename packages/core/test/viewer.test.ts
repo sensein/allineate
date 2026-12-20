@@ -235,6 +235,12 @@ describe('layer list: never resets the view, survives an active mouse', () => {
     expect(core.position()).toEqual([1.5, 2.5, 3.5]);
     expect(core.dimensionNames()).toEqual(['x', 'y', 'z']);
     expect(core.displayDimensionIndices()).toEqual([0, 1, 2]);
+    // moveTo sets the named dimensions only (regions list, issue #149), and refuses an unknown name or a non-finite value
+    expect(core.moveTo({ z: 9, x: 4 })).toBe(true);
+    expect(core.position()).toEqual([4, 2.5, 9]);
+    expect(core.moveTo({ w: 1 })).toBe(false);
+    expect(core.moveTo({ y: NaN })).toBe(false);
+    expect(core.position()).toEqual([4, 2.5, 9]);
     expect(core.slicePanelAt({ id: 'elsewhere' })).toBeNull();
     const p = core.slicePanelAt(target)!;
     expect(p.element).toBe(el);

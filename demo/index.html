@@ -44,6 +44,16 @@
   #trace-label-results button:hover, #trace-label-results button:focus { background:var(--line); }
   .label-badge { font-size:10px; padding:0 4px; border-radius:3px; background:var(--line); color:var(--muted); flex:none; }
   .label-term { font-size:11px; color:var(--muted); margin-left:auto; flex:none; }
+  #regions-list { list-style:none; margin:4px 0; padding:0; max-height:320px; overflow-y:auto; }
+  #regions-list li { border-top:1px solid var(--line); padding:4px 0; }
+  #regions-list li[data-hidden="1"] .region-go { opacity:.5; }
+  #regions-list .region-go { display:block; width:100%; text-align:left; margin:0; padding:2px 4px; border:0; background:transparent; color:var(--ink); cursor:pointer; }
+  #regions-list .region-go:hover, #regions-list .region-go:focus { background:var(--line); }
+  #regions-list .region-meta { display:block; font-size:11px; color:var(--muted); }
+  #regions-list .region-tools { display:flex; gap:4px; align-items:center; flex-wrap:wrap; margin-top:2px; }
+  #regions-list .region-tools button { margin:0; padding:1px 6px; font-size:12px; }
+  #regions-list .region-tools label { display:inline-flex; gap:2px; align-items:center; margin:0; font-size:12px; }
+  #regions-list input[type="color"] { width:28px; height:20px; padding:0; border:0; background:transparent; }
   .legend span { display:inline-block; width:10px; height:10px; border-radius:2px; margin:0 4px 0 8px; vertical-align:-1px; }
   main { position:relative; min-width:0; min-height:0; } iframe { position:absolute; inset:0; width:100%; height:100%; border:0; background:#000; }
   #bn-about { width:auto; margin:0; padding:1px 8px; font-size:12px; flex:none; }
@@ -115,6 +125,13 @@
       <button id="trace-undo">Undo</button> <button id="trace-redo">Redo</button> <button id="trace-polylines" title="Fill outlines drawn with Neuroglancer's polyline tool in the 'trace outlines' layer">Fill polylines</button> <button id="trace-clear">Clear</button>
       <button id="trace-export">Export labels (JSON)</button> <label for="trace-load" style="display:inline">Load labels</label> <input id="trace-load" type="file" accept=".json,application/json">
       <p class="note" id="trace-status"></p>
+    </details>
+    <details id="regionspanel" style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">Regions</summary>
+      <p class="note">Every traced shape in this view. Click a row to go to its plane; show or hide it, recolor its outline, relabel it with the current label, rename it (free text) or delete it. Hiding is for this view only: exports and links keep every shape.</p>
+      <label for="regions-filter">Filter by label</label><input id="regions-filter" type="search" autocomplete="off" spellcheck="false" placeholder="label text or term">
+      <label for="regions-plane">Planes</label><select id="regions-plane"><option value="all" selected>all planes</option><option value="here">this plane (through the current position)</option></select>
+      <p class="note" id="regions-count"></p>
+      <ul id="regions-list" aria-label="regions"></ul>
     </details>
     <details id="pypanel" style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">Python on this view</summary>
       <p class="note">Runs in your browser (Pyodide + numpy; scipy loads on import). <code>ng.read()</code> gives the image under the Neuroglancer view as numpy, <code>ng.segmentation()</code> / <code>ng.annotations()</code> write layers back. A segmentation layer keeps its code in the layer link; whoever opens the link is asked before it runs.</p>

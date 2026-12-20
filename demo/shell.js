@@ -5,7 +5,7 @@ import { ngState, ngStateVirtual } from './ng-state.js';
 import { banner } from './banner.js';
 import { loadRegistry, menuEntries } from './registry.js';
 import { crossOriginFramed } from './csp.js';
-import { paletteLists, suggestLabels, parseOlsSearch, olsSearchUrl, olsOntologyUrl, olsVersion, pushRecent, sourceBadge, itemLabel, cleanLabels } from './labels.js';
+import { paletteLists, suggestLabels, parseOlsSearch, olsSearchUrl, olsOntologyUrl, olsVersion, pushRecent, sourceBadge, itemLabel, cleanLabels, textLabel, matchScore } from './labels.js';
 import { TRACE_TASKS, CLASS_NAMES } from './trace-ui.js';
 
 const $ = (id) => document.getElementById(id);
@@ -289,6 +289,55 @@ $('trace-label-q').onkeydown = (ev) => { if (ev.key === 'Enter' && suggestions.l
 $('trace-label-ont').onchange = updateSuggestions;
 $('trace-label-reset').onclick = () => { picked = null; showLabel(); syncTrace(); };
 showLabel();
+
+// ---- the regions list (issue #149): every shape, with its label (and source badge), kind, plane and author; per row show /
+// hide, recolor, relabel (the current label), rename (free text) and delete; a click on a row moves the view to its plane.
+// Built with createElement / textContent only (labels and authors can come from links and files).
+const AXIS_PLANE = { z: 'x-y', y: 'x-z', x: 'y-z' };
+let regionsSig = '';
+function regionRow(r) {
+  const li = document.createElement('li'); li.dataset.id = r.id; li.dataset.hidden = r.hidden ? '1' : '0';
+  const go = document.createElement('button'), badge = document.createElement('span'), meta = document.createElement('span');
+  go.type = 'button'; go.className = 'region-go'; go.title = 'Go to its plane';
+  badge.className = 'label-badge'; badge.textContent = sourceBadge(r.label);
+  meta.className = 'region-meta'; meta.textContent = `${r.kind} · ${AXIS_PLANE[r.axis]} plane ${r.axis} ${r.index}${r.label.term ? ' · ' + r.label.term : ''} · ${r.author || 'anonymous'}${r.loaded ? ' · from a file' : ''}`;
+  go.append(badge, ' ' + r.label.text, meta);
+  go.onclick = () => traceDo(async (tt) => { tt.goTo(r.id); });
+  const tools = document.createElement('div'); tools.className = 'region-tools';
+  const shown = document.createElement('input'), lab = document.createElement('label'); shown.type = 'checkbox'; shown.checked = !r.hidden; shown.className = 'region-shown';
+  shown.onchange = () => traceDo(async (tt) => { tt.setHidden(r.id, !shown.checked); });
+  lab.append(shown, 'shown');
+  const color = document.createElement('input'); color.type = 'color'; color.value = r.color; color.className = 'region-color'; color.title = 'Outline color'; color.setAttribute('aria-label', 'outline color');
+  color.onchange = () => traceDo(async (tt) => { await tt.edit(r.id, { op: 'color', color: color.value }); });
+  const btn = (text, cls, f, title = '') => { const b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.className = cls; if (title) b.title = title; b.onclick = f; return b; };
+  const relabel = btn('Relabel', 'region-relabel', () => traceDo(async (tt) => { await tt.edit(r.id, { op: 'label', label: currentLabel() }); }), 'Give it the current label (Trace regions, Label)');
+  const rename = btn('Rename', 'region-rename', () => {
+    const inp = document.createElement('input'); inp.type = 'text'; inp.className = 'region-name'; inp.value = r.label.text; inp.maxLength = 256; inp.setAttribute('aria-label', 'new name');
+    inp.onkeydown = (ev) => {
+      if (ev.key === 'Escape') { renderRegions(true); return; }
+      if (ev.key !== 'Enter') return;
+      const l = textLabel(inp.value, r.cls); if (!l) return;
+      traceDo(async (tt) => { await tt.edit(r.id, { op: 'label', label: l }); }).then(() => renderRegions(true));
+    };
+    tools.replaceChildren(inp); inp.focus();
+  }, 'Rename it (a free-text label)');
+  const del = btn('Delete', 'region-delete', () => traceDo(async (tt) => { await tt.edit(r.id, { op: 'remove' }); }));
+  if (r.loaded) for (const b of [color, relabel, rename, del]) { b.disabled = true; b.title = 'loaded from a file: cannot be edited yet'; }
+  tools.append(lab, color, relabel, rename, del); li.append(go, tools);
+  return li;
+}
+function renderRegions(force = false) {
+  const t = traceApi(); if (!t || !t.regions) return;
+  if (!force && document.activeElement && document.activeElement.classList.contains('region-name')) return;   // someone is typing a name
+  const all = t.regions(), q = $('regions-filter').value.trim(), here = $('regions-plane').value === 'here';
+  const rows = all.filter((r) => (!here || r.here) && (!q || matchScore(r.label.text, q) > 0 || (r.label.term || '').toLowerCase().includes(q.toLowerCase())));
+  const sig = JSON.stringify([rows, all.length]); if (!force && sig === regionsSig) return; regionsSig = sig;
+  $('regions-list').replaceChildren(...rows.map((r) => regionRow(r)));
+  $('regions-count').textContent = all.length ? `${rows.length} of ${all.length} shapes` : 'No shapes yet: draw one in Trace regions.';
+}
+$('regions-filter').oninput = () => renderRegions(true);
+$('regions-plane').onchange = () => renderRegions(true);
+setInterval(() => { if ($('regionspanel').open) renderRegions(); }, 500);
 let traceHook = null;
 setInterval(() => {                                                              // a new Neuroglancer frame (another sample, a link): push the controls into it
   const t = traceApi(); if (t && t !== traceHook) { traceHook = t; syncTrace(); }
