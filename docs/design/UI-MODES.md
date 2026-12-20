@@ -1,6 +1,9 @@
 # UI modes: Explore, Annotate, Compare, Review and Workbench (design, issue #19)
 
-Status: design proposal for review, 2026-12-16. No product code. The issue asks for wireframes first, feedback from two
+Status: design proposal for review, 2026-12-16. **Implementation (PR #137):** the five modes run behind the URL flag
+`?ui=modes` (or a link that names a mode); without it the page is unchanged. What works and what is still planned per
+mode is listed in the PR; screenshots with real data are in [`ui-modes/`](ui-modes/). The rest of this document is the
+proposal as reviewed. The issue asks for wireframes first, feedback from two
 users, then Explore, Annotate and Compare. This document is the wireframe step: it proposes the modes, shows them as
 mockups, and lists what to ask the two users ([section 11](#11-feedback-from-two-users-questionnaire)).
 

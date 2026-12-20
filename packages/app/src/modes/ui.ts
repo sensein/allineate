@@ -765,7 +765,11 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       const lo = slab ? 0 : (cur.off[si] ?? 0) / (cur.sp[si] ?? 1);
       ranges[d] = [lo, lo + (cur.shape[si] ?? 1)];
     }
-    return { seed, n: 20, base: [...(s.position ?? c.position())], ranges, crossSectionScale: s.crossSectionScale };
+    // a field of view, not the whole slab: at most an eighth of the volume's width across the panel
+    const panelPx = byId('ng')?.clientWidth || 800;
+    const widthVox = cur.shape[SHAPE_INDEX.x!] ?? 1;
+    const scale = Math.min(s.crossSectionScale ?? Infinity, widthVox / 8 / panelPx);
+    return { seed, n: 20, base: [...(s.position ?? c.position())], ranges, crossSectionScale: Number.isFinite(scale) ? scale : undefined };
   }
   function newQueue(seed = Math.floor(Math.random() * 2 ** 31)) {
     const q = queueSpec(seed);
@@ -942,6 +946,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   });
   byId('trace-cls')?.addEventListener('change', () => renderPalette());
   let seenCore: CoreLike | null = null;
+  const seenPy = new Set<string>();
   let tick = 0;
   setInterval(() => {
     const c = core();
@@ -960,6 +965,12 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       if (session.mode === 'annotate') enterAnnotate();
       if (session.mode === 'review') enterReview();
       if (session.mode === 'compare') renderPickers(true);
+    }
+    // a link carrying Python code: the shell asks before anything runs (unchanged); show the code beside the view meanwhile
+    const pending = (shell.hook() as { pendingPy?: { id: string }[] } | null | undefined)?.pendingPy ?? [];
+    if (pending.some((p) => !seenPy.has(p.id))) {
+      for (const p of pending) seenPy.add(p.id);
+      if (session.mode !== 'workbench') setMode('workbench');
     }
     if (session.mode === 'annotate') {
       updatePlane();
