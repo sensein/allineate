@@ -85,7 +85,13 @@
     <details id="tracepanel" style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">Trace regions</summary>
       <p class="note">Shapes on any 2-D panel (x-y, x-z, y-z), each bound to its plane: an open line, a polygon or a freehand region. Closed shapes are filled in Python (<code>ng.trace.fill</code>, editable in the Python panel) on the voxel grid of the level the first shape picks; lines are never filled. Placing vertices by clicks: double-click or Enter finishes, Backspace removes the last vertex, Esc cancels. Ctrl+Z / Ctrl+Y undo and redo.</p>
       <label class="check"><input type="checkbox" id="trace-on"> Trace mode (draw on a panel)</label>
-      <label for="trace-tool">Tool</label><select id="trace-tool"><option value="freehand" selected>freehand region (drag)</option><option value="polygon">polygon (click vertices)</option><option value="line">line (drag, or click vertices)</option></select>
+      <label for="trace-tool">Tool</label><select id="trace-tool"><option value="freehand" selected>freehand region (drag)</option><option value="polygon">polygon (click vertices)</option><option value="line">line (drag, or click vertices)</option><option value="edit">edit shapes (select, drag vertices)</option></select>
+      <div id="trace-edit" hidden>
+        <p class="note">Edit: click a shape on its plane to select it. Drag a vertex to move it; press on an edge to add a vertex; double-click a vertex (or choose it and press Delete) to remove it; Shift+Delete deletes the whole shape; drag inside a closed shape, or Shift-drag, to move it; Esc deselects. Each edit is one undo step.</p>
+        <button id="trace-del-vertex">Delete vertex</button> <button id="trace-del-shape">Delete shape</button> <button id="trace-toggle-closed" title="Convert between a closed shape and an open line">Open / close</button>
+        <button id="trace-simplify-shape" title="Douglas-Peucker simplification of the selected shape">Simplify</button> <label for="trace-edit-tol" style="display:inline">tolerance</label> <select id="trace-edit-tol"><option value="0.5">half a voxel</option><option value="1" selected>1 voxel</option><option value="2">2 voxels</option><option value="4">4 voxels</option></select>
+        <p class="note" id="trace-selection"></p>
+      </div>
       <label for="trace-task">Label set</label><select id="trace-task"><option value="tissue">tissue</option><option value="regions" selected>regions</option><option value="layers">layers</option></select>
       <label for="trace-cls">Class</label><select id="trace-cls"></select>
       <label class="check"><input type="checkbox" id="trace-fill" checked> Fill closed shapes into the label set</label>
