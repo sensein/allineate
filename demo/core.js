@@ -667,6 +667,29 @@ var SegmentationStore = class _SegmentationStore {
 };
 
 // packages/core/src/viewer.ts
+function permuteSpace(cs, newToOld) {
+  const rank = cs.names.length;
+  const per = (a) => a && a.length === rank ? newToOld.map((i) => a[i]) : void 0;
+  const out = { ...cs, names: per(cs.names) };
+  for (const k of ["ids", "timestamps", "units", "coordinateArrays"]) if (cs[k]) out[k] = per(cs[k]);
+  if (cs.scales) out.scales = Float64Array.from(per(cs.scales) ?? []);
+  if (cs.boundingBoxes)
+    out.boundingBoxes = cs.boundingBoxes.map((b) => {
+      const cols = b.transform.length / rank;
+      const t = new Float64Array(b.transform.length);
+      for (let c = 0; c < cols; c++) for (let r = 0; r < rank; r++) t[c * rank + r] = b.transform[c * rank + newToOld[r]];
+      return { ...b, transform: t };
+    });
+  if (cs.bounds) {
+    const b = {};
+    for (const [k, v] of Object.entries(cs.bounds)) {
+      const a = v;
+      b[k] = a && typeof a === "object" && a.length === rank ? ArrayBuffer.isView(a) ? a.constructor.from(per(a)) : per(a) : v;
+    }
+    out.bounds = b;
+  }
+  return out;
+}
 var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function ensureSelectionStates(layers) {
   let n = 0;
@@ -710,21 +733,38 @@ function createViewerCore(viewer) {
     viewer.layerSpecification.restoreState(JSON.parse(text));
     urls = null;
     patch();
-    if (Array.isArray(st.displayDimensions)) keepDisplayDims(st.displayDimensions);
+    keepView(Object.keys(st.dimensions ?? {}), st.position, Array.isArray(st.displayDimensions) ? st.displayDimensions : null);
     return true;
   }
   let ddWatch = null;
-  function keepDisplayDims(dd) {
+  let pending = null;
+  function keepView(order, pos, dd) {
+    if (ddWatch && (!viewer.coordinateSpace?.value.names.length || pending?.dd && !dd)) return;
     ddWatch?.();
+    pending = { dd };
     const pd = viewer.navigationState?.pose.displayDimensions;
     const cs = viewer.coordinateSpace;
-    if (!pd || !cs) return;
+    if (!cs) return;
     const t0 = Date.now();
+    let ddDone = false;
     const fix = () => {
       const names = Array.from(cs.value.names);
-      if (!dd.every((n) => names.includes(n))) return Date.now() - t0 > 3e4;
-      if (JSON.stringify(state().displayDimensions) !== JSON.stringify(dd)) pd.restoreState([...dd]);
-      return true;
+      const haveDd = !dd || dd.every((n) => names.includes(n));
+      const back = order.every((n) => names.includes(n));
+      const sameSet = back && names.length === order.length;
+      if (sameSet && order.join() !== names.join()) {
+        cs.value = permuteSpace(
+          cs.value,
+          order.map((n) => names.indexOf(n))
+        );
+        const p = viewer.navigationState?.position;
+        if (p && pos && pos.length === order.length) p.value = Float32Array.from(pos);
+      }
+      if (pd && dd && haveDd && !ddDone) {
+        ddDone = true;
+        if (JSON.stringify(state().displayDimensions) !== JSON.stringify(dd)) pd.restoreState([...dd]);
+      }
+      return haveDd && back || Date.now() - t0 > 3e4;
     };
     if (fix()) return;
     const off = cs.changed.add(() => {
@@ -1069,6 +1109,7 @@ export {
   padRange,
   parseChunkPath,
   parseVirtualPath,
+  permuteSpace,
   pickOwner,
   registerVolumeWorker,
   removeLayers,

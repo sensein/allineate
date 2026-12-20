@@ -7,6 +7,7 @@ import {
   createViewerCore,
   ensureSelectionStates,
   ngStateVirtual,
+  permuteSpace,
   segLayer,
   type LayerSpec,
   type ManagedLayerLike,
@@ -349,5 +350,108 @@ describe('view settled', () => {
     h.dispose();
     vi.advanceTimersByTime(500);
     expect(cb).not.toHaveBeenCalled();
+  });
+});
+
+// A layer-list restore empties Neuroglancer's global coordinate space; it comes back in the layers' order (x, y, z) with the
+// position kept by index and the default display dimensions. A dimension order the person chose in the position bar must
+// survive it, with the position and display dimensions (issue #145: traced shapes follow their axis by name).
+describe('layer list: keeps a reordered global coordinate space', () => {
+  const space = (names: string[]) => ({
+    names,
+    rank: names.length,
+    ids: names.map((n) => 'id-' + n),
+    scales: Float64Array.from(names.map((n) => ({ x: 1, y: 2, z: 3 })[n] ?? 9)),
+    units: names.map(() => 'm'),
+    timestamps: names.map(() => 0),
+    boundingBoxes: [
+      {
+        box: 'b',
+        transform: Float64Array.from([
+          ...names.flatMap((_n, i) => names.map((_, r): number => (r === i ? 1 : 0))),
+          ...names.map((_, i) => i * 10),
+        ]),
+      },
+    ],
+    bounds: {
+      lowerBounds: Float64Array.from(names.map((_, i) => -i)),
+      upperBounds: Float64Array.from(names.map((_, i) => 100 + i)),
+      voxelCenterAtIntegerCoordinates: names.map(() => false),
+    },
+  });
+  it('permuteSpace permutes per-dimension fields, bounding-box rows and bounds, keeping ids', () => {
+    const cs = space(['x', 'y', 'z']);
+    const p = permuteSpace(cs, [2, 0, 1]);
+    expect(p.names).toEqual(['z', 'x', 'y']);
+    expect(p.ids).toEqual(['id-z', 'id-x', 'id-y']);
+    expect(Array.from(p.scales!)).toEqual([3, 1, 2]);
+    expect(Array.from((p.bounds as { upperBounds: Float64Array }).upperBounds)).toEqual([102, 100, 101]);
+    // column-major 3 x 4: identity + translation (0, 10, 20) -> rows permuted
+    expect(Array.from(p.boundingBoxes![0]!.transform)).toEqual([0, 1, 0, 0, 0, 1, 1, 0, 0, 20, 0, 10]);
+  });
+  it('setLayers puts back the dimension order, the position and the display dimensions after the rebuild', () => {
+    const f = fakeViewer(initial());
+    const changed = new Signal();
+    const cs = { value: space(['z', 'x', 'y']), changed };
+    const pos = { value: Float32Array.from([30, 5000, 4000]) as ArrayLike<number> };
+    const dd = {
+      names: ['x', 'y', 'z'],
+      restoreState: vi.fn((n: string[]) => void (f.st.displayDimensions = n as never)),
+      value: { displayDimensionIndices: [1, 2, 0] },
+    };
+    Object.assign(f.viewer, { coordinateSpace: cs, navigationState: { position: pos, pose: { displayDimensions: dd } } });
+    // Neuroglancer's Position follows a permuted space by dimension id (registered before the core's handlers)
+    let prev = cs.value;
+    changed.add(() => {
+      const now = cs.value;
+      if (prev.names.length && now.names.length === prev.names.length && now.ids.every((id) => prev.ids.includes(id)))
+        pos.value = Float32Array.from(now.ids.map((id) => pos.value[prev.ids.indexOf(id)]!));
+      prev = now;
+    });
+    f.st.dimensions = { z: [3e-6, 'm'], x: [1e-6, 'm'], y: [2e-6, 'm'] };
+    f.st.position = [30, 5000, 4000];
+    f.st.displayDimensions = ['x', 'y', 'z'];
+    // the rebuild: the space empties, then returns in the layers' order, with default display dimensions; the position keeps
+    // its values by index
+    const dims = f.st.dimensions;
+    // (the layers of a restore bind their dimensions once their sources resolve; a newer restore disposes them first)
+    const restore = f.viewer.layerSpecification.restoreState.getMockImplementation()!;
+    let bind: ReturnType<typeof setTimeout> | undefined;
+    f.viewer.layerSpecification.restoreState.mockImplementation((specs: LayerSpec[]) => {
+      restore(specs);
+      cs.value = space([]);
+      f.st.dimensions = {};
+      delete f.st.displayDimensions;
+      changed.dispatch();
+      clearTimeout(bind);
+      bind = setTimeout(() => {
+        cs.value = space(['x', 'y', 'z']);
+        f.st.dimensions = { x: dims!.x!, y: dims!.y!, z: dims!.z! };
+        changed.dispatch();
+      }, 10);
+    });
+    vi.useFakeTimers();
+    try {
+      const core = createViewerCore(f.viewer);
+      core.setLayers([...initial().layers, { type: 'annotation', name: 'trace outlines', annotations: [] }]);
+      expect(cs.value.names).toEqual([]);
+      // a second change before the space is back sees the transient view: the view from before the first one is kept
+      core.setLayers([
+        ...initial().layers,
+        { type: 'annotation', name: 'trace outlines', annotations: [] },
+        { type: 'annotation', name: 'b', annotations: [] },
+      ]);
+      vi.advanceTimersByTime(20);
+      expect(f.st.displayDimensions).toEqual(['x', 'y', 'z']);
+      expect(cs.value.names).toEqual(['z', 'x', 'y']);
+      expect(cs.value.ids).toEqual(['id-z', 'id-x', 'id-y']);
+      expect(Array.from(pos.value)).toEqual([30, 5000, 4000]);
+      // the watch is over: a later change of the space (e.g. the person reorders again) is left alone
+      cs.value = space(['y', 'x', 'z']);
+      changed.dispatch();
+      expect(cs.value.names).toEqual(['y', 'x', 'z']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

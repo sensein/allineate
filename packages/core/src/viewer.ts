@@ -64,7 +64,55 @@ export interface NgViewerLike {
     pose: { displayDimensions: { restoreState(names: unknown): void; value?: { displayDimensionIndices: ArrayLike<number> } } };
   };
   /** the global coordinate space; empty for a moment while the layer list is rebuilt */
-  coordinateSpace?: { value: { names: readonly string[] }; changed: SignalLike };
+  coordinateSpace?: { value: CoordinateSpaceLike; changed: SignalLike };
+}
+
+/** The parts of Neuroglancer's CoordinateSpace (src/coordinate_transform.ts) a permutation touches. */
+export interface CoordinateSpaceLike {
+  readonly names: readonly string[];
+  readonly rank?: number;
+  readonly ids?: readonly unknown[];
+  readonly timestamps?: readonly number[];
+  readonly scales?: ArrayLike<number>;
+  readonly units?: readonly string[];
+  readonly coordinateArrays?: readonly unknown[];
+  readonly boundingBoxes?: readonly { box: unknown; transform: ArrayLike<number> }[];
+  readonly bounds?: Record<string, unknown>;
+  readonly [k: string]: unknown;
+}
+
+/**
+ * A coordinate space with its dimensions in a new order (new dimension i = old dimension newToOld[i]), as Neuroglancer's own
+ * permuteCoordinateSpace does when a dimension is dragged in the position bar: per-dimension fields permuted, each bounding box's
+ * output rows permuted, ids kept (the position and the layers follow the dimensions by id).
+ */
+export function permuteSpace(cs: CoordinateSpaceLike, newToOld: readonly number[]): CoordinateSpaceLike {
+  const rank = cs.names.length;
+  const per = <T>(a: ArrayLike<T> | undefined): T[] | undefined => (a && a.length === rank ? newToOld.map((i) => a[i]!) : undefined);
+  const out: Record<string, unknown> = { ...cs, names: per(cs.names) };
+  for (const k of ['ids', 'timestamps', 'units', 'coordinateArrays'] as const) if (cs[k]) out[k] = per(cs[k] as ArrayLike<unknown>);
+  if (cs.scales) out.scales = Float64Array.from(per(cs.scales) ?? []);
+  if (cs.boundingBoxes)
+    out.boundingBoxes = cs.boundingBoxes.map((b) => {
+      const cols = b.transform.length / rank; // column-major: rank output rows, inputRank + 1 columns
+      const t = new Float64Array(b.transform.length);
+      for (let c = 0; c < cols; c++) for (let r = 0; r < rank; r++) t[c * rank + r] = b.transform[c * rank + newToOld[r]!]!;
+      return { ...b, transform: t };
+    });
+  if (cs.bounds) {
+    const b: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(cs.bounds)) {
+      const a = v as ArrayLike<unknown> | undefined;
+      b[k] =
+        a && typeof a === 'object' && a.length === rank
+          ? ArrayBuffer.isView(a)
+            ? (a.constructor as Float64ArrayConstructor).from(per(a as ArrayLike<number>)!)
+            : per(a)
+          : v;
+    }
+    out.bounds = b;
+  }
+  return out as CoordinateSpaceLike;
 }
 
 export interface SettledOptions {
@@ -177,24 +225,46 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
     viewer.layerSpecification.restoreState(JSON.parse(text));
     urls = null;
     patch();
-    if (Array.isArray(st.displayDimensions)) keepDisplayDims(st.displayDimensions);
+    keepView(Object.keys(st.dimensions ?? {}), st.position, Array.isArray(st.displayDimensions) ? st.displayDimensions : null);
     return true;
   }
 
-  // Rebuilding the layer list empties the global coordinate space for a moment, and Neuroglancer then falls back to its
-  // default display dimensions (the first three: t, z, y on a zarr strip). Put the view's own back once the space has them.
+  // Rebuilding the layer list empties the global coordinate space for a moment, and Neuroglancer then builds it again in the
+  // layers' order and falls back to its default display dimensions (the first three: t, z, y on a zarr strip), while the
+  // position keeps its values by index. Once the space has every dimension again, put back the view's own: the dimension order
+  // (the person may have reordered them in the position bar), the position (by dimension name) and the display dimensions.
   let ddWatch: (() => void) | null = null;
-  function keepDisplayDims(dd: readonly string[]) {
+  let pending: { dd: readonly string[] | null } | null = null;
+  function keepView(order: readonly string[], pos: readonly number[] | undefined, dd: readonly string[] | null) {
+    // a rebuild still settling: if the view now is a transient one (an emptied space, or default display dimensions where the
+    // view had its own), the pending watch keeps the view from before it
+    if (ddWatch && (!viewer.coordinateSpace?.value.names.length || (pending?.dd && !dd))) return;
     ddWatch?.();
+    pending = { dd };
     const pd = viewer.navigationState?.pose.displayDimensions;
     const cs = viewer.coordinateSpace;
-    if (!pd || !cs) return;
+    if (!cs) return;
     const t0 = Date.now();
+    let ddDone = false;
     const fix = (): boolean => {
       const names = Array.from(cs.value.names);
-      if (!dd.every((n) => names.includes(n))) return Date.now() - t0 > 30_000; // not all back yet (give up after 30 s)
-      if (JSON.stringify(state().displayDimensions) !== JSON.stringify(dd)) pd.restoreState([...dd]);
-      return true;
+      const haveDd = !dd || dd.every((n) => names.includes(n));
+      const back = order.every((n) => names.includes(n));
+      const sameSet = back && names.length === order.length;
+      if (sameSet && order.join() !== names.join()) {
+        // the person's dimension order: permute the rebuilt space back, then the position, which kept its values by index
+        cs.value = permuteSpace(
+          cs.value,
+          order.map((n) => names.indexOf(n)),
+        );
+        const p = viewer.navigationState?.position;
+        if (p && pos && pos.length === order.length) (p as { value: ArrayLike<number> }).value = Float32Array.from(pos);
+      }
+      if (pd && dd && haveDd && !ddDone) {
+        ddDone = true;
+        if (JSON.stringify(state().displayDimensions) !== JSON.stringify(dd)) pd.restoreState([...dd]);
+      }
+      return (haveDd && back) || Date.now() - t0 > 30_000; // not all back yet (give up after 30 s)
     };
     if (fix()) return;
     const off = cs.changed.add(() => {
