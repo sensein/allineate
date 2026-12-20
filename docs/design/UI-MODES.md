@@ -277,7 +277,7 @@ the per-mode state types. The DOM side is the shell.
 | Banner (`demo/banner.js`) | top row | merged into the top bar's status |
 | Info list, legend | sidebar | Explore; item info in Review |
 
-The trace panel and its viewer glue belong to #21 (satra is working on them). This design changes where the controls are
+The trace panel and its viewer glue belong to #21 (in progress: #145, #147, #148, #149). This design changes where the controls are
 drawn, not what they do. The two requests to #21 are: pan with the middle button or Space while a drawing tool is active,
 and an API to list the outlines on the current plane for Annotate's list.
 

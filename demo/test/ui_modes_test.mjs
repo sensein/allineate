@@ -59,6 +59,7 @@ check('?ui=modes opens Explore with the top bar and five modes', (await mode()) 
 check('Explore shows the data, model and display controls in sections', await visible('#stain') && await visible('#model') && await visible('#run') && await visible('#segalpha')
   && !(await visible('#trace-task')) && !(await visible('#pycode')) && !(await visible('#regions-list')));
 check('About is reachable from the top bar', await visible('#bn-about'));
+check('outside Annotate the regions list is closed, so the shell does not refresh it', await page.evaluate(() => document.getElementById('regionspanel').open === false));
 await frame.evaluate(() => { window.__uimMarker = 42; });
 await page.waitForTimeout(1500);
 const v0 = await view(frame);
@@ -88,6 +89,12 @@ const panOk = await until(page, () => window.__shell.hook().trace.options().on =
 await page.click('#hw-rail button[data-tool="freehand"]');
 const freeOk = await until(page, () => { const o = window.__shell.hook().trace.options(); return o.on === true && o.tool === 'freehand'; }, null, 5000);
 check('Annotate: the rail picks the shape tools (polygon, line, edit with its buttons; pan turns drawing off)', polyOk && lineOk && editOk && panOk && freeOk, JSON.stringify({ polyOk, lineOk, editOk, panOk, freeOk }));
+await page.evaluate(() => { const s = document.getElementById('trace-tool'); s.value = 'edit'; s.dispatchEvent(new Event('change')); });   // as a restored link would
+const syncOk = await until(page, () => document.querySelector('#hw-rail button[data-tool="edit"]').getAttribute('aria-pressed') === 'true', null, 5000) && await visible('#trace-del-shape')
+  && await page.evaluate(() => document.getElementById('regionspanel').open === true);
+check('Annotate: the rail and the Edit block follow the tool when it is set elsewhere; the regions list is open', syncOk);
+await page.click('#hw-rail button[data-tool="freehand"]');
+await until(page, () => window.__shell.hook().trace.options().tool === 'freehand', null, 5000);
 await page.click('#bn-about');
 check('About opens from Annotate', await until(page, () => document.getElementById('about').open, null, 5000));
 await page.click('#about-close');

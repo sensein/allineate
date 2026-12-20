@@ -271,7 +271,6 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     regions.removeAttribute('style');
     regions.querySelector(':scope > summary')?.removeAttribute('style');
     regions.classList.add('hw-sec');
-    regions.open = true;
   }
   const refSel = h('select', { id: 'hw-ref', onchange: () => setReference(refSel.value) });
   const blind = h('input', { type: 'checkbox', id: 'hw-blind', onchange: () => setBlind(blind.checked) });
@@ -570,6 +569,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
 
   function render() {
     document.body.dataset.hwMode = session.mode;
+    if (regions) regions.open = session.mode === 'annotate'; // the shell refreshes the regions list only while it is open
     for (const [m, b] of modeButtons) b.setAttribute('aria-pressed', String(m === session.mode));
     planeSel.value =
       typeof session.layouts.annotate === 'string' && PLANE_AXIS[session.layouts.annotate] ? session.layouts.annotate : planeSel.value;
@@ -621,10 +621,16 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   }
   function setTool(t: string) {
     currentTool = t;
-    for (const [k, b] of toolButtons) b.setAttribute('aria-pressed', String(k === t));
-    editSec.hidden = t !== 'edit';
     if (t !== 'pan') setControl('trace-tool', t);
     if (session.mode === 'annotate') setControl('trace-on', t !== 'pan');
+    syncTool();
+  }
+  /** the rail and the Edit block follow the tracing tool, whoever set it (the rail, a restored link, the shell) */
+  function syncTool() {
+    const tool = byId<HTMLSelectElement>('trace-tool')?.value ?? currentTool;
+    if (currentTool !== 'pan' && toolButtons.has(tool)) currentTool = tool;
+    for (const [k, b] of toolButtons) b.setAttribute('aria-pressed', String(k === currentTool));
+    editSec.hidden = currentTool !== 'edit';
   }
   function setPlane(p: string) {
     const v = viewer();
@@ -1001,6 +1007,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     renderPalette();
   });
   byId('trace-cls')?.addEventListener('change', () => renderPalette());
+  byId('trace-tool')?.addEventListener('change', () => syncTool());
   let seenCore: CoreLike | null = null;
   const seenPy = new Set<string>();
   let tick = 0;
@@ -1032,6 +1039,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     }
     if (session.mode === 'annotate') {
       updatePlane();
+      syncTool();
       if (tick % 4 === 0) renderRef();
     }
     if (session.mode === 'compare' && tick % 2 === 0) watchCompare();

@@ -499,7 +499,6 @@ async function installModes(o) {
     regions.removeAttribute("style");
     regions.querySelector(":scope > summary")?.removeAttribute("style");
     regions.classList.add("hw-sec");
-    regions.open = true;
   }
   const refSel = h("select", { id: "hw-ref", onchange: () => setReference(refSel.value) });
   const blind = h("input", { type: "checkbox", id: "hw-blind", onchange: () => setBlind(blind.checked) });
@@ -780,6 +779,7 @@ async function installModes(o) {
   }
   function render() {
     document.body.dataset.hwMode = session.mode;
+    if (regions) regions.open = session.mode === "annotate";
     for (const [m, b] of modeButtons) b.setAttribute("aria-pressed", String(m === session.mode));
     planeSel.value = typeof session.layouts.annotate === "string" && PLANE_AXIS[session.layouts.annotate] ? session.layouts.annotate : planeSel.value;
   }
@@ -827,10 +827,15 @@ async function installModes(o) {
   }
   function setTool(t) {
     currentTool = t;
-    for (const [k, b] of toolButtons) b.setAttribute("aria-pressed", String(k === t));
-    editSec.hidden = t !== "edit";
     if (t !== "pan") setControl("trace-tool", t);
     if (session.mode === "annotate") setControl("trace-on", t !== "pan");
+    syncTool();
+  }
+  function syncTool() {
+    const tool2 = byId("trace-tool")?.value ?? currentTool;
+    if (currentTool !== "pan" && toolButtons.has(tool2)) currentTool = tool2;
+    for (const [k, b] of toolButtons) b.setAttribute("aria-pressed", String(k === currentTool));
+    editSec.hidden = currentTool !== "edit";
   }
   function setPlane(p) {
     const v = viewer();
@@ -1188,6 +1193,7 @@ async function installModes(o) {
     renderPalette();
   });
   byId("trace-cls")?.addEventListener("change", () => renderPalette());
+  byId("trace-tool")?.addEventListener("change", () => syncTool());
   let seenCore = null;
   const seenPy = /* @__PURE__ */ new Set();
   let tick = 0;
@@ -1218,6 +1224,7 @@ async function installModes(o) {
     }
     if (session.mode === "annotate") {
       updatePlane();
+      syncTool();
       if (tick % 4 === 0) renderRef();
     }
     if (session.mode === "compare" && tick % 2 === 0) watchCompare();
