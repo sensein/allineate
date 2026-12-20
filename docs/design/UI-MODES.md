@@ -13,7 +13,10 @@ paged and bounded, no credentials or referrer, checked before use, kept for the 
 answer, the page lists the snapshot `demo/catalog.json` instead and says so (`python3 scripts/build_catalog.py
 demo/catalog.json --built YYYY-MM-DD`: the same listing and the sidecars' voxel size and region, which the live list also
 takes from it). The page fetches each sidecar from DANDI's S3 bucket
-once per browser session. Today's full panel is in Workbench ("Show all controls"). The rest of this document is the
+once per browser session. Today's full panel is in Workbench ("Show all controls"). **Compare (#151)** opens with one line on what it is for,
+presets that fill both sides in one click (model output vs your labels, two stains of the same slab, two models; two
+annotators waits for #25), and, with nothing to compare, "Run a model or draw an annotation to compare". The rest of
+this document is the
 proposal as reviewed. The issue asks for wireframes first, feedback from two
 users, then Explore, Annotate and Compare. This document is the wireframe step: it proposes the modes, shows them as
 mockups, and lists what to ask the two users ([section 11](#11-feedback-from-two-users-questionnaire)).
