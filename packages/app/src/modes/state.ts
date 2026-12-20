@@ -197,6 +197,97 @@ export function pairingFor(c: CompareState, layers: readonly LayerLike[]): { a: 
   return { a, b };
 }
 
+// ---------------------------------------------------------------- Compare presets (#151)
+
+export const COMPARE_EXPLAINER =
+  'Compare shows two sets of layers side by side, A on the left and B on the right, in views linked by position, zoom and plane. ' +
+  'Pick a preset, or tick the layers of each side.';
+export const COMPARE_EMPTY = 'Run a model or draw an annotation to compare.';
+export type PresetId = 'model-vs-labels' | 'two-stains' | 'two-models' | 'two-annotators';
+export interface Preset {
+  id: PresetId;
+  label: string;
+  /** what each side shows, or why the preset is not available */
+  hint: string;
+  enabled: boolean;
+  a: string[];
+  b: string[];
+  /** layers to make visible (a channel that opened hidden) */
+  show: string[];
+}
+export interface ChannelLike {
+  stain: string;
+  layer: string;
+}
+/** this page's traced labels: the filled label layers (an outline layer alone, with no fill, is not labels yet) */
+export const isLabelLayer = (l: LayerLike): boolean => l.name.startsWith('trace: ');
+
+/**
+ * The presets for the layers in the view. `channels` are the stains the shell opened (main first). A side always carries an
+ * image under its labels or results, so each view is readable on its own.
+ */
+export function comparePresets(layers: readonly LayerLike[], channels: readonly ChannelLike[] = []): Preset[] {
+  const names = new Set(layers.map((l) => l.name));
+  const chans = channels.filter((c) => names.has(c.layer));
+  const image = chans[0]?.layer ?? layers.find((l) => l.type === 'image')?.name;
+  const base = image ? [image] : [];
+  const results = layers.filter(isResultLayer).map((l) => l.name);
+  const labels = layers.filter(isLabelLayer).map((l) => l.name);
+  const outlines = layers.filter((l) => l.name === 'trace outlines').map((l) => l.name);
+  const need = (what: string[]) => `Needs ${what.join(' and ')}.`;
+  const mvl = !!results.length && !!labels.length;
+  return [
+    {
+      id: 'model-vs-labels',
+      label: 'Model output vs your labels',
+      enabled: mvl,
+      hint: mvl
+        ? `A: your labels (${labels.join(', ')}); B: ${results[0]}`
+        : need([
+            ...(results.length ? [] : ['a model result (run a model in Workbench)']),
+            ...(labels.length ? [] : ['your labels (draw in Annotate)']),
+          ]),
+      a: mvl ? [...base, ...labels, ...outlines] : [],
+      b: mvl ? [...base, results[0]!] : [],
+      show: mvl ? [results[0]!, ...labels] : [],
+    },
+    {
+      id: 'two-stains',
+      label: chans.length >= 2 ? `Two stains of the same slab (${chans[0]!.stain} vs ${chans[1]!.stain})` : 'Two stains of the same slab',
+      enabled: chans.length >= 2,
+      hint:
+        chans.length >= 2
+          ? `A: ${chans[0]!.stain}; B: ${chans[1]!.stain}`
+          : need(['a sample with two or more stains (open one in Explore)']),
+      a: chans.length >= 2 ? [chans[0]!.layer] : [],
+      b: chans.length >= 2 ? [chans[1]!.layer] : [],
+      show: chans.length >= 2 ? [chans[0]!.layer, chans[1]!.layer] : [],
+    },
+    {
+      id: 'two-models',
+      label: 'Two models',
+      enabled: results.length >= 2,
+      hint: results.length >= 2 ? `A: ${results[0]}; B: ${results[1]}` : need(['two model results (run two models in Workbench)']),
+      a: results.length >= 2 ? [...base, results[0]!] : [],
+      b: results.length >= 2 ? [...base, results[1]!] : [],
+      show: results.length >= 2 ? [results[0]!, results[1]!] : [],
+    },
+    {
+      id: 'two-annotators',
+      label: "Two annotators' labels",
+      enabled: false,
+      hint: 'Needs #25: labels from more than one annotator in one view.',
+      a: [],
+      b: [],
+      show: [],
+    },
+  ];
+}
+
+/** Nothing to compare yet: no model result, no labels, and a single stain. */
+export const compareIsEmpty = (layers: readonly LayerLike[], channels: readonly ChannelLike[] = []): boolean =>
+  !comparePresets(layers, channels).some((p) => p.enabled);
+
 /**
  * Neuroglancer's row of two layer-group viewers (UI-MODES.md section 8). A group without a key is linked to the root;
  * an unlinked key carries the current value so the group starts where the root is.
