@@ -1,5 +1,5 @@
 import { bloscDecode } from './blosc.js';
-import * as fz from 'https://cdn.jsdelivr.net/npm/fzstd@0.1.1/esm/index.mjs';
+import * as fz from './vendor/fzstd.js';   // fzstd 0.1.1 from npm, bundled by scripts/build.mjs (no CDN: issue #70)
 
 export const S3 = 'https://dandiarchive.s3.amazonaws.com/zarr/';
 export const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
