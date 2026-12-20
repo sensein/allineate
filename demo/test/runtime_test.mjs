@@ -144,7 +144,8 @@ if (PARTS.includes('cancel')) {
     }, 20); }, SLOW.depth);
   const before = await hwLayers(t);
   await H(t, (m) => { window.__hwNg.runModel(m); }, SLOW.model);
-  await waitTile(t, 180000);
+  await waitTile(t, 180000).catch(async (e) => {
+    console.log(`TIMEOUT  no tile of the first run in the worker after 180 s; runtime state: ${JSON.stringify(await runtimeState(t))}`); throw e; });
   await sleep(SLOW.settle);                                                      // a tile computes in the worker meanwhile
   const stall = await H(t, () => window.__stall.max);
   const term0 = (await status(t)).stats.worker.terminated;
