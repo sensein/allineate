@@ -57,8 +57,8 @@ const showDiam = () => { const m = MODELS.find((x) => x.key === $('model').value
 const hook = () => { const f = $('ng'); try { return f && f.contentWindow && f.contentWindow.__hwNg; } catch (e) { return null; } };
 let current = null, polled = 0, wasBusy = false, runTask = null, infoHook = null;
 
-async function open(ngOverride = null, channels = []) {
-  const mode = $('mode').value, rows = sel(); if (!rows.length) return;
+async function open(ngOverride = null, channels = [], skip = []) {           // skip: zarr ids to leave out (Explore: strips with no metadata on S3)
+  const mode = $('mode').value, rows = sel().filter((a) => !skip.includes(a.zarr)); if (!rows.length) return;
   const bt = banner.start('open', `Opening ${mode === 'slab' ? `the stitched slab (${rows.length} strips)` : 'one strip'} · ${$('sub').value} ${$('stain').value} sample ${$('sample').value}`);
   try {
     const src = mode === 'slab' ? new Slab(rows.map((a) => a.zarr)) : new Zarr($('strip').value || rows[0].zarr); await src.init();
@@ -68,7 +68,7 @@ async function open(ngOverride = null, channels = []) {
     const state = mode === 'slab' && swOk ? ngStateVirtual(ids, { sp }, view, $('seams').checked) : ngState(ids, { sp, off }, view, null);   // virtual volume: our blended stitch, not Neuroglancer's native overlap compositing
     const extra = [], kept = new Set(rows.filter((a) => ids.includes(a.zarr)).map((a) => a.chunk));   // Explore (issue #150): the slab's other stains from the same
     for (const st of channels) {                                                 // acquisition, as hidden image layers over the same strips (re-acquisitions left out alike)
-      const rs = assets.filter((a) => a.sub === $('sub').value && a.sample === $('sample').value && a.stain === st && a.session === rows[0].session && kept.has(a.chunk)).sort((a, b) => a.chunk - b.chunk);
+      const rs = assets.filter((a) => a.sub === $('sub').value && a.sample === $('sample').value && a.stain === st && a.session === rows[0].session && kept.has(a.chunk) && !skip.includes(a.zarr)).sort((a, b) => a.chunk - b.chunk);
       if (!rs.length || st === $('stain').value) continue;
       const ids2 = rs.map((a) => a.zarr), name = `${st} (${ids2.length} strips)`;
       const l = (mode === 'slab' && swOk ? ngStateVirtual(ids2, { sp }, view, $('seams').checked) : ngState(ids2, { sp, off }, view, null)).layers[0];
@@ -431,7 +431,7 @@ async function openSample(o) {
   $('sample').value = o.sample; fillSessions();
   if (o.session && [...$('session').options].some((x) => x.value === o.session)) { $('session').value = o.session; fillStrips(); }
   $('mode').value = 'slab'; $('strip').hidden = $('striplab').hidden = true; fillModels(); legend();
-  await open(null, (o.channels || []).filter((st) => typeof st === 'string'));
+  await open(null, (o.channels || []).filter((st) => typeof st === 'string'), (o.skip || []).filter((z) => typeof z === 'string'));
   return current;
 }
 window.__shell = { open, openSample, hook, shareUrl, linkNotice, refreshInfo: updateInfo, get current() { return current; } };

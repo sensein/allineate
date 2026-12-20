@@ -143,7 +143,8 @@ function parseCatalog(json) {
       bytes: finite(r.bytes) && r.bytes >= 0 ? r.bytes : 0,
       sidecar: str(r.sidecar, UUID),
       voxel: vox ? [vox[0], vox[1], vox[2]] : null,
-      region
+      region,
+      broken: Array.isArray(r.broken) ? r.broken.map((s) => str(s, UUID)).filter((s) => !!s) : []
     });
   }
   return {
@@ -317,7 +318,9 @@ function thumbnail(slab) {
   if (!p) {
     p = limited(async () => {
       const ses = slab.sessions[0];
-      const ids = (assets ?? []).filter((a) => a.sub === slab.sub && a.sample === slab.sample && a.stain === slab.stain && a.session === ses).sort((a, b) => a.chunk - b.chunk).map((a) => a.zarr);
+      const ids = (assets ?? []).filter(
+        (a) => a.sub === slab.sub && a.sample === slab.sample && a.stain === slab.stain && a.session === ses && !slab.broken.includes(a.zarr)
+      ).sort((a, b) => a.chunk - b.chunk).map((a) => a.zarr);
       if (!ids.length) return null;
       const src = new Slab(ids);
       await src.init();
@@ -492,6 +495,12 @@ function buildExplore(d) {
       ].filter(Boolean).join(" · ")
     );
     const side = h("p", { className: "hw-ex-side note" });
+    const broken = s.stains.reduce((n, x) => n + x.broken.length, 0);
+    const warn = broken ? h(
+      "p",
+      { className: "note hw-ex-warn" },
+      `${broken} strip${broken > 1 ? "s have" : " has"} no metadata on DANDI (an incomplete upload) and is left out.`
+    ) : null;
     const li = h(
       "li",
       { className: "hw-ex-card", dataset: { sub: s.sub, sample: s.sample } },
@@ -503,6 +512,7 @@ function buildExplore(d) {
         stains,
         meta,
         side,
+        warn,
         h(
           "button",
           { type: "button", className: "hw-ex-open primary", onclick: () => void openNow(s, primary) },
@@ -553,7 +563,8 @@ function buildExplore(d) {
         sample: s.sample,
         stain: primary.stain,
         session: primary.sessions[0],
-        channels: chans2
+        channels: chans2,
+        skip: s.stains.flatMap((x) => x.broken)
       });
       renderOpened(primary, cur?.channels ?? []);
     } catch (e) {

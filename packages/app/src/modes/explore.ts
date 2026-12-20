@@ -35,7 +35,14 @@ export interface OpenedSample {
   channels?: Channel[];
 }
 export interface ExploreShell {
-  openSample?(o: { sub: string; sample: string; stain: string; session?: string; channels?: string[] }): Promise<OpenedSample | null>;
+  openSample?(o: {
+    sub: string;
+    sample: string;
+    stain: string;
+    session?: string;
+    channels?: string[];
+    skip?: string[];
+  }): Promise<OpenedSample | null>;
 }
 export interface ExploreDeps {
   shell: ExploreShell;
@@ -140,7 +147,10 @@ function thumbnail(slab: CatalogSlab): Promise<Thumb | null> {
     p = limited(async () => {
       const ses = slab.sessions[0];
       const ids = (assets ?? [])
-        .filter((a) => a.sub === slab.sub && a.sample === slab.sample && a.stain === slab.stain && a.session === ses)
+        .filter(
+          (a) =>
+            a.sub === slab.sub && a.sample === slab.sample && a.stain === slab.stain && a.session === ses && !slab.broken.includes(a.zarr),
+        )
         .sort((a, b) => a.chunk - b.chunk)
         .map((a) => a.zarr);
       if (!ids.length) return null;
@@ -333,6 +343,14 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
         .join(' · '),
     );
     const side = h('p', { className: 'hw-ex-side note' });
+    const broken = s.stains.reduce((n, x) => n + x.broken.length, 0);
+    const warn = broken
+      ? h(
+          'p',
+          { className: 'note hw-ex-warn' },
+          `${broken} strip${broken > 1 ? 's have' : ' has'} no metadata on DANDI (an incomplete upload) and is left out.`,
+        )
+      : null;
     const li = h(
       'li',
       { className: 'hw-ex-card', dataset: { sub: s.sub, sample: s.sample } },
@@ -344,6 +362,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
         stains,
         meta,
         side,
+        warn,
         h(
           'button',
           { type: 'button', className: 'hw-ex-open primary', onclick: () => void openNow(s, primary) },
@@ -399,6 +418,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
         stain: primary.stain,
         session: primary.sessions[0],
         channels: chans,
+        skip: s.stains.flatMap((x) => x.broken),
       });
       renderOpened(primary, cur?.channels ?? []);
     } catch (e) {

@@ -47,6 +47,8 @@ describe('parseCatalog', () => {
     expect(c.dropped).toBe(3);
     expect(c.slabs[1]).toMatchObject({ stain: 'NN', sidecar: null, voxel: null, region: null });
     expect(c.built).toBe('2026-12-20');
+    expect(c.slabs[0]!.broken).toEqual([]);
+    expect(parseCatalog({ slabs: [row({ broken: [U, '../x', 3] })] }).slabs[0]!.broken).toEqual([U]);
   });
   it('survives a non-object', () => {
     expect(parseCatalog('x').slabs).toEqual([]);
@@ -136,7 +138,11 @@ describe('demo/catalog.json', () => {
   it('parses whole and covers every slab in demo/assets.json', () => {
     const root = new URL('../../../', import.meta.url);
     const cat = parseCatalog(JSON.parse(fs.readFileSync(new URL('demo/catalog.json', root), 'utf8')));
-    const assets = JSON.parse(fs.readFileSync(new URL('demo/assets.json', root), 'utf8')) as { sub: string; sample: string; stain: string }[];
+    const assets = JSON.parse(fs.readFileSync(new URL('demo/assets.json', root), 'utf8')) as {
+      sub: string;
+      sample: string;
+      stain: string;
+    }[];
     expect(cat.dropped).toBe(0);
     const have = new Set(cat.slabs.map((s) => `${s.sub}/${s.sample}/${s.stain}`));
     for (const a of assets) expect(have.has(`${a.sub}/${a.sample}/${a.stain}`)).toBe(true);

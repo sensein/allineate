@@ -18,6 +18,8 @@ export interface CatalogSlab {
   voxel: [number, number, number] | null;
   /** the body part the sidecar states (BodyPartDetails, else BodyPart), or null */
   region: string | null;
+  /** zarr ids of its strips that have no metadata (.zattrs) on S3: incomplete uploads, left out of thumbnails and views */
+  broken: string[];
 }
 export interface Catalog {
   dandiset: string;
@@ -87,6 +89,7 @@ export function parseCatalog(json: unknown): Catalog & { dropped: number } {
       sidecar: str(r.sidecar, UUID),
       voxel: vox ? [vox[0]!, vox[1]!, vox[2]!] : null,
       region,
+      broken: Array.isArray(r.broken) ? r.broken.map((s) => str(s, UUID)).filter((s): s is string => !!s) : [],
     });
   }
   return {
