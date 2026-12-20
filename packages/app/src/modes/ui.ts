@@ -111,7 +111,14 @@ const CLASS_COLORS: Record<number, string> = {
   254: '#c8c8c8',
   255: '#ff3c3c',
 };
-const PLANNED_TOOLS = ['Polygon', 'Brush', 'Erase', 'Fill', 'Point'];
+/** the rail's drawing tools and the tracing module's tool each one picks (demo/index.html #trace-tool; #145, #147) */
+const SHAPE_TOOLS: [string, string, string][] = [
+  ['Freehand', 'freehand', 'Freehand region: drag on the panel'],
+  ['Polygon', 'polygon', 'Polygon: click vertices; double-click or Enter finishes, Backspace removes the last, Esc cancels'],
+  ['Line', 'line', 'Open line: drag, or click vertices'],
+  ['Edit', 'edit', 'Edit shapes: select one on its plane, drag vertices, insert on an edge, delete'],
+];
+const PLANNED_TOOLS = ['Brush', 'Erase', 'Fill', 'Point'];
 const PLANE_AXIS: Record<string, string> = { xy: 'z', xz: 'y', yz: 'x' };
 const SHAPE_INDEX: Record<string, number> = { z: 0, y: 1, x: 2 }; // the shell's level-0 shape and spacing are z, y, x
 
@@ -211,8 +218,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   // ------------------------------------------------------------ Annotate
   const toolButtons = new Map<string, HTMLButtonElement>();
   const rail = h('div', { id: 'hw-rail', className: 'hw-panel', dataset: { for: 'annotate', area: 'rail' } });
-  const tool = (name: string, key: string, on: boolean) => {
-    const b = h('button', { type: 'button', textContent: name, dataset: { tool: key }, onclick: () => setTool(key) });
+  const tool = (name: string, key: string, on: boolean, hint = '') => {
+    const b = h('button', { type: 'button', textContent: name, title: hint, dataset: { tool: key }, onclick: () => setTool(key) });
     if (!on) {
       b.disabled = true;
       b.title = `${name}: planned (#21)`;
@@ -220,8 +227,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     toolButtons.set(key, b);
     rail.append(b);
   };
-  tool('Pan', 'pan', true);
-  tool('Freehand', 'freehand', true);
+  tool('Pan', 'pan', true, 'Pan and zoom: no drawing');
+  for (const [name, key, hint] of SHAPE_TOOLS) tool(name, key, true, hint);
   for (const t of PLANNED_TOOLS) tool(t, t.toLowerCase(), false);
   const planeSel = h('select', { id: 'hw-plane', title: 'Panel: the plane to draw on', onchange: () => setPlane(planeSel.value) });
   for (const p of ['xy', 'xz', 'yz']) planeSel.add(new Option(p, p));
@@ -244,6 +251,26 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   const undoRow = h('div', { className: 'hw-row' });
   adopt(undoRow, ['trace-undo', 'trace-redo']);
   strokeSec.append(undoRow);
+  adopt(strokeSec, ['trace-fill']);
+  // labels from a list, an ontology or free text (#148): the shell's picker, moved here with its handlers
+  const pickSec = section('Label', true);
+  adopt(pickSec, ['trace-label-q', 'trace-label-ont', 'trace-label-results', 'trace-label-current']);
+  const pickRow = h('div', { className: 'hw-row' });
+  adopt(pickRow, ['trace-label-reset', 'trace-relabel']);
+  pickSec.append(pickRow);
+  adopt(pickSec, ['trace-label-status']);
+  // shape editing (#147): the shell shows this block while the tool is Edit
+  const editSec = section('Edit shape', true);
+  adopt(editSec, ['trace-edit']);
+  editSec.hidden = true;
+  // the regions list (#149) moves out of the sidebar into this panel; the shell refreshes it while it is open
+  const regions = byId<HTMLDetailsElement>('regionspanel');
+  if (regions) {
+    regions.removeAttribute('style');
+    regions.querySelector(':scope > summary')?.removeAttribute('style');
+    regions.classList.add('hw-sec');
+    regions.open = true;
+  }
   const refSel = h('select', { id: 'hw-ref', onchange: () => setReference(refSel.value) });
   const blind = h('input', { type: 'checkbox', id: 'hw-blind', onchange: () => setBlind(blind.checked) });
   const refSec = section(
@@ -272,7 +299,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     ),
   );
   adopt(annSec, ['trace-export']);
-  panel('annotate', 'right', backToReview, labelSec, classSec, strokeSec, refSec, planeSec, advSec, annSec);
+  panel('annotate', 'right', backToReview, labelSec, classSec, pickSec, strokeSec, editSec, refSec, planeSec, regions, advSec, annSec);
 
   const planeLabel = h('b', { id: 'hw-plane-z' }, 'plane');
   const planeRange = h('span', { className: 'note' });
@@ -574,7 +601,9 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   function setTool(t: string) {
     currentTool = t;
     for (const [k, b] of toolButtons) b.setAttribute('aria-pressed', String(k === t));
-    if (session.mode === 'annotate') setControl('trace-on', t === 'freehand');
+    editSec.hidden = t !== 'edit';
+    if (t !== 'pan') setControl('trace-tool', t);
+    if (session.mode === 'annotate') setControl('trace-on', t !== 'pan');
   }
   function setPlane(p: string) {
     const v = viewer();

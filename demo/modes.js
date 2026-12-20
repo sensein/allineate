@@ -360,7 +360,13 @@ var CLASS_COLORS = {
   254: "#c8c8c8",
   255: "#ff3c3c"
 };
-var PLANNED_TOOLS = ["Polygon", "Brush", "Erase", "Fill", "Point"];
+var SHAPE_TOOLS = [
+  ["Freehand", "freehand", "Freehand region: drag on the panel"],
+  ["Polygon", "polygon", "Polygon: click vertices; double-click or Enter finishes, Backspace removes the last, Esc cancels"],
+  ["Line", "line", "Open line: drag, or click vertices"],
+  ["Edit", "edit", "Edit shapes: select one on its plane, drag vertices, insert on an edge, delete"]
+];
+var PLANNED_TOOLS = ["Brush", "Erase", "Fill", "Point"];
 var PLANE_AXIS = { xy: "z", xz: "y", yz: "x" };
 var SHAPE_INDEX = { z: 0, y: 1, x: 2 };
 async function installModes(o) {
@@ -441,8 +447,8 @@ async function installModes(o) {
   panel("explore", "left", dataSec, chanSec, modelSec, displaySec, aboutSec);
   const toolButtons = /* @__PURE__ */ new Map();
   const rail = h("div", { id: "hw-rail", className: "hw-panel", dataset: { for: "annotate", area: "rail" } });
-  const tool = (name, key, on) => {
-    const b = h("button", { type: "button", textContent: name, dataset: { tool: key }, onclick: () => setTool(key) });
+  const tool = (name, key, on, hint = "") => {
+    const b = h("button", { type: "button", textContent: name, title: hint, dataset: { tool: key }, onclick: () => setTool(key) });
     if (!on) {
       b.disabled = true;
       b.title = `${name}: planned (#21)`;
@@ -450,8 +456,8 @@ async function installModes(o) {
     toolButtons.set(key, b);
     rail.append(b);
   };
-  tool("Pan", "pan", true);
-  tool("Freehand", "freehand", true);
+  tool("Pan", "pan", true, "Pan and zoom: no drawing");
+  for (const [name, key, hint] of SHAPE_TOOLS) tool(name, key, true, hint);
   for (const t of PLANNED_TOOLS) tool(t, t.toLowerCase(), false);
   const planeSel = h("select", { id: "hw-plane", title: "Panel: the plane to draw on", onchange: () => setPlane(planeSel.value) });
   for (const p of ["xy", "xz", "yz"]) planeSel.add(new Option(p, p));
@@ -473,6 +479,23 @@ async function installModes(o) {
   const undoRow = h("div", { className: "hw-row" });
   adopt(undoRow, ["trace-undo", "trace-redo"]);
   strokeSec.append(undoRow);
+  adopt(strokeSec, ["trace-fill"]);
+  const pickSec = section("Label", true);
+  adopt(pickSec, ["trace-label-q", "trace-label-ont", "trace-label-results", "trace-label-current"]);
+  const pickRow = h("div", { className: "hw-row" });
+  adopt(pickRow, ["trace-label-reset", "trace-relabel"]);
+  pickSec.append(pickRow);
+  adopt(pickSec, ["trace-label-status"]);
+  const editSec = section("Edit shape", true);
+  adopt(editSec, ["trace-edit"]);
+  editSec.hidden = true;
+  const regions = byId("regionspanel");
+  if (regions) {
+    regions.removeAttribute("style");
+    regions.querySelector(":scope > summary")?.removeAttribute("style");
+    regions.classList.add("hw-sec");
+    regions.open = true;
+  }
   const refSel = h("select", { id: "hw-ref", onchange: () => setReference(refSel.value) });
   const blind = h("input", { type: "checkbox", id: "hw-blind", onchange: () => setBlind(blind.checked) });
   const refSec = section(
@@ -501,7 +524,7 @@ async function installModes(o) {
     )
   );
   adopt(annSec, ["trace-export"]);
-  panel("annotate", "right", backToReview, labelSec, classSec, strokeSec, refSec, planeSec, advSec, annSec);
+  panel("annotate", "right", backToReview, labelSec, classSec, pickSec, strokeSec, editSec, refSec, planeSec, regions, advSec, annSec);
   const planeLabel = h("b", { id: "hw-plane-z" }, "plane");
   const planeRange = h("span", { className: "note" });
   const planeSlider = h("input", {
@@ -782,7 +805,9 @@ async function installModes(o) {
   function setTool(t) {
     currentTool = t;
     for (const [k, b] of toolButtons) b.setAttribute("aria-pressed", String(k === t));
-    if (session.mode === "annotate") setControl("trace-on", t === "freehand");
+    editSec.hidden = t !== "edit";
+    if (t !== "pan") setControl("trace-tool", t);
+    if (session.mode === "annotate") setControl("trace-on", t !== "pan");
   }
   function setPlane(p) {
     const v = viewer();

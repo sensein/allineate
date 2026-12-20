@@ -104,3 +104,7 @@ body[data-hw-mode="workbench"] .hw-panel[data-for="workbench"] { display:flex; f
 .hw-tabbody { flex:1 1 30%; min-height:120px; overflow:auto; padding-top:6px; }
 .hw-tabbody #pyout { max-height:none !important; }
 #hw-wb-layers { list-style:none; padding:0; margin:0; }
+
+/* Annotate: shape editing (#147) and the regions list (#149), moved from the sidebar; their own styles are in index.html */
+.hw-panel #trace-edit button, .hw-panel #trace-edit select { width:auto; }
+.hw-panel #regions-list { max-height:40vh; }

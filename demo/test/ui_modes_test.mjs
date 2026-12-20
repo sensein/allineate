@@ -57,7 +57,8 @@ check('?ui=modes opens Explore with the top bar and five modes', (await mode()) 
   && (await page.$$eval('#hw-modeswitch button', (b) => b.map((x) => x.textContent))).join() === 'Explore,Annotate,Compare,Review,Workbench'
   && await visible('#hw-dataline') && await visible('#copy') && !(await visible('aside')));
 check('Explore shows the data, model and display controls in sections', await visible('#stain') && await visible('#model') && await visible('#run') && await visible('#segalpha')
-  && !(await visible('#trace-task')) && !(await visible('#pycode')));
+  && !(await visible('#trace-task')) && !(await visible('#pycode')) && !(await visible('#regions-list')));
+check('About is reachable from the top bar', await visible('#bn-about'));
 await frame.evaluate(() => { window.__uimMarker = 42; });
 await page.waitForTimeout(1500);
 const v0 = await view(frame);
@@ -71,8 +72,25 @@ check('Annotate: one x-y panel, layer panel hidden, frame not reloaded', (await 
 check('Annotate: palette, stroke, reference, blind, plane navigator shown; model menu and Python hidden',
   await visible('#hw-palette .hw-cls') && await visible('#hw-add') && await visible('#hw-blind') && await visible('#hw-planenav') && await visible('#trace-undo')
   && !(await visible('#model')) && !(await visible('#pycode')));
-check('Annotate: the planned tools are shown disabled with a hint', await page.$$eval('#hw-rail button[disabled]', (b) => b.length === 5 && b.every((x) => /planned \(#21\)/.test(x.title))));
-check('Annotate: freehand is on (trace mode)', await until(page, () => window.__shell.hook().trace.options().on === true, null, 5000));
+check('Annotate: the planned tools are shown disabled with a hint', await page.$$eval('#hw-rail button[disabled]', (b) => b.length === 4 && b.every((x) => /planned \(#21\)/.test(x.title))));
+check('Annotate: freehand is on (trace mode)', await until(page, () => { const o = window.__shell.hook().trace.options(); return o.on === true && o.tool === 'freehand'; }, null, 5000));
+check('Annotate: the label picker (#148) and the regions list (#149) are in its panel, About in the top bar',
+  await visible('#trace-label-q') && await visible('#trace-label-current') && await visible('#regionspanel #regions-list') && await visible('#bn-about')
+  && await page.evaluate(() => !!document.querySelector('.hw-panel[data-for="annotate"] #regionspanel') && !document.querySelector('aside #regionspanel')));
+await page.click('#hw-rail button[data-tool="polygon"]');
+const polyOk = await until(page, () => window.__shell.hook().trace.options().tool === 'polygon' && window.__shell.hook().trace.options().on === true, null, 5000);
+await page.click('#hw-rail button[data-tool="line"]');
+const lineOk = await until(page, () => window.__shell.hook().trace.options().tool === 'line', null, 5000);
+await page.click('#hw-rail button[data-tool="edit"]');
+const editOk = await until(page, () => window.__shell.hook().trace.options().tool === 'edit', null, 5000) && await visible('#trace-del-shape');
+await page.click('#hw-rail button[data-tool="pan"]');
+const panOk = await until(page, () => window.__shell.hook().trace.options().on === false, null, 5000) && !(await visible('#trace-del-shape'));
+await page.click('#hw-rail button[data-tool="freehand"]');
+const freeOk = await until(page, () => { const o = window.__shell.hook().trace.options(); return o.on === true && o.tool === 'freehand'; }, null, 5000);
+check('Annotate: the rail picks the shape tools (polygon, line, edit with its buttons; pan turns drawing off)', polyOk && lineOk && editOk && panOk && freeOk, JSON.stringify({ polyOk, lineOk, editOk, panOk, freeOk }));
+await page.click('#bn-about');
+check('About opens from Annotate', await until(page, () => document.getElementById('about').open, null, 5000));
+await page.click('#about-close');
 await page.mouse.move(700, 450); await page.keyboard.press('2');
 check('Annotate: number key 2 picks the second class (white matter) in the shell and the tracing module',
   await until(page, () => document.getElementById('trace-cls').value === '6' && window.__shell.hook().trace.options().cls === 6, null, 5000));
@@ -94,6 +112,7 @@ await page.mouse.up();
 const stroked = await until(page, () => { const t = window.__shell.hook().trace; return t.info().edits >= 1 || /error|no voxel|outside|limit|too short|skipped/.test(t.status); }, null, 180000);
 const tr0 = await page.evaluate(() => { const t = window.__shell.hook().trace; return { edits: t.info().edits, canUndo: t.canUndo, counts: t.counts('regions'), status: t.status }; });
 check('Annotate: a freehand drag fills a region', stroked && tr0.edits === 1 && tr0.counts[5] > 0, tr0.status);
+check('Annotate: the regions list shows the new shape', await until(page, () => document.querySelectorAll('#regions-list li').length === 1, null, 5000));
 await shot('annotate');
 // back to the view the stroke was drawn on (Annotate may have changed the layout); the rest compares against this one
 await page.click('#hw-modeswitch button[data-mode="explore"]'); await page.waitForTimeout(800);
@@ -109,6 +128,7 @@ check('Compare: two layer groups side by side, each with layers, linked to the r
 check('Compare: frame not reloaded, position and zoom kept', v.marker === 42 && near(v.position, vBase.position) && Math.abs(v.scale - vBase.scale) < 1e-6);
 check('Compare: "run both" and "disagreement" are marked TODO', await page.$$eval('.hw-cmp-actions button[disabled]', (b) => b.length === 2 && b.every((x) => /TODO\(#19/.test(x.title))));
 await shot('compare');
+const aboutCompare = await visible('#bn-about');
 // unlink position: the groups carry their own position; relink: shared again
 await page.locator('.hw-links label', { hasText: 'position' }).locator('input').uncheck(); await page.waitForTimeout(800);
 v = await view(frame);
@@ -156,6 +176,7 @@ const rv = await page.evaluate(() => { const r = window.__modes.review; return {
 check('Review: A / R / U decide by keyboard, J / K step, reasons are kept', rv.recs[0] && rv.recs[0].d === 'unsure' && rv.recs[1] && rv.recs[1].d === 'reject' && rv.recs[1].reasons[0] === 'boundary off'
   && !rv.recs[2] && /^2 of 20 decided/.test(rv.progress) && rv.i === 2, JSON.stringify(rv));
 await shot('review');
+const aboutReview = await visible('#bn-about');
 const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 30000 }).catch(() => null), page.click('#hw-export-json')]);
 const exported = dl ? JSON.parse(fs.readFileSync(await dl.path(), 'utf8')) : null;
 check('Review: decisions export as JSON', exported && exported.records.length === 2 && /self-asserted/.test(exported.note));
@@ -170,6 +191,7 @@ v = await view(frame);
 check('Workbench: the Python editor, run and self-test beside Neuroglancer; chrome back', (await mode()) === 'workbench' && await visible('#pycode') && await visible('#pyrun') && await visible('#pyselftest')
   && await visible('#pydemo') && !(await visible('#model')) && v.ui.showTopBar === undefined && v.ui.showLayerPanel === undefined && v.marker === 42, JSON.stringify(v.ui));
 await page.click('.hw-tabs button[data-tab="layers"]');
+check('About is reachable in every mode (Compare, Review, Workbench here; Explore, Annotate above)', aboutCompare && aboutReview && await visible('#bn-about'));
 check('Workbench: the Layers tab lists the view\'s layers', await until(page, () => document.querySelectorAll('#hw-wb-layers li').length >= 2, null, 5000));
 await page.click('.hw-tabs button[data-tab="console"]');
 await shot('workbench');
