@@ -14,6 +14,8 @@ import {
   pairingOf,
   paletteKeys,
   planSwitch,
+  parkedLayers,
+  unpark,
   type ModeName,
 } from '../src/modes/state.js';
 import { decide, emptyReview, exportReview, progress, randomQueue, reviewCsv, step, validateQueue } from '../src/modes/review.js';
@@ -139,6 +141,17 @@ describe('Compare', () => {
       b: ['trace outlines'],
     });
     expect(pairingFor({ a: ['gone'], b: [], link: [] }, LAYERS)).toEqual(defaultPairing(LAYERS));
+  });
+});
+
+describe('Compare keeps every layer', () => {
+  const layers = [{ name: 'img', type: 'image' }, { name: 'NN', type: 'image' }, { name: 'trace: regions' }, { name: 'hwseg cells' }];
+  it('parks the layers neither group lists (Neuroglancer would drop them)', () => {
+    expect(parkedLayers(layers, ['img'], ['img', 'hwseg cells'])).toEqual(['NN', 'trace: regions']);
+    expect(parkedLayers(layers, ['img', 'NN', 'trace: regions'], ['hwseg cells'])).toEqual([]);
+  });
+  it("reads the person's A list back without the parked layers", () => {
+    expect(unpark({ a: ['img', 'NN', 'trace: regions'], b: ['img'] }, ['NN', 'trace: regions'])).toEqual({ a: ['img'], b: ['img'] });
   });
 });
 

@@ -212,6 +212,19 @@ export function compareLayout(a: readonly string[], b: readonly string[], link: 
   return { type: 'row', children: [group(a), group(b)] };
 }
 
+/**
+ * Layers that neither group lists. Neuroglancer drops a layer that no layer group of the layout names, so Compare keeps
+ * these at the end of group A, hidden, until the person picks them again (or leaves Compare).
+ */
+export const parkedLayers = (layers: readonly LayerLike[], a: readonly string[], b: readonly string[]): string[] =>
+  layers.map((l) => l.name).filter((n) => !a.includes(n) && !b.includes(n));
+
+/** The person's A / B lists from a Compare layout's groups: the parked layers (in A) are not theirs. */
+export const unpark = (p: { a: string[]; b: string[] }, parked: readonly string[]): { a: string[]; b: string[] } => ({
+  a: p.a.filter((n) => !parked.includes(n)),
+  b: p.b,
+});
+
 /** The A / B layer lists of a Compare layout as Neuroglancer reports it (after the person edited a group), or null. */
 export function pairingOf(layout: Layout | undefined): { a: string[]; b: string[] } | null {
   if (!layout || typeof layout !== 'object' || layout.type !== 'row' || !Array.isArray(layout.children) || layout.children.length !== 2)

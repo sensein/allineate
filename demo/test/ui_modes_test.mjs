@@ -136,6 +136,12 @@ check('Compare: unlinking position gives each group its own position', v.layout.
 await page.locator('.hw-links label', { hasText: 'position' }).locator('input').check(); await page.waitForTimeout(800);
 v = await view(frame);
 check('Compare: relinking shares the position again', v.layout.children && v.layout.children.every((g) => !g.position));
+// a layer taken out of both groups stays in the view, hidden (Neuroglancer drops a layer no group lists), and comes back
+await page.locator('#hw-pick-a label', { hasText: 'trace outlines' }).locator('input').uncheck(); await page.waitForTimeout(1200);
+const parkedOk = await page.evaluate(() => { const l = window.__shell.hook().core.layers().find((x) => x.name === 'trace outlines'); return !!l && l.visible === false; });
+await page.locator('#hw-pick-a label', { hasText: 'trace outlines' }).locator('input').check(); await page.waitForTimeout(1200);
+check('Compare: a layer taken out of both groups is kept, hidden, and shown again when picked', parkedOk
+  && await page.evaluate(() => { const l = window.__shell.hook().core.layers().find((x) => x.name === 'trace outlines'); return !!l && l.visible !== false; }));
 // a drag in group A moves the shared position (and so group B)
 const panels = await frame.evaluate(() => [...window.viewer.display.panels].filter((p) => p.sliceView && p.element.getBoundingClientRect().width > 100).map((p) => { const b = p.element.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; }));
 check('Compare: two cross-section panels', panels.length === 2, JSON.stringify(panels));

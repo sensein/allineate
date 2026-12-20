@@ -318,6 +318,11 @@ function compareLayout(a, b, link, cam) {
   };
   return { type: "row", children: [group(a), group(b)] };
 }
+var parkedLayers = (layers, a, b) => layers.map((l) => l.name).filter((n) => !a.includes(n) && !b.includes(n));
+var unpark = (p, parked) => ({
+  a: p.a.filter((n) => !parked.includes(n)),
+  b: p.b
+});
 function pairingOf(layout) {
   if (!layout || typeof layout !== "object" || layout.type !== "row" || !Array.isArray(layout.children) || layout.children.length !== 2)
     return null;
@@ -730,12 +735,29 @@ async function installModes(o) {
       crossSectionOrientation: s.crossSectionOrientation
     } : {};
   };
+  let parked = [];
+  const parkedHidden = /* @__PURE__ */ new Set();
   const compareNow = () => {
     const c = core();
-    const p = pairingFor(session.compare, c ? c.layers() : []);
+    const layers = c ? c.layers() : [];
+    const p = pairingFor(session.compare, layers);
     session.compare = { ...session.compare, a: p.a, b: p.b };
-    return compareLayout(p.a, p.b, session.compare.link, camera());
+    parked = parkedLayers(layers, p.a, p.b);
+    const v = viewer();
+    if (v) {
+      for (const n of setLayersVisible(v, parked, false)) parkedHidden.add(n);
+      const back = [...parkedHidden].filter((n) => !parked.includes(n));
+      setLayersVisible(v, back, true);
+      for (const n of back) parkedHidden.delete(n);
+    }
+    return compareLayout([...p.a, ...parked], p.b, session.compare.link, camera());
   };
+  function unparkAll() {
+    const v = viewer();
+    if (v) setLayersVisible(v, [...parkedHidden], true);
+    parkedHidden.clear();
+    parked = [];
+  }
   function applyViewer(plan) {
     const v = viewer();
     if (!v) return;
@@ -746,6 +768,7 @@ async function installModes(o) {
     const from = session.mode;
     const v = viewer();
     if (from === "annotate" && to !== "annotate") leaveAnnotate();
+    if (from === "compare" && to !== "compare") unparkAll();
     const plan = planSwitch(session, to, v ? getLayout(v) : void 0, to === "compare" ? compareNow() : "xy");
     session = plan.session;
     applyViewer(plan);
@@ -965,8 +988,14 @@ async function installModes(o) {
     const v = viewer();
     const c = core();
     if (!v || !c) return;
-    const p = pairingOf(getLayout(v));
-    if (!p) return;
+    let raw;
+    try {
+      raw = pairingOf(getLayout(v));
+    } catch {
+      return;
+    }
+    if (!raw) return;
+    const p = unpark(raw, parked);
     const names = new Set(c.layers().map((l) => l.name));
     const lost = (now, want) => !now.length && want.some((n) => names.has(n));
     if (lost(p.a, session.compare.a) || lost(p.b, session.compare.b)) setLayout(v, compareNow());
@@ -1175,6 +1204,8 @@ async function installModes(o) {
       seenCore = c;
       byId("ng")?.contentWindow?.addEventListener("keydown", onKey, true);
       blindHidden = [];
+      parkedHidden.clear();
+      parked = [];
       applyViewer(planSwitch(session, session.mode, void 0, session.mode === "compare" ? compareNow() : "xy"));
       if (session.mode === "annotate") enterAnnotate();
       if (session.mode === "review") enterReview();
@@ -1241,11 +1272,13 @@ export {
   pairingFor,
   pairingOf,
   paletteKeys,
+  parkedLayers,
   planSwitch,
   progress,
   randomQueue,
   reviewCsv,
   rng,
   step,
+  unpark,
   validateQueue
 };

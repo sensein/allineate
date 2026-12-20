@@ -45,6 +45,8 @@ import {
   isResultLayer,
   pairingFor,
   pairingOf,
+  parkedLayers,
+  unpark,
   paletteKeys,
   planSwitch,
   type LinkKey,
@@ -518,12 +520,30 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
         }
       : {};
   };
+  // layers no group lists, kept hidden in A (Neuroglancer would drop them); the ones this page hid are shown again later
+  let parked: string[] = [];
+  const parkedHidden = new Set<string>();
   const compareNow = (): Layout => {
     const c = core();
-    const p = pairingFor(session.compare, c ? c.layers() : []);
+    const layers = c ? c.layers() : [];
+    const p = pairingFor(session.compare, layers);
     session.compare = { ...session.compare, a: p.a, b: p.b };
-    return compareLayout(p.a, p.b, session.compare.link, camera());
+    parked = parkedLayers(layers, p.a, p.b);
+    const v = viewer();
+    if (v) {
+      for (const n of setLayersVisible(v, parked, false)) parkedHidden.add(n);
+      const back = [...parkedHidden].filter((n) => !parked.includes(n));
+      setLayersVisible(v, back, true);
+      for (const n of back) parkedHidden.delete(n);
+    }
+    return compareLayout([...p.a, ...parked], p.b, session.compare.link, camera());
   };
+  function unparkAll() {
+    const v = viewer();
+    if (v) setLayersVisible(v, [...parkedHidden], true);
+    parkedHidden.clear();
+    parked = [];
+  }
 
   function applyViewer(plan: { layout: Layout | null; ui: Parameters<typeof setUiVisibility>[1] }) {
     const v = viewer();
@@ -537,6 +557,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const from = session.mode;
     const v = viewer();
     if (from === 'annotate' && to !== 'annotate') leaveAnnotate();
+    if (from === 'compare' && to !== 'compare') unparkAll();
     const plan = planSwitch(session, to, v ? getLayout(v) : undefined, to === 'compare' ? compareNow() : 'xy');
     session = plan.session;
     applyViewer(plan);
@@ -768,8 +789,14 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const v = viewer();
     const c = core();
     if (!v || !c) return;
-    const p = pairingOf(getLayout(v));
-    if (!p) return;
+    let raw: ReturnType<typeof pairingOf>;
+    try {
+      raw = pairingOf(getLayout(v));
+    } catch {
+      return; // Neuroglancer is rebuilding the layout: look again on the next tick
+    }
+    if (!raw) return;
+    const p = unpark(raw, parked);
     const names = new Set(c.layers().map((l) => l.name));
     const lost = (now: string[], want: string[]) => !now.length && want.some((n) => names.has(n));
     if (lost(p.a, session.compare.a) || lost(p.b, session.compare.b)) setLayout(v, compareNow());
@@ -990,6 +1017,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       seenCore = c; // a new Neuroglancer frame (first load, other data, a link): put this mode's layout, chrome and keys into it
       byId<HTMLIFrameElement>('ng')?.contentWindow?.addEventListener('keydown', onKey, true);
       blindHidden = [];
+      parkedHidden.clear(); // the old frame's layers
+      parked = [];
       applyViewer(planSwitch(session, session.mode, undefined, session.mode === 'compare' ? compareNow() : 'xy'));
       if (session.mode === 'annotate') enterAnnotate();
       if (session.mode === 'review') enterReview();
