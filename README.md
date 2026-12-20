@@ -144,7 +144,7 @@ Heavy work runs on ORCD under Slurm. Data is streamed from DANDI and never downl
   green.
 - **Models.** A model is listed as stable only through the registry and the gates (otherwise it is experimental, behind
   the toggle). Add an entry to
-  `demo/models/registry.json`, run the gates, then run `scripts/model_gates/report.py`. Weights with restrictive licenses
+  `demo/models/registry.json` (and credit it in `demo/credits.json`), run the gates, then run `scripts/model_gates/report.py`. Weights with restrictive licenses
   are not committed. Model cards state the license, training data and limits.
 
 ## License
@@ -160,3 +160,11 @@ under the license stated on its DANDI page. Only small derived samples are commi
 and figures in `docs/`); the volumes stay on DANDI. Neuroglancer is built from a pinned commit
 and is not committed. The retired reference models fetch their weights at run time from revision-pinned, checksummed
 URLs, under their own licenses (listed in the registry), and ship none here.
+
+## Credits and citation
+
+The **About** button in the page's status bar lists the data, the software in the page and the software used to build,
+train and evaluate, the models in the app, the publications they come from, how AI was used, the people involved and the
+licence files. It renders [`demo/credits.json`](demo/credits.json), the one machine-readable source;
+`tests/test_credits.py` fails when a bundled or vendored package or a registry model has no entry there. To cite
+allineate, use [`CITATION.cff`](CITATION.cff).
