@@ -1,0 +1,168 @@
+# Modeling use cases by data geometry (issue #155)
+
+Part of the modeling plan (#160). Data brought into annotation does not have one geometry. It comes as 3-D volumes
+(with or without gaps), as stacks of 2-D sections far apart compared with their in-plane resolution, or as a single
+plane. Models are tuned per case, and every modeling issue (#156, #157, #158, and the existing #12, #13, #14, #17)
+reports on the benchmark of each case it claims.
+
+This note defines the cases, the benchmark built for each from the snapshot bank (#8), which existing models and
+pseudo-labels apply, what known truth exists, and the evaluation rules. Code: `src/hwseg/cases.py` (case recipes and
+manifests), the `data.case` loader option in `hwseg.train` ([train/README.md](../../train/README.md#use-cases-issue-155)),
+`src/hwseg/evaluate/protocol.py` (evaluation rules) and `src/hwseg/evaluate/cases_bench.py` (the benchmark run).
+
+## The cases
+
+Axes follow the bank: (z, y, x), with z the plane axis. "In-plane" is (y, x). Voxel sizes are in micrometers.
+
+| case | what it represents | in-plane voxel | plane spacing | gap fraction | field of view (in-plane / z) |
+|---|---|---|---|---|---|
+| `vol3d` | 3-D volume, no gaps: a light-sheet slab, an MRI or micro-CT volume | 0.34-164 (x), 0.48-232 (y) | = z voxel (0.34-164) | 0 | 43 um - 30 mm / 5 um - 2.6 mm (16 planes) |
+| `vol3d_gaps` | 3-D volume with small gaps: missing zarr chunks, a few dropped or damaged planes, stitching holes | as `vol3d` | = z voxel | about 0.01-0.12 simulated (1-2 planes, or one box of 4-8 planes x 32-64 x 32-64 voxels); real missing chunks as recorded | as `vol3d` |
+| `stack2d_gaps` | 2-D stack with gaps: every *n*th plane, a sparse section series | as `vol3d` | 2, 4 or 8 x z voxel (variants `s2`, `s4`, `s8`) | 0.50, 0.75, 0.875 | 43 um - 30 mm / up to 2.6 mm |
+| `plane2d` | a single 2-D plane: one section, or a view of one plane | as `vol3d` | none | all but one plane | 43 um - 30 mm / one plane |
+
+Exact ranges per case, from the manifests, are in `bank-manifests/v1/cases/summary.json` and in
+[Benchmark sizes](#benchmark-sizes).
+
+**Limits of the bank as a source.** Bank views are 16 planes deep, so a simulated stack cannot be sparser than every 8th
+plane (2 planes per view), and its plane spacing is at most 8 times the z voxel. Real section series are sparser: a
+histology series with 1 um pixels and 50-500 um between sections has a spacing ratio of 50-500. Benchmarks for that
+range need taller boxes streamed from DANDI (a `ZarrPatches`-style sampler with the same case recipes, still donor-
+and slab-held-out) or other datasets (below). The z axis is also the only plane axis; sections cut along y or x are
+not simulated.
+
+### Cases from other datasets (issue #162)
+
+The datasets of #162 add geometries the light-sheet bank does not have. They are listed here so the benchmark can grow
+into them; no manifest is built for them in this change.
+
+| case | what it represents | dataset | voxel size and geometry | known truth | licence |
+|---|---|---|---|---|---|
+| `mri3d_iso` | isotropic 3-D MRI, ex vivo or in vivo | DANDI:000243 (ex vivo human brainstem, 7 T, T2w GRE) | 50 um isotropic; OME-Zarr (zarr v3, NGFF 0.6 `sequence` transforms) pyramid of 6 levels (50 um to about 1.6 mm), plus the NIfTI | MNI-space ROIs of four subcortical auditory nuclei (medial geniculate body, inferior colliculus, superior olivary complex, cochlear nucleus) from this specimen's MRI, from BigBrain histology and from in vivo 7 T fMRI, in the paper's repository; they need registration back to the specimen. Labels in the specimen's own space: not found public | data CC-BY-4.0 (DANDI); atlas repository BSD-3-Clause; the BigBrain-derived ROI follows BigBrain's terms (research use, no commercial use without consent) |
+| `mri3d_iso` (macaque, cross-species) | multimodal macaque template | DANDI:001372 (LINC macaque), the gallery's template page | MRI 0.25 mm and blockface 0.15 mm, aligned to NMT v2 | template segmentations (to be checked when #162 inventories it) | CC-BY-4.0 |
+| `multires3d` | the same structure at several fields of view: HiP-CT overview and zooms, micro-CT punches | DANDI:001278 (LINC human), the gallery's MRI-X-ray page | HiP-CT whole hemisphere at 20.07, 4.257 and 2.201 um; a chunk at 10.07 and 0.857 um; micro-CT punches at 8.99, 3.69, 2.14 and 0.369 um; registered by affine transforms in the gallery's Neuroglancer state | an MRI-derived whole-hemisphere segmentation (NIfTI) at 120 um; cerebellum annotations named in #162 not located yet | CC-BY-4.0 |
+| `multimodal3d` | registered stacks of different modalities: MRI, dMRI, HiP-CT, micro-CT, blockface | DANDI:001278, 001372 | T2*-weighted MRI 120 um, dMRI 400 um (colour FA, tractography as precomputed annotations), HiP-CT and micro-CT as above | tractography and the Pathway Atlas bundles (Maffei et al., bioRxiv 2026; data "coming soon" on the gallery) | CC-BY-4.0 |
+| `vol3d` (other light-sheet) | light-sheet of cleared brain, other labs | SELMA3D 2024 (BioImage Archive S-BIAD1196 annotated, S-BIAD1197 unannotated) and SELMA3D 2026 (adds LINC macaque and human light-sheet; S-BIAD2106, S-BIAD2110) | patches of whole mouse and human brain light-sheet | annotated patches of nuclei, c-Fos+ cells, vessels and amyloid plaques (2024) | CC BY 4.0 (S-BIAD1196, S-BIAD1197); 2026 sets not checked |
+
+What a manifest for one of these would need: the asset (DANDI path and zarr URL, with the dandiset version pinned),
+the pyramid level, a box per view in voxels and its physical origin, the voxel size and axis order (MRI volumes are
+in RAS or LPS physical space, not z-y-x light-sheet order), the split (a whole specimen is one donor, so a dataset with
+one specimen can only be an external test set, never split), the label asset and its registration to the image when
+truth exists, and the licence and citation per row. The loader needs zarr v3 reading (`hwseg.data` reads zarr v2
+only, `zarr>=2.18,<3`) and NIfTI for the label volumes.
+
+## Benchmark sizes
+
+Each case is a manifest (`bank-manifests/v1/cases/<case>.csv.gz`, one row per view and variant) built by
+`python -m hwseg.cases build`. Images stay in the bank's shards on ORCD; a manifest row is a recipe (kept planes, a
+missing box) applied when the view is loaded. Splits come from `splits.json` through `snapshot.split_of`, and the
+manifest's own `split` column is checked against it when it is joined to the bank, so the held-out donor (SChmi53)
+and the held-out slab (MITU01 slab 156) stay held out, and the excluded adjacent slabs stay excluded. The benchmark
+is the two held-out splits. Training a case-specific model uses the train rows of the same manifest.
+
+| case | rows (views) | train rows | held-out subject rows (variants) | held-out slab rows (variants) | plane spacing um | gap fraction | in-plane FOV um (y) | z extent um |
+|---|---|---|---|---|---|---|---|---|
+| `plane2d` | 3234 (3234) | 2940 | 147 (mid 147) | 147 (mid 147) | - | 0.9375-0.9375 | 60.928-29696 | 0.33658-164.096 |
+| `stack2d_gaps` | 9702 (3234) | 8820 | 441 (s2 147, s4 147, s8 147) | 441 (s2 147, s4 147, s8 147) | 0.67316-1312.77 | 0.5-0.875 | 60.928-29696 | 3.02922-2461.44 |
+| `vol3d` | 3170 (3170) | 2878 | 145 (full 145) | 147 (full 147) | 0.33658-164.096 | 0-0 | 60.928-29696 | 5.38528-2625.54 |
+| `vol3d_gaps` | 3234 (3234) | 2940 | 147 (chunk 72, planes 73, real 2) | 147 (chunk 70, planes 77) | 0.33658-164.096 | 0.0166-0.5 | 60.928-29696 | 5.38528-2625.54 |
+
+`vol3d` leaves out the 64 views with real missing chunks (2 of them in the held-out subject); they are the `real` variant of `vol3d_gaps`, where the gap fraction is the share of missing chunks (up to 0.5). In-plane field of view along x is 43 um - 21 mm (x voxels are smaller than y).
+
+Every held-out split has a single donor, so donor-grouped intervals are not possible inside a split: intervals
+resample acquisitions, and the report says so (`ci95.unit`). Per class there are about 21 views per tissue stratum per
+split, under the guideline of 30 positives; per-class numbers are rough.
+
+## Which models and pseudo-labels apply
+
+| model or label | `vol3d` | `vol3d_gaps` | `stack2d_gaps` | `plane2d` |
+|---|---|---|---|---|
+| 3-D U-Net baseline (#12, `unet3d-inlog`): tissue, nuclei, view stratum | yes, as trained (levels 0-6) | yes: missing voxels are 0, as in the 64 bank views with real missing chunks it was trained on | masked: off-distribution (most planes empty); compact: needs a spacing input (`model.spacing_input`, off in the baseline) | only by padding to 4 planes (`dense_eval.predict` edge-pads, so the plane is repeated): a degenerate 3-D input |
+| hand-programmed hierarchical models (`hier_regions`, `hier_cells`, `hier_vessels`; registry) | yes, inside their zoom range (4-160 um/px regions; 0.5-128 cells and vessels) | yes, with the same caveat as the U-Net | 3-D convolutions and pooling: compact stacks only with the true plane spacing | not designed for one plane |
+| tissue rule (`targets.tissue`, bank strata `snapshot.tissue_masks`) | yes | yes (computed from the whole view, so it exists at missing voxels: in-fill can be scored against it) | yes, per kept plane | yes, per plane |
+| nuclei rule (`targets.nuclei`, YO and NN, in-plane voxel <= 5.25 um) | yes | yes | its 3-D blob test needs neighbouring planes: valid on kept planes only for `s2`, otherwise a 2-D variant is needed | needs a 2-D variant |
+| task heads (#17), scale-adaptive model (#13), pretraining (#14) | report here once trained | report here | report here | report here |
+
+All of these labels are rule-made (source `program`, weight 0.1, docs/labels/DECISION-pseudo-labels.md). Agreement
+with them, or between models, is consistency.
+
+## Known truth
+
+No case has known truth on DANDI 000108 today. Sources, by case:
+
+| source | `vol3d` | `vol3d_gaps` | `stack2d_gaps` | `plane2d` | status |
+|---|---|---|---|---|---|
+| synthetic volumes with known labels (#157: AnyStar-style nuclei, SynthSeg-style structures; `hwseg.evaluate.views.synthetic_stack`) | yes | yes (apply the same case recipes) | yes | yes | to build in #157; the existing synthetic stack has blobs and a tissue edge only |
+| the bank's own whole views, as truth for the image at missing voxels | no | yes (missing voxels are known) | yes | yes | available now; it is truth about the image, not about labels, so it scores in-fill and degradation, not segmentation accuracy |
+| human annotations from the annotation tool (MVP, #152) | yes, if a volume is traced on many planes | yes | yes: the tool annotates shapes bound to planes, so traced planes are a stack with gaps | yes: one traced plane | none yet; the export (#152 goal 5) feeds `hwseg.evaluate.accuracy` |
+| public labeled light-sheet nuclei, 3-D | yes | by applying the recipes | by applying the recipes | by applying the recipes | see the table below |
+| public labeled 2-D nuclei and layers | no | no | partly (sections) | yes | see the table below |
+
+Public labeled data checked for this note (licence as stated on the dataset's own page; "not found" means no licence
+was found, not that there is none):
+
+| dataset | content | licence | fit |
+|---|---|---|---|
+| SELMA3D 2024, BioImage Archive S-BIAD1196 | light-sheet of cleared whole mouse and human brain; annotated patches of nuclei, c-Fos+ cells, vessels, plaques | CC BY 4.0 | closest to 000108 (human brain light-sheet); voxel size and counts to check |
+| CellSeg3D mesoSPIM ground truth (Achard et al., eLife 2024), Zenodo 11095111 | 3-D nuclei instances in cleared whole mouse brain, mesoSPIM light-sheet | CC-BY-4.0 | 3-D nuclei, light-sheet |
+| NIS3D (NeurIPS 2023 datasets track), Zenodo 11456029 | dense 3-D nuclei instances in embryos (zebrafish, fly, mouse) with per-cell annotator confidence | CC-BY-4.0 | generic dense-nuclei check, not brain |
+| BlastoSPIM, Figshare 26540593 | light-sheet mouse embryo nuclei, 3-D instances, anisotropic (0.208 um in-plane, 2 um z) | CC0 | anisotropic 3-D nuclei |
+| EmbedSeg datasets (Platynereis, mouse skull and organoid nuclei) | 2-D and 3-D instance masks | CC-BY 4.0 per the release page (repository licence not asserted) | AnyStar's evaluation sets come partly from here |
+| NucMM-Z, NucMM-M | EM zebrafish and micro-CT mouse cortex nuclei, 3-D | not found | AnyStar evaluation sets |
+| BBBC038 (Data Science Bowl 2018) | 2-D nuclei instances, fluorescence and histology | CC0 | `plane2d` |
+| NuInsSeg, Zenodo 10518968 | 2-D H&E nuclei instances | CC-BY-4.0 | `plane2d` |
+| TissueNet; Cellpose dataset | 2-D cells and nuclei | non-commercial terms (modified Apache; HHMI research terms) | usable for internal evaluation only |
+| BigBrain manual layer annotations (Wagstyl et al., PLoS Biol 2020) | six cortical layers traced on 13 BigBrain sections (51 regions), 5 um | "research purposes only, no commercial use without written consent" (BigBrain FTP) | the only human cortical layer truth found; `plane2d` and `stack2d_gaps` for #156 |
+| Julich-Brain cytoarchitectonic maps | areas, not layers | CC BY-NC-SA 4.0 per its RRID record (not confirmed on EBRAINS) | areas for #158 |
+
+No public light-sheet or Nissl human cortex dataset with layer labels was found.
+
+## Evaluation rules (all modeling issues)
+
+Implemented in `src/hwseg/evaluate/protocol.py`, on top of `hwseg.train.metrics`, `hwseg.train.dense_eval`,
+`hwseg.evaluate.stats` and `hwseg.evaluate.accuracy` (the harness of #16; PR #65 adds instance detection, boundary
+error and ROC-AUC to the same package and does not overlap with this module).
+
+1. **Accuracy only on known truth.** `protocol.truth_kind(source)` gives `accuracy` for synthetic, public, human and
+   consensus truth and `consistency_not_accuracy` for program, pseudo-label, model and self comparisons; every report
+   carries it. The case benchmark on 000108 is all consistency today.
+2. **Imbalance-aware metrics.** `protocol.classification` (multiclass) and `protocol.binary_from_counts` (voxel masks)
+   report prevalence, accuracy with the majority floor and lift, balanced accuracy with chance, macro-F1, per-class
+   precision, recall and F1, PR-AUC with its prevalence floor and lift, MCC, and positives per class; summary scores are
+   flagged when a class has 1-29 positives.
+3. **Donor-grouped, resampled.** `protocol.repeated_group_folds` and `protocol.resampled_cv` (repeated group-wise
+   k-fold) and cluster-bootstrap intervals over donors, falling back to acquisitions when there are too few donors
+   (`protocol.groups_for`), never to views or voxels.
+4. **Nested selection, objective first.** `protocol.Objective` is declared before scoring and recorded;
+   `protocol.nested_select` chooses among methods, thresholds or settings on inner group folds and reports only on
+   outer held-out groups, with how often each candidate was chosen. Probability cutoffs on dense outputs use
+   `accuracy.nested_cutoff`.
+
+The bank has three donors (MITU01, mEhm in train; SChmi53 held out), so donor-grouped CV inside the bank has at most
+two training donors per fold. Until more donors or external truth exist, the held-out donor and slab stay a fixed
+external test, CV runs on training donors with acquisitions as the fallback unit, and results say which unit was used.
+
+## Running the benchmark
+
+```bash
+# load every case and evaluate a run (consistency only); add data.sha256sums=... for shards rebuilt on ORCD
+python -m hwseg.evaluate.cases_bench --out "$HWSEG_WORK/cases-bench/<run>" --run "$RUN_DIR" \
+    data.sha256sums=$HWSEG_WORK/snapshot-bank/v1/SHA256SUMS
+python -m hwseg.evaluate.cases_bench --out "$HWSEG_WORK/cases-bench/load-only"     # without --run: load only
+```
+
+For each case, split and variant, `cases_bench.json` holds the number of views, the observed voxel fraction, the
+planes and plane spacing, and for each dense output (tissue, nuclei foreground): `vs_rule` (against the rule targets on
+kept voxels), `vs_full` (against the same model's whole-view prediction on kept voxels), and for masked layouts
+`infill_vs_rule` and `infill_vs_full` (on the missing voxels).
+
+RESULTS
+
+## Open questions
+
+- Plane axis: sections are simulated along z only. Annotators may trace on y or x planes; a case variant per axis is
+  cheap to add if needed.
+- Sparser stacks (spacing ratio 50-500) need streamed boxes or other datasets; which dataset first?
+- `plane2d` for 3-D models: pad by repetition (now), pad with empty planes, or require 2-D models.
+- Whether `vol3d_gaps` should also simulate the 000108-specific gaps (strip seams, missing levels) rather than generic
+  chunks and planes.
