@@ -1,4 +1,4 @@
-// Compare mode explained (issue #151), behind ?ui=modes: a first-time visitor entering Compare reads what it is for (one
+// Compare mode explained (issue #151): a first-time visitor entering Compare reads what it is for (one
 // line), sees presets, and, with nothing to compare yet, the empty state ("Run a model or draw an annotation to compare").
 // One click on a preset fills both sides: two stains of the same slab (after opening a sample with its channels), model
 // output vs your labels (after a freehand stroke, with stand-in result layers), two models; two annotators stays disabled
@@ -48,7 +48,7 @@ const sides = async (want) => { const g = await groups(want); if (!g) return nul
   return JSON.stringify(s.a) === JSON.stringify(a) && JSON.stringify(s.b) === JSON.stringify(g[1]) ? [a, g[1]] : null; };
 const preset = async (id) => { await page.click(`#hw-presets button[data-preset="${id}"]`); await page.waitForTimeout(800); };
 
-await page.goto(`http://localhost:${PORT}/?ui=modes`);
+await page.goto(`http://localhost:${PORT}/`);
 if (!(await ready())) { check('the page and the viewer start', false); await done(); }
 
 // 1. a first visit: what Compare is for, presets, and the empty state
