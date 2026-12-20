@@ -208,6 +208,17 @@
    "used_for": "Runs the ONNX reference models (WebGPU or WebAssembly): served from vendor/onnxruntime-web/, pinned by size and SHA-256"
   },
   {
+   "id": "onnxruntime-web@1.31.1",
+   "name": "ONNX Runtime Web",
+   "version": "1.31.1",
+   "licence": "MIT",
+   "url": "https://onnxruntime.ai",
+   "pinned_in": "demo/vendor/runtime.js",
+   "licence_file": "vendor/LICENSE-onnxruntime-web-1.31.1",
+   "citation": "ONNX Runtime developers. ONNX Runtime. https://onnxruntime.ai (as its CITATION.cff asks)",
+   "used_for": "Runs the exported 3-D U-Net (unet3d_tissue, unet3d_nuclei; WebGPU or WebAssembly): served from vendor/onnxruntime-web/1.31.1/, pinned by size and SHA-256"
+  },
+  {
    "id": "fzstd",
    "name": "fzstd",
    "version": "0.1.1",
@@ -576,6 +587,27 @@
    "used_for": "Nuclei / somata, vessels, the display window, and (retired) tissue and region contours"
   },
   {
+   "name": "3-D U-Net baseline (trained here; draft)",
+   "ids": [
+    "unet3d_tissue",
+    "unet3d_nuclei"
+   ],
+   "origin": "trained in this repository (issue #12, run unet3d-inlog) on rule-made weak labels from DANDI:000108; weights CC-BY-4.0 on Hugging Face (sensein/allineate), fetched at run time and checked by size and SHA-256",
+   "runs_with": "ONNX Runtime Web 1.31.1",
+   "cites": [
+    "ronneberger2015",
+    "cicek2016",
+    "isensee2021",
+    "billot2023"
+   ],
+   "cards": [
+    "https://github.com/sensein/allineate/blob/main/docs/models/cards/unet3d_tissue.md",
+    "https://github.com/sensein/allineate/blob/main/docs/models/cards/unet3d_nuclei.md",
+    "https://github.com/sensein/allineate/blob/main/docs/models/cards/unet3d_baseline.md"
+   ],
+   "used_for": "Draft tissue and nuclei masks that agree with rule-made labels (not with human truth), to correct in Annotate mode"
+  },
+  {
    "name": "Builder programs of the pilot (retired)",
    "ids": [
     "layers",
@@ -906,6 +938,11 @@
    "name": "ONNX Runtime Web",
    "licence": "MIT",
    "file": "vendor/LICENSE-onnxruntime-web"
+  },
+  {
+   "name": "ONNX Runtime Web 1.31.1",
+   "licence": "MIT",
+   "file": "vendor/LICENSE-onnxruntime-web-1.31.1"
   },
   {
    "name": "fzstd",
