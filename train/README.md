@@ -8,7 +8,7 @@ configs and Slurm templates. The smoke config only shows that the pipeline works
 ## Set up once (on ORCD)
 
 ```bash
-export HWSEG_WORK=/orcd/scratch/<pi>/<nnn>/<you>/hwseg-work     # scratch: runs, logs, caches
+export HWSEG_WORK=<your scratch directory>/hwseg-work     # scratch: runs, logs, caches
 export HWSEG_VENV=$HWSEG_WORK/venv
 export UV_CACHE_DIR=$HWSEG_WORK/uvcache UV_LINK_MODE=hardlink TMPDIR=$HWSEG_WORK/tmp
 uv venv --python 3.12 $HWSEG_VENV
@@ -68,7 +68,7 @@ locations, `run`, `tracking`, `num_workers` and logging cadence. Input files are
 
 | section | keys |
 |---|---|
-| `data` | `kind` (`bank` or `zarr`), `bank_dir`, `manifest`, `splits`, `sha256sums`, `verify_shards`, `stains`, `levels`, `tissues`, `max_shards`, `sampling` (`uniform` or `balanced`), `patch` (z, y, x), `task` (`tissue` or `none`), `eval_splits`; zarr only: `assets`, `zarr_base`, `zarr_acquisitions`, `zarr_min_coverage`, `zarr_cache_dir`; dense targets (#12, bank only): `dense` (`tissue`, `nuclei`), `norm` (`view` or `acquisition`), `nuclei_stains`, `nuclei_max_voxel_um`, `tissue_sigma_um`, `nuclei_rule`, `target_cache` (views per worker; `-1` computes every view's targets before the workers fork, about 1.3 MB per view), `intensity_units` (`normalized` or `log`: units of the additive intensity augmentation parameters) |
+| `data` | `kind` (`bank` or `zarr`), `bank_dir`, `manifest`, `splits`, `sha256sums`, `verify_shards`, `stains`, `levels`, `tissues`, `max_shards`, `sampling` (`uniform` or `balanced`), `patch` (z, y, x), `task` (`tissue` or `none`), `eval_splits`; zarr only: `assets`, `zarr_base`, `zarr_acquisitions`, `zarr_min_coverage`, `zarr_cache_dir`; dense targets (#12, bank only): `dense` (`tissue`, `nuclei`), `norm` (`view` or `acquisition`), `nuclei_stains`, `nuclei_max_voxel_um`, `tissue_sigma_um`, `nuclei_rule`, `target_cache` (views per worker; `-1` computes every view's targets before the workers fork, about 1.3 MB per view), `intensity_units` (`normalized` or `log`: units of the additive intensity augmentation parameters); use cases (#155): `case`, `case_variants`, `case_layout`, `case_targets`, `case_dir` (see [Use cases](#use-cases-issue-155)) |
 | `augment` | list of `{name, p, ...}`: `flip` (moves dense targets too), `contrast`, `gamma`, `noise`, `blur` (physical sigma in um), `resolution` (down then up by a factor), `bias` (smooth log-domain field, control spacing in um), `level` (2^k block mean, as the pyramid is built); add more with `@hwseg.train.augment.register` (`spatial=True` if it moves voxels) |
 | `model` | `name` (`tiny3d` or `unet3d`); tiny3d: `width`, `depth`, `spacing_input`; unet3d: `width`, `depth`, `max_width`, `spacing_input` (FiLM), `heads` (`cls`, `tissue`, `nuclei`), `strides` (`[]`: nnU-Net plan from `data.patch`), `norm` (`instance` or `batch`). Changing `name` starts the section from that model's defaults |
 | `loss` / `optim` | `class_weights` (`none` or `balanced`), `head_weights` (per term: `cls`, `tissue`, `nuclei`, `dist`), `dice`, `source_weights` (pseudo-label policy overrides); `lr`, `weight_decay`, `warmup_steps`, `schedule` (`constant` or `cosine`) |
@@ -89,6 +89,27 @@ locations, `run`, `tracking`, `num_workers` and logging cadence. Input files are
 **Labels are heuristics.** The only target today, `task: tissue`, is the bank's tissue stratum of each view: Otsu
 masks, distance and top-hat rules on a ~100 um grid. Matching it is consistency with that heuristic, not
 validation. Expert labels come through the label schema (`docs/labels/`, #10).
+
+## Use cases (issue #155)
+
+`data.case` trains or evaluates on one data geometry from [docs/models/USE-CASES.md](../docs/models/USE-CASES.md):
+`vol3d` (3-D, no gaps), `vol3d_gaps` (3-D with small gaps), `stack2d_gaps` (every 2nd, 4th or 8th plane) or
+`plane2d` (the middle plane). Each case is a manifest in `bank-manifests/v1/cases/` (`python -m hwseg.cases build`),
+one row per view and variant, joined to the bank by `view_id`. The manifest's split must equal `splits.json`'s, or
+loading fails, and training rows are checked with `assert_train_only` as before.
+
+| key | default | meaning |
+|---|---|---|
+| `data.case` | `""` | empty: whole views, as before; otherwise one of the four cases |
+| `data.case_variants` | `[]` | keep only these variants (`s2`, `s4`, `s8` for `stack2d_gaps`; `planes`, `chunk`, `real` for `vol3d_gaps`); empty: all, so a view appears once per variant |
+| `data.case_layout` | `masked` | `masked`: the view keeps its shape and missing voxels are 0, the bank's "no data" value; `compact`: only the kept planes, stacked, with the plane spacing as the z voxel size (uniform plane sets only: `vol3d`, `stack2d_gaps`, `plane2d`). Set `data.patch` to fit, e.g. `[4, 64, 64]` for `s4` or `[1, 64, 64]` for `plane2d` |
+| `data.case_targets` | `observed` | dense targets are computed on the whole view; `observed` gives missing voxels loss weight 0, `all` keeps them (to train in-filling) |
+| `data.case_dir` | `bank-manifests/v1/cases` | where the case manifests are; a location, so not in the config hash |
+
+At their defaults the case keys leave the config hash unchanged, so existing runs keep their directories. With a case
+set, `run.json` records the case manifest's sha256 next to the bank manifest's. The case is applied to the raw view
+before normalization and augmentation, as missing chunks appear in DANDI data. `python -m hwseg.evaluate.cases_bench`
+loads every case's held-out views and evaluates a run on them (see USE-CASES.md).
 
 ## Outputs (run directory)
 

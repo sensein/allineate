@@ -17,8 +17,8 @@ Reported per evaluation split (``gold``, ``heldout_subject``, ...; never pooled)
   then null in the JSON (NaN in ``binary_metrics``), never 0;
 - positives per foreground class, counted as QA.md asks: instances (distinct instance ids of cells and vessel
   segments, or connected components when the truth has no instance ids) or views (regions, layers). A split or stratum
-  where a foreground class has fewer than ``min_positives`` (30) positives is not summarized as a single number: it
-  gets per-class numbers only. One with no foreground positives at all (empty views) is reported by its false
+  where a foreground class has fewer than ``min_positives`` (30) positives is not summarized as a single number: its
+  summary scores are withheld and it gets per-class numbers only. One with no foreground positives at all (empty views) is reported by its false
   positives;
 - false positives on background: the share of truth-background voxels predicted as foreground, the predicted
   foreground fraction, and the number of views with any false-positive voxel, overall and per stratum;

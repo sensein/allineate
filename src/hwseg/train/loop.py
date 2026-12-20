@@ -58,6 +58,9 @@ def data_identity(cfg) -> dict:
            for k in files}
     if d["kind"] == "zarr":
         out["zarr_base"] = dict(url=d["zarr_base"])
+    if d.get("case"):                                         # the use-case recipe (issue #155) is an input file too
+        p = os.path.join(d["case_dir"], f"{d['case']}.csv.gz")
+        out["case_manifest"] = dict(path=os.path.basename(p), sha256=D.sha256_file(p) if os.path.exists(p) else None)
     return out
 
 

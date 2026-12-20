@@ -57,6 +57,12 @@ DEFAULTS: dict = {
         "intensity_units": "normalized",      # units of intensity augmentation parameters: normalized | log (log(I+1),
                                               # converted per acquisition by its robust scale; needs norm=acquisition)
         "target_cache": 128,                  # views whose targets each worker keeps; -1: all, computed before the workers fork
+        # use cases by data geometry (issue #155; hwseg.cases): views keep only the case's planes / voxels
+        "case": "",                           # "" (whole views) | vol3d | vol3d_gaps | stack2d_gaps | plane2d
+        "case_variants": [],                  # empty: all variants (e.g. [s4] of stack2d_gaps, [chunk] of vol3d_gaps)
+        "case_layout": "masked",              # masked: missing voxels are 0 (no data); compact: only the kept planes
+        "case_targets": "observed",           # observed: dense targets weigh kept voxels only; all: any voxel with data
+        "case_dir": str(ROOT / "bank-manifests" / "v1" / "cases"),   # <case>.csv.gz from python -m hwseg.cases build
     },
     "augment": [],                            # list of {name, p, ...params}; see hwseg.train.augment.AUGMENTATIONS
     "model": {"name": "tiny3d", **MODEL_DEFAULTS["tiny3d"]},
@@ -98,6 +104,9 @@ COMPAT_DEFAULTS = {"data": {"dense": [], "norm": "view", "nuclei_stains": ["YO",
 UNHASHED_KEYS["data"] = (*UNHASHED_KEYS["data"], "target_cache")
 COMPAT_DEFAULTS["data"]["intensity_units"] = "normalized"           # review of PR #47 (issue #12)
 COMPAT_DEFAULTS["model"] = {"norm": "instance"}
+COMPAT_DEFAULTS["data"].update(case="", case_variants=[], case_layout="masked", case_targets="observed")  # #155
+UNHASHED_KEYS["data"] = (*UNHASHED_KEYS["data"], "case_dir")
+CASES = ("vol3d", "vol3d_gaps", "stack2d_gaps", "plane2d")                  # hwseg.cases.CASES (a test checks)
 DENSE = ("tissue", "nuclei")
 FREE_DICTS = {"loss.head_weights", "loss.source_weights", "data.nuclei_rule"}
 LOSS_TERMS = ("cls", "tissue", "nuclei", "dist")
@@ -211,6 +220,16 @@ def validate(cfg: dict) -> None:
         raise ConfigError("data.intensity_units must be normalized or log")
     if d["intensity_units"] == "log" and d["norm"] != "acquisition":
         raise ConfigError("data.intensity_units=log converts with the acquisition's robust scale: needs data.norm=acquisition")
+    if d["case"] and d["case"] not in CASES:
+        raise ConfigError(f"data.case must be empty or one of {list(CASES)}, not {d['case']!r}")
+    if d["case"] and d["kind"] != "bank":
+        raise ConfigError("data.case needs data.kind=bank (cases are recipes on snapshot-bank views)")
+    if d["case_layout"] not in ("masked", "compact"):
+        raise ConfigError("data.case_layout must be masked or compact")
+    if d["case_targets"] not in ("observed", "all"):
+        raise ConfigError("data.case_targets must be observed or all")
+    if d["case_layout"] == "compact" and d["case"] in ("vol3d_gaps",):
+        raise ConfigError("data.case_layout=compact needs uniform plane sets (vol3d, stack2d_gaps, plane2d)")
     if (d["dense"] or d["norm"] == "acquisition") and d["kind"] != "bank":
         raise ConfigError("data.dense and data.norm=acquisition need data.kind=bank")
     heads = set(m["heads"]) if m["name"] == "unet3d" else {"cls"}

@@ -22,6 +22,7 @@ from collections import OrderedDict
 
 import numpy as np
 
+from .. import cases as CS
 from .. import snapshot as S
 from . import augment as A
 from . import config as C
@@ -126,7 +127,8 @@ class BankViews:
 
     def __init__(self, rows, bank_dir, patch=(16, 64, 64), augment=(), seed=0, task="tissue", sampling="uniform",
                  sums=None, verify=True, train=True, split=None, dense=(), norm="view", target_opts=None,
-                 stats_rows=None, target_cache=128, intensity_units="normalized"):
+                 stats_rows=None, target_cache=128, intensity_units="normalized", case_layout="masked",
+                 case_targets="observed"):
         if not rows:
             raise ValueError("BankViews: no rows (check data.stains/levels/tissues filters and the split)")
         if train:                                             # training rows must be train, whoever built them
@@ -142,6 +144,13 @@ class BankViews:
         if intensity_units == "log" and norm != "acquisition":
             raise ValueError("intensity_units=log needs norm=acquisition (the conversion uses the acquisition's scale)")
         self.intensity_units = intensity_units
+        if case_layout not in CS.LAYOUTS or case_targets not in ("observed", "all"):
+            raise ValueError(f"case_layout {case_layout!r} / case_targets {case_targets!r}")
+        self.case_layout, self.case_targets = case_layout, case_targets
+        if case_layout == "compact":                          # fail now, not in a worker halfway through training
+            bad = [r["view_id"] for r in self.rows if "case" in r and not CS.compact_ok(r["case"])]
+            if bad:
+                raise ValueError(f"{len(bad)} case rows cannot use case_layout=compact (first: {bad[:3]})")
         self.acq_stats, self.maker, self._tcache = {}, None, OrderedDict()
         if self.dense or norm == "acquisition":
             keys = {T.acq_key(r) for r in self.rows}
@@ -218,18 +227,40 @@ class BankViews:
             out["nuc_w"] = present * np.float32(weights["w_nuc"])
         return out
 
-    def full_view(self, j):
-        """Whole normalised view of row j with its targets (instances included), for dense evaluation."""
+    def apply_case(self, j, v, arrays=None):
+        """Row j's use case (``row["case"]``, issue #155) applied to its whole view ``v`` and, if given, its compact
+        target arrays (computed on the whole view, so targets exist at missing voxels). Returns (v', arrays',
+        spacing, observed). Without a case: the inputs unchanged and every voxel observed. With
+        ``case_targets=observed`` the ``present`` array (the dense loss weight) is 0 at missing voxels."""
+        r = self.rows[j]
+        c = r.get("case")
+        if not c:
+            return v, arrays, spacing_of(r), np.ones(v.shape, bool)
+        vc, obs, planes = CS.apply_case(v, c, self.case_layout)
+        if arrays is not None:
+            arrays = {k: a[planes] for k, a in arrays.items()}
+            if self.case_targets == "observed":
+                arrays["present"] = (arrays["present"] * obs).astype(arrays["present"].dtype)
+        return vc, arrays, CS.case_spacing(c, self.case_layout), obs
+
+    def full_view(self, j, case=True):
+        """Whole normalised view of row j with its targets (instances included), for dense evaluation. With a use
+        case (and ``case=True``) the view is the case's (see ``apply_case``)."""
         r = self.rows[j]
         v = self.view(j)
         arrays, weights = self.view_targets(j, v, instances=True) if self.maker else ({}, {})
-        return self.normalize(v, r), arrays, weights, spacing_of(r)
+        sp = spacing_of(r)
+        if case and r.get("case"):
+            v, arrays, sp, _ = self.apply_case(j, v, arrays if self.maker else None)
+            arrays = arrays or {}
+        return self.normalize(v, r), arrays, weights, sp
 
     def sample(self, j, rng=None):
         """Crop + normalise + augment row j. With rng=None: centre crop, no augmentation (evaluation)."""
         r = self.rows[j]
         v = self.view(j)
-        sp = spacing_of(r)
+        arrays, weights = self.view_targets(j, v) if self.dense else (None, None)
+        v, arrays, sp, _ = self.apply_case(j, v, arrays)
         pz, py, px = (min(p, s) for p, s in zip(self.patch, v.shape))
         if rng is None:
             o = [(s - p) // 2 for s, p in zip(v.shape, (pz, py, px))]
@@ -238,7 +269,6 @@ class BankViews:
         crop = (slice(o[0], o[0] + pz), slice(o[1], o[1] + py), slice(o[2], o[2] + px))
         tg = None
         if self.dense:
-            arrays, weights = self.view_targets(j, v)
             tg = self.expand({k: a[crop] for k, a in arrays.items()}, weights)
         x = self.normalize(v[crop], r)
         if rng is not None:
@@ -341,7 +371,10 @@ def build(cfg, which="train"):
         return ZarrPatches(acqs, d["patch"], d["levels"], cfg["augment"], cfg["seed"], d["zarr_base"],
                            d["zarr_min_coverage"], d["zarr_cache_dir"], split=split)
     rows = S.read_manifest_csv_gz(d["manifest"])
-    sel = select_rows(rows, split, which, d["stains"], d["levels"], d["tissues"],
+    pool = rows
+    if d.get("case"):                                         # one row per case row (view x variant), issue #155
+        pool = CS.join(rows, CS.read_case_manifest(d["case"], d["case_dir"]), split, which, d["case_variants"])
+    sel = select_rows(pool, split, which, d["stains"], d["levels"], d["tissues"],
                       d["max_shards"] if which == "train" else 0)
     C.require_path(d["bank_dir"], "data.bank_dir")
     from ..labels import PseudoLabelPolicy
@@ -353,7 +386,8 @@ def build(cfg, which="train"):
     return BankViews(sel, d["bank_dir"], d["patch"], cfg["augment"] if which == "train" else (), cfg["seed"],
                      d["task"], d["sampling"], read_sha256sums(d["sha256sums"]), d["verify_shards"],
                      train=which == "train", split=split, dense=d["dense"], norm=d["norm"], target_opts=opts,
-                     stats_rows=stats_rows, target_cache=d["target_cache"], intensity_units=d["intensity_units"])
+                     stats_rows=stats_rows, target_cache=d["target_cache"], intensity_units=d["intensity_units"],
+                     case_layout=d.get("case_layout", "masked"), case_targets=d.get("case_targets", "observed"))
 
 
 def collate(items):

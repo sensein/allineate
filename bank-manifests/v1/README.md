@@ -68,6 +68,14 @@ compared on the same real variation in stain, subject, scale and tissue type.
 The shards, thumbnails, full contact sheet and per-shard provenance (command, host, Slurm ids, con-duct logs) stay on
 ORCD scratch under `$HWSEG_WORK/snapshot-bank/v1/`.
 
+## Use-case manifests (`cases/`, issue #155)
+
+`cases/<case>.csv.gz` holds one row per view and variant for the four data geometries of
+[docs/models/USE-CASES.md](../../docs/models/USE-CASES.md): which planes are kept, which box is missing, the plane
+spacing, the gap fraction and the field of view. They are recipes on the shards, not images. `cases/summary.json`
+has the counts and parameter ranges. Rebuild with `python -m hwseg.cases build` (deterministic; a test compares the
+committed files with a rebuild). Splits are those of `splits.json`.
+
 ## Regenerate
 
 `HWSEG_WORK=/your/scratch/hwseg-work bash scripts/snapshot_bank.sh` runs three steps:
