@@ -54,7 +54,7 @@ function validate(schema, value, root = schema, path = "$") {
   }
   return errs;
 }
-var NEEDS_FILES = ["webgpu-program", "webgpu-hier", "onnxruntime-web"];
+var NEEDS_FILES = ["webgpu-program", "webgpu-hier", "onnx", "onnxruntime-web"];
 function checkRegistry(reg, schema = null) {
   const errs = schema ? validate(schema, reg) : [];
   if (errs.length) return errs;
@@ -68,7 +68,9 @@ function checkRegistry(reg, schema = null) {
     for (const c of components) if (!ids.has(c)) errs.push(`${m.id}: unknown component ${c}`);
     if (m.backend === "composite" && !components.length) errs.push(`${m.id}: composite without components`);
     if (NEEDS_FILES.includes(m.backend) && !m.files.length) errs.push(`${m.id}: ${m.backend} needs files`);
-    for (const f of m.files) if (!f.path === !f.url) errs.push(`${m.id}: each file needs exactly one of path / url`);
+    for (const f of m.files)
+      if ([f.path, f.url, f.name].filter((x) => !!x).length !== 1) errs.push(`${m.id}: each file needs exactly one of path / url / name`);
+    if (m.backend === "onnx" !== !!m.onnx) errs.push(`${m.id}: an onnx block goes with backend onnx, and only with it`);
     if (m.role === "menu" && m.status !== "retired" && !m.menu) errs.push(`${m.id}: listed models need a menu block`);
     if (m.status === "stable" && !(m.gate_report && m.card)) errs.push(`${m.id}: stable models need a card and a gate report`);
     if (m.zoom_um_per_px && m.zoom_um_per_px[0] > m.zoom_um_per_px[1]) errs.push(`${m.id}: zoom range reversed`);

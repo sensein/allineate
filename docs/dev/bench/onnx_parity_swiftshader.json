@@ -1,0 +1,1416 @@
+{
+ "isolate": false,
+ "limits": {
+  "fp32": {
+   "maxAbs": 0.002,
+   "agree": 0.9999,
+   "tissue": 0.9999,
+   "matched": 0.99,
+   "count": 0.02
+  },
+  "fp16": {
+   "maxAbs": 0.01,
+   "agree": 0.9995,
+   "tissue": 0.9995,
+   "matched": 0.98,
+   "count": 0.03
+  }
+ },
+ "configs": [
+  {
+   "ep": "auto",
+   "device": {
+    "gpu": true,
+    "where": "worker"
+   },
+   "adapter": {
+    "vendor": "google",
+    "architecture": "swiftshader",
+    "description": "",
+    "isFallbackAdapter": true,
+    "features": [
+     "bgra8unorm-storage",
+     "chromium-experimental-subgroups",
+     "chromium-experimental-timestamp-query-inside-passes",
+     "clip-distances",
+     "depth-clip-control",
+     "depth32float-stencil8",
+     "float32-filterable",
+     "indirect-first-instance",
+     "rg11b10ufloat-renderable",
+     "subgroups",
+     "texture-compression-astc",
+     "texture-compression-bc",
+     "texture-compression-etc2",
+     "timestamp-query"
+    ]
+   },
+   "crossOriginIsolated": false,
+   "hardwareConcurrency": 8,
+   "runs": [
+    {
+     "patch": "YO-L0-0035-cortex-0-L0",
+     "run": "patch",
+     "precision": "fp32",
+     "model": "parity_patch",
+     "tiles": 1,
+     "ep": "wasm",
+     "epReason": "software WebGPU adapter: WASM",
+     "loaded": "fp32",
+     "wall_ms": 2754,
+     "tile_ms": [
+      1604
+     ],
+     "load_ms": {
+      "fetch": 560,
+      "create": 567
+     },
+     "outputs": {
+      "tissue_prob": {
+       "max_abs": 0.000124514,
+       "mean_abs": 2.77245e-06,
+       "agree_05": 1
+      },
+      "nuclei_prob": {
+       "max_abs": 0.000290871,
+       "mean_abs": 2.16768e-06,
+       "agree_05": 0.99999619
+      },
+      "nuclei_dist": {
+       "max_abs": 0.000103176,
+       "mean_abs": 1.26521e-06,
+       "agree_05": 1
+      }
+     }
+    },
+    {
+     "patch": "YO-L0-0035-cortex-0-L0",
+     "run": "tiled",
+     "precision": "fp32",
+     "model": "parity_tiled",
+     "tiles": 16,
+     "ep": "wasm",
+     "epReason": "software WebGPU adapter: WASM",
+     "loaded": "fp32",
+     "wall_ms": 5026,
+     "tile_ms": [
+      394,
+      360,
+      355,
+      358,
+      356,
+      359,
+      374,
+      357,
+      190,
+      174,
+      399,
+      210,
+      196,
+      186,
+      182,
+      94
+     ],
+     "load_ms": {
+      "fetch": 416,
+      "create": 43
+     },
+     "outputs": {
+      "tissue_prob": {
+       "max_abs": 1.99676e-05,
+       "mean_abs": 5.12086e-07,
+       "agree_05": 1
+      },
+      "nuclei_prob": {
+       "max_abs": 7.1764e-05,
+       "mean_abs": 2.82461e-07,
+       "agree_05": 1
+      },
+      "nuclei_dist": {
+       "max_abs": 2.79248e-05,
+       "mean_abs": 1.8292e-07,
+       "agree_05": 1
+      }
+     },
+     "deterministic": true
+    },
+    {
+     "patch": "YO-L0-0035-cortex-0-L0",
+     "run": "entry",
+     "precision": "fp32",
+     "model": "unet3d_tissue",
+     "tiles": 4,
+     "ep": "wasm",
+     "epReason": "software WebGPU adapter: WASM",
+     "loaded": "fp32",
+     "wall_ms": 2774,
+     "tile_ms": [
+      1116,
+      498,
+      473,
+      210
+     ],
+     "load_ms": {
+      "fetch": 427,
+      "create": 42
+     },
+     "outputs": {
+      "tissue_prob": {
+       "max_abs": 5.72801e-05,
+       "mean_abs": 1.49196e-06,
+       "agree_05": 1
+      }
+     },
+     "tissue_mask": {
+      "agree": 1,
+      "fraction_ref": 0.999981
+     }
+    },
+    {
+     "patch": "YO-L0-0035-cortex-0-L0",
+     "run": "entry",
+     "precision": "fp32",
+     "model": "unet3d_nuclei",
+     "tiles": 4,
+     "ep": "wasm",
+     "epReason": "software WebGPU adapter: WASM",
+     "loaded": "fp32",
+     "wall_ms": 2845,
+     "tile_ms": [
+      1117,
+      491,
+      469,
+      208
+     ],
+     "load_ms": {
+      "fetch": 448,
+      "create": 40
+     },
+     "outputs": {
+      "nuclei_prob": {
+       "max_abs": 0.000200748,
+       "mean_abs": 9.73998e-07,
+       "agree_05": 1
+      },
+      "nuclei_dist": {
+       "max_abs": 7.43568e-05,
+       "mean_abs": 5.8727e-07,
+       "agree_05": 0.99999619
+      }
+     },
+     "nuclei": {
+      "n": 493,
+      "n_ref": 493,
+      "fg_agree": 0.99988174,
+      "matched_iou05": 0.997972,
+      "mean_best_iou": 0.996838,
+      "same_id": 0.99988174,
+      "objects": 493
+     }
+    },
+    {
+     "patch": "YO-L0-0035-cortex-0-L0",
+     "run": "patch",
+     "precision": "fp16",
+     "model": "parity_patch",
+     "tiles": 1,
+     "ep": "wasm",
+     "epReason": "software WebGPU adapter: WASM",
+     "loaded": "fp16",
+     "wall_ms": 1864,
+     "tile_ms": [
+      1484
+     ],
+     "load_ms": {
+      "fetch": 235,
+      "create": 124
+     },
+     "outputs": {
+      "tissue_prob": {
+       "max_abs": 0.000616729,
+       "mean_abs": 0.000122713,
+       "agree_05": 1
+      },
+      "nuclei_prob": {
+       "max_abs": 0.0025751,
+       "mean_abs": 1.32887e-05,
+       "agree_05": 0.99998474
+      },
+      "nuclei_dist": {
+       "max_abs": 0.00109559,
+       "mean_abs": 7.81207e-06,
+       "agree_05": 0.99994278
+      }
+     }
+    },
+    {
+     "patch": "YO-L0-0035-cortex-0-L0",
+     "run": "tiled",
+     "precision": "fp16",
+     "model": "parity_tiled",
+     "tiles": 16,
+     "ep": "wasm",
+     "epReason": "software WebGPU adapter: WASM",
+     "loaded": "fp16",
+     "wall_ms": 5066,
+     "tile_ms": [
+      381,
+      379,
+      379,
+      377,
+      378,
+      377,
+      375,
+      376,
+      198,
+      186,
+      377,
+      214,
+      186,
+      198,
+      209,
+      110
+     ],
+     "load_ms": {
+      "fetch": 238,
+      "create": 112
+     },
+     "outputs": {
+      "tissue_prob": {
+       "max_abs": 0.0005638,
+       "mean_abs": 9.78464e-05,
+       "agree_05": 1
+      },
+      "nuclei_prob": {
+       "max_abs": 0.00258067,
+       "mean_abs": 1.18988e-05,
+       "agree_05": 0.99999128
+      },
+      "nuclei_dist": {
+       "max_abs": 0.000690639,
+       "mean_abs": 6.89573e-06,
+       "agree_05": 0.99999564
+      }
+     },
+     "deterministic": true
+    },
+    {
+     "patch": "YO-L0-0035-cortex-0-L0",
+     "run": "entry",
+     "precision": "fp16",
+     "model": "unet3d_tissue",
+     "tiles": 4,
+     "ep": "wasm",
+     "epReason": "software WebGPU adapter: WASM",
+     "loaded": "fp16",
+     "wall_ms": 2630,
+     "tile_ms": [
+      1109,
+      493,
+      471,
+      209
+     ],
+     "load_ms": {
+      "fetch": 227,
+      "create": 113
+     },
+     "outputs": {
+      "tissue_prob": {
+       "max_abs": 0.000615239,
+       "mean_abs": 0.000110682,
+       "agree_05": 1
+      }
+     },
+     "tissue_mask": {
+      "agree": 1,
+      "fraction_ref": 0.999981
+     }
+    },
+    {
+     "patch": "YO-L0-0035-cortex-0-L0",
+     "run": "entry",
+     "precision": "fp16",
+     "model": "unet3d_nuclei",
+     "tiles": 4,
+     "ep": "wasm",
+     "epReason": "software WebGPU adapter: WASM",
+     "loaded": "fp16",
+     "wall_ms": 2700,
+     "tile_ms": [
+      1127,
+      496,
+      474,
+      210
+     ],
+     "load_ms": {
+      "fetch": 238,
+      "create": 89
+     },
+     "outputs": {
+      "nuclei_prob": {
+       "max_abs": 0.00240844,
+       "mean_abs": 1.27727e-05,
+       "agree_05": 1
+      },
+      "nuclei_dist": {
+       "max_abs": 0.000804096,
+       "mean_abs": 7.43822e-06,
+       "agree_05": 0.99998093
+      }
+     },
+     "nuclei": {
+      "n": 493,
+      "n_ref": 493,
+      "fg_agree": 0.99977493,
+      "matched_iou05": 0.995943,
+      "mean_best_iou": 0.994496,
+      "same_id": 0.9956665,
+      "objects": 493
+     }
+    },
+    {
+     "patch": "NN-L1-0034-cortex-0-L1",
+     "run": "patch",
+     "precision": "fp32",
+     "model": "parity_patch",
+     "tiles": 1,
+     "ep": "wasm",
+     "epReason": "software WebGPU adapter: WASM",
+     "loaded": "fp32",
+     "wall_ms": 1454,
+     "tile_ms": [
+      1438
+     ],
+     "load_ms": {
+      "fetch": 560,
+      "create": 567
+     },
+     "outputs": {
+      "tissue_prob": {
+       "max_abs": 0.000428915,
+       "mean_abs": 2.78747e-06,
+       "agree_05": 1
+      },
+      "nuclei_prob": {
+       "max_abs": 0.00020802,
+       "mean_abs": 6.66602e-07,
+       "agree_05": 0.99999619
+      },
+      "nuclei_dist": {
+       "max_abs": 7.84695e-05,
+       "mean_abs": 5.09023e-07,
+       "agree_05": 1
+      }
+     }
+    },
+    {
+     "patch": "NN-L1-0034-cortex-0-L1",
+     "run": "tiled",
+     "precision": "fp32",
+     "model": "parity_tiled",
+     "tiles": 16,
+     "ep": "wasm",
+     "epReason": "software WebGPU adapter: WASM",
+     "loaded": "fp32",
+     "wall_ms": 4505,
+     "tile_ms": [
+      363,
+      363,
+      364,
+      362,
+      360,
+      361,
+      360,
+      360,
+      190,
+      178,
+      359,
+      194,
+      178,
+      191,
+      199,
+      98
+     ],
+     "load_ms": {
+      "fetch": 416,
+      "create": 43
+     },
+     "outputs": {
+      "tissue_prob": {
+       "max_abs": 4.52995e-05,
+       "mean_abs": 6.27587e-07,
+       "agree_05": 1
+      },
+      "nuclei_prob": {
+       "max_abs": 6.32405e-05,
+       "mean_abs": 1.28312e-07,
+       "agree_05": 1
+      },
+      "nuclei_dist": {
+       "max_abs": 1.75834e-05,
+       "mean_abs": 9.7863e-08,
+       "agree_05": 1
+      }
+     },
+     "deterministic": true
+    },
+    {
+     "patch": "NN-L1-0034-cortex-0-L1",
+     "run": "entry",
+     "precision": "fp32",
+     "model": "unet3d_tissue",
+     "tiles": 4,
+     "ep": "wasm",
+     "epReason": "software WebGPU adapter: WASM",
+     "loaded": "fp32",
+     "wall_ms": 2378,
+     "tile_ms": [
+      1132,
+      512,
+      485,
+      242
+     ],
+     "load_ms": {
+      "fetch": 427,
+      "create": 42
+     },
+     "outputs": {
+      "tissue_prob": {
+       "max_abs": 0.000183761,
+       "mean_abs": 1.49528e-06,
+       "agree_05": 1
+      }
+     },
+     "tissue_mask": {
+      "agree": 1,
+      "fraction_ref": 0.999733
+     }
+    },
+    {
+     "patch": "NN-L1-0034-cortex-0-L1",
+     "run": "entry",
+     "precision": "fp32",
+     "model": "unet3d_nuclei",
+     "tiles": 4,
+     "ep": "wasm",
+     "epReason": "software WebGPU adapter: WASM",
+     "loaded": "fp32",
+     "wall_ms": 2367,
+     "tile_ms": [
+      1135,
+      505,
+      482,
+      215
+     ],
+     "load_ms": {
+      "fetch": 448,
+      "create": 40
+     },
+     "outputs": {
+      "nuclei_prob": {
+       "max_abs": 0.00013423,
+       "mean_abs": 3.18591e-07,
+       "agree_05": 1
+      },
+      "nuclei_dist": {
+       "max_abs": 4.99189e-05,
+       "mean_abs": 2.32907e-07,
+       "agree_05": 1
+      }
+     },
+     "nuclei": {
+      "n": 659,
+      "n_ref": 659,
+      "fg_agree": 0.99999619,
+      "matched_iou05": 1,
+      "mean_best_iou": 0.999747,
+      "same_id": 0.99999619,
+      "objects": 659
+     }
+    },
+    {
+     "patch": "NN-L1-0034-cortex-0-L1",
+     "run": "patch",
+     "precision": "fp16",
+     "model": "parity_patch",
+     "tiles": 1,
+     "ep": "wasm",
+     "epReason": "software WebGPU adapter: WASM",
+     "loaded": "fp16",
+     "wall_ms": 1481,
+     "tile_ms": [
+      1472
+     ],
+     "load_ms": {
+      "fetch": 235,
+      "create": 124
+     },
+     "outputs": {
+      "tissue_prob": {
+       "max_abs": 0.0010463,
+       "mean_abs": 0.000122344,
+       "agree_05": 1
+      },
+      "nuclei_prob": {
+       "max_abs": 0.00235024,
+       "mean_abs": 4.07643e-06,
+       "agree_05": 0.99999619
+      },
+      "nuclei_dist": {
+       "max_abs": 0.000853837,
+       "mean_abs": 2.99079e-06,
+       "agree_05": 0.99999619
+      }
+     }
+    },
+    {
+     "patch": "NN-L1-0034-cortex-0-L1",
+     "run": "tiled",
+     "precision": "fp16",
+     "model": "parity_tiled",
+     "tiles": 16,
+     "ep": "wasm",
+     "epReason": "software WebGPU adapter: WASM",
+     "loaded": "fp16",
+     "wall_ms": 4795,
+     "tile_ms": [
+      377,
+      374,
+      377,
+      422,
+      379,
+      421,
+      376,
+      374,
+      200,
+      185,
+      375,
+      212,
+      191,
+      199,
+      207,
+      110
+     ],
+     "load_ms": {
+      "fetch": 238,
+      "create": 112
+     },
+     "outputs": {
+      "tissue_prob": {
+       "max_abs": 0.000921011,
+       "mean_abs": 9.75513e-05,
+       "agree_05": 1
+      },
+      "nuclei_prob": {
+       "max_abs": 0.00209147,
+       "mean_abs": 3.80007e-06,
+       "agree_05": 0.99998692
+      },
+      "nuclei_dist": {
+       "max_abs": 0.000569686,
+       "mean_abs": 2.60684e-06,
+       "agree_05": 1
+      }
+     },
+     "deterministic": true
+    },
+    {
+     "patch": "NN-L1-0034-cortex-0-L1",
+     "run": "entry",
+     "precision": "fp16",
+     "model": "unet3d_tissue",
+     "tiles": 4,
+     "ep": "wasm",
+     "epReason": "software WebGPU adapter: WASM",
+     "loaded": "fp16",
+     "wall_ms": 2357,
+     "tile_ms": [
+      1142,
+      507,
+      487,
+      215
+     ],
+     "load_ms": {
+      "fetch": 227,
+      "create": 113
+     },
+     "outputs": {
+      "tissue_prob": {
+       "max_abs": 0.00152332,
+       "mean_abs": 0.000110257,
+       "agree_05": 1
+      }
+     },
+     "tissue_mask": {
+      "agree": 1,
+      "fraction_ref": 0.999733
+     }
+    },
+    {
+     "patch": "NN-L1-0034-cortex-0-L1",
+     "run": "entry",
+     "precision": "fp16",
+     "model": "unet3d_nuclei",
+     "tiles": 4,
+     "ep": "wasm",
+     "epReason": "software WebGPU adapter: WASM",
+     "loaded": "fp16",
+     "wall_ms": 2394,
+     "tile_ms": [
+      1136,
+      519,
+      491,
+      217
+     ],
+     "load_ms": {
+      "fetch": 238,
+      "create": 89
+     },
+     "outputs": {
+      "nuclei_prob": {
+       "max_abs": 0.0026896,
+       "mean_abs": 3.7572e-06,
+       "agree_05": 0.99998856
+      },
+      "nuclei_dist": {
+       "max_abs": 0.000488639,
+       "mean_abs": 2.74341e-06,
+       "agree_05": 0.99998856
+      }
+     },
+     "nuclei": {
+      "n": 659,
+      "n_ref": 659,
+      "fg_agree": 0.9999733,
+      "matched_iou05": 1,
+      "mean_best_iou": 0.998603,
+      "same_id": 0.9999733,
+      "objects": 659
+     }
+    },
+    {
+     "patch": "LEC-L2-0033-cortex-0-L2",
+     "run": "patch",
+     "precision": "fp32",
+     "model": "parity_patch",
+     "tiles": 1,
+     "ep": "wasm",
+     "epReason": "software WebGPU adapter: WASM",
+     "loaded": "fp32",
+     "wall_ms": 1467,
+     "tile_ms": [
+      1458
+     ],
+     "load_ms": {
+      "fetch": 560,
+      "create": 567
+     },
+     "outputs": {
+      "tissue_prob": {
+       "max_abs": 0.000114381,
+       "mean_abs": 5.51324e-06,
+       "agree_05": 1
+      },
+      "nuclei_prob": {
+       "max_abs": 0.000124574,
+       "mean_abs": 2.62926e-07,
+       "agree_05": 1
+      },
+      "nuclei_dist": {
+       "max_abs": 3.58224e-05,
+       "mean_abs": 2.84874e-07,
+       "agree_05": 1
+      }
+     }
+    },
+    {
+     "patch": "LEC-L2-0033-cortex-0-L2",
+     "run": "tiled",
+     "precision": "fp32",
+     "model": "parity_tiled",
+     "tiles": 16,
+     "ep": "wasm",
+     "epReason": "software WebGPU adapter: WASM",
+     "loaded": "fp32",
+     "wall_ms": 4727,
+     "tile_ms": [
+      367,
+      369,
+      375,
+      378,
+      419,
+      420,
+      376,
+      371,
+      199,
+      184,
+      379,
+      197,
+      200,
+      196,
+      184,
+      97
+     ],
+     "load_ms": {
+      "fetch": 416,
+      "create": 43
+     },
+     "outputs": {
+      "tissue_prob": {
+       "max_abs": 1.055e-05,
+       "mean_abs": 5.14659e-07,
+       "agree_05": 1
+      },
+      "nuclei_prob": {
+       "max_abs": 4.45843e-05,
+       "mean_abs": 4.6454e-08,
+       "agree_05": 1
+      },
+      "nuclei_dist": {
+       "max_abs": 1.02967e-05,
+       "mean_abs": 5.42505e-08,
+       "agree_05": 1
+      }
+     },
+     "deterministic": true
+    },
+    {
+     "patch": "LEC-L2-0033-cortex-0-L2",
+     "run": "entry",
+     "precision": "fp32",
+     "model": "unet3d_tissue",
+     "tiles": 4,
+     "ep": "wasm",
+     "epReason": "software WebGPU adapter: WASM",
+     "loaded": "fp32",
+     "wall_ms": 2391,
+     "tile_ms": [
+      1122,
+      567,
+      480,
+      215
+     ],
+     "load_ms": {
+      "fetch": 427,
+      "create": 42
+     },
+     "outputs": {
+      "tissue_prob": {
+       "max_abs": 6.89924e-05,
+       "mean_abs": 1.87457e-06,
+       "agree_05": 1
+      }
+     },
+     "tissue_mask": {
+      "agree": 1,
+      "fraction_ref": 0.999584
+     }
+    },
+    {
+     "patch": "LEC-L2-0033-cortex-0-L2",
+     "run": "entry",
+     "precision": "fp32",
+     "model": "unet3d_nuclei",
+     "tiles": 4,
+     "ep": "wasm",
+     "epReason": "software WebGPU adapter: WASM",
+     "loaded": "fp32",
+     "wall_ms": 2338,
+     "tile_ms": [
+      1119,
+      498,
+      479,
+      214
+     ],
+     "load_ms": {
+      "fetch": 448,
+      "create": 40
+     },
+     "outputs": {
+      "nuclei_prob": {
+       "max_abs": 7.18236e-05,
+       "mean_abs": 8.94823e-08,
+       "agree_05": 1
+      },
+      "nuclei_dist": {
+       "max_abs": 1.82092e-05,
+       "mean_abs": 1.13807e-07,
+       "agree_05": 1
+      }
+     },
+     "nuclei": {
+      "n": 287,
+      "n_ref": 287,
+      "fg_agree": 1,
+      "matched_iou05": 1,
+      "mean_best_iou": 1,
+      "same_id": 1,
+      "objects": 287
+     }
+    },
+    {
+     "patch": "LEC-L2-0033-cortex-0-L2",
+     "run": "patch",
+     "precision": "fp16",
+     "model": "parity_patch",
+     "tiles": 1,
+     "ep": "wasm",
+     "epReason": "software WebGPU adapter: WASM",
+     "loaded": "fp16",
+     "wall_ms": 1489,
+     "tile_ms": [
+      1470
+     ],
+     "load_ms": {
+      "fetch": 235,
+      "create": 124
+     },
+     "outputs": {
+      "tissue_prob": {
+       "max_abs": 0.00164837,
+       "mean_abs": 0.000122464,
+       "agree_05": 1
+      },
+      "nuclei_prob": {
+       "max_abs": 0.00303712,
+       "mean_abs": 2.97396e-06,
+       "agree_05": 1
+      },
+      "nuclei_dist": {
+       "max_abs": 0.000667334,
+       "mean_abs": 2.60074e-06,
+       "agree_05": 0.99999237
+      }
+     }
+    },
+    {
+     "patch": "LEC-L2-0033-cortex-0-L2",
+     "run": "tiled",
+     "precision": "fp16",
+     "model": "parity_tiled",
+     "tiles": 16,
+     "ep": "wasm",
+     "epReason": "software WebGPU adapter: WASM",
+     "loaded": "fp16",
+     "wall_ms": 4692,
+     "tile_ms": [
+      375,
+      374,
+      373,
+      413,
+      376,
+      375,
+      373,
+      377,
+      198,
+      186,
+      375,
+      201,
+      189,
+      197,
+      195,
+      99
+     ],
+     "load_ms": {
+      "fetch": 238,
+      "create": 112
+     },
+     "outputs": {
+      "tissue_prob": {
+       "max_abs": 0.00062871,
+       "mean_abs": 9.73772e-05,
+       "agree_05": 1
+      },
+      "nuclei_prob": {
+       "max_abs": 0.00174314,
+       "mean_abs": 1.44285e-06,
+       "agree_05": 1
+      },
+      "nuclei_dist": {
+       "max_abs": 0.000491798,
+       "mean_abs": 1.80696e-06,
+       "agree_05": 1
+      }
+     },
+     "deterministic": true
+    },
+    {
+     "patch": "LEC-L2-0033-cortex-0-L2",
+     "run": "entry",
+     "precision": "fp16",
+     "model": "unet3d_tissue",
+     "tiles": 4,
+     "ep": "wasm",
+     "epReason": "software WebGPU adapter: WASM",
+     "loaded": "fp16",
+     "wall_ms": 2281,
+     "tile_ms": [
+      1105,
+      490,
+      470,
+      209
+     ],
+     "load_ms": {
+      "fetch": 227,
+      "create": 113
+     },
+     "outputs": {
+      "tissue_prob": {
+       "max_abs": 0.00176448,
+       "mean_abs": 0.000110561,
+       "agree_05": 1
+      }
+     },
+     "tissue_mask": {
+      "agree": 1,
+      "fraction_ref": 0.999584
+     }
+    },
+    {
+     "patch": "LEC-L2-0033-cortex-0-L2",
+     "run": "entry",
+     "precision": "fp16",
+     "model": "unet3d_nuclei",
+     "tiles": 4,
+     "ep": "wasm",
+     "epReason": "software WebGPU adapter: WASM",
+     "loaded": "fp16",
+     "wall_ms": 2309,
+     "tile_ms": [
+      1105,
+      493,
+      470,
+      209
+     ],
+     "load_ms": {
+      "fetch": 238,
+      "create": 89
+     },
+     "outputs": {
+      "nuclei_prob": {
+       "max_abs": 0.0025613,
+       "mean_abs": 2.38618e-06,
+       "agree_05": 1
+      },
+      "nuclei_dist": {
+       "max_abs": 0.000713408,
+       "mean_abs": 2.25981e-06,
+       "agree_05": 0.9999733
+      }
+     },
+     "nuclei": {
+      "n": 287,
+      "n_ref": 287,
+      "fg_agree": 0.99998474,
+      "matched_iou05": 1,
+      "mean_best_iou": 0.999519,
+      "same_id": 0.99998474,
+      "objects": 287
+     }
+    },
+    {
+     "patch": "YO-L4-0035-cortex-0-L4",
+     "run": "patch",
+     "precision": "fp32",
+     "model": "parity_patch",
+     "tiles": 1,
+     "ep": "wasm",
+     "epReason": "software WebGPU adapter: WASM",
+     "loaded": "fp32",
+     "wall_ms": 1411,
+     "tile_ms": [
+      1394
+     ],
+     "load_ms": {
+      "fetch": 560,
+      "create": 567
+     },
+     "outputs": {
+      "tissue_prob": {
+       "max_abs": 0.00127327,
+       "mean_abs": 4.96915e-05,
+       "agree_05": 0.99992752
+      },
+      "nuclei_prob": {
+       "max_abs": 0.00117379,
+       "mean_abs": 6.76126e-07,
+       "agree_05": 1
+      },
+      "nuclei_dist": {
+       "max_abs": 0.000534564,
+       "mean_abs": 1.40216e-06,
+       "agree_05": 1
+      }
+     }
+    },
+    {
+     "patch": "YO-L4-0035-cortex-0-L4",
+     "run": "tiled",
+     "precision": "fp32",
+     "model": "parity_tiled",
+     "tiles": 16,
+     "ep": "wasm",
+     "epReason": "software WebGPU adapter: WASM",
+     "loaded": "fp32",
+     "wall_ms": 4382,
+     "tile_ms": [
+      358,
+      356,
+      353,
+      354,
+      354,
+      351,
+      351,
+      353,
+      187,
+      174,
+      352,
+      189,
+      175,
+      189,
+      175,
+      95
+     ],
+     "load_ms": {
+      "fetch": 416,
+      "create": 43
+     },
+     "outputs": {
+      "tissue_prob": {
+       "max_abs": 0.000206023,
+       "mean_abs": 6.62826e-06,
+       "agree_05": 1
+      },
+      "nuclei_prob": {
+       "max_abs": 0.000640929,
+       "mean_abs": 1.61225e-07,
+       "agree_05": 1
+      },
+      "nuclei_dist": {
+       "max_abs": 0.000218064,
+       "mean_abs": 2.30898e-07,
+       "agree_05": 1
+      }
+     },
+     "deterministic": true
+    },
+    {
+     "patch": "YO-L4-0035-cortex-0-L4",
+     "run": "entry",
+     "precision": "fp32",
+     "model": "unet3d_tissue",
+     "tiles": 4,
+     "ep": "wasm",
+     "epReason": "software WebGPU adapter: WASM",
+     "loaded": "fp32",
+     "wall_ms": 2329,
+     "tile_ms": [
+      1075,
+      541,
+      501,
+      205
+     ],
+     "load_ms": {
+      "fetch": 427,
+      "create": 42
+     },
+     "outputs": {
+      "tissue_prob": {
+       "max_abs": 0.000913322,
+       "mean_abs": 3.33637e-05,
+       "agree_05": 0.99997711
+      }
+     },
+     "tissue_mask": {
+      "agree": 0.99997711,
+      "fraction_ref": 0.493431
+     }
+    },
+    {
+     "patch": "YO-L4-0035-cortex-0-L4",
+     "run": "entry",
+     "precision": "fp32",
+     "model": "unet3d_nuclei",
+     "tiles": 4,
+     "ep": "wasm",
+     "epReason": "software WebGPU adapter: WASM",
+     "loaded": "fp32",
+     "wall_ms": 2249,
+     "tile_ms": [
+      1075,
+      480,
+      459,
+      204
+     ],
+     "load_ms": {
+      "fetch": 448,
+      "create": 40
+     },
+     "outputs": {
+      "nuclei_prob": {
+       "max_abs": 0.000700921,
+       "mean_abs": 3.30747e-07,
+       "agree_05": 1
+      },
+      "nuclei_dist": {
+       "max_abs": 0.00030151,
+       "mean_abs": 8.56404e-07,
+       "agree_05": 1
+      }
+     },
+     "nuclei": {
+      "n": 69,
+      "n_ref": 69,
+      "fg_agree": 1,
+      "matched_iou05": 1,
+      "mean_best_iou": 1,
+      "same_id": 1,
+      "objects": 69
+     }
+    },
+    {
+     "patch": "YO-L4-0035-cortex-0-L4",
+     "run": "patch",
+     "precision": "fp16",
+     "model": "parity_patch",
+     "tiles": 1,
+     "ep": "wasm",
+     "epReason": "software WebGPU adapter: WASM",
+     "loaded": "fp16",
+     "wall_ms": 1431,
+     "tile_ms": [
+      1416
+     ],
+     "load_ms": {
+      "fetch": 235,
+      "create": 124
+     },
+     "outputs": {
+      "tissue_prob": {
+       "max_abs": 0.00208038,
+       "mean_abs": 0.000119203,
+       "agree_05": 0.99990082
+      },
+      "nuclei_prob": {
+       "max_abs": 0.00203615,
+       "mean_abs": 1.38082e-06,
+       "agree_05": 1
+      },
+      "nuclei_dist": {
+       "max_abs": 0.000719398,
+       "mean_abs": 2.78145e-06,
+       "agree_05": 1
+      }
+     }
+    },
+    {
+     "patch": "YO-L4-0035-cortex-0-L4",
+     "run": "tiled",
+     "precision": "fp16",
+     "model": "parity_tiled",
+     "tiles": 16,
+     "ep": "wasm",
+     "epReason": "software WebGPU adapter: WASM",
+     "loaded": "fp16",
+     "wall_ms": 4682,
+     "tile_ms": [
+      365,
+      367,
+      363,
+      364,
+      363,
+      405,
+      362,
+      400,
+      215,
+      202,
+      371,
+      209,
+      180,
+      193,
+      199,
+      108
+     ],
+     "load_ms": {
+      "fetch": 238,
+      "create": 112
+     },
+     "outputs": {
+      "tissue_prob": {
+       "max_abs": 0.00128986,
+       "mean_abs": 8.45119e-05,
+       "agree_05": 0.99996512
+      },
+      "nuclei_prob": {
+       "max_abs": 0.00114441,
+       "mean_abs": 8.35884e-07,
+       "agree_05": 0.99998692
+      },
+      "nuclei_dist": {
+       "max_abs": 0.000434607,
+       "mean_abs": 2.43953e-06,
+       "agree_05": 1
+      }
+     },
+     "deterministic": true
+    },
+    {
+     "patch": "YO-L4-0035-cortex-0-L4",
+     "run": "entry",
+     "precision": "fp16",
+     "model": "unet3d_tissue",
+     "tiles": 4,
+     "ep": "wasm",
+     "epReason": "software WebGPU adapter: WASM",
+     "loaded": "fp16",
+     "wall_ms": 2327,
+     "tile_ms": [
+      1107,
+      534,
+      471,
+      209
+     ],
+     "load_ms": {
+      "fetch": 227,
+      "create": 113
+     },
+     "outputs": {
+      "tissue_prob": {
+       "max_abs": 0.00153178,
+       "mean_abs": 0.000108432,
+       "agree_05": 0.99994278
+      }
+     },
+     "tissue_mask": {
+      "agree": 0.99994278,
+      "fraction_ref": 0.493431
+     }
+    },
+    {
+     "patch": "YO-L4-0035-cortex-0-L4",
+     "run": "entry",
+     "precision": "fp16",
+     "model": "unet3d_nuclei",
+     "tiles": 4,
+     "ep": "wasm",
+     "epReason": "software WebGPU adapter: WASM",
+     "loaded": "fp16",
+     "wall_ms": 2317,
+     "tile_ms": [
+      1104,
+      491,
+      470,
+      210
+     ],
+     "load_ms": {
+      "fetch": 238,
+      "create": 89
+     },
+     "outputs": {
+      "nuclei_prob": {
+       "max_abs": 0.00163084,
+       "mean_abs": 1.1524e-06,
+       "agree_05": 1
+      },
+      "nuclei_dist": {
+       "max_abs": 0.000588059,
+       "mean_abs": 2.49227e-06,
+       "agree_05": 1
+      }
+     },
+     "nuclei": {
+      "n": 69,
+      "n_ref": 69,
+      "fg_agree": 1,
+      "matched_iou05": 1,
+      "mean_best_iou": 1,
+      "same_id": 1,
+      "objects": 69
+     }
+    }
+   ],
+   "decoder": [
+    {
+     "patch": "YO-L0-0035-cortex-0-L0",
+     "n": 493,
+     "n_ref": 493,
+     "fg_agree": 1,
+     "matched_iou05": 1,
+     "mean_best_iou": 1,
+     "same_id": 1,
+     "ref_instances": 493
+    },
+    {
+     "patch": "NN-L1-0034-cortex-0-L1",
+     "n": 659,
+     "n_ref": 659,
+     "fg_agree": 1,
+     "matched_iou05": 1,
+     "mean_best_iou": 1,
+     "same_id": 1,
+     "ref_instances": 659
+    },
+    {
+     "patch": "LEC-L2-0033-cortex-0-L2",
+     "n": 287,
+     "n_ref": 287,
+     "fg_agree": 1,
+     "matched_iou05": 1,
+     "mean_best_iou": 1,
+     "same_id": 1,
+     "ref_instances": 287
+    },
+    {
+     "patch": "YO-L4-0035-cortex-0-L4",
+     "n": 69,
+     "n_ref": 69,
+     "fg_agree": 1,
+     "matched_iou05": 1,
+     "mean_best_iou": 1,
+     "same_id": 1,
+     "ref_instances": 69
+    }
+   ],
+   "seconds": 134
+  }
+ ],
+ "weights": [
+  {
+   "url": "https://huggingface.co/sensein/allineate/resolve/13fc406c7c03fd7ae858fa3cbc3f21db0a8b701f/unet3d-inlog/unet3d.onnx",
+   "precision": "fp32",
+   "bytes": 22322684,
+   "sha256": "3f585d4a8d6c5903cac2d9db9ff905bddc0880955f43578d7a92a5173eff8cb9"
+  },
+  {
+   "url": "https://huggingface.co/sensein/allineate/resolve/13fc406c7c03fd7ae858fa3cbc3f21db0a8b701f/unet3d-inlog/unet3d.fp16.onnx",
+   "precision": "fp16",
+   "bytes": 11249288,
+   "sha256": "7b6269319f97adef11009eacbebb23709c3f05f86cb9bf7ab8efa5e6c6a453c1"
+  }
+ ],
+ "mode": "swiftshader",
+ "options": {
+  "eps": [
+   "auto"
+  ],
+  "precisions": [
+   "fp32",
+   "fp16"
+  ],
+  "patches": null
+ },
+ "date": "2026-12-20T18:20:20.564Z",
+ "hardware": {
+  "gpu": null,
+  "webgpu": {
+   "vendor": "google",
+   "architecture": "swiftshader",
+   "fallback": true
+  },
+  "cpu": {
+   "model": "Intel(R) Xeon(R) Platinum 8462Y+",
+   "logical_cpus": 128,
+   "available": 8
+  }
+ }
+}

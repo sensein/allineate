@@ -51,6 +51,8 @@ levels, and fits a time budget per view. **Experimental** models failed at least
 | `hier_cells` | experimental | nuclei / somata (YO, NN) | Fails the pyramid-level gate: cell density changes with the voxel size. |
 | `fable_blobs_v2` | experimental | nuclei / somata (YO, NN) | Hand-written flat program. Fails the empty-view and level gates. |
 | `fable_vessels_v2` | experimental | vessels (LEC, CD31) | Hand-written flat program. Fails the empty-view gate. |
+| `unet3d_tissue` | experimental | tissue (all 15 stains) | 3-D U-Net trained on rule-made labels, run with ONNX Runtime Web. A draft: it agrees with rule-made labels, not with human truth. Gates not run. Weights from Hugging Face, hash-checked. |
+| `unet3d_nuclei` | experimental | nuclei (YO, NN) | Same network, nuclei head. A draft that agrees with rule-made labels; valid only for YO / NN at in-plane voxels of 5.25 um or less. Gates not run. |
 
 Read "stable" narrowly:
 

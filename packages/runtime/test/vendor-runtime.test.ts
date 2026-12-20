@@ -7,8 +7,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ORT, PYODIDE, RUNTIMES, runtimeDir, runtimeUrl, sri, type Lock, type Runtime } from '@legacy/vendor/runtime.js';
-import { checkLock, readme, SOURCES, verify, vendorRuntimes } from '../../../scripts/vendor_runtime.mjs';
+import { ORT, ORT_ONNX, PYODIDE, RUNTIMES, runtimeDir, runtimeUrl, sri, type Lock, type Runtime } from '@legacy/vendor/runtime.js';
+import { checkLock, checkSite, readme, SOURCES, verify, vendorRuntimes } from '../../../scripts/vendor_runtime.mjs';
+import { ORT_FILES, ORT_PIN, ortBase } from '../src/backends/ort.js';
 
 const hex = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 const bytes = (s: string) => new Uint8Array(Buffer.from(s));
@@ -16,7 +17,7 @@ const read = (p: string) => fs.readFileSync(new URL('../../../' + p, import.meta
 
 describe('the pins in demo/vendor/runtime.js', () => {
   it('give a size and a SHA-256 for every file, under a versioned directory', () => {
-    expect(RUNTIMES).toEqual([PYODIDE, ORT]);
+    expect(RUNTIMES).toEqual([PYODIDE, ORT, ORT_ONNX]);
     for (const rt of RUNTIMES) {
       expect(rt.version).toMatch(/^\d+\.\d+\.\d+$/);
       expect(runtimeDir(rt)).toBe(`vendor/${rt.name}/${rt.version}/`);
@@ -35,6 +36,21 @@ describe('the pins in demo/vendor/runtime.js', () => {
       'ort-wasm-simd-threaded.asyncify.mjs',
       'ort-wasm-simd-threaded.asyncify.wasm',
     ]);
+    expect(Object.keys(ORT_ONNX.files)).toEqual(['ort.webgpu.bundle.min.mjs', 'ort-wasm-simd-threaded.asyncify.wasm']);
+  });
+
+  it('serve both onnxruntime-web consumers, each version under its own directory (issue #135)', () => {
+    // the reference models (demo/nd/nd-seg.js) on 1.29.0, the exported networks (backends/ort.ts) on 1.31.1
+    expect([ORT.version, ORT_ONNX.version]).toEqual(['1.29.0', '1.31.1']);
+    expect(ORT.name).toBe(ORT_ONNX.name);
+    expect(runtimeDir(ORT)).not.toBe(runtimeDir(ORT_ONNX));
+    expect(SOURCES[ORT_ONNX.name]?.(ORT_ONNX.version)).toBe('https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/');
+    // the runtime loads exactly the pinned pair from that directory
+    expect(ORT_PIN.version).toBe(ORT_ONNX.version);
+    expect(Object.values(ORT_FILES).sort()).toEqual(Object.keys(ORT_ONNX.files).sort());
+    for (const f of Object.values(ORT_PIN.files)) expect([f.bytes, f.sha256]).toEqual(ORT_ONNX.files[f.name]);
+    expect(ortBase('https://site.test/app/')).toBe('https://site.test/app/vendor/onnxruntime-web/1.31.1/');
+    expect(read('demo/nd/nd-seg.js')).toMatch(/^import \{ ORT, runtimeUrl \} from '\.\.\/vendor\/runtime\.js';/m);
   });
 
   it('match the digests the security review recorded from the CDN (REVIEW.md M4)', () => {
@@ -56,7 +72,7 @@ describe('the pins in demo/vendor/runtime.js', () => {
   });
 
   it('name a license text for each runtime, committed in demo/vendor/ (the npm packages ship none)', () => {
-    expect(RUNTIMES.map((rt) => rt.licenseFile)).toEqual(['LICENSE-pyodide', 'LICENSE-onnxruntime-web']);
+    expect(RUNTIMES.map((rt) => rt.licenseFile)).toEqual(['LICENSE-pyodide', 'LICENSE-onnxruntime-web', 'LICENSE-onnxruntime-web-1.31.1']);
     const pyodide = read('demo/vendor/LICENSE-pyodide');
     expect(pyodide).toContain('Pyodide 314.0.8');
     expect(pyodide).toContain('Mozilla Public License Version 2.0');
@@ -64,6 +80,12 @@ describe('the pins in demo/vendor/runtime.js', () => {
     const ortLicense = read('demo/vendor/LICENSE-onnxruntime-web');
     expect(ortLicense).toContain('onnxruntime-web 1.29.0');
     expect(ortLicense).toMatch(/MIT License\n\nCopyright \(c\) Microsoft Corporation\n\nPermission is hereby granted, free of charge/);
+    const ortOnnx = read('demo/vendor/LICENSE-onnxruntime-web-1.31.1');
+    expect(ortOnnx).toContain('onnxruntime-web 1.31.1');
+    expect(ortOnnx).toContain('https://github.com/microsoft/onnxruntime/blob/v1.31.1/LICENSE');
+    // the same MIT text at both release tags
+    const mit = (t: string) => t.slice(t.indexOf('MIT License\n'));
+    expect(mit(ortOnnx)).toBe(mit(ortLicense));
   });
 
   it('give Subresource Integrity values the browser accepts (sha256-<base64>)', () => {
@@ -273,6 +295,53 @@ describe('vendorRuntimes (scripts/vendor_runtime.mjs)', () => {
     expect(f.mock.calls.map(([u]) => u)).toEqual(['https://cdn.test/rt/a.wasm']);
     expect(logs.join('\n')).toMatch(/rt a\.wasm: SHA-256 .* refused \(cached copy deleted; downloading again\)/);
     expect(new Uint8Array(fs.readFileSync(cached))).toEqual(W);
+  });
+
+  it('writes two versions of one runtime side by side (separate pins, license and README); checkSite checks the site (#135)', async () => {
+    const B = bytes('export const b = 2;\n');
+    const v1: Runtime = { ...plain, files: { 'a.mjs': pin(A), 'a.wasm': pin(W) } };
+    const v2: Runtime = { ...plain, version: '2.0.0', licenseFile: 'LICENSE-rt-2', files: { 'b.mjs': pin(B), 'a.wasm': pin(W) } };
+    fs.writeFileSync(path.join(licenseDir, 'LICENSE-rt-2'), 'the license of rt 2\n');
+    const both = { rt: (v: string) => `https://cdn.test/rt@${v}/` };
+    const f = vi.fn(async (url: string) => {
+      const m = {
+        'https://cdn.test/rt@1.0.0/a.mjs': A,
+        'https://cdn.test/rt@1.0.0/a.wasm': W,
+        'https://cdn.test/rt@2.0.0/b.mjs': B,
+        'https://cdn.test/rt@2.0.0/a.wasm': W,
+      }[url];
+      return m ? new Response(new Uint8Array(m)) : new Response('not found', { status: 404 });
+    });
+    const files = await vendorRuntimes(site, {
+      cacheDir,
+      fetchImpl: f,
+      runtimes: [v1, v2],
+      sources: both,
+      log: () => {},
+      retryMs: 1,
+      licenseDir,
+    });
+    expect(files.map((x) => x.path)).toEqual([
+      'vendor/rt/1.0.0/a.mjs',
+      'vendor/rt/1.0.0/a.wasm',
+      'vendor/rt/1.0.0/README.txt',
+      'vendor/rt/2.0.0/b.mjs',
+      'vendor/rt/2.0.0/a.wasm',
+      'vendor/rt/2.0.0/LICENSE',
+      'vendor/rt/2.0.0/README.txt',
+    ]);
+    expect(fs.readFileSync(path.join(site, 'vendor/rt/2.0.0/README.txt'), 'utf8')).toContain('rt 2.0.0, served by this site');
+    expect(checkSite(site, { runtimes: [v1, v2] })).toEqual([]);
+    // the real pins: an empty directory serves none of them
+    expect(checkSite(tmp)).toEqual(expect.arrayContaining(['vendor/onnxruntime-web/1.31.1/ort.webgpu.bundle.min.mjs: missing']));
+    fs.writeFileSync(path.join(site, 'vendor/rt/2.0.0/b.mjs'), flip(B));
+    fs.rmSync(path.join(site, 'vendor/rt/1.0.0/a.wasm'));
+    fs.rmSync(path.join(site, 'vendor/rt/2.0.0/LICENSE'));
+    const problems = checkSite(site, { runtimes: [v1, v2] });
+    expect(problems).toHaveLength(3);
+    expect(problems[0]).toBe('vendor/rt/1.0.0/a.wasm: missing');
+    expect(problems[1]).toMatch(/^vendor\/rt\/2\.0\.0\/b\.mjs: SHA-256 [0-9a-f]{64} where [0-9a-f]{64} is pinned: refused$/);
+    expect(problems[2]).toBe('vendor/rt/2.0.0/LICENSE: missing');
   });
 
   it('refuses a release lock file that is not the pinned one, or that disagrees with the lock the page uses', async () => {

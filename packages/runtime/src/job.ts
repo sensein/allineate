@@ -4,6 +4,8 @@
 // the model, so a fresh run and a regeneration from a link go through the same code. Which backend runs a model, and what
 // its output means, comes from the model registry (demo/models/registry.json), not from per-model branches.
 import { canonicalJson } from './cache.js';
+import type { OnnxFile, OnnxSpec } from './onnx.js';
+import { rawSpec, type RawSpec } from './raw.js';
 import type { SyntheticSpec } from './synthetic.js';
 import type { Box } from './plan.js';
 
@@ -20,6 +22,8 @@ export interface JobSource {
   seams?: boolean;
   /** a synthetic pyramid instead of DANDI data (benchmarks, tests) */
   synthetic?: SyntheticSpec;
+  /** a raw float32 volume served by the site (fixed inputs of parity tests and benchmarks; same origin only) */
+  raw?: RawSpec;
 }
 
 /** Tiling stored with a new run, so a link regenerates on the same tiles on any device that can hold them. */
@@ -64,6 +68,9 @@ export interface JobDescription {
   components?: string[];
   /** a new run (not a regeneration from a link): backends may choose a tiling (TileSpec) that the link then stores */
   fresh?: boolean;
+  /** exported networks (backend 'onnx'): the registry entry's onnx block and weight files */
+  onnx?: OnnxSpec;
+  files?: OnnxFile[];
 }
 
 /** The registry fields dispatch reads (a subset of @hwseg/models ModelEntry). */
@@ -93,14 +100,16 @@ const box4 = (v: unknown, what: string): Box => {
 };
 const source = (v: unknown): JobSource | null => {
   if (!v || typeof v !== 'object') return null;
-  const s = v as { ids?: unknown; virtual?: unknown; seams?: unknown; synthetic?: unknown };
+  const s = v as { ids?: unknown; virtual?: unknown; seams?: unknown; synthetic?: unknown; raw?: unknown };
   if (!Array.isArray(s.ids) || !s.ids.every((x) => typeof x === 'string')) return null;
   const syn = s.synthetic as SyntheticSpec | undefined;
+  const raw = rawSpec(s.raw);
   return {
     ids: s.ids as string[],
     ...(s.virtual ? { virtual: true } : {}),
     ...(s.seams ? { seams: true } : {}),
     ...(syn && Array.isArray(syn.shape) && Array.isArray(syn.sp) ? { synthetic: syn } : {}),
+    ...(raw ? { raw } : {}),
   };
 };
 const tileSpec = (v: unknown): TileSpec | null => {
@@ -191,8 +200,13 @@ export function resolveJob(P: SegParams, reg: RegistryLike, o: { fresh?: boolean
   const job = describeJob(P);
   job.backend = backendOf(job, reg);
   job.output = outputOf(job, reg);
-  const comps = reg.models.find((m) => m.id === job.model)?.components;
+  const entry = reg.models.find((m) => m.id === job.model);
+  const comps = entry?.components;
   if (comps) job.components = comps.filter((c) => c !== 'exposure');
+  if (entry && job.backend === 'onnx') {
+    job.onnx = entry.onnx as OnnxSpec;
+    job.files = entry.files as OnnxFile[];
+  }
   if (o.fresh) job.fresh = true;
   return job;
 }

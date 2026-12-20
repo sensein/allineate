@@ -143,6 +143,8 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Assemble the site
         run: bash scripts/assemble_pages.sh "$RUNNER_TEMP/site"
+      - name: The site holds exactly the pinned runtimes (Pyodide; onnxruntime-web 1.29.0 and 1.31.1, each JS/WASM pair with its license)
+        run: node scripts/vendor_runtime.mjs --check "$RUNNER_TEMP/site"
       # data only: built sites the previews job collected and checked; nothing in them runs here
       - name: The live pull request previews (main only, from the previews job)
         if: needs.previews.outputs.ok == 'true'

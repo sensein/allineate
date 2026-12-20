@@ -99,7 +99,9 @@ def card(m, rep):
     if m.get("components"):
         L.append(f"| components | {', '.join(m['components'])} |")
     for f in m["files"]:
-        L.append(f"| file | `{f.get('path') or f.get('url')}` sha256 `{f['sha256'][:16]}...`{' (' + str(f['bytes']) + ' bytes, fetched at run time)' if f.get('bytes') else ''} |")
+        where = f"`{f.get('path') or f.get('url')}`" + (f" ({f['precision']})" if f.get("precision") else "") if f.get("path") or f.get("url") else \
+            f"`{f['name']}` ({f.get('precision', 'fp32')}; not hosted: from the configured weights location)"
+        L.append(f"| file | {where} sha256 `{f['sha256'][:16]}...`{' (' + str(f['bytes']) + ' bytes, fetched at run time)' if f.get('bytes') else ''} |")
     L += ["", "## Limits", ""] + [f"- {x}" for x in m["limits"] or ["none recorded"]]
     if m.get("menu"):
         L += ["", "## Menu note", "", m["menu"]["note"]]

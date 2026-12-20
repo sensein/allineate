@@ -25,3 +25,5 @@
 !tsconfig.json
 !package.json
 !.prettierrc.json
+# generated reference data (minified JSON)
+packages/*/test/fixtures/*.json

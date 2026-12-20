@@ -59,11 +59,21 @@ const py = (page, code) => page.evaluate((c) => window.__hwNg.runPython(c), code
   }, TINY_MODEL);
   check('a tiny onnxruntime-web session runs on WebAssembly and gives the expected output',
     sess.ok && JSON.stringify(sess.y) === '[1,0,3,5]', JSON.stringify(sess));
-  const lic = await page.evaluate(async () => Promise.all(['pyodide/314.0.8', 'onnxruntime-web/1.29.0'].map(async (d) => {
+  const lic = await page.evaluate(async () => Promise.all(['pyodide/314.0.8', 'onnxruntime-web/1.29.0', 'onnxruntime-web/1.31.1'].map(async (d) => {
     const r = await fetch('/vendor/' + d + '/LICENSE'); return { d, status: r.status, text: (await r.text()).slice(0, 4000) }; })));
   check('each runtime\'s license is served next to its files (vendor/<name>/<version>/LICENSE)',
     lic[0].status === 200 && /Mozilla Public License Version 2\.0/.test(lic[0].text)
-    && lic[1].status === 200 && /MIT License\s+Copyright \(c\) Microsoft Corporation/.test(lic[1].text), lic.map((l) => `${l.d} ${l.status}`).join(', '));
+    && lic.slice(1).every((l) => l.status === 200 && /MIT License\s+Copyright \(c\) Microsoft Corporation/.test(l.text) && l.text.includes(l.d.replace('/', ' '))),
+    lic.map((l) => `${l.d} ${l.status}`).join(', '));
+  // the exported networks' build (issue #135), next to the reference models' one: its pinned pair, as the runtime loads it
+  const unet = await page.evaluate(async () => {
+    const { ORT_ONNX } = await import('/vendor/runtime.js'), base = '/vendor/onnxruntime-web/' + ORT_ONNX.version + '/';
+    return Promise.all(Object.entries(ORT_ONNX.files).map(async ([name, [bytes, sha]]) => {
+      const b = new Uint8Array(await (await fetch(base + name)).arrayBuffer());
+      const h = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', b)), (x) => x.toString(16).padStart(2, '0')).join('');
+      return { name, ok: b.length === bytes && h === sha }; }));
+  });
+  check('onnxruntime-web 1.31.1 (exported networks) is served next to 1.29.0 with its pinned JS/WASM pair', unet.length === 2 && unet.every((u) => u.ok), JSON.stringify(unet));
   const fz = await page.evaluate(async () => { const { Zarr } = await import('/zarr.js'); const a = await (await fetch('/assets.json')).json(), z = new Zarr(a[0].zarr); await z.init(); const L = z.levels[z.top], v = await z.crop(z.top, 0, 1, 0, Math.min(64, L.shape[1]), 0, Math.min(64, L.shape[2])); let s = 0; for (const x of v) s += x; return { n: v.length, s }; });
   check('zarr chunks decode with the bundled fzstd', fz.n > 0 && fz.s > 0, JSON.stringify(fz));
   const hosts = [...new Set(requests.map((u) => new URL(u).host))], foreign = hosts.filter((h) => h !== `localhost:${PORT}` && !DATA_HOSTS.includes(h));

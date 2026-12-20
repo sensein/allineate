@@ -13,7 +13,15 @@ interface WorkerScope {
   postMessage(msg: WorkerReply, transfer?: Transferable[]): void;
 }
 const scope = globalThis as unknown as WorkerScope;
-const host = new LocalBackends(new URL('models/', import.meta.url).href, 'worker');
+// exported networks (backend 'onnx'): the page passes where weights and ONNX Runtime come from in the worker's URL (runtime.ts)
+const q = new URL(import.meta.url).searchParams;
+const rel = (v: string | null) => (v ? new URL(v, import.meta.url).href : undefined);
+const host = new LocalBackends(new URL('models/', import.meta.url).href, 'worker', {
+  weightsBase: rel(q.get('weights')),
+  ortBase: rel(q.get('ortbase')),
+  ep: q.get('ortep'),
+  ...(q.get('threads') ? { threads: Math.max(1, Number(q.get('threads')) || 1) } : {}),
+});
 const running = new Map<number, AbortController>();
 
 const reply = (msg: WorkerReply, transfer: Transferable[] = []) => scope.postMessage(msg, transfer);

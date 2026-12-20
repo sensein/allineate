@@ -34,7 +34,8 @@ def bundled():
         out[name] = pkg[name]
     rt = (DEMO / "vendor/runtime.js").read_text()
     for name, version in re.findall(r"\bname:\s*'([^']+)',\s*\n\s*version:\s*'([^']+)'", rt):
-        out[name] = version
+        # a second pinned version of the same package (onnxruntime-web for the exported U-Nets, #15) is its own entry
+        out[name if out.get(name, version) == version else f"{name}@{version}"] = version
     for name, version in re.findall(r"'([a-z0-9_]+)-([0-9][^-]*)-cp\d+-cp\d+-[^']+\.whl'\s*:", rt):
         out[name] = version
     commit = re.search(r'NG_COMMIT="\$\{NG_COMMIT:-([0-9a-f]{40})\}"', (ROOT / "scripts/build_neuroglancer.sh").read_text()).group(1)

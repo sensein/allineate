@@ -3,7 +3,7 @@
 // runner with the shared tile cache and memory guards, and schedules jobs in lanes (scheduler.ts). A fresh run from the
 // view and a regeneration from a shared link call the same `run`.
 import type { Backend, TileOutput } from './backend.js';
-import { LocalBackends, type DeviceInfo } from './backends/local.js';
+import { LocalBackends, type DeviceInfo, type OnnxOptions } from './backends/local.js';
 import { ByteLru } from './cache.js';
 import { raceCancel } from './cancel.js';
 import { DEFAULT_GRACE_MS, DEFAULT_START_TIMEOUT_MS, WorkerClient, type GraceMs, type WorkerLike } from './client.js';
@@ -30,6 +30,8 @@ export interface RuntimeOptions {
    * each replacement, after which the requests waiting on it fail
    */
   initTimeoutMs?: number;
+  /** exported networks: weights location, ONNX Runtime location, execution provider, threads (passed to the worker in its URL) */
+  onnx?: OnnxOptions;
   onEvent?: (e: SchedulerEvent) => void;
 }
 
@@ -40,6 +42,21 @@ export interface RunJobOptions {
   /** a new run from the view (the backend may pick a tiling that the link then stores) */
   fresh?: boolean;
   center?: readonly [number, number];
+  /** feather backends: return the blended float outputs too (JobResult.float) */
+  keepFloat?: boolean;
+}
+
+/** The worker URL with the ONNX options as query parameters (relative locations are made absolute against the page). */
+export function withOnnx(workerUrl: string | URL, o: OnnxOptions | undefined): string | URL {
+  if (!o) return workerUrl;
+  const page = (globalThis as { location?: { href: string } }).location?.href;
+  const u = new URL(String(workerUrl), page);
+  const abs = (v: string) => new URL(v, page).href;
+  if (o.weightsBase) u.searchParams.set('weights', abs(o.weightsBase));
+  if (o.ortBase) u.searchParams.set('ortbase', abs(o.ortBase));
+  if (o.ep) u.searchParams.set('ortep', o.ep);
+  if (o.threads) u.searchParams.set('threads', String(o.threads));
+  return u.href;
 }
 
 export class SegRuntime {
@@ -65,7 +82,7 @@ export class SegRuntime {
   private async start(): Promise<DeviceInfo> {
     const pageGpu = !!(globalThis.navigator as { gpu?: unknown } | undefined)?.gpu;
     if (this.o.workerUrl && typeof Worker !== 'undefined') {
-      const url = this.o.workerUrl;
+      const url = withOnnx(this.o.workerUrl, this.o.onnx);
       // the same start budget bounds the first worker and every replacement (client.ts): a worker that does not start in time
       // fails what waits on it
       const client = new WorkerClient(
@@ -84,7 +101,7 @@ export class SegRuntime {
       }
       client.dispose();
     }
-    this.local = new LocalBackends(this.o.modelsBase, 'page');
+    this.local = new LocalBackends(this.o.modelsBase, 'page', this.o.onnx ?? {});
     return (this.device = await this.local.init());
   }
 

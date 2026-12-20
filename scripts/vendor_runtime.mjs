@@ -4,6 +4,8 @@
 // site, and nothing is written unless every file passed. scripts/assemble_pages.sh runs this.
 //   node scripts/vendor_runtime.mjs <site>          download (or reuse from the cache), check, write
 //   node scripts/vendor_runtime.mjs --sums <dir>    print the size and SHA-256 of each file in <dir> (to write new pins)
+//   node scripts/vendor_runtime.mjs --check <site>  check an assembled site or unpacked Pages artifact: every pinned file of
+//                                                   every runtime present with its pinned size and SHA-256 (exit 1 if not)
 // Downloads are kept in $VENDOR_CACHE (default build/vendor-cache) and checked again each time they are used. Each runtime's
 // license text (committed in demo/vendor/, as the npm packages ship none) is written next to its files as LICENSE.
 import { Buffer } from 'node:buffer';
@@ -146,6 +148,33 @@ export async function vendorRuntimes(
   return out.map(([rel, buf]) => ({ path: rel, bytes: buf.length }));
 }
 
+/**
+ * Check an assembled site (or an unpacked Pages artifact): every pinned file of every runtime is under
+ * <site>/vendor/<name>/<version>/ with its pinned size and SHA-256, next to its LICENSE (when it has a license file) and
+ * README.txt. Returns the problems found (empty when the site serves exactly the pinned runtimes).
+ */
+export function checkSite(site, { runtimes = RUNTIMES } = {}) {
+  const problems = [];
+  for (const rt of runtimes) {
+    const dir = path.join(site, runtimeDir(rt));
+    for (const [name, pin] of Object.entries(rt.files)) {
+      const f = path.join(dir, name);
+      if (!fs.existsSync(f)) {
+        problems.push(`${runtimeDir(rt)}${name}: missing`);
+        continue;
+      }
+      try {
+        verify(`${runtimeDir(rt)}${name}`, fs.readFileSync(f), pin);
+      } catch (e) {
+        problems.push(e.message);
+      }
+    }
+    for (const extra of [...(rt.licenseFile ? ['LICENSE'] : []), 'README.txt'])
+      if (!fs.existsSync(path.join(dir, extra))) problems.push(`${runtimeDir(rt)}${extra}: missing`);
+  }
+  return problems;
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   if (args[0] === '--sums') {
@@ -153,6 +182,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       const buf = fs.readFileSync(path.join(args[1], name));
       console.log(`'${name}': [${buf.length}, '${sha256(buf)}'],`);
     }
+  } else if (args[0] === '--check' && args.length === 2) {
+    const problems = checkSite(args[1]);
+    for (const p of problems) console.error(`vendor_runtime --check: ${p}`);
+    if (problems.length) process.exit(1);
+    console.log(`vendor_runtime --check: ${RUNTIMES.map((rt) => runtimeDir(rt)).join(', ')} hold exactly the pinned files`);
   } else if (args.length === 1) {
     const cacheDir = process.env.VENDOR_CACHE || path.join(ROOT, 'build', 'vendor-cache');
     try {
@@ -164,7 +198,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       process.exit(1);
     }
   } else {
-    console.error('usage: node scripts/vendor_runtime.mjs <site> | --sums <dir>');
+    console.error('usage: node scripts/vendor_runtime.mjs <site> | --check <site> | --sums <dir>');
     process.exit(2);
   }
 }

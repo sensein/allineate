@@ -17,15 +17,17 @@
 //   box-aligned tiles (PARTS=replay: its own hier_vessels run on a small view, REPLAY_VIEW, so that the run and both
 //   regenerations take few tiles; only when COVER includes hier_vessels, which CI's runner leaves out for time).
 // - everything runs under the site's own Content Security Policy (#71): no violation in a page or in the runtime's worker.
-// Env: SITE=<assembled tree>, SHOT_DIR, PORT, GPU=hw (hardware WebGPU; default SwiftShader), PARTS=registry,cancel,continuous,coverage,replay,kinds,
+// Env: SITE=<assembled tree>, SHOT_DIR, PORT, GPU=hw (hardware WebGPU; default SwiftShader), PARTS=registry,cancel,continuous,coverage,replay,kinds(,onnx),
 // COVER=<model>@<um per px>,... (default hier_regions@24,hier_vessels@1.2), DEPTH (planes of the coverage runs, default 1: SwiftShader
-// is slow), CANCEL_MS (default 500), REPLAY_VIEW=<width>x<height> (default 480x320).
+// is slow), CANCEL_MS (default 500), REPLAY_VIEW=<width>x<height> (default 480x320), WEIGHTS (PARTS=onnx: a directory with the
+// registry's Hugging Face files, answered locally by scripts/weights_route.mjs; without it they are downloaded from the Hub).
 import { chromium } from 'playwright';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
 import { ngState } from '../ng-state.js';
 import { watchCsp } from './csp_watch.mjs';
+import { routeWeights } from '../../scripts/weights_route.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8451);
 const PARTS = (process.env.PARTS || 'registry,cancel,continuous,coverage,replay,kinds').split(','), CANCEL_MS = +(process.env.CANCEL_MS || 500);
@@ -54,6 +56,7 @@ const args = ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulka
 const browser = await chromium.launch({ headless: true, args });
 const csp = watchCsp(browser);                                            // the site runs under its own policy (issue #71)
 const ctx = await browser.newContext({ viewport: { width: 1100, height: 700 } });
+if (PARTS.includes('onnx')) await routeWeights(ctx, process.env.WEIGHTS);
 let fails = 0;
 const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -330,6 +333,30 @@ if (PARTS.includes('kinds')) {
     check(`${k.model} at ${k.p} um/px runs through the registry dispatch and shows its result (${el()})`, !!(s.last && k.ok(s)),
       `${s.status} | tiles ${s.last && s.last.tiles}, ${s.last && s.last.seconds && s.last.seconds.toFixed(1)} s`);
     check(`${k.model}: no page errors`, t.errs.length === 0, t.errs.slice(0, 3).join(' ; '));
+    await t.page.close();
+  }
+}
+
+// ---- 5. exported networks (backend 'onnx', issue #15) through the hook, with their weights from the registry's Hugging Face
+// URLs or WEIGHTS (PARTS=onnx; not in CI's default PARTS), on WebGPU or WASM as the backend chooses
+if (PARTS.includes('onnx')) {
+  const NETS = [
+    { model: 'unet3d_tissue', p: 4, ok: (s) => /^segmentation: tissue mask/.test(s.status) && s.last.covers },
+    { model: 'unet3d_nuclei', p: 1, ok: (s) => /^segmentation: \d+ nuclei/.test(s.status) && s.last.covers },
+  ];
+  for (const k of NETS) {
+    const t = await open(0.5, 0.5, k.p, 'onnx ' + k.model);
+    await H(t, (m) => window.__hwNg.runModel(m), k.model);
+    await waitIdle(t, 1800000);
+    const s = await status(t), o = (s.last && s.last.onnx) || {};
+    check(`${k.model} at ${k.p} um/px runs in the worker on ONNX Runtime Web (${o.ep}, ${o.precision}) and covers the view (${el()})`,
+      !!(s.last && k.ok(s) && o.ep && o.weights && /^[0-9a-f]{64}$/.test(o.weights.sha256)),
+      `${s.status} | tiles ${s.last && s.last.tiles}/${s.last && s.last.nTiles}, level ${s.last && s.last.level}, norm ${JSON.stringify(o.norm)}, ${o.epReason}`);
+    check(`${k.model}: no page errors`, t.errs.length === 0, t.errs.slice(0, 3).join(' ; '));
+    const layers = await hwLayers(t);
+    check(`${k.model}: result layer written`, layers.some((n) => n.includes(k.model)), JSON.stringify(layers));
+    await sleep(5000);                                                            // the result's chunks load after the run: let them
+    await t.page.screenshot({ path: path.join(OUT, `runtime_onnx_${k.model}.png`) });
     await t.page.close();
   }
 }
