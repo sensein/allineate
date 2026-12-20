@@ -4,8 +4,9 @@
    with rule-made pseudo-labels, is consistency. Every report here carries a ``kind``: ``accuracy`` or
    ``consistency_not_accuracy``, chosen by the caller from the truth source (``truth_kind``).
 2. **Imbalance-aware metrics**: prevalence, balanced accuracy, macro-F1, per-class precision / recall / F1, PR-AUC with
-   its prevalence floor and lift, accuracy next to the majority-class floor, MCC; positives per class, with summary
-   numbers withheld below ``MIN_POSITIVES`` positives per class (as in ``accuracy``).
+   its prevalence floor and lift, accuracy next to the majority-class floor, MCC; positives per class. When any
+   class has fewer than ``MIN_POSITIVES`` (30) positives, 0 included, the summary scores and their intervals are
+   withheld (None) and only per-class numbers and counts are reported (as in ``accuracy``).
 3. **Group splits by donor; resample at small N**: ``repeated_group_folds`` (repeated group-wise k-fold),
    ``resampled_cv`` and cluster-bootstrap intervals (``stats.bootstrap_metric``) over donors, falling back to
    acquisitions when there are fewer than ``min_groups`` donors (and saying so), never to views or voxels.
@@ -26,6 +27,7 @@ import numpy as np
 from ..train import dense_eval as DE
 from ..train import metrics as M
 from . import stats as ST
+from .accuracy import SUMMARY_KEYS
 
 MIN_POSITIVES = 30
 TRUTH_KINDS = {"synthetic": "accuracy", "public": "accuracy", "human": "accuracy", "consensus": "accuracy",
@@ -180,16 +182,24 @@ def classification(y_true, y_pred, proba=None, names=None, groups=None, unit=Non
                    min_positives=MIN_POSITIVES, n_boot=1000, seed=0) -> dict:
     """Imbalance-aware multiclass report (``hwseg.train.metrics.classification_report``) plus positives per class,
     the minimum-positives rule, and cluster-bootstrap intervals over ``groups`` for balanced accuracy, macro-F1, MCC
-    and macro PR-AUC. ``source`` names the truth and sets ``kind`` (rule 1)."""
+    and macro PR-AUC. ``source`` names the truth and sets ``kind`` (rule 1).
+
+    Minimum positives (rule 2): when any class has fewer than ``min_positives`` positives (0 included), the summary
+    scores (``accuracy.SUMMARY_KEYS``) are set to None and no intervals are computed; prevalence, per-class numbers,
+    the confusion matrix and the positives stay."""
     y_true, y_pred = np.asarray(y_true, int), np.asarray(y_pred, int)
     rep = M.classification_report(y_true, y_pred, proba, names)
     pos = {nm: rep["per_class"][nm]["support"] for nm in rep["classes"]}
-    thin = sorted(nm for nm, n in pos.items() if 0 < n < min_positives)
+    thin = sorted(nm for nm, n in pos.items() if n < min_positives)
     out = dict(kind=truth_kind(source), truth_source=source, positives=pos, min_positives=min_positives,
-               thin_classes=thin, report=rep)
+               thin_classes=thin, summary_withheld=None, report=rep, ci95=None)
     if thin:
-        out["summary_withheld"] = (f"{len(thin)} class(es) with 1-{min_positives - 1} positives: read per-class "
-                                   "numbers, not the summary scores")
+        out["summary_withheld"] = (f"{len(thin)} class(es) with fewer than {min_positives} positives: summary scores "
+                                   "and intervals withheld; read per-class numbers")
+        for k in SUMMARY_KEYS:
+            if k in rep:
+                rep[k] = None
+        return out
     if groups is not None:
         def fn(idx):
             r = M.classification_report(y_true[idx], y_pred[idx], None if proba is None else np.asarray(proba)[idx],
@@ -202,22 +212,41 @@ def classification(y_true, y_pred, proba=None, names=None, groups=None, unit=Non
     return out
 
 
-def binary_from_counts(counts, hists=None, groups=None, unit=None, source="program", n_boot=1000, seed=0) -> dict:
+BINARY_SUMMARY_KEYS = ("dice", "iou", "precision", "recall", "specificity", "balanced_accuracy", "mcc", "pr_auc",
+                       "pr_auc_lift")
+
+
+def binary_from_counts(counts, hists=None, groups=None, unit=None, source="program", min_positives=MIN_POSITIVES,
+                       n_boot=1000, seed=0) -> dict:
     """Imbalance-aware binary voxel report from per-view counts (tp, fp, fn, tn) and, optionally, per-view (2, BINS)
     probability histograms (``dense_eval._counts`` / ``_hist``): prevalence, Dice, IoU, balanced accuracy, MCC,
     PR-AUC with floor and lift, and cluster-bootstrap intervals over ``groups`` (views of one donor or acquisition
-    resampled together)."""
+    resampled together).
+
+    Minimum positives (rule 2): positives are the views with any target-positive voxel (as for regions in
+    ``accuracy``). With fewer than ``min_positives`` of them, the summary scores (``BINARY_SUMMARY_KEYS``) are None
+    and no intervals are computed; the summed counts, voxel numbers and prevalences stay."""
     c = np.asarray(counts, np.int64).reshape(-1, 4)
-    out = dict(kind=truth_kind(source), truth_source=source, n_views=int(len(c)))
+    n_pos = int(((c[:, 0] + c[:, 2]) > 0).sum())
+    out = dict(kind=truth_kind(source), truth_source=source, n_views=int(len(c)), positive_views=n_pos,
+               min_positives=min_positives, summary_withheld=None, ci95=None)
     if not len(c):
         return out
     out.update(DE.binary_report(*c.sum(0)))
+    out["counts"] = dict(zip(("tp", "fp", "fn", "tn"), (int(v) for v in c.sum(0))))
     h = None if hists is None else np.asarray(hists, np.int64)
     if h is not None:
         ap = float(DE.pr_auc(h.sum(0)))
         floor = out["prevalence_target"]
         out.update(pr_auc=None if math.isnan(ap) else ap, pr_auc_floor=floor,
                    pr_auc_lift=(ap / floor if floor and not math.isnan(ap) else None))
+    if n_pos < min_positives:
+        out["summary_withheld"] = (f"{n_pos} view(s) with positives, fewer than {min_positives}: summary scores and "
+                                   "intervals withheld; read the counts")
+        for k in BINARY_SUMMARY_KEYS:
+            if k in out:
+                out[k] = None
+        return out
     if groups is not None:
         def fn(idx):
             r = DE.binary_report(*c[idx].sum(0))

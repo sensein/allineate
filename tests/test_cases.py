@@ -66,6 +66,10 @@ def test_case_parameters(rows):
     kinds = Counter(c["gap_kind"] for c in gaps)
     assert kinds["real"] == len(real) and kinds["planes"] > 0 and kinds["chunk"] > 0 and len(gaps) == len(rows)
     assert all(0 < float(c["gap_fraction"]) < 0.25 for c in gaps if c["gap_kind"] != "real")
+    for c in gaps:
+        if c["gap_kind"] == "planes":
+            miss = sorted(set(range(16)) - {int(k) for k in c["kept_planes"].split(";")})
+            assert 1 <= len(miss) <= 2 and (len(miss) == 1 or miss[1] - miss[0] > 1), c["view_id"]
     st = CS.read_case_manifest("stack2d_gaps")
     assert Counter(c["variant"] for c in st) == {f"s{s}": len(rows) for s in CS.STRIDES}
     for c in st:
@@ -260,18 +264,65 @@ def test_resampled_cv_and_nested_select_pick_the_right_threshold():
 
 
 def test_classification_and_binary_reports():
-    y = np.array([0] * 50 + [1] * 10 + [2] * 40)
+    groups = np.repeat(np.arange(10), 10)
+    y = np.array([0] * 50 + [1] * 10 + [2] * 40)                       # class b: 10 positives, under the minimum
     pred = y.copy()
     pred[:5] = 1
     proba = np.eye(3)[pred]
-    groups = np.repeat(np.arange(10), 10)
     rep = P.classification(y, pred, proba, ["a", "b", "c"], groups, unit="donor", source="human", n_boot=50)
-    assert rep["kind"] == "accuracy" and rep["thin_classes"] == ["b"] and "summary_withheld" in rep
-    assert rep["report"]["prevalence"]["b"] == pytest.approx(0.1) and rep["ci95"]["n_clusters"] == 10
-    counts = [[5, 1, 1, 93], [3, 0, 2, 95], [0, 2, 0, 98]]
-    b = P.binary_from_counts(counts, None, ["x", "y", "z"], unit="acquisition", source="program", n_boot=50)
-    assert b["kind"] == "consistency_not_accuracy" and b["dice"] == pytest.approx(16 / (16 + 3 + 3))
-    assert b["ci95"]["unit"] == "acquisition"
+    assert rep["kind"] == "accuracy" and rep["thin_classes"] == ["b"] and rep["summary_withheld"]
+    for k in ("balanced_accuracy", "macro_f1", "mcc", "accuracy", "macro_pr_auc"):
+        assert rep["report"][k] is None, k
+    assert rep["ci95"] is None and rep["positives"] == {"a": 50, "b": 10, "c": 40}
+    assert rep["report"]["prevalence"]["b"] == pytest.approx(0.1) and rep["report"]["per_class"]["b"]["recall"] == 1.0
+    absent = P.classification(np.r_[np.zeros(50), np.ones(50)].astype(int), np.zeros(100, int), None,
+                              ["a", "b", "c"], min_positives=30)
+    assert absent["thin_classes"] == ["c"] and absent["report"]["mcc"] is None      # a class with 0 positives too
+
+    y = np.array([0] * 40 + [1] * 30 + [2] * 30)                       # every class at the minimum or above
+    pred = y.copy()
+    pred[:4] = 1
+    ok = P.classification(y, pred, np.eye(3)[pred], ["a", "b", "c"], groups, unit="donor", n_boot=50)
+    assert ok["summary_withheld"] is None and ok["thin_classes"] == []
+    assert ok["report"]["balanced_accuracy"] == pytest.approx((36 / 40 + 1 + 1) / 3)
+    assert ok["ci95"]["n_clusters"] == 10 and ok["ci95"]["metrics"]["mcc"]["est"] == pytest.approx(ok["report"]["mcc"])
+
+    few = [[5, 1, 1, 93], [3, 0, 2, 95], [0, 2, 0, 98]]                # 2 views with positives
+    b = P.binary_from_counts(few, None, ["x", "y", "z"], unit="acquisition", source="program", n_boot=50)
+    assert b["kind"] == "consistency_not_accuracy" and b["positive_views"] == 2 and b["summary_withheld"]
+    assert b["dice"] is None and b["mcc"] is None and b["ci95"] is None
+    assert b["counts"] == {"tp": 8, "fp": 3, "fn": 3, "tn": 286} and b["prevalence_target"] == pytest.approx(11 / 300)
+    many = few * 10
+    b = P.binary_from_counts(many, None, [f"g{i % 5}" for i in range(len(many))], unit="acquisition", n_boot=50)
+    assert b["positive_views"] == 20 and b["summary_withheld"] and b["dice"] is None
+    b = P.binary_from_counts(many, None, [f"g{i % 5}" for i in range(len(many))], unit="acquisition",
+                             min_positives=20, n_boot=50)
+    assert b["summary_withheld"] is None and b["dice"] == pytest.approx(16 / 22) and b["ci95"]["unit"] == "acquisition"
+
+
+def test_nested_select_inner_folds_never_see_outer_test_groups():
+    g = np.repeat(np.arange(9), 6)
+    seen = []
+
+    def evaluate(c, tr, te):
+        seen.append((frozenset(g[tr].tolist()), frozenset(g[te].tolist())))
+        return {"score": float(c)}
+
+    res = P.nested_select([0, 1], evaluate, g, P.Objective("score"), outer_k=3, inner_k=3, repeats=2)
+    assert res["status"] == "ok" and len(res["folds"]) == 6
+    calls, i = seen, 0
+    # replay the call order: per outer fold, inner calls (candidates x inner folds) then one held-out call
+    for f in res["folds"]:
+        test = set(int(x) for x in f["test_groups"])
+        inner = []
+        while not (calls[i][1] == frozenset(test)):
+            inner.append(calls[i])
+            i += 1
+        assert inner, "no inner evaluation before the outer one"
+        for tr, te in inner:
+            assert not (tr | te) & test, (f["test_groups"], sorted(tr | te))
+        assert not calls[i][0] & test                                    # the outer fit excludes the outer test groups
+        i += 1
 
 
 def test_cases_bench_loads_each_case(bank, tmp_path, monkeypatch):
@@ -301,6 +352,8 @@ def test_cases_bench_evaluates_a_dense_run(bank, tmp_path, monkeypatch):
     s4 = rep["cases"]["stack2d_gaps"]["splits"]["heldout_slab"]["variants"]["s4"]["tissue"]
     assert set(s4) == {"vs_rule", "vs_full", "infill_vs_rule", "infill_vs_full"}
     assert s4["vs_rule"]["kind"] == "consistency_not_accuracy" and s4["vs_full"]["truth_source"] == "model"
-    assert s4["vs_rule"]["ci95"]["unit"] == "acquisition" and 0 <= s4["vs_full"]["dice"] <= 1
+    for comp in s4.values():                                    # 3 views per split: under the 30-positive minimum
+        assert comp["summary_withheld"] and comp["dice"] is None and comp["ci95"] is None
+        assert sum(comp["counts"].values()) == comp["n_voxels"] > 0
     mid = rep["cases"]["plane2d"]["splits"]["heldout_subject"]["variants"]["mid"]["tissue"]
     assert mid["vs_full"]["n_views"] == rep["cases"]["plane2d"]["splits"]["heldout_subject"]["rows"]

@@ -47,91 +47,57 @@
          "kind": "consistency_not_accuracy",
          "truth_source": "program",
          "n_views": 28,
+         "positive_views": 16,
+         "min_positives": 30,
+         "summary_withheld": "16 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
          "n_voxels": 3411975,
          "prevalence_target": 0.008895141377061672,
          "prevalence_pred": 0.006927073029550334,
-         "dice": 0.4455311660646476,
-         "iou": 0.2866131223337067,
-         "precision": 0.5088216627882378,
-         "recall": 0.3962438220757825,
-         "specificity": 0.9965670350792888,
-         "balanced_accuracy": 0.6964054285775356,
-         "mcc": 0.44468682117753017,
-         "pr_auc": 0.3769516308000544,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 12026,
+          "fp": 11609,
+          "fn": 18324,
+          "tn": 3370016
+         },
+         "pr_auc": null,
          "pr_auc_floor": 0.008895141377061672,
-         "pr_auc_lift": 42.37725009881435,
-         "ci95": {
-          "metrics": {
-           "dice": {
-            "est": 0.4455311660646476,
-            "lo": 0.2948539638386648,
-            "hi": 0.4635000932971202
-           },
-           "balanced_accuracy": {
-            "est": 0.6964054285775356,
-            "lo": 0.6118395620811539,
-            "hi": 0.7072244673379835
-           },
-           "mcc": {
-            "est": 0.44468682117753017,
-            "lo": 0.3095192492349589,
-            "hi": 0.4583245936537867
-           },
-           "pr_auc": {
-            "est": 0.3769516308000544,
-            "lo": 0.18360096949139992,
-            "hi": 0.4096505520958345
-           }
-          },
-          "n_clusters": 2,
-          "n_boot": 500,
-          "unit": "acquisition"
-         }
+         "pr_auc_lift": null
         },
         "vs_full": {
          "kind": "consistency_not_accuracy",
          "truth_source": "model",
          "n_views": 28,
+         "positive_views": 14,
+         "min_positives": 30,
+         "summary_withheld": "14 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
          "n_voxels": 3411975,
          "prevalence_target": 0.010079499410165666,
          "prevalence_pred": 0.006927073029550334,
-         "dice": 0.6551545858752973,
-         "iou": 0.48715977241273256,
-         "precision": 0.804231013327692,
-         "recall": 0.5527027419964525,
-         "specificity": 0.9986300858838744,
-         "balanced_accuracy": 0.7756664139401634,
-         "mcc": 0.6639999383713054,
-         "pr_auc": 0.7363916931647121,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 19008,
+          "fp": 4627,
+          "fn": 15383,
+          "tn": 3372957
+         },
+         "pr_auc": null,
          "pr_auc_floor": 0.010079499410165666,
-         "pr_auc_lift": 73.05835966635657,
-         "ci95": {
-          "metrics": {
-           "dice": {
-            "est": 0.6551545858752973,
-            "lo": 0.6494666335896799,
-            "hi": 0.6555792202981757
-           },
-           "balanced_accuracy": {
-            "est": 0.7756664139401634,
-            "lo": 0.7725214316837655,
-            "hi": 0.8176784443624361
-           },
-           "mcc": {
-            "est": 0.6639999383713054,
-            "lo": 0.649204300204521,
-            "hi": 0.6639999383713054
-           },
-           "pr_auc": {
-            "est": 0.7363916931647121,
-            "lo": 0.6606492254506378,
-            "hi": 0.7479938607301004
-           }
-          },
-          "n_clusters": 2,
-          "n_boot": 500,
-          "unit": "acquisition"
-         }
+         "pr_auc_lift": null
         }
        },
        "tissue": {
@@ -139,19 +105,9 @@
          "kind": "consistency_not_accuracy",
          "truth_source": "program",
          "n_views": 147,
-         "n_voxels": 18157842,
-         "prevalence_target": 0.44073541338227307,
-         "prevalence_pred": 0.5176155294224941,
-         "dice": 0.8755441530182452,
-         "iou": 0.7786380900311611,
-         "precision": 0.8105229816504927,
-         "recall": 0.9519073564715567,
-         "specificity": 0.8246335464229676,
-         "balanced_accuracy": 0.8882704514472621,
-         "mcc": 0.7715457129614678,
-         "pr_auc": 0.9633264511337009,
-         "pr_auc_floor": 0.44073541338227307,
-         "pr_auc_lift": 2.1857250901192207,
+         "positive_views": 108,
+         "min_positives": 30,
+         "summary_withheld": null,
          "ci95": {
           "metrics": {
            "dice": {
@@ -178,25 +134,34 @@
           "n_clusters": 3,
           "n_boot": 500,
           "unit": "acquisition"
-         }
+         },
+         "n_voxels": 18157842,
+         "prevalence_target": 0.44073541338227307,
+         "prevalence_pred": 0.5176155294224941,
+         "dice": 0.8755441530182452,
+         "iou": 0.7786380900311611,
+         "precision": 0.8105229816504927,
+         "recall": 0.9519073564715567,
+         "specificity": 0.8246335464229676,
+         "balanced_accuracy": 0.8882704514472621,
+         "mcc": 0.7715457129614678,
+         "counts": {
+          "tp": 7617928,
+          "fp": 1780853,
+          "fn": 384876,
+          "tn": 8374185
+         },
+         "pr_auc": 0.9633264511337009,
+         "pr_auc_floor": 0.44073541338227307,
+         "pr_auc_lift": 2.1857250901192207
         },
         "vs_full": {
          "kind": "consistency_not_accuracy",
          "truth_source": "model",
          "n_views": 147,
-         "n_voxels": 18157842,
-         "prevalence_target": 0.4977335412435024,
-         "prevalence_pred": 0.5176155294224941,
-         "dice": 0.9390194954066239,
-         "iou": 0.8850487745451137,
-         "precision": 0.9209852852194343,
-         "recall": 0.9577740829122946,
-         "specificity": 0.9185706257898099,
-         "balanced_accuracy": 0.9381723543510523,
-         "mcc": 0.876880078190917,
-         "pr_auc": 0.9841808189128399,
-         "pr_auc_floor": 0.4977335412435024,
-         "pr_auc_lift": 1.9773246875306654,
+         "positive_views": 115,
+         "min_positives": 30,
+         "summary_withheld": null,
          "ci95": {
           "metrics": {
            "dice": {
@@ -223,7 +188,26 @@
           "n_clusters": 3,
           "n_boot": 500,
           "unit": "acquisition"
-         }
+         },
+         "n_voxels": 18157842,
+         "prevalence_target": 0.4977335412435024,
+         "prevalence_pred": 0.5176155294224941,
+         "dice": 0.9390194954066239,
+         "iou": 0.8850487745451137,
+         "precision": 0.9209852852194343,
+         "recall": 0.9577740829122946,
+         "specificity": 0.9185706257898099,
+         "balanced_accuracy": 0.9381723543510523,
+         "mcc": 0.876880078190917,
+         "counts": {
+          "tp": 8656139,
+          "fp": 742642,
+          "fn": 381628,
+          "tn": 8377433
+         },
+         "pr_auc": 0.9841808189128399,
+         "pr_auc_floor": 0.4977335412435024,
+         "pr_auc_lift": 1.9773246875306654
         }
        }
       },
@@ -254,91 +238,57 @@
          "kind": "consistency_not_accuracy",
          "truth_source": "program",
          "n_views": 28,
+         "positive_views": 16,
+         "min_positives": 30,
+         "summary_withheld": "16 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
          "n_voxels": 1705843,
          "prevalence_target": 0.008734098038330609,
          "prevalence_pred": 0.0048990440503610235,
-         "dice": 0.32430340557275544,
-         "iou": 0.19353348729792147,
-         "precision": 0.45123848270910616,
-         "recall": 0.2531042351835694,
-         "specificity": 0.9972879054539949,
-         "balanced_accuracy": 0.6251960703187822,
-         "mcc": 0.3336841391074819,
-         "pr_auc": 0.24871660011854424,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 3771,
+          "fp": 4586,
+          "fn": 11128,
+          "tn": 1686358
+         },
+         "pr_auc": null,
          "pr_auc_floor": 0.008734098038330609,
-         "pr_auc_lift": 28.476506563931665,
-         "ci95": {
-          "metrics": {
-           "dice": {
-            "est": 0.32430340557275544,
-            "lo": 0.24156958920907418,
-            "hi": 0.3378013404021206
-           },
-           "balanced_accuracy": {
-            "est": 0.6251960703187822,
-            "lo": 0.5982834855933744,
-            "hi": 0.6286284227580488
-           },
-           "mcc": {
-            "est": 0.3336841391074819,
-            "lo": 0.24639310107239823,
-            "hi": 0.34590214115304846
-           },
-           "pr_auc": {
-            "est": 0.24871660011854424,
-            "lo": 0.1323943827777324,
-            "hi": 0.277284559992324
-           }
-          },
-          "n_clusters": 2,
-          "n_boot": 500,
-          "unit": "acquisition"
-         }
+         "pr_auc_lift": null
         },
         "vs_full": {
          "kind": "consistency_not_accuracy",
          "truth_source": "model",
          "n_views": 28,
+         "positive_views": 14,
+         "min_positives": 30,
+         "summary_withheld": "14 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
          "n_voxels": 1705843,
          "prevalence_target": 0.009915332184732124,
          "prevalence_pred": 0.0048990440503610235,
-         "dice": 0.4193739859918484,
-         "iou": 0.26532145003004204,
-         "precision": 0.6340792150293167,
-         "recall": 0.3132907650467069,
-         "specificity": 0.9981893851073669,
-         "balanced_accuracy": 0.6557400750770369,
-         "mcc": 0.4420088177615703,
-         "pr_auc": 0.42227166208203004,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 5299,
+          "fp": 3058,
+          "fn": 11615,
+          "tn": 1685871
+         },
+         "pr_auc": null,
          "pr_auc_floor": 0.009915332184732124,
-         "pr_auc_lift": 42.587747360825134,
-         "ci95": {
-          "metrics": {
-           "dice": {
-            "est": 0.4193739859918484,
-            "lo": 0.4165941145742643,
-            "hi": 0.44715093518921273
-           },
-           "balanced_accuracy": {
-            "est": 0.6557400750770369,
-            "lo": 0.6492546857417584,
-            "hi": 0.7488305684483266
-           },
-           "mcc": {
-            "est": 0.4420088177615703,
-            "lo": 0.4420088177615703,
-            "hi": 0.4488112930930875
-           },
-           "pr_auc": {
-            "est": 0.42227166208203004,
-            "lo": 0.4081773164099001,
-            "hi": 0.4455424975530098
-           }
-          },
-          "n_clusters": 2,
-          "n_boot": 500,
-          "unit": "acquisition"
-         }
+         "pr_auc_lift": null
         }
        },
        "tissue": {
@@ -346,19 +296,9 @@
          "kind": "consistency_not_accuracy",
          "truth_source": "program",
          "n_views": 147,
-         "n_voxels": 9043949,
-         "prevalence_target": 0.4413846208111081,
-         "prevalence_pred": 0.5566797203301346,
-         "dice": 0.8393089060663209,
-         "iou": 0.7231113518945277,
-         "precision": 0.7523933958383445,
-         "recall": 0.9489278181098536,
-         "specificity": 0.7532513777963927,
-         "balanced_accuracy": 0.8510895979531232,
-         "mcc": 0.7018616307470761,
-         "pr_auc": 0.919375440750054,
-         "pr_auc_floor": 0.4413846208111081,
-         "pr_auc_lift": 2.0829349220654056,
+         "positive_views": 107,
+         "min_positives": 30,
+         "summary_withheld": null,
          "ci95": {
           "metrics": {
            "dice": {
@@ -385,25 +325,34 @@
           "n_clusters": 3,
           "n_boot": 500,
           "unit": "acquisition"
-         }
+         },
+         "n_voxels": 9043949,
+         "prevalence_target": 0.4413846208111081,
+         "prevalence_pred": 0.5566797203301346,
+         "dice": 0.8393089060663209,
+         "iou": 0.7231113518945277,
+         "precision": 0.7523933958383445,
+         "recall": 0.9489278181098536,
+         "specificity": 0.7532513777963927,
+         "balanced_accuracy": 0.8510895979531232,
+         "mcc": 0.7018616307470761,
+         "counts": {
+          "tp": 3787987,
+          "fp": 1246596,
+          "fn": 203873,
+          "tn": 3805493
+         },
+         "pr_auc": 0.919375440750054,
+         "pr_auc_floor": 0.4413846208111081,
+         "pr_auc_lift": 2.0829349220654056
         },
         "vs_full": {
          "kind": "consistency_not_accuracy",
          "truth_source": "model",
          "n_views": 147,
-         "n_voxels": 9043949,
-         "prevalence_target": 0.4977803390974452,
-         "prevalence_pred": 0.5566797203301346,
-         "dice": 0.8768479952200408,
-         "iou": 0.7807028714620219,
-         "precision": 0.8304606359652825,
-         "recall": 0.9287240942713076,
-         "specificity": 0.8120760035834047,
-         "balanced_accuracy": 0.8704000489273562,
-         "mcc": 0.7455988962357266,
-         "pr_auc": 0.9393154768114125,
-         "pr_auc_floor": 0.4977803390974452,
-         "pr_auc_lift": 1.8870079893363016,
+         "positive_views": 114,
+         "min_positives": 30,
+         "summary_withheld": null,
          "ci95": {
           "metrics": {
            "dice": {
@@ -430,7 +379,26 @@
           "n_clusters": 3,
           "n_boot": 500,
           "unit": "acquisition"
-         }
+         },
+         "n_voxels": 9043949,
+         "prevalence_target": 0.4977803390974452,
+         "prevalence_pred": 0.5566797203301346,
+         "dice": 0.8768479952200408,
+         "iou": 0.7807028714620219,
+         "precision": 0.8304606359652825,
+         "recall": 0.9287240942713076,
+         "specificity": 0.8120760035834047,
+         "balanced_accuracy": 0.8704000489273562,
+         "mcc": 0.7455988962357266,
+         "counts": {
+          "tp": 4181023,
+          "fp": 853560,
+          "fn": 320877,
+          "tn": 3688489
+         },
+         "pr_auc": 0.9393154768114125,
+         "pr_auc_floor": 0.4977803390974452,
+         "pr_auc_lift": 1.8870079893363016
         }
        }
       },
@@ -461,91 +429,57 @@
          "kind": "consistency_not_accuracy",
          "truth_source": "program",
          "n_views": 28,
+         "positive_views": 15,
+         "min_positives": 30,
+         "summary_withheld": "15 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
          "n_voxels": 854987,
          "prevalence_target": 0.008988440759917986,
          "prevalence_pred": 0.009465640998050263,
-         "dice": 0.42565597667638483,
-         "iou": 0.27037037037037037,
-         "precision": 0.41492647967379215,
-         "recall": 0.4369551073519844,
-         "specificity": 0.9944116737597692,
-         "balanced_accuracy": 0.7156833905558768,
-         "mcc": 0.4204539638645284,
-         "pr_auc": 0.3427989627731472,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 3358,
+          "fp": 4735,
+          "fn": 4327,
+          "tn": 842567
+         },
+         "pr_auc": null,
          "pr_auc_floor": 0.008988440759917986,
-         "pr_auc_lift": 38.13775625042613,
-         "ci95": {
-          "metrics": {
-           "dice": {
-            "est": 0.42565597667638483,
-            "lo": 0.2880658436213992,
-            "hi": 0.4507042253521127
-           },
-           "balanced_accuracy": {
-            "est": 0.7156833905558768,
-            "lo": 0.6547108501248151,
-            "hi": 0.7247086318105895
-           },
-           "mcc": {
-            "est": 0.4204539638645284,
-            "lo": 0.28687753394170906,
-            "hi": 0.4420552750325873
-           },
-           "pr_auc": {
-            "est": 0.3427989627731472,
-            "lo": 0.17453507900851867,
-            "hi": 0.3821349400549283
-           }
-          },
-          "n_clusters": 2,
-          "n_boot": 500,
-          "unit": "acquisition"
-         }
+         "pr_auc_lift": null
         },
         "vs_full": {
          "kind": "consistency_not_accuracy",
          "truth_source": "model",
          "n_views": 28,
+         "positive_views": 14,
+         "min_positives": 30,
+         "summary_withheld": "14 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
          "n_voxels": 854987,
          "prevalence_target": 0.010208342349064956,
          "prevalence_pred": 0.009465640998050263,
-         "dice": 0.5930681885738065,
-         "iou": 0.42153300092960366,
-         "precision": 0.6163351044112195,
-         "recall": 0.571494042163153,
-         "specificity": 0.9963309105132117,
-         "balanced_accuracy": 0.7839124763381824,
-         "mcc": 0.5894598024158151,
-         "pr_auc": 0.6099898831486239,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 4988,
+          "fp": 3105,
+          "fn": 3740,
+          "tn": 843154
+         },
+         "pr_auc": null,
          "pr_auc_floor": 0.010208342349064956,
-         "pr_auc_lift": 59.754058229100885,
-         "ci95": {
-          "metrics": {
-           "dice": {
-            "est": 0.5930681885738065,
-            "lo": 0.4305029745808545,
-            "hi": 0.6131445364680738
-           },
-           "balanced_accuracy": {
-            "est": 0.7839124763381824,
-            "lo": 0.7777368630470036,
-            "hi": 0.866094642557101
-           },
-           "mcc": {
-            "est": 0.5894598024158151,
-            "lo": 0.47192660870480596,
-            "hi": 0.6090715445596594
-           },
-           "pr_auc": {
-            "est": 0.6099898831486239,
-            "lo": 0.5385940129260122,
-            "hi": 0.648367373640071
-           }
-          },
-          "n_clusters": 2,
-          "n_boot": 500,
-          "unit": "acquisition"
-         }
+         "pr_auc_lift": null
         }
        },
        "tissue": {
@@ -553,19 +487,9 @@
          "kind": "consistency_not_accuracy",
          "truth_source": "program",
          "n_views": 147,
-         "n_voxels": 4583371,
-         "prevalence_target": 0.4410971749832165,
-         "prevalence_pred": 0.6134927763866377,
-         "dice": 0.7962815116010359,
-         "iou": 0.6615180536606611,
-         "precision": 0.6844012781552458,
-         "recall": 0.9518883006085931,
-         "specificity": 0.6535756710787813,
-         "balanced_accuracy": 0.8027319858436872,
-         "mcc": 0.6173622381785816,
-         "pr_auc": 0.9135403492770326,
-         "pr_auc_floor": 0.4410971749832165,
-         "pr_auc_lift": 2.0710637045267686,
+         "positive_views": 103,
+         "min_positives": 30,
+         "summary_withheld": null,
          "ci95": {
           "metrics": {
            "dice": {
@@ -592,25 +516,34 @@
           "n_clusters": 3,
           "n_boot": 500,
           "unit": "acquisition"
-         }
+         },
+         "n_voxels": 4583371,
+         "prevalence_target": 0.4410971749832165,
+         "prevalence_pred": 0.6134927763866377,
+         "dice": 0.7962815116010359,
+         "iou": 0.6615180536606611,
+         "precision": 0.6844012781552458,
+         "recall": 0.9518883006085931,
+         "specificity": 0.6535756710787813,
+         "balanced_accuracy": 0.8027319858436872,
+         "mcc": 0.6173622381785816,
+         "counts": {
+          "tp": 1924444,
+          "fp": 887421,
+          "fn": 97268,
+          "tn": 1674238
+         },
+         "pr_auc": 0.9135403492770326,
+         "pr_auc_floor": 0.4410971749832165,
+         "pr_auc_lift": 2.0710637045267686
         },
         "vs_full": {
          "kind": "consistency_not_accuracy",
          "truth_source": "model",
          "n_views": 147,
-         "n_voxels": 4583371,
-         "prevalence_target": 0.4922630090385439,
-         "prevalence_pred": 0.6134927763866377,
-         "dice": 0.82583790458297,
-         "iou": 0.7033423305064666,
-         "precision": 0.7442427001296292,
-         "recall": 0.9275275859134554,
-         "specificity": 0.690971391149764,
-         "balanced_accuracy": 0.8092494885316097,
-         "mcc": 0.6349996046543497,
-         "pr_auc": 0.9212689966502952,
-         "pr_auc_floor": 0.4922630090385439,
-         "pr_auc_lift": 1.8714975119695827,
+         "positive_views": 111,
+         "min_positives": 30,
+         "summary_withheld": null,
          "ci95": {
           "metrics": {
            "dice": {
@@ -637,7 +570,26 @@
           "n_clusters": 3,
           "n_boot": 500,
           "unit": "acquisition"
-         }
+         },
+         "n_voxels": 4583371,
+         "prevalence_target": 0.4922630090385439,
+         "prevalence_pred": 0.6134927763866377,
+         "dice": 0.82583790458297,
+         "iou": 0.7033423305064666,
+         "precision": 0.7442427001296292,
+         "recall": 0.9275275859134554,
+         "specificity": 0.690971391149764,
+         "balanced_accuracy": 0.8092494885316097,
+         "mcc": 0.6349996046543497,
+         "counts": {
+          "tp": 2092710,
+          "fp": 719155,
+          "fn": 163514,
+          "tn": 1607992
+         },
+         "pr_auc": 0.9212689966502952,
+         "pr_auc_floor": 0.4922630090385439,
+         "pr_auc_lift": 1.8714975119695827
         }
        }
       }
@@ -669,91 +621,57 @@
          "kind": "consistency_not_accuracy",
          "truth_source": "program",
          "n_views": 28,
+         "positive_views": 22,
+         "min_positives": 30,
+         "summary_withheld": "22 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
          "n_voxels": 3670001,
          "prevalence_target": 0.009461032844405219,
          "prevalence_pred": 0.007715256753336034,
-         "dice": 0.4125830861240224,
-         "iou": 0.25990846041612536,
-         "precision": 0.4592618753310966,
-         "recall": 0.37451759691262027,
-         "specificity": 0.9957882187309419,
-         "balanced_accuracy": 0.6851529078217811,
-         "mcc": 0.40970592221181584,
-         "pr_auc": 0.325062033341068,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 13004,
+          "fp": 15311,
+          "fn": 21718,
+          "tn": 3619968
+         },
+         "pr_auc": null,
          "pr_auc_floor": 0.009461032844405219,
-         "pr_auc_lift": 34.357985928914026,
-         "ci95": {
-          "metrics": {
-           "dice": {
-            "est": 0.4125830861240224,
-            "lo": 0.3284313725490196,
-            "hi": 0.43456513475120545
-           },
-           "balanced_accuracy": {
-            "est": 0.6851529078217811,
-            "lo": 0.6417934894718892,
-            "hi": 0.696257587361728
-           },
-           "mcc": {
-            "est": 0.40970592221181584,
-            "lo": 0.32987614526448933,
-            "hi": 0.42856273160864067
-           },
-           "pr_auc": {
-            "est": 0.325062033341068,
-            "lo": 0.1992506963861313,
-            "hi": 0.36501936716073724
-           }
-          },
-          "n_clusters": 2,
-          "n_boot": 500,
-          "unit": "acquisition"
-         }
+         "pr_auc_lift": null
         },
         "vs_full": {
          "kind": "consistency_not_accuracy",
          "truth_source": "model",
          "n_views": 28,
+         "positive_views": 20,
+         "min_positives": 30,
+         "summary_withheld": "20 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
          "n_voxels": 3670001,
          "prevalence_target": 0.010568117011412258,
          "prevalence_pred": 0.007715256753336034,
-         "dice": 0.646795827123696,
-         "iou": 0.4779735682819383,
-         "precision": 0.7663782447466008,
-         "recall": 0.5594946499935542,
-         "specificity": 0.9981782961960952,
-         "balanced_accuracy": 0.7788364730948247,
-         "mcc": 0.6517454153289471,
-         "pr_auc": 0.7177243944641869,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 21700,
+          "fp": 6615,
+          "fn": 17085,
+          "tn": 3624601
+         },
+         "pr_auc": null,
          "pr_auc_floor": 0.010568117011412258,
-         "pr_auc_lift": 67.9141226094614,
-         "ci95": {
-          "metrics": {
-           "dice": {
-            "est": 0.646795827123696,
-            "lo": 0.6430308259471331,
-            "hi": 0.647678975547828
-           },
-           "balanced_accuracy": {
-            "est": 0.7788364730948247,
-            "lo": 0.7772312819539451,
-            "hi": 0.7840991652713281
-           },
-           "mcc": {
-            "est": 0.6517454153289471,
-            "lo": 0.6473498102290428,
-            "hi": 0.6517454153289471
-           },
-           "pr_auc": {
-            "est": 0.7177243944641869,
-            "lo": 0.6972602683271498,
-            "hi": 0.7240099694502854
-           }
-          },
-          "n_clusters": 2,
-          "n_boot": 500,
-          "unit": "acquisition"
-         }
+         "pr_auc_lift": null
         }
        },
        "tissue": {
@@ -761,19 +679,9 @@
          "kind": "consistency_not_accuracy",
          "truth_source": "program",
          "n_views": 147,
-         "n_voxels": 19184480,
-         "prevalence_target": 0.5021836922345563,
-         "prevalence_pred": 0.5121394481372443,
-         "dice": 0.9096773556982788,
-         "iou": 0.8343194195337165,
-         "precision": 0.9008355004804517,
-         "recall": 0.9186945000655482,
-         "specificity": 0.8979823455629413,
-         "balanced_accuracy": 0.9083384228142448,
-         "mcc": 0.8169098622228679,
-         "pr_auc": 0.960751967223878,
-         "pr_auc_floor": 0.5021836922345563,
-         "pr_auc_lift": 1.9131484794913194,
+         "positive_views": 118,
+         "min_positives": 30,
+         "summary_withheld": null,
          "ci95": {
           "metrics": {
            "dice": {
@@ -800,25 +708,34 @@
           "n_clusters": 3,
           "n_boot": 500,
           "unit": "acquisition"
-         }
+         },
+         "n_voxels": 19184480,
+         "prevalence_target": 0.5021836922345563,
+         "prevalence_pred": 0.5121394481372443,
+         "dice": 0.9096773556982788,
+         "iou": 0.8343194195337165,
+         "precision": 0.9008355004804517,
+         "recall": 0.9186945000655482,
+         "specificity": 0.8979823455629413,
+         "balanced_accuracy": 0.9083384228142448,
+         "mcc": 0.8169098622228679,
+         "counts": {
+          "tp": 8850825,
+          "fp": 974304,
+          "fn": 783308,
+          "tn": 8576043
+         },
+         "pr_auc": 0.960751967223878,
+         "pr_auc_floor": 0.5021836922345563,
+         "pr_auc_lift": 1.9131484794913194
         },
         "vs_full": {
          "kind": "consistency_not_accuracy",
          "truth_source": "model",
          "n_views": 147,
-         "n_voxels": 19184480,
-         "prevalence_target": 0.4938688981927058,
-         "prevalence_pred": 0.5121394481372443,
-         "dice": 0.9537677359190253,
-         "iou": 0.9116214139666476,
-         "precision": 0.9367549270854357,
-         "recall": 0.9714099291390956,
-         "specificity": 0.9360041368250136,
-         "balanced_accuracy": 0.9537070329820546,
-         "mcc": 0.9076133857730261,
-         "pr_auc": 0.9864760293932741,
-         "pr_auc_floor": 0.4938688981927058,
-         "pr_auc_lift": 1.9974451377749136,
+         "positive_views": 115,
+         "min_positives": 30,
+         "summary_withheld": null,
          "ci95": {
           "metrics": {
            "dice": {
@@ -845,7 +762,26 @@
           "n_clusters": 3,
           "n_boot": 500,
           "unit": "acquisition"
-         }
+         },
+         "n_voxels": 19184480,
+         "prevalence_target": 0.4938688981927058,
+         "prevalence_pred": 0.5121394481372443,
+         "dice": 0.9537677359190253,
+         "iou": 0.9116214139666476,
+         "precision": 0.9367549270854357,
+         "recall": 0.9714099291390956,
+         "specificity": 0.9360041368250136,
+         "balanced_accuracy": 0.9537070329820546,
+         "mcc": 0.9076133857730261,
+         "counts": {
+          "tp": 9203738,
+          "fp": 621391,
+          "fn": 270880,
+          "tn": 9088471
+         },
+         "pr_auc": 0.9864760293932741,
+         "pr_auc_floor": 0.4938688981927058,
+         "pr_auc_lift": 1.9974451377749136
         }
        }
       },
@@ -869,91 +805,57 @@
          "kind": "consistency_not_accuracy",
          "truth_source": "program",
          "n_views": 28,
+         "positive_views": 22,
+         "min_positives": 30,
+         "summary_withheld": "22 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
          "n_voxels": 1834996,
          "prevalence_target": 0.00971337267220201,
          "prevalence_pred": 0.0048953785185362805,
-         "dice": 0.29231170962808223,
-         "iou": 0.1711739263401634,
-         "precision": 0.4361571857953913,
-         "recall": 0.21981597845601436,
-         "specificity": 0.9972127019346545,
-         "balanced_accuracy": 0.6085143401953345,
-         "mcc": 0.3049685832974479,
-         "pr_auc": 0.22126587490348765,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 3918,
+          "fp": 5065,
+          "fn": 13906,
+          "tn": 1812107
+         },
+         "pr_auc": null,
          "pr_auc_floor": 0.00971337267220201,
-         "pr_auc_lift": 22.77951051303861,
-         "ci95": {
-          "metrics": {
-           "dice": {
-            "est": 0.29231170962808223,
-            "lo": 0.24482812256960648,
-            "hi": 0.3072921778388458
-           },
-           "balanced_accuracy": {
-            "est": 0.6085143401953345,
-            "lo": 0.5938911275530414,
-            "hi": 0.61254988095257
-           },
-           "mcc": {
-            "est": 0.3049685832974479,
-            "lo": 0.2535701245424807,
-            "hi": 0.3200727993239377
-           },
-           "pr_auc": {
-            "est": 0.22126587490348765,
-            "lo": 0.13566201163674335,
-            "hi": 0.25638919404580707
-           }
-          },
-          "n_clusters": 2,
-          "n_boot": 500,
-          "unit": "acquisition"
-         }
+         "pr_auc_lift": null
         },
         "vs_full": {
          "kind": "consistency_not_accuracy",
          "truth_source": "model",
          "n_views": 28,
+         "positive_views": 20,
+         "min_positives": 30,
+         "summary_withheld": "20 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
          "n_voxels": 1834996,
          "prevalence_target": 0.010616916876113082,
          "prevalence_pred": 0.0048953785185362805,
-         "dice": 0.4167222905322326,
-         "iou": 0.26320227212212655,
-         "precision": 0.6602471334743404,
-         "recall": 0.3044348629504158,
-         "specificity": 0.9983189333709351,
-         "balanced_accuracy": 0.6513768981606755,
-         "mcc": 0.4445734631409036,
-         "pr_auc": 0.4414786254266217,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 5931,
+          "fp": 3052,
+          "fn": 13551,
+          "tn": 1812462
+         },
+         "pr_auc": null,
          "pr_auc_floor": 0.010616916876113082,
-         "pr_auc_lift": 41.58256399462833,
-         "ci95": {
-          "metrics": {
-           "dice": {
-            "est": 0.4167222905322326,
-            "lo": 0.4067121225537944,
-            "hi": 0.45517945228780404
-           },
-           "balanced_accuracy": {
-            "est": 0.6513768981606755,
-            "lo": 0.6434697590095017,
-            "hi": 0.6850634916965579
-           },
-           "mcc": {
-            "est": 0.4445734631409036,
-            "lo": 0.4391863400791733,
-            "hi": 0.4656848674228091
-           },
-           "pr_auc": {
-            "est": 0.4414786254266217,
-            "lo": 0.4262613338985319,
-            "hi": 0.45421836282556793
-           }
-          },
-          "n_clusters": 2,
-          "n_boot": 500,
-          "unit": "acquisition"
-         }
+         "pr_auc_lift": null
         }
        },
        "tissue": {
@@ -961,19 +863,9 @@
          "kind": "consistency_not_accuracy",
          "truth_source": "program",
          "n_views": 147,
-         "n_voxels": 9590638,
-         "prevalence_target": 0.5017862211043729,
-         "prevalence_pred": 0.5365164444742884,
-         "dice": 0.8495989901571452,
-         "iou": 0.7385242040714141,
-         "precision": 0.8221005201597112,
-         "recall": 0.8790007168905651,
-         "specificity": 0.8084236116285085,
-         "balanced_accuracy": 0.8437121642595369,
-         "mcc": 0.6892605896821707,
-         "pr_auc": 0.9225309262376382,
-         "pr_auc_floor": 0.5017862211043729,
-         "pr_auc_lift": 1.8384939391266173,
+         "positive_views": 116,
+         "min_positives": 30,
+         "summary_withheld": null,
          "ci95": {
           "metrics": {
            "dice": {
@@ -1000,25 +892,34 @@
           "n_clusters": 3,
           "n_boot": 500,
           "unit": "acquisition"
-         }
+         },
+         "n_voxels": 9590638,
+         "prevalence_target": 0.5017862211043729,
+         "prevalence_pred": 0.5365164444742884,
+         "dice": 0.8495989901571452,
+         "iou": 0.7385242040714141,
+         "precision": 0.8221005201597112,
+         "recall": 0.8790007168905651,
+         "specificity": 0.8084236116285085,
+         "balanced_accuracy": 0.8437121642595369,
+         "mcc": 0.6892605896821707,
+         "counts": {
+          "tp": 4230147,
+          "fp": 915388,
+          "fn": 582303,
+          "tn": 3862800
+         },
+         "pr_auc": 0.9225309262376382,
+         "pr_auc_floor": 0.5017862211043729,
+         "pr_auc_lift": 1.8384939391266173
         },
         "vs_full": {
          "kind": "consistency_not_accuracy",
          "truth_source": "model",
          "n_views": 147,
-         "n_voxels": 9590638,
-         "prevalence_target": 0.49391917409457015,
-         "prevalence_pred": 0.5365164444742884,
-         "dice": 0.8777162944527896,
-         "iou": 0.7820805827567702,
-         "precision": 0.8428727041988832,
-         "recall": 0.9155649145028499,
-         "specificity": 0.8334230941821372,
-         "balanced_accuracy": 0.8744940043424936,
-         "mcc": 0.7509379719827869,
-         "pr_auc": 0.9381128447478131,
-         "pr_auc_floor": 0.49391917409457015,
-         "pr_auc_lift": 1.8993246141284519,
+         "positive_views": 113,
+         "min_positives": 30,
+         "summary_withheld": null,
          "ci95": {
           "metrics": {
            "dice": {
@@ -1045,7 +946,26 @@
           "n_clusters": 3,
           "n_boot": 500,
           "unit": "acquisition"
-         }
+         },
+         "n_voxels": 9590638,
+         "prevalence_target": 0.49391917409457015,
+         "prevalence_pred": 0.5365164444742884,
+         "dice": 0.8777162944527896,
+         "iou": 0.7820805827567702,
+         "precision": 0.8428727041988832,
+         "recall": 0.9155649145028499,
+         "specificity": 0.8334230941821372,
+         "balanced_accuracy": 0.8744940043424936,
+         "mcc": 0.7509379719827869,
+         "counts": {
+          "tp": 4337031,
+          "fp": 808504,
+          "fn": 399969,
+          "tn": 4045134
+         },
+         "pr_auc": 0.9381128447478131,
+         "pr_auc_floor": 0.49391917409457015,
+         "pr_auc_lift": 1.8993246141284519
         }
        }
       },
@@ -1069,91 +989,57 @@
          "kind": "consistency_not_accuracy",
          "truth_source": "program",
          "n_views": 28,
+         "positive_views": 22,
+         "min_positives": 30,
+         "summary_withheld": "22 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
          "n_voxels": 917503,
          "prevalence_target": 0.009264274885204735,
          "prevalence_pred": 0.00999233789971259,
-         "dice": 0.42257188136744395,
-         "iou": 0.26788661643344097,
-         "precision": 0.40717713787085513,
-         "recall": 0.4391764705882353,
-         "specificity": 0.9940209218231403,
-         "balanced_accuracy": 0.7165986962056878,
-         "mcc": 0.4172704480753053,
-         "pr_auc": 0.33003561096810385,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 3733,
+          "fp": 5435,
+          "fn": 4767,
+          "tn": 903568
+         },
+         "pr_auc": null,
          "pr_auc_floor": 0.009264274885204735,
-         "pr_auc_lift": 35.624548608243316,
-         "ci95": {
-          "metrics": {
-           "dice": {
-            "est": 0.42257188136744395,
-            "lo": 0.31315538608198284,
-            "hi": 0.45665083135391926
-           },
-           "balanced_accuracy": {
-            "est": 0.7165986962056878,
-            "lo": 0.6932717885121246,
-            "hi": 0.7216208061635792
-           },
-           "mcc": {
-            "est": 0.4172704480753053,
-            "lo": 0.3164641014403208,
-            "hi": 0.4485892283997233
-           },
-           "pr_auc": {
-            "est": 0.33003561096810385,
-            "lo": 0.18479592208101403,
-            "hi": 0.38685194166369496
-           }
-          },
-          "n_clusters": 2,
-          "n_boot": 500,
-          "unit": "acquisition"
-         }
+         "pr_auc_lift": null
         },
         "vs_full": {
          "kind": "consistency_not_accuracy",
          "truth_source": "model",
          "n_views": 28,
+         "positive_views": 20,
+         "min_positives": 30,
+         "summary_withheld": "20 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
          "n_voxels": 917503,
          "prevalence_target": 0.01048715917005176,
          "prevalence_pred": 0.00999233789971259,
-         "dice": 0.6061734965407132,
-         "iou": 0.4348988163421153,
-         "precision": 0.6211823734729494,
-         "recall": 0.5918727915194346,
-         "specificity": 0.9961746087868344,
-         "balanced_accuracy": 0.7940237001531345,
-         "mcc": 0.602280978910506,
-         "pr_auc": 0.6279591818643482,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 5695,
+          "fp": 3473,
+          "fn": 3927,
+          "tn": 904408
+         },
+         "pr_auc": null,
          "pr_auc_floor": 0.01048715917005176,
-         "pr_auc_lift": 59.87886439805498,
-         "ci95": {
-          "metrics": {
-           "dice": {
-            "est": 0.6061734965407132,
-            "lo": 0.5555555555555556,
-            "hi": 0.6207180049328583
-           },
-           "balanced_accuracy": {
-            "est": 0.7940237001531345,
-            "lo": 0.7828368870558304,
-            "hi": 0.8452504897644848
-           },
-           "mcc": {
-            "est": 0.602280978910506,
-            "lo": 0.5649797542506524,
-            "hi": 0.6171206303354458
-           },
-           "pr_auc": {
-            "est": 0.6279591818643482,
-            "lo": 0.6048556422748614,
-            "hi": 0.6528134133585435
-           }
-          },
-          "n_clusters": 2,
-          "n_boot": 500,
-          "unit": "acquisition"
-         }
+         "pr_auc_lift": null
         }
        },
        "tissue": {
@@ -1161,19 +1047,9 @@
          "kind": "consistency_not_accuracy",
          "truth_source": "program",
          "n_views": 147,
-         "n_voxels": 4797566,
-         "prevalence_target": 0.5088392739151478,
-         "prevalence_pred": 0.5599220521406063,
-         "dice": 0.8347629905140037,
-         "iou": 0.7163890124655673,
-         "precision": 0.7966844646261367,
-         "recall": 0.8766642498125914,
-         "specificity": 0.7682207763107416,
-         "balanced_accuracy": 0.8224425130616665,
-         "mcc": 0.6494651200285209,
-         "pr_auc": 0.9142288048431841,
-         "pr_auc_floor": 0.5088392739151478,
-         "pr_auc_lift": 1.7966946572517073,
+         "positive_views": 113,
+         "min_positives": 30,
+         "summary_withheld": null,
          "ci95": {
           "metrics": {
            "dice": {
@@ -1200,25 +1076,34 @@
           "n_clusters": 3,
           "n_boot": 500,
           "unit": "acquisition"
-         }
+         },
+         "n_voxels": 4797566,
+         "prevalence_target": 0.5088392739151478,
+         "prevalence_pred": 0.5599220521406063,
+         "dice": 0.8347629905140037,
+         "iou": 0.7163890124655673,
+         "precision": 0.7966844646261367,
+         "recall": 0.8766642498125914,
+         "specificity": 0.7682207763107416,
+         "balanced_accuracy": 0.8224425130616665,
+         "mcc": 0.6494651200285209,
+         "counts": {
+          "tp": 2140104,
+          "fp": 546159,
+          "fn": 301086,
+          "tn": 1810217
+         },
+         "pr_auc": 0.9142288048431841,
+         "pr_auc_floor": 0.5088392739151478,
+         "pr_auc_lift": 1.7966946572517073
         },
         "vs_full": {
          "kind": "consistency_not_accuracy",
          "truth_source": "model",
          "n_views": 147,
-         "n_voxels": 4797566,
-         "prevalence_target": 0.5021738106364769,
-         "prevalence_pred": 0.5599220521406063,
-         "dice": 0.854891840309294,
-         "iou": 0.7465599062189903,
-         "precision": 0.810806685719157,
-         "recall": 0.90404663433521,
-         "specificity": 0.7872078427234823,
-         "balanced_accuracy": 0.8456272385293462,
-         "mcc": 0.6962661269503889,
-         "pr_auc": 0.9253076890428669,
-         "pr_auc_floor": 0.5021738106364769,
-         "pr_auc_lift": 1.8426044318601396,
+         "positive_views": 112,
+         "min_positives": 30,
+         "summary_withheld": null,
          "ci95": {
           "metrics": {
            "dice": {
@@ -1245,14 +1130,33 @@
           "n_clusters": 3,
           "n_boot": 500,
           "unit": "acquisition"
-         }
+         },
+         "n_voxels": 4797566,
+         "prevalence_target": 0.5021738106364769,
+         "prevalence_pred": 0.5599220521406063,
+         "dice": 0.854891840309294,
+         "iou": 0.7465599062189903,
+         "precision": 0.810806685719157,
+         "recall": 0.90404663433521,
+         "specificity": 0.7872078427234823,
+         "balanced_accuracy": 0.8456272385293462,
+         "mcc": 0.6962661269503889,
+         "counts": {
+          "tp": 2178040,
+          "fp": 508223,
+          "fn": 231172,
+          "tn": 1880131
+         },
+         "pr_auc": 0.9253076890428669,
+         "pr_auc_floor": 0.5021738106364769,
+         "pr_auc_lift": 1.8426044318601396
         }
        }
       }
      }
     }
    },
-   "seconds": 159.1
+   "seconds": 130.8
   },
   "plane2d": {
    "description": "single 2-D plane (the middle plane)",
@@ -1291,91 +1195,57 @@
          "kind": "consistency_not_accuracy",
          "truth_source": "program",
          "n_views": 28,
+         "positive_views": 15,
+         "min_positives": 30,
+         "summary_withheld": "15 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
          "n_voxels": 427313,
          "prevalence_target": 0.008738325302529996,
          "prevalence_pred": 0.014654363429149124,
-         "dice": 0.48779511804721887,
-         "iou": 0.3225721090235512,
-         "precision": 0.3893324816352603,
-         "recall": 0.6529191215854312,
-         "specificity": 0.9909721681197604,
-         "balanced_accuracy": 0.8219456448525958,
-         "mcc": 0.4987042095818481,
-         "pr_auc": 0.44378467608059735,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 2438,
+          "fp": 3824,
+          "fn": 1296,
+          "tn": 419755
+         },
+         "pr_auc": null,
          "pr_auc_floor": 0.008738325302529996,
-         "pr_auc_lift": 50.78600998661711,
-         "ci95": {
-          "metrics": {
-           "dice": {
-            "est": 0.48779511804721887,
-            "lo": 0.3175528040786599,
-            "hi": 0.5149020062623217
-           },
-           "balanced_accuracy": {
-            "est": 0.8219456448525958,
-            "lo": 0.7303191241532929,
-            "hi": 0.8325621271078532
-           },
-           "mcc": {
-            "est": 0.4987042095818481,
-            "lo": 0.3326622883558961,
-            "hi": 0.5217040020984648
-           },
-           "pr_auc": {
-            "est": 0.44378467608059735,
-            "lo": 0.23943584532086354,
-            "hi": 0.4774695315416278
-           }
-          },
-          "n_clusters": 2,
-          "n_boot": 500,
-          "unit": "acquisition"
-         }
+         "pr_auc_lift": null
         },
         "vs_full": {
          "kind": "consistency_not_accuracy",
          "truth_source": "model",
          "n_views": 28,
+         "positive_views": 14,
+         "min_positives": 30,
+         "summary_withheld": "14 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
          "n_voxels": 427313,
          "prevalence_target": 0.010252437908512027,
          "prevalence_pred": 0.014654363429149124,
-         "dice": 0.6680447242318895,
-         "iou": 0.5015519187358917,
-         "precision": 0.5677099968061322,
-         "recall": 0.811458571102488,
-         "specificity": 0.9935994438822316,
-         "balanced_accuracy": 0.9025290074923598,
-         "mcc": 0.6748778811273425,
-         "pr_auc": 0.7404595626913412,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 3555,
+          "fp": 2707,
+          "fn": 826,
+          "tn": 420225
+         },
+         "pr_auc": null,
          "pr_auc_floor": 0.010252437908512027,
-         "pr_auc_lift": 72.22277952803586,
-         "ci95": {
-          "metrics": {
-           "dice": {
-            "est": 0.6680447242318895,
-            "lo": 0.362381363244176,
-            "hi": 0.7053985660059047
-           },
-           "balanced_accuracy": {
-            "est": 0.9025290074923598,
-            "lo": 0.9006152466963278,
-            "hi": 0.9085434518767106
-           },
-           "mcc": {
-            "est": 0.6748778811273425,
-            "lo": 0.4357117581693035,
-            "hi": 0.7050487121895569
-           },
-           "pr_auc": {
-            "est": 0.7404595626913412,
-            "lo": 0.558330356998161,
-            "hi": 0.7729319955322038
-           }
-          },
-          "n_clusters": 2,
-          "n_boot": 500,
-          "unit": "acquisition"
-         }
+         "pr_auc_lift": null
         }
        },
        "tissue": {
@@ -1383,19 +1253,9 @@
          "kind": "consistency_not_accuracy",
          "truth_source": "program",
          "n_views": 147,
-         "n_voxels": 2294453,
-         "prevalence_target": 0.44946616906077397,
-         "prevalence_pred": 0.6843622423296533,
-         "dice": 0.7755631716276202,
-         "iou": 0.633403989210747,
-         "precision": 0.6424635262065536,
-         "recall": 0.9782221881760416,
-         "specificity": 0.5555505417305929,
-         "balanced_accuracy": 0.7668863649533173,
-         "mcc": 0.571293650656811,
-         "pr_auc": 0.9618303741237274,
-         "pr_auc_floor": 0.44946616906077397,
-         "pr_auc_lift": 2.1399394222119414,
+         "positive_views": 101,
+         "min_positives": 30,
+         "summary_withheld": null,
          "ci95": {
           "metrics": {
            "dice": {
@@ -1422,25 +1282,34 @@
           "n_clusters": 3,
           "n_boot": 500,
           "unit": "acquisition"
-         }
+         },
+         "n_voxels": 2294453,
+         "prevalence_target": 0.44946616906077397,
+         "prevalence_pred": 0.6843622423296533,
+         "dice": 0.7755631716276202,
+         "iou": 0.633403989210747,
+         "precision": 0.6424635262065536,
+         "recall": 0.9782221881760416,
+         "specificity": 0.5555505417305929,
+         "balanced_accuracy": 0.7668863649533173,
+         "mcc": 0.571293650656811,
+         "counts": {
+          "tp": 1008820,
+          "fp": 561417,
+          "fn": 22459,
+          "tn": 701757
+         },
+         "pr_auc": 0.9618303741237274,
+         "pr_auc_floor": 0.44946616906077397,
+         "pr_auc_lift": 2.1399394222119414
         },
         "vs_full": {
          "kind": "consistency_not_accuracy",
          "truth_source": "model",
          "n_views": 147,
-         "n_voxels": 2294453,
-         "prevalence_target": 0.5197691998920876,
-         "prevalence_pred": 0.6843622423296533,
-         "dice": 0.8203840781693218,
-         "iou": 0.6954671117834229,
-         "precision": 0.7217305413131903,
-         "recall": 0.9502777996723087,
-         "specificity": 0.6034466954723211,
-         "balanced_accuracy": 0.7768622475723149,
-         "mcc": 0.5952323363806137,
-         "pr_auc": 0.9545856300077762,
-         "pr_auc_floor": 0.5197691998920876,
-         "pr_auc_lift": 1.836556745197606,
+         "positive_views": 110,
+         "min_positives": 30,
+         "summary_withheld": null,
          "ci95": {
           "metrics": {
            "dice": {
@@ -1467,7 +1336,26 @@
           "n_clusters": 3,
           "n_boot": 500,
           "unit": "acquisition"
-         }
+         },
+         "n_voxels": 2294453,
+         "prevalence_target": 0.5197691998920876,
+         "prevalence_pred": 0.6843622423296533,
+         "dice": 0.8203840781693218,
+         "iou": 0.6954671117834229,
+         "precision": 0.7217305413131903,
+         "recall": 0.9502777996723087,
+         "specificity": 0.6034466954723211,
+         "balanced_accuracy": 0.7768622475723149,
+         "mcc": 0.5952323363806137,
+         "counts": {
+          "tp": 1133288,
+          "fp": 436949,
+          "fn": 59298,
+          "tn": 664918
+         },
+         "pr_auc": 0.9545856300077762,
+         "pr_auc_floor": 0.5197691998920876,
+         "pr_auc_lift": 1.836556745197606
         }
        }
       }
@@ -1499,91 +1387,57 @@
          "kind": "consistency_not_accuracy",
          "truth_source": "program",
          "n_views": 28,
+         "positive_views": 21,
+         "min_positives": 30,
+         "summary_withheld": "21 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
          "n_voxels": 458751,
          "prevalence_target": 0.009593439578333344,
          "prevalence_pred": 0.01621140880346855,
-         "dice": 0.44923128906909954,
-         "iou": 0.2896829720013073,
-         "precision": 0.3575366411187307,
-         "recall": 0.604180867984549,
-         "specificity": 0.9894838780675691,
-         "balanced_accuracy": 0.796832373026059,
-         "mcc": 0.4582198687276018,
-         "pr_auc": 0.3832974734597585,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 2659,
+          "fp": 4778,
+          "fn": 1742,
+          "tn": 449572
+         },
+         "pr_auc": null,
          "pr_auc_floor": 0.009593439578333344,
-         "pr_auc_lift": 39.95412389164683,
-         "ci95": {
-          "metrics": {
-           "dice": {
-            "est": 0.44923128906909954,
-            "lo": 0.3028391167192429,
-            "hi": 0.5027688047992617
-           },
-           "balanced_accuracy": {
-            "est": 0.796832373026059,
-            "lo": 0.7320954506546651,
-            "hi": 0.8151795393765704
-           },
-           "mcc": {
-            "est": 0.4582198687276018,
-            "lo": 0.3200592614356364,
-            "hi": 0.5064677561385186
-           },
-           "pr_auc": {
-            "est": 0.3832974734597585,
-            "lo": 0.2100875253452368,
-            "hi": 0.45368731840345944
-           }
-          },
-          "n_clusters": 2,
-          "n_boot": 500,
-          "unit": "acquisition"
-         }
+         "pr_auc_lift": null
         },
         "vs_full": {
          "kind": "consistency_not_accuracy",
          "truth_source": "model",
          "n_views": 28,
+         "positive_views": 20,
+         "min_positives": 30,
+         "summary_withheld": "20 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
          "n_voxels": 458751,
          "prevalence_target": 0.010783627719612601,
          "prevalence_pred": 0.01621140880346855,
-         "dice": 0.6366279069767442,
-         "iou": 0.4669509594882729,
-         "precision": 0.5300524405002017,
-         "recall": 0.7968465736810187,
-         "specificity": 0.9922984372107783,
-         "balanced_accuracy": 0.8945725054458985,
-         "mcc": 0.6453920873146664,
-         "pr_auc": 0.7014382297492294,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 3942,
+          "fp": 3495,
+          "fn": 1005,
+          "tn": 450309
+         },
+         "pr_auc": null,
          "pr_auc_floor": 0.010783627719612601,
-         "pr_auc_lift": 65.04659173957727,
-         "ci95": {
-          "metrics": {
-           "dice": {
-            "est": 0.6366279069767442,
-            "lo": 0.5101373446697187,
-            "hi": 0.6781042247480163
-           },
-           "balanced_accuracy": {
-            "est": 0.8945725054458985,
-            "lo": 0.8865290281570215,
-            "hi": 0.9274609806208148
-           },
-           "mcc": {
-            "est": 0.6453920873146664,
-            "lo": 0.5562332349210973,
-            "hi": 0.6778539939319789
-           },
-           "pr_auc": {
-            "est": 0.7014382297492294,
-            "lo": 0.6521310732100135,
-            "hi": 0.7310544680645656
-           }
-          },
-          "n_clusters": 2,
-          "n_boot": 500,
-          "unit": "acquisition"
-         }
+         "pr_auc_lift": null
         }
        },
        "tissue": {
@@ -1591,19 +1445,9 @@
          "kind": "consistency_not_accuracy",
          "truth_source": "program",
          "n_views": 147,
-         "n_voxels": 2397951,
-         "prevalence_target": 0.5478594016308089,
-         "prevalence_pred": 0.5502464395644449,
-         "dice": 0.9071564527472995,
-         "iou": 0.8300881265463846,
-         "precision": 0.9051887736232288,
-         "recall": 0.909132705101466,
-         "specificity": 0.8846165552646118,
-         "balanced_accuracy": 0.8968746301830389,
-         "mcc": 0.7941247283996337,
-         "pr_auc": 0.9714185110860925,
-         "pr_auc_floor": 0.5478594016308089,
-         "pr_auc_lift": 1.7731164386236293,
+         "positive_views": 107,
+         "min_positives": 30,
+         "summary_withheld": null,
          "ci95": {
           "metrics": {
            "dice": {
@@ -1630,25 +1474,34 @@
           "n_clusters": 3,
           "n_boot": 500,
           "unit": "acquisition"
-         }
+         },
+         "n_voxels": 2397951,
+         "prevalence_target": 0.5478594016308089,
+         "prevalence_pred": 0.5502464395644449,
+         "dice": 0.9071564527472995,
+         "iou": 0.8300881265463846,
+         "precision": 0.9051887736232288,
+         "recall": 0.909132705101466,
+         "specificity": 0.8846165552646118,
+         "balanced_accuracy": 0.8968746301830389,
+         "mcc": 0.7941247283996337,
+         "counts": {
+          "tp": 1194364,
+          "fp": 125100,
+          "fn": 119376,
+          "tn": 959111
+         },
+         "pr_auc": 0.9714185110860925,
+         "pr_auc_floor": 0.5478594016308089,
+         "pr_auc_lift": 1.7731164386236293
         },
         "vs_full": {
          "kind": "consistency_not_accuracy",
          "truth_source": "model",
          "n_views": 147,
-         "n_voxels": 2397951,
-         "prevalence_target": 0.5353679036811011,
-         "prevalence_pred": 0.5502464395644449,
-         "dice": 0.9361014116969173,
-         "iou": 0.8798784226135672,
-         "precision": 0.9234454293561628,
-         "recall": 0.9491091194326781,
-         "specificity": 0.9093392809862094,
-         "balanced_accuracy": 0.9292242002094437,
-         "mcc": 0.8606548870259702,
-         "pr_auc": 0.9864075136212357,
-         "pr_auc_floor": 0.5353679036811011,
-         "pr_auc_lift": 1.842485339219742,
+         "positive_views": 107,
+         "min_positives": 30,
+         "summary_withheld": null,
          "ci95": {
           "metrics": {
            "dice": {
@@ -1675,14 +1528,33 @@
           "n_clusters": 3,
           "n_boot": 500,
           "unit": "acquisition"
-         }
+         },
+         "n_voxels": 2397951,
+         "prevalence_target": 0.5353679036811011,
+         "prevalence_pred": 0.5502464395644449,
+         "dice": 0.9361014116969173,
+         "iou": 0.8798784226135672,
+         "precision": 0.9234454293561628,
+         "recall": 0.9491091194326781,
+         "specificity": 0.9093392809862094,
+         "balanced_accuracy": 0.9292242002094437,
+         "mcc": 0.8606548870259702,
+         "counts": {
+          "tp": 1218453,
+          "fp": 101011,
+          "fn": 65333,
+          "tn": 1013154
+         },
+         "pr_auc": 0.9864075136212357,
+         "pr_auc_floor": 0.5353679036811011,
+         "pr_auc_lift": 1.842485339219742
         }
        }
       }
      }
     }
    },
-   "seconds": 27.6
+   "seconds": 26.6
   }
  }
 }

@@ -6,8 +6,8 @@ recipe (which planes are kept, which box is missing) applied to a bank view when
 
 - ``vol3d``: 3-D volume, no gaps. The view as stored. Views with chunks missing in DANDI are left out (they are
   ``vol3d_gaps`` rows).
-- ``vol3d_gaps``: 3-D volume, small gaps. One simulated gap per view, either 1-2 missing planes or one missing
-  chunk-like box (4-8 planes x 32-64 x 32-64 voxels), plus the bank's views with real missing chunks
+- ``vol3d_gaps``: 3-D volume, small gaps. One simulated gap per view, either 1-2 missing planes (not adjacent) or
+  one missing chunk-like box (4-8 planes x 32-64 x 32-64 voxels), plus the bank's views with real missing chunks
   (``gap_kind=real``, where the missing voxels are the zeros in the data).
 - ``stack2d_gaps``: 2-D stack with gaps. Every ``s``-th plane along z (variants s2, s4, s8, with a random offset), so
   the plane spacing is 2-8 times the z voxel size and 50-88 % of the planes are missing. The bank's 16-plane depth
@@ -112,7 +112,10 @@ def case_rows(bank_rows, split, case, seed=SEED) -> list[dict]:
                 continue
             if rng.random() < 0.5:                            # 1-2 missing planes (not adjacent to each other)
                 k = int(rng.integers(1, 3))
-                miss = set(rng.choice(np.arange(1, NZ - 1), size=k, replace=False).tolist())
+                miss = rng.choice(np.arange(1, NZ - 1), size=k, replace=False)
+                while k == 2 and abs(int(miss[0]) - int(miss[1])) == 1:     # redraw adjacent pairs
+                    miss = rng.choice(np.arange(1, NZ - 1), size=k, replace=False)
+                miss = set(miss.tolist())
                 kept = [i for i in range(NZ) if i not in miss]
                 out.append(_with_planes(_base(r, case, "planes", sp, s), kept, dz, "planes"))
             else:                                             # one missing chunk-like box

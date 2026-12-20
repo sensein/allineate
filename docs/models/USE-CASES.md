@@ -17,7 +17,7 @@ Axes follow the bank: (z, y, x), with z the plane axis. "In-plane" is (y, x). Vo
 | case | what it represents | in-plane voxel | plane spacing | gap fraction | field of view (in-plane / z) |
 |---|---|---|---|---|---|
 | `vol3d` | 3-D volume, no gaps: a light-sheet slab, an MRI or micro-CT volume | 0.34-164 (x), 0.48-232 (y) | = z voxel (0.34-164) | 0 | 43 um - 30 mm / 5 um - 2.6 mm (16 planes) |
-| `vol3d_gaps` | 3-D volume with small gaps: missing zarr chunks, a few dropped or damaged planes, stitching holes | as `vol3d` | = z voxel | about 0.01-0.12 simulated (1-2 planes, or one box of 4-8 planes x 32-64 x 32-64 voxels); real missing chunks as recorded | as `vol3d` |
+| `vol3d_gaps` | 3-D volume with small gaps: missing zarr chunks, a few dropped or damaged planes, stitching holes | as `vol3d` | = z voxel | about 0.01-0.12 simulated (1-2 non-adjacent planes, or one box of 4-8 planes x 32-64 x 32-64 voxels); real missing chunks as recorded | as `vol3d` |
 | `stack2d_gaps` | 2-D stack with gaps: every *n*th plane, a sparse section series | as `vol3d` | 2, 4 or 8 x z voxel (variants `s2`, `s4`, `s8`) | 0.50, 0.75, 0.875 | 43 um - 30 mm / up to 2.6 mm |
 | `plane2d` | a single 2-D plane: one section, or a view of one plane | as `vol3d` | none | all but one plane | 43 um - 30 mm / one plane |
 
@@ -128,8 +128,9 @@ error and ROC-AUC to the same package and does not overlap with this module).
    carries it. The case benchmark on 000108 is all consistency today.
 2. **Imbalance-aware metrics.** `protocol.classification` (multiclass) and `protocol.binary_from_counts` (voxel masks)
    report prevalence, accuracy with the majority floor and lift, balanced accuracy with chance, macro-F1, per-class
-   precision, recall and F1, PR-AUC with its prevalence floor and lift, MCC, and positives per class; summary scores are
-   flagged when a class has 1-29 positives.
+   precision, recall and F1, PR-AUC with its prevalence floor and lift, MCC, and positives per class. When any class has
+   fewer than 30 positives (0 included; for voxel masks, positives are views with any positive voxel), the summary
+   scores and their intervals are withheld (null) and only per-class numbers and counts are reported.
 3. **Donor-grouped, resampled.** `protocol.repeated_group_folds` and `protocol.resampled_cv` (repeated group-wise
    k-fold) and cluster-bootstrap intervals over donors, falling back to acquisitions when there are too few donors
    (`protocol.groups_for`), never to views or voxels.
@@ -159,44 +160,52 @@ kept voxels), `vs_full` (against the same model's whole-view prediction on kept 
 ## First run: the 3-D U-Net baseline on each case (consistency only)
 
 Run `unet3d-inlog` (the regenerated baseline of the model card, step 3000, config hash `e11b00df5e04`) on all
-held-out views of every case, on CPU (16 cores): 16 min for the masked layout of all four cases, 3 min for the compact
-layout of `stack2d_gaps` and `plane2d`. Records: `docs/models/runs/unet3d-inlog/cases_bench.json` (masked) and
-`cases_bench_compact.json`. Dice of the tissue output with 95 % intervals over acquisitions; "rule" is the tissue rule
-on kept voxels, "whole view" is the same model's prediction on the whole 3-D view. Per variant, the held-out subject
-and slab are given as subject / slab.
+held-out views of every case, on CPU (16 cores, about 7 min for both layouts). Records:
+`docs/models/runs/unet3d-inlog/cases_bench.json` (masked layout, all cases) and `cases_bench_compact.json` (compact
+layout of `stack2d_gaps` and `plane2d`; the single plane is repeated by edge padding). Each cell is held-out subject /
+held-out slab. Tissue cells are Dice with a 95 % interval over acquisitions (each split has one donor). "vs rule" is
+the tissue rule on kept voxels (`vs_rule`); "vs whole view" is the same model's prediction on the whole 3-D view, on
+the same kept voxels (`vs_full`).
 
-| case, layout | variant | tissue Dice vs rule | tissue Dice vs whole view | nuclei Dice vs rule (28 views) | nuclei Dice vs whole view |
-|---|---|---|---|---|---|
-| `vol3d` | full | 0.90 [0.86, 0.93] / 0.93 [0.91, 0.95] | 1 / 1 (identical input) | 0.55 / 0.52 | 1 / 1 |
-| `vol3d_gaps`, masked | chunk | 0.80 / 0.87 | 0.84 / 0.87 | 0.00 / 0.05 | 0.00 / 0.06 |
-| `vol3d_gaps`, masked | planes | 0.70 / 0.63 | 0.68 / 0.66 | 0.00 / 0.00 | 0.00 / 0.00 |
-| `stack2d_gaps`, masked | s2, s4, s8 | 0.00-0.12 | 0.00-0.10 | 0.00 | 0.00 |
-| `stack2d_gaps`, compact | s2 | 0.88 / 0.91 | 0.94 / 0.95 | 0.45 / 0.41 | 0.66 / 0.65 |
-| `stack2d_gaps`, compact | s4 | 0.84 / 0.85 | 0.88 / 0.88 | 0.32 / 0.29 | 0.42 / 0.42 |
-| `stack2d_gaps`, compact | s8 | 0.80 / 0.84 | 0.83 / 0.86 | 0.43 / 0.42 | 0.59 / 0.61 |
-| `plane2d`, masked | mid | 0.05 / 0.04 | 0.05 / 0.04 | 0.00 | 0.00 |
-| `plane2d`, compact (plane repeated) | mid | 0.78 / 0.91 | 0.82 / 0.94 | 0.49 / 0.45 | 0.67 / 0.64 |
+| case, layout | variant | tissue Dice `vs_rule` | tissue Dice `vs_full` | nuclei: predicted vs rule foreground share |
+|---|---|---|---|---|
+| `vol3d`, masked | full | 0.90 [0.86, 0.93] / 0.93 [0.91, 0.95] | 1 / 1 (identical input) | 0.0101 vs 0.0089 / 0.0106 vs 0.0095 |
+| `vol3d_gaps`, masked | chunk | 0.80 [0.74, 0.87] / 0.87 [0.84, 0.89] | 0.84 [0.80, 0.90] / 0.87 [0.83, 0.94] | 0.0001 vs 0.0112 / 0.0003 vs 0.0085 |
+| `vol3d_gaps`, masked | planes | 0.69 [0.59, 0.79] / 0.63 [0.46, 0.75] | 0.67 [0.56, 0.77] / 0.66 [0.50, 0.75] | 0.0000 vs 0.0063 / 0.0000 vs 0.0103 |
+| `vol3d_gaps`, masked | real (2 views, subject only) | withheld (n = 2) | withheld (n = 2) | - |
+| `stack2d_gaps`, masked | s2 | 0.00 [0.00, 0.01] / 0.00 [0.00, 0.00] | 0.00 [0.00, 0.01] / 0.00 [0.00, 0.00] | 0.0000 vs 0.0089 / 0.0000 vs 0.0095 |
+| `stack2d_gaps`, masked | s4 | 0.00 [0.00, 0.00] / 0.00 [0.00, 0.00] | 0.00 [0.00, 0.00] / 0.00 [0.00, 0.00] | 0.0000 vs 0.0087 / 0.0000 vs 0.0097 |
+| `stack2d_gaps`, masked | s8 | 0.12 [0.06, 0.17] / 0.07 [0.04, 0.12] | 0.10 [0.06, 0.16] / 0.07 [0.04, 0.10] | 0.0000 vs 0.0090 / 0.0000 vs 0.0093 |
+| `stack2d_gaps`, compact | s2 | 0.88 [0.82, 0.92] / 0.91 [0.89, 0.93] | 0.94 [0.93, 0.95] / 0.95 [0.95, 0.96] | 0.0069 vs 0.0089 / 0.0077 vs 0.0095 |
+| `stack2d_gaps`, compact | s4 | 0.84 [0.81, 0.86] / 0.85 [0.80, 0.88] | 0.88 [0.86, 0.90] / 0.88 [0.84, 0.90] | 0.0049 vs 0.0087 / 0.0049 vs 0.0097 |
+| `stack2d_gaps`, compact | s8 | 0.80 [0.78, 0.81] / 0.83 [0.82, 0.85] | 0.83 [0.79, 0.86] / 0.85 [0.84, 0.87] | 0.0095 vs 0.0090 / 0.0100 vs 0.0093 |
+| `plane2d`, masked | mid | 0.05 [0.05, 0.05] / 0.04 [0.03, 0.04] | 0.05 [0.04, 0.05] / 0.04 [0.03, 0.04] | 0.0000 vs 0.0087 / 0.0000 vs 0.0096 |
+| `plane2d`, compact | mid | 0.78 [0.71, 0.83] / 0.91 [0.88, 0.94] | 0.82 [0.78, 0.88] / 0.94 [0.91, 0.96] | 0.0147 vs 0.0087 / 0.0162 vs 0.0096 |
 
-PR-AUC tells the same story with a floor next to it: tissue PR-AUC vs rule is 0.98 / 0.98 on `vol3d` (floor 0.45 /
-0.50), 0.62-0.80 on masked stacks and 0.91-0.96 on compact stacks; nuclei PR-AUC is 0.52 / 0.45 on `vol3d` (floor
-0.01) and 0.22-0.44 on compact stacks.
+Nuclei summary scores are withheld everywhere: the nuclei rule is valid on 28 held-out views per split (YO and NN,
+in-plane voxels of 5.25 um or less), and only 16 / 22 of them have nuclei, under the 30-positive minimum. The last column
+is therefore the predicted foreground share next to the rule's, from the summed voxel counts in the records. Tissue
+PR-AUC vs rule, with its prevalence floor: 0.98 / 0.98 on `vol3d` (floor 0.44 / 0.50), 0.62-0.80 on masked stacks,
+0.91-0.96 on compact stacks, 0.96 / 0.97 on the compact single plane.
 
-What this shows (consistency, not accuracy):
+What this suggests (consistency, not accuracy):
 
-- **Empty planes break the baseline.** With missing voxels set to 0 (the bank's "no data", and how DANDI's missing
-  chunks look), one or two missing planes drop tissue Dice by 0.2-0.3 and one missing chunk-like box by 0.06-0.10, and
-  either removes nuclei almost entirely, even on the planes that have data. Instance norm normalizes each tile by its own statistics, and zeros far below the
-  acquisition-normalized tissue range shift them (the card's "intensity blindness" section describes the mechanism).
-  The two held-out views with real missing chunks agree with this (tissue Dice vs rule 0.04).
+- **Zero-filled gaps break the baseline.** With missing voxels set to 0 (the bank's "no data", and how DANDI's missing
+  chunks look), one or two missing planes lower tissue Dice by about 0.2-0.3 and one missing chunk-like box by
+  0.06-0.10, and in both the model predicts almost no nuclei, even on the planes that have data. A likely cause,
+  **not tested by an ablation**, is instance norm: it normalizes each tile by its own statistics, and zeros far below
+  the acquisition-normalized tissue range would shift them (see the card's "intensity blindness" section). The two
+  held-out views with real missing chunks (n = 2, too few to summarize) show the same pattern in their counts: the
+  model marks far more tissue than the rule there.
 - **Compact stacks hold up better than expected** for a model without a voxel-size input: tissue Dice vs rule stays
-  at 0.80-0.91 with 2-8 times sparser planes, and nuclei at about 55-85 % of the `vol3d` agreement. The single plane,
+  at 0.80-0.91 with planes 2-8 times sparser, and the predicted nuclei share stays near the rule's. The single plane,
   repeated, keeps tissue at 0.78 / 0.91.
-- The rule targets on compact stacks come from the whole view, so they are not degraded with the input; the
-  `vs_whole view` column isolates the effect of the geometry on the model alone.
+- The rule targets on compact stacks come from the whole view, so they are not degraded with the input. The `vs_full`
+  column isolates the effect of the geometry on the model alone.
 
 For the next models: train with the case recipes as augmentation (`data.case`), mask or ignore missing planes rather
-than feeding zeros, or give the model a validity channel; and report on this benchmark with the compact and masked
-layouts both.
+than feeding zeros, or add a validity channel; test the instance-norm hypothesis with the batch-norm variant
+(`unet_baseline_bn.yaml`); and report on this benchmark in both layouts.
 
 
 ## Open questions
