@@ -268,6 +268,18 @@ def test_comment_refuses_an_odd_page_url(tmp_path, monkeypatch):
     assert pp.main(["comment", "--manifest", str(tmp_path / "m.json"), "--url", "javascript:alert(1)"]) == 1
 
 
+def test_comment_links_an_http_page_url_over_https(tmp_path, monkeypatch):
+    """Pages gives http://<custom domain>/... when HTTPS is not enforced; the comments link the https form."""
+    monkeypatch.setenv("GH_REPO", REPO)
+    seen = []
+    monkeypatch.setattr(pp, "gh_json", lambda *a, **k: [])
+    monkeypatch.setattr(pp, "recently_closed", lambda: [])
+    monkeypatch.setattr(pp, "comment_body", lambda state, url, *rest: seen.append(url) or "")
+    (tmp_path / "m.json").write_text(json.dumps({"previews": [{"pr": 7, "sha": "a" * 40, "run_id": 1, "bytes": 1}]}))
+    pp.main(["comment", "--manifest", str(tmp_path / "m.json"), "--url", "http://example.org/allineate"])
+    assert seen and all(u == "https://example.org/allineate/" for u in seen)
+
+
 def test_production_is_the_latest_successful_main_run_without_its_previews(tmp_path, monkeypatch):
     monkeypatch.setenv("GH_REPO", REPO)
     runs = [

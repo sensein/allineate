@@ -4,22 +4,21 @@ name: PR previews
 # latest successful CI run on main) and every live preview (the github-pages artifact of each open pull request's latest
 # successful CI run). Nothing stores the previews and nothing here writes to the repository: a closed pull request drops out
 # at the next deployment. scripts/pr_previews.py collects the artifacts, checks their sizes and paths, and writes the comments.
-# workflow_run and pull_request_target workflows run from the default branch's copy of this file, so it acts once on main.
+# workflow_run workflows run from the default branch's copy of this file, so it acts once on main. A merged pull request
+# drops out when main's CI completes (its workflow_run run redeploys); one closed without merging drops out at the next
+# deployment of any kind, at the latest the daily run.
 on:
   workflow_run:
     workflows: [CI]
     types: [completed]
-  pull_request_target:
-    types: [closed]
   schedule:
-    - cron: "23 4 * * *"   # daily: catches a missed event (a closed pull request whose cleanup did not run) and expiring artifacts
+    - cron: "23 4 * * *"   # daily: drops pull requests closed without merging, catches a missed event and expiring artifacts
   workflow_dispatch:
 
 permissions: { contents: read }
 
 # Preview runs one at a time (group pr-previews). Each run deploys the whole current state, so a pending run replaced by a
-# newer one loses nothing. Runs that will not deploy (a failed or fork CI run, a closed pull request, which only asks for a
-# run on main) get a group of their own, so they never replace a pending one. The deploy job also takes the group pages,
+# newer one loses nothing. Runs that will not deploy (a failed or fork CI run) get a group of their own, so they never replace a pending one. The deploy job also takes the group pages,
 # shared with ci.yml's deploy job, so the two never deploy at the same moment (docs/dev/DEPLOY.md, "Concurrency").
 concurrency:
   group: >-
@@ -30,21 +29,6 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  closed:
-    # Runs in the base branch's context with the base branch's copy of this file. It never checks out or runs anything from
-    # the pull request: it only starts this workflow on main (workflow_dispatch, which a GITHUB_TOKEN may start), whose run
-    # deploys the site without the closed pull request and marks its comment "removed". The github-pages environment admits
-    # deployments from main only, and the base branch of a stacked pull request is not main.
-    name: Redeploy without the closed pull request
-    if: github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions: { actions: write }
-    steps:
-      - name: Run this workflow on main
-        env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
-        run: gh workflow run pr-preview.yml --ref main
-
   assemble:
     # Reads only: main's own scripts (workflow_run, schedule and Run workflow on main all run on main), the API, and CI's
     # artifacts, which are data: checked and extracted, never run. A CI run of a fork never gets here (head repository check),

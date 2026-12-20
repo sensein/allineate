@@ -97,8 +97,7 @@ def test_default_permissions_are_read_only_and_no_job_writes_contents():
     for path in WORKFLOWS:
         wf = _load(path)
         assert wf["permissions"] == {"contents": "read"}, f"{path.name}: default permissions must be contents: read"
-        if path != PREVIEW:   # pr-preview.yml's closed job is the one exception, checked in test_preview_close_job_*
-            assert "pull_request_target" not in _on(wf), f"{path.name} runs on pull_request_target"
+        assert "pull_request_target" not in _on(wf), f"{path.name} runs on pull_request_target"
         for job_id, job in wf["jobs"].items():
             perms = _permissions(wf, job)
             assert perms.get("contents", "read") == "read" and "*" not in perms, f"{path.name}:{job_id} asks for {perms}"
@@ -290,7 +289,6 @@ def _preview():
 def test_preview_triggers():
     on = _on(_preview())
     assert on["workflow_run"] == {"workflows": ["CI"], "types": ["completed"]}, on
-    assert on["pull_request_target"] == {"types": ["closed"]}, on
     assert "schedule" in on and "workflow_dispatch" in on, on
     assert "pull_request" not in on and "push" not in on, on
 
@@ -303,22 +301,10 @@ def test_preview_deploys_only_successful_ci_runs_of_this_repository_from_main():
     assert cond.startswith("github.ref == 'refs/heads/main' && "), cond
     assert FORK_CHECK in cond and "github.event.workflow_run.conclusion == 'success'" in cond, cond
     assert "github.actor != 'dependabot[bot]'" in cond, cond
-    assert "pull_request_target" not in cond, "a closed pull request only starts a run on main"
     for job_id in ("deploy", "comment"):
         assert "github.ref == 'refs/heads/main'" in jobs[job_id]["if"], job_id
         needs = jobs[job_id]["needs"]
         assert "assemble" in ([needs] if isinstance(needs, str) else needs), job_id
-    assert jobs["closed"]["if"] == ("github.event_name == 'pull_request_target' && "
-                                    "github.event.pull_request.head.repo.full_name == github.repository")
-
-
-def test_preview_close_job_runs_no_pull_request_code():
-    """pull_request_target runs with the base repository's token: the job only starts this workflow on main."""
-    closed = _preview()["jobs"]["closed"]
-    assert _permissions(_preview(), closed) == {"actions": "write"}
-    assert not [s for s in closed["steps"] if "uses" in s], "no actions, no checkout"
-    assert [str(s["run"]).strip() for s in closed["steps"]] == ["gh workflow run pr-preview.yml --ref main"]
-    assert "github.event.pull_request.head" not in yaml.safe_dump(closed["steps"]), "nothing from the pull request reaches a step"
 
 
 def test_preview_jobs_check_out_main_only_and_never_pull_request_code():
@@ -341,7 +327,6 @@ def test_preview_permissions_are_least_privilege_per_job():
     wf = _preview()
     perms = {j: _permissions(wf, job) for j, job in wf["jobs"].items()}
     assert perms == {
-        "closed": {"actions": "write"},
         "assemble": {"contents": "read", "actions": "read", "pull-requests": "read"},
         "deploy": {"pages": "write", "id-token": "write"},
         "comment": {"contents": "read", "pull-requests": "write"},
@@ -362,7 +347,7 @@ def test_preview_deploy_job_runs_no_repository_code():
 
 def test_preview_deployments_share_one_concurrency_group_and_are_never_cancelled():
     """Preview runs go one at a time (group pr-previews): each deploys the whole current state, so a pending run replaced by
-    a newer one loses nothing, and a run that will not deploy (failed or fork CI run, closed pull request) never takes the
+    a newer one loses nothing, and a run that will not deploy (failed or fork CI run) never takes the
     group. Both Pages deployers' deploy jobs share the group pages, so they never deploy at the same moment; as each
     workflow runs one at a time (pr-previews; ci-refs/heads/main on main), pages holds at most one deploy job of each and
     never has a pending job replaced."""
