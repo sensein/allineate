@@ -157,9 +157,9 @@ Reproduce:
 
 ```bash
 # on a Slurm node with Playwright + SwiftShader (see pilot/scripts/nd_compare.mjs header for env)
-DEMO_ROOT=demo OUT_DIR=$G/ndcmp_full Z=9 CORE=160 node pilot/scripts/nd_compare.mjs
-CELLS=NN:117 VESSELS= ONLY=fable_blobs_v2,nd_cellpose,nd_stardist,nd_cellfinder OUT_DIR=$G/ndcmp_full node pilot/scripts/nd_compare.mjs
-python pilot/scripts/nd_compare.py $G/ndcmp_full $G/ndcmp_full/figs --md tables.md
+DEMO_ROOT=demo OUT_DIR=$HWSEG_WORK/ndcmp_full Z=9 CORE=160 node pilot/scripts/nd_compare.mjs
+CELLS=NN:117 VESSELS= ONLY=fable_blobs_v2,nd_cellpose,nd_stardist,nd_cellfinder OUT_DIR=$HWSEG_WORK/ndcmp_full node pilot/scripts/nd_compare.mjs
+python pilot/scripts/nd_compare.py $HWSEG_WORK/ndcmp_full $HWSEG_WORK/ndcmp_full/figs --md tables.md
 ```
 
 Overlays (central plane; dashed = scored core): ![YO 117](figs/YO117_q80.jpg) ![YO 90](figs/YO90_q95.jpg)

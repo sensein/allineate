@@ -1,9 +1,9 @@
 #!/bin/bash
 # usage: run_blobs_iter.sh TAG PART   (PART = a: stats/sizes/phantom/montages, b: robustness + progression)
 set -eo pipefail
-R=/orcd/scratch/bcs/002/satra/hwseg-tmp/run_py.sh
+. "$(dirname "$0")/work.sh"
 W=pilot/fable
-O=/orcd/scratch/bcs/002/satra/hwseg-tmp/fable/out/$1
+O=$F/out/$1
 mkdir -p $O
 if [ "$2" = a ]; then
 FABLE_OVR="$3" $R $W/make_blobs.py $O/fable_blobs.json

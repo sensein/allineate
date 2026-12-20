@@ -431,3 +431,9 @@ scripts run, and esbuild and the Vitest toolchain find their native binaries in 
 
 Rules for new code: TypeScript with `strict`; no file with lines over 160 characters; no module-level mutable state
 outside `app`; pure logic separate from DOM / GPU code; each package exports through `src/index.ts`.
+
+Keep personal paths and host names out of commits (the repository is public): write `$HWSEG_WORK/...` or a placeholder
+such as `<scratch>/...` instead of your scratch or home directory, and name the GPU type, not the cluster node.
+`tests/test_no_personal_paths.py` fails CI on cluster or home paths and node names in tracked files; run the same check
+before you commit with `python scripts/check_no_personal_paths.py` (optionally with the staged file names, from a git
+pre-commit hook).

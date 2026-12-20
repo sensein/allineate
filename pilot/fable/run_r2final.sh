@@ -1,8 +1,8 @@
 #!/bin/bash
 # run_r2final.sh PART : round-2 final tables and montages for pilot/fable/fable_{blobs,vessels}_v2.json
 set -eo pipefail
-R=/orcd/scratch/bcs/002/satra/hwseg-tmp/run_py.sh; W=pilot/fable; O=/orcd/scratch/bcs/002/satra/hwseg-tmp/fable/out/r2_final; mkdir -p $O
-SB=/orcd/scratch/bcs/002/satra/hwseg-tmp/fable/slabbank; B=$W/fable_blobs_v2.json; V=$W/fable_vessels_v2.json
+. "$(dirname "$0")/work.sh"; W=pilot/fable; O=$F/out/r2_final; mkdir -p $O
+SB=$F/slabbank; B=$W/fable_blobs_v2.json; V=$W/fable_vessels_v2.json
 case $1 in
 gen) $R $W/make_blobs_v2.py $B; $R $W/make_vessels_v2.py $V; $R $W/fable_check.py cost $B; $R $W/fable_check.py cost $V;;
 b1) $R pilot/scripts/fable_eval.py $B $O/blobs_old --stains YO,NN --levels 0,1 --phantom --progression

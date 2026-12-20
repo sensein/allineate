@@ -83,10 +83,12 @@ the gates or new work uses it, or it regenerates a committed artifact. **Pilot-o
 
 The engines and the golden tests stayed live, so only the authoring tools need to come back into use.
 
-1. **Data.** The pilot's crop banks were `$G/fable/bank` (`pilot/scripts/make_crop_bank.py`), `$G/fable/slabbank`
-   (`scripts/make_slab_bank.py`) and `$G/hier/hbank` (`pilot/scripts/hier_make_bank.py`), with
-   `G=/orcd/scratch/bcs/002/satra/hwseg-tmp`. They are not in the repository. On 2026-12-16 they could not be read from
-   another account, and scratch may be purged. Rebuild them with those scripts, or better, evaluate on snapshot bank v1
+1. **Data.** The pilot's crop banks were `$HWSEG_WORK/fable/bank` (`pilot/scripts/make_crop_bank.py`),
+   `$HWSEG_WORK/fable/slabbank` (`scripts/make_slab_bank.py`) and `$HWSEG_WORK/hier/hbank` (`pilot/scripts/hier_make_bank.py`),
+   with `HWSEG_WORK` set to the pilot author's scratch directory. The pilot scripts read their banks and write their
+   outputs under `$HWSEG_WORK`: set it to your own scratch directory (they stop with a message when it is not set). The
+   banks are not in the repository. On 2026-12-16 they could not be read from another account, and scratch may be
+   purged. Rebuild them with those scripts, or better, evaluate on snapshot bank v1
    ([`bank-manifests/v1/README.md`](../bank-manifests/v1/README.md)), which has stratified views and held-out splits.
 2. **Flat programs** (format `Program`, engine `src/hwseg/model.py` / `demo/engine.js`). Start from a generator in
    `pilot/fable/` (shared helpers in `fable_common.py`). Look at results on real windows with `pilot/fable/fable_check.py`

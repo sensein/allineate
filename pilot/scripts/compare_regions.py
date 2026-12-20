@@ -1,11 +1,12 @@
 """Whole-slab class maps: builder tissue vs hand-written tissue / cortex-wm / layers, on a +-2 plane slab around the centre
 (what the viewer feeds a FOV pass), display image input."""
-import json, sys, numpy as np, torch
+import json, os, sys, numpy as np, torch
 import matplotlib; matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from hwseg.exposure import display
 from hwseg.model import Program, WiredTransformer
-bank = np.load("/orcd/scratch/bcs/002/satra/hwseg-tmp/fable/slabbank.npz"); meta = [m for m in json.load(open("/orcd/scratch/bcs/002/satra/hwseg-tmp/fable/slabbank.json")) if m["key"].endswith("_L6_full")]
+W = os.environ.get("HWSEG_WORK") or sys.exit("set HWSEG_WORK to your scratch directory: this script reads $HWSEG_WORK/fable/slabbank.{npz,json}")
+bank = np.load(f"{W}/fable/slabbank.npz"); meta = [m for m in json.load(open(f"{W}/fable/slabbank.json")) if m["key"].endswith("_L6_full")]
 W = {k: WiredTransformer(Program.from_json(open(f).read()), torch.float32) for k, f in {"builder": "demo/models/tissue.json", "f_tissue": "pilot/fable/fable_tissue.json", "f_cortex_wm": "pilot/fable/fable_cortex_wm.json", "f_layers": "pilot/fable/fable_layers.json"}.items()}
 PAL = {"bg": (0.1, 0.1, 0.15), "gray": (1, .63, .16), "white": (.24, .55, 1), "tissue": (.4, .8, .5), "cortex": (1, .63, .16), "wm": (.24, .55, 1), "sup": (1, .9, .2), "mid": (.4, .85, .4), "deep": (.2, .6, .6)}
 fig, ax = plt.subplots(len(meta), 5, figsize=(22, 3.4 * len(meta)), squeeze=False)

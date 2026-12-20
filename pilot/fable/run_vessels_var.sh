@@ -1,9 +1,9 @@
 #!/bin/bash
 # usage: run_vessels_var.sh TAG "OVERRIDES"   -> quick variant check (phantom P/R + sizes + montage), weights written to scratch only
 set -eo pipefail
-R=/orcd/scratch/bcs/002/satra/hwseg-tmp/run_py.sh
+. "$(dirname "$0")/work.sh"
 W=pilot/fable
-O=/orcd/scratch/bcs/002/satra/hwseg-tmp/fable/out/$1
+O=$F/out/$1
 mkdir -p $O
 FABLE_OVR="$2" $R $W/make_vessels.py $O/fable_vessels.json
 $R $W/fable_check.py phantom $O/fable_vessels.json --kind vessels
