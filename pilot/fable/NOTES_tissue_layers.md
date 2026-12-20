@@ -166,7 +166,7 @@ because no intensity cue is used; that also means the gray/white boundary is a *
 Intermediate weight files of every iteration: /orcd/scratch/bcs/002/satra/hwseg-tmp/fable/out/tl/{t1,t2,c1..c6,f1,f2}.
 `figs_tissue/`: default-view class maps at L6 (4 whole slabs) and L5 (12 windows) for the three programs; cortex_wm at
 c0.5 / c2 / c4 / g0.5 / g2 on L6; dark (b-0.5) and washed-out (b+0.6) views; zoomed crop; pseudo-L4; the repo harness
-(`scripts/fable_eval.py`) montages for tissue at L5; robustness tables `robust_*.txt`.
+(`pilot/scripts/fable_eval.py`) montages for tissue at L5; robustness tables `robust_*.txt`.
 
 ## Final observations (centre plane +-1 plane, percentile display window)
 

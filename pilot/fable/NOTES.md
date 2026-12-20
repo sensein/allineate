@@ -64,7 +64,7 @@ Exposure
 
 Common tools per iteration: `fable_check.py stats` (band statistics on real crops), `robust` (IoU of `seg` vs the
 default view under contrast/gamma/brightness), `sizes` (clean synthetic balls/tubes of known diameter),
-`scripts/fable_eval.py` montages + `--phantom` + `--progression`.
+`pilot/scripts/fable_eval.py` montages + `--phantom` + `--progression`.
 
 ### blobs v1 (4 layers, d=37, 204 nonzero)
 Design: 6 octave Gaussians (2.5..80 um), band k = G_k - G_{k+1}; threshold max(10 * FOVmean(relu(-band)), 0.035);
@@ -196,9 +196,9 @@ background clips to 0, the anisotropy statistic collapses and clipped-noise clus
 marks), phantom better everywhere (base 0.32 -> 0.41, c0.5 0.34 -> 0.54, c2 0.64 -> 0.70, g0.5 0.60 -> 0.73), but the
 c=2 montage of LEC_97_L0 still shows blotchy marks on speckle clusters (3.6% of the slice); see limitations.
 
-## Final metrics (all run through scripts/fable_eval.py or fable_check.py on Slurm)
+## Final metrics (all run through pilot/scripts/fable_eval.py or fable_check.py on Slurm)
 
-Phantom F1 of `seg` (scripts/fable_eval.py --phantom; 3 seeds each)
+Phantom F1 of `seg` (pilot/scripts/fable_eval.py --phantom; 3 seeds each)
 
 | view | blobs, cells phantom | vessels, vessels phantom (15 cells + 3 vessels) | builder reference cells (given) |
 |---|---|---|---|
@@ -372,7 +372,7 @@ Buffer cost for a 500 x 300 voxel FOV pass (rule of demo/app.js: slab * H * W <=
 | vessels_v2 | 1 | 1, 5, 8 | 3 | 450,000 | 64 MB | 68 MB | fits |
 (v1 for comparison: blobs d=51 with a 240 um window, vessels d=95 with 285 um: ~100-voxel halo at level 0.)
 
-Phantom F1 of seg (scripts/fable_eval.py --phantom)
+Phantom F1 of seg (pilot/scripts/fable_eval.py --phantom)
 
 | view | blobs_v2 (cells) | blobs v1 | vessels_v2 (vessels) | vessels v1 |
 |---|---|---|---|---|

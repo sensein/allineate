@@ -13,7 +13,7 @@ looking at images / printed statistics; no optimizer, no labels.
   FOV threshold kappa * mean(score): YO/NN L0-L1 detect blobs but NN_86_L0 (noise-dominated NeuN view) gives 3 % speckle:
   the rank transform spreads background noise over [0,1].
 * cells v2 (c2.png): per-scale calibration R_s > 1.0 * FOV-mean|trace_s|: almost nothing detected.
-  hier_diag.py statistics: p99(R)/mean|tr| = 0.4-0.7 at stage 0, 0.15-0.35 at stages 1-3; noise (NN_86_L0) p999 0.057 at
+  `pilot/scripts/hier_diag.py` statistics: p99(R)/mean|tr| = 0.4-0.7 at stage 0, 0.15-0.35 at stages 1-3; noise (NN_86_L0) p999 0.057 at
   s0 vs 0.07 on YO nuclei. -> threshold_s = max(kappa_s * mean|tr_s|, floor_s), floor 0.03 at s0 (above NN_86 noise
   p999 at sigma 1.6 vox), 0.012 above.
 * cells v3/v4 (c3.png, c4.png): kappa_s = (0.4, 0.4): NN_161_L0 somata mostly found (orange = soma, blue = cluster),

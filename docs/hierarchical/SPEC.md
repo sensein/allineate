@@ -109,7 +109,7 @@ Guaranteed (exact, independent of data):
 * Separable evaluation equals the dense masked softmax (test); Python float64, JS-CPU float32 and WebGPU float32 agree
   (`demo/test/golden_hier.json`; worst continuous difference 3.5e-4 JS-CPU, 4.6e-3 WebGPU on a steep ramp output).
 
-Measured only (LOG.md, `scripts/hier_eval.py`): detection quality on real windows, robustness to quantised transforms,
+Measured only (LOG.md, `pilot/scripts/hier_eval.py`): detection quality on real windows, robustness to quantised transforms,
 consistency across pyramid levels, behaviour on dark / flat / saturated views.
 
 ## 7. Known limitations (honest)

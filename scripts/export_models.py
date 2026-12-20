@@ -22,16 +22,16 @@ for k, p in models.items():
                   family=k.split('_x')[0], scale=p.meta.get('scale', 1), sigma0=p.meta.get('sigma0'))
 json.dump(index, open(f"{OUT}/index.json", "w"), indent=1)
 
-# hand-written weight files (weights/fable): copied verbatim, indexed with their own kind
+# hand-written weight files: the shipped copies in demo/models (sha256-pinned in demo/models/registry.json) are the source;
+# their generators are archived in pilot/fable/. Copied verbatim when OUT is another directory, indexed with their own kind.
 import shutil
 from hwseg.model import Program
 FABLE = {"fable_blobs": "blobs", "fable_vessels": "vessels_ms", "fable_exposure": "exposure", "fable_blobs_v2": "blobs", "fable_vessels_v2": "vessels_ms",
          "fable_tissue": "tissue2", "fable_cortex_wm": "cortex_wm", "fable_layers": "layers2"}
 for name, kind in FABLE.items():
-    src = os.path.join(os.path.dirname(__file__), "..", "weights", "fable", name + ".json")
-    if not os.path.exists(src):
-        continue
-    shutil.copy(src, f"{OUT}/{name}.json")
+    src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "demo", "models", name + ".json")
+    if not os.path.samefile(os.path.dirname(src), OUT):
+        shutil.copy(src, f"{OUT}/{name}.json")
     pr = Program.from_json(open(src).read()); tot, nz = pr.n_params()
     nh = sum(len(L.heads) for L in pr.layers)
     index[name] = dict(file=f"{name}.json", kind=kind, dense=tot, nonzero=nz, heads=nh, layers=len(pr.layers), tile=128,
