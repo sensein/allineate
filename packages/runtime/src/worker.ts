@@ -1,7 +1,8 @@
 // The runtime worker (built into demo/runtime-worker.js, loaded as a module Web Worker by the page): runs the backends off
 // the main thread, so the page stays responsive while tiles compute. It owns its own WebGPU device, volume readers (fetch +
 // decompression of the zarr chunks) and parsed programs. One request at a time is computing on the GPU; the page decides
-// the order (runner.ts) and cancels (a cancelled request stops at its next check; the page may terminate a busy worker).
+// the order (runner.ts) and cancels (a cancelled request stops at its next check, at the latest before its GPU work; the
+// page may terminate a busy worker, but not while it reports GPU work running: 'gpu' replies, issue #141).
 import { isCancelled, throwIfCancelled } from './cancel.js';
 import { LocalBackends } from './backends/local.js';
 import { requestProblem, transferables, type WorkerReply, type WorkerRequest } from './protocol.js';
@@ -35,6 +36,7 @@ async function handle(
   signal: AbortSignal,
 ): Promise<{ value: unknown; transfer?: Transferable[] }> {
   const say = (text: string) => reply({ id: m.id, type: 'say', text });
+  const gpu = (on: boolean) => reply({ id: m.id, type: 'gpu', on });
   // a replacement worker (the page restarts one that stays busy after a cancel) gets the requests still pending, which can
   // be a tile before any prepare: every request starts the device first (once)
   if (m.type !== 'init') await host.init();
@@ -45,12 +47,12 @@ async function handle(
       return { value: await host.backend(m.job.backend ?? '').prepare(m.job, { signal, say }) };
     case 'tile': {
       const out: TileOutput = await exclusive(signal, () =>
-        host.backend(m.job.backend ?? '').runTile(m.prep, m.job, m.tile, { signal, say }),
+        host.backend(m.job.backend ?? '').runTile(m.prep, m.job, m.tile, { signal, say, gpu }),
       );
       return { value: out, transfer: transferables(out) };
     }
     case 'exposure':
-      return { value: await exclusive(signal, () => host.exposure(m.src, m.level, m.zl, m.box)) };
+      return { value: await exclusive(signal, () => host.exposure(m.src, m.level, m.zl, m.box, { signal, gpu })) };
     default:
       throw new Error(`unknown request type ${JSON.stringify((m as { type?: unknown }).type)}`);
   }

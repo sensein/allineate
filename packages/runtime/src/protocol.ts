@@ -1,5 +1,6 @@
 // Messages between the page and the runtime worker (pure types). Requests carry an id; the worker answers each with one
-// reply (or an error), and may send status lines ('say') while a request runs. 'cancel' aborts a request in the worker.
+// reply (or an error), and may send status lines ('say') and the start and end of its GPU work ('gpu') while a request
+// runs. 'cancel' aborts a request in the worker.
 import type { PreparedJob, TileOutput } from './backend.js';
 import type { JobDescription, JobSource } from './job.js';
 import type { Box } from './plan.js';
@@ -15,7 +16,9 @@ export type WorkerRequest =
 export type WorkerReply =
   | { id: number; type: 'ok'; value: unknown }
   | { id: number; type: 'error'; message: string; cancelled?: boolean }
-  | { id: number; type: 'say'; text: string };
+  | { id: number; type: 'say'; text: string }
+  /** the request's GPU work started (on) or ended: it cannot be interrupted meanwhile */
+  | { id: number; type: 'gpu'; on: boolean };
 
 const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
 const isNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
@@ -57,6 +60,8 @@ export function replyProblem(m: unknown): string | null {
       return typeof m['message'] === 'string' ? null : "'error' without a message";
     case 'say':
       return typeof m['text'] === 'string' ? null : "'say' without text";
+    case 'gpu':
+      return typeof m['on'] === 'boolean' ? null : "'gpu' without on";
     default:
       return `unknown reply type ${JSON.stringify(m['type'])}`;
   }
