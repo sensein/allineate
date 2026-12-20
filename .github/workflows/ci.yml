@@ -143,6 +143,9 @@ jobs:
       - name: Vendored runtimes (Pyodide, onnxruntime-web, fzstd from the site, no CDN; a tiny onnxruntime-web session on WebAssembly; tampering refused)
         env: { SITE: "${{ runner.temp }}/site" }
         run: node demo/test/vendor_test.mjs
+      - name: Content Security Policy (headers on a repeat visit, refused scripts, framing by another origin or site)
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/csp_test.mjs
       - name: Freehand tracing (drag on a panel, painted layer via the service worker, undo, export / reload, shared link)
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/trace_test.mjs

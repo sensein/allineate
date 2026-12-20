@@ -15,6 +15,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const ALLOWED_HOSTS = {
   'dandiarchive.s3.amazonaws.com': 'image data (DANDI 000108 zarr chunks)',
   'huggingface.co': 'reference-model weights, refused unless size and SHA-256 match (demo/nd/nd-seg.js)',
+  '*.hf.co': 'the CDN hosts the huggingface.co weight downloads redirect to (in the connect-src of the CSP, packages/core/src/csp.ts)',
   'www.w3.org': 'the SVG XML namespace',
   'github.com': 'links shown to people',
   'www.npmjs.com': 'links shown to people (where a vendored runtime comes from)',
@@ -37,7 +38,7 @@ const HTML_RULES = [
   ['remote stylesheet or module', new RegExp(String.raw`<link\b[^>]*\bhref\s*=\s*['"]?${ABS}`, 'gi')],
   ...JS_RULES, // inline scripts
 ];
-const URL_RE = /\bhttps?:\/\/([^/\s'"\x60<>)\\${}]*)/g; // a host, or nothing when it is computed (${...})
+const URL_RE = /\bhttps?:\/\/([^/\s'"\x60<>)\\${};,]*)/g; // a host, or nothing when it is computed (${...}); ; and , end a CSP source
 
 /** Blank out comments (keeping line numbers): block comments, line comments that start a line or follow a space or ;,(){} */
 export function stripComments(text, html = false) {

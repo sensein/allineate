@@ -3,12 +3,14 @@
 import { chromium } from 'playwright';
 import { ngState } from '../ng-state.js';
 import http from 'http'; import fs from 'fs'; import path from 'path';
+import { watchCsp } from './csp_watch.mjs';
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8411);
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?')[0].split('#')[0]); if (f.endsWith('/')) f += 'index.html';
   if (!fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end(); }
   r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f)); }).listen(PORT);
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU', '--disable-vulkan-surface', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader'] });
+const csp = watchCsp(browser);                                            // the site runs under its own policy (issue #71)
 const assets = JSON.parse(fs.readFileSync(path.join(ROOT, 'assets.json'), 'utf8'));
 const demos = JSON.parse(fs.readFileSync(path.join(ROOT, 'py/demos/index.json'), 'utf8'));
 const stains = (process.env.STAINS || 'YO,NN,LEC').split(','), PS = (process.env.PS || '150,8,1.2').split(',').map(Number);
@@ -51,4 +53,5 @@ const pg = await browser.newPage(); await pg.goto(`http://localhost:${PORT}/ng/i
 await pg.waitForFunction(() => window.__hwNg && window.__hwNg.ready, null, { timeout: 120000 });
 const st = await pg.evaluate(async (c) => window.__hwNg.runPython(c), fs.readFileSync(path.join(ROOT, 'py/selftest.py'), 'utf8')); console.log('selftest:', st.ok, /ALL PASS/.test(st.out) ? 'ALL PASS' : st.out.slice(-300)); if (!(st.ok && /ALL PASS/.test(st.out))) failures++;
 console.log(`demos: ${results.filter((r) => r.ok).length}/${results.length} passed; failures ${failures}`);
+console.log(csp.ok() ? 'PASS no Content Security Policy violations' : `FAIL Content Security Policy violations ${csp.summary()}`); if (!csp.ok()) failures++;
 await browser.close(); srv.close(); process.exit(failures ? 1 : 0);

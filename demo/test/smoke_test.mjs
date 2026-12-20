@@ -5,6 +5,7 @@
 // there, never page output);  WEBGPU=hw (hardware WebGPU on a GPU node instead of SwiftShader; scripts/slurm/gpu_bench.sbatch)
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
+import { watchCsp } from './csp_watch.mjs';
 const LIVE = process.env.LIVE, ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8421);
 let srv = null, base = LIVE;
 if (!LIVE) {
@@ -19,6 +20,7 @@ const gpuArgs = HW ? ['--ignore-gpu-blocklist', '--use-angle=vulkan']
   : ['--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader'];
 const browser = await chromium.launch({
   headless: true, args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU', '--disable-vulkan-surface', ...gpuArgs] });
+const csp = watchCsp(browser);                                            // the site runs under its own policy (issue #71)
 const page = await browser.newPage({ viewport: { width: 1500, height: 900 } });
 const problems = [];
 page.on('pageerror', (e) => problems.push('pageerror: ' + e.message.slice(0, 200)));
@@ -79,6 +81,7 @@ const adapter = await page.evaluate(async () => {   // which WebGPU adapter the 
 if (HW) check('hardware WebGPU adapter (WEBGPU=hw)', adapter && !adapter.fallback && !/swiftshader/i.test(adapter.architecture + adapter.description),
   JSON.stringify(adapter));
 await page.screenshot({ path: path.join(OUT, 'smoke.png') });
+check('no Content Security Policy violations', csp.ok(), csp.summary());
 check('no page errors or failed requests', problems.length === 0, problems.slice(0, 4).join(' ; '));
 await browser.close(); if (srv) srv.close();
 const bad = checks.filter((c) => !c.ok).length, total = Math.round((Date.now() - t0) / 1000);

@@ -2,6 +2,7 @@
 // silently. Checks the sidebar only (no model is run), so it is quick. Env: SITE=<assembled tree>, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
+import { watchCsp } from './csp_watch.mjs';
 const ROOT = process.env.SITE, PORT = +(process.env.PORT || 8431);
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 const base = path.resolve(ROOT);
@@ -9,6 +10,7 @@ const srv = http.createServer((q, r) => { let f = path.resolve(base, '.' + decod
   if (!f.startsWith(base) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end(); }
   r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f)); }).listen(PORT, '127.0.0.1');
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
+const csp = watchCsp(browser);                                            // the site runs under its own policy (issue #71)
 const link = (ui) => `http://127.0.0.1:${PORT}/index.html#s=` + encodeURIComponent(JSON.stringify({ v: 1, ui: { sub: 'MITU01', stain: 'YO', sample: '90', ...ui } }));
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
 async function load(ui) {
@@ -30,5 +32,6 @@ r = await load({ model: 'no_such_model' });
 check('unknown model: visible notice', /unknown model/.test(r.notice) && !r.auto, JSON.stringify(r));
 r = await load({});
 check(`no model in the link: a stable default (${stableId})`, r.model === stableId && !r.exp, JSON.stringify(r));
+check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.close();
 process.exit(fails ? 1 : 0);
