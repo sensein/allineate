@@ -67,6 +67,18 @@ export const toLevelIndex = (g: number, off: number, f: number): number => Math.
 export const fromLevelCoord = (v: number, off: number, f: number): number => (v + 0.5) * f + off;
 
 /**
+ * The slab of global level-0 coordinates that level voxel `index` covers along its axis, as its centre `plane` and half-thickness
+ * `half`: the painted layer shows that voxel for every position g with plane - half <= g < plane + half (toLevelIndex(g) === index),
+ * so an outline drawn at `plane` is shown exactly there (issue #146; the outline layer's shader applies inSlab).
+ */
+export const planeSlab = (index: number, off: number, f: number): { plane: number; half: number } => ({
+  plane: fromLevelCoord(index, off, f),
+  half: f / 2,
+});
+/** Whether global coordinate g is inside a slab (half-open, as the label voxel itself). */
+export const inSlab = (g: number, { plane, half }: { plane: number; half: number }): boolean => g - plane >= -half && g - plane < half;
+
+/**
  * Neuroglancer source transform that puts a level-`f` volume whose voxel_offset was rounded (round(off / f), per axis) at its
  * exact place: the fractional rest of off / f, in level voxels, as a translation. `off` (z, y, x) is the image's level-0 voxel
  * translation and `spUm` (z, y, x) the level's voxel size in micrometres (the resolution the layer's info declares).

@@ -36,6 +36,11 @@ function planeAxis(normal, displayIdx, names, tol = 1e-3) {
 var toLevelCoord = (g, off, f) => (g - off) / f - 0.5;
 var toLevelIndex = (g, off, f) => Math.floor((g - off) / f);
 var fromLevelCoord = (v, off, f) => (v + 0.5) * f + off;
+var planeSlab = (index, off, f) => ({
+  plane: fromLevelCoord(index, off, f),
+  half: f / 2
+});
+var inSlab = (g, { plane, half }) => g - plane >= -half && g - plane < half;
 function fractionalTransform(off, f, spUm) {
   const fr = [2, 1, 0].map((a) => {
     const q = (off[a] ?? 0) / f;
@@ -229,9 +234,11 @@ export {
   fractionalTransform,
   fromLevelCoord,
   inPlaneAxes,
+  inSlab,
   outlineSkipReason,
   pathToPlane,
   planeAxis,
+  planeSlab,
   renderBox,
   strokeEdit,
   taskBounds,

@@ -9,7 +9,7 @@
 //   output   - a painted segmentation layer per task ("trace: <task>"), served from memory by the service worker like the model
 //              layers, accumulating strokes across planes, with undo / redo; the outlines as a polyline annotation layer; export and
 //              re-import as label-schema JSON (docs/labels/SCHEMA.md; provenance source=human, tool=allineate.trace).
-import { TraceStore, strokeEdit, changedVoxels, viewportToDisplay, displayToGlobal, planeAxis, pathToPlane, constantAxis, fromLevelCoord, inPlaneAxes, AXIS_INDEX, outlineSkipReason, taskBounds } from './trace.js';
+import { TraceStore, strokeEdit, changedVoxels, viewportToDisplay, displayToGlobal, planeAxis, pathToPlane, constantAxis, fromLevelCoord, planeSlab, inPlaneAxes, AXIS_INDEX, outlineSkipReason, taskBounds } from './trace.js';
 
 // semantic tasks of the label schema and the classes each one allows (hwseg.labels TASKS); instance tasks are not traced here
 export const TRACE_TASKS = { tissue: [4, 1, 254, 255], regions: [5, 6, 1, 254, 255], layers: [7, 8, 9, 10, 11, 12, 6, 1, 254, 255] };
@@ -19,7 +19,27 @@ const OUTLINES = 'trace outlines';
 const MAX_BOX = 16e6;                                                            // voxels in one stroke's bounding box
 const MAX_VERTICES = 10000;                                                      // vertices in one outline
 const LINK_MAX_OUTLINES = 500, LINK_MAX_VOXELS = 64e6;                           // a shared link's rebuild: outlines, and their bounding boxes in total
-const LINE_SHADER = 'void main() { setColor(defaultColor()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0); }';
+// A trace outline is shown only on the level-0 planes where its fill is (issue #146): Neuroglancer draws an annotation on every
+// cross-section within its depth range (crossSectionDepth, by default 10 screen pixels deep: tens of planes at the zoom a stroke
+// is drawn at), so each outline carries its axis (index among the layer's dimensions), the centre of its label voxel along that
+// axis and the voxel's half-thickness (planeSlab), and the shader discards it on a panel that looks along that axis unless the
+// view's position is inside [plane - half, plane + half), as the label voxel itself (inSlab). uModelClipBounds (the view's
+// position in the layer's coordinates), uModelViewProjection and uSubspaceMatrix are the annotation shaders' own uniforms in the
+// pinned Neuroglancer (src/annotation/type_handler.ts); demo/test/trace_plane_test.mjs checks the result. Annotations without
+// these properties (drawn with Neuroglancer's own tools) keep the default trace_half 0 and Neuroglancer's depth range.
+const OUTLINE_PROPS = [{ id: 'trace_axis', type: 'float32', default: -1 }, { id: 'trace_plane', type: 'float32', default: 0 }, { id: 'trace_half', type: 'float32', default: 0 }];
+const LINE_SHADER = `void main() {
+  setColor(defaultColor()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0);
+  int a = int(prop_trace_axis());
+  if (!PROJECTION_VIEW && a >= 0 && prop_trace_half() > 0.0) {
+    vec3 n = vec3(uModelViewProjection[0][2], uModelViewProjection[1][2], uModelViewProjection[2][2]);
+    float na = dot(n, uSubspaceMatrix[a]);
+    if (na * na > 0.98 * dot(n, n)) {
+      float d = uModelClipBounds[a] - prop_trace_plane();
+      if (d < -prop_trace_half() || d >= prop_trace_half()) discard;
+    }
+  }
+}`;
 
 export function installTrace({ core, say, openSource, imageSource, segUrl, segSource, pyCall, here, segAlpha }) {
   const setLayerList = (mutate) => core.setLayers(mutate);                       // only the layer list: view, layout, display dimensions stay
@@ -67,8 +87,9 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     const s = e.stroke, [pa, pb] = inPlaneAxes(s.axis), { keys } = keysOf(), pos = core.position(), g = grid;
     const at = (ax, v) => fromLevelCoord(v, g.off[AXIS_INDEX[ax]], g.f);
     const pts = [...s.vertices, s.vertices[0]].map(([a, b]) => keys.map((k, q) => (k === s.axis ? at(s.axis, s.index) : k === pa ? at(pa, a) : k === pb ? at(pb, b) : pos[q] || 0)));
+    const slab = planeSlab(s.index, g.off[AXIS_INDEX[s.axis]], g.f);
     const m = { trace: 1, doc, level: g.level, task: e.task, cls: s.cls, mode: s.mode, ...(e.loaded ? { loaded: 1 } : {}), ...(s.params && s.params.custom_fill ? { custom_fill: 1 } : {}) };
-    return { type: 'polyline', id: 'trace-' + e.id, points: pts, description: JSON.stringify(m) };
+    return { type: 'polyline', id: 'trace-' + e.id, points: pts, description: JSON.stringify(m), props: [keys.indexOf(s.axis), slab.plane, slab.half] };
   }
   const hasLoaded = () => store.edits.some((e) => e.loaded);
   function refreshLayers(drop = new Set(), { segOnly = false } = {}) {
@@ -83,7 +104,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       }
       if (segOnly) return out;
       const { d, keys } = keysOf(), ann = [...keep, ...(grid ? store.edits.filter((e) => e.stroke && e.stroke.vertices.length >= 3).map(outlineAnnotation) : [])];
-      if (opt.on || ann.length || old) out.push({ type: 'annotation', name: OUTLINES, annotationColor: '#ffe14d', shader: LINE_SHADER,
+      if (opt.on || ann.length || old) out.push({ type: 'annotation', name: OUTLINES, annotationColor: '#ffe14d', shader: LINE_SHADER, annotationProperties: OUTLINE_PROPS,
         source: { url: 'local://annotations', transform: { outputDimensions: Object.fromEntries(keys.map((k) => [k, d[k]])) } }, annotations: ann });
       return out;
     });
