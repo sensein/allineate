@@ -126,7 +126,9 @@ fill on.
 | `freehand`: closed, dragged | `polygon` | `properties.fill` |
 
 The shape's id is the annotation's `id`, and its plane index is `round((plane.position_um - origin_um[axis]) /
-voxel_size_um[axis])` on the document's grid (`properties.level` names the pyramid level it was drawn at). Polygons of
+voxel_size_um[axis])` on the document's grid (`properties.level` names the pyramid level it was drawn at). A traced shape
+may also carry `properties.color` (`#rrggbb`), the color of its outline set in the regions list (issue #149); the fill keeps
+its class color. Polygons of
 1.0 documents (no `kind`) are filled freehand regions; their label is their `class` from their label set's list.
 
 **Erase outlines.** `properties.mode` is `"add"` (default) or `"subtract"`. A `subtract` polygon or box records an

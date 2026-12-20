@@ -259,7 +259,12 @@ export interface Shape {
   /** ISO 8601 date-time */
   created: string;
   params?: Record<string, unknown>;
+  /** the outline's color, #rrggbb (regions list, #149); absent: the default */
+  color?: string;
 }
+
+/** An outline color as shapes store it: #rrggbb, lower case; null for anything else. */
+export const shapeColor = (c: unknown): string | null => (typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c) ? c.toLowerCase() : null);
 
 /** A new shape id: 's' and 10 base-36 characters (random; unique enough within one label document). */
 export function shapeId(rand: () => number = Math.random): string {
@@ -341,6 +346,7 @@ export function shapeMeta(s: Shape): Record<string, unknown> {
     author: s.author,
     created: s.created,
     ...(s.params ? { params: s.params } : {}),
+    ...(s.color ? { color: s.color } : {}),
   };
 }
 
@@ -375,6 +381,7 @@ export function shapeFromMeta(
     ...(m.params && typeof m.params === 'object' && !Array.isArray(m.params)
       ? { params: { ...(m.params as Record<string, unknown>) } }
       : {}),
+    ...(shapeColor(m.color) ? { color: shapeColor(m.color)! } : {}),
   };
 }
 
@@ -620,6 +627,23 @@ export function shapeGlobal(
     g[dimIdx[pb]] = fromLevelCoord(b, off[AXIS_INDEX[pb]], f);
     return g;
   });
+}
+
+/**
+ * Where to look at a shape (regions list, #149): the global level-0 coordinates of its plane (the centre of its label voxel
+ * along its axis) and of the centre of its vertices' bounding box in the plane.
+ */
+export function shapeCentre(s: Pick<Shape, 'axis' | 'index' | 'vertices'>, off: Vec3, f: number): Record<Axis, number> {
+  const [pa, pb] = inPlaneAxes(s.axis);
+  const mid = (i: 0 | 1) => {
+    const v = s.vertices.map((p) => p[i]);
+    return v.length ? (Math.min(...v) + Math.max(...v)) / 2 : 0;
+  };
+  const out = { z: 0, y: 0, x: 0 } as Record<Axis, number>;
+  out[s.axis] = fromLevelCoord(s.index, off[AXIS_INDEX[s.axis]], f);
+  out[pa] = fromLevelCoord(mid(0), off[AXIS_INDEX[pa]], f);
+  out[pb] = fromLevelCoord(mid(1), off[AXIS_INDEX[pb]], f);
+  return out;
 }
 
 /** A global position -> its in-plane label-level voxel coordinates [a, b] on a plane normal to `axis`. */

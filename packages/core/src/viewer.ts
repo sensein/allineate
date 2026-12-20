@@ -159,6 +159,11 @@ export interface ViewerCore {
   onViewSettled(cb: (state: ViewState) => void, options?: SettledOptions): SettledHandle;
   /** the live global position (cheap: for pointer tracking, where state() would serialize every layer) */
   position(): number[];
+  /**
+   * Move the view: the named global dimensions to the given coordinates (others keep theirs). Returns false when the
+   * position cannot be set (no navigation state yet, or no dimension of that name).
+   */
+  moveTo(coords: Record<string, number>): boolean;
   /** names of the global coordinate space, in order (empty for a moment while the layer list is rebuilt) */
   dimensionNames(): string[];
   /** global index of each displayed dimension (-1: none) */
@@ -384,6 +389,19 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
     getFov,
     onViewSettled,
     position: () => Array.from(viewer.navigationState?.position?.value ?? state().position ?? []),
+    moveTo(coords: Record<string, number>): boolean {
+      const pos = viewer.navigationState?.position;
+      const names = Array.from((viewer.coordinateSpace ?? pos?.coordinateSpace)?.value.names ?? []);
+      if (!pos || !names.length) return false;
+      const next = Float32Array.from(pos.value);
+      for (const [k, v] of Object.entries(coords)) {
+        const i = names.indexOf(k);
+        if (i < 0 || !Number.isFinite(v)) return false;
+        next[i] = v;
+      }
+      pos.value = next;
+      return true;
+    },
     dimensionNames: () => Array.from((viewer.coordinateSpace ?? viewer.navigationState?.position?.coordinateSpace)?.value.names ?? []),
     displayDimensionIndices: () => Array.from(viewer.navigationState?.pose.displayDimensions.value?.displayDimensionIndices ?? []),
     slicePanelAt(target: unknown): SlicePanel | null {

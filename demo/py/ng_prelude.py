@@ -3,7 +3,7 @@
    await ng.segmentation(labels_uint32, view=v)     # show as a segmentation layer (zyx, same shape as v.data)
    await ng.annotations(points_zyx, view=v)         # ellipsoid annotations at voxel coordinates of v
 """
-import sys, types
+import re, sys, types
 import numpy as np
 import js
 from pyodide.ffi import to_js
@@ -385,6 +385,8 @@ class trace:
                      "fill": bool(st.get("fill", True)) and closed}
             if st.get("params"):
                 props["params"] = st["params"]
+            if isinstance(st.get("color"), str) and re.fullmatch(r"#[0-9a-fA-F]{6}", st["color"]):
+                props["color"] = st["color"].lower()                    # the outline color (regions list, #149)
             if closed:
                 geom = {"plane": {"axis": st["axis"], "position_um": pos},
                         "vertices_um": [[round(float(a), 4), round(float(b), 4)] for a, b in verts]}
@@ -464,6 +466,9 @@ class trace:
                  "vertices": [[round(float(x), 4), round(float(y), 4)] for x, y in v], "prov": doc.provenance[a.prov].to_dict()}
             if a.properties.get("params"):
                 o["params"] = a.properties["params"]
+            c = a.properties.get("color")
+            if traced and isinstance(c, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", c):
+                o["color"] = c.lower()
             outlines.append(o)
         return doc.volume.to_dict(), blocks, outlines
 
