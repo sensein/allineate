@@ -391,6 +391,10 @@ def recently_closed(now: dt.datetime | None = None) -> list[int]:
 def cmd_comment(a) -> int:
     manifest = json.loads(Path(a.manifest).read_text())
     url = a.url if a.url.endswith("/") else a.url + "/"
+    # Pages reports http:// for a custom domain inherited from the owner's site while "Enforce HTTPS" is off; the site is
+    # still served over https, and the comments link there
+    if url.startswith("http://"):
+        url = "https://" + url[len("http://"):]
     if not re.fullmatch(r"https://[A-Za-z0-9.-]+/[A-Za-z0-9._/-]*", url):
         raise PreviewError(f"unexpected page URL {url!r}")
     for e in manifest.get("previews", []):
