@@ -97,7 +97,7 @@ function download(name, text, type) {
   document.body.append(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 5e3);
+  setTimeout(() => URL.revokeObjectURL(a.href), 6e4);
 }
 var isTyping = (t) => {
   const el = t;

@@ -64,7 +64,7 @@ export function download(name: string, text: string, type: string): void {
   document.body.append(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);   // a slow browser may start reading the blob late
 }
 
 export const isTyping = (t: EventTarget | null): boolean => {

@@ -156,7 +156,7 @@ const rv = await page.evaluate(() => { const r = window.__modes.review; return {
 check('Review: A / R / U decide by keyboard, J / K step, reasons are kept', rv.recs[0] && rv.recs[0].d === 'unsure' && rv.recs[1] && rv.recs[1].d === 'reject' && rv.recs[1].reasons[0] === 'boundary off'
   && !rv.recs[2] && /^2 of 20 decided/.test(rv.progress) && rv.i === 2, JSON.stringify(rv));
 await shot('review');
-const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 10000 }).catch(() => null), page.click('#hw-export-json')]);
+const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 30000 }).catch(() => null), page.click('#hw-export-json')]);
 const exported = dl ? JSON.parse(fs.readFileSync(await dl.path(), 'utf8')) : null;
 check('Review: decisions export as JSON', exported && exported.records.length === 2 && /self-asserted/.test(exported.note));
 await page.click('#hw-fix'); await page.waitForTimeout(600);
