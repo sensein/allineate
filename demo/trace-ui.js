@@ -344,7 +344,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       const pick = pickShape(panel, p);
       if (!pick) { if (sel) { select(null); note('trace: nothing selected'); } return; }   // the press is Neuroglancer's (pan)
       s = pick.s; h = pick.h; fresh = true; select(s.id, panel);
-      note(`trace: selected a ${s.kind} of ${s.vertices.length} vertices (${s.label && s.label.text}) on ${s.axis} plane ${s.index}`);
+      note(`trace: selected a ${s.kind} of ${s.vertices.length} vertices (${className(s.cls)}) on ${s.axis} plane ${s.index}`);
     }
     stop(ev);
     const base = { panel, axis: s.axis, id: s.id, down: p, moved: 0, vertices: s.vertices };
