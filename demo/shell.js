@@ -57,7 +57,7 @@ const showDiam = () => { const m = MODELS.find((x) => x.key === $('model').value
 const hook = () => { const f = $('ng'); try { return f && f.contentWindow && f.contentWindow.__hwNg; } catch (e) { return null; } };
 let current = null, polled = 0, wasBusy = false, runTask = null, infoHook = null;
 
-async function open(ngOverride = null) {
+async function open(ngOverride = null, channels = []) {
   const mode = $('mode').value, rows = sel(); if (!rows.length) return;
   const bt = banner.start('open', `Opening ${mode === 'slab' ? `the stitched slab (${rows.length} strips)` : 'one strip'} · ${$('sub').value} ${$('stain').value} sample ${$('sample').value}`);
   try {
@@ -66,10 +66,18 @@ async function open(ngOverride = null) {
     const frame = $('ng').getBoundingClientRect(), wum = L0.shape[2] * sp[2], hum = L0.shape[1] * sp[1];
     const view = { cx: wum / 2, cy: hum / 2, z: L0.shape[0] / 2, p: Math.max(wum / Math.max(frame.width - 330, 300), hum / Math.max(frame.height, 300)) * 1.05 };   // leave room for Neuroglancer's layer panel
     const state = mode === 'slab' && swOk ? ngStateVirtual(ids, { sp }, view, $('seams').checked) : ngState(ids, { sp, off }, view, null);   // virtual volume: our blended stitch, not Neuroglancer's native overlap compositing
+    const extra = [], kept = new Set(rows.filter((a) => ids.includes(a.zarr)).map((a) => a.chunk));   // Explore (issue #150): the slab's other stains from the same
+    for (const st of channels) {                                                 // acquisition, as hidden image layers over the same strips (re-acquisitions left out alike)
+      const rs = assets.filter((a) => a.sub === $('sub').value && a.sample === $('sample').value && a.stain === st && a.session === rows[0].session && kept.has(a.chunk)).sort((a, b) => a.chunk - b.chunk);
+      if (!rs.length || st === $('stain').value) continue;
+      const ids2 = rs.map((a) => a.zarr), name = `${st} (${ids2.length} strips)`;
+      const l = (mode === 'slab' && swOk ? ngStateVirtual(ids2, { sp }, view, $('seams').checked) : ngState(ids2, { sp, off }, view, null)).layers[0];
+      state.layers.push({ ...l, name, visible: false }); extra.push({ stain: st, layer: name });
+    }
     if (ngOverride) Object.assign(state, ngOverride);                            // a shared link: take its Neuroglancer state as is (layers, view, shader, panels)
     const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; f.allow = 'fullscreen';
     f.src = 'ng/index.html?embedded=1#!' + encodeURIComponent(JSON.stringify(state)); $('ng').replaceWith(f);
-    current = { ids, sp, off, dropped: src.dropped || [], shape: L0.shape }; polled = 0; wasBusy = false;
+    current = { ids, sp, off, dropped: src.dropped || [], shape: L0.shape, channels: [{ stain: $('stain').value, layer: state.layers[0].name }, ...extra] }; polled = 0; wasBusy = false;
     banner.finish(bt, true, `${ids.length} strip${ids.length > 1 ? 's' : ''}${current.dropped.length ? `, ${current.dropped.length} re-acquired strip(s) left out` : ''}, level-0 grid ${L0.shape.join(' x ')}`);
     updateInfo(); legend();
   } catch (e) { banner.finish(bt, false, e.message); }
@@ -412,7 +420,21 @@ if (ui.model !== undefined && [...$('model').options].some((o) => o.value === ui
 else if (ui.model) linkNotice ||= `The link's model "${ui.model}" is ${linkModel ? 'not available for this stain' : 'an unknown model'}; showing "${$('model').selectedOptions[0]?.textContent || 'none'}" instead.`;
 if (linkNotice) { banner.log(linkNotice, 'error'); ui.auto = false; }
 if (ui.alpha) { $('segalpha').value = ui.alpha; $('segalpha-v').textContent = ui.alpha + '%'; } if (ui.depth) $('depth').value = ui.depth; if (ui.diam) $('diam').value = ui.diam; if (ui.auto) $('auto').checked = true; legend(); showDiam();
-window.__shell = { open, hook, shareUrl, linkNotice, refreshInfo: updateInfo, get current() { return current; } };
+// Explore (issue #150): select a slab by (subject, stain, sample[, session]) as the pickers would, then open it whole, with
+// the other stains of its acquisition as channels. One open, not one per picker change.
+async function openSample(o) {
+  if (![...$('stain').options].some((x) => x.value === o.stain)) throw new Error(`unknown stain ${o.stain}`);
+  $('stain').value = o.stain; fillSubjects();
+  if (![...$('sub').options].some((x) => x.value === o.sub && !x.disabled)) throw new Error(`no ${o.stain} slabs for subject ${o.sub}`);
+  $('sub').value = o.sub; fillSamples();
+  if (![...$('sample').options].some((x) => x.value === o.sample)) throw new Error(`no ${o.stain} slab ${o.sample} for subject ${o.sub}`);
+  $('sample').value = o.sample; fillSessions();
+  if (o.session && [...$('session').options].some((x) => x.value === o.session)) { $('session').value = o.session; fillStrips(); }
+  $('mode').value = 'slab'; $('strip').hidden = $('striplab').hidden = true; fillModels(); legend();
+  await open(null, (o.channels || []).filter((st) => typeof st === 'string'));
+  return current;
+}
+window.__shell = { open, openSample, hook, shareUrl, linkNotice, refreshInfo: updateInfo, get current() { return current; } };
 // UI modes (issues #19, #176), the page's only layout: demo/modes.js lays the controls above out in five modes (Workbench holds
 // them all). A link opens the mode it names (ui.app or ?app=), else Explore. Should the module fail to load, the controls stay
 // in the sidebar, with the error in the status line.
