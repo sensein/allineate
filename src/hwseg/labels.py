@@ -41,7 +41,7 @@ from typing import Any
 import numpy as np
 
 SCHEMA = "hwseg.labels"
-SCHEMA_VERSION = "1.1.0"
+SCHEMA_VERSION = "1.2.0"
 PROJECT_SCHEMA = "hwseg.project"
 PROJECT_SCHEMA_VERSION = "0.1.0"
 
@@ -427,8 +427,10 @@ class Annotation:
 
     Since 1.1.0 (vector shapes, issue #145): a polyline may be bound to a plane (``plane``, as a polygon's; every point lies on
     it); ``label`` is a label record (``source``: list | ontology | text, ``text``, and ``list`` / ``class`` / ``term`` ...),
-    ``author`` and ``created`` say who drew the annotation and when. Keys this version does not know are kept in ``extra``
-    and written back, so a newer minor version's fields survive a round trip.
+    ``author`` and ``created`` say who drew the annotation and when. Since 1.2.0 (issue #148) a label's ``term`` is a CURIE,
+    its ``iri`` an absolute http(s) IRI, and an ontology label names its term, IRI and ``ontology`` (``version``: the
+    release). Keys this version does not know are kept in ``extra`` and written back, so a newer minor version's fields
+    survive a round trip.
     """
 
     id: str
@@ -667,9 +669,13 @@ class LabelDocument:
                         for k, v in e["instances"].items()}
                 ls = LabelSet(name, e["task"], "instance", labels, None, inst)
             doc.label_sets[name] = ls
-        legacy = (_parse_version(d["schema_version"]) or (1, 1, 0)) < (1, 1, 0)
+        v = _parse_version(d["schema_version"]) or _parse_version(SCHEMA_VERSION)
         for a in d["annotations"]:
-            doc.annotations[a["id"]] = Annotation.from_dict(_from_1_0(a, doc.volume.voxel_size_um) if legacy else a)
+            if v < (1, 1, 0):
+                a = _from_1_0(a, doc.volume.voxel_size_um)
+            if v < (1, 2, 0):
+                a = _from_1_1(a)
+            doc.annotations[a["id"]] = Annotation.from_dict(a)
         doc.version = copy.deepcopy(d.get("version"))
         doc.history = copy.deepcopy(d.get("history", []))
         doc.extra = copy.deepcopy(d.get("extra", {}))
@@ -718,10 +724,11 @@ def _plane_tol(axis: str, pos: float, voxel_size_um) -> float:
     return 1e-3 * max(1.0, abs(pos))
 
 
-def _shape_errors(a: dict, where: str, voxel_size_um=None) -> list[str]:
+def _shape_errors(a: dict, where: str, voxel_size_um=None, rules=(1, 2, 0)) -> list[str]:
     """The 1.1.0 rules (vector shapes, #145). label / author / created and a polyline's plane are checked on every
     annotation; properties.kind / fill only on traced shapes (properties.tool == "trace"), since properties stay free-form
-    for every other tool. Documents older than 1.1.0 skip these checks (see validate)."""
+    for every other tool. Documents older than 1.1.0 skip these checks (see validate). ``rules``: the schema version whose
+    label rules apply (1.2.0 checks a label's term, IRI and ontology, #148)."""
     e = []
     props = a.get("properties", {})
     if isinstance(props, dict) and props.get("tool") == "trace":
@@ -734,7 +741,7 @@ def _shape_errors(a: dict, where: str, voxel_size_um=None) -> list[str]:
                 e.append(f"{where}.properties.kind: a {props['kind']} is a {want} annotation")
         if "fill" in props and not isinstance(props["fill"], bool):
             e.append(f"{where}.properties.fill: true or false required")
-    e += _validate_label(a.get("label"), f"{where}.label")
+    e += _validate_label(a.get("label"), f"{where}.label", rules)
     for k in ("author", "created"):
         if k in a and not (isinstance(a[k], str) and a[k]):
             e.append(f"{where}.{k}: non-empty string required")
@@ -756,27 +763,41 @@ def _from_1_0(a: dict, voxel_size_um=None) -> dict:
     """Read a 1.0 annotation so that writing it back as 1.1.0 stays valid: in 1.0 the keys label / author / created,
     a polyline's geometry.plane and a traced shape's properties.kind / fill had no meaning, so any that break the 1.1.0
     rules are moved, unchanged, to ``extra["legacy_1_0"]`` instead of being dropped."""
-    if not isinstance(a, dict) or not _shape_errors(a, "a", voxel_size_um):
+    if not isinstance(a, dict) or not _shape_errors(a, "a", voxel_size_um, (1, 1, 0)):
         return a
     a = copy.deepcopy(a)
     keep = {}
     for k in ("label", "author", "created"):
-        if k in a and _shape_errors({k: a[k]}, "a"):
+        if k in a and _shape_errors({k: a[k]}, "a", rules=(1, 1, 0)):
             keep[k] = a.pop(k)
     props = a.get("properties")
     if isinstance(props, dict) and props.get("tool") == "trace":
         for k in ("kind", "fill"):
-            if k in props and _shape_errors({"type": a.get("type"), "properties": {"tool": "trace", k: props[k]}}, "a"):
+            if k in props and _shape_errors({"type": a.get("type"), "properties": {"tool": "trace", k: props[k]}}, "a",
+                                            rules=(1, 1, 0)):
                 keep.setdefault("properties", {})[k] = props.pop(k)
     g = a.get("geometry")
-    if isinstance(g, dict) and "plane" in g and _shape_errors(a, "a", voxel_size_um):
+    if isinstance(g, dict) and "plane" in g and _shape_errors(a, "a", voxel_size_um, (1, 1, 0)):
         keep.setdefault("geometry", {})["plane"] = g.pop("plane")
     if keep:
         a["legacy_1_0"] = {**a.get("legacy_1_0", {}), **keep} if isinstance(a.get("legacy_1_0"), dict) else keep
     return a
 
 
-def _validate_annotation(a: Any, where: str, strict: bool = True, voxel_size_um=None) -> list[str]:
+def _from_1_1(a: dict) -> dict:
+    """Read a 1.1 annotation so that writing it back as 1.2.0 stays valid: 1.2.0 checks a label's term (a CURIE), IRI
+    (absolute http(s)) and, for an ontology label, that it names its IRI and ontology (#148). A 1.1 label that breaks these
+    rules is moved, unchanged, to ``extra["legacy_1_1"]["label"]`` (the annotation then has no label; readers derive one
+    from its class) instead of being dropped."""
+    if not isinstance(a, dict) or "label" not in a or not _validate_label(a["label"], "label", (1, 2, 0)):
+        return a
+    a = copy.deepcopy(a)
+    old = a.get("legacy_1_1")
+    a["legacy_1_1"] = {**(old if isinstance(old, dict) else {}), "label": a.pop("label")}
+    return a
+
+
+def _validate_annotation(a: Any, where: str, strict: bool = True, voxel_size_um=None, rules=(1, 2, 0)) -> list[str]:
     e = []
     if not isinstance(a, dict):
         return [f"{where}: must be an object"]
@@ -796,7 +817,7 @@ def _validate_annotation(a: Any, where: str, strict: bool = True, voxel_size_um=
         if "mode" in props and props["mode"] not in ("add", "subtract"):
             e.append(f"{where}.properties.mode: 'add' or 'subtract' required")
     if strict:
-        e += _shape_errors(a, where, voxel_size_um)
+        e += _shape_errors(a, where, voxel_size_um, rules)
     g = a.get("geometry")
     if not isinstance(g, dict):
         return e + [f"{where}.geometry: object required"]
@@ -851,8 +872,15 @@ def _validate_array(d: Any, where: str, dtype: str, shape: list) -> list[str]:
     return e
 
 
-def _validate_label(lab: Any, where: str) -> list[str]:
-    """A label record (1.1.0): {source: list|ontology|text, text, list?, class?, term?, iri?, ontology?, version?}."""
+CURIE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,63}:[A-Za-z0-9_.~-]{1,192}$")
+IRI_RE = re.compile(r"^https?://[^\s\"'<>]{1,2040}$")
+
+
+def _validate_label(lab: Any, where: str, rules=(1, 2, 0)) -> list[str]:
+    """A label record (1.1.0): {source: list|ontology|text, text, list?, class?, term?, iri?, ontology?, version?}.
+    Since 1.2.0 (#148): ``term`` is a CURIE and ``iri`` an absolute http(s) IRI; an ontology label carries ``term``,
+    ``iri`` and ``ontology``; text, list, term, ontology and version are at most 256 characters, iri at most 2048.
+    ``rules``: the schema version whose rules apply (a 1.1 document is checked as 1.1 was)."""
     if lab is None:
         return []
     if not isinstance(lab, dict):
@@ -872,7 +900,31 @@ def _validate_label(lab: Any, where: str) -> list[str]:
     if "class" in lab and not (isinstance(lab["class"], int) and not isinstance(lab["class"], bool)
                                and lab["class"] in CLASS_BY_ID and lab["class"] != UNLABELED):
         e.append(f"{where}.class: a class id required")
+    if tuple(rules) >= (1, 2, 0):
+        for k in ("text", "list", "term", "ontology", "version", "iri"):
+            if isinstance(lab.get(k), str) and len(lab[k]) > (2048 if k == "iri" else 256):
+                e.append(f"{where}.{k}: at most {2048 if k == 'iri' else 256} characters")
+        if isinstance(lab.get("term"), str) and not CURIE_RE.match(lab["term"]):
+            e.append(f"{where}.term: a CURIE (PREFIX:LOCAL) required")
+        if isinstance(lab.get("iri"), str) and not IRI_RE.match(lab["iri"]):
+            e.append(f"{where}.iri: an absolute http(s) IRI required")
+        if lab.get("source") == "ontology":
+            for k in ("iri", "ontology"):
+                if not lab.get(k):
+                    e.append(f"{where}.{k}: required for an ontology label")
     return e
+
+
+def label_key(lab: dict | None) -> str | None:
+    """The key that identifies a label across documents (#148; merges, #25 / #63, key on it): ``term:<CURIE>`` when the
+    label has a term, else ``list:<list>:<text>`` for a list label and ``text:<text, lower case>`` for free text."""
+    if not isinstance(lab, dict) or not isinstance(lab.get("text"), str):
+        return None
+    if lab.get("term"):
+        return "term:" + lab["term"]
+    if lab.get("source") == "list":
+        return f"list:{lab.get('list', '')}:{lab['text']}"
+    return "text:" + lab["text"].lower()
 
 
 def validate(d: Any) -> list[str]:
@@ -891,6 +943,7 @@ def validate(d: Any) -> list[str]:
     elif v[0] != _parse_version(SCHEMA_VERSION)[0]:
         e.append(f"schema_version: major version {v[0]} not supported (this library reads {SCHEMA_VERSION})")
     strict = v is None or v >= (1, 1, 0)  # the 1.1.0 annotation rules; a 1.0 document is read as it was written
+    rules = v if v is not None and v < _parse_version(SCHEMA_VERSION) else _parse_version(SCHEMA_VERSION)
     if not isinstance(d.get("doc_id"), str) or not d.get("doc_id"):
         e.append("doc_id: non-empty string required")
     vol = d.get("volume")
@@ -976,7 +1029,7 @@ def validate(d: Any) -> list[str]:
     else:
         ids = set()
         for i, a in enumerate(anns):
-            e += _validate_annotation(a, f"annotations[{i}]", strict, vox)
+            e += _validate_annotation(a, f"annotations[{i}]", strict, vox, rules)
             if isinstance(a, dict):
                 if a.get("id") in ids:
                     e.append(f"annotations[{i}].id: duplicate {a.get('id')!r}")

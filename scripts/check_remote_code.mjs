@@ -16,6 +16,8 @@ export const ALLOWED_HOSTS = {
   'dandiarchive.s3.amazonaws.com': 'image data (DANDI 000108 zarr chunks)',
   'huggingface.co': 'reference-model weights, refused unless size and SHA-256 match (demo/nd/nd-seg.js)',
   '*.hf.co': 'the CDN hosts the huggingface.co weight downloads redirect to (in the connect-src of the CSP, packages/core/src/csp.ts)',
+  'www.ebi.ac.uk':
+    'ontology term lookup for annotation labels (EBI Ontology Lookup Service, OLS4; read only, from the shell, in its connect-src; issue #148)',
   'www.w3.org': 'the SVG XML namespace',
   'github.com': 'links shown to people',
   'www.npmjs.com': 'links shown to people (where a vendored runtime comes from)',

@@ -34,6 +34,11 @@ is archived in [`pilot/`](pilot/README.md).
   physically uniform), turn it into an open line or back, and delete it. The
   fill follows each edit, each edit is one undo step, and the shape stays on its plane. Shapes loaded from a label file
   cannot be edited yet; shapes rebuilt from a shared link can.
+- **Labels from a list, an ontology or free text** (issue #148). One search box offers your recent labels, the label
+  set's class list, and terms from UBERON (anatomy) and CL (cell types), looked up in the EBI Ontology Lookup Service and
+  cached in the browser; anything else becomes free text. A shape stores the label's text, and for a term its CURIE, IRI
+  and ontology release, so reloading needs no network; the export shows the CURIEs. The selected class still sets the
+  fill. "Relabel selected shape" changes a shape's label as one undo step.
 
 ## Models: what is stable and what is experimental
 
@@ -76,7 +81,7 @@ automatically.
 | Snapshot bank v1 | Manifests, splits and a small public sample for 3234 multi-zoom views. The image shards stay on ORCD scratch. | [`bank-manifests/v1/`](bank-manifests/v1/README.md) |
 | Training on ORCD | Streaming datasets, configs, Slurm templates, and a 3-D U-Net baseline (#12) trained on the snapshot bank with ONNX export. Its runs are recorded, but it is not in the viewer and was not checked against labels. | [`train/`](train/README.md), [`docs/models/runs/`](docs/models/runs/README.md) |
 | Evaluation | A harness (#16) for consistency metrics and reports; accuracy waits for human labels. | [`docs/models/EVALUATION.md`](docs/models/EVALUATION.md) |
-| Label schema | Schema v1.1.0 (vector shapes on a plane, label records) with a reader / writer library (proposed). No human labels collected yet. | [`docs/labels/`](docs/labels/SCHEMA.md) |
+| Label schema | Schema v1.2.0 (vector shapes on a plane; labels from a list, an ontology or free text) with a reader / writer library (proposed). No human labels collected yet. | [`docs/labels/`](docs/labels/SCHEMA.md) |
 | Zoom and content survey | The statistics are done. The per-level model probes and browser cost are still open. | [`docs/survey/ZOOM-SURVEY.md`](docs/survey/ZOOM-SURVEY.md) |
 | Annotation, project file, collaboration | Freehand region tracing exists (part of #21). The project file (#22) and the first collaboration layer (#24, no network code yet) are in open pull requests; other drawing tools are not started (plan milestones M3, M4). | [`docs/refactor/PLAN.md`](docs/refactor/PLAN.md) |
 

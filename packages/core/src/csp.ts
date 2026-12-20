@@ -17,15 +17,17 @@ export type Policy = Readonly<Record<string, readonly string[]>>;
 const DATA = 'https://dandiarchive.s3.amazonaws.com'; // DANDI 000108 zarr chunks
 /** reference-model weights (demo/nd/nd-seg.js checks size and SHA-256); the downloads redirect to a *.hf.co CDN host */
 const WEIGHTS = ['https://huggingface.co', 'https://*.hf.co'];
+/** ontology term lookup for annotation labels (issue #148): the EBI Ontology Lookup Service (OLS4), read only, from the shell */
+const ONTOLOGY = 'https://www.ebi.ac.uk';
 const LOCKED = { 'base-uri': ["'none'"], 'form-action': ["'none'"], 'object-src': ["'none'"] } as const;
 
-/** The shell (index.html): its own modules and styles, the Neuroglancer frame, the service worker, image data. */
+/** The shell (index.html): its own modules and styles, the Neuroglancer frame, the service worker, image data, ontology terms. */
 export const SHELL: Policy = {
   'default-src': ["'none'"],
   'script-src': ["'self'"],
   'style-src': ["'self'", "'unsafe-inline'"], // the page's <style> block and style attributes
   'img-src': ["'self'", 'data:'],
-  'connect-src': ["'self'", DATA],
+  'connect-src': ["'self'", DATA, ONTOLOGY],
   'frame-src': ["'self'"],
   'worker-src': ["'self'"],
   ...LOCKED,

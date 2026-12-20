@@ -98,6 +98,8 @@ var listLabel = (task, cls, name) => ({ source: "list", list: task, text: name, 
 var LABEL_SOURCES = ["list", "ontology", "text"];
 var LABEL_MAX = 256;
 var IRI_MAX = 2048;
+var CURIE_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}:[A-Za-z0-9_.~-]{1,192}$/;
+var IRI_RE = /^https?:\/\/[^\s"'<>]{1,2040}$/;
 var isClassId = (c) => typeof c === "number" && Number.isInteger(c) && c > 0 && c < 256;
 function sanitizeLabel(lab, isClass = () => true) {
   if (!lab || typeof lab !== "object" || Array.isArray(lab)) return null;
@@ -114,8 +116,10 @@ function sanitizeLabel(lab, isClass = () => true) {
     if (!isClassId(l.class) || !isClass(l.class)) return null;
     out.class = l.class;
   }
+  if (out.term !== void 0 && !CURIE_RE.test(out.term)) return null;
+  if (out.iri !== void 0 && !IRI_RE.test(out.iri)) return null;
   if (out.source === "list" && !out.list) return null;
-  if (out.source === "ontology" && !out.term) return null;
+  if (out.source === "ontology" && !(out.term && out.iri && out.ontology)) return null;
   return out;
 }
 var fallbackLabel = (task, cls, name) => task ? listLabel(task, cls, name) : { source: "text", text: name || String(cls), class: cls };
@@ -533,6 +537,8 @@ var TraceStore = class {
 };
 export {
   AXIS_INDEX,
+  CURIE_RE,
+  IRI_RE,
   SHAPE_KINDS,
   TraceStore,
   applyShapeOp,

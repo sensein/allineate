@@ -269,7 +269,7 @@ def test_shapes_export_and_load_identically(ng):
              shape(ng, "regions", 6, "polygon", [[1, 1], [1, 6], [6, 6]], index=6, fill=False)]
     doc = ng.trace.document(VOLUME, edits, annotator="tester")
     d = json.loads(L.canonical_json(doc.to_dict()))
-    assert d["schema_version"] == L.SCHEMA_VERSION == "1.1.0" and L.validate(d) == []
+    assert d["schema_version"] == L.SCHEMA_VERSION == "1.2.0" and L.validate(d) == []
     back = L.LabelDocument.from_dict(d)
     a = {x.id: x for x in back.annotations.values()}
     assert sorted(a) == sorted(e["shape"]["id"] for e in edits)               # the shape ids are the annotation ids
@@ -323,7 +323,8 @@ def test_shape_annotations_are_validated(ng):
         e = L.validate({**d, "annotations": [{**good, **change}]})
         assert any(msg in x for x in e), (change, e)
     # an ontology label (#148) and a free-text one are valid; unknown annotation keys of a newer minor version survive
-    ok = {**good, "label": {"source": "ontology", "text": "cortex", "term": "UBERON:0001851", "ontology": "uberon", "version": "2026-01-01"},
+    ok = {**good, "label": {"source": "ontology", "text": "cortex", "term": "UBERON:0001851", "ontology": "uberon", "version": "2026-01-01",
+                            "iri": "http://purl.obolibrary.org/obo/UBERON_0001851"},
           "future_key": {"a": 1}}
     d2 = {**d, "annotations": [ok]}
     assert L.validate(d2) == []
@@ -332,7 +333,7 @@ def test_shape_annotations_are_validated(ng):
 
 def test_valid_1_0_documents_stay_valid(ng):
     # in 1.0 properties were free-form and unknown annotation keys were ignored: a 1.0 document with a non-trace
-    # kind, a non-boolean fill, stray author / label keys or a polyline plane is valid, loads, and re-exports as 1.1.0
+    # kind, a non-boolean fill, stray author / label keys or a polyline plane is valid, loads, and re-exports as the current version
     edits = [shape(ng, "regions", 5, "line", [[2, 3], [8, 9]]), shape(ng, "regions", 6, "polygon", [[1, 10], [1, 20], [8, 15]])]
     d = json.loads(L.canonical_json(ng.trace.document(VOLUME, edits).to_dict()))
     line, poly = d["annotations"]
@@ -347,7 +348,7 @@ def test_valid_1_0_documents_stay_valid(ng):
     assert L.validate(d) == []
     doc = L.LabelDocument.from_dict(d)
     out = json.loads(L.canonical_json(doc.to_dict()))
-    assert out["schema_version"] == "1.1.0" and L.validate(out) == []
+    assert out["schema_version"] == L.SCHEMA_VERSION and L.validate(out) == []
     a = {x["id"]: x for x in out["annotations"]}
     # the fields 1.1.0 gives a meaning to and that break its rules are kept, unchanged, under legacy_1_0
     assert a["v1"]["legacy_1_0"] == {"author": 7, "label": "artery", "geometry": {"plane": {"axis": "z", "position_um": "mid"}}}
@@ -395,3 +396,52 @@ def test_labels_that_would_break_export_fall_back(ng):
     again = ng.trace.document(VOLUME, [{"task": "regions", "box": [0] * 6, "data": np.zeros(0, np.uint8), "fill": None,
                                         "shape": {**o, "closed": o["kind"] != "line", "fill": False, "level": 1}} for o in outlines])
     assert L.validate(json.loads(L.canonical_json(again.to_dict()))) == []
+
+
+ONTO = {"source": "ontology", "text": "cerebral cortex", "term": "UBERON:0000956", "iri": "http://purl.obolibrary.org/obo/UBERON_0000956",
+        "ontology": "uberon", "version": "2026-11-05", "class": 5}
+
+
+def test_label_sources_export_with_curies(ng):
+    # one shape per label source (#148): a list label, an ontology term and free text; the export carries the CURIE and
+    # IRI, validates as 1.2.0, and loads back with the labels unchanged
+    edits = [shape(ng, "regions", 5, "polygon", [[1, 10], [1, 20], [8, 15]], sid="slist"),
+             shape(ng, "regions", 5, "polygon", [[11, 10], [11, 20], [18, 15]], sid="sonto"),
+             shape(ng, "regions", 6, "line", [[2, 3], [8, 9]], sid="stext")]
+    edits[1]["shape"]["label"] = ONTO
+    edits[2]["shape"]["label"] = {"source": "text", "text": "odd streak", "class": 6}
+    d = json.loads(L.canonical_json(ng.trace.document(VOLUME, edits).to_dict()))
+    assert d["schema_version"] == "1.2.0" and L.validate(d) == []
+    labels = [a["label"] for a in d["annotations"]]
+    assert [x["source"] for x in labels] == ["list", "ontology", "text"]
+    assert labels[1] == ONTO and "UBERON:0000956" in L.canonical_json(d)
+    _, _, outlines = ng.trace.load(d)
+    assert [o["label"] for o in outlines] == labels
+    assert [L.label_key(x) for x in labels] == ["list:regions:cortex", "term:UBERON:0000956", "text:odd streak"]
+    assert L.label_key(None) is None and L.label_key({"source": "text"}) is None
+
+
+def test_label_records_1_2_rules_and_1_1_documents(ng):
+    d = json.loads(L.canonical_json(ng.trace.document(VOLUME, [shape(ng, "regions", 5, "line", [[2, 3], [8, 9]])]).to_dict()))
+    (good,) = d["annotations"]
+    bad = [({**ONTO, "term": "UBERON 0000956"}, "CURIE"), ({**ONTO, "iri": "javascript:alert(1)"}, "http(s) IRI"),
+           ({k: v for k, v in ONTO.items() if k != "iri"}, "label.iri"), ({k: v for k, v in ONTO.items() if k != "ontology"}, "label.ontology"),
+           ({**ONTO, "text": "x" * 257}, "at most 256"), ({"source": "text", "text": "x", "term": "no curie"}, "CURIE")]
+    for lab, msg in bad:
+        e = L.validate({**d, "annotations": [{**good, "label": lab}]})
+        assert any(msg in x for x in e), (lab, e)
+    # a 1.1.0 document is read as 1.1 was written: an ontology label without IRI or ontology, a term that is not a CURIE
+    old = {**d, "schema_version": "1.1.0", "annotations": [{**good, "label": {"source": "ontology", "text": "cortex", "term": "cortex-term"}},
+                                                           {**good, "id": "ok", "label": ONTO}]}
+    assert L.validate(old) == []
+    out = json.loads(L.canonical_json(L.LabelDocument.from_dict(old).to_dict()))
+    assert out["schema_version"] == "1.2.0" and L.validate(out) == []
+    a = {x["id"]: x for x in out["annotations"]}
+    # the label 1.2.0 refuses is kept, unchanged, under legacy_1_1; a valid one passes through
+    assert a[good["id"]]["legacy_1_1"] == {"label": {"source": "ontology", "text": "cortex", "term": "cortex-term"}} and "label" not in a[good["id"]]
+    assert a["ok"]["label"] == ONTO and "legacy_1_1" not in a["ok"]
+    # the browser load falls back to the class's list label for the refused one
+    _, _, outlines = ng.trace.load(old)
+    assert {o["id"]: o["label"]["source"] for o in outlines} == {good["id"]: "list", "ok": "ontology"}
+    # the same document marked 1.2.0 is held to the new rules
+    assert any("label.iri" in x for x in L.validate({**old, "schema_version": "1.2.0"}))
