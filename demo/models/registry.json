@@ -397,22 +397,22 @@
   },
   {
    "id": "unet3d_tissue",
-   "label": "Tissue: 3-D U-Net baseline (ONNX, weak labels)",
+   "label": "Tissue: 3-D U-Net draft (ONNX; agrees with rule-made labels)",
    "task": "regions",
    "backend": "onnx",
    "role": "menu",
    "files": [
     {
-     "name": "unet3d.onnx",
+     "url": "https://huggingface.co/sensein/allineate/resolve/13fc406c7c03fd7ae858fa3cbc3f21db0a8b701f/unet3d-inlog/unet3d.onnx",
      "precision": "fp32",
-     "bytes": 22331065,
-     "sha256": "214d2ad8139ce7d5d0ddf35175fb1fabb78021696b4b23d6c79fb07af8207d0e"
+     "bytes": 22322684,
+     "sha256": "3f585d4a8d6c5903cac2d9db9ff905bddc0880955f43578d7a92a5173eff8cb9"
     },
     {
-     "name": "unet3d.fp16.onnx",
+     "url": "https://huggingface.co/sensein/allineate/resolve/13fc406c7c03fd7ae858fa3cbc3f21db0a8b701f/unet3d-inlog/unet3d.fp16.onnx",
      "precision": "fp16",
-     "bytes": 11257447,
-     "sha256": "8476216c562fe4da5b31e27df5139027470d1697e0825061794748067e9af2f4"
+     "bytes": 11249288,
+     "sha256": "7b6269319f97adef11009eacbebb23709c3f05f86cb9bf7ab8efa5e6c6a453c1"
     }
    ],
    "input": {
@@ -438,7 +438,7 @@
      0.34,
      164.1
     ],
-    "normalization": "(log(I+1) - tissue median) / robust tissue scale of the source: hwseg.train.targets.acquisition_stats ported to the browser, on the source's level 5 (or its coarsest) smoothed at 100 um; training computed it from the acquisition's bank views at levels >= 5"
+    "normalization": "(log(I+1) - m) / s, with m the tissue median and s the robust tissue scale of the source's acquisition (the model card's Input section): hwseg.train.targets.acquisition_stats ported to the browser, on the source's level 5 (or its coarsest) smoothed at 100 um; training computed it from the acquisition's bank views at levels >= 5"
    },
    "outputs": {
     "type": "semantic",
@@ -446,15 +446,14 @@
      "tissue"
     ]
    },
-   "licence": "not decided: CC-BY-4.0 proposed (training data DANDI:000108, CC-BY-4.0, with attribution); the maintainers decide before the weights are hosted",
+   "licence": "CC-BY-4.0 (weights; training data DANDI:000108, CC-BY-4.0, with attribution)",
    "training_data": "DANDI:000108 snapshot bank v1, train split (2940 views of 16 x 128 x 128, 4 subjects, 15 stains); rule-made weak labels only, no human labels",
-   "author": "hwseg 3-D U-Net baseline (issue #12, run unet3d-a100pre, checkpoint 3000; ONNX export with python -m hwseg.train.export)",
+   "author": "hwseg 3-D U-Net baseline (issue #12, run unet3d-inlog, the model card's run: second recipe, seed 12, checkpoint 3000; retrained 2026-12-20 from commit 97c49d6 and exported with python -m hwseg.train.export; weights on Hugging Face, sensein/allineate)",
    "status": "experimental",
-   "status_reason": "gates not run; trained on rule-made weak labels (issue #12); weights not hosted; run unet3d-a100pre, not the card's unet3d-inlog (see limits)",
+   "status_reason": "draft, agrees with rule-made labels: trained only on rule-made weak labels (issue #12), so outputs are drafts to correct in Annotate mode, not results; gates not run",
    "limits": [
-    "these are the files of run unet3d-a100pre (first recipe, train/configs/unet_baseline_v1.yaml), not of the model card's run unet3d-inlog (second recipe; docs/models/cards/unet3d_baseline.md): both runs take the same input, (log(I+1) - acquisition tissue median) / robust scale, as this entry's normalization computes it (the recipes differ only in the units of the intensity augmentation during training), and issue #15's browser checks (PyTorch references, browser parity, benchmarks) were run on the a100pre files; switching to inlog (its files, sha256 and sizes, then the references, parity and benchmarks again) is an open maintainer decision",
-    "weights are not hosted: they are fetched at run time from the configurable weights location (RuntimeOptions.onnx.weightsBase, page parameter ?weights=; default models/weights/ on the site) and checked against the sha256 above; where to host them is a maintainer decision",
-    "trained on rule-made weak labels only: agreement with those rules is consistency, not accuracy (full card of the network: docs/models/cards/unet3d_baseline.md, issue #12)",
+    "a draft, not a labeler: trained only on rule-made weak labels, so its output agrees with those rules (consistency), not with human truth; use it as a draft to correct in Annotate mode (full card of the network: docs/models/cards/unet3d_baseline.md, issue #12)",
+    "weights: run unet3d-inlog on Hugging Face (sensein/allineate, pinned to commit 13fc406c), fetched at run time and checked against the size and sha256 above before ONNX Runtime sees them",
     "instance normalization over each 128 x 128 tile: predictions depend on the tile's content; overlapping tiles are feather-blended over a 16-voxel halo",
     "no acceptance gate has been run (coverage, empty views, intensity, levels, time)"
    ],
@@ -463,7 +462,7 @@
     160
    ],
    "menu": {
-    "note": "3-D U-Net (issue #12) run with ONNX Runtime Web (WebGPU, WASM fallback): tissue probability > 0.5; 22 MB fp32 / 11 MB fp16 weights fetched at run time",
+    "note": "draft, agrees with rule-made labels (not human truth): 3-D U-Net (issue #12) run with ONNX Runtime Web (WebGPU, WASM fallback); tissue probability > 0.5; 22 MB fp32 / 11 MB fp16 weights fetched from Hugging Face at run time",
     "hook_label": "tissue (3-D U-Net, ONNX)"
    },
    "card": "docs/models/cards/unet3d_tissue.md",
@@ -494,22 +493,22 @@
   },
   {
    "id": "unet3d_nuclei",
-   "label": "Nuclei: 3-D U-Net baseline (ONNX, weak labels)",
+   "label": "Nuclei: 3-D U-Net draft (ONNX; agrees with rule-made labels)",
    "task": "cells",
    "backend": "onnx",
    "role": "menu",
    "files": [
     {
-     "name": "unet3d.onnx",
+     "url": "https://huggingface.co/sensein/allineate/resolve/13fc406c7c03fd7ae858fa3cbc3f21db0a8b701f/unet3d-inlog/unet3d.onnx",
      "precision": "fp32",
-     "bytes": 22331065,
-     "sha256": "214d2ad8139ce7d5d0ddf35175fb1fabb78021696b4b23d6c79fb07af8207d0e"
+     "bytes": 22322684,
+     "sha256": "3f585d4a8d6c5903cac2d9db9ff905bddc0880955f43578d7a92a5173eff8cb9"
     },
     {
-     "name": "unet3d.fp16.onnx",
+     "url": "https://huggingface.co/sensein/allineate/resolve/13fc406c7c03fd7ae858fa3cbc3f21db0a8b701f/unet3d-inlog/unet3d.fp16.onnx",
      "precision": "fp16",
-     "bytes": 11257447,
-     "sha256": "8476216c562fe4da5b31e27df5139027470d1697e0825061794748067e9af2f4"
+     "bytes": 11249288,
+     "sha256": "7b6269319f97adef11009eacbebb23709c3f05f86cb9bf7ab8efa5e6c6a453c1"
     }
    ],
    "input": {
@@ -522,7 +521,7 @@
      0.34,
      5.25
     ],
-    "normalization": "(log(I+1) - tissue median) / robust tissue scale of the source: hwseg.train.targets.acquisition_stats ported to the browser, on the source's level 5 (or its coarsest) smoothed at 100 um; training computed it from the acquisition's bank views at levels >= 5"
+    "normalization": "(log(I+1) - m) / s, with m the tissue median and s the robust tissue scale of the source's acquisition (the model card's Input section): hwseg.train.targets.acquisition_stats ported to the browser, on the source's level 5 (or its coarsest) smoothed at 100 um; training computed it from the acquisition's bank views at levels >= 5"
    },
    "outputs": {
     "type": "instance",
@@ -530,17 +529,16 @@
      "nucleus"
     ]
    },
-   "licence": "not decided: CC-BY-4.0 proposed (training data DANDI:000108, CC-BY-4.0, with attribution); the maintainers decide before the weights are hosted",
+   "licence": "CC-BY-4.0 (weights; training data DANDI:000108, CC-BY-4.0, with attribution)",
    "training_data": "DANDI:000108 snapshot bank v1, train split (2940 views of 16 x 128 x 128, 4 subjects, 15 stains); rule-made weak labels only, no human labels",
-   "author": "hwseg 3-D U-Net baseline (issue #12, run unet3d-a100pre, checkpoint 3000; ONNX export with python -m hwseg.train.export)",
+   "author": "hwseg 3-D U-Net baseline (issue #12, run unet3d-inlog, the model card's run: second recipe, seed 12, checkpoint 3000; retrained 2026-12-20 from commit 97c49d6 and exported with python -m hwseg.train.export; weights on Hugging Face, sensein/allineate)",
    "status": "experimental",
-   "status_reason": "gates not run; trained on rule-made weak labels (issue #12); weights not hosted; run unet3d-a100pre, not the card's unet3d-inlog (see limits)",
+   "status_reason": "draft, agrees with rule-made labels: trained only on rule-made weak labels (issue #12), so outputs are drafts to correct in Annotate mode, not results; gates not run",
    "limits": [
-    "nuclei were trained only on YO and NN with in-plane voxels of 5.25 um or less: elsewhere the output is untrained",
-    "instances are decoded per tile core (an object crossing a core boundary gets two ids); instance F1 against the rule was 0.19-0.28 (issue #12)",
-    "these are the files of run unet3d-a100pre (first recipe, train/configs/unet_baseline_v1.yaml), not of the model card's run unet3d-inlog (second recipe; docs/models/cards/unet3d_baseline.md): both runs take the same input, (log(I+1) - acquisition tissue median) / robust scale, as this entry's normalization computes it (the recipes differ only in the units of the intensity augmentation during training), and issue #15's browser checks (PyTorch references, browser parity, benchmarks) were run on the a100pre files; switching to inlog (its files, sha256 and sizes, then the references, parity and benchmarks again) is an open maintainer decision",
-    "weights are not hosted: they are fetched at run time from the configurable weights location (RuntimeOptions.onnx.weightsBase, page parameter ?weights=; default models/weights/ on the site) and checked against the sha256 above; where to host them is a maintainer decision",
-    "trained on rule-made weak labels only: agreement with those rules is consistency, not accuracy (full card of the network: docs/models/cards/unet3d_baseline.md, issue #12)",
+    "nuclei are valid only for YO and NN with in-plane voxels of 5.25 um or less (where they were trained): elsewhere the output is untrained",
+    "instances are decoded per tile core (an object crossing a core boundary gets two ids); instance F1 against the rule was 0.25-0.34 (issue #12)",
+    "a draft, not a labeler: trained only on rule-made weak labels, so its output agrees with those rules (consistency), not with human truth; use it as a draft to correct in Annotate mode (full card of the network: docs/models/cards/unet3d_baseline.md, issue #12)",
+    "weights: run unet3d-inlog on Hugging Face (sensein/allineate, pinned to commit 13fc406c), fetched at run time and checked against the size and sha256 above before ONNX Runtime sees them",
     "instance normalization over each 128 x 128 tile: predictions depend on the tile's content; overlapping tiles are feather-blended over a 16-voxel halo",
     "no acceptance gate has been run (coverage, empty views, intensity, levels, time)"
    ],
@@ -549,7 +547,7 @@
     1.5
    ],
    "menu": {
-    "note": "3-D U-Net (issue #12) run with ONNX Runtime Web: nuclei foreground and distance, decoded into instances (seeded watershed); YO / NN, fine zoom",
+    "note": "draft, agrees with rule-made labels (not human truth): 3-D U-Net (issue #12) run with ONNX Runtime Web; nuclei foreground and distance, decoded into instances (seeded watershed); valid only for YO / NN at <= 5.25 um in-plane voxels",
     "hook_label": "nuclei (3-D U-Net, ONNX)"
    },
    "card": "docs/models/cards/unet3d_nuclei.md",

@@ -128,8 +128,9 @@ const needRegistry = () => { if (REG_ERROR) throw new Error(REG_ERROR); };
 // cannot run them, on the page. Python code reads the view through the page's Python bridge, so its backend lives here.
 // The execution provider of the reference models can be forced with ?ndep= (nd/nd-seg.js reads it in the worker).
 const ndep = new URLSearchParams(location.search).get('ndep') || globalThis.__hwNdEP;
-// Exported networks (backend 'onnx', issue #15): where their weights are fetched from (?weights=<base URL>; they are not hosted yet and
-// are sha256-checked wherever they come from), a forced execution provider (?ortep=webgpu|wasm) and the weights' precision
+// Exported networks (backend 'onnx', issue #15): where weights listed by `name` are fetched from (?weights=<base URL>; entries with a
+// pinned `url`, as the U-Net's Hugging Face files, ignore it; sha256-checked wherever they come from), a forced execution provider
+// (?ortep=webgpu|wasm) and the weights' precision
 // (?precision=fp16: half the download; default fp32)
 const qs = new URLSearchParams(location.search), onnxOpt = { ...(globalThis.__hwOnnx || {}) };
 if (qs.get('weights')) onnxOpt.weightsBase = qs.get('weights');

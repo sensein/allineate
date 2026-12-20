@@ -147,7 +147,7 @@ const u32 = (a: Uint8Array | Uint32Array): Uint32Array => (a instanceof Uint32Ar
 
 /** Where exported networks get ONNX Runtime and their weights, and how they run (RuntimeOptions.onnx; the worker's URL parameters). */
 export interface OnnxOptions {
-  /** base URL of registry files given by `name` (default: models/weights/ on the site). Hosting the real weights is open (issue #15). */
+  /** base URL of registry files given by `name` (default: models/weights/ on the site); files with a `url` (the U-Net's, on Hugging Face) ignore it. */
   weightsBase?: string;
   /** base URL of the two ONNX Runtime Web files (default: the site's vendored copy); they are sha256-checked wherever they come from */
   ortBase?: string;

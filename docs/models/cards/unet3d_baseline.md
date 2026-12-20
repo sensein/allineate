@@ -1,9 +1,9 @@
 # 3-D U-Net baseline with domain randomization (`unet3d_baseline`)
 
-**Status: draft (issue #12), revised after the review of PR #47.** This model is not in the viewer registry
-(`demo/models/registry.json`), so no registry gate has been run and it is not offered in the viewer. When it is
-registered (browser path, #15), `scripts/model_gates/report.py` will generate this card from the registry entry and the
-gate outputs. This hand-written draft holds what that entry needs.
+**Status: draft (issue #12), revised after the review of PR #47.** The viewer registry (`demo/models/registry.json`)
+lists this network's two heads as experimental entries, `unet3d_tissue` and `unet3d_nuclei` (browser path, #15), whose
+cards `scripts/model_gates/report.py` generates. No registry gate has been run. They are drafts that agree with
+rule-made labels, for annotators to correct, not results. This hand-written card holds the network's full record.
 
 There are no human labels yet. Every number below is agreement with rule-made weak labels or self-consistency.
 **None of it is accuracy** (docs/labels/DECISION-pseudo-labels.md).
@@ -27,8 +27,8 @@ with paths relative to `${REPO}` / `${HWSEG_WORK}` and no host names.
 | training data | DANDI:000108 (CC-BY-4.0), snapshot bank v1, train split only (2940 views, 4 subjects, 15 stains); see [Training data](#training-data-and-labels) |
 | labels | rule-made weak labels only (source `program`, weight 0.1); no human labels |
 | model of this card | run `unet3d-inlog`: `train/configs/unet_baseline.yaml` (second recipe), seed 12, config hash `e11b00df5e04` |
-| licence | weights: **not decided**. CC-BY-4.0 is proposed (the training data's licence, with attribution to the dataset). The repository has no licence file yet. Maintainers must decide before the weights are hosted |
-| files | not hosted. On ORCD only; see [Files](#files) |
+| licence | weights: CC-BY-4.0 (the training data's licence, with attribution to the dataset), confirmed by the maintainers; see [Licence](#licence) |
+| files | ONNX on Hugging Face (`sensein/allineate`, commit-pinned); see [Files](#files) |
 
 ## What changed after the review
 
@@ -319,7 +319,35 @@ model on WebGPU.
 
 ## Files
 
-Weights are not committed and not hosted. They are on ORCD under `${HWSEG_WORK}/runs/`:
+The ONNX files are on Hugging Face, [`sensein/allineate`](https://huggingface.co/sensein/allineate), under CC-BY-4.0.
+Link them by commit, never by branch. The viewer's `unet3d_tissue` and `unet3d_nuclei` entries
+(`demo/models/registry.json`) point at the `unet3d-inlog` files at Hub commit `13fc406c7c03fd7ae858fa3cbc3f21db0a8b701f`
+and check each file's size and SHA-256 before running it (#15).
+
+**Provenance.** Both runs were regenerated on 2026-12-20 from commit `97c49d6` on one H100, seed 12, 3000 steps, with
+this card's configs (hashes `e11b00df5e04` for `unet3d-inlog`, `bc6ab0a1ea05` for `unet3d-a100pre`). The snapshot bank
+shards matched `bank-manifests/v1/SHA256SUMS`. GPU training is not bit-for-bit reproducible, so these files replace the
+original exports listed below. Node doc strings and stack-trace metadata (absolute build paths) were stripped after
+export, with the outputs verified identical, which is why each file is about 69 KB smaller than a fresh export. The Hub
+README has the held-out metrics of both runs against this card (tissue and nuclei within 0.012); `runs/<run>/` on the
+Hub holds each run's config, identity, evaluation and metrics.
+
+| file | bytes | sha256 |
+|---|---|---|
+| [`unet3d-inlog/unet3d.onnx`](https://huggingface.co/sensein/allineate/resolve/13fc406c7c03fd7ae858fa3cbc3f21db0a8b701f/unet3d-inlog/unet3d.onnx) (in the registry) | 22322684 | `3f585d4a8d6c5903cac2d9db9ff905bddc0880955f43578d7a92a5173eff8cb9` |
+| [`unet3d-inlog/unet3d.fp16.onnx`](https://huggingface.co/sensein/allineate/resolve/13fc406c7c03fd7ae858fa3cbc3f21db0a8b701f/unet3d-inlog/unet3d.fp16.onnx) (in the registry) | 11249288 | `7b6269319f97adef11009eacbebb23709c3f05f86cb9bf7ab8efa5e6c6a453c1` |
+| [`unet3d-a100pre/unet3d.onnx`](https://huggingface.co/sensein/allineate/resolve/13fc406c7c03fd7ae858fa3cbc3f21db0a8b701f/unet3d-a100pre/unet3d.onnx) (Hub only) | 22322684 | `758e2e6432d4ecf144c66f6f218a7d948a7a16ac636dd5057d73cebeb6409abc` |
+| [`unet3d-a100pre/unet3d.fp16.onnx`](https://huggingface.co/sensein/allineate/resolve/13fc406c7c03fd7ae858fa3cbc3f21db0a8b701f/unet3d-a100pre/unet3d.fp16.onnx) (Hub only) | 11249288 | `15f57b81c8e1ef6dada23f37c79342fb3c990fd887eb2b79d7e2ed1b966ede5e` |
+| `unet3d-inlog/checkpoints/ckpt-0003000.pt` (not hosted) | | `23928d258757c7d61ee497c594f431e624ba395f87c0d20f74ea762b8be907e1` |
+| `unet3d-a100pre/checkpoints/ckpt-0003000.pt` (not hosted) | | `38f30259939a403cd18be1c51e72b56d21b7709926c8fe82f0b621bb286d9923` |
+
+Parity of the regenerated `unet3d-inlog` files against their PyTorch checkpoint (ONNX Runtime, CPU), largest difference
+over the four outputs: fp32 6.6e-6 (16x64x64), 2.5e-5 (16x128x128) and 8.3e-3 (32x256x256, tissue); fp16 1.7e-3,
+2.9e-3 and 1.2e-2. Label agreement at 0.5 is at least 0.99995 (fp32) and 0.99990 (fp16). The fp32 figure at 32x256x256
+is within the 1e-2 tolerance, but with less margin than the original export's 4.7e-3 (table above). The browser
+parity of these files is in `docs/dev/ONNX-BROWSER.md`.
+
+The original exports (superseded; on ORCD only, under `${HWSEG_WORK}/runs/`):
 
 | file | sha256 |
 |---|---|
@@ -338,10 +366,10 @@ comments, an evaluation note, lint fixes and the opt-in `data.target_cache=-1`.
 
 The training data are DANDI:000108, "Light sheet imaging of the human brain", by Kamentsky L, Marx S, Park J,
 Su-Arcaro C, Moukheiber M, Zhao V, et al. (2023), DANDI archive, <https://dandiarchive.org/dandiset/000108>, licensed
-CC-BY-4.0 (bank-manifests/v1/README.md). Weights trained on it can carry CC-BY-4.0 with this attribution, which is the
-proposal written into the ONNX metadata (`hwseg.weights_licence`). The repository has no licence file. The
-maintainers decide the weights' licence and where they are hosted (#15 fetches weights at run time with a hash
-check).
+CC-BY-4.0 (bank-manifests/v1/README.md). The maintainers confirmed CC-BY-4.0, with this attribution, for the weights,
+which are hosted on Hugging Face (`sensein/allineate`; #15 fetches them at run time with a size and hash check). The ONNX
+metadata (`hwseg.weights_licence`) still says "proposed"; the Hub README and this card take precedence. The code is
+Apache 2.0 (`LICENSE`).
 
 ## Limits
 

@@ -30,8 +30,8 @@ def test_registry_is_valid_and_hashes_match(reg):
     (lambda r: r["models"].append(copy.deepcopy(r["models"][0])), "duplicate id"),
     (lambda r: next(m for m in r["models"] if m["status"] == "stable").pop("gate_report"), "stable models need"),
     (lambda r: r["models"][0].update(components=["nope"]), "unknown component"),
-    # exported networks (issue #15): files by name (fetched from the configured weights location), the onnx block
-    (lambda r: next(m for m in r["models"] if m["backend"] == "onnx")["files"][0].update(url="https://x.org/m.onnx"), "exactly one of path / url / name"),
+    # exported networks (issue #15): files by url (pinned on Hugging Face) or by name (the configured weights location), the onnx block
+    (lambda r: next(m for m in r["models"] if m["backend"] == "onnx")["files"][0].update(name="m.onnx"), "exactly one of path / url / name"),
     (lambda r: next(m for m in r["models"] if m["backend"] == "onnx").pop("onnx"), "onnx block goes with backend onnx"),
     (lambda r: r["models"][0].update(onnx=next(m for m in r["models"] if m["backend"] == "onnx")["onnx"]), "onnx block goes with backend onnx"),
     (lambda r: next(m for m in r["models"] if m["backend"] == "onnx")["onnx"]["tile"].pop("halo"), "missing halo"),
