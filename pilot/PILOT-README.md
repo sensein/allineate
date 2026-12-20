@@ -229,8 +229,7 @@ DANDI S3 bucket) and decode them; an optional disk cache is hard-capped. Nothing
 
 ## Demo: Neuroglancer with weight-programmed models
 
-Live: https://sensein.github.io/allineate/ (GitHub Pages, branch `gh-pages`; redeploy with
-`NG_DIST=<built neuroglancer dist> scripts/deploy_pages.sh`).
+Live: https://sensein.github.io/allineate/ (GitHub Pages, deployed by CI from `main`; see `docs/dev/DEPLOY.md`).
 
 The front page (`index.html`) is a Neuroglancer view embedded in a thin shell: a sidebar selects stain, sample, acquisition,
 whole slab vs one strip, and the model; Neuroglancer's own shader panel gives lo / hi / contrast / brightness / gamma.
@@ -298,7 +297,7 @@ same view. They run in the same hook, on tiles of the field of view, and write t
 | model | what | input / scale | post-processing | weights (fetched at run time) | licence |
 |---|---|---|---|---|---|
 | `nd_cellpose` | Cellpose 3 `nuclei` (2-D U-Net, flows) | per plane, 1-99th percentile normalization over the FOV's displayed plane, plane resampled so the declared diameter = 17 px (diam_mean), 224-px tiles, 10% overlap | flow dynamics (200 steps), mask clustering, flow-error QC 0.4, hole filling, min 15 px (Neurodesk port of cellpose 3.1.1.1) | 26.5 MB ONNX, Neurodesk HF dataset `neurodeskorg/webapps` @bc1de48 | BSD-3 code + weights; **training data partly CC-BY-NC** (check before commercial use) |
-| `nd_stardist` | StarDist `2D_versatile_fluo` | per plane, 1-99.8th percentile normalization, resampled so the diameter = 16 px, NHWC | star-convex polygons, prob 0.479, polygon NMS 0.3 (clipper-lib 6.4.2 from CDN) | 5.7 MB ONNX, `neurodeskorg/webapps` @2cc5042 | BSD-3 (clipper-lib: Boost) |
+| `nd_stardist` | StarDist `2D_versatile_fluo` | per plane, 1-99.8th percentile normalization, resampled so the diameter = 16 px, NHWC | star-convex polygons, prob 0.479, polygon NMS 0.3 (clipper-lib 6.4.2, bundled from npm) | 5.7 MB ONNX, `neurodeskorg/webapps` @2cc5042 | BSD-3 (clipper-lib: Boost) |
 | `nd_cellfinder` | cellfinder 1.10.1 candidate detection (classical, 3-D) | raw intensities (uint16), voxel sizes in um, soma diameter = declared diameter, +8 context planes each side | per-plane LoG + threshold (mean + 3 SD here; cellfinder's 10 SD default finds nothing in dense pan-nuclear YO), 3-D ball filter, structure splitting; candidate *points* drawn as spheres of the declared diameter | none | BSD-3 |
 | `nd_vesselboost` (experimental) | VesselBoost 3-D U-Net (trained on MR angiography) | 64-plane slab, z-score over the tile, 64^3 patches | sigmoid, Gaussian-weighted (sigma 8) patch blending, threshold 0.1, drop components < 10 voxels | 26.3 MB ONNX, `sbollmann/neurodesk-webapps-assets` @a8cdbf8 | code MIT; **weights carry no licence statement** (NOASSERTION): not redistributed |
 
