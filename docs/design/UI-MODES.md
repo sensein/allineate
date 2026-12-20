@@ -4,7 +4,13 @@ Status: design proposal for review, 2026-12-16. **Implementation (PR #137; the o
 the page; it opens in Explore, or in the mode a link names (older links, and the old `?ui=modes` flag, open in Explore).
 Every control the sidebar had is in one of the modes. What works and what is still planned per
 mode is listed in the PR; screenshots with real data are in [`ui-modes/`](ui-modes/) (taken before main's vector shapes, shape editing, label
-picker and regions list, which now sit in Annotate: its tool rail and panel). The rest of this document is the
+picker and regions list, which now sit in Annotate: its tool rail and panel). **Explore (#150)** is now a browser for
+DANDI 000108 rather than today's sidebar: every sample (slab) with its stains, voxel size, size, region and a thumbnail
+(the coarsest pyramid level, rendered in the page), filters by subject, stain, region and text, and "Open", which loads
+the sample with the other stains of its acquisition as channels and shows a viewing layout. The list comes from
+`demo/catalog.json` (`python3 scripts/build_catalog.py demo/catalog.json`: the DANDI API listing and the sidecars, taken
+offline because the page's CSP does not allow the DANDI API host); the page fetches each sidecar from DANDI's S3 bucket
+once per browser session. Today's full panel is in Workbench ("Show all controls"). The rest of this document is the
 proposal as reviewed. The issue asks for wireframes first, feedback from two
 users, then Explore, Annotate and Compare. This document is the wireframe step: it proposes the modes, shows them as
 mockups, and lists what to ask the two users ([section 11](#11-feedback-from-two-users-questionnaire)).
