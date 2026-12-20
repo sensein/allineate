@@ -123,6 +123,11 @@ the U-Net graph rewritten for 1.29.0, as #13 did) and their parity references ag
 - **WebGPU first, WASM if the session cannot be created on it.** On a software WebGPU adapter (SwiftShader, llvmpipe,
   lavapipe, or one the browser marks as a fallback) the backend goes straight to WASM: SwiftShader runs this network about
   140 x slower than WASM (below; 24 x with the first export). Without WebGPU, WASM.
+- **The tile cache does not record the provider.** Its key does not include the execution provider (or the weights'
+  sha256; #111), so tiles computed on WebGPU and on WASM can mix in one result after a fallback. They agree within the
+  parity limits below (up to 1.3e-3 apart), which can flip a rare voxel at a threshold.
+- **WebGPU work holds the worker.** While a tile's `session.run` is on WebGPU the backend reports it (`ctx.gpu`), so a
+  cancel never terminates the worker mid-dispatch (#141, as for the WGSL engines); WASM tiles can be replaced as before.
 - **fp16** weights (11 MB instead of 22 MB; fp32 inputs and outputs) need the adapter's `shader-f16` feature on WebGPU.
   The L40S under headless Chromium 131 (Vulkan) does not offer it, and ONNX Runtime refuses the session ("Program
   Transpose requires f16 but the device does not support it"). On such an adapter the backend loads the fp32 weights on

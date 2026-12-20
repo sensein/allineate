@@ -604,3 +604,56 @@ describe('onnx review fixes (#58): spec checks, capped and cancellable weight do
     b.dispose();
   });
 });
+
+describe('onnx tiles on WebGPU hold the worker while they run (#141, review of #58)', () => {
+  // a host whose ONNX Runtime records the session's runs and the outputs' dispose calls; the session itself is created on
+  // WASM whatever provider is asked for (node has no WebGPU), so only the backend's bookkeeping differs between the cases
+  function recordingHost(ep: 'webgpu' | 'wasm', log: string[]) {
+    return host({
+      providers: async () => ({ order: [ep], reason: 'test' }),
+      ort: async () => {
+        const real = await host().ort();
+        return {
+          ...real,
+          InferenceSession: {
+            create: async (model: Uint8Array, opts?: Record<string, unknown>) => {
+              const s = await real.InferenceSession.create(model, { ...opts, executionProviders: ['wasm'] });
+              return {
+                inputNames: s.inputNames,
+                outputNames: s.outputNames,
+                run: async (feeds: Record<string, unknown>) => {
+                  log.push('run');
+                  const out = await s.run(feeds);
+                  for (const [k, t] of Object.entries(out)) {
+                    const d = t.dispose?.bind(t);
+                    (t as { dispose?: () => void }).dispose = () => {
+                      log.push('dispose ' + k);
+                      d?.();
+                    };
+                  }
+                  return out;
+                },
+              };
+            },
+          },
+        } as OrtLike;
+      },
+    });
+  }
+  for (const ep of ['webgpu', 'wasm'] as const) {
+    it(`${ep}: ${ep === 'webgpu' ? 'reports gpu start and end around the run' : 'reports no gpu work'}, and disposes the outputs`, async () => {
+      const log: string[] = [];
+      const b = new OnnxBackend(recordingHost(ep, log));
+      const job = resolveJob(params(), reg());
+      const prep = await b.prepare(job);
+      expect(prep.info).toMatchObject({ ep });
+      const t = planTiles(job.box, { core: prep.core!, halo: prep.halo, bounds: prep.bounds })[0]!;
+      const out = await b.runTile(prep, job, t, { gpu: (on) => log.push(on ? 'gpu on' : 'gpu off') });
+      expect(out.float![0]!.length).toBeGreaterThan(0);
+      const runs = ep === 'webgpu' ? ['gpu on', 'run', 'gpu off'] : ['run'];
+      expect(log.filter((e) => !e.startsWith('dispose'))).toEqual(runs);
+      expect(log.filter((e) => e.startsWith('dispose')).length).toBeGreaterThan(0);
+      expect(log.indexOf('dispose tissue_prob')).toBeGreaterThan(log.indexOf('run'));
+    });
+  }
+});

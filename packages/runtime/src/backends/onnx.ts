@@ -39,6 +39,7 @@ export interface CropVolume {
 export interface OrtTensorLike {
   readonly data: unknown;
   readonly dims: readonly number[];
+  dispose?(): void;
 }
 export interface OrtSessionLike {
   readonly inputNames: readonly string[];
@@ -271,14 +272,31 @@ export class OnnxBackend implements Backend {
     throwIfCancelled(ctx.signal);
     const pd = paddedShape(dims, spec.multiple);
     const x = padEdge(normalizeInput(raw, (prep.params?.norm as NormStats | null | undefined) ?? null), dims, pd);
+    // a cancelled tile stops here, before its work reaches the device
+    throwIfCancelled(ctx.signal);
     const t1 = now();
-    const res = await s.session.run({ [spec.input ?? 'x']: new ort.Tensor('float32', x, [1, 1, ...pd]) });
+    // WebGPU work cannot be interrupted once submitted: while it runs the worker must not be terminated (#141, as onDevice in
+    // local.ts); WASM runs on the CPU and may be replaced as before
+    const onGpu = s.ep === 'webgpu';
+    if (onGpu) ctx.gpu?.(true);
+    let res: Record<string, OrtTensorLike>;
+    try {
+      res = await s.session.run({ [spec.input ?? 'x']: new ort.Tensor('float32', x, [1, 1, ...pd]) });
+    } finally {
+      if (onGpu) ctx.gpu?.(false);
+    }
     const t2 = now();
-    const float = spec.outputs.map((name) => {
-      const o = res[name];
-      if (!o) throw new Error(`${job.model}: the network has no output '${name}' (outputs: ${s.session.outputNames.join(', ')})`);
-      return cropLow(asFloat32(o.data, name), pd, dims);
-    });
+    let float: Float32Array[];
+    try {
+      float = spec.outputs.map((name) => {
+        const o = res[name];
+        if (!o) throw new Error(`${job.model}: the network has no output '${name}' (outputs: ${s.session.outputNames.join(', ')})`);
+        return cropLow(asFloat32(o.data, name), pd, dims);
+      });
+    } finally {
+      // the copies are made: free the outputs' buffers (GPU or WASM memory) now rather than at garbage collection
+      for (const o of Object.values(res)) o.dispose?.();
+    }
     return {
       lab: new Uint32Array(0),
       z0: zA2,

@@ -102,7 +102,7 @@ core = createViewerCore(viewer);
 
 // ---- small UI
 const box = el('div', 'position:fixed;left:8px;bottom:8px;z-index:9999;background:rgba(20,21,26,.92);color:#e8e8e4;font:12px/1.4 system-ui;padding:8px 10px;border:1px solid #444;border-radius:8px;max-width:340px');
-box.innerHTML = '<b>hwseg</b> programmed model in the loop<br><select id="hw-m"></select> <label title="show models that failed at least one acceptance gate"><input type="checkbox" id="hw-exp"> experimental</label><div id="hw-expwarn" hidden style="color:#e0a040">experimental models failed at least one acceptance gate: results may change with zoom or brightness, or appear on empty images</div> <select id="hw-nz" title="planes in z the detector runs on (3-D); 1 = displayed plane only"><option value="1">1 plane (2-D)</option><option value="5">5 planes</option><option value="9" selected>9 planes</option><option value="15">15 planes</option><option value="25">25 planes</option></select> <button id="hw-run">Detect in this view</button> <label><input type="checkbox" id="hw-auto"> auto</label><div id="hw-s" style="color:#9a9a94;margin-top:4px">idle</div>';
+box.innerHTML = '<b>hwseg</b> programmed model in the loop<br><select id="hw-m"></select> <label title="show models that have not passed the acceptance gates (failed one, or not yet run)"><input type="checkbox" id="hw-exp"> experimental</label><div id="hw-expwarn" hidden style="color:#e0a040">experimental models have not passed the acceptance gates (some failed one, the 3-D U-Net drafts have not been gated yet; hover an entry for its reason): results may change with zoom or brightness, or appear on empty images</div> <select id="hw-nz" title="planes in z the detector runs on (3-D); 1 = displayed plane only"><option value="1">1 plane (2-D)</option><option value="5">5 planes</option><option value="9" selected>9 planes</option><option value="15">15 planes</option><option value="25">25 planes</option></select> <button id="hw-run">Detect in this view</button> <label><input type="checkbox" id="hw-auto"> auto</label><div id="hw-s" style="color:#9a9a94;margin-top:4px">idle</div>';
 const EMBEDDED = new URLSearchParams(location.search).has('embedded');    // the shell page drives us through window.__hwNg
 document.body.append(box); if (EMBEDDED) box.style.display = 'none';
 // framed by a page of another origin (issue #71), which can overlay and click this one: Python code from a link does not run
@@ -145,10 +145,10 @@ if (!device || !device.gpu) say('no WebGPU: detection unavailable' + (device && 
 // retired ones present but hidden (so a shared link or a script can still name them; a person never sees them)
 try {
   const reg = REG, sel_ = document.getElementById('hw-m'), grp = el('optgroup');
-  grp.label = 'experimental: failed at least one acceptance gate (docs/models/STATUS.md)'; grp.hidden = true; grp.dataset.experimental = '1';
+  grp.label = 'experimental: acceptance gates not passed (docs/models/STATUS.md)'; grp.hidden = true; grp.dataset.experimental = '1';
   for (const m of reg.models.filter((x) => x.role === 'menu')) {
     const o = new Option((m.menu && m.menu.hook_label) || m.label, m.id);
-    if (m.status === 'stable') sel_.add(o); else if (m.status === 'experimental') grp.append(o); else { o.hidden = true; o.dataset.retired = '1'; sel_.add(o); }
+    if (m.status === 'stable') sel_.add(o); else if (m.status === 'experimental') { o.title = m.status_reason || ''; grp.append(o); } else { o.hidden = true; o.dataset.retired = '1'; sel_.add(o); }
   }
   if (grp.children.length) sel_.append(grp);
   if (REG_ERROR) { const o = new Option('no models: the model registry failed its checks', ''); o.disabled = true; sel_.add(o); sel_.value = ''; document.getElementById('hw-run').disabled = true; }

@@ -1850,14 +1850,27 @@ var OnnxBackend = class {
     throwIfCancelled(ctx.signal);
     const pd = paddedShape(dims, spec.multiple);
     const x = padEdge(normalizeInput(raw, prep.params?.norm ?? null), dims, pd);
+    throwIfCancelled(ctx.signal);
     const t1 = now3();
-    const res = await s.session.run({ [spec.input ?? "x"]: new ort.Tensor("float32", x, [1, 1, ...pd]) });
+    const onGpu = s.ep === "webgpu";
+    if (onGpu) ctx.gpu?.(true);
+    let res;
+    try {
+      res = await s.session.run({ [spec.input ?? "x"]: new ort.Tensor("float32", x, [1, 1, ...pd]) });
+    } finally {
+      if (onGpu) ctx.gpu?.(false);
+    }
     const t2 = now3();
-    const float = spec.outputs.map((name) => {
-      const o = res[name];
-      if (!o) throw new Error(`${job.model}: the network has no output '${name}' (outputs: ${s.session.outputNames.join(", ")})`);
-      return cropLow(asFloat32(o.data, name), pd, dims);
-    });
+    let float;
+    try {
+      float = spec.outputs.map((name) => {
+        const o = res[name];
+        if (!o) throw new Error(`${job.model}: the network has no output '${name}' (outputs: ${s.session.outputNames.join(", ")})`);
+        return cropLow(asFloat32(o.data, name), pd, dims);
+      });
+    } finally {
+      for (const o of Object.values(res)) o.dispose?.();
+    }
     return {
       lab: new Uint32Array(0),
       z0: zA2,
