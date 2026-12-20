@@ -123,6 +123,7 @@ function sanitizeLabel(lab, isClass = () => true) {
   return out;
 }
 var fallbackLabel = (task, cls, name) => task ? listLabel(task, cls, name) : { source: "text", text: name || String(cls), class: cls };
+var shapeColor = (c) => typeof c === "string" && /^#[0-9a-fA-F]{6}$/.test(c) ? c.toLowerCase() : null;
 function shapeId(rand = Math.random) {
   let s = "s";
   for (let i = 0; i < 10; i++) s += Math.floor(rand() * 36).toString(36);
@@ -187,7 +188,8 @@ function shapeMeta(s) {
     label: s.label,
     author: s.author,
     created: s.created,
-    ...s.params ? { params: s.params } : {}
+    ...s.params ? { params: s.params } : {},
+    ...s.color ? { color: s.color } : {}
   };
 }
 function shapeFromMeta(m, name, isClass = () => true) {
@@ -209,7 +211,8 @@ function shapeFromMeta(m, name, isClass = () => true) {
     index: typeof m.index === "number" && Number.isInteger(m.index) ? m.index : null,
     author: typeof m.author === "string" ? m.author.slice(0, LABEL_MAX) : "",
     created: typeof m.created === "string" ? m.created.slice(0, 64) : "",
-    ...m.params && typeof m.params === "object" && !Array.isArray(m.params) ? { params: { ...m.params } } : {}
+    ...m.params && typeof m.params === "object" && !Array.isArray(m.params) ? { params: { ...m.params } } : {},
+    ...shapeColor(m.color) ? { color: shapeColor(m.color) } : {}
   };
 }
 function axisIndices(names) {
@@ -340,6 +343,18 @@ function shapeGlobal(s, position, dimIdx, off, f) {
     g[dimIdx[pb]] = fromLevelCoord(b, off[AXIS_INDEX[pb]], f);
     return g;
   });
+}
+function shapeCentre(s, off, f) {
+  const [pa, pb] = inPlaneAxes(s.axis);
+  const mid = (i) => {
+    const v = s.vertices.map((p) => p[i]);
+    return v.length ? (Math.min(...v) + Math.max(...v)) / 2 : 0;
+  };
+  const out = { z: 0, y: 0, x: 0 };
+  out[s.axis] = fromLevelCoord(s.index, off[AXIS_INDEX[s.axis]], f);
+  out[pa] = fromLevelCoord(mid(0), off[AXIS_INDEX[pa]], f);
+  out[pb] = fromLevelCoord(mid(1), off[AXIS_INDEX[pb]], f);
+  return out;
 }
 function globalToPlane(g, axis, dimIdx, off, f) {
   const [pa, pb] = inPlaneAxes(axis);
@@ -570,6 +585,8 @@ export {
   renderBox,
   roundVertices,
   sanitizeLabel,
+  shapeCentre,
+  shapeColor,
   shapeEdit,
   shapeFromMeta,
   shapeGlobal,

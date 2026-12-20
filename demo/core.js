@@ -874,6 +874,19 @@ function createViewerCore(viewer) {
     getFov,
     onViewSettled,
     position: () => Array.from(viewer.navigationState?.position?.value ?? state().position ?? []),
+    moveTo(coords) {
+      const pos = viewer.navigationState?.position;
+      const names = Array.from((viewer.coordinateSpace ?? pos?.coordinateSpace)?.value.names ?? []);
+      if (!pos || !names.length) return false;
+      const next = Float32Array.from(pos.value);
+      for (const [k, v] of Object.entries(coords)) {
+        const i = names.indexOf(k);
+        if (i < 0 || !Number.isFinite(v)) return false;
+        next[i] = v;
+      }
+      pos.value = next;
+      return true;
+    },
     dimensionNames: () => Array.from((viewer.coordinateSpace ?? viewer.navigationState?.position?.coordinateSpace)?.value.names ?? []),
     displayDimensionIndices: () => Array.from(viewer.navigationState?.pose.displayDimensions.value?.displayDimensionIndices ?? []),
     slicePanelAt(target) {

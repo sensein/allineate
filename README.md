@@ -39,6 +39,11 @@ is archived in [`pilot/`](pilot/README.md).
   cached in the browser; anything else becomes free text. A shape stores the label's text, and for a term its CURIE, IRI
   and ontology release, so reloading needs no network; the export shows the CURIEs. The selected class still sets the
   fill. "Relabel selected shape" changes a shape's label as one undo step.
+- **Regions list** (issue #149). The "Regions" panel lists every traced shape with its label (and where the label came
+  from), kind, plane and author. Click a row to go to the shape's plane, centred on it. Per row you can show or hide the
+  shape in this view, recolor its outline, relabel it with the current label, rename it (free text) or delete it. Filter
+  by label, or show only the shapes on the planes through the current position. Edits are undo steps; hiding is not, and
+  exports and links keep hidden shapes.
 
 ## Models: what is stable and what is experimental
 

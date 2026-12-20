@@ -10,7 +10,11 @@ import {
   pointInPolygon,
   polygonArea,
   shapeEdit,
+  shapeCentre,
+  shapeColor,
+  shapeFromMeta,
   shapeGlobal,
+  shapeMeta,
   simplifyClosed,
   viewportToDisplay,
   type Shape,
@@ -227,5 +231,36 @@ describe('store: replace and remove are one undo step each, in place', () => {
     st.redo();
     st.redo();
     expect(st.shapes.map((x) => x.id)).toEqual(['sa']);
+  });
+});
+
+describe('regions list helpers (issue #149)', () => {
+  it('shapeCentre: the plane centre along the axis and the middle of the bounding box in the plane', () => {
+    // level 1 (f = 2), offsets z 10, y 20, x 30: voxel i of the level covers [off + 2 i, off + 2 i + 2)
+    const c = shapeCentre(
+      {
+        axis: 'y',
+        index: 4,
+        vertices: [
+          [0, 0],
+          [2, 6],
+          [1, 2],
+        ],
+      },
+      [10, 20, 30],
+      2,
+    );
+    expect(c).toEqual({ y: 20 + 9, z: 10 + 3, x: 30 + 7 });
+  });
+  it('shapeColor keeps #rrggbb only, lower case', () => {
+    expect(shapeColor('#FFaa00')).toBe('#ffaa00');
+    expect([shapeColor('red'), shapeColor('#fff'), shapeColor(3), shapeColor('#ffaa00;x')]).toEqual([null, null, null, null]);
+  });
+  it('a color travels in a link description', () => {
+    const s = mk({ color: '#12ab34' });
+    expect(shapeMeta(s).color).toBe('#12ab34');
+    expect(shapeFromMeta(shapeMeta(s), () => '').color).toBe('#12ab34');
+    expect(shapeFromMeta({ ...shapeMeta(s), color: 'javascript:1' }, () => '')).not.toHaveProperty('color');
+    expect(shapeMeta(mk())).not.toHaveProperty('color');
   });
 });

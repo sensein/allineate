@@ -214,6 +214,9 @@ jobs:
       - name: Labels from a list, an ontology or free text (the ontology service stubbed; CURIEs in the export, reload offline keeps the labels; issue #148)
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/label_sources_test.mjs
+      - name: Regions list (one row per shape; filters; go to its plane; hide / show in the view; recolor, relabel, rename, delete, one undo step each; reload keeps labels and colors; issue #149)
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/regions_list_test.mjs
       - name: Shared links naming experimental / retired models (sidebar only, seconds)
         env: { SITE: "${{ runner.temp }}/site" }
         run: node demo/test/link_restore_test.mjs
