@@ -157,6 +157,7 @@ def _extract_tar(tar_path: Path, out: Path, *, skip_previews: bool, max_bytes: i
                 raise PreviewError(f"a preview's artifact holds {top}/")
             total += m.size
             members.append((m, rel))
+        _check_names(members)
         if len(members) > MAX_FILES or total > max_bytes:
             raise PreviewError(f"the artifact holds {len(members)} files, {total // MB} MB (at most {MAX_FILES}, {max_bytes // MB} MB)")
         out.mkdir(parents=True, exist_ok=True)
@@ -176,6 +177,25 @@ def _extract_tar(tar_path: Path, out: Path, *, skip_previews: bool, max_bytes: i
         return total
 
 
+def _check_names(members) -> None:
+    """No file named twice, and no name both a file and a directory (a file `a` and `a/b`, in either order)."""
+    files, dirs = set(), set()
+    for m, rel in members:
+        if not rel:
+            continue
+        parts = rel.split("/")
+        dirs.update("/".join(parts[:i]) for i in range(1, len(parts)))  # every parent is a directory
+        if m.isdir():
+            dirs.add(rel)
+        elif rel in files:
+            raise PreviewError(f"a file is named twice in the artifact: {rel[:120]!r}")
+        else:
+            files.add(rel)
+    clash = sorted(files & dirs)
+    if clash:
+        raise PreviewError(f"a name is both a file and a directory in the artifact: {clash[0][:120]!r}")
+
+
 def tree_bytes(path: Path) -> int:
     return sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
 
@@ -183,12 +203,22 @@ def tree_bytes(path: Path) -> int:
 # ---- production
 
 
+def on_main(sha: str) -> bool:
+    """The commit is on main: main is the commit itself or ahead of it (a tag or branch named main elsewhere is not)."""
+    if not SHA.match(str(sha)):
+        return False
+    return gh_json(f"repos/{repo()}/compare/{sha}...main").get("status") in ("identical", "ahead")
+
+
 def latest_main_run() -> dict:
+    """The newest successful CI run on main (push or Run workflow) whose commit is on main's history."""
     runs = gh_json(f"repos/{repo()}/actions/workflows/{WORKFLOW}/runs?branch=main&status=success&per_page=30")["workflow_runs"]
     runs = [r for r in runs if r.get("event") in ("push", "workflow_dispatch") and r.get("head_branch") == "main" and same_repo(r.get("head_repository"))]
-    if not runs:
-        raise PreviewError("no successful CI run on main: run CI on main first (Actions > CI > Run workflow)")
-    return runs[0]  # newest first
+    for r in runs:  # newest first
+        if on_main(r.get("head_sha", "")):
+            return r
+        print(f"CI run {r.get('id')}: its commit is not on main, skipped", file=sys.stderr)
+    raise PreviewError("no successful CI run on main: run CI on main first (Actions > CI > Run workflow)")
 
 
 def cmd_production(a) -> int:
@@ -237,6 +267,7 @@ def preview_entry(pr: dict, run: dict, nbytes: int) -> dict:
 def cmd_previews(a) -> int:
     out = Path(a.out)
     base = tree_bytes(out) if out.exists() else 0
+    out.mkdir(parents=True, exist_ok=True)  # always there, with the manifest, even when no preview is deployed
     budget = TOTAL_MB * MB - max(base, RESERVE_MB * MB)
     found, skipped = [], []
     for pr in open_prs():
@@ -256,22 +287,23 @@ def cmd_previews(a) -> int:
                 skipped.append({"pr": n, "reason": "budget"})
                 continue
             z = Path(tmp) / f"pr-{n}.zip"
-            gh_download(f"repos/{repo()}/actions/artifacts/{int(art['id'])}/zip", z)
-            with zipfile.ZipFile(z) as zz:
-                size = sum(i.file_size for i in zz.infolist())
-            if size > left:
-                skipped.append({"pr": n, "reason": "budget"})
-                z.unlink()
-                continue
             dest = out / f"pr-{n}"
-            shutil.rmtree(dest, ignore_errors=True)
             try:
-                got = extract_site(z, dest, skip_previews=False, max_bytes=min(left, MAX_ARTIFACT_MB * MB))
-            except PreviewError as e:
+                gh_download(f"repos/{repo()}/actions/artifacts/{int(art['id'])}/zip", z)
+                with zipfile.ZipFile(z) as zz:
+                    size = sum(i.file_size for i in zz.infolist())
+                if size > left:
+                    skipped.append({"pr": n, "reason": "budget"})
+                    z.unlink()
+                    continue
                 shutil.rmtree(dest, ignore_errors=True)
-                print(f"pr-{n}: refused: {e}", file=sys.stderr)
+                got = extract_site(z, dest, skip_previews=False, max_bytes=min(left, MAX_ARTIFACT_MB * MB))
+            except (PreviewError, OSError, tarfile.TarError, zipfile.BadZipFile) as e:
+                # one bad artifact (refused, malformed, a failed download) skips that pull request, never the others
+                shutil.rmtree(dest, ignore_errors=True)
+                print(f"pr-{n}: refused: {type(e).__name__}: {str(e)[:200]}", file=sys.stderr)
                 skipped.append({"pr": n, "reason": "artifact refused"})
-                z.unlink()
+                z.unlink(missing_ok=True)
                 continue
             z.unlink()
             used += size  # the tar's size: a little more than the files it holds
@@ -282,8 +314,7 @@ def cmd_previews(a) -> int:
     manifest = {"previews": previews, "skipped": skipped, "total_mb": TOTAL_MB}
     text = json.dumps(manifest, indent=1) + "\n"
     Path(a.manifest).write_text(text)
-    if out.exists():
-        (out / MANIFEST).write_text(text)
+    (out / MANIFEST).write_text(text)
     write_output("manifest", json.dumps(manifest, separators=(",", ":")))
     print(f"{len(previews)} previews ({used // MB} MB), {len(skipped)} skipped")
     return 0

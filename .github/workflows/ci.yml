@@ -73,13 +73,14 @@ jobs:
     # script (Python standard library, no npm, no build) collects each open pull request's site from its latest successful CI
     # run, checking sizes and paths, and hands them to the build job as an artifact. Read-only token. A failure here never
     # stops a production deployment: build then goes on without previews, and pr-preview.yml adds them after the deploy.
-    # The job itself always runs (its steps only on main): a skipped job would skip every job after it, e2e and deploy too.
+    # The job itself always runs (its steps only on main), and its steps cannot fail it (continue-on-error). build, e2e and
+    # deploy also go on when it fails or finds no previews (their conditions name the jobs they need).
     name: Collect the pull request previews (main only)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions: { contents: read, actions: read, pull-requests: read }
     outputs:
-      ok: ${{ steps.collect.outcome == 'success' }}
+      ok: ${{ steps.upload.outcome == 'success' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
@@ -90,9 +91,12 @@ jobs:
         continue-on-error: true
         env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
         run: python3 scripts/pr_previews.py previews --out "$RUNNER_TEMP/previews" --manifest "$RUNNER_TEMP/manifest.json"
+      # the folder always holds pr-previews.json, previews or not; an upload failure only leaves out the previews
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
         if: steps.collect.outcome == 'success'
-        with: { name: pr-previews, path: "${{ runner.temp }}/previews", retention-days: 1, if-no-files-found: error }
+        continue-on-error: true
+        with: { name: pr-previews, path: "${{ runner.temp }}/previews", retention-days: 1, if-no-files-found: ignore }
 
   build:
     # The only job that builds Neuroglancer, i.e. runs third-party code (its build tools and dependencies, installed without
@@ -100,6 +104,7 @@ jobs:
     # deployed ng/ is the one this run built and tested. The pin is in scripts/build_neuroglancer.sh only.
     name: Build Neuroglancer and assemble the site
     needs: previews   # does nothing outside main; a failure to collect leaves out the previews, never this job
+    if: ${{ !cancelled() && needs.previews.result != 'cancelled' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions: { contents: read }
@@ -141,6 +146,7 @@ jobs:
       # data only: built sites the previews job collected and checked; nothing in them runs here
       - name: The live pull request previews (main only, from the previews job)
         if: needs.previews.outputs.ok == 'true'
+        continue-on-error: true   # without it the site deploys without previews; pr-preview.yml adds them after the deploy
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: pr-previews, path: "${{ runner.temp }}/site" }
       # kept 90 days (the longest a public repository allows): pr-preview.yml deploys each open pull request's latest site
@@ -157,6 +163,7 @@ jobs:
   e2e:
     name: End-to-end (Playwright, software WebGPU)
     needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' }}   # named: a failed previews job, upstream of build, must not skip it
     runs-on: ubuntu-latest
     timeout-minutes: 60   # all test steps of the stacked PRs: ~35 min, ~45 on a slow runner; a hang stops at E2E_TEST_MINUTES instead
     env:
@@ -219,7 +226,13 @@ jobs:
     # "GitHub Actions" (Settings > Pages); the github-pages environment admits deployments from main only (docs/dev/DEPLOY.md).
     name: Deploy to GitHub Pages
     needs: [python, js, build, e2e]
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    # every job it needs must have passed (named, because a failed previews job upstream must not skip a deployment)
+    if: >-
+      github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      !cancelled() && needs.python.result == 'success' && needs.js.result == 'success' &&
+      needs.build.result == 'success' && needs.e2e.result == 'success'
+    # one Pages deployment at a time, shared with pr-preview.yml's deploy job (docs/dev/DEPLOY.md, "Concurrency")
+    concurrency: { group: pages, cancel-in-progress: false }
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions: { pages: write, id-token: write }

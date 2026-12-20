@@ -51,7 +51,7 @@ const step = async (name, fn) => {
 };
 let page = await ctx.newPage();   // step 4 opens production in a second tab, the preview tab staying open
 const ngFrame = () => page.frames().find((f) => /\/ng\/index\.html/.test(f.url()));
-const ngLayers = () => page.evaluate(() => (document.getElementById('ng').contentWindow.viewer.state.toJSON().layers || []).map((l) => ({ name: l.name, type: l.type, source: JSON.stringify(l.source || '') })));
+const ngLayers = () => page.evaluate(() => (document.getElementById('ng')?.contentWindow?.viewer?.state.toJSON().layers || []).map((l) => ({ name: l.name, type: l.type, source: JSON.stringify(l.source || '') })));
 const hookReady = () => page.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready; }, null, { timeout: 150000 });
 // the worker that controls the Neuroglancer frame (it fetches the virtual volumes), as a URL
 const ngController = async () => { const f = ngFrame(); return f ? f.evaluate(() => (navigator.serviceWorker.controller || {}).scriptURL || null) : null; };
@@ -76,7 +76,7 @@ const runModel = async () => {   // the stable hier_regions model on a small vie
   await page.setViewportSize({ width: 1500, height: 900 });
   return [ok && (await ngLayers()).some((l) => /^hwseg /.test(l.name)), String(msg).slice(0, 120)];
 };
-const slabSources = async (base) => (await ngLayers()).filter((l) => /virtual\/slab\//.test(l.source)).every((l) => l.source.includes(base + 'virtual/'));
+const slabSources = async (base) => { const v = (await ngLayers()).filter((l) => /virtual\/slab\//.test(l.source)); return v.length > 0 && v.every((l) => l.source.includes(base + 'virtual/')); };
 
 // 1. production first: its worker (scope /allineate/) is registered before the preview is ever opened
 await page.goto(PROD);
@@ -113,7 +113,7 @@ await step('a preview link opened directly reloads once into the preview worker 
   const direct = new URL(ngLink); direct.searchParams.delete('embedded'); await p2.goto(direct.href);   // as a shared link opens it
   const ts = Date.now(); while (!slab.some((s) => s.startsWith('200 pr')) && Date.now() - ts < 120000) await p2.waitForTimeout(1000);
   await p2.waitForFunction(() => window.__hwNg && (navigator.serviceWorker.controller || {}).scriptURL, null, { timeout: 60000 });
-  const ctl = await p2.evaluate(() => navigator.serviceWorker.controller.scriptURL), reloaded = await p2.evaluate(() => sessionStorage.getItem('hw-sw-reload'));
+  const ctl = await p2.evaluate(() => navigator.serviceWorker.controller.scriptURL), reloaded = await p2.evaluate((k) => sessionStorage.getItem(k), 'hw-sw-reload:/allineate/pr-1/');
   await c2.close();
   const ok = ctl === PR + 'sw.js' && reloaded === '1' && slab.some((s) => s.startsWith('200 pr')) && !slab.some((s) => / prod$/.test(s)) && !errs.length;
   return [ok, `${ctl} ; reloaded ${reloaded} ; ${slab.join(', ')}${errs.length ? ' ; ' + errs.slice(0, 2).join(' ; ') : ''}`];

@@ -55,8 +55,10 @@ The artifact is kept for 90 days (`retention-days`), because the PR preview work
 
 On `main`, the `previews` job (`contents: read`, `actions: read`, `pull-requests: read`) collects the live PR previews
 before `build` uploads the site, and `build` copies them in as data, so a deployment from `main` keeps them. On pull
-requests that job does nothing. If it fails, the collect step's error is ignored and `build` goes on without previews:
-a production deployment never waits on them.
+requests that job does nothing. Its folder always holds `pr-previews.json`, so no previews is not an error. If
+collecting, uploading or downloading fails, `build` goes on without previews. `build`, `e2e` and `deploy` name the
+jobs they need in their conditions, so a failed `previews` job never skips them: a production deployment never waits on
+the previews.
 
 ## PR previews
 
@@ -67,7 +69,8 @@ whether it was merged or not. Pull requests from forks and from Dependabot get n
 
 **How it works.** Pages serves one artifact per deployment, so every deployment holds the production site at the root
 and every live preview under `pr-<n>/`. Nothing stores the previews. Each deployment collects them again: the
-`github-pages` artifact of the latest successful CI run on `main`, without the `pr-<n>/` folders it carried, plus, for
+`github-pages` artifact of the latest successful CI run on `main` whose commit is on `main`'s history (the compare API;
+a tag named `main` does not count), without the `pr-<n>/` folders it carried, plus, for
 each open pull request, the `github-pages` artifact of its newest successful CI run. That run builds the pull request
 merged into its base. A closed pull request drops out at the next deployment, and no workflow writes to the repository.
 The site lists what a deployment holds in `pr-previews.json`.
@@ -78,14 +81,24 @@ The site lists what a deployment holds in `pr-previews.json`.
   only starts the workflow on `main` (Run workflow), because the `github-pages` environment admits only `main`. The
   workflow also runs daily, to catch a missed event, and by hand (Actions > PR previews > Run workflow on `main`).
 - **Jobs.** `assemble` (read-only: main's script, the API, CI's artifacts) checks each artifact's sizes before
-  extracting it. It extracts only regular files and directories with relative paths and no `..`, and uploads the
+  extracting it. It extracts only regular files and directories with relative paths, no `..`, no name used twice and no name
+that is both a file and a directory. A malformed or failed artifact skips only its own pull request. It uploads the
   combined site. `deploy` (`pages: write`, `id-token: write`) only runs `actions/deploy-pages`. `comment`
   (`pull-requests: write`) writes the comments. They name numbers, commit hashes and links only, never a title or a
   branch. Pull requests closed in the last two weeks get "removed".
-- **Concurrency.** Preview deployments share the `pages` group and are never cancelled. A pending run replaced by a
-  newer one loses nothing, because each run deploys the whole current state. Runs that will not deploy get a group of
-  their own. CI's production deploy stays in its own group. Joining `pages` could get it cancelled while pending, since
-  a group keeps only one pending run. The redeploy after each `main` run puts the previews back after any overlap.
+- **Concurrency.** The two Pages deployers never deploy at the same moment: CI's `deploy` job and this workflow's
+  `deploy` job share the job-level group `pages` (`cancel-in-progress: false`). A group keeps one running and one pending
+  job, and a newer pending job replaces the older one. That could cancel a pending production deployment, so each
+  workflow also runs one at a time:
+  - preview runs share the workflow-level group `pr-previews`;
+  - CI on `main` already runs one at a time (`ci-refs/heads/main`, never cancelled).
+  
+  So `pages` holds at most one deploy job from each workflow, and no pending job is ever replaced. Within `pr-previews`, a
+  pending run replaced by a newer one loses nothing, because each run deploys the whole current state. Runs that will not
+  deploy get a group of their own.
+  
+  A preview run can still assemble before a `main` deployment and publish after it. The redeploy that follows each
+  successful `main` run puts the newest production site back.
 - **Size.** Pages publishes at most 1 GB, and a site is about 62 MB (Dec 2026). Previews are included from the most
   recently built until the site reaches 950 MB, with 200 MB kept for production. The pull requests left out get a
   "not deployed" comment and come back as space frees up.

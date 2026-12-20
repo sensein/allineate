@@ -17,15 +17,16 @@ on:
 
 permissions: { contents: read }
 
-# One deployment at a time. Each run deploys the whole current state, so a pending run replaced by a newer one loses nothing.
-# Runs that will not deploy (a failed or fork CI run, a closed pull request, which only asks for a run on main) get a group
-# of their own, so they never replace a pending deployment.
+# Preview runs one at a time (group pr-previews). Each run deploys the whole current state, so a pending run replaced by a
+# newer one loses nothing. Runs that will not deploy (a failed or fork CI run, a closed pull request, which only asks for a
+# run on main) get a group of their own, so they never replace a pending one. The deploy job also takes the group pages,
+# shared with ci.yml's deploy job, so the two never deploy at the same moment (docs/dev/DEPLOY.md, "Concurrency").
 concurrency:
   group: >-
     ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
     (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
     github.event.workflow_run.head_repository.full_name == github.repository && github.actor != 'dependabot[bot]'))
-    && 'pages' || format('pr-preview-{0}', github.run_id) }}
+    && 'pr-previews' || format('pr-preview-{0}', github.run_id) }}
   cancel-in-progress: false
 
 jobs:
@@ -86,6 +87,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions: { pages: write, id-token: write }
+    concurrency: { group: pages, cancel-in-progress: false }
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

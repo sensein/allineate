@@ -361,12 +361,19 @@ def test_preview_deploy_job_runs_no_repository_code():
 
 
 def test_preview_deployments_share_one_concurrency_group_and_are_never_cancelled():
-    """Each run deploys the whole current state, so a pending run replaced by a newer one loses nothing; a run that will not
-    deploy (failed or fork CI run, closed pull request) never takes the group, so it cannot replace a pending deployment."""
+    """Preview runs go one at a time (group pr-previews): each deploys the whole current state, so a pending run replaced by
+    a newer one loses nothing, and a run that will not deploy (failed or fork CI run, closed pull request) never takes the
+    group. Both Pages deployers' deploy jobs share the group pages, so they never deploy at the same moment; as each
+    workflow runs one at a time (pr-previews; ci-refs/heads/main on main), pages holds at most one deploy job of each and
+    never has a pending job replaced."""
+    for job in (_preview()["jobs"]["deploy"], _jobs()["deploy"]):
+        assert job["concurrency"] == {"group": "pages", "cancel-in-progress": False}, job.get("concurrency")
+    assert [j for j, job in _preview()["jobs"].items() if "concurrency" in job] == ["deploy"]
+    assert [j for j, job in _jobs().items() if "concurrency" in job] == ["deploy"]
     conc = _preview()["concurrency"]
     assert conc["cancel-in-progress"] is False, conc
     group = " ".join(conc["group"].split())
-    assert "&& 'pages' ||" in group and "format('pr-preview-{0}', github.run_id)" in group, group
+    assert "&& 'pr-previews' ||" in group and "format('pr-preview-{0}', github.run_id)" in group, group
     assert FORK_CHECK in group and "github.event.workflow_run.conclusion == 'success'" in group, group
     assert "pull_request_target" not in group, group
 
@@ -380,12 +387,25 @@ def test_ci_carries_the_previews_into_main_deployments_without_a_token_in_build(
     collect = [s for s in prev["steps"] if s.get("id") == "collect"]
     assert len(collect) == 1 and collect[0]["if"] == main_only and collect[0]["continue-on-error"] is True, collect
     assert all(s.get("if") in (main_only, "steps.collect.outcome == 'success'") for s in prev["steps"]), prev["steps"]
+    # no previews (none open, or none with a site) must not fail anything: the folder always holds the manifest, and the
+    # upload neither errors on an empty folder nor fails the job
+    upload = _steps_using(prev, "actions/upload-artifact")
+    assert len(upload) == 1 and upload[0]["id"] == "upload" and upload[0]["continue-on-error"] is True, upload
+    assert upload[0]["with"]["if-no-files-found"] == "ignore", upload[0]["with"]
+    assert prev["outputs"]["ok"] == "${{ steps.upload.outcome == 'success' }}"
     assert not THIRD_PARTY.search(_runs(prev)), "our script only: no npm, no build"
     build = jobs["build"]
-    assert build["needs"] == "previews" and "if" not in build, build.get("if")
+    assert build["needs"] == "previews" and build["if"] == "${{ !cancelled() && needs.previews.result != 'cancelled' }}", build.get("if")
+    # a failed previews job, upstream of build, must not skip e2e or deploy: their conditions name the jobs they need
+    assert jobs["e2e"]["if"] == "${{ !cancelled() && needs.build.result == 'success' }}", jobs["e2e"].get("if")
+    deploy_if = " ".join(jobs["deploy"]["if"].split())
+    assert "!cancelled()" in deploy_if and "always()" not in deploy_if, deploy_if
+    for need in jobs["deploy"]["needs"]:
+        assert f"needs.{need}.result == 'success'" in deploy_if, need
     steps = build["steps"]
     dl = _steps_using(build, "actions/download-artifact")
     assert len(dl) == 1 and dl[0]["if"] == "needs.previews.outputs.ok == 'true'" and dl[0]["with"]["name"] == "pr-previews"
+    assert dl[0]["continue-on-error"] is True, "a missing previews artifact leaves out the previews, never the site"
     i = steps.index(dl[0])
     assert _step_index(steps, r"assemble_pages\.sh") < i < steps.index(_steps_using(build, "actions/upload-pages-artifact")[0])
     assert not _mentions_a_token(build), "same-run artifacts need no token"

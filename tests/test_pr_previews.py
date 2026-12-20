@@ -95,6 +95,19 @@ def test_checks_sizes_before_extracting(tmp_path):
     assert not (tmp_path / "out").exists()
 
 
+@pytest.mark.parametrize("bad", [
+    [("./a", b"x"), ("./a/b", b"y")],            # a file, then a file inside it
+    [("./a/b", b"y"), ("./a", b"x")],            # the reverse
+    [("./a", None), ("./a", b"x")],              # a directory and a file of one name
+    [("./ng/index.html", b"again")],             # a file named twice
+])
+def test_refuses_name_clashes_before_writing_anything(tmp_path, bad):
+    z = _zip(tmp_path / "a.zip", _tar(SITE + bad))
+    with pytest.raises(pp.PreviewError, match="twice|both a file and a directory"):
+        pp.extract_site(z, tmp_path / "out", skip_previews=False)
+    assert not (tmp_path / "out").exists()
+
+
 def test_comments_quote_nothing_from_the_pull_request(monkeypatch):
     monkeypatch.setenv("GH_REPO", REPO)
     url = "https://sensein.github.io/allineate/"
@@ -110,8 +123,9 @@ def test_comments_quote_nothing_from_the_pull_request(monkeypatch):
 class FakeGitHub:
     """Stands in for `gh api`: open pull requests, their CI runs and artifacts, and the comments written."""
 
-    def __init__(self, tmp, prs, runs, artifacts, comments=None, closed=()):
+    def __init__(self, tmp, prs, runs, artifacts, comments=None, closed=(), on_main=None):
         self.tmp, self.prs, self.runs, self.artifacts = tmp, prs, runs, artifacts
+        self.on_main = on_main   # commits whose compare with main says "behind" or "identical"; None: every commit
         self.comments = comments or {}
         self.closed = list(closed)
         self.writes = []
@@ -121,6 +135,9 @@ class FakeGitHub:
         if method != "GET":
             self.writes.append((method, base, body))
             return {}
+        if base.startswith(f"repos/{REPO}/compare/"):
+            sha = base.split("/compare/")[1].split("...")[0]
+            return {"status": "ahead" if self.on_main is None or sha in self.on_main else "diverged"}
         if base == f"repos/{REPO}/pulls":
             return self.closed if "state=closed" in path else self.prs
         if base.endswith("/runs") and "/workflows/" in base:
@@ -172,6 +189,55 @@ def test_collects_same_repo_pull_requests_newest_first_within_the_budget(tmp_pat
     assert json.loads((out / "pr-previews.json").read_text()) == m
 
 
+def _setup_collect(tmp_path, monkeypatch, prs, runs, arts, download=None):
+    monkeypatch.setenv("GH_REPO", REPO)
+    fake = FakeGitHub(tmp_path, prs, runs, arts)
+    monkeypatch.setattr(pp, "gh_json", fake.json)
+    monkeypatch.setattr(pp, "gh_download", download or fake.download)
+    return fake
+
+
+@pytest.mark.parametrize("prs", [[], [_pr(6, "none")]])
+def test_no_previews_still_gives_a_folder_and_a_manifest(tmp_path, monkeypatch, prs):
+    """ci.yml uploads the folder: with no open pull request, or none with a site, it still exists and holds the manifest."""
+    _setup_collect(tmp_path, monkeypatch, prs, [], {})
+    out, manifest = tmp_path / "previews", tmp_path / "m.json"
+    assert pp.main(["previews", "--out", str(out), "--manifest", str(manifest)]) == 0
+    m = json.loads((out / "pr-previews.json").read_text())
+    assert m["previews"] == [] and json.loads(manifest.read_text()) == m
+    assert [x.name for x in out.iterdir()] == ["pr-previews.json"]
+
+
+def _broken(kind):
+    def write(path, dest):
+        if kind == "not a zip":
+            dest.write_bytes(b"not a zip at all")
+        elif kind == "corrupt tar":
+            _zip(dest, b"\x01" * 2048)
+        elif kind == "clash":
+            _zip(dest, _tar(SITE + [("./a", b"x"), ("./a/b", b"y")]))
+        elif kind == "download fails":
+            raise pp.PreviewError("download failed: HTTP 500")
+        elif kind == "os error":
+            raise PermissionError("no space left")
+    return write
+
+
+@pytest.mark.parametrize("kind", ["not a zip", "corrupt tar", "clash", "download fails", "os error"])
+def test_one_bad_artifact_skips_only_its_pull_request(tmp_path, monkeypatch, kind):
+    prs = [_pr(1, "a"), _pr(2, "b")]
+    runs = [_run(11, "a", 1, "2026-12-01T00:00:00Z"), _run(12, "b", 2, "2026-12-02T00:00:00Z")]
+    arts = {i: [{"id": 100 + i, "name": "github-pages", "expired": False, "size_in_bytes": 1}] for i in (11, 12)}
+    fake = _setup_collect(tmp_path, monkeypatch, prs, runs, arts)
+    good = fake.download
+    monkeypatch.setattr(pp, "gh_download", lambda path, dest: (_broken(kind) if "/112/" in path else good)(path, dest))
+    out, manifest = tmp_path / "site", tmp_path / "m.json"
+    assert pp.main(["previews", "--out", str(out), "--manifest", str(manifest)]) == 0
+    m = json.loads(manifest.read_text())
+    assert [p["pr"] for p in m["previews"]] == [1] and m["skipped"] == [{"pr": 2, "reason": "artifact refused"}], m
+    assert (out / "pr-1/index.html").exists() and not (out / "pr-2").exists()
+
+
 def test_comments_are_edited_in_place_and_closed_pull_requests_marked_removed(tmp_path, monkeypatch):
     monkeypatch.setenv("GH_REPO", REPO)
     url = "https://sensein.github.io/allineate/"
@@ -217,3 +283,19 @@ def test_production_is_the_latest_successful_main_run_without_its_previews(tmp_p
     assert (tmp_path / "site/which.txt").read_text() == "129" and not (tmp_path / "site/pr-4").exists()
     fake.artifacts = {}
     assert pp.main(["production", "--out", str(tmp_path / "again")]) == 1   # expired: fails and says so
+
+
+def test_production_run_must_be_on_mains_history(tmp_path, monkeypatch):
+    """A run whose head branch is called main but whose commit is not on main (a tag named main, say) is passed over."""
+    monkeypatch.setenv("GH_REPO", REPO)
+    runs = [
+        {"id": 41, "head_branch": "main", "event": "workflow_dispatch", "head_sha": "f" * 40, "head_repository": {"full_name": REPO}},
+        {"id": 40, "head_branch": "main", "event": "push", "head_sha": "a" * 40, "head_repository": {"full_name": REPO}},
+    ]
+    fake = FakeGitHub(tmp_path, [], runs, {}, on_main={"a" * 40})
+    monkeypatch.setattr(pp, "gh_json", fake.json)
+    assert pp.latest_main_run()["id"] == 40
+    fake.on_main = set()
+    with pytest.raises(pp.PreviewError):
+        pp.latest_main_run()
+    assert pp.on_main("not-a-sha") is False
