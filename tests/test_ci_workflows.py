@@ -66,3 +66,17 @@ def test_deploy_pushes_with_the_token_url_it_is_given():
     assert re.search(r'^REMOTE="\$\{DEPLOY_REMOTE:-', script, re.MULTILINE), "deploy_pages.sh must prefer DEPLOY_REMOTE"
     pushes = re.findall(r"^\s*git push .*$", script, re.MULTILINE)
     assert pushes and all('"$REMOTE"' in p for p in pushes), pushes
+
+
+def test_every_neuroglancer_cache_key_covers_the_patches():
+    """build_neuroglancer.sh patches the source (scripts/neuroglancer/*.patch, issue #95): a key without the patches would
+    reuse a build made before a patch changed, i.e. an unpatched Neuroglancer, without a word."""
+    keys = []
+    for job_id, job in _load(ROOT / ".github/workflows/ci.yml")["jobs"].items():
+        for step in job.get("steps", []):
+            if str(step.get("uses", "")).startswith("actions/cache@") and "ng-dist" in str(step["with"]["path"]):
+                keys.append((job_id, step["with"]["key"]))
+    assert keys, "no Neuroglancer build cache found"
+    for job_id, key in keys:
+        assert re.search(r"hashFiles\([^)]*'scripts/build_neuroglancer\.sh'[^)]*'scripts/neuroglancer/\*\*'", key), f"{job_id}: {key}"
+    assert any((ROOT / "scripts/neuroglancer").glob("*.patch")), "the patches the key covers"
