@@ -9,8 +9,10 @@ import {
   outlineSkipReason,
   fromLevelCoord,
   inPlaneAxes,
+  inSlab,
   pathToPlane,
   planeAxis,
+  planeSlab,
   renderBox,
   strokeEdit,
   toLevelCoord,
@@ -50,6 +52,21 @@ describe('panel geometry', () => {
     expect(inPlaneAxes('z')).toEqual(['y', 'x']);
     expect(inPlaneAxes('y')).toEqual(['z', 'x']);
     expect(inPlaneAxes('x')).toEqual(['z', 'y']);
+  });
+  it('gives the slab of level-0 positions where a level voxel (and so its outline) shows, exactly as toLevelIndex', () => {
+    expect(planeSlab(3, 5, 4)).toEqual({ plane: 19, half: 2 });
+    for (const [off, f] of [
+      [0, 1],
+      [5, 4],
+      [-3, 8],
+      [2.25, 2],
+    ] as const)
+      for (let index = -2; index < 4; index++) {
+        const slab = planeSlab(index, off, f);
+        for (let g = off - 4 * f; g < off + 6 * f; g += 0.25) expect(inSlab(g, slab)).toBe(toLevelIndex(g, off, f) === index);
+        expect(inSlab(off + index * f, slab)).toBe(true);
+        expect(inSlab(off + (index + 1) * f, slab)).toBe(false);
+      }
   });
   it('turns a pointer path into a plane index and level-voxel vertices, per orientation', () => {
     const dim = { z: 1, y: 2, x: 3 };
