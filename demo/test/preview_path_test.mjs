@@ -99,13 +99,14 @@ await page.screenshot({ path: path.join(OUT, 'preview_path_pr.png') });
 // 3. a shared Neuroglancer link of the preview opened directly in a profile that only has the production worker
 await step('a preview link opened directly reloads once into the preview worker and serves its slab', async () => {
   if (!ngLink || !/virtual(\/|%2F)slab/i.test(ngLink)) return [false, 'no Neuroglancer link with a virtual slab from step 2'];
-  // its own error list: the first load's virtual-volume requests miss the worker (404), as for any link opened directly
-  // (registerVolumeWorker), and the reload serves them
+  // its own error list: the first load's virtual-volume requests (the slab and the link's model output) miss the worker
+  // (404), as for any link opened directly (registerVolumeWorker), and the reload serves them
   const c2 = await browser.newContext({ viewport: { width: 1200, height: 800 } }); const p2 = await c2.newPage(), errs = [], slab = [];
   p2.on('pageerror', (e) => errs.push('pageerror: ' + e.message.slice(0, 160)));
   p2.on('response', (r) => {
     const u = r.url();
     if (/\/virtual\/slab\/.*\/info$/.test(u)) slab.push(`${r.status()} ${u.startsWith(PR) ? 'pr' : 'prod'}`);
+    else if (/\/virtual\/(slab|seg)\//.test(u)) { if (!u.startsWith(PR)) slab.push(`${r.status()} prod`); }   // the link's layers: chunks, its model output
     else if (r.status() >= 400 && !/favicon|\.map$/.test(u)) errs.push(`http ${r.status()}: ${u.slice(0, 100)}`);
   });
   await p2.goto(PROD); await p2.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready; }, null, { timeout: 150000 });
