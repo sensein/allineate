@@ -35,28 +35,28 @@
    "rows": [
     {
      "precision": "fp32",
-     "warmup_ms": 937,
+     "warmup_ms": 1203,
      "load_ms": {
-      "fetch": 167,
-      "create": 599
+      "fetch": 450,
+      "create": 565
      },
      "ep": "webgpu",
      "loaded": "fp32",
      "epReason": "WebGPU, WASM if the session cannot be created on it",
      "tiles": 9,
      "tile_ms": [
-      115,
-      115,
+      116,
+      116,
       116,
       116,
       117,
       117,
-      118,
-      118,
-      119
+      119,
+      119,
+      122
      ],
      "median_tile_ms": 117,
-     "tiles_per_s": 8.532,
+     "tiles_per_s": 8.562,
      "last_tile": {
       "ep": "webgpu",
       "precision": "fp32",
@@ -67,7 +67,7 @@
       ],
       "ms": {
        "read": 6,
-       "model": 112
+       "model": 109
       }
      },
      "wall_s": 1.09,
@@ -76,14 +76,14 @@
       128,
       128
      ],
-     "core_voxels_per_s": 707713
+     "core_voxels_per_s": 710137
     },
     {
      "precision": "fp16",
-     "warmup_ms": 303,
+     "warmup_ms": 557,
      "load_ms": {
-      "fetch": 88,
-      "create": 70
+      "fetch": 354,
+      "create": 72
      },
      "ep": "webgpu",
      "loaded": "fp32",
@@ -92,17 +92,17 @@
      "tiles": 9,
      "tile_ms": [
       116,
+      116,
+      116,
+      116,
+      116,
+      116,
       117,
-      118,
-      119,
-      119,
-      121,
-      121,
-      127,
-      128
+      117,
+      117
      ],
-     "median_tile_ms": 119,
-     "tiles_per_s": 8.439,
+     "median_tile_ms": 116,
+     "tiles_per_s": 8.606,
      "last_tile": {
       "ep": "webgpu",
       "precision": "fp32",
@@ -112,17 +112,17 @@
        128
       ],
       "ms": {
-       "read": 8,
-       "model": 110
+       "read": 6,
+       "model": 109
       }
      },
-     "wall_s": 1.11,
+     "wall_s": 1.07,
      "tile_input": [
       20,
       128,
       128
      ],
-     "core_voxels_per_s": 699949
+     "core_voxels_per_s": 713804
     }
    ]
   },
@@ -161,28 +161,28 @@
    "rows": [
     {
      "precision": "fp32",
-     "warmup_ms": 2345,
+     "warmup_ms": 2585,
      "load_ms": {
-      "fetch": 163,
-      "create": 385
+      "fetch": 462,
+      "create": 410
      },
      "ep": "wasm",
      "loaded": "fp32",
      "epReason": "forced wasm",
      "tiles": 9,
      "tile_ms": [
-      1545,
-      1563,
-      1572,
-      1584,
-      1602,
-      1605,
-      1610,
-      1622,
-      1690
+      1506,
+      1512,
+      1514,
+      1527,
+      1530,
+      1541,
+      1568,
+      1585,
+      1598
      ],
-     "median_tile_ms": 1602,
-     "tiles_per_s": 0.624,
+     "median_tile_ms": 1530,
+     "tiles_per_s": 0.654,
      "last_tile": {
       "ep": "wasm",
       "precision": "fp32",
@@ -192,42 +192,42 @@
        128
       ],
       "ms": {
-       "read": 6,
-       "model": 1555
+       "read": 7,
+       "model": 1577
       }
      },
-     "wall_s": 14.45,
+     "wall_s": 13.93,
      "tile_input": [
       20,
       128,
       128
      ],
-     "core_voxels_per_s": 51785
+     "core_voxels_per_s": 54219
     },
     {
      "precision": "fp16",
-     "warmup_ms": 1782,
+     "warmup_ms": 1889,
      "load_ms": {
-      "fetch": 47,
-      "create": 121
+      "fetch": 189,
+      "create": 113
      },
      "ep": "wasm",
      "loaded": "fp16",
      "epReason": "forced wasm",
      "tiles": 9,
      "tile_ms": [
-      1581,
-      1589,
-      1590,
-      1591,
-      1603,
-      1618,
-      1620,
-      1635,
-      1636
+      1558,
+      1560,
+      1561,
+      1563,
+      1566,
+      1567,
+      1567,
+      1569,
+      1576
      ],
-     "median_tile_ms": 1603,
-     "tiles_per_s": 0.624,
+     "median_tile_ms": 1566,
+     "tiles_per_s": 0.639,
      "last_tile": {
       "ep": "wasm",
       "precision": "fp16",
@@ -238,18 +238,32 @@
       ],
       "ms": {
        "read": 6,
-       "model": 1628
+       "model": 1550
       }
      },
-     "wall_s": 14.49,
+     "wall_s": 14.12,
      "tile_input": [
       20,
       128,
       128
      ],
-     "core_voxels_per_s": 51737
+     "core_voxels_per_s": 52979
     }
    ]
+  }
+ ],
+ "weights": [
+  {
+   "url": "https://huggingface.co/sensein/allineate/resolve/13fc406c7c03fd7ae858fa3cbc3f21db0a8b701f/unet3d-inlog/unet3d.onnx",
+   "precision": "fp32",
+   "bytes": 22322684,
+   "sha256": "3f585d4a8d6c5903cac2d9db9ff905bddc0880955f43578d7a92a5173eff8cb9"
+  },
+  {
+   "url": "https://huggingface.co/sensein/allineate/resolve/13fc406c7c03fd7ae858fa3cbc3f21db0a8b701f/unet3d-inlog/unet3d.fp16.onnx",
+   "precision": "fp16",
+   "bytes": 11249288,
+   "sha256": "7b6269319f97adef11009eacbebb23709c3f05f86cb9bf7ab8efa5e6c6a453c1"
   }
  ],
  "mode": "hw",
@@ -267,7 +281,7 @@
   "isolate": false,
   "model": "unet3d_tissue"
  },
- "date": "2026-12-17T05:09:41.116Z",
+ "date": "2026-12-20T18:23:49.220Z",
  "hardware": {
   "gpu": "NVIDIA L40S",
   "webgpu": {
@@ -279,7 +293,6 @@
    "model": "INTEL(R) XEON(R) PLATINUM 8562Y+",
    "logical_cpus": 128,
    "available": 16
-  },
-  "partition": "mit_normal_gpu"
+  }
  }
 }

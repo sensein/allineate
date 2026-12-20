@@ -35,23 +35,23 @@
    "rows": [
     {
      "precision": "fp32",
-     "warmup_ms": 1176,
+     "warmup_ms": 1592,
      "load_ms": {
-      "fetch": 158,
-      "create": 451
+      "fetch": 474,
+      "create": 464
      },
      "ep": "wasm",
      "loaded": "fp32",
      "epReason": "forced wasm",
      "tiles": 4,
      "tile_ms": [
-      470,
-      478,
-      485,
-      493
+      465,
+      469,
+      473,
+      483
      ],
-     "median_tile_ms": 485,
-     "tiles_per_s": 2.062,
+     "median_tile_ms": 473,
+     "tiles_per_s": 2.113,
      "last_tile": {
       "ep": "wasm",
       "precision": "fp32",
@@ -61,37 +61,37 @@
        128
       ],
       "ms": {
-       "read": 7,
-       "model": 469
+       "read": 6,
+       "model": 462
       }
      },
-     "wall_s": 1.95,
+     "wall_s": 1.91,
      "tile_input": [
       20,
       128,
       128
      ],
-     "core_voxels_per_s": 170994
+     "core_voxels_per_s": 175289
     },
     {
      "precision": "fp16",
-     "warmup_ms": 750,
+     "warmup_ms": 938,
      "load_ms": {
-      "fetch": 52,
-      "create": 124
+      "fetch": 212,
+      "create": 123
      },
      "ep": "wasm",
      "loaded": "fp16",
      "epReason": "forced wasm",
      "tiles": 4,
      "tile_ms": [
-      504,
+      496,
+      498,
       508,
-      519,
-      543
+      514
      ],
-     "median_tile_ms": 519,
-     "tiles_per_s": 1.926,
+     "median_tile_ms": 508,
+     "tiles_per_s": 1.969,
      "last_tile": {
       "ep": "wasm",
       "precision": "fp16",
@@ -101,19 +101,33 @@
        128
       ],
       "ms": {
-       "read": 6,
-       "model": 501
+       "read": 9,
+       "model": 497
       }
      },
-     "wall_s": 2.09,
+     "wall_s": 2.03,
      "tile_input": [
       20,
       128,
       128
      ],
-     "core_voxels_per_s": 159783
+     "core_voxels_per_s": 163356
     }
    ]
+  }
+ ],
+ "weights": [
+  {
+   "url": "https://huggingface.co/sensein/allineate/resolve/13fc406c7c03fd7ae858fa3cbc3f21db0a8b701f/unet3d-inlog/unet3d.onnx",
+   "precision": "fp32",
+   "bytes": 22322684,
+   "sha256": "3f585d4a8d6c5903cac2d9db9ff905bddc0880955f43578d7a92a5173eff8cb9"
+  },
+  {
+   "url": "https://huggingface.co/sensein/allineate/resolve/13fc406c7c03fd7ae858fa3cbc3f21db0a8b701f/unet3d-inlog/unet3d.fp16.onnx",
+   "precision": "fp16",
+   "bytes": 11249288,
+   "sha256": "7b6269319f97adef11009eacbebb23709c3f05f86cb9bf7ab8efa5e6c6a453c1"
   }
  ],
  "mode": "hw",
@@ -130,7 +144,7 @@
   "isolate": true,
   "model": "unet3d_tissue"
  },
- "date": "2026-12-17T05:10:19.605Z",
+ "date": "2026-12-20T18:24:28.321Z",
  "hardware": {
   "gpu": "NVIDIA L40S",
   "webgpu": {
@@ -142,7 +156,6 @@
    "model": "INTEL(R) XEON(R) PLATINUM 8562Y+",
    "logical_cpus": 128,
    "available": 16
-  },
-  "partition": "mit_normal_gpu"
+  }
  }
 }

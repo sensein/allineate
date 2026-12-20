@@ -29,25 +29,25 @@
     ]
    },
    "crossOriginIsolated": false,
-   "hardwareConcurrency": 16,
+   "hardwareConcurrency": 8,
    "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0.6778.33 Safari/537.36",
    "rows": [
     {
      "precision": "fp32",
-     "warmup_ms": 2285,
+     "warmup_ms": 3149,
      "load_ms": {
-      "fetch": 156,
-      "create": 425
+      "fetch": 571,
+      "create": 574
      },
      "ep": "wasm",
      "loaded": "fp32",
      "epReason": "software WebGPU adapter: WASM",
      "tiles": 1,
      "tile_ms": [
-      1603
+      1785
      ],
-     "median_tile_ms": 1603,
-     "tiles_per_s": 0.624,
+     "median_tile_ms": 1785,
+     "tiles_per_s": 0.56,
      "last_tile": {
       "ep": "wasm",
       "precision": "fp32",
@@ -57,34 +57,34 @@
        128
       ],
       "ms": {
-       "read": 10,
-       "model": 1591
+       "read": 12,
+       "model": 1772
       }
      },
-     "wall_s": 1.61,
+     "wall_s": 1.79,
      "tile_input": [
       20,
       128,
       128
      ],
-     "core_voxels_per_s": 51759
+     "core_voxels_per_s": 46470
     },
     {
      "precision": "fp16",
-     "warmup_ms": 1755,
+     "warmup_ms": 2268,
      "load_ms": {
-      "fetch": 61,
-      "create": 125
+      "fetch": 219,
+      "create": 190
      },
      "ep": "wasm",
      "loaded": "fp16",
      "epReason": "software WebGPU adapter: WASM",
      "tiles": 1,
      "tile_ms": [
-      1523
+      1821
      ],
-     "median_tile_ms": 1523,
-     "tiles_per_s": 0.657,
+     "median_tile_ms": 1821,
+     "tiles_per_s": 0.549,
      "last_tile": {
       "ep": "wasm",
       "precision": "fp16",
@@ -94,17 +94,17 @@
        128
       ],
       "ms": {
-       "read": 7,
-       "model": 1515
+       "read": 8,
+       "model": 1812
       }
      },
-     "wall_s": 1.53,
+     "wall_s": 1.83,
      "tile_input": [
       20,
       128,
       128
      ],
-     "core_voxels_per_s": 54457
+     "core_voxels_per_s": 45549
     }
    ]
   },
@@ -137,25 +137,25 @@
     ]
    },
    "crossOriginIsolated": false,
-   "hardwareConcurrency": 16,
+   "hardwareConcurrency": 8,
    "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0.6778.33 Safari/537.36",
    "rows": [
     {
      "precision": "fp32",
-     "warmup_ms": 39201,
+     "warmup_ms": 258717,
      "load_ms": {
-      "fetch": 156,
-      "create": 564
+      "fetch": 515,
+      "create": 690
      },
      "ep": "webgpu",
      "loaded": "fp32",
      "epReason": "forced webgpu",
      "tiles": 1,
      "tile_ms": [
-      38580
+      253450
      ],
-     "median_tile_ms": 38580,
-     "tiles_per_s": 0.026,
+     "median_tile_ms": 253450,
+     "tiles_per_s": 0.004,
      "last_tile": {
       "ep": "webgpu",
       "precision": "fp32",
@@ -165,24 +165,24 @@
        128
       ],
       "ms": {
-       "read": 11,
-       "model": 38568
+       "read": 12,
+       "model": 253437
       }
      },
-     "wall_s": 38.59,
+     "wall_s": 253.46,
      "tile_input": [
       20,
       128,
       128
      ],
-     "core_voxels_per_s": 2150
+     "core_voxels_per_s": 327
     },
     {
      "precision": "fp16",
-     "warmup_ms": 46065,
+     "warmup_ms": 251939,
      "load_ms": {
-      "fetch": 67,
-      "create": 71
+      "fetch": 486,
+      "create": 94
      },
      "ep": "webgpu",
      "loaded": "fp32",
@@ -190,10 +190,10 @@
      "epReason": "forced webgpu",
      "tiles": 1,
      "tile_ms": [
-      37312
+      253305
      ],
-     "median_tile_ms": 37312,
-     "tiles_per_s": 0.027,
+     "median_tile_ms": 253305,
+     "tiles_per_s": 0.004,
      "last_tile": {
       "ep": "webgpu",
       "precision": "fp32",
@@ -204,18 +204,32 @@
       ],
       "ms": {
        "read": 7,
-       "model": 37304
+       "model": 253297
       }
      },
-     "wall_s": 37.32,
+     "wall_s": 253.31,
      "tile_input": [
       20,
       128,
       128
      ],
-     "core_voxels_per_s": 2223
+     "core_voxels_per_s": 327
     }
    ]
+  }
+ ],
+ "weights": [
+  {
+   "url": "https://huggingface.co/sensein/allineate/resolve/13fc406c7c03fd7ae858fa3cbc3f21db0a8b701f/unet3d-inlog/unet3d.onnx",
+   "precision": "fp32",
+   "bytes": 22322684,
+   "sha256": "3f585d4a8d6c5903cac2d9db9ff905bddc0880955f43578d7a92a5173eff8cb9"
+  },
+  {
+   "url": "https://huggingface.co/sensein/allineate/resolve/13fc406c7c03fd7ae858fa3cbc3f21db0a8b701f/unet3d-inlog/unet3d.fp16.onnx",
+   "precision": "fp16",
+   "bytes": 11249288,
+   "sha256": "7b6269319f97adef11009eacbebb23709c3f05f86cb9bf7ab8efa5e6c6a453c1"
   }
  ],
  "mode": "swiftshader",
@@ -233,7 +247,7 @@
   "isolate": false,
   "model": "unet3d_tissue"
  },
- "date": "2026-12-17T05:06:38.129Z",
+ "date": "2026-12-20T18:22:36.096Z",
  "hardware": {
   "gpu": null,
   "webgpu": {
@@ -242,10 +256,9 @@
    "fallback": true
   },
   "cpu": {
-   "model": "AMD EPYC 9474F 48-Core Processor",
-   "logical_cpus": 192,
-   "available": 16
-  },
-  "partition": "mit_quicktest"
+   "model": "Intel(R) Xeon(R) Platinum 8462Y+",
+   "logical_cpus": 128,
+   "available": 8
+  }
  }
 }

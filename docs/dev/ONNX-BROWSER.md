@@ -3,8 +3,10 @@
 Networks exported to ONNX run in the page through the segmentation runtime like any other model: registry entry ->
 planner -> runtime worker -> tiles -> labels. The backend is `onnx` (`packages/runtime/src/backends/onnx.ts`); it runs
 ONNX Runtime Web with the WebGPU execution provider, and WASM as the fallback. The first networks are the two heads of the
-issue #12 3-D U-Net (`unet3d_tissue`, `unet3d_nuclei`), registered as **experimental**: their gates have not been run,
-they were trained on rule-made weak labels, and their weights are not hosted yet.
+issue #12 3-D U-Net (`unet3d_tissue`, `unet3d_nuclei`), run `unet3d-inlog` (the model card's run), registered as
+**experimental** drafts: they were trained only on rule-made weak labels, so their outputs agree with rule-made labels,
+not with human truth, and are meant to be corrected in Annotate mode; their gates have not been run. The weights are on
+Hugging Face (`sensein/allineate`, CC-BY-4.0), pinned by commit.
 
 ## How a run works
 
@@ -12,8 +14,8 @@ they were trained on rule-made weak labels, and their weights are not hosted yet
    (2 for tissue, 1 for nuclei), not coarser than the entry's `input.spacing_um`; the slab is the displayed planes plus `z_context`
    planes on each side (4 by default: 9 + 8 = 17 planes); tiles are the entry's `onnx.tile` (96-voxel cores with 16-voxel
    halos, so 128 x 128 reads). Views wider than the entry's zoom band are refused ("zoom in first").
-2. **Weights** (`backends/onnx.ts`): the registry lists one file per precision by `name`, with its size and sha256. The
-   worker fetches it from the weights location (below), checks size and sha256 (Web Crypto) and creates one ONNX Runtime
+2. **Weights** (`backends/onnx.ts`): the registry lists one file per precision by commit-pinned `url`, with its size and
+   sha256. The worker fetches it (below), checks size and sha256 (Web Crypto) and creates one ONNX Runtime
    session per model and precision. A file that does not match is refused; a missing one says where it was looked for.
    The download reads at most the registry's size (1 GiB for a file listed without one: `MAX_WEIGHT_BYTES`): a larger
    Content-Length is refused before reading, and a body that streams past it is cut off, so a `?weights=` link cannot make
@@ -48,36 +50,39 @@ look unintended (worth a look in issue #12); the port follows the reference.
 
 ## Weights: where they come from
 
-Hosting the weights is a maintainer decision (license: CC-BY-4.0 proposed in the model card, not confirmed). Until then
-the location is configurable and nothing is fetched from a third party by default:
+The entries list the `unet3d-inlog` files on Hugging Face by URL pinned to a Hub commit (never a branch), with their size
+and sha256:
 
-- default: `models/weights/<name>` on the site itself (the deployed site has no weights there: the entries then say
-  "weights not available at ...");
-- page parameter `?weights=<base URL>` (or `globalThis.__hwOnnx = { weightsBase }` before the hook loads), and
-  `RuntimeOptions.onnx.weightsBase` for code using `SegRuntime`;
-- a base on another origin must allow CORS; the files are checked against the registry's sha256 wherever they come from.
+| file | bytes | sha256 |
+| ---- | ----: | ------ |
+| `https://huggingface.co/sensein/allineate/resolve/13fc406c7c03fd7ae858fa3cbc3f21db0a8b701f/unet3d-inlog/unet3d.onnx` | 22322684 | `3f585d4a...` |
+| `https://huggingface.co/sensein/allineate/resolve/13fc406c7c03fd7ae858fa3cbc3f21db0a8b701f/unet3d-inlog/unet3d.fp16.onnx` | 11249288 | `7b626931...` |
 
-Hosting them means copying `unet3d.onnx` and `unet3d.fp16.onnx` (from the #12 run `unet3d-a100pre`, `onnx/`) to the chosen
-location and, if it is not the site, pointing the default `weightsBase` there. Other options: `?precision=fp16` (half the
-download), `?ortep=webgpu|wasm` (force a provider).
+The files were regenerated on 2026-12-20 (commit `97c49d6`, seed 12; provenance in the model card's Files section and the
+Hub README), so they differ from the run's original exports. The Hub also holds the `unet3d-a100pre` files (first
+recipe), which are not in the registry. The download is redirected to a `*.hf.co` CDN host; the policies of the
+Neuroglancer page and of its worker scripts allow `connect-src https://huggingface.co https://*.hf.co` for that (#71).
+The license is CC-BY-4.0, with attribution to DANDI:000108.
 
-### Which run: a100pre, not the card's inlog (open decision)
+Entries whose files are listed by `name` instead (none today) are fetched from a configurable location: by default
+`models/weights/<name>` on the site, or `?weights=<base URL>` (or `globalThis.__hwOnnx = { weightsBase }` before the hook
+loads) and `RuntimeOptions.onnx.weightsBase` for code using `SegRuntime`. A pinned `url` ignores that setting, so a link
+cannot point these entries at another host. Wherever a file comes from, it is checked against the registry's size and
+sha256 before ONNX Runtime sees it. Other options: `?precision=fp16` (half the download), `?ortep=webgpu|wasm` (force a
+provider).
 
-The registry entries list the files of #12's run `unet3d-a100pre` (first recipe, `train/configs/unet_baseline_v1.yaml`;
-sha256 `214d2ad8...` fp32, `8476216c...` fp16). The #12 model card (`docs/models/cards/unet3d_baseline.md`) describes
-`unet3d-inlog` (second recipe, `unet_baseline.yaml`; `6d5618c8...` fp32, `22868197...` fp16). Why a100pre stays for now:
+The tests and benchmarks below take `WEIGHTS=<dir>` (optional): a directory holding the same two files, which then
+answers the Hub downloads inside the browser (`scripts/weights_route.mjs`, a Playwright route that also covers the runtime
+worker). The size and sha256 checks run as for a download. This keeps runs on cluster nodes off the network and works
+where headless Chromium cannot reach the Hub.
 
-- **Same input.** Both runs take `(log(I+1) - m) / s` with the acquisition's tissue median `m` and robust scale `s`
-  (`hwseg.train.datasets` normalizes every sample with `norm: acquisition` in both recipes, and both exports carry the
-  same `hwseg.norm` metadata). The second recipe's "log units" are the units of the intensity augmentation during
-  training (`data.intensity_units: log`), not of the input. So the browser normalization above is right for either run;
-  it is not why a100pre was chosen.
-- **What was tested.** The PyTorch references, the browser parity table and the benchmarks on this page were all run on
-  the a100pre files. None has been run on the inlog files.
+### Which run: inlog (maintainers' decision)
 
-Switching to inlog means: the inlog files' names, sizes and sha256 in both entries, the references again
-(`scripts/onnx_parity_golden.py <runs>/unet3d-inlog ...`), the parity test and the benchmarks again, and this page's
-tables. Whether and when to switch is a maintainer decision; both entries say so in their limits.
+The maintainers chose `unet3d-inlog`, the run the #12 model card documents (second recipe, `unet_baseline.yaml`).
+Its input is `(log(I+1) - m) / s` with the acquisition's tissue median `m` and robust scale `s` (the card's Input
+section), which is what the browser computes (step 3 above). The first recipe (`unet3d-a100pre`, on which this page's
+first parity checks and benchmarks ran) takes the same input; its recipe differs only in the units of the intensity
+augmentation during training. The PyTorch references and the parity results below are from the regenerated inlog files.
 
 ## ONNX Runtime Web: vendored and checked
 
@@ -116,8 +121,8 @@ the U-Net graph rewritten for 1.29.0, as #13 did) and their parity references ag
 ## Execution providers and precision
 
 - **WebGPU first, WASM if the session cannot be created on it.** On a software WebGPU adapter (SwiftShader, llvmpipe,
-  lavapipe, or one the browser marks as a fallback) the backend goes straight to WASM: SwiftShader runs this network 24 x
-  slower than WASM (below). Without WebGPU, WASM.
+  lavapipe, or one the browser marks as a fallback) the backend goes straight to WASM: SwiftShader runs this network about
+  140 x slower than WASM (below; 24 x with the first export). Without WebGPU, WASM.
 - **fp16** weights (11 MB instead of 22 MB; fp32 inputs and outputs) need the adapter's `shader-f16` feature on WebGPU.
   The L40S under headless Chromium 131 (Vulkan) does not offer it, and ONNX Runtime refuses the session ("Program
   Transpose requires f16 but the device does not support it"). On such an adapter the backend loads the fp32 weights on
@@ -141,42 +146,63 @@ on WebGPU at run time ("Only Conv2d or Conv1d are supported"); #13 found this an
 | `unet3d.onnx` (#12) | 121 | all on WebGpuExecutionProvider | 86.6 | |
 | #13's rewrite (`c2real_16x128x128.onnx`) | 129 | all on WebGpuExecutionProvider | 86.4 | 1.4e-6 (2.2e-6 on SwiftShader) |
 
-So the runtime uses #12's export as is (its parity with PyTorch is below); the rewrite would matter only for an older
-ONNX Runtime Web, and would have to keep the dynamic input shape (`batch x 1 x 4k x 16k x 16k`) that the tiler relies on
-(#13's converted graphs have fixed shapes). Slurm jobs 33373742 (L40S) and 33373743 (SwiftShader), 2026-12-17.
+So the runtime could use #12's first export as is; the rewrite would matter only for an older ONNX Runtime Web, and
+would have to keep the dynamic input shape (`batch x 1 x 4k x 16k x 16k`) that the tiler relies on (#13's converted
+graphs have fixed shapes). Slurm jobs 33373742 (L40S) and 33373743 (SwiftShader), 2026-12-17, on the first export.
+
+The files the registry now lists (`unet3d-inlog`, regenerated 2026-12-20) were exported in the rewritten form by #12's
+exporter itself (`hwseg.train.export.webgpu_graph`: 1 x 1 x 1 convolution plus 3-D pixel shuffle, no `ConvTranspose`),
+with the dynamic input shape. On the L40S (Slurm job 33849806) ONNX Runtime Web 1.31.1 puts every convolution,
+normalization, activation and transpose of the fp32 file on WebGPU (137 nodes) and 37 small shape computations (the
+pixel shuffle's target shapes: Add, Div, Mul, Squeeze, Concat, Reshape on index tensors) on the CPU, as it does by design;
+the median run takes 87.2 ms on 16 x 128 x 128, as for the first export. The same graph is much slower on SwiftShader
+than the first export (253 s instead of 39 s per entry tile, below), which matters only for forced WebGPU on a software
+adapter, a path the backend does not take. Whether ONNX Runtime Web 1.29.0 (the reference models' version) runs this
+graph on WebGPU, which would allow one runtime version, was not checked.
 
 ## Parity with PyTorch (Chromium)
 
 `demo/test/onnx_parity_test.mjs` runs the network through the runtime in headless Chromium on fixed patches and compares
-with PyTorch (`scripts/onnx_parity_golden.py`, run `unet3d-a100pre` checkpoint 3000, torch 2.16 CPU). Patches: the first
-held-out-subject snapshot-bank view of YO level 0, NN level 1, LEC level 2 and YO level 4 (16 x 128 x 128 each, normalized
-with their acquisition's reference). Runs: the whole patch in one tile (`patch`); 40-voxel cores with 12-voxel halos on
-planes 1-14 (16 tiles, edge padding in z, y and x, feather blending; `tiled`), run twice; the registry entries
-(`unet3d_tissue`, `unet3d_nuclei`); and the decoder alone on PyTorch's outputs. 2026-12-17, ONNX Runtime Web 1.31.1,
-Chromium 131.0.6778.33. Files: `bench/onnx_parity_l40s.json`, `bench/onnx_parity_swiftshader.json`,
-`bench/onnx_parity_swiftshader_webgpu.json`.
+with PyTorch (`scripts/onnx_parity_golden.py`, run `unet3d-inlog` as regenerated on 2026-12-20, checkpoint 3000, torch
+2.15 on the CPU). Patches: the first held-out-subject snapshot-bank view of YO level 0, NN level 1, LEC level 2 and YO
+level 4 (16 x 128 x 128 each, normalized with their acquisition's reference). Runs: the whole patch in one tile (`patch`);
+40-voxel cores with 12-voxel halos on planes 1-14 (16 tiles, edge padding in z, y and x, feather blending; `tiled`), run
+twice; the registry entries (`unet3d_tissue`, `unet3d_nuclei`); and the decoder alone on PyTorch's outputs. 2026-12-20,
+ONNX Runtime Web 1.31.1, Chromium 131.0.6778.33, the registry's Hugging Face files answered from local copies
+(`WEIGHTS`). Files: `bench/onnx_parity_l40s.json` (Slurm job 33848678) and `bench/onnx_parity_swiftshader.json`
+(33848676); each names the weights it ran (`weights`).
 
-| provider (where) | weights | max abs diff, all outputs and runs | agreement at 0.5 (probabilities) | tissue mask | nuclei (1422 objects) | two runs |
+| provider (where) | weights | max abs diff, all outputs and runs | agreement at 0.5 (probabilities) | tissue mask | nuclei (1508 objects) | two runs |
 | ---------------- | ------- | ---------------------------------: | -------------------------------: | ----------: | --------------------- | -------- |
-| WebGPU (L40S) | fp32 | 1.4e-5 | 1 | 1 | 1422; all matched (IoU >= 0.5); same ids on all voxels but one | identical |
-| WebGPU (SwiftShader, forced; YO level 4 patch only) | fp32 | 8.1e-6 | 1 | 1 | 55; all matched; same ids | identical |
-| WASM (Xeon 8562Y+ and EPYC 9474F nodes) | fp32 | 1.1e-3 | >= 0.99997 | >= 0.99997 | 1422; >= 99.8% matched; >= 99.94% of voxels same id | identical |
-| WASM | fp16 | 3.1e-3 | >= 0.99994 | >= 0.99994 | 1422; all matched; >= 99.98% of voxels same id | identical |
-| decoder alone (PyTorch outputs) | | | | | identical to hwseg (434, 706, 227, 55) | |
+| WebGPU (L40S) | fp32 (also when fp16 is asked for: no `shader-f16`) | 5.8e-6 | 1 | 1 | 1508; all matched (IoU >= 0.5); same ids on all voxels | identical |
+| WASM (Xeon 8562Y+ and Xeon 8462Y+ nodes) | fp32 | 1.3e-3 | >= 0.99993 | >= 0.99998 | 1508; >= 99.8% matched; >= 99.99% of voxels same id | identical |
+| WASM | fp16 | 3.0e-3 | >= 0.99990 | >= 0.99994 | 1508; >= 99.6% matched; >= 99.57% of voxels same id | identical |
+| decoder alone (PyTorch outputs) | | | | | identical to hwseg (493, 659, 287, 69) | |
 
 The test's pass limits are fp32: max |difference| <= 2e-3, agreement >= 0.9999, at least 99% of objects matched and counts
-within 2%; fp16: 1e-2, 0.9995, 98%, 3%.
+within 2%; fp16: 1e-2, 0.9995, 98%, 3%. All checks pass, but fp32 on WASM has little margin: 1.3e-3 of 2e-3, and
+agreement 0.99993 against 0.9999 (on the YO level 4 patch, whose tissue boundary crosses the patch). The first export
+(`unet3d-a100pre`, 2026-12-17) gave 1.4e-5 (WebGPU), 1.1e-3 (WASM fp32) and 3.1e-3 (WASM fp16). The same tightness shows
+in ONNX Runtime on the CPU: the export's own parity check of these files reached 8.3e-3 at 32 x 256 x 256 against its
+1e-2 tolerance (model card, Files).
 
-**Not run in CI.** CI runs neither this test nor `runtime_test.mjs` with `PARTS=onnx`: both need the weights and the
-PyTorch references, and the weights are not hosted. The test is listed as manual in `demo/test/slurm-only.txt`. What CI
-does run for this backend is `packages/runtime/test/onnx.test.ts`: a tiny synthetic network (one convolution and a
-sigmoid) on ONNX Runtime's node build, compared with the same network computed in the test. That checks the runtime's
-plumbing (weights check, normalization, padding, blending, decoding, fp16), not agreement with PyTorch on the real
-weights. So the agreement in the table above holds for the run it records and is checked again only when someone reruns
-the test by hand (commands below). Running it in CI needs hosted weights (a maintainer decision) and the references (a
-few MB, from `scripts/onnx_parity_golden.py`). The WASM provider differs from PyTorch more than WebGPU does (ONNX Runtime's CPU
-kernels in Python differ by about 1e-4 on the same patches); either is far below what changes a label. The WASM results
-were the same on the Intel and the AMD node, to the last digit of every statistic.
+WebGPU forced on SwiftShader, which passed with the first export (8.1e-6 on the YO level 4 patch), no longer completes:
+with the regenerated graph the first whole-patch run failed after 14 minutes with ONNX Runtime's "Failed to download data
+from buffer" (Slurm job 33849525). The benchmark's smaller entry tiles did run there, at 253 s each (below). The backend
+never takes this path: on a software adapter it runs WASM.
+
+**Not run in CI.** CI runs neither this test nor `runtime_test.mjs` with `PARTS=onnx`. The weights are now hosted, but
+this test needs the PyTorch references (44 MB from `scripts/onnx_parity_golden.py` and the run's checkpoint, neither
+hosted), and headless Chromium may not be able to download from the Hub: on ORCD nodes its `fetch` of the pinned URL gets
+HTTP 405 while `curl` gets the file (2026-12-20), so these runs answer the downloads from local copies. The test is
+listed as manual in `demo/test/slurm-only.txt`. What CI does run for this backend is
+`packages/runtime/test/onnx.test.ts`: a tiny synthetic network (one convolution and a sigmoid) on ONNX Runtime's node
+build, compared with the same network computed in the test. That checks the runtime's plumbing (weights check,
+normalization, padding, blending, decoding, fp16), not agreement with PyTorch on the real weights. So the agreement in the
+table above holds for the run it records and is checked again only when someone reruns the test by hand (commands
+below). The WASM provider differs from PyTorch more than WebGPU does (ONNX Runtime's CPU kernels in Python differ by about
+1e-4 on the same patches); either is far below what changes most labels. The WASM results were the same on both Intel
+nodes, to the last digit of every statistic.
 
 The viewer path is covered by `demo/test/runtime_test.mjs` with `PARTS=onnx` (weights copied into the site's
 `models/weights/`): both entries run from the hook on the DANDI 000108 YO strip and cover the view (tissue at 4 um/px:
@@ -191,65 +217,74 @@ own time for 15 tiles is about 2 s (below).
 input and 96 x 96 x 9 output voxels), run through the runtime as the page runs it, on the runtime's synthetic data (the
 network's cost does not depend on the content); a tile's time is reading + normalization + the network + readback +
 transfer. Median of 9 tiles (3 x 3) after a one-tile warm-up (4 tiles with threads, 1 on SwiftShader). Files: `bench/onnx_bench_*.json`.
-Like the parity results, each names the hardware it ran on (`hardware`: GPU, WebGPU adapter, CPU type and the CPUs the job
-could use, Slurm partition; `scripts/bench_record.mjs`), never the host.
+Like the parity results, each names the weights (`weights`) and the hardware it ran on (`hardware`: GPU, WebGPU adapter,
+CPU type and the CPUs the job could use; `scripts/bench_record.mjs`), never the host. 2026-12-20, the regenerated
+`unet3d-inlog` files, Slurm jobs 33848678 (L40S node) and 33848676 (CPU node).
 
 | where | provider | weights | ms / tile | tiles / s | session (fetch + create, ms) |
 | ----- | -------- | ------- | --------: | --------: | ---------------------------: |
-| NVIDIA L40S, Chromium 131 Vulkan | WebGPU | fp32 | 117 | 8.5 | 167 + 599 |
-| same | WebGPU | fp16 requested (fp32 loaded: no `shader-f16`) | 119 | 8.4 | 88 + 70 |
-| same node, CPU (Xeon Platinum 8562Y+) | WASM, 1 thread | fp32 / fp16 | 1602 / 1603 | 0.62 | 163 + 385 / 47 + 121 |
-| same | WASM, 4 threads (cross-origin isolated) | fp32 / fp16 | 485 / 519 | 2.1 / 1.9 | 158 + 451 |
-| CPU node (EPYC 9474F) | WASM, 1 thread (SwiftShader adapter: auto) | fp32 / fp16 | 1603 / 1523 | 0.62 / 0.66 | 156 + 425 |
-| same | WASM, 4 threads | fp32 / fp16 | 574-803 / 474-585 | 1.2-2.1 | 151 + 473 |
-| same | WebGPU on SwiftShader (forced) | fp32 | 38580 | 0.026 | 156 + 564 |
+| NVIDIA L40S, Chromium 131 Vulkan | WebGPU | fp32 | 117 | 8.6 | 450 + 565 |
+| same | WebGPU | fp16 requested (fp32 loaded: no `shader-f16`) | 116 | 8.6 | 354 + 72 |
+| same node, CPU (Xeon Platinum 8562Y+) | WASM, 1 thread | fp32 / fp16 | 1530 / 1566 | 0.65 / 0.64 | 462 + 410 / 189 + 113 |
+| same | WASM, 4 threads (cross-origin isolated) | fp32 / fp16 | 473 / 508 | 2.1 / 2.0 | 474 + 464 / 212 + 123 |
+| CPU node (Xeon Platinum 8462Y+) | WASM, 1 thread (SwiftShader adapter: auto) | fp32 / fp16 | 1785 / 1821 | 0.56 / 0.55 | 571 + 574 / 219 + 190 |
+| same | WASM, 4 threads | fp32 / fp16 | 668 / 655 | 1.5 / 1.5 | 522 + 591 / 314 + 208 |
+| same | WebGPU on SwiftShader (forced) | fp32 | 253450 | 0.004 | 515 + 690 |
+
+The first export (`unet3d-a100pre`, with `ConvTranspose`, 2026-12-17) measured the same on the L40S (117 ms) and on WASM
+(1.5-1.6 s per tile on one thread); forced WebGPU on SwiftShader took 38.6 s per tile, against 253 s for the regenerated
+graph (see [the exported graph](#the-exported-graph-on-webgpu-onnx-runtime-web-versions)).
 
 A view (about 15 tiles at the zoom levels above) therefore takes about 2 s of network time on the L40S and 25 s on one
-WASM thread. The first run of a session adds fetching and checking the weights and creating the session (0.2-0.8 s here,
-with the weights on the same machine; the first WebGPU run took 0.94 s for one tile in all).
+WASM thread. The first run of a session adds fetching and checking the weights and creating the session (0.3-1.1 s here,
+with the weights answered locally; from the Hub, the download of 22 MB or 11 MB adds to that).
 
 ## Minimum hardware
 
 - **Works without a GPU** (WASM): ONNX Runtime's WASM build needs WebAssembly SIMD, which current Chrome, Edge, Firefox and
-  Safari have; only Chromium 131 was tested. Measured: 1.5-1.6 s per tile on one thread of a 2023 server core, so about
+  Safari have; only Chromium 131 was tested. Measured: 1.5-1.8 s per tile on one thread of a 2023 server core, so about
   25 s for a view; a laptop core will be slower (not measured). Download: 28.7 MB of ONNX Runtime WASM plus 22 MB (fp32) or 11 MB (fp16) of weights, once per
   session (the browser cache keeps them).
 - **Interactive** (WebGPU): a browser with WebGPU (Chrome / Edge 113+) on a hardware adapter. Measured on an L40S only:
-  8.5 tiles/s. A tile's largest feature map is about 42 MB (width 16, 32 channels after the top skip connection,
+  8.6 tiles/s. A tile's largest feature map is about 42 MB (width 16, 32 channels after the top skip connection,
   20 x 128 x 128 float32), so memory should not exclude integrated GPUs, but whether their WebGPU limits suffice for
   ONNX Runtime's kernels, and how fast they are, has not been tested. fp16 on WebGPU needs `shader-f16`.
 - Software WebGPU (SwiftShader, as in CI) is not a target for this network: the backend uses WASM there.
 
 ## Running the tests and benchmarks (Slurm)
 
-Needs the PyTorch references, the weights, `npm ci` (Playwright, ONNX Runtime Web) and Playwright's Chromium:
+Needs the PyTorch references, `npm ci` (Playwright, ONNX Runtime Web) and Playwright's Chromium. The weights are the
+registry's Hugging Face files; `WEIGHTS` (optional) points at local copies of them:
 
 ```bash
-# PyTorch references (CPU, a minute; a checkout with hwseg.train from issue #12 on PYTHONPATH)
-PYTHONPATH=<issue-12 checkout>/src python scripts/onnx_parity_golden.py <runs>/unet3d-a100pre <golden dir>
-export GOLDEN=<golden dir> WEIGHTS=<runs>/unet3d-a100pre/onnx PLAYWRIGHT_BROWSERS_PATH=<browsers>
-# parity (WebGPU + WASM) and benchmarks on an L40S; the same on a CPU node (SwiftShader adapter -> WASM)
-sbatch -p mit_normal_gpu --gres=gpu:l40s:1 -t 60 -c 8 --mem 32G scripts/run_onnx_browser.sh hw <out dir>
-sbatch -p mit_normal -t 60 -c 8 --mem 32G scripts/run_onnx_browser.sh swiftshader <out dir>
-# node placement on WebGPU (all nodes on WebGpuExecutionProvider?) and the time per run of one or more graphs
-sbatch -p mit_normal_gpu --gres=gpu:l40s:1 -t 20 --wrap "node scripts/onnx_webgpu_placement.mjs hw $WEIGHTS/unet3d.onnx"
-# the viewer path: an assembled site with the weights under models/weights/
-cp $WEIGHTS/unet3d*.onnx <site>/models/weights/ && SITE=<site> PARTS=onnx GPU=hw node demo/test/runtime_test.mjs
+# PyTorch references (CPU, a few minutes; a checkout with hwseg.train from issue #12 on PYTHONPATH). RUN_DIR holds the
+# run's config.yaml and checkpoints/, and onnx/unet3d.onnx.json for the files' hashes (the Hub's, for the hosted files)
+PYTHONPATH=<issue-12 checkout>/src python scripts/onnx_parity_golden.py <RUN_DIR of unet3d-inlog> <golden dir>
+export GOLDEN=<golden dir> WEIGHTS=<dir with the Hub's unet3d.onnx and unet3d.fp16.onnx> PLAYWRIGHT_BROWSERS_PATH=<browsers>
+# parity (WebGPU + WASM) and benchmarks on an L40S; the same on a CPU node (SwiftShader adapter -> WASM); with SITE
+# (an assembled site) also onnx_csp_test.mjs
+sbatch -p <gpu partition> --gres=gpu:l40s:1 -t 60 -c 8 --mem 32G scripts/run_onnx_browser.sh hw <out dir>
+sbatch -p <cpu partition> -t 60 -c 8 --mem 32G scripts/run_onnx_browser.sh swiftshader <out dir>
+# node placement on WebGPU and the time per run of one or more graphs (fp32: the fp16 graph needs shader-f16)
+sbatch -p <gpu partition> --gres=gpu:l40s:1 -t 20 --wrap "node scripts/onnx_webgpu_placement.mjs hw $WEIGHTS/unet3d.onnx"
+# the viewer path through the hook, on an assembled site
+SITE=<site> PARTS=onnx GPU=hw node demo/test/runtime_test.mjs
 ```
 
-The numbers on this page come from Slurm jobs 33369697 (L40S), 33369698 and 33369699 (CPU nodes), which ran the same
-commands. Options are in the scripts' headers (`EPS`, `PRECISIONS`, `PATCHES`, `ISOLATE`; `--eps`, `--precisions`,
-`--tiles`, `--isolate`). The unit tests
+The numbers on this page come from the Slurm jobs named with them, which ran these commands. Options are in the scripts'
+headers (`EPS`, `PRECISIONS`, `PATCHES`, `ISOLATE`; `--eps`, `--precisions`, `--tiles`, `--isolate`). The unit tests
 (`packages/runtime/test/onnx.test.ts`) run a tiny committed network (`scripts/make_tiny_onnx.py`) on ONNX Runtime's node
 build in CI.
 
 ## Not done / open
 
-- Hosting the weights (and confirming their license): maintainers.
-- Which run the entries ship: `unet3d-a100pre` (tested here) or the card's `unet3d-inlog`: maintainers (see
-  [Which run](#which-run-a100pre-not-the-cards-inlog-open-decision)).
-- The PyTorch parity test is not in CI (it needs the hosted weights); it is rerun by hand only.
-- Gates: the entries stay experimental until the acceptance gates run on them; labels are weak (see the #12 card).
+- The PyTorch parity test is not in CI: it needs the PyTorch references (not hosted) and a way for headless Chromium to
+  get the weights (on ORCD the Hub answers its `fetch` with HTTP 405); it is rerun by hand only.
+- The fp32 WASM parity is close to its limits (1.3e-3 of 2e-3; agreement 0.99993 against 0.9999); a rerun on other
+  hardware could cross them without any change to the code.
+- Gates: the entries stay experimental drafts until the acceptance gates run on them; labels are weak (see the #12 card).
+- One ONNX Runtime Web version: the regenerated export has no `ConvTranspose`, so 1.29.0 might run it on WebGPU; not
+  checked (two versions are accepted for now).
 - Lower-end and integrated GPUs, laptops and other browsers are not measured; fp16 on WebGPU with `shader-f16` is not
   measured (no such adapter here).
 - The decoders run on the page's main thread after each core is final; their time per core was not measured separately.
