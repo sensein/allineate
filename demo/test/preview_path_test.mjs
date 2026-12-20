@@ -110,10 +110,19 @@ await step('a preview link opened directly reloads once into the preview worker 
     else if (r.status() >= 400 && !/favicon|\.map$/.test(u)) errs.push(`http ${r.status()}: ${u.slice(0, 100)}`);
   });
   await p2.goto(PROD); await p2.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready; }, null, { timeout: 150000 });
+  slab.length = 0; errs.length = 0;   // only the link's own loads count, not the production warm-up that registers the worker
   const direct = new URL(ngLink); direct.searchParams.delete('embedded'); await p2.goto(direct.href);   // as a shared link opens it
-  const ts = Date.now(); while (!slab.some((s) => s.startsWith('200 pr')) && Date.now() - ts < 120000) await p2.waitForTimeout(1000);
-  await p2.waitForFunction(() => window.__hwNg && (navigator.serviceWorker.controller || {}).scriptURL, null, { timeout: 60000 });
-  const ctl = await p2.evaluate(() => navigator.serviceWorker.controller.scriptURL), reloaded = await p2.evaluate((k) => sessionStorage.getItem(k), 'hw-sw-reload:/allineate/pr-1/');
+  // the one-time reload can land at any point here, destroying the page's context mid-evaluate: poll until the page has
+  // settled under the preview worker, retrying an evaluate the reload interrupted
+  let ctl = null, reloaded = null; const ts = Date.now();
+  while (Date.now() - ts < 180000) {
+    try {
+      await p2.waitForLoadState('load');
+      [ctl, reloaded] = await p2.evaluate((k) => [window.__hwNg ? (navigator.serviceWorker.controller || {}).scriptURL || null : null, sessionStorage.getItem(k)], 'hw-sw-reload:/allineate/pr-1/');
+      if (ctl === PR + 'sw.js' && reloaded === '1' && slab.some((s) => s.startsWith('200 pr'))) break;
+    } catch (e) { if (!/context was destroyed|navigat/i.test(String(e.message || e))) throw e; }
+    await p2.waitForTimeout(1000);
+  }
   await c2.close();
   const ok = ctl === PR + 'sw.js' && reloaded === '1' && slab.some((s) => s.startsWith('200 pr')) && !slab.some((s) => / prod$/.test(s)) && !errs.length;
   return [ok, `${ctl} ; reloaded ${reloaded} ; ${slab.join(', ')}${errs.length ? ' ; ' + errs.slice(0, 2).join(' ; ') : ''}`];
