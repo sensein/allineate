@@ -1,0 +1,233 @@
+{
+ "device": {
+  "where": "worker",
+  "gpu": true,
+  "limits": {
+   "maxStorageBufferBindingSize": 1073741824,
+   "maxBufferSize": 1073741824
+  },
+  "adapter": {
+   "vendor": "google",
+   "architecture": "swiftshader",
+   "description": "",
+   "isFallbackAdapter": true
+  }
+ },
+ "cases": [
+  {
+   "name": "hier_vessels",
+   "model": "hier_vessels",
+   "backend": "webgpu-hier",
+   "core": 128,
+   "deviceCore": 337,
+   "halo": 32,
+   "tiles": 1,
+   "tile_ms": [
+    132391.6
+   ],
+   "median_tile_ms": 132391.6,
+   "tiles_per_s": 0.008,
+   "last_tile_parts_ms": {
+    "model": 132379,
+    "labels": 13
+   },
+   "z_planes": 13,
+   "z_planes_out": 9,
+   "tile_read": [
+    192,
+    192
+   ],
+   "wall_s": 132.39,
+   "max_main_thread_stall_ms": 1.1
+  },
+  {
+   "name": "hier_cells",
+   "model": "hier_cells",
+   "backend": "webgpu-hier",
+   "core": 128,
+   "deviceCore": 350,
+   "halo": 32,
+   "tiles": 1,
+   "tile_ms": [
+    121115.7
+   ],
+   "median_tile_ms": 121115.7,
+   "tiles_per_s": 0.008,
+   "last_tile_parts_ms": {
+    "model": 121091,
+    "labels": 25
+   },
+   "z_planes": 13,
+   "z_planes_out": 9,
+   "tile_read": [
+    192,
+    192
+   ],
+   "wall_s": 121.12,
+   "max_main_thread_stall_ms": 1
+  },
+  {
+   "name": "fable_blobs_v2",
+   "model": "fable_blobs_v2",
+   "backend": "webgpu-program",
+   "core": 128,
+   "deviceCore": 448,
+   "halo": 32,
+   "tiles": 1,
+   "tile_ms": [
+    6357.3
+   ],
+   "median_tile_ms": 6357.3,
+   "tiles_per_s": 0.157,
+   "last_tile_parts_ms": {
+    "model": 6292,
+    "labels": 64
+   },
+   "z_planes": 13,
+   "z_planes_out": 9,
+   "tile_read": [
+    192,
+    192
+   ],
+   "wall_s": 6.36,
+   "max_main_thread_stall_ms": 0.2
+  },
+  {
+   "name": "fable_vessels_v2",
+   "model": "fable_vessels_v2",
+   "backend": "webgpu-program",
+   "core": 128,
+   "deviceCore": 448,
+   "halo": 32,
+   "tiles": 1,
+   "tile_ms": [
+    20433.5
+   ],
+   "median_tile_ms": 20433.5,
+   "tiles_per_s": 0.049,
+   "last_tile_parts_ms": {
+    "model": 20426,
+    "labels": 8
+   },
+   "z_planes": 13,
+   "z_planes_out": 9,
+   "tile_read": [
+    192,
+    192
+   ],
+   "wall_s": 20.43,
+   "max_main_thread_stall_ms": 7.1
+  },
+  {
+   "name": "hier_regions",
+   "model": "hier_regions",
+   "backend": "webgpu-hier",
+   "tiles": 1,
+   "tile_ms": [
+    512926.6
+   ],
+   "median_tile_ms": 512926.6,
+   "tiles_per_s": 0.002,
+   "z_planes": 1,
+   "z_planes_out": 1,
+   "tile_read": [
+    256,
+    800
+   ],
+   "wall_s": 512.93,
+   "max_main_thread_stall_ms": 3.8
+  },
+  {
+   "name": "regions (composite)",
+   "model": "regions",
+   "backend": "composite",
+   "tiles": 1,
+   "tile_ms": [
+    9300.5
+   ],
+   "median_tile_ms": 9300.5,
+   "tiles_per_s": 0.108,
+   "z_planes": 1,
+   "z_planes_out": 1,
+   "tile_read": [
+    64,
+    204
+   ],
+   "wall_s": 9.3,
+   "max_main_thread_stall_ms": 0.1
+  },
+  {
+   "name": "nd_cellfinder",
+   "model": "nd_cellfinder",
+   "backend": "classical-js",
+   "core": 128,
+   "deviceCore": 192,
+   "halo": 16,
+   "tiles": 1,
+   "tile_ms": [
+    162
+   ],
+   "median_tile_ms": 162,
+   "tiles_per_s": 6.173,
+   "z_planes": 21,
+   "z_planes_out": 5,
+   "tile_read": [
+    160,
+    160
+   ],
+   "wall_s": 0.16,
+   "max_main_thread_stall_ms": 0.1
+  }
+ ],
+ "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0.6778.33 Safari/537.36",
+ "stats": {
+  "where": "worker",
+  "scheduler": {
+   "submitted": 0,
+   "started": 0,
+   "done": 0,
+   "failed": 0,
+   "cancelled": 0,
+   "dropped": 0,
+   "running": [],
+   "queued": []
+  },
+  "cache": {
+   "entries": 0,
+   "bytes": 0,
+   "hits": 0,
+   "misses": 14,
+   "evictions": 0
+  },
+  "worker": {
+   "requests": 37,
+   "cancelled": 0,
+   "terminated": 0,
+   "started": 1,
+   "inFlight": 0
+  }
+ },
+ "mode": "swiftshader",
+ "options": {
+  "core": "128",
+  "tiles": 1,
+  "cases": null,
+  "data": "real",
+  "ref": false
+ },
+ "date": "2026-12-16T23:58:11.050Z",
+ "hardware": {
+  "gpu": null,
+  "webgpu": {
+   "vendor": "google",
+   "architecture": "swiftshader",
+   "fallback": true
+  },
+  "cpu": {
+   "model": "AMD EPYC 9474F 48-Core Processor",
+   "logical_cpus": 192,
+   "available": null
+  },
+  "partition": "mit_normal"
+ }
+}

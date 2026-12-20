@@ -1,21 +1,19 @@
 // Neuroglancer bridge: runs inside our own Neuroglancer build (same origin on GitHub Pages). Reads the view through the viewer
-// core (core.js, packages/core: the only code that touches Neuroglancer internals), runs a weight-space-programmed model on
-// exactly that field of view with the WebGPU engine, and writes the results back as layers. Triggered by a button, or
-// automatically (debounced) once the view settles.
-import { parseProgram, GPUEngine, haloFor } from './engine.js';
+// core (core.js, packages/core: the only code that touches Neuroglancer internals), plans a run of the chosen registry model on
+// exactly that field of view, runs it through the segmentation runtime (runtime.js, packages/runtime: backends in a Web Worker,
+// tiling, cancellation, tile cache) and writes the results back as layers. Triggered by a button, or automatically (debounced)
+// once the view settles; moving the view cancels a run in progress.
+import { parseProgram } from './engine.js';
 import { parseHier, isHier } from './hier.js';
 import { loadRegistry } from './registry.js';
 import { Zarr, Slab, clamp } from './zarr.js';
-import { segRegion, segVolume, labelVolume, adjustLogVol, recommendExposure, IDENT, haloOf } from './seg.js';
-import { scaledModel, FAMILIES } from './route.js';
-import { tileSide, tilePlan, MAXT, REF_MAXT, HAL, refCore, refLevel as refLevelFor, zSlab, ZOOM_LIMIT } from './plan.js';
-import { components3 } from './instances.js';
-import { REF, isRef, refTile, fovNorm, ndInfo } from './nd/nd-seg.js';
+import { REF, fovNorm } from './nd/nd-seg.js';
+import { SegRuntime, planJob, tileOf, boxAt, coverage, isCancelled, throwIfCancelled, PROGRAM_BACKENDS, REF_BACKENDS } from './runtime.js';
 import { installTrace } from './trace-ui.js';
 import { fractionalTransform } from './trace.js';
 import {
   createViewerCore, waitForViewer, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, sourceUrls as coreSourceUrls, sourceUrlsHave,
-  segLayer as coreSegLayer, replaceLayers, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, CACHE_POLICY, Lru,
+  segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, CACHE_POLICY, Lru,
 } from './core.js';
 import { PYODIDE, runtimeUrl, sri } from './vendor/runtime.js';
 import { crossOriginFramed } from './csp.js';
@@ -46,6 +44,7 @@ let segAlpha = 0.55, traceServe = null, traceApi = null;
 const pyApproved = new Set(), pyPending = [];                                   // Python-carrying segmentations: approved ids, and ones waiting for the person's approval
 async function segMeta(P) { const lvl = P.kind === 'py' ? P.view.level : P.level, src = await openSource(P.kind === 'py' ? P.view.src : P.src), L = src.z.levels[lvl], f = 2 ** lvl;
   return { size: [L.shape[2], L.shape[1], L.shape[0]], res: [L.sp[2] * 1000, L.sp[1] * 1000, L.sp[0] * 1000], vo: [Math.round(src.off[2] / f), Math.round(src.off[1] / f), Math.round(src.off[0] / f)] }; }
+let runtime = null;                                                              // the segmentation runtime (created once the registry is loaded)
 const segStore = new SegmentationStore({
   geometry: segMeta,
   compute: (P) => computeSeg(P).then((r) => r.blocks),                          // regenerated on first request when this page did not compute it
@@ -96,7 +95,6 @@ if ('serviceWorker' in navigator) {
   });
 }
 const el = (t, css, html) => { const e = document.createElement(t); if (css) e.style.cssText = css; if (html) e.innerHTML = html; return e; };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const viewer = await waitForViewer(window);
 core = createViewerCore(viewer);
 
@@ -107,28 +105,47 @@ const EMBEDDED = new URLSearchParams(location.search).has('embedded');    // the
 document.body.append(box); if (EMBEDDED) box.style.display = 'none';
 // framed by a page of another origin (issue #71), which can overlay and click this one: Python code from a link does not run
 const FRAMED = crossOriginFramed(window);
-window.__hwNg = { status: '', runs: 0, busy: false, events: [], seq: 0, last: null, framed: FRAMED };   // events: the last 200 status messages, numbered by seq
+window.__hwNg = { status: '', runs: 0, busy: false, events: [], seq: 0, last: null, framed: FRAMED, regens: [] };   // events: the last 200 status messages, numbered by seq
 sayImpl = (t) => { document.getElementById('hw-s').textContent = t; window.__hwNg.status = t; window.__hwNg.events.push({ t: Date.now(), msg: t, n: ++window.__hwNg.seq }); if (window.__hwNg.events.length > 200) window.__hwNg.events.shift(); };
 for (const t of early.splice(0)) say(t);
 if (FRAMED) say('this page is inside a page of another site, which can cover and click it: Python code from links will not run here');
 
-let engine = null; try { engine = await GPUEngine.create(); } catch (e) { say('no WebGPU: detection unavailable'); }
 const HERE = (p) => new URL(p, import.meta.url).href;                     // the page is /ng/index.html; models live next to this module
 const index = await (await fetch(HERE('models/index.json'))).json(), programs = {};
+// The registry decides how every model runs (backend, task, components): the menu, runs and regenerations all come from the
+// checked registry only (loadRegistry: schema and acceptance-gate checks). If it cannot be loaded or fails its checks, no
+// registry model can run and the panel says why; the raw registry.json is never used instead, as it skips those checks.
+let REG = { models: [] }, REG_ERROR = null;
+try { REG = await loadRegistry(HERE('models/')); } catch (e) {
+  REG_ERROR = 'model registry unavailable, no model can run: ' + e.message;
+  say(REG_ERROR);
+}
+window.__hwNg.registryError = REG_ERROR;
+const needRegistry = () => { if (REG_ERROR) throw new Error(REG_ERROR); };
+// The runtime runs the backends in a module Web Worker (demo/runtime-worker.js; the page stays responsive) or, where a worker
+// cannot run them, on the page. Python code reads the view through the page's Python bridge, so its backend lives here.
+// The execution provider of the reference models can be forced with ?ndep= (nd/nd-seg.js reads it in the worker).
+const ndep = new URLSearchParams(location.search).get('ndep') || globalThis.__hwNdEP;
+runtime = new SegRuntime({ registry: REG, workerUrl: HERE('runtime-worker.js' + (ndep ? `?ndep=${encodeURIComponent(ndep)}` : '')), modelsBase: HERE('models/'),
+  pageBackends: { pyodide: pyBackend() } });
+let device = null;
+try { device = await runtime.init(); } catch (e) { say('segmentation runtime unavailable: ' + e.message); }
+if (!device || !device.gpu) say('no WebGPU: detection unavailable' + (device && device.error ? ` (${device.error})` : ''));
 // model menu from the registry (issue #6): stable models listed; experimental ones only behind the "experimental" toggle, with a warning;
 // retired ones present but hidden (so a shared link or a script can still name them; a person never sees them)
 try {
-  const reg = await loadRegistry(HERE('models/')), sel_ = document.getElementById('hw-m'), grp = el('optgroup');
+  const reg = REG, sel_ = document.getElementById('hw-m'), grp = el('optgroup');
   grp.label = 'experimental: failed at least one acceptance gate (docs/models/STATUS.md)'; grp.hidden = true; grp.dataset.experimental = '1';
   for (const m of reg.models.filter((x) => x.role === 'menu')) {
     const o = new Option((m.menu && m.menu.hook_label) || m.label, m.id);
     if (m.status === 'stable') sel_.add(o); else if (m.status === 'experimental') grp.append(o); else { o.hidden = true; o.dataset.retired = '1'; sel_.add(o); }
   }
   if (grp.children.length) sel_.append(grp);
-  const first = [...sel_.options].find((o) => !o.hidden && !(o.parentElement && o.parentElement.hidden)); if (first) sel_.value = first.value;
+  if (REG_ERROR) { const o = new Option('no models: the model registry failed its checks', ''); o.disabled = true; sel_.add(o); sel_.value = ''; document.getElementById('hw-run').disabled = true; }
+  const first = [...sel_.options].find((o) => !o.hidden && !o.disabled && !(o.parentElement && o.parentElement.hidden)); if (first) sel_.value = first.value;
   document.getElementById('hw-exp').onchange = (ev) => { grp.hidden = !ev.target.checked; document.getElementById('hw-expwarn').hidden = !ev.target.checked; };
-} catch (e) { say('model registry unavailable: ' + e.message + ' (models can still be run by name)'); }
-// runs never depend on the registry having loaded: a key that is not in the select gets an option of its own
+} catch (e) { say('model menu unavailable: ' + e.message + ' (models can still be run by name)'); }
+// a registry key that is not in the select (retired, or named by a script) gets a hidden option of its own
 function ensureOption(key) { const s_ = document.getElementById('hw-m'); if (key && ![...s_.options].some((o) => o.value === key)) { const o = new Option(key, key); o.hidden = true; s_.add(o); } return key; }
 const getProgram = async (k) => programs[k] ||= (async () => { const t = await (await fetch(HERE(`models/${index[k].file}`))).text(); return isHier(t) ? parseHier(t) : parseProgram(t); })();
 const sources = {};
@@ -262,154 +279,107 @@ window.__hwNg.approvePy = async (id) => {                                       
   return window.__hwNg.regenSeg(id);
 };
 
-// ---- compute a segmentation from its parameters (also used to regenerate one from a shared link)
-async function computeSeg(P) {
-  if (P.kind === 'py') return computePy(P);
-  for (let i = 0; i < 1800 && !window.__hwNg.ready; i++) await sleep(100);
-  if (isRef(P.kind)) return computeRef(P, (await openSource(P.src)).z);         // Neurodesk reference models: onnxruntime-web, no WebGPU needed
-  if (!engine) throw new Error('no WebGPU: segmentation unavailable');
-  const src = await openSource(P.src), zarr = src.z, L = zarr.levels[P.level], adjust = P.rec ? (v) => adjustLogVol(v, P.rec.lo, P.rec.hi, { b: 0, c: 1, g: P.rec.gamma }) : null;   // hier programs: raw log(I+1), no exposure
-  if (P.kind === 'hregions') {                                                   // hierarchical regions: one pass over the FOV, labels 1-6 = depth bands, 7 = WM, 8 = tissue (no cortex decision)
-    const prog = await getProgram('hier_regions'), [y0, y1, x0, x1] = P.box;
-    say('regions (hierarchical) on WebGPU...'); const r = await segRegion(zarr, engine, prog, P.level, P.zl, y0, y1, x0, x1, null, { halo: false });
-    const w = r.w, h = r.h, lab = new Uint32Array(w * h), names = ['L1', 'L2', 'L3', 'L4', 'L5', 'L6', 'WM'];
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = (r.oy + y) * r.dims[2] + r.ox + x; let k = 0;
-      for (let n = 0; n < names.length; n++) if (r.out[names[n]][i] > 0.5) { k = n + 1; break; }
-      if (!k && r.out.tissue[i] > 0.5) k = 8; lab[y * w + x] = k; }
-    return { blocks: [{ x0, x1, y0, y1, z0: P.zl, z1: P.zl + 1, lab }], w, h };
-  }
-  if (P.kind === 'regions') {
-    const progT = await getProgram('fable_tissue'), progC = await getProgram('fable_cortex_wm'), [y0, y1, x0, x1] = P.box;
-    say('regions: tissue program on WebGPU...'); const rT = await segRegion(zarr, engine, progT, P.level, P.zl, y0, y1, x0, x1, adjust, { halo: false });
-    say('regions: cortex / white-matter program on WebGPU...'); const rC = await segRegion(zarr, engine, progC, P.level, P.zl, y0, y1, x0, x1, adjust, { halo: false });
-    const w = rT.w, h = rT.h, tis = new Uint8Array(w * h), wm = new Uint8Array(w * h), lab = new Uint32Array(w * h);
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const q = y * w + x; tis[q] = rT.out.tissue[(rT.oy + y) * rT.dims[2] + rT.ox + x] > 0.5 ? 1 : 0; wm[q] = rC.out.wm[(rC.oy + y) * rC.dims[2] + rC.ox + x] > 0.5 ? 1 : 0; lab[q] = tis[q] ? (wm[q] ? 2 : 1) : 0; }   // 1 = gray matter, 2 = white matter
-    return { blocks: [{ x0, x1, y0, y1, z0: P.zl, z1: P.zl + 1, lab }], tis, wm, w, h };
-  }
-  const isVessel = P.kind === 'vessels', prog = await getProgram(P.model), box_ = P.box, { zA, zB, zA2, zB2 } = P, nz = zB - zA, hal = HAL;
-  const [hz] = haloOf(prog, L.sp), Zin = Math.min(L.shape[0], (zB2 - zA2) + 2 * hz);
-  const core = tileSide(engine.limits, prog.hier ? prog.d[0] + 2 : prog.d, Zin, hal) - 2 * hal;   // tile side that keeps (slab + z halo) tokens within the device buffer (plan.js)
-  const { tiles, use } = tilePlan(box_, core, MAXT), comps = [], blocks = []; let idBase = 0;   // centre first
-  for (let ti = 0; ti < use.length; ti++) {
-    const [cy_0, cy_1, cx_0, cx_1] = use[ti], Y0 = Math.max(0, cy_0 - hal), Y1 = Math.min(L.shape[1], cy_1 + hal), X0 = Math.max(0, cx_0 - hal), X1 = Math.min(L.shape[2], cx_1 + hal);
-    say(`${P.model}: tile ${ti + 1}/${use.length} (${X1 - X0}x${Y1 - Y0}x${nz} planes, level ${P.level}) on WebGPU...`);
-    const r = await segVolume(zarr, engine, prog, P.level, zA2, zB2, Y0, Y1, X0, X1, adjust, { halo: false });
-    const lx0 = cx_0 - X0, lx1 = cx_1 - X0, ly0 = cy_0 - Y0, ly1 = cy_1 - Y0, cw = lx1 - lx0, chh = ly1 - ly0, plane = r.h * r.w; let full;
-    if (isVessel) full = labelVolume(FAMILIES[P.family].kind, r);                 // class labels from the program's own channels (1 = capillary, 2 = vessel, ...)
-    else { const t3 = components3(r.out.seg, r.dims, r.ox, r.oy, r.w, r.h, r.nz, idBase); idBase += t3.n; full = t3.lab;   // one id per linked cell
-      for (const c of t3.objs) { const gy_ = Y0 + c.y, gx_ = X0 + c.x, gz_ = zA2 + c.z; if (gy_ >= cy_0 && gy_ < cy_1 && gx_ >= cx_0 && gx_ < cx_1 && gz_ >= zA - 0.5 && gz_ < zB - 0.5) comps.push({ ...c, y: gy_, x: gx_, z: gz_ }); } }
-    const lab = new Uint32Array(cw * chh * r.nz);                                  // keep only this tile's core: tiles abut without overlap
-    for (let z = 0; z < r.nz; z++) for (let y = 0; y < chh; y++) { const sx = z * plane + (ly0 + y) * r.w + lx0, dst = (z * chh + y) * cw; for (let x = 0; x < cw; x++) lab[dst + x] = full[sx + x]; }
-    blocks.push({ x0: cx_0, x1: cx_1, y0: cy_0, y1: cy_1, z0: zA2, z1: zA2 + r.nz, lab });
-  }
-  return { blocks, comps, nTiles: tiles.length, nUsed: use.length };
+// ---- compute a segmentation from its parameters. A run from the view and a regeneration from a shared link are the same job
+// description run by the same runtime (packages/runtime: the registry picks the backend; no per-model code here). Regenerations
+// queue in the runtime's 'link' lane, after a run from the view.
+function computeSeg(P) {
+  if (P.kind !== 'py' && REG_ERROR) return Promise.reject(new Error(REG_ERROR));   // Python code needs no registry entry
+  return runtime.scheduler.submit((ctx) => runtime.run(P, { signal: ctx.signal, say, onProgress: (p) => ctx.progress(p) }),
+    { lane: 'link', priority: 1, label: `regenerate ${P.kind}` }).promise.then((r) => {
+    // the tiling a regeneration ran on (the link's own when it carries one that fits; else derived): tests compare it with the run's
+    window.__hwNg.regens.push({ id: SegmentationStore.idOf(P), tile: tileOf(r.prep), replaced: (r.prep.info && r.prep.info.replaced) || null });
+    if (window.__hwNg.regens.length > 20) window.__hwNg.regens.shift();
+    return r;
+  });
 }
-// ---- Neurodesk reference models on tiles of the field of view (2-D models per plane, linked across z like our programs).
-// Tiles abut (each keeps its core); a detection belongs to the tile whose core holds its centre, as for the hand-written programs.
-async function computeRef(P, zarr) {
-  const M = REF[P.kind], L = zarr.levels[P.level], box_ = P.box, ves = M.kind === 'vessels', hal = ves ? 0 : 16, core = refCore(M);
-  const { tiles, use } = tilePlan(box_, core, REF_MAXT), blocks = [], comps = [], Z = P.zB2 - P.zA2, t0 = performance.now(); let idBase = 0;
-  for (let ti = 0; ti < use.length; ti++) {
-    const [cy_0, cy_1, cx_0, cx_1] = use[ti], Y0 = Math.max(0, cy_0 - hal), Y1 = Math.min(L.shape[1], cy_1 + hal), X0 = Math.max(0, cx_0 - hal), X1 = Math.min(L.shape[2], cx_1 + hal), H = Y1 - Y0, W = X1 - X0;
-    say(`${P.kind}: tile ${ti + 1}/${use.length} (${W}x${H}x${Z} planes, level ${P.level})...`);
-    const vol = await zarr.crop(P.level, P.zA2, P.zB2, Y0, Y1, X0, X1);
-    const r = await refTile(P.kind, vol, [Z, H, W], L.sp, { diamUm: P.diamUm, norm: P.norm, idBase, say: (t) => say(`${t} (tile ${ti + 1}/${use.length})`), onPlane: (k, n) => say(`${P.kind}: tile ${ti + 1}/${use.length}, plane ${k}/${n}`) });
-    const full = ves ? r.cls : r.lab; if (!ves) { idBase += r.n;
-      for (const c of r.objs) { const gy_ = Y0 + c.y, gx_ = X0 + c.x, gz_ = P.zA2 + c.z; if (gy_ >= cy_0 && gy_ < cy_1 && gx_ >= cx_0 && gx_ < cx_1 && gz_ >= P.zA - 0.5 && gz_ < P.zB - 0.5) comps.push({ ...c, y: gy_, x: gx_, z: gz_ }); } }
-    const lx0 = cx_0 - X0, ly0 = cy_0 - Y0, cw = cx_1 - cx_0, chh = cy_1 - cy_0, lab = new Uint32Array(cw * chh * Z);
-    for (let z = 0; z < Z; z++) for (let y = 0; y < chh; y++) { const sx = (z * H + ly0 + y) * W + lx0, dst = (z * chh + y) * cw; for (let x = 0; x < cw; x++) lab[dst + x] = full[sx + x]; }
-    blocks.push({ x0: cx_0, x1: cx_1, y0: cy_0, y1: cy_1, z0: P.zA2, z1: P.zB2, lab });
-  }
-  return { blocks, comps, nTiles: tiles.length, nUsed: use.length, seconds: (performance.now() - t0) / 1000 };
+// Python code as a runtime backend that runs on the page: one pass, whose blocks have their own extent; never cached (user code)
+function pyBackend() {
+  const caps = { id: 'pyodide', gpu: false, worker: false, blend: 'crop', viewIndependent: false, cacheable: false };
+  return {
+    id: 'pyodide',
+    prepare: async (job) => ({ key: job.key, core: null, halo: 0, align: 'box', bounds: [Infinity, Infinity], caps }),
+    runTile: async (prep, job) => ({ lab: new Uint32Array(0), z0: job.z.zA, z1: job.z.zB, n: 0, blocks: (await computePy(job.params)).blocks }),
+  };
 }
-async function detectRegions(j, fov, zarr, off, d, umPerPx, sp0) {
-  const keys = Object.keys(d), pos = j.position || [];
-  const m0 = scaledModel('fable_cortex_wm', umPerPx, zarr), progT = await getProgram('fable_tissue'), progC = await getProgram('fable_cortex_wm');
-  const A = axisIdx(d), gx = padRange([fov.tl[A.x], fov.br[A.x]].sort((a, b) => a - b)), gy = padRange([fov.tl[A.y], fov.br[A.y]].sort((a, b) => a - b)), lz = fov.c[A.z] - off[0];
-  const dmax = Math.max(progT.d, progC.d); let level = m0.level, box_;
-  for (;;) {                                                                       // coarsen until the whole FOV fits one pass
-    const f = 2 ** level, L = zarr.levels[level], hz = Math.max(haloFor(progT, L.sp)[0], haloFor(progC, L.sp)[0]);
-    box_ = [clamp(Math.floor((gy[0] - off[1]) / f), 0, L.shape[1] - 1), clamp(Math.ceil((gy[1] - off[1]) / f), 1, L.shape[1]), clamp(Math.floor((gx[0] - off[2]) / f), 0, L.shape[2] - 1), clamp(Math.ceil((gx[1] - off[2]) / f), 1, L.shape[2])];
-    if ((2 * hz + 1) * (box_[1] - box_[0]) * (box_[3] - box_[2]) <= Math.floor(engine.maxTokens(dmax) * 0.6) || level >= zarr.top) break; level++;
+
+// ---- a run from the view: plan the chosen registry model on the field of view (runtime planJob: level, box and z slab as the
+// acceptance gates checked them), add what the plan needs from the data (exposure window, reference-model normalization), run it
+// (a new run: the backend picks the tiling, stored in the link), then show it by the model's output kind
+const NO_GPU = { maxStorageBufferBindingSize: 0, maxBufferSize: 0 };
+const REGION_COLORS = { 1: '#fde725', 2: '#aadc32', 3: '#5ec962', 4: '#21918c', 5: '#3b528b', 6: '#6e2896', 7: '#d7d7eb', 8: '#5ac878' };
+const LINE_SHADER = 'void main() { setColor(defaultColor()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0); }';   // thin lines, no endpoint markers
+let refInfo = { ep: {} };
+function applyResult(specs, rec) { rebaseView(); applyHwLayers(specs, rec); }   // our own layer write is not a view change
+async function detect(ctx) {
+  needRegistry();
+  const { signal } = ctx, key = $('hw-m').value, entry = REG.models.find((m) => m.id === key);
+  if (!entry) throw new Error(`model '${key}' is not in the model registry`);
+  const ref = REF_BACKENDS.has(entry.backend), gpu = !!(device && device.gpu);
+  if (!gpu && !ref) { say('no WebGPU: only the Neurodesk reference models (onnxruntime-web) can run here'); return; }
+  window.__hwNg.runs++;
+  const j = core.state(), fov = await probeFov(), d = j.dimensions || {};
+  if (!(d.x && d.y && d.z)) throw new Error('state has no x/y/z dimensions');
+  const srcSpec = imageSource(j), src = await openSource(srcSpec), zarr = src.z, off = src.off, A = axisIdx(d);
+  const gx0 = [fov.tl[A.x], fov.br[A.x]].sort((a, b) => a - b), gy0 = [fov.tl[A.y], fov.br[A.y]].sort((a, b) => a - b), gx = padRange(gx0), gy = padRange(gy0);
+  if (!(gx[1] - gx[0] > 1 && gy[1] - gy[0] > 1)) throw new Error(`show the x-y plane (displayDimensions x, y, z and layout xy) [dims ${Object.keys(d)} x ${gx} y ${gy} tl ${fov.tl} br ${fov.br}]`);
+  // the programs the planner sizes levels and tiles with (the worker parses its own copy); reference models: their card and diameter
+  const parts = (entry.components || []).filter((c) => c !== 'exposure'), progs = parts.length ? await Promise.all(parts.map(getProgram)) : null;
+  const prog = PROGRAM_BACKENDS.has(entry.backend) ? await getProgram(key) : null, M = ref ? REF[key] : null;
+  throwIfCancelled(signal);                                                      // a cancel ends the job at once; stop here too (no stale messages)
+  const diamUm = ref ? +window.__hwNg.diamUm || (M.kind === 'vessels' ? 8 : 10) : undefined;
+  const { plan, params, needs } = planJob(entry, { prog, progs, M, levels: zarr.levels, view: { gx: gx0, gy: gy0 }, lz: fov.c[A.z] - off[0], fovW: fov.w, off,
+    limits: runtime.deviceLimits() || NO_GPU, nz: Math.max(1, +$('hw-nz').value || 1), ...(ref ? { diamUm } : {}), src: srcSpec });
+  if (!params) {
+    say(`zoom in first: ${ref ? 'the reference models run at full resolution and need a field of view of about 1-3 mm' : 'cells and vessels need a field of view of a few mm'} (this view is ${plan.umPerPx.toFixed(0)} um/px)`);
+    return;
   }
-  const f = 2 ** level, L = zarr.levels[level], zl = clamp(Math.floor(lz / f), 0, L.shape[0] - 1);   // Neuroglancer voxel k spans [k, k+1): the displayed plane is floor, not round
-  say(`regions on ${box_[3] - box_[2]}x${box_[1] - box_[0]} voxels at level ${level}: streaming...`);
-  const rec = await recommendExposure(zarr, engine, await getProgram('exposure'), level, zl, box_[0], box_[1], box_[2], box_[3]);
-  const adjust = (v) => adjustLogVol(v, rec.lo, rec.hi, { b: 0, c: 1, g: rec.gamma });
-  const P = { kind: 'regions', level, zl, box: box_, rec: { lo: +rec.lo.toFixed(4), hi: +rec.hi.toFixed(4), gamma: +rec.gamma.toFixed(4) }, src: imageSource(j) };
-  const R = await computeSeg(P), { tis, wm, w, h } = R;
-  const toG = (p) => { const g = { z: zl * f + off[0], y: (box_[0] + p[1]) * f + off[1], x: (box_[2] + p[0]) * f + off[2] }; return keys.map((kk, q) => (g[kk] !== undefined ? g[kk] : pos[q] || 0)); };
+  const P = { ...params }, label = P.model || key, zl = P.zl ?? plan.zl, [y0, y1, x0, x1] = P.box;
+  let rec = null;
+  if (needs.exposure && gpu) { say(`${label}: streaming exposure window over ${x1 - x0}x${y1 - y0} voxels at level ${P.level}...`); rec = P.rec = await runtime.exposure(srcSpec, P.level, zl, P.box, signal); }
+  if (needs.norm) {                                                              // the model's own percentiles over the displayed plane of the whole field of view
+    say(`${key}: normalization window over the field of view...`);
+    P.norm = fovNorm(key, await zarr.crop(P.level, zl, zl + 1, y0, y1, x0, x1)); throwIfCancelled(signal);
+  }
+  const R = await runtime.run(P, { signal, fresh: true, say, onProgress: (p) => {
+    ctx.progress(p);
+    if (p.phase === 'tile' && p.total > 1) say(`${label}: ${p.done}/${p.total} tiles${p.cached ? ` (${p.cached} from cache)` : ''}, level ${P.level}...`);
+  } });
+  const tile = tileOf(R.prep); if (tile) P.tile = tile;                         // a link regenerates on exactly these tiles
+  throwIfCancelled(signal);                                                      // the view moved while the last tile finished: show nothing stale
+  // what was run, and whether it covers the field of view the person sees (unpadded, level voxels, 64-voxel blocks)
+  const f = 2 ** P.level, cov = coverage(R.blocks.map((b) => [b.y0, b.y1, b.x0, b.x1]), boxAt(zarr.levels, P.level, gx0, gy0, off), 64);
+  const boxG = [[x0 * f + off[2], x1 * f + off[2]], [y0 * f + off[1], y1 * f + off[1]]];
+  const info = { model: label, backend: entry.backend, where: device && device.where, level: P.level, tiles: R.nUsed, nTiles: R.nTiles, cached: R.cached,
+    complete: R.complete, reason: R.reason || null, seconds: R.seconds, tileMs: R.tileMs, tile: P.tile || null, fovG: [gx0, gy0], boxG, covers: R.complete && cov.complete,
+    coverage: { complete: cov.complete, blocks: cov.blocks, covered: cov.coveredBlocks, uncovered: cov.uncovered, overlapped: cov.overlapped } };
+  if (!R.complete) say(`field of view needs ${R.nTiles} tiles; the ${R.nUsed} nearest the centre were run (${R.reason}) - zoom in for full coverage`);
+  const c = { P, R, rec, j, d, off, zarr, umPerPx: plan.umPerPx, info, key, ref, M, diamUm };
+  if (P.kind === 'regions') showRegions(c); else if (P.kind === 'hregions') showHRegions(c); else showObjects(c);
+}
+// composite regions model: gray / white matter labels plus outlines (Neuroglancer annotations have no region type: contour lines)
+function showRegions({ P, R, rec, j, d, off, zarr, umPerPx, info }) {
+  const keys = Object.keys(d), pos = j.position || [], [y0, y1, x0, x1] = P.box, w = x1 - x0, h = y1 - y0, f = 2 ** P.level, { tis, wm } = R.extra;
+  const toG = (p) => { const g = { z: P.zl * f + off[0], y: (y0 + p[1]) * f + off[1], x: (x0 + p[0]) * f + off[2] }; return keys.map((kk, q) => (g[kk] !== undefined ? g[kk] : pos[q] || 0)); };
   const mk = (segs, tag) => segs.map((s2, i) => ({ type: 'line', id: tag + i, pointA: toG(s2[0]), pointB: toG(s2[1]) }));
   const layers = [['hwseg tissue outline', '#ffd23c', mk(contourSegments(tis, w, h), 't')], ['hwseg cortex/white-matter boundary', '#3cd2ff', mk(contourSegments(wm, w, h), 'w')]];
-  const LINE_SHADER = 'void main() { setColor(defaultColor()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0); }';   // thin lines, no endpoint markers
-  const specs = [segLayer('hwseg tissue / white-matter segmentation', segSource(putSeg(P, R.blocks), off, level, zarr), { segmentColors: { 1: '#ffa028', 2: '#3c8cff' } })];
+  const specs = [segLayer('hwseg tissue / white-matter segmentation', segSource(putSeg(P, R.blocks), off, P.level, zarr), { segmentColors: { 1: '#ffa028', 2: '#3c8cff' } })];
   for (const [name, col, ann] of layers) specs.push({ type: 'annotation', name, annotationColor: col, shader: LINE_SHADER, source: { url: 'local://annotations', transform: { outputDimensions: Object.fromEntries(keys.map((kk) => [kk, d[kk]])) } }, annotations: ann });
-  settled.rebase(); applyHwLayers(specs, rec);
+  applyResult(specs, rec);
   const tp = 100 * tis.reduce((a, b) => a + b, 0) / (w * h), wp = 100 * wm.reduce((a, b) => a + b, 0) / (w * h);
-  say(`${layers[0][2].length} outline + ${layers[1][2].length} cortex/WM segments (tissue ${tp.toFixed(0)}%, white matter ${wp.toFixed(0)}%, level ${level}, ${umPerPx.toFixed(0)} um/px, FOV ${w}x${h} voxels)`);
-  window.__hwNg.last = { regions: true, outline: layers[0][2].length, boundary: layers[1][2].length, tissuePct: tp, wmPct: wp, level, fov: [w, h] };
+  say(`${layers[0][2].length} outline + ${layers[1][2].length} cortex/WM segments (tissue ${tp.toFixed(0)}%, white matter ${wp.toFixed(0)}%, level ${P.level}, ${umPerPx.toFixed(0)} um/px, FOV ${w}x${h} voxels)`);
+  window.__hwNg.last = { ...info, regions: true, outline: layers[0][2].length, boundary: layers[1][2].length, tissuePct: tp, wmPct: wp, fov: [w, h] };
 }
-
-// hierarchical regions: whole FOV in one pass at the coarsest level that fits the device buffer (no exposure, no level routing of the program)
-async function detectRegionsHier(j, fov, zarr, off, d, umPerPx) {
-  const prog = await getProgram('hier_regions'), A = axisIdx(d), m0 = scaledModel('hier_regions', umPerPx, zarr);
-  const gx = padRange([fov.tl[A.x], fov.br[A.x]].sort((a, b) => a - b)), gy = padRange([fov.tl[A.y], fov.br[A.y]].sort((a, b) => a - b)), lz = fov.c[A.z] - off[0];
-  let level = m0.level, box_;
-  for (;;) {
-    const f = 2 ** level, L = zarr.levels[level], hz = haloOf(prog, L.sp)[0];
-    box_ = [clamp(Math.floor((gy[0] - off[1]) / f), 0, L.shape[1] - 1), clamp(Math.ceil((gy[1] - off[1]) / f), 1, L.shape[1]), clamp(Math.floor((gx[0] - off[2]) / f), 0, L.shape[2] - 1), clamp(Math.ceil((gx[1] - off[2]) / f), 1, L.shape[2])];
-    if ((2 * hz + 1) * (box_[1] - box_[0]) * (box_[3] - box_[2]) <= Math.floor(engine.maxTokens(Math.max(...prog.d)) * 0.5) || level >= zarr.top) break; level++;
-  }
-  const f = 2 ** level, L = zarr.levels[level], zl = clamp(Math.floor(lz / f), 0, L.shape[0] - 1);   // displayed plane: floor (voxel k spans [k, k+1))
-  const P = { kind: 'hregions', level, zl, box: box_, src: imageSource(j) };
-  const R = await computeSeg(P);
-  const COL = { 1: '#fde725', 2: '#aadc32', 3: '#5ec962', 4: '#21918c', 5: '#3b528b', 6: '#6e2896', 7: '#d7d7eb', 8: '#5ac878' };
-  const specs = [segLayer('hwseg regions (hierarchical): depth bands / white matter', segSource(putSeg(P, R.blocks), off, level, zarr), { segmentColors: COL })];
-  settled.rebase(); applyHwLayers(specs, null);
+// hierarchical regions: labels 1-6 depth bands, 7 white matter, 8 other tissue
+function showHRegions({ P, R, off, zarr, umPerPx, info }) {
+  applyResult([segLayer('hwseg regions (hierarchical): depth bands / white matter', segSource(putSeg(P, R.blocks), off, P.level, zarr), { segmentColors: REGION_COLORS })], null);
   const lab = R.blocks[0].lab, n = lab.length, cnt = new Array(9).fill(0); for (let i = 0; i < n; i++) cnt[lab[i]]++;
-  say(`hierarchical regions at level ${level} (${umPerPx.toFixed(0)} um/px): tissue ${(100 * (n - cnt[0]) / n).toFixed(0)}%, white matter ${(100 * cnt[7] / n).toFixed(0)}%, bands I-VI ${(100 * cnt.slice(1, 7).reduce((a, b) => a + b, 0) / n).toFixed(0)}%`);
-  window.__hwNg.last = { hregions: true, level, fov: [box_[3] - box_[2], box_[1] - box_[0]], counts: cnt };
+  say(`hierarchical regions at level ${P.level} (${umPerPx.toFixed(0)} um/px): tissue ${(100 * (n - cnt[0]) / n).toFixed(0)}%, white matter ${(100 * cnt[7] / n).toFixed(0)}%, bands I-VI ${(100 * cnt.slice(1, 7).reduce((a, b) => a + b, 0) / n).toFixed(0)}%`);
+  window.__hwNg.last = { ...info, hregions: true, fov: [P.box[3] - P.box[2], P.box[1] - P.box[0]], counts: cnt };
 }
-
-async function detect() {
-  const key = $('hw-m').value, ref = isRef(key); if (!engine && !ref) { say('no WebGPU: only the Neurodesk reference models (onnxruntime-web) can run here'); return; } window.__hwNg.runs++;
-  const j = core.state(), fov = await probeFov();
-  const d = j.dimensions || {}, sp0 = { z: d.z && d.z[0], y: d.y && d.y[0], x: d.x && d.x[0] }; if (!sp0.x) throw new Error('state has no x/y/z dimensions');
-  const src = await openSource(imageSource(j)), zarr = src.z, off = src.off, L0 = zarr.levels[0], A = axisIdx(d);
-  const gx0_ = [fov.tl[A.x], fov.br[A.x]].sort((a, b) => a - b), gy0_ = [fov.tl[A.y], fov.br[A.y]].sort((a, b) => a - b), gx = padRange(gx0_), gy = padRange(gy0_), gz = fov.c[A.z];
-  if (!(gx[1] - gx[0] > 1 && gy[1] - gy[0] > 1)) throw new Error(`show the x-y plane (displayDimensions x, y, z and layout xy) [dims ${Object.keys(d)} x ${gx} y ${gy} tl ${fov.tl} br ${fov.br}]`);
-  // level-0 local voxel box of the FOV
-  const lx = [gx[0] - off[2], gx[1] - off[2]], ly = [gy[0] - off[1], gy[1] - off[1]], lz = gz - off[0];
-  const umPerPx = ((gx[1] - gx[0]) * L0.sp[2]) / fov.w;                       // physical size of a screen pixel
-  if ($('hw-m').value === 'regions') return detectRegions(j, fov, zarr, off, d, umPerPx, sp0);
-  if (!ref && $('hw-m').value === 'hier_regions') return detectRegionsHier(j, fov, zarr, off, d, umPerPx);
-  const hierSel = !ref && !!(FAMILIES[key] && FAMILIES[key].hier);
-  if (umPerPx > (ref ? ZOOM_LIMIT.ref : ZOOM_LIMIT.program) && !hierSel) { say(`zoom in first: ${ref ? 'the reference models run at full resolution and need a field of view of about 1-3 mm' : 'cells and vessels need a field of view of a few mm'} (this view is ${umPerPx.toFixed(0)} um/px)`); return; }
-  // reference models: the coarsest pyramid level at which an object of the declared diameter still spans >= 4 voxels in x
-  // (in practice level 0 for 10-16 um nuclei); 2-D models then resample each plane so the object spans the network's training size
-  const family = key, diamUm = ref ? +window.__hwNg.diamUm || (REF[key].kind === 'vessels' ? 8 : 10) : null;
-  const refLevel = ref ? refLevelFor(zarr.levels, diamUm) : 0;
-  const m = ref ? { model: key, level: refLevel } : scaledModel(family, umPerPx, zarr), f = 2 ** m.level, L = zarr.levels[m.level];
-  const box_ = [clamp(Math.floor(ly[0] / f), 0, L.shape[1] - 1), clamp(Math.ceil(ly[1] / f), 1, L.shape[1]), clamp(Math.floor(lx[0] / f), 0, L.shape[2] - 1), clamp(Math.ceil(lx[1] / f), 1, L.shape[2])];
-  // slab [zA,zB) centred on the displayed plane (Neuroglancer voxel k spans [k, k+1): floor, not round) plus margin planes [zA2,zB2) so objects cut by
-  // the slab edge keep their full z extent; a detection belongs to the slab if its centre is inside [zA,zB). VesselBoost sees a 64-plane slab (plan.js).
-  const nzWant = Math.max(1, +$('hw-nz').value || 1), { zl, zA, zB, zA2, zB2 } = zSlab(L, lz, f, nzWant, ref ? REF[key] : null), nz = zB - zA;
-  const cy = (box_[0] + box_[1]) >> 1, cx = (box_[2] + box_[3]) >> 1;
-  const cy0 = Math.max(0, cy - 192), cy1 = Math.min(L.shape[1], cy + 192), cx0 = Math.max(0, cx - 192), cx1 = Math.min(L.shape[2], cx + 192);
-  const hier = !ref && !!FAMILIES[family].hier;                               // hierarchical programs normalise contrast in-model: no exposure program
-  if (!hier) say(`${m.model}: streaming exposure window...`);
-  const rec = engine && !hier ? await recommendExposure(zarr, engine, await getProgram('exposure'), m.level, zl, box_[0], box_[1], box_[2], box_[3]) : null, isVessel = ref ? REF[key].kind === 'vessels' : /^vessels/.test(FAMILIES[family].kind);
-  const rec4 = rec ? { lo: +rec.lo.toFixed(4), hi: +rec.hi.toFixed(4), gamma: +rec.gamma.toFixed(4) } : null;
-  let P;
-  if (ref) {   // the model's own intensity normalization (percentiles) over the displayed plane of the whole field of view, stored in the link
-    say(`${key}: normalization window over the field of view...`);
-    const norm = fovNorm(key, await zarr.crop(m.level, zl, zl + 1, box_[0], box_[1], box_[2], box_[3]));
-    P = { kind: key, model: key, level: m.level, box: box_, zA, zB, zA2, zB2, diamUm, norm, rec: rec4, src: imageSource(j) };
-  } else P = { kind: isVessel ? 'vessels' : 'cells', family, model: m.model, level: m.level, box: box_, zA, zB, zA2, zB2, ...(rec4 ? { rec: rec4 } : {}), src: imageSource(j) };
-  const { blocks, comps, nTiles, nUsed, seconds } = await computeSeg(P), use = { length: nUsed }, tiles = { length: nTiles };
-  if (tiles.length > use.length) say(`field of view needs ${tiles.length} tiles; the ${use.length} nearest the centre were run - zoom in for full coverage`);
-  const sL = L.sp;
-  // voxel (level m.level, local) -> Neuroglancer global voxel (level 0 + translation); the radii are the measured 3-D extents
+// cells (one id per linked object, plus a hidden layer of object centres / extents) and vessels (class labels)
+function showObjects({ P, R, rec, j, d, off, zarr, umPerPx, info, key, ref, M, diamUm }) {
+  const isVessel = ref ? M.kind === 'vessels' : P.kind === 'vessels', f = 2 ** P.level, sL = zarr.levels[P.level].sp, L0 = zarr.levels[0], comps = R.comps;
+  // voxel (run level, local) -> Neuroglancer global voxel (level 0 + translation); the radii are the measured 3-D extents.
   // Annotation space = the viewer's own dimensions in the same order (t, z, y, x): any other space reorders the global
   // dimensions and resets the view. Dimensions we do not segment (t) take the current position and radius 1.
   const keys = Object.keys(d), pos = j.position || [], dimJSON = Object.fromEntries(keys.map((kk) => [kk, d[kk]]));
@@ -417,29 +387,67 @@ async function detect() {
     const rad = { z: Math.max(1, c.rz * sL[0] / L0.sp[0]), y: Math.max(1, c.ry * sL[1] / L0.sp[1]), x: Math.max(1, c.rx * sL[2] / L0.sp[2]) };
     return { type: 'ellipsoid', id: 'd' + i, center: keys.map((kk, q) => (g[kk] !== undefined ? g[kk] : pos[q] || 0)), radii: keys.map((kk) => rad[kk] || 1) }; });
   // the segmentation (voxel labels) is the result; the object centres / extents are an optional, hidden annotation layer
-  const specs = [segLayer((isVessel ? 'hwseg vessel segmentation' : 'hwseg cell segmentation') + (ref ? ` (${key.replace('nd_', '')})` : ''), segSource(putSeg(P, blocks), off, m.level, zarr))];
+  const specs = [segLayer((isVessel ? 'hwseg vessel segmentation' : 'hwseg cell segmentation') + (ref ? ` (${key.replace('nd_', '')})` : ''), segSource(putSeg(P, R.blocks), off, P.level, zarr))];
   if (!isVessel) specs.push({ type: 'annotation', name: LAYER, visible: false, annotationColor: '#ff3cc8', source: { url: 'local://annotations', transform: { outputDimensions: dimJSON } }, annotations: ann });
-  settled.rebase(); applyHwLayers(specs, rec);
-  say(`segmentation: ${isVessel ? 'vessel mask' : ann.length + ' cells'} over ${ref ? zB2 - zA2 : nz} planes (${m.model}, level ${m.level}, ${(umPerPx).toFixed(1)} um/px, ${ref ? `object diameter ${diamUm} um, ${seconds.toFixed(0)} s, ${JSON.stringify(ndInfo().ep)}` : (rec ? `exposure gamma ${rec.gamma.toFixed(2)}` : 'in-model contrast normalisation')})`);
-  const boxG = [[box_[2] * f + off[2], box_[3] * f + off[2]], [box_[0] * f + off[1], box_[1] * f + off[1]]];
-  window.__hwNg.last = { fovG: [gx0_, gy0_], boxG, covers: boxG[0][0] <= gx0_[0] && boxG[0][1] >= gx0_[1] && boxG[1][0] <= gy0_[0] && boxG[1][1] >= gy0_[1], n: ann.length, model: m.model, level: m.level, planes: nz, tiles: use.length, fov: [box_[3] - box_[2], box_[1] - box_[0]], zspan: ann.length ? [Math.min(...comps.map((c) => c.z)), Math.max(...comps.map((c) => c.z))] : null, meanRz: comps.length ? comps.reduce((a_, c) => a_ + c.rz, 0) / comps.length : 0, edgeZ: comps.filter((c) => c.edgeZ).length, ...(ref ? { ref: { key, diamUm, seconds, nTiles, ...ndInfo() } } : {}) };
+  applyResult(specs, rec);
+  if (ref && R.info) refInfo = R.info;                                           // ONNX Runtime version / execution provider, as reported where it ran
+  const nz = P.zB - P.zA, tiles = `${R.nUsed} tile${R.nUsed === 1 ? '' : 's'}${R.cached ? `, ${R.cached} from cache` : ''}`;
+  say(`segmentation: ${isVessel ? 'vessel mask' : ann.length + ' cells'} over ${ref ? P.zB2 - P.zA2 : nz} planes (${P.model}, level ${P.level}, ${umPerPx.toFixed(1)} um/px, ${ref ? `object diameter ${diamUm} um, ${R.seconds.toFixed(0)} s, ${JSON.stringify(refInfo.ep)}` : (rec ? `exposure gamma ${rec.gamma.toFixed(2)}` : 'in-model contrast normalisation')}, ${tiles})`);
+  window.__hwNg.last = { ...info, n: ann.length, model: P.model, planes: nz, fov: [P.box[3] - P.box[2], P.box[1] - P.box[0]],
+    zspan: ann.length ? [Math.min(...comps.map((c) => c.z)), Math.max(...comps.map((c) => c.z))] : null, meanRz: comps.length ? comps.reduce((a_, c) => a_ + c.rz, 0) / comps.length : 0,
+    edgeZ: comps.filter((c) => c.edgeZ).length, ...(ref ? { ref: { key, diamUm, seconds: R.seconds, nTiles: R.nTiles, ...refInfo } } : {}) };
 }
 const $ = (id) => document.getElementById(id);
-let busy = Promise.resolve();
-const run = () => { window.__hwNg.busy = true; busy = busy.then(() => detect()).catch((e) => say('error: ' + e.message)).finally(() => { window.__hwNg.busy = false; }); return busy; };
+// A run from the view goes to the runtime's 'view' lane, which holds one job: a newer run (the button, continuous mode) replaces a
+// queued one and cancels a running one, so stale jobs never queue. Moving the view cancels a run in progress (the tile in flight
+// finishes in the worker and is kept in the tile cache). The returned promise settles when this run ends; it never rejects.
+const MOVED = 'the view moved';
+let viewJobs = 0;
+const run = () => {
+  if (!viewJobs) rebaseView();                                                  // the view this run starts from
+  viewJobs++; window.__hwNg.busy = true;
+  const h = runtime.scheduler.submit((ctx) => detect(ctx), { lane: 'view', label: 'detect ' + $('hw-m').value });
+  return h.promise.then(() => {}, (e) => {
+    if (!isCancelled(e)) say('error: ' + e.message);
+    else if (e.reason === MOVED) say(`view moved: run cancelled${$('hw-auto').checked ? ', detecting after it settles...' : ' (Detect runs it on this view)'}`);
+    else if (!/superseded/.test(e.reason)) say('run cancelled: ' + e.reason);
+  }).finally(() => { if (--viewJobs === 0) window.__hwNg.busy = false; });
+};
 $('hw-run').onclick = run;
-// continuous mode: run once the view has settled (600 ms without a change); writing our own result layers is not a view change
-// (painted labels and outlines, `trace...`, are not view changes either)
-const settled = core.onViewSettled(() => run(), { delayMs: 600, enabled: () => $('hw-auto').checked, ignoreLayer: (n) => isHwLayer(n) || /^trace/.test(n),
-  onChange: () => say('view changed: detecting after it settles...') });
+// view changes: position, zoom, layout and the layer list; writing our own result layers is not one (painted labels and outlines,
+// `trace...`, are not either). A change cancels the run in progress; in continuous mode a run starts once the view has settled
+// (600 ms without a change). The watcher is on while a run from the view is queued or running, or continuous mode is on, and
+// compares the view in the next task, never inside Neuroglancer's change notification: Neuroglancer notifies in the middle of a
+// layer-list restore (our result layers, Python or the tracing module adding a layer), and serializing the state there breaks the
+// restore or resets the position to the centre of the data (the position adopts the transient coordinate space). The core's
+// `enabled` callback runs at every change; returning false keeps the core from reading the state itself.
+const ignoreLayer = (n) => isHwLayer(n) || /^trace/.test(n);
+const SETTLE_MS = 600;
+let viewAt = null, viewCheck = 0, settleTimer = 0;
+const rebaseView = () => { viewAt = viewKey(core.state(), ignoreLayer); };     // the view now is the base (never call in a notification)
+function checkView() {
+  viewCheck = 0;
+  const k = viewKey(core.state(), ignoreLayer);
+  if (k === viewAt) return;
+  viewAt = k;
+  if (viewJobs) runtime.scheduler.cancelLane('view', MOVED);
+  if (!$('hw-auto').checked) return;
+  say('view changed: detecting after it settles...');
+  clearTimeout(settleTimer); settleTimer = setTimeout(() => { if ($('hw-auto').checked) run(); }, SETTLE_MS);
+}
+core.onViewSettled(() => {}, { enabled: () => {
+  if ((viewJobs || $('hw-auto').checked) && !viewCheck) viewCheck = setTimeout(checkView, 0);
+  return false;
+} });
 window.__hwNg.run = run; window.__hwNg.runModel = (key) => { $('hw-m').value = ensureOption(key); return run(); };
 window.__hwNg.regenSeg = async (only = null) => {                            // drop kept results and give segmentation layers a fresh source so Neuroglancer refetches (and we recompute)
   const stamp = Date.now().toString(36); let n = 0;
-  segStore.invalidate(only);
+  segStore.invalidate(only); runtime.cache.clear();                            // and the runtime's kept tiles
   core.setLayers((cur) => { const r = restampSegSources(cur, stamp, only); n = r.n; return r.layers; });
   say(n ? `regenerating ${n} segmentation layer(s) from their parameters...` : 'no segmentation layers in this view'); return n;
 };
 window.__hwNg.probe = probeFov;
+window.__hwNg.runtime = runtime;                                                 // the segmentation runtime (scheduler, tile cache, worker) for the shell and tests
 window.__hwNg.core = core;                                                       // the viewer core (view state, FOV, layers) for the shell and tests
 window.__hwNg.viewState = () => core.state();
 window.__hwNg.volumes = { host: volumeHost, store: segStore,                     // virtual volumes this page serves
@@ -449,4 +457,4 @@ window.__hwNg.setSegAlpha = setSegAlpha; window.__hwNg.getSegAlpha = () => segAl
 window.__hwNg.setDepth = (n) => { $('hw-nz').value = String(n); };
 window.__hwNg.diamUm = 10; window.__hwNg.setDiam = (um) => { window.__hwNg.diamUm = +um || 10; };   // declared object diameter for the reference models
 window.__hwNg.setAuto = (on, key) => { if (key) $('hw-m').value = ensureOption(key); $('hw-auto').checked = !!on; if (on) run(); };
-window.__hwNg.ready = true; say('ready'); started();
+window.__hwNg.ready = true; say(REG_ERROR || 'ready'); started();

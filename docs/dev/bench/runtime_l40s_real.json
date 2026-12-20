@@ -1,0 +1,248 @@
+{
+ "device": {
+  "where": "worker",
+  "gpu": true,
+  "limits": {
+   "maxStorageBufferBindingSize": 4294967292,
+   "maxBufferSize": 4294967296
+  },
+  "adapter": {
+   "vendor": "nvidia",
+   "architecture": "lovelace",
+   "description": "",
+   "isFallbackAdapter": false
+  }
+ },
+ "cases": [
+  {
+   "name": "hier_vessels",
+   "model": "hier_vessels",
+   "backend": "webgpu-hier",
+   "core": 337,
+   "deviceCore": 337,
+   "halo": 32,
+   "tiles": 4,
+   "tile_ms": [
+    3898.2,
+    3941.3,
+    3959.5,
+    3960.6
+   ],
+   "median_tile_ms": 3959.5,
+   "tiles_per_s": 0.253,
+   "last_tile_parts_ms": {
+    "model": 3862,
+    "labels": 35
+   },
+   "z_planes": 13,
+   "z_planes_out": 9,
+   "tile_read": [
+    401,
+    401
+   ],
+   "wall_s": 15.76,
+   "max_main_thread_stall_ms": 0.2
+  },
+  {
+   "name": "hier_cells",
+   "model": "hier_cells",
+   "backend": "webgpu-hier",
+   "core": 350,
+   "deviceCore": 350,
+   "halo": 32,
+   "tiles": 4,
+   "tile_ms": [
+    3852.7,
+    3859.5,
+    3916.9,
+    3962.9
+   ],
+   "median_tile_ms": 3916.9,
+   "tiles_per_s": 0.255,
+   "last_tile_parts_ms": {
+    "model": 3672,
+    "labels": 186
+   },
+   "z_planes": 13,
+   "z_planes_out": 9,
+   "tile_read": [
+    414,
+    414
+   ],
+   "wall_s": 15.6,
+   "max_main_thread_stall_ms": 4.4
+  },
+  {
+   "name": "fable_blobs_v2",
+   "model": "fable_blobs_v2",
+   "backend": "webgpu-program",
+   "core": 448,
+   "deviceCore": 448,
+   "halo": 32,
+   "tiles": 4,
+   "tile_ms": [
+    2552.1,
+    2871.3,
+    2937.7,
+    3115
+   ],
+   "median_tile_ms": 2937.7,
+   "tiles_per_s": 0.34,
+   "last_tile_parts_ms": {
+    "model": 497,
+    "labels": 2614
+   },
+   "z_planes": 13,
+   "z_planes_out": 9,
+   "tile_read": [
+    512,
+    512
+   ],
+   "wall_s": 11.5,
+   "max_main_thread_stall_ms": 12.3
+  },
+  {
+   "name": "fable_vessels_v2",
+   "model": "fable_vessels_v2",
+   "backend": "webgpu-program",
+   "core": 448,
+   "deviceCore": 448,
+   "halo": 32,
+   "tiles": 4,
+   "tile_ms": [
+    484,
+    484.2,
+    484.4,
+    486
+   ],
+   "median_tile_ms": 484.4,
+   "tiles_per_s": 2.064,
+   "last_tile_parts_ms": {
+    "model": 434,
+    "labels": 50
+   },
+   "z_planes": 13,
+   "z_planes_out": 9,
+   "tile_read": [
+    512,
+    512
+   ],
+   "wall_s": 1.94,
+   "max_main_thread_stall_ms": 0.1
+  },
+  {
+   "name": "hier_regions",
+   "model": "hier_regions",
+   "backend": "webgpu-hier",
+   "tiles": 1,
+   "tile_ms": [
+    972.1
+   ],
+   "median_tile_ms": 972.1,
+   "tiles_per_s": 1.029,
+   "z_planes": 1,
+   "z_planes_out": 1,
+   "tile_read": [
+    256,
+    800
+   ],
+   "wall_s": 0.97,
+   "max_main_thread_stall_ms": 0.1
+  },
+  {
+   "name": "regions (composite)",
+   "model": "regions",
+   "backend": "composite",
+   "tiles": 1,
+   "tile_ms": [
+    28.8
+   ],
+   "median_tile_ms": 28.8,
+   "tiles_per_s": 34.722,
+   "z_planes": 1,
+   "z_planes_out": 1,
+   "tile_read": [
+    64,
+    204
+   ],
+   "wall_s": 0.03,
+   "max_main_thread_stall_ms": 0.1
+  },
+  {
+   "name": "nd_cellfinder",
+   "model": "nd_cellfinder",
+   "backend": "classical-js",
+   "core": 192,
+   "deviceCore": 192,
+   "halo": 16,
+   "tiles": 4,
+   "tile_ms": [
+    269.6,
+    270.1,
+    272.3,
+    274.5
+   ],
+   "median_tile_ms": 272.3,
+   "tiles_per_s": 3.672,
+   "z_planes": 21,
+   "z_planes_out": 5,
+   "tile_read": [
+    224,
+    224
+   ],
+   "wall_s": 1.09,
+   "max_main_thread_stall_ms": 1.4
+  }
+ ],
+ "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0.6778.33 Safari/537.36",
+ "stats": {
+  "where": "worker",
+  "scheduler": {
+   "submitted": 0,
+   "started": 0,
+   "done": 0,
+   "failed": 0,
+   "cancelled": 0,
+   "dropped": 0,
+   "running": [],
+   "queued": []
+  },
+  "cache": {
+   "entries": 0,
+   "bytes": 0,
+   "hits": 0,
+   "misses": 44,
+   "evictions": 0
+  },
+  "worker": {
+   "requests": 67,
+   "cancelled": 0,
+   "terminated": 0,
+   "started": 1,
+   "inFlight": 0
+  }
+ },
+ "mode": "hw",
+ "options": {
+  "core": null,
+  "tiles": 2,
+  "cases": null,
+  "data": "real",
+  "ref": false
+ },
+ "date": "2026-12-16T23:26:41.795Z",
+ "hardware": {
+  "gpu": "NVIDIA L40S",
+  "webgpu": {
+   "vendor": "nvidia",
+   "architecture": "lovelace",
+   "fallback": false
+  },
+  "cpu": {
+   "model": "INTEL(R) XEON(R) PLATINUM 8562Y+",
+   "logical_cpus": 128,
+   "available": null
+  },
+  "partition": "mit_normal_gpu"
+ }
+}
