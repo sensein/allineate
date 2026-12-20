@@ -124,15 +124,32 @@ def test_flat_slab_equivolume_equals_equidistant():
     ph = _small("slab", "crown")
     po, pw, sp = _levelsets(ph)
     de, dv = L.depth_equidistant(po, pw), L.depth_equivolume(po, pw, sp)
-    assert _mae(de, ph["depth_equidist"], ph["valid"]) < 0.01
-    assert _mae(dv, ph["depth_equivol"], ph["valid"]) < 0.03
+    assert _mae(de, ph["depth_equidist"], ph["valid"]) < 0.003      # measured 0.0009
+    assert _mae(dv, ph["depth_equivol"], ph["valid"]) < 0.012       # measured 0.0070 (curvature noise at the faces)
 
 
 def test_anisotropic_thin_slab():
     """Bank-like geometry: 16 planes, y voxel 1.41 x the x voxel, in-plane curvature."""
     ph = PH.make_shell("cylinder", "crown", (16, 64, 64), (1.0, 1.4142, 1.0), noise=0.05, seed=2)
     po, pw, sp = _levelsets(ph)
-    assert _mae(L.depth_equivolume(po, pw, sp), ph["depth_equivol"], ph["valid"]) < 0.05
+    assert _mae(L.depth_equivolume(po, pw, sp), ph["depth_equivol"], ph["valid"]) < 0.025   # measured 0.014
+
+
+def test_equivolume_guards_are_counted():
+    """Guard and clip counters cover every scored voxel and stay at zero on a clean phantom."""
+    ph = _small("sphere", "crown", noise=0.05, seed=1)
+    po, pw, sp = _levelsets(ph)
+    st = {}
+    d = L.depth_equivolume(po, pw, sp, stats=st)
+    assert st["gm"] == int(np.isfinite(d).sum())
+    assert st["nonfinite_fallback"] == 0 and st["guard_pial"] == 0 and st["guard_wm"] == 0
+    # degenerate curvature input: V(T) <= 0 on the pial side must fall back, not divide by ~0
+    k = np.full(po.shape, 0.0)
+    big = np.full(po.shape, -10.0)                              # strongly concave pial side: clipped, still finite
+    st2 = {}
+    d2 = L.depth_equivolume(po, pw, sp, curvature=((big, big), (k, k)), stats=st2)
+    ok = np.isfinite(d2)
+    assert ok.sum() == st2["gm"] and d2[ok].min() >= 0 and d2[ok].max() <= 1
 
 
 def test_levelset_fills_missing_planes():

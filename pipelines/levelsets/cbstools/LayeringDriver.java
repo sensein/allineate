@@ -1,6 +1,14 @@
 // Minimal command-line driver for CBS Tools volumetric layering (Waehnert et al. 2014), the Java class behind
 // nighres.laminar.volumetric_layering. It replaces nighres's JCC wrapper, so only a JDK is needed.
 //
+// Attribution and licences. This file is original code of this repository (Apache-2.0, see LICENSE) and contains no
+// CBS Tools source. It calls de.mpg.cbs.core.laminar.LaminarVolumetricLayering from CBS Tools
+// (https://github.com/piloubazin/cbstools-public, commit dd77c75cb89c7c49b0598e6b3099d7214b568e37), Copyright (c)
+// 2016 Max Planck Institute for Human Cognitive and Brain Sciences, authors Miriam Waehnert, Pierre-Louis Bazin and
+// Juliane Dinse, licensed under CC BY-SA 4.0 with the additional permissions in its LICENSE.md. The CBS Tools classes
+// and its lib/ jars (Jama, Apache Commons Math 3) are compiled and loaded at run time from a separate clone; they
+// are not distributed here. The parameters mirror nighres.laminar.volumetric_layering (nighres, Apache-2.0).
+//
 // Usage: java -cp <cbstools classes and jars>:. LayeringDriver nx ny nz rx ry rz inner.f32 outer.f32 out_depth.f32
 //            [layers] [method] [curv_scale]
 // Inputs are raw little-endian float32 signed distances (negative inside), x fastest (Fortran order), as nighres

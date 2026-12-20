@@ -18,7 +18,7 @@ built around MRI contrasts and atlases and do not transfer to light-sheet stains
 |---|---|---|---|---|
 | **LAYNII** `LN2_LAYERS` (Huber et al., NeuroImage 2021; BSD-3-Clause) | a *rim* NIfTI: 1 = outer boundary (CSF side of the pial surface), 2 = inner boundary (white-matter side), 3 = gray matter; voxel sizes from the header | equidistant and equivolume metric (0-1) and layers; optional curvature, thickness, columns | distances run inside the gray matter from the two rims, so the gray matter must be bounded by both. A box cut through the cortex leaves gray matter open at the box faces, and the result there is undefined. Tuned for MRI voxels in mm (0.2-0.8 mm); with micrometer header values its equivolume result moved on the phantoms (0.056 to 0.095 mean error), so the adapter writes voxel sizes in units of the smallest voxel. `LN2_RIMIFY` makes a rim from a segmentation. | `make LN2_LAYERS LN2_RIMIFY` (C++; the whole tool build, JDK download included, took 14 s) |
 | **nighres** (Huntenburg, Steele and Bazin, GigaScience 2018; Apache-2.0) | NIfTI volumes; `probability_to_levelset` (a probability map), `volumetric_layering` (inner and outer level sets), `cruise_cortex_extraction` (white-matter, gray-matter and CSF probabilities plus an initial white-matter mask), `profile_sampling`, MGDM (MP2RAGE or T1/T2 contrasts and an atlas) | level sets, continuous depth, layers, layer surfaces, intensity profiles along depth | Python over Java through JCC; voxel-based distances that assume isotropic voxels; MGDM's priors are MRI atlases; topology correction uses lookup tables in the package | the JCC wrapper was not built: JCC is not on GitHub (Apache's source tree or a PyPI source package only), and the rule here is to clone sources. Instead the CBS Tools classes that `volumetric_layering` calls were compiled with `javac` (a Temurin 17 JDK fetched for the build) and called through a 50-line Java driver (`pipelines/levelsets/cbstools/LayeringDriver.java`) that passes the same arrays and parameters nighres passes |
-| **CBS Tools** (`cbstools-public`; Bazin et al.; CC BY-SA 4.0) | as nighres (the same Java classes: `LaminarVolumetricLayering`, `SurfaceProbabilityToLevelset`, CRUISE, MGDM) | as nighres | volume-preserving layering of Waehnert et al. (NeuroImage 2014), evolving layer surfaces with a curvature model; isotropic voxels assumed | compiled from source with `javac` (seconds); only the layering class is used here |
+| **CBS Tools** (`cbstools-public`; Bazin et al.; CC BY-SA 4.0 with extra permissions, see below) | as nighres (the same Java classes: `LaminarVolumetricLayering`, `SurfaceProbabilityToLevelset`, CRUISE, MGDM) | as nighres | volume-preserving layering of Waehnert et al. (NeuroImage 2014), evolving layer surfaces with a curvature model; isotropic voxels assumed | compiled from source with `javac` (seconds); only the layering class is used here |
 | **cerebellar-cortex** (Priovoulos, Bazin et al., PNAS 2026) | per-dataset scripts over nighres: denoising, MNI coregistration, fuzzy c-means tissue classes, recursive ridge diffusion (thin folia and sulci), competing probability diffusion, topology correction, CRUISE, level set to mesh; post-mortem variants with `stack_intensity_regularisation` for sectioned data | cerebellar surfaces at ultra-high resolution | MRI and post-mortem MRI or blockface contrasts; the ridge filter and the probability diffusion are generic and would apply to light-sheet probability maps | read, not run: the bank has no cerebellum stratum, and its scripts need the full nighres Python layer |
 
 **000108 voxel sizes and stains.** At bank levels 3-6 the held-out views have in-plane voxels of 18-164 um (z) by
@@ -30,6 +30,22 @@ probabilities: tissue against background is stain-agnostic (the U-Net tissue hea
 here (the bank rule: dimmer than the Otsu split of the 300 um-smoothed intensity = white matter) holds for nuclear and
 neuronal stains (YO, NN) and plausibly for lectin (LEC, vessel density), and is inverted for myelin and axon stains
 (MBP, SMI312), where white matter is brighter. Gray/white numbers below use YO, NN and LEC only.
+
+**Licences, as checked in each repository at the pinned commit.** LAYNII: BSD-3-Clause (`LICENSE`; GitHub reports
+BSD-3-Clause). nighres: Apache-2.0 (`LICENSE`; GitHub reports Apache-2.0). CBS Tools (`cbstools-public`): its
+`LICENSE.md` says the software is copyright 2016 Max Planck Institute for Human Cognitive and Brain Sciences and
+licensed under CC BY-SA 4.0, with added permission to use, copy, distribute and modify it provided copyright notices
+are kept and modifications are attributed; GitHub reports no recognized licence (NOASSERTION). It is not Apache-2.0
+(that is nighres, which wraps it). Its `lib/` holds Apache Commons Math 3 (Apache-2.0) and a Jama build (its licence was not checked here). Nothing from these
+projects is committed here: they are cloned and built by `pipelines/levelsets/build_tools.sh`, and the Java driver
+in this repository is original code that calls the CBS Tools class at run time (its header names the project,
+commit and licence).
+
+**Pinned builds** (`build_tools.sh` checks out these commits and fails if it cannot): LAYNII
+`aaef98b9510a8d574a26f9368e2b4a50ddd05928`, cbstools-public `dd77c75cb89c7c49b0598e6b3099d7214b568e37`, nighres
+`4ab885623863a8a92b1ab250b5b0605721c445e4` (only its file list of CBS Tools sources is used); read only:
+cerebellar-cortex `e7c408b00a3b7f2838a00d853215e9204eb30a4a`. JDK: Eclipse Temurin 17.0.21.1+2 (Linux x64), SHA-256
+`0b0ac5eab6db6abaec68c9913bcddb31321e5da411c45073d520d9c125e6f7b4`, verified before unpacking.
 
 ## Method (`hwseg.levelsets`)
 
@@ -53,11 +69,15 @@ white-matter boundary, and is defined only in the gray matter and only when both
    `t - H t^2 + K t^3 / 3`, and the equivolume depth is that volume over the column's (Bok's principle, as in
    Waehnert et al. 2014, here in closed form per voxel rather than by evolving layer surfaces). The same is computed
    from the white-matter side and the two are blended by proximity. Curvatures come from each voxel's own isosurface
-   (implicit-surface formulas of Goldman 2005 on the level set smoothed by 2 voxels, extended past the box by odd
-   reflection), transported along the normal to the boundary (`k0 = k / (1 - k phi)`) and smoothed in the gray
-   matter (2 voxels). The model is exact for concentric spheres and cylinders: on exact signed distances its mean
+   (implicit-surface formulas of Goldman 2005 on the level set smoothed by a Gaussian of 2 smallest voxels, extended
+   past the box by odd reflection), transported along the normal to the boundary (`k0 = k / (1 - k phi)`) and
+   smoothed in the gray matter (2 smallest voxels). Both Gaussian widths are isotropic in micrometers: on the 000108
+   grid, whose y voxel is 1.41 times the others, the y width in voxels is 1/1.41 of the x and z widths. The model is exact for concentric spheres and cylinders: on exact signed distances its mean
    error is below 0.001 (`test_equivolume_exact_on_analytic_distances`), so the errors below come from the level
-   sets and the box, not the formula.
+   sets and the box, not the formula. Guards are counted, not silent: a side whose column volume is not clearly
+   positive falls back to its equidistant fraction, a non-finite blend to `t / T`, and values outside [0, 1] are
+   clipped; the counts are in the records (`equivolume_guards`). Every guard and clip count was zero on every phantom
+   and on all #155 bank views and variants.
 5. **Layers**: 6 equal depth bins. LAYNII gets a rim made from the two level sets (`tools.rim_from_levelsets`); CBS
    Tools gets the two level sets in voxel units. Their depths are flipped to the same convention.
 
@@ -86,8 +106,8 @@ matter are covered by every method). Mean absolute depth error against the true 
 | cylinder, crown | 0.061 (0.092) | **0.014** (0.079) | 0.061 (0.191) | 0.044 (0.150) |
 | cylinder, fundus | 0.080 (0.119) | **0.016** (0.098) | 0.060 (0.183) | 0.042 (0.139) |
 | flat slab (equivolume = equidistant) | **0.001** (0.003) | 0.009 (0.034) | 0.007 (0.015) | 0.016 (0.044) |
-| thin slab, cylinder crown (anisotropic) | 0.061 (0.091) | **0.015** (0.058) | 0.061 (0.143) | 0.089 (0.340) |
-| thin slab, cylinder fundus (anisotropic) | 0.080 (0.119) | **0.016** (0.066) | 0.061 (0.140) | 0.101 (0.337) |
+| thin slab, cylinder crown (anisotropic) | 0.061 (0.091) | **0.015** (0.050) | 0.061 (0.143) | 0.089 (0.340) |
+| thin slab, cylinder fundus (anisotropic) | 0.080 (0.119) | **0.016** (0.054) | 0.061 (0.140) | 0.101 (0.337) |
 
 Six equivolume layers, balanced accuracy / MCC against the true layers (voxels; every layer has thousands of
 positives, so nothing is withheld; chance balanced accuracy 0.17):
@@ -106,18 +126,26 @@ positives, so nothing is withheld; chance balanced accuracy 0.17):
 
 ![Depth error along depth](figures/levelsets/phantom_depth_error.png)
 
-What this says:
+What this says, and what it does not:
 
-- On curved cortex, equidistant depth puts layer boundaries in the wrong place (errors of 0.06-0.15 of the
-  thickness; layer balanced accuracy 0.25-0.65), as expected from Bok's principle. All three equivolume methods
-  correct part of it; the closed-form model here corrects most of it (0.014-0.032) and holds on the anisotropic thin
-  slab, where CBS Tools, which assumes isotropic voxels, does worse than equidistant.
+- **These phantoms are the cases the closed-form model is built for.** Concentric spheres and cylinders are
+  parallel-surface geometries with constant thickness, where the model is exact (error below 0.001 on exact
+  distances). The 0.014-0.032 error therefore measures only how well curvature and level sets are estimated from
+  noisy voxel probabilities inside the box. It says nothing about real cortex, where thickness varies along the
+  ribbon, the two surfaces are not parallel, and folds are not spheres or cylinders; there the model's own error adds
+  to this. Errors are on in-box valid voxels only (gray matter whose true column has both ends inside the box).
+- Within that scope: equidistant depth puts layer boundaries in the wrong place on curved shells (errors of
+  0.06-0.15 of the thickness; layer balanced accuracy 0.25-0.65), as expected from Bok's principle, and every
+  equivolume method corrects part of it; the closed-form model corrects most of it here (0.014-0.032), including on
+  the anisotropic thin slab, where CBS Tools does worse than equidistant.
+- **The comparison is weighted toward the home method.** LAYNII and CBS Tools receive this method's level sets (as
+  a rim, or as level sets in voxel units) rather than their own front ends, on phantoms whose geometry matches this
+  method's model exactly, and CBS Tools assumes isotropic voxels, which the thin slabs violate.
 - The flat slab costs the curvature methods a little (0.009-0.016 against 0.001): curvature noise near the box faces.
   The errors of the closed-form model are largest where columns meet the box faces (95th percentiles of 0.06-0.14);
   more than 8 voxels from the faces the mean falls by 30-50 % (0.005-0.019 on the isotropic phantoms) and the 95th
   percentile to 0.013-0.10.
-- LAYNII and CBS Tools are run with their defaults on inputs made here (rim and level sets from the same
-  probabilities). Their scores are what they give on these inputs, not their best: LAYNII's `-iter_smooth 1000` and
+- LAYNII and CBS Tools are run with their defaults. Their scores are what they give on these inputs, not their best: LAYNII's `-iter_smooth 1000` and
   `-no_smooth` did not help (0.062-0.103 on two of the phantoms), and neither tool was tuned further.
 
 ### #155 benchmark, levels 3-6 (consistency, not accuracy)
@@ -148,7 +176,7 @@ Gray/white and depth on `vol3d` (cortex and white-matter strata of the YO, NN an
 
 | split | both boundaries in the view, by level 3 / 4 / 5 / 6 | gray matter with a depth, by level | centre of cortex views called gray / white / outside | centre of white-matter views called gray / white / outside | median depth difference from the equivolume map: equidistant, CBS Tools, LAYNII |
 |---|---|---|---|---|---|
-| held-out subject | 12 / 18 / 19 / 21 of 20-21 | 0.65 / 0.86 / 0.90 / 1.00 | 8 / 4 / 0 | 2 / 5 / 5 | 0.03-0.07, 0.09-0.11, 0.26-0.52 |
+| held-out subject | 12 / 18 / 19 / 21 of 20-21 | 0.65 / 0.86 / 0.90 / 1.00 | 8 / 4 / 0 | 2 / 5 / 5 | 0.04-0.07, 0.09-0.11, 0.26-0.52 |
 | held-out slab | 14 / 16 / 20 / 21 of 21 | 0.67 / 0.76 / 0.95 / 1.00 | 8 / 4 / 0 | 2 / 7 / 3 | 0.04-0.06, 0.08-0.14, 0.17-0.50 |
 
 Agreement on those 24 views per split (subject / slab): the U-Net `cls` head with the bank stratum 17 / 16, the
@@ -175,12 +203,8 @@ What this suggests (consistency, not accuracy):
   matter gets a depth; at level 6 every view has both. LAYNII returns a value for every gray-matter voxel even when
   a boundary is missing or the gray matter is open at the box faces, and differs most from the other methods at
   levels 3-4 (median 0.43-0.52) and least at level 6 (0.17-0.26). CBS Tools stays within about 0.1 of the
-  equivolume map here, and equidistant within 0.03-0.07, much less than on the curved phantoms, because at these
+  equivolume map here, and equidistant within 0.04-0.07, much less than on the curved phantoms, because at these
   scales and in these boxes most columns are only gently curved.
-
-The record holds `vol3d_gaps` from a second run made after one change (missing voxels interpolated from both sides
-instead of copied from the nearest observed voxel: in-fill on planes rose from 0.25 to 0.30, on chunks from 0.48 to
-0.51); the other cases do not reach that code (no missing voxels) and come from the first run.
 
 ### Figures: depth maps on bank views
 
@@ -197,7 +221,46 @@ The pial level set follows the tissue edge, including sulcal walls. The white-ma
 bright bands inside the gyri of the YO view, which look like white matter (nuclear stains show dense rows of glial
 nuclei there); the bank rule calls the brighter side gray matter. Whether the bands are white matter is for an
 annotator to say; if they are, the rule is inverted for YO at this scale, and the depth maps in these views are
-measured from the wrong inner boundary.
+measured from the wrong inner boundary. The section below points to three of these views.
+
+### YO band: what to look at
+
+The bank rule calls the brighter part of the tissue gray matter (bright = orange, dim = blue in the right panels).
+In these YO views at levels 5-6 that puts the whole bright core of each gyrus, with its thin brighter streaks
+(**A**), in gray matter, and a thin dimmer strip just under the tissue surface (**B**) in white matter. The
+white-matter level set (cyan) therefore wraps the dim strip under the surface, not the bright core, and the depth
+maps run from the surface to that strip. The question for an annotator: is A white matter and B gray matter (rule
+inverted for YO here), or is the rule right? All three views are subject MITU01, sample (slab) 156, stain YO,
+session 20210707h22m03s23, held-out-slab split; the images show plane 8 of the 16-plane box (an x-y plane at fixed
+z), raw intensity on the left.
+
+![YO band, view a](figures/levelsets/yo-band-a-0032-sulci-0-L6.png)
+
+![YO band, view b](figures/levelsets/yo-band-b-0032-cortex-0-L6.png)
+
+![YO band, view c (level 5, same centre as b)](figures/levelsets/yo-band-c-0032-cortex-0-L5.png)
+
+| view | level (voxel z, y, x in um) | box centre, level voxel (z, y, x) | box centre, um (z, y, x) | box centre, level-0 voxel (z, y, x) | strip at the centre |
+|---|---|---|---|---|---|
+| a `0032-sulci-0-L6` | 6 (164.1, 232, 164.1) | 13, 87, 300 | 314174, 20242, 49270 | 122533, 5584, 19216 | 4 (`cd21b86f-6600-4d83-9f75-9dae8276e29e`) |
+| b `0032-cortex-0-L6` | 6 (164.1, 232, 164.1) | 12, 64, 326 | 314010, 6786, 54029 | 122469, 1872, 21072 | 2 (`023e8267-d0a3-47f5-bcd5-5d2a89860002`) |
+| c `0032-cortex-0-L5` | 5 (82.0, 116, 82.0) | 24, 64, 658 | 314010, 6786, 54029 | 122469, 1872, 21072 | 2 (`023e8267-d0a3-47f5-bcd5-5d2a89860002`) |
+
+Micrometers are in the slab's physical frame (the strips' OME-Zarr translations; level-0 voxel 2.564 x 3.625 x
+2.564 um). Box voxel indices are in the level's own grid (box strings in the #155 case table). The axes in the
+figures are millimeters from the box corner; the views span 21 x 30 mm (level 6) and 10.5 x 15 mm (level 5).
+
+Neuroglancer links for the production site (stitched-slab mode, centred on the box centre, z plane at the centre):
+
+- a: [sulci, level 6](https://sensein.group/allineate/index.html#s=%7B%22v%22%3A1%2C%22ui%22%3A%7B%22stain%22%3A%22YO%22%2C%22sub%22%3A%22MITU01%22%2C%22sample%22%3A%22156%22%2C%22session%22%3A%2220210707h22m03s23%22%2C%22mode%22%3A%22slab%22%2C%22strip%22%3A%22cd21b86f-6600-4d83-9f75-9dae8276e29e%22%2C%22seams%22%3Afalse%7D%2C%22ng%22%3A%7B%22position%22%3A%5B19216.0%2C5584.0%2C848.0%5D%2C%22crossSectionScale%22%3A12%7D%7D)
+- b: [cortex, level 6](https://sensein.group/allineate/index.html#s=%7B%22v%22%3A1%2C%22ui%22%3A%7B%22stain%22%3A%22YO%22%2C%22sub%22%3A%22MITU01%22%2C%22sample%22%3A%22156%22%2C%22session%22%3A%2220210707h22m03s23%22%2C%22mode%22%3A%22slab%22%2C%22strip%22%3A%22023e8267-d0a3-47f5-bcd5-5d2a89860002%22%2C%22seams%22%3Afalse%7D%2C%22ng%22%3A%7B%22position%22%3A%5B21072.0%2C1872.0%2C784.0%5D%2C%22crossSectionScale%22%3A12%7D%7D)
+- c: [cortex, level 5 zoom](https://sensein.group/allineate/index.html#s=%7B%22v%22%3A1%2C%22ui%22%3A%7B%22stain%22%3A%22YO%22%2C%22sub%22%3A%22MITU01%22%2C%22sample%22%3A%22156%22%2C%22session%22%3A%2220210707h22m03s23%22%2C%22mode%22%3A%22slab%22%2C%22strip%22%3A%22023e8267-d0a3-47f5-bcd5-5d2a89860002%22%2C%22seams%22%3Afalse%7D%2C%22ng%22%3A%7B%22position%22%3A%5B21072.0%2C1872.0%2C784.0%5D%2C%22crossSectionScale%22%3A6%7D%7D)
+
+They were built from the app's link format (`demo/shell.js` `shareUrl`: `{v: 1, ui, ng}` with only `position` and
+`crossSectionScale` in `ng`, merged over the state the app builds) and were not opened in a browser. In slab mode
+the position is (x, y, z) in level-0 voxels from the slab corner (smallest strip translation: z 312000 um, y 0, x 0).
+If a link opens in the wrong place, switch to strip mode on the strip named above and go to z, y, x = level-0 voxel
+above (strip mode uses the global frame).
 
 ## Browser or ORCD
 
@@ -229,9 +292,9 @@ precomputed level sets as its starting point.
   level set is only as good as that split. A learned white-matter probability (task heads, #17) would replace it.
 - **The box.** Distances are to boundaries inside the volume. Columns that leave through a box face get the wrong
   depth near that face; LAYNII is undefined there.
-- **The phantoms are simple.** Concentric shells and a flat slab with partial-volume probabilities and Gaussian noise;
-  no folding with varying thickness, no light-sheet texture, stripes or gaps. Their equivolume truth is analytic,
-  which is the point, but they do not test the probability maps.
+- **The phantoms are simple** (see the phantom results): concentric shells and a flat slab, where the equivolume model
+  is exact; no folding with varying thickness, no light-sheet texture, stripes or gaps. They test curvature and
+  level-set estimation, not the model on real cortex and not the probability maps.
 - **No topology correction** (nighres `topology_correction`, CRUISE): a level set from noisy probabilities can have
   holes and handles; the curvature term smooths but does not guarantee genus.
 - **Cerebellum** is not covered: no bank stratum, and the cerebellar pipeline was only read.

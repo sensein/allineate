@@ -106,13 +106,14 @@ def wm_probability(v, spacing, p_tissue, smooth_um=S.DEFAULT_CONFIG["gm_wm_smoot
     return np.asarray(p_tissue, np.float64) / (1.0 + np.exp(np.clip((g - t2) / w, -50, 50)))
 
 
-def depth_maps(phi_pial, phi_wm, spacing, external=True):
-    """{method: depth} for the package's methods and, when available, LAYNII and CBS Tools."""
+def depth_maps(phi_pial, phi_wm, spacing, external=True, stats=None):
+    """{method: depth} for the package's methods and, when available, LAYNII and CBS Tools. ``stats``: optional dict
+    that receives the equivolume guard counts (``core.depth_equivolume``)."""
     sp = np.asarray(spacing, np.float64)
     po, crop = _pad_thin(phi_pial)
     pw, _ = _pad_thin(phi_wm)
     out = {"equidistant": L.depth_equidistant(po, pw)[crop],
-           "equivolume": L.depth_equivolume(po, pw, sp, **DEPTH)[crop]}
+           "equivolume": L.depth_equivolume(po, pw, sp, **DEPTH, stats=stats)[crop]}
     both = np.isfinite(po).all() and np.isfinite(pw).all() and L.gray_matter(po, pw).any()
     if external and both:
         if TL.laynii_available():
@@ -131,8 +132,9 @@ def view_pipeline(v, spacing, p_tissue, observed=None, external=False):
     p_wm = wm_probability(fill_missing(np.asarray(vin, np.float64), observed, sp), sp, p_tis_ls)
     phi_wm = tissue_levelset(p_wm, sp, observed)
     phi_wm = L.nest(phi_pial, phi_wm) if np.isfinite(phi_wm).all() and np.isfinite(phi_pial).all() else phi_wm
-    return dict(phi_pial=phi_pial, phi_wm=phi_wm, p_wm=p_wm, p_tissue_ls=p_tis_ls,
-                depth=depth_maps(phi_pial, phi_wm, sp, external))
+    st = {}
+    deps = depth_maps(phi_pial, phi_wm, sp, external, st)
+    return dict(phi_pial=phi_pial, phi_wm=phi_wm, p_wm=p_wm, p_tissue_ls=p_tis_ls, depth=deps, equivolume_guards=st)
 
 
 # ---------------------------------------------------------------------------------------------- phantom accuracy
@@ -151,13 +153,14 @@ def phantom_accuracy(noise=0.05, seed=1, external=True, n_layers=N_LAYERS):
         sd_err = dict(pial=float(np.mean(np.abs(phi_pial - ph["sd_pial"])[np.abs(ph["sd_pial"]) < 2 * sp.min()])),
                       wm=float(np.mean(np.abs(phi_wm - ph["sd_wm"])[np.abs(ph["sd_wm"]) < 2 * sp.min()])))
         t0 = time.time()
-        deps = depth_maps(phi_pial, phi_wm, sp, external)
+        guards = {}
+        deps = depth_maps(phi_pial, phi_wm, sp, external, guards)
         t_d = time.time() - t0
         valid = ph["valid"]
         truth = PH.name(ph)
         rec = dict(phantom=truth, kind=ph["kind"], side=ph["side"], shape=list(ph["shape"]), spacing=list(ph["spacing"]),
                    noise=noise, seed=seed, boundary_abs_err_um=sd_err, seconds_levelset=round(t_ls, 2),
-                   seconds_depth=round(t_d, 2), methods={})
+                   seconds_depth=round(t_d, 2), equivolume_guards=guards, methods={})
         lt = L.layers(ph["depth_equivol"], n_layers)
         for m, d in deps.items():
             ok = valid & np.isfinite(d)
@@ -280,7 +283,8 @@ def bank_run(out_dir, cases=("vol3d", "vol3d_gaps", "stack2d_gaps", "plane2d"), 
                                      ("cortex" if cls[S.TISSUES.index("cortex")] >= cls[S.TISSUES.index("white_matter")]
                                       else "white_matter")),
                            depth_coverage={m: float(np.isfinite(d[gm]).mean()) if gm.any() else 0.0
-                                           for m, d in res["depth"].items()})
+                                           for m, d in res["depth"].items()},
+                           equivolume_guards=res["equivolume_guards"])
                 if gm.any() and "equivolume" in res["depth"]:
                     dv = res["depth"]["equivolume"]
                     rec["depth_diff"] = {m: float(np.nanmean(np.abs(d - dv)[np.isfinite(d) & np.isfinite(dv)]))
@@ -357,4 +361,9 @@ def summarize_views(vs):
             diffs[m].append(d)
     out["depth_mean_abs_diff_vs_equivolume"] = {m: dict(views=len(d), mean=float(np.mean(d)),
                                                         median=float(np.median(d))) for m, d in diffs.items()}
+    tot = defaultdict(int)
+    for x in vs:
+        for k, n in (x.get("equivolume_guards") or {}).items():
+            tot[k] += n
+    out["equivolume_guards"] = dict(tot)
     return out

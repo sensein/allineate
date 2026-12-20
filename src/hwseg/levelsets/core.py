@@ -106,19 +106,26 @@ def probability_to_levelset(p, spacing, threshold=0.5):
     return subvoxel_distance(p, spacing, threshold, inside="above")
 
 
+def _sigma(sigma_vox, sp):
+    """Per-axis Gaussian widths (voxels) for a width of ``sigma_vox`` *smallest* voxels in physical units, so the
+    kernel is isotropic in micrometers on an anisotropic grid."""
+    return tuple(float(sigma_vox) * float(sp.min()) / float(x) for x in sp)
+
+
 def _grad(phi, sp):
     return np.gradient(phi, *sp, edge_order=1)
 
 
 def curvatures(phi, spacing, sigma_vox=1.0):
     """(H, K): mean and Gaussian curvature (1/um) of the isosurfaces of ``phi`` (implicit-surface formulas of
-    Goldman 2005, on ``phi`` smoothed by a Gaussian of ``sigma_vox`` voxels, after extending it past the box by odd
-    reflection, which continues a distance map linearly instead of folding it). H > 0 where the inside is convex
+    Goldman 2005, on ``phi`` smoothed by a Gaussian of ``sigma_vox`` smallest voxels, isotropic in micrometers
+    (``_sigma``), after extending it past the box by odd reflection, which continues a distance map linearly instead of folding it). H > 0 where the inside is convex
     (a sphere of radius r: H = 1/r, K = 1/r^2)."""
     sp = _sp(spacing, phi.ndim)
-    w = int(np.ceil(3 * (sigma_vox or 0))) + 2                 # odd reflection extends a distance map linearly
+    sig = _sigma(sigma_vox or 0.0, sp)
+    w = int(np.ceil(3 * max(sig))) + 2                         # odd reflection extends a distance map linearly
     f = np.pad(np.asarray(phi, np.float64), w, mode="reflect", reflect_type="odd")
-    f = ndi.gaussian_filter(f, sigma_vox) if sigma_vox else f
+    f = ndi.gaussian_filter(f, sig) if sigma_vox else f
     g = _grad(f, sp)
     Hs = [[None] * 3 for _ in range(3)]
     for i in range(3):
@@ -197,18 +204,20 @@ def depth_equidistant(phi_pial, phi_wm):
     return out
 
 
-def _smooth_in(values, mask, sigma_vox):
-    """Normalized Gaussian smoothing of ``values`` inside ``mask`` (values outside are ignored)."""
+def _smooth_in(values, mask, sigma_vox, sp):
+    """Normalized Gaussian smoothing of ``values`` inside ``mask`` (values outside are ignored); width in smallest
+    voxels, isotropic in micrometers."""
     m = mask.astype(np.float64)
-    den = ndi.gaussian_filter(m, sigma_vox)
-    return [ndi.gaussian_filter(np.where(mask, v, 0.0), sigma_vox) / np.maximum(den, EPS) for v in values]
+    sig = _sigma(sigma_vox, sp)
+    den = ndi.gaussian_filter(m, sig)
+    return [ndi.gaussian_filter(np.where(mask, v, 0.0), sig) / np.maximum(den, EPS) for v in values]
 
 
 def surface_curvatures(phi, spacing, mask, sigma_vox=1.0, smooth_vox=2.0):
     """Principal curvatures (k1, k2) of the zero surface of ``phi`` at the foot of each voxel's normal, for voxels in
     ``mask``. Each voxel's own isosurface curvatures are transported along the normal to the zero level
     (``k_0 = k / (1 - k phi)``; a sphere of radius R gives 1/R at every voxel) and then smoothed inside ``mask``
-    (normalized Gaussian of ``smooth_vox`` voxels), which averages out the staircase noise of a voxel distance map."""
+    (normalized Gaussian of ``smooth_vox`` smallest voxels, isotropic in micrometers), which averages out the staircase noise of a voxel distance map."""
     sp = _sp(spacing, np.ndim(phi))
     f = np.where(np.isfinite(phi), phi, np.sign(phi) * 1e6)
     H, K = curvatures(f, sp, sigma_vox)
@@ -219,7 +228,7 @@ def surface_curvatures(phi, spacing, mask, sigma_vox=1.0, smooth_vox=2.0):
         k0 = np.where(np.abs(den) > 0.1, k / np.where(np.abs(den) > 0.1, den, 1.0), np.sign(k) * 10.0 / float(sp.min()))
         out.append(k0)
     if smooth_vox:
-        out = _smooth_in(out, mask, smooth_vox)
+        out = _smooth_in(out, mask, smooth_vox, sp)
     return out
 
 
@@ -236,7 +245,7 @@ def _clip_principal(H, K, T, side):
     return 0.5 * (k1 + k2), k1 * k2
 
 
-def depth_equivolume(phi_pial, phi_wm, spacing, sigma_vox=2.0, smooth_vox=2.0, curvature=None):
+def depth_equivolume(phi_pial, phi_wm, spacing, sigma_vox=2.0, smooth_vox=2.0, curvature=None, stats=None):
     """Equivolume depth in [0, 1] (0 pial, 1 white matter) in the gray matter, NaN elsewhere.
 
     Per voxel: t = distance to the pial boundary, s = distance to the white-matter boundary, T = t + s. With the pial
@@ -244,7 +253,12 @@ def depth_equivolume(phi_pial, phi_wm, spacing, sigma_vox=2.0, smooth_vox=2.0, c
     ``V_o(t) / V_o(T)``, ``V_o(x) = x - H_o x^2 + K_o x^3 / 3``; from the white-matter side, ``1 - V_i(s) / V_i(T)``,
     ``V_i(x) = x + H_i x^2 + K_i x^3 / 3``. The two are blended with weights ``s/T`` and ``t/T`` (the nearer surface's
     estimate counts more). Curvatures come from ``surface_curvatures`` (each voxel's isosurface curvature transported
-    to the boundary, smoothed in the gray matter); ``curvature``: optional precomputed ((k1_o, k2_o), (k1_i, k2_i))."""
+    to the boundary, smoothed in the gray matter); ``curvature``: optional precomputed ((k1_o, k2_o), (k1_i, k2_i)).
+
+    Guards, counted in ``stats`` (a dict, filled when given): a side whose column volume ``V(T)`` is not clearly
+    positive (``<= 1e-3 T``) falls back to that side's equidistant fraction (``guard_pial``, ``guard_wm``); a blended
+    value that is still not finite falls back to ``t / T`` (``nonfinite_fallback``); values outside [0, 1] are
+    clipped (``clipped_low``, ``clipped_high``). ``gm`` is the number of voxels scored."""
     sp = _sp(spacing, np.ndim(phi_pial))
     po, pi = np.asarray(phi_pial, np.float64), np.asarray(phi_wm, np.float64)
     gm = gray_matter(po, pi) & np.isfinite(po) & np.isfinite(pi)
@@ -269,12 +283,19 @@ def depth_equivolume(phi_pial, phi_wm, spacing, sigma_vox=2.0, smooth_vox=2.0, c
     def vi(x):
         return x + hi * x ** 2 + ki * x ** 3 / 3.0
 
+    vot, vit = vo(T), vi(T)
+    ok_o, ok_i = np.isfinite(vot) & (vot > 1e-3 * T), np.isfinite(vit) & (vit > 1e-3 * T)
     with np.errstate(invalid="ignore", divide="ignore"):
-        ao = vo(t) / vo(T)
-        ai = 1.0 - vi(s) / vi(T)
+        ao = np.where(ok_o, vo(t) / np.where(ok_o, vot, 1.0), t / T)
+        ai = np.where(ok_i, 1.0 - vi(s) / np.where(ok_i, vit, 1.0), t / T)
     w = s / T                                                  # weight of the pial-side estimate
     a = w * ao + (1 - w) * ai
-    a = np.where(np.isfinite(a), a, t / T)
+    bad = ~np.isfinite(a)
+    a = np.where(bad, t / T, a)
+    if stats is not None:
+        stats.update(gm=int(gm.sum()), guard_pial=int((~ok_o).sum()), guard_wm=int((~ok_i).sum()),
+                     nonfinite_fallback=int(bad.sum()), clipped_low=int((a < 0).sum()),
+                     clipped_high=int((a > 1).sum()))
     out[gm] = np.clip(a, 0, 1)
     return out
 

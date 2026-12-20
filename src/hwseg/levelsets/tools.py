@@ -2,7 +2,8 @@
 
 Both are built from source (``pipelines/levelsets/build_tools.sh``); nothing here installs them. Paths come from the
 environment: ``LAYNII_DIR`` (directory with the ``LN2_LAYERS`` binary) and ``CBSTOOLS_CP`` (Java class path with the
-compiled CBS Tools classes, its ``lib/*.jar`` and the ``LayeringDriver`` class), plus ``JAVA`` (default ``java``).
+compiled CBS Tools classes, its ``lib/*.jar`` and the ``LayeringDriver`` class), plus ``JAVA`` (default ``java``)
+and ``CBSTOOLS_XMX`` (the Java heap limit, default ``4g``).
 
 - LAYNII takes a *rim* NIfTI: 1 = outer boundary (CSF side of the pial surface), 2 = inner boundary (white-matter
   side), 3 = gray matter. Its metric is 0 at the inner boundary and 1 at the outer one; it is flipped here to the
@@ -142,7 +143,8 @@ def cbstools_layering(phi_pial, phi_wm, spacing, n_layers=6, method="volume-pres
         inner.tofile(fi)                                      # C order of (z, y, x) = x fastest, as nighres passes
         outer.tofile(fo)
         nz, ny, nx = inner.shape
-        cmd = [os.environ.get("JAVA", "java"), "-Xmx4g", "-cp", os.environ["CBSTOOLS_CP"], "LayeringDriver",
+        xmx = os.environ.get("CBSTOOLS_XMX", "4g")
+        cmd = [os.environ.get("JAVA", "java"), f"-Xmx{xmx}", "-cp", os.environ["CBSTOOLS_CP"], "LayeringDriver",
                str(nx), str(ny), str(nz), *(f"{v / h:.6g}" for v in (sp[2], sp[1], sp[0])), fi, fo, fd,
                str(int(n_layers)), method, str(int(curv_scale))]
         subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
