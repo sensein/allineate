@@ -682,6 +682,8 @@ export function polygonArea(pts: readonly (readonly [number, number])[]): number
 /**
  * Ramer-Douglas-Peucker on a closed outline: split at the first vertex and the vertex farthest from it, simplify both halves as
  * open paths (simplifyOpen) and join them. The first vertex is kept; the result has at least 3 vertices when the input had.
+ * `tol` is in the units of the points: for shapes, the shape's own label-voxel grid on its plane, not micrometres, so on an
+ * anisotropic plane (x-z, y-z) the same tolerance spans different physical distances along the two axes.
  */
 export function simplifyClosed(points: readonly (readonly [number, number])[], tol: number): V2[] {
   const p = points.map(([a, b]) => [a, b] as V2);

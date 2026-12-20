@@ -87,7 +87,7 @@
       <label class="check"><input type="checkbox" id="trace-on"> Trace mode (draw on a panel)</label>
       <label for="trace-tool">Tool</label><select id="trace-tool"><option value="freehand" selected>freehand region (drag)</option><option value="polygon">polygon (click vertices)</option><option value="line">line (drag, or click vertices)</option><option value="edit">edit shapes (select, drag vertices)</option></select>
       <div id="trace-edit" hidden>
-        <p class="note">Edit: click a shape on its plane to select it. Drag a vertex to move it; press on an edge to add a vertex; double-click a vertex (or press Delete) to remove it; drag inside a closed shape, or Shift-drag, to move it; Esc deselects. Each edit is one undo step.</p>
+        <p class="note">Edit: click a shape on its plane to select it. Drag a vertex to move it; press on an edge to add a vertex; double-click a vertex (or choose it and press Delete) to remove it; Shift+Delete deletes the whole shape; drag inside a closed shape, or Shift-drag, to move it; Esc deselects. Each edit is one undo step.</p>
         <button id="trace-del-vertex">Delete vertex</button> <button id="trace-del-shape">Delete shape</button> <button id="trace-toggle-closed" title="Convert between a closed shape and an open line">Open / close</button>
         <button id="trace-simplify-shape" title="Douglas-Peucker simplification of the selected shape">Simplify</button> <label for="trace-edit-tol" style="display:inline">tolerance</label> <select id="trace-edit-tol"><option value="0.5">half a voxel</option><option value="1" selected>1 voxel</option><option value="2">2 voxels</option><option value="4">4 voxels</option></select>
         <p class="note" id="trace-selection"></p>

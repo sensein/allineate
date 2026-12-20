@@ -11,7 +11,8 @@
 //   4. a page of another site framing the shell, with no service worker (only the <meta> policy, no frame-ancestors), gets
 //      the warning, and code from a link does not run: not offered for approval, and refused when approved anyway;
 //   5. a link carrying Python code asks before running when opened in its own tab, and when framed by another site it
-//      does not run (the frame is refused by frame-ancestors, or the frame check refuses the code).
+//      does not run (the frame is refused by frame-ancestors, or the frame check refuses the code);
+//   6. markup that a link puts in the view state (shaderControls) is shown in the sidebar as text, never as elements.
 // Env: SITE (assembled tree), PORT, SHOT_DIR
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
@@ -223,4 +224,26 @@ const refusedFrame = log4.console.some((t) => /frame-ancestors/.test(t)), refuse
 check('the link framed by another site: its Python code does not run', log4.dialogs.length === 0 && !(ng4 && ng4.runs) && (refusedFrame || refusedCode || !ng4),
   `dialogs ${log4.dialogs.length}; Neuroglancer frame ${refusedFrame ? "refused by frame-ancestors 'self'" : ng4 ? JSON.stringify(ng4) : 'absent'}; shell: ${pyout4.slice(0, 120)}`);
 await p4.screenshot({ path: path.join(OUT, 'csp_framed_link.png') });
+
+// ---- 6. view-state values a link sets are shown as text: markup in the image layer's shaderControls (the sidebar's info rows)
+{
+  const st = JSON.parse(decodeURIComponent(new URL(link).hash.slice(3))), MARK = '<img src=x data-hostile=1><b>bold</b>';
+  const im = (st.ng.layers || []).find((l) => l.type === 'image');
+  if (im) im.shaderControls = { ...(im.shaderControls || {}), lo: MARK, hi: MARK, gamma: MARK };
+  delete st.ng.hwsegPython; delete st.py;
+  const hostile = A + 'index.html#s=' + encodeURIComponent(JSON.stringify(st));
+  const ctx5 = await browser.newContext({ viewport: { width: 1500, height: 900 } }), p5 = await ctx5.newPage(); watchPage(p5);
+  await p5.goto(hostile); const ok5 = await hookReady(p5);
+  await p5.waitForFunction(() => /Window/.test(document.getElementById('info').textContent), null, { timeout: 20000 }).catch(() => {});
+  const info = await p5.evaluate(() => { const el = document.getElementById('info'); return { text: el.textContent, elems: [...el.querySelectorAll('*')].map((e) => e.tagName.toLowerCase()) }; });
+  const shown = /Window/.test(info.text);
+  check('a link with markup in shaderControls: the info rows show it as text (no element made from it)', ok5 && !!im && info.elems.every((t) => t === 'dt' || t === 'dd') && (!shown || info.text.includes(MARK)),
+    `${shown ? 'shown as text' : 'not shown (the viewer dropped the values)'}; elements ${[...new Set(info.elems)].join(',')}`);
+  // the viewer drops non-numbers today; a view state that keeps them (another viewer version) must still give text only
+  const ng5 = p5.frames().find((f) => f.url().startsWith(A + 'ng/index.html'));
+  if (ng5) await ng5.evaluate((m) => { const vs = window.__hwNg.viewState; window.__hwNg.viewState = () => { const j = vs(), l = (j.layers || []).find((x) => x.type === 'image'); if (l) l.shaderControls = { ...(l.shaderControls || {}), lo: m, hi: m, gamma: m }; return j; }; }, MARK);
+  const forced = await p5.evaluate(() => { window.__shell.refreshInfo(); const el = document.getElementById('info'); return { text: el.textContent, elems: [...el.querySelectorAll('*')].map((e) => e.tagName.toLowerCase()) }; });
+  check('a view state with markup in shaderControls: the info rows show it as text', !!ng5 && forced.text.includes(MARK) && forced.elems.every((t) => t === 'dt' || t === 'dd'), forced.text.slice(0, 200));
+  await ctx5.close();
+}
 await done();

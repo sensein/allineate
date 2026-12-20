@@ -252,9 +252,10 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   window.addEventListener('keydown', (ev) => {
     if (sel && opt.on && opt.tool === 'edit' && !typing(ev) && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
       if (ev.key === 'Escape') { stop(ev); select(null); note('trace: nothing selected'); return; }
-      if (ev.key === 'Delete' || ev.key === 'Backspace') {
+      if (ev.key === 'Delete' || ev.key === 'Backspace') {                       // a chosen vertex; the whole shape only with Shift (or the button)
         stop(ev); const id = sel.id, v = sel.vertex;
-        editShape(id, v === null ? { op: 'remove' } : { op: 'delete', i: v }).catch((e) => note('trace: ' + (e.message || e)));
+        if (!ev.shiftKey && v === null) { note('trace: no vertex chosen; Shift+Delete (or the Delete shape button) deletes the whole shape'); return; }
+        editShape(id, ev.shiftKey ? { op: 'remove' } : { op: 'delete', i: v }).catch((e) => note('trace: ' + (e.message || e)));
         return;
       }
     }
