@@ -1,0 +1,298 @@
+"""Pinned CI inputs (security review #26, docs/security/REVIEW.md L4 / L5; F10 = #75).
+
+- Every `uses:` names a full 40-character commit SHA and carries its version as a comment (`@<sha> # v1.2.3`), so a
+  moved tag cannot change what runs; Dependabot updates both.
+- CI installs Python from uv.lock (`uv sync --locked`), with uv itself checked by SHA-256.
+- Neuroglancer is pinned by a full commit SHA, defined once (scripts/build_neuroglancer.sh). The script checks the pin
+  out over whatever an earlier run left (`checkout --force`, `git clean`), refuses short SHAs and names, verifies
+  `git rev-parse HEAD` and a clean tree, applies the patches, and runs `npm ci --ignore-scripts`. The build cache key
+  covers the pinned commit, Neuroglancer's package-lock.json, the build script and the patches. Where the cache is
+  restored and saved (pull request runs only restore it) is tested in test_ci_workflows.py.
+The script tests run a copy of it, with stand-in patches and checks, against a local stand-in for the upstream
+repository (NG_REMOTE), with a stand-in `npm` and `node` that log what they are asked to do."""
+import os
+import pathlib
+import re
+import shutil
+import stat
+import subprocess
+
+import pytest
+import yaml
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+WORKFLOWS = sorted((ROOT / ".github/workflows").glob("*.yml"))
+SCRIPT = ROOT / "scripts/build_neuroglancer.sh"
+SHA = re.compile(r"[0-9a-f]{40}")
+USES_LINE = re.compile(r"^\s*(?:-\s+)?uses:\s*(?P<ref>[^\s#]+)\s*(?:#\s*(?P<comment>.*))?$")
+PIN_LINE = re.compile(r'^NG_COMMIT="\$\{NG_COMMIT:-(?P<sha>[0-9a-f]+)\}"$', re.MULTILINE)
+NG_CACHE_KEY = ("ng-dist-build-job-${{ steps.ngsrc.outputs.commit }}-${{ hashFiles('build/ng-src/package-lock.json', "
+                "'scripts/build_neuroglancer.sh', 'scripts/neuroglancer/**') }}")
+needs_git_bash = pytest.mark.skipif(not (shutil.which("git") and shutil.which("bash")), reason="needs git and bash")
+
+
+def _uses_lines():
+    for path in WORKFLOWS:
+        for n, line in enumerate(path.read_text().splitlines(), 1):
+            m = USES_LINE.match(line)
+            if m:
+                yield f"{path.name}:{n}", m
+
+
+def _uses_in_yaml(path):
+    for job in yaml.safe_load(path.read_text())["jobs"].values():
+        for step in job.get("steps", []):
+            if "uses" in step:
+                yield step["uses"]
+
+
+def test_every_action_is_pinned_to_a_full_sha_with_its_version():
+    found, bad = [], []
+    for where, m in _uses_lines():
+        ref = m["ref"].partition("@")[2]
+        found.append(m["ref"])
+        if not SHA.fullmatch(ref):
+            bad.append(f"{where}: {m['ref']} is not pinned to a 40-character commit SHA")
+        elif not re.fullmatch(r"v\d+(\.\d+){0,2}", (m["comment"] or "").strip()):
+            bad.append(f"{where}: {m['ref']} needs its version as a comment, e.g. '# v1.2.3'")
+    assert not bad, "\n".join(bad)
+    # the line scan saw every `uses:` that YAML sees (no flow-style step slipped past it)
+    assert sorted(found) == sorted(u for p in WORKFLOWS for u in _uses_in_yaml(p)), found
+    assert len(found) >= 10
+
+
+def test_one_sha_per_action_version():
+    seen = {}
+    for where, m in _uses_lines():
+        action, _, sha = m["ref"].partition("@")
+        key = (action.split("/")[0] + "/" + action.split("/")[1], m["comment"].strip())   # actions/cache/save is actions/cache
+        assert seen.setdefault(key, sha) == sha, f"{where}: {action} {key[1]} pinned to two SHAs: {seen[key]} and {sha}"
+
+
+def test_python_is_installed_from_the_lock_file():
+    jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+    steps = jobs["python"]["steps"]
+    runs = "\n".join(str(s.get("run", "")) for s in steps)
+    sync = re.search(r"^uv sync --locked\b.*$", runs, re.MULTILINE)
+    assert sync, runs
+    assert "pip install" not in runs, "every Python package comes from uv.lock"
+    uv = [s for s in steps if str(s.get("uses", "")).startswith("astral-sh/setup-uv@")]
+    assert len(uv) == 1 and uv[0]["with"]["require-checksums"] is True, uv
+    assert re.fullmatch(r"\d+\.\d+\.\d+", uv[0]["with"]["version"]), "pin the uv version"
+    lock = (ROOT / "uv.lock").read_text()
+    # the lock covers the CPU torch CI used to install by hand, from the PyTorch CPU index, for Linux x86_64 / CPython 3.12
+    assert re.search(r'name = "torch"\nversion = "[\d.]+\+cpu"\nsource = \{ registry = "https://download.pytorch.org/whl/cpu" \}', lock)
+    assert re.search(r"torch-[\d.]+%2Bcpu-cp312-cp312-manylinux_2_28_x86_64\.whl", lock)
+    # every runtime dependency of pyproject.toml is in the lock (uv sync --locked also fails in CI if it is stale)
+    pyproject = (ROOT / "pyproject.toml").read_text()
+    deps = re.search(r"^dependencies = \[(.*?)\]$", pyproject, re.MULTILINE | re.DOTALL)[1]
+    for name in re.findall(r'"([A-Za-z0-9_.-]+)', deps):
+        assert f'name = "{name.lower()}"' in lock, f"{name} is missing from uv.lock: run uv lock"
+    # the ONNX export parity test (#12) gets its packages from the lock too, and fails instead of skipping without them
+    assert "--group onnx" in sync[0], sync[0]
+    group = re.search(r"^onnx = \[(.*?)\]$", pyproject, re.MULTILINE)[1]
+    for name, version in re.findall(r'"([a-z]+)==([\d.]+)"', group):
+        assert f'name = "{name}"\nversion = "{version}"\n' in lock, f"{name} {version} is missing from uv.lock: run uv lock"
+    assert {"onnx", "onnxruntime", "onnxscript"} <= {n for n, _ in re.findall(r'"([a-z]+)==([\d.]+)"', group)}, group
+    pytest_env = [s.get("env") or {} for s in steps if "pytest" in str(s.get("run", ""))]
+    assert pytest_env and pytest_env[0].get("HWSEG_REQUIRE_ONNX") == "1", pytest_env
+
+
+def test_neuroglancer_commit_is_a_full_sha_defined_once():
+    pins = PIN_LINE.findall(SCRIPT.read_text())
+    assert len(pins) == 1 and SHA.fullmatch(pins[0]), pins
+    short = pins[0][:7]
+    others = [p for p in [*WORKFLOWS, *sorted((ROOT / "scripts").rglob("*")), *sorted((ROOT / "docs/dev").glob("*.md"))]
+              if p.is_file() and p != SCRIPT and short in p.read_text(errors="ignore")]
+    assert not others, f"the Neuroglancer pin is repeated outside {SCRIPT.name}: {others}"
+    for path in WORKFLOWS:
+        text = path.read_text()
+        assert not re.search(r"\bNG_COMMIT\s*[:=]", text), f"{path.name} sets NG_COMMIT; the script holds the pin"
+
+
+def test_neuroglancer_cache_key_covers_the_pinned_commit_and_the_lock_file():
+    jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+    keys = []
+    for job_id, job in jobs.items():
+        steps = job.get("steps", [])
+        for i, s in enumerate(steps):
+            action = str(s.get("uses", "")).split("@")[0]
+            if re.fullmatch(r"actions/cache(/restore|/save)?", action) and "ng-dist" in str(s["with"]["path"]):
+                keys.append(s["with"]["key"])
+                assert s["with"]["key"] == NG_CACHE_KEY, f"{job_id}: {s['with']['key']}"
+                fetch = [t for t in steps[:i] if t.get("id") == "ngsrc"]
+                assert fetch and fetch[0]["run"] == "bash scripts/build_neuroglancer.sh --fetch-only", f"{job_id}: {fetch}"
+                assert "if" not in fetch[0], "the fetch runs on main too: the save step needs the key"
+    assert len(keys) == 2, keys   # the build job's restore and save
+
+
+# --- scripts/build_neuroglancer.sh against a local stand-in for github.com/google/neuroglancer -------------------------
+
+
+def _git(*args, cwd=None):
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    ident = ["-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "init.defaultBranch=main"]
+    return subprocess.run(["git", *ident, *args], cwd=cwd, env=env, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def _patch(path, old, new):
+    return f"stand-in patch\n\ndiff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n-{old}\n+{new}\n"
+
+
+@pytest.fixture
+def upstream(tmp_path):
+    """A bare repository with two commits (A, B) and a tag, served over file:// like GitHub serves SHAs."""
+    work = tmp_path / "upstream-work"
+    (work / "src").mkdir(parents=True)
+    _git("init", "-q", cwd=work)
+    shas = []
+    for name in ("A", "B"):
+        (work / "package-lock.json").write_text(f'{{"commit": "{name}"}}\n')
+        (work / "package.json").write_text('{"name": "stand-in"}\n')
+        (work / ".gitignore").write_text("node_modules/\n")
+        (work / "src/annotation.ts").write_text("annotation\n")
+        (work / "src/eval.ts").write_text("eval\n")
+        _git("add", "-A", cwd=work)
+        _git("commit", "-q", "-m", name, cwd=work)
+        shas.append(_git("rev-parse", "HEAD", cwd=work))
+    _git("tag", "v1", shas[0], cwd=work)
+    bare = tmp_path / "upstream.git"
+    _git("clone", "-q", "--bare", str(work), str(bare))
+    _git("config", "uploadpack.allowReachableSHA1InWant", "true", cwd=bare)
+    return {"url": bare.as_uri(), "A": shas[0], "B": shas[1]}
+
+
+@pytest.fixture
+def root(tmp_path):
+    """A copy of the script in a stand-in repository root, with stand-in patches and checks (run by the stand-in node)."""
+    root = tmp_path / "root"
+    (root / "scripts/neuroglancer").mkdir(parents=True)
+    shutil.copy(SCRIPT, root / "scripts/build_neuroglancer.sh")
+    patches = root / "scripts/neuroglancer"
+    (patches / "annotation-to-json.patch").write_text(_patch("src/annotation.ts", "annotation", "annotation patched"))
+    (patches / "no-eval.patch").write_text(_patch("src/eval.ts", "eval", "eval patched"))
+    (patches / "numcodecs-no-eval.patch").write_text(_patch("node_modules/numcodecs/blosc.js", "blosc", "blosc patched"))
+    (patches / "no_eval_test.mjs").write_text("")
+    (root / "scripts/check_ng_eval.mjs").write_text("")
+    return root
+
+
+def _run(tmp_path, upstream, root, pin, *args):
+    """Run the script with a stand-in npm and node. Each call is logged with the state of the files it would read."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir(exist_ok=True)
+    log, src = tmp_path / "calls", tmp_path / "ng-src"
+    state = f'annotation=$(cat "{src}/src/annotation.ts") eval=$(cat "{src}/src/eval.ts")'
+    state += f' blosc=$(cat "{src}/node_modules/numcodecs/blosc.js" 2>/dev/null)'
+    npm = bindir / "npm"   # npm ci starts from an empty node_modules, as the real one does
+    npm.write_text(f'#!/bin/bash\nif [ "$1" = ci ]; then rm -rf node_modules; mkdir -p node_modules/numcodecs; '
+                   f'echo blosc > node_modules/numcodecs/blosc.js; fi\nprintf "%s\\n" "npm $* | {state}" >> "{log}"\n')
+    node = bindir / "node"
+    node.write_text(f'#!/bin/bash\nprintf "%s\\n" "node $* | {state}" >> "{log}"\n')
+    for f in (npm, node):
+        f.chmod(f.stat().st_mode | stat.S_IEXEC)
+    out = tmp_path / "github-output"
+    env = {**os.environ, "PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}", "NG_COMMIT": pin, "NG_REMOTE": upstream["url"],
+           "NG_SRC": str(src), "NG_DIST": str(tmp_path / "ng-dist"), "GITHUB_OUTPUT": str(out),
+           "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    r = subprocess.run(["bash", str(root / "scripts/build_neuroglancer.sh"), *args], check=False, env=env,
+                       capture_output=True, text=True, timeout=120)
+    calls = log.read_text() if log.exists() else ""
+    if log.exists():
+        log.unlink()
+    if out.exists():
+        out_text = out.read_text()
+        out.unlink()
+    else:
+        out_text = ""
+    return r, calls, out_text
+
+
+@needs_git_bash
+def test_build_script_fetches_and_verifies_the_pinned_commit(tmp_path, upstream, root):
+    r, calls, out = _run(tmp_path, upstream, root, upstream["A"], "--fetch-only")
+    assert r.returncode == 0, r.stderr
+    assert _git("rev-parse", "HEAD", cwd=tmp_path / "ng-src") == upstream["A"]
+    assert out == f"commit={upstream['A']}\n"
+    assert calls == "", "--fetch-only installs and builds nothing"
+    assert (tmp_path / "ng-src/src/eval.ts").read_text() == "eval\n", "--fetch-only patches nothing"
+
+
+@needs_git_bash
+def test_build_script_patches_installs_without_install_scripts_tests_builds_and_checks_in_order(tmp_path, upstream, root):
+    r, calls, out = _run(tmp_path, upstream, root, upstream["B"])
+    assert r.returncode == 0, r.stderr
+    src, dist, nm = tmp_path / "ng-src", tmp_path / "ng-dist", root / "scripts/neuroglancer"
+    patched = "annotation=annotation patched eval=eval patched"
+    assert calls.splitlines() == [
+        # the source patches before the install; the numcodecs patch after it, before the equivalence test
+        f"npm ci --ignore-scripts --no-audit --no-fund --loglevel=error | {patched} blosc=blosc",
+        f"node {nm / 'no_eval_test.mjs'} {src} | {patched} blosc=blosc patched",
+        f"npm run build -- --output {dist} | {patched} blosc=blosc patched",
+        f"node {root / 'scripts/check_ng_eval.mjs'} {dist} | {patched} blosc=blosc patched",
+    ], calls
+    assert out == f"commit={upstream['B']}\n"
+
+
+@needs_git_bash
+def test_build_script_runs_again_over_its_own_checkout(tmp_path, upstream, root):
+    """A second run discards the first run's patches and untracked files and patches afresh."""
+    assert _run(tmp_path, upstream, root, upstream["A"])[0].returncode == 0
+    src = tmp_path / "ng-src"
+    (src / "package-lock.json").write_text('{"commit": "tampered"}\n')   # a change to a tracked file
+    (src / "stray.txt").write_text("left over\n")                         # an untracked file
+    r, calls, _ = _run(tmp_path, upstream, root, upstream["A"])
+    assert r.returncode == 0, r.stderr
+    assert (src / "package-lock.json").read_text() == '{"commit": "A"}\n'
+    assert not (src / "stray.txt").exists()
+    assert (src / "src/annotation.ts").read_text() == "annotation patched\n", "patched once, not twice"
+    assert len(calls.splitlines()) == 4, calls
+
+
+@needs_git_bash
+@pytest.mark.parametrize("pin", ["short", "tag", "branch", "unknown", "blank"])
+def test_build_script_refuses_anything_but_a_reachable_full_sha(tmp_path, upstream, root, pin):
+    value = {"short": upstream["A"][:7], "tag": "v1", "branch": "main", "unknown": "0" * 40, "blank": " "}[pin]
+    r, calls, out = _run(tmp_path, upstream, root, value)
+    assert r.returncode != 0 and calls == "" and out == "", (r.stdout, r.stderr)
+    if pin != "unknown":
+        assert "full 40-character commit SHA" in r.stderr
+
+
+def _hook(tmp_path, body):
+    hook = tmp_path / "ng-src/.git/hooks/post-checkout"
+    hook.write_text(f"#!/bin/sh\n{body}\n")
+    hook.chmod(hook.stat().st_mode | stat.S_IEXEC)
+
+
+@needs_git_bash
+def test_build_script_fails_when_the_checkout_lands_elsewhere(tmp_path, upstream, root):
+    """Whatever moves HEAD (here a post-checkout hook in the source checkout), nothing is built from the wrong commit."""
+    assert _run(tmp_path, upstream, root, upstream["A"], "--fetch-only")[0].returncode == 0
+    _git("fetch", "-q", upstream["url"], upstream["B"], cwd=tmp_path / "ng-src")
+    _hook(tmp_path, f"git update-ref --no-deref HEAD {upstream['B']}")
+    r, calls, out = _run(tmp_path, upstream, root, upstream["A"])
+    assert r.returncode != 0 and calls == "" and out == ""
+    assert f"is at {upstream['B']}, not the pinned {upstream['A']}" in r.stderr
+
+
+@needs_git_bash
+def test_build_script_fails_when_the_tree_is_not_clean_after_checkout(tmp_path, upstream, root):
+    """checkout --force discards an earlier run's changes; whatever changes a tracked file after it stops the build."""
+    assert _run(tmp_path, upstream, root, upstream["A"], "--fetch-only")[0].returncode == 0
+    _hook(tmp_path, 'echo tampered > package-lock.json')
+    r, calls, out = _run(tmp_path, upstream, root, upstream["A"])
+    assert r.returncode != 0 and calls == "" and out == ""
+    assert "local changes to tracked files" in r.stderr
+
+
+@needs_git_bash
+@pytest.mark.parametrize("patch", ["annotation-to-json.patch", "no-eval.patch", "numcodecs-no-eval.patch"])
+def test_build_script_stops_when_a_patch_does_not_apply(tmp_path, upstream, root, patch):
+    (root / "scripts/neuroglancer" / patch).write_text(_patch("src/eval.ts", "not what upstream has", "x"))
+    r, calls, _ = _run(tmp_path, upstream, root, upstream["A"])
+    assert r.returncode != 0, r.stdout
+    assert f"scripts/neuroglancer/{patch} does not apply" in r.stderr, r.stderr
+    # a source patch stops the build before the install; the numcodecs patch after it, before any check or build
+    expected = ["npm ci"] if patch == "numcodecs-no-eval.patch" else []
+    assert [c.split(" --")[0] for c in calls.splitlines()] == expected, calls
