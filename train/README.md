@@ -8,7 +8,7 @@ configs and Slurm templates. The smoke config only shows that the pipeline works
 ## Set up once (on ORCD)
 
 ```bash
-export HWSEG_WORK=/orcd/scratch/<pi>/<nnn>/<you>/hwseg-work     # scratch: runs, logs, caches
+export HWSEG_WORK=<your scratch directory>/hwseg-work     # scratch: runs, logs, caches
 export HWSEG_VENV=$HWSEG_WORK/venv
 export UV_CACHE_DIR=$HWSEG_WORK/uvcache UV_LINK_MODE=hardlink TMPDIR=$HWSEG_WORK/tmp
 uv venv --python 3.12 $HWSEG_VENV

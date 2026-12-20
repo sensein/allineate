@@ -77,7 +77,7 @@ split, under the guideline of 30 positives; per-class numbers are rough.
 
 | model or label | `vol3d` | `vol3d_gaps` | `stack2d_gaps` | `plane2d` |
 |---|---|---|---|---|
-| 3-D U-Net baseline (#12, `unet3d-inlog`): tissue, nuclei, view stratum | yes, as trained (levels 0-6) | yes: missing voxels are 0, as in the 64 bank views with real missing chunks it was trained on | masked: off-distribution (most planes empty); compact: needs a spacing input (`model.spacing_input`, off in the baseline) | only by padding to 4 planes (`dense_eval.predict` edge-pads, so the plane is repeated): a degenerate 3-D input |
+| 3-D U-Net baseline (#12, `unet3d-inlog`): tissue, nuclei, view stratum | yes, as trained (levels 0-6) | runs, but zero-filled gaps degrade it (62 training views had real missing chunks, mostly at levels 5-6); see the first run below | masked: fails (most planes empty); compact: runs without a voxel-size input (`model.spacing_input` is off) and holds up fairly well | compact only: the plane is repeated by `dense_eval.predict`'s edge padding, a degenerate 3-D input |
 | hand-programmed hierarchical models (`hier_regions`, `hier_cells`, `hier_vessels`; registry) | yes, inside their zoom range (4-160 um/px regions; 0.5-128 cells and vessels) | yes, with the same caveat as the U-Net | 3-D convolutions and pooling: compact stacks only with the true plane spacing | not designed for one plane |
 | tissue rule (`targets.tissue`, bank strata `snapshot.tissue_masks`) | yes | yes (computed from the whole view, so it exists at missing voxels: in-fill can be scored against it) | yes, per kept plane | yes, per plane |
 | nuclei rule (`targets.nuclei`, YO and NN, in-plane voxel <= 5.25 um) | yes | yes | its 3-D blob test needs neighbouring planes: valid on kept planes only for `s2`, otherwise a 2-D variant is needed | needs a 2-D variant |
@@ -156,7 +156,48 @@ planes and plane spacing, and for each dense output (tissue, nuclei foreground):
 kept voxels), `vs_full` (against the same model's whole-view prediction on kept voxels), and for masked layouts
 `infill_vs_rule` and `infill_vs_full` (on the missing voxels).
 
-RESULTS
+## First run: the 3-D U-Net baseline on each case (consistency only)
+
+Run `unet3d-inlog` (the regenerated baseline of the model card, step 3000, config hash `e11b00df5e04`) on all
+held-out views of every case, on CPU (16 cores): 16 min for the masked layout of all four cases, 3 min for the compact
+layout of `stack2d_gaps` and `plane2d`. Records: `docs/models/runs/unet3d-inlog/cases_bench.json` (masked) and
+`cases_bench_compact.json`. Dice of the tissue output with 95 % intervals over acquisitions; "rule" is the tissue rule
+on kept voxels, "whole view" is the same model's prediction on the whole 3-D view. Per variant, the held-out subject
+and slab are given as subject / slab.
+
+| case, layout | variant | tissue Dice vs rule | tissue Dice vs whole view | nuclei Dice vs rule (28 views) | nuclei Dice vs whole view |
+|---|---|---|---|---|---|
+| `vol3d` | full | 0.90 [0.86, 0.93] / 0.93 [0.91, 0.95] | 1 / 1 (identical input) | 0.55 / 0.52 | 1 / 1 |
+| `vol3d_gaps`, masked | chunk | 0.80 / 0.87 | 0.84 / 0.87 | 0.00 / 0.05 | 0.00 / 0.06 |
+| `vol3d_gaps`, masked | planes | 0.70 / 0.63 | 0.68 / 0.66 | 0.00 / 0.00 | 0.00 / 0.00 |
+| `stack2d_gaps`, masked | s2, s4, s8 | 0.00-0.12 | 0.00-0.10 | 0.00 | 0.00 |
+| `stack2d_gaps`, compact | s2 | 0.88 / 0.91 | 0.94 / 0.95 | 0.45 / 0.41 | 0.66 / 0.65 |
+| `stack2d_gaps`, compact | s4 | 0.84 / 0.85 | 0.88 / 0.88 | 0.32 / 0.29 | 0.42 / 0.42 |
+| `stack2d_gaps`, compact | s8 | 0.80 / 0.84 | 0.83 / 0.86 | 0.43 / 0.42 | 0.59 / 0.61 |
+| `plane2d`, masked | mid | 0.05 / 0.04 | 0.05 / 0.04 | 0.00 | 0.00 |
+| `plane2d`, compact (plane repeated) | mid | 0.78 / 0.91 | 0.82 / 0.94 | 0.49 / 0.45 | 0.67 / 0.64 |
+
+PR-AUC tells the same story with a floor next to it: tissue PR-AUC vs rule is 0.98 / 0.98 on `vol3d` (floor 0.45 /
+0.50), 0.62-0.80 on masked stacks and 0.91-0.96 on compact stacks; nuclei PR-AUC is 0.52 / 0.45 on `vol3d` (floor
+0.01) and 0.22-0.44 on compact stacks.
+
+What this shows (consistency, not accuracy):
+
+- **Empty planes break the baseline.** With missing voxels set to 0 (the bank's "no data", and how DANDI's missing
+  chunks look), one or two missing planes drop tissue Dice by 0.2-0.3 and one missing chunk-like box by 0.06-0.10, and
+  either removes nuclei almost entirely, even on the planes that have data. Instance norm normalizes each tile by its own statistics, and zeros far below the
+  acquisition-normalized tissue range shift them (the card's "intensity blindness" section describes the mechanism).
+  The two held-out views with real missing chunks agree with this (tissue Dice vs rule 0.04).
+- **Compact stacks hold up better than expected** for a model without a voxel-size input: tissue Dice vs rule stays
+  at 0.80-0.91 with 2-8 times sparser planes, and nuclei at about 55-85 % of the `vol3d` agreement. The single plane,
+  repeated, keeps tissue at 0.78 / 0.91.
+- The rule targets on compact stacks come from the whole view, so they are not degraded with the input; the
+  `vs_whole view` column isolates the effect of the geometry on the model alone.
+
+For the next models: train with the case recipes as augmentation (`data.case`), mask or ignore missing planes rather
+than feeding zeros, or give the model a validity channel; and report on this benchmark with the compact and masked
+layouts both.
+
 
 ## Open questions
 
