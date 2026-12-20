@@ -566,6 +566,216 @@ export function changedVoxels(edits: readonly Edit[], edit: Edit): number {
   return n;
 }
 
+// ---------------------------------------------------------------------------------------------------- shape editing (#147)
+//
+// Editing a shape changes its vertices (or whether it is open or closed), never its plane: axis, index and level stay, so an
+// edited shape is shown and filled exactly where it was drawn (#146, #153). The edit tool works in screen pixels (hit tests)
+// and stores label-level voxel coordinates; displayToViewport is the inverse of viewportToDisplay for that.
+
+export type V2 = [number, number];
+
+/**
+ * Display coordinates -> the panel pixel offset from the viewport centre (CSS pixels, y down): the inverse of viewportToDisplay
+ * for points on the panel's plane (least squares over the two in-plane columns of the inverse view matrix, so a point off the
+ * plane lands on its projection).
+ */
+export function displayToViewport(invView: ArrayLike<number>, display: ArrayLike<number>): V2 {
+  const m = (i: number) => invView[i] ?? 0;
+  const c0 = [m(0), m(1), m(2)];
+  const c1 = [m(4), m(5), m(6)];
+  const r = [0, 1, 2].map((i) => (display[i] ?? 0) - m(12 + i));
+  const dot = (a: number[], b: number[]) => a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!;
+  const a = dot(c0, c0);
+  const b = dot(c0, c1);
+  const d = dot(c1, c1);
+  const p = dot(c0, r);
+  const q = dot(c1, r);
+  const det = a * d - b * b;
+  if (!(Math.abs(det) > 1e-30)) return [0, 0];
+  return [(p * d - q * b) / det, (q * a - p * b) / det];
+}
+
+/**
+ * A shape's vertices as global coordinates (one array per vertex, in the order of the global dimensions) on the plane of the
+ * current position: the in-plane axes from the vertices, the shape's axis and every other dimension from `position`.
+ */
+export function shapeGlobal(
+  s: Pick<Shape, 'axis' | 'vertices'>,
+  position: ArrayLike<number>,
+  dimIdx: Record<Axis, number>,
+  off: Vec3,
+  f: number,
+): number[][] {
+  const [pa, pb] = inPlaneAxes(s.axis);
+  return s.vertices.map(([a, b]) => {
+    const g = Array.from(position);
+    g[dimIdx[pa]] = fromLevelCoord(a, off[AXIS_INDEX[pa]], f);
+    g[dimIdx[pb]] = fromLevelCoord(b, off[AXIS_INDEX[pb]], f);
+    return g;
+  });
+}
+
+/** A global position -> its in-plane label-level voxel coordinates [a, b] on a plane normal to `axis`. */
+export function globalToPlane(g: ArrayLike<number>, axis: Axis, dimIdx: Record<Axis, number>, off: Vec3, f: number): V2 {
+  const [pa, pb] = inPlaneAxes(axis);
+  return [toLevelCoord(g[dimIdx[pa]] ?? 0, off[AXIS_INDEX[pa]], f), toLevelCoord(g[dimIdx[pb]] ?? 0, off[AXIS_INDEX[pb]], f)];
+}
+
+/** The vertex nearest to p (any 2-D units) and its distance; i = -1 when there are no vertices. */
+export function nearestVertex(pts: readonly (readonly [number, number])[], p: readonly [number, number]): { i: number; d: number } {
+  let i = -1;
+  let d = Infinity;
+  pts.forEach(([x, y], k) => {
+    const dk = Math.hypot(x - p[0], y - p[1]);
+    if (dk < d) {
+      d = dk;
+      i = k;
+    }
+  });
+  return { i, d };
+}
+
+/**
+ * The edge nearest to p: edge i runs from vertex i to vertex i + 1 (for a closed shape the last edge returns to vertex 0); `t`
+ * the position along it (0..1), `at` the nearest point on it, `d` the distance. i = -1 when there is no edge.
+ */
+export function nearestEdge(
+  pts: readonly (readonly [number, number])[],
+  closed: boolean,
+  p: readonly [number, number],
+): { i: number; t: number; d: number; at: V2 } {
+  let best = { i: -1, t: 0, d: Infinity, at: [0, 0] as V2 };
+  const n = pts.length;
+  const edges = closed && n > 2 ? n : n - 1;
+  for (let i = 0; i < edges; i++) {
+    const [x0, y0] = pts[i]!;
+    const [x1, y1] = pts[(i + 1) % n]!;
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const L2 = dx * dx + dy * dy;
+    const t = L2 > 0 ? Math.max(0, Math.min(1, ((p[0] - x0) * dx + (p[1] - y0) * dy) / L2)) : 0;
+    const at: V2 = [x0 + t * dx, y0 + t * dy];
+    const d = Math.hypot(p[0] - at[0], p[1] - at[1]);
+    if (d < best.d) best = { i, t, d, at };
+  }
+  return best;
+}
+
+/** Whether p is inside the closed polygon `pts` (even-odd rule). */
+export function pointInPolygon(pts: readonly (readonly [number, number])[], p: readonly [number, number]): boolean {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [xi, yi] = pts[i]!;
+    const [xj, yj] = pts[j]!;
+    if (yi > p[1] !== yj > p[1] && p[0] < ((xj - xi) * (p[1] - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/** Absolute area of a closed polygon (shoelace). */
+export function polygonArea(pts: readonly (readonly [number, number])[]): number {
+  let s = 0;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) s += (pts[j]![0] + pts[i]![0]) * (pts[j]![1] - pts[i]![1]);
+  return Math.abs(s) / 2;
+}
+
+/**
+ * Ramer-Douglas-Peucker on a closed outline: split at the first vertex and the vertex farthest from it, simplify both halves as
+ * open paths (simplifyOpen) and join them. The first vertex is kept; the result has at least 3 vertices when the input had.
+ */
+export function simplifyClosed(points: readonly (readonly [number, number])[], tol: number): V2[] {
+  const p = points.map(([a, b]) => [a, b] as V2);
+  if (!(tol > 0) || p.length < 4) return p;
+  const far = farthestFromFirst(p);
+  const first = simplifyOpen(p.slice(0, far + 1), tol);
+  const second = simplifyOpen([...p.slice(far), p[0]!], tol);
+  const out = [...first, ...second.slice(1, -1)];
+  if (out.length >= 3) return out;
+  // a nearly flat outline: keep the first vertex, the farthest one and the vertex farthest from the chord between them
+  const [a, b] = [p[0]!, p[far]!];
+  let k = -1;
+  let kd = -1;
+  p.forEach((v, i) => {
+    if (i === 0 || i === far) return;
+    const d = Math.abs((b[0] - a[0]) * (v[1] - a[1]) - (b[1] - a[1]) * (v[0] - a[0]));
+    if (d > kd) {
+      kd = d;
+      k = i;
+    }
+  });
+  return [0, far, k].sort((x, y) => x - y).map((i) => p[i]!);
+}
+const farthestFromFirst = (p: readonly V2[]): number => {
+  let far = 1;
+  let fd = -1;
+  p.forEach(([a, b], i) => {
+    const d = Math.hypot(a - p[0]![0], b - p[0]![1]);
+    if (d > fd) {
+      fd = d;
+      far = i;
+    }
+  });
+  return far;
+};
+
+/**
+ * One edit of a shape's geometry -> its new vertices and open / closed state, or the reason it is refused. The plane never
+ * changes. `fill` is what a shape becomes when it is closed (open lines never fill).
+ *   move:     vertex i to v            insert: a new vertex v before index i (so it becomes vertex i)
+ *   delete:   vertex i                 translate: every vertex by d = [da, db]
+ *   simplify: Douglas-Peucker, tolerance tol voxels       close / open: convert between a closed shape and an open line
+ */
+export type ShapeOp =
+  | { op: 'move'; i: number; v: V2 }
+  | { op: 'insert'; i: number; v: V2 }
+  | { op: 'delete'; i: number }
+  | { op: 'translate'; d: V2 }
+  | { op: 'simplify'; tol: number }
+  | { op: 'close'; fill: boolean }
+  | { op: 'open' };
+
+export function applyShapeOp(
+  s: Pick<Shape, 'kind' | 'closed' | 'fill' | 'vertices'>,
+  o: ShapeOp,
+): { kind: ShapeKind; closed: boolean; fill: boolean; vertices: V2[] } | { error: string } {
+  const vs = s.vertices.map(([a, b]) => [a, b] as V2);
+  const n = vs.length;
+  const finite = (v: readonly number[]) => v.length === 2 && v.every((x) => Number.isFinite(x));
+  const same = { kind: s.kind, closed: s.closed, fill: s.fill };
+  const idx = (i: number, max: number) => Number.isInteger(i) && i >= 0 && i < max;
+  switch (o.op) {
+    case 'move':
+      if (!idx(o.i, n) || !finite(o.v)) return { error: 'no such vertex' };
+      vs[o.i] = [o.v[0], o.v[1]];
+      return { ...same, vertices: vs };
+    case 'insert':
+      if (!idx(o.i, n + 1) || !finite(o.v)) return { error: 'no such edge' };
+      vs.splice(o.i, 0, [o.v[0], o.v[1]]);
+      return { ...same, vertices: vs };
+    case 'delete':
+      if (!idx(o.i, n)) return { error: 'no such vertex' };
+      if (n - 1 < minVertices(s.kind))
+        return { error: `a ${s.kind} needs at least ${minVertices(s.kind)} vertices: delete the shape instead` };
+      vs.splice(o.i, 1);
+      return { ...same, vertices: vs };
+    case 'translate':
+      if (!finite(o.d)) return { error: 'not a displacement' };
+      return { ...same, vertices: vs.map(([a, b]) => [a + o.d[0], b + o.d[1]] as V2) };
+    case 'simplify': {
+      if (!(o.tol > 0)) return { error: 'the tolerance must be positive' };
+      const out = s.closed ? simplifyClosed(vs, o.tol) : simplifyOpen(vs, o.tol);
+      return { ...same, vertices: out };
+    }
+    case 'close':
+      if (s.closed) return { error: 'the shape is already closed' };
+      if (n < 3) return { error: 'a closed shape needs at least 3 vertices' };
+      return { kind: 'polygon', closed: true, fill: o.fill, vertices: vs };
+    case 'open':
+      if (!s.closed) return { error: 'the shape is already open' };
+      return { kind: 'line', closed: false, fill: false, vertices: vs };
+  }
+}
+
 /** The painted volume: an ordered list of edits with undo / redo (snapshots of the list; edits are shared, never copied). */
 export class TraceStore {
   private history: Edit[][] = [[]];
@@ -592,6 +802,25 @@ export class TraceStore {
   }
   add(...edits: Edit[]): void {
     if (edits.length) this.commit([...this.edits, ...edits]);
+  }
+  /** Replace edit `id` with `next`, in place (so the drawing order stays): one undo step. False if there is no such edit. */
+  replace(id: number, next: Edit): boolean {
+    const i = this.edits.findIndex((e) => e.id === id);
+    if (i < 0) return false;
+    const list = this.edits.slice();
+    list[i] = next;
+    this.commit(list);
+    return true;
+  }
+  /** Remove edit `id`: one undo step. False if there is no such edit. */
+  remove(id: number): boolean {
+    if (!this.edits.some((e) => e.id === id)) return false;
+    this.commit(this.edits.filter((e) => e.id !== id));
+    return true;
+  }
+  /** The edit holding the shape with id `sid`, if any. */
+  shapeEdit(sid: string): Edit | undefined {
+    return this.edits.find((e) => e.shape?.id === sid);
   }
   clear(task?: string): void {
     const keep = task === undefined ? [] : this.edits.filter((e) => e.task !== task);

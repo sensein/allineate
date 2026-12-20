@@ -8,13 +8,19 @@
 //              click to place vertices. Tool "polygon": click to place vertices. Placing by clicks: double-click or Enter
 //              finishes (a click on the first vertex closes a polygon too), Backspace removes the last vertex, Esc cancels.
 //              Outlines drawn with Neuroglancer's own polyline tool in the "trace outlines" layer are filled on request.
+//   edit     - tool "edit" (issue #147): click a shape on its own plane to select it; drag a vertex; press on an edge to insert a
+//              vertex (and drag it); double-click a vertex, or Delete, to delete it (Delete with no vertex chosen deletes the
+//              shape); drag inside a closed shape (or Shift-drag on any part) to move the whole shape; Esc deselects. Simplify
+//              and open / close act on the selection (api.edit). Each edit is one undo step, the fill is derived again, and the
+//              shape keeps its plane.
 //   fill     - Python in Pyodide (ng.trace.fill in demo/py/ng_prelude.py, numpy only; redefine it in the Python panel to change it)
 //              rasterizes a closed shape with fill on, on its plane, on the voxel grid of the label level. Lines never fill.
 //   output   - a painted segmentation layer per task ("trace: <task>"), served from memory by the service worker like the model
 //              layers, accumulating strokes across planes, with undo / redo; the outlines as a polyline annotation layer; export and
 //              re-import as label-schema JSON (docs/labels/SCHEMA.md; provenance source=human, tool=allineate.trace).
 import { TraceStore, shapeEdit, changedVoxels, viewportToDisplay, displayToGlobal, planeAxis, pathToPlane, constantAxis, planeSlab, inPlaneAxes, AXIS_INDEX, outlineSkipReason, taskBounds,
-  isClosedKind, minVertices, listLabel, shapeId, roundVertices, simplifyOpen, draftKey, shapeMeta, shapeFromMeta, axisIndices, outlinePoints } from './trace.js';
+  isClosedKind, minVertices, listLabel, shapeId, roundVertices, simplifyOpen, draftKey, shapeMeta, shapeFromMeta, axisIndices, outlinePoints,
+  inSlab, displayToViewport, shapeGlobal, globalToPlane, nearestVertex, nearestEdge, pointInPolygon, polygonArea, applyShapeOp } from './trace.js';
 
 // semantic tasks of the label schema and the classes each one allows (hwseg.labels TASKS); instance tasks are not traced here
 export const TRACE_TASKS = { tissue: [4, 1, 254, 255], regions: [5, 6, 1, 254, 255], layers: [7, 8, 9, 10, 11, 12, 6, 1, 254, 255] };
@@ -215,6 +221,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       addPoint(ev); return;
     }
     if (!panel) return;
+    if (opt.tool === 'edit') { editDown(ev, panel); return; }
     const axis = planeAxis(panel.projection().viewportNormal, core.displayDimensionIndices(), names());
     stop(ev); if (!axis) { note('trace: draw on an x-y, x-z or y-z panel (this one is oblique)'); return; }
     const kind = opt.tool === 'line' || opt.tool === 'polygon' ? opt.tool : 'freehand';
@@ -243,6 +250,14 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   window.addEventListener('dblclick', (ev) => { if (drawing && drawing.clicks) { stop(ev); if (drawing.pts.length >= minVertices(drawing.kind)) finish(); } }, true);
   const typing = (ev) => { const t = ev.target; return !!t && (/^(input|textarea|select)$/i.test(t.tagName || '') || !!t.isContentEditable); };
   window.addEventListener('keydown', (ev) => {
+    if (sel && opt.on && opt.tool === 'edit' && !typing(ev) && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+      if (ev.key === 'Escape') { stop(ev); select(null); note('trace: nothing selected'); return; }
+      if (ev.key === 'Delete' || ev.key === 'Backspace') {
+        stop(ev); const id = sel.id, v = sel.vertex;
+        editShape(id, v === null ? { op: 'remove' } : { op: 'delete', i: v }).catch((e) => note('trace: ' + (e.message || e)));
+        return;
+      }
+    }
     if (drawing && !typing(ev)) {                                                // keys typed in a form field are the field's
       const act = drawing.clicks ? draftKey(ev.key, drawing.kind, drawing.pts.length) : ev.key === 'Escape' ? 'cancel' : null;
       if (act) {
@@ -256,6 +271,152 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     if (!opt.on || !(ev.ctrlKey || ev.metaKey) || typing(ev)) return;
     const k = ev.key.toLowerCase(); if (k === 'z' && !ev.shiftKey) { stop(ev); api.undo(); } else if (k === 'y' || (k === 'z' && ev.shiftKey)) { stop(ev); api.redo(); }
   }, true);
+
+  // ---- shape editing (issue #147). Hit tests are in screen pixels: a shape's vertices are projected onto the panel through the
+  // panel's own view (displayToViewport, the inverse of pointerGlobal's mapping). A shape is editable only on a panel that shows
+  // its plane (the panel looks along its axis and the position is inside its label voxel), so an edit never moves it off its plane.
+  const VERTEX_PX = 7, EDGE_PX = 6;
+  let sel = null, drag = null, editOv = null, editRaf = 0, editing = Promise.resolve();
+  const panelAxis = (panel) => planeAxis(panel.projection().viewportNormal, core.displayDimensionIndices(), names());
+  function showsPlane(panel, s) {
+    if (!grid || !panel || panelAxis(panel) !== s.axis) return false;
+    return inSlab(core.position()[dimIdx()[s.axis]] ?? NaN, planeSlab(s.index, grid.off[AXIS_INDEX[s.axis]], grid.f));
+  }
+  function toClient(panel, s, vertices = s.vertices) {                          // shape vertices -> client (CSS pixel) coordinates of this frame
+    const el = panel.element, pp = panel.projection(), r = el.getBoundingClientRect(), di = core.displayDimensionIndices();
+    const sx = pp.logicalWidth && el.clientWidth ? pp.logicalWidth / el.clientWidth : 1, sy = pp.logicalHeight && el.clientHeight ? pp.logicalHeight / el.clientHeight : 1;
+    const cx = r.left + el.clientLeft + el.clientWidth / 2, cy = r.top + el.clientTop + el.clientHeight / 2;
+    return shapeGlobal({ axis: s.axis, vertices }, core.position(), dimIdx(), grid.off, grid.f).map((g) => {
+      const [dx, dy] = displayToViewport(pp.invViewMatrix, [0, 1, 2].map((i) => g[di[i]] ?? 0)); return [cx + dx / sx, cy + dy / sy];
+    });
+  }
+  const toPlane = (panel, axis, x, y) => globalToPlane(pointerGlobal(panel, x, y), axis, dimIdx(), grid.off, grid.f);
+  function hitShape(panel, s, p) {
+    const pts = toClient(panel, s), v = nearestVertex(pts, p);
+    if (v.d <= VERTEX_PX) return { part: 'vertex', i: v.i, d: v.d };
+    const e = nearestEdge(pts, s.closed, p);
+    if (e.d <= EDGE_PX) return { part: 'edge', i: e.i, at: e.at, d: e.d };
+    if (s.closed && pointInPolygon(pts, p)) return { part: 'inside', area: polygonArea(pts), d: Infinity };
+    return null;
+  }
+  // the shape under a point of a panel: the nearest vertex or edge, else the smallest closed shape around it
+  function pickShape(panel, p) {
+    let best = null;
+    for (const s of store.shapes) {
+      if (!showsPlane(panel, s)) continue;
+      const h = hitShape(panel, s, p); if (!h) continue;
+      if (!best || h.d < best.h.d || (h.d === Infinity && best.h.d === Infinity && h.area < best.h.area)) best = { s, h };
+    }
+    return best;
+  }
+  function select(id, panel = sel && sel.panel) {
+    sel = id ? { id, panel: panel || null, vertex: null } : null; drag = null;
+    if (sel && !editRaf) editRaf = requestAnimationFrame(drawSelection);
+    if (!sel && editOv) { editOv.remove(); editOv = null; }
+  }
+  // the selection overlay: the outline and its vertices (the chosen one in red), redrawn every frame so it follows pan and zoom
+  function drawSelection() {
+    editRaf = 0; if (!sel) return;
+    const e = store.shapeEdit(sel.id), s = e && e.shape, vs = drag ? drag.draft : s && s.vertices;
+    const visible = !!(s && opt.on && opt.tool === 'edit' && sel.panel && sel.panel.element.isConnected && showsPlane(sel.panel, s));
+    const NS = 'http://www.w3.org/2000/svg';
+    if (!editOv) {
+      editOv = document.createElementNS(NS, 'svg'); editOv.setAttribute('data-trace-edit', '');
+      editOv.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:100vh;pointer-events:none;z-index:10000';
+      const line = document.createElementNS(NS, 'polyline'); line.setAttribute('fill', 'none'); line.setAttribute('stroke', '#00e5ff'); line.setAttribute('stroke-width', '2');
+      editOv.append(line); document.body.append(editOv);
+    }
+    editOv.style.display = visible ? '' : 'none';
+    if (visible) {
+      const pts = toClient(sel.panel, s, vs), line = editOv.firstChild, closed = s.closed && pts.length > 2;
+      line.setAttribute('points', [...pts, ...(closed ? [pts[0]] : [])].map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' '));
+      while (editOv.childNodes.length - 1 > pts.length) editOv.lastChild.remove();
+      while (editOv.childNodes.length - 1 < pts.length) { const c = document.createElementNS(NS, 'circle'); c.setAttribute('r', '4'); c.setAttribute('stroke', '#00343a'); c.setAttribute('stroke-width', '1'); editOv.append(c); }
+      pts.forEach(([x, y], i) => { const c = editOv.childNodes[i + 1]; c.setAttribute('cx', x.toFixed(1)); c.setAttribute('cy', y.toFixed(1)); c.setAttribute('fill', i === sel.vertex ? '#ff3c3c' : '#ffffff'); });
+    }
+    editRaf = requestAnimationFrame(drawSelection);
+  }
+  function editDown(ev, panel) {
+    if (!grid) return;
+    const p = [ev.clientX, ev.clientY], cur = sel && store.shapeEdit(sel.id);
+    let s = cur && cur.shape, h = s && sel.panel && sel.panel.element === panel.element && showsPlane(panel, s) ? hitShape(panel, s, p) : null, fresh = false;
+    if (!h) {
+      const pick = pickShape(panel, p);
+      if (!pick) { if (sel) { select(null); note('trace: nothing selected'); } return; }   // the press is Neuroglancer's (pan)
+      s = pick.s; h = pick.h; fresh = true; select(s.id, panel);
+      note(`trace: selected a ${s.kind} of ${s.vertices.length} vertices (${s.label && s.label.text}) on ${s.axis} plane ${s.index}`);
+    }
+    stop(ev);
+    const base = { panel, axis: s.axis, id: s.id, down: p, moved: 0, vertices: s.vertices };
+    if (ev.shiftKey || h.part === 'inside') drag = { ...base, kind: 'move', from: toPlane(panel, s.axis, ...p), draft: s.vertices.slice() };
+    else if (h.part === 'vertex') { sel.vertex = h.i; drag = { ...base, kind: 'vertex', i: h.i, draft: s.vertices.slice() }; }
+    else if (!fresh) {                                                           // an edge of the selected shape: a new vertex there
+      const draft = s.vertices.slice(); draft.splice(h.i + 1, 0, toPlane(panel, s.axis, ...h.at)); sel.vertex = h.i + 1;
+      drag = { ...base, kind: 'insert', i: h.i + 1, draft };
+    }
+    if (!editRaf) editRaf = requestAnimationFrame(drawSelection);
+  }
+  window.addEventListener('mousemove', (ev) => {
+    if (!drag) return; stop(ev);
+    if (ev.buttons === 0) { drag = null; return; }                               // released outside the view
+    drag.moved = Math.max(drag.moved, Math.hypot(ev.clientX - drag.down[0], ev.clientY - drag.down[1]));
+    const q = toPlane(drag.panel, drag.axis, ev.clientX, ev.clientY);
+    if (drag.kind === 'move') { const d = [q[0] - drag.from[0], q[1] - drag.from[1]]; drag.draft = drag.vertices.map(([a, b]) => [a + d[0], b + d[1]]); }
+    else { drag.draft = drag.draft.slice(); drag.draft[drag.i] = q; }
+  }, true);
+  window.addEventListener('mouseup', (ev) => {
+    if (!drag || ev.button !== 0) return; stop(ev);
+    const d = drag; drag = null;
+    const op = d.kind === 'insert' ? { op: 'insert', i: d.i, v: d.draft[d.i] }
+      : d.moved < (d.kind === 'move' ? DRAG_PX : 1) ? null
+      : d.kind === 'vertex' ? { op: 'move', i: d.i, v: d.draft[d.i] }
+      : { op: 'translate', d: [d.draft[0][0] - d.vertices[0][0], d.draft[0][1] - d.vertices[0][1]] };
+    if (op) editShape(d.id, op).catch((e) => note('trace: ' + (e.message || e)));
+  }, true);
+  window.addEventListener('dblclick', (ev) => {
+    if (!sel || !opt.on || opt.tool !== 'edit') return;
+    const panel = slicePanelAt(ev.target), e = store.shapeEdit(sel.id); if (!panel || !e || !showsPlane(panel, e.shape)) return;
+    const h = hitShape(panel, e.shape, [ev.clientX, ev.clientY]); if (!h || h.part !== 'vertex') return;
+    stop(ev); editShape(sel.id, { op: 'delete', i: h.i }).catch((err) => note('trace: ' + (err.message || err)));
+  }, true);
+
+  const OP_WORDS = { move: 'moved a vertex', insert: 'inserted a vertex', delete: 'deleted a vertex', translate: 'moved the shape', simplify: 'simplified', close: 'closed', open: 'opened', remove: 'deleted the shape' };
+  // one edit of shape `id` (a ShapeOp of trace.ts, or { op: 'remove' }): one undo step; the fill is derived again from the new
+  // vertices with the page's ng.trace.fill (no simplification or smoothing: the vertices are kept as edited, on the 0.1-voxel grid).
+  // Edits run one at a time, in order.
+  function editShape(id, op) { const run = editing.then(() => applyEdit(id, op)); editing = run.catch(() => {}); return run; }
+  async function applyEdit(id, op) {
+    const e = store.shapeEdit(id); if (!e) throw new Error(`no shape ${id} in this view`);
+    if (e.loaded) throw new Error('this shape was loaded from a file and is shown as loaded: its voxels are part of the file\'s label blocks, so it cannot be edited here yet');
+    const s = e.shape, g = grid, what = OP_WORDS[op && op.op] || 'edited';
+    if (op.op === 'remove') {
+      store.remove(e.id); if (sel && sel.id === id) select(null); refreshLayers();
+      last = { op: 'remove', sid: id, task: e.task }; note(`trace: deleted the ${s.kind} on ${s.axis} plane ${s.index} (${store.shapes.length} shapes left)`); return last;
+    }
+    const r0 = applyShapeOp(s, op.op === 'close' && op.fill === undefined ? { ...op, fill: opt.fill } : op); if (r0.error) throw new Error(r0.error);
+    if (r0.vertices.length > MAX_VERTICES) throw new Error(`the shape would have more than ${MAX_VERTICES} vertices`);
+    const [pa, pb] = inPlaneAxes(s.axis), shape2 = [g.shape[AXIS_INDEX[pa]], g.shape[AXIS_INDEX[pb]]], spacing = [g.vs[AXIS_INDEX[pa]], g.vs[AXIS_INDEX[pb]]];
+    const next = { ...s, kind: r0.kind, closed: r0.closed, fill: r0.fill, mode: r0.fill ? s.mode : 'add' };
+    let edit, n = 0, r = null;
+    if (next.closed && next.fill) {
+      let lo = [Infinity, Infinity], hi = [-Infinity, -Infinity]; for (const v of r0.vertices) { lo = [Math.min(lo[0], v[0]), Math.min(lo[1], v[1])]; hi = [Math.max(hi[0], v[0]), Math.max(hi[1], v[1])]; }
+      if ((hi[0] - lo[0] + 2) * (hi[1] - lo[1] + 2) > MAX_BOX) throw new Error(`the edited outline would span more than ${MAX_BOX / 1e6}M voxels`);
+      r = await pyFill(r0.vertices, shape2, spacing, 0, 0);
+      for (const v of r.mask) n += v ? 1 : 0;
+      if (!n) throw new Error('the edited outline would enclose no voxel centre: not changed');
+      edit = shapeEdit(store.newId(), e.task, { ...next, vertices: r.vertices }, r);
+    } else {
+      const vs = roundVertices(r0.vertices); if (vs.length < minVertices(next.kind)) throw new Error(`a ${next.kind} needs at least ${minVertices(next.kind)} vertices`);
+      edit = shapeEdit(store.newId(), e.task, { ...next, vertices: vs }, null);
+    }
+    if (store.shapeEdit(id) !== e) throw new Error('the shape changed while the edit was being filled (undo or another edit): not changed');
+    const changed = edit.data.length ? changedVoxels(store.edits.filter((x) => x !== e), edit) : 0;
+    store.replace(e.id, edit); refreshLayers();
+    if (sel && sel.id === id && sel.vertex !== null && sel.vertex >= edit.shape.vertices.length) sel.vertex = null;
+    last = { op: op.op, sid: id, kind: next.kind, closed: next.closed, fill: next.fill, task: e.task, axis: s.axis, index: s.index, inside: n, voxels: changed, vertices: edit.shape.vertices, level: g.level };
+    note(`trace: ${what}: ${next.kind} of ${edit.shape.vertices.length} vertices on ${s.axis} plane ${s.index}${next.fill ? ` (${n} voxels inside)` : ''}`);
+    return last;
+  }
 
   // ---- a shared link: rebuild the painted layer from the outlines stored in the view state (the fill is this page's default
   // ng.trace.fill, never code from the link). Bounded: whitelisted label sets / classes / modes only, at most LINK_MAX_OUTLINES
@@ -363,11 +524,12 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
 
   const api = {
     get status() { return status; }, get rev() { return store.rev; }, get canUndo() { return store.canUndo; }, get canRedo() { return store.canRedo; },
-    set(o = {}) { const was = opt.on, tool = opt.tool; Object.assign(opt, o); if (drawing && (!opt.on || opt.tool !== tool)) cancel('tool changed: shape cancelled'); if (opt.on !== was) { note(opt.on ? `trace: on (${opt.tool}) - ${opt.tool === 'polygon' ? 'click to place vertices' : opt.tool === 'line' ? 'drag, or click to place vertices' : 'drag to outline a region'} on a 2-D panel; Esc cancels` : 'trace: off'); if (opt.on) refreshLayers(); } return { ...opt }; },
+    set(o = {}) { const was = opt.on, tool = opt.tool; Object.assign(opt, o); if (drawing && (!opt.on || opt.tool !== tool)) cancel('tool changed: shape cancelled'); if (sel && (!opt.on || opt.tool !== 'edit')) select(null);
+      if (opt.on !== was || (opt.on && opt.tool !== tool && opt.tool === 'edit')) { note(opt.on ? `trace: on (${opt.tool}) - ${opt.tool === 'edit' ? 'click a shape on its plane to select it; drag a vertex, press on an edge to add one, double-click or Delete removes one, drag inside to move the shape' : opt.tool === 'polygon' ? 'click to place vertices' : opt.tool === 'line' ? 'drag, or click to place vertices' : 'drag to outline a region'} on a 2-D panel; Esc cancels` : 'trace: off'); if (opt.on) refreshLayers(); } return { ...opt }; },
     options: () => ({ ...opt }),
     undo() { if (store.undo()) { refreshLayers(); note(`trace: undo (${store.edits.length} edits)`); return true; } return false; },
     redo() { if (store.redo()) { refreshLayers(); note(`trace: redo (${store.edits.length} edits)`); return true; } return false; },
-    clear() { if (drawing) endDrawing(); store = new TraceStore(); grid = null; bases.clear(); pinned.clear(); doc = Math.random().toString(36).slice(2, 10); refreshLayers(); note('trace: cleared; the next stroke picks the label level from the zoom'); },
+    clear() { if (drawing) endDrawing(); select(null); store = new TraceStore(); grid = null; bases.clear(); pinned.clear(); doc = Math.random().toString(36).slice(2, 10); refreshLayers(); note('trace: cleared; the next stroke picks the label level from the zoom'); },
     counts: (task = opt.task) => store.counts(task),
     info: () => ({ grid: grid && { level: grid.level, shape: grid.shape, vs: grid.vs, off: grid.off }, edits: store.edits.length, doc, last, loaded: hasLoaded(), drawing: !!drawing, placing: drawing && drawing.clicks ? drawing.pts.length : 0, linkNote, lastTry, rebuildLog }),
     bounds: (task = opt.task) => taskBounds(store.edits, task),
@@ -375,6 +537,17 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     trace: (points, axis, spec = {}, o = {}) => addShape(points, axis, { task: opt.task, cls: opt.cls, mode: opt.mode, ...spec }, o),    // scripted shapes (global points); o: { kind, fill, ... }
     shapes: () => store.edits.filter((e) => e.shape).map((e) => ({ ...JSON.parse(JSON.stringify(e.shape)), task: e.task, ...(e.loaded ? { loaded: true } : {}) })),
     fillPolylines, exportJson, loadJson,
+    // shape editing (#147): the selection, and one edit of a shape (a ShapeOp of trace.ts: move / insert / delete a vertex,
+    // translate, simplify (tol in label voxels), close / open; or { op: 'remove' }); each is one undo step
+    select(id = null) { if (id !== null && !store.shapeEdit(id)) throw new Error(`no shape ${id} in this view`); select(id); return id; },
+    selection: () => (sel ? { id: sel.id, vertex: sel.vertex } : null),
+    edit: (id, op) => editShape(id, op),
+    // the shape's vertices in client coordinates of this frame, as shown on the panel under client point `at`; null when that
+    // panel does not show the shape's plane
+    screenPoints(id, at) {
+      const e = store.shapeEdit(id), el = at && document.elementFromPoint(at[0], at[1]), panel = el && slicePanelAt(el);
+      return e && panel && showsPlane(panel, e.shape) ? toClient(panel, e.shape) : null;
+    },
   };
   return { api, serve };
 }
