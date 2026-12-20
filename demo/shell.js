@@ -5,6 +5,8 @@ import { ngState, ngStateVirtual } from './ng-state.js';
 import { banner } from './banner.js';
 import { loadRegistry, menuEntries } from './registry.js';
 import { crossOriginFramed } from './csp.js';
+import { paletteLists, suggestLabels, parseOlsSearch, olsSearchUrl, olsOntologyUrl, olsVersion, pushRecent, sourceBadge, itemLabel, cleanLabels } from './labels.js';
+import { TRACE_TASKS, CLASS_NAMES } from './trace-ui.js';
 
 const $ = (id) => document.getElementById(id);
 const assets = await (await fetch('assets.json')).json();
@@ -185,17 +187,18 @@ const CLS_NAME = { 1: 'background', 4: 'tissue', 5: 'cortex', 6: 'white matter',
 const fillTraceCls = () => { $('trace-cls').innerHTML = ''; TRACE_CLS[$('trace-task').value].forEach((c) => $('trace-cls').add(new Option(`${CLS_NAME[c]} (${c})`, String(c)))); };
 fillTraceCls();
 try { $('trace-annotator').value = localStorage.getItem('hw-annotator') || ''; } catch (e) { /* private mode */ }
-const traceOpts = () => ({ on: $('trace-on').checked, tool: $('trace-tool').value, fill: $('trace-fill').checked, task: $('trace-task').value, cls: +$('trace-cls').value, mode: $('trace-mode').value, simplify: +$('trace-simplify').value, smooth: +$('trace-smooth').value, annotator: $('trace-annotator').value.trim() || 'anonymous' });
+const traceOpts = () => ({ label: pickedLabel(), on: $('trace-on').checked, tool: $('trace-tool').value, fill: $('trace-fill').checked, task: $('trace-task').value, cls: +$('trace-cls').value, mode: $('trace-mode').value, simplify: +$('trace-simplify').value, smooth: +$('trace-smooth').value, annotator: $('trace-annotator').value.trim() || 'anonymous' });
 const traceApi = () => { const h = hook(); return h && h.trace; };
 const syncTrace = () => { const t = traceApi(); if (t) t.set(traceOpts()); return t; };
 const traceDo = async (f) => { const t = syncTrace(); if (!t) { banner.log('the Neuroglancer view is not ready yet', 'error'); return; } try { await f(t); } catch (e) { banner.log('trace: ' + (e.message || e), 'error'); } };
-$('trace-task').onchange = () => { fillTraceCls(); syncTrace(); };
-for (const id of ['trace-on', 'trace-tool', 'trace-fill', 'trace-cls', 'trace-mode', 'trace-simplify', 'trace-smooth']) $(id).onchange = () => { $('trace-edit').hidden = $('trace-tool').value !== 'edit'; syncTrace(); };
+$('trace-task').onchange = () => { fillTraceCls(); showLabel(); syncTrace(); };
+for (const id of ['trace-on', 'trace-tool', 'trace-fill', 'trace-cls', 'trace-mode', 'trace-simplify', 'trace-smooth']) $(id).onchange = () => { $('trace-edit').hidden = $('trace-tool').value !== 'edit'; showLabel(); syncTrace(); };
 // shape editing (#147): the buttons act on the selected shape (the pointer gestures are in the frame, demo/trace-ui.js)
 const traceEdit = (op) => traceDo(async (t) => { const s = t.selection(); if (!s) throw new Error('select a shape first (tool "edit", click it on its plane)'); await t.edit(s.id, typeof op === 'function' ? op(s, t) : op); });
 $('trace-del-vertex').onclick = () => traceEdit((s) => { if (s.vertex === null) throw new Error('click a vertex of the selected shape first'); return { op: 'delete', i: s.vertex }; });
 $('trace-del-shape').onclick = () => traceEdit({ op: 'remove' });
 $('trace-simplify-shape').onclick = () => traceEdit({ op: 'simplify', tol: +$('trace-edit-tol').value });
+$('trace-relabel').onclick = () => traceEdit(() => ({ op: 'label', label: currentLabel() }));
 $('trace-toggle-closed').onclick = () => traceEdit((s, t) => { const sh = t.shapes().find((x) => x.id === s.id); return sh && sh.closed ? { op: 'open' } : { op: 'close', fill: $('trace-fill').checked }; });
 $('trace-annotator').onchange = () => { try { localStorage.setItem('hw-annotator', $('trace-annotator').value.trim()); } catch (e) { /* private mode */ } syncTrace(); };
 $('trace-undo').onclick = () => traceDo((t) => t.undo());
@@ -208,6 +211,84 @@ $('trace-export').onclick = () => traceDo(async (t) => {
   banner.log(`trace: exported ${(text.length / 1024).toFixed(1)} KB of label JSON (docs/labels/SCHEMA.md)`);
 });
 $('trace-load').onchange = () => traceDo(async (t) => { const f = $('trace-load').files[0]; if (f) await t.loadJson(await f.text()); $('trace-load').value = ''; });
+// ---- labels from a list, an ontology or free text (issue #148). The picker searches recent labels, the label set's list (its
+// class palette) and ontology terms (UBERON, CL) from the EBI Ontology Lookup Service, fetched from this page (its CSP
+// connect-src allows www.ebi.ac.uk) and cached in localStorage; free text is the fallback. Suggestions are built with
+// createElement / textContent only: label text can come from the ontology service, from links and from what people type.
+const LISTS = Object.fromEntries(paletteLists(TRACE_TASKS, (c) => CLASS_NAMES[c] || String(c)).map((l) => [l.id, l]));
+const RECENT_KEY = 'hw-recent-labels', OLS_KEY = 'hw-ols-cache-v1', OLS_TTL = 7 * 864e5, OLS_MAX = 100;
+const kept = { get(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* private mode or full */ } } };
+let picked = null;                                                               // an ontology term or free text (null: the selected class's list item)
+const pickedLabel = () => (picked ? { ...picked, class: +$('trace-cls').value } : null);
+const currentLabel = () => pickedLabel() || itemLabel($('trace-task').value, { text: CLASS_NAMES[+$('trace-cls').value] || $('trace-cls').value, class: +$('trace-cls').value });
+function showLabel() {
+  const l = currentLabel(), el = $('trace-label-current'); el.replaceChildren();
+  const b = document.createElement('span'); b.className = 'label-badge'; b.textContent = sourceBadge(l);
+  el.append('New shapes: ', b, ' ' + l.text + (l.term ? ` (${l.term}${l.version ? ', release ' + l.version : ''})` : '') + (l.source === 'list' ? '' : `; class ${CLS_NAME[l.class] || l.class}`));
+  $('trace-label-reset').disabled = !picked;
+}
+const olsCache = () => { const c = kept.get(OLS_KEY, {}); return { q: c && typeof c.q === 'object' && c.q ? c.q : {}, v: c && typeof c.v === 'object' && c.v ? c.v : {} }; };
+const olsFetch = async (url, signal) => { const r = await fetch(url, { signal, credentials: 'omit', referrerPolicy: 'no-referrer', headers: { accept: 'application/json' } }); if (!r.ok) throw new Error(`the ontology service answered ${r.status}`); return r.json(); };
+async function olsVersions(onts, signal) {                                       // ontology id -> its release, cached for OLS_TTL
+  const c = olsCache(), out = {};
+  await Promise.all(onts.map(async (o) => {
+    const hit = c.v[o]; if (hit && Date.now() - hit.at < OLS_TTL && typeof hit.version === 'string') { out[o] = hit.version; return; }
+    try { const v = olsVersion(await olsFetch(olsOntologyUrl(o), signal)); if (v) { out[o] = v; c.v[o] = { at: Date.now(), version: v }; } } catch (e) { if (hit && typeof hit.version === 'string') out[o] = hit.version; }
+  }));
+  const now = olsCache(); kept.set(OLS_KEY, { q: now.q, v: { ...now.v, ...c.v } }); return out;
+}
+async function olsSearch(q, onts, signal) {                                      // terms for a query, cached for OLS_TTL (only the parsed terms are kept)
+  const key = `${onts.join(',')}|${q.trim().toLowerCase()}`, c = olsCache(), hit = c.q[key];
+  if (hit && Date.now() - hit.at < OLS_TTL && Array.isArray(hit.docs)) return parseOlsSearch({ response: { docs: hit.docs } }, onts);
+  const hits = parseOlsSearch(await olsFetch(olsSearchUrl(q, onts), signal), onts);
+  c.q[key] = { at: Date.now(), docs: hits.map((h) => ({ obo_id: h.term, iri: h.iri, label: h.text, ontology_name: h.ontology })) };
+  const keys = Object.keys(c.q).sort((a, b) => c.q[b].at - c.q[a].at); for (const k of keys.slice(OLS_MAX)) delete c.q[k];
+  kept.set(OLS_KEY, c); return hits;
+}
+let labelQuery = null, labelTimer = 0, suggestions = [];
+function renderSuggestions(list) {
+  suggestions = list; const ul = $('trace-label-results'); ul.replaceChildren();
+  for (const [i, s] of list.entries()) {
+    const li = document.createElement('li'), b = document.createElement('button'), badge = document.createElement('span'), text = document.createElement('span');
+    b.type = 'button'; b.dataset.i = String(i); b.dataset.kind = s.kind;
+    badge.className = 'label-badge'; badge.textContent = s.kind === 'recent' ? 'recent ' + sourceBadge(s.label) : s.kind === 'text' ? 'free text' : sourceBadge(s.label);
+    text.textContent = s.label.text; b.append(badge, text);
+    if (s.label.term) { const t = document.createElement('span'); t.className = 'label-term'; t.textContent = s.label.term; b.append(t); }
+    b.onclick = () => chooseLabel(s.label); li.append(b); ul.append(li);
+  }
+}
+function updateSuggestions() {
+  const q = $('trace-label-q').value, onts = $('trace-label-ont').value.split(',').filter(Boolean), recent = cleanLabels(kept.get(RECENT_KEY, [])), list = LISTS[$('trace-task').value] || null;
+  renderSuggestions(document.activeElement === $('trace-label-q') || q ? suggestLabels(q, { recent, list }) : []);
+  if (labelQuery) labelQuery.abort(); clearTimeout(labelTimer);
+  if (!onts.length || q.trim().length < 2) { $('trace-label-status').textContent = onts.length ? 'Type two or more letters to search the ontologies.' : 'Ontology search is off: recent labels, the class list and free text only.'; return; }
+  const ctl = new AbortController(); labelQuery = ctl;
+  labelTimer = setTimeout(async () => {
+    $('trace-label-status').textContent = `Searching ${onts.map((o) => o.toUpperCase()).join(' and ')}...`;
+    try {
+      const [hits, versions] = await Promise.all([olsSearch(q, onts, ctl.signal), olsVersions(onts, ctl.signal)]);
+      if (ctl.signal.aborted) return;
+      renderSuggestions(suggestLabels(q, { recent, list, hits, versions }));
+      $('trace-label-status').textContent = `${hits.length} ontology term${hits.length === 1 ? '' : 's'} (EBI Ontology Lookup Service${Object.keys(versions).length ? '; releases ' + Object.entries(versions).map(([o, v]) => `${o.toUpperCase()} ${v}`).join(', ') : ''}).`;
+    } catch (e) { if (!ctl.signal.aborted) $('trace-label-status').textContent = `Ontology search unavailable (${e.message || e}); recent labels, the class list and free text still work.`; }
+  }, 250);
+}
+function chooseLabel(l) {
+  if (l.source === 'list') {                                                     // a list item: its label set and class
+    if (LISTS[l.list] && $('trace-task').value !== l.list) { $('trace-task').value = l.list; fillTraceCls(); }
+    if ([...$('trace-cls').options].some((o) => +o.value === l.class)) $('trace-cls').value = String(l.class);
+    picked = null;
+  } else { picked = { ...l }; delete picked.class; }                           // its class is the selected one
+  kept.set(RECENT_KEY, pushRecent(kept.get(RECENT_KEY, []), currentLabel()));
+  $('trace-label-q').value = ''; renderSuggestions([]); showLabel(); syncTrace();
+  $('trace-label-status').textContent = `Label for new shapes: ${currentLabel().text}.`;
+}
+$('trace-label-q').oninput = updateSuggestions;
+$('trace-label-q').onfocus = updateSuggestions;
+$('trace-label-q').onkeydown = (ev) => { if (ev.key === 'Enter' && suggestions.length) { ev.preventDefault(); chooseLabel(suggestions[0].label); } else if (ev.key === 'Escape') { $('trace-label-q').value = ''; renderSuggestions([]); } };
+$('trace-label-ont').onchange = updateSuggestions;
+$('trace-label-reset').onclick = () => { picked = null; showLabel(); syncTrace(); };
+showLabel();
 let traceHook = null;
 setInterval(() => {                                                              // a new Neuroglancer frame (another sample, a link): push the controls into it
   const t = traceApi(); if (t && t !== traceHook) { traceHook = t; syncTrace(); }

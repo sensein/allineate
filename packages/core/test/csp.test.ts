@@ -55,7 +55,9 @@ describe('the policies', () => {
         expect(Object.hasOwn(ALLOWED_HOSTS, src.slice('https://'.length)), `${name} connect-src ${src}`).toBe(true);
       }
     }
-    expect(SHELL['connect-src']).toEqual(["'self'", 'https://dandiarchive.s3.amazonaws.com']);
+    expect(SHELL['connect-src']).toEqual(["'self'", 'https://dandiarchive.s3.amazonaws.com', 'https://www.ebi.ac.uk']);
+    // ontology lookup (issue #148) is the shell's only: the Neuroglancer page and its workers never reach it
+    for (const p of [NG, WORKER]) expect(p['connect-src']).not.toContain('https://www.ebi.ac.uk');
   });
   it('serialize in the order given, and refuse a malformed source or directive', () => {
     expect(serialize({ 'default-src': ["'none'"], 'img-src': ["'self'", 'data:'] })).toBe("default-src 'none'; img-src 'self' data:");
