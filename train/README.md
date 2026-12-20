@@ -70,7 +70,7 @@ locations, `run`, `tracking`, `num_workers` and logging cadence. Input files are
 |---|---|
 | `data` | `kind` (`bank` or `zarr`), `bank_dir`, `manifest`, `splits`, `sha256sums`, `verify_shards`, `stains`, `levels`, `tissues`, `max_shards`, `sampling` (`uniform` or `balanced`), `patch` (z, y, x), `task` (`tissue` or `none`), `eval_splits`; zarr only: `assets`, `zarr_base`, `zarr_acquisitions`, `zarr_min_coverage`, `zarr_cache_dir`; dense targets (#12, bank only): `dense` (`tissue`, `nuclei`), `norm` (`view` or `acquisition`), `nuclei_stains`, `nuclei_max_voxel_um`, `tissue_sigma_um`, `nuclei_rule`, `target_cache` (views per worker; `-1` computes every view's targets before the workers fork, about 1.3 MB per view), `intensity_units` (`normalized` or `log`: units of the additive intensity augmentation parameters); use cases (#155): `case`, `case_variants`, `case_layout`, `case_targets`, `case_dir` (see [Use cases](#use-cases-issue-155)) |
 | `augment` | list of `{name, p, ...}`: `flip` (moves dense targets too), `contrast`, `gamma`, `noise`, `blur` (physical sigma in um), `resolution` (down then up by a factor), `bias` (smooth log-domain field, control spacing in um), `level` (2^k block mean, as the pyramid is built); add more with `@hwseg.train.augment.register` (`spatial=True` if it moves voxels) |
-| `model` | `name` (`tiny3d` or `unet3d`); tiny3d: `width`, `depth`, `spacing_input`; unet3d: `width`, `depth`, `max_width`, `spacing_input` (FiLM), `heads` (`cls`, `tissue`, `nuclei`), `strides` (`[]`: nnU-Net plan from `data.patch`), `norm` (`instance` or `batch`). Changing `name` starts the section from that model's defaults |
+| `model` | `name` (`tiny3d` or `unet3d`); tiny3d: `width`, `depth`, `spacing_input`; unet3d: `width`, `depth`, `max_width`, `spacing_input` (FiLM), `heads` (`cls`, `tissue`, `nuclei`), `strides` (`[]`: nnU-Net plan from `data.patch`), `norm` (`instance` or `batch`), `kernel_z` (3, or 1 for in-plane kernels: a 2-D U-Net per plane). Changing `name` starts the section from that model's defaults |
 | `loss` / `optim` | `class_weights` (`none` or `balanced`), `head_weights` (per term: `cls`, `tissue`, `nuclei`, `dist`), `dice`, `source_weights` (pseudo-label policy overrides); `lr`, `weight_decay`, `warmup_steps`, `schedule` (`constant` or `cosine`) |
 | `train` | `steps`, `batch_size` (per GPU), `num_workers`, `amp` (`bf16`, `fp16` or `none`), `log_every`, `ckpt_every`, `keep_ckpts`, `eval_batch_size`, `max_eval_rows`, `stop_after_steps` (test aid) |
 | `tracking` | `wandb`, `mlflow` (off by default, imported only when on), `project`, `gpu_poll_s` |
@@ -110,6 +110,15 @@ At their defaults the case keys leave the config hash unchanged, so existing run
 set, `run.json` records the case manifest's sha256 next to the bank manifest's. The case is applied to the raw view
 before normalization and augmentation, as missing chunks appear in DANDI data. `python -m hwseg.evaluate.cases_bench`
 loads every case's held-out views and evaluates a run on them (see USE-CASES.md).
+
+## Synthetic-data detectors (issue #157)
+
+`train/synth/` holds the generator priors (`priors.json`, measured on the bank's train split by
+`python -m hwseg.synth.priors`) and the detector configs (`configs/det3d.yaml`, `configs/det2d.yaml`). These runs do
+not read the bank: `python -m hwseg.synth.train CONFIG [key=value ...]` trains on volumes from
+`hwseg.synth.generator` (index-deterministic seeds, the #155 case recipes as augmentation) and writes a run directory
+that `hwseg.evaluate.cases_bench` and `hwseg.synth.export` load like any `hwseg.train` run. `model.kernel_z: 1` gives
+the 2-D U-Net (in-plane kernels). Design, results and limits: [docs/models/SYNTH-DETECT.md](../docs/models/SYNTH-DETECT.md).
 
 ## Outputs (run directory)
 

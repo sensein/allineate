@@ -21,7 +21,8 @@ MODEL_DEFAULTS: dict = {
     "tiny3d": {"width": 16, "depth": 3, "spacing_input": True},
     "unet3d": {"width": 16, "depth": 5, "max_width": 256, "spacing_input": False, "heads": ["cls", "tissue", "nuclei"],
                "strides": [],                 # []: nnU-Net pooling plan from data.patch (hwseg.train.model.pool_plan)
-               "norm": "instance"},           # instance | batch (keeps the absolute input level; model.norm_layer)
+               "norm": "instance",            # instance | batch (keeps the absolute input level; model.norm_layer)
+               "kernel_z": 3},                # 3, or 1 for a 2-D U-Net run on every plane (issue #157)
 }
 
 DEFAULTS: dict = {
@@ -103,7 +104,7 @@ COMPAT_DEFAULTS = {"data": {"dense": [], "norm": "view", "nuclei_stains": ["YO",
                    "loss": {"head_weights": {}, "dice": True, "source_weights": {}}}
 UNHASHED_KEYS["data"] = (*UNHASHED_KEYS["data"], "target_cache")
 COMPAT_DEFAULTS["data"]["intensity_units"] = "normalized"           # review of PR #47 (issue #12)
-COMPAT_DEFAULTS["model"] = {"norm": "instance"}
+COMPAT_DEFAULTS["model"] = {"norm": "instance", "kernel_z": 3}                 # kernel_z: issue #157
 COMPAT_DEFAULTS["data"].update(case="", case_variants=[], case_layout="masked", case_targets="observed")  # #155
 UNHASHED_KEYS["data"] = (*UNHASHED_KEYS["data"], "case_dir")
 CASES = ("vol3d", "vol3d_gaps", "stack2d_gaps", "plane2d")                  # hwseg.cases.CASES (a test checks)

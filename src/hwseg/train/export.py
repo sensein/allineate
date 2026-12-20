@@ -181,6 +181,66 @@ def to_fp16(src, dst):
     onnx.save(m16, str(dst))
 
 
+def _clean_graph(g):
+    n = 0
+    if g.doc_string:
+        g.doc_string, n = "", n + 1
+    for node in g.node:
+        if node.doc_string:
+            node.doc_string, n = "", n + 1
+        if len(node.metadata_props):
+            n += len(node.metadata_props)
+            del node.metadata_props[:]
+        for a in node.attribute:                              # subgraphs (If / Loop / Scan bodies)
+            if a.g is not None and a.HasField("g"):
+                n += _clean_graph(a.g)
+            for sg in a.graphs:
+                n += _clean_graph(sg)
+    for vi in (*g.input, *g.output, *g.value_info):
+        if vi.doc_string:
+            vi.doc_string, n = "", n + 1
+        if len(vi.metadata_props):
+            n += len(vi.metadata_props)
+            del vi.metadata_props[:]
+    if len(g.metadata_props):
+        n += len(g.metadata_props)
+        del g.metadata_props[:]
+    return n
+
+
+def strip_provenance(path) -> int:
+    """Remove exporter debug information from an ONNX file in place (issue #165): every doc_string and every
+    node / value / graph ``metadata_props`` entry (PyTorch stack traces, source locations, module paths: they hold
+    absolute paths of the machine that exported, and with them its user name), recursing into subgraphs and
+    functions; model-level ``metadata_props`` are kept except exporter (``pkg.torch``) entries. Weights and
+    operators are not touched. Returns the number of entries removed."""
+    import onnx
+    m = onnx.load(str(path))
+    n = _clean_graph(m.graph)
+    for f in m.functions:
+        if f.doc_string:
+            f.doc_string, n = "", n + 1
+        for node in f.node:
+            if node.doc_string:
+                node.doc_string, n = "", n + 1
+            if len(node.metadata_props):
+                n += len(node.metadata_props)
+                del node.metadata_props[:]
+        if len(f.metadata_props):
+            n += len(f.metadata_props)
+            del f.metadata_props[:]
+    if m.doc_string:
+        m.doc_string, n = "", n + 1
+    keep = [(p.key, p.value) for p in m.metadata_props if not p.key.startswith("pkg.torch")]
+    n += len(m.metadata_props) - len(keep)
+    del m.metadata_props[:]
+    for k, v in keep:
+        p = m.metadata_props.add()
+        p.key, p.value = k, v
+    onnx.save(m, str(path))
+    return n
+
+
 def set_metadata(path, meta: dict):
     import onnx
     m = onnx.load(str(path))
@@ -290,11 +350,15 @@ def export_run(rdir, out=None, sizes=((16, 64, 64), (16, 128, 128)), opset=18, t
             "hwseg.training_data": "DANDI:000108 (CC-BY-4.0), snapshot bank v1 train split; rule-made weak labels",
             "hwseg.weights_licence": "CC-BY-4.0 proposed (training data CC-BY-4.0); to be confirmed by the maintainers"}
     set_metadata(f32, meta)
+    stripped = strip_provenance(f32)                      # issue #165: no build paths in published files
     to_fp16(f32, f16)
+    strip_provenance(f16)
     tol = tolerance or PARITY_TOLERANCE
     report = {"exporter": how, "opset": opset, "multiple": list(net.multiple), "heads": list(net.heads),
               "inputs": ["x", "spacing"] if net.spacing_input else ["x"], "outputs": output_names(net.heads),
               "metadata": meta, "parity_tolerance": tol,
+              "stripped": {"entries": stripped, "note": "doc_strings and node metadata (stack traces, source "
+                                                        "locations) removed by strip_provenance (issue #165)"},
               "parity_inputs": "worst over the bank's public-sample middle planes (one per listed level, repeated along "
                                "z, normalized as data.norm; acquisition norm uses the view median and the median "
                                f"acquisition scale {MEDIAN_ACQ_SCALE}) and one fixed random patch", "files": {}}
