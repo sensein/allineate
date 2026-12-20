@@ -1,7 +1,8 @@
 // Neurodesk reference model inside our Neuroglancer build: select it in the hook, run it on the view, and check that the served
 // segmentation volume has labels across the field of view; then drop the cached volume and check that it regenerates from the
 // parameters in its source URL (the shared-link path). Env: SITE (assembled Pages tree), ASSET, MODEL (nd_stardist), P (um per
-// screen px), DEPTH (planes), EP (wasm|webgpu), SHOT_DIR.
+// screen px), DEPTH (planes), EP (wasm|webgpu), SHOT_DIR, WEIGHTS_DIR (answer the weight downloads from local copies of the
+// same files, for networks where the weight host shows headless browsers a CAPTCHA; nd-seg.js still checks size and SHA-256).
 import { chromium } from 'playwright';
 import { ngState } from '../ng-state.js';
 import http from 'http'; import fs from 'fs'; import path from 'path';
@@ -14,6 +15,10 @@ const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '
 const page = await browser.newPage({ viewport: { width: 1300, height: 800 } });
 page.on('pageerror', (e) => console.log('[pageerror]', e.message.slice(0, 200)));
 if (process.env.EP) await page.addInitScript((ep) => { globalThis.__hwNdEP = ep; }, process.env.EP);
+if (process.env.WEIGHTS_DIR) await page.context().route('https://huggingface.co/**', (route) => {
+  const f = path.join(process.env.WEIGHTS_DIR, path.basename(new URL(route.request().url()).pathname));
+  return fs.existsSync(f) ? route.fulfill({ body: fs.readFileSync(f), headers: { 'content-type': 'application/octet-stream', 'access-control-allow-origin': '*' } }) : route.continue();
+});
 const sp = [2.5632620818012344, 3.625, 2.5632620818012344];
 const state = ngState([ASSET], { sp, off: [180247, 26568, -237] }, { cx: 24818 * sp[2], cy: 1023 * sp[1], z: 1019, p: +(process.env.P || 1.0) });
 await page.goto(`http://localhost:${PORT}/ng/index.html#!${encodeURIComponent(JSON.stringify(state))}`);

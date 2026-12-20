@@ -96,6 +96,12 @@ jobs:
         with:
           path: build/ng-dist
           key: ng-dist-build-job-${{ env.NG_COMMIT }}-${{ hashFiles('scripts/build_neuroglancer.sh', 'scripts/neuroglancer/**') }}
+      # This job starts on a fresh runner: the Neuroglancer build installs only its own checkout (build/ng-src), and the js job's
+      # install is on another runner. The assembly gets the root workspace as package-lock.json pins it, so a step that copies a
+      # locked npm package into the site (as #58's first packaging did) has its input, whether the build was restored or fresh.
+      # It runs after the Neuroglancer build, which so cannot pick up a package from the root node_modules; no install scripts.
+      - name: Install the root workspace for the assembly (pinned by package-lock.json, no install scripts)
+        run: npm ci --ignore-scripts
       - name: Assemble the site
         run: bash scripts/assemble_pages.sh "$RUNNER_TEMP/site"
       - name: Upload the site (artifact github-pages, used by e2e and deploy)
@@ -103,6 +109,9 @@ jobs:
         with: { path: "${{ runner.temp }}/site" }
       - name: Digest of the site artifact (upload-pages-artifact leaves the tar in RUNNER_TEMP; e2e and deploy print the same line)
         run: sha256sum "$RUNNER_TEMP/artifact.tar" | sed 's#  .*#  site artifact (github-pages/artifact.tar)#'
+      # e2e and deploy need this job, so neither starts unless the tar they get holds every onnxruntime-web build in ORT_PAIRS
+      - name: The artifact holds each onnxruntime-web JS/WASM pair the site loads, as pinned, with its license notice
+        run: node scripts/check_site_artifact.mjs "$RUNNER_TEMP/artifact.tar"
 
   e2e:
     name: End-to-end (Playwright, software WebGPU)
@@ -131,6 +140,9 @@ jobs:
       - name: Smoke test (page, service worker, Python self-test, hello and blob demos, the stable hier_regions model on a small view)
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/smoke_test.mjs
+      - name: Vendored runtimes (Pyodide, onnxruntime-web, fzstd from the site, no CDN; a tiny onnxruntime-web session on WebAssembly; tampering refused)
+        env: { SITE: "${{ runner.temp }}/site" }
+        run: node demo/test/vendor_test.mjs
       - name: Freehand tracing (drag on a panel, painted layer via the service worker, undo, export / reload, shared link)
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/trace_test.mjs

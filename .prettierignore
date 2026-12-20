@@ -6,6 +6,12 @@
 !types/**
 !scripts/
 !scripts/build.mjs
+!scripts/vendor_runtime.mjs
+!scripts/vendor_runtime.d.mts
+!scripts/check_remote_code.mjs
+!scripts/check_remote_code.d.mts
+!scripts/check_site_artifact.mjs
+!scripts/check_site_artifact.d.mts
 !eslint.config.js
 !vitest.config.ts
 !tsconfig.json

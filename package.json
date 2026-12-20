@@ -28,5 +28,9 @@
     "typescript": "6.0.3",
     "typescript-eslint": "8.75.0",
     "vitest": "5.1.2"
+  },
+  "dependencies": {
+    "clipper-lib": "6.4.2",
+    "fzstd": "0.1.1"
   }
 }

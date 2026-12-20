@@ -1,7 +1,8 @@
 // Label-free comparison of our hand-written programs with the Neurodesk reference models on the same real windows.
 // Runs everything in headless Chromium exactly as the Neuroglancer hook does (WebGPU engine for our programs, onnxruntime-web
 // for the references), on windows streamed from DANDI 000108, and dumps the window + every label volume to OUT_DIR for
-// scripts/nd_compare.py (metrics, overlays). Env: DEMO_ROOT (demo/), OUT_DIR, PORT, EP (wasm|webgpu), CELLS / VESSELS (asset
+// scripts/nd_compare.py (metrics, overlays). Env: DEMO_ROOT (an assembled site, scripts/assemble_pages.sh: onnxruntime-web is served
+// from its vendor/ directory, which demo/ does not have; default demo/), OUT_DIR, PORT, EP (wasm|webgpu), CELLS / VESSELS (asset
 // specs "STAIN:SAMPLE,..."), CORE (window core, px), Z (planes incl. margins), ONLY (models to (re)run, merged into meta.json),
 // DIAM (override the declared object diameter, um).
 import { chromium } from 'playwright';

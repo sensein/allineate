@@ -10,6 +10,8 @@
 - Any job of a run on main can write cache entries, and the Neuroglancer cache key is predictable, so a run on main (the
   only runs that deploy) never restores the build from the cache: it builds afresh. Pull request runs restore it.
 - A run on main is never cancelled by a newer push (it may be deploying).
+- The build job installs the locked root workspace before it assembles the site (a fresh runner has none), and checks the
+  artifact tar for the onnxruntime-web builds the site loads before e2e and deploy can start (review of #86, #135).
 - Nothing pushes `gh-pages` any more: scripts/deploy_pages.sh is retired (docs/dev/DEPLOY.md)."""
 import pathlib
 import re
@@ -227,3 +229,34 @@ def test_every_neuroglancer_cache_key_covers_the_patches():
     for job_id, key in keys:
         assert re.search(r"hashFiles\([^)]*'scripts/build_neuroglancer\.sh'[^)]*'scripts/neuroglancer/\*\*'", key), f"{job_id}: {key}"
     assert any((ROOT / "scripts/neuroglancer").glob("*.patch")), "the patches the key covers"
+
+
+def _step_index(steps, pattern):
+    hits = [i for i, s in enumerate(steps) if re.search(pattern, str(s.get("run", "")).strip())]
+    assert len(hits) == 1, f"expected one step running {pattern!r}, found {hits}"
+    return hits[0]
+
+
+def test_build_job_installs_the_root_workspace_before_assembly():
+    """The build job starts on a fresh runner: the Neuroglancer build installs only build/ng-src, and the js job's install is
+    on another runner. The assembly gets the locked root workspace (a step that copies a locked npm package into the site needs
+    it), on both cache paths, and the install comes after the Neuroglancer build so that build cannot resolve a root package."""
+    steps = _jobs()["build"]["steps"]
+    install = _step_index(steps, r"^npm ci --ignore-scripts$")
+    assert _step_index(steps, r"build_neuroglancer\.sh$") < install < _step_index(steps, r"assemble_pages\.sh")
+    assert "if" not in steps[install], "a restored build and a fresh one both need the install"
+    assert not [s for s in steps[:install] if re.search(r"\bnpm (ci|install|i)\b", str(s.get("run", "")))], "one root install"
+
+
+def test_build_job_checks_the_artifact_before_e2e_and_deploy():
+    """The tar upload-pages-artifact leaves in RUNNER_TEMP is what e2e tests and deploy publishes: the build job checks it for
+    every onnxruntime-web JS/WASM pair in scripts/check_site_artifact.mjs (ORT_PAIRS) before either job can start."""
+    jobs = _jobs()
+    steps = jobs["build"]["steps"]
+    upload = steps.index(_steps_using(jobs["build"], "actions/upload-pages-artifact")[0])
+    check = _step_index(steps, r'^node scripts/check_site_artifact\.mjs "\$RUNNER_TEMP/artifact\.tar"$')
+    assert check > upload and "if" not in steps[check] and "continue-on-error" not in steps[check], steps[check]
+    for job_id in ("e2e", "deploy"):
+        needs = jobs[job_id]["needs"]
+        assert "build" in ([needs] if isinstance(needs, str) else needs), job_id
+    assert (ROOT / "scripts/check_site_artifact.mjs").exists()

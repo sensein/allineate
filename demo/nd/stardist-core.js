@@ -2,7 +2,7 @@
 // StarDist 2D post-processing and tiling, ported from StarDist 0.9.1 and csbdeep 0.8.1.
 // Pure and DOM-free: the worker and the Node tests import it. Every function names the
 // Python (or C++) it reproduces; validation/reference.json holds that code's results.
-// clipper-lib 6.4.2 (Boost licence) is loaded at runtime from the CDN by nd-seg.js and handed over with setClipper().
+// clipper-lib 6.4.2 (Boost licence) is bundled from npm into demo/vendor/clipper.js; nd-seg.js imports it on the first run and hands it over with setClipper().
 let ClipperLib = null;
 export function setClipper(c) { ClipperLib = c; }
 

@@ -1,7 +1,8 @@
 // Neurodesk reference models (github.com/neurodesk/webapps) run on tiles of our streamed light-sheet volumes.
 // The pre/post-processing ports (cellpose-core.js, stardist-core.js, cellfinder-detect.js) are vendored from the Neurodesk apps;
 // the network weights are NOT in this repository: they are fetched at run time from the Neurodesk Hugging Face asset store
-// (CORS-enabled, pinned revisions, checked against the published sha256) and executed with onnxruntime-web from a pinned CDN.
+// (CORS-enabled, pinned revisions, checked against the published sha256) and executed with onnxruntime-web, which this site serves
+// itself (demo/vendor/runtime.js pins its files; scripts/vendor_runtime.mjs checks them when the site is assembled).
 //
 // Every runner takes a tile of the pyramid as log(I+1) (z, y, x), the voxel spacing in um and a declared object diameter in um,
 // and returns either linked 3-D instances (same linking rule as our own programs: demo/instances.js) or a class mask.
@@ -9,11 +10,11 @@ import { resizePlane2D, runNet2D, followFlows2D, clusterMasks, removeBadFlowMask
 import * as SD from './stardist-core.js';
 import { createDetector } from './cellfinder-detect.js';
 import { labelComponents, linkTracks } from '../instances.js';
+import { ORT, runtimeUrl } from '../vendor/runtime.js';
 
-export const ORT_VERSION = '1.29.0';
-const ORT_BASE = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION}/dist/`;
-const CLIPPER_URL = 'https://cdn.jsdelivr.net/npm/clipper-lib@6.4.2/clipper.js';
-const CLIPPER_SHA256 = 'a650c6946682edc1a64016f6553eeb5c32ce45eb7ca0ad5d8221961af011d97c';   // = clipper.js in npm's clipper-lib-6.4.2.tgz
+export const ORT_VERSION = ORT.version;
+const ORT_BASE = runtimeUrl(ORT);                         // <site>/vendor/onnxruntime-web/<version>/: the module and its WebAssembly
+const CLIPPER_MODULE = '../vendor/clipper.js';            // clipper-lib 6.4.2 from npm, bundled by scripts/build.mjs (package-lock.json integrity)
 const HF = 'https://huggingface.co/datasets/';
 
 // Model cards. `px` = the object diameter in pixels the network was trained for: each plane is resampled (anisotropically:
@@ -54,22 +55,13 @@ export const REF = {
 };
 export const isRef = (k) => Object.prototype.hasOwnProperty.call(REF, k);
 
-// ---- runtime: onnxruntime-web (WebGPU execution provider, WASM fallback) and clipper-lib, both from pinned CDN versions
+// ---- runtime: onnxruntime-web (WebGPU execution provider, WASM fallback) and clipper-lib, both served by this site (issue #70)
 let ortP = null, clipP = null; const sessions = {}, epUsed = {};
 async function getOrt() {
   return (ortP ||= (async () => { const ort = await import(/* @vite-ignore */ ORT_BASE + 'ort.webgpu.min.mjs'); ort.env.wasm.wasmPaths = ORT_BASE; ort.env.wasm.numThreads = (globalThis.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1); return ort; })());
 }
-async function getClipper() {   // the source runs through new Function, so it must be exactly the pinned file (docs/security/REVIEW.md, M4)
-  return (clipP ||= (async () => {
-    let buf;   // a network failure may be retried on the next call; a digest mismatch below is kept (no second chance)
-    try {
-      const res = await fetch(CLIPPER_URL); if (!res.ok) throw new Error('clipper-lib: HTTP ' + res.status);
-      buf = await res.arrayBuffer();
-    } catch (e) { clipP = null; throw e; }
-    if ((await sha256hex(buf)) !== CLIPPER_SHA256) throw new Error('clipper-lib: sha256 mismatch');
-    const src = new TextDecoder().decode(buf), m = { exports: {} }; new Function('module', 'exports', src)(m, m.exports);
-    SD.setClipper(m.exports); return m.exports;
-  })());
+async function getClipper() {   // an ES module of this site, loaded on the first StarDist run; a failed load may be retried on the next call
+  return (clipP ||= import(CLIPPER_MODULE).then((m) => { SD.setClipper(m.default); return m.default; }, (e) => { clipP = null; throw e; }));
 }
 async function sha256hex(buf) { const d = await crypto.subtle.digest('SHA-256', buf); return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join(''); }
 // The execution provider: globalThis.__hwNdEP = 'wasm' | 'webgpu' (or ?ndep= in the page URL) forces one; default WebGPU first and

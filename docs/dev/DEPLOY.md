@@ -22,8 +22,13 @@ the `gh-pages` branch is no longer served and can be deleted.
 ## What CI does
 
 - **`build`** (`contents: read`): builds Neuroglancer at the pinned commit (`scripts/build_neuroglancer.sh`, which runs
-  `npm ci` with install scripts, i.e. third-party code), assembles the site (`scripts/assemble_pages.sh`), uploads it as
-  the `github-pages` artifact with `actions/upload-pages-artifact`, and prints the artifact's SHA-256.
+  `npm ci` with install scripts, i.e. third-party code), installs the root workspace from `package-lock.json`
+  (`npm ci --ignore-scripts`: the runner is fresh, and the Neuroglancer build fills only its own checkout), assembles the
+  site (`scripts/assemble_pages.sh`), uploads it as the `github-pages` artifact with `actions/upload-pages-artifact`, and
+  prints the artifact's SHA-256. Last, `scripts/check_site_artifact.mjs` reads that tar and fails the job unless it holds
+  every onnxruntime-web build the site loads (`ORT_PAIRS`: the JS files and the WebAssembly they load, each with its pinned
+  size and SHA-256, and the license notice next to them), so `e2e` and `deploy` never start on an artifact without them.
+  A second runtime version is one more entry in `ORT_PAIRS`.
 - **`e2e`** (`contents: read`): downloads that artifact, prints the same SHA-256, unpacks it and runs the Playwright tests
   against it.
 - **`deploy`** (`pages: write`, `id-token: write`): only on `main` (push or Run workflow), after `python`, `js`, `build`
