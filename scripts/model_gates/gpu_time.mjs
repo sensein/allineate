@@ -5,7 +5,7 @@
 // adapter's own limits; one full-size tile is run 3x on synthetic log-intensity data (these programs have a fixed op count, so the
 // cost depends on the tile size, not the content) and the per-view time is (median tile time) x (tiles in the view).
 // Measured: GPU compute + readback of the output planes. NOT measured: streaming chunks from S3, exposure program, labelling.
-import http from 'http'; import fs from 'fs'; import path from 'path'; import { fileURLToPath } from 'url';
+import http from 'http'; import fs from 'fs'; import path from 'path'; import { execFileSync } from 'child_process'; import { fileURLToPath } from 'url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..'), DEMO = path.join(ROOT, 'demo');
 const { chromium } = await import(path.join(process.env.PW_DIR || '.', 'node_modules/playwright/index.mjs'));
 const mode = process.argv[2] || 'hw', outFile = process.argv[3] || null;
@@ -65,7 +65,13 @@ const res = await page.evaluate(async () => {
   }
   return { adapter, limits: eng.limits, models: out };
 });
-res.mode = mode; res.date = new Date().toISOString(); res.node = process.env.SLURMD_NODENAME || null;
+// Record the GPU type, never the host name: the output is committed to a public repository (#78).
+const gpuType = () => {
+  if (mode === 'swiftshader') return 'SwiftShader (software WebGPU on the CPU)';
+  try { return execFileSync('nvidia-smi', ['--query-gpu=name', '--format=csv,noheader'], { encoding: 'utf8' }).split('\n')[0].trim() || null; }
+  catch { return res.adapter?.description || null; }
+};
+res.mode = mode; res.date = new Date().toISOString(); res.gpu = gpuType();
 console.log(JSON.stringify(res, null, 1));
 if (outFile) fs.writeFileSync(outFile, JSON.stringify(res, null, 1) + '\n');
 await browser.close(); srv.close();

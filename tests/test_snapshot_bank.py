@@ -168,7 +168,7 @@ def test_end_to_end_plan_sample_assemble(strips, tmp_path):
     m.main(["sample", "--out", str(out), "--task", "0", "--base", str(base)])
     part = json.loads((out / "parts" / "part-0000.json").read_text())
     assert part["error"] is None, part["error"]
-    assert part["provenance"]["host"] and "command" in part["provenance"]
+    assert "host" not in part["provenance"] and "command" in part["provenance"]
     rows = part["rows"]
     got = {r["tissue"] for r in rows}
     assert got == set(S.TISSUES), (got, part["missing"])
@@ -242,6 +242,24 @@ def test_committed_summary_has_no_local_paths(strips, tmp_path):
     m.main(["assemble", "--out", str(out), "--commit-dir", str(commit)])
     prov = json.loads((commit / "summary.json").read_text())["provenance"]
     assert "host" not in prov and "command" not in prov and "git_commit" in prov
+
+
+def test_provenance_names_no_host_or_node(monkeypatch):
+    """Issue #78: a part or summary may be committed, so provenance keeps the Slurm job id but no host or node name."""
+    import os
+    import socket
+    for k in [k for k in os.environ if k.startswith("SLURM")]:   # the suite may itself run in a Slurm job
+        monkeypatch.delenv(k)
+    node, login = "node" + "4321", "login" + "123"   # made up, and built from pieces so the personal-path check passes
+    monkeypatch.setenv("SLURM_JOB_ID", "123")
+    monkeypatch.setenv("SLURMD_NODENAME", node)
+    monkeypatch.setenv("SLURM_JOB_NODELIST", node)
+    monkeypatch.setenv("SLURM_SUBMIT_HOST", login)
+    prov = S.provenance(argv=["snapshot_bank.py", "sample"])
+    assert prov["slurm"] == {"SLURM_JOB_ID": "123"}
+    assert "host" not in prov and "hostname" not in prov
+    text = json.dumps(prov)
+    assert node not in text and login not in text and socket.gethostname() not in text
 
 
 def test_split_pinned_donors_and_adjacent_slabs():

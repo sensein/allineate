@@ -37,7 +37,7 @@
    ],
    "depth_planes": 9,
    "limits": {
-    "source": "measured: headless Chromium (Playwright chromium-1255) with hardware WebGPU (Dawn/Vulkan), NVIDIA H100 80GB, Slurm node1703, 2026-12-16 (docs/models/gates/gpu_time.json)",
+    "source": "measured: headless Chromium (Playwright chromium-1255) with hardware WebGPU (Dawn/Vulkan), NVIDIA H100 80GB on a Slurm GPU node, 2026-12-16 (docs/models/gates/gpu_time.json)",
     "maxStorageBufferBindingSize": 2147483644,
     "maxBufferSize": 4294967292
    }

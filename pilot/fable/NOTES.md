@@ -278,7 +278,7 @@ Brief: level-0 FOV pass of ~500x300 voxels must fit the viewer buffer (demo/app.
 slab = 2*halo_z + 1, halo = sum over layers of the largest window radius in voxels); more visible nuclei / somata;
 vessels with higher precision. Both banks used: strip bank (.../fable/bank) and stitched bank (.../fable/slabbank),
 levels 0 and 1. Generators: make_blobs_v2.py, make_vessels_v2.py; iteration script run_r2.sh (weights for each
-iteration under /orcd/scratch/bcs/002/satra/hwseg-tmp/fable/out/r2_N/). `fable_check.py cost` prints the buffer numbers.
+iteration under `$HWSEG_WORK/fable/out/r2_N/`). `fable_check.py cost` prints the buffer numbers.
 
 Design decisions that make it cheap: ONE layer with local attention (everything else is global heads or MLPs, which add
 no halo); z window 5 um (blobs: 2 voxels at L0 -> 5-plane slab) or 1 voxel (vessels: 3-plane slab); in-plane windows

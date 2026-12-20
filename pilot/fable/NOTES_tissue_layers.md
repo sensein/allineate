@@ -163,7 +163,7 @@ Attention windows (half-extent; all heads except the 120 um smoother are in-plan
 outline = boundary of bg; gray/white boundary = boundary between cortex and wm. No per-stain variants were needed
 because no intensity cue is used; that also means the gray/white boundary is a *distance* surface, not a measured one.
 
-Intermediate weight files of every iteration: /orcd/scratch/bcs/002/satra/hwseg-tmp/fable/out/tl/{t1,t2,c1..c6,f1,f2}.
+Intermediate weight files of every iteration: `$HWSEG_WORK/fable/out/tl/{t1,t2,c1..c6,f1,f2}` (pilot author's scratch).
 `figs_tissue/`: default-view class maps at L6 (4 whole slabs) and L5 (12 windows) for the three programs; cortex_wm at
 c0.5 / c2 / c4 / g0.5 / g2 on L6; dark (b-0.5) and washed-out (b+0.6) views; zoomed crop; pseudo-L4; the repo harness
 (`pilot/scripts/fable_eval.py`) montages for tissue at L5; robustness tables `robust_*.txt`.

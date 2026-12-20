@@ -23,7 +23,6 @@ import hashlib
 import io
 import json
 import os
-import socket
 import struct
 import subprocess
 import sys
@@ -530,6 +529,9 @@ def thumbnail(v):
 # ----------------------------------------------------------------------------------------------------------- provenance
 
 
+SLURM_PROVENANCE = ("SLURM_JOB_ID", "SLURM_ARRAY_JOB_ID", "SLURM_ARRAY_TASK_ID", "SLURM_JOB_PARTITION")
+
+
 def provenance(argv=None, repo=None):
     repo = repo or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -545,12 +547,13 @@ def provenance(argv=None, repo=None):
         zv = zarr.__version__
     except Exception:
         zv = None
+    # no host or node name (issue #78, as in train/runrecord.py): parts and summaries can be committed, and the Slurm job
+    # id is enough to find a run in the scheduler's accounting
     return dict(git_commit=git("rev-parse", "HEAD"), git_dirty=bool(git("status", "--porcelain", "--untracked-files=no")),
-                command=" ".join(argv if argv is not None else sys.argv), host=socket.gethostname(),
+                command=" ".join(argv if argv is not None else sys.argv),
                 time_utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), python=sys.version.split()[0],
                 numpy=numpy.__version__, zarr=zv,
-                slurm={k: os.environ[k] for k in ("SLURM_JOB_ID", "SLURM_ARRAY_JOB_ID", "SLURM_ARRAY_TASK_ID",
-                                                   "SLURM_JOB_PARTITION", "SLURMD_NODENAME") if k in os.environ})
+                slurm={k: os.environ[k] for k in SLURM_PROVENANCE if k in os.environ})
 
 
 # --------------------------------------------------------------------------------------------------------------- sample

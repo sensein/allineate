@@ -1,7 +1,7 @@
 # Hierarchical hand-programmed transformer: progress log
 
-Scratch outputs: /orcd/scratch/bcs/002/satra/hwseg-tmp/hier/ (PNGs named below). All numbers chosen by reasoning and by
-looking at images / printed statistics; no optimizer, no labels.
+Scratch outputs: `$HWSEG_WORK/hier/` in the pilot author's scratch directory (PNGs named below; not in the
+repository). All numbers chosen by reasoning and by looking at images / printed statistics; no optimizer, no labels.
 
 ## 2026-11-24 phase 1 start
 * Sibling worktrees (`hier`, `agent-ad3f...`, `hbt-neurodesk`) hold no extra work (fresh checkouts of 992ebb4): nothing reused.
