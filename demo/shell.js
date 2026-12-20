@@ -50,7 +50,7 @@ function fillModels() {
 }
 const showDiam = () => { const m = MODELS.find((x) => x.key === $('model').value); $('diam').hidden = $('diamlab').hidden = !(m && m.diam); $('modelnote').textContent = m && m.key ? (m.status === 'experimental' ? 'Experimental (failed at least one acceptance gate): ' : m.status === 'retired' ? 'Retired: ' : '') + m.note : ''; };
 const hook = () => { const f = $('ng'); try { return f && f.contentWindow && f.contentWindow.__hwNg; } catch (e) { return null; } };
-let current = null, polled = 0, wasBusy = false, runTask = null;
+let current = null, polled = 0, wasBusy = false, runTask = null, infoHook = null;
 
 async function open(ngOverride = null) {
   const mode = $('mode').value, rows = sel(); if (!rows.length) return;
@@ -86,13 +86,14 @@ function updateInfo() {
   const pct = (c, k) => (100 * k / sum(c)).toFixed(0);   // hierarchical regions: voxels per label 0 (background) .. 8 (other tissue)
   const hreg = (c) => `tissue ${pct(c, sum(c.slice(1)))}%, white matter ${pct(c, c[7])}%, bands I-VI ${pct(c, sum(c.slice(1, 7)))}%`;
   if (h && h.last) rows.push(['Last run', h.last.hregions ? `${hreg(h.last.counts)} (level ${h.last.level})` : h.last.regions ? `tissue ${h.last.tissuePct.toFixed(0)}%, white matter ${h.last.wmPct.toFixed(0)}% (level ${h.last.level})` : `${h.last.n} detections (${h.last.model}, level ${h.last.level}${h.last.ref ? `, ${h.last.ref.seconds.toFixed(0)} s, ${Object.values(h.last.ref.ep).join('/')}` : ''})`]);
-  $('info').innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
+  $('info').replaceChildren(...rows.flatMap(([k, v]) => { const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = k; dd.textContent = String(v); return [dt, dd]; }));   // text only: view-state values come from links
 }
 
 // ---- bridge to the hook inside the iframe: status events -> banner, busy flag -> a banner task
 setInterval(() => {
   const h = hook(); $('run').disabled = !(h && h.ready) || !$('model').value;
   if (!h) return;
+  if (h.ready && h !== infoHook) { infoHook = h; updateInfo(); }                // a new viewer is ready: its window (from a link, say) joins the info rows
   for (const e of h.events) if (e.n > polled) { polled = e.n; banner.log('model: ' + e.msg, /^error|request failed:/.test(e.msg) ? 'error' : 'info'); }   // numbered: the hook keeps only the last 200
   if (h.busy && !wasBusy) runTask = banner.start('infer', `${MODELS.find((m) => m.key === $('model').value)?.label || 'model'} on the current view`);
   if (!h.busy && wasBusy && runTask) { const last = h.events[h.events.length - 1]; banner.finish(runTask, !/^error/.test(last ? last.msg : ''), last ? last.msg : ''); runTask = null; updateInfo(); }
@@ -189,7 +190,13 @@ const traceApi = () => { const h = hook(); return h && h.trace; };
 const syncTrace = () => { const t = traceApi(); if (t) t.set(traceOpts()); return t; };
 const traceDo = async (f) => { const t = syncTrace(); if (!t) { banner.log('the Neuroglancer view is not ready yet', 'error'); return; } try { await f(t); } catch (e) { banner.log('trace: ' + (e.message || e), 'error'); } };
 $('trace-task').onchange = () => { fillTraceCls(); syncTrace(); };
-for (const id of ['trace-on', 'trace-tool', 'trace-fill', 'trace-cls', 'trace-mode', 'trace-simplify', 'trace-smooth']) $(id).onchange = () => syncTrace();
+for (const id of ['trace-on', 'trace-tool', 'trace-fill', 'trace-cls', 'trace-mode', 'trace-simplify', 'trace-smooth']) $(id).onchange = () => { $('trace-edit').hidden = $('trace-tool').value !== 'edit'; syncTrace(); };
+// shape editing (#147): the buttons act on the selected shape (the pointer gestures are in the frame, demo/trace-ui.js)
+const traceEdit = (op) => traceDo(async (t) => { const s = t.selection(); if (!s) throw new Error('select a shape first (tool "edit", click it on its plane)'); await t.edit(s.id, typeof op === 'function' ? op(s, t) : op); });
+$('trace-del-vertex').onclick = () => traceEdit((s) => { if (s.vertex === null) throw new Error('click a vertex of the selected shape first'); return { op: 'delete', i: s.vertex }; });
+$('trace-del-shape').onclick = () => traceEdit({ op: 'remove' });
+$('trace-simplify-shape').onclick = () => traceEdit({ op: 'simplify', tol: +$('trace-edit-tol').value });
+$('trace-toggle-closed').onclick = () => traceEdit((s, t) => { const sh = t.shapes().find((x) => x.id === s.id); return sh && sh.closed ? { op: 'open' } : { op: 'close', fill: $('trace-fill').checked }; });
 $('trace-annotator').onchange = () => { try { localStorage.setItem('hw-annotator', $('trace-annotator').value.trim()); } catch (e) { /* private mode */ } syncTrace(); };
 $('trace-undo').onclick = () => traceDo((t) => t.undo());
 $('trace-redo').onclick = () => traceDo((t) => t.redo());
@@ -204,7 +211,11 @@ $('trace-load').onchange = () => traceDo(async (t) => { const f = $('trace-load'
 let traceHook = null;
 setInterval(() => {                                                              // a new Neuroglancer frame (another sample, a link): push the controls into it
   const t = traceApi(); if (t && t !== traceHook) { traceHook = t; syncTrace(); }
-  if (t) { $('trace-status').textContent = t.status; $('trace-undo').disabled = !t.canUndo; $('trace-redo').disabled = !t.canRedo; }
+  if (t) { $('trace-status').textContent = t.status; $('trace-undo').disabled = !t.canUndo; $('trace-redo').disabled = !t.canRedo;
+    const s = t.selection && t.selection(), sh = s && t.shapes().find((x) => x.id === s.id);
+    for (const id of ['trace-del-shape', 'trace-simplify-shape', 'trace-toggle-closed']) $(id).disabled = !sh;
+    $('trace-del-vertex').disabled = !sh || s.vertex === null;
+    $('trace-selection').textContent = sh ? `Selected: ${sh.kind}, ${sh.vertices.length} vertices, ${sh.label.text}, ${sh.axis} plane ${sh.index}${s.vertex === null ? '' : `; vertex ${s.vertex + 1}`}` : 'Nothing selected.'; }
 }, 500);
 
 let askedPy = new Set();
@@ -242,5 +253,5 @@ if (ui.model !== undefined && [...$('model').options].some((o) => o.value === ui
 else if (ui.model) linkNotice ||= `The link's model "${ui.model}" is ${linkModel ? 'not available for this stain' : 'an unknown model'}; showing "${$('model').selectedOptions[0]?.textContent || 'none'}" instead.`;
 if (linkNotice) { banner.log(linkNotice, 'error'); ui.auto = false; }
 if (ui.alpha) { $('segalpha').value = ui.alpha; $('segalpha-v').textContent = ui.alpha + '%'; } if (ui.depth) $('depth').value = ui.depth; if (ui.diam) $('diam').value = ui.diam; if (ui.auto) $('auto').checked = true; legend(); showDiam();
-window.__shell = { open, hook, shareUrl, linkNotice, get current() { return current; } };
+window.__shell = { open, hook, shareUrl, linkNotice, refreshInfo: updateInfo, get current() { return current; } };
 await open(shared && shared.ng ? shared.ng : null);

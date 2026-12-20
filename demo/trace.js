@@ -313,6 +313,148 @@ function changedVoxels(edits, edit) {
   }
   return n;
 }
+function displayToViewport(invView, display) {
+  const m = (i) => invView[i] ?? 0;
+  const c0 = [m(0), m(1), m(2)];
+  const c1 = [m(4), m(5), m(6)];
+  const r = [0, 1, 2].map((i) => (display[i] ?? 0) - m(12 + i));
+  const dot = (a2, b2) => a2[0] * b2[0] + a2[1] * b2[1] + a2[2] * b2[2];
+  const a = dot(c0, c0);
+  const b = dot(c0, c1);
+  const d = dot(c1, c1);
+  const p = dot(c0, r);
+  const q = dot(c1, r);
+  const det = a * d - b * b;
+  if (!(Math.abs(det) > 1e-30)) return [0, 0];
+  return [(p * d - q * b) / det, (q * a - p * b) / det];
+}
+function shapeGlobal(s, position, dimIdx, off, f) {
+  const [pa, pb] = inPlaneAxes(s.axis);
+  return s.vertices.map(([a, b]) => {
+    const g = Array.from(position);
+    g[dimIdx[pa]] = fromLevelCoord(a, off[AXIS_INDEX[pa]], f);
+    g[dimIdx[pb]] = fromLevelCoord(b, off[AXIS_INDEX[pb]], f);
+    return g;
+  });
+}
+function globalToPlane(g, axis, dimIdx, off, f) {
+  const [pa, pb] = inPlaneAxes(axis);
+  return [toLevelCoord(g[dimIdx[pa]] ?? 0, off[AXIS_INDEX[pa]], f), toLevelCoord(g[dimIdx[pb]] ?? 0, off[AXIS_INDEX[pb]], f)];
+}
+function nearestVertex(pts, p) {
+  let i = -1;
+  let d = Infinity;
+  pts.forEach(([x, y], k) => {
+    const dk = Math.hypot(x - p[0], y - p[1]);
+    if (dk < d) {
+      d = dk;
+      i = k;
+    }
+  });
+  return { i, d };
+}
+function nearestEdge(pts, closed, p) {
+  let best = { i: -1, t: 0, d: Infinity, at: [0, 0] };
+  const n = pts.length;
+  const edges = closed && n > 2 ? n : n - 1;
+  for (let i = 0; i < edges; i++) {
+    const [x0, y0] = pts[i];
+    const [x1, y1] = pts[(i + 1) % n];
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const L2 = dx * dx + dy * dy;
+    const t = L2 > 0 ? Math.max(0, Math.min(1, ((p[0] - x0) * dx + (p[1] - y0) * dy) / L2)) : 0;
+    const at = [x0 + t * dx, y0 + t * dy];
+    const d = Math.hypot(p[0] - at[0], p[1] - at[1]);
+    if (d < best.d) best = { i, t, d, at };
+  }
+  return best;
+}
+function pointInPolygon(pts, p) {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [xi, yi] = pts[i];
+    const [xj, yj] = pts[j];
+    if (yi > p[1] !== yj > p[1] && p[0] < (xj - xi) * (p[1] - yi) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+function polygonArea(pts) {
+  let s = 0;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) s += (pts[j][0] + pts[i][0]) * (pts[j][1] - pts[i][1]);
+  return Math.abs(s) / 2;
+}
+function simplifyClosed(points, tol) {
+  const p = points.map(([a2, b2]) => [a2, b2]);
+  if (!(tol > 0) || p.length < 4) return p;
+  const far = farthestFromFirst(p);
+  const first = simplifyOpen(p.slice(0, far + 1), tol);
+  const second = simplifyOpen([...p.slice(far), p[0]], tol);
+  const out = [...first, ...second.slice(1, -1)];
+  if (out.length >= 3) return out;
+  const [a, b] = [p[0], p[far]];
+  let k = -1;
+  let kd = -1;
+  p.forEach((v, i) => {
+    if (i === 0 || i === far) return;
+    const d = Math.abs((b[0] - a[0]) * (v[1] - a[1]) - (b[1] - a[1]) * (v[0] - a[0]));
+    if (d > kd) {
+      kd = d;
+      k = i;
+    }
+  });
+  return [0, far, k].sort((x, y) => x - y).map((i) => p[i]);
+}
+var farthestFromFirst = (p) => {
+  let far = 1;
+  let fd = -1;
+  p.forEach(([a, b], i) => {
+    const d = Math.hypot(a - p[0][0], b - p[0][1]);
+    if (d > fd) {
+      fd = d;
+      far = i;
+    }
+  });
+  return far;
+};
+function applyShapeOp(s, o) {
+  const vs = s.vertices.map(([a, b]) => [a, b]);
+  const n = vs.length;
+  const finite = (v) => v.length === 2 && v.every((x) => Number.isFinite(x));
+  const same = { kind: s.kind, closed: s.closed, fill: s.fill };
+  const idx = (i, max) => Number.isInteger(i) && i >= 0 && i < max;
+  switch (o.op) {
+    case "move":
+      if (!idx(o.i, n) || !finite(o.v)) return { error: "no such vertex" };
+      vs[o.i] = [o.v[0], o.v[1]];
+      return { ...same, vertices: vs };
+    case "insert":
+      if (!idx(o.i, n + 1) || !finite(o.v)) return { error: "no such edge" };
+      vs.splice(o.i, 0, [o.v[0], o.v[1]]);
+      return { ...same, vertices: vs };
+    case "delete":
+      if (!idx(o.i, n)) return { error: "no such vertex" };
+      if (n - 1 < minVertices(s.kind))
+        return { error: `a ${s.kind} needs at least ${minVertices(s.kind)} vertices: delete the shape instead` };
+      vs.splice(o.i, 1);
+      return { ...same, vertices: vs };
+    case "translate":
+      if (!finite(o.d)) return { error: "not a displacement" };
+      return { ...same, vertices: vs.map(([a, b]) => [a + o.d[0], b + o.d[1]]) };
+    case "simplify": {
+      if (!(o.tol > 0)) return { error: "the tolerance must be positive" };
+      const out = s.closed ? simplifyClosed(vs, o.tol) : simplifyOpen(vs, o.tol);
+      return { ...same, vertices: out };
+    }
+    case "close":
+      if (s.closed) return { error: "the shape is already closed" };
+      if (n < 3) return { error: "a closed shape needs at least 3 vertices" };
+      return { kind: "polygon", closed: true, fill: o.fill, vertices: vs };
+    case "open":
+      if (!s.closed) return { error: "the shape is already open" };
+      return { kind: "line", closed: false, fill: false, vertices: vs };
+  }
+}
 var TraceStore = class {
   history = [[]];
   at = 0;
@@ -337,6 +479,25 @@ var TraceStore = class {
   }
   add(...edits) {
     if (edits.length) this.commit([...this.edits, ...edits]);
+  }
+  /** Replace edit `id` with `next`, in place (so the drawing order stays): one undo step. False if there is no such edit. */
+  replace(id, next) {
+    const i = this.edits.findIndex((e) => e.id === id);
+    if (i < 0) return false;
+    const list = this.edits.slice();
+    list[i] = next;
+    this.commit(list);
+    return true;
+  }
+  /** Remove edit `id`: one undo step. False if there is no such edit. */
+  remove(id) {
+    if (!this.edits.some((e) => e.id === id)) return false;
+    this.commit(this.edits.filter((e) => e.id !== id));
+    return true;
+  }
+  /** The edit holding the shape with id `sid`, if any. */
+  shapeEdit(sid) {
+    return this.edits.find((e) => e.shape?.id === sid);
   }
   clear(task) {
     const keep = task === void 0 ? [] : this.edits.filter((e) => e.task !== task);
@@ -374,32 +535,41 @@ export {
   AXIS_INDEX,
   SHAPE_KINDS,
   TraceStore,
+  applyShapeOp,
   axisIndices,
   changedVoxels,
   constantAxis,
   countLabels,
   displayToGlobal,
+  displayToViewport,
   draftKey,
   fallbackLabel,
   fractionalTransform,
   fromLevelCoord,
+  globalToPlane,
   inPlaneAxes,
   inSlab,
   isClosedKind,
   listLabel,
   minVertices,
+  nearestEdge,
+  nearestVertex,
   outlinePoints,
   outlineSkipReason,
   pathToPlane,
   planeAxis,
   planeSlab,
+  pointInPolygon,
+  polygonArea,
   renderBox,
   roundVertices,
   sanitizeLabel,
   shapeEdit,
   shapeFromMeta,
+  shapeGlobal,
   shapeId,
   shapeMeta,
+  simplifyClosed,
   simplifyOpen,
   strokeEdit,
   taskBounds,
