@@ -183,7 +183,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     const dx = (cx - (r.left + el.clientLeft + el.clientWidth / 2)) * sx, dy = (cy - (r.top + el.clientTop + el.clientHeight / 2)) * sy;
     return displayToGlobal(viewportToDisplay(pp.invViewMatrix, dx, dy), core.position(), core.displayDimensionIndices());
   }
-  const DRAG_PX = 4, CLOSE_PX = 6;                                               // a press that moves less is a click; a click this close to a polygon's first vertex closes it
+  const DRAG_PX = 4, CLOSE_PX = 6, DUP_PX = 2;                                   // a press that moves less is a click; a click this close to a polygon's first vertex closes it; one this close to the last vertex adds none
   function overlay(panel, kind) {
     const r = panel.element.getBoundingClientRect(), NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), line = document.createElementNS(NS, 'polyline');
     svg.style.cssText = `position:fixed;left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px;pointer-events:none;z-index:10000`;
@@ -194,7 +194,8 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const local = (ev) => `${(ev.clientX - drawing.ov.r.left).toFixed(1)},${(ev.clientY - drawing.ov.r.top).toFixed(1)}`;
   const render = () => drawing.ov.line.setAttribute('points', [...drawing.scr, ...(drawing.clicks && drawing.hover ? [drawing.hover] : [])].join(' '));
   function addPoint(ev) {
-    const xy = local(ev); if (drawing.clicks && drawing.scr[drawing.scr.length - 1] === xy) return;   // the second press of a double-click
+    const xy = local(ev), last = drawing.scr[drawing.scr.length - 1];
+    if (drawing.clicks && last) { const [lx, ly] = last.split(',').map(Number), [x, y] = xy.split(',').map(Number); if (Math.hypot(x - lx, y - ly) <= DUP_PX) return; }   // the second press of a double-click
     drawing.pts.push(pointerGlobal(drawing.panel, ev.clientX, ev.clientY)); drawing.scr.push(xy);
     drawing.moved = Math.max(drawing.moved, Math.hypot(ev.clientX - drawing.down.x, ev.clientY - drawing.down.y)); render();
   }
@@ -240,8 +241,9 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     finish();
   }, true);
   window.addEventListener('dblclick', (ev) => { if (drawing && drawing.clicks) { stop(ev); if (drawing.pts.length >= minVertices(drawing.kind)) finish(); } }, true);
+  const typing = (ev) => { const t = ev.target; return !!t && (/^(input|textarea|select)$/i.test(t.tagName || '') || !!t.isContentEditable); };
   window.addEventListener('keydown', (ev) => {
-    if (drawing) {
+    if (drawing && !typing(ev)) {                                                // keys typed in a form field are the field's
       const act = drawing.clicks ? draftKey(ev.key, drawing.kind, drawing.pts.length) : ev.key === 'Escape' ? 'cancel' : null;
       if (act) {
         stop(ev);
@@ -251,7 +253,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
         return;
       }
     }
-    if (!opt.on || !(ev.ctrlKey || ev.metaKey) || /input|textarea|select/i.test((ev.target && ev.target.tagName) || '')) return;
+    if (!opt.on || !(ev.ctrlKey || ev.metaKey) || typing(ev)) return;
     const k = ev.key.toLowerCase(); if (k === 'z' && !ev.shiftKey) { stop(ev); api.undo(); } else if (k === 'y' || (k === 'z' && ev.shiftKey)) { stop(ev); api.redo(); }
   }, true);
 
@@ -273,7 +275,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       // its axis is the one its points keep constant); points are in the outline layer's own dimension order
       const skipped = {}, skip = (why, x) => { skipped[why] = (skipped[why] || 0) + 1; if (x) pin.add(x.a.id); }, pin = new Set(); let ok = [];
       for (const x of items) {
-        x.s = shapeFromMeta(x.m, className); const need = x.s.closed ? 4 : 2;
+        x.s = shapeFromMeta(x.m, className, (c) => c in CLASS_NAMES); const need = x.s.closed ? 4 : 2;
         const why = outlineSkipReason(x.m, TRACE_TASKS) || (!Array.isArray(x.a.points) || x.a.points.length < need ? 'too few points' : x.a.points.length > MAX_VERTICES + 1 ? `more than ${MAX_VERTICES} points` : null);
         if (why) skip(why, x); else ok.push(x);
       }

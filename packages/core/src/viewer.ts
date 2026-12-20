@@ -233,45 +233,62 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
   // layers' order and falls back to its default display dimensions (the first three: t, z, y on a zarr strip), while the
   // position keeps its values by index. Once the space has every dimension again, put back the view's own: the dimension order
   // (the person may have reordered them in the position bar), the position (by dimension name) and the display dimensions.
+  //
+  // While one rebuild is settling, the view is a transient one (an emptied or half-built space, default display dimensions),
+  // so a second setLayers in that time keeps the first pending view instead of capturing the transient one; the watch ends
+  // when every dimension is back, or after 30 s by a timer (it does not wait for another change of the space).
+  // A rebuild that adds dimensions: the shared ones go back in the person's order, the new ones follow in Neuroglancer's
+  // order. One that removes dimensions never has them all back: at the timeout the remaining shared dimensions are put back
+  // in the person's order (and their position by name); the display dimensions are restored only if all of them exist.
+  const KEEP_VIEW_MS = 30_000;
   let ddWatch: (() => void) | null = null;
-  let pending: { dd: readonly string[] | null } | null = null;
   function keepView(order: readonly string[], pos: readonly number[] | undefined, dd: readonly string[] | null) {
-    // a rebuild still settling: if the view now is a transient one (an emptied space, or default display dimensions where the
-    // view had its own), the pending watch keeps the view from before it
-    if (ddWatch && (!viewer.coordinateSpace?.value.names.length || (pending?.dd && !dd))) return;
-    ddWatch?.();
-    pending = { dd };
+    if (ddWatch) return; // a rebuild still settling: its watch keeps the view from before it
     const pd = viewer.navigationState?.pose.displayDimensions;
     const cs = viewer.coordinateSpace;
     if (!cs) return;
-    const t0 = Date.now();
     let ddDone = false;
+    const reorder = () => {
+      const names = Array.from(cs.value.names);
+      const want = [...order.filter((n) => names.includes(n)), ...names.filter((n) => !order.includes(n))];
+      if (!names.length || want.join() === names.join()) return;
+      // the person's dimension order: permute the rebuilt space back, then the position, which kept its values by index
+      const p = viewer.navigationState?.position as { value: ArrayLike<number> } | undefined;
+      const cur = p ? Array.from(p.value) : [];
+      cs.value = permuteSpace(
+        cs.value,
+        want.map((n) => names.indexOf(n)),
+      );
+      if (p && cur.length === names.length) {
+        const byName = (n: string) => {
+          const i = order.indexOf(n);
+          return pos && pos.length === order.length && i >= 0 ? pos[i]! : cur[names.indexOf(n)]!;
+        };
+        p.value = Float32Array.from(want.map(byName));
+      }
+    };
     const fix = (): boolean => {
       const names = Array.from(cs.value.names);
       const haveDd = !dd || dd.every((n) => names.includes(n));
       const back = order.every((n) => names.includes(n));
-      const sameSet = back && names.length === order.length;
-      if (sameSet && order.join() !== names.join()) {
-        // the person's dimension order: permute the rebuilt space back, then the position, which kept its values by index
-        cs.value = permuteSpace(
-          cs.value,
-          order.map((n) => names.indexOf(n)),
-        );
-        const p = viewer.navigationState?.position;
-        if (p && pos && pos.length === order.length) (p as { value: ArrayLike<number> }).value = Float32Array.from(pos);
-      }
+      if (back) reorder();
       if (pd && dd && haveDd && !ddDone) {
         ddDone = true;
         if (JSON.stringify(state().displayDimensions) !== JSON.stringify(dd)) pd.restoreState([...dd]);
       }
-      return (haveDd && back) || Date.now() - t0 > 30_000; // not all back yet (give up after 30 s)
+      return haveDd && back;
     };
     if (fix()) return;
     const off = cs.changed.add(() => {
       if (fix()) stop();
     });
+    const timer = setTimeout(() => {
+      stop();
+      reorder(); // dimensions that never came back: keep the person's order for the shared ones
+    }, KEEP_VIEW_MS);
     const stop = () => {
       off();
+      clearTimeout(timer);
       ddWatch = null;
     };
     ddWatch = stop;

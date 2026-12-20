@@ -95,6 +95,30 @@ var SHAPE_KINDS = ["line", "polygon", "freehand"];
 var isClosedKind = (k) => k !== "line";
 var minVertices = (k) => isClosedKind(k) ? 3 : 2;
 var listLabel = (task, cls, name) => ({ source: "list", list: task, text: name, class: cls });
+var LABEL_SOURCES = ["list", "ontology", "text"];
+var LABEL_MAX = 256;
+var IRI_MAX = 2048;
+var isClassId = (c) => typeof c === "number" && Number.isInteger(c) && c > 0 && c < 256;
+function sanitizeLabel(lab, isClass = () => true) {
+  if (!lab || typeof lab !== "object" || Array.isArray(lab)) return null;
+  const l = lab;
+  const str = (v, max) => typeof v === "string" && v.length > 0 && v.length <= max;
+  if (!LABEL_SOURCES.includes(l.source) || !str(l.text, LABEL_MAX)) return null;
+  const out = { source: l.source, text: l.text };
+  for (const k of ["list", "term", "ontology", "version", "iri"]) {
+    if (l[k] === void 0) continue;
+    if (!str(l[k], k === "iri" ? IRI_MAX : LABEL_MAX)) return null;
+    out[k] = l[k];
+  }
+  if (l.class !== void 0) {
+    if (!isClassId(l.class) || !isClass(l.class)) return null;
+    out.class = l.class;
+  }
+  if (out.source === "list" && !out.list) return null;
+  if (out.source === "ontology" && !out.term) return null;
+  return out;
+}
+var fallbackLabel = (task, cls, name) => task ? listLabel(task, cls, name) : { source: "text", text: name || String(cls), class: cls };
 function shapeId(rand = Math.random) {
   let s = "s";
   for (let i = 0; i < 10; i++) s += Math.floor(rand() * 36).toString(36);
@@ -162,13 +186,12 @@ function shapeMeta(s) {
     ...s.params ? { params: s.params } : {}
   };
 }
-function shapeFromMeta(m, name) {
+function shapeFromMeta(m, name, isClass = () => true) {
   const kind = SHAPE_KINDS.includes(m.kind) ? m.kind : "freehand";
   const closed = isClosedKind(kind);
   const cls = typeof m.cls === "number" ? m.cls : 0;
   const task = typeof m.task === "string" ? m.task : "";
-  const lab = m.label;
-  const label = lab && typeof lab === "object" && typeof lab.text === "string" && typeof lab.source === "string" ? { ...lab } : listLabel(task, cls, name(cls));
+  const label = sanitizeLabel(m.label, isClass) ?? fallbackLabel(task, cls, name(cls));
   const axis = m.axis === "x" || m.axis === "y" || m.axis === "z" ? m.axis : null;
   return {
     id: typeof m.sid === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(m.sid) ? m.sid : "",
@@ -180,8 +203,8 @@ function shapeFromMeta(m, name) {
     label,
     axis,
     index: typeof m.index === "number" && Number.isInteger(m.index) ? m.index : null,
-    author: typeof m.author === "string" ? m.author : "",
-    created: typeof m.created === "string" ? m.created : "",
+    author: typeof m.author === "string" ? m.author.slice(0, LABEL_MAX) : "",
+    created: typeof m.created === "string" ? m.created.slice(0, 64) : "",
     ...m.params && typeof m.params === "object" && !Array.isArray(m.params) ? { params: { ...m.params } } : {}
   };
 }
@@ -357,6 +380,7 @@ export {
   countLabels,
   displayToGlobal,
   draftKey,
+  fallbackLabel,
   fractionalTransform,
   fromLevelCoord,
   inPlaneAxes,
@@ -371,6 +395,7 @@ export {
   planeSlab,
   renderBox,
   roundVertices,
+  sanitizeLabel,
   shapeEdit,
   shapeFromMeta,
   shapeId,

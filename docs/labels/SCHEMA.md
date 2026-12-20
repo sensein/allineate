@@ -204,7 +204,12 @@ form>}`; `from_project` is the inverse. The project-file issue owns the outer sc
   `extra` and written back (since 1.1.0, unknown annotation keys too; a 1.0 reader drops 1.1's annotation fields
   `label`, `author`, `created` when it rewrites a document).
 - 1.1.0 (issue #145) adds: polylines bound to a plane, `properties.kind` / `properties.fill` of traced shapes, and the
-  annotation fields `label`, `author`, `created`. Every 1.0.0 document is a valid 1.1.0 document.
+  annotation fields `label`, `author`, `created`. Every 1.0.0 document is a valid 1.1.0 document: the 1.1.0 rules
+  (`label`, `author`, `created`, a polyline's `plane`) apply to documents marked 1.1.0 or later, and `kind` / `fill`
+  are checked only on traced shapes (`properties.tool == "trace"`); `properties` stay free-form for every other tool.
+  When a 1.0 document is read, any of those fields whose value breaks the 1.1.0 rules is moved, unchanged, to the
+  annotation's `legacy_1_0` key, so the document rewritten as 1.1.0 is still valid and loses nothing.
+- A point of a plane-bound polyline may be off its plane by at most 1/100 of a voxel along the plane's axis.
 - Different major version: refused with a `SchemaError`. Class ids never change meaning within a major version; new
   classes take new ids.
 - Validation is hand-written (`validate` for structure, `validate_deep` for decoded arrays); no jsonschema dependency.

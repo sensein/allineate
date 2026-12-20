@@ -736,42 +736,54 @@ function createViewerCore(viewer) {
     keepView(Object.keys(st.dimensions ?? {}), st.position, Array.isArray(st.displayDimensions) ? st.displayDimensions : null);
     return true;
   }
+  const KEEP_VIEW_MS = 3e4;
   let ddWatch = null;
-  let pending = null;
   function keepView(order, pos, dd) {
-    if (ddWatch && (!viewer.coordinateSpace?.value.names.length || pending?.dd && !dd)) return;
-    ddWatch?.();
-    pending = { dd };
+    if (ddWatch) return;
     const pd = viewer.navigationState?.pose.displayDimensions;
     const cs = viewer.coordinateSpace;
     if (!cs) return;
-    const t0 = Date.now();
     let ddDone = false;
+    const reorder = () => {
+      const names = Array.from(cs.value.names);
+      const want = [...order.filter((n) => names.includes(n)), ...names.filter((n) => !order.includes(n))];
+      if (!names.length || want.join() === names.join()) return;
+      const p = viewer.navigationState?.position;
+      const cur = p ? Array.from(p.value) : [];
+      cs.value = permuteSpace(
+        cs.value,
+        want.map((n) => names.indexOf(n))
+      );
+      if (p && cur.length === names.length) {
+        const byName = (n) => {
+          const i = order.indexOf(n);
+          return pos && pos.length === order.length && i >= 0 ? pos[i] : cur[names.indexOf(n)];
+        };
+        p.value = Float32Array.from(want.map(byName));
+      }
+    };
     const fix = () => {
       const names = Array.from(cs.value.names);
       const haveDd = !dd || dd.every((n) => names.includes(n));
       const back = order.every((n) => names.includes(n));
-      const sameSet = back && names.length === order.length;
-      if (sameSet && order.join() !== names.join()) {
-        cs.value = permuteSpace(
-          cs.value,
-          order.map((n) => names.indexOf(n))
-        );
-        const p = viewer.navigationState?.position;
-        if (p && pos && pos.length === order.length) p.value = Float32Array.from(pos);
-      }
+      if (back) reorder();
       if (pd && dd && haveDd && !ddDone) {
         ddDone = true;
         if (JSON.stringify(state().displayDimensions) !== JSON.stringify(dd)) pd.restoreState([...dd]);
       }
-      return haveDd && back || Date.now() - t0 > 3e4;
+      return haveDd && back;
     };
     if (fix()) return;
     const off = cs.changed.add(() => {
       if (fix()) stop();
     });
+    const timer = setTimeout(() => {
+      stop();
+      reorder();
+    }, KEEP_VIEW_MS);
     const stop = () => {
       off();
+      clearTimeout(timer);
       ddWatch = null;
     };
     ddWatch = stop;

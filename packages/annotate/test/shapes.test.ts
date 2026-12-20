@@ -12,6 +12,8 @@ import {
   roundVertices,
   shapeEdit,
   shapeFromMeta,
+  sanitizeLabel,
+  fallbackLabel,
   shapeId,
   shapeMeta,
   simplifyOpen,
@@ -183,6 +185,44 @@ describe('outlines in the view state and in shared links', () => {
     expect(back.label).toEqual({ source: 'list', list: 'regions', text: 'white_matter', class: 6 });
     expect(shapeFromMeta({ kind: 'blob', sid: 'bad id!', axis: 'w', index: 1.5 }, () => '').kind).toBe('freehand');
     expect(shapeFromMeta({ sid: 'bad id!' }, () => '').id).toBe('');
+  });
+  it('a label from a link is kept only as the label schema accepts it, else the derived label is used', () => {
+    const name = (c: number) => (c === 5 ? 'cortex' : '?');
+    const isClass = (c: number) => c === 5 || c === 6;
+    const from = (label: unknown, task = 'regions') => shapeFromMeta({ trace: 1, task, cls: 5, label }, name, isClass).label;
+    const derived = { source: 'list', list: 'regions', text: 'cortex', class: 5 };
+    const onto = {
+      source: 'ontology',
+      text: 'cortex',
+      term: 'UBERON:0001851',
+      iri: 'http://purl.obolibrary.org/obo/UBERON_0001851',
+      class: 5,
+    };
+    expect(from(onto)).toEqual(onto);
+    expect(from({ ...onto, extra: { x: 1 } })).toEqual(onto); // unknown keys are dropped
+    for (const bad of [
+      { source: 'guess', text: 'cortex' }, // unknown source
+      { source: 'text', text: '' }, // empty text
+      { source: 'text', text: 'x'.repeat(257) }, // too long
+      { source: 'list', text: 'cortex' }, // a list label without its list
+      { source: 'ontology', text: 'cortex' }, // an ontology label without its term
+      { source: 'text', text: 'cortex', class: 'five' }, // class not an id
+      { source: 'text', text: 'cortex', class: 9 }, // a class that does not exist
+      { source: 'text', text: 'cortex', class: 0 }, // unlabeled
+      { source: 'text', text: 'cortex', list: 3 }, // list not a string
+      { source: 'ontology', text: 'c', term: 'T:1', iri: 'h'.repeat(2049) },
+      'cortex',
+      ['cortex'],
+      null,
+    ])
+      expect(from(bad), JSON.stringify(bad)).toEqual(derived);
+    // without a label set the derived label is free text (a list label needs its list)
+    expect(from(undefined, '')).toEqual({ source: 'text', text: 'cortex', class: 5 });
+    expect(fallbackLabel('', 7, '')).toEqual({ source: 'text', text: '7', class: 7 });
+    expect(sanitizeLabel({ source: 'text', text: 'a', class: 300 })).toBeNull();
+    // author and created are capped
+    const long = shapeFromMeta({ author: 'a'.repeat(1000), created: 'c'.repeat(100) }, name);
+    expect([long.author.length, long.created.length]).toEqual([256, 64]);
   });
   it('places outline points by dimension name, in the layer order, closing closed shapes', () => {
     expect(axisIndices(['x', 'y', 'z'])).toEqual({ x: 0, y: 1, z: 2 });

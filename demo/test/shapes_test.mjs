@@ -249,7 +249,9 @@ fb = await box(frame); const pz = panels1.find((q) => q.axis === 'z');
 await drag(sq(fb.x + pz.x + pz.w / 2 + 60, fb.y + pz.y + pz.h / 2 + 60, 20)); await after('drag after the reorder', 'freehand', 'z', true);
 await page.uncheck('#trace-on');
 st = await T(); const shapes = st.shapes;
-// the shape rebuilt the layer list, which empties Neuroglancer's coordinate space for a moment: the person's order stays
+// the shape rebuilt the layer list, which empties Neuroglancer's coordinate space for a moment: the person's order stays.
+// Wait for the rebuild (every dimension back, in that order), then make sure it holds
+await until(frame, (o) => Object.keys(window.viewer.state.toJSON().dimensions).join() === o, order1.join(), 10000);
 await settle(frame);
 const order2 = await frame.evaluate(() => Object.keys(window.viewer.state.toJSON().dimensions));
 check('the layer rebuild keeps the reordered dimensions', order2.join() === order1.join(), `${order1} -> ${order2}`);

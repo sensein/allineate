@@ -454,4 +454,98 @@ describe('layer list: keeps a reordered global coordinate space', () => {
       vi.useRealTimers();
     }
   });
+
+  // A fake viewer whose layer restore empties the space and binds `steps` one after another (names per step, 10 ms apart),
+  // as layers whose sources resolve at different times do; the position keeps its values by index.
+  function rebuilding(steps: string[][]) {
+    const f = fakeViewer(initial());
+    const changed = new Signal();
+    const cs = { value: space(['z', 'x', 'y']), changed };
+    const pos = { value: Float32Array.from([30, 5000, 4000]) as ArrayLike<number> };
+    const dd = { names: ['x', 'y', 'z'], restoreState: vi.fn((n: string[]) => void (f.st.displayDimensions = n as never)) };
+    Object.assign(f.viewer, { coordinateSpace: cs, navigationState: { position: pos, pose: { displayDimensions: dd } } });
+    const unit: Record<string, [number, string]> = { z: [3e-6, 'm'], x: [1e-6, 'm'], y: [2e-6, 'm'], t: [1, 's'] };
+    f.st.dimensions = { z: unit.z!, x: unit.x!, y: unit.y! };
+    f.st.position = [30, 5000, 4000];
+    f.st.displayDimensions = ['x', 'y', 'z'];
+    const setSpace = (names: string[]) => {
+      // a rebuilt space keeps the position's values by index (padded with 0 for a new dimension)
+      cs.value = space(names);
+      pos.value = Float32Array.from(names.map((_, i) => [30, 5000, 4000][i] ?? 0));
+      f.st.dimensions = Object.fromEntries(names.map((n) => [n, unit[n]!]));
+      f.st.position = Array.from(pos.value);
+      // Neuroglancer's default display dimensions once the space has any: its first three
+      if (names.length) f.st.displayDimensions = names.slice(0, 3) as never;
+      else delete f.st.displayDimensions;
+      changed.dispatch();
+    };
+    const restore = f.viewer.layerSpecification.restoreState.getMockImplementation()!;
+    // the first restore empties the space; a restore while it is rebuilding keeps the layers it shares with the one before
+    // (their sources go on binding), so the space stays half built
+    let started = false;
+    f.viewer.layerSpecification.restoreState.mockImplementation((specs: LayerSpec[]) => {
+      restore(specs);
+      if (started) return;
+      started = true;
+      setSpace([]);
+      steps.forEach((names, i) => setTimeout(() => setSpace(names), 10 * (i + 1)));
+    });
+    const outlines = (n: number) => [
+      ...initial().layers,
+      ...Array.from({ length: n }, (_, i) => ({ type: 'annotation', name: 'a' + i, annotations: [] }) as LayerSpec),
+    ];
+    return { f, cs, pos, changed, outlines };
+  }
+
+  it('setLayers keeps the first pending view when a second one comes with the space half rebuilt', () => {
+    const { f, cs, pos, outlines } = rebuilding([
+      ['x', 'y'],
+      ['x', 'y', 'z'],
+    ]);
+    vi.useFakeTimers();
+    try {
+      const core = createViewerCore(f.viewer);
+      core.setLayers(outlines(1));
+      vi.advanceTimersByTime(10); // half rebuilt: x, y (position by index: x=30, y=5000)
+      expect(cs.value.names).toEqual(['x', 'y']);
+      core.setLayers(outlines(2)); // must not capture x, y and the scrambled position as the view to restore
+      vi.advanceTimersByTime(30);
+      expect(cs.value.names).toEqual(['z', 'x', 'y']);
+      expect(Array.from(pos.value)).toEqual([30, 5000, 4000]);
+      expect(f.st.displayDimensions).toEqual(['x', 'y', 'z']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('setLayers keeps the order of the shared dimensions when a rebuild adds one', () => {
+    const { f, cs, pos, outlines } = rebuilding([['x', 'y', 'z', 't']]);
+    vi.useFakeTimers();
+    try {
+      createViewerCore(f.viewer).setLayers(outlines(1));
+      vi.advanceTimersByTime(20);
+      expect(cs.value.names).toEqual(['z', 'x', 'y', 't']);
+      expect(Array.from(pos.value)).toEqual([30, 5000, 4000, 0]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('setLayers gives up after 30 s on dimensions that never come back, without waiting for another change', () => {
+    const { f, cs, pos, changed, outlines } = rebuilding([['y', 'z']]);
+    vi.useFakeTimers();
+    try {
+      createViewerCore(f.viewer).setLayers(outlines(1));
+      vi.advanceTimersByTime(20);
+      expect(cs.value.names).toEqual(['y', 'z']); // x is gone: still waiting
+      vi.advanceTimersByTime(30_000); // no change of the space in between: the timer ends the watch
+      expect(cs.value.names).toEqual(['z', 'y']); // the shared dimensions in the person's order, position by name
+      expect(Array.from(pos.value)).toEqual([30, 4000]);
+      cs.value = space(['y', 'z']);
+      changed.dispatch();
+      expect(cs.value.names).toEqual(['y', 'z']); // the watch is over
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

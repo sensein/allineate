@@ -196,6 +196,41 @@ export interface ShapeLabel {
 /** The label of class `cls` from the palette (list) of label set `task`. */
 export const listLabel = (task: string, cls: number, name: string): ShapeLabel => ({ source: 'list', list: task, text: name, class: cls });
 
+const LABEL_SOURCES: readonly ShapeLabel['source'][] = ['list', 'ontology', 'text'];
+const LABEL_MAX = 256;
+const IRI_MAX = 2048;
+const isClassId = (c: unknown): c is number => typeof c === 'number' && Number.isInteger(c) && c > 0 && c < 256;
+
+/**
+ * A label from outside (a shared link, a pasted description) as the label schema accepts it, or null: `source` one of list,
+ * ontology, text; a non-empty `text`; string `list` / `term` / `ontology` / `version` (at most 256 characters) and `iri` (at
+ * most 2048); `list` required for a list label and `term` for an ontology one; `class` a class id (`isClass`, by default any
+ * id 1..255). Unknown keys are dropped.
+ */
+export function sanitizeLabel(lab: unknown, isClass: (c: number) => boolean = () => true): ShapeLabel | null {
+  if (!lab || typeof lab !== 'object' || Array.isArray(lab)) return null;
+  const l = lab as Record<string, unknown>;
+  const str = (v: unknown, max: number) => typeof v === 'string' && v.length > 0 && v.length <= max;
+  if (!LABEL_SOURCES.includes(l.source as ShapeLabel['source']) || !str(l.text, LABEL_MAX)) return null;
+  const out: ShapeLabel = { source: l.source as ShapeLabel['source'], text: l.text as string };
+  for (const k of ['list', 'term', 'ontology', 'version', 'iri'] as const) {
+    if (l[k] === undefined) continue;
+    if (!str(l[k], k === 'iri' ? IRI_MAX : LABEL_MAX)) return null;
+    out[k] = l[k] as string;
+  }
+  if (l.class !== undefined) {
+    if (!isClassId(l.class) || !isClass(l.class)) return null;
+    out.class = l.class;
+  }
+  if (out.source === 'list' && !out.list) return null;
+  if (out.source === 'ontology' && !out.term) return null;
+  return out;
+}
+
+/** The label a shape gets when it has none (or an invalid one): its class from label set `task`'s list, else free text. */
+export const fallbackLabel = (task: string, cls: number, name: string): ShapeLabel =>
+  task ? listLabel(task, cls, name) : { source: 'text', text: name || String(cls), class: cls };
+
 export interface Shape {
   /** stable id (kept through export / import and shared links) */
   id: string;
@@ -304,21 +339,19 @@ export function shapeMeta(s: Shape): Record<string, unknown> {
 
 /**
  * A shape description from a link (shapeMeta, or an older outline that had only task, cls and mode: a filled freehand region),
- * with defaults for what it lacks. `name` gives a class's display name for a derived label.
+ * with defaults for what it lacks. `name` gives a class's display name for a derived label; `isClass` says which class ids
+ * exist. A label the label schema would refuse (see sanitizeLabel) is replaced by the derived one, so export never fails on it.
  */
 export function shapeFromMeta(
   m: Record<string, unknown>,
   name: (cls: number) => string,
+  isClass: (cls: number) => boolean = () => true,
 ): Omit<Shape, 'axis' | 'index' | 'level' | 'vertices'> & { axis: Axis | null; index: number | null } {
   const kind: ShapeKind = SHAPE_KINDS.includes(m.kind as ShapeKind) ? (m.kind as ShapeKind) : 'freehand';
   const closed = isClosedKind(kind);
   const cls = typeof m.cls === 'number' ? m.cls : 0;
   const task = typeof m.task === 'string' ? m.task : '';
-  const lab = m.label as ShapeLabel | undefined;
-  const label: ShapeLabel =
-    lab && typeof lab === 'object' && typeof lab.text === 'string' && typeof lab.source === 'string'
-      ? { ...lab }
-      : listLabel(task, cls, name(cls));
+  const label: ShapeLabel = sanitizeLabel(m.label, isClass) ?? fallbackLabel(task, cls, name(cls));
   const axis = m.axis === 'x' || m.axis === 'y' || m.axis === 'z' ? m.axis : null;
   return {
     id: typeof m.sid === 'string' && /^[A-Za-z0-9_.-]{1,64}$/.test(m.sid) ? m.sid : '',
@@ -330,8 +363,8 @@ export function shapeFromMeta(
     label,
     axis,
     index: typeof m.index === 'number' && Number.isInteger(m.index) ? m.index : null,
-    author: typeof m.author === 'string' ? m.author : '',
-    created: typeof m.created === 'string' ? m.created : '',
+    author: typeof m.author === 'string' ? m.author.slice(0, LABEL_MAX) : '',
+    created: typeof m.created === 'string' ? m.created.slice(0, 64) : '',
     ...(m.params && typeof m.params === 'object' && !Array.isArray(m.params)
       ? { params: { ...(m.params as Record<string, unknown>) } }
       : {}),

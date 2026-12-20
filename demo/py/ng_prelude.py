@@ -28,6 +28,15 @@ async def read(level=None, depth=9, margin=0.15):
     return View(await js.__hwPy.read(level, depth, margin))
 
 
+def _fallback_label(L, task, cls):
+    """A label record for a shape whose own label is missing or invalid: from its label set's list when it has one,
+    else free text; both pass hwseg.labels validation."""
+    name = L.CLASS_BY_ID[int(cls)].name
+    if task:
+        return {"source": "list", "list": task, "text": name, "class": int(cls)}
+    return {"source": "text", "text": name, "class": int(cls)}
+
+
 async def segmentation(labels, view, name="python segmentation"):
     """Add `labels` (integer array, shape == view.data.shape, 0 = background) as a Neuroglancer segmentation layer."""
     lab = np.ascontiguousarray(labels, dtype=np.uint32)
@@ -384,7 +393,12 @@ class trace:
                 geom = {"plane": {"axis": st["axis"], "position_um": pos},
                         "points_um": [[round(float(c), 4) for c in p] for p in pts]}
             sid = st.get("id")
-            extra = {k: st[k] for k in ("label", "author", "created") if st.get(k)}
+            extra = {k: st[k] for k in ("author", "created") if isinstance(st.get(k), str) and st[k]}
+            lab = st.get("label")
+            if lab and not L._validate_label(lab, "label"):
+                extra["label"] = lab
+            elif lab:                                                    # a label this schema cannot hold: keep the class
+                extra["label"] = _fallback_label(L, task, int(st["cls"]))
             doc.add_annotation("polygon" if closed else "polyline", int(st["cls"]), prov_for(e), geom, label_set=task,
                                properties=props, ann_id=sid if sid and sid not in doc.annotations else None, **extra)
         return doc
@@ -430,15 +444,21 @@ class trace:
                                        "prov": doc.provenance[int(pid)].to_dict()})
         vs, org = np.asarray(doc.volume.voxel_size_um, float), np.asarray(doc.volume.origin_um, float)
         for a in doc.annotations.values():
+            traced = a.properties.get("tool") == "trace"
             if a.type not in ("polygon", "polyline") or "plane" not in a.geometry:
                 continue                                                 # polylines in 3-D (vessel centrelines) pass through
+            if a.type == "polyline" and not (traced and a.properties.get("kind") == "line"):
+                continue                                                 # only traced lines are shapes
             ax = "zyx".index(a.geometry["plane"]["axis"]); others = [i for i in range(3) if i != ax]
             raw = a.geometry["vertices_um"] if a.type == "polygon" else [[p[i] for i in others] for p in a.geometry["points_um"]]
             v = (np.asarray(raw, float) - org[others]) / vs[others]
-            kind = a.properties.get("kind") or ("freehand" if a.type == "polygon" else "line")
-            label = a.label or {"source": "list", "list": a.label_set or "", "text": L.CLASS_BY_ID[a.cls].name, "class": a.cls}
+            kind = a.properties.get("kind") if traced else None
+            if kind not in (("polygon", "freehand") if a.type == "polygon" else ("line",)):
+                kind = "freehand" if a.type == "polygon" else "line"
+            fill = a.properties.get("fill", True) if traced else True
+            label = a.label if a.label and not L._validate_label(a.label, "label") else _fallback_label(L, a.label_set, a.cls)
             o = {"id": a.id, "task": a.label_set or "", "cls": a.cls, "mode": a.properties.get("mode", "add"), "kind": kind,
-                 "fill": bool(a.properties.get("fill", True)) and a.type == "polygon", "label": label,
+                 "fill": (fill if isinstance(fill, bool) else True) and a.type == "polygon", "label": label,
                  "author": a.author or doc.provenance[a.prov].annotator or "", "created": a.created or "",
                  "axis": "zyx"[ax], "index": int(round((a.geometry["plane"]["position_um"] - org[ax]) / vs[ax])),
                  "vertices": [[round(float(x), 4), round(float(y), 4)] for x, y in v], "prov": doc.provenance[a.prov].to_dict()}

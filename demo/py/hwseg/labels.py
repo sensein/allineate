@@ -593,7 +593,7 @@ class LabelDocument:
             raise SchemaError(f"annotation id {aid} exists")
         a = Annotation(aid, type, class_id(cls), prov, copy.deepcopy(geometry), label_set, instance,
                        dict(properties or {}), copy.deepcopy(label), author, created)
-        errs = _validate_annotation(a.to_dict(), f"annotations[{aid}]")
+        errs = _validate_annotation(a.to_dict(), f"annotations[{aid}]", True, self.volume.voxel_size_um)
         if errs:
             raise SchemaError(errs)
         self.annotations[aid] = a
@@ -667,8 +667,9 @@ class LabelDocument:
                         for k, v in e["instances"].items()}
                 ls = LabelSet(name, e["task"], "instance", labels, None, inst)
             doc.label_sets[name] = ls
+        legacy = (_parse_version(d["schema_version"]) or (1, 1, 0)) < (1, 1, 0)
         for a in d["annotations"]:
-            doc.annotations[a["id"]] = Annotation.from_dict(a)
+            doc.annotations[a["id"]] = Annotation.from_dict(_from_1_0(a, doc.volume.voxel_size_um) if legacy else a)
         doc.version = copy.deepcopy(d.get("version"))
         doc.history = copy.deepcopy(d.get("history", []))
         doc.extra = copy.deepcopy(d.get("extra", {}))
@@ -709,7 +710,73 @@ def _is_num_list(x, n, positive=False) -> bool:
             and (not positive or all(v > 0 for v in x)))
 
 
-def _validate_annotation(a: Any, where: str) -> list[str]:
+def _plane_tol(axis: str, pos: float, voxel_size_um) -> float:
+    """How far a point may sit from its plane: a hundredth of a voxel along the axis (rounding to 4 decimals in the browser
+    stays well inside it), or, without a voxel size, 1e-3 relative to the coordinate."""
+    if voxel_size_um is not None and _is_num_list(list(voxel_size_um), 3, positive=True):
+        return 0.01 * float(voxel_size_um["zyx".index(axis)])
+    return 1e-3 * max(1.0, abs(pos))
+
+
+def _shape_errors(a: dict, where: str, voxel_size_um=None) -> list[str]:
+    """The 1.1.0 rules (vector shapes, #145). label / author / created and a polyline's plane are checked on every
+    annotation; properties.kind / fill only on traced shapes (properties.tool == "trace"), since properties stay free-form
+    for every other tool. Documents older than 1.1.0 skip these checks (see validate)."""
+    e = []
+    props = a.get("properties", {})
+    if isinstance(props, dict) and props.get("tool") == "trace":
+        t = a.get("type")
+        if "kind" in props:
+            want = {"line": "polyline", "polygon": "polygon", "freehand": "polygon"}.get(props["kind"])
+            if want is None:
+                e.append(f"{where}.properties.kind: one of {SHAPE_KINDS} required")
+            elif t != want:
+                e.append(f"{where}.properties.kind: a {props['kind']} is a {want} annotation")
+        if "fill" in props and not isinstance(props["fill"], bool):
+            e.append(f"{where}.properties.fill: true or false required")
+    e += _validate_label(a.get("label"), f"{where}.label")
+    for k in ("author", "created"):
+        if k in a and not (isinstance(a[k], str) and a[k]):
+            e.append(f"{where}.{k}: non-empty string required")
+    g = a.get("geometry")
+    if a.get("type") == "polyline" and isinstance(g, dict) and "plane" in g:
+        pl, pts = g["plane"], g.get("points_um")
+        if not (isinstance(pl, dict) and pl.get("axis") in ("z", "y", "x")
+                and _is_num_list([pl.get("position_um")], 1)):
+            e.append(f"{where}.geometry.plane: {{axis: z|y|x, position_um: number}} required")
+        elif isinstance(pts, list) and all(_is_num_list(p, 3) for p in pts):
+            i, v = "zyx".index(pl["axis"]), pl["position_um"]
+            tol = _plane_tol(pl["axis"], v, voxel_size_um)
+            if any(abs(p[i] - v) > tol for p in pts):
+                e.append(f"{where}.geometry.points_um: every point must lie on the plane")
+    return e
+
+
+def _from_1_0(a: dict, voxel_size_um=None) -> dict:
+    """Read a 1.0 annotation so that writing it back as 1.1.0 stays valid: in 1.0 the keys label / author / created,
+    a polyline's geometry.plane and a traced shape's properties.kind / fill had no meaning, so any that break the 1.1.0
+    rules are moved, unchanged, to ``extra["legacy_1_0"]`` instead of being dropped."""
+    if not isinstance(a, dict) or not _shape_errors(a, "a", voxel_size_um):
+        return a
+    a = copy.deepcopy(a)
+    keep = {}
+    for k in ("label", "author", "created"):
+        if k in a and _shape_errors({k: a[k]}, "a"):
+            keep[k] = a.pop(k)
+    props = a.get("properties")
+    if isinstance(props, dict) and props.get("tool") == "trace":
+        for k in ("kind", "fill"):
+            if k in props and _shape_errors({"type": a.get("type"), "properties": {"tool": "trace", k: props[k]}}, "a"):
+                keep.setdefault("properties", {})[k] = props.pop(k)
+    g = a.get("geometry")
+    if isinstance(g, dict) and "plane" in g and _shape_errors(a, "a", voxel_size_um):
+        keep.setdefault("geometry", {})["plane"] = g.pop("plane")
+    if keep:
+        a["legacy_1_0"] = {**a.get("legacy_1_0", {}), **keep} if isinstance(a.get("legacy_1_0"), dict) else keep
+    return a
+
+
+def _validate_annotation(a: Any, where: str, strict: bool = True, voxel_size_um=None) -> list[str]:
     e = []
     if not isinstance(a, dict):
         return [f"{where}: must be an object"]
@@ -728,18 +795,8 @@ def _validate_annotation(a: Any, where: str) -> list[str]:
     else:
         if "mode" in props and props["mode"] not in ("add", "subtract"):
             e.append(f"{where}.properties.mode: 'add' or 'subtract' required")
-        if "kind" in props:
-            want = {"line": "polyline", "polygon": "polygon", "freehand": "polygon"}.get(props["kind"])
-            if want is None:
-                e.append(f"{where}.properties.kind: one of {SHAPE_KINDS} required")
-            elif t != want:
-                e.append(f"{where}.properties.kind: a {props['kind']} is a {want} annotation")
-        if "fill" in props and not isinstance(props["fill"], bool):
-            e.append(f"{where}.properties.fill: true or false required")
-    e += _validate_label(a.get("label"), f"{where}.label")
-    for k in ("author", "created"):
-        if k in a and not (isinstance(a[k], str) and a[k]):
-            e.append(f"{where}.{k}: non-empty string required")
+    if strict:
+        e += _shape_errors(a, where, voxel_size_um)
     g = a.get("geometry")
     if not isinstance(g, dict):
         return e + [f"{where}.geometry: object required"]
@@ -749,13 +806,6 @@ def _validate_annotation(a: Any, where: str) -> list[str]:
         pts = g.get("points_um")
         if not (isinstance(pts, list) and len(pts) >= 2 and all(_is_num_list(p, 3) for p in pts)):
             e.append(f"{where}.geometry.points_um: >= 2 [z, y, x] points required")
-        elif "plane" in g:
-            pl = g["plane"]
-            if not (isinstance(pl, dict) and pl.get("axis") in ("z", "y", "x")
-                    and _is_num_list([pl.get("position_um")], 1)):
-                e.append(f"{where}.geometry.plane: {{axis: z|y|x, position_um: number}} required")
-            elif any(abs(p["zyx".index(pl["axis"])] - pl["position_um"]) > 1e-3 for p in pts):
-                e.append(f"{where}.geometry.points_um: every point must lie on the plane")
         if "radius_um" in g and not (isinstance(g["radius_um"], (int, float)) and g["radius_um"] > 0):
             e.append(f"{where}.geometry.radius_um: positive number required")
     elif t == "polygon":
@@ -840,9 +890,11 @@ def validate(d: Any) -> list[str]:
         e.append("schema_version: MAJOR.MINOR.PATCH required")
     elif v[0] != _parse_version(SCHEMA_VERSION)[0]:
         e.append(f"schema_version: major version {v[0]} not supported (this library reads {SCHEMA_VERSION})")
+    strict = v is None or v >= (1, 1, 0)  # the 1.1.0 annotation rules; a 1.0 document is read as it was written
     if not isinstance(d.get("doc_id"), str) or not d.get("doc_id"):
         e.append("doc_id: non-empty string required")
     vol = d.get("volume")
+    vox = vol.get("voxel_size_um") if isinstance(vol, dict) else None
     shape = None
     if not isinstance(vol, dict):
         e.append("volume: object required")
@@ -924,7 +976,7 @@ def validate(d: Any) -> list[str]:
     else:
         ids = set()
         for i, a in enumerate(anns):
-            e += _validate_annotation(a, f"annotations[{i}]")
+            e += _validate_annotation(a, f"annotations[{i}]", strict, vox)
             if isinstance(a, dict):
                 if a.get("id") in ids:
                     e.append(f"annotations[{i}].id: duplicate {a.get('id')!r}")
