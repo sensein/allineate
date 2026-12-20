@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/sensein/allineate/demo/models/registry.schema.json",
+  "title": "hwseg model registry",
+  "description": "Every model the viewer knows about, with its card fields, its status and the acceptance-gate thresholds. The model menu is generated from this file: stable models are listed, experimental ones only behind a toggle, retired ones never. Validated by src/hwseg/registry.py and demo/registry.js (the same subset of JSON Schema in both).",
+  "type": "object",
+  "required": ["schema_version", "gates", "models"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "type": "integer", "enum": [1] },
+    "about": { "type": "string" },
+    "gates": {
+      "type": "object",
+      "description": "Acceptance-gate thresholds, declared before the gates are run (scripts/model_gates/).",
+      "required": ["coverage", "empty", "intensity", "levels", "time"],
+      "additionalProperties": false,
+      "properties": {
+        "coverage": {
+          "type": "object", "required": ["panel_px", "zooms_um_per_px", "positions", "limits"], "additionalProperties": false,
+          "properties": {
+            "panel_px": { "type": "array", "items": { "type": "integer", "minimum": 100 }, "minItems": 2, "maxItems": 2 },
+            "zooms_um_per_px": { "type": "array", "items": { "type": "number", "minimum": 0 }, "minItems": 1 },
+            "positions": { "type": "array", "items": { "type": "array", "items": { "type": "number", "minimum": 0, "maximum": 1 }, "minItems": 2, "maxItems": 2 }, "minItems": 1 },
+            "depth_planes": { "type": "integer", "minimum": 1 },
+            "limits": { "type": "object", "required": ["maxStorageBufferBindingSize", "maxBufferSize"], "additionalProperties": false,
+              "properties": { "source": { "type": "string" }, "maxStorageBufferBindingSize": { "type": "integer", "minimum": 1 }, "maxBufferSize": { "type": "integer", "minimum": 1 } } }
+          }
+        },
+        "empty": { "type": "object", "required": ["max_foreground_fraction"], "additionalProperties": false,
+          "properties": { "max_foreground_fraction": { "type": "number", "minimum": 0, "maximum": 1 }, "views": { "type": "array", "items": { "type": "string" } } } },
+        "intensity": { "type": "object", "required": ["min_iou", "density_ratio"], "additionalProperties": false,
+          "properties": { "min_iou": { "type": "number", "minimum": 0, "maximum": 1 }, "density_ratio": { "$ref": "#/$defs/range" }, "transforms": { "type": "array", "items": { "type": "string" } } } },
+        "levels": { "type": "object", "required": ["density_ratio"], "additionalProperties": false,
+          "properties": { "density_ratio": { "$ref": "#/$defs/range" } } },
+        "time": { "type": "object", "required": ["max_seconds_per_view"], "additionalProperties": false,
+          "properties": { "max_seconds_per_view": { "type": "number", "minimum": 0 }, "reference_gpu": { "type": "string" } } }
+      }
+    },
+    "models": { "type": "array", "items": { "$ref": "#/$defs/model" }, "minItems": 1 }
+  },
+  "$defs": {
+    "range": { "type": "array", "items": { "type": "number", "minimum": 0 }, "minItems": 2, "maxItems": 2 },
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "model": {
+      "type": "object",
+      "required": ["id", "label", "task", "backend", "role", "files", "input", "outputs", "licence", "training_data", "status", "status_reason", "limits"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+        "label": { "type": "string", "minLength": 3 },
+        "task": { "type": "string", "enum": ["cells", "vessels", "regions", "exposure", "layers"] },
+        "backend": { "type": "string", "enum": ["webgpu-program", "webgpu-hier", "composite", "onnxruntime-web", "classical-js"] },
+        "role": { "type": "string", "enum": ["menu", "component"], "description": "menu: a menu entry (when its status allows); component: used inside another model, never listed" },
+        "components": { "type": "array", "items": { "type": "string" } },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["sha256"], "additionalProperties": false,
+            "properties": { "path": { "type": "string" }, "url": { "type": "string", "pattern": "^https://" }, "bytes": { "type": "integer", "minimum": 0 }, "sha256": { "$ref": "#/$defs/sha256" } }
+          }
+        },
+        "input": {
+          "type": "object", "required": ["stains", "channels", "spacing_um", "normalization"], "additionalProperties": false,
+          "properties": {
+            "stains": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+            "channels": { "type": "integer", "minimum": 1 },
+            "spacing_um": { "$ref": "#/$defs/range", "description": "in-plane voxel size (um) the model accepts" },
+            "normalization": { "type": "string" }
+          }
+        },
+        "outputs": {
+          "type": "object", "required": ["type", "classes"], "additionalProperties": false,
+          "properties": { "type": { "type": "string", "enum": ["instance", "semantic", "points", "scalar"] }, "classes": { "type": "array", "items": { "type": "string" } } }
+        },
+        "licence": { "type": "string" },
+        "training_data": { "type": "string" },
+        "author": { "type": "string" },
+        "status": { "type": "string", "enum": ["stable", "experimental", "retired"] },
+        "status_reason": { "type": "string" },
+        "limits": { "type": "array", "items": { "type": "string" } },
+        "zoom_um_per_px": { "$ref": "#/$defs/range", "description": "screen pixel sizes (um) the model is meant for" },
+        "menu": {
+          "type": "object", "required": ["note"], "additionalProperties": false,
+          "properties": { "note": { "type": "string" }, "ref": { "type": "boolean" }, "diam": { "type": "boolean" }, "hook_label": { "type": "string" } }
+        },
+        "gate_report": { "type": "string" },
+        "card": { "type": "string" }
+      }
+    }
+  }
+}
