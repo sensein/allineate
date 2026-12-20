@@ -1,6 +1,7 @@
-# Label schema (v1.1.0)
+# Label schema (v1.2.0)
 
-Status: proposed in PR for issue #10, 2026-12-15; 1.1.0 (vector shapes and label records, issue #145), 2026-12-20.
+Status: proposed in PR for issue #10, 2026-12-15; 1.1.0 (vector shapes and label records, issue #145), 2026-12-20;
+1.2.0 (labels from an ontology, a list or free text, issue #148), 2026-12-20.
 Library: `src/hwseg/labels.py`; tests: `tests/test_labels.py`, `tests/test_trace.py`.
 QA protocol: [QA.md](QA.md). Pseudo-label decision: [DECISION-pseudo-labels.md](DECISION-pseudo-labels.md).
 
@@ -88,11 +89,31 @@ free-form `properties`. Since 1.1.0 it may also have:
 
 | field | notes |
 |---|---|
-| label | a label record: `source` (`list`, `ontology` or `text`), `text` (what a person sees), and by source `list` (the list id; required for `list`), `term` (a CURIE; required for `ontology`), `iri`, `ontology`, `version`; optional `class` (a class id of the table above: the segmentation class the label drives). Absent: the label is the annotation's `class`. |
+| label | a label record: `source` (`list`, `ontology` or `text`), `text` (what a person sees), and by source `list` (the list id; required for `list`), `term` (a CURIE; required for `ontology`), `iri`, `ontology`, `version`; optional `class` (a class id of the table above: the segmentation class the label drives). Absent: the label is the annotation's `class`. Since 1.2.0, see "Label records" below. |
 | author | who drew it (the provenance record's `annotator` says who exported it) |
 | created | when it was drawn, ISO 8601 date-time |
 
 A 1.1 reader keeps annotation keys it does not know and writes them back.
+
+**Label records (1.2.0, issue #148).** A label comes from one of three sources:
+
+| source | what it is | fields |
+|---|---|---|
+| `list` | an item of a named list. The class palette of each label set (tissue, regions, layers) is a list whose id is the label set's name, and whose items are its classes. | `list` (the list id), `text`, `class` |
+| `ontology` | a term of an ontology: UBERON (anatomy) and CL (cell types) for now, looked up in the EBI Ontology Lookup Service (OLS4) | `term` (the CURIE, e.g. `UBERON:0000956`), `iri` (e.g. `http://purl.obolibrary.org/obo/UBERON_0000956`), `ontology` (the OLS id, e.g. `uberon`), `version` (the ontology release the term was looked up in, e.g. `2026-11-05`), `text` (the term's label), optional `class` |
+| `text` | free text, typed when nothing matched | `text`, optional `class`; it may be mapped to a term later (`term`, `iri`) |
+
+The rules 1.2.0 adds: `term` is a CURIE (`PREFIX:LOCAL`); `iri` is an absolute http(s) IRI; an ontology label carries
+`term`, `iri` and `ontology`; `text`, `list`, `term`, `ontology` and `version` are at most 256 characters and `iri` at most
+2048. `class` links the label to a segmentation class, so that an ontology or free-text label can still drive the fill and
+training targets; in the viewer it is the class selected when the shape was drawn.
+
+The term's label and IRI are stored with the annotation, so a document (and a shared link) needs no network to show its
+labels. Ontologies are never copied into this repository: the viewer fetches terms from OLS4 and keeps them in the
+browser, and each label records the release it came from.
+
+Labels are identified across documents by `hwseg.labels.label_key(label)`: `term:<CURIE>` when the label has a term, else
+`list:<list>:<text>` or `text:<text, lower case>`. Merges (#25, #63) key on it.
 
 **Vector shapes (issue #145).** The viewer's tracing tools store every annotation as a shape bound to one plane of the
 label grid. The vertices are the source of truth; the voxels in the label set are derived from the closed shapes with
@@ -147,7 +168,7 @@ issue #8). Arrays in one document all share this shape.
 
 ```json
 {
-  "schema": "hwseg.labels", "schema_version": "1.1.0", "doc_id": "...",
+  "schema": "hwseg.labels", "schema_version": "1.2.0", "doc_id": "...",
   "volume": {"shape": [z, y, x], "voxel_size_um": [...], "origin_um": [...], "level": 3, "dandiset": "000108", "asset": "..."},
   "classes": {"1": "background", "2": "nucleus_soma", ...},
   "provenance": [{"id": 1, "source": "human", "annotator": "a1", "date": "2026-12-15", "confidence": 0.9}, ...],
@@ -209,6 +230,11 @@ form>}`; `from_project` is the inverse. The project-file issue owns the outer sc
   are checked only on traced shapes (`properties.tool == "trace"`); `properties` stay free-form for every other tool.
   When a 1.0 document is read, any of those fields whose value breaks the 1.1.0 rules is moved, unchanged, to the
   annotation's `legacy_1_0` key, so the document rewritten as 1.1.0 is still valid and loses nothing.
+- 1.2.0 (issue #148) adds the label record rules above (a term is a CURIE, an IRI is http(s), an ontology label names its
+  term, IRI and ontology, lengths are capped). They apply to documents marked 1.2.0 or later: every 1.0 and 1.1 document
+  stays valid. When a 1.1 (or 1.0) document is read, a label that breaks the 1.2.0 rules is moved, unchanged, to the
+  annotation's `legacy_1_1` key (the annotation then has no label, and readers derive one from its class), so the
+  document rewritten as 1.2.0 is still valid and loses nothing.
 - A point of a plane-bound polyline may be off its plane by at most 1/100 of a voxel along the plane's axis.
 - Different major version: refused with a `SchemaError`. Class ids never change meaning within a major version; new
   classes take new ids.

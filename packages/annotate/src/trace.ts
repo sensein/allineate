@@ -199,13 +199,18 @@ export const listLabel = (task: string, cls: number, name: string): ShapeLabel =
 const LABEL_SOURCES: readonly ShapeLabel['source'][] = ['list', 'ontology', 'text'];
 const LABEL_MAX = 256;
 const IRI_MAX = 2048;
+/** A label's term: a CURIE, PREFIX:LOCAL (e.g. UBERON:0000956). */
+export const CURIE_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}:[A-Za-z0-9_.~-]{1,192}$/;
+/** A label's IRI: absolute http(s), no whitespace or quotes. */
+export const IRI_RE = /^https?:\/\/[^\s"'<>]{1,2040}$/;
 const isClassId = (c: unknown): c is number => typeof c === 'number' && Number.isInteger(c) && c > 0 && c < 256;
 
 /**
- * A label from outside (a shared link, a pasted description) as the label schema accepts it, or null: `source` one of list,
- * ontology, text; a non-empty `text`; string `list` / `term` / `ontology` / `version` (at most 256 characters) and `iri` (at
- * most 2048); `list` required for a list label and `term` for an ontology one; `class` a class id (`isClass`, by default any
- * id 1..255). Unknown keys are dropped.
+ * A label from outside (a shared link, a pasted description) as the label schema (1.2.0) accepts it, or null: `source` one of
+ * list, ontology, text; a non-empty `text`; string `list` / `term` / `ontology` / `version` (at most 256 characters) and `iri`
+ * (at most 2048); `term` a CURIE and `iri` an absolute http(s) IRI; `list` required for a list label, and `term`, `iri` and
+ * `ontology` for an ontology one (issue #148); `class` a class id (`isClass`, by default any id 1..255). Unknown keys are
+ * dropped.
  */
 export function sanitizeLabel(lab: unknown, isClass: (c: number) => boolean = () => true): ShapeLabel | null {
   if (!lab || typeof lab !== 'object' || Array.isArray(lab)) return null;
@@ -222,8 +227,10 @@ export function sanitizeLabel(lab: unknown, isClass: (c: number) => boolean = ()
     if (!isClassId(l.class) || !isClass(l.class)) return null;
     out.class = l.class;
   }
+  if (out.term !== undefined && !CURIE_RE.test(out.term)) return null;
+  if (out.iri !== undefined && !IRI_RE.test(out.iri)) return null;
   if (out.source === 'list' && !out.list) return null;
-  if (out.source === 'ontology' && !out.term) return null;
+  if (out.source === 'ontology' && !(out.term && out.iri && out.ontology)) return null;
   return out;
 }
 

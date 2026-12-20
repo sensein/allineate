@@ -260,7 +260,7 @@ await visibility(page, frame, shapes.filter((s, i, a) => i === a.length - 1 || a
 // ---------------------------------------------------------------- export, then load in a fresh page: identical shapes
 const text = await page.evaluate(() => window.__shell.hook().trace.exportJson()), doc = JSON.parse(text);
 const lines = doc.annotations.filter((a) => a.type === 'polyline'), polys = doc.annotations.filter((a) => a.type === 'polygon');
-check('export: label schema 1.1, lines as polylines on their plane, closed shapes as polygons, with kind, fill, label, author, created', doc.schema_version === '1.1.0' && lines.length === 2 && polys.length === 7
+check('export: label schema 1.2, lines as polylines on their plane, closed shapes as polygons, with kind, fill, label, author, created', doc.schema_version === '1.2.0' && lines.length === 2 && polys.length === 7
   && lines.every((a) => a.geometry.plane && a.properties.kind === 'line' && a.properties.fill === false) && doc.annotations.every((a) => a.label && a.author && a.created && shapes.some((s) => s.id === a.id)),
   `${doc.annotations.length} annotations: ${doc.annotations.map((a) => `${a.type}/${a.properties.kind}`).join(', ')}`);
 async function fresh(url = null) {

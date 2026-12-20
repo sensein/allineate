@@ -196,6 +196,7 @@ describe('outlines in the view state and in shared links', () => {
       text: 'cortex',
       term: 'UBERON:0001851',
       iri: 'http://purl.obolibrary.org/obo/UBERON_0001851',
+      ontology: 'uberon',
       class: 5,
     };
     expect(from(onto)).toEqual(onto);
@@ -211,6 +212,11 @@ describe('outlines in the view state and in shared links', () => {
       { source: 'text', text: 'cortex', class: 0 }, // unlabeled
       { source: 'text', text: 'cortex', list: 3 }, // list not a string
       { source: 'ontology', text: 'c', term: 'T:1', iri: 'h'.repeat(2049) },
+      { ...onto, ontology: undefined }, // 1.2.0: an ontology label names its ontology
+      { ...onto, iri: undefined }, // ... and its IRI
+      { ...onto, term: 'UBERON 0001851' }, // the term is a CURIE
+      { ...onto, iri: 'javascript:alert(1)' }, // the IRI is http(s)
+      { source: 'text', text: 'cortex', term: 'not a curie' },
       'cortex',
       ['cortex'],
       null,
