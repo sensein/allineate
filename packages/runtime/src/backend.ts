@@ -71,6 +71,11 @@ export interface TileContext {
   signal?: AbortSignal;
   /** a status message while a long tile runs (reference models report planes) */
   say?: (text: string) => void;
+  /**
+   * told when the request's work on the WebGPU device starts (true) and ends (false). Submitted GPU work cannot be
+   * interrupted, so a cancelled request stops before it, and the page never terminates a worker while it runs (client.ts).
+   */
+  gpu?: (on: boolean) => void;
 }
 
 export interface Backend {

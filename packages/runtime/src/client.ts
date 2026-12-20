@@ -1,10 +1,14 @@
 // The page side of the runtime worker: requests over postMessage, cancellation, and a stuck-worker guard. On cancel the worker
 // is told to stop; the request's promise stays open so that a tile that finishes anyway still reaches the tile cache (the
-// runner itself rejects at once, runner.ts). If the worker is still busy with a cancelled request after its grace time (a GPU
-// tile cannot be interrupted), it is terminated and a fresh one takes over the requests that were not cancelled, so a cancel
-// never leaves the next run waiting for long. A fresh worker loses the WebGPU device, the compiled programs and any ONNX
-// session, so the grace time depends on the backend (DEFAULT_GRACE_MS), and a cancelled 'prepare' (weights, sessions,
-// programs) never replaces the worker. Replies are checked (protocol.ts): a bad one fails its request instead of hanging it.
+// runner itself rejects at once, runner.ts). If the worker is still busy with a cancelled request after its grace time (a
+// read, labelling on the CPU, a reference model's session), it is terminated and a fresh one takes over the requests that
+// were not cancelled, so a cancel never leaves the next run waiting for long. Work already on the GPU cannot be interrupted:
+// the worker reports it, a cancelled request stops before it, and the worker is never terminated while it runs (that does
+// not stop it, and stalls the browser's GPU process instead; issue #141). A fresh worker loses the WebGPU device, the compiled
+// programs and any ONNX session, so the grace time depends on the backend (DEFAULT_GRACE_MS), and a cancelled 'prepare'
+// (weights, sessions, programs) never replaces the worker. Every worker, the first and each replacement, must start within
+// its start budget, or it is given up and the requests waiting on it fail. Replies are checked (protocol.ts): a bad one fails
+// its request instead of hanging it.
 import type { Backend, PreparedJob, TileContext, TileOutput } from './backend.js';
 import { CancelledError, cancelReason, raceCancel } from './cancel.js';
 import type { JobDescription, JobSource } from './job.js';
@@ -45,6 +49,8 @@ interface Pending {
   reject: (e: unknown) => void;
   say?: (t: string) => void;
   cancelled?: string;
+  /** the worker reported that the request's GPU work is running (it cannot be interrupted) */
+  gpu?: boolean;
 }
 
 export interface WorkerClientStats {
@@ -56,6 +62,9 @@ export interface WorkerClientStats {
   started: number;
 }
 
+/** How long a worker may take to start (load, then answer its 'init' with the device report) before it is given up (ms). */
+export const DEFAULT_START_TIMEOUT_MS = 60000;
+
 export class WorkerClient {
   private w: WorkerLike | null = null;
   private nextId = 1;
@@ -66,6 +75,7 @@ export class WorkerClient {
   constructor(
     private readonly spawn: () => WorkerLike,
     readonly graceMs: GraceMs = DEFAULT_GRACE_MS,
+    readonly startTimeoutMs: number = DEFAULT_START_TIMEOUT_MS,
   ) {}
 
   /** the grace time of a request (ms), or null: never replace the worker for it */
@@ -77,24 +87,56 @@ export class WorkerClient {
     return g[key] ?? g['default'] ?? 1500;
   }
 
+  /**
+   * The worker, started if there is none. Every worker (the first and each replacement) is asked for its device report first,
+   * and must answer within startTimeoutMs: a worker that does not (its WebGPU device never comes, its module never loads) is
+   * terminated and every request waiting on it fails, so a run never waits on a worker that will not start.
+   */
   private worker(): WorkerLike {
     if (this.w) return this.w;
     const w = this.spawn();
     this.stats.started++;
+    const replacement = this.stats.started > 1;
     w.onmessage = (ev) => this.onReply(ev.data as unknown);
     w.onerror = (ev) => this.fail(new Error(`runtime worker failed: ${ev.message ?? 'error'}`));
     this.w = w;
+    const ms = this.startTimeoutMs;
+    const timer = setTimeout(() => {
+      if (this.w !== w) return;
+      this.fail(
+        new Error(
+          `the runtime worker did not start within ${ms / 1000} s` +
+            (replacement ? ' (it replaced a worker kept busy by a cancelled request)' : ''),
+        ),
+      );
+    }, ms);
+    const started = this.ask(w);
+    started.then(
+      () => clearTimeout(timer),
+      () => clearTimeout(timer),
+    );
     return w;
   }
 
-  /** the worker's device report (asked again after a restart) */
+  /** ask worker `w` for its device report: the start of the worker, kept as initValue */
+  private ask(w: WorkerLike): Promise<unknown> {
+    const id = this.nextId++;
+    this.stats.requests++;
+    const p = new Promise<unknown>((resolve, reject) => {
+      this.pending.set(id, { body: { type: 'init' }, resolve, reject });
+      w.postMessage({ type: 'init', id });
+    });
+    this.initValue = p;
+    p.catch(() => {
+      if (this.initValue === p) this.initValue = null;
+    });
+    return p;
+  }
+
+  /** the worker's device report (asked again of each new worker) */
   init(): Promise<unknown> {
-    if (!this.initValue) {
-      const p = this.request({ type: 'init' });
-      this.initValue = p;
-      p.catch(() => (this.initValue = null));
-    }
-    return this.initValue;
+    if (!this.w) this.worker();
+    return (this.initValue ??= this.ask(this.w!));
   }
 
   /**
@@ -134,12 +176,22 @@ export class WorkerClient {
     if (!p || p.cancelled !== undefined) return;
     p.cancelled = reason;
     this.stats.cancelled++;
-    const w = this.w;
-    w?.postMessage({ id: this.nextId++, type: 'cancel', target: id, reason });
+    this.w?.postMessage({ id: this.nextId++, type: 'cancel', target: id, reason });
+    this.armRestart(id, p);
+  }
+
+  /**
+   * Replace the worker if cancelled request `id` still keeps it busy after its grace time, unless GPU work of the worker is
+   * running: work already on the device cannot be interrupted, and terminating its worker does not stop it but stalls the
+   * browser's GPU process (with a software adapter, for many minutes; issue #141), so the client waits for it to end and
+   * gives the cancelled requests their grace time again from there.
+   */
+  private armRestart(id: number, p: Pending): void {
     const grace = this.graceFor(p.body);
     if (grace === null) return;
+    const w = this.w;
     setTimeout(() => {
-      if (this.pending.get(id) === p && this.w === w) this.restart();
+      if (this.pending.get(id) === p && this.w === w && ![...this.pending.values()].some((q) => q.gpu)) this.restart();
     }, grace);
   }
 
@@ -181,6 +233,11 @@ export class WorkerClient {
     if (!p) return;
     if (m.type === 'say') {
       if (p.cancelled === undefined) p.say?.(m.text);
+      return;
+    }
+    if (m.type === 'gpu') {
+      p.gpu = m.on;
+      if (!m.on) for (const [id, q] of this.pending) if (q.cancelled !== undefined) this.armRestart(id, q);
       return;
     }
     this.pending.delete(m.id);

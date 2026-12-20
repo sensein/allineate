@@ -20,6 +20,14 @@ export interface SegOutput {
   plane: number;
 }
 export type AdjustFn = ((v: Float32Array) => Float32Array) | null;
+/**
+ * onStage: called with 'fetch' before the crop is read and with 'run' just before the model runs on the device (a throw
+ * there stops the call before any GPU work is submitted).
+ */
+export interface SegOptions {
+  halo?: boolean;
+  onStage?: (stage: 'fetch' | 'run') => void;
+}
 export function segVolume(
   zarr: VolumeLike,
   engine: GPUEngine | null,
@@ -32,7 +40,7 @@ export function segVolume(
   x0: number,
   x1: number,
   adjustFn?: AdjustFn,
-  opts?: { halo?: boolean },
+  opts?: SegOptions,
 ): Promise<SegOutput>;
 export function segRegion(
   zarr: VolumeLike,
@@ -45,7 +53,7 @@ export function segRegion(
   x0: number,
   x1: number,
   adjustFn?: AdjustFn,
-  opts?: { halo?: boolean },
+  opts?: SegOptions,
 ): Promise<Omit<SegOutput, 'nz' | 'plane'> & { raw: Float32Array; level: number }>;
 export function labelVolume(kind: string, r: SegOutput): Uint8Array;
 export function adjustLogVol(vol: Float32Array, lo: number, hi: number, a: { b: number; c: number; g: number }): Float32Array;
@@ -59,4 +67,5 @@ export function recommendExposure(
   y1: number,
   x0: number,
   x1: number,
+  opts?: Pick<SegOptions, 'onStage'>,
 ): Promise<{ lo: number; hi: number; mean: number; gamma: number }>;

@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_GRACE_MS, WorkerClient, type WorkerLike } from '../src/client.js';
 import { ByteLru, CancelledError, cancel, describeJob, isCancelled, runJob, type TileOutput } from '../src/index.js';
 import { replyProblem, requestProblem, type WorkerReply, type WorkerRequest } from '../src/protocol.js';
+import { onDevice } from '../src/backends/local.js';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -283,5 +284,174 @@ describe('protocol checks', () => {
     expect(replyProblem({ id: 1, type: 'say' })).toMatch(/without text/);
     expect(replyProblem({ type: 'ok', value: 1 })).toMatch(/no numeric id/);
     expect(replyProblem([1])).toMatch(/not an object/);
+  });
+});
+
+describe('WorkerClient: a worker that does not start (#141)', () => {
+  /** a worker that never answers anything (its WebGPU device never comes): it records what it was sent */
+  class SilentWorker implements WorkerLike {
+    onmessage: ((ev: { data: WorkerReply }) => void) | null = null;
+    onerror: ((ev: { message?: string }) => void) | null = null;
+    terminated = false;
+    readonly seen: WorkerRequest[] = [];
+    postMessage(m: WorkerRequest): void {
+      this.seen.push(m);
+    }
+    terminate(): void {
+      this.terminated = true;
+    }
+  }
+
+  it('a replacement worker that does not start in time fails the requests waiting on it, and the next worker runs them', async () => {
+    // worker 1 starts, then keeps computing a cancelled tile; worker 2 (its replacement) never starts; worker 3 works
+    const workers: (FakeWorker | SilentWorker)[] = [];
+    const c = new WorkerClient(
+      () => {
+        const w = workers.length === 1 ? new SilentWorker() : new FakeWorker(workers.length ? 5 : 1000);
+        workers.push(w);
+        return w;
+      },
+      20,
+      80,
+    );
+    expect(await c.init()).toMatchObject({ gpu: true });
+    const ctrl = new AbortController();
+    const stuck = c.request(tileReq('webgpu-hier'), { signal: ctrl.signal });
+    stuck.catch(() => {});
+    const keep = c.request(tileReq('webgpu-hier', 1)); // not cancelled: moves to the replacement
+    cancel(ctrl, 'the view moved');
+    await sleep(40); // past the grace: worker 1 is replaced
+    expect(workers).toHaveLength(2);
+    expect(workers[0]!.terminated).toBe(true);
+    const next = c.request(tileReq('webgpu-hier', 2)); // the next run's first request, sent to the replacement
+    // the replacement is asked for its device report first, then gets the requests
+    expect((workers[1] as SilentWorker).seen.map((m) => m.type)).toEqual(['init', 'tile', 'tile']);
+    const t0 = Date.now();
+    await expect(keep).rejects.toThrow(/did not start within 0.08 s \(it replaced a worker kept busy by a cancelled request\)/);
+    await expect(next).rejects.toThrow(/did not start/);
+    expect(Date.now() - t0).toBeLessThan(500);
+    expect(workers[1]!.terminated).toBe(true);
+    expect(c.inFlight).toBe(0);
+    expect(isCancelled(await stuck.catch((e: unknown) => e))).toBe(true);
+    // nothing is left waiting: the next request starts a fresh worker, which works
+    const out = (await c.request(tileReq('webgpu-hier', 3))) as { lab: Uint32Array };
+    expect(out.lab).toHaveLength(4);
+    expect(c.stats).toMatchObject({ started: 3, terminated: 1 });
+    expect(await c.init()).toMatchObject({ gpu: true });
+  });
+
+  it('the first worker is bounded the same way: init fails in time and the worker is terminated', async () => {
+    const w = new SilentWorker();
+    const c = new WorkerClient(() => w, 1000, 50);
+    const t0 = Date.now();
+    await expect(c.init()).rejects.toThrow(/^the runtime worker did not start within 0.05 s$/);
+    expect(Date.now() - t0).toBeLessThan(500);
+    expect(w.terminated).toBe(true);
+    expect(w.seen.map((m) => m.type)).toEqual(['init']); // asked once, not once by the start and again by init()
+    expect(c.inFlight).toBe(0);
+  });
+
+  it('a worker that starts in time is not affected by the start budget', async () => {
+    const c = new WorkerClient(() => new FakeWorker(60), 1000, 30);
+    expect(await c.init()).toMatchObject({ gpu: true });
+    const out = (await c.request(tileReq('webgpu-hier'))) as { lab: Uint32Array }; // 60 ms: longer than the start budget
+    expect(out.lab).toHaveLength(4);
+    expect(c.stats).toMatchObject({ started: 1, terminated: 0, requests: 2 });
+  });
+});
+
+describe('WorkerClient: a cancelled tile whose GPU work is running (#141)', () => {
+  /** a worker whose tiles run `gpuMs` on the GPU (reported), then `cpuMs` of labelling; it ignores cancels */
+  class GpuWorker extends FakeWorker {
+    constructor(
+      readonly gpuMs: number,
+      readonly cpuMs: number,
+    ) {
+      super(0);
+    }
+    override postMessage(m: WorkerRequest): void {
+      if (m.type !== 'tile') return super.postMessage(m);
+      this.seen.push(m);
+      const send = (r: WorkerReply, ms: number): void => {
+        setTimeout(() => !this.terminated && this.onmessage?.({ data: r }), ms);
+      };
+      send({ id: m.id, type: 'gpu', on: true }, 0);
+      send({ id: m.id, type: 'gpu', on: false }, this.gpuMs);
+      send({ id: m.id, type: 'ok', value: { lab: new Uint32Array(4), z0: 0, z1: 1, n: 0 } }, this.gpuMs + this.cpuMs);
+    }
+  }
+
+  it('is never terminated while its GPU work runs: the worker finishes it and is kept (device, programs)', async () => {
+    const workers: GpuWorker[] = [];
+    const c = new WorkerClient(() => {
+      const w = new GpuWorker(150, 0);
+      workers.push(w);
+      return w;
+    }, 20);
+    const ctrl = new AbortController();
+    const stuck = c.request(tileReq('webgpu-hier'), { signal: ctrl.signal });
+    await sleep(10);
+    cancel(ctrl, 'the view moved');
+    await sleep(100); // far past the grace time, while the GPU work runs
+    expect(workers).toHaveLength(1);
+    expect(workers[0]!.terminated).toBe(false);
+    await stuck; // the late result still arrives (for the tile cache)
+    await sleep(40);
+    expect(c.stats).toMatchObject({ cancelled: 1, terminated: 0, started: 1 });
+    expect(((await c.request(tileReq('webgpu-hier', 1))) as { lab: Uint32Array }).lab).toHaveLength(4);
+    expect(workers).toHaveLength(1);
+  });
+
+  it('once its GPU work has ended, a cancelled tile still keeping the worker busy gets its grace time again, then the worker is replaced', async () => {
+    const workers: GpuWorker[] = [];
+    const c = new WorkerClient(() => {
+      const w = new GpuWorker(50, 1000);
+      workers.push(w);
+      return w;
+    }, 20);
+    const ctrl = new AbortController();
+    const stuck = c.request(tileReq('webgpu-hier'), { signal: ctrl.signal });
+    stuck.catch(() => {});
+    await sleep(5);
+    cancel(ctrl, 'the view moved');
+    await sleep(35); // past the grace time, the GPU work still running
+    expect(c.stats.terminated).toBe(0);
+    await sleep(100); // the GPU work ended at 50 ms; its grace time ran out 20 ms later
+    expect(c.stats.terminated).toBe(1);
+    expect(workers[0]!.terminated).toBe(true);
+    expect(isCancelled(await stuck.catch((e: unknown) => e))).toBe(true);
+  });
+
+  it("checks the 'gpu' reply", () => {
+    expect(replyProblem({ id: 1, type: 'gpu', on: true })).toBeNull();
+    expect(replyProblem({ id: 1, type: 'gpu' })).toMatch(/'gpu' without on/);
+  });
+});
+
+describe('onDevice: the GPU work of a worker request (#141)', () => {
+  /** a legacy call: reads its crop, then runs on the device */
+  const call = (log: string[]) => async (onStage: (s: 'fetch' | 'run') => void) => {
+    onStage('fetch');
+    await sleep(5);
+    log.push('read');
+    onStage('run');
+    log.push('gpu');
+    await sleep(5);
+    return 7;
+  };
+
+  it('reports the start and end of the GPU work', async () => {
+    const log: string[] = [];
+    expect(await onDevice({ gpu: (on) => log.push(`gpu ${on}`) }, call(log))).toBe(7);
+    expect(log).toEqual(['read', 'gpu true', 'gpu', 'gpu false']);
+  });
+
+  it('a request cancelled while its crop is read stops before any GPU work', async () => {
+    const log: string[] = [];
+    const ctrl = new AbortController();
+    const p = onDevice({ signal: ctrl.signal, gpu: (on) => log.push(`gpu ${on}`) }, call(log));
+    cancel(ctrl, 'the view moved');
+    expect(isCancelled(await p.catch((e: unknown) => e))).toBe(true);
+    expect(log).toEqual(['read']);
   });
 });

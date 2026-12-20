@@ -2,7 +2,8 @@
 // streamed from DANDI 000108. Checks:
 // - the backends run in the runtime's Web Worker, and the page's main thread stays responsive while a tile computes there;
 // - panning during a run cancels it promptly (the job ends within CANCEL_MS of the pan), no stale result layer is written, the
-//   worker still busy with the cancelled tile is replaced, and the next run works;
+//   worker is freed of the cancelled tile (it stops before its GPU work, or is replaced, but never while that work runs:
+//   issue #141), and the next run works (within 120 s; on a timeout the runtime's state is printed);
 // - continuous mode never queues stale jobs: at most one run from the view is ever queued, no run that the view moved away
 //   from completes, writing a result starts no further run (it is not a view change), and the last result is for the view shown
 //   at the end;
@@ -31,7 +32,8 @@ const PARTS = (process.env.PARTS || 'registry,cancel,continuous,coverage,replay,
 const DEPTH = +(process.env.DEPTH || 1);
 const [RW, RH] = (process.env.REPLAY_VIEW || '480x320').split('x').map(Number), REPLAY_VIEW = { width: RW, height: RH };
 const GPU = process.env.GPU === 'hw';
-// runs that must still be computing when the test pans: one plane on SwiftShader, a deep slab of a slower model on a real GPU
+// runs that must still be computing when the test pans: one plane on SwiftShader, a deep slab of a slower model on a real GPU.
+// The GPU work of a cancelled tile runs to its end (#141), so on SwiftShader it is a model whose tiles take seconds, not minutes.
 const SLOW = GPU ? { depth: 25, model: 'hier_vessels', settle: 200 } : { depth: 1, model: 'fable_blobs_v2', settle: 1500 };
 const COVER = (process.env.COVER || 'hier_regions@24,hier_vessels@1.2').split(',').map((s) => { const [m, p] = s.split('@'); return { model: m, p: +p }; });
 const ID = '1764d98c-6cdf-43f1-b2bc-382354e32f0b';                                // YO strip (docs/models/gates/reference_strips.json)
@@ -85,6 +87,15 @@ const pan = (t, dx) => H(t, (dx) => {
 const viewJobs = (t) => H(t, () => window.__hwNg.runtime.scheduler.history.filter((j) => j.lane === 'view'));
 const hwLayers = (t) => H(t, () => window.__hwNg.core.layers().filter((l) => /^hwseg /.test(l.name)).map((l) => l.name));
 const waitIdle = (t, ms) => t.page.waitForFunction(() => !window.__hwNg.busy, null, { timeout: ms, polling: 250 });
+/** the runtime's state when a wait runs out: the scheduler's running and queued jobs, the requests in flight in the worker, the counters */
+const runtimeState = (t) => H(t, () => { const s = window.__hwNg.runtime, c = s.client;
+  return { busy: window.__hwNg.busy, status: window.__hwNg.status, events: window.__hwNg.events.slice(-8).map((e) => e.msg), stats: s.stats(),
+    running: s.scheduler.running, queued: s.scheduler.queued, inFlightOps: c ? c.inFlightOps : null }; }).catch((e) => ({ unavailable: String(e.message || e) }));
+/** wait until no run is busy; on timeout print the runtime's state (where it stopped) and go on (the next check fails) */
+const waitIdleOrDump = async (t, ms, what) => {
+  try { await waitIdle(t, ms); }
+  catch { console.log(`TIMEOUT  ${what}: still busy after ${ms / 1000} s; runtime state: ${JSON.stringify(await runtimeState(t))}`); }
+};
 /** resolve once the running view job has a tile computing in the worker */
 const waitTile = (t, ms) => t.page.waitForFunction(() => { const s = window.__hwNg.runtime;
   return s.scheduler.running.some((j) => j.lane === 'view') && !!s.client && s.client.inFlightOps.includes('tile'); }, null, { timeout: ms, polling: 100 });
@@ -132,7 +143,7 @@ if (PARTS.includes('cancel')) {
       const n = performance.now(); window.__stall.max = Math.max(window.__stall.max, n - window.__stall.last - 20); window.__stall.last = n;
     }, 20); }, SLOW.depth);
   const before = await hwLayers(t);
-  await H(t, () => { window.__hwNg.runModel('hier_vessels'); });
+  await H(t, (m) => { window.__hwNg.runModel(m); }, SLOW.model);
   await waitTile(t, 180000);
   await sleep(SLOW.settle);                                                      // a tile computes in the worker meanwhile
   const stall = await H(t, () => window.__stall.max);
@@ -148,15 +159,17 @@ if (PARTS.includes('cancel')) {
   const after = await hwLayers(t);
   check('... and writes no result layer for the old view', JSON.stringify(after) === JSON.stringify(before), `${before} -> ${after}`);
   check(`the main thread stayed responsive while the worker computed (longest stall ${stall.toFixed(0)} ms)`, stall < 1000);
-  await sleep(2500);
+  // the worker is freed of the cancelled tile: it stops before its GPU work, or finishes that work (which cannot be interrupted:
+  // the worker is never terminated during it, issue #141), or is replaced once its grace time runs out
+  await t.page.waitForFunction(() => window.__hwNg.runtime.client.inFlight === 0, null, { timeout: 60000, polling: 250 }).catch(() => {});
   s = await status(t);
-  check('the worker still busy with the cancelled tile was replaced', s.stats.worker.terminated > term0 && s.stats.worker.inFlight === 0,
-    JSON.stringify(s.stats.worker));
+  check('the worker is freed of the cancelled tile (stopped before its GPU work, finished it, or was replaced)', s.stats.worker.inFlight === 0,
+    `${s.stats.worker.terminated - term0} replaced | ${JSON.stringify(s.stats.worker)}`);
   // the next run, on a small view (zoomed in 8x: one small tile, quick on SwiftShader)
   await H(t, () => { window.viewer.navigationState.zoomFactor.value /= 8; });
   await sleep(1000);
   await H(t, () => { window.__hwNg.setDepth(1); window.__hwNg.runModel('fable_blobs_v2'); });
-  await waitIdle(t, 600000);
+  await waitIdleOrDump(t, 120000, 'the run after the cancel');   // seconds when it works: a hang fails fast, with the state
   s = await status(t);
   check(`a run after the cancel works (${el()})`, /^segmentation: /.test(s.status) && s.last && s.last.model === 'fable_blobs_v2', s.status);
   check('no page errors', t.errs.length === 0, t.errs.slice(0, 3).join(' ; '));
