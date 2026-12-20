@@ -1,0 +1,118 @@
+name: PR previews
+# Each open pull request from a branch of this repository gets a preview at <site>/pr-<n>/ (docs/dev/DEPLOY.md, "PR previews").
+# Pages serves one artifact per deployment, so each deployment holds the production site (the github-pages artifact of the
+# latest successful CI run on main) and every live preview (the github-pages artifact of each open pull request's latest
+# successful CI run). Nothing stores the previews and nothing here writes to the repository: a closed pull request drops out
+# at the next deployment. scripts/pr_previews.py collects the artifacts, checks their sizes and paths, and writes the comments.
+# workflow_run and pull_request_target workflows run from the default branch's copy of this file, so it acts once on main.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  pull_request_target:
+    types: [closed]
+  schedule:
+    - cron: "23 4 * * *"   # daily: catches a missed event (a closed pull request whose cleanup did not run) and expiring artifacts
+  workflow_dispatch:
+
+permissions: { contents: read }
+
+# One deployment at a time. Each run deploys the whole current state, so a pending run replaced by a newer one loses nothing.
+# Runs that will not deploy (a failed or fork CI run, a closed pull request, which only asks for a run on main) get a group
+# of their own, so they never replace a pending deployment.
+concurrency:
+  group: >-
+    ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+    (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
+    github.event.workflow_run.head_repository.full_name == github.repository && github.actor != 'dependabot[bot]'))
+    && 'pages' || format('pr-preview-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  closed:
+    # Runs in the base branch's context with the base branch's copy of this file. It never checks out or runs anything from
+    # the pull request: it only starts this workflow on main (workflow_dispatch, which a GITHUB_TOKEN may start), whose run
+    # deploys the site without the closed pull request and marks its comment "removed". The github-pages environment admits
+    # deployments from main only, and the base branch of a stacked pull request is not main.
+    name: Redeploy without the closed pull request
+    if: github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { actions: write }
+    steps:
+      - name: Run this workflow on main
+        env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+        run: gh workflow run pr-preview.yml --ref main
+
+  assemble:
+    # Reads only: main's own scripts (workflow_run, schedule and Run workflow on main all run on main), the API, and CI's
+    # artifacts, which are data: checked and extracted, never run. A CI run of a fork never gets here (head repository check),
+    # nor one of Dependabot's (its workflow_run runs get a read-only token; its pull requests get no preview).
+    name: Assemble the production site and the previews
+    if: >-
+      github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository && github.actor != 'dependabot[bot]' &&
+      (github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.head_branch == 'main')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions: { contents: read, actions: read, pull-requests: read }
+    outputs:
+      manifest: ${{ steps.previews.outputs.manifest }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false, ref: main }
+      - name: The production site (latest successful CI run on main), without the previews it carried
+        run: python3 scripts/pr_previews.py production --out "$RUNNER_TEMP/site"
+      # After a deployment from main this deploys again, although main's site already carries the previews (ci.yml, previews
+      # job): a preview deployment that started before main's finished may have published the older production site since.
+      - name: Every open pull request's preview, under pr-<n>/
+        id: previews
+        run: python3 scripts/pr_previews.py previews --out "$RUNNER_TEMP/site" --manifest "$RUNNER_TEMP/manifest.json"
+      - name: Upload the site (artifact github-pages)
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with: { path: "${{ runner.temp }}/site", retention-days: 1 }
+      - name: Digest of the site artifact
+        run: sha256sum "$RUNNER_TEMP/artifact.tar" | sed 's#  .*#  site artifact (github-pages/artifact.tar)#'
+
+  deploy:
+    # No checkout, no repository code: publishes the assemble job's artifact, as ci.yml's deploy job does.
+    name: Deploy to GitHub Pages
+    needs: assemble
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: { pages: write, id-token: write }
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    outputs:
+      page_url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy the github-pages artifact
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  comment:
+    # One comment per pull request, edited in place (scripts/pr_previews.py comment): the link, or why there is none.
+    name: Comment on the pull requests
+    needs: [assemble, deploy]
+    if: always() && github.ref == 'refs/heads/main' && needs.assemble.result == 'success' && needs.deploy.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: read, pull-requests: write }
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      MANIFEST: ${{ needs.assemble.outputs.manifest }}
+      PAGE_URL: ${{ needs.deploy.outputs.page_url || format('https://{0}.github.io/{1}/', github.repository_owner, github.event.repository.name) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false, ref: main }
+      - name: Write or edit the preview comments
+        run: |
+          printf '%s' "$MANIFEST" > "$RUNNER_TEMP/manifest.json"
+          python3 scripts/pr_previews.py comment --manifest "$RUNNER_TEMP/manifest.json" --url "$PAGE_URL"

@@ -67,11 +67,39 @@ jobs:
           for f in scripts/model_gates/*.mjs; do node --check "$f"; done
           node demo/test/registry_test.mjs
 
+  previews:
+    # A deployment holds the production site and every live pull request preview (pages serves one artifact; pr-preview.yml,
+    # docs/dev/DEPLOY.md "PR previews"), so a deployment from main must carry the previews too. Runs on main only: our own
+    # script (Python standard library, no npm, no build) collects each open pull request's site from its latest successful CI
+    # run, checking sizes and paths, and hands them to the build job as an artifact. Read-only token. A failure here never
+    # stops a production deployment: build then goes on without previews, and pr-preview.yml adds them after the deploy.
+    # The job itself always runs (its steps only on main): a skipped job would skip every job after it, e2e and deploy too.
+    name: Collect the pull request previews (main only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: { contents: read, actions: read, pull-requests: read }
+    outputs:
+      ok: ${{ steps.collect.outcome == 'success' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with: { persist-credentials: false }
+      - name: Each open pull request's site under pr-<n>/ (scripts/pr_previews.py)
+        id: collect
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        continue-on-error: true
+        env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+        run: python3 scripts/pr_previews.py previews --out "$RUNNER_TEMP/previews" --manifest "$RUNNER_TEMP/manifest.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.collect.outcome == 'success'
+        with: { name: pr-previews, path: "${{ runner.temp }}/previews", retention-days: 1, if-no-files-found: error }
+
   build:
     # The only job that builds Neuroglancer, i.e. runs third-party code (its build tools and dependencies, installed without
     # their install scripts): read-only token, no secrets. e2e and deploy both take the site from this job's artifact, so the
     # deployed ng/ is the one this run built and tested. The pin is in scripts/build_neuroglancer.sh only.
     name: Build Neuroglancer and assemble the site
+    needs: previews   # does nothing outside main; a failure to collect leaves out the previews, never this job
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions: { contents: read }
@@ -110,9 +138,16 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Assemble the site
         run: bash scripts/assemble_pages.sh "$RUNNER_TEMP/site"
+      # data only: built sites the previews job collected and checked; nothing in them runs here
+      - name: The live pull request previews (main only, from the previews job)
+        if: needs.previews.outputs.ok == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: pr-previews, path: "${{ runner.temp }}/site" }
+      # kept 90 days (the longest a public repository allows): pr-preview.yml deploys each open pull request's latest site
+      # and main's latest site from these artifacts
       - name: Upload the site (artifact github-pages, used by e2e and deploy)
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
-        with: { path: "${{ runner.temp }}/site" }
+        with: { path: "${{ runner.temp }}/site", retention-days: 90 }
       - name: Digest of the site artifact (upload-pages-artifact leaves the tar in RUNNER_TEMP; e2e and deploy print the same line)
         run: sha256sum "$RUNNER_TEMP/artifact.tar" | sed 's#  .*#  site artifact (github-pages/artifact.tar)#'
       # e2e and deploy need this job, so neither starts unless the tar they get holds every onnxruntime-web build in ORT_PAIRS
@@ -146,6 +181,9 @@ jobs:
       - name: Smoke test (page, service worker, Python self-test, hello and blob demos, the stable hier_regions model on a small view)
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/smoke_test.mjs
+      - name: Pull request preview path (the site at /allineate/ and /allineate/pr-1/ in one profile; each its own worker, a slab and a model run in both)
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/preview_path_test.mjs
       - name: Vendored runtimes (Pyodide, onnxruntime-web, fzstd from the site, no CDN; a tiny onnxruntime-web session on WebAssembly; tampering refused)
         env: { SITE: "${{ runner.temp }}/site" }
         run: node demo/test/vendor_test.mjs

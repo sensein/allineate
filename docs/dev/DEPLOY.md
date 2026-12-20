@@ -51,8 +51,67 @@ cache. `tests/test_ci_workflows.py` checks this structure.
 A run on `main` is never cancelled once started (`cancel-in-progress` is false there), so a newer push cannot stop a
 deploy halfway; it waits for the running one. In a pull request a newer push still cancels the older run.
 
-The artifact is kept for one day (the `upload-pages-artifact` default). Re-running only a failed `e2e` or `deploy` job
-later than that fails; re-run all jobs instead.
+The artifact is kept for 90 days (`retention-days`), because the PR preview workflow deploys from these artifacts (below).
+
+On `main`, the `previews` job (`contents: read`, `actions: read`, `pull-requests: read`) collects the live PR previews
+before `build` uploads the site, and `build` copies them in as data, so a deployment from `main` keeps them. On pull
+requests that job does nothing. If it fails, the collect step's error is ignored and `build` goes on without previews:
+a production deployment never waits on them.
+
+## PR previews
+
+Each open pull request from a branch of this repository gets a preview at `https://sensein.github.io/allineate/pr-<n>/`
+(`.github/workflows/pr-preview.yml`, `scripts/pr_previews.py`). One comment on the pull request gives the link and is
+edited in place. The preview is updated after each push that passes CI, and removed when the pull request closes,
+whether it was merged or not. Pull requests from forks and from Dependabot get no preview.
+
+**How it works.** Pages serves one artifact per deployment, so every deployment holds the production site at the root
+and every live preview under `pr-<n>/`. Nothing stores the previews. Each deployment collects them again: the
+`github-pages` artifact of the latest successful CI run on `main`, without the `pr-<n>/` folders it carried, plus, for
+each open pull request, the `github-pages` artifact of its newest successful CI run. That run builds the pull request
+merged into its base. A closed pull request drops out at the next deployment, and no workflow writes to the repository.
+The site lists what a deployment holds in `pr-previews.json`.
+
+- **When.** The workflow runs when CI completes successfully for a pull request from this repository or for `main`.
+  After a `main` deployment it deploys again, in case a preview deployment that started earlier published the older
+  production site. It also runs when a pull request closes. That `pull_request_target` job runs no pull request code. It
+  only starts the workflow on `main` (Run workflow), because the `github-pages` environment admits only `main`. The
+  workflow also runs daily, to catch a missed event, and by hand (Actions > PR previews > Run workflow on `main`).
+- **Jobs.** `assemble` (read-only: main's script, the API, CI's artifacts) checks each artifact's sizes before
+  extracting it. It extracts only regular files and directories with relative paths and no `..`, and uploads the
+  combined site. `deploy` (`pages: write`, `id-token: write`) only runs `actions/deploy-pages`. `comment`
+  (`pull-requests: write`) writes the comments. They name numbers, commit hashes and links only, never a title or a
+  branch. Pull requests closed in the last two weeks get "removed".
+- **Concurrency.** Preview deployments share the `pages` group and are never cancelled. A pending run replaced by a
+  newer one loses nothing, because each run deploys the whole current state. Runs that will not deploy get a group of
+  their own. CI's production deploy stays in its own group. Joining `pages` could get it cancelled while pending, since
+  a group keeps only one pending run. The redeploy after each `main` run puts the previews back after any overlap.
+- **Size.** Pages publishes at most 1 GB, and a site is about 62 MB (Dec 2026). Previews are included from the most
+  recently built until the site reaches 950 MB, with 200 MB kept for production. The pull requests left out get a
+  "not deployed" comment and come back as space frees up.
+- **Artifacts expire** after 90 days. A pull request with no successful CI run in that time loses its preview until
+  its next push. If `main`'s latest artifact has expired, the workflow fails and says so. Re-run CI on `main` to fix it.
+
+**Base path.** The site uses relative URLs only (service worker, `ng/`, `virtual/`, `models/`, `vendor/`,
+`assets.json`), so it works under `/allineate/pr-<n>/`. The CSP names origins, not paths. Each preview registers its
+own service worker, with scope `/allineate/pr-<n>/`. The production worker's scope `/allineate/` also covers the
+previews, so it leaves `pr-<n>/` alone (`scopedPath` in `packages/core/src/volumes.ts`): no fetch handling, no claim
+requests to preview pages. Each worker routes virtual volumes only to Neuroglancer pages of its own site. A preview
+page first loaded under the production worker counts as not controlled (`registerVolumeWorker`), so a shared preview
+link reloads once into its own worker. `demo/test/preview_path_test.mjs` (in CI's `e2e` job) serves a site at
+`/allineate/` and `/allineate/pr-1/` and checks both in one browser profile.
+
+**Trust model.** Only branches of this repository get previews, so only people with write access can publish one. A
+preview is served on the production origin, `https://sensein.group`, by decision for now. It shares the live site's
+`localStorage`, including stored Python code, and can register a worker under `/allineate/pr-<n>/`. Moving previews
+(and the site) to an origin of their own is #68 (docs/security/REVIEW.md, M2).
+
+**Settings.** None beyond those above: the Pages source is "GitHub Actions", and the `github-pages` environment admits
+`main`. All preview deployments run on `main`. `workflow_run` and `pull_request_target` workflows run from the default
+branch's copy of the file, so previews start once `pr-preview.yml` is on `main`.
+
+To try a preview locally, serve an assembled site under both paths:
+`SITE=/tmp/site node demo/test/preview_path_test.mjs`, or `PREVIEW_SITE=<other tree>` for a different preview.
 
 ## Deploying by hand
 
