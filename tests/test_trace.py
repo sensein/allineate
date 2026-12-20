@@ -246,3 +246,152 @@ def test_reexport_of_a_loaded_document_keeps_it_untouched(ng):
     back = L.LabelDocument.from_dict(out)
     assert back.label_sets["regions"].labels.counts() == {5: 100, 6: 100}
     assert int(back.label_sets["regions"].prov.get()[6].max()) == p1          # the loaded voxels keep their provenance
+
+
+# ---- vector shapes bound to a plane (issue #145): open lines, click-placed polygons, freehand regions
+def shape(ng, task, cls, kind, verts, index=4, axis="z", fill=True, mode="add", sid=None):
+    closed = kind != "line"
+    sh = {"id": sid or f"s{kind}{axis}{index}", "kind": kind, "closed": closed, "fill": closed and fill, "mode": mode, "cls": cls,
+          "label": {"source": "list", "list": task, "text": L.CLASS_BY_ID[cls].name, "class": cls}, "axis": axis, "index": index,
+          "level": 1, "vertices": [list(map(float, v)) for v in verts], "author": "tester", "created": "2026-12-20T12:00:00.000Z"}
+    if closed and fill:
+        r0, c0, m, poly = ng.trace.fill(np.asarray(verts, float), None)
+        h, w = m.shape
+        box = {"z": [index, r0, c0, 1, h, w], "y": [r0, index, c0, h, 1, w], "x": [r0, c0, index, h, w, 1]}[axis]
+        return {"task": task, "box": box, "data": m.reshape(-1), "fill": cls if mode == "add" else 0, "shape": sh}
+    return {"task": task, "box": [0, 0, 0, 0, 0, 0], "data": np.zeros(0, np.uint8), "fill": None, "shape": sh}
+
+
+def test_shapes_export_and_load_identically(ng):
+    edits = [shape(ng, "regions", 5, "line", [[2, 3], [8.5, 9.1], [12, 4]]),
+             shape(ng, "regions", 6, "polygon", [[1, 10], [1, 20], [8, 15]], index=3, axis="y"),
+             shape(ng, "regions", 5, "freehand", [[2, 20], [2, 30], [8, 30], [8, 20]], index=5, axis="x"),
+             shape(ng, "regions", 6, "polygon", [[1, 1], [1, 6], [6, 6]], index=6, fill=False)]
+    doc = ng.trace.document(VOLUME, edits, annotator="tester")
+    d = json.loads(L.canonical_json(doc.to_dict()))
+    assert d["schema_version"] == L.SCHEMA_VERSION == "1.1.0" and L.validate(d) == []
+    back = L.LabelDocument.from_dict(d)
+    a = {x.id: x for x in back.annotations.values()}
+    assert sorted(a) == sorted(e["shape"]["id"] for e in edits)               # the shape ids are the annotation ids
+    line = a["slinez4"]
+    assert line.type == "polyline" and line.geometry["plane"] == {"axis": "z", "position_um": 3.0 + 4 * 6.0}
+    assert all(p[0] == 27.0 for p in line.geometry["points_um"]) and line.properties["kind"] == "line" and line.properties["fill"] is False
+    assert line.label == {"source": "list", "list": "regions", "text": "cortex", "class": 5} and line.author == "tester"
+    assert a["spolygonz6"].properties["fill"] is False and a["spolygony3"].properties["fill"] is True
+    # only the filled shapes wrote voxels, each on its own plane
+    lab = back.label_sets["regions"].labels.get()
+    assert set(np.nonzero(lab == 6)[1].tolist()) == {3} and set(np.nonzero(lab == 5)[2].tolist()) == {5}
+    rest = lab.copy(); rest[:, 3, :] = 0; rest[:, :, 5] = 0
+    assert not rest.any() and int((lab > 0).sum()) == edits[1]["data"].sum() + edits[2]["data"].sum()   # line, unfilled polygon: none
+    vol, blocks, outlines = ng.trace.load(d)
+    got = {o["id"]: o for o in outlines}
+    for e in edits:
+        s, o = e["shape"], got[e["shape"]["id"]]
+        assert (o["kind"], o["axis"], o["index"], o["cls"], o["mode"], o["fill"], o["author"], o["created"], o["label"]) == \
+            (s["kind"], s["axis"], s["index"], s["cls"], s["mode"], s["fill"], s["author"], s["created"], s["label"])
+        assert o["vertices"] == s["vertices"] if s["kind"] != "freehand" else np.allclose(o["vertices"], s["vertices"])
+
+
+def test_older_documents_and_strokes_still_load(ng):
+    # an edit with the first slice's `stroke` exports as a filled freehand polygon; a 1.0.0 document without kind, label,
+    # author or created loads with defaults (filled freehand region, label from the class and the label set's list)
+    edits = [stroke(ng, "regions", 5, "add", [[5, 5], [5, 25], [25, 25], [25, 5]])]
+    d = json.loads(L.canonical_json(ng.trace.document(VOLUME, edits, annotator="old").to_dict()))
+    (ann,) = d["annotations"]
+    assert ann["type"] == "polygon" and ann["properties"]["kind"] == "freehand" and ann["properties"]["fill"] is True
+    for k in ("label", "author", "created"):
+        ann.pop(k, None)
+    ann["properties"] = {"mode": "add", "tool": "trace", "level": 1}
+    d["schema_version"] = "1.0.0"
+    assert L.validate(d) == []
+    _, _, (o,) = ng.trace.load(d)
+    assert o["kind"] == "freehand" and o["fill"] is True and o["author"] == "old" and o["created"] == ""
+    assert o["label"] == {"source": "list", "list": "regions", "text": "cortex", "class": 5}
+
+
+def test_shape_annotations_are_validated(ng):
+    doc = ng.trace.document(VOLUME, [shape(ng, "regions", 5, "line", [[2, 3], [8, 9]])])
+    d = json.loads(L.canonical_json(doc.to_dict()))
+    good = d["annotations"][0]
+    bad = [({"label": {"source": "guess", "text": "x"}}, "label.source"), ({"label": {"source": "list", "text": "x"}}, "label.list"),
+           ({"label": {"source": "ontology", "text": "cortex"}}, "label.term"), ({"label": {"source": "text", "text": ""}}, "label.text"),
+           ({"label": {"source": "text", "text": "x", "class": 3.5}}, "label.class"), ({"author": ""}, ".author"),
+           ({"properties": {**good["properties"], "kind": "polygon"}}, "properties.kind"),
+           ({"properties": {**good["properties"], "fill": 1}}, "properties.fill"),
+           ({"geometry": {**good["geometry"], "points_um": [[1.0, 2.0, 3.0], [27.0, 2.0, 3.0]]}}, "lie on the plane")]
+    for change, msg in bad:
+        e = L.validate({**d, "annotations": [{**good, **change}]})
+        assert any(msg in x for x in e), (change, e)
+    # an ontology label (#148) and a free-text one are valid; unknown annotation keys of a newer minor version survive
+    ok = {**good, "label": {"source": "ontology", "text": "cortex", "term": "UBERON:0001851", "ontology": "uberon", "version": "2026-01-01"},
+          "future_key": {"a": 1}}
+    d2 = {**d, "annotations": [ok]}
+    assert L.validate(d2) == []
+    assert L.LabelDocument.from_dict(d2).to_dict()["annotations"][0]["future_key"] == {"a": 1}
+
+
+def test_valid_1_0_documents_stay_valid(ng):
+    # in 1.0 properties were free-form and unknown annotation keys were ignored: a 1.0 document with a non-trace
+    # kind, a non-boolean fill, stray author / label keys or a polyline plane is valid, loads, and re-exports as 1.1.0
+    edits = [shape(ng, "regions", 5, "line", [[2, 3], [8, 9]]), shape(ng, "regions", 6, "polygon", [[1, 10], [1, 20], [8, 15]])]
+    d = json.loads(L.canonical_json(ng.trace.document(VOLUME, edits).to_dict()))
+    line, poly = d["annotations"]
+    d["schema_version"] = "1.0.0"
+    vessel = {"id": "v1", "type": "polyline", "class": line["class"], "prov": line["prov"], "label_set": "regions",
+              "geometry": {"points_um": [[1.0, 2.0, 3.0], [27.0, 2.0, 3.0]], "plane": {"axis": "z", "position_um": "mid"}},
+              "properties": {"kind": "vessel", "fill": "yes", "tool": "vesselseg"}, "author": 7, "label": "artery"}
+    odd_trace = {**poly, "id": "t1", "properties": {**poly["properties"], "kind": "vessel", "fill": 1},
+                 "label": {"source": "list", "text": "x"}, "created": ""}
+    off_plane = {**line, "id": "t2", "geometry": {**line["geometry"], "points_um": [[1.0, 2.0, 3.0], [27.0, 2.0, 3.0]]}}
+    d["annotations"] = [vessel, odd_trace, off_plane, line, poly]
+    assert L.validate(d) == []
+    doc = L.LabelDocument.from_dict(d)
+    out = json.loads(L.canonical_json(doc.to_dict()))
+    assert out["schema_version"] == "1.1.0" and L.validate(out) == []
+    a = {x["id"]: x for x in out["annotations"]}
+    # the fields 1.1.0 gives a meaning to and that break its rules are kept, unchanged, under legacy_1_0
+    assert a["v1"]["legacy_1_0"] == {"author": 7, "label": "artery", "geometry": {"plane": {"axis": "z", "position_um": "mid"}}}
+    assert a["v1"]["properties"] == {"kind": "vessel", "fill": "yes", "tool": "vesselseg"}   # not a traced shape: untouched
+    assert a["t1"]["legacy_1_0"] == {"label": {"source": "list", "text": "x"}, "created": "", "properties": {"kind": "vessel", "fill": 1}}
+    assert "kind" not in a["t1"]["properties"] and "plane" not in a["t2"]["geometry"]
+    assert a[line["id"]] == line and a[poly["id"]] == poly                   # valid 1.1 fields pass through
+    # the browser load copes with all of them: only traced lines are outlines, bad labels fall back to valid ones
+    _, _, outlines = ng.trace.load(d)
+    got = {o["id"]: o for o in outlines}
+    assert "v1" not in got and got["t1"]["kind"] == "freehand" and got["t1"]["fill"] is True
+    assert got["t1"]["label"] == {"source": "list", "list": "regions", "text": L.CLASS_BY_ID[6].name, "class": 6}
+    # a 1.1.0 document is held to the new rules
+    d["schema_version"] = "1.1.0"
+    assert any("label" in x for x in L.validate(d))
+
+
+def test_plane_tolerance_follows_the_voxel_size(ng):
+    d = json.loads(L.canonical_json(ng.trace.document(VOLUME, [shape(ng, "regions", 5, "line", [[2, 3], [8, 9]])]).to_dict()))
+    (line,) = d["annotations"]
+    z = line["geometry"]["plane"]["position_um"]
+    for dz, ok in ((0.05, True), (0.5, False)):                              # voxel 6 um along z: tolerance 0.06 um
+        pts = [[z + dz, *p[1:]] if i == 0 else p for i, p in enumerate(line["geometry"]["points_um"])]
+        e = L.validate({**d, "annotations": [{**line, "geometry": {**line["geometry"], "points_um": pts}}]})
+        assert (e == []) == ok, (dz, e)
+
+
+def test_labels_that_would_break_export_fall_back(ng):
+    # a label from a link that the schema cannot hold does not fail the export; a polygon with no label set loads
+    # with a label that re-exports
+    bad = shape(ng, "regions", 5, "polygon", [[1, 10], [1, 20], [8, 15]])
+    bad["shape"]["label"] = {"source": "guess", "text": "cortex", "class": "five"}
+    nolist = shape(ng, "regions", 6, "line", [[2, 3], [8, 9]])
+    nolist["shape"].update(author=3, created=None)
+    doc = ng.trace.document(VOLUME, [bad, nolist])
+    d = json.loads(L.canonical_json(doc.to_dict()))
+    assert L.validate(d) == []
+    a = {x["id"]: x for x in d["annotations"]}
+    assert a[bad["shape"]["id"]]["label"] == {"source": "list", "list": "regions", "text": "cortex", "class": 5}
+    assert "author" not in a[nolist["shape"]["id"]]
+    for x in d["annotations"]:
+        x.pop("label_set", None); x.pop("label", None)
+    _, _, outlines = ng.trace.load(d)
+    assert {o["label"]["source"] for o in outlines} == {"text"}
+    again = ng.trace.document(VOLUME, [{"task": "regions", "box": [0] * 6, "data": np.zeros(0, np.uint8), "fill": None,
+                                        "shape": {**o, "closed": o["kind"] != "line", "fill": False, "level": 1}} for o in outlines])
+    assert L.validate(json.loads(L.canonical_json(again.to_dict()))) == []
