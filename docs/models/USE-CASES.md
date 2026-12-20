@@ -81,6 +81,7 @@ split, under the guideline of 30 positives; per-class numbers are rough.
 | hand-programmed hierarchical models (`hier_regions`, `hier_cells`, `hier_vessels`; registry) | yes, inside their zoom range (4-160 um/px regions; 0.5-128 cells and vessels) | yes, with the same caveat as the U-Net | 3-D convolutions and pooling: compact stacks only with the true plane spacing | not designed for one plane |
 | tissue rule (`targets.tissue`, bank strata `snapshot.tissue_masks`) | yes | yes (computed from the whole view, so it exists at missing voxels: in-fill can be scored against it) | yes, per kept plane | yes, per plane |
 | nuclei rule (`targets.nuclei`, YO and NN, in-plane voxel <= 5.25 um) | yes | yes | its 3-D blob test needs neighbouring planes: valid on kept planes only for `s2`, otherwise a 2-D variant is needed | needs a 2-D variant |
+| synthetic-data detectors ([#157](SYNTH-DETECT.md): `synth-det3d`, `synth-det2d`, 2-D to 3-D linking) | yes (synthetic F1 0.48) | yes: trained with the gap recipes, the only model that keeps detecting on masked gaps | masked: `synth-det3d`; compact: either, `synth-det2d` best at s4-s8 | `synth-det2d` (compact) |
 | task heads (#17), scale-adaptive model (#13), pretraining (#14) | report here once trained | report here | report here | report here |
 
 All of these labels are rule-made (source `program`, weight 0.1, docs/labels/DECISION-pseudo-labels.md). Agreement
