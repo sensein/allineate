@@ -7,9 +7,12 @@ import { loadRegistry, menuEntries } from './registry.js';
 import { crossOriginFramed } from './csp.js';
 import { paletteLists, suggestLabels, parseOlsSearch, olsSearchUrl, olsOntologyUrl, olsVersion, pushRecent, sourceBadge, itemLabel, cleanLabels, textLabel, matchScore } from './labels.js';
 import { TRACE_TASKS, CLASS_NAMES } from './trace-ui.js';
+import { viewScale, visibleLabels, visibleText, contentFromRun } from './visible.js';
 
 const $ = (id) => document.getElementById(id);
 const assets = await (await fetch('assets.json')).json();
+let fovRules = null;                                                           // field-of-view visibility labels (issue #158)
+try { fovRules = await (await fetch('models/fov_labels.json')).json(); } catch (e) { /* the info panel then has no Visible line */ }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 banner.init(); banner.setStream(() => null);
 // framed by a page of another origin (issue #71): that page can overlay and click this one, so warn, and run no code from a link
@@ -87,15 +90,31 @@ function updateInfo() {
   const sum = (a) => a.reduce((x, y) => x + y, 0);
   const pct = (c, k) => (100 * k / sum(c)).toFixed(0);   // hierarchical regions: voxels per label 0 (background) .. 8 (other tissue)
   const hreg = (c) => `tissue ${pct(c, sum(c.slice(1)))}%, white matter ${pct(c, c[7])}%, bands I-VI ${pct(c, sum(c.slice(1, 7)))}%`;
+  const vis = visibleRow(h);
+  if (vis) rows.push(['Visible', vis]);
   if (h && h.last) rows.push(['Last run', h.last.hregions ? `${hreg(h.last.counts)} (level ${h.last.level})` : h.last.regions ? `tissue ${h.last.tissuePct.toFixed(0)}%, white matter ${h.last.wmPct.toFixed(0)}% (level ${h.last.level})` : `${h.last.n} detections (${h.last.model}, level ${h.last.level}${h.last.ref ? `, ${h.last.ref.seconds.toFixed(0)} s, ${Object.values(h.last.ref.ep).join('/')}` : ''})`]);
   $('info').replaceChildren(...rows.flatMap(([k, v]) => { const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = k; dd.textContent = String(v); return [dt, dd]; }));   // text only: view-state values come from links
 }
+
+// Field-of-view visibility (issue #158): label names by the scale rules, checked against the last model run when there is one.
+function viewScaleNow(h) {
+  try {   // a narrow layout can leave the viewer panel without a size: the window's size stands in
+    const j = h && h.viewState && h.viewState(), r = $('ng').getBoundingClientRect();
+    return j ? viewScale(j, { width: r.width || window.innerWidth, height: r.height || window.innerHeight }) : null;
+  } catch (e) { return null; }
+}
+function visibleRow(h) {
+  const sc = fovRules && viewScaleNow(h);
+  return sc ? visibleText(visibleLabels(fovRules, { ...sc, content: contentFromRun(h && h.last) })) : null;
+}
+let lastScaleKey = '';
 
 // ---- bridge to the hook inside the iframe: status events -> banner, busy flag -> a banner task
 setInterval(() => {
   const h = hook(); $('run').disabled = !(h && h.ready) || !$('model').value;
   if (!h) return;
-  if (h.ready && h !== infoHook) { infoHook = h; updateInfo(); }                // a new viewer is ready: its window (from a link, say) joins the info rows
+  if (h.ready && h !== infoHook) { infoHook = h; updateInfo(); }
+  if (h.ready && fovRules) { const sc = viewScaleNow(h), key = sc ? `${sc.umPerPx.toPrecision(3)}|${sc.fovUm.toPrecision(3)}` : ''; if (key !== lastScaleKey) { lastScaleKey = key; updateInfo(); } }   // zoom changed: refresh the Visible line                // a new viewer is ready: its window (from a link, say) joins the info rows
   for (const e of h.events) if (e.n > polled) { polled = e.n; banner.log('model: ' + e.msg, /^error|request failed:/.test(e.msg) ? 'error' : 'info'); }   // numbered: the hook keeps only the last 200
   if (h.busy && !wasBusy) runTask = banner.start('infer', `${MODELS.find((m) => m.key === $('model').value)?.label || 'model'} on the current view`);
   if (!h.busy && wasBusy && runTask) { const last = h.events[h.events.length - 1]; banner.finish(runTask, !/^error/.test(last ? last.msg : ''), last ? last.msg : ''); runTask = null; updateInfo(); }

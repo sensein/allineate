@@ -1,0 +1,3659 @@
+{
+ "method": "scale_rule",
+ "objective": {
+  "metric": "mcc",
+  "direction": "max",
+  "unit": "acquisition (bank; 2 donors) / specimen (synthetic)",
+  "note": "per-label MCC of the thresholded probability against the training labels (weak for bank views, truth for synthetic views) on inner held-out groups; unknown labels excluded; declared before any model was scored"
+ },
+ "thresholds": {
+  "whole_brain": 0.05,
+  "hemisphere": 0.05,
+  "brainstem": 0.05,
+  "cerebellum": 0.05,
+  "cortex": 0.05,
+  "white_matter": 0.05,
+  "striatum": 0.05,
+  "laminae": 0.05,
+  "cells": 0.05,
+  "vessels": 0.05,
+  "background": 0.05
+ },
+ "selection": {
+  "whole_brain": {
+   "frequency": {
+    "0.05": 1.0,
+    "0.1": 0.0,
+    "0.15": 0.0,
+    "0.2": 0.0,
+    "0.25": 0.0,
+    "0.3": 0.0,
+    "0.35": 0.0,
+    "0.4": 0.0,
+    "0.45": 0.0,
+    "0.5": 0.0,
+    "0.55": 0.0,
+    "0.6": 0.0,
+    "0.65": 0.0,
+    "0.7": 0.0,
+    "0.75": 0.0,
+    "0.8": 0.0,
+    "0.85": 0.0,
+    "0.9": 0.0,
+    "0.95": 0.0
+   },
+   "held_out_objective": {
+    "mean": 0.3208331319771468,
+    "sd": 0.019235508345154344,
+    "q025": 0.30152927916226974,
+    "q975": 0.3421830674439892,
+    "n": 4
+   },
+   "status": "ok"
+  },
+  "hemisphere": {
+   "frequency": {
+    "0.05": 1.0,
+    "0.1": 0.0,
+    "0.15": 0.0,
+    "0.2": 0.0,
+    "0.25": 0.0,
+    "0.3": 0.0,
+    "0.35": 0.0,
+    "0.4": 0.0,
+    "0.45": 0.0,
+    "0.5": 0.0,
+    "0.55": 0.0,
+    "0.6": 0.0,
+    "0.65": 0.0,
+    "0.7": 0.0,
+    "0.75": 0.0,
+    "0.8": 0.0,
+    "0.85": 0.0,
+    "0.9": 0.0,
+    "0.95": 0.0
+   },
+   "held_out_objective": {
+    "mean": 0.2968506644676955,
+    "sd": 0.0373086925161864,
+    "q025": 0.2562657642774444,
+    "q975": 0.3406155654828744,
+    "n": 4
+   },
+   "status": "ok"
+  },
+  "brainstem": {
+   "frequency": {
+    "0.05": 1.0,
+    "0.1": 0.0,
+    "0.15": 0.0,
+    "0.2": 0.0,
+    "0.25": 0.0,
+    "0.3": 0.0,
+    "0.35": 0.0,
+    "0.4": 0.0,
+    "0.45": 0.0,
+    "0.5": 0.0,
+    "0.55": 0.0,
+    "0.6": 0.0,
+    "0.65": 0.0,
+    "0.7": 0.0,
+    "0.75": 0.0,
+    "0.8": 0.0,
+    "0.85": 0.0,
+    "0.9": 0.0,
+    "0.95": 0.0
+   },
+   "held_out_objective": {
+    "mean": 0.2704182534157992,
+    "sd": 0.02309904722509815,
+    "q025": 0.2462408804996897,
+    "q975": 0.29828594272538217,
+    "n": 4
+   },
+   "status": "ok"
+  },
+  "cerebellum": {
+   "frequency": {
+    "0.05": 1.0,
+    "0.1": 0.0,
+    "0.15": 0.0,
+    "0.2": 0.0,
+    "0.25": 0.0,
+    "0.3": 0.0,
+    "0.35": 0.0,
+    "0.4": 0.0,
+    "0.45": 0.0,
+    "0.5": 0.0,
+    "0.55": 0.0,
+    "0.6": 0.0,
+    "0.65": 0.0,
+    "0.7": 0.0,
+    "0.75": 0.0,
+    "0.8": 0.0,
+    "0.85": 0.0,
+    "0.9": 0.0,
+    "0.95": 0.0
+   },
+   "held_out_objective": {
+    "mean": 0.32471071292590215,
+    "sd": 0.01904481365373423,
+    "q025": 0.3032023891219428,
+    "q975": 0.3434368744175146,
+    "n": 4
+   },
+   "status": "ok"
+  },
+  "cortex": {
+   "frequency": {
+    "0.05": 1.0,
+    "0.1": 0.0,
+    "0.15": 0.0,
+    "0.2": 0.0,
+    "0.25": 0.0,
+    "0.3": 0.0,
+    "0.35": 0.0,
+    "0.4": 0.0,
+    "0.45": 0.0,
+    "0.5": 0.0,
+    "0.55": 0.0,
+    "0.6": 0.0,
+    "0.65": 0.0,
+    "0.7": 0.0,
+    "0.75": 0.0,
+    "0.8": 0.0,
+    "0.85": 0.0,
+    "0.9": 0.0,
+    "0.95": 0.0
+   },
+   "held_out_objective": {
+    "mean": 0.4722112975640973,
+    "sd": 0.04478501094021003,
+    "q025": 0.41995662798574035,
+    "q975": 0.5124373921199749,
+    "n": 4
+   },
+   "status": "ok"
+  },
+  "white_matter": {
+   "frequency": {
+    "0.05": 1.0,
+    "0.1": 0.0,
+    "0.15": 0.0,
+    "0.2": 0.0,
+    "0.25": 0.0,
+    "0.3": 0.0,
+    "0.35": 0.0,
+    "0.4": 0.0,
+    "0.45": 0.0,
+    "0.5": 0.0,
+    "0.55": 0.0,
+    "0.6": 0.0,
+    "0.65": 0.0,
+    "0.7": 0.0,
+    "0.75": 0.0,
+    "0.8": 0.0,
+    "0.85": 0.0,
+    "0.9": 0.0,
+    "0.95": 0.0
+   },
+   "held_out_objective": {
+    "mean": 0.6443510839167619,
+    "sd": 0.03703011509439942,
+    "q025": 0.599947289696299,
+    "q975": 0.67929488673214,
+    "n": 4
+   },
+   "status": "ok"
+  },
+  "striatum": {
+   "frequency": {
+    "0.05": 1.0,
+    "0.1": 0.0,
+    "0.15": 0.0,
+    "0.2": 0.0,
+    "0.25": 0.0,
+    "0.3": 0.0,
+    "0.35": 0.0,
+    "0.4": 0.0,
+    "0.45": 0.0,
+    "0.5": 0.0,
+    "0.55": 0.0,
+    "0.6": 0.0,
+    "0.65": 0.0,
+    "0.7": 0.0,
+    "0.75": 0.0,
+    "0.8": 0.0,
+    "0.85": 0.0,
+    "0.9": 0.0,
+    "0.95": 0.0
+   },
+   "held_out_objective": {
+    "mean": 0.44717610244069483,
+    "sd": 0.028496445518372656,
+    "q025": 0.41470291672580206,
+    "q975": 0.4739549175748117,
+    "n": 4
+   },
+   "status": "ok"
+  },
+  "laminae": {
+   "frequency": {
+    "0.05": 1.0,
+    "0.1": 0.0,
+    "0.15": 0.0,
+    "0.2": 0.0,
+    "0.25": 0.0,
+    "0.3": 0.0,
+    "0.35": 0.0,
+    "0.4": 0.0,
+    "0.45": 0.0,
+    "0.5": 0.0,
+    "0.55": 0.0,
+    "0.6": 0.0,
+    "0.65": 0.0,
+    "0.7": 0.0,
+    "0.75": 0.0,
+    "0.8": 0.0,
+    "0.85": 0.0,
+    "0.9": 0.0,
+    "0.95": 0.0
+   },
+   "held_out_objective": {
+    "mean": 0.47342066619365464,
+    "sd": 0.02082308861739337,
+    "q025": 0.44766930269399335,
+    "q975": 0.49442472792669556,
+    "n": 4
+   },
+   "status": "ok"
+  },
+  "cells": {
+   "frequency": {
+    "0.05": 1.0,
+    "0.1": 0.0,
+    "0.15": 0.0,
+    "0.2": 0.0,
+    "0.25": 0.0,
+    "0.3": 0.0,
+    "0.35": 0.0,
+    "0.4": 0.0,
+    "0.45": 0.0,
+    "0.5": 0.0,
+    "0.55": 0.0,
+    "0.6": 0.0,
+    "0.65": 0.0,
+    "0.7": 0.0,
+    "0.75": 0.0,
+    "0.8": 0.0,
+    "0.85": 0.0,
+    "0.9": 0.0,
+    "0.95": 0.0
+   },
+   "held_out_objective": {
+    "mean": 0.6572395514769529,
+    "sd": 0.026704345997412005,
+    "q025": 0.63143897691105,
+    "q975": 0.6841033669624909,
+    "n": 4
+   },
+   "status": "ok"
+  },
+  "vessels": {
+   "frequency": {
+    "0.05": 1.0,
+    "0.1": 0.0,
+    "0.15": 0.0,
+    "0.2": 0.0,
+    "0.25": 0.0,
+    "0.3": 0.0,
+    "0.35": 0.0,
+    "0.4": 0.0,
+    "0.45": 0.0,
+    "0.5": 0.0,
+    "0.55": 0.0,
+    "0.6": 0.0,
+    "0.65": 0.0,
+    "0.7": 0.0,
+    "0.75": 0.0,
+    "0.8": 0.0,
+    "0.85": 0.0,
+    "0.9": 0.0,
+    "0.95": 0.0
+   },
+   "held_out_objective": {
+    "mean": 0.6376977278809812,
+    "sd": 0.03416877498953948,
+    "q025": 0.5916323373673459,
+    "q975": 0.6591408001852327,
+    "n": 4
+   },
+   "status": "ok"
+  },
+  "background": {
+   "frequency": {
+    "0.05": 1.0,
+    "0.1": 0.0,
+    "0.15": 0.0,
+    "0.2": 0.0,
+    "0.25": 0.0,
+    "0.3": 0.0,
+    "0.35": 0.0,
+    "0.4": 0.0,
+    "0.45": 0.0,
+    "0.5": 0.0,
+    "0.55": 0.0,
+    "0.6": 0.0,
+    "0.65": 0.0,
+    "0.7": 0.0,
+    "0.75": 0.0,
+    "0.8": 0.0,
+    "0.85": 0.0,
+    "0.9": 0.0,
+    "0.95": 0.0
+   },
+   "held_out_objective": {
+    "mean": null,
+    "sd": null,
+    "q025": null,
+    "q975": null,
+    "n": 0
+   },
+   "status": "ok"
+  }
+ },
+ "fits": 17,
+ "seconds": 19.8,
+ "reports": {
+  "cv_bank": {
+   "whole_brain": {
+    "n": 2940,
+    "positives": 0,
+    "negatives": 2940,
+    "threshold": "per fold (nested)",
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.0,
+    "f1": NaN,
+    "precision": 0.0,
+    "recall": NaN,
+    "pr_auc": NaN,
+    "pr_auc_floor": 0.0,
+    "pr_auc_lift": null,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "hemisphere": {
+    "n": 2940,
+    "positives": 0,
+    "negatives": 2940,
+    "threshold": "per fold (nested)",
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.0,
+    "f1": NaN,
+    "precision": 0.0,
+    "recall": NaN,
+    "pr_auc": NaN,
+    "pr_auc_floor": 0.0,
+    "pr_auc_lift": null,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "brainstem": {
+    "n": 2660,
+    "positives": 0,
+    "negatives": 2660,
+    "threshold": "per fold (nested)",
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.0,
+    "f1": NaN,
+    "precision": 0.0,
+    "recall": NaN,
+    "pr_auc": NaN,
+    "pr_auc_floor": 0.0,
+    "pr_auc_lift": null,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "cerebellum": {
+    "n": 2296,
+    "positives": 0,
+    "negatives": 2296,
+    "threshold": "per fold (nested)",
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.0,
+    "f1": NaN,
+    "precision": 0.0,
+    "recall": NaN,
+    "pr_auc": NaN,
+    "pr_auc_floor": 0.0,
+    "pr_auc_lift": null,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "cortex": {
+    "n": 1633,
+    "positives": 499,
+    "negatives": 1134,
+    "threshold": "per fold (nested)",
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.30557256582976117,
+    "f1": 1.0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "pr_auc": 1.0,
+    "pr_auc_floor": 0.30557256582976117,
+    "pr_auc_lift": 3.272545090180361,
+    "balanced_accuracy": 1.0,
+    "mcc": 1.0,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 1.0,
+       "lo": 1.0,
+       "hi": 1.0
+      },
+      "macro_f1": {
+       "est": 1.0,
+       "lo": 1.0,
+       "hi": 1.0
+      },
+      "mcc": {
+       "est": 1.0,
+       "lo": 1.0,
+       "hi": 1.0
+      },
+      "macro_pr_auc": {
+       "est": 1.0,
+       "lo": 1.0,
+       "hi": 1.0
+      }
+     },
+     "n_clusters": 30,
+     "n_boot": 500,
+     "unit": "acquisition"
+    }
+   },
+   "white_matter": {
+    "n": 1510,
+    "positives": 376,
+    "negatives": 1134,
+    "threshold": "per fold (nested)",
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.24900662251655628,
+    "f1": 1.0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "pr_auc": 1.0,
+    "pr_auc_floor": 0.24900662251655628,
+    "pr_auc_lift": 4.01595744680851,
+    "balanced_accuracy": 1.0,
+    "mcc": 1.0,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 1.0,
+       "lo": 1.0,
+       "hi": 1.0
+      },
+      "macro_f1": {
+       "est": 1.0,
+       "lo": 1.0,
+       "hi": 1.0
+      },
+      "mcc": {
+       "est": 1.0,
+       "lo": 1.0,
+       "hi": 1.0
+      },
+      "macro_pr_auc": {
+       "est": 1.0,
+       "lo": 1.0,
+       "hi": 1.0
+      }
+     },
+     "n_clusters": 30,
+     "n_boot": 500,
+     "unit": "acquisition"
+    }
+   },
+   "striatum": {
+    "n": 2618,
+    "positives": 0,
+    "negatives": 2618,
+    "threshold": "per fold (nested)",
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.0,
+    "f1": NaN,
+    "precision": 0.0,
+    "recall": NaN,
+    "pr_auc": NaN,
+    "pr_auc_floor": 0.0,
+    "pr_auc_lift": null,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "laminae": {
+    "n": 1920,
+    "positives": 142,
+    "negatives": 1778,
+    "threshold": "per fold (nested)",
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.07395833333333333,
+    "f1": 1.0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "pr_auc": 1.0,
+    "pr_auc_floor": 0.07395833333333333,
+    "pr_auc_lift": 13.52112676056338,
+    "balanced_accuracy": 1.0,
+    "mcc": 1.0,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 1.0,
+       "lo": 1.0,
+       "hi": 1.0
+      },
+      "macro_f1": {
+       "est": 1.0,
+       "lo": 1.0,
+       "hi": 1.0
+      },
+      "mcc": {
+       "est": 1.0,
+       "lo": 1.0,
+       "hi": 1.0
+      },
+      "macro_pr_auc": {
+       "est": 1.0,
+       "lo": 1.0,
+       "hi": 1.0
+      }
+     },
+     "n_clusters": 30,
+     "n_boot": 500,
+     "unit": "acquisition"
+    }
+   },
+   "cells": {
+    "n": 2508,
+    "positives": 540,
+    "negatives": 1968,
+    "threshold": "per fold (nested)",
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.215311004784689,
+    "f1": 0.8695652173913044,
+    "precision": 0.7692307692307693,
+    "recall": 1.0,
+    "pr_auc": 0.7692307692307693,
+    "pr_auc_floor": 0.215311004784689,
+    "pr_auc_lift": 3.572649572649573,
+    "balanced_accuracy": 0.9588414634146342,
+    "mcc": 0.8401844700509655,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.9588414634146342,
+       "lo": 0.9463087248322148,
+       "hi": 0.9673295454545454
+      },
+      "macro_f1": {
+       "est": 0.9133199695859543,
+       "lo": 0.8838904028106219,
+       "hi": 0.9309775226637502
+      },
+      "mcc": {
+       "est": 0.8401844700509655,
+       "lo": 0.791093858594253,
+       "hi": 0.8707087522056225
+      },
+      "macro_pr_auc": {
+       "est": 0.8757534987477221,
+       "lo": 0.8369354857546416,
+       "hi": 0.899626154736755
+      }
+     },
+     "n_clusters": 30,
+     "n_boot": 500,
+     "unit": "acquisition"
+    }
+   },
+   "vessels": {
+    "n": 2002,
+    "positives": 608,
+    "negatives": 1394,
+    "threshold": "per fold (nested)",
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.3036963036963037,
+    "f1": 0.9007407407407406,
+    "precision": 0.8194070080862533,
+    "recall": 1.0,
+    "pr_auc": 0.8194070080862533,
+    "pr_auc_floor": 0.3036963036963037,
+    "pr_auc_lift": 2.69811320754717,
+    "balanced_accuracy": 0.9519368723098995,
+    "mcc": 0.8606047180713268,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.9519368723098995,
+       "lo": 0.9487179487179487,
+       "hi": 0.9545454545454546
+      },
+      "macro_f1": {
+       "est": 0.9251254570320131,
+       "lo": 0.9076363051490193,
+       "hi": 0.9366944392978634
+      },
+      "mcc": {
+       "est": 0.8606047180713268,
+       "lo": 0.8306314623392602,
+       "hi": 0.8809003911139649
+      },
+      "macro_pr_auc": {
+       "est": 0.8951069098195596,
+       "lo": 0.8709367268701681,
+       "hi": 0.9111191850807224
+      }
+     },
+     "n_clusters": 30,
+     "n_boot": 500,
+     "unit": "acquisition"
+    }
+   },
+   "background": {
+    "n": 2682,
+    "positives": 162,
+    "negatives": 2520,
+    "threshold": "per fold (nested)",
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.06040268456375839,
+    "f1": 0.11392405063291139,
+    "precision": 0.06040268456375839,
+    "recall": 1.0,
+    "pr_auc": 0.06040268456375839,
+    "pr_auc_floor": 0.06040268456375839,
+    "pr_auc_lift": 1.0,
+    "balanced_accuracy": 0.5,
+    "mcc": 0.0,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.5,
+       "lo": 0.5,
+       "hi": 0.5
+      },
+      "macro_f1": {
+       "est": 0.056962025316455694,
+       "lo": 0.04935622317596567,
+       "hi": 0.06611570247933883
+      },
+      "mcc": {
+       "est": 0.0,
+       "lo": 0.0,
+       "hi": 0.0
+      },
+      "macro_pr_auc": {
+       "est": 0.5,
+       "lo": 0.5,
+       "hi": 0.5
+      }
+     },
+     "n_clusters": 30,
+     "n_boot": 500,
+     "unit": "acquisition"
+    }
+   }
+  },
+  "cv_synthetic": {
+   "whole_brain": {
+    "n": 9200,
+    "positives": 106,
+    "negatives": 9094,
+    "threshold": "per fold (nested)",
+    "kind": "accuracy",
+    "truth_source": "synthetic",
+    "unit": "specimen",
+    "prevalence": 0.011521739130434782,
+    "f1": 0.2003780718336484,
+    "precision": 0.11134453781512606,
+    "recall": 1.0,
+    "pr_auc": 0.11134453781512606,
+    "pr_auc_floor": 0.011521739130434782,
+    "pr_auc_lift": 9.663865546218489,
+    "balanced_accuracy": 0.9534858148229601,
+    "mcc": 0.3177834748918777,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.9534858148229601,
+       "lo": 0.9497923977683135,
+       "hi": 0.9573631036417801
+      },
+      "macro_f1": {
+       "est": 0.5757973855881424,
+       "lo": 0.5592461192409931,
+       "hi": 0.5913425707913064
+      },
+      "mcc": {
+       "est": 0.3177834748918777,
+       "lo": 0.28835318963238504,
+       "hi": 0.34356953179545785
+      },
+      "macro_pr_auc": {
+       "est": 0.5551363446000884,
+       "lo": 0.5454912751143483,
+       "hi": 0.5642904236453965
+      }
+     },
+     "n_clusters": 230,
+     "n_boot": 500,
+     "unit": "specimen"
+    }
+   },
+   "hemisphere": {
+    "n": 9200,
+    "positives": 100,
+    "negatives": 9100,
+    "threshold": "per fold (nested)",
+    "kind": "accuracy",
+    "truth_source": "synthetic",
+    "unit": "specimen",
+    "prevalence": 0.010869565217391304,
+    "f1": 0.17793594306049823,
+    "precision": 0.09765625,
+    "recall": 1.0,
+    "pr_auc": 0.09765625,
+    "pr_auc_floor": 0.010869565217391304,
+    "pr_auc_lift": 8.984375,
+    "balanced_accuracy": 0.9492307692307692,
+    "mcc": 0.29621003462979545,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.9492307692307692,
+       "lo": 0.9452123953929124,
+       "hi": 0.9532576360390528
+      },
+      "macro_f1": {
+       "est": 0.5622256700715781,
+       "lo": 0.546946227631145,
+       "hi": 0.5774485657952861
+      },
+      "mcc": {
+       "est": 0.29621003462979545,
+       "lo": 0.2681587810170071,
+       "hi": 0.32295990094343535
+      },
+      "macro_pr_auc": {
+       "est": 0.5482762855351171,
+       "lo": 0.5396267137290416,
+       "hi": 0.5572760824640404
+      }
+     },
+     "n_clusters": 230,
+     "n_boot": 500,
+     "unit": "specimen"
+    }
+   },
+   "brainstem": {
+    "n": 9200,
+    "positives": 137,
+    "negatives": 9063,
+    "threshold": "per fold (nested)",
+    "kind": "accuracy",
+    "truth_source": "synthetic",
+    "unit": "specimen",
+    "prevalence": 0.014891304347826087,
+    "f1": 0.15621436716077539,
+    "precision": 0.0847247990105133,
+    "recall": 1.0,
+    "pr_auc": 0.0847247990105133,
+    "pr_auc_floor": 0.014891304347826087,
+    "pr_auc_lift": 5.689548546691404,
+    "balanced_accuracy": 0.9183493324506233,
+    "mcc": 0.2662501196546641,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.9183493324506233,
+       "lo": 0.9127991761120776,
+       "hi": 0.9235444500088852
+      },
+      "macro_f1": {
+       "est": 0.5336520592261885,
+       "lo": 0.5188376217243565,
+       "hi": 0.5453900134068507
+      },
+      "mcc": {
+       "est": 0.2662501196546641,
+       "lo": 0.24101824702291164,
+       "hi": 0.28729852063202693
+      },
+      "macro_pr_auc": {
+       "est": 0.5411465145645757,
+       "lo": 0.5337422879477494,
+       "hi": 0.5478244540172101
+      }
+     },
+     "n_clusters": 230,
+     "n_boot": 500,
+     "unit": "specimen"
+    }
+   },
+   "cerebellum": {
+    "n": 9200,
+    "positives": 185,
+    "negatives": 9015,
+    "threshold": "per fold (nested)",
+    "kind": "accuracy",
+    "truth_source": "synthetic",
+    "unit": "specimen",
+    "prevalence": 0.02010869565217391,
+    "f1": 0.2142443543717429,
+    "precision": 0.11997405966277562,
+    "recall": 1.0,
+    "pr_auc": 0.11997405966277562,
+    "pr_auc_floor": 0.02010869565217391,
+    "pr_auc_lift": 5.966277561608302,
+    "balanced_accuracy": 0.9247365501941209,
+    "mcc": 0.3192408752461093,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.9247365501941209,
+       "lo": 0.9190702846665931,
+       "hi": 0.9299214073164423
+      },
+      "macro_f1": {
+       "est": 0.5664276411095804,
+       "lo": 0.5533664339670763,
+       "hi": 0.5800318054615021
+      },
+      "mcc": {
+       "est": 0.3192408752461093,
+       "lo": 0.29727254900911165,
+       "hi": 0.3409048139612013
+      },
+      "macro_pr_auc": {
+       "est": 0.5584735800255087,
+       "lo": 0.5509888636803234,
+       "hi": 0.5664279238599171
+      }
+     },
+     "n_clusters": 230,
+     "n_boot": 500,
+     "unit": "specimen"
+    }
+   },
+   "cortex": {
+    "n": 9200,
+    "positives": 1010,
+    "negatives": 8190,
+    "threshold": "per fold (nested)",
+    "kind": "accuracy",
+    "truth_source": "synthetic",
+    "unit": "specimen",
+    "prevalence": 0.10978260869565218,
+    "f1": 0.3980295566502463,
+    "precision": 0.24846248462484624,
+    "recall": 1.0,
+    "pr_auc": 0.24846248462484624,
+    "pr_auc_floor": 0.10978260869565218,
+    "pr_auc_lift": 2.2632226322263223,
+    "balanced_accuracy": 0.8134920634920635,
+    "mcc": 0.39469232828979117,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.8134920634920635,
+       "lo": 0.8013241808024598,
+       "hi": 0.8256865440525499
+      },
+      "macro_f1": {
+       "est": 0.5843806319836597,
+       "lo": 0.5710991993440666,
+       "hi": 0.59870037048642
+      },
+      "mcc": {
+       "est": 0.39469232828979117,
+       "lo": 0.38026657144696224,
+       "hi": 0.4101976884686156
+      },
+      "macro_pr_auc": {
+       "est": 0.6037559145001388,
+       "lo": 0.597368810829997,
+       "hi": 0.610595275515634
+      }
+     },
+     "n_clusters": 230,
+     "n_boot": 500,
+     "unit": "specimen"
+    }
+   },
+   "white_matter": {
+    "n": 9200,
+    "positives": 2056,
+    "negatives": 7144,
+    "threshold": "per fold (nested)",
+    "kind": "accuracy",
+    "truth_source": "synthetic",
+    "unit": "specimen",
+    "prevalence": 0.2234782608695652,
+    "f1": 0.6717856559385722,
+    "precision": 0.5057810578105781,
+    "recall": 1.0,
+    "pr_auc": 0.5057810578105781,
+    "pr_auc_floor": 0.2234782608695652,
+    "pr_auc_lift": 2.2632226322263227,
+    "balanced_accuracy": 0.8593924972004479,
+    "mcc": 0.6029492804593563,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.8593924972004479,
+       "lo": 0.8483540927827177,
+       "hi": 0.8694293676805701
+      },
+      "macro_f1": {
+       "est": 0.7540864919484376,
+       "lo": 0.7437278220197836,
+       "hi": 0.7642256002373389
+      },
+      "mcc": {
+       "est": 0.6029492804593563,
+       "lo": 0.5897206821349958,
+       "hi": 0.6161613627139456
+      },
+      "macro_pr_auc": {
+       "est": 0.7214678087144326,
+       "lo": 0.7138579957435601,
+       "hi": 0.7291023569752852
+      }
+     },
+     "n_clusters": 230,
+     "n_boot": 500,
+     "unit": "specimen"
+    }
+   },
+   "striatum": {
+    "n": 9200,
+    "positives": 251,
+    "negatives": 8949,
+    "threshold": "per fold (nested)",
+    "kind": "accuracy",
+    "truth_source": "synthetic",
+    "unit": "specimen",
+    "prevalence": 0.027282608695652175,
+    "f1": 0.35502121640735507,
+    "precision": 0.21582115219260534,
+    "recall": 1.0,
+    "pr_auc": 0.21582115219260534,
+    "pr_auc_floor": 0.027282608695652175,
+    "pr_auc_lift": 7.910576096302665,
+    "balanced_accuracy": 0.9490445859872612,
+    "mcc": 0.4402574699732468,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.9490445859872612,
+       "lo": 0.9449382930332407,
+       "hi": 0.95270213322163
+      },
+      "macro_f1": {
+       "est": 0.6506649706197849,
+       "lo": 0.6330765672693759,
+       "hi": 0.667987487907963
+      },
+      "mcc": {
+       "est": 0.4402574699732468,
+       "lo": 0.4140244128460736,
+       "hi": 0.4657279429150038
+      },
+      "macro_pr_auc": {
+       "est": 0.6065203794748681,
+       "lo": 0.5944472997347452,
+       "hi": 0.6189610299584368
+      }
+     },
+     "n_clusters": 230,
+     "n_boot": 500,
+     "unit": "specimen"
+    }
+   },
+   "laminae": {
+    "n": 9200,
+    "positives": 463,
+    "negatives": 8737,
+    "threshold": "per fold (nested)",
+    "kind": "accuracy",
+    "truth_source": "synthetic",
+    "unit": "specimen",
+    "prevalence": 0.050326086956521736,
+    "f1": 0.35780525502318394,
+    "precision": 0.21788235294117647,
+    "recall": 1.0,
+    "pr_auc": 0.21788235294117647,
+    "pr_auc_floor": 0.050326086956521736,
+    "pr_auc_lift": 4.329411764705883,
+    "balanced_accuracy": 0.9048872610735951,
+    "mcc": 0.420042352908902,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.9048872610735951,
+       "lo": 0.898400073281127,
+       "hi": 0.9114882410729424
+      },
+      "macro_f1": {
+       "est": 0.6263476060089358,
+       "lo": 0.610457628169928,
+       "hi": 0.6403056601064686
+      },
+      "mcc": {
+       "est": 0.420042352908902,
+       "lo": 0.398589994634227,
+       "hi": 0.4389269081026486
+      },
+      "macro_pr_auc": {
+       "est": 0.6041545245007051,
+       "lo": 0.594326447381648,
+       "hi": 0.6131967375779641
+      }
+     },
+     "n_clusters": 230,
+     "n_boot": 500,
+     "unit": "specimen"
+    }
+   },
+   "cells": {
+    "n": 9200,
+    "positives": 1575,
+    "negatives": 7625,
+    "threshold": "per fold (nested)",
+    "kind": "accuracy",
+    "truth_source": "synthetic",
+    "unit": "specimen",
+    "prevalence": 0.17119565217391305,
+    "f1": 0.6550218340611355,
+    "precision": 0.487012987012987,
+    "recall": 1.0,
+    "pr_auc": 0.487012987012987,
+    "pr_auc_floor": 0.17119565217391305,
+    "pr_auc_lift": 2.8447742733457018,
+    "balanced_accuracy": 0.8912131147540984,
+    "mcc": 0.6172938807003482,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.8912131147540984,
+       "lo": 0.8833280483821364,
+       "hi": 0.8988621355054423
+      },
+      "macro_f1": {
+       "est": 0.7664778804622505,
+       "lo": 0.7473410958240755,
+       "hi": 0.779191596292039
+      },
+      "mcc": {
+       "est": 0.6172938807003482,
+       "lo": 0.5899034124411209,
+       "hi": 0.6354876733185565
+      },
+      "macro_pr_auc": {
+       "est": 0.7248826517388527,
+       "lo": 0.7049726200926218,
+       "hi": 0.7385233748743113
+      }
+     },
+     "n_clusters": 230,
+     "n_boot": 500,
+     "unit": "specimen"
+    }
+   },
+   "vessels": {
+    "n": 9200,
+    "positives": 2076,
+    "negatives": 7124,
+    "threshold": "per fold (nested)",
+    "kind": "accuracy",
+    "truth_source": "synthetic",
+    "unit": "specimen",
+    "prevalence": 0.22565217391304349,
+    "f1": 0.667524115755627,
+    "precision": 0.500965250965251,
+    "recall": 1.0,
+    "pr_auc": 0.500965250965251,
+    "pr_auc_floor": 0.22565217391304349,
+    "pr_auc_lift": 2.2200772200772203,
+    "balanced_accuracy": 0.8548568220101067,
+    "mcc": 0.5962733213804294,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.8548568220101067,
+       "lo": 0.8397472651893746,
+       "hi": 0.8692397462713873
+      },
+      "macro_f1": {
+       "est": 0.7488687902259251,
+       "lo": 0.7308866204179738,
+       "hi": 0.7674251781571415
+      },
+      "mcc": {
+       "est": 0.5962733213804294,
+       "lo": 0.5735764140857817,
+       "hi": 0.620517183043881
+      },
+      "macro_pr_auc": {
+       "est": 0.7177307518405582,
+       "lo": 0.7045728585113772,
+       "hi": 0.7318102443246671
+      }
+     },
+     "n_clusters": 230,
+     "n_boot": 500,
+     "unit": "specimen"
+    }
+   },
+   "background": {
+    "n": 9200,
+    "positives": 2412,
+    "negatives": 6788,
+    "threshold": "per fold (nested)",
+    "kind": "accuracy",
+    "truth_source": "synthetic",
+    "unit": "specimen",
+    "prevalence": 0.26217391304347826,
+    "f1": 0.4154323114019979,
+    "precision": 0.26217391304347826,
+    "recall": 1.0,
+    "pr_auc": 0.26217391304347826,
+    "pr_auc_floor": 0.26217391304347826,
+    "pr_auc_lift": 1.0,
+    "balanced_accuracy": 0.5,
+    "mcc": 0.0,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.5,
+       "lo": 0.5,
+       "hi": 0.5
+      },
+      "macro_f1": {
+       "est": 0.20771615570099894,
+       "lo": 0.19818720585671956,
+       "hi": 0.2181623760637193
+      },
+      "mcc": {
+       "est": 0.0,
+       "lo": 0.0,
+       "hi": 0.0
+      },
+      "macro_pr_auc": {
+       "est": 0.5,
+       "lo": 0.5,
+       "hi": 0.5
+      }
+     },
+     "n_clusters": 230,
+     "n_boot": 500,
+     "unit": "specimen"
+    }
+   }
+  },
+  "heldout_subject_weak": {
+   "whole_brain": {
+    "n": 147,
+    "positives": 0,
+    "negatives": 147,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.0,
+    "f1": NaN,
+    "precision": 0.0,
+    "recall": NaN,
+    "pr_auc": NaN,
+    "pr_auc_floor": 0.0,
+    "pr_auc_lift": null,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "hemisphere": {
+    "n": 147,
+    "positives": 0,
+    "negatives": 147,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.0,
+    "f1": NaN,
+    "precision": 0.0,
+    "recall": NaN,
+    "pr_auc": NaN,
+    "pr_auc_floor": 0.0,
+    "pr_auc_lift": null,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "brainstem": {
+    "n": 126,
+    "positives": 0,
+    "negatives": 126,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.0,
+    "f1": NaN,
+    "precision": 0.0,
+    "recall": NaN,
+    "pr_auc": NaN,
+    "pr_auc_floor": 0.0,
+    "pr_auc_lift": null,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "cerebellum": {
+    "n": 105,
+    "positives": 0,
+    "negatives": 105,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.0,
+    "f1": NaN,
+    "precision": 0.0,
+    "recall": NaN,
+    "pr_auc": NaN,
+    "pr_auc_floor": 0.0,
+    "pr_auc_lift": null,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "cortex": {
+    "n": 77,
+    "positives": 35,
+    "negatives": 42,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.45454545454545453,
+    "f1": 1.0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "pr_auc": 1.0,
+    "pr_auc_floor": 0.45454545454545453,
+    "pr_auc_lift": 2.2,
+    "balanced_accuracy": 1.0,
+    "mcc": 1.0,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 1.0,
+       "lo": 1.0,
+       "hi": 1.0
+      },
+      "macro_f1": {
+       "est": 1.0,
+       "lo": 1.0,
+       "hi": 1.0
+      },
+      "mcc": {
+       "est": 1.0,
+       "lo": 1.0,
+       "hi": 1.0
+      },
+      "macro_pr_auc": {
+       "est": 1.0,
+       "lo": 1.0,
+       "hi": 1.0
+      }
+     },
+     "n_clusters": 3,
+     "n_boot": 500,
+     "unit": "acquisition"
+    }
+   },
+   "white_matter": {
+    "n": 62,
+    "positives": 20,
+    "negatives": 42,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.3225806451612903,
+    "f1": 1.0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "pr_auc": 1.0,
+    "pr_auc_floor": 0.3225806451612903,
+    "pr_auc_lift": 3.1,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "striatum": {
+    "n": 126,
+    "positives": 0,
+    "negatives": 126,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.0,
+    "f1": NaN,
+    "precision": 0.0,
+    "recall": NaN,
+    "pr_auc": NaN,
+    "pr_auc_floor": 0.0,
+    "pr_auc_lift": null,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "laminae": {
+    "n": 99,
+    "positives": 15,
+    "negatives": 84,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.15151515151515152,
+    "f1": 1.0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "pr_auc": 1.0,
+    "pr_auc_floor": 0.15151515151515152,
+    "pr_auc_lift": 6.6,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "cells": {
+    "n": 135,
+    "positives": 24,
+    "negatives": 111,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.17777777777777778,
+    "f1": 0.888888888888889,
+    "precision": 0.8,
+    "recall": 1.0,
+    "pr_auc": 0.8,
+    "pr_auc_floor": 0.17777777777777778,
+    "pr_auc_lift": 4.5,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "vessels": {
+    "n": 105,
+    "positives": 36,
+    "negatives": 69,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.34285714285714286,
+    "f1": 0.923076923076923,
+    "precision": 0.8571428571428571,
+    "recall": 1.0,
+    "pr_auc": 0.8571428571428571,
+    "pr_auc_floor": 0.34285714285714286,
+    "pr_auc_lift": 2.5,
+    "balanced_accuracy": 0.9565217391304348,
+    "mcc": 0.8846517369293828,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.9565217391304348,
+       "lo": 0.9565217391304348,
+       "hi": 0.9565217391304348
+      },
+      "macro_f1": {
+       "est": 0.9388111888111887,
+       "lo": 0.8772727272727272,
+       "hi": 0.9546964560862864
+      },
+      "mcc": {
+       "est": 0.8846517369293828,
+       "lo": 0.7801894976054939,
+       "hi": 0.9133320623684908
+      },
+      "macro_pr_auc": {
+       "est": 0.9136645962732919,
+       "lo": 0.826892109500805,
+       "hi": 0.9359157732363425
+      }
+     },
+     "n_clusters": 3,
+     "n_boot": 500,
+     "unit": "acquisition"
+    }
+   },
+   "background": {
+    "n": 132,
+    "positives": 6,
+    "negatives": 126,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.045454545454545456,
+    "f1": 0.08695652173913045,
+    "precision": 0.045454545454545456,
+    "recall": 1.0,
+    "pr_auc": 0.045454545454545456,
+    "pr_auc_floor": 0.045454545454545456,
+    "pr_auc_lift": 1.0,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   }
+  },
+  "heldout_subject_heads": {
+   "whole_brain": {
+    "n": 147,
+    "positives": 0,
+    "negatives": 147,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.0,
+    "f1": NaN,
+    "precision": 0.0,
+    "recall": NaN,
+    "pr_auc": NaN,
+    "pr_auc_floor": 0.0,
+    "pr_auc_lift": null,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "hemisphere": {
+    "n": 147,
+    "positives": 0,
+    "negatives": 147,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.0,
+    "f1": NaN,
+    "precision": 0.0,
+    "recall": NaN,
+    "pr_auc": NaN,
+    "pr_auc_floor": 0.0,
+    "pr_auc_lift": null,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "brainstem": {
+    "n": 126,
+    "positives": 0,
+    "negatives": 126,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.0,
+    "f1": NaN,
+    "precision": 0.0,
+    "recall": NaN,
+    "pr_auc": NaN,
+    "pr_auc_floor": 0.0,
+    "pr_auc_lift": null,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "cerebellum": {
+    "n": 105,
+    "positives": 0,
+    "negatives": 105,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.0,
+    "f1": NaN,
+    "precision": 0.0,
+    "recall": NaN,
+    "pr_auc": NaN,
+    "pr_auc_floor": 0.0,
+    "pr_auc_lift": null,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "cortex": {
+    "n": 147,
+    "positives": 3,
+    "negatives": 144,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.02040816326530612,
+    "f1": 0.05555555555555556,
+    "precision": 0.02857142857142857,
+    "recall": 1.0,
+    "pr_auc": 0.02857142857142857,
+    "pr_auc_floor": 0.02040816326530612,
+    "pr_auc_lift": 1.4000000000000001,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "white_matter": {
+    "n": 147,
+    "positives": 0,
+    "negatives": 147,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.0,
+    "f1": NaN,
+    "precision": 0.0,
+    "recall": NaN,
+    "pr_auc": NaN,
+    "pr_auc_floor": 0.0,
+    "pr_auc_lift": null,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "striatum": {
+    "n": 126,
+    "positives": 0,
+    "negatives": 126,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.0,
+    "f1": NaN,
+    "precision": 0.0,
+    "recall": NaN,
+    "pr_auc": NaN,
+    "pr_auc_floor": 0.0,
+    "pr_auc_lift": null,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "laminae": {
+    "n": 84,
+    "positives": 0,
+    "negatives": 84,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.0,
+    "f1": NaN,
+    "precision": 0.0,
+    "recall": NaN,
+    "pr_auc": NaN,
+    "pr_auc_floor": 0.0,
+    "pr_auc_lift": null,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "cells": {
+    "n": 133,
+    "positives": 13,
+    "negatives": 120,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.09774436090225563,
+    "f1": 0.6341463414634146,
+    "precision": 0.4642857142857143,
+    "recall": 1.0,
+    "pr_auc": 0.4642857142857143,
+    "pr_auc_floor": 0.09774436090225563,
+    "pr_auc_lift": 4.75,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "vessels": {
+    "n": 63,
+    "positives": 0,
+    "negatives": 63,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.0,
+    "f1": NaN,
+    "precision": 0.0,
+    "recall": NaN,
+    "pr_auc": NaN,
+    "pr_auc_floor": 0.0,
+    "pr_auc_lift": null,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "background": {
+    "n": 147,
+    "positives": 42,
+    "negatives": 105,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.2857142857142857,
+    "f1": 0.4444444444444445,
+    "precision": 0.2857142857142857,
+    "recall": 1.0,
+    "pr_auc": 0.2857142857142857,
+    "pr_auc_floor": 0.2857142857142857,
+    "pr_auc_lift": 1.0,
+    "balanced_accuracy": 0.5,
+    "mcc": 0.0,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.5,
+       "lo": 0.5,
+       "hi": 0.5
+      },
+      "macro_f1": {
+       "est": 0.22222222222222224,
+       "lo": 0.15517241379310345,
+       "hi": 0.26865671641791045
+      },
+      "mcc": {
+       "est": 0.0,
+       "lo": 0.0,
+       "hi": 0.0
+      },
+      "macro_pr_auc": {
+       "est": 0.5,
+       "lo": 0.5,
+       "hi": 0.5
+      }
+     },
+     "n_clusters": 3,
+     "n_boot": 500,
+     "unit": "acquisition"
+    }
+   }
+  },
+  "heldout_slab_weak": {
+   "whole_brain": {
+    "n": 147,
+    "positives": 0,
+    "negatives": 147,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.0,
+    "f1": NaN,
+    "precision": 0.0,
+    "recall": NaN,
+    "pr_auc": NaN,
+    "pr_auc_floor": 0.0,
+    "pr_auc_lift": null,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "hemisphere": {
+    "n": 147,
+    "positives": 0,
+    "negatives": 147,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.0,
+    "f1": NaN,
+    "precision": 0.0,
+    "recall": NaN,
+    "pr_auc": NaN,
+    "pr_auc_floor": 0.0,
+    "pr_auc_lift": null,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "brainstem": {
+    "n": 126,
+    "positives": 0,
+    "negatives": 126,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.0,
+    "f1": NaN,
+    "precision": 0.0,
+    "recall": NaN,
+    "pr_auc": NaN,
+    "pr_auc_floor": 0.0,
+    "pr_auc_lift": null,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "cerebellum": {
+    "n": 105,
+    "positives": 0,
+    "negatives": 105,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.0,
+    "f1": NaN,
+    "precision": 0.0,
+    "recall": NaN,
+    "pr_auc": NaN,
+    "pr_auc_floor": 0.0,
+    "pr_auc_lift": null,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "cortex": {
+    "n": 77,
+    "positives": 35,
+    "negatives": 42,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.45454545454545453,
+    "f1": 1.0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "pr_auc": 1.0,
+    "pr_auc_floor": 0.45454545454545453,
+    "pr_auc_lift": 2.2,
+    "balanced_accuracy": 1.0,
+    "mcc": 1.0,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 1.0,
+       "lo": 1.0,
+       "hi": 1.0
+      },
+      "macro_f1": {
+       "est": 1.0,
+       "lo": 1.0,
+       "hi": 1.0
+      },
+      "mcc": {
+       "est": 1.0,
+       "lo": 1.0,
+       "hi": 1.0
+      },
+      "macro_pr_auc": {
+       "est": 1.0,
+       "lo": 1.0,
+       "hi": 1.0
+      }
+     },
+     "n_clusters": 3,
+     "n_boot": 500,
+     "unit": "acquisition"
+    }
+   },
+   "white_matter": {
+    "n": 57,
+    "positives": 15,
+    "negatives": 42,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.2631578947368421,
+    "f1": 1.0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "pr_auc": 1.0,
+    "pr_auc_floor": 0.2631578947368421,
+    "pr_auc_lift": 3.8000000000000003,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "striatum": {
+    "n": 126,
+    "positives": 0,
+    "negatives": 126,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.0,
+    "f1": NaN,
+    "precision": 0.0,
+    "recall": NaN,
+    "pr_auc": NaN,
+    "pr_auc_floor": 0.0,
+    "pr_auc_lift": null,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "laminae": {
+    "n": 96,
+    "positives": 12,
+    "negatives": 84,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.125,
+    "f1": 1.0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "pr_auc": 1.0,
+    "pr_auc_floor": 0.125,
+    "pr_auc_lift": 8.0,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "cells": {
+    "n": 135,
+    "positives": 24,
+    "negatives": 111,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.17777777777777778,
+    "f1": 0.888888888888889,
+    "precision": 0.8,
+    "recall": 1.0,
+    "pr_auc": 0.8,
+    "pr_auc_floor": 0.17777777777777778,
+    "pr_auc_lift": 4.5,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "vessels": {
+    "n": 101,
+    "positives": 32,
+    "negatives": 69,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.31683168316831684,
+    "f1": 0.9142857142857143,
+    "precision": 0.8421052631578947,
+    "recall": 1.0,
+    "pr_auc": 0.8421052631578947,
+    "pr_auc_floor": 0.31683168316831684,
+    "pr_auc_lift": 2.657894736842105,
+    "balanced_accuracy": 0.9565217391304348,
+    "mcc": 0.8768572965628267,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.9565217391304348,
+       "lo": 0.9565217391304348,
+       "hi": 0.9565217391304348
+      },
+      "macro_f1": {
+       "est": 0.9344155844155844,
+       "lo": 0.8772727272727272,
+       "hi": 0.9538181818181817
+      },
+      "mcc": {
+       "est": 0.8768572965628267,
+       "lo": 0.7801894976054939,
+       "hi": 0.911735421529282
+      },
+      "macro_pr_auc": {
+       "est": 0.9072773410064119,
+       "lo": 0.826892109500805,
+       "hi": 0.9347075381909752
+      }
+     },
+     "n_clusters": 3,
+     "n_boot": 500,
+     "unit": "acquisition"
+    }
+   },
+   "background": {
+    "n": 132,
+    "positives": 6,
+    "negatives": 126,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.045454545454545456,
+    "f1": 0.08695652173913045,
+    "precision": 0.045454545454545456,
+    "recall": 1.0,
+    "pr_auc": 0.045454545454545456,
+    "pr_auc_floor": 0.045454545454545456,
+    "pr_auc_lift": 1.0,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   }
+  },
+  "heldout_slab_heads": {
+   "whole_brain": {
+    "n": 147,
+    "positives": 0,
+    "negatives": 147,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.0,
+    "f1": NaN,
+    "precision": 0.0,
+    "recall": NaN,
+    "pr_auc": NaN,
+    "pr_auc_floor": 0.0,
+    "pr_auc_lift": null,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "hemisphere": {
+    "n": 147,
+    "positives": 0,
+    "negatives": 147,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.0,
+    "f1": NaN,
+    "precision": 0.0,
+    "recall": NaN,
+    "pr_auc": NaN,
+    "pr_auc_floor": 0.0,
+    "pr_auc_lift": null,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "brainstem": {
+    "n": 126,
+    "positives": 0,
+    "negatives": 126,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.0,
+    "f1": NaN,
+    "precision": 0.0,
+    "recall": NaN,
+    "pr_auc": NaN,
+    "pr_auc_floor": 0.0,
+    "pr_auc_lift": null,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "cerebellum": {
+    "n": 105,
+    "positives": 0,
+    "negatives": 105,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.0,
+    "f1": NaN,
+    "precision": 0.0,
+    "recall": NaN,
+    "pr_auc": NaN,
+    "pr_auc_floor": 0.0,
+    "pr_auc_lift": null,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "cortex": {
+    "n": 147,
+    "positives": 2,
+    "negatives": 145,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.013605442176870748,
+    "f1": 0.03738317757009346,
+    "precision": 0.01904761904761905,
+    "recall": 1.0,
+    "pr_auc": 0.01904761904761905,
+    "pr_auc_floor": 0.013605442176870748,
+    "pr_auc_lift": 1.4000000000000001,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "white_matter": {
+    "n": 147,
+    "positives": 4,
+    "negatives": 143,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.027210884353741496,
+    "f1": 0.07339449541284404,
+    "precision": 0.0380952380952381,
+    "recall": 1.0,
+    "pr_auc": 0.0380952380952381,
+    "pr_auc_floor": 0.027210884353741496,
+    "pr_auc_lift": 1.4000000000000001,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "striatum": {
+    "n": 126,
+    "positives": 0,
+    "negatives": 126,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.0,
+    "f1": NaN,
+    "precision": 0.0,
+    "recall": NaN,
+    "pr_auc": NaN,
+    "pr_auc_floor": 0.0,
+    "pr_auc_lift": null,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "laminae": {
+    "n": 84,
+    "positives": 0,
+    "negatives": 84,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.0,
+    "f1": NaN,
+    "precision": 0.0,
+    "recall": NaN,
+    "pr_auc": NaN,
+    "pr_auc_floor": 0.0,
+    "pr_auc_lift": null,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "cells": {
+    "n": 133,
+    "positives": 19,
+    "negatives": 114,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.14285714285714285,
+    "f1": 0.8085106382978724,
+    "precision": 0.6785714285714286,
+    "recall": 1.0,
+    "pr_auc": 0.6785714285714286,
+    "pr_auc_floor": 0.14285714285714285,
+    "pr_auc_lift": 4.750000000000001,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "vessels": {
+    "n": 63,
+    "positives": 0,
+    "negatives": 63,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.0,
+    "f1": NaN,
+    "precision": 0.0,
+    "recall": NaN,
+    "pr_auc": NaN,
+    "pr_auc_floor": 0.0,
+    "pr_auc_lift": null,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "background": {
+    "n": 147,
+    "positives": 39,
+    "negatives": 108,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.2653061224489796,
+    "f1": 0.41935483870967744,
+    "precision": 0.2653061224489796,
+    "recall": 1.0,
+    "pr_auc": 0.2653061224489796,
+    "pr_auc_floor": 0.2653061224489796,
+    "pr_auc_lift": 1.0,
+    "balanced_accuracy": 0.5,
+    "mcc": 0.0,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.5,
+       "lo": 0.5,
+       "hi": 0.5
+      },
+      "macro_f1": {
+       "est": 0.20967741935483872,
+       "lo": 0.1090909090909091,
+       "hi": 0.27804891304347773
+      },
+      "mcc": {
+       "est": 0.0,
+       "lo": 0.0,
+       "hi": 0.0
+      },
+      "macro_pr_auc": {
+       "est": 0.5,
+       "lo": 0.5,
+       "hi": 0.5
+      }
+     },
+     "n_clusters": 3,
+     "n_boot": 500,
+     "unit": "acquisition"
+    }
+   }
+  },
+  "synth_test": {
+   "whole_brain": {
+    "n": 4400,
+    "positives": 38,
+    "negatives": 4362,
+    "threshold": 0.05,
+    "kind": "accuracy",
+    "truth_source": "synthetic",
+    "unit": "specimen",
+    "prevalence": 0.008636363636363636,
+    "f1": 0.14366729678638943,
+    "precision": 0.07739307535641547,
+    "recall": 1.0,
+    "pr_auc": 0.07739307535641547,
+    "pr_auc_floor": 0.008636363636363636,
+    "pr_auc_lift": 8.96130346232179,
+    "balanced_accuracy": 0.9480742778541953,
+    "mcc": 0.26335468991928423,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.9480742778541953,
+       "lo": 0.9423954581908602,
+       "hi": 0.953188917151974
+      },
+      "macro_f1": {
+       "est": 0.5444488098005216,
+       "lo": 0.5253017750852779,
+       "hi": 0.5645912288490521
+      },
+      "mcc": {
+       "est": 0.26335468991928423,
+       "lo": 0.2264864191690415,
+       "hi": 0.30096805801183213
+      },
+      "macro_pr_auc": {
+       "est": 0.5382480882596757,
+       "lo": 0.528316217931458,
+       "hi": 0.549948714366955
+      }
+     },
+     "n_clusters": 110,
+     "n_boot": 500,
+     "unit": "specimen"
+    }
+   },
+   "hemisphere": {
+    "n": 4400,
+    "positives": 51,
+    "negatives": 4349,
+    "threshold": 0.05,
+    "kind": "accuracy",
+    "truth_source": "synthetic",
+    "unit": "specimen",
+    "prevalence": 0.011590909090909091,
+    "f1": 0.18181818181818182,
+    "precision": 0.1,
+    "recall": 1.0,
+    "pr_auc": 0.1,
+    "pr_auc_floor": 0.011590909090909091,
+    "pr_auc_lift": 8.627450980392158,
+    "balanced_accuracy": 0.9472292481030122,
+    "mcc": 0.2990749899617192,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.9472292481030122,
+       "lo": 0.9415340273822332,
+       "hi": 0.9521433455104404
+      },
+      "macro_f1": {
+       "est": 0.5630537686612452,
+       "lo": 0.5393643979951673,
+       "hi": 0.5883941598217918
+      },
+      "mcc": {
+       "est": 0.2990749899617192,
+       "lo": 0.2556041097222646,
+       "hi": 0.3416454980503071
+      },
+      "macro_pr_auc": {
+       "est": 0.5493883390121032,
+       "lo": 0.5361298578010282,
+       "hi": 0.5642494052098813
+      }
+     },
+     "n_clusters": 110,
+     "n_boot": 500,
+     "unit": "specimen"
+    }
+   },
+   "brainstem": {
+    "n": 4400,
+    "positives": 71,
+    "negatives": 4329,
+    "threshold": 0.05,
+    "kind": "accuracy",
+    "truth_source": "synthetic",
+    "unit": "specimen",
+    "prevalence": 0.016136363636363636,
+    "f1": 0.16228571428571428,
+    "precision": 0.08830845771144279,
+    "recall": 1.0,
+    "pr_auc": 0.08830845771144279,
+    "pr_auc_floor": 0.016136363636363636,
+    "pr_auc_lift": 5.472636815920398,
+    "balanced_accuracy": 0.9153384153384153,
+    "mcc": 0.27084273993168106,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.9153384153384153,
+       "lo": 0.9076680634567413,
+       "hi": 0.9241591308800499
+      },
+      "macro_f1": {
+       "est": 0.5348968003605228,
+       "lo": 0.515605141272983,
+       "hi": 0.5541805065804067
+      },
+      "mcc": {
+       "est": 0.27084273993168106,
+       "lo": 0.23595141649530432,
+       "hi": 0.3016418874221276
+      },
+      "macro_pr_auc": {
+       "est": 0.5427880987395912,
+       "lo": 0.5323829709109827,
+       "hi": 0.5524109515587297
+      }
+     },
+     "n_clusters": 110,
+     "n_boot": 500,
+     "unit": "specimen"
+    }
+   },
+   "cerebellum": {
+    "n": 4400,
+    "positives": 103,
+    "negatives": 4297,
+    "threshold": 0.05,
+    "kind": "accuracy",
+    "truth_source": "synthetic",
+    "unit": "specimen",
+    "prevalence": 0.02340909090909091,
+    "f1": 0.23760092272202998,
+    "precision": 0.13481675392670156,
+    "recall": 1.0,
+    "pr_auc": 0.13481675392670156,
+    "pr_auc_floor": 0.02340909090909091,
+    "pr_auc_lift": 5.759162303664921,
+    "balanced_accuracy": 0.9230858738654876,
+    "mcc": 0.33775453852402026,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.9230858738654876,
+       "lo": 0.9157697291901348,
+       "hi": 0.9299137304870894
+      },
+      "macro_f1": {
+       "est": 0.5771390470158745,
+       "lo": 0.5574827365394442,
+       "hi": 0.5939325406001865
+      },
+      "mcc": {
+       "est": 0.33775453852402026,
+       "lo": 0.30641336241808287,
+       "hi": 0.36448401082452647
+      },
+      "macro_pr_auc": {
+       "est": 0.5656078871924747,
+       "lo": 0.5539537981687039,
+       "hi": 0.5763066188775571
+      }
+     },
+     "n_clusters": 110,
+     "n_boot": 500,
+     "unit": "specimen"
+    }
+   },
+   "cortex": {
+    "n": 4400,
+    "positives": 531,
+    "negatives": 3869,
+    "threshold": 0.05,
+    "kind": "accuracy",
+    "truth_source": "synthetic",
+    "unit": "specimen",
+    "prevalence": 0.12068181818181818,
+    "f1": 0.40799077986938154,
+    "precision": 0.2562741312741313,
+    "recall": 1.0,
+    "pr_auc": 0.2562741312741313,
+    "pr_auc_floor": 0.12068181818181818,
+    "pr_auc_lift": 2.1235521235521237,
+    "balanced_accuracy": 0.8008529335745671,
+    "mcc": 0.3926851771918469,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.8008529335745671,
+       "lo": 0.7863031075774988,
+       "hi": 0.8159257417099864
+      },
+      "macro_f1": {
+       "est": 0.579661034601465,
+       "lo": 0.5622590043320057,
+       "hi": 0.5972059336982555
+      },
+      "mcc": {
+       "est": 0.3926851771918469,
+       "lo": 0.374922839619697,
+       "hi": 0.4110880514517711
+      },
+      "macro_pr_auc": {
+       "est": 0.604103635575269,
+       "lo": 0.5962768628967914,
+       "hi": 0.6122486370348331
+      }
+     },
+     "n_clusters": 110,
+     "n_boot": 500,
+     "unit": "specimen"
+    }
+   },
+   "white_matter": {
+    "n": 4400,
+    "positives": 1067,
+    "negatives": 3333,
+    "threshold": 0.05,
+    "kind": "accuracy",
+    "truth_source": "synthetic",
+    "unit": "specimen",
+    "prevalence": 0.2425,
+    "f1": 0.6798343421471806,
+    "precision": 0.51496138996139,
+    "recall": 1.0,
+    "pr_auc": 0.51496138996139,
+    "pr_auc_floor": 0.2425,
+    "pr_auc_lift": 2.1235521235521237,
+    "balanced_accuracy": 0.8492349234923493,
+    "mcc": 0.5997374452619744,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.8492349234923493,
+       "lo": 0.8350011332802101,
+       "hi": 0.8640560184052831
+      },
+      "macro_f1": {
+       "est": 0.7511519352495309,
+       "lo": 0.7348246076201553,
+       "hi": 0.7675171090113109
+      },
+      "mcc": {
+       "est": 0.5997374452619744,
+       "lo": 0.5789849854102137,
+       "hi": 0.6209038573996659
+      },
+      "macro_pr_auc": {
+       "est": 0.7209201639275897,
+       "lo": 0.7087120021878666,
+       "hi": 0.7334106277611775
+      }
+     },
+     "n_clusters": 110,
+     "n_boot": 500,
+     "unit": "specimen"
+    }
+   },
+   "striatum": {
+    "n": 4400,
+    "positives": 132,
+    "negatives": 4268,
+    "threshold": 0.05,
+    "kind": "accuracy",
+    "truth_source": "synthetic",
+    "unit": "specimen",
+    "prevalence": 0.03,
+    "f1": 0.353887399463807,
+    "precision": 0.21498371335504887,
+    "recall": 1.0,
+    "pr_auc": 0.21498371335504887,
+    "pr_auc_floor": 0.03,
+    "pr_auc_lift": 7.166123778501629,
+    "balanced_accuracy": 0.9435332708528585,
+    "mcc": 0.43669767474640436,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.9435332708528585,
+       "lo": 0.9376508493885516,
+       "hi": 0.9490936472763559
+      },
+      "macro_f1": {
+       "est": 0.6470206801143221,
+       "lo": 0.6208723702368739,
+       "hi": 0.6705205026863035
+      },
+      "mcc": {
+       "est": 0.43669767474640436,
+       "lo": 0.39813330694473476,
+       "hi": 0.4702294436295973
+      },
+      "macro_pr_auc": {
+       "est": 0.6057978548031102,
+       "lo": 0.5885188472688607,
+       "hi": 0.6224801584015514
+      }
+     },
+     "n_clusters": 110,
+     "n_boot": 500,
+     "unit": "specimen"
+    }
+   },
+   "laminae": {
+    "n": 4400,
+    "positives": 260,
+    "negatives": 4140,
+    "threshold": 0.05,
+    "kind": "accuracy",
+    "truth_source": "synthetic",
+    "unit": "specimen",
+    "prevalence": 0.05909090909090909,
+    "f1": 0.38604305864884925,
+    "precision": 0.23919043238270468,
+    "recall": 1.0,
+    "pr_auc": 0.23919043238270468,
+    "pr_auc_floor": 0.05909090909090909,
+    "pr_auc_lift": 4.047838086476541,
+    "balanced_accuracy": 0.9001207729468599,
+    "mcc": 0.4375044244038257,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.9001207729468599,
+       "lo": 0.8913961534977187,
+       "hi": 0.9081108726357591
+      },
+      "macro_f1": {
+       "est": 0.6375405149677897,
+       "lo": 0.6215001372820309,
+       "hi": 0.6546633040444801
+      },
+      "mcc": {
+       "est": 0.4375044244038257,
+       "lo": 0.41627104152890554,
+       "hi": 0.4602513710006953
+      },
+      "macro_pr_auc": {
+       "est": 0.613693261865485,
+       "lo": 0.6037022296249718,
+       "hi": 0.6245959118922357
+      }
+     },
+     "n_clusters": 110,
+     "n_boot": 500,
+     "unit": "specimen"
+    }
+   },
+   "cells": {
+    "n": 4400,
+    "positives": 611,
+    "negatives": 3789,
+    "threshold": 0.05,
+    "kind": "accuracy",
+    "truth_source": "synthetic",
+    "unit": "specimen",
+    "prevalence": 0.13886363636363636,
+    "f1": 0.6119178768152229,
+    "precision": 0.44083694083694086,
+    "recall": 1.0,
+    "pr_auc": 0.44083694083694086,
+    "pr_auc_floor": 0.13886363636363636,
+    "pr_auc_lift": 3.174603174603175,
+    "balanced_accuracy": 0.8977302718395355,
+    "mcc": 0.5921726037499299,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.8977302718395355,
+       "lo": 0.8877836076691015,
+       "hi": 0.9075743715951168
+      },
+      "macro_f1": {
+       "est": 0.7489987737743615,
+       "lo": 0.7213194265958636,
+       "hi": 0.7710924422935702
+      },
+      "mcc": {
+       "est": 0.5921726037499299,
+       "lo": 0.5532263943256869,
+       "hi": 0.6227505360625549
+      },
+      "macro_pr_auc": {
+       "est": 0.7062169240761877,
+       "lo": 0.6806154849344555,
+       "hi": 0.7275477858975214
+      }
+     },
+     "n_clusters": 110,
+     "n_boot": 500,
+     "unit": "specimen"
+    }
+   },
+   "vessels": {
+    "n": 4400,
+    "positives": 972,
+    "negatives": 3428,
+    "threshold": 0.05,
+    "kind": "accuracy",
+    "truth_source": "synthetic",
+    "unit": "specimen",
+    "prevalence": 0.22090909090909092,
+    "f1": 0.6861983762795623,
+    "precision": 0.522299838796346,
+    "recall": 1.0,
+    "pr_auc": 0.522299838796346,
+    "pr_auc_floor": 0.22090909090909092,
+    "pr_auc_lift": 2.364320257925846,
+    "balanced_accuracy": 0.8703325554259043,
+    "mcc": 0.6219720797591942,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.8703325554259043,
+       "lo": 0.8517356267380594,
+       "hi": 0.8871394879184531
+      },
+      "macro_f1": {
+       "est": 0.7686061430585007,
+       "lo": 0.7454262968769294,
+       "hi": 0.7917494756472216
+      },
+      "mcc": {
+       "est": 0.6219720797591942,
+       "lo": 0.5918767268757158,
+       "hi": 0.6534842596947692
+      },
+      "macro_pr_auc": {
+       "est": 0.7325052020968046,
+       "lo": 0.7151216571911904,
+       "hi": 0.7514591449113381
+      }
+     },
+     "n_clusters": 110,
+     "n_boot": 500,
+     "unit": "specimen"
+    }
+   },
+   "background": {
+    "n": 4400,
+    "positives": 1170,
+    "negatives": 3230,
+    "threshold": 0.05,
+    "kind": "accuracy",
+    "truth_source": "synthetic",
+    "unit": "specimen",
+    "prevalence": 0.26590909090909093,
+    "f1": 0.42010771992818674,
+    "precision": 0.26590909090909093,
+    "recall": 1.0,
+    "pr_auc": 0.26590909090909093,
+    "pr_auc_floor": 0.26590909090909093,
+    "pr_auc_lift": 1.0,
+    "balanced_accuracy": 0.5,
+    "mcc": 0.0,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.5,
+       "lo": 0.5,
+       "hi": 0.5
+      },
+      "macro_f1": {
+       "est": 0.21005385996409337,
+       "lo": 0.19824339767561366,
+       "hi": 0.22131812969546494
+      },
+      "mcc": {
+       "est": 0.0,
+       "lo": 0.0,
+       "hi": 0.0
+      },
+      "macro_pr_auc": {
+       "est": 0.5,
+       "lo": 0.5,
+       "hi": 0.5
+      }
+     },
+     "n_clusters": 110,
+     "n_boot": 500,
+     "unit": "specimen"
+    }
+   }
+  },
+  "synth_test_scale_ok": {
+   "whole_brain": {
+    "n": 491,
+    "positives": 38,
+    "negatives": 453,
+    "threshold": 0.05,
+    "kind": "accuracy",
+    "truth_source": "synthetic",
+    "unit": "specimen",
+    "prevalence": 0.07739307535641547,
+    "f1": 0.14366729678638943,
+    "precision": 0.07739307535641547,
+    "recall": 1.0,
+    "pr_auc": 0.07739307535641547,
+    "pr_auc_floor": 0.07739307535641547,
+    "pr_auc_lift": 1.0,
+    "balanced_accuracy": 0.5,
+    "mcc": 0.0,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.5,
+       "lo": 0.5,
+       "hi": 0.5
+      },
+      "macro_f1": {
+       "est": 0.07183364839319471,
+       "lo": 0.053345849802371545,
+       "hi": 0.08926161247511612
+      },
+      "mcc": {
+       "est": 0.0,
+       "lo": 0.0,
+       "hi": 0.0
+      },
+      "macro_pr_auc": {
+       "est": 0.5,
+       "lo": 0.5,
+       "hi": 0.5
+      }
+     },
+     "n_clusters": 99,
+     "n_boot": 500,
+     "unit": "specimen"
+    }
+   },
+   "hemisphere": {
+    "n": 510,
+    "positives": 51,
+    "negatives": 459,
+    "threshold": 0.05,
+    "kind": "accuracy",
+    "truth_source": "synthetic",
+    "unit": "specimen",
+    "prevalence": 0.1,
+    "f1": 0.18181818181818182,
+    "precision": 0.1,
+    "recall": 1.0,
+    "pr_auc": 0.1,
+    "pr_auc_floor": 0.1,
+    "pr_auc_lift": 1.0,
+    "balanced_accuracy": 0.5,
+    "mcc": 0.0,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.5,
+       "lo": 0.5,
+       "hi": 0.5
+      },
+      "macro_f1": {
+       "est": 0.09090909090909091,
+       "lo": 0.06964285714285713,
+       "hi": 0.11332720119775737
+      },
+      "mcc": {
+       "est": 0.0,
+       "lo": 0.0,
+       "hi": 0.0
+      },
+      "macro_pr_auc": {
+       "est": 0.5,
+       "lo": 0.5,
+       "hi": 0.5
+      }
+     },
+     "n_clusters": 100,
+     "n_boot": 500,
+     "unit": "specimen"
+    }
+   },
+   "brainstem": {
+    "n": 804,
+    "positives": 71,
+    "negatives": 733,
+    "threshold": 0.05,
+    "kind": "accuracy",
+    "truth_source": "synthetic",
+    "unit": "specimen",
+    "prevalence": 0.08830845771144279,
+    "f1": 0.16228571428571428,
+    "precision": 0.08830845771144279,
+    "recall": 1.0,
+    "pr_auc": 0.08830845771144279,
+    "pr_auc_floor": 0.08830845771144279,
+    "pr_auc_lift": 1.0,
+    "balanced_accuracy": 0.5,
+    "mcc": 0.0,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.5,
+       "lo": 0.5,
+       "hi": 0.5
+      },
+      "macro_f1": {
+       "est": 0.08114285714285714,
+       "lo": 0.06376265855155483,
+       "hi": 0.09803921568627451
+      },
+      "mcc": {
+       "est": 0.0,
+       "lo": 0.0,
+       "hi": 0.0
+      },
+      "macro_pr_auc": {
+       "est": 0.5,
+       "lo": 0.5,
+       "hi": 0.5
+      }
+     },
+     "n_clusters": 100,
+     "n_boot": 500,
+     "unit": "specimen"
+    }
+   },
+   "cerebellum": {
+    "n": 764,
+    "positives": 103,
+    "negatives": 661,
+    "threshold": 0.05,
+    "kind": "accuracy",
+    "truth_source": "synthetic",
+    "unit": "specimen",
+    "prevalence": 0.13481675392670156,
+    "f1": 0.23760092272202998,
+    "precision": 0.13481675392670156,
+    "recall": 1.0,
+    "pr_auc": 0.13481675392670156,
+    "pr_auc_floor": 0.13481675392670156,
+    "pr_auc_lift": 1.0,
+    "balanced_accuracy": 0.5,
+    "mcc": 0.0,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.5,
+       "lo": 0.5,
+       "hi": 0.5
+      },
+      "macro_f1": {
+       "est": 0.11880046136101499,
+       "lo": 0.09958988700013026,
+       "hi": 0.13554449126157164
+      },
+      "mcc": {
+       "est": 0.0,
+       "lo": 0.0,
+       "hi": 0.0
+      },
+      "macro_pr_auc": {
+       "est": 0.5,
+       "lo": 0.5,
+       "hi": 0.5
+      }
+     },
+     "n_clusters": 100,
+     "n_boot": 500,
+     "unit": "specimen"
+    }
+   },
+   "cortex": {
+    "n": 2072,
+    "positives": 531,
+    "negatives": 1541,
+    "threshold": 0.05,
+    "kind": "accuracy",
+    "truth_source": "synthetic",
+    "unit": "specimen",
+    "prevalence": 0.2562741312741313,
+    "f1": 0.40799077986938154,
+    "precision": 0.2562741312741313,
+    "recall": 1.0,
+    "pr_auc": 0.2562741312741313,
+    "pr_auc_floor": 0.2562741312741313,
+    "pr_auc_lift": 1.0,
+    "balanced_accuracy": 0.5,
+    "mcc": 0.0,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.5,
+       "lo": 0.5,
+       "hi": 0.5
+      },
+      "macro_f1": {
+       "est": 0.20399538993469077,
+       "lo": 0.1931343167130714,
+       "hi": 0.21432678276868417
+      },
+      "mcc": {
+       "est": 0.0,
+       "lo": 0.0,
+       "hi": 0.0
+      },
+      "macro_pr_auc": {
+       "est": 0.5,
+       "lo": 0.5,
+       "hi": 0.5
+      }
+     },
+     "n_clusters": 100,
+     "n_boot": 500,
+     "unit": "specimen"
+    }
+   },
+   "white_matter": {
+    "n": 2072,
+    "positives": 1067,
+    "negatives": 1005,
+    "threshold": 0.05,
+    "kind": "accuracy",
+    "truth_source": "synthetic",
+    "unit": "specimen",
+    "prevalence": 0.51496138996139,
+    "f1": 0.6798343421471806,
+    "precision": 0.51496138996139,
+    "recall": 1.0,
+    "pr_auc": 0.51496138996139,
+    "pr_auc_floor": 0.51496138996139,
+    "pr_auc_lift": 1.0,
+    "balanced_accuracy": 0.5,
+    "mcc": 0.0,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.5,
+       "lo": 0.5,
+       "hi": 0.5
+      },
+      "macro_f1": {
+       "est": 0.3399171710735903,
+       "lo": 0.3294426813357311,
+       "hi": 0.3506135663567884
+      },
+      "mcc": {
+       "est": 0.0,
+       "lo": 0.0,
+       "hi": 0.0
+      },
+      "macro_pr_auc": {
+       "est": 0.5,
+       "lo": 0.5,
+       "hi": 0.5
+      }
+     },
+     "n_clusters": 100,
+     "n_boot": 500,
+     "unit": "specimen"
+    }
+   },
+   "striatum": {
+    "n": 614,
+    "positives": 132,
+    "negatives": 482,
+    "threshold": 0.05,
+    "kind": "accuracy",
+    "truth_source": "synthetic",
+    "unit": "specimen",
+    "prevalence": 0.21498371335504887,
+    "f1": 0.353887399463807,
+    "precision": 0.21498371335504887,
+    "recall": 1.0,
+    "pr_auc": 0.21498371335504887,
+    "pr_auc_floor": 0.21498371335504887,
+    "pr_auc_lift": 1.0,
+    "balanced_accuracy": 0.5,
+    "mcc": 0.0,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.5,
+       "lo": 0.5,
+       "hi": 0.5
+      },
+      "macro_f1": {
+       "est": 0.1769436997319035,
+       "lo": 0.15078660585423057,
+       "hi": 0.20090498919935892
+      },
+      "mcc": {
+       "est": 0.0,
+       "lo": 0.0,
+       "hi": 0.0
+      },
+      "macro_pr_auc": {
+       "est": 0.5,
+       "lo": 0.5,
+       "hi": 0.5
+      }
+     },
+     "n_clusters": 100,
+     "n_boot": 500,
+     "unit": "specimen"
+    }
+   },
+   "laminae": {
+    "n": 1087,
+    "positives": 260,
+    "negatives": 827,
+    "threshold": 0.05,
+    "kind": "accuracy",
+    "truth_source": "synthetic",
+    "unit": "specimen",
+    "prevalence": 0.23919043238270468,
+    "f1": 0.38604305864884925,
+    "precision": 0.23919043238270468,
+    "recall": 1.0,
+    "pr_auc": 0.23919043238270468,
+    "pr_auc_floor": 0.23919043238270468,
+    "pr_auc_lift": 1.0,
+    "balanced_accuracy": 0.5,
+    "mcc": 0.0,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.5,
+       "lo": 0.5,
+       "hi": 0.5
+      },
+      "macro_f1": {
+       "est": 0.19302152932442462,
+       "lo": 0.17789260430502968,
+       "hi": 0.208218781408575
+      },
+      "mcc": {
+       "est": 0.0,
+       "lo": 0.0,
+       "hi": 0.0
+      },
+      "macro_pr_auc": {
+       "est": 0.5,
+       "lo": 0.5,
+       "hi": 0.5
+      }
+     },
+     "n_clusters": 100,
+     "n_boot": 500,
+     "unit": "specimen"
+    }
+   },
+   "cells": {
+    "n": 1386,
+    "positives": 611,
+    "negatives": 775,
+    "threshold": 0.05,
+    "kind": "accuracy",
+    "truth_source": "synthetic",
+    "unit": "specimen",
+    "prevalence": 0.44083694083694086,
+    "f1": 0.6119178768152229,
+    "precision": 0.44083694083694086,
+    "recall": 1.0,
+    "pr_auc": 0.44083694083694086,
+    "pr_auc_floor": 0.44083694083694086,
+    "pr_auc_lift": 1.0,
+    "balanced_accuracy": 0.5,
+    "mcc": 0.0,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.5,
+       "lo": 0.5,
+       "hi": 0.5
+      },
+      "macro_f1": {
+       "est": 0.30595893840761146,
+       "lo": 0.27647251551185414,
+       "hi": 0.33140302042322833
+      },
+      "mcc": {
+       "est": 0.0,
+       "lo": 0.0,
+       "hi": 0.0
+      },
+      "macro_pr_auc": {
+       "est": 0.5,
+       "lo": 0.5,
+       "hi": 0.5
+      }
+     },
+     "n_clusters": 110,
+     "n_boot": 500,
+     "unit": "specimen"
+    }
+   },
+   "vessels": {
+    "n": 1861,
+    "positives": 972,
+    "negatives": 889,
+    "threshold": 0.05,
+    "kind": "accuracy",
+    "truth_source": "synthetic",
+    "unit": "specimen",
+    "prevalence": 0.522299838796346,
+    "f1": 0.6861983762795623,
+    "precision": 0.522299838796346,
+    "recall": 1.0,
+    "pr_auc": 0.522299838796346,
+    "pr_auc_floor": 0.522299838796346,
+    "pr_auc_lift": 1.0,
+    "balanced_accuracy": 0.5,
+    "mcc": 0.0,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.5,
+       "lo": 0.5,
+       "hi": 0.5
+      },
+      "macro_f1": {
+       "est": 0.34309918813978113,
+       "lo": 0.3310921231339064,
+       "hi": 0.35577410333547516
+      },
+      "mcc": {
+       "est": 0.0,
+       "lo": 0.0,
+       "hi": 0.0
+      },
+      "macro_pr_auc": {
+       "est": 0.5,
+       "lo": 0.5,
+       "hi": 0.5
+      }
+     },
+     "n_clusters": 110,
+     "n_boot": 500,
+     "unit": "specimen"
+    }
+   },
+   "background": {
+    "n": 4400,
+    "positives": 1170,
+    "negatives": 3230,
+    "threshold": 0.05,
+    "kind": "accuracy",
+    "truth_source": "synthetic",
+    "unit": "specimen",
+    "prevalence": 0.26590909090909093,
+    "f1": 0.42010771992818674,
+    "precision": 0.26590909090909093,
+    "recall": 1.0,
+    "pr_auc": 0.26590909090909093,
+    "pr_auc_floor": 0.26590909090909093,
+    "pr_auc_lift": 1.0,
+    "balanced_accuracy": 0.5,
+    "mcc": 0.0,
+    "withheld": null,
+    "ci95": {
+     "metrics": {
+      "balanced_accuracy": {
+       "est": 0.5,
+       "lo": 0.5,
+       "hi": 0.5
+      },
+      "macro_f1": {
+       "est": 0.21005385996409337,
+       "lo": 0.19824339767561366,
+       "hi": 0.22131812969546494
+      },
+      "mcc": {
+       "est": 0.0,
+       "lo": 0.0,
+       "hi": 0.0
+      },
+      "macro_pr_auc": {
+       "est": 0.5,
+       "lo": 0.5,
+       "hi": 0.5
+      }
+     },
+     "n_clusters": 110,
+     "n_boot": 500,
+     "unit": "specimen"
+    }
+   }
+  },
+  "heldout_subject_weak_scale_ok": {
+   "whole_brain": {
+    "n": 0,
+    "positives": 0,
+    "negatives": 0,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "withheld": "no items with a known label"
+   },
+   "hemisphere": {
+    "n": 0,
+    "positives": 0,
+    "negatives": 0,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "withheld": "no items with a known label"
+   },
+   "brainstem": {
+    "n": 0,
+    "positives": 0,
+    "negatives": 0,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "withheld": "no items with a known label"
+   },
+   "cerebellum": {
+    "n": 0,
+    "positives": 0,
+    "negatives": 0,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "withheld": "no items with a known label"
+   },
+   "cortex": {
+    "n": 35,
+    "positives": 35,
+    "negatives": 0,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 1.0,
+    "f1": 1.0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "pr_auc": 1.0,
+    "pr_auc_floor": 1.0,
+    "pr_auc_lift": 1.0,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "white_matter": {
+    "n": 20,
+    "positives": 20,
+    "negatives": 0,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 1.0,
+    "f1": 1.0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "pr_auc": 1.0,
+    "pr_auc_floor": 1.0,
+    "pr_auc_lift": 1.0,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "2 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "striatum": {
+    "n": 0,
+    "positives": 0,
+    "negatives": 0,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "withheld": "no items with a known label"
+   },
+   "laminae": {
+    "n": 15,
+    "positives": 15,
+    "negatives": 0,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 1.0,
+    "f1": 1.0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "pr_auc": 1.0,
+    "pr_auc_floor": 1.0,
+    "pr_auc_lift": 1.0,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "2 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "cells": {
+    "n": 30,
+    "positives": 24,
+    "negatives": 6,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.8,
+    "f1": 0.888888888888889,
+    "precision": 0.8,
+    "recall": 1.0,
+    "pr_auc": 0.8,
+    "pr_auc_floor": 0.8,
+    "pr_auc_lift": 1.0,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "2 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "vessels": {
+    "n": 42,
+    "positives": 36,
+    "negatives": 6,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.8571428571428571,
+    "f1": 0.923076923076923,
+    "precision": 0.8571428571428571,
+    "recall": 1.0,
+    "pr_auc": 0.8571428571428571,
+    "pr_auc_floor": 0.8571428571428571,
+    "pr_auc_lift": 1.0,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "background": {
+    "n": 132,
+    "positives": 6,
+    "negatives": 126,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.045454545454545456,
+    "f1": 0.08695652173913045,
+    "precision": 0.045454545454545456,
+    "recall": 1.0,
+    "pr_auc": 0.045454545454545456,
+    "pr_auc_floor": 0.045454545454545456,
+    "pr_auc_lift": 1.0,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   }
+  },
+  "heldout_slab_weak_scale_ok": {
+   "whole_brain": {
+    "n": 0,
+    "positives": 0,
+    "negatives": 0,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "withheld": "no items with a known label"
+   },
+   "hemisphere": {
+    "n": 0,
+    "positives": 0,
+    "negatives": 0,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "withheld": "no items with a known label"
+   },
+   "brainstem": {
+    "n": 0,
+    "positives": 0,
+    "negatives": 0,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "withheld": "no items with a known label"
+   },
+   "cerebellum": {
+    "n": 0,
+    "positives": 0,
+    "negatives": 0,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "withheld": "no items with a known label"
+   },
+   "cortex": {
+    "n": 35,
+    "positives": 35,
+    "negatives": 0,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 1.0,
+    "f1": 1.0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "pr_auc": 1.0,
+    "pr_auc_floor": 1.0,
+    "pr_auc_lift": 1.0,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "white_matter": {
+    "n": 15,
+    "positives": 15,
+    "negatives": 0,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 1.0,
+    "f1": 1.0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "pr_auc": 1.0,
+    "pr_auc_floor": 1.0,
+    "pr_auc_lift": 1.0,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "2 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "striatum": {
+    "n": 0,
+    "positives": 0,
+    "negatives": 0,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "withheld": "no items with a known label"
+   },
+   "laminae": {
+    "n": 12,
+    "positives": 12,
+    "negatives": 0,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 1.0,
+    "f1": 1.0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "pr_auc": 1.0,
+    "pr_auc_floor": 1.0,
+    "pr_auc_lift": 1.0,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "2 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "cells": {
+    "n": 30,
+    "positives": 24,
+    "negatives": 6,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.8,
+    "f1": 0.888888888888889,
+    "precision": 0.8,
+    "recall": 1.0,
+    "pr_auc": 0.8,
+    "pr_auc_floor": 0.8,
+    "pr_auc_lift": 1.0,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "2 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "vessels": {
+    "n": 38,
+    "positives": 32,
+    "negatives": 6,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.8421052631578947,
+    "f1": 0.9142857142857143,
+    "precision": 0.8421052631578947,
+    "recall": 1.0,
+    "pr_auc": 0.8421052631578947,
+    "pr_auc_floor": 0.8421052631578947,
+    "pr_auc_lift": 1.0,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   },
+   "background": {
+    "n": 132,
+    "positives": 6,
+    "negatives": 126,
+    "threshold": 0.05,
+    "kind": "consistency_not_accuracy",
+    "truth_source": "pseudo",
+    "unit": "acquisition",
+    "prevalence": 0.045454545454545456,
+    "f1": 0.08695652173913045,
+    "precision": 0.045454545454545456,
+    "recall": 1.0,
+    "pr_auc": 0.045454545454545456,
+    "pr_auc_floor": 0.045454545454545456,
+    "pr_auc_lift": 1.0,
+    "balanced_accuracy": null,
+    "mcc": null,
+    "withheld": "1 class(es) with fewer than 30 positives: summary scores and intervals withheld; read per-class numbers",
+    "ci95": null
+   }
+  }
+ }
+}
