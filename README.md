@@ -229,8 +229,7 @@ DANDI S3 bucket) and decode them; an optional disk cache is hard-capped. Nothing
 
 ## Demo: Neuroglancer with weight-programmed models
 
-Live: https://sensein.github.io/allineate/ (GitHub Pages, branch `gh-pages`; redeploy with
-`NG_DIST=<built neuroglancer dist> scripts/deploy_pages.sh`).
+Live: https://sensein.github.io/allineate/ (GitHub Pages, deployed by CI from `main`; see `docs/dev/DEPLOY.md`).
 
 The front page (`index.html`) is a Neuroglancer view embedded in a thin shell: a sidebar selects stain, sample, acquisition,
 whole slab vs one strip, and the model; Neuroglancer's own shader panel gives lo / hi / contrast / brightness / gamma.

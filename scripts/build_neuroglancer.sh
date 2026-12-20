@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build the standalone Neuroglancer client from a pinned commit into build/ng-dist (about 5 MB without source maps).
-# Needs Node >= 22.18. Output is NOT committed to main; assemble_pages.sh puts it on the Pages branch under /ng/.
+# Needs Node >= 22.18. Output is NOT committed to main; assemble_pages.sh puts it in the site under /ng/.
 # scripts/neuroglancer/annotation-to-json.patch is applied to the source (issue #95): restoring a layer list can save the
 # state to the URL hash halfway through (the hash update runs inside a change event once its timer is overdue, i.e. on a busy
 # main thread), and an annotation layer that is not restored yet then throws in toJSON; Neuroglancer deletes the layer

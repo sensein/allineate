@@ -138,13 +138,14 @@ export. `zarr.js` and `blosc.js` have not moved.
 
 ## What stays as it is
 
-- **Neuroglancer**: `scripts/build_neuroglancer.sh` builds the pinned commit (`NG_COMMIT`, CI caches `build/ng-dist` by it);
+- **Neuroglancer**: `scripts/build_neuroglancer.sh` builds the pinned commit (`NG_COMMIT`; in CI only the read-only `build` job);
   `scripts/assemble_pages.sh` copies `demo/` and injects `<script type="module" src="../ng-hook.js">` into `ng/index.html`.
 - **Service worker**: `demo/sw.js` (generated from `core/src/sw.ts`) is served from the site root and answers
   `virtual/...` requests (including old shared `virtual/seg/<b64>` links) by asking the Neuroglancer page that owns the
   volume; scope and URL scheme are unchanged.
-- **Deploy**: `scripts/deploy_pages.sh` publishes the assembled tree to `gh-pages`; CI deploys from `main` only after the
-  Python, JavaScript (including build check, typecheck, lint, unit tests) and end-to-end jobs pass.
+- **Deploy**: CI's `build` job uploads the assembled tree as the `github-pages` artifact; `deploy` publishes it with
+  `actions/deploy-pages` from `main` only after the Python, JavaScript (including build check, typecheck, lint, unit
+  tests) and end-to-end jobs pass (`docs/dev/DEPLOY.md`; the Pages source must be "GitHub Actions").
 
 ## Dev loop
 
