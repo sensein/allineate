@@ -2,7 +2,8 @@
 // ontology service (EBI OLS4) is stubbed with Playwright routing, so the test never depends on the network: one polygon with
 // the class's list label, one with a UBERON term found by searching (CURIE, IRI, ontology and its release recorded), one line
 // with free text. A repeated search is answered from the browser's cache; a picked label is offered again as a recent label;
-// relabeling a shape is one undo step. The export (label schema 1.2.0) shows the CURIEs; a reload in a fresh page with the
+// with the service down the picker says so and keeps free text; a hostile answer (a javascript: IRI, markup in a label) is
+// dropped or shown as text; relabeling a shape is one undo step. The export (label schema 1.2.0) shows the CURIEs; a reload in a fresh page with the
 // ontology service unreachable (export + load, and a shared link) keeps every label intact and makes no ontology request.
 // Env: SITE=<assembled tree> (served locally); SHOT_DIR; PORT
 import { chromium } from 'playwright';
@@ -29,14 +30,20 @@ const OLS_SEARCH = { response: { numFound: 3, docs: [
   { iri: 'https://purl.brain-bican.org/ontology/mbao/MBA_688', ontology_name: 'cl', label: 'Cerebral cortex', obo_id: 'MBA:688' },
   { iri: 'http://purl.obolibrary.org/obo/UBERON_0001950', ontology_name: 'uberon', label: 'neocortex', obo_id: 'UBERON:0001950', is_defining_ontology: true },
 ] } };
+// a hostile answer: a javascript: IRI (dropped) and markup in a label (shown as text)
+const OLS_HOSTILE = { response: { numFound: 2, docs: [
+  { iri: 'javascript:alert(1)', ontology_name: 'uberon', label: 'hostile iri', obo_id: 'UBERON:0009999' },
+  { iri: 'http://purl.obolibrary.org/obo/UBERON_0009998', ontology_name: 'uberon', label: '<img src=x data-hostile=1>hostile label', obo_id: 'UBERON:0009998' },
+] } };
 const OLS_ONT = { uberon: { config: { id: 'uberon', version: null, versionIri: 'http://purl.obolibrary.org/obo/uberon/releases/2026-11-05/uberon.owl' } },
   cl: { config: { id: 'cl', version: null, versionIri: 'http://purl.obolibrary.org/obo/cl/releases/2026-10-30/cl.owl' } } };
 async function stubOls(ctx, ols, { offline = false } = {}) {
   await ctx.route('https://www.ebi.ac.uk/**', (route) => {
     const u = new URL(route.request().url()); ols.push(u.pathname + u.search);
     if (offline) return route.abort('internetdisconnected');
-    const m = /^\/ols4\/api\/ontologies\/([a-z]+)$/.exec(u.pathname);
-    const body = u.pathname === '/ols4/api/search' ? OLS_SEARCH : m && OLS_ONT[m[1]] ? OLS_ONT[m[1]] : null;
+    const m = /^\/ols4\/api\/ontologies\/([a-z]+)$/.exec(u.pathname), q = u.searchParams.get('q') || '';
+    if (u.pathname === '/ols4/api/search' && q === 'unreachable') return route.abort('failed');      // the service down for this search
+    const body = u.pathname === '/ols4/api/search' ? (q === 'hostile' ? OLS_HOSTILE : OLS_SEARCH) : m && OLS_ONT[m[1]] ? OLS_ONT[m[1]] : null;
     if (!body) return route.fulfill({ status: 404, body: 'not stubbed' });
     return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(body) });
   });
@@ -108,6 +115,18 @@ await until(page, () => [...document.querySelectorAll('#trace-label-results butt
 check('a repeated search is answered from the cache (no new request)', ols0.filter((u) => /\/search/.test(u)).length === searches0, JSON.stringify(ols0));
 rows = await shown();
 check('a picked term is offered again as a recent label, first', rows.length > 0 && /^recent/.test(rows[0][0]) && rows[0][2] === 'UBERON:0000956', JSON.stringify(rows.slice(0, 3)));
+// ---------------------------------------------------------------- the service down, and a hostile answer
+await page.fill('#trace-label-q', 'unreachable');
+const down = await until(page, () => /Ontology search unavailable/.test(document.getElementById('trace-label-status').textContent), null, 10000);
+rows = await shown();
+check('the ontology service unreachable: a notice, and free text still offered', down && rows.some((r) => r[0] === 'free text' && r[1] === 'unreachable'), `${await page.textContent('#trace-label-status')} | ${JSON.stringify(rows)}`);
+await page.fill('#trace-label-q', 'hostile');
+await until(page, () => /ontology term/.test(document.getElementById('trace-label-status').textContent) && [...document.querySelectorAll('#trace-label-results button')].some((b) => /UBERON:0009998/.test(b.textContent)), null, 10000);
+rows = await shown();
+const made = await page.$$eval('#trace-label-results img, #trace-label-results [data-hostile]', (x) => x.length);
+check('a hostile answer: the javascript: IRI is dropped, markup in a label is shown as text', !rows.some((r) => r[2] === 'UBERON:0009999') && made === 0
+  && rows.some((r) => r[2] === 'UBERON:0009998' && r[1] === '<img src=x data-hostile=1>hostile label'), JSON.stringify(rows));
+await page.fill('#trace-label-q', '');
 
 // ---------------------------------------------------------------- free text: nothing matches, the fallback
 await page.fill('#trace-label-q', 'odd <b>streak</b>');

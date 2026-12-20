@@ -872,8 +872,8 @@ def _validate_array(d: Any, where: str, dtype: str, shape: list) -> list[str]:
     return e
 
 
-CURIE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,63}:[A-Za-z0-9_.~-]{1,192}$")
-IRI_RE = re.compile(r"^https?://[^\s\"'<>]{1,2040}$")
+CURIE_RE = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,63}:[A-Za-z0-9_.~-]{1,192}")  # use fullmatch: "$" would accept a trailing newline
+IRI_RE = re.compile(r"https?://[^\s\"'<>]{1,2040}")
 
 
 def _validate_label(lab: Any, where: str, rules=(1, 2, 0)) -> list[str]:
@@ -904,9 +904,9 @@ def _validate_label(lab: Any, where: str, rules=(1, 2, 0)) -> list[str]:
         for k in ("text", "list", "term", "ontology", "version", "iri"):
             if isinstance(lab.get(k), str) and len(lab[k]) > (2048 if k == "iri" else 256):
                 e.append(f"{where}.{k}: at most {2048 if k == 'iri' else 256} characters")
-        if isinstance(lab.get("term"), str) and not CURIE_RE.match(lab["term"]):
+        if isinstance(lab.get("term"), str) and not CURIE_RE.fullmatch(lab["term"]):
             e.append(f"{where}.term: a CURIE (PREFIX:LOCAL) required")
-        if isinstance(lab.get("iri"), str) and not IRI_RE.match(lab["iri"]):
+        if isinstance(lab.get("iri"), str) and not IRI_RE.fullmatch(lab["iri"]):
             e.append(f"{where}.iri: an absolute http(s) IRI required")
         if lab.get("source") == "ontology":
             for k in ("iri", "ontology"):

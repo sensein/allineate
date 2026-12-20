@@ -426,7 +426,8 @@ def test_label_records_1_2_rules_and_1_1_documents(ng):
     (good,) = d["annotations"]
     bad = [({**ONTO, "term": "UBERON 0000956"}, "CURIE"), ({**ONTO, "iri": "javascript:alert(1)"}, "http(s) IRI"),
            ({k: v for k, v in ONTO.items() if k != "iri"}, "label.iri"), ({k: v for k, v in ONTO.items() if k != "ontology"}, "label.ontology"),
-           ({**ONTO, "text": "x" * 257}, "at most 256"), ({"source": "text", "text": "x", "term": "no curie"}, "CURIE")]
+           ({**ONTO, "text": "x" * 257}, "at most 256"), ({"source": "text", "text": "x", "term": "no curie"}, "CURIE"),
+           ({**ONTO, "term": ONTO["term"] + "\n"}, "CURIE"), ({**ONTO, "iri": ONTO["iri"] + "\n"}, "http(s) IRI")]   # "$" alone would let a trailing newline through
     for lab, msg in bad:
         e = L.validate({**d, "annotations": [{**good, "label": lab}]})
         assert any(msg in x for x in e), (lab, e)
