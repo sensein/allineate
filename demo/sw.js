@@ -112,6 +112,19 @@ function pickOwner(cands, requesterId) {
 }
 
 // packages/core/src/volumes.ts
+var NESTED_SITE = /^pr-\d+\//;
+function scopedPath(url, scope) {
+  let u, s;
+  try {
+    u = new URL(url);
+    s = new URL(scope);
+  } catch {
+    return null;
+  }
+  if (u.origin !== s.origin || !u.pathname.startsWith(s.pathname)) return null;
+  const rel = u.pathname.slice(s.pathname.length);
+  return NESTED_SITE.test(rel) ? null : rel;
+}
 var VIRTUAL_PATH = /\/virtual\/(slab|seg)\/([^/]+)\/(.*)$/;
 function parseVirtualPath(pathname) {
   const m = pathname.match(VIRTUAL_PATH);
@@ -366,8 +379,9 @@ function createRouter(env2, options = {}) {
 
 // packages/core/src/sw.ts
 var sw = self;
+var own = (url) => scopedPath(url, sw.registration.scope);
 var env = {
-  windows: () => sw.clients.matchAll({ type: "window", includeUncontrolled: true }),
+  windows: async () => (await sw.clients.matchAll({ type: "window", includeUncontrolled: true })).filter((c) => own(c.url) !== null),
   get: (id) => sw.clients.get(id),
   ask: (client, msg, timeoutMs) => new Promise((resolve, reject) => {
     const ch = new MessageChannel();
@@ -381,14 +395,16 @@ var env = {
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   now: () => Date.now()
 };
-var router = createRouter(env);
+var router = createRouter(env, { isHookPage: (url) => own(url)?.startsWith("ng/") ?? false });
 var toResponse = (r) => new Response(r.body, { status: r.status, headers: { "content-type": r.type, ...CACHE_POLICY.headers } });
 sw.addEventListener("install", () => {
   void sw.skipWaiting();
 });
 sw.addEventListener("activate", (e) => e.waitUntil(sw.clients.claim()));
 sw.addEventListener("fetch", (e) => {
-  const req = parseVirtualPath(new URL(e.request.url).pathname);
+  const rel = own(e.request.url);
+  if (rel === null) return;
+  const req = parseVirtualPath("/" + rel);
   if (!req) {
     const picked = headersFor(e.request, sw.registration.scope);
     if (picked)

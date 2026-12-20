@@ -7,7 +7,7 @@
 // the first visit to a page or a hard reload, which bypass it.
 import { headersFor, withHeaders } from './csp.js';
 import { createRouter, type ClientLike, type RouterEnv } from './router.js';
-import { CACHE_POLICY, parseVirtualPath, type VolumeReply } from './volumes.js';
+import { CACHE_POLICY, parseVirtualPath, scopedPath, type VolumeReply } from './volumes.js';
 
 interface FetchEventLike {
   request: Request;
@@ -28,8 +28,10 @@ interface WorkerScope {
 }
 const sw = self as unknown as WorkerScope;
 
+// Only this site's own pages: not other pages of the origin, nor a pull request preview nested under this scope (scopedPath).
+const own = (url: string) => scopedPath(url, sw.registration.scope);
 const env: RouterEnv = {
-  windows: () => sw.clients.matchAll({ type: 'window', includeUncontrolled: true }),
+  windows: async () => (await sw.clients.matchAll({ type: 'window', includeUncontrolled: true })).filter((c) => own(c.url) !== null),
   get: (id) => sw.clients.get(id),
   ask: (client, msg, timeoutMs) =>
     new Promise((resolve, reject) => {
@@ -44,7 +46,7 @@ const env: RouterEnv = {
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   now: () => Date.now(),
 };
-const router = createRouter(env);
+const router = createRouter(env, { isHookPage: (url) => own(url)?.startsWith('ng/') ?? false });
 
 const toResponse = (r: VolumeReply) =>
   new Response(r.body, { status: r.status, headers: { 'content-type': r.type, ...CACHE_POLICY.headers } });
@@ -54,7 +56,9 @@ sw.addEventListener('install', () => {
 });
 sw.addEventListener('activate', (e) => e.waitUntil(sw.clients.claim()));
 sw.addEventListener('fetch', (e) => {
-  const req = parseVirtualPath(new URL(e.request.url).pathname);
+  const rel = own(e.request.url);
+  if (rel === null) return; // another origin, outside the scope, or a nested preview site with its own worker: not ours
+  const req = parseVirtualPath('/' + rel);
   if (!req) {
     const picked = headersFor(e.request, sw.registration.scope); // our documents and worker scripts, else null
     if (picked)

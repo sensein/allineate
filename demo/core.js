@@ -125,6 +125,19 @@ function padRange([a, b], margin = 0.15) {
 
 // packages/core/src/volumes.ts
 var VOLUME_KINDS = ["slab", "seg"];
+var NESTED_SITE = /^pr-\d+\//;
+function scopedPath(url, scope) {
+  let u, s;
+  try {
+    u = new URL(url);
+    s = new URL(scope);
+  } catch {
+    return null;
+  }
+  if (u.origin !== s.origin || !u.pathname.startsWith(s.pathname)) return null;
+  const rel = u.pathname.slice(s.pathname.length);
+  return NESTED_SITE.test(rel) ? null : rel;
+}
 var VIRTUAL_PATH = /\/virtual\/(slab|seg)\/([^/]+)\/(.*)$/;
 function parseVirtualPath(pathname) {
   const m = pathname.match(VIRTUAL_PATH);
@@ -500,7 +513,7 @@ function slabProvider(open) {
   };
 }
 async function registerVolumeWorker(container, swUrl, o) {
-  const controlledAtLoad = !!container.controller;
+  const controlledAtLoad = container.controller?.scriptURL === swUrl;
   try {
     await container.register(swUrl);
     await container.ready;
@@ -1062,6 +1075,7 @@ export {
   replaceLayers,
   replyText,
   restampSegSources,
+  scopedPath,
   segInfo,
   segLayer,
   serialize,

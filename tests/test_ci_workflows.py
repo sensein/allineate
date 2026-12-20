@@ -13,7 +13,12 @@
 - A run on main is never cancelled by a newer push (it may be deploying).
 - The build job installs the locked root workspace before it assembles the site (a fresh runner has none), and checks the
   artifact tar for the onnxruntime-web builds the site loads before e2e and deploy can start (review of #86, #135).
-- Nothing pushes `gh-pages` any more: scripts/deploy_pages.sh is retired (docs/dev/DEPLOY.md)."""
+- Nothing pushes `gh-pages` any more: scripts/deploy_pages.sh is retired (docs/dev/DEPLOY.md).
+- Pull request previews (pr-preview.yml, docs/dev/DEPLOY.md "PR previews"): only CI runs of this repository's own branches
+  deploy, never a fork's; no job that can deploy, comment or start a run checks out or runs pull request code; the
+  deploy job runs no repository code; deployments share one concurrency group and are never cancelled; each job holds
+  only the permissions it needs, and nothing writes to the repository. On main, ci.yml carries the previews into its
+  deployment from a read-only job; a failure there never stops the production deployment."""
 import pathlib
 import re
 
@@ -22,6 +27,7 @@ import yaml
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 WORKFLOWS = sorted((ROOT / ".github/workflows").glob("*.yml"))
 CI = ROOT / ".github/workflows/ci.yml"
+PREVIEW = ROOT / ".github/workflows/pr-preview.yml"
 PAGES_ARTIFACT = "github-pages"   # the default name of upload-pages-artifact, download-artifact here and deploy-pages
 SITE = "${{ runner.temp }}/site"
 # commands that run code from packages (npm install scripts, build tools, Playwright, pip) or build Neuroglancer
@@ -30,6 +36,11 @@ THIRD_PARTY = re.compile(r"\bnpm (ci|install|i|run|exec|test)\b|\bnpx\b|\bnode\b
 
 def _load(path):
     return yaml.safe_load(path.read_text())
+
+
+def _on(wf):
+    """The workflow's triggers (YAML 1.1 reads the key `on` as True)."""
+    return wf.get(True) or wf.get("on") or {}
 
 
 def _jobs(path=CI):
@@ -69,7 +80,7 @@ def _mentions_a_token(job):
 
 def test_workflows_are_found():
     names = {p.name for p in WORKFLOWS}
-    assert {"ci.yml", "live-check.yml"} <= names, names
+    assert {"ci.yml", "live-check.yml", "pr-preview.yml"} <= names, names
 
 
 def test_every_checkout_drops_the_token():
@@ -86,7 +97,8 @@ def test_default_permissions_are_read_only_and_no_job_writes_contents():
     for path in WORKFLOWS:
         wf = _load(path)
         assert wf["permissions"] == {"contents": "read"}, f"{path.name}: default permissions must be contents: read"
-        assert "pull_request_target" not in (wf.get(True) or wf.get("on") or {}), f"{path.name} runs on pull_request_target"
+        if path != PREVIEW:   # pr-preview.yml's closed job is the one exception, checked in test_preview_close_job_*
+            assert "pull_request_target" not in _on(wf), f"{path.name} runs on pull_request_target"
         for job_id, job in wf["jobs"].items():
             perms = _permissions(wf, job)
             assert perms.get("contents", "read") == "read" and "*" not in perms, f"{path.name}:{job_id} asks for {perms}"
@@ -264,3 +276,147 @@ def test_build_job_checks_the_artifact_before_e2e_and_deploy():
         needs = jobs[job_id]["needs"]
         assert "build" in ([needs] if isinstance(needs, str) else needs), job_id
     assert (ROOT / "scripts/check_site_artifact.mjs").exists()
+
+
+# ---- pull request previews (pr-preview.yml; the previews job of ci.yml)
+
+FORK_CHECK = "github.event.workflow_run.head_repository.full_name == github.repository"
+
+
+def _preview():
+    return _load(PREVIEW)
+
+
+def test_preview_triggers():
+    on = _on(_preview())
+    assert on["workflow_run"] == {"workflows": ["CI"], "types": ["completed"]}, on
+    assert on["pull_request_target"] == {"types": ["closed"]}, on
+    assert "schedule" in on and "workflow_dispatch" in on, on
+    assert "pull_request" not in on and "push" not in on, on
+
+
+def test_preview_deploys_only_successful_ci_runs_of_this_repository_from_main():
+    """A CI run of a fork (its head repository is another one) or a failed run never assembles or deploys a preview, and
+    every job that can deploy or comment runs on main only (workflow_run, schedule and Run workflow on main)."""
+    jobs = _preview()["jobs"]
+    cond = " ".join(jobs["assemble"]["if"].split())
+    assert cond.startswith("github.ref == 'refs/heads/main' && "), cond
+    assert FORK_CHECK in cond and "github.event.workflow_run.conclusion == 'success'" in cond, cond
+    assert "github.actor != 'dependabot[bot]'" in cond, cond
+    assert "pull_request_target" not in cond, "a closed pull request only starts a run on main"
+    for job_id in ("deploy", "comment"):
+        assert "github.ref == 'refs/heads/main'" in jobs[job_id]["if"], job_id
+        needs = jobs[job_id]["needs"]
+        assert "assemble" in ([needs] if isinstance(needs, str) else needs), job_id
+    assert jobs["closed"]["if"] == ("github.event_name == 'pull_request_target' && "
+                                    "github.event.pull_request.head.repo.full_name == github.repository")
+
+
+def test_preview_close_job_runs_no_pull_request_code():
+    """pull_request_target runs with the base repository's token: the job only starts this workflow on main."""
+    closed = _preview()["jobs"]["closed"]
+    assert _permissions(_preview(), closed) == {"actions": "write"}
+    assert not [s for s in closed["steps"] if "uses" in s], "no actions, no checkout"
+    assert [str(s["run"]).strip() for s in closed["steps"]] == ["gh workflow run pr-preview.yml --ref main"]
+    assert "github.event.pull_request.head" not in yaml.safe_dump(closed["steps"]), "nothing from the pull request reaches a step"
+
+
+def test_preview_jobs_check_out_main_only_and_never_pull_request_code():
+    # no step names a pull request's head, branch or merge ref (the job conditions may compare repositories)
+    jobs = {f"pr-preview.yml:{j}": job for j, job in _preview()["jobs"].items()} | {"ci.yml:previews": _jobs()["previews"]}
+    for where, job in jobs.items():
+        text = yaml.safe_dump(job.get("steps", []))
+        for ref in ("github.event.pull_request", "github.event.workflow_run", "refs/pull/", "github.head_ref"):
+            assert ref not in text, f"{where}: a step uses {ref}"
+    jobs = _preview()["jobs"]
+    for job_id, job in jobs.items():
+        for step in _steps_using(job, "actions/checkout"):
+            assert step["with"] == {"persist-credentials": False, "ref": "main"}, f"pr-preview.yml:{job_id}: {step['with']}"
+    # no job that holds a write permission runs npm, a build or a package manager
+    for job_id, job in jobs.items():
+        assert not THIRD_PARTY.search(_runs(job)), f"pr-preview.yml:{job_id} runs third-party code"
+
+
+def test_preview_permissions_are_least_privilege_per_job():
+    wf = _preview()
+    perms = {j: _permissions(wf, job) for j, job in wf["jobs"].items()}
+    assert perms == {
+        "closed": {"actions": "write"},
+        "assemble": {"contents": "read", "actions": "read", "pull-requests": "read"},
+        "deploy": {"pages": "write", "id-token": "write"},
+        "comment": {"contents": "read", "pull-requests": "write"},
+    }, perms
+    assert all(p.get("contents", "read") == "read" for p in perms.values()), "nothing writes to the repository"
+
+
+def test_preview_deploy_job_runs_no_repository_code():
+    deploy = _preview()["jobs"]["deploy"]
+    assert deploy["environment"]["name"] == "github-pages"
+    assert [str(s["uses"]).split("@")[0] for s in deploy["steps"]] == ["actions/deploy-pages"]
+    assert not [s for s in deploy["steps"] if "run" in s]
+    assert not _mentions_a_token(deploy)
+    assemble = _preview()["jobs"]["assemble"]
+    uploads = _steps_using(assemble, "actions/upload-pages-artifact")
+    assert len(uploads) == 1 and uploads[0]["with"]["path"] == SITE, uploads
+
+
+def test_preview_deployments_share_one_concurrency_group_and_are_never_cancelled():
+    """Preview runs go one at a time (group pr-previews): each deploys the whole current state, so a pending run replaced by
+    a newer one loses nothing, and a run that will not deploy (failed or fork CI run, closed pull request) never takes the
+    group. Both Pages deployers' deploy jobs share the group pages, so they never deploy at the same moment; as each
+    workflow runs one at a time (pr-previews; ci-refs/heads/main on main), pages holds at most one deploy job of each and
+    never has a pending job replaced."""
+    for job in (_preview()["jobs"]["deploy"], _jobs()["deploy"]):
+        assert job["concurrency"] == {"group": "pages", "cancel-in-progress": False}, job.get("concurrency")
+    assert [j for j, job in _preview()["jobs"].items() if "concurrency" in job] == ["deploy"]
+    assert [j for j, job in _jobs().items() if "concurrency" in job] == ["deploy"]
+    conc = _preview()["concurrency"]
+    assert conc["cancel-in-progress"] is False, conc
+    group = " ".join(conc["group"].split())
+    assert "&& 'pr-previews' ||" in group and "format('pr-preview-{0}', github.run_id)" in group, group
+    assert FORK_CHECK in group and "github.event.workflow_run.conclusion == 'success'" in group, group
+    assert "pull_request_target" not in group, group
+
+
+def test_ci_carries_the_previews_into_main_deployments_without_a_token_in_build():
+    jobs = _jobs()
+    prev = jobs["previews"]
+    assert _permissions(_load(CI), prev) == {"contents": "read", "actions": "read", "pull-requests": "read"}
+    assert "if" not in prev, "the job always runs: a skipped job would skip build, e2e and deploy after it"
+    main_only = "github.ref == 'refs/heads/main' && github.event_name != 'pull_request'"
+    collect = [s for s in prev["steps"] if s.get("id") == "collect"]
+    assert len(collect) == 1 and collect[0]["if"] == main_only and collect[0]["continue-on-error"] is True, collect
+    assert all(s.get("if") in (main_only, "steps.collect.outcome == 'success'") for s in prev["steps"]), prev["steps"]
+    # no previews (none open, or none with a site) must not fail anything: the folder always holds the manifest, and the
+    # upload neither errors on an empty folder nor fails the job
+    upload = _steps_using(prev, "actions/upload-artifact")
+    assert len(upload) == 1 and upload[0]["id"] == "upload" and upload[0]["continue-on-error"] is True, upload
+    assert upload[0]["with"]["if-no-files-found"] == "ignore", upload[0]["with"]
+    assert prev["outputs"]["ok"] == "${{ steps.upload.outcome == 'success' }}"
+    assert not THIRD_PARTY.search(_runs(prev)), "our script only: no npm, no build"
+    build = jobs["build"]
+    assert build["needs"] == "previews" and build["if"] == "${{ !cancelled() && needs.previews.result != 'cancelled' }}", build.get("if")
+    # a failed previews job, upstream of build, must not skip e2e or deploy: their conditions name the jobs they need
+    assert jobs["e2e"]["if"] == "${{ !cancelled() && needs.build.result == 'success' }}", jobs["e2e"].get("if")
+    deploy_if = " ".join(jobs["deploy"]["if"].split())
+    assert "!cancelled()" in deploy_if and "always()" not in deploy_if, deploy_if
+    for need in jobs["deploy"]["needs"]:
+        assert f"needs.{need}.result == 'success'" in deploy_if, need
+    steps = build["steps"]
+    dl = _steps_using(build, "actions/download-artifact")
+    assert len(dl) == 1 and dl[0]["if"] == "needs.previews.outputs.ok == 'true'" and dl[0]["with"]["name"] == "pr-previews"
+    assert dl[0]["continue-on-error"] is True, "a missing previews artifact leaves out the previews, never the site"
+    i = steps.index(dl[0])
+    assert _step_index(steps, r"assemble_pages\.sh") < i < steps.index(_steps_using(build, "actions/upload-pages-artifact")[0])
+    assert not _mentions_a_token(build), "same-run artifacts need no token"
+
+
+def test_site_artifacts_outlive_the_previews_that_use_them():
+    """pr-preview.yml deploys each open pull request's latest site and main's latest site from CI's artifacts."""
+    upload = _steps_using(_jobs()["build"], "actions/upload-pages-artifact")[0]
+    assert upload["with"]["retention-days"] == 90, upload
+
+
+def test_deploy_doc_explains_the_previews():
+    doc = (ROOT / "docs/dev/DEPLOY.md").read_text()
+    assert "## PR previews" in doc and "pr-<n>/" in doc and "#68" in doc
