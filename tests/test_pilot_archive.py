@@ -21,20 +21,27 @@ NOT_FILES = {
     "packages/vesselboost/src/pipeline.js",          # planned port named in demo/nd/nd-seg.js
     "demo/channels-ui.js",                           # in PR #52 (issue #18), cited by docs/design/UI-MODES.md
     "packages/app/src/modes.ts",                     # step 1 of docs/design/UI-MODES.md
+    "scripts/deploy_pages.sh",                       # the retired branch deploy (#72), named by REVIEW, DEPLOY and its absence test
+    "docs/dev/bench/runtime_hw.json",                # written by scripts/run_bench_runtime.sh
+    "docs/dev/bench/runtime_swiftshader.json",       # written by scripts/run_bench_runtime.sh
+    "packages/runtime/src/backends/ort.ts",          # in PR #58 (issue #15), named by scripts/check_site_artifact.mjs
 }
 # example and fixture paths, each exempt only in the one test file that makes it up; any other file naming it is checked
 FIXTURES = {
     "tests/test_e2e_coverage.py": {"demo/test/extra_test.mjs"},  # a test written into a temporary copy of the repo
     "tests/test_evaluate_units.py": {"docs/x.md"},               # an example path for rel_path()
     "tests/test_unet.py": {"train/configs/u.yaml"},              # a command line in a made-up run record
+    "demo/test/watchdog_test.mjs": {"demo/test/hang_test.mjs", "demo/test/quick_test.mjs", "demo/test/hang.mjs",
+                                    "scripts/hang_test.mjs"},    # child scripts written into a temporary directory
+    "packages/runtime/test/remote-code.test.ts": {"demo/a.js"},  # an example module path for the remote-code check
 }
 
 
 def external(ref):
     """A path in another repository. Our root src/ holds only the Python package, and TypeScript lives in packages/<name>/src/,
-    so a root-relative src/...ts names Neuroglancer's source tree (cited in reviews and designs) or a package-relative file
+    so a root-relative src/...ts or src/...js names Neuroglancer's source tree (cited in reviews and designs) or a package-relative file
     (packages/<name>/src/index.ts written as src/index.ts). test_the_exemptions_stay_narrow keeps this rule sound."""
-    return ref.startswith("src/") and ref.endswith(".ts")
+    return ref.startswith("src/") and ref.endswith((".ts", ".js"))
 FABLE = ("fable_blobs", "fable_vessels", "fable_exposure", "fable_blobs_v2", "fable_vessels_v2", "fable_tissue",
          "fable_cortex_wm", "fable_layers")
 
@@ -71,6 +78,7 @@ def test_the_exemptions_stay_narrow():
             assert ref in named, f"{rel} no longer names {ref}: drop it from FIXTURES"
             assert not (ROOT / ref).exists(), f"{ref} is a real file now: drop it from FIXTURES"
     assert not list((ROOT / "src").rglob("*.ts")), "TypeScript under src/: external() can no longer tell Neuroglancer paths apart"
+    assert not list((ROOT / "src").rglob("*.js")), "JavaScript under src/: external() can no longer tell Neuroglancer paths apart"
     assert external("src/ui/voxel_editing.ts") and not external("src/hwseg/labels.py")
     assert not external("packages/core/src/viewer.ts") and not external("scripts/src/x.ts")
 
