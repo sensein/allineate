@@ -259,6 +259,54 @@ stacks `det2d` with `hwseg.synth.link` scores best in Python at plane spacings o
 its planes differently (3-D watershed, unevaluated), so there `synth-det3d` is the evaluated choice. On real data, read the output as detections (where nuclei are), not as
 masks (see the public-data check).
 
+## Round 3: display-like augmentation and paired views (issue #181)
+
+### What changed
+
+- **Display-like augmentation** (shared default for every trained model; `train/README.md`): percentile windows with
+  partial saturation, CLAHE-like local contrast, random monotone curves, and the viewer's shader with the per-stain,
+  per-level window and gamma ranges of `docs/models/contrast_ranges.json` (#180). Those ranges are measured at
+  levels 3-6 only; the detectors work at levels 0-2, where the level-3 ranges are used (an extrapolation).
+- **Paired renders** (`pair.*`, `configs/det*_pair.yaml`): `generator.generate_pair` renders each scene twice on one
+  geometry (tissue edge, vessels, nuclei, case recipe) with independent texture, per-nucleus brightness, vessel
+  contrast, PSF, bias, noise, camera offset, tissue level and contrast prior (another stain's priors with probability
+  0.25: synthetic cross-stain pairs), then independent intensity and display augmentation (flips shared). Both
+  renders get the supervised loss, each with its own faint nuclei as don't-care, plus a prediction-consistency term
+  (squared difference of foreground and distance probabilities on voxels both renders weigh; weight 1, ramped in over
+  500 steps). The first render is exactly `generate(seed)`, so the generator's published seeds are unchanged.
+  Pair runs use 8 scenes x 2 renders per step: the same 16 volumes per step (equal compute) as the unpaired runs.
+- **Optional terms** (flags, det3d ablations only): `pair.feature_weight` (cosine distance of the last decoder
+  block's features, 0.1) and `real.enabled` (two display transforms of one train-split 000108 bank view, agreement
+  loss weight 0.5, 4 views per step). Real cross-stain pairs are not built: 000108's stains are different sections,
+  not voxel-aligned.
+
+### Protocol (declared before scoring)
+
+Runs: `v3a` = display set only (`det3d.yaml`, `det2d.yaml`), `v3b` = display set + paired consistency
+(`det3d_pair.yaml`, `det2d_pair.yaml`); same seed (157), steps (6000) and model as v2; the final checkpoint (no
+checkpoint selection); decoding thresholds chosen on synthetic validation volumes per model (`evaluate.choose_params`,
+objective as before).
+
+- **Truth, synthetic**: the 420 held-out volumes of round 2 (seeds disjoint from training) and, new, 210 volumes of
+  **held-out geometry** (`evaluate --geometry heldout`: nuclei 1.6-2.2x the prior diameter, 3-5x the density, axis
+  ratios 0.55-1.45 and shape noise 0.35-0.55, all outside the training ranges, on seeds of their own).
+- **Truth, public**: CellSeg3D mesoSPIM, centroid F1 and F1 at IoU 0.5 (`hwseg.synth.public`, zero-shot row).
+- **Per stain**: YO, LEC, NN cells of the synthetic sets (14 volumes per stain and case: indicative, under 30).
+- **Robustness curves** (`hwseg.synth.robust`): 23 display settings (6 windows, 8 gammas 0.3-3, 5 top and 3 bottom
+  saturation levels) applied to the log data before the browser's input normalization. Accuracy where truth exists
+  (36 synthetic volumes per case: `vol3d` and `plane2d`, 12 per stain), consistency otherwise (held-out 000108 bank
+  views with in-plane voxels <= 5.25 um, YO / NN / LEC: Dice and instance F1 against the same model on the
+  unchanged view).
+- **Choice between v3a and v3b** on validation seeds only (`robust --seeds val`): the higher mean F1 over display
+  settings, averaged over the four (case, method) rows; within 0.01, the simpler v3a.
+- **Publication rule** for the chosen candidate, on the report seeds: (1) *no worse on truth*: synthetic held-out
+  F1 at IoU 0.5 at least v2's minus 0.02 for `det3d` on `vol3d` (3-D) and `det2d` on `plane2d`, and CellSeg3D
+  zero-shot centroid F1 at least v2's minus 0.02 for `det3d` and `det2d_link`; (2) *more robust*: higher mean F1 over
+  the display settings than v2 for `det3d` on `vol3d` and `det2d` on `plane2d`, and higher mean bank consistency
+  (Dice) than v2 for both detectors. Otherwise v2 stays the published version.
+
+<!-- ROUND3-RESULTS -->
+
 ## Limits
 
 - **Synthetic accuracy is not 000108 accuracy.** The generator is a guess at the data, calibrated by a weak rule;
