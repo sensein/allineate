@@ -191,11 +191,11 @@
     }
   },
   "registry": {
-    "cases": 421,
+    "cases": 445,
     "digests": {
-      "check": "68f4a9810c4527f2a407786b1d0734bcb8050c5de4041a19d7e16da88fab7ca4",
+      "check": "0fc1d03a26a5eca0448b0781cee17be1461ed869ce25c8d7e82d31c008cd8088",
       "menu": "0b6f78e050393dcec17baf5476ec5d915610db4d7231ffc82069c0627cd60bf9",
-      "menuExperimental": "5c9714791ea37ee0c5e7f1cd6497c17ebbda43ea03649674dc20ead74b661224"
+      "menuExperimental": "57ce1ac5b2ecc773f454d5c0b1195beed61514d589d03dc759ebbe1b75eb976b"
     }
   }
 }

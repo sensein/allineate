@@ -581,6 +581,188 @@
    }
   },
   {
+   "id": "synth_det3d",
+   "label": "Nuclei: synthetic-data 3-D detector (ONNX; experimental)",
+   "task": "cells",
+   "backend": "onnx",
+   "role": "menu",
+   "files": [
+    {
+     "url": "https://huggingface.co/sensein/allineate/resolve/af4b45b9c32757cbfa90dbdc06e4b56a7542bcdb/synth-detect-v2/synth-det3d.onnx",
+     "precision": "fp32",
+     "bytes": 5492583,
+     "sha256": "4474835c551ecd92f2f5e34c4000d4956da730e8f5f66e45407f42e3e36d3d00"
+    },
+    {
+     "url": "https://huggingface.co/sensein/allineate/resolve/af4b45b9c32757cbfa90dbdc06e4b56a7542bcdb/synth-detect-v2/synth-det3d.fp16.onnx",
+     "precision": "fp16",
+     "bytes": 2768731,
+     "sha256": "5fcedfe420f8baafca860e07fe435a664f9c0df234b34a6d07d28448c714452d"
+    }
+   ],
+   "input": {
+    "stains": [
+     "YO",
+     "NN"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     0.34,
+     5.25
+    ],
+    "normalization": "(log(I+1) - p01) / max(p99 - p01, 0.5), with p01 / p99 of the voxels with data in the job's own box and slab (onnx.norm 'view'; hwseg.train.augment.normalize, which training applied to each 16 x 128 x 128 synthetic view)"
+   },
+   "outputs": {
+    "type": "instance",
+    "classes": [
+     "nucleus"
+    ]
+   },
+   "licence": "CC-BY-4.0 (weights; trained on synthetic data, priors from DANDI:000108, CC-BY-4.0)",
+   "training_data": "synthetic volumes only (hwseg.synth.generator, issue #157): AnyStar-style star-convex nuclei on DANDI:000108 voxel grids with a light-sheet forward model; size, density and contrast priors measured per voxel grid on the snapshot bank v1 train split (CC-BY-4.0) through the interim nuclei rule; nuclei under a contrast-to-noise floor are don't-care; no real image or label trained on",
+   "author": "hwseg synthetic-data detector (issue #157, run synth-detect-v2 det3d: 3-D U-Net nuclei head, 1.37 M parameters, 6000 steps, trained from commit 2e9fd9f and exported with python -m hwseg.synth.export; weights on Hugging Face, sensein/allineate)",
+   "status": "experimental",
+   "status_reason": "synthetic-data detector: finds nuclei on public labeled data but its masks are small; no gate run, no human labels of 000108",
+   "limits": [
+    "synthetic-data detector: accuracy was measured on synthetic held-out volumes (known truth; instance F1 0.73 on whole volumes for synth_det3d) and on one public labeled light-sheet set (CellSeg3D mesoSPIM, mouse: centroid-matched F1 0.82-0.86, but F1 at IoU 0.5 under 0.07 because the predicted objects are 4-5 x smaller than the labels); read the output as detections, not masks",
+    "full card of the networks, with the training data, evaluation and citations: docs/models/cards/synth_detect.md (design note docs/models/SYNTH-DETECT.md, issue #157)",
+    "no human annotation of DANDI 000108 nuclei exists: on 000108 only consistency with the rule-made labels was measured (instance F1 0.29, the same as the pseudo-label baseline), not accuracy",
+    "valid for nuclear / somatic stains (YO, NN) at in-plane voxels of 5.25 um or less (as trained): elsewhere the output is untrained",
+    "instances are decoded per tile core (an object crossing a core boundary gets two ids)",
+    "input percentiles come from the job's box and slab, usually larger than the 16 x 128 x 128 views of training, so results depend on what the box holds",
+    "weights: Hugging Face sensein/allineate, folder synth-detect-v2, pinned to commit af4b45b9, fetched at run time and checked against the size and sha256 above",
+    "no acceptance gate has been run (coverage, empty views, intensity, levels, time)"
+   ],
+   "zoom_um_per_px": [
+    0.5,
+    1.5
+   ],
+   "menu": {
+    "note": "experimental, trained on synthetic data only (issue #157): 3-D U-Net nuclei detector run with ONNX Runtime Web; foreground and distance decoded into instances (seeded watershed); detections, not masks; valid only for YO / NN at <= 5.25 um in-plane voxels",
+    "hook_label": "nuclei (synthetic 3-D, ONNX)"
+   },
+   "card": "docs/models/cards/synth_det3d.md",
+   "onnx": {
+    "about": "synthetic-data detector of issue #157: input x (1, 1, z, y, x), outputs nuclei_prob and nuclei_dist (1, 1, z, y, x)",
+    "input": "x",
+    "outputs": [
+     "nuclei_prob",
+     "nuclei_dist"
+    ],
+    "multiple": [
+     4,
+     8,
+     8
+    ],
+    "decode": {
+     "kind": "instances",
+     "prob": 0,
+     "dist": 1,
+     "fg_thr": 0.6,
+     "seed_thr": 0.4,
+     "min_volume_um3": 50
+    },
+    "tile": {
+     "core": 96,
+     "halo": 16
+    },
+    "z_context": 4,
+    "norm": "view",
+    "px_per_voxel": 1
+   }
+  },
+  {
+   "id": "synth_det2d",
+   "label": "Nuclei: synthetic-data 2-D detector (ONNX; experimental, single planes)",
+   "task": "cells",
+   "backend": "onnx",
+   "role": "menu",
+   "files": [
+    {
+     "url": "https://huggingface.co/sensein/allineate/resolve/af4b45b9c32757cbfa90dbdc06e4b56a7542bcdb/synth-detect-v2/synth-det2d.onnx",
+     "precision": "fp32",
+     "bytes": 1947699,
+     "sha256": "0b32592617d51f336038da750097880a08da02114d0ee29d772b8bd2ead53968"
+    },
+    {
+     "url": "https://huggingface.co/sensein/allineate/resolve/af4b45b9c32757cbfa90dbdc06e4b56a7542bcdb/synth-detect-v2/synth-det2d.fp16.onnx",
+     "precision": "fp16",
+     "bytes": 995887,
+     "sha256": "4cc0603b9d30e7a1c335340a15c420f8fab49f810e0bd97f5bb065b2e4507d69"
+    }
+   ],
+   "input": {
+    "stains": [
+     "YO",
+     "NN"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     0.34,
+     5.25
+    ],
+    "normalization": "(log(I+1) - p01) / max(p99 - p01, 0.5), with p01 / p99 of the voxels with data in the job's own box and slab (onnx.norm 'view'; hwseg.train.augment.normalize, which training applied to each 16 x 128 x 128 synthetic view)"
+   },
+   "outputs": {
+    "type": "instance",
+    "classes": [
+     "nucleus"
+    ]
+   },
+   "licence": "CC-BY-4.0 (weights; trained on synthetic data, priors from DANDI:000108, CC-BY-4.0)",
+   "training_data": "synthetic volumes only (hwseg.synth.generator, issue #157): AnyStar-style star-convex nuclei on DANDI:000108 voxel grids with a light-sheet forward model; size, density and contrast priors measured per voxel grid on the snapshot bank v1 train split (CC-BY-4.0) through the interim nuclei rule; nuclei under a contrast-to-noise floor are don't-care; no real image or label trained on",
+   "author": "hwseg synthetic-data detector (issue #157, run synth-detect-v2 det2d: U-Net with in-plane kernels, each plane on its own, 0.48 M parameters, 6000 steps, trained from commit 2e9fd9f and exported with python -m hwseg.synth.export; weights on Hugging Face, sensein/allineate)",
+   "status": "experimental",
+   "status_reason": "synthetic-data detector for single planes and sparse stacks: finds nuclei on public labeled data but its masks are small; no gate run, no human labels of 000108",
+   "limits": [
+    "synthetic-data detector: accuracy was measured on synthetic held-out volumes (known truth; instance F1 0.57 on single planes for synth_det2d) and on one public labeled light-sheet set (CellSeg3D mesoSPIM, mouse: centroid-matched F1 0.82-0.86, but F1 at IoU 0.5 under 0.07 because the predicted objects are 4-5 x smaller than the labels); read the output as detections, not masks",
+    "full card of the networks, with the training data, evaluation and citations: docs/models/cards/synth_detect.md (design note docs/models/SYNTH-DETECT.md, issue #157)",
+    "no human annotation of DANDI 000108 nuclei exists: on 000108 only consistency with the rule-made labels was measured (instance F1 0.29, the same as the pseudo-label baseline), not accuracy",
+    "valid for nuclear / somatic stains (YO, NN) at in-plane voxels of 5.25 um or less (as trained): elsewhere the output is untrained",
+    "each plane is predicted on its own; the runtime joins planes with its 3-D seeded watershed, not the IoU linking of hwseg.synth.link that was evaluated, and instances are decoded per tile core",
+    "input percentiles come from the job's box and slab, usually larger than the 16 x 128 x 128 views of training, so results depend on what the box holds",
+    "weights: Hugging Face sensein/allineate, folder synth-detect-v2, pinned to commit af4b45b9, fetched at run time and checked against the size and sha256 above",
+    "no acceptance gate has been run (coverage, empty views, intensity, levels, time)"
+   ],
+   "zoom_um_per_px": [
+    0.5,
+    1.5
+   ],
+   "menu": {
+    "note": "experimental, trained on synthetic data only (issue #157): 2-D U-Net nuclei detector (each plane on its own) run with ONNX Runtime Web; best on a single plane or widely spaced planes; detections, not masks; valid only for YO / NN at <= 5.25 um in-plane voxels",
+    "hook_label": "nuclei (synthetic 2-D, ONNX)"
+   },
+   "card": "docs/models/cards/synth_det2d.md",
+   "onnx": {
+    "about": "synthetic-data 2-D detector of issue #157 (in-plane kernels): input x (1, 1, z, y, x) with any z, outputs nuclei_prob and nuclei_dist (1, 1, z, y, x), each plane computed on its own",
+    "input": "x",
+    "outputs": [
+     "nuclei_prob",
+     "nuclei_dist"
+    ],
+    "multiple": [
+     1,
+     8,
+     8
+    ],
+    "decode": {
+     "kind": "instances",
+     "prob": 0,
+     "dist": 1,
+     "fg_thr": 0.6,
+     "seed_thr": 0.7,
+     "min_volume_um3": 50
+    },
+    "tile": {
+     "core": 96,
+     "halo": 16
+    },
+    "z_context": 0,
+    "norm": "view",
+    "px_per_voxel": 1
+   }
+  },
+  {
    "id": "nd_cellpose",
    "label": "Reference: Cellpose 3 nuclei (Neurodesk)",
    "task": "cells",
