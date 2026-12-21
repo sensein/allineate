@@ -405,6 +405,16 @@ def build_context(l_coarse, sp_coarse, org_coarse, stain, slab, fine_level=ZL.FI
     ``zoomlabels.coarse_labels`` and ``zoomlabels.fine_context``. Returns (ctx, det, record)."""
     t0 = time.time()
     sp = np.asarray(sp_coarse, np.float64)
+    if stain not in ZL.CELL_STAINS:
+        # a vasculature stain (LEC): no blobs (they would be vessels, not cells), coarse tissue labels only
+        coarse = ZL.coarse_labels(l_coarse, sp, stain, {}, seam_rows=seam_rows)
+        ctx = dict(coarse=coarse, coarse_spacing=sp, coarse_origin=np.asarray(org_coarse, np.float64), fine=None,
+                   fine_spacing=sp, fine_origin=np.asarray(org_coarse, np.float64), cmaps={}, fine_l=None)
+        det = {k: np.zeros(0) for k in ("z", "y", "x", "diameter_um", "response")}
+        det["record"] = dict(skipped=f"{stain} is not a cell stain")
+        rec = dict(skipped=det["record"]["skipped"], seconds=dict(coarse=round(time.time() - t0, 1)))
+        log(f"context: {stain} is not a cell stain; tissue labels only ({rec['seconds']['coarse']} s)")
+        return ctx, det, rec
     Lf = slab.levels[fine_level]
     box, org_f = _box_at(org_coarse, np.shape(l_coarse), sp, Lf)
     f, planes = read_planes(slab, fine_level, box, step=step)
@@ -516,13 +526,14 @@ def run_group(view_id, man, bank, assets, out, coarse_level=5, stain=None, figur
                         blobs_um=np.stack([ctx["fine_origin"][a] + (np.asarray(det[k]) + 0.5) * ctx["fine_spacing"][a]
                                            for a, k in enumerate("zyx")] + [np.asarray(det["diameter_um"])], 1)
                         .astype(np.float32))
-    fr = dict(fi["record"])
+    fr = dict(fi["record"]) if fi is not None else dict(K=0, reason=co["naming"].get("reason"))
     fr.pop("profile", None)
     rec = dict(issue=209, kind="labels (no truth on real data; consistency only)", stack=name, view_id=view_id,
                stain=st, native_stain=native, split=r5["split"], donor=r5["donor"], tissue_tag=r5["tissue"],
                level=coarse_level, spacing_um=sp.tolist(), origin_um=org.tolist(),
                call=co["call"], naming=co["naming"], intensity_check=co["intensity_check"],
-               density=co["density_record"], context=crec, depth=fr, profile=fi["record"].get("profile"),
+               density=co["density_record"], context=crec, depth=fr,
+               profile=fi["record"].get("profile") if fi is not None else None,
                views=views, seams=seams,
                provenance=ZL.provenance(ZL.params_record(), dict(
                    dandiset="000108", bank_version=r5.get("bank_version"), view_ids=[r["view_id"] for r in
@@ -534,7 +545,7 @@ def run_group(view_id, man, bank, assets, out, coarse_level=5, stain=None, figur
         json.dump(rec, fh, indent=1, default=_json)
     os.replace(jp + ".tmp", jp)
     log(f"{name}: {st} call {co['call']} (density effect {co['naming'].get('effect')}), intensity check "
-        f"{co['intensity_check']}, K {fi['record'].get('K')}")
+        f"{co['intensity_check']}, K {fr.get('K')}")
     return rec
 
 
@@ -560,6 +571,10 @@ def group_figure(ctx, l5, rec, path, plane=None):
         ax.contour(co["phi_in"][pl], [0], colors="c", linewidths=0.5, linestyles="dashed")
     ax.set_title(f"{rec['stack']} {rec['stain']} L5: WM {'named' if co['call'] else 'not named'}", fontsize=7)
     for a, k in ((axs[0, 1], "large_density"), (axs[0, 2], "cell_density")):
+        if k not in cm:                                     # a vasculature stain: no cell density
+            a.set_axis_off()
+            a.set_title(f"{k}: none ({rec['stain']} is not a cell stain)", fontsize=7)
+            continue
         a.imshow(np.log1p(np.asarray(cm[k][pl], np.float64)), aspect=asp, interpolation="nearest")
         a.set_title(f"{k} (log per mm^2)", fontsize=7)
     axs[0, 3].imshow(co["labels"][pl], cmap=cm4, vmin=0, vmax=3, aspect=asp, interpolation="nearest")
@@ -769,12 +784,13 @@ def myelin_figure(v, sp, co, refs, calls, spec, path):
     return path
 
 
-def select_stacks(man, per_stain_train=2, stains=("YO", "NN", "LEC"), tissues=("cortex", "white_matter", "sulci")):
+def select_stacks(man, per_stain_train=2, stains=("YO", "NN", "LEC"),
+                  tissues=("cortex", "white_matter", "sulci")):
     """The bank stacks labelled for stage 1 (deterministic): the #202 views of slab 156 (YO cortex and sulci, NN and
     LEC white matter), each stain's held-out-subject cortex and white-matter stacks and held-out-slab cortex stack,
     and ``per_stain_train`` train cortex stacks from other acquisitions (the first by a hash of the view id).
     Returns a list of (level-5 view id, stain); cross-stain runs (NN at a YO box of the same acquisition) are
-    added for the slab 156 YO stacks."""
+    added for the slab 156 YO stacks. LEC (a vasculature stain) stacks get tissue labels only (``CELL_STAINS``)."""
     import hashlib
     out = [("0032-cortex-0-L5", "YO"), ("0032-sulci-0-L5", "YO"), ("0031-white_matter-0-L5", "NN"),
            ("0030-white_matter-0-L5", "LEC")]

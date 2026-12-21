@@ -28,6 +28,7 @@ at levels 1 and 2 (no labels scored); **U** = unit tests.
 
 | 14 | white-matter candidate grown from the lowest phase into connected deep tissue below the midpoint of its median and the rest's | on 0031 the lowest of the four phases held only part of the low-density region (the second-lowest phase, median log large density 2.6 against 1.2 and 4.1-4.6, was left as gray matter) | E (0031), T: coarse BA seed 3 0.75 -> 0.78, seed 0 0.968 -> 0.963; depth bands seed 0 0.97 -> 0.84 (K 4 for 3) |
 | 15 | tried: profile restricted to > 50 um from the white-matter surface (the density smoothing); **reverted** | it fixed seed 0 (K 3, 0.97) but broke seed 1, whose deepest band is 10% of the thickness (0.89 -> 0.46) | T |
+| 16 | density channel, gray / white and depth bands from the cell / nuclear stains YO and NN only (`CELL_STAINS`); LEC gets tissue labels only; the #202 LEC intensity rule is kept but documented as resting on lower vessel density (comments in `regions.py` and `demo/py/levelsets_lite.py`, no rule change) | correction from the PI: LEC (lectin) is a vasculature stain, so its puncta are vessels, not cells; the 7 LEC stacks were re-run | domain knowledge (not a data-driven change); no phantom or YO / NN number changed |
 
 Tuning-set state after #15 (T, the settings used for every held-out run): coarse balanced accuracy 0.96 / 0.97 /
 0.97 / 0.78 (seeds 0-3; #202 default 0.96 / 0.66 / 0.97 / 0.59); depth bands 0.84 / 0.89 / 0.86 / 0.26 with K

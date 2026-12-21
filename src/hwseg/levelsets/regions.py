@@ -200,16 +200,18 @@ def geodesic(phi, g, spacing, mu=1.0, c=0.0, iters=100, dt=0.4, reinit_every=10,
 
 # --------------------------------------------------------------------------------------------- pial / white matter
 
-WM_DIMMER_STAINS = ("YO", "NN", "LEC")     # white matter dimmer than gray matter (nuclear, neuronal, lectin)
+# white matter dimmer than gray matter: YO and NN are cell / nuclear stains (fewer cells in white matter); LEC
+# (lectin) is a vasculature stain, kept here on the premise that white matter has fewer vessels (not validated)
+WM_DIMMER_STAINS = ("YO", "NN", "LEC")
 WM_BRIGHTER_STAINS = ("MBP", "SMI312", "SMI")
 
 
 def name_classes(z, inner, outer, coherence=None, stain="YO", min_effect=0.5):
     """Whether the inner phase of the in-tissue level set can be called white matter, by a declared stain rule:
-    for nuclear / neuronal / lectin stains the inner phase must be dimmer than the outer one in normalized
-    intensity by at least ``min_effect`` (pooled robust standard deviations), for myelin / axon stains brighter.
-    Coherence (oriented texture) is recorded as a second cue but does not decide. A stain in neither list has no rule
-    and names nothing. Returns (call, record): call is
+    for cell / nuclear stains (YO, NN) and the vasculature stain LEC the inner phase must be dimmer than the outer
+    one in normalized intensity by at least ``min_effect`` (pooled robust standard deviations), for myelin / axon
+    stains brighter. Coherence (oriented texture) is recorded as a second cue but does not decide. A stain in
+    neither list has no rule and names nothing. Returns (call, record): call is
     "white_matter" or None (two in-tissue classes that the rule does not name: both reported as tissue)."""
     if stain not in WM_DIMMER_STAINS + WM_BRIGHTER_STAINS:     # no declared rule: name nothing (#208 review)
         return None, dict(reason=f"no naming rule for stain {stain}", stain=stain, effect=None)

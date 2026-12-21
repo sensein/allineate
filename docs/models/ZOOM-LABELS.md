@@ -40,11 +40,13 @@ stacks is consistency.
   plane-bootstrap 95% intervals), better than the #202 default (0.049, -0.082). On mEhm ADO6R8 it disagrees (MCC
   -0.266 with MBP, -0.045 with SMI); the #202 default names nothing there. The two references agree with each other
   only moderately (MCC 0.375 and 0.126), so neither sample settles accuracy.
-- **Bank stacks (no truth).** White matter is named in **21 of 21** labelled stacks, including all 12 tagged
-  "cortex". Because the candidate is the lowest of four phases, the density test is biased toward naming, and there
-  is no phantom without white matter to measure its false-positive rate. The intensity sign agrees with the density
-  call in 7 of 21. Labelled at the same boxes, YO, NN and LEC agree on gray / white at level 5 with MCC 0.49-0.73
-  (consistency, same pipeline). The A/B call (one annotator) passes in all three views.
+- **Bank stacks (no truth).** The cell-density channel is made from the cell / nuclear stains YO and NN only.
+  LEC (lectin) marks vessels, so its puncta are not cells: the 7 LEC stacks get tissue / background labels only, with
+  gray / white and depth bands marked unavailable. White matter is named in **14 of 14** YO / NN stacks, including
+  all 9 tagged "cortex". Because the candidate is the lowest of four phases, the density test is biased toward
+  naming, and there is no phantom without white matter to measure its false-positive rate. The intensity sign agrees
+  with the density call in 6 of 14. YO and NN labelled at the same boxes agree on gray / white at level 5 with MCC
+  0.73 and 0.52 (consistency, same pipeline). The A/B call (one annotator) passes in all three views.
 - **Trainability.** Tissue / background labels and the masks are ready. The gray / white labels are accurate on
   phantoms but not validated on real tissue, and on one of two myelin samples they disagree with the reference; the
   depth bands are no better than equal-thickness bands. Recommended use: train the tissue head on these labels; keep
@@ -54,7 +56,12 @@ stacks is consistency.
 
 ## Design
 
-### 1. Cell-density channel (`density.py`)
+### 1. Cell-density channel (`density.py`; YO and NN only)
+
+Only the cell / nuclear stains YO and NN (`zoomlabels.CELL_STAINS`) get a density channel. LEC (lectin) is a
+vasculature stain: its bright puncta are vessels, so it gets the #202 tissue level set and tissue / background labels
+only, and gray / white and depth bands are unavailable for LEC views. A vessel-density cue for LEC (fewer vessels in
+white matter) is not built or validated here.
 
 Bright blobs are found plane by plane with a scale-normalized Laplacian of Gaussian at diameters 8, 12, 17 and
 24 um (threshold: median + 3 robust SD of each scale's response over the tissue interior; a blob is a 3 x 3 x 3
@@ -212,39 +219,41 @@ patches that MBP calls cortex.
 
 21 stacks (`zoomlabels_eval.select_stacks`): the four #202 stacks of slab 156, each stain's held-out-subject
 cortex and white-matter stacks and held-out-slab cortex stack, two train cortex stacks per stain from other
-acquisitions, and NN / LEC labelled at the YO boxes of slab 156. Each stack is labelled at levels 0-6 (16 x 128 x
-128 per view). "Region trainable" is the fraction of voxels not in `ignore_region`; level 6 views are about 12%
+acquisitions, and NN / LEC labelled at the YO boxes of slab 156. The 14 YO / NN stacks get gray / white and depth
+bands; the 7 LEC stacks get tissue labels only, so their "region trainable" fraction is low (undecided tissue is
+ignored by the region head; the tissue head trains on it). Each stack is labelled at levels 0-6 (16 x 128 x 128
+per view). "Region trainable" is the fraction of voxels not in `ignore_region`; level 6 views are about 12%
 inside the level-5 context.
 
 | stack | stain | split | call | density effect (SD) | intensity check: inner brighter / rule names WM / agrees | K bands | profile fraction of GM | region trainable L0..L6 | depth available at |
 |---|---|---|---|---|---|---|---|---|---|
-| 0005-cortex-0 | LEC | train | white_matter | -6.45 | False / True / True | 1 | 0.38 | 0.31 0.50 0.81 0.90 0.95 0.96 0.12 | – |
-| 0008-cortex-0 | LEC | train | white_matter | -1.32 | True / False / False | 3 | 0.65 | 0.79 0.71 0.75 0.82 0.90 0.90 0.13 | L0,L1,L2 |
+| 0005-cortex-0 | LEC | train | not named | – | True / False / True | 0 | – | 0.00 0.00 0.00 0.06 0.27 0.43 0.06 | – |
+| 0008-cortex-0 | LEC | train | not named | – | True / False / True | 0 | – | 0.46 0.48 0.28 0.16 0.18 0.42 0.06 | – |
 | 0012-cortex-0 | NN | train | white_matter | -1.39 | True / False / False | 4 | 0.17 | 1.00 1.00 1.00 1.00 0.99 0.98 0.11 | L0,L1,L2 |
 | 0013-cortex-1 | NN | train | white_matter | -2.42 | False / False / False | 2 | 0.46 | 1.00 1.00 1.00 0.98 0.96 0.95 0.12 | L0,L1,L2 |
 | 0024-cortex-0 | YO | train | white_matter | -9.53 | False / True / True | 3 | 0.12 | 1.00 0.92 0.87 0.96 0.98 0.99 0.13 | L0,L1,L2 |
 | 0025-cortex-0 | YO | train | white_matter | -1.82 | False / False / False | 2 | 0.41 | 0.99 0.99 0.98 0.96 0.94 0.93 0.12 | L0,L1,L2 |
-| 0030-cortex-0 | LEC | heldout_slab | white_matter | -1.85 | True / False / False | 2 | 0.48 | 0.99 0.99 0.98 0.98 0.97 0.96 0.12 | L0,L1,L2 |
-| 0030-white_matter-0 | LEC | heldout_slab | white_matter | -1.76 | True / False / False | 3 | 0.54 | 1.00 1.00 1.00 0.99 0.97 0.97 0.12 | L0,L1,L2 |
+| 0030-cortex-0 | LEC | heldout_slab | not named | – | False / True / False | 0 | – | 0.00 0.00 0.00 0.00 0.07 0.38 0.04 | – |
+| 0030-white_matter-0 | LEC | heldout_slab | not named | – | True / False / True | 0 | – | 1.00 1.00 1.00 0.86 0.71 0.79 0.10 | – |
 | 0031-cortex-0 | NN | heldout_slab | white_matter | -1.42 | True / False / False | 3 | 0.43 | 1.00 1.00 1.00 0.99 0.99 0.97 0.12 | L0,L1,L2 |
 | 0031-white_matter-0 | NN | heldout_slab | white_matter | -3.36 | False / True / True | 2 | 0.60 | 0.99 0.99 0.96 0.96 0.97 0.97 0.12 | L0,L1,L2 |
-| 0032-cortex-0-LEC | LEC | heldout_slab | white_matter | -2.02 | True / False / False | 2 | 0.39 | 0.99 0.99 0.99 0.96 0.92 0.97 0.12 | L0,L1,L2 |
+| 0032-cortex-0-LEC | LEC | heldout_slab | not named | – | True / False / True | 0 | – | 0.00 0.00 0.00 0.00 0.18 0.53 0.06 | – |
 | 0032-cortex-0-NN | NN | heldout_slab | white_matter | -3.92 | False / True / True | 2 | 0.49 | 1.00 1.00 1.00 0.96 0.94 0.97 0.12 | L0,L1,L2 |
 | 0032-cortex-0 | YO | heldout_slab | white_matter | -1.82 | False / True / True | 3 | 0.46 | 1.00 1.00 1.00 0.97 0.94 0.97 0.12 | L0,L1,L2 |
 | 0032-sulci-0-NN | NN | heldout_slab | white_matter | -2.51 | False / True / True | 4 | 0.57 | 0.76 0.70 0.79 0.85 0.88 0.92 0.11 | L0,L1,L2 |
 | 0032-sulci-0 | YO | heldout_slab | white_matter | -1.82 | True / False / False | 4 | 0.56 | 0.79 0.71 0.79 0.83 0.87 0.91 0.11 | L0,L1,L2 |
-| 0033-cortex-0 | LEC | heldout_subject | white_matter | -7.11 | True / False / False | 2 | 0.49 | 1.00 0.99 0.95 0.92 0.91 0.92 0.11 | L0,L1,L2 |
-| 0033-white_matter-0 | LEC | heldout_subject | white_matter | -1.98 | True / False / False | 4 | 0.79 | 0.99 1.00 0.97 0.84 0.91 0.91 0.11 | L0,L1,L2 |
+| 0033-cortex-0 | LEC | heldout_subject | not named | – | True / False / True | 0 | – | 0.00 0.00 0.00 0.03 0.09 0.41 0.05 | – |
+| 0033-white_matter-0 | LEC | heldout_subject | not named | – | True / False / True | 0 | – | 0.99 1.00 0.91 0.46 0.25 0.42 0.05 | – |
 | 0034-cortex-0 | NN | heldout_subject | white_matter | -3.11 | False / False / False | 5 | 0.47 | 1.00 1.00 1.00 0.99 0.94 0.94 0.11 | L0,L1,L2 |
 | 0034-white_matter-0 | NN | heldout_subject | white_matter | -2.45 | True / False / False | 4 | 0.64 | 0.96 0.99 0.86 0.91 0.91 0.85 0.10 | L0,L1,L2 |
 | 0035-cortex-0 | YO | heldout_subject | white_matter | -2.07 | False / True / True | 3 | 0.71 | 0.99 0.96 0.91 0.88 0.77 0.64 0.08 | L0,L1,L2 |
 | 0035-white_matter-0 | YO | heldout_subject | white_matter | -1.90 | False / False / False | 3 | 0.56 | 1.00 0.97 0.98 0.94 0.89 0.86 0.11 | L0,L1,L2 |
 
-**Cross-stain consistency** (same acquisition, same boxes; MCC undefined where one side has no white matter)
+**Cross-stain consistency** (same acquisition, same boxes; MCC undefined where one side has no white matter; LEC has no gray / white labels)
 | stack | level | voxels | MCC | WM fraction (native / other) |
 |---|---|---|---|---|
-| 0032-cortex-0-LEC | L2 | 259195 | – | 0.00 / 0.03 |
-| 0032-cortex-0-LEC | L5 | 109430 | 0.493 | 0.25 / 0.26 |
+| 0032-cortex-0-LEC | L2 | 0 | – | 0.00 / 0.00 |
+| 0032-cortex-0-LEC | L5 | 0 | – | 0.00 / 0.00 |
 | 0032-cortex-0-NN | L2 | 262144 | – | 0.00 / 0.00 |
 | 0032-cortex-0-NN | L5 | 107463 | 0.730 | 0.25 / 0.16 |
 | 0032-sulci-0-NN | L2 | 71867 | – | 0.00 / 0.00 |
@@ -459,23 +468,23 @@ ADO6R8: MBP vs SMI agreement BA 0.568, MCC 0.126 (297954 voxels).
 ### Bank zoom stacks (no truth: consistency)
 | stack | stain | split | call | density effect (SD) | intensity check: inner brighter / rule names WM / agrees | K bands | profile fraction of GM | region trainable L0..L6 | depth available at |
 |---|---|---|---|---|---|---|---|---|---|
-| 0005-cortex-0 | LEC | train | white_matter | -6.45 | False / True / True | 1 | 0.38 | 0.31 0.50 0.81 0.90 0.95 0.96 0.12 | – |
-| 0008-cortex-0 | LEC | train | white_matter | -1.32 | True / False / False | 3 | 0.65 | 0.79 0.71 0.75 0.82 0.90 0.90 0.13 | L0,L1,L2 |
+| 0005-cortex-0 | LEC | train | not named | – | True / False / True | 0 | – | 0.00 0.00 0.00 0.06 0.27 0.43 0.06 | – |
+| 0008-cortex-0 | LEC | train | not named | – | True / False / True | 0 | – | 0.46 0.48 0.28 0.16 0.18 0.42 0.06 | – |
 | 0012-cortex-0 | NN | train | white_matter | -1.39 | True / False / False | 4 | 0.17 | 1.00 1.00 1.00 1.00 0.99 0.98 0.11 | L0,L1,L2 |
 | 0013-cortex-1 | NN | train | white_matter | -2.42 | False / False / False | 2 | 0.46 | 1.00 1.00 1.00 0.98 0.96 0.95 0.12 | L0,L1,L2 |
 | 0024-cortex-0 | YO | train | white_matter | -9.53 | False / True / True | 3 | 0.12 | 1.00 0.92 0.87 0.96 0.98 0.99 0.13 | L0,L1,L2 |
 | 0025-cortex-0 | YO | train | white_matter | -1.82 | False / False / False | 2 | 0.41 | 0.99 0.99 0.98 0.96 0.94 0.93 0.12 | L0,L1,L2 |
-| 0030-cortex-0 | LEC | heldout_slab | white_matter | -1.85 | True / False / False | 2 | 0.48 | 0.99 0.99 0.98 0.98 0.97 0.96 0.12 | L0,L1,L2 |
-| 0030-white_matter-0 | LEC | heldout_slab | white_matter | -1.76 | True / False / False | 3 | 0.54 | 1.00 1.00 1.00 0.99 0.97 0.97 0.12 | L0,L1,L2 |
+| 0030-cortex-0 | LEC | heldout_slab | not named | – | False / True / False | 0 | – | 0.00 0.00 0.00 0.00 0.07 0.38 0.04 | – |
+| 0030-white_matter-0 | LEC | heldout_slab | not named | – | True / False / True | 0 | – | 1.00 1.00 1.00 0.86 0.71 0.79 0.10 | – |
 | 0031-cortex-0 | NN | heldout_slab | white_matter | -1.42 | True / False / False | 3 | 0.43 | 1.00 1.00 1.00 0.99 0.99 0.97 0.12 | L0,L1,L2 |
 | 0031-white_matter-0 | NN | heldout_slab | white_matter | -3.36 | False / True / True | 2 | 0.60 | 0.99 0.99 0.96 0.96 0.97 0.97 0.12 | L0,L1,L2 |
-| 0032-cortex-0-LEC | LEC | heldout_slab | white_matter | -2.02 | True / False / False | 2 | 0.39 | 0.99 0.99 0.99 0.96 0.92 0.97 0.12 | L0,L1,L2 |
+| 0032-cortex-0-LEC | LEC | heldout_slab | not named | – | True / False / True | 0 | – | 0.00 0.00 0.00 0.00 0.18 0.53 0.06 | – |
 | 0032-cortex-0-NN | NN | heldout_slab | white_matter | -3.92 | False / True / True | 2 | 0.49 | 1.00 1.00 1.00 0.96 0.94 0.97 0.12 | L0,L1,L2 |
 | 0032-cortex-0 | YO | heldout_slab | white_matter | -1.82 | False / True / True | 3 | 0.46 | 1.00 1.00 1.00 0.97 0.94 0.97 0.12 | L0,L1,L2 |
 | 0032-sulci-0-NN | NN | heldout_slab | white_matter | -2.51 | False / True / True | 4 | 0.57 | 0.76 0.70 0.79 0.85 0.88 0.92 0.11 | L0,L1,L2 |
 | 0032-sulci-0 | YO | heldout_slab | white_matter | -1.82 | True / False / False | 4 | 0.56 | 0.79 0.71 0.79 0.83 0.87 0.91 0.11 | L0,L1,L2 |
-| 0033-cortex-0 | LEC | heldout_subject | white_matter | -7.11 | True / False / False | 2 | 0.49 | 1.00 0.99 0.95 0.92 0.91 0.92 0.11 | L0,L1,L2 |
-| 0033-white_matter-0 | LEC | heldout_subject | white_matter | -1.98 | True / False / False | 4 | 0.79 | 0.99 1.00 0.97 0.84 0.91 0.91 0.11 | L0,L1,L2 |
+| 0033-cortex-0 | LEC | heldout_subject | not named | – | True / False / True | 0 | – | 0.00 0.00 0.00 0.03 0.09 0.41 0.05 | – |
+| 0033-white_matter-0 | LEC | heldout_subject | not named | – | True / False / True | 0 | – | 0.99 1.00 0.91 0.46 0.25 0.42 0.05 | – |
 | 0034-cortex-0 | NN | heldout_subject | white_matter | -3.11 | False / False / False | 5 | 0.47 | 1.00 1.00 1.00 0.99 0.94 0.94 0.11 | L0,L1,L2 |
 | 0034-white_matter-0 | NN | heldout_subject | white_matter | -2.45 | True / False / False | 4 | 0.64 | 0.96 0.99 0.86 0.91 0.91 0.85 0.10 | L0,L1,L2 |
 | 0035-cortex-0 | YO | heldout_subject | white_matter | -2.07 | False / True / True | 3 | 0.71 | 0.99 0.96 0.91 0.88 0.77 0.64 0.08 | L0,L1,L2 |
@@ -484,8 +493,8 @@ ADO6R8: MBP vs SMI agreement BA 0.568, MCC 0.126 (297954 voxels).
 ### Cross-stain consistency (same acquisition, same boxes)
 | stack | level | voxels | MCC | WM fraction (native / other) |
 |---|---|---|---|---|
-| 0032-cortex-0-LEC | L2 | 259195 | – | 0.00 / 0.03 |
-| 0032-cortex-0-LEC | L5 | 109430 | 0.493 | 0.25 / 0.26 |
+| 0032-cortex-0-LEC | L2 | 0 | – | 0.00 / 0.00 |
+| 0032-cortex-0-LEC | L5 | 0 | – | 0.00 / 0.00 |
 | 0032-cortex-0-NN | L2 | 262144 | – | 0.00 / 0.00 |
 | 0032-cortex-0-NN | L5 | 107463 | 0.730 | 0.25 / 0.16 |
 | 0032-sulci-0-NN | L2 | 71867 | – | 0.00 / 0.00 |
@@ -511,6 +520,9 @@ ADO6R8: MBP vs SMI agreement BA 0.568, MCC 0.126 (297954 voxels).
 - **White matter is named in every stack.** The candidate is the minimum of four phases, so the density effect is
   biased negative; no phantom without white matter was run, so the false-positive rate of naming is unmeasured.
   This is the first thing to fix before training a gray / white head.
+- **LEC has no gray / white or depth labels.** The #202 intensity rule still lists LEC as "white matter dimmer"
+  on the premise that white matter has fewer vessels; that premise is unvalidated and the rule is only reported.
+  Earlier runs of this branch treated LEC puncta as cells; those results were discarded.
 - **Phantom assumptions.** White matter has five times fewer large cells than the sparsest band (ledger #9),
   neighbouring bands differ in density or size, and cells are blurred points. Real tissue may break all three; the
   phantoms show the method works when the assumption holds, not that it holds.

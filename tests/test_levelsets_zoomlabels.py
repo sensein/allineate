@@ -170,3 +170,13 @@ def test_end_to_end_phantom():
     new = r[("coarse GM/WM", "new (density split, density naming)")]
     assert new["wm_named"] and new["balanced_accuracy"] > 0.9
     assert r[("depth bands", "new (density change points)")]["balanced_accuracy"] > 0.8
+
+
+def test_vasculature_stain_gets_tissue_only():
+    ph = PH.density_phantom(0, "crown", coarse_shape=(2, 48, 48), factor=2)
+    c = ph["coarse"]
+    fake = {k: np.ones(c["l"].shape) for k in ("cell_density", "large_density", "large_fraction", "log_diameter")}
+    out = ZL.coarse_labels(c["l"], c["spacing"], "LEC", fake)
+    assert out["call"] is None and "not a cell" in out["naming"]["reason"]
+    assert "large_density" not in out["stack_names"] and set(np.unique(out["labels"])) <= {0, 1}
+    assert "LEC" not in ZL.CELL_STAINS and set(ZL.CELL_STAINS) == {"YO", "NN"}

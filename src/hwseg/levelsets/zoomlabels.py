@@ -54,6 +54,8 @@ STACK = ("intensity_s150", "cell_density", "large_density")
 DENSITY_CHANNELS = ("cell_density", "large_density", "large_fraction", "log_diameter")
 NAMING = "large_density"
 MIN_EFFECT = 0.5                    # the #202 threshold, declared before any #209 result and not changed after
+CELL_STAINS = ("YO", "NN")    # cell / nuclear stains: the only stains a cell-density channel is made from. LEC is a
+                              # vasculature stain: its puncta are vessels, not cells, so it gets tissue labels only
 COARSE_UM = (20.0, 160.0)
 FINE_MAX_UM = 20.0
 COARSE_SMOOTH_UM = 250.0
@@ -188,6 +190,10 @@ def coarse_labels(l, spacing, stain, dmaps, seam_rows=None, valid=None, stack_na
     +inf), ``band``, ``call``, the naming and intensity-check records, the stage outputs and timings."""
     sp = np.asarray(spacing, np.float64)
     t0 = time.time()
+    cell = stain in CELL_STAINS
+    if not cell:                     # no cell density on a non-cell stain: intensity-only stack, nothing named
+        dmaps = {}
+        stack_names = tuple(k for k in stack_names if k not in ("cell_density", "large_density")) or ("intensity_s150",)
     nz = N.normalize(l, sp, seam_rows=seam_rows, valid=valid, **(norm or {}))
     ev = dict(R.DEFAULTS, **(evolve or {}))
     band_um = max(float(ev["band_um"]), float(ev["band_min_vox"]) * float(max(sp[1:])))
@@ -228,7 +234,9 @@ def coarse_labels(l, spacing, stain, dmaps, seam_rows=None, valid=None, stack_na
         _, irec = R.name_classes(zn, inner & deep, outer & deep, fs.get("coherence"), stain, min_effect)
         phi_in = phi_wm_c
     else:
-        call, nrec, irec = None, dict(reason="no density channel"), res["record"].get("naming")
+        reason = "no density channel" if cell else (
+            f"{stain} is not a cell / nuclear stain (LEC marks vessels): no cell density, gray / white not named")
+        call, nrec, irec = None, dict(reason=reason), res["record"].get("naming")
         phi_in = res["phi_in"]
         inner = (phi_in < 0) & tis
         outer = tis & ~inner
