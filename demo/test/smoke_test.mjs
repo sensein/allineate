@@ -1,6 +1,6 @@
 // Smoke test of the whole page (local tree or the live site): the shell loads, the service worker is active, the Neuroglancer
 // hook is ready, the info panel's Visible line is there (issue #158), Python runs (self-test, the hello demo and the blob demo
-// through the panel), the stable hier_regions model runs on a small view and the Visible line then uses it, and no page errors appear. The nightly live check runs it against the deployed site (scripts/e2e.sh --live).
+// through the panel), the hier_regions model (experimental) runs on a small view and the Visible line then uses it, and no page errors appear. The nightly live check runs it against the deployed site (scripts/e2e.sh --live).
 // Env: SITE=<assembled tree> (served locally)  or  LIVE=<url>;  SHOT_DIR;  RESULT_JSON (write the check names, results and timings
 // there, never page output);  WEBGPU=hw (hardware WebGPU on a GPU node instead of SwiftShader; scripts/slurm/gpu_bench.sbatch)
 import { chromium } from 'playwright';
@@ -66,10 +66,20 @@ await step('Python demo 03_blobs finds blobs on the default view', async () => {
   const out = await page.textContent('#pyout'), n = +((out.match(/(\d+) blobs above/) || [])[1] || 0);
   return [n > 0 && (await ngLayers()).some((l) => /^py: .*blobs/.test(l)), out.slice(-120).replace(/\n/g, ' ')];
 });
-// one stable model (registry status 'stable') on a small view: hierarchical tissue / depth bands / white matter. A 640 x 480 window
-// at the same center and zoom shows the middle of the slab: seconds on SwiftShader (4 CPUs), where the whole slab takes minutes.
-await step('stable model hier_regions runs on a small view', async () => {
-  await page.setViewportSize({ width: 640, height: 480 }); await page.waitForTimeout(3000);
+const VIEW_ZOOM = 109;   // Neuroglancer crossSectionScale: the zoom the 640 px run was measured at (level 6, 363 um/px)
+// one model (hier_regions, registry status 'experimental': no model is stable, so the toggle is turned on) on a small view: hierarchical tissue / depth bands / white matter. A small viewer
+// at the same center and zoom shows the middle of the slab: under a minute on SwiftShader (4 CPUs), where the whole slab takes minutes.
+await step('model hier_regions runs on a small view', async () => {
+  // A fixed small view whatever the modes layout does: Workbench (the viewer beside the control panels) in an 821 x 220 window, a
+  // viewer of about 180 x 42 px at one zoom. The model's work is the viewer's pixels (one pass, one tile). Below 820 px wide the
+  // modes UI stacks its panels and the viewer takes the full width (640 x 217 px here), which since #185 made this step
+  // 303 s on CI, past its cap; the page before #185 had a viewer about 640 x 4 px (16 s).
+  await page.setViewportSize({ width: 821, height: 220 });
+  await press(page, '#hw-modeswitch button[data-mode="workbench"]'); await page.waitForTimeout(1500);
+  await page.evaluate((z) => { document.getElementById('ng').contentWindow.viewer.crossSectionScale.value = z; }, VIEW_ZOOM); await page.waitForTimeout(3000);
+  const pane = await page.evaluate(() => [...document.getElementById('ng').contentDocument.querySelectorAll('.neuroglancer-panel')].map((e) => [Math.round(e.getBoundingClientRect().width), Math.round(e.getBoundingClientRect().height)]));
+  console.log('INFO  viewer panels (px): ' + JSON.stringify(pane));
+  await ctl(page, '#showexp', true);
   await ctl(page, '#model', 'hier_regions');
   const since = await page.evaluate(() => Date.now()); await press(page, '#run');
   const done = (t) => page.evaluate((t_) => (window.__shell.hook().events || [])

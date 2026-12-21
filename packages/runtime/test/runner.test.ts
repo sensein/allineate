@@ -69,6 +69,18 @@ describe('runJob', () => {
     expect(r.comps).toHaveLength(15);
     expect(r.tileMs).toHaveLength(15);
   });
+  it('reports the execution provider as soon as it is known: after prepare, then with each tile (issue #186)', async () => {
+    const b = fakeBackend();
+    const prepare = b.prepare.bind(b);
+    b.prepare = async (j, c) => ({ ...(await prepare(j, c)), info: { ep: 'wasm', epReason: 'x', epFallback: 'webgpu -> wasm: shader' } });
+    const seen: [string, string | undefined][] = [];
+    await runJob(job([0, 100, 0, 100]), b, { onProgress: (p) => seen.push([p.phase, p.ep?.epFallback]) });
+    expect(seen.filter(([ph]) => ph === 'prepared')).toEqual([['prepared', 'webgpu -> wasm: shader']]);
+    expect(seen.filter(([ph]) => ph === 'tile').every(([, f]) => f === 'webgpu -> wasm: shader')).toBe(true);
+    const none: unknown[] = []; // a backend without a provider reports none
+    await runJob(job([0, 100, 0, 100]), fakeBackend(), { onProgress: (p) => none.push(p.ep) });
+    expect(none.every((e) => e === undefined)).toBe(true);
+  });
   it('one-pass jobs run one tile over the whole box', async () => {
     const r = await runJob(describeJob({ kind: 'hregions', level: 5, zl: 3, box: [0, 40, 0, 70] }), fakeBackend({ core: null, n: 0 }));
     expect(r.blocks).toHaveLength(1);

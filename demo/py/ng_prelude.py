@@ -23,6 +23,8 @@ class View:
         self.plane = int(r.plane)                                  # index along z of the displayed plane
         self.um_per_px = float(r.umPerPx)                          # size of one screen pixel in micrometres
         self.valid = np.isfinite(self.data)                        # False where the crop holds no image (NaN in data)
+        st = getattr(r, "stain", None)                             # stain of the image read (the site's asset list), None if unknown
+        self.stain = str(st) if isinstance(st, str) and st else None
 
     def filled(self, value=None):
         """`data` with no-data voxels set to `value` (default: the median of the valid voxels), for code that cannot take NaN."""
@@ -33,13 +35,15 @@ class View:
     def __repr__(self):
         nd = 100.0 * (1.0 - float(self.valid.mean())) if self.valid.size else 0.0
         return (f"View(shape={self.data.shape}, level={self.level}, spacing_um={self.spacing_um}, um_per_px={self.um_per_px:.2f}"
+                + (f", stain={self.stain}" if self.stain else "")
                 + (f", no data {nd:.1f}%" if nd > 0 else "") + ")")
 
 
 async def read(level=None, depth=9, margin=0.15):
     """Crop of the image under the current Neuroglancer view (plus `margin`), `depth` planes around the displayed plane.
     level=None picks the pyramid level whose voxels are about one screen pixel. The crop never extends past the volume;
-    voxels inside it without data are NaN in `.data` and False in `.valid` (module docstring)."""
+    voxels inside it without data are NaN in `.data` and False in `.valid` (module docstring). `.stain` is the stain of the image
+    read (from the site's asset list, by the image's zarr ids; None if unknown), kept with a Python layer's saved view."""
     return View(await js.__hwPy.read(level, depth, margin))
 
 
