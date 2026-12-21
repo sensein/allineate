@@ -577,7 +577,8 @@ describe('label files: caps before anything is decoded (security review F12, #77
     expect(checkLabelFile({ schema: 'hwseg.project', schema_version: '0.1.0', labels: LABELS })).toEqual(LABELS);
     const n = labelDocBytes(LABELS);
     expect(n).toBeGreaterThan(0);
-    const at = { labelSets: 3, chunks: 17, chunkVoxels: 4 * 32 * 32, provenance: 2, annotationsPerDoc: 3, outlinePoints: 4, labelBytes: n };
+    // 6 annotations: the fixture's regions and its traced shapes (#22)
+    const at = { labelSets: 3, chunks: 17, chunkVoxels: 4 * 32 * 32, provenance: 2, annotationsPerDoc: 6, outlinePoints: 4, labelBytes: n };
     expect(checkLabelFile(LABELS, at)).toEqual(LABELS);
   });
   it('refuses a file over the size cap before it is read, and says why', () => {
@@ -596,7 +597,7 @@ describe('label files: caps before anything is decoded (security review F12, #77
     refused(LABELS, /label_sets: 3 label sets \(limit 2\)/, { labelSets: 2 });
     refused(LABELS, /more than 16 stored chunks/, { chunks: 16 });
     refused(LABELS, /provenance: 2 records \(limit 1\)/, { provenance: 1 });
-    refused(LABELS, /annotations: 3 annotations \(limit 2\)/, { annotationsPerDoc: 2 });
+    refused(LABELS, /annotations: 6 annotations \(limit 5\)/, { annotationsPerDoc: 5 });
     refused(LABELS, /annotations\[0\]\.geometry\.vertices_um: 4 points \(limit 3\)/, { outlinePoints: 3 });
     const longOutline = mut((d) => {
       const g = (d.annotations as { geometry: { vertices_um: number[][] } }[])[0]!.geometry;
