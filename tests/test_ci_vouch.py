@@ -25,9 +25,15 @@ def _jobs(**override):
     return [{"name": n, "conclusion": c} for n, c in jobs.items() if c is not None]
 
 
+def _pr(ref="main", repo=REPO):
+    url = f"https://api.github.com/repos/{repo}"
+    return {"number": 3, "head": {"ref": "topic", "sha": HEAD, "repo": {"url": url}}, "base": {"ref": ref, "sha": "e" * 40, "repo": {"url": url}}}
+
+
 def _run(**override):
     run = {"id": 7, "event": "pull_request", "path": ".github/workflows/ci.yml", "status": "completed", "conclusion": "success",
-           "head_sha": HEAD, "repository": {"full_name": REPO}, "head_repository": {"full_name": REPO}}
+           "head_sha": HEAD, "repository": {"full_name": REPO}, "head_repository": {"full_name": REPO},
+           "pull_requests": [_pr()]}
     return run | override
 
 
@@ -71,6 +77,11 @@ def test_a_full_pass_of_the_same_tree_vouches():
         {"run": _run(head_repository={"full_name": "someone/fork"})},
         {"run": _run(conclusion="failure")},
         {"run": _run(status="in_progress", conclusion=None)},
+        {"run": _run(pull_requests=[])},   # no pull request (e.g. a fork's run): never vouches
+        {"run": _run(pull_requests=None)},
+        {"run": _run(pull_requests=[_pr(ref="attacker-base")])},   # a pull request into another branch
+        {"run": _run(pull_requests=[_pr(repo="someone/fork")])},   # based on another repository
+        {"run": _run(pull_requests=[{"number": 3}])},   # no base at all
         {"head_tree": "c" * 40},   # the pull request head has another tree: not rebased before its run
         {"jobs": _jobs(**{"Python tests": "failure"})},
         {"jobs": _jobs(**{"JavaScript checks": "skipped"})},
@@ -112,3 +123,8 @@ def test_an_api_error_runs_everything(tmp_path, monkeypatch):
     assert cv.main(["--tree", TREE, "--shards", str(SHARDS), "--output", str(out)]) == 0
     assert out.read_text().splitlines()[0] == "tested=false"
 
+
+
+def test_one_pull_request_into_main_among_several_is_enough():
+    run = _run(pull_requests=[_pr(ref="other"), _pr()])
+    assert cv.find_vouching_run(TREE, SHARDS, gh=fake_api(run=run), log=lambda *_: None)["id"] == 7

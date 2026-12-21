@@ -1,6 +1,7 @@
 name: CI
 on:
   pull_request:
+    branches: [main]   # pull requests into main only: ci_vouch.py trusts only runs of pull requests based on main (#182)
   push:
     branches: [main]
   workflow_dispatch:
@@ -147,7 +148,9 @@ jobs:
   build:
     # The only job that builds Neuroglancer, i.e. runs third-party code (its build tools and dependencies, installed without
     # their install scripts): read-only token, no secrets. The e2e shards and deploy take the site from this job's artifact, so the
-    # deployed ng/ is the one this run built and tested. The pin is in scripts/build_neuroglancer.sh only.
+    # deployed ng/ is the one this run built and, unless the tree job vouched for the tree, tested. On a vouched run (#182)
+    # this fresh build is deployed without an e2e run of its own: the trade-off for not re-running the suites. The pin is in
+    # scripts/build_neuroglancer.sh only.
     name: Build Neuroglancer and assemble the site
     needs: previews   # does nothing outside main; a failure to collect leaves out the previews, never this job
     if: ${{ !cancelled() && needs.previews.result != 'cancelled' }}
@@ -323,22 +326,26 @@ jobs:
         with: { name: "e2e-screenshots-${{ matrix.shard }}", path: "${{ runner.temp }}/*.png", if-no-files-found: ignore }
 
   e2e:
-    # The one end-to-end check (branch status and docs name it): passes when every shard passed, or, on main, when the tree
-    # job vouched for the tree and the shards were skipped; fails otherwise (a failed, cancelled or skipped shard, or a
-    # failed build). deploy needs this job's success.
+    # The one end-to-end check (branch status and docs name it): passes when the build passed and every shard passed, or,
+    # on main, when the build passed, the tree job vouched for the tree and the shards were skipped. It fails otherwise: a
+    # failed, cancelled or skipped shard, or a build that did not pass, vouched or not. always(), not !cancelled(): a run
+    # cancelled during the shards must fail this check, not skip it (a skipped required check counts as passed).
+    # deploy needs this job's success.
     name: End-to-end (Playwright, software WebGPU)
-    needs: [tree, e2e_shards]
-    if: ${{ !cancelled() }}
+    needs: [tree, build, e2e_shards]
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
     steps:
       - name: Every shard passed (or the tree passed on its pull request)
         env:
+          BUILD: ${{ needs.build.result }}
           SHARDS: ${{ needs.e2e_shards.result }}
           TESTED: ${{ needs.tree.outputs.tested }}
           RUN_URL: ${{ needs.tree.outputs.run_url }}
         run: |
+          if [ "$BUILD" != success ]; then echo "::error::the site build did not pass (result: $BUILD)"; exit 1; fi
           if [ "$SHARDS" = success ]; then echo "every end-to-end shard passed"; exit 0; fi
           if [ "$TESTED" = true ] && [ "$SHARDS" = skipped ]; then
             echo "skipped: this tree passed every shard in pull request run $RUN_URL" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0

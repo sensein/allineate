@@ -9,7 +9,9 @@ checked out (the pull request merged into its base). This script looks the marke
 of the following hold for the run that uploaded it:
 
 - the run is a `pull_request` run of .github/workflows/ci.yml in this repository, from a branch of this repository
-  (never a fork), completed with conclusion `success`;
+  (never a fork), completed with conclusion `success`, and its pull request (the run's `pull_requests`, never empty) is
+  based on `main` of this repository: a pull request into another branch, whose base might carry a ci.yml that fakes
+  job names and markers, never vouches (ci.yml runs on pull requests into main only, too);
 - the head commit of the pull request has the same tree (so the commit that ran the workflow is the one being merged:
   the branch was up to date with main, "rebase right before merging", and the ci.yml that ran is the one now on main);
 - the jobs `Python tests`, `JavaScript checks` and `End-to-end (Playwright, software WebGPU)` and exactly E2E_SHARDS jobs
@@ -57,6 +59,13 @@ def gh_json(path: str):
     return json.loads(out.stdout or "null")
 
 
+def based_on_main(pr: dict, r: str) -> bool:
+    """A pull request entry of a workflow run whose base is main of this repository."""
+    base = pr.get("base") or {}
+    url = str((base.get("repo") or {}).get("url", ""))
+    return base.get("ref") == "main" and url.lower() == f"https://api.github.com/repos/{r}".lower()
+
+
 def jobs_ok(jobs: list[dict], shards: int) -> str | None:
     """None if the run's jobs show a full pass, else the reason they do not."""
     by_name = {j.get("name"): j.get("conclusion") for j in jobs}
@@ -91,6 +100,8 @@ def find_vouching_run(tree: str, shards: int, *, gh: Callable | None = None, log
             why = f"workflow {run.get('path')!r}"
         elif (run.get("repository") or {}).get("full_name") != r or (run.get("head_repository") or {}).get("full_name") != r:
             why = "not a branch of this repository"
+        elif not any(based_on_main(pr, r) for pr in run.get("pull_requests") or []):
+            why = "not a pull request into main of this repository"
         elif run.get("status") != "completed" or run.get("conclusion") != "success":
             why = f"{run.get('status')} / {run.get('conclusion')}"
         elif not SHA.match(str(run.get("head_sha", ""))):

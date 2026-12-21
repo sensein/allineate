@@ -505,17 +505,21 @@ def test_the_aggregate_job_keeps_the_check_name_and_fails_unless_every_shard_pas
     jobs = _jobs()
     agg = jobs["e2e"]
     assert agg["name"] == AGGREGATE and [j for j, job in jobs.items() if job.get("name") == AGGREGATE] == ["e2e"]
-    assert set(agg["needs"]) == {"tree", "e2e_shards"} and agg["if"] == "${{ !cancelled() }}", agg
+    # always(): a run cancelled during the shards fails the check instead of skipping it (a skipped required check passes)
+    assert set(agg["needs"]) == {"tree", "build", "e2e_shards"} and agg["if"] == "${{ always() }}", agg
     assert agg["permissions"] == {} and not THIRD_PARTY.search(_runs(agg)) and len(agg["steps"]) == 1
     step = agg["steps"][0]
     assert step["env"]["SHARDS"] == "${{ needs.e2e_shards.result }}" and step["env"]["TESTED"] == "${{ needs.tree.outputs.tested }}"
+    assert step["env"]["BUILD"] == "${{ needs.build.result }}"
     script = tmp_path / "agg.sh"
     script.write_text(step["run"])
-    for shards in RESULTS:
-        for tested in ("true", "false", ""):
-            env = {"SHARDS": shards, "TESTED": tested, "RUN_URL": "u", "GITHUB_STEP_SUMMARY": str(tmp_path / "s"), "PATH": "/usr/bin:/bin"}
-            rc = subprocess.run(["bash", "-e", str(script)], env=env, capture_output=True).returncode
-            assert (rc == 0) == (shards == "success" or (tested == "true" and shards == "skipped")), (shards, tested, rc)
+    for build in RESULTS:
+        for shards in RESULTS:
+            for tested in ("true", "false", ""):
+                env = {"BUILD": build, "SHARDS": shards, "TESTED": tested, "RUN_URL": "u", "GITHUB_STEP_SUMMARY": str(tmp_path / "s"), "PATH": "/usr/bin:/bin"}
+                rc = subprocess.run(["bash", "-e", str(script)], env=env, capture_output=True).returncode
+                expected = build == "success" and (shards == "success" or (tested == "true" and shards == "skipped"))
+                assert (rc == 0) == expected, (build, shards, tested, rc)   # a failed build fails the check, vouched or not
     names = {job.get("name") for job in jobs.values()}
     assert set(_vouch_module().REQUIRED_JOBS) <= names, "ci_vouch.py requires jobs by these names"
 
@@ -590,3 +594,11 @@ def test_docs_say_rebase_right_before_merging():
     for doc in ("docs/dev/DEPLOY.md", "README.md"):
         assert "rebase" in (ROOT / doc).read_text().lower() and "right before merging" in (ROOT / doc).read_text(), doc
     assert "## Shards" in (ROOT / "docs/dev/E2E.md").read_text()
+
+
+def test_ci_runs_on_pull_requests_into_main_only():
+    """ci_vouch.py trusts only runs of pull requests based on main; a pull request into another branch takes its workflow
+    from that base, which could fake job names and markers."""
+    on = _on(_load(CI))
+    assert on["pull_request"] == {"branches": ["main"]}, on["pull_request"]
+    assert on["push"] == {"branches": ["main"]}, on["push"]

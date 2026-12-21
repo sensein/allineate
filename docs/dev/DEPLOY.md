@@ -38,8 +38,9 @@ the `gh-pages` branch is no longer served and can be deleted.
   it with `actions/deploy-pages`. It checks nothing out and runs no repository code, npm or build.
 
 So no job that runs `npm ci` or the Neuroglancer build holds a write token or a secret, and the deployed `ng/` is the
-one the `build` job of the same run built and the e2e shards tested: the line
-`<sha256>  site artifact (github-pages/artifact.tar)` is the same in the build, shard and deploy logs.
+one the `build` job of the same run built: the line `<sha256>  site artifact (github-pages/artifact.tar)` is the same in
+the build and deploy logs, and in the shard logs when the shards run. When the `tree` job vouched for the tree (below),
+the shards do not run: the deployed site is a fresh build of the tested tree that no e2e run has tested itself.
 
 Neuroglancer is built once per run, in `build`. A cache (`build/ng-dist`, key `ng-dist-build-job-<commit>-<hash of
 Neuroglancer's package-lock.json, the build script and scripts/neuroglancer/>`, the commit as `build_neuroglancer.sh
@@ -71,7 +72,20 @@ checked out (`git rev-parse HEAD^{tree}`):
 If it vouches, `python`, `js` and the e2e shards are skipped, the aggregate check passes, and the job summary names the
 pull request run. `build` and `deploy` still run: the production site is always built afresh from `main`, never taken
 from a pull request's artifact. Otherwise, or on any doubt (no marker, an API error, a failed lookup), everything runs
-as before. Run workflow on `main` always runs everything.
+as before. Run workflow on `main` always runs everything. If the `tree` job itself fails (for example its checkout),
+every suite still runs, but `deploy` requires `tree` to pass, so that run does not deploy: re-run it (or Run workflow).
+
+The trade-off: on a vouched run, the deployed site is built afresh from `main` (production never takes a pull request's
+artifact), and that build is not e2e-tested itself. What was tested is the same tree, built in the pull request's run.
+The Neuroglancer pin, the lock files and the build scripts are part of the tree, so the two builds come from the same
+inputs, but a difference that is not in the tree (a changed npm registry response, a runner image update) would reach
+production untested. The `build` job's own checks (`vendor_runtime.mjs --check`, `check_site_artifact.mjs`) still run,
+and the nightly live check runs the smoke test against the deployed site.
+
+CI runs on pull requests into `main` only (`pull_request: branches: [main]`), and `ci_vouch.py` trusts only a run whose
+pull request is based on `main` of this repository. A pull request into another branch takes its workflow from the merge
+with that base, which anyone with write access could push with a `ci.yml` that fakes job names and markers. Pull requests
+stacked on another branch get CI (and a preview) once they are retargeted to `main`.
 
 Why this is safe: identical trees hold the same code, tests, lock files and `ci.yml`, so the pull request run tested
 exactly what `main` now holds, with the same workflow. Requiring the head's tree to match too means the workflow that
