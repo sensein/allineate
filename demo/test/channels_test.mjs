@@ -16,13 +16,14 @@
 //   sample again adds no second layer of a stain the view already has;
 // - all of it under the site's Content Security Policy (issue #71): no violations.
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT, DSF (device scale factor of the screenshots, default 1), DOCS=1 (zoomed screenshots for
-// docs/user/CHANNELS.md; on by default with DSF >= 2), MODEL=1 (also run the stable hier_regions model for the overlay screenshot;
-// needs WebGPU, slow on SwiftShader).
+// docs/user/CHANNELS.md; on by default with DSF >= 2), MODEL=1 (also run the hier_regions model for the overlay screenshot;
+// experimental since #203, so the test turns on "show experimental models" first; needs WebGPU, slow on SwiftShader).
 import { chromium } from 'playwright';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
+import { ctl, press } from './controls.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8451), DSF = +(process.env.DSF || 1);
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css',
@@ -308,7 +309,8 @@ check('overlay visibility and opacity reach Neuroglancer', seg.visible === false
 await ovRow.locator('.ov-vis').check();
 await removeSegs(A);
 if (process.env.MODEL) {                                                        // a real model result for the docs (slow on SwiftShader)
-  await A.page.selectOption('#model', 'hier_regions'); await A.page.click('#run');
+  // no model is stable or selected by default (#203): hier_regions is listed behind the toggle; set the controls as the modes UI does
+  await ctl(A.page, '#showexp', true); await ctl(A.page, '#model', 'hier_regions'); await press(A.page, '#run');
   const t0 = Date.now(); let s = '';
   while (Date.now() - t0 < 900000) {
     await sleep(3000); s = await A.page.evaluate(() => window.__shell.hook().status); if (/hierarchical regions|error/.test(s)) break;
