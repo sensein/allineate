@@ -1,0 +1,173 @@
+// Review mode (issue #19, UI-MODES.md section 4): the queue, the decisions and their export. Pure: no DOM, no viewer.
+// Decisions are kept in the page and exported as JSON or CSV; saving them in the project file waits for the project file
+// (#22 / PR #59). Reviewer names are self-asserted until signatures exist (#25); the export says so.
+
+export type Decision = 'accept' | 'reject' | 'unsure';
+export const DECISIONS: readonly Decision[] = ['accept', 'reject', 'unsure'];
+export const DECISION_KEYS: Record<string, Decision> = { a: 'accept', r: 'reject', u: 'unsure' };
+export const REASONS = ['missed regions', 'false positives', 'boundary off', 'artifact', 'wrong scale'] as const;
+
+export interface ReviewItem {
+  id: string;
+  /** global voxel coordinates, in the viewer's dimension order */
+  position: number[];
+  crossSectionScale?: number;
+  question?: string;
+}
+export interface ReviewRecord {
+  item: string;
+  decision: Decision;
+  reasons: string[];
+  note: string;
+  reviewer: string;
+  time: string;
+  /** the view when the decision was made (the reviewer may have panned) */
+  view: { position: number[]; crossSectionScale?: number };
+  /** the visible layers when the decision was made */
+  layers: string[];
+}
+export interface ReviewState {
+  items: ReviewItem[];
+  records: Record<string, ReviewRecord>;
+  i: number;
+}
+
+export const MAX_ITEMS = 1000;
+export const MAX_QUEUE_BYTES = 1 << 20;
+
+export const emptyReview = (): ReviewState => ({ items: [], records: {}, i: 0 });
+
+/** A small seeded generator (mulberry32): the same seed gives the same queue. */
+export function rng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export interface QueueSpec {
+  seed: number;
+  n: number;
+  /** the current position: coordinates not varied (the plane, time) are kept */
+  base: number[];
+  /** per varied dimension index, the [lo, hi) range of global coordinates */
+  ranges: Record<number, [number, number]>;
+  crossSectionScale?: number;
+  /** fraction of each range left out at both ends (the edges of a slab are mostly empty) */
+  margin?: number;
+}
+
+/** Random fields of view on the current plane of the open volume (the source until the harness writes worst-case lists, #16). */
+export function randomQueue(q: QueueSpec): ReviewItem[] {
+  const r = rng(q.seed);
+  const m = q.margin ?? 0.15;
+  const items: ReviewItem[] = [];
+  for (let k = 0; k < Math.min(q.n, MAX_ITEMS); k++) {
+    const p = [...q.base];
+    for (const [d, [lo, hi]] of Object.entries(q.ranges)) p[+d] = Math.round(lo + (hi - lo) * (m + (1 - 2 * m) * r())) + 0.5;
+    const it: ReviewItem = { id: `v${k + 1}`, position: p, question: 'Is the result on this view right?' };
+    if (q.crossSectionScale !== undefined) it.crossSectionScale = q.crossSectionScale;
+    items.push(it);
+  }
+  return items;
+}
+
+/**
+ * Check a queue file (untrusted): `{"items": [...]}` or a list; each item has a position (finite numbers, `dims` of them)
+ * and optionally an id, a zoom and a question. Throws with the first problem.
+ */
+export function validateQueue(text: string, dims: number): ReviewItem[] {
+  if (text.length > MAX_QUEUE_BYTES) throw new Error(`queue file over ${MAX_QUEUE_BYTES >> 10} KB`);
+  const j: unknown = JSON.parse(text);
+  const list = Array.isArray(j) ? j : j && typeof j === 'object' ? (j as { items?: unknown }).items : undefined;
+  if (!Array.isArray(list) || !list.length) throw new Error('no items (expected {"items": [...]})');
+  if (list.length > MAX_ITEMS) throw new Error(`more than ${MAX_ITEMS} items`);
+  const seen = new Set<string>();
+  return list.map((x, k) => {
+    const o = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
+    const pos = o.position;
+    if (!Array.isArray(pos) || pos.length !== dims || !pos.every((v) => typeof v === 'number' && Number.isFinite(v)))
+      throw new Error(`item ${k + 1}: position must be ${dims} numbers`);
+    let id = typeof o.id === 'string' && o.id.length <= 80 ? o.id : `item${k + 1}`;
+    while (seen.has(id)) id += "'";
+    seen.add(id);
+    const it: ReviewItem = { id, position: pos as number[] };
+    if (typeof o.crossSectionScale === 'number' && o.crossSectionScale > 0 && Number.isFinite(o.crossSectionScale))
+      it.crossSectionScale = o.crossSectionScale;
+    if (typeof o.question === 'string') it.question = o.question.slice(0, 300);
+    return it;
+  });
+}
+
+export const clampIndex = (s: ReviewState, i: number): number => Math.max(0, Math.min(s.items.length - 1, i));
+export const step = (s: ReviewState, delta: number): ReviewState => ({ ...s, i: clampIndex(s, s.i + delta) });
+
+/** Record a decision on the current item and move to the next undecided one after it (or stay at the end). */
+export function decide(s: ReviewState, rec: Omit<ReviewRecord, 'item'>): ReviewState {
+  const it = s.items[s.i];
+  if (!it) return s;
+  const records = { ...s.records, [it.id]: { ...rec, item: it.id, reasons: [...rec.reasons] } };
+  let i = s.i;
+  for (let k = s.i + 1; k < s.items.length; k++)
+    if (!records[s.items[k]!.id]) {
+      i = k;
+      break;
+    }
+  if (i === s.i && s.i < s.items.length - 1) i = s.i + 1;
+  return { ...s, records, i };
+}
+
+export function progress(s: ReviewState): { done: number; total: number; counts: Record<Decision, number> } {
+  const counts: Record<Decision, number> = { accept: 0, reject: 0, unsure: 0 };
+  let done = 0;
+  for (const it of s.items) {
+    const r = s.records[it.id];
+    if (r) {
+      done++;
+      counts[r.decision]++;
+    }
+  }
+  return { done, total: s.items.length, counts };
+}
+
+/** The review as JSON: the queue and one record per decided item. */
+export function exportReview(s: ReviewState, meta: Record<string, unknown> = {}): string {
+  return JSON.stringify(
+    {
+      schema: 'allineate.review/0',
+      note: 'Reviewer names are self-asserted (no signatures yet). Kept in the page only: saving in the project file waits for #59.',
+      ...meta,
+      items: s.items,
+      records: s.items.map((it) => s.records[it.id]).filter(Boolean),
+    },
+    null,
+    1,
+  );
+}
+
+const csvCell = (v: unknown): string => {
+  let t = String(v ?? '');
+  if (/^[=+\-@\t\r]/.test(t)) t = "'" + t; // a CSV opens in a spreadsheet: text never starts a formula
+  return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+};
+export function reviewCsv(s: ReviewState): string {
+  const head = ['item', 'decision', 'reasons', 'note', 'reviewer', 'time', 'position', 'crossSectionScale'];
+  const rows = s.items
+    .map((it) => s.records[it.id])
+    .filter((r): r is ReviewRecord => !!r)
+    .map((r) => [
+      r.item,
+      r.decision,
+      r.reasons.join('; '),
+      r.note,
+      r.reviewer,
+      r.time,
+      r.view.position.join(' '),
+      r.view.crossSectionScale ?? '',
+    ]);
+  return [head, ...rows].map((r) => r.map(csvCell).join(',')).join('\n') + '\n';
+}

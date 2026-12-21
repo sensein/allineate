@@ -217,6 +217,9 @@ jobs:
       - name: Regions list (one row per shape; filters; go to its plane; hide / show in the view; recolor, relabel, rename, delete, one undo step each; reload keeps labels and colors; issue #149)
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/regions_list_test.mjs
+      - name: UI modes behind ?ui=modes (five modes, view and labels kept across switches, Compare groups, Review keys, mode in links; issue #19)
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/ui_modes_test.mjs
       - name: Shared links naming experimental / retired models (sidebar only, seconds)
         env: { SITE: "${{ runner.temp }}/site" }
         run: node demo/test/link_restore_test.mjs
