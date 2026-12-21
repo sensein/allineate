@@ -282,9 +282,21 @@ window.__hwPy = {
     say(`python: ${ann.length} annotations "py: ${name}"`);
   },
 };
+// Python modules this site ships next to the prelude (demo/py/<name>.py), written into Pyodide's file system the first time code
+// imports one; the packages they import (scipy) load with them. A layer regenerated from its saved code finds them the same way.
+const PY_MODULES = ['levelsets_lite'], pyLoaded = new Set();
+async function withPyModules(py, code) {
+  for (const name of PY_MODULES) {
+    if (pyLoaded.has(name) || !new RegExp(`^\\s*(import|from)\\s+${name}\\b`, 'm').test(code)) continue;
+    const res = await fetch(HERE(`py/${name}.py`)); if (!res.ok) throw new Error(`could not load py/${name}.py (${res.status})`);
+    const txt = await res.text(), D = '/opt/allineate';                          // the directory trace-ui.js uses for hwseg.labels
+    await py.loadPackagesFromImports(txt); py.FS.mkdirTree(D); py.FS.writeFile(`${D}/${name}.py`, txt);
+    py.runPython(`import sys, importlib\nif '${D}' not in sys.path: sys.path.insert(0, '${D}')\nimportlib.invalidate_caches()`); pyLoaded.add(name);
+  }
+}
 async function runPyCode(code, ctx) {                                            // one Python job at a time
   const job = pyQ.then(async () => {
-    const py = await getPy(); await py.loadPackagesFromImports(code);
+    const py = await getPy(); await withPyModules(py, code); await py.loadPackagesFromImports(code);
     const prev = pyCtx; pyCtx = ctx || null; if (!ctx) { pyCode = code; window.__hwNg.pyOut = ''; }
     try { const g = py.toPy({}); g.set('ng', py.pyimport('ng')); await py.runPythonAsync(code, { globals: g }); }
     finally { pyCtx = prev; }

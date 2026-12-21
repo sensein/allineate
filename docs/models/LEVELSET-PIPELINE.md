@@ -428,6 +428,28 @@ sample, these intervals describe this sample only.
   agrees better with myelin on the one cross-check slab. The choice is open.
 - **The bank views are 16 planes.** The z extent is too short for the cortex's third dimension, as in LEVELSETS.md.
 
+## In the browser (issue #208)
+
+The Python panel's demo "Tissue, inner region and depth from level sets" (`demo/py/demos/06_levelsets.py`) runs this
+pipeline on any view, with no exported model. Pyodide has NumPy and SciPy but not this package, so the site ships a
+compact port, `demo/py/levelsets_lite.py`, which `demo/ng-hook.js` writes into Pyodide's file system the first time
+code imports it. The port has the same math as `normalize`, `features`, `regions` and `pipeline.run_view`, except: no
+strip-seam rows (the panel does not know the stitch geometry; data-found tile steps are still removed), no geodesic
+active contour, Otsu and ranks accumulated in float64 (Pyodide's NumPy is 32-bit), and a matrix form of the long
+Gaussians on small grids (equal up to rounding). `tests/test_levelsets_lite.py` runs both on an artifact phantom with
+either feature choice: normalized intensity, tissue mask, feature stack and level sets agree (labels on at least 99.9%
+of the voxels, the same naming call), and the downsampled run is checked against the phantom's truth.
+
+The demo reads 3 planes, block-averages the view to at most 384 voxels per in-plane axis (voxels with data only), runs
+with the package's iteration limits (60 and 300, both stop early) and writes two segmentation layers: 1 edge band (no
+class decision), 2 outer tissue, 3 inner phase; and depth bands from the tissue edge, one per edge-band width (300 um,
+or 1.5 voxels of the working grid when that is wider), so band 1 is the edge band. `FEATURES` at the top of the demo
+chooses `"intensity"` (the default above) or `"stack"`. The inner phase is called white matter only when the stain rule
+fires, and the demo then prints that the name is unvalidated; it always prints the limits above. In the end-to-end
+test (`demo/test/py_demos_test.mjs`, YO, NN and LEC at 150, 8 and 1.2 um per screen pixel) the pipeline itself takes
+about 2-9 s in Pyodide (5-17 s per run, with reading the view). Views under 3 mm across get a note: the scales here
+(300 um band, 1.5 mm initial depth) were set for views of several mm.
+
 ## Next
 
 - A general-purpose multiscale model is being planned separately (issue #206). This pipeline may be revisited based
