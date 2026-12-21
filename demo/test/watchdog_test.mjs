@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { patchMethods, guarded, callTimeoutMs, hooks, MARK } from './guard.mjs';
+import { patchMethods, guarded, callTimeoutMs, hooks, killTrees, MARK } from './guard.mjs';
 
 const WATCHDOG = pathToFileURL(fileURLToPath(new URL('./watchdog.mjs', import.meta.url))).href;
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'watchdog-test-'));
@@ -94,11 +94,20 @@ process.env.E2E_CLOSE_TIMEOUT_S = '0.3'; process.env.E2E_CALL_TIMEOUT_S = '0.4';
 class FakeBrowser { close() { return new Promise(() => {}); } newPage() { return new Promise(() => {}); } }
 class FakeContext { close() { return new Promise(() => {}); } }
 patchMethods(FakeBrowser.prototype, 'browser', ['close', 'newPage']); patchMethods(FakeContext.prototype, 'context', ['close']);
-let killed = 0; hooks.kill = () => ++killed; seen = ''; process.stderr.write = (c) => { seen += c; return true; };
-const t0c = Date.now(); r = await attempt(() => new FakeBrowser().close()); r.ms = Date.now() - t0c; const rc = await attempt(() => new FakeContext().close()); const closeOut = seen; const rn = await attempt(() => new FakeBrowser().newPage());
+const killedFor = []; let killed = 0; hooks.kill = (b) => { killedFor.push(b); return ++killed; }; seen = ''; process.stderr.write = (c) => { seen += c; return true; };
+const bA = new FakeBrowser(), bB = new FakeBrowser(); bA.browser = () => bA; const ctxB = new FakeContext(); ctxB.browser = () => bB;
+const t0c = Date.now(); r = await attempt(() => bA.close()); r.ms = Date.now() - t0c; const rc = await attempt(() => ctxB.close()); const closeOut = seen; const rn = await attempt(() => new FakeBrowser().newPage());
 process.stderr.write = errWrite;
 check('a browser.close / context.close that stalls warns, kills the browser and goes on (no failure, no E2E-TIMEOUT)',
   !r.msg && !rc.msg && r.ms < 1500 && killed === 2 && /^WARN {2}browser\.close did not return/m.test(closeOut) && /^WARN {2}context\.close did not return/m.test(closeOut) && !closeOut.includes(MARK), `${JSON.stringify(r)} ${JSON.stringify(rc)} ${killed} | ${closeOut.slice(0, 300)}`);
+check('each stalled close kills its own browser only (bA for bA.close(), bB for ctxB.close()), never the other one', killedFor.length === 2 && killedFor[0] === bA && killedFor[1] === bB);
+// real processes: killing the tree of one stand-in browser leaves the other (and its children) alive
+const mk = () => spawn('sh', ['-c', 'sleep 60 & sleep 60 & wait'], { stdio: 'ignore' });
+const pA = mk(), pB = mk(); await new Promise((res) => setTimeout(res, 500));
+const nk = killTrees([pA.pid]); await new Promise((res) => setTimeout(res, 300));
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+check('killTrees kills one process tree (root and children) and leaves another browser\'s tree alive', nk >= 3 && !alive(pA.pid) && alive(pB.pid), `${nk} killed`);
+killTrees([pB.pid]);
 check('a hung call in a test (browser.newPage) still fails hard', rn.msg && rn.msg.startsWith(MARK), JSON.stringify(rn));
 process.env.E2E_CALL_TIMEOUT_S = '0';
 // E2E_CALL_TIMEOUT_S=0 turns the limit off; a value that is not a number is rejected, not ignored

@@ -70,15 +70,26 @@ const runModel = async () => {   // the stable hier_regions model on a small vie
   await page.setViewportSize({ width: 640, height: 480 }); await page.waitForTimeout(3000);
   await ctl(page, '#model', 'hier_regions');
   const since = await page.evaluate(() => Date.now()); await press(page, '#run');
-  const done = (t) => page.evaluate((t_) => (window.__shell.hook().events || []).filter((e) => e.t >= t_ && /hierarchical regions|error|zoom in/.test(e.msg)).map((e) => e.msg).pop(), t);
+  const done = (t) => page.evaluate((t_) => { const h = window.__shell.hook(); return h && (h.events || []).filter((e) => e.t >= t_ && /hierarchical regions|error|zoom in/.test(e.msg)).map((e) => e.msg).pop(); }, t);   // no hook while the frame reloads: not done yet
   let msg = null; const ts = Date.now();
   while (!msg && Date.now() - ts < 300000) { await page.waitForTimeout(1000); msg = await done(since); }
-  const last = await page.evaluate(() => window.__shell.hook().last), c = (last && last.counts) || [], n = c.reduce((a, b) => a + b, 0);
+  const last = await page.evaluate(() => { const h = window.__shell.hook(); return h && h.last; }), c = (last && last.counts) || [], n = c.reduce((a, b) => a + b, 0);
   const ok = !!msg && /hierarchical regions/.test(msg) && !!(last && last.hregions) && n - (c[0] || 0) > 0;
   await page.setViewportSize({ width: 1500, height: 900 });
   return [ok && (await ngLayers()).some((l) => /^hwseg /.test(l.name)), String(msg).slice(0, 120)];
 };
-const slabSources = async (base) => { const v = (await ngLayers()).filter((l) => /virtual\/slab\//.test(l.source)); return v.length > 0 && v.every((l) => l.source.includes(base + 'virtual/')); };
+// what the slab layers are, for the failure detail (origins dropped): an intermittent failure here needs to show which source it saw
+const slabDetail = async () => (await ngLayers()).map((l) => `${l.type}:${l.name}=${l.source.replace(/https?:\/\/[^/"]+/g, '').slice(0, 110)}`).join(' ; ');
+// The Neuroglancer frame can reload once while the page settles (the worker takeover, registerVolumeWorker): for a moment the frame
+// has no viewer, no layers, and no hook (shell.hook() is undefined). A single read right then saw "no slab layer" (CI, shard 1,
+// 6.3 s after the sample change). So poll until the frame has settled with its slab layers; the check still fails, with what it saw,
+// when they never come or point at another site's volumes.
+const slabSources = async (base, wait = 60000) => {
+  const ok = async () => { const v = (await ngLayers()).filter((l) => /virtual\/slab\//.test(l.source)); return v.length > 0 && v.every((l) => l.source.includes(base + 'virtual/')); };
+  const t0 = Date.now();
+  while (Date.now() - t0 < wait) { try { if (await ok()) return true; } catch (e) { if (!/context was destroyed|navigat/i.test(String(e.message || e))) throw e; } await page.waitForTimeout(1000); }
+  return false;
+};
 
 // 1. production first: its worker (scope /allineate/) is registered before the preview is ever opened
 await page.goto(PROD);
@@ -93,7 +104,7 @@ await page.waitForTimeout(5000);
 const scopes = async () => (await page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).map((r) => r.scope))).sort();
 check('preview registers its own worker next to the production one', JSON.stringify(await scopes()) === JSON.stringify([PROD, PR]), JSON.stringify(await scopes()));
 check('preview Neuroglancer frame is controlled by the preview worker', (await ngController()) === PR + 'sw.js', String(await ngController()));
-await step('preview opens a stitched slab (virtual volume under /allineate/pr-1/)', async () => { const s = await pickSlab(); return [await slabSources(PR), 'sample ' + s]; });
+await step('preview opens a stitched slab (virtual volume under /allineate/pr-1/)', async () => { const s = await pickSlab(), ok = await slabSources(PR); return [ok, 'sample ' + s + (ok ? '' : ' | ' + (await slabDetail()))]; });
 await step('preview runs the stable model hier_regions on that slab', runModel);
 const ngLink = ngFrame() ? ngFrame().url() : null;
 await page.screenshot({ path: path.join(OUT, 'preview_path_pr.png') });
@@ -145,7 +156,7 @@ await page.goto(PROD);
 await step('production page still loads after the preview, hook ready', async () => { await hookReady(); return [true]; });
 await page.waitForTimeout(5000);
 check('production Neuroglancer frame is still controlled by the production worker', (await ngController()) === PROD + 'sw.js', String(await ngController()));
-await step('production opens a stitched slab (virtual volume under /allineate/)', async () => { const s = await pickSlab(); return [await slabSources(PROD), 'sample ' + s]; });
+await step('production opens a stitched slab (virtual volume under /allineate/)', async () => { const s = await pickSlab(), ok = await slabSources(PROD); return [ok, 'sample ' + s + (ok ? '' : ' | ' + (await slabDetail()) + ' | controller ' + (await ngController()))]; });
 await step('production runs the stable model hier_regions', runModel);
 await page.screenshot({ path: path.join(OUT, 'preview_path_prod.png') });
 const servedAfter = await served();

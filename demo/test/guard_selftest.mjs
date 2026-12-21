@@ -7,7 +7,7 @@ import { chromium } from 'playwright';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { installGuard, consoleTail, killBrowserProcesses, MARK } from './guard.mjs';
+import { installGuard, consoleTail, hooks, MARK } from './guard.mjs';
 
 process.env.E2E_CALL_TIMEOUT_S = '3';
 process.env.SHOT_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-selftest-'));
@@ -59,9 +59,12 @@ r = await attempt(() => frozen.evaluate(() => { for (;;) { /* a renderer that ne
 check('a frozen renderer: the evaluate fails within the limit', r.msg && r.msg.startsWith(MARK) && r.ms < 20000, `${r.ms} ms | ${r.msg}`);
 r = await attempt(() => frozen.screenshot({ path: path.join(process.env.SHOT_DIR, 'x.png') }));
 check('and a screenshot of it fails at once with the same cause', r.msg && r.msg.startsWith(MARK) && r.ms < 1000, `${r.ms} ms | ${r.msg}`);
-const victim = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
-const nKilled = killBrowserProcesses(); await new Promise((res) => setTimeout(res, 1000));
-check('killBrowserProcesses stops the Chromium this process launched (the teardown-stall remedy), and close() after it returns', nKilled >= 1 && !victim.isConnected() && !(await attempt(() => victim.close())).msg, `${nKilled} killed`);
+const victim = await chromium.launch({ headless: true, args: ['--no-sandbox'] }), bystander = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
+const bp = await bystander.newPage(); await bp.setContent('<p>alive</p>');
+const nKilled = hooks.kill(victim); await new Promise((res) => setTimeout(res, 1500));
+check('the teardown remedy kills the stalled browser\'s own processes only: the other browser keeps working, and close() after it returns',
+  nKilled >= 1 && !victim.isConnected() && bystander.isConnected() && (await bp.evaluate(() => 6 * 7)) === 42 && !(await attempt(() => victim.close())).msg, `${nKilled} killed`);
+await bystander.close();
 r = await attempt(() => browser.close());
 check('the browser still closes', !r.msg, `${r.ms} ms ${r.msg || ''}`);
 fs.rmSync(process.env.SHOT_DIR, { recursive: true, force: true });

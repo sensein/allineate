@@ -52,7 +52,7 @@ Calls that legitimately take minutes (Python and model runs, Pyodide / onnxrunti
 `E2E_CALL_TIMEOUT_S=0` turns the limit off; a value that is not a number stops the test at start. Locator `evaluate`,
 `evaluateAll` and `boundingBox`, `waitForEvent` and element handles are covered; `launchPersistentContext`, `connect` and
 `connectOverCDP` are not, and a test that uses them gets a warning. `browser.close()` and `context.close()` are different: headless Chromium sometimes stalls in teardown after every check has passed, so
-`E2E_CLOSE_TIMEOUT_S` (default 20) bounds them, and on expiry the guard prints a `WARN`, kills this process's Chromium processes and
+`E2E_CLOSE_TIMEOUT_S` (default 20) bounds them, and on expiry the guard prints a `WARN`, kills that browser's own processes (recorded at launch; another browser of the test is left alone) and
 goes on (no failure, no retry). Messages show selectors and the URL origin, never what
 is filled or typed. A call that has not settled by then rejects with `E2E-TIMEOUT page.evaluate(...) did not return within 90 s ...; last
 check: PASS <name>`, so the step is named instead of the job hanging until the watchdog. The first time a page hangs,

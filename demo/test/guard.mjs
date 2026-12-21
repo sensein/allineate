@@ -129,18 +129,38 @@ export async function guarded(label, owner, fn, args = [], ms = callTimeoutMs())
 /** Closing a browser or context can stall in headless Chromium's teardown (GPU channel, SwiftShader) after every check has passed: that
  * is not a test failure. Bound it (E2E_CLOSE_TIMEOUT_S, default 20 s); on expiry say so (WARN), kill this process's Chromium
  * processes and go on, without failing the test or marking it for a retry. Hangs in the calls a test makes stay hard failures. */
-export const hooks = { kill: killBrowserProcesses };
-export function killBrowserProcesses() {
-  let rows;
-  try { rows = execFileSync('ps', ['-eo', 'pid=,ppid=,comm='], { encoding: 'utf8' }).split('\n'); } catch { return 0; }
-  const kids = new Map(), comm = new Map();
-  for (const l of rows) { const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(l); if (m) { (kids.get(+m[2]) || kids.set(+m[2], []).get(+m[2])).push(+m[1]); comm.set(+m[1], m[3]); } }
+export const hooks = { kill: killBrowserOf, snapshot: chromiumPids };
+/** pid -> { ppid, comm } of every process on the machine, and the descendants of `pid` */
+function processTable() {
+  const kids = new Map(), comm = new Map(), ppid = new Map();
+  try {
+    for (const l of execFileSync('ps', ['-eo', 'pid=,ppid=,comm='], { encoding: 'utf8' }).split('\n')) {
+      const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(l);
+      if (m) { (kids.get(+m[2]) || kids.set(+m[2], []).get(+m[2])).push(+m[1]); comm.set(+m[1], m[3]); ppid.set(+m[1], +m[2]); }
+    }
+  } catch { /* no ps: nothing to find */ }
+  return { kids, comm, ppid };
+}
+const subtree = (kids, pid, out = []) => { for (const k of kids.get(pid) || []) { out.push(k); subtree(kids, k, out); } return out; };
+/** the Chromium processes below this node process right now (before and after a launch, their difference is the new browser's) */
+export function chromiumPids() {
+  const { kids, comm } = processTable();
+  return new Set(subtree(kids, process.pid).filter((p) => /chrom|headless_shell/i.test(comm.get(p) || '')));
+}
+/** the roots of the new Chromium processes: those whose parent is not itself new */
+const rootsOf = (before, after) => [...after].filter((p) => !before.has(p) && !after.has(processTable().ppid.get(p)));
+/** kill these processes and everything below them (never another browser's) */
+export function killTrees(roots) {
+  const { kids } = processTable();
   let n = 0;
-  const walk = (pid) => { for (const k of kids.get(pid) || []) { walk(k); if (/chrom|headless_shell/i.test(comm.get(k) || '')) { try { process.kill(k, 'SIGKILL'); n++; } catch { /* gone */ } } } };
-  walk(process.pid);
+  for (const r of roots) for (const p of [...subtree(kids, r).reverse(), r]) { try { process.kill(p, 'SIGKILL'); n++; } catch { /* gone */ } }
   return n;
 }
-async function teardown(label, run) {
+const roots = new WeakMap();                                                 // browser object -> the pids of its own process tree
+function killBrowserOf(browser) { return browser && roots.has(browser) ? killTrees(roots.get(browser)) : 0; }
+/** the browser a close() on this object belongs to (a context knows its browser) */
+const browserOf = (self) => { try { return typeof self.browser === 'function' ? self.browser() : self; } catch { return null; } };
+async function teardown(label, self, run) {
   const ms = seconds('E2E_CLOSE_TIMEOUT_S', 20);
   if (ms === Infinity) return run();
   const call = Promise.resolve().then(run);
@@ -150,8 +170,8 @@ async function teardown(label, run) {
   try {
     const r = await Promise.race([call, stall]);
     if (r !== STALL) return r;
-    const n = hooks.kill();
-    process.stderr.write(`WARN  ${label} did not return within ${+(ms / 1000).toFixed(1)} s (headless Chromium teardown stall, E2E_CLOSE_TIMEOUT_S); killed ${n} browser process(es) and went on; last check: ${state.lastCheck || 'none'}\n`);
+    const n = hooks.kill(browserOf(self));
+    process.stderr.write(`WARN  ${label} did not return within ${+(ms / 1000).toFixed(1)} s (headless Chromium teardown stall, E2E_CLOSE_TIMEOUT_S); killed ${n} process(es) of that browser and went on; last check: ${state.lastCheck || 'none'}\n`);
   } finally { clearTimeout(timer); }
 }
 const STALL = Symbol('stall');
@@ -165,7 +185,7 @@ export function patchMethods(proto, cls, names) {
     if (typeof orig !== 'function') continue;
     state.orig.set(`${cls}.${name}`, orig);
     if (`${cls}.${name}` === 'browser.close' || `${cls}.${name}` === 'context.close') {
-      proto[name] = function (...args) { return teardown(`${cls}.${name}`, () => orig.apply(this, args)); };
+      proto[name] = function (...args) { return teardown(`${cls}.${name}`, this, () => orig.apply(this, args)); };
       continue;
     }
     proto[name] = function (...args) {
@@ -228,7 +248,12 @@ export async function installGuard() {
   }
   callTimeoutMs(); slowCallTimeoutMs();                                       // a bad E2E_CALL_TIMEOUT_S stops the test here, loudly
   const launch = chromium.launch.bind(chromium);
-  chromium.launch = async (...a) => { const b = await guarded('chromium.launch', chromium, () => launch(...a), a, Math.max(callTimeoutMs(), 120000)); adoptBrowser(b); return b; };
+  chromium.launch = async (...a) => {
+    const before = hooks.snapshot();
+    const b = await guarded('chromium.launch', chromium, () => launch(...a), a, Math.max(callTimeoutMs(), 120000));
+    roots.set(b, rootsOf(before, hooks.snapshot()));                       // this browser's own process tree, for a close that stalls
+    adoptBrowser(b); return b;
+  };
   return true;
 }
 /** called by the watchdog when the test is stopped for good: say where it was, then stop; resolves when the output is out */
