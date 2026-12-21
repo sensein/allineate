@@ -178,7 +178,9 @@ affected (rank <= 4 uses `vecN<u32>`). The `1.33.0-dev.20261112` build of onnxru
 
 `demo/webgpu-compat.js` works around it: on Firefox only, it wraps `GPUDevice.prototype.createShaderModule` and replaces
 each `alias NAME = array<...>;` by its type before the shader reaches the browser (the WGSL means the same). The ONNX
-loaders (`packages/runtime/src/backends/ort.ts`, `demo/nd/nd-seg.js`) install it before ONNX Runtime loads. Checked
+loaders (`packages/runtime/src/backends/ort.ts`, `demo/nd/nd-seg.js`) install it before ONNX Runtime loads. On Firefox the
+log says so: the "on webgpu" line, then after the first run "WebGPU (Firefox WGSL compat: N of M shaders rewritten)",
+also when that run fails. Checked
 offline (2026-12-20): the WGSL that 1.31.1 generates for `unet3d.onnx` in Chromium with subgroups hidden (as on Firefox),
 translated to Metal by naga-cli 31.0.1, gives 9 of 20 shaders with distinct wrapper structs for one array type, and the
 Concat shader's calls at Metal lines 200 and 212 are exactly the ones Firefox reports; after the rewrite no shader has them.

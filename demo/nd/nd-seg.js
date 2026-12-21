@@ -7,7 +7,7 @@
 // Every runner takes a tile of the pyramid as log(I+1) (z, y, x), the voxel spacing in um and a declared object diameter in um,
 // and returns either linked 3-D instances (same linking rule as our own programs: demo/instances.js) or a class mask.
 import { resizePlane2D, runNet2D, followFlows2D, clusterMasks, removeBadFlowMasks2D, fillHolesAndRemoveSmallMasks } from './cellpose-core.js';
-import { installWebGpuCompat } from '../webgpu-compat.js'; // Firefox (wgpu): WGSL array aliases inlined before ONNX Runtime compiles shaders
+import { installWebGpuCompat, webGpuCompatNote } from '../webgpu-compat.js'; // Firefox (wgpu): WGSL array aliases inlined before ONNX Runtime compiles shaders
 import * as SD from './stardist-core.js';
 import { createDetector } from './cellfinder-detect.js';
 import { labelComponents, linkTracks } from '../instances.js';
@@ -85,7 +85,7 @@ export async function getSession(key, say = () => {}) {
     epReason = force ? 'forced' : M.dims === 3 ? '3-D convolutions on WASM' : !('gpu' in navigator) ? 'no WebGPU' : soft ? 'software WebGPU adapter: WASM is faster' : 'WebGPU first';
     const order = force ? [force] : (M.dims === 3 || !('gpu' in navigator) || soft ? ['wasm'] : ['webgpu', 'wasm']);
     let last = null;
-    for (const ep of order) { try { const s = await ort.InferenceSession.create(buf, { executionProviders: [ep], graphOptimizationLevel: 'all' }); epUsed[key] = ep; say(`${key}: onnxruntime-web ${ORT_VERSION} on ${ep}`); return s; } catch (e) { last = e; } }
+    for (const ep of order) { try { const s = await ort.InferenceSession.create(buf, { executionProviders: [ep], graphOptimizationLevel: 'all' }); epUsed[key] = ep; say(`${key}: onnxruntime-web ${ORT_VERSION} on ${ep}${ep === 'webgpu' && webGpuCompatNote() ? ` (${webGpuCompatNote()})` : ''}`); return s; } catch (e) { last = e; } }
     throw new Error(`${key}: could not create an ONNX session (${last && last.message})`);
   })().catch((e) => { delete sessions[key]; throw e; }));
 }

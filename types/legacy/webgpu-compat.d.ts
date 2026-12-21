@@ -4,6 +4,9 @@ export function isWgpu(nav?: { userAgent?: string }): boolean;
 export interface CompatResult {
   installed: boolean;
   reason: string;
+  /** shaders seen and rewritten since installation (live counts) */
   stats?: { shaders: number; rewritten: number };
 }
 export function installWebGpuCompat(opts?: { force?: boolean; nav?: { userAgent?: string } }): CompatResult;
+export function webGpuCompatStatus(): CompatResult;
+export function webGpuCompatNote(): string;

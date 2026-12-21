@@ -1,7 +1,15 @@
 // demo/webgpu-compat.js: the WGSL rewrite for wgpu (Firefox) WebGPU, which inlines array aliases so the index types of
 // rank > 4 tensors in ONNX Runtime's shaders stay one type in wgpu's Metal translation (gfx-rs/wgpu#10580).
+import fs from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
-import { inlineArrayAliases, installWebGpuCompat, isWgpu } from '@legacy/webgpu-compat.js';
+import { inlineArrayAliases, installWebGpuCompat, isWgpu, webGpuCompatNote, webGpuCompatStatus } from '@legacy/webgpu-compat.js';
+
+// a real shader: the Concat that ONNX Runtime Web 1.31.1 generates for the 3-D U-Net (unet3d.onnx, 5-D tensors, subgroups off as
+// on Firefox), captured from createShaderModule in Chromium; and its rewrite, which naga-cli 31.0.1 translates to Metal with
+// one wrapper struct for array<u32, 5> (the original gives three, and the calls Firefox rejects; docs/dev/ONNX-BROWSER.md)
+const fixture = (f: string) => fs.readFileSync(new URL(`./fixtures/${f}`, import.meta.url), 'utf8');
+const ORT_CONCAT = fixture('ort-1.31.1-concat-5d.wgsl');
+const ORT_CONCAT_INLINED = fixture('ort-1.31.1-concat-5d.inlined.wgsl');
 
 // the shape of ONNX Runtime Web 1.31.1's Concat shader for 5-D tensors (shortened), the one that failed on Firefox / Metal
 const CONCAT = `alias input_0_value_t = f32;
@@ -35,6 +43,43 @@ describe('inlineArrayAliases', () => {
     const v = 'alias output_indices_t = vec4<u32>;\nfn f(i: output_indices_t) {}';
     expect(inlineArrayAliases(v)).toBe(v);
     expect(inlineArrayAliases('fn main() {}')).toBe('fn main() {}');
+  });
+
+  it("rewrites ONNX Runtime's real Concat shader exactly as checked with naga", () => {
+    expect(ORT_CONCAT).toContain('alias input_0_indices_t = array<u32, 5>;');
+    expect(ORT_CONCAT).toContain('set_output_by_indices(output_indices, input_0[');
+    const out = inlineArrayAliases(ORT_CONCAT);
+    expect(out).toBe(ORT_CONCAT_INLINED);
+    expect(out).not.toMatch(/_indices_t\b/);
+    expect(out).toContain('fn set_output_by_indices(indices: array<u32, 5>, value: vec4<f32>) {');
+    expect(inlineArrayAliases(out)).toBe(out); // idempotent
+  });
+
+  it('leaves declared names, members and member accesses that spell an alias name alone', () => {
+    const src = [
+      'alias idx_t = array<u32, 5>;',
+      'struct S { idx_t: u32, other: idx_t };',
+      'fn f(idx_t: u32) -> idx_t { var r: idx_t; return r; }',
+      'fn g(s: S) -> u32 { return s.idx_t + s . idx_t; }',
+      'fn h() { let idx_t = 1u; var idx_t2 = 2u; const c: idx_t = idx_t(); }',
+      'fn k() { var idx_t = 3u; var<function> idx_t: u32; }',
+      'override idx_t: u32 = 1u;',
+      'fn idx_t() {}',
+    ].join('\n');
+    const out = inlineArrayAliases(src).split('\n');
+    expect(out[0]).toBe('');
+    expect(out[1]).toBe('struct S { idx_t: u32, other: array<u32, 5> };');
+    expect(out[2]).toBe('fn f(idx_t: u32) -> array<u32, 5> { var r: array<u32, 5>; return r; }');
+    expect(out[3]).toBe('fn g(s: S) -> u32 { return s.idx_t + s . idx_t; }');
+    expect(out[4]).toBe('fn h() { let idx_t = 1u; var idx_t2 = 2u; const c: array<u32, 5> = array<u32, 5>(); }');
+    expect(out[5]).toBe('fn k() { var idx_t = 3u; var<function> idx_t: u32; }');
+    expect(out[6]).toBe('override idx_t: u32 = 1u;');
+    expect(out[7]).toBe('fn idx_t() {}');
+  });
+
+  it('uses Unicode identifier boundaries', () => {
+    const out = inlineArrayAliases('alias ñ_t = array<u32, 5>;\nvar<private> a: ñ_t;\nvar<private> b: añ_t;\nvar<private> c: ñ_tä;');
+    expect(out.trim().split('\n')).toEqual(['var<private> a: array<u32, 5>;', 'var<private> b: añ_t;', 'var<private> c: ñ_tä;']);
   });
 
   it('resolves an alias of an array alias and nested array types', () => {
@@ -87,11 +132,33 @@ describe('installWebGpuCompat', () => {
     const { seen, device } = fakeDevice();
     const r = installWebGpuCompat({ nav: firefox });
     expect(r.installed).toBe(true);
-    expect(installWebGpuCompat({ nav: firefox }).reason).toBe('already installed');
+    expect(installWebGpuCompat({ nav: firefox }).installed).toBe(true); // a second call keeps the one wrapper
     device.createShaderModule({ code: CONCAT });
     device.createShaderModule({ code: 'fn main() {}' });
     expect(seen[0]).toBe(inlineArrayAliases(CONCAT));
     expect(seen[1]).toBe('fn main() {}');
     expect(r.stats).toEqual({ shaders: 2, rewritten: 1 });
+  });
+
+  it('keeps the receiver, the label and the other descriptor fields, and reports its counts', () => {
+    const calls: { self: unknown; desc: Record<string, unknown> }[] = [];
+    class FakeGPUDevice {
+      createShaderModule(desc: Record<string, unknown>) {
+        calls.push({ self: this, desc });
+        return { label: desc.label };
+      }
+    }
+    g.GPUDevice = FakeGPUDevice;
+    installWebGpuCompat({ nav: firefox });
+    const device = new FakeGPUDevice();
+    const hints = [{ entryPoint: 'main' }];
+    const mod = device.createShaderModule({ label: 'Concat', code: ORT_CONCAT, compilationHints: hints });
+    expect(mod).toEqual({ label: 'Concat' });
+    expect(calls[0]!.self).toBe(device);
+    expect(calls[0]!.desc.label).toBe('Concat');
+    expect(calls[0]!.desc.compilationHints).toBe(hints);
+    expect(calls[0]!.desc.code).toBe(ORT_CONCAT_INLINED);
+    expect(webGpuCompatStatus().installed).toBe(true);
+    expect(webGpuCompatNote()).toBe('Firefox WGSL compat: 1 of 1 shaders rewritten');
   });
 });
