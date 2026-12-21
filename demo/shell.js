@@ -413,6 +413,8 @@ else if (ui.model) linkNotice ||= `The link's model "${ui.model}" is ${linkModel
 if (linkNotice) { banner.log(linkNotice, 'error'); ui.auto = false; }
 if (ui.alpha) { $('segalpha').value = ui.alpha; $('segalpha-v').textContent = ui.alpha + '%'; } if (ui.depth) $('depth').value = ui.depth; if (ui.diam) $('diam').value = ui.diam; if (ui.auto) $('auto').checked = true; legend(); showDiam();
 window.__shell = { open, hook, shareUrl, linkNotice, refreshInfo: updateInfo, get current() { return current; } };
-// UI modes (issue #19), behind ?ui=modes or a link that names a mode (ui.app): demo/modes.js lays the controls above out in five modes
-if (q.get('ui') === 'modes' || q.get('app') || ui.app !== undefined) { try { window.__modes = await (await import('./modes.js')).installModes({ shell: window.__shell, ui, search: location.search, css: new URL('modes.css', location.href).href }); } catch (e) { banner.log('UI modes unavailable: ' + (e.message || e), 'error'); } }
+// UI modes (issues #19, #176), the page's only layout: demo/modes.js lays the controls above out in five modes (Workbench holds
+// them all). A link opens the mode it names (ui.app or ?app=), else Explore. Should the module fail to load, the controls stay
+// in the sidebar, with the error in the status line.
+{ try { window.__modes = await (await import('./modes.js')).installModes({ shell: window.__shell, ui, search: location.search, css: new URL('modes.css', location.href).href }); } catch (e) { banner.log('UI modes unavailable: ' + (e.message || e), 'error'); } }
 await open(shared && shared.ng ? shared.ng : null);

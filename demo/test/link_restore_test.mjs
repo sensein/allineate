@@ -1,5 +1,5 @@
-// Shared links naming an experimental or a retired model (issue #6): the sidebar must keep the link's model and say so, never switch
-// silently. Checks the sidebar only (no model is run), so it is quick. Env: SITE=<assembled tree>, SHOT_DIR, PORT
+// Shared links naming an experimental or a retired model (issue #6): the model controls must keep the link's model and say so,
+// never switch silently; an older link opens in Explore (#176). Checks the controls only (no model is run), so it is quick. Env: SITE=<assembled tree>, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
@@ -16,7 +16,8 @@ let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; cons
 async function load(ui) {
   const page = await browser.newPage(); const errs = []; page.on('pageerror', (e) => errs.push(e.message));
   await page.goto(link(ui)); await page.waitForFunction(() => !!window.__shell, null, { timeout: 60000 });
-  const s = await page.evaluate(() => ({ model: document.getElementById('model').value, exp: document.getElementById('showexp').checked, auto: document.getElementById('auto').checked,
+  await page.waitForFunction(() => !!document.body.dataset.hwMode, null, { timeout: 30000 }).catch(() => {});
+  const s = await page.evaluate(() => ({ mode: document.body.dataset.hwMode, model: document.getElementById('model').value, exp: document.getElementById('showexp').checked, auto: document.getElementById('auto').checked,
     notice: window.__shell.linkNotice, label: document.getElementById('model').selectedOptions[0]?.textContent || '' }));
   await page.close(); return { ...s, errs };
 }
@@ -25,6 +26,7 @@ const expId = reg.find((m) => m.role === 'menu' && m.status === 'experimental' &
 const retId = reg.find((m) => m.role === 'menu' && m.status === 'retired' && m.menu && m.input.stains.includes('YO')).id;
 const stableId = reg.find((m) => m.role === 'menu' && m.status === 'stable' && m.input.stains.includes('YO')).id;
 let r = await load({ model: expId, auto: true });
+check('an older link (no mode in it) opens in Explore, the page\'s default mode (#176)', r.mode === 'explore', String(r.mode));
 check(`experimental link (${expId}) keeps its model and turns on the toggle`, r.model === expId && r.exp && !r.notice && r.auto, JSON.stringify(r));
 r = await load({ model: retId, auto: true });
 check(`retired link (${retId}) keeps its model, labelled, with a notice and no auto re-run`, r.model === retId && /\[retired\]/.test(r.label) && /retired/.test(r.notice) && !r.auto, JSON.stringify(r));

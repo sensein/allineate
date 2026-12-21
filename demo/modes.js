@@ -250,7 +250,6 @@ function decodeModes(ui, search) {
   const q = new URLSearchParams(search);
   const u = obj(ui);
   const raw = u.app ?? q.get("app") ?? void 0;
-  const enabled = q.get("ui") === "modes" || raw !== void 0;
   const session = newSession();
   let notice = "";
   if (raw !== void 0) {
@@ -270,7 +269,7 @@ function decodeModes(ui, search) {
   const rv = obj(u.review);
   const seed = int(rv.seed, 0, 2 ** 31 - 1);
   if (seed !== null) session.review = { seed, i: int(rv.i, 0, 9999) ?? 0 };
-  return { enabled, session, notice };
+  return { session, notice };
 }
 function encodeModes(s) {
   const out = { app: s.mode, annotate: { ...s.annotate } };

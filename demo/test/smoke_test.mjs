@@ -6,6 +6,7 @@
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
+import { ctl, press } from './controls.mjs';   // the page is the modes UI (#176): controls set as it sets them
 const LIVE = process.env.LIVE, ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8421);
 let srv = null, base = LIVE;
 if (!LIVE) {
@@ -48,19 +49,19 @@ const probe = await page.evaluate(() => { const v = document.getElementById('ng'
   return { ok: v.crossSectionScale.value === j.crossSectionScale && i >= 0 && Math.abs(cs.scales[i] - j.dimensions.x[0]) < 1e-15, z: [v.crossSectionScale.value, j.crossSectionScale], x: [cs.scales[i], j.dimensions.x] }; });
 check('the Visible line reads zoom and voxel size from the live viewer, equal to its state', probe.ok, JSON.stringify(probe));
 await page.evaluate(() => { document.getElementById('pypanel').open = true; });
-await page.click('#pyselftest'); await page.waitForFunction(() => /ALL PASS|FAIL|Error/.test(document.getElementById('pyout').textContent), null, { timeout: 150000 }).catch(() => {});
+await press(page, '#pyselftest'); await page.waitForFunction(() => /ALL PASS|FAIL|Error/.test(document.getElementById('pyout').textContent), null, { timeout: 150000 }).catch(() => {});
 const st = await page.textContent('#pyout'); check('Python self-test passes', /ALL PASS/.test(st), st.slice(-120).replace(/\n/g, ' '));
-await page.selectOption('#pydemo', '00_hello.py');   // the demo's code is fetched on change: wait for it, or the previous code runs
+await ctl(page, '#pydemo', '00_hello.py');   // the demo's code is fetched on change: wait for it, or the previous code runs
 await page.waitForFunction(() => /marked the centre/.test(document.getElementById('pycode').value), null, { timeout: 30000 }).catch(() => {});
-await page.click('#pyrun');
+await press(page, '#pyrun');
 await page.waitForFunction(() => /marked the centre|Error/.test(document.getElementById('pyout').textContent), null, { timeout: 150000 }).catch(() => {});
 const ho = await page.textContent('#pyout'); check('hello demo runs on the default view', /marked the centre/.test(ho), ho.slice(-120).replace(/\n/g, ' '));
 check('hello demo added its layer', await page.evaluate(() => (document.getElementById('ng').contentWindow.viewer.state.toJSON().layers || []).some((l) => /^py: /.test(l.name))));
 // a real analysis through the Python panel, as a visitor runs it: the blob demo (the one a new visitor starts on; any zoom)
 await step('Python demo 03_blobs finds blobs on the default view', async () => {
-  await page.selectOption('#pydemo', '03_blobs.py');   // the demo's code is fetched on change: wait for it, or the previous code runs
+  await ctl(page, '#pydemo', '03_blobs.py');   // the demo's code is fetched on change: wait for it, or the previous code runs
   await page.waitForFunction(() => /blobs above/.test(document.getElementById('pycode').value), null, { timeout: 30000 });
-  await page.click('#pyrun');
+  await press(page, '#pyrun');
   await page.waitForFunction(() => /blobs above|Error/.test(document.getElementById('pyout').textContent), null, { timeout: 150000 });
   const out = await page.textContent('#pyout'), n = +((out.match(/(\d+) blobs above/) || [])[1] || 0);
   return [n > 0 && (await ngLayers()).some((l) => /^py: .*blobs/.test(l)), out.slice(-120).replace(/\n/g, ' ')];
@@ -69,8 +70,8 @@ await step('Python demo 03_blobs finds blobs on the default view', async () => {
 // at the same center and zoom shows the middle of the slab: seconds on SwiftShader (4 CPUs), where the whole slab takes minutes.
 await step('stable model hier_regions runs on a small view', async () => {
   await page.setViewportSize({ width: 640, height: 480 }); await page.waitForTimeout(3000);
-  await page.selectOption('#model', 'hier_regions');
-  const since = await page.evaluate(() => Date.now()); await page.click('#run');
+  await ctl(page, '#model', 'hier_regions');
+  const since = await page.evaluate(() => Date.now()); await press(page, '#run');
   const done = (t) => page.evaluate((t_) => (window.__shell.hook().events || [])
     .filter((e) => e.t >= t_ && /hierarchical regions|error|zoom in/.test(e.msg)).map((e) => e.msg).pop(), t);
   let msg = null; const ts = Date.now();

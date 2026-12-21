@@ -1,8 +1,8 @@
-// UI modes (issue #19): the DOM side. Behind `?ui=modes` (or a link carrying `ui.app`); without it the shell never loads
-// this module and the page is today's. A mode is a layout of the same page (UI-MODES.md section 6): switching changes CSS
-// grid areas, which existing controls are shown where, Neuroglancer's layout and chrome, and some layer visibility. It
-// never reloads or moves the Neuroglancer frame (moving an iframe in the DOM reloads it), so the view, the layers, the
-// traced labels with their undo history and the Python runtime survive a switch.
+// UI modes (issues #19, #176): the DOM side, the page's only layout (demo/shell.js always loads this module). A mode is a
+// layout of the same page (UI-MODES.md section 6): switching changes CSS grid areas, which existing controls are shown
+// where, Neuroglancer's layout and chrome, and some layer visibility. It never reloads or moves the Neuroglancer frame
+// (moving an iframe in the DOM reloads it), so the view, the layers, the traced labels with their undo history and the
+// Python runtime survive a switch.
 //
 // The existing controls keep their ids and handlers (demo/shell.js): this module moves them into the mode panels once, at
 // start, before the Neuroglancer frame loads, and drives them by setting their value and dispatching `change`.
