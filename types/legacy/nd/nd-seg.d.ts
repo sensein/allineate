@@ -12,6 +12,8 @@ export interface RefCard {
 }
 export const REF: Record<string, RefCard>;
 export function isRef(key: string): boolean;
+/** a model's normalization window (intensity) over a log(I+1) crop; no-data voxels (`valid` 0, else log value 0) left out */
+export function fovNorm(key: string, logVals: ArrayLike<number>, valid?: Uint8Array): { lo: number; hi: number } | null;
 export function refTile(
   key: string,
   vol: Float32Array,

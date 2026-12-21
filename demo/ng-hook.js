@@ -228,7 +228,10 @@ async function pyRead(level, depth, margin) {
   }
   const src = await openSource(view.src), L = src.z.levels[view.level], [y0, y1, x0, x1] = view.box;
   say(`python: reading ${view.zB - view.zA} x ${y1 - y0} x ${x1 - x0} voxels at level ${view.level}...`);
-  const data = await src.z.crop(view.level, view.zA, view.zB, y0, y1, x0, x1);
+  // no data (outside every strip of a stitched slab, chunks missing from the store, the strips' raw 0 padding) reads as NaN, so
+  // Python statistics and thresholds see only the image (ng.read docstring, demo/py/ng_prelude.py)
+  const valid = new Uint8Array((view.zB - view.zA) * (y1 - y0) * (x1 - x0)), data = await src.z.crop(view.level, view.zA, view.zB, y0, y1, x0, x1, valid);
+  for (let i = 0; i < data.length; i++) if (!valid[i]) data[i] = NaN;
   if (!pyCtx || !pyCtx.forced) lastPyView = view;
   return { data, shape: [view.zB - view.zA, y1 - y0, x1 - x0], level: view.level, spacing: [...L.sp], origin: [view.zA, y0, x0], plane: view.zl - view.zA, umPerPx: view.umPerPx ?? 0 };
 }
@@ -349,7 +352,8 @@ async function detect(ctx) {
   if (needs.exposure && gpu) { say(`${label}: streaming exposure window over ${x1 - x0}x${y1 - y0} voxels at level ${P.level}...`); rec = P.rec = await runtime.exposure(srcSpec, P.level, zl, P.box, signal); }
   if (needs.norm) {                                                              // the model's own percentiles over the displayed plane of the whole field of view
     say(`${key}: normalization window over the field of view...`);
-    P.norm = fovNorm(key, await zarr.crop(P.level, zl, zl + 1, y0, y1, x0, x1)); throwIfCancelled(signal);
+    const valid = new Uint8Array((y1 - y0) * (x1 - x0));                       // no data (padding, outside the strips) stays out of the window
+    P.norm = fovNorm(key, await zarr.crop(P.level, zl, zl + 1, y0, y1, x0, x1, valid), valid); throwIfCancelled(signal);
   }
   const R = await runtime.run(P, { signal, fresh: true, say, onProgress: (p) => {
     ctx.progress(p);

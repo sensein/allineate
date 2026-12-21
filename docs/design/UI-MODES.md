@@ -189,7 +189,9 @@ project file (#22). The bar replaces today's banner row, so the page loses no he
 
 - **For:** analysts and developers.
 - **Tasks:** write and run Python on the view (`ng.read()`, `ng.segmentation()`, `ng.annotations()`, the demos), look at
-  text output, figures and tables, and the layers the code wrote; redefine `ng.trace.fill`.
+  text output, figures and tables, and the layers the code wrote; redefine `ng.trace.fill`. `ng.read()` gives voxels
+  without data (strip padding, chunks missing from the store, outside the strips of a slab) as NaN with `v.valid` False;
+  the `ng.util` helpers skip them, `v.filled()` serves scipy, and `ng.segmentation()` writes 0 there.
 - **Layout:** Neuroglancer on the left (about 55%), the Python panel on the right: demo picker, editor, Run, Self-test, and
   an output area with tabs **Console**, **Figures** (PNG images the code emits, for example from matplotlib) and **Layers**
   (the layers the last runs wrote, with show/hide and remove).

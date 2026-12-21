@@ -8,6 +8,7 @@ export class Limiter { constructor(n) { this.n = n; this.q = []; this.run = 0; }
   async go(fn) { if (this.run >= this.n) await new Promise((r) => this.q.push(r)); this.run++;
     try { return await fn(); } finally { this.run--; const r = this.q.shift(); if (r) r(); } } }
 
+const fetchWarned = new Set();   // one console line per store for chunks that failed to load (not cached; asked again next time)
 export class Zarr {
   constructor(id) { this.stat = { inflight: 0, chunks: 0, bytes: 0 }; this.base = S3 + id; this.cache = new Map(); this.bytes = 0; this.net = 0; this.lim = new Limiter(8); this.inflight = new Map(); }
   async init() {
@@ -28,26 +29,36 @@ export class Zarr {
     const L = this.levels[l], n = L.chunks[0] * L.chunks[1] * L.chunks[2];
     this.stat.inflight++;
     const p = this.lim.go(async () => {
-      let arr;
+      // a chunk the store does not have (404, or 403 from S3 for a missing key) is all 0 = no data, and is cached; a failed
+      // fetch (network error, 5xx, bad payload) is also returned as 0 for this read, but not cached, so a later read retries
+      let arr, keep = true;
       try {
         const r = await fetch(`${this.base}/${L.path}/0/0/${cz}/${cy}/${cx}`);
-        if (!r.ok) arr = new Uint16Array(n);
+        if (r.status === 404 || r.status === 403) arr = new Uint16Array(n);
+        else if (!r.ok) throw new Error(`HTTP ${r.status}`);
         else {
           const buf = new Uint8Array(await r.arrayBuffer()); this.net += buf.length;
           const raw = bloscDecode(buf, (s, o) => fz.decompress(s, o));
           arr = new Uint16Array(raw.buffer, raw.byteOffset, raw.byteLength >> 1);
         }
-      } catch (e) { arr = new Uint16Array(n); }
+      } catch (e) {
+        arr = new Uint16Array(n); keep = false;
+        if (!fetchWarned.has(this.base)) { fetchWarned.add(this.base); console.warn(`zarr: chunk ${key} of ${this.base} failed to load (${e && e.message}); read as no data, not cached`); }
+      }
+      this.inflight.delete(key); this.stat.inflight--;
+      if (!keep) return arr;
       this.cache.set(key, arr); this.bytes += arr.byteLength;
       for (const [k, v] of this.cache) { if (this.bytes < 700e6) break; this.cache.delete(k); this.bytes -= v.byteLength; }
-      this.inflight.delete(key); this.stat.inflight--; this.stat.chunks++; this.stat.bytes = this.net;
+      this.stat.chunks++; this.stat.bytes = this.net;
       return arr;
     });
     this.inflight.set(key, p);
     return p;
   }
-  // log(I+1) crop as Float32Array [z0,z1)x[y0,y1)x[x0,x1)
-  async crop(l, z0, z1, y0, y1, x0, x1) {
+  // log(I+1) crop as Float32Array [z0,z1)x[y0,y1)x[x0,x1). `valid` (optional Uint8Array of the same length) is set to 1 where
+  // the voxel holds data: a raw value of 0 is no data (chunks missing from the store read as 0, and the strips pad with 0; the
+  // camera offset keeps real voxels above 0), so it stays 0 there.
+  async crop(l, z0, z1, y0, y1, x0, x1, valid) {
     const L = this.levels[l], [cz, cy, cx] = L.chunks, out = new Float32Array((z1 - z0) * (y1 - y0) * (x1 - x0));
     const jobs = [];
     for (let a = Math.floor(z0 / cz); a <= Math.floor((z1 - 1) / cz); a++)
@@ -59,7 +70,8 @@ export class Zarr {
         xs = Math.max(x0, c * cx), xe = Math.min(x1, (c + 1) * cx);
       for (let z = zs; z < ze; z++) for (let y = ys; y < ye; y++) {
         let src = ((z - a * cz) * cy + (y - b * cy)) * cx + (xs - c * cx), dst = ((z - z0) * (y1 - y0) + (y - y0)) * (x1 - x0) + (xs - x0);
-        for (let x = xs; x < xe; x++) out[dst++] = Math.log(data[src++] + 1);
+        if (valid) for (let x = xs; x < xe; x++, src++, dst++) { const r = data[src]; out[dst] = Math.log(r + 1); if (r !== 0) valid[dst] = 1; }
+        else for (let x = xs; x < xe; x++) out[dst++] = Math.log(data[src++] + 1);
       }
     }
     return out;
@@ -141,7 +153,10 @@ export class Slab {
     }
     return any ? plane : null;
   }
-  async crop(level, z0, z1, y0, y1, x0, x1) {
+  // `valid` (optional Uint8Array, one per voxel): 1 where some strip holds data (outside every strip, and the strips' own raw 0
+  // padding, stay 0); see Zarr.crop. With `valid`, a strip's raw-0 voxels also stay out of the blend, so padding does not
+  // darken the real data of the strip it overlaps (without it, the values are the viewer's, unchanged).
+  async crop(level, z0, z1, y0, y1, x0, x1, valid) {
     const L = this.levels[level], n = (z1 - z0) * (y1 - y0) * (x1 - x0), out = new Float32Array(n), wsum = new Float32Array(n);
     const feather = Math.max(2, Math.round(780 / L.sp[1])), jobs = [];
     this.members.forEach((m, i) => {
@@ -156,7 +171,10 @@ export class Slab {
         const ly = b[2] + y, t = Math.max(0, Math.min(1, Math.min(ly + 1, sh[1] - ly) / feather)), w = t * t * (3 - 2 * t) + 1e-3;   // smoothstep cross-fade
         let src = (z * dy + y) * dx, dst = ((b[0] + o[0] + z - z0) * (y1 - y0) + (ly + o[1] - y0)) * (x1 - x0) + (b[4] + o[2] - x0);
         const cr = corr ? y * dx : -1;
-        for (let x = 0; x < dx; x++, src++, dst++) { out[dst] += w * (corr ? sub[src] - corr[cr + x] : sub[src]); wsum[dst] += w; }
+        for (let x = 0; x < dx; x++, src++, dst++) {
+          if (valid) { if (sub[src] === 0) continue; valid[dst] = 1; }
+          out[dst] += w * (corr ? sub[src] - corr[cr + x] : sub[src]); wsum[dst] += w;
+        }
       }
     }
     for (let i = 0; i < n; i++) out[i] = wsum[i] > 0 ? out[i] / wsum[i] : 0;

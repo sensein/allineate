@@ -88,7 +88,7 @@ const A = await fresh('A', `http://127.0.0.1:${PORT}/index.html`);
 const fA = await hookOf(A);
 const CODE = `import numpy as np
 v = await ng.read(depth=3)
-lab = (v.data > np.median(v.data)).astype(np.uint32)
+lab = (v.valid & (v.filled() > np.median(v.data[v.valid]))).astype(np.uint32)
 await ng.segmentation(lab, view=v, name="fresh link probe")
 `;
 const ran = await fA.evaluate((c) => window.__hwNg.runPython(c), CODE);
@@ -102,7 +102,7 @@ const ngLink = `http://127.0.0.1:${PORT}/ng/index.html#!` + encodeURIComponent(J
 const MANY = `import numpy as np
 v = await ng.read(depth=3)
 for k in range(6):
-    lab = (v.data > np.percentile(v.data, 30 + 10 * k)).astype(np.uint32)
+    lab = (v.valid & (v.filled() > np.percentile(v.data[v.valid], 30 + 10 * k))).astype(np.uint32)
     await ng.segmentation(lab, view=v, name=f"many {k}")
 `;
 const seqA = await seq(fA), ranMany = await fA.evaluate((c) => window.__hwNg.runPython(c), MANY);

@@ -99,7 +99,16 @@ export function percentiles(values, lo, hi) {           // numpy-style linear pe
   return [q(lo), q(hi)];
 }
 // Normalization window of a model over the field of view (intensity domain), from a plane or slab crop as log(I+1).
-export function fovNorm(key, logVals) { const c = REF[key].cfg; if (!c.lower) return null; const [a, b] = percentiles(counts(logVals), c.lower, c.upper); return { lo: +a.toFixed(3), hi: +b.toFixed(3) }; }
+// Voxels without data are left out, so they do not pull the lower bound to 0: `valid` (the crop's mask, zarr.js crop) when given,
+// which also holds when seam correction has moved them off 0; else raw 0 (log value 0).
+export function fovNorm(key, logVals, valid) {
+  const c = REF[key].cfg; if (!c.lower) return null;
+  const ok = valid ? (i) => valid[i] !== 0 : (i) => logVals[i] > 0;
+  let m = 0; for (let i = 0; i < logVals.length; i++) if (ok(i)) m++;
+  let v = logVals;
+  if (m >= 16 && m < logVals.length) { v = new Float32Array(m); for (let i = 0, k = 0; i < logVals.length; i++) if (ok(i)) v[k++] = logVals[i]; }
+  const [a, b] = percentiles(counts(v), c.lower, c.upper); return { lo: +a.toFixed(3), hi: +b.toFixed(3) };
+}
 const normPlane = (I, n) => { const o = new Float32Array(I.length), r = Math.max(n.hi - n.lo, 1e-3); for (let i = 0; i < I.length; i++) o[i] = (I[i] - n.lo) / r; return o; };
 // resampled grid for a plane of H x W voxels with in-plane spacing (sy, sx) so that an object of diamUm spans px pixels
 function resampleDims(H, W, sy, sx, diamUm, px) { const f = px / diamUm; return { RH: Math.max(16, Math.round(H * sy * f)), RW: Math.max(16, Math.round(W * sx * f)) }; }
