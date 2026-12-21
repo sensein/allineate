@@ -153,7 +153,7 @@ function epForModel(key) {
   window.__hwNg.ep = { reset: true, ...(prog && device && device.gpu ? { ep: 'webgpu', epReason: 'WebGPU compute' } : baseEp || {}) };
 }
 window.__hwNg.ep = baseEp; window.__hwNg.epForModel = epForModel;
-// model menu from the registry (issue #6): stable models listed; experimental ones only behind the "experimental" toggle, with a warning;
+// model menu from the registry (issue #6): stable models listed (none yet: the select shows a disabled placeholder); experimental ones only behind the "experimental" toggle, with a warning;
 // retired ones present but hidden (so a shared link or a script can still name them; a person never sees them)
 try {
   const reg = REG, sel_ = document.getElementById('hw-m'), grp = el('optgroup');
@@ -165,8 +165,12 @@ try {
   if (grp.children.length) sel_.append(grp);
   if (REG_ERROR) { const o = new Option('no models: the model registry failed its checks', ''); o.disabled = true; sel_.add(o); sel_.value = ''; document.getElementById('hw-run').disabled = true; }
   const first = [...sel_.options].find((o) => !o.hidden && !o.disabled && !(o.parentElement && o.parentElement.hidden)); if (first) sel_.value = first.value;
+  else if (!REG_ERROR) { const o = new Option('no stable model yet (tick experimental)', ''); o.disabled = true; sel_.add(o, 0); sel_.value = ''; }
+  sel_.addEventListener('change', syncRun); syncRun();
   document.getElementById('hw-exp').onchange = (ev) => { grp.hidden = !ev.target.checked; document.getElementById('hw-expwarn').hidden = !ev.target.checked; };
 } catch (e) { say('model menu unavailable: ' + e.message + ' (models can still be run by name)'); }
+// the run button needs a model: disabled while the select is on the placeholder ''
+function syncRun() { const s_ = document.getElementById('hw-m'), b_ = document.getElementById('hw-run'); if (s_ && b_ && !REG_ERROR) b_.disabled = !s_.value; }
 // a registry key that is not in the select (retired, or named by a script) gets a hidden option of its own
 document.getElementById('hw-m').addEventListener('change', () => epForModel(document.getElementById('hw-m').value));
 function ensureOption(key) { const s_ = document.getElementById('hw-m'); if (key && ![...s_.options].some((o) => o.value === key)) { const o = new Option(key, key); o.hidden = true; s_.add(o); } return key; }
@@ -224,6 +228,15 @@ function getPy() {
     say('python ready'); return py;
   })();
 }
+// The stain of the data a Python run reads: looked up in the site's asset list by the zarr ids of the image layer it reads (the
+// first image layer, as for models), so it does not depend on layer names (the primary layer is "strip" / "slab (...)", and
+// Explore adds hidden "<stain> (N strips)" layers). '' when unknown. Stored in a Python layer's view, so a layer regenerated from
+// a link uses the same stain.
+let assetsP = null;
+async function stainOf(ids) {
+  assetsP ||= fetch(HERE('assets.json')).then((r) => (r.ok ? r.json() : [])).catch(() => []);
+  const a = (await assetsP).find((x) => (ids || []).includes(x.zarr)); return a ? a.stain : '';
+}
 async function pyRead(level, depth, margin) {
   let view;
   if (pyCtx && pyCtx.forced) view = pyCtx.forced;                                // regeneration: the saved view, not the live one
@@ -237,7 +250,7 @@ async function pyRead(level, depth, margin) {
     let m = mk(lv); const nzw = Math.max(1, Math.round(depth || 1));
     while (nzw * (m.box[1] - m.box[0]) * (m.box[3] - m.box[2]) > 8e6 && lv < zarr.top) m = mk(++lv);       // keep the crop within memory
     const zl = clamp(Math.floor((fov.c[A.z] - off[0]) / m.f), 0, m.L.shape[0] - 1), zA = clamp(zl - (nzw >> 1), 0, Math.max(0, m.L.shape[0] - nzw)), zB = Math.min(m.L.shape[0], zA + nzw);
-    view = { level: lv, box: m.box, zA, zB, zl, src: srcSpec, umPerPx: Math.abs(umPerPx) };
+    view = { level: lv, box: m.box, zA, zB, zl, src: srcSpec, umPerPx: Math.abs(umPerPx), stain: await stainOf(srcSpec.ids) };
   }
   const src = await openSource(view.src), L = src.z.levels[view.level], [y0, y1, x0, x1] = view.box;
   say(`python: reading ${view.zB - view.zA} x ${y1 - y0} x ${x1 - x0} voxels at level ${view.level}...`);
@@ -246,7 +259,8 @@ async function pyRead(level, depth, margin) {
   const valid = new Uint8Array((view.zB - view.zA) * (y1 - y0) * (x1 - x0)), data = await src.z.crop(view.level, view.zA, view.zB, y0, y1, x0, x1, valid);
   for (let i = 0; i < data.length; i++) if (!valid[i]) data[i] = NaN;
   if (!pyCtx || !pyCtx.forced) lastPyView = view;
-  return { data, shape: [view.zB - view.zA, y1 - y0, x1 - x0], level: view.level, spacing: [...L.sp], origin: [view.zA, y0, x0], plane: view.zl - view.zA, umPerPx: view.umPerPx ?? 0 };
+  const stain = view.stain ?? (await stainOf(view.src.ids));                   // older saved views carry no stain: from their source
+  return { data, shape: [view.zB - view.zA, y1 - y0, x1 - x0], level: view.level, spacing: [...L.sp], origin: [view.zA, y0, x0], plane: view.zl - view.zA, umPerPx: view.umPerPx ?? 0, stain: stain || '' };
 }
 function pyBlock(flat, shape, view) {
   const [nz, h, w] = shape; return { x0: view.box[2], x1: view.box[2] + w, y0: view.box[0], y1: view.box[0] + h, z0: view.zA, z1: view.zA + nz, lab: new Uint32Array(flat) };   // copy: `flat` can be a view into Pyodide's memory, which is reused after the run
@@ -259,7 +273,7 @@ window.__hwPy = {
     const block = pyBlock(flat, shape.toJs ? shape.toJs() : shape, view);
     if (pyCtx && pyCtx.capture) { pyCtx.capture.push({ name, block }); return; }   // regenerating: keep it, with its name (the code may make several layers)
     { let nz = 0, mx = 0; for (const q of block.lab) { if (q) nz++; if (q > mx) mx = q; } say(`python: segmentation ${nz} labeled voxels, max id ${mx}, view ${JSON.stringify(view.box)} z ${view.zA}-${view.zB}`); }
-    const P = { kind: 'py', name, code: pyCode, view: { level: view.level, box: view.box, zA: view.zA, zB: view.zB, zl: view.zl, src: view.src, umPerPx: view.umPerPx } }, id = SegmentationStore.idOf(P);
+    const P = { kind: 'py', name, code: pyCode, view: { level: view.level, box: view.box, zA: view.zA, zB: view.zB, zl: view.zl, src: view.src, umPerPx: view.umPerPx, ...(view.stain ? { stain: view.stain } : {}) } }, id = SegmentationStore.idOf(P);
     pyApproved.add(id);                                                          // we ran this code ourselves
     const ps = await openSource(view.src); addLayer(segLayer('py: ' + name, segSource(putSeg(P, [block]), ps.off, view.level, ps.z)));
     say(`python: segmentation layer "py: ${name}" (${shape[0] ?? ''} planes)`);
@@ -278,9 +292,22 @@ window.__hwPy = {
     say(`python: ${ann.length} annotations "py: ${name}"`);
   },
 };
+// Python modules this site ships next to the prelude (demo/py/<name>.py), written into Pyodide's file system the first time code
+// names one (anywhere, e.g. `import levelsets_lite as ls`); the packages they import (scipy) load with them. A layer regenerated
+// from its saved code finds them the same way.
+const PY_MODULES = ['levelsets_lite'], pyLoaded = new Set();
+async function withPyModules(py, code) {
+  for (const name of PY_MODULES) {
+    if (pyLoaded.has(name) || !new RegExp(`\\b${name}\\b`).test(code)) continue;
+    const res = await fetch(HERE(`py/${name}.py`)); if (!res.ok) throw new Error(`could not load py/${name}.py (${res.status})`);
+    const txt = await res.text(), D = '/opt/allineate';                          // the directory trace-ui.js uses for hwseg.labels
+    await py.loadPackagesFromImports(txt); py.FS.mkdirTree(D); py.FS.writeFile(`${D}/${name}.py`, txt);
+    py.runPython(`import sys, importlib\nif '${D}' not in sys.path: sys.path.insert(0, '${D}')\nimportlib.invalidate_caches()`); pyLoaded.add(name);
+  }
+}
 async function runPyCode(code, ctx) {                                            // one Python job at a time
   const job = pyQ.then(async () => {
-    const py = await getPy(); await py.loadPackagesFromImports(code);
+    const py = await getPy(); await withPyModules(py, code); await py.loadPackagesFromImports(code);
     const prev = pyCtx; pyCtx = ctx || null; if (!ctx) { pyCode = code; window.__hwNg.pyOut = ''; }
     try { const g = py.toPy({}); g.set('ng', py.pyimport('ng')); await py.runPythonAsync(code, { globals: g }); }
     finally { pyCtx = prev; }
@@ -364,7 +391,7 @@ async function detect(ctx) {
   const { plan, params, needs } = planJob(entry, { prog, progs, M, levels: zarr.levels, view: { gx: gx0, gy: gy0 }, lz: fov.c[A.z] - off[0], fovW: fov.w, off,
     limits: runtime.deviceLimits() || NO_GPU, nz: Math.max(1, +$('hw-nz').value || 1), ...(ref ? { diamUm } : {}), ...(onnx ? onnxRun : {}), src: srcSpec });
   if (!params) {
-    say(`zoom in first: ${ref ? 'the reference models run at full resolution and need a field of view of about 1-3 mm' : 'cells and vessels need a field of view of a few mm'} (this view is ${plan.umPerPx.toFixed(0)} um/px)`);
+    say(`zoom in first: ${entry.label} ${ref ? 'runs at full resolution and needs a field of view of about 1-3 mm' : entry.zoom_um_per_px ? `is declared for ${entry.zoom_um_per_px[0]}-${entry.zoom_um_per_px[1]} um/px` : 'needs a field of view of a few mm'} (this view is ${plan.umPerPx.toFixed(0)} um/px)`);
     return;
   }
   const P = { ...params }, label = P.model || key, zl = P.zl ?? plan.zl, [y0, y1, x0, x1] = P.box;
@@ -373,7 +400,7 @@ async function detect(ctx) {
   if (needs.norm) {                                                              // the model's own percentiles over the displayed plane of the whole field of view
     say(`${key}: normalization window over the field of view...`);
     const valid = new Uint8Array((y1 - y0) * (x1 - x0));                       // no data (padding, outside the strips) stays out of the window
-    P.norm = fovNorm(key, await zarr.crop(P.level, zl, zl + 1, y0, y1, x0, x1, valid), valid); throwIfCancelled(signal);
+    P.norm = fovNorm(key, await zarr.crop(P.level, zl, zl + 1, y0, y1, x0, x1, valid, signal), valid); throwIfCancelled(signal);
   }
   const R = await runtime.run(P, { signal, fresh: true, say, onProgress: (p) => {
     ctx.progress(p);
@@ -390,8 +417,12 @@ async function detect(ctx) {
     zG: zl * f + off[0], umPerPx: plan.umPerPx, covers: R.complete && cov.complete,   // zG, umPerPx: the plane and scale it ran at (the Visible line uses a run only on its own view)
     coverage: { complete: cov.complete, blocks: cov.blocks, covered: cov.coveredBlocks, uncovered: cov.uncovered, overlapped: cov.overlapped } };
   if (!R.complete) say(`field of view needs ${R.nTiles} tiles; the ${R.nUsed} nearest the centre were run (${R.reason}) - zoom in for full coverage`);
-  // the provider the tiles ran on (R.info: the last tile), which differs from prepare's when WebGPU failed at run time (epFallback)
-  const onnxInfo = onnx ? { ...(R.prep.info || {}), ...(R.info && R.info.ep ? { ep: R.info.ep } : {}), ...(R.info && R.info.epFallback ? { epFallback: R.info.epFallback } : {}) } : null;
+  // what the tiles ran on (R.variant: weights, provider and precision of the last computed tile, else prepare's; issue #111), which
+  // differs from prepare's when WebGPU failed at run time (epFallback; the precision can change with it, fp32 on WebGPU -> fp16 on WASM)
+  const v = R.variant || {};
+  const onnxInfo = onnx ? { ...(R.prep.info || {}), ...(v.ep ? { ep: v.ep } : {}), ...(v.precision ? { precision: v.precision } : {}),
+    ...(R.info && R.info.epFallback ? { epFallback: R.info.epFallback } : {}) } : null;
+  info.variant = R.variant || null;                                   // provenance: the weights, provider and precision the result was made with
   if (onnx) info.onnx = onnxInfo;                                    // execution provider, precision, weights, normalization
   const c = { P, R, rec, j, d, off, zarr, umPerPx: plan.umPerPx, info, key, ref, M, diamUm, entry };
   if (P.kind === 'regions') showRegions(c); else if (P.kind === 'hregions') showHRegions(c); else showObjects(c);
@@ -489,7 +520,7 @@ core.onViewSettled(() => {}, { enabled: () => {
   if (linkJobs.size && !linkCheck) linkCheck = setTimeout(checkLinks, 0);
   return false;
 } });
-window.__hwNg.run = run; window.__hwNg.runModel = (key) => { $('hw-m').value = ensureOption(key); return run(); };
+window.__hwNg.run = run; window.__hwNg.runModel = (key) => { $('hw-m').value = ensureOption(key); syncRun(); return run(); };
 window.__hwNg.regenSeg = async (only = null) => {                            // drop kept results and give segmentation layers a fresh source so Neuroglancer refetches (and we recompute)
   const stamp = Date.now().toString(36); let n = 0;
   linkJobs.cancel(only);                                                         // their regenerations from the old source stop (#110)
@@ -508,5 +539,5 @@ window.__hwNg.volumes = { host: volumeHost, store: segStore,                    
 window.__hwNg.setSegAlpha = setSegAlpha; window.__hwNg.getSegAlpha = () => segAlpha;
 window.__hwNg.setDepth = (n) => { $('hw-nz').value = String(n); };
 window.__hwNg.diamUm = 10; window.__hwNg.setDiam = (um) => { window.__hwNg.diamUm = +um || 10; };   // declared object diameter for the reference models
-window.__hwNg.setAuto = (on, key) => { if (key) $('hw-m').value = ensureOption(key); $('hw-auto').checked = !!on; if (on) run(); };
+window.__hwNg.setAuto = (on, key) => { if (key) { $('hw-m').value = ensureOption(key); syncRun(); } $('hw-auto').checked = !!on; if (on) run(); };
 window.__hwNg.ready = true; say(REG_ERROR || 'ready'); started();

@@ -126,7 +126,7 @@ if (PARTS.includes('registry')) {
     button.click();                                                              // disabled: nothing happens
     await new Promise((res) => setTimeout(res, 500));
     const afterClick = window.__hwNg.runtime.scheduler.history.length;
-    await window.__hwNg.runModel('hier_vessels');                                // stable, valid in the file: still refused
+    await window.__hwNg.runModel('hier_vessels');                                // valid in the file, but the registry is not: still refused
     return { menu, shown, error: window.__hwNg.registryError, disabled: button.disabled, clicked: afterClick - jobs0,
       status: window.__hwNg.status, runs: window.__hwNg.runs, layers: window.__hwNg.core.layers().filter((l) => /^hwseg /.test(l.name)).length };
   });
