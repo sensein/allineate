@@ -1039,6 +1039,62 @@ function pairingFor(c, layers) {
   if (!a.length && !b.length) ({ a, b } = defaultPairing(layers));
   return { a, b };
 }
+var COMPARE_EXPLAINER = "Compare shows two sets of layers side by side, A on the left and B on the right, in views linked by position, zoom and plane. Pick a preset, or tick the layers of each side.";
+var COMPARE_EMPTY = "Run a model or draw an annotation to compare.";
+var isLabelLayer = (l) => l.name.startsWith("trace: ");
+function comparePresets(layers, channels = []) {
+  const names = new Set(layers.map((l) => l.name));
+  const chans = channels.filter((c) => names.has(c.layer));
+  const image = chans[0]?.layer ?? layers.find((l) => l.type === "image")?.name;
+  const base = image ? [image] : [];
+  const results = layers.filter(isResultLayer).map((l) => l.name);
+  const labels = layers.filter(isLabelLayer).map((l) => l.name);
+  const outlines = layers.filter((l) => l.name === "trace outlines").map((l) => l.name);
+  const need = (what) => `Needs ${what.join(" and ")}.`;
+  const mvl = !!results.length && !!labels.length;
+  return [
+    {
+      id: "model-vs-labels",
+      label: "Model output vs your labels",
+      enabled: mvl,
+      hint: mvl ? `A: your labels (${labels.join(", ")}); B: ${results[0]}` : need([
+        ...results.length ? [] : ["a model result (run a model in Workbench)"],
+        ...labels.length ? [] : ["your labels (draw in Annotate)"]
+      ]),
+      a: mvl ? [...base, ...labels, ...outlines] : [],
+      b: mvl ? [...base, results[0]] : [],
+      show: mvl ? [results[0], ...labels] : []
+    },
+    {
+      id: "two-stains",
+      label: chans.length >= 2 ? `Two stains of the same slab (${chans[0].stain} vs ${chans[1].stain})` : "Two stains of the same slab",
+      enabled: chans.length >= 2,
+      hint: chans.length >= 2 ? `A: ${chans[0].stain}; B: ${chans[1].stain}` : need(["a sample with two or more stains (open one in Explore)"]),
+      a: chans.length >= 2 ? [chans[0].layer] : [],
+      b: chans.length >= 2 ? [chans[1].layer] : [],
+      show: chans.length >= 2 ? [chans[0].layer, chans[1].layer] : []
+    },
+    {
+      id: "two-models",
+      label: "Two models",
+      enabled: results.length >= 2,
+      hint: results.length >= 2 ? `A: ${results[0]}; B: ${results[1]}` : need(["two model results (run two models in Workbench)"]),
+      a: results.length >= 2 ? [...base, results[0]] : [],
+      b: results.length >= 2 ? [...base, results[1]] : [],
+      show: results.length >= 2 ? [results[0], results[1]] : []
+    },
+    {
+      id: "two-annotators",
+      label: "Two annotators' labels",
+      enabled: false,
+      hint: "Needs #25: labels from more than one annotator in one view.",
+      a: [],
+      b: [],
+      show: []
+    }
+  ];
+}
+var compareIsEmpty = (layers, channels = []) => !comparePresets(layers, channels).some((p) => p.enabled);
 function compareLayout(a, b, link, cam) {
   const group = (layers) => {
     const g = { type: "viewer", layers: [...layers], layout: "xy" };
@@ -1314,9 +1370,22 @@ async function installModes(o) {
     linkBoxes.set(k, c);
     links.append(h("label", { className: "check" }, c, LINK_LABEL[k]));
   }
+  const presetRow = h("div", { className: "hw-presets", id: "hw-presets", role: "group", "aria-label": "Presets" });
+  const emptyState = h(
+    "div",
+    { id: "hw-cmp-empty", hidden: true, role: "status" },
+    h("b", {}, COMPARE_EMPTY),
+    " ",
+    h("button", { type: "button", onclick: () => setMode("annotate") }, "Annotate"),
+    h("button", { type: "button", onclick: () => setMode("workbench") }, "Run a model (Workbench)"),
+    h("button", { type: "button", onclick: () => showData() }, "Open a sample with several stains (Explore)")
+  );
   panel(
     "compare",
     "above",
+    h("p", { id: "hw-cmp-explain" }, COMPARE_EXPLAINER),
+    h("div", { className: "hw-presets-wrap" }, h("span", { className: "note" }, "Presets"), presetRow),
+    emptyState,
     h("div", { className: "hw-group" }, h("b", {}, "A"), pickA),
     h("div", { className: "hw-group" }, h("b", {}, "B"), pickB),
     h(
@@ -1505,8 +1574,16 @@ async function installModes(o) {
   };
   function unparkAll() {
     const v = viewer();
-    if (v) setLayersVisible(v, [...parkedHidden], true);
+    if (v) {
+      setLayersVisible(
+        v,
+        [...parkedHidden].filter((n) => !presetShown.has(n)),
+        true
+      );
+      setLayersVisible(v, [...presetShown], false);
+    }
     parkedHidden.clear();
+    presetShown.clear();
     parked = [];
   }
   function applyViewer(plan) {
@@ -1526,7 +1603,10 @@ async function installModes(o) {
     render2();
     if (to === "annotate") enterAnnotate();
     if (to === "review") enterReview();
-    if (to === "compare") renderPickers();
+    if (to === "compare") {
+      renderPickers();
+      renderPresets(true);
+    }
     if (to === "workbench") renderWbLayers();
   }
   function render2() {
@@ -1700,6 +1780,47 @@ async function installModes(o) {
     const p = planeInfo();
     if (p) goPlane(Math.floor(p.pos[p.d] ?? 0) + dz);
   };
+  let presets = [];
+  let presetKey = "";
+  let presetOn = "";
+  const presetShown = /* @__PURE__ */ new Set();
+  function renderPresets(force = false) {
+    const c = core();
+    const layers = c ? c.layers() : [];
+    presets = comparePresets(layers, shell.current?.channels ?? []);
+    const key = JSON.stringify([presets.map((p) => [p.id, p.label, p.enabled, p.hint]), presetOn]);
+    if (key === presetKey && !force) return;
+    presetKey = key;
+    presetRow.replaceChildren(
+      ...presets.map(
+        (p) => h(
+          "button",
+          {
+            type: "button",
+            className: "hw-preset",
+            dataset: { preset: p.id },
+            disabled: !p.enabled,
+            title: p.hint,
+            "aria-pressed": String(p.id === presetOn),
+            onclick: () => applyPreset(p.id)
+          },
+          p.label,
+          p.id === "two-annotators" ? h("span", { className: "hw-needs" }, " (needs #25)") : null
+        )
+      )
+    );
+    emptyState.hidden = presets.some((p) => p.enabled);
+  }
+  function applyPreset(id) {
+    const p = presets.find((x) => x.id === id);
+    const v = viewer();
+    if (!p || !p.enabled || !v) return;
+    for (const n of setLayersVisible(v, p.show, true)) presetShown.add(n);
+    presetOn = p.id;
+    session.compare = { ...session.compare, a: [...p.a], b: [...p.b] };
+    relayoutCompare();
+    renderPresets(true);
+  }
   let pickerKey = "";
   function renderPickers(force = false) {
     const c = core();
@@ -1729,6 +1850,7 @@ async function installModes(o) {
     renderPickers(true);
   }
   function toggleGroupLayer(side, name, on) {
+    presetOn = "";
     const cur = session.compare[side].filter((n) => n !== name);
     session.compare = { ...session.compare, [side]: on ? [...cur, name] : cur };
     relayoutCompare();
@@ -1757,8 +1879,10 @@ async function installModes(o) {
     const names = new Set(c.layers().map((l) => l.name));
     const lost = (now, want) => !now.length && want.some((n) => names.has(n));
     if (lost(p.a, session.compare.a) || lost(p.b, session.compare.b)) setLayout(v, compareNow());
-    else if (JSON.stringify(p) !== JSON.stringify({ a: session.compare.a, b: session.compare.b }))
+    else if (JSON.stringify(p) !== JSON.stringify({ a: session.compare.a, b: session.compare.b })) {
       session.compare = { ...session.compare, ...p };
+      presetOn = "";
+    }
     renderPickers();
   }
   function queueSpec(seed) {
@@ -1964,6 +2088,7 @@ async function installModes(o) {
       byId("ng")?.contentWindow?.addEventListener("keydown", onKey, true);
       blindHidden = [];
       parkedHidden.clear();
+      presetShown.clear();
       parked = [];
       applyViewer(planSwitch(session, session.mode, void 0, session.mode === "compare" ? compareNow() : "xy"));
       if (session.mode === "annotate") enterAnnotate();
@@ -1980,7 +2105,10 @@ async function installModes(o) {
       syncTool();
       if (tick % 4 === 0) renderRef();
     }
-    if (session.mode === "compare" && tick % 2 === 0) watchCompare();
+    if (session.mode === "compare" && tick % 2 === 0) {
+      watchCompare();
+      renderPresets();
+    }
     if (session.mode === "explore" && tick % 2 === 0) explore.tick();
     if (session.mode === "workbench" && !layTab.hidden && tick % 5 === 0) renderWbLayers();
     tick++;
@@ -2005,6 +2133,8 @@ async function installModes(o) {
   return api;
 }
 export {
+  COMPARE_EMPTY,
+  COMPARE_EXPLAINER,
   DECISIONS,
   DECISION_KEYS,
   DEFAULT_ANNOTATE,
@@ -2018,7 +2148,9 @@ export {
   blindHides,
   clampIndex,
   classForKey,
+  compareIsEmpty,
   compareLayout,
+  comparePresets,
   decide,
   decodeModes,
   defaultPairing,
@@ -2027,6 +2159,7 @@ export {
   exportReview,
   installModes,
   isGroupLayout,
+  isLabelLayer,
   isMode,
   isResultLayer,
   isTraceLayer,

@@ -131,3 +131,15 @@ body[data-hw-mode="explore"] #hw-explore { display:flex; flex-direction:column; 
 #hw-ex-back { width:auto; margin:0 0 6px; }
 .hw-ex-dl { grid-template-columns:auto 1fr; margin-top:4px; }
 .hw-ex-next { margin-top:12px; }
+
+/* Compare (#151): what it is for, presets, and the empty state */
+#hw-cmp-explain, .hw-presets-wrap, #hw-cmp-empty { grid-column:1 / -1; margin:0; }
+#hw-cmp-explain { font-size:12.5px; }
+.hw-presets-wrap { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.hw-presets { display:flex; gap:6px; flex-wrap:wrap; }
+.hw-presets button { width:auto; margin:0; padding:3px 10px; border-radius:12px; font-size:12px; }
+.hw-presets button:disabled { opacity:.55; }
+.hw-needs { color:var(--muted); font-size:11px; }
+#hw-cmp-empty { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:6px 10px; border:1px dashed var(--line); border-radius:6px; }
+#hw-cmp-empty[hidden] { display:none; }
+#hw-cmp-empty button { width:auto; margin:0; }
