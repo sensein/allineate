@@ -45,6 +45,14 @@ const fourth = await browser.newPage();
 r = await attempt(() => fourth.waitForFunction(() => false, null, { timeout: 5000 }));
 check('a call with its own timeout keeps it (Playwright\'s error, not ours)', r.msg && r.ms >= 4900 && !r.msg.startsWith(MARK) && /Timeout 5000ms/.test(r.msg), `${r.ms} ms | ${r.msg}`);
 
+const fifth = await browser.newPage();
+await fifth.setContent('<p id="x">x</p>');
+r = await attempt(() => fifth.locator('#x').evaluate(() => new Promise(() => {})));
+check('a hanging locator.evaluate fails within the limit', r.msg && r.ms < 15000 && /^E2E-TIMEOUT locator\.evaluate\(/.test(r.msg), `${r.ms} ms | ${r.msg}`);
+const sixth = await browser.newPage();
+r = await attempt(() => sixth.evaluate((o) => new Promise(() => {}), { timeout: 60000 }));
+check('a "timeout" key in the page function\'s argument does not extend the limit', r.msg && r.ms < 15000 && r.msg.startsWith(MARK), `${r.ms} ms | ${r.msg}`);
+
 const frozen = await browser.newPage();
 await frozen.setContent('<p>busy</p>');
 r = await attempt(() => frozen.evaluate(() => { for (;;) { /* a renderer that never answers again */ } }));

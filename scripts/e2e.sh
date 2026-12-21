@@ -13,7 +13,7 @@
 #          --out DIR       logs, screenshots and results (default: a new directory under $TMPDIR, never inside the repo)
 #          --timeout SEC   per test (default 2400)          --keep-site   keep the assembled tree in --out
 # A test that fails only because a Playwright call hung (E2E-TIMEOUT, demo/test/guard.mjs) is run once more and reported as RETRIED;
-#   E2E_RETRY=0 turns that off. E2E_CALL_TIMEOUT_S (default 90) is the limit of each Playwright call.
+#   E2E_RETRY=0 turns that off (live-check.yml sets it). E2E_CALL_TIMEOUT_S (default 90) is the limit of each Playwright call.
 # Needs Node 22 and the npm packages (npm ci --ignore-scripts) with Playwright's Chromium (npx playwright install chromium).
 # Tests are found by glob, so a new test runs without editing this script. demo/test/slurm-only.txt names the tests that CI
 # does not run, with the reason; tests/test_e2e_coverage.py checks that every other test is run in .github/workflows/ci.yml.
@@ -171,11 +171,19 @@ TO=(); command -v timeout >/dev/null && TO=(timeout --kill-after=30 "$TMO")
 : >"$OUT/summary.tsv"
 declare -A STATUS=() SECS=()
 i=0 t_all=$(date +%s)
-# A test that fails only because a Playwright call hung (demo/test/guard.mjs: "E2E-TIMEOUT" in its log, and no check that failed
-# for another reason) is run once more, and the retry is reported (RETRIED line, summary, $GITHUB_STEP_SUMMARY). An assertion
-# failure is never retried. E2E_RETRY=0 turns it off.
-timed_out_only() {   # $1 log: it names an E2E-TIMEOUT, and every FAIL line is a timeout too
-  grep -q '^E2E-TIMEOUT' "$1" && ! grep '^FAIL ' "$1" | grep -qv 'E2E-TIMEOUT'
+# A test that fails only because a Playwright call hung (demo/test/guard.mjs, "E2E-TIMEOUT" in its log) is run once more, and the
+# retry is reported (RETRIED line, summary.tsv, the final count, $GITHUB_STEP_SUMMARY). Never retried: an assertion failure (a FAIL
+# line that is not a timeout), exit 124 / 137 (the time limit of the whole test), a log with a STOPPED line (the watchdog), a
+# timeout that was swallowed and then followed by another error, and a log where no FAIL line and not the final error is a
+# timeout. E2E_RETRY=0 turns it off (live-check.yml sets it: a failure there must be seen, not retried).
+timed_out_only() {   # $1 log, $2 exit status; one pass over the log (no pipeline: grep -q in a pipe can end it early under pipefail)
+  case "$2" in 124 | 137) return 1 ;; esac
+  awk '
+    /^STOPPED:/ { stopped = 1 }
+    /^FAIL / { if ($0 ~ /E2E-TIMEOUT/) tfail++; else bad++ }
+    /^[A-Za-z]*Error[: ]/ { lasterr = $0 }
+    END { exit !(!stopped && !bad && (tfail > 0 || lasterr ~ /E2E-TIMEOUT/) && (lasterr == "" || lasterr ~ /E2E-TIMEOUT/)) }
+  ' "$1"
 }
 run_test() {   # $1 name, $2 log: sets rc
   (cd "$ROOT" && env "${vars[@]}" "${TO[@]}" node "demo/test/${1}_test.mjs") 2>&1 | tee "$2"
@@ -194,7 +202,7 @@ for n in "${SEL[@]}"; do
   [ -n "${E2E_TEST_MINUTES:-}" ] || vars+=(E2E_TEST_MINUTES=0)
   t0=$(date +%s)
   run_test "$n" "$OUT/$n.log"
-  if [ "$rc" != 0 ] && [ "${E2E_RETRY:-1}" != 0 ] && timed_out_only "$OUT/$n.log"; then
+  if [ "$rc" != 0 ] && [ "${E2E_RETRY:-1}" != 0 ] && timed_out_only "$OUT/$n.log" "$rc"; then
     RETRIED[$n]=1; mv "$OUT/$n.log" "$OUT/$n.try1.log"; rm -f "$OUT/$n.json"
     line="RETRIED  $n: attempt 1 failed only because a Playwright call hung (exit $rc, log $OUT/$n.try1.log); running it once more"
     echo "$line"; [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "- $line" >>"$GITHUB_STEP_SUMMARY"
@@ -202,7 +210,7 @@ for n in "${SEL[@]}"; do
   fi
   case "$rc" in 0) s=PASS ;; 124 | 137) s=TIMEOUT ;; *) s=FAIL ;; esac
   STATUS[$n]=$s SECS[$n]=$(($(date +%s) - t0))
-  printf '%s\t%s\t%s\t%s\t%s\n' "$n" "$s" "$rc" "${SECS[$n]}" "$(classify "$n")" >>"$OUT/summary.tsv"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$n" "$s" "$rc" "${SECS[$n]}" "$(classify "$n")" "${RETRIED[$n]:+retried}" >>"$OUT/summary.tsv"
   echo "=== $n: $s (exit $rc, ${SECS[$n]} s)${RETRIED[$n]:+, retried once}"
 done
 
@@ -213,7 +221,7 @@ for n in "${SEL[@]}"; do
   [ "${STATUS[$n]}" != PASS ] || pass=$((pass + 1))
 done
 for n in "${SKIPPED[@]}"; do printf '%-8s %-18s %-11s %6s     %s\n' SKIP "$n" manual - "$(slurm_reason "$n" | cut -c1-100)"; done
-echo "==== $pass of ${#SEL[@]} passed, $((${#SEL[@]} - pass)) failed${SKIPPED[0]:+, ${#SKIPPED[@]} manual skipped} ($(($(date +%s) - t_all)) s); out: $OUT"
+echo "==== $pass of ${#SEL[@]} passed, $((${#SEL[@]} - pass)) failed${SKIPPED[0]:+, ${#SKIPPED[@]} manual skipped}${RETRIED[*]:+, ${#RETRIED[@]} retried once after a hung Playwright call} ($(($(date +%s) - t_all)) s); out: $OUT"
 [ "$pass" = "${#SEL[@]}" ]
 exit $?
 }

@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { patchMethods, MARK } from './guard.mjs';
+import { patchMethods, guarded, callTimeoutMs, MARK } from './guard.mjs';
 
 const WATCHDOG = pathToFileURL(fileURLToPath(new URL('./watchdog.mjs', import.meta.url))).href;
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'watchdog-test-'));
@@ -54,8 +54,8 @@ for (const [name, script, env] of [['a script in demo/test that is not *_test.mj
 }
 // ---- the time limit of a Playwright call, on a stand-in class (evaluate ignores Playwright's setDefaultTimeout: it needs the race)
 process.env.E2E_CALL_TIMEOUT_S = '0.4';
-class FakePage { evaluate(fn) { return fn(); } click() { return new Promise(() => {}); } close() { return Promise.resolve('closed'); } }
-patchMethods(FakePage.prototype, 'page', ['evaluate', 'click', 'close']);
+class FakePage { evaluate(fn) { return fn(); } fill() { return new Promise(() => {}); } goto() { return new Promise(() => {}); } click() { return new Promise(() => {}); } close() { return Promise.resolve('closed'); } }
+patchMethods(FakePage.prototype, 'page', ['evaluate', 'click', 'close', 'fill', 'goto']);
 const fake = new FakePage(), errWrite = process.stderr.write.bind(process.stderr);
 let seen = ''; process.stderr.write = (c) => { seen += c; return true; };                 // the report of the hang goes to stderr
 const attempt = async (fn) => { const t0 = Date.now(); try { return { ms: Date.now() - t0, value: await fn() }; } catch (e) { return { ms: Date.now() - t0, msg: e.message }; } };
@@ -71,6 +71,30 @@ check('close is still attempted on a page that stopped answering', r.value === '
 const fine = new FakePage();
 r = await attempt(() => fine.evaluate(() => 7));
 check('a call that returns passes its value through', r.value === 7, JSON.stringify(r));
+// evaluate's argument is the page function's, never options: {timeout} there must not extend the limit
+let fresh = new FakePage(); process.stderr.write = () => true;
+r = await attempt(() => fresh.evaluate((o) => new Promise(() => {}), { timeout: 60000 }));
+check('a "timeout" key in evaluate\'s argument does not extend the limit', r.msg && r.ms < 3000 && r.msg.startsWith(MARK), JSON.stringify(r));
+// calls that legitimately take minutes (the allowlist) get the slow limit; everything else keeps the short one
+process.env.E2E_SLOW_CALL_TIMEOUT_S = '1.2';
+fresh = new FakePage();
+r = await attempt(() => fresh.evaluate(() => { /* __hwNg.runPython(code) */ return new Promise(() => {}); }));
+const slowMs = r.ms; fresh = new FakePage();
+r = await attempt(() => fresh.evaluate(() => new Promise(() => {})));
+check('a call that runs Python gets the slow limit (E2E_SLOW_CALL_TIMEOUT_S), others the call limit', slowMs >= 1100 && slowMs < 3000 && r.ms < 900, `${slowMs} ms vs ${r.ms} ms`);
+// what is typed or filled and the path of a URL are not shown in the message
+fresh = new FakePage();
+r = await attempt(() => fresh.fill('#pw', 'hunter2'));
+const r2 = await attempt(() => new FakePage().goto('https://example.org/a/path?token=abc'));
+check('messages show the selector and the URL origin only, never the filled value or the URL path',
+  /fill\("#pw", …\)/.test(r.msg) && !/hunter2/.test(r.msg) && /goto\(https:\/\/example\.org\)/.test(r2.msg) && !/token|a\/path/.test(r2.msg), `${r.msg} | ${r2.msg}`);
+process.stderr.write = errWrite;
+// E2E_CALL_TIMEOUT_S=0 turns the limit off; a value that is not a number is rejected, not ignored
+process.env.E2E_CALL_TIMEOUT_S = '0';
+check('E2E_CALL_TIMEOUT_S=0 means no limit', callTimeoutMs() === Infinity && (await guarded('page.evaluate', {}, async () => 5)) === 5);
+process.env.E2E_CALL_TIMEOUT_S = 'soon';
+let bad = ''; try { callTimeoutMs(); } catch (e) { bad = e.message; }
+check('a bad E2E_CALL_TIMEOUT_S is rejected loudly', /E2E_CALL_TIMEOUT_S="soon" is not a number of seconds/.test(bad), bad);
 fs.rmSync(dir, { recursive: true, force: true });
 console.log(`watchdog: ${fails ? fails + ' check(s) failed' : 'all checks passed'}`);
 process.exit(fails ? 1 : 0);

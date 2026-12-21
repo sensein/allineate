@@ -5,7 +5,10 @@
 // rejects with a message starting "E2E-TIMEOUT" that names the call, the last check the test printed (its last PASS / FAIL line)
 // and the code of the call. The first time a page hangs, the console tail of the browser and a screenshot (when the page still
 // answers) are printed and saved in SHOT_DIR before the call rejects; later calls on that page fail at once instead of waiting
-// another 90 s each. A call with its own `timeout` option (waitForFunction with timeout 150000) keeps it, plus 10 s.
+// another 90 s each. A call with its own `timeout` option (waitForFunction with timeout 150000) keeps it, plus 10 s. Calls that
+// legitimately take minutes (Python / Pyodide and onnx first loads, model runs, dynamic import(): SLOW below, matched on the code
+// of the call) get E2E_SLOW_CALL_TIMEOUT_S (default 1800, the 30 min the tests allow a model run) instead. E2E_CALL_TIMEOUT_S=0 turns the guard off; a value that is not
+// a number of seconds stops the test at start. The error says "or the call was legitimately slow: raise E2E_CALL_TIMEOUT_S".
 // watchdog.mjs installs it in every test process (CI preloads that); run locally with
 //   NODE_OPTIONS=--import=$PWD/demo/test/watchdog.mjs node demo/test/smoke_test.mjs
 // Self-test with a real browser: node demo/test/guard_selftest.mjs. Without a browser: demo/test/watchdog_test.mjs.
@@ -15,11 +18,19 @@ export const MARK = 'E2E-TIMEOUT';
 const state = { lastCheck: '', lastLine: '', console: [], pages: new Set(), reported: new WeakSet(), wedged: new WeakMap(), orig: new Map() };
 const patched = new WeakSet();
 
-/** milliseconds a call may take (E2E_CALL_TIMEOUT_S, default 90 s; read at each call so a test can change it) */
-export function callTimeoutMs() {
-  const s = Number((process.env.E2E_CALL_TIMEOUT_S || '').trim() || 90);
-  return Number.isFinite(s) && s > 0 ? s * 1000 : 90000;
+/** seconds from an env variable: default when unset, Infinity for 0 (off); anything else that is not a positive number is an error */
+function seconds(name, dflt) {
+  const raw = (process.env[name] || '').trim();
+  if (raw === '') return dflt * 1000;
+  const v = Number(raw);
+  if (!Number.isFinite(v) || v < 0) throw new Error(`${name}=${JSON.stringify(raw)} is not a number of seconds (0 turns the guard off)`);
+  return v === 0 ? Infinity : v * 1000;
 }
+/** milliseconds a call may take (E2E_CALL_TIMEOUT_S, default 90 s, 0 = no limit; read at each call so a test can change it) */
+export const callTimeoutMs = () => seconds('E2E_CALL_TIMEOUT_S', 90);
+/** calls that legitimately take minutes: Python and model runs, first loads of Pyodide / onnxruntime, dynamic import */
+export const SLOW = /runPython|approvePy|regenSeg|setAuto|setDepth|probe\(|\.run\(|runModel|InferenceSession|loadPyodide|pyodide|onnx|\bort\b|\bimport\(|results\.get/i;
+export const slowCallTimeoutMs = () => seconds('E2E_SLOW_CALL_TIMEOUT_S', 1800);
 export const lastStep = () => state.lastCheck;
 export const consoleTail = (n = 20) => state.console.slice(-n);
 
@@ -67,23 +78,45 @@ export async function diagnose(why, { screenshots = true, pages = [...state.page
   return text;
 }
 
-/** a call's own `timeout` option (the last plain object argument), if any */
-const optTimeout = (args) => { const o = args[args.length - 1]; return o && typeof o === 'object' && !Array.isArray(o) && Number(o.timeout) > 0 ? Number(o.timeout) : 0; };
-
-const show = (a) => { try { return typeof a === 'function' ? a.toString() : String(JSON.stringify(a)); } catch { return '?'; } };
+/** where a method takes its options object, by class.method (evaluate takes none: its last argument is the page function's, never options) */
+const OPT_AT = {
+  'mouse.move': 2, 'mouse.click': 2, 'mouse.dblclick': 2, 'keyboard.press': 1, 'keyboard.type': 1, 'keyboard.insertText': -1,
+  waitForFunction: 2, fill: 2, type: 2, press: 2, selectOption: 2, dispatchEvent: 2, setContent: 1, goto: 1, click: 1, dblclick: 1, hover: 1, check: 1, uncheck: 1,
+  focus: 1, textContent: 1, innerText: 1, innerHTML: 1, inputValue: 1, waitForSelector: 1, waitForLoadState: 1, screenshot: 0, reload: 0, goBack: 0, goForward: 0,
+  waitForEvent: 1, newContext: 0, newPage: 0, launch: 0,
+};
+const HANDLE_OPT_AT = { click: 0, dblclick: 0, hover: 0, screenshot: 0, scrollIntoViewIfNeeded: 0, fill: 1, selectOption: 1, waitForSelector: 1, waitFor: 0 };
+const optTimeout = (label, args) => {
+  const [cls, name] = label.split('.'), isHandle = !['page', 'frame', 'mouse', 'keyboard', 'browser', 'context', 'chromium'].includes(cls);
+  const at = isHandle ? HANDLE_OPT_AT[name] : (OPT_AT[label] ?? OPT_AT[name]);
+  const o = at >= 0 ? args[at] : undefined;
+  return o && typeof o === 'object' && !Array.isArray(o) && Number(o.timeout) > 0 ? Number(o.timeout) : 0;
+};
+/** a call's argument for the message: a function's code, a selector, a URL's origin only; what is typed or filled is never shown */
+const show = (label, i, a) => {
+  const name = label.split('.')[1];
+  if (/^(fill|type|insertText|press|selectOption|setContent)$/.test(name) && i >= (label.startsWith('keyboard') || label === 'keyboard.insertText' ? 0 : 1)) return '…';
+  if (name === 'goto' && i === 0) { try { return new URL(String(a)).origin; } catch { return '…'; } }
+  try { return typeof a === 'function' ? a.toString() : String(JSON.stringify(a)); } catch { return '?'; }
+};
+const describe = (label, args) => `${label}(${short(args.map((a, i) => show(label, i, a)).join(', '), 100)})`;
+const codeOf = (args) => args.filter((a) => typeof a === 'function' || typeof a === 'string').map(String).join('\n');
 
 /** run `fn()` for the call `label`; reject with a MARK message when it has not settled within `ms` */
 export async function guarded(label, owner, fn, args = [], ms = callTimeoutMs()) {
-  const limit = Math.max(ms, optTimeout(args) ? optTimeout(args) + 10000 : 0), what = `${label}(${short(args.map(show).join(', '), 100)})`;
+  if (ms === Infinity) return fn();                                          // E2E_CALL_TIMEOUT_S=0: no limit
+  const evaluating = /evaluate|waitForFunction|\$\$?eval/.test(label);
+  const own = optTimeout(label, args), slow = evaluating && SLOW.test(codeOf(args));
+  const limit = Math.max(ms, own ? own + 10000 : 0, slow ? slowCallTimeoutMs() : 0);
   const noWait = /close$/.test(label);                                       // closing must still be attempted on a frozen page
-  if (!noWait && state.wedged.has(owner)) throw new Error(`${MARK} ${what} not run: the page stopped answering earlier (${state.wedged.get(owner)}; last check: ${state.lastCheck || 'none'})`);
+  if (!noWait && state.wedged.has(owner)) throw new Error(`${MARK} ${describe(label, args)} not run: the page stopped answering earlier (${state.wedged.get(owner)}; last check: ${state.lastCheck || 'none'})`);
   let timer;
   const call = Promise.resolve().then(fn);
   call.catch(() => {});                                                      // a call that settles after the timeout must not become an unhandled rejection
   const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error(), { hung: true })), noWait ? Math.min(limit, 30000) : limit); });
   try { return await Promise.race([call, timeout]); } catch (e) {
     if (!e || !e.hung) throw e;
-    const why = `${what} did not return within ${+(limit / 1000).toFixed(1)} s (E2E_CALL_TIMEOUT_S; the page has stopped answering)`;
+    const why = `${describe(label, args)} did not return within ${+(limit / 1000).toFixed(1)} s (E2E_CALL_TIMEOUT_S; the page has stopped answering, or the call was legitimately slow: raise E2E_CALL_TIMEOUT_S)`;
     const first = !state.reported.has(owner);
     if (first) { state.reported.add(owner); state.wedged.set(owner, `${label} hung`); }
     const err = new Error(`${MARK} ${why}; last check: ${state.lastCheck || 'none'}`);
@@ -108,7 +141,8 @@ export function patchMethods(proto, cls, names) {
 
 const FRAME = ['evaluate', 'evaluateHandle', 'click', 'dblclick', 'fill', 'type', 'press', 'hover', 'selectOption', 'check', 'uncheck', 'focus', 'textContent', 'innerText',
   'innerHTML', 'inputValue', '$', '$$', '$eval', '$$eval', 'waitForSelector', 'waitForFunction', 'goto', 'setContent', 'waitForLoadState', 'dispatchEvent'];
-const PAGE = ['screenshot', 'close', 'reload', 'goBack', 'goForward', 'setViewportSize', 'bringToFront', 'addInitScript', 'emulateMedia', ...FRAME];   // Page delegates to its main frame: wrapping both labels the call page.*
+const LOCATOR = ['evaluate', 'evaluateAll', 'evaluateHandle', 'boundingBox', 'screenshot', 'waitFor', 'count', 'isVisible'];
+const PAGE = ['waitForEvent', 'screenshot', 'close', 'reload', 'goBack', 'goForward', 'setViewportSize', 'bringToFront', 'addInitScript', 'emulateMedia', ...FRAME];   // Page delegates to its main frame: wrapping both labels the call page.*
 const HANDLE = ['evaluate', 'evaluateHandle', 'jsonValue', 'getProperty', 'boundingBox', 'click', 'dblclick', 'fill', 'hover', 'screenshot', 'contentFrame', 'textContent',
   'innerText', 'inputValue', 'selectOption', 'scrollIntoViewIfNeeded', 'dispose', '$', '$$', '$eval', '$$eval', 'waitForSelector'];
 
@@ -123,6 +157,7 @@ function adoptPage(page) {
   state.pages.add(page);
   patchMethods(Object.getPrototypeOf(page), 'page', PAGE);
   patchMethods(Object.getPrototypeOf(page.mainFrame()), 'frame', FRAME);
+  patchMethods(Object.getPrototypeOf(page.locator('html')), 'locator', LOCATOR);   // evaluate, evaluateAll and boundingBox have no default timeout
   patchMethods(Object.getPrototypeOf(page.mouse), 'mouse', ['move', 'click', 'dblclick', 'down', 'up', 'wheel']);
   patchMethods(Object.getPrototypeOf(page.keyboard), 'keyboard', ['press', 'type', 'down', 'up', 'insertText']);
   page.on('console', (m) => note(`[${m.type()}] ${m.text()}`));
@@ -152,6 +187,11 @@ export async function installGuard() {
   if (!chromium || typeof chromium.launch !== 'function') return false;
   installed = true;
   trackOutput();
+  for (const m of ['launchPersistentContext', 'connect', 'connectOverCDP']) {   // not guarded: say so, once, when a test uses them
+    const orig = chromium[m];
+    if (typeof orig === 'function') chromium[m] = (...a) => { process.stderr.write(`guard: chromium.${m} is not covered by the Playwright call time limit (demo/test/guard.mjs)\n`); return orig.apply(chromium, a); };
+  }
+  callTimeoutMs(); slowCallTimeoutMs();                                       // a bad E2E_CALL_TIMEOUT_S stops the test here, loudly
   const launch = chromium.launch.bind(chromium);
   chromium.launch = async (...a) => { const b = await guarded('chromium.launch', chromium, () => launch(...a), a, Math.max(callTimeoutMs(), 120000)); adoptBrowser(b); return b; };
   return true;

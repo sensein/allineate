@@ -189,26 +189,49 @@ def test_runner_order_classes_and_summary(layout, tmp_path):
 @needs_bash
 @needs_node
 def test_runner_retries_once_only_when_a_playwright_call_hung(tmp_path):
-    """A test whose only failure is a hung Playwright call (E2E-TIMEOUT, demo/test/guard.mjs) is run once more; assertion failures never (issue #184)."""
+    """A test whose only failure is a hung Playwright call (E2E-TIMEOUT, demo/test/guard.mjs) is run once more; nothing else is (issue #184)."""
+    hang = "E2E-TIMEOUT page.evaluate(() => 1) did not return within 90 s"
     stubs = {
         "smoke": "process.exit(0);",
+        # attempt 1: a timeout surfaces as an uncaught error (last error line names it); attempt 2 passes
         "flaky": "const m = env.RECORD + '.flaky'; if (fs.existsSync(m)) process.exit(0); fs.writeFileSync(m, '1');\n"
-        "console.log('PASS  first check'); console.log('E2E-TIMEOUT: page.evaluate(() => 1) did not return within 90 s'); process.exit(1);",
-        "hung": "console.log('E2E-TIMEOUT: page.click(\"p\") did not return within 90 s'); process.exit(1);",
-        "wrong": "console.log('FAIL  a check | 3 !== 4'); console.log('E2E-TIMEOUT: page.evaluate(() => 1) did not return within 90 s'); process.exit(1);",
+        f"console.log('PASS  first check'); console.log('E2E-TIMEOUT: {hang}'); console.error('Error: {hang}'); process.exit(1);",
+        # a timeout caught by a check, which fails with the timeout as its detail
+        "caught": "const m = env.RECORD + '.caught'; if (fs.existsSync(m)) process.exit(0); fs.writeFileSync(m, '1');\n"
+        f"console.log('FAIL  a check | error: E2E-TIMEOUT page.click(\"p\")'); process.exit(1);",
+        # a real FAIL early in a very large log (more than a pipe buffer after it), then a timeout: not retried
+        "wrong": "console.log('FAIL  a check | 3 !== 4'); for (let i = 0; i < 20000; i++) console.log('PASS  filler ' + i + ' '.repeat(40));\n"
+        f"console.log('FAIL  another | error: E2E-TIMEOUT x'); console.error('Error: {hang}'); process.exit(1);",
         "plain": "console.log('FAIL  a check | 3 !== 4'); process.exit(1);",
+        # a timeout swallowed by a check, then an unrelated uncaught error with no FAIL line
+        "swallowed": f"console.log('E2E-TIMEOUT: {hang}'); console.error('TypeError: x is not a function'); process.exit(1);",
+        "watchdog": f"console.log('E2E-TIMEOUT: {hang}'); console.log('FAIL  a | E2E-TIMEOUT y'); console.error('STOPPED: watchdog'); process.exit(1);",
     }
+    stubs["watchdog"] = stubs["watchdog"].replace("console.error('STOPPED", "console.log('STOPPED")
     root, site = _layout(tmp_path, stubs, list(stubs), [])
     r, calls = _run(root, "--site", str(site), "--out", str(tmp_path / "out"), tmp_path=tmp_path)
     names = [c["name"] for c in calls]
-    assert names.count("flaky") == 2 and names.count("hung") == 2 and names.count("wrong") == 1 and names.count("plain") == 1, names
+    counts = {n: names.count(n) for n in stubs}
+    assert counts == {"smoke": 1, "flaky": 2, "caught": 2, "wrong": 1, "plain": 1, "swallowed": 1, "watchdog": 1}, counts
     assert "RETRIED  flaky: attempt 1 failed only because a Playwright call hung" in r.stdout
-    assert "RETRIED  wrong" not in r.stdout and "RETRIED  plain" not in r.stdout
-    rows = {f[0]: f[1] for f in (line.split("\t") for line in (tmp_path / "out/summary.tsv").read_text().splitlines())}
-    assert rows == {"smoke": "PASS", "flaky": "PASS", "hung": "FAIL", "plain": "FAIL", "wrong": "FAIL"}
+    assert not any(f"RETRIED  {n}" in r.stdout for n in ("wrong", "plain", "swallowed", "watchdog"))
+    rows = [line.split("\t") for line in (tmp_path / "out/summary.tsv").read_text().splitlines()]
+    assert {f[0]: f[1] for f in rows} == {"smoke": "PASS", "flaky": "PASS", "caught": "PASS", "wrong": "FAIL", "plain": "FAIL", "swallowed": "FAIL", "watchdog": "FAIL"}
+    assert {f[0] for f in rows if len(f) > 5 and f[5] == "retried"} == {"flaky", "caught"}
     assert (tmp_path / "out/flaky.try1.log").is_file() and "RETRIED once" in r.stdout
-    r, calls = _run(root, "--site", str(site), "--out", str(tmp_path / "out2"), "--only", "hung", tmp_path=tmp_path, env={"E2E_RETRY": "0"})
-    assert [c["name"] for c in calls] == ["hung"]
+    assert "retried once after a hung Playwright call" in r.stdout.splitlines()[-1] and ", 2 retried once" in r.stdout
+    (tmp_path / "record.jsonl.caught").unlink()  # E2E_RETRY=0 turns the retry off: the first failure stands
+    r, calls = _run(root, "--site", str(site), "--out", str(tmp_path / "out3"), "--only", "caught", tmp_path=tmp_path, env={"E2E_RETRY": "0"})
+    assert [c["name"] for c in calls] == ["caught"] and r.returncode == 1
+
+
+@needs_bash
+@needs_node
+def test_runner_does_not_retry_after_the_time_limit(tmp_path):
+    stubs = {"smoke": "process.exit(0);", "slow": "console.log('FAIL  c | E2E-TIMEOUT x'); await new Promise((r) => setTimeout(r, 30000));"}
+    root, site = _layout(tmp_path, stubs, list(stubs), [])
+    r, calls = _run(root, "--site", str(site), "--out", str(tmp_path / "o"), "--timeout", "2", tmp_path=tmp_path)
+    assert [c["name"] for c in calls] == ["smoke", "slow"] and "RETRIED" not in r.stdout
 
 
 @needs_bash
