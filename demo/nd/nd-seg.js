@@ -7,6 +7,7 @@
 // Every runner takes a tile of the pyramid as log(I+1) (z, y, x), the voxel spacing in um and a declared object diameter in um,
 // and returns either linked 3-D instances (same linking rule as our own programs: demo/instances.js) or a class mask.
 import { resizePlane2D, runNet2D, followFlows2D, clusterMasks, removeBadFlowMasks2D, fillHolesAndRemoveSmallMasks } from './cellpose-core.js';
+import { installWebGpuCompat } from '../webgpu-compat.js'; // Firefox (wgpu): WGSL array aliases inlined before ONNX Runtime compiles shaders
 import * as SD from './stardist-core.js';
 import { createDetector } from './cellfinder-detect.js';
 import { labelComponents, linkTracks } from '../instances.js';
@@ -58,7 +59,7 @@ export const isRef = (k) => Object.prototype.hasOwnProperty.call(REF, k);
 // ---- runtime: onnxruntime-web (WebGPU execution provider, WASM fallback) and clipper-lib, both served by this site (issue #70)
 let ortP = null, clipP = null; const sessions = {}, epUsed = {};
 async function getOrt() {
-  return (ortP ||= (async () => { const ort = await import(/* @vite-ignore */ ORT_BASE + 'ort.webgpu.min.mjs'); ort.env.wasm.wasmPaths = ORT_BASE; ort.env.wasm.numThreads = (globalThis.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1); return ort; })());
+  return (ortP ||= (async () => { installWebGpuCompat(); const ort = await import(/* @vite-ignore */ ORT_BASE + 'ort.webgpu.min.mjs'); ort.env.wasm.wasmPaths = ORT_BASE; ort.env.wasm.numThreads = (globalThis.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1); return ort; })());
 }
 async function getClipper() {   // an ES module of this site, loaded on the first StarDist run; a failed load may be retried on the next call
   return (clipP ||= import(CLIPPER_MODULE).then((m) => { SD.setClipper(m.default); return m.default; }, (e) => { clipP = null; throw e; }));

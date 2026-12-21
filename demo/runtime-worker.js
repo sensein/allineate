@@ -740,6 +740,7 @@ var OnnxBackend = class {
 
 // packages/runtime/src/backends/ort.ts
 import { ORT_ONNX, runtimeDir } from "./vendor/runtime.js";
+import { installWebGpuCompat } from "./webgpu-compat.js";
 var ORT_FILES = { module: "ort.webgpu.bundle.min.mjs", wasm: "ort-wasm-simd-threaded.asyncify.wasm" };
 var pinned = (name) => {
   const p = ORT_ONNX.files[name];
@@ -784,6 +785,7 @@ async function loadOrt(o) {
     /* @vite-ignore */
     u
   ));
+  installWebGpuCompat();
   const ort = await imp(url);
   const got = ort.env?.versions?.web;
   if (got !== void 0 && got !== v) throw new Error(`ONNX Runtime Web: ${url} reports version ${got}, ${v} is pinned`);
