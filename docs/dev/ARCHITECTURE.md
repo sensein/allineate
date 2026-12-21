@@ -243,7 +243,12 @@ How the hook uses it:
   exported networks: the `onnx` backend returns float tiles, and the runner blends them and decodes each core once it is
   final ([ONNX-BROWSER.md](ONNX-BROWSER.md)).
 - **Memory guards** replace the pilot's 100-tile cap: at most 400 tiles and 768 MiB of labels per run, centre first; a run
-  that hits a guard says how many tiles ran and `window.__hwNg.last.complete` is false. Program tiles are sized for device
+  that hits a guard says how many tiles ran and `window.__hwNg.last.complete` is false. A run whose first tile alone would
+  exceed the cap is refused, and the run box is clipped to the level's shape once the backend has prepared the job (a box
+  that does not overlap the level is refused; #112). One budget of 1 GiB (`memoryBytes`) holds the tile cache (at most
+  512 MiB of its own) and the result of each run in progress: a run reserves its result's bytes, cached tiles are evicted
+  to make room, and only what other runs in progress hold can limit it; a 768 MiB result leaves the cache 256 MiB. Results
+  already shown are kept by the page (the segmentation store), outside this budget. Program tiles are sized for device
   buffers of at most 1 GiB (`TILE_BUFFER_BYTES`; the engines allocate CPU arrays of about that size per tile): sized for an
   L40S's 4 GiB bindings, a 9-plane slab ran out of memory in the pilot ("Array buffer allocation failed"). The worker runs
   one GPU request (tile, exposure window) at a time.
@@ -573,6 +578,14 @@ outside `app`; pure logic separate from DOM / GPU code; each package exports thr
 
 Keep personal paths and host names out of commits (the repository is public): write `$HWSEG_WORK/...` or a placeholder
 such as `<scratch>/...` instead of your scratch or home directory, and name the GPU type, not the cluster node.
-`tests/test_no_personal_paths.py` fails CI on cluster or home paths and node names in tracked files; run the same check
+`tests/test_no_personal_paths.py` fails CI on cluster or home paths, node names and PI partitions (`pi_<name>`) in tracked
+files, including the text chunks of PNG images and the comment and APPn segments of JPEG images; run the same check
 before you commit with `python scripts/check_no_personal_paths.py` (optionally with the staged file names, from a git
-pre-commit hook).
+pre-commit hook). Provenance records `pi_*` in place of a PI partition (`hwseg.slurm.public_partition`; issue #100).
+
+User names are not in that check by default: a list of them in this public repository would publish the very names it
+is meant to keep out. Put your own list in `PERSONAL_NAMES` (names separated by commas) or in a file named by
+`PERSONAL_NAMES_FILE` (one name per line, `#` comments); the check then flags them as whole words and reports only the
+entry's number, never the name. `--history` scans every file version and commit message the given revisions reach
+(default: every ref), for example before a repository is made public or after a leak; `--show` also prints the matched
+text, so keep that output private.
