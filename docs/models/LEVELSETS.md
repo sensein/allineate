@@ -225,6 +225,11 @@ measured from the wrong inner boundary. The section below points to three of the
 
 ### YO band: what to look at
 
+The figures in this section use one fixed log window, which saturates the YO tissue. Unsaturated renderings, finer
+levels and the measurements along the A-to-B line are in [CONTRAST.md](CONTRAST.md#the-yo-question-re-answered-with-unsaturated-figures)
+(#180). The box links below are centered on the sampled point, which is not the box center for views b and c; the
+links saved by the #180 sweep are centered on the box.
+
 The bank rule calls the brighter part of the tissue gray matter (bright = orange, dim = blue in the right panels).
 In these YO views at levels 5-6 that puts the whole bright core of each gyrus, with its thin brighter streaks
 (**A**), in gray matter, and a thin dimmer strip just under the tissue surface (**B**) in white matter. The

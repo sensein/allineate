@@ -1,0 +1,1864 @@
+{
+ "issue": 180,
+ "kind": "display_setting_ranges",
+ "note": "Display settings that expose structure, per stain and bank level, for training augmentation. Values act on log counts l = log(I + 1) through the viewer's shader: u = clamp((l - lo) / (hi - lo)); u = clamp((u - 0.5) * contrast + 0.5 + brightness); gray = u ** gamma, with (lo, hi) the view's percentiles. gamma.range: gammas whose tissue spread (interquartile range of gray over the bank's tissue mask) is at least gamma 1's on the view-wide window p1-p99.5; *_upper_window: the same on the tissue window p50-p99.9 (medians over held-out views). window_percentiles.stable: windows whose in-tissue level-set boundaries stayed within one voxel of the reference's (docs/models/CONTRAST.md). Local contrast and CLAHE scales are in voxels of the level. Consistency, not accuracy: no truth exists for these structures.",
+ "shader": {
+  "default": {
+   "lo": 4.0,
+   "hi": 9.0,
+   "contrast": 1.0,
+   "brightness": 0.0,
+   "gamma": 1.0
+  },
+  "gamma_slider": [
+   0.2,
+   3.0
+  ]
+ },
+ "windows": {
+  "p1-99.5": [
+   1.0,
+   99.5
+  ],
+  "p5-95": [
+   5.0,
+   95.0
+  ],
+  "p0.5-99.9": [
+   0.5,
+   99.9
+  ],
+  "upper": [
+   50.0,
+   99.9
+  ],
+  "lower": [
+   0.5,
+   60.0
+  ]
+ },
+ "ranges": {
+  "LEC/L3": {
+   "stain": "LEC",
+   "level": 3,
+   "views": 14,
+   "window_percentiles": {
+    "reference": [
+     1.0,
+     99.5
+    ],
+    "stable": {
+     "windows": [
+      "p1-99.5",
+      "p5-95",
+      "upper"
+     ],
+     "low": [
+      1.0,
+      50.0
+     ],
+     "high": [
+      95.0,
+      99.9
+     ]
+    },
+    "stable_all_views": {
+     "windows": [
+      "p1-99.5",
+      "p5-95"
+     ],
+     "low": [
+      1.0,
+      5.0
+     ],
+     "high": [
+      95.0,
+      99.5
+     ]
+    },
+    "stability_views": 1
+   },
+   "gamma": {
+    "range": [
+     1.0,
+     4.0
+    ],
+    "best": 2.52,
+    "range_upper_window": [
+     0.315,
+     1.0
+    ],
+    "best_upper_window": 0.5,
+    "per_view": [
+     [
+      "0030-cortex-0-L3",
+      1.0,
+      4.0
+     ],
+     [
+      "0030-edge-0-L3",
+      1.0,
+      4.0
+     ],
+     [
+      "0030-empty-0-L3",
+      1.0,
+      8.0
+     ],
+     [
+      "0030-seam-0-L3",
+      1.0,
+      6.35
+     ],
+     [
+      "0030-sulci-0-L3",
+      1.0,
+      6.35
+     ],
+     [
+      "0030-vessels-0-L3",
+      1.0,
+      2.52
+     ],
+     [
+      "0030-white_matter-0-L3",
+      1.0,
+      4.0
+     ],
+     [
+      "0033-cortex-0-L3",
+      1.0,
+      2.0
+     ],
+     [
+      "0033-edge-0-L3",
+      1.0,
+      8.0
+     ],
+     [
+      "0033-empty-0-L3",
+      1.0,
+      4.0
+     ],
+     [
+      "0033-seam-0-L3",
+      1.0,
+      1.587
+     ],
+     [
+      "0033-sulci-0-L3",
+      1.0,
+      3.175
+     ],
+     [
+      "0033-vessels-0-L3",
+      1.0,
+      8.0
+     ],
+     [
+      "0033-white_matter-0-L3",
+      1.0,
+      6.35
+     ]
+    ]
+   },
+   "window_log_counts_median": [
+    4.0263671875,
+    4.794921875
+   ],
+   "brightness": [
+    -0.1,
+    0.1
+   ],
+   "contrast": [
+    0.7,
+    1.5
+   ],
+   "local_contrast": {
+    "sigma_voxels": [
+     2.0,
+     8.0
+    ]
+   },
+   "clahe": {
+    "tile_voxels": [
+     8,
+     32
+    ],
+    "clip_limit": [
+     0.005,
+     0.02
+    ]
+   }
+  },
+  "LEC/L4": {
+   "stain": "LEC",
+   "level": 4,
+   "views": 14,
+   "window_percentiles": {
+    "reference": [
+     1.0,
+     99.5
+    ],
+    "stable": {
+     "windows": [
+      "p1-99.5",
+      "p5-95",
+      "upper"
+     ],
+     "low": [
+      1.0,
+      50.0
+     ],
+     "high": [
+      95.0,
+      99.9
+     ]
+    },
+    "stable_all_views": {
+     "windows": [
+      "p1-99.5",
+      "p5-95"
+     ],
+     "low": [
+      1.0,
+      5.0
+     ],
+     "high": [
+      95.0,
+      99.5
+     ]
+    },
+    "stability_views": 1
+   },
+   "gamma": {
+    "range": [
+     1.0,
+     7.175
+    ],
+    "best": 3.175,
+    "range_upper_window": [
+     0.63,
+     1.0
+    ],
+    "best_upper_window": 0.794,
+    "per_view": [
+     [
+      "0030-cortex-0-L4",
+      1.0,
+      8.0
+     ],
+     [
+      "0030-edge-0-L4",
+      1.0,
+      4.0
+     ],
+     [
+      "0030-empty-0-L4",
+      1.0,
+      8.0
+     ],
+     [
+      "0030-seam-0-L4",
+      1.0,
+      8.0
+     ],
+     [
+      "0030-sulci-0-L4",
+      1.0,
+      8.0
+     ],
+     [
+      "0030-vessels-0-L4",
+      1.0,
+      6.35
+     ],
+     [
+      "0030-white_matter-0-L4",
+      1.0,
+      4.0
+     ],
+     [
+      "0033-cortex-0-L4",
+      1.0,
+      5.04
+     ],
+     [
+      "0033-edge-0-L4",
+      1.0,
+      8.0
+     ],
+     [
+      "0033-empty-0-L4",
+      1.0,
+      8.0
+     ],
+     [
+      "0033-seam-0-L4",
+      1.0,
+      2.52
+     ],
+     [
+      "0033-sulci-0-L4",
+      1.0,
+      8.0
+     ],
+     [
+      "0033-vessels-0-L4",
+      1.0,
+      2.0
+     ],
+     [
+      "0033-white_matter-0-L4",
+      1.0,
+      5.04
+     ]
+    ]
+   },
+   "window_log_counts_median": [
+    3.509765625,
+    5.78125
+   ],
+   "brightness": [
+    -0.1,
+    0.1
+   ],
+   "contrast": [
+    0.7,
+    1.5
+   ],
+   "local_contrast": {
+    "sigma_voxels": [
+     2.0,
+     8.0
+    ]
+   },
+   "clahe": {
+    "tile_voxels": [
+     8,
+     32
+    ],
+    "clip_limit": [
+     0.005,
+     0.02
+    ]
+   }
+  },
+  "LEC/L5": {
+   "stain": "LEC",
+   "level": 5,
+   "views": 14,
+   "window_percentiles": {
+    "reference": [
+     1.0,
+     99.5
+    ],
+    "stable": {
+     "windows": [
+      "p1-99.5",
+      "p5-95",
+      "upper"
+     ],
+     "low": [
+      1.0,
+      50.0
+     ],
+     "high": [
+      95.0,
+      99.9
+     ]
+    },
+    "stable_all_views": {
+     "windows": [
+      "p1-99.5",
+      "p5-95"
+     ],
+     "low": [
+      1.0,
+      5.0
+     ],
+     "high": [
+      95.0,
+      99.5
+     ]
+    },
+    "stability_views": 1
+   },
+   "gamma": {
+    "range": [
+     1.0,
+     8.0
+    ],
+    "best": 3.5875,
+    "range_upper_window": [
+     0.794,
+     1.0
+    ],
+    "best_upper_window": 0.794,
+    "per_view": [
+     [
+      "0030-cortex-0-L5",
+      1.0,
+      8.0
+     ],
+     [
+      "0030-edge-0-L5",
+      1.0,
+      8.0
+     ],
+     [
+      "0030-empty-0-L5",
+      1.0,
+      3.175
+     ],
+     [
+      "0030-seam-0-L5",
+      1.0,
+      8.0
+     ],
+     [
+      "0030-sulci-0-L5",
+      1.0,
+      4.0
+     ],
+     [
+      "0030-vessels-0-L5",
+      1.0,
+      8.0
+     ],
+     [
+      "0030-white_matter-0-L5",
+      1.0,
+      8.0
+     ],
+     [
+      "0033-cortex-0-L5",
+      1.0,
+      8.0
+     ],
+     [
+      "0033-edge-0-L5",
+      1.0,
+      8.0
+     ],
+     [
+      "0033-empty-0-L5",
+      1.0,
+      6.35
+     ],
+     [
+      "0033-seam-0-L5",
+      1.0,
+      8.0
+     ],
+     [
+      "0033-sulci-0-L5",
+      1.0,
+      6.35
+     ],
+     [
+      "0033-vessels-0-L5",
+      1.0,
+      8.0
+     ],
+     [
+      "0033-white_matter-0-L5",
+      1.0,
+      6.35
+     ]
+    ]
+   },
+   "window_log_counts_median": [
+    2.771484375,
+    6.2578125
+   ],
+   "brightness": [
+    -0.1,
+    0.1
+   ],
+   "contrast": [
+    0.7,
+    1.5
+   ],
+   "local_contrast": {
+    "sigma_voxels": [
+     2.0,
+     8.0
+    ]
+   },
+   "clahe": {
+    "tile_voxels": [
+     8,
+     32
+    ],
+    "clip_limit": [
+     0.005,
+     0.02
+    ]
+   }
+  },
+  "LEC/L6": {
+   "stain": "LEC",
+   "level": 6,
+   "views": 14,
+   "window_percentiles": {
+    "reference": [
+     1.0,
+     99.5
+    ],
+    "stable": {
+     "windows": [
+      "p1-99.5",
+      "p5-95",
+      "upper"
+     ],
+     "low": [
+      1.0,
+      50.0
+     ],
+     "high": [
+      95.0,
+      99.9
+     ]
+    },
+    "stable_all_views": {
+     "windows": [
+      "p1-99.5",
+      "p5-95"
+     ],
+     "low": [
+      1.0,
+      5.0
+     ],
+     "high": [
+      95.0,
+      99.5
+     ]
+    },
+    "stability_views": 1
+   },
+   "gamma": {
+    "range": [
+     1.0,
+     8.0
+    ],
+    "best": 4.0,
+    "range_upper_window": [
+     1.0,
+     1.0
+    ],
+    "best_upper_window": 1.0,
+    "per_view": [
+     [
+      "0030-cortex-0-L6",
+      1.0,
+      8.0
+     ],
+     [
+      "0030-edge-0-L6",
+      1.0,
+      8.0
+     ],
+     [
+      "0030-empty-0-L6",
+      1.0,
+      1.0
+     ],
+     [
+      "0030-seam-0-L6",
+      1.0,
+      8.0
+     ],
+     [
+      "0030-sulci-0-L6",
+      1.0,
+      8.0
+     ],
+     [
+      "0030-vessels-0-L6",
+      1.0,
+      8.0
+     ],
+     [
+      "0030-white_matter-0-L6",
+      1.0,
+      8.0
+     ],
+     [
+      "0033-cortex-0-L6",
+      1.0,
+      8.0
+     ],
+     [
+      "0033-edge-0-L6",
+      1.0,
+      8.0
+     ],
+     [
+      "0033-empty-0-L6",
+      1.0,
+      8.0
+     ],
+     [
+      "0033-seam-0-L6",
+      1.0,
+      8.0
+     ],
+     [
+      "0033-sulci-0-L6",
+      1.0,
+      5.04
+     ],
+     [
+      "0033-vessels-0-L6",
+      1.0,
+      8.0
+     ],
+     [
+      "0033-white_matter-0-L6",
+      1.0,
+      8.0
+     ]
+    ]
+   },
+   "window_log_counts_median": [
+    1.9462890625,
+    6.73046875
+   ],
+   "brightness": [
+    -0.1,
+    0.1
+   ],
+   "contrast": [
+    0.7,
+    1.5
+   ],
+   "local_contrast": {
+    "sigma_voxels": [
+     2.0,
+     8.0
+    ]
+   },
+   "clahe": {
+    "tile_voxels": [
+     8,
+     32
+    ],
+    "clip_limit": [
+     0.005,
+     0.02
+    ]
+   }
+  },
+  "NN/L3": {
+   "stain": "NN",
+   "level": 3,
+   "views": 14,
+   "window_percentiles": {
+    "reference": [
+     1.0,
+     99.5
+    ],
+    "stable": null,
+    "stable_all_views": {
+     "windows": [
+      "p1-99.5",
+      "p5-95"
+     ],
+     "low": [
+      1.0,
+      5.0
+     ],
+     "high": [
+      95.0,
+      99.5
+     ]
+    },
+    "stability_views": 0
+   },
+   "gamma": {
+    "range": [
+     1.0,
+     8.0
+    ],
+    "best": 3.5875,
+    "range_upper_window": [
+     0.897,
+     1.13
+    ],
+    "best_upper_window": 1.0,
+    "per_view": [
+     [
+      "0031-cortex-0-L3",
+      1.0,
+      8.0
+     ],
+     [
+      "0031-edge-0-L3",
+      1.0,
+      6.35
+     ],
+     [
+      "0031-empty-0-L3",
+      0.25,
+      8.0
+     ],
+     [
+      "0031-seam-0-L3",
+      1.0,
+      8.0
+     ],
+     [
+      "0031-sulci-0-L3",
+      1.0,
+      4.0
+     ],
+     [
+      "0031-vessels-0-L3",
+      1.0,
+      8.0
+     ],
+     [
+      "0031-white_matter-0-L3",
+      1.0,
+      8.0
+     ],
+     [
+      "0034-cortex-0-L3",
+      1.0,
+      1.587
+     ],
+     [
+      "0034-edge-0-L3",
+      1.0,
+      8.0
+     ],
+     [
+      "0034-empty-0-L3",
+      1.0,
+      2.0
+     ],
+     [
+      "0034-seam-0-L3",
+      1.0,
+      5.04
+     ],
+     [
+      "0034-sulci-0-L3",
+      1.0,
+      8.0
+     ],
+     [
+      "0034-vessels-0-L3",
+      1.0,
+      1.587
+     ],
+     [
+      "0034-white_matter-0-L3",
+      1.0,
+      8.0
+     ]
+    ]
+   },
+   "window_log_counts_median": [
+    3.044921875,
+    5.634765625
+   ],
+   "brightness": [
+    -0.1,
+    0.1
+   ],
+   "contrast": [
+    0.7,
+    1.5
+   ],
+   "local_contrast": {
+    "sigma_voxels": [
+     2.0,
+     8.0
+    ]
+   },
+   "clahe": {
+    "tile_voxels": [
+     8,
+     32
+    ],
+    "clip_limit": [
+     0.005,
+     0.02
+    ]
+   }
+  },
+  "NN/L4": {
+   "stain": "NN",
+   "level": 4,
+   "views": 14,
+   "window_percentiles": {
+    "reference": [
+     1.0,
+     99.5
+    ],
+    "stable": {
+     "windows": [
+      "p1-99.5",
+      "p5-95"
+     ],
+     "low": [
+      1.0,
+      5.0
+     ],
+     "high": [
+      95.0,
+      99.5
+     ]
+    },
+    "stable_all_views": {
+     "windows": [
+      "p1-99.5",
+      "p5-95"
+     ],
+     "low": [
+      1.0,
+      5.0
+     ],
+     "high": [
+      95.0,
+      99.5
+     ]
+    },
+    "stability_views": 1
+   },
+   "gamma": {
+    "range": [
+     1.0,
+     8.0
+    ],
+    "best": 7.175,
+    "range_upper_window": [
+     1.0,
+     1.2934999999999999
+    ],
+    "best_upper_window": 1.13,
+    "per_view": [
+     [
+      "0031-cortex-0-L4",
+      1.0,
+      8.0
+     ],
+     [
+      "0031-edge-0-L4",
+      1.0,
+      8.0
+     ],
+     [
+      "0031-empty-0-L4",
+      1.0,
+      6.35
+     ],
+     [
+      "0031-seam-0-L4",
+      1.0,
+      8.0
+     ],
+     [
+      "0031-sulci-0-L4",
+      1.0,
+      1.0
+     ],
+     [
+      "0031-vessels-0-L4",
+      1.0,
+      8.0
+     ],
+     [
+      "0031-white_matter-0-L4",
+      1.0,
+      8.0
+     ],
+     [
+      "0034-cortex-0-L4",
+      1.0,
+      8.0
+     ],
+     [
+      "0034-edge-0-L4",
+      1.0,
+      8.0
+     ],
+     [
+      "0034-empty-0-L4",
+      1.0,
+      5.04
+     ],
+     [
+      "0034-seam-0-L4",
+      1.0,
+      8.0
+     ],
+     [
+      "0034-sulci-0-L4",
+      1.0,
+      4.0
+     ],
+     [
+      "0034-vessels-0-L4",
+      1.0,
+      8.0
+     ],
+     [
+      "0034-white_matter-0-L4",
+      1.0,
+      3.175
+     ]
+    ]
+   },
+   "window_log_counts_median": [
+    2.771484375,
+    5.853515625
+   ],
+   "brightness": [
+    -0.1,
+    0.1
+   ],
+   "contrast": [
+    0.7,
+    1.5
+   ],
+   "local_contrast": {
+    "sigma_voxels": [
+     2.0,
+     8.0
+    ]
+   },
+   "clahe": {
+    "tile_voxels": [
+     8,
+     32
+    ],
+    "clip_limit": [
+     0.005,
+     0.02
+    ]
+   }
+  },
+  "NN/L5": {
+   "stain": "NN",
+   "level": 5,
+   "views": 14,
+   "window_percentiles": {
+    "reference": [
+     1.0,
+     99.5
+    ],
+    "stable": {
+     "windows": [
+      "p1-99.5",
+      "p5-95",
+      "upper"
+     ],
+     "low": [
+      1.0,
+      50.0
+     ],
+     "high": [
+      95.0,
+      99.9
+     ]
+    },
+    "stable_all_views": {
+     "windows": [
+      "p1-99.5",
+      "p5-95"
+     ],
+     "low": [
+      1.0,
+      5.0
+     ],
+     "high": [
+      95.0,
+      99.5
+     ]
+    },
+    "stability_views": 2
+   },
+   "gamma": {
+    "range": [
+     1.0,
+     8.0
+    ],
+    "best": 8.0,
+    "range_upper_window": [
+     1.0,
+     2.26
+    ],
+    "best_upper_window": 1.587,
+    "per_view": [
+     [
+      "0031-cortex-0-L5",
+      1.0,
+      8.0
+     ],
+     [
+      "0031-edge-0-L5",
+      1.0,
+      8.0
+     ],
+     [
+      "0031-empty-0-L5",
+      1.0,
+      8.0
+     ],
+     [
+      "0031-seam-0-L5",
+      1.0,
+      8.0
+     ],
+     [
+      "0031-sulci-0-L5",
+      1.0,
+      8.0
+     ],
+     [
+      "0031-vessels-0-L5",
+      1.0,
+      8.0
+     ],
+     [
+      "0031-white_matter-0-L5",
+      1.0,
+      8.0
+     ],
+     [
+      "0034-cortex-0-L5",
+      1.0,
+      8.0
+     ],
+     [
+      "0034-edge-0-L5",
+      1.0,
+      8.0
+     ],
+     [
+      "0034-empty-0-L5",
+      1.0,
+      8.0
+     ],
+     [
+      "0034-seam-0-L5",
+      1.0,
+      8.0
+     ],
+     [
+      "0034-sulci-0-L5",
+      1.0,
+      5.04
+     ],
+     [
+      "0034-vessels-0-L5",
+      1.0,
+      8.0
+     ],
+     [
+      "0034-white_matter-0-L5",
+      1.0,
+      6.35
+     ]
+    ]
+   },
+   "window_log_counts_median": [
+    2.197265625,
+    5.896484375
+   ],
+   "brightness": [
+    -0.1,
+    0.1
+   ],
+   "contrast": [
+    0.7,
+    1.5
+   ],
+   "local_contrast": {
+    "sigma_voxels": [
+     2.0,
+     8.0
+    ]
+   },
+   "clahe": {
+    "tile_voxels": [
+     8,
+     32
+    ],
+    "clip_limit": [
+     0.005,
+     0.02
+    ]
+   }
+  },
+  "NN/L6": {
+   "stain": "NN",
+   "level": 6,
+   "views": 14,
+   "window_percentiles": {
+    "reference": [
+     1.0,
+     99.5
+    ],
+    "stable": {
+     "windows": [
+      "lower",
+      "p1-99.5",
+      "p5-95",
+      "upper"
+     ],
+     "low": [
+      0.5,
+      50.0
+     ],
+     "high": [
+      60.0,
+      99.9
+     ]
+    },
+    "stable_all_views": {
+     "windows": [
+      "p1-99.5",
+      "p5-95"
+     ],
+     "low": [
+      1.0,
+      5.0
+     ],
+     "high": [
+      95.0,
+      99.5
+     ]
+    },
+    "stability_views": 1
+   },
+   "gamma": {
+    "range": [
+     1.0,
+     8.0
+    ],
+    "best": 6.35,
+    "range_upper_window": [
+     1.0,
+     7.175
+    ],
+    "best_upper_window": 3.175,
+    "per_view": [
+     [
+      "0031-cortex-0-L6",
+      1.0,
+      8.0
+     ],
+     [
+      "0031-edge-0-L6",
+      1.0,
+      8.0
+     ],
+     [
+      "0031-empty-0-L6",
+      1.0,
+      8.0
+     ],
+     [
+      "0031-seam-0-L6",
+      1.0,
+      8.0
+     ],
+     [
+      "0031-sulci-0-L6",
+      1.0,
+      8.0
+     ],
+     [
+      "0031-vessels-0-L6",
+      1.0,
+      8.0
+     ],
+     [
+      "0031-white_matter-0-L6",
+      1.0,
+      8.0
+     ],
+     [
+      "0034-cortex-0-L6",
+      1.0,
+      8.0
+     ],
+     [
+      "0034-edge-0-L6",
+      1.0,
+      8.0
+     ],
+     [
+      "0034-empty-0-L6",
+      1.0,
+      8.0
+     ],
+     [
+      "0034-seam-0-L6",
+      1.0,
+      8.0
+     ],
+     [
+      "0034-sulci-0-L6",
+      1.0,
+      8.0
+     ],
+     [
+      "0034-vessels-0-L6",
+      1.0,
+      8.0
+     ],
+     [
+      "0034-white_matter-0-L6",
+      1.0,
+      8.0
+     ]
+    ]
+   },
+   "window_log_counts_median": [
+    1.58935546875,
+    6.173828125
+   ],
+   "brightness": [
+    -0.1,
+    0.1
+   ],
+   "contrast": [
+    0.7,
+    1.5
+   ],
+   "local_contrast": {
+    "sigma_voxels": [
+     2.0,
+     8.0
+    ]
+   },
+   "clahe": {
+    "tile_voxels": [
+     8,
+     32
+    ],
+    "clip_limit": [
+     0.005,
+     0.02
+    ]
+   }
+  },
+  "YO/L3": {
+   "stain": "YO",
+   "level": 3,
+   "views": 14,
+   "window_percentiles": {
+    "reference": [
+     1.0,
+     99.5
+    ],
+    "stable": {
+     "windows": [
+      "lower",
+      "p1-99.5",
+      "p5-95",
+      "upper"
+     ],
+     "low": [
+      0.5,
+      50.0
+     ],
+     "high": [
+      60.0,
+      99.9
+     ]
+    },
+    "stable_all_views": {
+     "windows": [
+      "p1-99.5",
+      "p5-95"
+     ],
+     "low": [
+      1.0,
+      5.0
+     ],
+     "high": [
+      95.0,
+      99.5
+     ]
+    },
+    "stability_views": 1
+   },
+   "gamma": {
+    "range": [
+     1.0,
+     8.0
+    ],
+    "best": 4.0,
+    "range_upper_window": [
+     0.25,
+     1.0
+    ],
+    "best_upper_window": 0.25,
+    "per_view": [
+     [
+      "0032-cortex-0-L3",
+      1.0,
+      6.35
+     ],
+     [
+      "0032-edge-0-L3",
+      1.0,
+      6.35
+     ],
+     [
+      "0032-empty-0-L3",
+      1.0,
+      8.0
+     ],
+     [
+      "0032-seam-0-L3",
+      1.0,
+      8.0
+     ],
+     [
+      "0032-sulci-0-L3",
+      1.0,
+      8.0
+     ],
+     [
+      "0032-vessels-0-L3",
+      1.0,
+      6.35
+     ],
+     [
+      "0032-white_matter-0-L3",
+      1.0,
+      8.0
+     ],
+     [
+      "0035-cortex-0-L3",
+      1.0,
+      8.0
+     ],
+     [
+      "0035-edge-0-L3",
+      1.0,
+      3.175
+     ],
+     [
+      "0035-empty-0-L3",
+      1.0,
+      8.0
+     ],
+     [
+      "0035-seam-0-L3",
+      1.0,
+      8.0
+     ],
+     [
+      "0035-sulci-0-L3",
+      1.0,
+      8.0
+     ],
+     [
+      "0035-vessels-0-L3",
+      1.0,
+      8.0
+     ],
+     [
+      "0035-white_matter-0-L3",
+      1.0,
+      8.0
+     ]
+    ]
+   },
+   "window_log_counts_median": [
+    3.294921875,
+    6.537109375
+   ],
+   "brightness": [
+    -0.1,
+    0.1
+   ],
+   "contrast": [
+    0.7,
+    1.5
+   ],
+   "local_contrast": {
+    "sigma_voxels": [
+     2.0,
+     8.0
+    ]
+   },
+   "clahe": {
+    "tile_voxels": [
+     8,
+     32
+    ],
+    "clip_limit": [
+     0.005,
+     0.02
+    ]
+   }
+  },
+  "YO/L4": {
+   "stain": "YO",
+   "level": 4,
+   "views": 14,
+   "window_percentiles": {
+    "reference": [
+     1.0,
+     99.5
+    ],
+    "stable": {
+     "windows": [
+      "p1-99.5",
+      "p5-95"
+     ],
+     "low": [
+      1.0,
+      5.0
+     ],
+     "high": [
+      95.0,
+      99.5
+     ]
+    },
+    "stable_all_views": {
+     "windows": [
+      "p1-99.5",
+      "p5-95"
+     ],
+     "low": [
+      1.0,
+      5.0
+     ],
+     "high": [
+      95.0,
+      99.5
+     ]
+    },
+    "stability_views": 2
+   },
+   "gamma": {
+    "range": [
+     1.0,
+     8.0
+    ],
+    "best": 4.0,
+    "range_upper_window": [
+     0.815,
+     1.13
+    ],
+    "best_upper_window": 1.0270000000000001,
+    "per_view": [
+     [
+      "0032-cortex-0-L4",
+      1.0,
+      8.0
+     ],
+     [
+      "0032-edge-0-L4",
+      1.0,
+      8.0
+     ],
+     [
+      "0032-empty-0-L4",
+      1.0,
+      6.35
+     ],
+     [
+      "0032-seam-0-L4",
+      1.0,
+      8.0
+     ],
+     [
+      "0032-sulci-0-L4",
+      1.0,
+      8.0
+     ],
+     [
+      "0032-vessels-0-L4",
+      1.0,
+      8.0
+     ],
+     [
+      "0032-white_matter-0-L4",
+      1.0,
+      8.0
+     ],
+     [
+      "0035-cortex-0-L4",
+      1.0,
+      8.0
+     ],
+     [
+      "0035-edge-0-L4",
+      1.0,
+      8.0
+     ],
+     [
+      "0035-empty-0-L4",
+      1.0,
+      8.0
+     ],
+     [
+      "0035-seam-0-L4",
+      1.0,
+      8.0
+     ],
+     [
+      "0035-sulci-0-L4",
+      1.0,
+      8.0
+     ],
+     [
+      "0035-vessels-0-L4",
+      1.0,
+      8.0
+     ],
+     [
+      "0035-white_matter-0-L4",
+      1.0,
+      8.0
+     ]
+    ]
+   },
+   "window_log_counts_median": [
+    2.8623046875,
+    6.673828125
+   ],
+   "brightness": [
+    -0.1,
+    0.1
+   ],
+   "contrast": [
+    0.7,
+    1.5
+   ],
+   "local_contrast": {
+    "sigma_voxels": [
+     2.0,
+     8.0
+    ]
+   },
+   "clahe": {
+    "tile_voxels": [
+     8,
+     32
+    ],
+    "clip_limit": [
+     0.005,
+     0.02
+    ]
+   }
+  },
+  "YO/L5": {
+   "stain": "YO",
+   "level": 5,
+   "views": 14,
+   "window_percentiles": {
+    "reference": [
+     1.0,
+     99.5
+    ],
+    "stable": {
+     "windows": [
+      "p1-99.5",
+      "p5-95",
+      "upper"
+     ],
+     "low": [
+      1.0,
+      50.0
+     ],
+     "high": [
+      95.0,
+      99.9
+     ]
+    },
+    "stable_all_views": {
+     "windows": [
+      "p1-99.5",
+      "p5-95"
+     ],
+     "low": [
+      1.0,
+      5.0
+     ],
+     "high": [
+      95.0,
+      99.5
+     ]
+    },
+    "stability_views": 1
+   },
+   "gamma": {
+    "range": [
+     1.0,
+     8.0
+    ],
+    "best": 4.0,
+    "range_upper_window": [
+     1.0,
+     2.8475
+    ],
+    "best_upper_window": 1.7934999999999999,
+    "per_view": [
+     [
+      "0032-cortex-0-L5",
+      1.0,
+      8.0
+     ],
+     [
+      "0032-edge-0-L5",
+      1.0,
+      8.0
+     ],
+     [
+      "0032-empty-0-L5",
+      1.0,
+      5.04
+     ],
+     [
+      "0032-seam-0-L5",
+      1.0,
+      8.0
+     ],
+     [
+      "0032-sulci-0-L5",
+      1.0,
+      8.0
+     ],
+     [
+      "0032-vessels-0-L5",
+      1.0,
+      8.0
+     ],
+     [
+      "0032-white_matter-0-L5",
+      1.0,
+      8.0
+     ],
+     [
+      "0035-cortex-0-L5",
+      1.0,
+      8.0
+     ],
+     [
+      "0035-edge-0-L5",
+      1.0,
+      8.0
+     ],
+     [
+      "0035-empty-0-L5",
+      1.0,
+      5.04
+     ],
+     [
+      "0035-seam-0-L5",
+      1.0,
+      8.0
+     ],
+     [
+      "0035-sulci-0-L5",
+      1.0,
+      8.0
+     ],
+     [
+      "0035-vessels-0-L5",
+      1.0,
+      8.0
+     ],
+     [
+      "0035-white_matter-0-L5",
+      1.0,
+      8.0
+     ]
+    ]
+   },
+   "window_log_counts_median": [
+    2.25,
+    6.55859375
+   ],
+   "brightness": [
+    -0.1,
+    0.1
+   ],
+   "contrast": [
+    0.7,
+    1.5
+   ],
+   "local_contrast": {
+    "sigma_voxels": [
+     2.0,
+     8.0
+    ]
+   },
+   "clahe": {
+    "tile_voxels": [
+     8,
+     32
+    ],
+    "clip_limit": [
+     0.005,
+     0.02
+    ]
+   }
+  },
+  "YO/L6": {
+   "stain": "YO",
+   "level": 6,
+   "views": 14,
+   "window_percentiles": {
+    "reference": [
+     1.0,
+     99.5
+    ],
+    "stable": {
+     "windows": [
+      "p1-99.5",
+      "p5-95",
+      "upper"
+     ],
+     "low": [
+      1.0,
+      50.0
+     ],
+     "high": [
+      95.0,
+      99.9
+     ]
+    },
+    "stable_all_views": {
+     "windows": [
+      "p1-99.5",
+      "p5-95"
+     ],
+     "low": [
+      1.0,
+      5.0
+     ],
+     "high": [
+      95.0,
+      99.5
+     ]
+    },
+    "stability_views": 2
+   },
+   "gamma": {
+    "range": [
+     1.0,
+     8.0
+    ],
+    "best": 4.0,
+    "range_upper_window": [
+     1.0,
+     3.5875
+    ],
+    "best_upper_window": 2.0,
+    "per_view": [
+     [
+      "0032-cortex-0-L6",
+      1.0,
+      8.0
+     ],
+     [
+      "0032-edge-0-L6",
+      1.0,
+      8.0
+     ],
+     [
+      "0032-empty-0-L6",
+      1.0,
+      8.0
+     ],
+     [
+      "0032-seam-0-L6",
+      1.0,
+      8.0
+     ],
+     [
+      "0032-sulci-0-L6",
+      1.0,
+      8.0
+     ],
+     [
+      "0032-vessels-0-L6",
+      1.0,
+      8.0
+     ],
+     [
+      "0032-white_matter-0-L6",
+      1.0,
+      8.0
+     ],
+     [
+      "0035-cortex-0-L6",
+      1.0,
+      8.0
+     ],
+     [
+      "0035-edge-0-L6",
+      1.0,
+      8.0
+     ],
+     [
+      "0035-empty-0-L6",
+      1.0,
+      4.0
+     ],
+     [
+      "0035-seam-0-L6",
+      1.0,
+      8.0
+     ],
+     [
+      "0035-sulci-0-L6",
+      1.0,
+      8.0
+     ],
+     [
+      "0035-vessels-0-L6",
+      1.0,
+      8.0
+     ],
+     [
+      "0035-white_matter-0-L6",
+      1.0,
+      8.0
+     ]
+    ]
+   },
+   "window_log_counts_median": [
+    1.869140625,
+    7.44140625
+   ],
+   "brightness": [
+    -0.1,
+    0.1
+   ],
+   "contrast": [
+    0.7,
+    1.5
+   ],
+   "local_contrast": {
+    "sigma_voxels": [
+     2.0,
+     8.0
+    ]
+   },
+   "clahe": {
+    "tile_voxels": [
+     8,
+     32
+    ],
+    "clip_limit": [
+     0.005,
+     0.02
+    ]
+   }
+  }
+ }
+}
