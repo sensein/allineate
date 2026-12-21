@@ -288,7 +288,7 @@ the per-mode state types. The DOM side is the shell.
 | Channels (`demo/channels-ui.js`, #52, branch `issue-18-multichannel`) | `<details id="chanpanel">` | Explore sidebar; per-group picker in Compare (one channel state; each group lists the channel layers it shows) |
 | Model menu and run (`demo/shell.js`, hook `run()`) | sidebar | Explore sidebar; Compare's group headers and "run both" |
 | Trace regions (`demo/trace-ui.js` + shell controls, #42) | `<details id="tracepanel">` | Annotate's right panel and tool rail. The controls keep their ids and drive `window.__hwNg.trace.set()` as today; the palette is a new rendering of the class select |
-| Python (`demo/shell.js` + `window.__hwNg.runPython`) | `<details id="pypanel">` | Workbench's right panel; output tabs are new |
+| Python (`demo/shell.js` + `window.__hwNg.runPython`) | `<details id="pypanel">` | Workbench's pane beside the viewer (below it under 820 px), with a draggable divider and a collapse handle; open state and size kept per browser (#218); output tabs are new |
 | Banner (`demo/banner.js`) | top row | merged into the top bar's status |
 | Info list, legend | sidebar | Explore; item info in Review |
 

@@ -48,7 +48,7 @@ const vis0 = await visibleLine(); check('info panel has the field-of-view Visibl
 const probe = await page.evaluate(() => { const v = document.getElementById('ng').contentWindow.viewer, j = v.state.toJSON(), cs = v.coordinateSpace.value, i = Array.from(cs.names).indexOf('x');   // the Visible line's cheap reads equal the state
   return { ok: v.crossSectionScale.value === j.crossSectionScale && i >= 0 && Math.abs(cs.scales[i] - j.dimensions.x[0]) < 1e-15, z: [v.crossSectionScale.value, j.crossSectionScale], x: [cs.scales[i], j.dimensions.x] }; });
 check('the Visible line reads zoom and voxel size from the live viewer, equal to its state', probe.ok, JSON.stringify(probe));
-await page.evaluate(() => { document.getElementById('pypanel').open = true; });
+// the Python controls live in Workbench's docked pane (#218); press and ctl reach them in any mode, so the page stays in Explore here
 await press(page, '#pyselftest'); await page.waitForFunction(() => /ALL PASS|FAIL|Error/.test(document.getElementById('pyout').textContent), null, { timeout: 150000 }).catch(() => {});
 const st = await page.textContent('#pyout'); check('Python self-test passes', /ALL PASS/.test(st), st.slice(-120).replace(/\n/g, ' '));
 await ctl(page, '#pydemo', '00_hello.py');   // the demo's code is fetched on change: wait for it, or the previous code runs
