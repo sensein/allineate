@@ -10,6 +10,7 @@
 // no Python output; the panel code is placed in Workbench, never run), and after approval regenerates the same segmentation;
 // a second save without code and names leaves them out (also who drew each shape). C loads the file rewritten with two label
 // documents (the traced one named "mine", and "second") and saves it again: both come back under their names, unchanged (#128).
+// All of it under the site's Content Security Policy, with no violations (#71).
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT.
 import { chromium } from 'playwright';
 import http from 'http';
@@ -18,6 +19,7 @@ import path from 'path';
 import { isDeepStrictEqual } from 'util';
 import { readProject, resolveView, writeProject } from '../project.js';
 import { VIEW } from './controls.mjs';
+import { watchCsp } from './csp_watch.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8471), T0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css',
@@ -31,11 +33,13 @@ const srv = http.createServer((q, r) => {
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU',
   '--disable-vulkan-surface', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
   '--ignore-gpu-blocklist', '--headless=new'] });
+const csp = watchCsp(browser);                                            // the site runs under its own policy (issue #71)
 let fails = 0;
 const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const secs = (t) => `${((Date.now() - t) / 1000).toFixed(0)} s`;
 const finish = async () => {
+  check('no Content Security Policy violations', csp.ok(), csp.summary());
   await browser.close(); srv.close();
   console.log(`${fails ? `${fails} check(s) failed` : 'all checks passed'} (${secs(T0)})`); process.exit(fails ? 1 : 0);
 };
@@ -146,13 +150,13 @@ const hlast = await fA.evaluate(() => window.__hwNg.last);
 check('A: hierarchical regions run on the view', !!(hlast && hlast.hregions), `${JSON.stringify(hlast && hlast.counts)} in ${secs(t0)}`);
 const CODE = `import numpy as np
 v = await ng.read(depth=3)
-lab = (v.data > np.median(v.data)).astype(np.uint32)
+lab = (v.valid & (v.filled() > np.median(v.data[v.valid]))).astype(np.uint32)
 await ng.segmentation(lab, view=v, name="project probe")
 `;
 t0 = Date.now();
 const ran = await fA.evaluate((c) => window.__hwNg.runPython(c), CODE);
 const made = labeledIn(await events(fA), /^python: segmentation (\d+) labeled voxels/);
-check('A: the Python segmentation runs and adds its layer', ran.ok && made > 0, `${made} labeled voxels in ${secs(t0)}`);
+check('A: the Python segmentation runs and adds its layer', ran.ok && made > 0, `${made} labeled voxels in ${secs(t0)}${ran.ok ? '' : ` | ${String(ran.out).slice(-300)}`}`);
 // trace in Annotate as a person does: the tool rail, the class palette, Add / Subtract (synthetic drags and clicks on the x-y panel)
 check('A: the page opens in Annotate', (await modeOf(A.page)) === 'annotate', String(await modeOf(A.page)));
 await A.page.fill('#trace-annotator', 'e2e annotator'); await A.page.dispatchEvent('#trace-annotator', 'change');
@@ -221,7 +225,7 @@ if (P) {
   const ann = P.labels[0].doc.annotations, byId = Object.fromEntries(ann.map((a) => [a.id, a]));
   check('the file: every shape as an annotation on its plane, with kind, fill, label record, author, time and color (label schema 1.2)',
     P.labels[0].doc.schema_version === '1.2.0' && ann.length === 4 && Object.keys(shapesA).every((id) => byId[id] && byId[id].geometry.plane && byId[id].properties.kind === shapesA[id].kind
-      && byId[id].author === 'e2e annotator' && byId[id].created && JSON.stringify(byId[id].label) === JSON.stringify(shapesA[id].label))
+      && byId[id].author === 'e2e annotator' && byId[id].created && isDeepStrictEqual(byId[id].label, shapesA[id].label))
     && byId[lineId] && byId[lineId].type === 'polyline' && byId[lineId].properties.color === '#ff8800',
     JSON.stringify(ann.map((a) => [a.type, a.properties.kind, a.properties.mode, a.label && a.label.text, a.properties.color])));
 }
