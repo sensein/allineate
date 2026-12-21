@@ -34,6 +34,7 @@ FIXTURES = {
     "demo/test/watchdog_test.mjs": {"demo/test/hang_test.mjs", "demo/test/quick_test.mjs", "demo/test/hang.mjs",
                                     "scripts/hang_test.mjs"},    # child scripts written into a temporary directory
     "packages/runtime/test/remote-code.test.ts": {"demo/a.js"},  # an example module path for the remote-code check
+    "packages/app/test/no-code-from-strings.test.ts": {"demo/ng/main.bundle.js"},  # built at site assembly, not linted
 }
 
 

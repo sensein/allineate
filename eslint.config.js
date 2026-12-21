@@ -8,7 +8,7 @@ import tseslint from 'typescript-eslint';
 
 /**
  * Modules in demo/ that scripts/build.mjs writes, its first line says so: the bundles of packages/ (linted at their source)
- * and of vendored npm packages. packages/app/test/code-from-strings.test.ts checks this list against build.mjs.
+ * and of vendored npm packages. packages/app/test/no-code-from-strings.test.ts checks this list against build.mjs.
  */
 export const GENERATED = fs
   .readdirSync(new URL('./demo/', import.meta.url), { recursive: true })
