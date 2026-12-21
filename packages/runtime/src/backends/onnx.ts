@@ -24,11 +24,15 @@ import {
   paddedShape,
   pickFile,
   statsLevel,
+  viewStats,
   type NormStats,
   type OnnxFile,
   type OnnxSpec,
 } from '../onnx.js';
 import type { Tile } from '../tiler.js';
+
+/** 'view' normalization reads the whole slab of the job's box up to this many voxels, else its middle plane. */
+const VIEW_STATS_MAX_VOXELS = 16e6;
 
 /** What the backend reads: a pyramid with a crop of log(I+1) (the zarr strips, stitched slabs and synthetic volumes all are). */
 export interface CropVolume {
@@ -322,11 +326,32 @@ export class OnnxBackend implements Backend {
     throw new Error(`${job.model}: no ONNX Runtime session (${failed.join('; ')})`);
   }
 
-  /** the input normalization of a job: the run parameters' `norm`, or the source's acquisition reference (computed once) */
+  /**
+   * the input normalization of a job: the run parameters' `norm`, or the source's acquisition reference (computed once), or for
+   * 'view' the percentiles of the job's own box and slab (computed once per job; the middle plane when the slab is large)
+   */
   private norm(job: JobDescription, vol: CropVolume, spec: OnnxSpec): Promise<NormStats | null> {
     if (spec.norm === 'none') return Promise.resolve(null);
     const given = job.params.norm as NormStats | undefined;
     if (given && Number.isFinite(given.center) && given.scale > 0) return Promise.resolve(given);
+    if (spec.norm === 'view') {
+      const vkey = `view:${job.key}`;
+      let q = this.norms.get(vkey);
+      if (!q) {
+        q = (async () => {
+          const [y0, y1, x0, x1] = job.box;
+          let { zA, zB } = job.z;
+          if ((zB - zA) * (y1 - y0) * (x1 - x0) > VIEW_STATS_MAX_VOXELS) {
+            zA = Math.floor((zA + zB - 1) / 2);
+            zB = zA + 1;
+          }
+          return viewStats(await vol.crop(job.level, zA, zB, y0, y1, x0, x1), job.level);
+        })();
+        this.norms.set(vkey, q);
+        q.catch(() => this.norms.delete(vkey));
+      }
+      return q;
+    }
     const key = JSON.stringify(job.src ?? null);
     let p = this.norms.get(key);
     if (!p) {

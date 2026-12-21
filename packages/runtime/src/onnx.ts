@@ -34,8 +34,12 @@ export interface OnnxSpec {
   tile: { core: number; halo: number };
   /** planes of context read on each side of the job's slab (default 4) */
   z_context?: number;
-  /** 'acquisition': (log(I+1) - center) / scale, from the source's coarse level (acquisitionStats); 'none': log(I+1) as is */
-  norm: 'acquisition' | 'none';
+  /**
+   * 'acquisition': (log(I+1) - center) / scale, from the source's coarse level (acquisitionStats); 'view': (log(I+1) - p01) /
+   * max(p99 - p01, 0.5) over the job's own box and slab (viewStats, the synthetic-data detectors of issue #157); 'none':
+   * log(I+1) as is
+   */
+  norm: 'acquisition' | 'view' | 'none';
   /** screen pixels per voxel of the level the planner picks for a view (default 2; larger = coarser level, fewer tiles) */
   px_per_voxel?: number;
 }
@@ -89,7 +93,9 @@ export function checkSpec(v: unknown, what = 'onnx'): OnnxSpec {
   if (s.px_per_voxel !== undefined && !(isNum(s.px_per_voxel) && s.px_per_voxel >= 1)) {
     throw new RangeError(`${what}: onnx.px_per_voxel must be a number >= 1`);
   }
-  if (s.norm !== 'acquisition' && s.norm !== 'none') throw new RangeError(`${what}: onnx.norm must be 'acquisition' or 'none'`);
+  if (s.norm !== 'acquisition' && s.norm !== 'view' && s.norm !== 'none') {
+    throw new RangeError(`${what}: onnx.norm must be 'acquisition', 'view' or 'none'`);
+  }
   const d = s.decode;
   const n = s.outputs.length;
   const channel = (k: string, c: unknown) => {
@@ -312,6 +318,25 @@ export function acquisitionStats(
     threshold: round4(t),
     ...(level === undefined ? {} : { level }),
   };
+}
+
+/** Floor of the view normalization's scale (hwseg.train.augment.normalize): a flat view is not stretched into noise. */
+export const VIEW_MIN_SCALE = 0.5;
+
+/**
+ * The view normalization of hwseg.train.augment.normalize ('view'): center = p01 and scale = max(p99 - p01, 0.5) of the log
+ * intensity of the voxels with data (0 is "no data"). Training took p01 / p99 over each 16 x 128 x 128 view; the browser takes
+ * them over the job's box and slab, which is usually larger.
+ */
+export function viewStats(v: Float32Array, level?: number): NormStats {
+  let m = 0;
+  for (let i = 0; i < v.length; i++) if (v[i]! > 0) m++;
+  if (m < 16) throw new RangeError('the view has no data: no intensity reference');
+  const vals = new Float32Array(m);
+  for (let i = 0, k = 0; i < v.length; i++) if (v[i]! > 0) vals[k++] = v[i]!;
+  vals.sort();
+  const [p01, p99] = percentilesSorted(vals, [1, 99]) as [number, number];
+  return { center: round4(p01), scale: round4(Math.max(p99 - p01, VIEW_MIN_SCALE)), ...(level === undefined ? {} : { level }) };
 }
 
 /** The level acquisitionStats reads: 5 (the training reference), or the coarsest; coarser while it holds more than maxVoxels. */

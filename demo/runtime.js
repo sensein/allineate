@@ -800,7 +800,9 @@ function checkSpec(v, what = "onnx") {
   if (s.px_per_voxel !== void 0 && !(isNum(s.px_per_voxel) && s.px_per_voxel >= 1)) {
     throw new RangeError(`${what}: onnx.px_per_voxel must be a number >= 1`);
   }
-  if (s.norm !== "acquisition" && s.norm !== "none") throw new RangeError(`${what}: onnx.norm must be 'acquisition' or 'none'`);
+  if (s.norm !== "acquisition" && s.norm !== "view" && s.norm !== "none") {
+    throw new RangeError(`${what}: onnx.norm must be 'acquisition', 'view' or 'none'`);
+  }
   const d = s.decode;
   const n = s.outputs.length;
   const channel = (k, c) => {
@@ -975,6 +977,17 @@ function acquisitionStats(v, dims, sp, level) {
     threshold: round4(t),
     ...level === void 0 ? {} : { level }
   };
+}
+var VIEW_MIN_SCALE = 0.5;
+function viewStats(v, level) {
+  let m = 0;
+  for (let i = 0; i < v.length; i++) if (v[i] > 0) m++;
+  if (m < 16) throw new RangeError("the view has no data: no intensity reference");
+  const vals = new Float32Array(m);
+  for (let i = 0, k = 0; i < v.length; i++) if (v[i] > 0) vals[k++] = v[i];
+  vals.sort();
+  const [p01, p99] = percentilesSorted(vals, [1, 99]);
+  return { center: round4(p01), scale: round4(Math.max(p99 - p01, VIEW_MIN_SCALE)), ...level === void 0 ? {} : { level } };
 }
 function statsLevel(levels, maxVoxels = 16e6) {
   const top = levels.length - 1;
@@ -1678,6 +1691,7 @@ import { Slab, Zarr } from "./zarr.js";
 
 // packages/runtime/src/backends/onnx.ts
 import { webGpuCompatNote } from "./webgpu-compat.js";
+var VIEW_STATS_MAX_VOXELS = 16e6;
 var TRANSIENT_GPU = /device\s*(?:was\s+|is\s+|has\s+been\s+)?lost|lost\s+device|out\s*of\s*memory|\bOOM\b|allocation\s+failed|failed\s+to\s+allocate/i;
 var COMPILE_GPU = new RegExp(
   [
@@ -1848,11 +1862,32 @@ var OnnxBackend = class {
     }
     throw new Error(`${job.model}: no ONNX Runtime session (${failed.join("; ")})`);
   }
-  /** the input normalization of a job: the run parameters' `norm`, or the source's acquisition reference (computed once) */
+  /**
+   * the input normalization of a job: the run parameters' `norm`, or the source's acquisition reference (computed once), or for
+   * 'view' the percentiles of the job's own box and slab (computed once per job; the middle plane when the slab is large)
+   */
   norm(job, vol, spec) {
     if (spec.norm === "none") return Promise.resolve(null);
     const given = job.params.norm;
     if (given && Number.isFinite(given.center) && given.scale > 0) return Promise.resolve(given);
+    if (spec.norm === "view") {
+      const vkey = `view:${job.key}`;
+      let q = this.norms.get(vkey);
+      if (!q) {
+        q = (async () => {
+          const [y0, y1, x0, x1] = job.box;
+          let { zA, zB } = job.z;
+          if ((zB - zA) * (y1 - y0) * (x1 - x0) > VIEW_STATS_MAX_VOXELS) {
+            zA = Math.floor((zA + zB - 1) / 2);
+            zB = zA + 1;
+          }
+          return viewStats(await vol.crop(job.level, zA, zB, y0, y1, x0, x1), job.level);
+        })();
+        this.norms.set(vkey, q);
+        q.catch(() => this.norms.delete(vkey));
+      }
+      return q;
+    }
     const key = JSON.stringify(job.src ?? null);
     let p = this.norms.get(key);
     if (!p) {
@@ -2900,6 +2935,7 @@ export {
   SegRuntime,
   SyntheticVolume,
   TILE_BUFFER_BYTES,
+  VIEW_MIN_SCALE,
   WorkerClient,
   ZOOM_LIMIT,
   acquisitionStats,
@@ -2972,6 +3008,7 @@ export {
   tilesFor,
   tilingFor,
   transferables,
+  viewStats,
   watershedIft,
   webgpuFailure,
   withOnnx,

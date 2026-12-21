@@ -357,3 +357,36 @@ def test_public_metrics():
     b = PB.block_mean0(x, 4)
     assert b.shape == (3, 2, 2) and b[0, 0, 0] == pytest.approx(1.5) and b[2, 0, 0] == pytest.approx(8.5)
     assert PB.repeat0(np.arange(3)[:, None, None], 4, 10).shape == (10, 1, 1)
+
+
+def test_public_evaluate_plumbing(monkeypatch):
+    """Zero-shot and leave-one-volume-out rows from stub networks that predict a block-averaged copy of the truth:
+    near-perfect scores on the native grid, thresholds chosen on the other volumes only."""
+    from hwseg.synth import evaluate as EV
+    from hwseg.synth import public as PB
+    data = []
+    for k in range(3):
+        lab = np.zeros((24, 24, 24), np.uint16)
+        for j, (z, y, x) in enumerate([(5, 5, 5), (12, 18, 6), (18, 8, 17 - k)], start=1):   # apart, never touching
+            lab[z - 2:z + 2, y - 2:y + 2, x - 2:x + 2] = j
+        lab = G.relabel(lab)
+        img = (200 + 800 * (lab > 0)).astype(np.uint16)
+        data.append((f"v{k}", img, lab))
+
+    def fake_predict(net, x, sp, device):
+        fg = (x > 0.5).astype(np.float32)
+        from scipy.ndimage import distance_transform_edt
+        d = distance_transform_edt(fg)
+        return fg, (d / max(d.max(), 1)).astype(np.float32)
+    monkeypatch.setattr(EV, "load_nets", lambda runs, device: {"det3d": None, "det2d": None})
+    monkeypatch.setattr(EV, "predict", fake_predict)
+    params = {"r": {"det3d": {"fg_thr": 0.5, "seed_thr": 0.4}, "det2d_link": {"fg_thr": 0.5, "seed_thr": 0.4}}}
+    rep = PB.evaluate({"r": ("a", "b")}, data, (2.0, 2.0, 2.0), None, params, factors=(1, 2), log=lambda *_: None)
+    assert rep["n_volumes"] == 3 and rep["kind"] == "accuracy"
+    for m in ("det3d", "det2d_link"):
+        z = rep["runs"]["r"][m]["zero-shot"]
+        lo = rep["runs"]["r"][m]["leave-one-volume-out"]
+        assert z["params"]["factor"] == PB.ZERO_SHOT_FACTOR
+        assert set(lo["params"]) == {"v0", "v1", "v2"}
+        assert lo["instances"]["thresholds"]["0.1"]["f1"] > 0.9
+        assert lo["centroid"]["f1"] > 0.9 and lo["ap_iou50"] is not None

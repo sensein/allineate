@@ -43,6 +43,7 @@ import {
   resolveJob,
   runJob,
   sha256Hex,
+  viewStats,
   watershedIft,
   type Box,
   type Level,
@@ -88,6 +89,16 @@ describe('onnx helpers', () => {
     expect(s.scale).toBeGreaterThanOrEqual(0.1);
     expect(s.threshold).toBeGreaterThan(2);
     expect(() => acquisitionStats(new Float32Array(64), [4, 4, 4], [1, 1, 1])).toThrow(/no data/);
+  });
+  it("view normalization ('view', #157): p01 and p99 of the voxels with data, scale floored at 0.5", () => {
+    const v = new Float32Array(1000);
+    for (let i = 0; i < 1000; i++) v[i] = i < 100 ? 0 : 1 + (i - 100) / 900; // 100 no-data voxels, then 1..2
+    const s = viewStats(v, 3);
+    expect(s.level).toBe(3);
+    expect(s.center).toBeCloseTo(1.01, 2);
+    expect(s.scale).toBeCloseTo(0.98, 2);
+    expect(viewStats(new Float32Array(64).fill(4)).scale).toBe(0.5); // a flat view is not stretched
+    expect(() => viewStats(new Float32Array(64))).toThrow(/no data/);
   });
   it('decodes thresholds, components and instances (cores split touching objects)', () => {
     expect([...decodeThreshold(Float32Array.from([0.2, 0.5, 0.51, 0.9]))]).toEqual([0, 0, 1, 1]);
@@ -448,6 +459,18 @@ describe('OnnxBackend (tiny network, onnxruntime-web WASM in node)', () => {
     // deterministic: the same job again (no cache) gives the same bits
     const again = await runJob(resolveJob(params(), reg()), b, { keepFloat: true });
     for (let i = 0; i < 9; i++) expect(again.float![i]!.data[0]).toEqual(tiled.float![i]!.data[0]);
+  });
+
+  it("'view' normalization comes from the job's own box and slab, once per job", async () => {
+    const b = new OnnxBackend(host());
+    const job = resolveJob(params(), reg(entry({ norm: 'view' })));
+    const r = await runJob(job, b, { keepFloat: true });
+    const norm = r.prep.params!.norm as { center: number; scale: number; level: number };
+    const vol = new SyntheticVolume(SYN);
+    const [y0, y1, x0, x1] = job.box;
+    const want = viewStats(await vol.crop(0, job.z.zA, job.z.zB, y0, y1, x0, x1), 0);
+    expect(norm).toEqual(want);
+    expect(norm.level).toBe(0);
   });
 
   it('fp16 weights, instance decoding with ids unique across cores, and objects inside the slab', async () => {

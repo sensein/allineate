@@ -195,8 +195,18 @@ def _summary(rows, radius_um, sp):
     ap = average_precision(np.concatenate([r[0] for r in recs]), np.concatenate([r[1] for r in recs]),
                            sum(int(gt.max()) for _, gt, _, _ in rows))
     per_vol = {n: round(_f1([m]), 4) for (n, _, _, _), m in zip(rows, ms)}
+
+    def sizes(lab):
+        c = np.bincount(lab.ravel())[1:]
+        return c[c > 0]
+    st = np.concatenate([sizes(gt) for _, gt, _, _ in rows])
+    spr = np.concatenate([sizes(pr) for _, _, pr, _ in rows] or [np.zeros(0)])
+    extent = dict(foreground_true=round(float(np.mean([(gt > 0).mean() for _, gt, _, _ in rows])), 4),
+                  foreground_pred=round(float(np.mean([(pr > 0).mean() for _, _, pr, _ in rows])), 4),
+                  median_object_voxels_true=float(np.median(st)) if st.size else None,
+                  median_object_voxels_pred=float(np.median(spr)) if spr.size else None)
     return dict(instances=agg, centroid=dict(radius_um=radius_um, tp=tp, fp=fp, fn=fn, **MT._prf(tp, fp, fn)),
-                ap_iou50=ap, f1_iou50_per_volume=per_vol,
+                ap_iou50=ap, f1_iou50_per_volume=per_vol, extent=extent,
                 f1_iou50_volume_range=[min(per_vol.values()), max(per_vol.values())])
 
 
@@ -205,6 +215,7 @@ def evaluate(runs, data, sp, device, params_by_run, grid=None, factors=FACTORS, 
     the nominal spacing of the block-averaged grid (z, y, x um)."""
     from .evaluate import GRID, load_nets, predict
     grid = grid or GRID
+    factors = tuple(sorted(set(factors) | {ZERO_SHOT_FACTOR}))
     native_sp = (sp[0] / ZERO_SHOT_FACTOR, sp[1], sp[2])     # nominal native voxel (axis 0 finer by the factor)
     diam = []
     for _, _, lab in data:
@@ -240,6 +251,13 @@ def evaluate(runs, data, sp, device, params_by_run, grid=None, factors=FACTORS, 
                                                     labs[n].shape[0])
                 return cache[(n, f, ft, st)]
 
+            mcache = {}
+
+            def match_of(n, f, ft, st, mcache=mcache, inst=inst):
+                if (n, f, ft, st) not in mcache:
+                    mcache[(n, f, ft, st)] = MT.match(labs[n], inst(n, f, ft, st))
+                return mcache[(n, f, ft, st)]
+
             def fg_native(n, f, net_name=net_name, preds=preds):
                 return repeat0(preds[(f, n, net_name)][0], f, labs[n].shape[0])
             p0 = params_by_run[run][method]
@@ -252,7 +270,7 @@ def evaluate(runs, data, sp, device, params_by_run, grid=None, factors=FACTORS, 
                 for f in factors:
                     for ft in grid["fg_thr"]:
                         for st in grid["seed_thr"]:
-                            sc = _f1([MT.match(labs[n], inst(n, f, ft, st)) for n in names if n != n_out])
+                            sc = _f1([match_of(n, f, ft, st) for n in names if n != n_out])
                             if best is None or sc > best[0]:
                                 best = (sc, f, ft, st)
                 chosen[n_out] = dict(factor=best[1], fg_thr=best[2], seed_thr=best[3], train_f1=round(best[0], 4))

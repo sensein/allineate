@@ -113,7 +113,7 @@
         "tile": { "type": "object", "required": ["core", "halo"], "additionalProperties": false,
           "properties": { "core": { "type": "integer", "minimum": 1 }, "halo": { "type": "integer", "minimum": 0 } } },
         "z_context": { "type": "integer", "minimum": 0 },
-        "norm": { "type": "string", "enum": ["acquisition", "none"] },
+        "norm": { "type": "string", "enum": ["acquisition", "view", "none"] },
         "px_per_voxel": { "type": "number", "minimum": 1 }
       }
     }
