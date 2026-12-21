@@ -66,8 +66,9 @@ const pickSlab = async () => {   // a stitched slab of another sample than the d
   await hookReady(); await page.waitForTimeout(5000);
   return next || before;
 };
-const runModel = async () => {   // the stable hier_regions model on a small view, as in smoke_test.mjs
+const runModel = async () => {   // the hier_regions model (experimental, behind the toggle) on a small view, as in smoke_test.mjs
   await page.setViewportSize({ width: 640, height: 480 }); await page.waitForTimeout(3000);
+  await ctl(page, '#showexp', true);
   await ctl(page, '#model', 'hier_regions');
   const since = await page.evaluate(() => Date.now()); await press(page, '#run');
   const done = (t) => page.evaluate((t_) => (window.__shell.hook().events || []).filter((e) => e.t >= t_ && /hierarchical regions|error|zoom in/.test(e.msg)).map((e) => e.msg).pop(), t);
@@ -94,7 +95,7 @@ const scopes = async () => (await page.evaluate(async () => (await navigator.ser
 check('preview registers its own worker next to the production one', JSON.stringify(await scopes()) === JSON.stringify([PROD, PR]), JSON.stringify(await scopes()));
 check('preview Neuroglancer frame is controlled by the preview worker', (await ngController()) === PR + 'sw.js', String(await ngController()));
 await step('preview opens a stitched slab (virtual volume under /allineate/pr-1/)', async () => { const s = await pickSlab(); return [await slabSources(PR), 'sample ' + s]; });
-await step('preview runs the stable model hier_regions on that slab', runModel);
+await step('preview runs the model hier_regions on that slab', runModel);
 const ngLink = ngFrame() ? ngFrame().url() : null;
 await page.screenshot({ path: path.join(OUT, 'preview_path_pr.png') });
 
@@ -146,7 +147,7 @@ await step('production page still loads after the preview, hook ready', async ()
 await page.waitForTimeout(5000);
 check('production Neuroglancer frame is still controlled by the production worker', (await ngController()) === PROD + 'sw.js', String(await ngController()));
 await step('production opens a stitched slab (virtual volume under /allineate/)', async () => { const s = await pickSlab(); return [await slabSources(PROD), 'sample ' + s]; });
-await step('production runs the stable model hier_regions', runModel);
+await step('production runs the model hier_regions', runModel);
 await page.screenshot({ path: path.join(OUT, 'preview_path_prod.png') });
 const servedAfter = await served();
 check('the open preview tab served none of the production page\'s slab requests', servedAfter === servedBefore, `preview tab slab requests ${servedBefore} -> ${servedAfter}`);

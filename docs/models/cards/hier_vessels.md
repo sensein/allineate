@@ -1,6 +1,6 @@
 # Vessels: hierarchical transformer (any zoom) (`hier_vessels`)
 
-**Status: stable** - all gates pass
+**Status: experimental** - gates pass, but not validated against labels: hand-written weights, to be replaced (issues #188, #157)
 
 | field | value |
 |---|---|

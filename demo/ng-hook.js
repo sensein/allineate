@@ -153,7 +153,7 @@ function epForModel(key) {
   window.__hwNg.ep = { reset: true, ...(prog && device && device.gpu ? { ep: 'webgpu', epReason: 'WebGPU compute' } : baseEp || {}) };
 }
 window.__hwNg.ep = baseEp; window.__hwNg.epForModel = epForModel;
-// model menu from the registry (issue #6): stable models listed; experimental ones only behind the "experimental" toggle, with a warning;
+// model menu from the registry (issue #6): stable models listed (none yet: the select shows a disabled placeholder); experimental ones only behind the "experimental" toggle, with a warning;
 // retired ones present but hidden (so a shared link or a script can still name them; a person never sees them)
 try {
   const reg = REG, sel_ = document.getElementById('hw-m'), grp = el('optgroup');
@@ -165,8 +165,12 @@ try {
   if (grp.children.length) sel_.append(grp);
   if (REG_ERROR) { const o = new Option('no models: the model registry failed its checks', ''); o.disabled = true; sel_.add(o); sel_.value = ''; document.getElementById('hw-run').disabled = true; }
   const first = [...sel_.options].find((o) => !o.hidden && !o.disabled && !(o.parentElement && o.parentElement.hidden)); if (first) sel_.value = first.value;
+  else if (!REG_ERROR) { const o = new Option('no stable model yet (tick experimental)', ''); o.disabled = true; sel_.add(o, 0); sel_.value = ''; }
+  sel_.addEventListener('change', syncRun); syncRun();
   document.getElementById('hw-exp').onchange = (ev) => { grp.hidden = !ev.target.checked; document.getElementById('hw-expwarn').hidden = !ev.target.checked; };
 } catch (e) { say('model menu unavailable: ' + e.message + ' (models can still be run by name)'); }
+// the run button needs a model: disabled while the select is on the placeholder ''
+function syncRun() { const s_ = document.getElementById('hw-m'), b_ = document.getElementById('hw-run'); if (s_ && b_ && !REG_ERROR) b_.disabled = !s_.value; }
 // a registry key that is not in the select (retired, or named by a script) gets a hidden option of its own
 document.getElementById('hw-m').addEventListener('change', () => epForModel(document.getElementById('hw-m').value));
 function ensureOption(key) { const s_ = document.getElementById('hw-m'); if (key && ![...s_.options].some((o) => o.value === key)) { const o = new Option(key, key); o.hidden = true; s_.add(o); } return key; }
@@ -358,7 +362,7 @@ async function detect(ctx) {
   const { plan, params, needs } = planJob(entry, { prog, progs, M, levels: zarr.levels, view: { gx: gx0, gy: gy0 }, lz: fov.c[A.z] - off[0], fovW: fov.w, off,
     limits: runtime.deviceLimits() || NO_GPU, nz: Math.max(1, +$('hw-nz').value || 1), ...(ref ? { diamUm } : {}), ...(onnx ? onnxRun : {}), src: srcSpec });
   if (!params) {
-    say(`zoom in first: ${ref ? 'the reference models run at full resolution and need a field of view of about 1-3 mm' : 'cells and vessels need a field of view of a few mm'} (this view is ${plan.umPerPx.toFixed(0)} um/px)`);
+    say(`zoom in first: ${entry.label} ${ref ? 'runs at full resolution and needs a field of view of about 1-3 mm' : entry.zoom_um_per_px ? `is declared for ${entry.zoom_um_per_px[0]}-${entry.zoom_um_per_px[1]} um/px` : 'needs a field of view of a few mm'} (this view is ${plan.umPerPx.toFixed(0)} um/px)`);
     return;
   }
   const P = { ...params }, label = P.model || key, zl = P.zl ?? plan.zl, [y0, y1, x0, x1] = P.box;
@@ -476,7 +480,7 @@ core.onViewSettled(() => {}, { enabled: () => {
   if ((viewJobs || $('hw-auto').checked) && !viewCheck) viewCheck = setTimeout(checkView, 0);
   return false;
 } });
-window.__hwNg.run = run; window.__hwNg.runModel = (key) => { $('hw-m').value = ensureOption(key); return run(); };
+window.__hwNg.run = run; window.__hwNg.runModel = (key) => { $('hw-m').value = ensureOption(key); syncRun(); return run(); };
 window.__hwNg.regenSeg = async (only = null) => {                            // drop kept results and give segmentation layers a fresh source so Neuroglancer refetches (and we recompute)
   const stamp = Date.now().toString(36); let n = 0;
   segStore.invalidate(only); runtime.cache.clear();                            // and the runtime's kept tiles
@@ -493,5 +497,5 @@ window.__hwNg.volumes = { host: volumeHost, store: segStore,                    
 window.__hwNg.setSegAlpha = setSegAlpha; window.__hwNg.getSegAlpha = () => segAlpha;
 window.__hwNg.setDepth = (n) => { $('hw-nz').value = String(n); };
 window.__hwNg.diamUm = 10; window.__hwNg.setDiam = (um) => { window.__hwNg.diamUm = +um || 10; };   // declared object diameter for the reference models
-window.__hwNg.setAuto = (on, key) => { if (key) $('hw-m').value = ensureOption(key); $('hw-auto').checked = !!on; if (on) run(); };
+window.__hwNg.setAuto = (on, key) => { if (key) { $('hw-m').value = ensureOption(key); syncRun(); } $('hw-auto').checked = !!on; if (on) run(); };
 window.__hwNg.ready = true; say(REG_ERROR || 'ready'); started();
