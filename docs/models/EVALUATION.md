@@ -25,7 +25,7 @@ accuracy family, the metrics QA.md lists for instances, boundaries and probabili
 Declared in QA.md or the issue but **not built yet** (details under [What is not done](#what-is-not-done)):
 
 - the inter-annotator agreement ceiling shown next to model numbers: left to the agreement step of #25
-  (`hwseg.evaluate.agreement`, milestone M2 of docs/design/ANNOTATION-MERGE.md on that branch);
+  (`hwseg.evaluate.agreement`, milestone M2 of the merge design, `ANNOTATION-MERGE.md` in PR #57, not merged);
 - a gold-set manifest with a version check (the report records each label document's hash and version, but nothing
   checks them against a released gold set);
 - any accuracy number on real data (no annotations exist).
