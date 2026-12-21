@@ -247,6 +247,24 @@ jobs:
           test -f "$RUNNER_TEMP/site/ng/index.html" || { echo "the site artifact has no ng/ (Neuroglancer build missing)"; exit 1; }
       - name: Install Playwright and Chromium
         run: npm ci --ignore-scripts && npx playwright install --with-deps chromium
+      # The weights of the network onnx_csp_test.mjs runs (issue #109), cached by their SHA-256 as the registry pins it: a run
+      # downloads them from the registry's commit-pinned Hugging Face URL only when no cache entry has that key. Whether they come
+      # from the cache or the Hub, scripts/fetch_weights.mjs checks their size and SHA-256 (a mismatch is downloaded again,
+      # never used), and the page checks them once more. Setup steps run in every shard (tests/test_ci_workflows.py): a cache
+      # restore of 22 MB takes seconds.
+      - name: SHA-256 of the real-weights test's weights (unet3d_tissue, fp32, from demo/models/registry.json)
+        id: weights
+        run: node scripts/fetch_weights.mjs --sha256 unet3d_tissue fp32 >> "$GITHUB_OUTPUT"
+      - name: The weights from the cache, keyed by that SHA-256
+        id: weightscache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: "${{ runner.temp }}/weights", key: "onnx-weights-${{ steps.weights.outputs.sha256 }}" }
+      - name: Check them by size and SHA-256, or download them (scripts/fetch_weights.mjs)
+        run: node scripts/fetch_weights.mjs unet3d_tissue fp32 "$RUNNER_TEMP/weights"
+      - name: Cache the checked weights under that key (after a miss only)
+        if: steps.weightscache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: "${{ runner.temp }}/weights", key: "onnx-weights-${{ steps.weights.outputs.sha256 }}" }
       # -- shard 1: smoke first, then the preview path, vector shapes and the quick ones (~4.2 min of tests)
       - name: Smoke test (page, service worker, Python self-test, hello and blob demos, the stable hier_regions model on a small view)
         if: matrix.shard == 1
@@ -272,7 +290,7 @@ jobs:
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site" }
         run: node demo/test/about_test.mjs
-      # -- shard 2: freehand tracing and traced outlines (~4.2 min)
+      # -- shard 2: freehand tracing and traced outlines, and a network with real weights under the policy (~4.6 min)
       - name: Freehand tracing (drag on a panel, painted layer via the service worker, undo, export / reload, shared link)
         if: matrix.shard == 2
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
@@ -281,6 +299,10 @@ jobs:
         if: matrix.shard == 2
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/trace_plane_test.mjs
+      - name: Real weights under the site's policy (unet3d_tissue in the page's worker on WASM and software WebGPU, visit and reload; output vs the stored reference; a policy violation fails; issue #109)
+        if: matrix.shard == 2
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}", WEIGHTS: "${{ runner.temp }}/weights" }
+        run: node demo/test/onnx_csp_test.mjs
       # -- shard 3: viewer core, UI modes, label sources, hierarchical programs (~4.1 min)
       - name: Labels from a list, an ontology or free text (the ontology service stubbed; CURIEs in the export, reload offline keeps the labels; issue #148)
         if: matrix.shard == 3
