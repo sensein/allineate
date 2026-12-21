@@ -18,7 +18,11 @@
   deploy, never a fork's; no job that can deploy, comment or start a run checks out or runs pull request code; the
   deploy job runs no repository code; deployments share one concurrency group and are never cancelled; each job holds
   only the permissions it needs, and nothing writes to the repository. On main, ci.yml carries the previews into its
-  deployment from a read-only job; a failure there never stops the production deployment."""
+  deployment from a read-only job; a failure there never stops the production deployment.
+- The e2e tests run in parallel shards (issue #182), each test in exactly one shard, behind one aggregate check with the old
+  name. On a push to main whose tree already passed in full on its own pull request run (scripts/ci_vouch.py), the
+  Python, JavaScript and e2e suites are skipped and build and deploy still run; deploy checks every result by name, so a
+  failed or cancelled job never deploys, and only a vouched tree lets python and js be skipped."""
 import pathlib
 import re
 
@@ -124,7 +128,7 @@ def test_no_job_that_runs_third_party_code_holds_a_write_token():
         perms = _permissions(wf, job)
         assert all(v != "write" for v in perms.values()), f"ci.yml:{job_id} runs npm / the build and asks for {perms}"
         assert not _mentions_a_token(job), f"ci.yml:{job_id} runs npm / the build and gets a token: {_mentions_a_token(job)}"
-    assert {"js", "build", "e2e"} <= set(builders), builders   # the check really looked at the jobs that build
+    assert {"js", "build", "e2e_shards"} <= set(builders), builders   # the check really looked at the jobs that build
 
 
 def test_neuroglancer_is_built_once_in_the_build_job_only():
@@ -182,7 +186,7 @@ def test_build_job_assembles_and_uploads_the_site():
 
 
 def test_e2e_tests_the_build_artifact():
-    e2e = _jobs()["e2e"]
+    e2e = _jobs()["e2e_shards"]
     assert "build" in ([e2e["needs"]] if isinstance(e2e["needs"], str) else e2e["needs"])
     runs = _runs(e2e)
     assert "build_neuroglancer.sh" not in runs and "assemble_pages.sh" not in runs, "e2e must not build its own site"
@@ -219,7 +223,7 @@ def test_deploy_publishes_the_build_artifact_and_runs_no_repository_code():
 def test_the_three_jobs_print_the_same_digest_line():
     jobs = _jobs()
     label = "| sed 's#  .*#  site artifact (github-pages/artifact.tar)#'"
-    for job_id in ("build", "e2e", "deploy"):
+    for job_id in ("build", "e2e_shards", "deploy"):
         assert label in _runs(jobs[job_id]), job_id
 
 
@@ -271,7 +275,7 @@ def test_build_job_checks_the_artifact_before_e2e_and_deploy():
     upload = steps.index(_steps_using(jobs["build"], "actions/upload-pages-artifact")[0])
     check = _step_index(steps, r'^node scripts/check_site_artifact\.mjs "\$RUNNER_TEMP/artifact\.tar"$')
     assert check > upload and "if" not in steps[check] and "continue-on-error" not in steps[check], steps[check]
-    for job_id in ("e2e", "deploy"):
+    for job_id in ("e2e_shards", "deploy"):
         needs = jobs[job_id]["needs"]
         assert "build" in ([needs] if isinstance(needs, str) else needs), job_id
     assert (ROOT / "scripts/check_site_artifact.mjs").exists()
@@ -382,7 +386,8 @@ def test_ci_carries_the_previews_into_main_deployments_without_a_token_in_build(
     build = jobs["build"]
     assert build["needs"] == "previews" and build["if"] == "${{ !cancelled() && needs.previews.result != 'cancelled' }}", build.get("if")
     # a failed previews job, upstream of build, must not skip e2e or deploy: their conditions name the jobs they need
-    assert jobs["e2e"]["if"] == "${{ !cancelled() && needs.build.result == 'success' }}", jobs["e2e"].get("if")
+    shards_if = "${{ !cancelled() && needs.build.result == 'success' && needs.tree.outputs.tested != 'true' }}"
+    assert jobs["e2e_shards"]["if"] == shards_if, jobs["e2e_shards"].get("if")
     deploy_if = " ".join(jobs["deploy"]["if"].split())
     assert "!cancelled()" in deploy_if and "always()" not in deploy_if, deploy_if
     for need in jobs["deploy"]["needs"]:
@@ -405,3 +410,196 @@ def test_site_artifacts_outlive_the_previews_that_use_them():
 def test_deploy_doc_explains_the_previews():
     doc = (ROOT / "docs/dev/DEPLOY.md").read_text()
     assert "## PR previews" in doc and "pr-<n>/" in doc and "#68" in doc
+
+
+# ---- sharded e2e and skipping a tree that already passed on its pull request (issue #182)
+
+AGGREGATE = "End-to-end (Playwright, software WebGPU)"   # the check name branch status and the docs use
+TEST_RUN = re.compile(r"node demo/test/([A-Za-z0-9_-]+)_test\.mjs")
+RESULTS = ("success", "failure", "cancelled", "skipped")
+SKIP_IF_TESTED = "needs.tree.outputs.tested != 'true'"
+
+
+def _vouch_module():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("ci_vouch", ROOT / "scripts" / "ci_vouch.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _expr(cond, results, tested, ref="refs/heads/main", event="push"):
+    """Evaluate a job condition of ci.yml for the given needs results (a small subset of the expression language: the
+    operators, !cancelled() on a run that was not cancelled, needs.<job>.result, needs.tree.outputs.tested, github.ref /
+    github.event_name)."""
+    s = cond.strip()
+    if s.startswith("${{"):
+        s = s[3:-2]
+    s = re.sub(r"needs\.(\w+)\.result", lambda m: repr(results[m[1]]), s)
+    s = s.replace("needs.tree.outputs.tested", repr(tested)).replace("!cancelled()", "True")
+    s = s.replace("github.ref", repr(ref)).replace("github.event_name", repr(event))
+    s = s.replace("&&", " and ").replace("||", " or ")
+    assert re.fullmatch(r"[\s'a-zA-Z_/\-=!()]*", s.replace("==", "").replace("!=", "")), s   # nothing left untranslated
+    return eval(s, {"__builtins__": {}}, {"True": True})   # noqa: S307 (our own workflow text, checked above)
+
+
+def _shard_job():
+    return _jobs()["e2e_shards"]
+
+
+def _shard_of(step):
+    m = re.fullmatch(r"matrix\.shard == (\d+)", str(step.get("if", "")))
+    return int(m[1]) if m else None
+
+
+def test_every_ci_e2e_test_runs_in_exactly_one_shard():
+    """Each browser test CI runs is one step of e2e_shards whose `if` names exactly one shard of the matrix; every shard has
+    tests; no test runs in two steps of the workflow; and the set equals every demo/test/*_test.mjs that is neither listed
+    in demo/test/slurm-only.txt nor a node-only check of the js job."""
+    jobs = _jobs()
+    shards = _shard_job()["strategy"]["matrix"]["shard"]
+    assert shards == list(range(1, len(shards) + 1)) and 4 <= len(shards) <= 6, shards
+    assert _shard_job()["strategy"]["fail-fast"] is False
+    seen = {}
+    for job_id, job in jobs.items():
+        for step in job.get("steps", []):
+            for name in TEST_RUN.findall(str(step.get("run", ""))):
+                assert name not in seen, f"{name} runs twice: {seen[name]} and {job_id}"
+                seen[name] = job_id
+    per_shard = {k: [] for k in shards}
+    for step in _shard_job()["steps"]:
+        names = TEST_RUN.findall(str(step.get("run", "")))
+        if not names:
+            assert "matrix.shard" not in str(step.get("if", "")), step   # setup and upload steps run in every shard
+            continue
+        k = _shard_of(step)
+        assert len(names) == 1 and k in per_shard, (names, step.get("if"))
+        per_shard[k].append(names[0])
+    assert all(per_shard.values()), per_shard
+    in_shards = [n for v in per_shard.values() for n in v]
+    js_only = {n for n, j in seen.items() if j == "js"}
+    slurm = {line.split()[0] for line in (ROOT / "demo/test/slurm-only.txt").read_text().splitlines() if line.strip() and not line.startswith("#")}
+    every = {p.name[: -len("_test.mjs")] for p in (ROOT / "demo/test").glob("*_test.mjs")}
+    assert sorted(in_shards) == sorted(every - slurm - js_only), set(in_shards) ^ (every - slurm - js_only)
+    assert per_shard[shards[0]][0] == "smoke", "smoke runs first in shard 1"
+    longest = [k for k, v in per_shard.items() if "runtime" in v]
+    assert per_shard[longest[0]] == ["runtime"], "the segmentation runtime test (~6 min) has a shard of its own"
+
+
+def test_each_shard_gets_the_site_and_uploads_its_own_screenshots():
+    job = _shard_job()
+    n = len(job["strategy"]["matrix"]["shard"])
+    assert job["name"] == f"End-to-end shard ${{{{ matrix.shard }}}}/{n}", job["name"]
+    assert _vouch_module().SHARD_JOB.match(job["name"].replace("${{ matrix.shard }}", "1")), "ci_vouch.py finds the shard jobs by name"
+    assert set(job["needs"]) == {"tree", "build"}
+    uploads = _steps_using(job, "actions/upload-artifact")
+    assert len(uploads) == 1 and uploads[0]["if"] == "always()", uploads
+    assert uploads[0]["with"]["name"] == "e2e-screenshots-${{ matrix.shard }}", "artifact names must differ per shard"
+    assert job["env"]["NODE_OPTIONS"].endswith("demo/test/watchdog.mjs"), "the per-test time limit applies in every shard"
+
+
+def test_the_aggregate_job_keeps_the_check_name_and_fails_unless_every_shard_passed(tmp_path):
+    import subprocess
+
+    jobs = _jobs()
+    agg = jobs["e2e"]
+    assert agg["name"] == AGGREGATE and [j for j, job in jobs.items() if job.get("name") == AGGREGATE] == ["e2e"]
+    # always(): a run cancelled during the shards fails the check instead of skipping it (a skipped required check passes)
+    assert set(agg["needs"]) == {"tree", "build", "e2e_shards"} and agg["if"] == "${{ always() }}", agg
+    assert agg["permissions"] == {} and not THIRD_PARTY.search(_runs(agg)) and len(agg["steps"]) == 1
+    step = agg["steps"][0]
+    assert step["env"]["SHARDS"] == "${{ needs.e2e_shards.result }}" and step["env"]["TESTED"] == "${{ needs.tree.outputs.tested }}"
+    assert step["env"]["BUILD"] == "${{ needs.build.result }}"
+    script = tmp_path / "agg.sh"
+    script.write_text(step["run"])
+    for build in RESULTS:
+        for shards in RESULTS:
+            for tested in ("true", "false", ""):
+                env = {"BUILD": build, "SHARDS": shards, "TESTED": tested, "RUN_URL": "u", "GITHUB_STEP_SUMMARY": str(tmp_path / "s"), "PATH": "/usr/bin:/bin"}
+                rc = subprocess.run(["bash", "-e", str(script)], env=env, capture_output=True).returncode
+                expected = build == "success" and (shards == "success" or (tested == "true" and shards == "skipped"))
+                assert (rc == 0) == expected, (build, shards, tested, rc)   # a failed build fails the check, vouched or not
+    names = {job.get("name") for job in jobs.values()}
+    assert set(_vouch_module().REQUIRED_JOBS) <= names, "ci_vouch.py requires jobs by these names"
+
+
+def test_the_tree_job_vouches_only_on_a_push_to_main_with_a_read_only_token():
+    wf = _load(CI)
+    tree = wf["jobs"]["tree"]
+    assert _permissions(wf, tree) == {"contents": "read", "actions": "read"}
+    assert "needs" not in tree and "if" not in tree, "the tree job always runs, first"
+    assert tree["outputs"]["tested"] == "${{ steps.vouch.outcome == 'success' && steps.vouch.outputs.tested == 'true' }}"
+    steps = {s.get("id") or s.get("name"): s for s in tree["steps"]}
+    assert "git rev-parse 'HEAD^{tree}'" in steps["tree"]["run"]
+    mark = _steps_using(tree, "actions/upload-artifact")
+    assert len(mark) == 1 and mark[0]["if"] == "github.event_name == 'pull_request'", mark
+    assert mark[0]["with"]["name"] == "tested-tree-${{ steps.tree.outputs.sha }}" == _vouch_module().MARKER_PREFIX + "${{ steps.tree.outputs.sha }}"
+    vouch = steps["vouch"]
+    assert vouch["if"] == "github.ref == 'refs/heads/main' && github.event_name == 'push'", "Run workflow always runs everything"
+    assert vouch["continue-on-error"] is True, "a failure of the lookup runs everything instead of failing the run"
+    assert vouch["run"] == 'python3 scripts/ci_vouch.py --tree "$TREE"', "inputs through env, never interpolated in the script"
+    assert int(vouch["env"]["E2E_SHARDS"]) == len(_shard_job()["strategy"]["matrix"]["shard"])
+    assert not THIRD_PARTY.search(_runs(tree))
+    text = yaml.safe_dump(tree["steps"])
+    for ref in ("github.event.pull_request", "github.event.workflow_run", "refs/pull/", "github.head_ref"):
+        assert ref not in text, ref
+
+
+def test_only_the_suites_are_skipped_for_a_vouched_tree():
+    jobs = _jobs()
+    skippable = {j for j, job in jobs.items() if SKIP_IF_TESTED in str(job.get("if", ""))}
+    assert skippable == {"python", "js", "e2e_shards"}, skippable
+    for job_id in ("python", "js"):
+        assert jobs[job_id]["needs"] == "tree" and jobs[job_id]["if"] == f"${{{{ !cancelled() && {SKIP_IF_TESTED} }}}}"
+    for tested in ("true", "false", ""):   # "" when the tree job failed: everything runs
+        for build in RESULTS:
+            r = {"build": build}
+            for job_id in ("python", "js", "e2e_shards"):
+                runs = _expr(jobs[job_id]["if"], r, tested)
+                assert runs == (tested != "true" and (job_id != "e2e_shards" or build == "success")), (job_id, tested, build)
+    # the build always runs: production is built afresh from main, never taken from a pull request's artifact
+    assert "tree" not in str(jobs["build"].get("needs")) and "tested" not in str(jobs["build"].get("if"))
+    assert "tested" not in yaml.safe_dump(jobs["build"]["steps"])
+
+
+def test_deploy_never_follows_a_failure_and_skips_only_for_a_vouched_tree():
+    """Every combination of results of the jobs deploy needs: it deploys only when tree, build and the e2e aggregate passed
+    and python and js passed, or were skipped because the tree job vouched for the tree. A failed or cancelled job never
+    deploys, a skipped suite without a vouch never deploys, and nothing deploys outside a push or Run workflow on main."""
+    import itertools
+
+    deploy = _jobs()["deploy"]
+    needs = deploy["needs"]
+    assert set(needs) == {"tree", "python", "js", "build", "e2e"}, needs
+    cond = " ".join(deploy["if"].split())
+    deployed = 0
+    for combo in itertools.product(RESULTS, repeat=len(needs)):
+        r = dict(zip(needs, combo))
+        for tested in ("true", "false", ""):
+            ok = _expr(cond, r, tested)
+            expected = (
+                r["tree"] == "success" and r["build"] == "success" and r["e2e"] == "success"
+                and all(r[j] == "success" or (tested == "true" and r[j] == "skipped") for j in ("python", "js"))
+            )
+            assert ok == expected, (r, tested)
+            if ok:
+                deployed += 1
+                assert "failure" not in combo and "cancelled" not in combo
+            assert not _expr(cond, r, tested, ref="refs/heads/other") and not _expr(cond, r, tested, event="pull_request")
+    assert deployed == 4 + 2   # vouched: python and js each passed or skipped (4); not vouched ("false" or ""): all passed (2)
+
+
+def test_docs_say_rebase_right_before_merging():
+    for doc in ("docs/dev/DEPLOY.md", "README.md"):
+        assert "rebase" in (ROOT / doc).read_text().lower() and "right before merging" in (ROOT / doc).read_text(), doc
+    assert "## Shards" in (ROOT / "docs/dev/E2E.md").read_text()
+
+
+def test_ci_runs_on_pull_requests_into_any_branch_but_vouches_for_main_only():
+    """Stacked pull requests get CI, so pull_request has no branch filter; the guard against a base branch that fakes
+    job names and markers is in ci_vouch.py, which trusts only runs of pull requests based on main."""
+    on = _on(_load(CI))
+    assert on["pull_request"] in (None, {}), on["pull_request"]
+    assert on["push"] == {"branches": ["main"]}, on["push"]
+    assert 'base.get("ref") == "main"' in (ROOT / "scripts/ci_vouch.py").read_text()
