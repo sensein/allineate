@@ -5,6 +5,11 @@
   figures --out DIR --bench D  small PNGs: phantom depth maps and saved bank views
   cost --out DIR               timing of the NumPy level-set steps on a bank-sized view (browser estimate input)
   report --phantom J --bench J Markdown tables of the two JSON records
+  contrast-views --manifest M --bank B --out J    input of the viewer sweep (scripts/contrast_sweep.mjs), issue #180
+  contrast --manifest M --bank B --out DIR        contrast-aware level sets on the sweep views: stability across settings
+  contrast-ranges --manifest M --bank B --out J --stability J   display-setting ranges per stain x level (augmentation)
+  contrast-figures --manifest M --bank B --out DIR --stability-dir D [--sweep D]   figures of docs/models/CONTRAST.md
+  contrast-seams --manifest M --out DIR           YO level sets on the unequalized vs equalized stitch, strip edges
 
 Deterministic: no random numbers outside the seeded phantoms; LAYNII / CBS Tools are used when ``LAYNII_DIR`` /
 ``CBSTOOLS_CP`` are set (``pipelines/levelsets/build_tools.sh``)."""
@@ -220,6 +225,108 @@ def cmd_report(a):
             f.write(out + "\n")
 
 
+def _views(man, ids):
+    """The manifest rows of ``ids`` (default ``contrast.SWEEP_VIEWS``); a clear error for an unknown view id."""
+    from . import contrast as C
+    ids = list(ids or C.SWEEP_VIEWS)
+    bad = [i for i in ids if i not in man]
+    if bad:
+        raise SystemExit(f"unknown view id(s) not in the manifest: {', '.join(bad)}")
+    return [man[i] for i in ids]
+
+
+def _k(text):
+    k = int(text)
+    if k < 2:
+        raise argparse.ArgumentTypeError("--k must be >= 2 (k intensity classes give k - 1 boundaries)")
+    return k
+
+
+def cmd_contrast_views(a):
+    from . import contrast as C
+    man = C.read_manifest(a.manifest)
+    with open(a.assets) as f:
+        assets = json.load(f)
+    out = []
+    for r in _views(man, a.views):
+        try:
+            out.append(C.viewer_view(r, C.bank_view(a.bank, r), assets))
+        except C.NoDataError as e:
+            raise SystemExit(f"{r['view_id']}: {e}") from e
+    with open(a.out, "w") as f:
+        json.dump(out, f, indent=1)
+    print(len(out), "views ->", a.out)
+
+
+def cmd_contrast(a):
+    from . import contrast as C
+    man = C.read_manifest(a.manifest)
+    os.makedirs(a.out, exist_ok=True)
+    rep = dict(issue=180, kind="consistency_not_accuracy", k=a.k, windows=C.WINDOWS, shader_default=C.SHADER_DEFAULT,
+               note=C.stability.__doc__.split("\n\n")[0], views={})
+    keep = {}
+    for r in _views(man, a.views):
+        vid = r["view_id"]
+        v = C.bank_view(a.bank, r)
+        sp = C.view_spacing(r)
+        t0 = time.time()
+        try:
+            rec, phis = C.stability(v, sp, k=a.k)
+        except C.NoDataError as e:
+            print(vid, "skipped:", e, flush=True)
+            rep.setdefault("views_without_data", []).append(vid)
+            continue
+        rec.update(stain=r["stain"], level=int(r["level"]), tissue=r["tissue"], split=r["split"],
+                   spacing_um=[float(x) for x in sp], seconds=round(time.time() - t0, 1))
+        rep["views"][vid] = rec
+        keep.update({f"{vid}|{n}|{j}": p.astype(np.float32) for n, ph in phis.items() for j, p in enumerate(ph)})
+        print(vid, f"{rec['seconds']}s", flush=True)
+    with open(os.path.join(a.out, "contrast_stability.json"), "w") as f:
+        json.dump(rep, f, indent=1)
+    np.savez_compressed(os.path.join(a.out, "levelsets.npz"), **keep)
+
+
+def cmd_contrast_ranges(a):
+    from . import contrast as C
+    man = C.read_manifest(a.manifest)
+    rows = [r for r in man.values() if r["split"] != "train" and r["stain"] in ("YO", "NN", "LEC")
+            and 3 <= int(r["level"]) <= 6]
+    with open(a.stability) as f:
+        st = json.load(f)
+    ranges = C.exposure_ranges(rows, a.bank, st)
+    doc = dict(issue=180, kind="display_setting_ranges",
+               note=("Display settings that expose structure, per stain and bank level, for training augmentation. "
+                     "Values act on log counts l = log(I + 1) through the viewer's shader: u = clamp((l - lo) / "
+                     "(hi - lo)); u = clamp((u - 0.5) * contrast + 0.5 + brightness); gray = u ** gamma, with (lo, hi) "
+                     "the view's percentiles. gamma.range: gammas (searched on the grid gamma.grid, 0.3-3, inside the "
+                     "viewer slider) whose tissue spread (interquartile range of gray over the bank's tissue mask) is "
+                     "at least gamma 1's on the view-wide window p1-p99.5; *_upper_window: the same on the tissue "
+                     "window p50-p99.9 (medians over held-out views); *_at_grid_edge: the best gamma is a grid end, so "
+                     "the optimum may lie outside the grid. window_percentiles.stable: the tested window channels "
+                     "(<window>/g<gamma>, windows in window_percentiles.windows) whose in-tissue level-set boundaries "
+                     "stayed within one voxel of the reference boundary of the same index in every one of "
+                     "stability_views swept views (docs/models/CONTRAST.md). Entries with prior: true are hand-picked, "
+                     "not measured. Scales are in voxels of the level; voxel_um converts them to micrometers. "
+                     "Consistency, not accuracy: no truth exists for these structures."),
+               shader=dict(default=C.SHADER_DEFAULT, gamma_slider=list(C.GAMMA_LIMITS)), windows=C.WINDOWS,
+               ranges=ranges)
+    with open(a.out, "w") as f:
+        json.dump(doc, f, indent=1)
+    print(len(ranges), "stain x level entries ->", a.out)
+
+
+def cmd_contrast_figures(a):
+    from . import contrast_figs as F
+    for p in F.make_all(a.manifest, a.bank, a.stability_dir, a.sweep, a.out, assets_path=a.assets):
+        print(p)
+
+
+def cmd_contrast_seams(a):
+    from . import contrast_figs as F
+    for p in F.make_seams(a.manifest, a.assets, a.out):
+        print(p)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m hwseg.levelsets", description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -250,6 +357,32 @@ def main(argv=None):
     p.add_argument("--bench")
     p.add_argument("--out")
     p.set_defaults(fn=cmd_report)
+    assets = os.path.join(os.path.dirname(__file__), "..", "..", "..", "demo", "assets.json")
+
+    def contrast_parser(name, fn, help_):
+        p = sub.add_parser(name, help=help_)
+        p.add_argument("--manifest", required=True, help="bank manifest.csv.gz")
+        p.add_argument("--bank", required=True, help="bank directory (shards/)")
+        p.add_argument("--out", required=True)
+        p.set_defaults(fn=fn)
+        return p
+    p = contrast_parser("contrast-views", cmd_contrast_views, "input of the viewer sweep")
+    p.add_argument("--views", nargs="*", help="view ids (default: contrast.SWEEP_VIEWS)")
+    p.add_argument("--assets", default=assets, help="the app's asset list (strips of each acquisition)")
+    p = contrast_parser("contrast", cmd_contrast, "contrast-aware level sets: stability across settings")
+    p.add_argument("--views", nargs="*", help="view ids (default: contrast.SWEEP_VIEWS)")
+    p.add_argument("--k", type=_k, default=3, help="intensity classes inside the tissue (>= 2)")
+    p = contrast_parser("contrast-ranges", cmd_contrast_ranges, "display-setting ranges per stain x level")
+    p.add_argument("--stability", required=True, help="contrast_stability.json of the contrast command")
+    p = contrast_parser("contrast-figures", cmd_contrast_figures, "figures of docs/models/CONTRAST.md")
+    p.add_argument("--stability-dir", required=True, help="output directory of the contrast command")
+    p.add_argument("--sweep", help="output directory of scripts/contrast_sweep.mjs (viewer figures)")
+    p.add_argument("--assets", default=assets, help="the app's asset list (strips of each acquisition)")
+    p = sub.add_parser("contrast-seams", help="YO level sets on the unequalized vs equalized virtual stitch")
+    p.add_argument("--manifest", required=True, help="bank manifest.csv.gz")
+    p.add_argument("--out", required=True)
+    p.add_argument("--assets", default=assets, help="the app's asset list (strips of each acquisition)")
+    p.set_defaults(fn=cmd_contrast_seams)
     a = ap.parse_args(argv)
     a.fn(a)
 

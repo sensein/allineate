@@ -141,6 +141,18 @@ runtime = new SegRuntime({ registry: REG, workerUrl: HERE('runtime-worker.js' + 
 let device = null;
 try { device = await runtime.init(); } catch (e) { say('segmentation runtime unavailable: ' + e.message); }
 if (!device || !device.gpu) say('no WebGPU: detection unavailable' + (device && device.error ? ` (${device.error})` : ''));
+// the compute backend, for the shell's badge: known at start when WebGPU is missing or pinned off, then from each run's progress.
+// Choosing another model drops what the last one reported (a stale fallback must not follow it); program backends (cells,
+// hierarchical regions) compute on WebGPU directly and report no provider of their own, so they show GPU.
+const baseEp = !device || !device.gpu ? { ep: 'wasm', epReason: 'WebGPU is not available in this browser' + (device && device.error ? ` (${device.error})` : '') }
+  : onnxOpt.ep === 'wasm' ? { ep: 'wasm', epReason: 'WebGPU skipped: the WASM provider is pinned (?ortep=wasm)' } : null;
+let epModel = null;
+function epForModel(key) {
+  if (key === epModel) return; epModel = key;
+  const entry = REG && REG.models.find((m) => m.id === key), prog = !!entry && PROGRAM_BACKENDS.has(entry.backend);
+  window.__hwNg.ep = { reset: true, ...(prog && device && device.gpu ? { ep: 'webgpu', epReason: 'WebGPU compute' } : baseEp || {}) };
+}
+window.__hwNg.ep = baseEp; window.__hwNg.epForModel = epForModel;
 // model menu from the registry (issue #6): stable models listed; experimental ones only behind the "experimental" toggle, with a warning;
 // retired ones present but hidden (so a shared link or a script can still name them; a person never sees them)
 try {
@@ -156,6 +168,7 @@ try {
   document.getElementById('hw-exp').onchange = (ev) => { grp.hidden = !ev.target.checked; document.getElementById('hw-expwarn').hidden = !ev.target.checked; };
 } catch (e) { say('model menu unavailable: ' + e.message + ' (models can still be run by name)'); }
 // a registry key that is not in the select (retired, or named by a script) gets a hidden option of its own
+document.getElementById('hw-m').addEventListener('change', () => epForModel(document.getElementById('hw-m').value));
 function ensureOption(key) { const s_ = document.getElementById('hw-m'); if (key && ![...s_.options].some((o) => o.value === key)) { const o = new Option(key, key); o.hidden = true; s_.add(o); } return key; }
 const getProgram = async (k) => programs[k] ||= (async () => { const t = await (await fetch(HERE(`models/${index[k].file}`))).text(); return isHier(t) ? parseHier(t) : parseProgram(t); })();
 const sources = {};
@@ -228,7 +241,10 @@ async function pyRead(level, depth, margin) {
   }
   const src = await openSource(view.src), L = src.z.levels[view.level], [y0, y1, x0, x1] = view.box;
   say(`python: reading ${view.zB - view.zA} x ${y1 - y0} x ${x1 - x0} voxels at level ${view.level}...`);
-  const data = await src.z.crop(view.level, view.zA, view.zB, y0, y1, x0, x1);
+  // no data (outside every strip of a stitched slab, chunks missing from the store, the strips' raw 0 padding) reads as NaN, so
+  // Python statistics and thresholds see only the image (ng.read docstring, demo/py/ng_prelude.py)
+  const valid = new Uint8Array((view.zB - view.zA) * (y1 - y0) * (x1 - x0)), data = await src.z.crop(view.level, view.zA, view.zB, y0, y1, x0, x1, valid);
+  for (let i = 0; i < data.length; i++) if (!valid[i]) data[i] = NaN;
   if (!pyCtx || !pyCtx.forced) lastPyView = view;
   return { data, shape: [view.zB - view.zA, y1 - y0, x1 - x0], level: view.level, spacing: [...L.sp], origin: [view.zA, y0, x0], plane: view.zl - view.zA, umPerPx: view.umPerPx ?? 0 };
 }
@@ -323,6 +339,7 @@ function applyResult(specs, rec) { rebaseView(); applyHwLayers(specs, rec); }   
 async function detect(ctx) {
   needRegistry();
   const { signal } = ctx, key = $('hw-m').value, entry = REG.models.find((m) => m.id === key);
+  epForModel(key);
   if (!entry) throw new Error(`model '${key}' is not in the model registry`);
   const ref = REF_BACKENDS.has(entry.backend), gpu = !!(device && device.gpu), onnx = entry.backend === 'onnx';
   if (!gpu && !ref && !onnx) { say('no WebGPU: only the ONNX models (WASM) can run here'); return; }
@@ -349,10 +366,12 @@ async function detect(ctx) {
   if (needs.exposure && gpu) { say(`${label}: streaming exposure window over ${x1 - x0}x${y1 - y0} voxels at level ${P.level}...`); rec = P.rec = await runtime.exposure(srcSpec, P.level, zl, P.box, signal); }
   if (needs.norm) {                                                              // the model's own percentiles over the displayed plane of the whole field of view
     say(`${key}: normalization window over the field of view...`);
-    P.norm = fovNorm(key, await zarr.crop(P.level, zl, zl + 1, y0, y1, x0, x1)); throwIfCancelled(signal);
+    const valid = new Uint8Array((y1 - y0) * (x1 - x0));                       // no data (padding, outside the strips) stays out of the window
+    P.norm = fovNorm(key, await zarr.crop(P.level, zl, zl + 1, y0, y1, x0, x1, valid), valid); throwIfCancelled(signal);
   }
   const R = await runtime.run(P, { signal, fresh: true, say, onProgress: (p) => {
     ctx.progress(p);
+    if (p.ep) window.__hwNg.ep = p.ep;                                           // 'prepared' and each tile: the provider as soon as it is known
     if (p.phase === 'tile' && p.total > 1) say(`${label}: ${p.done}/${p.total} tiles${p.cached ? ` (${p.cached} from cache)` : ''}, level ${P.level}...`);
   } });
   const tile = tileOf(R.prep); if (tile) P.tile = tile;                         // a link regenerates on exactly these tiles
@@ -361,10 +380,13 @@ async function detect(ctx) {
   const f = 2 ** P.level, cov = coverage(R.blocks.map((b) => [b.y0, b.y1, b.x0, b.x1]), boxAt(zarr.levels, P.level, gx0, gy0, off), 64);
   const boxG = [[x0 * f + off[2], x1 * f + off[2]], [y0 * f + off[1], y1 * f + off[1]]];
   const info = { model: label, backend: entry.backend, where: device && device.where, level: P.level, tiles: R.nUsed, nTiles: R.nTiles, cached: R.cached,
-    complete: R.complete, reason: R.reason || null, seconds: R.seconds, tileMs: R.tileMs, tile: P.tile || null, fovG: [gx0, gy0], boxG, covers: R.complete && cov.complete,
+    complete: R.complete, reason: R.reason || null, seconds: R.seconds, tileMs: R.tileMs, tile: P.tile || null, fovG: [gx0, gy0], boxG,
+    zG: zl * f + off[0], umPerPx: plan.umPerPx, covers: R.complete && cov.complete,   // zG, umPerPx: the plane and scale it ran at (the Visible line uses a run only on its own view)
     coverage: { complete: cov.complete, blocks: cov.blocks, covered: cov.coveredBlocks, uncovered: cov.uncovered, overlapped: cov.overlapped } };
   if (!R.complete) say(`field of view needs ${R.nTiles} tiles; the ${R.nUsed} nearest the centre were run (${R.reason}) - zoom in for full coverage`);
-  if (onnx) info.onnx = R.prep.info || null;                                    // execution provider, precision, weights, normalization
+  // the provider the tiles ran on (R.info: the last tile), which differs from prepare's when WebGPU failed at run time (epFallback)
+  const onnxInfo = onnx ? { ...(R.prep.info || {}), ...(R.info && R.info.ep ? { ep: R.info.ep } : {}), ...(R.info && R.info.epFallback ? { epFallback: R.info.epFallback } : {}) } : null;
+  if (onnx) info.onnx = onnxInfo;                                    // execution provider, precision, weights, normalization
   const c = { P, R, rec, j, d, off, zarr, umPerPx: plan.umPerPx, info, key, ref, M, diamUm, entry };
   if (P.kind === 'regions') showRegions(c); else if (P.kind === 'hregions') showHRegions(c); else showObjects(c);
 }
@@ -406,7 +428,7 @@ function showObjects({ P, R, rec, j, d, off, zarr, umPerPx, info, key, ref, M, d
   applyResult(specs, rec);
   if (ref && R.info) refInfo = R.info;                                           // ONNX Runtime version / execution provider, as reported where it ran
   const nz = P.zB - P.zA, tiles = `${R.nUsed} tile${R.nUsed === 1 ? '' : 's'}${R.cached ? `, ${R.cached} from cache` : ''}`;
-  const oi = onnx ? R.prep.info || {} : null, how = onnx ? `ONNX Runtime ${oi.ep} ${oi.precision}, ${R.seconds.toFixed(0)} s` : ref ? `object diameter ${diamUm} um, ${R.seconds.toFixed(0)} s, ${JSON.stringify(refInfo.ep)}` : (rec ? `exposure gamma ${rec.gamma.toFixed(2)}` : 'in-model contrast normalisation');
+  const oi = info.onnx || {}, how = onnx ? `ONNX Runtime ${oi.ep} ${oi.precision}${oi.epFallback ? ` (${oi.epFallback})` : ''}, ${R.seconds.toFixed(0)} s` : ref ? `object diameter ${diamUm} um, ${R.seconds.toFixed(0)} s, ${JSON.stringify(refInfo.ep)}` : (rec ? `exposure gamma ${rec.gamma.toFixed(2)}` : 'in-model contrast normalisation');
   say(`segmentation: ${semantic ? entry.outputs.classes[0] + ' mask' : isVessel ? 'vessel mask' : ann.length + (onnx ? ' nuclei' : ' cells')} over ${ref || onnx ? P.zB2 - P.zA2 : nz} planes (${P.model}, level ${P.level}, ${umPerPx.toFixed(1)} um/px, ${how}, ${tiles})`);
   window.__hwNg.last = { ...info, n: ann.length, model: P.model, planes: nz, fov: [P.box[3] - P.box[2], P.box[1] - P.box[0]],
     zspan: ann.length ? [Math.min(...comps.map((c) => c.z)), Math.max(...comps.map((c) => c.z))] : null, meanRz: comps.length ? comps.reduce((a_, c) => a_ + c.rz, 0) / comps.length : 0,

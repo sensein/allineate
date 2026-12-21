@@ -105,6 +105,735 @@ var isTyping = (t) => {
   return /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable === true;
 };
 
+// packages/app/src/modes/explore.ts
+import { Slab } from "./zarr.js";
+
+// packages/app/src/modes/catalog.ts
+var PRIMARY_STAINS = ["YO", "NN", "LEC"];
+var STAIN_NOTES = { YO: "nuclei", NN: "NeuN", LEC: "vessels" };
+var NO_REGION = "(not stated)";
+var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+var ID = /^[A-Za-z0-9._-]{1,64}$/;
+var stainOrder = (a, b) => {
+  const ia = PRIMARY_STAINS.indexOf(a);
+  const ib = PRIMARY_STAINS.indexOf(b);
+  return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
+};
+var str = (v, re = ID) => typeof v === "string" && re.test(v) ? v : null;
+var finite = (v) => typeof v === "number" && Number.isFinite(v);
+function parseCatalog(json) {
+  const o = json && typeof json === "object" ? json : {};
+  const rows = Array.isArray(o.slabs) ? o.slabs : [];
+  const slabs = [];
+  for (const r of rows) {
+    if (!r || typeof r !== "object") continue;
+    const sub = str(r.sub);
+    const sample = str(r.sample);
+    const stain = str(r.stain);
+    if (!sub || !sample || !stain) continue;
+    const sessions = Array.isArray(r.sessions) ? r.sessions.map((s) => str(s)).filter((s) => !!s) : [];
+    const vox = Array.isArray(r.voxel) && r.voxel.length === 3 && r.voxel.every((v) => finite(v) && v > 0) ? r.voxel : null;
+    const region = typeof r.region === "string" && r.region.trim() && r.region.length <= 80 ? r.region.trim() : null;
+    slabs.push({
+      sub,
+      sample,
+      stain,
+      sessions,
+      strips: finite(r.strips) && r.strips > 0 ? Math.round(r.strips) : 0,
+      bytes: finite(r.bytes) && r.bytes >= 0 ? r.bytes : 0,
+      sidecar: str(r.sidecar, UUID),
+      voxel: vox ? [vox[0], vox[1], vox[2]] : null,
+      region,
+      broken: Array.isArray(r.broken) ? r.broken.map((s) => str(s, UUID)).filter((s) => !!s) : []
+    });
+  }
+  return {
+    dandiset: str(o.dandiset) ?? "000108",
+    version: str(o.version) ?? "draft",
+    built: typeof o.built === "string" && /^\d{4}-\d{2}-\d{2}$/.test(o.built) ? o.built : "",
+    slabs,
+    dropped: rows.length - slabs.length
+  };
+}
+var sessionDate = (s) => /^\d{8}/.test(s) ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}` : "";
+function samplesOf(slabs) {
+  const by = /* @__PURE__ */ new Map();
+  for (const s of slabs) {
+    const k = `${s.sub}/${s.sample}`;
+    const list = by.get(k);
+    if (list) list.push(s);
+    else by.set(k, [s]);
+  }
+  const out = [];
+  for (const [key, list] of by) {
+    list.sort((a, b) => stainOrder(a.stain, b.stain));
+    const first = list[0];
+    const dates = list.flatMap((s) => s.sessions.map(sessionDate)).filter(Boolean).sort();
+    out.push({
+      key,
+      sub: first.sub,
+      sample: first.sample,
+      stains: list,
+      region: list.find((s) => s.region)?.region ?? null,
+      bytes: list.reduce((a, s) => a + s.bytes, 0),
+      strips: Math.max(...list.map((s) => s.strips)),
+      voxel: list.find((s) => s.voxel)?.voxel ?? null,
+      date: dates[0] ?? ""
+    });
+  }
+  const subRank = (s) => s === "MITU01" ? "" : s;
+  return out.sort((a, b) => {
+    const s = subRank(a.sub).localeCompare(subRank(b.sub));
+    if (s) return s;
+    const na = Number(a.sample);
+    const nb = Number(b.sample);
+    return Number.isFinite(na) && Number.isFinite(nb) ? na - nb : a.sample.localeCompare(b.sample, void 0, { numeric: true });
+  });
+}
+function filterOptions(samples) {
+  const subs = [...new Set(samples.map((s) => s.sub))];
+  const stains = [...new Set(samples.flatMap((s) => s.stains.map((x) => x.stain)))].sort(stainOrder);
+  const regions = [...new Set(samples.map((s) => s.region ?? NO_REGION))].sort(
+    (a, b) => a === NO_REGION ? 1 : b === NO_REGION ? -1 : a.localeCompare(b)
+  );
+  return { subs, stains, regions };
+}
+function filterSamples(samples, f) {
+  const text = (f.text ?? "").trim().toLowerCase();
+  return samples.filter(
+    (s) => (!f.sub || s.sub === f.sub) && (!f.stain || s.stains.some((x) => x.stain === f.stain)) && (!f.region || (s.region ?? NO_REGION) === f.region) && (!text || `${s.sub} ${s.sample}`.toLowerCase().includes(text))
+  );
+}
+function openStain(s, wanted) {
+  return s.stains.find((x) => x.stain === wanted) ?? s.stains[0];
+}
+function channelsWith(s, primary) {
+  const ses = primary.sessions[0];
+  return s.stains.filter((x) => x !== primary && ses !== void 0 && x.sessions.includes(ses));
+}
+function formatBytes(n) {
+  if (!(n > 0)) return "";
+  const u = ["B", "KB", "MB", "GB", "TB", "PB"];
+  let i = 0;
+  let v = n;
+  while (v >= 1e3 && i < u.length - 1) {
+    v /= 1e3;
+    i++;
+  }
+  return `${v >= 100 || i === 0 ? v.toFixed(0) : v.toFixed(1)} ${u[i]}`;
+}
+var formatVoxel = (v) => v ? `${v.map((x) => +x.toFixed(3)).join(" x ")} µm` : "";
+function blobUrl(id) {
+  return id && UUID.test(id) ? `https://dandiarchive.s3.amazonaws.com/blobs/${id.slice(0, 3)}/${id.slice(3, 6)}/${id}` : null;
+}
+var SIDECAR_FIELDS = [
+  ["PixelSize", "Voxel (sidecar)"],
+  ["FieldOfView", "Field of view"],
+  ["BodyPartDetails", "Region"],
+  ["Pathology", "Pathology"],
+  ["SampleFixation", "Fixation"],
+  ["SampleEmbedding", "Embedding"],
+  ["SampleExtractionInstitution", "Tissue from"],
+  ["InstitutionName", "Imaged at"],
+  ["StationName", "Microscope"],
+  ["Magnification", "Magnification"],
+  ["NumericalAperture", "Numerical aperture"],
+  ["Immersion", "Immersion"],
+  ["SliceThickness", "Slab thickness"]
+];
+function sidecarRows(json) {
+  if (!json || typeof json !== "object" || Array.isArray(json)) return [];
+  const o = json;
+  const unit = typeof o.PixelSizeUnits === "string" && o.PixelSizeUnits.length < 8 ? o.PixelSizeUnits.replace(/^um$/, "µm") : "µm";
+  const rows = [];
+  for (const [k, label] of SIDECAR_FIELDS) {
+    const v = o[k];
+    let text = "";
+    if (typeof v === "string") text = v.slice(0, 120);
+    else if (finite(v)) text = k === "SliceThickness" ? `${v} ${unit}` : String(v);
+    else if (Array.isArray(v) && v.length <= 4 && v.every(finite))
+      text = `${v.map((x) => +(+x).toFixed(3)).join(" x ")}${k === "PixelSize" || k === "FieldOfView" ? " " + unit : ""}`;
+    if (text) rows.push([label, text]);
+  }
+  return rows;
+}
+var DANDI_API = "https://api.dandiarchive.org";
+var API_HOST = "api.dandiarchive.org";
+var LISTING = `${DANDI_API}/api/dandisets/000108/versions/draft/assets/`;
+var LISTING_MAX_PAGES = 50;
+var listingUrl = (glob) => `${LISTING}?page_size=1000&glob=${encodeURIComponent(glob)}`;
+function nextListingUrl(next) {
+  if (next === null || next === void 0 || next === "") return null;
+  let u;
+  try {
+    u = typeof next === "string" ? new URL(next) : null;
+  } catch {
+    u = null;
+  }
+  if (!u || u.protocol !== "https:" || u.hostname !== API_HOST || u.port || u.username || u.password)
+    throw new Error("listing: refusing to follow a next link off the DANDI API");
+  return u.href;
+}
+var PATH = /^[A-Za-z0-9._/-]{1,300}$/;
+function parseListingPage(json) {
+  const o = json && typeof json === "object" && !Array.isArray(json) ? json : null;
+  if (!o || !Array.isArray(o.results)) throw new Error("listing: not a DANDI asset page");
+  const results = [];
+  for (const r of o.results) {
+    if (!r || typeof r !== "object") continue;
+    const path = str(r.path, PATH);
+    if (!path || path.includes("..")) continue;
+    results.push({ path, zarr: str(r.zarr, UUID), blob: str(r.blob, UUID), size: finite(r.size) && r.size >= 0 ? r.size : 0 });
+  }
+  return { results, next: nextListingUrl(o.next) };
+}
+var STRIP = /^sub-([A-Za-z0-9]+)\/ses-([A-Za-z0-9]+)\/micr\/sub-\1_ses-\2_sample-([A-Za-z0-9]+)_stain-([A-Za-z0-9]+)_run-\d+_chunk-(\d+)_SPIM\.ome\.zarr$/;
+function parseStripPath(path) {
+  const m = STRIP.exec(path);
+  return m ? { sub: m[1], session: m[2], sample: m[3], stain: m[4], chunk: Number(m[5]) } : null;
+}
+function liveCatalog(zarrs, sidecars2, snapshot, table, built) {
+  const blobs = new Map(sidecars2.filter((s) => s.blob).map((s) => [s.path, s.blob]));
+  const prev = new Map(snapshot.slabs.map((s) => [`${s.sub}/${s.sample}/${s.stain}`, s]));
+  const byZarr = new Map(table.map((t) => [t.zarr, t]));
+  const groups = /* @__PURE__ */ new Map();
+  const others = /* @__PURE__ */ new Set();
+  for (const a of zarrs) {
+    if (!a.zarr) continue;
+    const t = byZarr.get(a.zarr);
+    if (!t) {
+      const p = parseStripPath(a.path);
+      others.add(p ? `${p.sub}/${p.sample}/${p.stain}` : a.zarr);
+      continue;
+    }
+    const k = `${t.sub}/${t.sample}/${t.stain}`;
+    const list = groups.get(k);
+    if (list) list.push({ a, t });
+    else groups.set(k, [{ a, t }]);
+  }
+  const slabs = [];
+  for (const k of [...groups.keys()].sort()) {
+    const xs = groups.get(k).sort((x, y) => x.t.session.localeCompare(y.t.session) || x.t.chunk - y.t.chunk);
+    const first = xs[0];
+    const old = prev.get(k);
+    const ids = new Set(xs.map((x) => x.a.zarr));
+    slabs.push({
+      sub: first.t.sub,
+      sample: first.t.sample,
+      stain: first.t.stain,
+      sessions: [...new Set(xs.map((x) => x.t.session))].sort(),
+      strips: xs.length,
+      bytes: xs.reduce((n, x) => n + x.a.size, 0),
+      sidecar: blobs.get(first.a.path.replace(/\.ome\.zarr$/, ".json")) ?? null,
+      voxel: old?.voxel ?? null,
+      region: old?.region ?? null,
+      broken: (old?.broken ?? []).filter((z) => ids.has(z))
+    });
+  }
+  for (const k of groups.keys()) others.delete(k);
+  return {
+    dandiset: "000108",
+    version: "draft",
+    built: /^\d{4}-\d{2}-\d{2}$/.test(built) ? built : "",
+    slabs,
+    live: true,
+    extra: others.size
+  };
+}
+
+// packages/app/src/modes/explore.ts
+var CACHE = "hw-explore-v1:";
+var kept = {
+  get(k) {
+    try {
+      const v = sessionStorage.getItem(CACHE + k);
+      return v ? JSON.parse(v) : null;
+    } catch {
+      return null;
+    }
+  },
+  set(k, v) {
+    try {
+      sessionStorage.setItem(CACHE + k, JSON.stringify(v));
+    } catch {
+    }
+  }
+};
+var sidecars = /* @__PURE__ */ new Map();
+function sidecar(id) {
+  const url = blobUrl(id);
+  if (!url || !id) return Promise.resolve(null);
+  const hit = kept.get("sidecar:" + id);
+  if (hit) return Promise.resolve(hit);
+  let p = sidecars.get(id);
+  if (!p) {
+    p = fetch(url, { credentials: "omit", referrerPolicy: "no-referrer" }).then((r) => r.ok ? r.text() : Promise.reject(new Error(`sidecar: HTTP ${r.status}`))).then((t) => {
+      const j = t.length < 65536 ? JSON.parse(t) : null;
+      kept.set("sidecar:" + id, j);
+      return j;
+    }).catch(() => {
+      sidecars.delete(id);
+      return null;
+    });
+    sidecars.set(id, p);
+  }
+  return p;
+}
+async function listAll(glob, signal) {
+  const out = [];
+  let url = listingUrl(glob);
+  for (let i = 0; i < LISTING_MAX_PAGES && url; i++) {
+    const r = await fetch(url, { credentials: "omit", referrerPolicy: "no-referrer", signal });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const page = parseListingPage(await r.json());
+    out.push(...page.results);
+    url = page.next;
+  }
+  if (url) throw new Error(`more than ${LISTING_MAX_PAGES} pages`);
+  return out;
+}
+var assets = null;
+var thumbs = /* @__PURE__ */ new Map();
+var THUMB_CONCURRENCY = 2;
+var running = 0;
+var waiting = [];
+var listShown = false;
+var shownAgain = [];
+function setListShown(on) {
+  listShown = on;
+  if (on) for (const r of [...shownAgain.splice(0), ...waiting.splice(0)]) r();
+}
+var idle = () => new Promise((r) => typeof requestIdleCallback === "function" ? requestIdleCallback(() => r(), { timeout: 2e3 }) : setTimeout(r, 50));
+async function limited(f) {
+  for (; ; ) {
+    while (!listShown) await new Promise((r) => shownAgain.push(r));
+    if (running >= THUMB_CONCURRENCY) await new Promise((r) => waiting.push(r));
+    else {
+      await idle();
+      if (listShown && running < THUMB_CONCURRENCY) break;
+    }
+  }
+  running++;
+  try {
+    return await f();
+  } finally {
+    running--;
+    waiting.shift()?.();
+  }
+}
+function thumbnail(slab) {
+  const key = `${slab.sub}/${slab.sample}/${slab.stain}`;
+  const hit = kept.get("thumb:" + key);
+  if (hit && typeof hit.url === "string" && hit.url.startsWith("data:image/")) return Promise.resolve(hit);
+  let p = thumbs.get(key);
+  if (!p) {
+    p = limited(async () => {
+      const ses = slab.sessions[0];
+      const ids = (assets ?? []).filter(
+        (a) => a.sub === slab.sub && a.sample === slab.sample && a.stain === slab.stain && a.session === ses && !slab.broken.includes(a.zarr)
+      ).sort((a, b) => a.chunk - b.chunk).map((a) => a.zarr);
+      if (!ids.length) return null;
+      const src = new Slab(ids);
+      await src.init();
+      const L = src.levels[src.top];
+      const [nz, ny, nx] = L.shape;
+      if (ny * nx > 4e6) return null;
+      const z = Math.floor(nz / 2);
+      const v = await src.crop(src.top, z, z + 1, 0, ny, 0, nx);
+      const t = { url: render(v, nx, ny), shape: src.levels[0].shape.slice() };
+      kept.set("thumb:" + key, t);
+      return t;
+    }).catch(() => null);
+    thumbs.set(key, p);
+  }
+  return p;
+}
+function render(v, nx, ny) {
+  const sample = [];
+  const step2 = Math.max(1, Math.floor(v.length / 2e4));
+  for (let i = 0; i < v.length; i += step2) if (v[i] > 0) sample.push(v[i]);
+  sample.sort((a, b) => a - b);
+  const lo = sample[Math.floor(sample.length * 0.02)] ?? 0;
+  const hi = sample[Math.floor(sample.length * 0.997)] ?? 1;
+  const c = h("canvas", { width: nx, height: ny });
+  const g = c.getContext("2d");
+  const im = g.createImageData(nx, ny);
+  for (let i = 0; i < nx * ny; i++) {
+    const u = Math.round(255 * Math.min(1, Math.max(0, (v[i] - lo) / Math.max(hi - lo, 1e-6))));
+    im.data[4 * i] = im.data[4 * i + 1] = im.data[4 * i + 2] = u;
+    im.data[4 * i + 3] = 255;
+  }
+  g.putImageData(im, 0, 0);
+  const w = Math.min(nx, 320);
+  const out = h("canvas", { width: w, height: Math.max(1, Math.round(ny * w / nx)) });
+  out.getContext("2d").drawImage(c, 0, 0, out.width, out.height);
+  return out.toDataURL("image/jpeg", 0.8);
+}
+var select = (id, label, onchange) => {
+  const s = h("select", { id, onchange });
+  return { s, wrap: h("label", { className: "hw-ex-filter" }, h("span", {}, label), s) };
+};
+function buildExplore(d) {
+  let samples = [];
+  let shown = [];
+  let opened = null;
+  let state = "browse";
+  const filters = {};
+  const intro = h("p", { className: "note", id: "hw-ex-intro" }, "Loading the catalog of DANDI 000108…");
+  const fSub = select("hw-ex-sub", "Subject", () => setFilter("sub", fSub.s.value));
+  const fStain = select("hw-ex-stain", "Stain", () => setFilter("stain", fStain.s.value));
+  const fRegion = select("hw-ex-region", "Region", () => setFilter("region", fRegion.s.value));
+  const fText = h("input", {
+    type: "search",
+    id: "hw-ex-text",
+    placeholder: "sample id",
+    autocomplete: "off",
+    spellcheck: false,
+    maxLength: 64,
+    oninput: () => setFilter("text", fText.value)
+  });
+  const count = h("p", { className: "note", id: "hw-ex-count" });
+  const clear = h("button", { type: "button", id: "hw-ex-clear", onclick: () => clearFilters() }, "Clear filters");
+  const list = h("ul", { id: "hw-ex-list", "aria-label": "samples" });
+  const allControls = h(
+    "button",
+    {
+      type: "button",
+      id: "hw-ex-all",
+      title: "The full control panel (data pickers, models, display) is in Workbench",
+      onclick: () => d.goMode("workbench")
+    },
+    "Show all controls"
+  );
+  const browse = h(
+    "div",
+    { className: "hw-panel", id: "hw-explore", dataset: { for: "explore", area: "left", explore: "browse" } },
+    h("h3", {}, "DANDI 000108: light-sheet human brain"),
+    intro,
+    h(
+      "div",
+      { className: "hw-ex-filters" },
+      fSub.wrap,
+      fStain.wrap,
+      fRegion.wrap,
+      h("label", { className: "hw-ex-filter" }, h("span", {}, "Search"), fText)
+    ),
+    h("div", { className: "hw-ex-bar" }, count, clear, allControls),
+    list
+  );
+  const back = h("button", { type: "button", id: "hw-ex-back", onclick: () => show("browse") }, "‹ All samples");
+  const vTitle = h("h3", { id: "hw-ex-title" });
+  const chans = h("div", { id: "hw-ex-channels", role: "group", "aria-label": "channels" });
+  const vMeta = h("dl", { id: "hw-ex-meta", className: "hw-ex-dl" });
+  const vSide = h("dl", { id: "hw-ex-sidecar", className: "hw-ex-dl" });
+  const view = h(
+    "div",
+    { className: "hw-panel", id: "hw-explore-view", dataset: { for: "explore", area: "left", explore: "view" } },
+    back,
+    vTitle,
+    h("h4", {}, "Channels"),
+    h("p", { className: "note" }, "Stains imaged in the same acquisition, one image layer each. Colors and presets arrive with #52."),
+    chans,
+    h("h4", {}, "Sample"),
+    vMeta,
+    h("h4", {}, "From the sidecar"),
+    vSide,
+    h(
+      "div",
+      { className: "hw-row hw-ex-next" },
+      h("button", { type: "button", onclick: () => d.goMode("annotate") }, "Annotate"),
+      h("button", { type: "button", onclick: () => d.goMode("compare") }, "Compare"),
+      h("button", { type: "button", onclick: () => d.goMode("workbench") }, "All controls")
+    )
+  );
+  let active = false;
+  function show(s) {
+    state = s;
+    document.body.dataset.hwExplore = s;
+    d.onState(s);
+    if (s === "view") renderChannels();
+    update();
+  }
+  function setActive(on) {
+    active = on;
+    update();
+  }
+  function update() {
+    const on = active && state === "browse";
+    setListShown(on);
+    if (on) load();
+  }
+  function setFilter(k, v) {
+    if (v) filters[k] = v;
+    else delete filters[k];
+    renderList();
+  }
+  function clearFilters() {
+    for (const k of Object.keys(filters)) delete filters[k];
+    fSub.s.value = fStain.s.value = fRegion.s.value = fText.value = "";
+    renderList();
+  }
+  const io = typeof IntersectionObserver === "function" ? new IntersectionObserver(
+    (es) => {
+      for (const e of es) {
+        if (!e.isIntersecting) continue;
+        io.unobserve(e.target);
+        e.target.hwLoad?.();
+      }
+    },
+    // the viewport, not the list: on a narrow screen the list is not a scroller (the page is), and the list's own
+    // clipping still counts where it is one, so only the cards on screen load
+    { rootMargin: "200px" }
+  ) : null;
+  function card(s) {
+    const primary = openStain(s, filters.stain);
+    const img = h("div", { className: "hw-ex-thumb", title: `${primary.stain}: the coarsest level, middle plane` });
+    const stains = h(
+      "div",
+      { className: "hw-ex-stains" },
+      ...s.stains.map(
+        (x) => h(
+          "button",
+          {
+            type: "button",
+            className: "hw-ex-stain",
+            title: `Open with ${x.stain}${STAIN_NOTES[x.stain] ? " (" + STAIN_NOTES[x.stain] + ")" : ""} as the main channel`,
+            dataset: { stain: x.stain },
+            "aria-pressed": String(x === primary),
+            onclick: () => void openNow(s, x)
+          },
+          x.stain
+        )
+      )
+    );
+    const meta = h(
+      "p",
+      { className: "hw-ex-meta" },
+      [
+        `${s.stains.length} stain${s.stains.length > 1 ? "s" : ""}`,
+        `${s.strips} strips`,
+        formatVoxel(s.voxel) && `voxel ${formatVoxel(s.voxel)}`,
+        formatBytes(s.bytes),
+        `region: ${s.region ?? NO_REGION}`,
+        s.date && `acquired ${s.date}`
+      ].filter(Boolean).join(" · ")
+    );
+    const side = h("p", { className: "hw-ex-side note" });
+    const broken = s.stains.reduce((n, x) => n + x.broken.length, 0);
+    const warn = broken ? h(
+      "p",
+      { className: "note hw-ex-warn" },
+      `${broken} strip${broken > 1 ? "s have" : " has"} no metadata on DANDI (an incomplete upload) and is left out.`
+    ) : null;
+    const li = h(
+      "li",
+      { className: "hw-ex-card", dataset: { sub: s.sub, sample: s.sample } },
+      img,
+      h(
+        "div",
+        { className: "hw-ex-body" },
+        h("b", { className: "hw-ex-name" }, `${s.sub} · sample ${s.sample}`),
+        stains,
+        meta,
+        side,
+        warn,
+        h(
+          "button",
+          { type: "button", className: "hw-ex-open primary", onclick: () => void openNow(s, primary) },
+          `Open (${primary.stain})`
+        )
+      )
+    );
+    li.hwLoad = () => {
+      void sidecar(primary.sidecar).then((j) => {
+        const rows = sidecarRows(j).filter(([k]) => ["Fixation", "Embedding", "Microscope", "Pathology"].includes(k));
+        side.textContent = rows.map(([k, v]) => `${k}: ${v}`).join(" · ");
+        li.dataset.sidecar = j ? "yes" : "no";
+      });
+      void thumbnail(primary).then((t) => {
+        if (!t) {
+          img.textContent = "no preview";
+          li.dataset.thumb = "none";
+          return;
+        }
+        img.replaceChildren(h("img", { src: t.url, alt: `${s.sub} sample ${s.sample}, ${primary.stain}` }));
+        li.dataset.thumb = "yes";
+        meta.append(` · grid ${t.shape.map((n) => n.toLocaleString("en-US")).join(" x ")} voxels`);
+      });
+    };
+    if (io) io.observe(li);
+    else li.hwLoad();
+    return li;
+  }
+  function renderList() {
+    shown = filterSamples(samples, filters);
+    count.textContent = `${shown.length} of ${samples.length} samples`;
+    clear.disabled = !Object.keys(filters).length;
+    io?.disconnect();
+    list.replaceChildren(...shown.map(card));
+  }
+  function fill(sel, all, values, note = () => "") {
+    sel.replaceChildren(h("option", { value: "" }, all), ...values.map((v) => h("option", { value: v }, v + note(v))));
+  }
+  async function openNow(s, primary) {
+    if (!d.shell.openSample) return d.log("this page cannot open a sample by name (an older shell)", "error");
+    const chans2 = channelsWith(s, primary).map((x) => x.stain);
+    opened = s;
+    document.body.dataset.hwExploreOpening = "1";
+    renderOpened(primary, []);
+    show("view");
+    try {
+      const cur = await d.shell.openSample({
+        sub: s.sub,
+        sample: s.sample,
+        stain: primary.stain,
+        session: primary.sessions[0],
+        channels: chans2,
+        skip: s.stains.flatMap((x) => x.broken)
+      });
+      renderOpened(primary, cur?.channels ?? []);
+    } catch (e) {
+      d.log(`Could not open ${s.sub} sample ${s.sample}: ${e instanceof Error ? e.message : String(e)}`, "error");
+    } finally {
+      delete document.body.dataset.hwExploreOpening;
+    }
+  }
+  let channels = [];
+  function renderOpened(primary, ch) {
+    const s = opened;
+    if (!s) return;
+    channels = ch;
+    vTitle.textContent = `${s.sub} · sample ${s.sample}`;
+    const rows = [
+      ["Subject", s.sub],
+      ["Sample", s.sample],
+      ["Main stain", primary.stain + (STAIN_NOTES[primary.stain] ? ` (${STAIN_NOTES[primary.stain]})` : "")],
+      ["All stains", s.stains.map((x) => x.stain).join(", ")],
+      ["Acquired", primary.sessions.map(sessionDate).filter(Boolean).join(", ")],
+      ["Strips", String(primary.strips)],
+      ["Voxel", formatVoxel(primary.voxel)],
+      ["Size (this stain)", formatBytes(primary.bytes)],
+      ["Region", primary.region ?? NO_REGION]
+    ];
+    vMeta.replaceChildren(...rows.filter(([, v]) => v).flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
+    vSide.replaceChildren(h("dd", { className: "note" }, "Loading…"));
+    void sidecar(primary.sidecar).then((j) => {
+      if (opened !== s) return;
+      const r = sidecarRows(j);
+      vSide.replaceChildren(
+        ...r.length ? r.flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]) : [h("dd", { className: "note" }, "No sidecar.")]
+      );
+    });
+    renderChannels();
+  }
+  let chanSig = "";
+  function renderChannels() {
+    const vis = new Map(d.layers().map((l) => [l.name, l.visible !== false]));
+    const list2 = channels.length ? channels : d.currentChannels();
+    if (!opened) vTitle.textContent = "The view you opened";
+    chanSig = JSON.stringify(list2.map((c) => [c.layer, vis.get(c.layer) ?? null]));
+    chans.replaceChildren(
+      ...list2.map((c) => {
+        const cb = h("input", {
+          type: "checkbox",
+          checked: vis.get(c.layer) ?? false,
+          dataset: { stain: c.stain },
+          onchange: () => d.setLayersVisible([c.layer], cb.checked)
+        });
+        return h("label", { className: "check", title: c.layer }, cb, c.stain + (STAIN_NOTES[c.stain] ? ` (${STAIN_NOTES[c.stain]})` : ""));
+      })
+    );
+    if (!list2.length) chans.append(h("p", { className: "note" }, "Opening…"));
+  }
+  function tick() {
+    if (state !== "view") return;
+    const vis = new Map(d.layers().map((l) => [l.name, l.visible !== false]));
+    const list2 = channels.length ? channels : d.currentChannels();
+    if (JSON.stringify(list2.map((c) => [c.layer, vis.get(c.layer) ?? null])) !== chanSig) renderChannels();
+  }
+  let settle;
+  const ready = new Promise((r) => settle = r);
+  let loading = false;
+  function showCatalog(cat, snapshot, why) {
+    intro.dataset.source = cat.live ? "live" : why === "" ? "snapshot-pending" : "snapshot";
+    samples = samplesOf(cat.slabs);
+    const o = filterOptions(samples);
+    const sels = { sub: fSub.s, stain: fStain.s, region: fRegion.s };
+    const keep = { sub: fSub.s.value, stain: fStain.s.value, region: fRegion.s.value };
+    fill(fSub.s, "all subjects", o.subs);
+    fill(fStain.s, "all stains", o.stains, (v) => STAIN_NOTES[v] ? ` (${STAIN_NOTES[v]})` : "");
+    fill(fRegion.s, "all regions", o.regions);
+    for (const k of ["sub", "stain", "region"]) {
+      sels[k].value = keep[k];
+      if (!sels[k].value) delete filters[k];
+    }
+    intro.textContent = `${samples.length} samples (slabs) from ${o.subs.length} subjects, ${o.stains.length} stains, streamed from DANDI ${cat.dandiset}. Pick one to open it in the viewer with its channels. ` + (cat.live ? `Listed live from the DANDI API (${cat.built || "today"})` + (cat.extra ? `; ${cat.extra} more slabs on DANDI are not in this page's data table yet.` : ".") : why === "" ? `The catalog snapshot of ${snapshot.built || "unknown date"}; asking the DANDI API for the live listing…` : `The DANDI API did not answer (${why}): this is the catalog snapshot of ${snapshot.built || "unknown date"}.`);
+    renderList();
+  }
+  function load() {
+    if (loading) return;
+    loading = true;
+    void (async () => {
+      try {
+        const [catJson, assetJson] = await Promise.all([
+          fetch(d.catalogUrl).then((r) => r.ok ? r.json() : Promise.reject(new Error(`catalog: HTTP ${r.status}`))),
+          fetch(new URL("assets.json", d.catalogUrl).href).then((r) => r.ok ? r.json() : [])
+        ]);
+        assets = Array.isArray(assetJson) ? assetJson : [];
+        const snapshot = parseCatalog(catJson);
+        const keptLive = kept.get("catalog:live");
+        if (keptLive) {
+          const extra = keptLive.extra;
+          const e = typeof extra === "number" && extra >= 0 ? Math.round(extra) : 0;
+          return showCatalog({ ...parseCatalog(keptLive), live: true, extra: e }, snapshot, "");
+        }
+        showCatalog(snapshot, snapshot, "");
+        let why = "";
+        const stop = new AbortController();
+        const timer = setTimeout(() => stop.abort(new Error("timed out after 30 s")), 3e4);
+        try {
+          const one = (glob) => listAll(glob, stop.signal).catch((e) => {
+            stop.abort(e);
+            throw e;
+          });
+          const [zarrs, side] = await Promise.all([one("*.ome.zarr"), one("*_SPIM.json")]);
+          const live = liveCatalog(zarrs, side, snapshot, assets, (/* @__PURE__ */ new Date()).toISOString().slice(0, 10));
+          if (!live.slabs.length) throw new Error("no slab this page can open");
+          kept.set("catalog:live", live);
+          return showCatalog(live, snapshot, "");
+        } catch (e) {
+          const r = stop.signal.aborted && stop.signal.reason instanceof Error ? stop.signal.reason : e;
+          why = (r instanceof Error ? r.message : String(r)) || "unknown error";
+        } finally {
+          clearTimeout(timer);
+        }
+        showCatalog(snapshot, snapshot, why);
+      } catch (e) {
+        intro.textContent = `The catalog is unavailable (${e instanceof Error ? e.message : String(e)}); the data pickers are in Workbench.`;
+      } finally {
+        settle();
+      }
+    })();
+  }
+  return {
+    browse,
+    view,
+    get state() {
+      return state;
+    },
+    show,
+    get shown() {
+      return shown;
+    },
+    get opened() {
+      return opened;
+    },
+    ready,
+    tick,
+    setActive
+  };
+}
+
 // packages/app/src/modes/review.ts
 var DECISIONS = ["accept", "reject", "unsure"];
 var DECISION_KEYS = { a: "accept", r: "reject", u: "unsure" };
@@ -223,7 +952,7 @@ var isMode = (x) => typeof x === "string" && MODES.includes(x);
 var MODE_SPECS = {
   explore: {
     label: "Explore",
-    hint: "Choose data, look, run a model on the view",
+    hint: "Browse the samples and stains of DANDI 000108; open one in the viewer",
     layout: "keep",
     ui: { showTopBar: null, showLayerPanel: null }
   },
@@ -235,7 +964,12 @@ var MODE_SPECS = {
     layout: "xy",
     ui: { showTopBar: false, showLayerPanel: false }
   },
-  workbench: { label: "Workbench", hint: "Python on the view", layout: "keep", ui: { showTopBar: null, showLayerPanel: null } }
+  workbench: {
+    label: "Workbench",
+    hint: "All controls, and Python on the view",
+    layout: "keep",
+    ui: { showTopBar: null, showLayerPanel: null }
+  }
 };
 var LINK_KEYS = ["position", "zoom", "plane"];
 var DEFAULT_ANNOTATE = { task: "regions", cls: 5, stroke: "add", blind: false };
@@ -250,7 +984,6 @@ function decodeModes(ui, search) {
   const q = new URLSearchParams(search);
   const u = obj(ui);
   const raw = u.app ?? q.get("app") ?? void 0;
-  const enabled = q.get("ui") === "modes" || raw !== void 0;
   const session = newSession();
   let notice = "";
   if (raw !== void 0) {
@@ -270,7 +1003,7 @@ function decodeModes(ui, search) {
   const rv = obj(u.review);
   const seed = int(rv.seed, 0, 2 ** 31 - 1);
   if (seed !== null) session.review = { seed, i: int(rv.i, 0, 9999) ?? 0 };
-  return { enabled, session, notice };
+  return { session, notice };
 }
 function encodeModes(s) {
   const out = { app: s.mode, annotate: { ...s.annotate } };
@@ -306,6 +1039,62 @@ function pairingFor(c, layers) {
   if (!a.length && !b.length) ({ a, b } = defaultPairing(layers));
   return { a, b };
 }
+var COMPARE_EXPLAINER = "Compare shows two sets of layers side by side, A on the left and B on the right, in views linked by position, zoom and plane. Pick a preset, or tick the layers of each side.";
+var COMPARE_EMPTY = "Run a model or draw an annotation to compare.";
+var isLabelLayer = (l) => l.name.startsWith("trace: ");
+function comparePresets(layers, channels = []) {
+  const names = new Set(layers.map((l) => l.name));
+  const chans = channels.filter((c) => names.has(c.layer));
+  const image = chans[0]?.layer ?? layers.find((l) => l.type === "image")?.name;
+  const base = image ? [image] : [];
+  const results = layers.filter(isResultLayer).map((l) => l.name);
+  const labels = layers.filter(isLabelLayer).map((l) => l.name);
+  const outlines = layers.filter((l) => l.name === "trace outlines").map((l) => l.name);
+  const need = (what) => `Needs ${what.join(" and ")}.`;
+  const mvl = !!results.length && !!labels.length;
+  return [
+    {
+      id: "model-vs-labels",
+      label: "Model output vs your labels",
+      enabled: mvl,
+      hint: mvl ? `A: your labels (${labels.join(", ")}); B: ${results[0]}` : need([
+        ...results.length ? [] : ["a model result (run a model in Workbench)"],
+        ...labels.length ? [] : ["your labels (draw in Annotate)"]
+      ]),
+      a: mvl ? [...base, ...labels, ...outlines] : [],
+      b: mvl ? [...base, results[0]] : [],
+      show: mvl ? [results[0], ...labels] : []
+    },
+    {
+      id: "two-stains",
+      label: chans.length >= 2 ? `Two stains of the same slab (${chans[0].stain} vs ${chans[1].stain})` : "Two stains of the same slab",
+      enabled: chans.length >= 2,
+      hint: chans.length >= 2 ? `A: ${chans[0].stain}; B: ${chans[1].stain}` : need(["a sample with two or more stains (open one in Explore)"]),
+      a: chans.length >= 2 ? [chans[0].layer] : [],
+      b: chans.length >= 2 ? [chans[1].layer] : [],
+      show: chans.length >= 2 ? [chans[0].layer, chans[1].layer] : []
+    },
+    {
+      id: "two-models",
+      label: "Two models",
+      enabled: results.length >= 2,
+      hint: results.length >= 2 ? `A: ${results[0]}; B: ${results[1]}` : need(["two model results (run two models in Workbench)"]),
+      a: results.length >= 2 ? [...base, results[0]] : [],
+      b: results.length >= 2 ? [...base, results[1]] : [],
+      show: results.length >= 2 ? [results[0], results[1]] : []
+    },
+    {
+      id: "two-annotators",
+      label: "Two annotators' labels",
+      enabled: false,
+      hint: "Needs #25: labels from more than one annotator in one view.",
+      a: [],
+      b: [],
+      show: []
+    }
+  ];
+}
+var compareIsEmpty = (layers, channels = []) => !comparePresets(layers, channels).some((p) => p.enabled);
 function compareLayout(a, b, link, cam) {
   const group = (layers) => {
     const g = { type: "viewer", layers: [...layers], layout: "xy" };
@@ -399,7 +1188,7 @@ async function installModes(o) {
     modeButtons.set(m, b);
     switcher.append(b);
   }
-  const dataLine = h("button", { type: "button", id: "hw-dataline", title: "Choose the data (in Explore)", onclick: () => showData() });
+  const dataLine = h("button", { type: "button", id: "hw-dataline", title: "Browse the samples (Explore)", onclick: () => showData() });
   const status = h("div", { id: "hw-status" });
   const banner = byId("banner");
   if (banner) status.append(banner);
@@ -424,7 +1213,7 @@ async function installModes(o) {
   const dataSec = section("Data", true);
   adopt(dataSec, ["stain", "sub", "sample", "session", "mode", "strip", "seams", "nglink"]);
   const modelSec = section("Model", true);
-  adopt(modelSec, ["model", "showexp", "expwarn", "modelnote", "diam", "depth", "run", "auto"]);
+  adopt(modelSec, ["model", "showexp", "expwarn", "modelnote", "diam", "depth", "runrow", "auto"]);
   const displaySec = section("Display", true);
   adopt(displaySec, ["segalpha", "fit", "regen"]);
   const chanSec = section(
@@ -442,14 +1231,33 @@ async function installModes(o) {
     h(
       "p",
       { className: "note" },
-      "Tracing is in ",
+      "Browsing samples is in ",
+      h("a", { href: "#", onclick: (e) => (e.preventDefault(), showData()) }, "Explore"),
+      ", tracing in ",
       h("a", { href: "#", onclick: (e) => (e.preventDefault(), setMode("annotate")) }, "Annotate"),
-      ", Python on the view in ",
-      h("a", { href: "#", onclick: (e) => (e.preventDefault(), setMode("workbench")) }, "Workbench"),
       "."
     )
   );
-  panel("explore", "left", dataSec, chanSec, modelSec, displaySec, aboutSec);
+  panel("workbench", "left", h("h3", {}, "All controls"), dataSec, chanSec, modelSec, displaySec, aboutSec);
+  let notice = null;
+  const explore = buildExplore({
+    shell,
+    catalogUrl: new URL("catalog.json", o.css).href,
+    setLayersVisible: (names, on) => {
+      const v = viewer();
+      if (v) setLayersVisible(v, names, on);
+    },
+    layers: () => core()?.layers() ?? [],
+    currentChannels: () => shell.current?.channels ?? [],
+    onState: () => render2(),
+    goMode: (m) => setMode(m),
+    log: (msg, kind = "info") => {
+      notice?.remove();
+      notice = h("span", { className: "hw-notice", role: kind === "error" ? "alert" : "status" }, msg);
+      status.append(notice);
+    }
+  });
+  app.append(explore.browse, explore.view);
   const toolButtons = /* @__PURE__ */ new Map();
   const rail = h("div", { id: "hw-rail", className: "hw-panel", dataset: { for: "annotate", area: "rail" } });
   const tool = (name, key, on, hint = "") => {
@@ -562,9 +1370,22 @@ async function installModes(o) {
     linkBoxes.set(k, c);
     links.append(h("label", { className: "check" }, c, LINK_LABEL[k]));
   }
+  const presetRow = h("div", { className: "hw-presets", id: "hw-presets", role: "group", "aria-label": "Presets" });
+  const emptyState = h(
+    "div",
+    { id: "hw-cmp-empty", hidden: true, role: "status" },
+    h("b", {}, COMPARE_EMPTY),
+    " ",
+    h("button", { type: "button", onclick: () => setMode("annotate") }, "Annotate"),
+    h("button", { type: "button", onclick: () => setMode("workbench") }, "Run a model (Workbench)"),
+    h("button", { type: "button", onclick: () => showData() }, "Open a sample with several stains (Explore)")
+  );
   panel(
     "compare",
     "above",
+    h("p", { id: "hw-cmp-explain" }, COMPARE_EXPLAINER),
+    h("div", { className: "hw-presets-wrap" }, h("span", { className: "note" }, "Presets"), presetRow),
+    emptyState,
     h("div", { className: "hw-group" }, h("b", {}, "A"), pickA),
     h("div", { className: "hw-group" }, h("b", {}, "B"), pickB),
     h(
@@ -753,8 +1574,16 @@ async function installModes(o) {
   };
   function unparkAll() {
     const v = viewer();
-    if (v) setLayersVisible(v, [...parkedHidden], true);
+    if (v) {
+      setLayersVisible(
+        v,
+        [...parkedHidden].filter((n) => !presetShown.has(n)),
+        true
+      );
+      setLayersVisible(v, [...presetShown], false);
+    }
     parkedHidden.clear();
+    presetShown.clear();
     parked = [];
   }
   function applyViewer(plan) {
@@ -771,22 +1600,26 @@ async function installModes(o) {
     const plan = planSwitch(session, to, v ? getLayout(v) : void 0, to === "compare" ? compareNow() : "xy");
     session = plan.session;
     applyViewer(plan);
-    render();
+    render2();
     if (to === "annotate") enterAnnotate();
     if (to === "review") enterReview();
-    if (to === "compare") renderPickers();
+    if (to === "compare") {
+      renderPickers();
+      renderPresets(true);
+    }
     if (to === "workbench") renderWbLayers();
   }
-  function render() {
+  function render2() {
     document.body.dataset.hwMode = session.mode;
+    explore.setActive(session.mode === "explore");
     if (regions) regions.open = session.mode === "annotate";
     for (const [m, b] of modeButtons) b.setAttribute("aria-pressed", String(m === session.mode));
     planeSel.value = typeof session.layouts.annotate === "string" && PLANE_AXIS[session.layouts.annotate] ? session.layouts.annotate : planeSel.value;
   }
   function showData() {
     if (session.mode !== "explore") setMode("explore");
-    dataSec.open = true;
-    byId("stain")?.focus();
+    explore.show("browse");
+    byId("hw-ex-sub")?.focus();
   }
   let blindHidden = [];
   function classes() {
@@ -947,6 +1780,47 @@ async function installModes(o) {
     const p = planeInfo();
     if (p) goPlane(Math.floor(p.pos[p.d] ?? 0) + dz);
   };
+  let presets = [];
+  let presetKey = "";
+  let presetOn = "";
+  const presetShown = /* @__PURE__ */ new Set();
+  function renderPresets(force = false) {
+    const c = core();
+    const layers = c ? c.layers() : [];
+    presets = comparePresets(layers, shell.current?.channels ?? []);
+    const key = JSON.stringify([presets.map((p) => [p.id, p.label, p.enabled, p.hint]), presetOn]);
+    if (key === presetKey && !force) return;
+    presetKey = key;
+    presetRow.replaceChildren(
+      ...presets.map(
+        (p) => h(
+          "button",
+          {
+            type: "button",
+            className: "hw-preset",
+            dataset: { preset: p.id },
+            disabled: !p.enabled,
+            title: p.hint,
+            "aria-pressed": String(p.id === presetOn),
+            onclick: () => applyPreset(p.id)
+          },
+          p.label,
+          p.id === "two-annotators" ? h("span", { className: "hw-needs" }, " (needs #25)") : null
+        )
+      )
+    );
+    emptyState.hidden = presets.some((p) => p.enabled);
+  }
+  function applyPreset(id) {
+    const p = presets.find((x) => x.id === id);
+    const v = viewer();
+    if (!p || !p.enabled || !v) return;
+    for (const n of setLayersVisible(v, p.show, true)) presetShown.add(n);
+    presetOn = p.id;
+    session.compare = { ...session.compare, a: [...p.a], b: [...p.b] };
+    relayoutCompare();
+    renderPresets(true);
+  }
   let pickerKey = "";
   function renderPickers(force = false) {
     const c = core();
@@ -976,6 +1850,7 @@ async function installModes(o) {
     renderPickers(true);
   }
   function toggleGroupLayer(side, name, on) {
+    presetOn = "";
     const cur = session.compare[side].filter((n) => n !== name);
     session.compare = { ...session.compare, [side]: on ? [...cur, name] : cur };
     relayoutCompare();
@@ -1004,8 +1879,10 @@ async function installModes(o) {
     const names = new Set(c.layers().map((l) => l.name));
     const lost = (now, want) => !now.length && want.some((n) => names.has(n));
     if (lost(p.a, session.compare.a) || lost(p.b, session.compare.b)) setLayout(v, compareNow());
-    else if (JSON.stringify(p) !== JSON.stringify({ a: session.compare.a, b: session.compare.b }))
+    else if (JSON.stringify(p) !== JSON.stringify({ a: session.compare.a, b: session.compare.b })) {
       session.compare = { ...session.compare, ...p };
+      presetOn = "";
+    }
     renderPickers();
   }
   function queueSpec(seed) {
@@ -1211,6 +2088,7 @@ async function installModes(o) {
       byId("ng")?.contentWindow?.addEventListener("keydown", onKey, true);
       blindHidden = [];
       parkedHidden.clear();
+      presetShown.clear();
       parked = [];
       applyViewer(planSwitch(session, session.mode, void 0, session.mode === "compare" ? compareNow() : "xy"));
       if (session.mode === "annotate") enterAnnotate();
@@ -1227,11 +2105,16 @@ async function installModes(o) {
       syncTool();
       if (tick % 4 === 0) renderRef();
     }
-    if (session.mode === "compare" && tick % 2 === 0) watchCompare();
+    if (session.mode === "compare" && tick % 2 === 0) {
+      watchCompare();
+      renderPresets();
+    }
+    if (session.mode === "explore" && tick % 2 === 0) explore.tick();
     if (session.mode === "workbench" && !layTab.hidden && tick % 5 === 0) renderWbLayers();
     tick++;
   }, 400);
-  render();
+  explore.show(/(^|[#&])s=/.test(location.hash) || /[?&](sample|id)=/.test(o.search) ? "view" : "browse");
+  render2();
   if (decoded.notice) status.append(h("span", { className: "hw-notice", role: "alert" }, decoded.notice));
   const api = {
     get mode() {
@@ -1250,6 +2133,8 @@ async function installModes(o) {
   return api;
 }
 export {
+  COMPARE_EMPTY,
+  COMPARE_EXPLAINER,
   DECISIONS,
   DECISION_KEYS,
   DEFAULT_ANNOTATE,
@@ -1263,7 +2148,9 @@ export {
   blindHides,
   clampIndex,
   classForKey,
+  compareIsEmpty,
   compareLayout,
+  comparePresets,
   decide,
   decodeModes,
   defaultPairing,
@@ -1272,6 +2159,7 @@ export {
   exportReview,
   installModes,
   isGroupLayout,
+  isLabelLayer,
   isMode,
   isResultLayer,
   isTraceLayer,

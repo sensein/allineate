@@ -1,8 +1,8 @@
-// UI modes (issue #19): the DOM side. Behind `?ui=modes` (or a link carrying `ui.app`); without it the shell never loads
-// this module and the page is today's. A mode is a layout of the same page (UI-MODES.md section 6): switching changes CSS
-// grid areas, which existing controls are shown where, Neuroglancer's layout and chrome, and some layer visibility. It
-// never reloads or moves the Neuroglancer frame (moving an iframe in the DOM reloads it), so the view, the layers, the
-// traced labels with their undo history and the Python runtime survive a switch.
+// UI modes (issues #19, #176): the DOM side, the page's only layout (demo/shell.js always loads this module). A mode is a
+// layout of the same page (UI-MODES.md section 6): switching changes CSS grid areas, which existing controls are shown
+// where, Neuroglancer's layout and chrome, and some layer visibility. It never reloads or moves the Neuroglancer frame
+// (moving an iframe in the DOM reloads it), so the view, the layers, the traced labels with their undo history and the
+// Python runtime survive a switch.
 //
 // The existing controls keep their ids and handlers (demo/shell.js): this module moves them into the mode panels once, at
 // start, before the Neuroglancer frame loads, and drives them by setting their value and dispatching `change`.
@@ -18,6 +18,7 @@ import {
   type NgLayoutViewerLike,
 } from '../../../core/src/layout.js';
 import { adopt, byId, download, h, isTyping, section, setControl } from './dom.js';
+import { buildExplore, type Channel, type ExploreShell } from './explore.js';
 import {
   DECISION_KEYS,
   DECISIONS,
@@ -34,8 +35,12 @@ import {
   type ReviewState,
 } from './review.js';
 import {
+  COMPARE_EMPTY,
+  COMPARE_EXPLAINER,
+  comparePresets,
   LINK_KEYS,
   MODE_SPECS,
+  type Preset,
   MODES,
   blindHides,
   classForKey,
@@ -70,9 +75,9 @@ interface HookLike {
   core?: CoreLike;
   trace?: TraceLike;
 }
-export interface ShellLike {
+export interface ShellLike extends ExploreShell {
   hook(): HookLike | null | undefined;
-  readonly current: { ids: string[]; sp: number[]; off: number[]; shape: number[] } | null;
+  readonly current: { ids: string[]; sp: number[]; off: number[]; shape: number[]; channels?: Channel[] } | null;
 }
 export interface ModesApi {
   readonly mode: ModeName;
@@ -162,7 +167,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     modeButtons.set(m, b);
     switcher.append(b);
   }
-  const dataLine = h('button', { type: 'button', id: 'hw-dataline', title: 'Choose the data (in Explore)', onclick: () => showData() });
+  const dataLine = h('button', { type: 'button', id: 'hw-dataline', title: 'Browse the samples (Explore)', onclick: () => showData() });
   const status = h('div', { id: 'hw-status' });
   const banner = byId('banner');
   if (banner) status.append(banner);
@@ -186,11 +191,11 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     return p;
   };
 
-  // ------------------------------------------------------------ Explore: today's sidebar, in sections
+  // ------------------------------------------------------------ Workbench (left): today's sidebar, in sections ("all controls")
   const dataSec = section('Data', true);
   adopt(dataSec, ['stain', 'sub', 'sample', 'session', 'mode', 'strip', 'seams', 'nglink']);
   const modelSec = section('Model', true);
-  adopt(modelSec, ['model', 'showexp', 'expwarn', 'modelnote', 'diam', 'depth', 'run', 'auto']);
+  adopt(modelSec, ['model', 'showexp', 'expwarn', 'modelnote', 'diam', 'depth', 'runrow', 'auto']);
   const displaySec = section('Display', true);
   adopt(displaySec, ['segalpha', 'fit', 'regen']);
   const chanSec = section(
@@ -208,14 +213,35 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     h(
       'p',
       { className: 'note' },
-      'Tracing is in ',
+      'Browsing samples is in ',
+      h('a', { href: '#', onclick: (e: Event) => (e.preventDefault(), showData()) }, 'Explore'),
+      ', tracing in ',
       h('a', { href: '#', onclick: (e: Event) => (e.preventDefault(), setMode('annotate')) }, 'Annotate'),
-      ', Python on the view in ',
-      h('a', { href: '#', onclick: (e: Event) => (e.preventDefault(), setMode('workbench')) }, 'Workbench'),
       '.',
     ),
   );
-  panel('explore', 'left', dataSec, chanSec, modelSec, displaySec, aboutSec);
+  panel('workbench', 'left', h('h3', {}, 'All controls'), dataSec, chanSec, modelSec, displaySec, aboutSec);
+
+  // ------------------------------------------------------------ Explore: the DANDI 000108 browser (#150)
+  let notice: HTMLElement | null = null;
+  const explore = buildExplore({
+    shell,
+    catalogUrl: new URL('catalog.json', o.css).href,
+    setLayersVisible: (names, on) => {
+      const v = viewer();
+      if (v) setLayersVisible(v, names, on);
+    },
+    layers: () => core()?.layers() ?? [],
+    currentChannels: () => shell.current?.channels ?? [],
+    onState: () => render(),
+    goMode: (m) => setMode(m),
+    log: (msg, kind = 'info') => {
+      notice?.remove();
+      notice = h('span', { className: 'hw-notice', role: kind === 'error' ? 'alert' : 'status' }, msg);
+      status.append(notice);
+    },
+  });
+  app.append(explore.browse, explore.view);
 
   // ------------------------------------------------------------ Annotate
   const toolButtons = new Map<string, HTMLButtonElement>();
@@ -337,9 +363,23 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     linkBoxes.set(k, c);
     links.append(h('label', { className: 'check' }, c, LINK_LABEL[k]));
   }
+  // what Compare is for (#151): a one-line explanation, presets that fill both sides, and an empty state
+  const presetRow = h('div', { className: 'hw-presets', id: 'hw-presets', role: 'group', 'aria-label': 'Presets' });
+  const emptyState = h(
+    'div',
+    { id: 'hw-cmp-empty', hidden: true, role: 'status' },
+    h('b', {}, COMPARE_EMPTY),
+    ' ',
+    h('button', { type: 'button', onclick: () => setMode('annotate') }, 'Annotate'),
+    h('button', { type: 'button', onclick: () => setMode('workbench') }, 'Run a model (Workbench)'),
+    h('button', { type: 'button', onclick: () => showData() }, 'Open a sample with several stains (Explore)'),
+  );
   panel(
     'compare',
     'above',
+    h('p', { id: 'hw-cmp-explain' }, COMPARE_EXPLAINER),
+    h('div', { className: 'hw-presets-wrap' }, h('span', { className: 'note' }, 'Presets'), presetRow),
+    emptyState,
     h('div', { className: 'hw-group' }, h('b', {}, 'A'), pickA),
     h('div', { className: 'hw-group' }, h('b', {}, 'B'), pickB),
     h(
@@ -537,10 +577,19 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     }
     return compareLayout([...p.a, ...parked], p.b, session.compare.link, camera());
   };
+  /** leaving Compare: show the parked layers this page hid, and hide again the ones a preset showed (as they were) */
   function unparkAll() {
     const v = viewer();
-    if (v) setLayersVisible(v, [...parkedHidden], true);
+    if (v) {
+      setLayersVisible(
+        v,
+        [...parkedHidden].filter((n) => !presetShown.has(n)),
+        true,
+      );
+      setLayersVisible(v, [...presetShown], false);
+    }
     parkedHidden.clear();
+    presetShown.clear();
     parked = [];
   }
 
@@ -563,12 +612,16 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     render();
     if (to === 'annotate') enterAnnotate();
     if (to === 'review') enterReview();
-    if (to === 'compare') renderPickers();
+    if (to === 'compare') {
+      renderPickers();
+      renderPresets(true);
+    }
     if (to === 'workbench') renderWbLayers();
   }
 
   function render() {
     document.body.dataset.hwMode = session.mode;
+    explore.setActive(session.mode === 'explore'); // its catalog and thumbnails load only while its list is on screen
     if (regions) regions.open = session.mode === 'annotate'; // the shell refreshes the regions list only while it is open
     for (const [m, b] of modeButtons) b.setAttribute('aria-pressed', String(m === session.mode));
     planeSel.value =
@@ -577,8 +630,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
 
   function showData() {
     if (session.mode !== 'explore') setMode('explore');
-    dataSec.open = true;
-    byId('stain')?.focus();
+    explore.show('browse');
+    byId('hw-ex-sub')?.focus();
   }
 
   // ------------------------------------------------------------ Annotate actions
@@ -748,6 +801,49 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   };
 
   // ------------------------------------------------------------ Compare actions
+  let presets: Preset[] = [];
+  let presetKey = '';
+  let presetOn = '';
+  /** layers a preset made visible (a channel that opened hidden): hidden again on leaving Compare */
+  const presetShown = new Set<string>();
+  function renderPresets(force = false) {
+    const c = core();
+    const layers = c ? c.layers() : [];
+    presets = comparePresets(layers, shell.current?.channels ?? []);
+    const key = JSON.stringify([presets.map((p) => [p.id, p.label, p.enabled, p.hint]), presetOn]);
+    if (key === presetKey && !force) return;
+    presetKey = key;
+    presetRow.replaceChildren(
+      ...presets.map((p) =>
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'hw-preset',
+            dataset: { preset: p.id },
+            disabled: !p.enabled,
+            title: p.hint,
+            'aria-pressed': String(p.id === presetOn),
+            onclick: () => applyPreset(p.id),
+          },
+          p.label,
+          p.id === 'two-annotators' ? h('span', { className: 'hw-needs' }, ' (needs #25)') : null,
+        ),
+      ),
+    );
+    emptyState.hidden = presets.some((p) => p.enabled);
+  }
+  /** one click fills both sides: the preset's layers, shown, in A and B */
+  function applyPreset(id: string) {
+    const p = presets.find((x) => x.id === id);
+    const v = viewer();
+    if (!p || !p.enabled || !v) return;
+    for (const n of setLayersVisible(v, p.show, true)) presetShown.add(n);
+    presetOn = p.id;
+    session.compare = { ...session.compare, a: [...p.a], b: [...p.b] };
+    relayoutCompare();
+    renderPresets(true);
+  }
   let pickerKey = '';
   function renderPickers(force = false) {
     const c = core();
@@ -777,6 +873,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     renderPickers(true);
   }
   function toggleGroupLayer(side: 'a' | 'b', name: string, on: boolean) {
+    presetOn = '';
     const cur = session.compare[side].filter((n) => n !== name);
     session.compare = { ...session.compare, [side]: on ? [...cur, name] : cur };
     relayoutCompare();
@@ -806,8 +903,10 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const names = new Set(c.layers().map((l) => l.name));
     const lost = (now: string[], want: string[]) => !now.length && want.some((n) => names.has(n));
     if (lost(p.a, session.compare.a) || lost(p.b, session.compare.b)) setLayout(v, compareNow());
-    else if (JSON.stringify(p) !== JSON.stringify({ a: session.compare.a, b: session.compare.b }))
+    else if (JSON.stringify(p) !== JSON.stringify({ a: session.compare.a, b: session.compare.b })) {
       session.compare = { ...session.compare, ...p };
+      presetOn = ''; // the person edited a group in Neuroglancer: no longer the preset
+    }
     renderPickers();
   }
 
@@ -1025,6 +1124,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       byId<HTMLIFrameElement>('ng')?.contentWindow?.addEventListener('keydown', onKey, true);
       blindHidden = [];
       parkedHidden.clear(); // the old frame's layers
+      presetShown.clear();
       parked = [];
       applyViewer(planSwitch(session, session.mode, undefined, session.mode === 'compare' ? compareNow() : 'xy'));
       if (session.mode === 'annotate') enterAnnotate();
@@ -1042,11 +1142,17 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       syncTool();
       if (tick % 4 === 0) renderRef();
     }
-    if (session.mode === 'compare' && tick % 2 === 0) watchCompare();
+    if (session.mode === 'compare' && tick % 2 === 0) {
+      watchCompare();
+      renderPresets();
+    }
+    if (session.mode === 'explore' && tick % 2 === 0) explore.tick();
     if (session.mode === 'workbench' && !layTab.hidden && tick % 5 === 0) renderWbLayers();
     tick++;
   }, 400);
 
+  // a link to a view (or ?sample=) opens on that view; otherwise Explore starts on the list (and only then loads its catalog)
+  explore.show(/(^|[#&])s=/.test(location.hash) || /[?&](sample|id)=/.test(o.search) ? 'view' : 'browse');
   render();
   if (decoded.notice) status.append(h('span', { className: 'hw-notice', role: 'alert' }, decoded.notice));
   const api: ModesApi = {
