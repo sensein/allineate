@@ -165,7 +165,10 @@ await step('a preview link opened directly reloads once into the preview worker 
     else if (r.status() >= 400 && !/favicon|\.map$/.test(u)) errs.push(`http ${r.status()}: ${u.slice(0, 100)}`);
   });
   await p2.goto(PROD); await p2.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready; }, null, { timeout: 150000 });
-  await p2.waitForTimeout(3000); slab.length = 0; errs.length = 0;   // only the link's own loads count, not the production warm-up that registers the worker
+  // only the link's own loads count, not the production warm-up that registers the worker: that page is left first (its
+  // Neuroglancer frame may still be streaming its slab, and a response landing after the count was cleared read as the
+  // link asking production for a volume, "200 prod"), and the count is cleared once it is gone
+  await p2.waitForTimeout(3000); await p2.goto('about:blank'); slab.length = 0; errs.length = 0;
   const direct = new URL(ngLink); direct.searchParams.delete('embedded'); await p2.goto(direct.href);   // as a shared link opens it
   // the one-time reload can land at any point here, destroying the page's context mid-evaluate: poll until the page has
   // settled under the preview worker, retrying an evaluate the reload interrupted
