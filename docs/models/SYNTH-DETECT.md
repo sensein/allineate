@@ -10,6 +10,11 @@ synthetic held-out volumes (accuracy, known truth) and on the #155 benchmark (co
 `src/hwseg/synth/`; configs and priors: `train/synth/`; tests: `tests/test_synth.py`; model card:
 [cards/synth_detect.md](cards/synth_detect.md).
 
+**Correction (round 4, issue #225): YO and NN are cell / nuclear stains; LEC (lectin) is a vessel stain.** The
+rounds below trained on, and reported per-stain numbers for, synthetic "LEC nuclei" (bright puncta). Those LEC rows
+are withdrawn: they are not a nucleus result. The detectors are claimed for YO and NN only, and LEC is a negative
+check (false detections on vessels); see [Round 4](#round-4-widened-geometry-nuclear-stains-only-issue-225).
+
 ## Design
 
 ### Generator (`hwseg.synth.generator`)
@@ -77,7 +82,7 @@ dim and touching nuclei, so densities are lower bounds (literature: about 30-60 
 cells of all kinds per mm^3 of human cortex). The generator uses them as centers of wide ranges, raises the density
 range (x 0.5-3) for the undercount and keeps NN diameters at 8 um or more (NeuN somata are larger than the rule
 finds). LEC (lectin) labels vessels and some cells; its "instances" are bright puncta, and the generator gives LEC
-bright vessels plus dim puncta. The z / x extent ratio of the rule's instances is about 1.0, so the axial PSF range
+bright vessels plus dim puncta (round 4: LEC is a vessel stain and no longer a nucleus training stain). The z / x extent ratio of the rule's instances is about 1.0, so the axial PSF range
 is a literature default (light-sheet axial FWHM of a few um at 4x), not a measurement.
 
 ### Detectors
@@ -146,7 +151,8 @@ these are not separately significant. Voxel foreground on `vol3d` (prevalence 0.
 By stain (micro F1 at 0.5 from pooled counts; 14 volumes per stain, under the 30-volume rule, so indicative only),
 `vol3d`, `det3d`: YO 0.78 (4332 hits of 6176 visible nuclei), LEC 0.67 (636 of 1140), NN 0.43 (264 of 782); `vol3d`,
 `det2d` per plane: YO 0.63, LEC 0.60, NN 0.21; `plane2d`, `det2d`: YO 0.60, LEC 0.65, NN 0.40. NN, the stain with the
-lowest contrast prior, is the weakest; the pooled numbers are dominated by YO.
+lowest contrast prior, is the weakest; the pooled numbers are dominated by YO. (The LEC numbers are withdrawn: LEC
+is a vessel stain; round 4 re-scores YO and NN only.)
 
 The reading of round 1 still holds for the Python pipeline: `det3d` for 3-D data with or without gaps; `det2d` for a
 single plane and, linked with `hwseg.synth.link`, for compact sparse stacks with a plane spacing of 4 voxels or more;
@@ -360,7 +366,8 @@ on geometry outside the training ranges; against the registered v2 (0.57), v3a i
 v3b: `vol3d` `det3d` YO 0.77 / 0.78 / 0.77, LEC 0.60 / 0.60 / 0.63, NN 0.37 / 0.36 / 0.36; `vol3d` `det2d` YO
 0.62 / 0.63 / 0.63, LEC 0.60 / 0.54 / 0.57, NN 0.20 / 0.20 / 0.25; `plane2d` `det2d` YO 0.57 / 0.60 / 0.60, LEC
 0.63 / 0.65 / 0.61, NN 0.44 / 0.43 / 0.45. Geometry held out, `vol3d` `det3d`: YO 0.56 / 0.35 / 0.31, LEC
-0.58 / 0.51 / 0.48, NN 0.60 / 0.50 / 0.48 (YO, the densest prior, loses most).
+0.58 / 0.51 / 0.48, NN 0.60 / 0.50 / 0.48 (YO, the densest prior, loses most). LEC rows are withdrawn (vessel
+stain; see the correction at the top).
 
 **CellSeg3D mesoSPIM** (zero-shot; centroid precision / recall / F1, F1 at IoU 0.5, AP at IoU 0.5, predicted / 2632
 true):

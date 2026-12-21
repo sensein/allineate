@@ -51,7 +51,8 @@ RULE_K = 3.0
 RULE_MIN_UM3 = 300.0
 SHAPE_XY = 128
 GEN_SIDE = 96                         # synthspline cube side (voxels); finer grids are interpolated (partial volume)
-SEEDS = {"val": 30_000_000, "test": 31_000_000, "heldout": 32_000_000}
+SEEDS = {"train": 29_000_000, "val": 30_000_000, "test": 31_000_000, "heldout": 32_000_000}
+GEN_DEVICE = "cpu"                     # synthspline draws from torch's global RNG, whose streams differ by device
 
 
 # --------------------------------------------------------------------------------------------- skeleton statistics
@@ -212,7 +213,7 @@ def synth_volume(seed, domain="lec", priors=None):
                              radius_ratio=Dirac(float(rng.uniform(*dom.radius_ratio))),
                              tortuosity=Dirac(float(rng.uniform(*dom.tortuosity))),
                              nb_children=Dirac(float(rng.uniform(*dom.nb_children))),
-                             device="cuda" if torch.cuda.is_available() else "cpu")
+                             device=GEN_DEVICE)
     import contextlib
     import io
     with contextlib.redirect_stdout(io.StringIO()):
@@ -256,6 +257,43 @@ def synth_volume(seed, domain="lec", priors=None):
     return dict(image=img, truth=truth, sp=sp.astype(np.float32), meta=meta)
 
 
+def cached_volume(seed, domain="lec", cache=None):
+    """``synth_volume`` through an npz cache (``cache``: a directory; None: no cache)."""
+    if not cache:
+        return synth_volume(seed, domain)
+    path = os.path.join(cache, domain, f"{int(seed)}.npz")
+    if os.path.exists(path):
+        z = np.load(path, allow_pickle=False)
+        return dict(image=z["image"], truth=z["truth"], sp=z["sp"], meta=json.loads(str(z["meta"])))
+    s = synth_volume(seed, domain)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + f".{os.getpid()}.tmp.npz"
+    np.savez_compressed(tmp, image=s["image"], truth=s["truth"], sp=s["sp"], meta=json.dumps(s["meta"]))
+    os.replace(tmp, path)
+    return s
+
+
+def _bank_job(args):
+    import torch
+    torch.set_num_threads(2)
+    seed, domain, cache = args
+    cached_volume(seed, domain, cache)
+    return seed
+
+
+def make_bank(cache, which="train", start=0, n=100, workers=8, log=print):
+    """Pre-generate synthetic LEC volumes (seeds ``SEEDS[which] + start ...``) into ``cache`` (restart-safe)."""
+    from concurrent.futures import ProcessPoolExecutor
+    dom = "heldout" if which == "heldout" else "lec"
+    seeds = [SEEDS[which] + k for k in range(start, start + n)
+             if not os.path.exists(os.path.join(cache, dom, f"{SEEDS[which] + k}.npz"))]
+    t0 = time.time()
+    with ProcessPoolExecutor(workers) as ex:
+        for i, _ in enumerate(ex.map(_bank_job, [(s, dom, cache) for s in seeds])):
+            if (i + 1) % 10 == 0:
+                log(f"bank {which}: {i + 1}/{len(seeds)} ({time.time() - t0:.0f} s)")
+
+
 # --------------------------------------------------------------------------------------------- VesSynth
 
 
@@ -280,9 +318,9 @@ class VesSynth:
         self.device = device
         self.n_params = int(sum(p.numel() for p in self.net.parameters()))
 
-    def predict(self, v, sp, valid=None):
-        import cornucopia as cc
-        import torch
+    @staticmethod
+    def prepare(v, sp, valid=None, truth=None):
+        """(padded isotropic input, isotropic shape, padded truth or None) as ``predict`` feeds the network."""
         from scipy.ndimage import zoom
         sp = np.asarray(sp, float)
         valid = (v > 0) if valid is None else valid
@@ -291,11 +329,23 @@ class VesSynth:
         xi = zoom(x, f, order=1)
         pad = [(0, (-n) % 16 + (16 if n < 32 else 0)) for n in xi.shape]
         xp = np.pad(xi, pad, mode="reflect")
+        tp = None
+        if truth is not None:
+            ti = zoom(truth.astype(np.float32), f, order=1)[:xi.shape[0], :xi.shape[1], :xi.shape[2]]
+            tp = np.pad(ti, [(0, a - b) for a, b in zip(xp.shape, ti.shape)], mode="reflect") > 0.5
+        return xp, xi.shape, tp
+
+    def predict(self, v, sp, valid=None):
+        import cornucopia as cc
+        import torch
+        from scipy.ndimage import zoom
+        valid = (v > 0) if valid is None else valid
+        xp, shp, _ = self.prepare(v, sp, valid)
         with torch.no_grad():
             t = torch.from_numpy(xp)[None, None].to(self.device)
             t = cc.QuantileTransform()(t[0])[None]
             p = self.net(t)[0, 0].float().cpu().numpy()
-        p = p[:xi.shape[0], :xi.shape[1], :xi.shape[2]]
+        p = p[:shp[0], :shp[1], :shp[2]]
         out = zoom(p, [a / b for a, b in zip(v.shape, p.shape)], order=1)
         return np.where(valid, out[:v.shape[0], :v.shape[1], :v.shape[2]], 0).astype(np.float32)
 
@@ -377,19 +427,98 @@ def measure(out_dir, max_views=0, model=None, synth_n=60, log=print):
 # --------------------------------------------------------------------------------------------- evaluation
 
 
-def synth_eval(model, which="test", n=60, thresholds=(0.3, 0.5), log=print):
-    """Accuracy on synthetic LEC volumes with known truth: ``val`` / ``test`` (the ``lec`` ranges) or ``heldout``."""
+def synth_eval(models, which="test", n=60, thresholds=(0.3, 0.5), cache=None, log=print):
+    """Accuracy on synthetic LEC volumes with known truth: ``val`` / ``test`` (the ``lec`` ranges) or ``heldout``.
+    ``models``: {name: model} (one model: a bare model). Returns {name: {threshold: summary}}."""
+    single = not isinstance(models, dict)
+    models = {"model": models} if single else models
     dom = "heldout" if which == "heldout" else "lec"
-    ms = {t: [] for t in thresholds}
+    ms = {(m, t): [] for m in models for t in thresholds}
     t0 = time.time()
     for k in range(n):
-        s = synth_volume(SEEDS[which] + k, dom)
-        p = model.predict(s["image"], s["sp"])
-        for t in thresholds:
-            ms[t].append(vessel_metrics(p, s["truth"], thr=t))
+        s = cached_volume(SEEDS[which] + k, dom, cache)
+        for name, model in models.items():
+            p = model.predict(s["image"], s["sp"])
+            for t in thresholds:
+                ms[(name, t)].append(vessel_metrics(p, s["truth"], thr=t))
         if (k + 1) % 10 == 0:
             log(f"{which}: {k + 1}/{n} ({time.time() - t0:.0f} s)")
-    return {str(t): summarize_metrics(m) for t, m in ms.items()}
+    out = {name: {str(t): summarize_metrics(ms[(name, t)]) for t in thresholds} for name in models}
+    return out["model"] if single else out
+
+
+# --------------------------------------------------------------------------------------------- fine-tuning
+
+
+def finetune(init_weights, backbone_json, cache, out_dir, steps=4000, n_train=1200, n_val=30, lr=1e-4, accum=4,
+             display="default", val_every=500, log=print):
+    """Fine-tune VesSynth on cached synthspline volumes with lectin appearance (``make_bank``), with the display
+    augmentation of ``hwseg.train.augment`` (on by default) and flips. Loss: soft Dice + BCE on the isotropic,
+    padded grid ``predict`` uses. Restart-safe: ``last.pt`` every ``val_every`` steps; ``best.pt`` is the step with the
+    highest validation clDice at 0.5 (``val`` seeds only)."""
+    import cornucopia as cc
+    import torch
+
+    from ..train import augment as AU
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    m = VesSynth(init_weights, backbone_json, device)
+    net = m.net
+    net.train()
+    opt = torch.optim.Adam(net.parameters(), lr=lr)
+    os.makedirs(out_dir, exist_ok=True)
+    last, best_p, hist_p = (os.path.join(out_dir, k) for k in ("last.pt", "best.pt", "history.json"))
+    step, best, history = 0, -1.0, []
+    if os.path.exists(last):
+        ck = torch.load(last, map_location="cpu", weights_only=False)
+        net.load_state_dict(ck["model_state_dict"])
+        opt.load_state_dict(ck["opt"])
+        step, best, history = ck["step"], ck["best"], ck["history"]
+        log(f"resumed at step {step}")
+    rng = np.random.default_rng(np.random.SeedSequence([225, step]))
+    specs = AU.display_specs(display) if display != "none" else []
+    files = [os.path.join(cache, "lec", f"{SEEDS['train'] + k}.npz") for k in range(n_train)]
+    files = [f for f in files if os.path.exists(f)]
+    log(f"{len(files)} training volumes; display set {display!r}")
+    while step < steps:
+        opt.zero_grad()
+        tot = 0.0
+        for _ in range(accum):
+            z = np.load(files[int(rng.integers(len(files)))])
+            img, tr, sp = z["image"], z["truth"], z["sp"]
+            valid = img > 0
+            img, _ = AU.apply(img, rng, sp, specs, valid=valid, meta=dict(stain="LEC", voxel_um=float(sp[2])))
+            for ax in (1, 2):
+                if rng.random() < 0.5:
+                    img, tr = np.flip(img, ax), np.flip(tr, ax)
+            xp, _, tp = VesSynth.prepare(np.ascontiguousarray(img), sp, None, np.ascontiguousarray(tr))
+            x = cc.QuantileTransform()(torch.from_numpy(xp)[None].to(device))[None]
+            y = torch.from_numpy(tp.astype(np.float32))[None, None].to(device)
+            p = net(x).clamp(1e-6, 1 - 1e-6)
+            dice = 1 - (2 * (p * y).sum() + 1) / (p.sum() + y.sum() + 1)
+            loss = (dice + torch.nn.functional.binary_cross_entropy(p, y)) / accum
+            loss.backward()
+            tot += float(loss)
+        opt.step()
+        step += 1
+        if step % 50 == 0:
+            log(f"step {step}: loss {tot:.4f}")
+        if step % val_every == 0 or step == steps:
+            net.eval()
+            v = synth_eval(m, "val", n_val, thresholds=(0.5,), cache=cache, log=lambda *_: None)["0.5"]
+            net.train()
+            history.append(dict(step=step, cldice=v["cldice"], dice=v["dice"], skeleton_recall=v["skeleton_recall"]))
+            log(f"val step {step}: clDice {v['cldice']:.3f} Dice {v['dice']:.3f} skel recall {v['skeleton_recall']:.3f}")
+            if v["cldice"] > best:
+                best = v["cldice"]
+                torch.save({"model_state_dict": net.state_dict(), "step": step}, best_p + ".tmp")
+                os.replace(best_p + ".tmp", best_p)
+            torch.save({"model_state_dict": net.state_dict(), "opt": opt.state_dict(), "step": step, "best": best,
+                        "history": history}, last + ".tmp")
+            os.replace(last + ".tmp", last)
+            with open(hist_p, "w") as f:
+                json.dump(dict(history=history, best_cldice=best, display=display, init=os.path.basename(init_weights),
+                               n_train=len(files), steps=steps, lr=lr, accum=accum), f, indent=1)
+    return history
 
 
 def real_eval(model, thr=0.5, max_views=0, log=print):
@@ -429,7 +558,7 @@ def real_eval(model, thr=0.5, max_views=0, log=print):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m hwseg.synth.vessels", description=__doc__.split("\n\n")[0])
-    ap.add_argument("step", choices=["measure", "synth-eval", "real-eval"])
+    ap.add_argument("step", choices=["measure", "synth-eval", "real-eval", "bank", "finetune"])
     ap.add_argument("--out", required=True)
     ap.add_argument("--weights")
     ap.add_argument("--json")
@@ -437,18 +566,40 @@ def main(argv=None):
     ap.add_argument("--n", type=int, default=60)
     ap.add_argument("--max-views", type=int, default=0)
     ap.add_argument("--name", default="model")
+    ap.add_argument("--model", action="append", default=[], help="NAME=WEIGHTS,JSON (several: one pass over the volumes)")
+    ap.add_argument("--cache", default="", help="npz cache of synthetic volumes")
+    ap.add_argument("--start", type=int, default=0)
+    ap.add_argument("--workers", type=int, default=8)
+    ap.add_argument("--steps", type=int, default=4000)
+    ap.add_argument("--n-train", type=int, default=1200)
+    ap.add_argument("--display", default="default")
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
-    model = None
-    if a.weights:
-        import torch
-        model = VesSynth(a.weights, a.json, "cuda" if torch.cuda.is_available() else "cpu")
+    if a.step == "bank":
+        make_bank(a.cache, a.set, a.start, a.n, a.workers)
+        return
+    if a.step == "finetune":
+        finetune(a.weights, a.json, a.cache, a.out, a.steps, a.n_train, display=a.display)
+        return
+    import torch
+    dev = "cuda" if torch.cuda.is_available() else "cpu"
+    model = VesSynth(a.weights, a.json, dev) if a.weights else None
     if a.step == "measure":
         measure(a.out, a.max_views, model)
     elif a.step == "synth-eval":
-        rep = synth_eval(model, a.set, a.n)
-        with open(os.path.join(a.out, f"synth-{a.set}-{a.name}.json"), "w") as f:
-            json.dump(dict(rep, n_params=model.n_params, weights=os.path.basename(a.weights)), f, indent=1)
+        specs = [m.split("=", 1) for m in a.model] or [(a.name, f"{a.weights},{a.json}")]
+        for name, paths in specs:
+            path = os.path.join(a.out, f"synth-{a.set}-{name}.json")
+            if os.path.exists(path):                    # restart-safe
+                continue
+            w, j = paths.split(",")
+            mdl = VesSynth(w, j, dev)
+            rep = synth_eval(mdl, a.set, a.n, cache=a.cache or None)
+            with open(path + ".tmp", "w") as f:
+                json.dump(dict(rep, n_params=mdl.n_params, weights=os.path.basename(w)), f, indent=1)
+            os.replace(path + ".tmp", path)
+            del mdl
+            torch.cuda.empty_cache()
     else:
         rep = real_eval(model, max_views=a.max_views)
         with open(os.path.join(a.out, f"real-{a.name}.json"), "w") as f:
