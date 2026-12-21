@@ -21,6 +21,16 @@ const problems = [], checks = [];
 const watch = (p, tag) => { p.on('pageerror', (e) => problems.push(`${tag}pageerror: ${e.message.slice(0, 200)}`));
   p.on('response', (r) => { if (r.status() >= 400 && !/favicon|\.map$/.test(r.url())) problems.push(`${tag}http ${r.status()}: ${r.url().slice(0, 120)}`); }); };
 watch(page, '');
+// virtual-volume requests of the page in flight (Neuroglancer's chunk requests through the service worker)
+let inflight = 0;
+page.on('request', (r) => { if (/\/virtual\//.test(r.url())) inflight++; });
+for (const ev of ['requestfinished', 'requestfailed']) page.on(ev, (r) => { if (/\/virtual\//.test(r.url())) inflight--; });
+/** until no virtual-volume request has been in flight for `quiet` ms (at most `ms`) */
+const settled = async (quiet = 1000, ms = 30000) => {
+  const t1 = Date.now(); let since = Date.now();
+  while (Date.now() - t1 < ms) { if (inflight > 0) since = Date.now(); else if (Date.now() - since >= quiet) return true; await new Promise((r) => setTimeout(r, 100)); }
+  return false;
+};
 const check = (name, ok, detail = '') => { checks.push({ name, ok }); console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
 const done = async () => { check('no Content Security Policy violations', csp.ok(), csp.summary()); await page.screenshot({ path: path.join(OUT, 'trace.png') }).catch(() => {}); await browser.close(); srv.close();
   const bad = checks.filter((c) => !c.ok).length; console.log(`trace: ${checks.length - bad}/${checks.length} passed in ${((Date.now() - t0) / 1000).toFixed(0)} s`); process.exit(bad ? 1 : 0); };
@@ -216,7 +226,8 @@ check('export follows the label schema (hwseg.labels 1.x, source=human, tool=all
 check('the erase outline is exported as an explicit subtract', polys.filter((a) => a.properties.mode === 'subtract').length === 1 && polys.filter((a) => a.properties.mode === 'add').length === 4);
 // 7b. "Load labels" refuses unsafe label files with a clear message, and the page stays responsive (security review F12, #77): a
 // file over the size cap is refused before it is read, a chunk shape over the limit before Python sees the file, and a chunk that
-// decompresses past its size (a zlib bomb) by Python without expanding it. The traced labels stay; a valid file still loads.
+// decompresses past its size (a zlib bomb) by Python without expanding it. The traced labels stay; a valid file still loads (once
+// they are cleared).
 {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'labels-')), big = path.join(tmp, 'oversized-labels.json');
   fs.writeFileSync(big, ''); fs.truncateSync(big, 65 << 20);                                       // sparse: nothing to read
@@ -245,10 +256,14 @@ check('the erase outline is exported as an explicit subtract', polys.filter((a) 
       `${(dt / 1000).toFixed(1)} s; ${st}`);
   }
   fs.rmSync(tmp, { recursive: true, force: true });
+  // the valid file is this session's export, whose outlines are still in the view: the loader refuses shapes it already has (#22),
+  // so clear first, as its message says (once the view's chunks are served: a request after the clear is for a forgotten document, 404)
+  await settled(); await page.evaluate(() => window.__shell.hook().trace.clear());
   await page.setInputFiles('#trace-load', { name: 'valid-labels.json', mimeType: 'application/json', buffer: Buffer.from(text) });
   await until(page, () => /loaded \d+ label blocks/.test(window.__shell.hook().trace.status), null, 60000);
   const st = (await T()).status;
   check('"Load labels" still loads a valid file, and shows who made it as the file\'s own claim', /loaded \d+ label blocks and 5 outlines .*the file says it was made by .+ \(not verified\)/.test(st), st);
+  await settled();   // the loaded labels' chunks are served before the clear below, which forgets their document (a later request: 404)
 }
 await page.evaluate(() => window.__shell.hook().trace.clear());
 s = await T(); check('clear removes the painted labels and layers', !Object.keys(s.counts).length && await frame.evaluate(() => !window.viewer.state.toJSON().layers.some((l) => /^trace: /.test(l.name))));
@@ -275,7 +290,7 @@ s = await T(); check('clear removes the painted labels and layers', !Object.keys
   const { status: st, counts: cnt } = await T();
   check('a large label file within the page\'s caps loads, and the page stays responsive', ok && new RegExp(`loaded ${nChunks} label blocks and 0 outlines`).test(st) && !!alive && cnt && cnt['5'] === voxels,
     `${nChunks} chunks, ${voxels} voxels, ${(3 * voxels / 2 ** 20).toFixed(0)} MiB decoded from ${(buf.length / 1024).toFixed(0)} KB in ${(dt / 1000).toFixed(1)} s; ${st}`);
-  await page.evaluate(() => window.__shell.hook().trace.clear());
+  await settled(); await page.evaluate(() => window.__shell.hook().trace.clear());   // as above: its chunks served first
 }
 const lr = await page.evaluate((t) => window.__shell.hook().trace.loadJson(t), text);
 s = await T(); sv = await fetchBox(frame, allBox(fullBox));
