@@ -35,6 +35,7 @@ NORM_DEFAULTS = dict(local_um=1500.0, bias_order=1, bias_classes=2, edge_max_um=
                      detect_tiles=True, correct_bias=True, correct_edge=True)
 EVOLVE_DEFAULTS = dict(band_um=300.0, band_min_vox=1.5, mu_tissue=0.2, mu_wm=0.3, iters_tissue=60, iters_wm=300,
                        init_depth_um=1500.0, min_effect=0.5)
+# YO, NN: cell / nuclear stains; LEC: vasculature (kept on the premise of fewer vessels in white matter, unvalidated)
 WM_DIMMER_STAINS = ("YO", "NN", "LEC")
 WM_BRIGHTER_STAINS = ("MBP", "SMI312", "SMI")
 

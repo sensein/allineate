@@ -453,6 +453,55 @@ def cmd_pipeline_report(a):
             f.write(out + "\n")
 
 
+# --------------------------------------------------------------------------------- issue #209: zoom-aware labels
+
+def cmd_zoom_phantom(a):
+    from . import zoomlabels_eval as E
+    os.makedirs(a.out, exist_ok=True)
+    sets = E.phantom_sets()
+    if a.sets:
+        sets = {k: v for k, v in sets.items() if k in a.sets}
+    rec = E.phantom_eval(sets=sets, out=a.out)
+    with open(os.path.join(a.out, "zoom_phantom.json"), "w") as f:
+        json.dump(rec, f, indent=1, default=E._json)
+    if not a.no_figure:
+        cases = [E.phantom_case(s, fam)[1] for fam, s in (("crown", 100), ("crown", 101), ("fundus", 200),
+                                                          ("fundus", 201))]
+        print(E.phantom_figure(cases, os.path.join(a.out, "zoom-phantom.png")))
+    print(E.report_phantom(rec))
+
+
+def cmd_zoom_views(a):
+    from . import contrast as C
+    from . import zoomlabels_eval as E
+    man = C.read_manifest(a.manifest)
+    with open(a.assets) as f:
+        assets = json.load(f)
+    todo = [tuple(x.split(":")) if ":" in x else (x, None) for x in a.views] if a.views else E.select_stacks(man)
+    todo = todo[a.index::a.of]
+    for vid, st in todo:
+        try:
+            E.run_group(vid, man, a.bank, assets, a.out, stain=st if st and st != man[vid]["stain"] else None)
+        except Exception as e:  # noqa: BLE001                 # record and go on: one stack must not stop the rest
+            import traceback
+            traceback.print_exc()
+            print(f"{vid} {st}: failed: {type(e).__name__}: {e}", flush=True)
+
+
+def cmd_zoom_myelin(a):
+    from . import zoomlabels_eval as E
+    E.myelin_eval(a.assets, a.out)
+
+
+def cmd_zoom_report(a):
+    from . import zoomlabels_eval as E
+    out = E.report(a.phantom, a.myelin, a.views)
+    print(out)
+    if a.out:
+        with open(a.out, "w") as f:
+            f.write(out + "\n")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m hwseg.levelsets", description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -533,6 +582,30 @@ def main(argv=None):
     p.add_argument("--crosscheck")
     p.add_argument("--out")
     p.set_defaults(fn=cmd_pipeline_report)
+    p = sub.add_parser("zoom-phantom", help="issue #209: zoom-aware labels on the density phantoms (accuracy)")
+    p.add_argument("--out", required=True)
+    p.add_argument("--no-figure", action="store_true")
+    p.add_argument("--sets", nargs="*", help="only these phantom sets (names from zoomlabels_eval.phantom_sets)")
+    p.set_defaults(fn=cmd_zoom_phantom)
+    p = sub.add_parser("zoom-views", help="issue #209: labels of bank zoom stacks (restart-safe per stack)")
+    p.add_argument("--manifest", required=True, help="bank manifest.csv.gz")
+    p.add_argument("--bank", required=True, help="bank directory (shards/)")
+    p.add_argument("--out", required=True)
+    p.add_argument("--views", nargs="*", help="level-5 view ids, optionally view:STAIN (default: select_stacks)")
+    p.add_argument("--index", type=int, default=0, help="this task's index (Slurm array)")
+    p.add_argument("--of", type=int, default=1, help="number of tasks")
+    p.add_argument("--assets", default=assets, help="the app's asset list (strips of each acquisition)")
+    p.set_defaults(fn=cmd_zoom_views)
+    p = sub.add_parser("zoom-myelin", help="issue #209: white matter vs same-sample MBP / SMI312")
+    p.add_argument("--out", required=True)
+    p.add_argument("--assets", default=assets, help="the app's asset list (strips of each acquisition)")
+    p.set_defaults(fn=cmd_zoom_myelin)
+    p = sub.add_parser("zoom-report", help="issue #209: Markdown tables")
+    p.add_argument("--phantom", help="zoom_phantom.json")
+    p.add_argument("--myelin", help="directory of myelin-*.json")
+    p.add_argument("--views", help="directory of the zoom-views records")
+    p.add_argument("--out")
+    p.set_defaults(fn=cmd_zoom_report)
     a = ap.parse_args(argv)
     a.fn(a)
 
