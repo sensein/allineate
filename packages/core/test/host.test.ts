@@ -109,6 +109,73 @@ describe('VolumeHost.serve', () => {
     stop();
     expect(container.removeEventListener).toHaveBeenCalled();
   });
+  it('a page with a token claims and serves only its own volume URLs, and listens only to its own worker (issue #73)', async () => {
+    const TA = 'a'.repeat(32),
+      TB = 'b'.repeat(32),
+      SW = 'https://h/allineate/sw.js';
+    const listeners: ((ev: WorkerMessage) => void)[] = [];
+    const container = {
+      addEventListener: (_t: 'message', cb: (ev: WorkerMessage) => void) => listeners.push(cb),
+      removeEventListener: vi.fn(),
+    };
+    const p = fill(9);
+    const h = new VolumeHost({ provider: () => p, claim: () => CLAIM.holds }, { token: TA, workerUrl: SW, visible: () => true });
+    const onNotice = vi.fn();
+    h.listen(container, onNotice);
+    const port = { postMessage: vi.fn() };
+    const send = (data: unknown, source: unknown = { scriptURL: SW }) => listeners[0]!({ data, ports: [port], source });
+    // another service worker of the origin (another site under the same host), or no sender at all: ignored
+    send({ kind: 'hw-claim', v: 1, which: 'seg', id: 'X', token: TA }, { scriptURL: 'https://h/other-site/sw.js' });
+    send({ kind: 'virtual', v: 1, which: 'seg', ids: 'X', path: 'info', token: TA }, null);
+    send({ kind: 'hw-volume-error', which: 'seg', id: 'X', status: 504, message: 'm', token: TA }, {});
+    await new Promise((r) => setTimeout(r, 10));
+    expect([
+      port.postMessage.mock.calls.length,
+      onNotice.mock.calls.length,
+      (p.info as ReturnType<typeof vi.fn>).mock.calls.length,
+    ]).toEqual([0, 0, 0]);
+    // our worker: this page's token is claimed and served; another page's is not
+    send({ kind: 'hw-claim', v: 1, which: 'seg', id: 'X', token: TA });
+    send({ kind: 'hw-claim', v: 1, which: 'seg', id: 'X', token: TB });
+    send({ kind: 'hw-claim', v: 1, which: 'seg', id: 'X' });
+    expect(port.postMessage.mock.calls.map((c) => [c[0].rank, c[0].mine])).toEqual([
+      [CLAIM.holds, true],
+      [CLAIM.none, false],
+      [CLAIM.none, false],
+    ]);
+    expect((await h.serve({ which: 'seg', id: 'X', path: 'info', token: TB })).status).toBe(421);
+    expect((await h.serve({ which: 'seg', id: 'X', path: 'info', token: null })).status).toBe(421);
+    expect((await h.serve({ which: 'seg', id: 'X', path: 'info', token: TA })).status).toBe(200);
+    send({ kind: 'hw-volume-error', which: 'seg', id: 'X', status: 504, message: 'm', token: TB });
+    send({ kind: 'hw-volume-error', which: 'seg', id: 'X', status: 504, message: 'm', token: TA });
+    expect(onNotice).toHaveBeenCalledTimes(1);
+    expect(onNotice).toHaveBeenCalledWith(expect.objectContaining({ token: TA }));
+  });
+  it('a page tells its token to its own worker only: hw-register when it starts, hw-who when the worker asks (issue #73)', async () => {
+    const TA = 'a'.repeat(32),
+      SW = 'https://h/allineate/sw.js';
+    const setup = (scriptURL: string) => {
+      const listeners: ((ev: WorkerMessage) => void)[] = [];
+      const active = { scriptURL, postMessage: vi.fn() };
+      const container = {
+        addEventListener: (_t: 'message', cb: (ev: WorkerMessage) => void) => listeners.push(cb),
+        removeEventListener: vi.fn(),
+        ready: Promise.resolve({ active }),
+      };
+      new VolumeHost({ provider: () => null, claim: () => CLAIM.none }, { token: TA, workerUrl: SW }).listen(container);
+      return { listeners, active };
+    };
+    const ours = setup(SW);
+    const other = setup('https://h/other-site/sw.js'); // another worker controls the page (it never should): told nothing
+    await new Promise((r) => setTimeout(r, 0));
+    expect(ours.active.postMessage.mock.calls).toEqual([[{ kind: 'hw-register', v: 1, token: TA }]]);
+    expect(other.active.postMessage).not.toHaveBeenCalled();
+    const port = { postMessage: vi.fn() };
+    ours.listeners[0]!({ data: { kind: 'hw-who', v: 1 }, ports: [port], source: { scriptURL: 'https://h/other-site/sw.js' } });
+    expect(port.postMessage).not.toHaveBeenCalled();
+    ours.listeners[0]!({ data: { kind: 'hw-who', v: 1 }, ports: [port], source: { scriptURL: SW } });
+    expect(port.postMessage.mock.calls).toEqual([[{ kind: 'hw-who-reply', v: 1, token: TA }]]);
+  });
   it('requests wait until the page has started (a shared link restores layers before the page exists), and claims do not', async () => {
     let started!: () => void;
     const ready = new Promise<void>((r) => (started = r));
@@ -382,5 +449,37 @@ describe('worker registration', () => {
         reload,
       }),
     ).toBe(false);
+  });
+  it('reloads once the worker it registered is active, not when container.ready settled for another worker (#73, #142)', async () => {
+    // a preview page first opened under the production worker: the volume host read container.ready at start (to send the
+    // page token), so it settled on the production registration; a reload before the preview's worker is active lands under
+    // the production worker again, and the one-time reload is spent
+    const reload = vi.fn();
+    const prod = { scriptURL: 'https://h/allineate/sw.js' };
+    const listeners: (() => void)[] = [];
+    const installing = { state: 'installing', addEventListener: (_t: 'statechange', f: () => void) => void listeners.push(f) };
+    const reg: { active: unknown; installing: typeof installing | null; waiting: null } = { active: null, installing, waiting: null };
+    const c = { register: vi.fn(async () => reg), ready: Promise.resolve({ active: prod }), controller: prod };
+    const done = registerVolumeWorker(c, 'https://h/allineate/pr-7/sw.js', { shouldReload: () => true, reload });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(reload).not.toHaveBeenCalled();
+    installing.state = 'activating';
+    for (const f of listeners) f();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(reload).not.toHaveBeenCalled();
+    installing.state = 'activated';
+    reg.active = installing;
+    for (const f of listeners) f();
+    expect(await done).toBe(true);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+  it('a worker that fails to install: no reload', async () => {
+    const reload = vi.fn();
+    const installing = { state: 'installing', addEventListener: (_t: 'statechange', f: () => void) => void setTimeout(f, 0) };
+    const c = { register: vi.fn(async () => ({ active: null, installing, waiting: null })), controller: null };
+    const done = registerVolumeWorker(c, '/sw.js', { shouldReload: () => true, reload });
+    installing.state = 'redundant';
+    expect(await done).toBe(false);
+    expect(reload).not.toHaveBeenCalled();
   });
 });

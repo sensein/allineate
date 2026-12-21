@@ -14,14 +14,19 @@ import { fractionalTransform } from './trace.js';
 import {
   createViewerCore, waitForViewer, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, sourceUrls as coreSourceUrls, sourceUrlsHave,
   segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, CACHE_POLICY, Lru,
+  PAGE_TOKEN, newPageToken, withPageToken, volumeIdOf, volumeSourceUrl, slabVolumeId,
 } from './core.js';
 import { PYODIDE, runtimeUrl, sri } from './vendor/runtime.js';
 import { crossOriginFramed } from './csp.js';
 
 const LAYER = 'allineate detections';
 const axisIdx = axisIndex;   // dimension order differs between the zarr state (t,z,y,x) and the virtual volume (x,y,z)
-const SITE = new URL('./', import.meta.url).href;   // site root: sw.js and the virtual volumes (virtual/slab, virtual/seg) live here
+const SITE = new URL('./', import.meta.url).href;   // site root: sw.js and the virtual volumes (virtual/<token>/slab, .../seg) live here
 const SW_RELOAD_KEY = 'hw-sw-reload:' + new URL(SITE).pathname;   // reloaded once for this site (registerVolumeWorker)
+// this page's token (issue #73): picked by ng-token.js before Neuroglancer started (it also pointed the link in the hash at it);
+// the URLs of every volume this page serves carry it, and the service worker routes them to this page only
+const TOKEN = PAGE_TOKEN.test(window.__hwPageToken || '') ? window.__hwPageToken : (window.__hwPageToken = newPageToken());
+const SW_URL = new URL('sw.js', import.meta.url).href;
 // status line: messages before the UI exists (a volume request can arrive first) are kept and shown once it does
 const early = []; let sayImpl = null;
 const say = (t) => { if (sayImpl) sayImpl(t); else early.push(t); };
@@ -55,7 +60,7 @@ const segStore = new SegmentationStore({
   render: (P, b, g) => (P.kind === 'trace' ? traceServe(P, b[0], b[1], b[2], b[3], b[4], b[5], g.vo) : null),
   displayed: () => (core ? core.layerSourceUrls() : []),                    // results of layers in the view are never dropped
   sessionLabels: (P) => (P.kind === 'trace' ? !!traceApi && traceApi.info().doc === P.doc : null),   // painted labels: claimed for the exact stamped URL only
-}, SITE);
+}, SITE, undefined, TOKEN);
 const putSeg = (P, blocks) => segStore.put(P, blocks);                         // register a freshly computed segmentation and return its layer source URL
 // voxel_offset in the info is round(off / f); the source transform adds the fractional rest, so the layer sits exactly on the image
 const segSource = (url, off, level, z) => { const t = fractionalTransform(off, 2 ** level, z.levels[level].sp); return t ? { url, transform: t } : url; };
@@ -79,26 +84,29 @@ const volumeHost = new VolumeHost({
     return claimRank(which, id, { holds: slabs.has(slabKey(slabArgs(id).ids, slabArgs(id).seams)), urls, canCompute: true });
   },
 }, { onError: (m) => say(m), visible: () => document.visibilityState === 'visible', focused: () => document.hasFocus(),
-  ready: hookStarted, readyTimeoutMs: HOOK_WAIT });
+  ready: hookStarted, readyTimeoutMs: HOOK_WAIT, token: TOKEN, workerUrl: SW_URL });   // only this page's volumes, only from our worker
 if ('serviceWorker' in navigator) {
-  // requests for volumes this page owns; a failure the worker saw elsewhere is shown here when this page displays that exact volume.
-  // A 403 elsewhere (a link's Python waiting for approval) asks for approval here too when this page shows that layer and may not run it either.
+  // requests for volumes this page owns (its token); a request that failed before it reached this page (it did not answer in time)
+  // is shown when this page displays that exact volume.
   volumeHost.listen(navigator.serviceWorker, (n) => {
     if (!core) return; const urls = core.layerSourceUrls();
     if (n.status === 403) { if (n.which === 'seg' && sourceUrlsHave(urls, n.which, n.id)) segStore.noteRefused(n.id); return; }
     if (sourceUrlsHave(urls, n.which, n.id, true)) say('virtual volume request failed: ' + String(n.message).slice(0, 300));
   });
   // a shared link opened directly: the first load is not controlled yet, so reload once (registerVolumeWorker)
-  registerVolumeWorker(navigator.serviceWorker, new URL('sw.js', import.meta.url).href, {
+  registerVolumeWorker(navigator.serviceWorker, SW_URL, {
     // the state in the hash may be URI-encoded (the shell and shared links encode it)
     // the flag is per site: production and a pull request preview (pr-<n>/) share the tab's sessionStorage (one origin)
-    shouldReload: () => /virtual(\/|%2F)(slab|seg)/i.test(location.href) && !sessionStorage.getItem(SW_RELOAD_KEY),
+    shouldReload: () => /virtual(\/|%2F)([0-9a-f]{32}(\/|%2F))?(slab|seg)/i.test(location.href) && !sessionStorage.getItem(SW_RELOAD_KEY),
     reload: () => { sessionStorage.setItem(SW_RELOAD_KEY, '1'); location.reload(); },
   });
 }
 const el = (t, css, html) => { const e = document.createElement(t); if (css) e.style.cssText = css; if (html) e.innerHTML = html; return e; };
 const viewer = await waitForViewer(window);
 core = createViewerCore(viewer);
+// volumes of the state that do not carry this page's token (ng-token.js did not run, or could not read the hash): point them here
+if (coreSourceUrls(core.layers()).some((u) => { const v = volumeIdOf(u); return v && v.token !== TOKEN; }))
+  core.setLayers((cur) => JSON.parse(withPageToken(JSON.stringify(cur), SITE, TOKEN)));
 
 // ---- small UI
 const box = el('div', 'position:fixed;left:8px;bottom:8px;z-index:9999;background:rgba(20,21,26,.92);color:#e8e8e4;font:12px/1.4 system-ui;padding:8px 10px;border:1px solid #444;border-radius:8px;max-width:340px');
@@ -533,8 +541,14 @@ window.__hwNg.runtime = runtime;                                                
 window.__hwNg.linkJobs = linkJobs;                                               // regenerations from the link by segmentation id (tests)
 window.__hwNg.core = core;                                                       // the viewer core (view state, FOV, layers) for the shell and tests
 window.__hwNg.viewState = () => core.state();
-window.__hwNg.volumes = { host: volumeHost, store: segStore,                     // virtual volumes this page serves
-  register: (which, id, provider) => { registered.set(`${which}:${id}`, provider); return new URL(`virtual/${which}/${id}`, SITE).href; },
+// Virtual volumes this page serves: their URLs carry its token. A layer added to the open view at runtime (a channel from the
+// sidebar, a test volume) takes its source URL from sourceUrl / slabUrl, the core's one builder with this page's token, so the
+// service worker routes it here (a URL without the token is refused); parse any volume URL with the core's volumeIdOf.
+const pageSourceUrl = (which, id) => volumeSourceUrl(which, id, SITE, TOKEN);
+window.__hwNg.volumes = { host: volumeHost, store: segStore, token: TOKEN,
+  sourceUrl: pageSourceUrl,                                                      // precomputed://<site>virtual/<token>/<kind>/<id>
+  slabUrl: (ids, seams = false) => pageSourceUrl('slab', slabVolumeId(ids, seams)),   // the stitched slab of these strips
+  register: (which, id, provider) => { registered.set(`${which}:${id}`, provider); return pageSourceUrl(which, id).replace(/^precomputed:\/\//, ''); },
   unregister: (which, id) => registered.delete(`${which}:${id}`) };
 window.__hwNg.setSegAlpha = setSegAlpha; window.__hwNg.getSegAlpha = () => segAlpha;
 window.__hwNg.setDepth = (n) => { $('hw-nz').value = String(n); };

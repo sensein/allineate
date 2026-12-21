@@ -11,119 +11,6 @@ function viewKey(state, ignoreLayer = () => false) {
 }
 var cloneState = (x) => JSON.parse(JSON.stringify(x));
 
-// packages/core/src/layers.ts
-var HW_PREFIX = "allineate ";
-var LEGACY_HW_PREFIX = "hwseg ";
-var isHwLayer = (name) => name.startsWith(HW_PREFIX) || name.startsWith(LEGACY_HW_PREFIX);
-var isImageLayer = (l) => l.type === "image";
-var isSegmentationLayer = (l) => l.type === "segmentation";
-function segLayer(name, source, alpha, extra = {}) {
-  return { type: "segmentation", name, source, selectedAlpha: alpha, notSelectedAlpha: 0, tab: "rendering", ...extra };
-}
-function layerSourceUrl(l) {
-  const s = Array.isArray(l.source) ? l.source[0] : l.source;
-  return typeof s === "string" ? s : s?.url;
-}
-function sourceUrls(layers) {
-  const out = [];
-  for (const l of layers)
-    for (const s of Array.isArray(l.source) ? l.source : l.source === void 0 ? [] : [l.source])
-      out.push(typeof s === "string" ? s : s.url);
-  return out;
-}
-function replaceLayers(layers, drop, add = []) {
-  const names = new Set(add.map((l) => l.name));
-  return [...layers.filter((l) => !drop(l) && !names.has(l.name)), ...add];
-}
-var upsertLayer = (layers, spec) => replaceLayers(layers, () => false, [spec]);
-function removeLayers(layers, which) {
-  const drop = typeof which === "string" ? (l) => l.name === which : which;
-  return layers.filter((l) => !drop(l));
-}
-function withExposure(layers, rec) {
-  if (!rec) return [...layers];
-  let done = false;
-  return layers.map((l) => {
-    if (done || !isImageLayer(l)) return l;
-    done = true;
-    if (!/uicontrol float lo/.test(String(l.shader ?? ""))) return l;
-    return {
-      ...l,
-      shaderControls: { ...l.shaderControls ?? {}, lo: +rec.lo.toFixed(2), hi: +rec.hi.toFixed(2), gamma: +rec.gamma.toFixed(2) }
-    };
-  });
-}
-function inViewerSpace(spec, dims) {
-  if (spec.type !== "annotation" || !dims || Array.isArray(spec.source)) return spec;
-  const s = spec.source;
-  const url = typeof s === "string" ? s : s?.url;
-  if (url !== "local://annotations" || typeof s === "object" && s.transform) return spec;
-  return { ...spec, source: { ...typeof s === "object" ? s : {}, url, transform: { outputDimensions: dims } } };
-}
-var SEG_ID = /(virtual\/seg\/[A-Za-z0-9_-]+)(\.[a-z0-9]+)?/;
-function restampSegSources(layers, stamp, only = null) {
-  let n = 0;
-  const out = layers.map((l) => {
-    if (l.type !== "segmentation") return l;
-    const u = layerSourceUrl(l);
-    if (!u || !/virtual\/seg\//.test(u) || only && !u.includes(only)) return l;
-    if (Array.isArray(l.source)) return l;
-    const nu = u.replace(SEG_ID, "$1." + stamp);
-    n++;
-    if (typeof l.source === "string") return { ...l, source: nu };
-    return { ...l, source: { ...l.source, url: nu } };
-  });
-  return { layers: out, n };
-}
-function imageSource(layers) {
-  const L = (layers ?? []).find((l) => l.type === "image");
-  if (!L) throw new Error("no image layer");
-  const txt = JSON.stringify(L.source);
-  const v = txt.match(/virtual\/slab\/([0-9a-f+-]+)(~s)?/);
-  if (v) return { ids: (v[1] ?? "").split("+"), virtual: true, seams: !!v[2] };
-  const ids = [...new Set([...txt.matchAll(/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f-]{36})/g)].map((m) => m[1] ?? ""))];
-  if (!ids.length) throw new Error("image layer is not a DANDI zarr source");
-  return { ids, virtual: false, seams: false };
-}
-
-// packages/core/src/fov.ts
-function fovFromState(state, panel) {
-  const d = state.dimensions ?? {};
-  const keys = Object.keys(d);
-  const s = state.crossSectionScale;
-  const pos = state.position;
-  const { x: ix, y: iy } = axisIndex(d);
-  const dispOk = Array.isArray(state.displayDimensions) ? state.displayDimensions.slice(0, 2).join() === "x,y" : true;
-  if (!pos || !(typeof s === "number" && s > 0) || ix < 0 || iy < 0 || !dispOk || keys.length !== pos.length) return null;
-  const dx = d.x?.[0];
-  const dy = d.y?.[0];
-  if (!dx || !dy) return null;
-  const ex = s * panel.width;
-  const ey = s * (dx / dy) * panel.height;
-  const tl = pos.slice();
-  const br = pos.slice();
-  tl[ix] = (pos[ix] ?? 0) - ex / 2;
-  br[ix] = (pos[ix] ?? 0) + ex / 2;
-  tl[iy] = (pos[iy] ?? 0) - ey / 2;
-  br[iy] = (pos[iy] ?? 0) + ey / 2;
-  return { tl, br, c: pos.slice(), w: panel.width, h: panel.height };
-}
-function fovFromProbes(c, a, b, panel, inset = 0.02) {
-  const span = 1 - 2 * inset;
-  const tl = c.map((v, i) => v - (v - (a[i] ?? v)) / span);
-  const br = c.map((v, i) => v + ((b[i] ?? v) - v) / span);
-  return { tl, br, c: c.slice(), w: panel.width, h: panel.height };
-}
-function fovRange(fov, axis) {
-  const a = fov.tl[axis] ?? 0;
-  const b = fov.br[axis] ?? 0;
-  return a <= b ? [a, b] : [b, a];
-}
-function padRange([a, b], margin = 0.15) {
-  const m = margin * (b - a);
-  return [a - m, b + m];
-}
-
 // packages/core/src/volumes.ts
 var VOLUME_KINDS = ["slab", "seg"];
 var NESTED_SITE = /^pr-\d+\//;
@@ -139,29 +26,73 @@ function scopedPath(url, scope) {
   const rel = u.pathname.slice(s.pathname.length);
   return NESTED_SITE.test(rel) ? null : rel;
 }
-var VIRTUAL_PATH = /\/virtual\/(slab|seg)\/([^/]+)\/(.*)$/;
-function parseVirtualPath(pathname) {
-  const m = pathname.match(VIRTUAL_PATH);
-  if (!m) return null;
+var PAGE_TOKEN = /^[0-9a-f]{32}$/;
+function newPageToken(random = (a) => crypto.getRandomValues(a)) {
+  return [...random(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+var VIRTUAL_PATH = /\/virtual\/(?:([0-9a-f]{32})\/)?(slab|seg)\/([^/]+)\/(.*)$/;
+var toRequest = (m) => {
   try {
-    return { which: m[1], id: decodeURIComponent(m[2] ?? ""), path: decodeURIComponent(m[3] ?? "") };
+    return { which: m[2], id: decodeURIComponent(m[3] ?? ""), path: decodeURIComponent(m[4] ?? ""), token: m[1] ?? null };
   } catch {
     return null;
   }
+};
+function parseVirtualPath(pathname) {
+  const m = pathname.match(VIRTUAL_PATH);
+  return m ? toRequest(m) : null;
+}
+function virtualRequestOf(url, scope) {
+  let s;
+  try {
+    s = new URL(scope);
+  } catch {
+    return null;
+  }
+  const rel = s.pathname.endsWith("/") ? scopedPath(url, scope) : null;
+  const m = rel === null ? null : ("/" + rel).match(new RegExp("^" + VIRTUAL_PATH.source));
+  return m ? toRequest(m) : null;
+}
+var VIRTUAL_SOURCE = /(precomputed:\/\/)https?:\/\/[^"\s]*?\/virtual\/(?:[0-9a-f]{32}\/)?(slab|seg)\//g;
+function withPageToken(text, site, token) {
+  return text.replace(VIRTUAL_SOURCE, (_m, scheme, kind) => `${scheme}${new URL(`virtual/${token}/${kind}/`, site).href}`);
+}
+function hashWithPageToken(hash, site, token) {
+  if (!hash.startsWith("#!")) return hash;
+  const raw = hash.slice(2);
+  let text;
+  try {
+    text = decodeURIComponent(raw);
+  } catch {
+    return hash;
+  }
+  const out = withPageToken(text, site, token);
+  if (out === text) return hash;
+  return "#!" + (text === raw ? out : encodeURIComponent(out));
 }
 function volumeKey(which, id) {
   return which + ":" + (which === "seg" ? splitSegId(id).id : id);
 }
-function volumeSourceUrl(which, id, base) {
-  return "precomputed://" + new URL(`virtual/${which}/${id}`, base).href;
+function volumeUrl(which, id, base, token = null) {
+  return new URL(`virtual/${token ? token + "/" : ""}${which}/${id}`, base).href;
+}
+function volumeSourceUrl(which, id, base, token = null) {
+  return "precomputed://" + volumeUrl(which, id, base, token);
+}
+function slabVolumeId(ids, seams = false) {
+  return ids.join("+") + (seams ? "~s" : "");
+}
+function parseSlabId(id) {
+  const m = id.match(/^([0-9a-f-]+(?:\+[0-9a-f-]+)*)(~s)?$/);
+  return m ? { ids: (m[1] ?? "").split("+"), seams: !!m[2] } : null;
 }
 function splitSegId(idFull) {
   const i = idFull.indexOf(".");
   return i < 0 ? { id: idFull, stamp: null } : { id: idFull.slice(0, i), stamp: idFull.slice(i + 1) };
 }
 function volumeIdOf(url) {
-  const m = url.match(/virtual\/(slab|seg)\/([^/?#]+)/);
-  return m ? { which: m[1], id: m[2] ?? "" } : null;
+  const m = url.match(/virtual\/(?:([0-9a-f]{32})\/)?(slab|seg)\/([^/?#]+)/);
+  return m ? { which: m[2], id: m[3] ?? "", token: m[1] ?? null } : null;
 }
 function sourceUrlsHave(urls, which, id, exact = false) {
   const key = volumeKey(which, id);
@@ -291,6 +222,7 @@ function checkReply(r, req, expected = null) {
   return { status: st, type: ty, body };
 }
 var CACHE_POLICY = { headers: { "cache-control": "no-store" }, MAX_SEG_RESULTS: 5, MAX_SLABS: 4 };
+var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nosniff" };
 var Lru = class {
   /** `pinned`, asked when an entry has to go: keys that are never dropped while it lists them (the map may then exceed `max`) */
   constructor(max, pinned) {
@@ -333,6 +265,122 @@ var Lru = class {
     return this.m.size;
   }
 };
+
+// packages/core/src/layers.ts
+var HW_PREFIX = "allineate ";
+var LEGACY_HW_PREFIX = "hwseg ";
+var isHwLayer = (name) => name.startsWith(HW_PREFIX) || name.startsWith(LEGACY_HW_PREFIX);
+var isImageLayer = (l) => l.type === "image";
+var isSegmentationLayer = (l) => l.type === "segmentation";
+function segLayer(name, source, alpha, extra = {}) {
+  return { type: "segmentation", name, source, selectedAlpha: alpha, notSelectedAlpha: 0, tab: "rendering", ...extra };
+}
+function layerSourceUrl(l) {
+  const s = Array.isArray(l.source) ? l.source[0] : l.source;
+  return typeof s === "string" ? s : s?.url;
+}
+function sourceUrls(layers) {
+  const out = [];
+  for (const l of layers)
+    for (const s of Array.isArray(l.source) ? l.source : l.source === void 0 ? [] : [l.source])
+      out.push(typeof s === "string" ? s : s.url);
+  return out;
+}
+function replaceLayers(layers, drop, add = []) {
+  const names = new Set(add.map((l) => l.name));
+  return [...layers.filter((l) => !drop(l) && !names.has(l.name)), ...add];
+}
+var upsertLayer = (layers, spec) => replaceLayers(layers, () => false, [spec]);
+function removeLayers(layers, which) {
+  const drop = typeof which === "string" ? (l) => l.name === which : which;
+  return layers.filter((l) => !drop(l));
+}
+function withExposure(layers, rec) {
+  if (!rec) return [...layers];
+  let done = false;
+  return layers.map((l) => {
+    if (done || !isImageLayer(l)) return l;
+    done = true;
+    if (!/uicontrol float lo/.test(String(l.shader ?? ""))) return l;
+    return {
+      ...l,
+      shaderControls: { ...l.shaderControls ?? {}, lo: +rec.lo.toFixed(2), hi: +rec.hi.toFixed(2), gamma: +rec.gamma.toFixed(2) }
+    };
+  });
+}
+function inViewerSpace(spec, dims) {
+  if (spec.type !== "annotation" || !dims || Array.isArray(spec.source)) return spec;
+  const s = spec.source;
+  const url = typeof s === "string" ? s : s?.url;
+  if (url !== "local://annotations" || typeof s === "object" && s.transform) return spec;
+  return { ...spec, source: { ...typeof s === "object" ? s : {}, url, transform: { outputDimensions: dims } } };
+}
+var SEG_ID = /(virtual\/(?:[0-9a-f]{32}\/)?seg\/[A-Za-z0-9_-]+)(\.[a-z0-9]+)?/;
+function restampSegSources(layers, stamp, only = null) {
+  let n = 0;
+  const out = layers.map((l) => {
+    if (l.type !== "segmentation") return l;
+    const u = layerSourceUrl(l);
+    if (!u || volumeIdOf(u)?.which !== "seg" || only && !u.includes(only)) return l;
+    if (Array.isArray(l.source)) return l;
+    const nu = u.replace(SEG_ID, "$1." + stamp);
+    n++;
+    if (typeof l.source === "string") return { ...l, source: nu };
+    return { ...l, source: { ...l.source, url: nu } };
+  });
+  return { layers: out, n };
+}
+function imageSource(layers) {
+  const L = (layers ?? []).find((l) => l.type === "image");
+  if (!L) throw new Error("no image layer");
+  for (const u of sourceUrls([L])) {
+    const v = volumeIdOf(u);
+    const slab = v && v.which === "slab" ? parseSlabId(v.id) : null;
+    if (slab) return { ids: slab.ids, virtual: true, seams: slab.seams };
+  }
+  const txt = JSON.stringify(L.source);
+  const ids = [...new Set([...txt.matchAll(/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f-]{36})/g)].map((m) => m[1] ?? ""))];
+  if (!ids.length) throw new Error("image layer is not a DANDI zarr source");
+  return { ids, virtual: false, seams: false };
+}
+
+// packages/core/src/fov.ts
+function fovFromState(state, panel) {
+  const d = state.dimensions ?? {};
+  const keys = Object.keys(d);
+  const s = state.crossSectionScale;
+  const pos = state.position;
+  const { x: ix, y: iy } = axisIndex(d);
+  const dispOk = Array.isArray(state.displayDimensions) ? state.displayDimensions.slice(0, 2).join() === "x,y" : true;
+  if (!pos || !(typeof s === "number" && s > 0) || ix < 0 || iy < 0 || !dispOk || keys.length !== pos.length) return null;
+  const dx = d.x?.[0];
+  const dy = d.y?.[0];
+  if (!dx || !dy) return null;
+  const ex = s * panel.width;
+  const ey = s * (dx / dy) * panel.height;
+  const tl = pos.slice();
+  const br = pos.slice();
+  tl[ix] = (pos[ix] ?? 0) - ex / 2;
+  br[ix] = (pos[ix] ?? 0) + ex / 2;
+  tl[iy] = (pos[iy] ?? 0) - ey / 2;
+  br[iy] = (pos[iy] ?? 0) + ey / 2;
+  return { tl, br, c: pos.slice(), w: panel.width, h: panel.height };
+}
+function fovFromProbes(c, a, b, panel, inset = 0.02) {
+  const span = 1 - 2 * inset;
+  const tl = c.map((v, i) => v - (v - (a[i] ?? v)) / span);
+  const br = c.map((v, i) => v + ((b[i] ?? v) - v) / span);
+  return { tl, br, c: c.slice(), w: panel.width, h: panel.height };
+}
+function fovRange(fov, axis) {
+  const a = fov.tl[axis] ?? 0;
+  const b = fov.br[axis] ?? 0;
+  return a <= b ? [a, b] : [b, a];
+}
+function padRange([a, b], margin = 0.15) {
+  const m = margin * (b - a);
+  return [a - m, b + m];
+}
 
 // packages/core/src/protocol.ts
 var PROTOCOL_VERSION = 1;
@@ -395,7 +443,14 @@ var VolumeHost = class {
     if (!s) this.stats.set(k, s = { requests: 0, errors: 0 });
     return s;
   }
-  claimReply(which, id) {
+  /** Whether a volume URL's token is this page's (a page without a token of its own takes any). */
+  isMine(token) {
+    return this.options.token === void 0 || token === this.options.token;
+  }
+  claimReply(which, id, token) {
+    const visible = this.options.visible?.() ?? true;
+    const focused = this.options.focused?.() ?? false;
+    if (!this.isMine(token)) return { kind: "hw-claim-reply", v: PROTOCOL_VERSION, rank: CLAIM.none, visible, focused, mine: false };
     let c;
     try {
       const r = this.backend.claim(which, id);
@@ -407,9 +462,10 @@ var VolumeHost = class {
       kind: "hw-claim-reply",
       v: PROTOCOL_VERSION,
       rank: c.rank,
-      visible: this.options.visible?.() ?? true,
-      focused: this.options.focused?.() ?? false,
-      ...c.blocked ? { blocked: true } : {}
+      visible,
+      focused,
+      ...c.blocked ? { blocked: true } : {},
+      ...this.options.token !== void 0 ? { mine: true } : {}
     };
   }
   /** Forget cached `info` (all, or one volume id prefix), e.g. after the segmentation results were dropped. */
@@ -455,8 +511,9 @@ var VolumeHost = class {
     let expected = null;
     let transient = false;
     try {
+      if (!this.isMine(req.token)) throw new VolumeError(421, `${req.which} volume ${req.id.slice(0, 40)} belongs to another page`);
       await this.started();
-      if (minRank !== void 0 && this.claimReply(req.which, req.id).rank < minRank)
+      if (minRank !== void 0 && this.claimReply(req.which, req.id, req.token).rank < minRank)
         throw new VolumeError(421, `this page no longer has ${req.which} volume ${req.id.slice(0, 40)}`);
       const p = this.backend.provider(req.which, req.id);
       if (!p) throw new VolumeError(404, `this page has no ${req.which} volume ${req.id.slice(0, 40)}`);
@@ -488,20 +545,40 @@ var VolumeHost = class {
     }
     return r;
   }
-  /** Answer the service worker's messages on `container` (navigator.serviceWorker). Returns a function that stops it. */
+  /**
+   * Answer the service worker's messages on `container` (navigator.serviceWorker). Returns a function that stops it. With
+   * `HostOptions.workerUrl`, messages from any other sender (another service worker of the origin) are ignored. With a
+   * token, the page registers it with its worker (only one whose script is `workerUrl`) and tells it again when the worker
+   * asks (hw-who: a restarted worker has forgotten it).
+   */
   listen(container, onNotice) {
     const handler = async (ev) => {
+      if (this.options.workerUrl !== void 0 && ev.source?.scriptURL !== this.options.workerUrl)
+        return;
       const m = ev.data;
       if (!m || typeof m !== "object") return;
       const port = ev.ports[0];
-      if (m.kind === "hw-claim" && port && m.which && typeof m.id === "string") port.postMessage(this.claimReply(m.which, m.id));
+      const token2 = typeof m.token === "string" ? m.token : null;
+      const own = this.options.token;
+      if (m.kind === "hw-who" && port && own !== void 0)
+        port.postMessage({ kind: "hw-who-reply", v: PROTOCOL_VERSION, token: own });
+      else if (m.kind === "hw-claim" && port && m.which && typeof m.id === "string")
+        port.postMessage(this.claimReply(m.which, m.id, token2));
       else if (m.kind === "virtual" && port && m.which && typeof m.ids === "string" && typeof m.path === "string") {
-        const r = await this.serve({ which: m.which, id: m.ids, path: m.path }, isClaimRank(m.rank) ? m.rank : void 0);
+        const r = await this.serve({ which: m.which, id: m.ids, path: m.path, token: token2 }, isClaimRank(m.rank) ? m.rank : void 0);
         port.postMessage(r, [r.body]);
-      } else if (m.kind === "hw-volume-error" && onNotice) onNotice(m);
+      } else if (m.kind === "hw-volume-error" && onNotice && (token2 === null || this.isMine(token2))) onNotice(m);
     };
     container.addEventListener("message", handler);
     container.startMessages?.();
+    const token = this.options.token;
+    if (token !== void 0)
+      container.ready?.then((reg) => {
+        const w = reg.active;
+        if (w && (this.options.workerUrl === void 0 || w.scriptURL === this.options.workerUrl))
+          w.postMessage({ kind: "hw-register", v: PROTOCOL_VERSION, token });
+      }).catch(() => {
+      });
     return () => container.removeEventListener("message", handler);
   }
 };
@@ -520,11 +597,23 @@ function slabProvider(open) {
     }
   };
 }
+function activated(reg) {
+  const r = reg ?? {};
+  const w = r.installing ?? r.waiting;
+  if (r.active || !w) return Promise.resolve();
+  return new Promise((res, rej) => {
+    const check = () => {
+      if (w.state === "activated") res();
+      else if (w.state === "redundant") rej(new Error("the service worker did not install"));
+    };
+    w.addEventListener("statechange", check);
+    check();
+  });
+}
 async function registerVolumeWorker(container, swUrl, o) {
   const controlledAtLoad = container.controller?.scriptURL === swUrl;
   try {
-    await container.register(swUrl);
-    await container.ready;
+    await activated(await container.register(swUrl));
     if (!controlledAtLoad && o.shouldReload()) o.reload();
     return true;
   } catch {
@@ -534,13 +623,15 @@ async function registerVolumeWorker(container, swUrl, o) {
 
 // packages/core/src/segstore.ts
 var SegmentationStore = class _SegmentationStore {
-  constructor(backend, base, maxResults = CACHE_POLICY.MAX_SEG_RESULTS) {
+  constructor(backend, base, maxResults = CACHE_POLICY.MAX_SEG_RESULTS, token = null) {
     this.backend = backend;
     this.base = base;
+    this.token = token;
     this.results = new Lru(maxResults, () => this.displayedIds());
   }
   backend;
   base;
+  token;
   /** volume id -> result (or the run computing it); a failed run stays until invalidated, so it is not retried per chunk */
   results;
   geom = new Lru(64);
@@ -566,7 +657,7 @@ var SegmentationStore = class _SegmentationStore {
   }
   /** Layer source URL of a volume id. */
   sourceUrl(id) {
-    return volumeSourceUrl("seg", id, this.base);
+    return volumeSourceUrl("seg", id, this.base, this.token);
   }
   /** Keep a result this page computed and return the layer source URL that serves it. */
   put(params, blocks) {
@@ -973,7 +1064,7 @@ function ngState(ids, L0, view, exposure = null) {
     ]
   };
 }
-var virtualUrl = (ids, seams = false, base = location.href) => new URL(`virtual/slab/${ids.join("+")}${seams ? "~s" : ""}`, base).href;
+var virtualUrl = (ids, seams = false, base = location.href, token = null) => volumeUrl("slab", slabVolumeId(ids, seams), base, token);
 function ngStateVirtual(ids, L0, view, seams = false, base) {
   const sp = L0.sp;
   const name = `slab (${ids.length} strips, stitched)`;
@@ -1102,8 +1193,10 @@ export {
   Lru,
   NG,
   NG_SHADER,
+  PAGE_TOKEN,
   PROTOCOL_VERSION,
   REFERRER_POLICY,
+  RESPONSE_HEADERS,
   SHELL,
   SegmentationStore,
   VOLUME_KINDS,
@@ -1132,6 +1225,7 @@ export {
   fovFromProbes,
   fovFromState,
   fovRange,
+  hashWithPageToken,
   headerPolicy,
   headersFor,
   imageSource,
@@ -1145,10 +1239,12 @@ export {
   layerSourceUrl,
   metaPolicy,
   metaTags,
+  newPageToken,
   ngState,
   ngStateVirtual,
   padRange,
   parseChunkPath,
+  parseSlabId,
   parseVirtualPath,
   permuteSpace,
   pickOwner,
@@ -1163,17 +1259,21 @@ export {
   serialize,
   slabInfo,
   slabProvider,
+  slabVolumeId,
   sourceUrls,
   sourceUrlsHave,
   splitSegId,
   upsertLayer,
   viewKey,
+  virtualRequestOf,
   virtualUrl,
   volumeIdOf,
   volumeKey,
   volumeSourceUrl,
+  volumeUrl,
   waitForViewer,
   withExposure,
   withHeaders,
+  withPageToken,
   workerHeaders
 };

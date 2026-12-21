@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   CACHE_POLICY,
   Lru,
+  PAGE_TOKEN,
+  RESPONSE_HEADERS,
   assembleLabels,
   checkReply,
   chunkReply,
@@ -11,18 +13,25 @@ import {
   encodeParams,
   errorReply,
   expectedBytes,
+  hashWithPageToken,
   jsonReply,
+  newPageToken,
   parseChunkPath,
+  parseSlabId,
   parseVirtualPath,
   scopedPath,
   replyText,
   segInfo,
   slabInfo,
+  slabVolumeId,
   sourceUrlsHave,
   splitSegId,
   volumeIdOf,
   volumeKey,
   volumeSourceUrl,
+  volumeUrl,
+  virtualRequestOf,
+  withPageToken,
   type LabelBlock,
   type VolumeRequest,
 } from '../src/index.js';
@@ -65,14 +74,18 @@ function rng(seed: number) {
   return () => (s = (s * 1664525 + 1013904223) >>> 0) / 2 ** 32;
 }
 
+const T = '0123456789abcdef'.repeat(2);
+
 describe('volume URLs and ids', () => {
   it('parses virtual-volume request paths (percent-decoded), and nothing else', () => {
     expect(parseVirtualPath('/allineate/virtual/seg/eyJ.k1/0/0-64_0-64_0-16')).toEqual({
       which: 'seg',
       id: 'eyJ.k1',
       path: '0/0-64_0-64_0-16',
+      token: null,
     });
-    expect(parseVirtualPath('/virtual/slab/a%2Bb~s/info')).toEqual({ which: 'slab', id: 'a+b~s', path: 'info' });
+    expect(parseVirtualPath('/virtual/slab/a%2Bb~s/info')).toEqual({ which: 'slab', id: 'a+b~s', path: 'info', token: null });
+    expect(parseVirtualPath(`/virtual/${T}/seg/eyJ.k1/info`)).toEqual({ which: 'seg', id: 'eyJ.k1', path: 'info', token: T });
     expect(parseVirtualPath('/virtual/other/x/info')).toBeNull();
     expect(parseVirtualPath('/ng/index.html')).toBeNull();
     expect(parseVirtualPath('/virtual/seg/%E0%A4%A/info')).toBeNull();
@@ -97,6 +110,37 @@ describe('volume URLs and ids', () => {
     expect(scopedPath('https://dandiarchive.s3.amazonaws.com/allineate/x', prod)).toBeNull();
     expect(scopedPath('not a url', prod)).toBeNull();
   });
+  it('one builder for layers added at runtime: the page token goes in, and the core parser reads both URL forms back', () => {
+    // the review of #93: a channel added after startup (#52) built `virtual/slab/...` without the token, and #52's own regex
+    // did not read the tokenized form. Every runtime layer now takes its URL from volumeSourceUrl with its page's token.
+    const site = 'https://sensein.github.io/allineate/';
+    const [z1, z2] = ['0b4c1d8a-1111-4222-8333-944455556666', '1c5d2e9b-aaaa-4bbb-8ccc-dddeeeefff00'];
+    const id = slabVolumeId([z1, z2], true);
+    expect(id).toBe(`${z1}+${z2}~s`);
+    expect(slabVolumeId([z1])).toBe(z1);
+    const withTok = volumeSourceUrl('slab', id, site, T);
+    const without = volumeSourceUrl('slab', id, site);
+    expect(withTok).toBe(`precomputed://${site}virtual/${T}/slab/${id}`);
+    expect(without).toBe(`precomputed://${site}virtual/slab/${id}`);
+    expect(volumeUrl('slab', id, site, T)).toBe(withTok.replace('precomputed://', ''));
+    for (const [u, token] of [
+      [withTok, T],
+      [without, null],
+    ] as const) {
+      const v = volumeIdOf(u);
+      expect(v).toEqual({ which: 'slab', id, token });
+      expect(parseSlabId(v!.id)).toEqual({ ids: [z1, z2], seams: true });
+      expect(parseVirtualPath(new URL(u.replace('precomputed://', '') + '/0/0-64_0-64_0-16').pathname)).toMatchObject({
+        which: 'slab',
+        id,
+        token,
+      });
+    }
+    // the token never leaks into the id, and withPageToken turns the plain form into the builder's tokenized form
+    expect(JSON.parse(withPageToken(JSON.stringify({ source: without }), site, T)).source).toBe(withTok);
+    expect(parseSlabId(`${z1}+${z2}`)).toEqual({ ids: [z1, z2], seams: false });
+    for (const bad of ['', 'same', `${z1}+`, `${z1}~x`, `${z1}.k2`, `${T}/slab/${z1}`]) expect(parseSlabId(bad)).toBeNull();
+  });
   it('routes by volume: a segmentation id with any stamp is the same volume', () => {
     expect(volumeKey('seg', 'ABC.k1')).toBe(volumeKey('seg', 'ABC'));
     expect(volumeKey('slab', 'a+b')).not.toBe(volumeKey('slab', 'a+b~s'));
@@ -107,14 +151,88 @@ describe('volume URLs and ids', () => {
     expect(volumeSourceUrl('seg', 'ABC', 'https://sensein.github.io/allineate/')).toBe(
       'precomputed://https://sensein.github.io/allineate/virtual/seg/ABC',
     );
-    expect(volumeIdOf('precomputed://https://h/allineate/virtual/seg/ABC.k2')).toEqual({ which: 'seg', id: 'ABC.k2' });
+    expect(volumeSourceUrl('seg', 'ABC', 'https://sensein.github.io/allineate/', T)).toBe(
+      `precomputed://https://sensein.github.io/allineate/virtual/${T}/seg/ABC`,
+    );
+    expect(volumeIdOf('precomputed://https://h/allineate/virtual/seg/ABC.k2')).toEqual({ which: 'seg', id: 'ABC.k2', token: null });
+    expect(volumeIdOf(`precomputed://https://h/virtual/${T}/slab/a+b~s`)).toEqual({ which: 'slab', id: 'a+b~s', token: T });
     expect(volumeIdOf('zarr://https://dandiarchive.s3.amazonaws.com/zarr/x/')).toBeNull();
-    const urls = ['precomputed://https://h/virtual/seg/ABC.k2', 'precomputed://https://h/virtual/slab/a+b~s'];
+    const urls = [`precomputed://https://h/virtual/${T}/seg/ABC.k2`, 'precomputed://https://h/virtual/slab/a+b~s'];
     expect(sourceUrlsHave(urls, 'seg', 'ABC')).toBe(true);
     expect(sourceUrlsHave(urls, 'seg', 'ABC.k9')).toBe(true);
     expect(sourceUrlsHave(urls, 'slab', 'a+b~s')).toBe(true);
     expect(sourceUrlsHave(urls, 'slab', 'a+b')).toBe(false);
     expect(sourceUrlsHave(urls, 'seg', 'ABD')).toBe(false);
+  });
+  it('page tokens: 32 hex digits from 16 random bytes', () => {
+    expect(newPageToken(() => Uint8Array.from({ length: 16 }, (_, i) => i * 17))).toBe('00112233445566778899aabbccddeeff');
+    const t = newPageToken();
+    expect(PAGE_TOKEN.test(t)).toBe(true);
+    expect(newPageToken()).not.toBe(t);
+  });
+  it('the service worker answers only URLs of its own origin, directly under its scope (issue #73)', () => {
+    const scope = 'https://sensein.github.io/allineate/';
+    const ok = `https://sensein.github.io/allineate/virtual/${T}/seg/eyJ.k1/0/0-64_0-64_0-16`;
+    expect(virtualRequestOf(ok, scope)).toEqual({ which: 'seg', id: 'eyJ.k1', path: '0/0-64_0-64_0-16', token: T });
+    expect(virtualRequestOf('https://sensein.github.io/allineate/virtual/slab/a+b/info', scope)).toEqual({
+      which: 'slab',
+      id: 'a+b',
+      path: 'info',
+      token: null, // parsed, then refused by the router (no page token)
+    });
+    for (const bad of [
+      `https://other.example/allineate/virtual/${T}/seg/eyJ/info`, // another site
+      `http://sensein.github.io/allineate/virtual/${T}/seg/eyJ/info`, // another scheme: another origin
+      `https://sensein.github.io:8443/allineate/virtual/${T}/seg/eyJ/info`, // another port
+      `https://sensein.github.io/virtual/${T}/seg/eyJ/info`, // above the scope (the pilot's URLs one directory up)
+      `https://sensein.github.io/other-site/virtual/${T}/seg/eyJ/info`, // another site of the same origin
+      `https://sensein.github.io/allineate/ng/virtual/${T}/seg/eyJ/info`, // not directly under the scope
+      `https://sensein.github.io/allineate/data/x/virtual/seg/eyJ/info`,
+      'https://sensein.github.io/allineate/index.html',
+      'not a url',
+    ])
+      expect(virtualRequestOf(bad, scope)).toBeNull();
+    expect(virtualRequestOf(ok, 'https://sensein.github.io/allineate')).toBeNull(); // a scope is a directory
+  });
+  it("a pull request preview's volumes go to the preview's worker, never to the production one (#73 with #142)", () => {
+    const prod = 'https://sensein.group/allineate/',
+      pr = 'https://sensein.group/allineate/pr-7/';
+    const inPr = `https://sensein.group/allineate/pr-7/virtual/${T}/slab/a/info`;
+    expect(virtualRequestOf(inPr, prod)).toBeNull();
+    expect(virtualRequestOf(inPr, pr)).toEqual({ which: 'slab', id: 'a', path: 'info', token: T });
+    expect(virtualRequestOf(`https://sensein.group/allineate/virtual/${T}/slab/a/info`, pr)).toBeNull();
+    expect(virtualRequestOf(`https://sensein.group/allineate/virtual/${T}/slab/a/info`, prod)).toMatchObject({ token: T });
+  });
+  it("links are pointed at this site and this page's token, whatever host and token they name", () => {
+    const site = 'http://127.0.0.1:8000/';
+    const U = 'b'.repeat(32);
+    const state = JSON.stringify({
+      layers: [
+        { source: `precomputed://https://sensein.github.io/allineate/virtual/slab/a+b~s` }, // before tokens, another host
+        { source: { url: `precomputed://http://localhost:9/x/virtual/${U}/seg/eyJ.k1`, transform: {} } }, // another tab's token
+        { source: 'precomputed://https://other.example/data' }, // not a virtual volume: untouched
+        { source: 'zarr://https://dandiarchive.s3.amazonaws.com/zarr/x/' },
+      ],
+      note: 'virtual/seg/ in plain text stays',
+    });
+    const out = JSON.parse(withPageToken(state, site, T)) as { layers: { source: string | { url: string } }[]; note: string };
+    expect(out.layers.map((l) => (typeof l.source === 'string' ? l.source : l.source.url))).toEqual([
+      `precomputed://http://127.0.0.1:8000/virtual/${T}/slab/a+b~s`,
+      `precomputed://http://127.0.0.1:8000/virtual/${T}/seg/eyJ.k1`,
+      'precomputed://https://other.example/data',
+      'zarr://https://dandiarchive.s3.amazonaws.com/zarr/x/',
+    ]);
+    expect(out.note).toBe('virtual/seg/ in plain text stays');
+    expect(withPageToken(withPageToken(state, site, T), site, T)).toBe(withPageToken(state, site, T));
+    // the URL hash of a Neuroglancer page: raw or percent-encoded JSON; anything else is left alone
+    const hashOf = (h: string) => JSON.stringify(JSON.parse(decodeURIComponent(h.slice(2))));
+    expect(hashOf(hashWithPageToken('#!' + encodeURIComponent(state), site, T))).toBe(withPageToken(state, site, T));
+    expect(hashWithPageToken('#!' + encodeURIComponent(state), site, T)).toMatch(/^#!%7B/);
+    expect(hashWithPageToken('#!' + state, site, T)).toBe('#!' + withPageToken(state, site, T));
+    for (const h of ['', '#', '#!{"layers":[]}', '#s=abc', '#!%E0%A4%A']) expect(hashWithPageToken(h, site, T)).toBe(h);
+  });
+  it('responses the worker makes up are never sniffed or cached', () => {
+    expect(RESPONSE_HEADERS).toEqual({ 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
   });
   it('encodes run parameters exactly as the pilot did (links keep working), including non-ASCII text', () => {
     const P = { kind: 'py', name: 'blobs µm ✓', code: 'print("Grüße")\n' + 'x'.repeat(70000), view: { level: 2, box: [1, 2, 3, 4] } };
