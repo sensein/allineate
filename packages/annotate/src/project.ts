@@ -1,7 +1,7 @@
-// The project file (issue #22): one downloadable ZIP that holds a session's view, model runs, painted labels, outlines and
-// provenance, and reloads into the viewer. Pure: no DOM, no Neuroglancer, no Pyodide. The page glue is demo/project-ui.js;
-// the Python reader and writer is src/hwseg/project.py; the format is docs/project/SCHEMA.md and
-// packages/annotate/schema/project-1.schema.json.
+// The project file (issue #22): one downloadable ZIP that holds a session's view, model runs, painted labels, traced shapes
+// (lines, polygons, freehand regions: label schema 1.2 annotations) and provenance, and reloads into the viewer. Pure: no
+// DOM, no Neuroglancer, no Pyodide. The page glue is demo/project-ui.js; the Python reader and writer is
+// src/hwseg/project.py; the format is docs/project/SCHEMA.md and packages/annotate/schema/project-1.schema.json.
 //
 // Layout of the ZIP (entries stored, not compressed again):
 //   project.json                                 the manifest (schema hwseg.project, version 1.x)
@@ -225,9 +225,17 @@ function withSourceUrl(l: LayerSpec, url: string): LayerSpec {
   if (Array.isArray(l.source)) return { ...l, source: [isObj(l.source[0]) ? { ...l.source[0], url } : url, ...l.source.slice(1)] };
   return { ...l, source: { ...l.source, url } };
 }
-/** Run parameters of a `virtual/seg/<id>` source URL, or null when it is not one. */
+/**
+ * A virtual volume URL without its page token: `.../virtual/<token>/<kind>/...` (issue #73: the token of the page that serves
+ * it, 32 hex digits) -> `.../virtual/<kind>/...`. A token means nothing outside its page, so a file goes without it, and the
+ * page that loads it puts in its own. Other URLs are returned as they are.
+ */
+export const withoutPageToken = (url: string): string => url.replace(/virtual\/[0-9a-f]{32}\/(slab|seg)\//, 'virtual/$1/');
+/** `virtual/[<page token>/]<kind>/` in a source URL: which kind of our virtual volumes it reads */
+const VIRTUAL_KIND = /virtual\/(?:[0-9a-f]{32}\/)?(slab|seg)\//;
+/** Run parameters of a `virtual/[<page token>/]seg/<id>` source URL, or null when it is not one. */
 export function runParamsOf(url: string | undefined): Record<string, unknown> | null {
-  const v = url ? volumeIdOf(url) : null;
+  const v = url ? volumeIdOf(withoutPageToken(url)) : null;
   if (!v || v.which !== 'seg') return null;
   try {
     const p = decodeParams<unknown>(splitSegId(v.id).id);
@@ -323,7 +331,7 @@ export function validateManifest(m: unknown): string[] {
           if (!runLayers.has(k)) e.push(`${w}: source run:${k} names no model run`);
           else if (runLayers.get(k) !== l.name) e.push(`${w}: source run:${k} belongs to layer ${JSON.stringify(runLayers.get(k))}`);
           else used.add(k);
-        } else if (url && /virtual\/seg\//.test(url))
+        } else if (url && url.match(VIRTUAL_KIND)?.[1] === 'seg')
           e.push(`${w}: a model-run layer must reference model_runs (source run:<n>), not a virtual/seg URL`);
       });
       if (nAnn > PROJECT_LIMITS.viewAnnotations) e.push(`view: ${nAnn} annotations (limit ${PROJECT_LIMITS.viewAnnotations})`);
@@ -451,7 +459,7 @@ export interface AssetRow {
 export interface ProjectInput {
   /** the viewer's state (core.state()) */
   ng: ViewState;
-  /** the sidebar's state, as links store it (`ui`) */
+  /** the page's controls and the mode shown, as links store them (`ui`) */
   ui?: Record<string, unknown>;
   /**
    * label documents in JSON form (the tracing module's export is named 'trace'). Prefer `text` (the JSON as hwseg.labels
@@ -682,7 +690,7 @@ export function viewSources(ng: ViewState, assets: readonly AssetRow[] = [], dan
     if (l.type !== 'image') continue;
     const txt = JSON.stringify(l.source ?? '');
     const ids = [
-      ...[...txt.matchAll(/virtual\/slab\/([0-9a-f+-]+)/g)].flatMap((m) => (m[1] ?? '').split('+')),
+      ...[...txt.matchAll(/virtual\/(?:[0-9a-f]{32}\/)?slab\/([0-9a-f+-]+)/g)].flatMap((m) => (m[1] ?? '').split('+')),
       ...[...txt.matchAll(/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f-]{36})/g)].map((m) => m[1] ?? ''),
     ].filter((x) => UUID.test(x));
     for (const id of ids) {
@@ -737,7 +745,8 @@ export async function buildProject(
     }
     const params = l.type === 'segmentation' ? runParamsOf(sourceUrlOf(l)) : null;
     if (!params) {
-      layers.push(l);
+      const url = sourceUrlOf(l);
+      layers.push(url && withoutPageToken(url) !== url ? withSourceUrl(l, withoutPageToken(url)) : l); // our slab: no page token
       continue;
     }
     const { code, ...rest } = params;
@@ -1063,8 +1072,8 @@ export function resolveView(p: Pick<Project, 'manifest' | 'code'>, base: string,
       }
       return withSourceUrl(l, `${volumeSourceUrl('seg', encodeParams(params), base)}.${stamp}`);
     }
-    if (url && /^precomputed:\/\/https?:\/\/.*?\/virtual\/slab\//.test(url))
-      return withSourceUrl(l, url.replace(/^(precomputed:\/\/)https?:\/\/.*?\/virtual\//, `$1${site}`));
+    if (url && /^precomputed:\/\/https?:\/\/.*?\/virtual\/(?:[0-9a-f]{32}\/)?slab\//.test(url))
+      return withSourceUrl(l, url.replace(/^(precomputed:\/\/)https?:\/\/.*?\/virtual\/(?:[0-9a-f]{32}\/)?/, `$1${site}`));
     return l;
   });
   return { ng, pythonLayers };
@@ -1084,7 +1093,7 @@ export function unknownSources(ng: ViewState, zarrIds?: ReadonlySet<string>): st
     for (const s of srcs) {
       const u = typeof s === 'string' ? s : isObj(s) && typeof s.url === 'string' ? s.url : '';
       if (u === 'local://annotations' || RUN_REF.test(u)) continue;
-      const vs = u.match(/^precomputed:\/\/https?:\/\/[^\s"]*?\/virtual\/(slab|seg)\/([A-Za-z0-9_~.+-]+)$/);
+      const vs = u.match(/^precomputed:\/\/https?:\/\/[^\s"]*?\/virtual\/(?:[0-9a-f]{32}\/)?(slab|seg)\/([A-Za-z0-9_~.+-]+)$/);
       if (vs) {
         if (
           vs[1] === 'seg' ||

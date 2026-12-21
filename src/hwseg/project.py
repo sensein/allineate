@@ -67,7 +67,9 @@ _NAME_RULE = f"letters, digits, '_' and '-', 1 to {SET_NAME_MAX} characters"
 _CODE_ENTRY = re.compile(r"^code/[A-Za-z0-9_-]{1,64}\.py$")
 _CHUNK_KEY = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
 _RUN_REF = re.compile(r"^run:(\d+)$")
-_SEG_URL = re.compile(r"virtual/seg/([A-Za-z0-9_-]+)")
+_SEG_URL = re.compile(r"virtual/(?:[0-9a-f]{32}/)?seg/([A-Za-z0-9_-]+)")
+_PAGE_TOKEN = re.compile(r"virtual/[0-9a-f]{32}/(slab|seg)/")
+_SEG_KIND = re.compile(r"virtual/(?:[0-9a-f]{32}/)?seg/")
 _BYTES = {"uint8": 1, "uint16": 2, "uint32": 4}
 
 
@@ -144,8 +146,14 @@ def is_traced_shape(a: Any) -> bool:
     return isinstance(props, dict) and props.get("tool") == "trace" and props.get("kind") in ("line", "polygon", "freehand")
 
 
+def without_page_token(url: str) -> str:
+    """A virtual volume URL without its page token (``.../virtual/<token>/<kind>/...`` -> ``.../virtual/<kind>/...``, issue
+    #73): a token means nothing outside the page that made it. The same rule as project.ts withoutPageToken."""
+    return _PAGE_TOKEN.sub(r"virtual/\1/", url, count=1)
+
+
 def run_params_of(url: str | None) -> dict | None:
-    """Run parameters of a ``virtual/seg/<id>`` layer source, or None."""
+    """Run parameters of a ``virtual/[<page token>/]seg/<id>`` layer source, or None."""
     m = _SEG_URL.search(url or "")
     if not m:
         return None
@@ -259,7 +267,7 @@ def validate_manifest(m: Any) -> list[str]:
                         e.append(f"{w}: source run:{k} belongs to layer {run_layers[k]!r}")
                     else:
                         used.add(k)
-                elif url and "virtual/seg/" in url:
+                elif url and _SEG_KIND.search(url):
                     e.append(f"{w}: a model-run layer must reference model_runs (source run:<n>), not a virtual/seg URL")
             if n_ann > LIMITS["view_annotations"]:
                 e.append(f"view: {n_ann} annotations (limit {LIMITS['view_annotations']})")
@@ -622,7 +630,7 @@ def _strip_view(ng: dict, include_code: bool) -> tuple[dict, list[dict], dict[st
                 layers.append(dict(lay, annotations=own))
             continue
         if params is None:
-            layers.append(lay)
+            layers.append(_with_url(lay, without_page_token(url)) if url and without_page_token(url) != url else lay)
             continue
         text = params.pop("code", None)
         run = {"layer": lay["name"], "params": params, "code": None}
@@ -654,7 +662,7 @@ def _view_sources(ng: dict) -> list[dict]:
         if lay.get("type") != "image":
             continue
         txt = json.dumps(lay.get("source", ""))
-        ids = [i for m in re.finditer(r"virtual/slab/([0-9a-f+-]+)", txt) for i in m.group(1).split("+")]
+        ids = [i for m in re.finditer(r"virtual/(?:[0-9a-f]{32}/)?slab/([0-9a-f+-]+)", txt) for i in m.group(1).split("+")]
         ids += re.findall(r"dandiarchive\.s3\.amazonaws\.com/zarr/([0-9a-f-]{36})", txt)
         for i in ids:
             if _UUID.match(i):

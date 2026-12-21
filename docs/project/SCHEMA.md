@@ -37,6 +37,12 @@ Each chunk record `{"data": <base64>, "sha256": ...}` becomes `{"file": "labels/
 "sha256": ...}`, and the array's `encoding` is `zlib` instead of `zlib+base64`. The chunk entry holds the bytes the
 base64 string decodes to. `sha256` is unchanged: the hash of the decompressed chunk, as in the JSON form.
 
+Annotations stay in `document.json` as written. The tracing module's shapes (label schema 1.2) are annotations there: an
+open line is a `polyline` with its `plane`, a polygon or freehand region a `polygon`, each with `properties` (`tool`
+`trace`, `kind` `line`, `polygon` or `freehand`, `fill`, `mode` add or subtract, `level`, an outline `color` when set), a
+`label` record (class list, ontology term or free text), `author` and `created`. Both readers count them
+(`isTracedShape` in project.ts, `is_traced_shape` in project.py) for the save report and the summary.
+
 Readers turn the document back into the JSON form exactly as it was written. Number literals are kept as written (`26.0`
 stays `26.0`), so the document's `version.content_hash` still verifies in `hwseg.labels`.
 
@@ -48,17 +54,19 @@ Saving without names (the page's "include names" off) changes exactly these fiel
 | --- | --- |
 | `created_by` (manifest) | `null` |
 | every provenance `annotator` | `anonymous` |
+| every annotation `author` (who drew a traced shape, label schema 1.2) | `anonymous` |
 | provenance `params.identity` (display names and the input records' own annotators, written by `hwseg.merge`) | removed (and `params` too, when nothing else is left in it) |
 | provenance `params.exported_annotator` (where earlier merge drafts put the original annotator) | removed |
 | `version.author` and every `history[].author` | `anonymous` |
 
 Everything else stays as written, and the save report lists what may still identify someone (`report.kept`, shown as
-"kept as written"): free text (provenance `notes`, version and history messages), the pseudonymous author ids in the
+"kept as written"): free text (provenance `notes`, version and history messages, the free-text labels of annotations,
+counted as "free-text labels (N annotations)"), the pseudonymous author ids in the
 label set names of a merged document (`<task>__<id>`), and signing records (provenance `params.key`, `sig`, `log`,
 `head`), which signature checks need. Layer names, the title and code are not label fields and are not changed either.
 `report.names` is true when any field in the table still holds a name.
 
-Annotators are part of the content the hash covers, so when the document's version held
+Annotators and shape authors are part of the content the hash covers, so when the document's version held
 (`hwseg.labels.verify_version`), the writer records a new version: `number` + 1, `parent` the previous `content_hash`,
 `author` `anonymous`, `date` the save's `created`, and the message "names removed when the project was saved". The previous
 version moves to `history`. The document then still verifies, and the version chain continues. A version that did not hold
@@ -102,8 +110,8 @@ without a format change.
 | `created_by` | Who saved it (at most 200 characters), or `null` when names were left out. Self-asserted: there is no signature. |
 | `app` | The writer (`{name, url?}`) or `null`. |
 | `title` | Optional, at most 500 characters. |
-| `view.ui` | The sidebar state, as shared links store it (`ui` in `#s=`). Loading never turns on "re-run when the view settles". |
-| `view.neuroglancer` | The Neuroglancer state, minus the tracing module's own layers (`trace: <set>` and the `trace-*` outlines in `trace outlines`; the label document holds them). A layer backed by a model run has the source `run:<n>`, an index into `model_runs`. Raw `virtual/seg` URLs are refused. |
+| `view.ui` | The page's controls, as shared links store them (`ui` in `#s=`), with the modes UI's own keys: `app` (the mode shown) and `annotate` (label set, class, stroke, blind). The page opens a loaded project in its `app` mode (Annotate instead of Explore; Workbench when the panel code is placed). Loading never turns on "re-run when the view settles". |
+| `view.neuroglancer` | The Neuroglancer state, minus the tracing module's own layers (`trace: <set>` and the `trace-*` outlines in `trace outlines`; the label document holds them). A layer backed by a model run has the source `run:<n>`, an index into `model_runs`. Raw `virtual/seg` URLs are refused. Our stitched slab keeps its `virtual/slab/<ids>` URL without a page token: writers drop the `<token>/` of `virtual/<token>/<kind>/` (issue #73), which belongs to the page that saved it; readers accept URLs with or without one, and the loading page puts in its own. |
 | `sources` | The DANDI zarr assets the view reads (`zarr` UUID, or `url` / `asset`), with the layers that read them and descriptive fields from `assets.json`. |
 | `model_runs[]` | `layer`: the view layer it backs, or `null` for a run kept for provenance only. `params`: the parameters the viewer's `SegmentationStore` computes the layer from (packages/core), without Python code. `code`: the Python code entry for `kind: "py"` runs, else `null`. `code_stripped: true`: saved without its code. Such a run backs no layer, and its layer was left out of the view. |
 | `labels[]` | `{name, entry}`, with `name` matching `[A-Za-z0-9_-]{1,64}` and `entry` equal to `labels/<name>/document.json`. |

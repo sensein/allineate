@@ -259,6 +259,33 @@ def test_manifest_validation_matches_the_browser_rules():
                                                  "labels", "editor_code"])
 
 
+TOKEN = "0123456789abcdef0123456789abcdef"   # a page token (issue #73): the volume URLs of a Neuroglancer page carry its token
+
+
+def test_page_tokens_are_read_and_left_out_of_the_file():
+    """A view whose virtual volume URLs carry a page token (``virtual/<token>/<kind>/``) is saved as the same project: the
+    model runs are found, the token is left out (it means nothing outside its page); a raw segmentation URL with a token is
+    refused like one without, and a slab with a token still counts as a source. The same rules as project.ts."""
+    text = json.dumps(NG)
+    for kind in ("seg", "slab"):
+        text = text.replace(f"/virtual/{kind}/", f"/virtual/{TOKEN}/{kind}/")
+    ng_t = json.loads(text)
+    assert f"/virtual/{TOKEN}/seg/" in json.dumps(ng_t) and f"/virtual/{TOKEN}/slab/" in json.dumps(ng_t)
+    plain = json.loads(zipfile.ZipFile(io.BytesIO(project_bytes())).read("project.json"))
+    tokened = json.loads(zipfile.ZipFile(io.BytesIO(project_bytes(neuroglancer=ng_t))).read("project.json"))
+    assert tokened == plain and TOKEN not in json.dumps(tokened)
+    assert P.run_params_of(P._layer_url(layer(ng_t, PY))) == orig_params(PY)
+    assert P.without_page_token(f"precomputed://h/virtual/{TOKEN}/slab/a+b") == "precomputed://h/virtual/slab/a+b"
+    bad = copy.deepcopy(plain)
+    bad["view"]["neuroglancer"]["layers"][1]["source"] = f"precomputed://http://x/virtual/{TOKEN}/seg/eyJr.1"
+    assert any("not a virtual/seg URL" in e for e in P.validate_manifest(bad))
+    slab = next(lay for lay in ng_t["layers"] if lay["type"] == "image")
+
+    def zarrs(lay):
+        return [s["zarr"] for s in P._view_sources({"layers": [lay]})]
+    assert zarrs(slab) == zarrs(layer(NG, slab["name"])) and len(zarrs(slab)) == 2
+
+
 def test_cli(capsys):
     assert P.main(["info", str(DATA / "ts-v1.allineate.zip")]) == 0
     out = capsys.readouterr().out

@@ -28,6 +28,7 @@ import {
   isTracedShape,
   keptIdentifiers,
   summarizeLabels,
+  withoutPageToken,
   type LabelDocJson,
   type ProjectInput,
   type ProjectManifest,
@@ -66,6 +67,11 @@ const paramsOfUrl = (u: string) => decodeParams<Record<string, unknown>>(splitSe
 const layer = (ng: ViewState, name: string) => (ng.layers ?? []).find((l) => l.name === name);
 const origParams = (name: string) => paramsOfUrl(urlOf(layer(NG, name)!));
 const PY = 'py: probe';
+/** a page token (issue #73): the volume URLs of a Neuroglancer page carry the token of that page */
+const TOKEN = '0123456789abcdef0123456789abcdef';
+/** the view as a page with page tokens has it: every virtual volume URL under `virtual/<token>/` */
+const withTokens = (ng: ViewState): ViewState =>
+  JSON.parse(JSON.stringify(ng).replace(/\/virtual\/(slab|seg)\//g, `/virtual/${TOKEN}/$1/`)) as ViewState;
 const HREG = 'hwseg regions (hierarchical): depth bands / white matter';
 async function rezip(bytes: Uint8Array, edit: (files: Map<string, Uint8Array>) => void): Promise<Uint8Array> {
   const files = await readZip(bytes);
@@ -244,9 +250,9 @@ describe('project file: build', () => {
   });
 });
 
-// tests/fixtures/project/merged-names.json: hwseg.merge's seeded merge (a copy of tests/fixtures/merge/merged-names.json from
-// the merge, #63, rewritten in the current label schema by scripts/make_project_fixtures.py): two authors whose records name a
-// person, display names, a merger, a reviewer, two commits.
+// tests/fixtures/project/merged-names.json: hwseg.merge's seeded merge (a copy of the merge fixture of the same name from the
+// merge pull request, #63, not on main yet; rewritten in the current label schema by scripts/make_project_fixtures.py): two
+// authors whose records name a person, display names, a merger, a reviewer, two commits.
 const MERGED_TEXT = fs.readFileSync(FIX('merged-names.json'), 'utf8');
 const SEEDS = ['Seeded Original Alpha', 'Seeded Original Beta', 'Seeded Display Alpha', 'Seeded Display Beta', 'Seeded Merger'];
 const MORE_SEEDS = ['Seeded Reviewer', 'Seeded Committer', 'Seeded Saver'];
@@ -594,6 +600,10 @@ describe('project file: manifest validation and the JSON Schema agree', () => {
       'a raw virtual/seg URL in the view',
       mut((m) => ((m.view.neuroglancer.layers![1] as { source: string }).source = 'precomputed://http://x/virtual/seg/eyJr.1')),
     ],
+    [
+      'a raw virtual/seg URL with a page token in the view',
+      mut((m) => ((m.view.neuroglancer.layers![1] as { source: string }).source = `precomputed://http://x/virtual/${TOKEN}/seg/eyJr.1`)),
+    ],
     ['duplicate layer names', mut((m) => (m.view.neuroglancer.layers![4]!.name = m.view.neuroglancer.layers![0]!.name))],
     ['a label entry of another document', mut((m) => (m.labels[0]!.entry = 'labels/other/document.json'))],
   ];
@@ -642,6 +652,7 @@ describe('project file: sources and sniffing', () => {
         `zarr://https://dandiarchive.s3.amazonaws.com/zarr/52cc05ca-d4af-4ca5-a25a-1ae7abdae442/`,
       ],
       `precomputed://https://sensein.group/allineate/virtual/slab/${id}+52cc05ca-d4af-4ca5-a25a-1ae7abdae442~s`,
+      `precomputed://https://sensein.group/allineate/virtual/${TOKEN}/slab/${id}+52cc05ca-d4af-4ca5-a25a-1ae7abdae442~s`,
       'local://annotations',
       { url: 'run:3', transform: {} },
     ])
@@ -654,6 +665,26 @@ describe('project file: sources and sniffing', () => {
     );
     expect(unknownSources(ng('python://x'), ids)).toHaveLength(1);
     expect(unknownSources(ng('local://annotations', 'mesh'), ids)).toEqual(['layer "l": type mesh']);
+  });
+  it('a view whose volume URLs carry page tokens (#73) saves as the same file: runs found, tokens left out; loads either way', async () => {
+    const ngT = withTokens(NG);
+    expect(JSON.stringify(ngT)).toContain(`/virtual/${TOKEN}/seg/`);
+    expect(JSON.stringify(ngT)).toContain(`/virtual/${TOKEN}/slab/`);
+    const plain = await writeProject(input());
+    const tokened = await writeProject(input({ ng: ngT }));
+    expect(tokened.manifest).toEqual(plain.manifest); // the same runs, sources and view
+    expect(JSON.stringify(tokened.manifest)).not.toContain(TOKEN);
+    expect(withoutPageToken(`precomputed://h/virtual/${TOKEN}/seg/abc.1`)).toBe('precomputed://h/virtual/seg/abc.1');
+    expect(withoutPageToken('precomputed://h/virtual/seg/abc.1')).toBe('precomputed://h/virtual/seg/abc.1');
+    // a file written with the tokens still in it (a writer that kept them) loads: the slab is pointed at this site
+    const p = await readProject(plain.bytes);
+    for (const l of p.manifest.view.neuroglancer.layers ?? [])
+      if (typeof l.source === 'string' && l.source.includes('/virtual/slab/'))
+        l.source = l.source.replace('/virtual/', `/virtual/${TOKEN}/`);
+    expect(validateManifest(p.manifest)).toEqual([]);
+    const { ng } = resolveView(p, 'http://127.0.0.1:8000/', 'zz');
+    expect(urlOf(layer(ng, 'YO slab (2 strips, stitched)')!)).toMatch(/^precomputed:\/\/http:\/\/127\.0\.0\.1:8000\/virtual\/slab\//);
+    expect(unknownSources(p.manifest.view.neuroglancer, new Set(ASSETS.map((a) => a.zarr)))).toEqual([]);
   });
   it('shows names from the file on one line: no line breaks, control or bidirectional characters in a prompt', async () => {
     const fake = '\n\n- 0 model runs\n- no Python code\u202e';

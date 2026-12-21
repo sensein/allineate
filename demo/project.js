@@ -589,8 +589,10 @@ function withSourceUrl(l, url) {
   if (Array.isArray(l.source)) return { ...l, source: [isObj(l.source[0]) ? { ...l.source[0], url } : url, ...l.source.slice(1)] };
   return { ...l, source: { ...l.source, url } };
 }
+var withoutPageToken = (url) => url.replace(/virtual\/[0-9a-f]{32}\/(slab|seg)\//, "virtual/$1/");
+var VIRTUAL_KIND = /virtual\/(?:[0-9a-f]{32}\/)?(slab|seg)\//;
 function runParamsOf(url) {
-  const v = url ? volumeIdOf(url) : null;
+  const v = url ? volumeIdOf(withoutPageToken(url)) : null;
   if (!v || v.which !== "seg") return null;
   try {
     const p = decodeParams(splitSegId(v.id).id);
@@ -675,7 +677,7 @@ function validateManifest(m) {
           if (!runLayers.has(k)) e.push(`${w}: source run:${k} names no model run`);
           else if (runLayers.get(k) !== l.name) e.push(`${w}: source run:${k} belongs to layer ${JSON.stringify(runLayers.get(k))}`);
           else used.add(k);
-        } else if (url && /virtual\/seg\//.test(url))
+        } else if (url && url.match(VIRTUAL_KIND)?.[1] === "seg")
           e.push(`${w}: a model-run layer must reference model_runs (source run:<n>), not a virtual/seg URL`);
       });
       if (nAnn > PROJECT_LIMITS.viewAnnotations) e.push(`view: ${nAnn} annotations (limit ${PROJECT_LIMITS.viewAnnotations})`);
@@ -890,7 +892,7 @@ function viewSources(ng, assets = [], dandiset) {
     if (l.type !== "image") continue;
     const txt = JSON.stringify(l.source ?? "");
     const ids = [
-      ...[...txt.matchAll(/virtual\/slab\/([0-9a-f+-]+)/g)].flatMap((m) => (m[1] ?? "").split("+")),
+      ...[...txt.matchAll(/virtual\/(?:[0-9a-f]{32}\/)?slab\/([0-9a-f+-]+)/g)].flatMap((m) => (m[1] ?? "").split("+")),
       ...[...txt.matchAll(/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f-]{36})/g)].map((m) => m[1] ?? "")
     ].filter((x) => UUID.test(x));
     for (const id of ids) {
@@ -938,7 +940,8 @@ async function buildProject(input) {
     }
     const params = l.type === "segmentation" ? runParamsOf(sourceUrlOf(l)) : null;
     if (!params) {
-      layers.push(l);
+      const url = sourceUrlOf(l);
+      layers.push(url && withoutPageToken(url) !== url ? withSourceUrl(l, withoutPageToken(url)) : l);
       continue;
     }
     const { code, ...rest } = params;
@@ -1220,8 +1223,8 @@ function resolveView(p, base, stamp) {
       }
       return withSourceUrl(l, `${volumeSourceUrl("seg", encodeParams(params), base)}.${stamp}`);
     }
-    if (url && /^precomputed:\/\/https?:\/\/.*?\/virtual\/slab\//.test(url))
-      return withSourceUrl(l, url.replace(/^(precomputed:\/\/)https?:\/\/.*?\/virtual\//, `$1${site}`));
+    if (url && /^precomputed:\/\/https?:\/\/.*?\/virtual\/(?:[0-9a-f]{32}\/)?slab\//.test(url))
+      return withSourceUrl(l, url.replace(/^(precomputed:\/\/)https?:\/\/.*?\/virtual\/(?:[0-9a-f]{32}\/)?/, `$1${site}`));
     return l;
   });
   return { ng, pythonLayers };
@@ -1235,7 +1238,7 @@ function unknownSources(ng, zarrIds) {
     for (const s of srcs) {
       const u = typeof s === "string" ? s : isObj(s) && typeof s.url === "string" ? s.url : "";
       if (u === "local://annotations" || RUN_REF.test(u)) continue;
-      const vs = u.match(/^precomputed:\/\/https?:\/\/[^\s"]*?\/virtual\/(slab|seg)\/([A-Za-z0-9_~.+-]+)$/);
+      const vs = u.match(/^precomputed:\/\/https?:\/\/[^\s"]*?\/virtual\/(?:[0-9a-f]{32}\/)?(slab|seg)\/([A-Za-z0-9_~.+-]+)$/);
       if (vs) {
         if (vs[1] === "seg" || vs[2].replace(/~s$/, "").split("+").every((id) => UUID.test(id) && (!zarrIds || zarrIds.has(id))))
           continue;
@@ -1311,5 +1314,6 @@ export {
   validateLabelDoc,
   validateManifest,
   viewSources,
+  withoutPageToken,
   writeProject
 };
