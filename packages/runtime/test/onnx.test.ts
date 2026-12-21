@@ -220,6 +220,13 @@ describe('exported networks in the registry and the planner', () => {
     const far = planJob(tissue, { levels, view: view(400), fovW: 1600, limits: { maxStorageBufferBindingSize: 0 }, src: { ids: ['a'] } });
     expect(far.params).toBeUndefined();
     expect(far.plan.reason).toMatch(/zoom in first/);
+    // the band is the scale on screen: a 131 um/px view (a whole slab) runs although its padded run box reads 170 um/px
+    const slab = planJob(tissue, { levels, view: view(131), fovW: 1600, limits: { maxStorageBufferBindingSize: 0 }, src: { ids: ['a'] } });
+    expect(slab.plan).toMatchObject({ accepted: true });
+    expect(slab.plan.viewUmPerPx).toBeCloseTo(131, 6);
+    expect(slab.plan.umPerPx).toBeCloseTo(131 * 1.3, 6);
+    const over = planJob(tissue, { levels, view: view(165), fovW: 1600, limits: { maxStorageBufferBindingSize: 0 }, src: { ids: ['a'] } });
+    expect(over.plan).toMatchObject({ accepted: false, reason: 'zoom in first (165.0 um/px)' });
     // nuclei: never coarser than the trained voxel range (<= 5.25 um), even where the zoom alone would pick a coarser level
     const lim = { maxStorageBufferBindingSize: 0 };
     expect(planJob(nuclei, { levels, view: view(1), fovW: 1600, limits: lim, src: { ids: ['a'] } }).params).toMatchObject({ level: 0 });

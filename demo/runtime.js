@@ -1473,9 +1473,13 @@ function planOnnx(entry, input) {
   const gx = pad(view.gx);
   const gy = pad(view.gy);
   const umPerPx = (gx[1] - gx[0]) * levels[0].sp[2] / fovW;
+  const viewUmPerPx = (view.gx[1] - view.gx[0]) * levels[0].sp[2] / fovW;
   const zoom = entry.zoom_um_per_px;
-  if (zoom && umPerPx > zoom[1])
-    return { plan: { accepted: false, umPerPx, reason: `zoom in first (${umPerPx.toFixed(1)} um/px)`, covers: false }, needs };
+  if (zoom && viewUmPerPx > zoom[1])
+    return {
+      plan: { accepted: false, umPerPx, viewUmPerPx, reason: `zoom in first (${viewUmPerPx.toFixed(1)} um/px)`, covers: false },
+      needs
+    };
   let level = onnxLevel(levels, umPerPx * (spec.px_per_voxel ?? 2));
   const hi = entry.input?.spacing_um?.[1];
   while (level > 0 && hi !== void 0 && levels[level].sp[2] > hi) level--;
@@ -1485,7 +1489,7 @@ function planOnnx(entry, input) {
   const core = spec.tile.core;
   const tiles = Math.ceil((box[1] - box[0]) / core) * Math.ceil((box[3] - box[2]) / core);
   const used = Math.min(tiles, DEFAULT_LIMITS.maxTiles);
-  const plan = { accepted: true, umPerPx, level, box, core, tiles, used, covers: used === tiles, ...z };
+  const plan = { accepted: true, umPerPx, viewUmPerPx, level, box, core, tiles, used, covers: used === tiles, ...z };
   const params = {
     kind: "onnx",
     model: entry.id,
