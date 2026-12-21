@@ -511,6 +511,28 @@ def test_ssl_and_init_refuse_the_scale_adaptive_candidates(monkeypatch, arch, ov
         C.load_config(cfg, over)
 
 
+@pytest.mark.parametrize("over", [["ssl.enabled=true", "data.task=none", "data.dense=[]", "model.heads=[tissue]"],
+                                  ["init.checkpoint=/x/runs/ssl-mae-v2/checkpoints/ckpt-0010000.pt"],
+                                  ["init.freeze=[enc]"]])
+def test_ssl_and_init_refuse_main_2d_unet_and_use_cases(monkeypatch, over):
+    """After main's #157 (model.kernel_z) and #155 (data.case): #14 works on #12's 3-D body only, and its pretraining
+    reads whole views, so a 2-D U-Net (kernel_z 1) and an SSL run with data.case are refused, not silently changed."""
+    monkeypatch.setenv("HWSEG_WORK", "/x")
+    base = ROOT / "train" / "configs" / "unet_baseline.yaml"
+    C.load_config(base, ["model.kernel_z=1", "model.strides=[[1, 2, 2], [1, 2, 2], [1, 2, 2], [1, 2, 2]]"])
+    with pytest.raises(C.ConfigError, match="model.kernel_z=3"):
+        C.load_config(base, ["model.kernel_z=1", "model.strides=[[1, 2, 2], [1, 2, 2], [1, 2, 2], [1, 2, 2]]", *over])
+    if "ssl.enabled=true" in over:
+        with pytest.raises(C.ConfigError, match="data.case"):
+            C.load_config(base, [*over, "data.case=plane2d"])
+        cfg = C.load_config(base, over)
+        net = SSL.build(cfg)                                                       # kernel_z 3 reaches no body argument
+        assert net.body.kernel_z == 3
+        cfg["model"]["kernel_z"] = 1
+        with pytest.raises(ValueError, match="kernel_z"):
+            SSL.build(cfg)
+
+
 def test_init_and_label_subset_config_refuse_other_models_and_scalars():
     with pytest.raises(C.ConfigError, match="init.checkpoint needs model.name unet3d"):
         C.load_config(None, ["init.checkpoint=/x/ckpt.pt"])                         # the default model is tiny3d

@@ -272,6 +272,9 @@ def build(cfg):
     m.pop("context", None), m.pop("transformer", None)
     if arch != "unet":
         raise ValueError(f"ssl pretraining works on #12's U-Net body only: model.arch=unet, not {arch!r}")
+    kz = int(m.pop("kernel_z", 3))                    # issue #157's 2-D U-Net: not pretrained here
+    if kz != 3:
+        raise ValueError(f"ssl pretraining works on #12's 3-D U-Net body only: model.kernel_z=3, not {kz}")
     return SSLNet(patch=tuple(cfg["data"]["patch"]), proj_dim=int(cfg["ssl"]["proj_dim"]),
                   contrast=float(cfg["ssl"]["contrast_weight"]) > 0, **m)
 
