@@ -228,6 +228,15 @@ function getPy() {
     say('python ready'); return py;
   })();
 }
+// The stain of the data a Python run reads: looked up in the site's asset list by the zarr ids of the image layer it reads (the
+// first image layer, as for models), so it does not depend on layer names (the primary layer is "strip" / "slab (...)", and
+// Explore adds hidden "<stain> (N strips)" layers). '' when unknown. Stored in a Python layer's view, so a layer regenerated from
+// a link uses the same stain.
+let assetsP = null;
+async function stainOf(ids) {
+  assetsP ||= fetch(HERE('assets.json')).then((r) => (r.ok ? r.json() : [])).catch(() => []);
+  const a = (await assetsP).find((x) => (ids || []).includes(x.zarr)); return a ? a.stain : '';
+}
 async function pyRead(level, depth, margin) {
   let view;
   if (pyCtx && pyCtx.forced) view = pyCtx.forced;                                // regeneration: the saved view, not the live one
@@ -241,7 +250,7 @@ async function pyRead(level, depth, margin) {
     let m = mk(lv); const nzw = Math.max(1, Math.round(depth || 1));
     while (nzw * (m.box[1] - m.box[0]) * (m.box[3] - m.box[2]) > 8e6 && lv < zarr.top) m = mk(++lv);       // keep the crop within memory
     const zl = clamp(Math.floor((fov.c[A.z] - off[0]) / m.f), 0, m.L.shape[0] - 1), zA = clamp(zl - (nzw >> 1), 0, Math.max(0, m.L.shape[0] - nzw)), zB = Math.min(m.L.shape[0], zA + nzw);
-    view = { level: lv, box: m.box, zA, zB, zl, src: srcSpec, umPerPx: Math.abs(umPerPx) };
+    view = { level: lv, box: m.box, zA, zB, zl, src: srcSpec, umPerPx: Math.abs(umPerPx), stain: await stainOf(srcSpec.ids) };
   }
   const src = await openSource(view.src), L = src.z.levels[view.level], [y0, y1, x0, x1] = view.box;
   say(`python: reading ${view.zB - view.zA} x ${y1 - y0} x ${x1 - x0} voxels at level ${view.level}...`);
@@ -250,7 +259,8 @@ async function pyRead(level, depth, margin) {
   const valid = new Uint8Array((view.zB - view.zA) * (y1 - y0) * (x1 - x0)), data = await src.z.crop(view.level, view.zA, view.zB, y0, y1, x0, x1, valid);
   for (let i = 0; i < data.length; i++) if (!valid[i]) data[i] = NaN;
   if (!pyCtx || !pyCtx.forced) lastPyView = view;
-  return { data, shape: [view.zB - view.zA, y1 - y0, x1 - x0], level: view.level, spacing: [...L.sp], origin: [view.zA, y0, x0], plane: view.zl - view.zA, umPerPx: view.umPerPx ?? 0 };
+  const stain = view.stain ?? (await stainOf(view.src.ids));                   // older saved views carry no stain: from their source
+  return { data, shape: [view.zB - view.zA, y1 - y0, x1 - x0], level: view.level, spacing: [...L.sp], origin: [view.zA, y0, x0], plane: view.zl - view.zA, umPerPx: view.umPerPx ?? 0, stain: stain || '' };
 }
 function pyBlock(flat, shape, view) {
   const [nz, h, w] = shape; return { x0: view.box[2], x1: view.box[2] + w, y0: view.box[0], y1: view.box[0] + h, z0: view.zA, z1: view.zA + nz, lab: new Uint32Array(flat) };   // copy: `flat` can be a view into Pyodide's memory, which is reused after the run
@@ -263,7 +273,7 @@ window.__hwPy = {
     const block = pyBlock(flat, shape.toJs ? shape.toJs() : shape, view);
     if (pyCtx && pyCtx.capture) { pyCtx.capture.push({ name, block }); return; }   // regenerating: keep it, with its name (the code may make several layers)
     { let nz = 0, mx = 0; for (const q of block.lab) { if (q) nz++; if (q > mx) mx = q; } say(`python: segmentation ${nz} labeled voxels, max id ${mx}, view ${JSON.stringify(view.box)} z ${view.zA}-${view.zB}`); }
-    const P = { kind: 'py', name, code: pyCode, view: { level: view.level, box: view.box, zA: view.zA, zB: view.zB, zl: view.zl, src: view.src, umPerPx: view.umPerPx } }, id = SegmentationStore.idOf(P);
+    const P = { kind: 'py', name, code: pyCode, view: { level: view.level, box: view.box, zA: view.zA, zB: view.zB, zl: view.zl, src: view.src, umPerPx: view.umPerPx, ...(view.stain ? { stain: view.stain } : {}) } }, id = SegmentationStore.idOf(P);
     pyApproved.add(id);                                                          // we ran this code ourselves
     const ps = await openSource(view.src); addLayer(segLayer('py: ' + name, segSource(putSeg(P, [block]), ps.off, view.level, ps.z)));
     say(`python: segmentation layer "py: ${name}" (${shape[0] ?? ''} planes)`);
@@ -283,11 +293,12 @@ window.__hwPy = {
   },
 };
 // Python modules this site ships next to the prelude (demo/py/<name>.py), written into Pyodide's file system the first time code
-// imports one; the packages they import (scipy) load with them. A layer regenerated from its saved code finds them the same way.
+// names one (anywhere, e.g. `import levelsets_lite as ls`); the packages they import (scipy) load with them. A layer regenerated
+// from its saved code finds them the same way.
 const PY_MODULES = ['levelsets_lite'], pyLoaded = new Set();
 async function withPyModules(py, code) {
   for (const name of PY_MODULES) {
-    if (pyLoaded.has(name) || !new RegExp(`^\\s*(import|from)\\s+${name}\\b`, 'm').test(code)) continue;
+    if (pyLoaded.has(name) || !new RegExp(`\\b${name}\\b`).test(code)) continue;
     const res = await fetch(HERE(`py/${name}.py`)); if (!res.ok) throw new Error(`could not load py/${name}.py (${res.status})`);
     const txt = await res.text(), D = '/opt/allineate';                          // the directory trace-ui.js uses for hwseg.labels
     await py.loadPackagesFromImports(txt); py.FS.mkdirTree(D); py.FS.writeFile(`${D}/${name}.py`, txt);

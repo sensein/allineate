@@ -2,31 +2,25 @@
 # steps, slow bias field, edge falloff, robust z-score), features at scales in micrometres, then multiphase Chan-Vese for the
 # tissue and for an inner region nested in it. Built for views of several mm (it was tested at bank levels 5-6); NumPy and
 # SciPy only (demo/py/levelsets_lite.py, a port of src/hwseg/levelsets kept equal to it by tests/test_levelsets_lite.py).
-import re
 import numpy as np
 import levelsets_lite as ls
 
 FEATURES = "intensity"        # "intensity": the 150 um-smoothed intensity (the #188 default); "stack": intensity, local variance,
                               # structure-tensor coherence and, where nuclei are resolvable, nuclear density. The default is open.
-STAIN = "auto"                # "auto": from the image layer's name; YO, NN, LEC (white matter dimmer) or MBP, SMI312 (brighter)
+STAIN = "auto"                # "auto": the stain of the image read; or YO, NN, LEC (white matter dimmer), MBP, SMI312 (brighter)
 MAX_PX = 384                  # the pipeline runs on at most this many voxels per in-plane axis (block means of a larger view)
 ITERS_TISSUE, ITERS_INNER = 60, 300   # evolution caps (the package defaults; both stop early when the phases settle)
 
 v = await ng.read(depth=3)
 print(v)
-if STAIN == "auto":
-    STAIN, how = "YO", "assumed: set STAIN"
-    try:
-        import js
-        for lay in js.viewer.state.toJSON().layers:
-            m = re.match(r"\s*(YO|NN|LEC|MBP|SMI312|SMI)\b", str(lay.name))
-            if str(lay.type) == "image" and m:
-                STAIN, how = m.group(1), "from the image layer name"
-                break
-    except Exception:
-        pass
+if STAIN == "auto":                                   # the stain of the image read (the site's asset list, kept with the layer)
+    STAIN, how = (v.stain, "of the image read") if v.stain else ("unknown", "not found: set STAIN")
 else:
     how = "set in the code"
+if STAIN in ls.WM_DIMMER_STAINS + ls.WM_BRIGHTER_STAINS:
+    print("stain %s (%s): white matter would be %s than the rest of the tissue" % (STAIN, how, "dimmer" if STAIN in ls.WM_DIMMER_STAINS else "brighter"))
+else:
+    print("stain %s (%s): no naming rule, inner region left unnamed" % (STAIN, how))
 if not v.valid[v.plane].any():                         # nothing but no data on this plane (outside the strips)
     print("no image data on this plane: nothing to do")
 else:
@@ -35,9 +29,10 @@ else:
                iters_tissue=ITERS_TISSUE, iters_wm=ITERS_INNER)
     rec = r["record"]
     ws, wsp = rec["work_shape"], rec["work_spacing_um"]
-    print("view %.2f x %.2f mm; stain %s (%s); features %s -> %s" % (ext[0], ext[1], STAIN, how, FEATURES, ", ".join(rec["stack"]) or "-"))
+    print("view %.2f x %.2f mm; features %s -> %s" % (ext[0], ext[1], FEATURES, ", ".join(rec["stack"]) or "-"))
     print(("downsampled %dx in-plane (block means of the voxels with data) to " % rec["factor"] if rec["factor"] > 1 else "ran at ")
-          + "%d x %d x %d voxels of %.0f x %.0f x %.0f um" % (ws[0], ws[1], ws[2], wsp[0], wsp[1], wsp[2]))
+          + "%d x %d x %d voxels of %.0f x %.0f x %.0f um" % (ws[0], ws[1], ws[2], wsp[0], wsp[1], wsp[2])
+          + (" (the result of an earlier identical run, reused)" if rec.get("cached") else ""))
     it = rec["iterations"]
     print("iterations: tissue %s, inner %s (caps %d, %d); tile steps removed: %d; edge falloff measured over %s um; %s"
           % ((it["tissue"] or {}).get("iterations", "-"), (it["inner"] or {}).get("iterations", "-"), ITERS_TISSUE, ITERS_INNER,

@@ -437,18 +437,34 @@ code imports it. The port has the same math as `normalize`, `features`, `regions
 strip-seam rows (the panel does not know the stitch geometry; data-found tile steps are still removed), no geodesic
 active contour, Otsu and ranks accumulated in float64 (Pyodide's NumPy is 32-bit), and a matrix form of the long
 Gaussians on small grids (equal up to rounding). `tests/test_levelsets_lite.py` runs both on an artifact phantom with
-either feature choice: normalized intensity, tissue mask, feature stack and level sets agree (labels on at least 99.9%
-of the voxels, the same naming call), and the downsampled run is checked against the phantom's truth.
+either feature choice, with a dimmer-rule stain (YO) and brighter-rule stains (MBP, SMI312) on float32 input as the
+panel reads it: normalized intensity, tissue mask, feature stack and level sets agree (labels on at least 99.9% of the
+voxels, the same naming call), and the downsampled run is checked against the phantom's truth.
+
+**What the missing seam rows cost.** The package with and without the seam rows, on the fixed artifact phantom
+(16 x 128 x 128, seeds 1-5, package defaults; a seed changes noise and texture only), against truth: with strip seams
+alone, balanced accuracy 0.975-0.977 with the rows against 0.973-0.974 without (difference +0.001 +- 0.001, GM/WM
+balanced accuracy +0.002 +- 0.001), labels agreeing on 99.1-99.3% of the voxels with data; with all artifacts,
++0.001 +- 0.003 (GM/WM +0.002 +- 0.005), agreement 97.9-99.0%. Data-found step detection and the bias field take most
+of the seam steps. This is one geometry with fixed seam steps (0.15-0.25 log), not held-out geometry.
+
+**Stain.** The hook gives Python the stain of the image it reads (`View.stain`, looked up in the site's asset list by
+the image's zarr ids, so it does not depend on layer names) and keeps it in a Python layer's saved view, so a layer
+regenerated from a link uses the same stain. A stain in neither rule list (for example GFAP) has no naming rule: the
+inner region stays unnamed, in the port and in the package (`regions.name_classes`).
 
 The demo reads 3 planes, block-averages the view to at most 384 voxels per in-plane axis (voxels with data only), runs
 with the package's iteration limits (60 and 300, both stop early) and writes two segmentation layers: 1 edge band (no
 class decision), 2 outer tissue, 3 inner phase; and depth bands from the tissue edge, one per edge-band width (300 um,
-or 1.5 voxels of the working grid when that is wider), so band 1 is the edge band. `FEATURES` at the top of the demo
-chooses `"intensity"` (the default above) or `"stack"`. The inner phase is called white matter only when the stain rule
-fires, and the demo then prints that the name is unvalidated; it always prints the limits above. In the end-to-end
-test (`demo/test/py_demos_test.mjs`, YO, NN and LEC at 150, 8 and 1.2 um per screen pixel) the pipeline itself takes
-about 2-9 s in Pyodide (5-17 s per run, with reading the view). Views under 3 mm across get a note: the scales here
-(300 um band, 1.5 mm initial depth) were set for views of several mm.
+or 1.5 voxels of the working grid when that is wider), so band 1 is the edge band. The two layers come from one run:
+results are cached per view and settings, so regenerating them one at a time from a link runs the pipeline once. Above
+a downsampling factor of 1, labels are per block: blocks with data in at least half their voxels are labeled (and
+`ng.segmentation` writes 0 again on their no-data voxels), blocks with less are left out. `FEATURES` at the top of the
+demo chooses `"intensity"` (the default above) or `"stack"`. The inner phase is called white matter only when the
+stain rule fires, and the demo then prints that the name is unvalidated; it always prints the limits above. In the
+end-to-end test (`demo/test/py_demos_test.mjs`, YO, NN and LEC at 150, 8 and 1.2 um per screen pixel) the pipeline
+itself takes about 2-9 s in Pyodide (5-17 s per run, with reading the view). Views under 3 mm across get a note: the
+scales here (300 um band, 1.5 mm initial depth) were set for views of several mm.
 
 ## Next
 

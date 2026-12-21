@@ -12,6 +12,7 @@ from hwseg.levelsets import features as FE
 from hwseg.levelsets import normalize as N
 from hwseg.levelsets import phantom as PH
 from hwseg.levelsets import pipeline as PL
+from hwseg.levelsets import regions as R
 
 LITE = pathlib.Path(__file__).resolve().parents[1] / "demo" / "py" / "levelsets_lite.py"
 CAPS = dict(iters_tissue=40, iters_wm=150)                # the demo's caps; both pipelines get the same
@@ -32,11 +33,15 @@ def ph():
     return PH.artifact_phantom(seed=1, shape=(6, 128, 128))
 
 
-@pytest.fixture(scope="module", params=["intensity", "stack"])
+@pytest.fixture(scope="module", params=[("intensity", "YO", np.float64), ("stack", "YO", np.float64),
+                                        ("intensity", "MBP", np.float32), ("stack", "SMI312", np.float32)],
+                ids=["intensity-YO", "stack-YO", "intensity-MBP-float32", "stack-SMI312-float32"])
 def pair(request, ph):
-    names = ls.STACKS[request.param]
-    full = PL.run_view(ph["l"], ph["spacing"], stain="YO", stack_names=names, evolve=CAPS)
-    lite = ls.run_view(ph["l"], ph["spacing"], stain="YO", stack_names=names, evolve=CAPS)
+    feats, stain, dtype = request.param
+    names = ls.STACKS[feats]
+    l = ph["l"].astype(dtype)                                  # the panel's views are float32
+    full = PL.run_view(l, ph["spacing"], stain=stain, stack_names=names, evolve=CAPS)
+    lite = ls.run_view(l, ph["spacing"], stain=stain, stack_names=names, evolve=CAPS)
     return request.param, full, lite
 
 
@@ -74,6 +79,35 @@ def test_level_sets_labels_and_naming_agree(pair):
     assert a["record"]["white_matter"] == b["record"]["white_matter"]
     assert abs(a["record"]["naming"]["effect"] - b["record"]["naming"]["effect"]) < 1e-6
     assert a["record"]["wm_cv"]["iterations"] == b["record"]["wm_cv"]["iterations"]
+
+
+def test_a_stain_without_a_rule_names_nothing_in_both(ph):
+    for mod in (ls, R):
+        call, rec = mod.name_classes(np.zeros((2, 4, 4)), np.ones((2, 4, 4), bool), np.ones((2, 4, 4), bool), stain="GFAP")
+        assert call is None and "no naming rule" in rec["reason"]
+    r = ls.run(np.where(ph["valid"], ph["l"], np.nan), ph["spacing"], stain="GFAP", max_px=64, **CAPS)
+    assert r["white_matter"] is None and (r["regions"] == 3).any()
+
+
+def test_run_is_cached_per_view_and_settings(ph):
+    x = np.where(ph["valid"], ph["l"], np.nan)
+    a = ls.run(x, ph["spacing"], stain="YO", max_px=64, **CAPS)
+    b = ls.run(x, ph["spacing"], stain="YO", max_px=64, **CAPS)
+    c = ls.run(x, ph["spacing"], stain="MBP", max_px=64, **CAPS)
+    assert b["record"].get("cached") and not c["record"].get("cached") and b["regions"] is a["regions"]
+
+
+def test_missing_seam_rows_cost_little_on_the_seam_phantom():
+    """The panel does not know the stitch geometry, so the port never gets seam rows. On a phantom with strip seams
+    (steps of 0.15-0.25 log at known rows), the package with and without the rows scores about the same against truth
+    (the data-found step detection and the bias field take most of the steps); numbers in LEVELSET-PIPELINE.md."""
+    p = PH.artifact_phantom(seed=1, shape=(6, 128, 128), artifacts=("seams",))
+    sc = {}
+    for k, rows in (("with", p["seam_rows"]), ("without", None)):
+        run = PL.run_view(p["l"], p["spacing"], stain="YO", seam_rows=rows, evolve=CAPS)
+        sc[k] = PL.score_labels(p["labels"], PL._labels_new(run), p["sd_pial"], p["sd_wm"], run["result"]["phi_wm"],
+                                p["spacing"])["balanced_accuracy"]
+    assert abs(sc["with"] - sc["without"]) < 0.03, sc
 
 
 def test_run_labels_are_the_pipeline_labels_at_full_resolution(ph):

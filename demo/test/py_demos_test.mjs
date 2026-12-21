@@ -41,7 +41,7 @@ for (const st of stains) {
       let ok = r.ok;
       if (d.file.startsWith('01_')) ok = ok && /percentiles/.test(r.out);
       else if (d.file.startsWith('03_')) ok = ok && +blobs > 0 && layers.some((n) => /blobs/.test(n));
-      else if (d.file.startsWith('06_')) ok = ok && /limits: .*unvalidated/.test(r.out) && (layers.some((n) => /level sets: tissue/.test(n)) || (P < 5 && /no tissue found/.test(r.out)));   // a fine-zoom view can hold no tissue component of 0.2 mm^2
+      else if (d.file.startsWith('06_')) ok = ok && new RegExp(`^stain ${st} \\(of the image read\\)`, 'm').test(r.out) && /limits: .*unvalidated/.test(r.out) && (layers.some((n) => /level sets: tissue/.test(n)) || (P < 5 && /no tissue found/.test(r.out)));   // a fine-zoom view can hold no tissue component of 0.2 mm^2
       else if (/^0[245]_/.test(d.file)) ok = ok && pct.length && pct[pct.length - 1] > 0 && pct[pct.length - 1] <= (d.file.startsWith('02_') ? 100 : 99.5) && layers.length > 0;   // a view entirely inside tissue is legitimately 100% tissue
       else ok = ok && layers.length > 0;
       if (!ok) failures++;

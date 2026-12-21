@@ -702,7 +702,10 @@ def chan_vese(F, phis, spacing, weight=None, domain=None, mu=0.2, iters=200, dt=
 
 
 def name_classes(z, inner, outer, stain="YO", min_effect=0.5):
-    """The declared (unvalidated) stain rule: is the inner phase white matter? Returns (call, record)."""
+    """The declared (unvalidated) stain rule: is the inner phase white matter? A stain in neither rule list names
+    nothing. Returns (call, record)."""
+    if stain not in WM_DIMMER_STAINS + WM_BRIGHTER_STAINS:
+        return None, dict(reason=f"no naming rule for stain {stain}", effect=None, stain=stain)
     zi, zo = z[inner & np.isfinite(z)], z[outer & np.isfinite(z)]
     if zi.size < 16 or zo.size < 16:
         return None, dict(reason="a phase has fewer than 16 voxels", effect=None)
@@ -835,10 +838,23 @@ def run(l, spacing, valid=None, stain="YO", features="intensity", max_px=384, it
     2 tissue outside the inner phase, 3 inner phase (named white matter only when the stain rule fires);
     ``depth``: depth bands from the tissue edge, band k for distances in [(k - 1) step, k step) (``depth_step_um``,
     default the edge band width, so band 1 is the edge band), the last band open-ended; 0 outside the tissue and in
-    planes without a tissue edge. Returns dict(regions, depth, white_matter, record)."""
+    planes without a tissue edge. Returns dict(regions, depth, white_matter, record).
+
+    At a downsampling factor above 1, labels come back per f x f block: a block with data in at least half of its
+    voxels is labeled as a whole (``ng.segmentation`` then writes 0 again on its no-data voxels, from ``view.valid``),
+    and a block with less (at the border of the data) is left out (0), so a strip of up to f - 1 voxels along a data
+    border can stay unlabeled. Results are cached by input and settings (the last 4), so code that writes several
+    layers from one view, or regenerates them one at a time from a link, runs the pipeline once."""
     t0 = time.time()
     x = np.asarray(l, np.float64)
     v = np.isfinite(x) if valid is None else (np.asarray(valid, bool) & np.isfinite(x))
+    import hashlib
+    key = (hashlib.sha1(np.ascontiguousarray(np.where(v, x, 0.0)).tobytes() + np.packbits(v).tobytes()).hexdigest(),
+           x.shape, tuple(float(s) for s in spacing), stain, repr(features), int(max_px), int(iters_tissue),
+           int(iters_wm), depth_step_um, int(max_bands))
+    if key in _CACHE:                                  # the same view again (a link regenerating each of the demo's layers)
+        hit = _CACHE[key]
+        return dict(hit, record=dict(hit["record"], cached=True))
     xd, vd, spd, f = downsample(x, v, spacing, max_px)
     names = STACKS[features] if isinstance(features, str) else tuple(features)
     r = run_view(xd, spd, stain=stain, valid=vd, stack_names=names,
@@ -863,4 +879,10 @@ def run(l, spacing, valid=None, stain="YO", features="intensity", max_px=384, it
                            steps=r["norm"]["record"].get("steps", []), edge=r["norm"]["record"].get("edge"),
                            depth_step_um=step, tissue_fraction=r["norm"]["record"].get("tissue_fraction")))
     out["record"]["seconds"]["total"] = round(time.time() - t0, 2)
+    _CACHE[key] = out
+    while len(_CACHE) > 4:
+        _CACHE.pop(next(iter(_CACHE)))
     return out
+
+
+_CACHE = {}                                            # the last few results of run(), by input and settings
