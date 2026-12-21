@@ -8,8 +8,8 @@ export class Limiter { constructor(n) { this.n = n; this.q = []; this.run = 0; }
   async go(fn) { if (this.run >= this.n) await new Promise((r) => this.q.push(r)); this.run++;
     try { return await fn(); } finally { this.run--; const r = this.q.shift(); if (r) r(); } } }
 
-const fetchWarned = new Set();   // one console line per store for chunks that failed to load (not cached; asked again next time)
 export class Zarr {
+  static retryDelays = [250, 750, 2000];   // ms before each retry of a failed chunk fetch
   constructor(id) { this.stat = { inflight: 0, chunks: 0, bytes: 0 }; this.base = S3 + id; this.cache = new Map(); this.bytes = 0; this.net = 0; this.lim = new Limiter(8); this.inflight = new Map(); }
   async init() {
     const attrs = await (await fetch(this.base + '/.zattrs')).json();
@@ -29,24 +29,25 @@ export class Zarr {
     const L = this.levels[l], n = L.chunks[0] * L.chunks[1] * L.chunks[2];
     this.stat.inflight++;
     const p = this.lim.go(async () => {
-      // a chunk the store does not have (404, or 403 from S3 for a missing key) is all 0 = no data, and is cached; a failed
-      // fetch (network error, 5xx, bad payload) is also returned as 0 for this read, but not cached, so a later read retries
-      let arr, keep = true;
-      try {
-        const r = await fetch(`${this.base}/${L.path}/0/0/${cz}/${cy}/${cx}`);
-        if (r.status === 404 || r.status === 403) arr = new Uint16Array(n);
-        else if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        else {
-          const buf = new Uint8Array(await r.arrayBuffer()); this.net += buf.length;
-          const raw = bloscDecode(buf, (s, o) => fz.decompress(s, o));
-          arr = new Uint16Array(raw.buffer, raw.byteOffset, raw.byteLength >> 1);
-        }
-      } catch (e) {
-        arr = new Uint16Array(n); keep = false;
-        if (!fetchWarned.has(this.base)) { fetchWarned.add(this.base); console.warn(`zarr: chunk ${key} of ${this.base} failed to load (${e && e.message}); read as no data, not cached`); }
+      // a chunk the store does not have (404, or 403 from S3 for a missing key) is all 0 = no data, and is cached. Any other
+      // failure (network error, 5xx, bad payload) is retried with backoff and, if it still fails, rejects: it is never read as
+      // no data, because a transient failure in one viewer would then change what a Python layer computes there (issue #211)
+      let arr, err;
+      for (let t = 0; t <= Zarr.retryDelays.length && !arr; t++) {
+        if (t) await new Promise((r) => setTimeout(r, Zarr.retryDelays[t - 1]));
+        try {
+          const r = await fetch(`${this.base}/${L.path}/0/0/${cz}/${cy}/${cx}`);
+          if (r.status === 404 || r.status === 403) arr = new Uint16Array(n);
+          else if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          else {
+            const buf = new Uint8Array(await r.arrayBuffer()); this.net += buf.length;
+            const raw = bloscDecode(buf, (s, o) => fz.decompress(s, o));
+            arr = new Uint16Array(raw.buffer, raw.byteOffset, raw.byteLength >> 1);
+          }
+        } catch (e) { err = e; }
       }
       this.inflight.delete(key); this.stat.inflight--;
-      if (!keep) return arr;
+      if (!arr) throw new Error(`zarr: could not read chunk ${key} of ${this.base} (${err && err.message})`);
       this.cache.set(key, arr); this.bytes += arr.byteLength;
       for (const [k, v] of this.cache) { if (this.bytes < 700e6) break; this.cache.delete(k); this.bytes -= v.byteLength; }
       this.stat.chunks++; this.stat.bytes = this.net;
@@ -65,7 +66,9 @@ export class Zarr {
       for (let b = Math.floor(y0 / cy); b <= Math.floor((y1 - 1) / cy); b++)
         for (let c = Math.floor(x0 / cx); c <= Math.floor((x1 - 1) / cx); c++)
           jobs.push(this.chunk(l, a, b, c).then((data) => ({ a, b, c, data })));
-    for (const { a, b, c, data } of await Promise.all(jobs)) {
+    const got = await Promise.allSettled(jobs), bad = got.filter((g) => g.status === 'rejected');
+    if (bad.length) throw new Error(`could not read ${bad.length} chunk${bad.length > 1 ? 's' : ''} (${bad[0].reason && bad[0].reason.message}); try again`);
+    for (const { a, b, c, data } of got.map((g) => g.value)) {
       const zs = Math.max(z0, a * cz), ze = Math.min(z1, (a + 1) * cz), ys = Math.max(y0, b * cy), ye = Math.min(y1, (b + 1) * cy),
         xs = Math.max(x0, c * cx), xe = Math.min(x1, (c + 1) * cx);
       for (let z = zs; z < ze; z++) for (let y = ys; y < ye; y++) {
