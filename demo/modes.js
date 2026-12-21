@@ -394,10 +394,25 @@ async function listAll(glob, signal) {
 }
 var assets = null;
 var thumbs = /* @__PURE__ */ new Map();
+var THUMB_CONCURRENCY = 2;
 var running = 0;
 var waiting = [];
+var listShown = false;
+var shownAgain = [];
+function setListShown(on) {
+  listShown = on;
+  if (on) for (const r of [...shownAgain.splice(0), ...waiting.splice(0)]) r();
+}
+var idle = () => new Promise((r) => typeof requestIdleCallback === "function" ? requestIdleCallback(() => r(), { timeout: 2e3 }) : setTimeout(r, 50));
 async function limited(f) {
-  if (running >= 2) await new Promise((r) => waiting.push(r));
+  for (; ; ) {
+    while (!listShown) await new Promise((r) => shownAgain.push(r));
+    if (running >= THUMB_CONCURRENCY) await new Promise((r) => waiting.push(r));
+    else {
+      await idle();
+      if (listShown && running < THUMB_CONCURRENCY) break;
+    }
+  }
   running++;
   try {
     return await f();
@@ -531,11 +546,22 @@ function buildExplore(d) {
       h("button", { type: "button", onclick: () => d.goMode("workbench") }, "All controls")
     )
   );
+  let active = false;
   function show(s) {
     state = s;
     document.body.dataset.hwExplore = s;
     d.onState(s);
     if (s === "view") renderChannels();
+    update();
+  }
+  function setActive(on) {
+    active = on;
+    update();
+  }
+  function update() {
+    const on = active && state === "browse";
+    setListShown(on);
+    if (on) load();
   }
   function setFilter(k, v) {
     if (v) filters[k] = v;
@@ -555,7 +581,9 @@ function buildExplore(d) {
         e.target.hwLoad?.();
       }
     },
-    { root: list, rootMargin: "200px" }
+    // the viewport, not the list: on a narrow screen the list is not a scroller (the page is), and the list's own
+    // clipping still counts where it is one, so only the cards on screen load
+    { rootMargin: "200px" }
   ) : null;
   function card(s) {
     const primary = openStain(s, filters.stain);
@@ -641,6 +669,7 @@ function buildExplore(d) {
     shown = filterSamples(samples, filters);
     count.textContent = `${shown.length} of ${samples.length} samples`;
     clear.disabled = !Object.keys(filters).length;
+    io?.disconnect();
     list.replaceChildren(...shown.map(card));
   }
   function fill(sel, all, values, note = () => "") {
@@ -722,44 +751,70 @@ function buildExplore(d) {
     const list2 = channels.length ? channels : d.currentChannels();
     if (JSON.stringify(list2.map((c) => [c.layer, vis.get(c.layer) ?? null])) !== chanSig) renderChannels();
   }
-  const ready = (async () => {
-    try {
-      const [catJson, assetJson] = await Promise.all([
-        fetch(d.catalogUrl).then((r) => r.ok ? r.json() : Promise.reject(new Error(`catalog: HTTP ${r.status}`))),
-        fetch(new URL("assets.json", d.catalogUrl).href).then((r) => r.ok ? r.json() : [])
-      ]);
-      assets = Array.isArray(assetJson) ? assetJson : [];
-      const snapshot = parseCatalog(catJson);
-      let cat = snapshot;
-      let why = "";
-      const keptLive = kept.get("catalog:live");
-      if (keptLive) {
-        const extra = keptLive.extra;
-        cat = { ...parseCatalog(keptLive), live: true, extra: typeof extra === "number" && extra >= 0 ? Math.round(extra) : 0 };
-      } else {
+  let settle;
+  const ready = new Promise((r) => settle = r);
+  let loading = false;
+  function showCatalog(cat, snapshot, why) {
+    intro.dataset.source = cat.live ? "live" : why === "" ? "snapshot-pending" : "snapshot";
+    samples = samplesOf(cat.slabs);
+    const o = filterOptions(samples);
+    const sels = { sub: fSub.s, stain: fStain.s, region: fRegion.s };
+    const keep = { sub: fSub.s.value, stain: fStain.s.value, region: fRegion.s.value };
+    fill(fSub.s, "all subjects", o.subs);
+    fill(fStain.s, "all stains", o.stains, (v) => STAIN_NOTES[v] ? ` (${STAIN_NOTES[v]})` : "");
+    fill(fRegion.s, "all regions", o.regions);
+    for (const k of ["sub", "stain", "region"]) {
+      sels[k].value = keep[k];
+      if (!sels[k].value) delete filters[k];
+    }
+    intro.textContent = `${samples.length} samples (slabs) from ${o.subs.length} subjects, ${o.stains.length} stains, streamed from DANDI ${cat.dandiset}. Pick one to open it in the viewer with its channels. ` + (cat.live ? `Listed live from the DANDI API (${cat.built || "today"})` + (cat.extra ? `; ${cat.extra} more slabs on DANDI are not in this page's data table yet.` : ".") : why === "" ? `The catalog snapshot of ${snapshot.built || "unknown date"}; asking the DANDI API for the live listing…` : `The DANDI API did not answer (${why}): this is the catalog snapshot of ${snapshot.built || "unknown date"}.`);
+    renderList();
+  }
+  function load() {
+    if (loading) return;
+    loading = true;
+    void (async () => {
+      try {
+        const [catJson, assetJson] = await Promise.all([
+          fetch(d.catalogUrl).then((r) => r.ok ? r.json() : Promise.reject(new Error(`catalog: HTTP ${r.status}`))),
+          fetch(new URL("assets.json", d.catalogUrl).href).then((r) => r.ok ? r.json() : [])
+        ]);
+        assets = Array.isArray(assetJson) ? assetJson : [];
+        const snapshot = parseCatalog(catJson);
+        const keptLive = kept.get("catalog:live");
+        if (keptLive) {
+          const extra = keptLive.extra;
+          const e = typeof extra === "number" && extra >= 0 ? Math.round(extra) : 0;
+          return showCatalog({ ...parseCatalog(keptLive), live: true, extra: e }, snapshot, "");
+        }
+        showCatalog(snapshot, snapshot, "");
+        let why = "";
+        const stop = new AbortController();
+        const timer = setTimeout(() => stop.abort(new Error("timed out after 30 s")), 3e4);
         try {
-          const signal = AbortSignal.timeout(3e4);
-          const [zarrs, side] = await Promise.all([listAll("*.ome.zarr", signal), listAll("*_SPIM.json", signal)]);
+          const one = (glob) => listAll(glob, stop.signal).catch((e) => {
+            stop.abort(e);
+            throw e;
+          });
+          const [zarrs, side] = await Promise.all([one("*.ome.zarr"), one("*_SPIM.json")]);
           const live = liveCatalog(zarrs, side, snapshot, assets, (/* @__PURE__ */ new Date()).toISOString().slice(0, 10));
           if (!live.slabs.length) throw new Error("no slab this page can open");
-          cat = live;
           kept.set("catalog:live", live);
+          return showCatalog(live, snapshot, "");
         } catch (e) {
-          why = e instanceof Error ? e.message : String(e);
+          const r = stop.signal.aborted && stop.signal.reason instanceof Error ? stop.signal.reason : e;
+          why = (r instanceof Error ? r.message : String(r)) || "unknown error";
+        } finally {
+          clearTimeout(timer);
         }
+        showCatalog(snapshot, snapshot, why);
+      } catch (e) {
+        intro.textContent = `The catalog is unavailable (${e instanceof Error ? e.message : String(e)}); the data pickers are in Workbench.`;
+      } finally {
+        settle();
       }
-      intro.dataset.source = cat.live ? "live" : "snapshot";
-      samples = samplesOf(cat.slabs);
-      const o = filterOptions(samples);
-      fill(fSub.s, "all subjects", o.subs);
-      fill(fStain.s, "all stains", o.stains, (v) => STAIN_NOTES[v] ? ` (${STAIN_NOTES[v]})` : "");
-      fill(fRegion.s, "all regions", o.regions);
-      intro.textContent = `${samples.length} samples (slabs) from ${o.subs.length} subjects, ${o.stains.length} stains, streamed from DANDI ${cat.dandiset}. Pick one to open it in the viewer with its channels. ` + (cat.live ? `Listed live from the DANDI API (${cat.built || "today"})` + (cat.extra ? `; ${cat.extra} more slabs on DANDI are not in this page's data table yet.` : ".") : `The DANDI API did not answer (${why || "unknown error"}): this is the catalog snapshot of ${snapshot.built || "unknown date"}.`);
-      renderList();
-    } catch (e) {
-      intro.textContent = `The catalog is unavailable (${e instanceof Error ? e.message : String(e)}); the data pickers are in Workbench.`;
-    }
-  })();
+    })();
+  }
   return {
     browse,
     view,
@@ -774,7 +829,8 @@ function buildExplore(d) {
       return opened;
     },
     ready,
-    tick
+    tick,
+    setActive
   };
 }
 
@@ -1475,6 +1531,7 @@ async function installModes(o) {
   }
   function render2() {
     document.body.dataset.hwMode = session.mode;
+    explore.setActive(session.mode === "explore");
     if (regions) regions.open = session.mode === "annotate";
     for (const [m, b] of modeButtons) b.setAttribute("aria-pressed", String(m === session.mode));
     planeSel.value = typeof session.layouts.annotate === "string" && PLANE_AXIS[session.layouts.annotate] ? session.layouts.annotate : planeSel.value;
