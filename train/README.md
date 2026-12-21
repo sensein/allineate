@@ -261,6 +261,9 @@ design's method); a test checks them against the design's table.
   compute node was on the WebGPU provider (only shape arithmetic went to CPU, as onnxruntime does on purpose) and the
   outputs were within 2.1e-6 of onnxruntime on CPU (Slurm job 33379227). Not checked: the fp16 files in a browser,
   and timing on a real GPU (#15).
+- **With main's other options**: `model.kernel_z: 1` (the 2-D U-Net of #157) is for `arch: unet` only, since both
+  candidates are 3-D; `multilevel` is not combined with `data.case` (#155) yet, because the coarser view would hold
+  the planes and voxels a case removes. The config refuses both; `transformer` takes `data.case` like C2.
 - **Not done**: #16's `EvalModel` adapter for the context input, the a-thin and a3 variants, the rank-normalization
   channel and #17's slab-context targets in the label mix (design, milestones M1-M2).
 

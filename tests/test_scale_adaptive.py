@@ -385,6 +385,26 @@ def test_arch_validation():
                              "data.task=none"])
 
 
+def test_candidates_with_main_kernel_z_and_use_cases():
+    """model.kernel_z (the 2-D U-Net of #157) passes through the unet3d factory for C2 and is refused for the 3-D
+    candidates; candidate (a) is refused with data.case (#155), whose recipes remove planes the coarser view holds."""
+    def load(*o):
+        return C.load_config(None, ["model.name=unet3d", "data.dense=[tissue, nuclei]", *o])
+    two_d = load("model.kernel_z=1", "model.depth=4", "model.strides=[[1, 2, 2], [1, 2, 2], [1, 2, 2]]")
+    net = MD.build(two_d, 7)
+    assert type(net) is MD.UNet3D and net.kernel_z == 1
+    assert {m.kernel_size[0] for m in net.modules() if isinstance(m, torch.nn.Conv3d) and m.kernel_size[1] == 3} == {1}
+    for arch in ("multilevel", "transformer"):
+        with pytest.raises(C.ConfigError, match="kernel_z"):
+            load(f"model.arch={arch}", "model.kernel_z=1")
+        with pytest.raises(ValueError, match="kernel_z"):
+            small(arch, kernel_z=1)
+    with pytest.raises(C.ConfigError, match="data.case"):
+        load("model.arch=multilevel", "data.case=plane2d")
+    assert load("model.arch=transformer", "data.case=plane2d")["data"]["case"] == "plane2d"
+    assert C.config_hash(load()) == C.config_hash(load("model.kernel_z=3", "model.arch=unet"))
+
+
 @pytest.mark.parametrize("name,arch,key", [("unet_multilevel", "multilevel", "multilevel"),
                                            ("unet_transformer", "transformer", "transformer")])
 def test_candidate_configs_build_the_design(monkeypatch, name, arch, key):
@@ -446,6 +466,14 @@ def _views(pyr, patch, augment=(), dropout=0.0):
     d, rows, _ = pyr
     return D.BankViews(rows, d, patch, augment, seed=0, verify=False, train=False, norm="view",
                        context={"offset": 2, "dropout": dropout})
+
+
+def test_context_refuses_use_case_rows(pyramid):
+    from hwseg.train import datasets as D
+    d, rows, _ = pyramid
+    with pytest.raises(ValueError, match="use-case rows"):
+        D.BankViews([{**r, "case": "plane2d"} for r in rows], d, (16, 64, 64), seed=0, verify=False, train=False,
+                    norm="view", context={"offset": 2, "dropout": 0.0})
 
 
 def test_context_crop_is_the_patch_footprint_two_levels_up(pyramid):
