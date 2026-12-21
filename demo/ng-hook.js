@@ -8,7 +8,7 @@ import { parseHier, isHier } from './hier.js';
 import { loadRegistry } from './registry.js';
 import { Zarr, Slab, clamp } from './zarr.js';
 import { REF, fovNorm } from './nd/nd-seg.js';
-import { SegRuntime, planJob, tileOf, boxAt, coverage, isCancelled, throwIfCancelled, PROGRAM_BACKENDS, REF_BACKENDS } from './runtime.js';
+import { SegRuntime, LinkJobs, planJob, tileOf, boxAt, coverage, isCancelled, throwIfCancelled, PROGRAM_BACKENDS, REF_BACKENDS } from './runtime.js';
 import { installTrace } from './trace-ui.js';
 import { fractionalTransform } from './trace.js';
 import {
@@ -342,13 +342,19 @@ window.__hwNg.approvePy = async (id) => {                                       
 
 // ---- compute a segmentation from its parameters. A run from the view and a regeneration from a shared link are the same job
 // description run by the same runtime (packages/runtime: the registry picks the backend; no per-model code here). Regenerations
-// queue in the runtime's 'link' lane, after a run from the view.
+// queue in the runtime's 'link' lane, after a run from the view, and a running one pauses before its next tile while a run from
+// the view goes first (issue #110). A regeneration is cancelled when its layer leaves the layer list or regenSeg gives the layer
+// a new source (linkJobs, by segmentation id).
+const linkJobs = new LinkJobs();
 function computeSeg(P) {
   if (P.kind !== 'py' && REG_ERROR) return Promise.reject(new Error(REG_ERROR));   // Python code needs no registry entry
-  return runtime.scheduler.submit((ctx) => runtime.run(P, { signal: ctx.signal, say, onProgress: (p) => ctx.progress(p) }),
-    { lane: 'link', priority: 1, label: `regenerate ${P.kind}` }).promise.then((r) => {
+  const id = SegmentationStore.idOf(P);
+  const h = runtime.scheduler.submit((ctx) => runtime.run(P, { signal: ctx.signal, pause: ctx.pause, say, onProgress: (p) => ctx.progress(p) }),
+    { lane: 'link', priority: 1, label: `regenerate ${P.kind}` });
+  linkJobs.track(id, h, segStore.displayedIds().has(id));
+  return h.promise.then((r) => {
     // the tiling a regeneration ran on (the link's own when it carries one that fits; else derived): tests compare it with the run's
-    window.__hwNg.regens.push({ id: SegmentationStore.idOf(P), tile: tileOf(r.prep), replaced: (r.prep.info && r.prep.info.replaced) || null });
+    window.__hwNg.regens.push({ id, tile: tileOf(r.prep), replaced: (r.prep.info && r.prep.info.replaced) || null });
     if (window.__hwNg.regens.length > 20) window.__hwNg.regens.shift();
     return r;
   });
@@ -511,19 +517,28 @@ function checkView() {
   say('view changed: detecting after it settles...');
   clearTimeout(settleTimer); settleTimer = setTimeout(() => { if ($('hw-auto').checked) run(); }, SETTLE_MS);
 }
+// a regeneration whose layer left the layer list is cancelled, and its result dropped (the layer recomputes if it comes back)
+let linkCheck = 0;
+function checkLinks() {
+  linkCheck = 0;
+  for (const id of linkJobs.sync(segStore.displayedIds())) segStore.invalidate(id);
+}
 core.onViewSettled(() => {}, { enabled: () => {
   if ((viewJobs || $('hw-auto').checked) && !viewCheck) viewCheck = setTimeout(checkView, 0);
+  if (linkJobs.size && !linkCheck) linkCheck = setTimeout(checkLinks, 0);
   return false;
 } });
 window.__hwNg.run = run; window.__hwNg.runModel = (key) => { $('hw-m').value = ensureOption(key); syncRun(); return run(); };
 window.__hwNg.regenSeg = async (only = null) => {                            // drop kept results and give segmentation layers a fresh source so Neuroglancer refetches (and we recompute)
   const stamp = Date.now().toString(36); let n = 0;
+  linkJobs.cancel(only);                                                         // their regenerations from the old source stop (#110)
   segStore.invalidate(only); runtime.cache.clear();                            // and the runtime's kept tiles
   core.setLayers((cur) => { const r = restampSegSources(cur, stamp, only); n = r.n; return r.layers; });
   say(n ? `regenerating ${n} segmentation layer(s) from their parameters...` : 'no segmentation layers in this view'); return n;
 };
 window.__hwNg.probe = probeFov;
 window.__hwNg.runtime = runtime;                                                 // the segmentation runtime (scheduler, tile cache, worker) for the shell and tests
+window.__hwNg.linkJobs = linkJobs;                                               // regenerations from the link by segmentation id (tests)
 window.__hwNg.core = core;                                                       // the viewer core (view state, FOV, layers) for the shell and tests
 window.__hwNg.viewState = () => core.state();
 // Virtual volumes this page serves: their URLs carry its token. A layer added to the open view at runtime (a channel from the

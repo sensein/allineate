@@ -194,7 +194,7 @@ plans runs and writes layers.
 | `backends/local.ts` | adapters over the pilot engines: `webgpu-program`, `webgpu-hier`, `composite` (WGSL programs), `onnxruntime-web` / `classical-js` (reference models) | e2e, benchmarks |
 | `backends/onnx.ts`, `backends/ort.ts`, `onnx.ts` | `onnx`: exported networks (issue #15) on ONNX Runtime Web (WebGPU, WASM fallback; vendored, sha256-checked), weights fetched by URL and checked, normalization, feather-blended float tiles, decoders | unit, e2e parity, benchmarks |
 | `runner.ts` | `runJob`: memory guards, the tile loop with cancellation, the tile cache (resume), progress, instance id offsets | unit |
-| `scheduler.ts` | `JobScheduler`: lanes (`view` keeps only the latest job, `link` queues), priorities, events, cancel | unit |
+| `scheduler.ts`, `links.ts` | `JobScheduler`: lanes (`view` keeps only the latest job, `link` queues), priorities, a running job pausing between tiles for one that runs first, events, cancel; `LinkJobs`: a link's jobs by layer | unit |
 | `cancel.ts`, `queue.ts`, `cache.ts` | `CancelledError` and `raceCancel`, a stable priority queue, a byte-bounded LRU | unit |
 | `protocol.ts`, `worker.ts`, `client.ts` | worker messages (label buffers are transferred), `WorkerClient`: cancel, and replace a worker that stays busy after a cancel | unit (fake worker), e2e |
 | `runtime.ts` | `SegRuntime`: the worker (or the page when no worker can run a backend), page backends (Python), cache, limits, scheduler | e2e |
@@ -226,7 +226,11 @@ How the hook uses it:
   says why, and runs of registry models fail with that message (Python code from a link still runs); the raw
   `registry.json` is never used instead.
 - **Regeneration from a link**: `SegmentationStore.compute` submits the parameters to the `link` lane (after a run from
-  the view) and calls the same `runtime.run`. A link made by the pilot has no `tile` and regenerates on box-aligned tiles
+  the view) and calls the same `runtime.run`. A run from the view does not wait behind them (#110): a running regeneration
+  pauses before its next tile while the run from the view goes first (`JobContext.pause`, which the runner awaits before
+  each tile), then goes on ahead of the other queued ones. A regeneration is cancelled when its layer leaves the layer list
+  (its result is dropped, so the layer recomputes if it comes back) and when `regenSeg` gives its layer a new source
+  (`LinkJobs`, by segmentation id). A link made by the pilot has no `tile` and regenerates on box-aligned tiles
   sized by the pilot's rule within the 1 GiB tile buffer guard (below): the pilot's tiles wherever that guard does not bind
   (SwiftShader, thin slabs); on a GPU with larger buffers and a deep slab the tiles are smaller than the pilot's, so labels
   can differ next to tile seams. A stored tiling that does not fit the device is replaced by the device's own.

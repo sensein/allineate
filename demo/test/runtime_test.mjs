@@ -13,6 +13,10 @@
 //   model (normalization on the page, the model in the worker) and a class-label vessel model (PARTS=kinds).
 // - a model registry that fails its checks is never used: the menu offers no model, the panel says why, and neither a run by
 //   name nor the Detect button runs anything (the hook no longer falls back to the raw registry.json; PARTS=registry).
+// - a link's regenerations do not hold up a run from the view, and stop with their layer (issue #110): with a link of three
+//   model layers regenerating, Detect starts once the tile in flight ends; removing a layer cancels its regeneration, and
+//   regenSeg cancels the ones of the old sources (PARTS=linkqueue, on by default; LINK_CORE: the tile core of the link's
+//   layers, default 384).
 // - a copied link of a tiled run regenerates on exactly the stored tiles with the same labels; without `tile` it uses the derived
 //   box-aligned tiles (PARTS=replay: its own hier_vessels run on a small view, REPLAY_VIEW, so that the run and both
 //   regenerations take few tiles; only when COVER includes hier_vessels, which CI's runner leaves out for time).
@@ -353,6 +357,109 @@ if (PARTS.includes('replay') && COVER.some((c) => c.model === 'hier_vessels')) {
   await t.page.close();
   await small.close();
 } else if (PARTS.includes('replay')) console.log('skip  replay: COVER leaves out hier_vessels (as on CI), the model whose run it replays');
+
+// ---- 3c. a link's regenerations do not hold up a run from the view, and stop with their layer (PARTS=linkqueue, issue #110).
+// A link with three layers of the slow model, four tiles each (2 x 2 cores of LINK_CORE on disjoint boxes), opens in a fresh
+// profile. Detect pressed while the first regenerates starts once the tile in flight ends: the regeneration pauses there and
+// goes on after it, ahead of the other two. Removing its layer cancels it; regenSeg cancels the jobs of the old sources.
+if (PARTS.includes('linkqueue') || !process.env.PARTS) {                     // on by default
+  const LINK_CORE = +(process.env.LINK_CORE || 384);
+  const small = await browser.newContext({ viewport: REPLAY_VIEW });
+  const t = await open(0.5, 0.5, 3, 'link queue', small);
+  await H(t, (n) => { window.__hwNg.setDepth(n); }, SLOW.depth);
+  await H(t, (m) => { window.__hwNg.runModel(m); }, SLOW.model);
+  await waitIdleOrDump(t, 600000, 'the run whose parameters the link layers take');
+  const a = await segOf(t.page);
+  const state = await H(t, () => window.__hwNg.viewState());
+  await t.page.close();
+  await small.close();
+  if (!a || !a.P.tile) check('link queue: a run to take the parameters from', false, JSON.stringify(a && a.P));
+  else {
+    const c = LINK_CORE, cy = Math.floor((a.P.box[0] + a.P.box[1]) / 2 / c) * c, cx = Math.floor((a.P.box[2] + a.P.box[3]) / 2 / c) * c;
+    const Ps = [-1, 1, 3].map((k) => ({ ...a.P, box: [cy - c, cy + c, cx + (k - 1) * c, cx + (k + 1) * c], tile: { ...a.P.tile, core: c } }));
+    const seg = state.layers.find((l) => l.type === 'segmentation' && /^(allineate|hwseg) /.test(l.name));
+    const c2 = await browser.newContext({ viewport: REPLAY_VIEW }), page = await c2.newPage(), errs = [];
+    page.on('pageerror', (e) => errs.push(`pageerror: ${e.message}`));
+    page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errs.push(`console: ${m.text().slice(0, 200)}`); });
+    await page.goto(`${base}/models/index.json`);
+    const ids = await page.evaluate(async (Ps) => { const { SegmentationStore } = await import('/core.js'); return Ps.map((P) => SegmentationStore.idOf(P)); }, Ps);
+    const layers = ids.map((id, i) => ({ ...JSON.parse(JSON.stringify(seg).split(a.id).join(id)), name: `link ${i + 1}` }));
+    const link = { ...state, layers: [...state.layers.filter((l) => l !== seg), ...layers] };
+    await page.goto(`${base}/ng/index.html#!` + encodeURIComponent(JSON.stringify(link)));
+    // the page reloads once to come under the service worker: find the hook's frame, then wait for a regeneration with a tile
+    // done, one in flight and two more regenerations queued
+    const t1 = Date.now();
+    let f = null, at = null;
+    while (Date.now() - t1 < 900000 && !at) {
+      f = page.frames().find((x) => /\/ng\/index\.html/.test(x.url())) || page.mainFrame();
+      at = await f.evaluate(() => {
+        const s = window.__hwNg && window.__hwNg.ready && window.__hwNg.runtime.scheduler;
+        if (!s) return null;
+        if (!window.__lq) {   // when each tile of a regeneration ended (page clock: the job's start plus the run's own clock)
+          window.__lq = { ends: [] }; const last = {};
+          setInterval(() => { const q = window.__hwNg.runtime.scheduler; for (const j of [...q.running, ...q.queued]) {
+            const d = j.lane === 'link' && j.progress && j.progress.phase === 'tile' ? j.progress.done : 0;
+            if (d && d !== last[j.id]) { last[j.id] = d; window.__lq.ends.push({ id: j.id, done: d, total: j.progress.total, t: j.started + j.progress.seconds * 1000 }); } } }, 10);
+        }
+        const r = s.running.find((j) => j.lane === 'link'), queued = s.queued.filter((j) => j.lane === 'link').length;
+        return r && r.progress && r.progress.phase === 'tile' && r.progress.done >= 1 && r.progress.done < r.progress.total && queued >= 2
+          ? { id: r.id, done: r.progress.done, total: r.progress.total, queued } : null;
+      }).catch(() => null);
+      if (!at) await sleep(200);
+    }
+    if (!at) {
+      check('link queue: the link regenerates its layers', false, `no regeneration with a tile done after 900 s; ${errs.slice(0, 3).join(' ; ')}`);
+    } else {
+      const G = (fn, arg) => f.evaluate(fn, arg);
+      const state1 = () => runtimeState({ page: f });
+      const tPress = await G((m) => { window.__hwNg.runModel(m); return performance.now(); }, SLOW.model);
+      const vjob = await f.waitForFunction(() => { const s = window.__hwNg.runtime.scheduler;
+        return s.running.find((j) => j.lane === 'view') || s.history.find((j) => j.lane === 'view'); }, null, { timeout: 900000, polling: 20 })
+        .then((h) => h.jsonValue(), () => null);
+      const q = await G((id) => ({ ends: window.__lq.ends.filter((e) => e.id === id), job: window.__hwNg.runtime.scheduler.queued.find((j) => j.id === id) || null }), at.id);
+      const next = q.ends.find((e) => e.t > tPress), prev = [...q.ends].reverse().find((e) => e.t <= tPress);
+      check(`link queue: Detect pressed while the link regenerates (tile ${at.done + 1}/${at.total} in flight, ${at.queued} more queued) starts ` +
+        `once that tile ends (${vjob && next ? (vjob.started - next.t).toFixed(0) : '?'} ms after it; the tile took ${next && prev ? (next.t - prev.t).toFixed(0) : '?'} ms)`,
+        !!vjob && vjob.started !== undefined && !!next && vjob.started >= next.t - 50 && vjob.started - next.t < 1000,
+        JSON.stringify({ tPress, view: vjob, ends: q.ends }));
+      check('... the regeneration paused there with tiles left, ahead of the other queued ones',
+        !!q.job && q.job.state === 'paused' && q.job.pauses === 1 && !!next && next.done < next.total, JSON.stringify(q.job));
+      await G(() => { const v = window.viewer, ix = Array.from(v.coordinateSpace.value.names).indexOf('x'), pos = Float32Array.from(v.navigationState.position.value);
+        pos[ix] += 200; v.navigationState.position.value = pos; });   // the view moves: the run from the view is cancelled
+      const back = await f.waitForFunction((id) => { const s = window.__hwNg.runtime.scheduler, r = s.running.find((j) => j.lane === 'link');
+        return !s.running.some((j) => j.lane === 'view') && !!r && r.id === id; }, at.id, { timeout: 120000, polling: 50 }).then(() => true, () => false);
+      check('... and goes on once the run from the view ends (the view moved)', back, JSON.stringify(await state1()));
+      // the person removes the layer of the running regeneration (as the layer panel's close button does): its job is cancelled
+      const gone = await G((id) => {
+        const L = window.__hwNg.linkJobs, sid = L.ids().find((x) => L.jobOf(x) === id);
+        const spec = sid && (window.__hwNg.viewState().layers || []).find((l) => String((l.source && l.source.url) || l.source).includes(sid));
+        const ml = spec && window.viewer.layerManager.getLayerByName(spec.name);
+        if (!ml) return null;
+        window.viewer.layerManager.removeManagedLayer(ml);
+        return spec.name;
+      }, at.id);
+      const removed = await f.waitForFunction((id) => window.__hwNg.runtime.scheduler.history.find((j) => j.id === id), at.id, { timeout: 60000, polling: 50 })
+        .then((h) => h.jsonValue(), () => null);
+      check('link queue: removing a layer cancels its regeneration', !!gone && !!removed && removed.state === 'cancelled' &&
+        removed.reason === 'its layer was removed', JSON.stringify(removed));
+      // regenSeg gives the two other layers new sources: the jobs of the old sources are cancelled (before, they ran to their end)
+      const old = await G(() => window.__hwNg.linkJobs.ids().map((x) => window.__hwNg.linkJobs.jobOf(x)));
+      const n = await G(() => window.__hwNg.regenSeg());
+      const ended = await f.waitForFunction((old) => { const s = window.__hwNg.runtime.scheduler;
+        return old.every((id) => s.history.some((j) => j.id === id)); }, old, { timeout: 60000, polling: 100 }).then(() => true, () => false);
+      const r = await G((old) => { const s = window.__hwNg.runtime.scheduler, L = window.__hwNg.linkJobs;
+        return { old: s.history.filter((j) => old.includes(j.id)).map((j) => [j.id, j.state, j.reason]), now: L.ids().map((x) => L.jobOf(x)),
+          running: s.running.map((j) => j.id), history: s.history.map((j) => [j.id, j.lane, j.state, j.reason || j.error || '']),
+          queued: s.queued.map((j) => [j.id, j.lane, j.state]), events: window.__hwNg.events.slice(-6).map((e) => e.msg),
+          sources: window.__hwNg.core.layerSourceUrls().map((u) => u.slice(-24)) }; }, old);
+      check(`... regenSeg (${n} layers) cancels the regenerations of the old sources, and none of them keeps running`,
+        n === 2 && old.length === 2 && ended && r.old.length === 2 && r.old.every(([, st, why]) => st === 'cancelled' && why === 'its layer was regenerated') &&
+        r.now.every((id) => !old.includes(id)) && !r.running.some((id) => old.includes(id)), JSON.stringify({ old, ...r }));
+    }
+    check('link queue: no page errors', errs.length === 0, errs.slice(0, 3).join(' ; '));
+    await c2.close();
+  }
+}
 
 // ---- 4. the other output kinds through the same dispatch (retired and experimental models, run by name)
 if (PARTS.includes('kinds')) {
