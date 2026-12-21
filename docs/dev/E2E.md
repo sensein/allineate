@@ -113,7 +113,7 @@ recent runs (seconds on a typical runner, about 40% more on a slow one):
 | ----- | ----- | --------- |
 | 1 | smoke (first), preview_path, vendor, shapes, link_restore, about | ~250 s |
 | 2 | trace, trace_plane, channels, onnx_csp (#109: 23 s in its first CI run) | ~445 s |
-| 3 | ui_modes, py_pane, viewer_core, sw_routing, label_sources, hier_seg | ~340 s |
+| 3 | ui_modes, py_pane, viewer_core, sw_routing, label_sources, hier_seg, review_panel | ~340 s, plus review_panel (~70 s) |
 | 4 | csp, shape_edit, regions_list, fresh_link, py_demos | ~270 s |
 | 5 | runtime (the segmentation runtime test, alone) | ~350 s |
 | 6 | project (the project file round trip, alone: model runs regenerated in three fresh profiles) | ~780 s |
