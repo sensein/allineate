@@ -10,7 +10,8 @@
 // run). Code that arrives while the panel is open is announced, not shown, and the allow button approves only the code on screen;
 // after "Show the update", it takes no click for a moment. The same approved code on another source volume or on a larger box is
 // asked about again and does not run (review of PR #87), and after a reload every layer waits for review again. A shell framed by
-// a page of another origin (F) refuses approval and says why. In the modes UI (#176) the link opens in Workbench, the banner
+// a page of another origin (F) refuses approval and says why (with no service worker, as in a browser that refuses service workers
+// to third-party frames: with one, the worker's frame-ancestors 'self' refuses the frame outright, which csp_test checks). In the modes UI (#176) the link opens in Workbench, the banner
 // sits under the top bar, and the page runs under its own Content Security Policy with no violations (#71).
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT.
 import { chromium } from 'playwright';
@@ -376,7 +377,12 @@ check('B: no native dialog at any point, no page errors', !B.dialogs.length && !
 await B.ctx.close();
 
 // ---------------------------------------------------------------- F: the shell framed by a page of another origin refuses approval
-const F = await fresh('F', `http://127.0.0.1:${FRAME_PORT}/frame.html` + new URL(link).hash);
+// Since #71 the service worker serves our pages with frame-ancestors 'self', so a framed page it controls is refused before any of
+// it runs (csp_test checks that). The check in script is what remains when there is no worker: register() fails here, as in a browser
+// that refuses service workers to third-party frames, and the frames load with only their <meta> policy. Volumes are then not served
+// at all, so "nothing runs" is read from the hook (its pending list and run events), not from a 403.
+const noWorker = { fn: () => { if (navigator.serviceWorker) navigator.serviceWorker.register = () => Promise.reject(new DOMException('refused in a third-party frame', 'SecurityError')); } };
+const F = await fresh('F', `http://127.0.0.1:${FRAME_PORT}/frame.html` + new URL(link).hash, noWorker);
 try {
   const fF = await hookOf(F);
   const shell = F.page.frames().find((f) => /\/index\.html/.test(f.url()) && f.url().startsWith(`http://127.0.0.1:${PORT}/`) && !/\/ng\//.test(f.url()));
@@ -388,11 +394,12 @@ try {
   check('F: framed by another origin, the panel refuses approval and says why', fb.shown && (await shell.isDisabled('#rv-run')) && why.includes(`http://127.0.0.1:${FRAME_PORT}`) && /Approval is turned off/.test(why),
     `${JSON.stringify(fb)} | ${why.slice(0, 200)}`);
   const id = await fF.evaluate(() => window.__hwNg.pendingPy[0] && window.__hwNg.pendingPy[0].id);
+  const n0 = await fF.evaluate(() => (window.__hwNg.events.at(-1) || { n: 0 }).n);
   const direct = await fF.evaluate((i) => window.__hwNg.approvePy(i).then(() => 'approved', (e) => String(e.message)), id);
   await sleep(1500);
-  const fp = await probe(fF, 'py: review long');
-  check('F: approving through the hook directly is refused as well; nothing runs', /refused/.test(direct) && fp.status === 403 && (await fF.evaluate(() => window.__hwNg.pendingPy.length)) === 3,
-    `${direct} | ${JSON.stringify(fp)}`);
+  const ranF = (await eventsSince(fF, n0)).filter((m) => /starting regeneration|regenerated segmentation|python: running/.test(m));
+  check('F: approving through the hook directly is refused as well; nothing runs', /refused/.test(direct) && !ranF.length && (await fF.evaluate(() => window.__hwNg.pendingPy.length)) === 3,
+    `${direct} | ran ${JSON.stringify(ranF)}`);
   check('F: no native dialog', !F.dialogs.length, F.dialogs.join(' | '));
   await F.page.screenshot({ path: `${OUT}/review_panel_framed.png` });
 } catch (e) { check('F: the framed shell starts', false, e.message); }
