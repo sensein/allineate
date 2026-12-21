@@ -68,9 +68,17 @@ def detect_and_map(l, spacing, valid=None, planes=None, smooth_um=ZL.COARSE_SMOO
 # -------------------------------------------------------------------------------------------------- phantoms
 
 def phantom_sets():
-    return {"tuning (crown)": dict(family="crown", seeds=tuple(range(0, 4))),
-            "held-out crown": dict(family="crown", seeds=tuple(range(100, 120))),
-            "held-out family (fundus)": dict(family="fundus", seeds=tuple(range(200, 210)))}
+    """Phantom sets: with white matter (tuning crown 0-3; held-out crown 100-119; held-out family fundus 200-209)
+    and without (``nowm``: the same seeds, homogeneous and laminar; the crown 0-3 no-white-matter cases are the
+    tuning set of the naming test)."""
+    out = {"tuning (crown)": dict(family="crown", seeds=tuple(range(0, 4))),
+           "held-out crown": dict(family="crown", seeds=tuple(range(100, 120))),
+           "held-out family (fundus)": dict(family="fundus", seeds=tuple(range(200, 210)))}
+    for k in NOWM_KINDS:
+        out[f"no-WM {k}, tuning (crown)"] = dict(family="crown", seeds=tuple(range(0, 4)), nowm=k)
+        out[f"no-WM {k}, held-out crown"] = dict(family="crown", seeds=tuple(range(100, 120)), nowm=k)
+        out[f"no-WM {k}, held-out family (fundus)"] = dict(family="fundus", seeds=tuple(range(200, 210)), nowm=k)
+    return out
 
 
 def _coarse_pred(lab_region):
@@ -108,6 +116,12 @@ def _score_coarse(c, pred, phi_wm, decided=None):
     else:
         out["wm_boundary_um"] = None
     out["wm_named"] = bool(pred[ok].max(initial=0) == 2)
+    tt = ok & (c["labels"] > 0)
+    out["wm_fraction_of_tissue"] = float((pred[tt] == 2).mean()) if tt.any() else None
+    # gray vs white only, inside the true tissue (balanced accuracy over the true classes present there)
+    gw = _report(c["labels"][tt], pred[tt], CLASS3) if tt.sum() > 16 else None
+    out["gw_balanced_accuracy"] = gw["balanced_accuracy"] if gw else None
+    out["gw_per_class"] = gw["per_class"] if gw else None
     return out
 
 
@@ -131,23 +145,54 @@ def _bands_score(truth_band, pred_band, mask, true_edges, pred_bounds, thickness
     return out
 
 
-def phantom_case(seed, family, stride=4):
-    """Every method on one density phantom; returns a list of rows."""
+NOWM_KINDS = ("homogeneous", "laminar")
+
+
+def nowm_geometry(seed, family, kind, coarse_shape=(4, 96, 96), coarse_spacing=(82.048, 116.0, 82.048)):
+    """Geometry overrides for a phantom without white matter (#209 review): "homogeneous" = one gray-matter band
+    over the whole tissue (thickness 1e6 um); "laminar" = the seed's bands, with the cortex thicker than the box
+    reaches, so the bands are there (including a sparse one) but no white matter is."""
+    from . import phantom as PH
+    if kind == "homogeneous":
+        return dict(thickness_um=1e6)
+    g = PH.draw_density_geometry(seed, family)
+    span = float(min(coarse_shape[1] * coarse_spacing[1], coarse_shape[2] * coarse_spacing[2]))
+    if family == "crown":
+        return dict(thickness_um=float(g["r_pial_frac"] * span) * 1.0001)
+    return dict(thickness_um=1.6 * float(max(coarse_shape[1] * coarse_spacing[1], coarse_shape[2] * coarse_spacing[2])))
+
+
+def split_maps(det, shape, spacing, tissue, valid, factors, out_shape, planes=None, smooth_um=ZL.COARSE_SMOOTH_UM):
+    """Coarse density maps of the two random halves of the cells (``density.split_detections``)."""
+    out = []
+    for h in D.split_detections(det):
+        out.append(D.to_grid(D.density_maps(h, shape, spacing, tissue, smooth_um=smooth_um, planes=planes,
+                                            valid=valid), factors, out_shape))
+    return tuple(out)
+
+
+def phantom_case(seed, family, stride=4, nowm=None):
+    """Every method on one density phantom; returns a list of rows. ``nowm``: one of ``NOWM_KINDS`` for a phantom
+    without white matter (coarse calls only: the false-positive rate of naming)."""
     from . import phantom as PH
     from . import pipeline as PL
-    ph = PH.density_phantom(seed, family)
+    ph = PH.density_phantom(seed, family, **(nowm_geometry(seed, family, nowm) if nowm else {}))
     f, c, g = ph["fine"], ph["coarse"], ph["geometry"]
     fac = ph["factor"]
     csp, fsp = np.asarray(c["spacing"]), np.asarray(f["spacing"])
     stain = STAIN_OF_KIND[g["stain"]]
     t0 = time.time()
-    det, maps, _ = detect_and_map(f["l"], fsp, valid=f["valid"])
+    det, maps, ftis = detect_and_map(f["l"], fsp, valid=f["valid"])
     cmaps = D.to_grid(maps, (1, fac, fac), c["l"].shape)
-    base = dict(seed=seed, family=family, stain_kind=g["stain"], stain_rule=stain,
+    halves = split_maps(det, f["l"].shape, fsp, ftis, f["valid"], (1, fac, fac), c["l"].shape)
+    base = dict(seed=seed, family=family, no_wm=nowm, stain_kind=g["stain"], stain_rule=stain,
                 geometry={k: g[k] for k in ("thickness_um", "wm_offset", "wm_density", "edge_um", "edge_drop")},
                 k_true=len(g["band_fractions"]), blobs=int(det["z"].size), detect_seconds=round(time.time() - t0, 1))
     rows = []
-    new = ZL.coarse_labels(c["l"], csp, stain, cmaps)
+    new = ZL.coarse_labels(c["l"], csp, stain, cmaps, split=halves)
+    base["naming"] = {k: new["naming"].get(k) for k in ("effect", "depth_ratio", "deepest_fraction", "log_drop",
+                                                         "passed", "validated")}
+    base["naming_same_cells_effect"] = (new["naming"].get("same_cells") or {}).get("effect")
     p202 = PL.run_view(c["l"], csp, stain)
     old = PL.old_view(c["l"], csp)
     tis_new = (new["phi_pial"] < 0) & new["norm"]["valid"]
@@ -183,6 +228,9 @@ def phantom_case(seed, family, stride=4):
     for name, (pred, phi_wm, dec) in methods.items():
         sc = _score_coarse(c, pred, phi_wm, dec)
         rows.append(dict(base, task="coarse GM/WM", method=name, **sc))
+    if nowm:
+        print(family, seed, nowm, g["stain"], "named" if new["call"] else "not named", base["naming"], flush=True)
+        return rows, dict(ph=ph, new=new, p202=p202, cmaps=cmaps, det=det)
     # the new labels on the fine grid (upsampled level sets), every ``stride``-th pixel
     sl = (slice(None), slice(0, None, stride), slice(0, None, stride))
     fl = f["labels"][sl]
@@ -248,7 +296,7 @@ def summarize(rows, by=("set", "task", "method")):
     for key, rs in g.items():
         e = dict(zip(by, key), n=len(rs))
         for m in ("balanced_accuracy", "macro_f1", "mcc", "wm_boundary_um", "boundary_error_um",
-                  "decided_fraction_of_tissue"):
+                  "decided_fraction_of_tissue", "gw_balanced_accuracy", "wm_fraction_of_tissue"):
             e[m] = _ms([r.get(m) for r in rs])
         e["wm_named"] = (sum(bool(r.get("wm_named")) for r in rs if "wm_named" in r)
                          if any("wm_named" in r for r in rs) else None)
@@ -268,12 +316,13 @@ def phantom_eval(sets=None, out=None):
     rows = []
     for sname, spec in sets.items():
         for seed in spec["seeds"]:
-            path = os.path.join(out, "cases", f"{spec['family']}-{seed}.json") if out else None
+            tag = f"-nowm-{spec['nowm']}" if spec.get("nowm") else ""
+            path = os.path.join(out, "cases", f"{spec['family']}-{seed}{tag}.json") if out else None
             if path and os.path.exists(path):
                 with open(path) as fh:
                     rs = json.load(fh)
             else:
-                rs, _ = phantom_case(seed, spec["family"])
+                rs, _ = phantom_case(seed, spec["family"], nowm=spec.get("nowm"))
                 if path:
                     os.makedirs(os.path.dirname(path), exist_ok=True)
                     with open(path + ".tmp", "w") as fh:
@@ -284,6 +333,13 @@ def phantom_eval(sets=None, out=None):
             rows += rs
     rec = dict(issue=209, kind="accuracy", truth="synthetic (phantom.density_phantom)", sets={
         k: dict(v, seeds=list(v["seeds"])) for k, v in sets.items()}, rows=rows)
+    # fundus seed 200 was run twice in smoke tests before tuning was finished: also report the set without it
+    extra = [dict(r, set=r["set"] + ", seed 200 excluded") for r in rows
+             if r["set"] == "held-out family (fundus)" and r["seed"] != 200]
+    rows += extra
+    from . import phantom as PH
+    rec["provenance"] = ZL.provenance(ZL.params_record(), dict(generator="phantom.density_phantom",
+                                                               generator_version=PH.DENSITY_PHANTOM_VERSION))
     rec["summary"] = summarize(rows)
     rec["summary_by_stain"] = summarize(rows, by=("set", "stain_kind", "task", "method"))
     return rec
@@ -435,7 +491,13 @@ def build_context(l_coarse, sp_coarse, org_coarse, stain, slab, fine_level=ZL.FI
                            reduce=(fac, np.shape(l_coarse))) if (off == 0).all() else \
         D.to_grid(D.density_maps(det, f.shape, spf, tis, smooth_um=ZL.COARSE_SMOOTH_UM, valid=v), fac,
                   np.shape(l_coarse))
-    coarse = ZL.coarse_labels(l_coarse, sp, stain, cmaps, seam_rows=seam_rows)
+    halves = []
+    for h in D.split_detections(det):
+        halves.append(D.density_maps(h, f.shape, spf, tis, smooth_um=ZL.COARSE_SMOOTH_UM, valid=v,
+                                     reduce=(fac, np.shape(l_coarse))) if (off == 0).all() else
+                      D.to_grid(D.density_maps(h, f.shape, spf, tis, smooth_um=ZL.COARSE_SMOOTH_UM, valid=v), fac,
+                                np.shape(l_coarse)))
+    coarse = ZL.coarse_labels(l_coarse, sp, stain, cmaps, seam_rows=seam_rows, split=tuple(halves))
     t3 = time.time()
     fine = ZL.fine_context(coarse, f, spf, org_f, sp, org_coarse, det, valid=v)
     t4 = time.time()
@@ -698,7 +760,10 @@ def myelin_eval(assets_path, out, specs=MYELIN_SAMPLES, level=5, planes=16, n_bo
                    box=[list(b) for b in box], spacing_um=sp.tolist(), strips=ids, misaligned=sorted(set(slabs) -
                                                                                                     set(same)),
                    call=co["call"], naming=co["naming"], intensity_check=co["intensity_check"], context=crec,
-                   p202_naming=r2["record"].get("naming"), references={})
+                   p202_naming=r2["record"].get("naming"), references={},
+                   provenance=ZL.provenance(ZL.params_record(), dict(dandiset="000108", strips=ids,
+                                                                     zarr_checksums=ZL.zarr_checksums(
+                                                                         [z for v_ in ids.values() for z in v_]))))
         zi, yi, xi = np.nonzero(keep)
         refs = {}
         for rname in spec["references"]:
@@ -823,7 +888,7 @@ def select_stacks(man, per_stain_train=2, stains=("YO", "NN", "LEC"),
 def ab_check(views):
     """The annotator's A/B call (``contrast_figs.YO_AB``: A deeper in the cortex, B at the tissue boundary, both
     cortex) read from the stack labels in ``views``: the region and the ignore flag at A and B (plane 8). A view
-    passes when neither point is labelled white matter. One annotator, three views of one slab: a check, not a
+    passes when both points are labelled gray matter. One annotator, three views of one slab: a check, not a
     measurement."""
     from .contrast_figs import PLANE, YO_AB
     out = {}
@@ -839,7 +904,9 @@ def ab_check(views):
         for k in ("A", "B"):
             r, c = ab[k]
             e[k] = dict(region=ZL.REGION_NAMES[int(reg[PLANE, r, c])], ignored=bool(ign[PLANE, r, c]))
-        e["passes"] = all(e[k]["region"] != "white_matter" for k in ("A", "B"))
+        # the annotator says both points are cortex: a pass needs both labelled gray matter (not just "not white")
+        e["passes"] = all(e[k]["region"] == "gray_matter" for k in ("A", "B"))
+        e["no_white_matter"] = all(e[k]["region"] != "white_matter" for k in ("A", "B"))
         out[vid] = e
     return out
 
@@ -901,18 +968,20 @@ def report_phantom(rec):
                 hdr = ("| set | " + ("stain | " if title else "") + "method | n | BA | macro-F1 | MCC "
                        "| boundary error (um) | abs(K error) |")
             else:
-                hdr = ("| set | " + ("stain | " if title else "") + "method | n | BA | macro-F1 | MCC | F1 GM | F1 WM "
-                       "| WM boundary (um) | WM named |")
+                hdr = ("| set | " + ("stain | " if title else "") + "method | n | BA (3 classes) | GM-vs-WM BA in true "
+                       "tissue | MCC | F1 GM | F1 WM | WM fraction of tissue | WM boundary (um) | WM named |")
             lines += [hdr, "|" + "---|" * (hdr.count("|") - 1)]
             for s in sets:
                 for e in (x for x in es if x["set"] == s):
                     pre = f"| {s} | " + (f"{e['stain_kind']} | " if title else "") + f"{e['method']} | {e['n']} | "
-                    pre += f"{_msf(e['balanced_accuracy'])} | {_msf(e['macro_f1'])} | {_msf(e['mcc'])} | "
                     if task == "depth bands":
+                        pre += f"{_msf(e['balanced_accuracy'])} | {_msf(e['macro_f1'])} | {_msf(e['mcc'])} | "
                         lines.append(pre + f"{_msf(e['boundary_error_um'], 0)} | {_msf(e.get('k_abs_error'), 2)} |")
                     else:
+                        pre += (f"{_msf(e['balanced_accuracy'])} | {_msf(e['gw_balanced_accuracy'])} | "
+                                f"{_msf(e['mcc'])} | ")
                         lines.append(pre + f"{_msf(e['f1'].get('gray_matter'))} | {_msf(e['f1'].get('white_matter'))}"
-                                     f" | {_msf(e['wm_boundary_um'], 0)} | "
+                                     f" | {_msf(e['wm_fraction_of_tissue'], 2)} | {_msf(e['wm_boundary_um'], 0)} | "
                                      + ("–" if e["wm_named"] is None else f"{e['wm_named']}/{e['n']}") + " |")
     return "\n".join(lines)
 
@@ -984,7 +1053,8 @@ def report(phantom=None, myelin=None, views=None):
         ab = ab_check(views)
         if ab:
             out += ["\n### A/B check (one annotator: A and B are both cortex)",
-                    "| view | A region (ignored) | B region (ignored) | passes |", "|---|---|---|---|"]
+                    "| view | A region (ignored) | B region (ignored) | both gray matter (pass) | neither white |",
+                    "|---|---|---|---|---|"]
             out += [f"| {v} ({e['fig']}) | {e['A']['region']} ({e['A']['ignored']}) | {e['B']['region']} "
-                    f"({e['B']['ignored']}) | {e['passes']} |" for v, e in ab.items()]
+                    f"({e['B']['ignored']}) | {e['passes']} | {e['no_white_matter']} |" for v, e in ab.items()]
     return "\n".join(out)

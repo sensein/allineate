@@ -48,11 +48,16 @@ from . import features as FE
 from . import normalize as N
 from . import regions as R
 
-VERSION = "zoomlabels-1 (issue #209 stage 1)"
+VERSION = "zoomlabels-2 (issue #209 stage 1: split-sample naming test, LEC tissue only)"
 REGION_NAMES = ("background", "tissue", "gray_matter", "white_matter")
 STACK = ("intensity_s150", "cell_density", "large_density")
 DENSITY_CHANNELS = ("cell_density", "large_density", "large_fraction", "log_diameter")
 NAMING = "large_density"
+MIN_DEPTH_RATIO = 1.0                # the naming candidate must lie at least as deep as the rest (median edge distance)
+DEEPEST_Q = 0.9                      # ... and hold at least MIN_DEEPEST_FRACTION of the deepest decile of the deep
+MIN_DEEPEST_FRACTION = 0.5           # tissue: white matter has no denser tissue beneath it (a sparse deep lamina has)
+MIN_LOG_DROP = float(np.log(2.0))    # ... and its large-cell density (test half) at most half the rest's: an assumed
+                                     # floor (white matter holds few neurons), not measured on this data
 MIN_EFFECT = 0.5                    # the #202 threshold, declared before any #209 result and not changed after
 CELL_STAINS = ("YO", "NN")    # cell / nuclear stains: the only stains a cell-density channel is made from. LEC is a
                               # vasculature stain: its puncta are vessels, not cells, so it gets tissue labels only
@@ -182,17 +187,65 @@ midpoint of its median and the rest's, then cleaned (``clean_mask``). Two phases
     return (phi < 0) & tis, phi, rec
 
 
+def _density_features(fs, t, fband, sp, dmaps):
+    """Log density maps inpainted into the edge band and added to the feature dict ``fs`` (in place)."""
+    drec = {}
+    for k, x in _log_density(dmaps or {}).items():
+        sup = t & ~fband & np.isfinite(x)
+        if sup.sum() < 16:
+            drec[k] = "fewer than 16 tissue voxels with a value"
+            continue
+        fs[k] = np.where(t, N.inpaint(x, sup, sp), np.nan)
+        drec[k] = dict(tissue_coverage=float(sup.sum() / max((t & ~fband).sum(), 1)))
+    return drec
+
+
+def split_test(x_test, cand, deep, edge_dist, min_effect=MIN_EFFECT, min_depth_ratio=MIN_DEPTH_RATIO,
+               deepest_q=DEEPEST_Q, min_deepest_fraction=MIN_DEEPEST_FRACTION, min_log_drop=MIN_LOG_DROP):
+    """The white-matter naming test (#209 review). ``cand`` was chosen on one random half of the detected cells
+    (``density.split_detections``); ``x_test`` is the log large-cell density of the *other* half, which is
+    independent of that choice under a Poisson cell process. Passes when (1) the candidate's median of ``x_test`` is
+    lower than the rest of the deep tissue's by >= ``min_effect`` pooled robust SD and (2) the candidate lies deeper
+    than the rest (median distance to the tissue edge at least ``min_depth_ratio`` times the rest's) and (3) holds at
+    least ``min_deepest_fraction`` of the deepest tissue (edge distance above its ``deepest_q`` quantile) and (4) has
+    a median log large-cell density at least ``min_log_drop`` below the rest's (half the density): a
+    cell-sparse superficial band, or a sparse lamina with denser cortex beneath it, is real but is not white matter.
+    Returns (passed, record)."""
+    inner, outer = cand & deep, deep & ~cand
+    call, rec = name_by_density(x_test, inner, outer, min_effect)
+    di = edge_dist[inner & np.isfinite(edge_dist)]
+    do = edge_dist[outer & np.isfinite(edge_dist)]
+    ratio = float(np.median(di) / max(np.median(do), 1e-6)) if di.size and do.size else None
+    deeper = ratio is not None and ratio >= min_depth_ratio
+    de = edge_dist[deep & np.isfinite(edge_dist)]
+    if de.size:
+        far = deep & np.isfinite(edge_dist) & (edge_dist >= np.quantile(de, deepest_q))
+        deepest = float(cand[far].mean()) if far.any() else 0.0
+    else:
+        deepest = 0.0
+    drop = (float(rec["outer_median"] - rec["inner_median"]) if rec.get("inner_median") is not None else None)
+    big = drop is not None and drop >= min_log_drop
+    passed = bool(call == "white_matter" and deeper and deepest >= min_deepest_fraction and big)
+    return passed, dict(test="split-sample (choose on half A of the cells, test on half B) + deeper than the rest",
+                        effect=rec.get("effect"), min_effect=min_effect, depth_ratio=ratio,
+                        min_depth_ratio=min_depth_ratio, deepest_fraction=deepest,
+                        min_deepest_fraction=min_deepest_fraction, log_drop=drop, min_log_drop=min_log_drop,
+                        passed=passed, reason=rec.get("reason"))
+
+
 def coarse_labels(l, spacing, stain, dmaps, seam_rows=None, valid=None, stack_names=STACK, min_effect=MIN_EFFECT,
-                  norm=None, evolve=None):
-    """Coarse labels of one view (see the module docstring). ``dmaps``: density maps on this grid
-    (``density.to_grid``; {} runs without density, and nothing is named). Returns a dict with ``labels``
-    (``REGION_NAMES``), ``phi_pial``, ``phi_in`` (the in-tissue level set), ``phi_wm`` (``phi_in`` when named, else
-    +inf), ``band``, ``call``, the naming and intensity-check records, the stage outputs and timings."""
+                  norm=None, evolve=None, split=None):
+    """Coarse labels of one view (see the module docstring). ``dmaps``: density maps of all detected cells on this
+    grid (``density.to_grid``); ``split``: (maps of cell half A, maps of half B) for the naming test
+    (``split_test``). Without ``split``, or on a stain outside ``CELL_STAINS``, nothing is named and gray / white is
+    unavailable. The labels themselves come from the segmentation on all cells. Returns a dict with ``labels``
+    (``REGION_NAMES``), ``phi_pial``, ``phi_in``, ``phi_wm`` (+inf when not named), ``band``, ``band_um``,
+    ``call``, the naming and intensity-check records, the stage outputs and timings."""
     sp = np.asarray(spacing, np.float64)
     t0 = time.time()
     cell = stain in CELL_STAINS
     if not cell:                     # no cell density on a non-cell stain: intensity-only stack, nothing named
-        dmaps = {}
+        dmaps, split = {}, None
         stack_names = tuple(k for k in stack_names if k not in ("cell_density", "large_density")) or ("intensity_s150",)
     nz = N.normalize(l, sp, seam_rows=seam_rows, valid=valid, **(norm or {}))
     ev = dict(R.DEFAULTS, **(evolve or {}))
@@ -202,54 +255,79 @@ def coarse_labels(l, spacing, stain, dmaps, seam_rows=None, valid=None, stack_na
         dist = N.edge_distance(nz["tissue"], nz["valid"], sp)
     t = nz["tissue"]
     fband = t & (dist <= band_um)
-    fs, frec = FE.features(nz["z"], t, sp, exclude=fband)
-    ld = _log_density(dmaps or {})
-    drec = {}
-    for k, x in ld.items():
-        sup = t & ~fband & np.isfinite(x)
-        if sup.sum() < 16:
-            drec[k] = "fewer than 16 tissue voxels with a value"
-            continue
-        fs[k] = np.where(t, N.inpaint(x, sup, sp), np.nan)
-        drec[k] = dict(tissue_coverage=float(sup.sum() / max((t & ~fband).sum(), 1)))
-    F, names = FE.stack(fs, t, stack_names)
-    zs = next((fs[k] for k in ("intensity_s150", "intensity_s50", "intensity_s400") if k in fs), None)
-    res = R.pial_wm(nz["z"], nz["valid"], t, F, sp, stain=stain, coherence=fs.get("coherence"), naming_intensity=zs,
-                    **(evolve or {}))
-    v = nz["valid"]
-    tis = (res["phi_pial"] < 0) & v
-    band = res["band"]
-    deep = tis & ~band
-    if NAMING in fs and deep.sum() >= 64 and "edge_dist" in res:
-        wm, phi_wm_c, mrec = wm_phase(F, fs[NAMING], res, v, sp, mu=float(ev["mu_wm"]), iters=int(ev["iters_wm"]))
-        inner = wm & tis
+    fs0, frec = FE.features(nz["z"], t, sp, exclude=fband)
+    zs = next((fs0[k] for k in ("intensity_s150", "intensity_s50", "intensity_s400") if k in fs0), None)
+
+    def segment(maps):
+        fs = dict(fs0)
+        drec = _density_features(fs, t, fband, sp, maps)
+        F, names = FE.stack(fs, t, stack_names)
+        res = R.pial_wm(nz["z"], nz["valid"], t, F, sp, stain=stain, coherence=fs.get("coherence"),
+                        naming_intensity=zs, **(evolve or {}))
+        tis_ = (res["phi_pial"] < 0) & nz["valid"]
+        deep_ = tis_ & ~res["band"]
+        out = dict(fs=fs, F=F, names=names, res=res, tis=tis_, deep=deep_, drec=drec, wm=None)
+        if NAMING in fs and deep_.sum() >= 64 and "edge_dist" in res:
+            out["wm"], out["phi_wm_c"], out["mrec"] = wm_phase(F, fs[NAMING], res, nz["valid"], sp,
+                                                               mu=float(ev["mu_wm"]), iters=int(ev["iters_wm"]))
+        return out
+
+    S = segment(dmaps)
+    fs, F, res, tis, deep, v = S["fs"], S["F"], S["res"], S["tis"], S["deep"], nz["valid"]
+    if S["wm"] is not None:
+        inner = S["wm"] & tis
         outer = tis & ~inner
-        call, nrec = name_by_density(fs[NAMING], inner & deep, outer & deep, min_effect)
-        nrec["multiphase"] = mrec
+        _, nrec = name_by_density(fs[NAMING], inner & deep, outer & deep, min_effect)
+        nrec = dict(same_cells=dict(nrec, note="candidate chosen and tested on the same cells: circular, reported "
+                                    "only"), multiphase=S["mrec"])
         for k in ("cell_density", "large_fraction", "log_diameter"):
             if k in fs:
                 _, r2 = name_by_density(fs[k], inner & deep, outer & deep, min_effect)
-                nrec[f"{k}_effect"] = r2.get("effect")
+                nrec[f"{k}_effect_same_cells"] = r2.get("effect")
+        if split is not None:
+            A = segment(split[0])
+            xb = _log_density(split[1]).get(NAMING)
+            if A["wm"] is not None and xb is not None:
+                passed, trec = split_test(xb, A["wm"] & A["tis"], A["deep"], A["res"]["edge_dist"], min_effect)
+                trec["half_a_vs_all_candidate_overlap"] = float((A["wm"] & S["wm"]).sum() /
+                                                                max((A["wm"] | S["wm"]).sum(), 1))
+            else:
+                passed, trec = False, dict(passed=False, reason="half A gave no candidate or half B no density")
+        else:
+            passed, trec = False, dict(passed=False, reason="no cell split given: the naming test was not run")
+        nrec.update(trec, validated=passed, effect=trec.get("effect"))
+        call = "white_matter" if passed else None
         zn = np.where(v, zs if zs is not None else nz["z"], np.nan)
         _, irec = R.name_classes(zn, inner & deep, outer & deep, fs.get("coherence"), stain, min_effect)
-        phi_in = phi_wm_c
+        phi_in = S["phi_wm_c"]
+        icheck = intensity_check(irec, call)
     else:
-        reason = "no density channel" if cell else (
-            f"{stain} is not a cell / nuclear stain (LEC marks vessels): no cell density, gray / white not named")
-        call, nrec, irec = None, dict(reason=reason), res["record"].get("naming")
+        if not cell:
+            reason = (f"{stain} is not a cell / nuclear stain (LEC marks vessels): no cell density, gray / white not "
+                      "named")
+        elif NAMING not in fs:
+            reason = "no density channel"
+        elif deep.sum() < 64:
+            reason = f"fewer than 64 deep tissue voxels below the edge band ({int(deep.sum())})"
+        else:
+            reason = "no edge distance from the tissue level set"
+        call, nrec = None, dict(reason=reason, validated=False)
+        icheck = (dict(rule=None, reason=reason) if not cell else
+                  intensity_check(res["record"].get("naming"), None))
         phi_in = res["phi_in"]
         inner = (phi_in < 0) & tis
         outer = tis & ~inner
+    band = res["band"]
     lab = np.zeros(np.shape(l), np.uint8)
     lab[tis] = 1
     if call == "white_matter":
         lab[outer & deep] = 2
         lab[inner & deep] = 3
     return dict(labels=lab, phi_pial=res["phi_pial"], phi_in=phi_in,
-                phi_wm=phi_in if call == "white_matter" else np.full(np.shape(l), np.inf), band=band,
-                call=call, naming=nrec, intensity_check=intensity_check(irec, call),
-                norm=nz, feats=fs, F=F, stack_names=names, feature_record=frec, density_record=drec, result=res,
-                seconds=round(time.time() - t0, 2))
+                phi_wm=phi_in if call == "white_matter" else np.full(np.shape(l), np.inf), band=band, band_um=band_um,
+                call=call, naming=nrec, intensity_check=icheck,
+                norm=nz, feats=fs, F=F, stack_names=S["names"], feature_record=frec, density_record=S["drec"],
+                result=res, seconds=round(time.time() - t0, 2))
 
 
 # -------------------------------------------------------------------------------------------- resampling
@@ -551,7 +629,9 @@ def view_labels(ctx, dst_shape, dst_spacing, dst_origin, dst_valid=None):
     phi_w, _ = resample(c["phi_wm"], csp, cor, dst_shape, dsp, dst_origin, order=1, cval=np.inf)
     lab, _ = resample(c["labels"], csp, cor, dst_shape, dsp, dst_origin, order=0)
     cvalid, _ = resample(c["norm"]["valid"].astype(np.uint8), csp, cor, dst_shape, dsp, dst_origin, order=0)
-    named = c["call"] == "white_matter"
+    # gray / white only where the split-sample naming test passed (unavailable by default, #209 review)
+    named = c["call"] == "white_matter" and bool((c.get("naming") or {}).get("validated", False))
+    band_um = float(c.get("band_um", 0.0))
     finer_c = pixel_um(dsp) < 0.75 * pixel_um(csp)
     f = ctx.get("fine")
     base = ~dv | ~inside | ~cvalid.astype(bool)
@@ -566,7 +646,7 @@ def view_labels(ctx, dst_shape, dst_spacing, dst_origin, dst_valid=None):
         tissue = fp < 0
         region[tissue] = 1
         if named:
-            dec = tissue & ~cb.astype(bool)
+            dec = tissue & ~cb.astype(bool) & (fp < -band_um)    # a pial surface moved outward: edge band, not gray
             region[dec & (fw >= 0)] = 2
             region[dec & (fw < 0)] = 3
         base |= ~fin
@@ -628,11 +708,15 @@ def provenance(params, inputs):
     try:
         sha = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, timeout=10,
                              cwd=os.path.dirname(__file__)).stdout.strip() or None
-        dirty = bool(subprocess.run(["git", "status", "--porcelain", "--", "."], capture_output=True, text=True,
-                                    timeout=10, cwd=os.path.dirname(__file__)).stdout.strip())
+        dirty = bool(subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], capture_output=True,
+                                    text=True, timeout=10, cwd=os.path.dirname(__file__)).stdout.strip())
     except Exception:  # noqa: BLE001
         sha, dirty = None, None
+    import platform
+
+    import scipy
     return dict(pipeline=VERSION, git_commit=sha, git_dirty=dirty, params=params, inputs=inputs,
+                packages=dict(python=platform.python_version(), numpy=np.__version__, scipy=scipy.__version__),
                 created=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
 
 
@@ -642,7 +726,11 @@ def params_record():
                 fine_max_um=FINE_MAX_UM, coarse_smooth_um=COARSE_SMOOTH_UM, profile=dict(PROFILE),
                 density=dict(diameters_um=list(D.DIAMETERS_UM), large_um=D.LARGE_UM, k_sd=D.K_SD),
                 fine_level=FINE_LEVEL, plane_step=PLANE_STEP, evolve=dict(R.DEFAULTS), normalize=dict(N.DEFAULTS)
-                if hasattr(N, "DEFAULTS") else None)
+                if hasattr(N, "DEFAULTS") else None, effect_floor=dict(EFFECT_FLOOR), fine_smooth_um=FINE_SMOOTH_UM,
+                min_component_mm2=MIN_COMPONENT_MM2, edge_margin_um=D.EDGE_MARGIN_UM, cell_stains=list(CELL_STAINS),
+                min_sigma_vox=D.MIN_SIGMA_VOX, min_depth_ratio=MIN_DEPTH_RATIO, split_seed=D.SPLIT_SEED,
+                deepest_q=DEEPEST_Q, min_deepest_fraction=MIN_DEEPEST_FRACTION, min_log_drop=MIN_LOG_DROP,
+                diameters_um=list(D.DIAMETERS_UM))
 
 
 def zarr_checksums(zarr_ids, timeout=20):

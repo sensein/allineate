@@ -224,6 +224,7 @@ def draw_geometry(seed, shape=(16, 128, 128), thickness_um=(800.0, 3500.0)):
 
 # ------------------------------------------------------------------- cell-density phantoms (issue #209)
 
+DENSITY_PHANTOM_VERSION = "density-phantom-1 (issue #209)"
 STAIN_KINDS = ("nuclear", "neuronal")
 FAMILIES = ("crown", "fundus")
 

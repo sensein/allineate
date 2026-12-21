@@ -100,6 +100,7 @@ def _ctx(named=True, K=3):
     if named:
         lab[phi_w < 0] = 3
     coarse = dict(labels=lab, phi_pial=phi_p, phi_wm=phi_w, call="white_matter" if named else None,
+                  naming=dict(validated=named),
                   norm=dict(valid=np.ones(yy.shape, bool)), band=np.zeros(yy.shape, bool))
     fsp = np.array([80.0, 10.0, 10.0])
     fy = (np.arange(64)[None, :, None] + 0.5) * 10.0 * np.ones((4, 64, 64))
@@ -180,3 +181,52 @@ def test_vasculature_stain_gets_tissue_only():
     assert out["call"] is None and "not a cell" in out["naming"]["reason"]
     assert "large_density" not in out["stack_names"] and set(np.unique(out["labels"])) <= {0, 1}
     assert "LEC" not in ZL.CELL_STAINS and set(ZL.CELL_STAINS) == {"YO", "NN"}
+
+
+def test_unvalidated_naming_is_unavailable():
+    ctx = _ctx()
+    ctx["coarse"]["naming"] = dict(validated=False)        # a call without a passed naming test is not trusted
+    out = ZL.view_labels(ctx, (4, 64, 64), (80.0, 10.0, 10.0), (0, 0, 0))
+    assert not out["available"]["gray_matter"] and not out["available"]["white_matter"]
+    assert not out["available"]["depth_bands"] and (out["region"] != 3).all()
+
+
+def test_split_detections_are_disjoint_halves():
+    n = 1000
+    det = dict(z=np.zeros(n, np.int32), y=np.arange(n, dtype=np.int32), x=np.zeros(n, np.int32),
+               diameter_um=np.full(n, 8.0, np.float32), response=np.ones(n, np.float32), record={})
+    a, b = D.split_detections(det)
+    assert a["y"].size + b["y"].size == n and not set(a["y"]) & set(b["y"])
+    assert 400 < a["y"].size < 600
+    a2, _ = D.split_detections(det)
+    assert np.array_equal(a["y"], a2["y"])
+
+
+def test_split_test_needs_a_real_and_deep_difference():
+    rng = np.random.default_rng(3)
+    shape = (1, 40, 40)
+    deep = np.ones(shape, bool)
+    edge = np.broadcast_to(np.arange(40, dtype=float)[None, :, None], shape).copy()   # deeper with y
+    cand = edge >= 30
+    # no difference on the test half: fails whatever the candidate
+    x0 = rng.normal(5, 0.3, shape)
+    assert not ZL.split_test(x0, cand, deep, edge)[0]
+    # lower and deeper: passes; lower but shallow (a sparse superficial band): fails
+    x1 = np.where(cand, x0 - 2, x0)
+    ok, rec = ZL.split_test(x1, cand, deep, edge)
+    assert ok and rec["effect"] < -3 and rec["depth_ratio"] > 1
+    shallow = edge < 10
+    x2 = np.where(shallow, x0 - 2, x0)
+    assert not ZL.split_test(x2, shallow, deep, edge)[0]
+    # a sparse lamina with denser tissue beneath it (deeper than the rest, but not the deepest): fails
+    lamina = (edge >= 20) & (edge < 32)
+    x3 = np.where(lamina, x0 - 2, x0)
+    ok3, rec3 = ZL.split_test(x3, lamina, deep, edge)
+    assert not ok3 and rec3["depth_ratio"] > 1 and rec3["deepest_fraction"] < 0.5
+
+
+def test_no_white_matter_phantom_is_not_named():
+    from hwseg.levelsets import zoomlabels_eval as E
+    rows, out = E.phantom_case(0, "crown", nowm="homogeneous")
+    new = [r for r in rows if r["method"].startswith("new")][0]
+    assert not new["wm_named"] and out["new"]["naming"]["validated"] is False

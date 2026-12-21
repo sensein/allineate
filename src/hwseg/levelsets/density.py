@@ -31,6 +31,21 @@ EDGE_MARGIN_UM = 25.0                      # no blobs this close to a tissue edg
 SMOOTH_UM = 100.0
 K_SD = 3.0
 
+MIN_SIGMA_VOX = 0.6                  # LoG sigma floor (voxels): smaller diameters are clamped
+SPLIT_SEED = 209                     # the random halves of the cells for the naming test
+
+
+def split_detections(det, seed=SPLIT_SEED):
+    """Two random halves (A, B) of the detected blobs: independent thinnings of a Poisson cell process, so a choice
+    made on A can be tested on B without reusing the same noise."""
+    n = int(np.asarray(det["z"]).size)
+    pick = np.random.default_rng(seed).random(n) < 0.5
+    keys = ("z", "y", "x", "diameter_um", "response")
+    a = {k: np.asarray(det[k])[pick] for k in keys}
+    b = {k: np.asarray(det[k])[~pick] for k in keys}
+    a["record"] = b["record"] = dict(det.get("record", {}), split_seed=seed)
+    return a, b
+
 
 def _sigma_vox(d_um, sp, min_sigma_vox):
     """Per-axis in-plane Gaussian widths (voxels) of the LoG for a blob of diameter ``d_um`` (sigma = d / 2 sqrt 2,
@@ -63,7 +78,7 @@ def interior(tissue, valid, spacing, margin_um=EDGE_MARGIN_UM):
     return t & (edge_distance(t, valid, spacing) > margin_um)
 
 
-def detect(l, spacing, valid=None, tissue=None, diameters_um=DIAMETERS_UM, k=K_SD, min_sigma_vox=0.6, planes=None,
+def detect(l, spacing, valid=None, tissue=None, diameters_um=DIAMETERS_UM, k=K_SD, min_sigma_vox=None, planes=None,
            margin_um=EDGE_MARGIN_UM):
     """Blobs of the log-count volume ``l`` (z, y, x), plane by plane (see the module docstring). ``valid``: voxels
     with data (default finite and nonzero); ``tissue``: the voxels whose response sets the threshold and that may
@@ -71,6 +86,7 @@ def detect(l, spacing, valid=None, tissue=None, diameters_um=DIAMETERS_UM, k=K_S
     (``interior``); ``planes``: plane indices to process (default all). Returns dict(z, y, x, diameter_um,
     response, record)."""
     sp = np.asarray(spacing, np.float64)
+    min_sigma_vox = MIN_SIGMA_VOX if min_sigma_vox is None else min_sigma_vox
     x = np.asarray(l)                                          # converted plane by plane: bounded memory
     planes = range(x.shape[0]) if planes is None else planes
     sig = [_sigma_vox(d, sp, min_sigma_vox) for d in diameters_um]

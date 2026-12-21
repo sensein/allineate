@@ -458,7 +458,10 @@ def cmd_pipeline_report(a):
 def cmd_zoom_phantom(a):
     from . import zoomlabels_eval as E
     os.makedirs(a.out, exist_ok=True)
-    rec = E.phantom_eval(out=a.out)
+    sets = E.phantom_sets()
+    if a.sets:
+        sets = {k: v for k, v in sets.items() if k in a.sets}
+    rec = E.phantom_eval(sets=sets, out=a.out)
     with open(os.path.join(a.out, "zoom_phantom.json"), "w") as f:
         json.dump(rec, f, indent=1, default=E._json)
     if not a.no_figure:
@@ -582,6 +585,7 @@ def main(argv=None):
     p = sub.add_parser("zoom-phantom", help="issue #209: zoom-aware labels on the density phantoms (accuracy)")
     p.add_argument("--out", required=True)
     p.add_argument("--no-figure", action="store_true")
+    p.add_argument("--sets", nargs="*", help="only these phantom sets (names from zoomlabels_eval.phantom_sets)")
     p.set_defaults(fn=cmd_zoom_phantom)
     p = sub.add_parser("zoom-views", help="issue #209: labels of bank zoom stacks (restart-safe per stack)")
     p.add_argument("--manifest", required=True, help="bank manifest.csv.gz")
