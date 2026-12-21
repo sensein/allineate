@@ -1,0 +1,480 @@
+{
+ "annotations": [
+  {
+   "class": "cortex",
+   "geometry": {
+    "plane": {
+     "axis": "z",
+     "position_um": 26.0
+    },
+    "vertices_um": [
+     [
+      7.5,
+      7.5
+     ],
+     [
+      7.5,
+      227.5
+     ],
+     [
+      177.5,
+      227.5
+     ],
+     [
+      177.5,
+      7.5
+     ]
+    ]
+   },
+   "id": "a000001",
+   "label_set": "regions",
+   "properties": {
+    "level": 2,
+    "mode": "add",
+    "tool": "trace"
+   },
+   "prov": 1,
+   "type": "polygon"
+  },
+  {
+   "class": "cortex",
+   "geometry": {
+    "plane": {
+     "axis": "z",
+     "position_um": 26.0
+    },
+    "vertices_um": [
+     [
+      61.25,
+      61.25
+     ],
+     [
+      61.25,
+      111.25
+     ],
+     [
+      101.25,
+      111.25
+     ],
+     [
+      101.25,
+      61.25
+     ]
+    ]
+   },
+   "id": "a000002",
+   "label_set": "regions",
+   "properties": {
+    "level": 2,
+    "mode": "subtract",
+    "tool": "trace"
+   },
+   "prov": 1,
+   "type": "polygon"
+  },
+  {
+   "class": "nucleus_soma",
+   "geometry": {
+    "position_um": [
+     18.0,
+     51.25,
+     51.25
+    ]
+   },
+   "id": "a000003",
+   "instance": 1,
+   "label_set": "cells",
+   "prov": 2,
+   "type": "point"
+  },
+  {
+   "author": "annotator-b",
+   "class": "white_matter",
+   "created": "2026-12-16T11:02:00.000Z",
+   "geometry": {
+    "plane": {
+     "axis": "z",
+     "position_um": 26.0
+    },
+    "vertices_um": [
+     [
+      20.0,
+      160.0
+     ],
+     [
+      30.0,
+      190.0
+     ],
+     [
+      45.0,
+      170.0
+     ],
+     [
+      35.0,
+      158.5
+     ]
+    ]
+   },
+   "id": "s0freehand1",
+   "label": {
+    "class": 6,
+    "list": "regions",
+    "source": "list",
+    "text": "white matter"
+   },
+   "label_set": "regions",
+   "properties": {
+    "color": "#3c8cff",
+    "fill": true,
+    "kind": "freehand",
+    "level": 2,
+    "mode": "add",
+    "tool": "trace"
+   },
+   "prov": 1,
+   "type": "polygon"
+  },
+  {
+   "author": "annotator-a",
+   "class": "cortex",
+   "created": "2026-12-16T11:00:00.000Z",
+   "geometry": {
+    "plane": {
+     "axis": "z",
+     "position_um": 26.0
+    },
+    "points_um": [
+     [
+      26.0,
+      30.0,
+      40.0
+     ],
+     [
+      26.0,
+      60.0,
+      90.0
+     ],
+     [
+      26.0,
+      80.0,
+      95.5
+     ]
+    ]
+   },
+   "id": "s0line00001",
+   "label": {
+    "class": 5,
+    "source": "text",
+    "text": "pial surface"
+   },
+   "label_set": "regions",
+   "properties": {
+    "color": "#ff8800",
+    "fill": false,
+    "kind": "line",
+    "level": 2,
+    "mode": "add",
+    "tool": "trace"
+   },
+   "prov": 1,
+   "type": "polyline"
+  },
+  {
+   "author": "annotator-a",
+   "class": "cortex",
+   "created": "2026-12-16T11:01:00.000Z",
+   "geometry": {
+    "plane": {
+     "axis": "z",
+     "position_um": 26.0
+    },
+    "vertices_um": [
+     [
+      100.0,
+      100.0
+     ],
+     [
+      100.0,
+      150.0
+     ],
+     [
+      140.0,
+      125.5
+     ]
+    ]
+   },
+   "id": "s0polygon01",
+   "label": {
+    "class": 5,
+    "iri": "http://purl.obolibrary.org/obo/UBERON_0000956",
+    "ontology": "uberon",
+    "source": "ontology",
+    "term": "UBERON:0000956",
+    "text": "cerebral cortex",
+    "version": "2026-11-05"
+   },
+   "label_set": "regions",
+   "properties": {
+    "fill": true,
+    "kind": "polygon",
+    "level": 2,
+    "mode": "add",
+    "tool": "trace"
+   },
+   "prov": 1,
+   "type": "polygon"
+  }
+ ],
+ "classes": {
+  "1": "background",
+  "10": "layer_4",
+  "11": "layer_5",
+  "12": "layer_6",
+  "2": "nucleus_soma",
+  "254": "unknown",
+  "255": "ignore",
+  "3": "vessel_segment",
+  "4": "tissue",
+  "5": "cortex",
+  "6": "white_matter",
+  "7": "layer_1",
+  "8": "layer_2",
+  "9": "layer_3"
+ },
+ "doc_id": "fixture1",
+ "history": [],
+ "label_sets": {
+  "cells": {
+   "instances": {
+    "1": {
+     "class": "nucleus_soma",
+     "prov": 2
+    }
+   },
+   "kind": "instance",
+   "labels": {
+    "byteorder": "little",
+    "chunks": [
+     4,
+     32,
+     32
+    ],
+    "data": {
+     "0.0.0": {
+      "data": "eJzt1yEOAAAIAzH4/6fxKBxibTJ9elUAAAAAQKpe08/qAwAAkOH7f+r7/wAAAAAAANwNo3wAIQ==",
+      "sha256": "c9c2074c38c568de6d944e60089a9fba1a8e6f08cc2a1c57c41b6393afe91889"
+     }
+    },
+    "dtype": "uint32",
+    "encoding": "zlib+base64",
+    "fill_value": 0,
+    "order": "C",
+    "shape": [
+     6,
+     40,
+     50
+    ]
+   },
+   "task": "cells"
+  },
+  "regions": {
+   "kind": "semantic",
+   "labels": {
+    "byteorder": "little",
+    "chunks": [
+     4,
+     32,
+     32
+    ],
+    "data": {
+     "0.0.0": {
+      "data": "eJzt0LENADAIA0Ga7L8yC0AR0aDkrv3GcgQAAMBbTmNTr9b+1Kf/6fc9ARglCik=",
+      "sha256": "5a2c8797c06a0962f20ed689021f7d3dd683309e826d5643c039058b0438afa1"
+     },
+     "0.0.1": {
+      "data": "eJxjYBgFo2AUjIJRMApGAWmAFQFGRYakCADXNwVg",
+      "sha256": "b31172e0f062283a79d3b4ced1fa988d3dbe34ae3d7e1b15a6dba23e95fa3903"
+     },
+     "0.1.0": {
+      "data": "eJxjYBgFo2AUsOIAA+0uWgMActwAeQ==",
+      "sha256": "0d0095b40e95117d51ecd6adc7585bd48e7fc0bef454593a018e9c2bae110354"
+     },
+     "0.1.1": {
+      "data": "eJxjYBgFQwmwIsBAOwUMACAdADg=",
+      "sha256": "3cf750d59f2f121166fd19082129c56be9868eb6ec46cbece3152c1fca168370"
+     }
+    },
+    "dtype": "uint8",
+    "encoding": "zlib+base64",
+    "fill_value": 0,
+    "order": "C",
+    "shape": [
+     6,
+     40,
+     50
+    ]
+   },
+   "prov": {
+    "byteorder": "little",
+    "chunks": [
+     4,
+     32,
+     32
+    ],
+    "data": {
+     "0.0.0": {
+      "data": "eJzt0rENADAIBDGy/9IsQEFEQyKb+poXEQAAAAAAAGx2Lk9f991t9X/20//R61/oEyNCAgk=",
+      "sha256": "f93bd5df9596daefce850efd522fc3a530a1f243b69146bd37e4f05aefa9c594"
+     },
+     "0.0.1": {
+      "data": "eJztyqEBAAAIw7Dx/9M8MAsqqW0CAAAAt6bm8Xi+ngX+DQEU",
+      "sha256": "582bd6d3cb9bec1bddb7fd48a7bc80e15fc72f561210ce80847afe46252cacc4"
+     },
+     "0.1.0": {
+      "data": "eJxjYBgFo2AUjIJRMAoYGBhJhKNgaAMANFgAGQ==",
+      "sha256": "40a204bcaedd83e0850c6515db6ae0ea18f1ba3ffb706b97b0f278322aea0a28"
+     },
+     "0.1.1": {
+      "data": "eJxjYBgFo2AU0AowYoWjAAYAEHIADA==",
+      "sha256": "a4531c792b18c83a626ecf68b236e6c8d41e9a8ffd9aa85386ac3afb8e5181d5"
+     }
+    },
+    "dtype": "uint16",
+    "encoding": "zlib+base64",
+    "fill_value": 0,
+    "order": "C",
+    "shape": [
+     6,
+     40,
+     50
+    ]
+   },
+   "task": "regions"
+  },
+  "tissue": {
+   "kind": "semantic",
+   "labels": {
+    "byteorder": "little",
+    "chunks": [
+     4,
+     32,
+     32
+    ],
+    "data": {
+     "0.0.1": {
+      "data": "eJxjYBgFowA/YIED3CKjYBTgAqPpZxRQAkbTzyigBOBLPwBTXAFB",
+      "sha256": "fb6c84d438f40e770e3d3b22a5b95dc58ca5788d6c6ad9dcb51e01c5c7d24f78"
+     },
+     "0.1.1": {
+      "data": "eJxjYIAAFjhgGBUZFSFaBACRCwUB",
+      "sha256": "269f3f8208e9c7c37b6e6053109d8643a608faa43acf0a9885bf5647e460a636"
+     },
+     "1.0.1": {
+      "data": "eJxjYBgFowA/YIED3CKjYBTgAvjSDwDBkACh",
+      "sha256": "57371ae9f7999e25cf7a48cc0f1234f7c2d03c00073fb42679bbda3d38ce5339"
+     },
+     "1.1.1": {
+      "data": "eJxjYIAAFjhgGBVBEgEAYG8CgQ==",
+      "sha256": "6734b8040826678ce2b1b5844895dc621bf53a0f3d5f9fbe789c2ac8ddc8181e"
+     }
+    },
+    "dtype": "uint8",
+    "encoding": "zlib+base64",
+    "fill_value": 0,
+    "order": "C",
+    "shape": [
+     6,
+     40,
+     50
+    ]
+   },
+   "prov": {
+    "byteorder": "little",
+    "chunks": [
+     4,
+     32,
+     32
+    ],
+    "data": {
+     "0.0.1": {
+      "data": "eJzt1KEBAAAIwzD4/2kewAACk8xONwLgJpttPgBT+gN80R/gy7Y/BTcuAFE=",
+      "sha256": "9dd9850969dd7846ed89cafee33b462c521eb339cceff2aa2a9bc076a3174c34"
+     },
+     "0.1.1": {
+      "data": "eJxjYEAFjFggOhhVM6pmVM2oGmqoAQDL3gFB",
+      "sha256": "6c885e261ed3cabb599f83d90fc94ff9f67c7841108d43d2c389e2c5cb2c5282"
+     },
+     "1.0.1": {
+      "data": "eJxjYBgFo2AUjALKACMWSI6aUTAKRsEoIBWQW/4AAGeIACk=",
+      "sha256": "25c1a220773e48c5a8e6d0106ac297c4de9b3beb538af8096bd5a34c99e59c54"
+     },
+     "1.1.1": {
+      "data": "eJxjYEAFjFggOhhVM6oGBgGx4ACh",
+      "sha256": "ab7aa37003ca2d0f19435ebcc24bb04384051a679983ef062d380c39d2d6ba30"
+     }
+    },
+    "dtype": "uint16",
+    "encoding": "zlib+base64",
+    "fill_value": 0,
+    "order": "C",
+    "shape": [
+     6,
+     40,
+     50
+    ]
+   },
+   "task": "tissue"
+  }
+ },
+ "provenance": [
+  {
+   "annotator": "annotator-a",
+   "date": "2026-12-16T12:00:00Z",
+   "id": 1,
+   "source": "human",
+   "tool": "allineate.trace",
+   "tool_version": "1"
+  },
+  {
+   "date": "2026-12-14",
+   "id": 2,
+   "params": {
+    "diameter": 12
+   },
+   "source": "pseudo",
+   "tool": "cellpose",
+   "tool_version": "3.0.10"
+  }
+ ],
+ "schema": "hwseg.labels",
+ "schema_version": "1.2.0",
+ "version": {
+  "author": "annotator-a",
+  "content_hash": "78a16020d1562272d5f5d56ab83936de09ac9285485cba76d957cbd9c572f05e",
+  "date": "2026-12-16T12:00:00Z",
+  "message": "fixture",
+  "number": 1,
+  "parent": null
+ },
+ "volume": {
+  "asset": "209597b8-a433-4411-8697-ec99138fc7f6+52cc05ca-d4af-4ca5-a25a-1ae7abdae442",
+  "axes": "zyx",
+  "dandiset": "000108",
+  "level": 2,
+  "origin_um": [
+   2.0,
+   1.25,
+   1.25
+  ],
+  "shape": [
+   6,
+   40,
+   50
+  ],
+  "voxel_size_um": [
+   8.0,
+   5.0,
+   5.0
+  ]
+ }
+}

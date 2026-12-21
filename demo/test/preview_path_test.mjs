@@ -32,8 +32,12 @@ const csp = watchCsp(browser);
 const ctx = await browser.newContext({ viewport: { width: 1500, height: 900 } });   // one profile: both sites' workers and storage
 const problems = [], crossed = [];
 ctx.on('page', (pg) => watch(pg));
+const net = { failed: [], open: new Map() };   // requests that failed or are still waiting: what an open that did not happen met
 function watch(pg) {
   pg.on('pageerror', (e) => problems.push('pageerror: ' + e.message.slice(0, 200)));
+  pg.on('request', (q) => net.open.set(q, Date.now()));
+  pg.on('requestfinished', (q) => net.open.delete(q));
+  pg.on('requestfailed', (q) => { net.open.delete(q); net.failed.push({ t: Date.now(), url: q.url().slice(0, 100), error: (q.failure() || {}).errorText }); });
   pg.on('response', (r) => {
     const u = r.url(); if (r.status() >= 400 && !/favicon|\.map$/.test(u)) problems.push(`http ${r.status()}: ${u.slice(0, 120)}`);
     // a frame of one site asking for the other site's virtual volumes
@@ -48,7 +52,7 @@ const check = (name, ok, detail = '', s = null) => {
 };
 const step = async (name, fn) => {
   const ts = Date.now(); let r;
-  try { r = await fn(); } catch (e) { r = [false, 'error: ' + String(e.message || e).split('\n')[0].slice(0, 160)]; }
+  try { r = await fn(); } catch (e) { r = [false, 'error: ' + String(e.message || e).split('\n')[0].slice(0, 1200)]; }
   check(name, r[0], r[1], (Date.now() - ts) / 1000);
 };
 let page = await ctx.newPage();   // step 4 opens production in a second tab, the preview tab staying open
@@ -57,14 +61,46 @@ const ngLayers = () => page.evaluate(() => (document.getElementById('ng')?.conte
 const hookReady = () => page.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready; }, null, { timeout: 150000 });
 // the worker that controls the Neuroglancer frame (it fetches the virtual volumes), as a URL
 const ngController = async () => { const f = ngFrame(); return f ? f.evaluate(() => (navigator.serviceWorker.controller || {}).scriptURL || null) : null; };
+// what the page shows instead of the sample, what its status banner says (it renders its tasks and log only while they are
+// shown, so they are shown for the reading) and which requests failed or are still waiting since the pick
+const notOpened = (ids, since) => page.evaluate((ids_) => {
+  const c = window.__shell.current, d = document.getElementById('bn-detail'), shut = !!(d && d.hidden);
+  if (shut) document.getElementById('bn-toggle').click();
+  const r = { picker: document.getElementById('sample').value, open: c ? `${c.ids.filter((z) => ids_.includes(z)).length} of ${c.ids.length} strips are the sample's` : 'nothing',
+    banner: (document.getElementById('bn-line')?.textContent || '').slice(0, 160), running: (document.getElementById('bn-tasks')?.textContent || '').slice(0, 160),
+    log: (document.getElementById('bn-log')?.textContent || '').split('\n').filter((l) => /open|slab|strip|FAILED|^\S+\s+!/i.test(l)).slice(-4).map((l) => l.trim().slice(0, 140)) };
+  if (shut) document.getElementById('bn-toggle').click();
+  return r;
+}, ids).catch((e) => ({ unreadable: String(e.message).slice(0, 80) })).then((r) => ({ ...r,
+  failed: net.failed.filter((x) => x.t >= since).slice(-3).map((x) => `${x.error} ${x.url}`),
+  waiting: [...net.open].filter(([, t]) => t >= since && Date.now() - t > 30000).slice(0, 3).map(([q, t]) => `${((Date.now() - t) / 1000).toFixed(0)} s ${q.url().slice(0, 100)}`) }));
 const pickSlab = async () => {   // a stitched slab of another sample than the default, served by the worker as a virtual volume
   const before = await page.evaluate(() => document.getElementById('sample').value);
   const next = await page.evaluate((b) => [...document.getElementById('sample').options].map((o) => o.value).find((v) => v !== b), before);
-  await ctl(page, '#mode', 'slab');
+  const want = next || before;
+  const strips = await page.evaluate(async (s) => (await (await fetch('assets.json')).json())   // that sample's strips, in the stain and subject shown
+    .filter((a) => a.sample === s && a.stain === document.getElementById('stain').value && a.sub === document.getElementById('sub').value).map((a) => a.zarr), want);
+  // One open at a time: the page opens on the whole slab, and setting the view again would start a second open (of the sample
+  // before) racing the sample's own, so that a frame the checks below had passed on could be replaced while they ran.
+  if (await page.evaluate(() => document.getElementById('mode').value) !== 'slab') await ctl(page, '#mode', 'slab');
+  // done once the shell has opened that sample (its strips are the open view's; open() sets `current` as it puts in the new
+  // frame) and that frame's viewer shows the slab, not when the frame it replaces still does
+  const opened = (ms) => page.waitForFunction((ids) => {
+    const c = window.__shell.current, layers = document.getElementById('ng').contentWindow.viewer?.state.toJSON().layers || [];
+    return !!c && c.ids.length > 0 && c.ids.every((z) => ids.includes(z)) && layers.some((l) => l.type === 'image' && /virtual\/(?:[0-9a-f]{32}\/)?slab\//.test(JSON.stringify(l.source || '')));
+  }, strips, { timeout: ms }).then(() => true, () => false);
+  let since = Date.now(), first = null;
   if (next) await ctl(page, '#sample', next);
-  await page.waitForFunction(() => (document.getElementById('ng').contentWindow.viewer?.state.toJSON().layers || []).some((l) => l.type === 'image' && /virtual\/(?:[0-9a-f]{32}\/)?slab\//.test(JSON.stringify(l.source || ''))), null, { timeout: 120000 });
+  // The open first reads each strip's metadata from DANDI's S3: on a runner whose connection to DANDI stalls or drops, that
+  // open fails or never ends, and the page shows the sample before. A person would pick the sample again, and so does the
+  // test, once; the check's detail then says so, with what the first pick met.
+  if (!(await opened(120000))) {
+    first = await notOpened(strips, since); since = Date.now();
+    await ctl(page, '#sample', want);
+    if (!(await opened(180000))) throw new Error(`sample ${want} did not open, picked twice: ${JSON.stringify(first)}, then ${JSON.stringify(await notOpened(strips, since))}`);
+  }
   await hookReady(); await page.waitForTimeout(5000);
-  return next || before;
+  return first ? `${want}, opened on a second pick (the first: ${JSON.stringify(first)})` : want;
 };
 const runModel = async () => {   // the hier_regions model (experimental, behind the toggle) on a small view, as in smoke_test.mjs
   await page.setViewportSize({ width: 640, height: 480 }); await page.waitForTimeout(3000);
@@ -129,7 +165,10 @@ await step('a preview link opened directly reloads once into the preview worker 
     else if (r.status() >= 400 && !/favicon|\.map$/.test(u)) errs.push(`http ${r.status()}: ${u.slice(0, 100)}`);
   });
   await p2.goto(PROD); await p2.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready; }, null, { timeout: 150000 });
-  await p2.waitForTimeout(3000); slab.length = 0; errs.length = 0;   // only the link's own loads count, not the production warm-up that registers the worker
+  // only the link's own loads count, not the production warm-up that registers the worker: that page is left first (its
+  // Neuroglancer frame may still be streaming its slab, and a response landing after the count was cleared read as the
+  // link asking production for a volume, "200 prod"), and the count is cleared once it is gone
+  await p2.waitForTimeout(3000); await p2.goto('about:blank'); slab.length = 0; errs.length = 0;
   const direct = new URL(ngLink); direct.searchParams.delete('embedded'); await p2.goto(direct.href);   // as a shared link opens it
   // the one-time reload can land at any point here, destroying the page's context mid-evaluate: poll until the page has
   // settled under the preview worker, retrying an evaluate the reload interrupted
