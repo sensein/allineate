@@ -7,6 +7,7 @@ export interface Finding {
 }
 export const ALLOWED_HOSTS: Record<string, string>;
 export function stripComments(text: string, html?: boolean): string;
+export function definesFunction(code: string, name: string): boolean;
 export function scanText(file: string, text: string): Finding[];
 export function servedFiles(root?: string): string[];
 export function scanTree(root?: string): Finding[];
