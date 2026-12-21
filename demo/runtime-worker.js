@@ -59,17 +59,54 @@ import { Slab, Zarr } from "./zarr.js";
 
 // packages/runtime/src/cache.ts
 var ByteLru = class {
-  constructor(maxBytes, maxEntries = Infinity) {
+  constructor(maxBytes, maxEntries = Infinity, budgetBytes = Infinity) {
     this.maxBytes = maxBytes;
     this.maxEntries = maxEntries;
+    this.budgetBytes = budgetBytes;
   }
   maxBytes;
   maxEntries;
+  budgetBytes;
   m = /* @__PURE__ */ new Map();
   total = 0;
   hits = 0;
   misses = 0;
   evictions = 0;
+  /** bytes the runs in progress reserved for their results (reserve) */
+  held = 0;
+  /** bytes reserved by the runs in progress */
+  get reserved() {
+    return this.held;
+  }
+  /** what the entries may hold now: their own budget, within what the shared budget leaves beside the runs in progress */
+  get capacity() {
+    return Math.max(0, Math.min(this.maxBytes, this.budgetBytes - this.held));
+  }
+  /** room for a run's result in the shared budget beside the other runs in progress (entries are evicted to make it) */
+  get available() {
+    return Math.max(0, this.budgetBytes - this.held);
+  }
+  /** reserve `bytes` of the shared budget for a run's result, evicting entries to make room; returns the release */
+  reserve(bytes) {
+    const b = Math.max(0, bytes);
+    this.held += b;
+    this.trim();
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      this.held -= b;
+    };
+  }
+  /** evict the least recently used entries until they fit the capacity and the entry count */
+  trim() {
+    while ((this.total > this.capacity || this.m.size > this.maxEntries) && this.m.size) {
+      const [k, e] = this.m.entries().next().value;
+      this.m.delete(k);
+      this.total -= e.bytes;
+      this.evictions++;
+    }
+  }
   get(key) {
     const e = this.m.get(key);
     if (!e) {
@@ -84,18 +121,13 @@ var ByteLru = class {
   has(key) {
     return this.m.has(key);
   }
-  /** keep a value; one larger than the whole budget is not kept (returns false) */
+  /** keep a value; one larger than the whole capacity is not kept (returns false) */
   set(key, v, bytes) {
     this.delete(key);
-    if (bytes > this.maxBytes) return false;
+    if (bytes > this.capacity) return false;
     this.m.set(key, { v, bytes });
     this.total += bytes;
-    while ((this.total > this.maxBytes || this.m.size > this.maxEntries) && this.m.size) {
-      const [k, e] = this.m.entries().next().value;
-      this.m.delete(k);
-      this.total -= e.bytes;
-      this.evictions++;
-    }
+    this.trim();
     return true;
   }
   delete(key) {
@@ -115,7 +147,14 @@ var ByteLru = class {
     return [...this.m.keys()];
   }
   get stats() {
-    return { entries: this.m.size, bytes: this.total, hits: this.hits, misses: this.misses, evictions: this.evictions };
+    return {
+      entries: this.m.size,
+      bytes: this.total,
+      hits: this.hits,
+      misses: this.misses,
+      evictions: this.evictions,
+      reserved: this.held
+    };
   }
 };
 

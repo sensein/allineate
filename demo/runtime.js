@@ -281,17 +281,54 @@ var PriorityQueue = class {
 
 // packages/runtime/src/cache.ts
 var ByteLru = class {
-  constructor(maxBytes, maxEntries = Infinity) {
+  constructor(maxBytes, maxEntries = Infinity, budgetBytes = Infinity) {
     this.maxBytes = maxBytes;
     this.maxEntries = maxEntries;
+    this.budgetBytes = budgetBytes;
   }
   maxBytes;
   maxEntries;
+  budgetBytes;
   m = /* @__PURE__ */ new Map();
   total = 0;
   hits = 0;
   misses = 0;
   evictions = 0;
+  /** bytes the runs in progress reserved for their results (reserve) */
+  held = 0;
+  /** bytes reserved by the runs in progress */
+  get reserved() {
+    return this.held;
+  }
+  /** what the entries may hold now: their own budget, within what the shared budget leaves beside the runs in progress */
+  get capacity() {
+    return Math.max(0, Math.min(this.maxBytes, this.budgetBytes - this.held));
+  }
+  /** room for a run's result in the shared budget beside the other runs in progress (entries are evicted to make it) */
+  get available() {
+    return Math.max(0, this.budgetBytes - this.held);
+  }
+  /** reserve `bytes` of the shared budget for a run's result, evicting entries to make room; returns the release */
+  reserve(bytes) {
+    const b = Math.max(0, bytes);
+    this.held += b;
+    this.trim();
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      this.held -= b;
+    };
+  }
+  /** evict the least recently used entries until they fit the capacity and the entry count */
+  trim() {
+    while ((this.total > this.capacity || this.m.size > this.maxEntries) && this.m.size) {
+      const [k, e] = this.m.entries().next().value;
+      this.m.delete(k);
+      this.total -= e.bytes;
+      this.evictions++;
+    }
+  }
   get(key) {
     const e = this.m.get(key);
     if (!e) {
@@ -306,18 +343,13 @@ var ByteLru = class {
   has(key) {
     return this.m.has(key);
   }
-  /** keep a value; one larger than the whole budget is not kept (returns false) */
+  /** keep a value; one larger than the whole capacity is not kept (returns false) */
   set(key, v, bytes) {
     this.delete(key);
-    if (bytes > this.maxBytes) return false;
+    if (bytes > this.capacity) return false;
     this.m.set(key, { v, bytes });
     this.total += bytes;
-    while ((this.total > this.maxBytes || this.m.size > this.maxEntries) && this.m.size) {
-      const [k, e] = this.m.entries().next().value;
-      this.m.delete(k);
-      this.total -= e.bytes;
-      this.evictions++;
-    }
+    this.trim();
     return true;
   }
   delete(key) {
@@ -337,7 +369,14 @@ var ByteLru = class {
     return [...this.m.keys()];
   }
   get stats() {
-    return { entries: this.m.size, bytes: this.total, hits: this.hits, misses: this.misses, evictions: this.evictions };
+    return {
+      entries: this.m.size,
+      bytes: this.total,
+      hits: this.hits,
+      misses: this.misses,
+      evictions: this.evictions,
+      reserved: this.held
+    };
   }
 };
 function canonicalJson(v) {
@@ -351,8 +390,13 @@ var bytesOf = (a) => ArrayBuffer.isView(a) ? a.byteLength : 0;
 
 // packages/runtime/src/tiler.ts
 var clamp2 = (v, a, b) => Math.min(Math.max(v, a), b);
+function clampBox(box, bounds) {
+  if (!bounds) return box;
+  const [ny, nx] = bounds;
+  return [clamp2(box[0], 0, ny), clamp2(box[1], 0, ny), clamp2(box[2], 0, nx), clamp2(box[3], 0, nx)];
+}
 function planTiles(box, o) {
-  const [y0, y1, x0, x1] = box;
+  const [y0, y1, x0, x1] = clampBox(box, o.bounds);
   const core = Math.floor(o.core);
   if (!(core >= 1)) throw new RangeError(`tile core must be >= 1 (got ${o.core})`);
   if (!(y1 > y0 && x1 > x0)) return [];
@@ -1284,14 +1328,22 @@ function guardTiles(tiles, planes, limits) {
       reason = `more than ${limits.maxTiles} tiles`;
       break;
     }
-    if (use.length && bytes + b > limits.maxResultBytes) {
+    if (bytes + b > limits.maxResultBytes) {
       reason = `the result would exceed ${Math.round(limits.maxResultBytes / 2 ** 20)} MiB of labels`;
+      if (!use.length) reason = `its first tile alone would exceed ${Math.round(limits.maxResultBytes / 2 ** 20)} MiB of labels`;
       break;
     }
     bytes += b;
     use.push(t);
   }
-  return { use, skipped: tiles.length - use.length, ...reason ? { reason } : {} };
+  return { use, skipped: tiles.length - use.length, ...reason ? { reason } : {}, bytes };
+}
+function clampJob(job, prep) {
+  const box = clampBox(job.box, prep.bounds);
+  if (!(box[1] > box[0] && box[3] > box[2])) {
+    throw new RangeError(`the run box ${JSON.stringify(job.box)} does not overlap level ${job.level} (${prep.bounds.join(" x ")} voxels)`);
+  }
+  return box.every((v, i) => v === job.box[i]) ? job : { ...job, box };
 }
 var tileKey = (prefix, prep, t) => `${prefix}|${prep.halo}|${t.read.join(",")}|${t.core.join(",")}`;
 function offsetIds(lab, base) {
@@ -1302,6 +1354,10 @@ function offsetIds(lab, base) {
 }
 var now = () => typeof performance !== "undefined" ? performance.now() : Date.now();
 async function runJob(job, backend, o = {}) {
+  let release;
+  return runTiles(job, backend, o, (r) => release = r).finally(() => release?.());
+}
+async function runTiles(job, backend, o, hold) {
   const t0 = now();
   const { signal, onProgress } = o;
   const limits = {
@@ -1314,10 +1370,14 @@ async function runJob(job, backend, o = {}) {
   const ctx = { ...signal ? { signal } : {}, ...o.say ? { say: o.say } : {} };
   const prep = await raceCancel(backend.prepare(job, ctx), signal);
   onProgress?.({ key: job.key, phase: "prepared", done: 0, total: 0, cached: 0, seconds: seconds(), ...epOf(prep.info) });
+  job = clampJob(job, prep);
   const cache = prep.caps.cacheable === false ? null : o.cache ?? null;
   const tiles = tilesFor(job, prep, o.center);
   const planes = job.z.zB2 - job.z.zA2;
-  const { use, skipped, reason } = guardTiles(tiles, planes, limits);
+  if (o.cache) limits.maxResultBytes = Math.min(limits.maxResultBytes, o.cache.available);
+  const { use, skipped, reason, bytes } = guardTiles(tiles, planes, limits);
+  if (tiles.length && !use.length) throw new RangeError(`run refused: ${reason}; zoom in or run fewer planes`);
+  if (o.cache) hold(o.cache.reserve(bytes));
   const prefix = tileKeyPrefix(job);
   const blocks = [];
   const comps = [];
@@ -2816,11 +2876,13 @@ function withOnnx(workerUrl, o) {
   if (o.threads) u.searchParams.set("threads", String(o.threads));
   return u.href;
 }
+var DEFAULT_CACHE_BYTES = 512 * 2 ** 20;
+var DEFAULT_MEMORY_BYTES = 2 ** 30;
 var SegRuntime = class {
   constructor(o) {
     this.o = o;
     this.scheduler = new JobScheduler({ lanes: { view: "latest", link: "queue" }, ...o.onEvent ? { onEvent: o.onEvent } : {} });
-    this.cache = new ByteLru(o.cacheBytes ?? 512 * 2 ** 20);
+    this.cache = new ByteLru(o.cacheBytes ?? DEFAULT_CACHE_BYTES, Infinity, o.memoryBytes ?? DEFAULT_MEMORY_BYTES);
     this.limits = { ...DEFAULT_LIMITS, ...o.limits };
   }
   o;
@@ -2898,9 +2960,11 @@ export {
   Blender,
   ByteLru,
   CancelledError,
+  DEFAULT_CACHE_BYTES,
   DEFAULT_GPU_CEILING_MS,
   DEFAULT_GRACE_MS,
   DEFAULT_LIMITS,
+  DEFAULT_MEMORY_BYTES,
   DEFAULT_START_TIMEOUT_MS,
   FeatherAssembler,
   HAL,
@@ -2935,6 +2999,8 @@ export {
   checkSpec,
   chooseProviders,
   clamp,
+  clampBox,
+  clampJob,
   classifyWebgpuRunError,
   coverage,
   cropLow,
