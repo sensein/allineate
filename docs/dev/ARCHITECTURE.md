@@ -217,8 +217,11 @@ How the hook uses it:
   buffers of at most 1 GiB (`TILE_BUFFER_BYTES`; the engines allocate CPU arrays of about that size per tile): sized for an
   L40S's 4 GiB bindings, a 9-plane slab ran out of memory in the pilot ("Array buffer allocation failed"). The worker runs
   one GPU request (tile, exposure window) at a time.
-- **Tile cache**: 512 MiB, keyed by the run parameters without the box plus the tile geometry; resume after a cancel, and
-  pans with lattice tiles. Python results are not cached (user code need not be deterministic).
+- **Tile cache**: 512 MiB, keyed by the run parameters without the box, the backend, the registry's weights (the sha256 of
+  every file the model and its components list), what the tile ran on (`TileVariant`: the weights loaded, the execution
+  provider and the precision, after any WebGPU -> WASM or fp16 -> fp32 fallback; #111) and the tile geometry; resume after
+  a cancel, and pans with lattice tiles. A tile is kept under what it actually ran on, and after a run-time fallback the
+  rest of the job is looked up under it. Python results are not cached (user code need not be deterministic).
 - `window.__hwNg.runtime` is the runtime (scheduler history, stats); `window.__hwNg.last` adds the run's tiles, coverage of
   the field of view (64-voxel blocks), timing and where it ran.
 

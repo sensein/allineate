@@ -208,8 +208,11 @@ def name_classes(z, inner, outer, coherence=None, stain="YO", min_effect=0.5):
     """Whether the inner phase of the in-tissue level set can be called white matter, by a declared stain rule:
     for nuclear / neuronal / lectin stains the inner phase must be dimmer than the outer one in normalized
     intensity by at least ``min_effect`` (pooled robust standard deviations), for myelin / axon stains brighter.
-    Coherence (oriented texture) is recorded as a second cue but does not decide. Returns (call, record): call is
+    Coherence (oriented texture) is recorded as a second cue but does not decide. A stain in neither list has no rule
+    and names nothing. Returns (call, record): call is
     "white_matter" or None (two in-tissue classes that the rule does not name: both reported as tissue)."""
+    if stain not in WM_DIMMER_STAINS + WM_BRIGHTER_STAINS:     # no declared rule: name nothing (#208 review)
+        return None, dict(reason=f"no naming rule for stain {stain}", stain=stain, effect=None)
     zi, zo = z[inner & np.isfinite(z)], z[outer & np.isfinite(z)]
     if zi.size < 16 or zo.size < 16:
         return None, dict(reason="a phase has fewer than 16 voxels", inner=int(zi.size), outer=int(zo.size))
