@@ -107,9 +107,14 @@ export function planOnnx(entry: RegistryEntryLike, input: PlanJobInput): JobPlan
   const gx = pad(view.gx);
   const gy = pad(view.gy);
   const umPerPx = ((gx[1] - gx[0]) * levels[0]!.sp[2]!) / fovW;
+  // the declared zoom band is checked against the scale on screen, not the 15%-padded run box (which reads 1.3x coarser)
+  const viewUmPerPx = ((view.gx[1]! - view.gx[0]!) * levels[0]!.sp[2]!) / fovW;
   const zoom = entry.zoom_um_per_px as [number, number] | undefined;
-  if (zoom && umPerPx > zoom[1])
-    return { plan: { accepted: false, umPerPx, reason: `zoom in first (${umPerPx.toFixed(1)} um/px)`, covers: false }, needs };
+  if (zoom && viewUmPerPx > zoom[1])
+    return {
+      plan: { accepted: false, umPerPx, viewUmPerPx, reason: `zoom in first (${viewUmPerPx.toFixed(1)} um/px)`, covers: false },
+      needs,
+    };
   let level = onnxLevel(levels, umPerPx * (spec.px_per_voxel ?? 2));
   const hi = (entry.input as { spacing_um?: number[] } | undefined)?.spacing_um?.[1];
   while (level > 0 && hi !== undefined && levels[level]!.sp[2]! > hi) level--;
@@ -119,7 +124,7 @@ export function planOnnx(entry: RegistryEntryLike, input: PlanJobInput): JobPlan
   const core = spec.tile.core;
   const tiles = Math.ceil((box[1] - box[0]) / core) * Math.ceil((box[3] - box[2]) / core);
   const used = Math.min(tiles, DEFAULT_LIMITS.maxTiles);
-  const plan: PlanResult = { accepted: true, umPerPx, level, box, core, tiles, used, covers: used === tiles, ...z };
+  const plan: PlanResult = { accepted: true, umPerPx, viewUmPerPx, level, box, core, tiles, used, covers: used === tiles, ...z };
   // the run parameters of an exported network (the shared run schema, issue #133): `precision` only when one was asked for;
   // the tiling (`tile`) is added after the run, like every tiled run (tileOf)
   const params: SegParams = {
