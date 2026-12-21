@@ -44,6 +44,18 @@ node process (`NODE_OPTIONS=--import=...`), which stops a `demo/test/*_test.mjs`
 `NODE_OPTIONS=--import=$PWD/demo/test/watchdog.mjs node demo/test/smoke_test.mjs`. The `js` job runs its self-test,
 `demo/test/watchdog_test.mjs` (no browser, seconds).
 
+The same preload puts a time limit on every Playwright call (`demo/test/guard.mjs`, issue #184): `page.evaluate`,
+`frame.evaluate`, clicks, mouse and keyboard, screenshots, `waitForFunction` and the rest, and closing a page, context or
+browser. `E2E_CALL_TIMEOUT_S` (default 90) is the limit; a call with a `timeout` option of its own keeps it plus 10 s.
+A call that has not settled by then rejects with `E2E-TIMEOUT page.evaluate(...) did not return within 90 s ...; last
+check: PASS <name>`, so the step is named instead of the job hanging until the watchdog. The first time a page hangs,
+the last check, the browser console tail and a screenshot (`hang-*.png` in `SHOT_DIR`, if the page still answers) are
+printed; later calls on that page fail at once. When the watchdog's `E2E_TEST_MINUTES` expires, or `timeout` sends SIGTERM,
+the same report is printed before the exit. `scripts/e2e.sh` preloads the watchdog itself, and runs a test once more when
+its log names an `E2E-TIMEOUT` and no check failed for another reason (a `RETRIED` line, in the summary and in
+`$GITHUB_STEP_SUMMARY`; assertion failures are never retried; `E2E_RETRY=0` turns it off). Self-tests: the `js` job's
+`watchdog_test.mjs` (a stand-in class) and, with a real Chromium, `node demo/test/guard_selftest.mjs`.
+
 The output directory holds `<test>.log`, `<test>/` (screenshots), `<test>.json` (check results, for tests that write one)
 and `summary.tsv` (test, PASS / FAIL / TIMEOUT, exit code, seconds, class). Tests are found by glob, so a new test runs
 without editing the script. Each test gets these variables, and the rest of the environment is passed through (so

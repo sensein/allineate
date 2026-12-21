@@ -188,6 +188,31 @@ def test_runner_order_classes_and_summary(layout, tmp_path):
 
 @needs_bash
 @needs_node
+def test_runner_retries_once_only_when_a_playwright_call_hung(tmp_path):
+    """A test whose only failure is a hung Playwright call (E2E-TIMEOUT, demo/test/guard.mjs) is run once more; assertion failures never (issue #184)."""
+    stubs = {
+        "smoke": "process.exit(0);",
+        "flaky": "const m = env.RECORD + '.flaky'; if (fs.existsSync(m)) process.exit(0); fs.writeFileSync(m, '1');\n"
+        "console.log('PASS  first check'); console.log('E2E-TIMEOUT: page.evaluate(() => 1) did not return within 90 s'); process.exit(1);",
+        "hung": "console.log('E2E-TIMEOUT: page.click(\"p\") did not return within 90 s'); process.exit(1);",
+        "wrong": "console.log('FAIL  a check | 3 !== 4'); console.log('E2E-TIMEOUT: page.evaluate(() => 1) did not return within 90 s'); process.exit(1);",
+        "plain": "console.log('FAIL  a check | 3 !== 4'); process.exit(1);",
+    }
+    root, site = _layout(tmp_path, stubs, list(stubs), [])
+    r, calls = _run(root, "--site", str(site), "--out", str(tmp_path / "out"), tmp_path=tmp_path)
+    names = [c["name"] for c in calls]
+    assert names.count("flaky") == 2 and names.count("hung") == 2 and names.count("wrong") == 1 and names.count("plain") == 1, names
+    assert "RETRIED  flaky: attempt 1 failed only because a Playwright call hung" in r.stdout
+    assert "RETRIED  wrong" not in r.stdout and "RETRIED  plain" not in r.stdout
+    rows = {f[0]: f[1] for f in (line.split("\t") for line in (tmp_path / "out/summary.tsv").read_text().splitlines())}
+    assert rows == {"smoke": "PASS", "flaky": "PASS", "hung": "FAIL", "plain": "FAIL", "wrong": "FAIL"}
+    assert (tmp_path / "out/flaky.try1.log").is_file() and "RETRIED once" in r.stdout
+    r, calls = _run(root, "--site", str(site), "--out", str(tmp_path / "out2"), "--only", "hung", tmp_path=tmp_path, env={"E2E_RETRY": "0"})
+    assert [c["name"] for c in calls] == ["hung"]
+
+
+@needs_bash
+@needs_node
 def test_runner_failures_timeouts_only_and_all(layout, tmp_path):
     root, site = layout
     env = {"FAIL_ALPHA": "1", "ZETA_SLEEP": "30"}

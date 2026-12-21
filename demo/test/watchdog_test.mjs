@@ -1,12 +1,15 @@
 // The per-test time limit (demo/test/watchdog.mjs, issue #95), without a browser: child node processes preload the watchdog the
 // way CI does and run small scripts from a scratch demo/test/ folder. A hanging *_test.mjs is stopped within its limit with a line
 // naming it; a test that finishes is not kept alive; scripts that are not demo/test/*_test.mjs, and a limit of 0, are left alone.
+// Also the time limit of each Playwright call (demo/test/guard.mjs, issue #184), on a stand-in for a Playwright class that never
+// answers; demo/test/guard_selftest.mjs does the same with a real browser.
 // Run: node demo/test/watchdog_test.mjs (a few seconds)
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { patchMethods, MARK } from './guard.mjs';
 
 const WATCHDOG = pathToFileURL(fileURLToPath(new URL('./watchdog.mjs', import.meta.url))).href;
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'watchdog-test-'));
@@ -49,6 +52,25 @@ for (const [name, script, env] of [['a script in demo/test that is not *_test.mj
   r = await run(script, env, { viaNodeOptions: true, killAfterMs: 3000 });
   check(`${name} is left alone`, r.killed && r.out === 'started\n' && !/TIMEOUT/.test(r.err), brief(r));
 }
+// ---- the time limit of a Playwright call, on a stand-in class (evaluate ignores Playwright's setDefaultTimeout: it needs the race)
+process.env.E2E_CALL_TIMEOUT_S = '0.4';
+class FakePage { evaluate(fn) { return fn(); } click() { return new Promise(() => {}); } close() { return Promise.resolve('closed'); } }
+patchMethods(FakePage.prototype, 'page', ['evaluate', 'click', 'close']);
+const fake = new FakePage(), errWrite = process.stderr.write.bind(process.stderr);
+let seen = ''; process.stderr.write = (c) => { seen += c; return true; };                 // the report of the hang goes to stderr
+const attempt = async (fn) => { const t0 = Date.now(); try { return { ms: Date.now() - t0, value: await fn() }; } catch (e) { return { ms: Date.now() - t0, msg: e.message }; } };
+r = await attempt(() => fake.evaluate(() => new Promise(() => {})));
+process.stderr.write = errWrite;
+check('a hanging evaluate fails within the call limit with the call named (E2E-TIMEOUT page.evaluate)',
+  r.msg && r.ms >= 350 && r.ms < 3000 && r.msg.startsWith(`${MARK} page.evaluate(`) && /did not return within 0\.4 s \(E2E_CALL_TIMEOUT_S/.test(r.msg), JSON.stringify(r));
+check('the report names the hung call and the last check', new RegExp(`^${MARK}: page\\.evaluate\\(`, 'm').test(seen) && /last check: /.test(seen), seen.slice(0, 200));
+r = await attempt(() => fake.click());
+check('a later call on the same page fails at once, not after another limit', r.msg && r.ms < 200 && /stopped answering earlier/.test(r.msg), JSON.stringify(r));
+r = await attempt(() => fake.close());
+check('close is still attempted on a page that stopped answering', r.value === 'closed', JSON.stringify(r));
+const fine = new FakePage();
+r = await attempt(() => fine.evaluate(() => 7));
+check('a call that returns passes its value through', r.value === 7, JSON.stringify(r));
 fs.rmSync(dir, { recursive: true, force: true });
 console.log(`watchdog: ${fails ? fails + ' check(s) failed' : 'all checks passed'}`);
 process.exit(fails ? 1 : 0);
