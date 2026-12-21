@@ -316,7 +316,8 @@ Where it runs:
 
 - **Links and project files, in the app page** (`demo/state-guard.js`, `shell.js`): the state is checked before the
   Neuroglancer frame is created. Refused parts are named in the banner; one prompt lists the other hosts and custom
-  shaders ("Cancel" leaves them out). Run boxes are checked against the pyramid of the volume the page just opened.
+  shaders ("Cancel" leaves them out). Allowing a host keeps its layer in the view, but the site's Content Security Policy
+  (#71, `csp.ts`) still lets the browser connect only to the hosts it lists, so data from any other host does not load. Run boxes are checked against the pyramid of the volume the page just opened.
   Project files no longer use their own allow list (`unknownSources`, removed).
 - **At request time, in the hook** (`ng-hook.js`): every segmentation request is checked again against the schema and
   the pyramid of its image source (422), and every slab id against `assets.json` (400), so a layer added later (for
@@ -332,7 +333,8 @@ Where it runs:
   first script of `ng/index.html` (put before Neuroglancer's by `scripts/assemble_pages.sh`), keeps the change from
   Neuroglancer: window listeners run in the order they were added, so its listener runs first and stops the event. The
   hook restores the new state only once it is checked like a link opened directly; nothing in it is contacted before
-  that. A state stored at a URL is not fetched, and `#!+{...}` changes only what it names. Until the hook is ready, the
+  that. Its virtual volumes are pointed at this page's token first (#73), as `ng-token.js` does for the state the page
+  opens with, since the service worker routes only this page's token here. A state stored at a URL is not fetched, and `#!+{...}` changes only what it names. Until the hook is ready, the
   latest hash waits.
 - **Peers** (#24, not built yet): `sanitizePeerState()` is the entry point, with the same rules as links, and Python
   runs are refused outright (code from a peer never runs).

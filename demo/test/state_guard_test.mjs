@@ -10,19 +10,26 @@
 //    and nothing is downloaded (no weights, no Pyodide); E (24 outlines only) accepts, and the outlines are redrawn. E is
 //    also a normal link: nothing in it is refused or asked about besides the redraw.
 //  - the tampered state opened directly in Neuroglancer (G): the page leaves out what the app page would refuse or ask about.
-//  - a clean state opened directly, then a new hash set (H): the tampered state is checked before it loads, a state stored at a URL
-//    is not fetched, and a merged state changes only what it names.
+//  - a clean state opened directly, then a new hash set (H): the tampered state is checked before it loads, its volumes are
+//    pointed at this page's token (#73) as a link's are at start, a state stored at a URL is not fetched, and a merged state
+//    changes only what it names.
 //  - run parameters of the job runtime and of exported networks (R, issue #133): on a second origin whose registry has #58's two
 //    ONNX entries (packages/core/test/fixtures/registry-onnx.json), a link with a legacy and a tiled vessels layer (#51's tile) and
 //    an ONNX layer (#58's model, precision and tile) loads them; malformed variants are refused; the page accepts the legacy and
 //    tiled volumes against the real pyramid, the ONNX layer waits for consent to download its weights (the prompt names the model
 //    and the size; dismissed: nothing is fetched from the weights location), and a layer added later with a bad tile gets 422. On
 //    the site's own registry (no ONNX entries) the ONNX layer is refused with the reason (R2).
+// All of it under the site's Content Security Policy (#71), which no consent widens: a layer on another site that the person
+// allows is kept in the view, and the browser then refuses to connect to it. So "the other site is asked" is read from that
+// refusal (the page tried) as well as from the other server's request count (which stays 0 under the policy); every other
+// violation fails the test. Links are built without page tokens, as links made before #73 are; layers added later use the
+// page's token, which the service worker requires.
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT (PORT + 1 serves the site with the ONNX registry entries, PORT + 200 is the other site).
 import { chromium } from 'playwright';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
+import { watchCsp } from './csp_watch.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8461), OTHER = PORT + 200;
 const SITE_URL = `http://127.0.0.1:${PORT}/`;
@@ -61,9 +68,11 @@ const others = ['127.0.0.1', '::1'].map((host) => {
   const s = http.createServer((q, r) => { otherHits.push(q.url); r.writeHead(404, { 'access-control-allow-origin': '*' }); r.end(); });
   s.on('error', () => {}); s.listen(OTHER, host); return s;
 });
+const OUTSIDE = new RegExp(`localhost:${OTHER}|foreign\\.example`);         // the hosts a tampered link names
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU',
   '--disable-vulkan-surface', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
   '--ignore-gpu-blocklist', '--headless=new'] });
+const csp = watchCsp(browser);
 let fails = 0;
 const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -73,11 +82,13 @@ const shellLink = (ui, ng, site = SITE_URL) => `${site}index.html#s=${encodeURIC
 /** a fresh profile on `url`: dialogs answered by `answer(message)` (true: accept) and logged; every request URL recorded */
 async function fresh(tag, url, answer = () => false) {
   const ctx = await browser.newContext({ viewport: { width: 1400, height: 850 } });
-  const t = { ctx, tag, errs: [], dialogs: [], requests: [] };
+  const t = { ctx, tag, errs: [], dialogs: [], requests: [], refusedOther: [] };
   await ctx.route(/foreign\.example/, (route) => route.fulfill({ status: 404, body: '' }));
   ctx.on('request', (r) => t.requests.push(r.url()));
   t.page = await ctx.newPage();
   t.page.on('pageerror', (e) => t.errs.push(`[${tag}] pageerror: ${e.message}`));
+  // the policy refusing a connection to the other site or the login-flow host: the page tried to load it (the browser sends nothing)
+  t.page.on('console', (m) => { if (/Content Security Policy|CSP violation/.test(m.text()) && OUTSIDE.test(m.text())) t.refusedOther.push(m.text()); });
   t.page.on('dialog', async (d) => { const yes = !!answer(d.message()); t.dialogs.push({ msg: d.message(), yes }); await (yes ? d.accept() : d.dismiss()); });
   await t.page.goto(url);
   return t;
@@ -96,7 +107,9 @@ async function hookOf(t, timeoutMs = 180000) {
 }
 const layers = (f) => f.evaluate(() => (window.__hwNg.viewState().layers || []).map((l) => ({ name: l.name, type: l.type, shader: l.shader || '',
   url: String((l.source && l.source.url) || l.source || '') })));
-const idOfUrl = (u) => u.split('/virtual/seg/')[1].split('.')[0];
+const VSEG = /^.*\/virtual\/(?:[0-9a-f]{32}\/)?seg\//;                        // a segmentation volume URL, with or without a page token (#73)
+const idOfUrl = (u) => u.replace(VSEG, '').split('.')[0];
+const tokenOf = (f) => f.evaluate(() => window.__hwNg.volumes.token);
 const events = (f) => f.evaluate(() => window.__hwNg.events.map((e) => e.msg));
 const pending = (f) => f.evaluate(() => window.__hwNg.pendingRuns.map((p) => ({ id: p.id, kind: p.kind, name: p.name, why: p.why })));
 /** the first chunk of a layer's volume through the service worker, as Neuroglancer asks for it; gives up waiting after `ms` ('pending') */
@@ -120,14 +133,15 @@ await fA.waitForFunction(() => (window.__hwNg.viewState().layers || []).some((l)
 const base = await A.page.evaluate(() => ({ ui: window.__shell.uiState(), ng: window.__shell.hook().viewState() }));
 const ui = { ...base.ui, auto: false };
 const img = base.ng.layers.find((l) => l.type === 'image'), imgUrl = String((img.source && img.source.url) || img.source);
-const slab = imgUrl.match(/\/virtual\/slab\/([0-9a-f+-]+)(~s)?$/);
+const slab = imgUrl.match(/\/virtual\/(?:[0-9a-f]{32}\/)?slab\/([0-9a-f+-]+)(~s)?$/);
 if (!slab) { check('A: the app opens the stitched slab (a virtual volume)', false, imgUrl); process.exit(1); }
 const src = { ids: slab[1].split('+'), virtual: true, seams: !!slab[2] };
 const info = await fA.evaluate(async (u) => (await fetch(u + '/info')).json(), imgUrl.replace(/^precomputed:\/\//, ''));
 const lv = Math.min(4, info.scales.length - 1), [X, Y, Z] = info.scales[lv].size, zl = Z >> 1;
 check('A: the slab is large enough at the test level', X > 400 && Y > 80 && Z > 0, `level ${lv}: ${X} x ${Y} x ${Z}`);
-const segUrl = (P) => `precomputed://${SITE_URL}virtual/seg/${b64url(P)}`;
-const seg = (name, P) => ({ type: 'segmentation', name, source: segUrl(P), selectedAlpha: 0.5, notSelectedAlpha: 0, tab: 'rendering' });
+// in links: no token (a link made before #73; the page points it at its own); `token`: a layer added to an open page
+const segUrl = (P, token) => `precomputed://${SITE_URL}virtual/${token ? token + '/' : ''}seg/${b64url(P)}`;
+const seg = (name, P, token) => ({ type: 'segmentation', name, source: segUrl(P, token), selectedAlpha: 0.5, notSelectedAlpha: 0, tab: 'rendering' });
 const hreg = (k) => ({ kind: 'hregions', level: lv, zl, box: [(Y >> 1) - 32, (Y >> 1) + 32, (X >> 1) - 160 + 80 * k, (X >> 1) - 96 + 80 * k], src });
 const CUSTOM = 'void main() { setColor(vec3(1.0, 0.0, 0.0)); }';
 const dims = base.ng.dimensions;
@@ -185,16 +199,17 @@ for (const [tag, yes] of [['B', false], ['C', true]]) {
   check(`${tag}: one prompt asks about the other site and the custom shader`, consent.length === 1 && consent[0].msg.includes(`localhost:${OTHER}`)
     && /"notes"/.test(consent[0].msg) && consent[0].yes === yes, JSON.stringify(t.dialogs.map((d) => d.msg.slice(0, 200))));
   await sleep(5000);
-  const hits = otherHits.length - hits0, foreign = t.requests.filter((u) => /foreign\.example/.test(u));
+  const hits = otherHits.length - hits0, tried = t.refusedOther.filter((m) => m.includes(`localhost:${OTHER}`)).length;
+  const foreign = [...t.requests, ...t.refusedOther].filter((u) => /foreign\.example/.test(u));
   if (!yes)
-    check('B: without consent the other site is never asked and its layer is left out; the custom shader is dropped, the layer stays',
-      hits === 0 && !names.includes('other site') && !!notes && notes.shader !== CUSTOM && g.consented === false,
-      `${hits} requests to the other site; notes shader ${JSON.stringify(notes && notes.shader).slice(0, 80)}`);
+    check('B: without consent the other site is never asked (no request, no attempt the policy refused) and its layer is left out; the custom shader is dropped, the layer stays',
+      hits === 0 && tried === 0 && !names.includes('other site') && !!notes && notes.shader !== CUSTOM && g.consented === false,
+      `${hits} requests to the other site, ${tried} refused by the policy; notes shader ${JSON.stringify(notes && notes.shader).slice(0, 80)}`);
   else
-    check('C: with consent the other site is asked (the positive control of the request count) and the custom shader kept',
-      hits > 0 && names.includes('other site') && !!notes && notes.shader === CUSTOM && g.consented === true,
-      `${hits} requests to the other site (${otherHits.slice(hits0, hits0 + 3).join(', ')})`);
-  check(`${tag}: no request ever goes to the login-flow host`, foreign.length === 0, foreign.slice(0, 3).join(', '));
+    check('C: with consent the other-site layer is kept and the page tries it (the positive control: the policy refuses the connection, #71), and the custom shader is kept',
+      tried > 0 && hits === 0 && names.includes('other site') && !!notes && notes.shader === CUSTOM && g.consented === true,
+      `${hits} requests to the other site, ${tried} refused by the policy (${t.refusedOther.slice(0, 1).join('').slice(0, 160)})`);
+  check(`${tag}: no request ever goes to the login-flow host, nor is one tried`, foreign.length === 0, foreign.slice(0, 3).join(', '));
 
   // the automatic budget: three of the four segmentation layers start by themselves, the fourth asks (Neuroglancer may ask for
   // the layers before this test does, and C may have said yes already: which one waits is read from the page)
@@ -218,14 +233,15 @@ for (const [tag, yes] of [['B', false], ['C', true]]) {
       && /at most 3 layers/.test(again.text), detail);
   if (!yes) {
     // the page checks again when it serves: a layer added later (e.g. in Neuroglancer's state editor) with a box outside the volume
-    await f.evaluate((spec) => window.__hwNg.core.addLayer(spec), seg('added far box', { ...hreg(1), box: [0, 10, 900000, 900010] }));
+    const tok = await tokenOf(f);
+    await f.evaluate((spec) => window.__hwNg.core.addLayer(spec), seg('added far box', { ...hreg(1), box: [0, 10, 900000, 900010] }, tok));
     await sleep(1500);
     const far = await probe(f, 'added far box', 15000);
     check('B: run parameters outside the volume are refused by the page that would compute them (422)', far.status === 422 && /refused/.test(far.text || ''),
       JSON.stringify(far));
     const NOT_LISTED = '00000000-0000-4000-8000-000000000000+00000000-0000-4000-8000-000000000001';
     const slabR = await f.evaluate(async (u) => { const r = await fetch(u); return { status: r.status, text: (await r.text()).slice(0, 200) }; },
-      `${SITE_URL}virtual/slab/${NOT_LISTED}/info`);
+      `${SITE_URL}virtual/${tok}/slab/${NOT_LISTED}/info`);
     await sleep(1000);
     const s3 = t.requests.filter((u) => /zarr\/00000000-0000-4000-8000/.test(u));
     check('B: a slab of zarrs this site does not list is refused without a request to S3', slabR.status >= 400 && s3.length === 0,
@@ -322,18 +338,27 @@ for (const [tag, yes] of [['B', false], ['C', true]]) {
     const L = await until(async () => { const x = await layers(f); return x.some((l) => BUDGET.includes(l.name)) ? x : null; }, 30000);
     await sleep(5000);
     const L2 = await layers(f), names = L2.map((l) => l.name), notes = L2.find((l) => l.name === 'notes'), ev = await events(f);
-    const foreign = t.requests.slice(req0).filter((u) => /foreign\.example/.test(u)), hits = otherHits.length - hits0;
-    check('H: a new #!{...} set after opening is checked before it loads: refused parts and the other site left out, never asked',
+    const foreign = [...t.requests.slice(req0), ...t.refusedOther].filter((u) => /foreign\.example/.test(u)), hits = otherHits.length - hits0;
+    const tried = t.refusedOther.filter((m) => m.includes(`localhost:${OTHER}`)).length;
+    check('H: a new #!{...} set after opening is checked before it loads: refused parts and the other site left out, never asked or tried',
       !!L && ![...REFUSED, 'other site'].some((n) => names.includes(n)) && BUDGET.every((n) => names.includes(n)) && !!notes && notes.shader !== CUSTOM
-      && hits === 0 && foreign.length === 0 && ev.some((m) => /the link changed; left out of the new view/.test(m)),
-      `layers ${JSON.stringify(names)}; ${hits} requests to the other site, ${foreign.length} to the login host; `
+      && hits === 0 && tried === 0 && foreign.length === 0 && ev.some((m) => /the link changed; left out of the new view/.test(m)),
+      `layers ${JSON.stringify(names)}; ${hits} requests to the other site, ${tried} refused by the policy, ${foreign.length} to or tried on the login host; `
       + ev.filter((m) => /link changed/.test(m)).join(' | ').slice(0, 300));
-    const hits1 = otherHits.length;
+    // the new state's volumes (the image of A's page, with A's token; the segmentation layers without one) are this page's now (#73):
+    // the service worker routes only this page's token here, so a volume left with another token or none would never load
+    const tokH = await tokenOf(f), vols = L2.filter((l) => /\/virtual\//.test(l.url));
+    const foreignTok = vols.filter((l) => !l.url.includes(`/virtual/${tokH}/`));
+    const img0 = await probe(f, vols.find((l) => l.type === 'image')?.name || '', 15000);
+    check('H: the changed link\'s volumes carry this page\'s token, and its image loads', vols.length >= 1 + BUDGET.length && foreignTok.length === 0
+      && img0.stage === 'chunk' && img0.status === 200, `${foreignTok.length} of ${vols.length} without this page's token `
+      + `(${foreignTok.slice(0, 2).map((l) => `${l.name}: ${l.url.slice(0, 90)}`).join('; ')}); image ${JSON.stringify(img0)}`);
+    const hits1 = otherHits.length, tried1 = t.refusedOther.length;
     await f.evaluate((h) => { location.hash = h; }, `#!http://localhost:${OTHER}/state.json`);
     const said = await until(async () => (await events(f)).some((m) => /stored at .*not loaded/.test(m)), 10000);
     await sleep(3000);
     const L3 = await layers(f);
-    check('H: a hash naming a state stored at a URL is not fetched', !!said && otherHits.length === hits1 && L3.length === L2.length,
+    check('H: a hash naming a state stored at a URL is not fetched (nor tried)', !!said && otherHits.length === hits1 && t.refusedOther.length === tried1 && L3.length === L2.length,
       `${otherHits.length - hits1} requests to the other site ${JSON.stringify(otherHits.slice(hits1, hits1 + 3))}; said ${!!said}; layers ${L3.length} (were ${L2.length})`);
     const pos = (await f.evaluate(() => window.__hwNg.viewState().position)) || [];
     const moved = pos.map((v, i) => (i === pos.length - 1 ? v + 7 : v));
@@ -400,7 +425,8 @@ for (const [tag, yes] of [['B', false], ['C', true]]) {
       `chunk ${JSON.stringify(onnx)} | pending ${JSON.stringify(p)} | asked ${asked ? asked.msg.slice(0, 300) : 'no'}`);
     check('R: dismissed, nothing is fetched from the weights location', weightHits.length === 0 && !t.requests.some((u) => /\/models\/weights\//.test(u)),
       weightHits.slice(0, 3).join(', '));
-    await f.evaluate((spec) => window.__hwNg.core.addLayer(spec), hidden('added bad tile', at({ ...fx('tiled'), tile: { core: 337, halo: 16, align: 'lattice' } }, 3)));
+    const tokR = await tokenOf(f);
+    await f.evaluate((spec) => window.__hwNg.core.addLayer(spec), { ...seg('added bad tile', at({ ...fx('tiled'), tile: { core: 337, halo: 16, align: 'lattice' } }, 3), tokR), visible: false });
     await sleep(1000);
     const bad = await infoOf(f, 'added bad tile');
     check('R: a layer added later with a tile of another halo is refused by the page (422)', bad.status === 422 && /tile\.halo/.test(bad.text), JSON.stringify(bad));
@@ -421,6 +447,10 @@ for (const [tag, yes] of [['B', false], ['C', true]]) {
   await t2.ctx.close();
 }
 
+// refusals of the tampered link's hosts belong to C (the other site, allowed) and G (Neuroglancer restored the direct link before the
+// hook cleaned it): the policy kept them from sending anything; B, C and H were checked above. Nothing else may be refused.
+const otherV = csp.violations.filter((v) => !OUTSIDE.test(v));
+check('no Content Security Policy violations besides those of the tampered link\'s hosts', otherV.length === 0, otherV.slice(0, 4).join(' ; '));
 await browser.close(); srv.close(); srvOnnx.close(); for (const s of others) s.close();
 console.log(fails ? `${fails} check(s) failed` : 'all checks passed');
 process.exit(fails ? 1 : 0);

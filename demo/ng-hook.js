@@ -14,7 +14,7 @@ import { fractionalTransform } from './trace.js';
 import {
   createViewerCore, waitForViewer, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
   segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, CACHE_POLICY, Lru,
-  PAGE_TOKEN, newPageToken, withPageToken, volumeIdOf, volumeSourceUrl, slabVolumeId,
+  PAGE_TOKEN, newPageToken, withPageToken, hashWithPageToken, volumeIdOf, volumeSourceUrl, slabVolumeId,
   VolumeError, RunBudget, runWaitText, checkRunParams, checkSlabId, sanitizeState, parseNgHash, guardStateRestore, registryMap, runWeights,
 } from './core.js';
 import { PYODIDE, runtimeUrl, sri } from './vendor/runtime.js';
@@ -663,10 +663,12 @@ async function levelsFor(st) {                                                  
   try { lastLevels = { key: srcKey(img), levels: (await openSource(img)).z.levels }; } catch (e) { /* the schema checks only */ }
 }
 const checkState = (st) => sanitizeState(st, { ...runCtx, site: SITE, levelsOf: levelsOfKnown });
+// a state restored after start-up: its virtual volumes pointed at this page's token first (#73), as ng-token.js does for the first one
+const onThisPage = (st) => JSON.parse(withPageToken(JSON.stringify(st), SITE, TOKEN));
 { let viaShell = false; try { viaShell = EMBEDDED && window.parent !== window && !!window.parent.__shell; } catch (e) { /* framed by another origin */ }
   const guarded = (st) => {                                                     // a whole-state restore on a page opened directly
     if (!st || typeof st !== 'object' || Array.isArray(st)) return null;         // not a state: nothing restored
-    const r = checkState(st); if (r.refused.length || r.ask.length) say(`left out of this view: ${leftOut(r).join('; ').slice(0, 600)}`);
+    const r = checkState(onThisPage(st)); if (r.refused.length || r.ask.length) say(`left out of this view: ${leftOut(r).join('; ').slice(0, 600)}`);
     if (!('layers' in st)) delete r.state.layers;                                // a merge (#!+{...}) changes only what it names
     return r.state;
   };
@@ -682,7 +684,7 @@ const checkState = (st) => sanitizeState(st, { ...runCtx, site: SITE, levelsOf: 
   let gen = 0;
   applyHash = async () => {
     const h = hashWaiting; hashWaiting = null; if (h === null) return;
-    const my = ++gen, p = parseNgHash(h);
+    const my = ++gen, p = parseNgHash(hashWithPageToken(h, SITE, TOKEN));     // its volumes: this page's, as ng-token.js does at start (#73)
     if (p.kind === 'url') { say(`the link now names a state stored at ${p.url.slice(0, 100)}: not loaded (open a link to the app page instead)`); return; }
     if (p.kind !== 'state') { say(`the changed link was not loaded: ${p.reason}`); return; }
     if (/virtual\/(?:[0-9a-f]{32}\/)?seg\//.test(JSON.stringify(p.state))) await levelsFor(p.state);   // run boxes: checked against the volume
