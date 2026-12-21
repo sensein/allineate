@@ -6,6 +6,9 @@
 // launched when the process exits. The timer is unref'd: it never keeps a finished test alive.
 // A hang in an e2e test is an await on the browser (the event loop is idle), so the timer fires; a busy loop in the test's own
 // code would block it.
+// Two more things, once Playwright is there (guard.mjs, issue #184): every Playwright call gets a time limit of its own
+// (E2E_CALL_TIMEOUT_S, default 90 s) and fails naming the call and the last check; and when this limit, or SIGTERM from
+// `timeout`, stops the test, the last check, the browser console tail and a screenshot (if the page answers) are printed first.
 // Run locally: NODE_OPTIONS=--import=$PWD/demo/test/watchdog.mjs node demo/test/smoke_test.mjs
 const DEFAULT_MINUTES = 20;
 const test = /[\\/]demo[\\/]test[\\/]([^\\/]+_test\.mjs)$/.exec(process.argv[1] || '');
@@ -16,12 +19,19 @@ if (test) {
     process.stderr.write(`watchdog: E2E_TEST_MINUTES=${JSON.stringify(raw)} is not a number of minutes; using ${DEFAULT_MINUTES}\n`);
     minutes = DEFAULT_MINUTES;
   }
+  const guard = await import('./guard.mjs'), guarding = await guard.installGuard();   // false without Playwright: nothing to guard
+  const stop = async (msg, code) => {
+    const hard = setTimeout(() => process.exit(code), 30000);                      // the report must not hold the exit back
+    if (guarding) await guard.stopReport(msg).catch(() => {});
+    clearTimeout(hard); process.exit(code);
+  };
+  if (guarding) process.once('SIGTERM', () => { stop(`${test[1]} was stopped by SIGTERM (an outer time limit)`, 124); });
   if (minutes > 0) {
     const timer = setTimeout(() => {
       const msg = `${test[1]} did not finish within its time limit of ${minutes} min (E2E_TEST_MINUTES); stopping it`;
       if (process.env.GITHUB_ACTIONS === 'true') process.stdout.write(`::error title=End-to-end test time limit::${msg}\n`);
       process.stderr.write(`TIMEOUT  ${msg}\n`);
-      process.exit(124);
+      stop(msg, 124);
     }, Math.min(minutes * 60000, 2 ** 31 - 1));                                  // setTimeout's longest delay (24.8 days)
     timer.unref();
   }
