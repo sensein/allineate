@@ -196,7 +196,10 @@ if (PARTS.includes('hiercancel')) {
   const small = await browser.newContext({ viewport: REPLAY_VIEW });
   const t = await open(0.5, 0.5, hp, 'hier cancel', small);
   await H(t, (n) => window.__hwNg.setDepth(n), hz);
-  const gpu = () => H(t, () => ({ ...window.__hwNg.runtime.client.stats, inFlight: window.__hwNg.runtime.client.inFlight, now: performance.now() }));
+  // the client's GPU counters, and the tiles of the run from the view done so far (before, its first tile ran as one step)
+  const gpu = () => H(t, () => { const v = window.__hwNg.runtime.scheduler.running.find((j) => j.lane === 'view');
+    return { ...window.__hwNg.runtime.client.stats, inFlight: window.__hwNg.runtime.client.inFlight, now: performance.now(),
+      tilesDone: v && v.progress && v.progress.phase === 'tile' ? v.progress.done : 0 }; });
   const w0 = await gpu();
   await H(t, (m) => { window.__hwNg.runModel(m); }, hm);
   // a few steps of the first tile's GPU work have run: the next is on the device
@@ -208,8 +211,8 @@ if (PARTS.includes('hiercancel')) {
     .then(() => true, () => false);
   const w = await gpu(), ms = w.now - tPan, after = w.gpuSteps - atPan.gpuSteps;
   const jobs = await viewJobs(t), job = jobs[jobs.length - 1];
-  check(`${hm} at ${hp} um/px over ${hz} planes runs its GPU work in steps (${w.gpuSteps - w0.gpuSteps} by the cancel, longest ${w.gpuStepMaxMs} ms)`,
-    going && w.gpuStepMaxMs > 0, JSON.stringify(w));
+  check(`${hm} at ${hp} um/px over ${hz} planes runs its first tile's GPU work in steps (${atPan.gpuSteps - w0.gpuSteps} by the cancel, longest ${w.gpuStepMaxMs} ms)`,
+    going && atPan.tilesDone === 0 && w.gpuStepMaxMs > 0, JSON.stringify({ atPan, w }));
   check(`... a cancel during it frees the worker within about one step (${ms.toFixed(0)} ms after the pan)`,
     freed && ms <= w.gpuStepMaxMs + 3000, `${JSON.stringify(w)} | job ${job && job.state} (${job && job.reason})`);
   check('... and no step starts after the cancel (the one on the device finishes; no worker terminated during GPU work)',
