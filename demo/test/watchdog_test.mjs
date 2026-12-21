@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { patchMethods, guarded, callTimeoutMs, MARK } from './guard.mjs';
+import { patchMethods, guarded, callTimeoutMs, hooks, MARK } from './guard.mjs';
 
 const WATCHDOG = pathToFileURL(fileURLToPath(new URL('./watchdog.mjs', import.meta.url))).href;
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'watchdog-test-'));
@@ -89,6 +89,18 @@ const r2 = await attempt(() => new FakePage().goto('https://example.org/a/path?t
 check('messages show the selector and the URL origin only, never the filled value or the URL path',
   /fill\("#pw", …\)/.test(r.msg) && !/hunter2/.test(r.msg) && /goto\(https:\/\/example\.org\)/.test(r2.msg) && !/token|a\/path/.test(r2.msg), `${r.msg} | ${r2.msg}`);
 process.stderr.write = errWrite;
+// a close that stalls in Chromium's teardown (after the checks) is a warning, the browser is killed and the test goes on
+process.env.E2E_CLOSE_TIMEOUT_S = '0.3'; process.env.E2E_CALL_TIMEOUT_S = '0.4';
+class FakeBrowser { close() { return new Promise(() => {}); } newPage() { return new Promise(() => {}); } }
+class FakeContext { close() { return new Promise(() => {}); } }
+patchMethods(FakeBrowser.prototype, 'browser', ['close', 'newPage']); patchMethods(FakeContext.prototype, 'context', ['close']);
+let killed = 0; hooks.kill = () => ++killed; seen = ''; process.stderr.write = (c) => { seen += c; return true; };
+const t0c = Date.now(); r = await attempt(() => new FakeBrowser().close()); r.ms = Date.now() - t0c; const rc = await attempt(() => new FakeContext().close()); const closeOut = seen; const rn = await attempt(() => new FakeBrowser().newPage());
+process.stderr.write = errWrite;
+check('a browser.close / context.close that stalls warns, kills the browser and goes on (no failure, no E2E-TIMEOUT)',
+  !r.msg && !rc.msg && r.ms < 1500 && killed === 2 && /^WARN {2}browser\.close did not return/m.test(closeOut) && /^WARN {2}context\.close did not return/m.test(closeOut) && !closeOut.includes(MARK), `${JSON.stringify(r)} ${JSON.stringify(rc)} ${killed} | ${closeOut.slice(0, 300)}`);
+check('a hung call in a test (browser.newPage) still fails hard', rn.msg && rn.msg.startsWith(MARK), JSON.stringify(rn));
+process.env.E2E_CALL_TIMEOUT_S = '0';
 // E2E_CALL_TIMEOUT_S=0 turns the limit off; a value that is not a number is rejected, not ignored
 process.env.E2E_CALL_TIMEOUT_S = '0';
 check('E2E_CALL_TIMEOUT_S=0 means no limit', callTimeoutMs() === Infinity && (await guarded('page.evaluate', {}, async () => 5)) === 5);

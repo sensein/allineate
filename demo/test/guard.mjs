@@ -13,6 +13,7 @@
 //   NODE_OPTIONS=--import=$PWD/demo/test/watchdog.mjs node demo/test/smoke_test.mjs
 // Self-test with a real browser: node demo/test/guard_selftest.mjs. Without a browser: demo/test/watchdog_test.mjs.
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 
 export const MARK = 'E2E-TIMEOUT';
 const state = { lastCheck: '', lastLine: '', console: [], pages: new Set(), reported: new WeakSet(), wedged: new WeakMap(), orig: new Map() };
@@ -125,6 +126,36 @@ export async function guarded(label, owner, fn, args = [], ms = callTimeoutMs())
   } finally { clearTimeout(timer); }
 }
 
+/** Closing a browser or context can stall in headless Chromium's teardown (GPU channel, SwiftShader) after every check has passed: that
+ * is not a test failure. Bound it (E2E_CLOSE_TIMEOUT_S, default 20 s); on expiry say so (WARN), kill this process's Chromium
+ * processes and go on, without failing the test or marking it for a retry. Hangs in the calls a test makes stay hard failures. */
+export const hooks = { kill: killBrowserProcesses };
+export function killBrowserProcesses() {
+  let rows;
+  try { rows = execFileSync('ps', ['-eo', 'pid=,ppid=,comm='], { encoding: 'utf8' }).split('\n'); } catch { return 0; }
+  const kids = new Map(), comm = new Map();
+  for (const l of rows) { const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(l); if (m) { (kids.get(+m[2]) || kids.set(+m[2], []).get(+m[2])).push(+m[1]); comm.set(+m[1], m[3]); } }
+  let n = 0;
+  const walk = (pid) => { for (const k of kids.get(pid) || []) { walk(k); if (/chrom|headless_shell/i.test(comm.get(k) || '')) { try { process.kill(k, 'SIGKILL'); n++; } catch { /* gone */ } } } };
+  walk(process.pid);
+  return n;
+}
+async function teardown(label, run) {
+  const ms = seconds('E2E_CLOSE_TIMEOUT_S', 20);
+  if (ms === Infinity) return run();
+  const call = Promise.resolve().then(run);
+  call.catch(() => {});
+  let timer;
+  const stall = new Promise((resolve) => { timer = setTimeout(() => resolve(STALL), ms); });
+  try {
+    const r = await Promise.race([call, stall]);
+    if (r !== STALL) return r;
+    const n = hooks.kill();
+    process.stderr.write(`WARN  ${label} did not return within ${+(ms / 1000).toFixed(1)} s (headless Chromium teardown stall, E2E_CLOSE_TIMEOUT_S); killed ${n} browser process(es) and went on; last check: ${state.lastCheck || 'none'}\n`);
+  } finally { clearTimeout(timer); }
+}
+const STALL = Symbol('stall');
+
 /** replace proto[name] for every name the class has itself, keeping the original; handles returned by a call are adopted */
 export function patchMethods(proto, cls, names) {
   if (!proto || patched.has(proto)) return;
@@ -133,6 +164,10 @@ export function patchMethods(proto, cls, names) {
     const orig = Object.getOwnPropertyDescriptor(proto, name)?.value;
     if (typeof orig !== 'function') continue;
     state.orig.set(`${cls}.${name}`, orig);
+    if (`${cls}.${name}` === 'browser.close' || `${cls}.${name}` === 'context.close') {
+      proto[name] = function (...args) { return teardown(`${cls}.${name}`, () => orig.apply(this, args)); };
+      continue;
+    }
     proto[name] = function (...args) {
       return guarded(`${cls}.${name}`, ownerOf(this), () => orig.apply(this, args), args).then((r) => { adopt(r); return r; });
     };
