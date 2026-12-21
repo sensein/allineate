@@ -1,7 +1,10 @@
 """Tests for hwseg.labels: sparse arrays, schema validation, round trips (dict, project file, directory store),
 versions and diffs, pseudo-label policy and agreement metrics."""
+import base64
 import copy
 import json
+import tracemalloc
+import zlib
 
 import numpy as np
 import pytest
@@ -172,6 +175,134 @@ def test_invalid_documents_are_rejected(mutate, msg):
     assert any(msg in e for e in errs), errs
     with pytest.raises(L.SchemaError):
         L.LabelDocument.from_dict(d)
+
+
+# ------------------------------------------------------------------ caps on untrusted label files (security review F12, #77)
+
+
+def _peak_bytes(f):
+    """Run f() and return (its exception or None, the peak of Python and numpy allocations meanwhile)."""
+    tracemalloc.start()
+    try:
+        f()
+        err = None
+    except Exception as e:  # noqa: BLE001 - returned to the test
+        err = e
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    return err, peak
+
+
+def test_a_chunk_that_decompresses_past_its_size_is_refused_unexpanded():
+    d = make_doc().to_dict()
+    arr = d["label_sets"]["regions"]["labels"]
+    k = next(iter(arr["data"]))
+    want = 4 * 16 * 16                                   # the chunk shape, uint8
+    arr["data"][k]["data"] = base64.b64encode(zlib.compress(bytes(64 << 20), 9)).decode()   # 64 MiB of zeros in ~64 KiB
+    err, peak = _peak_bytes(lambda: L.LabelDocument.from_dict(d))
+    assert isinstance(err, L.SchemaError) and f"exactly {want} bytes" in str(err), err
+    assert peak < 8 << 20, peak                          # never expanded: zlib stops at want + 1 bytes
+    err, peak = _peak_bytes(lambda: L.SparseLabelArray.from_dict(arr))
+    assert isinstance(err, L.SchemaError) and peak < 8 << 20, (err, peak)
+    arr["data"][k]["data"] = base64.b64encode(b"not zlib").decode()
+    with pytest.raises(L.SchemaError, match="corrupt zlib"):
+        L.SparseLabelArray.from_dict(arr)
+
+
+def test_a_chunk_shape_over_the_limit_is_refused_before_decoding():
+    d = make_doc().to_dict()
+    for an in ("labels", "prov"):
+        d["label_sets"]["regions"][an]["chunks"] = [300, 300, 300]        # 27 M voxels per chunk (limit 256^3)
+    errs = L.validate(d)
+    assert any("27000000 voxels per chunk (limit 16777216)" in e for e in errs), errs
+    err, peak = _peak_bytes(lambda: L.LabelDocument.from_dict(d))
+    assert isinstance(err, L.SchemaError) and "voxels per chunk" in str(err) and peak < 4 << 20, (err, peak)
+    with pytest.raises(L.SchemaError, match="voxels per chunk"):
+        L.SparseLabelArray.from_dict(d["label_sets"]["regions"]["labels"])
+    # a chunk key outside the grid never reaches zlib
+    a = make_doc().to_dict()["label_sets"]["regions"]["labels"]
+    a["data"]["0.9.0"] = next(iter(a["data"].values()))
+    with pytest.raises(L.SchemaError, match="outside the chunk grid"):
+        L.SparseLabelArray.from_dict(a)
+
+
+@pytest.mark.parametrize("key", ["vertices_um", "points_um"])
+def test_an_outline_over_the_point_limit_is_refused(key):
+    d = make_doc().to_dict()
+    i = 2 if key == "vertices_um" else 1                 # the polygon, the polyline
+    pts = d["annotations"][i]["geometry"][key]
+    d["annotations"][i]["geometry"][key] = (pts * 10001)[:10001]
+    errs = L.validate(d)
+    assert errs == [f"annotations[{i}].geometry.{key}: 10001 points (limit 10000)"], errs
+    with pytest.raises(L.SchemaError, match="10001 points"):
+        L.LabelDocument.from_dict(d)
+    d["annotations"][i]["geometry"][key] = (pts * 10000)[:10000]                       # at the limit: fine
+    assert L.validate(d) == []
+
+
+@pytest.mark.parametrize("cap,value,msg", [
+    ("label_sets", 1, "label_sets: 2 label sets (limit 1)"),
+    ("provenance", 2, "provenance: 3 records (limit 2)"),
+    ("annotations", 3, "annotations: 4 annotations (limit 3)"),
+    ("chunks", 5, "stored chunks (limit 5)"),
+    ("label_bytes", 1000, "the chunks decode to"),
+])
+def test_counts_and_decoded_size_are_capped(monkeypatch, cap, value, msg):
+    d = make_doc().to_dict()
+    assert L.validate(d) == []
+    monkeypatch.setitem(L.LIMITS, cap, value)
+    errs = L.validate(d)
+    assert any(msg in e for e in errs), errs
+    with pytest.raises(L.SchemaError, match="limit"):
+        L.LabelDocument.from_dict(d)
+
+
+def _arrays(d):
+    return [s[an] for s in d["label_sets"].values() for an in ("labels", "prov") if an in s]
+
+
+def test_float_array_shapes_cannot_bypass_the_decoded_size_cap(monkeypatch):
+    # review of #89: in Python 10.0 == 10, so [10.0, 40.0, 50.0] passed as the volume shape, but the caps counted such an
+    # array as 0 bytes and the file loaded under a cap that refuses the same file with integer shapes
+    d = make_doc().to_dict()
+    f = copy.deepcopy(d)
+    for a in _arrays(f):
+        a["shape"] = [float(x) for x in a["shape"]]
+    f = json.loads(json.dumps(f))                        # as a file: the JSON text holds 10.0, 40.0, 50.0
+    assert isinstance(f["label_sets"]["regions"]["labels"]["shape"][0], float)
+    monkeypatch.setitem(L.LIMITS, "label_bytes", 1000)
+    assert any("the chunks decode to" in e for e in L.validate(d))
+    errs = L.validate(f)
+    assert any("labels.shape: must equal volume shape [10, 40, 50] (integers)" in e for e in errs), errs
+    for doc in (d, f):
+        with pytest.raises(L.SchemaError):
+            L.LabelDocument.from_dict(doc)
+    with pytest.raises(L.SchemaError, match="shape and chunks must be lists of positive integers"):
+        L.SparseLabelArray.from_dict(f["label_sets"]["regions"]["labels"])
+
+
+def test_bool_chunk_shapes_cannot_bypass_the_chunk_count_cap(monkeypatch):
+    # true == 1 in Python: chunk shapes of true passed validation, but the caps counted none of the array's chunks
+    d = make_doc().to_dict()
+    for a in _arrays(d):
+        a["chunks"] = [True, True, True]
+    monkeypatch.setitem(L.LIMITS, "chunks", 1)
+    errs = L.validate(d)
+    assert any("labels.chunks: positive integers, one per axis" in e for e in errs), errs
+    with pytest.raises(L.SchemaError):
+        L.LabelDocument.from_dict(d)
+    with pytest.raises(L.SchemaError, match="shape and chunks must be lists of positive integers"):
+        L.SparseLabelArray.from_dict(d["label_sets"]["regions"]["labels"])
+    assert not L.positive_ints([1, 2.0, 3], 3) and not L.positive_ints([1, True, 3], 3) and L.positive_ints([1, 2, 3], 3)
+
+
+def test_documents_within_the_caps_still_load():
+    doc = make_doc(chunks=(256, 256, 256))              # exactly the largest chunk shape (clipped to the volume)
+    d = json.loads(json.dumps(doc.to_dict()))
+    assert L.limit_errors(d) == [] and L.LabelDocument.from_dict(d).equals(doc)
+    a = {"shape": [10, 40, 50], "chunks": [4, 16, 16], "dtype": "uint16"}
+    assert [L.chunk_nbytes(a, k) for k in ("0.0.0", "2.2.3", "3.0.0", "x.0.0")] == [2048, 2 * 2 * 8 * 2, 0, 0]
+    assert L.limit_errors({"label_sets": "malformed", "annotations": [1, {"geometry": 2}]}) == []   # validate() reports these
 
 
 def test_deep_validation_catches_orphans_and_missing_provenance():

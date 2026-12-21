@@ -137,7 +137,10 @@ Rules a JSON Schema cannot express, which both readers check:
 
 ## Limits
 
-Readers refuse files over these limits (`PROJECT_LIMITS` in project.ts, `LIMITS` in project.py):
+Readers refuse files over these limits (`PROJECT_LIMITS` in project.ts, `LIMITS` in project.py, and for the label
+documents `hwseg.labels.LIMITS`). The label-document caps are checked before any chunk is decompressed; they also apply
+to label files loaded on their own ([docs/labels/SCHEMA.md](../labels/SCHEMA.md#limits-on-files-from-others)), whose
+size cap is the JSON cap below (64 MiB):
 
 | Limit | Value |
 | --- | --- |
@@ -148,9 +151,14 @@ Readers refuse files over these limits (`PROJECT_LIMITS` in project.ts, `LIMITS`
 | Compression ratio of a deflated entry | 1000:1 |
 | `project.json`, each `document.json`, a 0.x JSON project | 64 MiB |
 | Nesting of lists and objects in that JSON | 256 levels |
-| Decoded label voxels | each document at most its grid; all documents together 2 GiB (checked before decompressing) |
+| Decoded label voxels | each document at most its grid; all documents together 256 MiB in the page, 2 GiB in `hwseg` (checked before decompressing) |
 | Label documents | 16 |
 | Annotations per label document | 200,000 |
+| Label sets per label document | 64 |
+| Stored chunks per label document | 50,000 |
+| Voxels in one chunk (declared chunk shape) | 256^3 |
+| Provenance records per label document | 65,535 |
+| Points of one polygon or polyline | 10,000 |
 | Annotations in the view | 200,000 |
 | Code entry | 1 MiB |
 | Model runs | 64 |
