@@ -20,7 +20,7 @@
  "history": [
   {
    "author": "Seeded Committer",
-   "content_hash": "46ee0ab21c91627718e5f156f5327f19a719c7c47d04408a52fef2f78002e7dd",
+   "content_hash": "4a492f84f254445c41e4b25780980de91eeb5cd578e11e4f7edd4ae642560703",
    "date": "2026-12-19",
    "message": "merged",
    "number": 1,
@@ -429,14 +429,14 @@
   }
  ],
  "schema": "hwseg.labels",
- "schema_version": "1.0.0",
+ "schema_version": "1.2.0",
  "version": {
   "author": "Seeded Committer",
-  "content_hash": "46ee0ab21c91627718e5f156f5327f19a719c7c47d04408a52fef2f78002e7dd",
+  "content_hash": "4a492f84f254445c41e4b25780980de91eeb5cd578e11e4f7edd4ae642560703",
   "date": "2026-12-19",
   "message": "reviewed",
   "number": 2,
-  "parent": "46ee0ab21c91627718e5f156f5327f19a719c7c47d04408a52fef2f78002e7dd"
+  "parent": "4a492f84f254445c41e4b25780980de91eeb5cd578e11e4f7edd4ae642560703"
  },
  "volume": {
   "asset": "sub-X/ses-1/micr/sub-X_sample-1_stain-YO_SPIM.ome.zarr",

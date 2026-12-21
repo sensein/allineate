@@ -2,7 +2,7 @@
 
     PYTHONPATH=src python scripts/make_project_fixtures.py
 
-Fixtures (small, committed): a label document, a viewer state with every kind of layer the project file treats specially,
+Fixtures (small, committed): a label document (painted sets, erase outlines, traced vector shapes), a viewer state with every kind of layer the project file treats specially,
 a 0.1 draft project (hwseg.labels.to_project), a project ZIP written by Python and the same re-zipped with deflate. The
 TypeScript tests read them (packages/annotate/test/project.test.ts) and write ts-v1.allineate.zip and
 ts-anon-v1.allineate.zip, saved without names (UPDATE_PROJECT_FIXTURES=1 npx vitest run packages/annotate), which the
@@ -49,6 +49,25 @@ def label_doc() -> L.LabelDocument:
         doc.add_annotation("polygon", "cortex", h, {"plane": {"axis": "z", "position_um": 26.0}, "vertices_um": verts},
                            label_set="regions", properties={"mode": mode, "tool": "trace", "level": 2})
     doc.add_annotation("point", "nucleus_soma", cp, {"position_um": [18.0, 51.25, 51.25]}, label_set="cells", instance=1)
+    # vector shapes as the viewer's tracing tools write them (label schema 1.1 / 1.2; issues #145, #147, #148, #149): an open
+    # line, a polygon and a freehand region, each bound to one plane, with a label record (free text, an ontology term, a
+    # list item), who drew it and when, and an outline color set in the regions list
+    z = {"axis": "z", "position_um": 26.0}
+    trace = {"tool": "trace", "mode": "add", "level": 2}
+    doc.add_annotation("polyline", "cortex", h, {"plane": z, "points_um": [[26.0, 30.0, 40.0], [26.0, 60.0, 90.0], [26.0, 80.0, 95.5]]},
+                       ann_id="s0line00001", label_set="regions", properties={**trace, "kind": "line", "fill": False, "color": "#ff8800"},
+                       label={"source": "text", "text": "pial surface", "class": 5}, author="annotator-a",
+                       created="2026-12-16T11:00:00.000Z")
+    doc.add_annotation("polygon", "cortex", h, {"plane": z, "vertices_um": [[100.0, 100.0], [100.0, 150.0], [140.0, 125.5]]},
+                       ann_id="s0polygon01", label_set="regions", properties={**trace, "kind": "polygon", "fill": True},
+                       label={"source": "ontology", "term": "UBERON:0000956", "iri": "http://purl.obolibrary.org/obo/UBERON_0000956",
+                              "ontology": "uberon", "version": "2026-11-05", "text": "cerebral cortex", "class": 5},
+                       author="annotator-a", created="2026-12-16T11:01:00.000Z")
+    doc.add_annotation("polygon", "white_matter", h, {"plane": z, "vertices_um": [[20.0, 160.0], [30.0, 190.0], [45.0, 170.0], [35.0, 158.5]]},
+                       ann_id="s0freehand1", label_set="regions",
+                       properties={**trace, "kind": "freehand", "fill": True, "color": "#3c8cff"},
+                       label={"source": "list", "list": "regions", "text": "white matter", "class": 6}, author="annotator-b",
+                       created="2026-12-16T11:02:00.000Z")
     L.commit(doc, "annotator-a", "fixture", date=CREATED)
     return doc
 
@@ -86,7 +105,25 @@ def viewer_state() -> dict:
 
 
 UI = {"sub": "MITU01", "stain": "YO", "sample": "90", "session": "20210919h18m20s55", "mode": "slab", "strip": IDS[0], "seams": False,
-      "alpha": "55", "model": "hier_regions", "exp": False, "depth": "9", "diam": "10", "auto": False}
+      "alpha": "55", "model": "hier_regions", "exp": False, "depth": "9", "diam": "10", "auto": False,
+      # the UI modes' part of a link (packages/app/src/modes/state.ts encodeModes): the mode and Annotate's choices
+      "app": "annotate", "annotate": {"task": "regions", "cls": 5, "stroke": "add", "blind": False}}
+
+
+def upgrade_merged_names() -> None:
+    """merged-names.json is a copy of hwseg.merge's seeded merge (#63), which has two commits of one content. Rewrite it in
+    this hwseg.labels version's form (its schema_version is part of the content hash), with the hashes of that content, so
+    verify_version holds here and in the TypeScript tests. Idempotent."""
+    f = OUT / "merged-names.json"
+    d = json.loads(f.read_text())
+    doc = L.LabelDocument.from_dict(d)
+    chain = doc.history + [doc.version]
+    assert len({v["content_hash"] for v in chain}) == 1, "the chain must hold one content"
+    h = doc.content_hash()
+    for i, v in enumerate(chain):
+        v["content_hash"], v["parent"] = h, (h if i else None)
+    assert L.verify_version(doc)
+    f.write_text(L.canonical_json(doc.to_dict()))
 
 
 def main() -> None:
@@ -107,6 +144,7 @@ def main() -> None:
         for i in src.infolist():
             dst.writestr(i.filename, src.read(i), compress_type=zipfile.ZIP_DEFLATED)
     (OUT / "deflated.allineate.zip").write_bytes(buf.getvalue())
+    upgrade_merged_names()
     print("\n".join(sorted(f"{p.name} {p.stat().st_size}" for p in OUT.iterdir())))
 
 

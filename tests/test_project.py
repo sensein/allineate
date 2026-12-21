@@ -71,11 +71,30 @@ def test_typescript_and_python_writers_agree():
     assert ts.code == py.code and ts.label_json == py.label_json
 
 
+@pytest.mark.parametrize("name", ["ts-v1.allineate.zip", "python-v1.allineate.zip"])
+def test_traced_shapes_come_back_from_both_writers(name):
+    """The viewer's vector shapes (label schema 1.1 / 1.2; issues #145-#149) in a project file: each kind, bound to its plane,
+    with its label record, who drew it and when, and its outline color, as the label document had them."""
+    doc = P.read(DATA / name).labels["trace"]
+    got = {a.id: a for a in doc.annotations.values() if a.properties.get("tool") == "trace" and "kind" in a.properties}
+    assert {k: (a.type, a.properties["kind"], a.properties["fill"], a.geometry["plane"]) for k, a in got.items()} == {
+        "s0line00001": ("polyline", "line", False, {"axis": "z", "position_um": 26.0}),
+        "s0polygon01": ("polygon", "polygon", True, {"axis": "z", "position_um": 26.0}),
+        "s0freehand1": ("polygon", "freehand", True, {"axis": "z", "position_um": 26.0}),
+    }
+    assert [got[k].label["source"] for k in ("s0line00001", "s0polygon01", "s0freehand1")] == ["text", "ontology", "list"]
+    assert got["s0polygon01"].label["term"] == "UBERON:0000956" and got["s0freehand1"].label["class"] == 6
+    assert [got[k].author for k in sorted(got)] == ["annotator-b", "annotator-a", "annotator-a"]
+    assert all(a.created.startswith("2026-12-16T11:0") for a in got.values())
+    assert got["s0line00001"].properties["color"] == "#ff8800" and "color" not in got["s0polygon01"].properties
+    assert got["s0line00001"].geometry["points_um"][-1] == [26.0, 80.0, 95.5]
+
+
 def test_names_left_out_keep_a_verifiable_version_chain():
     """The page saved without names (ts-anon-v1.allineate.zip, written by project.test.ts): annotators and authors are
     "anonymous", and a new version records that change, so verify_version holds and the version chain (#10) continues."""
     data = (DATA / "ts-anon-v1.allineate.zip").read_bytes()
-    assert b"annotator-a" not in data
+    assert b"annotator-a" not in data and b"annotator-b" not in data   # provenance annotators and who drew each shape
     p = P.read(data)
     doc, ref = p.labels["trace"], L.LabelDocument.from_dict(LABELS)
     assert p.created_by is None
@@ -83,8 +102,12 @@ def test_names_left_out_keep_a_verifiable_version_chain():
     assert doc.version["number"] == ref.version["number"] + 1 and doc.version["parent"] == ref.version["content_hash"]
     assert [(h["number"], h["content_hash"], h["author"]) for h in doc.history] == [(1, ref.version["content_hash"], "anonymous")]
     assert {pr.annotator for pr in doc.provenance.values()} == {"anonymous", None}
-    d = L.diff(ref, doc)                                         # only the names changed: same voxels, same annotations
-    assert d["provenance"]["changed"] == [1] and not d["annotations"]["changed"] and not d["identical"]
+    d = L.diff(ref, doc)                                         # only the names changed: same voxels, same shapes
+    shapes = ["s0freehand1", "s0line00001", "s0polygon01"]
+    assert d["provenance"]["changed"] == [1] and d["annotations"]["changed"] == shapes and not d["identical"]
+    for a in shapes:                                             # of each traced shape, only who drew it
+        before, after = ref.annotations[a].to_dict(), doc.annotations[a].to_dict()
+        assert after["author"] == "anonymous" and {**before, "author": "anonymous"} == after
     assert all(s["status"] == "same" for s in d["label_sets"].values())
     L.commit(doc, "reviewer", "after review")                    # the chain goes on from the anonymous version
     assert L.verify_version(doc) and doc.version["number"] == 3
@@ -209,8 +232,12 @@ def test_json_size_and_nesting_are_project_errors():
     nested = rezip(good, lambda f: f.update({"project.json": f["project.json"][:-2] + b', "x": ' + b"[" * 5000 + b"]" * 5000 + b"}\n"}))
     with pytest.raises(P.ProjectError, match="project.json: nested more than 256 levels deep"):
         P.read(nested)
-    with pytest.raises(P.ProjectError, match=r"labels/trace/document\.json: \d+ bytes \(limit 5100\)"):
-        P.read(good, limits={"json_bytes": 5100})      # project.json is smaller than the label document
+    with zipfile.ZipFile(io.BytesIO(good)) as z:
+        sizes = {i.filename: i.file_size for i in z.infolist()}
+    lim = sizes["project.json"] + 1
+    assert sizes["labels/trace/document.json"] > lim              # project.json is smaller than the label document
+    with pytest.raises(P.ProjectError, match=rf"labels/trace/document\.json: \d+ bytes \(limit {lim}\)"):
+        P.read(good, limits={"json_bytes": lim})
 
 
 def test_manifest_validation_matches_the_browser_rules():
@@ -234,7 +261,8 @@ def test_manifest_validation_matches_the_browser_rules():
 
 def test_cli(capsys):
     assert P.main(["info", str(DATA / "ts-v1.allineate.zip")]) == 0
-    assert "run 1: py -> layer 'py: probe'" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "run 1: py -> layer 'py: probe'" in out and "6 annotations (3 traced shapes)" in out
     assert P.main(["info", str(DATA / "labels-small.json")]) == 1
     assert P.main([]) == 2
 

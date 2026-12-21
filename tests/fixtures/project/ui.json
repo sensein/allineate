@@ -11,5 +11,12 @@
  "exp": false,
  "depth": "9",
  "diam": "10",
- "auto": false
+ "auto": false,
+ "app": "annotate",
+ "annotate": {
+  "task": "regions",
+  "cls": 5,
+  "stroke": "add",
+  "blind": false
+ }
 }

@@ -137,6 +137,13 @@ def decode_params(vid: str) -> dict:
     return json.loads(base64.urlsafe_b64decode(vid + "=" * (-len(vid) % 4)).decode())
 
 
+def is_traced_shape(a: Any) -> bool:
+    """A vector shape of the viewer's tracing tools (label schema 1.1, issue #145): a line, polygon or freehand region.
+    The same rule as project.ts isTracedShape."""
+    props = a.get("properties") if isinstance(a, dict) else None
+    return isinstance(props, dict) and props.get("tool") == "trace" and props.get("kind") in ("line", "polygon", "freehand")
+
+
 def run_params_of(url: str | None) -> dict | None:
     """Run parameters of a ``virtual/seg/<id>`` layer source, or None."""
     m = _SEG_URL.search(url or "")
@@ -434,8 +441,9 @@ class Project:
                          + (" (code left out)" if r.get("code_stripped") else ""))
         for name, doc in self.labels.items():
             sets = ", ".join(f"{k} ({ls.kind}, {sum(ls.labels.counts().values())} voxels)" for k, ls in sorted(doc.label_sets.items()))
+            shapes = sum(1 for a in doc.annotations.values() if is_traced_shape(a.to_dict()))
             lines.append(f"labels {name!r}: level {doc.volume.level}, grid {list(doc.volume.shape)}, {sets or 'no label sets'}, "
-                         f"{len(doc.annotations)} annotations")
+                         f"{len(doc.annotations)} annotations ({shapes} traced shapes)")
         if m.get("editor_code"):
             lines.append(f"editor code: {m['editor_code']['entry']} ({m['editor_code']['bytes']} bytes)")
         return lines + self.warnings

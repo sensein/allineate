@@ -24,6 +24,10 @@ import {
   ANONYMIZED_MESSAGE,
   SET_NAME_MAX,
   shownText,
+  hasNames,
+  isTracedShape,
+  keptIdentifiers,
+  summarizeLabels,
   type LabelDocJson,
   type ProjectInput,
   type ProjectManifest,
@@ -145,7 +149,7 @@ describe('project file: build', () => {
     const { bytes } = await writeProject(input({ includeNames: false }));
     if (process.env.UPDATE_PROJECT_FIXTURES) fs.writeFileSync(FIX('ts-anon-v1.allineate.zip'), bytes); // tests/test_project.py checks it in Python
     expect(bytes).toEqual(readBytes('ts-anon-v1.allineate.zip'));
-    expect(new TextDecoder().decode(bytes)).not.toContain('annotator-a'); // entries are stored: the JSON is plain text in the ZIP
+    for (const who of ['annotator-a', 'annotator-b']) expect(new TextDecoder().decode(bytes)).not.toContain(who); // entries are stored: plain text
     const p = await readProject(bytes);
     const { doc, text } = p.labels[0]!;
     const old = LABELS.version!;
@@ -160,19 +164,25 @@ describe('project file: build', () => {
     });
     expect(doc.history).toEqual([{ ...old, author: 'anonymous' }]);
     expect(doc.provenance.map((x) => x.annotator)).toEqual(['anonymous', undefined]);
+    const authors = (d: LabelDocJson) => (d.annotations as { author?: string }[]).map((a) => a.author ?? null);
+    expect(authors(LABELS)).toEqual([null, null, null, 'annotator-b', 'annotator-a', 'annotator-a']); // who drew each traced shape (by id)
+    expect(authors(doc)).toEqual([null, null, null, 'anonymous', 'anonymous', 'anonymous']);
     const rest = (d: LabelDocJson) => ({
       ...d,
       provenance: d.provenance.map((r) => ({ ...r, annotator: undefined })),
+      annotations: (d.annotations as Record<string, unknown>[]).map((a) => ({ ...a, author: undefined })),
       version: 0,
       history: 0,
     });
-    expect(rest(doc)).toEqual(rest(LABELS)); // only the names changed
+    expect(rest(doc)).toEqual(rest(LABELS)); // only the names changed: the shapes, their labels, times and colors are kept
   });
 
   it('names left out: no new version when no content changes, and none over a version that did not hold', async () => {
     const tree = parseJsonText(LABELS_TEXT);
     for (const pr of (member(tree, 'provenance') as Extract<typeof tree, { t: 'arr' }>).e)
       if (member(pr, 'annotator')) setMember(pr, 'annotator', { t: 'str', v: 'anonymous' });
+    for (const a of (member(tree, 'annotations') as Extract<typeof tree, { t: 'arr' }>).e)
+      if (member(a, 'author')) setMember(a, 'author', { t: 'str', v: 'anonymous' });
     setMember(member(tree, 'version')!, 'content_hash', { t: 'str', v: await labelContentHash(tree) });
     const nameless = stringifyJsonText(tree);
     const a = await readProject((await writeProject(input({ labels: [{ name: 'trace', text: nameless }], includeNames: false }))).bytes);
@@ -185,6 +195,47 @@ describe('project file: build', () => {
     expect(b.labels[0]!.doc.history).toEqual([]);
   });
 
+  it('keeps traced vector shapes exactly: kind, plane, vertices, label record, author, time and outline color (#145-#149)', async () => {
+    const shapes = (d: LabelDocJson) => (d.annotations as Record<string, unknown>[]).filter(isTracedShape);
+    expect(
+      shapes(LABELS).map((a) => [a.id, a.type, (a.properties as { kind: string }).kind, (a.label as { source: string }).source]),
+    ).toEqual([
+      ['s0freehand1', 'polygon', 'freehand', 'list'],
+      ['s0line00001', 'polyline', 'line', 'text'],
+      ['s0polygon01', 'polygon', 'polygon', 'ontology'],
+    ]);
+    const { bytes, report } = await writeProject(input());
+    const p = await readProject(bytes);
+    expect(p.labels[0]!.doc.annotations).toEqual(LABELS.annotations); // every annotation, every field
+    expect(canonicalJsonText(parseJsonText(p.labels[0]!.text))).toBe(LABELS_TEXT); // and the whole document, number for number
+    expect(report.labels[0]).toMatchObject({
+      annotations: 6,
+      shapes: 3,
+      annotators: ['annotator-a'],
+      authors: ['annotator-b', 'annotator-a'],
+    });
+    expect(report.contains.join('; ')).toContain('painted labels and 3 traced shapes (lines, polygons, freehand regions)');
+    expect(describeProject(p).join('\n')).toMatch(
+      /labels "trace": .*3 traced shapes \(lines, polygons, freehand regions\) and 3 other annotations/,
+    );
+  });
+
+  it('a shape author is a name: names off makes it anonymous, and free-text labels are reported as kept', async () => {
+    const onlyAuthor = JSON.parse(LABELS_TEXT) as LabelDocJson;
+    onlyAuthor.provenance = onlyAuthor.provenance.map((r) => ({ ...r, annotator: 'anonymous' }));
+    onlyAuthor.version = { ...onlyAuthor.version, author: 'anonymous' };
+    expect(hasNames(onlyAuthor)).toBe(true); // annotator-a / annotator-b drew the shapes
+    const typed = keptIdentifiers(onlyAuthor);
+    expect(typed).toEqual(['version messages (1)', 'free-text labels (1 annotation)']);
+    const { bytes, report } = await writeProject(input({ includeNames: false }));
+    expect(report.names).toBe(false);
+    expect(report.kept).toEqual(['"trace": version messages (1)', '"trace": free-text labels (1 annotation)']);
+    expect(report.contains.join('; ')).toContain('no names (file author, annotators, display names)');
+    const doc = (await readProject(bytes)).labels[0]!.doc;
+    expect(hasNames(doc)).toBe(false);
+    expect(summarizeLabels('trace', doc).authors).toEqual(['anonymous']);
+  });
+
   it('refuses label documents that are not hwseg.labels 1.x or have a bad name', async () => {
     await expect(buildProject(input({ labels: [{ name: 'a b', doc: LABELS }] }))).rejects.toThrow(/label document name/);
     const bad = { ...LABELS, schema_version: '2.0.0' };
@@ -194,7 +245,8 @@ describe('project file: build', () => {
 });
 
 // tests/fixtures/project/merged-names.json: hwseg.merge's seeded merge (a copy of tests/fixtures/merge/merged-names.json from
-// the merge, #63): two authors whose records name a person, display names, a merger, a reviewer, two commits.
+// the merge, #63, rewritten in the current label schema by scripts/make_project_fixtures.py): two authors whose records name a
+// person, display names, a merger, a reviewer, two commits.
 const MERGED_TEXT = fs.readFileSync(FIX('merged-names.json'), 'utf8');
 const SEEDS = ['Seeded Original Alpha', 'Seeded Original Beta', 'Seeded Display Alpha', 'Seeded Display Beta', 'Seeded Merger'];
 const MORE_SEEDS = ['Seeded Reviewer', 'Seeded Committer', 'Seeded Saver'];

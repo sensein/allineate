@@ -86,6 +86,143 @@
    "label_set": "cells",
    "prov": 2,
    "type": "point"
+  },
+  {
+   "author": "annotator-b",
+   "class": "white_matter",
+   "created": "2026-12-16T11:02:00.000Z",
+   "geometry": {
+    "plane": {
+     "axis": "z",
+     "position_um": 26.0
+    },
+    "vertices_um": [
+     [
+      20.0,
+      160.0
+     ],
+     [
+      30.0,
+      190.0
+     ],
+     [
+      45.0,
+      170.0
+     ],
+     [
+      35.0,
+      158.5
+     ]
+    ]
+   },
+   "id": "s0freehand1",
+   "label": {
+    "class": 6,
+    "list": "regions",
+    "source": "list",
+    "text": "white matter"
+   },
+   "label_set": "regions",
+   "properties": {
+    "color": "#3c8cff",
+    "fill": true,
+    "kind": "freehand",
+    "level": 2,
+    "mode": "add",
+    "tool": "trace"
+   },
+   "prov": 1,
+   "type": "polygon"
+  },
+  {
+   "author": "annotator-a",
+   "class": "cortex",
+   "created": "2026-12-16T11:00:00.000Z",
+   "geometry": {
+    "plane": {
+     "axis": "z",
+     "position_um": 26.0
+    },
+    "points_um": [
+     [
+      26.0,
+      30.0,
+      40.0
+     ],
+     [
+      26.0,
+      60.0,
+      90.0
+     ],
+     [
+      26.0,
+      80.0,
+      95.5
+     ]
+    ]
+   },
+   "id": "s0line00001",
+   "label": {
+    "class": 5,
+    "source": "text",
+    "text": "pial surface"
+   },
+   "label_set": "regions",
+   "properties": {
+    "color": "#ff8800",
+    "fill": false,
+    "kind": "line",
+    "level": 2,
+    "mode": "add",
+    "tool": "trace"
+   },
+   "prov": 1,
+   "type": "polyline"
+  },
+  {
+   "author": "annotator-a",
+   "class": "cortex",
+   "created": "2026-12-16T11:01:00.000Z",
+   "geometry": {
+    "plane": {
+     "axis": "z",
+     "position_um": 26.0
+    },
+    "vertices_um": [
+     [
+      100.0,
+      100.0
+     ],
+     [
+      100.0,
+      150.0
+     ],
+     [
+      140.0,
+      125.5
+     ]
+    ]
+   },
+   "id": "s0polygon01",
+   "label": {
+    "class": 5,
+    "iri": "http://purl.obolibrary.org/obo/UBERON_0000956",
+    "ontology": "uberon",
+    "source": "ontology",
+    "term": "UBERON:0000956",
+    "text": "cerebral cortex",
+    "version": "2026-11-05"
+   },
+   "label_set": "regions",
+   "properties": {
+    "fill": true,
+    "kind": "polygon",
+    "level": 2,
+    "mode": "add",
+    "tool": "trace"
+   },
+   "prov": 1,
+   "type": "polygon"
   }
  ],
  "classes": {
@@ -310,10 +447,10 @@
   }
  ],
  "schema": "hwseg.labels",
- "schema_version": "1.0.0",
+ "schema_version": "1.2.0",
  "version": {
   "author": "annotator-a",
-  "content_hash": "7d2691dbda9e8202940293f7a5f215ab518b8fc78366588933c174b7ee7be1c6",
+  "content_hash": "78a16020d1562272d5f5d56ab83936de09ac9285485cba76d957cbd9c572f05e",
   "date": "2026-12-16T12:00:00Z",
   "message": "fixture",
   "number": 1,

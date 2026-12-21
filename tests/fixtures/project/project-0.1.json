@@ -228,7 +228,7 @@
  ],
  "labels": {
   "schema": "hwseg.labels",
-  "schema_version": "1.0.0",
+  "schema_version": "1.2.0",
   "doc_id": "fixture1",
   "volume": {
    "shape": [
@@ -557,11 +557,148 @@
     },
     "label_set": "cells",
     "instance": 1
+   },
+   {
+    "id": "s0freehand1",
+    "type": "polygon",
+    "class": "white_matter",
+    "prov": 1,
+    "geometry": {
+     "plane": {
+      "axis": "z",
+      "position_um": 26.0
+     },
+     "vertices_um": [
+      [
+       20.0,
+       160.0
+      ],
+      [
+       30.0,
+       190.0
+      ],
+      [
+       45.0,
+       170.0
+      ],
+      [
+       35.0,
+       158.5
+      ]
+     ]
+    },
+    "label_set": "regions",
+    "label": {
+     "source": "list",
+     "list": "regions",
+     "text": "white matter",
+     "class": 6
+    },
+    "author": "annotator-b",
+    "created": "2026-12-16T11:02:00.000Z",
+    "properties": {
+     "tool": "trace",
+     "mode": "add",
+     "level": 2,
+     "kind": "freehand",
+     "fill": true,
+     "color": "#3c8cff"
+    }
+   },
+   {
+    "id": "s0line00001",
+    "type": "polyline",
+    "class": "cortex",
+    "prov": 1,
+    "geometry": {
+     "plane": {
+      "axis": "z",
+      "position_um": 26.0
+     },
+     "points_um": [
+      [
+       26.0,
+       30.0,
+       40.0
+      ],
+      [
+       26.0,
+       60.0,
+       90.0
+      ],
+      [
+       26.0,
+       80.0,
+       95.5
+      ]
+     ]
+    },
+    "label_set": "regions",
+    "label": {
+     "source": "text",
+     "text": "pial surface",
+     "class": 5
+    },
+    "author": "annotator-a",
+    "created": "2026-12-16T11:00:00.000Z",
+    "properties": {
+     "tool": "trace",
+     "mode": "add",
+     "level": 2,
+     "kind": "line",
+     "fill": false,
+     "color": "#ff8800"
+    }
+   },
+   {
+    "id": "s0polygon01",
+    "type": "polygon",
+    "class": "cortex",
+    "prov": 1,
+    "geometry": {
+     "plane": {
+      "axis": "z",
+      "position_um": 26.0
+     },
+     "vertices_um": [
+      [
+       100.0,
+       100.0
+      ],
+      [
+       100.0,
+       150.0
+      ],
+      [
+       140.0,
+       125.5
+      ]
+     ]
+    },
+    "label_set": "regions",
+    "label": {
+     "source": "ontology",
+     "term": "UBERON:0000956",
+     "iri": "http://purl.obolibrary.org/obo/UBERON_0000956",
+     "ontology": "uberon",
+     "version": "2026-11-05",
+     "text": "cerebral cortex",
+     "class": 5
+    },
+    "author": "annotator-a",
+    "created": "2026-12-16T11:01:00.000Z",
+    "properties": {
+     "tool": "trace",
+     "mode": "add",
+     "level": 2,
+     "kind": "polygon",
+     "fill": true
+    }
    }
   ],
   "version": {
    "number": 1,
-   "content_hash": "7d2691dbda9e8202940293f7a5f215ab518b8fc78366588933c174b7ee7be1c6",
+   "content_hash": "78a16020d1562272d5f5d56ab83936de09ac9285485cba76d957cbd9c572f05e",
    "parent": null,
    "author": "annotator-a",
    "date": "2026-12-16T12:00:00Z",

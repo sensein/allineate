@@ -505,20 +505,40 @@ export interface LabelSummary {
   shape: number[];
   sets: Record<string, { kind: string; chunks: number }>;
   annotations: number;
+  /** traced vector shapes among the annotations: lines, polygons and freehand regions (label schema 1.1, issue #145) */
+  shapes: number;
   annotators: string[];
+  /** who drew the annotations (their `author`, label schema 1.1) */
+  authors: string[];
 }
+
+/** A traced vector shape (docs/labels/SCHEMA.md, "Vector shapes"): an annotation the tracing tools wrote with its kind. */
+export const isTracedShape = (a: unknown): boolean =>
+  isObj(a) && isObj(a.properties) && a.properties.tool === 'trace' && ['line', 'polygon', 'freehand'].includes(a.properties.kind as string);
+const annotationsList = (doc: LabelDocJson): Record<string, unknown>[] => (doc.annotations ?? []).filter(isObj);
+const shapesText = (n: number): string =>
+  n ? `${n} traced shape${n === 1 ? '' : 's'} (lines, polygons, freehand regions)` : 'no traced shapes';
 
 export function summarizeLabels(name: string, doc: LabelDocJson): LabelSummary {
   const sets: LabelSummary['sets'] = {};
   for (const [k, s] of Object.entries(doc.label_sets ?? {})) sets[k] = { kind: s.kind, chunks: Object.keys(s.labels?.data ?? {}).length };
   const annotators = [...new Set((doc.provenance ?? []).map((p) => p.annotator).filter((a): a is string => typeof a === 'string'))];
+  const authors = [
+    ...new Set(
+      annotationsList(doc)
+        .map((a) => a.author)
+        .filter((a): a is string => typeof a === 'string'),
+    ),
+  ];
   return {
     name,
     level: typeof doc.volume?.level === 'number' ? doc.volume.level : null,
     shape: doc.volume?.shape ?? [],
     sets,
     annotations: doc.annotations?.length ?? 0,
+    shapes: (doc.annotations ?? []).filter(isTracedShape).length,
     annotators,
+    authors,
   };
 }
 
@@ -547,12 +567,12 @@ const MERGE_SEP = '__';
 const CANDIDATE_SET = 'candidate';
 
 /**
- * Names out of a label document (tree), for a save without names: every provenance `annotator`, the version author and
- * the history authors become "anonymous", and the NAME_PARAMS keys leave provenance `params` (a `params` left empty
- * goes too, as hwseg.labels writes it). What stays is listed by keptIdentifiers. Names are content, so the document's
- * hash changes: when its version held before (hwseg.labels verify_version), a new version records the change
- * (number + 1, parent = the old hash), so it still holds and the version chain (#10) continues. A version that did
- * not hold before (edits since the last commit) is left as it was.
+ * Names out of a label document (tree), for a save without names: every provenance `annotator`, every annotation `author`
+ * (who drew a shape, label schema 1.1), the version author and the history authors become "anonymous", and the
+ * NAME_PARAMS keys leave provenance `params` (a `params` left empty goes too, as hwseg.labels writes it). What stays is
+ * listed by keptIdentifiers. Names are content, so the document's hash changes: when its version held before
+ * (hwseg.labels verify_version), a new version records the change (number + 1, parent = the old hash), so it still holds
+ * and the version chain (#10) continues. A version that did not hold before (edits since the last commit) is left as it was.
  */
 async function anonymize(tree: JsonNode, date: string): Promise<void> {
   const list = (n: JsonNode | undefined): JsonNode[] => (n?.t === 'arr' ? n.e : []);
@@ -577,6 +597,7 @@ async function anonymize(tree: JsonNode, date: string): Promise<void> {
     if (keep.length) prm.e = keep;
     else p.e = p.e.filter(([k]) => k !== 'params');
   }
+  for (const a of list(member(tree, 'annotations'))) changed = anon(a, 'author') || changed;
   anon(ver, 'author');
   for (const h of list(member(tree, 'history'))) anon(h, 'author');
   const n = Number(number?.t === 'num' ? number.raw : NaN);
@@ -588,11 +609,15 @@ async function anonymize(tree: JsonNode, date: string): Promise<void> {
   setMember(tree, 'version', toJsonNode({ number: n + 1, content_hash, parent: oldHash, author: ANON, date, message: ANONYMIZED_MESSAGE }));
 }
 
-/** True when a label document holds a name: an annotator, version or history author other than "anonymous", or a NAME_PARAMS key. */
+/**
+ * True when a label document holds a name: an annotator, an annotation author, a version or history author other than
+ * "anonymous", or a NAME_PARAMS key.
+ */
 export function hasNames(doc: LabelDocJson): boolean {
   const named = (v: unknown) => typeof v === 'string' && v !== '' && v !== ANON;
   return (
     (doc.provenance ?? []).some((p) => named(p.annotator) || NAME_PARAMS.some((k) => isObj(p.params) && k in p.params)) ||
+    annotationsList(doc).some((a) => named(a.author)) ||
     named(doc.version?.author) ||
     (doc.history ?? []).some((h) => named(h?.author))
   );
@@ -601,7 +626,7 @@ export function hasNames(doc: LabelDocJson): boolean {
 /**
  * What still identifies people in a label document after its names are removed (docs/project/SCHEMA.md, "Names"): the
  * save report lists these, so "no names" never claims more than it does. Free text (provenance `notes`, version and
- * history messages) is kept as written; pseudonymous author ids (merge label sets `<task>__<id>`) and signing records
+ * history messages, labels typed as free text) is kept as written; pseudonymous author ids (merge label sets `<task>__<id>`) and signing records
  * (SIGNING_PARAMS) are kept, because attribution and signature checks depend on them.
  */
 export function keptIdentifiers(doc: LabelDocJson): string[] {
@@ -609,6 +634,7 @@ export function keptIdentifiers(doc: LabelDocJson): string[] {
   const said = (v: unknown) => typeof v === 'string' && v !== '' && v !== ANONYMIZED_MESSAGE;
   const notes = prov.filter((p) => said(p.notes)).length;
   const messages = [doc.version, ...(doc.history ?? [])].filter((v) => said(v?.message)).length;
+  const typed = annotationsList(doc).filter((a) => isObj(a.label) && a.label.source === 'text' && said(a.label.text)).length;
   const ids = new Set(
     Object.keys(doc.label_sets ?? {})
       .map((k) => k.split(MERGE_SEP).slice(1).join(MERGE_SEP))
@@ -619,6 +645,7 @@ export function keptIdentifiers(doc: LabelDocJson): string[] {
   const s = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
   if (notes) out.push(`free-text notes (${s(notes, 'provenance record')})`);
   if (messages) out.push(`version messages (${messages})`);
+  if (typed) out.push(`free-text labels (${s(typed, 'annotation')})`);
   if (ids.size) out.push(`pseudonymous author ids (${s(ids.size, 'author')}, in label set names)`);
   if (signed) out.push(`signing keys and signatures (${s(signed, 'provenance record')})`);
   return out;
@@ -785,7 +812,7 @@ export async function buildProject(
   const contains = [
     'view (position, zoom, layers)',
     ...(runs.length ? [`${runs.length} model run${runs.length > 1 ? 's' : ''} (parameters)`] : []),
-    ...(summaries.length ? ['painted labels and outlines'] : []),
+    ...(summaries.length ? [`painted labels and ${shapesText(summaries.reduce((n, x) => n + x.shapes, 0))}`] : []),
     ...(pythonRuns || editor
       ? [
           `Python code (${[pythonRuns ? `${pythonRuns} layer${pythonRuns > 1 ? 's' : ''}` : '', editor ? 'editor' : ''].filter(Boolean).join(', ')})`,
@@ -1101,9 +1128,9 @@ export function describeProject(p: Project): string[] {
   for (const { name, doc } of p.labels) {
     const s = summarizeLabels(name, doc);
     const sets = Object.entries(s.sets).map(([k, v]) => `${k} (${v.chunks} chunk${v.chunks === 1 ? '' : 's'})`);
-    lines.push(
-      `labels "${name}": ${sets.join(', ') || 'no label sets'}, ${s.annotations} outline${s.annotations === 1 ? '' : 's'}/annotations, level ${s.level}`,
-    );
+    const other = s.annotations - s.shapes;
+    const more = other ? ` and ${other} other annotation${other === 1 ? '' : 's'}` : '';
+    lines.push(`labels "${name}": ${sets.join(', ') || 'no label sets'}, ${shapesText(s.shapes)}${more}, level ${s.level}`);
   }
   if (py.length)
     lines.push(`Python code for ${py.length} layer${py.length > 1 ? 's' : ''} (${py.join(', ')}): not run until you approve it`);

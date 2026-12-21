@@ -773,17 +773,27 @@ function chunkBytes(a, key) {
   for (let i = 0; i < 3; i++) n *= Math.min(a.chunks[i], a.shape[i] - idx[i] * a.chunks[i]);
   return n;
 }
+var isTracedShape = (a) => isObj(a) && isObj(a.properties) && a.properties.tool === "trace" && ["line", "polygon", "freehand"].includes(a.properties.kind);
+var annotationsList = (doc) => (doc.annotations ?? []).filter(isObj);
+var shapesText = (n) => n ? `${n} traced shape${n === 1 ? "" : "s"} (lines, polygons, freehand regions)` : "no traced shapes";
 function summarizeLabels(name, doc) {
   const sets = {};
   for (const [k, s] of Object.entries(doc.label_sets ?? {})) sets[k] = { kind: s.kind, chunks: Object.keys(s.labels?.data ?? {}).length };
   const annotators = [...new Set((doc.provenance ?? []).map((p) => p.annotator).filter((a) => typeof a === "string"))];
+  const authors = [
+    ...new Set(
+      annotationsList(doc).map((a) => a.author).filter((a) => typeof a === "string")
+    )
+  ];
   return {
     name,
     level: typeof doc.volume?.level === "number" ? doc.volume.level : null,
     shape: doc.volume?.shape ?? [],
     sets,
     annotations: doc.annotations?.length ?? 0,
-    annotators
+    shapes: (doc.annotations ?? []).filter(isTracedShape).length,
+    annotators,
+    authors
   };
 }
 async function labelContentHash(tree) {
@@ -819,6 +829,7 @@ async function anonymize(tree, date) {
     if (keep.length) prm.e = keep;
     else p.e = p.e.filter(([k]) => k !== "params");
   }
+  for (const a of list(member(tree, "annotations"))) changed = anon(a, "author") || changed;
   anon(ver, "author");
   for (const h of list(member(tree, "history"))) anon(h, "author");
   const n = Number(number?.t === "num" ? number.raw : NaN);
@@ -831,13 +842,14 @@ async function anonymize(tree, date) {
 }
 function hasNames(doc) {
   const named = (v) => typeof v === "string" && v !== "" && v !== ANON;
-  return (doc.provenance ?? []).some((p) => named(p.annotator) || NAME_PARAMS.some((k) => isObj(p.params) && k in p.params)) || named(doc.version?.author) || (doc.history ?? []).some((h) => named(h?.author));
+  return (doc.provenance ?? []).some((p) => named(p.annotator) || NAME_PARAMS.some((k) => isObj(p.params) && k in p.params)) || annotationsList(doc).some((a) => named(a.author)) || named(doc.version?.author) || (doc.history ?? []).some((h) => named(h?.author));
 }
 function keptIdentifiers(doc) {
   const prov = doc.provenance ?? [];
   const said = (v) => typeof v === "string" && v !== "" && v !== ANONYMIZED_MESSAGE;
   const notes = prov.filter((p) => said(p.notes)).length;
   const messages = [doc.version, ...doc.history ?? []].filter((v) => said(v?.message)).length;
+  const typed = annotationsList(doc).filter((a) => isObj(a.label) && a.label.source === "text" && said(a.label.text)).length;
   const ids = new Set(
     Object.keys(doc.label_sets ?? {}).map((k) => k.split(MERGE_SEP).slice(1).join(MERGE_SEP)).filter((id) => id && id !== CANDIDATE_SET)
   );
@@ -846,6 +858,7 @@ function keptIdentifiers(doc) {
   const s = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
   if (notes) out.push(`free-text notes (${s(notes, "provenance record")})`);
   if (messages) out.push(`version messages (${messages})`);
+  if (typed) out.push(`free-text labels (${s(typed, "annotation")})`);
   if (ids.size) out.push(`pseudonymous author ids (${s(ids.size, "author")}, in label set names)`);
   if (signed) out.push(`signing keys and signatures (${s(signed, "provenance record")})`);
   return out;
@@ -999,7 +1012,7 @@ async function buildProject(input) {
   const contains = [
     "view (position, zoom, layers)",
     ...runs.length ? [`${runs.length} model run${runs.length > 1 ? "s" : ""} (parameters)`] : [],
-    ...summaries.length ? ["painted labels and outlines"] : [],
+    ...summaries.length ? [`painted labels and ${shapesText(summaries.reduce((n, x) => n + x.shapes, 0))}`] : [],
     ...pythonRuns || editor ? [
       `Python code (${[pythonRuns ? `${pythonRuns} layer${pythonRuns > 1 ? "s" : ""}` : "", editor ? "editor" : ""].filter(Boolean).join(", ")})`
     ] : [],
@@ -1252,9 +1265,9 @@ function describeProject(p) {
   for (const { name, doc } of p.labels) {
     const s = summarizeLabels(name, doc);
     const sets = Object.entries(s.sets).map(([k, v]) => `${k} (${v.chunks} chunk${v.chunks === 1 ? "" : "s"})`);
-    lines.push(
-      `labels "${name}": ${sets.join(", ") || "no label sets"}, ${s.annotations} outline${s.annotations === 1 ? "" : "s"}/annotations, level ${s.level}`
-    );
+    const other = s.annotations - s.shapes;
+    const more = other ? ` and ${other} other annotation${other === 1 ? "" : "s"}` : "";
+    lines.push(`labels "${name}": ${sets.join(", ") || "no label sets"}, ${shapesText(s.shapes)}${more}, level ${s.level}`);
   }
   if (py.length)
     lines.push(`Python code for ${py.length} layer${py.length > 1 ? "s" : ""} (${py.join(", ")}): not run until you approve it`);
@@ -1281,6 +1294,7 @@ export {
   buildProject,
   describeProject,
   hasNames,
+  isTracedShape,
   keptIdentifiers,
   labelContentHash,
   listProject,
