@@ -511,14 +511,25 @@ var PROJECT_LIMITS = {
   totalBytes: 1 << 30,
   /** uncompressed / compressed, deflated ZIP entries (made by other tools; ours are stored) */
   ratio: 1e3,
-  /** project.json and each label document.json */
+  /** project.json, each label document.json, and a label file (JSON), checked before it is read */
   jsonBytes: 64 << 20,
   /** levels of nested lists and objects in any JSON of the file */
   jsonDepth: 256,
-  /** decoded label voxels of all label documents (bytes; chunks are checked against it before they are decompressed) */
-  labelBytes: 2 ** 31,
+  /**
+   * decoded label voxels of all label documents (bytes; chunks are checked against it before they are decompressed). The
+   * page's cap: Python in the page (WebAssembly) decodes what passes, and a few MB of highly compressed chunks could
+   * otherwise ask it for gigabytes. hwseg reads up to 2 GiB offline (hwseg.labels.LIMITS).
+   */
+  labelBytes: 256 << 20,
   labelDocs: 16,
   annotationsPerDoc: 2e5,
+  /** per label document: label sets, stored chunks (all arrays), voxels per chunk (declared shape), provenance records */
+  labelSets: 64,
+  chunks: 5e4,
+  chunkVoxels: 256 ** 3,
+  provenance: 65535,
+  /** points of one polygon or polyline annotation (demo/trace-ui.js draws and loads outlines up to this many) */
+  outlinePoints: 1e4,
   codeBytes: 1 << 20,
   runs: 64,
   layers: 100,
@@ -710,9 +721,17 @@ function validateManifest(m) {
   if (m.editor_code !== null) e.push(...codeRefErrors(m.editor_code, "editor_code"));
   return e;
 }
-function validateLabelDoc(d, docName, form) {
+function validateLabelDoc(d, docName, form, limits = {}) {
+  const L = { ...PROJECT_LIMITS, ...limits };
   const where = `labels[${docName}]`;
   if (!isObj(d)) return [`${where}: an object required`];
+  const caps = [
+    ["label_sets", isObj(d.label_sets) ? Object.keys(d.label_sets) : null, L.labelSets, "label sets"],
+    ["provenance", d.provenance, L.provenance, "records"],
+    ["annotations", d.annotations, L.annotationsPerDoc, "annotations"]
+  ];
+  const over = caps.filter(([, v2, cap]) => Array.isArray(v2) && v2.length > cap);
+  if (over.length) return over.map(([k, v2, cap, what]) => `${where}.${k}: ${v2.length} ${what} (limit ${cap})`);
   const e = [];
   if (d.schema !== LABELS_SCHEMA) e.push(`${where}.schema: ${JSON.stringify(LABELS_SCHEMA)} required`);
   const v = parseVersion(d.schema_version);
@@ -723,9 +742,17 @@ function validateLabelDoc(d, docName, form) {
   if (!shape) e.push(`${where}.volume.shape: three positive integers required`);
   if (!Array.isArray(d.provenance)) e.push(`${where}.provenance: a list required`);
   if (!Array.isArray(d.annotations)) e.push(`${where}.annotations: a list required`);
-  else if (d.annotations.length > PROJECT_LIMITS.annotationsPerDoc)
-    e.push(`${where}.annotations: ${d.annotations.length} (limit ${PROJECT_LIMITS.annotationsPerDoc})`);
+  else
+    d.annotations.forEach((a, i) => {
+      const g = isObj(a) && isObj(a.geometry) ? a.geometry : {};
+      for (const k of ["vertices_um", "points_um"]) {
+        const pts = g[k];
+        if (Array.isArray(pts) && pts.length > L.outlinePoints)
+          e.push(`${where}.annotations[${i}].geometry.${k}: ${pts.length} points (limit ${L.outlinePoints})`);
+      }
+    });
   if (!isObj(d.label_sets)) return [...e, `${where}.label_sets: an object required`];
+  let nChunks = 0;
   for (const [name, s] of Object.entries(d.label_sets)) {
     const w = `${where}.label_sets[${name}]`;
     if (!NAME.test(name)) e.push(`${w}: invalid name (${NAME_RULE}; this one has ${name.length})`);
@@ -749,12 +776,18 @@ function validateLabelDoc(d, docName, form) {
         e.push(`${wa}.shape: must equal volume.shape ${JSON.stringify(shape)}`);
       const chunks = Array.isArray(a.chunks) && a.chunks.length === 3 && a.chunks.every((c) => Number.isInteger(c) && c > 0) ? a.chunks : null;
       if (!chunks) e.push(`${wa}.chunks: three positive integers required`);
+      else if (chunks[0] * chunks[1] * chunks[2] > L.chunkVoxels) {
+        e.push(`${wa}.chunks: ${chunks.join(" x ")} is ${chunks[0] * chunks[1] * chunks[2]} voxels per chunk (limit ${L.chunkVoxels})`);
+        continue;
+      }
       const want = form === "inline" ? "zlib+base64" : "zlib";
       if (a.encoding !== want) e.push(`${wa}.encoding: ${want} required`);
       if (!isObj(a.data)) {
         e.push(`${wa}.data: an object required`);
         continue;
       }
+      nChunks += Object.keys(a.data).length;
+      if (nChunks > L.chunks) return [...e, `${where}.label_sets: more than ${L.chunks} stored chunks`];
       for (const [k, rec] of Object.entries(a.data)) {
         if (!CHUNK_KEY.test(k)) e.push(`${wa}.data[${k.slice(0, 40)}]: chunk key i.j.k (whole numbers, no leading zeros) required`);
         else if (shape && chunks && k.split(".").some((p, i) => +p >= Math.ceil(shape[i] / chunks[i])))
@@ -767,6 +800,28 @@ function validateLabelDoc(d, docName, form) {
     }
   }
   return e;
+}
+function labelDocBytes(doc) {
+  let n = 0;
+  for (const s of Object.values(doc.label_sets))
+    for (const a of [s.labels, s.prov]) if (a) for (const k of Object.keys(a.data)) n += chunkBytes(a, k);
+  return n;
+}
+function checkLabelFileSize(bytes, name = "the file", limits = {}) {
+  const cap = { ...PROJECT_LIMITS, ...limits }.jsonBytes;
+  const mib = (n) => (n / 2 ** 20).toFixed(n < 2 ** 20 ? 2 : 0);
+  if (bytes > cap)
+    throw new ProjectError(`${name} has ${mib(bytes)} MiB; JSON files (labels, 0.x projects) are limited to ${mib(cap)} MiB`);
+}
+function checkLabelFile(d, limits = {}) {
+  const L = { ...PROJECT_LIMITS, ...limits };
+  if (nestedDeeper(d, L.jsonDepth)) throw new ProjectError(`the file: nested more than ${L.jsonDepth} levels deep`);
+  const doc = isObj(d) && d.schema === PROJECT_SCHEMA ? d.labels : d;
+  const errs = validateLabelDoc(doc, "file", "inline", L);
+  if (errs.length) throw new ProjectError(errs);
+  const n = labelDocBytes(doc);
+  if (n > L.labelBytes) throw new ProjectError(`label chunks decode to ${n} bytes (limit ${L.labelBytes})`);
+  return doc;
 }
 var chunkEntry = (doc, set, array, key) => `labels/${doc}/chunks/${set}/${array}/${key}`;
 function chunkBytes(a, key) {
@@ -1034,11 +1089,14 @@ async function writeProject(input) {
   const t = new Date(manifest.created);
   return { bytes: writeZip(entries, Number.isFinite(t.getTime()) ? t : void 0), manifest, report };
 }
-function sniffProject(bytes) {
-  if (bytes.length >= 4 && bytes[0] === 80 && bytes[1] === 75 && bytes[2] === 3 && bytes[3] === 4) return "zip";
+function looksLikeJson(bytes) {
   let i = 0;
   while (i < bytes.length && i < 64 && /\s/.test(String.fromCharCode(bytes[i]))) i++;
-  if (bytes[i] !== 123 || bytes.length > PROJECT_LIMITS.jsonBytes) return "unknown";
+  return bytes[i] === 123;
+}
+function sniffProject(bytes) {
+  if (bytes.length >= 4 && bytes[0] === 80 && bytes[1] === 75 && bytes[2] === 3 && bytes[3] === 4) return "zip";
+  if (!looksLikeJson(bytes) || bytes.length > PROJECT_LIMITS.jsonBytes) return "unknown";
   let schema;
   try {
     schema = JSON.parse(strictUtf8(bytes)).schema;
@@ -1101,7 +1159,10 @@ async function readProject(bytes, opts = {}) {
     p.warnings.unshift(`migrated from project version ${String(d.schema_version)} (the single-JSON draft) to ${PROJECT_VERSION}`);
     return p;
   }
-  if (kind !== "zip") throw new ProjectError("not a project file (expected a ZIP with project.json)");
+  if (kind !== "zip") {
+    if (looksLikeJson(bytes)) checkLabelFileSize(bytes.length, "this JSON file", L);
+    throw new ProjectError("not a project file (expected a ZIP with project.json)");
+  }
   let files;
   try {
     files = await readZip(
@@ -1164,13 +1225,9 @@ async function readProject(bytes, opts = {}) {
       throw new ProjectError(`${ref.entry}: not valid JSON: ${e.message}`);
     }
     if (nestedDeeper(doc, L.jsonDepth)) throw new ProjectError(`${ref.entry}: nested more than ${L.jsonDepth} levels deep`);
-    const de = validateLabelDoc(doc, ref.name, "entries");
+    const de = validateLabelDoc(doc, ref.name, "entries", L);
     if (de.length) throw new ProjectError(de);
-    for (const s of Object.values(doc.label_sets))
-      for (const a of [s.labels, s.prov]) {
-        if (!a) continue;
-        for (const k of Object.keys(a.data)) labelBytes += chunkBytes(a, k);
-      }
+    labelBytes += labelDocBytes(doc);
     if (labelBytes > L.labelBytes) throw new ProjectError(`label chunks decode to more than ${L.labelBytes} bytes`);
     for (const [set, an, k, a, rec] of chunkRecords(tree)) {
       const arr = doc.label_sets[set][an];
@@ -1295,11 +1352,14 @@ export {
   base64Decode,
   base64Encode,
   buildProject,
+  checkLabelFile,
+  checkLabelFileSize,
   describeProject,
   hasNames,
   isTracedShape,
   keptIdentifiers,
   labelContentHash,
+  labelDocBytes,
   listProject,
   migrateProject,
   parseVersion,
