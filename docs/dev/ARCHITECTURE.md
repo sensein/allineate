@@ -447,6 +447,14 @@ outside `app`; pure logic separate from DOM / GPU code; each package exports thr
 
 Keep personal paths and host names out of commits (the repository is public): write `$HWSEG_WORK/...` or a placeholder
 such as `<scratch>/...` instead of your scratch or home directory, and name the GPU type, not the cluster node.
-`tests/test_no_personal_paths.py` fails CI on cluster or home paths and node names in tracked files; run the same check
+`tests/test_no_personal_paths.py` fails CI on cluster or home paths, node names and PI partitions (`pi_<name>`) in tracked
+files, including the text chunks of PNG images and the comment and APPn segments of JPEG images; run the same check
 before you commit with `python scripts/check_no_personal_paths.py` (optionally with the staged file names, from a git
-pre-commit hook).
+pre-commit hook). Provenance records `pi_*` in place of a PI partition (`hwseg.slurm.public_partition`; issue #100).
+
+User names are not in that check by default: a list of them in this public repository would publish the very names it
+is meant to keep out. Put your own list in `PERSONAL_NAMES` (names separated by commas) or in a file named by
+`PERSONAL_NAMES_FILE` (one name per line, `#` comments); the check then flags them as whole words and reports only the
+entry's number, never the name. `--history` scans every file version and commit message the given revisions reach
+(default: every ref), for example before a repository is made public or after a leak; `--show` also prints the matched
+text, so keep that output private.
