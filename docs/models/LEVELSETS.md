@@ -275,6 +275,22 @@ the position is (x, y, z) in level-0 voxels from the slab corner (smallest strip
 If a link opens in the wrong place, switch to strip mode on the strip named above and go to z, y, x = level-0 voxel
 above (strip mode uses the global frame).
 
+## Normalized features and region-based level sets (#188)
+
+The level sets above are iso-intensity contours of raw log counts, so the dimming toward the tissue edge became a
+"white matter" strip under the surface (the YO band, above). [LEVELSET-PIPELINE.md](LEVELSET-PIPELINE.md) replaces
+them with a staged pipeline: normalization (residual seam steps, tile steps found in the data, a class-conditional
+bias field, edge-falloff compensation, no-data masking), per-level features in micrometers (multi-scale intensity,
+nuclear density, local variance, structure-tensor coherence and orientation), and region-based evolution
+(vector-valued Chan-Vese with an edge band kept out of class decisions, nested inside the tissue, white matter named
+only by a declared stain rule). On artifact phantoms it removes the edge artifact (gray-matter rim called white
+matter: 70-93% old, 0-3% new), but on held-out phantom geometry its overall accuracy gain over the old pipeline is
+small and inconsistent, and white matter shallower than its edge band is never found. The annotator's A/B check
+passes in YO views a and b (largely by construction) and fails in view c, where its white-matter naming rule gives
+a false positive; that rule is unvalidated. Verified only on synthetic phantoms; the real-view results are
+consistency, one annotator's call and a one-sample myelin cross-check. A general-purpose multiscale model is
+planned separately (#206).
+
 ## Browser or ORCD
 
 Timings of the NumPy steps on one bank-sized view (16 x 128 x 128 = 262,144 voxels, one CPU core for the array
@@ -300,7 +316,8 @@ precomputed level sets as its starting point.
   accuracy here is on phantoms. BigBrain's manual layer annotations (Wagstyl et al., PLoS Biol 2020; research use
   only, no commercial use without written consent) are the one human layer truth found; they were not downloaded or
   used in this change, and must not be committed if used later.
-- **White matter is a rule.** The gray/white split is the bank's Otsu split of smoothed intensity: it always finds two
+- **White matter is a rule.** (#188 replaces this rule with a stain rule that can name no white matter, see
+  [LEVELSET-PIPELINE.md](LEVELSET-PIPELINE.md).) The gray/white split is the bank's Otsu split of smoothed intensity: it always finds two
   classes, so "both boundaries present" is nearly always true even in a view of pure gray matter, and the white-matter
   level set is only as good as that split. A learned white-matter probability (task heads, #17) would replace it.
 - **The box.** Distances are to boundaries inside the volume. Columns that leave through a box face get the wrong

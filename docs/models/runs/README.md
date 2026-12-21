@@ -28,3 +28,6 @@ frozen `unet3d-inlog` features and the CNN (thresholds chosen by nested CV per d
 selection frequency, and every per-label report), `table.md` (all reports as tables, `python -m hwseg.fov table`),
 `fov_cnn.onnx.json` (the CNN's ONNX sidecar: bytes, sha256, parity, cutoffs) and `features.json` (the U-Net run the
 features came from). See [FOV-LABELS.md](../FOV-LABELS.md).
+
+`levelset-pipeline/` (issue #188, not a U-Net run): `LEDGER.md`, every parameter change of the level-set pipeline
+and the data it was judged on. See [LEVELSET-PIPELINE.md](../LEVELSET-PIPELINE.md).
