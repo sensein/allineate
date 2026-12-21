@@ -27,6 +27,7 @@ def reevaluate(rdir, splits=None, device=None, overrides=(), log=print) -> dict:
     from .loop import _git, evaluate, load_checkpoint
     rdir = Path(rdir)
     raw = yaml.safe_load((rdir / "config.yaml").read_text())
+    raw.setdefault("augment_display", "none")      # runs written before #181 were trained without the display set
     cfg = C.load_config(None, [raw, *[C.parse_override(o) for o in overrides]])
     want = json.loads((rdir / "run.json").read_text()).get("config_hash") if (rdir / "run.json").is_file() else None
     chash = C.config_hash(cfg)

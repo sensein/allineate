@@ -403,10 +403,10 @@ Apache 2.0 (`LICENSE`).
 export HWSEG_WORK=/path/to/scratch HWSEG_VENV=$HWSEG_WORK/venv-gpu PYTHONPATH=$PWD/src
 # the run of this card (job 33365936 ran on an RTX PRO 6000). --gres=gpu:1 lets either partition take it: A100s are
 # in mit_preemptable only, mit_normal_gpu has L40S/H100/H200. On ORCD, also exclude the nodes the group's
-# allocation guard refuses (--exclude=...).
+# allocation guard refuses (--exclude=...). augment_display=none: this model predates the display set (#181).
 sbatch -p mit_preemptable,mit_normal_gpu --gres=gpu:1 -c 16 --mem=64G -t 01:00:00 -o "$HWSEG_WORK/logs/%x-%j.out" \
     train/slurm/train.sbatch configs/unet_baseline.yaml data.sha256sums=$HWSEG_WORK/snapshot-bank/v1/SHA256SUMS \
-    run.id=inlog train.num_workers=14
+    run.id=inlog train.num_workers=14 augment_display=none
 python -m hwseg.train.export "$HWSEG_WORK/runs/unet3d-inlog"     # in a CPU job; needs onnx, onnxruntime, onnxscript
 python -m hwseg.train.reeval "$HWSEG_WORK/runs/unet3d-inlog"     # evaluation again, with the current code
 python -m hwseg.train.runrecord "$HWSEG_WORK/runs/unet3d-inlog"  # copy the records into docs/models/runs/

@@ -31,3 +31,7 @@ features came from). See [FOV-LABELS.md](../FOV-LABELS.md).
 
 `levelset-pipeline/` (issue #188, not a U-Net run): `LEDGER.md`, every parameter change of the level-set pipeline
 and the data it was judged on. See [LEVELSET-PIPELINE.md](../LEVELSET-PIPELINE.md).
+
+`synth-detect-v3/` (issue #181, synthetic nuclei detectors, not published): `LEDGER.md` (runs, hashes, decision),
+each run's configs and training log, the evaluation thresholds and the CellSeg3D and 000108-consistency reports. See
+[SYNTH-DETECT.md](../SYNTH-DETECT.md).

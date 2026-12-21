@@ -273,7 +273,8 @@ class BankViews:
         x = self.normalize(v[crop], r)
         if rng is not None:
             ls = self.acq_stats[T.acq_key(r)]["scale"] if self.intensity_units == "log" else None
-            x, _ = A.apply(x, rng, sp, self.augment, targets=tg, log_scale=ls)
+            x, _ = A.apply(x, rng, sp, self.augment, targets=tg, log_scale=ls, valid=v[crop] > 0,
+                           meta=dict(stain=r.get("stain"), voxel_um=float(sp[2])))
         out = np.zeros(self.patch, np.float32)               # pad if a view is smaller than the patch
         out[:x.shape[0], :x.shape[1], :x.shape[2]] = x
         item = dict(x=out[None], spacing=np.log2(sp).astype(np.float32), y=int(self.targets[j]), row=j)
@@ -339,8 +340,9 @@ class ZarrPatches:
             if (x > 0).mean() >= self.min_coverage:
                 break
         sp = np.asarray(L.spacing_um, np.float32)
+        valid = x > 0
         x = A.normalize(x)
-        x, _ = A.apply(x, rng, sp, self.augment)
+        x, _ = A.apply(x, rng, sp, self.augment, valid=valid, meta=dict(voxel_um=float(sp[2])))
         out = np.zeros(self.patch, np.float32)
         out[:x.shape[0], :x.shape[1], :x.shape[2]] = x
         return dict(x=out[None], spacing=np.log2(sp).astype(np.float32), y=-1, row=k)
@@ -368,7 +370,8 @@ def build(cfg, which="train"):
         with open(d["assets"]) as f:
             assets = json.load(f)
         acqs = train_acquisitions(assets, split, d["zarr_acquisitions"], d["stains"], cfg["seed"])
-        return ZarrPatches(acqs, d["patch"], d["levels"], cfg["augment"], cfg["seed"], d["zarr_base"],
+        return ZarrPatches(acqs, d["patch"], d["levels"], A.with_display(cfg["augment"], cfg["augment_display"]),
+                           cfg["seed"], d["zarr_base"],
                            d["zarr_min_coverage"], d["zarr_cache_dir"], split=split)
     rows = S.read_manifest_csv_gz(d["manifest"])
     pool = rows
@@ -383,7 +386,8 @@ def build(cfg, which="train"):
     opts = dict(nuclei_stains=d["nuclei_stains"], nuclei_max_voxel_um=d["nuclei_max_voxel_um"],
                 tissue_sigma_um=d["tissue_sigma_um"], nuclei=d["nuclei_rule"], policy=policy)
     stats_rows = select_rows(rows, split, which) if (d["dense"] or d["norm"] == "acquisition") else None
-    return BankViews(sel, d["bank_dir"], d["patch"], cfg["augment"] if which == "train" else (), cfg["seed"],
+    aug = A.with_display(cfg["augment"], cfg["augment_display"]) if which == "train" else ()
+    return BankViews(sel, d["bank_dir"], d["patch"], aug, cfg["seed"],
                      d["task"], d["sampling"], read_sha256sums(d["sha256sums"]), d["verify_shards"],
                      train=which == "train", split=split, dense=d["dense"], norm=d["norm"], target_opts=opts,
                      stats_rows=stats_rows, target_cache=d["target_cache"], intensity_units=d["intensity_units"],

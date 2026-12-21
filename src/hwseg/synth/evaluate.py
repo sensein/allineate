@@ -53,17 +53,24 @@ SHAPE = (16, 128, 128)
 OBJECTIVE = dict(metric="f1@0.5", direction="max", unit="synthetic volume",
                  note="instance F1 at IoU 0.5, micro-averaged over validation volumes; declared before scoring")
 GRID = {"fg_thr": (0.4, 0.5, 0.6), "seed_thr": (0.4, 0.5, 0.6, 0.7)}
+# Held-out geometry (issue #181): nuclei larger, denser, more elongated and more irregular than any training volume
+# (training: diameter x0.6-1.6, density x0.5-3, axis ratio 0.7-1.3, shape noise 0-0.35), on seeds of their own.
+GEOMETRIES = {"train": G.DOMAIN,
+              "heldout": G.Domain(diameter_factor=(1.6, 2.2), density_factor=(3.0, 5.0), axis_ratio=(0.55, 1.45),
+                                  shape_noise=(0.35, 0.55))}
+GEOMETRY_SEED_OFFSET = {"train": 0, "heldout": 500_000}
 
 
 def _job(args):
-    seed, case_name, stain = args
+    seed, case_name, stain = args[:3]
+    geometry = args[3] if len(args) > 3 else "train"
     kind, stride = CASES[case_name]
     rng = np.random.default_rng(seed)
     case = None
     if kind != "full":
         row, layout = G.random_case(rng, SHAPE[0], (kind,), stride=stride)
         case = (row, layout)
-    s = G.generate(seed, SHAPE, PR.load(), stain, case=case)
+    s = G.generate(seed, SHAPE, PR.load(), stain, case=case, domain=GEOMETRIES[geometry])
     # the browser's input: percentiles over the voxels with data (the volume is one training-sized view, 16 x 128 x 128,
     # as a browser tile's read box is 128 x 128 in-plane)
     return dict(seed=seed, case=case_name, stain=stain, x=G.view_input(s["image"]), inst=s["inst"], obs=s["observed"],
@@ -77,8 +84,8 @@ def volume_seeds(base, per_cell, cases=tuple(CASES), stains=G.STAINS):
             for k in range(per_cell)]
 
 
-def volumes(base, per_cell, cases=tuple(CASES), stains=G.STAINS, workers=8):
-    jobs = volume_seeds(base, per_cell, cases, stains)
+def volumes(base, per_cell, cases=tuple(CASES), stains=G.STAINS, workers=8, geometry="train"):
+    jobs = [(*j, geometry) for j in volume_seeds(base + GEOMETRY_SEED_OFFSET[geometry], per_cell, cases, stains)]
     with ProcessPoolExecutor(workers) as ex:
         yield from ex.map(_job, jobs, chunksize=2)
 
@@ -173,13 +180,13 @@ def choose_params(nets, device, per_cell=2, workers=8, log=print):
     return params, dict(objective=OBJECTIVE, n_volumes=len(vols), scores=table, chosen=params)
 
 
-def synthetic(nets, device, params, per_cell=14, workers=8, log=print):
+def synthetic(nets, device, params, per_cell=14, workers=8, log=print, geometry="train"):
     from ..evaluate import protocol as P
     res = defaultdict(list)                  # (case, stain, method) -> matches
     vox = defaultdict(lambda: ([], [], []))  # (case, net) -> counts, hists, groups
     meta = []
     t0 = time.time()
-    for k, v in enumerate(volumes(EVAL_SEED_BASE, per_cell, workers=workers)):
+    for k, v in enumerate(volumes(EVAL_SEED_BASE, per_cell, workers=workers, geometry=geometry)):
         sc, vx = score_methods(nets, v, device, params)
         for m, r in sc.items():
             res[(v["case"], v["stain"], m)].append((r, v["seed"]))
@@ -194,6 +201,7 @@ def synthetic(nets, device, params, per_cell=14, workers=8, log=print):
         if (k + 1) % 50 == 0:
             log(f"{k + 1} volumes, {time.time() - t0:.0f} s")
     out = dict(kind="accuracy", truth_source="synthetic", per_cell=per_cell, shape=list(SHAPE), params=params,
+               geometry=geometry,
                by_case={}, by_case_stain={}, voxel={})
     methods = sorted({m for (_, _, m) in res})
     for case in CASES:
@@ -347,6 +355,8 @@ def main(argv=None):
     ap.add_argument("--val-per-cell", type=int, default=2)
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--bench", action="store_true")
+    ap.add_argument("--geometry", default="train", choices=sorted(GEOMETRIES),
+                    help="heldout: nuclei shapes and densities outside the training ranges (synthetic-heldout.json)")
     ap.add_argument("--max-views", type=int, default=0)
     ap.add_argument("overrides", nargs="*")
     a = ap.parse_args(argv)
@@ -362,9 +372,9 @@ def main(argv=None):
         params, sel = choose_params(nets, device, a.val_per_cell, a.workers)
         with open(pfile, "w") as f:
             json.dump(dict(sel, key=key), f, indent=1)
-    sfile = os.path.join(a.out, "synthetic.json")
+    sfile = os.path.join(a.out, "synthetic.json" if a.geometry == "train" else f"synthetic-{a.geometry}.json")
     if _reuse(sfile, dict(key, params=params)) is None:
-        rep = synthetic(nets, device, params, a.per_cell, a.workers)
+        rep = synthetic(nets, device, params, a.per_cell, a.workers, geometry=a.geometry)
         with open(sfile, "w") as f:
             json.dump(dict(rep, key=dict(key, params=params)), f, indent=1, default=str)
     if a.bench:
