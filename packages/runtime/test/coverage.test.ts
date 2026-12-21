@@ -86,6 +86,7 @@ function labelAll(levels: Level[], limits: DeviceLimits): Backend {
 
 const models = reg.models.filter((m) => m.role === 'menu' && m.status !== 'retired' && m.gate_report);
 // Coverage is enforced for stable models and for the two hierarchical programs held at experimental by hand (they pass every gate).
+// Keep in step with DIRECTIVE_EXPERIMENTAL in scripts/model_gates/report.py.
 const held = new Set(['hier_regions', 'hier_vessels']);
 const stable = new Set(models.filter((m) => m.status === 'stable' || held.has(m.id)).map((m) => m.id));
 

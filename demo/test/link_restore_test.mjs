@@ -37,6 +37,21 @@ check('no model is stable: the registry has none', !reg.some((m) => m.role === '
 check('no model in the link: no model selected, toggle off, the menu is just None, with a note pointing to the toggle', r.model === '' && !r.exp && r.options.join() === '' && /show experimental models/.test(r.note), JSON.stringify(r));
 r = await load({ model: hierId, auto: false });
 check(`link naming ${hierId}: its model is selected and the toggle is on`, r.model === hierId && r.exp && !r.notice, JSON.stringify(r));
+// the shell and the hook agree (#203): a chosen model survives a refill of the menu; when it goes away, auto stops in the hook too
+{
+  const page = await browser.newPage(); await page.goto(link({ app: 'workbench' })); await page.waitForFunction(() => !!window.__shell && !!window.__shell.hook(), null, { timeout: 60000 });
+  await page.waitForTimeout(3000);
+  const set = (sel, v) => page.evaluate(([s_, v_]) => { const e = document.querySelector(s_); if (e.type === 'checkbox') e.checked = !!v_; else e.value = v_; e.dispatchEvent(new Event('change', { bubbles: true })); }, [sel, v]);
+  const st = () => page.evaluate(() => ({ model: document.getElementById('model').value, auto: document.getElementById('auto').checked, hookAuto: document.getElementById('ng').contentDocument.getElementById('hw-auto').checked }));
+  await set('#showexp', true); await set('#model', 'hier_regions');
+  await page.evaluate(() => { document.getElementById('auto').checked = true; document.getElementById('ng').contentDocument.getElementById('hw-auto').checked = true; });   // auto on in both, without a run
+  await page.evaluate(() => { const e = document.getElementById('stain'); e.value = 'NN'; e.dispatchEvent(new Event('change', { bubbles: true })); });   // refill: hier_regions serves NN too
+  let r2 = await st(); check('a chosen model survives a stain change that still offers it', r2.model === 'hier_regions' && r2.auto === r2.hookAuto, JSON.stringify(r2));
+  await page.evaluate(() => { const e = document.getElementById('stain'); e.value = 'LEC'; e.dispatchEvent(new Event('change', { bubbles: true })); });   // hier_regions is not for LEC
+  await page.waitForTimeout(500); r2 = await st();
+  check('when the model is not offered any more: None, auto off, and the hook agrees', r2.model === '' && !r2.auto && !r2.hookAuto, JSON.stringify(r2));
+  await page.close();
+}
 check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.close();
 process.exit(fails ? 1 : 0);
