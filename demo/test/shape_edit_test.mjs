@@ -10,6 +10,7 @@
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
+import { ctl, inWorkbench, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8438), t0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?')[0].split('#')[0]); if (f.endsWith('/')) f += 'index.html';
@@ -17,7 +18,6 @@ const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?
   r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f)); }).listen(PORT);
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU', '--disable-vulkan-surface', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader'] });
 const csp = watchCsp(browser);
-const VIEW = { width: 1500, height: 900 };
 const page = await browser.newPage({ viewport: VIEW });
 const problems = [], checks = [];
 const watch = (p, tag) => { p.on('pageerror', (e) => problems.push(`${tag}pageerror: ${e.message.slice(0, 200)}`));
@@ -48,7 +48,7 @@ async function drag(pts, steps = 6) {
   await page.mouse.up();
 }
 const tool = async (t, fill = true) => {
-  await page.selectOption('#trace-tool', t); await page.setChecked('#trace-fill', fill);
+  await ctl(page, '#trace-tool', t); await ctl(page, '#trace-fill', fill);
   await until(page, ([tt, ff]) => { const o = window.__shell.hook().trace.options(); return o.tool === tt && o.fill === ff; }, [t, fill], 5000);
 };
 const box = (fr) => page.$('#ng').then((e) => e.boundingBox());
@@ -74,14 +74,14 @@ function shapeBox(s, grid, d0, d1, m = 3) {
 }
 
 // ---------------------------------------------------------------- set up: a polygon on the x-y panel
-await page.goto(`http://localhost:${PORT}/`);
+await page.goto(inWorkbench(`http://localhost:${PORT}/`));
 if (!(await hookReady(page))) { check('hook ready with the trace API', false); await done(); }
 let frame = ngFrame(page);
 await frame.waitForFunction(() => (window.viewer.state.toJSON().layers || []).some((l) => l.type === 'image'), null, { timeout: 60000 });
 await frame.evaluate(() => window.viewer.layout.restoreState('4panel'));
 check('hook ready, 4-panel layout', await ready(frame));
 await page.evaluate(() => { document.getElementById('tracepanel').open = true; });
-await page.check('#trace-on'); await page.selectOption('#trace-task', 'regions'); await page.selectOption('#trace-cls', '5'); await page.selectOption('#trace-mode', 'add');
+await ctl(page, '#trace-on', true); await ctl(page, '#trace-task', 'regions'); await ctl(page, '#trace-cls', '5'); await ctl(page, '#trace-mode', 'add');
 await until(page, () => window.__shell.hook().trace.options().on, null, 5000);
 const fb = await box(frame), panels = await slicePanels(frame);
 const P = Object.fromEntries(panels.map((q) => [q.axis, { cx: fb.x + q.x + q.w / 2, cy: fb.y + q.y + q.h / 2, fx: q.x + q.w / 2, fy: q.y + q.h / 2 }]));
@@ -166,7 +166,7 @@ await stepDone('drag inside moves the whole shape on its plane', rev, (s, L) => 
 });
 
 // ---------------------------------------------------------------- a freehand region, simplified with the button
-await page.selectOption('#trace-simplify', '0'); await tool('freehand');
+await ctl(page, '#trace-simplify', '0'); await tool('freehand');
 const circ = []; for (let k = 0; k <= 40; k++) circ.push([Z.cx + 70 + 35 * Math.cos(k * Math.PI / 20), Z.cy + 60 + 35 * Math.sin(k * Math.PI / 20)]);
 rev = st.rev; await drag(circ, 2);
 await waitRev(rev); st = await T(); steps.push({ what: 'freehand drawn', shapes: st.shapes, counts: st.counts });
@@ -174,17 +174,17 @@ const fh = st.shapes.find((s) => s.kind === 'freehand');
 check('a freehand region without simplification', !!fh && fh.vertices.length > 30, fh ? `${fh.vertices.length} vertices` : st.status);
 await tool('edit'); await page.mouse.click(Z.cx + 70, Z.cy + 60);
 await until(page, (id) => (window.__shell.hook().trace.selection() || {}).id === id, fh && fh.id, 5000);
-await page.selectOption('#trace-edit-tol', '2'); rev = st.rev;
-await page.click('#trace-simplify-shape');
+await ctl(page, '#trace-edit-tol', '2'); rev = st.rev;
+await press(page, '#trace-simplify-shape');
 await stepDone('Simplify (Douglas-Peucker, 2 voxels)', rev, (s, L) => { const f = s.shapes.find((q) => q.id === fh.id); return L.op === 'simplify' && f.vertices.length >= 3 && f.vertices.length < fh.vertices.length / 2 && f.kind === 'freehand' && f.closed; });
 
 // ---------------------------------------------------------------- Open / close: the polygon becomes an open line (no voxels) and back
 await page.mouse.click(cen[0] + 12, cen[1] + 8);
 await until(page, (id) => (window.__shell.hook().trace.selection() || {}).id === id, ID, 5000);
 const before = st.counts[5]; rev = st.rev;
-await page.click('#trace-toggle-closed');
+await press(page, '#trace-toggle-closed');
 await stepDone('Open / close: the polygon becomes an open line, its fill goes', rev, (s, L) => { const q = s.shapes.find((x) => x.id === ID); return L.op === 'open' && q.kind === 'line' && !q.closed && !q.fill && s.counts[5] < before; });
-rev = st.rev; await page.click('#trace-toggle-closed');
+rev = st.rev; await press(page, '#trace-toggle-closed');
 await stepDone('... and back to a closed, filled polygon', rev, (s, L) => { const q = s.shapes.find((x) => x.id === ID); return L.op === 'close' && q.kind === 'polygon' && q.closed && q.fill && s.counts[5] === before; });
 
 // ---------------------------------------------------------------- the x-z panel: an edited shape stays on its plane
@@ -208,31 +208,31 @@ const noSel = await T(); await page.keyboard.press('Backspace'); await page.keyb
 check('Delete / Backspace with no vertex chosen do not delete the shape', st.rev === noSel.rev && st.shapes.some((q) => q.id === fh.id) && /Shift\+Delete/.test(st.status), st.status);
 rev = st.rev; await page.keyboard.press('Shift+Delete'); await waitRev(rev); st = await T();
 check('Shift+Delete deletes the selected shape', st.info.last.op === 'remove' && !st.shapes.some((q) => q.id === fh.id), st.status);
-rev = st.rev; await page.click('#trace-undo'); await waitRev(rev); st = await T();
+rev = st.rev; await press(page, '#trace-undo'); await waitRev(rev); st = await T();
 check('... and undo brings it back', same(st.shapes, steps[steps.length - 1].shapes), `${st.shapes.length} shapes`);
 await page.mouse.click(Z.cx + 70, Z.cy + 60);
 await until(page, (id) => (window.__shell.hook().trace.selection() || {}).id === id, fh.id, 5000);
-rev = st.rev; await page.click('#trace-del-shape');
+rev = st.rev; await press(page, '#trace-del-shape');
 await stepDone('Delete shape', rev, (s, L) => L.op === 'remove' && !s.shapes.some((q) => q.id === fh.id) && s.shapes.length === 2 && !s.sel);
 const final = steps[steps.length - 1];
 const undoBad = [];
 for (let k = steps.length - 2; k >= 0; k--) {
-  rev = (await T()).rev; await page.click('#trace-undo'); await waitRev(rev); const s = await T();
+  rev = (await T()).rev; await press(page, '#trace-undo'); await waitRev(rev); const s = await T();
   if (!same(s.shapes, steps[k].shapes) || JSON.stringify(s.counts) !== JSON.stringify(steps[k].counts)) undoBad.push(`${steps[k].what}: ${s.shapes.length} shapes, ${JSON.stringify(s.counts)} vs ${JSON.stringify(steps[k].counts)}`);
 }
 check(`undo restores each of the ${steps.length - 1} steps, back to the drawn polygon`, undoBad.length === 0, undoBad.slice(0, 3).join('; '));
-for (let k = 1; k < steps.length; k++) { rev = (await T()).rev; await page.click('#trace-redo'); await waitRev(rev); }
+for (let k = 1; k < steps.length; k++) { rev = (await T()).rev; await press(page, '#trace-redo'); await waitRev(rev); }
 st = await T();
 const swAll = await fetchBox(frame, unionBox(st.shapes)).catch(() => null);
 check('redo brings every step back', same(st.shapes, final.shapes) && JSON.stringify(st.counts) === JSON.stringify(final.counts), `${st.shapes.length} shapes, ${JSON.stringify(st.counts)}`);
 if (swAll && !swAll.error) check('... and the painted layer serves the final voxels', (swAll[5] || 0) === (final.counts[5] || 0), `${swAll[5]} vs ${final.counts[5]}`);
 
 // ---------------------------------------------------------------- reload: export + load in a fresh page, and a shared link
-await page.uncheck('#trace-on');
+await ctl(page, '#trace-on', false);
 const text = await page.evaluate(() => window.__shell.hook().trace.exportJson());
 async function fresh(url = null) {
   const ctx = await browser.newContext({ viewport: VIEW }), p = await ctx.newPage(); watch(p, 'fresh ');
-  await p.goto(url || `http://localhost:${PORT}/`);
+  await p.goto(inWorkbench(url || `http://localhost:${PORT}/`));
   const ok = await hookReady(p), fr = ok && ngFrame(p);
   if (fr) { await fr.waitForFunction(() => (window.viewer.state.toJSON().layers || []).some((l) => l.type === 'image'), null, { timeout: 60000 }); if (!url) await fr.evaluate(() => window.viewer.layout.restoreState('4panel')); await ready(fr); }
   return { ctx, p, fr };

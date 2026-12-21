@@ -265,7 +265,7 @@ jobs:
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site" }
         run: node demo/test/link_restore_test.mjs
-      - name: About panel (each section rendered from credits.json, licence files served, also with ?ui=modes; seconds)
+      - name: About panel (each section rendered from credits.json, licence files served, also from Workbench; seconds)
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site" }
         run: node demo/test/about_test.mjs
@@ -283,7 +283,7 @@ jobs:
         if: matrix.shard == 3
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/label_sources_test.mjs
-      - name: UI modes behind ?ui=modes (five modes, view and labels kept across switches, Compare groups, Review keys, mode in links; issue #19)
+      - name: UI modes, the page's layout (five modes, view and labels kept across switches, Compare groups, Review keys, mode in links; issues #19, #176)
         if: matrix.shard == 3
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/ui_modes_test.mjs

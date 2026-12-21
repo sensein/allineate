@@ -10,6 +10,7 @@
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
+import { ctl, inWorkbench, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8437), t0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?')[0].split('#')[0]); if (f.endsWith('/')) f += 'index.html';
@@ -17,7 +18,6 @@ const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?
   r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f)); }).listen(PORT);
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU', '--disable-vulkan-surface', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader'] });
 const csp = watchCsp(browser);
-const VIEW = { width: 1500, height: 900 };
 const page = await browser.newPage({ viewport: VIEW });
 const problems = [], checks = [];
 const watch = (p, tag) => { p.on('pageerror', (e) => problems.push(`${tag}pageerror: ${e.message.slice(0, 200)}`));
@@ -56,7 +56,7 @@ async function drag(pts) {
 }
 const sq = (x, y, sx, sy = sx) => [[x - sx, y - sy], [x + sx, y - sy], [x + sx, y + sy], [x - sx, y + sy], [x - sx, y - sy + 2]];
 const tool = async (t, fill = true) => {
-  await page.selectOption('#trace-tool', t); await page.setChecked('#trace-fill', fill);
+  await ctl(page, '#trace-tool', t); await ctl(page, '#trace-fill', fill);
   await until(page, ([tt, ff]) => { const o = window.__shell.hook().trace.options(); return o.tool === tt && o.fill === ff; }, [t, fill], 5000);
 };
 const box = (fr) => page.$('#ng').then((e) => e.boundingBox());
@@ -137,14 +137,14 @@ function shapeBox(s, grid, d0, d1) {
 }
 
 // ---------------------------------------------------------------- draw
-await page.goto(`http://localhost:${PORT}/`);
+await page.goto(inWorkbench(`http://localhost:${PORT}/`));
 if (!(await hookReady(page))) { check('hook ready with the trace API', false); await done(); }
 let frame = ngFrame(page);
 await frame.waitForFunction(() => (window.viewer.state.toJSON().layers || []).some((l) => l.type === 'image'), null, { timeout: 60000 });
 await frame.evaluate(() => window.viewer.layout.restoreState('4panel'));
 check('hook ready, 4-panel layout', await ready(frame));
 await page.evaluate(() => { document.getElementById('tracepanel').open = true; });
-await page.check('#trace-on'); await page.selectOption('#trace-task', 'regions'); await page.selectOption('#trace-cls', '5'); await page.selectOption('#trace-mode', 'add');
+await ctl(page, '#trace-on', true); await ctl(page, '#trace-task', 'regions'); await ctl(page, '#trace-cls', '5'); await ctl(page, '#trace-mode', 'add');
 await until(page, () => window.__shell.hook().trace.options().on, null, 5000);
 let fb = await box(frame), panels = await slicePanels(frame);
 const P = Object.fromEntries(panels.map((q) => [q.axis, { cx: fb.x + q.x + q.w / 2, cy: fb.y + q.y + q.h / 2, w: q.w, h: q.h }]));
@@ -212,19 +212,19 @@ check('open lines and unfilled shapes write none (the painted total is the fille
 
 // ---------------------------------------------------------------- undo / redo per shape
 const lastId = shapes0[shapes0.length - 1].id, annIds = () => frame.evaluate(() => (window.viewer.state.toJSON().layers.find((q) => q.name === 'trace outlines').annotations || []).map((a) => a.id));
-await page.click('#trace-undo'); await until(page, (k) => window.__shell.hook().trace.info().edits === k, n - 1, 10000);
+await press(page, '#trace-undo'); await until(page, (k) => window.__shell.hook().trace.info().edits === k, n - 1, 10000);
 await until(frame, (id) => !(window.viewer.state.toJSON().layers.find((q) => q.name === 'trace outlines') || { annotations: [] }).annotations.some((a) => a.id === 'trace-' + id), lastId, 10000);
 st = await T(); let ids = await annIds();
 check('undo removes the last shape, its outline and its fill', st.shapes.length === 7 && !st.shapes.some((s) => s.id === lastId) && !ids.includes('trace-' + lastId) && (st.counts[5] || 0) === total - made[made.length - 1].voxels,
   `${st.shapes.length} shapes, counts ${JSON.stringify(st.counts)}`);
-await page.click('#trace-undo'); await until(page, (k) => window.__shell.hook().trace.info().edits === k, n - 2, 10000);
-await page.click('#trace-redo'); await page.click('#trace-redo'); await until(page, (k) => window.__shell.hook().trace.info().edits === k, n, 10000);
+await press(page, '#trace-undo'); await until(page, (k) => window.__shell.hook().trace.info().edits === k, n - 2, 10000);
+await press(page, '#trace-redo'); await press(page, '#trace-redo'); await until(page, (k) => window.__shell.hook().trace.info().edits === k, n, 10000);
 await until(frame, (id) => (window.viewer.state.toJSON().layers.find((q) => q.name === 'trace outlines') || { annotations: [] }).annotations.some((a) => a.id === 'trace-' + id), lastId, 10000);
 st = await T(); ids = await annIds();
 check('redo brings both back, identical', same(st.shapes, shapes0) && ids.includes('trace-' + lastId) && (st.counts[5] || 0) === total, `${st.shapes.length} shapes`);
 
 // ---------------------------------------------------------------- each outline on its own plane only, on all three orientations
-await page.uncheck('#trace-on'); await until(page, () => !window.__shell.hook().trace.options().on, null, 5000);
+await ctl(page, '#trace-on', false); await until(page, () => !window.__shell.hook().trace.options().on, null, 5000);
 await visibility(page, frame, shapes0, grid, 'as drawn');
 // the global dimension order changes, as dragging a dimension in Neuroglancer's position bar does (its dragstart / dragenter
 // handlers): z moves to the front. Outlines follow their axis by name
@@ -244,10 +244,10 @@ const order1 = await frame.evaluate(() => Object.keys(window.viewer.state.toJSON
 check('the global dimension order changed', order1[0] === 'z' && order1.join() !== order0.join(), `${how}: ${order0} -> ${order1}; panels ${panels1.map((q) => `${q.axis}(${q.hx},${q.hy})`)}`);
 await visibility(page, frame, shapes0, grid, 'after reordering the dimensions');
 // a shape drawn after the reorder lands on the plane of the panel it was drawn on
-await page.check('#trace-on'); await tool('freehand');
+await ctl(page, '#trace-on', true); await tool('freehand');
 fb = await box(frame); const pz = panels1.find((q) => q.axis === 'z');
 await drag(sq(fb.x + pz.x + pz.w / 2 + 60, fb.y + pz.y + pz.h / 2 + 60, 20)); await after('drag after the reorder', 'freehand', 'z', true);
-await page.uncheck('#trace-on');
+await ctl(page, '#trace-on', false);
 st = await T(); const shapes = st.shapes;
 // the shape rebuilt the layer list, which empties Neuroglancer's coordinate space for a moment: the person's order stays.
 // Wait for the rebuild (every dimension back, in that order), then make sure it holds
@@ -265,7 +265,7 @@ check('export: label schema 1.2, lines as polylines on their plane, closed shape
   `${doc.annotations.length} annotations: ${doc.annotations.map((a) => `${a.type}/${a.properties.kind}`).join(', ')}`);
 async function fresh(url = null) {
   const ctx = await browser.newContext({ viewport: VIEW }), p = await ctx.newPage(); watch(p, 'fresh ');
-  await p.goto(url || `http://localhost:${PORT}/`);
+  await p.goto(inWorkbench(url || `http://localhost:${PORT}/`));
   const ok = await hookReady(p), fr = ok && ngFrame(p);
   if (fr) { await fr.waitForFunction(() => (window.viewer.state.toJSON().layers || []).some((l) => l.type === 'image'), null, { timeout: 60000 }); if (!url) await fr.evaluate(() => window.viewer.layout.restoreState('4panel')); await ready(fr); }
   return { ctx, p, fr };

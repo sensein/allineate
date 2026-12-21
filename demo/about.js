@@ -1,6 +1,6 @@
 // About panel (issue #161): data, software, models, publications, ontologies, how AI was used, people and licences, rendered
 // from credits.json (the one machine-readable source; tests/test_credits.py keeps it complete). The button sits in the status
-// banner, which the UI modes (?ui=modes) move into their top bar, so the panel opens from every mode. The DOM is built with
+// banner, which the UI modes (the page's layout) put in their top bar, so the panel opens from every mode. The DOM is built with
 // createElement and textContent only (no HTML strings), and links are limited to http(s) addresses and the licence files the
 // site serves, so nothing in credits.json can inject markup or script.
 

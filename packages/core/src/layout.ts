@@ -3,8 +3,8 @@
 // so the layers, the view and everything else stay as they are. Layout names are validated first: the pinned build
 // silently replaces an unknown name by `xy`.
 //
-// Not exported from `@hwseg/core`'s index yet (so demo/core.js is unchanged while the modes sit behind `?ui=modes`); the
-// app imports this module directly. Move the export into index.ts when the modes become the default.
+// Not exported from `@hwseg/core`'s index: the app (demo/modes.js) imports this module directly, so demo/core.js does not
+// carry it.
 
 /** Layout names the pinned Neuroglancer build accepts (checked in UI-MODES.md section 8). */
 export const LAYOUT_NAMES = ['xy', 'xz', 'yz', '3d', '4panel', '4panel-alt', 'xy-3d', 'xz-3d', 'yz-3d'] as const;
