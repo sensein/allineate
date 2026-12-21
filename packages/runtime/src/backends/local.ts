@@ -5,7 +5,7 @@
 import { GPUEngine, parseProgram, type Program } from '@legacy/engine.js';
 import { isHier, parseHier, type HierProgram } from '@legacy/hier.js';
 import { components3 } from '@legacy/instances.js';
-import { REF, ndInfo, refTile } from '@legacy/nd/nd-seg.js';
+import { REF, ndInfo, ndJobStart, refTile } from '@legacy/nd/nd-seg.js';
 import { FAMILIES } from '@legacy/route.js';
 import { adjustLogVol, labelVolume, recommendExposure, segRegion, segVolume, type VolumeLike } from '@legacy/seg.js';
 import { Slab, Zarr } from '@legacy/zarr.js';
@@ -401,8 +401,19 @@ export class LocalBackends {
         const vol = await this.volumes.open(job.src);
         const M = REF[job.kind];
         if (!M) throw new Error(`unknown reference model ${job.kind}`);
+        ndJobStart(job.kind);
         const t = tilingFor(job, { backend: id, levels: vol.levels, M, viewIndependent: false, fresh: !!job.fresh });
-        return { key: job.key, core: t.core, halo: t.halo, align: t.align, bounds: t.bounds, caps: caps(id, false, false) };
+        // the provider is known once the model's session exists (an earlier job); each tile reports the one it ran on
+        const { ep } = ndInfo(job.kind);
+        return {
+          key: job.key,
+          core: t.core,
+          halo: t.halo,
+          align: t.align,
+          bounds: t.bounds,
+          caps: caps(id, false, false),
+          ...(ep ? { variant: { ep } } : {}),
+        };
       },
       runTile: async (prep, job, tile, ctx = {}): Promise<TileOutput> => {
         const vol = await this.volumes.open(job.src);
@@ -414,7 +425,7 @@ export class LocalBackends {
         const Z = zB2 - zA2;
         const H = Y1 - Y0;
         const W = X1 - X0;
-        const data = await vol.crop(job.level, zA2, zB2, Y0, Y1, X0, X1);
+        const data = await vol.crop(job.level, zA2, zB2, Y0, Y1, X0, X1, undefined, ctx.signal);
         throwIfCancelled(ctx.signal);
         const say = ctx.say ?? (() => {});
         const r = await refTile(job.kind, data, [Z, H, W], vol.levels[job.level]!.sp, {
@@ -426,8 +437,9 @@ export class LocalBackends {
         });
         const full = ves ? r.cls! : r.lab!;
         const objs = ves ? [] : keepObjects((r.objs ?? []) as unknown as Detection[], tile, job);
-        const info = ndInfo() as unknown as Record<string, unknown>;
-        return { lab: cropToCore(u32(full), tile.read, tile.core, Z), z0: zA2, z1: zB2, n: ves ? 0 : (r.n ?? 0), objs, info };
+        const info = ndInfo(job.kind) as unknown as Record<string, unknown>;
+        const variant = typeof info.ep === 'string' ? { variant: { ep: info.ep } } : {};
+        return { lab: cropToCore(u32(full), tile.read, tile.core, Z), z0: zA2, z1: zB2, n: ves ? 0 : (r.n ?? 0), objs, info, ...variant };
       },
     };
   }

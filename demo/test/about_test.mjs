@@ -1,6 +1,6 @@
-// About panel (issue #161): the About button in the status banner opens a dialog rendered from credits.json, every section
-// shows at least one entry (Ontologies its note while none is used), the licence files it links are served, the panel also
-// opens with ?ui=modes (the UI modes move the banner, and with it the button, into their top bar), Esc closes it, and the
+// About panel (issue #161): the About button in the status banner (which the UI modes put in their top bar) opens a dialog
+// rendered from credits.json, every section shows at least one entry (Ontologies its note while none is used), the
+// licence files it links are served, the panel also opens from another mode (Workbench), Esc closes it, and the
 // page runs under its Content Security Policy without a violation. Quick: no model is run. Env: SITE=<assembled tree>, PORT
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
@@ -30,7 +30,7 @@ async function openAbout(query) {
 
 {
   const { page, errs, inBanner } = await openAbout('');
-  check('the About button sits in the status banner (the UI modes move the banner into their top bar)', inBanner);
+  check('the About button sits in the status banner (in the modes\' top bar)', inBanner);
   const s = await page.evaluate(() => ({
     open: document.getElementById('about').open,
     secs: [...document.querySelectorAll('#about-body section[data-section]')].map((x) => ({
@@ -60,10 +60,10 @@ async function openAbout(query) {
   await page.close();
 }
 {
-  const { page, errs } = await openAbout('?ui=modes');
+  const { page, errs } = await openAbout('?app=workbench');
   const n = await page.evaluate(() => document.querySelectorAll('#about-body .about-entry').length);
-  check('with ?ui=modes the panel opens and renders too', n > 20, n);
-  check('no page errors with ?ui=modes', errs.length === 0, errs.join(' ; '));
+  check('from Workbench the panel opens and renders too', n > 20, n);
+  check('no page errors from Workbench', errs.length === 0, errs.join(' ; '));
   await page.close();
 }
 check('no Content Security Policy violations', csp.ok(), csp.summary());

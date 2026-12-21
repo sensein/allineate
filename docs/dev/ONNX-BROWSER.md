@@ -123,9 +123,11 @@ the U-Net graph rewritten for 1.29.0, as #13 did) and their parity references ag
 - **WebGPU first, WASM if the session cannot be created on it.** On a software WebGPU adapter (SwiftShader, llvmpipe,
   lavapipe, or one the browser marks as a fallback) the backend goes straight to WASM: SwiftShader runs this network about
   140 x slower than WASM (below; 24 x with the first export). Without WebGPU, WASM.
-- **The tile cache does not record the provider.** Its key does not include the execution provider (or the weights'
-  sha256; #111), so tiles computed on WebGPU and on WASM can mix in one result after a fallback. They agree within the
-  parity limits below (up to 1.3e-3 apart), which can flip a rare voxel at a threshold.
+- **The tile cache records what ran.** A tile's key includes the weights' sha256, the execution provider and the precision
+  it ran with (#111): the backend reports them with each prepared job and each tile (`variant`), so a tile made on WASM is
+  never reused for a WebGPU run (they agree within the parity limits below, up to 1.3e-3 apart, which can flip a rare
+  voxel at a threshold), nor an fp16 tile for fp32. After a WebGPU failure at run time the job's later tiles are looked up
+  under WASM, and the status line and `window.__hwNg.last.variant` name the provider and precision that ran.
 - **WebGPU work holds the worker.** While a tile's `session.run` is on WebGPU the backend reports it (`ctx.gpu`), so a
   cancel never terminates the worker mid-dispatch (#141, as for the WGSL engines); WASM tiles can be replaced as before.
 - **fp16** weights (11 MB instead of 22 MB; fp32 inputs and outputs) need the adapter's `shader-f16` feature on WebGPU.
@@ -164,6 +166,27 @@ the median run takes 87.2 ms on 16 x 128 x 128, as for the first export. The sam
 than the first export (253 s instead of 39 s per entry tile, below), which matters only for forced WebGPU on a software
 adapter, a path the backend does not take. Whether ONNX Runtime Web 1.29.0 (the reference models' version) runs this
 graph on WebGPU, which would allow one runtime version, was not checked.
+
+### Firefox (wgpu) on macOS: WGSL array aliases
+
+ONNX Runtime Web's WebGPU shaders name each tensor's index type with an alias (`alias x_indices_t = ...;`); for rank > 4
+(every 5-D tensor of the 3-D U-Net, and the rank-8 transpose of the pixel shuffle) that type is `array<u32, N>`, and a
+shader passes one alias where another is expected (Concat: `set_output_by_indices(input_0_indices, ...)`). That is one
+type in WGSL, and Chromium (Dawn/Tint) accepts it. Firefox's WebGPU is wgpu: its translator naga keeps the alias names and
+its Metal backend wraps each named array in a struct of its own, so pipeline creation fails on macOS with "no matching
+function for call to 'set_output_by_indices' ... no known conversion from 'input_0_indices_t' to 'output_indices_t'"
+(gfx-rs/wgpu#10580, closed as part of the type refactor gfx-rs/wgpu#7501; not fixed in wgpu 31.0.1). 2-D networks are not
+affected (rank <= 4 uses `vecN<u32>`). The `1.33.0-dev.20261112` build of onnxruntime-web emits the same aliases.
+
+`demo/webgpu-compat.js` works around it: on Firefox only, it wraps `GPUDevice.prototype.createShaderModule` and replaces
+each `alias NAME = array<...>;` by its type before the shader reaches the browser (the WGSL means the same). The ONNX
+loaders (`packages/runtime/src/backends/ort.ts`, `demo/nd/nd-seg.js`) install it before ONNX Runtime loads. On Firefox the
+log says so: the "on webgpu" line, then after the first run "WebGPU (Firefox WGSL compat: N of M shaders rewritten)",
+also when that run fails. Checked
+offline (2026-12-20): the WGSL that 1.31.1 generates for `unet3d.onnx` in Chromium with subgroups hidden (as on Firefox),
+translated to Metal by naga-cli 31.0.1, gives 9 of 20 shaders with distinct wrapper structs for one array type, and the
+Concat shader's calls at Metal lines 200 and 212 are exactly the ones Firefox reports; after the rewrite no shader has them.
+Chromium's outputs with and without the rewrite are identical. Not checked: Firefox itself on a Mac (no Metal here).
 
 ## Parity with PyTorch (Chromium)
 

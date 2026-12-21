@@ -219,18 +219,31 @@ equivolume depth from the three methods (0 dark at the pial surface, 1 yellow at
 
 The pial level set follows the tissue edge, including sulcal walls. The white-matter level set does not follow the
 bright bands inside the gyri of the YO view, which look like white matter (nuclear stains show dense rows of glial
-nuclei there); the bank rule calls the brighter side gray matter. Whether the bands are white matter is for an
-annotator to say; if they are, the rule is inverted for YO at this scale, and the depth maps in these views are
-measured from the wrong inner boundary. The section below points to three of these views.
+nuclei there); the bank rule calls the brighter side gray matter. An annotator has since looked at three of these
+views (below): the points A (deep) and B (at the boundary) are both cortex, so the rule's inner boundary here is an
+edge artifact, and the depth maps in these views are measured from it rather than from the gray/white junction.
 
 ### YO band: what to look at
+
+The figures in this section use one fixed log window, which saturates the YO tissue. Unsaturated renderings, finer
+levels and the measurements along the A-to-B line are in [CONTRAST.md](CONTRAST.md#the-yo-question-re-answered-with-unsaturated-figures)
+(#180). The box links below are centered on the sampled point, which is not the box center for views b and c; the
+links saved by the #180 sweep are centered on the box.
+
+**An annotator's call (#180).** In views a and b, A is deeper in the cortex and B is at the tissue boundary (the
+pial surface or edge). Both are cortex. So the dimness at B fits edge effects (partial volume at the boundary) plus
+a dim outer zone; it is not a separate tissue class. The bank rule's "white matter" at B is an edge artifact of the
+in-tissue intensity classes: for YO at these levels, the in-tissue Otsu classes do not separate gray from white
+matter, and the in-tissue boundary next to the edge should be treated as a boundary artifact. The depth maps in
+these views run from the surface to that artifact, not to the gray/white junction. Details in
+[CONTRAST.md](CONTRAST.md#an-annotators-call).
 
 The bank rule calls the brighter part of the tissue gray matter (bright = orange, dim = blue in the right panels).
 In these YO views at levels 5-6 that puts the whole bright core of each gyrus, with its thin brighter streaks
 (**A**), in gray matter, and a thin dimmer strip just under the tissue surface (**B**) in white matter. The
 white-matter level set (cyan) therefore wraps the dim strip under the surface, not the bright core, and the depth
-maps run from the surface to that strip. The question for an annotator: is A white matter and B gray matter (rule
-inverted for YO here), or is the rule right? All three views are subject MITU01, sample (slab) 156, stain YO,
+maps run from the surface to that strip. The question put to the annotator was: is A white matter and B gray matter
+(rule inverted for YO here), or is the rule right? The answer (above): neither; both are cortex. All three views are subject MITU01, sample (slab) 156, stain YO,
 session 20210707h22m03s23, held-out-slab split; the images show plane 8 of the 16-plane box (an x-y plane at fixed
 z), raw intensity on the left.
 
@@ -262,6 +275,22 @@ the position is (x, y, z) in level-0 voxels from the slab corner (smallest strip
 If a link opens in the wrong place, switch to strip mode on the strip named above and go to z, y, x = level-0 voxel
 above (strip mode uses the global frame).
 
+## Normalized features and region-based level sets (#188)
+
+The level sets above are iso-intensity contours of raw log counts, so the dimming toward the tissue edge became a
+"white matter" strip under the surface (the YO band, above). [LEVELSET-PIPELINE.md](LEVELSET-PIPELINE.md) replaces
+them with a staged pipeline: normalization (residual seam steps, tile steps found in the data, a class-conditional
+bias field, edge-falloff compensation, no-data masking), per-level features in micrometers (multi-scale intensity,
+nuclear density, local variance, structure-tensor coherence and orientation), and region-based evolution
+(vector-valued Chan-Vese with an edge band kept out of class decisions, nested inside the tissue, white matter named
+only by a declared stain rule). On artifact phantoms it removes the edge artifact (gray-matter rim called white
+matter: 70-93% old, 0-3% new), but on held-out phantom geometry its overall accuracy gain over the old pipeline is
+small and inconsistent, and white matter shallower than its edge band is never found. The annotator's A/B check
+passes in YO views a and b (largely by construction) and fails in view c, where its white-matter naming rule gives
+a false positive; that rule is unvalidated. Verified only on synthetic phantoms; the real-view results are
+consistency, one annotator's call and a one-sample myelin cross-check. A general-purpose multiscale model is
+planned separately (#206).
+
 ## Browser or ORCD
 
 Timings of the NumPy steps on one bank-sized view (16 x 128 x 128 = 262,144 voxels, one CPU core for the array
@@ -287,7 +316,8 @@ precomputed level sets as its starting point.
   accuracy here is on phantoms. BigBrain's manual layer annotations (Wagstyl et al., PLoS Biol 2020; research use
   only, no commercial use without written consent) are the one human layer truth found; they were not downloaded or
   used in this change, and must not be committed if used later.
-- **White matter is a rule.** The gray/white split is the bank's Otsu split of smoothed intensity: it always finds two
+- **White matter is a rule.** (#188 replaces this rule with a stain rule that can name no white matter, see
+  [LEVELSET-PIPELINE.md](LEVELSET-PIPELINE.md).) The gray/white split is the bank's Otsu split of smoothed intensity: it always finds two
   classes, so "both boundaries present" is nearly always true even in a view of pure gray matter, and the white-matter
   level set is only as good as that split. A learned white-matter probability (task heads, #17) would replace it.
 - **The box.** Distances are to boundaries inside the volume. Columns that leave through a box face get the wrong

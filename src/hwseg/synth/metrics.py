@@ -64,13 +64,31 @@ def _match_at(m, t):
     return np.concatenate(out).astype(np.float32)
 
 
-def match(gt, pred, thresholds=THRESHOLDS, mask=None) -> dict:
+def drop_ignored(pred, ignore, frac=0.5):
+    """``pred`` without the instances that have at least ``frac`` of their voxels in ``ignore`` (a don't-care
+    region, e.g. nuclei under the generator's contrast floor): such a prediction is neither a hit nor a false
+    positive."""
+    pred = np.asarray(pred)
+    if ignore is None or not pred.any():
+        return pred
+    lab = pred.ravel().astype(np.int64)
+    n = int(lab.max())
+    tot = np.bincount(lab, minlength=n + 1)
+    ign = np.bincount(lab, weights=np.asarray(ignore, bool).ravel(), minlength=n + 1)
+    drop = ign >= frac * np.maximum(tot, 1)
+    drop[0] = False
+    return np.where(drop[pred], 0, pred)
+
+
+def match(gt, pred, thresholds=THRESHOLDS, mask=None, ignore=None) -> dict:
     """Instance matching of ``pred`` against ``gt`` (label volumes of one shape), one matching per IoU threshold
     (``_match_at``). ``mask``: score only these voxels (both volumes are cut to it first, e.g. the observed voxels
-    of a case)."""
+    of a case). ``ignore``: a don't-care region; predictions mostly inside it are dropped first (``drop_ignored``)."""
     gt, pred = np.asarray(gt), np.asarray(pred)
     if mask is not None:
         gt, pred = np.where(mask, gt, 0), np.where(mask, pred, 0)
+    if ignore is not None:
+        pred = drop_ignored(pred, ignore if mask is None else np.asarray(ignore) & np.asarray(mask, bool))
     gt, pred = _compact(gt), _compact(pred)
     m, _, _ = iou_matrix(gt, pred)
     ng, npr = m.shape

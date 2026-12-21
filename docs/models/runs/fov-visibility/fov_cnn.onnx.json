@@ -1,0 +1,54 @@
+{
+ "file": "fov_cnn.onnx",
+ "bytes": 1996037,
+ "sha256": "6ff8ce8cadf77d629222e7530b1e3131bc4a984f6b033f186d77ddb609496b0e",
+ "opset": 18,
+ "provenance_entries_removed": 615,
+ "parity": {
+  "max_abs_diff": 2.384185791015625e-07,
+  "decision_agreement": 1.0,
+  "inputs": 3
+ },
+ "params": 495675,
+ "thresholds": {
+  "whole_brain": 0.95,
+  "hemisphere": 0.9,
+  "brainstem": 0.9,
+  "cerebellum": 0.95,
+  "cortex": 0.9,
+  "white_matter": 0.75,
+  "striatum": 0.9,
+  "laminae": 0.95,
+  "cells": 0.6,
+  "vessels": 0.8,
+  "background": 0.9
+ },
+ "thresholds_by_domain": {
+  "bank": {
+   "whole_brain": null,
+   "hemisphere": null,
+   "brainstem": null,
+   "cerebellum": null,
+   "cortex": 0.15,
+   "white_matter": 0.45,
+   "striatum": null,
+   "laminae": 0.4,
+   "cells": 0.7,
+   "vessels": 0.65,
+   "background": 0.75
+  },
+  "synthetic": {
+   "whole_brain": 0.95,
+   "hemisphere": 0.9,
+   "brainstem": 0.9,
+   "cerebellum": 0.95,
+   "cortex": 0.9,
+   "white_matter": 0.75,
+   "striatum": 0.9,
+   "laminae": 0.95,
+   "cells": 0.6,
+   "vessels": 0.8,
+   "background": 0.9
+  }
+ }
+}

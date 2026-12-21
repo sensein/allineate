@@ -1,0 +1,48 @@
+// The tracing tests (trace, trace_plane, shapes, shape_edit, label_sources, regions_list), smoke and preview_path exercise
+// the shell through its controls, by id. Since #176 the page is the modes UI, which shows a control only in its mode, and stands for
+// several of them with its own (Annotate's tool rail and class palette set #trace-on, #trace-tool, #trace-cls). So these
+// tests set a control the way the modes UI does, whatever the mode shows: its value, then `input` and `change`; a button is
+// clicked in the page (once it exists and is enabled). The tracing tests open the page in Workbench, which keeps the
+// Neuroglancer layout they draw on. The modes UI's own controls (the rail,
+// the palette, the panels) are tested in ui_modes_test.
+export async function ctl(page, sel, value) {
+  await ready(page, sel);
+  return page.evaluate(([s, v]) => {
+    const e = document.querySelector(s);
+    if (!e) throw new Error(`no control ${s}`);
+    if (e.type === 'checkbox') e.checked = !!v; else e.value = String(v);
+    e.dispatchEvent(new Event('input', { bubbles: true }));
+    e.dispatchEvent(new Event('change', { bubbles: true }));
+  }, [sel, value]);
+}
+/** wait (as Playwright's own actions do) until an element matching `sel` (holding `text`) exists and is enabled */
+// The pointer also leaves the viewer first, as it does when a person reaches for a control (a test that compares screenshots
+// must not see Neuroglancer's hover highlight).
+async function ready(page, sel, text = '', timeout = 30000) {
+  await page.mouse.move(1, 1);
+  await page.waitForFunction(([s, t]) => [...document.querySelectorAll(s)].some((x) => (!t || x.textContent.includes(t)) && !x.disabled), [sel, text], { timeout });
+}
+/** click the first element matching `sel` (and holding `text`, if given) */
+export async function press(page, sel, text = '') {
+  await ready(page, sel, text);
+  return page.evaluate(([s, t]) => {
+    const e = [...document.querySelectorAll(s)].find((x) => (!t || x.textContent.includes(t)) && !x.disabled);
+    if (!e) throw new Error(`no button ${s} ${t}`);
+    e.click();
+  }, [sel, text]);
+}
+/** the page in Workbench: `http://host:port/` -> `http://host:port/?app=workbench` (a URL with a query or hash is kept) */
+export const inWorkbench = (url) => (/[?#]/.test(url) ? url : url + '?app=workbench');
+/**
+ * a window in which Workbench's viewer is as large as the old page's was at 1500 x 900: the viewer gets 60% of the width
+ * less 280 px (the control panel) and 66 px of borders and gaps; the top bar takes 44 px
+ */
+export const VIEW = { width: 2544, height: 944 };
+/** a key pressed in the element matching `sel` (keydown then keyup, as the page's handlers read them) */
+export async function key(page, sel, k) {
+  return page.evaluate(([s, kk]) => {
+    const e = document.querySelector(s);
+    if (!e) throw new Error(`no element ${s}`);
+    for (const type of ['keydown', 'keyup']) e.dispatchEvent(new KeyboardEvent(type, { key: kk, bubbles: true, cancelable: true }));
+  }, [sel, k]);
+}

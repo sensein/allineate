@@ -67,8 +67,11 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         id: py
         with: { python-version: "3.12" }   # the newest 3.12 patch release, as before (3.12.1 fails the hwseg.train CLI test: argparse)
+      # uv itself checked by SHA-256. No Actions cache (#104): setup-uv caches by default ("auto"), restoring and saving
+      # under a predictable key, and any job of a run on main can write cache entries, so a run that deploys could install
+      # whatever an earlier job left there. Every run downloads the locked packages afresh (docs/dev/PINS.md, "Python").
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with: { version: "0.13.12", require-checksums: true }   # uv itself checked by SHA-256
+        with: { version: "0.13.12", require-checksums: true, enable-cache: false }
       # exact versions and hashes from uv.lock, torch from the PyTorch CPU index as locked; --locked fails if uv.lock is stale.
       # The package itself is not built (its build backend is not in the lock): the tests import it from src/.
       - name: Install from uv.lock (CPU torch; the onnx group for the ONNX export parity test, #12)
@@ -265,7 +268,7 @@ jobs:
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site" }
         run: node demo/test/link_restore_test.mjs
-      - name: About panel (each section rendered from credits.json, licence files served, also with ?ui=modes; seconds)
+      - name: About panel (each section rendered from credits.json, licence files served, also from Workbench; seconds)
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site" }
         run: node demo/test/about_test.mjs
@@ -283,10 +286,22 @@ jobs:
         if: matrix.shard == 3
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/label_sources_test.mjs
-      - name: UI modes behind ?ui=modes (five modes, view and labels kept across switches, Compare groups, Review keys, mode in links; issue #19)
+      - name: UI modes, the page's layout (five modes, view and labels kept across switches, Compare groups, Review keys, mode in links; issues #19, #176)
         if: matrix.shard == 3
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/ui_modes_test.mjs
+      - name: Compute-backend badge next to Run (GPU, CPU, amber after a WebGPU fallback with its reason; issue #186)
+        if: matrix.shard == 3
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/ep_badge_test.mjs
+      - name: Explore browses DANDI 000108 (every sample with its stains and metadata; sidecars stubbed and fetched once; filters; open a sample with its channels; issue #150)
+        if: matrix.shard == 3
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/explore_test.mjs
+      - name: Compare explained (one line on what it is for, presets that fill both sides in one click, the empty state; issue #151)
+        if: matrix.shard == 3
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/compare_test.mjs
       - name: Viewer core (two tabs, mouse hover, layer changes while panning, virtual-volume routing and errors; issue #3)
         if: matrix.shard == 3
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
@@ -311,7 +326,7 @@ jobs:
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/fresh_link_test.mjs
-      - name: Python demos in Pyodide (YO + NN, coarse and fine zoom)
+      - name: Python demos in Pyodide (YO + NN, coarse and fine zoom; tissue on a stitched slab with no-data voxels)
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}", STAINS: "YO,NN", PS: "150,1.2" }
         run: node demo/test/py_demos_test.mjs

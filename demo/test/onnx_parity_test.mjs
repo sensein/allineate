@@ -249,7 +249,10 @@ for (const ep of EPS) {
           const dims = [params.zB2 - params.zA2, Y, X];
           const a = assemble(r, dims);
           const info = r.prep.info ?? {};
-          const row = { patch: p.name, run: name, precision: params.precision, model: params.model, tiles: r.nUsed, ep: info.ep, epReason: info.epReason };
+          // the provider the tiles ran on (r.info: the last tile) and any run-time WebGPU fallback: a parity result is for that provider
+          const ran = r.info ?? {};
+          const row = { patch: p.name, run: name, precision: params.precision, model: params.model, tiles: r.nUsed, ep: ran.ep ?? info.ep, epReason: info.epReason };
+          if (ran.epFallback || info.epFallback) row.epFallback = ran.epFallback ?? info.epFallback;
           row.loaded = info.precision;
           if (info.precisionNote) row.precisionNote = info.precisionNote;
           row.wall_ms = Math.round(wall);
@@ -327,7 +330,9 @@ for (const ep of EPS) {
   for (const row of res.runs) {
     const L = LIMITS[row.precision] ?? LIMITS.fp16;
     const tag = `${ep}->${row.ep} ${row.precision}${row.loaded !== row.precision ? '(' + row.loaded + ')' : ''} ${row.patch} ${row.run} ${row.model}`;
-    if (forced) check(`${tag}: ran on the forced provider`, row.ep === forced, row.epReason);
+    if (forced) check(`${tag}: ran on the forced provider`, row.ep === forced && !row.epFallback, row.epFallback ?? row.epReason);
+    // numerics labelled WebGPU must come from WebGPU: a run that fell back to WASM at run time does not count as WebGPU parity
+    check(`${tag}: no run-time WebGPU fallback`, !row.epFallback, row.epFallback ?? '');
     const worst = Object.entries(row.outputs).reduce((m, [, v]) => Math.max(m, v.max_abs), 0);
     const agree = Math.min(...Object.entries(row.outputs).filter(([k]) => k !== 'nuclei_dist').map(([, v]) => v.agree_05));
     check(`${tag}: outputs vs PyTorch`, worst <= L.maxAbs && agree >= L.agree, `max |d| ${worst}, 0.5 agreement ${agree}`);

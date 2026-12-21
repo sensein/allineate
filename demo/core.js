@@ -369,6 +369,7 @@ function pickOwner(cands, requesterId) {
 }
 
 // packages/core/src/host.ts
+var TRANSIENT_NOTE_MS = 1e4;
 var VolumeError = class extends Error {
   constructor(status, message) {
     super(message);
@@ -386,6 +387,7 @@ var VolumeHost = class {
   options;
   stats = /* @__PURE__ */ new Map();
   infos = new Lru(64);
+  lastTransientNote = -Infinity;
   stat(req) {
     const k = `${req.which}:${req.id}`;
     let s = this.stats.get(k);
@@ -450,6 +452,7 @@ var VolumeHost = class {
     st.requests++;
     let r;
     let expected = null;
+    let transient = false;
     try {
       await this.started();
       if (minRank !== void 0 && this.claimReply(req.which, req.id).rank < minRank)
@@ -470,13 +473,17 @@ var VolumeHost = class {
       }
       r = checkReply(r, req, expected);
     } catch (e) {
-      const status = e instanceof VolumeError ? e.status : 500;
+      transient = e?.transient === true;
+      const status = e instanceof VolumeError ? e.status : transient ? 503 : 500;
       r = errorReply(status, String(e?.message ?? e).slice(0, 2e3));
     }
     if (r.status >= 400) {
       st.errors++;
       st.lastError = new TextDecoder().decode(r.body);
-      if (r.status !== 421 && r.status !== 403) this.options.onError?.(`virtual volume request failed: ${st.lastError.slice(0, 300)}`);
+      const quiet = transient && Date.now() - this.lastTransientNote < TRANSIENT_NOTE_MS;
+      if (transient && !quiet) this.lastTransientNote = Date.now();
+      if (r.status !== 421 && r.status !== 403 && !quiet)
+        this.options.onError?.(`virtual volume request failed: ${st.lastError.slice(0, 300)}`);
     }
     return r;
   }
@@ -730,7 +737,12 @@ function createViewerCore(viewer) {
     if (text === before) return false;
     patch();
     quietMouse();
-    viewer.layerSpecification.restoreState(JSON.parse(text));
+    const release = viewer.layerSpecification.coordinateSpaceCombiner?.retain();
+    try {
+      viewer.layerSpecification.restoreState(JSON.parse(text));
+    } finally {
+      release?.();
+    }
     urls = null;
     patch();
     keepView(Object.keys(st.dimensions ?? {}), st.position, Array.isArray(st.displayDimensions) ? st.displayDimensions : null);
@@ -989,6 +1001,7 @@ function ngStateVirtual(ids, L0, view, seams = false, base) {
 var DATA = "https://dandiarchive.s3.amazonaws.com";
 var WEIGHTS = ["https://huggingface.co", "https://*.hf.co"];
 var ONTOLOGY = "https://www.ebi.ac.uk";
+var DANDI_API = "https://api.dandiarchive.org";
 var LOCKED = { "base-uri": ["'none'"], "form-action": ["'none'"], "object-src": ["'none'"] };
 var SHELL = {
   "default-src": ["'none'"],
@@ -996,7 +1009,7 @@ var SHELL = {
   "style-src": ["'self'", "'unsafe-inline'"],
   // the page's <style> block and style attributes
   "img-src": ["'self'", "data:"],
-  "connect-src": ["'self'", DATA, ONTOLOGY],
+  "connect-src": ["'self'", DATA, ONTOLOGY, DANDI_API],
   "frame-src": ["'self'"],
   "worker-src": ["'self'"],
   ...LOCKED

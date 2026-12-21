@@ -18,12 +18,15 @@ t('validator rejects bad entries', () => {
   assert.ok(bad((r) => { r.models.push(structuredClone(r.models[0])); }).some((e) => /duplicate id/.test(e)));
   assert.ok(bad((r) => { r.models.find((m) => m.files.length && m.files[0].path).files[0].path = ''; }).some((e) => /exactly one of path/.test(e)));
   assert.deepEqual(R.validate({ type: 'integer', enum: [1] }, 1.0), []);
-  assert.ok(bad((r) => { const m = r.models.find((x) => x.status === 'stable'); delete m.gate_report; }).some((e) => /stable models need/.test(e)));
+  assert.ok(bad((r) => { const m = r.models.find((x) => x.id === 'hier_regions'); m.status = 'stable'; delete m.gate_report; }).some((e) => /stable models need/.test(e)));
 });
-t('menu lists only stable models; experimental behind the toggle; retired never', () => {
+t('menu lists only stable models (none yet); experimental behind the toggle; retired never', () => {
   const base = R.menuEntries(reg), withExp = R.menuEntries(reg, { experimental: true });
   const byId = Object.fromEntries(reg.models.map((m) => [m.id, m]));
-  assert.ok(base.length > 0 && base.every((e) => byId[e.key].status === 'stable' && byId[e.key].role === 'menu'));
+  assert.deepEqual(base, []);                                   // no model is stable: the default menu is empty (the page adds "none")
+  assert.ok(['hier_regions', 'hier_vessels', 'hier_cells'].every((k) => withExp.some((e) => e.key === k)));
+  const promoted = structuredClone(reg); promoted.models.find((m) => m.id === 'hier_regions').status = 'stable';   // a stable model is listed by default
+  assert.deepEqual(R.menuEntries(promoted).map((e) => e.key), ['hier_regions']);
   assert.ok(withExp.every((e) => byId[e.key].status !== 'retired'));
   assert.deepEqual(withExp.filter((e) => e.status === 'stable').map((e) => e.key), base.map((e) => e.key));
   assert.ok(withExp.filter((e) => e.status === 'experimental').every((e) => /\[experimental\]/.test(e.label)));

@@ -22,6 +22,7 @@ jobs:
       - name: Live checks against the deployed site (scripts/e2e.sh --live)
         id: live
         run: bash scripts/e2e.sh --live "https://sensein.github.io/allineate/" --out "$RUNNER_TEMP/live"
+        env: { E2E_RETRY: "0" }   # a hung call on the deployed site is reported as it is, never retried (docs/dev/E2E.md)
         continue-on-error: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

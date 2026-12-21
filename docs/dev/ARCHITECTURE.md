@@ -34,7 +34,7 @@ WebGPU and Neuroglancer code is tested end to end with Playwright (`demo/test/*.
 | `ng-hook.js`: model runs (planning, tiling, scheduling, regeneration) | `runtime` (`demo/runtime.js`, `demo/runtime-worker.js`) | moved: the hook plans with `planJob` and runs every job through `SegRuntime` (issue #4) |
 | `ng-hook.js`: Python bridge, result layers, its small UI | `app` | pilot |
 | `shell.js`, `banner.js`, `index.html`, `py/` | `app`                     | pilot |
-| (new: UI modes, issue #19, behind `?ui=modes`) | `app/src/modes/*` -> `demo/modes.js` (+ `demo/modes.css`); Neuroglancer layout / chrome setters in `core/src/layout.ts` | new (generated); the shell loads it only behind the flag |
+| UI modes (issues #19, #176; the page's only layout) | `app/src/modes/*` -> `demo/modes.js` (+ `demo/modes.css`; Explore lists DANDI 000108 live from the DANDI API, else `demo/catalog.json`, built by `scripts/build_catalog.py`); Neuroglancer layout / chrome setters in `core/src/layout.ts` | new (generated); the shell always loads it |
 
 A moved module is written in TypeScript under `packages/*/src` and **built back to the same path** in `demo/` by
 `scripts/build.mjs` (esbuild, one ES module per entry, no minification). The generated file starts with a
@@ -83,9 +83,13 @@ Rules the core keeps:
   threw `Cannot read properties of undefined (reading 'generation')`. The core deactivates the mouse for the restore (it
   comes back on the next move) and gives any layer still missing one an initial hover state. A new `local://annotations`
   layer without a transform gets the viewer's own dimensions: removing one in its own space changed the global coordinate
-  space and Neuroglancer moved the position by half a voxel (to a voxel center). The rebuild also empties the global
-  coordinate space for a moment, and Neuroglancer then falls back to its default display dimensions (t, z, y on a zarr
-  strip); the core puts the view's own back once the space has them again.
+  space and Neuroglancer moved the position by half a voxel (to a voxel center). The rebuild removes the layers one by one,
+  so the global coordinate space follows the layers left and then empties. Neuroglancer then fell back to its default
+  display dimensions (t, z, y on a zarr strip), and when segmentation layers (x, y, z only) came after every layer with t,
+  the space lost t first and the position was re-centred once the layers came back (0.5 on every axis, e.g. after
+  regenerating the segmentations of a shared link). The core holds the space for the restore (it retains Neuroglancer's
+  coordinate-space combiner, as Neuroglancer does while a layer loads), so the space keeps its dimensions until the new
+  layers have loaded; for a viewer without that hold it puts the view's own back once the space has them again.
 - **Continuous mode** runs once the view (position, zoom, layout, the person's own layers) has not changed for 600 ms;
   writing the app's `hwseg ...` result layers (or the tracing module's `trace ...` layers) is not a change. The core
   offers `onViewSettled(cb, { delayMs: 600 })` for this, but it reads the state inside Neuroglancer's change
@@ -134,6 +138,13 @@ Rules the core keeps:
   `floor(z / 2^level)` at coarser levels. Every model run uses it: cell models through `zSlab` (`plan.ts`, floor since the
   pilot), regions, hierarchical regions and Python reads (`ng.read`) in the hook. The pilot rounded for hierarchical
   regions and Python reads, which picked the next plane in the upper half of each voxel.
+- **No data in Python reads**: `ng.read` (`pyRead` in the hook) asks `Zarr.crop` / `Slab.crop` for their optional `valid`
+  mask (1 where a strip holds a raw value other than 0; raw 0 is padding, a missing chunk, or outside every strip) and
+  sets the other voxels to NaN. `View.valid` mirrors it; the prelude's helpers skip NaN (normalized smoothing, Otsu over
+  valid voxels, counted in float64 because Pyodide's numpy is 32-bit) and `ng.segmentation` writes 0 there. Other
+  callers of `crop` get the same values as before. Migration: Python code written before this (also in older links) that
+  calls `v.data.std()`, `np.median` / `np.percentile` on `v.data` or scipy filters should use `v.data[v.valid]` or
+  `v.filled()`; with NaN those give NaN, and NaN thresholds give empty masks.
 
 Not done yet: the layer manager still rebuilds the whole layer list on each change (Neuroglancer then reloads every layer,
 including the image); adding and removing single managed layers needs Neuroglancer's `makeLayer`, which the build does not
@@ -206,8 +217,11 @@ How the hook uses it:
   buffers of at most 1 GiB (`TILE_BUFFER_BYTES`; the engines allocate CPU arrays of about that size per tile): sized for an
   L40S's 4 GiB bindings, a 9-plane slab ran out of memory in the pilot ("Array buffer allocation failed"). The worker runs
   one GPU request (tile, exposure window) at a time.
-- **Tile cache**: 512 MiB, keyed by the run parameters without the box plus the tile geometry; resume after a cancel, and
-  pans with lattice tiles. Python results are not cached (user code need not be deterministic).
+- **Tile cache**: 512 MiB, keyed by the run parameters without the box, the backend, the registry's weights (the sha256 of
+  every file the model and its components list), what the tile ran on (`TileVariant`: the weights loaded, the execution
+  provider and the precision, after any WebGPU -> WASM or fp16 -> fp32 fallback; #111) and the tile geometry; resume after
+  a cancel, and pans with lattice tiles. A tile is kept under what it actually ran on, and after a run-time fallback the
+  rest of the job is looked up under it. Python results are not cached (user code need not be deterministic).
 - `window.__hwNg.runtime` is the runtime (scheduler history, stats); `window.__hwNg.last` adds the run's tiles, coverage of
   the field of view (64-voxel blocks), timing and where it ran.
 
