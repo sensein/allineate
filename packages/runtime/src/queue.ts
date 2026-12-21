@@ -15,9 +15,13 @@ export class PriorityQueue<T> {
     return this.heap.length;
   }
 
-  push(item: T, priority: number): void {
+  /**
+   * Add an item. `seq` orders equal priorities (default: after everything pushed so far); an item pushed back with the `seq`
+   * it first had keeps its place among them. A caller that passes `seq` passes it for every item.
+   */
+  push(item: T, priority: number, seq: number = this.seq++): void {
     if (Number.isNaN(priority)) throw new RangeError('priority is NaN');
-    this.heap.push({ item, priority, seq: this.seq++ });
+    this.heap.push({ item, priority, seq });
     this.up(this.heap.length - 1);
   }
 
