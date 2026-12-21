@@ -1259,6 +1259,17 @@ function outputBytes(o) {
 
 // packages/runtime/src/runner.ts
 var DEFAULT_LIMITS = { maxResultBytes: 768 * 2 ** 20, maxTiles: 400 };
+var epOf = (info) => {
+  const i = info;
+  if (!i || typeof i.ep !== "string") return {};
+  return {
+    ep: {
+      ep: i.ep,
+      ...typeof i.epReason === "string" ? { epReason: i.epReason } : {},
+      ...typeof i.epFallback === "string" ? { epFallback: i.epFallback } : {}
+    }
+  };
+};
 function tilesFor(job, prep, center) {
   if (prep.core === null) return [{ index: 0, row: 0, col: 0, core: job.box, read: job.box, priority: 0 }];
   return planTiles(job.box, { core: prep.core, halo: prep.halo, bounds: prep.bounds, align: prep.align, ...center ? { center } : {} });
@@ -1302,6 +1313,7 @@ async function runJob(job, backend, o = {}) {
   onProgress?.({ key: job.key, phase: "prepare", done: 0, total: 0, cached: 0, seconds: 0 });
   const ctx = { ...signal ? { signal } : {}, ...o.say ? { say: o.say } : {} };
   const prep = await raceCancel(backend.prepare(job, ctx), signal);
+  onProgress?.({ key: job.key, phase: "prepared", done: 0, total: 0, cached: 0, seconds: seconds(), ...epOf(prep.info) });
   const cache = prep.caps.cacheable === false ? null : o.cache ?? null;
   const tiles = tilesFor(job, prep, o.center);
   const planes = job.z.zB2 - job.z.zA2;
@@ -1351,7 +1363,16 @@ async function runJob(job, backend, o = {}) {
     if (out.extra && prep.core === null) extra = out.extra;
     if (out.info) info = out.info;
     idBase += out.n;
-    onProgress?.({ key: job.key, phase: "tile", done: i + 1, total: use.length, cached, tile: t, seconds: seconds() });
+    onProgress?.({
+      key: job.key,
+      phase: "tile",
+      done: i + 1,
+      total: use.length,
+      cached,
+      tile: t,
+      seconds: seconds(),
+      ...epOf(info ?? prep.info)
+    });
   }
   onProgress?.({ key: job.key, phase: "done", done: use.length, total: use.length, cached, seconds: seconds() });
   return {
