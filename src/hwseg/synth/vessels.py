@@ -52,6 +52,11 @@ RULE_MIN_UM3 = 300.0
 SHAPE_XY = 128
 GEN_SIDE = 96                         # synthspline cube side (voxels); finer grids are interpolated (partial volume)
 SEEDS = {"train": 29_000_000, "val": 30_000_000, "test": 31_000_000, "heldout": 32_000_000}
+# Seeds whose synthspline volume did not finish within an hour on one GPU (declared before any model was scored on
+# the test and held-out sets; validation had only a 4-volume smoke check): dropped, and each set extends to the next
+# seeds so it keeps its size
+DROPPED_SEEDS = frozenset({30_000_015, 31_000_045, 31_000_051, 32_000_002, 32_000_015, 32_000_020, 32_000_030,
+                           32_000_034})
 GEN_DEVICE = "cuda"                    # synthspline draws from torch's global RNG, whose streams differ by device: every
 #                                       set is generated on a GPU (CPU only as a fallback, recorded in the volume's meta)
 
@@ -293,8 +298,8 @@ def make_bank(cache, which="train", start=0, n=100, workers=8, log=print):
     """Pre-generate synthetic LEC volumes (seeds ``SEEDS[which] + start ...``) into ``cache`` (restart-safe)."""
     from concurrent.futures import ProcessPoolExecutor
     dom = "heldout" if which == "heldout" else "lec"
-    seeds = [SEEDS[which] + k for k in range(start, start + n)
-             if not os.path.exists(os.path.join(cache, dom, f"{SEEDS[which] + k}.npz"))]
+    seeds = [SEEDS[which] + k for k in range(start, start + n) if SEEDS[which] + k not in DROPPED_SEEDS
+             and not os.path.exists(os.path.join(cache, dom, f"{SEEDS[which] + k}.npz"))]
     t0 = time.time()
     import multiprocessing as mp
     with ProcessPoolExecutor(workers, mp_context=mp.get_context("spawn")) as ex:
@@ -357,6 +362,14 @@ class VesSynth:
         p = p[:shp[0], :shp[1], :shp[2]]
         out = zoom(p, [a / b for a, b in zip(v.shape, p.shape)], order=1)
         return np.where(valid, out[:v.shape[0], :v.shape[1], :v.shape[2]], 0).astype(np.float32)
+
+
+class Rule:
+    """``vessel_rule`` as a model (probability 0 / 1): the program baseline beside the networks."""
+    n_params = 0
+
+    def predict(self, v, sp, valid=None):
+        return vessel_rule(v, sp, valid).astype(np.float32)
 
 
 # --------------------------------------------------------------------------------------------- real views
@@ -422,7 +435,7 @@ def measure(out_dir, max_views=0, model=None, synth_n=30, cache=None, log=print)
     for dom in VESSEL_DOMAINS:
         st, tr = [], []
         for k in range(synth_n):
-            s = cached_volume(SEEDS["heldout" if dom == "heldout" else "val"] + k, dom, cache)
+            s = cached_volume(set_seeds("heldout" if dom == "heldout" else "val", synth_n)[k], dom, cache)
             st.append(skeleton_stats(vessel_rule(s["image"], s["sp"]), s["sp"]))
             tr.append(skeleton_stats(s["truth"], s["sp"]))
         rep["synthetic"][dom] = dict(rule=_summ(st), truth=_summ(tr))
@@ -436,6 +449,16 @@ def measure(out_dir, max_views=0, model=None, synth_n=30, cache=None, log=print)
 # --------------------------------------------------------------------------------------------- evaluation
 
 
+def set_seeds(which, n):
+    """The ``n`` seeds of a synthetic vessel set: ``SEEDS[which]`` onwards, without ``DROPPED_SEEDS``."""
+    out, k = [], 0
+    while len(out) < n:
+        if SEEDS[which] + k not in DROPPED_SEEDS:
+            out.append(SEEDS[which] + k)
+        k += 1
+    return out
+
+
 def synth_eval(models, which="test", n=60, thresholds=(0.3, 0.5), cache=None, only_cached=False, log=print):
     """Accuracy on synthetic LEC volumes with known truth: ``val`` / ``test`` (the ``lec`` ranges) or ``heldout``.
     ``models``: {name: model} (one model: a bare model). Returns {name: {threshold: summary}}."""
@@ -444,10 +467,10 @@ def synth_eval(models, which="test", n=60, thresholds=(0.3, 0.5), cache=None, on
     dom = "heldout" if which == "heldout" else "lec"
     ms = {(m, t): [] for m in models for t in thresholds}
     t0 = time.time()
-    for k in range(n):
-        if only_cached and not os.path.exists(os.path.join(cache, dom, f"{SEEDS[which] + k}.npz")):
+    for k, seed in enumerate(set_seeds(which, n)):
+        if only_cached and not os.path.exists(os.path.join(cache, dom, f"{seed}.npz")):
             continue
-        s = cached_volume(SEEDS[which] + k, dom, cache)
+        s = cached_volume(seed, dom, cache)
         for name, model in models.items():
             p = model.predict(s["image"], s["sp"])
             for t in thresholds:
@@ -599,8 +622,7 @@ def export_onnx(model, path, shape=(32, 192, 128)):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m hwseg.synth.vessels", description=__doc__.split("\n\n")[0])
-    ap.add_argument("step", choices=["measure", "synth-eval", "real-eval", "bank", "finetune",
-                                         "export"])
+    ap.add_argument("step", choices=["measure", "synth-eval", "real-eval", "bank", "finetune", "export"])
     ap.add_argument("--out", required=True)
     ap.add_argument("--weights")
     ap.add_argument("--json")
@@ -608,7 +630,7 @@ def main(argv=None):
     ap.add_argument("--n", type=int, default=60)
     ap.add_argument("--max-views", type=int, default=0)
     ap.add_argument("--name", default="model")
-    ap.add_argument("--model", action="append", default=[], help="NAME=WEIGHTS,JSON (several: one pass over the volumes)")
+    ap.add_argument("--model", action="append", default=[], help="NAME=WEIGHTS,JSON or NAME=rule (several)")
     ap.add_argument("--cache", default="", help="npz cache of synthetic volumes")
     ap.add_argument("--start", type=int, default=0)
     ap.add_argument("--workers", type=int, default=8)
@@ -633,24 +655,27 @@ def main(argv=None):
         print(json.dumps(rep))
     elif a.step == "measure":
         measure(a.out, a.max_views, model, cache=a.cache or None)
-    elif a.step == "synth-eval":
+    else:
         specs = [m.split("=", 1) for m in a.model] or [(a.name, f"{a.weights},{a.json}")]
         for name, paths in specs:
-            path = os.path.join(a.out, f"synth-{a.set}-{name}.json")
+            path = os.path.join(a.out, f"synth-{a.set}-{name}.json" if a.step == "synth-eval" else f"real-{name}.json")
             if os.path.exists(path):                    # restart-safe
                 continue
-            w, j = paths.split(",")
-            mdl = VesSynth(w, j, dev)
-            rep = synth_eval(mdl, a.set, a.n, cache=a.cache or None)
+            if paths == "rule":
+                w, mdl = "rule", Rule()
+            else:
+                w, j = paths.split(",")
+                mdl = VesSynth(w, j, dev)
+            if a.step == "synth-eval":
+                rep = synth_eval(mdl, a.set, a.n, cache=a.cache or None)
+            else:
+                rep = real_eval(mdl, max_views=a.max_views)
             with open(path + ".tmp", "w") as f:
                 json.dump(dict(rep, n_params=mdl.n_params, weights=os.path.basename(w)), f, indent=1)
             os.replace(path + ".tmp", path)
             del mdl
-            torch.cuda.empty_cache()
-    else:
-        rep = real_eval(model, max_views=a.max_views)
-        with open(os.path.join(a.out, f"real-{a.name}.json"), "w") as f:
-            json.dump(dict(rep, n_params=model.n_params, weights=os.path.basename(a.weights)), f, indent=1)
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
 
 
 if __name__ == "__main__":

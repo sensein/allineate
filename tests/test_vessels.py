@@ -56,3 +56,11 @@ def test_vessel_domains_heldout_beyond():
     a, b = VS.VESSEL_DOMAINS["lec"], VS.VESSEL_DOMAINS["heldout"]
     assert b.radius[0] >= a.radius[1] and b.tortuosity[0] >= a.tortuosity[1] and b.wall_um[0] >= a.wall_um[1]
     assert len({VS.SEEDS[k] for k in VS.SEEDS}) == len(VS.SEEDS)
+
+
+def test_set_seeds_skip_dropped_and_keep_size():
+    for which, n in (("val", 30), ("test", 60), ("heldout", 60)):
+        seeds = VS.set_seeds(which, n)
+        assert len(seeds) == n == len(set(seeds))
+        assert not set(seeds) & VS.DROPPED_SEEDS
+        assert seeds[0] >= VS.SEEDS[which]
