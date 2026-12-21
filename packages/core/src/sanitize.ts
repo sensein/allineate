@@ -157,10 +157,27 @@ const SOURCES_OF: Record<string, readonly string[]> = {
 /** The annotation-line shader the app writes (outline and boundary layers in ng-hook.js and trace-ui.js). */
 export const LINE_SHADER =
   'void main() { setColor(defaultColor()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0); }';
+/**
+ * The shader of the tracing module's outline layer (demo/trace-ui.js, "trace outlines"): an outline only on its own plane (#145,
+ * #146), in its color and unless hidden (the regions list, #149). A copy: packages/core/test/sanitize.test.ts checks that it is
+ * the one trace-ui.js writes.
+ */
+export const TRACE_OUTLINE_SHADER = `void main() {
+  if (prop_trace_hidden() > 0.5) discard;
+  setColor(prop_trace_color()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0);
+  int a = int(prop_trace_axis());
+  if (!PROJECTION_VIEW && a >= 0 && prop_trace_half() > 0.0) {
+    vec3 n = vec3(uModelViewProjection[0][2], uModelViewProjection[1][2], uModelViewProjection[2][2]);
+    float na = dot(n, uSubspaceMatrix[a]);
+    if (na * na < 0.98 * dot(n, n)) discard;
+    float d = uModelClipBounds[a] - prop_trace_plane();
+    if (d < -prop_trace_half() || d >= prop_trace_half()) discard;
+  }
+}`;
 const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
 /** Whether `shader` is one of the app's own shaders for this layer type (whitespace aside). */
 export function isPresetShader(type: string, shader: string): boolean {
-  const presets = type === 'image' ? [NG_SHADER] : type === 'annotation' ? [LINE_SHADER] : [];
+  const presets = type === 'image' ? [NG_SHADER] : type === 'annotation' ? [LINE_SHADER, TRACE_OUTLINE_SHADER] : [];
   return presets.some((p) => squash(p) === squash(shader));
 }
 

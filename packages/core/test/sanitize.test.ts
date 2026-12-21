@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   LINE_SHADER,
+  TRACE_OUTLINE_SHADER,
   NG_SHADER,
   RENDER_LIMITS,
   RUN_LIMITS,
@@ -415,10 +416,20 @@ describe('sanitizeState: malformed or out-of-range run parameters', () => {
 });
 
 describe('sanitizeState: shaders', () => {
+  it("the tracing module's outline shader is the app's own: a link with traced outlines loads them without asking (#69, #145, #149)", () => {
+    const ui = fs.readFileSync(new URL('../../../demo/trace-ui.js', import.meta.url), 'utf8');
+    const written = /const LINE_SHADER = `([^`]*)`;/.exec(ui)?.[1];
+    expect(written).toBe(TRACE_OUTLINE_SHADER);
+    const r = sanitizeState(state(image(), ann(3, { name: 'trace outlines', shader: written })), ctx);
+    expect(r.ask).toEqual([]);
+    expect(r.state.layers![1]!.shader).toBe(written);
+  });
   const custom = 'void main() { emitRGB(vec3(1.0, 0.0, 0.0)); }';
   it('the presets load with numeric controls only', () => {
     expect(isPresetShader('image', NG_SHADER.replace(/\n/g, '\n   '))).toBe(true);
     expect(isPresetShader('annotation', LINE_SHADER)).toBe(true);
+    expect(isPresetShader('annotation', TRACE_OUTLINE_SHADER)).toBe(true);
+    expect(isPresetShader('image', TRACE_OUTLINE_SHADER)).toBe(false);
     expect(isPresetShader('image', LINE_SHADER)).toBe(false);
     const r = sanitizeState(state(image(slabUrl, { shaderControls: { lo: 4, hi: 'x', gamma: { range: [0, 1] }, 'bad key': 1 } })), ctx);
     expect(r.ask).toEqual([]);

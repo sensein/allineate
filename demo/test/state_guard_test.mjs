@@ -13,18 +13,19 @@
 //  - a clean state opened directly, then a new hash set (H): the tampered state is checked before it loads, its volumes are
 //    pointed at this page's token (#73) as a link's are at start, a state stored at a URL is not fetched, and a merged state
 //    changes only what it names.
-//  - run parameters of the job runtime and of exported networks (R, issue #133): on a second origin whose registry has #58's two
-//    ONNX entries (packages/core/test/fixtures/registry-onnx.json), a link with a legacy and a tiled vessels layer (#51's tile) and
-//    an ONNX layer (#58's model, precision and tile) loads them; malformed variants are refused; the page accepts the legacy and
-//    tiled volumes against the real pyramid, the ONNX layer waits for consent to download its weights (the prompt names the model
-//    and the size; dismissed: nothing is fetched from the weights location), and a layer added later with a bad tile gets 422. On
-//    the site's own registry (no ONNX entries) the ONNX layer is refused with the reason (R2).
+//  - run parameters of the job runtime and of exported networks (R, issue #133): on the site, whose registry has #58's exported
+//    networks, a link with a legacy and a tiled vessels layer (#51's tile) and an ONNX layer (#58's model, precision and tile) loads
+//    them; malformed variants are refused; the page accepts the legacy and tiled volumes against the real pyramid, the ONNX layer
+//    waits for consent to download its weights (the prompt names the model, the size and the file's URL from the registry;
+//    dismissed: nothing is fetched from there), and a layer added later with a bad tile gets 422. On a registry without exported
+//    networks the ONNX layer is refused with the reason (R2).
 // All of it under the site's Content Security Policy (#71), which no consent widens: a layer on another site that the person
 // allows is kept in the view, and the browser then refuses to connect to it. So "the other site is asked" is read from that
 // refusal (the page tried) as well as from the other server's request count (which stays 0 under the policy); every other
 // violation fails the test. Links are built without page tokens, as links made before #73 are; layers added later use the
 // page's token, which the service worker requires.
-// Env: SITE=<assembled tree>, SHOT_DIR, PORT (PORT + 1 serves the site with the ONNX registry entries, PORT + 200 is the other site).
+// Env: SITE=<assembled tree>, SHOT_DIR, PORT (PORT + 1 serves the site with a registry without exported networks, PORT + 200 is the
+// other site).
 import { chromium } from 'playwright';
 import http from 'http';
 import fs from 'fs';
@@ -43,25 +44,13 @@ const serve = (patch = {}) => (q, r) => {
   r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f));
 };
 const srv = http.createServer(serve()).listen(PORT, '127.0.0.1');
-// the same site on PORT + 1 with #58's two exported networks in its registry (the combined tree's registry has them; this branch's
-// schema is widened for their onnx block and weights precision, and their files get a path, which this branch's registry rules need:
-// models/weights/<name>, the site-relative path of where the runtime fetches a named file by default, so the prompt's URL and the
-// request watch below are the runtime's)
-const ONNX_PORT = PORT + 1, ONNX_URL = `http://127.0.0.1:${ONNX_PORT}/`, weightHits = [];
-const onnxRegistry = (() => {
-  const reg = JSON.parse(fs.readFileSync(path.join(ROOT, 'models/registry.json'), 'utf8'));
-  const schema = JSON.parse(fs.readFileSync(path.join(ROOT, 'models/registry.schema.json'), 'utf8'));
-  const add = JSON.parse(fs.readFileSync(new URL('../../packages/core/test/fixtures/registry-onnx.json', import.meta.url), 'utf8')).models;
-  const m = schema.$defs.model;
-  m.properties.backend.enum.push('onnx'); m.properties.onnx = { type: 'object' };
-  Object.assign(m.properties.files.items.properties, { name: { type: 'string' }, precision: { type: 'string' } });
-  for (const e of add) reg.models.push({ ...e, role: 'component', files: e.files.map((f) => ({ ...f, path: `models/weights/${f.name}` })),
-    input: { ...e.input, normalization: 'acquisition' }, outputs: { type: 'semantic', classes: ['x'] }, licence: 'test', training_data: 'test',
-    status_reason: 'e2e test entry (#133)', limits: ['e2e test entry'] });
-  return { '/models/registry.json': JSON.stringify(reg), '/models/registry.schema.json': JSON.stringify(schema) };
-})();
-const srvOnnx = http.createServer((q, r) => { if (/\/models\/weights\//.test(q.url)) weightHits.push(q.url); return serve(onnxRegistry)(q, r); })
-  .listen(ONNX_PORT, '127.0.0.1');
+// The site's registry has #58's exported networks (backend onnx, weights at fixed URLs); R runs on it. The same site on PORT + 1
+// serves a registry without them, for R2.
+const SITE_REG = JSON.parse(fs.readFileSync(path.join(ROOT, 'models/registry.json'), 'utf8'));
+const UNET = SITE_REG.models.find((m) => m.id === 'unet3d_tissue' && m.backend === 'onnx');
+const NO_ONNX_PORT = PORT + 1, NO_ONNX_URL = `http://127.0.0.1:${NO_ONNX_PORT}/`;
+const noOnnxRegistry = { '/models/registry.json': JSON.stringify({ ...SITE_REG, models: SITE_REG.models.filter((m) => m.backend !== 'onnx') }) };
+const srvNoOnnx = http.createServer(serve(noOnnxRegistry)).listen(NO_ONNX_PORT, '127.0.0.1');
 // "another site": a second server (localhost, another port) that counts the requests it gets and has no data
 const otherHits = [];
 const others = ['127.0.0.1', '::1'].map((host) => {
@@ -118,10 +107,10 @@ const probe = (f, name, ms = 4000) => f.evaluate(async ([name, ms]) => {
   const u = String((l.source && l.source.url) || l.source).replace(/^precomputed:\/\//, '');
   const ac = new AbortController(), timer = setTimeout(() => ac.abort(), ms);
   try {
-    const ir = await fetch(u + '/info', { signal: ac.signal }); if (!ir.ok) return { stage: 'info', status: ir.status, text: (await ir.text()).slice(0, 300) };
+    const ir = await fetch(u + '/info', { signal: ac.signal }); if (!ir.ok) return { stage: 'info', status: ir.status, text: (await ir.text()).slice(0, 600) };   // a reason with a weights URL runs past 300 characters
     const s = (await ir.json()).scales[0], cs = s.chunk_sizes[0], vo = s.voxel_offset;
     const c = await fetch(`${u}/${s.key}/${[0, 1, 2].map((i) => `${vo[i]}-${vo[i] + Math.min(cs[i], s.size[i])}`).join('_')}`, { signal: ac.signal });
-    return { stage: 'chunk', status: c.status, text: c.ok ? '' : (await c.text()).slice(0, 300) };
+    return { stage: 'chunk', status: c.status, text: c.ok ? '' : (await c.text()).slice(0, 600) };
   } catch (e) { return { status: 'pending', text: String(e.message || e) }; } finally { clearTimeout(timer); }
 }, [name, ms]);
 const until = async (fn, ms, every = 500) => { const t0 = Date.now(); let v; while (!(v = await fn()) && Date.now() - t0 < ms) await sleep(every); return v; };
@@ -175,7 +164,9 @@ check('A: one outline is painted and its link carries it and the painted layer',
   painted.ok && !!a0 && traceShared.ng.layers.some((l) => l.name === 'trace: regions'), painted.status);
 if (!a0) process.exit(1);
 const okeys = Object.keys(ol.source.transform.outputDimensions), oix = okeys.indexOf('x'), oiy = okeys.indexOf('y');
-ol.annotations = Array.from({ length: 24 }, (_, k) => ({ ...a0, id: `trace-guard${k}`,
+// each copy with its own shape id (sid in the description): shapes are kept by id (#145), and a link's outline whose id is
+// already drawn is skipped
+ol.annotations = Array.from({ length: 24 }, (_, k) => ({ ...a0, id: `trace-guard${k}`, description: JSON.stringify({ ...JSON.parse(a0.description), sid: `guard${k}` }),
   points: a0.points.map((p) => p.map((v, q) => v + (q === oix ? ((k % 6) - 2.5) * 130 : q === oiy ? (Math.floor(k / 6) - 1.5) * 130 : 0))) }));
 const refP = { kind: 'nd_cellpose', model: 'nd_cellpose', level: lv, box: hreg(0).box, zA: zl, zB: zl + 1, zA2: zl, zB2: zl + 1,
   diamUm: 10, norm: null, rec: null, src };
@@ -296,8 +287,9 @@ for (const [tag, yes] of [['B', false], ['C', true]]) {
       await probe(f, 'trace: regions', 2000); const s = await f.evaluate(() => window.__hwNg.trace.status); return /redrew \d+ strokes/.test(s) ? s : null;
     }, 300000, 3000);
     const n = done ? +done.match(/redrew (\d+) strokes/)[1] : null;
+    const why = done ? [] : (await events(f)).filter((m) => /^trace: /.test(m)).slice(-3);   // what the tracing module said instead
     check('E: after "yes" the 24 outlines are redrawn', !!asked && asked.yes && n === 24,
-      `${done || 'no redraw'} (${((Date.now() - t0) / 1000).toFixed(0)} s)`);
+      `${done || 'no redraw'} (${((Date.now() - t0) / 1000).toFixed(0)} s)${why.length ? ' | ' + why.join(' | ') : ''}`);
     const other = t.dialogs.filter((d) => !/traced outlines/.test(d.msg));
     check('E: no other prompts, no page errors', other.length === 0 && t.errs.length === 0,
       [...other.map((d) => d.msg.slice(0, 120)), ...t.errs].join(' | ').slice(0, 600));
@@ -395,7 +387,7 @@ for (const [tag, yes] of [['B', false], ['C', true]]) {
   const infoOf = (f, name) => f.evaluate(async (n) => { const l = (window.__hwNg.viewState().layers || []).find((x) => x.name === n);
     if (!l) return { status: 'no layer' };
     const r = await fetch(String((l.source && l.source.url) || l.source).replace(/^precomputed:\/\//, '') + '/info'); return { status: r.status, text: r.ok ? '' : (await r.text()).slice(0, 300) }; }, name);
-  const t = await fresh('R', shellLink(ui, ng, ONNX_URL), () => false);
+  const t = await fresh('R', shellLink(ui, ng), () => false);
   let f = null;
   try { f = await hookOf(t); } catch (e) { check('R: the hook starts', false, e.message); }
   if (f) {
@@ -416,15 +408,18 @@ for (const [tag, yes] of [['B', false], ['C', true]]) {
     const asked = await until(() => t.dialogs.find((d) => /exported network unet3d_tissue/.test(d.msg)), 20000);
     const p = await pending(f);
     await sleep(3000);
-    // the size and the file's URL as the runtime works them out (models/weights/ on this site), and the fp32 size it takes instead without fp16
-    const said = /fp16 weights of the exported network unet3d_tissue \(11\.3 MB, from http:\/\/127\.0\.0\.1:\d+\/[^ ]*models\/weights\/unet3d\.fp16\.onnx; 22\.3 MB of fp32 weights instead on a device without fp16 support\)/;
+    // the size and the file's URL as the runtime works them out (the registry entry's URL), and the fp32 size it takes instead without fp16
+    const f16 = UNET.files.find((x) => x.precision === 'fp16'), f32 = UNET.files.find((x) => x.precision === 'fp32'), mb = (b) => `${(b / 1e6).toFixed(1)} MB`;
+    const f16Url = f16.url || new URL(f16.path || `models/weights/${f16.name}`, SITE_URL).href;
+    const saidText = `fp16 weights of the exported network unet3d_tissue (${mb(f16.bytes)}, from ${f16Url}; ${mb(f32.bytes)} of fp32 weights instead on a device without fp16 support)`;
+    const said = { test: (x) => typeof x === 'string' && x.includes(saidText) };
     check('R: the ONNX layer waits for consent to download its weights (403 with the reason; the prompt names the model, precision, size and URL)',
       onnx.status === 403 && /downloads the fp16 weights/.test(onnx.text) && said.test(onnx.text)
       && !!asked && !asked.yes && said.test(asked.msg)
       && p.some((x) => x.kind === 'onnx' && x.why === 'weights'),
       `chunk ${JSON.stringify(onnx)} | pending ${JSON.stringify(p)} | asked ${asked ? asked.msg.slice(0, 300) : 'no'}`);
-    check('R: dismissed, nothing is fetched from the weights location', weightHits.length === 0 && !t.requests.some((u) => /\/models\/weights\//.test(u)),
-      weightHits.slice(0, 3).join(', '));
+    const fetched = t.requests.filter((u) => UNET.files.some((x) => x.url === u) || /huggingface\.co|hf\.co\/|\/models\/weights\//.test(u));
+    check('R: dismissed, nothing is fetched from the weights location', fetched.length === 0, fetched.slice(0, 3).join(', '));
     const tokR = await tokenOf(f);
     await f.evaluate((spec) => window.__hwNg.core.addLayer(spec), { ...seg('added bad tile', at({ ...fx('tiled'), tile: { core: 337, halo: 16, align: 'lattice' } }, 3), tokR), visible: false });
     await sleep(1000);
@@ -433,8 +428,8 @@ for (const [tag, yes] of [['B', false], ['C', true]]) {
     await t.page.screenshot({ path: `${OUT}/state_guard_R.png` });
   }
   await t.ctx.close();
-  // R2: the same link on the site's own registry (no exported networks): the ONNX layer is refused with the reason, the others load
-  const t2 = await fresh('R2', shellLink(ui, ng), () => false);
+  // R2: the same link on a registry without exported networks: the ONNX layer is refused with the reason, the others load
+  const t2 = await fresh('R2', shellLink(ui, ng, NO_ONNX_URL), () => false);
   let f2 = null;
   try { f2 = await hookOf(t2); } catch (e) { check('R2: the hook starts', false, e.message); }
   if (f2) {
@@ -451,6 +446,6 @@ for (const [tag, yes] of [['B', false], ['C', true]]) {
 // hook cleaned it): the policy kept them from sending anything; B, C and H were checked above. Nothing else may be refused.
 const otherV = csp.violations.filter((v) => !OUTSIDE.test(v));
 check('no Content Security Policy violations besides those of the tampered link\'s hosts', otherV.length === 0, otherV.slice(0, 4).join(' ; '));
-await browser.close(); srv.close(); srvOnnx.close(); for (const s of others) s.close();
+await browser.close(); srv.close(); srvNoOnnx.close(); for (const s of others) s.close();
 console.log(fails ? `${fails} check(s) failed` : 'all checks passed');
 process.exit(fails ? 1 : 0);

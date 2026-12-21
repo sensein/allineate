@@ -1422,9 +1422,21 @@ var SOURCES_OF = {
   annotation: ["local", "host"]
 };
 var LINE_SHADER = "void main() { setColor(defaultColor()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0); }";
+var TRACE_OUTLINE_SHADER = `void main() {
+  if (prop_trace_hidden() > 0.5) discard;
+  setColor(prop_trace_color()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0);
+  int a = int(prop_trace_axis());
+  if (!PROJECTION_VIEW && a >= 0 && prop_trace_half() > 0.0) {
+    vec3 n = vec3(uModelViewProjection[0][2], uModelViewProjection[1][2], uModelViewProjection[2][2]);
+    float na = dot(n, uSubspaceMatrix[a]);
+    if (na * na < 0.98 * dot(n, n)) discard;
+    float d = uModelClipBounds[a] - prop_trace_plane();
+    if (d < -prop_trace_half() || d >= prop_trace_half()) discard;
+  }
+}`;
 var squash = (s) => s.replace(/\s+/g, " ").trim();
 function isPresetShader(type, shader) {
-  const presets = type === "image" ? [NG_SHADER] : type === "annotation" ? [LINE_SHADER] : [];
+  const presets = type === "image" ? [NG_SHADER] : type === "annotation" ? [LINE_SHADER, TRACE_OUTLINE_SHADER] : [];
   return presets.some((p) => squash(p) === squash(shader));
 }
 var isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
@@ -2015,6 +2027,7 @@ export {
   SegmentationStore,
   TILE_ALIGNS,
   TILE_RULES,
+  TRACE_OUTLINE_SHADER,
   TRACE_TASK_NAMES,
   UUID,
   VOLUME_KINDS,
