@@ -403,7 +403,17 @@ export class LocalBackends {
         if (!M) throw new Error(`unknown reference model ${job.kind}`);
         ndJobStart(job.kind);
         const t = tilingFor(job, { backend: id, levels: vol.levels, M, viewIndependent: false, fresh: !!job.fresh });
-        return { key: job.key, core: t.core, halo: t.halo, align: t.align, bounds: t.bounds, caps: caps(id, false, false) };
+        // the provider is known once the model's session exists (an earlier job); each tile reports the one it ran on
+        const { ep } = ndInfo(job.kind);
+        return {
+          key: job.key,
+          core: t.core,
+          halo: t.halo,
+          align: t.align,
+          bounds: t.bounds,
+          caps: caps(id, false, false),
+          ...(ep ? { variant: { ep } } : {}),
+        };
       },
       runTile: async (prep, job, tile, ctx = {}): Promise<TileOutput> => {
         const vol = await this.volumes.open(job.src);
@@ -428,7 +438,8 @@ export class LocalBackends {
         const full = ves ? r.cls! : r.lab!;
         const objs = ves ? [] : keepObjects((r.objs ?? []) as unknown as Detection[], tile, job);
         const info = ndInfo(job.kind) as unknown as Record<string, unknown>;
-        return { lab: cropToCore(u32(full), tile.read, tile.core, Z), z0: zA2, z1: zB2, n: ves ? 0 : (r.n ?? 0), objs, info };
+        const variant = typeof info.ep === 'string' ? { variant: { ep: info.ep } } : {};
+        return { lab: cropToCore(u32(full), tile.read, tile.core, Z), z0: zA2, z1: zB2, n: ves ? 0 : (r.n ?? 0), objs, info, ...variant };
       },
     };
   }

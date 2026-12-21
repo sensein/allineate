@@ -220,6 +220,13 @@ describe('exported networks in the registry and the planner', () => {
     const far = planJob(tissue, { levels, view: view(400), fovW: 1600, limits: { maxStorageBufferBindingSize: 0 }, src: { ids: ['a'] } });
     expect(far.params).toBeUndefined();
     expect(far.plan.reason).toMatch(/zoom in first/);
+    // the band is the scale on screen: a 131 um/px view (a whole slab) runs although its padded run box reads 170 um/px
+    const slab = planJob(tissue, { levels, view: view(131), fovW: 1600, limits: { maxStorageBufferBindingSize: 0 }, src: { ids: ['a'] } });
+    expect(slab.plan).toMatchObject({ accepted: true });
+    expect(slab.plan.viewUmPerPx).toBeCloseTo(131, 6);
+    expect(slab.plan.umPerPx).toBeCloseTo(131 * 1.3, 6);
+    const over = planJob(tissue, { levels, view: view(165), fovW: 1600, limits: { maxStorageBufferBindingSize: 0 }, src: { ids: ['a'] } });
+    expect(over.plan).toMatchObject({ accepted: false, reason: 'zoom in first (165.0 um/px)' });
     // nuclei: never coarser than the trained voxel range (<= 5.25 um), even where the zoom alone would pick a coarser level
     const lim = { maxStorageBufferBindingSize: 0 };
     expect(planJob(nuclei, { levels, view: view(1), fovW: 1600, limits: lim, src: { ids: ['a'] } }).params).toMatchObject({ level: 0 });
@@ -1035,6 +1042,36 @@ describe('a WebGPU session that fails at run time falls back to WASM (shader com
     expect(webgpuFailure()).toBeNull();
     b.dispose();
     s2.b.dispose();
+  });
+
+  it('cache keys follow what ran (#111): a fallback keeps tiles under WASM and the fp16 weights it loaded; WebGPU misses them', async () => {
+    const log: string[] = [];
+    const cache = new ByteLru<TileOutput>(1e9);
+    // fp16 asked for on an adapter without 'shader-f16': the fp32 weights on WebGPU, which fails at its first run; the WASM
+    // session that replaces it loads the fp16 weights asked for
+    const providers = async () => ({ order: ['webgpu', 'wasm'], reason: 'test', f16: false });
+    const h = failingHost(log, () => new Error(SHADER));
+    const b = new OnnxBackend({ ...h, providers });
+    const job = resolveJob(params({ precision: 'fp16' }), reg());
+    const r = await runJob(job, b, { cache });
+    expect(r.prep.variant).toEqual({ weights: TINY.sha256, ep: 'webgpu', precision: 'fp32' });
+    const ran = { weights: TINY16.sha256, ep: 'wasm', precision: 'fp16' };
+    expect(r.variant).toEqual(ran);
+    expect(r.cached).toBe(0);
+    expect(cache.keys()).toHaveLength(9);
+    for (const k of cache.keys()) expect(k).toContain(`"ep":"wasm","precision":"fp16","weights":"${TINY16.sha256}"`);
+    // the next job of this context starts on WASM (WebGPU failed to compile here): every tile from the cache
+    const b2 = new OnnxBackend({ ...failingHost(log, () => new Error(SHADER)), providers });
+    const again = await runJob(job, b2, { cache });
+    expect(again.prep.variant).toEqual(ran);
+    expect(again.cached).toBe(9);
+    // in a context where WebGPU works (fp32 on WebGPU), the WASM fp16 tiles are not reused
+    resetWebgpuFailure();
+    const b3 = new OnnxBackend({ ...failingHost([], null), providers });
+    const gpu = await runJob(job, b3, { cache });
+    expect(gpu.variant).toEqual({ weights: TINY.sha256, ep: 'webgpu', precision: 'fp32' });
+    expect(gpu.cached).toBe(0);
+    for (const x of [b, b2, b3]) x.dispose();
   });
 
   // last in the file: the rewrite stays installed in this module once installed
