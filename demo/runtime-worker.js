@@ -524,6 +524,7 @@ function tilingFor(job, o) {
 }
 
 // packages/runtime/src/backends/onnx.ts
+import { webGpuCompatNote } from "./webgpu-compat.js";
 var now = () => typeof performance !== "undefined" ? performance.now() : Date.now();
 var CAPS = (ep) => ({
   id: "onnx",
@@ -615,7 +616,8 @@ var OnnxBackend = class {
       try {
         const opts = { executionProviders: [ep], graphOptimizationLevel: "all", logSeverityLevel: 3, ...this.host.sessionOptions };
         const session = await ort.InferenceSession.create(bytes, opts);
-        say(`${job.model}: ONNX Runtime ${ort.env.versions?.web ?? ""} on ${ep} (${eff.precision})`);
+        const compat = ep === "webgpu" ? webGpuCompatNote() : "";
+        say(`${job.model}: ONNX Runtime ${ort.env.versions?.web ?? ""} on ${ep} (${eff.precision}${compat ? `; ${compat}` : ""})`);
         return {
           session,
           ep,
@@ -706,6 +708,11 @@ var OnnxBackend = class {
       res = await s.session.run({ [spec.input ?? "x"]: new ort.Tensor("float32", x, [1, 1, ...pd]) });
     } finally {
       if (onGpu) ctx.gpu?.(false);
+      const compat = onGpu && !s.compatSaid ? webGpuCompatNote() : "";
+      if (compat) {
+        s.compatSaid = true;
+        ctx.say?.(`${job.model}: WebGPU (${compat})`);
+      }
     }
     const t2 = now();
     let float;
@@ -740,6 +747,7 @@ var OnnxBackend = class {
 
 // packages/runtime/src/backends/ort.ts
 import { ORT_ONNX, runtimeDir } from "./vendor/runtime.js";
+import { installWebGpuCompat } from "./webgpu-compat.js";
 var ORT_FILES = { module: "ort.webgpu.bundle.min.mjs", wasm: "ort-wasm-simd-threaded.asyncify.wasm" };
 var pinned = (name) => {
   const p = ORT_ONNX.files[name];
@@ -784,6 +792,7 @@ async function loadOrt(o) {
     /* @vite-ignore */
     u
   ));
+  installWebGpuCompat();
   const ort = await imp(url);
   const got = ort.env?.versions?.web;
   if (got !== void 0 && got !== v) throw new Error(`ONNX Runtime Web: ${url} reports version ${got}, ${v} is pinned`);
