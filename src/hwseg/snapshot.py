@@ -32,6 +32,8 @@ from collections import Counter, defaultdict
 
 import numpy as np
 
+from .slurm import slurm_vars
+
 BANK_VERSION = "v1"
 TISSUES = ("cortex", "white_matter", "edge", "sulci", "vessels", "empty", "seam")
 STAIN_ALIASES = {"calretinin": "CR", "npy": "NPY"}
@@ -548,12 +550,11 @@ def provenance(argv=None, repo=None):
     except Exception:
         zv = None
     # no host or node name (issue #78, as in train/runrecord.py): parts and summaries can be committed, and the Slurm job
-    # id is enough to find a run in the scheduler's accounting
+    # id is enough to find a run in the scheduler's accounting; a PI's partition is recorded as pi_* (#100, hwseg.slurm)
     return dict(git_commit=git("rev-parse", "HEAD"), git_dirty=bool(git("status", "--porcelain", "--untracked-files=no")),
                 command=" ".join(argv if argv is not None else sys.argv),
                 time_utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), python=sys.version.split()[0],
-                numpy=numpy.__version__, zarr=zv,
-                slurm={k: os.environ[k] for k in SLURM_PROVENANCE if k in os.environ})
+                numpy=numpy.__version__, zarr=zv, slurm=slurm_vars(SLURM_PROVENANCE))
 
 
 # --------------------------------------------------------------------------------------------------------------- sample

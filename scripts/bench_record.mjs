@@ -5,11 +5,20 @@
 /** keys that would name the machine a benchmark ran on */
 export const HOST_KEYS = ['node', 'nodename', 'host', 'hostname'];
 
+/** A Slurm partition as a record keeps it: a PI's own partition is named pi_<user name>, so it becomes pi_* (issue #100). */
+export function publicPartition(name) {
+  if (!name) return null;
+  return String(name)
+    .split(',')
+    .map((p) => (p.trim().toLowerCase().startsWith('pi_') ? 'pi_*' : p))
+    .join(',');
+}
+
 /**
  * The hardware a benchmark ran on.
  * @param {{ env?: Record<string, string | undefined>, cpus?: { model: string }[], available?: number, device?: any }} o
  *   env: the process environment (GPU_NAME is set by scripts/run_bench_runtime.sh from nvidia-smi; SLURM_JOB_PARTITION by
- *   Slurm); cpus: os.cpus(); available: os.availableParallelism() (the CPUs this job may use); device: what the runtime
+ *   Slurm, kept as publicPartition gives it); cpus: os.cpus(); available: os.availableParallelism() (the CPUs this job may use); device: what the runtime
  *   reported (its WebGPU adapter)
  */
 export function hardwareOf({ env = {}, cpus = [], available, device = null } = {}) {
@@ -22,7 +31,7 @@ export function hardwareOf({ env = {}, cpus = [], available, device = null } = {
       logical_cpus: cpus.length || null,
       available: available ?? null,
     },
-    partition: env.SLURM_JOB_PARTITION || null,
+    partition: publicPartition(env.SLURM_JOB_PARTITION),
   };
 }
 

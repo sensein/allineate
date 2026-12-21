@@ -6,6 +6,7 @@ export interface Hardware {
   partition: string | null;
 }
 export declare const HOST_KEYS: string[];
+export declare function publicPartition(name: string | null | undefined): string | null;
 export declare function hardwareOf(o?: {
   env?: Record<string, string | undefined>;
   cpus?: { model: string }[];

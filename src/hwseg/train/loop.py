@@ -29,6 +29,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..slurm import slurm_vars
 from . import config as C
 from . import datasets as D
 from . import losses as LS
@@ -102,9 +103,11 @@ def hardware() -> dict:
 
 
 def slurm_env() -> dict:
+    """The run's Slurm variables; a PI's partition becomes pi_* (#100, hwseg.slurm). runrecord drops the node name when it
+    copies a record into the repository."""
     keys = ("SLURM_JOB_ID", "SLURM_ARRAY_JOB_ID", "SLURM_ARRAY_TASK_ID", "SLURM_JOB_PARTITION", "SLURMD_NODENAME",
             "SLURM_RESTART_COUNT", "SLURM_JOB_GPUS", "SLURM_GPUS_ON_NODE")
-    return {k: os.environ[k] for k in keys if k in os.environ}
+    return slurm_vars(keys)
 
 
 class GpuMonitor(threading.Thread):
