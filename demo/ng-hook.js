@@ -419,8 +419,12 @@ async function detect(ctx) {
     zG: zl * f + off[0], umPerPx: plan.umPerPx, covers: R.complete && cov.complete,   // zG, umPerPx: the plane and scale it ran at (the Visible line uses a run only on its own view)
     coverage: { complete: cov.complete, blocks: cov.blocks, covered: cov.coveredBlocks, uncovered: cov.uncovered, overlapped: cov.overlapped } };
   if (!R.complete) say(`field of view needs ${R.nTiles} tiles; the ${R.nUsed} nearest the centre were run (${R.reason}) - zoom in for full coverage`);
-  // the provider the tiles ran on (R.info: the last tile), which differs from prepare's when WebGPU failed at run time (epFallback)
-  const onnxInfo = onnx ? { ...(R.prep.info || {}), ...(R.info && R.info.ep ? { ep: R.info.ep } : {}), ...(R.info && R.info.epFallback ? { epFallback: R.info.epFallback } : {}) } : null;
+  // what the tiles ran on (R.variant: weights, provider and precision of the last computed tile, else prepare's; issue #111), which
+  // differs from prepare's when WebGPU failed at run time (epFallback; the precision can change with it, fp32 on WebGPU -> fp16 on WASM)
+  const v = R.variant || {};
+  const onnxInfo = onnx ? { ...(R.prep.info || {}), ...(v.ep ? { ep: v.ep } : {}), ...(v.precision ? { precision: v.precision } : {}),
+    ...(R.info && R.info.epFallback ? { epFallback: R.info.epFallback } : {}) } : null;
+  info.variant = R.variant || null;                                   // provenance: the weights, provider and precision the result was made with
   if (onnx) info.onnx = onnxInfo;                                    // execution provider, precision, weights, normalization
   const c = { P, R, rec, j, d, off, zarr, umPerPx: plan.umPerPx, info, key, ref, M, diamUm, entry };
   if (P.kind === 'regions') showRegions(c); else if (P.kind === 'hregions') showHRegions(c); else showObjects(c);
