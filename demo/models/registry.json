@@ -323,8 +323,8 @@
    "licence": "same as this repository (hand-written weights)",
    "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
    "author": "hand-programmed hierarchical transformer (docs/hierarchical/SPEC.md)",
-   "status": "stable",
-   "status_reason": "all gates pass",
+   "status": "experimental",
+   "status_reason": "gates pass, but not validated against labels: hand-written weights, to be replaced (issues #188, #157)",
    "limits": [
     "no ground truth: not validated against labels"
    ],
@@ -379,8 +379,8 @@
    "licence": "same as this repository (hand-written weights)",
    "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
    "author": "hand-programmed hierarchical transformer (docs/hierarchical/SPEC.md)",
-   "status": "stable",
-   "status_reason": "all gates pass",
+   "status": "experimental",
+   "status_reason": "gates pass, but not validated against labels: hand-written weights, to be replaced (issues #188, #157)",
    "limits": [
     "no ground truth: not validated against labels"
    ],
