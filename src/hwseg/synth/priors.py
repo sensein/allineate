@@ -1,6 +1,7 @@
 """Generator priors measured on the snapshot bank's train split (issue #157).
 
-For each nuclear-relevant stain (YO, NN, LEC) and pyramid level, from the bank's **train** views only (the held-out
+For the nuclear stains YO and NN, and LEC (a vessel stain: its grids and intensity levels serve the synthetic
+vessel volumes and the nuclei detectors' negative check, issue #225), and each pyramid level, from the bank's **train** views only (the held-out
 donor and slab are never read):
 
 - voxel size (z, y, x) per donor at that level and the view intensity percentiles p01 / p50 / p99 (log(I + 1));

@@ -30,6 +30,7 @@ import numpy as np
 from .. import cases as CS
 
 STAINS = ("YO", "NN", "LEC")
+NUCLEAR = ("YO", "NN")                            # cell / nuclear stains: what the nuclei detectors claim (issue #225)
 NO_DATA = 0.0                                     # log(I + 1) of missing voxels (the bank's value)
 
 # Fallback priors (used when train/synth/priors.json lacks a value). Diameters in um, densities per mm^3 of tissue.
@@ -63,13 +64,41 @@ class Domain:
     nontissue_offset_log: tuple = (-2.5, -0.5)
     p_vessels: float = 0.5                        # dark lumens in YO / NN; LEC always has bright vessels
     vessel_radius_um: tuple = (3.0, 12.0)
-    hard_core: float = 0.75                       # minimum center distance as a fraction of the summed radii
+    hard_core: float = 0.75                       # minimum center distance as a fraction of the summed radii (or a
+    #                                               (lo, hi) range drawn per volume; issue #225)
+    cluster_p: float = 0.0                        # probability of a clustered volume (Thomas process; issue #225)
+    cluster_size: tuple = (2.0, 8.0)              # mean nuclei per cluster
+    cluster_spread: tuple = (0.6, 1.5)            # cluster radius (Gaussian sigma) in median diameters
     voxel_jitter: tuple = (0.85, 1.2)             # in-plane voxel size factor around the bank's grid
     max_voxel_um: float = 5.25                    # in-plane voxel limit (as the nuclei rule; finer levels only)
     cnr_floor: float = 3.0                        # visibility floor per nucleus (``visibility``); 0 keeps every one
 
 
 DOMAIN = Domain()
+# Held-out geometry of #181: larger, denser, more elongated and more irregular nuclei than ``DOMAIN``.
+HELDOUT_V1 = Domain(diameter_factor=(1.6, 2.2), density_factor=(3.0, 5.0), axis_ratio=(0.55, 1.45),
+                    shape_noise=(0.35, 0.55))
+# Issue #225: training ranges widened to cover the rule-measured spread of 000108 YO / NN views (``hwseg.synth.ranges``:
+# sizes up to about 2.2x the prior, local densities and touching / overlapping clusters well beyond v2's) with a margin,
+# so ``HELDOUT_V1`` falls inside them. Declared before training, as is ``HELDOUT_V2``.
+WIDE = Domain(diameter_factor=(0.5, 2.5), diameter_sigma_log=0.25, density_factor=(0.3, 6.0), axis_ratio=(0.5, 1.5),
+              shape_noise=(0.0, 0.6), hard_core=(0.3, 0.8), cluster_p=0.6, cluster_size=(2.0, 12.0),
+              cluster_spread=(0.5, 2.0))
+# The new held-out geometry (no training or selection used it; wide-only seeds 157-158 were scored on it before
+# the mix arm was declared), beyond ``WIDE`` on every geometric axis at once: larger (2.6-3.3x), more
+# elongated (axis ratio 0.35-1.65), more irregular (shape noise 0.65-0.85), closer contact (hard core 0.1-0.25) and
+# always clustered, with bigger (14-24 nuclei) and tighter (sigma 0.3-0.5 diameters) clusters; densities inside
+# ``WIDE`` (with nuclei this large the volumes are packed anyway). Seeds of their own (``evaluate``).
+HELDOUT_V2 = Domain(diameter_factor=(2.6, 3.3), diameter_sigma_log=0.25, density_factor=(1.0, 3.0),
+                    axis_ratio=(0.35, 1.65), shape_noise=(0.65, 0.85), hard_core=(0.1, 0.25), cluster_p=1.0,
+                    cluster_size=(14.0, 24.0), cluster_spread=(0.3, 0.5))
+DOMAINS = {"v2": DOMAIN, "heldout": HELDOUT_V1, "wide": WIDE, "heldout2": HELDOUT_V2}
+
+
+def domain_dict(d: Domain) -> dict:
+    """The fields of a ``Domain`` as a plain dict (records)."""
+    import dataclasses
+    return {k: (list(v) if isinstance(v, tuple) else v) for k, v in dataclasses.asdict(d).items()}
 
 
 def _u(rng, r):
@@ -172,14 +201,23 @@ def _rotation(rng):
                      [2 * (b * d - a * c), 2 * (c * d + a * b), a * a - b * b - c * c + d * d]])
 
 
-def place_centers(rng, extent_um, radius, density_per_mm3, hard_core, inside=None, max_n=6000):
+def place_centers(rng, extent_um, radius, density_per_mm3, hard_core, inside=None, max_n=6000, cluster=None):
     """Hard-core random centers (um) in the box grown by the largest radius (so nuclei cut by the border exist).
-    ``inside(points) -> bool`` keeps tissue points. Returns (centers (n, 3), radii (n,))."""
+    ``inside(points) -> bool`` keeps tissue points. ``cluster``: None (uniform candidates) or (mean nuclei per cluster,
+    sigma um): candidates of a Thomas process (uniform parents, Gaussian offspring), the same expected count.
+    Returns (centers (n, 3), radii (n,))."""
     lo = -np.max(radius) if np.size(radius) else 0.0
     ext = np.asarray(extent_um, float) - 2 * lo
     vol_mm3 = float(np.prod(ext)) * 1e-9
     n_target = min(int(rng.poisson(density_per_mm3 * vol_mm3)), max_n)
-    cand = rng.uniform(0, 1, (int(n_target * 1.5) + 8, 3)) * ext + lo
+    n_cand = int(n_target * 1.5) + 8
+    if cluster is None:
+        cand = rng.uniform(0, 1, (n_cand, 3)) * ext + lo
+    else:
+        m, sig = max(float(cluster[0]), 1.0), float(cluster[1])
+        par = rng.uniform(0, 1, (max(1, int(math.ceil(n_cand / m))), 3)) * ext + lo
+        cand = par[rng.integers(0, len(par), n_cand)] + rng.normal(0, sig, (n_cand, 3))
+        cand = np.clip(cand, lo, lo + ext)
     rads = np.asarray(radius, float)
     if rads.ndim == 0:
         rads = np.full(len(cand), float(rads))
@@ -327,7 +365,15 @@ def render_geometry(rng, scene: Scene, domain=DOMAIN) -> dict:
     r_med = scene.diameter_um / 2
     n_guess = int(scene.density_per_mm3 * np.prod(ext + 2 * r_med * 1.6) * 1e-9 * 1.5) + 8
     radii = r_med * np.exp(rng.normal(0, domain.diameter_sigma_log, min(n_guess, 9000)))
-    centers, radii = place_centers(rng, ext, radii, scene.density_per_mm3, domain.hard_core, inside)
+    hc = domain.hard_core
+    if isinstance(hc, (tuple, list)):                 # drawn only for ranged domains: v2's draws are unchanged
+        hc = _u(rng, hc)
+        prm["hard_core"] = round(hc, 3)
+    cluster = None
+    if domain.cluster_p > 0 and rng.random() < domain.cluster_p:
+        cluster = (_u(rng, domain.cluster_size), _u(rng, domain.cluster_spread) * scene.diameter_um)
+        prm["cluster"] = [round(c, 3) for c in cluster]
+    centers, radii = place_centers(rng, ext, radii, scene.density_per_mm3, hc, inside, cluster=cluster)
     inst = rasterize(shape, sp, centers, radii, rng, domain.axis_ratio, _u(rng, domain.shape_noise))
     inst[ves | ~tissue] = 0
     inst = relabel(inst)
