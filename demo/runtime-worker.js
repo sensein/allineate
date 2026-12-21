@@ -753,7 +753,7 @@ var OnnxBackend = class {
     const { zA2, zB2 } = job.z;
     const dims = [zB2 - zA2, Y1 - Y0, X1 - X0];
     const t0 = now();
-    const raw = await vol.crop(job.level, zA2, zB2, Y0, Y1, X0, X1);
+    const raw = await vol.crop(job.level, zA2, zB2, Y0, Y1, X0, X1, void 0, ctx.signal);
     throwIfCancelled(ctx.signal);
     const pd = paddedShape(dims, spec.multiple);
     const x = padEdge(normalizeInput(raw, prep.params?.norm ?? null), dims, pd);
@@ -1353,7 +1353,7 @@ var LocalBackends = class {
         const Z = zB2 - zA2;
         const H = Y1 - Y0;
         const W = X1 - X0;
-        const data = await vol.crop(job.level, zA2, zB2, Y0, Y1, X0, X1);
+        const data = await vol.crop(job.level, zA2, zB2, Y0, Y1, X0, X1, void 0, ctx.signal);
         throwIfCancelled(ctx.signal);
         const say = ctx.say ?? (() => {
         });
