@@ -385,7 +385,7 @@ async function detect(ctx) {
   const { plan, params, needs } = planJob(entry, { prog, progs, M, levels: zarr.levels, view: { gx: gx0, gy: gy0 }, lz: fov.c[A.z] - off[0], fovW: fov.w, off,
     limits: runtime.deviceLimits() || NO_GPU, nz: Math.max(1, +$('hw-nz').value || 1), ...(ref ? { diamUm } : {}), ...(onnx ? onnxRun : {}), src: srcSpec });
   if (!params) {
-    say(`zoom in first: ${entry.label} ${ref ? 'runs at full resolution and needs a field of view of about 1-3 mm' : entry.zoom_um_per_px ? `is declared for ${entry.zoom_um_per_px[0]}-${entry.zoom_um_per_px[1]} um/px` : 'needs a field of view of a few mm'} (this view is ${plan.umPerPx.toFixed(0)} um/px)`);
+    say(`zoom in first: ${entry.label} ${ref ? 'runs at full resolution and needs a field of view of about 1-3 mm' : entry.zoom_um_per_px ? `is declared for ${entry.zoom_um_per_px[0]}-${entry.zoom_um_per_px[1]} um/px` : 'needs a field of view of a few mm'} (this view is ${(plan.viewUmPerPx ?? plan.umPerPx).toFixed(0)} um/px)`);
     return;
   }
   const P = { ...params }, label = P.model || key, zl = P.zl ?? plan.zl, [y0, y1, x0, x1] = P.box;
@@ -411,8 +411,12 @@ async function detect(ctx) {
     zG: zl * f + off[0], umPerPx: plan.umPerPx, covers: R.complete && cov.complete,   // zG, umPerPx: the plane and scale it ran at (the Visible line uses a run only on its own view)
     coverage: { complete: cov.complete, blocks: cov.blocks, covered: cov.coveredBlocks, uncovered: cov.uncovered, overlapped: cov.overlapped } };
   if (!R.complete) say(`field of view needs ${R.nTiles} tiles; the ${R.nUsed} nearest the centre were run (${R.reason}) - zoom in for full coverage`);
-  // the provider the tiles ran on (R.info: the last tile), which differs from prepare's when WebGPU failed at run time (epFallback)
-  const onnxInfo = onnx ? { ...(R.prep.info || {}), ...(R.info && R.info.ep ? { ep: R.info.ep } : {}), ...(R.info && R.info.epFallback ? { epFallback: R.info.epFallback } : {}) } : null;
+  // what the tiles ran on (R.variant: weights, provider and precision of the last computed tile, else prepare's; issue #111), which
+  // differs from prepare's when WebGPU failed at run time (epFallback; the precision can change with it, fp32 on WebGPU -> fp16 on WASM)
+  const v = R.variant || {};
+  const onnxInfo = onnx ? { ...(R.prep.info || {}), ...(v.ep ? { ep: v.ep } : {}), ...(v.precision ? { precision: v.precision } : {}),
+    ...(R.info && R.info.epFallback ? { epFallback: R.info.epFallback } : {}) } : null;
+  info.variant = R.variant || null;                                   // provenance: the weights, provider and precision the result was made with
   if (onnx) info.onnx = onnxInfo;                                    // execution provider, precision, weights, normalization
   const c = { P, R, rec, j, d, off, zarr, umPerPx: plan.umPerPx, info, key, ref, M, diamUm, entry };
   if (P.kind === 'regions') showRegions(c); else if (P.kind === 'hregions') showHRegions(c); else showObjects(c);
