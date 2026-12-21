@@ -1,0 +1,258 @@
+// Hier programs on the GPU in steps (issue #163): HierGPU.run submits a slab's GPU work in about one step per input plane,
+// one after the other, and between two steps (the device idle) asks the caller whether to go on; onDevice reports the device
+// idle there and stops a cancelled request. So a cancel waits for one plane's share of the work, not the whole slab. A fake
+// WebGPU device records what is submitted: every thread of every dispatch still runs exactly once, in order.
+import fs from 'node:fs';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { HierGPU, parseHier, planSteps, type HierDispatch, type HierProgram } from '@legacy/hier.js';
+import type { GPUEngine } from '@legacy/engine.js';
+import { onDevice } from '../src/backends/local.js';
+import { WorkerClient, type WorkerLike } from '../src/client.js';
+import { CancelledError } from '../src/index.js';
+import type { WorkerReply, WorkerRequest } from '../src/protocol.js';
+
+const MODELS = new URL('../../../demo/models/', import.meta.url);
+const program = (key: string): HierProgram => {
+  const idx = JSON.parse(fs.readFileSync(new URL('index.json', MODELS), 'utf8')) as Record<string, { file: string }>;
+  return parseHier(fs.readFileSync(new URL(idx[key]!.file, MODELS), 'utf8'));
+};
+
+interface Buf {
+  size: number;
+  data: Uint32Array | null;
+  destroyed: boolean;
+  destroy(): void;
+  mapAsync(): Promise<void>;
+  getMappedRange(): ArrayBuffer;
+  unmap(): void;
+}
+/** one compute pass as the fake device saw it: pipeline, the uniform words, workgroups (x, y) */
+interface Pass {
+  name: string;
+  u: number[];
+  groups: [number, number];
+}
+
+/** a fake WebGPU device: records the passes of each submitted command buffer and the order of submits and waits */
+function fakeDevice() {
+  const bufs: Buf[] = [];
+  const submits: Pass[][] = [];
+  const log: string[] = [];
+  const dev = {
+    limits: { maxStorageBufferBindingSize: 2 ** 30 },
+    createBindGroupLayout: () => ({}),
+    createShaderModule: () => ({}),
+    createPipelineLayout: () => ({}),
+    createComputePipeline: (d: { compute: { entryPoint: string } }) => ({ name: d.compute.entryPoint }),
+    createBuffer: (d: { size: number }) => {
+      const b: Buf = {
+        size: d.size,
+        data: null,
+        destroyed: false,
+        destroy() {
+          b.destroyed = true;
+        },
+        mapAsync: async () => {},
+        getMappedRange: () => new ArrayBuffer(d.size),
+        unmap() {},
+      };
+      bufs.push(b);
+      return b;
+    },
+    createBindGroup: (d: { entries: { resource: { buffer: Buf } }[] }) => ({ u: d.entries[0]!.resource.buffer }),
+    createCommandEncoder: () => {
+      const passes: Pass[] = [];
+      return {
+        beginComputePass: () => {
+          const p: Partial<Pass> & { bg?: { u: Buf } } = {};
+          return {
+            setPipeline: (pl: { name: string }) => (p.name = pl.name),
+            setBindGroup: (_: number, bg: { u: Buf }) => (p.bg = bg),
+            dispatchWorkgroups: (x: number, y = 1) => (p.groups = [x, y]),
+            end: () => passes.push({ name: p.name!, u: [...p.bg!.u.data!], groups: p.groups! }),
+          };
+        },
+        copyBufferToBuffer: () => {},
+        finish: () => passes,
+      };
+    },
+    queue: {
+      writeBuffer: (b: Buf, _off: number, data: ArrayBufferView | ArrayBuffer) => {
+        if (b.size === 64) b.data = new Uint32Array(ArrayBuffer.isView(data) ? data.buffer.slice(0) : data.slice(0));
+      },
+      submit: (cmds: Pass[][]) => {
+        log.push('submit');
+        submits.push(...cmds);
+      },
+      onSubmittedWorkDone: async () => {
+        log.push('done');
+      },
+    },
+  };
+  return { dev, bufs, submits, log };
+}
+
+const G = globalThis as Record<string, unknown>;
+const GLOBALS = {
+  GPUShaderStage: { COMPUTE: 4 },
+  GPUBufferUsage: { STORAGE: 128, COPY_SRC: 4, COPY_DST: 8, UNIFORM: 64, MAP_READ: 1 },
+  GPUMapMode: { READ: 1 },
+};
+const saved: Record<string, unknown> = {};
+beforeAll(() => {
+  for (const [k, v] of Object.entries(GLOBALS)) [saved[k], G[k]] = [G[k], v];
+});
+afterAll(() => {
+  for (const k of Object.keys(GLOBALS)) G[k] = saved[k];
+});
+
+const SPLIT = new Set(['axis', 'mlp', 'rank']);
+/** the passes of a run merged back into dispatches: a pass continuing the previous dispatch's threads extends it */
+function dispatches(passes: Pass[]): { name: string; u: number[]; from: number; to: number }[] {
+  const out: { name: string; u: number[]; from: number; to: number }[] = [];
+  for (const p of passes) {
+    const u = p.u.slice(0, 11);
+    const first = p.u[11]!;
+    const to = first + p.groups[0] * p.groups[1] * (SPLIT.has(p.name) ? 64 : 1);
+    const prev = out[out.length - 1];
+    if (prev && SPLIT.has(p.name) && prev.name === p.name && prev.to === first && first > 0 && prev.u.join() === u.join()) prev.to = to;
+    else out.push({ name: p.name, u, from: first, to });
+  }
+  return out;
+}
+
+describe('hier GPU work in steps of about one plane (#163)', () => {
+  const prog = program('hier_vessels');
+  const dims = [17, 48, 64];
+  const vol = new Float32Array(dims[0]! * dims[1]! * dims[2]!).fill(1);
+  const sp = [2.5, 3.6, 3.6];
+
+  it('one command buffer per plane; every thread of every dispatch runs exactly once, in order', async () => {
+    const one = fakeDevice();
+    await new HierGPU(one.dev).run(prog, vol, dims, sp, { steps: 1 });
+    expect(one.submits).toHaveLength(1);
+    const f = fakeDevice();
+    await new HierGPU(f.dev).run(prog, vol, dims, sp);
+    // without a `between` hook the steps are queued at once (no waits)
+    expect(f.submits.length).toBeGreaterThanOrEqual(dims[0]! - 1);
+    expect(f.submits.length).toBeLessThanOrEqual(dims[0]!);
+    expect(f.log.every((e) => e === 'submit')).toBe(true);
+    const whole = dispatches(one.submits.flat());
+    const steps = dispatches(f.submits.flat());
+    // a split dispatch's parts start at whole workgroups and continue where the part before ended
+    for (const p of f.submits.flat()) if (SPLIT.has(p.name)) expect(p.u[11]! % 64).toBe(0);
+    expect(steps.map((d) => [d.name, d.u.join(), d.from])).toEqual(whole.map((d) => [d.name, d.u.join(), d.from]));
+    // ... and each covers all its threads (axis: the destination shape a4 x a5 x a6; mlp, rank: a0 tokens), less than a workgroup over
+    const threads = (d: { name: string; u: number[] }) => (d.name === 'axis' ? d.u[4]! * d.u[5]! * d.u[6]! : d.u[0]!);
+    for (let i = 0; i < whole.length; i++) {
+      if (!SPLIT.has(whole[i]!.name)) continue;
+      const n = threads(whole[i]!);
+      expect([i, steps[i]!.to >= n && steps[i]!.to - n < 64]).toEqual([i, true]);
+    }
+    expect(steps.filter((d) => SPLIT.has(d.name)).length).toBeGreaterThan(100);
+    // every buffer is freed
+    expect(f.bufs.every((b) => b.destroyed)).toBe(true);
+  });
+
+  it('between steps the device is idle and the caller is asked; a throw there submits nothing more and frees every buffer', async () => {
+    const f = fakeDevice();
+    const asked: number[] = [];
+    const stop = 5;
+    const run = new HierGPU(f.dev).run(prog, vol, dims, sp, {
+      between: async (k, n) => {
+        f.log.push(`between ${k}/${n}`);
+        asked.push(k);
+        if (k === stop) throw new CancelledError('the view moved');
+      },
+    });
+    await expect(run).rejects.toThrow('the view moved');
+    // cancelled during step 5: steps 1-5 ran (each after the one before had finished), step 6 and later were never submitted
+    expect(f.submits).toHaveLength(stop);
+    expect(asked).toEqual([1, 2, 3, 4, 5]);
+    // each step is submitted only once the one before has finished and the caller said go on
+    const n = Number(f.log.find((e) => e.startsWith('between'))!.split('/')[1]);
+    expect(n).toBeGreaterThanOrEqual(dims[0]! - 1);
+    const want = ['submit', ...asked.flatMap((k) => ['done', `between ${k}/${n}`, ...(k < stop ? ['submit'] : [])])];
+    expect(f.log).toEqual(want);
+    expect(f.bufs.every((b) => b.destroyed)).toBe(true);
+  });
+
+  it('planSteps: parts of about one plane each; reductions and one-thread dispatches are never split', () => {
+    const ds: HierDispatch[] = [
+      { name: 'axis', n: 6400, work: 9 },
+      { name: 'gmax', n: 0, work: 6400 },
+      { name: 'mlp', n: 6400, work: 400 },
+      { name: 'mlpg', n: 1, work: 300 },
+      { name: 'rank', n: 6400, work: 100 },
+    ];
+    const total = 6400 * 9 + 6400 + 6400 * 400 + 300 + 6400 * 100;
+    for (const planes of [1, 3, 9, 33]) {
+      const parts = planSteps(ds, planes);
+      expect(parts.length).toBeLessThanOrEqual(planes);
+      expect(parts.length).toBeGreaterThanOrEqual(Math.min(planes, 2));
+      const cost = (p: [HierDispatch, number, number][]) =>
+        p.reduce((a, [d, t0, t1]) => a + (SPLIT.has(d.name) ? (t1 - t0) * d.work : d.work), 0);
+      // each part at most one plane's share, plus one workgroup of the dispatch it ends in, plus a reduction
+      for (const p of parts) expect(cost(p)).toBeLessThanOrEqual(total / planes + 64 * 400 + 6400);
+      expect(parts.reduce((a, p) => a + cost(p), 0)).toBe(total);
+      // every thread once, in order
+      const seen = new Map<HierDispatch, number>();
+      for (const [d, t0, t1] of parts.flat()) {
+        expect(t0).toBe(seen.get(d) ?? 0);
+        if (SPLIT.has(d.name)) expect(t0 % 64).toBe(0);
+        else expect([t0, t1]).toEqual([0, d.n]);
+        seen.set(d, t1);
+      }
+      for (const d of ds) expect(seen.get(d)).toBe(d.n);
+    }
+  });
+
+  it('onDevice: between two steps the GPU hold is released, a cancelled request stops there, and the hold is taken again', async () => {
+    const gpu: boolean[] = [];
+    const c = new AbortController();
+    const engine = {} as GPUEngine;
+    const p = onDevice({ signal: c.signal, gpu: (on) => gpu.push(on) }, engine, async (onStage, between) => {
+      onStage('run');
+      between();
+      between();
+      c.abort(new CancelledError('the view moved'));
+      between();
+      return 1;
+    });
+    await expect(p).rejects.toThrow('the view moved');
+    expect(gpu).toEqual([true, false, true, false, true, false]);
+    // a run that is not cancelled holds the device again after each step, and releases it at the end
+    const g2: boolean[] = [];
+    expect(await onDevice({ gpu: (on) => g2.push(on) }, engine, async (onStage, between) => (onStage('run'), between(), 7))).toBe(7);
+    expect(g2).toEqual([true, false, true, false]);
+  });
+
+  it('the worker client counts the GPU steps and keeps the longest (what a cancel waits for at most)', async () => {
+    const posted: WorkerRequest[] = [];
+    const w: WorkerLike = {
+      onmessage: null,
+      onerror: null,
+      postMessage: (m) => posted.push(m),
+      terminate: () => {},
+    };
+    const c = new WorkerClient(() => w);
+    const reply = (r: WorkerReply) => w.onmessage!({ data: r });
+    const started = c.init();
+    reply({ id: posted[0]!.id, type: 'ok', value: { where: 'worker', gpu: true } });
+    await started;
+    const p = c.request({ type: 'exposure', src: { ids: ['x'] }, level: 0, zl: 0, box: [0, 1, 0, 1] });
+    const id = posted[1]!.id;
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    for (const ms of [30, 80, 10]) {
+      reply({ id, type: 'gpu', on: true });
+      await sleep(ms);
+      reply({ id, type: 'gpu', on: false });
+    }
+    reply({ id, type: 'ok', value: { lo: 0, hi: 1, gamma: 1 } });
+    await p;
+    expect(c.stats.gpuSteps).toBe(3);
+    expect(c.stats.gpuStepMaxMs).toBeGreaterThanOrEqual(75);
+    expect(c.stats.gpuStepMaxMs).toBeLessThan(500);
+    c.dispose();
+  });
+});

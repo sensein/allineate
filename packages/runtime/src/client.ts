@@ -51,6 +51,8 @@ interface Pending {
   cancelled?: string;
   /** the worker reported that the request's GPU work is running (it cannot be interrupted) */
   gpu?: boolean;
+  /** when that GPU work (one step of it) started (ms) */
+  gpuSince?: number;
   /** the pending restart check of a cancelled request (its grace time, or the GPU ceiling) */
   timer?: ReturnType<typeof setTimeout>;
 }
@@ -64,6 +66,13 @@ export interface WorkerClientStats {
   started: number;
   /** of those terminated, workers terminated while GPU work was running (only after gpuCeilingMs: a hung device) */
   terminatedDuringGpu: number;
+  /**
+   * GPU work the worker reported (each start counts once), and the longest stretch of it (ms). Work submitted in steps (hier
+   * programs, issue #163) reports the device idle between steps, where a cancelled request stops: a cancel then waits for
+   * at most about the longest step, not the whole tile.
+   */
+  gpuSteps: number;
+  gpuStepMaxMs: number;
 }
 
 /** How long a worker may take to start (load, then answer its 'init' with the device report) before it is given up (ms). */
@@ -83,7 +92,15 @@ export class WorkerClient {
   private readonly pending = new Map<number, Pending>();
   private initValue: Promise<unknown> | null = null;
   private startTimer: ReturnType<typeof setTimeout> | undefined;
-  readonly stats: WorkerClientStats = { requests: 0, cancelled: 0, terminated: 0, started: 0, terminatedDuringGpu: 0 };
+  readonly stats: WorkerClientStats = {
+    requests: 0,
+    cancelled: 0,
+    terminated: 0,
+    started: 0,
+    terminatedDuringGpu: 0,
+    gpuSteps: 0,
+    gpuStepMaxMs: 0,
+  };
 
   constructor(
     private readonly spawn: () => WorkerLike,
@@ -255,6 +272,7 @@ export class WorkerClient {
     const w = this.worker();
     for (const [id, p] of keep) {
       p.gpu = false;
+      p.gpuSince = undefined;
       this.pending.set(id, p);
       w.postMessage({ ...p.body, id } as WorkerRequest);
     }
@@ -281,6 +299,14 @@ export class WorkerClient {
       return;
     }
     if (m.type === 'gpu') {
+      const t = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (m.on && !p.gpu) {
+        this.stats.gpuSteps++;
+        p.gpuSince = t;
+      } else if (!m.on && p.gpuSince !== undefined) {
+        this.stats.gpuStepMaxMs = Math.max(this.stats.gpuStepMaxMs, Math.round(t - p.gpuSince));
+        p.gpuSince = undefined;
+      }
       p.gpu = m.on;
       if (!m.on) for (const [id, q] of this.pending) if (q.cancelled !== undefined) this.armRestart(id, q);
       return;
