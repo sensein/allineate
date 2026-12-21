@@ -122,8 +122,10 @@ const firstDiff = (a, b) => { const A = strip(a), B = strip(b); for (let i = 0; 
 /** the painted layer through the service worker, as Neuroglancer gets it: class counts in a box (local level voxels z0,y0,x0,z1,y1,x1) */
 const fetchBox = (fr, b, task = 'regions') => fr.evaluate(async ([bb, t]) => {
   const lay = (window.viewer.state.toJSON().layers || []).find((l) => l.name === 'trace: ' + t); if (!lay) return null;
-  const base = (typeof lay.source === 'string' ? lay.source : lay.source.url).replace(/^precomputed:\/\//, ''), info = await (await fetch(base + '/info')).json(), vo = info.scales[0].voxel_offset;
-  const r = await fetch(`${base}/0/${bb[2] + vo[0]}-${bb[5] + vo[0]}_${bb[1] + vo[1]}-${bb[4] + vo[1]}_${bb[0] + vo[2]}-${bb[3] + vo[2]}`);
+  // the service worker answers 503 while it has too many virtual-volume requests in flight (Neuroglancer retries those; so do we)
+  const get = async (url) => { for (let i = 0; ; i++) { const r = await fetch(url); if (r.status !== 503 || i >= 10) return r; await new Promise((res) => setTimeout(res, 250 * (i + 1))); } };
+  const base = (typeof lay.source === 'string' ? lay.source : lay.source.url).replace(/^precomputed:\/\//, ''), info = await (await get(base + '/info')).json(), vo = info.scales[0].voxel_offset;
+  const r = await get(`${base}/0/${bb[2] + vo[0]}-${bb[5] + vo[0]}_${bb[1] + vo[1]}-${bb[4] + vo[1]}_${bb[0] + vo[2]}-${bb[3] + vo[2]}`);
   if (!r.ok) return { error: r.status };
   const v = new Uint32Array(await r.arrayBuffer()), cnt = {}; for (const q of v) if (q) cnt[q] = (cnt[q] || 0) + 1; return cnt;
 }, [b, task]);

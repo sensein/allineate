@@ -136,6 +136,8 @@ const viewDiff = (a, b) => VIEW_KEYS.filter((k) => !near(a[k], b[k]));
  * the page has not answered within its serve timeout (290 s) and 503 while the page does not answer its claim (busy). The page
  * keeps computing (the store holds the run), so the same request is sent again until it is answered or `ms` runs out.
  */
+/** a record of the page for the CI artifact, not a check: a page still busy drawing (SwiftShader) may not give a frame in time */
+const shot = (p, name) => p.screenshot({ path: `${OUT}/${name}.png` }).catch((e) => console.log(`INFO  no screenshot ${name}.png (${String(e.message).split('\n')[0]})`));
 async function probeSegPatient(f, kind, ms = 600000) {
   const t0 = Date.now();
   for (let retries = 0; ; retries++) {
@@ -163,9 +165,16 @@ const moved = await fA.evaluate(() => {                                         
 });
 console.log('A: view changed through the', moved);
 await sleep(1500);
+// hier_regions on a small window: the model's work is the viewer's pixels, and B recomputes the same box from the file. In the full
+// 2544 x 944 window the run took 279 s on CI with Chromium 131 and 494 s with Chromium 160 (SwiftShader, 4 CPUs), and B's
+// recompute as long again, past the 20 min limit. 821 px keeps the modes layout side by side (it stacks below 820 px).
+await A.page.setViewportSize({ width: 821, height: 300 }); await sleep(3000);
+console.log('INFO  viewer panels (px) for the run: ' + JSON.stringify(await fA.evaluate(() => [...window.viewer.display.panels].filter((p) => p.sliceView)
+  .map((p) => { const b = p.element.getBoundingClientRect(); return [Math.round(b.width), Math.round(b.height)]; }))));
 let t0 = Date.now();
 await fA.evaluate(() => window.__hwNg.runModel('hier_regions'));
 const hlast = await fA.evaluate(() => window.__hwNg.last);
+await A.page.setViewportSize(VIEW); await sleep(3000);
 check('A: hierarchical regions run on the view', !!(hlast && hlast.hregions), `${JSON.stringify(hlast && hlast.counts)} in ${secs(t0)}`);
 const CODE = `import numpy as np
 v = await ng.read(depth=3)
@@ -263,7 +272,7 @@ try {
     && m.created_by === null && !text.includes('e2e annotator') && JSON.stringify(authors) === '["anonymous"]' && Q.labels[0].doc.annotations.length === 4,
     `code ${Q.code.size}, runs ${JSON.stringify(m.model_runs.map((r) => [r.layer, r.code_stripped || false]))}, shape authors ${JSON.stringify(authors)}`);
 } catch (e) { check('the file without code reads back', false, e.message); }
-await A.page.screenshot({ path: `${OUT}/project_A.png` });
+await shot(A.page, 'project_A');
 await A.ctx.close();
 
 // ---------------------------------------------------------------- B: a fresh profile, the file dropped on the page
@@ -339,7 +348,7 @@ if (pending.length) {
 }
 const unexpected = B.dialogs.filter((d) => !answerB(d.msg) && !/contains Python code/.test(d.msg));
 check('B: no other prompts, no page errors', !unexpected.length && !B.errs.length, [...unexpected.map((d) => d.msg.slice(0, 120)), ...B.errs].join(' | ').slice(0, 600));
-await B.page.screenshot({ path: `${OUT}/project_B.png` });
+await shot(B.page, 'project_B');
 await B.ctx.close();
 
 // ---------------------------------------------------------------- C: a fresh profile, the "Load project" button
