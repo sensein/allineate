@@ -40,9 +40,19 @@ export interface TilingOptions {
 
 const clamp = (v: number, a: number, b: number): number => Math.min(Math.max(v, a), b);
 
-/** Cut a box into tiles, centre first. With align 'box' the cores (in order) are exactly plan.ts `tilePlan(box, core, Infinity).tiles`. */
+/** A box clipped to a level's shape (y, x): [0, ny) x [0, nx). Empty (y1 <= y0 or x1 <= x0) when they do not overlap. */
+export function clampBox(box: Box, bounds: readonly [number, number] | undefined): Box {
+  if (!bounds) return box;
+  const [ny, nx] = bounds;
+  return [clamp(box[0], 0, ny), clamp(box[1], 0, ny), clamp(box[2], 0, nx), clamp(box[3], 0, nx)];
+}
+
+/**
+ * Cut a box into tiles, centre first. With align 'box' the cores (in order) are exactly plan.ts `tilePlan(box, core, Infinity).tiles`.
+ * With `bounds` the box is first clipped to the level (issue #112): no core lies outside the data, and every core is inside its read.
+ */
 export function planTiles(box: Box, o: TilingOptions): Tile[] {
-  const [y0, y1, x0, x1] = box;
+  const [y0, y1, x0, x1] = clampBox(box, o.bounds);
   const core = Math.floor(o.core);
   if (!(core >= 1)) throw new RangeError(`tile core must be >= 1 (got ${o.core})`);
   if (!(y1 > y0 && x1 > x0)) return [];
