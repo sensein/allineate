@@ -68,6 +68,10 @@ downloads the locked distributions afresh (about 300 MB, most of it CPU torch) a
   hash in `package-lock.json`, also when it comes from the cache. The `build` job, whose site is deployed, restores no
   npm cache.
 - The Neuroglancer build cache is restored in pull request runs only (`docs/dev/DEPLOY.md`).
+- If the real-weights CSP test's weights cache lands (#109), it is keyed by the SHA-256 the registry pins, and
+  `fetch_weights.mjs` checks the size and SHA-256 of whatever the cache restored, downloading again on a
+  mismatch. An entry another job wrote can cost a download, but it is never used. No other `actions/cache` entry is
+  allowed.
 
 `tests/test_ci_pins.py` checks these settings.
 
