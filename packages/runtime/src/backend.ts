@@ -25,6 +25,21 @@ export interface BackendCapabilities {
   cacheable?: boolean;
 }
 
+/**
+ * What a tile's output depends on besides the run parameters (issue #111): the weights, and the execution provider and the
+ * precision that actually ran. It is part of each tile's cache key (runner.ts tileKey), so a tile made by other weights, on
+ * another backend (WebGPU and WASM outputs differ) or at another precision (fp16 -> fp32 on an adapter without 'shader-f16')
+ * is never reused in its place.
+ */
+export interface TileVariant {
+  /** sha256 (or version) of the weights the tile ran with */
+  weights?: string;
+  /** the execution provider that ran ('webgpu', 'wasm'), after any fallback */
+  ep?: string;
+  /** the precision of the weights that ran ('fp32', 'fp16'), after any fallback */
+  precision?: string;
+}
+
 /** An object found in a tile (instances), in level-local voxel coordinates of the whole level. */
 export interface Detection {
   x: number;
@@ -59,6 +74,8 @@ export interface TileOutput {
   float?: Float32Array[];
   /** names of the float channels (network outputs) */
   channels?: string[];
+  /** what this tile ran on, when the backend knows it (a run-time fallback makes it differ from PreparedJob.variant) */
+  variant?: TileVariant;
 }
 
 /** What `prepare` decides for a job: its tiling (one pass when `core` is null) and what the runner needs to know. */
@@ -78,6 +95,8 @@ export interface PreparedJob {
   decode?: OnnxDecode & { sp?: number[] };
   /** values the backend derived in prepare that its tiles need (structured-cloneable; e.g. the input normalization) */
   params?: Record<string, unknown>;
+  /** what the tiles are expected to run on (weights, execution provider, precision): the cache key's variant (TileVariant) */
+  variant?: TileVariant;
 }
 
 export interface TileContext {

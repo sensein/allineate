@@ -7,7 +7,7 @@
 // Environment-neutral: the host gives it ONNX Runtime, the volume reader and fetch (the worker: backends/local.ts; node tests:
 // onnxruntime-web's node build and the synthetic volume).
 import { webGpuCompatNote } from '@legacy/webgpu-compat.js';
-import type { Backend, BackendCapabilities, PreparedJob, TileContext, TileOutput } from '../backend.js';
+import type { Backend, BackendCapabilities, PreparedJob, TileContext, TileOutput, TileVariant } from '../backend.js';
 import { cancel, isCancelled, raceCancel, throwIfCancelled } from '../cancel.js';
 import { tilingFor } from '../geometry.js';
 import type { JobDescription, JobSource } from '../job.js';
@@ -173,6 +173,9 @@ const CAPS = (ep: string): BackendCapabilities => ({
   blend: 'feather',
   viewIndependent: true,
 });
+
+/** What a session's tiles depend on besides the run parameters (backend.ts TileVariant): the weights, provider and precision loaded. */
+const variantOf = (s: Loaded): TileVariant => ({ weights: s.sha256, ep: s.ep, precision: s.precision });
 
 /** onnxruntime-web returns float32 outputs as Float32Array; fp16 graphs exported with fp32 outputs do too. */
 function asFloat32(d: unknown, name: string): Float32Array {
@@ -380,6 +383,8 @@ export class OnnxBackend implements Backend {
       caps: CAPS(s.ep),
       decode: { ...spec.decode, sp },
       params: { norm, precision, ...(perTile ? { viewPerTile: true } : {}) },
+      // the weights, provider and precision the tiles run on (after any fallback known now): part of each tile's cache key
+      variant: variantOf(s),
       info: {
         ep: s.ep,
         epReason: this.reason,
@@ -476,6 +481,8 @@ export class OnnxBackend implements Backend {
         ms: { read: Math.round(t1 - t0), model: Math.round(t2 - t1) },
         ...(s.fallback ? { epFallback: s.fallback } : {}),
       },
+      // what this tile ran on: after a run-time fallback, WASM (the runner keeps the tile under it, and looks up the next under it)
+      variant: variantOf(s),
     };
   }
 

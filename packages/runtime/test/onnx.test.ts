@@ -1037,6 +1037,36 @@ describe('a WebGPU session that fails at run time falls back to WASM (shader com
     s2.b.dispose();
   });
 
+  it('cache keys follow what ran (#111): a fallback keeps tiles under WASM and the fp16 weights it loaded; WebGPU misses them', async () => {
+    const log: string[] = [];
+    const cache = new ByteLru<TileOutput>(1e9);
+    // fp16 asked for on an adapter without 'shader-f16': the fp32 weights on WebGPU, which fails at its first run; the WASM
+    // session that replaces it loads the fp16 weights asked for
+    const providers = async () => ({ order: ['webgpu', 'wasm'], reason: 'test', f16: false });
+    const h = failingHost(log, () => new Error(SHADER));
+    const b = new OnnxBackend({ ...h, providers });
+    const job = resolveJob(params({ precision: 'fp16' }), reg());
+    const r = await runJob(job, b, { cache });
+    expect(r.prep.variant).toEqual({ weights: TINY.sha256, ep: 'webgpu', precision: 'fp32' });
+    const ran = { weights: TINY16.sha256, ep: 'wasm', precision: 'fp16' };
+    expect(r.variant).toEqual(ran);
+    expect(r.cached).toBe(0);
+    expect(cache.keys()).toHaveLength(9);
+    for (const k of cache.keys()) expect(k).toContain(`"ep":"wasm","precision":"fp16","weights":"${TINY16.sha256}"`);
+    // the next job of this context starts on WASM (WebGPU failed to compile here): every tile from the cache
+    const b2 = new OnnxBackend({ ...failingHost(log, () => new Error(SHADER)), providers });
+    const again = await runJob(job, b2, { cache });
+    expect(again.prep.variant).toEqual(ran);
+    expect(again.cached).toBe(9);
+    // in a context where WebGPU works (fp32 on WebGPU), the WASM fp16 tiles are not reused
+    resetWebgpuFailure();
+    const b3 = new OnnxBackend({ ...failingHost([], null), providers });
+    const gpu = await runJob(job, b3, { cache });
+    expect(gpu.variant).toEqual({ weights: TINY.sha256, ep: 'webgpu', precision: 'fp32' });
+    expect(gpu.cached).toBe(0);
+    for (const x of [b, b2, b3]) x.dispose();
+  });
+
   // last in the file: the rewrite stays installed in this module once installed
   it("keeps the Firefox WGSL rewrite's note in the fallback message (and does not report it a second time)", async () => {
     const g = globalThis as { GPUDevice?: unknown };
