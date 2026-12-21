@@ -180,7 +180,10 @@ How the hook uses it:
   the tile cache; a worker still busy with a cancelled tile after its grace time is terminated and replaced (its other
   requests are re-sent). The grace time is per backend (`DEFAULT_GRACE_MS` in `client.ts`): 1.5 s for the WGSL program
   backends, 30 s for the others (reference models, ONNX networks), whose tiles take seconds and whose sessions would be
-  lost with the worker; a cancelled `prepare` (weights, sessions, programs) never replaces the worker. Messages between
+  lost with the worker; a cancelled `prepare` (weights, sessions, programs) never replaces the worker. Work already on the
+  GPU cannot be interrupted and the worker is never terminated during it (#141), so hier programs submit a tile's GPU work
+  in steps of about one input plane (`HierGPU.run` in `demo/hier.js`): between two steps the worker reports the device idle
+  and a cancelled tile stops there, so a cancel waits for one step, not the whole slab (#163). Messages between
   page and worker are checked (`protocol.ts`): a bad or unknown request or reply fails its request instead of leaving it
   waiting. In continuous mode a new run starts once the view has settled (600 ms), as before. The hook compares the view in the next
   task, never inside Neuroglancer's change notification: serializing the state in the middle of a layer-list restore broke
