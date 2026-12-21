@@ -83,9 +83,13 @@ Rules the core keeps:
   threw `Cannot read properties of undefined (reading 'generation')`. The core deactivates the mouse for the restore (it
   comes back on the next move) and gives any layer still missing one an initial hover state. A new `local://annotations`
   layer without a transform gets the viewer's own dimensions: removing one in its own space changed the global coordinate
-  space and Neuroglancer moved the position by half a voxel (to a voxel center). The rebuild also empties the global
-  coordinate space for a moment, and Neuroglancer then falls back to its default display dimensions (t, z, y on a zarr
-  strip); the core puts the view's own back once the space has them again.
+  space and Neuroglancer moved the position by half a voxel (to a voxel center). The rebuild removes the layers one by one,
+  so the global coordinate space follows the layers left and then empties. Neuroglancer then fell back to its default
+  display dimensions (t, z, y on a zarr strip), and when segmentation layers (x, y, z only) came after every layer with t,
+  the space lost t first and the position was re-centred once the layers came back (0.5 on every axis, e.g. after
+  regenerating the segmentations of a shared link). The core holds the space for the restore (it retains Neuroglancer's
+  coordinate-space combiner, as Neuroglancer does while a layer loads), so the space keeps its dimensions until the new
+  layers have loaded; for a viewer without that hold it puts the view's own back once the space has them again.
 - **Continuous mode** runs once the view (position, zoom, layout, the person's own layers) has not changed for 600 ms;
   writing the app's `allineate ...` result layers (or the tracing module's `trace ...` layers) is not a change. The core
   offers `onViewSettled(cb, { delayMs: 600 })` for this, but it reads the state inside Neuroglancer's change

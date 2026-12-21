@@ -738,7 +738,12 @@ function createViewerCore(viewer) {
     if (text === before) return false;
     patch();
     quietMouse();
-    viewer.layerSpecification.restoreState(JSON.parse(text));
+    const release = viewer.layerSpecification.coordinateSpaceCombiner?.retain();
+    try {
+      viewer.layerSpecification.restoreState(JSON.parse(text));
+    } finally {
+      release?.();
+    }
     urls = null;
     patch();
     keepView(Object.keys(st.dimensions ?? {}), st.position, Array.isArray(st.displayDimensions) ? st.displayDimensions : null);

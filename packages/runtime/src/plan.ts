@@ -159,7 +159,10 @@ export interface PlanInput {
 
 export interface PlanResult extends Partial<ZSlab> {
   accepted: boolean;
+  /** um per screen pixel of the padded run box (1.3x the view's); picks levels */
   umPerPx: number;
+  /** um per screen pixel of the view as displayed; declared zoom bands and messages use it */
+  viewUmPerPx?: number;
   reason?: string;
   level?: number;
   box?: Box;
