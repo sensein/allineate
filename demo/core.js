@@ -12,8 +12,9 @@ function viewKey(state, ignoreLayer = () => false) {
 var cloneState = (x) => JSON.parse(JSON.stringify(x));
 
 // packages/core/src/layers.ts
-var HW_PREFIX = "hwseg ";
-var isHwLayer = (name) => name.startsWith(HW_PREFIX);
+var HW_PREFIX = "allineate ";
+var LEGACY_HW_PREFIX = "hwseg ";
+var isHwLayer = (name) => name.startsWith(HW_PREFIX) || name.startsWith(LEGACY_HW_PREFIX);
 var isImageLayer = (l) => l.type === "image";
 var isSegmentationLayer = (l) => l.type === "segmentation";
 function segLayer(name, source, alpha, extra = {}) {
@@ -1097,6 +1098,7 @@ export {
   CLAIM,
   HEADER_ONLY,
   HW_PREFIX,
+  LEGACY_HW_PREFIX,
   Lru,
   NG,
   NG_SHADER,

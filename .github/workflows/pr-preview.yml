@@ -48,7 +48,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, ref: main }
       - name: The production site (latest successful CI run on main), without the previews it carried
         run: python3 scripts/pr_previews.py production --out "$RUNNER_TEMP/site"
@@ -96,7 +96,7 @@ jobs:
       MANIFEST: ${{ needs.assemble.outputs.manifest }}
       PAGE_URL: ${{ needs.deploy.outputs.page_url || format('https://{0}.github.io/{1}/', github.repository_owner, github.event.repository.name) }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, ref: main }
       - name: Write or edit the preview comments
         run: |

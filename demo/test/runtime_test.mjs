@@ -20,8 +20,11 @@
 // - a copied link of a tiled run regenerates on exactly the stored tiles with the same labels; without `tile` it uses the derived
 //   box-aligned tiles (PARTS=replay: its own hier_vessels run on a small view, REPLAY_VIEW, so that the run and both
 //   regenerations take few tiles; only when COVER includes hier_vessels, which CI's runner leaves out for time).
+// - a cancelled hier slab stops between planes (issue #163): its GPU work runs in steps of about one input plane, and a cancel
+//   during it frees the worker within about one step, with no step started after the cancel (PARTS=hiercancel; HIER_CANCEL).
 // - everything runs under the site's own Content Security Policy (#71): no violation in a page or in the runtime's worker.
-// Env: SITE=<assembled tree>, SHOT_DIR, PORT, GPU=hw (hardware WebGPU; default SwiftShader), PARTS=registry,cancel,continuous,coverage,replay,kinds(,onnx),
+// Env: SITE=<assembled tree>, SHOT_DIR, PORT, GPU=hw (hardware WebGPU; default SwiftShader),
+// PARTS=registry,cancel,hiercancel,continuous,coverage,replay,kinds(,onnx), HIER_CANCEL=<model>@<um per px>x<planes> (default hier_vessels@1.2x9),
 // COVER=<model>@<um per px>,... (default hier_regions@24,hier_vessels@1.2), DEPTH (planes of the coverage runs, default 1: SwiftShader
 // is slow), CANCEL_MS (default 500), REPLAY_VIEW=<width>x<height> (default 480x320), WEIGHTS (PARTS=onnx: a directory with the
 // registry's Hugging Face files, answered locally by scripts/weights_route.mjs; without it they are downloaded from the Hub).
@@ -34,7 +37,7 @@ import { watchCsp } from './csp_watch.mjs';
 import { routeWeights } from '../../scripts/weights_route.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8451);
-const PARTS = (process.env.PARTS || 'registry,cancel,continuous,coverage,replay,kinds').split(','), CANCEL_MS = +(process.env.CANCEL_MS || 500);
+const PARTS = (process.env.PARTS || 'registry,cancel,hiercancel,continuous,coverage,replay,kinds').split(','), CANCEL_MS = +(process.env.CANCEL_MS || 500);
 const DEPTH = +(process.env.DEPTH || 1);
 const [RW, RH] = (process.env.REPLAY_VIEW || '480x320').split('x').map(Number), REPLAY_VIEW = { width: RW, height: RH };
 const GPU = process.env.GPU === 'hw';
@@ -92,7 +95,7 @@ const pan = (t, dx) => H(t, (dx) => {
   const v = window.viewer, ix = Array.from(v.coordinateSpace.value.names).indexOf('x'), pos = Float32Array.from(v.navigationState.position.value);
   pos[ix] += dx; v.navigationState.position.value = pos; return performance.now(); }, dx);
 const viewJobs = (t) => H(t, () => window.__hwNg.runtime.scheduler.history.filter((j) => j.lane === 'view'));
-const hwLayers = (t) => H(t, () => window.__hwNg.core.layers().filter((l) => /^hwseg /.test(l.name)).map((l) => l.name));
+const hwLayers = (t) => H(t, () => window.__hwNg.core.layers().filter((l) => /^allineate /.test(l.name)).map((l) => l.name));
 const waitIdle = (t, ms) => t.page.waitForFunction(() => !window.__hwNg.busy, null, { timeout: ms, polling: 250 });
 /** the runtime's state when a wait runs out: the scheduler's running and queued jobs, the requests in flight in the worker, the counters */
 const runtimeState = (t) => H(t, () => { const s = window.__hwNg.runtime, c = s.client;
@@ -128,7 +131,7 @@ if (PARTS.includes('registry')) {
     const afterClick = window.__hwNg.runtime.scheduler.history.length;
     await window.__hwNg.runModel('hier_vessels');                                // valid in the file, but the registry is not: still refused
     return { menu, shown, error: window.__hwNg.registryError, disabled: button.disabled, clicked: afterClick - jobs0,
-      status: window.__hwNg.status, runs: window.__hwNg.runs, layers: window.__hwNg.core.layers().filter((l) => /^hwseg /.test(l.name)).length };
+      status: window.__hwNg.status, runs: window.__hwNg.runs, layers: window.__hwNg.core.layers().filter((l) => /^allineate /.test(l.name)).length };
   });
   check('a registry that fails its checks is never used: the menu offers no model', r.menu.length === 0, JSON.stringify(r.menu));
   check('... the panel says why', /^model registry unavailable, no model can run: model registry is invalid: .*status: "bogus"/.test(r.error || '')
@@ -189,6 +192,40 @@ if (PARTS.includes('cancel')) {
   await t.page.close();
 }
 
+// ---- 1b. a cancelled hier slab stops between planes (issue #163). Hier programs submit a slab's GPU work in steps of about one
+// input plane (demo/hier.js HierGPU.run); between two steps the worker reports the device idle and a cancelled tile stops there.
+// Before, the whole slab ran to its end (minutes on SwiftShader). Its own small view, so a step takes seconds.
+if (PARTS.includes('hiercancel')) {
+  const [hm, hrest] = (process.env.HIER_CANCEL || 'hier_vessels@1.2x9').split('@'), [hp, hz] = hrest.split('x').map(Number);
+  const small = await browser.newContext({ viewport: REPLAY_VIEW });
+  const t = await open(0.5, 0.5, hp, 'hier cancel', small);
+  await H(t, (n) => window.__hwNg.setDepth(n), hz);
+  // the client's GPU counters, and the tiles of the run from the view done so far (before, its first tile ran as one step)
+  const gpu = () => H(t, () => { const v = window.__hwNg.runtime.scheduler.running.find((j) => j.lane === 'view');
+    return { ...window.__hwNg.runtime.client.stats, inFlight: window.__hwNg.runtime.client.inFlight, now: performance.now(),
+      tilesDone: v && v.progress && v.progress.phase === 'tile' ? v.progress.done : 0 }; });
+  const w0 = await gpu();
+  await H(t, (m) => { window.__hwNg.runModel(m); }, hm);
+  // a few steps of the first tile's GPU work have run: the next is on the device
+  const going = await t.page.waitForFunction((n) => window.__hwNg.runtime.client.stats.gpuSteps >= n, w0.gpuSteps + 3, { timeout: 900000, polling: 100 })
+    .then(() => true, () => false);
+  if (!going) console.log(`TIMEOUT  no third GPU step of ${hm} after 900 s; runtime state: ${JSON.stringify(await runtimeState(t))}`);
+  const atPan = await gpu(), tPan = await pan(t, 400);
+  const freed = await t.page.waitForFunction(() => window.__hwNg.runtime.client.inFlight === 0, null, { timeout: 600000, polling: 50 })
+    .then(() => true, () => false);
+  const w = await gpu(), ms = w.now - tPan, after = w.gpuSteps - atPan.gpuSteps;
+  const jobs = await viewJobs(t), job = jobs[jobs.length - 1];
+  check(`${hm} at ${hp} um/px over ${hz} planes runs its first tile's GPU work in steps (${atPan.gpuSteps - w0.gpuSteps} by the cancel, longest ${w.gpuStepMaxMs} ms)`,
+    going && atPan.tilesDone === 0 && w.gpuStepMaxMs > 0, JSON.stringify({ atPan, w }));
+  check(`... a cancel during it frees the worker within about one step (${ms.toFixed(0)} ms after the pan)`,
+    freed && ms <= w.gpuStepMaxMs + 3000, `${JSON.stringify(w)} | job ${job && job.state} (${job && job.reason})`);
+  check('... and no step starts after the cancel (the one on the device finishes; no worker terminated during GPU work)',
+    after <= 1 && w.terminatedDuringGpu === 0 && !!job && job.state === 'cancelled', `${after} step(s) after the pan | ${JSON.stringify(w)}`);
+  check('hier cancel: no page errors', t.errs.length === 0, t.errs.slice(0, 3).join(' ; '));
+  await t.page.close();
+  await small.close();
+}
+
 // ---- 2. continuous mode: bursts of pans, pans during runs; never a stale job queued or completed
 if (PARTS.includes('continuous')) {
   const t = await open(0.5, 0.5, 3, 'continuous');
@@ -237,7 +274,7 @@ if (PARTS.includes('continuous')) {
 // the runtime) regenerates on the derived box-aligned tiles.
 /** the run's segmentation layer: its volume id (without stamp), its parameters and a hash of its labels (once computed) */
 const segOf = (f) => f.evaluate(async () => {
-  const S = window.__hwNg.volumes.store, seg = (window.__hwNg.viewState().layers || []).find((l) => l.type === 'segmentation' && /^hwseg /.test(l.name));
+  const S = window.__hwNg.volumes.store, seg = (window.__hwNg.viewState().layers || []).find((l) => l.type === 'segmentation' && /^allineate /.test(l.name));
   if (!seg) return null;
   const url = String(seg.source.url || seg.source), id = url.split('/virtual/seg/')[1].split('.')[0];
   const r = S.results.get(id), blocks = r ? await r : null;
