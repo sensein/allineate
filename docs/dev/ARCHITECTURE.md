@@ -134,6 +134,13 @@ Rules the core keeps:
   `floor(z / 2^level)` at coarser levels. Every model run uses it: cell models through `zSlab` (`plan.ts`, floor since the
   pilot), regions, hierarchical regions and Python reads (`ng.read`) in the hook. The pilot rounded for hierarchical
   regions and Python reads, which picked the next plane in the upper half of each voxel.
+- **No data in Python reads**: `ng.read` (`pyRead` in the hook) asks `Zarr.crop` / `Slab.crop` for their optional `valid`
+  mask (1 where a strip holds a raw value other than 0; raw 0 is padding, a missing chunk, or outside every strip) and
+  sets the other voxels to NaN. `View.valid` mirrors it; the prelude's helpers skip NaN (normalized smoothing, Otsu over
+  valid voxels, counted in float64 because Pyodide's numpy is 32-bit) and `ng.segmentation` writes 0 there. Other
+  callers of `crop` get the same values as before. Migration: Python code written before this (also in older links) that
+  calls `v.data.std()`, `np.median` / `np.percentile` on `v.data` or scipy filters should use `v.data[v.valid]` or
+  `v.filled()`; with NaN those give NaN, and NaN thresholds give empty masks.
 
 Not done yet: the layer manager still rebuilds the whole layer list on each change (Neuroglancer then reloads every layer,
 including the image); adding and removing single managed layers needs Neuroglancer's `makeLayer`, which the build does not

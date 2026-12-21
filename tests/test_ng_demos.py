@@ -224,3 +224,31 @@ def test_otsu_has_no_integer_overflow_on_32_bit_numpy():
         for k, v in saved.items():
             if v is None: sys.modules.pop(k, None)
             else: sys.modules[k] = v
+
+
+def test_demos_on_a_view_without_data(capsys):
+    """A view that holds no image at all (e.g. outside every strip): every demo finishes, prints no NaN and writes no labels."""
+    ng, View, saved = load_ng()
+    try:
+        data = np.full((5, 40, 60), np.nan, np.float32)
+        out = {"seg": [], "ann": []}
+
+        async def read(level=None, depth=9, margin=0.15):
+            return View(FakeR(data, 3, (20.5, 29.0, 20.5), 8.0))
+        async def segmentation(labels, view, name="x"):
+            out["seg"].append(int((np.asarray(labels) > 0).sum()))
+        async def annotations(points, view, radii_um=None, name="x"):
+            out["ann"].append(len(points))
+        ng.read, ng.segmentation, ng.annotations = read, segmentation, annotations
+        for d in json.loads((ROOT / "demos" / "index.json").read_text()):
+            res = eval(compile((ROOT / "demos" / d["file"]).read_text(), d["file"], "exec", flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT),
+                       {"ng": ng, "__name__": "demo"})
+            if asyncio.iscoroutine(res):
+                asyncio.run(res)
+        text = capsys.readouterr().out
+        assert "nan" not in text.lower(), text
+        assert all(n == 0 for n in out["seg"]), out
+    finally:
+        for k, v in saved.items():
+            if v is None: sys.modules.pop(k, None)
+            else: sys.modules[k] = v

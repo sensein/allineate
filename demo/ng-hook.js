@@ -352,7 +352,8 @@ async function detect(ctx) {
   if (needs.exposure && gpu) { say(`${label}: streaming exposure window over ${x1 - x0}x${y1 - y0} voxels at level ${P.level}...`); rec = P.rec = await runtime.exposure(srcSpec, P.level, zl, P.box, signal); }
   if (needs.norm) {                                                              // the model's own percentiles over the displayed plane of the whole field of view
     say(`${key}: normalization window over the field of view...`);
-    P.norm = fovNorm(key, await zarr.crop(P.level, zl, zl + 1, y0, y1, x0, x1)); throwIfCancelled(signal);
+    const valid = new Uint8Array((y1 - y0) * (x1 - x0));                       // no data (padding, outside the strips) stays out of the window
+    P.norm = fovNorm(key, await zarr.crop(P.level, zl, zl + 1, y0, y1, x0, x1, valid), valid); throwIfCancelled(signal);
   }
   const R = await runtime.run(P, { signal, fresh: true, say, onProgress: (p) => {
     ctx.progress(p);
