@@ -139,9 +139,11 @@ docs/models/runs/unet3d-tasks-a100 docs/models/runs/unet3d-tasks-rtx-12k` rebuil
 compares the tree ids; both match. On 2026-12-19 the check also passed in a new full-history clone from GitHub
 (`git clone`, not shallow), which has neither run commit nor the SSL run commits underneath: at `5cab1a4` both
 records, and the 48 SSL records, were rebuilt exactly, and the run-code tests in `tests/test_task_heads.py` and
-`tests/test_ssl.py` passed there. CI repeats it on every push: the `run-code` job checks out full history
+`tests/test_ssl.py` passed there. `5cab1a4` is `3c62205` since the rebase onto main `12c244c` (2026-12-21); a clone of
+this branch alone (`git clone --single-branch`, none of those commits) again rebuilt all 50 records exactly and passed
+those tests. CI repeats it on every push: the `run-code` job checks out full history
 (`fetch-depth: 0`; a shallow clone lacks `ce8bf3e`) and runs `check` on every run record that has a `CODE.json`.
-This branch's code differs from the runs' code: #13's candidates and #14's
+This branch's code differs from the runs' code: main's newer code (up to `12c244c`), #13's candidates and #14's
 pretraining underneath, the ONNX upsampling graph and metadata, spelling, and evaluation that passes the context to
 candidate (a). The rules and their parameters are the same; the runs were not repeated with this branch's code.
 
