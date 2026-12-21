@@ -76,6 +76,8 @@ export type ExploreState = 'browse' | 'view';
 export interface ExploreApi {
   browse: HTMLElement;
   view: HTMLElement;
+  /** where the viewing layout holds the channel manager (#18), below the channel boxes; the page moves it in */
+  chanSlot: HTMLElement;
   readonly state: ExploreState;
   show(s: ExploreState): void;
   /** the samples in the list now (after the filters) */
@@ -304,6 +306,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   const back = h('button', { type: 'button', id: 'hw-ex-back', onclick: () => show('browse') }, '‹ All samples');
   const vTitle = h('h3', { id: 'hw-ex-title' });
   const chans = h('div', { id: 'hw-ex-channels', role: 'group', 'aria-label': 'channels' });
+  const chanSlot = h('div', { id: 'hw-ex-chanslot', className: 'hw-chanslot' });
   const vMeta = h('dl', { id: 'hw-ex-meta', className: 'hw-ex-dl' });
   const vSide = h('dl', { id: 'hw-ex-sidecar', className: 'hw-ex-dl' });
   const view = h(
@@ -312,8 +315,13 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     back,
     vTitle,
     h('h4', {}, 'Channels'),
-    h('p', { className: 'note' }, 'Stains imaged in the same acquisition, one image layer each. Colors and presets arrive with #52.'),
+    h(
+      'p',
+      { className: 'note' },
+      'Stains imaged in the same acquisition, one image layer each: tick to show. Colors, windows and presets below.',
+    ),
     chans,
+    chanSlot,
     h('h4', {}, 'Sample'),
     vMeta,
     h('h4', {}, 'From the sidecar'),
@@ -627,6 +635,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   return {
     browse,
     view,
+    chanSlot,
     get state() {
       return state;
     },

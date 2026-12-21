@@ -2,9 +2,9 @@
 
 Many samples in [DANDI:000108](https://dandiarchive.org/dandiset/000108) were imaged with two or three stains in one
 acquisition: for example nuclei (YO) and neurons (NeuN, `NN`) of the same slab. These stains share one voxel grid, so the
-viewer can show them on top of each other, each in its own color. This page describes the **Channels** panel in the
-sidebar that does this (issue #18). For the rest of the page, see the user guide (`docs/user/GUIDE.md`, on its way in a
-separate pull request).
+viewer can show them on top of each other, each in its own color. This page describes the **Channels** panel that does
+this (issue #18). For the rest of the page, see the [README](../../README.md) and the modes design
+([`docs/design/UI-MODES.md`](../design/UI-MODES.md)).
 
 The screenshots were taken on 2026-12-16 from branch `issue-18-multichannel` by `demo/test/channels_test.mjs`, in headless
 Chromium with software WebGPU (SwiftShader), a 1440 x 900 window and a device scale factor of 2 (the red-green and fire
@@ -15,6 +15,7 @@ zoomed into cortex, with **auto** pressed on both channels.
 
 ## Contents
 
+- [Where the panel is](#where-the-panel-is)
 - [Open a multi-channel view](#open-a-multi-channel-view)
 - [The Channels panel](#the-channels-panel)
 - [Presets](#presets)
@@ -27,11 +28,25 @@ zoomed into cortex, with **auto** pressed on both channels.
 - [Design: one layer per channel](#design-one-layer-per-channel)
 - [Not built yet](#not-built-yet)
 
+## Where the panel is
+
+The page is laid out in modes. The Channels panel goes where the mode shows the image:
+
+- **Explore**: beside the view, below the sample's stain boxes, open. When Explore opens a sample, its other stains are
+  already in the view, hidden; the boxes show or hide them, and the panel colors them (a preset or a color turns a hidden
+  stain into a channel). Opening the sample again keeps one layer per stain.
+- **Annotate**: in the right panel, folded.
+- **Workbench**: with the other controls, folded.
+- **Compare** and **Review** do not show it.
+
+Each mode keeps the panel open or folded as you last left it there. The screenshots below show it in the controls of an
+earlier sidebar layout; the panel itself is the same.
+
 ## Open a multi-channel view
 
-Pick a subject, sample and stain in the sidebar as usual, then open **Channels** below the link box. The panel lists the
-stains imaged in the same acquisition (same subject, sample and session). The sidebar's stain is ticked and cannot be
-unticked: it is the first channel. Tick another stain to add it; untick it to remove it. 165 of the 234 acquisitions in
+Pick a subject, sample and stain as usual (Explore, or the Data section in Workbench), then open **Channels**. The panel
+lists the stains imaged in the same acquisition (same subject, sample and session). The main stain (the Data section's
+stain) is ticked and cannot be unticked: it is the first channel. Tick another stain to add it; untick it to remove it. 165 of the 234 acquisitions in
 the dataset have more than one stain. When an acquisition has only one, the panel says so.
 
 A deep link can ask for the extra stains with `channels=` (comma-separated stain names):
@@ -66,7 +81,7 @@ In strip mode, each channel is the same strip (chunk) of its stain.
 | **lo / hi** | the display window, in log(I + 1) units of the 16-bit counts (the same units as the exposure window of the models) |
 | **gamma** | gamma of the windowed intensity |
 | **opacity** | the channel's weight in the blend |
-| **make model input** | make this stain the sidebar stain, so it becomes the first channel ([below](#models-and-python-use-the-first-channel)) |
+| **make model input** | make this stain the main stain, so it becomes the first channel ([below](#models-and-python-use-the-first-channel)) |
 | **Model results** | one row per model result: visibility and segment opacity ([below](#model-results)) |
 
 Edits go to the open Neuroglancer layers directly: the image is not reloaded, and the view does not move. Adding or removing
@@ -74,7 +89,7 @@ a channel rebuilds the layer list, which reloads the image.
 
 Each channel is a Neuroglancer image layer named after its stain (`YO slab (10 strips, stitched)`, `NN slab ...`). Its
 controls are the shader controls of that layer, so Neuroglancer's own layer panel (the layer's **Rendering** tab) shows the
-same color, window and gamma; edits made there show up in the sidebar within a second while the panel is open, and the other way round.
+same color, window and gamma; edits made there show up in the panel within a second while it is open, and the other way round.
 
 ## Presets
 
@@ -122,9 +137,9 @@ visibility and a slider for the opacity of the segments, next to the channels. T
 
 ## Models and Python use the first channel
 
-Models and Python code run on one stain: the first channel, which is the sidebar's stain. The model's exposure window still
+Models and Python code run on one stain: the first channel, which is the main stain. The model's exposure window still
 applies to that channel. To run a model on another stain of the view, click **make model input** on its row: that stain
-becomes the sidebar stain and the first channel, the previous one becomes a channel after it, and the sample and session
+becomes the main stain and the first channel, the previous one becomes a channel after it, and the sample and session
 stay.
 
 ## Links
@@ -182,7 +197,7 @@ There are two ways to show several stains in Neuroglancer: one image layer per s
 - **Models and Python stay single-stain.** The models were trained on one stain and read the first image layer; they do not
   change.
 - **Neuroglancer's own panels work per channel**: the layer bar toggles a channel, and the layer panel edits its shader
-  controls, which the sidebar follows.
+  controls, which the panel follows.
 
 The cost: blending happens in Neuroglancer's layer compositing (additive or over), not in one shader, so a mix that needs
 two stains in one expression (for example a ratio) is not possible. None of the presets needs that.

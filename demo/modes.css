@@ -131,6 +131,10 @@ body[data-hw-mode="explore"] #hw-explore { display:flex; flex-direction:column; 
 #hw-ex-back { width:auto; margin:0 0 6px; }
 .hw-ex-dl { grid-template-columns:auto 1fr; margin-top:4px; }
 .hw-ex-next { margin-top:12px; }
+/* the channel manager (#18) in Explore's viewing layout. When Explore opened the sample with its stains, the boxes above
+   already show and hide each one, so the manager's own stain boxes (which add and remove channels) are left out */
+#hw-ex-chanslot #chanpanel { margin-top:8px; border-top:1px solid var(--line); }
+#hw-explore-view:has(#hw-ex-channels > label + label) #hw-ex-chanslot :is(#ch-stains, .ch-intro) { display:none; }
 
 /* Compare (#151): what it is for, presets, and the empty state */
 #hw-cmp-explain, .hw-presets-wrap, #hw-cmp-empty { grid-column:1 / -1; margin:0; }

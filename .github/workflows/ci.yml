@@ -269,7 +269,7 @@ jobs:
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site" }
         run: node demo/test/about_test.mjs
-      # -- shard 2: freehand tracing, traced outlines and channels
+      # -- shard 2: freehand tracing, traced outlines and channels (~7 min)
       - name: Freehand tracing (drag on a panel, painted layer via the service worker, undo, export / reload, shared link)
         if: matrix.shard == 2
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }

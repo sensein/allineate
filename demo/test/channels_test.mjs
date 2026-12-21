@@ -1,6 +1,6 @@
 // Multi-channel views end to end (issue #18), on the assembled site with real data streamed from DANDI 000108: subject MITU01,
 // sample 90, stains YO (nuclei) and NN (NeuN), imaged in one acquisition on one voxel grid, each a whole stitched slab served
-// as a virtual volume. Checks, through the sidebar channel manager:
+// as a virtual volume. Checks, through the channel manager beside the view in Explore (where a link to a sample opens):
 // - ?channels=NN opens YO + NN as two additive channel layers (green, magenta) whose shaders compile and whose volumes load;
 // - what Neuroglancer draws follows the channels (mean color of the panel: mute NN removes magenta, solo NN removes green);
 // - slider, color and LUT edits go to the live layers (no layer-list rebuild, the image is not reloaded);
@@ -10,7 +10,11 @@
 // - "make model input" swaps the first channel; strip mode uses the same strip of each stain, and its auto window reads the zarr
 //   strip directly; a single-stain view is unchanged;
 // - in two tabs of one browser, a stain added to an open stitched view carries its tab's page token, its chunks over the second
-//   strip come from that tab, and Auto over the second strip reads that strip, also after the service worker is stopped (#134).
+//   strip come from that tab, and Auto over the second strip reads that strip, also after the service worker is stopped (#134);
+// - in the UI modes (#185): the panel sits beside the view in Explore (open) and Annotate (folded), in Workbench's controls
+//   (folded), each mode keeping it open or folded; in Explore it colors the stains Explore opened hidden, and opening the
+//   sample again adds no second layer of a stain the view already has;
+// - all of it under the site's Content Security Policy (issue #71): no violations.
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT, DSF (device scale factor of the screenshots, default 1), DOCS=1 (zoomed screenshots for
 // docs/user/CHANNELS.md; on by default with DSF >= 2), MODEL=1 (also run the stable hier_regions model for the overlay screenshot;
 // needs WebGPU, slow on SwiftShader).
@@ -18,6 +22,7 @@ import { chromium } from 'playwright';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
+import { watchCsp } from './csp_watch.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8451), DSF = +(process.env.DSF || 1);
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css',
@@ -31,6 +36,7 @@ const srv = http.createServer((q, r) => {
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU',
   '--disable-vulkan-surface', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
   '--ignore-gpu-blocklist', '--headless=new'] });
+const csp = watchCsp(browser);                                            // the site runs under its own policy (issue #71)
 let fails = 0;
 const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -123,7 +129,7 @@ const grayMatterNN = (t) => t.page.evaluate(async () => {
   blocks.sort((p, q) => p.mean - q.mean);
   return blocks.length ? blocks[Math.floor(0.95 * (blocks.length - 1))] : null;
 });
-/** controls of the channel row of `stain` in the sidebar */
+/** controls of the channel row of `stain` in the channel manager */
 const row = (t, stain) => t.page.locator(`#ch-rows .ch-row[data-layer^="${stain} "]`);
 const panelState = (t) => t.page.evaluate(() => JSON.parse(JSON.stringify(window.__shell.channels.state)));
 const setValue = (loc, v) => loc.evaluate((el, v) => { el.value = String(v); el.dispatchEvent(new Event('input', { bubbles: true })); }, v);
@@ -144,11 +150,18 @@ const shaderProblems = (t) => t.frame().evaluate(() => window.viewer.layerManage
     return e || (p && p.length) ? `${ml.name}: ${e ? e.message || JSON.stringify(e) : ''} ${p && p.length ? JSON.stringify(p) : ''}` : null; })
   .filter(Boolean));
 const removeSegs = (t) => t.frame().evaluate(() => window.__hwNg.core.removeLayer((l) => l.type === 'segmentation'));
+/** the channel manager unfolded (Explore shows it open; a click on its summary would fold it) */
+async function openPanel(t) {
+  if (!(await t.page.evaluate(() => document.getElementById('chanpanel').open))) await t.page.click('#chanpanel > summary');
+  await sleep(300);
+}
+/** switch the UI mode from the top bar (#185) */
+const setMode = async (t, m) => { await t.page.click(`#hw-modeswitch [data-mode="${m}"]`); await sleep(800); };
 
 // ---- 1. a deep link with a second stain
 const ctxA = await newCtx();
 const A = await openShell(ctxA, BASE + 'index.html?sub=MITU01&stain=YO&sample=90&channels=NN', 'A');
-await A.page.click('#chanpanel summary');
+await openPanel(A);
 await A.frame().evaluate(() => { window.viewer.showAxisLines.value = false; });   // the red / green axis lines would count as color
 let im = await images(A);
 check('?channels=NN opens two channel layers: YO first (model input), then NN',
@@ -321,7 +334,7 @@ check('the link carries the channel state (ui.ch) next to the Neuroglancer state
   JSON.stringify(hash.ui.ch && { solo: hash.ui.ch.solo, n: hash.ui.ch.channels.length }));
 const ctxB = await newCtx();
 const B = await openShell(ctxB, url.replace(/^https?:\/\/[^/]+\//, BASE), 'B');
-await B.page.click('#chanpanel summary');
+await openPanel(B);
 await sleep(3000);
 const imB = (await images(B)).map(view), psB = await panelState(B);
 const [okA, okB] = [await ownTokens(A), await ownTokens(B)];
@@ -369,12 +382,12 @@ await A.page.waitForFunction(() => { const h = window.__shell.hook(), im = h && 
 await sleep(2000);
 im = await images(A);
 const ui = await A.page.evaluate(() => Object.fromEntries(['stain', 'sample', 'sub'].map((k) => [k, document.getElementById(k).value])));
-check('"make model input": NN becomes the sidebar stain and the first channel, YO the second, same sample',
+check('"make model input": NN becomes the main stain and the first channel, YO the second, same sample',
   ui.stain === 'NN' && ui.sample === '90' && ui.sub === 'MITU01' && im.length === 2 && /^NN/.test(im[0].name) && /^YO/.test(im[1].name),
   JSON.stringify({ ui, names: im.map((l) => l.name) }));
 
-// ---- 8. strip mode: the same strip of each stain (native zarr sources)
-await A.page.selectOption('#mode', 'strip');
+// ---- 8. strip mode: the same strip of each stain (native zarr sources); the View picker is in Workbench's Data section
+await setMode(A, 'workbench'); await A.page.selectOption('#mode', 'strip'); await setMode(A, 'explore');
 await A.page.waitForFunction(() => { const h = window.__shell.hook(), im = h && h.ready && h.core.layers().filter((l) => l.type === 'image');
   return im && im.length === 2 && im.every((l) => /zarr:\/\//.test(JSON.stringify(l.source))); }, null, { timeout: 240000 }).catch(() => {});
 im = await images(A);
@@ -401,7 +414,7 @@ im = await images(C);
 const urlC = await C.page.evaluate(() => window.__shell.shareUrl());
 check('no channels asked for: one image layer with the single-stain shader, no ui.ch in links',
   im.length === 1 && !/hwseg channel/.test(im[0].shader) && !JSON.parse(decodeURIComponent(urlC.split('#s=')[1])).ui.ch, im.map((l) => l.name).join(' | '));
-await C.page.click('#chanpanel summary'); await sleep(1200);
+await openPanel(C); await sleep(1200);
 const offered = await C.page.$$eval('#ch-stains input', (els) => els.map((e) => [e.dataset.stain, e.checked, e.disabled]));
 check('the panel offers the other stains of the acquisition (NN, LEC)',
   JSON.stringify(offered) === JSON.stringify([['YO', true, true], ['NN', false, false], ['LEC', false, false]]), JSON.stringify(offered));
@@ -503,7 +516,7 @@ check('unticking LEC removes it', im.length === 1, im.map((l) => l.name).join(' 
   for (const [tag, t] of [['P', P], ['Q', Q]]) {
     await t.page.bringToFront();
     const reg = await serveNN(t, STRIP2[tag]);
-    await t.page.click('#chanpanel summary');
+    await openPanel(t);
     await t.page.waitForSelector('#ch-stains input[data-stain="NN"]', { timeout: 60000 });
     await t.page.click('#ch-stains input[data-stain="NN"]');
     await t.page.waitForFunction(() => window.__shell.hook().core.layers().filter((l) => l.type === 'image').length === 2, null, { timeout: 180000 })
@@ -554,8 +567,64 @@ check('unticking LEC removes it', im.length === 1, im.map((l) => l.name).join(' 
   await ctxD.close();
 }
 
-const errs = [...A.errs, ...C.errs].filter((e) => !/WebGPU|webgpu|GPUAdapter/.test(e));
+// ---- 11. the UI modes (#185): one panel, placed where the mode views the image (docs/design/UI-MODES.md, "Controls per mode")
+const ctxM = await newCtx();
+const M = await openShell(ctxM, BASE + 'index.html?sub=MITU01&stain=YO&sample=90', 'M');   // a link to a sample: Explore's viewing layout
+{
+  const where = () => M.page.evaluate(() => {
+    const c = document.getElementById('chanpanel'), r = c.getBoundingClientRect(), p = c.parentElement;
+    return { mode: document.body.dataset.hwMode, for: c.closest('[data-for]')?.dataset.for ?? null, slot: p.id || p.dataset.chanFor || '',
+      open: c.open, shown: r.width > 0 && r.height > 0 };
+  });
+  const mode = async (m) => { await setMode(M, m); return where(); };
+  const ready = (n) => M.page.waitForFunction((n) => { const h = window.__shell.hook();
+    return h && h.ready && h.core && h.core.layers().filter((l) => l.type === 'image').length === n; }, n, { timeout: 180000 });
+  const ex = await where();
+  check('Explore: the channel manager is beside the view, below the stain boxes, and open',
+    ex.mode === 'explore' && ex.for === 'explore' && ex.slot === 'hw-ex-chanslot' && ex.open && ex.shown, JSON.stringify(ex));
+  // the sample opened as Explore's "Open" does: the other stains as hidden layers (issue #150)
+  const openSample = () => M.page.evaluate(() => window.__shell.openSample({ sub: 'MITU01', sample: '90', stain: 'YO', channels: ['YO', 'NN'] }));
+  await openSample(); await ready(2); await sleep(2000);
+  let im = await images(M);
+  const ui1 = await M.page.evaluate(() => ({ boxes: [...document.querySelectorAll('#hw-ex-channels input')].map((e) => [e.dataset.stain, e.checked]),
+    stainBoxes: getComputedStyle(document.getElementById('ch-stains')).display,
+    rows: [...document.querySelectorAll('#ch-rows .ch-row')].map((r) => [r.dataset.layer.split(' ')[0], r.classList.contains('off')]) }));
+  check('Explore opens YO with NN hidden; the panel lists both (NN off) and leaves picking stains to Explore\'s boxes',
+    im.length === 2 && !/^NN/.test(im[0].name) && /^NN/.test(im[1].name) && im[1].visible === false && JSON.stringify(ui1.boxes) === '[["YO",true],["NN",false]]'
+      && ui1.stainBoxes === 'none' && ui1.rows.length === 2 && !ui1.rows[0][1] && ui1.rows[1][0] === 'NN' && ui1.rows[1][1],
+    JSON.stringify({ layers: im.map((l) => [l.name, l.visible]), ...ui1 }));
+  await M.page.click('#hw-ex-chanslot #ch-presets [data-preset="composite"]');
+  await M.page.waitForFunction(() => window.__shell.hook().core.layers().filter((l) => l.type === 'image')
+    .every((l) => l.visible !== false && /hwseg channel/.test(l.shader || '')), null, { timeout: 30000 }).catch(() => {});
+  await sleep(1500);                                                       // Explore's boxes follow the viewer
+  im = await images(M);
+  const boxes = await M.page.$$eval('#hw-ex-channels input', (els) => els.map((e) => [e.dataset.stain, e.checked]));
+  check('Explore: the composite preset colors both stains (green, magenta, additive) and Explore\'s NN box follows',
+    im.length === 2 && im.every((l) => l.visible !== false && /hwseg channel/.test(l.shader) && l.blend === 'additive')
+      && im[0].shaderControls.color === '#00ff00' && im[1].shaderControls.color === '#ff00ff' && JSON.stringify(boxes) === '[["YO",true],["NN",true]]',
+    JSON.stringify({ layers: im.map((l) => [l.name, l.visible, (l.shaderControls || {}).color, l.blend]), boxes }));
+  await M.page.screenshot({ path: shot('channels_explore.png') });
+  // NN is now one of the manager's channels: opening the sample again must not add a second NN layer next to Explore's
+  await openSample(); await sleep(4000); await ready(2).catch(() => {});
+  im = await images(M);
+  check('opening the sample again: one layer per stain (the manager adds no NN next to the one Explore opens)',
+    im.length === 2 && im.filter((l) => /^NN/.test(l.name)).length === 1, im.map((l) => l.name).join(' | '));
+  const an = await mode('annotate');
+  check('Annotate: the panel is in the right panel, folded', an.for === 'annotate' && !an.open && an.shown, JSON.stringify(an));
+  await M.page.click('#chanpanel > summary'); await sleep(300);
+  const wb = await mode('workbench');
+  check('Workbench: the panel is with the other controls, folded', wb.for === 'workbench' && !wb.open && wb.shown, JSON.stringify(wb));
+  const an2 = await mode('annotate'), ex2 = await mode('explore');
+  check('each mode keeps the panel as it was left there (opened in Annotate, open in Explore)',
+    an2.for === 'annotate' && an2.open && ex2.for === 'explore' && ex2.open && ex2.shown, JSON.stringify({ an2, ex2 }));
+  const cmp = await mode('compare');
+  check('Compare: no channel manager on screen (its presets and pickers work on the layers)', !cmp.shown, JSON.stringify(cmp));
+}
+await ctxM.close();
+
+const errs = [...A.errs, ...C.errs, ...M.errs].filter((e) => !/WebGPU|webgpu|GPUAdapter/.test(e));
 check('no page errors', errs.length === 0, errs.slice(0, 3).join(' ; '));
+check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.close();
 console.log(`channels: ${fails ? fails + ' check(s) failed' : 'all checks passed'}`);
 process.exit(fails ? 1 : 0);

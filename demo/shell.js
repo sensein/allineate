@@ -92,7 +92,7 @@ async function open(ngOverride = null, stains = [], skip = []) {             // 
       state.layers.push({ ...l, name, visible: false }); extra.push({ stain: st, layer: name });
     }
     if (ngOverride) Object.assign(state, ngOverride);                            // a shared link: take its Neuroglancer state as is (layers, view, shader, panels)
-    else await channels.decorate(state, { sp, origin: off, ids });             // other stains of this acquisition chosen as channels (issue #18)
+    else extra.push(...await channels.decorate(state, { sp, origin: off, ids }));   // the stains chosen in the channel manager (issue #18), not already in the view
     channels.reset(); viewStain = $('stain').value;
     const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; f.allow = 'fullscreen';
     f.src = 'ng/index.html?embedded=1#!' + encodeURIComponent(JSON.stringify(state)); $('ng').replaceWith(f);

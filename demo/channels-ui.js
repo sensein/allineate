@@ -1,5 +1,6 @@
-// Channel manager (issue #18): a sidebar panel next to the Neuroglancer view. It offers the other stains imaged in the same
-// acquisition as the sidebar's stain (same voxel grid) as channels, and lists every channel (image layer) and model result
+// Channel manager (issue #18): a panel next to the Neuroglancer view (the UI modes place it: beside the view in Explore and
+// Annotate, in Workbench's controls). It offers the other stains imaged in the same acquisition as the main stain (the Data
+// section's stain; same voxel grid) as channels, and lists every channel (image layer) and model result
 // (segmentation layer) of the view with its display: color or fire LUT, window, gamma, opacity, solo / mute, presets and
 // blending. Edits go to the live layers through the viewer core (core.patchLayer: the image is not reloaded); adding or
 // removing a channel rebuilds the layer list (core.setLayers). The pure logic (state, presets, shader, link form) is
@@ -69,8 +70,8 @@ export function installChannels(o) {
 
   o.root.replaceChildren(
     el('summary', { style: 'cursor:pointer;font-weight:600' }, 'Channels ', el('span', { id: 'ch-sum', style: 'font-weight:400;color:var(--muted)' })),
-    el('p', { class: 'note' }, 'Stains imaged in the same acquisition share one voxel grid: add them as channels, blended additively. '
-      + "The first channel is the sidebar's stain and the model input."),
+    el('p', { class: 'note ch-intro' }, 'Stains imaged in the same acquisition share one voxel grid: add them as channels, blended additively. '
+      + 'The first channel is the main stain and the model input.'),
     el('div', { class: 'ch-stains', id: 'ch-stains' }),
     el('div', { class: 'ch-bar', id: 'ch-presets' }, ...PRESETS.map((p) => el('button', { 'data-preset': p, title: `preset: ${p}` }, PRESET_LABEL[p]))),
     el('label', { class: 'check' }, el('input', { type: 'checkbox', id: 'ch-additive', checked: '' }),
@@ -94,8 +95,8 @@ export function installChannels(o) {
     sig = s; state = channelState(layers, { stainOf, memory }); memory = memoryOf(state);
     const first = state.channels[0];
     if (first && first.stain === o.at().stain) {                              // the view is the sidebar's: its channels are the extras
-      const av = new Set(available().map((x) => x.stain));
-      extras = state.channels.slice(1).map((ch) => ch.stain).filter((st) => st && av.has(st));
+      const av = new Set(available().map((x) => x.stain));                     // (not a stain Explore opened hidden and nobody has shown or edited)
+      extras = state.channels.slice(1).filter((ch) => ch.kind !== 'plain' || isShown(state, ch)).map((ch) => ch.stain).filter((st) => st && av.has(st));
     }
     return true;
   }
@@ -136,13 +137,20 @@ export function installChannels(o) {
     const d = { color: paletteColor(idx), lut: 'color', lo: 4, hi: 9, contrast: 1, brightness: 0, gamma: 1 };
     return { type: 'image', name, source, tab: 'rendering', shader: CHANNEL_SHADER, shaderControls: channelControls(d), opacity: 1, blend: 'additive' };
   }
-  /** a new view (shell open(), not a link): the extra channels this acquisition has, after the first image layer */
+  /**
+   * a new view (shell open(), not a link): the extra channels this acquisition has, after the first image layer. A stain the
+   * view already holds (Explore opens the other stains as hidden layers, issue #150) is left as it is. Returns the channels it
+   * added, as { stain, layer }.
+   */
   async function decorate(st, g) {
-    const a = o.at(), have = new Set(available().map((x) => x.stain)), want = extras.filter((s) => s !== a.stain && have.has(s));
+    const a = o.at(), have = new Set(available().map((x) => x.stain)), present = new Set(st.layers.filter((l) => l.type === 'image').map(stainOf));
+    const want = extras.filter((s) => s !== a.stain && have.has(s) && !present.has(s));
     const i = st.layers.findIndex((l) => l.type === 'image');
-    if (!want.length || i < 0) return;
-    const made = [], failed = [];
-    for (const s of want) { try { made.push(await channelLayer(s, { ...a, ...g }, made.length + 1)); } catch (e) { failed.push(e.message); } }
+    if (!want.length || i < 0) return [];
+    const made = [], added = [], failed = [];
+    for (const s of want) {
+      try { const l = await channelLayer(s, { ...a, ...g }, made.length + 1); made.push(l); added.push({ stain: s, layer: l.name }); } catch (e) { failed.push(e.message); }
+    }
     if (made.length) {
       const first = asChannelLayer(st.layers[i], a.stain, paletteColor(0));
       st.layers.splice(i, 1, first, ...made);
@@ -150,6 +158,7 @@ export function installChannels(o) {
       memory = null;
     }
     if (failed.length) status('left out: ' + failed.join('; '), true);
+    return added;
   }
   async function addStain(stain) {
     const c = core(), g = o.geometry(); if (!c || !g) return;
@@ -228,7 +237,7 @@ export function installChannels(o) {
     for (const { stain, rows } of av) {
       const lab = document.createElement('label'), cb = document.createElement('input');
       cb.type = 'checkbox'; cb.dataset.stain = stain; cb.checked = stain === a.stain || inView.has(stain); cb.disabled = stain === a.stain;
-      lab.title = stain === a.stain ? 'the sidebar stain: first channel and model input' : `${rows.length} strip(s)`;
+      lab.title = stain === a.stain ? 'the main stain: first channel and model input' : `${rows.length} strip(s)`;
       cb.onchange = () => {
         if (cb.checked) { extras = [...new Set([...extras, stain])]; addStain(stain); } else { extras = extras.filter((s) => s !== stain); removeStain(stain); }
       };
@@ -259,7 +268,7 @@ export function installChannels(o) {
     q('ch-note').textContent = [i === 0 ? 'model input' : '', custom ? 'own shader: only visibility and opacity are set here' : ''].filter(Boolean).join('; ');
     if (i > 0 && ch.stain && ch.stain !== o.at().stain) {                     // run models on this stain instead: it becomes the sidebar stain
       const b = document.createElement('button'); b.textContent = 'make model input'; b.className = 'ch-primary';
-      b.title = `make ${ch.stain} the sidebar stain (the first channel, which models run on)`;
+      b.title = `make ${ch.stain} the main stain (the first channel, which models run on)`;
       b.style.cssText = 'width:auto;margin:3px 0 0;padding:1px 7px;font-size:11px'; b.onclick = () => o.setPrimary(ch.stain); q('ch-note').append(b);
     }
     return row;

@@ -1,7 +1,7 @@
 // Multi-channel views (issue #18). Several stains of one acquisition share one voxel grid; each stain is its own image layer
 // (a channel) and the layers are blended additively. This module is the pure part: the channel shader and its controls,
 // reading the channels of a layer list, presets, solo / mute, the Neuroglancer edits that show a channel state, the JSON form
-// of that state (links now, the project file later) and the offset of a channel's grid. The sidebar (demo/channels-ui.js)
+// of that state (links now, the project file later) and the offset of a channel's grid. The channel manager (demo/channels-ui.js)
 // renders it, and the viewer core applies the edits (ViewerCore.patchLayer: no reload of the image data).
 // Why one layer per channel and not one volume with num_channels > 1: see docs/user/CHANNELS.md ("Design").
 import {
@@ -15,7 +15,7 @@ import {
   volumeIdOf,
 } from '@hwseg/core';
 
-/** First line of the channel shader: marks an image layer as a channel the sidebar may edit. */
+/** First line of the channel shader: marks an image layer as a channel the channel manager may edit. */
 export const CHANNEL_TAG = '// hwseg channel v1';
 /**
  * The shader of every channel: the app's display pipeline (log(I+1) window lo / hi, contrast, brightness, gamma; the same

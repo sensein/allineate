@@ -191,6 +191,24 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     return p;
   };
 
+  // The channel manager (#18, demo/channels-ui.js: <details id="chanpanel">) leaves the sidebar. It is one panel, and it goes
+  // where the mode views the image (docs/design/UI-MODES.md, "Controls per mode"): beside the view in Explore (open) and
+  // Annotate (folded), in Workbench's controls (folded); Compare and Review do not show it. Each mode keeps it open or folded
+  // as the person last left it there.
+  const chan = byId<HTMLDetailsElement>('chanpanel');
+  if (chan) {
+    chan.removeAttribute('style');
+    chan.querySelector(':scope > summary')?.removeAttribute('style');
+    chan.classList.add('hw-sec');
+  }
+  const chanSlots: Partial<Record<ModeName, HTMLElement>> = {};
+  const chanOpen: Partial<Record<ModeName, boolean>> = { explore: true, annotate: false, workbench: false };
+  let chanMode: ModeName | null = null;
+  chan?.addEventListener('toggle', () => {
+    if (chanMode) chanOpen[chanMode] = chan.open;
+  });
+  const chanSlot = (m: ModeName) => (chanSlots[m] = h('div', { className: 'hw-chanslot', dataset: { chanFor: m } }));
+
   // ------------------------------------------------------------ Workbench (left): today's sidebar, in sections ("all controls")
   const dataSec = section('Data', true);
   adopt(dataSec, ['stain', 'sub', 'sample', 'session', 'mode', 'strip', 'seams', 'nglink']);
@@ -198,11 +216,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   adopt(modelSec, ['model', 'showexp', 'expwarn', 'modelnote', 'diam', 'depth', 'runrow', 'auto']);
   const displaySec = section('Display', true);
   adopt(displaySec, ['segalpha', 'fit', 'regen']);
-  const chanSec = section(
-    'Channels',
-    false,
-    h('p', { className: 'note' }, 'Channel controls (stains as colors, presets) arrive with #52.'),
-  );
+  const chanSec = chanSlot('workbench');
   const aboutSec = section('Info and about', true);
   adopt(aboutSec, ['info', 'legend']);
   const aside = document.querySelector('aside');
@@ -242,6 +256,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     },
   });
   app.append(explore.browse, explore.view);
+  chanSlots.explore = explore.chanSlot;
 
   // ------------------------------------------------------------ Annotate
   const toolButtons = new Map<string, HTMLButtonElement>();
@@ -326,7 +341,22 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     ),
   );
   adopt(annSec, ['trace-export']);
-  panel('annotate', 'right', backToReview, labelSec, classSec, pickSec, strokeSec, editSec, refSec, planeSec, regions, advSec, annSec);
+  panel(
+    'annotate',
+    'right',
+    backToReview,
+    labelSec,
+    classSec,
+    pickSec,
+    strokeSec,
+    editSec,
+    refSec,
+    chanSlot('annotate'),
+    planeSec,
+    regions,
+    advSec,
+    annSec,
+  );
 
   const planeLabel = h('b', { id: 'hw-plane-z' }, 'plane');
   const planeRange = h('span', { className: 'note' });
@@ -619,8 +649,18 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     if (to === 'workbench') renderWbLayers();
   }
 
+  /** the channel manager into the mode's place, open or folded as that mode last had it */
+  function placeChannels() {
+    const slot = chanSlots[session.mode];
+    if (!chan || !slot || chanMode === session.mode) return;
+    chanMode = session.mode;
+    slot.append(chan);
+    chan.open = chanOpen[session.mode] ?? false;
+  }
+
   function render() {
     document.body.dataset.hwMode = session.mode;
+    placeChannels();
     explore.setActive(session.mode === 'explore'); // its catalog and thumbnails load only while its list is on screen
     if (regions) regions.open = session.mode === 'annotate'; // the shell refreshes the regions list only while it is open
     for (const [m, b] of modeButtons) b.setAttribute('aria-pressed', String(m === session.mode));
