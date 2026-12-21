@@ -1,9 +1,14 @@
-"""Issue #188: normalization (seams, bias, edge falloff, no-data masking) and the artifact phantom."""
+"""Issue #188: normalization (seams, bias, edge falloff, no-data masking), per-level features, region-based level
+sets (multiphase Chan-Vese, geodesic active contour, edge band, nesting) and the artifact phantom."""
 import numpy as np
 import pytest
 
+from hwseg.levelsets import core as L
+from hwseg.levelsets import features as FE
 from hwseg.levelsets import normalize as N
 from hwseg.levelsets import phantom as PH
+from hwseg.levelsets import pipeline as PL
+from hwseg.levelsets import regions as R
 
 SP = (82.0, 116.0, 82.0)
 
@@ -39,7 +44,7 @@ def test_seam_steps_are_found_and_removed():
     v = np.ones(x.shape, bool)
     st = N.seam_steps(x, v, [30])
     assert st[0]["applied"] and abs(st[0]["step"] - 0.4) < 0.05
-    y, off = N.correct_steps(x, st, 1, v)
+    y, _ = N.correct_steps(x, st, 1, v)
     s2 = N.seam_steps(y, v, [30])
     assert abs(s2[0]["step"]) < 0.05
     # a row without a step is not applied; a smooth gradient is not a step
@@ -83,7 +88,7 @@ def test_bias_field_recovers_a_plane_and_ignores_compact_structure():
 def test_class_conditional_bias_does_not_absorb_a_class_layout():
     rng = np.random.default_rng(10)
     shape = (3, 64, 64)
-    yy, xx = np.meshgrid(np.linspace(-1, 1, 64), np.linspace(-1, 1, 64), indexing="ij")
+    _, xx = np.meshgrid(np.linspace(-1, 1, 64), np.linspace(-1, 1, 64), indexing="ij")
     truth = 0.25 * xx
     x = 5.0 + truth[None] + 0.05 * rng.standard_normal(shape)
     x[:, :32] -= 0.5                                            # a dimmer class over the top half (white matter)
@@ -125,3 +130,161 @@ def test_normalize_masks_missing_data(ph):
     assert not n["tissue"][~ph["valid"]].any()
     applied = {s["index"] for s in n["record"]["steps"] if s["applied"] and s["source"] == "geometry"}
     assert applied == set(ph["seam_rows"])
+
+
+# ----------------------------------------------------------------------------------------------- features
+
+
+def test_feature_scales_follow_the_level():
+    rng = np.random.default_rng(2)
+    z = rng.standard_normal((4, 64, 64))
+    t = np.ones(z.shape, bool)
+    fine, rf = FE.features(z, t, (20.0, 28.0, 20.0))
+    coarse, rc = FE.features(z, t, (164.0, 232.0, 164.0))
+    assert "density" in fine and "density" not in coarse        # nuclei only near-resolvable at fine levels
+    assert "intensity_s50" in fine and "intensity_s50" not in coarse
+    assert rc["scales"]["variance"] >= 2 * 232.0                # at least two voxels
+    assert rf["scales"]["variance"] == pytest.approx(FE.VARIANCE_UM)
+
+
+def test_coherence_is_high_on_stripes_and_low_on_noise():
+    rng = np.random.default_rng(3)
+    _, xx = np.mgrid[0:64, 0:64]
+    stripes = np.sin(xx * 0.8)[None].repeat(3, 0)
+    noise = rng.standard_normal((3, 64, 64))
+    t = np.ones((3, 64, 64), bool)
+    c1, th, _ = FE.structure_tensor(stripes, t, (10.0, 10.0, 10.0), 40.0)
+    c2, _, _ = FE.structure_tensor(noise, t, (10.0, 10.0, 10.0), 40.0)
+    assert np.median(c1) > 0.8 and np.median(c2) < 0.3
+    assert np.allclose(np.abs(np.median(th[:, 20:44, 20:44])), 0.0, atol=0.1)   # gradient along x
+
+
+def test_blob_density_counts_more_blobs_where_there_are_more():
+    rng = np.random.default_rng(4)
+    z = 0.1 * rng.standard_normal((2, 96, 96))
+    for r, c in rng.integers(4, 92, (600, 2)):
+        if c < 48:
+            z[:, r, c] += 3.0
+    t = np.ones(z.shape, bool)
+    d, rec = FE.blob_density(z, t, (20.0, 20.0, 20.0), density_um=200.0)
+    assert np.nanmedian(d[:, :, 8:40]) > 2 * np.nanmedian(d[:, :, 56:88]) and rec["peaks"] > 200
+
+
+# ------------------------------------------------------------------------------------------------- regions
+
+
+def test_chan_vese_two_phase_finds_a_disc():
+    rng = np.random.default_rng(5)
+    yy, xx = np.mgrid[0:48, 0:48]
+    disc = (yy - 24) ** 2 + (xx - 20) ** 2 < 100
+    F = (disc.astype(float) + 0.3 * rng.standard_normal((48, 48)))[None, None].repeat(3, 1)
+    sp = np.array([1.0, 1.0, 1.0])
+    init = L.signed_distance(np.broadcast_to((yy - 24) ** 2 + (xx - 30) ** 2 < 64, (3, 48, 48)), sp)
+    (phi,), _ = R.chan_vese(F, [init], sp, mu=0.2, iters=300)
+    got = (phi < 0)[1]
+    # either phase may be the disc; Dice with the disc or its complement
+    dice = max(2 * (got & disc).sum() / (got.sum() + disc.sum()), 2 * (~got & disc).sum() / ((~got).sum() + disc.sum()))
+    assert dice > 0.9
+
+
+def test_chan_vese_four_phase_separates_four_levels():
+    rng = np.random.default_rng(6)
+    xx = np.mgrid[0:48, 0:48][1]
+    img = (xx // 12).astype(float)                              # four bands, levels 0-3
+    F = (img + 0.15 * rng.standard_normal(img.shape))[None, None].repeat(3, 1)
+    sp = np.array([1.0, 1.0, 1.0])
+    i1 = L.signed_distance(np.broadcast_to(xx >= 22, (3, 48, 48)), sp)          # off by 2 columns
+    i2 = L.signed_distance(np.broadcast_to(((xx + 2) // 12) % 2 == 1, (3, 48, 48)), sp)
+    (p1, p2), _ = R.chan_vese(F, [i1, i2], sp, mu=0.1, iters=400)
+    code = (p1 < 0).astype(int) * 2 + (p2 < 0).astype(int)
+    major = []
+    for a in range(0, 48, 12):                                  # each band mostly one phase, all four different
+        vals, cnt = np.unique(code[1, :, a + 2:a + 10], return_counts=True)
+        assert cnt.max() / cnt.sum() > 0.75
+        major.append(int(vals[cnt.argmax()]))
+    assert len(set(major)) == 4
+
+
+def test_floor_keeps_the_level_set_out_of_a_band():
+    rng = np.random.default_rng(7)
+    F = rng.standard_normal((1, 3, 32, 32))
+    F[0, :, :, :8] -= 3.0                                        # a strongly "inside" region in the band
+    sp = np.array([1.0, 1.0, 1.0])
+    floor = np.zeros((3, 32, 32)) - 1e6
+    floor[:, :, :10] = 5.0
+    init = L.signed_distance(np.ones((3, 32, 32), bool) & (np.arange(32) > 16)[None, None], sp)
+    (phi,), _ = R.chan_vese(F, [init], sp, iters=80, floors=[floor])
+    assert (phi[:, :, :10] >= 5.0 - 1e-6).all()
+
+
+def test_geodesic_contour_stops_at_an_edge():
+    sp = np.array([1.0, 1.0, 1.0])
+    yy, xx = np.mgrid[0:48, 0:48]
+    F = ((yy - 24) ** 2 + (xx - 24) ** 2 < 144).astype(float)[None, None].repeat(3, 1)
+    g, _ = R.edge_indicator(F, sp)
+    phi0 = L.signed_distance(np.broadcast_to((yy - 24) ** 2 + (xx - 24) ** 2 < 25, (3, 48, 48)), sp)
+    phi = R.geodesic(phi0, g, sp, mu=0.2, c=1.0, iters=200)
+    r = np.sqrt(((phi < 0)[1]).sum() / np.pi)
+    assert 10.0 < r < 14.0
+
+
+def test_name_classes_follows_the_stain_rule():
+    rng = np.random.default_rng(8)
+    z = rng.standard_normal((2, 40, 40))
+    inner = np.zeros(z.shape, bool)
+    inner[:, 10:30, 10:30] = True
+    z[inner] -= 1.5
+    assert R.name_classes(z, inner, ~inner, stain="YO")[0] == "white_matter"
+    assert R.name_classes(z, inner, ~inner, stain="MBP")[0] is None
+    assert R.name_classes(z + 1.5 * inner, inner, ~inner, stain="YO")[0] is None   # no contrast: not named
+
+
+# ------------------------------------------------------------------------------------------------ pipeline
+
+
+def test_new_pipeline_beats_the_old_one_on_the_artifact_phantom(ph):
+    sp = np.asarray(ph["spacing"])
+    old = PL.old_view(ph["l"], sp)
+    run = PL.run_view(ph["l"], sp, "YO", seam_rows=ph["seam_rows"])
+    so = PL.score_labels(ph["labels"], old["labels"], ph["sd_pial"], ph["sd_wm"], old["phi_wm"], sp)
+    sn = PL.score_labels(ph["labels"], PL._labels_new(run), ph["sd_pial"], ph["sd_wm"], run["result"]["phi_wm"], sp)
+    assert sn["rim_called_wm"] < 0.05 < so["rim_called_wm"]
+    assert sn["balanced_accuracy"] > so["balanced_accuracy"]
+    assert run["result"]["record"]["white_matter"] == "white_matter"
+    # no white matter in the edge band, and white matter nested in the tissue
+    lab = PL._labels_new(run)
+    assert not (lab[run["result"]["band"]] == 2).any()
+    assert (run["result"]["phi_in"] >= run["result"]["phi_pial"] - 1e-6).all()
+
+
+def test_pipeline_is_deterministic(ph):
+    sp = np.asarray(ph["spacing"])
+    a = PL.run_view(ph["l"], sp, "YO", seam_rows=ph["seam_rows"])
+    b = PL.run_view(ph["l"], sp, "YO", seam_rows=ph["seam_rows"])
+    assert np.array_equal(a["result"]["phi_in"], b["result"]["phi_in"])
+
+
+def test_block_parallel_flags_rectangles_not_discs():
+    sp = np.array([1.0, 1.0, 1.0])
+    yy, xx = np.mgrid[0:64, 0:64]
+    box = np.broadcast_to((yy > 10) & (yy < 40) & (xx > 12) & (xx < 50), (3, 64, 64))
+    disc = np.broadcast_to((yy - 32) ** 2 + (xx - 32) ** 2 < 400, (3, 64, 64))
+    assert PL.block_parallel(L.signed_distance(box, sp), sp) > 0.8
+    assert PL.block_parallel(L.signed_distance(disc, sp), sp) < 0.4
+
+
+def test_ab_check_fails_a_boundary_at_b():
+    sp = np.array([82.0, 116.0, 82.0])
+    shape = (16, 40, 40)
+    tis = np.zeros(shape, bool)
+    tis[:, :30] = True
+    phi_p = L.signed_distance(tis, sp)
+    band = tis & (phi_p > -300)
+    res = dict(phi_pial=phi_p, band=band, record=dict(white_matter="white_matter"))
+    ab = dict(A=(10, 20), B=(29, 20))
+    far = L.signed_distance(np.broadcast_to(np.arange(40)[:, None] < 8, shape), sp)
+    near = phi_p + 350.0                                        # an inner boundary hugging the band next to B
+    good = PL.ab_check(dict(result=dict(res, phi_in=far)), ab)
+    bad = PL.ab_check(dict(result=dict(res, phi_in=near)), ab)
+    assert PL.ab_verdict(good, sp)["no_class_boundary_at_b"]
+    assert not PL.ab_verdict(bad, sp)["passed"]
