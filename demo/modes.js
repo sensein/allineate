@@ -445,6 +445,9 @@ function thumbnail(slab) {
       return t;
     }).catch(() => null);
     thumbs.set(key, p);
+    void p.then((t) => {
+      if (t === null && thumbs.get(key) === p) thumbs.delete(key);
+    });
   }
   return p;
 }

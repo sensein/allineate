@@ -415,7 +415,7 @@ export class LocalBackends {
         const Z = zB2 - zA2;
         const H = Y1 - Y0;
         const W = X1 - X0;
-        const data = await vol.crop(job.level, zA2, zB2, Y0, Y1, X0, X1);
+        const data = await vol.crop(job.level, zA2, zB2, Y0, Y1, X0, X1, undefined, ctx.signal);
         throwIfCancelled(ctx.signal);
         const say = ctx.say ?? (() => {});
         const r = await refTile(job.kind, data, [Z, H, W], vol.levels[job.level]!.sp, {

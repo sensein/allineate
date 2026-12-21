@@ -73,6 +73,16 @@ describe('VolumeHost.serve', () => {
     expect((await h.serve({ which: 'seg', id: 'X', path: 'info' })).status).toBe(500);
     expect(h.stats.get('seg:X')!.lastError).toBe('zarr unreachable');
   });
+  it('a read that failed after its retries answers 503 (so the viewer retries), with one UI notice per outage', async () => {
+    const onError = vi.fn();
+    const err = Object.assign(new Error('could not read 2 chunks; try again'), { transient: true });
+    const down: VolumeProvider = { info: async () => segInfo(geom), chunk: async () => Promise.reject(err) };
+    const h = host(down, onError);
+    const rs = [];
+    for (let x = 0; x < 3; x++) rs.push(await h.serve({ which: 'seg', id: 'X', path: '0/10-74_20-84_0-16' }));
+    expect(rs.map((r) => r.status)).toEqual([503, 503, 503]);
+    expect(onError).toHaveBeenCalledTimes(1);
+  });
   it('answers the worker: claims, requests (body transferred) and error notices', async () => {
     const listeners: ((ev: WorkerMessage) => void)[] = [];
     const container = {

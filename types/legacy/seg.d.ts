@@ -6,7 +6,17 @@ import type { HierProgram } from './hier.js';
 export interface VolumeLike {
   levels: { sp: number[]; shape: number[]; [k: string]: unknown }[];
   top: number;
-  crop(level: number, z0: number, z1: number, y0: number, y1: number, x0: number, x1: number): Promise<Float32Array>;
+  crop(
+    level: number,
+    z0: number,
+    z1: number,
+    y0: number,
+    y1: number,
+    x0: number,
+    x1: number,
+    valid?: Uint8Array,
+    signal?: AbortSignal,
+  ): Promise<Float32Array>;
 }
 /** Model outputs over the padded crop (use ox / oy, w / h to index the requested region). */
 export interface SegOutput {

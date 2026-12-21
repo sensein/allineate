@@ -8,8 +8,13 @@ export class Limiter { constructor(n) { this.n = n; this.q = []; this.run = 0; }
   async go(fn) { if (this.run >= this.n) await new Promise((r) => this.q.push(r)); this.run++;
     try { return await fn(); } finally { this.run--; const r = this.q.shift(); if (r) r(); } } }
 
-const fetchWarned = new Set();   // one console line per store for chunks that failed to load (not cached; asked again next time)
+const abortError = (signal) => (signal && signal.reason instanceof Error ? signal.reason : Object.assign(new Error('aborted'), { name: 'AbortError' }));
+const sleep = (ms, signal) => new Promise((resolve, reject) => {
+  const t = setTimeout(() => { signal.removeEventListener('abort', onAbort); resolve(); }, ms), onAbort = () => { clearTimeout(t); reject(abortError(signal)); };
+  signal.addEventListener('abort', onAbort, { once: true });
+});
 export class Zarr {
+  static retryDelays = [250, 750, 2000];   // ms before each retry of a failed chunk fetch
   constructor(id) { this.stat = { inflight: 0, chunks: 0, bytes: 0 }; this.base = S3 + id; this.cache = new Map(); this.bytes = 0; this.net = 0; this.lim = new Limiter(8); this.inflight = new Map(); }
   async init() {
     const attrs = await (await fetch(this.base + '/.zattrs')).json();
@@ -22,50 +27,80 @@ export class Zarr {
     }));
     this.top = this.levels.length - 1;
   }
-  chunk(l, cz, cy, cx) {
+  // `signal` (optional): this caller stops waiting (rejects with an AbortError) when it fires; the shared fetch itself stops, and
+  // stops retrying, once no caller is waiting for it any more
+  chunk(l, cz, cy, cx, signal) {
     const key = `${l}/${cz}/${cy}/${cx}`, hit = this.cache.get(key);
     if (hit) { this.cache.delete(key); this.cache.set(key, hit); return Promise.resolve(hit); }
-    if (this.inflight.has(key)) return this.inflight.get(key);
-    const L = this.levels[l], n = L.chunks[0] * L.chunks[1] * L.chunks[2];
-    this.stat.inflight++;
-    const p = this.lim.go(async () => {
-      // a chunk the store does not have (404, or 403 from S3 for a missing key) is all 0 = no data, and is cached; a failed
-      // fetch (network error, 5xx, bad payload) is also returned as 0 for this read, but not cached, so a later read retries
-      let arr, keep = true;
+    let e = this.inflight.get(key);
+    if (!e) {
+      const ctl = new AbortController();
+      e = { ctl, n: 0 };
+      this.stat.inflight++;
+      e.p = this._load(key, l, cz, cy, cx, ctl.signal).finally(() => { this.stat.inflight--; if (this.inflight.get(key) === e) this.inflight.delete(key); });
+      e.p.catch(() => {});                                                      // waiters handle the rejection
+      this.inflight.set(key, e);
+    }
+    return this._wait(key, e, signal);
+  }
+  _wait(key, e, signal) {
+    e.n++;
+    return new Promise((resolve, reject) => {
+      let done = false;
+      const leave = () => { if (done) return false; done = true; signal && signal.removeEventListener('abort', onAbort); return true; };
+      const onAbort = () => {
+        if (!leave()) return;
+        if (--e.n === 0) { if (this.inflight.get(key) === e) this.inflight.delete(key); e.ctl.abort(); }   // nobody wants it: stop fetching and retrying
+        reject(abortError(signal));
+      };
+      if (signal) { if (signal.aborted) return onAbort(); signal.addEventListener('abort', onAbort); }
+      e.p.then((v) => { if (leave()) { e.n--; resolve(v); } }, (err) => { if (leave()) { e.n--; reject(err); } });
+    });
+  }
+  async _load(key, l, cz, cy, cx, signal) {
+    // a chunk the store does not have (404, or 403 from S3 for a missing key, after the retries below) is all 0 = no data, and is
+    // cached. Any other failure (network error, 5xx, bad payload) is retried with backoff and, if it still fails, rejects (as a
+    // transient error): it is never read as no data, because a transient failure in one viewer would then change what a Python
+    // layer computes there (issue #211). The backoff sleeps outside the limiter, so an outage does not hold the read slots.
+    const L = this.levels[l], n = L.chunks[0] * L.chunks[1] * L.chunks[2], url = `${this.base}/${L.path}/0/0/${cz}/${cy}/${cx}`, d = Zarr.retryDelays;
+    let arr, err;
+    for (let t = 0; t <= d.length && !arr; t++) {
+      if (signal.aborted) throw abortError(signal);
+      if (t) await sleep(d[t - 1], signal);
       try {
-        const r = await fetch(`${this.base}/${L.path}/0/0/${cz}/${cy}/${cx}`);
-        if (r.status === 404 || r.status === 403) arr = new Uint16Array(n);
-        else if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        else {
+        arr = await this.lim.go(async () => {
+          const r = await fetch(url, { signal });
+          if (r.status === 404) return new Uint16Array(n);
+          if (r.status === 403) { if (t >= Math.min(2, d.length)) return new Uint16Array(n); throw new Error('HTTP 403'); }   // S3 answers 403 for a missing key; a transient 403 is retried first
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
           const buf = new Uint8Array(await r.arrayBuffer()); this.net += buf.length;
           const raw = bloscDecode(buf, (s, o) => fz.decompress(s, o));
-          arr = new Uint16Array(raw.buffer, raw.byteOffset, raw.byteLength >> 1);
-        }
-      } catch (e) {
-        arr = new Uint16Array(n); keep = false;
-        if (!fetchWarned.has(this.base)) { fetchWarned.add(this.base); console.warn(`zarr: chunk ${key} of ${this.base} failed to load (${e && e.message}); read as no data, not cached`); }
-      }
-      this.inflight.delete(key); this.stat.inflight--;
-      if (!keep) return arr;
-      this.cache.set(key, arr); this.bytes += arr.byteLength;
-      for (const [k, v] of this.cache) { if (this.bytes < 700e6) break; this.cache.delete(k); this.bytes -= v.byteLength; }
-      this.stat.chunks++; this.stat.bytes = this.net;
-      return arr;
-    });
-    this.inflight.set(key, p);
-    return p;
+          const a = new Uint16Array(raw.buffer, raw.byteOffset, raw.byteLength >> 1);
+          if (a.length !== n) throw new Error(`chunk has ${a.length} values, expected ${n}`);
+          return a;
+        });
+      } catch (e) { if (signal.aborted) throw abortError(signal); err = e; }
+    }
+    if (!arr) { const e = new Error(`zarr: could not read chunk ${key} of ${this.base} (${err && err.message})`); e.transient = true; throw e; }
+    this.cache.set(key, arr); this.bytes += arr.byteLength;
+    for (const [k, v] of this.cache) { if (this.bytes < 700e6) break; this.cache.delete(k); this.bytes -= v.byteLength; }
+    this.stat.chunks++; this.stat.bytes = this.net;
+    return arr;
   }
   // log(I+1) crop as Float32Array [z0,z1)x[y0,y1)x[x0,x1). `valid` (optional Uint8Array of the same length) is set to 1 where
   // the voxel holds data: a raw value of 0 is no data (chunks missing from the store read as 0, and the strips pad with 0; the
   // camera offset keeps real voxels above 0), so it stays 0 there.
-  async crop(l, z0, z1, y0, y1, x0, x1, valid) {
+  async crop(l, z0, z1, y0, y1, x0, x1, valid, signal) {
     const L = this.levels[l], [cz, cy, cx] = L.chunks, out = new Float32Array((z1 - z0) * (y1 - y0) * (x1 - x0));
     const jobs = [];
     for (let a = Math.floor(z0 / cz); a <= Math.floor((z1 - 1) / cz); a++)
       for (let b = Math.floor(y0 / cy); b <= Math.floor((y1 - 1) / cy); b++)
         for (let c = Math.floor(x0 / cx); c <= Math.floor((x1 - 1) / cx); c++)
-          jobs.push(this.chunk(l, a, b, c).then((data) => ({ a, b, c, data })));
-    for (const { a, b, c, data } of await Promise.all(jobs)) {
+          jobs.push(this.chunk(l, a, b, c, signal).then((data) => ({ a, b, c, data })));
+    const got = await Promise.allSettled(jobs), bad = got.filter((g) => g.status === 'rejected');
+    if (signal && signal.aborted) throw abortError(signal);
+    if (bad.length) throw Object.assign(new Error(`could not read ${bad.length} chunk${bad.length > 1 ? 's' : ''} (${bad[0].reason && bad[0].reason.message}); try again`), { transient: true });
+    for (const { a, b, c, data } of got.map((g) => g.value)) {
       const zs = Math.max(z0, a * cz), ze = Math.min(z1, (a + 1) * cz), ys = Math.max(y0, b * cy), ye = Math.min(y1, (b + 1) * cy),
         xs = Math.max(x0, c * cx), xe = Math.min(x1, (c + 1) * cx);
       for (let z = zs; z < ze; z++) for (let y = ys; y < ye; y++) {
@@ -109,13 +144,13 @@ export class Slab {
     }
     this.seamOn = false;   // opt-in: seam correction is estimated lazily (setSeams) and only helps some stains
   }
-  async setSeams(on) { if (on && !this.seam) await this._seams(); this.seamOn = !!on; }
+  async setSeams(on, signal) { if (on && !this.seam) await this._seams(signal); this.seamOn = !!on; }
   // Local seam correction: for each neighbouring pair (A above B) estimate the smooth log-intensity difference field
   // D(y, x) = log B - log A inside their overlap (z-averaged over tissue voxels, normalised Gaussian smoothing) at a coarse level.
   // crop() removes D from B inside the overlap with a taper that is 1 where the overlap starts and 0 where it ends: strip
   // interiors are never touched, so nothing accumulates along the chain. (Measured on LEC: seam score 1.59 -> 1.22; neutral on YO/NN.)
-  async _seams() {
-    const l = this.top, L = this.levels[l]; this.seam = new Map();
+  async _seams(signal) {
+    const l = this.top, L = this.levels[l], seam = new Map();   // assigned to this.seam only when every pair succeeded
     const blur = (arr, R, C, sy, sx) => {   // separable Gaussian with edge clamping
       const k = (sg) => { const r = Math.max(1, Math.ceil(3 * sg)), w = []; let t = 0; for (let i = -r; i <= r; i++) { const v = Math.exp(-0.5 * (i / sg) ** 2); w.push(v); t += v; } return { r, w: w.map((v) => v / t) }; };
       const ky = k(sy), kx = k(sx), tmp = new Float32Array(R * C), out = new Float32Array(R * C);
@@ -130,13 +165,14 @@ export class Slab {
       if (ya1 - ya0 < 2 || x1 - x0 < 4 || z1 <= z0) continue;
       const zc = (z0 + z1) >> 1; z0 = Math.max(z0, zc - 16); z1 = Math.min(z1, zc + 17);
       const R = ya1 - ya0, C = x1 - x0, nz = z1 - z0;
-      const [a, b] = await Promise.all([this.members[A].crop(l, z0 - oA[0], z1 - oA[0], ya0 - oA[1], ya1 - oA[1], x0 - oA[2], x1 - oA[2]), this.members[B].crop(l, z0 - oB[0], z1 - oB[0], ya0 - oB[1], ya1 - oB[1], x0 - oB[2], x1 - oB[2])]);
+      const [a, b] = await Promise.all([this.members[A].crop(l, z0 - oA[0], z1 - oA[0], ya0 - oA[1], ya1 - oA[1], x0 - oA[2], x1 - oA[2], undefined, signal), this.members[B].crop(l, z0 - oB[0], z1 - oB[0], ya0 - oB[1], ya1 - oB[1], x0 - oB[2], x1 - oB[2], undefined, signal)]);
       const dm = new Float32Array(R * C), mm = new Float32Array(R * C), thr = Math.log(51);
       for (let z = 0; z < nz; z++) for (let i2 = 0; i2 < R * C; i2++) { const p = z * R * C + i2; if (a[p] > thr && b[p] > thr) { dm[i2] += b[p] - a[p]; mm[i2] += 1; } }
       const sy = Math.max(1, R / 6), sx = 12, num = blur(dm, R, C, sy, sx), den = blur(mm, R, C, sy, sx), D = new Float32Array(R * C);
       for (let q = 0; q < R * C; q++) D[q] = den[q] > 2 ? num[q] / den[q] : 0;
-      this.seam.set(B, { lvl: l, y0: ya0, x0, rows: R, cols: C, D });
+      seam.set(B, { lvl: l, y0: ya0, x0, rows: R, cols: C, D });
     }
+    this.seam = seam;
   }
   _seamCorrection(i, level, b) {   // plane (dy x dx) to subtract from member i's crop inside its top overlap, or null
     const sm = this.seamOn && this.seam && this.seam.get(i); if (!sm) return null;
@@ -156,14 +192,14 @@ export class Slab {
   // `valid` (optional Uint8Array, one per voxel): 1 where some strip holds data (outside every strip, and the strips' own raw 0
   // padding, stay 0); see Zarr.crop. With `valid`, a strip's raw-0 voxels also stay out of the blend, so padding does not
   // darken the real data of the strip it overlaps (without it, the values are the viewer's, unchanged).
-  async crop(level, z0, z1, y0, y1, x0, x1, valid) {
+  async crop(level, z0, z1, y0, y1, x0, x1, valid, signal) {
     const L = this.levels[level], n = (z1 - z0) * (y1 - y0) * (x1 - x0), out = new Float32Array(n), wsum = new Float32Array(n);
     const feather = Math.max(2, Math.round(780 / L.sp[1])), jobs = [];
     this.members.forEach((m, i) => {
       const o = L.offs[i], sh = m.levels[level].shape;
       const b = [Math.max(0, z0 - o[0]), Math.min(sh[0], z1 - o[0]), Math.max(0, y0 - o[1]), Math.min(sh[1], y1 - o[1]), Math.max(0, x0 - o[2]), Math.min(sh[2], x1 - o[2])];
       if (b[1] <= b[0] || b[3] <= b[2] || b[5] <= b[4]) return;
-      jobs.push(m.crop(level, b[0], b[1], b[2], b[3], b[4], b[5]).then((sub) => ({ sub, b, o, sh, i })));
+      jobs.push(m.crop(level, b[0], b[1], b[2], b[3], b[4], b[5], undefined, signal).then((sub) => ({ sub, b, o, sh, i })));
     });
     for (const { sub, b, o, sh, i } of await Promise.all(jobs)) {
       const dz = b[1] - b[0], dy = b[3] - b[2], dx = b[5] - b[4], corr = this._seamCorrection(i, level, b);
