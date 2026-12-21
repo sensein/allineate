@@ -325,12 +325,42 @@ export function slabProvider(open: () => Promise<SlabLike>): VolumeProvider {
   };
 }
 
+/** What registerVolumeWorker reads of a ServiceWorkerRegistration. */
+interface WorkerStateLike {
+  state: string;
+  addEventListener(type: 'statechange', listener: () => void): void;
+}
+interface RegistrationLike {
+  active?: unknown;
+  installing?: WorkerStateLike | null;
+  waiting?: WorkerStateLike | null;
+}
+/**
+ * Settles once this registration has an active worker (rejects if its new worker fails to install). Not `container.ready`:
+ * that promise settles once, for the registration that matched the page when it was first read. The volume host reads it
+ * at start (to tell the worker this page's token, #73), so a preview page still controlled by the production worker would
+ * get the production registration, and reload before its own worker could take it (#142).
+ */
+function activated(reg: unknown): Promise<void> {
+  const r = (reg ?? {}) as RegistrationLike;
+  const w = r.installing ?? r.waiting;
+  if (r.active || !w) return Promise.resolve();
+  return new Promise((res, rej) => {
+    const check = () => {
+      if (w.state === 'activated') res();
+      else if (w.state === 'redundant') rej(new Error('the service worker did not install'));
+    };
+    w.addEventListener('statechange', check);
+    check();
+  });
+}
+
 /** Register the service worker. A page opened directly from a link is not controlled by this site's worker on its first
  * load, so its virtual volume requests went to the network and failed: reload once in that case (`shouldReload` decides,
- * e.g. from the URL). What counts is control at load time: the worker claims the page on activation, but the failed
- * requests stay failed. */
+ * e.g. from the URL), as soon as the worker it registered is active. What counts is control at load time: the worker
+ * claims the page on activation, but the failed requests stay failed. */
 export async function registerVolumeWorker(
-  container: { register(url: string): Promise<unknown>; ready: Promise<unknown>; controller: { scriptURL: string } | null },
+  container: { register(url: string): Promise<unknown>; controller: { scriptURL: string } | null },
   swUrl: string,
   o: { shouldReload: () => boolean; reload: () => void },
 ): Promise<boolean> {
@@ -338,8 +368,7 @@ export async function registerVolumeWorker(
   // worker is controlled by that one, which leaves the preview's requests alone (scopedPath), so it counts as not controlled
   const controlledAtLoad = container.controller?.scriptURL === swUrl;
   try {
-    await container.register(swUrl);
-    await container.ready;
+    await activated(await container.register(swUrl));
     if (!controlledAtLoad && o.shouldReload()) o.reload();
     return true;
   } catch {

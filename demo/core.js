@@ -596,11 +596,23 @@ function slabProvider(open) {
     }
   };
 }
+function activated(reg) {
+  const r = reg ?? {};
+  const w = r.installing ?? r.waiting;
+  if (r.active || !w) return Promise.resolve();
+  return new Promise((res, rej) => {
+    const check = () => {
+      if (w.state === "activated") res();
+      else if (w.state === "redundant") rej(new Error("the service worker did not install"));
+    };
+    w.addEventListener("statechange", check);
+    check();
+  });
+}
 async function registerVolumeWorker(container, swUrl, o) {
   const controlledAtLoad = container.controller?.scriptURL === swUrl;
   try {
-    await container.register(swUrl);
-    await container.ready;
+    await activated(await container.register(swUrl));
     if (!controlledAtLoad && o.shouldReload()) o.reload();
     return true;
   } catch {

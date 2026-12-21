@@ -450,4 +450,36 @@ describe('worker registration', () => {
       }),
     ).toBe(false);
   });
+  it('reloads once the worker it registered is active, not when container.ready settled for another worker (#73, #142)', async () => {
+    // a preview page first opened under the production worker: the volume host read container.ready at start (to send the
+    // page token), so it settled on the production registration; a reload before the preview's worker is active lands under
+    // the production worker again, and the one-time reload is spent
+    const reload = vi.fn();
+    const prod = { scriptURL: 'https://h/allineate/sw.js' };
+    const listeners: (() => void)[] = [];
+    const installing = { state: 'installing', addEventListener: (_t: 'statechange', f: () => void) => void listeners.push(f) };
+    const reg: { active: unknown; installing: typeof installing | null; waiting: null } = { active: null, installing, waiting: null };
+    const c = { register: vi.fn(async () => reg), ready: Promise.resolve({ active: prod }), controller: prod };
+    const done = registerVolumeWorker(c, 'https://h/allineate/pr-7/sw.js', { shouldReload: () => true, reload });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(reload).not.toHaveBeenCalled();
+    installing.state = 'activating';
+    for (const f of listeners) f();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(reload).not.toHaveBeenCalled();
+    installing.state = 'activated';
+    reg.active = installing;
+    for (const f of listeners) f();
+    expect(await done).toBe(true);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+  it('a worker that fails to install: no reload', async () => {
+    const reload = vi.fn();
+    const installing = { state: 'installing', addEventListener: (_t: 'statechange', f: () => void) => void setTimeout(f, 0) };
+    const c = { register: vi.fn(async () => ({ active: null, installing, waiting: null })), controller: null };
+    const done = registerVolumeWorker(c, '/sw.js', { shouldReload: () => true, reload });
+    installing.state = 'redundant';
+    expect(await done).toBe(false);
+    expect(reload).not.toHaveBeenCalled();
+  });
 });
