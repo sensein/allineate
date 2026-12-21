@@ -3,8 +3,8 @@
 // result as label blocks for the segmentation volume (core SegmentationStore). The same function runs a fresh view and a
 // regeneration from a shared link: only the job description differs.
 import type { LabelBlock } from '@hwseg/core';
-import { outputBytes, type Backend, type Detection, type PreparedJob, type TileOutput } from './backend.js';
-import { ByteLru } from './cache.js';
+import { outputBytes, type Backend, type Detection, type PreparedJob, type TileOutput, type TileVariant } from './backend.js';
+import { ByteLru, canonicalJson } from './cache.js';
 import { raceCancel, throwIfCancelled } from './cancel.js';
 import { tileKeyPrefix, type JobDescription } from './job.js';
 import { decodeChannels } from './onnx.js';
@@ -21,14 +21,29 @@ export const DEFAULT_LIMITS: RunLimits = { maxResultBytes: 768 * 2 ** 20, maxTil
 
 export interface RunProgress {
   key: string;
-  phase: 'prepare' | 'tile' | 'done';
+  phase: 'prepare' | 'prepared' | 'tile' | 'done';
   /** tiles finished (computed or from the cache) and tiles to run */
   done: number;
   total: number;
   cached: number;
   tile?: Tile;
   seconds: number;
+  /** the execution provider as soon as it is known ('prepared', then each 'tile'): its reason and a WebGPU fallback note */
+  ep?: { ep: string; epReason?: string; epFallback?: string };
 }
+
+/** The provider fields of a backend's info, or nothing for a backend without one. */
+const epOf = (info: Record<string, unknown> | undefined): Pick<RunProgress, 'ep'> => {
+  const i = info as { ep?: unknown; epReason?: unknown; epFallback?: unknown } | undefined;
+  if (!i || typeof i.ep !== 'string') return {};
+  return {
+    ep: {
+      ep: i.ep,
+      ...(typeof i.epReason === 'string' ? { epReason: i.epReason } : {}),
+      ...(typeof i.epFallback === 'string' ? { epFallback: i.epFallback } : {}),
+    },
+  };
+};
 
 export interface RunOptions extends Partial<RunLimits> {
   signal?: AbortSignal;
@@ -60,6 +75,8 @@ export interface JobResult {
   extra?: Record<string, Uint8Array>;
   /** what the backend reported with its last computed tile (TileOutput.info) */
   info?: Record<string, unknown>;
+  /** what the tiles ran on (weights, execution provider, precision): prepare's, or the last computed tile's (TileVariant) */
+  variant?: TileVariant;
   /** tiles over the box, tiles run (or reused), tiles reused from the cache, tiles left out by the guards */
   nTiles: number;
   nUsed: number;
@@ -105,9 +122,12 @@ export function guardTiles(tiles: readonly Tile[], planes: number, limits: RunLi
   return { use, skipped: tiles.length - use.length, ...(reason ? { reason } : {}) };
 }
 
-/** Cache key of one tile of a job. */
-export const tileKey = (prefix: string, prep: PreparedJob, t: Tile): string =>
-  `${prefix}|${prep.halo}|${t.read.join(',')}|${t.core.join(',')}`;
+/**
+ * Cache key of one tile of a job: the job's prefix (tileKeyPrefix), what the tile runs on (TileVariant: weights, execution
+ * provider, precision; prepare's by default), the halo and the tile's boxes.
+ */
+export const tileKey = (prefix: string, prep: PreparedJob, t: Tile, variant: TileVariant | undefined = prep.variant): string =>
+  `${prefix}|${canonicalJson(variant ?? {})}|${prep.halo}|${t.read.join(',')}|${t.core.join(',')}`;
 
 function offsetIds(lab: Uint32Array, base: number): Uint32Array {
   if (!base) return lab;
@@ -131,6 +151,7 @@ export async function runJob(job: JobDescription, backend: Backend, o: RunOption
   onProgress?.({ key: job.key, phase: 'prepare', done: 0, total: 0, cached: 0, seconds: 0 });
   const ctx = { ...(signal ? { signal } : {}), ...(o.say ? { say: o.say } : {}) };
   const prep = await raceCancel(backend.prepare(job, ctx), signal);
+  onProgress?.({ key: job.key, phase: 'prepared', done: 0, total: 0, cached: 0, seconds: seconds(), ...epOf(prep.info) });
   const cache = prep.caps.cacheable === false ? null : (o.cache ?? null);
   const tiles = tilesFor(job, prep, o.center);
   const planes = job.z.zB2 - job.z.zA2;
@@ -148,18 +169,22 @@ export async function runJob(job: JobDescription, backend: Backend, o: RunOption
   const float: FloatBlock[] = [];
   let channels: string[] | undefined;
   const { zA, zB, zA2 } = job.z;
+  // what the tiles run on: prepare's expectation, then what the last computed tile reported (a WebGPU run that fell back to
+  // WASM runs the rest of the job on WASM): cached tiles are looked up under it
+  let variant = prep.variant;
   for (let i = 0; i < use.length; i++) {
     const t = use[i]!;
     throwIfCancelled(signal);
-    const key = tileKey(prefix, prep, t);
-    let out = cache?.get(key);
+    let out = cache?.get(tileKey(prefix, prep, t, variant));
     if (out) cached++;
     else {
       const ts = now();
+      const asked = variant;
       const p = backend.runTile(prep, job, t, ctx);
-      // a tile still computing when the job is cancelled is kept for a later run of the same job (resume)
-      if (cache) p.then((r) => cache.set(key, r, outputBytes(r))).catch(() => {});
+      // a tile still computing when the job is cancelled is kept for a later run of the same job (resume), under what it ran on
+      if (cache) p.then((r) => cache.set(tileKey(prefix, prep, t, r.variant ?? asked), r, outputBytes(r))).catch(() => {});
       out = await raceCancel(p, signal);
+      if (out.variant) variant = out.variant;
       tileMs.push(now() - ts);
     }
     const [y0, y1, x0, x1] = t.core;
@@ -182,7 +207,16 @@ export async function runJob(job: JobDescription, backend: Backend, o: RunOption
     if (out.extra && prep.core === null) extra = out.extra;
     if (out.info) info = out.info;
     idBase += out.n;
-    onProgress?.({ key: job.key, phase: 'tile', done: i + 1, total: use.length, cached, tile: t, seconds: seconds() });
+    onProgress?.({
+      key: job.key,
+      phase: 'tile',
+      done: i + 1,
+      total: use.length,
+      cached,
+      tile: t,
+      seconds: seconds(),
+      ...epOf(info ?? prep.info),
+    });
   }
   onProgress?.({ key: job.key, phase: 'done', done: use.length, total: use.length, cached, seconds: seconds() });
   return {
@@ -190,6 +224,7 @@ export async function runJob(job: JobDescription, backend: Backend, o: RunOption
     comps,
     ...(extra ? { extra } : {}),
     ...(info ? { info } : {}),
+    ...(variant ? { variant } : {}),
     nTiles: tiles.length,
     nUsed: use.length,
     cached,

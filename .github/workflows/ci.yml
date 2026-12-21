@@ -290,6 +290,10 @@ jobs:
         if: matrix.shard == 3
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/ui_modes_test.mjs
+      - name: Compute-backend badge next to Run (GPU, CPU, amber after a WebGPU fallback with its reason; issue #186)
+        if: matrix.shard == 3
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/ep_badge_test.mjs
       - name: Explore browses DANDI 000108 (every sample with its stains and metadata; sidecars stubbed and fetched once; filters; open a sample with its channels; issue #150)
         if: matrix.shard == 3
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }

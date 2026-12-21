@@ -445,6 +445,9 @@ function thumbnail(slab) {
       return t;
     }).catch(() => null);
     thumbs.set(key, p);
+    void p.then((t) => {
+      if (t === null && thumbs.get(key) === p) thumbs.delete(key);
+    });
   }
   return p;
 }
@@ -1213,7 +1216,7 @@ async function installModes(o) {
   const dataSec = section("Data", true);
   adopt(dataSec, ["stain", "sub", "sample", "session", "mode", "strip", "seams", "nglink"]);
   const modelSec = section("Model", true);
-  adopt(modelSec, ["model", "showexp", "expwarn", "modelnote", "diam", "depth", "run", "auto"]);
+  adopt(modelSec, ["model", "showexp", "expwarn", "modelnote", "diam", "depth", "runrow", "auto"]);
   const displaySec = section("Display", true);
   adopt(displaySec, ["segalpha", "fit", "regen"]);
   const chanSec = section(
