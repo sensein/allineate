@@ -1,0 +1,3401 @@
+{
+ "issue": 180,
+ "kind": "display_setting_ranges",
+ "note": "Display settings that expose structure, per stain and bank level, for training augmentation. Values act on log counts l = log(I + 1) through the viewer's shader: u = clamp((l - lo) / (hi - lo)); u = clamp((u - 0.5) * contrast + 0.5 + brightness); gray = u ** gamma, with (lo, hi) the view's percentiles. gamma.range: gammas (searched on the grid gamma.grid, 0.3-3, inside the viewer slider) whose tissue spread (interquartile range of gray over the bank's tissue mask) is at least gamma 1's on the view-wide window p1-p99.5; *_upper_window: the same on the tissue window p50-p99.9 (medians over held-out views); *_at_grid_edge: the best gamma is a grid end, so the optimum may lie outside the grid. window_percentiles.stable: the tested window channels (<window>/g<gamma>, windows in window_percentiles.windows) whose in-tissue level-set boundaries stayed within one voxel of the reference boundary of the same index in every one of stability_views swept views (docs/models/CONTRAST.md). Entries with prior: true are hand-picked, not measured. Scales are in voxels of the level; voxel_um converts them to micrometers. Consistency, not accuracy: no truth exists for these structures.",
+ "shader": {
+  "default": {
+   "lo": 4.0,
+   "hi": 9.0,
+   "contrast": 1.0,
+   "brightness": 0.0,
+   "gamma": 1.0
+  },
+  "gamma_slider": [
+   0.2,
+   3.0
+  ]
+ },
+ "windows": {
+  "p1-99.5": [
+   1.0,
+   99.5
+  ],
+  "p5-95": [
+   5.0,
+   95.0
+  ],
+  "p0.5-99.9": [
+   0.5,
+   99.9
+  ],
+  "upper": [
+   50.0,
+   99.9
+  ],
+  "lower": [
+   0.5,
+   60.0
+  ]
+ },
+ "ranges": {
+  "LEC/L3": {
+   "stain": "LEC",
+   "level": 3,
+   "views": 14,
+   "views_without_data": [],
+   "voxel_um": 27.5,
+   "window_percentiles": {
+    "reference": [
+     1.0,
+     99.5
+    ],
+    "windows": {
+     "p1-99.5": [
+      1.0,
+      99.5
+     ],
+     "p5-95": [
+      5.0,
+      95.0
+     ],
+     "p0.5-99.9": [
+      0.5,
+      99.9
+     ],
+     "upper": [
+      50.0,
+      99.9
+     ],
+     "lower": [
+      0.5,
+      60.0
+     ]
+    },
+    "tested": [
+     "lower/g1",
+     "p1-99.5/g0.45",
+     "p1-99.5/g1",
+     "p1-99.5/g2.2",
+     "p5-95/g1",
+     "upper/g1"
+    ],
+    "stable": [
+     "p1-99.5/g0.45",
+     "p1-99.5/g1",
+     "p1-99.5/g2.2",
+     "p5-95/g1",
+     "upper/g1"
+    ],
+    "stable_all_views": [
+     "p1-99.5/g0.45",
+     "p1-99.5/g1",
+     "p1-99.5/g2.2",
+     "p5-95/g1"
+    ],
+    "stability_views": 1
+   },
+   "gamma": {
+    "grid": [
+     0.3,
+     3.0
+    ],
+    "range": [
+     1.0,
+     3.0
+    ],
+    "best": 2.383,
+    "best_at_grid_edge": false,
+    "best_at_grid_edge_share": 0.42857142857142855,
+    "range_upper_window": [
+     0.3,
+     1.0
+    ],
+    "best_upper_window": 0.599,
+    "best_upper_window_at_grid_edge": false,
+    "best_upper_window_at_grid_edge_share": 0.21428571428571427,
+    "per_view": [
+     {
+      "view_id": "0030-cortex-0-L3",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 2.383,
+      "best_at_grid_edge": false,
+      "best_upper_window": 0.3,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0030-edge-0-L3",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 2.383,
+      "best_at_grid_edge": false,
+      "best_upper_window": 0.754,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0030-empty-0-L3",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.3,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0030-seam-0-L3",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.378,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0030-sulci-0-L3",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.599,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0030-vessels-0-L3",
+      "range": [
+       1.0,
+       2.383
+      ],
+      "best": 1.893,
+      "best_at_grid_edge": false,
+      "best_upper_window": 0.378,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0030-white_matter-0-L3",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 2.383,
+      "best_at_grid_edge": false,
+      "best_upper_window": 0.949,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0033-cortex-0-L3",
+      "range": [
+       1.0,
+       1.893
+      ],
+      "best": 1.504,
+      "best_at_grid_edge": false,
+      "best_upper_window": 0.754,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0033-edge-0-L3",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.3,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0033-empty-0-L3",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 2.383,
+      "best_at_grid_edge": false,
+      "best_upper_window": 0.754,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0033-seam-0-L3",
+      "range": [
+       1.0,
+       1.504
+      ],
+      "best": 1.194,
+      "best_at_grid_edge": false,
+      "best_upper_window": 0.475,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0033-sulci-0-L3",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 1.893,
+      "best_at_grid_edge": false,
+      "best_upper_window": 0.599,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0033-vessels-0-L3",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.194,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0033-white_matter-0-L3",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.194,
+      "best_upper_window_at_grid_edge": false
+     }
+    ]
+   },
+   "window_log_counts_median": [
+    4.0263671875,
+    4.794921875
+   ],
+   "brightness": {
+    "range": [
+     -0.1,
+     0.1
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   },
+   "contrast": {
+    "range": [
+     0.7,
+     1.5
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   },
+   "local_contrast": {
+    "sigma_voxels": [
+     2.0,
+     8.0
+    ],
+    "sigma_um": [
+     55,
+     220
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   },
+   "clahe": {
+    "tile_voxels": [
+     8,
+     32
+    ],
+    "tile_um": [
+     220,
+     880
+    ],
+    "clip_limit": [
+     0.005,
+     0.02
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   }
+  },
+  "LEC/L4": {
+   "stain": "LEC",
+   "level": 4,
+   "views": 14,
+   "views_without_data": [],
+   "voxel_um": 55.0,
+   "window_percentiles": {
+    "reference": [
+     1.0,
+     99.5
+    ],
+    "windows": {
+     "p1-99.5": [
+      1.0,
+      99.5
+     ],
+     "p5-95": [
+      5.0,
+      95.0
+     ],
+     "p0.5-99.9": [
+      0.5,
+      99.9
+     ],
+     "upper": [
+      50.0,
+      99.9
+     ],
+     "lower": [
+      0.5,
+      60.0
+     ]
+    },
+    "tested": [
+     "lower/g1",
+     "p1-99.5/g0.45",
+     "p1-99.5/g1",
+     "p1-99.5/g2.2",
+     "p5-95/g1",
+     "upper/g1"
+    ],
+    "stable": [
+     "p1-99.5/g0.45",
+     "p1-99.5/g1",
+     "p1-99.5/g2.2",
+     "p5-95/g1",
+     "upper/g1"
+    ],
+    "stable_all_views": [
+     "p1-99.5/g0.45",
+     "p1-99.5/g1",
+     "p1-99.5/g2.2",
+     "p5-95/g1"
+    ],
+    "stability_views": 1
+   },
+   "gamma": {
+    "grid": [
+     0.3,
+     3.0
+    ],
+    "range": [
+     1.0,
+     3.0
+    ],
+    "best": 3.0,
+    "best_at_grid_edge": true,
+    "best_at_grid_edge_share": 0.6428571428571429,
+    "range_upper_window": [
+     0.599,
+     1.0
+    ],
+    "best_upper_window": 0.754,
+    "best_upper_window_at_grid_edge": false,
+    "best_upper_window_at_grid_edge_share": 0.35714285714285715,
+    "per_view": [
+     {
+      "view_id": "0030-cortex-0-L4",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.3,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0030-edge-0-L4",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 2.383,
+      "best_at_grid_edge": false,
+      "best_upper_window": 0.754,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0030-empty-0-L4",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.949,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0030-seam-0-L4",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.754,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0030-sulci-0-L4",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.3,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0030-vessels-0-L4",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.475,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0030-white_matter-0-L4",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 2.383,
+      "best_at_grid_edge": false,
+      "best_upper_window": 1.194,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0033-cortex-0-L4",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 2.383,
+      "best_at_grid_edge": false,
+      "best_upper_window": 0.754,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0033-edge-0-L4",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 3.0,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0033-empty-0-L4",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 3.0,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0033-seam-0-L4",
+      "range": [
+       1.0,
+       2.383
+      ],
+      "best": 1.504,
+      "best_at_grid_edge": false,
+      "best_upper_window": 0.378,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0033-sulci-0-L4",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.3,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0033-vessels-0-L4",
+      "range": [
+       1.0,
+       1.893
+      ],
+      "best": 1.504,
+      "best_at_grid_edge": false,
+      "best_upper_window": 0.599,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0033-white_matter-0-L4",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.754,
+      "best_upper_window_at_grid_edge": false
+     }
+    ]
+   },
+   "window_log_counts_median": [
+    3.509765625,
+    5.78125
+   ],
+   "brightness": {
+    "range": [
+     -0.1,
+     0.1
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   },
+   "contrast": {
+    "range": [
+     0.7,
+     1.5
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   },
+   "local_contrast": {
+    "sigma_voxels": [
+     2.0,
+     8.0
+    ],
+    "sigma_um": [
+     110,
+     440
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   },
+   "clahe": {
+    "tile_voxels": [
+     8,
+     32
+    ],
+    "tile_um": [
+     440,
+     1761
+    ],
+    "clip_limit": [
+     0.005,
+     0.02
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   }
+  },
+  "LEC/L5": {
+   "stain": "LEC",
+   "level": 5,
+   "views": 14,
+   "views_without_data": [],
+   "voxel_um": 110.0,
+   "window_percentiles": {
+    "reference": [
+     1.0,
+     99.5
+    ],
+    "windows": {
+     "p1-99.5": [
+      1.0,
+      99.5
+     ],
+     "p5-95": [
+      5.0,
+      95.0
+     ],
+     "p0.5-99.9": [
+      0.5,
+      99.9
+     ],
+     "upper": [
+      50.0,
+      99.9
+     ],
+     "lower": [
+      0.5,
+      60.0
+     ]
+    },
+    "tested": [
+     "lower/g1",
+     "p1-99.5/g0.45",
+     "p1-99.5/g1",
+     "p1-99.5/g2.2",
+     "p5-95/g1",
+     "upper/g1"
+    ],
+    "stable": [
+     "p1-99.5/g0.45",
+     "p1-99.5/g1",
+     "p1-99.5/g2.2",
+     "p5-95/g1",
+     "upper/g1"
+    ],
+    "stable_all_views": [
+     "p1-99.5/g0.45",
+     "p1-99.5/g1",
+     "p1-99.5/g2.2",
+     "p5-95/g1"
+    ],
+    "stability_views": 1
+   },
+   "gamma": {
+    "grid": [
+     0.3,
+     3.0
+    ],
+    "range": [
+     1.0,
+     3.0
+    ],
+    "best": 3.0,
+    "best_at_grid_edge": true,
+    "best_at_grid_edge_share": 0.8571428571428571,
+    "range_upper_window": [
+     0.754,
+     1.0
+    ],
+    "best_upper_window": 0.754,
+    "best_upper_window_at_grid_edge": false,
+    "best_upper_window_at_grid_edge_share": 0.21428571428571427,
+    "per_view": [
+     {
+      "view_id": "0030-cortex-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.754,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0030-edge-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.194,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0030-empty-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 1.893,
+      "best_at_grid_edge": false,
+      "best_upper_window": 0.475,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0030-seam-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.504,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0030-sulci-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 2.383,
+      "best_at_grid_edge": false,
+      "best_upper_window": 0.754,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0030-vessels-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.754,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0030-white_matter-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 2.383,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0033-cortex-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.0,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0033-edge-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.3,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0033-empty-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.949,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0033-seam-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.3,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0033-sulci-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.3,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0033-vessels-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.504,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0033-white_matter-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.599,
+      "best_upper_window_at_grid_edge": false
+     }
+    ]
+   },
+   "window_log_counts_median": [
+    2.771484375,
+    6.2578125
+   ],
+   "brightness": {
+    "range": [
+     -0.1,
+     0.1
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   },
+   "contrast": {
+    "range": [
+     0.7,
+     1.5
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   },
+   "local_contrast": {
+    "sigma_voxels": [
+     2.0,
+     8.0
+    ],
+    "sigma_um": [
+     220,
+     880
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   },
+   "clahe": {
+    "tile_voxels": [
+     8,
+     32
+    ],
+    "tile_um": [
+     880,
+     3521
+    ],
+    "clip_limit": [
+     0.005,
+     0.02
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   }
+  },
+  "LEC/L6": {
+   "stain": "LEC",
+   "level": 6,
+   "views": 14,
+   "views_without_data": [],
+   "voxel_um": 220.1,
+   "window_percentiles": {
+    "reference": [
+     1.0,
+     99.5
+    ],
+    "windows": {
+     "p1-99.5": [
+      1.0,
+      99.5
+     ],
+     "p5-95": [
+      5.0,
+      95.0
+     ],
+     "p0.5-99.9": [
+      0.5,
+      99.9
+     ],
+     "upper": [
+      50.0,
+      99.9
+     ],
+     "lower": [
+      0.5,
+      60.0
+     ]
+    },
+    "tested": [
+     "lower/g1",
+     "p1-99.5/g0.45",
+     "p1-99.5/g1",
+     "p1-99.5/g2.2",
+     "p5-95/g1",
+     "upper/g1"
+    ],
+    "stable": [
+     "p1-99.5/g0.45",
+     "p1-99.5/g1",
+     "p1-99.5/g2.2",
+     "p5-95/g1",
+     "upper/g1"
+    ],
+    "stable_all_views": [
+     "p1-99.5/g0.45",
+     "p1-99.5/g1",
+     "p1-99.5/g2.2",
+     "p5-95/g1"
+    ],
+    "stability_views": 1
+   },
+   "gamma": {
+    "grid": [
+     0.3,
+     3.0
+    ],
+    "range": [
+     1.0,
+     3.0
+    ],
+    "best": 3.0,
+    "best_at_grid_edge": true,
+    "best_at_grid_edge_share": 0.9285714285714286,
+    "range_upper_window": [
+     0.9744999999999999,
+     1.097
+    ],
+    "best_upper_window": 1.0715,
+    "best_upper_window_at_grid_edge": false,
+    "best_upper_window_at_grid_edge_share": 0.21428571428571427,
+    "per_view": [
+     {
+      "view_id": "0030-cortex-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.893,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0030-edge-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 2.383,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0030-empty-0-L6",
+      "range": [
+       1.0,
+       1.0
+      ],
+      "best": 1.0,
+      "best_at_grid_edge": false,
+      "best_upper_window": 0.754,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0030-seam-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 2.383,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0030-sulci-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 2.383,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0030-vessels-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.893,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0030-white_matter-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 2.383,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0033-cortex-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.3,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0033-edge-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.3,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0033-empty-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.194,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0033-seam-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.3,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0033-sulci-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.949,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0033-vessels-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.949,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0033-white_matter-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.754,
+      "best_upper_window_at_grid_edge": false
+     }
+    ]
+   },
+   "window_log_counts_median": [
+    1.9462890625,
+    6.73046875
+   ],
+   "brightness": {
+    "range": [
+     -0.1,
+     0.1
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   },
+   "contrast": {
+    "range": [
+     0.7,
+     1.5
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   },
+   "local_contrast": {
+    "sigma_voxels": [
+     2.0,
+     8.0
+    ],
+    "sigma_um": [
+     440,
+     1761
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   },
+   "clahe": {
+    "tile_voxels": [
+     8,
+     32
+    ],
+    "tile_um": [
+     1761,
+     7042
+    ],
+    "clip_limit": [
+     0.005,
+     0.02
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   }
+  },
+  "NN/L3": {
+   "stain": "NN",
+   "level": 3,
+   "views": 14,
+   "views_without_data": [],
+   "voxel_um": 27.5,
+   "window_percentiles": {
+    "reference": [
+     1.0,
+     99.5
+    ],
+    "windows": {
+     "p1-99.5": [
+      1.0,
+      99.5
+     ],
+     "p5-95": [
+      5.0,
+      95.0
+     ],
+     "p0.5-99.9": [
+      0.5,
+      99.9
+     ],
+     "upper": [
+      50.0,
+      99.9
+     ],
+     "lower": [
+      0.5,
+      60.0
+     ]
+    },
+    "tested": [],
+    "stable": null,
+    "stable_all_views": [
+     "p1-99.5/g0.45",
+     "p1-99.5/g1",
+     "p1-99.5/g2.2",
+     "p5-95/g1"
+    ],
+    "stability_views": 0
+   },
+   "gamma": {
+    "grid": [
+     0.3,
+     3.0
+    ],
+    "range": [
+     1.0,
+     3.0
+    ],
+    "best": 3.0,
+    "best_at_grid_edge": true,
+    "best_at_grid_edge_share": 0.5714285714285714,
+    "range_upper_window": [
+     0.877,
+     1.252
+    ],
+    "best_upper_window": 1.0,
+    "best_upper_window_at_grid_edge": false,
+    "best_upper_window_at_grid_edge_share": 0.2857142857142857,
+    "per_view": [
+     {
+      "view_id": "0031-cortex-0-L3",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 3.0,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0031-edge-0-L3",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.504,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0031-empty-0-L3",
+      "range": [
+       0.3,
+       3.0
+      ],
+      "best": 1.0,
+      "best_at_grid_edge": false,
+      "best_upper_window": 1.0,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0031-seam-0-L3",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 3.0,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0031-sulci-0-L3",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 2.383,
+      "best_at_grid_edge": false,
+      "best_upper_window": 0.475,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0031-vessels-0-L3",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.0,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0031-white_matter-0-L3",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.3,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0034-cortex-0-L3",
+      "range": [
+       1.0,
+       1.504
+      ],
+      "best": 1.504,
+      "best_at_grid_edge": false,
+      "best_upper_window": 0.599,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0034-edge-0-L3",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.194,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0034-empty-0-L3",
+      "range": [
+       1.0,
+       1.893
+      ],
+      "best": 1.504,
+      "best_at_grid_edge": false,
+      "best_upper_window": 0.3,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0034-seam-0-L3",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 2.383,
+      "best_at_grid_edge": false,
+      "best_upper_window": 0.754,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0034-sulci-0-L3",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 2.383,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0034-vessels-0-L3",
+      "range": [
+       1.0,
+       1.504
+      ],
+      "best": 1.194,
+      "best_at_grid_edge": false,
+      "best_upper_window": 0.475,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0034-white_matter-0-L3",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 2.383,
+      "best_upper_window_at_grid_edge": false
+     }
+    ]
+   },
+   "window_log_counts_median": [
+    3.044921875,
+    5.634765625
+   ],
+   "brightness": {
+    "range": [
+     -0.1,
+     0.1
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   },
+   "contrast": {
+    "range": [
+     0.7,
+     1.5
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   },
+   "local_contrast": {
+    "sigma_voxels": [
+     2.0,
+     8.0
+    ],
+    "sigma_um": [
+     55,
+     220
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   },
+   "clahe": {
+    "tile_voxels": [
+     8,
+     32
+    ],
+    "tile_um": [
+     220,
+     880
+    ],
+    "clip_limit": [
+     0.005,
+     0.02
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   }
+  },
+  "NN/L4": {
+   "stain": "NN",
+   "level": 4,
+   "views": 14,
+   "views_without_data": [],
+   "voxel_um": 55.0,
+   "window_percentiles": {
+    "reference": [
+     1.0,
+     99.5
+    ],
+    "windows": {
+     "p1-99.5": [
+      1.0,
+      99.5
+     ],
+     "p5-95": [
+      5.0,
+      95.0
+     ],
+     "p0.5-99.9": [
+      0.5,
+      99.9
+     ],
+     "upper": [
+      50.0,
+      99.9
+     ],
+     "lower": [
+      0.5,
+      60.0
+     ]
+    },
+    "tested": [
+     "lower/g1",
+     "p1-99.5/g0.45",
+     "p1-99.5/g1",
+     "p1-99.5/g2.2",
+     "p5-95/g1",
+     "upper/g1"
+    ],
+    "stable": [
+     "p1-99.5/g0.45",
+     "p1-99.5/g1",
+     "p1-99.5/g2.2",
+     "p5-95/g1"
+    ],
+    "stable_all_views": [
+     "p1-99.5/g0.45",
+     "p1-99.5/g1",
+     "p1-99.5/g2.2",
+     "p5-95/g1"
+    ],
+    "stability_views": 1
+   },
+   "gamma": {
+    "grid": [
+     0.3,
+     3.0
+    ],
+    "range": [
+     1.0,
+     3.0
+    ],
+    "best": 3.0,
+    "best_at_grid_edge": true,
+    "best_at_grid_edge_share": 0.7142857142857143,
+    "range_upper_window": [
+     1.0,
+     1.5434999999999999
+    ],
+    "best_upper_window": 1.349,
+    "best_upper_window_at_grid_edge": false,
+    "best_upper_window_at_grid_edge_share": 0.5714285714285714,
+    "per_view": [
+     {
+      "view_id": "0031-cortex-0-L4",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.3,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0031-edge-0-L4",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 3.0,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0031-empty-0-L4",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.893,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0031-seam-0-L4",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 3.0,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0031-sulci-0-L4",
+      "range": [
+       0.949,
+       1.0
+      ],
+      "best": 0.949,
+      "best_at_grid_edge": false,
+      "best_upper_window": 0.599,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0031-vessels-0-L4",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 3.0,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0031-white_matter-0-L4",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.3,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0034-cortex-0-L4",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.3,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0034-edge-0-L4",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.893,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0034-empty-0-L4",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 2.383,
+      "best_at_grid_edge": false,
+      "best_upper_window": 1.504,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0034-seam-0-L4",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 3.0,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0034-sulci-0-L4",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 2.383,
+      "best_at_grid_edge": false,
+      "best_upper_window": 1.194,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0034-vessels-0-L4",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.3,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0034-white_matter-0-L4",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 1.893,
+      "best_at_grid_edge": false,
+      "best_upper_window": 0.949,
+      "best_upper_window_at_grid_edge": false
+     }
+    ]
+   },
+   "window_log_counts_median": [
+    2.771484375,
+    5.853515625
+   ],
+   "brightness": {
+    "range": [
+     -0.1,
+     0.1
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   },
+   "contrast": {
+    "range": [
+     0.7,
+     1.5
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   },
+   "local_contrast": {
+    "sigma_voxels": [
+     2.0,
+     8.0
+    ],
+    "sigma_um": [
+     110,
+     440
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   },
+   "clahe": {
+    "tile_voxels": [
+     8,
+     32
+    ],
+    "tile_um": [
+     440,
+     1761
+    ],
+    "clip_limit": [
+     0.005,
+     0.02
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   }
+  },
+  "NN/L5": {
+   "stain": "NN",
+   "level": 5,
+   "views": 14,
+   "views_without_data": [],
+   "voxel_um": 110.0,
+   "window_percentiles": {
+    "reference": [
+     1.0,
+     99.5
+    ],
+    "windows": {
+     "p1-99.5": [
+      1.0,
+      99.5
+     ],
+     "p5-95": [
+      5.0,
+      95.0
+     ],
+     "p0.5-99.9": [
+      0.5,
+      99.9
+     ],
+     "upper": [
+      50.0,
+      99.9
+     ],
+     "lower": [
+      0.5,
+      60.0
+     ]
+    },
+    "tested": [
+     "lower/g1",
+     "p1-99.5/g0.45",
+     "p1-99.5/g1",
+     "p1-99.5/g2.2",
+     "p5-95/g1",
+     "upper/g1"
+    ],
+    "stable": [
+     "p1-99.5/g0.45",
+     "p1-99.5/g1",
+     "p1-99.5/g2.2",
+     "p5-95/g1",
+     "upper/g1"
+    ],
+    "stable_all_views": [
+     "p1-99.5/g0.45",
+     "p1-99.5/g1",
+     "p1-99.5/g2.2",
+     "p5-95/g1"
+    ],
+    "stability_views": 2
+   },
+   "gamma": {
+    "grid": [
+     0.3,
+     3.0
+    ],
+    "range": [
+     1.0,
+     3.0
+    ],
+    "best": 3.0,
+    "best_at_grid_edge": true,
+    "best_at_grid_edge_share": 0.9285714285714286,
+    "range_upper_window": [
+     1.0,
+     2.138
+    ],
+    "best_upper_window": 1.504,
+    "best_upper_window_at_grid_edge": false,
+    "best_upper_window_at_grid_edge_share": 0.5714285714285714,
+    "per_view": [
+     {
+      "view_id": "0031-cortex-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.3,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0031-edge-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 3.0,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0031-empty-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 3.0,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0031-seam-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 3.0,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0031-sulci-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 3.0,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0031-vessels-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 3.0,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0031-white_matter-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 3.0,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0034-cortex-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.504,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0034-edge-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.194,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0034-empty-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.504,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0034-seam-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.504,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0034-sulci-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 2.383,
+      "best_at_grid_edge": false,
+      "best_upper_window": 1.0,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0034-vessels-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.3,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0034-white_matter-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.194,
+      "best_upper_window_at_grid_edge": false
+     }
+    ]
+   },
+   "window_log_counts_median": [
+    2.197265625,
+    5.896484375
+   ],
+   "brightness": {
+    "range": [
+     -0.1,
+     0.1
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   },
+   "contrast": {
+    "range": [
+     0.7,
+     1.5
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   },
+   "local_contrast": {
+    "sigma_voxels": [
+     2.0,
+     8.0
+    ],
+    "sigma_um": [
+     220,
+     880
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   },
+   "clahe": {
+    "tile_voxels": [
+     8,
+     32
+    ],
+    "tile_um": [
+     880,
+     3521
+    ],
+    "clip_limit": [
+     0.005,
+     0.02
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   }
+  },
+  "NN/L6": {
+   "stain": "NN",
+   "level": 6,
+   "views": 14,
+   "views_without_data": [],
+   "voxel_um": 220.1,
+   "window_percentiles": {
+    "reference": [
+     1.0,
+     99.5
+    ],
+    "windows": {
+     "p1-99.5": [
+      1.0,
+      99.5
+     ],
+     "p5-95": [
+      5.0,
+      95.0
+     ],
+     "p0.5-99.9": [
+      0.5,
+      99.9
+     ],
+     "upper": [
+      50.0,
+      99.9
+     ],
+     "lower": [
+      0.5,
+      60.0
+     ]
+    },
+    "tested": [
+     "lower/g1",
+     "p1-99.5/g0.45",
+     "p1-99.5/g1",
+     "p1-99.5/g2.2",
+     "p5-95/g1",
+     "upper/g1"
+    ],
+    "stable": [
+     "lower/g1",
+     "p1-99.5/g0.45",
+     "p1-99.5/g1",
+     "p1-99.5/g2.2",
+     "p5-95/g1",
+     "upper/g1"
+    ],
+    "stable_all_views": [
+     "p1-99.5/g0.45",
+     "p1-99.5/g1",
+     "p1-99.5/g2.2",
+     "p5-95/g1"
+    ],
+    "stability_views": 1
+   },
+   "gamma": {
+    "grid": [
+     0.3,
+     3.0
+    ],
+    "range": [
+     1.0,
+     3.0
+    ],
+    "best": 3.0,
+    "best_at_grid_edge": true,
+    "best_at_grid_edge_share": 1.0,
+    "range_upper_window": [
+     1.0,
+     3.0
+    ],
+    "best_upper_window": 3.0,
+    "best_upper_window_at_grid_edge": true,
+    "best_upper_window_at_grid_edge_share": 0.5714285714285714,
+    "per_view": [
+     {
+      "view_id": "0031-cortex-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 3.0,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0031-edge-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 3.0,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0031-empty-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 3.0,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0031-seam-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 3.0,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0031-sulci-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 3.0,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0031-vessels-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 3.0,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0031-white_matter-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 3.0,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0034-cortex-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 3.0,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0034-edge-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.893,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0034-empty-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.893,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0034-seam-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 2.383,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0034-sulci-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.893,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0034-vessels-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.893,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0034-white_matter-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.893,
+      "best_upper_window_at_grid_edge": false
+     }
+    ]
+   },
+   "window_log_counts_median": [
+    1.58935546875,
+    6.173828125
+   ],
+   "brightness": {
+    "range": [
+     -0.1,
+     0.1
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   },
+   "contrast": {
+    "range": [
+     0.7,
+     1.5
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   },
+   "local_contrast": {
+    "sigma_voxels": [
+     2.0,
+     8.0
+    ],
+    "sigma_um": [
+     440,
+     1761
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   },
+   "clahe": {
+    "tile_voxels": [
+     8,
+     32
+    ],
+    "tile_um": [
+     1761,
+     7042
+    ],
+    "clip_limit": [
+     0.005,
+     0.02
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   }
+  },
+  "YO/L3": {
+   "stain": "YO",
+   "level": 3,
+   "views": 14,
+   "views_without_data": [],
+   "voxel_um": 28.3,
+   "window_percentiles": {
+    "reference": [
+     1.0,
+     99.5
+    ],
+    "windows": {
+     "p1-99.5": [
+      1.0,
+      99.5
+     ],
+     "p5-95": [
+      5.0,
+      95.0
+     ],
+     "p0.5-99.9": [
+      0.5,
+      99.9
+     ],
+     "upper": [
+      50.0,
+      99.9
+     ],
+     "lower": [
+      0.5,
+      60.0
+     ]
+    },
+    "tested": [
+     "lower/g1",
+     "p1-99.5/g0.45",
+     "p1-99.5/g1",
+     "p1-99.5/g2.2",
+     "p5-95/g1",
+     "upper/g1"
+    ],
+    "stable": [
+     "lower/g1",
+     "p1-99.5/g0.45",
+     "p1-99.5/g1",
+     "p1-99.5/g2.2",
+     "p5-95/g1",
+     "upper/g1"
+    ],
+    "stable_all_views": [
+     "p1-99.5/g0.45",
+     "p1-99.5/g1",
+     "p1-99.5/g2.2",
+     "p5-95/g1"
+    ],
+    "stability_views": 1
+   },
+   "gamma": {
+    "grid": [
+     0.3,
+     3.0
+    ],
+    "range": [
+     1.0,
+     3.0
+    ],
+    "best": 3.0,
+    "best_at_grid_edge": true,
+    "best_at_grid_edge_share": 0.9285714285714286,
+    "range_upper_window": [
+     0.3,
+     1.0
+    ],
+    "best_upper_window": 0.3,
+    "best_upper_window_at_grid_edge": true,
+    "best_upper_window_at_grid_edge_share": 0.6428571428571429,
+    "per_view": [
+     {
+      "view_id": "0032-cortex-0-L3",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.3,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0032-edge-0-L3",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.3,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0032-empty-0-L3",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.3,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0032-seam-0-L3",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.504,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0032-sulci-0-L3",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.475,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0032-vessels-0-L3",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.3,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0032-white_matter-0-L3",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.3,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0035-cortex-0-L3",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.949,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0035-edge-0-L3",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 1.893,
+      "best_at_grid_edge": false,
+      "best_upper_window": 1.0,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0035-empty-0-L3",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 3.0,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0035-seam-0-L3",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.3,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0035-sulci-0-L3",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.893,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0035-vessels-0-L3",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.3,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0035-white_matter-0-L3",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.3,
+      "best_upper_window_at_grid_edge": true
+     }
+    ]
+   },
+   "window_log_counts_median": [
+    3.294921875,
+    6.537109375
+   ],
+   "brightness": {
+    "range": [
+     -0.1,
+     0.1
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   },
+   "contrast": {
+    "range": [
+     0.7,
+     1.5
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   },
+   "local_contrast": {
+    "sigma_voxels": [
+     2.0,
+     8.0
+    ],
+    "sigma_um": [
+     57,
+     227
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   },
+   "clahe": {
+    "tile_voxels": [
+     8,
+     32
+    ],
+    "tile_um": [
+     227,
+     906
+    ],
+    "clip_limit": [
+     0.005,
+     0.02
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   }
+  },
+  "YO/L4": {
+   "stain": "YO",
+   "level": 4,
+   "views": 14,
+   "views_without_data": [],
+   "voxel_um": 56.6,
+   "window_percentiles": {
+    "reference": [
+     1.0,
+     99.5
+    ],
+    "windows": {
+     "p1-99.5": [
+      1.0,
+      99.5
+     ],
+     "p5-95": [
+      5.0,
+      95.0
+     ],
+     "p0.5-99.9": [
+      0.5,
+      99.9
+     ],
+     "upper": [
+      50.0,
+      99.9
+     ],
+     "lower": [
+      0.5,
+      60.0
+     ]
+    },
+    "tested": [
+     "lower/g1",
+     "p1-99.5/g0.45",
+     "p1-99.5/g1",
+     "p1-99.5/g2.2",
+     "p5-95/g1",
+     "upper/g1"
+    ],
+    "stable": [
+     "p1-99.5/g0.45",
+     "p1-99.5/g1",
+     "p1-99.5/g2.2",
+     "p5-95/g1"
+    ],
+    "stable_all_views": [
+     "p1-99.5/g0.45",
+     "p1-99.5/g1",
+     "p1-99.5/g2.2",
+     "p5-95/g1"
+    ],
+    "stability_views": 2
+   },
+   "gamma": {
+    "grid": [
+     0.3,
+     3.0
+    ],
+    "range": [
+     1.0,
+     3.0
+    ],
+    "best": 3.0,
+    "best_at_grid_edge": true,
+    "best_at_grid_edge_share": 1.0,
+    "range_upper_window": [
+     0.7995,
+     1.097
+    ],
+    "best_upper_window": 0.974,
+    "best_upper_window_at_grid_edge": false,
+    "best_upper_window_at_grid_edge_share": 0.42857142857142855,
+    "per_view": [
+     {
+      "view_id": "0032-cortex-0-L4",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.3,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0032-edge-0-L4",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.194,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0032-empty-0-L4",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.3,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0032-seam-0-L4",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.893,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0032-sulci-0-L4",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.3,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0032-vessels-0-L4",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.3,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0032-white_matter-0-L4",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.3,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0035-cortex-0-L4",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 2.383,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0035-edge-0-L4",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.893,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0035-empty-0-L4",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.504,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0035-seam-0-L4",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.754,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0035-sulci-0-L4",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.893,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0035-vessels-0-L4",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.3,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0035-white_matter-0-L4",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.194,
+      "best_upper_window_at_grid_edge": false
+     }
+    ]
+   },
+   "window_log_counts_median": [
+    2.8623046875,
+    6.673828125
+   ],
+   "brightness": {
+    "range": [
+     -0.1,
+     0.1
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   },
+   "contrast": {
+    "range": [
+     0.7,
+     1.5
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   },
+   "local_contrast": {
+    "sigma_voxels": [
+     2.0,
+     8.0
+    ],
+    "sigma_um": [
+     113,
+     453
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   },
+   "clahe": {
+    "tile_voxels": [
+     8,
+     32
+    ],
+    "tile_um": [
+     453,
+     1813
+    ],
+    "clip_limit": [
+     0.005,
+     0.02
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   }
+  },
+  "YO/L5": {
+   "stain": "YO",
+   "level": 5,
+   "views": 14,
+   "views_without_data": [],
+   "voxel_um": 113.3,
+   "window_percentiles": {
+    "reference": [
+     1.0,
+     99.5
+    ],
+    "windows": {
+     "p1-99.5": [
+      1.0,
+      99.5
+     ],
+     "p5-95": [
+      5.0,
+      95.0
+     ],
+     "p0.5-99.9": [
+      0.5,
+      99.9
+     ],
+     "upper": [
+      50.0,
+      99.9
+     ],
+     "lower": [
+      0.5,
+      60.0
+     ]
+    },
+    "tested": [
+     "lower/g1",
+     "p1-99.5/g0.45",
+     "p1-99.5/g1",
+     "p1-99.5/g2.2",
+     "p5-95/g1",
+     "upper/g1"
+    ],
+    "stable": [
+     "p1-99.5/g0.45",
+     "p1-99.5/g1",
+     "p1-99.5/g2.2",
+     "p5-95/g1",
+     "upper/g1"
+    ],
+    "stable_all_views": [
+     "p1-99.5/g0.45",
+     "p1-99.5/g1",
+     "p1-99.5/g2.2",
+     "p5-95/g1"
+    ],
+    "stability_views": 1
+   },
+   "gamma": {
+    "grid": [
+     0.3,
+     3.0
+    ],
+    "range": [
+     1.0,
+     3.0
+    ],
+    "best": 3.0,
+    "best_at_grid_edge": true,
+    "best_at_grid_edge_share": 0.9285714285714286,
+    "range_upper_window": [
+     1.0,
+     2.6915
+    ],
+    "best_upper_window": 1.893,
+    "best_upper_window_at_grid_edge": false,
+    "best_upper_window_at_grid_edge_share": 0.07142857142857142,
+    "per_view": [
+     {
+      "view_id": "0032-cortex-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.893,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0032-edge-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 2.383,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0032-empty-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.3,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0032-seam-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 2.383,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0032-sulci-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.754,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0032-vessels-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.504,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0032-white_matter-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 0.754,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0035-cortex-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 2.383,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0035-edge-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 2.383,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0035-empty-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 2.383,
+      "best_at_grid_edge": false,
+      "best_upper_window": 0.754,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0035-seam-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.893,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0035-sulci-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.893,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0035-vessels-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.504,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0035-white_matter-0-L5",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.893,
+      "best_upper_window_at_grid_edge": false
+     }
+    ]
+   },
+   "window_log_counts_median": [
+    2.25,
+    6.55859375
+   ],
+   "brightness": {
+    "range": [
+     -0.1,
+     0.1
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   },
+   "contrast": {
+    "range": [
+     0.7,
+     1.5
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   },
+   "local_contrast": {
+    "sigma_voxels": [
+     2.0,
+     8.0
+    ],
+    "sigma_um": [
+     227,
+     906
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   },
+   "clahe": {
+    "tile_voxels": [
+     8,
+     32
+    ],
+    "tile_um": [
+     906,
+     3625
+    ],
+    "clip_limit": [
+     0.005,
+     0.02
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   }
+  },
+  "YO/L6": {
+   "stain": "YO",
+   "level": 6,
+   "views": 14,
+   "views_without_data": [],
+   "voxel_um": 226.6,
+   "window_percentiles": {
+    "reference": [
+     1.0,
+     99.5
+    ],
+    "windows": {
+     "p1-99.5": [
+      1.0,
+      99.5
+     ],
+     "p5-95": [
+      5.0,
+      95.0
+     ],
+     "p0.5-99.9": [
+      0.5,
+      99.9
+     ],
+     "upper": [
+      50.0,
+      99.9
+     ],
+     "lower": [
+      0.5,
+      60.0
+     ]
+    },
+    "tested": [
+     "lower/g1",
+     "p1-99.5/g0.45",
+     "p1-99.5/g1",
+     "p1-99.5/g2.2",
+     "p5-95/g1",
+     "upper/g1"
+    ],
+    "stable": [
+     "p1-99.5/g0.45",
+     "p1-99.5/g1",
+     "p1-99.5/g2.2",
+     "p5-95/g1",
+     "upper/g1"
+    ],
+    "stable_all_views": [
+     "p1-99.5/g0.45",
+     "p1-99.5/g1",
+     "p1-99.5/g2.2",
+     "p5-95/g1"
+    ],
+    "stability_views": 2
+   },
+   "gamma": {
+    "grid": [
+     0.3,
+     3.0
+    ],
+    "range": [
+     1.0,
+     3.0
+    ],
+    "best": 3.0,
+    "best_at_grid_edge": true,
+    "best_at_grid_edge_share": 0.9285714285714286,
+    "range_upper_window": [
+     1.0,
+     3.0
+    ],
+    "best_upper_window": 2.138,
+    "best_upper_window_at_grid_edge": false,
+    "best_upper_window_at_grid_edge_share": 0.07142857142857142,
+    "per_view": [
+     {
+      "view_id": "0032-cortex-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 2.383,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0032-edge-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 2.383,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0032-empty-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.893,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0032-seam-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 2.383,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0032-sulci-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 2.383,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0032-vessels-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 3.0,
+      "best_upper_window_at_grid_edge": true
+     },
+     {
+      "view_id": "0032-white_matter-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 2.383,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0035-cortex-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.893,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0035-edge-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 2.383,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0035-empty-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 2.383,
+      "best_at_grid_edge": false,
+      "best_upper_window": 1.504,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0035-seam-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.893,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0035-sulci-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.893,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0035-vessels-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.893,
+      "best_upper_window_at_grid_edge": false
+     },
+     {
+      "view_id": "0035-white_matter-0-L6",
+      "range": [
+       1.0,
+       3.0
+      ],
+      "best": 3.0,
+      "best_at_grid_edge": true,
+      "best_upper_window": 1.893,
+      "best_upper_window_at_grid_edge": false
+     }
+    ]
+   },
+   "window_log_counts_median": [
+    1.869140625,
+    7.44140625
+   ],
+   "brightness": {
+    "range": [
+     -0.1,
+     0.1
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   },
+   "contrast": {
+    "range": [
+     0.7,
+     1.5
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   },
+   "local_contrast": {
+    "sigma_voxels": [
+     2.0,
+     8.0
+    ],
+    "sigma_um": [
+     453,
+     1813
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   },
+   "clahe": {
+    "tile_voxels": [
+     8,
+     32
+    ],
+    "tile_um": [
+     1813,
+     7251
+    ],
+    "clip_limit": [
+     0.005,
+     0.02
+    ],
+    "prior": true,
+    "note": "prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and local contrast at one tile / two kernel sizes); not measured per stain or level"
+   }
+  }
+ }
+}

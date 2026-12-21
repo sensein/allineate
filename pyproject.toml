@@ -10,6 +10,8 @@ dependencies = ["numpy", "scipy", "torch", "zarr>=2.18,<3", "fsspec", "aiohttp",
 
 [project.optional-dependencies]
 dev = ["pytest", "ruff", "matplotlib"]
+# CLAHE in hwseg.levelsets.contrast (issue #180); without it the CLAHE channel is skipped with a warning
+contrast = ["scikit-image"]
 
 [dependency-groups]
 # the ONNX export parity test (#12): CI installs this group (uv sync --group onnx) and sets HWSEG_REQUIRE_ONNX=1
