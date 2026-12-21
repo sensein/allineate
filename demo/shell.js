@@ -7,9 +7,12 @@ import { loadRegistry, menuEntries } from './registry.js';
 import { crossOriginFramed } from './csp.js';
 import { paletteLists, suggestLabels, parseOlsSearch, olsSearchUrl, olsOntologyUrl, olsVersion, pushRecent, sourceBadge, itemLabel, cleanLabels, textLabel, matchScore } from './labels.js';
 import { TRACE_TASKS, CLASS_NAMES } from './trace-ui.js';
+import { viewScale, visibleLabels, visibleText, contentFromRun, runMatchesView } from './visible.js';
 
 const $ = (id) => document.getElementById(id);
 const assets = await (await fetch('assets.json')).json();
+let fovRules = null;                                                           // field-of-view visibility labels (issue #158)
+try { fovRules = await (await fetch('models/fov_labels.json')).json(); } catch (e) { /* the info panel then has no Visible line */ }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 banner.init(); banner.setStream(() => null);
 // framed by a page of another origin (issue #71): that page can overlay and click this one, so warn, and run no code from a link
@@ -54,8 +57,8 @@ const showDiam = () => { const m = MODELS.find((x) => x.key === $('model').value
 const hook = () => { const f = $('ng'); try { return f && f.contentWindow && f.contentWindow.__hwNg; } catch (e) { return null; } };
 let current = null, polled = 0, wasBusy = false, runTask = null, infoHook = null;
 
-async function open(ngOverride = null) {
-  const mode = $('mode').value, rows = sel(); if (!rows.length) return;
+async function open(ngOverride = null, channels = [], skip = []) {           // skip: zarr ids to leave out (Explore: strips with no metadata on S3)
+  const mode = $('mode').value, rows = sel().filter((a) => !skip.includes(a.zarr)); if (!rows.length) return;
   const bt = banner.start('open', `Opening ${mode === 'slab' ? `the stitched slab (${rows.length} strips)` : 'one strip'} · ${$('sub').value} ${$('stain').value} sample ${$('sample').value}`);
   try {
     const src = mode === 'slab' ? new Slab(rows.map((a) => a.zarr)) : new Zarr($('strip').value || rows[0].zarr); await src.init();
@@ -63,10 +66,18 @@ async function open(ngOverride = null) {
     const frame = $('ng').getBoundingClientRect(), wum = L0.shape[2] * sp[2], hum = L0.shape[1] * sp[1];
     const view = { cx: wum / 2, cy: hum / 2, z: L0.shape[0] / 2, p: Math.max(wum / Math.max(frame.width - 330, 300), hum / Math.max(frame.height, 300)) * 1.05 };   // leave room for Neuroglancer's layer panel
     const state = mode === 'slab' && swOk ? ngStateVirtual(ids, { sp }, view, $('seams').checked) : ngState(ids, { sp, off }, view, null);   // virtual volume: our blended stitch, not Neuroglancer's native overlap compositing
+    const extra = [], kept = new Set(rows.filter((a) => ids.includes(a.zarr)).map((a) => a.chunk));   // Explore (issue #150): the slab's other stains from the same
+    for (const st of channels) {                                                 // acquisition, as hidden image layers over the same strips (re-acquisitions left out alike)
+      const rs = assets.filter((a) => a.sub === $('sub').value && a.sample === $('sample').value && a.stain === st && a.session === rows[0].session && kept.has(a.chunk) && !skip.includes(a.zarr)).sort((a, b) => a.chunk - b.chunk);
+      if (!rs.length || st === $('stain').value) continue;
+      const ids2 = rs.map((a) => a.zarr), name = `${st} (${ids2.length} strips)`;
+      const l = (mode === 'slab' && swOk ? ngStateVirtual(ids2, { sp }, view, $('seams').checked) : ngState(ids2, { sp, off }, view, null)).layers[0];
+      state.layers.push({ ...l, name, visible: false }); extra.push({ stain: st, layer: name });
+    }
     if (ngOverride) Object.assign(state, ngOverride);                            // a shared link: take its Neuroglancer state as is (layers, view, shader, panels)
     const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; f.allow = 'fullscreen';
     f.src = 'ng/index.html?embedded=1#!' + encodeURIComponent(JSON.stringify(state)); $('ng').replaceWith(f);
-    current = { ids, sp, off, dropped: src.dropped || [], shape: L0.shape }; polled = 0; wasBusy = false;
+    current = { ids, sp, off, dropped: src.dropped || [], shape: L0.shape, channels: [{ stain: $('stain').value, layer: state.layers[0].name }, ...extra] }; polled = 0; wasBusy = false;
     banner.finish(bt, true, `${ids.length} strip${ids.length > 1 ? 's' : ''}${current.dropped.length ? `, ${current.dropped.length} re-acquired strip(s) left out` : ''}, level-0 grid ${L0.shape.join(' x ')}`);
     updateInfo(); legend();
   } catch (e) { banner.finish(bt, false, e.message); }
@@ -87,15 +98,55 @@ function updateInfo() {
   const sum = (a) => a.reduce((x, y) => x + y, 0);
   const pct = (c, k) => (100 * k / sum(c)).toFixed(0);   // hierarchical regions: voxels per label 0 (background) .. 8 (other tissue)
   const hreg = (c) => `tissue ${pct(c, sum(c.slice(1)))}%, white matter ${pct(c, c[7])}%, bands I-VI ${pct(c, sum(c.slice(1, 7)))}%`;
+  const vis = visibleRow(h);
+  if (vis) rows.push(['Visible', vis]);
   if (h && h.last) rows.push(['Last run', h.last.hregions ? `${hreg(h.last.counts)} (level ${h.last.level})` : h.last.regions ? `tissue ${h.last.tissuePct.toFixed(0)}%, white matter ${h.last.wmPct.toFixed(0)}% (level ${h.last.level})` : `${h.last.n} detections (${h.last.model}, level ${h.last.level}${h.last.ref ? `, ${h.last.ref.seconds.toFixed(0)} s, ${Object.values(h.last.ref.ep).join('/')}` : ''})`]);
   $('info').replaceChildren(...rows.flatMap(([k, v]) => { const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = k; dd.textContent = String(v); return [dt, dd]; }));   // text only: view-state values come from links
 }
 
+// Field-of-view visibility (issue #158): label names by the scale rules, checked against the last model run when there is one.
+// The 400 ms poll reads only the zoom, the coordinate space and the position from the live viewer: serializing the whole
+// state (every layer, the trace layers being edited too) on each tick is main-thread work the page does not need.
+function viewProbe(h) {
+  const v = h && h.core && h.core.viewer, cs = v && v.coordinateSpace && v.coordinateSpace.value, z = v && v.crossSectionScale && v.crossSectionScale.value;
+  if (!cs || !cs.names || !cs.scales || !(z > 0)) return null;
+  const dimensions = {}; Array.from(cs.names).forEach((n, i) => { dimensions[n] = [cs.scales[i], cs.units ? cs.units[i] : 'm']; });
+  return { dimensions, crossSectionScale: z, position: h.core.position() };
+}
+function viewScaleNow(h) {
+  try {   // a narrow layout can leave the viewer panel without a size: the window's size stands in
+    const j = viewProbe(h) || (h && h.viewState && h.viewState()), r = $('ng').getBoundingClientRect();
+    return j ? viewScale(j, { width: r.width || window.innerWidth, height: r.height || window.innerHeight }) : null;
+  } catch (e) { return null; }
+}
+function visibleRow(h) {
+  const sc = fovRules && viewScaleNow(h);
+  if (!sc) return null;
+  const last = h && h.last, here = runMatchesView(last, sc);   // a run on another level or place does not check this view
+  return visibleText(visibleLabels(fovRules, { umPerPx: sc.umPerPx, fovUm: sc.fovUm, content: here ? contentFromRun(last) : null, stale: !!last && !here }));
+}
+let lastScaleKey = '';
+
+// ---- compute-backend badge next to Run (issue #186): GPU, CPU, or amber CPU after a WebGPU -> WASM fallback (sticky for the page)
+let epFell = '';
+function updateEpBadge(e) {
+  const b = $('epbadge'); if (!e) return;
+  if (e.reset) epFell = '';                                       // another model was chosen: nothing of the last one carries over
+  if (!e.ep) { if (e.reset) b.hidden = true; return; }
+  if (e.epFallback) epFell = e.epFallback;
+  const gpu = e.ep === 'webgpu';
+  if (gpu) epFell = '';
+  const [state, text, tip] = gpu ? ['gpu', 'GPU', 'Running on WebGPU'] : epFell ? ['fallback', 'CPU', epFell] : ['cpu', 'CPU', `Running on the CPU (WASM)${e.epReason ? `: ${e.epReason}` : ''}`];
+  b.hidden = false; b.dataset.state = state; b.textContent = text; b.title = tip; b.setAttribute('aria-label', `${text}: ${tip}`);
+}
+$('model').addEventListener('change', () => { const h = hook(); if (h && h.epForModel) h.epForModel($('model').value); });   // the badge follows the chosen model
 // ---- bridge to the hook inside the iframe: status events -> banner, busy flag -> a banner task
 setInterval(() => {
   const h = hook(); $('run').disabled = !(h && h.ready) || !$('model').value;
   if (!h) return;
+  updateEpBadge(h.ep);
   if (h.ready && h !== infoHook) { infoHook = h; updateInfo(); }                // a new viewer is ready: its window (from a link, say) joins the info rows
+  if (h.ready && fovRules) { const sc = viewScaleNow(h), c = sc && sc.center, key = sc ? `${sc.umPerPx.toPrecision(3)}|${sc.fovUm.toPrecision(3)}|${c ? [c.x, c.y, c.z].map(Math.round).join(',') : ''}` : ''; if (key !== lastScaleKey) { lastScaleKey = key; updateInfo(); } }   // zoom or pan changed: refresh the Visible line
   for (const e of h.events) if (e.n > polled) { polled = e.n; banner.log('model: ' + e.msg, /^error|request failed:/.test(e.msg) ? 'error' : 'info'); }   // numbered: the hook keeps only the last 200
   if (h.busy && !wasBusy) runTask = banner.start('infer', `${MODELS.find((m) => m.key === $('model').value)?.label || 'model'} on the current view`);
   if (!h.busy && wasBusy && runTask) { const last = h.events[h.events.length - 1]; banner.finish(runTask, !/^error/.test(last ? last.msg : ''), last ? last.msg : ''); runTask = null; updateInfo(); }
@@ -149,12 +200,13 @@ $('nglink').onchange = () => {
 const PY_EXAMPLE = `import numpy as np
 from scipy import ndimage as ndi              # loaded on first import (a few seconds)
 
-v = await ng.read(depth=7)                    # log(I+1) under the current view: v.data[z, y, x]
+v = await ng.read(depth=7)                    # log(I+1) under the current view: v.data[z, y, x]; NaN = no data
 print(v)
 sig = 3.0 / np.mean(v.spacing_um)             # ~3 um smoothing, in voxels
-g = ndi.gaussian_filter(v.data, sig)
-bg = ndi.gaussian_filter(v.data, 4 * sig)
-mask = (g - bg) > 0.25                        # local-contrast threshold
+img = v.filled()                              # no data -> median of the image, so NaN does not spread through scipy
+g = ndi.gaussian_filter(img, sig)
+bg = ndi.gaussian_filter(img, 4 * sig)
+mask = v.valid & ((g - bg) > 0.25)            # local-contrast threshold, only where there is data
 labels, n = ndi.label(mask)                   # one id per connected blob
 print(n, "blobs at level", v.level)
 await ng.segmentation(labels.astype(np.uint32), view=v, name="python blobs")
@@ -383,7 +435,23 @@ if (ui.model !== undefined && [...$('model').options].some((o) => o.value === ui
 else if (ui.model) linkNotice ||= `The link's model "${ui.model}" is ${linkModel ? 'not available for this stain' : 'an unknown model'}; showing "${$('model').selectedOptions[0]?.textContent || 'none'}" instead.`;
 if (linkNotice) { banner.log(linkNotice, 'error'); ui.auto = false; }
 if (ui.alpha) { $('segalpha').value = ui.alpha; $('segalpha-v').textContent = ui.alpha + '%'; } if (ui.depth) $('depth').value = ui.depth; if (ui.diam) $('diam').value = ui.diam; if (ui.auto) $('auto').checked = true; legend(); showDiam();
-window.__shell = { open, hook, shareUrl, linkNotice, refreshInfo: updateInfo, get current() { return current; } };
-// UI modes (issue #19), behind ?ui=modes or a link that names a mode (ui.app): demo/modes.js lays the controls above out in five modes
-if (q.get('ui') === 'modes' || q.get('app') || ui.app !== undefined) { try { window.__modes = await (await import('./modes.js')).installModes({ shell: window.__shell, ui, search: location.search, css: new URL('modes.css', location.href).href }); } catch (e) { banner.log('UI modes unavailable: ' + (e.message || e), 'error'); } }
+// Explore (issue #150): select a slab by (subject, stain, sample[, session]) as the pickers would, then open it whole, with
+// the other stains of its acquisition as channels. One open, not one per picker change.
+async function openSample(o) {
+  if (![...$('stain').options].some((x) => x.value === o.stain)) throw new Error(`unknown stain ${o.stain}`);
+  $('stain').value = o.stain; fillSubjects();
+  if (![...$('sub').options].some((x) => x.value === o.sub && !x.disabled)) throw new Error(`no ${o.stain} slabs for subject ${o.sub}`);
+  $('sub').value = o.sub; fillSamples();
+  if (![...$('sample').options].some((x) => x.value === o.sample)) throw new Error(`no ${o.stain} slab ${o.sample} for subject ${o.sub}`);
+  $('sample').value = o.sample; fillSessions();
+  if (o.session && [...$('session').options].some((x) => x.value === o.session)) { $('session').value = o.session; fillStrips(); }
+  $('mode').value = 'slab'; $('strip').hidden = $('striplab').hidden = true; fillModels(); legend();
+  await open(null, (o.channels || []).filter((st) => typeof st === 'string'), (o.skip || []).filter((z) => typeof z === 'string'));
+  return current;
+}
+window.__shell = { open, openSample, hook, shareUrl, linkNotice, refreshInfo: updateInfo, get current() { return current; } };
+// UI modes (issues #19, #176), the page's only layout: demo/modes.js lays the controls above out in five modes (Workbench holds
+// them all). A link opens the mode it names (ui.app or ?app=), else Explore. Should the module fail to load, the controls stay
+// in the sidebar, with the error in the status line.
+{ try { window.__modes = await (await import('./modes.js')).installModes({ shell: window.__shell, ui, search: location.search, css: new URL('modes.css', location.href).href }); } catch (e) { banner.log('UI modes unavailable: ' + (e.message || e), 'error'); } }
 await open(shared && shared.ng ? shared.ng : null);

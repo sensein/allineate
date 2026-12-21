@@ -29,15 +29,18 @@ the `gh-pages` branch is no longer served and can be deleted.
   tar and fails the job unless it holds every onnxruntime-web build the site loads (`ORT_PAIRS`: the JS files and the
   WebAssembly they load, each with its pinned size and SHA-256, and the license notice next to them), so `e2e` and
   `deploy` never start on an artifact without them. A second runtime version is one more entry in `ORT_PAIRS`.
-- **`e2e`** (`contents: read`): downloads that artifact, prints the same SHA-256, unpacks it and runs the Playwright tests
-  against it.
-- **`deploy`** (`pages: write`, `id-token: write`): only on `main` (push or Run workflow), after `python`, `js`, `build`
-  and `e2e` pass, in the `github-pages` environment. It downloads the artifact to print the same SHA-256, then publishes
+- **`e2e_shards`** (`contents: read`): five parallel jobs, `End-to-end shard <k>/5`. Each downloads that artifact,
+  prints the same SHA-256, unpacks it and runs its share of the Playwright tests against it (docs/dev/E2E.md, "Shards").
+  **`e2e`**, `End-to-end (Playwright, software WebGPU)`, is the one check that sums them up: it passes only when every
+  shard passed (or, on `main`, when the suites were skipped for a tree that already passed, below).
+- **`deploy`** (`pages: write`, `id-token: write`): only on `main` (push or Run workflow), after `tree`, `python`, `js`,
+  `build` and `e2e` pass, in the `github-pages` environment. It downloads the artifact to print the same SHA-256, then publishes
   it with `actions/deploy-pages`. It checks nothing out and runs no repository code, npm or build.
 
 So no job that runs `npm ci` or the Neuroglancer build holds a write token or a secret, and the deployed `ng/` is the
-one the `build` job of the same run built and the `e2e` job tested: the line
-`<sha256>  site artifact (github-pages/artifact.tar)` is the same in the three jobs' logs.
+one the `build` job of the same run built: the line `<sha256>  site artifact (github-pages/artifact.tar)` is the same in
+the build and deploy logs, and in the shard logs when the shards run. When the `tree` job vouched for the tree (below),
+the shards do not run: the deployed site is a fresh build of the tested tree that no e2e run has tested itself.
 
 Neuroglancer is built once per run, in `build`. A cache (`build/ng-dist`, key `ng-dist-build-job-<commit>-<hash of
 Neuroglancer's package-lock.json, the build script and scripts/neuroglancer/>`, the commit as `build_neuroglancer.sh
@@ -53,10 +56,53 @@ deploy halfway; it waits for the running one. In a pull request a newer push sti
 
 The artifact is kept for 90 days (`retention-days`), because the PR preview workflow deploys from these artifacts (below).
 
+## Skipping a tree that already passed (rebase right before merging)
+
+Issue #182. A full CI run takes about 8 minutes on a pull request, most of it the end-to-end shards. A merge to `main` used
+to run everything again. Runs on `main` are never cancelled and run one at a time, so back-to-back merges queued behind
+each other. Now the first job, **`tree`** (`contents: read`, `actions: read`), records the tree of the commit the run
+checked out (`git rev-parse HEAD^{tree}`):
+
+- in a pull request run, it uploads a marker artifact `tested-tree-<tree>` (the tree of the pull request merged into its base);
+- on a push to `main`, `scripts/ci_vouch.py` looks the marker up. It vouches for the tree only if the run that uploaded it
+  is a `pull_request` run of `ci.yml` from a branch of this repository (never a fork), it completed with `success`, the
+  pull request head has the same tree, and `Python tests`, `JavaScript checks`, the aggregate `End-to-end` check and all
+  five shards passed in its latest attempt.
+
+If it vouches, `python`, `js` and the e2e shards are skipped, the aggregate check passes, and the job summary names the
+pull request run. `build` and `deploy` still run: the production site is always built afresh from `main`, never taken
+from a pull request's artifact. Otherwise, or on any doubt (no marker, an API error, a failed lookup), everything runs
+as before. Run workflow on `main` always runs everything. If the `tree` job itself fails (for example its checkout),
+every suite still runs, but `deploy` requires `tree` to pass, so that run does not deploy: re-run it (or Run workflow).
+
+The trade-off: on a vouched run, the deployed site is built afresh from `main` (production never takes a pull request's
+artifact), and that build is not e2e-tested itself. What was tested is the same tree, built in the pull request's run.
+The Neuroglancer pin, the lock files and the build scripts are part of the tree, so the two builds come from the same
+inputs, but a difference that is not in the tree (a changed npm registry response, a runner image update) would reach
+production untested. The `build` job's own checks (`vendor_runtime.mjs --check`, `check_site_artifact.mjs`) still run,
+and the nightly live check runs the smoke test against the deployed site.
+
+CI runs on pull requests into any branch, so stacked pull requests are tested too, but `ci_vouch.py` trusts only a run
+whose pull request is based on `main` of this repository. A pull request into another branch takes its workflow from the
+merge with that base, which anyone with write access could push with a `ci.yml` that fakes job names and markers, so its
+markers never vouch for a push to `main`.
+
+Why this is safe: identical trees hold the same code, tests, lock files and `ci.yml`, so the pull request run tested
+exactly what `main` now holds, with the same workflow. Requiring the head's tree to match too means the workflow that
+ran was the pull request's own, the one now on `main`. `deploy` checks every result by name. `python` and `js` may be
+`skipped` only when `tree` vouched. A failed or cancelled job never deploys (`tests/test_ci_workflows.py` checks every
+combination).
+
+**Rebase right before merging.** The tree on `main` matches the tested one only when the pull request was up to date with
+`main` when its CI ran. So, right before merging: rebase the branch onto `main` (or "Update branch"), push, wait for CI
+to pass, then squash-merge. The squash commit then has the tested tree, and `main` only builds and deploys (about 2
+minutes instead of 8). Agents merging pull requests follow the same order. Merging a pull request that is behind `main`
+still works; `main` then runs the full suite.
+
 On `main`, the `previews` job (`contents: read`, `actions: read`, `pull-requests: read`) collects the live PR previews
 before `build` uploads the site, and `build` copies them in as data, so a deployment from `main` keeps them. On pull
 requests that job does nothing. Its folder always holds `pr-previews.json`, so no previews is not an error. If
-collecting, uploading or downloading fails, `build` goes on without previews. `build`, `e2e` and `deploy` name the
+collecting, uploading or downloading fails, `build` goes on without previews. `build`, the e2e jobs and `deploy` name the
 jobs they need in their conditions, so a failed `previews` job never skips them: a production deployment never waits on
 the previews.
 
@@ -111,7 +157,7 @@ own service worker, with scope `/allineate/pr-<n>/`. The production worker's sco
 previews, so it leaves `pr-<n>/` alone (`scopedPath` in `packages/core/src/volumes.ts`): no fetch handling, no claim
 requests to preview pages. Each worker routes virtual volumes only to Neuroglancer pages of its own site. A preview
 page first loaded under the production worker counts as not controlled (`registerVolumeWorker`), so a shared preview
-link reloads once into its own worker. `demo/test/preview_path_test.mjs` (in CI's `e2e` job) serves a site at
+link reloads once into its own worker. `demo/test/preview_path_test.mjs` (in CI's e2e shard 1) serves a site at
 `/allineate/` and `/allineate/pr-1/` and checks both in one browser profile.
 
 **Trust model.** Only branches of this repository get previews, so only people with write access can publish one. A

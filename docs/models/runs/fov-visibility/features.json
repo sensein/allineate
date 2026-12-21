@@ -1,0 +1,9 @@
+{
+ "run": {
+  "run_dir": "unet3d-inlog",
+  "step": 3000,
+  "config_hash": "e11b00df5e04b132a048550affcb41f02ecd9056c2b269dba4227ca6126b71c8"
+ },
+ "n_bank": 3234,
+ "n_synth": 13600
+}

@@ -79,8 +79,8 @@ const runPatch = () => page.evaluate(async (o) => {
   let mx = 0, agree = 0, h = 0x811c9dc5, tissue = 0;
   for (let i = 0; i < ref.length; i++) { const d = Math.abs(prob[i] - ref[i]); mx = Number.isNaN(d) ? Infinity : Math.max(mx, d); }
   for (let i = 0; i < gt.length; i++) { if (lab[i] === gt[i]) agree++; tissue += lab[i]; h = Math.imul(h ^ lab[i], 16777619) >>> 0; }
-  const info = r.prep.info || {};
-  return { inWorker: rt.stats().worker.requests > before, ep: info.ep, precision: info.precision, note: info.precisionNote, weights: info.weights && info.weights.sha256,
+  const info = r.prep.info || {}, ran = r.info || {};
+  return { inWorker: rt.stats().worker.requests > before, ep: ran.ep || info.ep, epFallback: ran.epFallback || info.epFallback || null, precision: info.precision, note: info.precisionNote, weights: info.weights && info.weights.sha256,
     weightsUrl: info.weights && info.weights.url,
     tiles: r.nUsed, maxAbs: mx, tissueAgree: agree / gt.length, tissueFraction: tissue / gt.length, hash: h };
 }, { patch: PATCH, precision: PRECISION });
@@ -98,6 +98,7 @@ for (const visit of ['first visit', 'reload under the service worker']) {
   visits.push({ visit, controlled, res, worker: w && { sw: w.sw, policy: w.csp } });
   check(`${visit}: unet3d_tissue runs in the runtime worker on ONNX Runtime Web ${ORT_ONNX.version} (${res.ep}, ${res.precision}, ${res.tiles} tiles, ${el()})`,
     !res.error && res.inWorker && !!res.ep && (res.precision === PRECISION || !!res.note) && /^[0-9a-f]{64}$/.test(res.weights || ''), JSON.stringify(res));
+  if (EP === 'webgpu') check(`${visit}: ran on WebGPU, with no run-time fallback to WASM`, res.ep === 'webgpu' && !res.epFallback, res.epFallback || res.ep);
   check(`${visit}: tissue_prob matches PyTorch (max |difference| ${res.maxAbs} <= ${L.maxAbs}) and the tissue mask agrees (${res.tissueAgree} >= ${L.tissue})`,
     !res.error && res.maxAbs <= L.maxAbs && res.tissueAgree >= L.tissue, `patch ${PATCH}, tissue ${res.tissueFraction}`);
   check(`${visit}: the weights came from the registry's commit-pinned Hugging Face URL`,

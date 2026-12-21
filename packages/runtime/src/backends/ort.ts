@@ -8,6 +8,7 @@
 // the pinned version. A base URL of another origin is refused: the runtime's code comes only from the site that serves this
 // worker (security review, finding M4).
 import { ORT_ONNX, runtimeDir } from '@legacy/vendor/runtime.js';
+import { installWebGpuCompat } from '@legacy/webgpu-compat.js';
 import { checkBytes } from '../onnx.js';
 import type { OrtLike } from './onnx.js';
 
@@ -84,6 +85,7 @@ export async function loadOrt(o: OrtLoadOptions): Promise<OrtLike> {
   // the checked module from its same-origin URL (ONNX Runtime also starts any WASM threads from it)
   const url = new URL(ORT_PIN.files.module.name, base).href;
   const imp = o.importFn ?? ((u: string) => import(/* @vite-ignore */ u));
+  installWebGpuCompat(); // Firefox (wgpu): inline WGSL array aliases before ONNX Runtime compiles shaders (demo/webgpu-compat.js)
   const ort = (await imp(url)) as OrtLike & { env: OrtEnvWeb };
   const got = ort.env?.versions?.web;
   if (got !== undefined && got !== v) throw new Error(`ONNX Runtime Web: ${url} reports version ${got}, ${v} is pinned`);

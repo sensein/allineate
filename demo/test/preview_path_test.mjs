@@ -9,6 +9,7 @@
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
+import { ctl, press } from './controls.mjs';   // the page is the modes UI (#176): controls set as it sets them
 
 const ROOT = process.env.SITE, PREVIEW = process.env.PREVIEW_SITE || ROOT, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8431);
 if (!ROOT || !fs.existsSync(path.join(ROOT, 'index.html'))) { console.error('set SITE to an assembled site (scripts/assemble_pages.sh)'); process.exit(2); }
@@ -24,8 +25,9 @@ const srv = http.createServer((q, r) => {
 const origin = `http://localhost:${PORT}`, PROD = `${origin}/allineate/`, PR = `${origin}/allineate/pr-1/`;
 
 const t0 = Date.now();
-const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU',
+const launch = () => chromium.launch({ headless: true, args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU',
   '--disable-vulkan-surface', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader'] });
+const browser = await launch();
 const csp = watchCsp(browser);
 const ctx = await browser.newContext({ viewport: { width: 1500, height: 900 } });   // one profile: both sites' workers and storage
 const problems = [], crossed = [];
@@ -39,7 +41,7 @@ function watch(pg) {
     if (/\/virtual\/(slab|seg)\//.test(u) && fu.startsWith(origin) && fu.startsWith(PR) !== u.startsWith(PR)) crossed.push(`${fu.slice(0, 60)} -> ${u.slice(0, 80)}`);
   });
 }
-const checks = [];
+const checks = [], cspOthers = [], closing = [];
 const check = (name, ok, detail = '', s = null) => {
   checks.push({ name, ok: !!ok });
   console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (s === null ? '' : ` (${s.toFixed(1)} s)`) + (detail ? ' | ' + detail : ''));
@@ -58,16 +60,16 @@ const ngController = async () => { const f = ngFrame(); return f ? f.evaluate(()
 const pickSlab = async () => {   // a stitched slab of another sample than the default, served by the worker as a virtual volume
   const before = await page.evaluate(() => document.getElementById('sample').value);
   const next = await page.evaluate((b) => [...document.getElementById('sample').options].map((o) => o.value).find((v) => v !== b), before);
-  await page.selectOption('#mode', 'slab');
-  if (next) await page.selectOption('#sample', next);
+  await ctl(page, '#mode', 'slab');
+  if (next) await ctl(page, '#sample', next);
   await page.waitForFunction(() => (document.getElementById('ng').contentWindow.viewer?.state.toJSON().layers || []).some((l) => l.type === 'image' && /virtual\/slab\//.test(JSON.stringify(l.source || ''))), null, { timeout: 120000 });
   await hookReady(); await page.waitForTimeout(5000);
   return next || before;
 };
 const runModel = async () => {   // the stable hier_regions model on a small view, as in smoke_test.mjs
   await page.setViewportSize({ width: 640, height: 480 }); await page.waitForTimeout(3000);
-  await page.selectOption('#model', 'hier_regions');
-  const since = await page.evaluate(() => Date.now()); await page.click('#run');
+  await ctl(page, '#model', 'hier_regions');
+  const since = await page.evaluate(() => Date.now()); await press(page, '#run');
   const done = (t) => page.evaluate((t_) => (window.__shell.hook().events || []).filter((e) => e.t >= t_ && /hierarchical regions|error|zoom in/.test(e.msg)).map((e) => e.msg).pop(), t);
   let msg = null; const ts = Date.now();
   while (!msg && Date.now() - ts < 300000) { await page.waitForTimeout(1000); msg = await done(since); }
@@ -100,8 +102,13 @@ await page.screenshot({ path: path.join(OUT, 'preview_path_pr.png') });
 await step('a preview link opened directly reloads once into the preview worker and serves its slab', async () => {
   if (!ngLink || !/virtual(\/|%2F)slab/i.test(ngLink)) return [false, 'no Neuroglancer link with a virtual slab from step 2'];
   // its own error list: the first load's virtual-volume requests (the slab and the link's model output) miss the worker
-  // (404), as for any link opened directly (registerVolumeWorker), and the reload serves them
-  const c2 = await browser.newContext({ viewport: { width: 1200, height: 800 } }); const p2 = await c2.newPage(), errs = [], slab = [];
+  // (404), as for any link opened directly (registerVolumeWorker), and the reload serves them.
+  // A browser of its own, not a context of the main one: closing a page that used SwiftShader's GPU blocks headless
+  // Chromium's browser thread while the GPU process tears down that page's channel (37 s in a trace on a cluster node, more
+  // on a CI runner), and every page of that browser stops answering meanwhile, so step 4's first call on the preview tab
+  // timed out. Its own browser shuts down on its own threads; the check reads it only at the end of the test.
+  const b2 = await launch(); const csp2 = watchCsp(b2); cspOthers.push(csp2);
+  const c2 = await b2.newContext({ viewport: { width: 1200, height: 800 } }); const p2 = await c2.newPage(), errs = [], slab = [];
   p2.on('pageerror', (e) => errs.push('pageerror: ' + e.message.slice(0, 160)));
   p2.on('response', (r) => {
     const u = r.url();
@@ -124,7 +131,7 @@ await step('a preview link opened directly reloads once into the preview worker 
     await p2.waitForTimeout(1000);
   }
   await p2.waitForTimeout(3000);   // let late responses and page errors after the reload land before judging
-  await c2.close();
+  closing.push(b2.close());   // not awaited here (see above); awaited before the test ends
   const ok = ctl === PR + 'sw.js' && reloaded === '1' && slab.some((s) => s.startsWith('200 pr')) && !slab.some((s) => / prod$/.test(s)) && !errs.length;
   return [ok, `${ctl} ; reloaded ${reloaded} ; ${slab.join(', ')}${errs.length ? ' ; ' + errs.slice(0, 2).join(' ; ') : ''}`];
 });
@@ -145,7 +152,8 @@ const servedAfter = await served();
 check('the open preview tab served none of the production page\'s slab requests', servedAfter === servedBefore, `preview tab slab requests ${servedBefore} -> ${servedAfter}`);
 
 check('no virtual-volume request crossed between the production site and the preview', crossed.length === 0, crossed.slice(0, 3).join(' ; '));
-check('no Content Security Policy violations', csp.ok(), csp.summary());
+await Promise.all(closing);
+check('no Content Security Policy violations', csp.ok() && cspOthers.every((c) => c.ok()), [csp, ...cspOthers].map((c) => c.summary()).join(' ; '));
 check('no page errors or failed requests', problems.length === 0, problems.slice(0, 4).join(' ; '));
 await browser.close(); srv.close();
 const bad = checks.filter((c) => !c.ok).length;

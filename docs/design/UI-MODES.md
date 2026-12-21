@@ -1,9 +1,22 @@
 # UI modes: Explore, Annotate, Compare, Review and Workbench (design, issue #19)
 
-Status: design proposal for review, 2026-12-16. **Implementation (PR #137):** the five modes run behind the URL flag
-`?ui=modes` (or a link that names a mode); without it the page is unchanged. What works and what is still planned per
+Status: design proposal for review, 2026-12-16. **Implementation (PR #137; the only layout since #176):** the five modes are
+the page; it opens in Explore, or in the mode a link names (older links, and the old `?ui=modes` flag, open in Explore).
+Every control the sidebar had is in one of the modes. What works and what is still planned per
 mode is listed in the PR; screenshots with real data are in [`ui-modes/`](ui-modes/) (taken before main's vector shapes, shape editing, label
-picker and regions list, which now sit in Annotate: its tool rail and panel). The rest of this document is the
+picker and regions list, which now sit in Annotate: its tool rail and panel). **Explore (#150)** is now a browser for
+DANDI 000108 rather than today's sidebar: every sample (slab) with its stains, voxel size, size, region and a thumbnail
+(the coarsest pyramid level, rendered in the page), filters by subject, stain, region and text, and "Open", which loads
+the sample with the other stains of its acquisition as channels and shows a viewing layout. The list is the
+dandiset's asset listing, read live from the DANDI API (the shell's CSP allows `https://api.dandiarchive.org`, read only;
+paged and bounded, no credentials or referrer, checked before use, kept for the browser session). If the API does not
+answer, the page lists the snapshot `demo/catalog.json` instead and says so (`python3 scripts/build_catalog.py
+demo/catalog.json --built YYYY-MM-DD`: the same listing and the sidecars' voxel size and region, which the live list also
+takes from it). The page fetches each sidecar from DANDI's S3 bucket
+once per browser session. Today's full panel is in Workbench ("Show all controls"). **Compare (#151)** opens with one line on what it is for,
+presets that fill both sides in one click (model output vs your labels, two stains of the same slab, two models; two
+annotators waits for #25), and, with nothing to compare, "Run a model or draw an annotation to compare". The rest of
+this document is the
 proposal as reviewed. The issue asks for wireframes first, feedback from two
 users, then Explore, Annotate and Compare. This document is the wireframe step: it proposes the modes, shows them as
 mockups, and lists what to ask the two users ([section 11](#11-feedback-from-two-users-questionnaire)).
@@ -179,7 +192,9 @@ project file (#22). The bar replaces today's banner row, so the page loses no he
 
 - **For:** analysts and developers.
 - **Tasks:** write and run Python on the view (`ng.read()`, `ng.segmentation()`, `ng.annotations()`, the demos), look at
-  text output, figures and tables, and the layers the code wrote; redefine `ng.trace.fill`.
+  text output, figures and tables, and the layers the code wrote; redefine `ng.trace.fill`. `ng.read()` gives voxels
+  without data (strip padding, chunks missing from the store, outside the strips of a slab) as NaN with `v.valid` False;
+  the `ng.util` helpers skip them, `v.filled()` serves scipy, and `ng.segmentation()` writes 0 there.
 - **Layout:** Neuroglancer on the left (about 55%), the Python panel on the right: demo picker, editor, Run, Self-test, and
   an output area with tabs **Console**, **Figures** (PNG images the code emits, for example from matplotlib) and **Layers**
   (the layers the last runs wrote, with show/hide and remove).
