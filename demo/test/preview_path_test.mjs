@@ -48,7 +48,7 @@ const check = (name, ok, detail = '', s = null) => {
 };
 const step = async (name, fn) => {
   const ts = Date.now(); let r;
-  try { r = await fn(); } catch (e) { r = [false, 'error: ' + String(e.message || e).split('\n')[0].slice(0, 160)]; }
+  try { r = await fn(); } catch (e) { r = [false, 'error: ' + String(e.message || e).split('\n')[0].slice(0, 400)]; }
   check(name, r[0], r[1], (Date.now() - ts) / 1000);
 };
 let page = await ctx.newPage();   // step 4 opens production in a second tab, the preview tab staying open
@@ -69,10 +69,16 @@ const pickSlab = async () => {   // a stitched slab of another sample than the d
   if (next) await ctl(page, '#sample', next);
   // done once the shell has opened that sample (its strips are the open view's; open() sets `current` as it puts in the new
   // frame) and that frame's viewer shows the slab, not when the frame it replaces still does
+  // (a generous wait: the open first reads each strip's metadata from DANDI's S3)
   await page.waitForFunction((ids) => {
     const c = window.__shell.current, layers = document.getElementById('ng').contentWindow.viewer?.state.toJSON().layers || [];
     return !!c && c.ids.length > 0 && c.ids.every((z) => ids.includes(z)) && layers.some((l) => l.type === 'image' && /virtual\/(?:[0-9a-f]{32}\/)?slab\//.test(JSON.stringify(l.source || '')));
-  }, strips, { timeout: 120000 });
+  }, strips, { timeout: 240000 }).catch(async (e) => {   // say what the page shows instead, and what its status line said about opening
+    const seen = await page.evaluate((ids) => { const c = window.__shell.current;
+      return { picker: document.getElementById('sample').value, open: c ? `${c.ids.filter((z) => ids.includes(z)).length} of ${c.ids.length} strips are the sample's` : 'nothing',
+        running: (document.getElementById('bn-tasks')?.textContent || '').slice(0, 120), log: (document.getElementById('bn-log')?.textContent || '').split('\n').filter((l) => /open|slab|strip|^\S+\s+!/.test(l)).slice(-3).map((l) => l.trim().slice(0, 90)) }; }, strips).catch(() => null);
+    throw new Error(`sample ${want} did not open: ${JSON.stringify(seen)} (${String(e.message).split('\n')[0]})`);
+  });
   await hookReady(); await page.waitForTimeout(5000);
   return want;
 };
