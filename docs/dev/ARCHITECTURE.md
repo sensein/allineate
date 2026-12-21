@@ -313,6 +313,51 @@ its rules can join the page-source block in `eslint.config.js`. Tests: `packages
 checks which files the lint covers and gives each rule a failing control in a page source and in a package, plus allowed
 forms that must pass; `packages/runtime/test/remote-code.test.ts` does the same for the scan.
 
+### Trusted Types: measured, not yet sent (issue #107)
+
+Trusted Types (`require-trusted-types-for 'script'`) would make the browser refuse a plain string at every HTML and
+script sink, unless a Trusted Types policy made it. The pages do not send it yet, not even report-only:
+
+- Chromium logs each report-only report as a console error (`[Report Only] This document requires 'TrustedHTML'
+  assignment.`). Four e2e suites fail on any console error (`demo/test/runtime_test.mjs`, `viewer_core_test.mjs`,
+  `fresh_link_test.mjs` and `ng_auto_test.mjs`), so they would need a filter, and every visitor would see these errors.
+- GitHub Pages is a static host with nowhere to send reports, so they would reach only someone with developer tools open.
+
+What the pages hand to those sinks today was measured once with `Content-Security-Policy-Report-Only:
+require-trusted-types-for 'script'` on both documents. That run covered the csp, smoke, ui_modes, runtime, py_demos and
+vendor suites, in Chromium, in December 2026. These sinks were reported, apart from the csp suite's own probes:
+
+| # | document | sink | whose | plan |
+| --- | --- | --- | --- | --- |
+| 1 | shell | `innerHTML = ''` to empty a `<select>` (`demo/shell.js`) | ours | `replaceChildren()`; #91 |
+| 2 | shell | `innerHTML` for the depth-band legend swatch (`demo/shell.js`) | ours | build the element; #91 |
+| 3 | Neuroglancer | `innerHTML` for the model box (`demo/ng-hook.js`) | ours | build the elements; #91 |
+| 4 | both | `navigator.serviceWorker.register(url)` (`demo/shell.js`, `registerVolumeWorker`) | ours | named policy, below |
+| 5 | Neuroglancer | `new Worker(url)` for `runtime-worker.js` (`packages/runtime/src/runtime.ts`) | ours | named policy, below |
+| 6 | Neuroglancer | `innerHTML` with SVG icon markup | Neuroglancer | `default` policy, below, or an upstream change |
+| 7 | Neuroglancer | `new Worker(url)` for its chunk worker under `ng/` | Neuroglancer | `default` policy, below |
+| 8 | Neuroglancer | `<script src>` under `vendor/pyodide/` (Pyodide's loader) | Pyodide | `default` policy, below |
+
+onnxruntime-web reported nothing: it runs inside `runtime-worker.js`, whose response did not carry the header in that run.
+The worker scripts need a measurement of their own before Trusted Types covers them.
+
+The plan for enforcing it:
+
+1. Once #91 has removed sinks 1 to 3, add a named policy for script URLs that takes same-origin URLs from a fixed list
+   (`sw.js`, `runtime-worker.js`). Pass its output to `register` and `new Worker` (sinks 4 and 5).
+2. Add a `default` policy for the third-party sinks:
+   - script URLs: same-origin only, under `ng/` and `vendor/pyodide/` (sinks 7 and 8);
+   - HTML: only Neuroglancer's own icon strings, matched exactly against a list taken from the bundle when the site is
+     assembled (sink 6). A default policy that passes any string would turn the check off. If such a list is too brittle,
+     sink 6 needs Neuroglancer to build its icons with DOM calls instead.
+3. Send `require-trusted-types-for 'script'; trusted-types <named> default` report-only for one release, with a
+   `[Report Only]` filter in the e2e console checks. Then enforce it in the page policies of `packages/core/src/csp.ts`.
+
+To repeat the measurement, add `'Content-Security-Policy-Report-Only': "require-trusted-types-for 'script'"` to
+`documentHeaders` in `packages/core/src/csp.ts` and run `npm run build`. Then run the e2e suites and collect the
+`securitypolicyviolation` events whose `disposition` is `report` (`demo/test/csp_watch.mjs` counts every event as a
+violation, so it needs that distinction first).
+
 ## Content Security Policy, framing and referrer policy
 
 GitHub Pages cannot set response headers, so the pages protect themselves in three layers (issue #71, security review M5).
