@@ -1,0 +1,189 @@
+# Building and deploying the site
+
+The live site, https://sensein.github.io/allineate/, is deployed by GitHub Actions (`.github/workflows/ci.yml`) from `main`.
+Nothing pushes a `gh-pages` branch any more.
+
+## One-time setting (needs a person with admin rights)
+
+When this change reaches `main`, a repository admin must switch the Pages source:
+
+1. **Settings > Pages > Build and deployment > Source: "GitHub Actions"** (it was "Deploy from a branch", `gh-pages`).
+2. **Settings > Environments > github-pages > Deployment branches and tags**: check that `main` is the only branch allowed.
+   GitHub normally sets this rule for the default branch when the source becomes "GitHub Actions"; if the environment
+   still allows only `gh-pages` (left from the branch deployment), replace it with `main`, or the deploy job is refused
+   ("not allowed to deploy to github-pages due to environment protection rules").
+3. Re-run the CI workflow on `main` (Actions > CI > Run workflow, branch `main`) or push to `main`, then check that the
+   deploy job succeeded and that the nightly live check (`live-check.yml`, or Run workflow by hand) passes.
+
+Until step 1 is done, expect the deploy job to fail: with a branch source, Pages accepts deployments only from that branch
+unless the environment's rules say otherwise. The site then keeps serving the last `gh-pages` commit. After the switch,
+the `gh-pages` branch is no longer served and can be deleted.
+
+## What CI does
+
+- **`build`** (`contents: read`): builds Neuroglancer at the pinned commit (`scripts/build_neuroglancer.sh`, which runs
+  third-party code: Neuroglancer's build tools and dependencies, installed with `npm ci --ignore-scripts`), installs the
+  root workspace from `package-lock.json` (`npm ci --ignore-scripts`: the runner is fresh, and the Neuroglancer build fills
+  only its own checkout), assembles the site (`scripts/assemble_pages.sh`), uploads it as the `github-pages` artifact with
+  `actions/upload-pages-artifact`, and prints the artifact's SHA-256. Last, `scripts/check_site_artifact.mjs` reads that
+  tar and fails the job unless it holds every onnxruntime-web build the site loads (`ORT_PAIRS`: the JS files and the
+  WebAssembly they load, each with its pinned size and SHA-256, and the license notice next to them), so `e2e` and
+  `deploy` never start on an artifact without them. A second runtime version is one more entry in `ORT_PAIRS`.
+- **`e2e_shards`** (`contents: read`): five parallel jobs, `End-to-end shard <k>/5`. Each downloads that artifact,
+  prints the same SHA-256, unpacks it and runs its share of the Playwright tests against it (docs/dev/E2E.md, "Shards").
+  **`e2e`**, `End-to-end (Playwright, software WebGPU)`, is the one check that sums them up: it passes only when every
+  shard passed (or, on `main`, when the suites were skipped for a tree that already passed, below).
+- **`deploy`** (`pages: write`, `id-token: write`): only on `main` (push or Run workflow), after `tree`, `python`, `js`,
+  `build` and `e2e` pass, in the `github-pages` environment. It downloads the artifact to print the same SHA-256, then publishes
+  it with `actions/deploy-pages`. It checks nothing out and runs no repository code, npm or build.
+
+So no job that runs `npm ci` or the Neuroglancer build holds a write token or a secret, and the deployed `ng/` is the
+one the `build` job of the same run built: the line `<sha256>  site artifact (github-pages/artifact.tar)` is the same in
+the build and deploy logs, and in the shard logs when the shards run. When the `tree` job vouched for the tree (below),
+the shards do not run: the deployed site is a fresh build of the tested tree that no e2e run has tested itself.
+
+Neuroglancer is built once per run, in `build`. A cache (`build/ng-dist`, key `ng-dist-build-job-<commit>-<hash of
+Neuroglancer's package-lock.json, the build script and scripts/neuroglancer/>`, the commit as `build_neuroglancer.sh
+--fetch-only` checked it out) can skip the build, but only in pull request runs, whose site is tested and
+never deployed. A run on `main` (push or Run workflow, the only runs that deploy) does not restore it and builds
+Neuroglancer afresh: every job of a run on `main` holds a token that can write cache entries, and the key is
+predictable, so a cache entry could have been written by any of them, including third-party code in a read-only job.
+The fresh build is then saved under the key for pull request runs to restore. Only the `build` job reads or writes the
+cache. `tests/test_ci_workflows.py` checks this structure.
+
+A run on `main` is never cancelled once started (`cancel-in-progress` is false there), so a newer push cannot stop a
+deploy halfway; it waits for the running one. In a pull request a newer push still cancels the older run.
+
+The artifact is kept for 90 days (`retention-days`), because the PR preview workflow deploys from these artifacts (below).
+
+## Skipping a tree that already passed (rebase right before merging)
+
+Issue #182. A full CI run takes about 8 minutes on a pull request, most of it the end-to-end shards. A merge to `main` used
+to run everything again. Runs on `main` are never cancelled and run one at a time, so back-to-back merges queued behind
+each other. Now the first job, **`tree`** (`contents: read`, `actions: read`), records the tree of the commit the run
+checked out (`git rev-parse HEAD^{tree}`):
+
+- in a pull request run, it uploads a marker artifact `tested-tree-<tree>` (the tree of the pull request merged into its base);
+- on a push to `main`, `scripts/ci_vouch.py` looks the marker up. It vouches for the tree only if the run that uploaded it
+  is a `pull_request` run of `ci.yml` from a branch of this repository (never a fork), it completed with `success`, the
+  pull request head has the same tree, and `Python tests`, `JavaScript checks`, the aggregate `End-to-end` check and all
+  five shards passed in its latest attempt.
+
+If it vouches, `python`, `js` and the e2e shards are skipped, the aggregate check passes, and the job summary names the
+pull request run. `build` and `deploy` still run: the production site is always built afresh from `main`, never taken
+from a pull request's artifact. Otherwise, or on any doubt (no marker, an API error, a failed lookup), everything runs
+as before. Run workflow on `main` always runs everything. If the `tree` job itself fails (for example its checkout),
+every suite still runs, but `deploy` requires `tree` to pass, so that run does not deploy: re-run it (or Run workflow).
+
+The trade-off: on a vouched run, the deployed site is built afresh from `main` (production never takes a pull request's
+artifact), and that build is not e2e-tested itself. What was tested is the same tree, built in the pull request's run.
+The Neuroglancer pin, the lock files and the build scripts are part of the tree, so the two builds come from the same
+inputs, but a difference that is not in the tree (a changed npm registry response, a runner image update) would reach
+production untested. The `build` job's own checks (`vendor_runtime.mjs --check`, `check_site_artifact.mjs`) still run,
+and the nightly live check runs the smoke test against the deployed site.
+
+CI runs on pull requests into any branch, so stacked pull requests are tested too, but `ci_vouch.py` trusts only a run
+whose pull request is based on `main` of this repository. A pull request into another branch takes its workflow from the
+merge with that base, which anyone with write access could push with a `ci.yml` that fakes job names and markers, so its
+markers never vouch for a push to `main`.
+
+Why this is safe: identical trees hold the same code, tests, lock files and `ci.yml`, so the pull request run tested
+exactly what `main` now holds, with the same workflow. Requiring the head's tree to match too means the workflow that
+ran was the pull request's own, the one now on `main`. `deploy` checks every result by name. `python` and `js` may be
+`skipped` only when `tree` vouched. A failed or cancelled job never deploys (`tests/test_ci_workflows.py` checks every
+combination).
+
+**Rebase right before merging.** The tree on `main` matches the tested one only when the pull request was up to date with
+`main` when its CI ran. So, right before merging: rebase the branch onto `main` (or "Update branch"), push, wait for CI
+to pass, then squash-merge. The squash commit then has the tested tree, and `main` only builds and deploys (about 2
+minutes instead of 8). Agents merging pull requests follow the same order. Merging a pull request that is behind `main`
+still works; `main` then runs the full suite.
+
+On `main`, the `previews` job (`contents: read`, `actions: read`, `pull-requests: read`) collects the live PR previews
+before `build` uploads the site, and `build` copies them in as data, so a deployment from `main` keeps them. On pull
+requests that job does nothing. Its folder always holds `pr-previews.json`, so no previews is not an error. If
+collecting, uploading or downloading fails, `build` goes on without previews. `build`, the e2e jobs and `deploy` name the
+jobs they need in their conditions, so a failed `previews` job never skips them: a production deployment never waits on
+the previews.
+
+## PR previews
+
+Each open pull request from a branch of this repository gets a preview at `https://sensein.github.io/allineate/pr-<n>/`
+(`.github/workflows/pr-preview.yml`, `scripts/pr_previews.py`). One comment on the pull request gives the link and is
+edited in place. The preview is updated after each push that passes CI, and removed once the pull request closes:
+when `main`'s CI completes after a merge, or at the next deployment (at the latest the daily run) otherwise. Pull requests from forks and from Dependabot get no preview.
+
+**How it works.** Pages serves one artifact per deployment, so every deployment holds the production site at the root
+and every live preview under `pr-<n>/`. Nothing stores the previews. Each deployment collects them again: the
+`github-pages` artifact of the latest successful CI run on `main` whose commit is on `main`'s history (the compare API;
+a tag named `main` does not count), without the `pr-<n>/` folders it carried, plus, for
+each open pull request, the `github-pages` artifact of its newest successful CI run. That run builds the pull request
+merged into its base. A closed pull request drops out at the next deployment, and no workflow writes to the repository.
+The site lists what a deployment holds in `pr-previews.json`.
+
+- **When.** The workflow runs when CI completes successfully for a pull request from this repository or for `main`.
+  After a `main` deployment it deploys again, in case a preview deployment that started earlier published the older
+  production site. A merged pull request drops out when `main`'s CI completes, since that run triggers a deployment.
+  A pull request closed without merging drops out at the next deployment of any kind, at the latest the daily run, which
+  also catches a missed event. It also runs by hand (Actions > PR previews > Run workflow on `main`).
+- **Jobs.** `assemble` (read-only: main's script, the API, CI's artifacts) checks each artifact's sizes before
+  extracting it. It extracts only regular files and directories with relative paths, no `..`, no name used twice and no name
+that is both a file and a directory. A malformed or failed artifact skips only its own pull request. It uploads the
+  combined site. `deploy` (`pages: write`, `id-token: write`) only runs `actions/deploy-pages`. `comment`
+  (`pull-requests: write`) writes the comments. They name numbers, commit hashes and links only, never a title or a
+  branch. Pull requests closed in the last two weeks get "removed".
+- **Concurrency.** The two Pages deployers never deploy at the same moment: CI's `deploy` job and this workflow's
+  `deploy` job share the job-level group `pages` (`cancel-in-progress: false`). A group keeps one running and one pending
+  job, and a newer pending job replaces the older one. That could cancel a pending production deployment, so each
+  workflow also runs one at a time:
+  - preview runs share the workflow-level group `pr-previews`;
+  - CI on `main` already runs one at a time (`ci-refs/heads/main`, never cancelled).
+  
+  So `pages` holds at most one deploy job from each workflow, and no pending job is ever replaced. Within `pr-previews`, a
+  pending run replaced by a newer one loses nothing, because each run deploys the whole current state. Runs that will not
+  deploy get a group of their own.
+  
+  A preview run can still assemble before a `main` deployment and publish after it. The redeploy that follows each
+  successful `main` run puts the newest production site back.
+- **Size.** Pages publishes at most 1 GB, and a site is about 62 MB (Dec 2026). Previews are included from the most
+  recently built until the site reaches 950 MB, with 200 MB kept for production. The pull requests left out get a
+  "not deployed" comment and come back as space frees up.
+- **Artifacts expire** after 90 days. A pull request with no successful CI run in that time loses its preview until
+  its next push. If `main`'s latest artifact has expired, the workflow fails and says so. Re-run CI on `main` to fix it.
+
+**Base path.** The site uses relative URLs only (service worker, `ng/`, `virtual/`, `models/`, `vendor/`,
+`assets.json`), so it works under `/allineate/pr-<n>/`. The CSP names origins, not paths. Each preview registers its
+own service worker, with scope `/allineate/pr-<n>/`. The production worker's scope `/allineate/` also covers the
+previews, so it leaves `pr-<n>/` alone (`scopedPath` in `packages/core/src/volumes.ts`): no fetch handling, no claim
+requests to preview pages. Each worker routes virtual volumes only to Neuroglancer pages of its own site. A preview
+page first loaded under the production worker counts as not controlled (`registerVolumeWorker`), so a shared preview
+link reloads once into its own worker. `demo/test/preview_path_test.mjs` (in CI's e2e shard 1) serves a site at
+`/allineate/` and `/allineate/pr-1/` and checks both in one browser profile.
+
+**Trust model.** Only branches of this repository get previews, so only people with write access can publish one. A
+preview is served on the production origin, `https://sensein.group`, by decision for now. It shares the live site's
+`localStorage`, including stored Python code, and can register a worker under `/allineate/pr-<n>/`. Moving previews
+(and the site) to an origin of their own is #68 (docs/security/REVIEW.md, M2).
+
+**Settings.** None beyond those above: the Pages source is "GitHub Actions", and the `github-pages` environment admits
+`main`. All preview deployments run on `main`. `workflow_run` workflows run from the default
+branch's copy of the file, so previews start once `pr-preview.yml` is on `main`.
+
+To try a preview locally, serve an assembled site under both paths:
+`SITE=/tmp/site node demo/test/preview_path_test.mjs`, or `PREVIEW_SITE=<other tree>` for a different preview.
+
+## Deploying by hand
+
+`scripts/deploy_pages.sh` (which force-pushed `gh-pages` with a token) is retired: once the source is "GitHub Actions" a
+`gh-pages` branch is not served, and a deploy from a laptop would skip the tests. To redeploy, run the CI workflow on
+`main` (Actions > CI > Run workflow). To roll back, revert the change on `main`.
+
+To look at the site as it will be deployed, build and assemble it locally:
+
+```bash
+bash scripts/build_neuroglancer.sh                      # once per Neuroglancer pin; writes build/ng-dist
+bash scripts/assemble_pages.sh /tmp/site && python -m http.server -d /tmp/site 8000
+```
+
+`assemble_pages.sh` also writes `.nojekyll`, which only mattered for branch deployments; `upload-pages-artifact` leaves
+hidden files out of the artifact, and Actions deployments do not run Jekyll.

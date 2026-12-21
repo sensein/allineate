@@ -7,19 +7,22 @@
 // Env: SITE=<assembled tree> (served locally); SHOT_DIR; PORT
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
+import { watchCsp } from './csp_watch.mjs';
+import { ctl, inWorkbench, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8431), t0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?')[0].split('#')[0]); if (f.endsWith('/')) f += 'index.html';
   if (!fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end(); }
   r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f)); }).listen(PORT);
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU', '--disable-vulkan-surface', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader'] });
-const page = await browser.newPage({ viewport: { width: 1500, height: 900 } });
+const csp = watchCsp(browser);                                            // the site runs under its own policy (issue #71)
+const page = await browser.newPage({ viewport: VIEW });
 const problems = [], checks = [];
 const watch = (p, tag) => { p.on('pageerror', (e) => problems.push(`${tag}pageerror: ${e.message.slice(0, 200)}`));
   p.on('response', (r) => { if (r.status() >= 400 && !/favicon|\.map$/.test(r.url())) problems.push(`${tag}http ${r.status()}: ${r.url().slice(0, 120)}`); }); };
 watch(page, '');
 const check = (name, ok, detail = '') => { checks.push({ name, ok }); console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
-const done = async () => { await page.screenshot({ path: path.join(OUT, 'trace.png') }).catch(() => {}); await browser.close(); srv.close();
+const done = async () => { check('no Content Security Policy violations', csp.ok(), csp.summary()); await page.screenshot({ path: path.join(OUT, 'trace.png') }).catch(() => {}); await browser.close(); srv.close();
   const bad = checks.filter((c) => !c.ok).length; console.log(`trace: ${checks.length - bad}/${checks.length} passed in ${((Date.now() - t0) / 1000).toFixed(0)} s`); process.exit(bad ? 1 : 0); };
 const hookReady = (p) => p.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready && h.trace); }, null, { timeout: 150000 }).then(() => true, () => false);
 const ngFrame = (p) => p.frames().find((f) => /\/ng\/index\.html/.test(f.url()));
@@ -36,11 +39,23 @@ async function slicePanels(fr) {
     });
   });
 }
+// Input that never returns fails the test with what still answers (issue #95). Playwright's mouse calls have no timeout, and
+// Chromium delivers mouse moves with the next frame: a renderer or GPU process that stops producing frames would hang the drag.
+// The slowest moves seen took ~30 s (a zoomed-in view on a loaded machine).
+const STALL_MS = 180000, LATE = Symbol('late');
+async function within(p, what) {
+  let timer; const late = new Promise((r) => { timer = setTimeout(() => r(LATE), STALL_MS); });
+  const r = await Promise.race([p, late]); clearTimeout(timer);
+  if (r !== LATE) return r;
+  const answers = (q) => Promise.race([q.then(() => 'yes', (e) => 'error: ' + String(e.message).slice(0, 80)), new Promise((res) => setTimeout(() => res('no'), 10000))]);
+  const fr = ngFrame(page), [script, frames] = await Promise.all([answers(page.evaluate(() => 1)), fr ? answers(fr.evaluate(() => new Promise((res) => requestAnimationFrame(() => res(1))))) : 'no frame']);
+  check(`${what} returns`, false, `no answer in ${STALL_MS / 1000} s; page script answers: ${script}; Neuroglancer frames: ${frames}`); await done();
+}
 async function drag(pts, { steps = 6, escape = false } = {}) {
-  await page.mouse.move(pts[0][0], pts[0][1]); await page.mouse.down();
-  for (let i = 1; i < pts.length; i++) await page.mouse.move(pts[i][0], pts[i][1], { steps });
-  if (escape) await page.keyboard.press('Escape');
-  await page.mouse.up();
+  await within(page.mouse.move(pts[0][0], pts[0][1]), 'mouse move'); await within(page.mouse.down(), 'mouse down');
+  for (let i = 1; i < pts.length; i++) await within(page.mouse.move(pts[i][0], pts[i][1], { steps }), 'mouse move');
+  if (escape) await within(page.keyboard.press('Escape'), 'Escape key');
+  await within(page.mouse.up(), 'mouse up');
 }
 const sq = (x, y, s) => [[x - s, y - s], [x + s, y - s], [x + s, y + s], [x - s, y + s], [x - s, y - s + 2]];
 const area = (v) => Math.abs(v.reduce((acc, p, i) => { const q = v[(i + 1) % v.length]; return acc + p[0] * q[1] - q[0] * p[1]; }, 0)) / 2;
@@ -61,13 +76,13 @@ const strokeBox = (L) => { const m = 3; return L.axis === 'z' ? [L.index, L.a0 -
 const allBox = (b) => [b[0], b[1], b[2], b[3], b[4], b[5]];
 
 // ---------------------------------------------------------------- the stitched slab (virtual volume, origin 0)
-await page.goto(`http://localhost:${PORT}/`);
+await page.goto(inWorkbench(`http://localhost:${PORT}/`));
 if (!(await hookReady(page))) { check('hook ready with the trace API', false); await done(); }
 check('hook ready with the trace API', true);
 let frame = ngFrame(page);
 await frame.waitForFunction(() => [...window.viewer.display.panels].some((p) => p.sliceView && p.element.getBoundingClientRect().width > 100) && (window.viewer.state.toJSON().layers || []).some((l) => l.type === 'image'), null, { timeout: 60000 });
 await page.evaluate(() => { document.getElementById('tracepanel').open = true; });
-await page.check('#trace-on'); await page.selectOption('#trace-task', 'regions'); await page.selectOption('#trace-cls', '5'); await page.selectOption('#trace-mode', 'add');
+await ctl(page, '#trace-on', true); await ctl(page, '#trace-task', 'regions'); await ctl(page, '#trace-cls', '5'); await ctl(page, '#trace-mode', 'add');
 await until(page, () => window.__shell.hook().trace.options().on, null, 5000);
 let fb = await page.$('#ng').then((e) => e.boundingBox());
 const pr = (await slicePanels(frame))[0];
@@ -97,14 +112,14 @@ check('the service worker serves exactly the painted voxels', sv && sv.type === 
 check('outline stored as an annotation', await frame.evaluate(() => { const l = window.viewer.state.toJSON().layers.find((q) => q.name === 'trace outlines'); return !!l && l.annotations.filter((a) => /^trace-/.test(a.id)).length === 1 && l.annotations[0].type === 'polyline'; }));
 
 // 2. subtract inside it, undo / redo
-await page.selectOption('#trace-mode', 'subtract'); await until(page, () => window.__shell.hook().trace.options().mode === 'subtract', null, 5000);
+await ctl(page, '#trace-mode', 'subtract'); await until(page, () => window.__shell.hook().trace.options().mode === 'subtract', null, 5000);
 await drag(sq(cx, cy, 20)); await strokeDone(2);
 s = await T(); const B = s.info.last;
 check('subtract stroke erases inside the region', B && B.mode === 'subtract' && s.counts[5] === A.voxels - B.voxels, `${s.counts[5]} = ${A.voxels} - ${B && B.voxels}`);
 sv = await fetchBox(frame, strokeBox(A)); check('served layer reflects the erase', sv && sv.cnt[5] === A.voxels - B.voxels, JSON.stringify(sv && sv.cnt));
-await page.click('#trace-undo'); await until(page, () => window.__shell.hook().trace.info().edits === 1);
+await press(page, '#trace-undo'); await until(page, () => window.__shell.hook().trace.info().edits === 1);
 s = await T(); sv = await fetchBox(frame, strokeBox(A)); check('undo restores the erased voxels (store and served layer)', s.counts[5] === A.voxels && sv && sv.cnt[5] === A.voxels, JSON.stringify(sv && sv.cnt));
-await page.click('#trace-redo'); await until(page, () => window.__shell.hook().trace.info().edits === 2);
+await press(page, '#trace-redo'); await until(page, () => window.__shell.hook().trace.info().edits === 2);
 s = await T(); check('redo erases again', s.counts[5] === A.voxels - B.voxels);
 
 // 2b. the count a stroke reports (status line and last.voxels) is the voxels it changed, not the voxels inside its outline (#79):
@@ -115,14 +130,14 @@ s = await T(); const B2 = s.info.last, drop = c0 - s.counts[5];
 check('an erase half outside the painted region reports exactly the drop in counts()', !!B2 && B2.mode === 'subtract' && drop > 0 && B2.voxels === drop && s.status.includes(`erased ${drop} voxels`)
   && area(B2.vertices) > 1.5 * drop, B2 && `reported ${B2.voxels}, counts() dropped by ${drop}, outline area ${area(B2.vertices).toFixed(0)}; ${s.status}`);
 check('the voxels inside the erase outline are kept as their own field', !!B2 && B2.inside > drop && areaOk(B2), B2 && `inside ${B2.inside}`);
-await page.click('#trace-undo'); await until(page, () => window.__shell.hook().trace.info().edits === 2);
-await page.selectOption('#trace-mode', 'add'); await until(page, () => window.__shell.hook().trace.options().mode === 'add', null, 5000);
+await press(page, '#trace-undo'); await until(page, () => window.__shell.hook().trace.info().edits === 2);
+await ctl(page, '#trace-mode', 'add'); await until(page, () => window.__shell.hook().trace.options().mode === 'add', null, 5000);
 c0 = (await T()).counts[5];
 await drag(sq(cx - 60, cy, 20)); await strokeDone(3);
 s = await T(); const A2 = s.info.last, rise = s.counts[5] - c0;
 check('an add over already painted voxels reports only the new ones', !!A2 && A2.mode === 'add' && rise > 0 && A2.voxels === rise && s.status.includes(`filled ${rise} voxels`)
   && A2.inside > rise && areaOk(A2), A2 && `reported ${A2.voxels}, counts() rose by ${rise}, inside ${A2.inside}; ${s.status}`);
-await page.click('#trace-undo'); await until(page, () => window.__shell.hook().trace.info().edits === 2);
+await press(page, '#trace-undo'); await until(page, () => window.__shell.hook().trace.info().edits === 2);
 s = await T(); check('undoing both restores the counts', s.counts[5] === A.voxels - B.voxels);
 
 // 3. Esc, and a button released outside the view
@@ -135,7 +150,7 @@ await page.mouse.move(cx + 100, cy + 100, { steps: 6 });                        
 await until(page, () => !window.__shell.hook().trace.info().drawing, null, 20000);
 s = await T(); const stray = await frame.evaluate(() => document.querySelectorAll('svg[style*="z-index:10000"]').length);
 check('a release outside the view ends the stroke (closed or cancelled, never stuck)', !s.info.drawing && stray === 0 && (s.info.edits === 3 || /cancelled/.test(s.status)), s.status);
-if (s.info.edits === 3) { await page.click('#trace-undo'); await until(page, () => window.__shell.hook().trace.info().edits === 2); }
+if (s.info.edits === 3) { await press(page, '#trace-undo'); await until(page, () => window.__shell.hook().trace.info().edits === 2); }
 
 // 4. an outline drawn with Neuroglancer's polyline annotation tool: added to the "trace outlines" layer the way the tool adds it
 // (the layer list is rebuilt after an undo: wait for the layer, and report the list instead of crashing if it never comes back)
@@ -150,7 +165,7 @@ await frame.evaluate(() => {
   src.add({ type: 4, id: 'userpoly1', description: '', relatedSegments: undefined, properties: src.properties.value.map((x) => x.default), points: [at(150, -30), at(210, -30), at(210, 30), at(150, 30)] }, true).dispose();
 });
 await until(frame, () => (window.viewer.state.toJSON().layers.find((q) => q.name === 'trace outlines').annotations || []).some((a) => a.id === 'userpoly1'), null, 10000);
-await page.click('#trace-polylines'); await strokeDone(3);
+await press(page, '#trace-polylines'); await strokeDone(3);
 s = await T(); const C = s.info.last;
 check('a Neuroglancer polyline is filled as an outline', s.info.edits === 3 && C && C.voxels > 0 && s.counts[5] === A.voxels - B.voxels + C.voxels, s.status);
 check('the filled polyline is replaced by a trace outline', await frame.evaluate(() => { const l = window.viewer.state.toJSON().layers.find((q) => q.name === 'trace outlines'); return !l.annotations.some((a) => a.id === 'userpoly1') && l.annotations.length === 3; }));
@@ -163,7 +178,8 @@ const panels = await slicePanels(frame);
 for (const want of ['y', 'x']) {
   const P4 = panels.find((q) => q.axis === want), n0 = (await T()).info.edits;
   if (!P4) { check(`a stroke on the panel normal to ${want}`, false, JSON.stringify(panels)); continue; }
-  await drag(sq(fb.x + P4.x + P4.w * 0.5, fb.y + P4.y + P4.h * 0.5, 12));            // small: the slab is thin along z await strokeDone(n0 + 1);
+  await drag(sq(fb.x + P4.x + P4.w * 0.5, fb.y + P4.y + P4.h * 0.5, 12));            // small: the slab is thin along z
+  await strokeDone(n0 + 1);
   const L = (await T()).info.last, sb = L && (await fetchBox(frame, strokeBox(L)));
   check(`a stroke on the panel normal to ${want} paints that plane exactly`, !!L && L.axis === want && areaOk(L) && sb && sb.cnt[5] >= L.voxels,
     L && `${L.voxels} voxels (polygon area ${area(L.vertices).toFixed(0)}) on ${L.axis}=${L.index}, box ${L.h} x ${L.w}, served ${JSON.stringify(sb && sb.cnt)}`);
@@ -173,7 +189,7 @@ await until(frame, () => [...window.viewer.display.panels].filter((p) => p.slice
 
 // 6. a shared link (fresh browser context: its own service worker, empty store) rebuilds the whole painted layer from the outlines
 async function openLink() {
-  const link = await page.evaluate(() => window.__shell.shareUrl()), ctx = await browser.newContext({ viewport: { width: 1500, height: 900 } }), p = await ctx.newPage();
+  const link = await page.evaluate(() => window.__shell.shareUrl()), ctx = await browser.newContext({ viewport: VIEW }), p = await ctx.newPage();
   watch(p, 'link '); await p.goto(link);
   return { ctx, p, len: link.length, ok: await hookReady(p) };
 }
@@ -233,7 +249,7 @@ check('after a zoom change the stroke stays on the same label grid at the right 
 // 9. one zarr strip: Neuroglancer places it at its OME translation, which is not a whole number of label voxels. The painted
 // layer must sit exactly where the label grid says (voxel i covers global [i f + off, (i + 1) f + off)): probe 0.2 voxel on either
 // side of the stroke's first painted row / column with Neuroglancer's own value lookup.
-await page.selectOption('#mode', 'strip');
+await ctl(page, '#mode', 'strip');
 await until(page, () => window.__shell.hook() && window.__shell.hook().ready && window.__shell.hook().trace && window.__shell.hook().trace.info().edits === 0 && !window.__shell.hook().trace.info().grid, null, 150000);
 frame = ngFrame(page);
 await frame.waitForFunction(() => (window.viewer.state.toJSON().layers || []).some((l) => l.type === 'image' && /zarr/.test(JSON.stringify(l.source))) && [...window.viewer.display.panels].some((p) => p.sliceView && p.element.getBoundingClientRect().width > 100), null, { timeout: 60000 });

@@ -1,6 +1,8 @@
-# Label schema (v1.0.0)
+# Label schema (v1.2.0)
 
-Status: proposed in PR for issue #10, 2026-12-15. Library: `src/hwseg/labels.py`; tests: `tests/test_labels.py`.
+Status: proposed in PR for issue #10, 2026-12-15; 1.1.0 (vector shapes and label records, issue #145), 2026-12-20;
+1.2.0 (labels from an ontology, a list or free text, issue #148), 2026-12-20.
+Library: `src/hwseg/labels.py`; tests: `tests/test_labels.py`, `tests/test_trace.py`.
 QA protocol: [QA.md](QA.md). Pseudo-label decision: [DECISION-pseudo-labels.md](DECISION-pseudo-labels.md).
 
 ## Why the schema looks like this
@@ -78,19 +80,63 @@ pyramid levels. Types:
 | type | geometry |
 |---|---|
 | point | `position_um: [z, y, x]` (cell centres, seeds) |
-| polyline | `points_um: [[z, y, x], ...]` (>= 2), optional `radius_um` (vessel centrelines) |
+| polyline | `points_um: [[z, y, x], ...]` (>= 2), optional `radius_um` (vessel centrelines); since 1.1.0 optional `plane: {axis, position_um}`, as a polygon's: every point then lies on that plane (an open line drawn on one plane) |
 | polygon | `plane: {axis: z|y|x, position_um}`, `vertices_um: [[a, b], ...]` (>= 3, in the other two axes, in order). MicroDraw polygons map here. |
 | box | `min_um`, `max_um` (`min < max` per axis) |
 
 Each annotation has `id`, `type`, `class`, `prov`, optional `label_set` + `instance` (link to a voxel instance) and
-free-form `properties`.
+free-form `properties`. Since 1.1.0 it may also have:
+
+| field | notes |
+|---|---|
+| label | a label record: `source` (`list`, `ontology` or `text`), `text` (what a person sees), and by source `list` (the list id; required for `list`), `term` (a CURIE; required for `ontology`), `iri`, `ontology`, `version`; optional `class` (a class id of the table above: the segmentation class the label drives). Absent: the label is the annotation's `class`. Since 1.2.0, see "Label records" below. |
+| author | who drew it (the provenance record's `annotator` says who exported it) |
+| created | when it was drawn, ISO 8601 date-time |
+
+A 1.1 reader keeps annotation keys it does not know and writes them back.
+
+**Label records (1.2.0, issue #148).** A label comes from one of three sources:
+
+| source | what it is | fields |
+|---|---|---|
+| `list` | an item of a named list. The class palette of each label set (tissue, regions, layers) is a list whose id is the label set's name, and whose items are its classes. | `list` (the list id), `text`, `class` |
+| `ontology` | a term of an ontology: UBERON (anatomy) and CL (cell types) for now, looked up in the EBI Ontology Lookup Service (OLS4) | `term` (the CURIE, e.g. `UBERON:0000956`), `iri` (e.g. `http://purl.obolibrary.org/obo/UBERON_0000956`), `ontology` (the OLS id, e.g. `uberon`), `version` (the ontology release the term was looked up in, e.g. `2026-11-05`), `text` (the term's label), optional `class` |
+| `text` | free text, typed when nothing matched | `text`, optional `class`; it may be mapped to a term later (`term`, `iri`) |
+
+The rules 1.2.0 adds: `term` is a CURIE (`PREFIX:LOCAL`); `iri` is an absolute http(s) IRI; an ontology label carries
+`term`, `iri` and `ontology`; `text`, `list`, `term`, `ontology` and `version` are at most 256 characters and `iri` at most
+2048. `class` links the label to a segmentation class, so that an ontology or free-text label can still drive the fill and
+training targets; in the viewer it is the class selected when the shape was drawn.
+
+The term's label and IRI are stored with the annotation, so a document (and a shared link) needs no network to show its
+labels. Ontologies are never copied into this repository: the viewer fetches terms from OLS4 and keeps them in the
+browser, and each label records the release it came from.
+
+Labels are identified across documents by `hwseg.labels.label_key(label)`: `term:<CURIE>` when the label has a term, else
+`list:<list>:<text>` or `text:<text, lower case>`. Merges (#25, #63) key on it.
+
+**Vector shapes (issue #145).** The viewer's tracing tools store every annotation as a shape bound to one plane of the
+label grid. The vertices are the source of truth; the voxels in the label set are derived from the closed shapes with
+fill on.
+
+| shape (`properties.kind`) | annotation | fill |
+|---|---|---|
+| `line`: open, freehand or click-placed | `polyline` with `plane` | never |
+| `polygon`: closed, click-placed vertices | `polygon` | `properties.fill` |
+| `freehand`: closed, dragged | `polygon` | `properties.fill` |
+
+The shape's id is the annotation's `id`, and its plane index is `round((plane.position_um - origin_um[axis]) /
+voxel_size_um[axis])` on the document's grid (`properties.level` names the pyramid level it was drawn at). A traced shape
+may also carry `properties.color` (`#rrggbb`), the color of its outline set in the regions list (issue #149); the fill keeps
+its class color. Polygons of
+1.0 documents (no `kind`) are filled freehand regions; their label is their `class` from their label set's list.
 
 **Erase outlines.** `properties.mode` is `"add"` (default) or `"subtract"`. A `subtract` polygon or box records an
 erase: the annotator removed labels inside it, and `class` names the class that was selected while erasing. It is
 not a label of that class. `rasterize_annotation` erases with it (sets the voxels to 0) instead of painting its class.
 Other consumers that burn annotations must do the same, or skip `subtract` annotations. Do not paint them. The
-viewer's freehand tracing (issue #21) writes these outlines with `properties = {"mode", "tool": "trace", "level",
-"params"}`. The painted voxels in the label set are the result after every add and subtract, so a consumer that only
+viewer's tracing (issues #21, #145) writes its shapes with `properties = {"mode", "tool": "trace", "level", "kind",
+"fill", "params"}` and `label`, `author`, `created`. The painted voxels in the label set are the result after every add and subtract, so a consumer that only
 reads the arrays needs no special handling.
 
 ## Provenance
@@ -124,7 +170,7 @@ issue #8). Arrays in one document all share this shape.
 
 ```json
 {
-  "schema": "hwseg.labels", "schema_version": "1.0.0", "doc_id": "...",
+  "schema": "hwseg.labels", "schema_version": "1.2.0", "doc_id": "...",
   "volume": {"shape": [z, y, x], "voxel_size_um": [...], "origin_um": [...], "level": 3, "dandiset": "000108", "asset": "..."},
   "classes": {"1": "background", "2": "nucleus_soma", ...},
   "provenance": [{"id": 1, "source": "human", "annotator": "a1", "date": "2026-12-15", "confidence": 0.9}, ...],
@@ -132,7 +178,12 @@ issue #8). Arrays in one document all share this shape.
     "regions": {"task": "regions", "kind": "semantic", "labels": ARRAY, "prov": ARRAY},
     "cells":   {"task": "cells", "kind": "instance", "labels": ARRAY, "instances": {"1": {"class": "nucleus_soma", "prov": 1}}}
   },
-  "annotations": [{"id": "a000001", "type": "point", "class": "nucleus_soma", "prov": 1, "geometry": {...}}],
+  "annotations": [{"id": "a000001", "type": "point", "class": "nucleus_soma", "prov": 1, "geometry": {...}},
+                  {"id": "s4k2j9x0q1m", "type": "polyline", "class": "cortex", "prov": 1, "label_set": "regions",
+                   "geometry": {"plane": {"axis": "z", "position_um": 12.0}, "points_um": [[12.0, 30.5, 40.0], [12.0, 31.5, 52.0]]},
+                   "properties": {"tool": "trace", "kind": "line", "fill": false, "mode": "add", "level": 3},
+                   "label": {"source": "list", "list": "regions", "text": "cortex", "class": 5},
+                   "author": "a1", "created": "2026-12-20T15:00:00.000Z"}],
   "version": {"number": 2, "content_hash": "sha256...", "parent": "sha256...", "author": "...", "date": "...", "message": "..."},
   "history": [ {version 1 record} ]
 }
@@ -173,7 +224,20 @@ form>}`; `from_project` is the inverse. The project-file issue owns the outer sc
 ## Compatibility
 
 - Same major version: readable. A newer minor or patch version is accepted; unknown top-level keys are kept under
-  `extra` and written back.
+  `extra` and written back (since 1.1.0, unknown annotation keys too; a 1.0 reader drops 1.1's annotation fields
+  `label`, `author`, `created` when it rewrites a document).
+- 1.1.0 (issue #145) adds: polylines bound to a plane, `properties.kind` / `properties.fill` of traced shapes, and the
+  annotation fields `label`, `author`, `created`. Every 1.0.0 document is a valid 1.1.0 document: the 1.1.0 rules
+  (`label`, `author`, `created`, a polyline's `plane`) apply to documents marked 1.1.0 or later, and `kind` / `fill`
+  are checked only on traced shapes (`properties.tool == "trace"`); `properties` stay free-form for every other tool.
+  When a 1.0 document is read, any of those fields whose value breaks the 1.1.0 rules is moved, unchanged, to the
+  annotation's `legacy_1_0` key, so the document rewritten as 1.1.0 is still valid and loses nothing.
+- 1.2.0 (issue #148) adds the label record rules above (a term is a CURIE, an IRI is http(s), an ontology label names its
+  term, IRI and ontology, lengths are capped). They apply to documents marked 1.2.0 or later: every 1.0 and 1.1 document
+  stays valid. When a 1.1 (or 1.0) document is read, a label that breaks the 1.2.0 rules is moved, unchanged, to the
+  annotation's `legacy_1_1` key (the annotation then has no label, and readers derive one from its class), so the
+  document rewritten as 1.2.0 is still valid and loses nothing.
+- A point of a plane-bound polyline may be off its plane by at most 1/100 of a voxel along the plane's axis.
 - Different major version: refused with a `SchemaError`. Class ids never change meaning within a major version; new
   classes take new ids.
 - Validation is hand-written (`validate` for structure, `validate_deep` for decoded arrays); no jsonschema dependency.

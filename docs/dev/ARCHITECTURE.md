@@ -26,13 +26,15 @@ WebGPU and Neuroglancer code is tested end to end with Playwright (`demo/test/*.
 | `registry.js`                                | `models/src/registry.ts`  | moved (generated) |
 | `plan.js`                                    | `runtime/src/plan.ts`     | moved (generated) |
 | `trace.js` (new: tracing geometry, painted-label store, undo) | `annotate/src/trace.ts` | new (generated); its DOM / viewer glue is the pilot module `trace-ui.js` |
-| `route.js`, `engine.js`, `hier.js`, `seg.js`, `instances.js`, `nd/` | `runtime`  | pilot |
+| `route.js`, `engine.js`, `hier.js`, `seg.js`, `instances.js`, `nd/` | `runtime`  | pilot, run through the runtime's backends (`runtime/src/backends/local.ts`) |
 | `ng-state.js`                                | `core/src/ng-state.ts`    | moved (generated) |
 | `sw.js`                                      | `core/src/sw.ts` (+ `router.ts`) | moved (generated), rewritten (issue #3) |
 | `zarr.js`, `blosc.js`                        | `core`                    | pilot |
 | `ng-hook.js`: view, field of view, layer list, virtual volumes, segmentation ids | `core` (`demo/core.js`, generated from `core/src/index.ts`) | moved: the hook calls the viewer core |
-| `ng-hook.js`: model runs, Python bridge, its small UI | `runtime` + `app` | pilot |
+| `ng-hook.js`: model runs (planning, tiling, scheduling, regeneration) | `runtime` (`demo/runtime.js`, `demo/runtime-worker.js`) | moved: the hook plans with `planJob` and runs every job through `SegRuntime` (issue #4) |
+| `ng-hook.js`: Python bridge, result layers, its small UI | `app` | pilot |
 | `shell.js`, `banner.js`, `index.html`, `py/` | `app`                     | pilot |
+| UI modes (issues #19, #176; the page's only layout) | `app/src/modes/*` -> `demo/modes.js` (+ `demo/modes.css`; Explore lists DANDI 000108 live from the DANDI API, else `demo/catalog.json`, built by `scripts/build_catalog.py`); Neuroglancer layout / chrome setters in `core/src/layout.ts` | new (generated); the shell always loads it |
 
 A moved module is written in TypeScript under `packages/*/src` and **built back to the same path** in `demo/` by
 `scripts/build.mjs` (esbuild, one ES module per entry, no minification). The generated file starts with a
@@ -84,9 +86,10 @@ Rules the core keeps:
   space and Neuroglancer moved the position by half a voxel (to a voxel center). The rebuild also empties the global
   coordinate space for a moment, and Neuroglancer then falls back to its default display dimensions (t, z, y on a zarr
   strip); the core puts the view's own back once the space has them again.
-- **Continuous mode** uses `onViewSettled(cb, { delayMs: 600 })`: the callback runs once the view (position, zoom, layout,
-  the person's own layers) has not changed for 600 ms; writing the app's `hwseg ...` result layers (or the tracing
-  module's `trace ...` layers) is not a change.
+- **Continuous mode** runs once the view (position, zoom, layout, the person's own layers) has not changed for 600 ms;
+  writing the app's `hwseg ...` result layers (or the tracing module's `trace ...` layers) is not a change. The core
+  offers `onViewSettled(cb, { delayMs: 600 })` for this, but it reads the state inside Neuroglancer's change
+  notification, so the hook compares the view itself in the next task (see "Segmentation runtime" below).
 - **Each virtual volume is served by the page that owns it.** Neuroglancer fetches `virtual/<slab|seg>/<id>/...` from its
   chunk worker, so the worker cannot tell which tab asked. It asks the Neuroglancer pages which can serve the volume (holds
   the result > has it in its layer list and can regenerate it > can compute it from scratch, as any page can for a slab),
@@ -131,20 +134,289 @@ Rules the core keeps:
   `floor(z / 2^level)` at coarser levels. Every model run uses it: cell models through `zSlab` (`plan.ts`, floor since the
   pilot), regions, hierarchical regions and Python reads (`ng.read`) in the hook. The pilot rounded for hierarchical
   regions and Python reads, which picked the next plane in the upper half of each voxel.
+- **No data in Python reads**: `ng.read` (`pyRead` in the hook) asks `Zarr.crop` / `Slab.crop` for their optional `valid`
+  mask (1 where a strip holds a raw value other than 0; raw 0 is padding, a missing chunk, or outside every strip) and
+  sets the other voxels to NaN. `View.valid` mirrors it; the prelude's helpers skip NaN (normalized smoothing, Otsu over
+  valid voxels, counted in float64 because Pyodide's numpy is 32-bit) and `ng.segmentation` writes 0 there. Other
+  callers of `crop` get the same values as before. Migration: Python code written before this (also in older links) that
+  calls `v.data.std()`, `np.median` / `np.percentile` on `v.data` or scipy filters should use `v.data[v.valid]` or
+  `v.filled()`; with NaN those give NaN, and NaN thresholds give empty masks.
 
 Not done yet: the layer manager still rebuilds the whole layer list on each change (Neuroglancer then reloads every layer,
 including the image); adding and removing single managed layers needs Neuroglancer's `makeLayer`, which the build does not
 export. `zarr.js` and `blosc.js` have not moved.
 
+## Segmentation runtime (issue #4)
+
+`@hwseg/runtime` runs every segmentation job. A run from the view and a regeneration from a shared link are the same job
+description (the link's run parameters) run by the same code; the hook has no per-model branches left except how a result
+is shown (by the model's output kind). The page loads `demo/runtime.js` (built from `packages/runtime/src/browser.ts`);
+the backends run in a module Web Worker, `demo/runtime-worker.js` (built from `worker.ts`), so the page's main thread only
+plans runs and writes layers.
+
+| Module | What it does | Tests |
+| ------ | ------------ | ----- |
+| `job.ts` | run parameters -> `JobDescription`; registry dispatch: model -> backend, output kind (instances, classes, regions), components | unit |
+| `geometry.ts` | `planJob`: a registry model on a view -> run parameters (the pilot planner: level, box, z slab); `tilingFor`: tile core and halo per backend and device | unit, coverage |
+| `tiler.ts` | `planTiles` (centre first; `box`: the pilot's tiles, `lattice`: a grid at multiples of the core), crop / feather blending, coverage report | unit |
+| `backend.ts` | the backend interface: `prepare(job)` -> tiling and capabilities, `runTile(prep, job, tile)` -> labels of the tile core | |
+| `backends/local.ts` | adapters over the pilot engines: `webgpu-program`, `webgpu-hier`, `composite` (WGSL programs), `onnxruntime-web` / `classical-js` (reference models) | e2e, benchmarks |
+| `backends/onnx.ts`, `backends/ort.ts`, `onnx.ts` | `onnx`: exported networks (issue #15) on ONNX Runtime Web (WebGPU, WASM fallback; vendored, sha256-checked), weights fetched by URL and checked, normalization, feather-blended float tiles, decoders | unit, e2e parity, benchmarks |
+| `runner.ts` | `runJob`: memory guards, the tile loop with cancellation, the tile cache (resume), progress, instance id offsets | unit |
+| `scheduler.ts` | `JobScheduler`: lanes (`view` keeps only the latest job, `link` queues), priorities, events, cancel | unit |
+| `cancel.ts`, `queue.ts`, `cache.ts` | `CancelledError` and `raceCancel`, a stable priority queue, a byte-bounded LRU | unit |
+| `protocol.ts`, `worker.ts`, `client.ts` | worker messages (label buffers are transferred), `WorkerClient`: cancel, and replace a worker that stays busy after a cancel | unit (fake worker), e2e |
+| `runtime.ts` | `SegRuntime`: the worker (or the page when no worker can run a backend), page backends (Python), cache, limits, scheduler | e2e |
+| `synthetic.ts` | a deterministic synthetic pyramid for tests and benchmarks | benchmarks |
+
+How the hook uses it:
+
+- **A run from the view**: registry entry -> `planJob` -> what the plan needs from the data (the exposure window, computed in
+  the worker; a reference model's normalization) -> `runtime.run(P, { fresh: true })` -> the backend's tiling is stored in
+  the run parameters (`P.tile`) -> layers by output kind. Runs go to the scheduler's `view` lane, which holds one job: a
+  newer run replaces a queued one and cancels a running one, so continuous mode never queues stale jobs.
+- **Moving the view cancels the run in progress** (position, zoom, layout, the person's layers; the hook's own result
+  layers are not a change). The run rejects at once and shows nothing; the tile in flight finishes in the worker and goes to
+  the tile cache; a worker still busy with a cancelled tile after its grace time is terminated and replaced (its other
+  requests are re-sent). The grace time is per backend (`DEFAULT_GRACE_MS` in `client.ts`): 1.5 s for the WGSL program
+  backends, 30 s for the others (reference models, ONNX networks), whose tiles take seconds and whose sessions would be
+  lost with the worker; a cancelled `prepare` (weights, sessions, programs) never replaces the worker. Messages between
+  page and worker are checked (`protocol.ts`): a bad or unknown request or reply fails its request instead of leaving it
+  waiting. In continuous mode a new run starts once the view has settled (600 ms), as before. The hook compares the view in the next
+  task, never inside Neuroglancer's change notification: serializing the state in the middle of a layer-list restore broke
+  restores, and in continuous mode it made writing a result look like a view change (another run of the same view, at
+  times with the position reset to the centre of the data). `core.onViewSettled` reads the state in the notification, so
+  the hook does not use it to read the view.
+- **The registry gate**: the menu, runs from the view and regenerations all use the checked registry (`loadRegistry`:
+  the schema checks). If it cannot be loaded or fails its checks, the menu offers no model, Detect is disabled, the panel
+  says why, and runs of registry models fail with that message (Python code from a link still runs); the raw
+  `registry.json` is never used instead.
+- **Regeneration from a link**: `SegmentationStore.compute` submits the parameters to the `link` lane (after a run from
+  the view) and calls the same `runtime.run`. A link made by the pilot has no `tile` and regenerates on box-aligned tiles
+  sized by the pilot's rule within the 1 GiB tile buffer guard (below): the pilot's tiles wherever that guard does not bind
+  (SwiftShader, thin slabs); on a GPU with larger buffers and a deep slab the tiles are smaller than the pilot's, so labels
+  can differ next to tile seams. A stored tiling that does not fit the device is replaced by the device's own.
+- **The run parameters are a shared schema** (issue #133): the hook writes them (`planJob`, then `tileOf` of the backend's
+  tiling) and the shared-state validator reads them from links and projects. `packages/runtime/test/run-params.test.ts` pins
+  the writer to the fixtures in `packages/runtime/test/fixtures/run-params/` (`legacy.json`: no `tile`, as the pilot wrote;
+  `tiled.json`: `tile: { core, halo, align }`; `onnx.json`: an exported network, `kind: 'onnx'` with the registry `model`, the
+  `precision` when one was asked for and the entry's tile geometry), values and key order, and checks that a copied link
+  regenerates on the stored tiles (and, for `onnx`, with the stored precision);
+  the e2e runtime test (`PARTS=replay`) checks the same in a fresh browser profile. The validator's tests read the same files.
+- **Tiling**: tiles overlap by 32 voxels (as in the pilot) and keep their core (labels: crop blending). New runs of
+  backends whose tiles do not depend on the view (`webgpu-hier`: no exposure window) use lattice tiles, so a pan reuses
+  the tiles still in view from the cache. Feather blending (weighted overlap of float outputs) is in the tiler for the
+  exported networks: the `onnx` backend returns float tiles, and the runner blends them and decodes each core once it is
+  final ([ONNX-BROWSER.md](ONNX-BROWSER.md)).
+- **Memory guards** replace the pilot's 100-tile cap: at most 400 tiles and 768 MiB of labels per run, centre first; a run
+  that hits a guard says how many tiles ran and `window.__hwNg.last.complete` is false. Program tiles are sized for device
+  buffers of at most 1 GiB (`TILE_BUFFER_BYTES`; the engines allocate CPU arrays of about that size per tile): sized for an
+  L40S's 4 GiB bindings, a 9-plane slab ran out of memory in the pilot ("Array buffer allocation failed"). The worker runs
+  one GPU request (tile, exposure window) at a time.
+- **Tile cache**: 512 MiB, keyed by the run parameters without the box, the backend, the registry's weights (the sha256 of
+  every file the model and its components list), what the tile ran on (`TileVariant`: the weights loaded, the execution
+  provider and the precision, after any WebGPU -> WASM or fp16 -> fp32 fallback; #111) and the tile geometry; resume after
+  a cancel, and pans with lattice tiles. A tile is kept under what it actually ran on, and after a run-time fallback the
+  rest of the job is looked up under it. Python results are not cached (user code need not be deterministic).
+- `window.__hwNg.runtime` is the runtime (scheduler history, stats); `window.__hwNg.last` adds the run's tiles, coverage of
+  the field of view (64-voxel blocks), timing and where it ran.
+
+Acceptance tests: `packages/runtime/test/coverage.test.ts` plans every gate view (`registry.gates.coverage`) of every
+non-retired menu model the way the hook does, tiles it on three device profiles (the reference H100, SwiftShader, WebGPU
+default limits), runs it through the runner and assembles the result chunk by chunk as the segmentation volume serves it:
+every 64 x 64 block of the field of view must be covered exactly once and every voxel of the displayed plane labelled
+(stable models must pass; experimental ones report). `demo/test/runtime_test.mjs` checks the same on real data in the
+browser, plus pan-cancel promptness, continuous mode and main-thread responsiveness. Benchmarks:
+[RUNTIME-BENCHMARKS.md](RUNTIME-BENCHMARKS.md); exported networks: [ONNX-BROWSER.md](ONNX-BROWSER.md).
+
 ## What stays as it is
 
-- **Neuroglancer**: `scripts/build_neuroglancer.sh` builds the pinned commit (`NG_COMMIT`, CI caches `build/ng-dist` by it);
-  `scripts/assemble_pages.sh` copies `demo/` and injects `<script type="module" src="../ng-hook.js">` into `ng/index.html`.
+- **Neuroglancer**: `scripts/build_neuroglancer.sh` builds the pinned commit (a full SHA in the script,
+  `docs/dev/PINS.md`; in CI only the read-only `build` job) with the patches in `scripts/neuroglancer/` applied
+  (`annotation-to-json.patch`, #95; `no-eval.patch` and `numcodecs-no-eval.patch`, see "Neuroglancer without code from
+  strings" below; the CI cache key covers the pin, Neuroglancer's lock file, the build script and
+  `scripts/neuroglancer/`); `scripts/assemble_pages.sh` copies `demo/`, adds the pinned runtimes under `vendor/` (see
+  below) and injects `<script type="module" src="../ng-hook.js">` into `ng/index.html`.
 - **Service worker**: `demo/sw.js` (generated from `core/src/sw.ts`) is served from the site root and answers
   `virtual/...` requests (including old shared `virtual/seg/<b64>` links) by asking the Neuroglancer page that owns the
   volume; scope and URL scheme are unchanged.
-- **Deploy**: `scripts/deploy_pages.sh` publishes the assembled tree to `gh-pages`; CI deploys from `main` only after the
-  Python, JavaScript (including build check, typecheck, lint, unit tests) and end-to-end jobs pass.
+- **Deploy**: CI's `build` job uploads the assembled tree as the `github-pages` artifact; `deploy` publishes it with
+  `actions/deploy-pages` from `main` only after the Python, JavaScript (including build check, typecheck, lint, unit
+  tests) and end-to-end jobs pass (`docs/dev/DEPLOY.md`; the Pages source must be "GitHub Actions").
+
+## Third-party code the site runs
+
+Nothing the pages run is loaded from a CDN (issue #70, security review M4). There are two routes, both pinned by hash:
+
+- **Small libraries, bundled from npm.** `fzstd` (zarr chunk decoding) and `clipper-lib` (StarDist polygon suppression) are
+  `dependencies` in `package.json`, so `package-lock.json` pins them by integrity hash. `scripts/build.mjs` bundles each into
+  `demo/vendor/<name>.js` with its license notices (and `LICENSE-<package>` next to it); the bundles are committed like the
+  other generated modules, and `npm run build:check` fails if one differs from what the locked package builds to. To update
+  one, change its version with `npm install --save-exact`, run `npm run build`, and review the bundle diff.
+- **Large runtimes, served by the site.** Pyodide 314.0.8 (core, plus the numpy and scipy wheels: 30.4 MB),
+  onnxruntime-web 1.29.0 for the reference models (the WebGPU bundle and its WebAssembly: 25.9 MB) and onnxruntime-web
+  1.31.1 for the exported networks (28.9 MB, `ORT_ONNX`; docs/dev/ONNX-BROWSER.md) are too big for the repository. Each file is pinned
+  by size and SHA-256 in `demo/vendor/runtime.js`. `scripts/assemble_pages.sh` runs `scripts/vendor_runtime.mjs`, which
+  downloads them (or reuses `build/vendor-cache`; set `VENDOR_CACHE` to share one), refuses any file that does not match,
+  checks that the Pyodide lock entries the page uses are unchanged from the release's `pyodide-lock.json`, and only then
+  writes them to `vendor/<name>/<version>/` in the site. Assembling therefore needs node and the network (or a filled cache).
+  In the browser only two kinds of file are checked again: the Pyodide `<script>` carries an `integrity` value for
+  `pyodide.js`, and `loadPyodide` gets its lock file from `runtime.js`, so Pyodide fetches each wheel (numpy, scipy) with
+  the `integrity` of its lock entry and the browser refuses a changed one. The other runtime files (`pyodide.asm.mjs`,
+  `pyodide.asm.wasm`, `python_stdlib.zip`, and the three onnxruntime-web 1.29.0 files) get no Subresource Integrity in the
+  browser (the segmentation runtime checks the two 1.31.1 files itself before it imports the module from its URL): they are checked when the site is assembled, and in the browser they are same-origin files of the deployed site,
+  as `ng-hook.js` is, so whoever could change them could change the page that checks them. Each runtime's license text is
+  committed as `demo/vendor/LICENSE-<name>` (the npm packages ship none) and written next to its files as
+  `vendor/<name>/<version>/LICENSE`, with a `README.txt` that lists the files and their digests. CI checks the uploaded
+  site artifact once more (`scripts/check_site_artifact.mjs`, `docs/dev/DEPLOY.md`). Python code can import
+  numpy, scipy and the standard library; other Pyodide packages are not served (importing one fails with
+  `ModuleNotFoundError`).
+  To move to a new version, change the version and the pins together, cross-check the digests against the release archives
+  (the npm tarball, whose sha512 must match the registry's integrity, and for Pyodide the GitHub release), and say so in
+  the pull request; `node scripts/vendor_runtime.mjs --sums <dir>` prints the values for downloaded files.
+
+`scripts/check_remote_code.mjs` keeps it that way: it fails on any module, worker or script loaded from another host, any
+`new Function` / `eval`, and any URL whose host is not on its allowlist, in the served files under `demo/`. Vitest runs it
+(`packages/runtime/test/remote-code.test.ts`), so CI does too. `demo/test/vendor_test.mjs` (CI end-to-end job) checks in
+the browser that Python and onnxruntime-web load from `vendor/`, that one tiny onnxruntime-web session (two nodes) runs on
+the WebAssembly backend with the expected output, that the license files are served, that no request leaves the site except
+for image data, and that a tampered `pyodide.js` or numpy wheel is refused. It runs only the tiny model: the reference
+models with their real weights are checked by `demo/test/nd_bridge_test.mjs`, which is not in CI (weights from Hugging Face).
+
+## Content Security Policy, framing and referrer policy
+
+GitHub Pages cannot set response headers, so the pages protect themselves in three layers (issue #71, security review M5).
+The policies are built in one place, `packages/core/src/csp.ts` (generated into `demo/csp.js` for the pages and
+`scripts/inject_csp.mjs`; the service worker's source, `packages/core/src/sw.ts`, imports it, so `demo/sw.js` carries it):
+
+| | shell (`index.html`) | Neuroglancer page (`ng/index.html`) | worker scripts |
+| --- | --- | --- | --- |
+| scripts | `'self'` | `'self' 'wasm-unsafe-eval'` | `'self' 'wasm-unsafe-eval'` |
+| connections | `'self'`, DANDI S3 | `'self'`, DANDI S3, `huggingface.co`, `*.hf.co` | as the Neuroglancer page |
+| also | styles `'self' 'unsafe-inline'`, images `data:`, frames and workers `'self'` | styles `'unsafe-inline'`, images `data: blob:`, fonts `data:`, workers `'self' blob:` | workers `'self' blob:` |
+
+Everything else is `'none'` (`default-src`, `base-uri`, `form-action`, `object-src`). No policy allows inline scripts or
+another host's scripts, and none allows `'unsafe-eval'`: Pyodide (with numpy and scipy) and onnxruntime-web (WASM, and
+WebGPU on the software adapter of the tests) run without it, served by the site (see above), and so does our Neuroglancer
+build, whose workers made code from strings until it was patched (issue #94, next section).
+
+1. **`<meta>` elements.** The policy and `<meta name="referrer" content="strict-origin-when-cross-origin">` are the first
+   elements of the `<head>` of `demo/index.html` (`packages/core/test/csp.test.ts` checks they match `csp.ts`) and of
+   `ng/index.html` (`scripts/assemble_pages.sh` runs `scripts/inject_csp.mjs` on Neuroglancer's page). They apply from the
+   first visit. A `<meta>` policy cannot carry `frame-ancestors`, `report-uri`/`report-to` or `sandbox`, has no
+   report-only mode, and does not reach a worker loaded by URL, which takes its policy from its own response.
+2. **Headers from the service worker.** For the responses it serves, `demo/sw.js` adds the policy with
+   `frame-ancestors 'self'`, `Cross-Origin-Opener-Policy: same-origin`, `Referrer-Policy` and
+   `X-Content-Type-Options: nosniff` to the two documents, and the worker policy and `nosniff` to worker scripts
+   (`headersFor`, `withHeaders`). A service worker only sees requests from pages it controls: not the first visit, not a
+   hard reload (Shift+Reload), and not a page of ours framed by another site before the worker was registered in that
+   site's storage partition (browsers partition service workers of third-party frames by the top-level site). So against
+   a site that frames ours on purpose, `frame-ancestors` does little: the first framed load has no headers, and the
+   framing site decides when that is. The frame check below is the real protection. Other files in `ng/` (Neuroglancer's
+   `bossauth.html` and `google_oauth2_redirect.html`) get neither layer.
+3. **A frame check in script.** `crossOriginFramed()` (`location.ancestorOrigins`, else a comparison with `top`): when a
+   page of another origin frames the shell or the Neuroglancer page, the shell warns and does not offer the Python code of
+   a link for approval, and `approvePy` in `ng-hook.js` refuses it, so a framing page cannot click it into running. The
+   same check is exported for joining collaboration rooms (#24).
+
+What it does not do: CSP limits what the pages load, run and connect to; it does not stop navigation (a script can still
+send data away in a URL it navigates to), WebRTC, or every side channel, so it is a second barrier, not a sandbox. Code
+from a link runs in the page with the page's policy; its own sandbox is separate work (#66). `'unsafe-inline'` for styles
+stays because the shell's `<style>` block and Neuroglancer set inline styles.
+
+**Open choice: where the Python sandbox frame goes (#66, design in #84).** The sandbox design runs code from a link in an
+opaque-origin frame, `sandbox/py.html`. The Neuroglancer page's policy above has `default-src 'none'` and no `frame-src`,
+so it refuses that frame; the shell's policy has `frame-src 'self'`, which admits it. There are two ways, and the maintainer
+has to pick one before step 1 of #66 starts:
+
+- (a) The frame lives in the Neuroglancer page, next to the viewer and the data it reads, as Python does today. `NG` in
+  `csp.ts` then gets a `frame-src`. CSP cannot name a path relative to the page, so it is either `'self'` (any page of the
+  origin; on a shared origin such as a custom domain, also the other sites served there) or the deployed host with the
+  path, `https://<host>/<base>/sandbox/py.html`, written into the policy when the site is assembled.
+- (b) The frame lives in the shell, whose `frame-src 'self'` already admits it: no policy change, but the shell has to
+  relay every request and reply between the Neuroglancer page and the sandbox (two frames apart), and the sandbox no
+  longer sits next to the viewer.
+
+Until then the policies stay as above: the Neuroglancer page admits no frame.
+
+Tests: `packages/core/test/csp.test.ts` (the policies, the `<meta>` elements, which responses get which headers, the frame
+check, and the generated `demo/sw.js` run against a fake worker scope); `demo/test/csp_watch.mjs`, used by the end-to-end
+tests, collects every `securitypolicyviolation` (documents, frames, workers) and the browser's console messages, and the
+tests fail on any; `demo/test/csp_test.mjs` checks the headers on a repeat visit (the worker policy without
+`'unsafe-eval'`), that Neuroglancer still shows image and segmentation chunks under it, with segmentation chunks transcoded
+to compressed segmentation in its worker, that the Neuroglancer page can make an annotation layer with properties of
+every type (whose serializers it builds as it makes the layer), that injected or remote scripts and requests to other
+hosts are refused, that a same-site page of another origin cannot frame the shell, and that a page of another site
+framing it gets the warning and cannot make a link's code run. That framing check uses a page on another port of
+`localhost`, which is the same site, so the partitioned case above (a cross-site framer, whose first load has no
+headers) is not exercised. Playwright's `waitForFunction` evaluates its predicate with `eval` in the page, which the
+policy refuses; `csp_watch.mjs` replaces it with a poller built on `evaluateHandle`. The other way round, code Playwright
+evaluates may make code from strings until its first `await` (DevTools' evaluation is exempt from the policy): a test
+that needs the policy in force runs its code in a task of the page's own (`setTimeout`), as the annotation-layer check
+does.
+
+### Neuroglancer without code from strings
+
+The pinned Neuroglancer source made code from strings with `new Function`, which a policy without `'unsafe-eval'` refuses:
+its computation worker built the compressed-segmentation index writer as it started (so it failed to start, and no image
+or segmentation chunk was shown on a repeat visit, once the service worker's header applied), and the annotation property
+serializers were generated per layer. So did its numcodecs dependency, which decodes blosc and zstd chunks (the zarr
+volumes of the demos) in the worker. `scripts/build_neuroglancer.sh` applies `scripts/neuroglancer/no-eval.patch` to the
+pin, and `scripts/neuroglancer/numcodecs-no-eval.patch` to `node_modules` after `npm ci`, and stops if either does not
+apply. `no-eval.patch`
+
+- replaces the index writer (`src/sliceview/compressed_segmentation/encode_common.ts`) with a plain loop;
+- makes `AnnotationPropertySerializer` (`src/annotation/index.ts`) call a read and a write function per property type, in
+  the order the generated code did (the type handlers' `serializeCode` / `deserializeCode`, code as text, become
+  `serialize` / `deserialize`);
+- imports msgpackr's no-eval build in the icechunk reader (`src/kvstore/icechunk/decode_utils.ts`): the default build
+  probes for eval with `new Function("")` as it loads, which happens as the chunk worker starts, and Chromium reports a
+  refused probe as a `securitypolicyviolation` even though msgpackr catches the error.
+
+`numcodecs-no-eval.patch` changes numcodecs' emscripten glue for blosc and zstd (`dist/blosc.js`, `dist/zstd.js`, version
+0.3.2 as Neuroglancer's lock file pins it). Its embind code wrote each bound function's invoker as source text and made it
+with `Function.apply` on an alias of `Function`, so every blosc or zstd chunk failed ("Error retrieving chunk ...
+EvalError"). The patch makes the invoker a closure that does what that source did (check the argument count, convert each
+argument, call, run the destructors, convert the result), as embind does when built with `-sDYNAMIC_EXECUTION=0`, and
+removes the helper that called `Function`.
+
+Three checks keep it so:
+
+- `scripts/neuroglancer/no_eval_test.mjs` (run by every build, before `npm run build`; by hand:
+  `node scripts/neuroglancer/no_eval_test.mjs <patched checkout>`) bundles the patched files and the same files as
+  committed at the pin, and compares their output on fixed inputs: the index writer at every width it has a case for
+  (0, 1, 2, 4, 8, 16 and 32 bits) and some it has none for; `encodeChannels` on uint32 and uint64 volumes, with every
+  width it can pick (0-16 bits: with more than 65536 values in a block its width search never ends, before and after the
+  patch, but Neuroglancer's own blocks hold at most 512 voxels), and back through the decoder; and the serializers for
+  every property type, alone and together, ranks 1-4, up to 5 property groups, several annotation counts and offsets,
+  and both byte orders (serialize into a pre-filled buffer, deserialize from random bytes). It loads numcodecs' blosc
+  and zstd as installed and as published (the patch read backwards), each from its own copy, and compares them on every
+  blosc compressor, level, shuffle and block size and on zstd levels, on several inputs, and on wrong input (the same
+  bytes or the same error, and the input back from either); and msgpackr's no-eval build against its default one,
+  records included. Then it runs the patched code in a child `node --disallow-code-generation-from-strings`, where any
+  `Function` or `eval` from a string throws as it does under the policy: the same calls must give the same digest there
+  as in the parent, and the unpatched code must fail there. Any difference fails the build. Each kind of mistake tried in
+  the patched code (a width dropped, a byte order or shift changed, a group offset or a bool read differently, a codec
+  argument or return value lost, a `new Function` added to the invoker) made it fail.
+- `scripts/check_ng_eval.mjs <dir>` fails if a built chunk calls `Function(` or `eval(` (also `new Function`,
+  `Function.call` / `apply`, an indirect eval, a string timer, a string passed to `.constructor(`) except a fallback
+  named in its `ALLOWED_CALLS`: today only the global-object lookup's last term, `||Function("return this")()` (webpack
+  runtime, lodash, core-js), reached only when `globalThis`, `self` and `window` are all missing. It also fails on any
+  other use of the name `Function` (an alias such as embind's `var I=Function`, an argument, a property) except
+  `instanceof` / `typeof Function`, `Function.prototype` and the word in a message. `build_neuroglancer.sh` runs it on its
+  output and `assemble_pages.sh` on `ng/`, so a stale or unpatched `NG_DIST` cannot be assembled into the site or
+  deployed. `packages/core/test/ng-eval.test.ts` tests its rules on the snippets of the unpatched build.
+- `csp_test.mjs` (above) shows the result in the browser, and every other end-to-end test fails on a violation too: the
+  trace, Python-demo and nd-bridge tests load blosc / zstd zarr chunks, and are what found numcodecs' invokers once the
+  first two checks passed. The watcher cannot see everything a worker does: its listener is added once Playwright has
+  attached to the worker, so a refusal the worker raises and catches in its first moments (msgpackr's probe, for one)
+  reaches no listener and no console Playwright shows; it does see a refusal the worker does not catch, as an error. The
+  static check and the run without code generation are what cover that gap; neither sees a code path no test calls.
+
+Moving to a new pin: apply `no-eval.patch` there (`git apply -3`), resolve, write `git diff <pin>` back under the note
+at the top of the file, and run the build; if the pin moves numcodecs, edit its two glue files the same way and write
+that diff under the note of `numcodecs-no-eval.patch`. The equivalence test and the check say whether the new pin added
+code from strings elsewhere. Upstream Neuroglancer still generated both functions in December 2026 (master at 2f626a5).
 
 ## Dev loop
 
@@ -155,7 +427,7 @@ npm run typecheck            # tsc --noEmit over packages, tests and legacy decl
 npm run lint                 # ESLint (max line 160) + Prettier check; `npm run format` rewrites
 npm test                     # Vitest unit tests (packages/*/test)
 node demo/test/registry_test.mjs                              # pilot node tests still run on the generated modules
-bash scripts/assemble_pages.sh /tmp/site && python -m http.server -d /tmp/site 8000   # the site as deployed
+bash scripts/assemble_pages.sh /tmp/site && python -m http.server -d /tmp/site 8000   # the site as deployed (downloads the pinned runtimes once)
 ```
 
 `npm ci` and `npm install` replace a symlinked `node_modules` with a real directory (npm logs
@@ -175,3 +447,9 @@ scripts run, and esbuild and the Vitest toolchain find their native binaries in 
 
 Rules for new code: TypeScript with `strict`; no file with lines over 160 characters; no module-level mutable state
 outside `app`; pure logic separate from DOM / GPU code; each package exports through `src/index.ts`.
+
+Keep personal paths and host names out of commits (the repository is public): write `$HWSEG_WORK/...` or a placeholder
+such as `<scratch>/...` instead of your scratch or home directory, and name the GPU type, not the cluster node.
+`tests/test_no_personal_paths.py` fails CI on cluster or home paths and node names in tracked files; run the same check
+before you commit with `python scripts/check_no_personal_paths.py` (optionally with the staged file names, from a git
+pre-commit hook).

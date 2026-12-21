@@ -12,6 +12,7 @@ import { chromium } from 'playwright';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
+import { watchCsp } from './csp_watch.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8451);
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css',
@@ -25,6 +26,7 @@ const srv = http.createServer((q, r) => {
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU',
   '--disable-vulkan-surface', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
   '--ignore-gpu-blocklist', '--headless=new'] });
+const csp = watchCsp(browser);                                            // the site runs under its own policy (issue #71)
 let fails = 0;
 const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -86,7 +88,7 @@ const A = await fresh('A', `http://127.0.0.1:${PORT}/index.html`);
 const fA = await hookOf(A);
 const CODE = `import numpy as np
 v = await ng.read(depth=3)
-lab = (v.data > np.median(v.data)).astype(np.uint32)
+lab = (v.valid & (v.filled() > np.median(v.data[v.valid]))).astype(np.uint32)
 await ng.segmentation(lab, view=v, name="fresh link probe")
 `;
 const ran = await fA.evaluate((c) => window.__hwNg.runPython(c), CODE);
@@ -100,7 +102,7 @@ const ngLink = `http://127.0.0.1:${PORT}/ng/index.html#!` + encodeURIComponent(J
 const MANY = `import numpy as np
 v = await ng.read(depth=3)
 for k in range(6):
-    lab = (v.data > np.percentile(v.data, 30 + 10 * k)).astype(np.uint32)
+    lab = (v.valid & (v.filled() > np.percentile(v.data[v.valid], 30 + 10 * k))).astype(np.uint32)
     await ng.segmentation(lab, view=v, name=f"many {k}")
 `;
 const seqA = await seq(fA), ranMany = await fA.evaluate((c) => window.__hwNg.runPython(c), MANY);
@@ -177,6 +179,7 @@ for (const [tag, url, approve] of [['B (shell link)', shellLink, true], ['C (Neu
   await T2.page.screenshot({ path: `${OUT}/fresh_link_two_tabs.png` });
   await ctx.close();
 }
+check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.close();
 console.log(fails ? `${fails} check(s) failed` : 'all checks passed');
 process.exit(fails ? 1 : 0);

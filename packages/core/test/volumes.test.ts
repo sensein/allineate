@@ -14,6 +14,7 @@ import {
   jsonReply,
   parseChunkPath,
   parseVirtualPath,
+  scopedPath,
   replyText,
   segInfo,
   slabInfo,
@@ -75,6 +76,26 @@ describe('volume URLs and ids', () => {
     expect(parseVirtualPath('/virtual/other/x/info')).toBeNull();
     expect(parseVirtualPath('/ng/index.html')).toBeNull();
     expect(parseVirtualPath('/virtual/seg/%E0%A4%A/info')).toBeNull();
+  });
+  it('keeps a worker to its own site: not other paths of the origin, nor a pull request preview nested under it', () => {
+    const prod = 'https://sensein.group/allineate/',
+      pr = 'https://sensein.group/allineate/pr-7/';
+    expect(scopedPath('https://sensein.group/allineate/virtual/slab/a/info', prod)).toBe('virtual/slab/a/info');
+    expect(scopedPath('https://sensein.group/allineate/ng/index.html?embedded', prod)).toBe('ng/index.html');
+    expect(scopedPath('https://sensein.group/allineate/', prod)).toBe('');
+    // the preview's pages and volumes belong to the preview's worker, never to the production one
+    expect(scopedPath('https://sensein.group/allineate/pr-7/virtual/slab/a/info', prod)).toBeNull();
+    expect(scopedPath('https://sensein.group/allineate/pr-7/ng/index.html', prod)).toBeNull();
+    expect(scopedPath('https://sensein.group/allineate/pr-7/virtual/slab/a/info', pr)).toBe('virtual/slab/a/info');
+    expect(scopedPath('https://sensein.group/allineate/pr-7/ng/index.html', pr)).toBe('ng/index.html');
+    // and production pages are outside the preview's scope
+    expect(scopedPath('https://sensein.group/allineate/ng/index.html', pr)).toBeNull();
+    expect(scopedPath('https://sensein.group/allineate/pr-70/ng/', pr)).toBeNull();
+    // only pr-<digits>/ is a nested site; other origins, other sites of the origin and bad URLs are not ours
+    expect(scopedPath('https://sensein.group/allineate/pr-notes/x', prod)).toBe('pr-notes/x');
+    expect(scopedPath('https://sensein.group/other/ng/index.html', prod)).toBeNull();
+    expect(scopedPath('https://dandiarchive.s3.amazonaws.com/allineate/x', prod)).toBeNull();
+    expect(scopedPath('not a url', prod)).toBeNull();
   });
   it('routes by volume: a segmentation id with any stamp is the same volume', () => {
     expect(volumeKey('seg', 'ABC.k1')).toBe(volumeKey('seg', 'ABC'));

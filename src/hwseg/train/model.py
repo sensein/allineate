@@ -99,11 +99,12 @@ class ConvBlock(nn.Sequential):
     """Two (conv 3x3x3 -> norm -> leaky ReLU) units; the first conv carries the stage's stride. Module names do not
     depend on ``norm`` (indices 1 and 4 are the norms), so state-dict keys match across norms."""
 
-    def __init__(self, cin, cout, stride=1, norm="instance"):
+    def __init__(self, cin, cout, stride=1, norm="instance", kernel_z=3):
+        k, pad = (int(kernel_z), 3, 3), (int(kernel_z) // 2, 1, 1)
         super().__init__(
-            nn.Conv3d(cin, cout, 3, stride=stride, padding=1, bias=False), norm_layer(norm, cout),
+            nn.Conv3d(cin, cout, k, stride=stride, padding=pad, bias=False), norm_layer(norm, cout),
             nn.LeakyReLU(0.01, inplace=True),
-            nn.Conv3d(cout, cout, 3, padding=1, bias=False), norm_layer(norm, cout),
+            nn.Conv3d(cout, cout, k, padding=pad, bias=False), norm_layer(norm, cout),
             nn.LeakyReLU(0.01, inplace=True))
 
 
@@ -134,16 +135,21 @@ class UNet3D(nn.Module):
     Inputs must be divisible by ``multiple`` (the product of the strides per axis) and at least twice it along one
     axis (instance norm needs more than one bottleneck voxel); any such size works, which is what
     the ONNX export's dynamic shape relies on. ``strides`` overrides the plan derived from ``patch``. ``norm``:
-    ``instance`` (default) or ``batch``; see ``norm_layer``."""
+    ``instance`` (default) or ``batch``; see ``norm_layer``. ``kernel_z``: 3 (default) or 1; with 1 and strides that
+    never pool z, the network is a 2-D U-Net applied to every plane of a stack at once (issue #157), and instance
+    norm then pools its statistics over the planes of the tile."""
 
     def __init__(self, n_classes=7, width=16, depth=5, max_width=256, spacing_input=False,
-                 heads=("cls", "tissue", "nuclei"), strides=(), patch=(16, 64, 64), norm="instance"):
+                 heads=("cls", "tissue", "nuclei"), strides=(), patch=(16, 64, 64), norm="instance", kernel_z=3):
         super().__init__()
         bad = [h for h in heads if h not in HEADS]
         if bad or not heads:
             raise ValueError(f"unet3d heads {list(heads)}: choose from {list(HEADS)}")
         if norm not in NORMS:
             raise ValueError(f"unet3d norm {norm!r}: one of {list(NORMS)}")
+        if int(kernel_z) not in (1, 3):
+            raise ValueError(f"unet3d kernel_z {kernel_z!r}: 1 or 3")
+        self.kernel_z = int(kernel_z)
         self.norm = norm
         self.strides = [tuple(int(v) for v in s) for s in strides] if strides else \
             [tuple(s) for s in pool_plan(patch, int(depth) - 1)]
@@ -152,8 +158,9 @@ class UNet3D(nn.Module):
         n = len(self.strides)
         widths = [min(int(width) * 2 ** i, int(max_width)) for i in range(n + 1)]
         self.widths, self.heads, self.spacing_input = widths, tuple(heads), bool(spacing_input)
-        self.enc = nn.ModuleList([ConvBlock(1, widths[0], norm=norm)] +
-                                 [ConvBlock(widths[i], widths[i + 1], self.strides[i], norm) for i in range(n)])
+        kz = self.kernel_z
+        self.enc = nn.ModuleList([ConvBlock(1, widths[0], norm=norm, kernel_z=kz)] +
+                                 [ConvBlock(widths[i], widths[i + 1], self.strides[i], norm, kz) for i in range(n)])
         self.film = nn.ModuleList([FiLM(w) for w in widths]) if self.spacing_input else None
         dense = [h for h in self.heads if h in DENSE_HEADS]
         self.up, self.dec = nn.ModuleList(), nn.ModuleList()
@@ -161,7 +168,7 @@ class UNet3D(nn.Module):
             for i in reversed(range(n)):
                 self.up.append(nn.ConvTranspose3d(widths[i + 1], widths[i], self.strides[i], stride=self.strides[i],
                                                   bias=False))
-                self.dec.append(ConvBlock(2 * widths[i], widths[i], norm=norm))
+                self.dec.append(ConvBlock(2 * widths[i], widths[i], norm=norm, kernel_z=kz))
         self.out = nn.ModuleDict({h: nn.Conv3d(widths[0], DENSE_HEADS[h], 1) for h in dense})
         if "cls" in self.heads:
             c = widths[-1]

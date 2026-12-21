@@ -1,0 +1,173 @@
+// A pull request preview served under the production site (docs/dev/DEPLOY.md, "PR previews"): the production site at
+// /allineate/ and a preview at /allineate/pr-1/, on one origin, in one browser profile. The production page is opened first,
+// so its service worker (scope /allineate/, which also covers /allineate/pr-1/) is registered before the preview loads.
+// Checks: the preview registers its own worker (scope /allineate/pr-1/), its Neuroglancer page is controlled by that worker
+// and not the production one, a stitched slab opens and a model runs on it in the preview, a shared Neuroglancer link of the
+// preview opened directly (production worker only) reloads once into the preview's worker, and afterwards the production
+// page still works in the same profile: its own worker, its slab, a model run. No virtual-volume request may cross sites.
+// Env: SITE=<assembled tree> (production and preview; PREVIEW_SITE=<another tree> for the preview), SHOT_DIR, PORT.
+import { chromium } from 'playwright';
+import http from 'http'; import fs from 'fs'; import path from 'path';
+import { watchCsp } from './csp_watch.mjs';
+import { ctl, press } from './controls.mjs';   // the page is the modes UI (#176): controls set as it sets them
+
+const ROOT = process.env.SITE, PREVIEW = process.env.PREVIEW_SITE || ROOT, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8431);
+if (!ROOT || !fs.existsSync(path.join(ROOT, 'index.html'))) { console.error('set SITE to an assembled site (scripts/assemble_pages.sh)'); process.exit(2); }
+const MOUNTS = [['/allineate/pr-1/', PREVIEW], ['/allineate/', ROOT]];   // longest prefix first, as Pages serves pr-1/ inside the site
+const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
+const srv = http.createServer((q, r) => {
+  const p = decodeURIComponent(q.url.split('?')[0].split('#')[0]), m = MOUNTS.find(([pre]) => p.startsWith(pre));
+  if (!m) { r.writeHead(404); return r.end(); }
+  const root = path.resolve(m[1]); let f = path.resolve(root, '.' + p.slice(m[0].length - 1)); if (p.endsWith('/')) f = path.join(f, 'index.html');
+  if (!f.startsWith(root + path.sep) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end(); }
+  r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f));
+}).listen(PORT);
+const origin = `http://localhost:${PORT}`, PROD = `${origin}/allineate/`, PR = `${origin}/allineate/pr-1/`;
+
+const t0 = Date.now();
+const launch = () => chromium.launch({ headless: true, args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU',
+  '--disable-vulkan-surface', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader'] });
+const browser = await launch();
+const csp = watchCsp(browser);
+const ctx = await browser.newContext({ viewport: { width: 1500, height: 900 } });   // one profile: both sites' workers and storage
+const problems = [], crossed = [];
+ctx.on('page', (pg) => watch(pg));
+function watch(pg) {
+  pg.on('pageerror', (e) => problems.push('pageerror: ' + e.message.slice(0, 200)));
+  pg.on('response', (r) => {
+    const u = r.url(); if (r.status() >= 400 && !/favicon|\.map$/.test(u)) problems.push(`http ${r.status()}: ${u.slice(0, 120)}`);
+    // a frame of one site asking for the other site's virtual volumes
+    const f = r.frame && r.frame(), fu = (f && f.url()) || '';
+    if (/\/virtual\/(slab|seg)\//.test(u) && fu.startsWith(origin) && fu.startsWith(PR) !== u.startsWith(PR)) crossed.push(`${fu.slice(0, 60)} -> ${u.slice(0, 80)}`);
+  });
+}
+const checks = [], cspOthers = [], closing = [];
+const check = (name, ok, detail = '', s = null) => {
+  checks.push({ name, ok: !!ok });
+  console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (s === null ? '' : ` (${s.toFixed(1)} s)`) + (detail ? ' | ' + detail : ''));
+};
+const step = async (name, fn) => {
+  const ts = Date.now(); let r;
+  try { r = await fn(); } catch (e) { r = [false, 'error: ' + String(e.message || e).split('\n')[0].slice(0, 160)]; }
+  check(name, r[0], r[1], (Date.now() - ts) / 1000);
+};
+let page = await ctx.newPage();   // step 4 opens production in a second tab, the preview tab staying open
+const ngFrame = () => page.frames().find((f) => /\/ng\/index\.html/.test(f.url()));
+const ngLayers = () => page.evaluate(() => (document.getElementById('ng')?.contentWindow?.viewer?.state.toJSON().layers || []).map((l) => ({ name: l.name, type: l.type, source: JSON.stringify(l.source || '') })));
+const hookReady = () => page.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready; }, null, { timeout: 150000 });
+// the worker that controls the Neuroglancer frame (it fetches the virtual volumes), as a URL
+const ngController = async () => { const f = ngFrame(); return f ? f.evaluate(() => (navigator.serviceWorker.controller || {}).scriptURL || null) : null; };
+const pickSlab = async () => {   // a stitched slab of another sample than the default, served by the worker as a virtual volume
+  const before = await page.evaluate(() => document.getElementById('sample').value);
+  const next = await page.evaluate((b) => [...document.getElementById('sample').options].map((o) => o.value).find((v) => v !== b), before);
+  await ctl(page, '#mode', 'slab');
+  if (next) await ctl(page, '#sample', next);
+  await page.waitForFunction(() => (document.getElementById('ng').contentWindow.viewer?.state.toJSON().layers || []).some((l) => l.type === 'image' && /virtual\/slab\//.test(JSON.stringify(l.source || ''))), null, { timeout: 120000 });
+  await hookReady(); await page.waitForTimeout(5000);
+  return next || before;
+};
+const runModel = async () => {   // the hier_regions model (experimental, behind the toggle) on a small view, as in smoke_test.mjs
+  await page.setViewportSize({ width: 640, height: 480 }); await page.waitForTimeout(3000);
+  await ctl(page, '#showexp', true);
+  await ctl(page, '#model', 'hier_regions');
+  const since = await page.evaluate(() => Date.now()); await press(page, '#run');
+  const done = (t) => page.evaluate((t_) => { const h = window.__shell.hook(); return h && (h.events || []).filter((e) => e.t >= t_ && /hierarchical regions|error|zoom in/.test(e.msg)).map((e) => e.msg).pop(); }, t);   // no hook while the frame reloads: not done yet
+  let msg = null; const ts = Date.now();
+  while (!msg && Date.now() - ts < 300000) { await page.waitForTimeout(1000); msg = await done(since); }
+  const last = await page.evaluate(() => { const h = window.__shell.hook(); return h && h.last; }), c = (last && last.counts) || [], n = c.reduce((a, b) => a + b, 0);
+  const ok = !!msg && /hierarchical regions/.test(msg) && !!(last && last.hregions) && n - (c[0] || 0) > 0;
+  await page.setViewportSize({ width: 1500, height: 900 });
+  return [ok && (await ngLayers()).some((l) => /^hwseg /.test(l.name)), String(msg).slice(0, 120)];
+};
+// what the slab layers are, for the failure detail (origins dropped): an intermittent failure here needs to show which source it saw
+const slabDetail = async () => (await ngLayers()).map((l) => `${l.type}:${l.name}=${l.source.replace(/https?:\/\/[^/"]+/g, '').slice(0, 110)}`).join(' ; ');
+// The Neuroglancer frame can reload once while the page settles (the worker takeover, registerVolumeWorker): for a moment the frame
+// has no viewer, no layers, and no hook (shell.hook() is undefined). A single read right then saw "no slab layer" (CI, shard 1,
+// 6.3 s after the sample change). So poll until the frame has settled with its slab layers; the check still fails, with what it saw,
+// when they never come or point at another site's volumes.
+const slabSources = async (base, wait = 60000) => {
+  const ok = async () => { const v = (await ngLayers()).filter((l) => /virtual\/slab\//.test(l.source)); return v.length > 0 && v.every((l) => l.source.includes(base + 'virtual/')); };
+  const t0 = Date.now();
+  while (Date.now() - t0 < wait) { try { if (await ok()) return true; } catch (e) { if (!/context was destroyed|navigat/i.test(String(e.message || e))) throw e; } await page.waitForTimeout(1000); }
+  return false;
+};
+
+// 1. production first: its worker (scope /allineate/) is registered before the preview is ever opened
+await page.goto(PROD);
+await step('production page loads, Neuroglancer hook ready', async () => { await hookReady(); return [true]; });
+await page.waitForTimeout(5000);
+check('production Neuroglancer frame is controlled by the production worker', (await ngController()) === PROD + 'sw.js', String(await ngController()));
+
+// 2. the preview, in the same tab and profile
+await page.goto(PR);
+await step('preview page loads, Neuroglancer hook ready', async () => { await hookReady(); return [true]; });
+await page.waitForTimeout(5000);
+const scopes = async () => (await page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).map((r) => r.scope))).sort();
+check('preview registers its own worker next to the production one', JSON.stringify(await scopes()) === JSON.stringify([PROD, PR]), JSON.stringify(await scopes()));
+check('preview Neuroglancer frame is controlled by the preview worker', (await ngController()) === PR + 'sw.js', String(await ngController()));
+await step('preview opens a stitched slab (virtual volume under /allineate/pr-1/)', async () => { const s = await pickSlab(), ok = await slabSources(PR); return [ok, 'sample ' + s + (ok ? '' : ' | ' + (await slabDetail()))]; });
+await step('preview runs the model hier_regions on that slab', runModel);
+const ngLink = ngFrame() ? ngFrame().url() : null;
+await page.screenshot({ path: path.join(OUT, 'preview_path_pr.png') });
+
+// 3. a shared Neuroglancer link of the preview opened directly in a profile that only has the production worker
+await step('a preview link opened directly reloads once into the preview worker and serves its slab', async () => {
+  if (!ngLink || !/virtual(\/|%2F)slab/i.test(ngLink)) return [false, 'no Neuroglancer link with a virtual slab from step 2'];
+  // its own error list: the first load's virtual-volume requests (the slab and the link's model output) miss the worker
+  // (404), as for any link opened directly (registerVolumeWorker), and the reload serves them.
+  // A browser of its own, not a context of the main one: closing a page that used SwiftShader's GPU blocks headless
+  // Chromium's browser thread while the GPU process tears down that page's channel (37 s in a trace on a cluster node, more
+  // on a CI runner), and every page of that browser stops answering meanwhile, so step 4's first call on the preview tab
+  // timed out. Its own browser shuts down on its own threads; the check reads it only at the end of the test.
+  const b2 = await launch(); const csp2 = watchCsp(b2); cspOthers.push(csp2);
+  const c2 = await b2.newContext({ viewport: { width: 1200, height: 800 } }); const p2 = await c2.newPage(), errs = [], slab = [];
+  p2.on('pageerror', (e) => errs.push('pageerror: ' + e.message.slice(0, 160)));
+  p2.on('response', (r) => {
+    const u = r.url();
+    if (/\/virtual\/slab\/.*\/info$/.test(u)) slab.push(`${r.status()} ${u.startsWith(PR) ? 'pr' : 'prod'}`);
+    else if (/\/virtual\/(slab|seg)\//.test(u)) { if (!u.startsWith(PR)) slab.push(`${r.status()} prod`); }   // the link's layers: chunks, its model output
+    else if (r.status() >= 400 && !/favicon|\.map$/.test(u)) errs.push(`http ${r.status()}: ${u.slice(0, 100)}`);
+  });
+  await p2.goto(PROD); await p2.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready; }, null, { timeout: 150000 });
+  await p2.waitForTimeout(3000); slab.length = 0; errs.length = 0;   // only the link's own loads count, not the production warm-up that registers the worker
+  const direct = new URL(ngLink); direct.searchParams.delete('embedded'); await p2.goto(direct.href);   // as a shared link opens it
+  // the one-time reload can land at any point here, destroying the page's context mid-evaluate: poll until the page has
+  // settled under the preview worker, retrying an evaluate the reload interrupted
+  let ctl = null, reloaded = null; const ts = Date.now();
+  while (Date.now() - ts < 180000) {
+    try {
+      await p2.waitForLoadState('load');
+      [ctl, reloaded] = await p2.evaluate((k) => [window.__hwNg ? (navigator.serviceWorker.controller || {}).scriptURL || null : null, sessionStorage.getItem(k)], 'hw-sw-reload:/allineate/pr-1/');
+      if (ctl === PR + 'sw.js' && reloaded === '1' && slab.some((s) => s.startsWith('200 pr'))) break;
+    } catch (e) { if (!/context was destroyed|navigat/i.test(String(e.message || e))) throw e; }
+    await p2.waitForTimeout(1000);
+  }
+  await p2.waitForTimeout(3000);   // let late responses and page errors after the reload land before judging
+  closing.push(b2.close());   // not awaited here (see above); awaited before the test ends
+  const ok = ctl === PR + 'sw.js' && reloaded === '1' && slab.some((s) => s.startsWith('200 pr')) && !slab.some((s) => / prod$/.test(s)) && !errs.length;
+  return [ok, `${ctl} ; reloaded ${reloaded} ; ${slab.join(', ')}${errs.length ? ' ; ' + errs.slice(0, 2).join(' ; ') : ''}`];
+});
+
+// 4. production in a second tab of the profile that now holds both workers, the preview tab (showing the same slab) still open
+const prTab = page, served = () => prTab.frames().find((f) => /\/ng\/index\.html/.test(f.url()))
+  .evaluate(() => [...window.__hwNg.volumes.host.stats].filter(([k]) => k.startsWith('slab:')).reduce((n, [, v]) => n + v.requests, 0));
+const servedBefore = await served();
+page = await ctx.newPage();
+await page.goto(PROD);
+await step('production page still loads after the preview, hook ready', async () => { await hookReady(); return [true]; });
+await page.waitForTimeout(5000);
+check('production Neuroglancer frame is still controlled by the production worker', (await ngController()) === PROD + 'sw.js', String(await ngController()));
+await step('production opens a stitched slab (virtual volume under /allineate/)', async () => { const s = await pickSlab(), ok = await slabSources(PROD); return [ok, 'sample ' + s + (ok ? '' : ' | ' + (await slabDetail()) + ' | controller ' + (await ngController()))]; });
+await step('production runs the model hier_regions', runModel);
+await page.screenshot({ path: path.join(OUT, 'preview_path_prod.png') });
+const servedAfter = await served();
+check('the open preview tab served none of the production page\'s slab requests', servedAfter === servedBefore, `preview tab slab requests ${servedBefore} -> ${servedAfter}`);
+
+check('no virtual-volume request crossed between the production site and the preview', crossed.length === 0, crossed.slice(0, 3).join(' ; '));
+await Promise.all(closing);
+check('no Content Security Policy violations', csp.ok() && cspOthers.every((c) => c.ok()), [csp, ...cspOthers].map((c) => c.summary()).join(' ; '));
+check('no page errors or failed requests', problems.length === 0, problems.slice(0, 4).join(' ; '));
+await browser.close(); srv.close();
+const bad = checks.filter((c) => !c.ok).length;
+console.log(`preview_path: ${checks.length - bad}/${checks.length} passed in ${Math.round((Date.now() - t0) / 1000)} s`);
+process.exit(bad ? 1 : 0);

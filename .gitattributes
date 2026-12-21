@@ -4,3 +4,6 @@ demo/registry.js text eol=lf
 packages/** text eol=lf
 types/** text eol=lf
 scripts/*.mjs text eol=lf
+scripts/neuroglancer/* text eol=lf
+# Binary test fixtures (ONNX networks): never converted
+*.onnx binary

@@ -5,7 +5,7 @@ through Playwright, with software WebGPU (SwiftShader), and exits nonzero on a f
 
 | Where | What runs | Command |
 | ----- | --------- | ------- |
-| CI, every PR and push to `main` | the tests named in the `e2e` job of `.github/workflows/ci.yml` (plus the node-only ones in the `js` job) | automatic |
+| CI, every PR and push to `main` | the tests named in the `e2e_shards` jobs of `.github/workflows/ci.yml`, in parallel shards (plus the node-only ones in the `js` job) | automatic |
 | Slurm or a workstation | every test, CI and Slurm-only, in a fixed order with a summary | `scripts/e2e.sh`, `sbatch scripts/slurm/e2e.sbatch` |
 | Nightly, against the deployed site | the tests that support a live URL (today `smoke`) | `.github/workflows/live-check.yml` |
 | An ORCD GPU node | timings with hardware WebGPU | `sbatch scripts/slurm/gpu_bench.sbatch` |
@@ -38,6 +38,33 @@ Options: `--site DIR` (an assembled tree, skips assembly), `--ng-dist DIR` (defa
 built from the pinned commit if missing), `--out DIR` (default: a new directory under `$TMPDIR`; never inside the
 checkout), `--timeout SEC` per test (default 2400), `--keep-site`.
 
+In CI each test step has a time limit of its own (issue #95): every e2e shard preloads `demo/test/watchdog.mjs` into every
+node process (`NODE_OPTIONS=--import=...`), which stops a `demo/test/*_test.mjs` still running after `E2E_TEST_MINUTES`
+(default 20; 0 turns it off) with exit status 124 and a line naming the test. To use it outside CI:
+`NODE_OPTIONS=--import=$PWD/demo/test/watchdog.mjs node demo/test/smoke_test.mjs`. The `js` job runs its self-test,
+`demo/test/watchdog_test.mjs` (no browser, seconds).
+
+The same preload puts a time limit on every Playwright call (`demo/test/guard.mjs`, issue #184): `page.evaluate`,
+`frame.evaluate`, clicks, mouse and keyboard, screenshots, `waitForFunction` and the rest, and closing a page, context or
+browser. `E2E_CALL_TIMEOUT_S` (default 90) is the limit; a call with a `timeout` option of its own keeps it plus 10 s.
+Calls that legitimately take minutes (Python and model runs, Pyodide / onnxruntime first loads, dynamic `import()`; the
+`SLOW` pattern in `guard.mjs`, matched on the code of the call) get `E2E_SLOW_CALL_TIMEOUT_S` (default 1800, the 30 min the tests allow a model run) instead.
+`E2E_CALL_TIMEOUT_S=0` turns the limit off; a value that is not a number stops the test at start. Locator `evaluate`,
+`evaluateAll` and `boundingBox`, `waitForEvent` and element handles are covered; `launchPersistentContext`, `connect` and
+`connectOverCDP` are not, and a test that uses them gets a warning. `browser.close()` and `context.close()` are different: headless Chromium sometimes stalls in teardown after every check has passed, so
+`E2E_CLOSE_TIMEOUT_S` (default 20) bounds them, and on expiry the guard prints a `WARN`, kills that browser's own processes (recorded at launch; another browser of the test is left alone) and
+goes on (no failure, no retry). Messages show selectors and the URL origin, never what
+is filled or typed. A call that has not settled by then rejects with `E2E-TIMEOUT page.evaluate(...) did not return within 90 s ...; last
+check: PASS <name>`, so the step is named instead of the job hanging until the watchdog. The first time a page hangs,
+the last check, the browser console tail and a screenshot (`hang-*.png` in `SHOT_DIR`, if the page still answers) are
+printed; later calls on that page fail at once. When the watchdog's `E2E_TEST_MINUTES` expires, or `timeout` sends SIGTERM,
+the same report is printed before the exit. `scripts/e2e.sh` preloads the watchdog itself, and runs a test once more when
+its log names an `E2E-TIMEOUT` and no check failed for another reason (a `RETRIED` line, in the summary and in
+`$GITHUB_STEP_SUMMARY`, a `retried` column in `summary.tsv` and the final count). Never retried: a check that failed for another
+reason, exit 124 / 137, a `STOPPED` line (the watchdog), a timeout that was swallowed and then followed by another error.
+`E2E_RETRY=0` turns the retry off; `live-check.yml` sets it, so a hang on the deployed site is reported as it is. Self-tests: the `js` job's
+`watchdog_test.mjs` (a stand-in class) and, with a real Chromium, `node demo/test/guard_selftest.mjs`.
+
 The output directory holds `<test>.log`, `<test>/` (screenshots), `<test>.json` (check results, for tests that write one)
 and `summary.tsv` (test, PASS / FAIL / TIMEOUT, exit code, seconds, class). Tests are found by glob, so a new test runs
 without editing the script. Each test gets these variables, and the rest of the environment is passed through (so
@@ -55,7 +82,8 @@ without editing the script. Each test gets these variables, and the rest of the 
 ## Adding a test
 
 1. Name it `demo/test/<name>_test.mjs`; read `SITE` and `PORT`, write screenshots to `SHOT_DIR`, exit nonzero on a failure.
-2. Either add a step to the `e2e` job in `.github/workflows/ci.yml` (`run: node demo/test/<name>_test.mjs`), or add a line
+2. Either add a step to the `e2e_shards` job in `.github/workflows/ci.yml` (`run: node demo/test/<name>_test.mjs`, with
+   `if: matrix.shard == <k>`: pick the shard with the least time, see "Shards" below), or add a line
    `<name> <reason>` to `demo/test/slurm-only.txt` (too slow for CI, needs a GPU, needs network access CI lacks, ...). A
    reason that starts with `manual:` marks a diagnostic without a pass/fail verdict: `scripts/e2e.sh` runs it only with
    `--all` or `--only`.
@@ -65,16 +93,42 @@ without editing the script. Each test gets these variables, and the rest of the 
    and write `RESULT_JSON`, so a failure issue can name the failing checks.
 
 The tests listed as manual today are the pilot diagnostics (`ng_auto`, `ng_bridge`, `py_bridge`, `shell`, `shell_link`: they
-print results for a person to read), `ng_link` (the pilot `viewer.html` it opens is gone) and `nd_bridge` (a retired
-Neurodesk model whose weights fetch from Hugging Face fails in headless Chromium on ORCD with HTTP 405). The reasons are in
-`demo/test/slurm-only.txt`.
+print results for a person to read), `nd_bridge` (a retired Neurodesk model whose weights fetch from Hugging Face fails
+in headless Chromium on ORCD with HTTP 405), `onnx_parity` and `onnx_csp` (the U-Net export against PyTorch, issue #15:
+the weights are on Hugging Face, but the PyTorch references are not hosted). The reasons are in
+`demo/test/slurm-only.txt`. `ng_link`, whose pilot `viewer.html` was gone, was deleted with the pilot archive (#7).
+
+## Shards
+
+Issue #182. CI runs the tests in five parallel jobs, `End-to-end shard <k>/5` (job `e2e_shards`, a matrix). Each shard
+downloads the build job's site artifact, installs Playwright (about 20 s) and runs the test steps whose
+`if: matrix.shard == <k>` names it. One run after another, the tests took 22 to 28 minutes. Split by the step times of
+recent runs (seconds on a typical runner, about 40% more on a slow one):
+
+| Shard | Tests | Test time |
+| ----- | ----- | --------- |
+| 1 | smoke (first), preview_path, vendor, shapes, link_restore, about | ~250 s |
+| 2 | trace, trace_plane | ~250 s |
+| 3 | ui_modes, viewer_core, label_sources, hier_seg | ~245 s |
+| 4 | csp, shape_edit, regions_list, fresh_link, py_demos | ~270 s |
+| 5 | runtime (the segmentation runtime test, alone) | ~350 s |
+
+With setup, a pull request's CI takes about 8 minutes (build, then the slowest shard), against 25 to 30 before.
+`fail-fast` is off, so every shard reports and one run shows every failing test. Screenshots are uploaded per shard
+(`e2e-screenshots-<k>`). The job `e2e`, `End-to-end (Playwright, software WebGPU)`, sums the shards up under the old
+check name. It fails if any shard failed, was cancelled or did not run. `tests/test_ci_workflows.py` checks that every
+CI test is in exactly one shard, that every shard has tests, and that the runtime test has a shard of its own. When a
+shard grows past the others, move a test: the step times are in each run's job log.
+
+On `main`, the shards (and the Python and JavaScript jobs) are skipped when the merged tree already passed in full on its
+pull request run (docs/dev/DEPLOY.md, "Skipping a tree that already passed"). That is why to rebase right before merging.
 
 ## The nightly live check
 
 `.github/workflows/live-check.yml` runs at 05:17 UTC and on demand: `scripts/e2e.sh --live https://sensein.github.io/allineate/`.
 Today that is the smoke test: the page loads, the service worker controls it, the Neuroglancer hook is ready, the sidebar
 has choices and an image layer, the Python self-test passes, the hello demo and the blob demo (`03_blobs.py`, through the
-Python panel as a visitor runs it) finish on the default view, the stable `hier_regions` model runs on a small view (a
+Python panel as a visitor runs it) finish on the default view, the `hier_regions` model (experimental, so the test turns on the toggle) runs on a small view (a
 640 x 480 window at the default center and zoom), and no page error or failed request appears. It only reads: it loads
 pages and runs models in the browser.
 

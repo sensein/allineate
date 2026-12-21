@@ -24,25 +24,6 @@ r = WiredTransformer(tissue(), torch.float32, fast=False).forward(torch.as_tenso
 out["tissue"] = dict(dims=list(T.shape), spacing=list(sp2), logI=T.ravel().tolist(),
                      out={k: t.numpy().ravel().tolist() for k, t in r.items()})
 
-# hand-written (Fable) weight files: same golden check in every engine
-import os
-from hwseg.program import Program
-for nm in ("fable_blobs", "fable_vessels", "fable_exposure", "fable_blobs_v2", "fable_vessels_v2", "fable_tissue", "fable_cortex_wm", "fable_layers"):
-    f = os.path.join(os.path.dirname(__file__), "..", "weights", "fable", nm + ".json")
-    if not os.path.exists(f):
-        continue
-    pr = Program.from_json(open(f).read())
-    vin, spn = (np.log(vol + 1).astype(np.float32), sp) if nm == "fable_exposure" else (L, sp)        # exposure takes raw log(I+1); the others the display image
-    if nm in ("fable_tissue", "fable_cortex_wm", "fable_layers"):
-        # coarse-scale programs abstain on a sub-mm phantom: use a real level-6 window of a stitched NN slab (tissue edge + background)
-        bk = os.environ.get("SLABBANK", "/orcd/scratch/bcs/002/satra/hwseg-tmp/fable/slabbank")
-        bv = np.load(bk + ".npz")["NN_86_L6_full"].astype(np.float32); zc = bv.shape[0] // 2
-        vin = display(bv[zc - 1: zc + 2, 95:159, 330:394]); spn = (164.0, 232.0, 164.0)
-    r = WiredTransformer(pr, torch.float32, fast=False).forward(torch.as_tensor(vin), spn)
-    out[nm] = dict(dims=list(vin.shape), spacing=list(spn), logI=vin.ravel().tolist(), out={k: t.numpy().ravel().tolist() for k, t in r.items()})
-json.dump(out, open(sys.argv[1], "w"), separators=(",", ":"))
-print({k: len(v["logI"]) for k, v in out.items()})
-
 from hwseg.phantom import make_cortex_phantom
 cv, lab, _ = make_cortex_phantom(shape=(8, 22, 16), spacing=(164.0, 232.0, 164.0), pia_y=3.0, cortex_vox=13.0, undulate=1.0, seed=3)
 Lg = display(np.log(cv + 1))
@@ -51,18 +32,23 @@ r = WiredTransformer(layers(), torch.float32, fast=False).forward(torch.as_tenso
 out["layers"] = dict(dims=list(Lg.shape), spacing=list(sp3), logI=Lg.ravel().tolist(),
                      out={k: t.numpy().ravel().tolist() for k, t in r.items()})
 
-# hand-written (Fable) weight files: same golden check in every engine
+# hand-written (Fable) weight files, the shipped copies in demo/models (generators in pilot/fable/): same golden check in every engine
 import os
 from hwseg.program import Program
 for nm in ("fable_blobs", "fable_vessels", "fable_exposure", "fable_blobs_v2", "fable_vessels_v2", "fable_tissue", "fable_cortex_wm", "fable_layers"):
-    f = os.path.join(os.path.dirname(__file__), "..", "weights", "fable", nm + ".json")
+    f = os.path.join(os.path.dirname(__file__), "..", "demo", "models", nm + ".json")
     if not os.path.exists(f):
         continue
     pr = Program.from_json(open(f).read())
     vin, spn = (np.log(vol + 1).astype(np.float32), sp) if nm == "fable_exposure" else (L, sp)        # exposure takes raw log(I+1); the others the display image
     if nm in ("fable_tissue", "fable_cortex_wm", "fable_layers"):
         # coarse-scale programs abstain on a sub-mm phantom: use a real level-6 window of a stitched NN slab (tissue edge + background)
-        bk = os.environ.get("SLABBANK", "/orcd/scratch/bcs/002/satra/hwseg-tmp/fable/slabbank")
+        # (SLABBANK is the slab bank written by scripts/make_slab_bank.py; default $HWSEG_WORK/fable/slabbank)
+        bk = os.environ.get("SLABBANK")
+        if not bk:
+            if not os.environ.get("HWSEG_WORK"):
+                sys.exit("set HWSEG_WORK to your scratch directory (the slab bank is $HWSEG_WORK/fable/slabbank) or SLABBANK to the bank")
+            bk = os.path.join(os.environ["HWSEG_WORK"], "fable", "slabbank")
         bv = np.load(bk + ".npz")["NN_86_L6_full"].astype(np.float32); zc = bv.shape[0] // 2
         vin = display(bv[zc - 1: zc + 2, 95:159, 330:394]); spn = (164.0, 232.0, 164.0)
     r = WiredTransformer(pr, torch.float32, fast=False).forward(torch.as_tensor(vin), spn)

@@ -1,19 +1,26 @@
 // Neurodesk reference model inside our Neuroglancer build: select it in the hook, run it on the view, and check that the served
 // segmentation volume has labels across the field of view; then drop the cached volume and check that it regenerates from the
 // parameters in its source URL (the shared-link path). Env: SITE (assembled Pages tree), ASSET, MODEL (nd_stardist), P (um per
-// screen px), DEPTH (planes), EP (wasm|webgpu), SHOT_DIR.
+// screen px), DEPTH (planes), EP (wasm|webgpu), SHOT_DIR, WEIGHTS_DIR (answer the weight downloads from local copies of the
+// same files, for networks where the weight host shows headless browsers a CAPTCHA; nd-seg.js still checks size and SHA-256).
 import { chromium } from 'playwright';
 import { ngState } from '../ng-state.js';
 import http from 'http'; import fs from 'fs'; import path from 'path';
+import { watchCsp } from './csp_watch.mjs';
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8395), ASSET = process.env.ASSET || '383772ae-d8b1-456e-b2fe-eca883a13a66', MODEL = process.env.MODEL || 'nd_stardist';
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?')[0].split('#')[0]); if (f.endsWith('/')) f += 'index.html';
   if (!fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end(); }
   r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f)); }).listen(PORT);
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU', '--disable-vulkan-surface', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--headless=new'] });
+const csp = watchCsp(browser);                                            // the site runs under its own policy (issue #71)
 const page = await browser.newPage({ viewport: { width: 1300, height: 800 } });
 page.on('pageerror', (e) => console.log('[pageerror]', e.message.slice(0, 200)));
 if (process.env.EP) await page.addInitScript((ep) => { globalThis.__hwNdEP = ep; }, process.env.EP);
+if (process.env.WEIGHTS_DIR) await page.context().route('https://huggingface.co/**', (route) => {
+  const f = path.join(process.env.WEIGHTS_DIR, path.basename(new URL(route.request().url()).pathname));
+  return fs.existsSync(f) ? route.fulfill({ body: fs.readFileSync(f), headers: { 'content-type': 'application/octet-stream', 'access-control-allow-origin': '*' } }) : route.continue();
+});
 const sp = [2.5632620818012344, 3.625, 2.5632620818012344];
 const state = ngState([ASSET], { sp, off: [180247, 26568, -237] }, { cx: 24818 * sp[2], cy: 1023 * sp[1], z: 1019, p: +(process.env.P || 1.0) });
 await page.goto(`http://localhost:${PORT}/ng/index.html#!${encodeURIComponent(JSON.stringify(state))}`);
@@ -47,6 +54,7 @@ t0 = Date.now(); await page.evaluate(() => window.__hwNg.regenSeg());
 await page.waitForFunction(() => { const l = (window.viewer.state.toJSON().layers || []).find((x) => x.type === 'segmentation'); return l && /virtual\/seg\/[A-Za-z0-9_-]+\.[a-z0-9]+/.test(JSON.stringify(l.source)); }, null, { timeout: 60000 });
 const g2 = await grid(); console.log('REGEN', JSON.stringify(g2), `(${((Date.now() - t0) / 1000).toFixed(0)} s)`);
 const occupied = (g) => (g && g.ids ? g.ids.filter((n) => n > 0).length : 0);
-const ok = /segmentation:/.test(st) && last && last.n > 0 && last.covers && occupied(g1) >= 12 && occupied(g2) >= 12;
+console.log(csp.ok() ? 'PASS no Content Security Policy violations' : `FAIL Content Security Policy violations ${csp.summary()}`);
+const ok = csp.ok() && /segmentation:/.test(st) && last && last.n > 0 && last.covers && occupied(g1) >= 12 && occupied(g2) >= 12;
 console.log(ok ? `PASS: ${MODEL} labelled ${occupied(g1)}/16 grid blocks across the FOV (${last.n} objects), regenerated ${occupied(g2)}/16` : 'FAIL');
 await browser.close(); srv.close(); process.exit(ok ? 0 : 1);

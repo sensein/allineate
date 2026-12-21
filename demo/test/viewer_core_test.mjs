@@ -12,6 +12,7 @@ import { chromium } from 'playwright';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
+import { watchCsp } from './csp_watch.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8441);
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css',
@@ -25,6 +26,7 @@ const srv = http.createServer((q, r) => {
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU',
   '--disable-vulkan-surface', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
   '--ignore-gpu-blocklist', '--headless=new'] });
+const csp = watchCsp(browser);                                            // the site runs under its own policy (issue #71)
 const ctx = await browser.newContext({ viewport: { width: 1400, height: 850 } });
 let fails = 0;
 const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
@@ -121,6 +123,22 @@ await sleep(500);
 const after = await viewOf(A);
 check('adding and removing layers leaves position, zoom, layout and dimensions as they were', after === before,
   after === before ? '' : `${before} -> ${after}`);
+
+// ---- a layer-list restore while Neuroglancer's URL-hash update is overdue (a busy main thread: here on purpose) keeps every
+// layer. The update then runs inside the restore, and an annotation layer not restored yet threw in toJSON, so Neuroglancer
+// deleted the layer being restored: the image layer (issue #95, scripts/neuroglancer/annotation-to-json.patch).
+const overdue = await A.frame.evaluate(() => {
+  const v = window.viewer, c = window.__hwNg.core, lm = v.layerManager, names = () => c.state().layers.map((l) => l.name), want = [...names(), 'hwseg overdue'];
+  let busy = true;
+  const off = lm.layersChanged.add(() => {                                    // once the new layer exists, before any layer is restored
+    if (busy && lm.managedLayers.some((m) => m.name === 'hwseg overdue')) { busy = false; const t = performance.now(); while (performance.now() - t < 450); }
+  });
+  v.state.changed.dispatch();                                                 // the URL-hash update is pending
+  c.addLayer({ type: 'annotation', name: 'hwseg overdue', source: { url: 'local://annotations' }, annotations: [] });
+  off(); const got = names(); c.removeLayer((l) => l.name === 'hwseg overdue');
+  return { lost: want.filter((n) => !got.includes(n)), busyWaited: !busy };
+});
+check('a layer-list restore while the URL-hash update is overdue keeps every layer', overdue.busyWaited && overdue.lost.length === 0, JSON.stringify(overdue));
 
 // ---- hover + layer add / remove while panning, in both tabs at once. The selection panel is unpinned (it then follows the mouse),
 // the condition under which Neuroglancer reads every layer's hover state synchronously while a layer list is restored.
@@ -266,6 +284,7 @@ const ctlErr = [...ctl, ...(await hoverErrors(C))];
 console.log(`INFO  control without the core: ${ctlErr.filter((e) => HOVER.test(e)).length} hover-state errors`
   + (ctlErr.length ? ' | ' + ctlErr[0].slice(0, 160) : ''));
 
+check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.close();
 console.log(`viewer core: ${fails ? fails + ' check(s) failed' : 'all checks passed'}`);
 process.exit(fails ? 1 : 0);

@@ -41,7 +41,7 @@ from typing import Any
 import numpy as np
 
 SCHEMA = "hwseg.labels"
-SCHEMA_VERSION = "1.0.0"
+SCHEMA_VERSION = "1.2.0"
 PROJECT_SCHEMA = "hwseg.project"
 PROJECT_SCHEMA_VERSION = "0.1.0"
 
@@ -424,6 +424,13 @@ class Annotation:
     type = point (``position_um``), polyline (``points_um``, optional ``radius_um``; vessel centrelines),
     polygon (``plane`` = {"axis": "z"|"y"|"x", "position_um": v}, ``vertices_um`` 2-D in the other two axes, in order),
     box (``min_um``, ``max_um``). ``label_set`` + ``instance`` optionally link it to a voxel instance.
+
+    Since 1.1.0 (vector shapes, issue #145): a polyline may be bound to a plane (``plane``, as a polygon's; every point lies on
+    it); ``label`` is a label record (``source``: list | ontology | text, ``text``, and ``list`` / ``class`` / ``term`` ...),
+    ``author`` and ``created`` say who drew the annotation and when. Since 1.2.0 (issue #148) a label's ``term`` is a CURIE,
+    its ``iri`` an absolute http(s) IRI, and an ontology label names its term, IRI and ``ontology`` (``version``: the
+    release). Keys this version does not know are kept in ``extra`` and written back, so a newer minor version's fields
+    survive a round trip.
     """
 
     id: str
@@ -434,14 +441,17 @@ class Annotation:
     label_set: str | None = None
     instance: int | None = None
     properties: dict = field(default_factory=dict)
+    label: dict | None = None
+    author: str | None = None
+    created: str | None = None
+    extra: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
-        d = {"id": self.id, "type": self.type, "class": CLASS_BY_ID[self.cls].name, "prov": self.prov,
-             "geometry": self.geometry}
-        if self.label_set is not None:
-            d["label_set"] = self.label_set
-        if self.instance is not None:
-            d["instance"] = self.instance
+        d = {**copy.deepcopy(self.extra), "id": self.id, "type": self.type, "class": CLASS_BY_ID[self.cls].name,
+             "prov": self.prov, "geometry": self.geometry}
+        for k in ("label_set", "instance", "label", "author", "created"):
+            if getattr(self, k) is not None:
+                d[k] = getattr(self, k)
         if self.properties:
             d["properties"] = self.properties
         return d
@@ -450,10 +460,16 @@ class Annotation:
     def from_dict(cls, d: dict) -> Annotation:
         return cls(id=d["id"], type=d["type"], cls=class_id(d["class"]), prov=int(d["prov"]),
                    geometry=copy.deepcopy(d["geometry"]), label_set=d.get("label_set"),
-                   instance=d.get("instance"), properties=copy.deepcopy(d.get("properties", {})))
+                   instance=d.get("instance"), properties=copy.deepcopy(d.get("properties", {})),
+                   label=copy.deepcopy(d.get("label")), author=d.get("author"), created=d.get("created"),
+                   extra={k: copy.deepcopy(v) for k, v in d.items() if k not in _ANNOTATION_KEYS})
 
 
 ANNOTATION_TYPES = ("point", "polyline", "polygon", "box")
+_ANNOTATION_KEYS = frozenset({"id", "type", "class", "prov", "geometry", "label_set", "instance", "properties", "label",
+                              "author", "created"})
+LABEL_SOURCES = ("list", "ontology", "text")
+SHAPE_KINDS = ("line", "polygon", "freehand")   # properties.kind of the viewer's traced shapes (issue #145)
 _KNOWN_KEYS = frozenset({"schema", "schema_version", "doc_id", "volume", "classes", "provenance", "label_sets",
                          "annotations", "version", "history", "extra"})
 
@@ -569,7 +585,8 @@ class LabelDocument:
 
     # -- annotations
     def add_annotation(self, type: str, cls, prov: int, geometry: dict, *, ann_id: str | None = None,
-                       label_set: str | None = None, instance: int | None = None, properties=None) -> str:
+                       label_set: str | None = None, instance: int | None = None, properties=None,
+                       label: dict | None = None, author: str | None = None, created: str | None = None) -> str:
         self._check_prov(prov)
         aid = ann_id or f"a{len(self.annotations) + 1:06d}"
         while ann_id is None and aid in self.annotations:
@@ -577,8 +594,8 @@ class LabelDocument:
         if aid in self.annotations:
             raise SchemaError(f"annotation id {aid} exists")
         a = Annotation(aid, type, class_id(cls), prov, copy.deepcopy(geometry), label_set, instance,
-                       dict(properties or {}))
-        errs = _validate_annotation(a.to_dict(), f"annotations[{aid}]")
+                       dict(properties or {}), copy.deepcopy(label), author, created)
+        errs = _validate_annotation(a.to_dict(), f"annotations[{aid}]", True, self.volume.voxel_size_um)
         if errs:
             raise SchemaError(errs)
         self.annotations[aid] = a
@@ -652,7 +669,12 @@ class LabelDocument:
                         for k, v in e["instances"].items()}
                 ls = LabelSet(name, e["task"], "instance", labels, None, inst)
             doc.label_sets[name] = ls
+        v = _parse_version(d["schema_version"]) or _parse_version(SCHEMA_VERSION)
         for a in d["annotations"]:
+            if v < (1, 1, 0):
+                a = _from_1_0(a, doc.volume.voxel_size_um)
+            if v < (1, 2, 0):
+                a = _from_1_1(a)
             doc.annotations[a["id"]] = Annotation.from_dict(a)
         doc.version = copy.deepcopy(d.get("version"))
         doc.history = copy.deepcopy(d.get("history", []))
@@ -694,7 +716,88 @@ def _is_num_list(x, n, positive=False) -> bool:
             and (not positive or all(v > 0 for v in x)))
 
 
-def _validate_annotation(a: Any, where: str) -> list[str]:
+def _plane_tol(axis: str, pos: float, voxel_size_um) -> float:
+    """How far a point may sit from its plane: a hundredth of a voxel along the axis (rounding to 4 decimals in the browser
+    stays well inside it), or, without a voxel size, 1e-3 relative to the coordinate."""
+    if voxel_size_um is not None and _is_num_list(list(voxel_size_um), 3, positive=True):
+        return 0.01 * float(voxel_size_um["zyx".index(axis)])
+    return 1e-3 * max(1.0, abs(pos))
+
+
+def _shape_errors(a: dict, where: str, voxel_size_um=None, rules=(1, 2, 0)) -> list[str]:
+    """The 1.1.0 rules (vector shapes, #145). label / author / created and a polyline's plane are checked on every
+    annotation; properties.kind / fill only on traced shapes (properties.tool == "trace"), since properties stay free-form
+    for every other tool. Documents older than 1.1.0 skip these checks (see validate). ``rules``: the schema version whose
+    label rules apply (1.2.0 checks a label's term, IRI and ontology, #148)."""
+    e = []
+    props = a.get("properties", {})
+    if isinstance(props, dict) and props.get("tool") == "trace":
+        t = a.get("type")
+        if "kind" in props:
+            want = {"line": "polyline", "polygon": "polygon", "freehand": "polygon"}.get(props["kind"])
+            if want is None:
+                e.append(f"{where}.properties.kind: one of {SHAPE_KINDS} required")
+            elif t != want:
+                e.append(f"{where}.properties.kind: a {props['kind']} is a {want} annotation")
+        if "fill" in props and not isinstance(props["fill"], bool):
+            e.append(f"{where}.properties.fill: true or false required")
+    e += _validate_label(a.get("label"), f"{where}.label", rules)
+    for k in ("author", "created"):
+        if k in a and not (isinstance(a[k], str) and a[k]):
+            e.append(f"{where}.{k}: non-empty string required")
+    g = a.get("geometry")
+    if a.get("type") == "polyline" and isinstance(g, dict) and "plane" in g:
+        pl, pts = g["plane"], g.get("points_um")
+        if not (isinstance(pl, dict) and pl.get("axis") in ("z", "y", "x")
+                and _is_num_list([pl.get("position_um")], 1)):
+            e.append(f"{where}.geometry.plane: {{axis: z|y|x, position_um: number}} required")
+        elif isinstance(pts, list) and all(_is_num_list(p, 3) for p in pts):
+            i, v = "zyx".index(pl["axis"]), pl["position_um"]
+            tol = _plane_tol(pl["axis"], v, voxel_size_um)
+            if any(abs(p[i] - v) > tol for p in pts):
+                e.append(f"{where}.geometry.points_um: every point must lie on the plane")
+    return e
+
+
+def _from_1_0(a: dict, voxel_size_um=None) -> dict:
+    """Read a 1.0 annotation so that writing it back as 1.1.0 stays valid: in 1.0 the keys label / author / created,
+    a polyline's geometry.plane and a traced shape's properties.kind / fill had no meaning, so any that break the 1.1.0
+    rules are moved, unchanged, to ``extra["legacy_1_0"]`` instead of being dropped."""
+    if not isinstance(a, dict) or not _shape_errors(a, "a", voxel_size_um, (1, 1, 0)):
+        return a
+    a = copy.deepcopy(a)
+    keep = {}
+    for k in ("label", "author", "created"):
+        if k in a and _shape_errors({k: a[k]}, "a", rules=(1, 1, 0)):
+            keep[k] = a.pop(k)
+    props = a.get("properties")
+    if isinstance(props, dict) and props.get("tool") == "trace":
+        for k in ("kind", "fill"):
+            if k in props and _shape_errors({"type": a.get("type"), "properties": {"tool": "trace", k: props[k]}}, "a",
+                                            rules=(1, 1, 0)):
+                keep.setdefault("properties", {})[k] = props.pop(k)
+    g = a.get("geometry")
+    if isinstance(g, dict) and "plane" in g and _shape_errors(a, "a", voxel_size_um, (1, 1, 0)):
+        keep.setdefault("geometry", {})["plane"] = g.pop("plane")
+    if keep:
+        a["legacy_1_0"] = {**a.get("legacy_1_0", {}), **keep} if isinstance(a.get("legacy_1_0"), dict) else keep
+    return a
+
+
+def _from_1_1(a: dict) -> dict:
+    """Read a 1.1 annotation so that writing it back as 1.2.0 stays valid: 1.2.0 checks a label's term (a CURIE), IRI
+    (absolute http(s)) and, for an ontology label, that it names its IRI and ontology (#148). A 1.1 label that breaks these
+    rules is moved, unchanged, to ``extra["legacy_1_1"]["label"]`` (the annotation then has no label; readers derive one
+    from its class) instead of being dropped."""
+    if not isinstance(a, dict) or "label" not in a or not _validate_label(a["label"], "label", (1, 2, 0)):
+        return a
+    a = copy.deepcopy(a)
+    old = a.get("legacy_1_1")
+    a["legacy_1_1"] = {**(old if isinstance(old, dict) else {}), "label": a.pop("label")}
+    return a
+
+
+def _validate_annotation(a: Any, where: str, strict: bool = True, voxel_size_um=None, rules=(1, 2, 0)) -> list[str]:
     e = []
     if not isinstance(a, dict):
         return [f"{where}: must be an object"]
@@ -710,8 +813,11 @@ def _validate_annotation(a: Any, where: str) -> list[str]:
     props = a.get("properties", {})
     if not isinstance(props, dict):
         e.append(f"{where}.properties: object required")
-    elif "mode" in props and props["mode"] not in ("add", "subtract"):
-        e.append(f"{where}.properties.mode: 'add' or 'subtract' required")
+    else:
+        if "mode" in props and props["mode"] not in ("add", "subtract"):
+            e.append(f"{where}.properties.mode: 'add' or 'subtract' required")
+    if strict:
+        e += _shape_errors(a, where, voxel_size_um, rules)
     g = a.get("geometry")
     if not isinstance(g, dict):
         return e + [f"{where}.geometry: object required"]
@@ -766,6 +872,61 @@ def _validate_array(d: Any, where: str, dtype: str, shape: list) -> list[str]:
     return e
 
 
+CURIE_RE = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,63}:[A-Za-z0-9_.~-]{1,192}")  # use fullmatch: "$" would accept a trailing newline
+IRI_RE = re.compile(r"https?://[^\s\"'<>]{1,2040}")
+
+
+def _validate_label(lab: Any, where: str, rules=(1, 2, 0)) -> list[str]:
+    """A label record (1.1.0): {source: list|ontology|text, text, list?, class?, term?, iri?, ontology?, version?}.
+    Since 1.2.0 (#148): ``term`` is a CURIE and ``iri`` an absolute http(s) IRI; an ontology label carries ``term``,
+    ``iri`` and ``ontology``; text, list, term, ontology and version are at most 256 characters, iri at most 2048.
+    ``rules``: the schema version whose rules apply (a 1.1 document is checked as 1.1 was)."""
+    if lab is None:
+        return []
+    if not isinstance(lab, dict):
+        return [f"{where}: object required"]
+    e = []
+    if lab.get("source") not in LABEL_SOURCES:
+        e.append(f"{where}.source: one of {LABEL_SOURCES} required")
+    if not isinstance(lab.get("text"), str) or not lab.get("text"):
+        e.append(f"{where}.text: non-empty string required")
+    for k in ("list", "term", "iri", "ontology", "version"):
+        if k in lab and not isinstance(lab[k], str):
+            e.append(f"{where}.{k}: string required")
+    if lab.get("source") == "list" and not lab.get("list"):
+        e.append(f"{where}.list: the list id is required for a list label")
+    if lab.get("source") == "ontology" and not lab.get("term"):
+        e.append(f"{where}.term: a CURIE is required for an ontology label")
+    if "class" in lab and not (isinstance(lab["class"], int) and not isinstance(lab["class"], bool)
+                               and lab["class"] in CLASS_BY_ID and lab["class"] != UNLABELED):
+        e.append(f"{where}.class: a class id required")
+    if tuple(rules) >= (1, 2, 0):
+        for k in ("text", "list", "term", "ontology", "version", "iri"):
+            if isinstance(lab.get(k), str) and len(lab[k]) > (2048 if k == "iri" else 256):
+                e.append(f"{where}.{k}: at most {2048 if k == 'iri' else 256} characters")
+        if isinstance(lab.get("term"), str) and not CURIE_RE.fullmatch(lab["term"]):
+            e.append(f"{where}.term: a CURIE (PREFIX:LOCAL) required")
+        if isinstance(lab.get("iri"), str) and not IRI_RE.fullmatch(lab["iri"]):
+            e.append(f"{where}.iri: an absolute http(s) IRI required")
+        if lab.get("source") == "ontology":
+            for k in ("iri", "ontology"):
+                if not lab.get(k):
+                    e.append(f"{where}.{k}: required for an ontology label")
+    return e
+
+
+def label_key(lab: dict | None) -> str | None:
+    """The key that identifies a label across documents (#148; merges, #25 / #63, key on it): ``term:<CURIE>`` when the
+    label has a term, else ``list:<list>:<text>`` for a list label and ``text:<text, lower case>`` for free text."""
+    if not isinstance(lab, dict) or not isinstance(lab.get("text"), str):
+        return None
+    if lab.get("term"):
+        return "term:" + lab["term"]
+    if lab.get("source") == "list":
+        return f"list:{lab.get('list', '')}:{lab['text']}"
+    return "text:" + lab["text"].lower()
+
+
 def validate(d: Any) -> list[str]:
     """Structural validation of a label document dict (the JSON form). Returns a list of errors (empty = valid).
 
@@ -781,9 +942,12 @@ def validate(d: Any) -> list[str]:
         e.append("schema_version: MAJOR.MINOR.PATCH required")
     elif v[0] != _parse_version(SCHEMA_VERSION)[0]:
         e.append(f"schema_version: major version {v[0]} not supported (this library reads {SCHEMA_VERSION})")
+    strict = v is None or v >= (1, 1, 0)  # the 1.1.0 annotation rules; a 1.0 document is read as it was written
+    rules = v if v is not None and v < _parse_version(SCHEMA_VERSION) else _parse_version(SCHEMA_VERSION)
     if not isinstance(d.get("doc_id"), str) or not d.get("doc_id"):
         e.append("doc_id: non-empty string required")
     vol = d.get("volume")
+    vox = vol.get("voxel_size_um") if isinstance(vol, dict) else None
     shape = None
     if not isinstance(vol, dict):
         e.append("volume: object required")
@@ -865,7 +1029,7 @@ def validate(d: Any) -> list[str]:
     else:
         ids = set()
         for i, a in enumerate(anns):
-            e += _validate_annotation(a, f"annotations[{i}]")
+            e += _validate_annotation(a, f"annotations[{i}]", strict, vox, rules)
             if isinstance(a, dict):
                 if a.get("id") in ids:
                     e.append(f"annotations[{i}].id: duplicate {a.get('id')!r}")

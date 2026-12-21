@@ -1,15 +1,26 @@
-// Freehand region tracing in the Neuroglancer page (issue #21, first slice). Pilot glue between the viewer and the pure logic in
+// Tracing in the Neuroglancer page (issue #21; vector shapes, issue #145). Pilot glue between the viewer and the pure logic in
 // trace.js (generated from packages/annotate/src/trace.ts). It reads the view and changes layers through the viewer core
 // (core.js, issue #3), never through Neuroglancer's internals:
-//   capture  - in Trace mode a left-button drag on a 2-D cross-section panel records the pointer path in global coordinates
-//              (through the panel's own inverse view matrix: any of the xy / xz / yz panels, any zoom); Esc cancels, release closes
-//              the outline. Outlines drawn with Neuroglancer's own polyline tool in the "trace outlines" layer are filled on request.
+//   shapes   - every annotation is a vector shape bound to one plane (axis, plane index, label level): an open line, a closed
+//              polygon or a freehand closed region. The vertices are the source of truth; the fill of a closed shape is derived.
+//   capture  - in Trace mode, on a 2-D cross-section panel (pointer through the panel's own inverse view matrix: any of the
+//              xy / xz / yz panels, any zoom). Tool "freehand": drag, release closes. Tool "line": drag for a freehand line, or
+//              click to place vertices. Tool "polygon": click to place vertices. Placing by clicks: double-click or Enter
+//              finishes (a click on the first vertex closes a polygon too), Backspace removes the last vertex, Esc cancels.
+//              Outlines drawn with Neuroglancer's own polyline tool in the "trace outlines" layer are filled on request.
+//   edit     - tool "edit" (issue #147): click a shape on its own plane to select it; drag a vertex; press on an edge to insert a
+//              vertex (and drag it); double-click a vertex, or Delete, to delete it (Delete with no vertex chosen deletes the
+//              shape); drag inside a closed shape (or Shift-drag on any part) to move the whole shape; Esc deselects. Simplify
+//              and open / close act on the selection (api.edit). Each edit is one undo step, the fill is derived again, and the
+//              shape keeps its plane.
 //   fill     - Python in Pyodide (ng.trace.fill in demo/py/ng_prelude.py, numpy only; redefine it in the Python panel to change it)
-//              rasterizes the closed outline on the plane, on the voxel grid of the label level.
+//              rasterizes a closed shape with fill on, on its plane, on the voxel grid of the label level. Lines never fill.
 //   output   - a painted segmentation layer per task ("trace: <task>"), served from memory by the service worker like the model
 //              layers, accumulating strokes across planes, with undo / redo; the outlines as a polyline annotation layer; export and
 //              re-import as label-schema JSON (docs/labels/SCHEMA.md; provenance source=human, tool=allineate.trace).
-import { TraceStore, strokeEdit, changedVoxels, viewportToDisplay, displayToGlobal, planeAxis, pathToPlane, constantAxis, fromLevelCoord, inPlaneAxes, AXIS_INDEX, outlineSkipReason, taskBounds } from './trace.js';
+import { TraceStore, renderBox, shapeEdit, changedVoxels, viewportToDisplay, displayToGlobal, planeAxis, pathToPlane, constantAxis, planeSlab, inPlaneAxes, AXIS_INDEX, outlineSkipReason, taskBounds,
+  isClosedKind, minVertices, listLabel, shapeId, roundVertices, simplifyOpen, draftKey, shapeMeta, shapeFromMeta, axisIndices, outlinePoints,
+  inSlab, displayToViewport, shapeGlobal, globalToPlane, nearestVertex, nearestEdge, pointInPolygon, polygonArea, applyShapeOp, sanitizeLabel, shapeColor, shapeCentre } from './trace.js';
 
 // semantic tasks of the label schema and the classes each one allows (hwseg.labels TASKS); instance tasks are not traced here
 export const TRACE_TASKS = { tissue: [4, 1, 254, 255], regions: [5, 6, 1, 254, 255], layers: [7, 8, 9, 10, 11, 12, 6, 1, 254, 255] };
@@ -19,15 +30,52 @@ const OUTLINES = 'trace outlines';
 const MAX_BOX = 16e6;                                                            // voxels in one stroke's bounding box
 const MAX_VERTICES = 10000;                                                      // vertices in one outline
 const LINK_MAX_OUTLINES = 500, LINK_MAX_VOXELS = 64e6;                           // a shared link's rebuild: outlines, and their bounding boxes in total
-const LINE_SHADER = 'void main() { setColor(defaultColor()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0); }';
+// A shape's outline is shown only on its own plane (issues #146, #145). Neuroglancer draws an annotation on every cross-section
+// within its depth range (crossSectionDepth, by default 10 screen pixels deep: tens of planes at the zoom a shape is drawn at), so
+// each outline carries its axis (index among the outline layer's own dimensions, found by name: axisIndices), the centre of its
+// label voxel along that axis and the voxel's half-thickness (planeSlab), and the shader keeps it only
+//   - on a panel that looks along that axis, while the view's position is inside [plane - half, plane + half), as the label voxel
+//     itself (inSlab): the planes where its fill shows;
+//   - in the 3-D view.
+// It is hidden on every other panel: the two orthogonal ones (which would show it edge-on, as a line) and oblique ones (the rule
+// for oblique panels: hide). The layer's dimensions keep their order when the global dimension order changes (its source maps
+// them by name), and the layer is rebuilt in its own order (outlineDims), so the axis index stays right. uModelClipBounds (the
+// view's position in the layer's coordinates), uModelViewProjection and uSubspaceMatrix are the annotation shaders' own uniforms
+// in the pinned Neuroglancer (src/annotation/type_handler.ts); demo/test/trace_plane_test.mjs and shapes_test.mjs check the result.
+// Annotations without these properties (drawn with Neuroglancer's own tools) keep the default trace_half 0 and Neuroglancer's
+// depth range.
+// The regions list (issue #149) adds each outline's color (trace_color) and whether it is hidden in this view (trace_hidden).
+const OUTLINE_COLOR = '#ffe14d';
+const OUTLINE_PROPS = [{ id: 'trace_axis', type: 'float32', default: -1 }, { id: 'trace_plane', type: 'float32', default: 0 }, { id: 'trace_half', type: 'float32', default: 0 },
+  { id: 'trace_color', type: 'rgb', default: OUTLINE_COLOR }, { id: 'trace_hidden', type: 'float32', default: 0 }];
+const PROP_DEFAULTS = OUTLINE_PROPS.map((p) => p.default);
+const LINE_SHADER = `void main() {
+  if (prop_trace_hidden() > 0.5) discard;
+  setColor(prop_trace_color()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0);
+  int a = int(prop_trace_axis());
+  if (!PROJECTION_VIEW && a >= 0 && prop_trace_half() > 0.0) {
+    vec3 n = vec3(uModelViewProjection[0][2], uModelViewProjection[1][2], uModelViewProjection[2][2]);
+    float na = dot(n, uSubspaceMatrix[a]);
+    if (na * na < 0.98 * dot(n, n)) discard;
+    float d = uModelClipBounds[a] - prop_trace_plane();
+    if (d < -prop_trace_half() || d >= prop_trace_half()) discard;
+  }
+}`;
 
 export function installTrace({ core, say, openSource, imageSource, segUrl, segSource, pyCall, here, segAlpha }) {
   const setLayerList = (mutate) => core.setLayers(mutate);                       // only the layer list: view, layout, display dimensions stay
   let store = new TraceStore();
-  const opt = { on: false, task: 'regions', cls: 5, mode: 'add', simplify: 0.5, smooth: 0, annotator: 'anonymous' };   // simplify: in label voxels
+  const opt = { on: false, tool: 'freehand', task: 'regions', cls: 5, mode: 'add', fill: true, simplify: 0.5, smooth: 0, annotator: 'anonymous', label: null };   // simplify: in label voxels
+  // label: what new shapes are labelled as (#148): an ontology term or free text picked in the shell (sanitized; its class is
+  // the class selected); null: the selected class's item of the label set's list
   let doc = Math.random().toString(36).slice(2, 10), grid = null, drawing = null, rebuilding = null, last = null, lastTry = null, rebuildLog = [], status = 'trace: off', linkNote = '';
   const nonce = Math.random().toString(36).slice(2, 6);                          // layer URL revisions differ between page sessions (a link's rev is not ours)
   const bases = new Map(); let nextBase = 1;                                     // loaded label documents (their text), by id; re-export starts from them
+  const pinned = new Set();                                                      // outline annotations of a link that are shown but not rebuilt (loaded from a file)
+  const hidden = new Set(); let hideRev = 0;                                     // shapes hidden in this view (regions list, #149): outline and fill; never in exports or links
+  const className = (c) => CLASS_NAMES[c] || String(c);
+  const isClass = (c) => c in CLASS_NAMES;
+  const labelFor = (spec) => (opt.label && opt.label.source !== 'list' ? { ...opt.label, class: spec.cls } : listLabel(spec.task, spec.cls, className(spec.cls)));
   const note = (t) => { status = t; say(t); };
 
   // ---- the label grid: one pyramid level of the image volume, fixed by the first stroke (or a loaded document)
@@ -48,7 +96,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   }
 
   // ---- Python
-  const fill = (vertices, shape, spacing, simplifyUm, smooth) => pyCall((py) => {
+  const pyFill = (vertices, shape, spacing, simplifyUm, smooth) => pyCall((py) => {
     const fn = py.pyimport('ng').trace.fill_js, t = fn(JSON.stringify({ vertices, shape, spacing, simplify_um: simplifyUm, smooth }));
     try { const meta = JSON.parse(t.get(0)), m = t.get(1), b = m.getBuffer('u8'); const mask = b.data.slice(); b.release(); m.destroy(); return { ...meta, mask }; }
     finally { t.destroy(); fn.destroy(); }
@@ -63,57 +111,86 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
 
   // ---- layers: painted volume per task + outlines
   const keysOf = () => { const d = core.state().dimensions || {}; return { d, keys: Object.keys(d) }; };
-  function outlineAnnotation(e) {
-    const s = e.stroke, [pa, pb] = inPlaneAxes(s.axis), { keys } = keysOf(), pos = core.position(), g = grid;
-    const at = (ax, v) => fromLevelCoord(v, g.off[AXIS_INDEX[ax]], g.f);
-    const pts = [...s.vertices, s.vertices[0]].map(([a, b]) => keys.map((k, q) => (k === s.axis ? at(s.axis, s.index) : k === pa ? at(pa, a) : k === pb ? at(pb, b) : pos[q] || 0)));
-    const m = { trace: 1, doc, level: g.level, task: e.task, cls: s.cls, mode: s.mode, ...(e.loaded ? { loaded: 1 } : {}), ...(s.params && s.params.custom_fill ? { custom_fill: 1 } : {}) };
-    return { type: 'polyline', id: 'trace-' + e.id, points: pts, description: JSON.stringify(m) };
+  const outlineLayer = () => (core.state().layers || []).find((l) => l.name === OUTLINES);
+  // the outline layer's own dimensions (names, in order, with their scales): kept from the existing layer, so its points and the
+  // shader's axis index follow each axis by name whatever the global dimension order is now; a new layer takes the global order
+  function outlineDims(layer = outlineLayer()) {
+    const od = layer && layer.source && typeof layer.source === 'object' && layer.source.transform && layer.source.transform.outputDimensions;
+    if (od && axisIndices(Object.keys(od))) return od;
+    const { d, keys } = keysOf(); return Object.fromEntries(keys.map((k) => [k, d[k]]));
+  }
+  function outlineAnnotation(e, names) {
+    const s = e.shape, g = grid, gn = core.dimensionNames(), pos = core.position();
+    const pts = outlinePoints(s, names, g.off, g.f, (k) => pos[gn.indexOf(k)] || 0);
+    const slab = planeSlab(s.index, g.off[AXIS_INDEX[s.axis]], g.f);
+    const m = { trace: 1, doc, level: g.level, task: e.task, ...shapeMeta(s), ...(e.loaded ? { loaded: 1 } : {}), ...(s.params && s.params.custom_fill ? { custom_fill: 1 } : {}) };
+    return { type: 'polyline', id: 'trace-' + s.id, points: pts, description: JSON.stringify(m), props: [names.indexOf(s.axis), slab.plane, slab.half, s.color || OUTLINE_COLOR, hidden.has(s.id) ? 1 : 0] };
   }
   const hasLoaded = () => store.edits.some((e) => e.loaded);
+  const drawable = (e) => e.shape && e.shape.vertices.length >= minVertices(e.shape.kind);
   function refreshLayers(drop = new Set(), { segOnly = false } = {}) {
-    const tasks = new Set([...store.edits.filter((e) => e.data.length || e.stroke).map((e) => e.task), ...Object.keys(TRACE_TASKS).filter((t) => (core.state().layers || []).some((l) => l.name === 'trace: ' + t))]);
+    const tasks = new Set([...store.edits.filter((e) => e.data.length || e.shape).map((e) => e.task), ...Object.keys(TRACE_TASKS).filter((t) => (core.state().layers || []).some((l) => l.name === 'trace: ' + t))]);
     setLayerList((cur) => {
-      const old = cur.find((l) => l.name === OUTLINES), keep = ((old && old.annotations) || []).filter((a) => !/^trace-/.test(a.id || '') && !drop.has(a.id));
+      // annotations kept from the layer (drawn with Neuroglancer's own tools, or pinned from a link) get the properties an older
+      // layer did not have, with their defaults: Neuroglancer refuses an annotation whose props do not match the layer's
+      const old = cur.find((l) => l.name === OUTLINES), keep = ((old && old.annotations) || []).filter((a) => (!/^trace-/.test(a.id || '') || pinned.has(a.id)) && !drop.has(a.id))
+        .map((a) => (Array.isArray(a.props) && a.props.length < PROP_DEFAULTS.length ? { ...a, props: [...a.props, ...PROP_DEFAULTS.slice(a.props.length)] } : a));
       const out = cur.filter((l) => (segOnly || l.name !== OUTLINES) && !/^trace: /.test(l.name)), loaded = hasLoaded();
       if (grid) for (const t of tasks) {
         const P = { kind: 'trace', task: t, doc, level: grid.level, src: grid.src, ...(loaded ? { loaded: 1 } : {}) };
-        out.push({ type: 'segmentation', name: 'trace: ' + t, source: segSource(segUrl(P, nonce + store.rev), grid.off, grid.level, grid.z), selectedAlpha: segAlpha(), notSelectedAlpha: 0, tab: 'rendering',
+        out.push({ type: 'segmentation', name: 'trace: ' + t, source: segSource(segUrl(P, nonce + store.rev + (hideRev ? '.' + hideRev : '')), grid.off, grid.level, grid.z), selectedAlpha: segAlpha(), notSelectedAlpha: 0, tab: 'rendering',
           segmentColors: Object.fromEntries(TRACE_TASKS[t].map((c) => [c, COLORS[c]])) });
       }
       if (segOnly) return out;
-      const { d, keys } = keysOf(), ann = [...keep, ...(grid ? store.edits.filter((e) => e.stroke && e.stroke.vertices.length >= 3).map(outlineAnnotation) : [])];
-      if (opt.on || ann.length || old) out.push({ type: 'annotation', name: OUTLINES, annotationColor: '#ffe14d', shader: LINE_SHADER,
-        source: { url: 'local://annotations', transform: { outputDimensions: Object.fromEntries(keys.map((k) => [k, d[k]])) } }, annotations: ann });
+      const od = outlineDims(old), names = Object.keys(od), ann = [...keep, ...(grid ? store.edits.filter(drawable).map((e) => outlineAnnotation(e, names)) : [])];
+      if (opt.on || ann.length || old) out.push({ type: 'annotation', name: OUTLINES, annotationColor: '#ffe14d', shader: LINE_SHADER, annotationProperties: OUTLINE_PROPS,
+        source: { url: 'local://annotations', transform: { outputDimensions: od } }, annotations: ann });
       return out;
     });
   }
 
-  // ---- one outline (global points on a plane) -> filled stroke
+  // ---- one shape (points on a plane, in the order of `idx`: global by default) -> a vector shape, filled when closed with fill on
   let failWhy = '';
   const fail = (msg) => { failWhy = msg.replace(/^trace: /, ''); note(msg); return null; };
-  async function addOutline(points, axis, spec, { simplify = opt.simplify, smooth = opt.smooth, refresh = true, budget = null, quiet = false } = {}) {
+  async function addShape(points, axis, spec, { kind = 'freehand', fill = opt.fill, simplify = opt.simplify, smooth = opt.smooth, idx = null, meta = {}, refresh = true, budget = null, quiet = false } = {}) {
     failWhy = '';
-    const g = await ensureGrid(), { index, vertices } = pathToPlane(points, axis, dimIdx(), g.off, g.f), ai = AXIS_INDEX[axis], [pa, pb] = inPlaneAxes(axis);
-    if (vertices.length < 3) return fail('trace: outline too short');
-    if (vertices.length > MAX_VERTICES) return fail(`trace: outline has ${vertices.length} points (limit ${MAX_VERTICES}); draw it in parts`);
-    if (index < 0 || index >= g.shape[ai]) return fail('trace: the plane is outside the volume');
+    const g = await ensureGrid(), { index, vertices } = pathToPlane(points, axis, idx || dimIdx(), g.off, g.f), ai = AXIS_INDEX[axis], [pa, pb] = inPlaneAxes(axis);
+    const closed = isClosedKind(kind), filled = closed && !!fill, what = kind === 'line' ? 'line' : kind === 'polygon' ? 'polygon' : 'outline';
+    if (vertices.length < minVertices(kind)) return fail(`trace: ${what} too short`);
+    if (vertices.length > MAX_VERTICES) return fail(`trace: ${what} has ${vertices.length} points (limit ${MAX_VERTICES}); draw it in parts`);
+    if (index < 0 || index >= g.shape[ai]) { lastTry = { axis, index, kind, idx: idx || dimIdx(), names: names(), p0: points[0], display: core.displayDimensionIndices() }; return fail('trace: the plane is outside the volume'); }
     let lo = [Infinity, Infinity], hi = [-Infinity, -Infinity]; for (const v of vertices) { lo = [Math.min(lo[0], v[0]), Math.min(lo[1], v[1])]; hi = [Math.max(hi[0], v[0]), Math.max(hi[1], v[1])]; }
-    const boxVox = (hi[0] - lo[0] + 2) * (hi[1] - lo[1] + 2);
-    lastTry = { axis, index, lo: lo.map((v) => +v.toFixed(1)), hi: hi.map((v) => +v.toFixed(1)), shape: [g.shape[AXIS_INDEX[pa]], g.shape[AXIS_INDEX[pb]]], level: g.level, off: g.off };
-    if (budget && boxVox > budget.left) { budget.hit = true; failWhy = 'voxel budget'; return null; }
-    if (budget) budget.left -= boxVox;
-    if (boxVox > MAX_BOX) return fail(`trace: this outline spans more than ${MAX_BOX / 1e6}M voxels at label level ${g.level}; zoom in, or clear and start at a coarser zoom`);
-    const shape = [g.shape[AXIS_INDEX[pa]], g.shape[AXIS_INDEX[pb]]], spacing = [g.vs[AXIS_INDEX[pa]], g.vs[AXIS_INDEX[pb]]], simplifyUm = simplify * Math.min(...spacing);
-    const r = await fill(vertices, shape, spacing, simplifyUm, smooth);
-    let n = 0; for (const v of r.mask) n += v ? 1 : 0;
-    if (!n) return fail('trace: the outline encloses no voxel centre');
-    const e = strokeEdit(store.newId(), spec.task, spec.mode, spec.cls, axis, index, r.a0, r.b0, r.h, r.w, r.mask, r.vertices, { simplify_um: +simplifyUm.toFixed(4), smooth, ...(r.custom_fill ? { custom_fill: true } : {}) });
-    const changed = changedVoxels(store.edits, e);                               // voxels whose label the stroke changes; n: voxels inside the outline
-    store.add(e); last = { id: e.id, task: e.task, cls: spec.cls, mode: spec.mode, axis, index, a0: r.a0, b0: r.b0, h: r.h, w: r.w, voxels: changed, inside: n, vertices: r.vertices, level: g.level };
+    const shape2 = [g.shape[AXIS_INDEX[pa]], g.shape[AXIS_INDEX[pb]]], spacing = [g.vs[AXIS_INDEX[pa]], g.vs[AXIS_INDEX[pb]]];
+    lastTry = { axis, index, kind, lo: lo.map((v) => +v.toFixed(1)), hi: hi.map((v) => +v.toFixed(1)), shape: shape2, level: g.level, off: g.off };
+    const base = { id: meta.id || shapeId(), kind, closed, fill: filled, mode: filled ? spec.mode : 'add', cls: spec.cls, label: meta.label || labelFor(spec),
+      axis, index, level: g.level, author: meta.author || opt.annotator || 'anonymous', created: meta.created || new Date().toISOString(), ...(shapeColor(meta.color) ? { color: shapeColor(meta.color) } : {}) };
+    if (store.shapes.some((q) => q.id === base.id)) return fail(`trace: a shape with id ${base.id} is already in the view`);
+    let e, n = 0, changed = 0, r = null;
+    if (filled) {
+      const boxVox = (hi[0] - lo[0] + 2) * (hi[1] - lo[1] + 2);
+      if (budget && boxVox > budget.left) { budget.hit = true; failWhy = 'voxel budget'; return null; }
+      if (budget) budget.left -= boxVox;
+      if (boxVox > MAX_BOX) return fail(`trace: this outline spans more than ${MAX_BOX / 1e6}M voxels at label level ${g.level}; zoom in, or clear and start at a coarser zoom`);
+      const sim = kind === 'polygon' ? 0 : simplify, smo = kind === 'polygon' ? 0 : smooth, simplifyUm = sim * Math.min(...spacing);   // placed vertices are kept as placed
+      r = await pyFill(vertices, shape2, spacing, simplifyUm, smo);
+      for (const v of r.mask) n += v ? 1 : 0;
+      if (!n) return fail('trace: the outline encloses no voxel centre');
+      e = shapeEdit(store.newId(), spec.task, { ...base, vertices: r.vertices, params: meta.params || { simplify_um: +simplifyUm.toFixed(4), smooth: smo, ...(r.custom_fill ? { custom_fill: true } : {}) } }, r);
+      changed = changedVoxels(store.edits, e);                                   // voxels whose label the shape changes; n: voxels inside the outline
+    } else {
+      // no fill: the vertices on the same 0.1-voxel grid as a filled outline's; a freehand line is simplified as a freehand outline is
+      const vs = roundVertices(kind === 'line' && simplify > 0 ? simplifyOpen(vertices, simplify) : vertices);
+      if (vs.length < minVertices(kind)) return fail(`trace: ${what} too short`);
+      const params = meta.params || (kind === 'line' && simplify > 0 ? { simplify_vox: simplify } : null);
+      e = shapeEdit(store.newId(), spec.task, { ...base, vertices: vs, ...(params ? { params } : {}) }, null);
+    }
+    store.add(e); const s = e.shape;
+    last = { id: e.id, sid: s.id, kind, closed, fill: filled, task: e.task, cls: spec.cls, mode: s.mode, axis, index, voxels: changed, inside: n, vertices: s.vertices, level: g.level,
+      ...(r ? { a0: r.a0, b0: r.b0, h: r.h, w: r.w } : {}) };
     if (refresh) refreshLayers();
-    if (!quiet) note(`trace: ${spec.mode === 'add' ? 'filled' : 'erased'} ${changed} voxels of ${CLASS_NAMES[spec.cls] || spec.cls} on ${axis} plane ${index} `
-      + `(${changed === n ? '' : `${n} inside the outline; `}level ${g.level}, ${store.edits.length} edits)`);
+    if (!quiet) note(filled ? `trace: ${spec.mode === 'add' ? 'filled' : 'erased'} ${changed} voxels of ${className(spec.cls)} on ${axis} plane ${index} `
+      + `(${changed === n ? '' : `${n} inside the outline; `}level ${g.level}, ${store.edits.length} edits)`
+      : `trace: ${kind} of ${s.vertices.length} vertices (${className(spec.cls)}, no fill) on ${axis} plane ${index} (level ${g.level}, ${store.edits.length} edits)`);
     return e;
   }
 
@@ -125,40 +202,249 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     const dx = (cx - (r.left + el.clientLeft + el.clientWidth / 2)) * sx, dy = (cy - (r.top + el.clientTop + el.clientHeight / 2)) * sy;
     return displayToGlobal(viewportToDisplay(pp.invViewMatrix, dx, dy), core.position(), core.displayDimensionIndices());
   }
-  function overlay(panel) {
+  const DRAG_PX = 4, CLOSE_PX = 6, DUP_PX = 2;                                   // a press that moves less is a click; a click this close to a polygon's first vertex closes it; one this close to the last vertex adds none
+  function overlay(panel, kind) {
     const r = panel.element.getBoundingClientRect(), NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), line = document.createElementNS(NS, 'polyline');
     svg.style.cssText = `position:fixed;left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px;pointer-events:none;z-index:10000`;
-    line.setAttribute('fill', opt.mode === 'add' ? 'rgba(255,225,77,.15)' : 'rgba(255,60,60,.15)'); line.setAttribute('stroke', opt.mode === 'add' ? '#ffe14d' : '#ff3c3c'); line.setAttribute('stroke-width', '1.5');
+    const sub = opt.mode === 'subtract' && opt.fill && isClosedKind(kind);
+    line.setAttribute('fill', !isClosedKind(kind) ? 'none' : sub ? 'rgba(255,60,60,.15)' : 'rgba(255,225,77,.15)'); line.setAttribute('stroke', sub ? '#ff3c3c' : '#ffe14d'); line.setAttribute('stroke-width', '1.5');
     svg.append(line); document.body.append(svg); return { svg, line, r };
   }
+  const local = (ev) => `${(ev.clientX - drawing.ov.r.left).toFixed(1)},${(ev.clientY - drawing.ov.r.top).toFixed(1)}`;
+  const render = () => drawing.ov.line.setAttribute('points', [...drawing.scr, ...(drawing.clicks && drawing.hover ? [drawing.hover] : [])].join(' '));
   function addPoint(ev) {
-    drawing.pts.push(pointerGlobal(drawing.panel, ev.clientX, ev.clientY)); drawing.scr.push(`${(ev.clientX - drawing.ov.r.left).toFixed(1)},${(ev.clientY - drawing.ov.r.top).toFixed(1)}`);
-    drawing.ov.line.setAttribute('points', drawing.scr.join(' '));
+    const xy = local(ev), last = drawing.scr[drawing.scr.length - 1];
+    if (drawing.clicks && last) { const [lx, ly] = last.split(',').map(Number), [x, y] = xy.split(',').map(Number); if (Math.hypot(x - lx, y - ly) <= DUP_PX) return; }   // the second press of a double-click
+    drawing.pts.push(pointerGlobal(drawing.panel, ev.clientX, ev.clientY)); drawing.scr.push(xy);
+    drawing.moved = Math.max(drawing.moved, Math.hypot(ev.clientX - drawing.down.x, ev.clientY - drawing.down.y)); render();
   }
   const stop = (ev) => { ev.preventDefault(); ev.stopPropagation(); ev.stopImmediatePropagation(); };
   const endDrawing = () => { if (drawing) drawing.ov.svg.remove(); const d = drawing; drawing = null; return d; };
+  const placing = (kind) => note(`trace: ${kind} - click to add vertices; double-click or Enter finishes${kind === 'polygon' ? ' (or click the first vertex)' : ''}, Backspace removes the last, Esc cancels`);
+  function finish() {
+    const d = endDrawing();
+    addShape(d.pts, d.axis, d.spec, { kind: d.kind }).catch((e) => note('trace error: ' + (e.message || e)));
+  }
   window.addEventListener('mousedown', (ev) => {
-    if (!opt.on || ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.altKey) return; const panel = slicePanelAt(ev.target); if (!panel) return;
+    if (!opt.on || ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.altKey) return; const panel = slicePanelAt(ev.target);
+    if (drawing && drawing.clicks) {                                             // placing vertices by clicks
+      if (!panel) return; stop(ev);
+      if (panel.element !== drawing.panel.element) { note('trace: place the vertices on the panel where the shape began (Enter finishes, Esc cancels)'); return; }
+      if (drawing.kind === 'polygon' && drawing.pts.length >= 3 && Math.hypot(ev.clientX - drawing.down.x, ev.clientY - drawing.down.y) <= CLOSE_PX) { finish(); return; }
+      addPoint(ev); return;
+    }
+    if (!panel) return;
+    if (opt.tool === 'edit') { editDown(ev, panel); return; }
     const axis = planeAxis(panel.projection().viewportNormal, core.displayDimensionIndices(), names());
     stop(ev); if (!axis) { note('trace: draw on an x-y, x-z or y-z panel (this one is oblique)'); return; }
-    drawing = { panel, axis, pts: [], scr: [], ov: overlay(panel), spec: { task: opt.task, cls: opt.cls, mode: opt.mode } }; addPoint(ev);
+    const kind = opt.tool === 'line' || opt.tool === 'polygon' ? opt.tool : 'freehand';
+    drawing = { panel, axis, kind, clicks: kind === 'polygon', pts: [], scr: [], hover: null, moved: 0, down: { x: ev.clientX, y: ev.clientY }, ov: overlay(panel, kind),
+      spec: { task: opt.task, cls: opt.cls, mode: opt.mode } };
+    addPoint(ev); if (drawing.clicks) placing(kind);
+    if (document.hasFocus && !document.hasFocus()) window.focus();             // Enter / Backspace / Esc must reach this frame (the press itself is cancelled)
   }, true);
   const cancel = (why) => { if (drawing) { endDrawing(); note('trace: ' + why); } };
   window.addEventListener('mousemove', (ev) => {
     if (!drawing) return;
+    if (drawing.clicks) { drawing.hover = local(ev); render(); return; }        // no button held: Neuroglancer sees the move too
     if (ev.buttons === 0) { cancel('the button was released outside the view: stroke cancelled'); return; }   // no mouseup reached this page
     addPoint(ev); stop(ev);
   }, true);
-  window.addEventListener('blur', () => cancel('the view lost focus: stroke cancelled'));
+  window.addEventListener('blur', () => { if (drawing && !drawing.clicks) cancel('the view lost focus: stroke cancelled'); });
   window.addEventListener('mouseup', (ev) => {
-    if (!drawing) return; stop(ev); addPoint(ev); const d = endDrawing();
-    addOutline(d.pts, d.axis, d.spec).catch((e) => note('trace error: ' + (e.message || e)));
+    if (!drawing || ev.button !== 0) return; stop(ev);
+    if (drawing.clicks) return;                                                  // vertices are placed on press
+    addPoint(ev);
+    if (drawing.kind === 'line' && drawing.moved < DRAG_PX) {                    // a click with the line tool: place the line's vertices by clicks
+      drawing.clicks = true; drawing.pts.length = 1; drawing.scr.length = 1; render(); placing('line'); return;
+    }
+    finish();
   }, true);
+  window.addEventListener('dblclick', (ev) => { if (drawing && drawing.clicks) { stop(ev); if (drawing.pts.length >= minVertices(drawing.kind)) finish(); } }, true);
+  const typing = (ev) => { const t = ev.target; return !!t && (/^(input|textarea|select)$/i.test(t.tagName || '') || !!t.isContentEditable); };
   window.addEventListener('keydown', (ev) => {
-    if (drawing && ev.key === 'Escape') { stop(ev); cancel('cancelled'); return; }
-    if (!opt.on || !(ev.ctrlKey || ev.metaKey) || /input|textarea|select/i.test((ev.target && ev.target.tagName) || '')) return;
+    if (sel && opt.on && opt.tool === 'edit' && !typing(ev) && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+      if (ev.key === 'Escape') { stop(ev); select(null); note('trace: nothing selected'); return; }
+      if (ev.key === 'Delete' || ev.key === 'Backspace') {                       // a chosen vertex; the whole shape only with Shift (or the button)
+        stop(ev); const id = sel.id, v = sel.vertex;
+        if (!ev.shiftKey && v === null) { note('trace: no vertex chosen; Shift+Delete (or the Delete shape button) deletes the whole shape'); return; }
+        editShape(id, ev.shiftKey ? { op: 'remove' } : { op: 'delete', i: v }).catch((e) => note('trace: ' + (e.message || e)));
+        return;
+      }
+    }
+    if (drawing && !typing(ev)) {                                                // keys typed in a form field are the field's
+      const act = drawing.clicks ? draftKey(ev.key, drawing.kind, drawing.pts.length) : ev.key === 'Escape' ? 'cancel' : null;
+      if (act) {
+        stop(ev);
+        if (act === 'finish') finish(); else if (act === 'cancel') cancel('cancelled');
+        else if (act === 'pop') { drawing.pts.pop(); drawing.scr.pop(); render(); note(`trace: removed the last vertex (${drawing.pts.length} left)`); }
+        else note(`trace: a ${drawing.kind} needs at least ${minVertices(drawing.kind)} vertices`);
+        return;
+      }
+    }
+    if (!opt.on || !(ev.ctrlKey || ev.metaKey) || typing(ev)) return;
     const k = ev.key.toLowerCase(); if (k === 'z' && !ev.shiftKey) { stop(ev); api.undo(); } else if (k === 'y' || (k === 'z' && ev.shiftKey)) { stop(ev); api.redo(); }
   }, true);
+
+  // ---- shape editing (issue #147). Hit tests are in screen pixels: a shape's vertices are projected onto the panel through the
+  // panel's own view (displayToViewport, the inverse of pointerGlobal's mapping). A shape is editable only on a panel that shows
+  // its plane (the panel looks along its axis and the position is inside its label voxel), so an edit never moves it off its plane.
+  const VERTEX_PX = 7, EDGE_PX = 6;
+  let sel = null, drag = null, editOv = null, editRaf = 0, editing = Promise.resolve();
+  const panelAxis = (panel) => planeAxis(panel.projection().viewportNormal, core.displayDimensionIndices(), names());
+  function showsPlane(panel, s) {
+    if (!grid || !panel || panelAxis(panel) !== s.axis) return false;
+    return inSlab(core.position()[dimIdx()[s.axis]] ?? NaN, planeSlab(s.index, grid.off[AXIS_INDEX[s.axis]], grid.f));
+  }
+  function toClient(panel, s, vertices = s.vertices) {                          // shape vertices -> client (CSS pixel) coordinates of this frame
+    const el = panel.element, pp = panel.projection(), r = el.getBoundingClientRect(), di = core.displayDimensionIndices();
+    const sx = pp.logicalWidth && el.clientWidth ? pp.logicalWidth / el.clientWidth : 1, sy = pp.logicalHeight && el.clientHeight ? pp.logicalHeight / el.clientHeight : 1;
+    const cx = r.left + el.clientLeft + el.clientWidth / 2, cy = r.top + el.clientTop + el.clientHeight / 2;
+    return shapeGlobal({ axis: s.axis, vertices }, core.position(), dimIdx(), grid.off, grid.f).map((g) => {
+      const [dx, dy] = displayToViewport(pp.invViewMatrix, [0, 1, 2].map((i) => g[di[i]] ?? 0)); return [cx + dx / sx, cy + dy / sy];
+    });
+  }
+  const toPlane = (panel, axis, x, y) => globalToPlane(pointerGlobal(panel, x, y), axis, dimIdx(), grid.off, grid.f);
+  function hitShape(panel, s, p) {
+    const pts = toClient(panel, s), v = nearestVertex(pts, p);
+    if (v.d <= VERTEX_PX) return { part: 'vertex', i: v.i, d: v.d };
+    const e = nearestEdge(pts, s.closed, p);
+    if (e.d <= EDGE_PX) return { part: 'edge', i: e.i, at: e.at, d: e.d };
+    if (s.closed && pointInPolygon(pts, p)) return { part: 'inside', area: polygonArea(pts), d: Infinity };
+    return null;
+  }
+  // the shape under a point of a panel: the nearest vertex or edge, else the smallest closed shape around it
+  function pickShape(panel, p) {
+    let best = null;
+    for (const s of store.shapes) {
+      if (!showsPlane(panel, s)) continue;
+      const h = hitShape(panel, s, p); if (!h) continue;
+      if (!best || h.d < best.h.d || (h.d === Infinity && best.h.d === Infinity && h.area < best.h.area)) best = { s, h };
+    }
+    return best;
+  }
+  function select(id, panel = sel && sel.panel) {
+    sel = id ? { id, panel: panel || null, vertex: null } : null; drag = null;
+    if (sel && !editRaf) editRaf = requestAnimationFrame(drawSelection);
+    if (!sel && editOv) { editOv.remove(); editOv = null; }
+  }
+  // the selection overlay: the outline and its vertices (the chosen one in red), redrawn every frame so it follows pan and zoom
+  function drawSelection() {
+    editRaf = 0; if (!sel) return;
+    const e = store.shapeEdit(sel.id), s = e && e.shape, vs = drag ? drag.draft : s && s.vertices;
+    const visible = !!(s && opt.on && opt.tool === 'edit' && sel.panel && sel.panel.element.isConnected && showsPlane(sel.panel, s));
+    const NS = 'http://www.w3.org/2000/svg';
+    if (!editOv) {
+      editOv = document.createElementNS(NS, 'svg'); editOv.setAttribute('data-trace-edit', '');
+      editOv.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:100vh;pointer-events:none;z-index:10000';
+      const line = document.createElementNS(NS, 'polyline'); line.setAttribute('fill', 'none'); line.setAttribute('stroke', '#00e5ff'); line.setAttribute('stroke-width', '2');
+      editOv.append(line); document.body.append(editOv);
+    }
+    editOv.style.display = visible ? '' : 'none';
+    if (visible) {
+      const pts = toClient(sel.panel, s, vs), line = editOv.firstChild, closed = s.closed && pts.length > 2;
+      line.setAttribute('points', [...pts, ...(closed ? [pts[0]] : [])].map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' '));
+      while (editOv.childNodes.length - 1 > pts.length) editOv.lastChild.remove();
+      while (editOv.childNodes.length - 1 < pts.length) { const c = document.createElementNS(NS, 'circle'); c.setAttribute('r', '4'); c.setAttribute('stroke', '#00343a'); c.setAttribute('stroke-width', '1'); editOv.append(c); }
+      pts.forEach(([x, y], i) => { const c = editOv.childNodes[i + 1]; c.setAttribute('cx', x.toFixed(1)); c.setAttribute('cy', y.toFixed(1)); c.setAttribute('fill', i === sel.vertex ? '#ff3c3c' : '#ffffff'); });
+    }
+    editRaf = requestAnimationFrame(drawSelection);
+  }
+  function editDown(ev, panel) {
+    if (!grid) return;
+    const p = [ev.clientX, ev.clientY], cur = sel && store.shapeEdit(sel.id);
+    let s = cur && cur.shape, h = s && sel.panel && sel.panel.element === panel.element && showsPlane(panel, s) ? hitShape(panel, s, p) : null, fresh = false;
+    if (!h) {
+      const pick = pickShape(panel, p);
+      if (!pick) { if (sel) { select(null); note('trace: nothing selected'); } return; }   // the press is Neuroglancer's (pan)
+      s = pick.s; h = pick.h; fresh = true; select(s.id, panel);
+      note(`trace: selected a ${s.kind} of ${s.vertices.length} vertices (${className(s.cls)}) on ${s.axis} plane ${s.index}`);
+    }
+    stop(ev);
+    const base = { panel, axis: s.axis, id: s.id, down: p, moved: 0, vertices: s.vertices };
+    if (ev.shiftKey || h.part === 'inside') drag = { ...base, kind: 'move', from: toPlane(panel, s.axis, ...p), draft: s.vertices.slice() };
+    else if (h.part === 'vertex') { sel.vertex = h.i; drag = { ...base, kind: 'vertex', i: h.i, draft: s.vertices.slice() }; }
+    else if (!fresh) {                                                           // an edge of the selected shape: a new vertex there
+      const draft = s.vertices.slice(); draft.splice(h.i + 1, 0, toPlane(panel, s.axis, ...h.at)); sel.vertex = h.i + 1;
+      drag = { ...base, kind: 'insert', i: h.i + 1, draft };
+    }
+    if (!editRaf) editRaf = requestAnimationFrame(drawSelection);
+  }
+  window.addEventListener('mousemove', (ev) => {
+    if (!drag) return; stop(ev);
+    if (ev.buttons === 0) { drag = null; return; }                               // released outside the view
+    drag.moved = Math.max(drag.moved, Math.hypot(ev.clientX - drag.down[0], ev.clientY - drag.down[1]));
+    const q = toPlane(drag.panel, drag.axis, ev.clientX, ev.clientY);
+    if (drag.kind === 'move') { const d = [q[0] - drag.from[0], q[1] - drag.from[1]]; drag.draft = drag.vertices.map(([a, b]) => [a + d[0], b + d[1]]); }
+    else { drag.draft = drag.draft.slice(); drag.draft[drag.i] = q; }
+  }, true);
+  window.addEventListener('mouseup', (ev) => {
+    if (!drag || ev.button !== 0) return; stop(ev);
+    const d = drag; drag = null;
+    const op = d.kind === 'insert' ? { op: 'insert', i: d.i, v: d.draft[d.i] }
+      : d.moved < (d.kind === 'move' ? DRAG_PX : 1) ? null
+      : d.kind === 'vertex' ? { op: 'move', i: d.i, v: d.draft[d.i] }
+      : { op: 'translate', d: [d.draft[0][0] - d.vertices[0][0], d.draft[0][1] - d.vertices[0][1]] };
+    if (op) editShape(d.id, op).catch((e) => note('trace: ' + (e.message || e)));
+  }, true);
+  window.addEventListener('dblclick', (ev) => {
+    if (!sel || !opt.on || opt.tool !== 'edit') return;
+    const panel = slicePanelAt(ev.target), e = store.shapeEdit(sel.id); if (!panel || !e || !showsPlane(panel, e.shape)) return;
+    const h = hitShape(panel, e.shape, [ev.clientX, ev.clientY]); if (!h || h.part !== 'vertex') return;
+    stop(ev); editShape(sel.id, { op: 'delete', i: h.i }).catch((err) => note('trace: ' + (err.message || err)));
+  }, true);
+
+  const OP_WORDS = { move: 'moved a vertex', insert: 'inserted a vertex', delete: 'deleted a vertex', translate: 'moved the shape', simplify: 'simplified', close: 'closed', open: 'opened', remove: 'deleted the shape', label: 'relabeled', color: 'recolored' };
+  // one edit of shape `id` (a ShapeOp of trace.ts, or { op: 'remove' }): one undo step; the fill is derived again from the new
+  // vertices with the page's ng.trace.fill (no simplification or smoothing: the vertices are kept as edited, on the 0.1-voxel grid).
+  // Edits run one at a time, in order.
+  function editShape(id, op) { const run = editing.then(() => applyEdit(id, op)); editing = run.catch(() => {}); return run; }
+  async function applyEdit(id, op) {
+    const e = store.shapeEdit(id); if (!e) throw new Error(`no shape ${id} in this view`);
+    if (e.loaded) throw new Error('this shape was loaded from a file and is shown as loaded: its voxels are part of the file\'s label blocks, so it cannot be edited here yet');
+    const s = e.shape, g = grid, what = OP_WORDS[op && op.op] || 'edited';
+    if (op.op === 'remove') {
+      store.remove(e.id); if (sel && sel.id === id) select(null); refreshLayers();
+      last = { op: 'remove', sid: id, task: e.task }; note(`trace: deleted the ${s.kind} on ${s.axis} plane ${s.index} (${store.shapes.length} shapes left)`); return last;
+    }
+    if (op.op === 'color') {                                                     // the outline's color (regions list, #149); the fill keeps its class color
+      const color = op.color === null ? null : shapeColor(op.color); if (op.color !== null && !color) throw new Error('a color is #rrggbb');
+      const shape = { ...s }; if (color) shape.color = color; else delete shape.color;
+      store.replace(e.id, { ...e, id: store.newId(), shape }); refreshLayers();
+      last = { op: 'color', sid: id, color }; note(`trace: recolored the ${s.kind} on ${s.axis} plane ${s.index}`); return last;
+    }
+    if (op.op === 'label') {                                                     // relabel (#148, #149): a list item also sets the class, and so the fill value
+      const lab = sanitizeLabel(op.label, isClass); if (!lab) throw new Error('not a label the label schema accepts');
+      if (lab.source === 'list' && (lab.list !== e.task || !TRACE_TASKS[e.task].includes(lab.class))) throw new Error(`a label from list ${lab.list} cannot label a shape of label set ${e.task}`);
+      const cls = lab.source === 'list' ? lab.class : s.cls, label = { ...lab, class: cls };
+      const edit = { ...e, id: store.newId(), shape: { ...s, cls, label }, ...(e.data.length ? { fill: s.mode === 'add' ? cls : 0 } : {}) };
+      store.replace(e.id, edit); refreshLayers();
+      last = { op: 'label', sid: id, task: e.task, cls, label }; note(`trace: relabeled the ${s.kind} on ${s.axis} plane ${s.index} (a ${label.source} label, class ${className(cls)})`); return last;
+    }
+    const r0 = applyShapeOp(s, op.op === 'close' && op.fill === undefined ? { ...op, fill: opt.fill } : op); if (r0.error) throw new Error(r0.error);
+    if (r0.vertices.length > MAX_VERTICES) throw new Error(`the shape would have more than ${MAX_VERTICES} vertices`);
+    const [pa, pb] = inPlaneAxes(s.axis), shape2 = [g.shape[AXIS_INDEX[pa]], g.shape[AXIS_INDEX[pb]]], spacing = [g.vs[AXIS_INDEX[pa]], g.vs[AXIS_INDEX[pb]]];
+    const next = { ...s, kind: r0.kind, closed: r0.closed, fill: r0.fill, mode: r0.fill ? s.mode : 'add' };
+    let edit, n = 0, r = null;
+    if (next.closed && next.fill) {
+      let lo = [Infinity, Infinity], hi = [-Infinity, -Infinity]; for (const v of r0.vertices) { lo = [Math.min(lo[0], v[0]), Math.min(lo[1], v[1])]; hi = [Math.max(hi[0], v[0]), Math.max(hi[1], v[1])]; }
+      if ((hi[0] - lo[0] + 2) * (hi[1] - lo[1] + 2) > MAX_BOX) throw new Error(`the edited outline would span more than ${MAX_BOX / 1e6}M voxels`);
+      r = await pyFill(r0.vertices, shape2, spacing, 0, 0);
+      for (const v of r.mask) n += v ? 1 : 0;
+      if (!n) throw new Error('the edited outline would enclose no voxel centre: not changed');
+      edit = shapeEdit(store.newId(), e.task, { ...next, vertices: r.vertices }, r);
+    } else {
+      const vs = roundVertices(r0.vertices); if (vs.length < minVertices(next.kind)) throw new Error(`a ${next.kind} needs at least ${minVertices(next.kind)} vertices`);
+      edit = shapeEdit(store.newId(), e.task, { ...next, vertices: vs }, null);
+    }
+    if (store.shapeEdit(id) !== e) throw new Error('the shape changed while the edit was being filled (undo or another edit): not changed');
+    const changed = edit.data.length ? changedVoxels(store.edits.filter((x) => x !== e), edit) : 0;
+    store.replace(e.id, edit); refreshLayers();
+    if (sel && sel.id === id && sel.vertex !== null && sel.vertex >= edit.shape.vertices.length) sel.vertex = null;
+    last = { op: op.op, sid: id, kind: next.kind, closed: next.closed, fill: next.fill, task: e.task, axis: s.axis, index: s.index, inside: n, voxels: changed, vertices: edit.shape.vertices, level: g.level };
+    note(`trace: ${what}: ${next.kind} of ${edit.shape.vertices.length} vertices on ${s.axis} plane ${s.index}${next.fill ? ` (${n} voxels inside)` : ''}`);
+    return last;
+  }
 
   // ---- a shared link: rebuild the painted layer from the outlines stored in the view state (the fill is this page's default
   // ng.trace.fill, never code from the link). Bounded: whitelisted label sets / classes / modes only, at most LINK_MAX_OUTLINES
@@ -174,26 +460,33 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       const items = ((layer && layer.annotations) || []).map((a) => { try { return { a, m: JSON.parse(a.description || '') }; } catch (e) { return null; } })
         .filter((x) => x && x.m && x.m.trace && x.m.doc === P.doc);
       if (!items.length) { foreign.add(P.doc); started(); return; }               // a request for labels this view does not hold (e.g. a stale one from a previous view): leave this page's labels alone
-      const skipped = {}; let ok = [];
+      // shapes from the outlines' descriptions (shapeMeta; an older link's outline is a filled freehand region with no plane data:
+      // its axis is the one its points keep constant); points are in the outline layer's own dimension order
+      const skipped = {}, skip = (why, x) => { skipped[why] = (skipped[why] || 0) + 1; if (x) pin.add(x.a.id); }, pin = new Set(); let ok = [];
       for (const x of items) {
-        const why = outlineSkipReason(x.m, TRACE_TASKS) || (!Array.isArray(x.a.points) || x.a.points.length < 4 ? 'too few points' : x.a.points.length > MAX_VERTICES + 1 ? `more than ${MAX_VERTICES} points` : null);
-        if (why) skipped[why] = (skipped[why] || 0) + 1; else ok.push(x);
+        x.s = shapeFromMeta(x.m, className, (c) => c in CLASS_NAMES); const need = x.s.closed ? 4 : 2;
+        const why = outlineSkipReason(x.m, TRACE_TASKS) || (!Array.isArray(x.a.points) || x.a.points.length < need ? 'too few points' : x.a.points.length > MAX_VERTICES + 1 ? `more than ${MAX_VERTICES} points` : null);
+        if (why) skip(why, x); else ok.push(x);
       }
-      if (ok.length > LINK_MAX_OUTLINES) { skipped[`over the limit of ${LINK_MAX_OUTLINES} outlines per link`] = ok.length - LINK_MAX_OUTLINES; ok = ok.slice(0, LINK_MAX_OUTLINES); }
+      if (ok.length > LINK_MAX_OUTLINES) { for (const x of ok.slice(LINK_MAX_OUTLINES)) skip(`over the limit of ${LINK_MAX_OUTLINES} outlines per link`, x); ok = ok.slice(0, LINK_MAX_OUTLINES); }
       store = new TraceStore(); doc = P.doc; grid = await makeGrid(P.level, P.src); started();
-      const idx = dimIdx(), budget = { left: LINK_MAX_VOXELS, hit: false }; let n = 0, lastRefresh = Date.now();
-      for (const { a, m } of ok) {
-        const pts = a.points.slice(0, -1), ax = constantAxis(pts, idx, 0.1);
-        if (!ax) { skipped['not on an x-y, x-z or y-z plane'] = (skipped['not on an x-y, x-z or y-z plane'] || 0) + 1; continue; }
-        if (await addOutline(pts, ax, { task: m.task, cls: m.cls, mode: m.mode }, { simplify: 0, smooth: 0, refresh: false, budget, quiet: true })) n++;
-        else if (!budget.hit) { const why = failWhy.replace(/[;(].*/, '').trim() || 'not filled'; skipped[why] = (skipped[why] || 0) + 1; rebuildLog.push({ id: a.id, axis: ax, why }); }
-        if (budget.hit) { skipped[`over the link limit of ${LINK_MAX_VOXELS / 1e6}M voxels`] = ok.length - n; break; }
+      const idx = axisIndices(Object.keys(outlineDims(layer))) || dimIdx(), budget = { left: LINK_MAX_VOXELS, hit: false }; let n = 0, lastRefresh = Date.now();
+      for (let i = 0; i < ok.length; i++) {
+        const x = ok[i], { a, m, s } = x, pts = s.closed ? a.points.slice(0, -1) : a.points, ax = s.axis || constantAxis(pts, idx, 0.1);
+        if (!ax) { skip('not on an x-y, x-z or y-z plane', x); continue; }
+        const meta = { ...(s.id ? { id: s.id } : {}), label: s.label, author: s.author || 'anonymous', ...(s.created ? { created: s.created } : {}), ...(s.params ? { params: s.params } : {}), ...(s.color ? { color: s.color } : {}) };
+        if (await addShape(pts, ax, { task: m.task, cls: s.cls, mode: s.mode }, { kind: s.kind, fill: s.fill, simplify: 0, smooth: 0, idx, meta, refresh: false, budget, quiet: true })) n++;
+        else if (!budget.hit) { skip(failWhy.replace(/[;(].*/, '').trim() || 'not drawn', x); rebuildLog.push({ id: a.id, axis: ax, why: failWhy }); }
+        if (budget.hit) { skipped[`over the link limit of ${LINK_MAX_VOXELS / 1e6}M voxels`] = ok.length - n; for (const y of ok.slice(i)) pin.add(y.a.id); break; }
         if (Date.now() - lastRefresh > 1500) { lastRefresh = Date.now(); refreshLayers(new Set(), { segOnly: true }); note(`trace: redrawing the link's labels, ${n} of ${ok.length} outlines...`); }
       }
       const custom = ok.some((x) => x.m.custom_fill), sk = Object.entries(skipped).map(([k, v]) => `${v} ${k}`).join(', ');
       linkNote = [P.loaded || skipped['loaded from a label file'] ? 'this link was made after loading labels from a file: those labels are not in links (load the exported JSON instead)' : '',
         custom ? 'some outlines were filled with a custom ng.trace.fill; the link redraws them with the default fill' : ''].filter(Boolean).join('; ');
-      refreshLayers(new Set(), { segOnly: true });
+      // the outlines are redrawn from the rebuilt shapes (so an older link's outlines get their plane data); outlines that were not
+      // rebuilt (loaded from a file, over a limit, ...) stay as the link had them
+      pinned.clear(); for (const id of pin) pinned.add(id);
+      refreshLayers();
       note(`trace: redrew ${n} strokes from the link's outlines${sk ? ` (skipped: ${sk})` : ''}${linkNote ? '. Note: ' + linkNote : ''}`);
     })();
     rebuilding = { started: Promise.race([startedP, done]), done };
@@ -204,7 +497,8 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     if (P.doc !== doc && !foreign.has(P.doc) && !store.edits.length && !rebuilding && Date.now() - failedAt > 5000) startRebuild(P);
     if (rebuilding) await rebuilding.started.catch(() => {});
     if (P.doc !== doc) return new Uint32Array((x1 - x0) * (y1 - y0) * (z1 - z0));
-    return store.render(P.task, x0 - vo[0], x1 - vo[0], y0 - vo[1], y1 - vo[1], z0 - vo[2], z1 - vo[2]);
+    const edits = hidden.size ? store.edits.filter((e) => !(e.shape && hidden.has(e.shape.id))) : store.edits;   // hidden shapes: not in this view's fill
+    return renderBox(edits, P.task, x0 - vo[0], x1 - vo[0], y0 - vo[1], y1 - vo[1], z0 - vo[2], z1 - vo[2]);
   }
 
   // ---- export / import (label schema JSON)
@@ -216,7 +510,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     // a loaded document is the starting point and passes through untouched (ids, provenance, instance sets, points, boxes, ...);
     // only the edits made since are added on top
     const baseId = (store.edits.find((e) => e.loaded) || {}).loaded, own = store.edits.filter((e) => !e.loaded);
-    let off = 0; const meta = own.map((e) => { const m = { task: e.task, box: e.box, fill: e.fill, offset: off, length: e.data.length, ...(e.stroke ? { stroke: e.stroke } : {}), ...(e.prov ? { prov: e.prov } : {}) }; off += e.data.length; return m; });
+    let off = 0; const meta = own.map((e) => { const m = { task: e.task, box: e.box, fill: e.fill, offset: off, length: e.data.length, ...(e.shape ? { shape: e.shape } : {}), ...(e.prov ? { prov: e.prov } : {}) }; off += e.data.length; return m; });
     const data = new Uint8Array(off); let o = 0; for (const e of own) { data.set(e.data, o); o += e.data.length; }
     return pyCall(async (py) => { await withLabels(py); const fn = py.pyimport('ng').trace.document_js;
       try { return fn(JSON.stringify(volumeDict()), JSON.stringify(meta), data, opt.annotator || 'anonymous', doc, baseId ? bases.get(baseId) : null); } finally { fn.destroy(); } });
@@ -235,7 +529,11 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     // loaded voxels are shown as blocks and loaded outlines drawn (never filled: they may be erase or ignore outlines whose voxels are
     // already in the blocks); both are marked, so export keeps the file as it was and links say they cannot carry them
     const edits = r.meta.blocks.map((b) => ({ id: store.newId(), task: b.task, box: b.box, data: r.data.slice(b.offset, b.offset + b.length), fill: null, prov: b.prov, loaded: bid }));
-    for (const o of r.meta.outlines) if (TRACE_TASKS[o.task] && o.vertices.length >= 3) edits.push({ id: store.newId(), task: o.task, box: [0, 0, 0, 0, 0, 0], data: new Uint8Array(0), fill: null, loaded: bid, stroke: { cls: o.cls, mode: o.mode, axis: o.axis, index: o.index, vertices: o.vertices } });
+    const have = new Set(store.shapes.map((q) => q.id)), dup = r.meta.outlines.filter((o) => have.has(o.id)).length;
+    if (dup) throw new Error(`${dup} shapes of this file are already in the view (an export of this session?): clear first`);
+    for (const o of r.meta.outlines) if (TRACE_TASKS[o.task] && o.vertices.length >= minVertices(o.kind)) edits.push({ id: store.newId(), task: o.task, box: [0, 0, 0, 0, 0, 0], data: new Uint8Array(0), fill: null, loaded: bid,
+      shape: { id: o.id, kind: o.kind, closed: isClosedKind(o.kind), fill: !!o.fill && isClosedKind(o.kind), mode: o.mode, cls: o.cls, label: o.label, axis: o.axis, index: o.index, level: grid.level,
+        vertices: o.vertices, author: o.author || '', created: o.created || '', ...(o.params ? { params: o.params } : {}), ...(shapeColor(o.color) ? { color: shapeColor(o.color) } : {}) } });
     if (!edits.length) edits.push({ id: store.newId(), task: Object.keys(TRACE_TASKS)[0], box: [0, 0, 0, 0, 0, 0], data: new Uint8Array(0), fill: null, loaded: bid });   // keeps the file for export
     store.add(...edits); refreshLayers(); note(`trace: loaded ${r.meta.blocks.length} label blocks and ${r.meta.outlines.length} outlines (level ${grid.level}); links cannot carry loaded labels, export instead`);
     return { blocks: r.meta.blocks.length, outlines: r.meta.outlines.length };
@@ -248,24 +546,55 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       if (a.type !== 'polyline' || /^trace-/.test(a.id || '')) continue;
       const pts = a.points.length > 3 && a.points[0].every((v, i) => Math.abs(v - a.points[a.points.length - 1][i]) < 1e-6) ? a.points.slice(0, -1) : a.points, ax = constantAxis(pts, idx, 0.5);
       if (!ax) { note('trace: a polyline is not on an x-y, x-z or y-z plane; skipped'); continue; }
-      if (await addOutline(pts, ax, { task: opt.task, cls: opt.cls, mode: opt.mode }, { refresh: false })) { used.add(a.id); n++; }
+      if (await addShape(pts, ax, { task: opt.task, cls: opt.cls, mode: opt.mode }, { kind: 'freehand', fill: true, refresh: false })) { used.add(a.id); n++; }
     }
     refreshLayers(used); if (!n) note('trace: no polylines to fill (draw one with the polyline tool in the "trace outlines" layer)'); return n;
   }
 
   const api = {
     get status() { return status; }, get rev() { return store.rev; }, get canUndo() { return store.canUndo; }, get canRedo() { return store.canRedo; },
-    set(o = {}) { const was = opt.on; Object.assign(opt, o); if (opt.on !== was) { note(opt.on ? 'trace: on - drag on a 2-D panel to outline a region; Esc cancels' : 'trace: off'); if (opt.on) refreshLayers(); } return { ...opt }; },
+    set(o = {}) { const was = opt.on, tool = opt.tool; Object.assign(opt, o); if ('label' in o) opt.label = o.label ? sanitizeLabel(o.label, isClass) : null; if (drawing && (!opt.on || opt.tool !== tool)) cancel('tool changed: shape cancelled'); if (sel && (!opt.on || opt.tool !== 'edit')) select(null);
+      if (opt.on !== was || (opt.on && opt.tool !== tool && opt.tool === 'edit')) { note(opt.on ? `trace: on (${opt.tool}) - ${opt.tool === 'edit' ? 'click a shape on its plane to select it; drag a vertex, press on an edge to add one, double-click or Delete removes one, drag inside to move the shape' : opt.tool === 'polygon' ? 'click to place vertices' : opt.tool === 'line' ? 'drag, or click to place vertices' : 'drag to outline a region'} on a 2-D panel; Esc cancels` : 'trace: off'); if (opt.on) refreshLayers(); } return { ...opt }; },
     options: () => ({ ...opt }),
     undo() { if (store.undo()) { refreshLayers(); note(`trace: undo (${store.edits.length} edits)`); return true; } return false; },
     redo() { if (store.redo()) { refreshLayers(); note(`trace: redo (${store.edits.length} edits)`); return true; } return false; },
-    clear() { store = new TraceStore(); grid = null; bases.clear(); doc = Math.random().toString(36).slice(2, 10); refreshLayers(); note('trace: cleared; the next stroke picks the label level from the zoom'); },
+    clear() { if (drawing) endDrawing(); select(null); hidden.clear(); store = new TraceStore(); grid = null; bases.clear(); pinned.clear(); doc = Math.random().toString(36).slice(2, 10); refreshLayers(); note('trace: cleared; the next stroke picks the label level from the zoom'); },
     counts: (task = opt.task) => store.counts(task),
-    info: () => ({ grid: grid && { level: grid.level, shape: grid.shape, vs: grid.vs, off: grid.off }, edits: store.edits.length, doc, last, loaded: hasLoaded(), drawing: !!drawing, linkNote, lastTry, rebuildLog }),
+    info: () => ({ grid: grid && { level: grid.level, shape: grid.shape, vs: grid.vs, off: grid.off }, edits: store.edits.length, doc, last, loaded: hasLoaded(), drawing: !!drawing, placing: drawing && drawing.clicks ? drawing.pts.length : 0, linkNote, lastTry, rebuildLog }),
     bounds: (task = opt.task) => taskBounds(store.edits, task),
     valueAt: (task, z, y, x) => store.render(task, x, x + 1, y, y + 1, z, z + 1)[0],
-    trace: (points, axis, spec = {}) => addOutline(points, axis, { task: opt.task, cls: opt.cls, mode: opt.mode, ...spec }),    // scripted strokes (global points)
+    trace: (points, axis, spec = {}, o = {}) => addShape(points, axis, { task: opt.task, cls: opt.cls, mode: opt.mode, ...spec }, o),    // scripted shapes (global points); o: { kind, fill, ... }
+    shapes: () => store.edits.filter((e) => e.shape).map((e) => ({ ...JSON.parse(JSON.stringify(e.shape)), task: e.task, ...(e.loaded ? { loaded: true } : {}) })),
     fillPolylines, exportJson, loadJson,
+    // shape editing (#147): the selection, and one edit of a shape (a ShapeOp of trace.ts: move / insert / delete a vertex,
+    // translate, simplify (tol in label voxels), close / open; or { op: 'remove' }); each is one undo step
+    select(id = null) { if (id !== null && !store.shapeEdit(id)) throw new Error(`no shape ${id} in this view`); select(id); return id; },
+    selection: () => (sel ? { id: sel.id, vertex: sel.vertex } : null),
+    edit: (id, op) => editShape(id, op),
+    // the regions list (#149): every shape with what the list shows, and whether its plane passes through the current position
+    regions() {
+      const pos = core.position(), gi = dimIdx();
+      return store.edits.filter((e) => e.shape).map((e) => {
+        const s = e.shape, here = !!grid && inSlab(pos[gi[s.axis]] ?? NaN, planeSlab(s.index, grid.off[AXIS_INDEX[s.axis]], grid.f));
+        return { id: s.id, kind: s.kind, axis: s.axis, index: s.index, label: JSON.parse(JSON.stringify(s.label)), author: s.author, created: s.created, task: e.task, cls: s.cls,
+          color: s.color || OUTLINE_COLOR, hidden: hidden.has(s.id), here, ...(e.loaded ? { loaded: true } : {}) };
+      });
+    },
+    setHidden(id, on) {                                                          // hide or show a shape in this view (outline and fill); not an edit
+      if (!store.shapeEdit(id)) throw new Error(`no shape ${id} in this view`);
+      if (on === hidden.has(id)) return on; if (on) hidden.add(id); else hidden.delete(id); hideRev++; refreshLayers(); return on;
+    },
+    goTo(id) {                                                                   // move the view to the shape's plane, centred on it
+      const e = store.shapeEdit(id); if (!e || !grid) throw new Error(`no shape ${id} in this view`);
+      const c = shapeCentre(e.shape, grid.off, grid.f); if (!core.moveTo(c)) throw new Error('the view cannot move there yet');
+      return c;
+    },
+    // the shape's vertices in client coordinates of this frame, as shown on the panel under client point `at`; null when that
+    // panel does not show the shape's plane
+    screenPoints(id, at) {
+      const e = store.shapeEdit(id), el = at && document.elementFromPoint(at[0], at[1]), panel = el && slicePanelAt(el);
+      return e && panel && showsPlane(panel, e.shape) ? toClient(panel, e.shape) : null;
+    },
   };
   return { api, serve };
 }

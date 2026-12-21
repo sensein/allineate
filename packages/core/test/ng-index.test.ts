@@ -1,0 +1,133 @@
+// The order of the elements in the generated ng/index.html (scripts/check_ng_index.mjs; review of #92). The assembly injects
+// our policy <meta> elements and the hook into Neuroglancer's page, and other branches add scripts that must run before
+// Neuroglancer (#73's page token, #69's early state guard). The check runs on every assembled page; these tests feed it pages
+// built the way the assembly and those branches build them, and pages in the wrong order.
+import fs from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { metaTags, NG } from '../src/index.js';
+import { injectCsp } from '../../../scripts/inject_csp.mjs';
+import { checkNgIndex, EARLY, HOOK, startTags } from '../../../scripts/check_ng_index.mjs';
+
+const read = (p: string) => fs.readFileSync(new URL('../../../' + p, import.meta.url), 'utf8');
+
+/** index.html as Neuroglancer's build writes it (chunk scripts, then main, all deferred; the stylesheet last) */
+const BUILT =
+  '<!doctype html><html><head><meta charset="utf-8"><title>neuroglancer</title><script defer src="453.641ea1cf0c4d6541.js"></script>' +
+  '<script defer src="71.6dcac996811a87e1.js"></script><script defer src="main.7d0c891299ff1e90.js"></script>' +
+  '<link href="main.7d0c891299ff1e90.css" rel="stylesheet"></head><body></body></html>';
+const HOOK_TAG = '<script type="module" src="../ng-hook.js"></script>';
+const TOKEN = '<script src="../ng-token.js"></script>';
+const GUARD = '<script src="../ng-early.js"></script>';
+
+/** What scripts/assemble_pages.sh does to it: the hook before </body>, then the policy and referrer <meta> first in <head> */
+const assemble = (html: string) => injectCsp(html.replace('</body>', HOOK_TAG + '</body>'), NG);
+/** #73 (inject_ng_scripts.py): the page-token script right after <head> and the policy <meta> elements that lead it */
+const withToken = (html: string) => html.replace('<head>' + metaTags(NG), '<head>' + metaTags(NG) + TOKEN);
+/** #69 (#88's assembly): the early state guard before the first <script> */
+const withGuard = (html: string) => html.replace('<script', GUARD + '<script');
+const required = EARLY.map((s) => ({ ...s, required: true }));
+
+describe('checkNgIndex', () => {
+  it('accepts the page the assembly makes: policy and referrer first, Neuroglancer next, the hook once', () => {
+    expect(checkNgIndex(assemble(BUILT))).toEqual([]);
+  });
+
+  it('refuses the page before the policy was injected (no <meta> elements)', () => {
+    expect(checkNgIndex(BUILT.replace('</body>', HOOK_TAG + '</body>'))).toEqual([
+      'the Content Security Policy <meta> appears 0 times (once expected)',
+      'the referrer <meta> appears 0 times (once expected)',
+    ]);
+  });
+
+  it("accepts the page-token script (#73) and the early state guard (#69) where their branches put them, each once before Neuroglancer's", () => {
+    const page = withGuard(withToken(assemble(BUILT)));
+    expect(page.indexOf(TOKEN)).toBeLessThan(page.indexOf('main.7d0c891299ff1e90.js'));
+    expect(checkNgIndex(page)).toEqual([]);
+    expect(checkNgIndex(page, { early: required })).toEqual([]);
+    expect(checkNgIndex(withToken(assemble(BUILT)), { early: required })).toEqual([
+      'the early state guard (#69) (../ng-early.js) is missing',
+    ]);
+    // the guard injected before the policy (#88's order before #92), then the policy injected: still first, still fine
+    expect(checkNgIndex(injectCsp(withGuard(BUILT.replace('</body>', HOOK_TAG + '</body>')), NG))).toEqual([]);
+  });
+
+  it('refuses a policy <meta> after a script or a stylesheet: it would not cover it', () => {
+    // the token right after <head>, in front of the policy (#73 before ebb94ce)
+    const early = assemble(BUILT).replace('<head>', '<head>' + TOKEN);
+    expect(checkNgIndex(early)).toEqual([
+      'the Content Security Policy <meta> comes after <script src="../ng-token.js">: the policy does not cover it',
+      'the referrer <meta> comes after <script src="../ng-token.js">: the policy does not cover it',
+    ]);
+    const styled = assemble(BUILT).replace('<head>', '<head><link rel="stylesheet" href="x.css">');
+    expect(checkNgIndex(styled)[0]).toBe(
+      'the Content Security Policy <meta> comes after <link href="x.css">: the policy does not cover it',
+    );
+    const inBody = BUILT.replace('</body>', metaTags(NG) + HOOK_TAG + '</body>');
+    expect(checkNgIndex(inBody)).toContain('the Content Security Policy <meta> is in the <body>, where browsers ignore it');
+  });
+
+  it("refuses an early script after Neuroglancer's scripts, deferred, async or a module, or present twice", () => {
+    const page = assemble(BUILT);
+    expect(checkNgIndex(page.replace('</body>', TOKEN + '</body>'))).toEqual([
+      "the page-token script (#73) (../ng-token.js) comes after Neuroglancer's 453.641ea1cf0c4d6541.js",
+    ]);
+    // between Neuroglancer's chunks and its main script: the check wants it before Neuroglancer's first script
+    expect(checkNgIndex(page.replace('<script defer src="main', GUARD + '<script defer src="main'))).toEqual([
+      "the early state guard (#69) (../ng-early.js) comes after Neuroglancer's 453.641ea1cf0c4d6541.js",
+    ]);
+    const deferred = withToken(page).replace(TOKEN, '<script defer src="../ng-token.js"></script>');
+    expect(checkNgIndex(deferred)).toEqual([
+      'the page-token script (#73) (../ng-token.js) is defer: it must run while the page is parsed, before Neuroglancer',
+    ]);
+    const mod = withGuard(page).replace(GUARD, '<script type="module" async src="../ng-early.js"></script>');
+    expect(checkNgIndex(mod)).toEqual([
+      'the early state guard (#69) (../ng-early.js) is async, type=module: it must run while the page is parsed, before Neuroglancer',
+    ]);
+    expect(checkNgIndex(withToken(withToken(page)))).toEqual([
+      'the page-token script (#73) (../ng-token.js) appears 2 times: it would initialize more than once',
+    ]);
+  });
+
+  it('refuses a second policy or hook, no hook, an inline script, an unknown script of ours, no or two main scripts', () => {
+    const page = assemble(BUILT);
+    expect(checkNgIndex(page.replace('<head>', '<head>' + metaTags(NG)))).toEqual([
+      'the Content Security Policy <meta> appears 2 times (once expected)',
+      'the referrer <meta> appears 2 times (once expected)',
+    ]);
+    expect(checkNgIndex(page.replace('</body>', HOOK_TAG + '</body>'))).toEqual([
+      `the hook module (${HOOK}) appears 2 times (once expected)`,
+    ]);
+    expect(checkNgIndex(page.replace(HOOK_TAG, ''))).toEqual([`the hook module (${HOOK}) appears 0 times (once expected)`]);
+    expect(checkNgIndex(page.replace(HOOK_TAG, '<script src="../ng-hook.js"></script>'))).toEqual([`the hook (${HOOK}) is not a module`]);
+    expect(checkNgIndex(page.replace('</body>', '<script>window.x = 1</script></body>'))).toEqual([
+      'an inline <script>: the policy refuses it',
+    ]);
+    expect(checkNgIndex(page.replace('</body>', '<script src="../other.js"></script></body>'))).toEqual([
+      'a script of ours that is not in EARLY: ../other.js',
+    ]);
+    expect(checkNgIndex(page.replace('main.7d0c891299ff1e90.js"', 'app.js"'))).toEqual([
+      "Neuroglancer's main script (main.<hash>.js) appears 0 times (once expected)",
+    ]);
+  });
+
+  it('reads tags in any case and quoting, skips comments and script contents', () => {
+    const page = assemble(BUILT)
+      .replace('<meta http-equiv="Content-Security-Policy"', "<META HTTP-EQUIV='content-security-policy'")
+      .replace('</body>', '<!-- <script src="../ng-token.js"></script> --></body>');
+    expect(checkNgIndex(page)).toEqual([]);
+    const tags = startTags('<script>if (a <b) document.write("<script src=x>")</script><p class=x>');
+    expect(tags.map((t) => [t.name, t.attrs])).toEqual([
+      ['script', {}],
+      ['p', { class: 'x' }],
+    ]);
+  });
+
+  it('runs in scripts/assemble_pages.sh on the page it generates, right after the policy is injected', () => {
+    const lines = read('scripts/assemble_pages.sh').split('\n');
+    const inject = lines.findIndex((l) => l.includes('node "$ROOT/scripts/inject_csp.mjs" "$OUT/ng/index.html" ng'));
+    const check = lines.findIndex((l) => l.includes('node "$ROOT/scripts/check_ng_index.mjs" "$OUT/ng/index.html"'));
+    expect(inject).toBeGreaterThan(0);
+    expect(check).toBe(inject + 1);
+    expect(read('scripts/assemble_pages.sh')).toMatch(/^set -euo pipefail$/m); // a failed check stops the assembly
+  });
+});

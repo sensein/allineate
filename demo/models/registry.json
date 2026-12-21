@@ -37,7 +37,7 @@
    ],
    "depth_planes": 9,
    "limits": {
-    "source": "measured: headless Chromium (Playwright chromium-1255) with hardware WebGPU (Dawn/Vulkan), NVIDIA H100 80GB, Slurm node1703, 2026-12-16 (docs/models/gates/gpu_time.json)",
+    "source": "measured: headless Chromium (Playwright chromium-1255) with hardware WebGPU (Dawn/Vulkan), NVIDIA H100 80GB on a Slurm GPU node, 2026-12-16 (docs/models/gates/gpu_time.json)",
     "maxStorageBufferBindingSize": 2147483644,
     "maxBufferSize": 4294967292
    }
@@ -323,8 +323,8 @@
    "licence": "same as this repository (hand-written weights)",
    "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
    "author": "hand-programmed hierarchical transformer (docs/hierarchical/SPEC.md)",
-   "status": "stable",
-   "status_reason": "all gates pass",
+   "status": "experimental",
+   "status_reason": "gates pass, but not validated against labels: hand-written weights, to be replaced (issues #188, #157)",
    "limits": [
     "no ground truth: not validated against labels"
    ],
@@ -379,8 +379,8 @@
    "licence": "same as this repository (hand-written weights)",
    "training_data": "none: weights are hand-programmed (no gradient descent, no training data)",
    "author": "hand-programmed hierarchical transformer (docs/hierarchical/SPEC.md)",
-   "status": "stable",
-   "status_reason": "all gates pass",
+   "status": "experimental",
+   "status_reason": "gates pass, but not validated against labels: hand-written weights, to be replaced (issues #188, #157)",
    "limits": [
     "no ground truth: not validated against labels"
    ],
@@ -394,6 +394,373 @@
    },
    "card": "docs/models/cards/hier_regions.md",
    "gate_report": "docs/models/gates/hier_regions.json"
+  },
+  {
+   "id": "unet3d_tissue",
+   "label": "Tissue: 3-D U-Net draft (ONNX; agrees with rule-made labels)",
+   "task": "regions",
+   "backend": "onnx",
+   "role": "menu",
+   "files": [
+    {
+     "url": "https://huggingface.co/sensein/allineate/resolve/13fc406c7c03fd7ae858fa3cbc3f21db0a8b701f/unet3d-inlog/unet3d.onnx",
+     "precision": "fp32",
+     "bytes": 22322684,
+     "sha256": "3f585d4a8d6c5903cac2d9db9ff905bddc0880955f43578d7a92a5173eff8cb9"
+    },
+    {
+     "url": "https://huggingface.co/sensein/allineate/resolve/13fc406c7c03fd7ae858fa3cbc3f21db0a8b701f/unet3d-inlog/unet3d.fp16.onnx",
+     "precision": "fp16",
+     "bytes": 11249288,
+     "sha256": "7b6269319f97adef11009eacbebb23709c3f05f86cb9bf7ab8efa5e6c6a453c1"
+    }
+   ],
+   "input": {
+    "stains": [
+     "ABETA",
+     "CD31",
+     "CR",
+     "GFAP",
+     "IBA1",
+     "LEC",
+     "MBP",
+     "NN",
+     "NPY",
+     "PTAU",
+     "PV",
+     "SMI",
+     "SMI312",
+     "SST",
+     "YO"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     0.34,
+     164.1
+    ],
+    "normalization": "(log(I+1) - m) / s, with m the tissue median and s the robust tissue scale of the source's acquisition (the model card's Input section): hwseg.train.targets.acquisition_stats ported to the browser, on the source's level 5 (or its coarsest) smoothed at 100 um; training computed it from the acquisition's bank views at levels >= 5"
+   },
+   "outputs": {
+    "type": "semantic",
+    "classes": [
+     "tissue"
+    ]
+   },
+   "licence": "CC-BY-4.0 (weights; training data DANDI:000108, CC-BY-4.0, with attribution)",
+   "training_data": "DANDI:000108 snapshot bank v1, train split (2940 views of 16 x 128 x 128, 4 subjects, 15 stains); rule-made weak labels only, no human labels",
+   "author": "hwseg 3-D U-Net baseline (issue #12, run unet3d-inlog, the model card's run: second recipe, seed 12, checkpoint 3000; retrained 2026-12-20 from commit 97c49d6 and exported with python -m hwseg.train.export; weights on Hugging Face, sensein/allineate)",
+   "status": "experimental",
+   "status_reason": "draft, agrees with rule-made labels: trained only on rule-made weak labels (issue #12), so outputs are drafts to correct in Annotate mode, not results; gates not run",
+   "limits": [
+    "a draft, not a labeler: trained only on rule-made weak labels, so its output agrees with those rules (consistency), not with human truth; use it as a draft to correct in Annotate mode (full card of the network: docs/models/cards/unet3d_baseline.md, issue #12)",
+    "weights: run unet3d-inlog on Hugging Face (sensein/allineate, pinned to commit 13fc406c), fetched at run time and checked against the size and sha256 above before ONNX Runtime sees them",
+    "instance normalization over each 128 x 128 tile: predictions depend on the tile's content; overlapping tiles are feather-blended over a 16-voxel halo",
+    "no acceptance gate has been run (coverage, empty views, intensity, levels, time)"
+   ],
+   "zoom_um_per_px": [
+    0.5,
+    160
+   ],
+   "menu": {
+    "note": "draft, agrees with rule-made labels (not human truth): 3-D U-Net (issue #12) run with ONNX Runtime Web (WebGPU, WASM fallback); tissue probability > 0.5; 22 MB fp32 / 11 MB fp16 weights fetched from Hugging Face at run time",
+    "hook_label": "tissue (3-D U-Net, ONNX)"
+   },
+   "card": "docs/models/cards/unet3d_tissue.md",
+   "onnx": {
+    "about": "U-Net export of issue #12: input x (1, 1, z, y, x), outputs tissue_prob, nuclei_prob, nuclei_dist (1, 1, z, y, x) and cls_prob (1, 7)",
+    "input": "x",
+    "outputs": [
+     "tissue_prob"
+    ],
+    "multiple": [
+     4,
+     16,
+     16
+    ],
+    "decode": {
+     "kind": "threshold",
+     "channel": 0,
+     "threshold": 0.5
+    },
+    "tile": {
+     "core": 96,
+     "halo": 16
+    },
+    "z_context": 4,
+    "norm": "acquisition",
+    "px_per_voxel": 2
+   }
+  },
+  {
+   "id": "unet3d_nuclei",
+   "label": "Nuclei: 3-D U-Net draft (ONNX; agrees with rule-made labels)",
+   "task": "cells",
+   "backend": "onnx",
+   "role": "menu",
+   "files": [
+    {
+     "url": "https://huggingface.co/sensein/allineate/resolve/13fc406c7c03fd7ae858fa3cbc3f21db0a8b701f/unet3d-inlog/unet3d.onnx",
+     "precision": "fp32",
+     "bytes": 22322684,
+     "sha256": "3f585d4a8d6c5903cac2d9db9ff905bddc0880955f43578d7a92a5173eff8cb9"
+    },
+    {
+     "url": "https://huggingface.co/sensein/allineate/resolve/13fc406c7c03fd7ae858fa3cbc3f21db0a8b701f/unet3d-inlog/unet3d.fp16.onnx",
+     "precision": "fp16",
+     "bytes": 11249288,
+     "sha256": "7b6269319f97adef11009eacbebb23709c3f05f86cb9bf7ab8efa5e6c6a453c1"
+    }
+   ],
+   "input": {
+    "stains": [
+     "YO",
+     "NN"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     0.34,
+     5.25
+    ],
+    "normalization": "(log(I+1) - m) / s, with m the tissue median and s the robust tissue scale of the source's acquisition (the model card's Input section): hwseg.train.targets.acquisition_stats ported to the browser, on the source's level 5 (or its coarsest) smoothed at 100 um; training computed it from the acquisition's bank views at levels >= 5"
+   },
+   "outputs": {
+    "type": "instance",
+    "classes": [
+     "nucleus"
+    ]
+   },
+   "licence": "CC-BY-4.0 (weights; training data DANDI:000108, CC-BY-4.0, with attribution)",
+   "training_data": "DANDI:000108 snapshot bank v1, train split (2940 views of 16 x 128 x 128, 4 subjects, 15 stains); rule-made weak labels only, no human labels",
+   "author": "hwseg 3-D U-Net baseline (issue #12, run unet3d-inlog, the model card's run: second recipe, seed 12, checkpoint 3000; retrained 2026-12-20 from commit 97c49d6 and exported with python -m hwseg.train.export; weights on Hugging Face, sensein/allineate)",
+   "status": "experimental",
+   "status_reason": "draft, agrees with rule-made labels: trained only on rule-made weak labels (issue #12), so outputs are drafts to correct in Annotate mode, not results; gates not run",
+   "limits": [
+    "nuclei are valid only for YO and NN with in-plane voxels of 5.25 um or less (where they were trained): elsewhere the output is untrained",
+    "instances are decoded per tile core (an object crossing a core boundary gets two ids); instance F1 against the rule was 0.25-0.34 (issue #12)",
+    "a draft, not a labeler: trained only on rule-made weak labels, so its output agrees with those rules (consistency), not with human truth; use it as a draft to correct in Annotate mode (full card of the network: docs/models/cards/unet3d_baseline.md, issue #12)",
+    "weights: run unet3d-inlog on Hugging Face (sensein/allineate, pinned to commit 13fc406c), fetched at run time and checked against the size and sha256 above before ONNX Runtime sees them",
+    "instance normalization over each 128 x 128 tile: predictions depend on the tile's content; overlapping tiles are feather-blended over a 16-voxel halo",
+    "no acceptance gate has been run (coverage, empty views, intensity, levels, time)"
+   ],
+   "zoom_um_per_px": [
+    0.5,
+    1.5
+   ],
+   "menu": {
+    "note": "draft, agrees with rule-made labels (not human truth): 3-D U-Net (issue #12) run with ONNX Runtime Web; nuclei foreground and distance, decoded into instances (seeded watershed); valid only for YO / NN at <= 5.25 um in-plane voxels",
+    "hook_label": "nuclei (3-D U-Net, ONNX)"
+   },
+   "card": "docs/models/cards/unet3d_nuclei.md",
+   "onnx": {
+    "about": "U-Net export of issue #12: input x (1, 1, z, y, x), outputs tissue_prob, nuclei_prob, nuclei_dist (1, 1, z, y, x) and cls_prob (1, 7)",
+    "input": "x",
+    "outputs": [
+     "nuclei_prob",
+     "nuclei_dist"
+    ],
+    "multiple": [
+     4,
+     16,
+     16
+    ],
+    "decode": {
+     "kind": "instances",
+     "prob": 0,
+     "dist": 1,
+     "fg_thr": 0.5,
+     "seed_thr": 0.6,
+     "min_volume_um3": 50
+    },
+    "tile": {
+     "core": 96,
+     "halo": 16
+    },
+    "z_context": 4,
+    "norm": "acquisition",
+    "px_per_voxel": 1
+   }
+  },
+  {
+   "id": "synth_det3d",
+   "label": "Nuclei: synthetic-data 3-D detector (ONNX; experimental)",
+   "task": "cells",
+   "backend": "onnx",
+   "role": "menu",
+   "files": [
+    {
+     "url": "https://huggingface.co/sensein/allineate/resolve/af4b45b9c32757cbfa90dbdc06e4b56a7542bcdb/synth-detect-v2/synth-det3d.onnx",
+     "precision": "fp32",
+     "bytes": 5492583,
+     "sha256": "4474835c551ecd92f2f5e34c4000d4956da730e8f5f66e45407f42e3e36d3d00"
+    },
+    {
+     "url": "https://huggingface.co/sensein/allineate/resolve/af4b45b9c32757cbfa90dbdc06e4b56a7542bcdb/synth-detect-v2/synth-det3d.fp16.onnx",
+     "precision": "fp16",
+     "bytes": 2768731,
+     "sha256": "5fcedfe420f8baafca860e07fe435a664f9c0df234b34a6d07d28448c714452d"
+    }
+   ],
+   "input": {
+    "stains": [
+     "YO",
+     "NN"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     0.34,
+     5.25
+    ],
+    "normalization": "(log(I+1) - p01) / max(p99 - p01, 0.5), with p01 / p99 of the voxels with data in the job's own box and slab (onnx.norm 'view'; hwseg.train.augment.normalize, which training applied to each 16 x 128 x 128 synthetic view)"
+   },
+   "outputs": {
+    "type": "instance",
+    "classes": [
+     "nucleus"
+    ]
+   },
+   "licence": "CC-BY-4.0 (weights; trained on synthetic data, priors from DANDI:000108, CC-BY-4.0)",
+   "training_data": "synthetic volumes only (hwseg.synth.generator, issue #157): AnyStar-style star-convex nuclei on DANDI:000108 voxel grids with a light-sheet forward model; size, density and contrast priors measured per voxel grid on the snapshot bank v1 train split (CC-BY-4.0) through the interim nuclei rule; nuclei under a contrast-to-noise floor are don't-care; no real image or label trained on",
+   "author": "hwseg synthetic-data detector (issue #157, run synth-detect-v2 det3d: 3-D U-Net nuclei head, 1.37 M parameters, 6000 steps, trained from commit 2e9fd9f and exported with python -m hwseg.synth.export; weights on Hugging Face, sensein/allineate)",
+   "status": "experimental",
+   "status_reason": "synthetic-data detector: finds nuclei on public labeled data but its masks are small; no gate run, no human labels of 000108",
+   "limits": [
+    "synthetic-data detector: accuracy was measured on synthetic held-out volumes (known truth; instance F1 0.73 on whole volumes for synth_det3d, by stain YO 0.78, LEC 0.67, NN 0.43, 14 volumes per stain, indicative) and on one public labeled light-sheet set (CellSeg3D mesoSPIM, mouse, browser tiling and normalization: centroid-matched F1 0.74-0.85, but F1 at IoU 0.5 under 0.07 because the predicted objects are 4-5 x smaller than the labels); read the output as detections, not masks",
+    "full card of the networks, with the training data, evaluation and citations: docs/models/cards/synth_detect.md (design note docs/models/SYNTH-DETECT.md, issue #157)",
+    "no human annotation of DANDI 000108 nuclei exists: on 000108 only consistency with the rule-made labels was measured (instance F1 0.29, the same as the pseudo-label baseline), not accuracy",
+    "valid for nuclear / somatic stains (YO, NN) at in-plane voxels of 5.25 um or less (as trained): elsewhere the output is untrained",
+    "instances are decoded per tile core (an object crossing a core boundary gets two ids)",
+    "input percentiles (p01 / p99 of the voxels with data) are taken per tile, over its 128 x 128 read box and the slab, as training took them per 16 x 128 x 128 view; a tile mostly outside the tissue is stretched by its own range and may give spurious detections there (not evaluated)",
+    "weights: Hugging Face sensein/allineate, folder synth-detect-v2, pinned to commit af4b45b9, fetched at run time and checked against the size and sha256 above",
+    "no acceptance gate has been run (coverage, empty views, intensity, levels, time)"
+   ],
+   "zoom_um_per_px": [
+    0.5,
+    1.5
+   ],
+   "menu": {
+    "note": "experimental, trained on synthetic data only (issue #157): 3-D U-Net nuclei detector run with ONNX Runtime Web; foreground and distance decoded into instances (seeded watershed); detections, not masks; valid only for YO / NN at <= 5.25 um in-plane voxels",
+    "hook_label": "nuclei (synthetic 3-D, ONNX)"
+   },
+   "card": "docs/models/cards/synth_det3d.md",
+   "onnx": {
+    "about": "synthetic-data detector of issue #157: input x (1, 1, z, y, x), outputs nuclei_prob and nuclei_dist (1, 1, z, y, x)",
+    "input": "x",
+    "outputs": [
+     "nuclei_prob",
+     "nuclei_dist"
+    ],
+    "multiple": [
+     4,
+     8,
+     8
+    ],
+    "decode": {
+     "kind": "instances",
+     "prob": 0,
+     "dist": 1,
+     "fg_thr": 0.6,
+     "seed_thr": 0.4,
+     "min_volume_um3": 50
+    },
+    "tile": {
+     "core": 96,
+     "halo": 16
+    },
+    "z_context": 4,
+    "norm": "view",
+    "px_per_voxel": 1
+   }
+  },
+  {
+   "id": "synth_det2d",
+   "label": "Nuclei: synthetic-data 2-D detector (ONNX; experimental, single planes)",
+   "task": "cells",
+   "backend": "onnx",
+   "role": "menu",
+   "files": [
+    {
+     "url": "https://huggingface.co/sensein/allineate/resolve/af4b45b9c32757cbfa90dbdc06e4b56a7542bcdb/synth-detect-v2/synth-det2d.onnx",
+     "precision": "fp32",
+     "bytes": 1947699,
+     "sha256": "0b32592617d51f336038da750097880a08da02114d0ee29d772b8bd2ead53968"
+    },
+    {
+     "url": "https://huggingface.co/sensein/allineate/resolve/af4b45b9c32757cbfa90dbdc06e4b56a7542bcdb/synth-detect-v2/synth-det2d.fp16.onnx",
+     "precision": "fp16",
+     "bytes": 995887,
+     "sha256": "4cc0603b9d30e7a1c335340a15c420f8fab49f810e0bd97f5bb065b2e4507d69"
+    }
+   ],
+   "input": {
+    "stains": [
+     "YO",
+     "NN"
+    ],
+    "channels": 1,
+    "spacing_um": [
+     0.34,
+     5.25
+    ],
+    "normalization": "(log(I+1) - p01) / max(p99 - p01, 0.5), with p01 / p99 of the voxels with data in the job's own box and slab (onnx.norm 'view'; hwseg.train.augment.normalize, which training applied to each 16 x 128 x 128 synthetic view)"
+   },
+   "outputs": {
+    "type": "instance",
+    "classes": [
+     "nucleus"
+    ]
+   },
+   "licence": "CC-BY-4.0 (weights; trained on synthetic data, priors from DANDI:000108, CC-BY-4.0)",
+   "training_data": "synthetic volumes only (hwseg.synth.generator, issue #157): AnyStar-style star-convex nuclei on DANDI:000108 voxel grids with a light-sheet forward model; size, density and contrast priors measured per voxel grid on the snapshot bank v1 train split (CC-BY-4.0) through the interim nuclei rule; nuclei under a contrast-to-noise floor are don't-care; no real image or label trained on",
+   "author": "hwseg synthetic-data detector (issue #157, run synth-detect-v2 det2d: U-Net with in-plane kernels, each plane on its own, 0.48 M parameters, 6000 steps, trained from commit 2e9fd9f and exported with python -m hwseg.synth.export; weights on Hugging Face, sensein/allineate)",
+   "status": "experimental",
+   "status_reason": "synthetic-data detector for single planes and sparse stacks: finds nuclei on public labeled data but its masks are small; no gate run, no human labels of 000108",
+   "limits": [
+    "synthetic-data detector: accuracy was measured on synthetic held-out volumes (known truth; instance F1 0.57 on single planes for synth_det2d, by stain YO 0.60, LEC 0.65, NN 0.40, 14 volumes per stain, indicative) and on one public labeled light-sheet set (CellSeg3D mesoSPIM, mouse, browser tiling and normalization: centroid-matched F1 0.74-0.85, but F1 at IoU 0.5 under 0.07 because the predicted objects are 4-5 x smaller than the labels); read the output as detections, not masks",
+    "full card of the networks, with the training data, evaluation and citations: docs/models/cards/synth_detect.md (design note docs/models/SYNTH-DETECT.md, issue #157)",
+    "no human annotation of DANDI 000108 nuclei exists: on 000108 only consistency with the rule-made labels was measured (instance F1 0.29, the same as the pseudo-label baseline), not accuracy",
+    "valid for nuclear / somatic stains (YO, NN) at in-plane voxels of 5.25 um or less (as trained): elsewhere the output is untrained",
+    "each plane is predicted on its own; the runtime joins planes with its 3-D seeded watershed, not the IoU linking of hwseg.synth.link that was evaluated, and instances are decoded per tile core",
+    "input percentiles (p01 / p99 of the voxels with data) are taken per tile, over its 128 x 128 read box and the slab, as training took them per 16 x 128 x 128 view; a tile mostly outside the tissue is stretched by its own range and may give spurious detections there (not evaluated)",
+    "weights: Hugging Face sensein/allineate, folder synth-detect-v2, pinned to commit af4b45b9, fetched at run time and checked against the size and sha256 above",
+    "no acceptance gate has been run (coverage, empty views, intensity, levels, time)"
+   ],
+   "zoom_um_per_px": [
+    0.5,
+    1.5
+   ],
+   "menu": {
+    "note": "experimental, trained on synthetic data only (issue #157): 2-D U-Net nuclei detector (each plane on its own) run with ONNX Runtime Web; best on a single plane or widely spaced planes; detections, not masks; valid only for YO / NN at <= 5.25 um in-plane voxels",
+    "hook_label": "nuclei (synthetic 2-D, ONNX)"
+   },
+   "card": "docs/models/cards/synth_det2d.md",
+   "onnx": {
+    "about": "synthetic-data 2-D detector of issue #157 (in-plane kernels): input x (1, 1, z, y, x) with any z, outputs nuclei_prob and nuclei_dist (1, 1, z, y, x), each plane computed on its own",
+    "input": "x",
+    "outputs": [
+     "nuclei_prob",
+     "nuclei_dist"
+    ],
+    "multiple": [
+     1,
+     8,
+     8
+    ],
+    "decode": {
+     "kind": "instances",
+     "prob": 0,
+     "dist": 1,
+     "fg_thr": 0.6,
+     "seed_thr": 0.7,
+     "min_volume_um3": 50
+    },
+    "tile": {
+     "core": 96,
+     "halo": 16
+    },
+    "z_context": 0,
+    "norm": "view",
+    "px_per_voxel": 1
+   }
   },
   {
    "id": "nd_cellpose",

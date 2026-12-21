@@ -1,0 +1,66 @@
+// Types for the parts of demo/zarr.js (not yet migrated) that packages/* import as '@legacy/zarr.js'.
+import type { VolumeLike } from './seg.js';
+
+export interface ZarrLevel {
+  path: string;
+  shape: number[];
+  chunks: number[];
+  sp: number[];
+  tr: number[];
+  origin?: number[];
+  [k: string]: unknown;
+}
+export class Zarr implements VolumeLike {
+  constructor(id: string);
+  /** ms to wait before each retry of a failed chunk fetch (backoff) */
+  static retryDelays: number[];
+  base: string;
+  stat: { inflight: number; chunks: number; bytes: number };
+  /** chunks being fetched (shared by every caller of the same chunk) */
+  inflight: Map<string, unknown>;
+  /** the read-slot limiter */
+  lim: { run: number };
+  levels: ZarrLevel[];
+  top: number;
+  init(): Promise<void>;
+  /**
+   * one decoded chunk (uint16, C order); 404/403 = missing (all 0, cached); a failed fetch is retried, then rejects
+   * (`transient`), never read as 0. `signal` ends this caller's wait (and the fetch once nobody waits)
+   */
+  chunk(level: number, cz: number, cy: number, cx: number, signal?: AbortSignal): Promise<Uint16Array>;
+  /** log(I+1); `valid` (same length) is set to 1 where the raw value is not 0 (no data otherwise) */
+  crop(
+    level: number,
+    z0: number,
+    z1: number,
+    y0: number,
+    y1: number,
+    x0: number,
+    x1: number,
+    valid?: Uint8Array,
+    signal?: AbortSignal,
+  ): Promise<Float32Array>;
+}
+/** Several strips stacked along y (a stitched slab), with the same interface as Zarr. */
+export class Slab implements VolumeLike {
+  constructor(ids: string[]);
+  levels: ZarrLevel[];
+  top: number;
+  init(): Promise<void>;
+  members: Zarr[];
+  /** the seam correction, set only once every pair was estimated */
+  seam?: Map<number, unknown>;
+  setSeams(on: boolean, signal?: AbortSignal): Promise<void>;
+  /** with `valid`: 1 where some strip has a raw value other than 0, and raw-0 voxels stay out of the blend */
+  crop(
+    level: number,
+    z0: number,
+    z1: number,
+    y0: number,
+    y1: number,
+    x0: number,
+    x1: number,
+    valid?: Uint8Array,
+    signal?: AbortSignal,
+  ): Promise<Float32Array>;
+}

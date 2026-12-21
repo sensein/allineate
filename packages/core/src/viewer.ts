@@ -64,7 +64,55 @@ export interface NgViewerLike {
     pose: { displayDimensions: { restoreState(names: unknown): void; value?: { displayDimensionIndices: ArrayLike<number> } } };
   };
   /** the global coordinate space; empty for a moment while the layer list is rebuilt */
-  coordinateSpace?: { value: { names: readonly string[] }; changed: SignalLike };
+  coordinateSpace?: { value: CoordinateSpaceLike; changed: SignalLike };
+}
+
+/** The parts of Neuroglancer's CoordinateSpace (src/coordinate_transform.ts) a permutation touches. */
+export interface CoordinateSpaceLike {
+  readonly names: readonly string[];
+  readonly rank?: number;
+  readonly ids?: readonly unknown[];
+  readonly timestamps?: readonly number[];
+  readonly scales?: ArrayLike<number>;
+  readonly units?: readonly string[];
+  readonly coordinateArrays?: readonly unknown[];
+  readonly boundingBoxes?: readonly { box: unknown; transform: ArrayLike<number> }[];
+  readonly bounds?: Record<string, unknown>;
+  readonly [k: string]: unknown;
+}
+
+/**
+ * A coordinate space with its dimensions in a new order (new dimension i = old dimension newToOld[i]), as Neuroglancer's own
+ * permuteCoordinateSpace does when a dimension is dragged in the position bar: per-dimension fields permuted, each bounding box's
+ * output rows permuted, ids kept (the position and the layers follow the dimensions by id).
+ */
+export function permuteSpace(cs: CoordinateSpaceLike, newToOld: readonly number[]): CoordinateSpaceLike {
+  const rank = cs.names.length;
+  const per = <T>(a: ArrayLike<T> | undefined): T[] | undefined => (a && a.length === rank ? newToOld.map((i) => a[i]!) : undefined);
+  const out: Record<string, unknown> = { ...cs, names: per(cs.names) };
+  for (const k of ['ids', 'timestamps', 'units', 'coordinateArrays'] as const) if (cs[k]) out[k] = per(cs[k] as ArrayLike<unknown>);
+  if (cs.scales) out.scales = Float64Array.from(per(cs.scales) ?? []);
+  if (cs.boundingBoxes)
+    out.boundingBoxes = cs.boundingBoxes.map((b) => {
+      const cols = b.transform.length / rank; // column-major: rank output rows, inputRank + 1 columns
+      const t = new Float64Array(b.transform.length);
+      for (let c = 0; c < cols; c++) for (let r = 0; r < rank; r++) t[c * rank + r] = b.transform[c * rank + newToOld[r]!]!;
+      return { ...b, transform: t };
+    });
+  if (cs.bounds) {
+    const b: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(cs.bounds)) {
+      const a = v as ArrayLike<unknown> | undefined;
+      b[k] =
+        a && typeof a === 'object' && a.length === rank
+          ? ArrayBuffer.isView(a)
+            ? (a.constructor as Float64ArrayConstructor).from(per(a as ArrayLike<number>)!)
+            : per(a)
+          : v;
+    }
+    out.bounds = b;
+  }
+  return out as CoordinateSpaceLike;
 }
 
 export interface SettledOptions {
@@ -111,6 +159,11 @@ export interface ViewerCore {
   onViewSettled(cb: (state: ViewState) => void, options?: SettledOptions): SettledHandle;
   /** the live global position (cheap: for pointer tracking, where state() would serialize every layer) */
   position(): number[];
+  /**
+   * Move the view: the named global dimensions to the given coordinates (others keep theirs). Returns false when the
+   * position cannot be set (no navigation state yet, or no dimension of that name).
+   */
+  moveTo(coords: Record<string, number>): boolean;
   /** names of the global coordinate space, in order (empty for a moment while the layer list is rebuilt) */
   dimensionNames(): string[];
   /** global index of each displayed dimension (-1: none) */
@@ -177,31 +230,70 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
     viewer.layerSpecification.restoreState(JSON.parse(text));
     urls = null;
     patch();
-    if (Array.isArray(st.displayDimensions)) keepDisplayDims(st.displayDimensions);
+    keepView(Object.keys(st.dimensions ?? {}), st.position, Array.isArray(st.displayDimensions) ? st.displayDimensions : null);
     return true;
   }
 
-  // Rebuilding the layer list empties the global coordinate space for a moment, and Neuroglancer then falls back to its
-  // default display dimensions (the first three: t, z, y on a zarr strip). Put the view's own back once the space has them.
+  // Rebuilding the layer list empties the global coordinate space for a moment, and Neuroglancer then builds it again in the
+  // layers' order and falls back to its default display dimensions (the first three: t, z, y on a zarr strip), while the
+  // position keeps its values by index. Once the space has every dimension again, put back the view's own: the dimension order
+  // (the person may have reordered them in the position bar), the position (by dimension name) and the display dimensions.
+  //
+  // While one rebuild is settling, the view is a transient one (an emptied or half-built space, default display dimensions),
+  // so a second setLayers in that time keeps the first pending view instead of capturing the transient one; the watch ends
+  // when every dimension is back, or after 30 s by a timer (it does not wait for another change of the space).
+  // A rebuild that adds dimensions: the shared ones go back in the person's order, the new ones follow in Neuroglancer's
+  // order. One that removes dimensions never has them all back: at the timeout the remaining shared dimensions are put back
+  // in the person's order (and their position by name); the display dimensions are restored only if all of them exist.
+  const KEEP_VIEW_MS = 30_000;
   let ddWatch: (() => void) | null = null;
-  function keepDisplayDims(dd: readonly string[]) {
-    ddWatch?.();
+  function keepView(order: readonly string[], pos: readonly number[] | undefined, dd: readonly string[] | null) {
+    if (ddWatch) return; // a rebuild still settling: its watch keeps the view from before it
     const pd = viewer.navigationState?.pose.displayDimensions;
     const cs = viewer.coordinateSpace;
-    if (!pd || !cs) return;
-    const t0 = Date.now();
+    if (!cs) return;
+    let ddDone = false;
+    const reorder = () => {
+      const names = Array.from(cs.value.names);
+      const want = [...order.filter((n) => names.includes(n)), ...names.filter((n) => !order.includes(n))];
+      if (!names.length || want.join() === names.join()) return;
+      // the person's dimension order: permute the rebuilt space back, then the position, which kept its values by index
+      const p = viewer.navigationState?.position as { value: ArrayLike<number> } | undefined;
+      const cur = p ? Array.from(p.value) : [];
+      cs.value = permuteSpace(
+        cs.value,
+        want.map((n) => names.indexOf(n)),
+      );
+      if (p && cur.length === names.length) {
+        const byName = (n: string) => {
+          const i = order.indexOf(n);
+          return pos && pos.length === order.length && i >= 0 ? pos[i]! : cur[names.indexOf(n)]!;
+        };
+        p.value = Float32Array.from(want.map(byName));
+      }
+    };
     const fix = (): boolean => {
       const names = Array.from(cs.value.names);
-      if (!dd.every((n) => names.includes(n))) return Date.now() - t0 > 30_000; // not all back yet (give up after 30 s)
-      if (JSON.stringify(state().displayDimensions) !== JSON.stringify(dd)) pd.restoreState([...dd]);
-      return true;
+      const haveDd = !dd || dd.every((n) => names.includes(n));
+      const back = order.every((n) => names.includes(n));
+      if (back) reorder();
+      if (pd && dd && haveDd && !ddDone) {
+        ddDone = true;
+        if (JSON.stringify(state().displayDimensions) !== JSON.stringify(dd)) pd.restoreState([...dd]);
+      }
+      return haveDd && back;
     };
     if (fix()) return;
     const off = cs.changed.add(() => {
       if (fix()) stop();
     });
+    const timer = setTimeout(() => {
+      stop();
+      reorder(); // dimensions that never came back: keep the person's order for the shared ones
+    }, KEEP_VIEW_MS);
     const stop = () => {
       off();
+      clearTimeout(timer);
       ddWatch = null;
     };
     ddWatch = stop;
@@ -297,6 +389,19 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
     getFov,
     onViewSettled,
     position: () => Array.from(viewer.navigationState?.position?.value ?? state().position ?? []),
+    moveTo(coords: Record<string, number>): boolean {
+      const pos = viewer.navigationState?.position;
+      const names = Array.from((viewer.coordinateSpace ?? pos?.coordinateSpace)?.value.names ?? []);
+      if (!pos || !names.length) return false;
+      const next = Float32Array.from(pos.value);
+      for (const [k, v] of Object.entries(coords)) {
+        const i = names.indexOf(k);
+        if (i < 0 || !Number.isFinite(v)) return false;
+        next[i] = v;
+      }
+      pos.value = next;
+      return true;
+    },
     dimensionNames: () => Array.from((viewer.coordinateSpace ?? viewer.navigationState?.position?.coordinateSpace)?.value.names ?? []),
     displayDimensionIndices: () => Array.from(viewer.navigationState?.pose.displayDimensions.value?.displayDimensionIndices ?? []),
     slicePanelAt(target: unknown): SlicePanel | null {

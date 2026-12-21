@@ -1,7 +1,7 @@
 [project]
 name = "hwseg"
 version = "0.1.0"
-description = "Weight-space-programmed (no gradient descent) 3D volumetric transformers for multiscale brain segmentation (DANDI 000108)"
+description = "Python side of allineate (pilot package name): DANDI 000108 streaming, snapshot bank, labels, training, hand-programmed model executors"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
@@ -10,6 +10,12 @@ dependencies = ["numpy", "scipy", "torch", "zarr>=2.18,<3", "fsspec", "aiohttp",
 
 [project.optional-dependencies]
 dev = ["pytest", "ruff", "matplotlib"]
+# CLAHE in hwseg.levelsets.contrast (issue #180); without it the CLAHE channel is skipped with a warning
+contrast = ["scikit-image"]
+
+[dependency-groups]
+# the ONNX export parity test (#12): CI installs this group (uv sync --group onnx) and sets HWSEG_REQUIRE_ONNX=1
+onnx = ["onnx==1.23.2", "onnxruntime==1.32.0", "onnxscript==0.7.2"]
 
 [build-system]
 requires = ["hatchling"]

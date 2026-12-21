@@ -24,6 +24,9 @@ import {
 } from './volumes.js';
 
 /** An error with the HTTP status the reply should carry (404 unknown volume, 403 needs approval, 421 not here, ...). */
+/** At most one UI notice per this many ms for chunks that failed to read after their retries (an outage fails them all). */
+const TRANSIENT_NOTE_MS = 10_000;
+
 export class VolumeError extends Error {
   constructor(
     readonly status: number,
@@ -99,6 +102,7 @@ export class VolumeHost {
     readonly options: HostOptions = {},
   ) {}
 
+  private lastTransientNote = -Infinity;
   private stat(req: VolumeRequest): HostStats {
     const k = `${req.which}:${req.id}`;
     let s = this.stats.get(k);
@@ -168,6 +172,7 @@ export class VolumeHost {
     st.requests++;
     let r: VolumeReply;
     let expected: number | null = null;
+    let transient = false;
     try {
       await this.started();
       if (minRank !== undefined && this.claimReply(req.which, req.id).rank < minRank)
@@ -188,14 +193,20 @@ export class VolumeHost {
       }
       r = checkReply(r, req, expected);
     } catch (e) {
-      const status = e instanceof VolumeError ? e.status : 500;
+      // a read that failed after its retries (zarr.js marks it `transient`) is 503, which Neuroglancer retries; never an empty volume
+      transient = (e as { transient?: boolean } | null)?.transient === true;
+      const status = e instanceof VolumeError ? e.status : transient ? 503 : 500;
       r = errorReply(status, String((e as Error)?.message ?? e).slice(0, 2000));
     }
     if (r.status >= 400) {
       st.errors++;
       st.lastError = new TextDecoder().decode(r.body);
       // 421 is re-claimed by the worker; 403 waits for the person's approval, which the volume's provider asks for once
-      if (r.status !== 421 && r.status !== 403) this.options.onError?.(`virtual volume request failed: ${st.lastError.slice(0, 300)}`);
+      // an outage fails every chunk: tell the UI once per interval, not once per chunk
+      const quiet = transient && Date.now() - this.lastTransientNote < TRANSIENT_NOTE_MS;
+      if (transient && !quiet) this.lastTransientNote = Date.now();
+      if (r.status !== 421 && r.status !== 403 && !quiet)
+        this.options.onError?.(`virtual volume request failed: ${st.lastError.slice(0, 300)}`);
     }
     return r;
   }
@@ -228,7 +239,17 @@ export function claimRank(which: VolumeKind, id: string, o: { holds: boolean; ur
 /** The parts of a stitched slab (zarr.js Slab) the slab volume needs: level geometry and log(I+1) crops. */
 export interface SlabLike {
   levels: readonly LevelGeometry[];
-  crop(l: number, z0: number, z1: number, y0: number, y1: number, x0: number, x1: number): Promise<ArrayLike<number>>;
+  crop(
+    l: number,
+    z0: number,
+    z1: number,
+    y0: number,
+    y1: number,
+    x0: number,
+    x1: number,
+    valid?: Uint8Array,
+    signal?: AbortSignal,
+  ): Promise<ArrayLike<number>>;
 }
 
 /** The virtual stitched-slab volume: uint16 counts from the slab's log(I+1) crops, (z, y, x) C order = x fastest. */
@@ -243,15 +264,18 @@ export function slabProvider(open: () => Promise<SlabLike>): VolumeProvider {
   };
 }
 
-/** Register the service worker. A page opened directly from a link is not controlled on its first load, so its virtual
- * volume requests went to the network and failed: reload once in that case (`shouldReload` decides, e.g. from the URL).
- * What counts is control at load time: the worker claims the page on activation, but the failed requests stay failed. */
+/** Register the service worker. A page opened directly from a link is not controlled by this site's worker on its first
+ * load, so its virtual volume requests went to the network and failed: reload once in that case (`shouldReload` decides,
+ * e.g. from the URL). What counts is control at load time: the worker claims the page on activation, but the failed
+ * requests stay failed. */
 export async function registerVolumeWorker(
-  container: { register(url: string): Promise<unknown>; ready: Promise<unknown>; controller: unknown | null },
+  container: { register(url: string): Promise<unknown>; ready: Promise<unknown>; controller: { scriptURL: string } | null },
   swUrl: string,
   o: { shouldReload: () => boolean; reload: () => void },
 ): Promise<boolean> {
-  const controlledAtLoad = !!container.controller;
+  // controlled by this site's worker: a pull request preview (pr-<n>/) first opened in a browser that has the production
+  // worker is controlled by that one, which leaves the preview's requests alone (scopedPath), so it counts as not controlled
+  const controlledAtLoad = container.controller?.scriptURL === swUrl;
   try {
     await container.register(swUrl);
     await container.ready;

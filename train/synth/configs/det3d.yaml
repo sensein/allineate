@@ -1,0 +1,11 @@
+# 3-D nuclei detector trained on synthetic 000108-like volumes (issue #157). Generator: hwseg.synth.generator with
+# the bank-measured priors (train/synth/priors.json); the #155 case recipes are augmentation (synth.cases weights).
+seed: 157
+synth:
+  mode: 3d
+  shape: [16, 64, 64]
+  cases: {full: 0.4, planes: 0.1, chunk: 0.1, stride_masked: 0.1, stride_compact: 0.3}
+model: {name: unet3d, width: 16, depth: 4, max_width: 128, heads: [nuclei], kernel_z: 3}
+optim: {lr: 2.0e-3, weight_decay: 3.0e-5, warmup_steps: 200, schedule: cosine}
+train: {steps: 6000, batch_size: 16, num_workers: 15, amp: bf16, log_every: 50, ckpt_every: 250, keep_ckpts: 2}
+run: {name: det3d}

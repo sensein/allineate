@@ -36,6 +36,11 @@ function planeAxis(normal, displayIdx, names, tol = 1e-3) {
 var toLevelCoord = (g, off, f) => (g - off) / f - 0.5;
 var toLevelIndex = (g, off, f) => Math.floor((g - off) / f);
 var fromLevelCoord = (v, off, f) => (v + 0.5) * f + off;
+var planeSlab = (index, off, f) => ({
+  plane: fromLevelCoord(index, off, f),
+  half: f / 2
+});
+var inSlab = (g, { plane, half }) => g - plane >= -half && g - plane < half;
 function fractionalTransform(off, f, spUm) {
   const fr = [2, 1, 0].map((a) => {
     const q = (off[a] ?? 0) / f;
@@ -86,17 +91,166 @@ function constantAxis(points, dimIdx, tol = 0.5) {
   }
   return null;
 }
-function strokeEdit(id, task, mode, cls, axis, index, a0, b0, h, w, mask, vertices, params) {
-  if (mask.length !== h * w) throw new RangeError(`mask has ${mask.length} values, expected ${h} x ${w}`);
-  const box = axis === "z" ? [index, a0, b0, 1, h, w] : axis === "y" ? [a0, index, b0, h, 1, w] : [a0, b0, index, h, w, 1];
+var SHAPE_KINDS = ["line", "polygon", "freehand"];
+var isClosedKind = (k) => k !== "line";
+var minVertices = (k) => isClosedKind(k) ? 3 : 2;
+var listLabel = (task, cls, name) => ({ source: "list", list: task, text: name, class: cls });
+var LABEL_SOURCES = ["list", "ontology", "text"];
+var LABEL_MAX = 256;
+var IRI_MAX = 2048;
+var CURIE_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}:[A-Za-z0-9_.~-]{1,192}$/;
+var IRI_RE = /^https?:\/\/[^\s"'<>]{1,2040}$/;
+var isClassId = (c) => typeof c === "number" && Number.isInteger(c) && c > 0 && c < 256;
+function sanitizeLabel(lab, isClass = () => true) {
+  if (!lab || typeof lab !== "object" || Array.isArray(lab)) return null;
+  const l = lab;
+  const str = (v, max) => typeof v === "string" && v.length > 0 && v.length <= max;
+  if (!LABEL_SOURCES.includes(l.source) || !str(l.text, LABEL_MAX)) return null;
+  const out = { source: l.source, text: l.text };
+  for (const k of ["list", "term", "ontology", "version", "iri"]) {
+    if (l[k] === void 0) continue;
+    if (!str(l[k], k === "iri" ? IRI_MAX : LABEL_MAX)) return null;
+    out[k] = l[k];
+  }
+  if (l.class !== void 0) {
+    if (!isClassId(l.class) || !isClass(l.class)) return null;
+    out.class = l.class;
+  }
+  if (out.term !== void 0 && !CURIE_RE.test(out.term)) return null;
+  if (out.iri !== void 0 && !IRI_RE.test(out.iri)) return null;
+  if (out.source === "list" && !out.list) return null;
+  if (out.source === "ontology" && !(out.term && out.iri && out.ontology)) return null;
+  return out;
+}
+var fallbackLabel = (task, cls, name) => task ? listLabel(task, cls, name) : { source: "text", text: name || String(cls), class: cls };
+var shapeColor = (c) => typeof c === "string" && /^#[0-9a-fA-F]{6}$/.test(c) ? c.toLowerCase() : null;
+function shapeId(rand = Math.random) {
+  let s = "s";
+  for (let i = 0; i < 10; i++) s += Math.floor(rand() * 36).toString(36);
+  return s;
+}
+function roundVertices(vertices, grid = 0.1) {
+  const out = [];
+  const r = (v) => Math.round(Math.round(v / grid) * grid * 1e4) / 1e4;
+  for (const [a, b] of vertices) {
+    const v = [r(a), r(b)];
+    const last = out[out.length - 1];
+    if (!last || last[0] !== v[0] || last[1] !== v[1]) out.push(v);
+  }
+  return out;
+}
+function simplifyOpen(points, tol) {
+  const p = points.map(([a, b]) => [a, b]);
+  if (!(tol > 0) || p.length < 3) return p;
+  const keep = new Uint8Array(p.length);
+  keep[0] = keep[p.length - 1] = 1;
+  const stack = [[0, p.length - 1]];
+  while (stack.length) {
+    const [i, j] = stack.pop();
+    if (j <= i + 1) continue;
+    const [ia, ib] = p[i];
+    const da = p[j][0] - ia;
+    const db = p[j][1] - ib;
+    const L = Math.hypot(da, db);
+    let best = -1;
+    let bestD = -1;
+    for (let k = i + 1; k < j; k++) {
+      const sa = p[k][0] - ia;
+      const sb = p[k][1] - ib;
+      const d = L > 0 ? Math.abs(sa * db - sb * da) / L : Math.hypot(sa, sb);
+      if (d > bestD) {
+        bestD = d;
+        best = k;
+      }
+    }
+    if (bestD > tol) {
+      keep[best] = 1;
+      stack.push([i, best], [best, j]);
+    }
+  }
+  return p.filter((_, k) => keep[k]);
+}
+function draftKey(key, kind, vertices) {
+  if (key === "Escape") return "cancel";
+  if (key === "Enter") return vertices >= minVertices(kind) ? "finish" : "short";
+  if (key === "Backspace") return vertices > 1 ? "pop" : "cancel";
+  return null;
+}
+function shapeMeta(s) {
   return {
-    id,
-    task,
-    box,
-    data: mask,
-    fill: mode === "add" ? cls : 0,
-    stroke: { cls, mode, axis, index, vertices, ...params ? { params } : {} }
+    sid: s.id,
+    kind: s.kind,
+    fill: s.fill ? 1 : 0,
+    axis: s.axis,
+    index: s.index,
+    cls: s.cls,
+    mode: s.mode,
+    label: s.label,
+    author: s.author,
+    created: s.created,
+    ...s.params ? { params: s.params } : {},
+    ...s.color ? { color: s.color } : {}
   };
+}
+function shapeFromMeta(m, name, isClass = () => true) {
+  const kind = SHAPE_KINDS.includes(m.kind) ? m.kind : "freehand";
+  const closed = isClosedKind(kind);
+  const cls = typeof m.cls === "number" ? m.cls : 0;
+  const task = typeof m.task === "string" ? m.task : "";
+  const label = sanitizeLabel(m.label, isClass) ?? fallbackLabel(task, cls, name(cls));
+  const axis = m.axis === "x" || m.axis === "y" || m.axis === "z" ? m.axis : null;
+  return {
+    id: typeof m.sid === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(m.sid) ? m.sid : "",
+    kind,
+    closed,
+    fill: closed && m.fill !== 0,
+    mode: m.mode === "subtract" ? "subtract" : "add",
+    cls,
+    label,
+    axis,
+    index: typeof m.index === "number" && Number.isInteger(m.index) ? m.index : null,
+    author: typeof m.author === "string" ? m.author.slice(0, LABEL_MAX) : "",
+    created: typeof m.created === "string" ? m.created.slice(0, 64) : "",
+    ...m.params && typeof m.params === "object" && !Array.isArray(m.params) ? { params: { ...m.params } } : {},
+    ...shapeColor(m.color) ? { color: shapeColor(m.color) } : {}
+  };
+}
+function axisIndices(names) {
+  const d = { x: names.indexOf("x"), y: names.indexOf("y"), z: names.indexOf("z") };
+  return d.x >= 0 && d.y >= 0 && d.z >= 0 ? d : null;
+}
+function outlinePoints(s, names, off, f, rest) {
+  const [pa, pb] = inPlaneAxes(s.axis);
+  const at = (ax, v) => fromLevelCoord(v, off[AXIS_INDEX[ax]], f);
+  const vs = s.closed && s.vertices.length ? [...s.vertices, s.vertices[0]] : s.vertices;
+  return vs.map(([a, b]) => names.map((k) => k === s.axis ? at(s.axis, s.index) : k === pa ? at(pa, a) : k === pb ? at(pb, b) : rest(k)));
+}
+function shapeEdit(id, task, shape, raster) {
+  if (!raster || !shape.closed || !shape.fill) return { id, task, box: [0, 0, 0, 0, 0, 0], data: new Uint8Array(0), fill: null, shape };
+  const { a0, b0, h, w, mask } = raster;
+  if (mask.length !== h * w) throw new RangeError(`mask has ${mask.length} values, expected ${h} x ${w}`);
+  const index = shape.index;
+  const box = shape.axis === "z" ? [index, a0, b0, 1, h, w] : shape.axis === "y" ? [a0, index, b0, h, 1, w] : [a0, b0, index, h, w, 1];
+  return { id, task, box, data: mask, fill: shape.mode === "add" ? shape.cls : 0, shape };
+}
+function strokeEdit(id, task, mode, cls, axis, index, a0, b0, h, w, mask, vertices, params) {
+  const shape = {
+    id: "s" + id,
+    kind: "freehand",
+    closed: true,
+    fill: true,
+    mode,
+    cls,
+    label: listLabel(task, cls, String(cls)),
+    axis,
+    index,
+    level: 0,
+    vertices,
+    author: "",
+    created: "",
+    ...params ? { params } : {}
+  };
+  return shapeEdit(id, task, shape, { a0, b0, h, w, mask });
 }
 var intersect = (a0, a1, b0, b1) => [Math.max(a0, b0), Math.min(a1, b1)];
 function renderBox(edits, task, x0, x1, y0, y1, z0, z1) {
@@ -166,6 +320,160 @@ function changedVoxels(edits, edit) {
   }
   return n;
 }
+function displayToViewport(invView, display) {
+  const m = (i) => invView[i] ?? 0;
+  const c0 = [m(0), m(1), m(2)];
+  const c1 = [m(4), m(5), m(6)];
+  const r = [0, 1, 2].map((i) => (display[i] ?? 0) - m(12 + i));
+  const dot = (a2, b2) => a2[0] * b2[0] + a2[1] * b2[1] + a2[2] * b2[2];
+  const a = dot(c0, c0);
+  const b = dot(c0, c1);
+  const d = dot(c1, c1);
+  const p = dot(c0, r);
+  const q = dot(c1, r);
+  const det = a * d - b * b;
+  if (!(Math.abs(det) > 1e-30)) return [0, 0];
+  return [(p * d - q * b) / det, (q * a - p * b) / det];
+}
+function shapeGlobal(s, position, dimIdx, off, f) {
+  const [pa, pb] = inPlaneAxes(s.axis);
+  return s.vertices.map(([a, b]) => {
+    const g = Array.from(position);
+    g[dimIdx[pa]] = fromLevelCoord(a, off[AXIS_INDEX[pa]], f);
+    g[dimIdx[pb]] = fromLevelCoord(b, off[AXIS_INDEX[pb]], f);
+    return g;
+  });
+}
+function shapeCentre(s, off, f) {
+  const [pa, pb] = inPlaneAxes(s.axis);
+  const mid = (i) => {
+    const v = s.vertices.map((p) => p[i]);
+    return v.length ? (Math.min(...v) + Math.max(...v)) / 2 : 0;
+  };
+  const out = { z: 0, y: 0, x: 0 };
+  out[s.axis] = fromLevelCoord(s.index, off[AXIS_INDEX[s.axis]], f);
+  out[pa] = fromLevelCoord(mid(0), off[AXIS_INDEX[pa]], f);
+  out[pb] = fromLevelCoord(mid(1), off[AXIS_INDEX[pb]], f);
+  return out;
+}
+function globalToPlane(g, axis, dimIdx, off, f) {
+  const [pa, pb] = inPlaneAxes(axis);
+  return [toLevelCoord(g[dimIdx[pa]] ?? 0, off[AXIS_INDEX[pa]], f), toLevelCoord(g[dimIdx[pb]] ?? 0, off[AXIS_INDEX[pb]], f)];
+}
+function nearestVertex(pts, p) {
+  let i = -1;
+  let d = Infinity;
+  pts.forEach(([x, y], k) => {
+    const dk = Math.hypot(x - p[0], y - p[1]);
+    if (dk < d) {
+      d = dk;
+      i = k;
+    }
+  });
+  return { i, d };
+}
+function nearestEdge(pts, closed, p) {
+  let best = { i: -1, t: 0, d: Infinity, at: [0, 0] };
+  const n = pts.length;
+  const edges = closed && n > 2 ? n : n - 1;
+  for (let i = 0; i < edges; i++) {
+    const [x0, y0] = pts[i];
+    const [x1, y1] = pts[(i + 1) % n];
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const L2 = dx * dx + dy * dy;
+    const t = L2 > 0 ? Math.max(0, Math.min(1, ((p[0] - x0) * dx + (p[1] - y0) * dy) / L2)) : 0;
+    const at = [x0 + t * dx, y0 + t * dy];
+    const d = Math.hypot(p[0] - at[0], p[1] - at[1]);
+    if (d < best.d) best = { i, t, d, at };
+  }
+  return best;
+}
+function pointInPolygon(pts, p) {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [xi, yi] = pts[i];
+    const [xj, yj] = pts[j];
+    if (yi > p[1] !== yj > p[1] && p[0] < (xj - xi) * (p[1] - yi) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+function polygonArea(pts) {
+  let s = 0;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) s += (pts[j][0] + pts[i][0]) * (pts[j][1] - pts[i][1]);
+  return Math.abs(s) / 2;
+}
+function simplifyClosed(points, tol) {
+  const p = points.map(([a2, b2]) => [a2, b2]);
+  if (!(tol > 0) || p.length < 4) return p;
+  const far = farthestFromFirst(p);
+  const first = simplifyOpen(p.slice(0, far + 1), tol);
+  const second = simplifyOpen([...p.slice(far), p[0]], tol);
+  const out = [...first, ...second.slice(1, -1)];
+  if (out.length >= 3) return out;
+  const [a, b] = [p[0], p[far]];
+  let k = -1;
+  let kd = -1;
+  p.forEach((v, i) => {
+    if (i === 0 || i === far) return;
+    const d = Math.abs((b[0] - a[0]) * (v[1] - a[1]) - (b[1] - a[1]) * (v[0] - a[0]));
+    if (d > kd) {
+      kd = d;
+      k = i;
+    }
+  });
+  return [0, far, k].sort((x, y) => x - y).map((i) => p[i]);
+}
+var farthestFromFirst = (p) => {
+  let far = 1;
+  let fd = -1;
+  p.forEach(([a, b], i) => {
+    const d = Math.hypot(a - p[0][0], b - p[0][1]);
+    if (d > fd) {
+      fd = d;
+      far = i;
+    }
+  });
+  return far;
+};
+function applyShapeOp(s, o) {
+  const vs = s.vertices.map(([a, b]) => [a, b]);
+  const n = vs.length;
+  const finite = (v) => v.length === 2 && v.every((x) => Number.isFinite(x));
+  const same = { kind: s.kind, closed: s.closed, fill: s.fill };
+  const idx = (i, max) => Number.isInteger(i) && i >= 0 && i < max;
+  switch (o.op) {
+    case "move":
+      if (!idx(o.i, n) || !finite(o.v)) return { error: "no such vertex" };
+      vs[o.i] = [o.v[0], o.v[1]];
+      return { ...same, vertices: vs };
+    case "insert":
+      if (!idx(o.i, n + 1) || !finite(o.v)) return { error: "no such edge" };
+      vs.splice(o.i, 0, [o.v[0], o.v[1]]);
+      return { ...same, vertices: vs };
+    case "delete":
+      if (!idx(o.i, n)) return { error: "no such vertex" };
+      if (n - 1 < minVertices(s.kind))
+        return { error: `a ${s.kind} needs at least ${minVertices(s.kind)} vertices: delete the shape instead` };
+      vs.splice(o.i, 1);
+      return { ...same, vertices: vs };
+    case "translate":
+      if (!finite(o.d)) return { error: "not a displacement" };
+      return { ...same, vertices: vs.map(([a, b]) => [a + o.d[0], b + o.d[1]]) };
+    case "simplify": {
+      if (!(o.tol > 0)) return { error: "the tolerance must be positive" };
+      const out = s.closed ? simplifyClosed(vs, o.tol) : simplifyOpen(vs, o.tol);
+      return { ...same, vertices: out };
+    }
+    case "close":
+      if (s.closed) return { error: "the shape is already closed" };
+      if (n < 3) return { error: "a closed shape needs at least 3 vertices" };
+      return { kind: "polygon", closed: true, fill: o.fill, vertices: vs };
+    case "open":
+      if (!s.closed) return { error: "the shape is already open" };
+      return { kind: "line", closed: false, fill: false, vertices: vs };
+  }
+}
 var TraceStore = class {
   history = [[]];
   at = 0;
@@ -174,6 +482,10 @@ var TraceStore = class {
   rev = 0;
   get edits() {
     return this.history[this.at];
+  }
+  /** the vector shapes, in drawing order */
+  get shapes() {
+    return this.edits.flatMap((e) => e.shape ? [e.shape] : []);
   }
   newId() {
     return this.nextId++;
@@ -186,6 +498,25 @@ var TraceStore = class {
   }
   add(...edits) {
     if (edits.length) this.commit([...this.edits, ...edits]);
+  }
+  /** Replace edit `id` with `next`, in place (so the drawing order stays): one undo step. False if there is no such edit. */
+  replace(id, next) {
+    const i = this.edits.findIndex((e) => e.id === id);
+    if (i < 0) return false;
+    const list = this.edits.slice();
+    list[i] = next;
+    this.commit(list);
+    return true;
+  }
+  /** Remove edit `id`: one undo step. False if there is no such edit. */
+  remove(id) {
+    if (!this.edits.some((e) => e.id === id)) return false;
+    this.commit(this.edits.filter((e) => e.id !== id));
+    return true;
+  }
+  /** The edit holding the shape with id `sid`, if any. */
+  shapeEdit(sid) {
+    return this.edits.find((e) => e.shape?.id === sid);
   }
   clear(task) {
     const keep = task === void 0 ? [] : this.edits.filter((e) => e.task !== task);
@@ -221,18 +552,48 @@ var TraceStore = class {
 };
 export {
   AXIS_INDEX,
+  CURIE_RE,
+  IRI_RE,
+  SHAPE_KINDS,
   TraceStore,
+  applyShapeOp,
+  axisIndices,
   changedVoxels,
   constantAxis,
   countLabels,
   displayToGlobal,
+  displayToViewport,
+  draftKey,
+  fallbackLabel,
   fractionalTransform,
   fromLevelCoord,
+  globalToPlane,
   inPlaneAxes,
+  inSlab,
+  isClosedKind,
+  listLabel,
+  minVertices,
+  nearestEdge,
+  nearestVertex,
+  outlinePoints,
   outlineSkipReason,
   pathToPlane,
   planeAxis,
+  planeSlab,
+  pointInPolygon,
+  polygonArea,
   renderBox,
+  roundVertices,
+  sanitizeLabel,
+  shapeCentre,
+  shapeColor,
+  shapeEdit,
+  shapeFromMeta,
+  shapeGlobal,
+  shapeId,
+  shapeMeta,
+  simplifyClosed,
+  simplifyOpen,
   strokeEdit,
   taskBounds,
   toLevelCoord,
