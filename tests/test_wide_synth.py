@@ -96,7 +96,7 @@ def test_v3_configs_nuclear_only_and_v2_hash_kept():
 def test_negative_volumes_have_no_nuclei(priors):
     import dataclasses
     s = G.generate(5, (8, 48, 48), priors, "LEC", domain=dataclasses.replace(G.DOMAIN, density_factor=(1e-9, 1e-9)))
-    assert s["inst"].max() == 0 and s["vessels"].any()
+    assert s["inst"].max() == 0 and s["meta"]["vessels"] >= 1          # lectin: vessels, no nuclei
 
 
 def test_instance_stats_touching_fill_and_u50():

@@ -415,6 +415,82 @@ What would fix it, and is not done here: re-balance the display set (lower proba
 nuclei) or widen the generator's geometry ranges, then repeat this protocol with held-out geometry in the
 publication rule from the start.
 
+## Round 4: widened geometry, nuclear stains only (issue #225)
+
+The display set stays on by default (#217); the held-out-geometry loss of round 3 is to be fixed by widening the
+synthetic ranges. Two corrections to the design: **YO and NN are cell / nuclear stains; LEC (lectin) is a vessel
+stain.** The nuclei detectors are trained and claimed for YO and NN only; LEC views are a negative check (false
+detections where there are no nuclei). Vessels are a separate model (below).
+
+### Ranges measured (`hwseg.synth.ranges`, declared before training)
+
+On every train-split 000108 view where the detectors are served (in-plane voxels 0.34-5.25 um; 196 YO and 168 NN
+views over all such levels and grids) and on 60 synthetic volumes per stain of each generator domain, drawn on the
+same grids, the same nuclei rule gives instances. Rule against rule (p50 / p99 over views or instances):
+
+| | YO diameter um | YO local density /mm^3 (50 um columns) | YO touching share | NN diameter um | NN local density | NN touching |
+|---|---|---|---|---|---|---|
+| real 000108 | 8.6 / 15.4 | 82k / 202k | 0.07 / 0.58 | 6.8 / 13.0 | 62k / 260k | 0.01 / 0.35 |
+| v2 ranges | 7.8 / 13.3 | 64k / 258k | 0.00 / 0.22 | 8.2 / 11.4 | 110k / 333k | 0.00 / 0.20 |
+| old held-out geometry | 8.7 / 15.3 | 135k / 234k | 0.05 / 0.31 | 8.5 / 12.6 | 115k / 301k | 0.03 / 0.19 |
+| widened (`WIDE`) | 7.5 / 13.3 | 82k / 274k | 0.02 / 0.26 | 7.6 / 11.2 | 92k / 392k | 0.01 / 0.09 |
+| new held-out (`HELDOUT_V2`) | 8.2 / 14.5 | 86k / 207k | 0.09 / 0.28 | 7.8 / 11.8 | 83k / 277k | 0.01 / 0.23 |
+
+What this shows, and its limits:
+
+- **Sizes.** Real YO reaches the old held-out geometry's rule-measured sizes (p99 15.4 vs 15.3 um), beyond v2's
+  (13.3): real nuclei larger than v2's range exist, which explains part of the round-3 loss. The rule saturates
+  (its 3.5 um DoG scale): the new held-out set's true diameters (p50 15 um, p99 37 um) read as 8-15 um. So sizes
+  are covered by the generator's truth: `WIDE` spans 0.5-2.5x the prior diameter (truth p99 25 um), which contains
+  the old held-out range (1.6-2.2x).
+- **Touching and clusters.** Real views show more touching rule instances (YO p99 0.58) than any synthetic domain
+  read by the rule, including the new held-out set whose nuclei nearly all touch by truth (0.98). The rule
+  fragments textured real nuclei, so its touching share is not comparable across real and synthetic data; the
+  generator covers touching by construction instead: `WIDE` lowers the hard core to 0.3-0.8 of the summed radii
+  (v2: 0.75) and clusters 60 % of volumes (Thomas process, 2-12 nuclei per cluster, sigma 0.5-2 diameters); by
+  truth up to 80 % of nuclei touch (p99).
+- **Density.** Local densities are covered by v2 already (rule p99 258k vs 202k real YO); `WIDE` widens the density
+  factor to 0.3-6x (log-uniform) for the clustered, packed volumes.
+- **Shape.** In-plane axis ratios (rule, instances of at least four voxels) agree across real and synthetic sets
+  (median 0.5-0.6); `WIDE` spans axis ratios 0.5-1.5 and shape noise 0-0.6.
+
+`WIDE` (in `generator.py`): diameter x0.5-2.5 (within-volume spread 0.25 log), density x0.3-6, axis ratio 0.5-1.5,
+shape noise 0-0.6, hard core 0.3-0.8, clusters as above. It contains v2's ranges and the old held-out geometry,
+which becomes an in-range check.
+
+**New held-out geometry** (`HELDOUT_V2`, `evaluate --geometry heldout2`, seeds of its own, untouched until the
+report): beyond `WIDE` on every geometric axis at once: diameter x2.6-3.3, axis ratio 0.35-1.65, shape noise
+0.65-0.85, hard core 0.1-0.25, always clustered with bigger (14-24) and tighter (sigma 0.3-0.5 diameters) clusters;
+density x1-3 (with nuclei this large the volumes are packed: truth fill p99 0.39, touching 0.98).
+
+**Window check** (#217 review: the viewer's `upper` window starts at the patch's 50th percentile, so its meaning may
+change with how much of the patch nuclei fill). `u50` = (p50 - background) / (nucleus level - background) per
+volume, by truth fill: 0.00 under 5 % fill, 0.03-0.05 at 5-20 %, 0.10-0.12 at 20-45 % (YO; NN alike). The window
+start moves towards the nuclei only once they fill a fifth of the patch, and then by a tenth of the
+background-to-nucleus step; real views fill under 5 % by the rule (p99; a lower bound). Not confirmed as a material
+effect: the windows stay patch percentiles, and no background-referenced arm is trained.
+
+### Protocol (declared before training)
+
+- **Runs**: `det3d_v3.yaml` and `det2d_v3.yaml` (widened geometry, YO / NN, display set on), seeds 157, 158 and 159
+  (disjoint training seed ranges); same model, steps (6000) and batch as v2; final checkpoint.
+- **Decoding thresholds** on validation volumes of each model's own training ranges (v3: `--val-geometry wide`;
+  v2: its round-2 thresholds on v2's ranges), YO / NN.
+- **Published seed**: the seed with the highest validation F1 at IoU 0.5 (mean of `det3d` and `det2d` at their
+  chosen thresholds). Spread across seeds is reported for every test.
+- **Truth, synthetic** (report seeds, YO and NN; LEC no longer counts): seed-held-out volumes on v2's ranges (the
+  YO / NN volumes of round 2), the widened ranges (`wide`), the old held-out geometry (`heldout`, in-range for v3)
+  and the new held-out geometry (`heldout2`). **Truth, public**: CellSeg3D (centroid F1, F1 at IoU 0.5).
+- **Per stain**: YO and NN cells (indicative under 30 volumes). **Robustness**: round 3's 23 display settings on
+  synthetic truth and consistency on held-out 000108 YO / NN views. **Negative check**: synthetic LEC volumes with
+  vessels and no nuclei (detections and foreground voxels per mm^3) and held-out 000108 LEC views (detections per
+  mm^3 beside the YO / NN rate; indicative).
+- **Publication rule**: the published seed and the mean over seeds must both be (1) *no worse on truth*: F1 at IoU
+  0.5 at least v2's minus 0.02 for `det3d` on `vol3d` and `det2d` on `plane2d` on each of the seed-held-out,
+  old held-out geometry and new held-out geometry sets, and CellSeg3D centroid F1 at least v2's minus 0.02 for
+  `det3d` and `det2d_link`; (2) *more robust*: higher mean F1 over display settings than v2 on both rows and higher
+  mean bank consistency (Dice) for both detectors. Otherwise v2 stays.
+
 ## Limits
 
 - **Synthetic accuracy is not 000108 accuracy.** The generator is a guess at the data, calibrated by a weak rule;
