@@ -186,12 +186,13 @@ $('nglink').onchange = () => {
 const PY_EXAMPLE = `import numpy as np
 from scipy import ndimage as ndi              # loaded on first import (a few seconds)
 
-v = await ng.read(depth=7)                    # log(I+1) under the current view: v.data[z, y, x]
+v = await ng.read(depth=7)                    # log(I+1) under the current view: v.data[z, y, x]; NaN = no data
 print(v)
 sig = 3.0 / np.mean(v.spacing_um)             # ~3 um smoothing, in voxels
-g = ndi.gaussian_filter(v.data, sig)
-bg = ndi.gaussian_filter(v.data, 4 * sig)
-mask = (g - bg) > 0.25                        # local-contrast threshold
+img = v.filled()                              # no data -> median of the image, so NaN does not spread through scipy
+g = ndi.gaussian_filter(img, sig)
+bg = ndi.gaussian_filter(img, 4 * sig)
+mask = v.valid & ((g - bg) > 0.25)            # local-contrast threshold, only where there is data
 labels, n = ndi.label(mask)                   # one id per connected blob
 print(n, "blobs at level", v.level)
 await ng.segmentation(labels.astype(np.uint32), view=v, name="python blobs")

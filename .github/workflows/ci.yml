@@ -315,7 +315,7 @@ jobs:
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/fresh_link_test.mjs
-      - name: Python demos in Pyodide (YO + NN, coarse and fine zoom)
+      - name: Python demos in Pyodide (YO + NN, coarse and fine zoom; tissue on a stitched slab with no-data voxels)
         if: matrix.shard == 4
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}", STAINS: "YO,NN", PS: "150,1.2" }
         run: node demo/test/py_demos_test.mjs

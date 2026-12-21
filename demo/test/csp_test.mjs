@@ -46,7 +46,7 @@ const watchPage = (p) => { const log = { console: [], dialogs: [], errors: [] };
   p.on('dialog', (d) => { log.dialogs.push(d.message().slice(0, 120)); d.dismiss().catch(() => {}); }); return log; };
 const CODE = `import numpy as np
 v = await ng.read(depth=1)
-lab = (v.data > np.percentile(v.data, 99.5)).astype(np.uint32)
+lab = (v.valid & (v.filled() > np.percentile(v.data[v.valid], 99.5))).astype(np.uint32)
 print("bright voxels", int(lab.sum()))
 await ng.segmentation(lab, view=v, name="framed")
 `;
