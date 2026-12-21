@@ -2,12 +2,14 @@
 import { chromium } from 'playwright';
 import { ngState } from '../ng-state.js';
 import http from 'http'; import fs from 'fs'; import path from 'path';
+import { watchCsp } from './csp_watch.mjs';
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8261), ASSET = process.env.ASSET;
-const mime = { '.js': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
+const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?')[0].split('#')[0]); if (f.endsWith('/')) f += 'index.html';
   if (!fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end(); }
   r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f)); }).listen(PORT);
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU', '--disable-vulkan-surface', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--headless=new'] });
+const csp = watchCsp(browser); process.on('exit', () => console.log('Content Security Policy violations:', csp.summary()));   // issue #71
 const page = await browser.newPage({ viewport: { width: 1300, height: 800 } });
 page.on('pageerror', (e) => console.log('[pageerror]', e.message.slice(0, 200)));
 const sp = [2.5632620818012344, 3.625, 2.5632620818012344];
@@ -22,9 +24,10 @@ from scipy import ndimage as ndi
 v = await ng.read(depth=5)
 print(v)
 sig = 3.0 / np.mean(v.spacing_um)
-g = ndi.gaussian_filter(v.data, sig)
-bg = ndi.gaussian_filter(v.data, 4 * sig)
-mask = (g - bg) > 0.25
+img = v.filled()
+g = ndi.gaussian_filter(img, sig)
+bg = ndi.gaussian_filter(img, 4 * sig)
+mask = v.valid & ((g - bg) > 0.25)
 labels, n = ndi.label(mask)
 print(n, "blobs at level", v.level)
 await ng.segmentation(labels.astype(np.uint32), view=v, name="python blobs")

@@ -1,0 +1,1043 @@
+{
+ "about": "Credits for allineate (issue #161): the one machine-readable source for the About panel (demo/about.js). tests/test_credits.py fails when a bundled or vendored package or a registry model has no entry, or a licence file is missing. Citations were checked against Crossref, DataCite, arXiv and the DANDI API on 2026-12-20.",
+ "updated": "2026-12-20",
+ "project": {
+  "name": "allineate",
+  "url": "https://github.com/sensein/allineate",
+  "licence": "Apache-2.0",
+  "citation_file": "https://github.com/sensein/allineate/blob/main/CITATION.cff"
+ },
+ "data": [
+  {
+   "id": "dandi-000108",
+   "name": "DANDI:000108, Light sheet imaging of the human brain",
+   "version": "draft",
+   "licence": "CC-BY-4.0",
+   "url": "https://dandiarchive.org/dandiset/000108",
+   "doi": null,
+   "doi_note": "The dandiset has no published version, so it has no version DOI (DANDI API, checked 2026-12-20). Cite the draft by its URL.",
+   "citation": "Kamentsky L, Marx S, Park J, Su-Arcaro C, Moukheiber M, Zhao V (2023). Light sheet imaging of the human brain (Version draft) [Data set]. DANDI archive. https://dandiarchive.org/dandiset/000108/draft",
+   "contributors": [
+    "Lee Kamentsky",
+    "Slayton Marx",
+    "Juhyuk Park",
+    "Clover Su-Arcaro",
+    "Mira Moukheiber",
+    "Victor Zhao"
+   ],
+   "funding": "NIH (funder listed in the dandiset metadata)",
+   "used_for": "The images the page streams (OME-Zarr from the DANDI S3 bucket), the snapshot bank and the training and evaluation data"
+  },
+  {
+   "id": "dandi-archive",
+   "name": "DANDI Archive",
+   "version": null,
+   "licence": "Apache-2.0",
+   "url": "https://dandiarchive.org",
+   "doi": "10.5281/zenodo.7525935",
+   "citation": "DANDI Archive software, Zenodo (all versions): https://doi.org/10.5281/zenodo.7525935",
+   "used_for": "Hosts and serves DANDI:000108; its API and S3 bucket are where the page reads the data"
+  }
+ ],
+ "software_page": [
+  {
+   "id": "neuroglancer",
+   "name": "Neuroglancer",
+   "version": "2.41.2",
+   "licence": "Apache-2.0",
+   "url": "https://github.com/google/neuroglancer",
+   "commit": "547848ac653071f5b0d4600d18d6117bb1eb0967",
+   "pinned_in": "scripts/build_neuroglancer.sh",
+   "citation": null,
+   "licence_url": "https://github.com/google/neuroglancer/blob/547848ac653071f5b0d4600d18d6117bb1eb0967/LICENSE",
+   "used_for": "The viewer: our build of the pinned commit, with three patches (scripts/neuroglancer/), served under ng/"
+  },
+  {
+   "id": "ng-numcodecs",
+   "name": "numcodecs (JavaScript)",
+   "version": "0.3.2",
+   "licence": "MIT",
+   "url": "https://github.com/manzt/numcodecs.js",
+   "bundled_in": "neuroglancer",
+   "used_for": "Zarr chunk codecs inside Neuroglancer (patched so it makes no code from strings)"
+  },
+  {
+   "id": "ng-nifti-reader-js",
+   "name": "nifti-reader-js",
+   "version": "0.8.0",
+   "licence": "MIT",
+   "url": "https://github.com/rii-mango/NIFTI-Reader-JS",
+   "bundled_in": "neuroglancer",
+   "used_for": "NIfTI reading inside Neuroglancer"
+  },
+  {
+   "id": "ng-gl-matrix",
+   "name": "gl-matrix",
+   "version": "3.1.0",
+   "licence": "MIT",
+   "url": "https://github.com/toji/gl-matrix",
+   "bundled_in": "neuroglancer",
+   "used_for": "Vector and matrix math inside Neuroglancer"
+  },
+  {
+   "id": "ng-codemirror",
+   "name": "CodeMirror",
+   "version": "5.65.16",
+   "licence": "MIT",
+   "url": "https://codemirror.net/5/",
+   "bundled_in": "neuroglancer",
+   "used_for": "Shader editor inside Neuroglancer"
+  },
+  {
+   "id": "ng-lodash-es",
+   "name": "lodash-es",
+   "version": "4.17.21",
+   "licence": "MIT",
+   "url": "https://github.com/lodash/lodash",
+   "bundled_in": "neuroglancer",
+   "used_for": "Utilities inside Neuroglancer"
+  },
+  {
+   "id": "ng-core-js",
+   "name": "core-js",
+   "version": "3.46.0",
+   "licence": "MIT",
+   "url": "https://github.com/zloirock/core-js",
+   "bundled_in": "neuroglancer",
+   "used_for": "JavaScript polyfills inside Neuroglancer"
+  },
+  {
+   "id": "ng-crc-32",
+   "name": "crc-32",
+   "version": "1.2.2",
+   "licence": "Apache-2.0",
+   "url": "https://github.com/SheetJS/js-crc32",
+   "bundled_in": "neuroglancer",
+   "used_for": "Checksums inside Neuroglancer"
+  },
+  {
+   "id": "ng-msgpackr",
+   "name": "msgpackr",
+   "version": "1.11.5",
+   "licence": "MIT",
+   "url": "https://github.com/kriszyp/msgpackr",
+   "bundled_in": "neuroglancer",
+   "used_for": "MessagePack encoding inside Neuroglancer"
+  },
+  {
+   "id": "ng-valibot",
+   "name": "Valibot",
+   "version": "1.1.0",
+   "licence": "MIT",
+   "url": "https://github.com/fabian-hiller/valibot",
+   "bundled_in": "neuroglancer",
+   "used_for": "Schema validation inside Neuroglancer"
+  },
+  {
+   "id": "ng-ikonate",
+   "name": "Ikonate",
+   "version": "1.1.1",
+   "licence": "MIT",
+   "url": "https://github.com/mikolajdobrucki/ikonate",
+   "bundled_in": "neuroglancer",
+   "used_for": "Icons inside Neuroglancer"
+  },
+  {
+   "id": "pyodide",
+   "name": "Pyodide",
+   "version": "314.0.8",
+   "licence": "MPL-2.0",
+   "url": "https://pyodide.org",
+   "pinned_in": "demo/vendor/runtime.js",
+   "licence_file": "vendor/LICENSE-pyodide",
+   "doi": "10.5281/zenodo.5135071",
+   "citation": "The Pyodide development team. Pyodide, Zenodo (all versions): https://doi.org/10.5281/zenodo.5135071",
+   "used_for": "Python in the browser (the Python panel, tracing fills): served from vendor/pyodide/, each file pinned by size and SHA-256"
+  },
+  {
+   "id": "cpython",
+   "name": "CPython",
+   "version": "3.14.2",
+   "licence": "PSF-2.0",
+   "url": "https://www.python.org",
+   "bundled_in": "pyodide",
+   "licence_file": "vendor/LICENSE-cpython",
+   "used_for": "The Python interpreter inside Pyodide, and its standard library (python_stdlib.zip, served with this licence next to it)"
+  },
+  {
+   "id": "emscripten",
+   "name": "Emscripten",
+   "version": "5.0.3",
+   "licence": "MIT OR NCSA",
+   "url": "https://emscripten.org",
+   "bundled_in": "pyodide",
+   "used_for": "The toolchain and runtime Pyodide is compiled with"
+  },
+  {
+   "id": "numpy",
+   "name": "NumPy",
+   "version": "2.4.6",
+   "licence": "BSD-3-Clause",
+   "url": "https://numpy.org",
+   "pinned_in": "demo/vendor/runtime.js",
+   "cites": [
+    "harris2020"
+   ],
+   "used_for": "Arrays in the Python panel (Pyodide wheel, pinned)"
+  },
+  {
+   "id": "scipy",
+   "name": "SciPy",
+   "version": "1.18.0",
+   "licence": "BSD-3-Clause",
+   "url": "https://scipy.org",
+   "pinned_in": "demo/vendor/runtime.js",
+   "cites": [
+    "virtanen2020"
+   ],
+   "used_for": "Image filters and labelling in the Python panel (Pyodide wheel, pinned; loaded on import)"
+  },
+  {
+   "id": "onnxruntime-web",
+   "name": "ONNX Runtime Web",
+   "version": "1.29.0",
+   "licence": "MIT",
+   "url": "https://onnxruntime.ai",
+   "pinned_in": "demo/vendor/runtime.js",
+   "licence_file": "vendor/LICENSE-onnxruntime-web",
+   "citation": "ONNX Runtime developers. ONNX Runtime. https://onnxruntime.ai (as its CITATION.cff asks)",
+   "used_for": "Runs the ONNX reference models (WebGPU or WebAssembly): served from vendor/onnxruntime-web/, pinned by size and SHA-256"
+  },
+  {
+   "id": "onnxruntime-web@1.31.1",
+   "name": "ONNX Runtime Web",
+   "version": "1.31.1",
+   "licence": "MIT",
+   "url": "https://onnxruntime.ai",
+   "pinned_in": "demo/vendor/runtime.js",
+   "licence_file": "vendor/LICENSE-onnxruntime-web-1.31.1",
+   "citation": "ONNX Runtime developers. ONNX Runtime. https://onnxruntime.ai (as its CITATION.cff asks)",
+   "used_for": "Runs the exported 3-D U-Net and the synthetic-data detectors (unet3d_tissue, unet3d_nuclei, synth_det3d, synth_det2d; WebGPU or WebAssembly): served from vendor/onnxruntime-web/1.31.1/, pinned by size and SHA-256"
+  },
+  {
+   "id": "fzstd",
+   "name": "fzstd",
+   "version": "0.1.1",
+   "licence": "MIT",
+   "url": "https://github.com/101arrowz/fzstd",
+   "pinned_in": "package-lock.json",
+   "licence_file": "vendor/LICENSE-fzstd",
+   "used_for": "Zstandard decompression of the zarr chunks (bundled into vendor/fzstd.js by scripts/build.mjs)"
+  },
+  {
+   "id": "clipper-lib",
+   "name": "clipper-lib (Javascript Clipper)",
+   "version": "6.4.2",
+   "licence": "BSL-1.0",
+   "url": "https://sourceforge.net/projects/jsclipper/",
+   "pinned_in": "package-lock.json",
+   "licence_file": "vendor/LICENSE-clipper-lib",
+   "used_for": "Polygon operations for StarDist non-maximum suppression (bundled into vendor/clipper.js by scripts/build.mjs); includes Tom Wu's jsbn"
+  },
+  {
+   "id": "cellpose-port",
+   "name": "Cellpose port (Neurodesk web apps)",
+   "version": "Cellpose 3.1.1.1",
+   "licence": "BSD-3-Clause",
+   "url": "https://github.com/neurodesk/webapps",
+   "licence_file": "nd/LICENSE-cellpose-port",
+   "notice_file": "nd/NOTICE-cellpose",
+   "cites": [
+    "stringer2021",
+    "stringer2025"
+   ],
+   "used_for": "nd/cellpose-core.js, vendored unmodified: tiling, flow dynamics and mask reconstruction for the retired nd_cellpose reference model"
+  },
+  {
+   "id": "stardist-port",
+   "name": "StarDist and CSBDeep port (Neurodesk web apps)",
+   "version": "StarDist 0.9.1, CSBDeep 0.8.1",
+   "licence": "BSD-3-Clause",
+   "url": "https://github.com/neurodesk/webapps",
+   "licence_file": "nd/LICENSE-stardist-port",
+   "notice_file": "nd/NOTICE-stardist",
+   "cites": [
+    "schmidt2018"
+   ],
+   "used_for": "nd/stardist-core.js, vendored: post-processing and tiling for the retired nd_stardist reference model"
+  },
+  {
+   "id": "cellfinder-port",
+   "name": "cellfinder detection port",
+   "version": "cellfinder 1.10.1",
+   "licence": "BSD-3-Clause",
+   "url": "https://github.com/brainglobe/cellfinder",
+   "licence_file": "nd/LICENSE-cellfinder",
+   "cites": [
+    "tyson2021"
+   ],
+   "used_for": "nd/cellfinder-detect.js: classical 3-D cell candidate detection for the retired nd_cellfinder reference model"
+  }
+ ],
+ "software_build": [
+  {
+   "id": "nodejs",
+   "name": "Node.js",
+   "version": "22 (CI)",
+   "licence": "MIT",
+   "url": "https://nodejs.org",
+   "used_for": "Builds, checks and end-to-end tests"
+  },
+  {
+   "id": "typescript",
+   "name": "TypeScript",
+   "version": "6.0.3",
+   "licence": "Apache-2.0",
+   "url": "https://www.typescriptlang.org",
+   "pinned_in": "package.json",
+   "used_for": "The packages/ workspace; typecheck"
+  },
+  {
+   "id": "esbuild",
+   "name": "esbuild",
+   "version": "0.28.2",
+   "licence": "MIT",
+   "url": "https://esbuild.github.io",
+   "pinned_in": "package.json",
+   "used_for": "Builds packages/ into demo/ and bundles the vendored npm modules"
+  },
+  {
+   "id": "vitest",
+   "name": "Vitest",
+   "version": "5.1.2",
+   "licence": "MIT",
+   "url": "https://vitest.dev",
+   "pinned_in": "package.json",
+   "used_for": "Unit tests of the TypeScript packages"
+  },
+  {
+   "id": "eslint",
+   "name": "ESLint and typescript-eslint",
+   "version": "10.16.0 / 8.75.0",
+   "licence": "MIT",
+   "url": "https://eslint.org",
+   "pinned_in": "package.json",
+   "used_for": "Linting"
+  },
+  {
+   "id": "prettier",
+   "name": "Prettier",
+   "version": "3.10.2",
+   "licence": "MIT",
+   "url": "https://prettier.io",
+   "pinned_in": "package.json",
+   "used_for": "Formatting"
+  },
+  {
+   "id": "playwright",
+   "name": "Playwright (with Chromium)",
+   "version": "1.49.1",
+   "licence": "Apache-2.0",
+   "url": "https://playwright.dev",
+   "pinned_in": "package.json",
+   "used_for": "End-to-end tests in headless Chromium with software WebGPU; model gates on GPUs"
+  },
+  {
+   "id": "python",
+   "name": "Python",
+   "version": "3.11+ (CI 3.12)",
+   "licence": "PSF-2.0",
+   "url": "https://www.python.org",
+   "used_for": "The hwseg package, training, evaluation, snapshot bank, tests"
+  },
+  {
+   "id": "uv",
+   "name": "uv",
+   "version": "0.13.12 (CI)",
+   "licence": "MIT OR Apache-2.0",
+   "url": "https://github.com/astral-sh/uv",
+   "used_for": "Python environments from uv.lock"
+  },
+  {
+   "id": "torch",
+   "name": "PyTorch",
+   "version": "2.15.0",
+   "licence": "BSD-3-Clause",
+   "url": "https://pytorch.org",
+   "pinned_in": "uv.lock",
+   "cites": [
+    "ansel2024"
+   ],
+   "used_for": "Training the 3-D U-Net baseline; reference executors of the programs"
+  },
+  {
+   "id": "onnx",
+   "name": "ONNX",
+   "version": "1.23.2",
+   "licence": "Apache-2.0",
+   "url": "https://onnx.ai",
+   "pinned_in": "uv.lock",
+   "used_for": "Model export and checks (export parity test)"
+  },
+  {
+   "id": "onnxruntime",
+   "name": "ONNX Runtime (Python)",
+   "version": "1.32.0",
+   "licence": "MIT",
+   "url": "https://onnxruntime.ai",
+   "pinned_in": "uv.lock",
+   "used_for": "Checks exported ONNX models against PyTorch"
+  },
+  {
+   "id": "onnxscript",
+   "name": "ONNX Script",
+   "version": "0.7.2",
+   "licence": "MIT",
+   "url": "https://github.com/microsoft/onnxscript",
+   "pinned_in": "uv.lock",
+   "used_for": "ONNX export from PyTorch"
+  },
+  {
+   "id": "numpy-py",
+   "name": "NumPy",
+   "version": "2.4.6 / 2.5.5 (by Python version)",
+   "licence": "BSD-3-Clause",
+   "url": "https://numpy.org",
+   "pinned_in": "uv.lock",
+   "cites": [
+    "harris2020"
+   ],
+   "used_for": "Arrays throughout the Python code"
+  },
+  {
+   "id": "scipy-py",
+   "name": "SciPy",
+   "version": "1.17.1 / 1.18.1 (by Python version)",
+   "licence": "BSD-3-Clause",
+   "url": "https://scipy.org",
+   "pinned_in": "uv.lock",
+   "cites": [
+    "virtanen2020"
+   ],
+   "used_for": "Filters, labelling and statistics in the Python code"
+  },
+  {
+   "id": "zarr-python",
+   "name": "zarr-python",
+   "version": "2.18.6",
+   "licence": "MIT",
+   "url": "https://zarr.dev",
+   "pinned_in": "uv.lock",
+   "doi": "10.5281/zenodo.3773449",
+   "citation": "zarr-python developers. zarr-python, Zenodo (all versions): https://doi.org/10.5281/zenodo.3773449",
+   "used_for": "Streaming DANDI:000108 OME-Zarr in Python"
+  },
+  {
+   "id": "numcodecs-py",
+   "name": "numcodecs (Python)",
+   "version": "0.15.2",
+   "licence": "MIT",
+   "url": "https://github.com/zarr-developers/numcodecs",
+   "pinned_in": "uv.lock",
+   "used_for": "Blosc and Zstandard codecs for zarr in Python"
+  },
+  {
+   "id": "fsspec",
+   "name": "fsspec",
+   "version": "2026.9.0",
+   "licence": "BSD-3-Clause",
+   "url": "https://github.com/fsspec/filesystem_spec",
+   "pinned_in": "uv.lock",
+   "used_for": "Remote file access for zarr in Python"
+  },
+  {
+   "id": "pyyaml",
+   "name": "PyYAML",
+   "version": "6.0.5",
+   "licence": "MIT",
+   "url": "https://pyyaml.org",
+   "pinned_in": "uv.lock",
+   "used_for": "Training configs and CI checks"
+  },
+  {
+   "id": "pytest",
+   "name": "pytest",
+   "version": "9.2.0",
+   "licence": "MIT",
+   "url": "https://pytest.org",
+   "pinned_in": "uv.lock",
+   "used_for": "Python tests"
+  },
+  {
+   "id": "ruff",
+   "name": "Ruff",
+   "version": "0.17.6",
+   "licence": "MIT",
+   "url": "https://github.com/astral-sh/ruff",
+   "pinned_in": "uv.lock",
+   "used_for": "Python linting"
+  },
+  {
+   "id": "cellpose",
+   "name": "Cellpose",
+   "version": "3.1.1.1",
+   "licence": "BSD-3-Clause",
+   "url": "https://github.com/MouseLand/cellpose",
+   "cites": [
+    "stringer2021",
+    "stringer2025"
+   ],
+   "used_for": "Reference model: its nuclei weights (ONNX, fetched at run time from the Neurodesk host) and the ported inference code"
+  },
+  {
+   "id": "stardist",
+   "name": "StarDist",
+   "version": "0.9.1",
+   "licence": "BSD-3-Clause",
+   "url": "https://github.com/stardist/stardist",
+   "cites": [
+    "schmidt2018"
+   ],
+   "used_for": "Reference model: the 2D_versatile_fluo weights (ONNX, fetched at run time from the Neurodesk host) and the ported post-processing"
+  },
+  {
+   "id": "csbdeep",
+   "name": "CSBDeep",
+   "version": "0.8.1",
+   "licence": "BSD-3-Clause",
+   "url": "https://github.com/CSBDeep/CSBDeep",
+   "used_for": "Normalization and tiling ported with StarDist"
+  },
+  {
+   "id": "cellfinder",
+   "name": "cellfinder (BrainGlobe)",
+   "version": "1.10.1",
+   "licence": "BSD-3-Clause",
+   "url": "https://github.com/brainglobe/cellfinder",
+   "cites": [
+    "tyson2021"
+   ],
+   "used_for": "Reference model: classical cell candidate detection, ported to JavaScript"
+  },
+  {
+   "id": "vesselboost",
+   "name": "VesselBoost",
+   "version": null,
+   "licence": "MIT",
+   "url": "https://github.com/KMarshallX/VesselBoost",
+   "cites": [
+    "xu2024"
+   ],
+   "used_for": "Reference model: 3-D vessel network (code MIT; the ONNX weights state no licence and are fetched at run time, not redistributed)"
+  },
+  {
+   "id": "neurodesk",
+   "name": "Neurodesk web apps",
+   "version": null,
+   "licence": "MIT",
+   "url": "https://github.com/neurodesk/webapps",
+   "cites": [
+    "renton2024"
+   ],
+   "used_for": "Source of the reference-model ports and of the revision-pinned ONNX weights on Hugging Face (pilot/neurodesk/COMPARE.md)"
+  }
+ ],
+ "models": [
+  {
+   "name": "Hierarchical transformers (hand-programmed)",
+   "ids": [
+    "hier_cells",
+    "hier_vessels",
+    "hier_regions"
+   ],
+   "origin": "hand-programmed in this repository: weights are explicit numbers and generator code, not trained; no training data",
+   "runs_with": "WebGPU (our engine, demo/hier.js and demo/seg.js)",
+   "cites": [
+    "xie2021"
+   ],
+   "cards": [
+    "https://github.com/sensein/allineate/blob/main/docs/models/cards/hier_cells.md",
+    "https://github.com/sensein/allineate/blob/main/docs/models/cards/hier_vessels.md",
+    "https://github.com/sensein/allineate/blob/main/docs/models/cards/hier_regions.md"
+   ],
+   "used_for": "Cells, vessels, and tissue / depth bands / white matter on the current view"
+  },
+  {
+   "name": "Flat programs, hand-written by agents",
+   "ids": [
+    "fable_blobs_v2",
+    "fable_vessels_v2",
+    "exposure",
+    "regions",
+    "fable_blobs",
+    "fable_vessels",
+    "fable_exposure",
+    "fable_tissue",
+    "fable_cortex_wm",
+    "fable_layers"
+   ],
+   "origin": "hand-programmed in this repository: weights are explicit numbers and generator code, not trained; no training data",
+   "runs_with": "WebGPU (demo/engine.js)",
+   "cites": [],
+   "cards": [
+    "https://github.com/sensein/allineate/blob/main/docs/models/cards/fable_blobs_v2.md",
+    "https://github.com/sensein/allineate/blob/main/docs/models/cards/fable_vessels_v2.md",
+    "https://github.com/sensein/allineate/blob/main/docs/models/cards/exposure.md",
+    "https://github.com/sensein/allineate/blob/main/docs/models/cards/regions.md"
+   ],
+   "used_for": "Nuclei / somata, vessels, the display window, and (retired) tissue and region contours"
+  },
+  {
+   "name": "3-D U-Net baseline (trained here; draft)",
+   "ids": [
+    "unet3d_tissue",
+    "unet3d_nuclei"
+   ],
+   "origin": "trained in this repository (issue #12, run unet3d-inlog) on rule-made weak labels from DANDI:000108; weights CC-BY-4.0 on Hugging Face (sensein/allineate), fetched at run time and checked by size and SHA-256",
+   "runs_with": "ONNX Runtime Web 1.31.1",
+   "cites": [
+    "ronneberger2015",
+    "cicek2016",
+    "isensee2021",
+    "billot2023"
+   ],
+   "cards": [
+    "https://github.com/sensein/allineate/blob/main/docs/models/cards/unet3d_tissue.md",
+    "https://github.com/sensein/allineate/blob/main/docs/models/cards/unet3d_nuclei.md",
+    "https://github.com/sensein/allineate/blob/main/docs/models/cards/unet3d_baseline.md"
+   ],
+   "used_for": "Draft tissue and nuclei masks that agree with rule-made labels (not with human truth), to correct in Annotate mode"
+  },
+  {
+   "name": "Synthetic-data nuclei detectors (trained here; experimental)",
+   "ids": [
+    "synth_det3d",
+    "synth_det2d"
+   ],
+   "origin": "trained in this repository (issue #157, run synth-detect-v2) on synthetic volumes only (AnyStar-style generator with priors measured on DANDI:000108); weights CC-BY-4.0 on Hugging Face (sensein/allineate), fetched at run time and checked by size and SHA-256",
+   "runs_with": "ONNX Runtime Web 1.31.1",
+   "cites": [
+    "dey2024",
+    "schmidt2018",
+    "weigert2020",
+    "ronneberger2015",
+    "cicek2016",
+    "achard2025"
+   ],
+   "cards": [
+    "https://github.com/sensein/allineate/blob/main/docs/models/cards/synth_detect.md",
+    "https://github.com/sensein/allineate/blob/main/docs/models/cards/synth_det3d.md",
+    "https://github.com/sensein/allineate/blob/main/docs/models/cards/synth_det2d.md"
+   ],
+   "used_for": "Experimental nuclei detections (3-D, and per plane for single planes or sparse stacks); detections, not masks"
+  },
+  {
+   "name": "Builder programs of the pilot (retired)",
+   "ids": [
+    "layers",
+    "cells",
+    "cells_x2",
+    "cells_x4",
+    "cells_x8",
+    "vessels_13dir",
+    "vessels_13dir_x2",
+    "vessels_13dir_x4",
+    "vessels_13dir_x8",
+    "vessels_26dir",
+    "vessels_26dir_x2",
+    "vessels_26dir_x4",
+    "vessels_26dir_x8",
+    "tissue",
+    "tissue_x2",
+    "tissue_x4"
+   ],
+   "origin": "hand-programmed in this repository: weights are explicit numbers and generator code, not trained; no training data (generated by builder scripts)",
+   "runs_with": "WebGPU (demo/engine.js)",
+   "cites": [],
+   "cards": [
+    "https://github.com/sensein/allineate/blob/main/docs/models/STATUS.md"
+   ],
+   "used_for": "Kept so that old shared links still open; not in the menu"
+  },
+  {
+   "name": "Cellpose 3 nuclei (reference, retired)",
+   "ids": [
+    "nd_cellpose"
+   ],
+   "origin": "trained by the Cellpose authors; weights fetched at run time from the Neurodesk host",
+   "runs_with": "ONNX Runtime Web",
+   "cites": [
+    "stringer2021",
+    "stringer2025"
+   ],
+   "software": [
+    "cellpose",
+    "cellpose-port",
+    "neurodesk"
+   ],
+   "cards": [
+    "https://github.com/sensein/allineate/blob/main/docs/models/cards/nd_cellpose.md"
+   ],
+   "used_for": "Comparison only (the training data include CC-BY-NC sets)"
+  },
+  {
+   "name": "StarDist 2D versatile fluorescence (reference, retired)",
+   "ids": [
+    "nd_stardist"
+   ],
+   "origin": "trained by the StarDist authors; weights fetched at run time from the Neurodesk host",
+   "runs_with": "ONNX Runtime Web, clipper-lib",
+   "cites": [
+    "schmidt2018"
+   ],
+   "software": [
+    "stardist",
+    "stardist-port",
+    "clipper-lib",
+    "neurodesk"
+   ],
+   "cards": [
+    "https://github.com/sensein/allineate/blob/main/docs/models/cards/nd_stardist.md"
+   ],
+   "used_for": "Comparison only"
+  },
+  {
+   "name": "cellfinder candidates (reference, retired)",
+   "ids": [
+    "nd_cellfinder"
+   ],
+   "origin": "classical algorithm by the cellfinder authors; no weights",
+   "runs_with": "JavaScript",
+   "cites": [
+    "tyson2021"
+   ],
+   "software": [
+    "cellfinder",
+    "cellfinder-port"
+   ],
+   "cards": [
+    "https://github.com/sensein/allineate/blob/main/docs/models/cards/nd_cellfinder.md"
+   ],
+   "used_for": "Comparison only"
+  },
+  {
+   "name": "VesselBoost (reference, retired)",
+   "ids": [
+    "nd_vesselboost"
+   ],
+   "origin": "trained by the VesselBoost authors on MR angiography; weights fetched at run time, no licence stated",
+   "runs_with": "ONNX Runtime Web",
+   "cites": [
+    "xu2024"
+   ],
+   "software": [
+    "vesselboost",
+    "neurodesk"
+   ],
+   "cards": [
+    "https://github.com/sensein/allineate/blob/main/docs/models/cards/nd_vesselboost.md"
+   ],
+   "used_for": "Comparison only"
+  }
+ ],
+ "publications": [
+  {
+   "id": "stringer2021",
+   "citation": "Stringer C, Wang T, Michaelos M, Pachitariu M (2021). Cellpose: a generalist algorithm for cellular segmentation. Nature Methods 18, 100-106.",
+   "doi": "10.1038/s41592-020-01018-x",
+   "url": "https://doi.org/10.1038/s41592-020-01018-x",
+   "used_for": "Cellpose, the method behind the retired nd_cellpose reference model and its JavaScript port"
+  },
+  {
+   "id": "stringer2025",
+   "citation": "Stringer C, Pachitariu M (2025). Cellpose3: one-click image restoration for improved cellular segmentation. Nature Methods 22, 592-599.",
+   "doi": "10.1038/s41592-025-02595-5",
+   "url": "https://doi.org/10.1038/s41592-025-02595-5",
+   "used_for": "Cellpose 3, whose nuclei weights the retired nd_cellpose reference model runs"
+  },
+  {
+   "id": "schmidt2018",
+   "citation": "Schmidt U, Weigert M, Broaddus C, Myers G (2018). Cell Detection with Star-Convex Polygons. Lecture Notes in Computer Science (MICCAI 2018), 265-273.",
+   "doi": "10.1007/978-3-030-00934-2_30",
+   "url": "https://doi.org/10.1007/978-3-030-00934-2_30",
+   "used_for": "StarDist, the method behind the retired nd_stardist reference model and its JavaScript port"
+  },
+  {
+   "id": "tyson2021",
+   "citation": "Tyson AL, Rousseau CV, Niedworok CJ, Keshavarzi S, Tsitoura C, Cossell L, et al. (2021). A deep learning algorithm for 3D cell detection in whole mouse brain image datasets. PLOS Computational Biology 17, e1009074.",
+   "doi": "10.1371/journal.pcbi.1009074",
+   "url": "https://doi.org/10.1371/journal.pcbi.1009074",
+   "used_for": "cellfinder, whose classical candidate detection the retired nd_cellfinder reference model ports"
+  },
+  {
+   "id": "xu2024",
+   "citation": "Xu M, Ribeiro FL, Barth M, Bernier M, Bollmann S, Chatterjee S, et al. (2024). VesselBoost: A Python toolbox for small blood vessel segmentation in human magnetic resonance angiography data. Aperture Neuro 4.",
+   "doi": "10.52294/001c.123217",
+   "url": "https://doi.org/10.52294/001c.123217",
+   "used_for": "VesselBoost, the network behind the retired nd_vesselboost reference model"
+  },
+  {
+   "id": "renton2024",
+   "citation": "Renton AI, Dao TT, Johnstone T, Civier O, Sullivan RP, White DJ, et al. (2024). Neurodesk: an accessible, flexible and portable data analysis environment for reproducible neuroimaging. Nature Methods 21, 804-808.",
+   "doi": "10.1038/s41592-023-02145-x",
+   "url": "https://doi.org/10.1038/s41592-023-02145-x",
+   "used_for": "Neurodesk, whose web apps provide the reference-model ports and host their ONNX weights"
+  },
+  {
+   "id": "harris2020",
+   "citation": "Harris CR, Millman KJ, van der Walt SJ, Gommers R, Virtanen P, Cournapeau D, et al. (2020). Array programming with NumPy. Nature 585, 357-362.",
+   "doi": "10.1038/s41586-020-2649-2",
+   "url": "https://doi.org/10.1038/s41586-020-2649-2",
+   "used_for": "NumPy, in the browser (Pyodide) and in the Python package, training and evaluation code"
+  },
+  {
+   "id": "virtanen2020",
+   "citation": "Virtanen P, Gommers R, Oliphant TE, Haberland M, Reddy T, Cournapeau D, et al. (2020). SciPy 1.0: fundamental algorithms for scientific computing in Python. Nature Methods 17, 261-272.",
+   "doi": "10.1038/s41592-019-0686-2",
+   "url": "https://doi.org/10.1038/s41592-019-0686-2",
+   "used_for": "SciPy, in the browser (Pyodide) and in the Python package, training and evaluation code"
+  },
+  {
+   "id": "ansel2024",
+   "citation": "Ansel J, Yang E, He H, Gimelshein N, Jain A, Voznesensky M, et al. (2024). PyTorch 2: Faster Machine Learning Through Dynamic Python Bytecode Transformation and Graph Compilation. Proceedings of the 29th ACM International Conference on Architectural Support for Programming Languages and Operating Systems, Volume 2, 929-947.",
+   "doi": "10.1145/3620665.3640366",
+   "url": "https://doi.org/10.1145/3620665.3640366",
+   "used_for": "PyTorch, for training the 3-D U-Net baseline and exporting it to ONNX"
+  },
+  {
+   "id": "ronneberger2015",
+   "citation": "Ronneberger O, Fischer P, Brox T (2015). U-Net: Convolutional Networks for Biomedical Image Segmentation. Lecture Notes in Computer Science (MICCAI 2015), 234-241.",
+   "doi": "10.1007/978-3-319-24574-4_28",
+   "url": "https://doi.org/10.1007/978-3-319-24574-4_28",
+   "used_for": "U-Net, the architecture family of the 3-D U-Net baseline (train/)"
+  },
+  {
+   "id": "cicek2016",
+   "citation": "Çiçek Ö, Abdulkadir A, Lienkamp SS, Brox T, Ronneberger O (2016). 3D U-Net: Learning Dense Volumetric Segmentation from Sparse Annotation. Lecture Notes in Computer Science (MICCAI 2016), 424-432.",
+   "doi": "10.1007/978-3-319-46723-8_49",
+   "url": "https://doi.org/10.1007/978-3-319-46723-8_49",
+   "used_for": "3-D U-Net, the architecture of the training baseline (train/)"
+  },
+  {
+   "id": "isensee2021",
+   "citation": "Isensee F, Jaeger PF, Kohl SAA, Petersen J, Maier-Hein KH (2021). nnU-Net: a self-configuring method for deep learning-based biomedical image segmentation. Nature Methods 18, 203-211.",
+   "doi": "10.1038/s41592-020-01008-z",
+   "url": "https://doi.org/10.1038/s41592-020-01008-z",
+   "used_for": "nnU-Net, whose configuration rules the 3-D U-Net baseline follows (train/README.md)"
+  },
+  {
+   "id": "billot2023",
+   "citation": "Billot B, Greve DN, Puonti O, Thielscher A, Van Leemput K, Fischl B, et al. (2023). SynthSeg: Segmentation of brain MRI scans of any contrast and resolution without retraining. Medical Image Analysis 86, 102789.",
+   "doi": "10.1016/j.media.2023.102789",
+   "url": "https://doi.org/10.1016/j.media.2023.102789",
+   "used_for": "SynthSeg, the model for the baseline's domain-randomization augmentation (docs/models/cards/unet3d_baseline.md)"
+  },
+  {
+   "id": "perez2018",
+   "citation": "Perez E, Strub F, De Vries H, Dumoulin V, Courville A (2018). FiLM: Visual Reasoning with a General Conditioning Layer. Proceedings of the AAAI Conference on Artificial Intelligence 32.",
+   "doi": "10.1609/aaai.v32i1.11671",
+   "url": "https://doi.org/10.1609/aaai.v32i1.11671",
+   "used_for": "FiLM, the voxel-size conditioning option of the training models (train/README.md)"
+  },
+  {
+   "id": "otsu1979",
+   "citation": "Otsu N (1979). A Threshold Selection Method from Gray-Level Histograms. IEEE Transactions on Systems, Man, and Cybernetics 9, 62-66.",
+   "doi": "10.1109/TSMC.1979.4310076",
+   "url": "https://doi.org/10.1109/TSMC.1979.4310076",
+   "used_for": "Otsu thresholding, in the heuristic tissue targets of the snapshot bank and training code"
+  },
+  {
+   "id": "xie2021",
+   "citation": "Xie E, Wang W, Yu Z, Anandkumar A, Alvarez JM, Luo P (2021). SegFormer: Simple and Efficient Design for Semantic Segmentation with Transformers. Advances in Neural Information Processing Systems 34 (NeurIPS 2021). arXiv:2105.15203.",
+   "doi": null,
+   "url": "https://arxiv.org/abs/2105.15203",
+   "used_for": "SegFormer, the design the hand-programmed hierarchical transformers follow (docs/hierarchical/SPEC.md)"
+  },
+  {
+   "id": "dey2024",
+   "citation": "Dey N, Abulnaga SM, Billot B, Turk EA, Grant PE, Dalca AV, Golland P (2024). AnyStar: Domain randomized universal star-convex 3D instance segmentation. IEEE/CVF Winter Conference on Applications of Computer Vision (WACV 2024).",
+   "doi": "10.1109/WACV57701.2024.00742",
+   "url": "https://doi.org/10.1109/WACV57701.2024.00742",
+   "used_for": "AnyStar, whose domain-randomized star-convex generator the synthetic-data nuclei detectors (synth_det3d, synth_det2d) follow"
+  },
+  {
+   "id": "weigert2020",
+   "citation": "Weigert M, Schmidt U, Haase R, Sugawara K, Myers G (2020). Star-convex Polyhedra for 3D Object Detection and Segmentation in Microscopy. IEEE Winter Conference on Applications of Computer Vision (WACV 2020).",
+   "doi": "10.1109/WACV45572.2020.9093435",
+   "url": "https://doi.org/10.1109/WACV45572.2020.9093435",
+   "used_for": "StarDist 3-D, whose instance matching convention the synthetic-data detectors' evaluation follows"
+  },
+  {
+   "id": "achard2025",
+   "citation": "Achard C, Kousi T, Frey M, Vidal M, Paychere Y, Hofmann C, et al. (2025). CellSeg3D, Self-supervised 3D cell segmentation for fluorescence microscopy. eLife 13, RP99848.",
+   "doi": "10.7554/eLife.99848",
+   "url": "https://doi.org/10.7554/eLife.99848",
+   "used_for": "The CellSeg3D mesoSPIM labeled set (CC-BY-4.0), the public accuracy check of the synthetic-data detectors"
+  }
+ ],
+ "ontologies": [],
+ "ontologies_note": "None used yet. UBERON and the Cell Ontology (CL), with a lookup service, will be credited here once labels use them (issue #148).",
+ "design_references": [
+  {
+   "id": "microdraw",
+   "name": "MicroDraw",
+   "version": null,
+   "licence": "GPL-3.0-or-later",
+   "url": "https://github.com/neuroanatomy/microdraw",
+   "citation": null,
+   "used_for": "Design reference for the drawing and annotation tools (docs/design/MICRODRAW.md, issues #20 and #145); no MicroDraw code is in the page"
+  }
+ ],
+ "ai": {
+  "summary": "AI assistance was used throughout this project. Most of the code, tests, documentation, and issue and pull request text were drafted by AI coding agents (Claude Code agents, Anthropic) working under the maintainer's direction, and then checked as described below. No generative AI runs in the app.",
+  "used_for": [
+   {
+    "area": "Design",
+    "text": "Design documents and plans (docs/design/, docs/refactor/PLAN.md, docs/hierarchical/SPEC.md) were drafted by agents from the maintainer's requirements; the maintainer made the decisions, which are recorded in the issues."
+   },
+   {
+    "area": "Code",
+    "text": "The TypeScript packages, the page modules in demo/, the Python package (src/hwseg), and the build, CI and Slurm scripts were written mostly by agents."
+   },
+   {
+    "area": "Tests",
+    "text": "Unit tests (Vitest, pytest) and end-to-end tests (Playwright) were written mostly by agents."
+   },
+   {
+    "area": "Reviews",
+    "text": "Pull requests are reviewed by at least one agent that did not write the change, in addition to CI and the maintainer."
+   },
+   {
+    "area": "Issue and pull request text",
+    "text": "Many issues and pull request descriptions were drafted by agents from the maintainer's notes; issues that relay the maintainer's own words say so."
+   },
+   {
+    "area": "Documentation",
+    "text": "The README, docs/ and model cards were drafted mostly by agents."
+   },
+   {
+    "area": "Model weights",
+    "text": "The weights of the models in the app were hand-programmed, not trained: written as explicit numbers and generator scripts by agents and the maintainer during the pilot (pilot/PILOT-README.md). The reference models are their authors' own trained networks."
+   },
+   {
+    "area": "Training and evaluation code",
+    "text": "The training pipeline (train/), the evaluation harness, the acceptance gates and the snapshot-bank tools were written mostly by agents. The 3-D U-Net baseline trained with them is not in the app."
+   }
+  ],
+  "not_used_for": [
+   "The app sends no data to an AI service, and no generative model runs in the page.",
+   "No AI-generated image or label is used as ground truth: there are no labels yet, and outputs of models and programs are recorded as pseudo-labels (docs/labels/DECISION-pseudo-labels.md)."
+  ],
+  "models_in_app": "The segmentation models listed in the model registry (demo/models/registry.json) are not generative AI. The hand-programmed models are fixed numerical programs with hand-set weights that WebGPU runs on the current view; the reference models (Cellpose, StarDist, VesselBoost) are trained convolutional networks from their authors, run with ONNX Runtime Web; cellfinder detection is a classical algorithm. Each maps an image to labels or detections; none produces text or new images.",
+  "checking": [
+   {
+    "how": "Maintainer review",
+    "text": "The maintainer directs the work, reads the changes and decides what is merged."
+   },
+   {
+    "how": "Continuous integration",
+    "text": "Every pull request runs the Python tests, the JavaScript checks (build check, typecheck, lint, unit tests), the Neuroglancer build and the end-to-end tests in headless Chromium under the site's Content Security Policy (.github/workflows/ci.yml)."
+   },
+   {
+    "how": "Independent agent reviews",
+    "text": "An agent that did not write a change reviews it before merge; findings are fixed or answered in the pull request."
+   },
+   {
+    "how": "Known-truth evaluation rules",
+    "text": "A model is not called correct without known truth. The acceptance gates test consistency (coverage, empty views, brightness and contrast, pyramid levels, time), not accuracy; agreement between models is consistency, not validation; accuracy waits for human labels (docs/models/EVALUATION.md, docs/models/STATUS.md)."
+   }
+  ],
+  "record": "The repository history is the record: commits made with an agent carry a Co-Authored-By trailer naming the assistant, and pull requests written by an agent say so in their description.",
+  "history_url": "https://github.com/sensein/allineate/commits/main"
+ },
+ "people": {
+  "maintainers": [
+   {
+    "name": "Satrajit Ghosh",
+    "role": "maintainer: direction, design decisions, review and merge"
+   }
+  ],
+  "contributors": [
+   "Kabilar Gunalan",
+   "Satrajit Ghosh"
+  ],
+  "contributors_source": "Authors of commits on main (git log), people only; automated dependency updates are not listed.",
+  "contributors_url": "https://github.com/sensein/allineate/graphs/contributors",
+  "agents": "Most commits were made with AI coding agents (Claude Code agents, Anthropic); that work is acknowledged as agent-assisted (see How AI was used).",
+  "dataset_contributors": "The contributors of DANDI:000108 are listed under Data.",
+  "funding": null,
+  "funding_note": "Funding acknowledgements will be added once provided."
+ },
+ "licences": [
+  {
+   "name": "allineate (this repository)",
+   "licence": "Apache-2.0",
+   "url": "https://github.com/sensein/allineate/blob/main/LICENSE"
+  },
+  {
+   "name": "Pyodide",
+   "licence": "MPL-2.0",
+   "file": "vendor/LICENSE-pyodide"
+  },
+  {
+   "name": "CPython (the interpreter and standard library inside Pyodide)",
+   "licence": "PSF-2.0",
+   "file": "vendor/LICENSE-cpython"
+  },
+  {
+   "name": "ONNX Runtime Web",
+   "licence": "MIT",
+   "file": "vendor/LICENSE-onnxruntime-web"
+  },
+  {
+   "name": "ONNX Runtime Web 1.31.1",
+   "licence": "MIT",
+   "file": "vendor/LICENSE-onnxruntime-web-1.31.1"
+  },
+  {
+   "name": "fzstd",
+   "licence": "MIT",
+   "file": "vendor/LICENSE-fzstd"
+  },
+  {
+   "name": "clipper-lib and jsbn",
+   "licence": "BSL-1.0",
+   "file": "vendor/LICENSE-clipper-lib"
+  },
+  {
+   "name": "Cellpose port",
+   "licence": "BSD-3-Clause",
+   "file": "nd/LICENSE-cellpose-port"
+  },
+  {
+   "name": "Cellpose port: third-party notices",
+   "licence": "BSD-3-Clause",
+   "file": "nd/NOTICE-cellpose"
+  },
+  {
+   "name": "StarDist and CSBDeep port",
+   "licence": "BSD-3-Clause",
+   "file": "nd/LICENSE-stardist-port"
+  },
+  {
+   "name": "StarDist port: notices",
+   "licence": "BSD-3-Clause",
+   "file": "nd/NOTICE-stardist"
+  },
+  {
+   "name": "cellfinder",
+   "licence": "BSD-3-Clause",
+   "file": "nd/LICENSE-cellfinder"
+  },
+  {
+   "name": "Neuroglancer",
+   "licence": "Apache-2.0",
+   "url": "https://github.com/google/neuroglancer/blob/547848ac653071f5b0d4600d18d6117bb1eb0967/LICENSE"
+  },
+  {
+   "name": "DANDI:000108 data",
+   "licence": "CC-BY-4.0",
+   "url": "https://creativecommons.org/licenses/by/4.0/"
+  }
+ ]
+}

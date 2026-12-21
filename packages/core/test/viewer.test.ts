@@ -7,6 +7,8 @@ import {
   createViewerCore,
   ensureSelectionStates,
   ngStateVirtual,
+  permuteSpace,
+  restampSegSources,
   segLayer,
   type LayerSpec,
   type ManagedLayerLike,
@@ -116,7 +118,9 @@ describe('layer list: never resets the view, survives an active mouse', () => {
     const f = fakeViewer(initial());
     f.viewer.layerSpecification.restoreState(initial().layers);
     f.mouse.active = true;
-    expect(() => f.viewer.layerSpecification.restoreState([...initial().layers, segLayer('hwseg s', 'precomputed://x', 0.5)])).toThrow();
+    expect(() =>
+      f.viewer.layerSpecification.restoreState([...initial().layers, segLayer('allineate s', 'precomputed://x', 0.5)]),
+    ).toThrow();
     expect(f.errors[0]).toMatch(/undefined/);
   });
   it('setLayers deactivates the mouse for the restore and only restores the layer list', () => {
@@ -126,9 +130,9 @@ describe('layer list: never resets the view, survives an active mouse', () => {
     const before = core.state();
     for (let i = 0; i < 20; i++) {
       f.mouse.active = true; // the person keeps hovering between writes
-      core.addLayer(segLayer(`hwseg s${i % 3}`, `precomputed://http://h/virtual/seg/X${i}`, 0.5));
-      core.addLayer({ type: 'annotation', name: 'hwseg detections', annotations: [] });
-      if (i % 4 === 3) expect(core.removeLayer('hwseg detections')).toBe(1);
+      core.addLayer(segLayer(`allineate s${i % 3}`, `precomputed://http://h/virtual/seg/X${i}`, 0.5));
+      core.addLayer({ type: 'annotation', name: 'allineate detections', annotations: [] });
+      if (i % 4 === 3) expect(core.removeLayer('allineate detections')).toBe(1);
     }
     expect(f.errors).toEqual([]);
     expect(f.viewer.state.restoreState).not.toHaveBeenCalled();
@@ -136,7 +140,7 @@ describe('layer list: never resets the view, survives an active mouse', () => {
     const after = core.state();
     for (const k of ['position', 'crossSectionScale', 'layout', 'displayDimensions', 'dimensions'] as const)
       expect(after[k]).toEqual(before[k]);
-    expect(core.layers().map((l) => l.name)).toEqual(['slab (2 strips, stitched)', 'hwseg s2', 'hwseg s0', 'hwseg s1']);
+    expect(core.layers().map((l) => l.name)).toEqual(['slab (2 strips, stitched)', 'allineate s2', 'allineate s0', 'allineate s1']);
   });
   it('layer source URLs are read once per state change (they are asked per chunk request)', () => {
     const f = fakeViewer(initial());
@@ -148,7 +152,7 @@ describe('layer list: never resets the view, survives an active mouse', () => {
     urls.push('changed by the caller');
     expect(core.layerSourceUrls()).toHaveLength(1);
     expect(toJSON).toHaveBeenCalledTimes(1);
-    core.addLayer(segLayer('hwseg s', 'precomputed://http://h/virtual/seg/X.k1', 0.5));
+    core.addLayer(segLayer('allineate s', 'precomputed://http://h/virtual/seg/X.k1', 0.5));
     expect(core.layerSourceUrls()).toContain('precomputed://http://h/virtual/seg/X.k1');
     f.viewer.layerSpecification.restoreState(initial().layers); // a change made in Neuroglancer itself
     expect(core.layerSourceUrls()).toHaveLength(1);
@@ -173,7 +177,7 @@ describe('layer list: never resets the view, survives an active mouse', () => {
     core.setLayers([...initial().layers, { type: 'annotation', name: 'mine', source: 'local://annotations' }]);
     expect(core.layers()[1]!.source).toEqual({ url: 'local://annotations', transform: { outputDimensions: initial().dimensions } });
     f.viewer.layerManager.managedLayers[1]!.spec.source = 'local://annotations'; // the person's own layer, as Neuroglancer has it
-    core.addLayer({ type: 'annotation', name: 'hwseg x', source: { url: 'local://annotations' } });
+    core.addLayer({ type: 'annotation', name: 'allineate x', source: { url: 'local://annotations' } });
     expect(core.layers().map((l) => l.source)).toEqual([
       initial().layers[0]!.source,
       'local://annotations',
@@ -197,7 +201,7 @@ describe('layer list: never resets the view, survives an active mouse', () => {
       restore(specs);
     });
     const core = createViewerCore({ ...f.viewer, coordinateSpace: cs, navigationState: { pose: { displayDimensions: pd } } });
-    core.addLayer({ type: 'annotation', name: 'hwseg a', source: 'local://annotations' });
+    core.addLayer({ type: 'annotation', name: 'allineate a', source: 'local://annotations' });
     expect(core.state().displayDimensions).toEqual(['t', 'z', 'y']);
     cs.value.names = ['t', 'z', 'y', 'x'];
     cs.changed.dispatch();
@@ -234,6 +238,12 @@ describe('layer list: never resets the view, survives an active mouse', () => {
     expect(core.position()).toEqual([1.5, 2.5, 3.5]);
     expect(core.dimensionNames()).toEqual(['x', 'y', 'z']);
     expect(core.displayDimensionIndices()).toEqual([0, 1, 2]);
+    // moveTo sets the named dimensions only (regions list, issue #149), and refuses an unknown name or a non-finite value
+    expect(core.moveTo({ z: 9, x: 4 })).toBe(true);
+    expect(core.position()).toEqual([4, 2.5, 9]);
+    expect(core.moveTo({ w: 1 })).toBe(false);
+    expect(core.moveTo({ y: NaN })).toBe(false);
+    expect(core.position()).toEqual([4, 2.5, 9]);
     expect(core.slicePanelAt({ id: 'elsewhere' })).toBeNull();
     const p = core.slicePanelAt(target)!;
     expect(p.element).toBe(el);
@@ -256,7 +266,7 @@ describe('layer list: never resets the view, survives an active mouse', () => {
   it('segment opacity goes to every segmentation layer', () => {
     const f = fakeViewer(initial());
     const core = createViewerCore(f.viewer);
-    core.setLayers([...initial().layers, segLayer('hwseg a', 'precomputed://a', 0.5), segLayer('hwseg b', 'precomputed://b', 0.5)]);
+    core.setLayers([...initial().layers, segLayer('allineate a', 'precomputed://a', 0.5), segLayer('allineate b', 'precomputed://b', 0.5)]);
     expect(core.setSelectedAlpha(1.7)).toBe(2);
     expect(f.viewer.layerManager.managedLayers.map((m) => (m.layer as FakeLayer).displayState.selectedAlpha?.value)).toEqual([
       undefined,
@@ -324,7 +334,7 @@ describe('view settled', () => {
     expect(cb).toHaveBeenCalledTimes(1);
     expect(cb.mock.calls[0]![0].position).toEqual([5004, 4000, 30]);
     expect(onChange).toHaveBeenCalledTimes(5);
-    core.addLayer(segLayer('hwseg r', 'precomputed://r', 0.5));
+    core.addLayer(segLayer('allineate r', 'precomputed://r', 0.5));
     vi.advanceTimersByTime(2000);
     expect(cb).toHaveBeenCalledTimes(1);
     core.addLayer({ type: 'annotation', name: 'my notes' }); // the person's own layers do count
@@ -349,5 +359,258 @@ describe('view settled', () => {
     h.dispose();
     vi.advanceTimersByTime(500);
     expect(cb).not.toHaveBeenCalled();
+  });
+});
+
+// A layer-list restore empties Neuroglancer's global coordinate space; it comes back in the layers' order (x, y, z) with the
+// position kept by index and the default display dimensions. A dimension order the person chose in the position bar must
+// survive it, with the position and display dimensions (issue #145: traced shapes follow their axis by name).
+describe('layer list: keeps a reordered global coordinate space', () => {
+  const space = (names: string[]) => ({
+    names,
+    rank: names.length,
+    ids: names.map((n) => 'id-' + n),
+    scales: Float64Array.from(names.map((n) => ({ x: 1, y: 2, z: 3 })[n] ?? 9)),
+    units: names.map(() => 'm'),
+    timestamps: names.map(() => 0),
+    boundingBoxes: [
+      {
+        box: 'b',
+        transform: Float64Array.from([
+          ...names.flatMap((_n, i) => names.map((_, r): number => (r === i ? 1 : 0))),
+          ...names.map((_, i) => i * 10),
+        ]),
+      },
+    ],
+    bounds: {
+      lowerBounds: Float64Array.from(names.map((_, i) => -i)),
+      upperBounds: Float64Array.from(names.map((_, i) => 100 + i)),
+      voxelCenterAtIntegerCoordinates: names.map(() => false),
+    },
+  });
+  it('permuteSpace permutes per-dimension fields, bounding-box rows and bounds, keeping ids', () => {
+    const cs = space(['x', 'y', 'z']);
+    const p = permuteSpace(cs, [2, 0, 1]);
+    expect(p.names).toEqual(['z', 'x', 'y']);
+    expect(p.ids).toEqual(['id-z', 'id-x', 'id-y']);
+    expect(Array.from(p.scales!)).toEqual([3, 1, 2]);
+    expect(Array.from((p.bounds as { upperBounds: Float64Array }).upperBounds)).toEqual([102, 100, 101]);
+    // column-major 3 x 4: identity + translation (0, 10, 20) -> rows permuted
+    expect(Array.from(p.boundingBoxes![0]!.transform)).toEqual([0, 1, 0, 0, 0, 1, 1, 0, 0, 20, 0, 10]);
+  });
+  it('setLayers puts back the dimension order, the position and the display dimensions after the rebuild', () => {
+    const f = fakeViewer(initial());
+    const changed = new Signal();
+    const cs = { value: space(['z', 'x', 'y']), changed };
+    const pos = { value: Float32Array.from([30, 5000, 4000]) as ArrayLike<number> };
+    const dd = {
+      names: ['x', 'y', 'z'],
+      restoreState: vi.fn((n: string[]) => void (f.st.displayDimensions = n as never)),
+      value: { displayDimensionIndices: [1, 2, 0] },
+    };
+    Object.assign(f.viewer, { coordinateSpace: cs, navigationState: { position: pos, pose: { displayDimensions: dd } } });
+    // Neuroglancer's Position follows a permuted space by dimension id (registered before the core's handlers)
+    let prev = cs.value;
+    changed.add(() => {
+      const now = cs.value;
+      if (prev.names.length && now.names.length === prev.names.length && now.ids.every((id) => prev.ids.includes(id)))
+        pos.value = Float32Array.from(now.ids.map((id) => pos.value[prev.ids.indexOf(id)]!));
+      prev = now;
+    });
+    f.st.dimensions = { z: [3e-6, 'm'], x: [1e-6, 'm'], y: [2e-6, 'm'] };
+    f.st.position = [30, 5000, 4000];
+    f.st.displayDimensions = ['x', 'y', 'z'];
+    // the rebuild: the space empties, then returns in the layers' order, with default display dimensions; the position keeps
+    // its values by index
+    const dims = f.st.dimensions;
+    // (the layers of a restore bind their dimensions once their sources resolve; a newer restore disposes them first)
+    const restore = f.viewer.layerSpecification.restoreState.getMockImplementation()!;
+    let bind: ReturnType<typeof setTimeout> | undefined;
+    f.viewer.layerSpecification.restoreState.mockImplementation((specs: LayerSpec[]) => {
+      restore(specs);
+      cs.value = space([]);
+      f.st.dimensions = {};
+      delete f.st.displayDimensions;
+      changed.dispatch();
+      clearTimeout(bind);
+      bind = setTimeout(() => {
+        cs.value = space(['x', 'y', 'z']);
+        f.st.dimensions = { x: dims!.x!, y: dims!.y!, z: dims!.z! };
+        changed.dispatch();
+      }, 10);
+    });
+    vi.useFakeTimers();
+    try {
+      const core = createViewerCore(f.viewer);
+      core.setLayers([...initial().layers, { type: 'annotation', name: 'trace outlines', annotations: [] }]);
+      expect(cs.value.names).toEqual([]);
+      // a second change before the space is back sees the transient view: the view from before the first one is kept
+      core.setLayers([
+        ...initial().layers,
+        { type: 'annotation', name: 'trace outlines', annotations: [] },
+        { type: 'annotation', name: 'b', annotations: [] },
+      ]);
+      vi.advanceTimersByTime(20);
+      expect(f.st.displayDimensions).toEqual(['x', 'y', 'z']);
+      expect(cs.value.names).toEqual(['z', 'x', 'y']);
+      expect(cs.value.ids).toEqual(['id-z', 'id-x', 'id-y']);
+      expect(Array.from(pos.value)).toEqual([30, 5000, 4000]);
+      // the watch is over: a later change of the space (e.g. the person reorders again) is left alone
+      cs.value = space(['y', 'x', 'z']);
+      changed.dispatch();
+      expect(cs.value.names).toEqual(['y', 'x', 'z']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // A fake viewer whose layer restore empties the space and binds `steps` one after another (names per step, 10 ms apart),
+  // as layers whose sources resolve at different times do; the position keeps its values by index.
+  function rebuilding(steps: string[][]) {
+    const f = fakeViewer(initial());
+    const changed = new Signal();
+    const cs = { value: space(['z', 'x', 'y']), changed };
+    const pos = { value: Float32Array.from([30, 5000, 4000]) as ArrayLike<number> };
+    const dd = { names: ['x', 'y', 'z'], restoreState: vi.fn((n: string[]) => void (f.st.displayDimensions = n as never)) };
+    Object.assign(f.viewer, { coordinateSpace: cs, navigationState: { position: pos, pose: { displayDimensions: dd } } });
+    const unit: Record<string, [number, string]> = { z: [3e-6, 'm'], x: [1e-6, 'm'], y: [2e-6, 'm'], t: [1, 's'] };
+    f.st.dimensions = { z: unit.z!, x: unit.x!, y: unit.y! };
+    f.st.position = [30, 5000, 4000];
+    f.st.displayDimensions = ['x', 'y', 'z'];
+    const setSpace = (names: string[]) => {
+      // a rebuilt space keeps the position's values by index (padded with 0 for a new dimension)
+      cs.value = space(names);
+      pos.value = Float32Array.from(names.map((_, i) => [30, 5000, 4000][i] ?? 0));
+      f.st.dimensions = Object.fromEntries(names.map((n) => [n, unit[n]!]));
+      f.st.position = Array.from(pos.value);
+      // Neuroglancer's default display dimensions once the space has any: its first three
+      if (names.length) f.st.displayDimensions = names.slice(0, 3) as never;
+      else delete f.st.displayDimensions;
+      changed.dispatch();
+    };
+    const restore = f.viewer.layerSpecification.restoreState.getMockImplementation()!;
+    // the first restore empties the space; a restore while it is rebuilding keeps the layers it shares with the one before
+    // (their sources go on binding), so the space stays half built
+    let started = false;
+    f.viewer.layerSpecification.restoreState.mockImplementation((specs: LayerSpec[]) => {
+      restore(specs);
+      if (started) return;
+      started = true;
+      setSpace([]);
+      steps.forEach((names, i) => setTimeout(() => setSpace(names), 10 * (i + 1)));
+    });
+    const outlines = (n: number) => [
+      ...initial().layers,
+      ...Array.from({ length: n }, (_, i) => ({ type: 'annotation', name: 'a' + i, annotations: [] }) as LayerSpec),
+    ];
+    return { f, cs, pos, changed, outlines };
+  }
+
+  it('setLayers keeps the first pending view when a second one comes with the space half rebuilt', () => {
+    const { f, cs, pos, outlines } = rebuilding([
+      ['x', 'y'],
+      ['x', 'y', 'z'],
+    ]);
+    vi.useFakeTimers();
+    try {
+      const core = createViewerCore(f.viewer);
+      core.setLayers(outlines(1));
+      vi.advanceTimersByTime(10); // half rebuilt: x, y (position by index: x=30, y=5000)
+      expect(cs.value.names).toEqual(['x', 'y']);
+      core.setLayers(outlines(2)); // must not capture x, y and the scrambled position as the view to restore
+      vi.advanceTimersByTime(30);
+      expect(cs.value.names).toEqual(['z', 'x', 'y']);
+      expect(Array.from(pos.value)).toEqual([30, 5000, 4000]);
+      expect(f.st.displayDimensions).toEqual(['x', 'y', 'z']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('setLayers keeps the order of the shared dimensions when a rebuild adds one', () => {
+    const { f, cs, pos, outlines } = rebuilding([['x', 'y', 'z', 't']]);
+    vi.useFakeTimers();
+    try {
+      createViewerCore(f.viewer).setLayers(outlines(1));
+      vi.advanceTimersByTime(20);
+      expect(cs.value.names).toEqual(['z', 'x', 'y', 't']);
+      expect(Array.from(pos.value)).toEqual([30, 5000, 4000, 0]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('setLayers gives up after 30 s on dimensions that never come back, without waiting for another change', () => {
+    const { f, cs, pos, changed, outlines } = rebuilding([['y', 'z']]);
+    vi.useFakeTimers();
+    try {
+      createViewerCore(f.viewer).setLayers(outlines(1));
+      vi.advanceTimersByTime(20);
+      expect(cs.value.names).toEqual(['y', 'z']); // x is gone: still waiting
+      vi.advanceTimersByTime(30_000); // no change of the space in between: the timer ends the watch
+      expect(cs.value.names).toEqual(['z', 'y']); // the shared dimensions in the person's order, position by name
+      expect(Array.from(pos.value)).toEqual([30, 4000]);
+      cs.value = space(['y', 'z']);
+      changed.dispatch();
+      expect(cs.value.names).toEqual(['y', 'z']); // the watch is over
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // Neuroglancer's restore removes the layers one by one and the global space follows the layers left, unless its combiner
+  // is retained. Over an emptied space, Position keeps its values only if the first layer to bind back has the same rank;
+  // else it takes the centre of the new bounds (Position.handleCoordinateSpaceChanged in src/navigation_state.ts).
+  it('setLayers holds the global space for the restore: segmentation layers last (no t) do not re-centre the view', () => {
+    const f = fakeViewer(initial());
+    const changed = new Signal();
+    const cs = { value: space(['t', 'z', 'y', 'x']), changed };
+    const pos = { value: Float32Array.from([0, 30, 4000, 5000]) as ArrayLike<number> };
+    const dd = { names: ['x', 'y', 'z'], restoreState: vi.fn((n: string[]) => void (f.st.displayDimensions = n as never)) };
+    Object.assign(f.viewer, { coordinateSpace: cs, navigationState: { position: pos, pose: { displayDimensions: dd } } });
+    let held = 0;
+    const retain = vi.fn(() => {
+      held++;
+      let done = false;
+      return () => {
+        if (!done) held--;
+        done = true;
+      };
+    });
+    Object.assign(f.viewer.layerSpecification, { coordinateSpaceCombiner: { retain } });
+    f.st.dimensions = { t: [1, 's'], z: [3e-6, 'm'], y: [2e-6, 'm'], x: [1e-6, 'm'] };
+    f.st.position = [0, 30, 4000, 5000];
+    f.st.displayDimensions = ['x', 'y', 'z'];
+    const setSpace = (names: string[]) => {
+      if (held) return; // retained: the space keeps the dimensions it has
+      const was = cs.value.names;
+      cs.value = space(names);
+      if (names.length && was.length) pos.value = Float32Array.from(names.map((n) => pos.value[was.indexOf(n)] ?? 0.5));
+      else if (names.length && pos.value.length !== names.length) pos.value = Float32Array.from(names.map(() => 0.5));
+      changed.dispatch();
+    };
+    const restore = f.viewer.layerSpecification.restoreState.getMockImplementation()!;
+    let heldDuring = -1;
+    f.viewer.layerSpecification.restoreState.mockImplementation((specs: LayerSpec[]) => {
+      heldDuring = held;
+      setSpace(['z', 'y', 'x']); // the image and annotation layers go first: the segmentation layers left have x, y, z
+      setSpace([]);
+      restore(specs);
+      setTimeout(() => setSpace(['t', 'z', 'y', 'x']), 10); // the annotation layer binds back first, with t, z, y, x
+    });
+    vi.useFakeTimers();
+    try {
+      const core = createViewerCore(f.viewer);
+      const layers = [...initial().layers, segLayer('py: probe', 'precomputed://http://h/virtual/seg/AAA', 0.5)];
+      core.setLayers(layers);
+      core.setLayers(restampSegSources(layers, 'k1').layers); // what regenSeg does
+      vi.advanceTimersByTime(20);
+      expect(cs.value.names).toEqual(['t', 'z', 'y', 'x']);
+      expect(Array.from(pos.value)).toEqual([0, 30, 4000, 5000]); // before the hold: [0.5, 0.5, 0.5, 0.5]
+      expect(retain).toHaveBeenCalledTimes(2);
+      expect([heldDuring, held]).toEqual([1, 0]); // held during each restore, released after it
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

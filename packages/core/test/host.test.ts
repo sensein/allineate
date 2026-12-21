@@ -73,6 +73,16 @@ describe('VolumeHost.serve', () => {
     expect((await h.serve({ which: 'seg', id: 'X', path: 'info' })).status).toBe(500);
     expect(h.stats.get('seg:X')!.lastError).toBe('zarr unreachable');
   });
+  it('a read that failed after its retries answers 503 (so the viewer retries), with one UI notice per outage', async () => {
+    const onError = vi.fn();
+    const err = Object.assign(new Error('could not read 2 chunks; try again'), { transient: true });
+    const down: VolumeProvider = { info: async () => segInfo(geom), chunk: async () => Promise.reject(err) };
+    const h = host(down, onError);
+    const rs = [];
+    for (let x = 0; x < 3; x++) rs.push(await h.serve({ which: 'seg', id: 'X', path: '0/10-74_20-84_0-16' }));
+    expect(rs.map((r) => r.status)).toEqual([503, 503, 503]);
+    expect(onError).toHaveBeenCalledTimes(1);
+  });
   it('answers the worker: claims, requests (body transferred) and error notices', async () => {
     const listeners: ((ev: WorkerMessage) => void)[] = [];
     const container = {
@@ -354,13 +364,18 @@ describe('worker registration', () => {
     const c = { register: vi.fn(async () => ({})), ready: Promise.resolve({}), controller: null };
     expect(await registerVolumeWorker(c, '/sw.js', { shouldReload: () => true, reload })).toBe(true);
     expect(reload).toHaveBeenCalledTimes(1);
-    expect(await registerVolumeWorker({ ...c, controller: {} }, '/sw.js', { shouldReload: () => true, reload })).toBe(true);
+    const own = { scriptURL: 'https://h/allineate/pr-7/sw.js' };
+    expect(await registerVolumeWorker({ ...c, controller: own }, own.scriptURL, { shouldReload: () => true, reload })).toBe(true);
     expect(reload).toHaveBeenCalledTimes(1);
-    // claimed by the worker during registration: its earlier requests still missed the worker, so it reloads
-    const claimed = { register: vi.fn(async () => ({})), ready: Promise.resolve({}), controller: null as unknown };
-    claimed.register.mockImplementation(async () => ((claimed.controller = {}), {}));
-    expect(await registerVolumeWorker(claimed, '/sw.js', { shouldReload: () => true, reload })).toBe(true);
+    // a preview page first opened under the production worker (it leaves the preview alone): not controlled, so it reloads
+    const prod = { scriptURL: 'https://h/allineate/sw.js' };
+    expect(await registerVolumeWorker({ ...c, controller: prod }, own.scriptURL, { shouldReload: () => true, reload })).toBe(true);
     expect(reload).toHaveBeenCalledTimes(2);
+    // claimed by the worker during registration: its earlier requests still missed the worker, so it reloads
+    const claimed = { register: vi.fn(async () => ({})), ready: Promise.resolve({}), controller: null as { scriptURL: string } | null };
+    claimed.register.mockImplementation(async () => ((claimed.controller = own), {}));
+    expect(await registerVolumeWorker(claimed, own.scriptURL, { shouldReload: () => true, reload })).toBe(true);
+    expect(reload).toHaveBeenCalledTimes(3);
     expect(
       await registerVolumeWorker({ ...c, register: async () => Promise.reject(new Error('insecure')) }, '/sw.js', {
         shouldReload: () => true,

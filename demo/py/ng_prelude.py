@@ -2,8 +2,13 @@
    v = await ng.read(depth=9)                      # log(I+1) around the current view (numpy, shape (z, y, x))
    await ng.segmentation(labels_uint32, view=v)     # show as a segmentation layer (zyx, same shape as v.data)
    await ng.annotations(points_zyx, view=v)         # ellipsoid annotations at voxel coordinates of v
+
+No data: voxels of the crop that hold no image (outside every strip of a stitched slab, outside the volume, chunks missing
+from the store, the strips' raw-0 padding) are NaN in `v.data`, and `v.valid` is False there. Compute statistics on
+`v.data[v.valid]`; the `ng.util` helpers skip no-data voxels (smoothing is normalized, so neither NaN nor zeros bleed into
+the image); `ng.segmentation` writes 0 there. For code that cannot take NaN (scipy filters), use `v.filled()`.
 """
-import sys, types
+import re, sys, types
 import numpy as np
 import js
 from pyodide.ffi import to_js
@@ -17,22 +22,49 @@ class View:
         self.origin = tuple(int(o) for o in r.origin.to_py())      # level voxel index of data[0, 0, 0] (z, y, x)
         self.plane = int(r.plane)                                  # index along z of the displayed plane
         self.um_per_px = float(r.umPerPx)                          # size of one screen pixel in micrometres
+        self.valid = np.isfinite(self.data)                        # False where the crop holds no image (NaN in data)
+        st = getattr(r, "stain", None)                             # stain of the image read (the site's asset list), None if unknown
+        self.stain = str(st) if isinstance(st, str) and st else None
+
+    def filled(self, value=None):
+        """`data` with no-data voxels set to `value` (default: the median of the valid voxels), for code that cannot take NaN."""
+        if value is None:
+            value = float(np.median(self.data[self.valid])) if self.valid.any() else 0.0
+        return np.where(self.valid, self.data, np.float32(value)).astype(np.float32)
 
     def __repr__(self):
-        return f"View(shape={self.data.shape}, level={self.level}, spacing_um={self.spacing_um}, um_per_px={self.um_per_px:.2f})"
+        nd = 100.0 * (1.0 - float(self.valid.mean())) if self.valid.size else 0.0
+        return (f"View(shape={self.data.shape}, level={self.level}, spacing_um={self.spacing_um}, um_per_px={self.um_per_px:.2f}"
+                + (f", stain={self.stain}" if self.stain else "")
+                + (f", no data {nd:.1f}%" if nd > 0 else "") + ")")
 
 
 async def read(level=None, depth=9, margin=0.15):
     """Crop of the image under the current Neuroglancer view (plus `margin`), `depth` planes around the displayed plane.
-    level=None picks the pyramid level whose voxels are about one screen pixel."""
+    level=None picks the pyramid level whose voxels are about one screen pixel. The crop never extends past the volume;
+    voxels inside it without data are NaN in `.data` and False in `.valid` (module docstring). `.stain` is the stain of the image
+    read (from the site's asset list, by the image's zarr ids; None if unknown), kept with a Python layer's saved view."""
     return View(await js.__hwPy.read(level, depth, margin))
 
 
+def _fallback_label(L, task, cls):
+    """A label record for a shape whose own label is missing or invalid: from its label set's list when it has one,
+    else free text; both pass hwseg.labels validation."""
+    name = L.CLASS_BY_ID[int(cls)].name
+    if task:
+        return {"source": "list", "list": task, "text": name, "class": int(cls)}
+    return {"source": "text", "text": name, "class": int(cls)}
+
+
 async def segmentation(labels, view, name="python segmentation"):
-    """Add `labels` (integer array, shape == view.data.shape, 0 = background) as a Neuroglancer segmentation layer."""
-    lab = np.ascontiguousarray(labels, dtype=np.uint32)
+    """Add `labels` (integer array, shape == view.data.shape, 0 = background) as a Neuroglancer segmentation layer.
+    Voxels without data (`view.valid` False) are written as 0."""
+    lab = np.array(labels, dtype=np.uint32)
     if lab.shape != view.data.shape:
         raise ValueError(f"labels shape {lab.shape} != view shape {view.data.shape}")
+    valid = getattr(view, "valid", None)
+    if valid is not None:
+        lab[~valid] = 0
     await js.__hwPy.segmentation(to_js(lab.ravel()), to_js(list(lab.shape)), name)
 
 
@@ -49,6 +81,12 @@ sys.modules["ng"] = ng
 
 
 # ---- numpy-only helpers (no scipy needed): sizes are in micrometres, so the same demo works at any zoom -------------------
+# No data: every helper treats NaN (and voxels where an optional `mask` is False) as missing, never as a value.
+def _valid(a, mask=None):
+    v = np.isfinite(a)
+    return v if mask is None else v & np.asarray(mask, bool)
+
+
 class util:
     @staticmethod
     def feature_size_um(view, nominal=10.0, min_voxels=3.0):
@@ -81,10 +119,7 @@ class util:
         return out
 
     @staticmethod
-    def gaussian(a, sigma):
-        """Separable Gaussian smoothing; `sigma` is a scalar or a per-axis tuple in voxels (axes with sigma < 0.3 are left alone)."""
-        a = np.asarray(a, np.float32)
-        sig = (sigma,) * a.ndim if np.isscalar(sigma) else tuple(sigma)
+    def _gaussian(a, sig):
         for ax, s in enumerate(sig):
             if s < 0.3 or a.shape[ax] < 2:
                 continue
@@ -95,10 +130,30 @@ class util:
         return a
 
     @staticmethod
-    def maxfilter(a, size):
-        """Maximum over a box of `size` voxels per axis (scalar or tuple), separable."""
+    def gaussian(a, sigma, mask=None):
+        """Separable Gaussian smoothing; `sigma` is a scalar or a per-axis tuple in voxels (axes with sigma < 0.3 are left alone).
+        No-data voxels (NaN, or `mask` False) take no part: normalized convolution (smoothed data / smoothed validity), so
+        neither NaN nor a fill value bleeds into the image; they stay NaN in the result."""
+        a = np.asarray(a, np.float32)
+        sig = (sigma,) * a.ndim if np.isscalar(sigma) else tuple(sigma)
+        valid = _valid(a, mask)
+        if valid.all():
+            return util._gaussian(a, sig)
+        w = valid.astype(np.float32)
+        num = util._gaussian(np.where(valid, a, np.float32(0)), sig)
+        den = util._gaussian(w, sig)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            out = num / den
+        return np.where(valid & (den > 1e-6), out, np.float32(np.nan)).astype(np.float32)
+
+    @staticmethod
+    def maxfilter(a, size, mask=None):
+        """Maximum over a box of `size` voxels per axis (scalar or tuple), separable. No-data voxels (NaN, or `mask` False) are
+        ignored; they are NaN in the result."""
+        a = np.asarray(a)
         sz = (size,) * a.ndim if np.isscalar(size) else tuple(size)
-        out = a
+        valid = _valid(a, mask)
+        out = a if valid.all() else np.where(valid, a, -np.inf)
         for ax, s in enumerate(sz):
             s = int(max(1, s)) | 1
             if s == 1 or a.shape[ax] < 2:
@@ -110,22 +165,28 @@ class util:
                 sl = [slice(None)] * a.ndim; sl[ax] = slice(i, i + a.shape[ax])
                 nxt = p[tuple(sl)] if nxt is None else np.maximum(nxt, p[tuple(sl)])
             out = nxt
-        return out
+        return out if valid.all() else np.where(valid, out, np.nan).astype(np.result_type(a.dtype, np.float32))
 
     @staticmethod
-    def peaks(a, size_vox, threshold):
-        """Local maxima of `a` above `threshold` within a box of `size_vox` voxels per axis; returns an (N, ndim) array of indices."""
-        m = util.maxfilter(a, size_vox)
-        return np.argwhere((a >= m) & (a > threshold))
+    def peaks(a, size_vox, threshold, mask=None):
+        """Local maxima of `a` above `threshold` within a box of `size_vox` voxels per axis; returns an (N, ndim) array of indices.
+        No-data voxels (NaN, or `mask` False) are never peaks and never hide one."""
+        m = util.maxfilter(a, size_vox, mask)
+        with np.errstate(invalid="ignore"):
+            return np.argwhere(_valid(a, mask) & (a >= m) & (a > threshold))
 
     @staticmethod
-    def otsu(a, bins=256):
-        """Otsu threshold of the finite values of `a`."""
-        v = a[np.isfinite(a)].ravel()
+    def otsu(a, bins=256, mask=None):
+        """Otsu threshold of the valid values of `a` (finite, and `mask` True when given); NaN when there are none."""
+        a = np.asarray(a)
+        v = a[_valid(a, mask)].ravel()
+        if not v.size:
+            return float("nan")
         lo, hi = float(v.min()), float(v.max())
         if hi - lo < 1e-6:
             return lo
         h, e = np.histogram(v, bins=bins, range=(lo, hi))
+        h = h.astype(np.float64)                                       # Pyodide is 32-bit: integer counts overflow in w0 * w1
         c = (e[:-1] + e[1:]) / 2.0; w0 = np.cumsum(h); w1 = w0[-1] - w0
         m0 = np.cumsum(h * c) / np.maximum(w0, 1); m1 = (np.sum(h * c) - np.cumsum(h * c)) / np.maximum(w1, 1)
         between = w0 * w1 * (m0 - m1) ** 2
@@ -148,7 +209,15 @@ class util:
     def ridge_inplane(a, sigma_vox_yx):
         """Bright-ridge measure from the in-plane Hessian of a Gaussian-smoothed slab, per z plane (tubes brighter than background)."""
         sy, sx = sigma_vox_yx
+        a = np.asarray(a, np.float32)
+        valid = np.isfinite(a)
         g = util.gaussian(a, (0, sy, sx))
+        if not valid.all():                                            # no data: continue the smoothed image so the derivatives
+            fill = util._gaussian(np.where(valid, a, np.float32(0)), (0, 4 * sy, 4 * sx))   # at its edge see no step
+            den = util._gaussian(valid.astype(np.float32), (0, 4 * sy, 4 * sx))
+            with np.errstate(invalid="ignore", divide="ignore"):
+                fill = np.where(den > 1e-6, fill / den, 0.0)
+            g = np.where(np.isfinite(g), g, fill).astype(np.float32)
         gy, gx = np.gradient(g, axis=1), np.gradient(g, axis=2)
         hyy, hxy = np.gradient(gy, axis=1), np.gradient(gy, axis=2)
         hxx = np.gradient(gx, axis=2)
@@ -156,6 +225,7 @@ class util:
         disc = np.sqrt(np.maximum(tr * tr / 4.0 - det, 0.0))
         l1, l2 = tr / 2.0 - disc, tr / 2.0 + disc                     # l1 <= l2
         ridge = np.where(l1 < 0, -l1 * np.exp(-((l2 / np.minimum(l1, -1e-9)) ** 2) / (2 * 0.5 ** 2)), 0.0)
+        ridge = np.where(valid, ridge, np.nan)                         # no data stays no data
         return (ridge * (sy * sx)).astype(np.float32)                  # scale-normalised
 
 
@@ -303,8 +373,12 @@ class trace:
     @staticmethod
     def document(volume, edits, annotator="anonymous", doc_id=None, base=None):
         """Painted edits -> a hwseg.labels LabelDocument. volume: dict for VolumeRef; edits: list of dicts with task, box
-        [z0, y0, x0, nz, ny, nx], data (uint8, C order), fill (class id, 0 = erase, None = data values), optional stroke
-        {cls, mode, axis, index, vertices} and prov (provenance dict of a block).
+        [z0, y0, x0, nz, ny, nx], data (uint8, C order), fill (class id, 0 = erase, None = data values), optional shape
+        {id, kind, closed, fill, mode, cls, label, axis, index, vertices, author, created, params} (issue #145; an older
+        `stroke` {cls, mode, axis, index, vertices} is a filled freehand shape) and prov (provenance dict of a block).
+
+        Shapes become annotations with the shape's id: closed ones (polygon, freehand) polygons, open lines polylines bound
+        to their plane; properties {mode, tool: "trace", level, kind, fill, params}, plus label, author and created.
 
         base: a label document (dict) loaded earlier. It is the starting point and passes through untouched (its
         provenance ids, annotations with their ids, instance sets, points, boxes, polylines, derived_from, version);
@@ -358,16 +432,38 @@ class trace:
                     doc.erase(task, region, mask=data != 0)
                 else:
                     doc.paint(task, region, int(fill), prov_for(e), mask=data != 0)
-            st = e.get("stroke")
-            if st and len(st["vertices"]) >= 3:
-                ax = "zyx".index(st["axis"]); others = [i for i in range(3) if i != ax]
-                verts = np.asarray(st["vertices"], float) * vs[others] + org[others]
-                props = {"mode": st["mode"], "tool": "trace", "level": doc.volume.level}
-                if st.get("params"):
-                    props["params"] = st["params"]
-                doc.add_annotation("polygon", int(st["cls"]), prov_for(e), {
-                    "plane": {"axis": st["axis"], "position_um": float(org[ax] + st["index"] * vs[ax])},
-                    "vertices_um": [[round(float(a), 4), round(float(b), 4)] for a, b in verts]}, label_set=task, properties=props)
+            st = e.get("shape") or e.get("stroke")
+            if not st:
+                continue
+            kind = st.get("kind", "freehand")
+            closed = kind != "line"
+            if len(st["vertices"]) < (3 if closed else 2):
+                continue
+            ax = "zyx".index(st["axis"]); others = [i for i in range(3) if i != ax]
+            verts = np.asarray(st["vertices"], float) * vs[others] + org[others]
+            pos = float(org[ax] + st["index"] * vs[ax])
+            props = {"mode": st.get("mode", "add"), "tool": "trace", "level": doc.volume.level, "kind": kind,
+                     "fill": bool(st.get("fill", True)) and closed}
+            if st.get("params"):
+                props["params"] = st["params"]
+            if isinstance(st.get("color"), str) and re.fullmatch(r"#[0-9a-fA-F]{6}", st["color"]):
+                props["color"] = st["color"].lower()                    # the outline color (regions list, #149)
+            if closed:
+                geom = {"plane": {"axis": st["axis"], "position_um": pos},
+                        "vertices_um": [[round(float(a), 4), round(float(b), 4)] for a, b in verts]}
+            else:
+                pts = np.zeros((len(verts), 3)); pts[:, ax] = pos; pts[:, others] = verts
+                geom = {"plane": {"axis": st["axis"], "position_um": pos},
+                        "points_um": [[round(float(c), 4) for c in p] for p in pts]}
+            sid = st.get("id")
+            extra = {k: st[k] for k in ("author", "created") if isinstance(st.get(k), str) and st[k]}
+            lab = st.get("label")
+            if lab and not L._validate_label(lab, "label"):
+                extra["label"] = lab
+            elif lab:                                                    # a label this schema cannot hold: keep the class
+                extra["label"] = _fallback_label(L, task, int(st["cls"]))
+            doc.add_annotation("polygon" if closed else "polyline", int(st["cls"]), prov_for(e), geom, label_set=task,
+                               properties=props, ann_id=sid if sid and sid not in doc.annotations else None, **extra)
         return doc
 
     @staticmethod
@@ -390,9 +486,11 @@ class trace:
     @staticmethod
     def load(d):
         """Label JSON (a document or a project file) -> (volume dict, blocks, outlines), for display. Blocks: one per (task,
-        chunk, provenance id) with class values of semantic sets; outlines: every polygon annotation as {id, task, cls,
-        mode, axis, index, vertices, prov}. Re-export starts from the document itself (`document(..., base=d)`), so
-        nothing here needs to be complete."""
+        chunk, provenance id) with class values of semantic sets; outlines: every shape on a plane (polygon annotations,
+        and polylines bound to a plane) as {id, task, cls, mode, kind, fill, label, author, created, axis, index,
+        vertices, prov, params}. Older documents (1.0) have no kind, label, author or created: a polygon is then a filled
+        freehand region labelled with its class from its label set's list. Re-export starts from the document itself
+        (`document(..., base=d)`), so nothing here needs to be complete."""
         from hwseg import labels as L
         doc = L.from_project(d)[0] if d.get("schema") == L.PROJECT_SCHEMA else L.LabelDocument.from_dict(d)
         blocks, outlines = [], []
@@ -409,13 +507,30 @@ class trace:
                                        "prov": doc.provenance[int(pid)].to_dict()})
         vs, org = np.asarray(doc.volume.voxel_size_um, float), np.asarray(doc.volume.origin_um, float)
         for a in doc.annotations.values():
-            if a.type != "polygon":
-                continue
+            traced = a.properties.get("tool") == "trace"
+            if a.type not in ("polygon", "polyline") or "plane" not in a.geometry:
+                continue                                                 # polylines in 3-D (vessel centrelines) pass through
+            if a.type == "polyline" and not (traced and a.properties.get("kind") == "line"):
+                continue                                                 # only traced lines are shapes
             ax = "zyx".index(a.geometry["plane"]["axis"]); others = [i for i in range(3) if i != ax]
-            v = (np.asarray(a.geometry["vertices_um"], float) - org[others]) / vs[others]
-            outlines.append({"id": a.id, "task": a.label_set or "", "cls": a.cls, "mode": a.properties.get("mode", "add"),
-                             "axis": "zyx"[ax], "index": int(round((a.geometry["plane"]["position_um"] - org[ax]) / vs[ax])),
-                             "vertices": v.tolist(), "prov": doc.provenance[a.prov].to_dict()})
+            raw = a.geometry["vertices_um"] if a.type == "polygon" else [[p[i] for i in others] for p in a.geometry["points_um"]]
+            v = (np.asarray(raw, float) - org[others]) / vs[others]
+            kind = a.properties.get("kind") if traced else None
+            if kind not in (("polygon", "freehand") if a.type == "polygon" else ("line",)):
+                kind = "freehand" if a.type == "polygon" else "line"
+            fill = a.properties.get("fill", True) if traced else True
+            label = a.label if a.label and not L._validate_label(a.label, "label") else _fallback_label(L, a.label_set, a.cls)
+            o = {"id": a.id, "task": a.label_set or "", "cls": a.cls, "mode": a.properties.get("mode", "add"), "kind": kind,
+                 "fill": (fill if isinstance(fill, bool) else True) and a.type == "polygon", "label": label,
+                 "author": a.author or doc.provenance[a.prov].annotator or "", "created": a.created or "",
+                 "axis": "zyx"[ax], "index": int(round((a.geometry["plane"]["position_um"] - org[ax]) / vs[ax])),
+                 "vertices": [[round(float(x), 4), round(float(y), 4)] for x, y in v], "prov": doc.provenance[a.prov].to_dict()}
+            if a.properties.get("params"):
+                o["params"] = a.properties["params"]
+            c = a.properties.get("color")
+            if traced and isinstance(c, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", c):
+                o["color"] = c.lower()
+            outlines.append(o)
         return doc.volume.to_dict(), blocks, outlines
 
     @staticmethod

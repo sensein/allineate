@@ -49,14 +49,17 @@
         "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
         "label": { "type": "string", "minLength": 3 },
         "task": { "type": "string", "enum": ["cells", "vessels", "regions", "exposure", "layers"] },
-        "backend": { "type": "string", "enum": ["webgpu-program", "webgpu-hier", "composite", "onnxruntime-web", "classical-js"] },
+        "backend": { "type": "string", "enum": ["webgpu-program", "webgpu-hier", "composite", "onnx", "onnxruntime-web", "classical-js"] },
         "role": { "type": "string", "enum": ["menu", "component"], "description": "menu: a menu entry (when its status allows); component: used inside another model, never listed" },
         "components": { "type": "array", "items": { "type": "string" } },
         "files": {
           "type": "array",
           "items": {
             "type": "object", "required": ["sha256"], "additionalProperties": false,
-            "properties": { "path": { "type": "string" }, "url": { "type": "string", "pattern": "^https://" }, "bytes": { "type": "integer", "minimum": 0 }, "sha256": { "$ref": "#/$defs/sha256" } }
+            "properties": { "path": { "type": "string" }, "url": { "type": "string", "pattern": "^https://" },
+              "name": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$", "description": "a file neither committed nor at a fixed URL: fetched at run time from the configurable weights location (RuntimeOptions.onnx.weightsBase)" },
+              "precision": { "type": "string", "enum": ["fp32", "fp16", "int8"] },
+              "bytes": { "type": "integer", "minimum": 0 }, "sha256": { "$ref": "#/$defs/sha256" } }
           }
         },
         "input": {
@@ -84,7 +87,34 @@
           "properties": { "note": { "type": "string" }, "ref": { "type": "boolean" }, "diam": { "type": "boolean" }, "hook_label": { "type": "string" } }
         },
         "gate_report": { "type": "string" },
-        "card": { "type": "string" }
+        "card": { "type": "string" },
+        "onnx": { "$ref": "#/$defs/onnx" }
+      }
+    },
+    "onnx": {
+      "type": "object",
+      "description": "How the runtime runs an exported network (backend onnx, packages/runtime/src/onnx.ts): input and outputs, multiples, tiles, normalization, decoding.",
+      "required": ["outputs", "multiple", "decode", "tile", "norm"],
+      "additionalProperties": false,
+      "properties": {
+        "about": { "type": "string" },
+        "input": { "type": "string" },
+        "outputs": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+        "multiple": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "minItems": 3, "maxItems": 3 },
+        "decode": {
+          "type": "object", "required": ["kind"], "additionalProperties": false,
+          "properties": {
+            "kind": { "type": "string", "enum": ["threshold", "instances"] },
+            "channel": { "type": "integer", "minimum": 0 }, "threshold": { "type": "number" },
+            "prob": { "type": "integer", "minimum": 0 }, "dist": { "type": "integer", "minimum": 0 },
+            "fg_thr": { "type": "number" }, "seed_thr": { "type": "number" }, "min_volume_um3": { "type": "number", "minimum": 0 }
+          }
+        },
+        "tile": { "type": "object", "required": ["core", "halo"], "additionalProperties": false,
+          "properties": { "core": { "type": "integer", "minimum": 1 }, "halo": { "type": "integer", "minimum": 0 } } },
+        "z_context": { "type": "integer", "minimum": 0 },
+        "norm": { "type": "string", "enum": ["acquisition", "view", "none"] },
+        "px_per_voxel": { "type": "number", "minimum": 1 }
       }
     }
   }

@@ -4,11 +4,20 @@ import { Zarr, Slab } from './zarr.js';
 import { ngState, ngStateVirtual } from './ng-state.js';
 import { banner } from './banner.js';
 import { loadRegistry, menuEntries } from './registry.js';
+import { crossOriginFramed } from './csp.js';
+import { paletteLists, suggestLabels, parseOlsSearch, olsSearchUrl, olsOntologyUrl, olsVersion, pushRecent, sourceBadge, itemLabel, cleanLabels, textLabel, matchScore } from './labels.js';
+import { TRACE_TASKS, CLASS_NAMES } from './trace-ui.js';
+import { viewScale, visibleLabels, visibleText, contentFromRun, runMatchesView } from './visible.js';
 
 const $ = (id) => document.getElementById(id);
 const assets = await (await fetch('assets.json')).json();
+let fovRules = null;                                                           // field-of-view visibility labels (issue #158)
+try { fovRules = await (await fetch('models/fov_labels.json')).json(); } catch (e) { /* the info panel then has no Visible line */ }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 banner.init(); banner.setStream(() => null);
+// framed by a page of another origin (issue #71): that page can overlay and click this one, so warn, and run no code from a link
+const FRAMED = crossOriginFramed(window);
+if (FRAMED) { document.documentElement.dataset.framed = 'cross-origin'; banner.log('This page is shown inside a page of another site, which can cover and click it: code from links will not run here. Open the link in its own tab.', 'error'); }
 // the stitched slab is served to Neuroglancer as a virtual volume by sw.js; register it before any iframe is created
 let swOk = false;
 try { if ('serviceWorker' in navigator) { await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready; swOk = true; } } catch (e) { banner.log('service worker unavailable: whole slabs fall back to Neuroglancer\'s native multi-source layer (overlaps show as bright bands)', 'error'); }
@@ -29,7 +38,7 @@ function fillSessions() {
 }
 function fillStrips() { $('strip').innerHTML = ''; sel().forEach((a) => $('strip').add(new Option('strip ' + a.chunk, a.zarr))); }
 
-// ---- models: generated from the registry (demo/models/registry.json). Stable models are listed; experimental ones only with the
+// ---- models: generated from the registry (demo/models/registry.json). Stable models are listed (none yet, so the menu is just None); experimental ones only with the
 // "show experimental models" toggle (and a warning); retired ones never (issue #6, docs/models/STATUS.md).
 let registry = null;
 try { registry = await loadRegistry(new URL('models/', location.href).href); } catch (e) { banner.log('model registry unavailable: ' + e.message, 'error'); }
@@ -38,18 +47,19 @@ let MODELS = [NONE];
 function buildModels() { MODELS = [...(registry ? menuEntries(registry, { experimental: $('showexp').checked }) : []), NONE]; $('expwarn').hidden = !$('showexp').checked; }
 const DIAM = { YO: 10, NN: 16 };                                                  // declared nucleus / soma diameter (um) per stain for the reference models
 function fillModels() {
+  const prev = $('model').value;                                                   // keep the user's model if the refilled menu still offers it
   buildModels(); const st = $('stain').value, ok = (m) => !m.stains || m.stains.includes(st); $('model').innerHTML = '';
   MODELS.forEach((m) => { const o = new Option(m.label + (ok(m) ? '' : ' (not for this stain)'), m.key); o.disabled = !ok(m); $('model').add(o); });
-  $('model').value = (MODELS.find((m) => m.stains && m.stains.includes(st)) || MODELS[0]).key;
-  if (!MODELS.find((m) => m.key === $('model').value && ok(m))) $('model').value = '';
+  $('model').value = prev && [...$('model').options].some((o) => o.value === prev && !o.disabled) ? prev : '';   // never chosen for you: None until picked
+  if (prev && !$('model').value) { $('auto').checked = false; const h = hook(); if (h && h.setAuto) h.setAuto(false, ''); if (h && h.epForModel) h.epForModel(''); }   // the model went away: stop the hook's auto-run too
   $('diam').value = DIAM[st] || 10; showDiam();
 }
-const showDiam = () => { const m = MODELS.find((x) => x.key === $('model').value); $('diam').hidden = $('diamlab').hidden = !(m && m.diam); $('modelnote').textContent = m && m.key ? (m.status === 'experimental' ? 'Experimental (failed at least one acceptance gate): ' : m.status === 'retired' ? 'Retired: ' : '') + m.note : ''; };
+const showDiam = () => { const m = MODELS.find((x) => x.key === $('model').value); $('diam').hidden = $('diamlab').hidden = !(m && m.diam); $('modelnote').textContent = !MODELS.some((x) => x.key) ? 'No model is stable yet. Tick "show experimental models" to try the experimental ones.' : m && m.key ? (m.status === 'experimental' ? 'Experimental (acceptance gates not passed): ' : m.status === 'retired' ? 'Retired: ' : '') + m.note : ''; };
 const hook = () => { const f = $('ng'); try { return f && f.contentWindow && f.contentWindow.__hwNg; } catch (e) { return null; } };
-let current = null, polled = 0, wasBusy = false, runTask = null;
+let current = null, polled = 0, wasBusy = false, runTask = null, infoHook = null;
 
-async function open(ngOverride = null) {
-  const mode = $('mode').value, rows = sel(); if (!rows.length) return;
+async function open(ngOverride = null, channels = [], skip = []) {           // skip: zarr ids to leave out (Explore: strips with no metadata on S3)
+  const mode = $('mode').value, rows = sel().filter((a) => !skip.includes(a.zarr)); if (!rows.length) return;
   const bt = banner.start('open', `Opening ${mode === 'slab' ? `the stitched slab (${rows.length} strips)` : 'one strip'} · ${$('sub').value} ${$('stain').value} sample ${$('sample').value}`);
   try {
     const src = mode === 'slab' ? new Slab(rows.map((a) => a.zarr)) : new Zarr($('strip').value || rows[0].zarr); await src.init();
@@ -57,10 +67,18 @@ async function open(ngOverride = null) {
     const frame = $('ng').getBoundingClientRect(), wum = L0.shape[2] * sp[2], hum = L0.shape[1] * sp[1];
     const view = { cx: wum / 2, cy: hum / 2, z: L0.shape[0] / 2, p: Math.max(wum / Math.max(frame.width - 330, 300), hum / Math.max(frame.height, 300)) * 1.05 };   // leave room for Neuroglancer's layer panel
     const state = mode === 'slab' && swOk ? ngStateVirtual(ids, { sp }, view, $('seams').checked) : ngState(ids, { sp, off }, view, null);   // virtual volume: our blended stitch, not Neuroglancer's native overlap compositing
+    const extra = [], kept = new Set(rows.filter((a) => ids.includes(a.zarr)).map((a) => a.chunk));   // Explore (issue #150): the slab's other stains from the same
+    for (const st of channels) {                                                 // acquisition, as hidden image layers over the same strips (re-acquisitions left out alike)
+      const rs = assets.filter((a) => a.sub === $('sub').value && a.sample === $('sample').value && a.stain === st && a.session === rows[0].session && kept.has(a.chunk) && !skip.includes(a.zarr)).sort((a, b) => a.chunk - b.chunk);
+      if (!rs.length || st === $('stain').value) continue;
+      const ids2 = rs.map((a) => a.zarr), name = `${st} (${ids2.length} strips)`;
+      const l = (mode === 'slab' && swOk ? ngStateVirtual(ids2, { sp }, view, $('seams').checked) : ngState(ids2, { sp, off }, view, null)).layers[0];
+      state.layers.push({ ...l, name, visible: false }); extra.push({ stain: st, layer: name });
+    }
     if (ngOverride) Object.assign(state, ngOverride);                            // a shared link: take its Neuroglancer state as is (layers, view, shader, panels)
     const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; f.allow = 'fullscreen';
     f.src = 'ng/index.html?embedded=1#!' + encodeURIComponent(JSON.stringify(state)); $('ng').replaceWith(f);
-    current = { ids, sp, off, dropped: src.dropped || [], shape: L0.shape }; polled = 0; wasBusy = false;
+    current = { ids, sp, off, dropped: src.dropped || [], shape: L0.shape, channels: [{ stain: $('stain').value, layer: state.layers[0].name }, ...extra] }; polled = 0; wasBusy = false;
     banner.finish(bt, true, `${ids.length} strip${ids.length > 1 ? 's' : ''}${current.dropped.length ? `, ${current.dropped.length} re-acquired strip(s) left out` : ''}, level-0 grid ${L0.shape.join(' x ')}`);
     updateInfo(); legend();
   } catch (e) { banner.finish(bt, false, e.message); }
@@ -81,14 +99,55 @@ function updateInfo() {
   const sum = (a) => a.reduce((x, y) => x + y, 0);
   const pct = (c, k) => (100 * k / sum(c)).toFixed(0);   // hierarchical regions: voxels per label 0 (background) .. 8 (other tissue)
   const hreg = (c) => `tissue ${pct(c, sum(c.slice(1)))}%, white matter ${pct(c, c[7])}%, bands I-VI ${pct(c, sum(c.slice(1, 7)))}%`;
+  const vis = visibleRow(h);
+  if (vis) rows.push(['Visible', vis]);
   if (h && h.last) rows.push(['Last run', h.last.hregions ? `${hreg(h.last.counts)} (level ${h.last.level})` : h.last.regions ? `tissue ${h.last.tissuePct.toFixed(0)}%, white matter ${h.last.wmPct.toFixed(0)}% (level ${h.last.level})` : `${h.last.n} detections (${h.last.model}, level ${h.last.level}${h.last.ref ? `, ${h.last.ref.seconds.toFixed(0)} s, ${Object.values(h.last.ref.ep).join('/')}` : ''})`]);
-  $('info').innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
+  $('info').replaceChildren(...rows.flatMap(([k, v]) => { const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = k; dd.textContent = String(v); return [dt, dd]; }));   // text only: view-state values come from links
 }
 
+// Field-of-view visibility (issue #158): label names by the scale rules, checked against the last model run when there is one.
+// The 400 ms poll reads only the zoom, the coordinate space and the position from the live viewer: serializing the whole
+// state (every layer, the trace layers being edited too) on each tick is main-thread work the page does not need.
+function viewProbe(h) {
+  const v = h && h.core && h.core.viewer, cs = v && v.coordinateSpace && v.coordinateSpace.value, z = v && v.crossSectionScale && v.crossSectionScale.value;
+  if (!cs || !cs.names || !cs.scales || !(z > 0)) return null;
+  const dimensions = {}; Array.from(cs.names).forEach((n, i) => { dimensions[n] = [cs.scales[i], cs.units ? cs.units[i] : 'm']; });
+  return { dimensions, crossSectionScale: z, position: h.core.position() };
+}
+function viewScaleNow(h) {
+  try {   // a narrow layout can leave the viewer panel without a size: the window's size stands in
+    const j = viewProbe(h) || (h && h.viewState && h.viewState()), r = $('ng').getBoundingClientRect();
+    return j ? viewScale(j, { width: r.width || window.innerWidth, height: r.height || window.innerHeight }) : null;
+  } catch (e) { return null; }
+}
+function visibleRow(h) {
+  const sc = fovRules && viewScaleNow(h);
+  if (!sc) return null;
+  const last = h && h.last, here = runMatchesView(last, sc);   // a run on another level or place does not check this view
+  return visibleText(visibleLabels(fovRules, { umPerPx: sc.umPerPx, fovUm: sc.fovUm, content: here ? contentFromRun(last) : null, stale: !!last && !here }));
+}
+let lastScaleKey = '';
+
+// ---- compute-backend badge next to Run (issue #186): GPU, CPU, or amber CPU after a WebGPU -> WASM fallback (sticky for the page)
+let epFell = '';
+function updateEpBadge(e) {
+  const b = $('epbadge'); if (!e) return;
+  if (e.reset) epFell = '';                                       // another model was chosen: nothing of the last one carries over
+  if (!e.ep) { if (e.reset) b.hidden = true; return; }
+  if (e.epFallback) epFell = e.epFallback;
+  const gpu = e.ep === 'webgpu';
+  if (gpu) epFell = '';
+  const [state, text, tip] = gpu ? ['gpu', 'GPU', 'Running on WebGPU'] : epFell ? ['fallback', 'CPU', epFell] : ['cpu', 'CPU', `Running on the CPU (WASM)${e.epReason ? `: ${e.epReason}` : ''}`];
+  b.hidden = false; b.dataset.state = state; b.textContent = text; b.title = tip; b.setAttribute('aria-label', `${text}: ${tip}`);
+}
+$('model').addEventListener('change', () => { const h = hook(); if (h && h.epForModel) h.epForModel($('model').value); });   // the badge follows the chosen model
 // ---- bridge to the hook inside the iframe: status events -> banner, busy flag -> a banner task
 setInterval(() => {
   const h = hook(); $('run').disabled = !(h && h.ready) || !$('model').value;
   if (!h) return;
+  updateEpBadge(h.ep);
+  if (h.ready && h !== infoHook) { infoHook = h; updateInfo(); }                // a new viewer is ready: its window (from a link, say) joins the info rows
+  if (h.ready && fovRules) { const sc = viewScaleNow(h), c = sc && sc.center, key = sc ? `${sc.umPerPx.toPrecision(3)}|${sc.fovUm.toPrecision(3)}|${c ? [c.x, c.y, c.z].map(Math.round).join(',') : ''}` : ''; if (key !== lastScaleKey) { lastScaleKey = key; updateInfo(); } }   // zoom or pan changed: refresh the Visible line
   for (const e of h.events) if (e.n > polled) { polled = e.n; banner.log('model: ' + e.msg, /^error|request failed:/.test(e.msg) ? 'error' : 'info'); }   // numbered: the hook keeps only the last 200
   if (h.busy && !wasBusy) runTask = banner.start('infer', `${MODELS.find((m) => m.key === $('model').value)?.label || 'model'} on the current view`);
   if (!h.busy && wasBusy && runTask) { const last = h.events[h.events.length - 1]; banner.finish(runTask, !/^error/.test(last ? last.msg : ''), last ? last.msg : ''); runTask = null; updateInfo(); }
@@ -114,10 +173,10 @@ $('fit').onclick = () => open();
 $('seams').onchange = () => open();
 // A link = this page + sidebar choices + the full Neuroglancer state (layers, view, shader, panel). Segmentation layers carry their
 // run parameters in the source URL, so opening the link regenerates them on demand; the (large) cell-centre annotation layer is left out.
-const uiState = () => ({ sub: $('sub').value, stain: $('stain').value, sample: $('sample').value, session: $('session').value, mode: $('mode').value, strip: $('strip').value, seams: $('seams').checked, alpha: $('segalpha').value, model: $('model').value, exp: $('showexp').checked, depth: $('depth').value, diam: $('diam').value, auto: $('auto').checked });
+const uiState = () => ({ sub: $('sub').value, stain: $('stain').value, sample: $('sample').value, session: $('session').value, mode: $('mode').value, strip: $('strip').value, seams: $('seams').checked, alpha: $('segalpha').value, model: $('model').value, exp: $('showexp').checked, depth: $('depth').value, diam: $('diam').value, auto: $('auto').checked, ...(window.__modes ? window.__modes.linkState() : {}) });
 function shareUrl() {
   const h = hook(); if (!h || !h.viewState) throw new Error('viewer not ready');   // the view state comes from the viewer core (ng-hook.js)
-  const ng = h.viewState(); ng.layers = (ng.layers || []).filter((l) => !(l.type === 'annotation' && /^hwseg /.test(l.name)));
+  const ng = h.viewState(); ng.layers = (ng.layers || []).filter((l) => !(l.type === 'annotation' && /^(allineate|hwseg) /.test(l.name)));
   const u = new URL('index.html', location.href); u.search = ''; u.hash = 's=' + encodeURIComponent(JSON.stringify({ v: 1, ui: uiState(), ng }));
   return u.href;
 }
@@ -142,12 +201,13 @@ $('nglink').onchange = () => {
 const PY_EXAMPLE = `import numpy as np
 from scipy import ndimage as ndi              # loaded on first import (a few seconds)
 
-v = await ng.read(depth=7)                    # log(I+1) under the current view: v.data[z, y, x]
+v = await ng.read(depth=7)                    # log(I+1) under the current view: v.data[z, y, x]; NaN = no data
 print(v)
 sig = 3.0 / np.mean(v.spacing_um)             # ~3 um smoothing, in voxels
-g = ndi.gaussian_filter(v.data, sig)
-bg = ndi.gaussian_filter(v.data, 4 * sig)
-mask = (g - bg) > 0.25                        # local-contrast threshold
+img = v.filled()                              # no data -> median of the image, so NaN does not spread through scipy
+g = ndi.gaussian_filter(img, sig)
+bg = ndi.gaussian_filter(img, 4 * sig)
+mask = v.valid & ((g - bg) > 0.25)            # local-contrast threshold, only where there is data
 labels, n = ndi.label(mask)                   # one id per connected blob
 print(n, "blobs at level", v.level)
 await ng.segmentation(labels.astype(np.uint32), view=v, name="python blobs")
@@ -174,18 +234,25 @@ try {                                                                           
   let stored = null; try { stored = localStorage.getItem('hw-py-code'); } catch (e) { /* private mode */ }
   if (!stored) { $('pydemo').value = '03_blobs.py'; $('pydemo').onchange(); }                // a new visitor starts on a demo that works at any zoom
 } catch (e) { $('pydemo').add(new Option('(demos unavailable)', '')); }
-// ---- freehand tracing (issue #21): the controls drive window.__hwNg.trace inside the Neuroglancer frame (demo/trace-ui.js)
+// ---- tracing (issue #21; vector shapes, #145): the controls drive window.__hwNg.trace inside the Neuroglancer frame (demo/trace-ui.js)
 const TRACE_CLS = { tissue: [4, 1, 254, 255], regions: [5, 6, 1, 254, 255], layers: [7, 8, 9, 10, 11, 12, 6, 1, 254, 255] };
 const CLS_NAME = { 1: 'background', 4: 'tissue', 5: 'cortex', 6: 'white matter', 7: 'layer I', 8: 'layer II', 9: 'layer III', 10: 'layer IV', 11: 'layer V', 12: 'layer VI', 254: 'unknown', 255: 'ignore (artefact)' };
 const fillTraceCls = () => { $('trace-cls').innerHTML = ''; TRACE_CLS[$('trace-task').value].forEach((c) => $('trace-cls').add(new Option(`${CLS_NAME[c]} (${c})`, String(c)))); };
 fillTraceCls();
 try { $('trace-annotator').value = localStorage.getItem('hw-annotator') || ''; } catch (e) { /* private mode */ }
-const traceOpts = () => ({ on: $('trace-on').checked, task: $('trace-task').value, cls: +$('trace-cls').value, mode: $('trace-mode').value, simplify: +$('trace-simplify').value, smooth: +$('trace-smooth').value, annotator: $('trace-annotator').value.trim() || 'anonymous' });
+const traceOpts = () => ({ label: pickedLabel(), on: $('trace-on').checked, tool: $('trace-tool').value, fill: $('trace-fill').checked, task: $('trace-task').value, cls: +$('trace-cls').value, mode: $('trace-mode').value, simplify: +$('trace-simplify').value, smooth: +$('trace-smooth').value, annotator: $('trace-annotator').value.trim() || 'anonymous' });
 const traceApi = () => { const h = hook(); return h && h.trace; };
 const syncTrace = () => { const t = traceApi(); if (t) t.set(traceOpts()); return t; };
 const traceDo = async (f) => { const t = syncTrace(); if (!t) { banner.log('the Neuroglancer view is not ready yet', 'error'); return; } try { await f(t); } catch (e) { banner.log('trace: ' + (e.message || e), 'error'); } };
-$('trace-task').onchange = () => { fillTraceCls(); syncTrace(); };
-for (const id of ['trace-on', 'trace-cls', 'trace-mode', 'trace-simplify', 'trace-smooth']) $(id).onchange = () => syncTrace();
+$('trace-task').onchange = () => { fillTraceCls(); showLabel(); syncTrace(); };
+for (const id of ['trace-on', 'trace-tool', 'trace-fill', 'trace-cls', 'trace-mode', 'trace-simplify', 'trace-smooth']) $(id).onchange = () => { $('trace-edit').hidden = $('trace-tool').value !== 'edit'; showLabel(); syncTrace(); };
+// shape editing (#147): the buttons act on the selected shape (the pointer gestures are in the frame, demo/trace-ui.js)
+const traceEdit = (op) => traceDo(async (t) => { const s = t.selection(); if (!s) throw new Error('select a shape first (tool "edit", click it on its plane)'); await t.edit(s.id, typeof op === 'function' ? op(s, t) : op); });
+$('trace-del-vertex').onclick = () => traceEdit((s) => { if (s.vertex === null) throw new Error('click a vertex of the selected shape first'); return { op: 'delete', i: s.vertex }; });
+$('trace-del-shape').onclick = () => traceEdit({ op: 'remove' });
+$('trace-simplify-shape').onclick = () => traceEdit({ op: 'simplify', tol: +$('trace-edit-tol').value });
+$('trace-relabel').onclick = () => traceEdit(() => ({ op: 'label', label: currentLabel() }));
+$('trace-toggle-closed').onclick = () => traceEdit((s, t) => { const sh = t.shapes().find((x) => x.id === s.id); return sh && sh.closed ? { op: 'open' } : { op: 'close', fill: $('trace-fill').checked }; });
 $('trace-annotator').onchange = () => { try { localStorage.setItem('hw-annotator', $('trace-annotator').value.trim()); } catch (e) { /* private mode */ } syncTrace(); };
 $('trace-undo').onclick = () => traceDo((t) => t.undo());
 $('trace-redo').onclick = () => traceDo((t) => t.redo());
@@ -197,10 +264,141 @@ $('trace-export').onclick = () => traceDo(async (t) => {
   banner.log(`trace: exported ${(text.length / 1024).toFixed(1)} KB of label JSON (docs/labels/SCHEMA.md)`);
 });
 $('trace-load').onchange = () => traceDo(async (t) => { const f = $('trace-load').files[0]; if (f) await t.loadJson(await f.text()); $('trace-load').value = ''; });
+// ---- labels from a list, an ontology or free text (issue #148). The picker searches recent labels, the label set's list (its
+// class palette) and ontology terms (UBERON, CL) from the EBI Ontology Lookup Service, fetched from this page (its CSP
+// connect-src allows www.ebi.ac.uk) and cached in localStorage; free text is the fallback. Suggestions are built with
+// createElement / textContent only: label text can come from the ontology service, from links and from what people type.
+const LISTS = Object.fromEntries(paletteLists(TRACE_TASKS, (c) => CLASS_NAMES[c] || String(c)).map((l) => [l.id, l]));
+const RECENT_KEY = 'hw-recent-labels', OLS_KEY = 'hw-ols-cache-v1', OLS_TTL = 7 * 864e5, OLS_MAX = 100;
+const kept = { get(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* private mode or full */ } } };
+let picked = null;                                                               // an ontology term or free text (null: the selected class's list item)
+const pickedLabel = () => (picked ? { ...picked, class: +$('trace-cls').value } : null);
+const currentLabel = () => pickedLabel() || itemLabel($('trace-task').value, { text: CLASS_NAMES[+$('trace-cls').value] || $('trace-cls').value, class: +$('trace-cls').value });
+function showLabel() {
+  const l = currentLabel(), el = $('trace-label-current'); el.replaceChildren();
+  const b = document.createElement('span'); b.className = 'label-badge'; b.textContent = sourceBadge(l);
+  el.append('New shapes: ', b, ' ' + l.text + (l.term ? ` (${l.term}${l.version ? ', release ' + l.version : ''})` : '') + (l.source === 'list' ? '' : `; class ${CLS_NAME[l.class] || l.class}`));
+  $('trace-label-reset').disabled = !picked;
+}
+const olsCache = () => { const c = kept.get(OLS_KEY, {}); return { q: c && typeof c.q === 'object' && c.q ? c.q : {}, v: c && typeof c.v === 'object' && c.v ? c.v : {} }; };
+const olsFetch = async (url, signal) => { const r = await fetch(url, { signal, credentials: 'omit', referrerPolicy: 'no-referrer', headers: { accept: 'application/json' } }); if (!r.ok) throw new Error(`the ontology service answered ${r.status}`); return r.json(); };
+async function olsVersions(onts, signal) {                                       // ontology id -> its release, cached for OLS_TTL
+  const c = olsCache(), out = {};
+  await Promise.all(onts.map(async (o) => {
+    const hit = c.v[o]; if (hit && Date.now() - hit.at < OLS_TTL && typeof hit.version === 'string') { out[o] = hit.version; return; }
+    try { const v = olsVersion(await olsFetch(olsOntologyUrl(o), signal)); if (v) { out[o] = v; c.v[o] = { at: Date.now(), version: v }; } } catch (e) { if (hit && typeof hit.version === 'string') out[o] = hit.version; }
+  }));
+  const now = olsCache(); kept.set(OLS_KEY, { q: now.q, v: { ...now.v, ...c.v } }); return out;
+}
+async function olsSearch(q, onts, signal) {                                      // terms for a query, cached for OLS_TTL (only the parsed terms are kept)
+  const key = `${onts.join(',')}|${q.trim().toLowerCase()}`, c = olsCache(), hit = c.q[key];
+  if (hit && Date.now() - hit.at < OLS_TTL && Array.isArray(hit.docs)) return parseOlsSearch({ response: { docs: hit.docs } }, onts);
+  const hits = parseOlsSearch(await olsFetch(olsSearchUrl(q, onts), signal), onts);
+  c.q[key] = { at: Date.now(), docs: hits.map((h) => ({ obo_id: h.term, iri: h.iri, label: h.text, ontology_name: h.ontology })) };
+  const keys = Object.keys(c.q).sort((a, b) => c.q[b].at - c.q[a].at); for (const k of keys.slice(OLS_MAX)) delete c.q[k];
+  kept.set(OLS_KEY, c); return hits;
+}
+let labelQuery = null, labelTimer = 0, suggestions = [];
+function renderSuggestions(list) {
+  suggestions = list; const ul = $('trace-label-results'); ul.replaceChildren();
+  for (const [i, s] of list.entries()) {
+    const li = document.createElement('li'), b = document.createElement('button'), badge = document.createElement('span'), text = document.createElement('span');
+    b.type = 'button'; b.dataset.i = String(i); b.dataset.kind = s.kind;
+    badge.className = 'label-badge'; badge.textContent = s.kind === 'recent' ? 'recent ' + sourceBadge(s.label) : s.kind === 'text' ? 'free text' : sourceBadge(s.label);
+    text.textContent = s.label.text; b.append(badge, text);
+    if (s.label.term) { const t = document.createElement('span'); t.className = 'label-term'; t.textContent = s.label.term; b.append(t); }
+    b.onclick = () => chooseLabel(s.label); li.append(b); ul.append(li);
+  }
+}
+function updateSuggestions() {
+  const q = $('trace-label-q').value, onts = $('trace-label-ont').value.split(',').filter(Boolean), recent = cleanLabels(kept.get(RECENT_KEY, [])), list = LISTS[$('trace-task').value] || null;
+  renderSuggestions(document.activeElement === $('trace-label-q') || q ? suggestLabels(q, { recent, list }) : []);
+  if (labelQuery) labelQuery.abort(); clearTimeout(labelTimer);
+  if (!onts.length || q.trim().length < 2) { $('trace-label-status').textContent = onts.length ? 'Type two or more letters to search the ontologies.' : 'Ontology search is off: recent labels, the class list and free text only.'; return; }
+  const ctl = new AbortController(); labelQuery = ctl;
+  labelTimer = setTimeout(async () => {
+    $('trace-label-status').textContent = `Searching ${onts.map((o) => o.toUpperCase()).join(' and ')}...`;
+    try {
+      const [hits, versions] = await Promise.all([olsSearch(q, onts, ctl.signal), olsVersions(onts, ctl.signal)]);
+      if (ctl.signal.aborted) return;
+      renderSuggestions(suggestLabels(q, { recent, list, hits, versions }));
+      $('trace-label-status').textContent = `${hits.length} ontology term${hits.length === 1 ? '' : 's'} (EBI Ontology Lookup Service${Object.keys(versions).length ? '; releases ' + Object.entries(versions).map(([o, v]) => `${o.toUpperCase()} ${v}`).join(', ') : ''}).`;
+    } catch (e) { if (!ctl.signal.aborted) $('trace-label-status').textContent = `Ontology search unavailable (${e.message || e}); recent labels, the class list and free text still work.`; }
+  }, 250);
+}
+function chooseLabel(l) {
+  if (l.source === 'list') {                                                     // a list item: its label set and class
+    if (LISTS[l.list] && $('trace-task').value !== l.list) { $('trace-task').value = l.list; fillTraceCls(); }
+    if ([...$('trace-cls').options].some((o) => +o.value === l.class)) $('trace-cls').value = String(l.class);
+    picked = null;
+  } else { picked = { ...l }; delete picked.class; }                           // its class is the selected one
+  kept.set(RECENT_KEY, pushRecent(kept.get(RECENT_KEY, []), currentLabel()));
+  $('trace-label-q').value = ''; renderSuggestions([]); showLabel(); syncTrace();
+  $('trace-label-status').textContent = `Label for new shapes: ${currentLabel().text}.`;
+}
+$('trace-label-q').oninput = updateSuggestions;
+$('trace-label-q').onfocus = updateSuggestions;
+$('trace-label-q').onkeydown = (ev) => { if (ev.key === 'Enter' && suggestions.length) { ev.preventDefault(); chooseLabel(suggestions[0].label); } else if (ev.key === 'Escape') { $('trace-label-q').value = ''; renderSuggestions([]); } };
+$('trace-label-ont').onchange = updateSuggestions;
+$('trace-label-reset').onclick = () => { picked = null; showLabel(); syncTrace(); };
+showLabel();
+
+// ---- the regions list (issue #149): every shape, with its label (and source badge), kind, plane and author; per row show /
+// hide, recolor, relabel (the current label), rename (free text) and delete; a click on a row moves the view to its plane.
+// Built with createElement / textContent only (labels and authors can come from links and files).
+const AXIS_PLANE = { z: 'x-y', y: 'x-z', x: 'y-z' };
+let regionsSig = '';
+function regionRow(r) {
+  const li = document.createElement('li'); li.dataset.id = r.id; li.dataset.hidden = r.hidden ? '1' : '0';
+  const go = document.createElement('button'), badge = document.createElement('span'), meta = document.createElement('span');
+  go.type = 'button'; go.className = 'region-go'; go.title = 'Go to its plane';
+  badge.className = 'label-badge'; badge.textContent = sourceBadge(r.label);
+  meta.className = 'region-meta'; meta.textContent = `${r.kind} · ${AXIS_PLANE[r.axis]} plane ${r.axis} ${r.index}${r.label.term ? ' · ' + r.label.term : ''} · ${r.author || 'anonymous'}${r.loaded ? ' · from a file' : ''}`;
+  go.append(badge, ' ' + r.label.text, meta);
+  go.onclick = () => traceDo(async (tt) => { tt.goTo(r.id); });
+  const tools = document.createElement('div'); tools.className = 'region-tools';
+  const shown = document.createElement('input'), lab = document.createElement('label'); shown.type = 'checkbox'; shown.checked = !r.hidden; shown.className = 'region-shown';
+  shown.onchange = () => traceDo(async (tt) => { tt.setHidden(r.id, !shown.checked); });
+  lab.append(shown, 'shown');
+  const color = document.createElement('input'); color.type = 'color'; color.value = r.color; color.className = 'region-color'; color.title = 'Outline color'; color.setAttribute('aria-label', 'outline color');
+  color.onchange = () => traceDo(async (tt) => { await tt.edit(r.id, { op: 'color', color: color.value }); });
+  const btn = (text, cls, f, title = '') => { const b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.className = cls; if (title) b.title = title; b.onclick = f; return b; };
+  const relabel = btn('Relabel', 'region-relabel', () => traceDo(async (tt) => { await tt.edit(r.id, { op: 'label', label: currentLabel() }); }), 'Give it the current label (Trace regions, Label)');
+  const rename = btn('Rename', 'region-rename', () => {
+    const inp = document.createElement('input'); inp.type = 'text'; inp.className = 'region-name'; inp.value = r.label.text; inp.maxLength = 256; inp.setAttribute('aria-label', 'new name');
+    inp.onkeydown = (ev) => {
+      if (ev.key === 'Escape') { renderRegions(true); return; }
+      if (ev.key !== 'Enter') return;
+      const l = textLabel(inp.value, r.cls); if (!l) return;
+      traceDo(async (tt) => { await tt.edit(r.id, { op: 'label', label: l }); }).then(() => renderRegions(true));
+    };
+    tools.replaceChildren(inp); inp.focus();
+  }, 'Rename it (a free-text label)');
+  const del = btn('Delete', 'region-delete', () => traceDo(async (tt) => { await tt.edit(r.id, { op: 'remove' }); }));
+  if (r.loaded) for (const b of [color, relabel, rename, del]) { b.disabled = true; b.title = 'loaded from a file: cannot be edited yet'; }
+  tools.append(lab, color, relabel, rename, del); li.append(go, tools);
+  return li;
+}
+function renderRegions(force = false) {
+  const t = traceApi(); if (!t || !t.regions) return;
+  if (!force && document.activeElement && document.activeElement.classList.contains('region-name')) return;   // someone is typing a name
+  const all = t.regions(), q = $('regions-filter').value.trim(), here = $('regions-plane').value === 'here';
+  const rows = all.filter((r) => (!here || r.here) && (!q || matchScore(r.label.text, q) > 0 || (r.label.term || '').toLowerCase().includes(q.toLowerCase())));
+  const sig = JSON.stringify([rows, all.length]); if (!force && sig === regionsSig) return; regionsSig = sig;
+  $('regions-list').replaceChildren(...rows.map((r) => regionRow(r)));
+  $('regions-count').textContent = all.length ? `${rows.length} of ${all.length} shapes` : 'No shapes yet: draw one in Trace regions.';
+}
+$('regions-filter').oninput = () => renderRegions(true);
+$('regions-plane').onchange = () => renderRegions(true);
+setInterval(() => { if ($('regionspanel').open) renderRegions(); }, 500);
 let traceHook = null;
 setInterval(() => {                                                              // a new Neuroglancer frame (another sample, a link): push the controls into it
   const t = traceApi(); if (t && t !== traceHook) { traceHook = t; syncTrace(); }
-  if (t) { $('trace-status').textContent = t.status; $('trace-undo').disabled = !t.canUndo; $('trace-redo').disabled = !t.canRedo; }
+  if (t) { $('trace-status').textContent = t.status; $('trace-undo').disabled = !t.canUndo; $('trace-redo').disabled = !t.canRedo;
+    const s = t.selection && t.selection(), sh = s && t.shapes().find((x) => x.id === s.id);
+    for (const id of ['trace-del-shape', 'trace-simplify-shape', 'trace-toggle-closed']) $(id).disabled = !sh;
+    $('trace-del-vertex').disabled = !sh || s.vertex === null;
+    $('trace-selection').textContent = sh ? `Selected: ${sh.kind}, ${sh.vertices.length} vertices, ${sh.label.text}, ${sh.axis} plane ${sh.index}${s.vertex === null ? '' : `; vertex ${s.vertex + 1}`}` : 'Nothing selected.'; }
 }, 500);
 
 let askedPy = new Set();
@@ -208,6 +406,7 @@ setInterval(() => {                                                             
   const h = hook(); if (!h || !h.pendingPy) return;
   for (const p of [...h.pendingPy]) { if (askedPy.has(p.id)) continue; askedPy.add(p.id);
     $('pypanel').open = true; $('pycode').value = p.code; $('pyout').textContent = `This link carries Python code for the layer "${p.name}". It has not been run. Read it above, then approve or ignore.`;
+    if (FRAMED) { $('pyout').textContent = `This link carries Python code for the layer "${p.name}". It will not run while this page is inside a page of another site: open the link in its own tab.`; continue; }
     if (window.confirm(`This link contains Python code that builds the segmentation layer "${p.name}".\n\nIt would run in your browser (it can read the page and fetch from the network). Only run code you trust.\n\n${p.code.slice(0, 1200)}${p.code.length > 1200 ? '\n...' : ''}\n\nRun it?`)) h.approvePy(p.id); }
 }, 1500);
 
@@ -237,5 +436,23 @@ if (ui.model !== undefined && [...$('model').options].some((o) => o.value === ui
 else if (ui.model) linkNotice ||= `The link's model "${ui.model}" is ${linkModel ? 'not available for this stain' : 'an unknown model'}; showing "${$('model').selectedOptions[0]?.textContent || 'none'}" instead.`;
 if (linkNotice) { banner.log(linkNotice, 'error'); ui.auto = false; }
 if (ui.alpha) { $('segalpha').value = ui.alpha; $('segalpha-v').textContent = ui.alpha + '%'; } if (ui.depth) $('depth').value = ui.depth; if (ui.diam) $('diam').value = ui.diam; if (ui.auto) $('auto').checked = true; legend(); showDiam();
-window.__shell = { open, hook, shareUrl, linkNotice, get current() { return current; } };
+// Explore (issue #150): select a slab by (subject, stain, sample[, session]) as the pickers would, then open it whole, with
+// the other stains of its acquisition as channels. One open, not one per picker change.
+async function openSample(o) {
+  if (![...$('stain').options].some((x) => x.value === o.stain)) throw new Error(`unknown stain ${o.stain}`);
+  $('stain').value = o.stain; fillSubjects();
+  if (![...$('sub').options].some((x) => x.value === o.sub && !x.disabled)) throw new Error(`no ${o.stain} slabs for subject ${o.sub}`);
+  $('sub').value = o.sub; fillSamples();
+  if (![...$('sample').options].some((x) => x.value === o.sample)) throw new Error(`no ${o.stain} slab ${o.sample} for subject ${o.sub}`);
+  $('sample').value = o.sample; fillSessions();
+  if (o.session && [...$('session').options].some((x) => x.value === o.session)) { $('session').value = o.session; fillStrips(); }
+  $('mode').value = 'slab'; $('strip').hidden = $('striplab').hidden = true; fillModels(); legend();
+  await open(null, (o.channels || []).filter((st) => typeof st === 'string'), (o.skip || []).filter((z) => typeof z === 'string'));
+  return current;
+}
+window.__shell = { open, openSample, hook, shareUrl, linkNotice, refreshInfo: updateInfo, get current() { return current; } };
+// UI modes (issues #19, #176), the page's only layout: demo/modes.js lays the controls above out in five modes (Workbench holds
+// them all). A link opens the mode it names (ui.app or ?app=), else Explore. Should the module fail to load, the controls stay
+// in the sidebar, with the error in the status line.
+{ try { window.__modes = await (await import('./modes.js')).installModes({ shell: window.__shell, ui, search: location.search, css: new URL('modes.css', location.href).href }); } catch (e) { banner.log('UI modes unavailable: ' + (e.message || e), 'error'); } }
 await open(shared && shared.ng ? shared.ng : null);

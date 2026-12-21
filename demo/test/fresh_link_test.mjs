@@ -12,6 +12,7 @@ import { chromium } from 'playwright';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
+import { watchCsp } from './csp_watch.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8451);
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css',
@@ -25,6 +26,7 @@ const srv = http.createServer((q, r) => {
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU',
   '--disable-vulkan-surface', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
   '--ignore-gpu-blocklist', '--headless=new'] });
+const csp = watchCsp(browser);                                            // the site runs under its own policy (issue #71)
 let fails = 0;
 const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -86,7 +88,7 @@ const A = await fresh('A', `http://127.0.0.1:${PORT}/index.html`);
 const fA = await hookOf(A);
 const CODE = `import numpy as np
 v = await ng.read(depth=3)
-lab = (v.data > np.median(v.data)).astype(np.uint32)
+lab = (v.valid & (v.filled() > np.median(v.data[v.valid]))).astype(np.uint32)
 await ng.segmentation(lab, view=v, name="fresh link probe")
 `;
 const ran = await fA.evaluate((c) => window.__hwNg.runPython(c), CODE);
@@ -100,7 +102,7 @@ const ngLink = `http://127.0.0.1:${PORT}/ng/index.html#!` + encodeURIComponent(J
 const MANY = `import numpy as np
 v = await ng.read(depth=3)
 for k in range(6):
-    lab = (v.data > np.percentile(v.data, 30 + 10 * k)).astype(np.uint32)
+    lab = (v.valid & (v.filled() > np.percentile(v.data[v.valid], 30 + 10 * k))).astype(np.uint32)
     await ng.segmentation(lab, view=v, name=f"many {k}")
 `;
 const seqA = await seq(fA), ranMany = await fA.evaluate((c) => window.__hwNg.runPython(c), MANY);
@@ -177,6 +179,62 @@ for (const [tag, url, approve] of [['B (shell link)', shellLink, true], ['C (Neu
   await T2.page.screenshot({ path: `${OUT}/fresh_link_two_tabs.png` });
   await ctx.close();
 }
+
+// ---- a link on a zarr strip (dimensions t, z, y, x) whose Python segmentation comes after an annotation layer: approving its
+// code and "Regenerate segmentations" (both regenSeg) keep the view. The layer-list restore removes the layers in order, so
+// the global space lost t (the segmentation has only x, y, z) and then emptied; the annotation layer came back first, with
+// four dimensions, and Neuroglancer moved the view to 0.5 on every axis.
+{
+  const STRIP = '1764d98c-6cdf-43f1-b2bc-382354e32f0b';                          // YO strip (docs/models/gates/reference_strips.json)
+  const open = async (tag, url) => { const t = await fresh(tag, url); return { ...t, f: await hookOf(t) }; };
+  const pos = (f) => f.evaluate(() => window.__hwNg.viewState().position);
+  let S = null, L = null;
+  try {
+    const p0 = await browser.newPage();
+    await p0.goto(`http://127.0.0.1:${PORT}/models/index.json`);
+    const strip = await p0.evaluate(async (id) => {
+      const { Zarr } = await import('/zarr.js'), { ngState } = await import('/ng-state.js'), z = new Zarr(id);
+      await z.init();
+      const L0 = z.levels[0];
+      return ngState([id], { sp: L0.sp, off: L0.tr }, { cx: 0.5 * L0.shape[2] * L0.sp[2], cy: 0.5 * L0.shape[1] * L0.sp[1], z: L0.shape[0] >> 1, p: 3 });
+    }, STRIP);
+    await p0.close();
+    S = await open('S (strip)', `http://127.0.0.1:${PORT}/ng/index.html#!` + encodeURIComponent(JSON.stringify(strip)));
+    const ran = await S.f.evaluate((c) => window.__hwNg.runPython(c), `import numpy as np
+v = await ng.read(depth=1)
+await ng.annotations([[0, v.data.shape[1] // 2, v.data.shape[2] // 2]], view=v, name="strip points")
+await ng.segmentation((v.valid & (v.filled() > np.median(v.data[v.valid]))).astype(np.uint32), view=v, name="strip probe")
+`);
+    const state = await S.f.evaluate(() => window.__hwNg.viewState());
+    const order = state.layers.map((l) => `${l.type} ${l.name}`);
+    await S.ctx.close(); S = null;
+    if (!ran.ok || order.length !== 3 || !/^segmentation /.test(order[2]))
+      throw new Error(`setup: ${JSON.stringify(ran).slice(0, 300)} | ${JSON.stringify(order)}`);
+    L = await open('L (strip link)', `http://127.0.0.1:${PORT}/ng/index.html#!` + encodeURIComponent(JSON.stringify(state)));
+    const t0 = Date.now();
+    while (Date.now() - t0 < 120000 && !(await L.f.evaluate(() => window.__hwNg.pendingPy.length))) await sleep(500);
+    await sleep(2000);
+    const at0 = await pos(L.f);
+    const n1 = await L.f.evaluate(() => window.__hwNg.approvePy(window.__hwNg.pendingPy[0].id));
+    await sleep(3000);
+    const at1 = await pos(L.f);
+    const n2 = await L.f.evaluate(() => window.__hwNg.regenSeg());
+    await sleep(3000);
+    const at2 = await pos(L.f), same = (a) => JSON.stringify(a) === JSON.stringify(at0);
+    check(`a link on a zarr strip (${order.join(', ')}): approving its Python code and regenerating keep the view`,
+      n1 === 1 && n2 === 1 && at0.length === 4 && at0[1] > 1 && same(at1) && same(at2),
+      `position at load ${JSON.stringify(at0)}, after approval ${JSON.stringify(at1)}, after regenSeg ${JSON.stringify(at2)} (${n1}, ${n2} layers)`);
+    const bad = L.errs.filter((m) => STARTUP.test(m));
+    check('... no start-up errors', bad.length === 0, bad.slice(0, 3).join(' | '));
+    await L.page.screenshot({ path: `${OUT}/fresh_link_strip.png` });
+  } catch (e) {
+    check('a link on a zarr strip: approving its Python code and regenerating keep the view', false, String(e.message || e).slice(0, 400));
+  } finally {
+    if (S) await S.ctx.close();
+    if (L) await L.ctx.close();
+  }
+}
+check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.close();
 console.log(fails ? `${fails} check(s) failed` : 'all checks passed');
 process.exit(fails ? 1 : 0);

@@ -1,0 +1,221 @@
+"""Synthetic curved cortex with known equivolume layers (issue #156).
+
+A cortical shell between two concentric spheres or cylinders, in a (z, y, x) grid with physical voxel sizes. The
+true equidistant and equivolume depths are analytic:
+
+- ``crown`` (a gyral crown: white matter inside, pial surface outside, radii r_wm < r_pial):
+  equidistant ``(r_pial - r) / (r_pial - r_wm)``; equivolume ``(r_pial^n - r^n) / (r_pial^n - r_wm^n)``;
+- ``fundus`` (a sulcal fundus: sulcal CSF inside, white matter outside, r_pial < r_wm):
+  equidistant ``(r - r_pial) / (r_wm - r_pial)``; equivolume ``(r^n - r_pial^n) / (r_wm^n - r_pial^n)``;
+- ``slab``: a flat cortex (equidistant = equivolume), tilted so its boundaries are not grid aligned.
+
+n = 3 for spheres, 2 for cylinders (axis along z, so the curvature is in-plane, as in a thin light-sheet slab).
+Probabilities are partial-volume maps (a logistic of the signed distance with a width of ``blur_vox`` voxels) plus
+optional Gaussian noise from a seeded generator, so phantoms are deterministic."""
+from __future__ import annotations
+
+import numpy as np
+
+KINDS = ("sphere", "cylinder", "slab")
+SIDES = ("crown", "fundus")
+
+
+def _coords(shape, spacing, center):
+    zz, yy, xx = np.meshgrid(*(np.arange(n, dtype=np.float64) * s for n, s in zip(shape, spacing)), indexing="ij")
+    c = np.asarray(center, np.float64)
+    return zz - c[0], yy - c[1], xx - c[2]
+
+
+def _prob(sd, width, rng, noise):
+    """P(inside) from a signed distance (negative inside): logistic partial volume, optional noise, clipped."""
+    p = 1.0 / (1.0 + np.exp(np.clip(sd / max(width, 1e-9), -50, 50)))
+    if noise:
+        p = p + rng.normal(0, noise, p.shape)
+    return np.clip(p, 0.0, 1.0)
+
+
+def make_shell(kind="sphere", side="crown", shape=(48, 64, 64), spacing=(1.0, 1.0, 1.0), r_pial=None, r_wm=None,
+               center=None, blur_vox=0.5, noise=0.0, seed=0, tilt=(0.2, 0.3)):
+    """Phantom dict: ``p_tissue`` (tissue = gray + white matter), ``p_wm``, ``sd_pial`` / ``sd_wm`` (true signed
+    distances, um, negative inside), ``gm`` (true gray matter), ``valid`` (gray matter whose true column has both
+    ends inside the box: the voxels where depth can be scored), ``depth_equidist`` / ``depth_equivol`` (true depths,
+    0 pial to 1 white matter, NaN outside the gray matter), ``spacing``, and the parameters."""
+    if kind not in KINDS or side not in SIDES:
+        raise ValueError(f"kind in {KINDS}, side in {SIDES}")
+    sp = np.asarray(spacing, np.float64)
+    ext = np.asarray(shape) * sp
+    rng = np.random.default_rng(seed)
+    if kind == "slab":
+        c = ext / 2 if center is None else np.asarray(center, np.float64)
+        z, y, x = _coords(shape, sp, c)
+        nrm = np.array([tilt[0], 1.0, tilt[1]])
+        nrm /= np.linalg.norm(nrm)
+        u = z * nrm[0] + y * nrm[1] + x * nrm[2]               # signed height along the slab normal
+        thick = 0.5 * ext[1] if r_pial is None else float(r_pial)
+        top, bot = -0.5 * thick, 0.5 * thick                   # pial at u = top, white matter beyond u = bot
+        sd_pial, sd_wm = top - u, bot - u                      # tissue: u > top ; wm: u > bot
+        depth_true = (u - top) / (bot - top)
+        eqv = depth_true
+        n = 1
+        pos = np.stack([z, y, x]) + c.reshape(3, 1, 1, 1)
+        feet = [pos + (h - u) * nrm.reshape(3, 1, 1, 1) for h in (top, bot)]
+    else:
+        if center is None:
+            center = (ext[0] / 2, ext[1] * (0.15 if side == "crown" else 0.1), ext[2] / 2)
+        z, y, x = _coords(shape, sp, center)
+        r = np.sqrt(y ** 2 + x ** 2 + (z ** 2 if kind == "sphere" else 0.0))
+        n = 3 if kind == "sphere" else 2
+        span = float(min(ext[1], ext[2]))
+        if side == "crown":
+            r_wm = 0.35 * span if r_wm is None else float(r_wm)
+            r_pial = 0.75 * span if r_pial is None else float(r_pial)
+            sd_pial, sd_wm = r - r_pial, r - r_wm
+            depth_true = (r_pial - r) / (r_pial - r_wm)
+            eqv = (r_pial ** n - r ** n) / (r_pial ** n - r_wm ** n)
+        else:
+            r_pial = 0.25 * span if r_pial is None else float(r_pial)
+            r_wm = 0.7 * span if r_wm is None else float(r_wm)
+            sd_pial, sd_wm = r_pial - r, r_wm - r
+            depth_true = (r - r_pial) / (r_wm - r_pial)
+            eqv = (r ** n - r_pial ** n) / (r_wm ** n - r_pial ** n)
+        c = np.asarray(center, np.float64)
+        rr = np.maximum(r, 1e-9)
+        dirs = np.stack([z if kind == "sphere" else np.zeros_like(z), y, x]) / rr
+        base = np.stack([z if kind == "cylinder" else np.zeros_like(z), np.zeros_like(y), np.zeros_like(x)])
+        feet = [c.reshape(3, 1, 1, 1) + base + dirs * R for R in (r_pial, r_wm)]
+    lo, hi = -0.5 * sp.reshape(3, 1, 1, 1), (ext - 0.5 * sp).reshape(3, 1, 1, 1)
+    valid = np.ones(tuple(shape), bool)                        # both feet of the true column inside the box
+    for f in feet:
+        valid &= ((f >= lo) & (f <= hi)).all(0)
+    gm = (sd_pial < 0) & (sd_wm >= 0)
+    w = float(blur_vox) * float(sp.min())
+    out = dict(kind=kind, side=side, shape=tuple(shape), spacing=tuple(float(s) for s in sp), n=n,
+               r_pial=r_pial, r_wm=r_wm, seed=seed, noise=noise, blur_vox=blur_vox,
+               p_tissue=_prob(sd_pial, w, rng, noise), p_wm=_prob(sd_wm, w, rng, noise),
+               sd_pial=sd_pial, sd_wm=sd_wm, gm=gm, valid=gm & valid,
+               depth_equidist=np.where(gm, np.clip(depth_true, 0, 1), np.nan),
+               depth_equivol=np.where(gm, np.clip(eqv, 0, 1), np.nan))
+    return out
+
+
+def standard_set(noise=0.05, seed=0):
+    """The phantoms the tests and the design note report: spheres and cylinders, crown and fundus, a tilted slab,
+    isotropic, plus a bank-like anisotropic thin slab (16 planes, y voxel 1.41 x the x voxel) with in-plane
+    curvature."""
+    out = []
+    for kind in ("sphere", "cylinder"):
+        for side in SIDES:
+            out.append(make_shell(kind, side, (48, 64, 64), (1.0, 1.0, 1.0), noise=noise, seed=seed))
+    out.append(make_shell("slab", "crown", (48, 64, 64), (1.0, 1.0, 1.0), noise=noise, seed=seed))
+    for side in SIDES:
+        out.append(make_shell("cylinder", side, (16, 128, 128), (1.0, 1.4142, 1.0), noise=noise, seed=seed))
+    return out
+
+
+def name(ph):
+    return f"{ph['kind']}-{ph['side'] if ph['kind'] != 'slab' else 'flat'}-{'x'.join(map(str, ph['shape']))}"
+
+
+# --------------------------------------------------------------------------- light-sheet artifacts (issue #188)
+
+ARTIFACTS = ("seams", "bias", "edge", "tiles", "nodata")
+
+
+def artifact_phantom(seed=0, shape=(16, 128, 128), spacing=(82.0, 116.0, 82.0), artifacts=ARTIFACTS, gm=6.1, wm=5.65,
+                     bg=2.8, noise=0.12, edge_drop=0.8, edge_um=250.0, seam_rows=(40, 80, 112),
+                     seam_steps=(0.25, -0.2, 0.15), bias=(0.5, 0.3), tile_step=0.4, thickness_um=2800.0,
+                     tile_box=(0.55, 0.9, 0.05, 0.3), r_pial_frac=0.75):
+    """A gyral crown in log counts with known gray matter, white matter and background, at bank level 5 voxel sizes
+    (default 82 x 116 x 82 um, 16 planes; the view spans 10.5 x 15 mm), and the light-sheet artifacts of issue #188.
+
+    Geometry: ``make_shell("cylinder", "crown")`` (cylinder axis along z, so the cortex is curved in-plane) with a
+    cortex ``thickness_um`` thick. Clean image: background ``bg``, gray matter ``gm`` with bright blob texture
+    (nuclei-like speckle, denser in gray matter), white matter ``wm`` (dimmer by ``gm - wm``, the 0.2-0.5 log units
+    of the YO measurements) with streaks along the radial direction, a partial-volume blur of 0.7 voxel and Gaussian
+    noise ``noise``. Artifacts (``artifacts``, any subset of ``ARTIFACTS``):
+
+    * ``edge``: dimming toward the tissue edge, ``-edge_drop exp(-d / edge_um)`` inside the tissue (d: distance to
+      the pial surface). The default drop (0.8) is larger than the gray/white difference (0.45), so a global
+      threshold calls the rim "white matter", as the bank rule did at YO point B;
+    * ``bias``: a slow field, linear in x and y (``bias`` log units across the view) plus a small quadratic term;
+    * ``seams``: strips stacked along y with gain steps (log offsets ``seam_steps``) at ``seam_rows``;
+    * ``tiles``: a rectangular block (a tile with its own gain) of ``tile_step`` log units over part of the
+      background and the tissue edge, not aligned with any full row or column;
+    * ``nodata``: a missing chunk (zeros) in a corner, over all planes, and one missing plane strip.
+
+    Returns a dict: ``l`` (log counts, 0 = no data), ``labels`` (0 background, 1 gray matter, 2 white matter,
+    -1 no data), ``valid``, ``sd_pial`` / ``sd_wm`` (true signed distances, um, negative inside), ``spacing``,
+    ``seam_rows`` and the parameters. Deterministic for a seed. ``tile_box``: (y0, y1, x0, x1) of the tile block as
+    fractions of the view; ``r_pial_frac``: pial radius as a fraction of the smaller in-plane extent (curvature).
+    ``draw_geometry`` draws all of these per seed for held-out phantoms."""
+    sp = np.asarray(spacing, np.float64)
+    shape = tuple(int(s) for s in shape)
+    rng = np.random.default_rng(seed)
+    ext = np.asarray(shape) * sp
+    span = float(min(ext[1], ext[2]))
+    r_pial = float(r_pial_frac) * span
+    base = make_shell("cylinder", "crown", shape, sp, r_pial=r_pial, r_wm=r_pial - thickness_um)
+    sd_p, sd_w = base["sd_pial"], base["sd_wm"]
+    lab = np.where(sd_p >= 0, 0, np.where(sd_w < 0, 2, 1)).astype(np.int8)
+    from scipy import ndimage as ndi
+    img = np.where(lab == 0, bg, np.where(lab == 1, gm, wm)).astype(np.float64)
+    # texture: blobs (denser in gray matter) and radial streaks in white matter
+    blobs = np.zeros(shape)
+    dens = np.where(lab == 1, 0.02, np.where(lab == 2, 0.006, 0.0))
+    blobs[rng.random(shape) < dens] = 1.0
+    blobs = ndi.gaussian_filter(blobs, (0.0, 0.8, 0.8)) * 6.0
+    c = np.asarray([ext[0] / 2, ext[1] * 0.15, ext[2] / 2])
+    _, yy, xx = np.meshgrid(*(np.arange(n) * s - cc for n, s, cc in zip(shape, sp, c)), indexing="ij")
+    ang = np.arctan2(yy, xx)
+    streak = 0.12 * np.cos(ang * 90.0 + 0.3 * rng.standard_normal()) * (lab == 2)
+    img = img + 0.25 * blobs + streak
+    img = ndi.gaussian_filter(img, (0.0, 0.7, 0.7))
+    tissue = lab > 0
+    if "edge" in artifacts:
+        d = np.maximum(-sd_p, 0.0)
+        img = img - np.where(tissue, edge_drop * np.exp(-d / edge_um), 0.0)
+    if "bias" in artifacts:
+        Y = (np.arange(shape[1]) / max(shape[1] - 1, 1) - 0.5)[None, :, None]
+        X = (np.arange(shape[2]) / max(shape[2] - 1, 1) - 0.5)[None, None, :]
+        img = img + bias[0] * X + bias[1] * Y + 0.15 * X * Y
+    rows = tuple(int(r) for r in seam_rows) if "seams" in artifacts else ()
+    if rows:
+        off = np.zeros(shape[1])
+        for r, s in zip(rows, seam_steps):
+            off[r:] += s
+        img = img + off[None, :, None]
+    if "tiles" in artifacts:
+        fy0, fy1, fx0, fx1 = tile_box
+        y0, y1, x0, x1 = int(fy0 * shape[1]), int(fy1 * shape[1]), int(fx0 * shape[2]), int(fx1 * shape[2])
+        img[:, y0:y1, x0:x1] += tile_step
+    img = img + noise * rng.standard_normal(shape)
+    valid = np.ones(shape, bool)
+    if "nodata" in artifacts:
+        valid[:, -20:, -24:] = False
+        valid[5, : shape[1] // 3, :] = False
+    l = np.where(valid, np.maximum(img, 0.01), 0.0)
+    labels = np.where(valid, lab, -1).astype(np.int8)
+    return dict(l=l.astype(np.float32), labels=labels, valid=valid, sd_pial=sd_p, sd_wm=sd_w, spacing=tuple(sp),
+                seam_rows=rows, artifacts=tuple(artifacts), seed=seed, gm=gm, wm=wm, bg=bg, edge_drop=edge_drop,
+                edge_um=edge_um, thickness_um=thickness_um, tile_box=tuple(tile_box), r_pial_frac=r_pial_frac,
+                seam_steps=tuple(seam_steps)[:len(rows)], bias=tuple(bias))
+
+
+def draw_geometry(seed, shape=(16, 128, 128), thickness_um=(800.0, 3500.0)):
+    """Held-out phantom parameters for ``artifact_phantom``, drawn per seed from a generator separate from the
+    noise: cortical thickness (= white-matter depth below the pial surface) uniform in ``thickness_um``, edge
+    falloff length log-uniform in 100-1000 um and drop 0.5-1.0 log, three seam rows anywhere in the view with steps
+    of 0.1-0.3 log and random sign, a tile block of 15-35% of each in-plane extent at a random position with a step
+    of +-0.2-0.5 log, a bias plane of up to 0.6 log per axis, and a pial radius of 0.6-0.9 of the smaller extent.
+    Pass ``thickness_um=(150, 450)`` for white matter shallower than (or near) the 300 um edge band. Returns kwargs."""
+    g = np.random.default_rng([int(seed), 188])
+    ny = int(shape[1])
+    rows = np.sort(g.choice(np.arange(8, ny - 8), 3, replace=False))
+    steps = g.uniform(0.1, 0.3, 3) * g.choice([-1.0, 1.0], 3)
+    hy, hx = g.uniform(0.15, 0.35, 2)
+    y0, x0 = g.uniform(0.02, 0.98 - hy), g.uniform(0.02, 0.98 - hx)
+    return dict(thickness_um=float(g.uniform(*thickness_um)), edge_um=float(np.exp(g.uniform(np.log(100), np.log(1000)))),
+                edge_drop=float(g.uniform(0.5, 1.0)), seam_rows=tuple(int(r) for r in rows),
+                seam_steps=tuple(float(s) for s in steps), tile_box=(float(y0), float(y0 + hy), float(x0), float(x0 + hx)),
+                tile_step=float(g.uniform(0.2, 0.5) * g.choice([-1.0, 1.0])), bias=tuple(float(b) for b in g.uniform(-0.6, 0.6, 2)),
+                r_pial_frac=float(g.uniform(0.6, 0.9)))

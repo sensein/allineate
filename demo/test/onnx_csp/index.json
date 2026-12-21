@@ -1,0 +1,86 @@
+{
+ "about": "The stored reference that CI's real-weights run under the site's policy compares with (issue #109).",
+ "made_by": "scripts/onnx_csp_golden.py",
+ "reference": "ONNX Runtime 1.32.0 on the CPU",
+ "model": "unet3d_tissue",
+ "weights": {
+  "file": "unet3d.onnx",
+  "url": "https://huggingface.co/sensein/allineate/resolve/13fc406c7c03fd7ae858fa3cbc3f21db0a8b701f/unet3d-inlog/unet3d.onnx",
+  "bytes": 22322684,
+  "sha256": "3f585d4a8d6c5903cac2d9db9ff905bddc0880955f43578d7a92a5173eff8cb9"
+ },
+ "multiple": [
+  4,
+  16,
+  16
+ ],
+ "outputs": [
+  "tissue_prob"
+ ],
+ "runs": {
+  "entry": {
+   "core": 96,
+   "halo": 16,
+   "z": "all"
+  }
+ },
+ "patches": [
+  {
+   "name": "YO-L4-0035-cortex-0-L4_4x64x64",
+   "from": {
+    "patch": "YO-L4-0035-cortex-0-L4",
+    "crop": [
+     [
+      0,
+      4
+     ],
+     [
+      0,
+      64
+     ],
+     [
+      0,
+      64
+     ]
+    ]
+   },
+   "view_id": "0035-cortex-0-L4",
+   "stain": "YO",
+   "level": 4,
+   "tissue": "cortex",
+   "shape": [
+    4,
+    64,
+    64
+   ],
+   "sp": [
+    39.100181579589844,
+    55.29600143432617,
+    39.100181579589844
+   ],
+   "norm": {
+    "center": 6.7799,
+    "scale": 0.9839
+   },
+   "input": "YO-L4-0035-cortex-0-L4_4x64x64.input.f32",
+   "runs": {
+    "entry": {
+     "z": [
+      0,
+      4
+     ],
+     "tissue_prob": "YO-L4-0035-cortex-0-L4_4x64x64.entry.tissue_prob.f32"
+    }
+   },
+   "labels": {
+    "tissue": "YO-L4-0035-cortex-0-L4_4x64x64.entry.tissue_labels.u8",
+    "tissue_fraction": 0.645569,
+    "near_threshold": {
+     "0.001": 5,
+     "0.002": 14,
+     "0.01": 80
+    }
+   }
+  }
+ ]
+}

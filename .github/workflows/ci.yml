@@ -1,42 +1,96 @@
 name: CI
 on:
-  pull_request:
+  pull_request:   # every base branch, so stacked pull requests get CI; ci_vouch.py trusts only runs of pull requests based on main (#182)
   push:
     branches: [main]
   workflow_dispatch:
 
-permissions: { contents: read }   # least privilege; only the deploy job asks for contents: write
+permissions: { contents: read }   # least privilege; only the deploy job asks for write (pages, id-token); tree and previews read actions
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # a new push to a pull request cancels its older run; on main a run is never cancelled once started (it may be deploying),
+  # and a newer push waits for it. A run on main whose tree already passed on its pull request skips the suites (job tree).
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  tree:
+    # Issue #182 (docs/dev/DEPLOY.md, "Skipping a tree that already passed"). Every run records the tree of the commit it
+    # checked out; a pull request run uploads it as the marker artifact tested-tree-<tree>. On a push to main,
+    # scripts/ci_vouch.py (main's own script; read-only token) looks for a successful pull request run of this workflow,
+    # from a branch of this repository, that tested exactly this tree with the same pull request head tree and passed every
+    # suite. If it finds one, python, js and the e2e shards are skipped (the summary names the run) and build and deploy
+    # still run: the production site is always built afresh from main, never taken from a pull request's artifact. Any
+    # doubt (no marker, an API error, a failed step) leaves `tested` false, and everything runs as before. A run by hand
+    # (Run workflow) always runs everything.
+    name: Tree already tested on a pull request? (main only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { contents: read, actions: read }
+    outputs:
+      tested: ${{ steps.vouch.outcome == 'success' && steps.vouch.outputs.tested == 'true' }}
+      run_url: ${{ steps.vouch.outputs.run_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: The tree of the commit this run checked out (a pull request run checks out the pull request merged into its base)
+        id: tree
+        run: |
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          echo "sha=$tree" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/tested-tree" && echo "$tree" > "$RUNNER_TEMP/tested-tree/tree.txt"
+          echo "tree $tree"
+      # the marker says only which tree this run checked out; ci_vouch.py trusts it only for a run that passed in full
+      - name: Mark the tree as tested by this pull request run
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: "tested-tree-${{ steps.tree.outputs.sha }}", path: "${{ runner.temp }}/tested-tree", retention-days: 30 }
+      - name: Did a pull request run pass this exact tree? (scripts/ci_vouch.py; any doubt runs everything)
+        id: vouch
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TREE: ${{ steps.tree.outputs.sha }}
+          E2E_SHARDS: "5"   # the number of e2e_shards jobs below (tests/test_ci_workflows.py checks it)
+        run: python3 scripts/ci_vouch.py --tree "$TREE"
+
   python:
     name: Python tests
+    needs: tree
+    if: ${{ !cancelled() && needs.tree.outputs.tested != 'true' }}   # a failed tree job runs everything
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - uses: actions/setup-python@v7
-        with: { python-version: "3.12", cache: pip, cache-dependency-path: pyproject.toml }
-      - name: Install (CPU torch)
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install -e . pytest
-          python -m pip install onnx==1.23.2 onnxruntime==1.32.0 onnxscript==0.7.2   # ONNX export parity test (#12)
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        id: py
+        with: { python-version: "3.12" }   # the newest 3.12 patch release, as before (3.12.1 fails the hwseg.train CLI test: argparse)
+      # uv itself checked by SHA-256. No Actions cache (#104): setup-uv caches by default ("auto"), restoring and saving
+      # under a predictable key, and any job of a run on main can write cache entries, so a run that deploys could install
+      # whatever an earlier job left there. Every run downloads the locked packages afresh (docs/dev/PINS.md, "Python").
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: { version: "0.13.12", require-checksums: true, enable-cache: false }
+      # exact versions and hashes from uv.lock, torch from the PyTorch CPU index as locked; --locked fails if uv.lock is stale.
+      # The package itself is not built (its build backend is not in the lock): the tests import it from src/.
+      - name: Install from uv.lock (CPU torch; the onnx group for the ONNX export parity test, #12)
+        env: { UV_PYTHON: "${{ steps.py.outputs.python-path }}" }
+        run: uv sync --locked --extra dev --group onnx --no-install-project
       - name: pytest
-        env: { HWSEG_REQUIRE_ONNX: "1" }   # the ONNX test fails instead of skipping when these are missing
-        run: python -m pytest -q
+        # HWSEG_REQUIRE_ONNX: the ONNX test fails instead of skipping when onnx, onnxruntime or onnxscript is missing
+        env: { PYTHONPATH: "${{ github.workspace }}/src", HWSEG_REQUIRE_ONNX: "1" }
+        run: .venv/bin/python -m pytest -q
 
   js:
     name: JavaScript checks
+    needs: tree
+    if: ${{ !cancelled() && needs.tree.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22, cache: npm }
       - name: Install the TypeScript workspace (pinned by package-lock.json)
         run: npm ci --ignore-scripts   # no install scripts; esbuild / rolldown binaries come as optional platform packages
@@ -55,80 +109,312 @@ jobs:
           exit $fail
       - name: Hierarchical programs, JS CPU engine vs Python golden
         run: node demo/test/hier_cpu_test.mjs
+      - name: Per-test time limit of the e2e shards (demo/test/watchdog.mjs; child node processes, no browser, seconds)
+        run: node demo/test/watchdog_test.mjs
       - name: Model registry, menu generation and coverage gate (issue #6)
         run: |
           for f in scripts/model_gates/*.mjs; do node --check "$f"; done
           node demo/test/registry_test.mjs
 
-  e2e:
-    name: End-to-end (Playwright, software WebGPU)
+  previews:
+    # A deployment holds the production site and every live pull request preview (pages serves one artifact; pr-preview.yml,
+    # docs/dev/DEPLOY.md "PR previews"), so a deployment from main must carry the previews too. Runs on main only: our own
+    # script (Python standard library, no npm, no build) collects each open pull request's site from its latest successful CI
+    # run, checking sizes and paths, and hands them to the build job as an artifact. Read-only token. A failure here never
+    # stops a production deployment: build then goes on without previews, and pr-preview.yml adds them after the deploy.
+    # The job itself always runs (its steps only on main), and its steps cannot fail it (continue-on-error). build, e2e and
+    # deploy also go on when it fails or finds no previews (their conditions name the jobs they need).
+    name: Collect the pull request previews (main only)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-    env:
-      NG_COMMIT: 547848a
+    timeout-minutes: 15
+    permissions: { contents: read, actions: read, pull-requests: read }
+    outputs:
+      ok: ${{ steps.upload.outcome == 'success' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with: { persist-credentials: false }
-      - uses: actions/setup-node@v7
-        with: { node-version: 22, cache: npm }
-      - name: Neuroglancer build (cached by pinned commit)
+      - name: Each open pull request's site under pr-<n>/ (scripts/pr_previews.py)
+        id: collect
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        continue-on-error: true
+        env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+        run: python3 scripts/pr_previews.py previews --out "$RUNNER_TEMP/previews" --manifest "$RUNNER_TEMP/manifest.json"
+      # the folder always holds pr-previews.json, previews or not; an upload failure only leaves out the previews
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        if: steps.collect.outcome == 'success'
+        continue-on-error: true
+        with: { name: pr-previews, path: "${{ runner.temp }}/previews", retention-days: 1, if-no-files-found: ignore }
+
+  build:
+    # The only job that builds Neuroglancer, i.e. runs third-party code (its build tools and dependencies, installed without
+    # their install scripts): read-only token, no secrets. The e2e shards and deploy take the site from this job's artifact, so the
+    # deployed ng/ is the one this run built and, unless the tree job vouched for the tree, tested. On a vouched run (#182)
+    # this fresh build is deployed without an e2e run of its own: the trade-off for not re-running the suites. The pin is in
+    # scripts/build_neuroglancer.sh only.
+    name: Build Neuroglancer and assemble the site
+    needs: previews   # does nothing outside main; a failure to collect leaves out the previews, never this job
+    if: ${{ !cancelled() && needs.previews.result != 'cancelled' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: Neuroglancer source at the pinned commit (the script checks git rev-parse HEAD; the cache key needs its lock file)
+        id: ngsrc
+        run: bash scripts/build_neuroglancer.sh --fetch-only
+      # Any job of a run on main can write cache entries, and this key is predictable, so a run on main (the only runs that
+      # deploy) never restores it: it builds Neuroglancer afresh. Pull request runs, whose site is tested but never deployed,
+      # restore it; a fresh build is saved for them.
+      - name: Neuroglancer build cache (pull requests only; a run on main builds afresh)
         id: ngcache
-        uses: actions/cache@v6
+        if: github.ref != 'refs/heads/main'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/ng-dist
-          key: ng-dist-${{ env.NG_COMMIT }}-${{ hashFiles('scripts/build_neuroglancer.sh') }}
+          key: ng-dist-build-job-${{ steps.ngsrc.outputs.commit }}-${{ hashFiles('build/ng-src/package-lock.json', 'scripts/build_neuroglancer.sh', 'scripts/neuroglancer/**') }}
       - name: Build Neuroglancer
         if: steps.ngcache.outputs.cache-hit != 'true'
         run: bash scripts/build_neuroglancer.sh
-      - name: Install Playwright and Chromium
-        run: npm ci --ignore-scripts && npx playwright install --with-deps chromium
-      - name: Assemble the site
-        run: bash scripts/assemble_pages.sh "$RUNNER_TEMP/site"
-      - name: Smoke test (page, service worker, Python self-test, hello and blob demos, the stable hier_regions model on a small view)
-        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
-        run: node demo/test/smoke_test.mjs
-      - name: Freehand tracing (drag on a panel, painted layer via the service worker, undo, export / reload, shared link)
-        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
-        run: node demo/test/trace_test.mjs
-      - name: Shared links naming experimental / retired models (sidebar only, seconds)
-        env: { SITE: "${{ runner.temp }}/site" }
-        run: node demo/test/link_restore_test.mjs
-      - name: Viewer core (two tabs, mouse hover, layer changes while panning, virtual-volume routing and errors; issue #3)
-        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
-        run: node demo/test/viewer_core_test.mjs
-      - name: Shared link in a fresh browser profile (requests wait for the hook, Python asks for approval, regeneration; issue #3)
-        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
-        run: node demo/test/fresh_link_test.mjs
-      - name: Python demos in Pyodide (YO + NN, coarse and fine zoom)
-        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}", STAINS: "YO,NN", PS: "150,1.2" }
-        run: node demo/test/py_demos_test.mjs
-      - name: Hierarchical programs through the viewer path (seg.js on WebGPU vs the Python golden, mock zarr, seconds)
-        run: node demo/test/hier_seg_test.mjs
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with: { name: e2e-screenshots, path: "${{ runner.temp }}/*.png", if-no-files-found: ignore }
-
-  deploy:
-    name: Deploy to GitHub Pages
-    needs: [python, js, e2e]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    permissions: { contents: write }
-    env: { NG_COMMIT: 547848a }
-    steps:
-      - uses: actions/checkout@v4   # no stored token: the Neuroglancer build below runs npm install scripts; deploy_pages.sh pushes via DEPLOY_REMOTE
-        with: { persist-credentials: false }
-      - uses: actions/setup-node@v7
-        with: { node-version: 22 }
-      - uses: actions/cache@v6
+      - name: Save the fresh build for pull request runs
+        if: steps.ngcache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/ng-dist
-          key: ng-dist-${{ env.NG_COMMIT }}-${{ hashFiles('scripts/build_neuroglancer.sh') }}
-      - name: Build Neuroglancer if the cache was evicted
-        run: '[ -d build/ng-dist ] || bash scripts/build_neuroglancer.sh'
-      - name: Publish gh-pages
+          key: ng-dist-build-job-${{ steps.ngsrc.outputs.commit }}-${{ hashFiles('build/ng-src/package-lock.json', 'scripts/build_neuroglancer.sh', 'scripts/neuroglancer/**') }}
+      # This job starts on a fresh runner: the Neuroglancer build installs only its own checkout (build/ng-src), and the js job's
+      # install is on another runner. The assembly gets the root workspace as package-lock.json pins it, so a step that copies a
+      # locked npm package into the site (as #58's first packaging did) has its input, whether the build was restored or fresh.
+      # It runs after the Neuroglancer build, which so cannot pick up a package from the root node_modules; no install scripts.
+      - name: Install the root workspace for the assembly (pinned by package-lock.json, no install scripts)
+        run: npm ci --ignore-scripts
+      - name: Assemble the site
+        run: bash scripts/assemble_pages.sh "$RUNNER_TEMP/site"
+      - name: The site holds exactly the pinned runtimes (Pyodide; onnxruntime-web 1.29.0 and 1.31.1, each JS/WASM pair with its license)
+        run: node scripts/vendor_runtime.mjs --check "$RUNNER_TEMP/site"
+      # data only: built sites the previews job collected and checked; nothing in them runs here
+      - name: The live pull request previews (main only, from the previews job)
+        if: needs.previews.outputs.ok == 'true'
+        continue-on-error: true   # without it the site deploys without previews; pr-preview.yml adds them after the deploy
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: pr-previews, path: "${{ runner.temp }}/site" }
+      # kept 90 days (the longest a public repository allows): pr-preview.yml deploys each open pull request's latest site
+      # and main's latest site from these artifacts
+      - name: Upload the site (artifact github-pages, used by the e2e shards and deploy)
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with: { path: "${{ runner.temp }}/site", retention-days: 90 }
+      - name: Digest of the site artifact (upload-pages-artifact leaves the tar in RUNNER_TEMP; the e2e shards and deploy print the same line)
+        run: sha256sum "$RUNNER_TEMP/artifact.tar" | sed 's#  .*#  site artifact (github-pages/artifact.tar)#'
+      # the e2e shards and deploy need this job, so neither starts unless the tar they get holds every onnxruntime-web build in ORT_PAIRS
+      - name: The artifact holds each onnxruntime-web JS/WASM pair the site loads, as pinned, with its license notice
+        run: node scripts/check_site_artifact.mjs "$RUNNER_TEMP/artifact.tar"
+
+  e2e_shards:
+    # The Playwright tests, split over five parallel jobs (issue #182: one after another they took 22-28 min and were the
+    # whole critical path). Each shard downloads the same site artifact from the build job and runs the test steps whose
+    # `if` names its number; shards are balanced by the step times of recent runs (docs/dev/E2E.md, "Shards"). A test step
+    # names exactly one shard (tests/test_ci_workflows.py). The aggregate job `e2e` below keeps the one check name.
+    name: End-to-end shard ${{ matrix.shard }}/5
+    needs: [tree, build]
+    # named: a failed previews job, upstream of build, must not skip it; skipped on main when the tree job vouches for the tree
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.tree.outputs.tested != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30   # the longest shard runs ~7 min, ~11 on a slow runner; a hang stops at E2E_TEST_MINUTES instead
+    strategy:
+      fail-fast: false   # every shard reports, so one run shows every failing test
+      matrix:
+        shard: [1, 2, 3, 4, 5]
+    env:
+      # a demo/test/*_test.mjs step stops after E2E_TEST_MINUTES (default 20) with a line naming the test (demo/test/watchdog.mjs)
+      NODE_OPTIONS: --import=${{ github.workspace }}/demo/test/watchdog.mjs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+        env: { NODE_OPTIONS: "" }   # the runner's node starts this action before the watchdog file is checked out
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22, cache: npm }
+      - name: The site from the build job (the artifact deploy publishes)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: github-pages, path: "${{ runner.temp }}/pages" }
+      - name: Unpack the site and print its digest
+        run: |
+          sha256sum "$RUNNER_TEMP/pages/artifact.tar" | sed 's#  .*#  site artifact (github-pages/artifact.tar)#'
+          mkdir -p "$RUNNER_TEMP/site" && tar -xf "$RUNNER_TEMP/pages/artifact.tar" -C "$RUNNER_TEMP/site"
+          test -f "$RUNNER_TEMP/site/ng/index.html" || { echo "the site artifact has no ng/ (Neuroglancer build missing)"; exit 1; }
+      - name: Install Playwright and Chromium
+        run: npm ci --ignore-scripts && npx playwright install --with-deps chromium
+      # The weights of the network onnx_csp_test.mjs runs (issue #109), cached by their SHA-256 as the registry pins it: a run
+      # downloads them from the registry's commit-pinned Hugging Face URL only when no cache entry has that key. Whether they come
+      # from the cache or the Hub, scripts/fetch_weights.mjs checks their size and SHA-256 (a mismatch is downloaded again,
+      # never used), and the page checks them once more. Setup steps run in every shard (tests/test_ci_workflows.py): a cache
+      # restore of 22 MB takes seconds.
+      - name: SHA-256 of the real-weights test's weights (unet3d_tissue, fp32, from demo/models/registry.json)
+        id: weights
+        run: node scripts/fetch_weights.mjs --sha256 unet3d_tissue fp32 >> "$GITHUB_OUTPUT"
+      - name: The weights from the cache, keyed by that SHA-256
+        id: weightscache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: "${{ runner.temp }}/weights", key: "onnx-weights-${{ steps.weights.outputs.sha256 }}" }
+      - name: Check them by size and SHA-256, or download them (scripts/fetch_weights.mjs)
+        run: node scripts/fetch_weights.mjs unet3d_tissue fp32 "$RUNNER_TEMP/weights"
+      - name: Cache the checked weights under that key (after a miss only)
+        if: steps.weightscache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: "${{ runner.temp }}/weights", key: "onnx-weights-${{ steps.weights.outputs.sha256 }}" }
+      # -- shard 1: smoke first, then the preview path, vector shapes and the quick ones (~4.2 min of tests)
+      - name: Smoke test (page, service worker, Python self-test, hello and blob demos, the stable hier_regions model on a small view)
+        if: matrix.shard == 1
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/smoke_test.mjs
+      - name: Pull request preview path (the site at /allineate/ and /allineate/pr-1/ in one profile; each its own worker, a slab and a model run in both)
+        if: matrix.shard == 1
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/preview_path_test.mjs
+      - name: Vendored runtimes (Pyodide, onnxruntime-web, fzstd from the site, no CDN; a tiny onnxruntime-web session on WebAssembly; tampering refused)
+        if: matrix.shard == 1
+        env: { SITE: "${{ runner.temp }}/site" }
+        run: node demo/test/vendor_test.mjs
+      - name: Vector shapes on a plane (line, polygon, freehand on x-y / x-z / y-z; fill on its plane only, undo, own-plane display after a dimension reorder, export / reload, links, older files and links; issue #145)
+        if: matrix.shard == 1
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/shapes_test.mjs
+      - name: Shared links naming experimental / retired models (sidebar only, seconds)
+        if: matrix.shard == 1
+        env: { SITE: "${{ runner.temp }}/site" }
+        run: node demo/test/link_restore_test.mjs
+      - name: About panel (each section rendered from credits.json, licence files served, also from Workbench; seconds)
+        if: matrix.shard == 1
+        env: { SITE: "${{ runner.temp }}/site" }
+        run: node demo/test/about_test.mjs
+      # -- shard 2: freehand tracing and traced outlines, and a network with real weights under the policy (~4.6 min)
+      - name: Freehand tracing (drag on a panel, painted layer via the service worker, undo, export / reload, shared link)
+        if: matrix.shard == 2
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/trace_test.mjs
+      - name: Traced outlines show on their own plane only, as the fill (level >= 2, stepping one level-0 plane at a time; issue #146)
+        if: matrix.shard == 2
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/trace_plane_test.mjs
+      - name: Real weights under the site's policy (unet3d_tissue in the page's worker on WASM and software WebGPU, visit and reload; output vs the stored reference; a policy violation fails; issue #109)
+        if: matrix.shard == 2
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}", WEIGHTS: "${{ runner.temp }}/weights" }
+        run: node demo/test/onnx_csp_test.mjs
+      # -- shard 3: viewer core, UI modes, label sources, hierarchical programs (~4.1 min)
+      - name: Labels from a list, an ontology or free text (the ontology service stubbed; CURIEs in the export, reload offline keeps the labels; issue #148)
+        if: matrix.shard == 3
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/label_sources_test.mjs
+      - name: UI modes, the page's layout (five modes, view and labels kept across switches, Compare groups, Review keys, mode in links; issues #19, #176)
+        if: matrix.shard == 3
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/ui_modes_test.mjs
+      - name: Compute-backend badge next to Run (GPU, CPU, amber after a WebGPU fallback with its reason; issue #186)
+        if: matrix.shard == 3
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/ep_badge_test.mjs
+      - name: Explore browses DANDI 000108 (every sample with its stains and metadata; sidecars stubbed and fetched once; filters; open a sample with its channels; issue #150)
+        if: matrix.shard == 3
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/explore_test.mjs
+      - name: Compare explained (one line on what it is for, presets that fill both sides in one click, the empty state; issue #151)
+        if: matrix.shard == 3
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/compare_test.mjs
+      - name: Viewer core (two tabs, mouse hover, layer changes while panning, virtual-volume routing and errors; issue #3)
+        if: matrix.shard == 3
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/viewer_core_test.mjs
+      - name: Hierarchical programs through the viewer path (seg.js on WebGPU vs the Python golden, mock zarr, seconds)
+        if: matrix.shard == 3
+        run: node demo/test/hier_seg_test.mjs
+      # -- shard 4: CSP, shape editing, regions list, fresh link, Python demos (~4.5 min)
+      - name: Content Security Policy (headers on a repeat visit, refused scripts, framing by another origin or site)
+        if: matrix.shard == 4
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/csp_test.mjs
+      - name: Shape editing (select, drag / insert / delete vertices, move, simplify, open / close, delete; the fill follows, one undo step each, reload keeps the edits; issue #147)
+        if: matrix.shard == 4
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/shape_edit_test.mjs
+      - name: Regions list (one row per shape; filters; go to its plane; hide / show in the view; recolor, relabel, rename, delete, one undo step each; reload keeps labels and colors; issue #149)
+        if: matrix.shard == 4
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/regions_list_test.mjs
+      - name: Shared link in a fresh browser profile (requests wait for the hook, Python asks for approval, regeneration; issue #3)
+        if: matrix.shard == 4
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/fresh_link_test.mjs
+      - name: Python demos in Pyodide (YO + NN, coarse and fine zoom; tissue on a stitched slab with no-data voxels)
+        if: matrix.shard == 4
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}", STAINS: "YO,NN", PS: "150,1.2" }
+        run: node demo/test/py_demos_test.mjs
+      # -- shard 5: the segmentation runtime test alone (~5.8 min, up to ~9.5 on a slow runner)
+      - name: Segmentation runtime (registry gate, a pan cancels a run, continuous mode, full-view coverage, output kinds; issue #4)
+        if: matrix.shard == 5
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}", COVER: "hier_regions@24" }
+        run: node demo/test/runtime_test.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: "e2e-screenshots-${{ matrix.shard }}", path: "${{ runner.temp }}/*.png", if-no-files-found: ignore }
+
+  e2e:
+    # The one end-to-end check (branch status and docs name it): passes when the build passed and every shard passed, or,
+    # on main, when the build passed, the tree job vouched for the tree and the shards were skipped. It fails otherwise: a
+    # failed, cancelled or skipped shard, or a build that did not pass, vouched or not. always(), not !cancelled(): a run
+    # cancelled during the shards must fail this check, not skip it (a skipped required check counts as passed).
+    # deploy needs this job's success.
+    name: End-to-end (Playwright, software WebGPU)
+    needs: [tree, build, e2e_shards]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every shard passed (or the tree passed on its pull request)
         env:
-          DEPLOY_REMOTE: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git
-          GIT_AUTHOR_NAME: github-actions
-          GIT_AUTHOR_EMAIL: github-actions@users.noreply.github.com
-        run: bash scripts/deploy_pages.sh
+          BUILD: ${{ needs.build.result }}
+          SHARDS: ${{ needs.e2e_shards.result }}
+          TESTED: ${{ needs.tree.outputs.tested }}
+          RUN_URL: ${{ needs.tree.outputs.run_url }}
+        run: |
+          if [ "$BUILD" != success ]; then echo "::error::the site build did not pass (result: $BUILD)"; exit 1; fi
+          if [ "$SHARDS" = success ]; then echo "every end-to-end shard passed"; exit 0; fi
+          if [ "$TESTED" = true ] && [ "$SHARDS" = skipped ]; then
+            echo "skipped: this tree passed every shard in pull request run $RUN_URL" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0
+          fi
+          echo "::error::the end-to-end shards did not all pass (result: $SHARDS)"; exit 1
+
+  deploy:
+    # No checkout, no npm, no repository code: this job only publishes the build job's artifact. Needs the Pages source set to
+    # "GitHub Actions" (Settings > Pages); the github-pages environment admits deployments from main only (docs/dev/DEPLOY.md).
+    name: Deploy to GitHub Pages
+    needs: [tree, python, js, build, e2e]
+    # Every job it needs must have passed (named, because a failed previews job upstream must not skip a deployment). The one
+    # exception: python and js may be skipped, not failed, when the tree job vouched for the tree (the e2e aggregate passes
+    # then too). Each result is checked by name, so a failed or cancelled job never deploys.
+    if: >-
+      github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      !cancelled() && needs.tree.result == 'success' && needs.build.result == 'success' && needs.e2e.result == 'success' &&
+      (needs.python.result == 'success' || (needs.tree.outputs.tested == 'true' && needs.python.result == 'skipped')) &&
+      (needs.js.result == 'success' || (needs.tree.outputs.tested == 'true' && needs.js.result == 'skipped'))
+    # one Pages deployment at a time, shared with pr-preview.yml's deploy job (docs/dev/DEPLOY.md, "Concurrency")
+    concurrency: { group: pages, cancel-in-progress: false }
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: { pages: write, id-token: write }
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: The site from the build job (only to print its digest; deploy-pages publishes the same artifact)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: github-pages, path: "${{ runner.temp }}/pages" }
+      - name: Digest of the site artifact (the same line as in the build and e2e shard jobs)
+        run: sha256sum "$RUNNER_TEMP/pages/artifact.tar" | sed 's#  .*#  site artifact (github-pages/artifact.tar)#'
+      - name: Deploy the github-pages artifact
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

@@ -1,6 +1,23 @@
 # UI modes: Explore, Annotate, Compare, Review and Workbench (design, issue #19)
 
-Status: design proposal for review, 2026-12-16. No product code. The issue asks for wireframes first, feedback from two
+Status: design proposal for review, 2026-12-16. **Implementation (PR #137; the only layout since #176):** the five modes are
+the page; it opens in Explore, or in the mode a link names (older links, and the old `?ui=modes` flag, open in Explore).
+Every control the sidebar had is in one of the modes. What works and what is still planned per
+mode is listed in the PR; screenshots with real data are in [`ui-modes/`](ui-modes/) (taken before main's vector shapes, shape editing, label
+picker and regions list, which now sit in Annotate: its tool rail and panel). **Explore (#150)** is now a browser for
+DANDI 000108 rather than today's sidebar: every sample (slab) with its stains, voxel size, size, region and a thumbnail
+(the coarsest pyramid level, rendered in the page), filters by subject, stain, region and text, and "Open", which loads
+the sample with the other stains of its acquisition as channels and shows a viewing layout. The list is the
+dandiset's asset listing, read live from the DANDI API (the shell's CSP allows `https://api.dandiarchive.org`, read only;
+paged and bounded, no credentials or referrer, checked before use, kept for the browser session). If the API does not
+answer, the page lists the snapshot `demo/catalog.json` instead and says so (`python3 scripts/build_catalog.py
+demo/catalog.json --built YYYY-MM-DD`: the same listing and the sidecars' voxel size and region, which the live list also
+takes from it). The page fetches each sidecar from DANDI's S3 bucket
+once per browser session. Today's full panel is in Workbench ("Show all controls"). **Compare (#151)** opens with one line on what it is for,
+presets that fill both sides in one click (model output vs your labels, two stains of the same slab, two models; two
+annotators waits for #25), and, with nothing to compare, "Run a model or draw an annotation to compare". The rest of
+this document is the
+proposal as reviewed. The issue asks for wireframes first, feedback from two
 users, then Explore, Annotate and Compare. This document is the wireframe step: it proposes the modes, shows them as
 mockups, and lists what to ask the two users ([section 11](#11-feedback-from-two-users-questionnaire)).
 
@@ -175,7 +192,9 @@ project file (#22). The bar replaces today's banner row, so the page loses no he
 
 - **For:** analysts and developers.
 - **Tasks:** write and run Python on the view (`ng.read()`, `ng.segmentation()`, `ng.annotations()`, the demos), look at
-  text output, figures and tables, and the layers the code wrote; redefine `ng.trace.fill`.
+  text output, figures and tables, and the layers the code wrote; redefine `ng.trace.fill`. `ng.read()` gives voxels
+  without data (strip padding, chunks missing from the store, outside the strips of a slab) as NaN with `v.valid` False;
+  the `ng.util` helpers skip them, `v.filled()` serves scipy, and `ng.segmentation()` writes 0 there.
 - **Layout:** Neuroglancer on the left (about 55%), the Python panel on the right: demo picker, editor, Run, Self-test, and
   an output area with tabs **Console**, **Figures** (PNG images the code emits, for example from matplotlib) and **Layers**
   (the layers the last runs wrote, with show/hide and remove).
@@ -223,7 +242,7 @@ replaces the iframe; a mode switch must not call it).
 | View: position, zoom (`crossSectionScale`), orientation, plane | Neuroglancer state | kept. Zoom is kept as a scale (micrometres per pixel), not as a field of view: in Compare each group is half as wide and shows half the field at the same scale, so a model chooses the same pyramid level in both modes |
 | Layout | Neuroglancer state | set by the mode; each mode remembers the person's last layout within it |
 | Image and channel layers, display windows (#52 channel state `ui.ch`) | Neuroglancer layers + shell | kept |
-| Model result layers (`hwseg ...`) | Neuroglancer layers, served from memory | kept; Annotate shows one as the reference overlay, blind mode hides them all |
+| Model result layers (`allineate ...`; `hwseg ...` in older links) | Neuroglancer layers, served from memory | kept; Annotate shows one as the reference overlay, blind mode hides them all |
 | Traced labels (`trace: <task>`, `trace outlines`), undo/redo stacks | the trace store in the Neuroglancer page (#42) | kept: the frame is not reloaded, so the store and its history survive |
 | Python runtime, `hw-py-code` | Neuroglancer page, `localStorage` | kept |
 | Annotate tool settings (task, class, stroke, simplify, smooth, blind) | shell | kept for the next visit to Annotate |
@@ -273,7 +292,7 @@ the per-mode state types. The DOM side is the shell.
 | Banner (`demo/banner.js`) | top row | merged into the top bar's status |
 | Info list, legend | sidebar | Explore; item info in Review |
 
-The trace panel and its viewer glue belong to #21 (satra is working on them). This design changes where the controls are
+The trace panel and its viewer glue belong to #21 (in progress: #145, #147, #148, #149). This design changes where the controls are
 drawn, not what they do. The two requests to #21 are: pan with the middle button or Space while a drawing tool is active,
 and an API to list the outlines on the current plane for Annotate's list.
 

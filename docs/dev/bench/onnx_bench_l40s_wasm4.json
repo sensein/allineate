@@ -1,0 +1,161 @@
+{
+ "configs": [
+  {
+   "ep": "wasm",
+   "device": {
+    "gpu": true,
+    "where": "worker"
+   },
+   "adapter": {
+    "vendor": "nvidia",
+    "architecture": "lovelace",
+    "description": "",
+    "isFallbackAdapter": false,
+    "features": [
+     "bgra8unorm-storage",
+     "chromium-experimental-multi-draw-indirect",
+     "chromium-experimental-subgroup-uniform-control-flow",
+     "chromium-experimental-subgroups",
+     "chromium-experimental-timestamp-query-inside-passes",
+     "clip-distances",
+     "depth-clip-control",
+     "depth32float-stencil8",
+     "dual-source-blending",
+     "float32-filterable",
+     "indirect-first-instance",
+     "rg11b10ufloat-renderable",
+     "subgroups",
+     "texture-compression-bc",
+     "timestamp-query"
+    ]
+   },
+   "crossOriginIsolated": true,
+   "hardwareConcurrency": 16,
+   "ua": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0.6778.33 Safari/537.36",
+   "rows": [
+    {
+     "precision": "fp32",
+     "warmup_ms": 1592,
+     "load_ms": {
+      "fetch": 474,
+      "create": 464
+     },
+     "ep": "wasm",
+     "loaded": "fp32",
+     "epReason": "forced wasm",
+     "tiles": 4,
+     "tile_ms": [
+      465,
+      469,
+      473,
+      483
+     ],
+     "median_tile_ms": 473,
+     "tiles_per_s": 2.113,
+     "last_tile": {
+      "ep": "wasm",
+      "precision": "fp32",
+      "shape": [
+       20,
+       128,
+       128
+      ],
+      "ms": {
+       "read": 6,
+       "model": 462
+      }
+     },
+     "wall_s": 1.91,
+     "tile_input": [
+      20,
+      128,
+      128
+     ],
+     "core_voxels_per_s": 175289
+    },
+    {
+     "precision": "fp16",
+     "warmup_ms": 938,
+     "load_ms": {
+      "fetch": 212,
+      "create": 123
+     },
+     "ep": "wasm",
+     "loaded": "fp16",
+     "epReason": "forced wasm",
+     "tiles": 4,
+     "tile_ms": [
+      496,
+      498,
+      508,
+      514
+     ],
+     "median_tile_ms": 508,
+     "tiles_per_s": 1.969,
+     "last_tile": {
+      "ep": "wasm",
+      "precision": "fp16",
+      "shape": [
+       20,
+       128,
+       128
+      ],
+      "ms": {
+       "read": 9,
+       "model": 497
+      }
+     },
+     "wall_s": 2.03,
+     "tile_input": [
+      20,
+      128,
+      128
+     ],
+     "core_voxels_per_s": 163356
+    }
+   ]
+  }
+ ],
+ "weights": [
+  {
+   "url": "https://huggingface.co/sensein/allineate/resolve/13fc406c7c03fd7ae858fa3cbc3f21db0a8b701f/unet3d-inlog/unet3d.onnx",
+   "precision": "fp32",
+   "bytes": 22322684,
+   "sha256": "3f585d4a8d6c5903cac2d9db9ff905bddc0880955f43578d7a92a5173eff8cb9"
+  },
+  {
+   "url": "https://huggingface.co/sensein/allineate/resolve/13fc406c7c03fd7ae858fa3cbc3f21db0a8b701f/unet3d-inlog/unet3d.fp16.onnx",
+   "precision": "fp16",
+   "bytes": 11249288,
+   "sha256": "7b6269319f97adef11009eacbebb23709c3f05f86cb9bf7ab8efa5e6c6a453c1"
+  }
+ ],
+ "mode": "hw",
+ "options": {
+  "eps": [
+   "wasm"
+  ],
+  "precisions": [
+   "fp32",
+   "fp16"
+  ],
+  "tiles": 2,
+  "threads": null,
+  "isolate": true,
+  "model": "unet3d_tissue"
+ },
+ "date": "2026-12-20T18:24:28.321Z",
+ "hardware": {
+  "gpu": "NVIDIA L40S",
+  "webgpu": {
+   "vendor": "nvidia",
+   "architecture": "lovelace",
+   "fallback": false
+  },
+  "cpu": {
+   "model": "INTEL(R) XEON(R) PLATINUM 8562Y+",
+   "logical_cpus": 128,
+   "available": 16
+  }
+ }
+}

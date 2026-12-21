@@ -8,7 +8,7 @@ configs and Slurm templates. The smoke config only shows that the pipeline works
 ## Set up once (on ORCD)
 
 ```bash
-export HWSEG_WORK=/orcd/scratch/<pi>/<nnn>/<you>/hwseg-work     # scratch: runs, logs, caches
+export HWSEG_WORK=<your scratch directory>/hwseg-work     # scratch: runs, logs, caches
 export HWSEG_VENV=$HWSEG_WORK/venv
 export UV_CACHE_DIR=$HWSEG_WORK/uvcache UV_LINK_MODE=hardlink TMPDIR=$HWSEG_WORK/tmp
 uv venv --python 3.12 $HWSEG_VENV
@@ -68,9 +68,10 @@ locations, `run`, `tracking`, `num_workers` and logging cadence. Input files are
 
 | section | keys |
 |---|---|
-| `data` | `kind` (`bank` or `zarr`), `bank_dir`, `manifest`, `splits`, `sha256sums`, `verify_shards`, `stains`, `levels`, `tissues`, `max_shards`, `sampling` (`uniform` or `balanced`), `patch` (z, y, x), `task` (`tissue` or `none`), `eval_splits`; zarr only: `assets`, `zarr_base`, `zarr_acquisitions`, `zarr_min_coverage`, `zarr_cache_dir`; dense targets (#12, bank only): `dense` (`tissue`, `nuclei`), `norm` (`view` or `acquisition`), `nuclei_stains`, `nuclei_max_voxel_um`, `tissue_sigma_um`, `nuclei_rule`, `target_cache` (views per worker; `-1` computes every view's targets before the workers fork, about 1.3 MB per view), `intensity_units` (`normalized` or `log`: units of the additive intensity augmentation parameters) |
-| `augment` | list of `{name, p, ...}`: `flip` (moves dense targets too), `contrast`, `gamma`, `noise`, `blur` (physical sigma in um), `resolution` (down then up by a factor), `bias` (smooth log-domain field, control spacing in um), `level` (2^k block mean, as the pyramid is built); add more with `@hwseg.train.augment.register` (`spatial=True` if it moves voxels) |
-| `model` | `name` (`tiny3d` or `unet3d`); tiny3d: `width`, `depth`, `spacing_input`; unet3d: `width`, `depth`, `max_width`, `spacing_input` (FiLM), `heads` (`cls`, `tissue`, `nuclei`), `strides` (`[]`: nnU-Net plan from `data.patch`), `norm` (`instance` or `batch`). Changing `name` starts the section from that model's defaults |
+| `data` | `kind` (`bank` or `zarr`), `bank_dir`, `manifest`, `splits`, `sha256sums`, `verify_shards`, `stains`, `levels`, `tissues`, `max_shards`, `sampling` (`uniform` or `balanced`), `patch` (z, y, x), `task` (`tissue` or `none`), `eval_splits`; zarr only: `assets`, `zarr_base`, `zarr_acquisitions`, `zarr_min_coverage`, `zarr_cache_dir`; dense targets (#12, bank only): `dense` (`tissue`, `nuclei`), `norm` (`view` or `acquisition`), `nuclei_stains`, `nuclei_max_voxel_um`, `tissue_sigma_um`, `nuclei_rule`, `target_cache` (views per worker; `-1` computes every view's targets before the workers fork, about 1.3 MB per view), `intensity_units` (`normalized` or `log`: units of the additive intensity augmentation parameters); use cases (#155): `case`, `case_variants`, `case_layout`, `case_targets`, `case_dir` (see [Use cases](#use-cases-issue-155)) |
+| `augment` | list of `{name, p, ...}`: `flip` (moves dense targets too), `contrast`, `gamma`, `noise`, `blur` (physical sigma in um), `resolution` (down then up by a factor), `bias` (smooth log-domain field, control spacing in um), `level` (2^k block mean, as the pyramid is built), and the display-like ones (#181) `window`, `local_contrast`, `curve`, `display`; add more with `@hwseg.train.augment.register` (`spatial=True` if it moves voxels) |
+| `augment_display` | the shared display-like set appended after `augment` (`default`, or `none` as before #181); see [Display-like augmentation](#display-like-augmentation-issue-181) |
+| `model` | `name` (`tiny3d` or `unet3d`); tiny3d: `width`, `depth`, `spacing_input`; unet3d: `width`, `depth`, `max_width`, `spacing_input` (FiLM), `heads` (`cls`, `tissue`, `nuclei`), `strides` (`[]`: nnU-Net plan from `data.patch`), `norm` (`instance` or `batch`), `kernel_z` (3, or 1 for in-plane kernels: a 2-D U-Net per plane). Changing `name` starts the section from that model's defaults |
 | `loss` / `optim` | `class_weights` (`none` or `balanced`), `head_weights` (per term: `cls`, `tissue`, `nuclei`, `dist`), `dice`, `source_weights` (pseudo-label policy overrides); `lr`, `weight_decay`, `warmup_steps`, `schedule` (`constant` or `cosine`) |
 | `train` | `steps`, `batch_size` (per GPU), `num_workers`, `amp` (`bf16`, `fp16` or `none`), `log_every`, `ckpt_every`, `keep_ckpts`, `eval_batch_size`, `max_eval_rows`, `stop_after_steps` (test aid) |
 | `tracking` | `wandb`, `mlflow` (off by default, imported only when on), `project`, `gpu_poll_s` |
@@ -89,6 +90,86 @@ locations, `run`, `tracking`, `num_workers` and logging cadence. Input files are
 **Labels are heuristics.** The only target today, `task: tissue`, is the bank's tissue stratum of each view: Otsu
 masks, distance and top-hat rules on a ~100 um grid. Matching it is consistency with that heuristic, not
 validation. Expert labels come through the label schema (`docs/labels/`, #10).
+
+## Use cases (issue #155)
+
+`data.case` trains or evaluates on one data geometry from [docs/models/USE-CASES.md](../docs/models/USE-CASES.md):
+`vol3d` (3-D, no gaps), `vol3d_gaps` (3-D with small gaps), `stack2d_gaps` (every 2nd, 4th or 8th plane) or
+`plane2d` (the middle plane). Each case is a manifest in `bank-manifests/v1/cases/` (`python -m hwseg.cases build`),
+one row per view and variant, joined to the bank by `view_id`. The manifest's split must equal `splits.json`'s, or
+loading fails, and training rows are checked with `assert_train_only` as before.
+
+| key | default | meaning |
+|---|---|---|
+| `data.case` | `""` | empty: whole views, as before; otherwise one of the four cases |
+| `data.case_variants` | `[]` | keep only these variants (`s2`, `s4`, `s8` for `stack2d_gaps`; `planes`, `chunk`, `real` for `vol3d_gaps`); empty: all, so a view appears once per variant |
+| `data.case_layout` | `masked` | `masked`: the view keeps its shape and missing voxels are 0, the bank's "no data" value; `compact`: only the kept planes, stacked, with the plane spacing as the z voxel size (uniform plane sets only: `vol3d`, `stack2d_gaps`, `plane2d`). Set `data.patch` to fit, e.g. `[4, 64, 64]` for `s4` or `[1, 64, 64]` for `plane2d` |
+| `data.case_targets` | `observed` | dense targets are computed on the whole view; `observed` gives missing voxels loss weight 0, `all` keeps them (to train in-filling) |
+| `data.case_dir` | `bank-manifests/v1/cases` | where the case manifests are; a location, so not in the config hash |
+
+At their defaults the case keys leave the config hash unchanged, so existing runs keep their directories. With a case
+set, `run.json` records the case manifest's sha256 next to the bank manifest's. The case is applied to the raw view
+before normalization and augmentation, as missing chunks appear in DANDI data. `python -m hwseg.evaluate.cases_bench`
+loads every case's held-out views and evaluates a run on them (see USE-CASES.md).
+
+## Display-like augmentation (issue #181)
+
+Display settings (window, gamma, saturation, local contrast) expose different structures at every zoom (#180), so
+every trained model now sees a shared set of display-like intensity transforms by default
+(`hwseg.train.augment.DISPLAY_SETS["default"]`), appended after the config's own `augment` list:
+
+| augmentation | p | what it does |
+|---|---|---|
+| `window` | 0.3 | percentile window with partial saturation: 0-5 % of the voxels with data clipped at the bottom, 0-10 % at the top, soft knee 0-0.3 |
+| `local_contrast` | 0.2 | CLAHE-like: each voxel against a Gaussian local mean and std (10-200 um), gain limited to 2-6x, blended 30-100 % |
+| `curve` | 0.3 | random monotone increasing curve (3-7 PCHIP knots, Dirichlet increments, 30-100 % of the way from identity); never an inversion |
+| `display` | 0.3 | the viewer's shader with the per-stain, per-level window, gamma, contrast and brightness ranges of `docs/models/contrast_ranges.json` (nearest measured level; levels 0-2 use level 3's ranges) |
+
+All four act only on voxels with data (no-data voxels keep their value), are relative to the patch's own p01/p99 and
+map back onto that range, so they work with either `data.norm` and either `data.intensity_units`. Where it applies:
+`hwseg.train` configs (`augment_display`), the synthetic detectors (`synth.display` in `hwseg.synth.train`), and
+the field-of-view CNN (`python -m hwseg.fov train --display`). `none` reproduces earlier runs.
+
+**One switch for the default.** Whether the set is on by default or opt-in is decided in one place:
+`DEFAULT_DISPLAY` in `src/hwseg/train/augment.py` (now `"default"`: on). Every trainer reads it when its config or
+command line does not name a set. Setting it to `"none"` makes the set opt-in everywhere and gives configs their
+pre-#181 hashes again (the tests pin both columns of the table below with the set named explicitly, so they hold
+either way).
+
+The no-data mask is built before any intensity jitter (for the field-of-view CNN, before `_augment` scales and
+shifts the input, then rotated and flipped with the image), so no-data pixels are never transformed; images that no
+transform touches are passed through unchanged. Runs whose augmentations include `display` record the sha256 of
+`contrast_ranges.json` (`hwseg.train` `run.json`, `hwseg.synth.train` `DONE.json`, `hwseg.fov` results); a missing
+ranges file is an error, not a fall back to built-in ranges.
+
+Config hashes change for every config trained with the set; with `augment_display: none` they are as before (the
+key leaves the hash out at that value), so recorded runs keep their identity. New hashes (with `HWSEG_WORK=/x`):
+
+| config | before (`augment_display: none`) | with the display set |
+|---|---|---|
+| `smoke.yaml` | `08782252d62f` | `ebba3a12b4f3` |
+| `unet_baseline.yaml` | `e11b00df5e04` | `e7fc60312096` |
+| `unet_baseline_bn.yaml` | `67f7edab5fbd` | `0d810fac8a0f` |
+| `unet_baseline_v1.yaml` | `bc6ab0a1ea05` | `232db1767822` |
+| `unet_short.yaml` | `3b2fa625371e` | `5b51f58233f1` |
+| synthetic `det3d.yaml` (hwseg config hash / `synth_hash`) | `d7ac146db123` / `52632b670b0e` | `ce43796e9632` / `1f27f17e6664` |
+| synthetic `det2d.yaml` | `18701d582ee3` / `18e1bbe73cae` | `49e718a91009` / `f037205b04b5` |
+| synthetic `det3d_pair.yaml` / `det2d_pair.yaml` | | `ce43796e9632` / `62a7660b2bb0`; `49e718a91009` / `a5d3ac31b2cc` |
+
+The synthetic runs also record `synth_hash` (every generator, augmentation, pair and loss setting; the hwseg config
+hash covers only the model and optimizer; the priors file enters by its sha256, not its path) and the sha256 of the
+ranges file in `DONE.json`.
+
+## Synthetic-data detectors (issue #157)
+
+`train/synth/` holds the generator priors (`priors.json`, measured on the bank's train split by
+`python -m hwseg.synth.priors`) and the detector configs (`configs/det3d.yaml`, `configs/det2d.yaml`). These runs do
+not read the bank: `python -m hwseg.synth.train CONFIG [key=value ...]` trains on volumes from
+`hwseg.synth.generator` (index-deterministic seeds, the #155 case recipes as augmentation) and writes a run directory
+that `hwseg.evaluate.cases_bench` and `hwseg.synth.export` load like any `hwseg.train` run. `model.kernel_z: 1` gives
+the 2-D U-Net (in-plane kernels). `configs/det3d_pair.yaml` / `det2d_pair.yaml` add paired renders with a
+prediction-consistency term (`pair.*`, #181; `pair.feature_weight` for a feature-level term, `real.*` for an
+unlabeled agreement term on train-split bank views). Design, results and limits: [docs/models/SYNTH-DETECT.md](../docs/models/SYNTH-DETECT.md).
 
 ## Outputs (run directory)
 

@@ -1,0 +1,4767 @@
+{
+ "issue": 155,
+ "kind": "consistency_not_accuracy",
+ "model": {
+  "run_dir": "unet3d-inlog",
+  "step": 3000,
+  "config_hash": "e11b00df5e04b132a048550affcb41f02ecd9056c2b269dba4227ca6126b71c8"
+ },
+ "layout": "masked",
+ "max_views": 0,
+ "note": "For every case (``hwseg.cases``) and held-out split (held-out donor, held-out slab) the views are built from the\nsnapshot-bank shards with the case recipe applied (``data.case``, the same loader option training uses). With a\nmodel (an ``hwseg.train`` run directory), each view is predicted twice, as the case presents it and as the whole 3-D\nview, and three comparisons are made per dense output (tissue, nuclei foreground):",
+ "cases": {
+  "vol3d": {
+   "description": "3-D volume, no gaps",
+   "layout": "masked",
+   "splits": {
+    "heldout_subject": {
+     "rows": 145,
+     "donors": [
+      "SChmi53"
+     ],
+     "variants": {
+      "full": {
+       "views": 145,
+       "observed_fraction_mean": 1.0,
+       "planes": [
+        16
+       ],
+       "spacing_z_um": [
+        2.2995,
+        2.4438,
+        4.599,
+        4.8875,
+        9.198,
+        9.775,
+        18.3961,
+        19.5501,
+        36.7922,
+        39.1002,
+        73.5844,
+        78.2004,
+        147.169,
+        156.401
+       ],
+       "nuclei": {
+        "vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 28,
+         "positive_views": 16,
+         "min_positives": 30,
+         "summary_withheld": "16 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 6834069,
+         "prevalence_target": 0.008907870260016397,
+         "prevalence_pred": 0.010101010101010102,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 35742,
+          "fp": 33289,
+          "fn": 25135,
+          "tn": 6739903
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.008907870260016397,
+         "pr_auc_lift": null
+        },
+        "vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 28,
+         "positive_views": 14,
+         "min_positives": 30,
+         "summary_withheld": "14 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 6834069,
+         "prevalence_target": 0.010101010101010102,
+         "prevalence_pred": 0.010101010101010102,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 69031,
+          "fp": 0,
+          "fn": 0,
+          "tn": 6765038
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.010101010101010102,
+         "pr_auc_lift": null
+        }
+       },
+       "tissue": {
+        "vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 145,
+         "positive_views": 107,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.9013862638107201,
+            "lo": 0.8636415528592266,
+            "hi": 0.9289250173519876
+           },
+           "balanced_accuracy": {
+            "est": 0.9118172573352434,
+            "lo": 0.8973649543787352,
+            "hi": 0.9249500181083472
+           },
+           "mcc": {
+            "est": 0.8186340343325794,
+            "lo": 0.7773103081268896,
+            "hi": 0.8483439495028112
+           },
+           "pr_auc": {
+            "est": 0.982391085246335,
+            "lo": 0.9762660257645465,
+            "hi": 0.9894990316866675
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 35910947,
+         "prevalence_target": 0.44464811802373244,
+         "prevalence_pred": 0.49384484346792634,
+         "dice": 0.9013862638107201,
+         "iou": 0.8204760546116278,
+         "precision": 0.8564883033212897,
+         "recall": 0.951251821250791,
+         "specificity": 0.8723826934196959,
+         "balanced_accuracy": 0.9118172573352434,
+         "mcc": 0.8186340343325794,
+         "counts": {
+          "tp": 15189337,
+          "fp": 2545099,
+          "fn": 778398,
+          "tn": 17398113
+         },
+         "pr_auc": 0.982391085246335,
+         "pr_auc_floor": 0.44464811802373244,
+         "pr_auc_lift": 2.2093674648003376
+        },
+        "vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 145,
+         "positive_views": 114,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 1.0,
+            "lo": 1.0,
+            "hi": 1.0
+           },
+           "balanced_accuracy": {
+            "est": 1.0,
+            "lo": 1.0,
+            "hi": 1.0
+           },
+           "mcc": {
+            "est": 1.0,
+            "lo": 1.0,
+            "hi": 1.0
+           },
+           "pr_auc": {
+            "est": 0.9999999998773967,
+            "lo": 0.9999999995390327,
+            "hi": 1.0000000000000002
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 35910947,
+         "prevalence_target": 0.49384484346792634,
+         "prevalence_pred": 0.49384484346792634,
+         "dice": 1.0,
+         "iou": 1.0,
+         "precision": 1.0,
+         "recall": 1.0,
+         "specificity": 1.0,
+         "balanced_accuracy": 1.0,
+         "mcc": 1.0,
+         "counts": {
+          "tp": 17734436,
+          "fp": 0,
+          "fn": 0,
+          "tn": 18176511
+         },
+         "pr_auc": 0.9999999998773967,
+         "pr_auc_floor": 0.49384484346792634,
+         "pr_auc_lift": 2.024927491102463
+        }
+       }
+      }
+     }
+    },
+    "heldout_slab": {
+     "rows": 147,
+     "donors": [
+      "MITU01"
+     ],
+     "variants": {
+      "full": {
+       "views": 147,
+       "observed_fraction_mean": 1.0,
+       "planes": [
+        16
+       ],
+       "spacing_z_um": [
+        2.564,
+        5.128,
+        10.256,
+        20.512,
+        41.024,
+        82.048,
+        164.096
+       ],
+       "nuclei": {
+        "vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 28,
+         "positive_views": 22,
+         "min_positives": 30,
+         "summary_withheld": "22 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 7339997,
+         "prevalence_target": 0.009500957561699276,
+         "prevalence_pred": 0.010598778173887538,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 38270,
+          "fp": 39525,
+          "fn": 31467,
+          "tn": 7230735
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.009500957561699276,
+         "pr_auc_lift": null
+        },
+        "vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 28,
+         "positive_views": 21,
+         "min_positives": 30,
+         "summary_withheld": "21 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 7339997,
+         "prevalence_target": 0.010598778173887538,
+         "prevalence_pred": 0.010598778173887538,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 77795,
+          "fp": 0,
+          "fn": 0,
+          "tn": 7262202
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.010598778173887538,
+         "pr_auc_lift": null
+        }
+       },
+       "tissue": {
+        "vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 147,
+         "positive_views": 118,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.9312468881849995,
+            "lo": 0.9135482245996512,
+            "hi": 0.9457507502728936
+           },
+           "balanced_accuracy": {
+            "est": 0.9314695246249556,
+            "lo": 0.918530260053817,
+            "hi": 0.9393989465957997
+           },
+           "mcc": {
+            "est": 0.8629763922304413,
+            "lo": 0.8419175412061702,
+            "hi": 0.8798255767353261
+           },
+           "pr_auc": {
+            "est": 0.9770633166410406,
+            "lo": 0.9661489824116563,
+            "hi": 0.9949385116995797
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 38367672,
+         "prevalence_target": 0.5030608581099213,
+         "prevalence_pred": 0.49443190089823535,
+         "dice": 0.9312468881849995,
+         "iou": 0.8713395805730264,
+         "precision": 0.9393730725362373,
+         "recall": 0.9232600915359266,
+         "specificity": 0.9396789577139846,
+         "balanced_accuracy": 0.9314695246249556,
+         "mcc": 0.8629763922304413,
+         "counts": {
+          "tp": 17820096,
+          "fp": 1150105,
+          "fn": 1481178,
+          "tn": 17916293
+         },
+         "pr_auc": 0.9770633166410406,
+         "pr_auc_floor": 0.5030608581099213,
+         "pr_auc_lift": 1.9422368106952728
+        },
+        "vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 147,
+         "positive_views": 115,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 1.0,
+            "lo": 1.0,
+            "hi": 1.0
+           },
+           "balanced_accuracy": {
+            "est": 1.0,
+            "lo": 1.0,
+            "hi": 1.0
+           },
+           "mcc": {
+            "est": 1.0,
+            "lo": 1.0,
+            "hi": 1.0
+           },
+           "pr_auc": {
+            "est": 0.9999999999335869,
+            "lo": 0.9999999997629627,
+            "hi": 1.0
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 38367672,
+         "prevalence_target": 0.49443190089823535,
+         "prevalence_pred": 0.49443190089823535,
+         "dice": 1.0,
+         "iou": 1.0,
+         "precision": 1.0,
+         "recall": 1.0,
+         "specificity": 1.0,
+         "balanced_accuracy": 1.0,
+         "mcc": 1.0,
+         "counts": {
+          "tp": 18970201,
+          "fp": 0,
+          "fn": 0,
+          "tn": 19397471
+         },
+         "pr_auc": 0.9999999999335869,
+         "pr_auc_floor": 0.49443190089823535,
+         "pr_auc_lift": 2.022523219308635
+        }
+       }
+      }
+     }
+    }
+   },
+   "seconds": 72.0
+  },
+  "vol3d_gaps": {
+   "description": "3-D volume, small gaps (1-2 missing planes or one missing chunk-like box; real missing chunks)",
+   "layout": "masked",
+   "splits": {
+    "heldout_subject": {
+     "rows": 147,
+     "donors": [
+      "SChmi53"
+     ],
+     "variants": {
+      "chunk": {
+       "views": 72,
+       "observed_fraction_mean": 0.9505070050557455,
+       "planes": [
+        16
+       ],
+       "spacing_z_um": [
+        2.2995,
+        2.4438,
+        4.599,
+        4.8875,
+        9.198,
+        9.775,
+        18.3961,
+        19.5501,
+        36.7922,
+        73.5844,
+        78.2004,
+        147.169,
+        156.401
+       ],
+       "nuclei": {
+        "vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 15,
+         "positive_views": 8,
+         "min_positives": 30,
+         "summary_withheld": "8 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 3405940,
+         "prevalence_target": 0.01117283334409884,
+         "prevalence_pred": 7.809885083119491e-05,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 62,
+          "fp": 204,
+          "fn": 37992,
+          "tn": 3367682
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.01117283334409884,
+         "pr_auc_lift": null
+        },
+        "vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 15,
+         "positive_views": 7,
+         "min_positives": 30,
+         "summary_withheld": "7 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 3405940,
+         "prevalence_target": 0.013652325055638091,
+         "prevalence_pred": 7.809885083119491e-05,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 85,
+          "fp": 181,
+          "fn": 46414,
+          "tn": 3359260
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.013652325055638091,
+         "pr_auc_lift": null
+        },
+        "infill_vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 15,
+         "positive_views": 6,
+         "min_positives": 30,
+         "summary_withheld": "6 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 183106,
+         "prevalence_target": 0.011834674996996275,
+         "prevalence_pred": 0.0010431116402520944,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 14,
+          "fp": 177,
+          "fn": 2153,
+          "tn": 180762
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.011834674996996275,
+         "pr_auc_lift": null
+        },
+        "infill_vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 15,
+         "positive_views": 6,
+         "min_positives": 30,
+         "summary_withheld": "6 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 183106,
+         "prevalence_target": 0.014701866678317478,
+         "prevalence_pred": 0.0010431116402520944,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 25,
+          "fp": 166,
+          "fn": 2667,
+          "tn": 180248
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.014701866678317478,
+         "pr_auc_lift": null
+        }
+       },
+       "tissue": {
+        "vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 72,
+         "positive_views": 54,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.8041266755404475,
+            "lo": 0.7362980382674997,
+            "hi": 0.868481498422037
+           },
+           "balanced_accuracy": {
+            "est": 0.8131611106836151,
+            "lo": 0.7573260134792074,
+            "hi": 0.8568055328666415
+           },
+           "mcc": {
+            "est": 0.6400074741792835,
+            "lo": 0.5514237613133572,
+            "hi": 0.6869171081255654
+           },
+           "pr_auc": {
+            "est": 0.965411427069654,
+            "lo": 0.9403923829321131,
+            "hi": 0.9798131465125004
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 16994412,
+         "prevalence_target": 0.4368189967384573,
+         "prevalence_pred": 0.6200005036949793,
+         "dice": 0.8041266755404475,
+         "iou": 0.6724179385001785,
+         "precision": 0.6853355331691302,
+         "recall": 0.972733280689574,
+         "specificity": 0.6535889406776562,
+         "balanced_accuracy": 0.8131611106836151,
+         "mcc": 0.6400074741792835,
+         "counts": {
+          "tp": 7221068,
+          "fp": 3315476,
+          "fn": 202414,
+          "tn": 6255454
+         },
+         "pr_auc": 0.965411427069654,
+         "pr_auc_floor": 0.4368189967384573,
+         "pr_auc_lift": 2.2100948774617697
+        },
+        "vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 72,
+         "positive_views": 56,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.8432532211270736,
+            "lo": 0.7984014137984481,
+            "hi": 0.8953797824935574
+           },
+           "balanced_accuracy": {
+            "est": 0.8372782712266624,
+            "lo": 0.7838687680731169,
+            "hi": 0.8788580718149255
+           },
+           "mcc": {
+            "est": 0.6936626341365071,
+            "lo": 0.6135122659838936,
+            "hi": 0.7322974413720263
+           },
+           "pr_auc": {
+            "est": 0.9708055527324891,
+            "lo": 0.946912500237891,
+            "hi": 0.9846981272903804
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 16994412,
+         "prevalence_target": 0.47059109782674446,
+         "prevalence_pred": 0.6200005036949793,
+         "dice": 0.8432532211270736,
+         "iou": 0.7289868764092824,
+         "precision": 0.7416484949903878,
+         "recall": 0.9771167422889809,
+         "specificity": 0.6974398001643438,
+         "balanced_accuracy": 0.8372782712266624,
+         "mcc": 0.6936626341365071,
+         "counts": {
+          "tp": 7814412,
+          "fp": 2722132,
+          "fn": 183007,
+          "tn": 6274861
+         },
+         "pr_auc": 0.9708055527324891,
+         "pr_auc_floor": 0.47059109782674446,
+         "pr_auc_lift": 2.062949250880021
+        },
+        "infill_vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 72,
+         "positive_views": 48,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.5470089786756454,
+            "lo": 0.41334336289627893,
+            "hi": 0.6195782720403789
+           },
+           "balanced_accuracy": {
+            "est": 0.6216588030829218,
+            "lo": 0.5765157200290781,
+            "hi": 0.6447152626992743
+           },
+           "mcc": {
+            "est": 0.24912966916903215,
+            "lo": 0.15245100688290572,
+            "hi": 0.3036762428719837
+           },
+           "pr_auc": {
+            "est": 0.6280283666597843,
+            "lo": 0.46273047475067647,
+            "hi": 0.7739824891496725
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 890807,
+         "prevalence_target": 0.42834081905508153,
+         "prevalence_pred": 0.37183250692911035,
+         "dice": 0.5470089786756454,
+         "iou": 0.37647099716904253,
+         "precision": 0.5885741370825799,
+         "recall": 0.5109272503793547,
+         "specificity": 0.7323903557864888,
+         "balanced_accuracy": 0.6216588030829218,
+         "mcc": 0.24912966916903215,
+         "counts": {
+          "tp": 194954,
+          "fp": 136277,
+          "fn": 186615,
+          "tn": 372961
+         },
+         "pr_auc": 0.6280283666597843,
+         "pr_auc_floor": 0.42834081905508153,
+         "pr_auc_lift": 1.4661884619009995
+        },
+        "infill_vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 72,
+         "positive_views": 46,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.5763951885107403,
+            "lo": 0.43396139675701234,
+            "hi": 0.6366251143641354
+           },
+           "balanced_accuracy": {
+            "est": 0.6370198054181173,
+            "lo": 0.5694647556399495,
+            "hi": 0.6602109930208846
+           },
+           "mcc": {
+            "est": 0.2828539089378975,
+            "lo": 0.1377765816570522,
+            "hi": 0.3363077876537211
+           },
+           "pr_auc": {
+            "est": 0.6628884337818506,
+            "lo": 0.4328632344021133,
+            "hi": 0.8189391073616374
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 890807,
+         "prevalence_target": 0.46594380151929654,
+         "prevalence_pred": 0.37183250692911035,
+         "dice": 0.5763951885107403,
+         "iou": 0.4048842655341707,
+         "precision": 0.6493383771446514,
+         "recall": 0.5181850597254413,
+         "specificity": 0.7558545511107935,
+         "balanced_accuracy": 0.6370198054181173,
+         "mcc": 0.2828539089378975,
+         "counts": {
+          "tp": 215081,
+          "fp": 116150,
+          "fn": 199985,
+          "tn": 359591
+         },
+         "pr_auc": 0.6628884337818506,
+         "pr_auc_floor": 0.46594380151929654,
+         "pr_auc_lift": 1.4226789402936135
+        }
+       }
+      },
+      "planes": {
+       "views": 73,
+       "observed_fraction_mean": 0.9075342465753424,
+       "planes": [
+        16
+       ],
+       "spacing_z_um": [
+        2.2995,
+        2.4438,
+        4.599,
+        4.8875,
+        9.198,
+        9.775,
+        18.3961,
+        19.5501,
+        36.7922,
+        39.1002,
+        73.5844,
+        78.2004,
+        147.169,
+        156.401
+       ],
+       "nuclei": {
+        "vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 13,
+         "positive_views": 8,
+         "min_positives": 30,
+         "summary_withheld": "8 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 2931032,
+         "prevalence_target": 0.006348958319117635,
+         "prevalence_pred": 0.0,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 18609,
+          "tn": 2912423
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.006348958319117635,
+         "pr_auc_lift": null
+        },
+        "vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 13,
+         "positive_views": 7,
+         "min_positives": 30,
+         "summary_withheld": "7 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 2931032,
+         "prevalence_target": 0.006021428629916016,
+         "prevalence_pred": 0.0,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 17649,
+          "tn": 2913383
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.006021428629916016,
+         "pr_auc_lift": null
+        },
+        "infill_vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 13,
+         "positive_views": 7,
+         "min_positives": 30,
+         "summary_withheld": "7 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 313991,
+         "prevalence_target": 0.006519295139032648,
+         "prevalence_pred": 0.0,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 2047,
+          "tn": 311944
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.006519295139032648,
+         "pr_auc_lift": null
+        },
+        "infill_vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 13,
+         "positive_views": 7,
+         "min_positives": 30,
+         "summary_withheld": "7 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 313991,
+         "prevalence_target": 0.006977907010073537,
+         "prevalence_pred": 0.0,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 2191,
+          "tn": 311800
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.006977907010073537,
+         "pr_auc_lift": null
+        }
+       },
+       "tissue": {
+        "vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 73,
+         "positive_views": 53,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.6941583810892513,
+            "lo": 0.5877189523016975,
+            "hi": 0.789269590609571
+           },
+           "balanced_accuracy": {
+            "est": 0.7598607232944843,
+            "lo": 0.7008405143412781,
+            "hi": 0.8214555489137183
+           },
+           "mcc": {
+            "est": 0.5838623288818887,
+            "lo": 0.4848690338754804,
+            "hi": 0.6754713554204098
+           },
+           "pr_auc": {
+            "est": 0.8687354191354788,
+            "lo": 0.7480941722556073,
+            "hi": 0.9285195841441616
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 16357302,
+         "prevalence_target": 0.45127020336238827,
+         "prevalence_pred": 0.26806786351441086,
+         "dice": 0.6941583810892513,
+         "iou": 0.5315793056651654,
+         "precision": 0.9313584653764869,
+         "recall": 0.553254507209381,
+         "specificity": 0.9664669393795876,
+         "balanced_accuracy": 0.7598607232944843,
+         "mcc": 0.5838623288818887,
+         "counts": {
+          "tp": 4083883,
+          "fp": 300984,
+          "fn": 3297680,
+          "tn": 8674755
+         },
+         "pr_auc": 0.8687354191354788,
+         "pr_auc_floor": 0.45127020336238827,
+         "pr_auc_lift": 1.9250892539826057
+        },
+        "vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 73,
+         "positive_views": 58,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.6744282316481699,
+            "lo": 0.5648915651824445,
+            "hi": 0.7736373503062858
+           },
+           "balanced_accuracy": {
+            "est": 0.7524567872787721,
+            "lo": 0.6958079065678547,
+            "hi": 0.812879504137948
+           },
+           "mcc": {
+            "est": 0.5696382033361879,
+            "lo": 0.48848467169347687,
+            "hi": 0.6557419629429405
+           },
+           "pr_auc": {
+            "est": 0.9190519743799964,
+            "lo": 0.887695258667488,
+            "hi": 0.9479118872082921
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 16357302,
+         "prevalence_target": 0.5162738940688385,
+         "prevalence_pred": 0.26806786351441086,
+         "dice": 0.6744282316481699,
+         "iou": 0.5087828873171693,
+         "precision": 0.9866572919999625,
+         "recall": 0.5123077407669149,
+         "specificity": 0.9926058337906293,
+         "balanced_accuracy": 0.7524567872787721,
+         "mcc": 0.5696382033361879,
+         "counts": {
+          "tp": 4326361,
+          "fp": 58506,
+          "fn": 4118487,
+          "tn": 7853948
+         },
+         "pr_auc": 0.9190519743799964,
+         "pr_auc_floor": 0.5162738940688385,
+         "pr_auc_lift": 1.7801635622843495
+        },
+        "infill_vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 73,
+         "positive_views": 47,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.8026789564610048,
+            "lo": 0.7666312526035614,
+            "hi": 0.8398103680546272
+           },
+           "balanced_accuracy": {
+            "est": 0.8185330218693495,
+            "lo": 0.7956570853987947,
+            "hi": 0.8478754120079637
+           },
+           "mcc": {
+            "est": 0.6407155546937437,
+            "lo": 0.5910562211086813,
+            "hi": 0.6950933791151366
+           },
+           "pr_auc": {
+            "est": 0.8985400102244772,
+            "lo": 0.8438498143984298,
+            "hi": 0.9402629051514673
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 1668426,
+         "prevalence_target": 0.4681783908905759,
+         "prevalence_pred": 0.4380242216316456,
+         "dice": 0.8026789564610048,
+         "iou": 0.6703957646050198,
+         "precision": 0.8303076992546636,
+         "recall": 0.7768297101217353,
+         "specificity": 0.8602363336169637,
+         "balanced_accuracy": 0.8185330218693495,
+         "mcc": 0.6407155546937437,
+         "counts": {
+          "tp": 606798,
+          "fp": 124013,
+          "fn": 174323,
+          "tn": 763292
+         },
+         "pr_auc": 0.8985400102244772,
+         "pr_auc_floor": 0.4681783908905759,
+         "pr_auc_lift": 1.9192257218776394
+        },
+        "infill_vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 73,
+         "positive_views": 55,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.8249023268657404,
+            "lo": 0.8086991461977168,
+            "hi": 0.8526536719979789
+           },
+           "balanced_accuracy": {
+            "est": 0.8353257256292347,
+            "lo": 0.8214589153491753,
+            "hi": 0.8538637408751564
+           },
+           "mcc": {
+            "est": 0.6749696577736586,
+            "lo": 0.648572745750097,
+            "hi": 0.7073893601843803
+           },
+           "pr_auc": {
+            "est": 0.9266986733022463,
+            "lo": 0.9006446845430888,
+            "hi": 0.9464141749926311
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 1668426,
+         "prevalence_target": 0.5257068638345362,
+         "prevalence_pred": 0.4380242216316456,
+         "dice": 0.8249023268657404,
+         "iou": 0.701986180149207,
+         "precision": 0.9074658153749738,
+         "recall": 0.7561096017229447,
+         "specificity": 0.9145418495355246,
+         "balanced_accuracy": 0.8353257256292347,
+         "mcc": 0.6749696577736586,
+         "counts": {
+          "tp": 663186,
+          "fp": 67625,
+          "fn": 213917,
+          "tn": 723698
+         },
+         "pr_auc": 0.9266986733022463,
+         "pr_auc_floor": 0.5257068638345362,
+         "pr_auc_lift": 1.762766927832847
+        }
+       }
+      },
+      "real": {
+       "views": 2,
+       "observed_fraction_mean": 0.65234375,
+       "planes": [
+        16
+       ],
+       "spacing_z_um": [
+        9.198,
+        18.3961
+       ],
+       "tissue": {
+        "vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 2,
+         "positive_views": 1,
+         "min_positives": 30,
+         "summary_withheld": "1 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 342016,
+         "prevalence_target": 0.020858673278443114,
+         "prevalence_pred": 0.9231293272829342,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 7133,
+          "fp": 308592,
+          "fn": 1,
+          "tn": 26290
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.020858673278443114,
+         "pr_auc_lift": null
+        },
+        "vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 2,
+         "positive_views": 2,
+         "min_positives": 30,
+         "summary_withheld": "2 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 342016,
+         "prevalence_target": 0.9231293272829342,
+         "prevalence_pred": 0.9231293272829342,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 315725,
+          "fp": 0,
+          "fn": 0,
+          "tn": 26291
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.9231293272829342,
+         "pr_auc_lift": null
+        }
+       }
+      }
+     }
+    },
+    "heldout_slab": {
+     "rows": 147,
+     "donors": [
+      "MITU01"
+     ],
+     "variants": {
+      "chunk": {
+       "views": 70,
+       "observed_fraction_mean": 0.946858160836356,
+       "planes": [
+        16
+       ],
+       "spacing_z_um": [
+        2.564,
+        5.128,
+        10.256,
+        20.512,
+        41.024,
+        82.048,
+        164.096
+       ],
+       "nuclei": {
+        "vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 12,
+         "positive_views": 8,
+         "min_positives": 30,
+         "summary_withheld": "8 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 2988891,
+         "prevalence_target": 0.008511518151715804,
+         "prevalence_pred": 0.0002850555607414255,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 611,
+          "fp": 241,
+          "fn": 24829,
+          "tn": 2963210
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.008511518151715804,
+         "pr_auc_lift": null
+        },
+        "vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 12,
+         "positive_views": 7,
+         "min_positives": 30,
+         "summary_withheld": "7 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 2988891,
+         "prevalence_target": 0.007470663868304331,
+         "prevalence_pred": 0.0002850555607414255,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 697,
+          "fp": 155,
+          "fn": 21632,
+          "tn": 2966407
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.007470663868304331,
+         "pr_auc_lift": null
+        },
+        "infill_vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 12,
+         "positive_views": 7,
+         "min_positives": 30,
+         "summary_withheld": "7 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 156804,
+         "prevalence_target": 0.007997244968240606,
+         "prevalence_pred": 0.00019132164995790924,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 10,
+          "fp": 20,
+          "fn": 1244,
+          "tn": 155530
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.007997244968240606,
+         "pr_auc_lift": null
+        },
+        "infill_vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 12,
+         "positive_views": 6,
+         "min_positives": 30,
+         "summary_withheld": "6 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 156804,
+         "prevalence_target": 0.00704063671845106,
+         "prevalence_pred": 0.00019132164995790924,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 15,
+          "fp": 15,
+          "fn": 1089,
+          "tn": 155685
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.00704063671845106,
+         "pr_auc_lift": null
+        }
+       },
+       "tissue": {
+        "vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 70,
+         "positive_views": 55,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.8671701036262973,
+            "lo": 0.842098962913616,
+            "hi": 0.8903945761043404
+           },
+           "balanced_accuracy": {
+            "est": 0.846957588220969,
+            "lo": 0.781481305604721,
+            "hi": 0.8801238897263715
+           },
+           "mcc": {
+            "est": 0.7161667372036676,
+            "lo": 0.646102368948719,
+            "hi": 0.7620158487059367
+           },
+           "pr_auc": {
+            "est": 0.9660113338078649,
+            "lo": 0.9602945535275805,
+            "hi": 0.9731625552249935
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 17334547,
+         "prevalence_target": 0.5101779123504064,
+         "prevalence_pred": 0.6240608422014143,
+         "dice": 0.8671701036262973,
+         "iou": 0.7654901291025177,
+         "precision": 0.7880465106992061,
+         "recall": 0.9639558225779404,
+         "specificity": 0.7299593538639975,
+         "balanced_accuracy": 0.846957588220969,
+         "mcc": 0.7161667372036676,
+         "counts": {
+          "tp": 8524939,
+          "fp": 2292873,
+          "fn": 318764,
+          "tn": 6197971
+         },
+         "pr_auc": 0.9660113338078649,
+         "pr_auc_floor": 0.5101779123504064,
+         "pr_auc_lift": 1.8934793342138605
+        },
+        "vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 70,
+         "positive_views": 55,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.8671478497462178,
+            "lo": 0.8332885185033941,
+            "hi": 0.9359233658709084
+           },
+           "balanced_accuracy": {
+            "est": 0.8501462253283898,
+            "lo": 0.8384184217878855,
+            "hi": 0.8617656888890945
+           },
+           "mcc": {
+            "est": 0.7228955753115449,
+            "lo": 0.6920045239277781,
+            "hi": 0.7522735212757875
+           },
+           "pr_auc": {
+            "est": 0.9755885621144907,
+            "lo": 0.9641941696121122,
+            "hi": 0.9892841122104562
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 17334547,
+         "prevalence_target": 0.5013715097371739,
+         "prevalence_pred": 0.6240608422014143,
+         "dice": 0.8671478497462178,
+         "iou": 0.765455447608021,
+         "precision": 0.7819079311047372,
+         "recall": 0.9732466096148589,
+         "specificity": 0.7270458410419206,
+         "balanced_accuracy": 0.8501462253283898,
+         "mcc": 0.7228955753115449,
+         "counts": {
+          "tp": 8458533,
+          "fp": 2359279,
+          "fn": 232515,
+          "tn": 6284220
+         },
+         "pr_auc": 0.9755885621144907,
+         "pr_auc_floor": 0.5013715097371739,
+         "pr_auc_lift": 1.9458396481800655
+        },
+        "infill_vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 70,
+         "positive_views": 49,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.5739219208606964,
+            "lo": 0.5509185708363216,
+            "hi": 0.6118174967223325
+           },
+           "balanced_accuracy": {
+            "est": 0.6154023834578524,
+            "lo": 0.5708776002458109,
+            "hi": 0.627664729128806
+           },
+           "mcc": {
+            "est": 0.23600608521037197,
+            "lo": 0.11369968889782603,
+            "hi": 0.2723070204680079
+           },
+           "pr_auc": {
+            "est": 0.7305238193135101,
+            "lo": 0.65571889652432,
+            "hi": 0.8650787204642493
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 975155,
+         "prevalence_target": 0.5599089375535171,
+         "prevalence_pred": 0.38028928734406325,
+         "dice": 0.5739219208606964,
+         "iou": 0.40244775461879456,
+         "precision": 0.7094603886840991,
+         "recall": 0.48186440243370854,
+         "specificity": 0.7489403644819961,
+         "balanced_accuracy": 0.6154023834578524,
+         "mcc": 0.23600608521037197,
+         "counts": {
+          "tp": 263097,
+          "fp": 107744,
+          "fn": 282901,
+          "tn": 321413
+         },
+         "pr_auc": 0.7305238193135101,
+         "pr_auc_floor": 0.5599089375535171,
+         "pr_auc_lift": 1.3047189825286283
+        },
+        "infill_vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 70,
+         "positive_views": 50,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.561800307748688,
+            "lo": 0.4977532774354936,
+            "hi": 0.6223667326097417
+           },
+           "balanced_accuracy": {
+            "est": 0.6055744487737811,
+            "lo": 0.5887365244792199,
+            "hi": 0.6144653845359166
+           },
+           "mcc": {
+            "est": 0.21643883498735272,
+            "lo": 0.13127198334171178,
+            "hi": 0.23487198800053463
+           },
+           "pr_auc": {
+            "est": 0.7101099363174265,
+            "lo": 0.6048720594004614,
+            "hi": 0.9028746309465214
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 975155,
+         "prevalence_target": 0.5487260999533408,
+         "prevalence_pred": 0.38028928734406325,
+         "dice": 0.561800307748688,
+         "iou": 0.3906274704239881,
+         "precision": 0.6862159254235642,
+         "recall": 0.47557527383090414,
+         "specificity": 0.7355736237166581,
+         "balanced_accuracy": 0.6055744487737811,
+         "mcc": 0.21643883498735272,
+         "counts": {
+          "tp": 254477,
+          "fp": 116364,
+          "fn": 280616,
+          "tn": 323698
+         },
+         "pr_auc": 0.7101099363174265,
+         "pr_auc_floor": 0.5487260999533408,
+         "pr_auc_lift": 1.2941063608561876
+        }
+       }
+      },
+      "planes": {
+       "views": 77,
+       "observed_fraction_mean": 0.9050324675324676,
+       "planes": [
+        16
+       ],
+       "spacing_z_um": [
+        2.564,
+        5.128,
+        10.256,
+        20.512,
+        41.024,
+        82.048,
+        164.096
+       ],
+       "nuclei": {
+        "vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 16,
+         "positive_views": 14,
+         "min_positives": 30,
+         "summary_withheld": "14 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 3801087,
+         "prevalence_target": 0.010274429393486653,
+         "prevalence_pred": 2.630826392555603e-07,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 39053,
+          "tn": 3762033
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.010274429393486653,
+         "pr_auc_lift": null
+        },
+        "vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 16,
+         "positive_views": 14,
+         "min_positives": 30,
+         "summary_withheld": "14 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 3801087,
+         "prevalence_target": 0.013040480262619614,
+         "prevalence_pred": 2.630826392555603e-07,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 49567,
+          "tn": 3751519
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.013040480262619614,
+         "pr_auc_lift": null
+        },
+        "infill_vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 16,
+         "positive_views": 14,
+         "min_positives": 30,
+         "summary_withheld": "14 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 393215,
+         "prevalence_target": 0.010144577394046514,
+         "prevalence_pred": 0.0,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 3989,
+          "tn": 389226
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.010144577394046514,
+         "pr_auc_lift": null
+        },
+        "infill_vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 16,
+         "positive_views": 14,
+         "min_positives": 30,
+         "summary_withheld": "14 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 393215,
+         "prevalence_target": 0.012191803466297065,
+         "prevalence_pred": 0.0,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 4794,
+          "tn": 388421
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.012191803466297065,
+         "pr_auc_lift": null
+        }
+       },
+       "tissue": {
+        "vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 77,
+         "positive_views": 63,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.6274644602126249,
+            "lo": 0.4579369548507155,
+            "hi": 0.7534922286344056
+           },
+           "balanced_accuracy": {
+            "est": 0.7194210155060221,
+            "lo": 0.6419447662908461,
+            "hi": 0.7885237890385839
+           },
+           "mcc": {
+            "est": 0.5066016414466501,
+            "lo": 0.37538518714187913,
+            "hi": 0.6010817559803412
+           },
+           "pr_auc": {
+            "est": 0.8642436852385813,
+            "lo": 0.8392774975587993,
+            "hi": 0.9074433364194183
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 18155763,
+         "prevalence_target": 0.4902433458731533,
+         "prevalence_pred": 0.2500488687806731,
+         "dice": 0.6274644602126249,
+         "iou": 0.45715716790096955,
+         "precision": 0.9288325460788383,
+         "recall": 0.4737515141996027,
+         "specificity": 0.9650905168124416,
+         "balanced_accuracy": 0.7194210155060221,
+         "mcc": 0.5066016414466501,
+         "counts": {
+          "tp": 4216740,
+          "fp": 323088,
+          "fn": 4684002,
+          "tn": 8931933
+         },
+         "pr_auc": 0.8642436852385813,
+         "pr_auc_floor": 0.4902433458731533,
+         "pr_auc_lift": 1.7628871304705025
+        },
+        "vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 77,
+         "positive_views": 60,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.6579504059708223,
+            "lo": 0.49842490561048086,
+            "hi": 0.7489407080742658
+           },
+           "balanced_accuracy": {
+            "est": 0.7408309360544182,
+            "lo": 0.6604168334378595,
+            "hi": 0.7919906013819492
+           },
+           "mcc": {
+            "est": 0.5557498430536102,
+            "lo": 0.42540009685751795,
+            "hi": 0.6069180667828575
+           },
+           "pr_auc": {
+            "est": 0.8989193246109002,
+            "lo": 0.8188443989034668,
+            "hi": 0.9423545424070261
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 18155763,
+         "prevalence_target": 0.4812985827144802,
+         "prevalence_pred": 0.2500488687806731,
+         "dice": 0.6579504059708223,
+         "iou": 0.49025789277688775,
+         "precision": 0.9621926205133763,
+         "recall": 0.4998875644959233,
+         "specificity": 0.9817743076129131,
+         "balanced_accuracy": 0.7408309360544182,
+         "mcc": 0.5557498430536102,
+         "counts": {
+          "tp": 4368189,
+          "fp": 171639,
+          "fn": 4370154,
+          "tn": 9245781
+         },
+         "pr_auc": 0.8989193246109002,
+         "pr_auc_floor": 0.4812985827144802,
+         "pr_auc_lift": 1.8676957649471497
+        },
+        "infill_vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 77,
+         "positive_views": 60,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.8127483583723643,
+            "lo": 0.7788437349606613,
+            "hi": 0.8389206698813723
+           },
+           "balanced_accuracy": {
+            "est": 0.8063968505295448,
+            "lo": 0.79788285356085,
+            "hi": 0.8179271344119561
+           },
+           "mcc": {
+            "est": 0.6116394410511389,
+            "lo": 0.6008581123913427,
+            "hi": 0.6462581775972466
+           },
+           "pr_auc": {
+            "est": 0.8705776789964762,
+            "lo": 0.8377566292743907,
+            "hi": 0.9419891333937757
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 1902207,
+         "prevalence_target": 0.5313990538358864,
+         "prevalence_pred": 0.50671982597057,
+         "dice": 0.8127483583723643,
+         "iou": 0.6845628423458276,
+         "precision": 0.8325403626569947,
+         "recall": 0.7938755340902683,
+         "specificity": 0.8189181669688212,
+         "balanced_accuracy": 0.8063968505295448,
+         "mcc": 0.6116394410511389,
+         "counts": {
+          "tp": 802474,
+          "fp": 161412,
+          "fn": 208357,
+          "tn": 729964
+         },
+         "pr_auc": 0.8705776789964762,
+         "pr_auc_floor": 0.5313990538358864,
+         "pr_auc_lift": 1.638274800664849
+        },
+        "infill_vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 77,
+         "positive_views": 57,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.8366488068915411,
+            "lo": 0.8031088897250306,
+            "hi": 0.8705436123464052
+           },
+           "balanced_accuracy": {
+            "est": 0.8315685903291326,
+            "lo": 0.81316671438704,
+            "hi": 0.8439377505086647
+           },
+           "mcc": {
+            "est": 0.6621028307566786,
+            "lo": 0.6175935346095064,
+            "hi": 0.6899719079742875
+           },
+           "pr_auc": {
+            "est": 0.8920392379704952,
+            "lo": 0.8359882826648949,
+            "hi": 0.9233303195256211
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 1902207,
+         "prevalence_target": 0.5287105977425169,
+         "prevalence_pred": 0.50671982597057,
+         "dice": 0.8366488068915411,
+         "iou": 0.719171314601936,
+         "precision": 0.8548033688631228,
+         "recall": 0.8192493514577163,
+         "specificity": 0.8438878292005488,
+         "balanced_accuracy": 0.8315685903291326,
+         "mcc": 0.6621028307566786,
+         "counts": {
+          "tp": 823933,
+          "fp": 139953,
+          "fn": 181784,
+          "tn": 756537
+         },
+         "pr_auc": 0.8920392379704952,
+         "pr_auc_floor": 0.5287105977425169,
+         "pr_auc_lift": 1.687197574210381
+        }
+       }
+      }
+     }
+    }
+   },
+   "seconds": 41.0
+  },
+  "stack2d_gaps": {
+   "description": "2-D stack with gaps (every s-th plane, s = 2, 4, 8)",
+   "layout": "masked",
+   "splits": {
+    "heldout_subject": {
+     "rows": 441,
+     "donors": [
+      "SChmi53"
+     ],
+     "variants": {
+      "s2": {
+       "views": 147,
+       "observed_fraction_mean": 0.5,
+       "planes": [
+        16
+       ],
+       "spacing_z_um": [
+        2.2995,
+        2.4438,
+        4.599,
+        4.8875,
+        9.198,
+        9.775,
+        18.3961,
+        19.5501,
+        36.7922,
+        39.1002,
+        73.5844,
+        78.2004,
+        147.169,
+        156.401
+       ],
+       "nuclei": {
+        "vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 28,
+         "positive_views": 16,
+         "min_positives": 30,
+         "summary_withheld": "16 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 3411975,
+         "prevalence_target": 0.008895141377061672,
+         "prevalence_pred": 0.0,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 30350,
+          "tn": 3381625
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.008895141377061672,
+         "pr_auc_lift": null
+        },
+        "vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 28,
+         "positive_views": 14,
+         "min_positives": 30,
+         "summary_withheld": "14 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 3411975,
+         "prevalence_target": 0.010079499410165666,
+         "prevalence_pred": 0.0,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 34391,
+          "tn": 3377584
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.010079499410165666,
+         "pr_auc_lift": null
+        },
+        "infill_vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 28,
+         "positive_views": 16,
+         "min_positives": 30,
+         "summary_withheld": "16 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 3422094,
+         "prevalence_target": 0.008920561504155058,
+         "prevalence_pred": 0.0,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 30527,
+          "tn": 3391567
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.008920561504155058,
+         "pr_auc_lift": null
+        },
+        "infill_vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 28,
+         "positive_views": 14,
+         "min_positives": 30,
+         "summary_withheld": "14 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 3422094,
+         "prevalence_target": 0.010122457185571174,
+         "prevalence_pred": 0.0,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 34640,
+          "tn": 3387454
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.010122457185571174,
+         "pr_auc_lift": null
+        }
+       },
+       "tissue": {
+        "vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 147,
+         "positive_views": 108,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.0022984935161498984,
+            "lo": 0.00019092484209020337,
+            "hi": 0.006173721933797525
+           },
+           "balanced_accuracy": {
+            "est": 0.5003948990201759,
+            "lo": 0.5000396725745023,
+            "hi": 0.5010759006196034
+           },
+           "mcc": {
+            "est": 0.01472736698231506,
+            "lo": 0.005027899884763631,
+            "hi": 0.02471744614430949
+           },
+           "pr_auc": {
+            "est": 0.6453065804224073,
+            "lo": 0.5768487139128774,
+            "hi": 0.723765665531069
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 18157842,
+         "prevalence_target": 0.44073541338227307,
+         "prevalence_pred": 0.0007093904661137595,
+         "dice": 0.0022984935161498984,
+         "iou": 0.0011505690458208002,
+         "precision": 0.7151618663147271,
+         "recall": 0.0011510965406624977,
+         "specificity": 0.9996387014996891,
+         "balanced_accuracy": 0.5003948990201759,
+         "mcc": 0.01472736698231506,
+         "counts": {
+          "tp": 9212,
+          "fp": 3669,
+          "fn": 7993592,
+          "tn": 10151369
+         },
+         "pr_auc": 0.6453065804224073,
+         "pr_auc_floor": 0.44073541338227307,
+         "pr_auc_lift": 1.4641586784919842
+        },
+        "vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 147,
+         "positive_views": 115,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.0022075767392566808,
+            "lo": 0.00015489910669579823,
+            "hi": 0.0067678553866505715
+           },
+           "balanced_accuracy": {
+            "est": 0.5003941842636812,
+            "lo": 0.5000295677872267,
+            "hi": 0.5013359767581769
+           },
+           "mcc": {
+            "est": 0.014804926102807477,
+            "lo": 0.00403061016214684,
+            "hi": 0.03071186152078663
+           },
+           "pr_auc": {
+            "est": 0.7159332022075784,
+            "lo": 0.6672529432614809,
+            "hi": 0.7534889364142314
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 18157842,
+         "prevalence_target": 0.4977335412435024,
+         "prevalence_pred": 0.0007093904661137595,
+         "dice": 0.0022075767392566808,
+         "iou": 0.001105008064678478,
+         "precision": 0.7755609036565484,
+         "recall": 0.0011053615345471952,
+         "specificity": 0.9996830069928153,
+         "balanced_accuracy": 0.5003941842636812,
+         "mcc": 0.014804926102807477,
+         "counts": {
+          "tp": 9990,
+          "fp": 2891,
+          "fn": 9027777,
+          "tn": 9117184
+         },
+         "pr_auc": 0.7159332022075784,
+         "pr_auc_floor": 0.4977335412435024,
+         "pr_auc_lift": 1.4383864917339935
+        },
+        "infill_vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 147,
+         "positive_views": 108,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.01586225854422153,
+            "lo": 0.005395413996145864,
+            "hi": 0.031598449568998745
+           },
+           "balanced_accuracy": {
+            "est": 0.5036361601058159,
+            "lo": 0.5013058399739387,
+            "hi": 0.5071731066579195
+           },
+           "mcc": {
+            "est": 0.057678829098561646,
+            "lo": 0.03761774549472992,
+            "hi": 0.08074733399377719
+           },
+           "pr_auc": {
+            "est": 0.6132876511476403,
+            "lo": 0.5202899640300783,
+            "hi": 0.7055539112476641
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 18095121,
+         "prevalence_target": 0.4405643377571225,
+         "prevalence_pred": 0.003933546506818053,
+         "dice": 0.01586225854422153,
+         "iou": 0.007994534962367713,
+         "precision": 0.8962319817921268,
+         "recall": 0.008001941780454625,
+         "specificity": 0.9992703784311773,
+         "balanced_accuracy": 0.5036361601058159,
+         "mcc": 0.057678829098561646,
+         "counts": {
+          "tp": 63792,
+          "fp": 7386,
+          "fn": 7908273,
+          "tn": 10115670
+         },
+         "pr_auc": 0.6132876511476403,
+         "pr_auc_floor": 0.4405643377571225,
+         "pr_auc_lift": 1.3920501470224262
+        },
+        "infill_vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 147,
+         "positive_views": 116,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.014337971890353267,
+            "lo": 0.004236978972843209,
+            "hi": 0.032434286971475476
+           },
+           "balanced_accuracy": {
+            "est": 0.5032793123961069,
+            "lo": 0.5010206200587475,
+            "hi": 0.5075232575248996
+           },
+           "mcc": {
+            "est": 0.05238937393987153,
+            "lo": 0.02978859738929607,
+            "hi": 0.08465299134603338
+           },
+           "pr_auc": {
+            "est": 0.6966794323301074,
+            "lo": 0.6379850517167779,
+            "hi": 0.7471128906843376
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 18095121,
+         "prevalence_target": 0.49805657558189304,
+         "prevalence_pred": 0.003933546506818053,
+         "dice": 0.014337971890353267,
+         "iou": 0.007220751410552498,
+         "precision": 0.9148894321279047,
+         "recall": 0.007225605094495425,
+         "specificity": 0.9993330196977185,
+         "balanced_accuracy": 0.5032793123961069,
+         "mcc": 0.05238937393987153,
+         "counts": {
+          "tp": 65120,
+          "fp": 6058,
+          "fn": 8947274,
+          "tn": 9076669
+         },
+         "pr_auc": 0.6966794323301074,
+         "pr_auc_floor": 0.49805657558189304,
+         "pr_auc_lift": 1.3987957723801918
+        }
+       }
+      },
+      "s4": {
+       "views": 147,
+       "observed_fraction_mean": 0.25,
+       "planes": [
+        16
+       ],
+       "spacing_z_um": [
+        2.2995,
+        2.4438,
+        4.599,
+        4.8875,
+        9.198,
+        9.775,
+        18.3961,
+        19.5501,
+        36.7922,
+        39.1002,
+        73.5844,
+        78.2004,
+        147.169,
+        156.401
+       ],
+       "nuclei": {
+        "vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 28,
+         "positive_views": 16,
+         "min_positives": 30,
+         "summary_withheld": "16 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 1705843,
+         "prevalence_target": 0.008734098038330609,
+         "prevalence_pred": 0.0,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 14899,
+          "tn": 1690944
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.008734098038330609,
+         "pr_auc_lift": null
+        },
+        "vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 28,
+         "positive_views": 14,
+         "min_positives": 30,
+         "summary_withheld": "14 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 1705843,
+         "prevalence_target": 0.009915332184732124,
+         "prevalence_pred": 0.0,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 16914,
+          "tn": 1688929
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.009915332184732124,
+         "pr_auc_lift": null
+        },
+        "infill_vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 28,
+         "positive_views": 16,
+         "min_positives": 30,
+         "summary_withheld": "16 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 5128226,
+         "prevalence_target": 0.008965673509708815,
+         "prevalence_pred": 0.0,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 45978,
+          "tn": 5082248
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.008965673509708815,
+         "pr_auc_lift": null
+        },
+        "infill_vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 28,
+         "positive_views": 14,
+         "min_positives": 30,
+         "summary_withheld": "14 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 5128226,
+         "prevalence_target": 0.010162773637511295,
+         "prevalence_pred": 0.0,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 52117,
+          "tn": 5076109
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.010162773637511295,
+         "pr_auc_lift": null
+        }
+       },
+       "tissue": {
+        "vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 147,
+         "positive_views": 107,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 2.0541586441751326e-05,
+            "lo": 3.1722541959009717e-06,
+            "hi": 4.5260575531031934e-05
+           },
+           "balanced_accuracy": {
+            "est": 0.5000050364816809,
+            "lo": 0.5000005129183923,
+            "hi": 0.5000113153999535
+           },
+           "mcc": {
+            "est": 0.0023210137450192458,
+            "lo": 0.0005091095724596558,
+            "hi": 0.003216945246539088
+           },
+           "pr_auc": {
+            "est": 0.6213877150079995,
+            "lo": 0.48601562022376416,
+            "hi": 0.7632094636776158
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 9043949,
+         "prevalence_target": 0.4413846208111081,
+         "prevalence_pred": 4.643989036205313e-06,
+         "dice": 2.0541586441751326e-05,
+         "iou": 1.0270898711152518e-05,
+         "precision": 0.9761904761904762,
+         "recall": 1.027090128411317e-05,
+         "specificity": 0.9999998020620777,
+         "balanced_accuracy": 0.5000050364816809,
+         "mcc": 0.0023210137450192458,
+         "counts": {
+          "tp": 41,
+          "fp": 1,
+          "fn": 3991819,
+          "tn": 5052088
+         },
+         "pr_auc": 0.6213877150079995,
+         "pr_auc_floor": 0.4413846208111081,
+         "pr_auc_lift": 1.407814603658165
+        },
+        "vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 147,
+         "positive_views": 114,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 1.821436171323398e-05,
+            "lo": 2.9548353435475827e-06,
+            "hi": 4.1502984468084496e-05
+           },
+           "balanced_accuracy": {
+            "est": 0.5000044435504346,
+            "lo": 0.5000007387099391,
+            "hi": 0.5000099846435349
+           },
+           "mcc": {
+            "est": 0.002061964812986561,
+            "lo": 0.0008681333313500988,
+            "hi": 0.002816048912002094
+           },
+           "pr_auc": {
+            "est": 0.6780845017172109,
+            "lo": 0.5751888184353244,
+            "hi": 0.7809590255328555
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 9043949,
+         "prevalence_target": 0.4977803390974452,
+         "prevalence_pred": 4.643989036205313e-06,
+         "dice": 1.821436171323398e-05,
+         "iou": 9.107263798115508e-06,
+         "precision": 0.9761904761904762,
+         "recall": 9.107265821097758e-06,
+         "specificity": 0.9999997798350481,
+         "balanced_accuracy": 0.5000044435504346,
+         "mcc": 0.002061964812986561,
+         "counts": {
+          "tp": 41,
+          "fp": 1,
+          "fn": 4501859,
+          "tn": 4542048
+         },
+         "pr_auc": 0.6780845017172109,
+         "pr_auc_floor": 0.4977803390974452,
+         "pr_auc_lift": 1.3622163200472839
+        },
+        "infill_vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 147,
+         "positive_views": 108,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 6.676116152737855e-07,
+            "lo": 0.0,
+            "hi": 1.2419758013434866e-06
+           },
+           "balanced_accuracy": {
+            "est": 0.5000001012258778,
+            "lo": 0.49999990707107356,
+            "hi": 0.5000001991593644
+           },
+           "mcc": {
+            "est": 0.00021402548719600778,
+            "lo": -0.00027882624137723816,
+            "hi": 0.0004163741142837542
+           },
+           "pr_auc": {
+            "est": 0.46012959702875694,
+            "lo": 0.3832693294522381,
+            "hi": 0.5891589486768147
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 27209014,
+         "prevalence_target": 0.44040585226645845,
+         "prevalence_pred": 2.2051515721958906e-07,
+         "dice": 6.676116152737855e-07,
+         "iou": 3.338059190632471e-07,
+         "precision": 0.6666666666666666,
+         "recall": 3.3380597477645224e-07,
+         "specificity": 0.9999998686457807,
+         "balanced_accuracy": 0.5000001012258778,
+         "mcc": 0.00021402548719600778,
+         "counts": {
+          "tp": 4,
+          "fp": 2,
+          "fn": 11983005,
+          "tn": 15226003
+         },
+         "pr_auc": 0.46012959702875694,
+         "pr_auc_floor": 0.44040585226645845,
+         "pr_auc_lift": 1.0447853829843412
+        },
+        "infill_vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 147,
+         "positive_views": 116,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 7.381017808403097e-07,
+            "lo": 4.5411932740564084e-07,
+            "hi": 1.1603294948989014e-06
+           },
+           "balanced_accuracy": {
+            "est": 0.5000001479243235,
+            "lo": 0.5000001135298576,
+            "hi": 0.500000169900276
+           },
+           "mcc": {
+            "est": 0.00031500446139348523,
+            "lo": 0.0002384299889389043,
+            "hi": 0.00038770075175721794
+           },
+           "pr_auc": {
+            "est": 0.5240333647677982,
+            "lo": 0.4011765851680974,
+            "hi": 0.6500511681494507
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 27209014,
+         "prevalence_target": 0.4979328174111712,
+         "prevalence_pred": 2.2051515721958906e-07,
+         "dice": 7.381017808403097e-07,
+         "iou": 3.690510266187648e-07,
+         "precision": 0.8333333333333334,
+         "recall": 3.690510538584989e-07,
+         "specificity": 0.9999999267975931,
+         "balanced_accuracy": 0.5000001479243235,
+         "mcc": 0.00031500446139348523,
+         "counts": {
+          "tp": 5,
+          "fp": 1,
+          "fn": 13548256,
+          "tn": 13660752
+         },
+         "pr_auc": 0.5240333647677982,
+         "pr_auc_floor": 0.4979328174111712,
+         "pr_auc_lift": 1.0524178090777943
+        }
+       }
+      },
+      "s8": {
+       "views": 147,
+       "observed_fraction_mean": 0.125,
+       "planes": [
+        16
+       ],
+       "spacing_z_um": [
+        2.2995,
+        2.4438,
+        4.599,
+        4.8875,
+        9.198,
+        9.775,
+        18.3961,
+        19.5501,
+        36.7922,
+        39.1002,
+        73.5844,
+        78.2004,
+        147.169,
+        156.401
+       ],
+       "nuclei": {
+        "vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 28,
+         "positive_views": 15,
+         "min_positives": 30,
+         "summary_withheld": "15 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 854987,
+         "prevalence_target": 0.008988440759917986,
+         "prevalence_pred": 0.0,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 7685,
+          "tn": 847302
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.008988440759917986,
+         "pr_auc_lift": null
+        },
+        "vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 28,
+         "positive_views": 14,
+         "min_positives": 30,
+         "summary_withheld": "14 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 854987,
+         "prevalence_target": 0.010208342349064956,
+         "prevalence_pred": 0.0,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 8728,
+          "tn": 846259
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.010208342349064956,
+         "pr_auc_lift": null
+        },
+        "infill_vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 28,
+         "positive_views": 16,
+         "min_positives": 30,
+         "summary_withheld": "16 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 5979082,
+         "prevalence_target": 0.008896348971296932,
+         "prevalence_pred": 0.0,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 53192,
+          "tn": 5925890
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.008896348971296932,
+         "pr_auc_lift": null
+        },
+        "infill_vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 28,
+         "positive_views": 14,
+         "min_positives": 30,
+         "summary_withheld": "14 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 5979082,
+         "prevalence_target": 0.01008566197954803,
+         "prevalence_pred": 0.0,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 60303,
+          "tn": 5918779
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.01008566197954803,
+         "pr_auc_lift": null
+        }
+       },
+       "tissue": {
+        "vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 147,
+         "positive_views": 103,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.11550997968653907,
+            "lo": 0.0593975314955776,
+            "hi": 0.1685294855484079
+           },
+           "balanced_accuracy": {
+            "est": 0.530524225121574,
+            "lo": 0.515298735900272,
+            "hi": 0.5459051661610668
+           },
+           "mcc": {
+            "est": 0.18635757184601887,
+            "lo": 0.1354373111758315,
+            "hi": 0.21145715168465248
+           },
+           "pr_auc": {
+            "est": 0.7777802990459699,
+            "lo": 0.6838257349744727,
+            "hi": 0.8624451623529579
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 4583371,
+         "prevalence_target": 0.4410971749832165,
+         "prevalence_pred": 0.02719570377348899,
+         "dice": 0.11550997968653907,
+         "iou": 0.06129508696858233,
+         "precision": 0.9945045247416725,
+         "recall": 0.06131585507728104,
+         "specificity": 0.9997325951658671,
+         "balanced_accuracy": 0.530524225121574,
+         "mcc": 0.18635757184601887,
+         "counts": {
+          "tp": 123963,
+          "fp": 685,
+          "fn": 1897749,
+          "tn": 2560974
+         },
+         "pr_auc": 0.7777802990459699,
+         "pr_auc_floor": 0.4410971749832165,
+         "pr_auc_lift": 1.7632856049816326
+        },
+        "vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 147,
+         "positive_views": 111,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.10322268479783878,
+            "lo": 0.05896541509741928,
+            "hi": 0.16096052392213936
+           },
+           "balanced_accuracy": {
+            "est": 0.5268514744607508,
+            "lo": 0.515181913379742,
+            "hi": 0.543627084879766
+           },
+           "mcc": {
+            "est": 0.16506433505611648,
+            "lo": 0.12763943832076502,
+            "hi": 0.19989560957817532
+           },
+           "pr_auc": {
+            "est": 0.79819790605944,
+            "lo": 0.7249961626557216,
+            "hi": 0.868746197868973
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 4583371,
+         "prevalence_target": 0.4922630090385439,
+         "prevalence_pred": 0.02719570377348899,
+         "dice": 0.10322268479783878,
+         "iou": 0.05442003337478609,
+         "precision": 0.9858160580193825,
+         "recall": 0.0544626774646489,
+         "specificity": 0.9992402714568526,
+         "balanced_accuracy": 0.5268514744607508,
+         "mcc": 0.16506433505611648,
+         "counts": {
+          "tp": 122880,
+          "fp": 1768,
+          "fn": 2133344,
+          "tn": 2325379
+         },
+         "pr_auc": 0.79819790605944,
+         "pr_auc_floor": 0.4922630090385439,
+         "pr_auc_lift": 1.6214866675000184
+        },
+        "infill_vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 147,
+         "positive_views": 108,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.00010706671108907987,
+            "lo": 6.264359232334343e-05,
+            "hi": 0.00016852793855103148
+           },
+           "balanced_accuracy": {
+            "est": 0.5000264012447299,
+            "lo": 0.5000149962462554,
+            "hi": 0.5000420327217349
+           },
+           "mcc": {
+            "est": 0.005351259198495109,
+            "lo": 0.004094458206395381,
+            "hi": 0.0062222756875003685
+           },
+           "pr_auc": {
+            "est": 0.4910943558118683,
+            "lo": 0.41829795561071276,
+            "hi": 0.5891111236472307
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 31669592,
+         "prevalence_target": 0.4405853097191779,
+         "prevalence_pred": 2.3997783110057118e-05,
+         "dice": 0.00010706671108907987,
+         "iou": 5.353622151812097e-05,
+         "precision": 0.9828947368421053,
+         "recall": 5.3536271397218566e-05,
+         "specificity": 0.9999992662180625,
+         "balanced_accuracy": 0.5000264012447299,
+         "mcc": 0.005351259198495109,
+         "counts": {
+          "tp": 747,
+          "fp": 13,
+          "fn": 13952410,
+          "tn": 17716422
+         },
+         "pr_auc": 0.4910943558118683,
+         "pr_auc_floor": 0.4405853097191779,
+         "pr_auc_lift": 1.11464078574223
+        },
+        "infill_vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 147,
+         "positive_views": 116,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 8.775097110125e-05,
+            "lo": 3.266426109822528e-05,
+            "hi": 0.0001547847334626734
+           },
+           "balanced_accuracy": {
+            "est": 0.5000198286492575,
+            "lo": 0.5000036263288365,
+            "hi": 0.500037691314396
+           },
+           "mcc": {
+            "est": 0.004047728122198797,
+            "lo": 0.001010890465061352,
+            "hi": 0.005531514903831299
+           },
+           "pr_auc": {
+            "est": 0.545679396164888,
+            "lo": 0.48707870693699495,
+            "hi": 0.6181476266316609
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 31669592,
+         "prevalence_target": 0.49870983497356075,
+         "prevalence_pred": 2.3997783110057118e-05,
+         "dice": 8.775097110125e-05,
+         "iou": 4.387741069332387e-05,
+         "precision": 0.9118421052631579,
+         "recall": 4.3877596827187545e-05,
+         "specificity": 0.9999957797016878,
+         "balanced_accuracy": 0.5000198286492575,
+         "mcc": 0.004047728122198797,
+         "counts": {
+          "tp": 693,
+          "fp": 67,
+          "fn": 15793244,
+          "tn": 15875588
+         },
+         "pr_auc": 0.545679396164888,
+         "pr_auc_floor": 0.49870983497356075,
+         "pr_auc_lift": 1.0941821433977081
+        }
+       }
+      }
+     }
+    },
+    "heldout_slab": {
+     "rows": 441,
+     "donors": [
+      "MITU01"
+     ],
+     "variants": {
+      "s2": {
+       "views": 147,
+       "observed_fraction_mean": 0.5,
+       "planes": [
+        16
+       ],
+       "spacing_z_um": [
+        2.564,
+        5.128,
+        10.256,
+        20.512,
+        41.024,
+        82.048,
+        164.096
+       ],
+       "nuclei": {
+        "vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 28,
+         "positive_views": 22,
+         "min_positives": 30,
+         "summary_withheld": "22 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 3670001,
+         "prevalence_target": 0.009461032844405219,
+         "prevalence_pred": 0.0,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 34722,
+          "tn": 3635279
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.009461032844405219,
+         "pr_auc_lift": null
+        },
+        "vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 28,
+         "positive_views": 20,
+         "min_positives": 30,
+         "summary_withheld": "20 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 3670001,
+         "prevalence_target": 0.010568117011412258,
+         "prevalence_pred": 0.0,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 38785,
+          "tn": 3631216
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.010568117011412258,
+         "pr_auc_lift": null
+        },
+        "infill_vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 28,
+         "positive_views": 22,
+         "min_positives": 30,
+         "summary_withheld": "22 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 3669996,
+         "prevalence_target": 0.009540882333386739,
+         "prevalence_pred": 0.0,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 35015,
+          "tn": 3634981
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.009540882333386739,
+         "pr_auc_lift": null
+        },
+        "infill_vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 28,
+         "positive_views": 21,
+         "min_positives": 30,
+         "summary_withheld": "21 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 3669996,
+         "prevalence_target": 0.010629439378135562,
+         "prevalence_pred": 0.0,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 39010,
+          "tn": 3630986
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.010629439378135562,
+         "pr_auc_lift": null
+        }
+       },
+       "tissue": {
+        "vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 147,
+         "positive_views": 118,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.0002059100330909047,
+            "lo": 2.4597736776660808e-05,
+            "hi": 0.00048478516158951976
+           },
+           "balanced_accuracy": {
+            "est": 0.5000435781436825,
+            "lo": 0.49999924417267055,
+            "hi": 0.5001111913299299
+           },
+           "mcc": {
+            "est": 0.005645851140319695,
+            "lo": -0.0001405084985835765,
+            "hi": 0.009140402023098954
+           },
+           "pr_auc": {
+            "est": 0.7003329263689261,
+            "lo": 0.6418252387433715,
+            "hi": 0.7625309588759713
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 19184480,
+         "prevalence_target": 0.5021836922345563,
+         "prevalence_pred": 5.9579410023102005e-05,
+         "dice": 0.0002059100330909047,
+         "iou": 0.00010296561737229253,
+         "precision": 0.8678915135608049,
+         "recall": 0.00010296723119765941,
+         "specificity": 0.9999841890561673,
+         "balanced_accuracy": 0.5000435781436825,
+         "mcc": 0.005645851140319695,
+         "counts": {
+          "tp": 992,
+          "fp": 151,
+          "fn": 9633141,
+          "tn": 9550196
+         },
+         "pr_auc": 0.7003329263689261,
+         "pr_auc_floor": 0.5021836922345563,
+         "pr_auc_lift": 1.394575206639366
+        },
+        "vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 147,
+         "positive_views": 115,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.00020642141565199883,
+            "lo": 2.3174910088815092e-05,
+            "hi": 0.0004445672138173488
+           },
+           "balanced_accuracy": {
+            "est": 0.5000431150632629,
+            "lo": 0.49999400286806306,
+            "hi": 0.5001024175782482
+           },
+           "mcc": {
+            "est": 0.005585489160322867,
+            "lo": -0.00110760835358769,
+            "hi": 0.008219255108412026
+           },
+           "pr_auc": {
+            "est": 0.7130572719498235,
+            "lo": 0.6339284268460623,
+            "hi": 0.7990130412957583
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 19184480,
+         "prevalence_target": 0.4938688981927058,
+         "prevalence_pred": 5.9579410023102005e-05,
+         "dice": 0.00020642141565199883,
+         "iou": 0.00010322136137576977,
+         "precision": 0.8556430446194225,
+         "recall": 0.00010322315897063079,
+         "specificity": 0.9999830069675553,
+         "balanced_accuracy": 0.5000431150632629,
+         "mcc": 0.005585489160322867,
+         "counts": {
+          "tp": 978,
+          "fp": 165,
+          "fn": 9473640,
+          "tn": 9709697
+         },
+         "pr_auc": 0.7130572719498235,
+         "pr_auc_floor": 0.4938688981927058,
+         "pr_auc_lift": 1.443818945795593
+        },
+        "infill_vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 147,
+         "positive_views": 118,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.0027845353447378293,
+            "lo": 0.00044017138904292336,
+            "hi": 0.005731948291705714
+           },
+           "balanced_accuracy": {
+            "est": 0.5006599551414334,
+            "lo": 0.500097396646031,
+            "hi": 0.5013681482455628
+           },
+           "mcc": {
+            "est": 0.024275978800247854,
+            "lo": 0.008342417526552647,
+            "hi": 0.0330861867790444
+           },
+           "pr_auc": {
+            "est": 0.6790582855521898,
+            "lo": 0.6261616916727111,
+            "hi": 0.7253193872925491
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 19183192,
+         "prevalence_target": 0.5039380828800546,
+         "prevalence_pred": 0.0007395536676065172,
+         "dice": 0.0027845353447378293,
+         "iou": 0.001394208784187672,
+         "precision": 0.9500951575385916,
+         "recall": 0.001394310892951701,
+         "specificity": 0.999925599389915,
+         "balanced_accuracy": 0.5006599551414334,
+         "mcc": 0.024275978800247854,
+         "counts": {
+          "tp": 13479,
+          "fp": 708,
+          "fn": 9653662,
+          "tn": 9515343
+         },
+         "pr_auc": 0.6790582855521898,
+         "pr_auc_floor": 0.5039380828800546,
+         "pr_auc_lift": 1.3475034108779922
+        },
+        "infill_vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 147,
+         "positive_views": 115,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.002849280266504868,
+            "lo": 0.0004709045789140242,
+            "hi": 0.005224025839888461
+           },
+           "balanced_accuracy": {
+            "est": 0.5006804040436602,
+            "lo": 0.5001047053842805,
+            "hi": 0.5012500074044822
+           },
+           "mcc": {
+            "est": 0.0250276993945241,
+            "lo": 0.00884006429729502,
+            "hi": 0.029503730829457852
+           },
+           "pr_auc": {
+            "est": 0.6908244492000313,
+            "lo": 0.6048621475221044,
+            "hi": 0.778367503035495
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 19183192,
+         "prevalence_target": 0.4949949414049549,
+         "prevalence_pred": 0.0007395536676065172,
+         "dice": 0.002849280266504868,
+         "iou": 0.001426672628335774,
+         "precision": 0.9549587650666103,
+         "recall": 0.001426768635480307,
+         "specificity": 0.99993403945184,
+         "balanced_accuracy": 0.5006804040436602,
+         "mcc": 0.0250276993945241,
+         "counts": {
+          "tp": 13548,
+          "fp": 639,
+          "fn": 9482035,
+          "tn": 9686970
+         },
+         "pr_auc": 0.6908244492000313,
+         "pr_auc_floor": 0.4949949414049549,
+         "pr_auc_lift": 1.39561921024738
+        }
+       }
+      },
+      "s4": {
+       "views": 147,
+       "observed_fraction_mean": 0.25,
+       "planes": [
+        16
+       ],
+       "spacing_z_um": [
+        2.564,
+        5.128,
+        10.256,
+        20.512,
+        41.024,
+        82.048,
+        164.096
+       ],
+       "nuclei": {
+        "vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 28,
+         "positive_views": 22,
+         "min_positives": 30,
+         "summary_withheld": "22 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 1834996,
+         "prevalence_target": 0.00971337267220201,
+         "prevalence_pred": 0.0,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 17824,
+          "tn": 1817172
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.00971337267220201,
+         "pr_auc_lift": null
+        },
+        "vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 28,
+         "positive_views": 20,
+         "min_positives": 30,
+         "summary_withheld": "20 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 1834996,
+         "prevalence_target": 0.010616916876113082,
+         "prevalence_pred": 0.0,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 19482,
+          "tn": 1815514
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.010616916876113082,
+         "pr_auc_lift": null
+        },
+        "infill_vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 28,
+         "positive_views": 22,
+         "min_positives": 30,
+         "summary_withheld": "22 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 5505001,
+         "prevalence_target": 0.009430152692070355,
+         "prevalence_pred": 0.0,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 51913,
+          "tn": 5453088
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.009430152692070355,
+         "pr_auc_lift": null
+        },
+        "infill_vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 28,
+         "positive_views": 21,
+         "min_positives": 30,
+         "summary_withheld": "21 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 5505001,
+         "prevalence_target": 0.010592731954090471,
+         "prevalence_pred": 0.0,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 58313,
+          "tn": 5446688
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.010592731954090471,
+         "pr_auc_lift": null
+        }
+       },
+       "tissue": {
+        "vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 147,
+         "positive_views": 116,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 4.155886470324581e-07,
+            "lo": 0.0,
+            "hi": 1.2419035649462785e-06
+           },
+           "balanced_accuracy": {
+            "est": 0.5000001038971833,
+            "lo": 0.5,
+            "hi": 0.5000003104760841
+           },
+           "mcc": {
+            "est": 0.0003217546075174179,
+            "lo": 0.00029587288546517593,
+            "hi": 0.0005551134117275892
+           },
+           "pr_auc": {
+            "est": 0.6610400382582153,
+            "lo": 0.5884443745572512,
+            "hi": 0.7336532570844452
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 9590638,
+         "prevalence_target": 0.5017862211043729,
+         "prevalence_pred": 1.0426835003051934e-07,
+         "dice": 4.155886470324581e-07,
+         "iou": 2.0779436669471892e-07,
+         "precision": 1.0,
+         "recall": 2.0779436669471892e-07,
+         "specificity": 1.0,
+         "balanced_accuracy": 0.5000001038971833,
+         "mcc": 0.0003217546075174179,
+         "counts": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 4812449,
+          "tn": 4778188
+         },
+         "pr_auc": 0.6610400382582153,
+         "pr_auc_floor": 0.5017862211043729,
+         "pr_auc_lift": 1.3173738346249193
+        },
+        "vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 147,
+         "positive_views": 113,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 4.2220805948742677e-07,
+            "lo": 0.0,
+            "hi": 1.4140211509283756e-06
+           },
+           "balanced_accuracy": {
+            "est": 0.5000001055520371,
+            "lo": 0.5,
+            "hi": 0.5000003535055376
+           },
+           "mcc": {
+            "est": 0.0003268573624957845,
+            "lo": 0.0002842340356127129,
+            "hi": 0.0006278613175480683
+           },
+           "pr_auc": {
+            "est": 0.6517923561476304,
+            "lo": 0.5587071270086414,
+            "hi": 0.7757273797949351
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 9590638,
+         "prevalence_target": 0.49391917409457015,
+         "prevalence_pred": 1.0426835003051934e-07,
+         "dice": 4.2220805948742677e-07,
+         "iou": 2.1110407430863415e-07,
+         "precision": 1.0,
+         "recall": 2.1110407430863415e-07,
+         "specificity": 1.0,
+         "balanced_accuracy": 0.5000001055520371,
+         "mcc": 0.0003268573624957845,
+         "counts": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 4736999,
+          "tn": 4853638
+         },
+         "pr_auc": 0.6517923561476304,
+         "pr_auc_floor": 0.49391917409457015,
+         "pr_auc_lift": 1.3196336371076627
+        },
+        "infill_vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 147,
+         "positive_views": 118,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.0,
+            "lo": 0.0,
+            "hi": 0.0
+           },
+           "balanced_accuracy": {
+            "est": 0.49999996500611343,
+            "lo": 0.4999998936548304,
+            "hi": 0.5
+           },
+           "mcc": {
+            "est": -0.00018771745118672668,
+            "lo": -0.0003292431579456445,
+            "hi": -0.00017221494356786505
+           },
+           "pr_auc": {
+            "est": 0.5135054366942369,
+            "lo": 0.4628956484661042,
+            "hi": 0.5720325051549566
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 28777034,
+         "prevalence_target": 0.5034856615174448,
+         "prevalence_pred": 3.474993288050464e-08,
+         "dice": 0.0,
+         "iou": 0.0,
+         "precision": 0.0,
+         "recall": 0.0,
+         "specificity": 0.9999999300122269,
+         "balanced_accuracy": 0.49999996500611343,
+         "mcc": -0.00018771745118672668,
+         "counts": {
+          "tp": 0,
+          "fp": 1,
+          "fn": 14488824,
+          "tn": 14288209
+         },
+         "pr_auc": 0.5135054366942369,
+         "pr_auc_floor": 0.5034856615174448,
+         "pr_auc_lift": 1.019900815341183
+        },
+        "infill_vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 147,
+         "positive_views": 115,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.0,
+            "lo": 0.0,
+            "hi": 0.0
+           },
+           "balanced_accuracy": {
+            "est": 0.4999999656211674,
+            "lo": 0.4999999057287862,
+            "hi": 0.5
+           },
+           "mcc": {
+            "est": -0.0001844118583272896,
+            "lo": -0.00029026391922930197,
+            "hi": -0.00015953170996170393
+           },
+           "pr_auc": {
+            "est": 0.5093264219987862,
+            "lo": 0.4320767563926283,
+            "hi": 0.6417135186910033
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 28777034,
+         "prevalence_target": 0.4946027794247315,
+         "prevalence_pred": 3.474993288050464e-08,
+         "dice": 0.0,
+         "iou": 0.0,
+         "precision": 0.0,
+         "recall": 0.0,
+         "specificity": 0.9999999312423348,
+         "balanced_accuracy": 0.4999999656211674,
+         "mcc": -0.0001844118583272896,
+         "counts": {
+          "tp": 0,
+          "fp": 1,
+          "fn": 14233201,
+          "tn": 14543832
+         },
+         "pr_auc": 0.5093264219987862,
+         "pr_auc_floor": 0.4946027794247315,
+         "pr_auc_lift": 1.029768620773178
+        }
+       }
+      },
+      "s8": {
+       "views": 147,
+       "observed_fraction_mean": 0.125,
+       "planes": [
+        16
+       ],
+       "spacing_z_um": [
+        2.564,
+        5.128,
+        10.256,
+        20.512,
+        41.024,
+        82.048,
+        164.096
+       ],
+       "nuclei": {
+        "vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 28,
+         "positive_views": 22,
+         "min_positives": 30,
+         "summary_withheld": "22 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 917503,
+         "prevalence_target": 0.009264274885204735,
+         "prevalence_pred": 0.0,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 8500,
+          "tn": 909003
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.009264274885204735,
+         "pr_auc_lift": null
+        },
+        "vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 28,
+         "positive_views": 20,
+         "min_positives": 30,
+         "summary_withheld": "20 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 917503,
+         "prevalence_target": 0.01048715917005176,
+         "prevalence_pred": 0.0,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 9622,
+          "tn": 907881
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.01048715917005176,
+         "pr_auc_lift": null
+        },
+        "infill_vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 28,
+         "positive_views": 22,
+         "min_positives": 30,
+         "summary_withheld": "22 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 6422494,
+         "prevalence_target": 0.009534769514771052,
+         "prevalence_pred": 0.0,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 61237,
+          "tn": 6361257
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.009534769514771052,
+         "pr_auc_lift": null
+        },
+        "infill_vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 28,
+         "positive_views": 21,
+         "min_positives": 30,
+         "summary_withheld": "21 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 6422494,
+         "prevalence_target": 0.010614723812898852,
+         "prevalence_pred": 0.0,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 68173,
+          "tn": 6354321
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.010614723812898852,
+         "pr_auc_lift": null
+        }
+       },
+       "tissue": {
+        "vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 147,
+         "positive_views": 113,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.07237003923172618,
+            "lo": 0.03856322954933035,
+            "hi": 0.11579946832768873
+           },
+           "balanced_accuracy": {
+            "est": 0.5187603145124341,
+            "lo": 0.5098097962126562,
+            "hi": 0.5307244452421949
+           },
+           "mcc": {
+            "est": 0.1369833728171136,
+            "lo": 0.10211237846622545,
+            "hi": 0.16895226801759713
+           },
+           "pr_auc": {
+            "est": 0.7955628890731103,
+            "lo": 0.7587914973347211,
+            "hi": 0.8247634569224329
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 4797566,
+         "prevalence_target": 0.5088392739151478,
+         "prevalence_pred": 0.019115734937257767,
+         "dice": 0.07237003923172618,
+         "iou": 0.03754353309744286,
+         "precision": 0.9993893729077844,
+         "recall": 0.03754439433227238,
+         "specificity": 0.9999762346925958,
+         "balanced_accuracy": 0.5187603145124341,
+         "mcc": 0.1369833728171136,
+         "counts": {
+          "tp": 91653,
+          "fp": 56,
+          "fn": 2349537,
+          "tn": 2356320
+         },
+         "pr_auc": 0.7955628890731103,
+         "pr_auc_floor": 0.5088392739151478,
+         "pr_auc_lift": 1.5634856227818914
+        },
+        "vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 147,
+         "positive_views": 112,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.07328420209994638,
+            "lo": 0.0416977836365787,
+            "hi": 0.10383063647306795
+           },
+           "balanced_accuracy": {
+            "est": 0.5190038047036154,
+            "lo": 0.5106214164080818,
+            "hi": 0.5273743041532257
+           },
+           "mcc": {
+            "est": 0.13878165757523925,
+            "lo": 0.1097293286956935,
+            "hi": 0.1477873715706731
+           },
+           "pr_auc": {
+            "est": 0.7760237923638075,
+            "lo": 0.7028077418825976,
+            "hi": 0.8468368121533634
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 4797566,
+         "prevalence_target": 0.5021738106364769,
+         "prevalence_pred": 0.019115734937257767,
+         "dice": 0.07328420209994638,
+         "iou": 0.03803581315927318,
+         "precision": 0.9992367161347305,
+         "recall": 0.03803691829527663,
+         "specificity": 0.9999706911119541,
+         "balanced_accuracy": 0.5190038047036154,
+         "mcc": 0.13878165757523925,
+         "counts": {
+          "tp": 91639,
+          "fp": 70,
+          "fn": 2317573,
+          "tn": 2388284
+         },
+         "pr_auc": 0.7760237923638075,
+         "pr_auc_floor": 0.5021738106364769,
+         "pr_auc_lift": 1.5453290791493908
+        },
+        "infill_vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 147,
+         "positive_views": 118,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.00017602133891034724,
+            "lo": 9.930186697110658e-05,
+            "hi": 0.0002785077404043214
+           },
+           "balanced_accuracy": {
+            "est": 0.5000432911387446,
+            "lo": 0.5000238009424941,
+            "hi": 0.5000688131190972
+           },
+           "mcc": {
+            "est": 0.006459220507663025,
+            "lo": 0.004898638748795992,
+            "hi": 0.007643884864493133
+           },
+           "pr_auc": {
+            "est": 0.5530634272164408,
+            "lo": 0.5111334302265271,
+            "hi": 0.6103595745402299
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 33570106,
+         "prevalence_target": 0.5022350540090639,
+         "prevalence_pred": 4.492091862921136e-05,
+         "dice": 0.00017602133891034724,
+         "iou": 8.801841601489148e-05,
+         "precision": 0.9840848806366048,
+         "recall": 8.801854130738613e-05,
+         "specificity": 0.9999985637361818,
+         "balanced_accuracy": 0.5000432911387446,
+         "mcc": 0.006459220507663025,
+         "counts": {
+          "tp": 1484,
+          "fp": 24,
+          "fn": 16858600,
+          "tn": 16709998
+         },
+         "pr_auc": 0.5530634272164408,
+         "pr_auc_floor": 0.5022350540090639,
+         "pr_auc_lift": 1.1012043520292782
+        },
+        "infill_vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 147,
+         "positive_views": 115,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.00017956229667543487,
+            "lo": 0.0001073421910791589,
+            "hi": 0.0002529544466927702
+           },
+           "balanced_accuracy": {
+            "est": 0.5000442773457904,
+            "lo": 0.5000260053296162,
+            "hi": 0.5000627686140144
+           },
+           "mcc": {
+            "est": 0.006605844116340314,
+            "lo": 0.005307020495599481,
+            "hi": 0.006932493400769913
+           },
+           "pr_auc": {
+            "est": 0.5433582010710435,
+            "lo": 0.4738663516423988,
+            "hi": 0.6684321035872616
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 33570106,
+         "prevalence_target": 0.49332549024420713,
+         "prevalence_pred": 4.492091862921136e-05,
+         "dice": 0.00017956229667543487,
+         "iou": 8.978920971607409e-05,
+         "precision": 0.9860742705570292,
+         "recall": 8.978932357240259e-05,
+         "specificity": 0.9999987653680082,
+         "balanced_accuracy": 0.5000442773457904,
+         "mcc": 0.006605844116340314,
+         "counts": {
+          "tp": 1487,
+          "fp": 21,
+          "fn": 16559502,
+          "tn": 17009096
+         },
+         "pr_auc": 0.5433582010710435,
+         "pr_auc_floor": 0.49332549024420713,
+         "pr_auc_lift": 1.1014192694605525
+        }
+       }
+      }
+     }
+    }
+   },
+   "seconds": 119.9
+  },
+  "plane2d": {
+   "description": "single 2-D plane (the middle plane)",
+   "layout": "masked",
+   "splits": {
+    "heldout_subject": {
+     "rows": 147,
+     "donors": [
+      "SChmi53"
+     ],
+     "variants": {
+      "mid": {
+       "views": 147,
+       "observed_fraction_mean": 0.0625,
+       "planes": [
+        16
+       ],
+       "spacing_z_um": [
+        2.2995,
+        2.4438,
+        4.599,
+        4.8875,
+        9.198,
+        9.775,
+        18.3961,
+        19.5501,
+        36.7922,
+        39.1002,
+        73.5844,
+        78.2004,
+        147.169,
+        156.401
+       ],
+       "nuclei": {
+        "vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 28,
+         "positive_views": 15,
+         "min_positives": 30,
+         "summary_withheld": "15 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 427313,
+         "prevalence_target": 0.008738325302529996,
+         "prevalence_pred": 2.340204955149972e-06,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 0,
+          "fp": 1,
+          "fn": 3734,
+          "tn": 423578
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.008738325302529996,
+         "pr_auc_lift": null
+        },
+        "vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 28,
+         "positive_views": 14,
+         "min_positives": 30,
+         "summary_withheld": "14 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 427313,
+         "prevalence_target": 0.010252437908512027,
+         "prevalence_pred": 2.340204955149972e-06,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 0,
+          "fp": 1,
+          "fn": 4381,
+          "tn": 422931
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.010252437908512027,
+         "pr_auc_lift": null
+        },
+        "infill_vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 28,
+         "positive_views": 16,
+         "min_positives": 30,
+         "summary_withheld": "16 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 6406756,
+         "prevalence_target": 0.008919178442256892,
+         "prevalence_pred": 0.0,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 57143,
+          "tn": 6349613
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.008919178442256892,
+         "pr_auc_lift": null
+        },
+        "infill_vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 28,
+         "positive_views": 14,
+         "min_positives": 30,
+         "summary_withheld": "14 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 6406756,
+         "prevalence_target": 0.010090910282832684,
+         "prevalence_pred": 0.0,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 64650,
+          "tn": 6342106
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.010090910282832684,
+         "pr_auc_lift": null
+        }
+       },
+       "tissue": {
+        "vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 147,
+         "positive_views": 101,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.049658572596166524,
+            "lo": 0.04610597553416807,
+            "hi": 0.053409434186798
+           },
+           "balanced_accuracy": {
+            "est": 0.51105721553585,
+            "lo": 0.5095295546406967,
+            "hi": 0.512453959917473
+           },
+           "mcc": {
+            "est": 0.09569331842075268,
+            "lo": 0.08501363328928661,
+            "hi": 0.10274453577647415
+           },
+           "pr_auc": {
+            "est": 0.8469928589043252,
+            "lo": 0.7868089087182355,
+            "hi": 0.9151132777357381
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 2294453,
+         "prevalence_target": 0.44946616906077397,
+         "prevalence_pred": 0.013394477899525508,
+         "dice": 0.049658572596166524,
+         "iou": 0.025461476589905982,
+         "precision": 0.8580027982949924,
+         "recall": 0.025569220356469975,
+         "specificity": 0.9965452107152301,
+         "balanced_accuracy": 0.51105721553585,
+         "mcc": 0.09569331842075268,
+         "counts": {
+          "tp": 26369,
+          "fp": 4364,
+          "fn": 1004910,
+          "tn": 1258810
+         },
+         "pr_auc": 0.8469928589043252,
+         "pr_auc_floor": 0.44946616906077397,
+         "pr_auc_lift": 1.8844418494816686
+        },
+        "vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 147,
+         "positive_views": 110,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.04552696393990447,
+            "lo": 0.04031049176915456,
+            "hi": 0.04934871342771431
+           },
+           "balanced_accuracy": {
+            "est": 0.5103654535699484,
+            "lo": 0.5087168746625577,
+            "hi": 0.5116436248555489
+           },
+           "mcc": {
+            "est": 0.09009774387937253,
+            "lo": 0.07867047295888044,
+            "hi": 0.1014513277124458
+           },
+           "pr_auc": {
+            "est": 0.8592472342026847,
+            "lo": 0.8152459910197911,
+            "hi": 0.9148665820832146
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 2294453,
+         "prevalence_target": 0.5197691998920876,
+         "prevalence_pred": 0.013394477899525508,
+         "dice": 0.04552696393990447,
+         "iou": 0.023293728334917087,
+         "precision": 0.906094426186835,
+         "recall": 0.023350098022280993,
+         "specificity": 0.9973808091176158,
+         "balanced_accuracy": 0.5103654535699484,
+         "mcc": 0.09009774387937253,
+         "counts": {
+          "tp": 27847,
+          "fp": 2886,
+          "fn": 1164739,
+          "tn": 1098981
+         },
+         "pr_auc": 0.8592472342026847,
+         "pr_auc_floor": 0.5197691998920876,
+         "pr_auc_lift": 1.6531322640531185
+        },
+        "infill_vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 147,
+         "positive_views": 108,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.00014051827824961065,
+            "lo": 4.995256587598693e-05,
+            "hi": 0.00026446694601746373
+           },
+           "balanced_accuracy": {
+            "est": 0.500034211790263,
+            "lo": 0.50001159394378,
+            "hi": 0.5000652656126813
+           },
+           "mcc": {
+            "est": 0.0060089456436319315,
+            "lo": 0.003376772565785656,
+            "hi": 0.007689865134432707
+           },
+           "pr_auc": {
+            "est": 0.4968106278959099,
+            "lo": 0.43788912976430766,
+            "hi": 0.5953057752435774
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 33958510,
+         "prevalence_target": 0.44005434867430876,
+         "prevalence_pred": 3.19507540230711e-05,
+         "dice": 0.00014051827824961065,
+         "iou": 7.026407581828372e-05,
+         "precision": 0.967741935483871,
+         "recall": 7.026424038668085e-05,
+         "specificity": 0.9999981593401392,
+         "balanced_accuracy": 0.500034211790263,
+         "mcc": 0.0060089456436319315,
+         "counts": {
+          "tp": 1050,
+          "fp": 35,
+          "fn": 14942540,
+          "tn": 19014885
+         },
+         "pr_auc": 0.4968106278959099,
+         "pr_auc_floor": 0.44005434867430876,
+         "pr_auc_lift": 1.1289756126546255
+        },
+        "infill_vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 147,
+         "positive_views": 116,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.00012290419285993073,
+            "lo": 4.7146015016968794e-05,
+            "hi": 0.00024243445217351034
+           },
+           "balanced_accuracy": {
+            "est": 0.5000292953556261,
+            "lo": 0.5000105977454474,
+            "hi": 0.5000577238878468
+           },
+           "mcc": {
+            "est": 0.005182675343233589,
+            "lo": 0.0029693566147562605,
+            "hi": 0.006750378951578803
+           },
+           "pr_auc": {
+            "est": 0.5488223595283206,
+            "lo": 0.4647882996806589,
+            "hi": 0.6289238970549498
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 33958510,
+         "prevalence_target": 0.4964168039174864,
+         "prevalence_pred": 3.19507540230711e-05,
+         "dice": 0.00012290419285993073,
+         "iou": 6.145587302220053e-05,
+         "precision": 0.9548387096774194,
+         "recall": 6.145605165630288e-05,
+         "specificity": 0.999997134659596,
+         "balanced_accuracy": 0.5000292953556261,
+         "mcc": 0.005182675343233589,
+         "counts": {
+          "tp": 1036,
+          "fp": 49,
+          "fn": 16856539,
+          "tn": 17100886
+         },
+         "pr_auc": 0.5488223595283206,
+         "pr_auc_floor": 0.4964168039174864,
+         "pr_auc_lift": 1.105567650404407
+        }
+       }
+      }
+     }
+    },
+    "heldout_slab": {
+     "rows": 147,
+     "donors": [
+      "MITU01"
+     ],
+     "variants": {
+      "mid": {
+       "views": 147,
+       "observed_fraction_mean": 0.0625,
+       "planes": [
+        16
+       ],
+       "spacing_z_um": [
+        2.564,
+        5.128,
+        10.256,
+        20.512,
+        41.024,
+        82.048,
+        164.096
+       ],
+       "nuclei": {
+        "vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 28,
+         "positive_views": 21,
+         "min_positives": 30,
+         "summary_withheld": "21 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 458751,
+         "prevalence_target": 0.009593439578333344,
+         "prevalence_pred": 0.0,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 4401,
+          "tn": 454350
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.009593439578333344,
+         "pr_auc_lift": null
+        },
+        "vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 28,
+         "positive_views": 20,
+         "min_positives": 30,
+         "summary_withheld": "20 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 458751,
+         "prevalence_target": 0.010783627719612601,
+         "prevalence_pred": 0.0,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 4947,
+          "tn": 453804
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.010783627719612601,
+         "pr_auc_lift": null
+        },
+        "infill_vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 28,
+         "positive_views": 22,
+         "min_positives": 30,
+         "summary_withheld": "22 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 6881246,
+         "prevalence_target": 0.009494792076900026,
+         "prevalence_pred": 0.0,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 65336,
+          "tn": 6815910
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.009494792076900026,
+         "pr_auc_lift": null
+        },
+        "infill_vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 28,
+         "positive_views": 21,
+         "min_positives": 30,
+         "summary_withheld": "21 view(s) with positives, fewer than 30: summary scores and intervals withheld; read the counts",
+         "ci95": null,
+         "n_voxels": 6881246,
+         "prevalence_target": 0.010586454836812984,
+         "prevalence_pred": 0.0,
+         "dice": null,
+         "iou": null,
+         "precision": null,
+         "recall": null,
+         "specificity": null,
+         "balanced_accuracy": null,
+         "mcc": null,
+         "counts": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 72848,
+          "tn": 6808398
+         },
+         "pr_auc": null,
+         "pr_auc_floor": 0.010586454836812984,
+         "pr_auc_lift": null
+        }
+       },
+       "tissue": {
+        "vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 147,
+         "positive_views": 107,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.037796848275270994,
+            "lo": 0.03134860674073766,
+            "hi": 0.04234427738570114
+           },
+           "balanced_accuracy": {
+            "est": 0.5084026992695404,
+            "lo": 0.5071185901694614,
+            "hi": 0.5099619501994626
+           },
+           "mcc": {
+            "est": 0.07777037291418601,
+            "lo": 0.07199769496702534,
+            "hi": 0.08236011970979358
+           },
+           "pr_auc": {
+            "est": 0.8609863404913785,
+            "lo": 0.8360570714279438,
+            "hi": 0.896775173915974
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 2397951,
+         "prevalence_target": 0.5478594016308089,
+         "prevalence_pred": 0.011703742069792085,
+         "dice": 0.037796848275270994,
+         "iou": 0.019262454166403965,
+         "precision": 0.9035453411722787,
+         "recall": 0.019302145021084842,
+         "specificity": 0.9975032535179961,
+         "balanced_accuracy": 0.5084026992695404,
+         "mcc": 0.07777037291418601,
+         "counts": {
+          "tp": 25358,
+          "fp": 2707,
+          "fn": 1288382,
+          "tn": 1081504
+         },
+         "pr_auc": 0.8609863404913785,
+         "pr_auc_floor": 0.5478594016308089,
+         "pr_auc_lift": 1.5715461629908822
+        },
+        "vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 147,
+         "positive_views": 107,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 0.03832904803975452,
+            "lo": 0.034764789508062346,
+            "hi": 0.04008489519657511
+           },
+           "balanced_accuracy": {
+            "est": 0.5084795475547595,
+            "lo": 0.507692228118191,
+            "hi": 0.5096761256068154
+           },
+           "mcc": {
+            "est": 0.07864615560731175,
+            "lo": 0.07672867110905168,
+            "hi": 0.07946604406485681
+           },
+           "pr_auc": {
+            "est": 0.8595853309310549,
+            "lo": 0.8209908477820645,
+            "hi": 0.9160244567755012
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 2397951,
+         "prevalence_target": 0.5353679036811011,
+         "prevalence_pred": 0.011703742069792085,
+         "dice": 0.03832904803975452,
+         "iou": 0.019538979257175276,
+         "precision": 0.8958132905754499,
+         "recall": 0.019583481982199526,
+         "specificity": 0.9973756131273196,
+         "balanced_accuracy": 0.5084795475547595,
+         "mcc": 0.07864615560731175,
+         "counts": {
+          "tp": 25141,
+          "fp": 2924,
+          "fn": 1258645,
+          "tn": 1111241
+         },
+         "pr_auc": 0.8595853309310549,
+         "pr_auc_floor": 0.5353679036811011,
+         "pr_auc_lift": 1.6055974312630408
+        },
+        "infill_vs_rule": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "program",
+         "n_views": 147,
+         "positive_views": 118,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 2.0124680736116347e-05,
+            "lo": 4.629669434988529e-06,
+            "hi": 3.8007255822681897e-05
+           },
+           "balanced_accuracy": {
+            "est": 0.5000009160786639,
+            "lo": 0.4999974025044573,
+            "hi": 0.5000048520687702
+           },
+           "mcc": {
+            "est": 0.00030290422792659405,
+            "lo": -0.0008340238494331898,
+            "hi": 0.0012541361557145809
+           },
+           "pr_auc": {
+            "est": 0.5687459463558273,
+            "lo": 0.5198102717888353,
+            "hi": 0.6217763469759653
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 35969721,
+         "prevalence_target": 0.5000743264035882,
+         "prevalence_pred": 9.14658192650424e-06,
+         "dice": 2.0124680736116347e-05,
+         "iou": 1.0062441619770685e-05,
+         "precision": 0.5501519756838906,
+         "recall": 1.0062524412740512e-05,
+         "specificity": 0.999991769632915,
+         "balanced_accuracy": 0.5000009160786639,
+         "mcc": 0.00030290422792659405,
+         "counts": {
+          "tp": 181,
+          "fp": 148,
+          "fn": 17987353,
+          "tn": 17982039
+         },
+         "pr_auc": 0.5687459463558273,
+         "pr_auc_floor": 0.5000743264035882,
+         "pr_auc_lift": 1.1373228264808326
+        },
+        "infill_vs_full": {
+         "kind": "consistency_not_accuracy",
+         "truth_source": "model",
+         "n_views": 147,
+         "positive_views": 115,
+         "min_positives": 30,
+         "summary_withheld": null,
+         "ci95": {
+          "metrics": {
+           "dice": {
+            "est": 2.1937333406307005e-05,
+            "lo": 4.137934666525726e-06,
+            "hi": 3.964868585368376e-05
+           },
+           "balanced_accuracy": {
+            "est": 0.5000017925428866,
+            "lo": 0.4999972787846038,
+            "hi": 0.5000067177365065
+           },
+           "mcc": {
+            "est": 0.0005926282128096541,
+            "lo": -0.0008655379195270744,
+            "hi": 0.001696680983080193
+           },
+           "pr_auc": {
+            "est": 0.5604623429175835,
+            "lo": 0.4914710939732401,
+            "hi": 0.679942353989044
+           }
+          },
+          "n_clusters": 3,
+          "n_boot": 500,
+          "unit": "acquisition"
+         },
+         "n_voxels": 35969721,
+         "prevalence_target": 0.49170286864332363,
+         "prevalence_pred": 9.14658192650424e-06,
+         "dice": 2.1937333406307005e-05,
+         "iou": 1.096878701612242e-05,
+         "precision": 0.5896656534954408,
+         "recall": 1.096887074062211e-05,
+         "specificity": 0.9999926162150324,
+         "balanced_accuracy": 0.5000017925428866,
+         "mcc": 0.0005926282128096541,
+         "counts": {
+          "tp": 194,
+          "fp": 135,
+          "fn": 17686221,
+          "tn": 18283171
+         },
+         "pr_auc": 0.5604623429175835,
+         "pr_auc_floor": 0.49170286864332363,
+         "pr_auc_lift": 1.1398394816446298
+        }
+       }
+      }
+     }
+    }
+   },
+   "seconds": 39.3
+  }
+ }
+}

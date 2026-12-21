@@ -12,8 +12,9 @@ function viewKey(state, ignoreLayer = () => false) {
 var cloneState = (x) => JSON.parse(JSON.stringify(x));
 
 // packages/core/src/layers.ts
-var HW_PREFIX = "hwseg ";
-var isHwLayer = (name) => name.startsWith(HW_PREFIX);
+var HW_PREFIX = "allineate ";
+var LEGACY_HW_PREFIX = "hwseg ";
+var isHwLayer = (name) => name.startsWith(HW_PREFIX) || name.startsWith(LEGACY_HW_PREFIX);
 var isImageLayer = (l) => l.type === "image";
 var isSegmentationLayer = (l) => l.type === "segmentation";
 function segLayer(name, source, alpha, extra = {}) {
@@ -125,6 +126,19 @@ function padRange([a, b], margin = 0.15) {
 
 // packages/core/src/volumes.ts
 var VOLUME_KINDS = ["slab", "seg"];
+var NESTED_SITE = /^pr-\d+\//;
+function scopedPath(url, scope) {
+  let u, s;
+  try {
+    u = new URL(url);
+    s = new URL(scope);
+  } catch {
+    return null;
+  }
+  if (u.origin !== s.origin || !u.pathname.startsWith(s.pathname)) return null;
+  const rel = u.pathname.slice(s.pathname.length);
+  return NESTED_SITE.test(rel) ? null : rel;
+}
 var VIRTUAL_PATH = /\/virtual\/(slab|seg)\/([^/]+)\/(.*)$/;
 function parseVirtualPath(pathname) {
   const m = pathname.match(VIRTUAL_PATH);
@@ -356,6 +370,7 @@ function pickOwner(cands, requesterId) {
 }
 
 // packages/core/src/host.ts
+var TRANSIENT_NOTE_MS = 1e4;
 var VolumeError = class extends Error {
   constructor(status, message) {
     super(message);
@@ -373,6 +388,7 @@ var VolumeHost = class {
   options;
   stats = /* @__PURE__ */ new Map();
   infos = new Lru(64);
+  lastTransientNote = -Infinity;
   stat(req) {
     const k = `${req.which}:${req.id}`;
     let s = this.stats.get(k);
@@ -437,6 +453,7 @@ var VolumeHost = class {
     st.requests++;
     let r;
     let expected = null;
+    let transient = false;
     try {
       await this.started();
       if (minRank !== void 0 && this.claimReply(req.which, req.id).rank < minRank)
@@ -457,13 +474,17 @@ var VolumeHost = class {
       }
       r = checkReply(r, req, expected);
     } catch (e) {
-      const status = e instanceof VolumeError ? e.status : 500;
+      transient = e?.transient === true;
+      const status = e instanceof VolumeError ? e.status : transient ? 503 : 500;
       r = errorReply(status, String(e?.message ?? e).slice(0, 2e3));
     }
     if (r.status >= 400) {
       st.errors++;
       st.lastError = new TextDecoder().decode(r.body);
-      if (r.status !== 421 && r.status !== 403) this.options.onError?.(`virtual volume request failed: ${st.lastError.slice(0, 300)}`);
+      const quiet = transient && Date.now() - this.lastTransientNote < TRANSIENT_NOTE_MS;
+      if (transient && !quiet) this.lastTransientNote = Date.now();
+      if (r.status !== 421 && r.status !== 403 && !quiet)
+        this.options.onError?.(`virtual volume request failed: ${st.lastError.slice(0, 300)}`);
     }
     return r;
   }
@@ -500,7 +521,7 @@ function slabProvider(open) {
   };
 }
 async function registerVolumeWorker(container, swUrl, o) {
-  const controlledAtLoad = !!container.controller;
+  const controlledAtLoad = container.controller?.scriptURL === swUrl;
   try {
     await container.register(swUrl);
     await container.ready;
@@ -654,6 +675,29 @@ var SegmentationStore = class _SegmentationStore {
 };
 
 // packages/core/src/viewer.ts
+function permuteSpace(cs, newToOld) {
+  const rank = cs.names.length;
+  const per = (a) => a && a.length === rank ? newToOld.map((i) => a[i]) : void 0;
+  const out = { ...cs, names: per(cs.names) };
+  for (const k of ["ids", "timestamps", "units", "coordinateArrays"]) if (cs[k]) out[k] = per(cs[k]);
+  if (cs.scales) out.scales = Float64Array.from(per(cs.scales) ?? []);
+  if (cs.boundingBoxes)
+    out.boundingBoxes = cs.boundingBoxes.map((b) => {
+      const cols = b.transform.length / rank;
+      const t = new Float64Array(b.transform.length);
+      for (let c = 0; c < cols; c++) for (let r = 0; r < rank; r++) t[c * rank + r] = b.transform[c * rank + newToOld[r]];
+      return { ...b, transform: t };
+    });
+  if (cs.bounds) {
+    const b = {};
+    for (const [k, v] of Object.entries(cs.bounds)) {
+      const a = v;
+      b[k] = a && typeof a === "object" && a.length === rank ? ArrayBuffer.isView(a) ? a.constructor.from(per(a)) : per(a) : v;
+    }
+    out.bounds = b;
+  }
+  return out;
+}
 var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function ensureSelectionStates(layers) {
   let n = 0;
@@ -694,31 +738,65 @@ function createViewerCore(viewer) {
     if (text === before) return false;
     patch();
     quietMouse();
-    viewer.layerSpecification.restoreState(JSON.parse(text));
+    const release = viewer.layerSpecification.coordinateSpaceCombiner?.retain();
+    try {
+      viewer.layerSpecification.restoreState(JSON.parse(text));
+    } finally {
+      release?.();
+    }
     urls = null;
     patch();
-    if (Array.isArray(st.displayDimensions)) keepDisplayDims(st.displayDimensions);
+    keepView(Object.keys(st.dimensions ?? {}), st.position, Array.isArray(st.displayDimensions) ? st.displayDimensions : null);
     return true;
   }
+  const KEEP_VIEW_MS = 3e4;
   let ddWatch = null;
-  function keepDisplayDims(dd) {
-    ddWatch?.();
+  function keepView(order, pos, dd) {
+    if (ddWatch) return;
     const pd = viewer.navigationState?.pose.displayDimensions;
     const cs = viewer.coordinateSpace;
-    if (!pd || !cs) return;
-    const t0 = Date.now();
+    if (!cs) return;
+    let ddDone = false;
+    const reorder = () => {
+      const names = Array.from(cs.value.names);
+      const want = [...order.filter((n) => names.includes(n)), ...names.filter((n) => !order.includes(n))];
+      if (!names.length || want.join() === names.join()) return;
+      const p = viewer.navigationState?.position;
+      const cur = p ? Array.from(p.value) : [];
+      cs.value = permuteSpace(
+        cs.value,
+        want.map((n) => names.indexOf(n))
+      );
+      if (p && cur.length === names.length) {
+        const byName = (n) => {
+          const i = order.indexOf(n);
+          return pos && pos.length === order.length && i >= 0 ? pos[i] : cur[names.indexOf(n)];
+        };
+        p.value = Float32Array.from(want.map(byName));
+      }
+    };
     const fix = () => {
       const names = Array.from(cs.value.names);
-      if (!dd.every((n) => names.includes(n))) return Date.now() - t0 > 3e4;
-      if (JSON.stringify(state().displayDimensions) !== JSON.stringify(dd)) pd.restoreState([...dd]);
-      return true;
+      const haveDd = !dd || dd.every((n) => names.includes(n));
+      const back = order.every((n) => names.includes(n));
+      if (back) reorder();
+      if (pd && dd && haveDd && !ddDone) {
+        ddDone = true;
+        if (JSON.stringify(state().displayDimensions) !== JSON.stringify(dd)) pd.restoreState([...dd]);
+      }
+      return haveDd && back;
     };
     if (fix()) return;
     const off = cs.changed.add(() => {
       if (fix()) stop();
     });
+    const timer = setTimeout(() => {
+      stop();
+      reorder();
+    }, KEEP_VIEW_MS);
     const stop = () => {
       off();
+      clearTimeout(timer);
       ddWatch = null;
     };
     ddWatch = stop;
@@ -809,6 +887,19 @@ function createViewerCore(viewer) {
     getFov,
     onViewSettled,
     position: () => Array.from(viewer.navigationState?.position?.value ?? state().position ?? []),
+    moveTo(coords) {
+      const pos = viewer.navigationState?.position;
+      const names = Array.from((viewer.coordinateSpace ?? pos?.coordinateSpace)?.value.names ?? []);
+      if (!pos || !names.length) return false;
+      const next = Float32Array.from(pos.value);
+      for (const [k, v] of Object.entries(coords)) {
+        const i = names.indexOf(k);
+        if (i < 0 || !Number.isFinite(v)) return false;
+        next[i] = v;
+      }
+      pos.value = next;
+      return true;
+    },
     dimensionNames: () => Array.from((viewer.coordinateSpace ?? viewer.navigationState?.position?.coordinateSpace)?.value.names ?? []),
     displayDimensionIndices: () => Array.from(viewer.navigationState?.pose.displayDimensions.value?.displayDimensionIndices ?? []),
     slicePanelAt(target) {
@@ -906,17 +997,119 @@ function ngStateVirtual(ids, L0, view, seams = false, base) {
     ]
   };
 }
+
+// packages/core/src/csp.ts
+var DATA = "https://dandiarchive.s3.amazonaws.com";
+var WEIGHTS = ["https://huggingface.co", "https://*.hf.co"];
+var ONTOLOGY = "https://www.ebi.ac.uk";
+var DANDI_API = "https://api.dandiarchive.org";
+var LOCKED = { "base-uri": ["'none'"], "form-action": ["'none'"], "object-src": ["'none'"] };
+var SHELL = {
+  "default-src": ["'none'"],
+  "script-src": ["'self'"],
+  "style-src": ["'self'", "'unsafe-inline'"],
+  // the page's <style> block and style attributes
+  "img-src": ["'self'", "data:"],
+  "connect-src": ["'self'", DATA, ONTOLOGY, DANDI_API],
+  "frame-src": ["'self'"],
+  "worker-src": ["'self'"],
+  ...LOCKED
+};
+var NG = {
+  "default-src": ["'none'"],
+  "script-src": ["'self'", "'wasm-unsafe-eval'"],
+  "style-src": ["'self'", "'unsafe-inline'"],
+  // Neuroglancer sets inline styles
+  "img-src": ["'self'", "data:", "blob:"],
+  "font-src": ["'self'", "data:"],
+  "connect-src": ["'self'", DATA, ...WEIGHTS],
+  "worker-src": ["'self'", "blob:"],
+  ...LOCKED
+};
+var WORKER = {
+  "default-src": ["'none'"],
+  "script-src": ["'self'", "'wasm-unsafe-eval'"],
+  "connect-src": ["'self'", DATA, ...WEIGHTS],
+  "worker-src": ["'self'", "blob:"],
+  ...LOCKED
+};
+var HEADER_ONLY = ["frame-ancestors", "report-uri", "report-to", "sandbox"];
+var REFERRER_POLICY = "strict-origin-when-cross-origin";
+function serialize(policy) {
+  return Object.entries(policy).map(([directive, sources]) => {
+    if (!/^[a-z-]+$/.test(directive)) throw new Error(`csp: bad directive name ${directive}`);
+    for (const s of sources) if (!s || /[\s;,]/.test(s)) throw new Error(`csp: bad source ${JSON.stringify(s)} in ${directive}`);
+    return [directive, ...sources].join(" ");
+  }).join("; ");
+}
+function metaPolicy(policy) {
+  for (const d of HEADER_ONLY) if (d in policy) throw new Error(`csp: ${d} has no effect in a <meta> policy`);
+  return serialize(policy);
+}
+var headerPolicy = (policy) => serialize({ ...policy, "frame-ancestors": ["'self'"] });
+var attr = (s) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+var metaTags = (policy) => `<meta http-equiv="Content-Security-Policy" content="${attr(metaPolicy(policy))}">
+<meta name="referrer" content="${REFERRER_POLICY}">`;
+var documentHeaders = (policy) => ({
+  "Content-Security-Policy": headerPolicy(policy),
+  "Cross-Origin-Opener-Policy": "same-origin",
+  "Referrer-Policy": REFERRER_POLICY,
+  "X-Content-Type-Options": "nosniff"
+});
+var workerHeaders = () => ({ "Content-Security-Policy": serialize(WORKER), "X-Content-Type-Options": "nosniff" });
+function headersFor(req, scope) {
+  let u, s;
+  try {
+    u = new URL(req.url);
+    s = new URL(scope);
+  } catch {
+    return null;
+  }
+  if (req.method !== "GET" || u.origin !== s.origin || !u.pathname.startsWith(s.pathname)) return null;
+  const rel = u.pathname.slice(s.pathname.length);
+  if (req.mode === "navigate" || req.destination === "document" || req.destination === "iframe") {
+    if (rel === "" || rel === "index.html") return { kind: "document", headers: documentHeaders(SHELL) };
+    if (rel === "ng/" || rel === "ng/index.html") return { kind: "document", headers: documentHeaders(NG) };
+    return null;
+  }
+  if (req.destination === "worker" || req.destination === "sharedworker") return { kind: "worker", headers: workerHeaders() };
+  return null;
+}
+var TYPES = { document: /^text\/html\b/i, worker: /^(?:text|application)\/(?:x-)?javascript\b/i };
+function withHeaders(res, picked) {
+  if (res.type !== "basic" || res.redirected || res.status !== 200 || !TYPES[picked.kind].test(res.headers.get("content-type") ?? ""))
+    return res;
+  const h = new Headers(res.headers);
+  for (const [k, v] of Object.entries(picked.headers)) h.set(k, v);
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
+}
+function crossOriginFramed(w) {
+  if (w.top === w.self) return false;
+  const anc = w.location.ancestorOrigins;
+  if (anc && anc.length) return Array.from(anc).some((o) => o !== w.location.origin);
+  try {
+    return w.top.location.origin !== w.location.origin;
+  } catch {
+    return true;
+  }
+}
 export {
   CACHE_POLICY,
   CLAIM,
+  HEADER_ONLY,
   HW_PREFIX,
+  LEGACY_HW_PREFIX,
   Lru,
+  NG,
   NG_SHADER,
   PROTOCOL_VERSION,
+  REFERRER_POLICY,
+  SHELL,
   SegmentationStore,
   VOLUME_KINDS,
   VolumeError,
   VolumeHost,
+  WORKER,
   ZARR_URL,
   assembleLabels,
   axisIndex,
@@ -929,7 +1122,9 @@ export {
   cloneState,
   countsFromLog,
   createViewerCore,
+  crossOriginFramed,
   decodeParams,
+  documentHeaders,
   encodeParams,
   ensureSelectionStates,
   errorReply,
@@ -937,6 +1132,8 @@ export {
   fovFromProbes,
   fovFromState,
   fovRange,
+  headerPolicy,
+  headersFor,
   imageSource,
   inViewerSpace,
   isClaimRank,
@@ -946,19 +1143,24 @@ export {
   isSegmentationLayer,
   jsonReply,
   layerSourceUrl,
+  metaPolicy,
+  metaTags,
   ngState,
   ngStateVirtual,
   padRange,
   parseChunkPath,
   parseVirtualPath,
+  permuteSpace,
   pickOwner,
   registerVolumeWorker,
   removeLayers,
   replaceLayers,
   replyText,
   restampSegSources,
+  scopedPath,
   segInfo,
   segLayer,
+  serialize,
   slabInfo,
   slabProvider,
   sourceUrls,
@@ -971,5 +1173,7 @@ export {
   volumeKey,
   volumeSourceUrl,
   waitForViewer,
-  withExposure
+  withExposure,
+  withHeaders,
+  workerHeaders
 };

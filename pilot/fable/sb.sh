@@ -1,0 +1,10 @@
+#!/bin/bash
+# sb.sh LOGNAME MINUTES CMD...   -> submit a fresh Slurm job (not a step of the current one), wait, print the log tail
+. "$(dirname "$0")/work.sh"   # HWSEG_WORK (required), ROOT (this checkout), F=$HWSEG_WORK/fable
+L=$F/out/logs; mkdir -p $L
+name=$1; mins=$2; shift 2
+part=mit_quicktest; [ "$mins" -gt 15 ] && part=mit_preemptable
+env -i HOME=$HOME PATH=$PATH USER=$USER sbatch --wait -p $part -t $mins -c 8 --mem 24G -J fable-$name -o $L/$name.log --export=NONE \
+  --wrap "cd $ROOT && export HWSEG_WORK=$HWSEG_WORK HWSEG_VENV=${HWSEG_VENV:-$HWSEG_WORK/venv} PYTHONPATH=$PYTHONPATH OMP_NUM_THREADS=8 && $*" \
+  > $L/$name.sub 2>&1
+echo "exit $? $(cat $L/$name.sub)"; tail -n 200 $L/$name.log

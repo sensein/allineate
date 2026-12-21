@@ -46,7 +46,11 @@ describe('checkRegistry', () => {
     expect(mutated((r) => void delete first(r).licence).some((e) => /missing licence/.test(e))).toBe(true);
     expect(mutated((r) => void (first(r).extra = 1)).some((e) => /unexpected property extra/.test(e))).toBe(true);
     expect(mutated((r) => void r.models.push(structuredClone(first(r)))).some((e) => /duplicate id/.test(e))).toBe(true);
-    const unstable = mutated((r) => void delete r.models.find((m) => m.status === 'stable')!.gate_report);
+    const unstable = mutated((r) => {
+      const m = r.models.find((x) => x.id === 'hier_regions')!;
+      (m as { status: string }).status = 'stable';
+      delete m.gate_report;
+    });
     expect(unstable.some((e) => /stable models need/.test(e))).toBe(true);
   });
   it('applies the rules the schema cannot express', () => {
@@ -55,15 +59,32 @@ describe('checkRegistry', () => {
     expect(errs).toContain(`${m.id}: unknown component nope`);
     expect(errs).toContain(`${m.id}: zoom range reversed`);
   });
+  it('checks exported networks: files by commit-pinned url, and an onnx block with backend onnx only (issue #15)', () => {
+    const onnx = reg.models.find((m) => m.backend === 'onnx')!;
+    const pinned = /^https:\/\/huggingface\.co\/[^/]+\/[^/]+\/resolve\/[0-9a-f]{40}\//;
+    expect(onnx.files.every((f) => f.url && pinned.test(f.url) && !f.path && !f.name && f.precision && f.bytes)).toBe(true);
+    expect(onnx.status).not.toBe('stable');
+    const both = { ...onnx, files: [{ ...onnx.files[0]!, name: 'm.onnx' }] };
+    expect(checkRegistry({ models: [both] })).toContain(`${onnx.id}: each file needs exactly one of path / url / name`);
+    const { onnx: block, ...bare } = onnx;
+    expect(checkRegistry({ models: [bare] })).toContain(`${onnx.id}: an onnx block goes with backend onnx, and only with it`);
+    expect(checkRegistry({ models: [{ ...first(reg), onnx: block }] })).toContain(
+      `${first(reg).id}: an onnx block goes with backend onnx, and only with it`,
+    );
+  });
 });
 
 describe('menuEntries', () => {
   const byId = Object.fromEntries(reg.models.map((m) => [m.id, m]));
   const base = menuEntries(reg);
   const withExp = menuEntries(reg, { experimental: true });
-  it('lists only stable menu models by default', () => {
-    expect(base.length).toBeGreaterThan(0);
-    for (const e of base) expect([byId[e.key]!.status, byId[e.key]!.role]).toEqual(['stable', 'menu']);
+  it('lists only stable menu models by default: none yet, so the default menu is empty', () => {
+    expect(base).toEqual([]);
+    expect(['hier_regions', 'hier_vessels', 'hier_cells'].every((k) => withExp.some((e) => e.key === k))).toBe(true);
+    const promoted = structuredClone(reg);
+    (promoted.models.find((m) => m.id === 'hier_regions') as { status: string }).status = 'stable';
+    expect(menuEntries(promoted).map((e) => e.key)).toEqual(['hier_regions']);
+    for (const e of menuEntries(promoted)) expect([byId[e.key]!.role]).toEqual(['menu']);
   });
   it('adds experimental models behind the toggle, flagged, and never retired ones', () => {
     expect(withExp.filter((e) => e.status === 'stable').map((e) => e.key)).toEqual(base.map((e) => e.key));

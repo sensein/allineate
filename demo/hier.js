@@ -168,7 +168,7 @@ struct P { a0:u32, a1:u32, a2:u32, a3:u32, a4:u32, a5:u32, a6:u32, a7:u32, a8:u3
 @group(0) @binding(4) var<storage, read> I: array<i32>;            // band starts / lens
 @group(0) @binding(5) var<storage, read_write> G: array<f32>;      // global token (dg) + scratch (reductions) at offset 4096
 
-fn tid(g: vec3<u32>) -> u32 { return g.x + g.y * 4194240u; }
+fn tid(g: vec3<u32>) -> u32 { return g.x + g.y * 4194240u + p.a11; }   // a11: the first thread of this part of a split dispatch
 
 // axis pass: dst[(z,y,x)] (+)= gain * sum_k W[i*Wd+k] * src[.. st[i]+k ..] along axis a.
 // a0 = axis, a1..a3 = src shape (Z,Y,X), a4..a6 = dst shape, a7 = src offset (floats), a8 = dst offset, a9 = band width, a10 = accumulate, f0 = gain
@@ -266,6 +266,9 @@ export class HierGPU {
   maxTokens(d) { return Math.floor(this.dev.limits.maxStorageBufferBindingSize / 4 / Math.max(d, 1)); }
 
   // Run a whole tile; returns {name: Float32Array (stage tokens) | number (global)} for the requested outputs.
+  // The GPU work is submitted in steps of about one input plane's share each (planSteps; opts.steps overrides the count), one
+  // after the other: between two steps the device is idle and `opts.between(k, n)` runs, so a caller can stop a cancelled tile
+  // there (by throwing) instead of waiting for its whole slab (issue #163). Without `between` the steps are queued at once.
   async run(prog, logI, n0, sp0, opts = {}) {
     const dev = this.dev, U = GPUBufferUsage, { shapes, steps } = planHier(prog, n0, sp0), S = prog.S;
     if (Math.max(...prog.d) > 128) throw new Error('d > 128 per stage unsupported');
@@ -280,37 +283,27 @@ export class HierGPU {
     const gb = dev.createBuffer({ size: 4 * gInit.length, usage: U.STORAGE | U.COPY_SRC | U.COPY_DST }); dev.queue.writeBuffer(gb, 0, gInit);
     const dummyF = dev.createBuffer({ size: 16, usage: U.STORAGE }), dummyB = dev.createBuffer({ size: 16, usage: U.STORAGE }), dummyI = dev.createBuffer({ size: 16, usage: U.STORAGE }), dummyW = dev.createBuffer({ size: 16, usage: U.STORAGE }), trash = [dummyB, dummyW];
     const mk = (arr) => { const b = dev.createBuffer({ size: Math.max(16, arr.byteLength), usage: U.STORAGE | U.COPY_DST }); dev.queue.writeBuffer(b, 0, arr); trash.push(b); return b; };
-    const enc = dev.createCommandEncoder();
-    const go = (name, a, b, w, iv, u, f, nThreads) => {
-      const ub = new ArrayBuffer(64), ui = new Uint32Array(ub), uf = new Float32Array(ub);
-      ui.set(u.slice(0, 12)); uf.set((f || []).slice(0, 4), 12);
-      const ubuf = dev.createBuffer({ size: 64, usage: U.UNIFORM | U.COPY_DST }); dev.queue.writeBuffer(ubuf, 0, ub); trash.push(ubuf);
-      const bg = dev.createBindGroup({ layout: this.bgl, entries: [{ binding: 0, resource: { buffer: ubuf } }, { binding: 1, resource: { buffer: a || dummyF } },
-        { binding: 2, resource: { buffer: b || dummyB } }, { binding: 3, resource: { buffer: w || dummyW } }, { binding: 4, resource: { buffer: iv || dummyI } }, { binding: 5, resource: { buffer: gb } }] });
-      const pass = enc.beginComputePass(); pass.setPipeline(this.pl[name]); pass.setBindGroup(0, bg);
-      if (name === 'gmax' || name === 'gsum') pass.dispatchWorkgroups(256);
-      else if (nThreads === 1) pass.dispatchWorkgroups(1);
-      else { const nwg = Math.ceil(nThreads / 64); pass.dispatchWorkgroups(Math.min(nwg, 65535), Math.ceil(nwg / 65535)); }
-      pass.end();
-    };
+    // every dispatch of the program in order: its pipeline, buffers, parameters, threads and an estimate of its work (planSteps)
+    const ds = [];
+    const go = (name, a, b, w, iv, u, f, nThreads, work = 1) => ds.push({ name, a, b, w, iv, u, f, n: nThreads, work });
     for (const st of steps) {
       const op = st.op;
       if (op.op === 'rank') {
-        const s = op.s, n = N[s];
-        go('rank', null, bufs[s], null, null, [n, op.src * n, op.dst * n, rankStride(n, op.kmax), (op.kmask ?? 0) * n, op.kmask != null ? 1 : 0], [], n);
+        const s = op.s, n = N[s], m = rankStride(n, op.kmax);
+        go('rank', null, bufs[s], null, null, [n, op.src * n, op.dst * n, m, (op.kmask ?? 0) * n, op.kmask != null ? 1 : 0], [], n, Math.ceil(n / m));
       } else if (op.op === 'gpool') {
         const s = op.s, n = N[s], has = op.score != null && op.beta !== 0 ? 1 : 0;
-        go('gmax', null, bufs[s], null, null, [n, (op.score ?? 0) * n, 0, has], [op.beta], 0);
-        go('gmaxfin', null, null, null, null, [], [], 1);
+        go('gmax', null, bufs[s], null, null, [n, (op.score ?? 0) * n, 0, has], [op.beta], 0, n);
+        go('gmaxfin', null, null, null, null, [], [], 1, 256);
         op.src.forEach((c, k) => {
-          go('gsum', null, bufs[s], null, null, [n, (op.score ?? 0) * n, c * n, has], [op.beta], 0);
-          go('gfin', null, null, null, null, [0, 0, 0, 0, op.dst[k]], [0, op.gain[k]], 1);
+          go('gsum', null, bufs[s], null, null, [n, (op.score ?? 0) * n, c * n, has], [op.beta], 0, n);
+          go('gfin', null, null, null, null, [0, 0, 0, 0, op.dst[k]], [0, op.gain[k]], 1, 512);
         });
       } else if (op.op === 'mlp') {
         const wcat = new Float32Array(op.W1.length + op.b1.length + op.W2.length); wcat.set(op.W1, 0); wcat.set(op.b1, op.W1.length); wcat.set(op.W2, op.W1.length + op.b1.length);
         const wb = mk(wcat);
-        if (op.s < 0) go('mlpg', null, null, wb, null, [0, 0, op.h, op.din], [], 1);
-        else go('mlp', null, bufs[op.s], wb, null, [N[op.s], prog.d[op.s], op.h, op.din, prog.dg], [], N[op.s]);
+        if (op.s < 0) go('mlpg', null, null, wb, null, [0, 0, op.h, op.din], [], 1, op.h * op.din);
+        else go('mlp', null, bufs[op.s], wb, null, [N[op.s], prog.d[op.s], op.h, op.din, prog.dg], [], N[op.s], op.h * op.din);
       } else {   // attn / conv: three banded passes src -> tmp0 -> tmp1 -> dst (accumulate)
         for (const it of st.items) {
           const Ms = st.Ms || it.Ms; let sh = shapes[st.sIn].slice(), src = bufs[st.sIn], off = it.src * N[st.sIn];
@@ -318,22 +311,77 @@ export class HierGPU {
             const B = Ms[a], dsh = sh.slice(); dsh[a] = B.nd;
             const iv = new Int32Array(2 * B.nd); iv.set(B.st, 0); iv.set(B.ln, B.nd);
             const last = a === 2, dst = last ? bufs[st.sOut] : tmp[a & 1], doff = last ? it.dst * N[st.sOut] : 0;
-            go('axis', src, dst, mk(B.w), mk(iv), [a, sh[0], sh[1], sh[2], dsh[0], dsh[1], dsh[2], off, doff, B.W, last ? 1 : 0], [it.gain], dsh[0] * dsh[1] * dsh[2]);
+            go('axis', src, dst, mk(B.w), mk(iv), [a, sh[0], sh[1], sh[2], dsh[0], dsh[1], dsh[2], off, doff, B.W, last ? 1 : 0], [it.gain], dsh[0] * dsh[1] * dsh[2], B.W);
             src = dst; off = 0; sh = dsh;
           }
         }
       }
     }
     const names = opts.names || Object.keys(prog.out), out = {}, reads = [];
-    for (const nm of names) {
-      const [s, c] = prog.out[nm], n = s < 0 ? 1 : (opts.planes ? opts.planes[1] - opts.planes[0] : shapes[s][0]) * shapes[s][1] * shapes[s][2];
-      const off = s < 0 ? c : c * N[s] + (opts.planes && s >= 0 ? opts.planes[0] * shapes[s][1] * shapes[s][2] : 0);
-      const stg = dev.createBuffer({ size: 4 * Math.max(4, n), usage: U.MAP_READ | U.COPY_DST });
-      enc.copyBufferToBuffer(s < 0 ? gb : bufs[s], 4 * off, stg, 0, 4 * n); reads.push([nm, stg, n, s]);
+    let cmds = [];
+    try {
+      // the dispatches in steps of about equal work, each encoded as its own command buffer; the outputs are read back after the last
+      const parts = planSteps(ds, opts.steps ?? n0[0]);
+      cmds = parts.map((part, k) => {
+        const enc = dev.createCommandEncoder();
+        for (const [d, t0, t1] of part) this.encode(enc, d, t0, t1, gb, dummyF, dummyB, dummyW, dummyI, trash);
+        if (k === parts.length - 1) {
+          for (const nm of names) {
+            const [s, c] = prog.out[nm], n = s < 0 ? 1 : (opts.planes ? opts.planes[1] - opts.planes[0] : shapes[s][0]) * shapes[s][1] * shapes[s][2];
+            const off = s < 0 ? c : c * N[s] + (opts.planes && s >= 0 ? opts.planes[0] * shapes[s][1] * shapes[s][2] : 0);
+            const stg = dev.createBuffer({ size: 4 * Math.max(4, n), usage: U.MAP_READ | U.COPY_DST });
+            enc.copyBufferToBuffer(s < 0 ? gb : bufs[s], 4 * off, stg, 0, 4 * n); reads.push([nm, stg, n, s]);
+          }
+        }
+        return enc.finish();
+      });
+      for (let k = 0; k < cmds.length; k++) {
+        // the previous step has run (the device is idle): the caller may stop here, and the remaining steps are never submitted
+        if (k && opts.between) { await dev.queue.onSubmittedWorkDone(); await opts.between(k, cmds.length); }
+        dev.queue.submit([cmds[k]]);
+      }
+      for (const [nm, stg, n, s] of reads) { await stg.mapAsync(GPUMapMode.READ); const a = new Float32Array(stg.getMappedRange().slice(0)); stg.unmap(); out[nm] = s < 0 ? a[0] : a; }
+    } finally {
+      [...bufs, ...tmp, gb, dummyF, dummyI, ...trash, ...reads.map((r) => r[1])].forEach((b) => b.destroy());
     }
-    dev.queue.submit([enc.finish()]);
-    for (const [nm, stg, n, s] of reads) { await stg.mapAsync(GPUMapMode.READ); const a = new Float32Array(stg.getMappedRange().slice(0)); stg.unmap(); stg.destroy(); out[nm] = s < 0 ? a[0] : a; }
-    [...bufs, ...tmp, gb, dummyF, dummyI, ...trash].forEach((b) => b.destroy());
     return out;
   }
+
+  // Encode threads [t0, t1) of dispatch `d` (planSteps): a pass per at most 65535 workgroups, each told its first thread (a11).
+  encode(enc, d, t0, t1, gb, dummyF, dummyB, dummyW, dummyI, trash) {
+    const dev = this.dev, U = GPUBufferUsage;
+    const pass = (first, groups, gy = 1) => {
+      const ub = new ArrayBuffer(64), ui = new Uint32Array(ub), uf = new Float32Array(ub);
+      ui.set(d.u.slice(0, 11)); ui[11] = first; uf.set((d.f || []).slice(0, 4), 12);
+      const ubuf = dev.createBuffer({ size: 64, usage: U.UNIFORM | U.COPY_DST }); dev.queue.writeBuffer(ubuf, 0, ub); trash.push(ubuf);
+      const bg = dev.createBindGroup({ layout: this.bgl, entries: [{ binding: 0, resource: { buffer: ubuf } }, { binding: 1, resource: { buffer: d.a || dummyF } },
+        { binding: 2, resource: { buffer: d.b || dummyB } }, { binding: 3, resource: { buffer: d.w || dummyW } }, { binding: 4, resource: { buffer: d.iv || dummyI } }, { binding: 5, resource: { buffer: gb } }] });
+      const p = enc.beginComputePass(); p.setPipeline(this.pl[d.name]); p.setBindGroup(0, bg); p.dispatchWorkgroups(groups, gy); p.end();
+    };
+    if (d.name === 'gmax' || d.name === 'gsum') return pass(0, 256);
+    if (d.n === 1) return pass(0, 1);
+    for (let t = t0; t < t1; t += 65535 * 64) pass(t, Math.ceil((Math.min(t1, t + 65535 * 64) - t) / 64));
+  }
+}
+
+// Steps of a hier run (issue #163): the dispatches in order, cut into `count` parts of about equal work (threads x work per
+// thread), so that a cancel waits for at most about one part (one input plane's share of the slab). A dispatch whose threads
+// are independent (axis, mlp, rank: one output token each) is split between parts at a multiple of 64 threads (a whole
+// workgroup), so every thread runs exactly once and in order; reductions (gmax, gsum) and one-thread dispatches are not split.
+// Returns the parts: lists of [dispatch, first thread, end thread].
+export function planSteps(ds, count) {
+  const SPLIT = new Set(['axis', 'mlp', 'rank']), cost = (d) => (SPLIT.has(d.name) ? d.n * d.work : d.work);
+  const total = ds.reduce((a, d) => a + cost(d), 0), n = Math.max(1, Math.floor(count) || 1), budget = total / n;
+  const parts = [[]]; let cur = 0;
+  const add = (d, t0, t1, c) => { parts[parts.length - 1].push([d, t0, t1]); cur += c; if (n > 1 && cur >= budget && parts.length < n) { parts.push([]); cur = 0; } };
+  for (const d of ds) {
+    if (!SPLIT.has(d.name) || d.n <= 64 || n === 1) { add(d, 0, d.n, cost(d)); continue; }
+    for (let t = 0; t < d.n;) {
+      let k = d.n - t;
+      if (parts.length < n && cur + k * d.work > budget) k = Math.max(64, Math.floor((budget - cur) / d.work / 64) * 64);
+      const t1 = Math.min(d.n, t + k); add(d, t, t1, (t1 - t) * d.work); t = t1;
+    }
+  }
+  if (!parts[parts.length - 1].length) parts.pop();
+  return parts;
 }

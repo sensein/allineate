@@ -12,6 +12,7 @@ import { chromium } from 'playwright';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
+import { watchCsp } from './csp_watch.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8441);
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css',
@@ -25,6 +26,7 @@ const srv = http.createServer((q, r) => {
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU',
   '--disable-vulkan-surface', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
   '--ignore-gpu-blocklist', '--headless=new'] });
+const csp = watchCsp(browser);                                            // the site runs under its own policy (issue #71)
 const ctx = await browser.newContext({ viewport: { width: 1400, height: 850 } });
 let fails = 0;
 const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
@@ -80,7 +82,7 @@ const addTestVolume = (t, name, value, mode = 'ok') => t.frame.evaluate(([name, 
     },
   };
   const url = window.__hwNg.volumes.register('seg', name, provider);
-  core.addLayer({ type: 'segmentation', name: 'hwseg test ' + name, source: 'precomputed://' + url, selectedAlpha: 0.4, notSelectedAlpha: 0 });
+  core.addLayer({ type: 'segmentation', name: 'allineate test ' + name, source: 'precomputed://' + url, selectedAlpha: 0.4, notSelectedAlpha: 0 });
   return { url, chunk: `${url}/0/${vo[0]}-${vo[0] + 64}_${vo[1]}-${vo[1] + 64}_${vo[2]}-${vo[2] + 16}` };
 }, [name, value, mode]);
 const fetchIn = (t, url) => t.frame.evaluate(async (u) => {
@@ -115,12 +117,28 @@ check('the stitched slab (virtual volume) loads in both tabs without errors', sl
 await sleep(1500);
 const before = await viewOf(A);
 for (let i = 0; i < 6; i++) await A.frame.evaluate((i) => { const c = window.__hwNg.core;
-  c.addLayer({ type: 'annotation', name: 'hwseg burst ' + (i % 2), source: { url: 'local://annotations' }, annotations: [] });
-  if (i % 2) c.removeLayer((l) => /^hwseg burst/.test(l.name)); }, i);
+  c.addLayer({ type: 'annotation', name: 'allineate burst ' + (i % 2), source: { url: 'local://annotations' }, annotations: [] });
+  if (i % 2) c.removeLayer((l) => /^allineate burst/.test(l.name)); }, i);
 await sleep(500);
 const after = await viewOf(A);
 check('adding and removing layers leaves position, zoom, layout and dimensions as they were', after === before,
   after === before ? '' : `${before} -> ${after}`);
+
+// ---- a layer-list restore while Neuroglancer's URL-hash update is overdue (a busy main thread: here on purpose) keeps every
+// layer. The update then runs inside the restore, and an annotation layer not restored yet threw in toJSON, so Neuroglancer
+// deleted the layer being restored: the image layer (issue #95, scripts/neuroglancer/annotation-to-json.patch).
+const overdue = await A.frame.evaluate(() => {
+  const v = window.viewer, c = window.__hwNg.core, lm = v.layerManager, names = () => c.state().layers.map((l) => l.name), want = [...names(), 'allineate overdue'];
+  let busy = true;
+  const off = lm.layersChanged.add(() => {                                    // once the new layer exists, before any layer is restored
+    if (busy && lm.managedLayers.some((m) => m.name === 'allineate overdue')) { busy = false; const t = performance.now(); while (performance.now() - t < 450); }
+  });
+  v.state.changed.dispatch();                                                 // the URL-hash update is pending
+  c.addLayer({ type: 'annotation', name: 'allineate overdue', source: { url: 'local://annotations' }, annotations: [] });
+  off(); const got = names(); c.removeLayer((l) => l.name === 'allineate overdue');
+  return { lost: want.filter((n) => !got.includes(n)), busyWaited: !busy };
+});
+check('a layer-list restore while the URL-hash update is overdue keeps every layer', overdue.busyWaited && overdue.lost.length === 0, JSON.stringify(overdue));
 
 // ---- hover + layer add / remove while panning, in both tabs at once. The selection panel is unpinned (it then follows the mouse),
 // the condition under which Neuroglancer reads every layer's hover state synchronously while a layer list is restored.
@@ -131,11 +149,11 @@ const churn = (t, n) => t.frame.evaluate(async ([tag, n]) => {
   for (let i = 0; i < n; i++) {
     const st = c.state(), keys = Object.keys(st.dimensions), pos = st.position;
     const center = keys.map((k, q) => pos[q]), radii = keys.map(() => 20);
-    c.addLayer({ type: 'annotation', name: `hwseg pts ${i % 3}`, source: { url: 'local://annotations', transform: { outputDimensions: st.dimensions } },
+    c.addLayer({ type: 'annotation', name: `allineate pts ${i % 3}`, source: { url: 'local://annotations', transform: { outputDimensions: st.dimensions } },
       annotations: [{ type: 'ellipsoid', id: 'e' + i, center, radii }] });
-    if (i % 4 === 3) c.removeLayer((l) => /^hwseg pts/.test(l.name));
+    if (i % 4 === 3) c.removeLayer((l) => /^allineate pts/.test(l.name));
     const restamp = (l) => ({ ...l, source: String(l.source).replace(/(\.\w+)?$/, '.' + tag + i) });   // a fresh stamp: Neuroglancer fetches it again
-    if (i % 5 === 4) c.setLayers((cur) => cur.map((l) => (/^hwseg test/.test(l.name) ? restamp(l) : l)));
+    if (i % 5 === 4) c.setLayers((cur) => cur.map((l) => (/^allineate test/.test(l.name) ? restamp(l) : l)));
     await sleep(120);
   }
 }, [t.tag, n]);
@@ -266,6 +284,7 @@ const ctlErr = [...ctl, ...(await hoverErrors(C))];
 console.log(`INFO  control without the core: ${ctlErr.filter((e) => HOVER.test(e)).length} hover-state errors`
   + (ctlErr.length ? ' | ' + ctlErr[0].slice(0, 160) : ''));
 
+check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.close();
 console.log(`viewer core: ${fails ? fails + ' check(s) failed' : 'all checks passed'}`);
 process.exit(fails ? 1 : 0);

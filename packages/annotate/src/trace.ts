@@ -1,10 +1,12 @@
-// Freehand region tracing (issue #21, first slice): the pure parts. No DOM, no Neuroglancer, no Pyodide.
+// Tracing (issue #21) with vector shapes bound to a plane (issue #145): the pure parts. No DOM, no Neuroglancer, no Pyodide.
 //
 // - Geometry: a pointer position on a 2-D cross-section panel -> Neuroglancer global coordinates (through the panel's own
 //   inverse view matrix, so orientation, zoom and display dimensions are whatever Neuroglancer uses), the axis the panel
 //   looks along, and global coordinates -> voxel coordinates of one pyramid level.
-// - TraceStore: the painted label volume as an ordered list of edits (filled strokes, erase strokes, blocks loaded from a
-//   label document), with undo / redo as snapshots of that list. A chunk of the painted layer is rendered on request by
+// - Shapes: open lines, click-placed polygons and freehand regions, each on one plane of the label grid; their outlines in
+//   the view state and in shared links (shapeMeta / shapeFromMeta, outlinePoints).
+// - TraceStore: the painted label volume as an ordered list of edits (shapes with their derived fill, blocks loaded from a
+//   label document), with undo / redo as snapshots of that list (one step per shape). A chunk of the painted layer is rendered on request by
 //   replaying the edits that touch it, so nothing dense is ever held for the whole volume.
 //
 // Conventions: label-grid voxel indices are local to the volume (0-based, axes z, y, x); a voxel's centre is at its integer
@@ -65,6 +67,18 @@ export const toLevelCoord = (g: number, off: number, f: number): number => (g - 
 export const toLevelIndex = (g: number, off: number, f: number): number => Math.floor((g - off) / f);
 /** Level voxel coordinate -> global level-0 coordinate (inverse of toLevelCoord). */
 export const fromLevelCoord = (v: number, off: number, f: number): number => (v + 0.5) * f + off;
+
+/**
+ * The slab of global level-0 coordinates that level voxel `index` covers along its axis, as its centre `plane` and half-thickness
+ * `half`: the painted layer shows that voxel for every position g with plane - half <= g < plane + half (toLevelIndex(g) === index),
+ * so an outline drawn at `plane` is shown exactly there (issue #146; the outline layer's shader applies inSlab).
+ */
+export const planeSlab = (index: number, off: number, f: number): { plane: number; half: number } => ({
+  plane: fromLevelCoord(index, off, f),
+  half: f / 2,
+});
+/** Whether global coordinate g is inside a slab (half-open, as the label voxel itself). */
+export const inSlab = (g: number, { plane, half }: { plane: number; half: number }): boolean => g - plane >= -half && g - plane < half;
 
 /**
  * Neuroglancer source transform that puts a level-`f` volume whose voxel_offset was rounded (round(off / f), per axis) at its
@@ -151,10 +165,258 @@ export function constantAxis(points: readonly ArrayLike<number>[], dimIdx: Recor
 
 // ---------------------------------------------------------------------------------------------------- label store
 
+// ---------------------------------------------------------------------------------------------------- vector shapes (#145)
+//
+// An annotation is a vector shape bound to one plane of the label grid: the axis it is normal to, the plane index along that
+// axis and the pyramid level of the grid. The vertices are the source of truth; a closed shape with fill on is rasterized into
+// the painted label volume (its edit carries the derived mask), an open line never is.
+
+/** line: open polyline (freehand drag or click-placed); polygon: closed, click-placed vertices; freehand: closed, dragged. */
+export type ShapeKind = 'line' | 'polygon' | 'freehand';
+export const SHAPE_KINDS: readonly ShapeKind[] = ['line', 'polygon', 'freehand'];
+export const isClosedKind = (k: ShapeKind): boolean => k !== 'line';
+/** The fewest vertices a shape of this kind needs. */
+export const minVertices = (k: ShapeKind): number => (isClosedKind(k) ? 3 : 2);
+
+/**
+ * What a shape is labelled as. `source` says where the label came from (#148 adds ontology terms and free text; for now every
+ * label comes from a list: the class palette of a label set). `class` links the label to a segmentation class id, which drives
+ * the fill colour and the voxel value; `text` is what a person sees.
+ */
+export interface ShapeLabel {
+  source: 'list' | 'ontology' | 'text';
+  text: string;
+  list?: string;
+  class?: number;
+  term?: string;
+  iri?: string;
+  ontology?: string;
+  version?: string;
+}
+/** The label of class `cls` from the palette (list) of label set `task`. */
+export const listLabel = (task: string, cls: number, name: string): ShapeLabel => ({ source: 'list', list: task, text: name, class: cls });
+
+const LABEL_SOURCES: readonly ShapeLabel['source'][] = ['list', 'ontology', 'text'];
+const LABEL_MAX = 256;
+const IRI_MAX = 2048;
+/** A label's term: a CURIE, PREFIX:LOCAL (e.g. UBERON:0000956). */
+export const CURIE_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}:[A-Za-z0-9_.~-]{1,192}$/;
+/** A label's IRI: absolute http(s), no whitespace or quotes. */
+export const IRI_RE = /^https?:\/\/[^\s"'<>]{1,2040}$/;
+const isClassId = (c: unknown): c is number => typeof c === 'number' && Number.isInteger(c) && c > 0 && c < 256;
+
+/**
+ * A label from outside (a shared link, a pasted description) as the label schema (1.2.0) accepts it, or null: `source` one of
+ * list, ontology, text; a non-empty `text`; string `list` / `term` / `ontology` / `version` (at most 256 characters) and `iri`
+ * (at most 2048); `term` a CURIE and `iri` an absolute http(s) IRI; `list` required for a list label, and `term`, `iri` and
+ * `ontology` for an ontology one (issue #148); `class` a class id (`isClass`, by default any id 1..255). Unknown keys are
+ * dropped.
+ */
+export function sanitizeLabel(lab: unknown, isClass: (c: number) => boolean = () => true): ShapeLabel | null {
+  if (!lab || typeof lab !== 'object' || Array.isArray(lab)) return null;
+  const l = lab as Record<string, unknown>;
+  const str = (v: unknown, max: number) => typeof v === 'string' && v.length > 0 && v.length <= max;
+  if (!LABEL_SOURCES.includes(l.source as ShapeLabel['source']) || !str(l.text, LABEL_MAX)) return null;
+  const out: ShapeLabel = { source: l.source as ShapeLabel['source'], text: l.text as string };
+  for (const k of ['list', 'term', 'ontology', 'version', 'iri'] as const) {
+    if (l[k] === undefined) continue;
+    if (!str(l[k], k === 'iri' ? IRI_MAX : LABEL_MAX)) return null;
+    out[k] = l[k] as string;
+  }
+  if (l.class !== undefined) {
+    if (!isClassId(l.class) || !isClass(l.class)) return null;
+    out.class = l.class;
+  }
+  if (out.term !== undefined && !CURIE_RE.test(out.term)) return null;
+  if (out.iri !== undefined && !IRI_RE.test(out.iri)) return null;
+  if (out.source === 'list' && !out.list) return null;
+  if (out.source === 'ontology' && !(out.term && out.iri && out.ontology)) return null;
+  return out;
+}
+
+/** The label a shape gets when it has none (or an invalid one): its class from label set `task`'s list, else free text. */
+export const fallbackLabel = (task: string, cls: number, name: string): ShapeLabel =>
+  task ? listLabel(task, cls, name) : { source: 'text', text: name || String(cls), class: cls };
+
+export interface Shape {
+  /** stable id (kept through export / import and shared links) */
+  id: string;
+  kind: ShapeKind;
+  closed: boolean;
+  /** closed shapes only: whether the shape is rasterized into the label volume */
+  fill: boolean;
+  /** a filled shape paints its class (add) or erases (subtract) */
+  mode: 'add' | 'subtract';
+  cls: number;
+  label: ShapeLabel;
+  axis: Axis;
+  /** plane index along `axis`, in voxels of the label level */
+  index: number;
+  level: number;
+  /** [a, b] in label-level voxel coordinates of the two in-plane axes (inPlaneAxes(axis)) */
+  vertices: [number, number][];
+  author: string;
+  /** ISO 8601 date-time */
+  created: string;
+  params?: Record<string, unknown>;
+  /** the outline's color, #rrggbb (regions list, #149); absent: the default */
+  color?: string;
+}
+
+/** An outline color as shapes store it: #rrggbb, lower case; null for anything else. */
+export const shapeColor = (c: unknown): string | null => (typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c) ? c.toLowerCase() : null);
+
+/** A new shape id: 's' and 10 base-36 characters (random; unique enough within one label document). */
+export function shapeId(rand: () => number = Math.random): string {
+  let s = 's';
+  for (let i = 0; i < 10; i++) s += Math.floor(rand() * 36).toString(36);
+  return s;
+}
+
+/** Vertices rounded to `grid` voxel (as ng.trace.outline does for filled outlines), consecutive repeats dropped. */
+export function roundVertices(vertices: readonly (readonly [number, number])[], grid = 0.1): [number, number][] {
+  const out: [number, number][] = [];
+  const r = (v: number) => Math.round(Math.round(v / grid) * grid * 1e4) / 1e4;
+  for (const [a, b] of vertices) {
+    const v: [number, number] = [r(a), r(b)];
+    const last = out[out.length - 1];
+    if (!last || last[0] !== v[0] || last[1] !== v[1]) out.push(v);
+  }
+  return out;
+}
+
+/** Ramer-Douglas-Peucker on an open path: drops points closer than `tol` to the chord (same units as the points). */
+export function simplifyOpen(points: readonly (readonly [number, number])[], tol: number): [number, number][] {
+  const p = points.map(([a, b]) => [a, b] as [number, number]);
+  if (!(tol > 0) || p.length < 3) return p;
+  const keep = new Uint8Array(p.length);
+  keep[0] = keep[p.length - 1] = 1;
+  const stack: [number, number][] = [[0, p.length - 1]];
+  while (stack.length) {
+    const [i, j] = stack.pop()!;
+    if (j <= i + 1) continue;
+    const [ia, ib] = p[i]!;
+    const da = p[j]![0] - ia;
+    const db = p[j]![1] - ib;
+    const L = Math.hypot(da, db);
+    let best = -1;
+    let bestD = -1;
+    for (let k = i + 1; k < j; k++) {
+      const sa = p[k]![0] - ia;
+      const sb = p[k]![1] - ib;
+      const d = L > 0 ? Math.abs(sa * db - sb * da) / L : Math.hypot(sa, sb);
+      if (d > bestD) {
+        bestD = d;
+        best = k;
+      }
+    }
+    if (bestD > tol) {
+      keep[best] = 1;
+      stack.push([i, best], [best, j]);
+    }
+  }
+  return p.filter((_, k) => keep[k]);
+}
+
+/**
+ * What a key does while vertices are being placed by clicks: Enter finishes (when there are enough vertices), Escape cancels,
+ * Backspace removes the last vertex (cancels when none would be left). null: the key is not ours.
+ */
+export function draftKey(key: string, kind: ShapeKind, vertices: number): 'finish' | 'cancel' | 'pop' | 'short' | null {
+  if (key === 'Escape') return 'cancel';
+  if (key === 'Enter') return vertices >= minVertices(kind) ? 'finish' : 'short';
+  if (key === 'Backspace') return vertices > 1 ? 'pop' : 'cancel';
+  return null;
+}
+
+/**
+ * The description a shape's outline annotation carries in the view state (and so in shared links), from which a link rebuilds the
+ * shape: everything but the vertices, which are the annotation's points.
+ */
+export function shapeMeta(s: Shape): Record<string, unknown> {
+  return {
+    sid: s.id,
+    kind: s.kind,
+    fill: s.fill ? 1 : 0,
+    axis: s.axis,
+    index: s.index,
+    cls: s.cls,
+    mode: s.mode,
+    label: s.label,
+    author: s.author,
+    created: s.created,
+    ...(s.params ? { params: s.params } : {}),
+    ...(s.color ? { color: s.color } : {}),
+  };
+}
+
+/**
+ * A shape description from a link (shapeMeta, or an older outline that had only task, cls and mode: a filled freehand region),
+ * with defaults for what it lacks. `name` gives a class's display name for a derived label; `isClass` says which class ids
+ * exist. A label the label schema would refuse (see sanitizeLabel) is replaced by the derived one, so export never fails on it.
+ */
+export function shapeFromMeta(
+  m: Record<string, unknown>,
+  name: (cls: number) => string,
+  isClass: (cls: number) => boolean = () => true,
+): Omit<Shape, 'axis' | 'index' | 'level' | 'vertices'> & { axis: Axis | null; index: number | null } {
+  const kind: ShapeKind = SHAPE_KINDS.includes(m.kind as ShapeKind) ? (m.kind as ShapeKind) : 'freehand';
+  const closed = isClosedKind(kind);
+  const cls = typeof m.cls === 'number' ? m.cls : 0;
+  const task = typeof m.task === 'string' ? m.task : '';
+  const label: ShapeLabel = sanitizeLabel(m.label, isClass) ?? fallbackLabel(task, cls, name(cls));
+  const axis = m.axis === 'x' || m.axis === 'y' || m.axis === 'z' ? m.axis : null;
+  return {
+    id: typeof m.sid === 'string' && /^[A-Za-z0-9_.-]{1,64}$/.test(m.sid) ? m.sid : '',
+    kind,
+    closed,
+    fill: closed && m.fill !== 0,
+    mode: m.mode === 'subtract' ? 'subtract' : 'add',
+    cls,
+    label,
+    axis,
+    index: typeof m.index === 'number' && Number.isInteger(m.index) ? m.index : null,
+    author: typeof m.author === 'string' ? m.author.slice(0, LABEL_MAX) : '',
+    created: typeof m.created === 'string' ? m.created.slice(0, 64) : '',
+    ...(m.params && typeof m.params === 'object' && !Array.isArray(m.params)
+      ? { params: { ...(m.params as Record<string, unknown>) } }
+      : {}),
+    ...(shapeColor(m.color) ? { color: shapeColor(m.color)! } : {}),
+  };
+}
+
+/**
+ * Index of each of x, y, z among an annotation layer's own dimensions (its source's output dimension names, in order). An
+ * outline's points are stored in that order, and the outline shader's axis is an index into it, so both follow the axis by
+ * name: a later change of the global dimension order does not move them. null if a name is missing.
+ */
+export function axisIndices(names: readonly string[]): Record<Axis, number> | null {
+  const d = { x: names.indexOf('x'), y: names.indexOf('y'), z: names.indexOf('z') };
+  return d.x >= 0 && d.y >= 0 && d.z >= 0 ? d : null;
+}
+
+/**
+ * A shape's outline as annotation points in a layer's dimension order: each vertex at its plane, in global level-0 coordinates
+ * (fromLevelCoord), closed shapes ending on their first vertex. `rest(k)` gives the coordinate of a dimension that is not x, y or z.
+ */
+export function outlinePoints(
+  s: Pick<Shape, 'axis' | 'index' | 'vertices' | 'closed'>,
+  names: readonly string[],
+  off: Vec3,
+  f: number,
+  rest: (k: string) => number,
+): number[][] {
+  const [pa, pb] = inPlaneAxes(s.axis);
+  const at = (ax: Axis, v: number) => fromLevelCoord(v, off[AXIS_INDEX[ax]], f);
+  const vs = s.closed && s.vertices.length ? [...s.vertices, s.vertices[0]!] : s.vertices;
+  return vs.map(([a, b]) => names.map((k) => (k === s.axis ? at(s.axis, s.index) : k === pa ? at(pa, a) : k === pb ? at(pb, b) : rest(k))));
+}
+
 /**
  * One edit of the painted volume: a box (z0, y0, x0, size nz, ny, nx; local voxels of the store level) and its voxels
  * `data` (C order, x fastest). Where data != 0 the edit writes `fill` (a class id; 0 erases), or, when fill is null,
- * the data value itself (a block loaded from a label document).
+ * the data value itself (a block loaded from a label document). A shape without fill (an open line, or a closed shape with
+ * fill off) is an edit with an empty box.
  */
 export interface Edit {
   id: number;
@@ -162,22 +424,36 @@ export interface Edit {
   box: [number, number, number, number, number, number]; // z0, y0, x0, nz, ny, nx
   data: Uint8Array;
   fill: number | null;
-  /** strokes: the outline that was filled, for display and export */
-  stroke?: {
-    cls: number;
-    mode: 'add' | 'subtract';
-    axis: Axis;
-    index: number;
-    vertices: [number, number][];
-    params?: Record<string, unknown>;
-  };
+  /** the vector shape (the source of truth); data holds its fill, when it has one */
+  shape?: Shape;
   /** blocks from a loaded document: the provenance record of their voxels */
   prov?: Record<string, unknown>;
   /** edits that came from a loaded label document (the id of that document in the session) */
   loaded?: number;
 }
 
-/** A filled plane mask -> an edit. mask is h x w (rows a, columns b) at in-plane offset (a0, b0) on plane `index`. */
+/** A plane mask of a shape: h x w (rows a, columns b) at in-plane offset (a0, b0). */
+export interface PlaneMask {
+  a0: number;
+  b0: number;
+  h: number;
+  w: number;
+  mask: Uint8Array;
+}
+
+/** A shape -> an edit: with its fill (mask on the shape's plane) when it is closed with fill on, otherwise an empty box. */
+export function shapeEdit(id: number, task: string, shape: Shape, raster: PlaneMask | null): Edit {
+  if (!raster || !shape.closed || !shape.fill) return { id, task, box: [0, 0, 0, 0, 0, 0], data: new Uint8Array(0), fill: null, shape };
+  const { a0, b0, h, w, mask } = raster;
+  if (mask.length !== h * w) throw new RangeError(`mask has ${mask.length} values, expected ${h} x ${w}`);
+  const index = shape.index;
+  // the plane mask is already C order for every axis: (1, h, w) for z, (h, 1, w) for y, (h, w, 1) for x
+  const box: Edit['box'] =
+    shape.axis === 'z' ? [index, a0, b0, 1, h, w] : shape.axis === 'y' ? [a0, index, b0, h, 1, w] : [a0, b0, index, h, w, 1];
+  return { id, task, box, data: mask, fill: shape.mode === 'add' ? shape.cls : 0, shape };
+}
+
+/** A filled freehand outline (the first tracing slice's stroke) -> an edit; shapeEdit with defaults for the shape's other fields. */
 export function strokeEdit(
   id: number,
   task: string,
@@ -193,17 +469,23 @@ export function strokeEdit(
   vertices: [number, number][],
   params?: Record<string, unknown>,
 ): Edit {
-  if (mask.length !== h * w) throw new RangeError(`mask has ${mask.length} values, expected ${h} x ${w}`);
-  // the plane mask is already C order for every axis: (1, h, w) for z, (h, 1, w) for y, (h, w, 1) for x
-  const box: Edit['box'] = axis === 'z' ? [index, a0, b0, 1, h, w] : axis === 'y' ? [a0, index, b0, h, 1, w] : [a0, b0, index, h, w, 1];
-  return {
-    id,
-    task,
-    box,
-    data: mask,
-    fill: mode === 'add' ? cls : 0,
-    stroke: { cls, mode, axis, index, vertices, ...(params ? { params } : {}) },
+  const shape: Shape = {
+    id: 's' + id,
+    kind: 'freehand',
+    closed: true,
+    fill: true,
+    mode,
+    cls,
+    label: listLabel(task, cls, String(cls)),
+    axis,
+    index,
+    level: 0,
+    vertices,
+    author: '',
+    created: '',
+    ...(params ? { params } : {}),
   };
+  return shapeEdit(id, task, shape, { a0, b0, h, w, mask });
 }
 
 const intersect = (a0: number, a1: number, b0: number, b1: number): [number, number] => [Math.max(a0, b0), Math.min(a1, b1)];
@@ -298,6 +580,235 @@ export function changedVoxels(edits: readonly Edit[], edit: Edit): number {
   return n;
 }
 
+// ---------------------------------------------------------------------------------------------------- shape editing (#147)
+//
+// Editing a shape changes its vertices (or whether it is open or closed), never its plane: axis, index and level stay, so an
+// edited shape is shown and filled exactly where it was drawn (#146, #153). The edit tool works in screen pixels (hit tests)
+// and stores label-level voxel coordinates; displayToViewport is the inverse of viewportToDisplay for that.
+
+export type V2 = [number, number];
+
+/**
+ * Display coordinates -> the panel pixel offset from the viewport centre (CSS pixels, y down): the inverse of viewportToDisplay
+ * for points on the panel's plane (least squares over the two in-plane columns of the inverse view matrix, so a point off the
+ * plane lands on its projection).
+ */
+export function displayToViewport(invView: ArrayLike<number>, display: ArrayLike<number>): V2 {
+  const m = (i: number) => invView[i] ?? 0;
+  const c0 = [m(0), m(1), m(2)];
+  const c1 = [m(4), m(5), m(6)];
+  const r = [0, 1, 2].map((i) => (display[i] ?? 0) - m(12 + i));
+  const dot = (a: number[], b: number[]) => a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!;
+  const a = dot(c0, c0);
+  const b = dot(c0, c1);
+  const d = dot(c1, c1);
+  const p = dot(c0, r);
+  const q = dot(c1, r);
+  const det = a * d - b * b;
+  if (!(Math.abs(det) > 1e-30)) return [0, 0];
+  return [(p * d - q * b) / det, (q * a - p * b) / det];
+}
+
+/**
+ * A shape's vertices as global coordinates (one array per vertex, in the order of the global dimensions) on the plane of the
+ * current position: the in-plane axes from the vertices, the shape's axis and every other dimension from `position`.
+ */
+export function shapeGlobal(
+  s: Pick<Shape, 'axis' | 'vertices'>,
+  position: ArrayLike<number>,
+  dimIdx: Record<Axis, number>,
+  off: Vec3,
+  f: number,
+): number[][] {
+  const [pa, pb] = inPlaneAxes(s.axis);
+  return s.vertices.map(([a, b]) => {
+    const g = Array.from(position);
+    g[dimIdx[pa]] = fromLevelCoord(a, off[AXIS_INDEX[pa]], f);
+    g[dimIdx[pb]] = fromLevelCoord(b, off[AXIS_INDEX[pb]], f);
+    return g;
+  });
+}
+
+/**
+ * Where to look at a shape (regions list, #149): the global level-0 coordinates of its plane (the centre of its label voxel
+ * along its axis) and of the centre of its vertices' bounding box in the plane.
+ */
+export function shapeCentre(s: Pick<Shape, 'axis' | 'index' | 'vertices'>, off: Vec3, f: number): Record<Axis, number> {
+  const [pa, pb] = inPlaneAxes(s.axis);
+  const mid = (i: 0 | 1) => {
+    const v = s.vertices.map((p) => p[i]);
+    return v.length ? (Math.min(...v) + Math.max(...v)) / 2 : 0;
+  };
+  const out = { z: 0, y: 0, x: 0 } as Record<Axis, number>;
+  out[s.axis] = fromLevelCoord(s.index, off[AXIS_INDEX[s.axis]], f);
+  out[pa] = fromLevelCoord(mid(0), off[AXIS_INDEX[pa]], f);
+  out[pb] = fromLevelCoord(mid(1), off[AXIS_INDEX[pb]], f);
+  return out;
+}
+
+/** A global position -> its in-plane label-level voxel coordinates [a, b] on a plane normal to `axis`. */
+export function globalToPlane(g: ArrayLike<number>, axis: Axis, dimIdx: Record<Axis, number>, off: Vec3, f: number): V2 {
+  const [pa, pb] = inPlaneAxes(axis);
+  return [toLevelCoord(g[dimIdx[pa]] ?? 0, off[AXIS_INDEX[pa]], f), toLevelCoord(g[dimIdx[pb]] ?? 0, off[AXIS_INDEX[pb]], f)];
+}
+
+/** The vertex nearest to p (any 2-D units) and its distance; i = -1 when there are no vertices. */
+export function nearestVertex(pts: readonly (readonly [number, number])[], p: readonly [number, number]): { i: number; d: number } {
+  let i = -1;
+  let d = Infinity;
+  pts.forEach(([x, y], k) => {
+    const dk = Math.hypot(x - p[0], y - p[1]);
+    if (dk < d) {
+      d = dk;
+      i = k;
+    }
+  });
+  return { i, d };
+}
+
+/**
+ * The edge nearest to p: edge i runs from vertex i to vertex i + 1 (for a closed shape the last edge returns to vertex 0); `t`
+ * the position along it (0..1), `at` the nearest point on it, `d` the distance. i = -1 when there is no edge.
+ */
+export function nearestEdge(
+  pts: readonly (readonly [number, number])[],
+  closed: boolean,
+  p: readonly [number, number],
+): { i: number; t: number; d: number; at: V2 } {
+  let best = { i: -1, t: 0, d: Infinity, at: [0, 0] as V2 };
+  const n = pts.length;
+  const edges = closed && n > 2 ? n : n - 1;
+  for (let i = 0; i < edges; i++) {
+    const [x0, y0] = pts[i]!;
+    const [x1, y1] = pts[(i + 1) % n]!;
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const L2 = dx * dx + dy * dy;
+    const t = L2 > 0 ? Math.max(0, Math.min(1, ((p[0] - x0) * dx + (p[1] - y0) * dy) / L2)) : 0;
+    const at: V2 = [x0 + t * dx, y0 + t * dy];
+    const d = Math.hypot(p[0] - at[0], p[1] - at[1]);
+    if (d < best.d) best = { i, t, d, at };
+  }
+  return best;
+}
+
+/** Whether p is inside the closed polygon `pts` (even-odd rule). */
+export function pointInPolygon(pts: readonly (readonly [number, number])[], p: readonly [number, number]): boolean {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [xi, yi] = pts[i]!;
+    const [xj, yj] = pts[j]!;
+    if (yi > p[1] !== yj > p[1] && p[0] < ((xj - xi) * (p[1] - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/** Absolute area of a closed polygon (shoelace). */
+export function polygonArea(pts: readonly (readonly [number, number])[]): number {
+  let s = 0;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) s += (pts[j]![0] + pts[i]![0]) * (pts[j]![1] - pts[i]![1]);
+  return Math.abs(s) / 2;
+}
+
+/**
+ * Ramer-Douglas-Peucker on a closed outline: split at the first vertex and the vertex farthest from it, simplify both halves as
+ * open paths (simplifyOpen) and join them. The first vertex is kept; the result has at least 3 vertices when the input had.
+ * `tol` is in the units of the points: for shapes, the shape's own label-voxel grid on its plane, not micrometres, so on an
+ * anisotropic plane (x-z, y-z) the same tolerance spans different physical distances along the two axes.
+ */
+export function simplifyClosed(points: readonly (readonly [number, number])[], tol: number): V2[] {
+  const p = points.map(([a, b]) => [a, b] as V2);
+  if (!(tol > 0) || p.length < 4) return p;
+  const far = farthestFromFirst(p);
+  const first = simplifyOpen(p.slice(0, far + 1), tol);
+  const second = simplifyOpen([...p.slice(far), p[0]!], tol);
+  const out = [...first, ...second.slice(1, -1)];
+  if (out.length >= 3) return out;
+  // a nearly flat outline: keep the first vertex, the farthest one and the vertex farthest from the chord between them
+  const [a, b] = [p[0]!, p[far]!];
+  let k = -1;
+  let kd = -1;
+  p.forEach((v, i) => {
+    if (i === 0 || i === far) return;
+    const d = Math.abs((b[0] - a[0]) * (v[1] - a[1]) - (b[1] - a[1]) * (v[0] - a[0]));
+    if (d > kd) {
+      kd = d;
+      k = i;
+    }
+  });
+  return [0, far, k].sort((x, y) => x - y).map((i) => p[i]!);
+}
+const farthestFromFirst = (p: readonly V2[]): number => {
+  let far = 1;
+  let fd = -1;
+  p.forEach(([a, b], i) => {
+    const d = Math.hypot(a - p[0]![0], b - p[0]![1]);
+    if (d > fd) {
+      fd = d;
+      far = i;
+    }
+  });
+  return far;
+};
+
+/**
+ * One edit of a shape's geometry -> its new vertices and open / closed state, or the reason it is refused. The plane never
+ * changes. `fill` is what a shape becomes when it is closed (open lines never fill).
+ *   move:     vertex i to v            insert: a new vertex v before index i (so it becomes vertex i)
+ *   delete:   vertex i                 translate: every vertex by d = [da, db]
+ *   simplify: Douglas-Peucker, tolerance tol voxels       close / open: convert between a closed shape and an open line
+ */
+export type ShapeOp =
+  | { op: 'move'; i: number; v: V2 }
+  | { op: 'insert'; i: number; v: V2 }
+  | { op: 'delete'; i: number }
+  | { op: 'translate'; d: V2 }
+  | { op: 'simplify'; tol: number }
+  | { op: 'close'; fill: boolean }
+  | { op: 'open' };
+
+export function applyShapeOp(
+  s: Pick<Shape, 'kind' | 'closed' | 'fill' | 'vertices'>,
+  o: ShapeOp,
+): { kind: ShapeKind; closed: boolean; fill: boolean; vertices: V2[] } | { error: string } {
+  const vs = s.vertices.map(([a, b]) => [a, b] as V2);
+  const n = vs.length;
+  const finite = (v: readonly number[]) => v.length === 2 && v.every((x) => Number.isFinite(x));
+  const same = { kind: s.kind, closed: s.closed, fill: s.fill };
+  const idx = (i: number, max: number) => Number.isInteger(i) && i >= 0 && i < max;
+  switch (o.op) {
+    case 'move':
+      if (!idx(o.i, n) || !finite(o.v)) return { error: 'no such vertex' };
+      vs[o.i] = [o.v[0], o.v[1]];
+      return { ...same, vertices: vs };
+    case 'insert':
+      if (!idx(o.i, n + 1) || !finite(o.v)) return { error: 'no such edge' };
+      vs.splice(o.i, 0, [o.v[0], o.v[1]]);
+      return { ...same, vertices: vs };
+    case 'delete':
+      if (!idx(o.i, n)) return { error: 'no such vertex' };
+      if (n - 1 < minVertices(s.kind))
+        return { error: `a ${s.kind} needs at least ${minVertices(s.kind)} vertices: delete the shape instead` };
+      vs.splice(o.i, 1);
+      return { ...same, vertices: vs };
+    case 'translate':
+      if (!finite(o.d)) return { error: 'not a displacement' };
+      return { ...same, vertices: vs.map(([a, b]) => [a + o.d[0], b + o.d[1]] as V2) };
+    case 'simplify': {
+      if (!(o.tol > 0)) return { error: 'the tolerance must be positive' };
+      const out = s.closed ? simplifyClosed(vs, o.tol) : simplifyOpen(vs, o.tol);
+      return { ...same, vertices: out };
+    }
+    case 'close':
+      if (s.closed) return { error: 'the shape is already closed' };
+      if (n < 3) return { error: 'a closed shape needs at least 3 vertices' };
+      return { kind: 'polygon', closed: true, fill: o.fill, vertices: vs };
+    case 'open':
+      if (!s.closed) return { error: 'the shape is already open' };
+      return { kind: 'line', closed: false, fill: false, vertices: vs };
+  }
+}
+
 /** The painted volume: an ordered list of edits with undo / redo (snapshots of the list; edits are shared, never copied). */
 export class TraceStore {
   private history: Edit[][] = [[]];
@@ -308,6 +819,10 @@ export class TraceStore {
 
   get edits(): readonly Edit[] {
     return this.history[this.at]!;
+  }
+  /** the vector shapes, in drawing order */
+  get shapes(): Shape[] {
+    return this.edits.flatMap((e) => (e.shape ? [e.shape] : []));
   }
   newId(): number {
     return this.nextId++;
@@ -320,6 +835,25 @@ export class TraceStore {
   }
   add(...edits: Edit[]): void {
     if (edits.length) this.commit([...this.edits, ...edits]);
+  }
+  /** Replace edit `id` with `next`, in place (so the drawing order stays): one undo step. False if there is no such edit. */
+  replace(id: number, next: Edit): boolean {
+    const i = this.edits.findIndex((e) => e.id === id);
+    if (i < 0) return false;
+    const list = this.edits.slice();
+    list[i] = next;
+    this.commit(list);
+    return true;
+  }
+  /** Remove edit `id`: one undo step. False if there is no such edit. */
+  remove(id: number): boolean {
+    if (!this.edits.some((e) => e.id === id)) return false;
+    this.commit(this.edits.filter((e) => e.id !== id));
+    return true;
+  }
+  /** The edit holding the shape with id `sid`, if any. */
+  shapeEdit(sid: string): Edit | undefined {
+    return this.edits.find((e) => e.shape?.id === sid);
   }
   clear(task?: string): void {
     const keep = task === undefined ? [] : this.edits.filter((e) => e.task !== task);

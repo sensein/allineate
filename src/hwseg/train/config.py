@@ -13,6 +13,8 @@ import json
 import os
 from pathlib import Path
 
+from .augment import DEFAULT_DISPLAY
+
 ROOT = Path(__file__).resolve().parents[3]
 
 # Parameters of each model in hwseg.train.model.MODELS (kept in step with the constructors; a test checks). Setting
@@ -21,7 +23,8 @@ MODEL_DEFAULTS: dict = {
     "tiny3d": {"width": 16, "depth": 3, "spacing_input": True},
     "unet3d": {"width": 16, "depth": 5, "max_width": 256, "spacing_input": False, "heads": ["cls", "tissue", "nuclei"],
                "strides": [],                 # []: nnU-Net pooling plan from data.patch (hwseg.train.model.pool_plan)
-               "norm": "instance"},           # instance | batch (keeps the absolute input level; model.norm_layer)
+               "norm": "instance",            # instance | batch (keeps the absolute input level; model.norm_layer)
+               "kernel_z": 3},                # 3, or 1 for a 2-D U-Net run on every plane (issue #157)
 }
 
 DEFAULTS: dict = {
@@ -57,8 +60,15 @@ DEFAULTS: dict = {
         "intensity_units": "normalized",      # units of intensity augmentation parameters: normalized | log (log(I+1),
                                               # converted per acquisition by its robust scale; needs norm=acquisition)
         "target_cache": 128,                  # views whose targets each worker keeps; -1: all, computed before the workers fork
+        # use cases by data geometry (issue #155; hwseg.cases): views keep only the case's planes / voxels
+        "case": "",                           # "" (whole views) | vol3d | vol3d_gaps | stack2d_gaps | plane2d
+        "case_variants": [],                  # empty: all variants (e.g. [s4] of stack2d_gaps, [chunk] of vol3d_gaps)
+        "case_layout": "masked",              # masked: missing voxels are 0 (no data); compact: only the kept planes
+        "case_targets": "observed",           # observed: dense targets weigh kept voxels only; all: any voxel with data
+        "case_dir": str(ROOT / "bank-manifests" / "v1" / "cases"),   # <case>.csv.gz from python -m hwseg.cases build
     },
     "augment": [],                            # list of {name, p, ...params}; see hwseg.train.augment.AUGMENTATIONS
+    "augment_display": DEFAULT_DISPLAY,             # display-like set appended to augment (augment.DISPLAY_SETS; #181)
     "model": {"name": "tiny3d", **MODEL_DEFAULTS["tiny3d"]},
     "loss": {"class_weights": "none",        # none | balanced (inverse train prevalence)
              "head_weights": {},              # multipliers per loss term: cls, tissue, nuclei, dist (default 1)
@@ -82,6 +92,10 @@ DEFAULTS: dict = {
 }
 
 RESULT_INDEPENDENT = ("run", "tracking")
+# Top-level keys added after run identities existed: at this value they leave the hash out. ``augment_display: none``
+# is how runs were trained before #181, so a config that sets it keeps its old hash; the default ("default") enters
+# the hash, so every config trained with the display set has a new identity (recorded in train/README.md).
+TOP_COMPAT = {"augment_display": "none"}
 EVAL_SPLITS = ("heldout_subject", "heldout_slab")
 # Where files live (not what they hold: data identity enters provenance as file hashes, see loop.data_identity),
 # plus settings that do not change the result (data are index-deterministic, so num_workers does not matter).
@@ -97,7 +111,10 @@ COMPAT_DEFAULTS = {"data": {"dense": [], "norm": "view", "nuclei_stains": ["YO",
                    "loss": {"head_weights": {}, "dice": True, "source_weights": {}}}
 UNHASHED_KEYS["data"] = (*UNHASHED_KEYS["data"], "target_cache")
 COMPAT_DEFAULTS["data"]["intensity_units"] = "normalized"           # review of PR #47 (issue #12)
-COMPAT_DEFAULTS["model"] = {"norm": "instance"}
+COMPAT_DEFAULTS["model"] = {"norm": "instance", "kernel_z": 3}                 # kernel_z: issue #157
+COMPAT_DEFAULTS["data"].update(case="", case_variants=[], case_layout="masked", case_targets="observed")  # #155
+UNHASHED_KEYS["data"] = (*UNHASHED_KEYS["data"], "case_dir")
+CASES = ("vol3d", "vol3d_gaps", "stack2d_gaps", "plane2d")                  # hwseg.cases.CASES (a test checks)
 DENSE = ("tissue", "nuclei")
 FREE_DICTS = {"loss.head_weights", "loss.source_weights", "data.nuclei_rule"}
 LOSS_TERMS = ("cls", "tissue", "nuclei", "dist")
@@ -181,6 +198,9 @@ def validate(cfg: dict) -> None:
     bad = [s for s in d["eval_splits"] if s not in EVAL_SPLITS]
     if bad:
         raise ConfigError(f"data.eval_splits {bad}: evaluation uses only {list(EVAL_SPLITS)}")
+    from .augment import DISPLAY_SETS
+    if cfg["augment_display"] not in DISPLAY_SETS:
+        raise ConfigError(f"augment_display must be one of {sorted(DISPLAY_SETS)}, not {cfg['augment_display']!r}")
     for a in cfg["augment"]:
         if not isinstance(a, dict) or a.get("name") not in AUGMENTATIONS:
             raise ConfigError(f"augment entry {a!r}: name must be one of {sorted(AUGMENTATIONS)}")
@@ -211,6 +231,16 @@ def validate(cfg: dict) -> None:
         raise ConfigError("data.intensity_units must be normalized or log")
     if d["intensity_units"] == "log" and d["norm"] != "acquisition":
         raise ConfigError("data.intensity_units=log converts with the acquisition's robust scale: needs data.norm=acquisition")
+    if d["case"] and d["case"] not in CASES:
+        raise ConfigError(f"data.case must be empty or one of {list(CASES)}, not {d['case']!r}")
+    if d["case"] and d["kind"] != "bank":
+        raise ConfigError("data.case needs data.kind=bank (cases are recipes on snapshot-bank views)")
+    if d["case_layout"] not in ("masked", "compact"):
+        raise ConfigError("data.case_layout must be masked or compact")
+    if d["case_targets"] not in ("observed", "all"):
+        raise ConfigError("data.case_targets must be observed or all")
+    if d["case_layout"] == "compact" and d["case"] in ("vol3d_gaps",):
+        raise ConfigError("data.case_layout=compact needs uniform plane sets (vol3d, stack2d_gaps, plane2d)")
     if (d["dense"] or d["norm"] == "acquisition") and d["kind"] != "bank":
         raise ConfigError("data.dense and data.norm=acquisition need data.kind=bank")
     heads = set(m["heads"]) if m["name"] == "unet3d" else {"cls"}
@@ -249,6 +279,9 @@ def hashed_view(cfg: dict) -> dict:
     for sec, keys in UNHASHED_KEYS.items():
         for k in keys:
             out.get(sec, {}).pop(k, None)
+    for k, default in TOP_COMPAT.items():
+        if out.get(k) == default:
+            del out[k]
     for sec, kv in COMPAT_DEFAULTS.items():
         for k, default in kv.items():
             if sec in out and k in out[sec] and out[sec][k] == default:

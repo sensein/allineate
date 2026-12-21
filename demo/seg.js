@@ -24,10 +24,11 @@ export const percentileWindow = (v, p0 = 0.02, p1 = 0.997) => { const s = Float3
 // attention are computed over the field of view and nothing outside it); depth context (z slab) is still included.
 // hier1 programs (demo/hier.js): input = raw log(I+1) (no display window / exposure), z context limited to meta.zhalo_um.
 export { haloOf };   // defined in plan.js (pure run planning, shared with the acceptance gates)
-async function runAny(engine, prog, vol, dims, sp, zc, zhi) {
+// opts.between (hier programs on the GPU): called between the steps of the GPU work (HierGPU.run, issue #163); throwing stops the tile there.
+async function runAny(engine, prog, vol, dims, sp, zc, zhi, between = null) {
   const plane = dims[1] * dims[2], names = Object.keys(prog.out).filter((n) => !prog.hier || prog.out[n][0] === 0);
   if (prog.hier) {
-    if (engine) { const he = engine._hier ||= new HierGPU(engine.device); return he.run(prog, vol, dims, sp, { planes: [zc, zhi + 1], names }); }
+    if (engine) { const he = engine._hier ||= new HierGPU(engine.device); return he.run(prog, vol, dims, sp, { planes: [zc, zhi + 1], names, ...(between ? { between } : {}) }); }
     if (dims[0] * dims[1] * dims[2] > 400000) throw new Error('tile too large for CPU reference');
     const o = runHierCPU(prog, vol, dims, sp), out = {}; for (const k of names) out[k] = o[k].subarray(zc * plane, (zhi + 1) * plane); return out;
   }
@@ -45,7 +46,7 @@ export async function segRegion(zarr, engine, prog, level, zl, y0, y1, x0, x1, a
   if (adjustFn && !prog.hier) vol = adjustFn(vol);
   const dims = [ze - zs, ye - ys, xe - xs], zc = zl - zs, pl = dims[1] * dims[2];
   if (opts.onStage) opts.onStage('run');
-  const out = await runAny(engine, prog, vol, dims, sp, zc, zc);
+  const out = await runAny(engine, prog, vol, dims, sp, zc, zc, opts.between);
   return { out, raw: vol.subarray(zc * pl, (zc + 1) * pl), dims, ox: x0 - xs, oy: y0 - ys, w: x1 - x0, h: y1 - y0, level };
 }
 
@@ -103,10 +104,12 @@ export async function segVolume(zarr, engine, prog, level, z0, z1, y0, y1, x0, x
   const L = zarr.levels[level], sp = L.sp; let [hz, hy, hx] = haloOf(prog, sp);
   if (opts.halo === false) { hy = 0; hx = 0; }
   const zs = Math.max(0, z0 - hz), ze = Math.min(L.shape[0], z1 + hz), ys = Math.max(0, y0 - hy), ye = Math.min(L.shape[1], y1 + hy), xs = Math.max(0, x0 - hx), xe = Math.min(L.shape[2], x1 + hx);
+  if (opts.onStage) opts.onStage('fetch');
   let vol = await zarr.crop(level, zs, ze, ys, ye, xs, xe);
   if (adjustFn && !prog.hier) vol = adjustFn(vol);
   const dims = [ze - zs, ye - ys, xe - xs], plane = dims[1] * dims[2], zc = z0 - zs, zhi = z1 - 1 - zs;
-  const out = await runAny(engine, prog, vol, dims, sp, zc, zhi);
+  if (opts.onStage) opts.onStage('run');
+  const out = await runAny(engine, prog, vol, dims, sp, zc, zhi, opts.between);
   return { out, dims, ox: x0 - xs, oy: y0 - ys, w: x1 - x0, h: y1 - y0, nz: z1 - z0, plane };
 }
 
@@ -129,7 +132,7 @@ export function paletteFor(kind, out = null) {
 
 // Model-recommended default exposure for a field of view: runs the `exposure` program (global heads over the FOV slab)
 // and returns the display window [lo, hi] (log domain) and a gamma that maps the FOV mean to ~0.4 of the display range.
-export async function recommendExposure(zarr, engine, prog, level, zl, y0, y1, x0, x1) {
+export async function recommendExposure(zarr, engine, prog, level, zl, y0, y1, x0, x1, opts = {}) {
   // The exposure program has only global heads (statistics over every token), so its output depends on the multiset of voxel values, not on
   // layout. It therefore reads a mosaic of 96x96 patches spread uniformly over the whole field of view (not a centre crop): 4x4 patches = 147k tokens.
   const L = zarr.levels[level], sp = L.sp, P = 96, G = 4, H = y1 - y0, W = x1 - x0;
@@ -144,6 +147,7 @@ export async function recommendExposure(zarr, engine, prog, level, zl, y0, y1, x
   for (const { v, i, j } of parts) for (let y = 0; y < py; y++) vol.set(v.subarray(y * px, (y + 1) * px), (i * py + y) * MW + j * px);
   const dims = [1, MH, MW];
   let o;
+  if (opts.onStage) opts.onStage('run');
   if (engine) o = await engine.run(prog, vol, dims, sp, 0);
   else { const r = runCPU(prog, vol, dims, sp); o = {}; for (const k in r) o[k] = r[k]; }
   const lo = o.lo[0], hi = Math.max(o.hi[0], o.lo[0] + 0.5), mean = o.mean[0], um = clamp((mean - lo) / (hi - lo), 0.05, 0.95);

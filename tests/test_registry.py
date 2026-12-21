@@ -13,6 +13,13 @@ from hwseg.registry import MODELS_DIR, ROOT, check_registry, load_registry, menu
 SCHEMA = json.loads((MODELS_DIR / "registry.schema.json").read_text())
 
 
+def _stable_without_report(r):
+    """No model is stable today, so promote one to stable and drop its gate report."""
+    m = next(x for x in r["models"] if x["id"] == "hier_regions")
+    m["status"] = "stable"
+    m.pop("gate_report")
+
+
 @pytest.fixture(scope="module")
 def reg():
     return load_registry(check_files=True)   # schema + rules + local weight files exist and match their sha256
@@ -28,8 +35,13 @@ def test_registry_is_valid_and_hashes_match(reg):
     (lambda r: r["models"][0].update(extra=1), "unexpected property extra"),
     (lambda r: r["models"][0]["input"].update(spacing_um=[5.0, 1.0]), "spacing range reversed"),
     (lambda r: r["models"].append(copy.deepcopy(r["models"][0])), "duplicate id"),
-    (lambda r: next(m for m in r["models"] if m["status"] == "stable").pop("gate_report"), "stable models need"),
+    (lambda r: _stable_without_report(r), "stable models need"),
     (lambda r: r["models"][0].update(components=["nope"]), "unknown component"),
+    # exported networks (issue #15): files by url (pinned on Hugging Face) or by name (the configured weights location), the onnx block
+    (lambda r: next(m for m in r["models"] if m["backend"] == "onnx")["files"][0].update(name="m.onnx"), "exactly one of path / url / name"),
+    (lambda r: next(m for m in r["models"] if m["backend"] == "onnx").pop("onnx"), "onnx block goes with backend onnx"),
+    (lambda r: r["models"][0].update(onnx=next(m for m in r["models"] if m["backend"] == "onnx")["onnx"]), "onnx block goes with backend onnx"),
+    (lambda r: next(m for m in r["models"] if m["backend"] == "onnx")["onnx"]["tile"].pop("halo"), "missing halo"),
 ])
 def test_validator_rejects(reg, mutate, msg):
     r = copy.deepcopy(reg)
@@ -53,9 +65,11 @@ def test_validate_subset_basics():
 def test_menu_selection(reg):
     stable = menu_entries(reg)
     both = menu_entries(reg, experimental=True)
-    assert stable and all(e["status"] == "stable" for e in stable)
+    assert all(e["status"] == "stable" for e in stable)
     assert all(e["status"] != "retired" for e in both)
     assert [e["key"] for e in both if e["status"] == "stable"] == [e["key"] for e in stable]
+    assert stable == []                                                     # no model is stable yet: the default menu is empty
+    assert {"hier_regions", "hier_vessels", "hier_cells"} <= {e["key"] for e in both}
 
 
 def test_pilot_menu_keys_are_in_registry(reg):
