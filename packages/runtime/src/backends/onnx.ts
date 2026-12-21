@@ -24,6 +24,8 @@ import {
   paddedShape,
   pickFile,
   statsLevel,
+  VIEW_MIN_SCALE,
+  viewStatsOrNull,
   type NormStats,
   type OnnxFile,
   type OnnxSpec,
@@ -33,7 +35,17 @@ import type { Tile } from '../tiler.js';
 /** What the backend reads: a pyramid with a crop of log(I+1) (the zarr strips, stitched slabs and synthetic volumes all are). */
 export interface CropVolume {
   levels: readonly { sp: readonly number[]; shape: readonly number[] }[];
-  crop(l: number, z0: number, z1: number, y0: number, y1: number, x0: number, x1: number): Promise<Float32Array>;
+  crop(
+    l: number,
+    z0: number,
+    z1: number,
+    y0: number,
+    y1: number,
+    x0: number,
+    x1: number,
+    valid?: Uint8Array,
+    signal?: AbortSignal,
+  ): Promise<Float32Array>;
 }
 
 /** The parts of onnxruntime-web the backend uses. */
@@ -322,11 +334,16 @@ export class OnnxBackend implements Backend {
     throw new Error(`${job.model}: no ONNX Runtime session (${failed.join('; ')})`);
   }
 
-  /** the input normalization of a job: the run parameters' `norm`, or the source's acquisition reference (computed once) */
+  /**
+   * the input normalization of a job: the run parameters' `norm`, or the source's acquisition reference (computed once). 'view'
+   * has none per job: each tile is normalized by its own input's percentiles (runTile), so a tile's output depends only on
+   * what it reads and lattice tiles can be reused across views (viewIndependent).
+   */
   private norm(job: JobDescription, vol: CropVolume, spec: OnnxSpec): Promise<NormStats | null> {
     if (spec.norm === 'none') return Promise.resolve(null);
     const given = job.params.norm as NormStats | undefined;
     if (given && Number.isFinite(given.center) && given.scale > 0) return Promise.resolve(given);
+    if (spec.norm === 'view') return Promise.resolve(null);
     const key = JSON.stringify(job.src ?? null);
     let p = this.norms.get(key);
     if (!p) {
@@ -351,6 +368,7 @@ export class OnnxBackend implements Backend {
     const s = await this.session(job, precision, ctx);
     throwIfCancelled(ctx.signal);
     const norm = await this.norm(job, vol, spec);
+    const perTile = spec.norm === 'view' && !norm;
     const t = tilingFor(job, { backend: 'onnx', levels: vol.levels, onnx: spec, viewIndependent: true, fresh: !!job.fresh });
     const sp = [...vol.levels[job.level]!.sp];
     return {
@@ -361,7 +379,7 @@ export class OnnxBackend implements Backend {
       bounds: t.bounds,
       caps: CAPS(s.ep),
       decode: { ...spec.decode, sp },
-      params: { norm, precision },
+      params: { norm, precision, ...(perTile ? { viewPerTile: true } : {}) },
       info: {
         ep: s.ep,
         epReason: this.reason,
@@ -371,7 +389,7 @@ export class OnnxBackend implements Backend {
         ...(s.precision !== precision ? { requested: precision, precisionNote: s.note } : {}),
         weights: { url: s.url, sha256: s.sha256 },
         load_ms: s.ms,
-        norm,
+        norm: perTile ? 'view: p01 / p99 of each tile' : norm,
         ...(t.replaced ? { replaced: t.replaced } : {}),
       },
     };
@@ -387,10 +405,14 @@ export class OnnxBackend implements Backend {
     const { zA2, zB2 } = job.z;
     const dims = [zB2 - zA2, Y1 - Y0, X1 - X0] as const;
     const t0 = now();
-    const raw = await vol.crop(job.level, zA2, zB2, Y0, Y1, X0, X1);
+    const raw = await vol.crop(job.level, zA2, zB2, Y0, Y1, X0, X1, undefined, ctx.signal);
     throwIfCancelled(ctx.signal);
     const pd = paddedShape(dims, spec.multiple);
-    const x = padEdge(normalizeInput(raw, (prep.params?.norm as NormStats | null | undefined) ?? null), dims, pd);
+    // 'view': the tile's own percentiles; a tile without data is all zeros (no detections), as if (0 - 0) / 0.5
+    const n = prep.params?.viewPerTile
+      ? (viewStatsOrNull(raw, job.level) ?? { center: 0, scale: VIEW_MIN_SCALE })
+      : ((prep.params?.norm as NormStats | null | undefined) ?? null);
+    const x = padEdge(normalizeInput(raw, n), dims, pd);
     // a cancelled tile stops here, before its work reaches the device
     throwIfCancelled(ctx.signal);
     const t1 = now();

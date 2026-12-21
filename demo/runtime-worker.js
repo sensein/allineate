@@ -144,7 +144,9 @@ function checkSpec(v, what = "onnx") {
   if (s.px_per_voxel !== void 0 && !(isNum(s.px_per_voxel) && s.px_per_voxel >= 1)) {
     throw new RangeError(`${what}: onnx.px_per_voxel must be a number >= 1`);
   }
-  if (s.norm !== "acquisition" && s.norm !== "none") throw new RangeError(`${what}: onnx.norm must be 'acquisition' or 'none'`);
+  if (s.norm !== "acquisition" && s.norm !== "view" && s.norm !== "none") {
+    throw new RangeError(`${what}: onnx.norm must be 'acquisition', 'view' or 'none'`);
+  }
   const d = s.decode;
   const n = s.outputs.length;
   const channel = (k, c) => {
@@ -319,6 +321,17 @@ function acquisitionStats(v, dims, sp, level) {
     threshold: round4(t),
     ...level === void 0 ? {} : { level }
   };
+}
+var VIEW_MIN_SCALE = 0.5;
+function viewStatsOrNull(v, level) {
+  let m = 0;
+  for (let i = 0; i < v.length; i++) if (v[i] > 0) m++;
+  if (m < 16) return null;
+  const vals = new Float32Array(m);
+  for (let i = 0, k = 0; i < v.length; i++) if (v[i] > 0) vals[k++] = v[i];
+  vals.sort();
+  const [p01, p99] = percentilesSorted(vals, [1, 99]);
+  return { center: round4(p01), scale: round4(Math.max(p99 - p01, VIEW_MIN_SCALE)), ...level === void 0 ? {} : { level } };
 }
 function statsLevel(levels, maxVoxels = 16e6) {
   const top = levels.length - 1;
@@ -690,11 +703,16 @@ var OnnxBackend = class {
     }
     throw new Error(`${job.model}: no ONNX Runtime session (${failed.join("; ")})`);
   }
-  /** the input normalization of a job: the run parameters' `norm`, or the source's acquisition reference (computed once) */
+  /**
+   * the input normalization of a job: the run parameters' `norm`, or the source's acquisition reference (computed once). 'view'
+   * has none per job: each tile is normalized by its own input's percentiles (runTile), so a tile's output depends only on
+   * what it reads and lattice tiles can be reused across views (viewIndependent).
+   */
   norm(job, vol, spec) {
     if (spec.norm === "none") return Promise.resolve(null);
     const given = job.params.norm;
     if (given && Number.isFinite(given.center) && given.scale > 0) return Promise.resolve(given);
+    if (spec.norm === "view") return Promise.resolve(null);
     const key = JSON.stringify(job.src ?? null);
     let p = this.norms.get(key);
     if (!p) {
@@ -718,6 +736,7 @@ var OnnxBackend = class {
     const s = await this.session(job, precision, ctx);
     throwIfCancelled(ctx.signal);
     const norm = await this.norm(job, vol, spec);
+    const perTile = spec.norm === "view" && !norm;
     const t = tilingFor(job, { backend: "onnx", levels: vol.levels, onnx: spec, viewIndependent: true, fresh: !!job.fresh });
     const sp = [...vol.levels[job.level].sp];
     return {
@@ -728,7 +747,7 @@ var OnnxBackend = class {
       bounds: t.bounds,
       caps: CAPS(s.ep),
       decode: { ...spec.decode, sp },
-      params: { norm, precision },
+      params: { norm, precision, ...perTile ? { viewPerTile: true } : {} },
       info: {
         ep: s.ep,
         epReason: this.reason,
@@ -738,7 +757,7 @@ var OnnxBackend = class {
         ...s.precision !== precision ? { requested: precision, precisionNote: s.note } : {},
         weights: { url: s.url, sha256: s.sha256 },
         load_ms: s.ms,
-        norm,
+        norm: perTile ? "view: p01 / p99 of each tile" : norm,
         ...t.replaced ? { replaced: t.replaced } : {}
       }
     };
@@ -753,10 +772,11 @@ var OnnxBackend = class {
     const { zA2, zB2 } = job.z;
     const dims = [zB2 - zA2, Y1 - Y0, X1 - X0];
     const t0 = now();
-    const raw = await vol.crop(job.level, zA2, zB2, Y0, Y1, X0, X1);
+    const raw = await vol.crop(job.level, zA2, zB2, Y0, Y1, X0, X1, void 0, ctx.signal);
     throwIfCancelled(ctx.signal);
     const pd = paddedShape(dims, spec.multiple);
-    const x = padEdge(normalizeInput(raw, prep.params?.norm ?? null), dims, pd);
+    const n = prep.params?.viewPerTile ? viewStatsOrNull(raw, job.level) ?? { center: 0, scale: VIEW_MIN_SCALE } : prep.params?.norm ?? null;
+    const x = padEdge(normalizeInput(raw, n), dims, pd);
     throwIfCancelled(ctx.signal);
     const t1 = now();
     const feeds = () => ({ [spec.input ?? "x"]: new ort.Tensor("float32", x, [1, 1, ...pd]) });
@@ -1353,7 +1373,7 @@ var LocalBackends = class {
         const Z = zB2 - zA2;
         const H = Y1 - Y0;
         const W = X1 - X0;
-        const data = await vol.crop(job.level, zA2, zB2, Y0, Y1, X0, X1);
+        const data = await vol.crop(job.level, zA2, zB2, Y0, Y1, X0, X1, void 0, ctx.signal);
         throwIfCancelled(ctx.signal);
         const say = ctx.say ?? (() => {
         });

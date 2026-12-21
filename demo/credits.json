@@ -216,7 +216,7 @@
    "pinned_in": "demo/vendor/runtime.js",
    "licence_file": "vendor/LICENSE-onnxruntime-web-1.31.1",
    "citation": "ONNX Runtime developers. ONNX Runtime. https://onnxruntime.ai (as its CITATION.cff asks)",
-   "used_for": "Runs the exported 3-D U-Net (unet3d_tissue, unet3d_nuclei; WebGPU or WebAssembly): served from vendor/onnxruntime-web/1.31.1/, pinned by size and SHA-256"
+   "used_for": "Runs the exported 3-D U-Net and the synthetic-data detectors (unet3d_tissue, unet3d_nuclei, synth_det3d, synth_det2d; WebGPU or WebAssembly): served from vendor/onnxruntime-web/1.31.1/, pinned by size and SHA-256"
   },
   {
    "id": "fzstd",
@@ -608,6 +608,29 @@
    "used_for": "Draft tissue and nuclei masks that agree with rule-made labels (not with human truth), to correct in Annotate mode"
   },
   {
+   "name": "Synthetic-data nuclei detectors (trained here; experimental)",
+   "ids": [
+    "synth_det3d",
+    "synth_det2d"
+   ],
+   "origin": "trained in this repository (issue #157, run synth-detect-v2) on synthetic volumes only (AnyStar-style generator with priors measured on DANDI:000108); weights CC-BY-4.0 on Hugging Face (sensein/allineate), fetched at run time and checked by size and SHA-256",
+   "runs_with": "ONNX Runtime Web 1.31.1",
+   "cites": [
+    "dey2024",
+    "schmidt2018",
+    "weigert2020",
+    "ronneberger2015",
+    "cicek2016",
+    "achard2025"
+   ],
+   "cards": [
+    "https://github.com/sensein/allineate/blob/main/docs/models/cards/synth_detect.md",
+    "https://github.com/sensein/allineate/blob/main/docs/models/cards/synth_det3d.md",
+    "https://github.com/sensein/allineate/blob/main/docs/models/cards/synth_det2d.md"
+   ],
+   "used_for": "Experimental nuclei detections (3-D, and per plane for single planes or sparse stacks); detections, not masks"
+  },
+  {
    "name": "Builder programs of the pilot (retired)",
    "ids": [
     "layers",
@@ -828,6 +851,27 @@
    "doi": null,
    "url": "https://arxiv.org/abs/2105.15203",
    "used_for": "SegFormer, the design the hand-programmed hierarchical transformers follow (docs/hierarchical/SPEC.md)"
+  },
+  {
+   "id": "dey2024",
+   "citation": "Dey N, Abulnaga SM, Billot B, Turk EA, Grant PE, Dalca AV, Golland P (2024). AnyStar: Domain randomized universal star-convex 3D instance segmentation. IEEE/CVF Winter Conference on Applications of Computer Vision (WACV 2024).",
+   "doi": "10.1109/WACV57701.2024.00742",
+   "url": "https://doi.org/10.1109/WACV57701.2024.00742",
+   "used_for": "AnyStar, whose domain-randomized star-convex generator the synthetic-data nuclei detectors (synth_det3d, synth_det2d) follow"
+  },
+  {
+   "id": "weigert2020",
+   "citation": "Weigert M, Schmidt U, Haase R, Sugawara K, Myers G (2020). Star-convex Polyhedra for 3D Object Detection and Segmentation in Microscopy. IEEE Winter Conference on Applications of Computer Vision (WACV 2020).",
+   "doi": "10.1109/WACV45572.2020.9093435",
+   "url": "https://doi.org/10.1109/WACV45572.2020.9093435",
+   "used_for": "StarDist 3-D, whose instance matching convention the synthetic-data detectors' evaluation follows"
+  },
+  {
+   "id": "achard2025",
+   "citation": "Achard C, Kousi T, Frey M, Vidal M, Paychere Y, Hofmann C, et al. (2025). CellSeg3D, Self-supervised 3D cell segmentation for fluorescence microscopy. eLife 13, RP99848.",
+   "doi": "10.7554/eLife.99848",
+   "url": "https://doi.org/10.7554/eLife.99848",
+   "used_for": "The CellSeg3D mesoSPIM labeled set (CC-BY-4.0), the public accuracy check of the synthetic-data detectors"
   }
  ],
  "ontologies": [],
