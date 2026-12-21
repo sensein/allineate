@@ -75,26 +75,42 @@ const runsOf = (j) => Object.fromEntries((j.layers || []).filter((l) => l.type =
   const u = String((l.source && l.source.url) || l.source), m = u.match(SEG_URL);
   return [l.name, m ? decodeId(m[1]) : u];
 }));
-/** the chunk at the center of the first segmentation layer of `kind`, fetched through the service worker as Neuroglancer does */
-const probeSeg = (f, kind) => f.evaluate(async ([k, re]) => {
-  const dec = (id) => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(id.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))));
-  for (const l of window.__hwNg.viewState().layers || []) {
-    if (l.type !== 'segmentation') continue;
-    const u = String(l.source.url || l.source).replace(/^precomputed:\/\//, ''), m = u.match(new RegExp(re)); if (!m) continue;
-    let P; try { P = dec(m[1]); } catch { continue; }
-    if (P.kind !== k) continue;
-    const ir = await fetch(u + '/info'); if (!ir.ok) return { layer: l.name, stage: 'info', status: ir.status, text: (await ir.text()).slice(0, 200) };
-    const sc = (await ir.json()).scales[0];
-    const a = [0, 1, 2].map((i) => { const cs = sc.chunk_sizes[0][i], lo = sc.voxel_offset[i] + Math.floor(Math.floor(sc.size[i] / 2) / cs) * cs;
-      return [lo, Math.min(lo + cs, sc.voxel_offset[i] + sc.size[i])]; });
-    const r = await fetch(`${u}/0/${a[0][0]}-${a[0][1]}_${a[1][0]}-${a[1][1]}_${a[2][0]}-${a[2][1]}`);
-    if (!r.ok) return { layer: l.name, status: r.status, text: (await r.text()).slice(0, 200) };
-    const b = new Uint32Array(await r.arrayBuffer()), hist = {}; let labeled = 0;
-    for (const q of b) if (q) { labeled++; if (k !== 'py') hist[q] = (hist[q] || 0) + 1; }
-    return { layer: l.name, status: r.status, voxels: b.length, labeled, ...(k !== 'py' ? { hist } : {}) };
-  }
-  return { error: `no ${k} segmentation layer` };
-}, [kind, SEG_URL.source]);
+/**
+ * The chunk at the center of the first segmentation layer of `kind`, fetched through the service worker as Neuroglancer does.
+ * The page runs the probe on its own and the test waits for its answer: a volume being regenerated can keep the request open
+ * for minutes, longer than one Playwright call may take (90 s, demo/test/guard.mjs), so no single call waits for the fetch.
+ */
+let probeN = 0;
+async function probeSeg(f, kind) {
+  const key = 'probe' + ++probeN;
+  await f.evaluate(([k, re, key_]) => {
+    const out = (window.__probeOut = window.__probeOut || {});
+    (async () => {
+      const dec = (id) => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(id.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))));
+      for (const l of window.__hwNg.viewState().layers || []) {
+        if (l.type !== 'segmentation') continue;
+        const u = String(l.source.url || l.source).replace(/^precomputed:\/\//, ''), m = u.match(new RegExp(re)); if (!m) continue;
+        let P; try { P = dec(m[1]); } catch { continue; }
+        if (P.kind !== k) continue;
+        const ir = await fetch(u + '/info'); if (!ir.ok) return { layer: l.name, stage: 'info', status: ir.status, text: (await ir.text()).slice(0, 200) };
+        const sc = (await ir.json()).scales[0];
+        const a = [0, 1, 2].map((i) => { const cs = sc.chunk_sizes[0][i], lo = sc.voxel_offset[i] + Math.floor(Math.floor(sc.size[i] / 2) / cs) * cs;
+          return [lo, Math.min(lo + cs, sc.voxel_offset[i] + sc.size[i])]; });
+        const r = await fetch(`${u}/0/${a[0][0]}-${a[0][1]}_${a[1][0]}-${a[1][1]}_${a[2][0]}-${a[2][1]}`);
+        if (!r.ok) return { layer: l.name, status: r.status, text: (await r.text()).slice(0, 200) };
+        const b = new Uint32Array(await r.arrayBuffer()), hist = {}; let labeled = 0;
+        for (const q of b) if (q) { labeled++; if (k !== 'py') hist[q] = (hist[q] || 0) + 1; }
+        return { layer: l.name, status: r.status, voxels: b.length, labeled, ...(k !== 'py' ? { hist } : {}) };
+      }
+      return { error: `no ${k} segmentation layer` };
+    })().then((v) => { out[key_] = v; }, (e) => { out[key_] = { thrown: String((e && e.message) || e) }; });
+  }, [kind, SEG_URL.source, key]);
+  // a fetch Chrome gives up on fails after 5 minutes ("Failed to fetch", stored as thrown): the wait outlasts it
+  await f.waitForFunction((key_) => !!(window.__probeOut && window.__probeOut[key_]), key, { timeout: 330000, polling: 1000 });
+  const r = await f.evaluate((key_) => { const v = window.__probeOut[key_]; delete window.__probeOut[key_]; return v; }, key);
+  if (r && r.thrown) throw new Error(r.thrown);
+  return r;
+}
 /** a box of the painted layer as Neuroglancer fetches it; box in label-level voxels z0,y0,x0,z1,y1,x1 */
 const fetchBox = (f, b, task = 'regions') => f.evaluate(async ([b, t]) => {
   const lay = (window.viewer.state.toJSON().layers || []).find((l) => l.name === 'trace: ' + t); if (!lay) return null;
