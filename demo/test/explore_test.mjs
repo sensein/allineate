@@ -1,0 +1,201 @@
+// Explore mode (issue #150), where the page opens: a browser for DANDI 000108. The list shows every sample with its stains and
+// key metadata (listed live from the DANDI API, kept for the session; the snapshot demo/catalog.json when the API fails), each card's sidecar is fetched once and kept for the session, a thumbnail is
+// rendered from the coarsest level, the filters (subject, stain, region, text) narrow the list, and "Open" loads the sample
+// in the viewer with its channels (the other stains of its acquisition) and switches to the viewing layout. The old full
+// panel is in Workbench ("Show all controls").
+// Hermetic: nothing leaves the machine. The DANDI API listing is stubbed from the page's own tables (every strip 1 byte, so a
+// card's size counts its strips, plus one slab the page cannot open), then made to fail for a second tab. The sidecars (DANDI blobs on S3) are stubbed, and every zarr is a small synthetic
+// OME-Zarr served by Playwright routing (two levels, one memcpy-Blosc chunk each, strips stacked along y with an overlap),
+// so the thumbnails and the opened slab need no DANDI. The service worker's requests (it stitches the slab Neuroglancer
+// shows) go through the same routes (Playwright's service-worker network events, Chromium); any other off-site request
+// fails the test.
+// Env: SITE=<assembled tree> (served locally); SHOT_DIR; PORT
+import { chromium } from 'playwright';
+import http from 'http'; import fs from 'fs'; import path from 'path';
+import { watchCsp } from './csp_watch.mjs';
+import { stubDandiApi } from './dandi_api_stub.mjs';   // also routes the service worker's fetches
+const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8441), t0 = Date.now();
+const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
+const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?')[0].split('#')[0]); if (f.endsWith('/')) f += 'index.html';
+  if (!fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end(); }
+  r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f)); }).listen(PORT);
+
+// what the list must show, from the same catalog the page reads
+const cat = JSON.parse(fs.readFileSync(path.join(ROOT, 'catalog.json'), 'utf8'));
+const samples = new Map();
+for (const s of cat.slabs) { const k = `${s.sub}/${s.sample}`; if (!samples.has(k)) samples.set(k, { sub: s.sub, sample: s.sample, stains: [], region: null }); const x = samples.get(k); x.stains.push(s.stain); x.region ??= s.region; }
+const expect = (f) => [...samples.values()].filter(f).length;
+const SIDECAR = { PixelSize: [2.564, 3.625, 2.564], PixelSizeUnits: 'um', FieldOfView: [108639.244, 7424.0, 5251.072], BodyPart: 'BRAIN', BodyPartDetails: 'Entire brain',
+  SampleFixation: 'PFA (stubbed sidecar)', SampleEmbedding: 'hydrogel', StationName: 'oSPIM1', Magnification: 2, NumericalAperture: 0.1, SliceThickness: 1000, Pathology: '<b>none</b>' };
+
+const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU', '--disable-vulkan-surface', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader'] });
+const csp = watchCsp(browser);
+const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+// any request off this machine that no stub below answers: recorded (a failure) and refused
+const offsite = [];
+await ctx.route((u) => u.hostname !== 'localhost' && u.hostname !== '127.0.0.1', (route) => { offsite.push(route.request().url().slice(0, 120)); return route.abort('blockedbyclient'); });
+// the synthetic zarrs: strip k of a slab sits at y = (k - 1) * 0.9 * its height
+const assetRows = JSON.parse(fs.readFileSync(path.join(ROOT, 'assets.json'), 'utf8'));
+const stripOf = new Map(assetRows.map((a) => [a.zarr, a.chunk]));
+const SP = [2.564, 3.625, 2.564], L0 = [32, 64, 128];   // z, y, x
+const zarrHits = { meta: 0, chunks: 0 };
+const CORS = { 'access-control-allow-origin': '*' };
+const blosc = (u16) => { const raw = Buffer.from(u16.buffer, u16.byteOffset, u16.byteLength), h = Buffer.alloc(16);
+  h[0] = 2; h[1] = 1; h[2] = 0x02; h[3] = 2; h.writeUInt32LE(raw.length, 4); h.writeUInt32LE(raw.length, 8); h.writeUInt32LE(raw.length + 16, 12); return Buffer.concat([h, raw]); };   // memcpyed
+const chunkFor = (lvl, k) => { const f = 2 ** lvl, [nz, ny, nx] = L0.map((n) => n / f), out = new Uint16Array(nz * ny * nx);
+  for (let z = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) {
+    const X = x * f, Y = y * f + (k - 1) * 0.9 * L0[1];
+    out[(z * ny + y) * nx + x] = 200 + 3000 * (0.5 + 0.5 * Math.sin(X / 9) * Math.cos(Y / 7));
+  }
+  return blosc(out); };
+await ctx.route('https://dandiarchive.s3.amazonaws.com/zarr/**', (route) => {
+  const m = /\/zarr\/([0-9a-f-]{36})\/(.*)$/.exec(new URL(route.request().url()).pathname), k = m && stripOf.get(m[1]);
+  const json = (o) => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(o) });
+  if (!m || !k) return route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' }, body: '' });
+  const rest = m[2], ty = (k - 1) * 0.9 * L0[1] * SP[1];
+  if (rest === '.zattrs') { zarrHits.meta++; return json({ multiscales: [{ version: '0.4', axes: [{ name: 't', type: 'time', unit: 'second' }, { name: 'c', type: 'channel' }, ...['z', 'y', 'x'].map((n) => ({ name: n, type: 'space', unit: 'micrometer' }))],
+    datasets: [0, 1].map((l) => ({ path: String(l), coordinateTransformations: [{ type: 'scale', scale: [1, 1, ...SP.map((v) => v * 2 ** l)] }, { type: 'translation', translation: [0, 0, 0, ty, 0] }] })) }] }); }
+  if (rest === '.zgroup') return json({ zarr_format: 2 });
+  const za = /^([01])\/\.zarray$/.exec(rest);
+  if (za) { const sh = [1, 1, ...L0.map((n) => n / 2 ** +za[1])]; return json({ zarr_format: 2, shape: sh, chunks: sh, dtype: '<u2', compressor: { id: 'blosc', cname: 'zstd', clevel: 5, shuffle: 0, blocksize: 0 }, fill_value: 0, order: 'C', filters: null, dimension_separator: '/' }); }
+  const ch = /^([01])\/0\/0\/0\/0\/0$/.exec(rest);
+  if (ch) { zarrHits.chunks++; return route.fulfill({ status: 200, contentType: 'application/octet-stream', headers: { 'access-control-allow-origin': '*' }, body: chunkFor(+ch[1], k) }); }
+  return route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' }, body: '' });   // e.g. a zarr v3 probe (zarr.json)
+});
+// the DANDI API listing (paged as the API pages it)
+const slabSidecar = new Map(cat.slabs.map((s) => [`${s.sub}/${s.sample}/${s.stain}`, s.sidecar]));
+const bids = (a) => `sub-${a.sub}/ses-${a.session}/micr/sub-${a.sub}_ses-${a.session}_sample-${a.sample}_stain-${a.stain}_run-1_chunk-${a.chunk}_SPIM`;
+const notOpenable = { zarr: '00000000-0000-4000-8000-000000000999', sub: 'MITU01', session: '20990101h00m00s00', sample: '999', stain: 'YO', chunk: 1 };
+const LIST = {
+  '*.ome.zarr': [...assetRows, notOpenable].map((a) => ({ asset_id: a.zarr, path: bids(a) + '.ome.zarr', zarr: a.zarr, blob: null, size: 1 })),
+  '*_SPIM.json': assetRows.filter((a) => slabSidecar.get(`${a.sub}/${a.sample}/${a.stain}`)).map((a) => ({ path: bids(a) + '.json', zarr: null, blob: slabSidecar.get(`${a.sub}/${a.sample}/${a.stain}`), size: 300 })),
+};
+const api = { hits: 0, fail: false, leaks: [] };
+const dandiApi = await stubDandiApi(ctx, (route) => {
+  const req = route.request(), u = new URL(req.url()), hd = req.headers(); api.hits++;
+  if (hd.cookie || hd.referer || hd.authorization) api.leaks.push(Object.keys(hd).join(','));
+  if (api.fail) return route.fulfill({ status: 503, headers: CORS, body: 'unavailable (stub)' });
+  const all = LIST[u.searchParams.get('glob')] || [], n = +u.searchParams.get('page_size') || 100, p = +u.searchParams.get('page') || 1;
+  let next = null; if (p * n < all.length) { const v = new URL(u); v.searchParams.set('page', String(p + 1)); next = v.href; }
+  return route.fulfill({ status: 200, contentType: 'application/json', headers: CORS, body: JSON.stringify({ count: all.length, next, previous: null, results: all.slice((p - 1) * n, p * n) }) });
+});
+const blobHits = new Map();
+await ctx.route('https://dandiarchive.s3.amazonaws.com/blobs/**', (route) => {
+  const u = route.request().url(); blobHits.set(u, (blobHits.get(u) || 0) + 1);
+  return route.fulfill({ status: 200, contentType: 'application/octet-stream', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(SIDECAR) });
+});
+const page = await ctx.newPage();
+const problems = [], checks = [];
+const chunk = /dandiarchive\.s3\.amazonaws\.com\/zarr\/[^?]*\/(zarr\.json|\.zarray|\.zattrs|\.zgroup|\d+\/\d+\/\d+)$/;   // a probe for another zarr version, or a chunk never written: normal
+page.on('pageerror', (e) => problems.push(`pageerror: ${e.message.slice(0, 200)}`));
+page.on('response', (r) => { if (r.status() >= 400 && !/favicon|\.map$/.test(r.url()) && !(chunk.test(r.url()) && [403, 404].includes(r.status()))) problems.push(`http ${r.status()}: ${r.url().slice(0, 120)}`); });
+const check = (name, ok, detail = '') => { checks.push({ name, ok: !!ok }); console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
+const shot = (name) => page.screenshot({ path: path.join(OUT, `explore-${name}.png`) }).catch(() => {});
+const done = async () => {
+  check('hermetic: no request left the machine; the zarrs and the API listing were the stubs', !offsite.length && zarrHits.meta > 0 && zarrHits.chunks > 0 && api.hits > 0, `${offsite.slice(0, 3).join(' ; ')} | ${JSON.stringify(zarrHits)} | api ${api.hits}`);
+  check('the API was asked with no credentials and no referrer; nothing went past the stub', !api.leaks.length && dandiApi.seen <= dandiApi.stubbed, `${api.leaks.slice(0, 2).join(' ; ')} | ${dandiApi.stubbed} stubbed, ${dandiApi.seen} made`);
+  check('no page errors or failed requests', !problems.length, problems.slice(0, 5).join(' ; '));
+  check('no Content Security Policy violations', csp.ok(), csp.summary());
+  await browser.close(); srv.close();
+  const bad = checks.filter((c) => !c.ok).length; console.log(`explore: ${checks.length - bad}/${checks.length} passed in ${((Date.now() - t0) / 1000).toFixed(0)} s`);
+  process.exit(bad ? 1 : 0);
+};
+const until = (fn, arg, timeout = 60000) => page.waitForFunction(fn, arg, { timeout }).then(() => true, () => false);
+const visible = (sel) => page.evaluate((s) => { const e = document.querySelector(s); return !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden'; }, sel);
+const cards = () => page.$$eval('#hw-ex-list li', (ls) => ls.map((l) => ({ sub: l.dataset.sub, sample: l.dataset.sample, stains: [...l.querySelectorAll('.hw-ex-stain')].map((b) => b.textContent), text: l.textContent })));
+const pick = async (sel, value) => { await page.selectOption(sel, value); await page.waitForTimeout(200); };
+
+await page.goto(`http://localhost:${PORT}/`);
+const hookUp = await until(() => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready && h.core); }, null, 150000);
+check('the page and the viewer start', hookUp);
+if (!hookUp) await done();
+
+// 1. the list
+const listed = await until((n) => document.querySelectorAll('#hw-ex-list li').length === n, samples.size, 30000);
+let cs = await cards();
+check(`Explore lists every sample (${samples.size}) with its stains`, listed && (await page.evaluate(() => document.body.dataset.hwMode === 'explore' && document.body.dataset.hwExplore === 'browse'))
+  && cs.every((c) => c.stains.length > 0 && JSON.stringify([...c.stains].sort()) === JSON.stringify([...samples.get(`${c.sub}/${c.sample}`).stains].sort())), `${cs.length} cards`);
+const c90 = cs.find((c) => c.sub === 'MITU01' && c.sample === '90');
+const n90 = assetRows.filter((a) => a.sub === 'MITU01' && a.sample === '90').length;   // its size, live: 1 byte a strip
+check('a card shows subject, sample, stains and key metadata (strips, voxel size, size from the live listing, region)', c90 && c90.stains.join() === 'YO,NN,LEC'
+  && /MITU01 · sample 90/.test(c90.text) && /strips/.test(c90.text) && /voxel [\d.]+ x [\d.]+ x [\d.]+ µm/.test(c90.text) && c90.text.includes(`${n90} B`) && /region: Entire brain/.test(c90.text), c90 && c90.text.slice(0, 200));
+const intro = () => page.evaluate(() => { const e = document.getElementById('hw-ex-intro'); return { source: e.dataset.source, text: e.textContent }; });
+let it0 = await intro();
+check('the list is the live DANDI API listing (paged), and says so; a listed slab the page cannot open is counted', it0.source === 'live' && /Listed live from the DANDI API/.test(it0.text) && /1 more slabs/.test(it0.text) && api.hits >= 2 + 2 * Math.floor(LIST['*.ome.zarr'].length / 1000), `${api.hits} requests | ${it0.text.slice(-160)}`);
+check('the old full panel is not in Explore (data pickers, models)', !(await visible('#stain')) && !(await visible('#model')) && await visible('#hw-ex-all'));
+check('About stays in the top bar', await visible('#bn-about'));
+await shot('list');
+
+// 2. sidecars (stubbed) and thumbnails (from the synthetic zarrs): fetched for the cards in view, once per session
+check('a card shows its sidecar metadata (fetched from DANDI S3; stubbed), as text', await until(() => { const l = document.querySelector('#hw-ex-list li[data-sidecar="yes"]'); return !!l && /Fixation: PFA \(stubbed sidecar\)/.test(l.textContent) && /Pathology: <b>none<\/b>/.test(l.textContent) && !l.querySelector('b b'); }, null, 30000));
+const thumbOk = await until(() => !!document.querySelector('#hw-ex-list li[data-thumb="yes"] .hw-ex-thumb img[src^="data:image/jpeg"]'), null, 180000);
+check('a thumbnail is rendered from the coarsest pyramid level', thumbOk, await page.evaluate(() => [...document.querySelectorAll('#hw-ex-list li')].slice(0, 4).map((l) => l.dataset.thumb || '-').join(',')));
+
+// 3. filters
+await pick('#hw-ex-stain', 'ABETA');
+cs = await cards();
+check('the stain filter narrows the list to samples with that stain', cs.length === expect((s) => s.stains.includes('ABETA')) && cs.length < samples.size && cs.every((c) => c.stains.includes('ABETA')), `${cs.length}`);
+await pick('#hw-ex-sub', 'mEhm');
+cs = await cards();
+check('the subject filter narrows it further', cs.length === expect((s) => s.stains.includes('ABETA') && s.sub === 'mEhm') && cs.length > 0 && cs.every((c) => c.sub === 'mEhm'), `${cs.length}`);
+check('the count line follows the filters', (await page.textContent('#hw-ex-count')) === `${cs.length} of ${samples.size} samples`);
+await page.click('#hw-ex-clear');
+await pick('#hw-ex-region', '(not stated)');
+cs = await cards();
+check('the region filter (sidecars that state none)', cs.length === expect((s) => !s.region) && cs.length < samples.size, `${cs.length}`);
+await page.click('#hw-ex-clear');
+await page.fill('#hw-ex-text', '112O');
+cs = await cards();
+check('the text filter matches sample ids', cs.length === expect((s) => `${s.sub} ${s.sample}`.toLowerCase().includes('112o')) && cs.length > 0);
+await page.click('#hw-ex-clear');
+check('clearing the filters lists every sample again', (await cards()).length === samples.size);
+await page.waitForTimeout(1500);
+const maxHits = Math.max(0, ...blobHits.values());
+check('each sidecar is requested at most once (cached for the session)', blobHits.size > 0 && maxHits === 1
+  && await page.evaluate(() => Object.keys(sessionStorage).some((k) => k.startsWith('hw-explore-v1:sidecar:'))), `${blobHits.size} sidecars, max ${maxHits} requests each`);
+
+// 4. open MITU01 sample 90 with YO: the viewer loads it with NN and LEC as channels, and Explore shows the viewing layout
+await pick('#hw-ex-sub', 'MITU01');
+await pick('#hw-ex-stain', 'YO');
+const card = page.locator('#hw-ex-list li[data-sub="MITU01"][data-sample="90"]');
+await card.scrollIntoViewIfNeeded();
+await card.locator('.hw-ex-open').click();
+check('Open switches to the viewing layout', await until(() => document.body.dataset.hwExplore === 'view', null, 5000) && await visible('#hw-explore-view') && !(await visible('#hw-ex-list')));
+const opened = await until(() => { const s = window.__shell, h = s.hook(), c = s.current;
+  return !!(h && h.ready && h.core && c && c.channels && c.channels.length === 3 && document.getElementById('sample').value === '90' && document.getElementById('sub').value === 'MITU01' && document.getElementById('stain').value === 'YO'
+    && c.channels.every((ch) => h.core.layers().some((l) => l.name === ch.layer && l.type === 'image'))); }, null, 150000);
+const ch = await page.evaluate(() => { const s = window.__shell, h = s.hook(); return s.current.channels.map((c) => ({ ...c, visible: h.core.layers().find((l) => l.name === c.layer)?.visible !== false })); });
+check('the sample opens in the viewer with its channels (YO shown; NN, LEC as image layers)', opened && ch.map((c) => c.stain).join() === 'YO,NN,LEC' && ch[0].visible && !ch[1].visible && !ch[2].visible, JSON.stringify(ch));
+const fr = page.frames().find((f) => /\/ng\/index\.html/.test(f.url()));
+check('Neuroglancer shows the image', fr && await fr.waitForFunction(() => [...window.viewer.display.panels].some((p) => p.sliceView && p.element.getBoundingClientRect().width > 100), null, { timeout: 90000 }).then(() => true, () => false));
+check('the viewing panel lists the channels, the sample and the sidecar', await until(() => document.querySelectorAll('#hw-ex-channels input[type=checkbox]').length === 3
+  && /MITU01 · sample 90/.test(document.getElementById('hw-ex-title').textContent) && /PFA \(stubbed sidecar\)/.test(document.getElementById('hw-ex-sidecar').textContent), null, 10000));
+await page.check('#hw-ex-channels input[data-stain="NN"]');
+check('a channel box shows its layer in the viewer', await until(() => { const h = window.__shell.hook(), c = window.__shell.current.channels[1]; return h.core.layers().find((l) => l.name === c.layer)?.visible !== false; }, null, 5000));
+await shot('opened');
+
+// 5. back to the list; the old panel in Workbench
+await page.click('#hw-ex-back');
+check('"All samples" returns to the list', await until(() => document.body.dataset.hwExplore === 'browse', null, 5000) && await visible('#hw-ex-list'));
+await page.click('#hw-ex-all');
+check('"Show all controls" opens Workbench with the data pickers and the models', await until(() => document.body.dataset.hwMode === 'workbench', null, 5000)
+  && await visible('#stain') && await visible('#model') && await visible('#run') && await visible('#pycode'));
+
+// 6. the listing is kept for the session: a reload asks the API nothing
+const hits0 = api.hits;
+await page.reload();
+await until((n) => document.querySelectorAll('#hw-ex-list li').length === n, samples.size, 60000);
+it0 = await intro();
+check('a reload lists from the session copy (no API request)', it0.source === 'live' && api.hits === hits0, `${api.hits - hits0} requests`);
+
+// 7. the API fails (a new tab: its own session): the snapshot is listed, and the page says so
+api.fail = true;
+const p2 = await ctx.newPage();
+await p2.goto(`http://localhost:${PORT}/`);
+const snapListed = await p2.waitForFunction((n) => document.querySelectorAll('#hw-ex-list li').length === n, samples.size, { timeout: 90000 }).then(() => true, () => false);
+const it2 = await p2.evaluate(() => { const e = document.getElementById('hw-ex-intro'); return { source: e?.dataset.source, text: e?.textContent || '' }; });
+const big = await p2.evaluate(() => document.querySelector('#hw-ex-list li[data-sub="MITU01"][data-sample="90"]')?.textContent || '');
+check('the API failing: the snapshot is listed (every sample, its sizes), and the page says so', snapListed && it2.source === 'snapshot'
+  && /DANDI API did not answer \(HTTP 503\)/.test(it2.text) && it2.text.includes(`snapshot of ${cat.built}`) && /\d (GB|TB)/.test(big), it2.text.slice(-160));
+await p2.close();
+await done();

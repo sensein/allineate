@@ -4,6 +4,7 @@
 var DATA = "https://dandiarchive.s3.amazonaws.com";
 var WEIGHTS = ["https://huggingface.co", "https://*.hf.co"];
 var ONTOLOGY = "https://www.ebi.ac.uk";
+var DANDI_API = "https://api.dandiarchive.org";
 var LOCKED = { "base-uri": ["'none'"], "form-action": ["'none'"], "object-src": ["'none'"] };
 var SHELL = {
   "default-src": ["'none'"],
@@ -11,7 +12,7 @@ var SHELL = {
   "style-src": ["'self'", "'unsafe-inline'"],
   // the page's <style> block and style attributes
   "img-src": ["'self'", "data:"],
-  "connect-src": ["'self'", DATA, ONTOLOGY],
+  "connect-src": ["'self'", DATA, ONTOLOGY, DANDI_API],
   "frame-src": ["'self'"],
   "worker-src": ["'self'"],
   ...LOCKED
