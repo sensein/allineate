@@ -283,7 +283,11 @@ check('B: the outlines are drawn and a re-export gives the label document of the
 t0 = Date.now();
 let pending = [];
 while (Date.now() - t0 < 120000 && !(pending = await fB.evaluate(() => window.__hwNg.pendingPy.map((p) => ({ id: p.id, name: p.name })))).length) await sleep(500);
-const before = await probeSeg(fB, 'py'), msgsB = await events(fB), pyOutB = await fB.evaluate(() => window.__hwNg.pyOut || '');
+// the worker answers 503 while the page that owns the volume does not answer it (busy: Python on the main thread draws the loaded
+// labels, until #66), as a person's viewer would retry; the answer that counts is the page's own
+let before = await probeSeg(fB, 'py');
+for (const t1 = Date.now(); before.status === 503 && Date.now() - t1 < 180000;) { await sleep(3000); before = await probeSeg(fB, 'py'); }
+const msgsB = await events(fB), pyOutB = await fB.evaluate(() => window.__hwNg.pyOut || '');
 const askedB = B.dialogs.filter((d) => /contains Python code/.test(d.msg));
 check('B: the Python layer waits for approval (asked, volume answers 403, nothing ran)', pending.length === 1 && askedB.length === 1 && !askedB[0].yes && before.status === 403
   && !msgsB.some((m) => /^python: segmentation/.test(m)) && !/PROJECT-MARKER/.test(pyOutB),
