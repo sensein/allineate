@@ -156,6 +156,9 @@ Heavy work runs on ORCD under Slurm. Data is streamed from DANDI and never downl
   [#1](https://github.com/sensein/allineate/issues/1), which links the project board. Each issue states its scope,
   acceptance criteria and dependencies. Issues labeled
   [`agent-ready`](https://github.com/sensein/allineate/issues?q=is%3Aopen+label%3Aagent-ready) can be picked up as they are.
+- **Merging.** Rebase the branch onto `main` right before merging (or "Update branch"), let CI pass, then squash-merge.
+  The commit on `main` then has the tree the pull request's CI tested in full, so `main` only builds and deploys instead
+  of running every suite again ([`docs/dev/DEPLOY.md`](docs/dev/DEPLOY.md), "Skipping a tree that already passed").
 - **Contributor guide.** [`CONTRIBUTING.md`](CONTRIBUTING.md) is being written (issue #27). Until it lands, the dev loop and
   the package boundaries are in [`docs/dev/ARCHITECTURE.md`](docs/dev/ARCHITECTURE.md).
 - **Rules.** TypeScript is strict, with ESLint and Prettier. No code line is over 160 characters, and new Python code is
