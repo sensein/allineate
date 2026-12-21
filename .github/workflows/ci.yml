@@ -67,8 +67,11 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         id: py
         with: { python-version: "3.12" }   # the newest 3.12 patch release, as before (3.12.1 fails the hwseg.train CLI test: argparse)
+      # uv itself checked by SHA-256. No Actions cache (#104): setup-uv caches by default ("auto"), restoring and saving
+      # under a predictable key, and any job of a run on main can write cache entries, so a run that deploys could install
+      # whatever an earlier job left there. Every run downloads the locked packages afresh (docs/dev/PINS.md, "Python").
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with: { version: "0.13.12", require-checksums: true }   # uv itself checked by SHA-256
+        with: { version: "0.13.12", require-checksums: true, enable-cache: false }
       # exact versions and hashes from uv.lock, torch from the PyTorch CPU index as locked; --locked fails if uv.lock is stale.
       # The package itself is not built (its build backend is not in the lock): the tests import it from src/.
       - name: Install from uv.lock (CPU torch; the onnx group for the ONNX export parity test, #12)

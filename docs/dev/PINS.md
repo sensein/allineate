@@ -28,6 +28,22 @@ git ls-remote https://github.com/actions/checkout 'refs/tags/v4.4.0*'
 A line ending in `^{}` means the tag is annotated: pin the SHA on that line, which is the commit. Without one, the tag
 points at the commit directly. Write the version after the SHA: `uses: actions/checkout@<sha> # v4.4.0`.
 
+### actions/checkout and the job token
+
+Every checkout sets `persist-credentials: false` (`tests/test_ci_workflows.py`), so no later step (npm install scripts,
+build tools) finds the job's token. Checked against v7.0.1 for #104, the version Dependabot's #139 moves to. From v6
+on, checkout no longer writes a persisted token into `.git/config`: it writes it to
+`$RUNNER_TEMP/git-credentials-<uuid>.config` and points `.git/config` at that file with an `includeIf` entry. With
+`persist-credentials: false` it still uses the token for the fetch, then removes the entry, the HTTP extra header and
+the file in a `finally` block (`removeToken` in `src/git-auth-helper.ts`, called from `src/git-source-provider.ts`), so
+the setting keeps working as before. Since a persisted token would now sit in `RUNNER_TEMP`, where several jobs collect
+files for their artifacts, no upload takes the whole of `RUNNER_TEMP` (`tests/test_ci_pins.py`).
+
+v7.0.0 also refuses to check out fork pull request code in `workflow_run` and `pull_request_target` runs unless
+`allow-unsafe-pr-checkout: true` is set. `pr-preview.yml` (a `workflow_run` workflow) checks out `ref: main` only and
+acts only on runs of this repository's branches, so the check does not stop it. No checkout sets the opt-in, and a test
+keeps it that way.
+
 ## Python
 
 `uv sync --locked --extra dev --group onnx --no-install-project` installs the exact versions and hashes in `uv.lock`;
@@ -39,6 +55,25 @@ from `src/` (`PYTHONPATH`). After changing dependencies in `pyproject.toml`, run
 
 setup-uv checks the uv download against checksums it ships with (`require-checksums: true`). It only knows uv versions
 released before it, so bump setup-uv first (or pass the release's SHA-256 as `checksum:`) when moving to a newer uv.
+
+setup-uv's Actions cache is off (`enable-cache: false`, #104). By default (`auto`) setup-uv restores and saves uv's
+download cache on GitHub-hosted runners, under a key made of the runner, the Python version and a hash of the lock file:
+all of it predictable. Any job of a run on `main` can write a cache entry (review of #82), so without this setting the
+Python job of a run that deploys would install whatever an earlier job had saved under that key. Every run now
+downloads the locked distributions afresh (about 300 MB, most of it CPU torch) and uv checks each against the hashes in
+`uv.lock`. The other caches:
+
+- setup-python caches nothing (no `cache:` input).
+- setup-node keeps its npm cache in the `js`, e2e and live-check jobs. npm checks each package against the integrity
+  hash in `package-lock.json`, also when it comes from the cache. The `build` job, whose site is deployed, restores no
+  npm cache.
+- The Neuroglancer build cache is restored in pull request runs only (`docs/dev/DEPLOY.md`).
+- If the real-weights CSP test's weights cache lands (#109), it is keyed by the SHA-256 the registry pins, and
+  `fetch_weights.mjs` checks the size and SHA-256 of whatever the cache restored, downloading again on a
+  mismatch. An entry another job wrote can cost a download, but it is never used. No other `actions/cache` entry is
+  allowed.
+
+`tests/test_ci_pins.py` checks these settings.
 
 ## Neuroglancer
 
@@ -88,9 +123,32 @@ Seven packages in Neuroglancer's dependency tree have install scripts. None of t
 So `scripts/build_neuroglancer.sh` uses `--ignore-scripts`. Third-party code still runs: `npm run build` runs
 Neuroglancer's build tools and their dependencies. That is why the build belongs in a job without a write token (#72).
 
+## Runner image and Python interpreter: a decision for the maintainer
+
+#104 asks whether to pin these two. Neither is pinned today, and this section records the choice rather than making it.
+In the CI runs of December 21, 2026, `runs-on: ubuntu-latest` gave the `ubuntu-26.04` image in every job, and
+`python-version: "3.12"` gave CPython 3.12.16 (both are printed at the top of each job's log).
+
+- **Runner image.** Option: name the image (`runs-on: ubuntu-26.04`, which is what `ubuntu-latest` runs now) in every
+  job of the three workflows, and bump it by hand; a test would check that the jobs agree and that none says `-latest`.
+  - For: a move of `ubuntu-latest` to the next Ubuntu release then happens in a pull request of its own. That move
+    changes the system libraries and the apt packages that `npx playwright install --with-deps` installs for the locked
+    Playwright, and the software WebGPU renderer the e2e tests use.
+  - Against: one more pin, which Dependabot does not bump. GitHub retires old images on a published schedule, and a
+    pinned job then fails with a clear message. The image's own packages still change weekly either way.
+- **Python.** Option: keep `"3.12"` (the newest patch).
+  - For: 3.12 receives security fixes only, so a new patch changes little and brings those fixes. Every package comes
+    from `uv.lock`, and the log names the patch. (3.12.1 is known to fail the `hwseg.train` CLI test, see the comment in
+    `ci.yml`.)
+  - Against: pinning an exact patch (`"3.12.16"`) would make the interpreter reproducible, but it needs a hand bump for
+    each security release, because Dependabot does not update `python-version`.
+
+Recommendation: name the image, and keep the Python patch floating. Either change is a one-line edit per job.
+
 ## Not pinned here
 
-- The runner image (`ubuntu-latest`) and the apt packages that `npx playwright install --with-deps` installs.
-- The Python interpreter: `actions/setup-python` gives the newest 3.12 patch release.
+- The runner image (`ubuntu-latest`) and the apt packages that `npx playwright install --with-deps` installs (see the
+  decision above).
+- The Python interpreter: `actions/setup-python` gives the newest 3.12 patch release (see the decision above).
 - The Chromium that Playwright downloads: its version follows the locked `playwright` package, from Microsoft's CDN.
 - A Neuroglancer build passed to `scripts/e2e.sh` with `--ng-dist` / `NG_DIST` is trusted to be the pinned commit.

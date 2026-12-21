@@ -2,7 +2,8 @@
 
 - Every `uses:` names a full 40-character commit SHA and carries its version as a comment (`@<sha> # v1.2.3`), so a
   moved tag cannot change what runs; Dependabot updates both.
-- CI installs Python from uv.lock (`uv sync --locked`), with uv itself checked by SHA-256.
+- CI installs Python from uv.lock (`uv sync --locked`), with uv itself checked by SHA-256, and without setup-uv's Actions
+  cache, which any job of a run on main could have written (#104).
 - Neuroglancer is pinned by a full commit SHA, defined once (scripts/build_neuroglancer.sh). The script checks the pin
   out over whatever an earlier run left (`checkout --force`, `git clean`), refuses short SHAs and names, verifies
   `git rev-parse HEAD` and a clean tree, applies the patches, and runs `npm ci --ignore-scripts`. The build cache key
@@ -96,6 +97,117 @@ def test_python_is_installed_from_the_lock_file():
     assert {"onnx", "onnxruntime", "onnxscript"} <= {n for n, _ in re.findall(r'"([a-z]+)==([\d.]+)"', group)}, group
     pytest_env = [s.get("env") or {} for s in steps if "pytest" in str(s.get("run", ""))]
     assert pytest_env and pytest_env[0].get("HWSEG_REQUIRE_ONNX") == "1", pytest_env
+
+
+def _steps(path):
+    for job_id, job in yaml.safe_load(path.read_text())["jobs"].items():
+        for step in job.get("steps", []):
+            yield job_id, step
+
+
+def test_no_uv_cache_is_restored_or_saved():
+    """setup-uv caches by default ('auto' restores and saves on GitHub-hosted runners) under a predictable key, and any job of
+    a run on main can write a cache entry, so the Python job of a run that deploys could install what an earlier job left
+    there (#104, review of #82). The cache is off wherever setup-uv runs: every run downloads the locked packages afresh."""
+    found = []
+    for path in WORKFLOWS:
+        for job_id, step in _steps(path):
+            if str(step.get("uses", "")).split("@")[0] == "astral-sh/setup-uv":
+                found.append(f"{path.name}:{job_id}")
+                opts = step.get("with") or {}
+                assert opts.get("enable-cache") is False, f"{path.name}:{job_id}: set enable-cache: false (the default caches)"
+                assert not {"restore-cache", "save-cache", "cache-python", "cache-local-path"} & set(opts), opts
+    assert found == ["ci.yml:python"], found
+
+
+WEIGHTS_CACHE = ("ci.yml", "e2e_shards", "${{ runner.temp }}/weights", "onnx-weights-${{ steps.weights.outputs.sha256 }}")
+
+
+def _checks_weights(run):
+    """A step that runs fetch_weights.mjs (#109) on the cached directory (not its --sha256 mode, which only prints the key)."""
+    return ("fetch_weights.mjs" in run and "--sha256" not in run
+            and any(d in run for d in ("$RUNNER_TEMP/weights", "${{ runner.temp }}/weights")))
+
+
+def _cache_problems(name, jobs):
+    """What breaks the cache rule in one workflow's jobs. Two actions/cache entries are allowed:
+    - the Neuroglancer build cache in the build job, which only pull request runs restore (test_ci_workflows.py);
+    - the ONNX weights of the real-weights CSP test (#109), keyed by the SHA-256 the registry pins, and only where a later
+      step of the same job runs fetch_weights.mjs (#109) on that directory. That script checks the size and SHA-256 of what
+      the cache restored and downloads again on a mismatch, so an entry written by another job can cost a download but is
+      never used.
+    setup-python caches nothing, and the build job, whose site is deployed, restores no npm cache (setup-node without `cache`)."""
+    bad = []
+    for job_id, job in jobs.items():
+        steps = job.get("steps", [])
+        for i, step in enumerate(steps):
+            action, opts = str(step.get("uses", "")).split("@")[0], step.get("with") or {}
+            if re.fullmatch(r"actions/cache(/restore|/save)?", action):
+                if (name, job_id, opts.get("path")) == ("ci.yml", "build", "build/ng-dist"):
+                    continue
+                if (name, job_id, opts.get("path"), opts.get("key")) == WEIGHTS_CACHE:
+                    later = [str(t.get("run", "")) for t in steps[i + 1:]] if action != "actions/cache/save" else \
+                            [str(t.get("run", "")) for t in steps[:i]]
+                    if any(_checks_weights(r) for r in later):
+                        continue
+                    bad.append(f"{name}:{job_id}: the weights cache needs fetch_weights.mjs to check what it restores")
+                    continue
+                bad.append(f"{name}:{job_id}: unexpected actions/cache entry {opts}")
+            if action == "actions/setup-python" and "cache" in opts:
+                bad.append(f"{name}:{job_id}: setup-python cache")
+            if action == "actions/setup-node" and job_id == "build" and "cache" in opts:
+                bad.append(f"{name}:{job_id}: the job that builds the deployed site restores no npm cache")
+    return bad
+
+
+def test_the_only_actions_caches_are_the_neuroglancer_build_and_the_checked_weights():
+    bad = []
+    for path in WORKFLOWS:
+        bad += _cache_problems(path.name, yaml.safe_load(path.read_text())["jobs"])
+    assert not bad, "\n".join(bad)
+
+
+def test_the_cache_rule_refuses_other_caches_and_unchecked_weights():
+    """Controls: the rule above trips on a new cache, on the weights cache in another job or under another key, and on a
+    weights cache that no fetch_weights.mjs step checks."""
+    pin = "@" + "0" * 40
+    # the rule keys on the script's name; the workflow runs it from scripts/, which holds it only once #109 lands
+    fetch = {"run": 'node fetch_weights.mjs unet3d_tissue fp32 "$RUNNER_TEMP/weights"'}
+    weights = {"uses": "actions/cache/restore" + pin, "with": {"path": WEIGHTS_CACHE[2], "key": WEIGHTS_CACHE[3]}}
+    assert not _cache_problems("ci.yml", {"e2e_shards": {"steps": [weights, fetch]}})
+    assert _cache_problems("ci.yml", {"e2e_shards": {"steps": [weights]}})
+    sha_only = {"run": 'node fetch_weights.mjs --sha256 unet3d_tissue fp32 >> "$GITHUB_OUTPUT"'}
+    assert _cache_problems("ci.yml", {"e2e_shards": {"steps": [weights, sha_only]}}), "--sha256 checks nothing"
+    assert _cache_problems("ci.yml", {"e2e_shards": {"steps": [fetch, weights]}}), "the check must come after the restore"
+    assert _cache_problems("ci.yml", {"python": {"steps": [weights, fetch]}})
+    other_key = {**weights, "with": {**weights["with"], "key": "onnx-weights-latest"}}
+    assert _cache_problems("ci.yml", {"e2e_shards": {"steps": [other_key, fetch]}})
+    npm = {"uses": "actions/cache" + pin, "with": {"path": "~/.npm", "key": "npm"}}
+    assert _cache_problems("ci.yml", {"js": {"steps": [npm]}})
+    assert _cache_problems("ci.yml", {"build": {"steps": [{"uses": "actions/setup-node" + pin, "with": {"cache": "npm"}}]}})
+    assert _cache_problems("ci.yml", {"python": {"steps": [{"uses": "actions/setup-python" + pin, "with": {"cache": "pip"}}]}})
+
+
+def test_checkout_keeps_no_token_where_an_artifact_could_take_it():
+    """From actions/checkout v6 on, a persisted token sits in a file under RUNNER_TEMP (git-credentials-*.config, named by an
+    includeIf entry in .git/config) instead of in .git/config. Every checkout drops it (persist-credentials: false; v7.0.1
+    removes the entry, the extra header and the file after the fetch: test_ci_workflows.py checks the setting), none opts in to
+    checking out fork pull request code, and no upload takes the whole of RUNNER_TEMP, where such a file would sit (#104)."""
+    uploads = 0
+    for path in WORKFLOWS:
+        for job_id, step in _steps(path):
+            action, opts = str(step.get("uses", "")).split("@")[0], step.get("with") or {}
+            if action == "actions/checkout":
+                assert opts.get("persist-credentials") is False and "allow-unsafe-pr-checkout" not in opts, (path.name, job_id)
+            if action in ("actions/upload-artifact", "actions/upload-pages-artifact"):
+                for target in (t.strip() for t in str(opts["path"]).splitlines() if t.strip()):
+                    uploads += 1
+                    rest = re.sub(r"^(\$\{\{ runner\.temp \}\}|\$RUNNER_TEMP)/", "", target)
+                    assert rest != target, f"{path.name}:{job_id}: upload outside RUNNER_TEMP? {target}"
+                    leaf = rest.rstrip("/").split("/")[0]
+                    assert leaf and (not set(leaf) & set("*?[") or re.fullmatch(r"\*\.(png|json|txt)", leaf)), \
+                        f"{path.name}:{job_id}: {target} takes too much of RUNNER_TEMP (checkout's token file lives there)"
+    assert uploads >= 5, uploads
 
 
 def test_neuroglancer_commit_is_a_full_sha_defined_once():
