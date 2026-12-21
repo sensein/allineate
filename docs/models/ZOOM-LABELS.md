@@ -83,11 +83,27 @@ they are.
    the lowest median large-cell density, grown into connected deep tissue below the midpoint of its median and the
    rest's, islands < 0.5 mm^2 removed. Two phases are not enough: a cell-sparse superficial band and white matter
    both have few large cells.
-4. **Naming** (`name_by_density`): white matter if the candidate's median log large-cell density is lower than the
-   rest of the deep tissue's by >= 0.5 pooled robust SD (the #202 effect floor, not tuned). If not, no white matter
-   is named and gray/white is masked for that view.
-5. **Intensity check** (`intensity_check`): the #202 per-stain sign (YO/NN/LEC: white matter dimmer; MBP/SMI312:
-   brighter) evaluated on the same two phases and reported with whether it agrees. It decides nothing.
+4. **Naming test** (`split_test`; replaced after the #209 review). The detected cells are split at random into two
+   halves (`density.split_detections`, seed 209). Steps 1-3 are run on half A's density maps to choose a candidate;
+   the test is made on half B, whose noise is independent of that choice under a Poisson cell process. White matter
+   is named only if all four hold:
+   - B's median log large-cell density in the candidate is lower than in the rest of the deep tissue by >= 0.5
+     pooled robust SD (the #202 effect floor);
+   - and lower by >= log 2, i.e. at most half the density (an assumed floor: white matter holds few neurons);
+   - the candidate lies deeper than the rest (median distance to the tissue edge);
+   - the candidate holds at least half of the deepest decile of the deep tissue (white matter has no denser tissue
+     beneath it; a sparse lamina has).
+
+   The labels themselves come from steps 1-3 on all cells. If the test fails, no white matter is named and gray /
+   white is **unavailable** for every view of the stack (masked in the loss, not background). **Even when it
+   passes, gray / white and depth bands are unavailable by default** (`NAMING_VALIDATED = False`): the test names
+   a deep, sparse lamina as white matter on laminar phantoms without white matter (Results), and it is not
+   validated on real tissue. The call and its labels are kept in the arrays for inspection. The previous rule
+   (the lowest of four phases tested on the same voxels) is kept in the record as `same_cells` and is circular: it
+   named white matter on every phantom without white matter.
+5. **Intensity check** (`intensity_check`): the #202 per-stain sign (YO/NN: white matter dimmer; MBP/SMI312:
+   brighter) evaluated on the same two phases and reported with whether it agrees. It decides nothing and is not
+   reported for LEC.
 
 ### 3. Fine context and depth bands (`fine_context`, about 1-20 um per pixel)
 
@@ -114,15 +130,17 @@ Each bank view of a zoom stack (same centre, levels 0-6) is labelled from its st
 | `ignore_tissue` | no data, outside the context (level 6 views are larger than the level-5 context), and at zooms finer than the grid a surface was made on, one voxel of that grid around the surface |
 | `ignore_region` | `ignore_tissue` + edge band + undecided tissue + one voxel around the white-matter surface |
 | `ignore_depth` | everything except decided gray matter with a band; one fine voxel around each band boundary |
-| `available` | per class: background and tissue always; gray and white matter where white matter is named; depth bands only at pixels <= 20 um (geometric mean of the in-plane sides), where white matter is named and K >= 2 |
+| `available` | per class: background and tissue always; gray and white matter only where the naming test passed **and** `NAMING_VALIDATED` is set (it is not); depth bands only at pixels <= 20 um (geometric mean of the in-plane sides), where white matter is named and K >= 2 |
 
 A class that a zoom cannot show is masked in the loss (`available`), never counted as background.
 
 ### 5. Provenance
 
-Each stack record carries the pipeline version, every parameter (`params_record`), the git commit and dirty flag,
-the bank version and view ids, the DANDI zarr ids of every strip read and their checksums from the archive
-(`zarr_checksums`), and timings.
+Each stack record, the phantom record (`zoom_phantom.json`) and each myelin record carry the pipeline version
+(zoomlabels-2), every setting (`params_record`), the git commit with a whole-repository dirty flag, the Python, NumPy
+and SciPy versions, and their inputs: for stacks the bank version and view ids, for stacks and myelin the DANDI zarr
+ids of every strip read and their checksums from the archive (`zarr_checksums`), for phantoms the generator version.
+All records in this document were made from a clean checkout of one commit (RUNSHA).
 
 ## Results
 
@@ -517,9 +535,16 @@ ADO6R8: MBP vs SMI agreement BA 0.568, MCC 0.126 (297954 voxels).
   1-6, but no such annotations are stored. All real-data numbers here are consistency.
 - **The myelin reference is a program rule** (an Otsu split of MBP / SMI312), the two references disagree with each
   other, and there are two samples of one subject, 16 planes each. The intervals describe those planes only.
-- **White matter is named in every stack.** The candidate is the minimum of four phases, so the density effect is
-  biased negative; no phantom without white matter was run, so the false-positive rate of naming is unmeasured.
-  This is the first thing to fix before training a gray / white head.
+- **The naming test is calibrated on phantoms only.** Its independence argument holds for a Poisson cell process;
+  real cells cluster (columns, blood vessels), which correlates the two halves and makes the test liberal. The
+  log-2 density floor is an assumption, and on the phantoms it is close to circular with the generator (white
+  matter has five times fewer large cells than the sparsest band). Its false-positive rate on real tissue is unknown.
+- **Generator / detector circularity.** The phantom cells are Gaussian blobs, the shape the LoG detector is built
+  for, and the generator's large cells (>= 13 um) sit just above the detector's large-cell cut (`LARGE_UM` 12 um):
+  on real nuclei (irregular, touching, out of focus) detection and the large / small split will be worse. At level 1
+  (7.25 x 5.13 um) an 8-12 um cell spans one to two pixels, near the sampling limit; the size channel is coarse.
+- **Tissue labels are the #202 tissue level set.** #202 measured it on its artifact phantoms only; it is not
+  separately validated here, and not on real tissue beyond figures and the A/B call.
 - **LEC has no gray / white or depth labels.** The #202 intensity rule still lists LEC as "white matter dimmer"
   on the premise that white matter has fewer vessels; that premise is unvalidated and the rule is only reported.
   Earlier runs of this branch treated LEC puncta as cells; those results were discarded.
@@ -528,7 +553,8 @@ ADO6R8: MBP vs SMI agreement BA 0.568, MCC 0.126 (297954 voxels).
   phantoms show the method works when the assumption holds, not that it holds.
 - **Depth bands are not layers** and are only as good as the surfaces: on phantoms they are barely better than
   equal-thickness bands. One profile per view, so bands that change along the cortex (areal boundaries, folds) are
-  averaged; K varies between views (1-5 on bank stacks; one stack has a single band and no depth labels) and band numbers are not comparable across views.
+  averaged; K varies between views (KRANGE on the YO / NN bank stacks) and band numbers are not comparable across
+  views.
 - **The edge band (300 um) is a blind zone** for gray / white, as in #202, and the density profile excludes the
   first 25 um.
 - **Density is read at level 1, every 4th plane.** Level-0 views get labels from the level-1 context (refined
@@ -536,23 +562,25 @@ ADO6R8: MBP vs SMI agreement BA 0.568, MCC 0.126 (297954 voxels).
   the density maps (visible in YO 0032) that are not corrected.
 - **Level 6 views** (about 195 um per pixel, just above the 160 um coarse range) are only about 12% inside the level-5
   context; the rest is ignored.
-- **Tuning-set failure:** crown seed 3 (a 1.4%-thick band) stays at 0.78 coarse and 0.26 depth-band balanced
-  accuracy; the held-out spread of the depth bands (+- 0.3) shows similar failures there.
+- **Tuning-set failure:** crown seed 3 (a 1.4%-thick band) stays the weakest case (its naming test passes only
+  just, log drop 0.74 against 0.69); the held-out spread of the depth bands (+- 0.3) shows similar failures there.
+- **Held-out exceptions** are listed in the ledger: fundus seed 200 was seen in smoke tests (results are given with
+  and without it), the myelin check first ran on intermediate code, and the A/B view (0032) and stacks 0030 / 0031
+  were exploration views.
 - **Runtime:** about 15 minutes and up to 96 GB per stack (blob detection on 16 level-1 planes of 2048 x 2048 and
   the fine context), so labelling the whole bank needs a job array.
 
 
 ## Audit trail
 
-Every parameter and design change, with the data it was judged on, is in
-[runs/zoom-labels/LEDGER.md](runs/zoom-labels/LEDGER.md). The held-out phantoms, the myelin check and the bank stacks
-other than the two exploration views were run once with the final settings.
+Every parameter and design change, with the data it was judged on, and the exceptions to the held-out rule, is in
+[runs/zoom-labels/LEDGER.md](runs/zoom-labels/LEDGER.md).
 
 ## Reproduce
 
 ```bash
-# on ORCD, in sbatch (about 15 min and 64-96 GB per stack); M = bank manifest.csv.gz, B = bank directory
-python -m hwseg.levelsets zoom-phantom --out $OUT/phantom                    # 34 phantoms, about 20 min
+# on ORCD, in sbatch (about 15 min and up to 96 GB per stack); M = bank manifest.csv.gz, B = bank directory
+python -m hwseg.levelsets zoom-phantom --out $OUT/phantom    # 34 + 68 no-white-matter phantoms (--sets to split)
 python -m hwseg.levelsets zoom-myelin --out $OUT/myelin                      # streams YO / MBP / SMI312 from DANDI
 python -m hwseg.levelsets zoom-views --manifest $M --bank $B --out $OUT/views --index $I --of 6   # select_stacks
 python -m hwseg.levelsets zoom-report --phantom $OUT/phantom/zoom_phantom.json --myelin $OUT/myelin \

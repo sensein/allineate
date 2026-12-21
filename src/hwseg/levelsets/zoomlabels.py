@@ -48,7 +48,7 @@ from . import features as FE
 from . import normalize as N
 from . import regions as R
 
-VERSION = "zoomlabels-2 (issue #209 stage 1: split-sample naming test, LEC tissue only)"
+VERSION = "zoomlabels-2 (#209 stage 1: split-sample naming test, gray / white unavailable by default, LEC tissue only)"
 REGION_NAMES = ("background", "tissue", "gray_matter", "white_matter")
 STACK = ("intensity_s150", "cell_density", "large_density")
 DENSITY_CHANNELS = ("cell_density", "large_density", "large_fraction", "log_diameter")
@@ -56,6 +56,11 @@ NAMING = "large_density"
 MIN_DEPTH_RATIO = 1.0                # the naming candidate must lie at least as deep as the rest (median edge distance)
 DEEPEST_Q = 0.9                      # ... and hold at least MIN_DEEPEST_FRACTION of the deepest decile of the deep
 MIN_DEEPEST_FRACTION = 0.5           # tissue: white matter has no denser tissue beneath it (a sparse deep lamina has)
+# Whether a passed naming test is trusted enough to make gray / white (and depth bands) training targets. False:
+# the split-sample test has no false positives on homogeneous no-white-matter phantoms but names a deep, sparse
+# lamina as white matter on laminar ones (ZOOM-LABELS.md), and it is not validated on real tissue. Until it is,
+# every view marks gray / white and depth bands unavailable and ignores all tissue in the region head.
+NAMING_VALIDATED = False
 MIN_LOG_DROP = float(np.log(2.0))    # ... and its large-cell density (test half) at most half the rest's: an assumed
                                      # floor (white matter holds few neurons), not measured on this data
 MIN_EFFECT = 0.5                    # the #202 threshold, declared before any #209 result and not changed after
@@ -692,13 +697,20 @@ def view_labels(ctx, dst_shape, dst_spacing, dst_origin, dst_valid=None):
                     near |= np.abs(dpt - bb) < tol
                 ign_d |= near & np.isfinite(dpt)
         depth_ok = True
-    avail = dict(background=True, tissue=True, gray_matter=bool(named), white_matter=bool(named),
+    trusted = bool(named and NAMING_VALIDATED)
+    if named and not trusted:
+        # the call and its labels are kept in the arrays, but they are not training targets (see NAMING_VALIDATED)
+        ign_r = ign_r | (region >= 1)
+        ign_d = np.ones(tuple(dst_shape), bool)
+        depth_ok = False
+    avail = dict(background=True, tissue=True, gray_matter=trusted, white_matter=trusted,
                  depth_bands=bool(depth_ok), n_bands=int(f["record"].get("K", 0)) if (f is not None and depth_ok)
                  else 0)
     zoom = "fine" if pix <= FINE_MAX_UM else "coarse"
     return dict(region=region, depth=depth, ignore_tissue=ign_t, ignore_region=ign_r, ignore_depth=ign_d,
                 available=avail, record=dict(pixel_um=pix, zoom=zoom, finer_than_coarse=bool(finer_c), source=source,
-                                             inside_context=float(inside.mean())))
+                                             inside_context=float(inside.mean()), naming_passed=bool(named),
+                                             naming_validated=bool(NAMING_VALIDATED)))
 
 
 def provenance(params, inputs):
@@ -730,6 +742,7 @@ def params_record():
                 min_component_mm2=MIN_COMPONENT_MM2, edge_margin_um=D.EDGE_MARGIN_UM, cell_stains=list(CELL_STAINS),
                 min_sigma_vox=D.MIN_SIGMA_VOX, min_depth_ratio=MIN_DEPTH_RATIO, split_seed=D.SPLIT_SEED,
                 deepest_q=DEEPEST_Q, min_deepest_fraction=MIN_DEEPEST_FRACTION, min_log_drop=MIN_LOG_DROP,
+                naming_validated=NAMING_VALIDATED,
                 diameters_um=list(D.DIAMETERS_UM))
 
 

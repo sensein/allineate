@@ -114,7 +114,8 @@ def _ctx(named=True, K=3):
                 fine_origin=np.zeros(3))
 
 
-def test_view_labels_availability_and_ignore():
+def test_view_labels_availability_and_ignore(monkeypatch):
+    monkeypatch.setattr(ZL, "NAMING_VALIDATED", True)
     ctx = _ctx()
     fine = ZL.view_labels(ctx, (4, 64, 64), (80.0, 10.0, 10.0), (0, 0, 0))
     assert fine["available"] == dict(background=True, tissue=True, gray_matter=True, white_matter=True,
@@ -230,3 +231,11 @@ def test_no_white_matter_phantom_is_not_named():
     rows, out = E.phantom_case(0, "crown", nowm="homogeneous")
     new = [r for r in rows if r["method"].startswith("new")][0]
     assert not new["wm_named"] and out["new"]["naming"]["validated"] is False
+
+
+def test_gray_white_unavailable_by_default():
+    assert ZL.NAMING_VALIDATED is False
+    out = ZL.view_labels(_ctx(), (4, 64, 64), (80.0, 10.0, 10.0), (0, 0, 0))
+    assert out["available"]["tissue"] and not out["available"]["gray_matter"]
+    assert not out["available"]["depth_bands"] and out["ignore_region"][out["region"] >= 1].all()
+    assert out["record"]["naming_passed"] and not out["record"]["naming_validated"]
