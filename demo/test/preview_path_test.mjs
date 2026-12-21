@@ -60,11 +60,21 @@ const ngController = async () => { const f = ngFrame(); return f ? f.evaluate(()
 const pickSlab = async () => {   // a stitched slab of another sample than the default, served by the worker as a virtual volume
   const before = await page.evaluate(() => document.getElementById('sample').value);
   const next = await page.evaluate((b) => [...document.getElementById('sample').options].map((o) => o.value).find((v) => v !== b), before);
-  await ctl(page, '#mode', 'slab');
+  const want = next || before;
+  const strips = await page.evaluate(async (s) => (await (await fetch('assets.json')).json())   // that sample's strips, in the stain and subject shown
+    .filter((a) => a.sample === s && a.stain === document.getElementById('stain').value && a.sub === document.getElementById('sub').value).map((a) => a.zarr), want);
+  // One open at a time: the page opens on the whole slab, and setting the view again would start a second open (of the sample
+  // before) racing the sample's own, so that a frame the checks below had passed on could be replaced while they ran.
+  if (await page.evaluate(() => document.getElementById('mode').value) !== 'slab') await ctl(page, '#mode', 'slab');
   if (next) await ctl(page, '#sample', next);
-  await page.waitForFunction(() => (document.getElementById('ng').contentWindow.viewer?.state.toJSON().layers || []).some((l) => l.type === 'image' && /virtual\/(?:[0-9a-f]{32}\/)?slab\//.test(JSON.stringify(l.source || ''))), null, { timeout: 120000 });
+  // done once the shell has opened that sample (its strips are the open view's; open() sets `current` as it puts in the new
+  // frame) and that frame's viewer shows the slab, not when the frame it replaces still does
+  await page.waitForFunction((ids) => {
+    const c = window.__shell.current, layers = document.getElementById('ng').contentWindow.viewer?.state.toJSON().layers || [];
+    return !!c && c.ids.length > 0 && c.ids.every((z) => ids.includes(z)) && layers.some((l) => l.type === 'image' && /virtual\/(?:[0-9a-f]{32}\/)?slab\//.test(JSON.stringify(l.source || '')));
+  }, strips, { timeout: 120000 });
   await hookReady(); await page.waitForTimeout(5000);
-  return next || before;
+  return want;
 };
 const runModel = async () => {   // the hier_regions model (experimental, behind the toggle) on a small view, as in smoke_test.mjs
   await page.setViewportSize({ width: 640, height: 480 }); await page.waitForTimeout(3000);
