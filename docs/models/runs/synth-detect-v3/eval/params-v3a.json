@@ -1,0 +1,74 @@
+{
+ "objective": {
+  "metric": "f1@0.5",
+  "direction": "max",
+  "unit": "synthetic volume",
+  "note": "instance F1 at IoU 0.5, micro-averaged over validation volumes; declared before scoring"
+ },
+ "n_volumes": 60,
+ "scores": {
+  "det3d": {
+   "fg0.4_seed0.4": 0.6588,
+   "fg0.4_seed0.5": 0.653,
+   "fg0.4_seed0.6": 0.6496,
+   "fg0.4_seed0.7": 0.657,
+   "fg0.5_seed0.4": 0.6606,
+   "fg0.5_seed0.5": 0.6552,
+   "fg0.5_seed0.6": 0.6513,
+   "fg0.5_seed0.7": 0.6584,
+   "fg0.6_seed0.4": 0.6628,
+   "fg0.6_seed0.5": 0.6566,
+   "fg0.6_seed0.6": 0.6528,
+   "fg0.6_seed0.7": 0.6596
+  },
+  "det2d": {
+   "fg0.4_seed0.4": 0.5913,
+   "fg0.4_seed0.5": 0.5796,
+   "fg0.4_seed0.6": 0.5905,
+   "fg0.4_seed0.7": 0.5936,
+   "fg0.5_seed0.4": 0.5941,
+   "fg0.5_seed0.5": 0.5819,
+   "fg0.5_seed0.6": 0.5929,
+   "fg0.5_seed0.7": 0.596,
+   "fg0.6_seed0.4": 0.5963,
+   "fg0.6_seed0.5": 0.5842,
+   "fg0.6_seed0.6": 0.5948,
+   "fg0.6_seed0.7": 0.5981
+  },
+  "det2d_link": {
+   "fg0.4_seed0.4": 0.5887,
+   "fg0.4_seed0.5": 0.5752,
+   "fg0.4_seed0.6": 0.5861,
+   "fg0.4_seed0.7": 0.591,
+   "fg0.5_seed0.4": 0.5933,
+   "fg0.5_seed0.5": 0.5787,
+   "fg0.5_seed0.6": 0.5898,
+   "fg0.5_seed0.7": 0.595,
+   "fg0.6_seed0.4": 0.5967,
+   "fg0.6_seed0.5": 0.582,
+   "fg0.6_seed0.6": 0.5934,
+   "fg0.6_seed0.7": 0.5988
+  }
+ },
+ "chosen": {
+  "det3d": {
+   "fg_thr": 0.6,
+   "seed_thr": 0.4
+  },
+  "det2d": {
+   "fg_thr": 0.6,
+   "seed_thr": 0.7
+  },
+  "det2d_link": {
+   "fg_thr": 0.6,
+   "seed_thr": 0.7
+  }
+ },
+ "key": {
+  "nets": {
+   "det3d": "20c06ba383c2caa8157141161420d1e932a02d770a4241726642270bdfe8f79b",
+   "det2d": "21391fbbf8e965ab0e9ea0f972bffe6e0d1674b63411a0ccf2da34066bdc8785"
+  },
+  "input": "view_input/1"
+ }
+}

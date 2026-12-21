@@ -161,7 +161,8 @@
    "licence": "PSF-2.0",
    "url": "https://www.python.org",
    "bundled_in": "pyodide",
-   "used_for": "The Python interpreter inside Pyodide"
+   "licence_file": "vendor/LICENSE-cpython",
+   "used_for": "The Python interpreter inside Pyodide, and its standard library (python_stdlib.zip, served with this licence next to it)"
   },
   {
    "id": "emscripten",
@@ -977,6 +978,11 @@
    "name": "Pyodide",
    "licence": "MPL-2.0",
    "file": "vendor/LICENSE-pyodide"
+  },
+  {
+   "name": "CPython (the interpreter and standard library inside Pyodide)",
+   "licence": "PSF-2.0",
+   "file": "vendor/LICENSE-cpython"
   },
   {
    "name": "ONNX Runtime Web",
