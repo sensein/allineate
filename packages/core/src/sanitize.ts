@@ -68,7 +68,8 @@ export const RUN_LIMITS = {
 } as const;
 
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const STAMP = /^[a-z0-9]{1,32}$/;
+// a volume's stamp: a revision, and for a traced layer whose shapes the regions list hides, `.<hide revision>` after it (#149)
+const STAMP = /^[a-z0-9]{1,32}(?:\.[a-z0-9]{1,16})?$/;
 const DOC_ID = /^[a-z0-9]{1,16}$/;
 const DANDI_HOST = 'dandiarchive.s3.amazonaws.com';
 /** Kinds the page computes itself; reference models and the registry's programs come from the context. */

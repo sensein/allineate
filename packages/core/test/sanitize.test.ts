@@ -347,6 +347,8 @@ describe('sanitizeState: malformed or out-of-range run parameters', () => {
     expect(refusedRun(null, ctx, `precomputed://${SITE}virtual/seg/${Buffer.from('not json').toString('base64url')}`)).toMatch(/malformed/);
     expect(refusedRun({ level: 1 })).toMatch(/an object with a kind required/);
     expect(refusedRun(null, ctx, `precomputed://${SITE}virtual/seg/${encodeParams(P.hregions)}.BAD!`)).toMatch(/stamp/);
+    expect(refusedRun(null, ctx, `precomputed://${SITE}virtual/seg/${encodeParams(P.hregions)}.ab1.2.3`)).toMatch(/stamp/);
+    expect(refusedRun(null, ctx, `precomputed://${SITE}virtual/seg/${encodeParams(P.hregions)}.ab1.`)).toMatch(/stamp/);
   });
   it('unknown kinds and models', () => {
     expect(refusedRun({ ...P.hregions, kind: 'mystery' })).toMatch(/neither a built-in kind nor a reference model/);
@@ -816,6 +818,8 @@ describe('checkRunParams, classifySource and helpers', () => {
     expect(classifySource(`https://dandiarchive.s3.amazonaws.com/zarr/${A}/`, ctx)).toMatchObject({ kind: 'zarr' });
     expect(classifySource(slabUrl, ctx)).toEqual({ kind: 'slab', ids: [A, B], seams: false, url: slabUrl });
     expect(classifySource(segUrl(P.trace, SITE, '.ab12'), ctx)).toMatchObject({ kind: 'seg', stamp: 'ab12', params: P.trace });
+    // the regions list's hide revision after the trace's own (#149): a link made after hiding and showing a shape still loads
+    expect(classifySource(segUrl(P.trace, SITE, '.ab121.2'), ctx)).toMatchObject({ kind: 'seg', stamp: 'ab121.2', params: P.trace });
     expect(classifySource('n5://https://data.example/v', ctx)).toEqual({
       kind: 'host',
       host: 'data.example',

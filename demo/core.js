@@ -1358,7 +1358,7 @@ var RUN_LIMITS = {
   slabIds: 64
 };
 var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-var STAMP = /^[a-z0-9]{1,32}$/;
+var STAMP = /^[a-z0-9]{1,32}(?:\.[a-z0-9]{1,16})?$/;
 var DOC_ID = /^[a-z0-9]{1,16}$/;
 var DANDI_HOST = "dandiarchive.s3.amazonaws.com";
 var BUILTIN_KINDS = ["cells", "vessels", "regions", "hregions", "onnx", "py", "trace"];
