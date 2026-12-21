@@ -10,7 +10,7 @@ gate has been run.
 |---|---|---|
 | architecture | `hwseg.train.model.UNet3D`, 4 stages, width 16 (max 128), instance norm, 3-D kernels, strides 2,2,2 / 2,2,2 / 1,2,2 | same, in-plane kernels (`kernel_z: 1`), strides 1,2,2 x 3 |
 | parameters | 1.37 M | 0.48 M |
-| input | `x` (batch, 1, z, y, x) float32: log(I + 1) normalized by the view's p01 / p99, `(x - p01) / max(p99 - p01, 0.5)` (`hwseg.train.augment.normalize`; registry `onnx.norm: view`); z, y, x multiples of 4, 8, 8 | same; multiples of 1, 8, 8 (any number of planes) |
+| input | `x` (batch, 1, z, y, x) float32: log(I + 1) normalized by the view's p01 / p99, `(x - p01) / max(p99 - p01, 0.5)` (`hwseg.train.augment.normalize`; registry `onnx.norm: view`: in the browser, p01 / p99 of the voxels with data in each tile's own input, `generator.view_input` in Python); z, y, x multiples of 4, 8, 8 | same; multiples of 1, 8, 8 (any number of planes) |
 | outputs | `nuclei_prob`, `nuclei_dist` (probabilities, same shape as the input) | same, per plane |
 | instances | `hwseg.train.targets.decode_instances`, foreground 0.6, seed 0.4 (chosen on synthetic validation volumes) | per plane (foreground 0.6, seed 0.7), then `hwseg.synth.link` across planes; the browser decodes its output with the runtime's 3-D seeded watershed |
 | weights | Hugging Face `sensein/allineate`, `synth-detect-v2/` (fp32 5.5 MB, fp16 2.8 MB) | same folder (fp32 1.9 MB, fp16 1.0 MB) |
@@ -36,14 +36,18 @@ validated cell counter.
 | what | truth | `synth-det3d` | `synth-det2d` (+ link) |
 |---|---|---|---|
 | synthetic `vol3d`, instance F1 at IoU 0.5 (42 volumes) | known (visible nuclei) | 0.73 [0.60, 0.84] | 0.54 linked, 0.59 per plane |
+| the same by stain (14 volumes each, indicative) | known | YO 0.78, LEC 0.67, NN 0.43 | per plane: YO 0.63, LEC 0.60, NN 0.21 |
 | synthetic gaps (missing planes / box / sparse stacks) | known | 0.53-0.81 | 0.10-0.11 on masked s4 / s8; 0.58-0.70 on compact stacks |
-| synthetic single plane | known | 0.27 | 0.57 |
-| CellSeg3D mesoSPIM, centroid F1, zero-shot / leave-one-volume-out (6 volumes, 2632 cells) | human labels (public) | 0.82 / 0.84 | 0.84 / 0.86 |
-| CellSeg3D mesoSPIM, instance F1 at IoU 0.5 | human labels (public) | 0.01 / 0.03 | 0.05 / 0.06 |
+| synthetic single plane | known | 0.27 | 0.57 (YO 0.60, LEC 0.65, NN 0.40) |
+| CellSeg3D mesoSPIM, centroid F1, thresholds not tuned / leave-one-volume-out (6 volumes, 2632 cells; browser tiling and normalization) | human labels (public) | 0.81 / 0.85 | 0.82 / 0.74 |
+| CellSeg3D mesoSPIM, instance F1 at IoU 0.5 | human labels (public) | 0.01 / 0.02 | 0.06 / 0.06 |
 | DANDI 000108 #155 benchmark, instance F1 with the nuclei rule on `vol3d` | rule (consistency only) | 0.29 (baseline model 0.29) | 0.27 per plane |
 
 The public check shows that the detectors find real cells but draw objects 4-5 x smaller than the human labels,
-which cover whole reporter-filled cells. On the benchmark, agreement with a weak rule is consistency, not accuracy.
+which cover whole reporter-filled cells. "Thresholds not tuned": the synthetic-validation thresholds; the
+resampling factor (f = 4) was set from the dataset's label extents. Leave-one-volume-out selects on F1 at IoU 0.5,
+which these masks barely reach, and for `det2d` it picks over-split settings (lower centroid F1). The by-stain
+numbers are weakest for NN, the stain with the lowest contrast prior. On the benchmark, agreement with a weak rule is consistency, not accuracy.
 ONNX parity with PyTorch: agreement at 0.5 at least 0.99998, fp32 max difference 3.5e-4, fp16 1.3e-2. Build paths
 were stripped (#165). Details and sha256: [SYNTH-DETECT.md](../SYNTH-DETECT.md#onnx-export-and-publication).
 
@@ -52,8 +56,10 @@ were stripped (#165). Details and sha256: [SYNTH-DETECT.md](../SYNTH-DETECT.md#o
 - Synthetic accuracy is accuracy on the generator's problem, not on 000108; no human annotation of 000108 nuclei
   exists yet.
 - One public dataset (mouse, a cytoplasmic reporter, voxel size not published): detection only.
-- In the browser the input percentiles come from the job's box and slab (usually larger than a 16 x 128 x 128
-  training view), and `synth-det2d`'s planes are joined by the runtime's 3-D watershed rather than `hwseg.synth.link`.
+- In the browser each tile is normalized by its own percentiles (its 128 x 128 read box over the slab, as training's
+  16 x 128 x 128 views); a tile mostly outside the tissue is stretched by its own range and may give spurious
+  detections (not evaluated). `synth-det2d`'s planes are joined by the runtime's 3-D watershed rather than
+  `hwseg.synth.link`, so its linked 3-D scores do not carry over to the browser (only its per-plane scores do).
 - See [SYNTH-DETECT.md](../SYNTH-DETECT.md#limits).
 
 ## Licence and citations

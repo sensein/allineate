@@ -6,8 +6,9 @@ CC-BY-4.0): six volumes of a cleared whole mouse brain imaged on a mesoSPIM, eve
 
 Protocol, declared before scoring:
 
-- **Input.** The stored uint16 volume, log(I + 1) (the bank's units), view normalization with the volume's own p01 /
-  p99 (``generator.normalize``). Neither the TIFFs, the data record nor the paper give the voxel size of these
+- **Input.** The stored uint16 volume, log(I + 1) (the bank's units), tiled as the browser tiles it (96-voxel cores,
+  16-voxel halos in-plane; 9-plane slabs with the model's z context) and each tile normalized by its own p01 / p99 of
+  the voxels with data (``generator.view_input``, the browser's ``viewStats``; ``tiled_predict``). Neither the TIFFs, the data record nor the paper give the voxel size of these
   volumes, and the stored axis 0 is sampled about 4.6 x finer than axes 1 and 2 (median labeled-object extent 23 vs
   5 voxels). The detectors take no spacing input, so what matters is the object's size and shape in voxels: axis 0 is
   block-averaged by a factor ``f`` (zero-shot: 4, so objects are about isotropic in voxels and about 5-6 voxels
@@ -23,7 +24,8 @@ Protocol, declared before scoring:
   the interpolated precision-recall curve); prevalence per volume (foreground voxel fraction and nuclei per 10^6
   voxels); predicted / true counts.
 - **Thresholds.** Two rows per method. ``zero-shot``: the decoding thresholds chosen on synthetic validation volumes
-  (``evaluate.choose_params``) and ``f`` = 4, nothing tuned on this data. ``leave-one-volume-out``: for each volume,
+  (``evaluate.choose_params``), not tuned on this data; the resampling factor ``f`` = 4 was set from the dataset's
+  label extents. ``leave-one-volume-out``: for each volume,
   the thresholds of ``evaluate.GRID`` and ``f`` in ``FACTORS`` maximizing micro F1 at IoU 0.5 on the other five
   volumes, scored on the held-out one (held-out selection; the table pools the held-out volumes).
 - **Unit.** The volume (six), with per-volume F1 ranges; the nucleus counts (thousands) carry the precision of the
@@ -100,11 +102,34 @@ def repeat0(lab, f, n):
 
 
 def model_input(img):
-    """Normalized detector input from raw counts: log(I + 1), then the view normalization (p01 / p99 of the
-    volume), as ``generator.normalize`` does for a synthetic volume."""
-    v = np.log1p(np.asarray(img, np.float32))
-    p01, p99 = (float(x) for x in np.percentile(v, [1, 99]))
-    return G.normalize(dict(image=v, p01=p01, p99=p99))
+    """log(I + 1) of raw counts (the bank's units); normalization is per tile (``tiled_predict``)."""
+    return np.log1p(np.asarray(img, np.float32))
+
+
+# The browser's tiling of these models (registry: tile core 96, halo 16 in-plane; the slab is the view's planes, 9 at
+# the default depth, plus z_context planes on each side: 4 for det3d, 0 for det2d).
+TILE_CORE = (9, 96, 96)
+TILE_HALO = {"det3d": (4, 16, 16), "det2d": (0, 16, 16)}
+
+
+def _spans(n, core, halo):
+    """[(core0, core1, read0, read1)] along one axis: cores of ``core`` from 0, reads ``halo`` wider, clipped."""
+    return [(c, min(c + core, n), max(c - halo, 0), min(c + core + halo, n)) for c in range(0, n, core)]
+
+
+def tiled_predict(net, v, sp, device, halo, core=TILE_CORE):
+    """(fg, dist) of the log volume ``v`` as the browser computes them: each tile's read box normalized by its own
+    p01 / p99 (``generator.view_input``: voxels with data only), the network run on it, its core kept (the browser
+    also feather-blends the 16-voxel halos; that is left out here)."""
+    from .evaluate import predict
+    fg, dist = np.zeros(v.shape, np.float32), np.zeros(v.shape, np.float32)
+    for z0, z1, z2, z3 in _spans(v.shape[0], core[0], halo[0]):
+        for y0, y1, y2, y3 in _spans(v.shape[1], core[1], halo[1]):
+            for x0, x1, x2, x3 in _spans(v.shape[2], core[2], halo[2]):
+                f, d = predict(net, G.view_input(v[z2:z3, y2:y3, x2:x3]), sp, device)
+                c = (slice(z0 - z2, z1 - z2), slice(y0 - y2, y1 - y2), slice(x0 - x2, x1 - x2))
+                fg[z0:z1, y0:y1, x0:x1], dist[z0:z1, y0:y1, x0:x1] = f[c], d[c]
+    return fg, dist
 
 
 # --------------------------------------------------------------------------------------------- metrics
@@ -213,7 +238,7 @@ def _summary(rows, radius_um, sp):
 def evaluate(runs, data, sp, device, params_by_run, grid=None, factors=FACTORS, log=print):
     """{run: {method: {zero-shot, leave-one-volume-out}}} on the volumes ``data`` [(name, img, labels)]; ``sp`` is
     the nominal spacing of the block-averaged grid (z, y, x um)."""
-    from .evaluate import GRID, load_nets, predict
+    from .evaluate import GRID, load_nets
     grid = grid or GRID
     factors = tuple(sorted(set(factors) | {ZERO_SHOT_FACTOR}))
     native_sp = (sp[0] / ZERO_SHOT_FACTOR, sp[1], sp[2])     # nominal native voxel (axis 0 finer by the factor)
@@ -238,7 +263,7 @@ def evaluate(runs, data, sp, device, params_by_run, grid=None, factors=FACTORS, 
         return (sp[0] * f / ZERO_SHOT_FACTOR, sp[1], sp[2])
     for run, (r3, r2) in runs.items():
         nets = load_nets({"det3d": r3, "det2d": r2}, device)
-        preds = {(f, n, k): predict(net, x, sp_of(f), device) for f in factors for n, x in xs[f]
+        preds = {(f, n, k): tiled_predict(net, x, sp_of(f), device, TILE_HALO[k]) for f in factors for n, x in xs[f]
                  for k, net in nets.items()}
         out["runs"][run] = {}
         for method, net_name in (("det3d", "det3d"), ("det2d_link", "det2d")):

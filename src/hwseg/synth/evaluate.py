@@ -64,7 +64,9 @@ def _job(args):
         row, layout = G.random_case(rng, SHAPE[0], (kind,), stride=stride)
         case = (row, layout)
     s = G.generate(seed, SHAPE, PR.load(), stain, case=case)
-    return dict(seed=seed, case=case_name, stain=stain, x=G.normalize(s), inst=s["inst"], obs=s["observed"],
+    # the browser's input: percentiles over the voxels with data (the volume is one training-sized view, 16 x 128 x 128,
+    # as a browser tile's read box is 128 x 128 in-plane)
+    return dict(seed=seed, case=case_name, stain=stain, x=G.view_input(s["image"]), inst=s["inst"], obs=s["observed"],
                 faint=s["faint"], sp=s["spacing_um"], meta=s["meta"])
 
 
@@ -295,6 +297,36 @@ def _bench_sections(acc):
     return sec
 
 
+INPUT_VERSION = "view_input/1"     # the input normalization evaluation uses (generator.view_input)
+
+
+def net_hashes(runs):
+    """{name: sha256 of the run's newest checkpoint file} (what a saved selection or report was computed with)."""
+    import hashlib
+    from ..train.loop import latest_checkpoint
+    out = {}
+    for name, rd in runs.items():
+        ck = latest_checkpoint(rd)
+        if ck is None:
+            raise FileNotFoundError(f"{rd}: no checkpoint")
+        h = hashlib.sha256()
+        with open(ck, "rb") as f:
+            for b in iter(lambda: f.read(1 << 20), b""):
+                h.update(b)
+        out[name] = h.hexdigest()
+    return out
+
+
+def _reuse(path, key):
+    """The saved JSON at ``path`` when it was made with ``key`` (the networks' hashes, the input version, ...), else None
+    (restart-safe without reusing results of other networks)."""
+    if not os.path.exists(path):
+        return None
+    with open(path) as f:
+        d = json.load(f)
+    return d if d.get("key") == key else None
+
+
 def load_nets(runs, device):
     from ..evaluate import cases_bench as CB
     nets = {}
@@ -321,20 +353,20 @@ def main(argv=None):
     os.makedirs(a.out, exist_ok=True)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     nets = load_nets({"det3d": a.det3d, "det2d": a.det2d}, device)
+    key = dict(nets=net_hashes({"det3d": a.det3d, "det2d": a.det2d}), input=INPUT_VERSION)
     pfile = os.path.join(a.out, "params.json")
-    if os.path.exists(pfile):
-        with open(pfile) as f:
-            sel = json.load(f)
+    sel = _reuse(pfile, key)
+    if sel is not None:
         params = sel["chosen"]
     else:
         params, sel = choose_params(nets, device, a.val_per_cell, a.workers)
         with open(pfile, "w") as f:
-            json.dump(sel, f, indent=1)
+            json.dump(dict(sel, key=key), f, indent=1)
     sfile = os.path.join(a.out, "synthetic.json")
-    if not os.path.exists(sfile):
+    if _reuse(sfile, dict(key, params=params)) is None:
         rep = synthetic(nets, device, params, a.per_cell, a.workers)
         with open(sfile, "w") as f:
-            json.dump(rep, f, indent=1, default=str)
+            json.dump(dict(rep, key=dict(key, params=params)), f, indent=1, default=str)
     if a.bench:
         rep = benchmark(nets, a.ref, device, params, max_views=a.max_views, overrides=a.overrides)
         with open(os.path.join(a.out, "benchmark.json"), "w") as f:

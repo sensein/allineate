@@ -390,3 +390,54 @@ def test_public_evaluate_plumbing(monkeypatch):
         assert set(lo["params"]) == {"v0", "v1", "v2"}
         assert lo["instances"]["thresholds"]["0.1"]["f1"] > 0.9
         assert lo["centroid"]["f1"] > 0.9 and lo["ap_iou50"] is not None
+
+
+def test_view_stats_match_the_browser_golden():
+    """The Python view normalization gives the browser's recorded p01 / p99 (parity golden, also checked in TS)."""
+    import json
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(root, "packages/runtime/test/golden/parity.json")) as f:
+        cases = json.load(f)["viewStats"]
+    assert len(cases) >= 5
+    for name, c in cases.items():
+        st = G.view_stats(np.asarray(c["values"], np.float32))
+        if c["stats"] is None:
+            assert st is None, name
+            continue
+        assert abs(st[0] - c["stats"]["center"]) <= 1.5e-4, name
+        assert abs(max(st[1] - st[0], G.VIEW_MIN_RANGE) - c["stats"]["scale"]) <= 1.5e-4, name
+
+
+def test_view_input_uses_only_voxels_with_data(priors):
+    """Evaluation input = the browser's: percentiles over the voxels with data, not the whole volume before removal."""
+    s = G.generate(7, SHAPE, priors, "YO", case=(dict(view_id="s", case="chunk", gap_kind="chunk",
+                                                      gap_box="0:8;0:24;0:24",
+                                                      kept_planes=";".join(map(str, range(16)))), "masked"))
+    img = s["image"]
+    assert (img[~s["observed"]] == 0).all()
+    p01, p99 = np.percentile(img[s["observed"]].astype(np.float64), [1, 99])
+    want = (img - p01) / max(p99 - p01, 0.5)
+    assert np.allclose(G.view_input(img), want, atol=1e-5)
+    assert not np.allclose(G.view_input(img), G.normalize(s), atol=1e-3)     # training's p01 / p99 saw removed voxels
+    assert np.array_equal(G.view_input(np.zeros((2, 4, 4), np.float32)), np.zeros((2, 4, 4), np.float32))
+
+
+def test_tiled_predict_normalizes_each_tile_by_itself(monkeypatch):
+    """Browser tiling: every voxel comes from exactly one tile core, and each tile sees its own read box normalized."""
+    from hwseg.synth import evaluate as EV
+    from hwseg.synth import public as PB
+    rng = np.random.default_rng(0)
+    v = rng.uniform(4, 8, (20, 130, 100)).astype(np.float32)
+    v[:, :40] += 3.0                                    # a bright band: tiles differ in their percentiles
+    seen = []
+
+    def ident(net, x, sp, device):
+        seen.append(x.shape)
+        return x.copy(), x.copy()
+    monkeypatch.setattr(EV, "predict", ident)
+    fg, _ = PB.tiled_predict(None, v, (2.0, 2.0, 2.0), None, PB.TILE_HALO["det3d"])
+    assert len(seen) == 3 * 2 * 2 and max(s[1] for s in seen) == 96 + 16
+    # the tile with core [9:18, 96:130, 0:96] reads [5:20, 80:130, 0:100]
+    want = G.view_input(v[5:20, 80:130, 0:100])[4:13, 16:50, 0:96]
+    assert np.allclose(fg[9:18, 96:130, 0:96], want, atol=1e-6)
+    assert not np.allclose(fg, G.view_input(v), atol=1e-2)

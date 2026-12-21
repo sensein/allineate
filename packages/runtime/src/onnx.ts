@@ -36,7 +36,7 @@ export interface OnnxSpec {
   z_context?: number;
   /**
    * 'acquisition': (log(I+1) - center) / scale, from the source's coarse level (acquisitionStats); 'view': (log(I+1) - p01) /
-   * max(p99 - p01, 0.5) over the job's own box and slab (viewStats, the synthetic-data detectors of issue #157); 'none':
+   * max(p99 - p01, 0.5) over each tile's own input (viewStats, the synthetic-data detectors of issue #157); 'none':
    * log(I+1) as is
    */
   norm: 'acquisition' | 'view' | 'none';
@@ -326,12 +326,21 @@ export const VIEW_MIN_SCALE = 0.5;
 /**
  * The view normalization of hwseg.train.augment.normalize ('view'): center = p01 and scale = max(p99 - p01, 0.5) of the log
  * intensity of the voxels with data (0 is "no data"). Training took p01 / p99 over each 16 x 128 x 128 view; the browser takes
- * them over the job's box and slab, which is usually larger.
+ * them over each tile's own input (its read box over the slab: 128 x 128 in-plane at the registry tiling), so a tile's output
+ * depends only on what it reads (tiles are cached and reused across views) and the region matches training's.
+ * hwseg.synth.generator.view_stats is the Python counterpart (parity golden).
  */
 export function viewStats(v: Float32Array, level?: number): NormStats {
+  const s = viewStatsOrNull(v, level);
+  if (!s) throw new RangeError('the view has no data: no intensity reference');
+  return s;
+}
+
+/** viewStats, or null when fewer than 16 voxels hold data (a tile outside the tissue / acquisition). */
+export function viewStatsOrNull(v: Float32Array, level?: number): NormStats | null {
   let m = 0;
   for (let i = 0; i < v.length; i++) if (v[i]! > 0) m++;
-  if (m < 16) throw new RangeError('the view has no data: no intensity reference');
+  if (m < 16) return null;
   const vals = new Float32Array(m);
   for (let i = 0, k = 0; i < v.length; i++) if (v[i]! > 0) vals[k++] = v[i]!;
   vals.sort();

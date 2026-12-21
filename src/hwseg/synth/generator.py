@@ -500,7 +500,61 @@ def generate(seed, shape=(16, 128, 128), priors=None, stain=None, spacing_um=Non
 
 
 def normalize(sample):
-    """The model input: the view normalization of ``hwseg.train.augment.normalize`` with the volume's own p01 / p99
-    (missing voxels map to (0 - p01) / range, as a bank view's missing chunks do)."""
+    """The training input: the view normalization of ``hwseg.train.augment.normalize`` with the volume's own p01 / p99
+    taken before any voxel was removed (missing voxels map to (0 - p01) / range, as a bank view's missing chunks do).
+    Evaluation uses ``view_input`` instead, which is what the browser computes."""
     from ..train.augment import normalize as norm
     return norm(sample["image"], sample["p01"], sample["p99"])
+
+
+VIEW_MIN_RANGE = 0.5      # augment.normalize's floor; the browser's VIEW_MIN_SCALE
+VIEW_MIN_VOXELS = 16      # fewer voxels with data: no intensity reference (the browser's viewStatsOrNull)
+
+
+def view_stats(image):
+    """(p01, p99) of the log intensity over the voxels with data (> 0; 0 is "no data"), linear-interpolated
+    percentiles; None when fewer than ``VIEW_MIN_VOXELS`` voxels hold data. The Python counterpart of the browser's
+    ``viewStats`` (packages/runtime/src/onnx.ts; parity golden ``viewStats`` in packages/runtime/test/golden/parity.json)."""
+    a = np.asarray(image, np.float32)
+    a = a[a > 0].astype(np.float64)
+    if a.size < VIEW_MIN_VOXELS:
+        return None
+    p01, p99 = np.percentile(a, [1, 99])
+    return float(p01), float(p99)
+
+
+def view_stats_golden(path):
+    """Write the ``viewStats`` section of the runtime's parity golden (``path``: packages/runtime/test/golden/parity.json):
+    fixed inputs and this function's (center, scale) = (p01, max(p99 - p01, 0.5)), rounded to 4 decimals as the browser
+    rounds; the TypeScript and Python tests both check them. The other sections are kept; run prettier --write on the file
+    afterwards (the repository's JSON style)."""
+    import json
+    rng = np.random.default_rng(157)
+    cases = {
+        "ramp with no-data voxels": [0.0] * 100 + [1 + k / 900 for k in range(900)],
+        "log-normal, 20% no data": list(np.where(rng.random(1000) < 0.2, 0, rng.lognormal(1.8, 0.25, 1000))),
+        "flat (range floor)": [4.0] * 64,
+        "too few voxels with data": [0.0] * 90 + [5.0] * 10,
+        "two populations": list(np.r_[rng.normal(5.0, 0.2, 700), rng.normal(8.0, 0.5, 60), np.zeros(40)]),
+    }
+    out = {}
+    for name, vals in cases.items():
+        v = [round(float(x), 4) for x in vals]
+        st = view_stats(np.asarray(v, np.float32))
+        out[name] = dict(values=v, stats=None if st is None else dict(
+            center=round(st[0], 4), scale=round(max(st[1] - st[0], VIEW_MIN_RANGE), 4)))
+    with open(path) as f:
+        golden = json.load(f)
+    golden["viewStats"] = out
+    with open(path, "w") as f:
+        f.write(json.dumps(golden, indent=2) + "\n")
+    return out
+
+
+def view_input(image):
+    """The detector input as the browser computes it for one tile: ``image`` (log(I + 1), 0 = no data) normalized by
+    its own ``view_stats``, so voxels removed from the data play no part (unlike ``normalize``, whose percentiles saw
+    them). Without data: (image - 0) / 0.5, as the browser does."""
+    from ..train.augment import normalize as norm
+    st = view_stats(image)
+    return norm(image, 0.0, VIEW_MIN_RANGE) if st is None else norm(image, st[0], st[1], VIEW_MIN_RANGE)

@@ -980,9 +980,14 @@ function acquisitionStats(v, dims, sp, level) {
 }
 var VIEW_MIN_SCALE = 0.5;
 function viewStats(v, level) {
+  const s = viewStatsOrNull(v, level);
+  if (!s) throw new RangeError("the view has no data: no intensity reference");
+  return s;
+}
+function viewStatsOrNull(v, level) {
   let m = 0;
   for (let i = 0; i < v.length; i++) if (v[i] > 0) m++;
-  if (m < 16) throw new RangeError("the view has no data: no intensity reference");
+  if (m < 16) return null;
   const vals = new Float32Array(m);
   for (let i = 0, k = 0; i < v.length; i++) if (v[i] > 0) vals[k++] = v[i];
   vals.sort();
@@ -1691,7 +1696,6 @@ import { Slab, Zarr } from "./zarr.js";
 
 // packages/runtime/src/backends/onnx.ts
 import { webGpuCompatNote } from "./webgpu-compat.js";
-var VIEW_STATS_MAX_VOXELS = 16e6;
 var TRANSIENT_GPU = /device\s*(?:was\s+|is\s+|has\s+been\s+)?lost|lost\s+device|out\s*of\s*memory|\bOOM\b|allocation\s+failed|failed\s+to\s+allocate/i;
 var COMPILE_GPU = new RegExp(
   [
@@ -1863,31 +1867,15 @@ var OnnxBackend = class {
     throw new Error(`${job.model}: no ONNX Runtime session (${failed.join("; ")})`);
   }
   /**
-   * the input normalization of a job: the run parameters' `norm`, or the source's acquisition reference (computed once), or for
-   * 'view' the percentiles of the job's own box and slab (computed once per job; the middle plane when the slab is large)
+   * the input normalization of a job: the run parameters' `norm`, or the source's acquisition reference (computed once). 'view'
+   * has none per job: each tile is normalized by its own input's percentiles (runTile), so a tile's output depends only on
+   * what it reads and lattice tiles can be reused across views (viewIndependent).
    */
   norm(job, vol, spec) {
     if (spec.norm === "none") return Promise.resolve(null);
     const given = job.params.norm;
     if (given && Number.isFinite(given.center) && given.scale > 0) return Promise.resolve(given);
-    if (spec.norm === "view") {
-      const vkey = `view:${job.key}`;
-      let q = this.norms.get(vkey);
-      if (!q) {
-        q = (async () => {
-          const [y0, y1, x0, x1] = job.box;
-          let { zA, zB } = job.z;
-          if ((zB - zA) * (y1 - y0) * (x1 - x0) > VIEW_STATS_MAX_VOXELS) {
-            zA = Math.floor((zA + zB - 1) / 2);
-            zB = zA + 1;
-          }
-          return viewStats(await vol.crop(job.level, zA, zB, y0, y1, x0, x1), job.level);
-        })();
-        this.norms.set(vkey, q);
-        q.catch(() => this.norms.delete(vkey));
-      }
-      return q;
-    }
+    if (spec.norm === "view") return Promise.resolve(null);
     const key = JSON.stringify(job.src ?? null);
     let p = this.norms.get(key);
     if (!p) {
@@ -1911,6 +1899,7 @@ var OnnxBackend = class {
     const s = await this.session(job, precision, ctx);
     throwIfCancelled(ctx.signal);
     const norm = await this.norm(job, vol, spec);
+    const perTile = spec.norm === "view" && !norm;
     const t = tilingFor(job, { backend: "onnx", levels: vol.levels, onnx: spec, viewIndependent: true, fresh: !!job.fresh });
     const sp = [...vol.levels[job.level].sp];
     return {
@@ -1921,7 +1910,7 @@ var OnnxBackend = class {
       bounds: t.bounds,
       caps: CAPS(s.ep),
       decode: { ...spec.decode, sp },
-      params: { norm, precision },
+      params: { norm, precision, ...perTile ? { viewPerTile: true } : {} },
       info: {
         ep: s.ep,
         epReason: this.reason,
@@ -1931,7 +1920,7 @@ var OnnxBackend = class {
         ...s.precision !== precision ? { requested: precision, precisionNote: s.note } : {},
         weights: { url: s.url, sha256: s.sha256 },
         load_ms: s.ms,
-        norm,
+        norm: perTile ? "view: p01 / p99 of each tile" : norm,
         ...t.replaced ? { replaced: t.replaced } : {}
       }
     };
@@ -1949,7 +1938,8 @@ var OnnxBackend = class {
     const raw = await vol.crop(job.level, zA2, zB2, Y0, Y1, X0, X1);
     throwIfCancelled(ctx.signal);
     const pd = paddedShape(dims, spec.multiple);
-    const x = padEdge(normalizeInput(raw, prep.params?.norm ?? null), dims, pd);
+    const n = prep.params?.viewPerTile ? viewStatsOrNull(raw, job.level) ?? { center: 0, scale: VIEW_MIN_SCALE } : prep.params?.norm ?? null;
+    const x = padEdge(normalizeInput(raw, n), dims, pd);
     throwIfCancelled(ctx.signal);
     const t1 = now3();
     const feeds = () => ({ [spec.input ?? "x"]: new ort.Tensor("float32", x, [1, 1, ...pd]) });
@@ -3009,6 +2999,7 @@ export {
   tilingFor,
   transferables,
   viewStats,
+  viewStatsOrNull,
   watershedIft,
   webgpuFailure,
   withOnnx,
