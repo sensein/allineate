@@ -16,7 +16,9 @@ because 000108 is not isotropic and its acquisition is known:
   compact) and a single plane. Missing voxels are 0 in log units (the bank's "no data").
 
 Truth is the instance label volume after rasterization (``inst``, uint16): every labeled voxel belongs to exactly
-one nucleus, and every nucleus in ``inst`` has at least one voxel. ``generate`` is a pure function of its arguments
+one nucleus, and every nucleus in ``inst`` has at least one voxel. Nuclei whose contrast-to-noise ratio in the
+noise-free image is under a floor (``visibility``, CNR 3) are not truth: their voxels are returned as ``faint``, a
+don't-care region, so a miss means a visible nucleus was missed. ``generate`` is a pure function of its arguments
 and the seed."""
 from __future__ import annotations
 
@@ -64,6 +66,7 @@ class Domain:
     hard_core: float = 0.75                       # minimum center distance as a fraction of the summed radii
     voxel_jitter: tuple = (0.85, 1.2)             # in-plane voxel size factor around the bank's grid
     max_voxel_um: float = 5.25                    # in-plane voxel limit (as the nuclei rule; finer levels only)
+    cnr_floor: float = 3.0                        # visibility floor per nucleus (``visibility``); 0 keeps every one
 
 
 DOMAIN = Domain()
@@ -77,25 +80,37 @@ def _logu(rng, r):
     return float(math.exp(rng.uniform(math.log(r[0]), math.log(r[1]))))
 
 
-# Sizes and densities come from levels whose in-plane voxel resolves a nucleus (4x level 0, 15x levels 0-3): at 4x
-# level 1 (about 5 x 7 x 5 um voxels) most rule instances are one voxel, so their size is the voxel, not the nucleus.
+# Sizes and densities come from voxel grids that resolve a nucleus (in-plane voxel <= 2.7 um: 4x level 0, 15x levels
+# 0-3). At 4x level 1 (about 5 x 7 x 5 um voxels) most rule instances are one voxel, so their size is the voxel, not
+# the nucleus. The filter tests each grid: a level cell mixes grids (YO level 1 holds 4x level 1 and 15x level 1), and
+# testing the cell's finest grid let 4x level 1 into the YO prior (8.4 um instead of 7.1 um; issue #157).
 PRIOR_MAX_VOXEL_UM = 2.7
+# A grid needs this many rule instances to count: at 15x level 0 (0.34 um voxels) the rule finds 2 nuclei in its
+# views, so its size and density medians say nothing about the tissue.
+PRIOR_MIN_INSTANCES = 50
 
 
 def _prior(priors, stain, key, default, max_voxel_um=PRIOR_MAX_VOXEL_UM):
-    """Median of ``key`` pooled (count-weighted) over the stain's levels with in-plane voxels of at most
-    ``max_voxel_um``, or ``default``."""
+    """Median of ``key`` pooled (count-weighted) over the stain's voxel grids with in-plane voxels of at most
+    ``max_voxel_um`` and at least ``PRIOR_MIN_INSTANCES`` rule instances (a cell's ``grids``), or ``default``. A priors file without per-grid statistics falls back to
+    whole level cells whose coarsest grid passes the filter (never a cell that mixes in a coarser grid)."""
     if not priors:
         return default
     cells = priors.get("stains", {}).get(stain, {})
     vals, wts = [], []
     for c in cells.values():
-        if not c.get("voxel_um") or min(v[2] for v in c["voxel_um"]) > max_voxel_um:
-            continue
-        q = c.get(key)
-        if q and q.get("median") is not None and np.isfinite(q["median"]):
-            vals.append(q["median"])
-            wts.append(q.get("n", 1))
+        if c.get("grids"):
+            units = [g for g in c["grids"].values() if g.get("voxel_um") and g["voxel_um"][2] <= max_voxel_um
+                     and g.get("instances", 0) >= PRIOR_MIN_INSTANCES]
+        elif c.get("voxel_um") and max(v[2] for v in c["voxel_um"]) <= max_voxel_um:
+            units = [c]
+        else:
+            units = []
+        for u in units:
+            q = u.get(key)
+            if q and q.get("median") is not None and np.isfinite(q["median"]):
+                vals.append(q["median"])
+                wts.append(q.get("n", 1))
     return float(np.average(vals, weights=wts)) if vals else default
 
 
@@ -333,11 +348,55 @@ def render(rng, scene: Scene, domain=DOMAIN):
     counts = rng.poisson(np.clip(lin * gain, 0, 1e7)).astype(np.float32) + rng.normal(0, rd, shape).astype(np.float32)
     dark = _u(rng, domain.dark_level)                                 # camera offset: data never reach 0
     img = np.log1p(np.clip(counts / gain, 0, None) + dark).astype(np.float32)
+    # visibility: nuclei below the contrast floor leave the truth and become "faint" (don't-care) voxels
+    faint = np.zeros(shape, bool)
+    vis = dict(n=0, faint=0)
+    if n and domain.cnr_floor > 0:
+        cnr = visibility(lin, inst, tissue & ~ves, sp, gain, rd, dark, scene.diameter_um)
+        bad = np.concatenate([[False], cnr < domain.cnr_floor])
+        faint = bad[inst]
+        inst = relabel(np.where(faint, 0, inst))
+        vis = dict(n=n, faint=int(bad.sum()), cnr_median=round(float(np.median(cnr)), 3))
+    prm.update(cnr_floor=domain.cnr_floor, nuclei_faint=vis["faint"], cnr_median=vis.get("cnr_median"))
     prm.update(psf_fwhm_um=[round(fa, 3), round(fl, 3), round(fl, 3)], bias_sigma=round(bias_s, 4),
                bias_scale_um=round(bias_l, 1), photons=round(ph, 2), read_noise=round(rd, 3), dark=round(dark, 3),
                object_cv=round(cv, 3),
-               nuclei_placed=int(len(radii)), nuclei=n)
-    return img, inst, ves, tissue, prm
+               nuclei_placed=int(len(radii)), nuclei=n, nuclei_visible=int(inst.max()))
+    return img, inst, ves, tissue, prm, faint
+
+
+def visibility(lin, inst, tissue, spacing_um, gain, read_noise, dark, diameter_um):
+    """Contrast-to-noise ratio of each nucleus (ids 1..n of ``inst``) in the noise-free image ``lin`` (linear
+    intensity after the PSF and the bias field, before noise), in the log(I + 1) units the detector sees.
+
+    contrast_k = mean over the nucleus's voxels of (clean - local background), the local background being a
+    normalized Gaussian average of the clean image over tissue voxels outside every nucleus and vessel (``tissue`` is
+    passed without vessels; sigma 1.5 x the median
+    diameter); noise_k = the standard error of that mean under the Poisson-Gaussian sensor model (shot noise of
+    ``lin * gain`` photons plus ``read_noise``, independent per voxel since the noise is added after the PSF);
+    clutter = the spread (std) of the background residual smoothed at the nucleus scale (sigma = diameter / 4), the
+    texture and vessels a nucleus must stand out from. CNR_k = contrast_k / sqrt(noise_k^2 + clutter^2). A Rose-type
+    criterion (CNR >= 3, ``Domain.cnr_floor``) then separates detectable nuclei from ones no detector could see."""
+    from scipy.ndimage import gaussian_filter
+    sp = np.asarray(spacing_um, float)
+    clean = np.log1p(np.clip(lin, 0, None) + dark).astype(np.float32)
+    n = int(inst.max())
+    w = (tissue & (inst == 0)).astype(np.float32)
+    s_bg = np.maximum(1.5 * diameter_um / sp, 0.5)
+    num = gaussian_filter(clean * w, s_bg, mode="nearest")
+    den = gaussian_filter(w, s_bg, mode="nearest")
+    bg = np.where(den > 1e-3, num / np.maximum(den, 1e-6), float(np.median(clean[w > 0])) if w.any() else 0.0)
+    res = clean - bg
+    lab = inst.ravel().astype(np.int64)
+    cnt = np.bincount(lab, minlength=n + 1)[1:].astype(float)
+    contrast = np.bincount(lab, weights=res.ravel(), minlength=n + 1)[1:] / np.maximum(cnt, 1)
+    var_lin = (np.clip(lin, 0, None) * gain + read_noise ** 2) / gain ** 2         # variance of counts / gain
+    var_log = var_lin / (np.clip(lin, 0, None) + dark + 1.0) ** 2                  # delta method for log(I + 1)
+    noise = np.sqrt(np.bincount(lab, weights=var_log.ravel(), minlength=n + 1)[1:] / np.maximum(cnt, 1) ** 2)
+    sm = gaussian_filter(res * w, np.maximum(diameter_um / 4 / sp, 0.3), mode="nearest") / np.maximum(
+        gaussian_filter(w, np.maximum(diameter_um / 4 / sp, 0.3), mode="nearest"), 1e-6)
+    clutter = float(np.std(sm[w > 0])) if (w > 0).sum() > 10 else 0.0
+    return (contrast / np.sqrt(noise ** 2 + clutter ** 2 + 1e-12)).astype(np.float64)
 
 
 # --------------------------------------------------------------------------------------------- case recipes
@@ -393,7 +452,9 @@ def generate(seed, shape=(16, 128, 128), priors=None, stain=None, spacing_um=Non
     taller and the kept planes give ``shape``'s depth, so the output keeps ``shape`` except for ``single`` (1 plane).
 
     Returns a dict: ``image`` (z, y, x) float32 log(I + 1) with missing voxels 0; ``inst`` uint16 truth on the
-    returned planes (also at missing voxels: the truth exists, the data does not); ``observed`` bool; ``spacing_um``
+    returned planes (also at missing voxels: the truth exists, the data does not), visible nuclei only; ``faint``
+    bool, the voxels of nuclei under the contrast floor (``visibility``; neither truth nor background: training
+    ignores them and scoring drops predictions that fall on them); ``observed`` bool; ``spacing_um``
     (z = the plane spacing for compact stacks); ``p01`` / ``p99`` of the whole volume before any voxel is removed
     (as the bank's rows carry them); ``vessels``, ``tissue``; ``meta`` (every drawn parameter)."""
     rng = np.random.default_rng(np.random.SeedSequence([int(seed), 157]))
@@ -410,7 +471,7 @@ def generate(seed, shape=(16, 128, 128), priors=None, stain=None, spacing_um=Non
         full_shape = (shape[0] * s, *shape[1:])
         row["kept_planes"] = ";".join(map(str, range(int(row["kept_planes"].split(";")[0]), full_shape[0], s)))
     scene = draw_scene(rng, full_shape, priors, stain, spacing_um, domain)
-    img, inst, ves, tissue, prm = render(rng, scene, domain)
+    img, inst, ves, tissue, prm, faint = render(rng, scene, domain)
     p01, p99 = (float(v) for v in np.percentile(img, [1, 99]))
     obs = np.ones(img.shape, bool)
     sp = np.asarray(scene.spacing_um, np.float32)
@@ -422,7 +483,7 @@ def generate(seed, shape=(16, 128, 128), priors=None, stain=None, spacing_um=Non
         if len(kept) > 1:
             row["plane_spacing_um"] = float(np.diff(kept).min() * sp[0])
         img, obs, planes = CS.apply_case(img, row, layout)
-        inst, ves, tissue = inst[planes], ves[planes], tissue[planes]
+        inst, ves, tissue, faint = inst[planes], ves[planes], tissue[planes], faint[planes]
         sp = CS.case_spacing(row, layout)
         if layout == "compact":
             inst = relabel(inst)
@@ -433,6 +494,7 @@ def generate(seed, shape=(16, 128, 128), priors=None, stain=None, spacing_um=Non
                 layout=layout, kept_planes=None if row is None else row["kept_planes"],
                 gap_box=None if row is None else row.get("gap_box"), n_instances=int(inst.max()), **prm)
     return dict(image=np.ascontiguousarray(img, np.float32), inst=np.ascontiguousarray(inst), observed=obs,
+                faint=np.ascontiguousarray(faint),
                 spacing_um=np.asarray(sp, np.float32), p01=p01, p99=p99, vessels=ves, tissue=tissue,
                 planes=np.asarray(planes), meta=meta)
 

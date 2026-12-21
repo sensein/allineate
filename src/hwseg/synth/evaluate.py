@@ -65,7 +65,7 @@ def _job(args):
         case = (row, layout)
     s = G.generate(seed, SHAPE, PR.load(), stain, case=case)
     return dict(seed=seed, case=case_name, stain=stain, x=G.normalize(s), inst=s["inst"], obs=s["observed"],
-                sp=s["spacing_um"], meta=s["meta"])
+                faint=s["faint"], sp=s["spacing_um"], meta=s["meta"])
 
 
 def volume_seeds(base, per_cell, cases=tuple(CASES), stains=G.STAINS):
@@ -97,13 +97,14 @@ def instances(method, fg, dist, sp, obs, fg_thr=0.5, seed_thr=0.6):
     return L.link(planes, observed=obs)
 
 
-def per_plane(gt, pred, obs):
+def per_plane(gt, pred, obs, ignore=None):
     """Sum of 2-D matches over planes (as one match dict)."""
     tot = None
     for z in range(gt.shape[0]):
         if obs[z].mean() < 0.5:
             continue
-        m = MT.match(gt[z:z + 1], pred[z:z + 1], mask=obs[z:z + 1])
+        m = MT.match(gt[z:z + 1], pred[z:z + 1], mask=obs[z:z + 1],
+                     ignore=None if ignore is None else ignore[z:z + 1])
         if tot is None:
             tot = m
             continue
@@ -119,18 +120,19 @@ def score_methods(nets, vol, device, params):
     """{method_scoring: match} for one volume, plus voxel counts / histograms per network."""
     from ..train import dense_eval as DE
     out, vox = {}, {}
-    gt, obs, sp = vol["inst"], vol["obs"], vol["sp"]
+    gt, obs, sp, ign = vol["inst"], vol["obs"], vol["sp"], vol["faint"]
+    care = obs & ~ign                                       # voxel scores skip the faint (don't-care) voxels
     for name, net in nets.items():
         fg, dist = predict(net, vol["x"], sp, device)
         t = gt > 0
-        vox[name] = (DE._counts(fg[obs] > 0.5, t[obs]), DE._hist(fg[obs], t[obs]))
+        vox[name] = (DE._counts(fg[care] > 0.5, t[care]), DE._hist(fg[care], t[care]))
         methods = ("det3d",) if name == "det3d" else ("det2d", "det2d_link")
         for m in methods:
             pr = instances(m, fg, dist, sp, obs, **params[m])
             if m in ("det3d", "det2d_link"):
-                out[f"{m} (3-D)"] = MT.match(gt, pr, mask=obs)
+                out[f"{m} (3-D)"] = MT.match(gt, pr, mask=obs, ignore=ign)
             if m in ("det3d", "det2d"):
-                out[f"{m} (per plane)"] = per_plane(gt, pr, obs)
+                out[f"{m} (per plane)"] = per_plane(gt, pr, obs, ign)
     return out, vox
 
 
@@ -158,7 +160,8 @@ def choose_params(nets, device, per_cell=2, workers=8, log=print):
                 for i, v in enumerate(vols):
                     fg, dist = preds[(i, name)]
                     pr = instances(m, fg, dist, v["sp"], v["obs"], ft, stt)
-                    ms.append(per_plane(v["inst"], pr, v["obs"]) if m == "det2d" else MT.match(v["inst"], pr, mask=v["obs"]))
+                    ms.append(per_plane(v["inst"], pr, v["obs"], v["faint"]) if m == "det2d"
+                              else MT.match(v["inst"], pr, mask=v["obs"], ignore=v["faint"]))
                 f = _micro_f1(ms)
                 scores[f"fg{ft}_seed{stt}"] = round(f, 4)
                 if best is None or f > best[0]:
@@ -184,6 +187,7 @@ def synthetic(nets, device, params, per_cell=14, workers=8, log=print):
             a[1].append(h)
             a[2].append(str(v["seed"]))
         meta.append(dict(seed=v["seed"], case=v["case"], stain=v["stain"], n_instances=v["meta"]["n_instances"],
+                         n_faint=v["meta"].get("nuclei_faint"),
                          spacing_um=v["meta"]["spacing_um"], diameter_um=v["meta"]["diameter_um"]))
         if (k + 1) % 50 == 0:
             log(f"{k + 1} volumes, {time.time() - t0:.0f} s")

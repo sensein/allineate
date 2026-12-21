@@ -267,3 +267,93 @@ def test_strip_provenance_cleans_subgraphs_and_keeps_attributes(tmp_path):
         assert g.doc_string == "" and g.node[0].doc_string == "" and g.node[0].op_type == "Identity"
     assert after.functions[0].doc_string == "" and after.functions[0].node[0].doc_string == ""
     assert [(q.key, q.value) for q in after.metadata_props] == [("hwseg.model", "tiny")]
+
+
+def test_prior_filter_tests_each_grid_not_the_level_cell():
+    """A level cell that mixes a fine grid with a coarse one contributes only its fine grid (the YO size-prior fix);
+    without per-grid statistics, a mixed cell is left out entirely."""
+    def q(m, n):
+        return dict(median=m, n=n)
+    pri = {"stains": {"YO": {
+        "0": dict(voxel_um=[[2.4, 3.5, 2.4]], diameter_um=q(7.0, 100),
+                  grids={"a": dict(voxel_um=[2.4, 3.5, 2.4], diameter_um=q(7.0, 100), instances=100),
+                         "t": dict(voxel_um=[0.34, 0.48, 0.34], diameter_um=q(2.0, 5), instances=2)}),
+        "1": dict(voxel_um=[[0.67, 0.95, 0.67], [4.9, 6.9, 4.9]], diameter_um=q(9.0, 1000),
+                  grids={"f": dict(voxel_um=[0.67, 0.95, 0.67], diameter_um=q(6.0, 100), instances=100),
+                         "c": dict(voxel_um=[4.9, 6.9, 4.9], diameter_um=q(9.5, 900), instances=900)})}}}
+    assert G._prior(pri, "YO", "diameter_um", 0) == pytest.approx(6.5)
+    for c in pri["stains"]["YO"].values():
+        c.pop("grids")
+    assert G._prior(pri, "YO", "diameter_um", 0) == pytest.approx(7.0)
+
+
+def test_committed_priors_have_grid_statistics(priors):
+    yo = priors["stains"]["YO"]
+    assert any("grids" in c for c in yo.values())
+    for c in yo.values():
+        for g in c.get("grids", {}).values():
+            assert any(np.allclose(g["voxel_um"], v) for v in c["voxel_um"])
+    assert G._prior(priors, "YO", "diameter_um", 0) < 8.0       # no longer pulled up by 4x level 1
+
+
+def test_contrast_floor_separates_faint_nuclei(priors):
+    seen = 0
+    for seed in range(4):
+        s = G.generate(seed, SHAPE, priors, "NN", spacing_um=(2.4, 2.4, 2.4))
+        m = s["meta"]
+        assert not ((s["inst"] > 0) & s["faint"]).any()           # faint voxels are never truth
+        assert m["nuclei_visible"] == m["n_instances"] == int(s["inst"].max())
+        assert m["nuclei_visible"] + m["nuclei_faint"] == m["nuclei"]
+        seen += m["nuclei_faint"] > 0
+        off = G.generate(seed, SHAPE, priors, "NN", spacing_um=(2.4, 2.4, 2.4),
+                         domain=G.Domain(cnr_floor=0.0))
+        assert not off["faint"].any() and off["meta"]["n_instances"] == m["nuclei"]
+        assert np.array_equal(off["image"], s["image"])           # the floor changes the truth, not the image
+    assert seen
+
+
+def test_visibility_ranks_contrast():
+    rng = np.random.default_rng(0)
+    inst = np.zeros((8, 32, 32), np.uint16)
+    inst[3:6, 4:9, 4:9] = 1
+    inst[3:6, 20:25, 20:25] = 2
+    lin = np.full(inst.shape, 100.0, np.float32)
+    lin[inst == 1] = 300.0                                       # bright
+    lin[inst == 2] = 102.0                                       # barely above the background
+    cnr = G.visibility(lin, inst, np.ones(inst.shape, bool), (2.0, 2.0, 2.0), 1.0, 1.0, 1.0, 8.0)
+    assert cnr[0] > 3.0 > cnr[1]
+    del rng
+
+
+def test_match_ignores_predictions_on_faint_nuclei():
+    gt = np.zeros((1, 20, 20), np.uint16)
+    gt[0, 2:6, 2:6] = 1
+    faint = np.zeros(gt.shape, bool)
+    faint[0, 12:16, 12:16] = True
+    pred = np.zeros_like(gt)
+    pred[0, 2:6, 2:6] = 1
+    pred[0, 12:16, 12:16] = 2                                    # on a faint nucleus: neither hit nor false positive
+    assert MT.match(gt, pred)["thresholds"]["0.5"]["fp"] == 1
+    r = MT.match(gt, pred, ignore=faint)["thresholds"]["0.5"]
+    assert (r["tp"], r["fp"], r["fn"]) == (1, 0, 0)
+
+
+def test_public_metrics():
+    from hwseg.synth import public as PB
+    gt = np.zeros((4, 20, 20), np.uint16)
+    gt[1:3, 2:6, 2:6] = 1
+    gt[1:3, 12:16, 12:16] = 2
+    pred = np.zeros_like(gt)
+    pred[1:3, 2:6, 2:6] = 1
+    pred[1:3, 8:10, 8:10] = 2                                    # a false positive
+    score = np.zeros(gt.shape, np.float32)
+    score[pred == 1], score[pred == 2] = 0.9, 0.6
+    s, tp = PB.ap_records(gt, pred, score)
+    assert list(tp[np.argsort(-s)]) == [True, False]
+    assert PB.average_precision(s, tp, 2) == pytest.approx(0.5)
+    d = PB.match_distance(gt, pred, (1.0, 1.0, 1.0), 2.0)
+    assert (d["tp"], d["fp"], d["fn"]) == (1, 1, 1)
+    x = np.arange(10, dtype=np.float32)[:, None, None] * np.ones((1, 2, 2), np.float32)
+    b = PB.block_mean0(x, 4)
+    assert b.shape == (3, 2, 2) and b[0, 0, 0] == pytest.approx(1.5) and b[2, 0, 0] == pytest.approx(8.5)
+    assert PB.repeat0(np.arange(3)[:, None, None], 4, 10).shape == (10, 1, 1)
