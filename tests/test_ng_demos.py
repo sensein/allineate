@@ -1,7 +1,7 @@
 """The in-browser Python demos run against a stub of the Neuroglancer bridge: every demo must finish on synthetic views at three
 zoom levels and produce a layer (or, for the statistics demo, text), and the self-test must pass. Pyodide itself is exercised by the
 Playwright tests; this checks the numpy-only helpers and the demo logic."""
-import ast, asyncio, json, pathlib, sys, types
+import ast, asyncio, importlib.util, json, pathlib, sys, types
 
 import numpy as np
 import pytest
@@ -15,6 +15,10 @@ def load_ng():
     pyodide = types.ModuleType("pyodide"); pyodide.ffi = ffi
     saved = {k: sys.modules.get(k) for k in ("js", "pyodide", "pyodide.ffi", "ng")}
     sys.modules.update({"js": js, "pyodide": pyodide, "pyodide.ffi": ffi})
+    if "levelsets_lite" not in sys.modules:                                        # a module the site ships next to the prelude (demo/ng-hook.js
+        spec = importlib.util.spec_from_file_location("levelsets_lite", ROOT / "levelsets_lite.py")   # writes it into Pyodide's
+        sys.modules["levelsets_lite"] = importlib.util.module_from_spec(spec)      # file system); not via sys.path, where demo/py/hwseg
+        spec.loader.exec_module(sys.modules["levelsets_lite"])                     # would shadow the package
     ns = {}
     exec(compile((ROOT / "ng_prelude.py").read_text(), "ng_prelude.py", "exec"), ns)
     return ns["ng"], ns["View"], saved
@@ -63,6 +67,8 @@ def test_every_demo_runs_and_shows_something(zoom):
                 asyncio.run(res)
             if d["file"].startswith("01_"):
                 continue                                                           # statistics: text only
+            if d["file"].startswith("06_") and not out["seg"] and level == 0:
+                continue                                                           # level sets: a 0.4 mm view holds no tissue component of 0.2 mm^2
             assert out["seg"] or out["ann"], f"{d['file']} showed nothing at level {level}"
             assert all(n > 0 for _, n in out["seg"] + out["ann"]), f"{d['file']} produced an empty layer at level {level}: {out}"
     finally:

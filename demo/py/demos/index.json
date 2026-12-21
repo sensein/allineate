@@ -4,5 +4,6 @@
   {"file": "02_tissue.py", "title": "Tissue vs background (Otsu)"},
   {"file": "03_blobs.py", "title": "Blob detection with sizes in micrometres (DoG)"},
   {"file": "04_contrast.py", "title": "Local-contrast segmentation"},
-  {"file": "05_ridges.py", "title": "Tube / ridge detector (vessels, fibres)"}
+  {"file": "05_ridges.py", "title": "Tube / ridge detector (vessels, fibres)"},
+  {"file": "06_levelsets.py", "title": "Tissue, inner region and depth from level sets"}
 ]
