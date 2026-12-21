@@ -97,9 +97,17 @@ function updateInfo() {
 }
 
 // Field-of-view visibility (issue #158): label names by the scale rules, checked against the last model run when there is one.
+// The 400 ms poll reads only the zoom, the coordinate space and the position from the live viewer: serializing the whole
+// state (every layer, the trace layers being edited too) on each tick is main-thread work the page does not need.
+function viewProbe(h) {
+  const v = h && h.core && h.core.viewer, cs = v && v.coordinateSpace && v.coordinateSpace.value, z = v && v.crossSectionScale && v.crossSectionScale.value;
+  if (!cs || !cs.names || !cs.scales || !(z > 0)) return null;
+  const dimensions = {}; Array.from(cs.names).forEach((n, i) => { dimensions[n] = [cs.scales[i], cs.units ? cs.units[i] : 'm']; });
+  return { dimensions, crossSectionScale: z, position: h.core.position() };
+}
 function viewScaleNow(h) {
   try {   // a narrow layout can leave the viewer panel without a size: the window's size stands in
-    const j = h && h.viewState && h.viewState(), r = $('ng').getBoundingClientRect();
+    const j = viewProbe(h) || (h && h.viewState && h.viewState()), r = $('ng').getBoundingClientRect();
     return j ? viewScale(j, { width: r.width || window.innerWidth, height: r.height || window.innerHeight }) : null;
   } catch (e) { return null; }
 }
