@@ -4,7 +4,7 @@ Widened synthetic geometry, nuclear stains only (YO, NN), display augmentation o
 decision: [SYNTH-DETECT.md, round 4](../../../SYNTH-DETECT.md#round-4-widened-geometry-nuclear-stains-only-issue-225).
 
 **Decision (2026-12-21): not published.** Neither arm is no worse than v2 on truth: on v2's own ranges `det3d` loses
-0.11-0.12 F1 at IoU 0.5 and `det2d` on single planes 0.04, and the chosen seed loses 0.12 CellSeg3D centroid F1 for
+0.14 (wide-only, mean over seeds), 0.125 (mix, mean) and 0.11 (chosen seed) F1 at IoU 0.5 and `det2d` on single planes 0.04, and the chosen seed loses 0.12 CellSeg3D centroid F1 for
 `det3d`. Both arms are more robust to display settings. On the new held-out geometry no model beats v2 at instances.
 v2 stays the registered version (`synth-detect-v2/`).
 
@@ -44,5 +44,6 @@ curves (`robust-test.json`), 0.2-0.3 MB each, are identified by sha256 in `RECOR
 **LEC vessels** (same round; [SYNTH-DETECT.md](../../../SYNTH-DETECT.md#lec-vessels-vessynth-zero-shot-and-fine-tuned-hwsegsynthvessels)):
 `vessels.json` records the upstream commits (synthspline, VesSynth, cornucopia, oct_vesselseg), the sha256 of the five
 VesSynth weight files and of the fine-tuned checkpoint (kept on the cluster, not published: the weights carry no
-licence statement), and the dropped seeds; `vessels/` holds the evaluation JSONs, the measured ranges, the ONNX
+licence statement), and the dropped seeds; `vessels/` holds the evaluation JSONs (`_dark`: input inverted; real views at threshold 0.3, first run at 0.5 as
+`-thr0.5`), the measured ranges, the ONNX
 feasibility record and the fine-tuning history.

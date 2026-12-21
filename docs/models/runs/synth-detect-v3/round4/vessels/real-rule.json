@@ -286,5 +286,7 @@
   }
  },
  "n_params": 0,
- "weights": "rule"
+ "weights": "rule",
+ "polarity": null,
+ "threshold": 0.3
 }

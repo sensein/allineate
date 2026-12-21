@@ -570,7 +570,7 @@
    "cites": [
     "mauri2026"
    ],
-   "used_for": "Vessel segmenter (code MIT; weights from the MGH LCN public FTP, no licence stated) evaluated zero-shot on lectin views (issue #225); its weights are not redistributed and not shipped in the page"
+   "used_for": "Vessel segmenter (code MIT; weights from the MGH LCN public FTP, no licence stated; the authors were asked in chiara-mauri/VesSynth issue 8) evaluated zero-shot and fine-tuned on synthetic lectin volumes (issue #225); neither its weights nor the fine-tuned ones are redistributed or shipped in the page"
   },
   {
    "id": "oct_vesselseg",
@@ -921,7 +921,7 @@
    "citation": "Mauri C, McKenzie A, Analoro C, et al., Chollet E, Zeng X, Varadarajan D, Wang H, Magnain C, Edlow BL, Hoffmann M, Fischl B, Balbastre Y (2026). VesSynth: Tubes Are All You Need for Robust Cross-Scale Cross-Modal 3D Vessel Segmentation. bioRxiv (preprint, not peer reviewed).",
    "doi": "10.64898/2026.04.01.715909",
    "url": "https://doi.org/10.64898/2026.04.01.715909",
-   "used_for": "VesSynth, the synthspline-trained vessel segmenter evaluated zero-shot on DANDI:000108 lectin (LEC) views (issue #225)"
+   "used_for": "VesSynth, the synthspline-trained vessel segmenter evaluated zero-shot and fine-tuned for DANDI:000108 lectin (LEC) views (issue #225)"
   },
   {
    "id": "chollet2024",

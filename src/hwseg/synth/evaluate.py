@@ -4,8 +4,9 @@ Two parts, kept apart because they measure different things:
 
 1. **Accuracy on synthetic held-out volumes** (truth source ``synthetic``, known by construction). Volumes come from
    seeds disjoint from training (``EVAL_SEED_BASE``; decoding thresholds are chosen on a third, validation seed
-   range with the objective declared first: instance F1 at IoU 0.5, micro-averaged). For each stain (YO, NN, LEC)
-   and case recipe of #155 (whole volume; 1-2 missing planes; a missing box; sparse stacks s2 / s4 / s8, masked and
+   range with the objective declared first: instance F1 at IoU 0.5, micro-averaged). For each stain (YO and NN since
+   issue #225, ``G.NUCLEAR``: LEC is a vessel stain and only a negative check, ``--negative``; rounds 1-3 scored YO,
+   NN and LEC, so their tables are not reproduced by the defaults) and case recipe of #155 (whole volume; 1-2 missing planes; a missing box; sparse stacks s2 / s4 / s8, masked and
    compact; a single plane) three methods are scored on the observed voxels:
 
    - ``det3d``: the 3-D detector, instances by ``hwseg.train.targets.decode_instances``;
@@ -56,7 +57,7 @@ GRID = {"fg_thr": (0.4, 0.5, 0.6), "seed_thr": (0.4, 0.5, 0.6, 0.7)}
 # Held-out geometry (issue #181): nuclei larger, denser, more elongated and more irregular than any training volume
 # (training: diameter x0.6-1.6, density x0.5-3, axis ratio 0.7-1.3, shape noise 0-0.35), on seeds of their own.
 # Issue #225: ``wide`` (the widened training ranges, in-range for v3) and ``heldout2`` (beyond them: the new
-# out-of-distribution test, untouched until the report); ``heldout`` is then an in-range check for v3.
+# out-of-distribution test; never used for training or selection); ``heldout`` is then an in-range check for v3.
 GEOMETRIES = {"train": G.DOMAIN, "heldout": G.HELDOUT_V1, "wide": G.WIDE, "heldout2": G.HELDOUT_V2}
 GEOMETRY_SEED_OFFSET = {"train": 0, "heldout": 500_000, "wide": 300_000, "heldout2": 600_000}
 

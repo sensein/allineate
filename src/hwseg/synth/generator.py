@@ -84,7 +84,8 @@ HELDOUT_V1 = Domain(diameter_factor=(1.6, 2.2), density_factor=(3.0, 5.0), axis_
 WIDE = Domain(diameter_factor=(0.5, 2.5), diameter_sigma_log=0.25, density_factor=(0.3, 6.0), axis_ratio=(0.5, 1.5),
               shape_noise=(0.0, 0.6), hard_core=(0.3, 0.8), cluster_p=0.6, cluster_size=(2.0, 12.0),
               cluster_spread=(0.5, 2.0))
-# The new untouched held-out geometry, beyond ``WIDE`` on every geometric axis at once: larger (2.6-3.3x), more
+# The new held-out geometry (no training or selection used it; wide-only seeds 157-158 were scored on it before
+# the mix arm was declared), beyond ``WIDE`` on every geometric axis at once: larger (2.6-3.3x), more
 # elongated (axis ratio 0.35-1.65), more irregular (shape noise 0.65-0.85), closer contact (hard core 0.1-0.25) and
 # always clustered, with bigger (14-24 nuclei) and tighter (sigma 0.3-0.5 diameters) clusters; densities inside
 # ``WIDE`` (with nuclei this large the volumes are packed anyway). Seeds of their own (``evaluate``).

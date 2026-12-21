@@ -1,0 +1,136 @@
+{
+ "0.3": {
+  "volumes": 60,
+  "dice": 0.10719669514336012,
+  "cldice": 0.1396900160233711,
+  "skeleton_recall": 0.07675146598474494,
+  "skeleton_precision": 0.7761875591691263,
+  "cldice_per_volume": {
+   "mean": 0.16274837878374934,
+   "p10": 0.0
+  },
+  "voxel": {
+   "kind": "accuracy",
+   "truth_source": "synthetic",
+   "n_views": 60,
+   "positive_views": 60,
+   "min_positives": 30,
+   "summary_withheld": null,
+   "ci95": {
+    "metrics": {
+     "dice": {
+      "est": 0.10719669514336012,
+      "lo": 0.07267503353210364,
+      "hi": 0.15305395014305972
+     },
+     "balanced_accuracy": {
+      "est": 0.5240101423006656,
+      "lo": 0.5146137959576901,
+      "hi": 0.5369355063259414
+     },
+     "mcc": {
+      "est": 0.14159446261630104,
+      "lo": 0.09960418058642208,
+      "hi": 0.18649445992629746
+     },
+     "pr_auc": {
+      "est": 0.5048259321055493,
+      "lo": 0.45723282981867863,
+      "hi": 0.5453499275676152
+     }
+    },
+    "n_clusters": 60,
+    "n_boot": 300,
+    "unit": "synthetic volume"
+   },
+   "n_voxels": 15728640,
+   "prevalence_target": 0.3886199951171875,
+   "prevalence_pred": 0.02811768849690755,
+   "dice": 0.10719669514336012,
+   "iou": 0.05663382712208396,
+   "precision": 0.7943914456204932,
+   "recall": 0.05747633033094346,
+   "specificity": 0.9905439542703878,
+   "balanced_accuracy": 0.5240101423006656,
+   "mcc": 0.14159446261630104,
+   "counts": {
+    "tp": 351322,
+    "fp": 90931,
+    "fn": 5761142,
+    "tn": 9525245
+   },
+   "pr_auc": 0.5048259321055493,
+   "pr_auc_floor": 0.3886199951171875,
+   "pr_auc_lift": 1.299022022665921
+  }
+ },
+ "0.5": {
+  "volumes": 60,
+  "dice": 0.08049664060890191,
+  "cldice": 0.10766460113793494,
+  "skeleton_recall": 0.05765177902208897,
+  "skeleton_precision": 0.812552796080419,
+  "cldice_per_volume": {
+   "mean": 0.14066402690968738,
+   "p10": 0.0
+  },
+  "voxel": {
+   "kind": "accuracy",
+   "truth_source": "synthetic",
+   "n_views": 60,
+   "positive_views": 60,
+   "min_positives": 30,
+   "summary_withheld": null,
+   "ci95": {
+    "metrics": {
+     "dice": {
+      "est": 0.08049664060890191,
+      "lo": 0.05334735974353228,
+      "hi": 0.11842460002419274
+     },
+     "balanced_accuracy": {
+      "est": 0.5187797850187167,
+      "lo": 0.5113895405285825,
+      "hi": 0.529009569203996
+     },
+     "mcc": {
+      "est": 0.13313401427979027,
+      "lo": 0.09483926059187864,
+      "hi": 0.17403904468591283
+     },
+     "pr_auc": {
+      "est": 0.5048259321055493,
+      "lo": 0.45723282981867863,
+      "hi": 0.5453499275676152
+     }
+    },
+    "n_clusters": 60,
+    "n_boot": 300,
+    "unit": "synthetic volume"
+   },
+   "n_voxels": 15728640,
+   "prevalence_target": 0.3886199951171875,
+   "prevalence_pred": 0.019282150268554687,
+   "dice": 0.08049664060890191,
+   "iou": 0.04193618115596158,
+   "precision": 0.8514287033190232,
+   "recall": 0.04224532038143701,
+   "specificity": 0.9953142496559964,
+   "balanced_accuracy": 0.5187797850187167,
+   "mcc": 0.13313401427979027,
+   "counts": {
+    "tp": 258223,
+    "fp": 45059,
+    "fn": 5854241,
+    "tn": 9571117
+   },
+   "pr_auc": 0.5048259321055493,
+   "pr_auc_floor": 0.3886199951171875,
+   "pr_auc_lift": 1.299022022665921
+  }
+ },
+ "n_params": 26259649,
+ "weights": "HiPCT_model50_epoch_490",
+ "polarity": "dark",
+ "threshold": null
+}

@@ -315,9 +315,12 @@ class VesSynth:
     """VesSynth's SegNet (``VESSYNTH_DIR``: the cloned repository) with a downloaded weight file and its backbone JSON.
     ``predict`` takes a log-intensity volume on an anisotropic grid: resampled to isotropic in-plane voxels, padded to
     a multiple of 16, rescaled by cornucopia's QuantileTransform (as VesSynth's own inference), and the probability
-    resampled back to the grid. Voxels without data are set to the volume's lowest value first."""
+    resampled back to the grid. Voxels without data are set to the volume's lowest value first. ``polarity``: "bright"
+    (vessels brighter than tissue, as lectin; VesSynth's TOF and axon models) or "dark" (the scaled input is inverted,
+    1 - x, for models trained on dark vessels: VesSynth's README lists HiPCT and OCT as dark-vessel and T2star as
+    either)."""
 
-    def __init__(self, weights, backbone_json, device="cuda"):
+    def __init__(self, weights, backbone_json, device="cuda", polarity="bright"):
         import torch
         _jit_shim()
         sys.path.insert(0, os.environ.get("VESSYNTH_DIR", "VesSynth"))
@@ -330,6 +333,9 @@ class VesSynth:
         self.net.load_state_dict(st.get("model_state_dict") or st["model_state_dict_segnet"])
         self.net.to(device).eval()
         self.device = device
+        if polarity not in ("bright", "dark"):
+            raise ValueError(f"polarity {polarity!r}: bright or dark")
+        self.polarity = polarity
         self.n_params = int(sum(p.numel() for p in self.net.parameters()))
 
     @staticmethod
@@ -358,6 +364,8 @@ class VesSynth:
         with torch.no_grad():
             t = torch.from_numpy(xp)[None, None].to(self.device)
             t = cc.QuantileTransform()(t[0])[None]
+            if self.polarity == "dark":
+                t = 1 - t
             p = self.net(t)[0, 0].float().cpu().numpy()
         p = p[:shp[0], :shp[1], :shp[2]]
         out = zoom(p, [a / b for a, b in zip(v.shape, p.shape)], order=1)
@@ -556,7 +564,7 @@ def finetune(init_weights, backbone_json, cache, out_dir, steps=4000, n_train=12
     return history
 
 
-def real_eval(model, thr=0.5, max_views=0, log=print):
+def real_eval(model, thr=0.3, max_views=0, log=print):
     """Consistency across display settings on held-out 000108 LEC views (no truth): Dice and clDice of each setting's
     mask against the same model's mask on the unchanged view; plus the rule-vs-model agreement (consistency only)."""
     from collections import defaultdict
@@ -630,7 +638,8 @@ def main(argv=None):
     ap.add_argument("--n", type=int, default=60)
     ap.add_argument("--max-views", type=int, default=0)
     ap.add_argument("--name", default="model")
-    ap.add_argument("--model", action="append", default=[], help="NAME=WEIGHTS,JSON or NAME=rule (several)")
+    ap.add_argument("--model", action="append", default=[], help="NAME=WEIGHTS,JSON[,dark] or NAME=rule (several)")
+    ap.add_argument("--thr", type=float, default=0.3, help="real-eval threshold (the synthetic tables' choice)")
     ap.add_argument("--cache", default="", help="npz cache of synthetic volumes")
     ap.add_argument("--start", type=int, default=0)
     ap.add_argument("--workers", type=int, default=8)
@@ -664,14 +673,16 @@ def main(argv=None):
             if paths == "rule":
                 w, mdl = "rule", Rule()
             else:
-                w, j = paths.split(",")
-                mdl = VesSynth(w, j, dev)
+                w, j, *pol = paths.split(",")
+                mdl = VesSynth(w, j, dev, pol[0] if pol else "bright")
             if a.step == "synth-eval":
                 rep = synth_eval(mdl, a.set, a.n, cache=a.cache or None)
             else:
-                rep = real_eval(mdl, max_views=a.max_views)
+                rep = real_eval(mdl, thr=a.thr, max_views=a.max_views)
             with open(path + ".tmp", "w") as f:
-                json.dump(dict(rep, n_params=mdl.n_params, weights=os.path.basename(w)), f, indent=1)
+                json.dump(dict(rep, n_params=mdl.n_params, weights=os.path.basename(w),
+                               polarity=getattr(mdl, "polarity", None), threshold=a.thr if a.step == "real-eval"
+                               else None), f, indent=1)
             os.replace(path + ".tmp", path)
             del mdl
             if torch.cuda.is_available():
