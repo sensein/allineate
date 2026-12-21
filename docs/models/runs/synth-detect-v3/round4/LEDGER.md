@@ -40,3 +40,9 @@ thresholds), `eval/negative-<run>.json` (LEC negative check), `eval/public-<run>
 `eval/robust-bank-<run>.json` (consistency on 84 held-out 000108 YO / NN views). The synthetic evaluation JSONs
 (`synthetic.json`, `synthetic-wide.json`, `synthetic-heldout.json`, `synthetic-heldout2.json`) and the robustness
 curves (`robust-test.json`), 0.2-0.3 MB each, are identified by sha256 in `RECORD.json`, with each run's checkpoint.
+
+**LEC vessels** (same round; [SYNTH-DETECT.md](../../../SYNTH-DETECT.md#lec-vessels-vessynth-zero-shot-and-fine-tuned-hwsegsynthvessels)):
+`vessels.json` records the upstream commits (synthspline, VesSynth, cornucopia, oct_vesselseg), the sha256 of the five
+VesSynth weight files and of the fine-tuned checkpoint (kept on the cluster, not published: the weights carry no
+licence statement), and the dropped seeds; `vessels/` holds the evaluation JSONs, the measured ranges, the ONNX
+feasibility record and the fine-tuning history.

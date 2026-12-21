@@ -1,0 +1,53 @@
+{
+ "issue": 225,
+ "kind": "LEC vessel evaluation (not registered, not published)",
+ "code_commit": "the branch head of this pull request (hwseg.synth.vessels); frozen copies per job",
+ "upstream": {
+  "synthspline": {
+   "url": "https://github.com/balbasty/synthspline",
+   "commit": "f78ba230e633a0e82231b3acb3c76ddf40609a68",
+   "licence": "MIT"
+  },
+  "VesSynth": {
+   "url": "https://github.com/chiara-mauri/VesSynth",
+   "commit": "1f02f40b6d25ec062d730812073152e5f23dfc8f",
+   "licence": "MIT (code); weights: no licence stated"
+  },
+  "cornucopia": {
+   "url": "https://github.com/balbasty/cornucopia",
+   "commit": "c0a444b8be4280c7c60e3ddce177139e5c570241",
+   "licence": "MIT"
+  },
+  "oct_vesselseg": {
+   "url": "https://github.com/EtienneChollet/oct_vesselseg",
+   "commit": "f2cfb239258835c756fa7ae128528dc43a5b3c06",
+   "licence": "MIT"
+  }
+ },
+ "weights": {
+  "HiPCT_model50_epoch_490": "5368e9be14b069e35aa8cdcdccd9bb3df0c6495ee6aa501cbab03e1a5284457f",
+  "OCT_model37_epoch260": "d3b9cebdbb9b59c4ae8dda5e1611db21bdd3736687daf224fbbd8985274847dd",
+  "T2star_model23_epoch465": "756ce7e145be1f913a6441536332e1c13f0c7809c850e593dc7d1d36f80213ba",
+  "TOF_model69_epoch126": "6a6aa6e51ecf92bcccdbca29cc462385d22289f8c145195bfa0708747830c8be",
+  "axons_model3_epoch206": "d205820117ab91055d3bae9904a80a7c96d47141836bd7551706d3ecd6c7b308"
+ },
+ "finetuned": {
+  "file": "best.pt",
+  "init": "TOF_model69_epoch126",
+  "step": 11500,
+  "sha256": "be2a2764481ce8a1562d6c24d0f10903f1ce667127abe10cbff68a46df6fce59",
+  "note": "kept on the cluster; not published, uploaded or registered until the weights' licence is stated"
+ },
+ "dropped_seeds": [
+  30000015,
+  30000030,
+  31000045,
+  31000051,
+  32000002,
+  32000015,
+  32000020,
+  32000030,
+  32000034
+ ],
+ "files": "vessels/: synth-<set>-<model>.json, real-<model>.json, vessel-ranges.json, onnx-vessynth-tof.json, finetune-history.json"
+}

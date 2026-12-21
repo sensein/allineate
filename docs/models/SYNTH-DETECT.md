@@ -565,6 +565,81 @@ distance or boundary target, or star-convex rays as in AnyStar) rather than wide
 stain, is where the widened ranges cost most (small, faint synthetic nuclei teach the detector to fire on texture);
 (3) decoding thresholds at the grid edge (0.6) suggest the grid itself should reach higher.
 
+**Nuclei work stops here in this repository (2026-12-21).** No further nuclei training or arms are run in allineate;
+v2 stays the registered detector. Later attempts, which start from the three lessons above, happen in
+[sensein/anyzoom](https://github.com/sensein/anyzoom/issues/1).
+
+### LEC vessels: VesSynth zero-shot and fine-tuned (`hwseg.synth.vessels`)
+
+LEC (lectin) labels vessels, so its views get vessel tools, built on published work rather than from scratch:
+vessel labels from **synthspline** (Balbastre; MIT), the generator **VesSynth** was trained on (Mauri et al. 2026,
+bioRxiv doi:10.64898/2026.04.01.715909; code MIT); **cornucopia** (Balbastre; MIT) for VesSynth's input scaling; and
+the synthesis-based training design of **oct_vesselseg** (Chollet et al. 2024, arXiv:2407.01419; MIT). All four are
+credited in `demo/credits.json`.
+
+**Synthetic LEC volumes**: synthspline trees (2-3 levels, 50-500 trees per mm^3, coarsest radius 4-15 um, 1-4
+children, tortuosity 1-2) rasterized on a cube of at most 96 voxels, cropped and resampled to a bank LEC grid (in-plane
+voxels <= 5.25 um, 16 x 128 x 128), with lectin appearance (bright endothelial wall 1-2.5 um, lumen 0-0.8 of the wall,
+lectin-positive cells as distractors) and the nuclei generator's light-sheet forward model. **Held-out vessel
+geometry**: radius 15-30 um, tortuosity 2-3, 4-5 children, walls 2.5-4 um (beyond the training ranges on each).
+Sets: validation 30, test 60, held-out 60 volumes on seeds of their own. synthspline's cost is heavy-tailed: volumes
+that did not generate within an hour on one GPU (2 validation, 2 test, 5 held-out seeds) were dropped before any model
+was scored on test or held-out, and each set extends to the next seeds (`vessels.DROPPED_SEEDS`). Volumes are
+generated on GPU (synthspline draws from torch's device-specific RNG).
+
+**Measured ranges** (`measure`; train-split LEC views at levels 0-1; a weak rule: smoothed log intensity above the
+tissue level by 3 robust spreads, components >= 300 um^3): radius p10 / p50 / p90 3.5 / 4.9 / 10.1 um; volume
+fraction p90 0.03; the rule finds vessels in fewer than half the views (median 0), so it is a lower bound. Synthetic
+truth: radius 4.6 / 5.1 / 10.3 um, length density 152 / 457 / 1810 mm per mm^3 (human cortex, literature: about
+400-600), volume fraction 0.01 / 0.07 / 0.24.
+
+**Models.** Five published VesSynth weights (TOF, T2star, HiPCT, OCT, axons; 26.3 M parameters each), zero-shot, and
+VesSynth-TOF fine-tuned on 584 synthetic LEC training volumes (soft Dice + BCE, Adam 1e-4, 4 volumes per step, 12 000
+steps, display augmentation on, flips; restart-safe; the checkpoint with the highest validation clDice at 0.5, step
+11 500, 29 of the 30 validation volumes). The TOF weights were chosen as the starting point before validation (bright
+vessels, as in lectin); on validation the axons weights were the best zero-shot model. The program baseline is the
+weak rule above.
+
+Synthetic truth (voxel scores pooled over volumes; prevalence 0.107 / 0.073 / 0.389; clDice and skeleton recall on
+the skeletons of prediction and truth; threshold chosen on validation in bold):
+
+| set | model | Dice | clDice | skeleton recall | balanced accuracy | MCC | PR-AUC |
+|---|---|---|---|---|---|---|---|
+| validation | rule | 0.02 | 0.02 | 0.01 | 0.50 | 0.08 | 0.11 |
+| validation | TOF, T2star, HiPCT, OCT (best at **0.3**) | 0.01-0.21 | 0.01-0.21 | 0.01-0.15 | 0.49-0.56 | -0.03-0.17 | 0.10-0.22 |
+| validation | axons, **0.3** | 0.32 | 0.33 | 0.31 | 0.62 | 0.25 | 0.30 |
+| validation | TOF fine-tuned, **0.3** | 0.58 | 0.58 | 0.54 | 0.76 | 0.53 | 0.61 |
+| test | rule | 0.06 | 0.06 | 0.03 | 0.51 | 0.14 | 0.09 |
+| test | TOF, 0.3 | 0.21 | 0.23 | 0.18 | 0.57 | 0.17 | 0.19 |
+| test | axons, 0.3 | 0.36 | 0.43 | 0.48 | 0.67 | 0.31 | 0.30 |
+| test | **TOF fine-tuned, 0.3** | **0.51** | **0.59** | **0.61** | **0.75** | **0.47** | **0.53** |
+| held-out geometry | rule | 0.01 | 0.01 | 0.00 | 0.50 | 0.05 | 0.39 |
+| held-out geometry | TOF, 0.3 | 0.07 | 0.08 | 0.04 | 0.51 | 0.07 | 0.44 |
+| held-out geometry | **axons, 0.3** | **0.43** | **0.45** | **0.31** | **0.63** | **0.35** | **0.68** |
+| held-out geometry | TOF fine-tuned, 0.3 | 0.38 | 0.37 | 0.24 | 0.61 | 0.35 | 0.68 |
+
+**Real 000108 LEC views** (28 held-out views; no human vessel labels exist, so this is consistency, not accuracy):
+mean over the 22 display settings of round 3 of the agreement with the same model on the unchanged view, clDice /
+Dice: rule 0.48 / 0.59, TOF 0.56 / 0.57, axons 0.49 / 0.50, TOF fine-tuned 0.67 / 0.67 (window 0.68, gamma 0.74,
+saturation 0.60). Agreement with the weak rule (clDice): TOF 0.09, axons 0.32, fine-tuned 0.19; these disagree with
+each other and none is validated.
+
+**Reading.** Zero-shot, VesSynth's published weights do not transfer to lectin light-sheet at these voxel sizes (best
+test clDice 0.43, the axons weights). Fine-tuning on synthspline LEC volumes with display augmentation helps on the
+training ranges (test clDice 0.59, Dice 0.51) and makes the masks more stable across display settings, but it does not
+carry to the held-out vessel geometry (large calibre, thick walls), where the zero-shot axons weights do as well or
+better. The fine-tuned model was still improving at the last step. **Not registered.**
+
+**ONNX feasibility**: the network alone (resampling and quantile scaling outside) exports at opset 17 with dynamic
+spatial axes: 105 MB in fp32 (the checkpoint files hold 315 MB with optimizer state), 7.2 s per 32 x 192 x 128 tile
+with onnxruntime on CPU (1.8 s in PyTorch), largest difference from PyTorch 1.4e-3. A 5-level U-Net needs at least 32
+planes, so 16-plane views are padded. Feasible, but heavy for the browser.
+
+**Licence.** The VesSynth code is MIT; the weights (MGH LCN public FTP, also referenced by DANDI:001602) carry no
+licence statement, and the authors have been asked on their repository. Until they answer, neither the VesSynth weights
+nor anything fine-tuned from them is published, uploaded or registered; the fine-tuned checkpoint stays on the
+cluster and only its sha256 is recorded (`runs/synth-detect-v3/round4/vessels.json`).
+
 ## Limits
 
 - **Synthetic accuracy is not 000108 accuracy.** The generator is a guess at the data, calibrated by a weak rule;
@@ -628,5 +703,14 @@ done
 python -m hwseg.synth.evaluate ... --geometry heldout2 --val-geometry train,wide --negative   # LEC negative check
 python -m hwseg.synth.robust --run v3mix-s158=$R/det3d_v3mix_s158,$R/det2d_v3mix_s158,$R/eval-v3mix-s158/params.json \
     --out $R/robust/v3mix-s158 --seeds test --per-cell 18 --bank
+# LEC vessels (vessel venv: torch, editable synthspline and cornucopia, VesSynth clone in $VESSYNTH_DIR)
+python -m hwseg.synth.vessels bank --out $V --cache $C --set train --n 600        # also val / test / heldout; 1 GPU
+python -m hwseg.synth.vessels measure --out $V/ranges --cache $C
+python -m hwseg.synth.vessels synth-eval --out $V/eval --cache $C --set val --n 30 --model rule=rule \
+    --model tof=WEIGHTS,segnet_model_TOF.json ...                                # test / heldout: --n 60
+python -m hwseg.synth.vessels finetune --out $V/ft --cache $C --weights TOF_WEIGHTS --json segnet_model_TOF.json \
+    --steps 12000
+python -m hwseg.synth.vessels real-eval --out $V/eval --model ...                  # 28 held-out LEC views
+python -m hwseg.synth.vessels export --out $V/onnx --weights W --json J --name vessynth-tof   # feasibility only
 # v2 re-scored on YO / NN: evaluate --det3d $R/det3d --det2d $R/det2d --val-geometry train (same loop)
 ```

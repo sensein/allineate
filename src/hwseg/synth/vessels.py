@@ -55,8 +55,8 @@ SEEDS = {"train": 29_000_000, "val": 30_000_000, "test": 31_000_000, "heldout": 
 # Seeds whose synthspline volume did not finish within an hour on one GPU (declared before any model was scored on
 # the test and held-out sets; validation had only a 4-volume smoke check): dropped, and each set extends to the next
 # seeds so it keeps its size
-DROPPED_SEEDS = frozenset({30_000_015, 31_000_045, 31_000_051, 32_000_002, 32_000_015, 32_000_020, 32_000_030,
-                           32_000_034})
+DROPPED_SEEDS = frozenset({30_000_015, 30_000_030, 31_000_045, 31_000_051,
+                           32_000_002, 32_000_015, 32_000_020, 32_000_030, 32_000_034})
 GEN_DEVICE = "cuda"                    # synthspline draws from torch's global RNG, whose streams differ by device: every
 #                                       set is generated on a GPU (CPU only as a fallback, recorded in the volume's meta)
 

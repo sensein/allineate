@@ -1,0 +1,13 @@
+{
+ "path": "vessynth-tof.onnx",
+ "bytes": 105140330,
+ "n_params": 26259649,
+ "shape": [
+  32,
+  192,
+  128
+ ],
+ "torch_cpu_s": 1.781,
+ "ort_cpu_s": 7.151,
+ "max_abs_diff": 0.0014119744300842285
+}
