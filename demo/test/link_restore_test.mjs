@@ -42,13 +42,19 @@ check(`link naming ${hierId}: its model is selected and the toggle is on`, r.mod
   const page = await browser.newPage(); await page.goto(link({ app: 'workbench' })); await page.waitForFunction(() => !!window.__shell && !!window.__shell.hook(), null, { timeout: 60000 });
   await page.waitForTimeout(3000);
   const set = (sel, v) => page.evaluate(([s_, v_]) => { const e = document.querySelector(s_); if (e.type === 'checkbox') e.checked = !!v_; else e.value = v_; e.dispatchEvent(new Event('change', { bubbles: true })); }, [sel, v]);
-  const st = () => page.evaluate(() => ({ model: document.getElementById('model').value, auto: document.getElementById('auto').checked, hookAuto: document.getElementById('ng').contentDocument.getElementById('hw-auto').checked }));
+  // A stain change reopens the view: the Neuroglancer frame reloads, and for a moment its document has no hook controls (#184, as in
+  // preview_path_test.mjs). Read the state only once the frame's own auto checkbox is there again.
+  const st = async () => {
+    await page.waitForFunction(() => { const d = document.getElementById('ng').contentDocument; return !!(d && d.getElementById('hw-auto')); }, null, { timeout: 60000 }).catch(() => {});
+    return page.evaluate(() => { const h = document.getElementById('ng').contentDocument.getElementById('hw-auto'); return ({ model: document.getElementById('model').value, auto: document.getElementById('auto').checked, hookAuto: h ? h.checked : 'no hook control in the frame' }); });
+  };
+  const until = async (ok, ms = 30000) => { const t0 = Date.now(); let v = await st(); while (!ok(v) && Date.now() - t0 < ms) { await page.waitForTimeout(500); v = await st(); } return v; };   // settled, or what it last saw
   await set('#showexp', true); await set('#model', 'hier_regions');
   await page.evaluate(() => { document.getElementById('auto').checked = true; document.getElementById('ng').contentDocument.getElementById('hw-auto').checked = true; });   // auto on in both, without a run
   await page.evaluate(() => { const e = document.getElementById('stain'); e.value = 'NN'; e.dispatchEvent(new Event('change', { bubbles: true })); });   // refill: hier_regions serves NN too
-  let r2 = await st(); check('a chosen model survives a stain change that still offers it', r2.model === 'hier_regions' && r2.auto === r2.hookAuto, JSON.stringify(r2));
+  let r2 = await until((v) => v.model === 'hier_regions' && v.auto === v.hookAuto); check('a chosen model survives a stain change that still offers it', r2.model === 'hier_regions' && r2.auto === r2.hookAuto, JSON.stringify(r2));
   await page.evaluate(() => { const e = document.getElementById('stain'); e.value = 'LEC'; e.dispatchEvent(new Event('change', { bubbles: true })); });   // hier_regions is not for LEC
-  await page.waitForTimeout(500); r2 = await st();
+  r2 = await until((v) => v.model === '' && !v.auto && !v.hookAuto);
   check('when the model is not offered any more: None, auto off, and the hook agrees', r2.model === '' && !r2.auto && !r2.hookAuto, JSON.stringify(r2));
   await page.close();
 }
@@ -67,7 +73,7 @@ check(`link naming ${hierId}: its model is selected and the toggle is on`, r.mod
   const since = await page.evaluate(() => Date.now());
   await page.evaluate(() => document.getElementById('run').click());
   let msg = null; const t0 = Date.now();
-  while (!msg && Date.now() - t0 < 25000) { await page.waitForTimeout(1000); msg = await page.evaluate((t) => (window.__shell.hook().events || []).filter((e) => e.t >= t && /zoom in first|error/.test(e.msg)).map((e) => e.msg).pop(), since); }
+  while (!msg && Date.now() - t0 < 25000) { await page.waitForTimeout(1000); msg = await page.evaluate((t) => { const h = window.__shell.hook(); return h && (h.events || []).filter((e) => e.t >= t && /zoom in first|error/.test(e.msg)).map((e) => e.msg).pop(); }, since); }
   check('a run on the whole slab either proceeds or is refused naming the selected model, never another model', !msg || /Tissue \/ depth bands/.test(msg), String(msg).slice(0, 200));
   await page.close();
 }
