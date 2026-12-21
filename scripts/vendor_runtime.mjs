@@ -7,7 +7,9 @@
 //   node scripts/vendor_runtime.mjs --check <site>  check an assembled site or unpacked Pages artifact: every pinned file of
 //                                                   every runtime present with its pinned size and SHA-256 (exit 1 if not)
 // Downloads are kept in $VENDOR_CACHE (default build/vendor-cache) and checked again each time they are used. Each runtime's
-// license text (committed in demo/vendor/, as the npm packages ship none) is written next to its files as LICENSE.
+// license text (committed in demo/vendor/, as the npm packages ship none) is written next to its files as LICENSE, and the
+// license texts of code inside them under other licenses (`notices`: CPython's next to Pyodide's python_stdlib.zip, #109)
+// under their own names.
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -100,6 +102,9 @@ export const readme = (rt, from) =>
     `${rt.name} ${rt.version}, served by this site (pinned in demo/vendor/runtime.js, checked by scripts/vendor_runtime.mjs).`,
     `License: ${rt.license}`,
     ...(rt.licenseFile ? [`License text: LICENSE in this directory (${rt.licenseFile} in the repository's demo/vendor/)`] : []),
+    ...(rt.notices || []).map(
+      (n) => `License text of code inside these files under another license: ${n} in this directory (also in demo/vendor/)`,
+    ),
     `Source: ${rt.source}`,
     `Downloaded from: ${from}`,
     '',
@@ -138,6 +143,11 @@ export async function vendorRuntimes(
       if (!fs.existsSync(license)) throw new Error(`${rt.name}: its license text ${rt.licenseFile} is missing from ${licenseDir}`);
       out.push([runtimeDir(rt) + 'LICENSE', fs.readFileSync(license)]);
     }
+    for (const n of rt.notices || []) {
+      const notice = path.join(licenseDir, n);
+      if (!fs.existsSync(notice)) throw new Error(`${rt.name}: the license text ${n} is missing from ${licenseDir}`);
+      out.push([runtimeDir(rt) + n, fs.readFileSync(notice)]);
+    }
     out.push([runtimeDir(rt) + 'README.txt', Buffer.from(readme(rt, from))]);
   }
   for (const [rel, buf] of out) {
@@ -150,8 +160,8 @@ export async function vendorRuntimes(
 
 /**
  * Check an assembled site (or an unpacked Pages artifact): every pinned file of every runtime is under
- * <site>/vendor/<name>/<version>/ with its pinned size and SHA-256, next to its LICENSE (when it has a license file) and
- * README.txt. Returns the problems found (empty when the site serves exactly the pinned runtimes).
+ * <site>/vendor/<name>/<version>/ with its pinned size and SHA-256, next to its LICENSE (when it has a license file), its
+ * other license texts (notices) and README.txt. Returns the problems found (empty when the site serves exactly the pinned runtimes).
  */
 export function checkSite(site, { runtimes = RUNTIMES } = {}) {
   const problems = [];
@@ -169,7 +179,7 @@ export function checkSite(site, { runtimes = RUNTIMES } = {}) {
         problems.push(e.message);
       }
     }
-    for (const extra of [...(rt.licenseFile ? ['LICENSE'] : []), 'README.txt'])
+    for (const extra of [...(rt.licenseFile ? ['LICENSE'] : []), ...(rt.notices || []), 'README.txt'])
       if (!fs.existsSync(path.join(dir, extra))) problems.push(`${runtimeDir(rt)}${extra}: missing`);
   }
   return problems;

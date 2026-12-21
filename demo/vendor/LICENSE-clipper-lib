@@ -3,7 +3,10 @@ Clipper: Copyright (c) Angus Johnson 2010-2017; JavaScript translation by Timo. 
 original clipper.js are kept at the top of the bundle. The package ships no license file; its notices refer to the Boost
 Software License 1.0, reproduced below. clipper.js also contains parts of Tom Wu's JSBN library (Copyright (c) 2005 Tom Wu,
 see http://www-cs-students.stanford.edu/~tjw/jsbn/LICENSE); its license is reproduced after the Boost license (the LICENSE
-file of the npm package jsbn 1.1.0, which is that license).
+file of the npm package jsbn 1.1.0, which is that license). Checked on 2026-12-21 against the page clipper.js links, whose
+host did not answer, in its copy archived on 2017-12-23
+(https://web.archive.org/web/20171223180144/http://www-cs-students.stanford.edu/~tjw/jsbn/LICENSE): the same text apart
+from trailing spaces. This file is served next to clipper.js (vendor/), as demo/test/vendor_test.mjs checks.
 
 Boost Software License - Version 1.0 - August 17th, 2003
 

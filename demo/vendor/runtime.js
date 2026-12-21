@@ -16,8 +16,9 @@
 
 /** @typedef {[bytes: number, sha256: string]} Pin */
 /**
- * @typedef {{ name: string, version: string, license: string, licenseFile?: string, source: string, files: Record<string, Pin>,
- *   upstreamLock?: Pin, lock?: { info: object, packages: Record<string, { file_name: string, sha256: string, depends: string[] }> } }} Runtime
+ * @typedef {{ name: string, version: string, license: string, licenseFile?: string, notices?: string[], source: string,
+ *   files: Record<string, Pin>, upstreamLock?: Pin,
+ *   lock?: { info: object, packages: Record<string, { file_name: string, sha256: string, depends: string[] }> } }} Runtime
  */
 
 /**
@@ -30,6 +31,12 @@ export const PYODIDE = {
   license: 'MPL-2.0 (Pyodide); numpy and scipy: BSD-3-Clause; the license files are inside each wheel',
   /** the license text, committed in demo/vendor/ and served next to the files as LICENSE (the npm package ships none) */
   licenseFile: 'LICENSE-pyodide',
+  /**
+   * License texts of code inside these files under other licenses, committed in demo/vendor/ and served next to the files
+   * under the same names (issue #109): python_stdlib.zip is CPython 3.14.2's standard library (PSF-2.0), and the interpreter
+   * in pyodide.asm.wasm is CPython too.
+   */
+  notices: ['LICENSE-cpython'],
   source: 'https://github.com/pyodide/pyodide/releases/tag/314.0.8',
   /** @type {Record<string, Pin>} */
   files: {

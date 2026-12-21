@@ -7,3 +7,6 @@ scripts/*.mjs text eol=lf
 scripts/neuroglancer/* text eol=lf
 # Binary test fixtures (ONNX networks): never converted
 *.onnx binary
+# The stored reference of the real-weights test (demo/test/onnx_csp/, #109): raw float32 and uint8 arrays
+*.f32 binary
+*.u8 binary

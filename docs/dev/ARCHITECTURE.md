@@ -271,7 +271,10 @@ Nothing the pages run is loaded from a CDN (issue #70, security review M4). Ther
   browser (the segmentation runtime checks the two 1.31.1 files itself before it imports the module from its URL): they are checked when the site is assembled, and in the browser they are same-origin files of the deployed site,
   as `ng-hook.js` is, so whoever could change them could change the page that checks them. Each runtime's license text is
   committed as `demo/vendor/LICENSE-<name>` (the npm packages ship none) and written next to its files as
-  `vendor/<name>/<version>/LICENSE`, with a `README.txt` that lists the files and their digests. CI checks the uploaded
+  `vendor/<name>/<version>/LICENSE`, with a `README.txt` that lists the files and their digests. Code inside them under a
+  license of its own gets that text next to it too (`notices` in `runtime.js`): CPython's (PSF), as
+  `vendor/pyodide/<version>/LICENSE-cpython`, next to `python_stdlib.zip` (CPython's standard library; #109). The JSBN
+  license of `vendor/clipper.js` is in `vendor/LICENSE-clipper-lib` next to it. CI checks the uploaded
   site artifact once more (`scripts/check_site_artifact.mjs`, `docs/dev/DEPLOY.md`). Python code can import
   numpy, scipy and the standard library; other Pyodide packages are not served (importing one fails with
   `ModuleNotFoundError`).
@@ -283,9 +286,13 @@ Nothing the pages run is loaded from a CDN (issue #70, security review M4). Ther
 `new Function` / `eval`, and any URL whose host is not on its allowlist, in the served files under `demo/`. Vitest runs it
 (`packages/runtime/test/remote-code.test.ts`), so CI does too. `demo/test/vendor_test.mjs` (CI end-to-end job) checks in
 the browser that Python and onnxruntime-web load from `vendor/`, that one tiny onnxruntime-web session (two nodes) runs on
-the WebAssembly backend with the expected output, that the license files are served, that no request leaves the site except
-for image data, and that a tampered `pyodide.js` or numpy wheel is refused. It runs only the tiny model: the reference
-models with their real weights are checked by `demo/test/nd_bridge_test.mjs`, which is not in CI (weights from Hugging Face).
+the WebAssembly backend with the expected output, that the license files are served (CPython's next to `python_stdlib.zip`,
+JSBN's next to `clipper.js`), that no request leaves the site except for image data, and that a tampered `pyodide.js` or
+numpy wheel is refused. It runs only the tiny model. A network with real weights runs in CI too, under the final policy:
+`demo/test/onnx_csp_test.mjs` runs `unet3d_tissue` (its Hugging Face weights, cached in CI by their SHA-256) in the
+Neuroglancer page's runtime worker on WASM and on software WebGPU, compares the output with a stored reference, and fails
+on any policy violation (#109; `docs/dev/ONNX-BROWSER.md`). The reference models (onnxruntime-web 1.29.0) with their real
+weights are checked by `demo/test/nd_bridge_test.mjs`, which is not in CI (weights from Hugging Face).
 
 ## Content Security Policy, framing and referrer policy
 

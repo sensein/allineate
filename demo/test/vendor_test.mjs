@@ -3,7 +3,8 @@
 // numpy wheel is refused by the browser (the script tag's integrity, and Pyodide's integrity check on each wheel from the
 // lock file in demo/vendor/runtime.js), and the zarr chunks decode with the bundled fzstd. One tiny onnxruntime-web session
 // runs on its WebAssembly backend (as the reference models do on a software GPU), and each runtime's license is served next
-// to its files. Env: SITE (assembled tree), PORT.
+// to its files, as are the licenses of code inside them: CPython's next to python_stdlib.zip, JSBN's next to clipper.js (#109).
+// Env: SITE (assembled tree), PORT.
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
@@ -65,6 +66,17 @@ const py = (page, code) => page.evaluate((c) => window.__hwNg.runPython(c), code
     lic[0].status === 200 && /Mozilla Public License Version 2\.0/.test(lic[0].text)
     && lic.slice(1).every((l) => l.status === 200 && /MIT License\s+Copyright \(c\) Microsoft Corporation/.test(l.text) && l.text.includes(l.d.replace('/', ' '))),
     lic.map((l) => `${l.d} ${l.status}`).join(', '));
+  // code inside the vendored files under licenses of its own (issue #109): CPython (python_stdlib.zip is its standard library)
+  // and Tom Wu's JSBN (in clipper.js, whose header only links its license), each license served next to the file
+  const inner = await page.evaluate(async () => Promise.all([['pyodide/314.0.8/python_stdlib.zip', 'pyodide/314.0.8/LICENSE-cpython'],
+    ['clipper.js', 'LICENSE-clipper-lib']].map(async ([file, lic]) => {
+    const [f, l] = await Promise.all([file, lic].map((p) => fetch('/vendor/' + p)));
+    return { file, lic, fileStatus: f.status, status: l.status, text: await l.text() }; })));
+  check('the PSF license (CPython 3.14.2) is served next to python_stdlib.zip, and the JSBN license next to clipper.js',
+    inner.every((x) => x.fileStatus === 200 && x.status === 200)
+    && /PYTHON SOFTWARE FOUNDATION LICENSE VERSION 2/.test(inner[0].text) && inner[0].text.includes('github.com/python/cpython/blob/v3.14.2/LICENSE')
+    && /Copyright \(c\) 2003-2005 {2}Tom Wu/.test(inner[1].text) && /All redistributions must retain an intact copy/.test(inner[1].text),
+    inner.map((x) => `${x.file} ${x.fileStatus}, ${x.lic} ${x.status}`).join('; '));
   // the exported networks' build (issue #135), next to the reference models' one: its pinned pair, as the runtime loads it
   const unet = await page.evaluate(async () => {
     const { ORT_ONNX } = await import('/vendor/runtime.js'), base = '/vendor/onnxruntime-web/' + ORT_ONNX.version + '/';
