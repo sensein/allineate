@@ -114,3 +114,83 @@ def standard_set(noise=0.05, seed=0):
 
 def name(ph):
     return f"{ph['kind']}-{ph['side'] if ph['kind'] != 'slab' else 'flat'}-{'x'.join(map(str, ph['shape']))}"
+
+
+# --------------------------------------------------------------------------- light-sheet artifacts (issue #188)
+
+ARTIFACTS = ("seams", "bias", "edge", "tiles", "nodata")
+
+
+def artifact_phantom(seed=0, shape=(16, 128, 128), spacing=(82.0, 116.0, 82.0), artifacts=ARTIFACTS, gm=6.1, wm=5.65,
+                     bg=2.8, noise=0.12, edge_drop=0.8, edge_um=250.0, seam_rows=(40, 80, 112),
+                     seam_steps=(0.25, -0.2, 0.15), bias=(0.5, 0.3), tile_step=0.4, thickness_um=2800.0):
+    """A gyral crown in log counts with known gray matter, white matter and background, at bank level 5 voxel sizes
+    (default 82 x 116 x 82 um, 16 planes; the view spans 10.5 x 15 mm), and the light-sheet artifacts of issue #188.
+
+    Geometry: ``make_shell("cylinder", "crown")`` (cylinder axis along z, so the cortex is curved in-plane) with a
+    cortex ``thickness_um`` thick. Clean image: background ``bg``, gray matter ``gm`` with bright blob texture
+    (nuclei-like speckle, denser in gray matter), white matter ``wm`` (dimmer by ``gm - wm``, the 0.2-0.5 log units
+    of the YO measurements) with streaks along the radial direction, a partial-volume blur of 0.7 voxel and Gaussian
+    noise ``noise``. Artifacts (``artifacts``, any subset of ``ARTIFACTS``):
+
+    * ``edge``: dimming toward the tissue edge, ``-edge_drop exp(-d / edge_um)`` inside the tissue (d: distance to
+      the pial surface). The default drop (0.8) is larger than the gray/white difference (0.45), so a global
+      threshold calls the rim "white matter", as the bank rule did at YO point B;
+    * ``bias``: a slow field, linear in x and y (``bias`` log units across the view) plus a small quadratic term;
+    * ``seams``: strips stacked along y with gain steps (log offsets ``seam_steps``) at ``seam_rows``;
+    * ``tiles``: a rectangular block (a tile with its own gain) of ``tile_step`` log units over part of the
+      background and the tissue edge, not aligned with any full row or column;
+    * ``nodata``: a missing chunk (zeros) in a corner, over all planes, and one missing plane strip.
+
+    Returns a dict: ``l`` (log counts, 0 = no data), ``labels`` (0 background, 1 gray matter, 2 white matter,
+    -1 no data), ``valid``, ``sd_pial`` / ``sd_wm`` (true signed distances, um, negative inside), ``spacing``,
+    ``seam_rows`` and the parameters. Deterministic for a seed."""
+    sp = np.asarray(spacing, np.float64)
+    shape = tuple(int(s) for s in shape)
+    rng = np.random.default_rng(seed)
+    ext = np.asarray(shape) * sp
+    span = float(min(ext[1], ext[2]))
+    r_pial = 0.75 * span
+    base = make_shell("cylinder", "crown", shape, sp, r_pial=r_pial, r_wm=r_pial - thickness_um)
+    sd_p, sd_w = base["sd_pial"], base["sd_wm"]
+    lab = np.where(sd_p >= 0, 0, np.where(sd_w < 0, 2, 1)).astype(np.int8)
+    from scipy import ndimage as ndi
+    img = np.where(lab == 0, bg, np.where(lab == 1, gm, wm)).astype(np.float64)
+    # texture: blobs (denser in gray matter) and radial streaks in white matter
+    blobs = np.zeros(shape)
+    dens = np.where(lab == 1, 0.02, np.where(lab == 2, 0.006, 0.0))
+    blobs[rng.random(shape) < dens] = 1.0
+    blobs = ndi.gaussian_filter(blobs, (0.0, 0.8, 0.8)) * 6.0
+    c = np.asarray([ext[0] / 2, ext[1] * 0.15, ext[2] / 2])
+    _, yy, xx = np.meshgrid(*(np.arange(n) * s - cc for n, s, cc in zip(shape, sp, c)), indexing="ij")
+    ang = np.arctan2(yy, xx)
+    streak = 0.12 * np.cos(ang * 90.0 + 0.3 * rng.standard_normal()) * (lab == 2)
+    img = img + 0.25 * blobs + streak
+    img = ndi.gaussian_filter(img, (0.0, 0.7, 0.7))
+    tissue = lab > 0
+    if "edge" in artifacts:
+        d = np.maximum(-sd_p, 0.0)
+        img = img - np.where(tissue, edge_drop * np.exp(-d / edge_um), 0.0)
+    if "bias" in artifacts:
+        Y = (np.arange(shape[1]) / max(shape[1] - 1, 1) - 0.5)[None, :, None]
+        X = (np.arange(shape[2]) / max(shape[2] - 1, 1) - 0.5)[None, None, :]
+        img = img + bias[0] * X + bias[1] * Y + 0.15 * X * Y
+    rows = tuple(int(r) for r in seam_rows) if "seams" in artifacts else ()
+    if rows:
+        off = np.zeros(shape[1])
+        for r, s in zip(rows, seam_steps):
+            off[r:] += s
+        img = img + off[None, :, None]
+    if "tiles" in artifacts:
+        y0, y1, x0, x1 = int(0.55 * shape[1]), int(0.9 * shape[1]), int(0.05 * shape[2]), int(0.3 * shape[2])
+        img[:, y0:y1, x0:x1] += tile_step
+    img = img + noise * rng.standard_normal(shape)
+    valid = np.ones(shape, bool)
+    if "nodata" in artifacts:
+        valid[:, -20:, -24:] = False
+        valid[5, : shape[1] // 3, :] = False
+    l = np.where(valid, np.maximum(img, 0.01), 0.0)
+    labels = np.where(valid, lab, -1).astype(np.int8)
+    return dict(l=l.astype(np.float32), labels=labels, valid=valid, sd_pial=sd_p, sd_wm=sd_w, spacing=tuple(sp),
+                seam_rows=rows, artifacts=tuple(artifacts), seed=seed, gm=gm, wm=wm, bg=bg, edge_drop=edge_drop,
+                edge_um=edge_um, thickness_um=thickness_um)
