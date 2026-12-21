@@ -140,9 +140,9 @@ axis, not a trained outcome: for vessels, direction count trades accuracy for si
   view (`v = await ng.read(depth=9)` -> numpy `log(I+1)`, with level, voxel spacing and origin) and writes results back
   (`await ng.segmentation(labels, view=v)`, `await ng.annotations(points, view=v)`). The default example smooths, thresholds
   with a local contrast and labels blobs with `scipy.ndimage`, then adds the segmentation and the centroids. The panel now has a demo
-  picker (`demo/py/demos/`: hello, statistics, tissue (Otsu), blobs (DoG), local contrast, ridges) whose sizes are in micrometres,
+  picker (`demo/py/demos/`: hello, statistics, tissue (Otsu), blobs (DoG), local contrast, ridges, level sets) whose sizes are in micrometres,
   so each gives a visible result at any zoom on any stain (numpy-only helpers in `ng.util`), a self-test that needs no image, a
-  visible error area, and an end-to-end test (`demo/test/py_demos_test.mjs`: 3 stains x 3 zoom regimes x 6 demos). A Python segmentation
+  visible error area, and an end-to-end test (`demo/test/py_demos_test.mjs`: 3 stains x 3 zoom regimes x 7 demos). A Python segmentation
   layer keeps its code and view parameters in the layer's source URL, so a shared link can regenerate it, but a link carrying code is
   never run silently: the page shows the code and asks first. (The numpy-only `hwseg` modules are still synced into `demo/py/` by
   `scripts/sync_browser_py.sh` and checked by a test, so `from hwseg.programs import cells` works in that Python.)

@@ -44,6 +44,27 @@ node process (`NODE_OPTIONS=--import=...`), which stops a `demo/test/*_test.mjs`
 `NODE_OPTIONS=--import=$PWD/demo/test/watchdog.mjs node demo/test/smoke_test.mjs`. The `js` job runs its self-test,
 `demo/test/watchdog_test.mjs` (no browser, seconds).
 
+The same preload puts a time limit on every Playwright call (`demo/test/guard.mjs`, issue #184): `page.evaluate`,
+`frame.evaluate`, clicks, mouse and keyboard, screenshots, `waitForFunction` and the rest, and closing a page, context or
+browser. `E2E_CALL_TIMEOUT_S` (default 90) is the limit; a call with a `timeout` option of its own keeps it plus 10 s.
+Calls that legitimately take minutes (Python and model runs, Pyodide / onnxruntime first loads, dynamic `import()`; the
+`SLOW` pattern in `guard.mjs`, matched on the code of the call) get `E2E_SLOW_CALL_TIMEOUT_S` (default 1800, the 30 min the tests allow a model run) instead.
+`E2E_CALL_TIMEOUT_S=0` turns the limit off; a value that is not a number stops the test at start. Locator `evaluate`,
+`evaluateAll` and `boundingBox`, `waitForEvent` and element handles are covered; `launchPersistentContext`, `connect` and
+`connectOverCDP` are not, and a test that uses them gets a warning. `browser.close()` and `context.close()` are different: headless Chromium sometimes stalls in teardown after every check has passed, so
+`E2E_CLOSE_TIMEOUT_S` (default 20) bounds them, and on expiry the guard prints a `WARN`, kills that browser's own processes (recorded at launch; another browser of the test is left alone) and
+goes on (no failure, no retry). Messages show selectors and the URL origin, never what
+is filled or typed. A call that has not settled by then rejects with `E2E-TIMEOUT page.evaluate(...) did not return within 90 s ...; last
+check: PASS <name>`, so the step is named instead of the job hanging until the watchdog. The first time a page hangs,
+the last check, the browser console tail and a screenshot (`hang-*.png` in `SHOT_DIR`, if the page still answers) are
+printed; later calls on that page fail at once. When the watchdog's `E2E_TEST_MINUTES` expires, or `timeout` sends SIGTERM,
+the same report is printed before the exit. `scripts/e2e.sh` preloads the watchdog itself, and runs a test once more when
+its log names an `E2E-TIMEOUT` and no check failed for another reason (a `RETRIED` line, in the summary and in
+`$GITHUB_STEP_SUMMARY`, a `retried` column in `summary.tsv` and the final count). Never retried: a check that failed for another
+reason, exit 124 / 137, a `STOPPED` line (the watchdog), a timeout that was swallowed and then followed by another error.
+`E2E_RETRY=0` turns the retry off; `live-check.yml` sets it, so a hang on the deployed site is reported as it is. Self-tests: the `js` job's
+`watchdog_test.mjs` (a stand-in class) and, with a real Chromium, `node demo/test/guard_selftest.mjs`.
+
 The output directory holds `<test>.log`, `<test>/` (screenshots), `<test>.json` (check results, for tests that write one)
 and `summary.tsv` (test, PASS / FAIL / TIMEOUT, exit code, seconds, class). Tests are found by glob, so a new test runs
 without editing the script. Each test gets these variables, and the rest of the environment is passed through (so
@@ -111,7 +132,7 @@ pull request run (docs/dev/DEPLOY.md, "Skipping a tree that already passed"). Th
 `.github/workflows/live-check.yml` runs at 05:17 UTC and on demand: `scripts/e2e.sh --live https://sensein.github.io/allineate/`.
 Today that is the smoke test: the page loads, the service worker controls it, the Neuroglancer hook is ready, the sidebar
 has choices and an image layer, the Python self-test passes, the hello demo and the blob demo (`03_blobs.py`, through the
-Python panel as a visitor runs it) finish on the default view, the stable `hier_regions` model runs on a small view (a
+Python panel as a visitor runs it) finish on the default view, the `hier_regions` model (experimental, so the test turns on the toggle) runs on a small view (a
 640 x 480 window at the default center and zoom), and no page error or failed request appears. It only reads: it loads
 pages and runs models in the browser.
 

@@ -45,6 +45,7 @@ b = await badge(); check('WebGPU running again: back to GPU', b.text === 'GPU' &
 check('no Content Security Policy violations', csp.ok(), csp.summary());
 // choosing another model drops the last one's state: after an ONNX fallback, hier_regions (a program backend) is not amber
 await report({ ep: 'wasm', epReason: 'x', epFallback: why });
+await page.evaluate(() => { const e = document.getElementById('showexp'); e.checked = true; e.dispatchEvent(new Event('change', { bubbles: true })); });   // no model is stable: hier_regions is listed behind the toggle
 const pick = (id) => page.evaluate((m) => { const s = document.getElementById('model'); s.value = m; s.dispatchEvent(new Event('change')); return s.value === m; }, id);
 check('hier_regions is a model of the page', await pick('hier_regions'));
 await page.waitForFunction(() => { const e = document.getElementById('epbadge'); return e.hidden || e.dataset.state !== 'fallback'; }, null, { timeout: 5000 }).catch(() => {});
