@@ -1,7 +1,10 @@
 # Nuclei detection from synthetic data, 2-D and 3-D (issue #157)
 
 Part of the modeling plan (#160), evaluated on the use-case benchmark (#155,
-[USE-CASES.md](USE-CASES.md)). A proof of concept: a generator of 000108-like volumes with known nuclei, a small 3-D
+[USE-CASES.md](USE-CASES.md)). Second round (this version): the size prior pooled per voxel grid, a visibility-aware
+truth (per-nucleus contrast floor), both detectors retrained, an accuracy check on public labeled light-sheet data
+(CellSeg3D mesoSPIM), and the ONNX files published and registered as experimental. The first round (PR #168) was a
+proof of concept: a generator of 000108-like volumes with known nuclei, a small 3-D
 detector, a small 2-D detector, and one 2-D to 3-D extension (per-plane detection linked across planes), scored on
 synthetic held-out volumes (accuracy, known truth) and on the #155 benchmark (consistency only). Code:
 `src/hwseg/synth/`; configs and priors: `train/synth/`; tests: `tests/test_synth.py`; model card:
@@ -30,9 +33,23 @@ known, so this generator keeps AnyStar's object model and replaces the rest with
 | gaps (#155) | the case recipes through `hwseg.cases.apply_case`: 1-2 non-adjacent missing planes, one missing chunk-like box, every s-th plane (s = 2, 4, 8; masked, or compact with the plane spacing as z voxel), a single plane; missing voxels are 0 (the bank's "no data") | coarse dropout |
 
 Truth is the rasterized instance volume: every labeled voxel belongs to one nucleus and every nucleus has at least
-one voxel; nuclei inside vessels or outside tissue are removed. The model input is the view normalization
+one voxel; nuclei inside vessels or outside tissue are removed.
+
+**Contrast floor (visibility-aware truth).** A nucleus is truth only if it is visible in the image it is drawn in
+(`generator.visibility`): in the noise-free image (after the PSF and the bias field, in log(I + 1) units) its contrast
+is the mean over its voxels of the image minus the local background (a normalized Gaussian average over tissue
+outside every nucleus and vessel, sigma 1.5 x the median diameter); its noise is the standard error of that mean under
+the Poisson-Gaussian sensor model (shot noise plus read noise, independent per voxel because noise is added after the
+PSF); the clutter is the spread of the background residual smoothed at the nucleus scale (sigma = diameter / 4). The
+nucleus is visible if contrast / sqrt(noise^2 + clutter^2) >= 3 (a Rose-type criterion, declared before any scoring;
+`Domain.cnr_floor`). Nuclei under the floor leave the truth and are returned as a `faint` mask, a don't-care region:
+no training loss on it, and at scoring a prediction with at least half its voxels on it is dropped (neither a hit nor
+a false positive). The image is unchanged; only the truth is. On the held-out test volumes, 30 % of YO nuclei, 84 %
+of NN and 75 % of LEC are under the floor (the priors give NN and LEC low contrast). The training input is the view normalization
 (`(log(I+1) - p01) / max(p99 - p01, 0.5)`, p01 and p99 of the whole volume before any voxel is removed, as the bank
-rows carry them). `generate(seed, ...)` is a pure function of its arguments; training uses seeds from 1,000,000,
+rows carry them). Evaluation uses what the browser computes instead (`generator.view_input`): p01 and p99 of the
+voxels with data only, per training-sized view (one synthetic volume, 16 x 128 x 128; on the public data, per browser
+tile). The two differ only where voxels were removed (the gap cases), and the scores below moved by at most 0.01. `generate(seed, ...)` is a pure function of its arguments; training uses seeds from 1,000,000,
 threshold selection from 8,000,000 and the held-out test from 9,000,000, so the three never overlap.
 
 ### Priors (`hwseg.synth.priors`, `train/synth/priors.json`)
@@ -41,18 +58,19 @@ Measured on the bank's **train** split only (the held-out donor and slab are nev
 every level: voxel grids per donor and the views' p01 / p50 / p99, and, where the interim nuclei rule is valid
 (in-plane voxel <= 5.25 um), the rule's instances (`hwseg.train.targets.nuclei_target`, a DoG blob detector with a
 watershed): equivalent diameter, count per mm^3 of tissue, log contrast against the tissue around them, tissue
-spread, and the non-tissue offset. Sizes and densities are pooled (instance-weighted) over the level cells that
-have a grid with in-plane voxel of at most 2.7 um (`generator.PRIOR_MAX_VOXEL_UM`), meant to keep 4x level 1 out: at
-about 5 x 7 x 5 um voxels the rule's instances are mostly one voxel, so their size is the voxel's. A cell holds every
-donor at that level, so for YO the level-1 cell (4x level 1 together with 15x level 1) passed the filter, and its
-one-voxel instances pull the YO center from 7.1 um (4x level 0) to 8.4 um. The trained models used these values;
-both lie inside the randomized range (x 0.6-1.6), and the filter should test each grid, not the cell, next time.
+spread, and the non-tissue offset. The rule statistics are kept per level cell (stain and level, all donors) and,
+under `grids`, per voxel grid. Sizes, densities and contrasts are pooled (count-weighted) over the **voxel grids**
+with in-plane voxel of at most 2.7 um (`generator.PRIOR_MAX_VOXEL_UM`) and at least 50 rule instances
+(`PRIOR_MIN_INSTANCES`). The first round tested the level cell instead (its finest grid): a cell holds every donor at
+that level, so YO level 1 (4x level 1 at about 4.9 um together with 15x level 1 at 0.67 um) passed, and 4x level 1's
+mostly one-voxel instances pulled the YO diameter from 7.1 to 8.4 um. Testing each grid removes them; the minimum
+support drops 15x level 0, where the rule finds 2 nuclei and a density of about 0.
 
-| stain | levels pooled | rule instances | diameter um, median (IQR) | density per mm^3 (median view) | log contrast |
-|---|---|---|---|---|---|
-| YO | L0-L3 cells (4x L0-1, 15x L0-3) | 118 474 | 8.4 pooled (4x and 15x L0: 7.1, 5.8-8.9) | 32 600 (L0: 38 100) | 1.0 |
-| NN | 4x L0 | 4 407 | 6.5 (5.4-8.0) | 16 200 | 0.23 |
-| LEC | 4x L0 | 1 941 | 6.4 (5.4-8.2) | 6 000 | 0.34 |
+| stain | grids pooled | diameter um (round 1 -> 2) | density per mm^3 (round 1 -> 2) | log contrast |
+|---|---|---|---|---|
+| YO | 4x L0 (3 grids), 15x L2, 15x L3 | 8.42 -> **7.17** | 32 600 -> 29 200 | 1.08 |
+| NN | 4x L0 (5 grids) | 6.49 -> 6.40 | 16 200 -> 15 300 | 0.27 |
+| LEC | 4x L0 (5 grids) | 6.36 -> 6.41 | 6 000 -> 8 300 | 0.34 |
 
 The rule is a weak label, so these are biased: its DoG scale (3.5 um) pulls diameters towards 5-10 um, and it misses
 dim and touching nuclei, so densities are lower bounds (literature: about 30-60 thousand neurons and 60-150 thousand
@@ -85,53 +103,106 @@ steps, the `hwseg.train.loop` format), index-deterministic samples.
 
 ## Results
 
-Run: `det3d` and `det2d` trained 6000 steps each on one GPU (about 25 min each); evaluation on 420 synthetic
-held-out volumes (16 x 128 x 128; 14 per stain and case) and on all 56 nuclei-valid held-out views of the benchmark
-(28 per split, YO and NN). Records: `$HWSEG_WORK/synth-detect-run/eval/{params,synthetic,benchmark}.json`. Re-run after
-the matching became per threshold (review of PR #168): F1 changed by at most 0.001, thresholds did not change.
+Run (round 2): `det3d` and `det2d` retrained 6000 steps each on one GPU from commit `2e9fd9f`, with the per-grid
+priors and the contrast floor; evaluation on 420 synthetic held-out volumes (16 x 128 x 128; 14 per stain and case),
+on all 56 nuclei-valid held-out views of the benchmark (28 per split, YO and NN), and on the CellSeg3D mesoSPIM set
+(6 volumes, 2632 labeled cells). Records: `runs/synth-detect-v2/` on Hugging Face (`sensein/allineate`), with the
+configs, metrics and the evaluation JSON (`params`, `synthetic`, `benchmark`, `public`). To separate the retraining
+from the truth change, the round-1 models were also scored on the round-2 truth ("v1" below).
 
 **Decoding thresholds** (objective declared first: micro instance F1 at IoU 0.5 on 60 validation volumes, seeds
-disjoint from training and test): `det3d` foreground 0.6, seed 0.6; `det2d` and `det2d_link` foreground 0.6, seed
+disjoint from training and test): `det3d` foreground 0.6, seed 0.4; `det2d` and `det2d_link` foreground 0.6, seed
 0.7.
 
 ### Synthetic held-out volumes (accuracy, known truth)
 
-Instance F1 at IoU 0.5 (one-to-one matching computed separately at each IoU threshold, as StarDist;
-micro over the case's 42 volumes, all with true instances, so the 30-positive rule is met),
-with 95 % intervals over volumes; precision / recall at 0.5; predicted / true count. "3-D" scores 3-D instances;
-"per plane" scores each observed plane's 2-D instances against the truth's plane slice. Best per case in bold.
+Instance F1 at IoU 0.5 against the visible nuclei (one-to-one matching per IoU threshold, as StarDist; micro over the
+case's 42 volumes, all with true instances, so the 30-positive rule is met), with 95 % intervals over volumes;
+precision / recall at 0.5 and predicted / true count. "3-D" scores 3-D instances; "per plane" scores each observed
+plane's 2-D instances against the truth's plane slice. The last column is the round-1 models on the same truth.
 
-| case (#155) | det3d, 3-D | det2d_link, 3-D | det3d, per plane | det2d, per plane | det3d P / R, count | det2d P / R, count |
-|---|---|---|---|---|---|---|
-| `vol3d` | **0.48** [0.30, 0.62] | 0.43 [0.25, 0.56] | **0.53** [0.37, 0.65] | 0.50 [0.34, 0.63] | 0.77 / 0.35, 0.46 | 0.75 / 0.38, 0.50 |
-| `vol3d_gaps` planes | **0.46** [0.32, 0.56] | 0.38 [0.24, 0.49] | **0.52** [0.38, 0.61] | 0.47 [0.33, 0.55] | 0.69 / 0.35, 0.50 | 0.61 / 0.38, 0.61 |
-| `vol3d_gaps` chunk | **0.44** [0.31, 0.57] | 0.40 [0.26, 0.53] | **0.50** [0.37, 0.61] | 0.46 [0.32, 0.57] | 0.70 / 0.32, 0.46 | 0.73 / 0.34, 0.46 |
-| `stack2d_gaps` s2 masked | **0.45** [0.26, 0.61] | 0.24 [0.13, 0.38] | **0.51** [0.33, 0.66] | 0.27 [0.16, 0.42] | 0.62 / 0.35, 0.56 | 0.20 / 0.44, 2.20 |
-| `stack2d_gaps` s4 masked | **0.54** [0.35, 0.65] | 0.12 [0.06, 0.19] | **0.55** [0.36, 0.65] | 0.12 [0.06, 0.19] | 0.68 / 0.45, 0.66 | 0.07 / 0.58, 8.75 |
-| `stack2d_gaps` s8 masked | **0.50** [0.19, 0.65] | 0.10 [0.03, 0.17] | **0.50** [0.19, 0.65] | 0.09 [0.03, 0.17] | 0.66 / 0.41, 0.62 | 0.05 / 0.45, 8.52 |
-| `stack2d_gaps` s2 compact | 0.40 [0.25, 0.54] | 0.39 [0.26, 0.51] | 0.45 [0.30, 0.57] | 0.44 [0.32, 0.55] | 0.66 / 0.29, 0.44 | 0.67 / 0.33, 0.49 |
-| `stack2d_gaps` s4 compact | 0.50 [0.33, 0.63] | **0.51** [0.34, 0.64] | 0.50 [0.33, 0.63] | **0.52** [0.36, 0.66] | 0.73 / 0.38, 0.52 | 0.76 / 0.40, 0.53 |
-| `stack2d_gaps` s8 compact | 0.29 [0.16, 0.39] | **0.35** [0.22, 0.45] | 0.30 [0.16, 0.40] | **0.36** [0.22, 0.47] | 0.45 / 0.21, 0.46 | 0.58 / 0.26, 0.45 |
-| `plane2d` (one plane) | 0.15 [0.08, 0.23] | **0.45** [0.24, 0.62] | 0.15 | **0.45** | 0.11 / 0.22, 1.99 | 0.66 / 0.34, 0.51 |
+| case (#155) | det3d, 3-D | det2d_link, 3-D | det3d, per plane | det2d, per plane | det3d P / R, count | det2d P / R, count | v1 det3d / det2d |
+|---|---|---|---|---|---|---|---|
+| `vol3d` | **0.73** [0.60, 0.84] | 0.54 [0.44, 0.63] | **0.73** [0.64, 0.81] | 0.59 [0.51, 0.66] | 0.85 / 0.65, 0.76 | 0.63 / 0.56, 0.88 | 0.71 / 0.59 |
+| `vol3d_gaps` planes | **0.71** [0.62, 0.77] | 0.59 [0.47, 0.69] | **0.72** [0.63, 0.78] | 0.63 [0.54, 0.71] | 0.81 / 0.64, 0.79 | 0.65 / 0.61, 0.94 | 0.67 / 0.61 |
+| `vol3d_gaps` chunk | **0.81** [0.72, 0.88] | 0.64 [0.52, 0.75] | **0.80** [0.73, 0.86] | 0.67 [0.60, 0.75] | 0.88 / 0.75, 0.86 | 0.68 / 0.66, 0.98 | 0.79 / 0.67 |
+| `stack2d_gaps` s2 masked | **0.64** [0.53, 0.70] | 0.46 [0.31, 0.57] | **0.67** [0.58, 0.72] | 0.49 [0.34, 0.61] | 0.67 / 0.62, 0.93 | 0.39 / 0.67, 1.72 | 0.61 / 0.25 |
+| `stack2d_gaps` s4 masked | **0.61** [0.43, 0.70] | 0.11 [0.05, 0.21] | **0.62** [0.43, 0.70] | 0.11 [0.05, 0.21] | 0.64 / 0.59, 0.93 | 0.06 / 0.75, 12.2 | 0.56 / 0.07 |
+| `stack2d_gaps` s8 masked | **0.59** [0.36, 0.68] | 0.10 [0.03, 0.17] | **0.59** [0.36, 0.68] | 0.10 [0.03, 0.17] | 0.63 / 0.55, 0.86 | 0.05 / 0.68, 13.4 | 0.55 / 0.07 |
+| `stack2d_gaps` s2 compact | **0.72** [0.55, 0.81] | 0.69 [0.52, 0.79] | **0.72** [0.57, 0.80] | 0.70 [0.55, 0.79] | 0.82 / 0.64, 0.77 | 0.77 / 0.64, 0.82 | 0.69 / 0.69 |
+| `stack2d_gaps` s4 compact | 0.59 [0.49, 0.64] | **0.61** [0.51, 0.66] | 0.59 [0.50, 0.64] | **0.61** [0.51, 0.66] | 0.62 / 0.56, 0.90 | 0.64 / 0.58, 0.91 | 0.58 / 0.61 |
+| `stack2d_gaps` s8 compact | 0.53 [0.36, 0.65] | **0.58** [0.45, 0.68] | 0.54 [0.36, 0.67] | **0.59** [0.45, 0.69] | 0.62 / 0.47, 0.76 | 0.71 / 0.50, 0.70 | 0.52 / 0.60 |
+| `plane2d` (one plane) | 0.27 [0.18, 0.33] | **0.57** [0.45, 0.67] | 0.27 | **0.57** | 0.23 / 0.34, 1.49 | 0.57 / 0.57, 0.99 | 0.11 / 0.56 |
 
-Voxel foreground (prevalence about 0.01; PR-AUC floor = prevalence): on `vol3d` `det3d` reaches Dice 0.71, balanced
-accuracy 0.81, MCC 0.72, PR-AUC 0.67 (lift about 70); `det2d` 0.65 / 0.79 / 0.65 / 0.57. On masked sparse stacks
-`det3d` keeps Dice 0.49-0.70 while `det2d` falls to 0.03-0.31; on a single plane `det2d` has Dice 0.67 and `det3d`
-0.38.
+Effect of the two changes. **The contrast floor** changes what a miss means: the round-1 `det3d` on round-1 truth
+(all nuclei) had F1 0.48 and recall 0.35 on `vol3d`; on visible nuclei the same model has F1 0.71 and recall 0.65.
+That jump comes from the changed truth definition (the floor), not from the model: most round-1 misses were nuclei
+no detector could see. **The size prior and retraining** add a smaller, consistent
+gain over the round-1 models on the same truth: F1 +0.02 to +0.05 for `det3d` on 3-D cases (precision 0.79 -> 0.85 on
+`vol3d`), +0.16 for `det3d` on a single plane, and +0.24 for `det2d` on masked s2 stacks. The intervals overlap, so
+these are not separately significant. Voxel foreground on `vol3d` (prevalence 0.004; PR-AUC floor = prevalence):
+`det3d` Dice 0.78, balanced accuracy 0.87, MCC 0.78, PR-AUC 0.76; `det2d` 0.66 / 0.83 / 0.66 / 0.58.
 
-By stain (`vol3d`, `det3d`, F1 at 0.5, counts only below 30 volumes per stain so read as indicative): YO 0.68, LEC
-0.34, NN 0.12. NN's prior contrast is low (0.23 log, x 0.4-2) and at low photon counts many NN truth nuclei are
-below the noise: the detector predicts 1268 of 8512 true NN nuclei. Truth by construction includes objects that are
-invisible in the image, so recall is low overall (0.3-0.45) while precision is 0.6-0.8. A visibility-aware truth (a
-contrast-to-noise floor per nucleus) would separate "missed" from "not detectable"; not done here.
+By stain (micro F1 at 0.5 from pooled counts; 14 volumes per stain, under the 30-volume rule, so indicative only),
+`vol3d`, `det3d`: YO 0.78 (4332 hits of 6176 visible nuclei), LEC 0.67 (636 of 1140), NN 0.43 (264 of 782); `vol3d`,
+`det2d` per plane: YO 0.63, LEC 0.60, NN 0.21; `plane2d`, `det2d`: YO 0.60, LEC 0.65, NN 0.40. NN, the stain with the
+lowest contrast prior, is the weakest; the pooled numbers are dominated by YO.
 
-What this says, on the generator's problem: (1) the 3-D detector is the robust choice for 3-D data with gaps, because
-it was trained with masked planes and boxes and does not hallucinate on empty planes; (2) the 2-D detector is the
-right tool for a single plane and for sparse compact stacks (s4, s8), where neighbouring planes are 4-8 voxels
-apart and 3-D context stops helping; (3) linking per-plane instances into 3-D (`det2d_link`) costs 0.03-0.08 F1
-against per-plane scoring on dense stacks (split and merged tracks) and matches `det3d` only on compact sparse
-stacks; (4) on masked layouts the 2-D detector fails (instance norm pools the empty planes into its statistics, and
-each empty plane yields false positives); feed it the kept planes only (compact).
+The reading of round 1 still holds for the Python pipeline: `det3d` for 3-D data with or without gaps; `det2d` for a
+single plane and, linked with `hwseg.synth.link`, for compact sparse stacks with a plane spacing of 4 voxels or more;
+masked layouts break `det2d` (feed it the kept planes only). The browser joins `det2d`'s planes with its 3-D seeded
+watershed, not the linking, so there only the per-plane scores apply and the stack recommendation is unevaluated.
+
+### Public labeled light-sheet data (accuracy, human truth)
+
+`hwseg.synth.public`. **CellSeg3D mesoSPIM** (Achard et al., eLife 2025, doi:10.7554/eLife.99848; data
+doi:10.5281/zenodo.11095111, CC-BY-4.0): six volumes cropped from a CLARITY-cleared TPH2-tdTomato mouse brain imaged
+on a mesoSPIM (five somatosensory, one visual cortex), every labeled cell drawn by hand in 3-D. N = 2632 labeled cells
+(343, 365, 631, 396, 347 and 550 per volume); prevalence 1.8-4.1 % foreground voxels, 62-172 cells per 10^6 voxels.
+SELMA3D's annotated sets are not openly downloadable (only unannotated patches are on Zenodo), so they were not used.
+
+Protocol (declared before scoring; module docstring):
+
+- **Input.** log(I + 1), tiled as the browser tiles it (96-voxel cores with 16-voxel halos in-plane, 9-plane slabs with
+  the model's z context; cores kept, the browser's feather blend of the halos left out), each tile normalized by its
+  own p01 / p99 of the voxels with data (`public.tiled_predict`). The voxel size of these volumes is not
+  published (not in the TIFFs, the data record or the paper), and stored axis 0 is sampled about 4.6 x finer than
+  axes 1 and 2 (median labeled-object extent 23 vs 5 voxels). The detectors take no spacing input, so axis 0 is
+  block-averaged by a factor f (zero-shot f = 4: objects about isotropic in voxels, about 5-6 voxels across, as nuclei
+  at 4x level 0 of 000108), predictions are repeated back along axis 0, and scoring is on the native grid against the
+  native labels. A nominal 2 um voxel is used only for decoding's minimum volume.
+- **Metrics.** Instance precision / recall / F1 at IoU 0.1-0.7 (micro over volumes); F1 with one-to-one centroid
+  matching within half the truth's median equivalent diameter; average precision at IoU 0.5 (predictions ranked by
+  mean foreground probability, greedy matching in rank order); the per-volume F1 range.
+- **Thresholds.** `zero-shot`: thresholds not tuned (the synthetic-validation ones); the resampling factor (f = 4)
+  was set from the dataset's label extents.
+  `leave-one-volume-out` (held-out selection): for each volume, foreground, seed and f in {2, 4, 6} maximizing micro
+  F1 at IoU 0.5 on the other five, scored on the held-out volume.
+
+| model | row | P / R / F1, centroid | F1 at IoU 0.1 / 0.3 / 0.5 | AP at IoU 0.5 | predicted / true objects, median size (voxels) |
+|---|---|---|---|---|---|
+| `det3d` v2 | zero-shot | 0.80 / 0.83 / **0.81** | 0.79 / 0.08 / 0.01 | 0.000 | 2761 / 2632, 40 vs 212 |
+| `det3d` v2 | leave-one-volume-out | 0.80 / 0.91 / **0.85** | 0.84 / 0.20 / 0.02 | 0.000 | 3001 / 2632, 48 vs 212 |
+| `det2d_link` v2 | zero-shot | 0.76 / 0.88 / **0.82** | 0.82 / 0.49 / 0.06 | 0.003 | 3045 / 2632, 64 vs 212 |
+| `det2d_link` v2 | leave-one-volume-out | 0.62 / 0.91 / 0.74 | 0.72 / 0.47 / 0.06 | 0.005 | 3858 / 2632, 48 vs 212 |
+
+With the earlier input (the whole volume normalized by its own p01 / p99, zeros included) the v2 rows were: `det3d`
+centroid F1 0.82 / 0.84, `det2d_link` 0.84 / 0.86 (IoU 0.5: 0.01 / 0.03 and 0.05 / 0.06); the round-1 models, on that
+input only, 0.82 (`det3d`) and 0.76 (`det2d_link`) zero-shot. The browser's per-tile statistics leave `det3d` within
+0.01 and lower `det2d_link` by 0.02 zero-shot. Leave-one-volume-out selects on F1 at IoU 0.5, which these masks
+barely reach (0.07 at best); for `det2d_link` it now picks f = 2 and low thresholds, which over-split (3858 objects)
+and cost 0.12 of centroid F1, so the untuned row is the one to read.
+
+Reading: the synthetic detectors **find** these cells (centroid F1 0.81-0.85 for v2, 0.74 for the over-split
+selection; per-volume F1 at IoU 0.5 at most 0.08), but they do **not segment** them: predicted objects are 4-5 x smaller than the labels, so overlap falls apart
+between IoU 0.1 and 0.3. The labels cover whole cells filled with a cytoplasmic reporter, while the detectors were
+trained to draw nucleus-sized objects (median predicted foreground 0.6-1.0 % against 2.9 % labeled). On the earlier
+input the v2 `det2d` had fewer false positives than v1 (precision 0.67 -> 0.79); v1's larger 2-D masks gave it the
+higher IoU-0.5 score, which is not a gain in detection. For reference, the dataset paper reports F1 from 0.43
+(Cellpose, default) to 0.83 (a supervised model trained on this data), under its own protocol (F1 averaged over IoU thresholds
+on a held-out split); our numbers are untuned or tuned on five volumes and are not directly comparable. Limits of
+this check: one dataset, mouse not human, a reporter not a nuclear dye, six volumes (the per-volume ranges carry the
+spread), an assumed voxel shape, and no resampling search beyond f in {2, 4, 6}.
 
 ### #155 benchmark (consistency, not accuracy)
 
@@ -140,53 +211,62 @@ Pooled over both held-out splits (each split alone has 28 nuclei views, under 30
 the current pseudo-label model (`unet3d-inlog`, #12) run on the same case input. Voxel Dice with the rule, instance
 F1 at IoU 0.5 with the rule's instances, predicted / rule count, and voxel Dice with the baseline.
 
+Round-2 models.
+
 | case, layout | variant | baseline vs rule: Dice, inst F1, count | det3d vs rule | det2d (per plane) vs rule | det2d_link vs rule | Dice with baseline: det3d / det2d |
 |---|---|---|---|---|---|---|
-| `vol3d` | full (56 views, 38 with rule nuclei) | 0.53, 0.29, 0.46 | 0.35, 0.30, 0.69 | 0.27, 0.30, 1.05 | 0.27, 0.20, 0.76 | 0.42 / 0.33 |
+| `vol3d` | full (56 views, 38 with rule nuclei) | 0.53, 0.29, 0.46 | 0.39, 0.29, 0.55 | 0.30, 0.27, 0.57 | 0.30, 0.18, 0.44 | 0.46 / 0.38 |
 | `vol3d_gaps` masked | planes, chunk | withheld (under 30 views with rule nuclei per variant); counts in the JSON | | | | |
-| `stack2d_gaps` masked | s2 / s4 / s8 | 0.00, 0.00, 0.00 (fails, as in USE-CASES.md) | 0.31 / 0.25 / 0.25 Dice, 0.24-0.28 F1 | 0.17 / 0.07 / 0.03 | as det2d | - (baseline empty) |
-| `stack2d_gaps` compact | s2 / s4 / s8 | 0.43 / 0.31 / 0.42 Dice; F1 0.21 / 0.17 / 0.31 | 0.33 / 0.28 / 0.28; F1 0.31 / 0.24 / 0.24 | 0.26 / 0.26 / 0.27; F1 0.30 / 0.29 / 0.30 | F1 0.26 / 0.27 / 0.29 | 0.32-0.17 / 0.25-0.30 |
-| `plane2d` masked | mid | 0.00 | 0.18, F1 0.15 | 0.02, F1 0.05 | as det2d | - |
-| `plane2d` compact | mid | 0.47, F1 0.44, count 1.06 | 0.27, F1 0.31 | 0.28, F1 0.30, count 1.08 | F1 0.29 | 0.42 / 0.41 |
+| `stack2d_gaps` masked | s2 / s4 / s8 | 0.00, 0.00, 0.00 (fails, as in USE-CASES.md) | 0.35 / 0.30 / 0.29 Dice, F1 0.28 / 0.26 / 0.24 | 0.25 / 0.14 / 0.06 | F1 0.20 / 0.13 / 0.09 | - (baseline empty) |
+| `stack2d_gaps` compact | s2 / s4 / s8 | 0.43 / 0.31 / 0.42 Dice; F1 0.21 / 0.17 / 0.31 | 0.36 / 0.36 / 0.38; F1 0.27 / 0.27 / 0.33 | 0.30 / 0.30 / 0.30; F1 0.27 / 0.27 / 0.28 | F1 0.24 / 0.26 / 0.27 | 0.40 / 0.30 / 0.44 and 0.33 / 0.26 / 0.36 |
+| `plane2d` masked | mid | 0.00 | 0.23, F1 0.16 | 0.02, F1 0.09 | as det2d | - |
+| `plane2d` compact | mid | 0.47, F1 0.44, count 1.06 | 0.40, F1 0.41, count 1.13 | 0.31, F1 0.28, count 0.59 | F1 0.28 | 0.55 / 0.43 |
 
-PR-AUC against the rule (floor about 0.01): baseline 0.48 on `vol3d`, `det3d` 0.28, `det2d` 0.22; on masked stacks
-`det3d` 0.14-0.24 where the baseline is at the floor.
+PR-AUC against the rule (floor about 0.01): baseline 0.48 on `vol3d`, `det3d` 0.26, `det2d` 0.18; on masked stacks
+`det3d` 0.21-0.26 where the baseline is at the floor.
 
-Reading (consistency only, not accuracy): the synthetic detectors agree with the rule less voxel-wise than the
-baseline does (the baseline was trained on that rule, so it should). Instance-wise their agreement with the rule is
-in the same range as the baseline's (F1 0.30 vs 0.29 on `vol3d`; 0.24-0.31 vs 0.17-0.31 on compact stacks):
-differences of this size against a weak-label rule are within noise and say nothing about which model is more
-accurate. Their counts are closer to the rule's (0.7-1.1 vs 0.35-0.46 for the baseline, except `det3d` on compact
-sparse stacks, 1.0-2.8). They over-segment relative to the rule
-(predicted foreground 2.6 % vs 0.9 % rule prevalence on `vol3d`): bigger and more nuclei than the rule finds, which
-is in the direction of the literature densities, but neither reference is truth. On masked gaps the synthetic `det3d`
-is the only model that still detects anything, which is what training with the case recipes was for.
+Reading (consistency only, not accuracy): as in round 1, the synthetic detectors agree with the rule less voxel-wise
+than the baseline does (the baseline was trained on that rule, so it should), and instance-wise in the same range
+(F1 0.29 vs 0.29 on `vol3d`; 0.27-0.33 vs 0.17-0.31 on compact stacks): differences of this size against a
+weak-label rule are within noise and say nothing about which model is more accurate. Round 2 predicts fewer objects
+than round 1 (count ratio 0.55 vs 0.69 for `det3d` on `vol3d`; predicted foreground 1.6 % vs 0.9 % rule prevalence),
+in line with training on visible nuclei only, and agrees more with the baseline (Dice 0.46 vs 0.42). On masked gaps
+`det3d` is still the only model that detects anything.
 
-### ONNX export
+### ONNX export and publication
 
 Through the runtime's export path (`hwseg.train.export`: dynamo exporter, opset 18, upsampling as 1x1x1 convolution
 plus pixel shuffle for WebGPU, fp16 with instance norm kept in fp32), then `strip_provenance` (#165), which removed
 650 (`det3d`) and 615 (`det2d`) doc_string and node-metadata entries (stack traces with absolute paths); outputs on
 onnxruntime are bit-identical before and after stripping. Parity with PyTorch (worst over public-sample views and a
-random patch at 16 x 64 x 64 and 16 x 128 x 128, and 1 x 128 x 128 for `det2d`): agreement at 0.5 is 1.0000 for all
-four files, max abs difference 1.7e-4 (fp32) and 1.3e-2 (fp16). Not uploaded anywhere.
+random patch at 16 x 64 x 64 and 16 x 128 x 128, and 1 x 128 x 128 for `det2d`): agreement at 0.5 at least 0.99998
+for all four files, max abs difference 3.5e-4 (fp32) and 1.3e-2 (fp16).
+
+Published on Hugging Face, `sensein/allineate`, folder `synth-detect-v2/` (licence CC-BY-4.0; model card in the
+repository README; run records in `runs/synth-detect-v2/`), and registered in the browser as the experimental
+entries `synth_det3d` and `synth_det2d` (`demo/models/registry.json`, pinned to the upload commit; input
+normalization `view`: each tile's own p01 / p99 of the voxels with data). The round-1 files remain in `synth-detect/` for provenance.
 
 | file | parameters | bytes | sha256 |
 |---|---|---|---|
-| `synth-det3d.onnx` | 1 368 402 | 5 492 606 | `7db0aa17cb196209ec90c9cae5f6d943eafe22e5359812201b179cc66dddf25e` |
-| `synth-det3d.fp16.onnx` | | 2 768 754 | `1c33ab0ccc0b003cb7c4c42b57e6202354ec4baa8e269d137629c619c7233f1a` |
-| `synth-det2d.onnx` | 482 354 | 1 947 722 | `ef623a8ff1de5d68f20837e64ffe50187ee6c5627b55ba9ee847bfed5ffd46da` |
-| `synth-det2d.fp16.onnx` | | 995 910 | `710d3750ef8c120377b215253c5a4b2ce906a1421412c56be8794578873d81c2` |
+| `synth-det3d.onnx` | 1 368 402 | 5 492 583 | `4474835c551ecd92f2f5e34c4000d4956da730e8f5f66e45407f42e3e36d3d00` |
+| `synth-det3d.fp16.onnx` | | 2 768 731 | `5fcedfe420f8baafca860e07fe435a664f9c0df234b34a6d07d28448c714452d` |
+| `synth-det2d.onnx` | 482 354 | 1 947 699 | `0b32592617d51f336038da750097880a08da02114d0ee29d772b8bd2ead53968` |
+| `synth-det2d.fp16.onnx` | | 995 887 | `4cc0603b9d30e7a1c335340a15c420f8fab49f810e0bd97f5bb065b2e4507d69` |
 
-Recommended: `synth-det3d` for 3-D volumes with or without gaps, `synth-det2d` for single planes and compact sparse
-stacks (plane spacing of 4 voxels or more).
+Recommended: `synth-det3d` for 3-D volumes with or without gaps, `synth-det2d` for single planes. For compact sparse
+stacks `det2d` with `hwseg.synth.link` scores best in Python at plane spacings of 4 voxels or more; the browser joins
+its planes differently (3-D watershed, unevaluated), so there `synth-det3d` is the evaluated choice. On real data, read the output as detections (where nuclei are), not as
+masks (see the public-data check).
 
 ## Limits
 
 - **Synthetic accuracy is not 000108 accuracy.** The generator is a guess at the data, calibrated by a weak rule;
   synthetic held-out scores say how well the detector solves the generator's problem, including the gaps, not how
-  well it finds real nuclei. No human annotation of 000108 nuclei exists yet (#152); the public 3-D sets listed in
-  USE-CASES.md (CellSeg3D mesoSPIM, SELMA3D, NIS3D, BlastoSPIM) are the next accuracy checks.
+  well it finds real nuclei. No human annotation of 000108 nuclei exists yet (#152).
+- **One public accuracy check.** CellSeg3D mesoSPIM (mouse, a cytoplasmic reporter, six volumes, voxel size not
+  published): good detection, poor masks. SELMA3D's annotated sets are not openly downloadable; NIS3D and BlastoSPIM
+  were not run.
 - **Benchmark numbers are consistency.** Agreement with the rule or the baseline is not validation, and the two
   references disagree with each other; under 30 nuclei views per held-out split, so per-split summaries are withheld
   and only the pooled rows are read.
@@ -194,8 +274,12 @@ stacks (plane spacing of 4 voxels or more).
   0-4); at coarser levels they are sub-voxel and no instance task is defined.
 - **What the generator lacks:** touching clusters beyond hard-core placement, cell-type mixtures within a stain, real
   textures (fibers, neuropil, lipofuscin), stitching seams, striping and shadowing of light-sheet, and plane axes
-  other than z. SynthSeg-style structures beyond cells (#157's second approach) and Cellpose / StarDist comparisons
-  are not done here.
+  other than z.
+- **Truth is visibility-aware by a declared rule** (CNR >= 3); a different floor moves recall, and the floor is a
+  property of the generator, not of real data.
+- **Not done** (remaining on #157): SynthSeg-style structures beyond cells (vessels, clusters) and Cellpose /
+  StarDist comparisons. A general-purpose multiscale model is being planned separately (#206); #157 may be revisited
+  based on that plan's findings.
 - **Thresholds** were chosen on synthetic validation volumes; on real data they may need nested selection against
   human labels once those exist.
 
@@ -209,4 +293,7 @@ python -m hwseg.synth.train train/synth/configs/det2d.yaml run.root=$HWSEG_WORK/
 python -m hwseg.synth.evaluate --det3d $R/det3d --det2d $R/det2d --ref $HWSEG_WORK/runs/unet3d-inlog \
     --out $R/eval --bench                                            # 1 GPU + 16 CPUs
 python -m hwseg.synth.export $R/det3d --out $R/onnx --name synth-det3d   # needs the onnx dependency group
+python -m hwseg.synth.public convert --zip DATASET_WITH_GT.zip --out cellseg3d-meso.npz   # needs tifffile; run with -I
+python -I -m hwseg.synth.public eval --data cellseg3d-meso.npz --out $R/public \
+    --run v2=$R/det3d,$R/det2d,$R/eval/params.json                   # 1 GPU (the data are downloaded: isolated mode)
 ```

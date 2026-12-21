@@ -754,11 +754,25 @@ function outputOf(job, reg) {
   const task = reg.models.find((m) => m.id === job.model)?.task ?? (job.kind === "vessels" ? "vessels" : job.kind === "cells" ? "cells" : "");
   return task === "cells" ? "instances" : task === "vessels" ? "classes" : task === "regions" ? "regions" : "labels";
 }
+function weightsOf(model, reg) {
+  const ids = [];
+  const add = (id, depth) => {
+    const e = reg.models.find((m) => m.id === id);
+    if (!e) return;
+    const files = Array.isArray(e.files) ? e.files : [];
+    for (const f of files)
+      if (typeof f?.sha256 === "string") ids.push(`${typeof f.precision === "string" ? f.precision + ":" : ""}${f.sha256}`);
+    if (!files.length && typeof e.version === "string") ids.push(`v${e.version}`);
+    if (depth < 2) for (const c of e.components ?? []) add(c, depth + 1);
+  };
+  add(model, 0);
+  return ids.join(",");
+}
 function tileKeyPrefix(job) {
   const rest = { ...job.params };
   delete rest.box;
   delete rest.tile;
-  return canonicalJson(rest);
+  return canonicalJson({ params: rest, backend: job.backend ?? null, weights: job.weights ?? null });
 }
 function resolveJob(P, reg, o = {}) {
   const job = describeJob(P);
@@ -767,6 +781,7 @@ function resolveJob(P, reg, o = {}) {
   const entry = reg.models.find((m) => m.id === job.model);
   const comps = entry?.components;
   if (comps) job.components = comps.filter((c) => c !== "exposure");
+  job.weights = weightsOf(job.model, reg);
   if (entry && job.backend === "onnx") {
     job.onnx = entry.onnx;
     job.files = entry.files;
@@ -800,7 +815,9 @@ function checkSpec(v, what = "onnx") {
   if (s.px_per_voxel !== void 0 && !(isNum(s.px_per_voxel) && s.px_per_voxel >= 1)) {
     throw new RangeError(`${what}: onnx.px_per_voxel must be a number >= 1`);
   }
-  if (s.norm !== "acquisition" && s.norm !== "none") throw new RangeError(`${what}: onnx.norm must be 'acquisition' or 'none'`);
+  if (s.norm !== "acquisition" && s.norm !== "view" && s.norm !== "none") {
+    throw new RangeError(`${what}: onnx.norm must be 'acquisition', 'view' or 'none'`);
+  }
   const d = s.decode;
   const n = s.outputs.length;
   const channel = (k, c) => {
@@ -975,6 +992,22 @@ function acquisitionStats(v, dims, sp, level) {
     threshold: round4(t),
     ...level === void 0 ? {} : { level }
   };
+}
+var VIEW_MIN_SCALE = 0.5;
+function viewStats(v, level) {
+  const s = viewStatsOrNull(v, level);
+  if (!s) throw new RangeError("the view has no data: no intensity reference");
+  return s;
+}
+function viewStatsOrNull(v, level) {
+  let m = 0;
+  for (let i = 0; i < v.length; i++) if (v[i] > 0) m++;
+  if (m < 16) return null;
+  const vals = new Float32Array(m);
+  for (let i = 0, k = 0; i < v.length; i++) if (v[i] > 0) vals[k++] = v[i];
+  vals.sort();
+  const [p01, p99] = percentilesSorted(vals, [1, 99]);
+  return { center: round4(p01), scale: round4(Math.max(p99 - p01, VIEW_MIN_SCALE)), ...level === void 0 ? {} : { level } };
 }
 function statsLevel(levels, maxVoxels = 16e6) {
   const top = levels.length - 1;
@@ -1293,7 +1326,7 @@ function guardTiles(tiles, planes, limits) {
   }
   return { use, skipped: tiles.length - use.length, ...reason ? { reason } : {} };
 }
-var tileKey = (prefix, prep, t) => `${prefix}|${prep.halo}|${t.read.join(",")}|${t.core.join(",")}`;
+var tileKey = (prefix, prep, t, variant = prep.variant) => `${prefix}|${canonicalJson(variant ?? {})}|${prep.halo}|${t.read.join(",")}|${t.core.join(",")}`;
 function offsetIds(lab, base) {
   if (!base) return lab;
   const out = new Uint32Array(lab.length);
@@ -1330,18 +1363,20 @@ async function runJob(job, backend, o = {}) {
   const float = [];
   let channels;
   const { zA, zB, zA2 } = job.z;
+  let variant = prep.variant;
   for (let i = 0; i < use.length; i++) {
     const t = use[i];
     throwIfCancelled(signal);
-    const key = tileKey(prefix, prep, t);
-    let out = cache?.get(key);
+    let out = cache?.get(tileKey(prefix, prep, t, variant));
     if (out) cached++;
     else {
       const ts = now();
+      const asked = variant;
       const p = backend.runTile(prep, job, t, ctx);
-      if (cache) p.then((r) => cache.set(key, r, outputBytes(r))).catch(() => {
+      if (cache) p.then((r) => cache.set(tileKey(prefix, prep, t, r.variant ?? asked), r, outputBytes(r))).catch(() => {
       });
       out = await raceCancel(p, signal);
+      if (out.variant) variant = out.variant;
       tileMs.push(now() - ts);
     }
     const [y0, y1, x0, x1] = t.core;
@@ -1380,6 +1415,7 @@ async function runJob(job, backend, o = {}) {
     comps,
     ...extra ? { extra } : {},
     ...info ? { info } : {},
+    ...variant ? { variant } : {},
     nTiles: tiles.length,
     nUsed: use.length,
     cached,
@@ -1734,6 +1770,7 @@ var CAPS = (ep) => ({
   blend: "feather",
   viewIndependent: true
 });
+var variantOf = (s) => ({ weights: s.sha256, ep: s.ep, precision: s.precision });
 function asFloat32(d, name) {
   if (d instanceof Float32Array) return d;
   if (ArrayBuffer.isView(d) && !(d instanceof DataView)) return Float32Array.from(d);
@@ -1869,11 +1906,16 @@ var OnnxBackend = class {
     }
     throw new Error(`${job.model}: no ONNX Runtime session (${failed.join("; ")})`);
   }
-  /** the input normalization of a job: the run parameters' `norm`, or the source's acquisition reference (computed once) */
+  /**
+   * the input normalization of a job: the run parameters' `norm`, or the source's acquisition reference (computed once). 'view'
+   * has none per job: each tile is normalized by its own input's percentiles (runTile), so a tile's output depends only on
+   * what it reads and lattice tiles can be reused across views (viewIndependent).
+   */
   norm(job, vol, spec) {
     if (spec.norm === "none") return Promise.resolve(null);
     const given = job.params.norm;
     if (given && Number.isFinite(given.center) && given.scale > 0) return Promise.resolve(given);
+    if (spec.norm === "view") return Promise.resolve(null);
     const key = JSON.stringify(job.src ?? null);
     let p = this.norms.get(key);
     if (!p) {
@@ -1897,6 +1939,7 @@ var OnnxBackend = class {
     const s = await this.session(job, precision, ctx);
     throwIfCancelled(ctx.signal);
     const norm = await this.norm(job, vol, spec);
+    const perTile = spec.norm === "view" && !norm;
     const t = tilingFor(job, { backend: "onnx", levels: vol.levels, onnx: spec, viewIndependent: true, fresh: !!job.fresh });
     const sp = [...vol.levels[job.level].sp];
     return {
@@ -1907,7 +1950,9 @@ var OnnxBackend = class {
       bounds: t.bounds,
       caps: CAPS(s.ep),
       decode: { ...spec.decode, sp },
-      params: { norm, precision },
+      params: { norm, precision, ...perTile ? { viewPerTile: true } : {} },
+      // the weights, provider and precision the tiles run on (after any fallback known now): part of each tile's cache key
+      variant: variantOf(s),
       info: {
         ep: s.ep,
         epReason: this.reason,
@@ -1917,7 +1962,7 @@ var OnnxBackend = class {
         ...s.precision !== precision ? { requested: precision, precisionNote: s.note } : {},
         weights: { url: s.url, sha256: s.sha256 },
         load_ms: s.ms,
-        norm,
+        norm: perTile ? "view: p01 / p99 of each tile" : norm,
         ...t.replaced ? { replaced: t.replaced } : {}
       }
     };
@@ -1932,10 +1977,11 @@ var OnnxBackend = class {
     const { zA2, zB2 } = job.z;
     const dims = [zB2 - zA2, Y1 - Y0, X1 - X0];
     const t0 = now3();
-    const raw = await vol.crop(job.level, zA2, zB2, Y0, Y1, X0, X1);
+    const raw = await vol.crop(job.level, zA2, zB2, Y0, Y1, X0, X1, void 0, ctx.signal);
     throwIfCancelled(ctx.signal);
     const pd = paddedShape(dims, spec.multiple);
-    const x = padEdge(normalizeInput(raw, prep.params?.norm ?? null), dims, pd);
+    const n = prep.params?.viewPerTile ? viewStatsOrNull(raw, job.level) ?? { center: 0, scale: VIEW_MIN_SCALE } : prep.params?.norm ?? null;
+    const x = padEdge(normalizeInput(raw, n), dims, pd);
     throwIfCancelled(ctx.signal);
     const t1 = now3();
     const feeds = () => ({ [spec.input ?? "x"]: new ort.Tensor("float32", x, [1, 1, ...pd]) });
@@ -1989,7 +2035,9 @@ var OnnxBackend = class {
         shape: pd,
         ms: { read: Math.round(t1 - t0), model: Math.round(t2 - t1) },
         ...s.fallback ? { epFallback: s.fallback } : {}
-      }
+      },
+      // what this tile ran on: after a run-time fallback, WASM (the runner keeps the tile under it, and looks up the next under it)
+      variant: variantOf(s)
     };
   }
   /** run on a session, counting the runs in flight (a session is released only once they have drained) */
@@ -2485,7 +2533,16 @@ var LocalBackends = class {
         if (!M) throw new Error(`unknown reference model ${job.kind}`);
         ndJobStart(job.kind);
         const t = tilingFor(job, { backend: id, levels: vol.levels, M, viewIndependent: false, fresh: !!job.fresh });
-        return { key: job.key, core: t.core, halo: t.halo, align: t.align, bounds: t.bounds, caps: caps(id, false, false) };
+        const { ep } = ndInfo(job.kind);
+        return {
+          key: job.key,
+          core: t.core,
+          halo: t.halo,
+          align: t.align,
+          bounds: t.bounds,
+          caps: caps(id, false, false),
+          ...ep ? { variant: { ep } } : {}
+        };
       },
       runTile: async (prep, job, tile, ctx = {}) => {
         const vol = await this.volumes.open(job.src);
@@ -2497,7 +2554,7 @@ var LocalBackends = class {
         const Z = zB2 - zA2;
         const H = Y1 - Y0;
         const W = X1 - X0;
-        const data = await vol.crop(job.level, zA2, zB2, Y0, Y1, X0, X1);
+        const data = await vol.crop(job.level, zA2, zB2, Y0, Y1, X0, X1, void 0, ctx.signal);
         throwIfCancelled(ctx.signal);
         const say = ctx.say ?? (() => {
         });
@@ -2511,7 +2568,8 @@ var LocalBackends = class {
         const full = ves ? r.cls : r.lab;
         const objs = ves ? [] : keepObjects(r.objs ?? [], tile, job);
         const info = ndInfo(job.kind);
-        return { lab: cropToCore(u32(full), tile.read, tile.core, Z), z0: zA2, z1: zB2, n: ves ? 0 : r.n ?? 0, objs, info };
+        const variant = typeof info.ep === "string" ? { variant: { ep: info.ep } } : {};
+        return { lab: cropToCore(u32(full), tile.read, tile.core, Z), z0: zA2, z1: zB2, n: ves ? 0 : r.n ?? 0, objs, info, ...variant };
       }
     };
   }
@@ -2945,6 +3003,7 @@ export {
   SegRuntime,
   SyntheticVolume,
   TILE_BUFFER_BYTES,
+  VIEW_MIN_SCALE,
   WorkerClient,
   ZOOM_LIMIT,
   acquisitionStats,
@@ -3017,8 +3076,11 @@ export {
   tilesFor,
   tilingFor,
   transferables,
+  viewStats,
+  viewStatsOrNull,
   watershedIft,
   webgpuFailure,
+  weightsOf,
   withOnnx,
   zSlab
 };
