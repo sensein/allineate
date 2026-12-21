@@ -216,7 +216,10 @@ not shallow) had none of the eight run commits, nor `873f8c1` (`git cat-file -e`
 and `8373996` on main. At `6c8d7a4`, the commit that added this archive, `check` on all 48 records gave: 14 exact;
 29 exact, with the code of `eval_groups.json` not recorded; and the five dirty runs, whose commit's code is exact and
 whose uncommitted changes were not recorded (four of them also without a recorded `eval_groups.json` code). The two
-`run_code` tests in `tests/test_ssl.py` passed in that clone, with the full check, not skipped.
+`run_code` tests in `tests/test_ssl.py` passed in that clone, with the full check, not skipped. That commit is
+`5bb39cb` since the rebase onto main `12c244c` (2026-12-21; `6c8d7a4` is gone with the rebase). There, a clone of this
+branch alone (`git clone --single-branch`: none of the run commits, nor `873f8c1` or `6c8d7a4`) gave the same 48
+results, and the same tests passed.
 
 | run commit | runs | uncommitted changes |
 |---|---|---|
