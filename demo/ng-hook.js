@@ -141,6 +141,9 @@ runtime = new SegRuntime({ registry: REG, workerUrl: HERE('runtime-worker.js' + 
 let device = null;
 try { device = await runtime.init(); } catch (e) { say('segmentation runtime unavailable: ' + e.message); }
 if (!device || !device.gpu) say('no WebGPU: detection unavailable' + (device && device.error ? ` (${device.error})` : ''));
+// the compute backend, for the shell's badge: known at start when WebGPU is missing or pinned off, then from each run's progress
+if (!device || !device.gpu) window.__hwNg.ep = { ep: 'wasm', epReason: 'WebGPU is not available in this browser' + (device && device.error ? ` (${device.error})` : '') };
+else if (onnxOpt.ep === 'wasm') window.__hwNg.ep = { ep: 'wasm', epReason: 'WebGPU skipped: the WASM provider is pinned (?ortep=wasm)' };
 // model menu from the registry (issue #6): stable models listed; experimental ones only behind the "experimental" toggle, with a warning;
 // retired ones present but hidden (so a shared link or a script can still name them; a person never sees them)
 try {
@@ -357,6 +360,7 @@ async function detect(ctx) {
   }
   const R = await runtime.run(P, { signal, fresh: true, say, onProgress: (p) => {
     ctx.progress(p);
+    if (p.ep) window.__hwNg.ep = p.ep;                                           // 'prepared' and each tile: the provider as soon as it is known
     if (p.phase === 'tile' && p.total > 1) say(`${label}: ${p.done}/${p.total} tiles${p.cached ? ` (${p.cached} from cache)` : ''}, level ${P.level}...`);
   } });
   const tile = tileOf(R.prep); if (tile) P.tile = tile;                         // a link regenerates on exactly these tiles
