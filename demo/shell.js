@@ -121,7 +121,7 @@ $('fit').onclick = () => open();
 $('seams').onchange = () => open();
 // A link = this page + sidebar choices + the full Neuroglancer state (layers, view, shader, panel). Segmentation layers carry their
 // run parameters in the source URL, so opening the link regenerates them on demand; the (large) cell-centre annotation layer is left out.
-const uiState = () => ({ sub: $('sub').value, stain: $('stain').value, sample: $('sample').value, session: $('session').value, mode: $('mode').value, strip: $('strip').value, seams: $('seams').checked, alpha: $('segalpha').value, model: $('model').value, exp: $('showexp').checked, depth: $('depth').value, diam: $('diam').value, auto: $('auto').checked });
+const uiState = () => ({ sub: $('sub').value, stain: $('stain').value, sample: $('sample').value, session: $('session').value, mode: $('mode').value, strip: $('strip').value, seams: $('seams').checked, alpha: $('segalpha').value, model: $('model').value, exp: $('showexp').checked, depth: $('depth').value, diam: $('diam').value, auto: $('auto').checked, ...(window.__modes ? window.__modes.linkState() : {}) });
 function shareUrl() {
   const h = hook(); if (!h || !h.viewState) throw new Error('viewer not ready');   // the view state comes from the viewer core (ng-hook.js)
   const ng = h.viewState(); ng.layers = (ng.layers || []).filter((l) => !(l.type === 'annotation' && /^hwseg /.test(l.name)));
@@ -384,4 +384,6 @@ else if (ui.model) linkNotice ||= `The link's model "${ui.model}" is ${linkModel
 if (linkNotice) { banner.log(linkNotice, 'error'); ui.auto = false; }
 if (ui.alpha) { $('segalpha').value = ui.alpha; $('segalpha-v').textContent = ui.alpha + '%'; } if (ui.depth) $('depth').value = ui.depth; if (ui.diam) $('diam').value = ui.diam; if (ui.auto) $('auto').checked = true; legend(); showDiam();
 window.__shell = { open, hook, shareUrl, linkNotice, refreshInfo: updateInfo, get current() { return current; } };
+// UI modes (issue #19), behind ?ui=modes or a link that names a mode (ui.app): demo/modes.js lays the controls above out in five modes
+if (q.get('ui') === 'modes' || q.get('app') || ui.app !== undefined) { try { window.__modes = await (await import('./modes.js')).installModes({ shell: window.__shell, ui, search: location.search, css: new URL('modes.css', location.href).href }); } catch (e) { banner.log('UI modes unavailable: ' + (e.message || e), 'error'); } }
 await open(shared && shared.ng ? shared.ng : null);

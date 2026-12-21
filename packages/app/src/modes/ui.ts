@@ -1,0 +1,1067 @@
+// UI modes (issue #19): the DOM side. Behind `?ui=modes` (or a link carrying `ui.app`); without it the shell never loads
+// this module and the page is today's. A mode is a layout of the same page (UI-MODES.md section 6): switching changes CSS
+// grid areas, which existing controls are shown where, Neuroglancer's layout and chrome, and some layer visibility. It
+// never reloads or moves the Neuroglancer frame (moving an iframe in the DOM reloads it), so the view, the layers, the
+// traced labels with their undo history and the Python runtime survive a switch.
+//
+// The existing controls keep their ids and handlers (demo/shell.js): this module moves them into the mode panels once, at
+// start, before the Neuroglancer frame loads, and drives them by setting their value and dispatching `change`.
+import type { LayerSpec } from '../../../core/src/layers.js';
+import type { ViewState } from '../../../core/src/view.js';
+import {
+  getLayout,
+  setCamera,
+  setLayersVisible,
+  setLayout,
+  setUiVisibility,
+  type Layout,
+  type NgLayoutViewerLike,
+} from '../../../core/src/layout.js';
+import { adopt, byId, download, h, isTyping, section, setControl } from './dom.js';
+import {
+  DECISION_KEYS,
+  DECISIONS,
+  REASONS,
+  decide,
+  emptyReview,
+  exportReview,
+  progress,
+  randomQueue,
+  reviewCsv,
+  step,
+  validateQueue,
+  type Decision,
+  type ReviewState,
+} from './review.js';
+import {
+  LINK_KEYS,
+  MODE_SPECS,
+  MODES,
+  blindHides,
+  classForKey,
+  compareLayout,
+  decodeModes,
+  encodeModes,
+  isResultLayer,
+  pairingFor,
+  pairingOf,
+  parkedLayers,
+  unpark,
+  paletteKeys,
+  planSwitch,
+  type LinkKey,
+  type ModeName,
+  type ModeSession,
+} from './state.js';
+
+interface TraceLike {
+  set(o: Record<string, unknown>): unknown;
+  readonly status: string;
+  readonly canUndo?: boolean;
+}
+interface CoreLike {
+  viewer: NgLayoutViewerLike;
+  state(): ViewState;
+  layers(): LayerSpec[];
+  position(): number[];
+}
+interface HookLike {
+  ready?: boolean;
+  core?: CoreLike;
+  trace?: TraceLike;
+}
+export interface ShellLike {
+  hook(): HookLike | null | undefined;
+  readonly current: { ids: string[]; sp: number[]; off: number[]; shape: number[] } | null;
+}
+export interface ModesApi {
+  readonly mode: ModeName;
+  setMode(m: ModeName): void;
+  /** the `ui` keys a shared link carries for the modes */
+  linkState(): Record<string, unknown>;
+  readonly session: ModeSession;
+  readonly review: ReviewState;
+  /** a message for the status line from reading the link ('' if none) */
+  readonly notice: string;
+}
+
+const CLASS_NAMES: Record<number, string> = {
+  1: 'background',
+  4: 'tissue',
+  5: 'cortex',
+  6: 'white matter',
+  7: 'layer I',
+  8: 'layer II',
+  9: 'layer III',
+  10: 'layer IV',
+  11: 'layer V',
+  12: 'layer VI',
+  254: 'unknown',
+  255: 'ignore (artifact)',
+};
+const CLASS_COLORS: Record<number, string> = {
+  1: '#7f7f7f',
+  4: '#5ac878',
+  5: '#ffa028',
+  6: '#3c8cff',
+  7: '#fde725',
+  8: '#aadc32',
+  9: '#5ec962',
+  10: '#21918c',
+  11: '#3b528b',
+  12: '#6e2896',
+  254: '#c8c8c8',
+  255: '#ff3c3c',
+};
+/** the rail's drawing tools and the tracing module's tool each one picks (demo/index.html #trace-tool; #145, #147) */
+const SHAPE_TOOLS: [string, string, string][] = [
+  ['Freehand', 'freehand', 'Freehand region: drag on the panel'],
+  ['Polygon', 'polygon', 'Polygon: click vertices; double-click or Enter finishes, Backspace removes the last, Esc cancels'],
+  ['Line', 'line', 'Open line: drag, or click vertices'],
+  ['Edit', 'edit', 'Edit shapes: select one on its plane, drag vertices, insert on an edge, delete'],
+];
+const PLANNED_TOOLS = ['Brush', 'Erase', 'Fill', 'Point'];
+const PLANE_AXIS: Record<string, string> = { xy: 'z', xz: 'y', yz: 'x' };
+const SHAPE_INDEX: Record<string, number> = { z: 0, y: 1, x: 2 }; // the shell's level-0 shape and spacing are z, y, x
+
+export interface InstallOptions {
+  shell: ShellLike;
+  /** the `ui` object of the link (`#s=`), or {} */
+  ui: unknown;
+  search: string;
+  /** URL of modes.css (next to modes.js) */
+  css: string;
+}
+
+/** Build the modes UI around today's controls. Resolves once the style sheet is in, so the frame has its final size. */
+export async function installModes(o: InstallOptions): Promise<ModesApi> {
+  const decoded = decodeModes(o.ui, o.search);
+  let session = decoded.session;
+  let review: ReviewState = emptyReview();
+  let reviewReturn: number | null = null;
+  const { shell } = o;
+
+  await new Promise<void>((res) => {
+    const link = h('link', { rel: 'stylesheet', href: o.css, onload: () => res(), onerror: () => res() });
+    document.head.append(link);
+  });
+  document.body.classList.add('hw-modes');
+  const app = byId('app')!;
+
+  // ------------------------------------------------------------ top bar
+  const modeButtons = new Map<ModeName, HTMLButtonElement>();
+  const switcher = h('nav', { id: 'hw-modeswitch', 'aria-label': 'Mode' });
+  for (const m of MODES) {
+    const b = h('button', {
+      type: 'button',
+      textContent: MODE_SPECS[m].label,
+      title: MODE_SPECS[m].hint,
+      dataset: { mode: m },
+      onclick: () => setMode(m),
+    });
+    modeButtons.set(m, b);
+    switcher.append(b);
+  }
+  const dataLine = h('button', { type: 'button', id: 'hw-dataline', title: 'Choose the data (in Explore)', onclick: () => showData() });
+  const status = h('div', { id: 'hw-status' });
+  const banner = byId('banner');
+  if (banner) status.append(banner);
+  const copy = byId<HTMLButtonElement>('copy');
+  const project = h(
+    'button',
+    { type: 'button', id: 'hw-project', disabled: true, title: 'Saving and opening project files arrive with the project file (#59)' },
+    'Project',
+  );
+  const top = h('header', { id: 'hw-top' }, h('span', { className: 'hw-brand' }, 'allineate'), switcher, dataLine, status);
+  if (copy) {
+    copy.textContent = 'Copy link';
+    top.append(copy);
+  }
+  top.append(project);
+  document.body.prepend(top);
+
+  const panel = (mode: string, area: string, ...kids: (Node | null)[]) => {
+    const p = h('div', { className: 'hw-panel', dataset: { for: mode, area } }, ...kids);
+    app.append(p);
+    return p;
+  };
+
+  // ------------------------------------------------------------ Explore: today's sidebar, in sections
+  const dataSec = section('Data', true);
+  adopt(dataSec, ['stain', 'sub', 'sample', 'session', 'mode', 'strip', 'seams', 'nglink']);
+  const modelSec = section('Model', true);
+  adopt(modelSec, ['model', 'showexp', 'expwarn', 'modelnote', 'diam', 'depth', 'run', 'auto']);
+  const displaySec = section('Display', true);
+  adopt(displaySec, ['segalpha', 'fit', 'regen']);
+  const chanSec = section(
+    'Channels',
+    false,
+    h('p', { className: 'note' }, 'Channel controls (stains as colors, presets) arrive with #52.'),
+  );
+  const aboutSec = section('Info and about', true);
+  adopt(aboutSec, ['info', 'legend']);
+  const aside = document.querySelector('aside');
+  if (aside) {
+    for (const n of [...aside.querySelectorAll(':scope > h1, :scope > p.sub, :scope > p.note')]) aboutSec.append(n);
+  }
+  aboutSec.append(
+    h(
+      'p',
+      { className: 'note' },
+      'Tracing is in ',
+      h('a', { href: '#', onclick: (e: Event) => (e.preventDefault(), setMode('annotate')) }, 'Annotate'),
+      ', Python on the view in ',
+      h('a', { href: '#', onclick: (e: Event) => (e.preventDefault(), setMode('workbench')) }, 'Workbench'),
+      '.',
+    ),
+  );
+  panel('explore', 'left', dataSec, chanSec, modelSec, displaySec, aboutSec);
+
+  // ------------------------------------------------------------ Annotate
+  const toolButtons = new Map<string, HTMLButtonElement>();
+  const rail = h('div', { id: 'hw-rail', className: 'hw-panel', dataset: { for: 'annotate', area: 'rail' } });
+  const tool = (name: string, key: string, on: boolean, hint = '') => {
+    const b = h('button', { type: 'button', textContent: name, title: hint, dataset: { tool: key }, onclick: () => setTool(key) });
+    if (!on) {
+      b.disabled = true;
+      b.title = `${name}: planned (#21)`;
+    }
+    toolButtons.set(key, b);
+    rail.append(b);
+  };
+  tool('Pan', 'pan', true, 'Pan and zoom: no drawing');
+  for (const [name, key, hint] of SHAPE_TOOLS) tool(name, key, true, hint);
+  for (const t of PLANNED_TOOLS) tool(t, t.toLowerCase(), false);
+  const planeSel = h('select', { id: 'hw-plane', title: 'Panel: the plane to draw on', onchange: () => setPlane(planeSel.value) });
+  for (const p of ['xy', 'xz', 'yz']) planeSel.add(new Option(p, p));
+  rail.append(h('span', { className: 'hw-grow' }), planeSel);
+  app.append(rail);
+  let currentTool = 'freehand';
+
+  const backToReview = h(
+    'button',
+    { type: 'button', id: 'hw-back-review', hidden: true, onclick: () => returnToReview() },
+    'Back to Review',
+  );
+  const labelSec = section('Label set', true);
+  adopt(labelSec, ['trace-task']);
+  const palette = h('div', { id: 'hw-palette', role: 'listbox', 'aria-label': 'Class' });
+  const classSec = section('Class', true, palette);
+  const addBtn = h('button', { type: 'button', id: 'hw-add', onclick: () => setStroke('add') }, 'Add ', h('kbd', {}, 'A'));
+  const subBtn = h('button', { type: 'button', id: 'hw-sub', onclick: () => setStroke('subtract') }, 'Subtract ', h('kbd', {}, 'S'));
+  const strokeSec = section('Stroke', true, h('div', { className: 'hw-row' }, addBtn, subBtn));
+  const undoRow = h('div', { className: 'hw-row' });
+  adopt(undoRow, ['trace-undo', 'trace-redo']);
+  strokeSec.append(undoRow);
+  adopt(strokeSec, ['trace-fill']);
+  // labels from a list, an ontology or free text (#148): the shell's picker, moved here with its handlers
+  const pickSec = section('Label', true);
+  adopt(pickSec, ['trace-label-q', 'trace-label-ont', 'trace-label-results', 'trace-label-current']);
+  const pickRow = h('div', { className: 'hw-row' });
+  adopt(pickRow, ['trace-label-reset', 'trace-relabel']);
+  pickSec.append(pickRow);
+  adopt(pickSec, ['trace-label-status']);
+  // shape editing (#147): the shell shows this block while the tool is Edit
+  const editSec = section('Edit shape', true);
+  adopt(editSec, ['trace-edit']);
+  editSec.hidden = true;
+  // the regions list (#149) moves out of the sidebar into this panel; the shell refreshes it while it is open
+  const regions = byId<HTMLDetailsElement>('regionspanel');
+  if (regions) {
+    regions.removeAttribute('style');
+    regions.querySelector(':scope > summary')?.removeAttribute('style');
+    regions.classList.add('hw-sec');
+  }
+  const refSel = h('select', { id: 'hw-ref', onchange: () => setReference(refSel.value) });
+  const blind = h('input', { type: 'checkbox', id: 'hw-blind', onchange: () => setBlind(blind.checked) });
+  const refSec = section(
+    'Reference overlay',
+    true,
+    refSel,
+    h('p', { className: 'note' }, 'A model result to correct; ', h('kbd', {}, 'M'), ' flashes it.'),
+    h('label', { className: 'check' }, blind, h('span', {}, h('b', {}, 'Blind'), ' (gold set: hides model, Python and other labels)')),
+    h(
+      'p',
+      { className: 'note', id: 'hw-blind-note' },
+      'Recording "blind" in the label provenance needs a change in the tracing module (#21).',
+    ),
+  );
+  const planeSec = section('On this plane', true);
+  adopt(planeSec, ['trace-status']);
+  const advSec = section('Advanced', false);
+  adopt(advSec, ['trace-simplify', 'trace-smooth', 'trace-polylines', 'trace-clear', 'trace-load']);
+  const annSec = section('Annotator', true);
+  adopt(annSec, ['trace-annotator']);
+  annSec.append(
+    h(
+      'div',
+      { className: 'hw-row' },
+      h('button', { type: 'button', disabled: true, title: 'Saving to a project file waits for #59' }, 'Save to project'),
+    ),
+  );
+  adopt(annSec, ['trace-export']);
+  panel('annotate', 'right', backToReview, labelSec, classSec, pickSec, strokeSec, editSec, refSec, planeSec, regions, advSec, annSec);
+
+  const planeLabel = h('b', { id: 'hw-plane-z' }, 'plane');
+  const planeRange = h('span', { className: 'note' });
+  const planeSlider = h('input', {
+    type: 'range',
+    id: 'hw-plane-slider',
+    min: '0',
+    max: '1',
+    step: '1',
+    oninput: () => goPlane(+planeSlider.value),
+  });
+  const nav = (txt: string, d: number, title: string) => h('button', { type: 'button', title, onclick: () => stepPlane(d) }, txt);
+  const below = h(
+    'div',
+    { id: 'hw-planenav', className: 'hw-panel', dataset: { for: 'annotate', area: 'below' } },
+    nav('«', -10, 'Back 10 planes'),
+    nav('‹', -1, 'Previous plane'),
+    planeLabel,
+    planeRange,
+    planeSlider,
+    nav('›', 1, 'Next plane'),
+    nav('»', 10, 'Forward 10 planes'),
+  );
+  app.append(below);
+
+  // ------------------------------------------------------------ Compare
+  const pickA = h('div', { className: 'hw-pick', id: 'hw-pick-a' });
+  const pickB = h('div', { className: 'hw-pick', id: 'hw-pick-b' });
+  const linkBoxes = new Map<LinkKey, HTMLInputElement>();
+  const links = h('div', { className: 'hw-links' }, h('span', { className: 'note' }, 'Link'));
+  const LINK_LABEL: Record<LinkKey, string> = { position: 'position', zoom: 'zoom', plane: 'plane orientation' };
+  for (const k of LINK_KEYS) {
+    const c = h('input', { type: 'checkbox', checked: true, onchange: () => setLink(k, c.checked) });
+    linkBoxes.set(k, c);
+    links.append(h('label', { className: 'check' }, c, LINK_LABEL[k]));
+  }
+  panel(
+    'compare',
+    'above',
+    h('div', { className: 'hw-group' }, h('b', {}, 'A'), pickA),
+    h('div', { className: 'hw-group' }, h('b', {}, 'B'), pickB),
+    h(
+      'div',
+      { className: 'hw-cmp-actions' },
+      links,
+      h('button', { type: 'button', id: 'hw-swap', onclick: () => swap() }, 'Swap A and B'),
+      h(
+        'button',
+        { type: 'button', disabled: true, title: 'TODO(#19): run the selected model in each group on the same field of view' },
+        'Run both',
+      ),
+      h(
+        'button',
+        { type: 'button', disabled: true, title: 'TODO(#19, #16): agree / only A / only B layer from the evaluation harness code' },
+        'Disagreement',
+      ),
+    ),
+  );
+  panel(
+    'compare',
+    'below',
+    h(
+      'p',
+      { className: 'note' },
+      'Each group lists its own layers; position, zoom and plane follow the links. Planned (#19, #16): "run both" and a ',
+      'disagreement overlay with counts and Dice for the view, computed by the evaluation harness code.',
+    ),
+  );
+
+  // ------------------------------------------------------------ Review
+  const qList = h('ol', { id: 'hw-queue' });
+  const qProgress = h('p', { className: 'note', id: 'hw-progress' });
+  const qFile = h('input', { type: 'file', accept: '.json,application/json', onchange: () => loadQueue() });
+  panel(
+    'review',
+    'left',
+    h('h3', {}, 'Queue'),
+    qProgress,
+    h(
+      'button',
+      { type: 'button', id: 'hw-newqueue', onclick: () => newQueue(), title: 'Random fields of view on this plane of the open volume' },
+      'New queue: 20 random views',
+    ),
+    h('button', { type: 'button', id: 'hw-addview', onclick: () => addView() }, 'Add this view'),
+    h('label', {}, 'Load a queue (JSON)'),
+    qFile,
+    qList,
+  );
+  const itemTitle = h('h3', { id: 'hw-item' }, 'No item');
+  const itemQ = h('p', { className: 'note' });
+  const decisionBtns = new Map<Decision, HTMLButtonElement>();
+  const decRow = h('div', { className: 'hw-row hw-decide' });
+  for (const d of DECISIONS) {
+    const key = Object.entries(DECISION_KEYS).find(([, v]) => v === d)![0];
+    const b = h(
+      'button',
+      { type: 'button', dataset: { decision: d }, onclick: () => decideNow(d) },
+      d[0]!.toUpperCase() + d.slice(1) + ' ',
+      h('kbd', {}, key.toUpperCase()),
+    );
+    decisionBtns.set(d, b);
+    decRow.append(b);
+  }
+  const chips = h('div', { className: 'hw-chips' });
+  const chipOn = new Set<string>();
+  for (const r of REASONS) {
+    const c = h('button', { type: 'button', className: 'hw-chip', textContent: r, 'aria-pressed': 'false' });
+    c.onclick = () => {
+      if (chipOn.has(r)) chipOn.delete(r);
+      else chipOn.add(r);
+      c.setAttribute('aria-pressed', String(chipOn.has(r)));
+    };
+    chips.append(c);
+  }
+  const note = h('textarea', { id: 'hw-note', rows: 3, placeholder: 'note (optional)' });
+  const reviewer = h('input', { type: 'text', id: 'hw-reviewer', placeholder: 'anonymous' });
+  try {
+    reviewer.value = localStorage.getItem('hw-reviewer') ?? '';
+  } catch {
+    /* private mode */
+  }
+  reviewer.onchange = () => {
+    try {
+      localStorage.setItem('hw-reviewer', reviewer.value.trim());
+    } catch {
+      /* private mode */
+    }
+  };
+  panel(
+    'review',
+    'right',
+    itemTitle,
+    itemQ,
+    decRow,
+    h('label', {}, 'Reasons'),
+    chips,
+    note,
+    h('label', { htmlFor: 'hw-reviewer' }, 'Reviewer (self-asserted)'),
+    reviewer,
+    h(
+      'div',
+      { className: 'hw-row' },
+      h('button', { type: 'button', onclick: () => step_(-1) }, '‹ Previous ', h('kbd', {}, 'K')),
+      h('button', { type: 'button', onclick: () => step_(1) }, 'Next › ', h('kbd', {}, 'J')),
+    ),
+    h('button', { type: 'button', id: 'hw-itemview', onclick: () => goItem(review.i) }, "Back to the item's view"),
+    h('button', { type: 'button', id: 'hw-fix', onclick: () => fixInAnnotate() }, 'Fix in Annotate'),
+    h(
+      'div',
+      { className: 'hw-row' },
+      h('button', { type: 'button', id: 'hw-export-json', onclick: () => exportNow('json') }, 'Export JSON'),
+      h('button', { type: 'button', onclick: () => exportNow('csv') }, 'Export CSV'),
+    ),
+    h('p', { className: 'note' }, 'Decisions are kept in this page only; saving them in the project file waits for #59.'),
+  );
+
+  // ------------------------------------------------------------ Workbench
+  const wbCode = h('div', { className: 'hw-wb-code' });
+  adopt(wbCode, ['pydemo', 'pycode']);
+  const wbRun = h('div', { className: 'hw-row' });
+  adopt(wbRun, ['pyrun', 'pyselftest']);
+  const tabs = h('div', { className: 'hw-tabs', role: 'tablist' });
+  const tabBody = h('div', { className: 'hw-tabbody' });
+  const consoleTab = h('div', { dataset: { tab: 'console' } });
+  adopt(consoleTab, ['pyout', 'pynote']);
+  const figTab = h(
+    'div',
+    { dataset: { tab: 'figures' }, hidden: true },
+    h(
+      'p',
+      { className: 'note' },
+      'Figures (PNG images from the code, e.g. matplotlib) will appear here once the Python bridge can send images to the page (planned, #19).',
+    ),
+  );
+  const layerList = h('ul', { id: 'hw-wb-layers' });
+  const layTab = h(
+    'div',
+    { dataset: { tab: 'layers' }, hidden: true },
+    h('p', { className: 'note' }, 'Layers in the view: show or hide them (nothing is deleted).'),
+    layerList,
+  );
+  tabBody.append(consoleTab, figTab, layTab);
+  for (const [k, label] of [
+    ['console', 'Console'],
+    ['figures', 'Figures'],
+    ['layers', 'Layers'],
+  ] as const) {
+    const b = h(
+      'button',
+      { type: 'button', role: 'tab', dataset: { tab: k }, 'aria-selected': String(k === 'console'), onclick: () => showTab(k) },
+      label,
+    );
+    tabs.append(b);
+  }
+  panel('workbench', 'right', h('h3', {}, 'Python on this view'), wbCode, wbRun, tabs, tabBody);
+  const showTab = (k: string) => {
+    for (const b of tabs.querySelectorAll<HTMLElement>('button')) b.setAttribute('aria-selected', String(b.dataset.tab === k));
+    for (const d of tabBody.children) (d as HTMLElement).hidden = (d as HTMLElement).dataset.tab !== k;
+    if (k === 'layers') renderWbLayers();
+  };
+
+  // ------------------------------------------------------------ the viewer
+  const hook = () => {
+    const x = shell.hook();
+    return x && x.ready && x.core ? x : null;
+  };
+  const core = () => hook()?.core ?? null;
+  const viewer = () => core()?.viewer ?? null;
+  const camera = () => {
+    const s = core()?.state();
+    return s
+      ? {
+          position: s.position,
+          crossSectionScale: s.crossSectionScale,
+          crossSectionOrientation: s.crossSectionOrientation as number[] | undefined,
+        }
+      : {};
+  };
+  // layers no group lists, kept hidden in A (Neuroglancer would drop them); the ones this page hid are shown again later
+  let parked: string[] = [];
+  const parkedHidden = new Set<string>();
+  const compareNow = (): Layout => {
+    const c = core();
+    const layers = c ? c.layers() : [];
+    const p = pairingFor(session.compare, layers);
+    session.compare = { ...session.compare, a: p.a, b: p.b };
+    parked = parkedLayers(layers, p.a, p.b);
+    const v = viewer();
+    if (v) {
+      for (const n of setLayersVisible(v, parked, false)) parkedHidden.add(n);
+      const back = [...parkedHidden].filter((n) => !parked.includes(n));
+      setLayersVisible(v, back, true);
+      for (const n of back) parkedHidden.delete(n);
+    }
+    return compareLayout([...p.a, ...parked], p.b, session.compare.link, camera());
+  };
+  function unparkAll() {
+    const v = viewer();
+    if (v) setLayersVisible(v, [...parkedHidden], true);
+    parkedHidden.clear();
+    parked = [];
+  }
+
+  function applyViewer(plan: { layout: Layout | null; ui: Parameters<typeof setUiVisibility>[1] }) {
+    const v = viewer();
+    if (!v) return;
+    if (plan.layout !== null) setLayout(v, plan.layout);
+    setUiVisibility(v, plan.ui);
+  }
+
+  // ------------------------------------------------------------ switching
+  function setMode(to: ModeName) {
+    const from = session.mode;
+    const v = viewer();
+    if (from === 'annotate' && to !== 'annotate') leaveAnnotate();
+    if (from === 'compare' && to !== 'compare') unparkAll();
+    const plan = planSwitch(session, to, v ? getLayout(v) : undefined, to === 'compare' ? compareNow() : 'xy');
+    session = plan.session;
+    applyViewer(plan);
+    render();
+    if (to === 'annotate') enterAnnotate();
+    if (to === 'review') enterReview();
+    if (to === 'compare') renderPickers();
+    if (to === 'workbench') renderWbLayers();
+  }
+
+  function render() {
+    document.body.dataset.hwMode = session.mode;
+    if (regions) regions.open = session.mode === 'annotate'; // the shell refreshes the regions list only while it is open
+    for (const [m, b] of modeButtons) b.setAttribute('aria-pressed', String(m === session.mode));
+    planeSel.value =
+      typeof session.layouts.annotate === 'string' && PLANE_AXIS[session.layouts.annotate] ? session.layouts.annotate : planeSel.value;
+  }
+
+  function showData() {
+    if (session.mode !== 'explore') setMode('explore');
+    dataSec.open = true;
+    byId('stain')?.focus();
+  }
+
+  // ------------------------------------------------------------ Annotate actions
+  let blindHidden: string[] = [];
+  function classes(): number[] {
+    const sel = byId<HTMLSelectElement>('trace-cls');
+    return sel ? [...sel.options].map((x) => +x.value) : [];
+  }
+  function renderPalette() {
+    const cur = +(byId<HTMLSelectElement>('trace-cls')?.value ?? NaN);
+    palette.replaceChildren();
+    for (const { cls, key } of paletteKeys(classes())) {
+      const row = h(
+        'button',
+        {
+          type: 'button',
+          className: 'hw-cls',
+          role: 'option',
+          'aria-selected': String(cls === cur),
+          dataset: { cls: String(cls) },
+          onclick: () => setClass(cls),
+        },
+        h('i', { className: 'hw-swatch', style: `background:${CLASS_COLORS[cls] ?? '#999'}` }),
+        h('span', {}, CLASS_NAMES[cls] ?? String(cls)),
+        key ? h('kbd', {}, key) : null,
+      );
+      palette.append(row);
+    }
+  }
+  function setClass(cls: number) {
+    setControl('trace-cls', String(cls));
+    session.annotate.cls = cls;
+    renderPalette();
+  }
+  function setStroke(s: 'add' | 'subtract') {
+    setControl('trace-mode', s);
+    session.annotate.stroke = s;
+    addBtn.setAttribute('aria-pressed', String(s === 'add'));
+    subBtn.setAttribute('aria-pressed', String(s === 'subtract'));
+  }
+  function setTool(t: string) {
+    currentTool = t;
+    if (t !== 'pan') setControl('trace-tool', t);
+    if (session.mode === 'annotate') setControl('trace-on', t !== 'pan');
+    syncTool();
+  }
+  /** the rail and the Edit block follow the tracing tool, whoever set it (the rail, a restored link, the shell) */
+  function syncTool() {
+    const tool = byId<HTMLSelectElement>('trace-tool')?.value ?? currentTool;
+    if (currentTool !== 'pan' && toolButtons.has(tool)) currentTool = tool;
+    for (const [k, b] of toolButtons) b.setAttribute('aria-pressed', String(k === currentTool));
+    editSec.hidden = currentTool !== 'edit';
+  }
+  function setPlane(p: string) {
+    const v = viewer();
+    if (v && PLANE_AXIS[p]) setLayout(v, p);
+    updatePlane();
+  }
+  function refLayers(): LayerSpec[] {
+    const c = core();
+    return c ? c.layers().filter((l) => isResultLayer(l)) : [];
+  }
+  function renderRef() {
+    const names = refLayers().map((l) => l.name);
+    const want = ['', ...names];
+    const have = [...refSel.options].map((x) => x.value);
+    if (JSON.stringify(want) === JSON.stringify(have)) return;
+    const cur = refSel.value;
+    refSel.replaceChildren(new Option('none', ''), ...names.map((n) => new Option(n, n)));
+    refSel.value = names.includes(cur) ? cur : '';
+  }
+  function setReference(name: string) {
+    const v = viewer();
+    if (!v || session.annotate.blind) return;
+    const all = refLayers().map((l) => l.name);
+    setLayersVisible(
+      v,
+      all.filter((n) => n !== name),
+      false,
+    );
+    if (name) setLayersVisible(v, [name], true);
+  }
+  function flashReference() {
+    const v = viewer();
+    const name = refSel.value;
+    if (!v || !name || session.annotate.blind) return;
+    const l = core()
+      ?.layers()
+      .find((x) => x.name === name);
+    setLayersVisible(v, [name], l ? l.visible === false : true);
+  }
+  function setBlind(on: boolean) {
+    session.annotate.blind = on;
+    blind.checked = on;
+    refSel.disabled = on;
+    const v = viewer();
+    if (!v) return;
+    if (on) {
+      const c = core();
+      blindHidden = [...new Set([...blindHidden, ...setLayersVisible(v, blindHides(c ? c.layers() : []), false)])];
+    } else {
+      setLayersVisible(v, blindHidden, true);
+      blindHidden = [];
+    }
+  }
+  function enterAnnotate() {
+    const a = session.annotate;
+    if (byId<HTMLSelectElement>('trace-task') && [...byId<HTMLSelectElement>('trace-task')!.options].some((x) => x.value === a.task))
+      setControl('trace-task', a.task);
+    if (classes().includes(a.cls)) setControl('trace-cls', String(a.cls));
+    else session.annotate.cls = classes()[0] ?? a.cls;
+    setStroke(a.stroke);
+    setTool(currentTool);
+    renderPalette();
+    renderRef();
+    if (a.blind) setBlind(true);
+    backToReview.hidden = reviewReturn === null;
+    updatePlane();
+  }
+  function leaveAnnotate() {
+    setControl('trace-on', false);
+    if (blindHidden.length) {
+      const v = viewer();
+      if (v) setLayersVisible(v, blindHidden, true);
+      blindHidden = [];
+    }
+  }
+
+  // plane navigator: the axis normal to the panel, its range from the open volume
+  function planeInfo() {
+    const c = core();
+    const cur = shell.current;
+    if (!c || !cur) return null;
+    const v = c.viewer;
+    const lay = getLayout(v);
+    const axis = PLANE_AXIS[typeof lay === 'string' ? lay : 'xy'] ?? 'z';
+    const names = Object.keys(c.state().dimensions ?? {});
+    const d = names.indexOf(axis);
+    const si = SHAPE_INDEX[axis]!;
+    if (d < 0) return null;
+    const slab = cur.ids.length > 1;
+    const lo = slab ? 0 : Math.round((cur.off[si] ?? 0) / (cur.sp[si] ?? 1));
+    return { axis, d, lo, hi: lo + (cur.shape[si] ?? 1) - 1, pos: c.position() };
+  }
+  function updatePlane() {
+    const p = planeInfo();
+    if (!p) return;
+    const z = Math.floor(p.pos[p.d] ?? 0);
+    planeLabel.textContent = `plane ${p.axis} ${z}`;
+    planeRange.textContent = `of ${p.lo} - ${p.hi}`;
+    planeSlider.min = String(p.lo);
+    planeSlider.max = String(p.hi);
+    if (document.activeElement !== planeSlider) planeSlider.value = String(z);
+  }
+  function goPlane(z: number) {
+    const p = planeInfo();
+    const v = viewer();
+    if (!p || !v) return;
+    const pos = [...p.pos];
+    pos[p.d] = Math.max(p.lo, Math.min(p.hi, Math.floor(z))) + 0.5; // a voxel center: the displayed plane is floor(z)
+    setCamera(v, pos);
+    updatePlane();
+  }
+  const stepPlane = (dz: number) => {
+    const p = planeInfo();
+    if (p) goPlane(Math.floor(p.pos[p.d] ?? 0) + dz);
+  };
+
+  // ------------------------------------------------------------ Compare actions
+  let pickerKey = '';
+  function renderPickers(force = false) {
+    const c = core();
+    const names = c ? c.layers().map((l) => l.name) : [];
+    const key = JSON.stringify([names, session.compare.a, session.compare.b]);
+    if (key === pickerKey && !force) return;
+    pickerKey = key;
+    for (const [box, side] of [
+      [pickA, 'a'],
+      [pickB, 'b'],
+    ] as const) {
+      box.replaceChildren();
+      for (const n of names) {
+        const cb = h('input', {
+          type: 'checkbox',
+          checked: session.compare[side].includes(n),
+          onchange: () => toggleGroupLayer(side, n, cb.checked),
+        });
+        box.append(h('label', { className: 'check', title: n }, cb, n));
+      }
+    }
+    for (const [k, cb] of linkBoxes) cb.checked = session.compare.link.includes(k);
+  }
+  function relayoutCompare() {
+    const v = viewer();
+    if (v && session.mode === 'compare') setLayout(v, compareNow());
+    renderPickers(true);
+  }
+  function toggleGroupLayer(side: 'a' | 'b', name: string, on: boolean) {
+    const cur = session.compare[side].filter((n) => n !== name);
+    session.compare = { ...session.compare, [side]: on ? [...cur, name] : cur };
+    relayoutCompare();
+  }
+  function setLink(k: LinkKey, on: boolean) {
+    const link = LINK_KEYS.filter((x) => (x === k ? on : session.compare.link.includes(x)));
+    session.compare = { ...session.compare, link };
+    relayoutCompare();
+  }
+  function swap() {
+    session.compare = { ...session.compare, a: session.compare.b, b: session.compare.a };
+    relayoutCompare();
+  }
+  /** keep the pairing in step with Neuroglancer: adopt the person's edits of a group; restore groups a layer-list rebuild emptied */
+  function watchCompare() {
+    const v = viewer();
+    const c = core();
+    if (!v || !c) return;
+    let raw: ReturnType<typeof pairingOf>;
+    try {
+      raw = pairingOf(getLayout(v));
+    } catch {
+      return; // Neuroglancer is rebuilding the layout: look again on the next tick
+    }
+    if (!raw) return;
+    const p = unpark(raw, parked);
+    const names = new Set(c.layers().map((l) => l.name));
+    const lost = (now: string[], want: string[]) => !now.length && want.some((n) => names.has(n));
+    if (lost(p.a, session.compare.a) || lost(p.b, session.compare.b)) setLayout(v, compareNow());
+    else if (JSON.stringify(p) !== JSON.stringify({ a: session.compare.a, b: session.compare.b }))
+      session.compare = { ...session.compare, ...p };
+    renderPickers();
+  }
+
+  // ------------------------------------------------------------ Review actions
+  function queueSpec(seed: number) {
+    const c = core();
+    const cur = shell.current;
+    if (!c || !cur) return null;
+    const s = c.state();
+    const names = Object.keys(s.dimensions ?? {});
+    const slab = cur.ids.length > 1;
+    const ranges: Record<number, [number, number]> = {};
+    for (const ax of ['x', 'y']) {
+      const d = names.indexOf(ax);
+      const si = SHAPE_INDEX[ax]!;
+      if (d < 0) continue;
+      const lo = slab ? 0 : (cur.off[si] ?? 0) / (cur.sp[si] ?? 1);
+      ranges[d] = [lo, lo + (cur.shape[si] ?? 1)];
+    }
+    // a field of view, not the whole slab: at most an eighth of the volume's width across the panel
+    const panelPx = byId('ng')?.clientWidth || 800;
+    const widthVox = cur.shape[SHAPE_INDEX.x!] ?? 1;
+    const scale = Math.min(s.crossSectionScale ?? Infinity, widthVox / 8 / panelPx);
+    return { seed, n: 20, base: [...(s.position ?? c.position())], ranges, crossSectionScale: Number.isFinite(scale) ? scale : undefined };
+  }
+  function newQueue(seed = Math.floor(Math.random() * 2 ** 31)) {
+    const q = queueSpec(seed);
+    if (!q) return;
+    review = { items: randomQueue(q), records: {}, i: 0 };
+    session.review = { seed, i: 0 };
+    goItem(0);
+  }
+  function addView() {
+    const c = core();
+    if (!c) return;
+    const s = c.state();
+    const it = {
+      id: `view${review.items.length + 1}`,
+      position: [...(s.position ?? [])],
+      crossSectionScale: s.crossSectionScale,
+      question: 'Added from the view',
+    };
+    review = { ...review, items: [...review.items, it], i: review.items.length };
+    session.review = null; // a hand-made queue is not rebuilt from a seed
+    renderReview();
+  }
+  async function loadQueue() {
+    const f = qFile.files?.[0];
+    qFile.value = '';
+    const c = core();
+    if (!f || !c) return;
+    try {
+      const items = validateQueue(await f.text(), Object.keys(c.state().dimensions ?? {}).length);
+      review = { items, records: {}, i: 0 };
+      session.review = null;
+      goItem(0);
+    } catch (e) {
+      qProgress.textContent = 'Could not load the queue: ' + (e instanceof Error ? e.message : String(e));
+    }
+  }
+  function goItem(i: number) {
+    review = { ...review, i: Math.max(0, Math.min(review.items.length - 1, i)) };
+    if (session.review) session.review = { ...session.review, i: review.i };
+    const it = review.items[review.i];
+    const v = viewer();
+    if (it && v) setCamera(v, it.position, it.crossSectionScale);
+    chipOn.clear();
+    for (const ch of chips.children) ch.setAttribute('aria-pressed', 'false');
+    const rec = it ? review.records[it.id] : undefined;
+    note.value = rec ? rec.note : '';
+    if (rec) for (const r of rec.reasons) chipOn.add(r);
+    for (const ch of chips.children) ch.setAttribute('aria-pressed', String(chipOn.has(ch.textContent ?? '')));
+    renderReview();
+  }
+  const step_ = (d: number) => {
+    review = step(review, d);
+    goItem(review.i);
+  };
+  function decideNow(d: Decision) {
+    const c = core();
+    if (!c || !review.items[review.i]) return;
+    const s = c.state();
+    const visible = (s.layers ?? []).filter((l) => l.visible !== false).map((l) => l.name);
+    const view = {
+      position: [...(s.position ?? [])],
+      ...(s.crossSectionScale !== undefined ? { crossSectionScale: s.crossSectionScale } : {}),
+    };
+    review = decide(review, {
+      decision: d,
+      reasons: [...chipOn],
+      note: note.value.trim(),
+      reviewer: reviewer.value.trim() || 'anonymous',
+      time: new Date().toISOString(),
+      view,
+      layers: visible,
+    });
+    goItem(review.i);
+  }
+  function renderReview() {
+    const pr = progress(review);
+    qProgress.textContent = review.items.length
+      ? `${pr.done} of ${pr.total} decided (accept ${pr.counts.accept}, reject ${pr.counts.reject}, unsure ${pr.counts.unsure})`
+      : 'No queue yet.';
+    qList.replaceChildren(
+      ...review.items.map((it, k) => {
+        const r = review.records[it.id];
+        return h(
+          'li',
+          { className: k === review.i ? 'on' : '', dataset: { decision: r ? r.decision : '' } },
+          h(
+            'button',
+            { type: 'button', onclick: () => goItem(k) },
+            `${it.id}`,
+            h('span', { className: 'hw-badge' }, r ? r.decision : 'open'),
+          ),
+        );
+      }),
+    );
+    const it = review.items[review.i];
+    itemTitle.textContent = it ? `Item ${review.i + 1} of ${review.items.length}: ${it.id}` : 'No item';
+    itemQ.textContent = it?.question ?? '';
+    const rec = it ? review.records[it.id] : undefined;
+    for (const [d, b] of decisionBtns) b.setAttribute('aria-pressed', String(rec?.decision === d));
+    qList.querySelector('li.on')?.scrollIntoView({ block: 'nearest' });
+  }
+  /** Entering Review does not move the view; only a link's queue (its seed and cursor) is rebuilt and opened at its item. */
+  function enterReview() {
+    const link = session.review;
+    if (!review.items.length && link) {
+      newQueue(link.seed);
+      goItem(link.i);
+    } else renderReview();
+  }
+  function fixInAnnotate() {
+    reviewReturn = review.i;
+    setMode('annotate');
+  }
+  function returnToReview() {
+    const i = reviewReturn;
+    reviewReturn = null;
+    setMode('review');
+    if (i !== null) goItem(i);
+  }
+  function exportNow(kind: 'json' | 'csv') {
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+    if (kind === 'json') download(`review-${stamp}.json`, exportReview(review, { created: new Date().toISOString() }), 'application/json');
+    else download(`review-${stamp}.csv`, reviewCsv(review), 'text/csv');
+  }
+
+  // ------------------------------------------------------------ Workbench
+  function renderWbLayers() {
+    const c = core();
+    const v = viewer();
+    if (!c || !v) return;
+    layerList.replaceChildren(
+      ...c.layers().map((l) => {
+        const cb = h('input', {
+          type: 'checkbox',
+          checked: l.visible !== false,
+          onchange: () => setLayersVisible(v, [l.name], cb.checked),
+        });
+        return h('li', {}, h('label', { className: 'check' }, cb, `${l.name} (${l.type ?? 'layer'})`));
+      }),
+    );
+  }
+
+  // ------------------------------------------------------------ keys (also inside the Neuroglancer frame, before its own bindings)
+  function onKey(e: KeyboardEvent) {
+    if (e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target)) return;
+    const k = e.key.toLowerCase();
+    let used = false;
+    if (session.mode === 'annotate') {
+      const cls = classForKey(e.key, classes());
+      used = true;
+      if (cls !== null) setClass(cls);
+      else if (k === 'a' || k === 's') setStroke(k === 'a' ? 'add' : 'subtract');
+      else if (k === 'm') flashReference();
+      else used = false;
+    } else if (session.mode === 'review' && review.items.length) {
+      const d = DECISION_KEYS[k];
+      used = true;
+      if (d) decideNow(d);
+      else if (k === 'j' || k === 'k') step_(k === 'j' ? 1 : -1);
+      else used = false;
+    }
+    if (used) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  }
+  document.addEventListener('keydown', onKey, true);
+
+  // ------------------------------------------------------------ follow the frame and the shell
+  byId('trace-task')?.addEventListener('change', () => {
+    session.annotate.task = byId<HTMLSelectElement>('trace-task')!.value;
+    session.annotate.cls = classes()[0] ?? session.annotate.cls;
+    renderPalette();
+  });
+  byId('trace-cls')?.addEventListener('change', () => renderPalette());
+  byId('trace-tool')?.addEventListener('change', () => syncTool());
+  let seenCore: CoreLike | null = null;
+  const seenPy = new Set<string>();
+  let tick = 0;
+  setInterval(() => {
+    const c = core();
+    const cur = shell.current;
+    const strip = byId<HTMLSelectElement>('strip');
+    const modeSel = byId<HTMLSelectElement>('mode');
+    const val = (id: string) => byId<HTMLSelectElement>(id)?.value ?? '';
+    const where = modeSel?.value === 'strip' ? (strip?.selectedOptions[0]?.textContent ?? 'one strip') : 'whole slab';
+    dataLine.textContent = `${val('sub')} · ${val('stain')} · sample ${val('sample')} · ${where}${cur ? '' : ' …'}`;
+    if (!c) return;
+    if (c !== seenCore) {
+      seenCore = c; // a new Neuroglancer frame (first load, other data, a link): put this mode's layout, chrome and keys into it
+      byId<HTMLIFrameElement>('ng')?.contentWindow?.addEventListener('keydown', onKey, true);
+      blindHidden = [];
+      parkedHidden.clear(); // the old frame's layers
+      parked = [];
+      applyViewer(planSwitch(session, session.mode, undefined, session.mode === 'compare' ? compareNow() : 'xy'));
+      if (session.mode === 'annotate') enterAnnotate();
+      if (session.mode === 'review') enterReview();
+      if (session.mode === 'compare') renderPickers(true);
+    }
+    // a link carrying Python code: the shell asks before anything runs (unchanged); show the code beside the view meanwhile
+    const pending = (shell.hook() as { pendingPy?: { id: string }[] } | null | undefined)?.pendingPy ?? [];
+    if (pending.some((p) => !seenPy.has(p.id))) {
+      for (const p of pending) seenPy.add(p.id);
+      if (session.mode !== 'workbench') setMode('workbench');
+    }
+    if (session.mode === 'annotate') {
+      updatePlane();
+      syncTool();
+      if (tick % 4 === 0) renderRef();
+    }
+    if (session.mode === 'compare' && tick % 2 === 0) watchCompare();
+    if (session.mode === 'workbench' && !layTab.hidden && tick % 5 === 0) renderWbLayers();
+    tick++;
+  }, 400);
+
+  render();
+  if (decoded.notice) status.append(h('span', { className: 'hw-notice', role: 'alert' }, decoded.notice));
+  const api: ModesApi = {
+    get mode() {
+      return session.mode;
+    },
+    setMode,
+    linkState: () => encodeModes(session),
+    get session() {
+      return session;
+    },
+    get review() {
+      return review;
+    },
+    notice: decoded.notice,
+  };
+  return api;
+}
