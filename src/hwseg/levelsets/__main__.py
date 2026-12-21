@@ -1,0 +1,258 @@
+"""``python -m hwseg.levelsets`` (issue #156).
+
+  phantom --out DIR            accuracy on the curved-cortex phantoms (known truth)
+  bank --out DIR --run RUN     consistency on the #155 held-out views, levels 3-6 (needs the bank and a U-Net run)
+  figures --out DIR --bench D  small PNGs: phantom depth maps and saved bank views
+  cost --out DIR               timing of the NumPy level-set steps on a bank-sized view (browser estimate input)
+  report --phantom J --bench J Markdown tables of the two JSON records
+
+Deterministic: no random numbers outside the seeded phantoms; LAYNII / CBS Tools are used when ``LAYNII_DIR`` /
+``CBSTOOLS_CP`` are set (``pipelines/levelsets/build_tools.sh``)."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import time
+
+import numpy as np
+
+
+def cmd_phantom(a):
+    from . import bench as B
+    rep = B.phantom_accuracy(noise=a.noise, seed=a.seed, external=not a.no_external)
+    os.makedirs(a.out, exist_ok=True)
+    with open(os.path.join(a.out, "phantom_accuracy.json"), "w") as f:
+        json.dump(rep, f, indent=1, default=B._json)
+    for r in rep["phantoms"]:
+        print(r["phantom"], " ".join(f"{m}={v['mae_vs_equivol']:.4f}" for m, v in r["methods"].items()
+                                    if v["mae_vs_equivol"] is not None))
+
+
+def cmd_bank(a):
+    from . import bench as B
+    B.bank_run(a.out, a.cases, a.run, overrides=a.overrides, max_views=a.max_views, external=not a.no_external,
+               keep=set(a.keep or ()))
+
+
+def _show(ax, img, title, cmap="gray", vmin=None, vmax=None, aspect=1.0):
+    ax.imshow(img, cmap=cmap, vmin=vmin, vmax=vmax, aspect=aspect, interpolation="nearest")
+    ax.set_title(title, fontsize=7)
+    ax.set_xticks([])
+    ax.set_yticks([])
+
+
+def cmd_figures(a):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    from . import bench as B
+    from . import core as L
+    from . import phantom as PH
+    os.makedirs(a.out, exist_ok=True)
+    # phantom: truth vs estimates, one plane
+    ph = PH.make_shell("cylinder", "crown", (16, 128, 128), (1.0, 1.4142, 1.0), noise=0.05, seed=1)
+    sp = np.asarray(ph["spacing"])
+    po = B.tissue_levelset(ph["p_tissue"], sp)
+    pw = L.nest(po, B.tissue_levelset(ph["p_wm"], sp))
+    deps = B.depth_maps(po, pw, sp, external=True)
+    z = 8
+    cols = [("truth (equivolume)", ph["depth_equivol"])] + [(m, d) for m, d in deps.items()]
+    fig, axs = plt.subplots(1, len(cols) + 1, figsize=(1.6 * (len(cols) + 1), 1.9), dpi=110)
+    _show(axs[0], ph["p_tissue"][z] + ph["p_wm"][z], "P(tissue) + P(wm)", aspect=sp[1] / sp[2])
+    for ax, (t, d) in zip(axs[1:], cols):
+        _show(ax, d[z], t, "viridis", 0, 1, sp[1] / sp[2])
+    fig.tight_layout()
+    fig.savefig(os.path.join(a.out, "phantom_depth.png"))
+    plt.close(fig)
+    # error vs truth along depth for each method (binned)
+    fig, ax = plt.subplots(figsize=(3.6, 2.4), dpi=110)
+    t = ph["depth_equivol"]
+    ok0 = ph["valid"]
+    bins = np.linspace(0, 1, 11)
+    for m, d in deps.items():
+        ok = ok0 & np.isfinite(d)
+        idx = np.digitize(t[ok], bins) - 1
+        e = (d - t)[ok]
+        ax.plot(0.5 * (bins[1:] + bins[:-1]), [e[idx == i].mean() if (idx == i).any() else np.nan for i in range(10)],
+                marker="o", ms=2, lw=1, label=m)
+    ax.axhline(0, color="k", lw=0.5)
+    ax.set_xlabel("true equivolume depth (0 pial, 1 white matter)", fontsize=7)
+    ax.set_ylabel("estimate - truth", fontsize=7)
+    ax.tick_params(labelsize=6)
+    ax.legend(fontsize=5, frameon=False)
+    fig.tight_layout()
+    fig.savefig(os.path.join(a.out, "phantom_depth_error.png"))
+    plt.close(fig)
+    # bank views
+    if a.bench and os.path.exists(os.path.join(a.bench, "views.npz")):
+        z = np.load(os.path.join(a.bench, "views.npz"), allow_pickle=False)
+        keys = sorted({k.split("|")[0] for k in z.files})
+        for k in keys:
+            g = {n.split("|")[1]: z[n] for n in z.files if n.startswith(k + "|")}
+            v = g["v"]
+            spv = g["spacing"]
+            pl = v.shape[0] // 2
+            asp = float(spv[1] / spv[2])
+            mets = [m for m in ("equivolume", "laynii_equivol", "cbstools_volume") if f"depth_{m}" in g]
+            fig, axs = plt.subplots(1, 2 + len(mets), figsize=(1.7 * (2 + len(mets)), 2.0), dpi=110)
+            img = v[pl]
+            lo, hi = np.percentile(img[img > 0], [1, 99]) if (img > 0).any() else (0, 1)
+            _show(axs[0], img, f"{g['stain']} level {int(g['level'])}", vmin=lo, vmax=hi, aspect=asp)
+            _show(axs[1], img, "pial (red), wm (cyan)", vmin=lo, vmax=hi, aspect=asp)
+            for phi, c in ((g["phi_pial"][pl], "r"), (g["phi_wm"][pl], "c")):
+                if np.isfinite(phi).all() and phi.min() < 0 < phi.max():
+                    axs[1].contour(phi, levels=[0], colors=c, linewidths=0.6)
+            for ax, m in zip(axs[2:], mets):
+                _show(ax, g[f"depth_{m}"][pl], m, "viridis", 0, 1, asp)
+            fig.tight_layout()
+            safe = k.replace(":", "_").replace("/", "_")
+            fig.savefig(os.path.join(a.out, f"bank_{safe}.png"))
+            plt.close(fig)
+    print("figures in", a.out)
+
+
+def cmd_cost(a):
+    from . import core as L
+    from . import phantom as PH
+    ph = PH.make_shell("cylinder", "crown", (16, 128, 128), (1.0, 1.4142, 1.0), noise=0.05, seed=1)
+    sp = np.asarray(ph["spacing"])
+    out = dict(shape=[16, 128, 128], voxels=16 * 128 * 128)
+
+    def tm(fn, n=3):
+        ts = []
+        for _ in range(n):
+            t0 = time.perf_counter()
+            r = fn()
+            ts.append(time.perf_counter() - t0)
+        return r, float(np.median(ts))
+
+    phi, out["seconds_levelset_init"] = tm(lambda: L.probability_to_levelset(ph["p_tissue"], sp))
+    _, t20 = tm(lambda: L.evolve(phi, ph["p_tissue"], sp, iters=20, reinit_every=0))
+    out["seconds_per_evolve_iter_numpy"] = t20 / 20
+    _, out["seconds_reinit"] = tm(lambda: L.subvoxel_distance(phi, sp))
+    pw = L.nest(phi, L.probability_to_levelset(ph["p_wm"], sp))
+    _, out["seconds_depth_equivolume"] = tm(lambda: L.depth_equivolume(phi, pw, sp))
+    # rough operation counts for a GPU / WASM port (per voxel per iteration: gradient, normalized-gradient
+    # divergence, update ~ 60 floating-point operations, ~ 10 neighbour reads)
+    out["flops_per_iter_estimate"] = 60 * out["voxels"]
+    os.makedirs(a.out, exist_ok=True)
+    with open(os.path.join(a.out, "cost.json"), "w") as f:
+        json.dump(out, f, indent=1)
+    print(json.dumps(out, indent=1))
+
+
+def _f(x, nd=2):
+    return "-" if x is None else f"{x:.{nd}f}"
+
+
+def _ci(rep, key="dice"):
+    if rep is None:
+        return "-"
+    v = rep.get(key)
+    if v is None:
+        return f"withheld (n = {rep.get('positive_views')})"
+    ci = ((rep.get("ci95") or {}).get("metrics") or {}).get(key) or {}
+    if ci.get("lo") is not None and ci.get("hi") is not None:
+        return f"{v:.2f} [{ci['lo']:.2f}, {ci['hi']:.2f}]"
+    return f"{v:.2f}"
+
+
+def cmd_report(a):
+    """Markdown tables from phantom_accuracy.json and levelsets_bench.json."""
+    lines = []
+    if a.phantom:
+        with open(a.phantom) as f:
+            r = json.load(f)
+        ms = list(r["phantoms"][0]["methods"])
+        lines += ["| phantom | " + " | ".join(ms) + " |", "|---|" + "---|" * len(ms)]
+        for p in r["phantoms"]:
+            lines.append(f"| {p['phantom']} | " + " | ".join(
+                f"{_f(p['methods'][m]['mae_vs_equivol'], 3)} ({_f(p['methods'][m]['p95_vs_equivol'], 3)})"
+                if m in p["methods"] else "-" for m in ms) + " |")
+        lines += ["", "| phantom | " + " | ".join(f"{m} BA / MCC" for m in ms) + " |", "|---|" + "---|" * len(ms)]
+        for p in r["phantoms"]:
+            cells = []
+            for m in ms:
+                ly = (p["methods"].get(m) or {}).get("layer") or {}
+                cells.append(f"{_f(ly.get('balanced_accuracy'))} / {_f(ly.get('mcc'))}")
+            lines.append(f"| {p['phantom']} | " + " | ".join(cells) + " |")
+        lines.append("")
+    if a.bench:
+        with open(a.bench) as f:
+            r = json.load(f)
+        comps = ["levelset_vs_rule", "unet_case_vs_rule", "levelset_vs_full", "unet_case_vs_full",
+                 "levelset_vs_unet_case", "infill_levelset_vs_rule", "infill_unet_case_vs_rule"]
+        lines += ["| case | variant | " + " | ".join(comps) + " |", "|---|---|" + "---|" * len(comps)]
+        for case, cd in r["cases"].items():
+            sp = cd["splits"]
+            vars_ = sorted({v for s in sp.values() for v in s["variants"]})
+            for var in vars_:
+                cells = []
+                for c in comps:
+                    vals = [_ci(sp[s]["variants"].get(var, {}).get("comparisons", {}).get(c)) for s in sp]
+                    cells.append(" / ".join(vals) if any(v != "-" for v in vals) else "-")
+                lines.append(f"| {case} | {var} | " + " | ".join(cells) + " |")
+        lines.append("")
+        lines += [("| case | variant | split | views | both boundaries by level (3/4/5/6) | centre call vs stratum: "
+                   "confusion (rows cortex, wm; cols cortex, wm, outside) | vs U-Net cls | depth diff vs equivolume |"),
+                  "|---|---|---|---|---|---|---|---|"]
+        for case, cd in r["cases"].items():
+            for s, sd in cd["splits"].items():
+                for var, vd in sd["variants"].items():
+                    sm = vd["summary"]
+                    bl = "/".join(f"{sm['by_level'].get(str(l), sm['by_level'].get(l, {})).get('both_boundaries', '-')}"
+                                  f" of {sm['by_level'].get(str(l), sm['by_level'].get(l, {})).get('views', '-')}"
+                                  for l in (3, 4, 5, 6))
+
+                    def cm(k, sm=sm):
+                        x = sm.get(k)
+                        return "-" if not x else str(x["report"]["confusion"][:2])
+                    dd = ", ".join(f"{m} {d['mean']:.2f}" for m, d in sm.get("depth_mean_abs_diff_vs_equivolume",
+                                                                              {}).items())
+                    lines.append(f"| {case} | {var} | {s} | {vd['views']} | {bl} | {cm('centre_call_vs_stratum')} | "
+                                 f"{cm('centre_call_vs_unet_cls')} | {dd or '-'} |")
+    out = "\n".join(lines)
+    print(out)
+    if a.out:
+        with open(a.out, "w") as f:
+            f.write(out + "\n")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="python -m hwseg.levelsets", description=__doc__.split("\n\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("phantom")
+    p.add_argument("--out", required=True)
+    p.add_argument("--noise", type=float, default=0.05)
+    p.add_argument("--seed", type=int, default=1)
+    p.add_argument("--no-external", action="store_true")
+    p.set_defaults(fn=cmd_phantom)
+    p = sub.add_parser("bank")
+    p.add_argument("--out", required=True)
+    p.add_argument("--run", required=True, help="hwseg.train run directory (the U-Net tissue head)")
+    p.add_argument("--cases", nargs="*", default=["vol3d", "vol3d_gaps", "stack2d_gaps", "plane2d"])
+    p.add_argument("--max-views", type=int, default=0)
+    p.add_argument("--no-external", action="store_true")
+    p.add_argument("--keep", nargs="*", help="view ids whose arrays are saved for figures")
+    p.add_argument("overrides", nargs="*", help="config overrides key=value (e.g. data.sha256sums=...)")
+    p.set_defaults(fn=cmd_bank)
+    p = sub.add_parser("figures")
+    p.add_argument("--out", required=True)
+    p.add_argument("--bench", help="bank run directory with views.npz")
+    p.set_defaults(fn=cmd_figures)
+    p = sub.add_parser("cost")
+    p.add_argument("--out", required=True)
+    p.set_defaults(fn=cmd_cost)
+    p = sub.add_parser("report")
+    p.add_argument("--phantom")
+    p.add_argument("--bench")
+    p.add_argument("--out")
+    p.set_defaults(fn=cmd_report)
+    a = ap.parse_args(argv)
+    a.fn(a)
+
+
+if __name__ == "__main__":
+    main()
