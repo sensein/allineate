@@ -378,3 +378,181 @@ def viewer_ab_figure(sweep_dir, row, vid, out, zoom=2.0,
     path = os.path.join(out, f"yo-viewer-{ab['fig']}-{vid}.png")
     m.save(path, optimize=True)
     return path
+
+
+# ----------------------------------------------------------------------------------- virtual-stitching seams vs contours
+
+SEAM_SETTINGS = (("p1-99.5, gamma 1", dict(window="p1-99.5", gamma=1.0)),
+                 ("p1-99.5, gamma 0.3", dict(window="p1-99.5", gamma=0.3)),
+                 ("lower (p0.5-p60), gamma 1", dict(window="lower", gamma=1.0)),
+                 ("local z-score, 300 um", dict(local_contrast_um=300.0)))
+
+
+def slab_box(row, slab):
+    """The bank box of ``row`` in voxels of the slab at the box's level: ((z0, z1), (y0, y1), (x0, x1))."""
+    lev = int(row["level"])
+    L = slab.levels[lev]
+    sp, tr = np.asarray(L.spacing_um), np.asarray(L.tr)
+    org = np.array([float(row[f"origin_{a}_um"]) for a in "zyx"])
+    sh = [int(s) for s in row["shape"].split("x")]
+    i0 = np.round((org - tr) / sp).astype(int)
+    return tuple((int(i0[a]), int(i0[a]) + sh[a]) for a in range(3))
+
+
+def strip_edges(slab, level, box):
+    """The y rows (box voxels) where a strip of the virtual stitch starts or ends inside ``box``: the first and last
+    row of every member strip (``StreamedSlab.levels[level].offs`` and the member shapes, the geometry the app's
+    stitched-slab mode uses). Strips are stacked along y, so every seam is a line of constant y."""
+    L = slab.levels[level]
+    y0, y1 = box[1]
+    rows = set()
+    for i, m in enumerate(slab.members):
+        o, n = int(L.offs[i][1]), int(m.levels[level].shape[-2])
+        for r in (o, o + n):
+            if y0 < r < y1:
+                rows.add(r - y0)
+    return sorted(rows)
+
+
+def render_setting(v, setting):
+    """A view rendered with one ``SEAM_SETTINGS`` entry, in [0, 1] (windows from the view itself)."""
+    if "local_contrast_um" in setting:
+        return None
+    lo, hi = C.robust_window(v, *C.WINDOWS[setting["window"]])
+    return C.display(v, lo, hi, setting["gamma"])
+
+
+def contour_classes(phis, phi_tissue, seams, spacing, near_vox=2.0, angle_deg=20.0):
+    """Per in-tissue level set (``phis``), the share of its contour (in-plane edge voxels, all planes) that is
+    seam-parallel (within ``near_vox`` voxels of a strip edge row and with a normal within ``angle_deg`` of the y
+    axis) and edge-parallel (within ``near_vox`` voxels of the tissue boundary ``phi_tissue`` and with a normal within
+    ``angle_deg`` of the tissue boundary's normal), plus the voxel count. ``seam_chance`` is the seam-parallel share
+    expected if position and orientation were unrelated (share near a seam row x share with a y-axis normal): a
+    seam-parallel share near it means the seams leave no mark on the contour."""
+    sp = np.asarray(spacing, np.float64)
+    vox = float(max(sp[1:]))
+    cos = np.cos(np.deg2rad(angle_deg))
+    ty, tx = np.gradient(phi_tissue, sp[1], sp[2], axis=(1, 2))
+    tn = np.sqrt(ty * ty + tx * tx) + 1e-12
+    ny = phi_tissue.shape[1]
+    rows = np.arange(ny)
+    dseam = np.min([np.abs(rows + 0.5 - r) for r in seams], axis=0) if seams else np.full(ny, np.inf)
+    out = []
+    for phi in phis:
+        if phi is None or not np.isfinite(phi).all():
+            out.append(dict(voxels=0, seam_parallel=None, seam_chance=None, edge_parallel=None))
+            continue
+        m = phi < 0
+        e = np.zeros(m.shape, bool)
+        for ax in (1, 2):
+            d = np.diff(m, axis=ax)
+            lo = [slice(None)] * 3
+            hi = [slice(None)] * 3
+            lo[ax], hi[ax] = slice(0, -1), slice(1, None)
+            e[tuple(lo)] |= d
+            e[tuple(hi)] |= d
+        if not e.any():
+            out.append(dict(voxels=0, seam_parallel=None, seam_chance=None, edge_parallel=None))
+            continue
+        gy, gx = np.gradient(phi, sp[1], sp[2], axis=(1, 2))
+        g = np.sqrt(gy * gy + gx * gx) + 1e-12
+        near_seam = (dseam <= near_vox)[None, :, None] & (np.abs(gy) / g >= cos)
+        near_edge = (np.abs(phi_tissue) <= near_vox * vox) & (np.abs(gy * ty + gx * tx) / (g * tn) >= cos)
+        ns = np.broadcast_to((dseam <= near_vox)[None, :, None], e.shape)[e].mean()
+        yn = (np.abs(gy) / g >= cos)[e].mean()
+        out.append(dict(voxels=int(e.sum()), seam_parallel=float(near_seam[e].mean()), seam_chance=float(ns * yn),
+                        edge_parallel=float(near_edge[e].mean()), both=float((near_seam & near_edge)[e].mean())))
+    return out
+
+
+def off_reference(phi, phi_ref, spacing, near_vox=2.0):
+    """Share of ``phi``'s contour (in-plane edge voxels) farther than ``near_vox`` voxels from the zero set of
+    ``phi_ref`` (contours a setting adds, such as traced background blocks)."""
+    vox = float(max(np.asarray(spacing, np.float64)[1:]))
+    m = phi < 0
+    e = np.zeros(m.shape, bool)
+    for ax in (1, 2):
+        d = np.diff(m, axis=ax)
+        lo = [slice(None)] * 3
+        hi = [slice(None)] * 3
+        lo[ax], hi[ax] = slice(0, -1), slice(1, None)
+        e[tuple(lo)] |= d
+        e[tuple(hi)] |= d
+    return float((np.abs(phi_ref)[e] > near_vox * vox).mean()) if e.any() else None
+
+
+def yo_seams(row, assets, vid, out, k=3):
+    """Level sets of a YO box on the unequalized virtual stitch (the viewer's default stitched-slab path) and on the
+    equalized stitch (the bank), under the ``SEAM_SETTINGS``, with the strip edges drawn; and the contour shares of
+    ``contour_classes``. Returns (figure path, record)."""
+    from PIL import Image
+
+    from ..data import StreamedSlab
+    plt = _plt()
+    lev = int(row["level"])
+    ids = C.slab_strips(row, assets)
+    rec = dict(view_id=vid, level=lev, settings={})
+    fig, axs = plt.subplots(2, len(SEAM_SETTINGS), figsize=(3.0 * len(SEAM_SETTINGS), 8.4), dpi=72)
+    for i, (label, eq) in enumerate((("unequalized stitch (viewer default)", False),
+                                     ("equalized stitch (bank)", True))):
+        slab = StreamedSlab(ids, equalize=eq)
+        box = slab_box(row, slab)
+        v = slab.crop(lev, *box).astype(np.float64)
+        sp = np.asarray(slab.levels[lev].spacing_um)
+        seams = strip_edges(slab, lev, box)
+        m = C.valid_mask(v)
+        t = C.tissue_mask(v, sp)
+        rec.setdefault("strip_edge_rows", {})[label] = seams
+        for j, (sname, st) in enumerate(SEAM_SETTINGS):
+            f = render_setting(v, st)
+            if f is None:
+                f = C.unit_from_z(C.local_contrast(v, sp, st["local_contrast_um"], m))
+            _, (pt,) = C.structure_levelsets(f, sp, 2, m)
+            _, pk = C.structure_levelsets(f, sp, k, t)
+            cls = contour_classes(pk, pt, seams, sp)
+            if j == 0:
+                ref_t = pt
+            rec["settings"].setdefault(sname, {})[label] = dict(
+                tissue=contour_classes([pt], pt, seams, sp)[0], in_tissue=cls,
+                tissue_off_reference=off_reference(pt, ref_t, sp))
+            ax = axs[i, j]
+            ax.imshow(f[PLANE], cmap="gray", vmin=0, vmax=1, aspect=sp[1] / sp[2], interpolation="nearest")
+            for r in seams:
+                ax.axhline(r - 0.5, color="#ff8c00", lw=0.8, ls="--")
+            for phi, col in [(pt, "r")] + list(zip(pk, ("#00e5ff", "#ffe600"))):
+                if np.isfinite(phi).all() and phi[PLANE].min() < 0 < phi[PLANE].max():
+                    ax.contour(phi[PLANE], levels=[0], colors=col, linewidths=0.6)
+            r = rec["settings"][sname][label]
+            tc = r["tissue"]
+            ok = [c for c in cls if c["seam_parallel"] is not None]
+            ss = " / ".join(f"{c['seam_parallel']:.0%} ({c['seam_chance']:.0%})" for c in ok)
+            es = " / ".join(f"{c['edge_parallel']:.0%}" for c in ok)
+            ax.set_title(f"{sname}\ntissue: seam {tc['seam_parallel']:.0%} ({tc['seam_chance']:.0%}), "
+                         f"off ref. {r['tissue_off_reference']:.0%}\nin-tissue 1 / 2: seam {ss}\nedge {es}",
+                         fontsize=6)
+            ax.set_xticks([])
+            ax.set_yticks([])
+        axs[i, 0].set_ylabel(label, fontsize=7)
+    fig.suptitle(f"{vid}: level sets on the virtual stitch; orange dashes = strip edges; red tissue, cyan / yellow "
+                 "in-tissue 1 / 2", fontsize=7)
+    fig.tight_layout()
+    path = os.path.join(out, f"yo-seams-{YO_AB[vid]['fig']}-{vid}.png")
+    fig.savefig(path)
+    plt.close(fig)
+    Image.open(path).convert("RGB").quantize(64).save(path, optimize=True)
+    return path, rec
+
+
+def make_seams(manifest, assets_path, out):
+    os.makedirs(out, exist_ok=True)
+    man = C.read_manifest(manifest)
+    with open(assets_path) as f:
+        assets = json.load(f)
+    made, recs = [], {}
+    for vid in YO_AB:
+        p, r = yo_seams(man[vid], assets, vid, out)
+        made.append(p)
+        recs[vid] = r
+    with open(os.path.join(out, "seams.json"), "w") as f:
+        json.dump(recs, f, indent=1)
+    return made

@@ -17,7 +17,7 @@ import path from 'path';
 import { ngState, NG_SHADER } from '../demo/ng-state.js';
 
 const env = process.env;
-const ROOT = env.SITE, OUT = env.OUT || '.', PORT = +(env.PORT || 8263), SETTLE = +(env.SETTLE_MS || 2500);
+const ROOT = env.SITE && path.resolve(env.SITE), OUT = env.OUT || '.', PORT = +(env.PORT || 8263), SETTLE = +(env.SETTLE_MS || 2500);
 if (!ROOT || !env.VIEWS) {
   console.error('contrast_sweep: set SITE and VIEWS');
   process.exit(2);
@@ -41,7 +41,8 @@ const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'ap
 const srv = http.createServer((q, r) => {
   let f = path.join(ROOT, decodeURIComponent(q.url.split('?')[0].split('#')[0]));
   if (f.endsWith('/')) f += 'index.html';
-  if (!f.startsWith(path.resolve(ROOT)) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) {
+  const rel = path.relative(ROOT, f);
+  if (rel.startsWith('..') || path.isAbsolute(rel) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) {
     r.writeHead(404);
     return r.end();
   }
@@ -72,8 +73,13 @@ async function slabCorner(ids) {
 }
 // settled: no request in flight and two panel captures SETTLE_MS apart are identical (with software rendering Neuroglancer uploads
 // chunks over many frames, so its own readiness flag comes too early)
-let NET = { started: 0, done: 0, failed: 0 };
+// SETTLED: the outcome of the latest wait, written with every capture (settled: false = captured after a timeout)
+let NET = { started: 0, done: 0, failed: 0 }, SETTLED = null, TICK = null;
 async function ready(fr, ms = 60000) {
+  SETTLED = await waitSettled(fr, ms);
+  return SETTLED;
+}
+async function waitSettled(fr, ms) {
   const el = fr.locator('.neuroglancer-rendered-data-panel').first(), t0 = Date.now();
   let prev = null;
   while (Date.now() - t0 < ms) {
@@ -108,10 +114,10 @@ const hidePanel = (fr) => fr.evaluate(() => {   // the hook's model panel covers
 async function shot(fr, v, name, settings) {
   const file = `${v.view_id}/${name}.png`;
   await fr.locator('.neuroglancer-rendered-data-panel').first().screenshot({ path: path.join(OUT, file) });
-  log.write(JSON.stringify({ view_id: v.view_id, stain: v.stain, level: v.level, file, ...settings }) + '\n');
+  log.write(JSON.stringify({ view_id: v.view_id, stain: v.stain, level: v.level, file, settled: SETTLED, ...settings }) + '\n');
 }
 
-for (const v of VIEWS) {
+async function sweep(v) {
   const t0 = Date.now();
   fs.mkdirSync(path.join(OUT, v.view_id), { recursive: true });
   const page = await browser.newPage({ viewport: { width: PANEL + (MODE === 'slab' ? 760 : 420), height: PANEL + 60 }, deviceScaleFactor: 1 });
@@ -124,7 +130,7 @@ for (const v of VIEWS) {
     if (net.failed < 4) console.log('  [requestfailed]', r.url().slice(0, 120), r.failure()?.errorText);
   });
   if (env.DEBUG_NET) page.on('console', (m) => console.log('  [console]', m.type(), m.text().slice(0, 160)));
-  const tick = setInterval(() => console.log('  net', JSON.stringify(net)), 15000);
+  const tick = (TICK = setInterval(() => console.log('  net', JSON.stringify(net)), 15000));
   const [cz, cy, cx] = v.centre_um, p = (v.sp0[2] * 2 ** v.level) / ZOOM;
   let fr = page, link;
   if (MODE === 'slab') {       // the app page in stitched-slab mode, as a shared link opens it; Neuroglancer runs in the #ng frame
@@ -196,6 +202,12 @@ for (const v of VIEWS) {
   clearInterval(tick);
   await page.close();
 }
-log.end();
-await browser.close();
-srv.close();
+
+try {
+  for (const v of VIEWS) await sweep(v);
+} finally {
+  clearInterval(TICK);
+  log.end();
+  await browser.close();
+  srv.close();
+}

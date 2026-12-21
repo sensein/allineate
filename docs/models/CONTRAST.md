@@ -5,13 +5,16 @@ through one fixed log window, which compresses the tissue into the top grays. Th
 window, gamma, brightness and contrast each show different structures, and which ones depends on the zoom level. This
 note sweeps the viewer's own display controls with Playwright, records what each setting shows per stain and level,
 feeds level sets with contrast-aware inputs, recommends viewer defaults, gives machine-readable ranges for training
-augmentation ([contrast_ranges.json](contrast_ranges.json)), and re-answers the YO question with unsaturated
-figures. Nothing here has a ground truth: agreement across settings is consistency, not accuracy, and the anatomy
-is for an annotator to call.
+augmentation ([contrast_ranges.json](contrast_ranges.json)), re-answers the YO question with unsaturated figures
+and records an annotator's call on it, and checks which level-set contours come from the virtual stitching of
+strips. Apart from that one call, nothing here has a ground truth: agreement across settings is consistency, not
+accuracy. Structure names in this note describe what the image looks like ("appears as"), not an identification.
 
 Code: `src/hwseg/levelsets/contrast.py` (transfer function, windows, gamma, local contrast, CLAHE, multi-level Otsu,
 multi-structure level sets, stability, ranges), `src/hwseg/levelsets/contrast_figs.py` (figures),
-`scripts/contrast_sweep.mjs` (the Playwright sweep), tests in `tests/test_levelsets_contrast.py`.
+`scripts/contrast_sweep.mjs` (the Playwright sweep), tests in `tests/test_levelsets_contrast.py`. CLAHE needs
+scikit-image, the `contrast` extra (`pip install -e '.[contrast]'`); without it the CLAHE channel is skipped with a
+warning.
 
 ## Summary
 
@@ -20,24 +23,32 @@ multi-structure level sets, stability, ranges), `src/hwseg/levelsets/contrast_fi
   so tissue never gets brighter than mid-gray. In SChmi53, the YO slab reaches 9, so the same default looks right
   there, while the SChmi53 NN and LEC slabs stay at 5.8-6.2. No fixed default suits them all. A per-view window does
   (next point).
-- **Per-view percentile windows plus gamma show the internal structure.** These are: the view's `p1`-`p99.5` with
+- **Per-view percentile windows plus gamma show more internal structure.** These are: the view's `p1`-`p99.5` with
   gamma 2-3 at levels 5-6, the tissue window `p50`-`p99.9` with gamma 1-2, or Neuroglancer's linear auto range
-  (`1-99%`, `5-95%`). They show bands parallel to the surface inside the gyri, thin bright streaks, sulcal fundi and
-  vessels. At levels 3-4 they also show nuclei clusters (YO), vessels (LEC, NN) and light-sheet stripes (NN).
+  (`1-99%`, `5-95%`). Under them, bands parallel to the surface appear inside the gyri, along with thin bright
+  streaks, what appear as sulcal fundi, and segments that appear as vessels. At levels 3-4 they also show speckle
+  clusters that appear as nuclei (YO), vessel-like segments (LEC, NN) and light-sheet stripes (NN).
 - **Low gamma and low windows show the dim end.** These are gamma <= 0.65, or the window `p0.5`-`p60`. They saturate
   the tissue and show the tissue edge, dim tissue outside the main section, background tile and strip steps, and
   dark streaks inside dim regions (NN).
-- **Level-set boundaries are stable under global settings and shift under local ones.** The in-tissue class
-  boundaries stay within one voxel of the reference (median 0.0-0.3 voxel) across gamma 0.45-2.2 and the
-  `p5`-`p95` and tissue windows, in 12-14 of the 14 swept views. Local contrast and CLAHE move them by about a voxel (median
-  0.2-0.9) and add boundaries of their own (their tile and kernel scale). The `p0.5`-`p60` window erases the second
-  boundary in 11 of 14 views.
-- **YO A/B.** At levels 3-4 along the #156 A-to-B line, B lies 0.15-0.35 mm outside the tissue edge in views a and
-  b. In view c, B lies inside the tissue, in a dimmer zone along a sulcal wall. In the level-6 box, the "dim strip"
-  is mostly the edge ramp (one or two voxels of partial volume), plus a dimming of 0.2-0.4 log units (20-35% in
-  counts) over the outer 0.3-1.5 mm. A stable level-set boundary runs parallel to the surface, a median 250-430 um
-  deep. Unsaturated renderings show a smoother, slightly dimmer outer zone and a brighter core with fine bands and
-  streaks. Figures and numbers are below; what they are is an annotator's call.
+- **Gamma and window changes leave the in-tissue boundaries in place, as they should.** Gamma and a percentile window
+  are monotone transforms of the log counts, so Otsu boundaries are expected to stay put; the check is that the
+  level-set flow does not undo this. Across gamma 0.45-2.2 and the `p5`-`p95` window, each in-tissue boundary stays
+  within one voxel of the reference boundary of the same index in all 14 swept views (median mean distance 0.03-0.31
+  voxel, median 95th percentile 0.11-0.87 voxel). Local contrast and CLAHE are not monotone; they move the boundaries
+  by about a voxel (median 0.2-0.9, 95th percentile 0.7-3.9) and add boundaries of their own. Under the `p0.5`-`p60`
+  window, the nearest boundary to the reference's second boundary moves more than one voxel in 11 of 14 views.
+- **YO A/B: an annotator's call.** In views a and b, A is deeper in the cortex and B is at the tissue boundary. Both
+  are cortex. The measurements agree: at levels 3-4 the measured tissue edge is 0.15-0.35 mm before B along the
+  #156 line, and in the level-6 box B sits on or just past the edge ramp. So the bank rule's "white matter" at B is
+  an edge artifact of the in-tissue intensity classes; for YO here they do not separate gray from white matter.
+  The dim outer zone just inside the boundary is cortex; whether it is cell-sparse layer I is a hypothesis only
+  (below).
+- **Virtual stitching leaves no measurable mark on the in-tissue contours.** On the unequalized stitch (the viewer's
+  default) and on the equalized stitch (the bank), the in-tissue contours of views a-c lie near a strip edge and
+  parallel to it no more often than chance (3-11% vs 3-11%), and the two stitches give nearly the same contours.
+  The artificial contours are elsewhere: off the reference tissue boundary, tracing rectangular background blocks
+  (77-83% of the tissue contour under local contrast in views a-c, 47-69% under `lower` in views a and b).
 
 ## The display transfer function
 
@@ -100,24 +111,24 @@ Neuroglancer's auto ranges, in counts. Each value is (low, high) for **1-99%** a
 | NN `0031-cortex-0-L4` / `0031-white_matter-0-L5` | 97-681 / 10-766 | 343-617 / 12-666 | 39-9514 / 5-1143 |
 | LEC `0030-cortex-0-L3` / `0030-vessels-0-L4` | 123-2480 / 51-2289 | 207-1611 / 77-1755 | 47-11658 / 25-6233 |
 
-The counts differ by about 15x between the two YO subjects at the same level. This is why a fixed window cannot
-serve both.
+At level 4, the 1-99% high end differs by about 15x between the two YO subjects (9414 vs 658 counts). This is why
+a fixed window cannot serve both.
 
 ## What each setting shows
 
 Read from the captures and the exact bank renderings below. The columns are bank levels: 5-6 have 82-232 um voxels,
-3-4 have 20-58 um voxels.
+3-4 have 20-58 um voxels. Each entry says what the image looks like; none was checked against histology.
 
 | setting | levels 5-6 | levels 3-4 |
 |---|---|---|
-| app default (log 4-9, gamma 1) | MITU01: tissue outline only, tissue at or below mid-gray; SChmi53 YO: tissue edge, cortical bands | MITU01: dim, flat; SChmi53 YO: bands across the cortex, pial rim |
-| log `p1-99.5` or `p5-95`, gamma 1 | tissue edge, sulci, gyral outline; internal bands faint (tissue gray IQR 0.14) | nuclei speckle (YO), vessels (LEC), region boundaries between cell-dense and cell-sparse tissue |
-| log `p1-99.5`, gamma 2.15-3; `upper`, gamma 1-3; NG auto 1-99% or 5-95% (linear) | bands parallel to the surface inside the gyri (YO, NN), a thin bright line under the surface, bright streaks in the gyral cores (YO), sulcal fundi, vessels as bright segments (NN, LEC), strip seams | nuclei clusters and streaks (YO); vessels (LEC, NN); horizontal light-sheet stripes (NN); laminar bands with a dark mid-cortical stripe (SChmi53 YO L4) |
-| gamma 0.3-0.65 on `p1-99.5`; `lower` (p0.5-p60) at any gamma | tissue saturates; tissue edge; dim tissue outside the main section (YO a, b); background tile and strip steps (rectangular blocks); dark streaks inside the dim region (NN `0031-white_matter-0-L5`) | boundaries of cell-sparse regions (LEC L3); the edge of dim tissue |
+| app default (log 4-9, gamma 1) | MITU01: tissue outline only, tissue at or below mid-gray; SChmi53 YO: tissue edge, bands across the tissue | MITU01: dim, flat; SChmi53 YO: bands across the tissue, a bright rim along the surface |
+| log `p1-99.5` or `p5-95`, gamma 1 | tissue edge, sulci, gyral outline; internal bands faint (tissue gray IQR 0.14) | speckle that appears as nuclei (YO); segments that appear as vessels (LEC); boundaries between denser- and sparser-looking texture |
+| log `p1-99.5`, gamma 2.15-3; `upper`, gamma 1-3; NG auto 1-99% or 5-95% (linear) | bands parallel to the surface inside the gyri (YO, NN), a thin bright line under the surface, bright streaks in the gyral cores (YO), what appear as sulcal fundi, bright segments that appear as vessels (NN, LEC), strip seams | speckle clusters and streaks (YO); vessel-like segments (LEC, NN); horizontal light-sheet stripes (NN); bands across the tissue with a dark stripe midway (SChmi53 YO L4) |
+| gamma 0.3-0.65 on `p1-99.5`; `lower` (p0.5-p60) at any gamma | tissue saturates; tissue edge; dim tissue outside the main section (YO a, b); background tile and strip steps (rectangular blocks); dark streaks inside the dim region (NN `0031-white_matter-0-L5`) | edges of sparser-looking regions (LEC L3); the edge of dim tissue |
 | NG auto Min-Max | close to the 1-99% range at L5-6 | set by a few bright voxels: image mostly black (NN L4, LEC L3) |
 | brightness -0.2..0.2, contrast 0.5 / 2 | brightness shifts the window: +0.2 saturates the gyral cores, -0.2 hides the dim region; contrast 2 = a window half as wide (cores saturate), 0.5 = a flat image | the same |
-| local z-score (sigma 300 um, 1 mm) | flattens strip-to-strip and slow illumination differences, so bands show everywhere at once; at 300 um, background tile seams and noise show too | at 100 um (zoom figure): nuclei texture dominates; edges and sulcal walls clear |
-| CLAHE (2 mm tiles, clip 0.01) | strongest local gradient (1.8x the reference); bands and streaks everywhere; tile-scale halos at the tissue edge | nuclei and vessels at high contrast; tile-scale brightness changes |
+| local z-score (sigma 300 um, 1 mm) | flattens strip-to-strip and slow illumination differences, so bands show everywhere at once; at 300 um, background tile seams and noise show too | at 100 um (zoom figure): speckle texture dominates; edges and sulcal walls clear |
+| CLAHE (2 mm tiles, clip 0.01) | strongest local gradient (1.8x the reference); bands and streaks everywhere; tile-scale halos at the tissue edge | speckle and vessel-like segments at high contrast; tile-scale brightness changes |
 
 Exact renderings of bank views (rows: windows; columns: gamma 0.3-3; bottom row: the app default, NG auto 1-99%,
 `p5-95`, local z-scores, CLAHE):
@@ -157,53 +168,84 @@ Viewer captures (stitched slab; the crosshair marks the box center). The tiles a
 - two in-tissue boundaries: three-class multi-level Otsu inside the bank's tissue mask.
 
 Each boundary starts from a soft membership and is refined by the region-driven flow of `core.evolve` (20 steps,
-curvature term). The comparison has two measures:
+curvature term). Each boundary of an input is compared with the reference boundary of the same index:
 
-- the distance from each reference boundary to the nearest boundary of the other input (the mean symmetric distance
-  between zero sets, in voxels of the view's level);
-- Dice and the boundary distance per index.
+- the mean symmetric distance between the two zero sets and its 95th percentile over the boundary voxels of both
+  (in voxels of the view's level: the largest in-plane voxel size, 28-232 um);
+- Dice of the regions inside them;
+- separately, the distance from each reference boundary to the nearest boundary of the input, which shows whether a
+  boundary moved or was replaced.
 
-Medians over the 14 views (interquartile range in parentheses):
+Medians over the 14 views (interquartile range in parentheses); "views within 1 voxel" counts views whose
+same-index mean distance is at most one voxel:
 
-| input | tissue boundary (voxels) | in-tissue 1 | in-tissue 2 | views within 1 voxel (1 / 2) | tissue clipped white | tissue gray IQR | gradient vs reference |
-|---|---|---|---|---|---|---|---|
-| `p1-99.5`, gamma 0.45 | 0.44 (0.19-0.80) | 0.06 (0.04-0.17) | 0.18 (0.11-0.29) | 14 / 14 | 0.01 | 0.07 | 0.54 |
-| `p1-99.5`, gamma 1 (reference) | 0 | 0 | 0 | 14 / 14 | 0.01 | 0.14 | 1.00 |
-| `p1-99.5`, gamma 2.2 | 0.40 (0.26-1.26) | 0.14 (0.08-0.25) | 0.31 (0.23-0.42) | 14 / 14 | 0.01 | 0.22 | 1.58 |
-| `p5-95`, gamma 1 | 0.01 (0.00-0.06) | 0.03 (0.01-0.09) | 0.21 (0.09-0.40) | 14 / 14 | 0.10 | 0.21 | 1.11 |
-| `upper` (p50-p99.9), gamma 1 | 0.38 (0.22-2.68) | 0.01 (0.01-0.75) | 0.03 (0.01-0.15) | 12 / 14 | 0.00 | 0.25 | 1.55 |
-| `lower` (p0.5-p60), gamma 1 | 0.24 (0.13-0.41) | 0.24 (0.08-0.40) | 1.70 (1.41-2.34) | 12 / 3 | 0.82 | 0.00 | 0.50 |
-| local z-score, 300 um | 0.96 (0.55-1.51) | 0.77 (0.31-0.93) | 0.85 (0.57-1.04) | 11 / 10 | 0.00 | 0.09 | 0.97 |
-| local z-score, 1 mm | 0.55 (0.33-1.00) | 0.32 (0.09-0.61) | 0.59 (0.40-0.79) | 13 / 12 | 0.00 | 0.10 | 0.76 |
-| CLAHE, 2 mm tiles | 0.53 (0.22-1.53) | 0.22 (0.14-0.89) | 0.62 (0.46-0.92) | 11 / 11 | 0.01 | 0.19 | 1.83 |
+| input | tissue boundary: mean; p95 (voxels) | in-tissue 1: mean; p95 | in-tissue 2: mean; p95 | views within 1 voxel (in-tissue 1 / 2) | nearest boundary to in-tissue 2 moves > 1 voxel | tissue clipped white | tissue gray IQR | gradient vs reference |
+|---|---|---|---|---|---|---|---|---|
+| `p1-99.5`, gamma 0.45 | 0.57 (0.28-0.88); 1.13 | 0.06 (0.04-0.17); 0.26 | 0.18 (0.11-0.29); 0.52 | 14 / 14 | 0 | 0.01 | 0.07 | 0.54 |
+| `p1-99.5`, gamma 1 (reference) | 0; 0 | 0; 0 | 0; 0 | 14 / 14 | 0 | 0.01 | 0.14 | 1.00 |
+| `p1-99.5`, gamma 2.2 | 0.40 (0.26-1.26); 0.87 | 0.17 (0.12-0.35); 0.53 | 0.31 (0.23-0.42); 0.87 | 14 / 14 | 0 | 0.01 | 0.22 | 1.58 |
+| `p5-95`, gamma 1 | 0.01 (0.00-0.06); 0.02 | 0.03 (0.01-0.09); 0.11 | 0.21 (0.09-0.40); 0.56 | 14 / 14 | 0 | 0.10 | 0.21 | 1.11 |
+| `upper` (p50-p99.9), gamma 1 | 0.39 (0.22-2.94); 0.85 | 0.01 (0.01-0.75); 0.08 | 0.03 (0.01-0.47); 0.10 | 12 / 12 of 12 | 0 | 0.00 | 0.25 | 1.55 |
+| `lower` (p0.5-p60), gamma 1 | 0.42 (0.13-1.88); 0.92 | 0.43 (0.22-0.85); 0.77 | 1.69 (1.40-2.10); 4.05 | 11 / 3 | 11 | 0.82 | 0.00 | 0.50 |
+| local z-score, 300 um | 2.73 (1.32-3.89); 15.9 | 0.80 (0.31-1.02); 3.88 | 0.85 (0.57-1.05); 2.76 | 10 / 10 | 4 | 0.00 | 0.09 | 0.97 |
+| local z-score, 1 mm | 1.43 (0.52-2.15); 11.1 | 0.32 (0.09-0.61); 0.99 | 0.68 (0.40-0.96); 2.37 | 13 / 11 | 2 | 0.00 | 0.10 | 0.76 |
+| CLAHE, 2 mm tiles | 1.21 (0.57-2.21); 5.61 | 0.22 (0.14-0.94); 0.70 | 0.62 (0.58-0.92); 2.39 | 11 / 11 | 3 | 0.01 | 0.19 | 1.82 |
 
-The last three columns describe the rendering, over the bank's tissue mask: the share clipped to white, the
-interquartile range of the gray levels, and the mean in-plane gradient of the gray level per mm relative to the
-reference. What the table shows:
+The p95 column gives the median over views of the 95th percentile. Under `upper`, 2 of the 14 views have a different
+number of in-tissue boundaries from the reference, so no same-index distance exists for them. The last three
+columns describe the rendering, over the bank's tissue mask: the share clipped to white, the interquartile range of
+the gray levels, and the mean in-plane gradient of the gray level per mm relative to the reference. What the table
+shows:
 
-- **Gamma moves boundaries less than a voxel.** It is monotonic, so it only moves the Otsu thresholds.
-- **The tissue window `upper` brings out the in-tissue boundaries (0.01-0.03 voxel from the reference) but moves the
-  tissue boundary**, since everything below the view's median goes black.
-- **Saturating windows erase structure.** `lower` clips 82% of the tissue to white, and its second in-tissue boundary
-  goes away.
+- **Gamma and windows move boundaries less than a voxel, as expected.** They are monotone transforms, so they can
+  only move the Otsu thresholds, and the level sets follow. This confirms that the flow is stable; it is not evidence
+  that the boundaries are tissue boundaries.
+- **The tissue window `upper` keeps the in-tissue boundaries (0.01-0.03 voxel) but moves the tissue boundary**,
+  since everything below the view's median goes black.
+- **Saturating windows lose structure.** `lower` clips 82% of the tissue to white. Its second in-tissue boundary
+  is more than a voxel from the reference's (same index) in 11 of 14 views, and there the nearest boundary of any
+  index also moves more than a voxel.
 - **Local normalization finds boundaries of its own.** Local contrast and CLAHE add boundaries at their kernel and
-  tile scales and shift the global ones by about a voxel. They show more at once, but their level sets depend on the
-  scale chosen.
+  tile scales (95th percentiles of 3-16 voxels on the tissue boundary, where they trace background blocks) and
+  shift the in-tissue ones by about a voxel. They show more at once, but their level sets depend on the scale.
 
-These are consistency numbers. No input is "right"; the stable boundaries are the ones that do not depend on the
-display.
+These are consistency numbers. No input is "right".
 
 ## Recommended viewer defaults
 
+Measured: the gamma of largest tissue spread (interquartile range of the gray levels over the bank's tissue mask),
+searched on 11 gammas from 0.3 to 3 (the swept range, inside the viewer's 0.2-3 slider). This table is generated
+from [contrast_ranges.json](contrast_ranges.json) (`contrast.ranges_table`); medians over 14 held-out views per entry:
+
+| stain / level | voxel (um) | views | gamma range, `p1-99.5` | best gamma, `p1-99.5` | views at grid edge | best gamma, `upper` | views at grid edge |
+|---|---|---|---|---|---|---|---|
+| LEC/L3 | 27.5 | 14 | 1-3 | 2.383 | 43% | 0.599 | 21% |
+| LEC/L4 | 55 | 14 | 1-3 | 3 (grid edge) | 64% | 0.754 | 36% |
+| LEC/L5 | 110 | 14 | 1-3 | 3 (grid edge) | 86% | 0.754 | 21% |
+| LEC/L6 | 220.1 | 14 | 1-3 | 3 (grid edge) | 93% | 1.0715 | 21% |
+| NN/L3 | 27.5 | 14 | 1-3 | 3 (grid edge) | 57% | 1 | 29% |
+| NN/L4 | 55 | 14 | 1-3 | 3 (grid edge) | 71% | 1.349 | 57% |
+| NN/L5 | 110 | 14 | 1-3 | 3 (grid edge) | 93% | 1.504 | 57% |
+| NN/L6 | 220.1 | 14 | 1-3 | 3 (grid edge) | 100% | 3 (grid edge) | 57% |
+| YO/L3 | 28.3 | 14 | 1-3 | 3 (grid edge) | 93% | 0.3 (grid edge) | 64% |
+| YO/L4 | 56.6 | 14 | 1-3 | 3 (grid edge) | 100% | 0.974 | 43% |
+| YO/L5 | 113.3 | 14 | 1-3 | 3 (grid edge) | 93% | 1.893 | 7% |
+| YO/L6 | 226.6 | 14 | 1-3 | 3 (grid edge) | 93% | 2.138 | 7% |
+
+On the view-wide window `p1-p99.5`, the tissue spread keeps growing up to the viewer's limit in most views: the
+optimum is at or beyond gamma 3, so "3" means "as high as the slider goes", not a measured peak. On the tissue window
+`upper`, the optimum lies inside the grid for most views at levels 5-6 (YO 1.9-2.1, NN 1.5-3, LEC 0.75-1.1).
+
+Hand-picked (not computed; read from the captures, with the measured values above as a guide). Spread is not the
+only goal: at levels 3-4 a high gamma darkens everything between the brightest voxels.
+
 | stain | levels 5-6 (overview) | levels 3-4 (zoomed in) |
 |---|---|---|
-| YO | window = the view's p1-p99.5 (voxels with data), gamma 2 (tissue spread is largest at 2-4 on this window; at 1.8-2 on the tissue window) | p1-p99.5, gamma 1.5 (nuclei set the high percentiles; above 2 the tissue between nuclei goes dark) |
-| NN | p1-p99.5, gamma 2 (largest spread on the tissue window at 1.6-3) | p1-p99.5, gamma 1.2 |
-| LEC | p1-p99.5, gamma 1.5 | p1-p99.5, gamma 1 (vessels set the high end; tissue-window optimum 0.5-0.8) |
+| YO | window = the view's p1-p99.5 (voxels with data), gamma 2 | p1-p99.5, gamma 1.5 (speckle sets the high percentiles; above 2 the tissue between it goes dark) |
+| NN | p1-p99.5, gamma 2 | p1-p99.5, gamma 1.2 |
+| LEC | p1-p99.5, gamma 1.5 | p1-p99.5, gamma 1 (vessel-like segments set the high end) |
 
-The table is read from the per-stain, per-level `gamma` entries of [contrast_ranges.json](contrast_ranges.json)
-(medians over 14 held-out views per entry) and from the captures. The window must exclude voxels without data:
-zeros from missing chunks pull Neuroglancer's own low percentile to 0.
+The window must exclude voxels without data: zeros from missing chunks pull Neuroglancer's own low percentile to 0.
 
 **No change to the app's static defaults in this branch.** The shader's `lo` and `hi` are fixed uicontrol
 defaults and cannot follow the data. A narrower fixed window (for example 3-7) would suit MITU01 but saturate
@@ -222,19 +264,34 @@ This belongs in the modes UI work, not in this branch.
 [contrast_ranges.json](contrast_ranges.json) has one entry per stain and bank level (YO, NN, LEC at levels 3-6,
 14 held-out views each), written by `python -m hwseg.levelsets contrast-ranges`. Each entry gives:
 
-- `window_percentiles`: the reference window; the windows whose in-tissue boundaries stayed within one voxel of the
-  reference in every swept view of that stain and level (`stable`), and over all views (`stable_all_views`), as low
-  and high percentile ranges.
-- `gamma`:
+- `voxel_um`: the level's voxel size (median over the views of the largest in-plane voxel size), which converts the
+  voxel scales below to micrometers: about 28 um at level 3, 55-57 um at level 4, 110-113 um at level 5 and 220-227
+  um at level 6 (each level doubles it).
+- `window_percentiles`:
+  - `reference`: the reference window (p1, p99.5); `windows`: the named windows and their percentiles;
+  - `tested`: the window channels tested for stability (`<window>/g<gamma>`: `p1-99.5` at gamma 0.45, 1 and 2.2;
+    `p5-95`, `upper` and `lower` at gamma 1);
+  - `stable`: the tested channels whose in-tissue boundaries stayed within one voxel of the reference boundary of the
+    same index in every swept view of that stain and level, and `stability_views`: how many views that is (0-2; NN
+    level 3 has none, so `stable` is null); `stable_all_views`: the same over all 14 swept views.
+- `gamma` (measured):
+  - `grid`: the searched range, 0.3-3;
   - `range`: the gammas whose tissue spread is at least gamma 1's on the view-wide window `p1-p99.5`;
-  - `best`: the gamma of largest tissue spread on that window;
-  - `range_upper_window` and `best_upper_window`: the same on the tissue window `p50-p99.9`;
+  - `best`: the gamma of largest tissue spread on that window, with `best_at_grid_edge` (the median best is a grid
+    end, so the optimum may lie outside the grid) and `best_at_grid_edge_share` (the share of views where it is);
+  - `range_upper_window`, `best_upper_window` and their flags: the same on the tissue window `p50-p99.9`;
   - `per_view`: the per-view values.
 - `window_log_counts_median`: the median `p1-p99.5` window in log counts.
-- `brightness` [-0.1, 0.1] and `contrast` [0.7, 1.5]. Brightness +-0.1 kept the tissue unclipped in the sweep and
-  +-0.2 did not. The contrast range lies between the swept values that flattened the image (0.5) and clipped it (2).
-- `local_contrast.sigma_voxels` and `clahe.tile_voxels` / `clip_limit`, in voxels of the level, so they carry over to
-  any zoom.
+- **Priors (`"prior": true`, not measured):** `brightness` [-0.1, 0.1], `contrast` [0.7, 1.5],
+  `local_contrast.sigma_voxels` [2, 8] and `clahe.tile_voxels` [8, 32] with `clip_limit` [0.005, 0.02]. They are
+  hand-picked from the swept captures (brightness -0.2..0.2 and contrast 0.5 / 2 were swept; local contrast and
+  CLAHE at one or two scales), and the micrometer equivalents at the level are given (`sigma_um`, `tile_um`; for
+  example sigma 2-8 voxels is 57-227 um at YO level 3 and 453-1813 um at YO level 6).
+
+Stable windows carry little weight: one or two views per entry. `lower` is listed as stable for NN/L6 and YO/L3
+because in the single swept view of each its in-tissue boundaries stayed within a voxel; in 11 of the 14 views the
+nearest boundary to the reference's second boundary moved more than a voxel (table above). Treat `lower` as a
+setting that saturates the tissue, not as a safe augmentation.
 
 The transfer function is in the file's `note`. The same function, `contrast.display`, renders a bank view, so an
 augmentation can sample `(window, gamma, brightness, contrast)` from these ranges and apply them to the log counts
@@ -279,7 +336,7 @@ equalized as in the bank). The marks are A (magenta) and B (cyan). The profile r
 
 ![zoom, YO view c](figures/contrast/yo-zoom-c-0032-cortex-0-L5.png)
 
-What the figures show (measurements, not anatomy):
+What the figures show (measurements):
 
 1. **Where B is.** The tissue edge is the midpoint between the tissue and background log counts. At levels 3 and 4
    along the A-to-B line, the edge is 0.15-0.29 mm before B in view a and 0.32-0.35 mm before B in view b. In both,
@@ -287,8 +344,8 @@ What the figures show (measurements, not anatomy):
    view a (log 4.07, between tissue at about 6 and background at 2.8) and just outside it in view b (2.40). In view c
    (level 5), the tissue continues about 0.7 mm past B along a sulcal wall. There, B (log 5.5) lies in a zone dimmer
    than A (6.2): a dip to 5.4-5.6 about 1 mm before B, then 5.7-5.8 beyond it (level 4).
-2. **How large the differences are.** Inside the tissue, the line varies by only 0.2-0.5 log units (20-40% in
-   counts). The tissue-to-background step is 2.5-3.5 log units (15-30x). At level 4:
+2. **How large the differences are.** Inside the tissue, the line varies by only 0.2-0.5 log units (counts 18-39%
+   lower than the core). The tissue-to-background step is 2.5-3.5 log units (a 12-33x ratio in counts). At level 4:
    - view b: 6.05 at A, 5.6-5.95 through the core, 5.5-5.6 over the last 1.5 mm before the edge;
    - view a: 6.0-6.2 in the core, 5.6 over the last 0.6 mm.
 
@@ -299,40 +356,117 @@ What the figures show (measurements, not anatomy):
    intermediate values follows the whole surface whatever the tissue is.
 4. **Multi-structure level sets.** In-tissue boundary 1 hugs the surface, a median 30-76 um inside the tissue
    boundary: the edge rim. Boundary 2 runs parallel to the surface, a median 250-430 um deep (interquartile range
-   about 100-520 um), along every gyrus of views a-c. It separates a smoother outer zone from the brighter core. Both
-   boundaries stay within 0.3 voxel of the reference across gamma 0.45-2.2 and the `p5-95` and tissue windows
-   (medians over the 14 swept views; table above).
+   about 100-520 um), along every gyrus of views a-c. In these three views, each in-tissue boundary stays within 0.3
+   voxel (mean; 95th percentile at most 0.82 voxel) of the reference boundary of the same index across gamma
+   0.45-2.2 and the `p5-95` and tissue windows (per view: a 0.12 / 0.24, b 0.12 / 0.23, c 0.16 / 0.29 voxel at
+   most, boundaries 1 / 2). As above, that stability is expected from monotone transforms. A contour parallel to the
+   surface at a fixed depth is also what any intensity ramp from the surface would produce (edge falloff, partial
+   volume, light attenuation into the tissue), so by itself it is not evidence of a tissue boundary.
 5. **Unsaturated renderings.** Under Neuroglancer's linear auto 1-99%, or the tissue window at gamma 2.15, the
    gyral core (A) shows fine bright lines and streaks. A smoother, slightly dimmer zone follows the surface, and thin
    bright lines run parallel to the surface (views a and b at levels 5-6). The SChmi53 YO view at level 4 shows bands
-   across the cortex with a dark mid-cortical stripe (viewer captures above).
+   across the tissue with a dark stripe midway (viewer captures above).
 
-Questions for an annotator, with these figures:
+### An annotator's call
 
-1. Is the smoother, dimmer outer zone (from the surface to in-tissue boundary 2, about 0.25-0.45 mm, or to the
-   first bright line parallel to the surface) the cortex, and the brighter core with streaks white matter? That would
-   invert the bank rule for YO. Or is it the other way round?
-2. Is B in view c, the dimmer zone along the sulcal wall, the same tissue as the outer zone in views a and b?
-3. Are the thin bright lines parallel to the surface (best seen with linear auto range or gamma 2-3) a boundary to
-   label, such as the gray/white junction or a layer?
+An annotator looked at these figures. In views a and b, **A is deeper in the cortex and B is at the tissue boundary**
+(the pial surface or edge). **Both are cortex.** What follows from that:
+
+- The dimness at B fits edge effects (partial volume at the boundary, point 3) plus the dim outer zone (points 2
+  and 4). It is not a separate tissue class.
+- The bank rule's "white matter" call at B is an edge artifact of the in-tissue intensity classes. For YO at these
+  levels, the in-tissue Otsu classes do not separate gray from white matter, and the white-matter level set of
+  [LEVELSETS.md](LEVELSETS.md#yo-band-what-to-look-at) wraps the edge rim, not the gray/white junction.
+- For level sets, the in-tissue boundary next to the edge (boundary 1, 30-76 um in) should be treated as a boundary
+  artifact, not a structure. The seam check below separates such edge-parallel contours from seam-parallel ones.
+- A hypothesis only: the dim band just inside the boundary (to boundary 2, about 0.25-0.45 mm) could be the
+  cell-sparse layer I, which in human cortex is about 0.2-0.3 mm thick. An intensity ramp from the edge would give
+  the same contour (point 4), so the figures cannot tell the two apart.
+
+Open questions for an annotator:
+
+1. Is the dim band just inside the boundary layer I, or only the edge ramp?
+2. Are the thin bright lines parallel to the surface (best seen with linear auto range or gamma 2-3) a boundary to
+   label, such as a layer boundary?
+3. Where, if anywhere in these boxes, is the gray/white junction, and which display setting shows it best?
+
+## Contours from virtual stitching
+
+The slab is a virtual stitch: strips stacked along y, placed by their OME-Zarr translations, overlaps cross-faded.
+The bank (and `data.StreamedSlab(equalize=True)`) also removes a smooth intensity difference inside each overlap; the
+viewer's stitched-slab mode does not by default (its seam correction box is off). Strip and tile steps show under low
+gamma and local contrast, so they could create level-set boundaries that are not in the tissue. `contrast-seams`
+reads each YO box (views a-c) from both stitches at the box's level, renders it four ways (`p1-99.5` at gamma 1 and
+0.3, `lower`, local z-score at 300 um), runs the same level sets (tissue boundary, two in-tissue boundaries) and draws
+the strip edges (the first and last row of every strip, from the stitch geometry). Per contour (all 16 planes):
+
+- **seam-parallel**: within 2 voxels of a strip edge, with the contour normal within 20 degrees of the y axis;
+  **chance**: the share expected if position and orientation were unrelated (share near a strip edge x share with a
+  y-axis normal);
+- **edge-parallel**: within 2 voxels of the setting's own tissue boundary, normals within 20 degrees;
+- **off reference** (tissue boundary only): farther than 2 voxels from the tissue boundary of `p1-99.5` at gamma 1.
+
+| view | setting | tissue: seam-parallel (chance); off reference | in-tissue 1: seam (chance); edge-parallel | in-tissue 2: seam (chance); edge-parallel |
+|---|---|---|---|---|
+| a `0032-sulci-0-L6` | `p1-99.5`, gamma 1 | 11% (9%); 0% | 11% (10%); 77% | 8% (8%); 42% |
+| | `p1-99.5`, gamma 0.3 | 11% (10%); 0% | 11% (10%); 61% | 8% (8%); 39% |
+| | `lower` | 24% (18%); 47% | 9% (11%); 33% | 9% (11%); 33% |
+| | local z-score, 300 um | 18% (17%); 77% | 11% (11%); 75% | 8% (8%); 40% |
+| b `0032-cortex-0-L6` | `p1-99.5`, gamma 1 | 9% (9%); 0% | 10% (9%); 79% | 8% (7%); 47% |
+| | `p1-99.5`, gamma 0.3 | 9% (9%); 0% | 9% (9%); 65% | 8% (7%); 46% |
+| | `lower` | 19% (18%); 69% | 10% (9%); 31% | 10% (9%); 31% |
+| | local z-score, 300 um | 10% (10%); 81% | 10% (9%); 81% | 8% (7%); 41% |
+| c `0032-cortex-0-L5` | `p1-99.5`, gamma 1 | 4% (4%); 0% | 4% (5%); 71% | 4% (4%); 17% |
+| | `p1-99.5`, gamma 0.3 | 4% (5%); 10% | 5% (5%); 51% | 3% (4%); 13% |
+| | `lower` | 5% (5%); 5% | 4% (5%); 60% | 5% (5%); 50% |
+| | local z-score, 300 um | 3% (4%); 83% | 3% (3%); 62% | 4% (4%); 30% |
+
+Values are for the unequalized stitch; the equalized stitch differs by at most 1-2 points in every cell (both are in
+the figures). What this shows:
+
+- **Strip edges leave no measurable mark on these contours.** Every seam-parallel share is within a few points of
+  chance, on both stitches. For YO the overlap correction changes almost nothing (consistent with the app's note
+  that it is neutral on YO).
+- **The artificial contours are background blocks.** Under local contrast, and under `lower` in views a and b, most
+  of the tissue contour lies off the reference tissue boundary, tracing rectangular blocks of different background
+  level (columns as well as rows). Their edges do not follow the strip edges, so they are not explained by the strip
+  geometry; tile positions inside a strip are not in the OME-Zarr metadata, so they cannot be drawn.
+- **In-tissue boundary 1 is mostly edge-parallel** (51-81% within 2 voxels of the tissue boundary, except under
+  `lower`), which fits the edge-artifact reading above. Boundary 2 is less so (13-50%).
+
+Figures (rows: unequalized stitch, as the viewer draws it, and equalized stitch, as in the bank; orange dashes: strip
+edges; red: tissue boundary; cyan and yellow: in-tissue boundaries 1 and 2; plane 8):
+
+![seams, YO view a](figures/contrast/yo-seams-a-0032-sulci-0-L6.png)
+
+![seams, YO view b](figures/contrast/yo-seams-b-0032-cortex-0-L6.png)
+
+![seams, YO view c](figures/contrast/yo-seams-c-0032-cortex-0-L5.png)
 
 ## Limits
 
-- **No truth.** Every agreement above is between display settings of the same data. The structure names in the
-  table are what the images look like; none of them was checked against histology or an annotator.
+- **No truth, apart from one call.** Every agreement above is between display settings of the same data. The
+  structure names are what the images look like; none was checked against histology. The only annotation is the
+  annotator's call on A and B in YO views a and b.
 - **14 views, two subjects per stain.** The ranges file uses 14 held-out views per stain and level for gamma. The
-  window stability comes from the 14 swept views only (the NN level-3 entry has none and falls back to all views).
+  window stability comes from the 14 swept views only: 0-2 views per stain and level (`stability_views`; NN level 3
+  has none).
+- **Gamma grid.** Gamma is searched from 0.3 to 3, the viewer's reach. Where the best gamma is a grid end
+  (`*_at_grid_edge`), the true optimum may lie outside it.
 - **Strip equalization.** The bank and the zoom figures use the bank's strip equalization. The viewer captures do
   not, so strip-to-strip brightness steps show in the captures (most at low gamma).
 - **The A and B points** are the #156 arrow tips on the level-6 and level-5 boxes. At finer levels, B in views a and
-  b falls just outside the tissue, so "B" is better read as "the outer edge band" than as one point.
+  b falls at or just outside the tissue edge, which matches the annotator's "B is at the tissue boundary".
+- **Seam check.** Three YO views only; strip edges are drawn, tile edges inside a strip are not (not in the
+  metadata).
 - **Software rendering.** The captures come from SwiftShader; GPU rendering may differ in the last gray level. The
   settings are exact.
 
 ## Reproduce
 
 ```bash
-# on ORCD; HWSEG_WORK holds the bank and the venv (scikit-image for CLAHE); node 22 + Playwright Chromium (docs/dev/E2E.md)
+# on ORCD; HWSEG_WORK holds the bank; install with the contrast extra (pip install -e '.[contrast]', scikit-image for
+# CLAHE); node 22 + Playwright Chromium (docs/dev/E2E.md)
 export PYTHONPATH=$PWD/src M=$HWSEG_WORK/<bank manifest.csv.gz> B=$HWSEG_WORK/<bank dir> OUT=$HWSEG_WORK/contrast-run
 python -m hwseg.levelsets contrast-views --manifest $M --bank $B --out $OUT/views.json
 bash scripts/assemble_pages.sh $OUT/site                                    # needs the Neuroglancer build (NG_DIST)
@@ -342,6 +476,7 @@ python -m hwseg.levelsets contrast-ranges --manifest $M --bank $B --stability $O
   --out docs/models/contrast_ranges.json
 python -m hwseg.levelsets contrast-figures --manifest $M --bank $B --stability-dir $OUT/stability --sweep $OUT/sweep \
   --out $OUT/figures                                                        # the YO zoom figures stream DANDI
+python -m hwseg.levelsets contrast-seams --manifest $M --out $OUT/seams      # streams DANDI
 pytest tests/test_levelsets_contrast.py
 ```
 

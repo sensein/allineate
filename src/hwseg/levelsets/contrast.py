@@ -22,6 +22,8 @@ consistency, not accuracy (no truth exists on 000108).
 Deterministic: no random numbers anywhere."""
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 from scipy import ndimage as ndi
 
@@ -41,6 +43,10 @@ WINDOWS = {                      # percentile windows (of the view's nonzero log
 REFERENCE = dict(window="p1-99.5", gamma=1.0)
 
 
+class NoDataError(ValueError):
+    """A view (or mask) with no voxels that carry data: no window, threshold or level set can be computed."""
+
+
 def display(l, lo, hi, gamma=1.0, contrast=1.0, brightness=0.0):
     """Gray level in [0, 1] of log counts ``l`` under the viewer's shader (``NG_SHADER``), exactly."""
     x = np.asarray(l, np.float64)
@@ -57,11 +63,13 @@ def valid_mask(l):
 
 def robust_window(l, low=1.0, high=99.5, mask=None):
     """(lo, hi) = the ``low`` and ``high`` percentiles of ``l`` over ``mask`` (default ``valid_mask``); hi > lo
-    always (a flat view gets a window of width 0.01 around its value)."""
+    always (a flat view gets a window of width 0.01 around its value). Raises ``NoDataError`` when no voxel of the
+    mask carries data (an empty or all-NaN view), rather than returning a default window that would look like a
+    measurement."""
     x = np.asarray(l, np.float64)
     m = valid_mask(x) if mask is None else (np.asarray(mask, bool) & np.isfinite(x))
     if not m.any():
-        return float(SHADER_DEFAULT["lo"]), float(SHADER_DEFAULT["hi"])
+        raise NoDataError("no voxels with data (empty, all-zero or all-NaN view)")
     lo, hi = np.percentile(x[m], [low, high])
     if hi - lo < 0.01:
         hi = lo + 0.01
@@ -104,17 +112,28 @@ def unit_from_z(z, width=2.5):
     return np.clip(0.5 + np.asarray(z, np.float64) / (2.0 * width), 0.0, 1.0)
 
 
-def clahe(u, spacing, tile_um=2000.0, clip_limit=0.01, nbins=256):
+def clahe(u, spacing, tile_um=2000.0, clip_limit=0.01, nbins=256, mask=None):
     """Contrast-limited adaptive histogram equalization of ``u`` in [0, 1], per z plane (2D tiles of ``tile_um``
-    micrometers on the y, x grid; scikit-image ``equalize_adapthist``). Needs scikit-image."""
+    micrometers on the y, x grid; scikit-image ``equalize_adapthist``). Voxels outside ``mask`` (no data) and NaN
+    voxels are set to the plane's median over the mask before equalizing, so missing chunks do not enter the tile
+    histograms, and are 0 in the output. Needs scikit-image (the ``contrast`` extra)."""
     from skimage import exposure
-    x = np.clip(np.asarray(u, np.float64), 0.0, 1.0)
+    raw = np.asarray(u, np.float64)
+    x = np.clip(np.nan_to_num(raw, nan=0.0), 0.0, 1.0)
+    m = np.isfinite(raw) if mask is None else (np.asarray(mask, bool) & np.isfinite(raw))
     sp = np.asarray(spacing, np.float64)
-    planes = x[None] if x.ndim == 2 else x
+    planes, mp = (x[None], m[None]) if x.ndim == 2 else (x, m)
     ky, kx = (max(4, int(round(tile_um / sp[-2]))), max(4, int(round(tile_um / sp[-1]))))
     ky, kx = min(ky, planes.shape[-2]), min(kx, planes.shape[-1])
-    out = np.stack([exposure.equalize_adapthist(p, kernel_size=(ky, kx), clip_limit=clip_limit, nbins=nbins)
-                    for p in planes])
+    out = []
+    for p, pm in zip(planes, mp):
+        if not pm.any():
+            out.append(np.zeros_like(p))
+            continue
+        q = np.where(pm, p, float(np.median(p[pm])))
+        e = exposure.equalize_adapthist(q, kernel_size=(ky, kx), clip_limit=clip_limit, nbins=nbins)
+        out.append(np.where(pm, e, 0.0))
+    out = np.stack(out)
     return out[0] if x.ndim == 2 else out
 
 
@@ -157,10 +176,14 @@ def structure_levelsets(x, spacing, k=3, mask=None, thresholds=None, evolve=None
     """Level sets of the ``k - 1`` class boundaries of ``x`` (``x > t_j``, j ascending). Each boundary starts from
     the soft membership ``sigmoid((x - t_j) / width)`` (width: a quarter of the robust half-range of ``x``) and is
     refined by ``core.evolve`` (``evolve``: its keyword arguments, or None for the bank defaults). Outside ``mask``
-    the membership is 0 (outside every class above the lowest). Returns (thresholds, [phi_j])."""
+    the membership is 0 (outside every class above the lowest). NaN voxels are left out of the mask. Raises
+    ``NoDataError`` when the mask holds no finite voxel. Returns (thresholds, [phi_j])."""
     from .bench import EVOLVE, _pad_thin
     f = np.asarray(x, np.float64)
-    m = np.ones(f.shape, bool) if mask is None else np.asarray(mask, bool)
+    m = np.isfinite(f) if mask is None else (np.asarray(mask, bool) & np.isfinite(f))
+    if not m.any():
+        raise NoDataError("structure_levelsets: no finite voxel in the mask")
+    f = np.where(m, f, 0.0)
     t = multi_otsu(f, k, m) if thresholds is None else np.asarray(thresholds, np.float64)
     if width is None:
         q16, q84 = np.percentile(f[m], [16, 84]) if m.any() else (0.0, 1.0)
@@ -182,9 +205,17 @@ def boundary_distance(phi_a, phi_b, spacing):
     that straddle a's zero set (a sign change to an axis neighbour), ``|phi_b - phi_a|`` is the distance from a's
     boundary to b's along the normal (exact for parallel surfaces, 0 for identical level sets); the same from b's
     side, and the two means are averaged. NaN if either boundary is absent."""
+    return boundary_distance_stats(phi_a, phi_b, spacing)["mean"]
+
+
+def boundary_distance_stats(phi_a, phi_b, spacing):
+    """{"mean", "p95"} of the symmetric boundary distance (um) of ``boundary_distance``: the mean of the two one-sided
+    means, and the 95th percentile over the edge voxels of both sides (the far tail a mean hides). NaN if either
+    boundary is absent."""
+    nan = dict(mean=float("nan"), p95=float("nan"))
     a, b = np.asarray(phi_a, np.float64), np.asarray(phi_b, np.float64)
     if not np.isfinite(a).all() or not np.isfinite(b).all():
-        return float("nan")
+        return nan
 
     def edge(f):
         m = f < 0
@@ -201,8 +232,9 @@ def boundary_distance(phi_a, phi_b, spacing):
         return e
     ea, eb = edge(a), edge(b)
     if not ea.any() or not eb.any():
-        return float("nan")
-    return float(0.5 * (np.abs(b - a)[ea].mean() + np.abs(a - b)[eb].mean()))
+        return nan
+    da, db = np.abs(b - a)[ea], np.abs(a - b)[eb]
+    return dict(mean=float(0.5 * (da.mean() + db.mean())), p95=float(np.percentile(np.concatenate([da, db]), 95)))
 
 
 def dice(a, b):
@@ -214,9 +246,10 @@ def dice(a, b):
 def channels(l, spacing, mask=None, gammas=(0.45, 1.0, 2.2), lc_sigma_um=(300.0, 1000.0), clahe_tile_um=2000.0):
     """{name: (field in [0, 1], settings)}: the contrast-aware inputs of one view. Names: ``<window>/g<gamma>`` for
     the percentile windows (``p1-99.5`` at each gamma, ``p5-95``, ``upper`` and ``lower`` at gamma 1), ``lc<sigma>``
-    for local contrast, ``clahe`` (when scikit-image is installed) on the reference window."""
+    for local contrast, ``clahe`` (when scikit-image is installed; a warning says when it is skipped) on the
+    reference window. Raises ``NoDataError`` for a view without data."""
     x = np.asarray(l, np.float64)
-    m = valid_mask(x) if mask is None else np.asarray(mask, bool)
+    m = valid_mask(x) if mask is None else (np.asarray(mask, bool) & np.isfinite(x))
     win = windows(x, mask=m)
     out = {}
     for g in gammas:
@@ -229,10 +262,11 @@ def channels(l, spacing, mask=None, gammas=(0.45, 1.0, 2.2), lc_sigma_um=(300.0,
         out[f"lc{s:g}"] = (unit_from_z(local_contrast(x, spacing, s, m)), dict(local_contrast_sigma_um=s))
     try:
         lo, hi = win["p1-99.5"]
-        out["clahe"] = (clahe(display(x, lo, hi, 1.0), spacing, clahe_tile_um),
+        out["clahe"] = (clahe(display(x, lo, hi, 1.0), spacing, clahe_tile_um, mask=m),
                         dict(window="p1-99.5", lo=lo, hi=hi, gamma=1.0, clahe_tile_um=clahe_tile_um, clip_limit=0.01))
     except ImportError:
-        pass
+        warnings.warn("scikit-image is not installed: the CLAHE channel is skipped (install the 'contrast' extra)",
+                      RuntimeWarning, stacklevel=2)
     return out
 
 
@@ -240,7 +274,7 @@ def tissue_mask(l, spacing):
     """The bank's tissue rule (``snapshot.tissue_masks``: Otsu of the smoothed log counts over voxels with data,
     opened, small parts dropped)."""
     from .. import snapshot as S
-    m = S.tissue_masks(np.asarray(l, np.float32), spacing)
+    m = S.tissue_masks(np.nan_to_num(np.asarray(l, np.float32), nan=0.0), spacing)
     return m["cortex"] | m["white_matter"] | m["edge"]
 
 
@@ -263,11 +297,14 @@ def stability(l, spacing, k=3, tissue=None, evolve=None, reference="p1-99.5/g1",
     """Level sets on every channel of ``channels`` and their agreement with the reference channel. Per channel:
     the tissue boundary (two-class Otsu over the voxels with data) and the ``k - 1`` class boundaries inside the
     tissue (multi-level Otsu over ``tissue``, default the bank rule ``tissue_mask``), each refined by the level-set
-    flow; per boundary the threshold, the share of the mask inside it, the mean symmetric distance (um) and Dice
-    against the same boundary of the reference, and for each reference boundary the nearest boundary of this
-    channel (index and distance). Returns (record, {channel: [phi_tissue, phi_1, ...]})."""
+    flow; per boundary the threshold, the share of the mask inside it, the mean and 95th-percentile symmetric
+    distance (um) and Dice against the same boundary (same index) of the reference, and for each reference boundary
+    the nearest boundary of this channel (index and distance). Returns (record, {channel: [phi_tissue, phi_1, ...]}).
+    Raises ``NoDataError`` for a view without data."""
     x = np.asarray(l, np.float64)
     m = valid_mask(x)
+    if not m.any():
+        raise NoDataError("stability: no voxels with data")
     t = tissue_mask(x, spacing) if tissue is None else np.asarray(tissue, bool)
     ch = channels(x, spacing, m, **kw)
     phis = {}
@@ -288,7 +325,9 @@ def stability(l, spacing, k=3, tissue=None, evolve=None, reference="p1-99.5/g1",
         if ref is None:
             continue
         if len(ph) == len(ref):
-            r["boundary_distance_um"] = [boundary_distance(a, b, spacing) for a, b in zip(ph, ref)]
+            bd = [boundary_distance_stats(a, b, spacing) for a, b in zip(ph, ref)]
+            r["boundary_distance_um"] = [d["mean"] for d in bd]
+            r["boundary_distance_p95_um"] = [d["p95"] for d in bd]
             r["dice"] = [dice((a < 0) & mm, (b < 0) & mm) for a, b, mm in zip(ph, ref, [m] + [t] * (len(ph) - 1))]
         near = []
         for b in ref:
@@ -355,16 +394,26 @@ def viewer_view(row, v, assets=()):
 
 # ------------------------------------------------------------------------------------- ranges for training augmentation
 
-RANGE_GAMMAS = tuple(float(g) for g in np.round(np.geomspace(0.25, 8.0, 16), 3))
+RANGE_GAMMA_LIMITS = (0.3, 3.0)      # the gammas the sweep rendered; inside the viewer slider (GAMMA_LIMITS)
+RANGE_GAMMAS = tuple(float(g) for g in np.round(np.geomspace(*RANGE_GAMMA_LIMITS, 11), 3))
+PRIOR_NOTE = ("prior: chosen by hand from the swept captures (brightness -0.2..0.2, contrast 0.5 / 2; CLAHE and "
+              "local contrast at one tile / two kernel sizes); not measured per stain or level")
+
+
+def at_grid_edge(g, gammas=RANGE_GAMMAS):
+    """True when ``g`` is the smallest or largest gamma of the grid: the optimum may lie outside the grid."""
+    return bool(g is not None and (np.isclose(g, min(gammas)) or np.isclose(g, max(gammas))))
 
 
 def gamma_range(l, tissue, window="p1-99.5", gammas=RANGE_GAMMAS):
     """The gammas (of ``gammas``) under which the tissue's gray levels are spread at least as much as at gamma 1
     (interquartile range of the rendering over ``tissue``, window ``window``), and that spread per gamma. Gamma
     above 1 spreads a tissue that sits in the bright end of the window, below 1 one in the dim end; the set is
-    the direction (and how far) that shows more of the tissue than the plain window. Returns (lo, hi, {g: iqr})."""
+    the direction (and how far) that shows more of the tissue than the plain window. Returns (lo, hi, {g: iqr});
+    (None, None, {}) when the tissue mask has fewer than 16 voxels. Raises ``NoDataError`` for a view without
+    data."""
     lo, hi = robust_window(l, *WINDOWS[window])
-    t = np.asarray(tissue, bool)
+    t = np.asarray(tissue, bool) & np.isfinite(np.asarray(l, np.float64))
     if t.sum() < 16:
         return None, None, {}
     x = np.asarray(l, np.float64)[t]
@@ -382,63 +431,106 @@ def best_gamma(iqr):
     return float(max(iqr, key=lambda g: (iqr[g], -abs(np.log(g))))) if iqr else None
 
 
-def exposure_ranges(rows, bank_dir, stability=None):
-    """Display-setting ranges per stain and level for training augmentation (issue #180 / the training issue):
-    per view, the gamma interval of ``gamma_range`` (on the reference window and on 'upper'); per stain x level the
-    median of the per-view interval ends, the views counted; with a ``contrast`` stability record, the windows whose
-    in-tissue boundaries stayed within one voxel of the reference's (nearest-boundary distance) in every view of
-    that stain x level. Local-contrast and CLAHE scales are given in voxels of the level, so they hold at any
-    zoom."""
+def stable_windows(stability):
+    """{(stain, level): {"tested": [channel], "stable": [channel], "views": n}} from a ``contrast`` stability record:
+    a window channel (``<window>/g<gamma>``) is stable for a stain x level when, in every view of it, each in-tissue
+    boundary stayed within one voxel (the largest in-plane voxel size of the view) of the reference boundary of the
+    same index (mean symmetric distance). Key ``("all", None)``: the same over all views."""
     from collections import defaultdict
-    per = defaultdict(list)
-    for r in rows:
-        v = bank_view(bank_dir, r)
-        sp = view_spacing(r)
-        t = tissue_mask(v, sp)
-        g0, g1, iq = gamma_range(v, t)
-        u0, u1, iu = gamma_range(v, t, "upper")
-        if g0 is None:
-            continue
-        lo, hi = robust_window(v, *WINDOWS["p1-99.5"])
-        per[(r["stain"], int(r["level"]))].append(dict(view_id=r["view_id"], gamma=(g0, g1), gamma_upper=(u0, u1),
-                                                         best=(best_gamma(iq), best_gamma(iu)),
-                                                         window_log=(lo, hi), tissue_fraction=float(t.mean())))
-    stable = defaultdict(lambda: defaultdict(list))
+    ok = defaultdict(lambda: defaultdict(list))
     for rec in ((stability or {}).get("views") or {}).values():
         vox = float(max(rec["spacing_um"][1:]))
         for name, c in rec["channels"].items():
-            near = c.get("nearest_to_reference") or []
-            if len(near) > 1:
-                stable[(rec["stain"], rec["level"])][name].append(all(n["distance_um"] <= vox for n in near[1:]))
-    allst = defaultdict(list)
-    for d in stable.values():
-        for n, v in d.items():
-            allst[n] += v
+            if "/" not in name:
+                continue
+            d = c.get("boundary_distance_um")
+            good = bool(d) and len(d) > 1 and all(np.isfinite(x) and x <= vox for x in d[1:])
+            for key in ((rec["stain"], int(rec["level"])), ("all", None)):
+                ok[key][name].append(good)
+    return {key: dict(tested=sorted(d), stable=sorted(n for n, v in d.items() if all(v)),
+                      views=max(len(v) for v in d.values())) for key, d in ok.items()}
 
-    def pct_range(st):
-        names = {n.split("/")[0] for n, v in st.items() if "/" in n and v and all(v)}
-        pairs = [WINDOWS[n] for n in names if n in WINDOWS]
-        if not pairs:
-            return None
-        return dict(windows=sorted(names), low=[min(p[0] for p in pairs), max(p[0] for p in pairs)],
-                    high=[min(p[1] for p in pairs), max(p[1] for p in pairs)])
+
+def exposure_ranges(rows, bank_dir, stability=None):
+    """Display-setting ranges per stain and level for training augmentation (issue #180 / the training issue):
+    per view, the gamma interval of ``gamma_range`` on the grid ``RANGE_GAMMAS`` (0.3-3, the swept and viewer-reachable
+    gammas; on the reference window and on 'upper'), flagged when the best gamma is a grid edge; per stain x level the
+    median of the per-view values, the views counted, and the level's voxel size; with a ``contrast`` stability
+    record, the tested window channels and those stable in every swept view of that stain x level
+    (``stable_windows``). Brightness, contrast, local-contrast and CLAHE entries are priors (``PRIOR_NOTE``), not
+    measurements; their scales are in voxels of the level, with the micrometer equivalent at that level. Views
+    without data are skipped and listed."""
+    from collections import defaultdict
+    per = defaultdict(list)
+    vox = defaultdict(list)
+    nodata = defaultdict(list)
+    for r in rows:
+        key = (r["stain"], int(r["level"]))
+        v = bank_view(bank_dir, r)
+        sp = view_spacing(r)
+        try:
+            t = tissue_mask(v, sp)
+            g0, g1, iq = gamma_range(v, t)
+            u0, u1, iu = gamma_range(v, t, "upper")
+            lo, hi = robust_window(v, *WINDOWS["p1-99.5"])
+        except NoDataError:
+            nodata[key].append(r["view_id"])
+            continue
+        if g0 is None:
+            nodata[key].append(r["view_id"])
+            continue
+        vox[key].append(float(max(sp[1:])))
+        b0, b1 = best_gamma(iq), best_gamma(iu)
+        per[key].append(dict(view_id=r["view_id"], gamma=(g0, g1), gamma_upper=(u0, u1), best=(b0, b1),
+                             edge=(at_grid_edge(b0), at_grid_edge(b1)), window_log=(lo, hi),
+                             tissue_fraction=float(t.mean())))
+    st = stable_windows(stability) if stability else {}
     out = {}
     for (stain, lev), xs in sorted(per.items()):
         def med(k, i, xs=xs):
             return float(np.median([x[k][i] for x in xs]))
-        key = f"{stain}/L{lev}"
-        st = stable.get((stain, lev))
-        out[key] = dict(
-            stain=stain, level=lev, views=len(xs),
-            window_percentiles=dict(reference=list(WINDOWS["p1-99.5"]),
-                                    stable=pct_range(st) if st else None,
-                                    stable_all_views=pct_range(allst),
-                                    stability_views=(max(len(v) for v in st.values()) if st else 0)),
-            gamma=dict(range=[med("gamma", 0), med("gamma", 1)], best=med("best", 0),
-                       range_upper_window=[med("gamma_upper", 0), med("gamma_upper", 1)], best_upper_window=med("best", 1),
-                       per_view=[[x["view_id"], *x["gamma"]] for x in xs]),
+
+        def share(i, xs=xs):
+            return float(np.mean([x["edge"][i] for x in xs]))
+        vu = float(np.median(vox[(stain, lev)]))
+        sw = st.get((stain, lev))
+        out[f"{stain}/L{lev}"] = dict(
+            stain=stain, level=lev, views=len(xs), views_without_data=nodata.get((stain, lev), []),
+            voxel_um=round(vu, 1),
+            window_percentiles=dict(reference=list(WINDOWS["p1-99.5"]), windows=WINDOWS,
+                                    tested=sw["tested"] if sw else [], stable=sw["stable"] if sw else None,
+                                    stable_all_views=st.get(("all", None), {}).get("stable"),
+                                    stability_views=sw["views"] if sw else 0),
+            gamma=dict(grid=[min(RANGE_GAMMAS), max(RANGE_GAMMAS)],
+                       range=[med("gamma", 0), med("gamma", 1)], best=med("best", 0),
+                       best_at_grid_edge=at_grid_edge(med("best", 0)), best_at_grid_edge_share=share(0),
+                       range_upper_window=[med("gamma_upper", 0), med("gamma_upper", 1)],
+                       best_upper_window=med("best", 1), best_upper_window_at_grid_edge=at_grid_edge(med("best", 1)),
+                       best_upper_window_at_grid_edge_share=share(1),
+                       per_view=[dict(view_id=x["view_id"], range=list(x["gamma"]), best=x["best"][0],
+                                      best_at_grid_edge=x["edge"][0], best_upper_window=x["best"][1],
+                                      best_upper_window_at_grid_edge=x["edge"][1]) for x in xs]),
             window_log_counts_median=[med("window_log", 0), med("window_log", 1)],
-            brightness=[-0.1, 0.1], contrast=[0.7, 1.5],
-            local_contrast=dict(sigma_voxels=[2.0, 8.0]),
-            clahe=dict(tile_voxels=[8, 32], clip_limit=[0.005, 0.02]))
+            brightness=dict(range=[-0.1, 0.1], prior=True, note=PRIOR_NOTE),
+            contrast=dict(range=[0.7, 1.5], prior=True, note=PRIOR_NOTE),
+            local_contrast=dict(sigma_voxels=[2.0, 8.0], sigma_um=[round(2.0 * vu), round(8.0 * vu)], prior=True,
+                                note=PRIOR_NOTE),
+            clahe=dict(tile_voxels=[8, 32], tile_um=[round(8 * vu), round(32 * vu)], clip_limit=[0.005, 0.02],
+                       prior=True, note=PRIOR_NOTE))
     return out
+
+
+def ranges_table(ranges):
+    """Markdown table of the measured gamma entries of ``exposure_ranges`` (one row per stain x level), so the
+    document's numbers come from the JSON file."""
+    def f(g, edge):
+        return f"{g:g}" + (" (grid edge)" if edge else "")
+    lines = ["| stain / level | voxel (um) | views | gamma range, `p1-99.5` | best gamma, `p1-99.5` | views at grid edge |"
+             " best gamma, `upper` | views at grid edge |", "|---|---|---|---|---|---|---|---|"]
+    for key, e in ranges.items():
+        g = e["gamma"]
+        lines.append(f"| {key} | {e['voxel_um']:g} | {e['views']} | {g['range'][0]:g}-{g['range'][1]:g} | "
+                     f"{f(g['best'], g['best_at_grid_edge'])} | {g['best_at_grid_edge_share']:.0%} | "
+                     f"{f(g['best_upper_window'], g['best_upper_window_at_grid_edge'])} | "
+                     f"{g['best_upper_window_at_grid_edge_share']:.0%} |")
+    return "\n".join(lines)
