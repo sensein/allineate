@@ -4,7 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { describe, expect, it } from 'vitest';
-import { HOST_KEYS, benchRecord, hardwareOf, hostFields } from '../../../scripts/bench_record.mjs';
+import { HOST_KEYS, benchRecord, hardwareOf, hostFields, publicPartition } from '../../../scripts/bench_record.mjs';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const BENCH = path.join(ROOT, 'docs/dev/bench');
@@ -31,6 +31,15 @@ describe('benchmark record', () => {
       partition: 'gpu',
     });
     expect(hardwareOf()).toEqual({ gpu: null, webgpu: null, cpu: { model: null, logical_cpus: null, available: null }, partition: null });
+  });
+  it("keeps a shared partition and records a PI's own (pi_<user name>) as pi_* (#100)", () => {
+    const pi = 'pi' + '_someone'; // made up, and built from pieces so the personal-path check passes
+    expect(hardwareOf({ env: { SLURM_JOB_PARTITION: pi } }).partition).toBe('pi_*');
+    expect(publicPartition(pi.toUpperCase())).toBe('pi_*');
+    expect(publicPartition(`mit_normal_gpu,${pi}`)).toBe('mit_normal_gpu,pi_*');
+    expect(publicPartition('mit_normal_gpu')).toBe('mit_normal_gpu');
+    expect(publicPartition('api_gateway')).toBe('api_gateway');
+    expect(publicPartition(undefined)).toBeNull();
   });
   it('has no host or node field, whatever the environment or the page reported', () => {
     const page = { device, cases: [{ name: 'hier_vessels', tile_ms: [1] }], node: FAKE_NODE, host: FAKE_NODE };

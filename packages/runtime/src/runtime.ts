@@ -23,6 +23,11 @@ export interface RuntimeOptions {
   limits?: Partial<RunLimits>;
   /** tile cache budget (bytes; default 512 MiB) */
   cacheBytes?: number;
+  /**
+   * one budget for the tile cache and the results of the runs in progress together (bytes; default 1 GiB, issue #112): a run
+   * evicts cached tiles to make room for its result, and is refused only when the other runs leave too little
+   */
+  memoryBytes?: number;
   /** how long a worker may stay busy with a cancelled tile before it is replaced (ms; per backend: client.ts GraceMs) */
   graceMs?: GraceMs;
   /**
@@ -61,6 +66,11 @@ export function withOnnx(workerUrl: string | URL, o: OnnxOptions | undefined): s
   return u.href;
 }
 
+/** The tile cache's own budget (bytes). */
+export const DEFAULT_CACHE_BYTES = 512 * 2 ** 20;
+/** The cache and the results of the runs in progress together (bytes): with a 768 MiB result running, the cache keeps 256 MiB. */
+export const DEFAULT_MEMORY_BYTES = 2 ** 30;
+
 export class SegRuntime {
   readonly scheduler: JobScheduler;
   readonly cache: ByteLru<TileOutput>;
@@ -72,7 +82,7 @@ export class SegRuntime {
 
   constructor(readonly o: RuntimeOptions) {
     this.scheduler = new JobScheduler({ lanes: { view: 'latest', link: 'queue' }, ...(o.onEvent ? { onEvent: o.onEvent } : {}) });
-    this.cache = new ByteLru<TileOutput>(o.cacheBytes ?? 512 * 2 ** 20);
+    this.cache = new ByteLru<TileOutput>(o.cacheBytes ?? DEFAULT_CACHE_BYTES, Infinity, o.memoryBytes ?? DEFAULT_MEMORY_BYTES);
     this.limits = { ...DEFAULT_LIMITS, ...o.limits };
   }
 
