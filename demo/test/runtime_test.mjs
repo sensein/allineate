@@ -377,7 +377,7 @@ if (PARTS.includes('linkqueue') || !process.env.PARTS) {                     // 
   else {
     const c = LINK_CORE, cy = Math.floor((a.P.box[0] + a.P.box[1]) / 2 / c) * c, cx = Math.floor((a.P.box[2] + a.P.box[3]) / 2 / c) * c;
     const Ps = [-1, 1, 3].map((k) => ({ ...a.P, box: [cy - c, cy + c, cx + (k - 1) * c, cx + (k + 1) * c], tile: { ...a.P.tile, core: c } }));
-    const seg = state.layers.find((l) => l.type === 'segmentation' && /^hwseg /.test(l.name));
+    const seg = state.layers.find((l) => l.type === 'segmentation' && /^(allineate|hwseg) /.test(l.name));
     const c2 = await browser.newContext({ viewport: REPLAY_VIEW }), page = await c2.newPage(), errs = [];
     page.on('pageerror', (e) => errs.push(`pageerror: ${e.message}`));
     page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errs.push(`console: ${m.text().slice(0, 200)}`); });
