@@ -25,6 +25,7 @@
 !eslint.config.js
 !vitest.config.ts
 !tsconfig.json
+!tsconfig.demo.json
 !package.json
 !.prettierrc.json
 # generated reference data (minified JSON)
