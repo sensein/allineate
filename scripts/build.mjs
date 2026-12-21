@@ -20,6 +20,7 @@ const MODULES = {
   'packages/runtime/src/worker.ts': 'demo/runtime-worker.js',
   'packages/annotate/src/trace.ts': 'demo/trace.js',
   'packages/annotate/src/labels.ts': 'demo/labels.js',
+  'packages/annotate/src/project.ts': 'demo/project.js',
   'packages/core/src/ng-state.ts': 'demo/ng-state.js',
   'packages/core/src/index.ts': 'demo/core.js',
   'packages/core/src/sw.ts': 'demo/sw.js',

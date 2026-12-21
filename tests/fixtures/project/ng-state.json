@@ -1,0 +1,207 @@
+{
+ "dimensions": {
+  "x": [
+   2.5e-06,
+   "m"
+  ],
+  "y": [
+   2.5e-06,
+   "m"
+  ],
+  "z": [
+   4e-06,
+   "m"
+  ]
+ },
+ "position": [
+  1500.5,
+  900.25,
+  12.5
+ ],
+ "crossSectionScale": 3.2,
+ "projectionScale": 4096,
+ "layout": "xy",
+ "layers": [
+  {
+   "type": "image",
+   "name": "YO slab (2 strips, stitched)",
+   "source": "precomputed://https://sensein.group/allineate/virtual/slab/209597b8-a433-4411-8697-ec99138fc7f6+52cc05ca-d4af-4ca5-a25a-1ae7abdae442",
+   "shaderControls": {
+    "lo": 4.2,
+    "hi": 9.1,
+    "gamma": 0.8
+   }
+  },
+  {
+   "type": "segmentation",
+   "name": "hwseg regions (hierarchical): depth bands / white matter",
+   "source": "precomputed://https://sensein.group/allineate/virtual/seg/eyJraW5kIjoiaHJlZ2lvbnMiLCJsZXZlbCI6NCwiemwiOjMsImJveCI6WzEwLDYwLDIwLDkwXSwic3JjIjp7ImlkcyI6WyIyMDk1OTdiOC1hNDMzLTQ0MTEtODY5Ny1lYzk5MTM4ZmM3ZjYiLCI1MmNjMDVjYS1kNGFmLTRjYTUtYTI1YS0xYWU3YWJkYWU0NDIiXSwidmlydHVhbCI6dHJ1ZSwic2VhbXMiOmZhbHNlfX0.m1",
+   "selectedAlpha": 0.55,
+   "segmentColors": {
+    "1": "#fde725"
+   }
+  },
+  {
+   "type": "segmentation",
+   "name": "py: probe",
+   "source": {
+    "url": "precomputed://https://sensein.group/allineate/virtual/seg/eyJraW5kIjoicHkiLCJuYW1lIjoicHJvYmUiLCJjb2RlIjoiaW1wb3J0IG51bXB5IGFzIG5wXG52ID0gYXdhaXQgbmcucmVhZChkZXB0aD0zKVxuYXdhaXQgbmcuc2VnbWVudGF0aW9uKCh2LmRhdGEgPiA1KS5hc3R5cGUobnAudWludDMyKSwgdmlldz12LCBuYW1lPVwicHJvYmVcIilcbiIsInZpZXciOnsibGV2ZWwiOjMsImJveCI6WzUsMjUsNywzMV0sInpBIjoxLCJ6QiI6NCwiemwiOjIsInNyYyI6eyJpZHMiOlsiMjA5NTk3YjgtYTQzMy00NDExLTg2OTctZWM5OTEzOGZjN2Y2IiwiNTJjYzA1Y2EtZDRhZi00Y2E1LWEyNWEtMWFlN2FiZGFlNDQyIl0sInZpcnR1YWwiOnRydWUsInNlYW1zIjpmYWxzZX0sInVtUGVyUHgiOjEyLjV9fQ.m2",
+    "transform": {
+     "outputDimensions": {
+      "x": [
+       1e-05,
+       "m"
+      ],
+      "y": [
+       1e-05,
+       "m"
+      ],
+      "z": [
+       1.6e-05,
+       "m"
+      ]
+     },
+     "matrix": [
+      [
+       1,
+       0,
+       0,
+       0.5
+      ],
+      [
+       0,
+       1,
+       0,
+       0.5
+      ],
+      [
+       0,
+       0,
+       1,
+       0
+      ]
+     ]
+    }
+   },
+   "selectedAlpha": 0.55
+  },
+  {
+   "type": "segmentation",
+   "name": "trace: regions",
+   "source": "precomputed://https://sensein.group/allineate/virtual/seg/eyJraW5kIjoidHJhY2UiLCJ0YXNrIjoicmVnaW9ucyIsImRvYyI6ImFiYzEyMzQ1IiwibGV2ZWwiOjIsInNyYyI6eyJpZHMiOlsiMjA5NTk3YjgtYTQzMy00NDExLTg2OTctZWM5OTEzOGZjN2Y2IiwiNTJjYzA1Y2EtZDRhZi00Y2E1LWEyNWEtMWFlN2FiZGFlNDQyIl0sInZpcnR1YWwiOnRydWUsInNlYW1zIjpmYWxzZX19.x9",
+   "selectedAlpha": 0.55
+  },
+  {
+   "type": "annotation",
+   "name": "trace outlines",
+   "source": {
+    "url": "local://annotations",
+    "transform": {
+     "outputDimensions": {
+      "x": [
+       2.5e-06,
+       "m"
+      ],
+      "y": [
+       2.5e-06,
+       "m"
+      ],
+      "z": [
+       4e-06,
+       "m"
+      ]
+     }
+    }
+   },
+   "annotations": [
+    {
+     "type": "polyline",
+     "id": "trace-1",
+     "points": [
+      [
+       0,
+       0,
+       12
+      ],
+      [
+       10,
+       0,
+       12
+      ],
+      [
+       10,
+       10,
+       12
+      ]
+     ],
+     "description": "{\"trace\":1}"
+    },
+    {
+     "type": "polyline",
+     "id": "userpoly1",
+     "points": [
+      [
+       50,
+       50,
+       12
+      ],
+      [
+       60,
+       50,
+       12
+      ],
+      [
+       60,
+       60,
+       12
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "type": "annotation",
+   "name": "hwseg detections",
+   "visible": false,
+   "source": {
+    "url": "local://annotations",
+    "transform": {
+     "outputDimensions": {
+      "x": [
+       2.5e-06,
+       "m"
+      ],
+      "y": [
+       2.5e-06,
+       "m"
+      ],
+      "z": [
+       4e-06,
+       "m"
+      ]
+     }
+    }
+   },
+   "annotations": [
+    {
+     "type": "ellipsoid",
+     "id": "d0",
+     "center": [
+      100,
+      100,
+      12
+     ],
+     "radii": [
+      3,
+      3,
+      2
+     ]
+    }
+   ]
+  }
+ ],
+ "selectedLayer": {
+  "visible": true,
+  "layer": "YO slab (2 strips, stitched)"
+ }
+}

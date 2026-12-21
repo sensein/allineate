@@ -16,7 +16,11 @@ body.hw-modes aside { display:none; }
 #hw-status #bn-bar { position:absolute; left:0; right:0; bottom:-6px; }
 #hw-status #bn-detail { position:absolute; top:calc(100% + 8px); left:0; right:0; z-index:40; background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:6px 10px; }
 .hw-notice { color:#d9822b; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:30vw; }
-#hw-project { color:var(--muted); }
+#hw-project:disabled { color:var(--muted); }
+#hw-project[aria-expanded="true"] { border-color:var(--accent); color:var(--accent); }
+/* the project file's controls (#22), under the top bar's Project button */
+#hw-projpop { position:fixed; top:48px; right:12px; z-index:50; width:min(380px, 94vw); max-height:calc(100vh - 60px); overflow:auto; background:var(--panel); border:1px solid var(--line); border-radius:8px; box-shadow:0 6px 24px rgba(0,0,0,.25); padding:10px 12px; }
+#hw-projpop h3 { margin:0 0 4px; font-size:12px; text-transform:uppercase; letter-spacing:.6px; color:var(--muted); }
 
 body.hw-modes #app { grid-template-rows:minmax(0,1fr); }
 body.hw-modes main { grid-area:main; }
