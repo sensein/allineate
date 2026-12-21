@@ -361,7 +361,8 @@ async function detect(ctx) {
   const f = 2 ** P.level, cov = coverage(R.blocks.map((b) => [b.y0, b.y1, b.x0, b.x1]), boxAt(zarr.levels, P.level, gx0, gy0, off), 64);
   const boxG = [[x0 * f + off[2], x1 * f + off[2]], [y0 * f + off[1], y1 * f + off[1]]];
   const info = { model: label, backend: entry.backend, where: device && device.where, level: P.level, tiles: R.nUsed, nTiles: R.nTiles, cached: R.cached,
-    complete: R.complete, reason: R.reason || null, seconds: R.seconds, tileMs: R.tileMs, tile: P.tile || null, fovG: [gx0, gy0], boxG, covers: R.complete && cov.complete,
+    complete: R.complete, reason: R.reason || null, seconds: R.seconds, tileMs: R.tileMs, tile: P.tile || null, fovG: [gx0, gy0], boxG,
+    zG: zl * f + off[0], umPerPx: plan.umPerPx, covers: R.complete && cov.complete,   // zG, umPerPx: the plane and scale it ran at (the Visible line uses a run only on its own view)
     coverage: { complete: cov.complete, blocks: cov.blocks, covered: cov.coveredBlocks, uncovered: cov.uncovered, overlapped: cov.overlapped } };
   if (!R.complete) say(`field of view needs ${R.nTiles} tiles; the ${R.nUsed} nearest the centre were run (${R.reason}) - zoom in for full coverage`);
   if (onnx) info.onnx = R.prep.info || null;                                    // execution provider, precision, weights, normalization

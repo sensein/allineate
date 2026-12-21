@@ -1,0 +1,411 @@
+{
+ "issue": 158,
+ "views": 3234,
+ "synthetic": 13600,
+ "bank": {
+  "train": {
+   "whole_brain": {
+    "n": 2940,
+    "known": 2940,
+    "positives": 0,
+    "negatives": 2940,
+    "prevalence_known": 0.0
+   },
+   "hemisphere": {
+    "n": 2940,
+    "known": 2940,
+    "positives": 0,
+    "negatives": 2940,
+    "prevalence_known": 0.0
+   },
+   "brainstem": {
+    "n": 2940,
+    "known": 2660,
+    "positives": 0,
+    "negatives": 2660,
+    "prevalence_known": 0.0
+   },
+   "cerebellum": {
+    "n": 2940,
+    "known": 2296,
+    "positives": 0,
+    "negatives": 2296,
+    "prevalence_known": 0.0
+   },
+   "cortex": {
+    "n": 2940,
+    "known": 1633,
+    "positives": 499,
+    "negatives": 1134,
+    "prevalence_known": 0.30557256582976117
+   },
+   "white_matter": {
+    "n": 2940,
+    "known": 1510,
+    "positives": 376,
+    "negatives": 1134,
+    "prevalence_known": 0.24900662251655628
+   },
+   "striatum": {
+    "n": 2940,
+    "known": 2618,
+    "positives": 0,
+    "negatives": 2618,
+    "prevalence_known": 0.0
+   },
+   "laminae": {
+    "n": 2940,
+    "known": 1920,
+    "positives": 142,
+    "negatives": 1778,
+    "prevalence_known": 0.07395833333333333
+   },
+   "cells": {
+    "n": 2940,
+    "known": 2508,
+    "positives": 540,
+    "negatives": 1968,
+    "prevalence_known": 0.215311004784689
+   },
+   "vessels": {
+    "n": 2940,
+    "known": 2002,
+    "positives": 608,
+    "negatives": 1394,
+    "prevalence_known": 0.3036963036963037
+   },
+   "background": {
+    "n": 2940,
+    "known": 2682,
+    "positives": 162,
+    "negatives": 2520,
+    "prevalence_known": 0.06040268456375839
+   }
+  },
+  "heldout_subject": {
+   "whole_brain": {
+    "n": 147,
+    "known": 147,
+    "positives": 0,
+    "negatives": 147,
+    "prevalence_known": 0.0
+   },
+   "hemisphere": {
+    "n": 147,
+    "known": 147,
+    "positives": 0,
+    "negatives": 147,
+    "prevalence_known": 0.0
+   },
+   "brainstem": {
+    "n": 147,
+    "known": 126,
+    "positives": 0,
+    "negatives": 126,
+    "prevalence_known": 0.0
+   },
+   "cerebellum": {
+    "n": 147,
+    "known": 105,
+    "positives": 0,
+    "negatives": 105,
+    "prevalence_known": 0.0
+   },
+   "cortex": {
+    "n": 147,
+    "known": 77,
+    "positives": 35,
+    "negatives": 42,
+    "prevalence_known": 0.45454545454545453
+   },
+   "white_matter": {
+    "n": 147,
+    "known": 62,
+    "positives": 20,
+    "negatives": 42,
+    "prevalence_known": 0.3225806451612903
+   },
+   "striatum": {
+    "n": 147,
+    "known": 126,
+    "positives": 0,
+    "negatives": 126,
+    "prevalence_known": 0.0
+   },
+   "laminae": {
+    "n": 147,
+    "known": 99,
+    "positives": 15,
+    "negatives": 84,
+    "prevalence_known": 0.15151515151515152
+   },
+   "cells": {
+    "n": 147,
+    "known": 135,
+    "positives": 24,
+    "negatives": 111,
+    "prevalence_known": 0.17777777777777778
+   },
+   "vessels": {
+    "n": 147,
+    "known": 105,
+    "positives": 36,
+    "negatives": 69,
+    "prevalence_known": 0.34285714285714286
+   },
+   "background": {
+    "n": 147,
+    "known": 132,
+    "positives": 6,
+    "negatives": 126,
+    "prevalence_known": 0.045454545454545456
+   }
+  },
+  "heldout_slab": {
+   "whole_brain": {
+    "n": 147,
+    "known": 147,
+    "positives": 0,
+    "negatives": 147,
+    "prevalence_known": 0.0
+   },
+   "hemisphere": {
+    "n": 147,
+    "known": 147,
+    "positives": 0,
+    "negatives": 147,
+    "prevalence_known": 0.0
+   },
+   "brainstem": {
+    "n": 147,
+    "known": 126,
+    "positives": 0,
+    "negatives": 126,
+    "prevalence_known": 0.0
+   },
+   "cerebellum": {
+    "n": 147,
+    "known": 105,
+    "positives": 0,
+    "negatives": 105,
+    "prevalence_known": 0.0
+   },
+   "cortex": {
+    "n": 147,
+    "known": 77,
+    "positives": 35,
+    "negatives": 42,
+    "prevalence_known": 0.45454545454545453
+   },
+   "white_matter": {
+    "n": 147,
+    "known": 57,
+    "positives": 15,
+    "negatives": 42,
+    "prevalence_known": 0.2631578947368421
+   },
+   "striatum": {
+    "n": 147,
+    "known": 126,
+    "positives": 0,
+    "negatives": 126,
+    "prevalence_known": 0.0
+   },
+   "laminae": {
+    "n": 147,
+    "known": 96,
+    "positives": 12,
+    "negatives": 84,
+    "prevalence_known": 0.125
+   },
+   "cells": {
+    "n": 147,
+    "known": 135,
+    "positives": 24,
+    "negatives": 111,
+    "prevalence_known": 0.17777777777777778
+   },
+   "vessels": {
+    "n": 147,
+    "known": 101,
+    "positives": 32,
+    "negatives": 69,
+    "prevalence_known": 0.31683168316831684
+   },
+   "background": {
+    "n": 147,
+    "known": 132,
+    "positives": 6,
+    "negatives": 126,
+    "prevalence_known": 0.045454545454545456
+   }
+  }
+ },
+ "synthetic_splits": {
+  "synth_train": {
+   "whole_brain": {
+    "n": 9200,
+    "known": 9200,
+    "positives": 106,
+    "negatives": 9094,
+    "prevalence_known": 0.011521739130434782
+   },
+   "hemisphere": {
+    "n": 9200,
+    "known": 9200,
+    "positives": 100,
+    "negatives": 9100,
+    "prevalence_known": 0.010869565217391304
+   },
+   "brainstem": {
+    "n": 9200,
+    "known": 9200,
+    "positives": 137,
+    "negatives": 9063,
+    "prevalence_known": 0.014891304347826087
+   },
+   "cerebellum": {
+    "n": 9200,
+    "known": 9200,
+    "positives": 185,
+    "negatives": 9015,
+    "prevalence_known": 0.02010869565217391
+   },
+   "cortex": {
+    "n": 9200,
+    "known": 9200,
+    "positives": 1010,
+    "negatives": 8190,
+    "prevalence_known": 0.10978260869565218
+   },
+   "white_matter": {
+    "n": 9200,
+    "known": 9200,
+    "positives": 2056,
+    "negatives": 7144,
+    "prevalence_known": 0.2234782608695652
+   },
+   "striatum": {
+    "n": 9200,
+    "known": 9200,
+    "positives": 251,
+    "negatives": 8949,
+    "prevalence_known": 0.027282608695652175
+   },
+   "laminae": {
+    "n": 9200,
+    "known": 9200,
+    "positives": 463,
+    "negatives": 8737,
+    "prevalence_known": 0.050326086956521736
+   },
+   "cells": {
+    "n": 9200,
+    "known": 9200,
+    "positives": 1575,
+    "negatives": 7625,
+    "prevalence_known": 0.17119565217391305
+   },
+   "vessels": {
+    "n": 9200,
+    "known": 9200,
+    "positives": 2076,
+    "negatives": 7124,
+    "prevalence_known": 0.22565217391304349
+   },
+   "background": {
+    "n": 9200,
+    "known": 9200,
+    "positives": 2412,
+    "negatives": 6788,
+    "prevalence_known": 0.26217391304347826
+   }
+  },
+  "synth_test": {
+   "whole_brain": {
+    "n": 4400,
+    "known": 4400,
+    "positives": 38,
+    "negatives": 4362,
+    "prevalence_known": 0.008636363636363636
+   },
+   "hemisphere": {
+    "n": 4400,
+    "known": 4400,
+    "positives": 51,
+    "negatives": 4349,
+    "prevalence_known": 0.011590909090909091
+   },
+   "brainstem": {
+    "n": 4400,
+    "known": 4400,
+    "positives": 71,
+    "negatives": 4329,
+    "prevalence_known": 0.016136363636363636
+   },
+   "cerebellum": {
+    "n": 4400,
+    "known": 4400,
+    "positives": 103,
+    "negatives": 4297,
+    "prevalence_known": 0.02340909090909091
+   },
+   "cortex": {
+    "n": 4400,
+    "known": 4400,
+    "positives": 531,
+    "negatives": 3869,
+    "prevalence_known": 0.12068181818181818
+   },
+   "white_matter": {
+    "n": 4400,
+    "known": 4400,
+    "positives": 1067,
+    "negatives": 3333,
+    "prevalence_known": 0.2425
+   },
+   "striatum": {
+    "n": 4400,
+    "known": 4400,
+    "positives": 132,
+    "negatives": 4268,
+    "prevalence_known": 0.03
+   },
+   "laminae": {
+    "n": 4400,
+    "known": 4400,
+    "positives": 260,
+    "negatives": 4140,
+    "prevalence_known": 0.05909090909090909
+   },
+   "cells": {
+    "n": 4400,
+    "known": 4400,
+    "positives": 611,
+    "negatives": 3789,
+    "prevalence_known": 0.13886363636363636
+   },
+   "vessels": {
+    "n": 4400,
+    "known": 4400,
+    "positives": 972,
+    "negatives": 3428,
+    "prevalence_known": 0.22090909090909092
+   },
+   "background": {
+    "n": 4400,
+    "known": 4400,
+    "positives": 1170,
+    "negatives": 3230,
+    "prevalence_known": 0.26590909090909093
+   }
+  }
+ },
+ "sources": {
+  "scale": "rule",
+  "metadata": "weak (no region in DANDI 000108 metadata)",
+  "strata": "weak",
+  "stain": "weak",
+  "synthetic": "synthetic truth (accuracy on phantoms)"
+ }
+}

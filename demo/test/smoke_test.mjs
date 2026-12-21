@@ -1,6 +1,6 @@
 // Smoke test of the whole page (local tree or the live site): the shell loads, the service worker is active, the Neuroglancer
-// hook is ready, Python runs (self-test, the hello demo and the blob demo through the panel), the stable hier_regions model runs on
-// a small view, and no page errors appear. The nightly live check runs it against the deployed site (scripts/e2e.sh --live).
+// hook is ready, the info panel's Visible line is there (issue #158), Python runs (self-test, the hello demo and the blob demo
+// through the panel), the stable hier_regions model runs on a small view and the Visible line then uses it, and no page errors appear. The nightly live check runs it against the deployed site (scripts/e2e.sh --live).
 // Env: SITE=<assembled tree> (served locally)  or  LIVE=<url>;  SHOT_DIR;  RESULT_JSON (write the check names, results and timings
 // there, never page output);  WEBGPU=hw (hardware WebGPU on a GPU node instead of SwiftShader; scripts/slurm/gpu_bench.sbatch)
 import { chromium } from 'playwright';
@@ -42,6 +42,11 @@ await page.waitForTimeout(8000);
 check('service worker controls the page', await page.evaluate(() => !!navigator.serviceWorker.controller));
 check('sidebar has subject, stain and sample choices', await page.evaluate(() => document.getElementById('sub').options.length > 1 && document.getElementById('stain').options.length > 1 && document.getElementById('sample').options.length > 0));
 check('image layer present', await page.evaluate(() => (document.getElementById('ng').contentWindow.viewer.state.toJSON().layers || []).some((l) => l.type === 'image')));
+const visibleLine = () => page.evaluate(() => { const dt = [...document.querySelectorAll('#info dt')].find((d) => d.textContent === 'Visible'); return dt && dt.nextElementSibling ? dt.nextElementSibling.textContent : ''; });
+const vis0 = await visibleLine(); check('info panel has the field-of-view Visible line (issue #158)', /\(by scale only/.test(vis0), vis0.slice(0, 160));
+const probe = await page.evaluate(() => { const v = document.getElementById('ng').contentWindow.viewer, j = v.state.toJSON(), cs = v.coordinateSpace.value, i = Array.from(cs.names).indexOf('x');   // the Visible line's cheap reads equal the state
+  return { ok: v.crossSectionScale.value === j.crossSectionScale && i >= 0 && Math.abs(cs.scales[i] - j.dimensions.x[0]) < 1e-15, z: [v.crossSectionScale.value, j.crossSectionScale], x: [cs.scales[i], j.dimensions.x] }; });
+check('the Visible line reads zoom and voxel size from the live viewer, equal to its state', probe.ok, JSON.stringify(probe));
 await page.evaluate(() => { document.getElementById('pypanel').open = true; });
 await page.click('#pyselftest'); await page.waitForFunction(() => /ALL PASS|FAIL|Error/.test(document.getElementById('pyout').textContent), null, { timeout: 150000 }).catch(() => {});
 const st = await page.textContent('#pyout'); check('Python self-test passes', /ALL PASS/.test(st), st.slice(-120).replace(/\n/g, ' '));
@@ -74,6 +79,8 @@ await step('stable model hier_regions runs on a small view', async () => {
   const ok = !!msg && /hierarchical regions/.test(msg) && !!(last && last.hregions) && n - (c[0] || 0) > 0;   // c[0]: background voxels
   return [ok && (await ngLayers()).some((l) => /^hwseg /.test(l)), String(msg).slice(0, 160)];
 });
+await page.waitForFunction(() => { const dt = [...document.querySelectorAll('#info dt')].find((d) => d.textContent === 'Visible'); return dt && /\((?!by scale only;)[^()]*\)$/.test(dt.nextElementSibling.textContent); }, null, { timeout: 15000 }).catch(() => {});
+const vis1 = await visibleLine(); check('the Visible line uses the model run on this view and says what it checked (issue #158)', /\((?!by scale only;)[^()]*(checked by the last run|by scale only)[^()]*\)$/.test(vis1), vis1.slice(0, 160));
 const adapter = await page.evaluate(async () => {   // which WebGPU adapter the page got (SwiftShader reports architecture "swiftshader")
   const a = navigator.gpu && (await navigator.gpu.requestAdapter()), i = (a && a.info) || {};
   return a ? { vendor: i.vendor || '', architecture: i.architecture || '', description: i.description || '', fallback: !!a.isFallbackAdapter } : null;
