@@ -335,6 +335,9 @@ def validate(cfg: dict) -> None:
                             ("init.freeze", ini["freeze"])) if on]
     if used and m["name"] == "unet3d" and m.get("arch", "unet") != "unet":     # issue #14 works on #12's body only
         raise ConfigError(f"{', '.join(used)} work on #12's U-Net body only: needs model.arch=unet, not {m['arch']!r}")
+    if used and m["name"] == "unet3d" and int(m.get("kernel_z", 3)) != 3:      # and on its 3-D body (not #157's 2-D)
+        raise ConfigError(f"{', '.join(used)} work on #12's 3-D U-Net body only: needs model.kernel_z=3, "
+                          f"not {m['kernel_z']}")
     from ..labels import PseudoLabelPolicy
     bad = [k for k in cfg["loss"]["head_weights"] if k not in LOSS_TERMS]
     if bad:
@@ -364,6 +367,8 @@ def validate_ssl(cfg: dict) -> None:
         raise ConfigError("ssl.enabled needs model.name unet3d")
     if d["task"] != "none" or d["dense"]:
         raise ConfigError("ssl.enabled uses no labels: set data.task=none and data.dense=[]")
+    if d["case"]:
+        raise ConfigError("ssl.enabled pretrains on whole views: data.case (issue #155) is not combined with it")
     if not 0 <= float(s["mask_ratio"]) < 1:
         raise ConfigError("ssl.mask_ratio must be in [0, 1)")
     if len(s["mask_patch"]) != 3 or any(int(v) < 1 for v in s["mask_patch"]):

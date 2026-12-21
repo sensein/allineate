@@ -305,7 +305,8 @@ checkpoint's run and file name (`config.init_identity`: `ssl-mae-xscale-v2/ckpt-
 so fine-tunes from different pretraining runs get different default run directories. The recorded #14 runs predate
 this and hashed only whether a checkpoint was loaded (they set `run.id`); resume and `reeval` accept that earlier
 hash for a run whose `run.json` holds it (`config.recorded_hash`). SSL and `init.*` need `model.arch: unet`
-(the #13 candidates are refused):
+(the #13 candidates are refused) and `model.kernel_z: 3` (not the 2-D U-Net of #157); SSL pretraining reads whole
+views, so it refuses `data.case` (#155):
 
 ```bash
 sbatch ... train/slurm/train.sbatch configs/ssl_mae_xscale.yaml run.id=v2 data.sha256sums=...
