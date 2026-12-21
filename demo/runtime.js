@@ -2267,11 +2267,18 @@ async function loadOrt(o) {
 async function onDevice(ctx, engine, call) {
   let on = false;
   try {
-    return await call((stage) => {
-      if (stage !== "run") return;
-      throwIfCancelled(ctx.signal);
-      if (engine && !on) ctx.gpu?.(on = true);
-    });
+    return await call(
+      (stage) => {
+        if (stage !== "run") return;
+        throwIfCancelled(ctx.signal);
+        if (engine && !on) ctx.gpu?.(on = true);
+      },
+      () => {
+        if (on) ctx.gpu?.(on = false);
+        throwIfCancelled(ctx.signal);
+        if (engine) ctx.gpu?.(on = true);
+      }
+    );
   } finally {
     if (on) ctx.gpu?.(false);
   }
@@ -2470,7 +2477,7 @@ var LocalBackends = class {
         const r = await onDevice(
           ctx,
           engine,
-          (onStage) => segVolume(vol, engine, prog, job.level, zA2, zB2, Y0, Y1, X0, X1, adjust, { halo: false, onStage })
+          (onStage, between) => segVolume(vol, engine, prog, job.level, zA2, zB2, Y0, Y1, X0, X1, adjust, { halo: false, onStage, between })
         );
         const t1 = performance.now();
         const info = () => ({ ms: { model: Math.round(t1 - t0), labels: Math.round(performance.now() - t1) } });
@@ -2533,7 +2540,7 @@ var LocalBackends = class {
       const r = await onDevice(
         ctx,
         engine,
-        (onStage) => segRegion(vol, engine, prog, job.level, zl, y0, y1, x0, x1, null, { halo: false, onStage })
+        (onStage, between) => segRegion(vol, engine, prog, job.level, zl, y0, y1, x0, x1, null, { halo: false, onStage, between })
       );
       const { w: w2, h: h2 } = r;
       const lab2 = new Uint32Array(w2 * h2);
@@ -2706,7 +2713,15 @@ var WorkerClient = class {
   pending = /* @__PURE__ */ new Map();
   initValue = null;
   startTimer;
-  stats = { requests: 0, cancelled: 0, terminated: 0, started: 0, terminatedDuringGpu: 0 };
+  stats = {
+    requests: 0,
+    cancelled: 0,
+    terminated: 0,
+    started: 0,
+    terminatedDuringGpu: 0,
+    gpuSteps: 0,
+    gpuStepMaxMs: 0
+  };
   /** the grace time of a request (ms), or null: never replace the worker for it */
   graceFor(body) {
     if (body.type === "prepare") return null;
@@ -2857,6 +2872,7 @@ var WorkerClient = class {
     const w = this.worker();
     for (const [id, p] of keep) {
       p.gpu = false;
+      p.gpuSince = void 0;
       this.pending.set(id, p);
       w.postMessage({ ...p.body, id });
     }
@@ -2881,6 +2897,14 @@ var WorkerClient = class {
       return;
     }
     if (m.type === "gpu") {
+      const t = typeof performance !== "undefined" ? performance.now() : Date.now();
+      if (m.on && !p.gpu) {
+        this.stats.gpuSteps++;
+        p.gpuSince = t;
+      } else if (!m.on && p.gpuSince !== void 0) {
+        this.stats.gpuStepMaxMs = Math.max(this.stats.gpuStepMaxMs, Math.round(t - p.gpuSince));
+        p.gpuSince = void 0;
+      }
       p.gpu = m.on;
       if (!m.on) {
         for (const [id, q] of this.pending) if (q.cancelled !== void 0) this.armRestart(id, q);

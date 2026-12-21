@@ -1082,11 +1082,18 @@ var SyntheticVolume = class {
 async function onDevice(ctx, engine, call) {
   let on = false;
   try {
-    return await call((stage) => {
-      if (stage !== "run") return;
-      throwIfCancelled(ctx.signal);
-      if (engine && !on) ctx.gpu?.(on = true);
-    });
+    return await call(
+      (stage) => {
+        if (stage !== "run") return;
+        throwIfCancelled(ctx.signal);
+        if (engine && !on) ctx.gpu?.(on = true);
+      },
+      () => {
+        if (on) ctx.gpu?.(on = false);
+        throwIfCancelled(ctx.signal);
+        if (engine) ctx.gpu?.(on = true);
+      }
+    );
   } finally {
     if (on) ctx.gpu?.(false);
   }
@@ -1285,7 +1292,7 @@ var LocalBackends = class {
         const r = await onDevice(
           ctx,
           engine,
-          (onStage) => segVolume(vol, engine, prog, job.level, zA2, zB2, Y0, Y1, X0, X1, adjust, { halo: false, onStage })
+          (onStage, between) => segVolume(vol, engine, prog, job.level, zA2, zB2, Y0, Y1, X0, X1, adjust, { halo: false, onStage, between })
         );
         const t1 = performance.now();
         const info = () => ({ ms: { model: Math.round(t1 - t0), labels: Math.round(performance.now() - t1) } });
@@ -1348,7 +1355,7 @@ var LocalBackends = class {
       const r = await onDevice(
         ctx,
         engine,
-        (onStage) => segRegion(vol, engine, prog, job.level, zl, y0, y1, x0, x1, null, { halo: false, onStage })
+        (onStage, between) => segRegion(vol, engine, prog, job.level, zl, y0, y1, x0, x1, null, { halo: false, onStage, between })
       );
       const { w: w2, h: h2 } = r;
       const lab2 = new Uint32Array(w2 * h2);
