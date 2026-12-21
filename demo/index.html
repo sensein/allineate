@@ -134,7 +134,7 @@
       <ul id="regions-list" aria-label="regions"></ul>
     </details>
     <details id="pypanel" style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">Python on this view</summary>
-      <p class="note">Runs in your browser (Pyodide + numpy; scipy loads on import). <code>ng.read()</code> gives the image under the Neuroglancer view as numpy, <code>ng.segmentation()</code> / <code>ng.annotations()</code> write layers back. A segmentation layer keeps its code in the layer link; whoever opens the link is asked before it runs.</p>
+      <p class="note">Runs in your browser (Pyodide + numpy; scipy loads on import). <code>ng.read()</code> gives the image under the Neuroglancer view as numpy; voxels without data (strip padding, outside the strips of a slab) are NaN there and <code>v.valid</code> is False, so compute on <code>v.data[v.valid]</code> (the <code>ng.util</code> helpers skip them; <code>v.filled()</code> for scipy). <code>ng.segmentation()</code> (0 on no data) / <code>ng.annotations()</code> write layers back. A segmentation layer keeps its code in the layer link; whoever opens the link is asked before it runs.</p>
       <label for="pydemo" style="margin-top:6px">Demo</label><select id="pydemo"></select>
       <textarea id="pycode" spellcheck="false" rows="14" style="width:100%;font:12px/1.4 ui-monospace,monospace;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px"></textarea>
       <button id="pyrun">Run Python on this view</button>
