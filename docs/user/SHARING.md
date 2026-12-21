@@ -6,10 +6,10 @@ before you share it (issue #76, from the security review findings L6 and M2 and 
 
 ## A copied link
 
-**Copy link to this view** puts the whole view into the link, after `#s=`:
+**Copy link** (in the top bar, in every mode) puts the whole view into the link, after `#s=`:
 
-- the view: position, zoom, layout, panel orientation, layer settings (opacity, shader controls) and the sidebar choices
-  (subject, stain, sample, model, depth);
+- the view: position, zoom, layout, panel orientation, layer settings (opacity, shader controls), the data and model choices
+  (subject, stain, sample, model, depth) and the mode the page shows;
 - the image layers (DANDI 000108 sources);
 - every model layer with its run parameters (model, pyramid level, box, z planes, exposure window, image ids), so that whoever
   opens the link recomputes it in their own browser;
@@ -43,7 +43,7 @@ like the code and the view it contains.
 **Export labels (JSON)** first shows what the file records:
 
 - the labels: the label sets with their chunks, and the outlines with their positions in the volume;
-- for your labels, the **annotator name** typed in the tracing panel and the **export time**;
+- for your labels, the **annotator name** typed in Annotate (or Workbench's tracing controls) and the **export time**;
 - for labels loaded from a file, the provenance that came with them (the names and times recorded by whoever made them);
 - version history authors, if the document has any;
 - every name that stays in the file if you omit yours, with the field it is in (see below).
