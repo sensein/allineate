@@ -78,7 +78,7 @@ const runsOf = (j) => Object.fromEntries((j.layers || []).filter((l) => l.type =
 /**
  * The chunk at the center of the first segmentation layer of `kind`, fetched through the service worker as Neuroglancer does.
  * The page runs the probe on its own and the test waits for its answer: a volume being regenerated can keep the request open
- * for minutes, longer than one Playwright call may take (90 s, demo/test/guard.mjs), so no single call waits for the fetch.
+ * for minutes, longer than one Playwright call may take (demo/test/guard.mjs), so no single call waits for the fetch.
  */
 let probeN = 0;
 async function probeSeg(f, kind) {
@@ -267,6 +267,12 @@ await A.page.screenshot({ path: `${OUT}/project_A.png` });
 await A.ctx.close();
 
 // ---------------------------------------------------------------- B: a fresh profile, the file dropped on the page
+// B and C open the file in fresh profiles, where the pages regenerate the model runs (hierarchical regions on software
+// WebGPU). A page computing one can leave a call unanswered for minutes on a CI runner (a poll of the probe, a click: past
+// the guard's default of 90 s), which is a model run being slow, not a hang. From here on each Playwright call may
+// take 10 minutes (demo/test/guard.mjs reads E2E_CALL_TIMEOUT_S at every call; a value set for the run is kept), and the
+// watchdog still bounds the whole test.
+if (process.env.E2E_CALL_TIMEOUT_S === undefined) process.env.E2E_CALL_TIMEOUT_S = '600';
 const answerB = (msg) => /^Load the project file/.test(msg) || /code for the Python panel/.test(msg);   // Python layers: dismissed, approved later
 const B = await fresh('B', answerB);
 let fB0;
