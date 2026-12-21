@@ -45,7 +45,10 @@ at levels 1 and 2 (no labels scored); **U** = unit tests.
 | 19 | an outward-moved fine pial surface is labelled edge band (undecided), not gray matter; separate reasons when the deep tissue is too small; no intensity check reported for LEC; provenance: whole-repo dirty flag, package versions, every setting in `params_record`, provenance on the phantom and myelin records; VERSION zoomlabels-2 | review | U |
 | 20 | `NAMING_VALIDATED = False`: even when the naming test passes, gray / white and depth bands are unavailable (all tissue ignored by the region head); the call and its labels stay in the arrays | a first, cancelled pass over the held-out no-WM phantoms (zoomlabels-2 code, before this entry) named white matter on 5 of the first 10 laminar crown phantoms: a deep, sparse lamina passes every density criterion. **This decision used held-out results**; it only removes labels, and no threshold was changed after it. All sets were then re-run from one clean commit | held-out no-WM laminar crown (partial, seen) |
 
-Tuning-set state after #15 (T, the settings used for every held-out run): coarse balanced accuracy 0.96 / 0.97 /
-0.97 / 0.78 (seeds 0-3; #202 default 0.96 / 0.66 / 0.97 / 0.59); depth bands 0.84 / 0.89 / 0.86 / 0.26 with K
-found 4/3, 3/3, 4/4, 4/6. Seed 3 stays a failure (a 1.4%-thick band, and white matter whose large-cell density is
-close to the deepest band's); no further change was made for it.
+Tuning-set state after #15 (T; the segmentation settings of every later run, including the final one): coarse
+balanced accuracy 0.96 / 0.97 / 0.97 / 0.78 (seeds 0-3; #202 default 0.96 / 0.66 / 0.97 / 0.59); depth bands
+0.84 / 0.89 / 0.86 / 0.26 with K found 4/3, 3/3, 4/4, 4/6. Entries #16-#20 change which stains get a density
+channel, how white matter is named, label availability and provenance; apart from #19's edge-band rule for an outward pial surface they leave the segmentation as it
+was after #15 (the naming numbers on the tuning set after #18 are in that entry). Seed 3 stays a failure (a
+1.4%-thick band, and white matter whose large-cell density is close to the deepest band's); no further change was
+made for it.

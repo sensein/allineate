@@ -1006,18 +1006,19 @@ def report_myelin(recs):
 
 
 def report_views(recs):
-    lines = ["| stack | stain | split | call | density effect (SD) | intensity check: inner brighter / rule names WM / "
-             "agrees | K bands | profile fraction of GM | region trainable L0..L6 | depth available at |",
-             "|" + "---|" * 10]
+    lines = ["| stack | stain | split | naming test (passed) | test effect (SD) | log drop | depth ratio | deepest "
+             "fraction | same-cell effect (old, circular) | intensity check agrees | K bands | region trainable "
+             "L0..L6 |", "|" + "---|" * 12]
     for r in recs:
+        nm = r.get("naming") or {}
         ic = r.get("intensity_check") or {}
         vs = sorted(r["views"].values(), key=lambda v: v["level"])
         tr = " ".join(_f(v["region_trainable"], 2) for v in vs)
-        dav = ",".join(f"L{v['level']}" for v in vs if v["available"].get("depth_bands"))
-        lines.append(f"| {r['stack']} | {r['stain']} | {r.get('split', '')} | {r['call'] or 'not named'} | "
-                     f"{_f((r.get('naming') or {}).get('effect'), 2)} | {ic.get('inner_brighter')} / "
-                     f"{ic.get('rule_names_wm')} / {ic.get('agrees')} | {r['depth'].get('K')} | "
-                     f"{_f(r['depth'].get('profile_fraction_of_gm'), 2)} | {tr} | {dav or '–'} |")
+        lines.append(f"| {r['stack']} | {r['stain']} | {r.get('split', '')} | "
+                     f"{'passed' if r['call'] else ('failed' if 'test' in nm else 'not run')} | "
+                     f"{_f(nm.get('effect'), 2)} | {_f(nm.get('log_drop'), 2)} | {_f(nm.get('depth_ratio'), 2)} | "
+                     f"{_f(nm.get('deepest_fraction'), 2)} | {_f((nm.get('same_cells') or {}).get('effect'), 2)} | "
+                     f"{ic.get('agrees') if ic.get('rule') else '–'} | {r['depth'].get('K')} | {tr} |")
     return "\n".join(lines)
 
 
