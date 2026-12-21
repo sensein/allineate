@@ -550,12 +550,15 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   } catch {
     /* private mode */
   }
+  // what is stored is the person's own choice: a pane opened by a link (setPaneOpen(true, false)) stays open on screen but
+  // is stored as it was, until the person toggles or resizes it
+  let savedOpen = pane.open;
   const narrow = window.matchMedia('(max-width:820px)'); // the one-column layout (#185): the pane sits below the viewer
   const stacked = () => narrow.matches;
   const paneSize = () => (stacked() ? pyPane.getBoundingClientRect().height : pyPane.getBoundingClientRect().width);
   function savePane() {
     try {
-      localStorage.setItem(PANE_KEY, serializePane(pane));
+      localStorage.setItem(PANE_KEY, serializePane({ ...pane, open: savedOpen }));
     } catch {
       /* private mode */
     }
@@ -580,10 +583,17 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       else app.style.removeProperty(k);
     pyHandle.setAttribute('aria-expanded', String(pane.open));
     pyHandle.setAttribute('aria-label', 'Python pane');
+    pyHandle.setAttribute(
+      'aria-keyshortcuts',
+      stacked()
+        ? 'Enter Space ArrowUp ArrowDown Shift+ArrowUp Shift+ArrowDown'
+        : 'Enter Space ArrowLeft ArrowRight Shift+ArrowLeft Shift+ArrowRight',
+    );
     pyHandle.textContent = stacked() ? (pane.open ? '▾' : '▴') : pane.open ? '›' : '‹';
     pyHandle.title = `${pane.open ? 'Collapse' : 'Expand'} the Python pane (Enter or Space); arrow keys or dragging the divider resize it`;
   }
   function setPaneOpen(open: boolean, save = true) {
+    if (save) savedOpen = open;
     if (pane.open === open) return;
     pane.open = open;
     applyPane();
@@ -594,10 +604,12 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   function sizePane(x: number) {
     if (stacked()) pane.h = clampPane(x, window.innerHeight, PANE_MIN_H);
     else pane.w = clampPane(x, document.querySelector('main')!.getBoundingClientRect().width + (pane.open ? paneSize() : 0), PANE_MIN_W);
-    pane.open = true;
+    if (!pane.open) savedOpen = true; // dragging or a key opened a collapsed pane: the person's choice
+    pane.open = true; // resizing a pane a link opened stores its size, not an open state the person did not choose
     applyPane();
   }
   pyHandle.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return; // the browser's and the system's own shortcuts
     const next = nudgePane(pane.open ? paneSize() : 0, e.key, e.shiftKey, stacked());
     if (next === null) return;
     e.preventDefault();

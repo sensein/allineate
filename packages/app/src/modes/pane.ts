@@ -6,7 +6,7 @@ export const PANE_KEY = 'hw-py-pane';
 /** narrowest pane width and lowest pane height (px) */
 export const PANE_MIN_W = 300;
 export const PANE_MIN_H = 160;
-/** what the viewer keeps at least (px) when the pane grows */
+/** what the viewer keeps at least (px) when the pane grows (the grid in demo/modes.css holds it too, also on a window resize) */
 export const VIEWER_MIN = 320;
 /** an arrow key moves the divider by this much (px); with Shift, by PANE_BIG_STEP */
 export const PANE_STEP = 20;
@@ -22,7 +22,8 @@ export interface PaneState {
 
 export const defaultPane = (): PaneState => ({ open: true, w: 0, h: 0 });
 
-const size = (x: unknown): number => (typeof x === 'number' && Number.isFinite(x) && x > 0 ? Math.round(x) : 0);
+/** a stored size: 0 (the default) when missing or malformed, else at least `min` (a stored 5 px would hide the pane) */
+const size = (x: unknown, min: number): number => (typeof x === 'number' && Number.isFinite(x) && x > 0 ? Math.max(min, Math.round(x)) : 0);
 
 /** read the stored state; anything missing or malformed falls back to the default */
 export function parsePane(raw: string | null | undefined): PaneState {
@@ -31,13 +32,13 @@ export function parsePane(raw: string | null | undefined): PaneState {
   try {
     const o = JSON.parse(raw) as Record<string, unknown> | null;
     if (!o || typeof o !== 'object') return d;
-    return { open: typeof o.open === 'boolean' ? o.open : d.open, w: size(o.w), h: size(o.h) };
+    return { open: typeof o.open === 'boolean' ? o.open : d.open, w: size(o.w, PANE_MIN_W), h: size(o.h, PANE_MIN_H) };
   } catch {
     return d;
   }
 }
 
-export const serializePane = (s: PaneState): string => JSON.stringify({ open: s.open, w: size(s.w), h: size(s.h) });
+export const serializePane = (s: PaneState): string => JSON.stringify({ open: s.open, w: size(s.w, PANE_MIN_W), h: size(s.h, PANE_MIN_H) });
 
 /** a pane size kept between `min` and what leaves the viewer VIEWER_MIN of `avail` (the space the viewer and the pane share) */
 export function clampPane(x: number, avail: number, min: number): number {

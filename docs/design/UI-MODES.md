@@ -57,7 +57,8 @@ headless screenshots, so the one overlay in the mockups (Review's yellow outline
   rail, a class palette with keyboard shortcuts and the label set's state, and hides model menus. **Compare** shows two
   (later up to four) Neuroglancer layer groups side by side with linked position and zoom, each with its own layers.
   **Review** steps through a queue of fields of view with Accept / Reject / Unsure and reasons, with Neuroglancer's chrome
-  hidden. **Workbench** gives the Python panel most of the screen, with text, figure and layer outputs.
+  hidden. **Workbench** puts all controls on the left and Python in a pane beside the viewer (40% of the window by default,
+  resizable and collapsible, #218), with text, figure and layer outputs.
 - **Everything Compare and Review need from Neuroglancer exists in the pinned build** and was checked: a row of two
   layer-group viewers restores from the state, its groups share position and zoom by default, a drag in one moves both,
   a group can be unlinked through the state, and the top bar and layer panel can be hidden through the state
@@ -195,7 +196,8 @@ project file (#22). The bar replaces today's banner row, so the page loses no he
   text output, figures and tables, and the layers the code wrote; redefine `ng.trace.fill`. `ng.read()` gives voxels
   without data (strip padding, chunks missing from the store, outside the strips of a slab) as NaN with `v.valid` False;
   the `ng.util` helpers skip them, `v.filled()` serves scipy, and `ng.segmentation()` writes 0 there.
-- **Layout:** Neuroglancer on the left (about 55%), the Python panel on the right: demo picker, editor, Run, Self-test, and
+- **Layout:** all controls on the left, Neuroglancer in the middle, the Python pane on the right (below the viewer under
+  820 px) behind a divider that resizes and collapses it (#218): demo picker, editor, Run, Self-test, and
   an output area with tabs **Console**, **Figures** (PNG images the code emits, for example from matplotlib) and **Layers**
   (the layers the last runs wrote, with show/hide and remove).
 - **Security:** Workbench changes nothing about who may run what. Code carried by a link is still shown and must be

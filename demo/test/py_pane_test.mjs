@@ -129,6 +129,37 @@ check('a link carrying Python code switches to Workbench and opens the pane with
   && stored(g).open === false, JSON.stringify({ mode: g.mode, expanded: g.expanded, stored: g.stored }));
 await page.evaluate(() => { const p = window.__shell.hook().pendingPy, i = p.findIndex((x) => x.id === 'py-pane-test'); if (i >= 0) p.splice(i, 1); });
 
+// a key that resizes a link-opened pane stores the size, not an open state the person never chose
+await page.focus('#hw-py-handle'); await page.keyboard.press('ArrowLeft'); await page.waitForTimeout(200);
+const wLink = (await geo()).pane.w;
+await page.keyboard.press('Control+ArrowLeft'); await page.keyboard.press('Alt+ArrowLeft'); await page.waitForTimeout(200);
+const wMod = (await geo()).pane.w;
+await page.reload();
+if (!(await ready())) { check('hook ready after a third reload', false); await done(); }
+await page.waitForTimeout(800);
+g = await geo();
+check('arrows with Ctrl or Alt do nothing; after resizing a link-opened pane and reloading, it is collapsed again (the stored choice) at the new width',
+  wMod === wLink && g.expanded === 'false' && !g.pane && stored(g).open === false && Math.abs(stored(g).w - wLink) <= 2, JSON.stringify({ wLink, wMod, stored: g.stored }));
+check('the handle names its keys (aria-keyshortcuts) and is at least 24 px in both directions', /ArrowLeft/.test(await page.getAttribute('#hw-py-handle', 'aria-keyshortcuts')) && g.handle.w >= 24 && g.handle.h >= 24,
+  JSON.stringify(g.handle));
+
+// ---------------------------------------------------------------- 6b. stored values that are corrupt, too small, or too large for the window
+const withStored = async (raw, vp) => { if (vp) await page.setViewportSize(vp); await page.evaluate((r) => localStorage.setItem('hw-py-pane', r), raw); await page.reload();
+  if (!(await ready())) return null; await page.waitForTimeout(800); return geo(); };
+g = await withStored('{"open":tru');
+check('a corrupt stored value opens the pane at the default width (40% of the window)', g && g.expanded === 'true' && g.pane && Math.abs(g.pane.w - 0.4 * 1440) <= 3, JSON.stringify(g && g.pane));
+g = await withStored('{"open":true,"w":5,"h":5}');
+check('a stored width of 5 px opens a 300 px pane', g && g.pane && Math.abs(g.pane.w - 300) <= 1, JSON.stringify(g && g.pane));
+g = await withStored('{"open":true,"w":5000,"h":5000}');
+check('a stored width wider than the window leaves the viewer 320 px', g && g.pane && g.main.w >= 319 && g.pane.w <= 1440 - 280 - 24 - 319, JSON.stringify(g && { main: g.main.w, pane: g.pane.w }));
+await page.setViewportSize({ width: 900, height: 900 }); await page.waitForTimeout(500);
+g = await geo();
+check('after the window shrinks to 900 px with that stale width, the viewer still keeps 320 px', g.pane && g.main.w >= 319 && g.pane.r <= 900, JSON.stringify({ main: g.main.w, pane: g.pane && g.pane.w }));
+await page.setViewportSize({ width: 760, height: 700 }); await page.waitForTimeout(500);
+g = await geo();
+check('in one column a stale stored height of 5000 px is capped to leave the viewer 320 px of the window', g.pane && g.pane.h <= 700 - 320 + 1 && g.pane.h >= 160, JSON.stringify(g.pane));
+await withStored('{"open":true}', { width: 1440, height: 900 });
+
 // ---------------------------------------------------------------- 7. one column (under 820 px): the pane below the viewer
 await page.setViewportSize({ width: 760, height: 900 }); await page.waitForTimeout(600);
 g = await geo();

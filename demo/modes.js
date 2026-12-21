@@ -845,19 +845,19 @@ var VIEWER_MIN = 320;
 var PANE_STEP = 20;
 var PANE_BIG_STEP = 80;
 var defaultPane = () => ({ open: true, w: 0, h: 0 });
-var size = (x) => typeof x === "number" && Number.isFinite(x) && x > 0 ? Math.round(x) : 0;
+var size = (x, min) => typeof x === "number" && Number.isFinite(x) && x > 0 ? Math.max(min, Math.round(x)) : 0;
 function parsePane(raw) {
   const d = defaultPane();
   if (!raw) return d;
   try {
     const o = JSON.parse(raw);
     if (!o || typeof o !== "object") return d;
-    return { open: typeof o.open === "boolean" ? o.open : d.open, w: size(o.w), h: size(o.h) };
+    return { open: typeof o.open === "boolean" ? o.open : d.open, w: size(o.w, PANE_MIN_W), h: size(o.h, PANE_MIN_H) };
   } catch {
     return d;
   }
 }
-var serializePane = (s) => JSON.stringify({ open: s.open, w: size(s.w), h: size(s.h) });
+var serializePane = (s) => JSON.stringify({ open: s.open, w: size(s.w, PANE_MIN_W), h: size(s.h, PANE_MIN_H) });
 function clampPane(x, avail, min) {
   const max = Math.max(min, avail - VIEWER_MIN);
   return Math.round(Math.min(max, Math.max(min, x)));
@@ -1584,12 +1584,13 @@ async function installModes(o) {
     pane = parsePane(localStorage.getItem(PANE_KEY));
   } catch {
   }
+  let savedOpen = pane.open;
   const narrow = window.matchMedia("(max-width:820px)");
   const stacked = () => narrow.matches;
   const paneSize = () => stacked() ? pyPane.getBoundingClientRect().height : pyPane.getBoundingClientRect().width;
   function savePane() {
     try {
-      localStorage.setItem(PANE_KEY, serializePane(pane));
+      localStorage.setItem(PANE_KEY, serializePane({ ...pane, open: savedOpen }));
     } catch {
     }
   }
@@ -1611,10 +1612,15 @@ async function installModes(o) {
       else app.style.removeProperty(k);
     pyHandle.setAttribute("aria-expanded", String(pane.open));
     pyHandle.setAttribute("aria-label", "Python pane");
+    pyHandle.setAttribute(
+      "aria-keyshortcuts",
+      stacked() ? "Enter Space ArrowUp ArrowDown Shift+ArrowUp Shift+ArrowDown" : "Enter Space ArrowLeft ArrowRight Shift+ArrowLeft Shift+ArrowRight"
+    );
     pyHandle.textContent = stacked() ? pane.open ? "▾" : "▴" : pane.open ? "›" : "‹";
     pyHandle.title = `${pane.open ? "Collapse" : "Expand"} the Python pane (Enter or Space); arrow keys or dragging the divider resize it`;
   }
   function setPaneOpen(open, save = true) {
+    if (save) savedOpen = open;
     if (pane.open === open) return;
     pane.open = open;
     applyPane();
@@ -1624,10 +1630,12 @@ async function installModes(o) {
   function sizePane(x) {
     if (stacked()) pane.h = clampPane(x, window.innerHeight, PANE_MIN_H);
     else pane.w = clampPane(x, document.querySelector("main").getBoundingClientRect().width + (pane.open ? paneSize() : 0), PANE_MIN_W);
+    if (!pane.open) savedOpen = true;
     pane.open = true;
     applyPane();
   }
   pyHandle.addEventListener("keydown", (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     const next = nudgePane(pane.open ? paneSize() : 0, e.key, e.shiftKey, stacked());
     if (next === null) return;
     e.preventDefault();

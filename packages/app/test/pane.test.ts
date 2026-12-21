@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   PANE_BIG_STEP,
+  PANE_MIN_H,
   PANE_MIN_W,
   PANE_STEP,
   VIEWER_MIN,
@@ -28,6 +29,15 @@ describe('pane state', () => {
     expect(parsePane('{"open":"no","w":-4,"h":"big"}')).toEqual({ open: true, w: 0, h: 0 });
     expect(parsePane('{"open":false,"w":1e999}')).toEqual({ open: false, w: 0, h: 0 });
     expect(parsePane('{"w":420.6}')).toEqual({ open: true, w: 421, h: 0 });
+    expect(parsePane('{"open":tru')).toEqual(defaultPane()); // a truncated write
+    expect(parsePane('"open"')).toEqual(defaultPane());
+  });
+  it('raises stored sizes below the minimum to the minimum (a stored 5 px must not hide the pane)', () => {
+    expect(parsePane('{"open":true,"w":5,"h":5}')).toEqual({ open: true, w: PANE_MIN_W, h: PANE_MIN_H });
+    expect(parsePane(serializePane({ open: true, w: 1, h: 2 }))).toEqual({ open: true, w: PANE_MIN_W, h: PANE_MIN_H });
+  });
+  it('keeps a stored size above what the window allows (the grid caps it on screen, so a wider window gets it back)', () => {
+    expect(parsePane('{"w":5000,"h":5000}')).toEqual({ open: true, w: 5000, h: 5000 });
   });
 });
 
