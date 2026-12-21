@@ -37,9 +37,11 @@ export interface AnnotationLayerSpec extends LayerSpec {
   shader?: string;
 }
 
-/** The app's own result layers are named `hwseg ...`; everything else belongs to the person (image, their annotations). */
-export const HW_PREFIX = 'hwseg ';
-export const isHwLayer = (name: string): boolean => name.startsWith(HW_PREFIX);
+/** The app's own result layers are named `allineate ...`; everything else belongs to the person (image, their annotations). */
+export const HW_PREFIX = 'allineate ';
+/** The prefix of result layers in links and project files made before the rename (#177): still recognized, never written. */
+export const LEGACY_HW_PREFIX = 'hwseg ';
+export const isHwLayer = (name: string): boolean => name.startsWith(HW_PREFIX) || name.startsWith(LEGACY_HW_PREFIX);
 
 export const isImageLayer = (l: LayerSpec): l is ImageLayerSpec => l.type === 'image';
 export const isSegmentationLayer = (l: LayerSpec): l is SegmentationLayerSpec => l.type === 'segmentation';

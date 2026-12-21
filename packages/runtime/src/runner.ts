@@ -3,15 +3,18 @@
 // result as label blocks for the segmentation volume (core SegmentationStore). The same function runs a fresh view and a
 // regeneration from a shared link: only the job description differs.
 import type { LabelBlock } from '@hwseg/core';
-import { outputBytes, type Backend, type Detection, type PreparedJob, type TileOutput } from './backend.js';
-import { ByteLru } from './cache.js';
+import { outputBytes, type Backend, type Detection, type PreparedJob, type TileOutput, type TileVariant } from './backend.js';
+import { ByteLru, canonicalJson } from './cache.js';
 import { raceCancel, throwIfCancelled } from './cancel.js';
 import { tileKeyPrefix, type JobDescription } from './job.js';
 import { decodeChannels } from './onnx.js';
-import { FeatherAssembler, boxArea, planTiles, type Tile } from './tiler.js';
+import { FeatherAssembler, boxArea, clampBox, planTiles, type Tile } from './tiler.js';
 
 export interface RunLimits {
-  /** memory guard: most bytes of labels one result may hold (4 bytes per voxel); farther tiles are not run beyond it */
+  /**
+   * memory guard: most bytes of labels one result may hold (4 bytes per voxel); farther tiles are not run beyond it, and a run
+   * whose first tile alone exceeds it is refused. With a cache, also what its shared budget leaves (ByteLru.available).
+   */
   maxResultBytes: number;
   /** most tiles one run may use (time guard) */
   maxTiles: number;
@@ -56,6 +59,11 @@ export interface RunOptions extends Partial<RunLimits> {
   center?: readonly [number, number];
   /** feather backends: also return the blended float outputs (JobResult.float; for parity tests) */
   keepFloat?: boolean;
+  /**
+   * awaited before each tile: the scheduler may run a more urgent job there (JobContext.pause, issue #110); the tile in flight
+   * is never interrupted
+   */
+  pause?: () => Promise<void>;
 }
 
 /** Blended float outputs over one tile core (level voxels, half-open), one array per channel (z, y, x). */
@@ -75,6 +83,8 @@ export interface JobResult {
   extra?: Record<string, Uint8Array>;
   /** what the backend reported with its last computed tile (TileOutput.info) */
   info?: Record<string, unknown>;
+  /** what the tiles ran on (weights, execution provider, precision): prepare's, or the last computed tile's (TileVariant) */
+  variant?: TileVariant;
   /** tiles over the box, tiles run (or reused), tiles reused from the cache, tiles left out by the guards */
   nTiles: number;
   nUsed: number;
@@ -99,8 +109,15 @@ export function tilesFor(job: JobDescription, prep: PreparedJob, center?: readon
   return planTiles(job.box, { core: prep.core, halo: prep.halo, bounds: prep.bounds, align: prep.align, ...(center ? { center } : {}) });
 }
 
-/** Memory and time guard: the tiles (centre first) a run may use within the limits; the rest are skipped. */
-export function guardTiles(tiles: readonly Tile[], planes: number, limits: RunLimits): { use: Tile[]; skipped: number; reason?: string } {
+/**
+ * Memory and time guard: the tiles (centre first) a run may use within the limits, and the bytes of labels they make; the
+ * rest are skipped. A first tile larger than the result cap is not admitted either (`use` is empty: the run is refused).
+ */
+export function guardTiles(
+  tiles: readonly Tile[],
+  planes: number,
+  limits: RunLimits,
+): { use: Tile[]; skipped: number; reason?: string; bytes: number } {
   const use: Tile[] = [];
   let bytes = 0;
   let reason: string | undefined;
@@ -110,19 +127,35 @@ export function guardTiles(tiles: readonly Tile[], planes: number, limits: RunLi
       reason = `more than ${limits.maxTiles} tiles`;
       break;
     }
-    if (use.length && bytes + b > limits.maxResultBytes) {
+    if (bytes + b > limits.maxResultBytes) {
       reason = `the result would exceed ${Math.round(limits.maxResultBytes / 2 ** 20)} MiB of labels`;
+      if (!use.length) reason = `its first tile alone would exceed ${Math.round(limits.maxResultBytes / 2 ** 20)} MiB of labels`;
       break;
     }
     bytes += b;
     use.push(t);
   }
-  return { use, skipped: tiles.length - use.length, ...(reason ? { reason } : {}) };
+  return { use, skipped: tiles.length - use.length, ...(reason ? { reason } : {}), bytes };
 }
 
-/** Cache key of one tile of a job. */
-export const tileKey = (prefix: string, prep: PreparedJob, t: Tile): string =>
-  `${prefix}|${prep.halo}|${t.read.join(',')}|${t.core.join(',')}`;
+/**
+ * The job over its run box clipped to the level's shape (`prep.bounds`, known once the backend has prepared it), so tiles are
+ * never planned over voxels the level does not have (issue #112). A box that does not overlap the level is refused.
+ */
+export function clampJob(job: JobDescription, prep: PreparedJob): JobDescription {
+  const box = clampBox(job.box, prep.bounds);
+  if (!(box[1] > box[0] && box[3] > box[2])) {
+    throw new RangeError(`the run box ${JSON.stringify(job.box)} does not overlap level ${job.level} (${prep.bounds.join(' x ')} voxels)`);
+  }
+  return box.every((v, i) => v === job.box[i]) ? job : { ...job, box };
+}
+
+/**
+ * Cache key of one tile of a job: the job's prefix (tileKeyPrefix), what the tile runs on (TileVariant: weights, execution
+ * provider, precision; prepare's by default), the halo and the tile's boxes.
+ */
+export const tileKey = (prefix: string, prep: PreparedJob, t: Tile, variant: TileVariant | undefined = prep.variant): string =>
+  `${prefix}|${canonicalJson(variant ?? {})}|${prep.halo}|${t.read.join(',')}|${t.core.join(',')}`;
 
 function offsetIds(lab: Uint32Array, base: number): Uint32Array {
   if (!base) return lab;
@@ -133,8 +166,16 @@ function offsetIds(lab: Uint32Array, base: number): Uint32Array {
 
 const now = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
-/** Run a job on a backend. Rejects with CancelledError as soon as `signal` aborts (the tile in flight finishes in the background). */
+/**
+ * Run a job on a backend. Rejects with CancelledError as soon as `signal` aborts (the tile in flight finishes in the background).
+ * With a cache, the result's bytes are reserved in the cache's shared budget while the job runs (ByteLru.reserve, issue #112).
+ */
 export async function runJob(job: JobDescription, backend: Backend, o: RunOptions = {}): Promise<JobResult> {
+  let release: (() => void) | undefined;
+  return runTiles(job, backend, o, (r) => (release = r)).finally(() => release?.());
+}
+
+async function runTiles(job: JobDescription, backend: Backend, o: RunOptions, hold: (release: () => void) => void): Promise<JobResult> {
   const t0 = now();
   const { signal, onProgress } = o;
   const limits: RunLimits = {
@@ -147,10 +188,16 @@ export async function runJob(job: JobDescription, backend: Backend, o: RunOption
   const ctx = { ...(signal ? { signal } : {}), ...(o.say ? { say: o.say } : {}) };
   const prep = await raceCancel(backend.prepare(job, ctx), signal);
   onProgress?.({ key: job.key, phase: 'prepared', done: 0, total: 0, cached: 0, seconds: seconds(), ...epOf(prep.info) });
+  job = clampJob(job, prep);
   const cache = prep.caps.cacheable === false ? null : (o.cache ?? null);
   const tiles = tilesFor(job, prep, o.center);
   const planes = job.z.zB2 - job.z.zA2;
-  const { use, skipped, reason } = guardTiles(tiles, planes, limits);
+  // the result shares the cache's budget with the cached tiles and the other runs in progress: tiles are evicted to make room
+  // for it (reserve) rather than the run refused; only what the other runs hold limits it
+  if (o.cache) limits.maxResultBytes = Math.min(limits.maxResultBytes, o.cache.available);
+  const { use, skipped, reason, bytes } = guardTiles(tiles, planes, limits);
+  if (tiles.length && !use.length) throw new RangeError(`run refused: ${reason}; zoom in or run fewer planes`);
+  if (o.cache) hold(o.cache.reserve(bytes));
   const prefix = tileKeyPrefix(job);
   const blocks: LabelBlock[] = [];
   const comps: Detection[] = [];
@@ -164,18 +211,23 @@ export async function runJob(job: JobDescription, backend: Backend, o: RunOption
   const float: FloatBlock[] = [];
   let channels: string[] | undefined;
   const { zA, zB, zA2 } = job.z;
+  // what the tiles run on: prepare's expectation, then what the last computed tile reported (a WebGPU run that fell back to
+  // WASM runs the rest of the job on WASM): cached tiles are looked up under it
+  let variant = prep.variant;
   for (let i = 0; i < use.length; i++) {
     const t = use[i]!;
+    if (o.pause) await o.pause();
     throwIfCancelled(signal);
-    const key = tileKey(prefix, prep, t);
-    let out = cache?.get(key);
+    let out = cache?.get(tileKey(prefix, prep, t, variant));
     if (out) cached++;
     else {
       const ts = now();
+      const asked = variant;
       const p = backend.runTile(prep, job, t, ctx);
-      // a tile still computing when the job is cancelled is kept for a later run of the same job (resume)
-      if (cache) p.then((r) => cache.set(key, r, outputBytes(r))).catch(() => {});
+      // a tile still computing when the job is cancelled is kept for a later run of the same job (resume), under what it ran on
+      if (cache) p.then((r) => cache.set(tileKey(prefix, prep, t, r.variant ?? asked), r, outputBytes(r))).catch(() => {});
       out = await raceCancel(p, signal);
+      if (out.variant) variant = out.variant;
       tileMs.push(now() - ts);
     }
     const [y0, y1, x0, x1] = t.core;
@@ -215,6 +267,7 @@ export async function runJob(job: JobDescription, backend: Backend, o: RunOption
     comps,
     ...(extra ? { extra } : {}),
     ...(info ? { info } : {}),
+    ...(variant ? { variant } : {}),
     nTiles: tiles.length,
     nUsed: use.length,
     cached,

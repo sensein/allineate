@@ -448,7 +448,7 @@
    },
    "licence": "CC-BY-4.0 (weights; training data DANDI:000108, CC-BY-4.0, with attribution)",
    "training_data": "DANDI:000108 snapshot bank v1, train split (2940 views of 16 x 128 x 128, 4 subjects, 15 stains); rule-made weak labels only, no human labels",
-   "author": "hwseg 3-D U-Net baseline (issue #12, run unet3d-inlog, the model card's run: second recipe, seed 12, checkpoint 3000; retrained 2026-12-20 from commit 97c49d6 and exported with python -m hwseg.train.export; weights on Hugging Face, sensein/allineate)",
+   "author": "allineate 3-D U-Net baseline (issue #12, run unet3d-inlog, the model card's run: second recipe, seed 12, checkpoint 3000; retrained 2026-12-20 from commit 97c49d6 and exported with python -m hwseg.train.export; weights on Hugging Face, sensein/allineate)",
    "status": "experimental",
    "status_reason": "draft, agrees with rule-made labels: trained only on rule-made weak labels (issue #12), so outputs are drafts to correct in Annotate mode, not results; gates not run",
    "limits": [
@@ -531,7 +531,7 @@
    },
    "licence": "CC-BY-4.0 (weights; training data DANDI:000108, CC-BY-4.0, with attribution)",
    "training_data": "DANDI:000108 snapshot bank v1, train split (2940 views of 16 x 128 x 128, 4 subjects, 15 stains); rule-made weak labels only, no human labels",
-   "author": "hwseg 3-D U-Net baseline (issue #12, run unet3d-inlog, the model card's run: second recipe, seed 12, checkpoint 3000; retrained 2026-12-20 from commit 97c49d6 and exported with python -m hwseg.train.export; weights on Hugging Face, sensein/allineate)",
+   "author": "allineate 3-D U-Net baseline (issue #12, run unet3d-inlog, the model card's run: second recipe, seed 12, checkpoint 3000; retrained 2026-12-20 from commit 97c49d6 and exported with python -m hwseg.train.export; weights on Hugging Face, sensein/allineate)",
    "status": "experimental",
    "status_reason": "draft, agrees with rule-made labels: trained only on rule-made weak labels (issue #12), so outputs are drafts to correct in Annotate mode, not results; gates not run",
    "limits": [
@@ -620,7 +620,7 @@
    },
    "licence": "CC-BY-4.0 (weights; trained on synthetic data, priors from DANDI:000108, CC-BY-4.0)",
    "training_data": "synthetic volumes only (hwseg.synth.generator, issue #157): AnyStar-style star-convex nuclei on DANDI:000108 voxel grids with a light-sheet forward model; size, density and contrast priors measured per voxel grid on the snapshot bank v1 train split (CC-BY-4.0) through the interim nuclei rule; nuclei under a contrast-to-noise floor are don't-care; no real image or label trained on",
-   "author": "hwseg synthetic-data detector (issue #157, run synth-detect-v2 det3d: 3-D U-Net nuclei head, 1.37 M parameters, 6000 steps, trained from commit 2e9fd9f and exported with python -m hwseg.synth.export; weights on Hugging Face, sensein/allineate)",
+   "author": "allineate synthetic-data detector (issue #157, run synth-detect-v2 det3d: 3-D U-Net nuclei head, 1.37 M parameters, 6000 steps, trained from commit 2e9fd9f and exported with python -m hwseg.synth.export; weights on Hugging Face, sensein/allineate)",
    "status": "experimental",
    "status_reason": "synthetic-data detector: finds nuclei on public labeled data but its masks are small; no gate run, no human labels of 000108",
    "limits": [
@@ -711,7 +711,7 @@
    },
    "licence": "CC-BY-4.0 (weights; trained on synthetic data, priors from DANDI:000108, CC-BY-4.0)",
    "training_data": "synthetic volumes only (hwseg.synth.generator, issue #157): AnyStar-style star-convex nuclei on DANDI:000108 voxel grids with a light-sheet forward model; size, density and contrast priors measured per voxel grid on the snapshot bank v1 train split (CC-BY-4.0) through the interim nuclei rule; nuclei under a contrast-to-noise floor are don't-care; no real image or label trained on",
-   "author": "hwseg synthetic-data detector (issue #157, run synth-detect-v2 det2d: U-Net with in-plane kernels, each plane on its own, 0.48 M parameters, 6000 steps, trained from commit 2e9fd9f and exported with python -m hwseg.synth.export; weights on Hugging Face, sensein/allineate)",
+   "author": "allineate synthetic-data detector (issue #157, run synth-detect-v2 det2d: U-Net with in-plane kernels, each plane on its own, 0.48 M parameters, 6000 steps, trained from commit 2e9fd9f and exported with python -m hwseg.synth.export; weights on Hugging Face, sensein/allineate)",
    "status": "experimental",
    "status_reason": "synthetic-data detector for single planes and sparse stacks: finds nuclei on public labeled data but its masks are small; no gate run, no human labels of 000108",
    "limits": [

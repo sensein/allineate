@@ -54,7 +54,11 @@ export interface SlicePanel {
 /** The parts of Neuroglancer's `Viewer` (window.viewer) the core uses. */
 export interface NgViewerLike {
   state: { toJSON(): unknown; changed: SignalLike };
-  layerSpecification: { restoreState(layers: unknown): void };
+  layerSpecification: {
+    restoreState(layers: unknown): void;
+    /** merges the layers' spaces into the global one; retained, it keeps the dimensions it has (src/coordinate_transform.ts) */
+    coordinateSpaceCombiner?: { retain(): () => void };
+  };
   layerManager: { managedLayers: readonly ManagedLayerLike[]; layersChanged?: SignalLike };
   mouseState: { active?: boolean; setActive(v: boolean): void; position: ArrayLike<number> };
   display: { panels: Iterable<PanelLike> };
@@ -118,7 +122,7 @@ export function permuteSpace(cs: CoordinateSpaceLike, newToOld: readonly number[
 export interface SettledOptions {
   /** quiet time after the last change (ms) */
   delayMs?: number;
-  /** layers whose appearance or removal is not a view change (default: the app's own `hwseg ...` layers) */
+  /** layers whose appearance or removal is not a view change (default: the app's own `allineate ...` layers) */
   ignoreLayer?: (name: string) => boolean;
   /** while this returns false, changes are not tracked at all */
   enabled?: () => boolean;
@@ -227,17 +231,27 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
     if (text === before) return false;
     patch();
     quietMouse();
-    viewer.layerSpecification.restoreState(JSON.parse(text));
+    // Hold the global coordinate space for the restore, as Neuroglancer does while a layer loads. The restore removes the
+    // layers one by one: the space follows the ones left (segmentation layers after the image have no t), then empties.
+    // The first layer to bind back has every dimension again, and Position re-centres when the rank changed (to 0.5 on
+    // every axis after an annotation layer). Held, the space keeps its dimensions until the new layers have loaded.
+    const release = viewer.layerSpecification.coordinateSpaceCombiner?.retain();
+    try {
+      viewer.layerSpecification.restoreState(JSON.parse(text));
+    } finally {
+      release?.();
+    }
     urls = null;
     patch();
     keepView(Object.keys(st.dimensions ?? {}), st.position, Array.isArray(st.displayDimensions) ? st.displayDimensions : null);
     return true;
   }
 
-  // Rebuilding the layer list empties the global coordinate space for a moment, and Neuroglancer then builds it again in the
-  // layers' order and falls back to its default display dimensions (the first three: t, z, y on a zarr strip), while the
-  // position keeps its values by index. Once the space has every dimension again, put back the view's own: the dimension order
-  // (the person may have reordered them in the position bar), the position (by dimension name) and the display dimensions.
+  // Without the hold above (a viewer with no combiner to retain), rebuilding the layer list empties the global coordinate
+  // space for a moment, and Neuroglancer then builds it again in the layers' order and falls back to its default display
+  // dimensions (the first three: t, z, y on a zarr strip), while the position keeps its values by index. Once the space has
+  // every dimension again, put back the view's own: the dimension order (the person may have reordered them in the position
+  // bar), the position (by dimension name) and the display dimensions.
   //
   // While one rebuild is settling, the view is a transient one (an emptied or half-built space, default display dimensions),
   // so a second setLayers in that time keeps the first pending view instead of capturing the transient one; the watch ends

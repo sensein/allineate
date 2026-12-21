@@ -22,11 +22,11 @@ import { decide, emptyReview, exportReview, progress, randomQueue, reviewCsv, st
 
 const LAYERS = [
   { name: 'slab (10 strips, stitched)', type: 'image' },
-  { name: 'hwseg hier_regions', type: 'segmentation' },
+  { name: 'allineate hier_regions', type: 'segmentation' },
   { name: 'python blobs', type: 'segmentation' },
   { name: 'trace: regions', type: 'segmentation' },
   { name: 'trace outlines', type: 'annotation' },
-  { name: 'hwseg cells', type: 'annotation', visible: false },
+  { name: 'allineate cells', type: 'annotation', visible: false },
 ];
 
 describe('the mode in links', () => {
@@ -132,7 +132,7 @@ describe('Compare', () => {
   it('pairs A = image and labels, B = image and model results by default, and only names layers that exist', () => {
     expect(defaultPairing(LAYERS)).toEqual({
       a: ['slab (10 strips, stitched)', 'trace: regions', 'trace outlines'],
-      b: ['slab (10 strips, stitched)', 'hwseg hier_regions', 'python blobs', 'hwseg cells'],
+      b: ['slab (10 strips, stitched)', 'allineate hier_regions', 'python blobs', 'allineate cells'],
     });
     expect(pairingFor({ a: ['gone', 'python blobs'], b: ['trace outlines'], link: [] }, LAYERS)).toEqual({
       a: ['python blobs'],
@@ -142,11 +142,27 @@ describe('Compare', () => {
   });
 });
 
+describe('result layers of links made before the rename (#177)', () => {
+  const OLD = [
+    { name: 'slab (10 strips, stitched)', type: 'image' },
+    { name: 'hwseg regions (hierarchical): depth bands / white matter', type: 'segmentation' },
+    { name: 'hwseg detections', type: 'annotation' },
+    { name: 'trace outlines', type: 'annotation' },
+  ];
+  it('pairs and hides `hwseg ...` layers as model results, like `allineate ...` ones', () => {
+    expect(defaultPairing(OLD)).toEqual({
+      a: ['slab (10 strips, stitched)', 'trace outlines'],
+      b: ['slab (10 strips, stitched)', 'hwseg regions (hierarchical): depth bands / white matter', 'hwseg detections'],
+    });
+    expect(blindHides(OLD)).toEqual(['hwseg regions (hierarchical): depth bands / white matter', 'hwseg detections']);
+  });
+});
+
 describe('Compare keeps every layer', () => {
-  const layers = [{ name: 'img', type: 'image' }, { name: 'NN', type: 'image' }, { name: 'trace: regions' }, { name: 'hwseg cells' }];
+  const layers = [{ name: 'img', type: 'image' }, { name: 'NN', type: 'image' }, { name: 'trace: regions' }, { name: 'allineate cells' }];
   it('parks the layers neither group lists (Neuroglancer would drop them)', () => {
-    expect(parkedLayers(layers, ['img'], ['img', 'hwseg cells'])).toEqual(['NN', 'trace: regions']);
-    expect(parkedLayers(layers, ['img', 'NN', 'trace: regions'], ['hwseg cells'])).toEqual([]);
+    expect(parkedLayers(layers, ['img'], ['img', 'allineate cells'])).toEqual(['NN', 'trace: regions']);
+    expect(parkedLayers(layers, ['img', 'NN', 'trace: regions'], ['allineate cells'])).toEqual([]);
   });
   it("reads the person's A list back without the parked layers", () => {
     expect(unpark({ a: ['img', 'NN', 'trace: regions'], b: ['img'] }, ['NN', 'trace: regions'])).toEqual({ a: ['img'], b: ['img'] });
@@ -163,7 +179,7 @@ describe('Annotate', () => {
     expect(classForKey('a', regions)).toBeNull();
   });
   it("blind mode hides visible model, Python and other layers, never the image or this page's tracing", () => {
-    expect(blindHides(LAYERS)).toEqual(['hwseg hier_regions', 'python blobs']);
+    expect(blindHides(LAYERS)).toEqual(['allineate hier_regions', 'python blobs']);
   });
 });
 

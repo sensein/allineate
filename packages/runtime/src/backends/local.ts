@@ -35,21 +35,30 @@ export interface DeviceInfo {
  * Run one call of the legacy segmentation code (segVolume, segRegion, recommendExposure) around its GPU work: a cancelled
  * request stops when its crop has been read, before any work reaches the device (submitted GPU work cannot be interrupted,
  * and terminating the worker then stalls the browser's GPU process: issue #141), and ctx.gpu is told while the work runs on
- * `engine` (never when there is none).
+ * `engine` (never when there is none). Work submitted in steps (hier programs: `between`, issue #163) reports the device
+ * idle between two steps and stops there when the request was cancelled, so a cancel waits for one step, not the whole slab.
  */
 export async function onDevice<T>(
   ctx: TileContext,
   engine: GPUEngine | null,
-  call: (onStage: (stage: 'fetch' | 'run') => void) => Promise<T>,
+  call: (onStage: (stage: 'fetch' | 'run') => void, between: () => void) => Promise<T>,
 ): Promise<T> {
   let on = false;
   try {
-    return await call((stage) => {
-      if (stage !== 'run') return;
-      throwIfCancelled(ctx.signal);
-      // only work on a real device holds the worker: a call that runs on the CPU (no engine) may be replaced as before
-      if (engine && !on) ctx.gpu?.((on = true));
-    });
+    return await call(
+      (stage) => {
+        if (stage !== 'run') return;
+        throwIfCancelled(ctx.signal);
+        // only work on a real device holds the worker: a call that runs on the CPU (no engine) may be replaced as before
+        if (engine && !on) ctx.gpu?.((on = true));
+      },
+      () => {
+        // the step before has run and the next is not submitted: the worker may be replaced here, and a cancel stops the call
+        if (on) ctx.gpu?.((on = false));
+        throwIfCancelled(ctx.signal);
+        if (engine) ctx.gpu?.((on = true));
+      },
+    );
   } finally {
     if (on) ctx.gpu?.(false);
   }
@@ -276,8 +285,8 @@ export class LocalBackends {
         const [Y0, Y1, X0, X1] = tile.read;
         const { zA2, zB2 } = job.z;
         const t0 = performance.now();
-        const r = await onDevice(ctx, engine, (onStage) =>
-          segVolume(vol, engine, prog, job.level, zA2, zB2, Y0, Y1, X0, X1, adjust, { halo: false, onStage }),
+        const r = await onDevice(ctx, engine, (onStage, between) =>
+          segVolume(vol, engine, prog, job.level, zA2, zB2, Y0, Y1, X0, X1, adjust, { halo: false, onStage, between }),
         );
         const t1 = performance.now();
         // where the time goes: reading + the program on the GPU + readback, then labelling on the CPU (for the benchmarks)
@@ -347,8 +356,8 @@ export class LocalBackends {
     const zl = job.z.zA;
     if (job.backend !== 'composite') {
       const prog = await this.programs.get(job.model);
-      const r = await onDevice(ctx, engine, (onStage) =>
-        segRegion(vol, engine, prog, job.level, zl, y0, y1, x0, x1, null, { halo: false, onStage }),
+      const r = await onDevice(ctx, engine, (onStage, between) =>
+        segRegion(vol, engine, prog, job.level, zl, y0, y1, x0, x1, null, { halo: false, onStage, between }),
       );
       const { w, h } = r;
       const lab = new Uint32Array(w * h);
@@ -403,7 +412,17 @@ export class LocalBackends {
         if (!M) throw new Error(`unknown reference model ${job.kind}`);
         ndJobStart(job.kind);
         const t = tilingFor(job, { backend: id, levels: vol.levels, M, viewIndependent: false, fresh: !!job.fresh });
-        return { key: job.key, core: t.core, halo: t.halo, align: t.align, bounds: t.bounds, caps: caps(id, false, false) };
+        // the provider is known once the model's session exists (an earlier job); each tile reports the one it ran on
+        const { ep } = ndInfo(job.kind);
+        return {
+          key: job.key,
+          core: t.core,
+          halo: t.halo,
+          align: t.align,
+          bounds: t.bounds,
+          caps: caps(id, false, false),
+          ...(ep ? { variant: { ep } } : {}),
+        };
       },
       runTile: async (prep, job, tile, ctx = {}): Promise<TileOutput> => {
         const vol = await this.volumes.open(job.src);
@@ -428,7 +447,8 @@ export class LocalBackends {
         const full = ves ? r.cls! : r.lab!;
         const objs = ves ? [] : keepObjects((r.objs ?? []) as unknown as Detection[], tile, job);
         const info = ndInfo(job.kind) as unknown as Record<string, unknown>;
-        return { lab: cropToCore(u32(full), tile.read, tile.core, Z), z0: zA2, z1: zB2, n: ves ? 0 : (r.n ?? 0), objs, info };
+        const variant = typeof info.ep === 'string' ? { variant: { ep: info.ep } } : {};
+        return { lab: cropToCore(u32(full), tile.read, tile.core, Z), z0: zA2, z1: zB2, n: ves ? 0 : (r.n ?? 0), objs, info, ...variant };
       },
     };
   }

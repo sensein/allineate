@@ -267,8 +267,9 @@ var Lru = class {
 };
 
 // packages/core/src/layers.ts
-var HW_PREFIX = "hwseg ";
-var isHwLayer = (name) => name.startsWith(HW_PREFIX);
+var HW_PREFIX = "allineate ";
+var LEGACY_HW_PREFIX = "hwseg ";
+var isHwLayer = (name) => name.startsWith(HW_PREFIX) || name.startsWith(LEGACY_HW_PREFIX);
 var isImageLayer = (l) => l.type === "image";
 var isSegmentationLayer = (l) => l.type === "segmentation";
 function segLayer(name, source, alpha, extra = {}) {
@@ -828,7 +829,12 @@ function createViewerCore(viewer) {
     if (text === before) return false;
     patch();
     quietMouse();
-    viewer.layerSpecification.restoreState(JSON.parse(text));
+    const release = viewer.layerSpecification.coordinateSpaceCombiner?.retain();
+    try {
+      viewer.layerSpecification.restoreState(JSON.parse(text));
+    } finally {
+      release?.();
+    }
     urls = null;
     patch();
     keepView(Object.keys(st.dimensions ?? {}), st.position, Array.isArray(st.displayDimensions) ? st.displayDimensions : null);
@@ -1183,6 +1189,7 @@ export {
   CLAIM,
   HEADER_ONLY,
   HW_PREFIX,
+  LEGACY_HW_PREFIX,
   Lru,
   NG,
   NG_SHADER,

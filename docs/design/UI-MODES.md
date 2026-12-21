@@ -57,7 +57,8 @@ headless screenshots, so the one overlay in the mockups (Review's yellow outline
   rail, a class palette with keyboard shortcuts and the label set's state, and hides model menus. **Compare** shows two
   (later up to four) Neuroglancer layer groups side by side with linked position and zoom, each with its own layers.
   **Review** steps through a queue of fields of view with Accept / Reject / Unsure and reasons, with Neuroglancer's chrome
-  hidden. **Workbench** gives the Python panel most of the screen, with text, figure and layer outputs.
+  hidden. **Workbench** puts all controls on the left and Python in a pane beside the viewer (40% of the window by default,
+  resizable and collapsible, #218), with text, figure and layer outputs.
 - **Everything Compare and Review need from Neuroglancer exists in the pinned build** and was checked: a row of two
   layer-group viewers restores from the state, its groups share position and zoom by default, a drag in one moves both,
   a group can be unlinked through the state, and the top bar and layer panel can be hidden through the state
@@ -195,7 +196,8 @@ project file (#22). The bar replaces today's banner row, so the page loses no he
   text output, figures and tables, and the layers the code wrote; redefine `ng.trace.fill`. `ng.read()` gives voxels
   without data (strip padding, chunks missing from the store, outside the strips of a slab) as NaN with `v.valid` False;
   the `ng.util` helpers skip them, `v.filled()` serves scipy, and `ng.segmentation()` writes 0 there.
-- **Layout:** Neuroglancer on the left (about 55%), the Python panel on the right: demo picker, editor, Run, Self-test, and
+- **Layout:** all controls on the left, Neuroglancer in the middle, the Python pane on the right (below the viewer under
+  820 px) behind a divider that resizes and collapses it (#218): demo picker, editor, Run, Self-test, and
   an output area with tabs **Console**, **Figures** (PNG images the code emits, for example from matplotlib) and **Layers**
   (the layers the last runs wrote, with show/hide and remove).
 - **Security:** Workbench changes nothing about who may run what. Code carried by a link is still shown and must be
@@ -242,7 +244,7 @@ replaces the iframe; a mode switch must not call it).
 | View: position, zoom (`crossSectionScale`), orientation, plane | Neuroglancer state | kept. Zoom is kept as a scale (micrometres per pixel), not as a field of view: in Compare each group is half as wide and shows half the field at the same scale, so a model chooses the same pyramid level in both modes |
 | Layout | Neuroglancer state | set by the mode; each mode remembers the person's last layout within it |
 | Image and channel layers, display windows (#52 channel state `ui.ch`) | Neuroglancer layers + shell | kept |
-| Model result layers (`hwseg ...`) | Neuroglancer layers, served from memory | kept; Annotate shows one as the reference overlay, blind mode hides them all |
+| Model result layers (`allineate ...`; `hwseg ...` in older links) | Neuroglancer layers, served from memory | kept; Annotate shows one as the reference overlay, blind mode hides them all |
 | Traced labels (`trace: <task>`, `trace outlines`), undo/redo stacks | the trace store in the Neuroglancer page (#42) | kept: the frame is not reloaded, so the store and its history survive |
 | Python runtime, `hw-py-code` | Neuroglancer page, `localStorage` | kept |
 | Annotate tool settings (task, class, stroke, simplify, smooth, blind) | shell | kept for the next visit to Annotate |
@@ -288,7 +290,7 @@ the per-mode state types. The DOM side is the shell.
 | Channels (`demo/channels-ui.js`, #52, branch `issue-18-multichannel`) | `<details id="chanpanel">` | Explore sidebar; per-group picker in Compare (one channel state; each group lists the channel layers it shows) |
 | Model menu and run (`demo/shell.js`, hook `run()`) | sidebar | Explore sidebar; Compare's group headers and "run both" |
 | Trace regions (`demo/trace-ui.js` + shell controls, #42) | `<details id="tracepanel">` | Annotate's right panel and tool rail. The controls keep their ids and drive `window.__hwNg.trace.set()` as today; the palette is a new rendering of the class select |
-| Python (`demo/shell.js` + `window.__hwNg.runPython`) | `<details id="pypanel">` | Workbench's right panel; output tabs are new |
+| Python (`demo/shell.js` + `window.__hwNg.runPython`) | `<details id="pypanel">` | Workbench's pane beside the viewer (below it under 820 px), with a draggable divider and a collapse handle; open state and size kept per browser (#218); output tabs are new |
 | Banner (`demo/banner.js`) | top row | merged into the top bar's status |
 | Info list, legend | sidebar | Explore; item info in Review |
 

@@ -19,6 +19,7 @@ import {
 } from '../../../core/src/layout.js';
 import { adopt, byId, download, h, isTyping, section, setControl } from './dom.js';
 import { buildExplore, type Channel, type ExploreShell } from './explore.js';
+import { PANE_KEY, PANE_MIN_H, PANE_MIN_W, clampPane, defaultPane, nudgePane, parsePane, serializePane, type PaneState } from './pane.js';
 import {
   DECISION_KEYS,
   DECISIONS,
@@ -574,7 +575,136 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     );
     tabs.append(b);
   }
-  panel('workbench', 'right', h('h3', {}, 'Python on this view'), wbCode, wbRun, tabs, tabBody);
+  const pyPane = panel('workbench', 'right', h('h3', {}, 'Python on this view'), wbCode, wbRun, tabs, tabBody);
+  pyPane.id = 'hw-pypane';
+  pyPane.setAttribute('role', 'region');
+  pyPane.setAttribute('aria-label', 'Python on this view');
+  // the divider between the viewer and the pane (#218): drag it to resize; its handle collapses and expands the pane
+  const pyHandle = h('button', { type: 'button', id: 'hw-py-handle', 'aria-controls': 'hw-pypane', 'aria-expanded': 'true' });
+  const pySplit = h('div', { className: 'hw-split', id: 'hw-py-split', dataset: { for: 'workbench' } }, pyHandle);
+  app.append(pySplit);
+  let pane: PaneState = defaultPane();
+  try {
+    pane = parsePane(localStorage.getItem(PANE_KEY));
+  } catch {
+    /* private mode */
+  }
+  // what is stored is the person's own choice: a pane opened by a link (setPaneOpen(true, false)) stays open on screen but
+  // is stored as it was, until the person toggles or resizes it
+  let savedOpen = pane.open;
+  const narrow = window.matchMedia('(max-width:820px)'); // the one-column layout (#185): the pane sits below the viewer
+  const stacked = () => narrow.matches;
+  const paneSize = () => (stacked() ? pyPane.getBoundingClientRect().height : pyPane.getBoundingClientRect().width);
+  function savePane() {
+    try {
+      localStorage.setItem(PANE_KEY, serializePane({ ...pane, open: savedOpen }));
+    } catch {
+      /* private mode */
+    }
+  }
+  /** Neuroglancer lays out its panels on the frame's resize event: send one once the grid has its new size */
+  function ngResize() {
+    requestAnimationFrame(() => {
+      try {
+        byId<HTMLIFrameElement>('ng')?.contentWindow?.dispatchEvent(new Event('resize'));
+      } catch {
+        /* the frame is loading */
+      }
+    });
+  }
+  function applyPane() {
+    document.body.dataset.hwPy = pane.open ? 'open' : 'closed';
+    for (const [k, v] of [
+      ['--hw-py-w', pane.w],
+      ['--hw-py-h', pane.h],
+    ] as const)
+      if (v) app.style.setProperty(k, `${v}px`);
+      else app.style.removeProperty(k);
+    pyHandle.setAttribute('aria-expanded', String(pane.open));
+    pyHandle.setAttribute('aria-label', 'Python pane');
+    pyHandle.setAttribute(
+      'aria-keyshortcuts',
+      stacked()
+        ? 'Enter Space ArrowUp ArrowDown Shift+ArrowUp Shift+ArrowDown'
+        : 'Enter Space ArrowLeft ArrowRight Shift+ArrowLeft Shift+ArrowRight',
+    );
+    pyHandle.textContent = stacked() ? (pane.open ? '▾' : '▴') : pane.open ? '›' : '‹';
+    pyHandle.title = `${pane.open ? 'Collapse' : 'Expand'} the Python pane (Enter or Space); arrow keys or dragging the divider resize it`;
+  }
+  function setPaneOpen(open: boolean, save = true) {
+    if (save) savedOpen = open;
+    if (pane.open === open) return;
+    pane.open = open;
+    applyPane();
+    if (save) savePane();
+    ngResize();
+  }
+  /** set the pane's size (kept within its limits), opening it; drawn at once, stored and sent to Neuroglancer by the caller */
+  function sizePane(x: number) {
+    if (stacked()) pane.h = clampPane(x, window.innerHeight, PANE_MIN_H);
+    else pane.w = clampPane(x, document.querySelector('main')!.getBoundingClientRect().width + (pane.open ? paneSize() : 0), PANE_MIN_W);
+    if (!pane.open) savedOpen = true; // dragging or a key opened a collapsed pane: the person's choice
+    pane.open = true; // resizing a pane a link opened stores its size, not an open state the person did not choose
+    applyPane();
+  }
+  pyHandle.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return; // the browser's and the system's own shortcuts
+    const next = nudgePane(pane.open ? paneSize() : 0, e.key, e.shiftKey, stacked());
+    if (next === null) return;
+    e.preventDefault();
+    if (!pane.open) {
+      if (next > 0) setPaneOpen(true); // a growing key opens the pane at its stored size
+      return;
+    }
+    sizePane(next);
+    savePane();
+    ngResize();
+  });
+  // a press on the divider is captured, so a drag goes on over the Neuroglancer frame; a press and release on the handle
+  // without moving toggles the pane (the captured release may not send the handle a click). The click handler serves the
+  // keyboard (Enter, Space) and any click that came without that press.
+  let drag: { x: number; y: number; size: number; id: number; onHandle: boolean } | null = null;
+  let dragged = false;
+  let pointerToggled = false;
+  pyHandle.addEventListener('click', () => {
+    if (!pointerToggled) setPaneOpen(!pane.open);
+  });
+  pySplit.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    drag = { x: e.clientX, y: e.clientY, size: pane.open ? paneSize() : 0, id: e.pointerId, onHandle: e.target === pyHandle };
+    dragged = false;
+    pySplit.setPointerCapture(e.pointerId);
+  });
+  pySplit.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const d = stacked() ? drag.y - e.clientY : drag.x - e.clientX; // toward the viewer grows the pane
+    if (!dragged && Math.abs(d) < 4) return; // a click on the handle, not a drag
+    if (!dragged) document.body.classList.add('hw-dragging');
+    dragged = true;
+    const x = drag.size + d;
+    if (!pane.open && x < (stacked() ? PANE_MIN_H : PANE_MIN_W) / 2) return; // a collapsed pane opens once dragged out far enough
+    sizePane(x);
+  });
+  const endDrag = (e: PointerEvent) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const { onHandle } = drag;
+    drag = null;
+    if (dragged) {
+      document.body.classList.remove('hw-dragging');
+      savePane();
+      ngResize();
+    } else if (onHandle && e.type === 'pointerup') setPaneOpen(!pane.open);
+    else return;
+    pointerToggled = true; // the click this release may still send the handle is not a second toggle
+    setTimeout(() => (pointerToggled = false), 0);
+  };
+  pySplit.addEventListener('pointerup', endDrag);
+  pySplit.addEventListener('pointercancel', endDrag);
+  narrow.addEventListener('change', () => {
+    applyPane();
+    ngResize();
+  });
+  applyPane();
   const showTab = (k: string) => {
     for (const b of tabs.querySelectorAll<HTMLElement>('button')) b.setAttribute('aria-selected', String(b.dataset.tab === k));
     for (const d of tabBody.children) (d as HTMLElement).hidden = (d as HTMLElement).dataset.tab !== k;
@@ -1175,6 +1305,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     if (pending.some((p) => !seenPy.has(p.id))) {
       for (const p of pending) seenPy.add(p.id);
       if (session.mode !== 'workbench') setMode('workbench');
+      setPaneOpen(true, false); // the pane shows the code (#218); a link does not change the stored choice
     }
     if (session.mode === 'annotate') {
       updatePlane();

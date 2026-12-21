@@ -24,6 +24,6 @@ if [ "$MODE" = hw ]; then node scripts/bench_onnx.mjs hw "$OUT/onnx_bench_hw.jso
 else node scripts/bench_onnx.mjs swiftshader "$OUT/onnx_bench_swiftshader.json" --eps auto,webgpu --tiles 1 || rc=1; fi
 node scripts/bench_onnx.mjs "$MODE" "$OUT/onnx_bench_${MODE}_wasm4.json" --eps wasm --tiles 2 --isolate || rc=1
 if [ -n "${SITE:-}" ]; then
-  GPU=$MODE SHOT_DIR="$OUT" node demo/test/onnx_csp_test.mjs || rc=1
+  GPU=$MODE EPS=auto SHOT_DIR="$OUT" node demo/test/onnx_csp_test.mjs || rc=1   # the backend's choice of provider, on the PyTorch references
 else echo "onnx_csp: skipped (set SITE to an assembled site)"; fi
 exit $rc

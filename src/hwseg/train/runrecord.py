@@ -8,7 +8,8 @@ the files in ``FILES`` that exist are copied to ``OUT/<run directory name>/``:
 - absolute paths inside a repository checkout become ``${REPO}/...`` (the checkouts are this one, ``--repo``, and the
   ones the run's own records point at: ``data.manifest`` and the trainer command), paths under the work directory
   (``--work``, default ``$HWSEG_WORK``) become ``${HWSEG_WORK}/...``;
-- host and node names are dropped (``hardware.host``, ``SLURMD_NODENAME``, node lists);
+- host and node names are dropped (``hardware.host``, ``SLURMD_NODENAME``, node lists), and a PI's partition
+  (``pi_<user name>``) becomes ``pi_*`` (``SLURM_JOB_PARTITION``, ``partition``; issue #100), also in older records;
 - ``RECORD.json`` lists the copies with their sha256 and the newest checkpoint's name and sha256 (the weights stay in
   the work directory).
 
@@ -24,6 +25,8 @@ import os
 import re
 import sys
 from pathlib import Path
+
+from ..slurm import public_partition
 
 FILES = ("config.yaml", "run.json", "starts.jsonl", "segments.jsonl", "DONE.json", "eval.json", "eval_reeval.json",
          "metrics.jsonl", "onnx/unet3d.onnx.json")
@@ -60,9 +63,13 @@ def scrub_text(text: str, work: str | None, repos=(), user: str | None = None) -
     return text
 
 
+PARTITION_KEYS = {"SLURM_JOB_PARTITION", "partition"}
+
+
 def _drop(obj):
     if isinstance(obj, dict):
-        return {k: _drop(v) for k, v in obj.items() if k not in DROP_KEYS}
+        return {k: public_partition(v) if k in PARTITION_KEYS and isinstance(v, str) else _drop(v)
+                for k, v in obj.items() if k not in DROP_KEYS}
     if isinstance(obj, list):
         return [_drop(v) for v in obj]
     return obj
