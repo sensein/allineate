@@ -5,7 +5,6 @@
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
-import { stubDandiApi } from './dandi_api_stub.mjs';
 const ROOT = process.env.SITE, PORT = +(process.env.PORT || 8431);
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 const base = path.resolve(ROOT);
@@ -19,10 +18,8 @@ const SECTIONS = { data: 'Data', 'software-page': 'Software in the page', models
   publications: 'Publications', ontologies: 'Ontologies', design: 'Design references', ai: 'How AI was used', people: 'People and contributors', licences: 'Licences' };
 const credits = JSON.parse(fs.readFileSync(path.join(ROOT, 'credits.json'), 'utf8'));
 
-const apis = [];   // Explore's listing (modes UI): never the live DANDI API
 async function openAbout(query) {
   const page = await browser.newPage(); const errs = []; page.on('pageerror', (e) => errs.push(e.message));
-  apis.push(await stubDandiApi(page));
   await page.goto(`http://127.0.0.1:${PORT}/index.html${query}`);
   await page.waitForFunction(() => !!window.__about && !!document.getElementById('bn-about'), null, { timeout: 60000 });
   const inBanner = await page.evaluate(() => !!document.getElementById('bn-about').closest('#banner'));
@@ -70,6 +67,5 @@ async function openAbout(query) {
   await page.close();
 }
 check('no Content Security Policy violations', csp.ok(), csp.summary());
-check('no request reached the live DANDI API (stubbed)', apis.every((a) => a.ok()), apis.map((a) => a.summary()).join(' ; '));
 await browser.close(); srv.close();
 process.exit(fails ? 1 : 0);

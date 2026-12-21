@@ -1,4 +1,4 @@
-// Explore mode (issue #150), behind ?ui=modes: a browser for DANDI 000108. The list shows every sample with its stains and
+// Explore mode (issue #150), where the page opens: a browser for DANDI 000108. The list shows every sample with its stains and
 // key metadata (listed live from the DANDI API, kept for the session; the snapshot demo/catalog.json when the API fails), each card's sidecar is fetched once and kept for the session, a thumbnail is
 // rendered from the coarsest level, the filters (subject, stain, region, text) narrow the list, and "Open" loads the sample
 // in the viewer with its channels (the other stains of its acquisition) and switches to the viewing layout. The old full
@@ -93,7 +93,7 @@ const check = (name, ok, detail = '') => { checks.push({ name, ok: !!ok }); cons
 const shot = (name) => page.screenshot({ path: path.join(OUT, `explore-${name}.png`) }).catch(() => {});
 const done = async () => {
   check('hermetic: no request left the machine; the zarrs and the API listing were the stubs', !offsite.length && zarrHits.meta > 0 && zarrHits.chunks > 0 && api.hits > 0, `${offsite.slice(0, 3).join(' ; ')} | ${JSON.stringify(zarrHits)} | api ${api.hits}`);
-  check('the API was asked with no credentials and no referrer; nothing went past the stub', !api.leaks.length && dandiApi.ok(), `${api.leaks.slice(0, 2).join(' ; ')} | ${dandiApi.summary()}`);
+  check('the API was asked with no credentials and no referrer; nothing went past the stub', !api.leaks.length && dandiApi.seen <= dandiApi.stubbed, `${api.leaks.slice(0, 2).join(' ; ')} | ${dandiApi.stubbed} stubbed, ${dandiApi.seen} made`);
   check('no page errors or failed requests', !problems.length, problems.slice(0, 5).join(' ; '));
   check('no Content Security Policy violations', csp.ok(), csp.summary());
   await browser.close(); srv.close();
@@ -105,7 +105,7 @@ const visible = (sel) => page.evaluate((s) => { const e = document.querySelector
 const cards = () => page.$$eval('#hw-ex-list li', (ls) => ls.map((l) => ({ sub: l.dataset.sub, sample: l.dataset.sample, stains: [...l.querySelectorAll('.hw-ex-stain')].map((b) => b.textContent), text: l.textContent })));
 const pick = async (sel, value) => { await page.selectOption(sel, value); await page.waitForTimeout(200); };
 
-await page.goto(`http://localhost:${PORT}/?ui=modes`);
+await page.goto(`http://localhost:${PORT}/`);
 const hookUp = await until(() => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready && h.core); }, null, 150000);
 check('the page and the viewer start', hookUp);
 if (!hookUp) await done();
@@ -191,7 +191,7 @@ check('a reload lists from the session copy (no API request)', it0.source === 'l
 // 7. the API fails (a new tab: its own session): the snapshot is listed, and the page says so
 api.fail = true;
 const p2 = await ctx.newPage();
-await p2.goto(`http://localhost:${PORT}/?ui=modes`);
+await p2.goto(`http://localhost:${PORT}/`);
 const snapListed = await p2.waitForFunction((n) => document.querySelectorAll('#hw-ex-list li').length === n, samples.size, { timeout: 90000 }).then(() => true, () => false);
 const it2 = await p2.evaluate(() => { const e = document.getElementById('hw-ex-intro'); return { source: e?.dataset.source, text: e?.textContent || '' }; });
 const big = await p2.evaluate(() => document.querySelector('#hw-ex-list li[data-sub="MITU01"][data-sample="90"]')?.textContent || '');

@@ -33,9 +33,11 @@ export async function press(page, sel, text = '') {
 }
 /** the page in Workbench: `http://host:port/` -> `http://host:port/?app=workbench` (a URL with a query or hash is kept) */
 export const inWorkbench = (url) => (/[?#]/.test(url) ? url : url + '?app=workbench');
-/** a window in which Workbench's viewer is as large as the old page's was at 1500 x 900 (the Python panel takes 896 px, the
- * top bar 44) */
-export const VIEW = { width: 2076, height: 944 };
+/**
+ * a window in which Workbench's viewer is as large as the old page's was at 1500 x 900: the viewer gets 60% of the width
+ * less 280 px (the control panel) and 66 px of borders and gaps; the top bar takes 44 px
+ */
+export const VIEW = { width: 2544, height: 944 };
 /** a key pressed in the element matching `sel` (keydown then keyup, as the page's handlers read them) */
 export async function key(page, sel, k) {
   return page.evaluate(([s, kk]) => {
