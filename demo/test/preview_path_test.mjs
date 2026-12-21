@@ -77,7 +77,7 @@ const runModel = async () => {   // the hier_regions model (experimental, behind
   const last = await page.evaluate(() => { const h = window.__shell.hook(); return h && h.last; }), c = (last && last.counts) || [], n = c.reduce((a, b) => a + b, 0);
   const ok = !!msg && /hierarchical regions/.test(msg) && !!(last && last.hregions) && n - (c[0] || 0) > 0;
   await page.setViewportSize({ width: 1500, height: 900 });
-  return [ok && (await ngLayers()).some((l) => /^hwseg /.test(l.name)), String(msg).slice(0, 120)];
+  return [ok && (await ngLayers()).some((l) => /^allineate /.test(l.name)), String(msg).slice(0, 120)];
 };
 // what the slab layers are, for the failure detail (origins dropped): an intermittent failure here needs to show which source it saw
 const slabDetail = async () => (await ngLayers()).map((l) => `${l.type}:${l.name}=${l.source.replace(/https?:\/\/[^/"]+/g, '').slice(0, 110)}`).join(' ; ');

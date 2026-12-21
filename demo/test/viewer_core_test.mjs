@@ -82,7 +82,7 @@ const addTestVolume = (t, name, value, mode = 'ok') => t.frame.evaluate(([name, 
     },
   };
   const url = window.__hwNg.volumes.register('seg', name, provider);
-  core.addLayer({ type: 'segmentation', name: 'hwseg test ' + name, source: 'precomputed://' + url, selectedAlpha: 0.4, notSelectedAlpha: 0 });
+  core.addLayer({ type: 'segmentation', name: 'allineate test ' + name, source: 'precomputed://' + url, selectedAlpha: 0.4, notSelectedAlpha: 0 });
   return { url, chunk: `${url}/0/${vo[0]}-${vo[0] + 64}_${vo[1]}-${vo[1] + 64}_${vo[2]}-${vo[2] + 16}` };
 }, [name, value, mode]);
 const fetchIn = (t, url) => t.frame.evaluate(async (u) => {
@@ -117,8 +117,8 @@ check('the stitched slab (virtual volume) loads in both tabs without errors', sl
 await sleep(1500);
 const before = await viewOf(A);
 for (let i = 0; i < 6; i++) await A.frame.evaluate((i) => { const c = window.__hwNg.core;
-  c.addLayer({ type: 'annotation', name: 'hwseg burst ' + (i % 2), source: { url: 'local://annotations' }, annotations: [] });
-  if (i % 2) c.removeLayer((l) => /^hwseg burst/.test(l.name)); }, i);
+  c.addLayer({ type: 'annotation', name: 'allineate burst ' + (i % 2), source: { url: 'local://annotations' }, annotations: [] });
+  if (i % 2) c.removeLayer((l) => /^allineate burst/.test(l.name)); }, i);
 await sleep(500);
 const after = await viewOf(A);
 check('adding and removing layers leaves position, zoom, layout and dimensions as they were', after === before,
@@ -128,14 +128,14 @@ check('adding and removing layers leaves position, zoom, layout and dimensions a
 // layer. The update then runs inside the restore, and an annotation layer not restored yet threw in toJSON, so Neuroglancer
 // deleted the layer being restored: the image layer (issue #95, scripts/neuroglancer/annotation-to-json.patch).
 const overdue = await A.frame.evaluate(() => {
-  const v = window.viewer, c = window.__hwNg.core, lm = v.layerManager, names = () => c.state().layers.map((l) => l.name), want = [...names(), 'hwseg overdue'];
+  const v = window.viewer, c = window.__hwNg.core, lm = v.layerManager, names = () => c.state().layers.map((l) => l.name), want = [...names(), 'allineate overdue'];
   let busy = true;
   const off = lm.layersChanged.add(() => {                                    // once the new layer exists, before any layer is restored
-    if (busy && lm.managedLayers.some((m) => m.name === 'hwseg overdue')) { busy = false; const t = performance.now(); while (performance.now() - t < 450); }
+    if (busy && lm.managedLayers.some((m) => m.name === 'allineate overdue')) { busy = false; const t = performance.now(); while (performance.now() - t < 450); }
   });
   v.state.changed.dispatch();                                                 // the URL-hash update is pending
-  c.addLayer({ type: 'annotation', name: 'hwseg overdue', source: { url: 'local://annotations' }, annotations: [] });
-  off(); const got = names(); c.removeLayer((l) => l.name === 'hwseg overdue');
+  c.addLayer({ type: 'annotation', name: 'allineate overdue', source: { url: 'local://annotations' }, annotations: [] });
+  off(); const got = names(); c.removeLayer((l) => l.name === 'allineate overdue');
   return { lost: want.filter((n) => !got.includes(n)), busyWaited: !busy };
 });
 check('a layer-list restore while the URL-hash update is overdue keeps every layer', overdue.busyWaited && overdue.lost.length === 0, JSON.stringify(overdue));
@@ -149,11 +149,11 @@ const churn = (t, n) => t.frame.evaluate(async ([tag, n]) => {
   for (let i = 0; i < n; i++) {
     const st = c.state(), keys = Object.keys(st.dimensions), pos = st.position;
     const center = keys.map((k, q) => pos[q]), radii = keys.map(() => 20);
-    c.addLayer({ type: 'annotation', name: `hwseg pts ${i % 3}`, source: { url: 'local://annotations', transform: { outputDimensions: st.dimensions } },
+    c.addLayer({ type: 'annotation', name: `allineate pts ${i % 3}`, source: { url: 'local://annotations', transform: { outputDimensions: st.dimensions } },
       annotations: [{ type: 'ellipsoid', id: 'e' + i, center, radii }] });
-    if (i % 4 === 3) c.removeLayer((l) => /^hwseg pts/.test(l.name));
+    if (i % 4 === 3) c.removeLayer((l) => /^allineate pts/.test(l.name));
     const restamp = (l) => ({ ...l, source: String(l.source).replace(/(\.\w+)?$/, '.' + tag + i) });   // a fresh stamp: Neuroglancer fetches it again
-    if (i % 5 === 4) c.setLayers((cur) => cur.map((l) => (/^hwseg test/.test(l.name) ? restamp(l) : l)));
+    if (i % 5 === 4) c.setLayers((cur) => cur.map((l) => (/^allineate test/.test(l.name) ? restamp(l) : l)));
     await sleep(120);
   }
 }, [t.tag, n]);

@@ -12,7 +12,7 @@
 | declared zoom | 0.5-1.5 um per screen pixel |
 | licence | CC-BY-4.0 (weights; trained on synthetic data, priors from DANDI:000108, CC-BY-4.0) |
 | training data | synthetic volumes only (hwseg.synth.generator, issue #157): AnyStar-style star-convex nuclei on DANDI:000108 voxel grids with a light-sheet forward model; size, density and contrast priors measured per voxel grid on the snapshot bank v1 train split (CC-BY-4.0) through the interim nuclei rule; nuclei under a contrast-to-noise floor are don't-care; no real image or label trained on |
-| author / source | hwseg synthetic-data detector (issue #157, run synth-detect-v2 det3d: 3-D U-Net nuclei head, 1.37 M parameters, 6000 steps, trained from commit 2e9fd9f and exported with python -m hwseg.synth.export; weights on Hugging Face, sensein/allineate) |
+| author / source | allineate synthetic-data detector (issue #157, run synth-detect-v2 det3d: 3-D U-Net nuclei head, 1.37 M parameters, 6000 steps, trained from commit 2e9fd9f and exported with python -m hwseg.synth.export; weights on Hugging Face, sensein/allineate) |
 | file | `https://huggingface.co/sensein/allineate/resolve/af4b45b9c32757cbfa90dbdc06e4b56a7542bcdb/synth-detect-v2/synth-det3d.onnx` (fp32) sha256 `4474835c551ecd92...` (5492583 bytes, fetched at run time) |
 | file | `https://huggingface.co/sensein/allineate/resolve/af4b45b9c32757cbfa90dbdc06e4b56a7542bcdb/synth-detect-v2/synth-det3d.fp16.onnx` (fp16) sha256 `5fcedfe420f8baaf...` (2768731 bytes, fetched at run time) |
 

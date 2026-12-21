@@ -2,7 +2,7 @@
 // line), sees presets, and, with nothing to compare yet, the empty state ("Run a model or draw an annotation to compare").
 // One click on a preset fills both sides: two stains of the same slab (after opening a sample with its channels), model
 // output vs your labels (after a freehand stroke, with stand-in result layers), two models; two annotators stays disabled
-// until #25. The stand-in results are annotation layers named like the app's own results (`hwseg ...`): running a real
+// until #25. The stand-in results are annotation layers named like the app's own results (`allineate ...`): running a real
 // model takes minutes on a CPU runner and is tested elsewhere.
 // Env: SITE=<assembled tree> (served locally); SHOT_DIR; PORT
 import { chromium } from 'playwright';
@@ -87,19 +87,19 @@ await page.mouse.up();
 const traced = await until(() => window.__shell.hook().core.layers().some((l) => l.name.startsWith('trace: ')), null, 180000);
 check('a freehand stroke makes a label layer', traced, await page.evaluate(() => window.__shell.hook().trace.status));
 const added = await page.evaluate(() => { const c = window.__shell.hook().core, o = c.layers().find((l) => l.name === 'trace outlines'); if (!o) return false;
-  for (const n of ['hwseg stand-in model A', 'hwseg stand-in model B']) c.addLayer({ type: 'annotation', name: n, source: o.source, annotations: [], annotationColor: '#ff3cc8' });
+  for (const n of ['allineate stand-in model A', 'allineate stand-in model B']) c.addLayer({ type: 'annotation', name: n, source: o.source, annotations: [], annotationColor: '#ff3cc8' });
   return true; });
 await page.click('#hw-modeswitch button[data-mode="compare"]'); await page.waitForTimeout(1000);
 check('with labels and model output, "model vs labels" and "two models" are on', added && await until(() => { const b = (id) => document.querySelector(`#hw-presets button[data-preset="${id}"]`); return !b('model-vs-labels').disabled && !b('two-models').disabled; }, null, 10000));
 await preset('model-vs-labels');
 const img = ch[0].layer;
-g = await sides((x) => x[1].includes('hwseg stand-in model A'));
-check('one click on "model vs labels" fills both sides (A: image + your labels, B: image + model)', g && g[0][0] === img && g[0].some((n) => n.startsWith('trace: ')) && JSON.stringify(g[1]) === JSON.stringify([img, 'hwseg stand-in model A']), JSON.stringify(g));
+g = await sides((x) => x[1].includes('allineate stand-in model A'));
+check('one click on "model vs labels" fills both sides (A: image + your labels, B: image + model)', g && g[0][0] === img && g[0].some((n) => n.startsWith('trace: ')) && JSON.stringify(g[1]) === JSON.stringify([img, 'allineate stand-in model A']), JSON.stringify(g));
 await shot('model-vs-labels');
 await preset('two-models');
-g = await sides((x) => x[1].includes('hwseg stand-in model B'));
-check('one click on "two models" fills both sides (one model each over the image)', g && JSON.stringify(g) === JSON.stringify([[img, 'hwseg stand-in model A'], [img, 'hwseg stand-in model B']]), JSON.stringify(g));
-check('the layers a preset leaves out stay in the view, hidden (nothing is dropped)', await page.evaluate((names) => names.every((n) => window.__shell.hook().core.layers().some((l) => l.name === n)), [...ch.map((c) => c.layer), 'trace outlines', 'hwseg stand-in model A', 'hwseg stand-in model B']));
-check('the pairing travels in a copied link', await page.evaluate(() => { const u = JSON.parse(decodeURIComponent(new URL(window.__shell.shareUrl()).hash.slice(3))).ui; return u.app === 'compare' && u.compare.b.includes('hwseg stand-in model B'); }));
+g = await sides((x) => x[1].includes('allineate stand-in model B'));
+check('one click on "two models" fills both sides (one model each over the image)', g && JSON.stringify(g) === JSON.stringify([[img, 'allineate stand-in model A'], [img, 'allineate stand-in model B']]), JSON.stringify(g));
+check('the layers a preset leaves out stay in the view, hidden (nothing is dropped)', await page.evaluate((names) => names.every((n) => window.__shell.hook().core.layers().some((l) => l.name === n)), [...ch.map((c) => c.layer), 'trace outlines', 'allineate stand-in model A', 'allineate stand-in model B']));
+check('the pairing travels in a copied link', await page.evaluate(() => { const u = JSON.parse(decodeURIComponent(new URL(window.__shell.shareUrl()).hash.slice(3))).ui; return u.app === 'compare' && u.compare.b.includes('allineate stand-in model B'); }));
 check('two annotators stays disabled (#25)', !(await presets())['two-annotators'].on);
 await done();

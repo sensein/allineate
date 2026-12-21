@@ -33,7 +33,7 @@ Hugging Face (`sensein/allineate`, CC-BY-4.0), pinned by commit.
    accumulators, whatever order tiles arrive in, so results are deterministic. Each core is decoded once all tiles that
    overlap it have arrived: tissue = `tissue_prob > 0.5`; nuclei = the instance decoder below, per core (an object that
    crosses a core boundary gets two ids, as in the reference).
-6. **Show** (`demo/ng-hook.js`): a class mask layer (`hwseg tissue segmentation (unet3d_tissue)`) or an instance layer plus
+6. **Show** (`demo/ng-hook.js`): a class mask layer (`allineate tissue segmentation (unet3d_tissue)`) or an instance layer plus
    the hidden detections layer; the status line names the execution provider, the precision and the time.
 
 ### The instance decoder matches hwseg exactly

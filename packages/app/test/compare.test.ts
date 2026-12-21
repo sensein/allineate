@@ -7,7 +7,7 @@ const nn = { name: 'NN (10 strips)', type: 'image', visible: false };
 const lec = { name: 'LEC (10 strips)', type: 'image', visible: false };
 const labels = { name: 'trace: regions', type: 'segmentation' };
 const outlines = { name: 'trace outlines', type: 'annotation' };
-const m1 = { name: 'hwseg regions', type: 'segmentation' };
+const m1 = { name: 'allineate regions', type: 'segmentation' };
 const m2 = { name: 'python blobs', type: 'segmentation' };
 const chans = [
   { stain: 'YO', layer: img.name },

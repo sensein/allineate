@@ -175,7 +175,8 @@ export interface CameraLike {
   crossSectionOrientation?: number[];
 }
 
-const MODEL_LAYER = /^(hwseg |python )/;
+// `hwseg ` is the result-layer prefix of links made before the rename (#177): still recognized, never written
+const MODEL_LAYER = /^(allineate |hwseg |python )/;
 /** this page's own tracing layers */
 export const isTraceLayer = (l: LayerLike): boolean => l.name.startsWith('trace: ') || l.name === 'trace outlines';
 /** model and Python result layers (Compare's B side, Annotate's reference overlay, hidden in blind mode) */
