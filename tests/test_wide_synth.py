@@ -114,3 +114,12 @@ def test_instance_stats_touching_fill_and_u50():
     assert min(st["nn_norm"]) < 1.2 and len(st["diameters"]) == 3
     s = R.summarize([dict(st, stain="YO", level=0)])
     assert s["views"] == 1 and s["touching"]["p50"] == pytest.approx(2 / 3)
+
+
+def test_domain_mixture_config():
+    from hwseg.synth import train as T
+    cfg = T.load(ROOT / "train" / "synth" / "configs" / "det3d_v3mix.yaml")
+    ds = T.SynthNuclei(cfg)
+    assert len(ds.domains) == 2 and np.allclose(ds.domain_p, [0.5, 0.5])
+    with pytest.raises(ValueError):
+        T.load(None, ["synth.domain={v2: 1.0, nope: 1.0}"])

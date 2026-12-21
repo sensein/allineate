@@ -156,7 +156,7 @@ def choose_params(nets, device, per_cell=2, workers=8, log=print, geometry="trai
     """Decoding thresholds per method on validation volumes (seeds disjoint from training and test) of ``geometry``
     (each model's own training ranges: ``train`` for v2, ``wide`` for v3), objective ``OBJECTIVE`` declared above.
     Returns (params, table)."""
-    vols = list(volumes(VAL_SEED_BASE, per_cell, workers=workers, geometry=geometry))
+    vols = [v for g in str(geometry).split(",") for v in volumes(VAL_SEED_BASE, per_cell, workers=workers, geometry=g)]
     preds = {}
     for i, v in enumerate(vols):
         for name, net in nets.items():
@@ -417,14 +417,16 @@ def main(argv=None):
     ap.add_argument("--det2d", required=True)
     ap.add_argument("--ref", help="run directory of the pseudo-label model (the benchmark's reference)")
     ap.add_argument("--out", required=True)
-    ap.add_argument("--per-cell", type=int, default=14)
+    ap.add_argument("--per-cell", type=int, default=21,
+                    help="volumes per case and stain (21: 42 per case over YO and NN, at least 30 with truth)")
     ap.add_argument("--val-per-cell", type=int, default=2)
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--bench", action="store_true")
     ap.add_argument("--geometry", default="train", choices=sorted(GEOMETRIES),
                     help="heldout: nuclei shapes and densities outside the training ranges (synthetic-heldout.json)")
-    ap.add_argument("--val-geometry", default="train", choices=sorted(GEOMETRIES),
-                    help="validation volumes for the decoding thresholds (the model's training ranges)")
+    ap.add_argument("--val-geometry", default="train",
+                    help="validation volumes for the decoding thresholds (the model's training ranges; a comma list "
+                         "pools several, e.g. train,wide)")
     ap.add_argument("--negative", action="store_true", help="false detections on LEC (vessel) views (negative.json)")
     ap.add_argument("--max-views", type=int, default=0)
     ap.add_argument("overrides", nargs="*")
@@ -443,10 +445,10 @@ def main(argv=None):
         with open(pfile, "w") as f:
             json.dump(dict(sel, key=key), f, indent=1)
     sfile = os.path.join(a.out, "synthetic.json" if a.geometry == "train" else f"synthetic-{a.geometry}.json")
-    if _reuse(sfile, dict(key, params=params)) is None:
+    if _reuse(sfile, dict(key, params=params, per_cell=a.per_cell)) is None:
         rep = synthetic(nets, device, params, a.per_cell, a.workers, geometry=a.geometry)
         with open(sfile, "w") as f:
-            json.dump(dict(rep, key=dict(key, params=params)), f, indent=1, default=str)
+            json.dump(dict(rep, key=dict(key, params=params, per_cell=a.per_cell)), f, indent=1, default=str)
     if a.negative:
         nfile = os.path.join(a.out, "negative.json")
         if _reuse(nfile, dict(key, params=params)) is None:

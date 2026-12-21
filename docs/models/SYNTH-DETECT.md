@@ -491,6 +491,15 @@ effect: the windows stay patch percentiles, and no background-referenced arm is 
   `det3d` and `det2d_link`; (2) *more robust*: higher mean F1 over display settings than v2 on both rows and higher
   mean bank consistency (Dice) for both detectors. Otherwise v2 stays.
 
+**Addendum (declared after the wide-only arm's first two seeds were scored on validation and test, before any run of
+the second arm).** The wide-only arm lost accuracy on v2's ranges (seed-held-out `vol3d` `det3d` 0.57 vs v2's 0.69,
+NN worst: twice as many detections as nuclei). A second arm, `mix` (`det3d_v3mix.yaml`, `det2d_v3mix.yaml`: each
+training volume drawn on v2's ranges or the widened ones with probability 0.5, same steps, seeds 157-159), keeps the
+typical geometry's share. Both arms then get decoding thresholds on one pooled validation set (`--val-geometry
+train,wide`: v2-range and widened-range validation volumes), and the arm and the published seed are chosen by the
+highest validation F1 at IoU 0.5 on that set (mean of `det3d` and `det2d`; mean over seeds for the arm). The
+publication rule is unchanged, and both arms are reported.
+
 ## Limits
 
 - **Synthetic accuracy is not 000108 accuracy.** The generator is a guess at the data, calibrated by a weak rule;
