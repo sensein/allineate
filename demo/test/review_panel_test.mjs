@@ -139,6 +139,13 @@ const srcOf = (l) => String((l.source && l.source.url) || l.source), idOf = (l) 
 const P1 = JSON.parse(Buffer.from(idOf(pyL), 'base64url').toString('utf8'));
 const withParams = (l, name, P) => { const url = srcOf(l).replace(/virtual\/((?:[0-9a-f]{32}\/)?)seg\/[A-Za-z0-9_-]+/, (m, tok) => `virtual/${tok}seg/${enc(P)}`);
   return { ...JSON.parse(JSON.stringify(l)), name, source: typeof l.source === 'string' ? url : { ...l.source, url } }; };
+// A layer added to the open view at runtime (not through a link, which the page points at itself) names the page's volumes with
+// that page's token (#73), as the hook's own additions do; the link's URLs carry the token of the page that made it (A, closed).
+const addInPage = (f, L) => f.evaluate((l) => {
+  const L = JSON.parse(l), at = (u) => u.replace(/\/virtual\/(?:[0-9a-f]{32}\/)?seg\//, `/virtual/${window.__hwNg.volumes.token}/seg/`);
+  L.source = typeof L.source === 'string' ? at(L.source) : { ...L.source, url: at(L.source.url) };
+  return !!window.__hwNg.core.addLayer(L);
+}, JSON.stringify(L));
 const P2 = { ...P1, name: 'review long', code: LONG }, P3 = { ...P2, encoding: 'another' };
 state.ng.layers.push(withParams(pyL, 'py: review long', P2), withParams(pyL, 'py: review long (copy)', P3));
 const link = linkA.replace(/#.*$/, '#s=' + encodeURIComponent(JSON.stringify(state)));
@@ -242,9 +249,7 @@ check('B: the allow button regenerates the three layers (the re-encoded one with
   `${regenerated.length} regenerations, chunks ${JSON.stringify(served)}, banner ${JSON.stringify(bar)} (${secs(t0)})`);
 check('B: the "not approved" marks are gone', JSON.stringify(await pyLayerNames(fB)) === JSON.stringify(['py: review long', 'py: review long (copy)', 'py: review probe']));
 // a layer added later with the same code on the same data under another id: covered by the approval, not asked about again
-const late = await fB.evaluate(([l, NA]) => {
-  const L = JSON.parse(l); L.name = 'py: review long (late)'; return window.__hwNg.core.addLayer(L);
-}, [JSON.stringify(withParams(pyL, 'x', { ...P2, encoding: 'late' })), NA]);
+const late = await addInPage(fB, { ...withParams(pyL, 'x', { ...P2, encoding: 'late' }), name: 'py: review long (late)' });
 t0 = Date.now(); let lateProbe = null;
 while (Date.now() - t0 < 240000 && !((lateProbe = await probe(fB, 'py: review long (late)')).status === 200)) await sleep(2000);
 await sleep(1500); bar = await barOf(B.page);
@@ -252,7 +257,7 @@ check('B: approval covers the same code on the same data: a later layer with it 
   && !(await dialogOpen(B.page)) && (await fB.evaluate(() => window.__hwNg.pendingPy.length)) === 0, `${JSON.stringify(lateProbe)} (${secs(t0)})`);
 // ---- code that is not text (a list here) is refused outright: never shown as empty code, never approvable, never run (#87 review)
 const variant = (name, tag) => CODE.replace('review probe', name).replace('short', tag);
-const addPy = (name, P) => fB.evaluate((l) => !!window.__hwNg.core.addLayer(JSON.parse(l)), JSON.stringify(withParams(pyL, name, P)));
+const addPy = (name, P) => addInPage(fB, withParams(pyL, name, P));
 const decisionOf = async (code) => { const it = (await fB.evaluate(() => window.__hwNg.pyReview())).find((i) => i.sha256 === sha(code)); return it ? it.decision : null; };
 const HIDDEN = variant('review hidden', 'hidden');
 s0 = await seqOf(fB);
