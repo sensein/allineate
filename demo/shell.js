@@ -9,6 +9,8 @@ import { paletteLists, suggestLabels, parseOlsSearch, olsSearchUrl, olsOntologyU
 import { TRACE_TASKS, CLASS_NAMES } from './trace-ui.js';
 import { viewScale, visibleLabels, visibleText, contentFromRun, runMatchesView } from './visible.js';
 import { installChannels } from './channels-ui.js';
+import { installProject } from './project-ui.js';
+import { shownText } from './project.js';
 
 const $ = (id) => document.getElementById(id);
 const assets = await (await fetch('assets.json')).json();
@@ -425,38 +427,47 @@ let askedPy = new Set();
 setInterval(() => {                                                              // a link carrying Python code: show it and ask before anything runs
   const h = hook(); if (!h || !h.pendingPy) return;
   for (const p of [...h.pendingPy]) { if (askedPy.has(p.id)) continue; askedPy.add(p.id);
-    $('pypanel').open = true; $('pycode').value = p.code; $('pyout').textContent = `This link carries Python code for the layer "${p.name}". It has not been run. Read it above, then approve or ignore.`;
-    if (FRAMED) { $('pyout').textContent = `This link carries Python code for the layer "${p.name}". It will not run while this page is inside a page of another site: open the link in its own tab.`; continue; }
-    if (window.confirm(`This link contains Python code that builds the segmentation layer "${p.name}".\n\nIt would run in your browser (it can read the page and fetch from the network). Only run code you trust.\n\n${p.code.slice(0, 1200)}${p.code.length > 1200 ? '\n...' : ''}\n\nRun it?`)) h.approvePy(p.id); }
+    $('pypanel').open = true; $('pycode').value = p.code; $('pyout').textContent = `This view (a link or a project file) carries Python code for the layer "${shownText(String(p.name))}". It has not been run. Read it above, then approve or ignore.`;
+    if (FRAMED) { $('pyout').textContent = `This view (a link or a project file) carries Python code for the layer "${shownText(String(p.name))}". It will not run while this page is inside a page of another site: open the link in its own tab.`; continue; }
+    if (window.confirm(`This view (a link or a project file) contains Python code that builds the segmentation layer "${shownText(String(p.name))}".\n\nIt would run in your browser (it can read the page and fetch from the network). Only run code you trust.\n\n${p.code.slice(0, 1200)}${p.code.length > 1200 ? '\n...' : ''}\n\nRun it?`)) h.approvePy(p.id); }
 }, 1500);
 
-// deep link: #s=<shared view>, ?stain=YO&sample=90  (or #id=<zarr id>)
+// deep link: #s=<shared view>, ?stain=YO&sample=90  (or #id=<zarr id>); a project file (demo/project-ui.js) is restored the same way
 const q = new URLSearchParams(location.search), H = new URLSearchParams(location.hash.slice(1));
 let shared = null; try { if (H.get('s')) shared = JSON.parse(H.get('s')); } catch (e) { banner.log('could not read the shared view in the link', 'error'); }
-if (shared && shared.ng) {                                                       // the link may come from another host: point our virtual volumes at this site
+const rebase = (ng) => {                                                         // the link may come from another host: point our virtual volumes at this site
   const base = new URL('virtual/', location.href).href;
-  shared.ng = JSON.parse(JSON.stringify(shared.ng).replace(/(precomputed:\/\/)https?:\/\/[^"]*?\/virtual\//g, '$1' + base));
+  return JSON.parse(JSON.stringify(ng).replace(/(precomputed:\/\/)https?:\/\/[^"]*?\/virtual\//g, '$1' + base));
+};
+/** set the sidebar from a link's (or project's) `ui`; returns the notice about its model, if any */
+function applyUi(ui, pick = {}) {
+  const start = assets.find((a) => a.zarr === pick.id) || assets.find((a) => a.stain === (ui.stain || pick.stain || 'YO') && a.sub === (ui.sub || pick.sub || 'MITU01') && a.sample === (ui.sample || pick.sample || '90')) || assets.find((a) => a.stain === 'YO' && a.sub === 'MITU01') || assets[0];
+  // a link may name a model that is now experimental or retired (issue #6): show it, never switch silently
+  const linkModel = ui.model && registry ? registry.models.find((m) => m.id === ui.model) : null;
+  if (ui.exp || (linkModel && linkModel.status === 'experimental')) $('showexp').checked = true;
+  $('stain').value = start.stain; $('sub').value = start.sub; fillSamples(); $('sample').value = start.sample; fillSessions(); $('session').value = ui.session && [...$('session').options].some((o) => o.value === ui.session) ? ui.session : start.session; fillStrips(); fillModels();
+  if (ui.mode) { $('mode').value = ui.mode; $('strip').hidden = $('striplab').hidden = ui.mode !== 'strip'; }
+  if (ui.strip && [...$('strip').options].some((o) => o.value === ui.strip)) $('strip').value = ui.strip;
+  if (ui.seams !== undefined) $('seams').checked = !!ui.seams;
+  let notice = '';
+  if (ui.model && linkModel && linkModel.status === 'retired') {           // keep the link's model, labelled, and do not re-run it automatically
+    if (!MODELS.some((m) => m.key === linkModel.id))                        // once, however many links or project files name it
+      MODELS.splice(MODELS.length - 1, 0, { key: linkModel.id, label: linkModel.label + ' [retired]', stains: linkModel.input.stains, note: linkModel.status_reason, ref: !!(linkModel.menu && linkModel.menu.ref), diam: !!(linkModel.menu && linkModel.menu.diam), status: 'retired' });
+    if (![...$('model').options].some((o) => o.value === linkModel.id)) $('model').add(new Option(linkModel.label + ' [retired]', linkModel.id), $('model').options.length - 1);
+    notice = `This link uses the retired model "${linkModel.label}" (${linkModel.status_reason}). It is kept for this link only and is not re-run automatically.`;
+  }
+  if (ui.model !== undefined && [...$('model').options].some((o) => o.value === ui.model && !o.disabled)) $('model').value = ui.model;
+  else if (ui.model) notice ||= `The link's model "${ui.model}" is ${linkModel ? 'not available for this stain' : 'an unknown model'}; showing "${$('model').selectedOptions[0]?.textContent || 'none'}" instead.`;
+  if (notice) banner.log(notice, 'error');
+  if (ui.alpha) { $('segalpha').value = ui.alpha; $('segalpha-v').textContent = ui.alpha + '%'; } if (ui.depth) $('depth').value = ui.depth; if (ui.diam) $('diam').value = ui.diam;
+  $('auto').checked = !!ui.auto && !notice; legend(); showDiam();
+  return notice;
 }
+/** open a saved view ({ ui, ng }, as links and project files store it) in a new Neuroglancer frame; Python in it is asked about again */
+async function restore(saved) { askedPy = new Set(); applyUi(saved.ui || {}); await open(saved.ng ? rebase(saved.ng) : null); }
 const ui = shared && shared.ui || {};
 channels.restore(ui.ch, q.get('channels'));                                     // channel state of a link; ?channels=NN,LEC adds stains as channels
-const start = assets.find((a) => a.zarr === H.get('id')) || assets.find((a) => a.stain === (ui.stain || q.get('stain') || 'YO') && a.sub === (ui.sub || q.get('sub') || 'MITU01') && a.sample === (ui.sample || q.get('sample') || '90')) || assets.find((a) => a.stain === 'YO' && a.sub === 'MITU01') || assets[0];
-// a link may name a model that is now experimental or retired (issue #6): show it, never switch silently
-const linkModel = ui.model && registry ? registry.models.find((m) => m.id === ui.model) : null;
-if (ui.exp || (linkModel && linkModel.status === 'experimental')) $('showexp').checked = true;
-$('stain').value = start.stain; $('sub').value = start.sub; fillSamples(); $('sample').value = start.sample; fillSessions(); $('session').value = ui.session && [...$('session').options].some((o) => o.value === ui.session) ? ui.session : start.session; fillStrips(); fillModels();
-if (ui.mode) { $('mode').value = ui.mode; $('strip').hidden = $('striplab').hidden = ui.mode !== 'strip'; }
-if (ui.strip && [...$('strip').options].some((o) => o.value === ui.strip)) $('strip').value = ui.strip;
-if (ui.seams !== undefined) $('seams').checked = !!ui.seams;
-let linkNotice = '';
-if (ui.model && linkModel && linkModel.status === 'retired') {           // keep the link's model, labelled, and do not re-run it automatically
-  MODELS.splice(MODELS.length - 1, 0, { key: linkModel.id, label: linkModel.label + ' [retired]', stains: linkModel.input.stains, note: linkModel.status_reason, ref: !!(linkModel.menu && linkModel.menu.ref), diam: !!(linkModel.menu && linkModel.menu.diam), status: 'retired' });
-  $('model').add(new Option(linkModel.label + ' [retired]', linkModel.id), $('model').options.length - 1);
-  linkNotice = `This link uses the retired model "${linkModel.label}" (${linkModel.status_reason}). It is kept for this link only and is not re-run automatically.`;
-}
-if (ui.model !== undefined && [...$('model').options].some((o) => o.value === ui.model && !o.disabled)) $('model').value = ui.model;
-else if (ui.model) linkNotice ||= `The link's model "${ui.model}" is ${linkModel ? 'not available for this stain' : 'an unknown model'}; showing "${$('model').selectedOptions[0]?.textContent || 'none'}" instead.`;
-if (linkNotice) { banner.log(linkNotice, 'error'); ui.auto = false; }
-if (ui.alpha) { $('segalpha').value = ui.alpha; $('segalpha-v').textContent = ui.alpha + '%'; } if (ui.depth) $('depth').value = ui.depth; if (ui.diam) $('diam').value = ui.diam; if (ui.auto) $('auto').checked = true; legend(); showDiam();
+const linkNotice = applyUi(ui, { id: H.get('id'), stain: q.get('stain'), sub: q.get('sub'), sample: q.get('sample') });
 // Explore (issue #150): select a slab by (subject, stain, sample[, session]) as the pickers would, then open it whole, with
 // the other stains of its acquisition as channels. One open, not one per picker change.
 async function openSample(o) {
@@ -471,9 +482,11 @@ async function openSample(o) {
   await open(null, (o.channels || []).filter((st) => typeof st === 'string'), (o.skip || []).filter((z) => typeof z === 'string'));
   return current;
 }
-window.__shell = { open, openSample, hook, shareUrl, linkNotice, refreshInfo: updateInfo, channels, get current() { return current; } };
+window.__shell = { open, openSample, hook, shareUrl, uiState, restore, linkNotice, refreshInfo: updateInfo, channels, get current() { return current; } };
+// the project file (issue #22): save / load / drop one; the modes UI shows its controls under the top bar's "Project" button
+installProject({ $, hook, uiState, restore, banner, assets, modes: () => window.__modes || null });
 // UI modes (issues #19, #176), the page's only layout: demo/modes.js lays the controls above out in five modes (Workbench holds
 // them all). A link opens the mode it names (ui.app or ?app=), else Explore. Should the module fail to load, the controls stay
 // in the sidebar, with the error in the status line.
 { try { window.__modes = await (await import('./modes.js')).installModes({ shell: window.__shell, ui, search: location.search, css: new URL('modes.css', location.href).href }); } catch (e) { banner.log('UI modes unavailable: ' + (e.message || e), 'error'); } }
-await open(shared && shared.ng ? shared.ng : null);
+await open(shared && shared.ng ? rebase(shared.ng) : null);

@@ -104,7 +104,7 @@ runs where headless Chromium cannot reach the Hub.
 
 ## Shards
 
-Issue #182. CI runs the tests in five parallel jobs, `End-to-end shard <k>/5` (job `e2e_shards`, a matrix). Each shard
+Issue #182. CI runs the tests in six parallel jobs, `End-to-end shard <k>/6` (job `e2e_shards`, a matrix). Each shard
 downloads the build job's site artifact, installs Playwright (about 20 s) and runs the test steps whose
 `if: matrix.shard == <k>` names it. One run after another, the tests took 22 to 28 minutes. Split by the step times of
 recent runs (seconds on a typical runner, about 40% more on a slow one):
@@ -116,12 +116,15 @@ recent runs (seconds on a typical runner, about 40% more on a slow one):
 | 3 | ui_modes, py_pane, viewer_core, sw_routing, label_sources, hier_seg | ~340 s |
 | 4 | csp, shape_edit, regions_list, fresh_link, py_demos | ~270 s |
 | 5 | runtime (the segmentation runtime test, alone) | ~350 s |
+| 6 | project (the project file round trip, alone: model runs regenerated in three fresh profiles) | ~780 s |
 
-With setup, a pull request's CI takes about 8 minutes (build, then the slowest shard), against 25 to 30 before.
+With setup, a pull request's CI takes about 16 minutes (build, then the project shard), against 25 to 30 for one run after
+another; without the project test it would be about 8.
 `fail-fast` is off, so every shard reports and one run shows every failing test. Screenshots are uploaded per shard
 (`e2e-screenshots-<k>`). The job `e2e`, `End-to-end (Playwright, software WebGPU)`, sums the shards up under the old
 check name. It fails if any shard failed, was cancelled or did not run. `tests/test_ci_workflows.py` checks that every
-CI test is in exactly one shard, that every shard has tests, and that the runtime test has a shard of its own. When a
+CI test is in exactly one shard, that every shard has tests, and that the runtime test has a shard of its own (the
+project test has one too, as the longest). When a
 shard grows past the others, move a test: the step times are in each run's job log.
 
 On `main`, the shards (and the Python and JavaScript jobs) are skipped when the merged tree already passed in full on its
@@ -140,7 +143,7 @@ If a check fails, the job fails and opens an issue titled "Nightly live-site che
 The text comes from `scripts/live_check_issue.py`: the run link and the names of the failing tests and checks, reduced to
 plain words. It never quotes logs or page output, so text the page can influence cannot add Markdown, links or @-mentions
 (security review #26, L4 / F10; `tests/test_live_check_issue.py`). The logs and screenshots are in the run's `live-check`
-artifact. The project-file round trip named in issue #5 is not checked yet: the project file (PR #59) is not on `main`.
+artifact. The project-file round trip named in issue #5 is checked in CI (shard 6, `project_test.mjs`), not by the live check.
 
 ## Real-GPU recipe (ORCD)
 

@@ -53,7 +53,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TREE: ${{ steps.tree.outputs.sha }}
-          E2E_SHARDS: "5"   # the number of e2e_shards jobs below (tests/test_ci_workflows.py checks it)
+          E2E_SHARDS: "6"   # the number of e2e_shards jobs below (tests/test_ci_workflows.py checks it)
         run: python3 scripts/ci_vouch.py --tree "$TREE"
 
   python:
@@ -214,20 +214,20 @@ jobs:
         run: node scripts/check_site_artifact.mjs "$RUNNER_TEMP/artifact.tar"
 
   e2e_shards:
-    # The Playwright tests, split over five parallel jobs (issue #182: one after another they took 22-28 min and were the
+    # The Playwright tests, split over six parallel jobs (issue #182: one after another they took 22-28 min and were the
     # whole critical path). Each shard downloads the same site artifact from the build job and runs the test steps whose
     # `if` names its number; shards are balanced by the step times of recent runs (docs/dev/E2E.md, "Shards"). A test step
     # names exactly one shard (tests/test_ci_workflows.py). The aggregate job `e2e` below keeps the one check name.
-    name: End-to-end shard ${{ matrix.shard }}/5
+    name: End-to-end shard ${{ matrix.shard }}/6
     needs: [tree, build]
     # named: a failed previews job, upstream of build, must not skip it; skipped on main when the tree job vouches for the tree
     if: ${{ !cancelled() && needs.build.result == 'success' && needs.tree.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30   # the longest shard runs ~7 min, ~11 on a slow runner; a hang stops at E2E_TEST_MINUTES instead
+    timeout-minutes: 30   # the longest shard (6, the project file) runs ~14 min, ~19 on a slow runner; a hang stops at E2E_TEST_MINUTES
     strategy:
       fail-fast: false   # every shard reports, so one run shows every failing test
       matrix:
-        shard: [1, 2, 3, 4, 5]
+        shard: [1, 2, 3, 4, 5, 6]
     env:
       # a demo/test/*_test.mjs step stops after E2E_TEST_MINUTES (default 20) with a line naming the test (demo/test/watchdog.mjs)
       NODE_OPTIONS: --import=${{ github.workspace }}/demo/test/watchdog.mjs
@@ -369,6 +369,11 @@ jobs:
         if: matrix.shard == 5
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}", COVER: "hier_regions@24" }
         run: node demo/test/runtime_test.mjs
+      # -- shard 6: the project file test alone (~13 min: model runs regenerated in three fresh profiles on software WebGPU)
+      - name: Project file (save, reload in fresh profiles by drop and button, labels, shapes and runs identical, Python gated; issue #22)
+        if: matrix.shard == 6
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/project_test.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: { name: "e2e-screenshots-${{ matrix.shard }}", path: "${{ runner.temp }}/*.png", if-no-files-found: ignore }
