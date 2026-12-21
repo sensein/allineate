@@ -10,7 +10,10 @@
 // The test must not set `bypassCSP`. Playwright's own waitForFunction runs its predicate through eval() in the page, which
 // the policy refuses (it grants no 'unsafe-eval'), so watchCsp replaces it with one that polls through evaluateHandle: a
 // function given to evaluate reaches the page through the DevTools protocol, which the policy does not govern.
+// Every context also gets the DANDI API stub (dandi_api_stub.mjs): a request that reaches the live API is reported here
+// with the violations, so no test depends on it.
 //   const csp = watchCsp(browser);  ...  check('no Content Security Policy violations', csp.ok(), csp.summary());
+import { reached, stubDandiApi } from './dandi_api_stub.mjs';
 const RE = /Content Security Policy|^CSP violation:/;
 
 /** Called in pages and workers: report each violation on the console, where the test reads it. */
@@ -59,6 +62,7 @@ export function watchCsp(browser, { ignore = [] } = {}) {
   async function install(ctx) {
     if (seen.has(ctx)) return ctx;
     seen.add(ctx);
+    await stubDandiApi(ctx);
     await ctx.addInitScript(listen);
     ctx.on('page', onPage);
     for (const p of ctx.pages()) onPage(p);
@@ -71,9 +75,10 @@ export function watchCsp(browser, { ignore = [] } = {}) {
     page.once('close', () => { ctx.close().catch(() => {}); });
     return page;
   };
+  const all = () => [...violations, ...reached().map((s) => `the live DANDI API was reached (${s.seen} requests, ${s.stubbed} stubbed)`)];
   return {
     violations, install,
-    ok: () => violations.length === 0,
-    summary: () => (violations.length ? `${violations.length}: ${violations.slice(0, 4).join(' ; ')}` : 'none'),
+    ok: () => all().length === 0,
+    summary: () => { const v = all(); return v.length ? `${v.length}: ${v.slice(0, 4).join(' ; ')}` : 'none'; },
   };
 }

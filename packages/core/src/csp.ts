@@ -19,15 +19,20 @@ const DATA = 'https://dandiarchive.s3.amazonaws.com'; // DANDI 000108 zarr chunk
 const WEIGHTS = ['https://huggingface.co', 'https://*.hf.co'];
 /** ontology term lookup for annotation labels (issue #148): the EBI Ontology Lookup Service (OLS4), read only, from the shell */
 const ONTOLOGY = 'https://www.ebi.ac.uk';
+/** the DANDI API, read only, from the shell: Explore's live listing of DANDI 000108 (issue #150; falls back to demo/catalog.json) */
+const DANDI_API = 'https://api.dandiarchive.org';
 const LOCKED = { 'base-uri': ["'none'"], 'form-action': ["'none'"], 'object-src': ["'none'"] } as const;
 
-/** The shell (index.html): its own modules and styles, the Neuroglancer frame, the service worker, image data, ontology terms. */
+/**
+ * The shell (index.html): its own modules and styles, the Neuroglancer frame, the service worker, image data, ontology terms,
+ * the DANDI asset listing.
+ */
 export const SHELL: Policy = {
   'default-src': ["'none'"],
   'script-src': ["'self'"],
   'style-src': ["'self'", "'unsafe-inline'"], // the page's <style> block and style attributes
   'img-src': ["'self'", 'data:'],
-  'connect-src': ["'self'", DATA, ONTOLOGY],
+  'connect-src': ["'self'", DATA, ONTOLOGY, DANDI_API],
   'frame-src': ["'self'"],
   'worker-src': ["'self'"],
   ...LOCKED,

@@ -55,9 +55,18 @@ describe('the policies', () => {
         expect(Object.hasOwn(ALLOWED_HOSTS, src.slice('https://'.length)), `${name} connect-src ${src}`).toBe(true);
       }
     }
-    expect(SHELL['connect-src']).toEqual(["'self'", 'https://dandiarchive.s3.amazonaws.com', 'https://www.ebi.ac.uk']);
-    // ontology lookup (issue #148) is the shell's only: the Neuroglancer page and its workers never reach it
-    for (const p of [NG, WORKER]) expect(p['connect-src']).not.toContain('https://www.ebi.ac.uk');
+    expect(SHELL['connect-src']).toEqual([
+      "'self'",
+      'https://dandiarchive.s3.amazonaws.com',
+      'https://www.ebi.ac.uk',
+      'https://api.dandiarchive.org',
+    ]);
+    // ontology lookup (issue #148) and the DANDI listing (issue #150) are the shell's only: the Neuroglancer page and its
+    // workers never reach them
+    for (const p of [NG, WORKER]) {
+      expect(p['connect-src']).not.toContain('https://www.ebi.ac.uk');
+      expect(p['connect-src']).not.toContain('https://api.dandiarchive.org');
+    }
   });
   it('serialize in the order given, and refuse a malformed source or directive', () => {
     expect(serialize({ 'default-src': ["'none'"], 'img-src': ["'self'", 'data:'] })).toBe("default-src 'none'; img-src 'self' data:");

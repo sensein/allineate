@@ -20,7 +20,7 @@ export interface ModeSpec {
 export const MODE_SPECS: Record<ModeName, ModeSpec> = {
   explore: {
     label: 'Explore',
-    hint: 'Choose data, look, run a model on the view',
+    hint: 'Browse the samples and stains of DANDI 000108; open one in the viewer',
     layout: 'keep',
     ui: { showTopBar: null, showLayerPanel: null },
   },
@@ -32,7 +32,12 @@ export const MODE_SPECS: Record<ModeName, ModeSpec> = {
     layout: 'xy',
     ui: { showTopBar: false, showLayerPanel: false },
   },
-  workbench: { label: 'Workbench', hint: 'Python on the view', layout: 'keep', ui: { showTopBar: null, showLayerPanel: null } },
+  workbench: {
+    label: 'Workbench',
+    hint: 'All controls, and Python on the view',
+    layout: 'keep',
+    ui: { showTopBar: null, showLayerPanel: null },
+  },
 };
 
 // ---------------------------------------------------------------- per-mode state

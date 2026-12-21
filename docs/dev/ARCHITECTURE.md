@@ -34,7 +34,7 @@ WebGPU and Neuroglancer code is tested end to end with Playwright (`demo/test/*.
 | `ng-hook.js`: model runs (planning, tiling, scheduling, regeneration) | `runtime` (`demo/runtime.js`, `demo/runtime-worker.js`) | moved: the hook plans with `planJob` and runs every job through `SegRuntime` (issue #4) |
 | `ng-hook.js`: Python bridge, result layers, its small UI | `app` | pilot |
 | `shell.js`, `banner.js`, `index.html`, `py/` | `app`                     | pilot |
-| UI modes (issues #19, #176; the page's only layout) | `app/src/modes/*` -> `demo/modes.js` (+ `demo/modes.css`); Neuroglancer layout / chrome setters in `core/src/layout.ts` | new (generated); the shell always loads it |
+| UI modes (issues #19, #176; the page's only layout) | `app/src/modes/*` -> `demo/modes.js` (+ `demo/modes.css`; Explore lists DANDI 000108 live from the DANDI API, else `demo/catalog.json`, built by `scripts/build_catalog.py`); Neuroglancer layout / chrome setters in `core/src/layout.ts` | new (generated); the shell always loads it |
 
 A moved module is written in TypeScript under `packages/*/src` and **built back to the same path** in `demo/` by
 `scripts/build.mjs` (esbuild, one ES module per entry, no minification). The generated file starts with a

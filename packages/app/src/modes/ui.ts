@@ -18,6 +18,7 @@ import {
   type NgLayoutViewerLike,
 } from '../../../core/src/layout.js';
 import { adopt, byId, download, h, isTyping, section, setControl } from './dom.js';
+import { buildExplore, type Channel, type ExploreShell } from './explore.js';
 import {
   DECISION_KEYS,
   DECISIONS,
@@ -70,9 +71,9 @@ interface HookLike {
   core?: CoreLike;
   trace?: TraceLike;
 }
-export interface ShellLike {
+export interface ShellLike extends ExploreShell {
   hook(): HookLike | null | undefined;
-  readonly current: { ids: string[]; sp: number[]; off: number[]; shape: number[] } | null;
+  readonly current: { ids: string[]; sp: number[]; off: number[]; shape: number[]; channels?: Channel[] } | null;
 }
 export interface ModesApi {
   readonly mode: ModeName;
@@ -162,7 +163,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     modeButtons.set(m, b);
     switcher.append(b);
   }
-  const dataLine = h('button', { type: 'button', id: 'hw-dataline', title: 'Choose the data (in Explore)', onclick: () => showData() });
+  const dataLine = h('button', { type: 'button', id: 'hw-dataline', title: 'Browse the samples (Explore)', onclick: () => showData() });
   const status = h('div', { id: 'hw-status' });
   const banner = byId('banner');
   if (banner) status.append(banner);
@@ -186,7 +187,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     return p;
   };
 
-  // ------------------------------------------------------------ Explore: today's sidebar, in sections
+  // ------------------------------------------------------------ Workbench (left): today's sidebar, in sections ("all controls")
   const dataSec = section('Data', true);
   adopt(dataSec, ['stain', 'sub', 'sample', 'session', 'mode', 'strip', 'seams', 'nglink']);
   const modelSec = section('Model', true);
@@ -208,14 +209,35 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     h(
       'p',
       { className: 'note' },
-      'Tracing is in ',
+      'Browsing samples is in ',
+      h('a', { href: '#', onclick: (e: Event) => (e.preventDefault(), showData()) }, 'Explore'),
+      ', tracing in ',
       h('a', { href: '#', onclick: (e: Event) => (e.preventDefault(), setMode('annotate')) }, 'Annotate'),
-      ', Python on the view in ',
-      h('a', { href: '#', onclick: (e: Event) => (e.preventDefault(), setMode('workbench')) }, 'Workbench'),
       '.',
     ),
   );
-  panel('explore', 'left', dataSec, chanSec, modelSec, displaySec, aboutSec);
+  panel('workbench', 'left', h('h3', {}, 'All controls'), dataSec, chanSec, modelSec, displaySec, aboutSec);
+
+  // ------------------------------------------------------------ Explore: the DANDI 000108 browser (#150)
+  let notice: HTMLElement | null = null;
+  const explore = buildExplore({
+    shell,
+    catalogUrl: new URL('catalog.json', o.css).href,
+    setLayersVisible: (names, on) => {
+      const v = viewer();
+      if (v) setLayersVisible(v, names, on);
+    },
+    layers: () => core()?.layers() ?? [],
+    currentChannels: () => shell.current?.channels ?? [],
+    onState: () => render(),
+    goMode: (m) => setMode(m),
+    log: (msg, kind = 'info') => {
+      notice?.remove();
+      notice = h('span', { className: 'hw-notice', role: kind === 'error' ? 'alert' : 'status' }, msg);
+      status.append(notice);
+    },
+  });
+  app.append(explore.browse, explore.view);
 
   // ------------------------------------------------------------ Annotate
   const toolButtons = new Map<string, HTMLButtonElement>();
@@ -577,8 +599,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
 
   function showData() {
     if (session.mode !== 'explore') setMode('explore');
-    dataSec.open = true;
-    byId('stain')?.focus();
+    explore.show('browse');
+    byId('hw-ex-sub')?.focus();
   }
 
   // ------------------------------------------------------------ Annotate actions
@@ -1043,10 +1065,13 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       if (tick % 4 === 0) renderRef();
     }
     if (session.mode === 'compare' && tick % 2 === 0) watchCompare();
+    if (session.mode === 'explore' && tick % 2 === 0) explore.tick();
     if (session.mode === 'workbench' && !layTab.hidden && tick % 5 === 0) renderWbLayers();
     tick++;
   }, 400);
 
+  // a link to a view (or ?sample=) opens on that view; otherwise Explore starts on the list
+  explore.show(/(^|[#&])s=/.test(location.hash) || /[?&](sample|id)=/.test(o.search) ? 'view' : 'browse');
   render();
   if (decoded.notice) status.append(h('span', { className: 'hw-notice', role: 'alert' }, decoded.notice));
   const api: ModesApi = {

@@ -10,7 +10,7 @@
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
-import { ctl, inWorkbench, key, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
+import { ctl, inWorkbench, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8440), t0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?')[0].split('#')[0]); if (f.endsWith('/')) f += 'index.html';
@@ -130,6 +130,10 @@ await ctl(page, '#trace-on', false); await settle(frame);
 const bPts = await page.evaluate(([id, at]) => window.__shell.hook().trace.screenPoints(id, at), [B.id, [Z.x, Z.y]]);
 const xs = bPts.map((p) => fb.x + p[0]), ys = bPts.map((p) => fb.y + p[1]), rect = { x: Math.min(...xs) - 3, y: Math.min(...ys) - 3, w: Math.max(...xs) - Math.min(...xs) + 6, h: Math.max(...ys) - Math.min(...ys) + 6 };
 const rectA = await page.evaluate(([id, at]) => window.__shell.hook().trace.screenPoints(id, at), [A.id, [Z.x, Z.y]]).then((q) => { const a = q.map((p) => fb.x + p[0]), b = q.map((p) => fb.y + p[1]); return { x: Math.min(...a) - 3, y: Math.min(...b) - 3, w: Math.max(...a) - Math.min(...a) + 6, h: Math.max(...b) - Math.min(...b) + 6 }; });
+// Neuroglancer's dimensions box (top left of a panel) fades in and out with the pointer and view changes; it may cover a
+// shape in one screenshot and not the other, so it is hidden while the two are compared
+await frame.evaluate(() => { const st = document.createElement('style'); st.id = 'test-no-dims'; st.textContent = '.neuroglancer-display-dimensions-widget { visibility: hidden !important; }'; document.head.append(st); });
+await settle(frame);
 const served0 = await fetchBox(frame, shapeBox(B, grid)), shot0 = await page.screenshot();
 const counts0 = (await T()).counts;
 await ctl(page, `${row(B.id)} .region-shown`, false);
@@ -137,8 +141,10 @@ await until(page, (id) => window.__shell.hook().trace.regions().find((r) => r.id
 await until(frame, (id) => ((window.viewer.state.toJSON().layers.find((q) => q.name === 'trace outlines') || { annotations: [] }).annotations.find((a) => a.id === 'trace-' + id) || { props: [] }).props[4] === 1, B.id, 5000);
 await settle(frame); await new Promise((r) => setTimeout(r, 500)); await settle(frame);
 const served1 = await fetchBox(frame, shapeBox(B, grid)), shot1 = await page.screenshot(), changedB = await diffIn(shot0, shot1, rect), changedA = await diffIn(shot0, shot1, rectA);
+await frame.evaluate(() => document.getElementById('test-no-dims')?.remove());
+const aHidden = await frame.evaluate((id) => ((window.viewer.state.toJSON().layers.find((q) => q.name === 'trace outlines') || { annotations: [] }).annotations.find((a) => a.id === 'trace-' + id) || { props: [] }).props[4] === 1, A.id);
 st = await T();
-check('hiding a row hides that shape in the view: its outline and fill (as served) go, the others stay', (served0[5] || 0) > 0 && !served1.error && (served1[5] || 0) === 0 && changedB > 50 && changedA < 10
+check('hiding a row hides that shape in the view: its outline and fill (as served) go, the others stay', (served0[5] || 0) > 0 && !served1.error && (served1[5] || 0) === 0 && changedB > 50 && changedA < 10 && !aHidden
   && (await page.$eval(row(B.id), (l) => l.dataset.hidden)) === '1', `served ${served0[5]} -> ${served1[5]}; pixels changed: B ${changedB}, A ${changedA}`);
 check('... but not in the shapes or their counts (exports keep it)', st.shapes.length === 3 && JSON.stringify(st.counts) === JSON.stringify(counts0));
 await ctl(page, `${row(B.id)} .region-shown`, true);
@@ -161,9 +167,14 @@ await waitRev(rev); st = await T();
 check('relabel gives it the current label: a list item changes its class, and so its fill', JSON.stringify(canon(st.shapes[0].label)) === JSON.stringify(canon({ source: 'list', list: 'regions', text: 'white_matter', class: 6 })) && st.shapes[0].cls === 6
   && (st.counts[6] || 0) > 0 && (st.counts[5] || 0) < (steps[1].counts[5] || 0), `${JSON.stringify(st.shapes[0].label)}; ${JSON.stringify(st.counts)}`);
 steps.push({ shapes: st.shapes, counts: st.counts });
-await press(page, `${row(C.id)} .region-rename`);
-await ctl(page, `${row(C.id)} .region-name`, 'my <i>odd</i> region'); rev = st.rev;
-await key(page, `${row(C.id)} .region-name`, 'Enter');
+rev = st.rev;
+// Rename, type, Enter in one go: the list sits in Annotate's panel, hidden in Workbench, so its name field cannot take the
+// focus that keeps the shell's refresh of the list from replacing it
+await page.evaluate(([sel, name]) => {
+  document.querySelector(`${sel} .region-rename`).click();
+  const inp = document.querySelector(`${sel} .region-name`); inp.value = name;
+  inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+}, [row(C.id), 'my <i>odd</i> region']);
 await waitRev(rev); st = await T();
 await until(page, (id) => /my <i>odd<\/i> region/.test((document.querySelector(`#regions-list li[data-id="${id}"] .region-go`) || {}).textContent || ''), C.id, 5000);
 check('rename makes it a free-text label (shown as text, never markup), class unchanged', JSON.stringify(canon(st.shapes[2].label)) === JSON.stringify(canon({ source: 'text', text: 'my <i>odd</i> region', class: 5 }))
