@@ -336,7 +336,7 @@
   {
    "id": "playwright",
    "name": "Playwright (with Chromium)",
-   "version": "1.49.1",
+   "version": "1.66.0",
    "licence": "Apache-2.0",
    "url": "https://playwright.dev",
    "pinned_in": "package.json",
