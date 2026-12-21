@@ -2,13 +2,15 @@
 // - A 'latest' lane (the view: a button press or continuous mode) holds at most one job: submitting a new one cancels the
 //   running job of that lane and replaces the queued one, so continuous mode never queues stale jobs.
 // - A 'queue' lane (regenerations from a link: one per segmentation layer) runs its jobs in order.
-// Lower priority numbers run first across lanes; ties keep submission order. Every job gets an AbortSignal; progress and
-// state changes are reported as events (for the status line, the shell banner and the tests).
+// Lower priority numbers run first across lanes; ties keep submission order. A running job that calls `ctx.pause()` between
+// its steps (the runner does before each tile) gives its slot to a waiting job with a lower priority number, and goes on from
+// there once that one ends (issue #110: Detect does not wait behind regenerations from a link). Every job gets an AbortSignal;
+// progress and state changes are reported as events (for the status line, the shell banner and the tests).
 import { CancelledError, cancel, cancelReason, isCancelled, raceCancel } from './cancel.js';
 import { PriorityQueue } from './queue.js';
 
 export type LanePolicy = 'latest' | 'queue';
-export type JobState = 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
+export type JobState = 'queued' | 'running' | 'paused' | 'done' | 'failed' | 'cancelled';
 
 export interface JobInfo {
   id: number;
@@ -21,6 +23,8 @@ export interface JobInfo {
   ended?: number;
   /** cancellation reason */
   reason?: string;
+  /** times it gave its slot to a job that runs first (JobContext.pause) */
+  pauses?: number;
   /** what the job last reported */
   progress?: unknown;
   /** why it failed */
@@ -28,7 +32,7 @@ export interface JobInfo {
 }
 
 export interface SchedulerEvent {
-  type: 'queued' | 'started' | 'progress' | 'done' | 'failed' | 'cancelled';
+  type: 'queued' | 'started' | 'paused' | 'resumed' | 'progress' | 'done' | 'failed' | 'cancelled';
   job: JobInfo;
   error?: string;
 }
@@ -37,6 +41,11 @@ export interface JobContext {
   signal: AbortSignal;
   /** report progress (forwarded as a 'progress' event) */
   progress(p: unknown): void;
+  /**
+   * call between steps: when a job with a lower priority number waits, give it the slot and resolve once this job runs again
+   * (it waits ahead of the jobs of its own priority); at once when none waits. Rejects with CancelledError if cancelled meanwhile.
+   */
+  pause(): Promise<void>;
 }
 
 export interface SubmitOptions {
@@ -61,11 +70,17 @@ export interface SchedulerStats {
   cancelled: number;
   /** cancelled before they started (replaced in a 'latest' lane) */
   dropped: number;
+  /** times a running job gave its slot to one that runs first */
+  paused: number;
 }
 
 interface Entry {
   info: JobInfo;
   priority: number;
+  /** submission order (its place among equal priorities, kept when it pauses) */
+  seq: number;
+  /** a paused job: continues it when it gets a slot again */
+  resume?: () => void;
   run: (ctx: JobContext) => Promise<unknown>;
   ctrl: AbortController;
   resolve: (v: unknown) => void;
@@ -78,7 +93,8 @@ export class JobScheduler {
   private readonly queue = new PriorityQueue<Entry>();
   private readonly active = new Set<Entry>();
   private nextId = 1;
-  readonly stats: SchedulerStats = { submitted: 0, started: 0, done: 0, failed: 0, cancelled: 0, dropped: 0 };
+  private nextSeq = 0;
+  readonly stats: SchedulerStats = { submitted: 0, started: 0, done: 0, failed: 0, cancelled: 0, dropped: 0, paused: 0 };
   /** the last finished jobs (newest last, at most 50) */
   readonly history: JobInfo[] = [];
 
@@ -103,14 +119,14 @@ export class JobScheduler {
     });
     // callers often drop the handle of a job that a newer one replaces: its rejection must not count as unhandled
     promise.catch(() => {});
-    const e: Entry = { info, priority: o.priority ?? 0, run, ctrl: new AbortController(), resolve, reject };
+    const e: Entry = { info, priority: o.priority ?? 0, seq: this.nextSeq++, run, ctrl: new AbortController(), resolve, reject };
     this.stats.submitted++;
     if (this.policy(lane) === 'latest') {
       for (const q of this.queue.remove((x) => x.info.lane === lane))
-        this.finish(q, 'cancelled', new CancelledError('superseded by a newer run'), true);
+        this.finish(q, 'cancelled', new CancelledError('superseded by a newer run'), q.info.started === undefined);
       for (const a of this.active) if (a.info.lane === lane) cancel(a.ctrl, 'superseded by a newer run');
     }
-    this.queue.push(e, e.priority);
+    this.queue.push(e, e.priority, e.seq);
     this.emit('queued', e);
     this.pump();
     return { id: info.id, info, promise, cancel: (reason = 'cancelled') => this.cancelEntry(e, reason) };
@@ -120,7 +136,7 @@ export class JobScheduler {
   cancelLane(lane: string, reason = 'cancelled'): number {
     let n = 0;
     for (const q of this.queue.remove((x) => x.info.lane === lane)) {
-      this.finish(q, 'cancelled', new CancelledError(reason), true);
+      this.finish(q, 'cancelled', new CancelledError(reason), q.info.started === undefined);
       n++;
     }
     for (const a of this.active) {
@@ -153,10 +169,25 @@ export class JobScheduler {
   }
 
   private cancelEntry(e: Entry, reason: string): void {
-    if (e.info.state === 'queued') {
+    if (e.info.state === 'queued' || e.info.state === 'paused') {
       this.queue.remove((x) => x === e);
-      this.finish(e, 'cancelled', new CancelledError(reason), true);
+      this.finish(e, 'cancelled', new CancelledError(reason), e.info.started === undefined);
     } else if (e.info.state === 'running') cancel(e.ctrl, reason);
+  }
+
+  /** JobContext.pause: a running job gives its slot to a waiting one with a lower priority number, and waits ahead of its peers */
+  private pause(e: Entry): Promise<void> {
+    const next = this.queue.peek();
+    if (e.info.state !== 'running' || e.ctrl.signal.aborted || !next || next.priority >= e.priority) return Promise.resolve();
+    const resumed = new Promise<void>((res) => (e.resume = res));
+    this.active.delete(e);
+    e.info.state = 'paused';
+    e.info.pauses = (e.info.pauses ?? 0) + 1;
+    this.stats.paused++;
+    this.queue.push(e, e.priority, e.seq);
+    this.emit('paused', e);
+    this.pump();
+    return raceCancel(resumed, e.ctrl.signal);
   }
 
   private finish(e: Entry, state: 'done' | 'failed' | 'cancelled', v: unknown, beforeStart = false): void {
@@ -189,6 +220,14 @@ export class JobScheduler {
       const e = this.queue.pop()!;
       this.active.add(e);
       e.info.state = 'running';
+      if (e.resume) {
+        // a paused job goes on where it stopped (its run is still waiting in ctx.pause)
+        const resume = e.resume;
+        delete e.resume;
+        this.emit('resumed', e);
+        resume();
+        continue;
+      }
       e.info.started = now();
       this.stats.started++;
       this.emit('started', e);
@@ -198,6 +237,7 @@ export class JobScheduler {
           e.info.progress = p;
           this.emit('progress', e);
         },
+        pause: () => this.pause(e),
       };
       // a cancelled job ends at once, whatever it is waiting for (a fetch, the page's planning): the slot frees and the
       // next job starts; the job's own code stops at its next cancellation check and its outcome is ignored

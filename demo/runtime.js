@@ -217,9 +217,13 @@ var PriorityQueue = class {
   get size() {
     return this.heap.length;
   }
-  push(item, priority) {
+  /**
+   * Add an item. `seq` orders equal priorities (default: after everything pushed so far); an item pushed back with the `seq`
+   * it first had keeps its place among them. A caller that passes `seq` passes it for every item.
+   */
+  push(item, priority, seq = this.seq++) {
     if (Number.isNaN(priority)) throw new RangeError("priority is NaN");
-    this.heap.push({ item, priority, seq: this.seq++ });
+    this.heap.push({ item, priority, seq });
     this.up(this.heap.length - 1);
   }
   /** the next item without removing it */
@@ -1332,6 +1336,7 @@ async function runJob(job, backend, o = {}) {
   const { zA, zB, zA2 } = job.z;
   for (let i = 0; i < use.length; i++) {
     const t = use[i];
+    if (o.pause) await o.pause();
     throwIfCancelled(signal);
     const key = tileKey(prefix, prep, t);
     let out = cache?.get(key);
@@ -1564,7 +1569,8 @@ var JobScheduler = class {
   queue = new PriorityQueue();
   active = /* @__PURE__ */ new Set();
   nextId = 1;
-  stats = { submitted: 0, started: 0, done: 0, failed: 0, cancelled: 0, dropped: 0 };
+  nextSeq = 0;
+  stats = { submitted: 0, started: 0, done: 0, failed: 0, cancelled: 0, dropped: 0, paused: 0 };
   /** the last finished jobs (newest last, at most 50) */
   history = [];
   policy(lane) {
@@ -1584,14 +1590,14 @@ var JobScheduler = class {
     });
     promise.catch(() => {
     });
-    const e = { info, priority: o.priority ?? 0, run, ctrl: new AbortController(), resolve, reject };
+    const e = { info, priority: o.priority ?? 0, seq: this.nextSeq++, run, ctrl: new AbortController(), resolve, reject };
     this.stats.submitted++;
     if (this.policy(lane) === "latest") {
       for (const q of this.queue.remove((x) => x.info.lane === lane))
-        this.finish(q, "cancelled", new CancelledError("superseded by a newer run"), true);
+        this.finish(q, "cancelled", new CancelledError("superseded by a newer run"), q.info.started === void 0);
       for (const a of this.active) if (a.info.lane === lane) cancel(a.ctrl, "superseded by a newer run");
     }
-    this.queue.push(e, e.priority);
+    this.queue.push(e, e.priority, e.seq);
     this.emit("queued", e);
     this.pump();
     return { id: info.id, info, promise, cancel: (reason = "cancelled") => this.cancelEntry(e, reason) };
@@ -1600,7 +1606,7 @@ var JobScheduler = class {
   cancelLane(lane, reason = "cancelled") {
     let n = 0;
     for (const q of this.queue.remove((x) => x.info.lane === lane)) {
-      this.finish(q, "cancelled", new CancelledError(reason), true);
+      this.finish(q, "cancelled", new CancelledError(reason), q.info.started === void 0);
       n++;
     }
     for (const a of this.active) {
@@ -1628,10 +1634,24 @@ var JobScheduler = class {
     return !this.active.size && !this.queue.size;
   }
   cancelEntry(e, reason) {
-    if (e.info.state === "queued") {
+    if (e.info.state === "queued" || e.info.state === "paused") {
       this.queue.remove((x) => x === e);
-      this.finish(e, "cancelled", new CancelledError(reason), true);
+      this.finish(e, "cancelled", new CancelledError(reason), e.info.started === void 0);
     } else if (e.info.state === "running") cancel(e.ctrl, reason);
+  }
+  /** JobContext.pause: a running job gives its slot to a waiting one with a lower priority number, and waits ahead of its peers */
+  pause(e) {
+    const next = this.queue.peek();
+    if (e.info.state !== "running" || e.ctrl.signal.aborted || !next || next.priority >= e.priority) return Promise.resolve();
+    const resumed = new Promise((res) => e.resume = res);
+    this.active.delete(e);
+    e.info.state = "paused";
+    e.info.pauses = (e.info.pauses ?? 0) + 1;
+    this.stats.paused++;
+    this.queue.push(e, e.priority, e.seq);
+    this.emit("paused", e);
+    this.pump();
+    return raceCancel(resumed, e.ctrl.signal);
   }
   finish(e, state, v, beforeStart = false) {
     if (e.info.state === "done" || e.info.state === "failed" || e.info.state === "cancelled") return;
@@ -1661,6 +1681,13 @@ var JobScheduler = class {
       const e = this.queue.pop();
       this.active.add(e);
       e.info.state = "running";
+      if (e.resume) {
+        const resume = e.resume;
+        delete e.resume;
+        this.emit("resumed", e);
+        resume();
+        continue;
+      }
       e.info.started = now2();
       this.stats.started++;
       this.emit("started", e);
@@ -1669,7 +1696,8 @@ var JobScheduler = class {
         progress: (p2) => {
           e.info.progress = p2;
           this.emit("progress", e);
-        }
+        },
+        pause: () => this.pause(e)
       };
       let p;
       try {
@@ -1685,6 +1713,56 @@ var JobScheduler = class {
         this.pump();
       });
     }
+  }
+};
+
+// packages/runtime/src/links.ts
+var LAYER_REMOVED = "its layer was removed";
+var LAYER_REGENERATED = "its layer was regenerated";
+var LinkJobs = class {
+  jobs = /* @__PURE__ */ new Map();
+  /** keep the job of segmentation `id` until it settles; `shown`: its layer is in the layer list now */
+  track(id, handle, shown) {
+    const j = { handle, shown };
+    this.jobs.set(id, j);
+    void handle.promise.catch(() => {
+    }).finally(() => {
+      if (this.jobs.get(id) === j) this.jobs.delete(id);
+    });
+  }
+  /** jobs not settled yet */
+  get size() {
+    return this.jobs.size;
+  }
+  /** the segmentation ids of the jobs not settled yet */
+  ids() {
+    return [...this.jobs.keys()];
+  }
+  /** the scheduler's id of the job of segmentation `id`, if it has not settled */
+  jobOf(id) {
+    return this.jobs.get(id)?.handle.id;
+  }
+  /** the layer list changed (`shown`: the segmentation ids it has): cancel the jobs whose layer left it; returns their ids */
+  sync(shown, reason = LAYER_REMOVED) {
+    const gone = [];
+    for (const [id, j] of this.jobs) {
+      if (shown.has(id)) j.shown = true;
+      else if (j.shown) gone.push(id);
+    }
+    for (const id of gone) this.drop(id, reason);
+    return gone;
+  }
+  /** cancel the job of one segmentation id, or every job (`only` null); returns their ids */
+  cancel(only, reason = LAYER_REGENERATED) {
+    const ids = only === null ? this.ids() : this.jobs.has(only) ? [only] : [];
+    for (const id of ids) this.drop(id, reason);
+    return ids;
+  }
+  drop(id, reason) {
+    const j = this.jobs.get(id);
+    if (!j) return;
+    this.jobs.delete(id);
+    j.handle.cancel(reason);
   }
 };
 
@@ -2905,6 +2983,9 @@ export {
   FeatherAssembler,
   HAL,
   JobScheduler,
+  LAYER_REGENERATED,
+  LAYER_REMOVED,
+  LinkJobs,
   LocalBackends,
   MAXT,
   MAX_ONNX_READ,

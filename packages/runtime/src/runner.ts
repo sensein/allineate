@@ -56,6 +56,11 @@ export interface RunOptions extends Partial<RunLimits> {
   center?: readonly [number, number];
   /** feather backends: also return the blended float outputs (JobResult.float; for parity tests) */
   keepFloat?: boolean;
+  /**
+   * awaited before each tile: the scheduler may run a more urgent job there (JobContext.pause, issue #110); the tile in flight
+   * is never interrupted
+   */
+  pause?: () => Promise<void>;
 }
 
 /** Blended float outputs over one tile core (level voxels, half-open), one array per channel (z, y, x). */
@@ -166,6 +171,7 @@ export async function runJob(job: JobDescription, backend: Backend, o: RunOption
   const { zA, zB, zA2 } = job.z;
   for (let i = 0; i < use.length; i++) {
     const t = use[i]!;
+    if (o.pause) await o.pause();
     throwIfCancelled(signal);
     const key = tileKey(prefix, prep, t);
     let out = cache?.get(key);
