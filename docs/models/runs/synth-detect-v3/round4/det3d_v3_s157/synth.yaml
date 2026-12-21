@@ -1,0 +1,86 @@
+seed: 157
+synth:
+  mode: 3d
+  shape:
+  - 16
+  - 64
+  - 64
+  stains:
+  - YO
+  - NN
+  priors: ${REPO}/train/synth/priors.json
+  domain: wide
+  cases:
+    full: 0.4
+    planes: 0.1
+    chunk: 0.1
+    stride_masked: 0.1
+    stride_compact: 0.3
+  plane_context: 5
+  augment:
+  - name: contrast
+    p: 0.8
+    scale:
+    - 0.7
+    - 1.4
+    shift:
+    - -0.3
+    - 0.3
+  - name: gamma
+    p: 0.3
+    range:
+    - 0.7
+    - 1.5
+  - name: flip
+    p: 1.0
+    axes:
+    - 1
+    - 2
+  display: default
+pair:
+  enabled: false
+  weight: 1.0
+  ramp_steps: 500
+  feature_weight: 0.0
+  cross_stain_p: 0.25
+real:
+  enabled: false
+  weight: 0.5
+  batch_size: 4
+  max_voxel_um: 5.25
+  stains:
+  - YO
+  - NN
+  - LEC
+  bank_dir: ${HWSEG_WORK}/snapshot-bank/v1
+  verify_shards: true
+model:
+  name: unet3d
+  width: 16
+  depth: 4
+  max_width: 128
+  spacing_input: false
+  heads:
+  - nuclei
+  strides: []
+  norm: instance
+  kernel_z: 3
+loss:
+  dice: true
+  dist_weight: 1.0
+optim:
+  lr: 0.002
+  weight_decay: 3.0e-05
+  warmup_steps: 200
+  schedule: cosine
+train:
+  steps: 6000
+  batch_size: 16
+  num_workers: 15
+  amp: bf16
+  log_every: 50
+  ckpt_every: 250
+  keep_ckpts: 2
+run:
+  root: ${HWSEG_WORK}/synth225-run
+  name: det3d_v3_s157

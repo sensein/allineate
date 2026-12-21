@@ -35,10 +35,10 @@ validated cell counter.
 
 | what | truth | `synth-det3d` | `synth-det2d` (+ link) |
 |---|---|---|---|
-| synthetic `vol3d`, instance F1 at IoU 0.5 (42 volumes) | known (visible nuclei) | 0.73 [0.60, 0.84] | 0.54 linked, 0.59 per plane |
-| the same by stain (14 volumes each, indicative) | known | YO 0.78, LEC 0.67, NN 0.43 | per plane: YO 0.63, LEC 0.60, NN 0.21 |
-| synthetic gaps (missing planes / box / sparse stacks) | known | 0.53-0.81 | 0.10-0.11 on masked s4 / s8; 0.58-0.70 on compact stacks |
-| synthetic single plane | known | 0.27 | 0.57 (YO 0.60, LEC 0.65, NN 0.40) |
+| synthetic `vol3d`, instance F1 at IoU 0.5 (YO and NN, 42 volumes; re-scored in issue #225 without the withdrawn LEC volumes) | known (visible nuclei) | 0.69 [0.59, 0.79] | 0.51 linked, 0.57 per plane |
+| the same by stain (21 volumes each, indicative; LEC is a vessel stain) | known | YO 0.76, NN 0.33 | per plane: see SYNTH-DETECT.md, round 4 |
+| synthetic gaps (missing planes / box / sparse stacks), YO and NN | known | 0.58-0.81 | 0.09-0.14 on masked s4 / s8; 0.58-0.66 on compact stacks |
+| synthetic single plane, YO and NN | known | 0.23 | 0.62 (YO 0.67, NN 0.36) |
 | CellSeg3D mesoSPIM, centroid F1, thresholds not tuned / leave-one-volume-out (6 volumes, 2632 cells; browser tiling and normalization) | human labels (public) | 0.81 / 0.85 | 0.82 / 0.74 |
 | CellSeg3D mesoSPIM, instance F1 at IoU 0.5 | human labels (public) | 0.01 / 0.02 | 0.06 / 0.06 |
 | DANDI 000108 #155 benchmark, instance F1 with the nuclei rule on `vol3d` | rule (consistency only) | 0.29 (baseline model 0.29) | 0.27 per plane |

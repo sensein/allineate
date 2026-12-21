@@ -71,6 +71,8 @@ def check_seeds(cfg):
 SYNTH_DEFAULTS = {
     "seed": 157,
     "synth": {"mode": "3d", "shape": [16, 64, 64], "stains": list(G.STAINS), "priors": PR.PRIORS_PATH,
+              "domain": "v2",                         # generator.DOMAINS: geometry ranges (v2; wide: issue #225),
+              #                                         or {name: weight, ...}: a mixture drawn per sample
               "cases": {"full": 0.4, "planes": 0.1, "chunk": 0.1, "stride_masked": 0.1, "stride_compact": 0.3},
               "plane_context": 5,                     # 2-D mode: planes rendered around the training plane
               "augment": [{"name": "contrast", "p": 0.8, "scale": [0.7, 1.4], "shift": [-0.3, 0.3]},
@@ -100,6 +102,10 @@ def load(path=None, overrides=()):
     if cfg["synth"]["mode"] not in ("3d", "2d"):
         raise ValueError("synth.mode: 3d or 2d")
     from ..train.augment import DISPLAY_SETS
+    dom = cfg["synth"]["domain"]
+    if not (dom in G.DOMAINS if isinstance(dom, str) else
+            isinstance(dom, dict) and dom and all(k in G.DOMAINS and float(w) > 0 for k, w in dom.items())):
+        raise ValueError(f"synth.domain: one of {sorted(G.DOMAINS)} or a {{name: weight}} mixture of them")
     if cfg["synth"]["display"] not in DISPLAY_SETS:
         raise ValueError(f"synth.display: one of {sorted(DISPLAY_SETS)}")
     check_seeds(cfg)
@@ -136,6 +142,8 @@ def synth_hash(cfg) -> str:
     for sec in ("pair", "real"):
         if not v.get(sec, {}).get("enabled"):
             v.pop(sec, None)
+    if v.get("synth", {}).get("domain") == "v2":          # issue #225: v2-era configs keep their hash
+        v["synth"].pop("domain")
     import hashlib
     return hashlib.sha256(C.canonical(v).encode()).hexdigest()
 
@@ -164,6 +172,10 @@ class SynthNuclei:
         from ..train.augment import with_display
         s = cfg["synth"]
         self.mode, self.shape, self.stains = s["mode"], tuple(s["shape"]), tuple(s["stains"])
+        dom = s.get("domain", "v2")
+        mix = {dom: 1.0} if isinstance(dom, str) else {k: float(w) for k, w in dom.items()}
+        self.domains = [G.DOMAINS[k] for k in mix]
+        self.domain_p = np.asarray(list(mix.values())) / sum(mix.values())
         self.priors = PR.load(os.path.expandvars(s["priors"])) if s.get("priors") and os.path.exists(
             os.path.expandvars(s["priors"])) else None
         kinds = list(s["cases"])
@@ -194,17 +206,20 @@ class SynthNuclei:
         seed = self.base + self.seed * SEED_STRIDE + int(i)
         rng = np.random.default_rng(np.random.SeedSequence([seed, 1]))
         stain = self.stains[int(rng.integers(len(self.stains)))]
+        domain = self.domains[0] if len(self.domains) == 1 else \
+            self.domains[int(rng.choice(len(self.domains), p=self.domain_p))]     # drawn only for mixtures
         gen = (lambda *a, **k: G.generate_pair(*a, cross_stain_p=self.cross_stain_p, **k)) if self.pair else \
             (lambda *a, **k: (G.generate(*a, **k),))
         if self.mode == "2d":
             kinds = [k for k in self.kinds if k in ("full", "chunk")] or ["full"]
             case = None if rng.random() < 0.8 else "chunk" if "chunk" in kinds else None
-            smps = gen(seed, (self.context, *self.shape[1:]), self.priors, stain, case=case)
+            smps = gen(seed, (self.context, *self.shape[1:]), self.priors, stain, case=case, domain=domain)
             z = self.context // 2
             sl = slice(z, z + 1)
         else:
             kind = self.kinds[int(rng.choice(len(self.kinds), p=self.probs))]
-            smps = gen(seed, self.shape, self.priors, stain, case=None if kind == "full" else kind)
+            smps = gen(seed, self.shape, self.priors, stain, case=None if kind == "full" else kind,
+                       domain=domain)
             sl = slice(None)
         sp = smps[0]["spacing_um"]
         views = self._views(smps, sl)

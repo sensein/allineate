@@ -1,0 +1,101 @@
+{
+ "issue": 225,
+ "code_commit_training_wide": "4924f2ad (rebased from b3c9b74)",
+ "code_commit_training_mix_and_evaluation": "583f2c07 (rebased from b5f1ec7)",
+ "arms": {
+  "v3tw": "det3d_v3 / det2d_v3 (widened geometry, WIDE)",
+  "v3mix": "det3d_v3mix / det2d_v3mix (v2 and widened geometry, 0.5 / 0.5)"
+ },
+ "selection": {
+  "val_geometry": "train,wide",
+  "objective": "mean of det3d and det2d validation F1 at IoU 0.5",
+  "arm": "v3mix",
+  "seed": 158
+ },
+ "decision": "not published: fails no-worse-on-truth (seed-held-out v2 ranges, CellSeg3D det3d); v2 stays",
+ "files": {
+  "det3d_v3_s157": {
+   "checkpoint": "ckpt-0006000.pt",
+   "sha256": "78b29077dfc655a888894a51834d28b36e2e7c648723f7bcc8c48fdf86e70ec0"
+  },
+  "det3d_v3_s158": {
+   "checkpoint": "ckpt-0006000.pt",
+   "sha256": "c742c5f1c3aadd880e4be9bcb4f2eb74970e6bd6e7c137ec326d03f9b34c6b0f"
+  },
+  "det3d_v3_s159": {
+   "checkpoint": "ckpt-0006000.pt",
+   "sha256": "9bd1986490b5cd4d8e26e029c74e61d9fb3541a49f9f1bf3dff04ca4d70c881a"
+  },
+  "det2d_v3_s157": {
+   "checkpoint": "ckpt-0006000.pt",
+   "sha256": "562f77ac6eed92511689f7b66da1ef9002acb8e7c888c7e187c70b797c4c2c86"
+  },
+  "det2d_v3_s158": {
+   "checkpoint": "ckpt-0006000.pt",
+   "sha256": "2bc3fe1cac636dfb00aeb30f4250103255c44439dc2da0d12b4b33f06809c16c"
+  },
+  "det2d_v3_s159": {
+   "checkpoint": "ckpt-0006000.pt",
+   "sha256": "5eadb3093aa9e12ba0247cab51fc704856752b46dda8d30be36cf1f44a2406b1"
+  },
+  "det3d_v3mix_s157": {
+   "checkpoint": "ckpt-0006000.pt",
+   "sha256": "de60be33a59adde23d162e6e37bf1be0707ade410e6333ad998564be4c60296b"
+  },
+  "det3d_v3mix_s158": {
+   "checkpoint": "ckpt-0006000.pt",
+   "sha256": "31d282d3c53591046955d67365682aead1cb853ed79c2c16eb75b5c98fbedf60"
+  },
+  "det3d_v3mix_s159": {
+   "checkpoint": "ckpt-0006000.pt",
+   "sha256": "88aba5e553f0ee85ecd93aafe64a430c4654faf71287c46d6d78cbb0c1ed4ae3"
+  },
+  "det2d_v3mix_s157": {
+   "checkpoint": "ckpt-0006000.pt",
+   "sha256": "f4c89c17078feb5f0e783b7d50c2789dd47ed44e92a45609cae61919cb187601"
+  },
+  "det2d_v3mix_s158": {
+   "checkpoint": "ckpt-0006000.pt",
+   "sha256": "f658c6db9469cf3a3bdf1701b5cba4cdd73b734793229e424db5e515a2c11d82"
+  },
+  "det2d_v3mix_s159": {
+   "checkpoint": "ckpt-0006000.pt",
+   "sha256": "3b4071f19c9803ccf10533e808e90e350b79961d5b5165d2db15b15c751db69e"
+  },
+  "eval-v2/synthetic.json": "32a5a84aa14df8b73350778fa42672401023906c02b37ced90cdac0e10835d3e",
+  "eval-v2/synthetic-wide.json": "53ee76ad6b8eb52f8351dfe6908390fd09f72851df1800087c360112020271b2",
+  "eval-v2/synthetic-heldout.json": "c318847f962bd3948de49f095e1e61e89db3e79334235ef5f5cd5a82d39d7ae1",
+  "eval-v2/synthetic-heldout2.json": "d4871541e75fcee83da799be88aebfe418097e700a324421f5efa5c1d2446caf",
+  "robust/v2/robust-test.json": "aefa8192ff032f88c7c5717eb8d89bee2d0006c9ae371a7ec64e2dba1f352f6a",
+  "eval-v3tw-s157/synthetic.json": "b3362857821382588d3f5494cbba39a9ccdfd96dd7f622410bcdc0a8ae2f3bb3",
+  "eval-v3tw-s157/synthetic-wide.json": "b61d479d48d4185f6d7b1c402f1bcc291c3fb8506c12603a5789675d7d3760b5",
+  "eval-v3tw-s157/synthetic-heldout.json": "94059eda7d9c28018403ac183d74815a8a14d008c2c96a19590b1cd10ee36c79",
+  "eval-v3tw-s157/synthetic-heldout2.json": "c6a0f39f7e82c1783b5539c944ea01bc1a6c7e7fd7466fa1223d4e744d85eace",
+  "robust/v3tw-s157/robust-test.json": "2c185fb64a9af915f80bc6cf7345ae60d04d1cb666b0161622f69cecc6acfcaa",
+  "eval-v3tw-s158/synthetic.json": "be6df6de1a6010fca9c4f3d2370f60b7997e461e312ade9f1db052a0a54c4e1c",
+  "eval-v3tw-s158/synthetic-wide.json": "be13b1fe177e48eff9a87ac2067116b852ae2103cd25332359d31b4e3cb5c738",
+  "eval-v3tw-s158/synthetic-heldout.json": "a9d9c04360752c6d7e458749eb36bfac2d5177223ae1b79cc93687b144f41cc7",
+  "eval-v3tw-s158/synthetic-heldout2.json": "e6036da672fe84c56ec40d9c9e5a988d4bbfbe1676a99bf8b55356653d63f5e7",
+  "robust/v3tw-s158/robust-test.json": "8b073f17352484587c67a33ab95ffb4b0c1881e4c671a9cb95173cf1da9a25f8",
+  "eval-v3tw-s159/synthetic.json": "84af62241a1a291f23f7c2122ad63e4593bfa7d16353e6221015fceef829d271",
+  "eval-v3tw-s159/synthetic-wide.json": "0bb336c75682e4a9b38653b0a95ee3ebcf3093e8d55b34dd84ec92c148d0ca22",
+  "eval-v3tw-s159/synthetic-heldout.json": "76bc81e8f9add5c1775ce6560c0674edb831185a0a43736eee1f7c02290a96cd",
+  "eval-v3tw-s159/synthetic-heldout2.json": "3f7768e7805bf3df1632dc6704778a6931b18e8631c8dbc259f38678487c4c8a",
+  "robust/v3tw-s159/robust-test.json": "be2686d49ae58c85306dbdee95e3b709c5083942526a8ec3be9f3c553a6603ea",
+  "eval-v3mix-s157/synthetic.json": "a5b5d6fb7a12abe42b0e71ff6ddcdc697270db233cf77baf4e4ce49937a9fa76",
+  "eval-v3mix-s157/synthetic-wide.json": "cc469d285b1e166570cd726de549b9e7e5f7ceac5361d6bc346a1d967fff41b9",
+  "eval-v3mix-s157/synthetic-heldout.json": "e3d6cdb7f28cde98dc7902e0182d8057d46c44967d5039f0ddf93173583411ff",
+  "eval-v3mix-s157/synthetic-heldout2.json": "5886adfc66379b40b05c1f8569fbf68095c2a513bc7f2778f90c01dcfd17d78a",
+  "robust/v3mix-s157/robust-test.json": "e02f32255bb1b85bdad057a77a1f447baf99c6938bc70027edbdc7043dbd727b",
+  "eval-v3mix-s158/synthetic.json": "6bf09a5dc3caa1ac10e204bcf5befbc210fe1e5edc615bc255044188a3d51329",
+  "eval-v3mix-s158/synthetic-wide.json": "701675017e90a9b672fe9c6771733763c82f240f231ee64a78f417f063e06535",
+  "eval-v3mix-s158/synthetic-heldout.json": "5f1dbf12bf2a5c6ecb188d9ae42121e769f9b7bd6bc792b89b6484777e0a87e7",
+  "eval-v3mix-s158/synthetic-heldout2.json": "7f15fd3ee8297b1e18bf38ee09b79feb73f42eb1cfd2c0fcd28fd81489adcf84",
+  "robust/v3mix-s158/robust-test.json": "4c5f5c4cd8046f15c150541c37bb8fdf088eb0cdec47e3cb961318876aeda803",
+  "eval-v3mix-s159/synthetic.json": "b99a57a95fe80f8a49cd3b5d469507028b714922f1a4309055915f915093a599",
+  "eval-v3mix-s159/synthetic-wide.json": "24e5928505dc275e62519671f827e1f9e3739db53fd87dde60ad7f0aaa0cffb7",
+  "eval-v3mix-s159/synthetic-heldout.json": "cd7c7fb4b70c5dbe7c89e884c42fd2f29b0ca7a0e1a05477e07f1689fe48da12",
+  "eval-v3mix-s159/synthetic-heldout2.json": "1c31aafc13e5fd0fe62e2b4cc7b10e312e9b9f29077bd684d967c2a35ecda46e",
+  "robust/v3mix-s159/robust-test.json": "b7f81f0a39d7b5f15906200866a7709309ce323948ea16ae929a8ee611ee5b55"
+ }
+}

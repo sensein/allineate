@@ -101,7 +101,7 @@ def volume_jobs(which, per_cell):
     base = SEED_BASES[which]
     if not 0 < per_cell <= 100:
         raise ValueError("per_cell must be 1-100")
-    return [(base + 1000 * ci + 100 * si + k, c, st) for ci, c in enumerate(CASES) for si, st in enumerate(G.STAINS)
+    return [(base + 1000 * ci + 100 * si + k, c, st) for ci, c in enumerate(CASES) for si, st in enumerate(G.NUCLEAR)
             for k in range(per_cell)]
 
 
@@ -172,20 +172,20 @@ def synthetic(runs, params, device, which="val", per_cell=10, workers=8, log=pri
                 key = f"{case} {method} ({scoring})"
                 rows = {}
                 for fam, name, _, _ in SETTINGS:
-                    items = [x for st in G.STAINS for x in acc.get((run, case, method, name, st), [])]
+                    items = [x for st in G.NUCLEAR for x in acc.get((run, case, method, name, st), [])]
                     agg = MT.aggregate([m for m, _ in items], groups=[s for _, s in items], n_boot=200)
                     c, h, g = vox[(run, case, method, name)]
                     vb = P.binary_from_counts(c, h, g, unit="synthetic volume", source="synthetic", n_boot=0)
                     rows[name] = dict(family=fam, f1=_f1(agg), instances=agg,
                                       by_stain={st: _f1_indicative([m for m, _ in acc.get((run, case, method, name, st),
                                                                                                    [])])
-                                                for st in G.STAINS},
+                                                for st in G.NUCLEAR},
                                       voxel=_voxel(vb),
                                       consistency_dice=None if name == "identity" else
                                       float(np.mean(cons[(run, case, method, name)])))
                 R[key] = dict(settings=rows, summary=summarize({k: r["f1"] for k, r in rows.items()}),
                               summary_by_stain={st: summarize({k: r["by_stain"][st] for k, r in rows.items()})
-                                                for st in G.STAINS},
+                                                for st in G.NUCLEAR},
                               consistency_summary=summarize({k: r["consistency_dice"] for k, r in rows.items()
                                                              if r["consistency_dice"] is not None}, identity=1.0))
     return out
@@ -225,7 +225,7 @@ def summarize(scores, identity=None):
                 by_family={f: round(float(np.mean(v)), 4) for f, v in by_f.items()})
 
 
-def bank_views(max_voxel_um=5.25, stains=G.STAINS, max_views=0, overrides=()):
+def bank_views(max_voxel_um=5.25, stains=G.NUCLEAR, max_views=0, overrides=()):
     """Held-out (heldout_subject, heldout_slab) snapshot-bank views with in-plane voxels <= ``max_voxel_um``:
     list of (row, log volume, spacing)."""
     from .. import snapshot as S
@@ -281,14 +281,14 @@ def bank(runs, params, device, views, workers=8, log=print):
                     log(f"{run}: {vi + 1}/{len(views)} bank views")
     out = dict(kind="consistency_not_accuracy", reference="the same model on the unchanged view",
                n_views=len(views), views_by_stain={st: sum(1 for r, _, _ in views if r["stain"] == st)
-                                                   for st in G.STAINS}, runs={})
+                                                   for st in G.NUCLEAR}, runs={})
     for run in runs:
         R = out["runs"][run] = {}
         for method in ("det3d", "det2d"):
             rows = {}
             for fam, name, _, _ in SETTINGS[1:]:
                 d_all, m_all, per = [], [], {}
-                for st in G.STAINS:
+                for st in G.NUCLEAR:
                     lst = res.get((run, method, name, st), [])
                     if not lst:
                         continue
@@ -303,7 +303,7 @@ def bank(runs, params, device, views, workers=8, log=print):
                              summary_inst_f1=summarize({k: r["inst_f1"] for k, r in rows.items()}, identity=1.0),
                              summary_by_stain={st: summarize({k: r["by_stain"].get(st, {}).get("dice")
                                                               for k, r in rows.items()}, identity=1.0)
-                                               for st in G.STAINS})
+                                               for st in G.NUCLEAR})
     return out
 
 
