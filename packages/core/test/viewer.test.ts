@@ -8,6 +8,7 @@ import {
   ensureSelectionStates,
   ngStateVirtual,
   permuteSpace,
+  restampSegSources,
   segLayer,
   type LayerSpec,
   type ManagedLayerLike,
@@ -550,6 +551,62 @@ describe('layer list: keeps a reordered global coordinate space', () => {
       cs.value = space(['y', 'z']);
       changed.dispatch();
       expect(cs.value.names).toEqual(['y', 'z']); // the watch is over
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // Neuroglancer's restore removes the layers one by one and the global space follows the layers left, unless its combiner
+  // is retained. Over an emptied space, Position keeps its values only if the first layer to bind back has the same rank;
+  // else it takes the centre of the new bounds (Position.handleCoordinateSpaceChanged in src/navigation_state.ts).
+  it('setLayers holds the global space for the restore: segmentation layers last (no t) do not re-centre the view', () => {
+    const f = fakeViewer(initial());
+    const changed = new Signal();
+    const cs = { value: space(['t', 'z', 'y', 'x']), changed };
+    const pos = { value: Float32Array.from([0, 30, 4000, 5000]) as ArrayLike<number> };
+    const dd = { names: ['x', 'y', 'z'], restoreState: vi.fn((n: string[]) => void (f.st.displayDimensions = n as never)) };
+    Object.assign(f.viewer, { coordinateSpace: cs, navigationState: { position: pos, pose: { displayDimensions: dd } } });
+    let held = 0;
+    const retain = vi.fn(() => {
+      held++;
+      let done = false;
+      return () => {
+        if (!done) held--;
+        done = true;
+      };
+    });
+    Object.assign(f.viewer.layerSpecification, { coordinateSpaceCombiner: { retain } });
+    f.st.dimensions = { t: [1, 's'], z: [3e-6, 'm'], y: [2e-6, 'm'], x: [1e-6, 'm'] };
+    f.st.position = [0, 30, 4000, 5000];
+    f.st.displayDimensions = ['x', 'y', 'z'];
+    const setSpace = (names: string[]) => {
+      if (held) return; // retained: the space keeps the dimensions it has
+      const was = cs.value.names;
+      cs.value = space(names);
+      if (names.length && was.length) pos.value = Float32Array.from(names.map((n) => pos.value[was.indexOf(n)] ?? 0.5));
+      else if (names.length && pos.value.length !== names.length) pos.value = Float32Array.from(names.map(() => 0.5));
+      changed.dispatch();
+    };
+    const restore = f.viewer.layerSpecification.restoreState.getMockImplementation()!;
+    let heldDuring = -1;
+    f.viewer.layerSpecification.restoreState.mockImplementation((specs: LayerSpec[]) => {
+      heldDuring = held;
+      setSpace(['z', 'y', 'x']); // the image and annotation layers go first: the segmentation layers left have x, y, z
+      setSpace([]);
+      restore(specs);
+      setTimeout(() => setSpace(['t', 'z', 'y', 'x']), 10); // the annotation layer binds back first, with t, z, y, x
+    });
+    vi.useFakeTimers();
+    try {
+      const core = createViewerCore(f.viewer);
+      const layers = [...initial().layers, segLayer('py: probe', 'precomputed://http://h/virtual/seg/AAA', 0.5)];
+      core.setLayers(layers);
+      core.setLayers(restampSegSources(layers, 'k1').layers); // what regenSeg does
+      vi.advanceTimersByTime(20);
+      expect(cs.value.names).toEqual(['t', 'z', 'y', 'x']);
+      expect(Array.from(pos.value)).toEqual([0, 30, 4000, 5000]); // before the hold: [0.5, 0.5, 0.5, 0.5]
+      expect(retain).toHaveBeenCalledTimes(2);
+      expect([heldDuring, held]).toEqual([1, 0]); // held during each restore, released after it
     } finally {
       vi.useRealTimers();
     }
