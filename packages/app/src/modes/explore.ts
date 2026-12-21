@@ -4,6 +4,10 @@
 // zarr metadata are fetched from DANDI's S3 bucket when its card scrolls into view, and kept for the browser session
 // (sessionStorage), so nothing is downloaded wholesale and a metadata request is made once. The thumbnail is the slab's
 // coarsest pyramid level, its middle plane, rendered here.
+// Nothing is fetched until the list is on screen: the catalog loads the first time Explore shows its list (not when the page
+// opens from a link or in another mode), thumbnails are made one or two at a time when the page is idle, and they wait
+// while the list is hidden (another mode, or the viewing layout), so they never compete with the viewer or a model run.
+// The snapshot is listed at once; the live listing replaces it when it arrives.
 // "Open" selects the slab in the shell's pickers and opens it with the other stains of its acquisition as channels; the
 // mode then shows the viewing layout (the sample's details and channels beside a large view).
 //
@@ -77,9 +81,12 @@ export interface ExploreApi {
   /** the samples in the list now (after the filters) */
   readonly shown: Sample[];
   readonly opened: Sample | null;
+  /** settles once the catalog is listed (it starts loading the first time the list is shown) */
   ready: Promise<void>;
   /** keep the channel boxes in step with the viewer's own eye toggles */
   tick(): void;
+  /** whether Explore is the page's mode now: its list loads, and its thumbnails are made, only while it is shown */
+  setActive(on: boolean): void;
 }
 
 const CACHE = 'hw-explore-v1:';
@@ -149,10 +156,28 @@ async function listAll(glob: string, signal: AbortSignal): Promise<ListedAsset[]
 type AssetRow = { zarr: string; sub: string; sample: string; stain: string; session: string; chunk: number };
 let assets: AssetRow[] | null = null;
 const thumbs = new Map<string, Promise<Thumb | null>>();
+// Thumbnails: at most THUMB_CONCURRENCY at a time, each started when the page is idle and only while the list is on screen
+// (listShown); a hidden list pauses the queue (jobs already running finish), showing it again resumes it.
+const THUMB_CONCURRENCY = 2;
 let running = 0;
 const waiting: (() => void)[] = [];
+let listShown = false;
+const shownAgain: (() => void)[] = [];
+function setListShown(on: boolean): void {
+  listShown = on;
+  if (on) for (const r of [...shownAgain.splice(0), ...waiting.splice(0)]) r(); // each one checks again for a free slot
+}
+const idle = (): Promise<void> =>
+  new Promise((r) => (typeof requestIdleCallback === 'function' ? requestIdleCallback(() => r(), { timeout: 2000 }) : setTimeout(r, 50)));
 async function limited<T>(f: () => Promise<T>): Promise<T> {
-  if (running >= 2) await new Promise<void>((r) => waiting.push(r));
+  for (;;) {
+    while (!listShown) await new Promise<void>((r) => shownAgain.push(r));
+    if (running >= THUMB_CONCURRENCY) await new Promise<void>((r) => waiting.push(r));
+    else {
+      await idle();
+      if (listShown && running < THUMB_CONCURRENCY) break;
+    }
+  }
   running++;
   try {
     return await f();
@@ -298,11 +323,23 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     ),
   );
 
+  let active = false;
   function show(s: ExploreState) {
     state = s;
     document.body.dataset.hwExplore = s;
     d.onState(s);
     if (s === 'view') renderChannels();
+    update();
+  }
+  function setActive(on: boolean) {
+    active = on;
+    update();
+  }
+  /** the list is on screen: load the catalog (once) and let the thumbnails run; otherwise they wait */
+  function update() {
+    const on = active && state === 'browse';
+    setListShown(on);
+    if (on) load();
   }
 
   function setFilter(k: keyof Filters, v: string) {
@@ -326,7 +363,9 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
               (e.target as HTMLElement & { hwLoad?: () => void }).hwLoad?.();
             }
           },
-          { root: list, rootMargin: '200px' },
+          // the viewport, not the list: on a narrow screen the list is not a scroller (the page is), and the list's own
+          // clipping still counts where it is one, so only the cards on screen load
+          { rootMargin: '200px' },
         )
       : null;
 
@@ -419,6 +458,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     shown = filterSamples(samples, filters);
     count.textContent = `${shown.length} of ${samples.length} samples`;
     clear.disabled = !Object.keys(filters).length;
+    io?.disconnect(); // the cards being replaced (a filter keystroke, the live listing) stop being watched
     list.replaceChildren(...shown.map(card));
   }
 
@@ -505,50 +545,80 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   }
 
   // ------------------------------------------------------------ load
-  const ready = (async () => {
-    try {
-      const [catJson, assetJson] = await Promise.all([
-        fetch(d.catalogUrl).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`catalog: HTTP ${r.status}`)))),
-        fetch(new URL('assets.json', d.catalogUrl).href).then((r) => (r.ok ? r.json() : [])),
-      ]);
-      assets = Array.isArray(assetJson) ? (assetJson as AssetRow[]) : [];
-      const snapshot = parseCatalog(catJson);
-      let cat: Catalog & { extra?: number } = snapshot;
-      let why = '';
-      const keptLive = kept.get<unknown>('catalog:live');
-      if (keptLive) {
-        const extra = (keptLive as { extra?: unknown }).extra;
-        cat = { ...parseCatalog(keptLive), live: true, extra: typeof extra === 'number' && extra >= 0 ? Math.round(extra) : 0 };
-      } else {
+  let settle!: () => void;
+  const ready = new Promise<void>((r) => (settle = r));
+  let loading = false;
+  function showCatalog(cat: Catalog & { extra?: number }, snapshot: Catalog, why: string) {
+    intro.dataset.source = cat.live ? 'live' : why === '' ? 'snapshot-pending' : 'snapshot';
+    samples = samplesOf(cat.slabs);
+    const o = filterOptions(samples);
+    // a filter picked on the snapshot stays when the live list has that value too
+    const sels = { sub: fSub.s, stain: fStain.s, region: fRegion.s } as const;
+    const keep = { sub: fSub.s.value, stain: fStain.s.value, region: fRegion.s.value };
+    fill(fSub.s, 'all subjects', o.subs);
+    fill(fStain.s, 'all stains', o.stains, (v) => (STAIN_NOTES[v] ? ` (${STAIN_NOTES[v]})` : ''));
+    fill(fRegion.s, 'all regions', o.regions);
+    for (const k of ['sub', 'stain', 'region'] as const) {
+      sels[k].value = keep[k];
+      if (!sels[k].value) delete filters[k];
+    }
+    intro.textContent =
+      `${samples.length} samples (slabs) from ${o.subs.length} subjects, ${o.stains.length} stains, streamed from DANDI ` +
+      `${cat.dandiset}. Pick one to open it in the viewer with its channels. ` +
+      (cat.live
+        ? `Listed live from the DANDI API (${cat.built || 'today'})` +
+          (cat.extra ? `; ${cat.extra} more slabs on DANDI are not in this page's data table yet.` : '.')
+        : why === ''
+          ? `The catalog snapshot of ${snapshot.built || 'unknown date'}; asking the DANDI API for the live listing…`
+          : `The DANDI API did not answer (${why}): this is the catalog snapshot of ${snapshot.built || 'unknown date'}.`);
+    renderList();
+  }
+  function load() {
+    if (loading) return;
+    loading = true;
+    void (async () => {
+      try {
+        const [catJson, assetJson] = await Promise.all([
+          fetch(d.catalogUrl).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`catalog: HTTP ${r.status}`)))),
+          fetch(new URL('assets.json', d.catalogUrl).href).then((r) => (r.ok ? r.json() : [])),
+        ]);
+        assets = Array.isArray(assetJson) ? (assetJson as AssetRow[]) : [];
+        const snapshot = parseCatalog(catJson);
+        const keptLive = kept.get<unknown>('catalog:live');
+        if (keptLive) {
+          const extra = (keptLive as { extra?: unknown }).extra;
+          const e = typeof extra === 'number' && extra >= 0 ? Math.round(extra) : 0;
+          return showCatalog({ ...parseCatalog(keptLive), live: true, extra: e }, snapshot, '');
+        }
+        showCatalog(snapshot, snapshot, ''); // the snapshot at once; the live listing replaces it when it arrives
+        let why = '';
+        const stop = new AbortController(); // either listing failing stops the other
+        const timer = setTimeout(() => stop.abort(new Error('timed out after 30 s')), 30000); // the whole listing: past it, the snapshot
         try {
-          const signal = AbortSignal.timeout(30000); // the whole listing: past it, the snapshot
-          const [zarrs, side] = await Promise.all([listAll('*.ome.zarr', signal), listAll('*_SPIM.json', signal)]);
+          const one = (glob: string) =>
+            listAll(glob, stop.signal).catch((e: unknown) => {
+              stop.abort(e);
+              throw e;
+            });
+          const [zarrs, side] = await Promise.all([one('*.ome.zarr'), one('*_SPIM.json')]);
           const live = liveCatalog(zarrs, side, snapshot, assets, new Date().toISOString().slice(0, 10));
           if (!live.slabs.length) throw new Error('no slab this page can open');
-          cat = live;
           kept.set('catalog:live', live);
+          return showCatalog(live, snapshot, '');
         } catch (e) {
-          why = e instanceof Error ? e.message : String(e);
+          const r = stop.signal.aborted && stop.signal.reason instanceof Error ? stop.signal.reason : e;
+          why = (r instanceof Error ? r.message : String(r)) || 'unknown error';
+        } finally {
+          clearTimeout(timer);
         }
+        showCatalog(snapshot, snapshot, why);
+      } catch (e) {
+        intro.textContent = `The catalog is unavailable (${e instanceof Error ? e.message : String(e)}); the data pickers are in Workbench.`;
+      } finally {
+        settle();
       }
-      intro.dataset.source = cat.live ? 'live' : 'snapshot';
-      samples = samplesOf(cat.slabs);
-      const o = filterOptions(samples);
-      fill(fSub.s, 'all subjects', o.subs);
-      fill(fStain.s, 'all stains', o.stains, (v) => (STAIN_NOTES[v] ? ` (${STAIN_NOTES[v]})` : ''));
-      fill(fRegion.s, 'all regions', o.regions);
-      intro.textContent =
-        `${samples.length} samples (slabs) from ${o.subs.length} subjects, ${o.stains.length} stains, streamed from DANDI ` +
-        `${cat.dandiset}. Pick one to open it in the viewer with its channels. ` +
-        (cat.live
-          ? `Listed live from the DANDI API (${cat.built || 'today'})` +
-            (cat.extra ? `; ${cat.extra} more slabs on DANDI are not in this page's data table yet.` : '.')
-          : `The DANDI API did not answer (${why || 'unknown error'}): this is the catalog snapshot of ${snapshot.built || 'unknown date'}.`);
-      renderList();
-    } catch (e) {
-      intro.textContent = `The catalog is unavailable (${e instanceof Error ? e.message : String(e)}); the data pickers are in Workbench.`;
-    }
-  })();
+    })();
+  }
 
   return {
     browse,
@@ -565,5 +635,6 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     },
     ready,
     tick,
+    setActive,
   };
 }

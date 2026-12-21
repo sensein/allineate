@@ -591,6 +591,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
 
   function render() {
     document.body.dataset.hwMode = session.mode;
+    explore.setActive(session.mode === 'explore'); // its catalog and thumbnails load only while its list is on screen
     if (regions) regions.open = session.mode === 'annotate'; // the shell refreshes the regions list only while it is open
     for (const [m, b] of modeButtons) b.setAttribute('aria-pressed', String(m === session.mode));
     planeSel.value =
@@ -1070,7 +1071,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     tick++;
   }, 400);
 
-  // a link to a view (or ?sample=) opens on that view; otherwise Explore starts on the list
+  // a link to a view (or ?sample=) opens on that view; otherwise Explore starts on the list (and only then loads its catalog)
   explore.show(/(^|[#&])s=/.test(location.hash) || /[?&](sample|id)=/.test(o.search) ? 'view' : 'browse');
   render();
   if (decoded.notice) status.append(h('span', { className: 'hw-notice', role: 'alert' }, decoded.notice));
