@@ -1027,7 +1027,7 @@ function planSwitch(s, to, current, compare) {
   if (layout !== null && isGroupLayout(layout) && spec.layout !== "compare") layout = "xy";
   return { session, layout, ui: { ...spec.ui } };
 }
-var MODEL_LAYER = /^(hwseg |python )/;
+var MODEL_LAYER = /^(allineate |hwseg |python )/;
 var isTraceLayer = (l) => l.name.startsWith("trace: ") || l.name === "trace outlines";
 var isResultLayer = (l) => l.type === "segmentation" && !isTraceLayer(l) || MODEL_LAYER.test(l.name);
 function defaultPairing(layers) {

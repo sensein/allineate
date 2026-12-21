@@ -92,7 +92,7 @@ Rules the core keeps:
   coordinate-space combiner, as Neuroglancer does while a layer loads), so the space keeps its dimensions until the new
   layers have loaded; for a viewer without that hold it puts the view's own back once the space has them again.
 - **Continuous mode** runs once the view (position, zoom, layout, the person's own layers) has not changed for 600 ms;
-  writing the app's `hwseg ...` result layers (or the tracing module's `trace ...` layers) is not a change. The core
+  writing the app's `allineate ...` result layers (or the tracing module's `trace ...` layers) is not a change. The core
   offers `onViewSettled(cb, { delayMs: 600 })` for this, but it reads the state inside Neuroglancer's change
   notification, so the hook compares the view itself in the next task (see "Segmentation runtime" below).
 - **Each virtual volume is served by the page that registered it** (issue #73). Every Neuroglancer page picks a random
@@ -211,7 +211,10 @@ How the hook uses it:
   the tile cache; a worker still busy with a cancelled tile after its grace time is terminated and replaced (its other
   requests are re-sent). The grace time is per backend (`DEFAULT_GRACE_MS` in `client.ts`): 1.5 s for the WGSL program
   backends, 30 s for the others (reference models, ONNX networks), whose tiles take seconds and whose sessions would be
-  lost with the worker; a cancelled `prepare` (weights, sessions, programs) never replaces the worker. Messages between
+  lost with the worker; a cancelled `prepare` (weights, sessions, programs) never replaces the worker. Work already on the
+  GPU cannot be interrupted and the worker is never terminated during it (#141), so hier programs submit a tile's GPU work
+  in steps of about one input plane (`HierGPU.run` in `demo/hier.js`): between two steps the worker reports the device idle
+  and a cancelled tile stops there, so a cancel waits for one step, not the whole slab (#163). Messages between
   page and worker are checked (`protocol.ts`): a bad or unknown request or reply fails its request instead of leaving it
   waiting. In continuous mode a new run starts once the view has settled (600 ms), as before. The hook compares the view in the next
   task, never inside Neuroglancer's change notification: serializing the state in the middle of a layer-list restore broke
@@ -302,7 +305,10 @@ Nothing the pages run is loaded from a CDN (issue #70, security review M4). Ther
   browser (the segmentation runtime checks the two 1.31.1 files itself before it imports the module from its URL): they are checked when the site is assembled, and in the browser they are same-origin files of the deployed site,
   as `ng-hook.js` is, so whoever could change them could change the page that checks them. Each runtime's license text is
   committed as `demo/vendor/LICENSE-<name>` (the npm packages ship none) and written next to its files as
-  `vendor/<name>/<version>/LICENSE`, with a `README.txt` that lists the files and their digests. CI checks the uploaded
+  `vendor/<name>/<version>/LICENSE`, with a `README.txt` that lists the files and their digests. Code inside them under a
+  license of its own gets that text next to it too (`notices` in `runtime.js`): CPython's (PSF), as
+  `vendor/pyodide/<version>/LICENSE-cpython`, next to `python_stdlib.zip` (CPython's standard library; #109). The JSBN
+  license of `vendor/clipper.js` is in `vendor/LICENSE-clipper-lib` next to it. CI checks the uploaded
   site artifact once more (`scripts/check_site_artifact.mjs`, `docs/dev/DEPLOY.md`). Python code can import
   numpy, scipy and the standard library; other Pyodide packages are not served (importing one fails with
   `ModuleNotFoundError`).
@@ -311,12 +317,94 @@ Nothing the pages run is loaded from a CDN (issue #70, security review M4). Ther
   the pull request; `node scripts/vendor_runtime.mjs --sums <dir>` prints the values for downloaded files.
 
 `scripts/check_remote_code.mjs` keeps it that way: it fails on any module, worker or script loaded from another host, any
-`new Function` / `eval`, and any URL whose host is not on its allowlist, in the served files under `demo/`. Vitest runs it
-(`packages/runtime/test/remote-code.test.ts`), so CI does too. `demo/test/vendor_test.mjs` (CI end-to-end job) checks in
+code made from text (next section), and any URL whose host is not on its allowlist, in the served files under `demo/`.
+Vitest runs it (`packages/runtime/test/remote-code.test.ts`), so CI does too. `demo/test/vendor_test.mjs` (CI end-to-end job) checks in
 the browser that Python and onnxruntime-web load from `vendor/`, that one tiny onnxruntime-web session (two nodes) runs on
-the WebAssembly backend with the expected output, that the license files are served, that no request leaves the site except
-for image data, and that a tampered `pyodide.js` or numpy wheel is refused. It runs only the tiny model: the reference
-models with their real weights are checked by `demo/test/nd_bridge_test.mjs`, which is not in CI (weights from Hugging Face).
+the WebAssembly backend with the expected output, that the license files are served (CPython's next to `python_stdlib.zip`,
+JSBN's next to `clipper.js`), that no request leaves the site except for image data, and that a tampered `pyodide.js` or
+numpy wheel is refused. It runs only the tiny model. A network with real weights runs in CI too, under the final policy:
+`demo/test/onnx_csp_test.mjs` runs `unet3d_tissue` (its Hugging Face weights, cached in CI by their SHA-256) in the
+Neuroglancer page's runtime worker on WASM and on software WebGPU, compares the output with a stored reference, and fails
+on any policy violation (#109; `docs/dev/ONNX-BROWSER.md`). The reference models (onnxruntime-web 1.29.0) with their real
+weights are checked by `demo/test/nd_bridge_test.mjs`, which is not in CI (weights from Hugging Face).
+
+### No code from strings in our own code (issue #107)
+
+None of the pages' policies grants `'unsafe-eval'`, so code made from a string would fail in the browser anyway; the
+checks below catch it before that, and catch a string that could reach such a call.
+
+- **ESLint** (`npm run lint`, `eslint.config.js`). `packages/` gets `no-eval`, `no-new-func`, `no-implied-eval` and the
+  typed `@typescript-eslint/no-implied-eval`, with types from `tsconfig.json`. The typed rule accepts a timer argument only
+  if its type is a function, so `setTimeout(s)` fails when `s` is a string, and also when it is `any`.
+- **The page sources in `demo/`** (the hand-written modules not yet moved into `packages/`, `demo/vendor/runtime.js`
+  included) get the same four rules plus `document.write` / `writeln`, and no other rule: they keep their own style, and
+  Prettier does not format them. TypeScript infers their types from the JavaScript (`tsconfig.demo.json`, `allowJs`), so
+  the typed rule works there too. A function parameter with no JSDoc type is `any`, so it is refused as a timer argument:
+  pass an arrow function instead. These are not linted:
+  - the modules `scripts/build.mjs` writes (first line `// GENERATED by scripts/build.mjs`), which are linted at their
+    source;
+  - `demo/test/`;
+  - `demo/ng/`, which is built when the site is assembled and checked by `scripts/check_ng_eval.mjs`.
+- **The line scan.** `scripts/check_remote_code.mjs` stays behind ESLint for the served files, generated and vendored ones
+  included, and for inline scripts in HTML. It refuses:
+  - `eval(`, also through a global object (`window.eval`, `self['eval']`, `globalThis.Function`);
+  - the `Function` constructor with or without `new`;
+  - a string literal given to `setTimeout` / `setInterval`;
+  - a name given to `setTimeout` / `setInterval` that the file does not define as a function (a declaration, a name
+    given a function or an arrow function, or a Promise executor's `resolve` / `reject`).
+
+  It covers two things ESLint misses: `self.eval` (`no-eval` knows `window`, `globalThis` and `global` only) and inline
+  scripts.
+
+HTML sinks (`innerHTML` and the like) are #91's: it lints `packages/` for them and scans `demo/` by line. Once it lands,
+its rules can join the page-source block in `eslint.config.js`. Tests: `packages/app/test/no-code-from-strings.test.ts`
+checks which files the lint covers and gives each rule a failing control in a page source and in a package, plus allowed
+forms that must pass; `packages/runtime/test/remote-code.test.ts` does the same for the scan.
+
+### Trusted Types: measured, not yet sent (issue #107)
+
+Trusted Types (`require-trusted-types-for 'script'`) would make the browser refuse a plain string at every HTML and
+script sink, unless a Trusted Types policy made it. The pages do not send it yet, not even report-only:
+
+- Chromium logs each report-only report as a console error (`[Report Only] This document requires 'TrustedHTML'
+  assignment.`). Four e2e suites fail on any console error (`demo/test/runtime_test.mjs`, `viewer_core_test.mjs`,
+  `fresh_link_test.mjs` and `ng_auto_test.mjs`), so they would need a filter, and every visitor would see these errors.
+- GitHub Pages is a static host with nowhere to send reports, so they would reach only someone with developer tools open.
+
+What the pages hand to those sinks today was measured once with `Content-Security-Policy-Report-Only:
+require-trusted-types-for 'script'` on both documents. That run covered the csp, smoke, ui_modes, runtime, py_demos and
+vendor suites, in Chromium, in December 2026. These sinks were reported, apart from the csp suite's own probes:
+
+| # | document | sink | whose | plan |
+| --- | --- | --- | --- | --- |
+| 1 | shell | `innerHTML = ''` to empty a `<select>` (`demo/shell.js`) | ours | `replaceChildren()`; #91 |
+| 2 | shell | `innerHTML` for the depth-band legend swatch (`demo/shell.js`) | ours | build the element; #91 |
+| 3 | Neuroglancer | `innerHTML` for the model box (`demo/ng-hook.js`) | ours | build the elements; #91 |
+| 4 | both | `navigator.serviceWorker.register(url)` (`demo/shell.js`, `registerVolumeWorker`) | ours | named policy, below |
+| 5 | Neuroglancer | `new Worker(url)` for `runtime-worker.js` (`packages/runtime/src/runtime.ts`) | ours | named policy, below |
+| 6 | Neuroglancer | `innerHTML` with SVG icon markup | Neuroglancer | `default` policy, below, or an upstream change |
+| 7 | Neuroglancer | `new Worker(url)` for its chunk worker under `ng/` | Neuroglancer | `default` policy, below |
+| 8 | Neuroglancer | `<script src>` under `vendor/pyodide/` (Pyodide's loader) | Pyodide | `default` policy, below |
+
+onnxruntime-web reported nothing: it runs inside `runtime-worker.js`, whose response did not carry the header in that run.
+The worker scripts need a measurement of their own before Trusted Types covers them.
+
+The plan for enforcing it:
+
+1. Once #91 has removed sinks 1 to 3, add a named policy for script URLs that takes same-origin URLs from a fixed list
+   (`sw.js`, `runtime-worker.js`). Pass its output to `register` and `new Worker` (sinks 4 and 5).
+2. Add a `default` policy for the third-party sinks:
+   - script URLs: same-origin only, under `ng/` and `vendor/pyodide/` (sinks 7 and 8);
+   - HTML: only Neuroglancer's own icon strings, matched exactly against a list taken from the bundle when the site is
+     assembled (sink 6). A default policy that passes any string would turn the check off. If such a list is too brittle,
+     sink 6 needs Neuroglancer to build its icons with DOM calls instead.
+3. Send `require-trusted-types-for 'script'; trusted-types <named> default` report-only for one release, with a
+   `[Report Only]` filter in the e2e console checks. Then enforce it in the page policies of `packages/core/src/csp.ts`.
+
+To repeat the measurement, add `'Content-Security-Policy-Report-Only': "require-trusted-types-for 'script'"` to
+`documentHeaders` in `packages/core/src/csp.ts` and run `npm run build`. Then run the e2e suites and collect the
+`securitypolicyviolation` events whose `disposition` is `report` (`demo/test/csp_watch.mjs` counts every event as a
+violation, so it needs that distinction first).
 
 ## Content Security Policy, framing and referrer policy
 

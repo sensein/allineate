@@ -19,7 +19,7 @@ import {
 import { PYODIDE, runtimeUrl, sri } from './vendor/runtime.js';
 import { crossOriginFramed } from './csp.js';
 
-const LAYER = 'hwseg detections';
+const LAYER = 'allineate detections';
 const axisIdx = axisIndex;   // dimension order differs between the zarr state (t,z,y,x) and the virtual volume (x,y,z)
 const SITE = new URL('./', import.meta.url).href;   // site root: sw.js and the virtual volumes (virtual/<token>/slab, .../seg) live here
 const SW_RELOAD_KEY = 'hw-sw-reload:' + new URL(SITE).pathname;   // reloaded once for this site (registerVolumeWorker)
@@ -110,7 +110,7 @@ if (coreSourceUrls(core.layers()).some((u) => { const v = volumeIdOf(u); return 
 
 // ---- small UI
 const box = el('div', 'position:fixed;left:8px;bottom:8px;z-index:9999;background:rgba(20,21,26,.92);color:#e8e8e4;font:12px/1.4 system-ui;padding:8px 10px;border:1px solid #444;border-radius:8px;max-width:340px');
-box.innerHTML = '<b>hwseg</b> programmed model in the loop<br><select id="hw-m"></select> <label title="show models that have not passed the acceptance gates (failed one, or not yet run)"><input type="checkbox" id="hw-exp"> experimental</label><div id="hw-expwarn" hidden style="color:#e0a040">experimental models have not passed the acceptance gates (some failed one, the 3-D U-Net drafts have not been gated yet; hover an entry for its reason): results may change with zoom or brightness, or appear on empty images</div> <select id="hw-nz" title="planes in z the detector runs on (3-D); 1 = displayed plane only"><option value="1">1 plane (2-D)</option><option value="5">5 planes</option><option value="9" selected>9 planes</option><option value="15">15 planes</option><option value="25">25 planes</option></select> <button id="hw-run">Detect in this view</button> <label><input type="checkbox" id="hw-auto"> auto</label><div id="hw-s" style="color:#9a9a94;margin-top:4px">idle</div>';
+box.innerHTML = '<b>allineate</b> programmed model in the loop<br><select id="hw-m"></select> <label title="show models that have not passed the acceptance gates (failed one, or not yet run)"><input type="checkbox" id="hw-exp"> experimental</label><div id="hw-expwarn" hidden style="color:#e0a040">experimental models have not passed the acceptance gates (some failed one, the 3-D U-Net drafts have not been gated yet; hover an entry for its reason): results may change with zoom or brightness, or appear on empty images</div> <select id="hw-nz" title="planes in z the detector runs on (3-D); 1 = displayed plane only"><option value="1">1 plane (2-D)</option><option value="5">5 planes</option><option value="9" selected>9 planes</option><option value="15">15 planes</option><option value="25">25 planes</option></select> <button id="hw-run">Detect in this view</button> <label><input type="checkbox" id="hw-auto"> auto</label><div id="hw-s" style="color:#9a9a94;margin-top:4px">idle</div>';
 const EMBEDDED = new URLSearchParams(location.search).has('embedded');    // the shell page drives us through window.__hwNg
 document.body.append(box); if (EMBEDDED) box.style.display = 'none';
 // framed by a page of another origin (issue #71), which can overlay and click this one: Python code from a link does not run
@@ -215,7 +215,7 @@ function contourSegments(mask, w, h) {
 function setSegAlpha(a) {                                                      // Neuroglancer's own selected-segment opacity, on every segmentation layer
   segAlpha = Math.max(0, Math.min(1, +a)); return core.setSelectedAlpha(segAlpha);
 }
-// Replace the app's result layers (`hwseg ...`) and set the exposure window on the image layer. The viewer core restores only the
+// Replace the app's result layers (`allineate ...`, or `hwseg ...` from older links) and set the exposure window on the image layer. The viewer core restores only the
 // layer list: view, layout and display dimensions are never reset, and the mouse hover state cannot break on the new layers.
 function applyHwLayers(specs, rec) { core.setLayers((cur) => withExposure(replaceLayers(cur, (l) => isHwLayer(l.name), specs), rec)); }
 // ---- Python bridge: Pyodide runs inside this page; `ng` (demo/py/ng_prelude.py) reads the current view and writes back layers
@@ -434,8 +434,8 @@ function showRegions({ P, R, rec, j, d, off, zarr, umPerPx, info }) {
   const keys = Object.keys(d), pos = j.position || [], [y0, y1, x0, x1] = P.box, w = x1 - x0, h = y1 - y0, f = 2 ** P.level, { tis, wm } = R.extra;
   const toG = (p) => { const g = { z: P.zl * f + off[0], y: (y0 + p[1]) * f + off[1], x: (x0 + p[0]) * f + off[2] }; return keys.map((kk, q) => (g[kk] !== undefined ? g[kk] : pos[q] || 0)); };
   const mk = (segs, tag) => segs.map((s2, i) => ({ type: 'line', id: tag + i, pointA: toG(s2[0]), pointB: toG(s2[1]) }));
-  const layers = [['hwseg tissue outline', '#ffd23c', mk(contourSegments(tis, w, h), 't')], ['hwseg cortex/white-matter boundary', '#3cd2ff', mk(contourSegments(wm, w, h), 'w')]];
-  const specs = [segLayer('hwseg tissue / white-matter segmentation', segSource(putSeg(P, R.blocks), off, P.level, zarr), { segmentColors: { 1: '#ffa028', 2: '#3c8cff' } })];
+  const layers = [['allineate tissue outline', '#ffd23c', mk(contourSegments(tis, w, h), 't')], ['allineate cortex/white-matter boundary', '#3cd2ff', mk(contourSegments(wm, w, h), 'w')]];
+  const specs = [segLayer('allineate tissue / white-matter segmentation', segSource(putSeg(P, R.blocks), off, P.level, zarr), { segmentColors: { 1: '#ffa028', 2: '#3c8cff' } })];
   for (const [name, col, ann] of layers) specs.push({ type: 'annotation', name, annotationColor: col, shader: LINE_SHADER, source: { url: 'local://annotations', transform: { outputDimensions: Object.fromEntries(keys.map((kk) => [kk, d[kk]])) } }, annotations: ann });
   applyResult(specs, rec);
   const tp = 100 * tis.reduce((a, b) => a + b, 0) / (w * h), wp = 100 * wm.reduce((a, b) => a + b, 0) / (w * h);
@@ -444,7 +444,7 @@ function showRegions({ P, R, rec, j, d, off, zarr, umPerPx, info }) {
 }
 // hierarchical regions: labels 1-6 depth bands, 7 white matter, 8 other tissue
 function showHRegions({ P, R, off, zarr, umPerPx, info }) {
-  applyResult([segLayer('hwseg regions (hierarchical): depth bands / white matter', segSource(putSeg(P, R.blocks), off, P.level, zarr), { segmentColors: REGION_COLORS })], null);
+  applyResult([segLayer('allineate regions (hierarchical): depth bands / white matter', segSource(putSeg(P, R.blocks), off, P.level, zarr), { segmentColors: REGION_COLORS })], null);
   const lab = R.blocks[0].lab, n = lab.length, cnt = new Array(9).fill(0); for (let i = 0; i < n; i++) cnt[lab[i]]++;
   say(`hierarchical regions at level ${P.level} (${umPerPx.toFixed(0)} um/px): tissue ${(100 * (n - cnt[0]) / n).toFixed(0)}%, white matter ${(100 * cnt[7] / n).toFixed(0)}%, bands I-VI ${(100 * cnt.slice(1, 7).reduce((a, b) => a + b, 0) / n).toFixed(0)}%`);
   window.__hwNg.last = { ...info, hregions: true, fov: [P.box[3] - P.box[2], P.box[1] - P.box[0]], counts: cnt };
@@ -461,7 +461,7 @@ function showObjects({ P, R, rec, j, d, off, zarr, umPerPx, info, key, ref, M, d
     const rad = { z: Math.max(1, c.rz * sL[0] / L0.sp[0]), y: Math.max(1, c.ry * sL[1] / L0.sp[1]), x: Math.max(1, c.rx * sL[2] / L0.sp[2]) };
     return { type: 'ellipsoid', id: 'd' + i, center: keys.map((kk, q) => (g[kk] !== undefined ? g[kk] : pos[q] || 0)), radii: keys.map((kk) => rad[kk] || 1) }; });
   // the segmentation (voxel labels) is the result; the object centres / extents are an optional, hidden annotation layer
-  const name = onnx ? `hwseg ${entry.outputs.classes[0]} segmentation (${key})` : (isVessel ? 'hwseg vessel segmentation' : 'hwseg cell segmentation') + (ref ? ` (${key.replace('nd_', '')})` : '');
+  const name = onnx ? `allineate ${entry.outputs.classes[0]} segmentation (${key})` : (isVessel ? 'allineate vessel segmentation' : 'allineate cell segmentation') + (ref ? ` (${key.replace('nd_', '')})` : '');
   const specs = [segLayer(name, segSource(putSeg(P, R.blocks), off, P.level, zarr))];
   if (!isVessel) specs.push({ type: 'annotation', name: LAYER, visible: false, annotationColor: '#ff3cc8', source: { url: 'local://annotations', transform: { outputDimensions: dimJSON } }, annotations: ann });
   applyResult(specs, rec);
