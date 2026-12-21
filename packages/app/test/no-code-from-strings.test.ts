@@ -17,6 +17,10 @@ const SECURITY_RULES = ['no-eval', 'no-new-func', 'no-implied-eval', '@typescrip
 
 let eslint: ESLint;
 beforeAll(() => {
+  // These tests lint changed text under the name of a real file. With CI=true, typescript-eslint assumes a one-off CLI
+  // run and builds the demo/ program once from the files on disk, so the types (or the whole tree) can be the file's,
+  // not the text's. Its watch mode, the default elsewhere, follows the text. (This test file runs in a worker of its own.)
+  process.env.TSESTREE_SINGLE_RUN = 'false';
   eslint = new ESLint({ cwd: ROOT });
 });
 /** the security rules that report on `code` linted as the file `filePath` (and any parse error); other rules are left out */
