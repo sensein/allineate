@@ -6,6 +6,7 @@
 // returns float outputs over the read box: the runner feather-blends overlapping tiles and decodes the blended probabilities.
 // Environment-neutral: the host gives it ONNX Runtime, the volume reader and fetch (the worker: backends/local.ts; node tests:
 // onnxruntime-web's node build and the synthetic volume).
+import { webGpuCompatNote } from '@legacy/webgpu-compat.js';
 import type { Backend, BackendCapabilities, PreparedJob, TileContext, TileOutput } from '../backend.js';
 import { cancel, isCancelled, raceCancel, throwIfCancelled } from '../cancel.js';
 import { tilingFor } from '../geometry.js';
@@ -80,6 +81,8 @@ interface Loaded {
   ms: { fetch: number; create: number };
   /** why each provider tried before `ep` failed */
   failed: string[];
+  /** the Firefox WGSL rewrite's counts were reported (after the first WebGPU run, demo/webgpu-compat.js) */
+  compatSaid?: boolean;
 }
 
 const now = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now());
@@ -187,7 +190,8 @@ export class OnnxBackend implements Backend {
         // run on the CPU, which it does by design (the U-Net's pixel-shuffle reshapes; docs/dev/ONNX-BROWSER.md)
         const opts = { executionProviders: [ep], graphOptimizationLevel: 'all', logSeverityLevel: 3, ...this.host.sessionOptions };
         const session = await ort.InferenceSession.create(bytes, opts);
-        say(`${job.model}: ONNX Runtime ${ort.env.versions?.web ?? ''} on ${ep} (${eff.precision})`);
+        const compat = ep === 'webgpu' ? webGpuCompatNote() : '';
+        say(`${job.model}: ONNX Runtime ${ort.env.versions?.web ?? ''} on ${ep} (${eff.precision}${compat ? `; ${compat}` : ''})`);
         return {
           session,
           ep,
@@ -284,6 +288,13 @@ export class OnnxBackend implements Backend {
       res = await s.session.run({ [spec.input ?? 'x']: new ort.Tensor('float32', x, [1, 1, ...pd]) });
     } finally {
       if (onGpu) ctx.gpu?.(false);
+      // ONNX Runtime compiles its shaders on the first run: report the Firefox rewrite's counts once, after it (also when the
+      // run failed, so a failure on Firefox shows whether the rewrite was active)
+      const compat = onGpu && !s.compatSaid ? webGpuCompatNote() : '';
+      if (compat) {
+        s.compatSaid = true;
+        ctx.say?.(`${job.model}: WebGPU (${compat})`);
+      }
     }
     const t2 = now();
     let float: Float32Array[];
