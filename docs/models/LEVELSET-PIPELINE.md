@@ -28,21 +28,23 @@ accuracy. Everything else on real views (contour shares, figures) is consistency
 
 ## Summary
 
-- **Phantoms (known truth, synthetic).** With all artifacts (seams, bias, edge falloff, a tile block, missing data),
-  balanced accuracy goes from 0.91 (old) to 0.96 (default feature stack) and 0.98 (intensity feature only). The
-  gray-matter rim called white matter (the edge artifact) drops from 70% (edge falloff alone) and 21% (all
-  artifacts) to 0%. On clean phantoms the old pipeline is better (0.99 against 0.95), because the default feature
-  stack moves the white-matter boundary about 0.4 mm into gray matter on these textureless phantoms; the
-  intensity-only variant is 0.98 there.
+- **Phantoms (known truth, synthetic).** The edge artifact (gray-matter rim called white matter) drops from 70-93%
+  (old, fixed geometry) and 38% +- 32% (old, held-out geometry) to 0-3% (new). On held-out geometry with all
+  artifacts, balanced accuracy is 0.84 +- 0.08 (old) against 0.88 +- 0.10 (new, intensity only; better in 7 of 10
+  paired seeds) and 0.90 +- 0.12 (feature stack): a small, inconsistent gain. Normalization adds nothing measurable
+  on held-out geometry. White matter shallower than the 300 um band is never found. On clean phantoms the old
+  pipeline is best (0.99).
 - **Bank views (consistency).** Normalization roughly halves the share of the in-tissue split that runs parallel to
-  the tissue edge (from 44-55% to 27-34%). After evolution it is 0% at level 5 (partly by construction of the edge
-  band) and 27-41% at level 6. Seam-parallel shares stay at chance at every stage.
-- **A/B check (one annotator's call).** The new pipeline passes in YO views a and b (the old one passes in b only)
-  and fails in view c, as the old one does. In view c, B sits next to a thin dark notch that the tissue mask fills,
-  and a dim region below it is named white matter at level 5 but not at level 6.
-- **Myelin cross-check (a different slab, not ground truth).** The old white-matter call anti-correlates with MBP
-  (MCC -0.32). The new in-tissue split agrees with MBP (MCC 0.50) and SMI312 (0.32), but the declared YO rule does
-  not name it white matter, so the pipeline reports none there.
+  the tissue edge (from 44-55% to 27-34%). After evolution it is 0% at level 5 (by construction of the edge band)
+  and 28-42% at level 6. Seam-parallel shares stay at chance at every stage.
+- **A/B check (one annotator's call).** Views a and b pass and view c fails, with both new variants; the old
+  pipeline passes b only. The passes are largely enforced by the band and the naming rule, so they are evidence
+  against the old rule, not for the new pipeline. View c is a false positive of the white-matter naming rule.
+- **White-matter naming is unvalidated and partly circular.** It names white matter in YO view c and in the
+  cross-check slab where the annotator or the myelin stain disagree.
+- **Myelin cross-check (one other sample, 16 planes, not ground truth).** The default's white-matter call is at
+  chance against MBP and SMI312 (MCC 0.05 and -0.08); the feature-stack in-tissue split agrees best (MCC 0.36 and
+  0.43) but is not named. The old rule scores +0.15 and -0.43.
 
 ## Stage 1: normalization (`normalize.normalize`)
 
@@ -92,9 +94,12 @@ computed at that level, and the record says so.
 | `coherence`, `orient_c`, `orient_s` | in-plane structure tensor (smoothed at 150 um): coherence ((l1 - l2) / (l1 + l2))^2 and doubled-angle orientation weighted by coherence | all |
 
 The pipeline computes features with the edge band (stage 3) excluded and filled in from deeper tissue, so the
-texture of the rim does not enter the region statistics. The default stack for Chan-Vese is `intensity_s150`,
-`variance`, `coherence` and (where computed) `density`, each replaced by its normal scores inside the tissue, so a
-heavy-tailed feature cannot dominate.
+texture of the rim does not enter the region statistics. Each feature in a stack is replaced by its normal
+scores inside the tissue, so a heavy-tailed feature cannot dominate. **The default stack is the 150 um intensity
+alone** (`features.DEFAULT_STACK`); the full stack (`features.FEATURE_STACK`: intensity, variance, coherence and,
+where computed, density) is a reported variant. The default was the full stack until the review of PR #202; it was
+changed because the intensity-only variant was more accurate on the phantoms (results below). All features are
+still computed and drawn, so the full stack can be chosen with `stack_names`.
 
 ## Stage 3: evolution (`regions.pial_wm`)
 
@@ -102,17 +107,25 @@ heavy-tailed feature cannot dominate.
   tissue mask. No-data voxels have weight 0 (curvature only).
 - **Edge band:** tissue within `band_um` of the tissue boundary (300 um, and at least 1.5 voxels) has weight 0 in
   the in-tissue decision, and the in-tissue level set is floored so it never enters the band or the background
-  (CRUISE-style nesting, `core.nest`).
+  (CRUISE-style nesting, `core.nest`). There are two band masks of the same width: the one excluded from the
+  features is measured from the normalization's tissue mask (features must exist before the evolution), and the
+  one used in the evolution and in the records is measured from the evolved tissue level set. They differ where
+  the tissue level set moved the boundary.
 - **In-tissue level set:** vector-valued Chan-Vese (Vese and Chan 2002) on the feature stack, initialized as an
   inward copy of the tissue boundary (1.5 mm deep, or half the deepest tissue), with curvature regularization and
   a Gaussian region term (`(F - c)^2 / s^2 + log s^2`, Zhu and Yuille 1996). The plain squared-distance term moved
-  the boundary toward the phase with the larger spread.
+  the boundary toward the phase with the larger spread. The curvature weight `mu` (0.3) acts on the level set in
+  units of the smallest voxel spacing, so it is not a fixed length in micrometers: the same `mu` smooths more
+  micrometers at a coarser level.
 - **Optional geodesic active contour** (`method="gac"`, Caselles et al. 1997) on the Di Zenzo gradient of the
   feature stack, starting from the Chan-Vese result.
 - **Naming.** The inner phase is called white matter only when a declared stain rule holds on the 150 um-smoothed
   intensity: for YO, NN and LEC the inner phase must be dimmer by at least 0.5 robust SD; for MBP and SMI312 it
   must be brighter. Otherwise no white-matter surface is returned (`phi_wm = +inf`), and the inner phase is reported
-  as an unnamed tissue class.
+  as an unnamed tissue class. **The rule is unvalidated.** It is partly circular: it tests the intensity channel that
+  drove the split, so a split on intensity tends to pass an intensity test. The threshold (0.5) was set before any
+  real-view result and was not changed after the A/B or cross-check results, but no held-out data with white-matter
+  truth exists to validate it. View c is a false positive of the rule (below).
 
 `regions.chan_vese` handles up to 2^n phases with n level sets; the pipeline uses two phases inside the tissue.
 
@@ -120,70 +133,131 @@ heavy-tailed feature cannot dominate.
 
 ### Phantoms (accuracy, known truth)
 
-`phantom.artifact_phantom`: a 16 x 128 x 128 curved cortex at level-5 spacing (82 x 116 x 82 um) with a white-matter
-disk, a gray-matter ring 2.8 mm thick and background, with the artifacts added one at a time and all together:
-strip seams (three steps of 0.15-0.25 log), a bias plane (0.5 and 0.3 log across the view), edge falloff (0.8 log
-at the edge, 250 um), a tile block (+0.4 log over part of the background and tissue) and missing data (a corner and
-a third of one plane). Parameters were set on seed 0; the table is the mean over seeds 1-3. Per-class recall and F1
-are over voxels with data (`evaluate.protocol.classification`, source `synthetic`). "GM rim called WM" is the share
-of true gray matter within 500 um of the pial surface labeled white matter: the edge artifact. "WM boundary" is the
-mean symmetric distance between the white-matter level set and the true boundary. Variants: the old pipeline
-(#172/#187); the new pipeline without normalization (robust z-score of the raw log counts); the new pipeline with
-the intensity feature only; the default (Chan-Vese on the feature stack); Chan-Vese followed by a geodesic active
-contour.
+`phantom.artifact_phantom`: a 16 x 128 x 128 curved cortex at level-5 spacing (82 x 116 x 82 um) with white matter,
+gray matter and background. The texture is part of the phantom: bright blob speckle, denser in gray matter than in
+white matter, and radial streaks in white matter, under a 0.7-voxel partial-volume blur and Gaussian noise. The
+artifacts are strip seams, a bias plane, edge falloff (`-drop exp(-d / falloff)`), a tile block and missing data,
+added one at a time and all together. Phantom sets (`pipeline.phantom_sets`):
 
-| artifacts | variant | balanced accuracy | MCC | recall bg / GM / WM | F1 bg / GM / WM | GM rim called WM | WM boundary (um) | WM found (seeds) | in-tissue contour edge-parallel |
-|---|---|---|---|---|---|---|---|---|---|
-| clean | old (#172/#187) | 0.99 | 0.99 | 1.00 / 0.98 / 0.99 | 1.00 / 0.98 / 0.99 | 0% | 132 | 3 of 3 | 13% |
-| clean | new, no normalization | 0.95 | 0.95 | 1.00 / 0.85 / 1.00 | 1.00 / 0.92 / 0.96 | 0% | 537 | 3 of 3 | 0% |
-| clean | new, intensity only | 0.98 | 0.97 | 1.00 / 0.96 / 0.97 | 1.00 / 0.95 / 0.97 | 0% | 204 | 3 of 3 | 0% |
-| clean | new (Chan-Vese) | 0.95 | 0.95 | 1.00 / 0.86 / 1.00 | 1.00 / 0.92 / 0.96 | 0% | 531 | 3 of 3 | 0% |
-| clean | new (Chan-Vese + GAC) | 0.94 | 0.94 | 1.00 / 0.82 / 1.00 | 1.00 / 0.90 / 0.95 | 0% | 637 | 3 of 3 | 0% |
-| seams | old (#172/#187) | 0.97 | 0.95 | 1.00 / 0.94 / 0.96 | 0.99 / 0.94 / 0.96 | 0% | 312 | 3 of 3 | 17% |
-| seams | new, no normalization | 0.95 | 0.95 | 0.99 / 0.86 / 1.00 | 1.00 / 0.92 / 0.96 | 0% | 598 | 3 of 3 | 0% |
-| seams | new, intensity only | 0.98 | 0.97 | 1.00 / 0.96 / 0.97 | 1.00 / 0.95 / 0.97 | 0% | 207 | 3 of 3 | 0% |
-| seams | new (Chan-Vese) | 0.95 | 0.95 | 1.00 / 0.86 / 1.00 | 1.00 / 0.92 / 0.96 | 0% | 533 | 3 of 3 | 0% |
-| seams | new (Chan-Vese + GAC) | 0.94 | 0.94 | 1.00 / 0.82 / 1.00 | 1.00 / 0.90 / 0.95 | 0% | 640 | 3 of 3 | 0% |
-| bias | old (#172/#187) | 0.95 | 0.94 | 1.00 / 0.91 / 0.95 | 0.99 / 0.91 / 0.95 | 3% | 441 | 3 of 3 | 16% |
-| bias | new, no normalization | 0.95 | 0.94 | 1.00 / 0.84 / 1.00 | 1.00 / 0.91 / 0.95 | 0% | 726 | 3 of 3 | 0% |
-| bias | new, intensity only | 0.98 | 0.97 | 1.00 / 0.96 / 0.97 | 1.00 / 0.95 / 0.97 | 0% | 202 | 3 of 3 | 0% |
-| bias | new (Chan-Vese) | 0.95 | 0.95 | 1.00 / 0.86 / 1.00 | 1.00 / 0.92 / 0.96 | 0% | 532 | 3 of 3 | 0% |
-| bias | new (Chan-Vese + GAC) | 0.94 | 0.94 | 1.00 / 0.82 / 1.00 | 1.00 / 0.90 / 0.95 | 0% | 640 | 3 of 3 | 0% |
-| edge | old (#172/#187) | 0.95 | 0.95 | 1.00 / 0.87 / 0.99 | 0.99 / 0.92 / 0.96 | 70% | 796 | 3 of 3 | 36% |
-| edge | new, no normalization | 0.96 | 0.95 | 1.00 / 0.87 / 1.00 | 1.00 / 0.93 / 0.97 | 0% | 488 | 3 of 3 | 0% |
-| edge | new, intensity only | 0.98 | 0.97 | 1.00 / 0.95 / 0.98 | 1.00 / 0.96 / 0.98 | 0% | 164 | 3 of 3 | 0% |
-| edge | new (Chan-Vese) | 0.96 | 0.96 | 1.00 / 0.88 / 1.00 | 1.00 / 0.94 / 0.97 | 0% | 490 | 3 of 3 | 0% |
-| edge | new (Chan-Vese + GAC) | 0.95 | 0.94 | 1.00 / 0.84 / 1.00 | 1.00 / 0.91 / 0.95 | 0% | 597 | 3 of 3 | 0% |
-| tiles | old (#172/#187) | 0.99 | 0.99 | 1.00 / 0.98 / 1.00 | 0.99 / 0.99 / 1.00 | 0% | 117 | 3 of 3 | 14% |
-| tiles | new, no normalization | 0.97 | 0.97 | 1.00 / 0.91 / 1.00 | 1.00 / 0.95 / 0.97 | 0% | 439 | 3 of 3 | 0% |
-| tiles | new, intensity only | 0.97 | 0.96 | 1.00 / 0.96 / 0.97 | 1.00 / 0.95 / 0.97 | 0% | 216 | 3 of 3 | 0% |
-| tiles | new (Chan-Vese) | 0.96 | 0.95 | 1.00 / 0.87 / 1.00 | 1.00 / 0.93 / 0.96 | 0% | 532 | 3 of 3 | 0% |
-| tiles | new (Chan-Vese + GAC) | 0.94 | 0.94 | 1.00 / 0.83 / 1.00 | 1.00 / 0.91 / 0.95 | 0% | 629 | 3 of 3 | 0% |
-| nodata | old (#172/#187) | 0.96 | 0.93 | 1.00 / 0.99 / 0.88 | 0.94 / 0.98 / 0.94 | 0% | 921 | 3 of 3 | 33% |
-| nodata | new, no normalization | 0.97 | 0.96 | 1.00 / 0.90 / 1.00 | 1.00 / 0.95 / 0.97 | 0% | 908 | 3 of 3 | 0% |
-| nodata | new, intensity only | 0.98 | 0.96 | 1.00 / 1.00 / 0.93 | 1.00 / 0.95 / 0.96 | 0% | 949 | 3 of 3 | 0% |
-| nodata | new (Chan-Vese) | 0.97 | 0.96 | 1.00 / 0.93 / 0.98 | 1.00 / 0.95 / 0.97 | 0% | 927 | 3 of 3 | 0% |
-| nodata | new (Chan-Vese + GAC) | 0.95 | 0.94 | 1.00 / 0.91 / 0.95 | 1.00 / 0.91 / 0.95 | 0% | 1013 | 3 of 3 | 0% |
-| all | old (#172/#187) | 0.91 | 0.85 | 1.00 / 0.91 / 0.81 | 0.94 / 0.88 / 0.87 | 21% | 1104 | 3 of 3 | 39% |
-| all | new, no normalization | 0.94 | 0.92 | 0.98 / 0.91 / 0.93 | 0.99 / 0.89 / 0.94 | 0% | 1002 | 3 of 3 | 0% |
-| all | new, intensity only | 0.98 | 0.96 | 1.00 / 1.00 / 0.94 | 1.00 / 0.95 / 0.97 | 0% | 942 | 3 of 3 | 0% |
-| all | new (Chan-Vese) | 0.96 | 0.93 | 1.00 / 1.00 / 0.89 | 1.00 / 0.92 / 0.94 | 0% | 1022 | 3 of 3 | 0% |
-| all | new (Chan-Vese + GAC) | 0.95 | 0.91 | 1.00 / 1.00 / 0.85 | 1.00 / 0.89 / 0.92 | 0% | 1172 | 3 of 3 | 0% |
+- **fixed** -- the geometry the parameters were set on (seed 0: WM 2800 um below the pial surface, falloff 250 um,
+  fixed seams and block), seeds 1-3. Only the noise and texture change, so this is "same phantom, new noise", not a
+  held-out test.
+- **held-out geometry** -- `phantom.draw_geometry` per seed, from a generator separate from the noise: WM depth
+  0.8-3.5 mm, falloff length 100-1000 um (log-uniform) and drop 0.5-1.0 log, seam rows and steps, tile block position,
+  size and sign, bias plane and curvature all drawn. Seeds 1-10, run once with the final settings.
+- **shallow WM** -- held-out geometry with white matter 150-450 um below the pial surface, at or inside the 300 um
+  edge band, seeds 1-6. Here the band must cost accuracy.
+- **falloff sweep** -- the fixed geometry with only the falloff length changed (100, 500, 1000 um), seeds 1-3.
 
-- **The edge artifact is gone.** With edge falloff, the old pipeline labels 70% of the gray-matter rim as white
-  matter (21% with all artifacts); the new pipeline labels none of it, with or without normalization (the edge
-  band and nesting alone prevent it).
-- **With all artifacts**, balanced accuracy goes from 0.91 (old) to 0.96 (default) and 0.98 (intensity only); MCC
-  from 0.85 to 0.93 and 0.96. White-matter recall goes from 0.81 to 0.89 and 0.94.
-- **On clean phantoms the old pipeline is more accurate** (0.99 against 0.95 for the default). The default feature
-  stack moves the white-matter boundary about 0.4 mm into gray matter (gray-matter recall 0.86; boundary 531 um
-  against 132 um). These phantoms have no texture, so variance and coherence add only noise to the region term.
-  The intensity-only variant is within 0.01 of the old pipeline on clean phantoms (boundary 204 um) and the most
-  accurate under every artifact. The geodesic active contour does not help on these phantoms.
+**Old vs new is asymmetric.** The new pipeline's settings were chosen on the fixed phantom (seed 0) and the old
+pipeline's were not, and the fixed phantom encodes the design: a 250 um falloff against a 300 um band, and white
+matter 2800 um deep. The held-out geometry and shallow-WM sets are the fairer comparison. Per-class recall and F1
+are over voxels with data (`evaluate.protocol.classification`, source `synthetic`); "GM/WM" scores are the mean of
+the gray- and white-matter recalls (balanced accuracy) and F1s (macro-F1), without the easy background class. "GM
+rim called WM" is the share of true gray matter within 500 um of the pial surface labeled white matter. "WM
+boundary" is the mean symmetric distance between the white-matter level set and the true boundary. Values are mean
++- SD over seeds; missing values are left out and counted ("WM found"), and phantoms whose summary scores the
+protocol withheld would be counted in "n" (none were). The default is "new, intensity only".
+
+| phantoms | variant | n | balanced accuracy | MCC | GM/WM balanced accuracy | GM/WM macro-F1 | recall bg / GM / WM | GM rim called WM | WM boundary (um) | WM found |
+|---|---|---|---|---|---|---|---|---|---|---|
+| fixed: clean | old (#172/#187) | 3 | 0.99 +- 0.00 | 0.99 +- 0.00 | 0.99 +- 0.00 | 0.99 +- 0.00 | 1.00 / 0.98 / 0.99 | 0% +- 0% | 132 +- 1 | 3 of 3 |
+| fixed: clean | new, no normalization | 3 | 0.97 +- 0.00 | 0.96 +- 0.00 | 0.96 +- 0.00 | 0.96 +- 0.00 | 1.00 / 0.96 / 0.97 | 0% +- 0% | 213 +- 9 | 3 of 3 |
+| fixed: clean | new, intensity only | 3 | 0.98 +- 0.00 | 0.97 +- 0.00 | 0.96 +- 0.00 | 0.96 +- 0.00 | 1.00 / 0.96 / 0.97 | 0% +- 0% | 204 +- 17 | 3 of 3 |
+| fixed: clean | new, feature stack | 3 | 0.95 +- 0.00 | 0.95 +- 0.00 | 0.93 +- 0.00 | 0.94 +- 0.00 | 1.00 / 0.86 / 1.00 | 0% +- 0% | 531 +- 7 | 3 of 3 |
+| fixed: clean | new, feature stack + GAC | 3 | 0.94 +- 0.00 | 0.94 +- 0.00 | 0.91 +- 0.00 | 0.93 +- 0.00 | 1.00 / 0.82 / 1.00 | 0% +- 0% | 637 +- 19 | 3 of 3 |
+| fixed: seams | old (#172/#187) | 3 | 0.97 +- 0.00 | 0.95 +- 0.00 | 0.95 +- 0.00 | 0.95 +- 0.00 | 1.00 / 0.94 / 0.96 | 0% +- 0% | 312 +- 2 | 3 of 3 |
+| fixed: seams | new, no normalization | 3 | 0.96 +- 0.00 | 0.95 +- 0.00 | 0.95 +- 0.00 | 0.95 +- 0.00 | 0.99 / 0.94 / 0.96 | 0% +- 0% | 419 +- 18 | 3 of 3 |
+| fixed: seams | new, intensity only | 3 | 0.98 +- 0.00 | 0.97 +- 0.00 | 0.96 +- 0.00 | 0.96 +- 0.00 | 1.00 / 0.96 / 0.97 | 0% +- 0% | 207 +- 15 | 3 of 3 |
+| fixed: seams | new, feature stack | 3 | 0.95 +- 0.00 | 0.95 +- 0.00 | 0.93 +- 0.00 | 0.94 +- 0.00 | 1.00 / 0.86 / 1.00 | 0% +- 0% | 533 +- 4 | 3 of 3 |
+| fixed: seams | new, feature stack + GAC | 3 | 0.94 +- 0.00 | 0.94 +- 0.00 | 0.91 +- 0.01 | 0.93 +- 0.00 | 1.00 / 0.82 / 1.00 | 0% +- 0% | 640 +- 24 | 3 of 3 |
+| fixed: bias | old (#172/#187) | 3 | 0.95 +- 0.00 | 0.94 +- 0.00 | 0.93 +- 0.00 | 0.93 +- 0.00 | 1.00 / 0.91 / 0.95 | 3% +- 1% | 441 +- 13 | 3 of 3 |
+| fixed: bias | new, no normalization | 3 | 0.96 +- 0.00 | 0.94 +- 0.00 | 0.94 +- 0.00 | 0.94 +- 0.00 | 1.00 / 0.91 / 0.96 | 0% +- 0% | 489 +- 12 | 3 of 3 |
+| fixed: bias | new, intensity only | 3 | 0.98 +- 0.00 | 0.97 +- 0.00 | 0.96 +- 0.00 | 0.96 +- 0.00 | 1.00 / 0.96 / 0.97 | 0% +- 0% | 202 +- 14 | 3 of 3 |
+| fixed: bias | new, feature stack | 3 | 0.95 +- 0.00 | 0.95 +- 0.00 | 0.93 +- 0.00 | 0.94 +- 0.00 | 1.00 / 0.86 / 1.00 | 0% +- 0% | 532 +- 8 | 3 of 3 |
+| fixed: bias | new, feature stack + GAC | 3 | 0.94 +- 0.00 | 0.94 +- 0.00 | 0.91 +- 0.00 | 0.93 +- 0.00 | 1.00 / 0.82 / 1.00 | 0% +- 0% | 640 +- 18 | 3 of 3 |
+| fixed: edge | old (#172/#187) | 3 | 0.95 +- 0.00 | 0.95 +- 0.00 | 0.93 +- 0.00 | 0.94 +- 0.00 | 1.00 / 0.87 / 0.99 | 70% +- 0% | 796 +- 2 | 3 of 3 |
+| fixed: edge | new, no normalization | 3 | 0.98 +- 0.00 | 0.97 +- 0.00 | 0.97 +- 0.00 | 0.97 +- 0.00 | 1.00 / 0.95 / 0.98 | 0% +- 0% | 155 +- 5 | 3 of 3 |
+| fixed: edge | new, intensity only | 3 | 0.98 +- 0.00 | 0.97 +- 0.00 | 0.97 +- 0.00 | 0.97 +- 0.00 | 1.00 / 0.95 / 0.98 | 0% +- 0% | 164 +- 15 | 3 of 3 |
+| fixed: edge | new, feature stack | 3 | 0.96 +- 0.00 | 0.96 +- 0.00 | 0.94 +- 0.00 | 0.95 +- 0.00 | 1.00 / 0.88 / 1.00 | 0% +- 0% | 490 +- 17 | 3 of 3 |
+| fixed: edge | new, feature stack + GAC | 3 | 0.95 +- 0.01 | 0.94 +- 0.00 | 0.92 +- 0.01 | 0.93 +- 0.01 | 1.00 / 0.84 / 1.00 | 0% +- 0% | 597 +- 41 | 3 of 3 |
+| fixed: tiles | old (#172/#187) | 3 | 0.99 +- 0.00 | 0.99 +- 0.00 | 0.99 +- 0.00 | 0.99 +- 0.00 | 1.00 / 0.98 / 1.00 | 0% +- 0% | 117 +- 1 | 3 of 3 |
+| fixed: tiles | new, no normalization | 3 | 0.97 +- 0.00 | 0.96 +- 0.00 | 0.96 +- 0.00 | 0.96 +- 0.00 | 1.00 / 0.96 / 0.97 | 0% +- 0% | 230 +- 12 | 3 of 3 |
+| fixed: tiles | new, intensity only | 3 | 0.97 +- 0.00 | 0.96 +- 0.00 | 0.96 +- 0.00 | 0.96 +- 0.00 | 1.00 / 0.96 / 0.97 | 0% +- 0% | 216 +- 12 | 3 of 3 |
+| fixed: tiles | new, feature stack | 3 | 0.96 +- 0.01 | 0.95 +- 0.01 | 0.93 +- 0.01 | 0.95 +- 0.01 | 1.00 / 0.87 / 1.00 | 0% +- 0% | 532 +- 37 | 3 of 3 |
+| fixed: tiles | new, feature stack + GAC | 3 | 0.94 +- 0.01 | 0.94 +- 0.01 | 0.91 +- 0.01 | 0.93 +- 0.01 | 1.00 / 0.83 / 1.00 | 0% +- 0% | 629 +- 62 | 3 of 3 |
+| fixed: nodata | old (#172/#187) | 3 | 0.96 +- 0.00 | 0.93 +- 0.00 | 0.93 +- 0.00 | 0.96 +- 0.00 | 1.00 / 0.99 / 0.88 | 0% +- 0% | 921 +- 3 | 3 of 3 |
+| fixed: nodata | new, no normalization | 3 | 0.98 +- 0.00 | 0.96 +- 0.00 | 0.97 +- 0.00 | 0.96 +- 0.00 | 1.00 / 1.00 / 0.93 | 0% +- 0% | 948 +- 5 | 3 of 3 |
+| fixed: nodata | new, intensity only | 3 | 0.98 +- 0.00 | 0.96 +- 0.00 | 0.97 +- 0.00 | 0.96 +- 0.00 | 1.00 / 1.00 / 0.93 | 0% +- 0% | 949 +- 7 | 3 of 3 |
+| fixed: nodata | new, feature stack | 3 | 0.97 +- 0.00 | 0.96 +- 0.00 | 0.96 +- 0.01 | 0.96 +- 0.00 | 1.00 / 0.93 / 0.98 | 0% +- 0% | 927 +- 45 | 3 of 3 |
+| fixed: nodata | new, feature stack + GAC | 3 | 0.95 +- 0.00 | 0.94 +- 0.01 | 0.93 +- 0.01 | 0.93 +- 0.01 | 1.00 / 0.91 / 0.95 | 0% +- 0% | 1013 +- 82 | 3 of 3 |
+| fixed: all | old (#172/#187) | 3 | 0.91 +- 0.00 | 0.85 +- 0.00 | 0.86 +- 0.00 | 0.88 +- 0.00 | 1.00 / 0.91 / 0.81 | 21% +- 0% | 1104 +- 1 | 3 of 3 |
+| fixed: all | new, no normalization | 3 | 0.95 +- 0.00 | 0.92 +- 0.00 | 0.93 +- 0.00 | 0.92 +- 0.00 | 0.98 / 0.95 / 0.92 | 0% +- 0% | 1029 +- 4 | 3 of 3 |
+| fixed: all | new, intensity only | 3 | 0.98 +- 0.00 | 0.96 +- 0.00 | 0.97 +- 0.00 | 0.96 +- 0.00 | 1.00 / 1.00 / 0.94 | 0% +- 0% | 942 +- 5 | 3 of 3 |
+| fixed: all | new, feature stack | 3 | 0.96 +- 0.00 | 0.93 +- 0.00 | 0.94 +- 0.00 | 0.93 +- 0.00 | 1.00 / 1.00 / 0.89 | 0% +- 0% | 1022 +- 5 | 3 of 3 |
+| fixed: all | new, feature stack + GAC | 3 | 0.95 +- 0.00 | 0.91 +- 0.00 | 0.92 +- 0.00 | 0.91 +- 0.00 | 1.00 / 1.00 / 0.85 | 0% +- 0% | 1172 +- 3 | 3 of 3 |
+| held-out geometry: clean | old (#172/#187) | 10 | 0.99 +- 0.00 | 0.99 +- 0.01 | 0.99 +- 0.00 | 0.98 +- 0.01 | 1.00 / 0.99 / 0.99 | 0% +- 0% | 235 +- 126 | 10 of 10 |
+| held-out geometry: clean | new, no normalization | 10 | 0.97 +- 0.04 | 0.95 +- 0.05 | 0.96 +- 0.05 | 0.93 +- 0.07 | 1.00 / 0.95 / 0.96 | 1% +- 3% | 344 +- 230 | 10 of 10 |
+| held-out geometry: clean | new, intensity only | 10 | 0.97 +- 0.04 | 0.95 +- 0.05 | 0.96 +- 0.05 | 0.93 +- 0.07 | 1.00 / 0.95 / 0.96 | 1% +- 2% | 337 +- 222 | 10 of 10 |
+| held-out geometry: clean | new, feature stack | 10 | 0.97 +- 0.03 | 0.94 +- 0.05 | 0.95 +- 0.05 | 0.92 +- 0.07 | 1.00 / 0.94 / 0.96 | 0% +- 0% | 419 +- 283 | 10 of 10 |
+| held-out geometry: clean | new, feature stack + GAC | 10 | 0.97 +- 0.03 | 0.94 +- 0.04 | 0.95 +- 0.05 | 0.92 +- 0.06 | 1.00 / 0.94 / 0.96 | 0% +- 0% | 439 +- 224 | 10 of 10 |
+| held-out geometry: all | old (#172/#187) | 10 | 0.84 +- 0.08 | 0.75 +- 0.10 | 0.76 +- 0.11 | 0.73 +- 0.14 | 1.00 / 0.80 / 0.71 | 38% +- 32% | 1360 +- 407 | 10 of 10 |
+| held-out geometry: all | new, no normalization | 10 | 0.89 +- 0.05 | 0.80 +- 0.08 | 0.83 +- 0.08 | 0.75 +- 0.11 | 1.00 / 0.92 / 0.74 | 3% +- 3% | 1328 +- 430 | 10 of 10 |
+| held-out geometry: all | new, intensity only | 10 | 0.88 +- 0.10 | 0.79 +- 0.14 | 0.82 +- 0.15 | 0.72 +- 0.21 | 1.00 / 0.92 / 0.71 | 3% +- 5% | 1272 +- 364 | 9 of 10 |
+| held-out geometry: all | new, feature stack | 10 | 0.90 +- 0.12 | 0.84 +- 0.16 | 0.84 +- 0.19 | 0.75 +- 0.28 | 1.00 / 0.95 / 0.74 | 1% +- 1% | 1253 +- 335 | 8 of 10 |
+| held-out geometry: all | new, feature stack + GAC | 10 | 0.89 +- 0.12 | 0.83 +- 0.16 | 0.84 +- 0.18 | 0.75 +- 0.28 | 1.00 / 0.96 / 0.73 | 0% +- 0% | 1352 +- 437 | 8 of 10 |
+| shallow WM: all | old (#172/#187) | 6 | 0.64 +- 0.11 | 0.58 +- 0.08 | 0.46 +- 0.17 | 0.38 +- 0.07 | 1.00 / 0.39 / 0.54 | 54% +- 28% | 2422 +- 711 | 6 of 6 |
+| shallow WM: all | new, no normalization | 6 | 0.76 +- 0.11 | 0.58 +- 0.09 | 0.63 +- 0.17 | 0.25 +- 0.23 | 1.00 / 0.96 / 0.31 | 1% +- 3% | 2734 +- 474 | 3 of 6 |
+| shallow WM: all | new, intensity only | 6 | 0.67 +- 0.00 | 0.50 +- 0.00 | 0.50 +- 0.00 | 0.03 +- 0.01 | 1.00 / 1.00 / 0.00 | 0% +- 0% | - | 0 of 6 |
+| shallow WM: all | new, feature stack | 6 | 0.67 +- 0.00 | 0.50 +- 0.00 | 0.50 +- 0.00 | 0.03 +- 0.01 | 1.00 / 1.00 / 0.00 | 0% +- 0% | - | 0 of 6 |
+| shallow WM: all | new, feature stack + GAC | 6 | 0.67 +- 0.00 | 0.50 +- 0.00 | 0.50 +- 0.00 | 0.03 +- 0.01 | 1.00 / 1.00 / 0.00 | 0% +- 0% | - | 0 of 6 |
+| falloff 100 um: edge | old (#172/#187) | 3 | 0.98 +- 0.00 | 0.98 +- 0.00 | 0.97 +- 0.00 | 0.98 +- 0.00 | 1.00 / 0.96 / 0.99 | 16% +- 1% | 597 +- 12 | 3 of 3 |
+| falloff 100 um: edge | new, no normalization | 3 | 0.97 +- 0.00 | 0.97 +- 0.00 | 0.96 +- 0.00 | 0.96 +- 0.00 | 1.00 / 0.95 / 0.97 | 0% +- 0% | 197 +- 5 | 3 of 3 |
+| falloff 100 um: edge | new, intensity only | 3 | 0.98 +- 0.00 | 0.97 +- 0.00 | 0.96 +- 0.00 | 0.97 +- 0.00 | 1.00 / 0.95 / 0.98 | 0% +- 0% | 180 +- 11 | 3 of 3 |
+| falloff 100 um: edge | new, feature stack | 3 | 0.95 +- 0.00 | 0.95 +- 0.00 | 0.93 +- 0.00 | 0.94 +- 0.00 | 1.00 / 0.86 / 1.00 | 0% +- 0% | 523 +- 2 | 3 of 3 |
+| falloff 100 um: edge | new, feature stack + GAC | 3 | 0.94 +- 0.00 | 0.94 +- 0.00 | 0.91 +- 0.01 | 0.93 +- 0.00 | 1.00 / 0.82 / 1.00 | 0% +- 0% | 630 +- 24 | 3 of 3 |
+| falloff 500 um: edge | old (#172/#187) | 3 | 0.93 +- 0.00 | 0.91 +- 0.00 | 0.89 +- 0.00 | 0.91 +- 0.00 | 1.00 / 0.81 / 0.98 | 93% +- 0% | 778 +- 5 | 3 of 3 |
+| falloff 500 um: edge | new, no normalization | 3 | 0.97 +- 0.00 | 0.96 +- 0.00 | 0.95 +- 0.00 | 0.96 +- 0.00 | 1.00 / 0.94 / 0.96 | 0% +- 0% | 277 +- 22 | 3 of 3 |
+| falloff 500 um: edge | new, intensity only | 3 | 0.97 +- 0.00 | 0.96 +- 0.00 | 0.96 +- 0.00 | 0.96 +- 0.00 | 1.00 / 0.95 / 0.97 | 0% +- 0% | 250 +- 30 | 3 of 3 |
+| falloff 500 um: edge | new, feature stack | 3 | 0.93 +- 0.04 | 0.93 +- 0.04 | 0.90 +- 0.05 | 0.92 +- 0.05 | 1.00 / 0.81 / 0.99 | 0% +- 0% | 795 +- 266 | 3 of 3 |
+| falloff 500 um: edge | new, feature stack + GAC | 3 | 0.93 +- 0.02 | 0.92 +- 0.03 | 0.89 +- 0.03 | 0.91 +- 0.03 | 1.00 / 0.79 / 0.99 | 0% +- 0% | 828 +- 284 | 3 of 3 |
+| falloff 1000 um: edge | old (#172/#187) | 3 | 0.89 +- 0.00 | 0.88 +- 0.00 | 0.84 +- 0.00 | 0.86 +- 0.00 | 1.00 / 0.71 / 0.97 | 93% +- 0% | 751 +- 2 | 3 of 3 |
+| falloff 1000 um: edge | new, no normalization | 3 | 0.97 +- 0.00 | 0.95 +- 0.00 | 0.95 +- 0.00 | 0.95 +- 0.00 | 1.00 / 0.94 / 0.96 | 0% +- 0% | 261 +- 5 | 3 of 3 |
+| falloff 1000 um: edge | new, intensity only | 3 | 0.97 +- 0.00 | 0.96 +- 0.00 | 0.96 +- 0.00 | 0.96 +- 0.00 | 1.00 / 0.95 / 0.96 | 0% +- 0% | 243 +- 18 | 3 of 3 |
+| falloff 1000 um: edge | new, feature stack | 3 | 0.96 +- 0.00 | 0.96 +- 0.01 | 0.94 +- 0.01 | 0.95 +- 0.01 | 1.00 / 0.90 / 0.99 | 0% +- 0% | 647 +- 79 | 3 of 3 |
+| falloff 1000 um: edge | new, feature stack + GAC | 3 | 0.96 +- 0.00 | 0.95 +- 0.00 | 0.93 +- 0.00 | 0.94 +- 0.00 | 1.00 / 0.88 / 0.99 | 0% +- 0% | 555 +- 42 | 3 of 3 |
+
+Paired per seed (held-out geometry, all artifacts, n = 10): new (intensity only) minus old, balanced accuracy +0.04
++- 0.11, better in 7 of 10; feature stack minus intensity only +0.02 +- 0.07, better in 5 of 10; intensity only
+minus no normalization -0.01 +- 0.09, better in 5 of 10.
+
+- **The edge artifact is gone, and that holds on held-out geometry.** The old pipeline labels 70% of the gray-matter
+  rim white matter with the fixed falloff, 93% with a 500 or 1000 um falloff, and 38% +- 32% on held-out geometry;
+  the new variants 0-3%. The edge band and nesting do this; it is there with or without normalization.
+- **On held-out geometry the overall gain is small and not consistent.** With all artifacts, balanced accuracy is
+  0.84 +- 0.08 (old), 0.88 +- 0.10 (intensity only), 0.90 +- 0.12 (feature stack); the SDs overlap and the paired
+  differences are within one SD. GM/WM macro-F1 is 0.72-0.75 for every variant. The feature stack missed white
+  matter entirely in 2 of 10 phantoms, intensity only in 1 of 10 (the naming rule returned none). Large residual
+  errors come from the tile block when it falls inside the tissue (a dark or bright rectangle after correction,
+  figure row 2).
+- **Normalization adds no measurable accuracy on held-out geometry** (paired difference -0.01 +- 0.09, 5 of 10);
+  on the fixed phantom it helps (0.98 against 0.95 with all artifacts), which is the phantom it was tuned on.
+- **Shallow white matter is lost by every new variant.** With white matter 150-450 um deep, inside or at the band,
+  all new variants find no white matter in any of the 6 phantoms (white-matter recall 0, GM/WM balanced accuracy
+  0.50). The old pipeline finds some (recall 0.54) but calls 54% of the rim white matter. This is the cost of the
+  band: the design cannot see white matter closer to the surface than the band.
+- **On clean phantoms the old pipeline is the most accurate** (0.99 on fixed and held-out geometry, against 0.97-0.98).
+- **Intensity only against the feature stack.** On the fixed phantom intensity only wins every row (the feature
+  stack moves the boundary about 0.3 mm into gray matter). On held-out geometry the two are indistinguishable. The
+  phantom texture (blobs at about one voxel, streaks of 0.12 log) is weak against the noise at these spacings, and
+  the variance and coherence windows (at least two voxels, about 230-330 um) blur the boundary; which of these
+  explains the fixed-phantom gap was not tested. Per the review, the default is intensity only; on the one real
+  cross-check (below) the feature stack agrees better with myelin.
+- **The geodesic active contour does not help** in any set.
 - **Missing data** inflates the boundary distances of all variants (900-1000 um): the no-data plane and corner add
   boundary that the truth does not have.
 
-![artifact phantom, seed 1: log counts, normalized, truth, old, new](figures/levelsets/pipeline-phantom.png)
+![artifact phantoms, seed 1: fixed, held-out and shallow-WM geometry; log counts, normalized, truth, old, new (intensity only), new (feature stack)](figures/levelsets/pipeline-phantom.png)
 
 ### Bank views: stages, edge and seam shares
 
@@ -201,29 +275,39 @@ is two-class k-means on the feature stack; "evolved" is the new in-tissue level 
 |---|---|---|---|---|
 | 0032-sulci-0-L6 | raw | 55% | 9% (10%) | 4% |
 | 0032-sulci-0-L6 | normalized | 27% | 10% (11%) | 3% |
-| 0032-sulci-0-L6 | features | 25% | 13% (12%) | 3% |
-| 0032-sulci-0-L6 | evolved | 38% | 10% (10%) | 2% |
+| 0032-sulci-0-L6 | features | 30% | 11% (11%) | 3% |
+| 0032-sulci-0-L6 | evolved | 28% | 9% (9%) | 2% |
 | 0032-cortex-0-L6 | raw | 55% | 9% (9%) | 3% |
 | 0032-cortex-0-L6 | normalized | 32% | 9% (9%) | 5% |
-| 0032-cortex-0-L6 | features | 41% | 9% (9%) | 6% |
-| 0032-cortex-0-L6 | evolved | 41% | 6% (7%) | 3% |
+| 0032-cortex-0-L6 | features | 35% | 9% (9%) | 5% |
+| 0032-cortex-0-L6 | evolved | 42% | 7% (7%) | 1% |
 | 0032-cortex-0-L5 | raw | 50% | 3% (4%) | 6% |
 | 0032-cortex-0-L5 | normalized | 27% | 5% (6%) | 10% |
-| 0032-cortex-0-L5 | features | 10% | 6% (6%) | 5% |
-| 0032-cortex-0-L5 | evolved | 0% | 3% (4%) | 4% |
+| 0032-cortex-0-L5 | features | 27% | 5% (6%) | 10% |
+| 0032-cortex-0-L5 | evolved | 0% | 5% (6%) | 3% |
 | 0031-white_matter-0-L5 | raw | 44% | 6% (6%) | 7% |
 | 0031-white_matter-0-L5 | normalized | 28% | 8% (8%) | 13% |
-| 0031-white_matter-0-L5 | features | 13% | 8% (9%) | 8% |
-| 0031-white_matter-0-L5 | evolved | 0% | 8% (7%) | 3% |
+| 0031-white_matter-0-L5 | features | 28% | 7% (7%) | 15% |
+| 0031-white_matter-0-L5 | evolved | 0% | 5% (5%) | 3% |
 | 0030-white_matter-0-L6 | raw | 51% | 7% (9%) | 5% |
 | 0030-white_matter-0-L6 | normalized | 34% | 9% (10%) | 4% |
-| 0030-white_matter-0-L6 | features | 26% | 14% (14%) | 6% |
-| 0030-white_matter-0-L6 | evolved | 27% | 9% (10%) | 1% |
+| 0030-white_matter-0-L6 | features | 36% | 10% (11%) | 5% |
+| 0030-white_matter-0-L6 | evolved | 33% | 11% (11%) | 2% |
+
+The feature-stack variant (the default before the review), evolved stage only:
+
+| view | feature-stack variant: evolved edge-parallel | white matter named | naming effect |
+|---|---|---|---|
+| 0032-sulci-0-L6 | 38% | no | 0.02 |
+| 0032-cortex-0-L6 | 41% | no | 0.42 |
+| 0032-cortex-0-L5 | 0% | white_matter | -0.85 |
+| 0031-white_matter-0-L5 | 0% | white_matter | -0.90 |
+| 0030-white_matter-0-L6 | 27% | no | 0.53 |
 
 - **Normalization roughly halves the edge-parallel share** of the in-tissue split (from 44-55% to 27-34%) in every
-  view. Evolution brings it to 0% at level 5 and to 27-41% at level 6. At level 5 that is partly by construction:
-  the 300 um band is 3.7 voxels wide, so no in-tissue contour can be within 2 voxels of the edge. At level 6 the
-  band is 1.5 voxels and the share is a real measurement; it remains well above zero in the YO views (38% and 41%).
+  view. Evolution brings it to 0% at level 5 and to 28-42% at level 6 (27-41% with the feature stack). At level 5
+  that is by construction: the 300 um band is 3.7 voxels wide, so no in-tissue contour can be within 2 voxels of
+  the edge. At level 6 the band is 1.5 voxels and the share is a real measurement; it stays well above zero.
 - **Seams leave no mark at any stage**: the seam-parallel share stays at chance, as #187 found for the raw
   contours. Residual seam steps of 0.02-0.17 log were measured at the seam rows; those above 0.03 log and 4 standard errors
   were removed.
@@ -244,56 +328,74 @@ is two-class k-means on the feature stack; "evolved" is the new in-tissue level 
 
 ### The A/B check (one annotator's call)
 
-A and B are both cortex; there should be no class boundary at B other than the tissue edge. A point passes when
+A and B are both cortex; there should be no class boundary at B other than the tissue edge. A view passes when
 neither A nor B is labeled white matter, A is tissue, and B is more than 2 voxels from any in-tissue class boundary
 (plane 8). The old pipeline is scored with the same test on its white-matter level set.
 
-| view | white matter named | naming effect (inner - outer, robust SD) | A: new / old | B: new / old | B in band | A/B check: new / old |
-|---|---|---|---|---|---|---|
-| 0032-sulci-0-L6 | no | 0.05 | tissue (inner phase, not named) / cortex | outside / outside | False | pass / fail |
-| 0032-cortex-0-L6 | no | 0.35 | cortex / cortex | outside / outside | False | pass / pass |
-| 0032-cortex-0-L5 | white_matter | -0.83 | cortex / cortex | cortex / cortex | False | fail / fail |
-| 0031-white_matter-0-L5 | white_matter | -0.90 | - | - | - | - |
-| 0030-white_matter-0-L6 | no | 0.21 | - | - | - | - |
+**What this check can and cannot show.** For the new pipeline, "no class boundary at B" is largely enforced by
+construction: the in-tissue level set is floored out of the 300 um edge band, so whenever B is within the band of
+the tissue edge no in-tissue boundary can come near it. And "A is not white matter" holds for any pipeline that
+names no white matter. So a pass here is **evidence against the old rule** (which put a boundary and "white matter"
+at B), **not evidence for the new pipeline**.
 
-- **Views a and b pass with the new pipeline.** View a fails with the old one: its white-matter boundary is 181 um
-  from B (less than a voxel). No white matter is named in either view (the inner phase is not dimmer than the outer
-  one by 0.5 robust SD), so the YO in-tissue split is reported as an unnamed class, not as gray and white matter.
-- **View c fails with both pipelines.** At level 5, B lies next to a thin dark notch (it appears as a sulcus or a
-  vessel) that the tissue mask fills, so B is 300 um inside the tissue rather than at its edge, just outside the edge
-  band. A dim region below B forms the inner phase, and its boundary passes 35 um from B. At level 5 the stain rule
-  names that region white matter (effect -0.83); at level 6, at the same place, it does not (+0.35). Neither A nor
-  B is called white matter, so the failure is the boundary at B, not the labels. A sensitivity run with a 600 um
-  band moves that boundary 335 um from B and passes, but only by excluding more tissue from any decision, so it was
-  not adopted.
+| view | white matter named | naming effect (inner - outer, robust SD) | A: new / old | B: new / old | B in band | A/B check: new / feature stack / old |
+|---|---|---|---|---|---|---|
+| 0032-sulci-0-L6 | no | 0.12 | tissue (inner phase, not named) / cortex | outside / outside | False | pass / pass / fail |
+| 0032-cortex-0-L6 | no | 1.12 | cortex / cortex | outside / outside | False | pass / pass / pass |
+| 0032-cortex-0-L5 | white_matter | -1.92 | cortex / cortex | cortex / cortex | False | fail / fail / fail |
+| 0031-white_matter-0-L5 | white_matter | -1.65 | - | - | - | - |
+| 0030-white_matter-0-L6 | white_matter | -1.10 | - | - | - | - |
+
+- **Views a and b pass with both new variants**; view a fails with the old pipeline (its white-matter boundary is
+  181 um from B, less than a voxel). In both views B is outside the evolved tissue boundary, so the pass follows
+  from the band and floor, as described above. No white matter is named in either view.
+- **View c is a false positive of the naming rule, and fails the check with every pipeline.** At level 5, B lies
+  next to a thin dark notch (it appears as a sulcus or a vessel) that the tissue mask fills, so B is about 300 um
+  inside the tissue, just outside the band. A dim region below B forms the inner phase, its boundary passes within
+  2 voxels of B, and the rule names it white matter (effect -1.92 with the intensity-only default, -0.85 with the
+  feature stack). At level 6, at the same place, the same rule names nothing. The annotator calls this tissue
+  cortex. A sensitivity run with a 600 um band moved the boundary away from B and passed, but only by excluding
+  more tissue from any decision; it was not adopted, and nothing was tuned on these points (see the audit trail).
+- **The naming effects grew with the intensity-only default** (view b +1.12, LEC -1.10, view c -1.92; with the
+  feature stack +0.42, +0.53, -0.85). That is the circularity of the rule: when the split is made on intensity
+  alone, the two phases differ in intensity by construction, so the rule passes more easily. With the default, the
+  LEC view is now named white matter, and with the feature stack it is not. The rule is unvalidated.
 
 ### White-matter cross-check against myelin and axon stains (not ground truth)
 
-Slab 156 has only YO, NN and LEC, so there is no same-slab myelin stain. The cross-check uses subject mEhm, sample
-112O6R8, session 20220923h14m06s10, which has YO, MBP (myelin) and SMI312 (axons) in the same session and frame
-(level 5, 78 x 111 x 78 um; the middle 16 planes of the extent all three stains cover, 64 x 345 voxels in plane).
-Each reference stain is normalized like YO, and its 150 um-smoothed intensity is split by Otsu inside the YO
-tissue: bright = white matter. That reference is itself a rule, so the numbers are agreement with another contrast
-(source `program`), not accuracy. Voxels in the edge band are left out. The reference calls 72% (MBP) and 70%
-(SMI312) of these voxels white matter, so a call of all white matter would have balanced accuracy 0.5 and MCC 0.
+Slab 156 has only YO, NN and LEC, so there is no same-slab myelin stain. The cross-check uses one other sample
+and one session: subject mEhm, sample 112O6R8, session 20220923h14m06s10, which has YO, MBP (myelin) and SMI312
+(axons) in the same session and frame (level 5, 78 x 111 x 78 um; the middle 16 planes of the extent all three
+stains cover, 64 x 345 voxels in plane). Each reference stain is normalized with the **YO valid and tissue masks**
+(not its own), and its 150 um-smoothed intensity is split by Otsu inside the YO tissue: bright = white matter. That
+reference is itself a rule, so the numbers are agreement with another contrast (source `program`), not accuracy.
+Voxels in the edge band are left out. The reference calls 86% (MBP) and 66% (SMI312) of these voxels white matter,
+so the two references disagree with each other by a wide margin, and an all-white-matter call has balanced accuracy
+0.5 and MCC 0. Intervals are 95% cluster-bootstrap intervals (1000 resamples) over whole planes (16 clusters) and
+over 1 mm in-plane blocks per plane (1204 clusters); voxels are never resampled singly. With 16 planes of one
+sample, these intervals describe this sample only.
 
-| reference | call | balanced accuracy | MCC | cortex recall / precision | white matter recall / precision |
+| reference | call | balanced accuracy [95% CI planes; 1 mm blocks] | MCC [95% CI planes; 1 mm blocks] | cortex recall / precision | white matter recall / precision |
 |---|---|---|---|---|---|
-| MBP | new, white matter as named | 0.50 | 0.00 | 1.00 / 0.29 | 0.00 / - |
-| MBP | new inner phase (named or not) | 0.77 | 0.50 | 0.73 / 0.59 | 0.80 / 0.88 |
-| MBP | old (#172/#187) | 0.34 | -0.32 | 0.48 / 0.19 | 0.19 / 0.48 |
-| SMI312 | new, white matter as named | 0.50 | 0.00 | 1.00 / 0.30 | 0.00 / - |
-| SMI312 | new inner phase (named or not) | 0.67 | 0.32 | 0.59 / 0.51 | 0.75 / 0.81 |
-| SMI312 | old (#172/#187) | 0.42 | -0.15 | 0.61 / 0.26 | 0.24 / 0.59 |
+| MBP | new | 0.53 [0.51-0.57; 0.50-0.57] | 0.05 [0.01-0.09; 0.00-0.09] | 0.45 / 0.16 | 0.62 / 0.88 |
+| MBP | new inner phase (named or not) | 0.53 [0.51-0.57; 0.50-0.57] | 0.05 [0.01-0.09; 0.00-0.09] | 0.45 / 0.16 | 0.62 / 0.88 |
+| MBP | new inner phase, feature stack | 0.75 [0.73-0.78; 0.73-0.77] | 0.36 [0.31-0.41; 0.33-0.39] | 0.78 / 0.30 | 0.72 / 0.95 |
+| MBP | old | 0.60 [0.58-0.61; 0.57-0.62] | 0.15 [0.13-0.16; 0.11-0.18] | 0.88 / 0.17 | 0.31 / 0.94 |
+| SMI312 | new | 0.46 [0.44-0.48; 0.44-0.48] | -0.08 [-0.13--0.03; -0.12--0.04] | 0.33 / 0.30 | 0.58 / 0.62 |
+| SMI312 | new inner phase (named or not) | 0.46 [0.44-0.48; 0.44-0.48] | -0.08 [-0.13--0.03; -0.12--0.04] | 0.33 / 0.30 | 0.58 / 0.62 |
+| SMI312 | new inner phase, feature stack | 0.72 [0.63-0.80; 0.70-0.74] | 0.43 [0.27-0.57; 0.39-0.47] | 0.63 / 0.62 | 0.80 / 0.81 |
+| SMI312 | old | 0.30 [0.28-0.31; 0.28-0.32] | -0.43 [-0.46--0.40; -0.47--0.38] | 0.45 / 0.22 | 0.15 / 0.33 |
 
-- **The old rule disagrees with myelin** (MCC -0.32 against MBP, -0.15 against SMI312): the region it calls white
-  matter (the dimmer YO class) is mostly where the myelin stain is dim.
-- **The new in-tissue split agrees with myelin** (MCC 0.50 against MBP, 0.32 against SMI312) when its inner phase is
-  read as white matter. But that phase is not dimmer in YO (effect -0.06 robust SD), so the declared YO rule does
-  not name it, and the pipeline reports no white matter here. Naming it would mean changing the YO rule after
-  seeing this cross-check, on one slab; that was not done.
-- The YO rule ("white matter is dimmer") therefore has no support here, which agrees with the annotator's call on
-  slab 156. Whether YO white matter is ever separable by intensity at these levels is open.
+- **The intensity-only default names white matter here (effect -1.71) and that call is at chance** against both
+  references (MCC 0.05 against MBP, -0.08 against SMI312). Another false positive of the naming rule.
+- **The feature-stack inner phase agrees best with both references** (MCC 0.36 [0.31-0.41] against MBP, 0.43
+  [0.27-0.57] against SMI312, plane intervals), but it is not dimmer in YO (effect -0.06), so the rule does not
+  name it.
+- **The old rule is inconsistent across references**: MCC +0.15 against MBP and -0.43 against SMI312. With the
+  references normalized on their own tissue masks (the first version of this check), the old rule scored -0.32 and
+  -0.15; the numbers depend on how the reference is built, which is a further reason to read them as a cross-check.
+- This cross-check is the one place on real data where the feature stack does better than intensity only, which is
+  the opposite of the phantoms. One sample and 16 planes cannot settle which default is right.
 
 ![cross-check: YO with the new in-tissue boundary (cyan) and the old white-matter boundary (yellow), MBP and SMI312 with their bright split (magenta)](figures/levelsets/pipeline-mbp-crosscheck.png)
 
@@ -303,26 +405,45 @@ tissue: bright = white matter. That reference is itself a rule, so the numbers a
   annotator's call on three views of one slab. The MBP/SMI312 check uses a different slab (mEhm 112O6R8), because
   slab 156 has only YO, NN and LEC; its reference is itself an Otsu split of the myelin/axon stain. It is a
   cross-check, not ground truth.
-- **The phantoms have no texture.** On them, variance and coherence are noise. The feature stack therefore costs
-  accuracy there (the white-matter boundary moves about 0.4 mm into gray matter on clean phantoms), and the phantoms
-  cannot show whether texture features help on real tissue.
+- **The phantom texture is weak.** The phantoms have blob speckle (denser in gray matter) and radial white-matter
+  streaks, but at level-5 spacing they are about a voxel and close to the noise, so the phantoms say little about
+  whether texture features help on real tissue. The phantom geometry is a cylinder crown; real folding is not
+  modeled.
 - **The edge correction flattens a possible layer I** and part of any real superficial-to-deep gradient (stage 1).
-- **The edge band is a blind zone.** Nothing inside it gets a class. At level 5 the band is 3.7 voxels wide, so an
-  in-tissue contour cannot be within 2 voxels of the tissue edge there. The edge-parallel shares of the evolved
-  contour at level 5 are low partly by construction.
+- **The edge band is a blind zone.** Nothing inside it gets a class, and white matter shallower than the band is
+  never found (shallow-WM phantoms). At level 5 the band is 3.7 voxels wide, so an in-tissue contour cannot be
+  within 2 voxels of the tissue edge there; the level-5 edge-parallel shares and part of the A/B result are low or
+  passing by construction.
 - **Tile detection** needs straight steps at least 24 positions long, and it finds only steps that differ from the
   local level by 6 standard errors and 0.05 log. On the phantoms a residual of 0.1-0.3 log remains inside the block
   when all artifacts are combined. In real views the record lists each step found. Not every step found is a tile:
   a step at x = 114 in view b (-1.18 log) is unverified.
-- **White-matter naming is a rule**, and it is not stable across levels (view c names white matter at level 5 at
-  the same place where level 6 does not). The bias field is unverified on real views.
+- **White-matter naming is an unvalidated, partly circular rule** (it tests the channel that drove the split). It
+  is not stable across levels (view c is named at level 5, not at level 6) or across stacks (the LEC view and the
+  cross-check slab are named with intensity only, not with the feature stack), and it produced false positives in
+  view c and on the cross-check slab. It was not tuned on the A/B points or the cross-check. The bias field is
+  unverified on real views.
+- **Old vs new is asymmetric**: the new settings were chosen on the fixed phantom, the old pipeline's were not.
+- **Default stack.** Intensity only is the default because it was not worse on any phantom set; the feature stack
+  agrees better with myelin on the one cross-check slab. The choice is open.
 - **The bank views are 16 planes.** The z extent is too short for the cortex's third dimension, as in LEVELSETS.md.
+
+## Next
+
+- A general-purpose multiscale model is being planned separately (issue #206). This pipeline may be revisited based
+  on that plan's findings; no further extensions are planned here until then.
+
+## Audit trail
+
+Every parameter and design change, with the data it was judged on, is in
+[runs/levelset-pipeline/LEDGER.md](runs/levelset-pipeline/LEDGER.md) (a copy sits in the ORCD run directory next to
+the job logs). The held-out geometry phantoms were added after the review and run once with the final settings.
 
 ## Reproduce
 
 ```bash
 # on ORCD, in sbatch; M = bank manifest.csv.gz, B = bank directory
-python -m hwseg.levelsets pipeline-phantom --out $OUT/phantom              # old vs new, seeds 1-3 (about 20 min)
+python -m hwseg.levelsets pipeline-phantom --out $OUT/phantom              # old vs new, all phantom sets (about 40 min)
 python -m hwseg.levelsets pipeline-views --manifest $M --bank $B --out $OUT/views   # YO a-c, NN, LEC; seams streamed
 python -m hwseg.levelsets pipeline-crosscheck --out $OUT/crosscheck       # streams YO / MBP / SMI312 from DANDI
 python -m hwseg.levelsets pipeline-report --phantom $OUT/phantom/pipeline_phantom.json \

@@ -284,10 +284,12 @@ bias field, edge-falloff compensation, no-data masking), per-level features in m
 nuclear density, local variance, structure-tensor coherence and orientation), and region-based evolution
 (vector-valued Chan-Vese with an edge band kept out of class decisions, nested inside the tissue, white matter named
 only by a declared stain rule). On artifact phantoms it removes the edge artifact (gray-matter rim called white
-matter: 70% old, 0% new). It passes the annotator's A/B check in YO views a and b but not in view c. Against
-same-session myelin (MBP) on another slab, the old white-matter call anti-correlates (MCC -0.32); the new
-in-tissue split agrees (MCC 0.50) but is not dimmer in YO, so no white matter is named. Verified only on synthetic
-phantoms; the real-view results are consistency, one annotator's call and a cross-check.
+matter: 70-93% old, 0-3% new), but on held-out phantom geometry its overall accuracy gain over the old pipeline is
+small and inconsistent, and white matter shallower than its edge band is never found. The annotator's A/B check
+passes in YO views a and b (largely by construction) and fails in view c, where its white-matter naming rule gives
+a false positive; that rule is unvalidated. Verified only on synthetic phantoms; the real-view results are
+consistency, one annotator's call and a one-sample myelin cross-check. A general-purpose multiscale model is
+planned separately (#206).
 
 ## Browser or ORCD
 
