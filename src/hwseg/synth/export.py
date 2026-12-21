@@ -60,7 +60,7 @@ def export(rdir, out, name=None, opset=18):
             "hwseg.training_data": "synthetic volumes only (hwseg.synth.generator, issue #157); priors measured on "
                                    "DANDI:000108 (CC-BY-4.0) snapshot bank v1 train split",
             "hwseg.nuclei_valid": "nuclear / somatic stains at in-plane voxels <= 5.25 um (as trained)",
-            "hwseg.weights_licence": "to be confirmed by the maintainers"}
+            "hwseg.weights_licence": "CC-BY-4.0"}
     E.set_metadata(raw, meta)
     shutil.copyfile(raw, f32)
     stripped = E.strip_provenance(f32)

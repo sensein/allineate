@@ -64,8 +64,10 @@ def _job(args):
         row, layout = G.random_case(rng, SHAPE[0], (kind,), stride=stride)
         case = (row, layout)
     s = G.generate(seed, SHAPE, PR.load(), stain, case=case)
-    return dict(seed=seed, case=case_name, stain=stain, x=G.normalize(s), inst=s["inst"], obs=s["observed"],
-                sp=s["spacing_um"], meta=s["meta"])
+    # the browser's input: percentiles over the voxels with data (the volume is one training-sized view, 16 x 128 x 128,
+    # as a browser tile's read box is 128 x 128 in-plane)
+    return dict(seed=seed, case=case_name, stain=stain, x=G.view_input(s["image"]), inst=s["inst"], obs=s["observed"],
+                faint=s["faint"], sp=s["spacing_um"], meta=s["meta"])
 
 
 def volume_seeds(base, per_cell, cases=tuple(CASES), stains=G.STAINS):
@@ -97,13 +99,14 @@ def instances(method, fg, dist, sp, obs, fg_thr=0.5, seed_thr=0.6):
     return L.link(planes, observed=obs)
 
 
-def per_plane(gt, pred, obs):
+def per_plane(gt, pred, obs, ignore=None):
     """Sum of 2-D matches over planes (as one match dict)."""
     tot = None
     for z in range(gt.shape[0]):
         if obs[z].mean() < 0.5:
             continue
-        m = MT.match(gt[z:z + 1], pred[z:z + 1], mask=obs[z:z + 1])
+        m = MT.match(gt[z:z + 1], pred[z:z + 1], mask=obs[z:z + 1],
+                     ignore=None if ignore is None else ignore[z:z + 1])
         if tot is None:
             tot = m
             continue
@@ -119,18 +122,19 @@ def score_methods(nets, vol, device, params):
     """{method_scoring: match} for one volume, plus voxel counts / histograms per network."""
     from ..train import dense_eval as DE
     out, vox = {}, {}
-    gt, obs, sp = vol["inst"], vol["obs"], vol["sp"]
+    gt, obs, sp, ign = vol["inst"], vol["obs"], vol["sp"], vol["faint"]
+    care = obs & ~ign                                       # voxel scores skip the faint (don't-care) voxels
     for name, net in nets.items():
         fg, dist = predict(net, vol["x"], sp, device)
         t = gt > 0
-        vox[name] = (DE._counts(fg[obs] > 0.5, t[obs]), DE._hist(fg[obs], t[obs]))
+        vox[name] = (DE._counts(fg[care] > 0.5, t[care]), DE._hist(fg[care], t[care]))
         methods = ("det3d",) if name == "det3d" else ("det2d", "det2d_link")
         for m in methods:
             pr = instances(m, fg, dist, sp, obs, **params[m])
             if m in ("det3d", "det2d_link"):
-                out[f"{m} (3-D)"] = MT.match(gt, pr, mask=obs)
+                out[f"{m} (3-D)"] = MT.match(gt, pr, mask=obs, ignore=ign)
             if m in ("det3d", "det2d"):
-                out[f"{m} (per plane)"] = per_plane(gt, pr, obs)
+                out[f"{m} (per plane)"] = per_plane(gt, pr, obs, ign)
     return out, vox
 
 
@@ -158,7 +162,8 @@ def choose_params(nets, device, per_cell=2, workers=8, log=print):
                 for i, v in enumerate(vols):
                     fg, dist = preds[(i, name)]
                     pr = instances(m, fg, dist, v["sp"], v["obs"], ft, stt)
-                    ms.append(per_plane(v["inst"], pr, v["obs"]) if m == "det2d" else MT.match(v["inst"], pr, mask=v["obs"]))
+                    ms.append(per_plane(v["inst"], pr, v["obs"], v["faint"]) if m == "det2d"
+                              else MT.match(v["inst"], pr, mask=v["obs"], ignore=v["faint"]))
                 f = _micro_f1(ms)
                 scores[f"fg{ft}_seed{stt}"] = round(f, 4)
                 if best is None or f > best[0]:
@@ -184,6 +189,7 @@ def synthetic(nets, device, params, per_cell=14, workers=8, log=print):
             a[1].append(h)
             a[2].append(str(v["seed"]))
         meta.append(dict(seed=v["seed"], case=v["case"], stain=v["stain"], n_instances=v["meta"]["n_instances"],
+                         n_faint=v["meta"].get("nuclei_faint"),
                          spacing_um=v["meta"]["spacing_um"], diameter_um=v["meta"]["diameter_um"]))
         if (k + 1) % 50 == 0:
             log(f"{k + 1} volumes, {time.time() - t0:.0f} s")
@@ -291,6 +297,36 @@ def _bench_sections(acc):
     return sec
 
 
+INPUT_VERSION = "view_input/1"     # the input normalization evaluation uses (generator.view_input)
+
+
+def net_hashes(runs):
+    """{name: sha256 of the run's newest checkpoint file} (what a saved selection or report was computed with)."""
+    import hashlib
+    from ..train.loop import latest_checkpoint
+    out = {}
+    for name, rd in runs.items():
+        ck = latest_checkpoint(rd)
+        if ck is None:
+            raise FileNotFoundError(f"{rd}: no checkpoint")
+        h = hashlib.sha256()
+        with open(ck, "rb") as f:
+            for b in iter(lambda: f.read(1 << 20), b""):
+                h.update(b)
+        out[name] = h.hexdigest()
+    return out
+
+
+def _reuse(path, key):
+    """The saved JSON at ``path`` when it was made with ``key`` (the networks' hashes, the input version, ...), else None
+    (restart-safe without reusing results of other networks)."""
+    if not os.path.exists(path):
+        return None
+    with open(path) as f:
+        d = json.load(f)
+    return d if d.get("key") == key else None
+
+
 def load_nets(runs, device):
     from ..evaluate import cases_bench as CB
     nets = {}
@@ -317,20 +353,20 @@ def main(argv=None):
     os.makedirs(a.out, exist_ok=True)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     nets = load_nets({"det3d": a.det3d, "det2d": a.det2d}, device)
+    key = dict(nets=net_hashes({"det3d": a.det3d, "det2d": a.det2d}), input=INPUT_VERSION)
     pfile = os.path.join(a.out, "params.json")
-    if os.path.exists(pfile):
-        with open(pfile) as f:
-            sel = json.load(f)
+    sel = _reuse(pfile, key)
+    if sel is not None:
         params = sel["chosen"]
     else:
         params, sel = choose_params(nets, device, a.val_per_cell, a.workers)
         with open(pfile, "w") as f:
-            json.dump(sel, f, indent=1)
+            json.dump(dict(sel, key=key), f, indent=1)
     sfile = os.path.join(a.out, "synthetic.json")
-    if not os.path.exists(sfile):
+    if _reuse(sfile, dict(key, params=params)) is None:
         rep = synthetic(nets, device, params, a.per_cell, a.workers)
         with open(sfile, "w") as f:
-            json.dump(rep, f, indent=1, default=str)
+            json.dump(dict(rep, key=dict(key, params=params)), f, indent=1, default=str)
     if a.bench:
         rep = benchmark(nets, a.ref, device, params, max_views=a.max_views, overrides=a.overrides)
         with open(os.path.join(a.out, "benchmark.json"), "w") as f:

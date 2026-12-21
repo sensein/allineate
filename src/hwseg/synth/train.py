@@ -137,13 +137,15 @@ class SynthNuclei:
             z = self.context // 2
             sl = slice(z, z + 1)
             x, inst, obs = G.normalize(smp)[sl], G.relabel(smp["inst"][sl]), smp["observed"][sl]
+            faint = smp["faint"][sl]
             sp = smp["spacing_um"]
         else:
             kind = self.kinds[int(rng.choice(len(self.kinds), p=self.probs))]
             smp = G.generate(seed, self.shape, self.priors, stain, case=None if kind == "full" else kind)
             x, inst, obs, sp = G.normalize(smp), smp["inst"], smp["observed"], smp["spacing_um"]
+            faint = smp["faint"]
         tg = {"nuc_fg": (inst > 0).astype(np.float32), "nuc_dist": distance_target(inst, sp),
-              "nuc_w": obs.astype(np.float32)}
+              "nuc_w": (obs & ~faint).astype(np.float32)}     # faint nuclei (under the contrast floor): no loss
         x, _ = apply(x, rng, sp, self.augment, targets=tg)
         return dict(x=np.ascontiguousarray(x[None], np.float32), spacing=np.log2(sp).astype(np.float32),
                     **{k: np.ascontiguousarray(v, np.float32) for k, v in tg.items()})

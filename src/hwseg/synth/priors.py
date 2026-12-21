@@ -10,6 +10,10 @@ donor and slab are never read):
   tissue's log intensity outside instances (texture plus noise);
 - the log level of present non-tissue voxels relative to the tissue median.
 
+The rule statistics are kept per level cell (all donors and grids of that stain and level) and, under ``grids``, per
+voxel grid: a level cell can mix grids of very different resolution (YO level 1 holds 4x level 1 at about 4.9 um and
+15x level 1 at 0.67 um in-plane), so the generator pools sizes and densities by grid (``generator._prior``).
+
 The rule is a weak label (source ``program``), and these numbers inherit its biases: its DoG scale (3.5 um) pulls
 diameters towards about 5-10 um, it misses dim and touching nuclei (densities are lower bounds), and it is valid only
 for YO and NN at in-plane voxels of at most 5.25 um. LEC is measured with the same rule for completeness; lectin
@@ -92,6 +96,7 @@ def measure(cfg_overrides=(), max_views_per_cell=0, log=print):
                      sums=D.read_sha256sums(d["sha256sums"]), verify=d["verify_shards"], target_cache=0,
                      target_opts=dict(nuclei_stains=STAINS, nuclei_max_voxel_um=MAX_VOXEL_UM))
     cells = defaultdict(lambda: defaultdict(list))
+    per_grid = defaultdict(lambda: defaultdict(list))     # (stain, level, voxel) -> rule statistics of that grid
     seen = defaultdict(int)
     for j, r in enumerate(ds.rows):
         key = (r["stain"], int(r["level"]))
@@ -113,6 +118,12 @@ def measure(cfg_overrides=(), max_views_per_cell=0, log=print):
         c["diameters"] += st["diameters"]
         c["z_over_x"] += st["z_over_x"]
         c["count"].append(st["count"])
+        g = per_grid[(*key, c["voxel_um"][-1])]
+        for k in ("density_per_mm3", "contrast"):
+            if st.get(k) is not None:
+                g[k].append(st[k])
+        g["diameters"] += st["diameters"]
+        g["count"].append(st["count"])
         if (j + 1) % 100 == 0:
             log(f"{j + 1}/{len(ds.rows)} views")
     out = dict(source="snapshot bank v1, train split only", rule="hwseg.train.targets.nuclei_target (weak label)",
@@ -126,8 +137,22 @@ def measure(cfg_overrides=(), max_views_per_cell=0, log=print):
                         diameter_um=_q(c["diameters"]), z_over_x=_q(c["z_over_x"]), contrast_log=_q(c["contrast"]),
                         tissue_spread_log=_q(c["tissue_spread"]), nontissue_offset_log=_q(c["nontissue_offset"]),
                         tissue_fraction=_q(c["tissue_fraction"]))
+        grid_stats = {}
+        for (s_, l_, vox_g), g in sorted(per_grid.items()):
+            if (s_, l_) == (stain, level) and g["count"]:
+                grid_stats[grid_key(vox_g)] = dict(voxel_um=list(vox_g), rule_views=len(g["count"]),
+                                                   instances=int(sum(g["count"])),
+                                                   density_per_mm3=_q(g["density_per_mm3"]),
+                                                   diameter_um=_q(g["diameters"]), contrast_log=_q(g["contrast"]))
+        if grid_stats:
+            cell["grids"] = grid_stats
         out["stains"].setdefault(stain, {})[str(level)] = cell
     return out
+
+
+def grid_key(vox) -> str:
+    """Key of a voxel grid (z, y, x um) in a cell's ``grids``."""
+    return "x".join(f"{float(v):.5g}" for v in vox)
 
 
 def load(path=PRIORS_PATH) -> dict:

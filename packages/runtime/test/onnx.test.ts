@@ -43,7 +43,11 @@ import {
   resolveJob,
   runJob,
   sha256Hex,
+  viewStats,
+  viewStatsOrNull,
   watershedIft,
+  ByteLru,
+  type TileOutput,
   type Box,
   type Level,
   type RegistryEntryLike,
@@ -88,6 +92,17 @@ describe('onnx helpers', () => {
     expect(s.scale).toBeGreaterThanOrEqual(0.1);
     expect(s.threshold).toBeGreaterThan(2);
     expect(() => acquisitionStats(new Float32Array(64), [4, 4, 4], [1, 1, 1])).toThrow(/no data/);
+  });
+  it("view normalization ('view', #157): p01 and p99 of the voxels with data, scale floored at 0.5", () => {
+    const v = new Float32Array(1000);
+    for (let i = 0; i < 1000; i++) v[i] = i < 100 ? 0 : 1 + (i - 100) / 900; // 100 no-data voxels, then 1..2
+    const s = viewStats(v, 3);
+    expect(s.level).toBe(3);
+    expect(s.center).toBeCloseTo(1.01, 2);
+    expect(s.scale).toBeCloseTo(0.98, 2);
+    expect(viewStats(new Float32Array(64).fill(4)).scale).toBe(0.5); // a flat view is not stretched
+    expect(() => viewStats(new Float32Array(64))).toThrow(/no data/);
+    expect(viewStatsOrNull(new Float32Array(64))).toBeNull(); // a tile without data: the backend feeds zeros
   });
   it('decodes thresholds, components and instances (cores split touching objects)', () => {
     expect([...decodeThreshold(Float32Array.from([0.2, 0.5, 0.51, 0.9]))]).toEqual([0, 0, 1, 1]);
@@ -448,6 +463,55 @@ describe('OnnxBackend (tiny network, onnxruntime-web WASM in node)', () => {
     // deterministic: the same job again (no cache) gives the same bits
     const again = await runJob(resolveJob(params(), reg()), b, { keepFloat: true });
     for (let i = 0; i < 9; i++) expect(again.float![i]!.data[0]).toEqual(tiled.float![i]!.data[0]);
+  });
+
+  it("'view' normalization is each tile's own (#157, review of #207): a lattice tile reused across views is the tile a fresh run makes", async () => {
+    const e = entry({ norm: 'view' });
+    const b = new OnnxBackend(host());
+    const job = resolveJob(params(), reg(e));
+    const prep = await b.prepare(job);
+    expect(prep.params).toMatchObject({ norm: null, viewPerTile: true });
+    expect(prep.info!.norm).toMatch(/each tile/);
+    // one tile: normalized by the percentiles of its own read box over the slab, not the job's
+    const t = planTiles(job.box, { core: prep.core!, halo: prep.halo, bounds: prep.bounds })[0]!;
+    const vol = new SyntheticVolume(SYN);
+    const [Y0, Y1, X0, X1] = t.read;
+    const raw = await vol.crop(0, 2, 9, Y0, Y1, X0, X1);
+    const own = viewStats(raw, 0);
+    const [y0, y1, x0, x1] = job.box;
+    expect(own).not.toEqual(viewStats(await vol.crop(0, 4, 7, y0, y1, x0, x1), 0));
+    const dims = [7, Y1 - Y0, X1 - X0];
+    const pd = paddedShape(dims, [4, 16, 16]);
+    const want = cropLow(
+      tinyRef(
+        padEdge(
+          raw.map((v) => (v - own.center) / own.scale),
+          dims,
+          pd,
+        ),
+        pd,
+        0,
+      ),
+      pd,
+      dims,
+    );
+    const out = await b.runTile(prep, job, t);
+    let md = 0;
+    for (let i = 0; i < want.length; i++) md = Math.max(md, Math.abs(out.float![0]![i]! - want[i]!));
+    expect(md).toBeLessThan(1e-5);
+    // two views (boxes) sharing lattice tiles: the second reuses tiles cached by the first, and they are bit for bit what a
+    // run of the second view alone computes (no view's statistics leak into a cached tile)
+    const A = resolveJob(params({ box: [0, 100, 0, 120] }), reg(e), { fresh: true });
+    const B = resolveJob(params({ box: [40, 160, 60, 200] }), reg(e), { fresh: true });
+    const cache = new ByteLru<TileOutput>(1e9);
+    await runJob(A, b, { cache, keepFloat: true });
+    const rb = await runJob(B, b, { cache, keepFloat: true });
+    expect(rb.prep.align).toBe('lattice');
+    expect(rb.cached).toBeGreaterThan(0);
+    const alone = await runJob(B, new OnnxBackend(host()), { keepFloat: true });
+    expect(alone.cached).toBe(0);
+    expect(rb.float!.length).toBe(alone.float!.length);
+    for (let i = 0; i < alone.float!.length; i++) expect(rb.float![i]!.data[0]).toEqual(alone.float![i]!.data[0]);
   });
 
   it('fp16 weights, instance decoding with ids unique across cores, and objects inside the slab', async () => {

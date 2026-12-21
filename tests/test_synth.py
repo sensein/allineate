@@ -267,3 +267,177 @@ def test_strip_provenance_cleans_subgraphs_and_keeps_attributes(tmp_path):
         assert g.doc_string == "" and g.node[0].doc_string == "" and g.node[0].op_type == "Identity"
     assert after.functions[0].doc_string == "" and after.functions[0].node[0].doc_string == ""
     assert [(q.key, q.value) for q in after.metadata_props] == [("hwseg.model", "tiny")]
+
+
+def test_prior_filter_tests_each_grid_not_the_level_cell():
+    """A level cell that mixes a fine grid with a coarse one contributes only its fine grid (the YO size-prior fix);
+    without per-grid statistics, a mixed cell is left out entirely."""
+    def q(m, n):
+        return dict(median=m, n=n)
+    pri = {"stains": {"YO": {
+        "0": dict(voxel_um=[[2.4, 3.5, 2.4]], diameter_um=q(7.0, 100),
+                  grids={"a": dict(voxel_um=[2.4, 3.5, 2.4], diameter_um=q(7.0, 100), instances=100),
+                         "t": dict(voxel_um=[0.34, 0.48, 0.34], diameter_um=q(2.0, 5), instances=2)}),
+        "1": dict(voxel_um=[[0.67, 0.95, 0.67], [4.9, 6.9, 4.9]], diameter_um=q(9.0, 1000),
+                  grids={"f": dict(voxel_um=[0.67, 0.95, 0.67], diameter_um=q(6.0, 100), instances=100),
+                         "c": dict(voxel_um=[4.9, 6.9, 4.9], diameter_um=q(9.5, 900), instances=900)})}}}
+    assert G._prior(pri, "YO", "diameter_um", 0) == pytest.approx(6.5)
+    for c in pri["stains"]["YO"].values():
+        c.pop("grids")
+    assert G._prior(pri, "YO", "diameter_um", 0) == pytest.approx(7.0)
+
+
+def test_committed_priors_have_grid_statistics(priors):
+    yo = priors["stains"]["YO"]
+    assert any("grids" in c for c in yo.values())
+    for c in yo.values():
+        for g in c.get("grids", {}).values():
+            assert any(np.allclose(g["voxel_um"], v) for v in c["voxel_um"])
+    assert G._prior(priors, "YO", "diameter_um", 0) < 8.0       # no longer pulled up by 4x level 1
+
+
+def test_contrast_floor_separates_faint_nuclei(priors):
+    seen = 0
+    for seed in range(4):
+        s = G.generate(seed, SHAPE, priors, "NN", spacing_um=(2.4, 2.4, 2.4))
+        m = s["meta"]
+        assert not ((s["inst"] > 0) & s["faint"]).any()           # faint voxels are never truth
+        assert m["nuclei_visible"] == m["n_instances"] == int(s["inst"].max())
+        assert m["nuclei_visible"] + m["nuclei_faint"] == m["nuclei"]
+        seen += m["nuclei_faint"] > 0
+        off = G.generate(seed, SHAPE, priors, "NN", spacing_um=(2.4, 2.4, 2.4),
+                         domain=G.Domain(cnr_floor=0.0))
+        assert not off["faint"].any() and off["meta"]["n_instances"] == m["nuclei"]
+        assert np.array_equal(off["image"], s["image"])           # the floor changes the truth, not the image
+    assert seen
+
+
+def test_visibility_ranks_contrast():
+    rng = np.random.default_rng(0)
+    inst = np.zeros((8, 32, 32), np.uint16)
+    inst[3:6, 4:9, 4:9] = 1
+    inst[3:6, 20:25, 20:25] = 2
+    lin = np.full(inst.shape, 100.0, np.float32)
+    lin[inst == 1] = 300.0                                       # bright
+    lin[inst == 2] = 102.0                                       # barely above the background
+    cnr = G.visibility(lin, inst, np.ones(inst.shape, bool), (2.0, 2.0, 2.0), 1.0, 1.0, 1.0, 8.0)
+    assert cnr[0] > 3.0 > cnr[1]
+    del rng
+
+
+def test_match_ignores_predictions_on_faint_nuclei():
+    gt = np.zeros((1, 20, 20), np.uint16)
+    gt[0, 2:6, 2:6] = 1
+    faint = np.zeros(gt.shape, bool)
+    faint[0, 12:16, 12:16] = True
+    pred = np.zeros_like(gt)
+    pred[0, 2:6, 2:6] = 1
+    pred[0, 12:16, 12:16] = 2                                    # on a faint nucleus: neither hit nor false positive
+    assert MT.match(gt, pred)["thresholds"]["0.5"]["fp"] == 1
+    r = MT.match(gt, pred, ignore=faint)["thresholds"]["0.5"]
+    assert (r["tp"], r["fp"], r["fn"]) == (1, 0, 0)
+
+
+def test_public_metrics():
+    from hwseg.synth import public as PB
+    gt = np.zeros((4, 20, 20), np.uint16)
+    gt[1:3, 2:6, 2:6] = 1
+    gt[1:3, 12:16, 12:16] = 2
+    pred = np.zeros_like(gt)
+    pred[1:3, 2:6, 2:6] = 1
+    pred[1:3, 8:10, 8:10] = 2                                    # a false positive
+    score = np.zeros(gt.shape, np.float32)
+    score[pred == 1], score[pred == 2] = 0.9, 0.6
+    s, tp = PB.ap_records(gt, pred, score)
+    assert list(tp[np.argsort(-s)]) == [True, False]
+    assert PB.average_precision(s, tp, 2) == pytest.approx(0.5)
+    d = PB.match_distance(gt, pred, (1.0, 1.0, 1.0), 2.0)
+    assert (d["tp"], d["fp"], d["fn"]) == (1, 1, 1)
+    x = np.arange(10, dtype=np.float32)[:, None, None] * np.ones((1, 2, 2), np.float32)
+    b = PB.block_mean0(x, 4)
+    assert b.shape == (3, 2, 2) and b[0, 0, 0] == pytest.approx(1.5) and b[2, 0, 0] == pytest.approx(8.5)
+    assert PB.repeat0(np.arange(3)[:, None, None], 4, 10).shape == (10, 1, 1)
+
+
+def test_public_evaluate_plumbing(monkeypatch):
+    """Zero-shot and leave-one-volume-out rows from stub networks that predict a block-averaged copy of the truth:
+    near-perfect scores on the native grid, thresholds chosen on the other volumes only."""
+    from hwseg.synth import evaluate as EV
+    from hwseg.synth import public as PB
+    data = []
+    for k in range(3):
+        lab = np.zeros((24, 24, 24), np.uint16)
+        for j, (z, y, x) in enumerate([(5, 5, 5), (12, 18, 6), (18, 8, 17 - k)], start=1):   # apart, never touching
+            lab[z - 2:z + 2, y - 2:y + 2, x - 2:x + 2] = j
+        lab = G.relabel(lab)
+        img = (200 + 800 * (lab > 0)).astype(np.uint16)
+        data.append((f"v{k}", img, lab))
+
+    def fake_predict(net, x, sp, device):
+        fg = (x > 0.5).astype(np.float32)
+        from scipy.ndimage import distance_transform_edt
+        d = distance_transform_edt(fg)
+        return fg, (d / max(d.max(), 1)).astype(np.float32)
+    monkeypatch.setattr(EV, "load_nets", lambda runs, device: {"det3d": None, "det2d": None})
+    monkeypatch.setattr(EV, "predict", fake_predict)
+    params = {"r": {"det3d": {"fg_thr": 0.5, "seed_thr": 0.4}, "det2d_link": {"fg_thr": 0.5, "seed_thr": 0.4}}}
+    rep = PB.evaluate({"r": ("a", "b")}, data, (2.0, 2.0, 2.0), None, params, factors=(1, 2), log=lambda *_: None)
+    assert rep["n_volumes"] == 3 and rep["kind"] == "accuracy"
+    for m in ("det3d", "det2d_link"):
+        z = rep["runs"]["r"][m]["zero-shot"]
+        lo = rep["runs"]["r"][m]["leave-one-volume-out"]
+        assert z["params"]["factor"] == PB.ZERO_SHOT_FACTOR
+        assert set(lo["params"]) == {"v0", "v1", "v2"}
+        assert lo["instances"]["thresholds"]["0.1"]["f1"] > 0.9
+        assert lo["centroid"]["f1"] > 0.9 and lo["ap_iou50"] is not None
+
+
+def test_view_stats_match_the_browser_golden():
+    """The Python view normalization gives the browser's recorded p01 / p99 (parity golden, also checked in TS)."""
+    import json
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(root, "packages/runtime/test/golden/parity.json")) as f:
+        cases = json.load(f)["viewStats"]
+    assert len(cases) >= 5
+    for name, c in cases.items():
+        st = G.view_stats(np.asarray(c["values"], np.float32))
+        if c["stats"] is None:
+            assert st is None, name
+            continue
+        assert abs(st[0] - c["stats"]["center"]) <= 1.5e-4, name
+        assert abs(max(st[1] - st[0], G.VIEW_MIN_RANGE) - c["stats"]["scale"]) <= 1.5e-4, name
+
+
+def test_view_input_uses_only_voxels_with_data(priors):
+    """Evaluation input = the browser's: percentiles over the voxels with data, not the whole volume before removal."""
+    s = G.generate(7, SHAPE, priors, "YO", case=(dict(view_id="s", case="chunk", gap_kind="chunk",
+                                                      gap_box="0:8;0:24;0:24",
+                                                      kept_planes=";".join(map(str, range(16)))), "masked"))
+    img = s["image"]
+    assert (img[~s["observed"]] == 0).all()
+    p01, p99 = np.percentile(img[s["observed"]].astype(np.float64), [1, 99])
+    want = (img - p01) / max(p99 - p01, 0.5)
+    assert np.allclose(G.view_input(img), want, atol=1e-5)
+    assert not np.allclose(G.view_input(img), G.normalize(s), atol=1e-3)     # training's p01 / p99 saw removed voxels
+    assert np.array_equal(G.view_input(np.zeros((2, 4, 4), np.float32)), np.zeros((2, 4, 4), np.float32))
+
+
+def test_tiled_predict_normalizes_each_tile_by_itself(monkeypatch):
+    """Browser tiling: every voxel comes from exactly one tile core, and each tile sees its own read box normalized."""
+    from hwseg.synth import evaluate as EV
+    from hwseg.synth import public as PB
+    rng = np.random.default_rng(0)
+    v = rng.uniform(4, 8, (20, 130, 100)).astype(np.float32)
+    v[:, :40] += 3.0                                    # a bright band: tiles differ in their percentiles
+    seen = []
+
+    def ident(net, x, sp, device):
+        seen.append(x.shape)
+        return x.copy(), x.copy()
+    monkeypatch.setattr(EV, "predict", ident)
+    fg, _ = PB.tiled_predict(None, v, (2.0, 2.0, 2.0), None, PB.TILE_HALO["det3d"])
+    assert len(seen) == 3 * 2 * 2 and max(s[1] for s in seen) == 96 + 16
+    # the tile with core [9:18, 96:130, 0:96] reads [5:20, 80:130, 0:100]
+    want = G.view_input(v[5:20, 80:130, 0:100])[4:13, 16:50, 0:96]
+    assert np.allclose(fg[9:18, 96:130, 0:96], want, atol=1e-6)
+    assert not np.allclose(fg, G.view_input(v), atol=1e-2)
