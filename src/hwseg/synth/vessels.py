@@ -52,7 +52,8 @@ RULE_MIN_UM3 = 300.0
 SHAPE_XY = 128
 GEN_SIDE = 96                         # synthspline cube side (voxels); finer grids are interpolated (partial volume)
 SEEDS = {"train": 29_000_000, "val": 30_000_000, "test": 31_000_000, "heldout": 32_000_000}
-GEN_DEVICE = "cpu"                     # synthspline draws from torch's global RNG, whose streams differ by device
+GEN_DEVICE = "cuda"                    # synthspline draws from torch's global RNG, whose streams differ by device: every
+#                                       set is generated on a GPU (CPU only as a fallback, recorded in the volume's meta)
 
 
 # --------------------------------------------------------------------------------------------- skeleton statistics
@@ -171,9 +172,11 @@ class VesselDomain:
 
 VESSEL_DOMAINS = {
     "lec": VesselDomain(),
-    # beyond "lec" in size and shape: larger and more tortuous vessels, denser trees, thicker walls
-    "heldout": VesselDomain(tree_density=(500.0, 700.0), radius=(0.015, 0.03), tortuosity=(2.0, 3.0),
-                            nb_children=(4.0, 5.0), wall_um=(2.5, 4.0)),
+    # beyond "lec" in calibre and shape: larger, more tortuous and more branched vessels with thicker walls. Tree
+    # density stays inside the "lec" range: synthspline's cost grows with the number of curves, and denser trees of
+    # 4-5 children over 3 levels did not finish in an hour per volume
+    "heldout": VesselDomain(tree_density=(100.0, 250.0), nb_levels=(2, 2), radius=(0.015, 0.03),
+                            tortuosity=(2.0, 3.0), nb_children=(4.0, 5.0), wall_um=(2.5, 4.0)),
 }
 
 
@@ -182,6 +185,11 @@ def _jit_shim():
     import torch
     if not hasattr(torch.jit, "script"):
         torch.jit.script = lambda f=None, *a, **k: f
+
+
+def _gen_device():
+    import torch
+    return GEN_DEVICE if GEN_DEVICE == "cpu" or torch.cuda.is_available() else "cpu"
 
 
 def _lu(rng, r):
@@ -213,7 +221,7 @@ def synth_volume(seed, domain="lec", priors=None):
                              radius_ratio=Dirac(float(rng.uniform(*dom.radius_ratio))),
                              tortuosity=Dirac(float(rng.uniform(*dom.tortuosity))),
                              nb_children=Dirac(float(rng.uniform(*dom.nb_children))),
-                             device=GEN_DEVICE)
+                             device=_gen_device())
     import contextlib
     import io
     with contextlib.redirect_stdout(io.StringIO()):
@@ -252,7 +260,7 @@ def synth_volume(seed, domain="lec", priors=None):
     gain = ph / max(math.exp(p50) - 1, 1e-3)
     counts = rng.poisson(np.clip(lin * gain, 0, 1e7)).astype(np.float32) + rng.normal(0, rd, shape).astype(np.float32)
     img = np.log1p(np.clip(counts / gain, 0, None) + float(rng.uniform(1, 4))).astype(np.float32)
-    meta = dict(domain=domain, spacing_um=sp.round(4).tolist(), levels=lvl, wall_um=round(w, 3), lumen=round(lum, 3),
+    meta = dict(domain=domain, device=_gen_device(), spacing_um=sp.round(4).tolist(), levels=lvl, wall_um=round(w, 3), lumen=round(lum, 3),
                 wall_contrast_log=round(c, 3), cells=n_cells, vessel_fraction=round(float(truth.mean()), 5))
     return dict(image=img, truth=truth, sp=sp.astype(np.float32), meta=meta)
 
@@ -288,7 +296,8 @@ def make_bank(cache, which="train", start=0, n=100, workers=8, log=print):
     seeds = [SEEDS[which] + k for k in range(start, start + n)
              if not os.path.exists(os.path.join(cache, dom, f"{SEEDS[which] + k}.npz"))]
     t0 = time.time()
-    with ProcessPoolExecutor(workers) as ex:
+    import multiprocessing as mp
+    with ProcessPoolExecutor(workers, mp_context=mp.get_context("spawn")) as ex:
         for i, _ in enumerate(ex.map(_bank_job, [(s, dom, cache) for s in seeds])):
             if (i + 1) % 10 == 0:
                 log(f"bank {which}: {i + 1}/{len(seeds)} ({time.time() - t0:.0f} s)")
@@ -393,7 +402,7 @@ def _summ(stats):
     return out
 
 
-def measure(out_dir, max_views=0, model=None, synth_n=60, log=print):
+def measure(out_dir, max_views=0, model=None, synth_n=30, cache=None, log=print):
     """Vessel ranges: rule on real LEC train views (and VesSynth's masks when ``model``), and the rule on synthetic
     volumes of each vessel domain (rule against rule, as for nuclei)."""
     real, real_m, rows = [], [], []
@@ -413,7 +422,7 @@ def measure(out_dir, max_views=0, model=None, synth_n=60, log=print):
     for dom in VESSEL_DOMAINS:
         st, tr = [], []
         for k in range(synth_n):
-            s = synth_volume(SEEDS["val"] + 500_000 + 1000 * list(VESSEL_DOMAINS).index(dom) + k, dom)
+            s = cached_volume(SEEDS["heldout" if dom == "heldout" else "val"] + k, dom, cache)
             st.append(skeleton_stats(vessel_rule(s["image"], s["sp"]), s["sp"]))
             tr.append(skeleton_stats(s["truth"], s["sp"]))
         rep["synthetic"][dom] = dict(rule=_summ(st), truth=_summ(tr))
@@ -427,7 +436,7 @@ def measure(out_dir, max_views=0, model=None, synth_n=60, log=print):
 # --------------------------------------------------------------------------------------------- evaluation
 
 
-def synth_eval(models, which="test", n=60, thresholds=(0.3, 0.5), cache=None, log=print):
+def synth_eval(models, which="test", n=60, thresholds=(0.3, 0.5), cache=None, only_cached=False, log=print):
     """Accuracy on synthetic LEC volumes with known truth: ``val`` / ``test`` (the ``lec`` ranges) or ``heldout``.
     ``models``: {name: model} (one model: a bare model). Returns {name: {threshold: summary}}."""
     single = not isinstance(models, dict)
@@ -436,6 +445,8 @@ def synth_eval(models, which="test", n=60, thresholds=(0.3, 0.5), cache=None, lo
     ms = {(m, t): [] for m in models for t in thresholds}
     t0 = time.time()
     for k in range(n):
+        if only_cached and not os.path.exists(os.path.join(cache, dom, f"{SEEDS[which] + k}.npz")):
+            continue
         s = cached_volume(SEEDS[which] + k, dom, cache)
         for name, model in models.items():
             p = model.predict(s["image"], s["sp"])
@@ -504,9 +515,10 @@ def finetune(init_weights, backbone_json, cache, out_dir, steps=4000, n_train=12
             log(f"step {step}: loss {tot:.4f}")
         if step % val_every == 0 or step == steps:
             net.eval()
-            v = synth_eval(m, "val", n_val, thresholds=(0.5,), cache=cache, log=lambda *_: None)["0.5"]
+            v = synth_eval(m, "val", n_val, thresholds=(0.5,), cache=cache, only_cached=True, log=lambda *_: None)["0.5"]
             net.train()
-            history.append(dict(step=step, cldice=v["cldice"], dice=v["dice"], skeleton_recall=v["skeleton_recall"]))
+            history.append(dict(step=step, cldice=v["cldice"], dice=v["dice"], skeleton_recall=v["skeleton_recall"],
+                                val_volumes=v["volumes"]))
             log(f"val step {step}: clDice {v['cldice']:.3f} Dice {v['dice']:.3f} skel recall {v['skeleton_recall']:.3f}")
             if v["cldice"] > best:
                 best = v["cldice"]
@@ -556,9 +568,39 @@ def real_eval(model, thr=0.5, max_views=0, log=print):
                                if k != "voxel"})
 
 
+def export_onnx(model, path, shape=(32, 192, 128)):
+    """ONNX feasibility (not a release): the network alone (QuantileTransform and resampling stay outside), dynamic
+    spatial axes, opset 17. Returns size, parameter count and PyTorch / onnxruntime CPU times for one ``shape``
+    input."""
+    import torch
+    net = model.net.float().cpu().eval()
+    x = torch.rand(1, 1, *shape)
+    t0 = time.time()
+    with torch.no_grad():
+        net(x)
+    t_torch = time.time() - t0
+    torch.onnx.export(net, x, path, input_names=["x"], output_names=["p"], opset_version=17, dynamo=False,
+                      dynamic_axes={"x": {2: "d", 3: "h", 4: "w"}, "p": {2: "d", 3: "h", 4: "w"}})
+    rep = dict(path=os.path.basename(path), bytes=os.path.getsize(path), n_params=model.n_params, shape=list(shape),
+               torch_cpu_s=round(t_torch, 3))
+    try:
+        import onnxruntime as ort
+        sess = ort.InferenceSession(path, providers=["CPUExecutionProvider"])
+        sess.run(None, {"x": x.numpy()})
+        t0 = time.time()
+        out = sess.run(None, {"x": x.numpy()})[0]
+        rep["ort_cpu_s"] = round(time.time() - t0, 3)
+        with torch.no_grad():
+            rep["max_abs_diff"] = float(np.abs(out - net(x).numpy()).max())
+    except ImportError:
+        rep["ort_cpu_s"] = None
+    return rep
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m hwseg.synth.vessels", description=__doc__.split("\n\n")[0])
-    ap.add_argument("step", choices=["measure", "synth-eval", "real-eval", "bank", "finetune"])
+    ap.add_argument("step", choices=["measure", "synth-eval", "real-eval", "bank", "finetune",
+                                         "export"])
     ap.add_argument("--out", required=True)
     ap.add_argument("--weights")
     ap.add_argument("--json")
@@ -584,8 +626,13 @@ def main(argv=None):
     import torch
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     model = VesSynth(a.weights, a.json, dev) if a.weights else None
-    if a.step == "measure":
-        measure(a.out, a.max_views, model)
+    if a.step == "export":
+        rep = export_onnx(model, os.path.join(a.out, f"{a.name}.onnx"))
+        with open(os.path.join(a.out, f"onnx-{a.name}.json"), "w") as f:
+            json.dump(rep, f, indent=1)
+        print(json.dumps(rep))
+    elif a.step == "measure":
+        measure(a.out, a.max_views, model, cache=a.cache or None)
     elif a.step == "synth-eval":
         specs = [m.split("=", 1) for m in a.model] or [(a.name, f"{a.weights},{a.json}")]
         for name, paths in specs:

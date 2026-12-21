@@ -1,0 +1,84 @@
+{
+ "objective": {
+  "metric": "f1@0.5",
+  "direction": "max",
+  "unit": "synthetic volume",
+  "note": "instance F1 at IoU 0.5, micro-averaged over validation volumes; declared before scoring"
+ },
+ "n_volumes": 80,
+ "geometry": "train,wide",
+ "stains": [
+  "YO",
+  "NN"
+ ],
+ "scores": {
+  "det3d": {
+   "fg0.4_seed0.4": 0.4601,
+   "fg0.4_seed0.5": 0.4474,
+   "fg0.4_seed0.6": 0.4552,
+   "fg0.4_seed0.7": 0.451,
+   "fg0.5_seed0.4": 0.4622,
+   "fg0.5_seed0.5": 0.4474,
+   "fg0.5_seed0.6": 0.4558,
+   "fg0.5_seed0.7": 0.4522,
+   "fg0.6_seed0.4": 0.4641,
+   "fg0.6_seed0.5": 0.4472,
+   "fg0.6_seed0.6": 0.456,
+   "fg0.6_seed0.7": 0.4529
+  },
+  "det2d": {
+   "fg0.4_seed0.4": 0.5096,
+   "fg0.4_seed0.5": 0.5133,
+   "fg0.4_seed0.6": 0.5015,
+   "fg0.4_seed0.7": 0.503,
+   "fg0.5_seed0.4": 0.5084,
+   "fg0.5_seed0.5": 0.5122,
+   "fg0.5_seed0.6": 0.5008,
+   "fg0.5_seed0.7": 0.5024,
+   "fg0.6_seed0.4": 0.5073,
+   "fg0.6_seed0.5": 0.5109,
+   "fg0.6_seed0.6": 0.5005,
+   "fg0.6_seed0.7": 0.5022
+  },
+  "det2d_link": {
+   "fg0.4_seed0.4": 0.4152,
+   "fg0.4_seed0.5": 0.4109,
+   "fg0.4_seed0.6": 0.4107,
+   "fg0.4_seed0.7": 0.4138,
+   "fg0.5_seed0.4": 0.4155,
+   "fg0.5_seed0.5": 0.4114,
+   "fg0.5_seed0.6": 0.4114,
+   "fg0.5_seed0.7": 0.4146,
+   "fg0.6_seed0.4": 0.4165,
+   "fg0.6_seed0.5": 0.4121,
+   "fg0.6_seed0.6": 0.4123,
+   "fg0.6_seed0.7": 0.4154
+  }
+ },
+ "chosen": {
+  "det3d": {
+   "fg_thr": 0.6,
+   "seed_thr": 0.4
+  },
+  "det2d": {
+   "fg_thr": 0.4,
+   "seed_thr": 0.5
+  },
+  "det2d_link": {
+   "fg_thr": 0.6,
+   "seed_thr": 0.4
+  }
+ },
+ "key": {
+  "nets": {
+   "det3d": "de60be33a59adde23d162e6e37bf1be0707ade410e6333ad998564be4c60296b",
+   "det2d": "f4c89c17078feb5f0e783b7d50c2789dd47ed44e92a45609cae61919cb187601"
+  },
+  "input": "view_input/1",
+  "val_geometry": "train,wide",
+  "stains": [
+   "YO",
+   "NN"
+  ]
+ }
+}

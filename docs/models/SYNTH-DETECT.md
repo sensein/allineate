@@ -507,6 +507,64 @@ train,wide`: v2-range and widened-range validation volumes), and the arm and the
 highest validation F1 at IoU 0.5 on that set (mean of `det3d` and `det2d`; mean over seeds for the arm). The
 publication rule is unchanged, and both arms are reported.
 
+### Results (round 4)
+
+Twelve runs: 2 arms x 2 detectors x 3 seeds (157-159), 6000 steps each, display set on; records in
+[runs/synth-detect-v3/round4](runs/synth-detect-v3/round4/LEDGER.md). v2 is the registered model, re-scored on YO
+and NN only (its own round-2 thresholds). Synthetic sets: 42 volumes per case (21 per stain), F1 at IoU 0.5 from
+pooled counts; "mean +- sd" is over the three seeds (sample sd).
+
+**Selection** (pooled validation, `train,wide`; mean of `det3d` and `det2d` F1 at IoU 0.5): wide-only arm 0.481 /
+0.497 / 0.484 (mean 0.487), mix arm 0.489 / 0.503 / 0.499 (mean 0.497). Chosen: the **mix arm, seed 158**. Every run
+picked the grid's highest foreground threshold (0.6) for `det3d`; the grid was not widened after scoring.
+
+**Synthetic truth** (`det3d` on `vol3d` / `det2d` on `plane2d`):
+
+| set | v2 | wide-only, mean +- sd | mix, mean +- sd | mix s158 (chosen) |
+|---|---|---|---|---|
+| seed-held-out (v2's ranges) | **0.69** / **0.62** | 0.55 +- 0.03 / 0.58 +- 0.01 | 0.57 +- 0.02 / 0.58 +- 0.00 | 0.58 / 0.58 |
+| widened ranges (`wide`) | 0.54 / 0.55 | 0.50 +- 0.01 / 0.56 +- 0.00 | 0.52 +- 0.00 / 0.55 +- 0.01 | 0.51 / 0.54 |
+| old held-out geometry (in range for v3) | 0.54 / 0.48 | 0.54 +- 0.02 / 0.55 +- 0.00 | 0.55 +- 0.01 / 0.52 +- 0.00 | 0.55 / 0.52 |
+| **new held-out geometry** (`heldout2`) | 0.10 / 0.19 | 0.08 +- 0.00 / 0.19 +- 0.02 | 0.10 +- 0.01 / 0.21 +- 0.02 | 0.11 / 0.19 |
+
+Seed-held-out by stain (`det3d` `vol3d`, indicative): YO 0.76 (v2) vs 0.69-0.71; NN 0.33 vs 0.09-0.15. On NN the
+v3 detectors predict about 1.8x as many objects as there are visible nuclei (2441 vs 1334 for mix s158; v2 1385), and
+false positives more than double (2162 vs 934); on YO they under-detect (recall 0.60 vs 0.71). Voxel foreground tells another story: on the
+widened, old and new held-out sets, `det3d` voxel Dice rises from 0.62 / 0.73 / 0.58 (v2) to 0.72-0.75 / 0.81-0.83 /
+0.73-0.79 (MCC alike; prevalence 0.04 / 0.08 / 0.10), while on v2's ranges it falls (0.73 to 0.61-0.67). The v3
+detectors cover large, packed nuclei as foreground but do not split them: on `heldout2` instance recall stays at
+0.05-0.07 for every model, v2 included. Widening the ranges did not teach instance separation of large touching nuclei.
+
+**CellSeg3D** (zero-shot centroid F1, `det3d` / `det2d_link`): v2 0.81 / 0.72; wide-only 0.73, 0.82, 0.78 / 0.76,
+0.69, 0.71; mix 0.76, 0.69, 0.68 / 0.77, 0.70, 0.75 (chosen 0.69 / 0.70). F1 at IoU 0.5 stays under 0.02 for
+`det3d`; `det2d_link` reaches 0.09-0.34 (v2 0.08).
+
+**Robustness** (report seeds; F1 at IoU 0.5, identity / mean over 22 display settings): `vol3d` `det3d` v2 0.83 / 0.56,
+v3 0.78-0.80 / 0.58-0.61; `plane2d` `det2d` (indicative, 29 volumes with truth) v2 0.68 / 0.46, v3 0.64-0.66 /
+0.51-0.53. **Consistency on 000108 held-out YO / NN views** (Dice with the same model on the unchanged view, mean over
+settings): `det3d` v2 0.52, v3 0.64-0.68; `det2d` v2 0.48, v3 0.64-0.66. Every v3 run is more robust; the worst
+settings (narrow lower window, top 40 % saturation) still break every model (0.08-0.16).
+
+**Negative check (LEC, vessels, no nuclei).** Synthetic LEC volumes: `det3d` detections per mm^3 v2 139, v3 650-804;
+foreground voxel rate 0.0003 vs 0.005-0.006; `det2d_link` 555 vs 835-1523. The widened ranges (smaller and elongated
+nuclei, clusters) make the detectors fire on vessel walls about 5x as often. On held-out 000108 LEC views the rates are
+similar for all models (10 000-14 000 per mm^3, beside 30 000-47 000 on YO): real LEC views carry lectin-positive cells,
+so this row is indicative only.
+
+### Decision: v3 not published; v2 stays
+
+The rule fails on truth for both arms: on v2's own ranges `det3d` loses 0.11-0.12 F1 (mean over seeds and the chosen
+seed) and `det2d` on single planes 0.04; the chosen seed also loses 0.12 CellSeg3D centroid F1 for `det3d`. On the new
+held-out geometry no model is better than v2 at instances (all at 0.08-0.11 for `det3d`). The robustness half of the
+rule passes (synthetic display curves and 000108 consistency, both detectors). v2 stays the registered version
+(`synth-detect-v2/`); its registry and card numbers are now the YO / NN re-score.
+
+What this round shows, for the next one: (1) widening sizes and densities in training moves the detectors towards
+foreground coverage, not instance separation, so dense clusters of large nuclei need a different output (a
+distance or boundary target, or star-convex rays as in AnyStar) rather than wider ranges; (2) NN, the low-contrast
+stain, is where the widened ranges cost most (small, faint synthetic nuclei teach the detector to fire on texture);
+(3) decoding thresholds at the grid edge (0.6) suggest the grid itself should reach higher.
+
 ## Limits
 
 - **Synthetic accuracy is not 000108 accuracy.** The generator is a guess at the data, calibrated by a weak rule;
@@ -533,6 +591,9 @@ publication rule is unchanged, and both arms are reported.
   than the training ranges; top
   saturation and narrow lower windows break every model. The display ranges for levels 0-2 are extrapolated from
   level 3.
+- **Wider synthetic ranges did not fix held-out geometry** (round 4): instance F1 on nuclei 2.6-3.3x the prior
+  diameter, packed and clustered, is 0.08-0.11 for every `det3d`, v2 included; the widened arms lose 0.11 F1 on v2's
+  ranges (NN most) and fire more on vessel walls. The registered detectors are YO / NN only.
 - **Thresholds** were chosen on synthetic validation volumes; on real data they may need nested selection against
   human labels once those exist.
 
@@ -556,4 +617,16 @@ python -m hwseg.synth.train train/synth/configs/det3d_pair.yaml run.name=det3d_v
 python -m hwseg.synth.evaluate --det3d $R/det3d_v3a --det2d $R/det2d_v3a --out $R/eval-v3a [--geometry heldout]
 python -m hwseg.synth.robust --run v2=...,PARAMS --run v3a=$R/det3d_v3a,$R/det2d_v3a,$R/eval-v3a/params.json \
     --out $R/robust --seeds val|test [--bank]                        # 1 GPU + 16 CPUs; --bank reads the snapshot bank
+# round 4 (#225): measured ranges, widened and mixed geometry, nuclear stains only, LEC negative check
+python -m hwseg.synth.ranges --out $R/ranges                         # CPU; real views of the bank's train split
+python -m hwseg.synth.train train/synth/configs/det3d_v3mix.yaml run.name=det3d_v3mix_s158 seed=158   # det2d_v3mix,
+#   det3d_v3 / det2d_v3 (wide-only arm) and seeds 157-159 likewise
+for g in train wide heldout heldout2; do
+  python -m hwseg.synth.evaluate --det3d $R/det3d_v3mix_s158 --det2d $R/det2d_v3mix_s158 --out $R/eval-v3mix-s158 \
+      --geometry $g --val-geometry train,wide
+done
+python -m hwseg.synth.evaluate ... --geometry heldout2 --val-geometry train,wide --negative   # LEC negative check
+python -m hwseg.synth.robust --run v3mix-s158=$R/det3d_v3mix_s158,$R/det2d_v3mix_s158,$R/eval-v3mix-s158/params.json \
+    --out $R/robust/v3mix-s158 --seeds test --per-cell 18 --bank
+# v2 re-scored on YO / NN: evaluate --det3d $R/det3d --det2d $R/det2d --val-geometry train (same loop)
 ```
