@@ -51,7 +51,7 @@ function fillModels() {
   buildModels(); const st = $('stain').value, ok = (m) => !m.stains || m.stains.includes(st); $('model').innerHTML = '';
   MODELS.forEach((m) => { const o = new Option(m.label + (ok(m) ? '' : ' (not for this stain)'), m.key); o.disabled = !ok(m); $('model').add(o); });
   $('model').value = prev && [...$('model').options].some((o) => o.value === prev && !o.disabled) ? prev : '';   // never chosen for you: None until picked
-  if (prev && !$('model').value) { $('auto').checked = false; const h = hook(); if (h && h.setAuto) h.setAuto(false, ''); }   // the model went away: stop the hook's auto-run too
+  if (prev && !$('model').value) { $('auto').checked = false; const h = hook(); if (h && h.setAuto) h.setAuto(false, ''); if (h && h.epForModel) h.epForModel(''); }   // the model went away: stop the hook's auto-run too
   $('diam').value = DIAM[st] || 10; showDiam();
 }
 const showDiam = () => { const m = MODELS.find((x) => x.key === $('model').value); $('diam').hidden = $('diamlab').hidden = !(m && m.diam); $('modelnote').textContent = !MODELS.some((x) => x.key) ? 'No model is stable yet. Tick "show experimental models" to try the experimental ones.' : m && m.key ? (m.status === 'experimental' ? 'Experimental (acceptance gates not passed): ' : m.status === 'retired' ? 'Retired: ' : '') + m.note : ''; };
