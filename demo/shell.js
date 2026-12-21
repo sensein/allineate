@@ -38,7 +38,7 @@ function fillSessions() {
 }
 function fillStrips() { $('strip').innerHTML = ''; sel().forEach((a) => $('strip').add(new Option('strip ' + a.chunk, a.zarr))); }
 
-// ---- models: generated from the registry (demo/models/registry.json). Stable models are listed; experimental ones only with the
+// ---- models: generated from the registry (demo/models/registry.json). Stable models are listed (none yet, so the menu is just None); experimental ones only with the
 // "show experimental models" toggle (and a warning); retired ones never (issue #6, docs/models/STATUS.md).
 let registry = null;
 try { registry = await loadRegistry(new URL('models/', location.href).href); } catch (e) { banner.log('model registry unavailable: ' + e.message, 'error'); }
@@ -49,11 +49,10 @@ const DIAM = { YO: 10, NN: 16 };                                                
 function fillModels() {
   buildModels(); const st = $('stain').value, ok = (m) => !m.stains || m.stains.includes(st); $('model').innerHTML = '';
   MODELS.forEach((m) => { const o = new Option(m.label + (ok(m) ? '' : ' (not for this stain)'), m.key); o.disabled = !ok(m); $('model').add(o); });
-  $('model').value = (MODELS.find((m) => m.stains && m.stains.includes(st)) || MODELS[0]).key;
-  if (!MODELS.find((m) => m.key === $('model').value && ok(m))) $('model').value = '';
+  $('model').value = '';                                                           // no model is chosen for you: None until the user picks one
   $('diam').value = DIAM[st] || 10; showDiam();
 }
-const showDiam = () => { const m = MODELS.find((x) => x.key === $('model').value); $('diam').hidden = $('diamlab').hidden = !(m && m.diam); $('modelnote').textContent = m && m.key ? (m.status === 'experimental' ? 'Experimental (acceptance gates not passed): ' : m.status === 'retired' ? 'Retired: ' : '') + m.note : ''; };
+const showDiam = () => { const m = MODELS.find((x) => x.key === $('model').value); $('diam').hidden = $('diamlab').hidden = !(m && m.diam); $('modelnote').textContent = !MODELS.some((x) => x.key) ? 'No model is stable yet. Tick "show experimental models" to try the experimental ones.' : m && m.key ? (m.status === 'experimental' ? 'Experimental (acceptance gates not passed): ' : m.status === 'retired' ? 'Retired: ' : '') + m.note : ''; };
 const hook = () => { const f = $('ng'); try { return f && f.contentWindow && f.contentWindow.__hwNg; } catch (e) { return null; } };
 let current = null, polled = 0, wasBusy = false, runTask = null, infoHook = null;
 

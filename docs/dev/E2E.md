@@ -107,7 +107,7 @@ pull request run (docs/dev/DEPLOY.md, "Skipping a tree that already passed"). Th
 `.github/workflows/live-check.yml` runs at 05:17 UTC and on demand: `scripts/e2e.sh --live https://sensein.github.io/allineate/`.
 Today that is the smoke test: the page loads, the service worker controls it, the Neuroglancer hook is ready, the sidebar
 has choices and an image layer, the Python self-test passes, the hello demo and the blob demo (`03_blobs.py`, through the
-Python panel as a visitor runs it) finish on the default view, the stable `hier_regions` model runs on a small view (a
+Python panel as a visitor runs it) finish on the default view, the `hier_regions` model (experimental, so the test turns on the toggle) runs on a small view (a
 640 x 480 window at the default center and zoom), and no page error or failed request appears. It only reads: it loads
 pages and runs models in the browser.
 

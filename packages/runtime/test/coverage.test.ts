@@ -85,10 +85,12 @@ function labelAll(levels: Level[], limits: DeviceLimits): Backend {
 }
 
 const models = reg.models.filter((m) => m.role === 'menu' && m.status !== 'retired' && m.gate_report);
-const stable = new Set(models.filter((m) => m.status === 'stable').map((m) => m.id));
+// Coverage is enforced for stable models and for the two hierarchical programs held at experimental by hand (they pass every gate).
+const held = new Set(['hier_regions', 'hier_vessels']);
+const stable = new Set(models.filter((m) => m.status === 'stable' || held.has(m.id)).map((m) => m.id));
 
 describe('full-view coverage', () => {
-  it('there are stable models to check', () => {
+  it('there are models whose coverage is enforced', () => {
     expect(stable.size).toBeGreaterThanOrEqual(2);
   });
   for (const m of models) {

@@ -14,7 +14,8 @@ const A = await ctx.newPage(); A.on('pageerror', (e) => console.log('[A pageerro
 await A.goto(`http://localhost:${PORT}/index.html`);
 const ready = (p) => p.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready; }, null, { timeout: 150000 });
 await ready(A); await A.waitForTimeout(12000);
-await A.selectOption('#model', 'hier_regions');   // the contour 'regions' entry is retired; hier_regions is stable (issue #6, docs/models/STATUS.md)
+await A.evaluate((() => { const e = document.getElementById('showexp'); e.checked = true; e.dispatchEvent(new Event('change', { bubbles: true })); }));   // no model is stable (#188, #157): the menu lists hier_regions only behind the toggle
+await A.selectOption('#model', 'hier_regions');   // the contour 'regions' entry is retired (issue #6, docs/models/STATUS.md)
  await A.click('#run');
 let t0 = Date.now(), st = ''; while (Date.now() - t0 < 400000) { await A.waitForTimeout(3000); st = await A.evaluate(() => window.__shell.hook().status); if (/segments|hierarchical regions|error|zoom in/.test(st)) break; }
 console.log('A run:', st, `(${((Date.now() - t0) / 1000).toFixed(0)} s)`); await A.waitForTimeout(4000);

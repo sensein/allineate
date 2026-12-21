@@ -18,13 +18,13 @@ async function load(ui) {
   await page.goto(link(ui)); await page.waitForFunction(() => !!window.__shell, null, { timeout: 60000 });
   await page.waitForFunction(() => !!document.body.dataset.hwMode, null, { timeout: 30000 }).catch(() => {});
   const s = await page.evaluate(() => ({ mode: document.body.dataset.hwMode, model: document.getElementById('model').value, exp: document.getElementById('showexp').checked, auto: document.getElementById('auto').checked,
-    notice: window.__shell.linkNotice, label: document.getElementById('model').selectedOptions[0]?.textContent || '' }));
+    notice: window.__shell.linkNotice, options: [...document.getElementById('model').options].map((o) => o.value).filter(Boolean), note: document.getElementById('modelnote').textContent, label: document.getElementById('model').selectedOptions[0]?.textContent || '' }));
   await page.close(); return { ...s, errs };
 }
 const reg = JSON.parse(fs.readFileSync(path.join(ROOT, 'models/registry.json'), 'utf8')).models;
 const expId = reg.find((m) => m.role === 'menu' && m.status === 'experimental' && m.input.stains.includes('YO')).id;
 const retId = reg.find((m) => m.role === 'menu' && m.status === 'retired' && m.menu && m.input.stains.includes('YO')).id;
-const stableId = reg.find((m) => m.role === 'menu' && m.status === 'stable' && m.input.stains.includes('YO')).id;
+const hierId = 'hier_regions';   // experimental since no model is stable (#188, #157): a link that names it must still work
 let r = await load({ model: expId, auto: true });
 check('an older link (no mode in it) opens in Explore, the page\'s default mode (#176)', r.mode === 'explore', String(r.mode));
 check(`experimental link (${expId}) keeps its model and turns on the toggle`, r.model === expId && r.exp && !r.notice && r.auto, JSON.stringify(r));
@@ -33,7 +33,10 @@ check(`retired link (${retId}) keeps its model, labelled, with a notice and no a
 r = await load({ model: 'no_such_model' });
 check('unknown model: visible notice', /unknown model/.test(r.notice) && !r.auto, JSON.stringify(r));
 r = await load({});
-check(`no model in the link: a stable default (${stableId})`, r.model === stableId && !r.exp, JSON.stringify(r));
+check('no model is stable: the registry has none', !reg.some((m) => m.role === 'menu' && m.status === 'stable'));
+check('no model in the link: no model selected, toggle off, the menu is just None, with a note pointing to the toggle', r.model === '' && !r.exp && r.options.join() === '' && /show experimental models/.test(r.note), JSON.stringify(r));
+r = await load({ model: hierId, auto: false });
+check(`link naming ${hierId}: its model is selected and the toggle is on`, r.model === hierId && r.exp && !r.notice, JSON.stringify(r));
 check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.close();
 process.exit(fails ? 1 : 0);

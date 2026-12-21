@@ -153,7 +153,7 @@ function epForModel(key) {
   window.__hwNg.ep = { reset: true, ...(prog && device && device.gpu ? { ep: 'webgpu', epReason: 'WebGPU compute' } : baseEp || {}) };
 }
 window.__hwNg.ep = baseEp; window.__hwNg.epForModel = epForModel;
-// model menu from the registry (issue #6): stable models listed; experimental ones only behind the "experimental" toggle, with a warning;
+// model menu from the registry (issue #6): stable models listed (none yet: the select shows a disabled placeholder); experimental ones only behind the "experimental" toggle, with a warning;
 // retired ones present but hidden (so a shared link or a script can still name them; a person never sees them)
 try {
   const reg = REG, sel_ = document.getElementById('hw-m'), grp = el('optgroup');
@@ -165,6 +165,7 @@ try {
   if (grp.children.length) sel_.append(grp);
   if (REG_ERROR) { const o = new Option('no models: the model registry failed its checks', ''); o.disabled = true; sel_.add(o); sel_.value = ''; document.getElementById('hw-run').disabled = true; }
   const first = [...sel_.options].find((o) => !o.hidden && !o.disabled && !(o.parentElement && o.parentElement.hidden)); if (first) sel_.value = first.value;
+  else if (!REG_ERROR) { const o = new Option('no stable model yet (tick experimental)', ''); o.disabled = true; sel_.add(o, 0); sel_.value = ''; }
   document.getElementById('hw-exp').onchange = (ev) => { grp.hidden = !ev.target.checked; document.getElementById('hw-expwarn').hidden = !ev.target.checked; };
 } catch (e) { say('model menu unavailable: ' + e.message + ' (models can still be run by name)'); }
 // a registry key that is not in the select (retired, or named by a script) gets a hidden option of its own
