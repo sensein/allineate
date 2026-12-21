@@ -118,7 +118,7 @@ export function permuteSpace(cs: CoordinateSpaceLike, newToOld: readonly number[
 export interface SettledOptions {
   /** quiet time after the last change (ms) */
   delayMs?: number;
-  /** layers whose appearance or removal is not a view change (default: the app's own `hwseg ...` layers) */
+  /** layers whose appearance or removal is not a view change (default: the app's own `allineate ...` layers) */
   ignoreLayer?: (name: string) => boolean;
   /** while this returns false, changes are not tracked at all */
   enabled?: () => boolean;

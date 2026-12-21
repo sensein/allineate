@@ -87,7 +87,7 @@ Rules the core keeps:
   coordinate space for a moment, and Neuroglancer then falls back to its default display dimensions (t, z, y on a zarr
   strip); the core puts the view's own back once the space has them again.
 - **Continuous mode** runs once the view (position, zoom, layout, the person's own layers) has not changed for 600 ms;
-  writing the app's `hwseg ...` result layers (or the tracing module's `trace ...` layers) is not a change. The core
+  writing the app's `allineate ...` result layers (or the tracing module's `trace ...` layers) is not a change. The core
   offers `onViewSettled(cb, { delayMs: 600 })` for this, but it reads the state inside Neuroglancer's change
   notification, so the hook compares the view itself in the next task (see "Segmentation runtime" below).
 - **Each virtual volume is served by the page that owns it.** Neuroglancer fetches `virtual/<slab|seg>/<id>/...` from its
