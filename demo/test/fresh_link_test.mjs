@@ -6,7 +6,8 @@
 // uncontrolled and reloads once). Checks: approval is asked for at once, the volume answers 403 until then (not empty labels),
 // and after approval the same segmentation is regenerated and served. Also (PR #48 review): tab A with seven Python layers
 // pans and zooms without recomputing any of them (no Python re-run), and two tabs of one fresh profile on the same link both
-// ask for approval; approving in one regenerates and serves it there while the other stays pending and never runs the code.
+// ask for approval; approving in one regenerates and serves it there while the other stays pending and never runs the code
+// (issue #73: each tab points the link's volume URLs at its own page token, so its layer keeps waiting for its own approval).
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT.
 import { chromium } from 'playwright';
 import http from 'http';
@@ -60,7 +61,7 @@ const REGEN = /starting regeneration|regenerated segmentation/;
 const probe = (f, name = null) => f.evaluate(async (name) => {
   const j = window.__hwNg.viewState(), seg = (j.layers || []).find((l) => l.type === 'segmentation' && (name ? l.name === name : /^py: /.test(l.name)));
   if (!seg) return { error: 'no Python segmentation layer' };
-  const u = String(seg.source.url || seg.source).replace(/^precomputed:\/\//, ''), id = u.split('/virtual/seg/')[1].split('.')[0];
+  const u = String(seg.source.url || seg.source).replace(/^precomputed:\/\//, ''), id = u.replace(/^.*\/virtual\/(?:[0-9a-f]{32}\/)?seg\//, '').split('.')[0];
   const P = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(id.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))));
   const ir = await fetch(u + '/info'); if (!ir.ok) return { stage: 'info', status: ir.status, text: (await ir.text()).slice(0, 200) };
   const sc = (await ir.json()).scales[0], v = P.view, c = [(v.box[2] + v.box[3]) / 2, (v.box[0] + v.box[1]) / 2, (v.zA + v.zB - 1) / 2];   // local x, y, z
@@ -145,8 +146,10 @@ for (const [tag, url, approve] of [['B (shell link)', shellLink, true], ['C (Neu
 }
 
 // ---- one fresh profile, two tabs on the same shell link (PR #48 review): each asks for approval; approving in the second
-// regenerates and serves the segmentation there, while the first stays pending and never runs the code (its view gets the
-// second tab's result: same profile, same origin). Before, the worker kept sending every request to the first tab (403).
+// regenerates and serves the segmentation there, while the first stays pending and never runs the code. Each tab's volume
+// URLs carry its own page token (issue #73), so the first tab's layer keeps answering 403 until it is approved there: a tab
+// never shows what another tab computed or approved. (Before #48 the worker sent every request to the first tab; between
+// #48 and #73 the first tab's layer was served from the second tab's result.)
 {
   const ctx = await browser.newContext({ viewport: { width: 1400, height: 850 } }), errs = [];
   const open = async (tag) => {
@@ -171,9 +174,14 @@ for (const [tag, url, approve] of [['B (shell link)', shellLink, true], ['C (Neu
     `${again} labeled voxels (A: ${made}), chunk ${JSON.stringify(p2)}, ${((Date.now() - t1) / 1000).toFixed(0)} s`);
   await sleep(3000);
   const p1 = await probe(g1), ran1 = (await eventsSince(g1, seq1)).filter((m) => REGEN.test(m)), pend1 = await g1.evaluate(() => window.__hwNg.pendingPy.length);
-  check("... the first tab stays pending and never runs the code; its layer is served from the second tab's result",
-    pend1 === 1 && ran1.length === 0 && p1.status === 200 && p1.labeled === p2.labeled,
+  check("... the first tab stays pending and never runs the code; its layer keeps waiting for its own approval (403)",
+    pend1 === 1 && ran1.length === 0 && p1.status === 403 && /approv/.test(p1.text || ''),
     `pending ${pend1}, regenerations ${JSON.stringify(ran1)}, chunk ${JSON.stringify(p1)}`);
+  const tokens = await Promise.all([g1, g2].map((g) => g.evaluate(() => { const t = window.__hwNg.volumes.token;
+    const urls = JSON.stringify(window.__hwNg.viewState().layers || []).match(/virtual\/[^"]*?\/(?:slab|seg)\//g) || [];
+    return { t, urls: urls.length, own: urls.every((u) => u === `virtual/${t}/slab/` || u === `virtual/${t}/seg/`) }; })));
+  check("... each tab's virtual volume URLs carry that tab's own page token", tokens.every((x) => /^[0-9a-f]{32}$/.test(x.t) && x.urls > 1 && x.own)
+    && tokens[0].t !== tokens[1].t, JSON.stringify(tokens));
   const bad = errs.filter((m) => STARTUP.test(m));
   check('... no start-up errors in either tab', bad.length === 0, bad.slice(0, 3).join(' | '));
   await T2.page.screenshot({ path: `${OUT}/fresh_link_two_tabs.png` });

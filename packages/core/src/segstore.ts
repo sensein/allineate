@@ -64,9 +64,11 @@ export class SegmentationStore<P extends SegParams = SegParams> {
 
   constructor(
     readonly backend: SegBackend<P>,
-    /** site root, the directory that serves sw.js (virtual volumes live under `<base>virtual/seg/`) */
+    /** site root, the directory that serves sw.js (virtual volumes live under `<base>virtual/<token>/seg/`) */
     readonly base: string,
     maxResults: number = CACHE_POLICY.MAX_SEG_RESULTS,
+    /** this page's token (issue #73): its layer source URLs carry it, so the service worker routes them here */
+    readonly token: string | null = null,
   ) {
     this.results = new Lru(maxResults, () => this.displayedIds());
   }
@@ -96,7 +98,7 @@ export class SegmentationStore<P extends SegParams = SegParams> {
 
   /** Layer source URL of a volume id. */
   sourceUrl(id: string): string {
-    return volumeSourceUrl('seg', id, this.base);
+    return volumeSourceUrl('seg', id, this.base, this.token);
   }
 
   /** Keep a result this page computed and return the layer source URL that serves it. */

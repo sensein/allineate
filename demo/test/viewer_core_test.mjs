@@ -233,7 +233,7 @@ try {
   const D = await openShell('D', link);
   await D.frame.waitForFunction(() => !!window.__hwNg.trace && window.__hwNg.core.layers().some((l) => l.name === 'trace: regions'), null, { timeout: 60000 });
   const tD = Date.now(); let st = '';
-  await fetchTrace(D, urlA1, a1.bounds);                                                  // Neuroglancer in D asks too; this request makes sure
+  await fetchTrace(D, await traceUrl(D), a1.bounds);                                     // Neuroglancer in D asks too; this request makes sure
   while (Date.now() - tD < 120000 && !/redrew/.test(st = await D.frame.evaluate(() => window.__hwNg.trace.status))) await sleep(500);
   const rebuilt = await D.frame.evaluate(() => ({ doc: window.__hwNg.trace.info().doc, counts: window.__hwNg.trace.counts('regions') }));
   check("a tab opening a link to an older revision rebuilds it (not the newer labels of the tab that painted on)",
@@ -245,7 +245,7 @@ try {
   const fromD = await fetchTrace(D, urlA2, box), fromA = await fetchTrace(A, urlD, box);
   const own = await fetchTrace(A, urlA2, box), ownD = await fetchTrace(D, urlD, box);
   const same = (x, y) => JSON.stringify(x && x.cnt) === JSON.stringify(y && y.cnt);
-  const idOf = (u) => 'seg:' + u.split('/virtual/seg/')[1];
+  const idOf = (u) => 'seg:' + u.replace(/^.*\/virtual\/(?:[0-9a-f]{32}\/)?seg\//, '');
   const served = { A: await stats(A, idOf(urlD)), D: await stats(D, idOf(urlA2)) };
   check("two tabs painting the same document: each tab's painted layer comes from that tab, whichever tab asks",
     d1.ok && d1.doc === a1.doc && urlD !== urlA2 && own.status === 200 && own.cnt[1] > 0 && !own.cnt[6] && ownD.status === 200 && ownD.cnt[6] > 0 && !ownD.cnt[1]

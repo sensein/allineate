@@ -3,8 +3,9 @@
 //   - our Content Security Policy <meta> and referrer <meta> (scripts/inject_csp.mjs): once each, in the <head>, before every
 //     script and stylesheet (a <meta> policy applies only to what follows it);
 //   - Neuroglancer's own scripts, among them its main script (main.<hash>.js), once;
-//   - each early script of ours (EARLY), when present: once, a classic script (no defer, async or type=module, so it runs while
-//     the page is parsed) before Neuroglancer's first script, so it has run before Neuroglancer's main script restores a viewer;
+//   - each early script of ours (EARLY), when present (a required one must be): once, a classic script (no defer, async or
+//     type=module, so it runs while the page is parsed) before Neuroglancer's first script, so it has run before Neuroglancer's
+//     main script restores a viewer;
 //   - our hook module (../ng-hook.js): once, a module.
 // Any other script of ours, or an inline script (the policy refuses those), is an error: a new early script goes into EARLY.
 // assemble_pages.sh runs it on the page it generates, so the assembly fails on a wrong order; CI's e2e csp_test runs it on the
@@ -15,12 +16,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /**
- * Scripts of ours that must run before Neuroglancer. `required: false`: the branch that adds one (#73's page token, #69's early
- * state guard) is not merged yet, so the check applies only when the script is present. The branch that injects it should set
- * `required: true`, so that an assembly that loses it in a merge fails.
+ * Scripts of ours that must run before Neuroglancer. `required: true`: the assembly injects it (#73's page token, by
+ * scripts/inject_ng_scripts.py), so a page that lost it in a merge fails. `required: false`: the branch that adds it (#69's
+ * early state guard) is not merged yet, so the check applies only when the script is present; that branch sets `required: true`.
  */
 export const EARLY = [
-  { src: '../ng-token.js', what: 'the page-token script (#73)', required: false },
+  { src: '../ng-token.js', what: 'the page-token script (#73)', required: true },
   { src: '../ng-early.js', what: 'the early state guard (#69)', required: false },
 ];
 export const HOOK = '../ng-hook.js';

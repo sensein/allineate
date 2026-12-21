@@ -1,5 +1,8 @@
 // Messages between the service worker (sw.js) and the pages that host virtual volumes (the Neuroglancer page with
-// ng-hook.js), and the rule that picks the page that answers a request. Pure.
+// ng-hook.js), and the rule that picks the page that answers a request. Pure. Every volume URL names the page token of the
+// page that serves it (issue #73). A page tells the worker its own token (hw-register, or hw-who-reply when the worker asks);
+// the worker binds the token to that window and sends claims and requests for it to that window only, so a token never
+// travels to another window.
 import type { VolumeKind } from './volumes.js';
 
 export const PROTOCOL_VERSION = 1;
@@ -13,12 +16,34 @@ export const PROTOCOL_VERSION = 1;
 export type ClaimRank = 0 | 1 | 2 | 3;
 export const CLAIM = { none: 0, canCompute: 1, inLayers: 2, holds: 3 } as const satisfies Record<string, ClaimRank>;
 
+/** page -> worker (postMessage to the active worker): this page's token. The worker binds it to the sending window. */
+export interface RegisterMessage {
+  kind: 'hw-register';
+  v: number;
+  token: string;
+}
+/**
+ * worker -> Neuroglancer page: which token is yours? (answered on the transferred port with a WhoReply). Carries no token.
+ * The worker asks when a request names a token it has no window for: a restarted worker has forgotten every binding.
+ */
+export interface WhoRequest {
+  kind: 'hw-who';
+  v: number;
+}
+export interface WhoReply {
+  kind: 'hw-who-reply';
+  v: number;
+  token: string;
+}
+
 /** worker -> page: can you serve this volume? (answered on the transferred port) */
 export interface ClaimRequest {
   kind: 'hw-claim';
   v: number;
   which: VolumeKind;
   id: string;
+  /** the page token of the volume URL */
+  token: string;
 }
 /** page -> worker */
 export interface ClaimReply {
@@ -32,6 +57,8 @@ export interface ClaimReply {
    * picked only when no other page can serve the volume, and then answers 403 and asks for approval
    */
   blocked?: boolean;
+  /** the token is this page's own: the volume is this page's to serve (rank 0 then means it cannot, and the request fails at once) */
+  mine?: boolean;
 }
 /** worker -> page: serve this request (answered on the transferred port with a VolumeReply). `ids` is the volume id. */
 export interface ServeRequest {
@@ -40,6 +67,8 @@ export interface ServeRequest {
   which: VolumeKind;
   ids: string;
   path: string;
+  /** the page token of the volume URL: a page answers 421 for any token but its own */
+  token: string;
   /**
    * the claim the page made when it was picked (absent: picked without a claim, e.g. a page running an older hook). A page
    * whose claim is lower now (it dropped the result, the layer is gone, it painted on) answers 421 and the worker asks the
@@ -56,6 +85,8 @@ export interface VolumeErrorNotice {
   path: string;
   status: number;
   message: string;
+  /** the page token of the volume URL: a page ignores notices about other pages' volumes */
+  token?: string | null;
 }
 
 export const isClaimRank = (x: unknown): x is ClaimRank => x === 0 || x === 1 || x === 2 || x === 3;
