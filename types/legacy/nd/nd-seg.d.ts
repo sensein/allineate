@@ -25,4 +25,14 @@ export function refTile(
     onPlane?: (k: number, n: number) => void;
   },
 ): Promise<{ objs?: Instance[]; n?: number; lab?: Uint32Array; cls?: Uint8Array; [k: string]: unknown }>;
-export function ndInfo(): { ort: string; ep: Record<string, string>; epReason: string; threads: number | null };
+export function ndInfo(key: string): { ort: string; ep: string | null; epReason: string; epFallback?: string; threads: number | null };
+export function ndInfo(): {
+  ort: string;
+  ep: Record<string, string>;
+  epReason: Record<string, string>;
+  epFallback: Record<string, string>;
+  threads: number | null;
+};
+/** a new job of a reference model (a model pinned to WASM by a transient WebGPU failure tries WebGPU once more) */
+export function ndJobStart(key: string): void;
+export function classifyGpuError(e: unknown): 'compile' | 'transient' | 'other';

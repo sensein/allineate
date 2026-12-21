@@ -83,19 +83,63 @@ interface Loaded {
   failed: string[];
   /** the Firefox WGSL rewrite's counts were reported (after the first WebGPU run, demo/webgpu-compat.js) */
   compatSaid?: boolean;
-  /** the checked weights, kept while the session is on WebGPU so a run-time fallback to WASM need not fetch them again */
+  /**
+   * the checked weights, kept while a WebGPU session has not yet run (its shaders compile at the first run), so a run-time
+   * fallback to WASM need not fetch them again; dropped after its first successful run
+   */
   bytes?: Uint8Array;
+  /** runs on this session in flight: it is released only once they have drained */
+  inflight?: number;
+  /** release once the runs in flight have drained */
+  releasePending?: boolean;
+  released?: boolean;
+  /** a run on this (WebGPU) session failed and its fallback has started (the fallback runs once per session) */
+  fellBack?: boolean;
+  /** why this session is not on WebGPU although WebGPU was asked for ('webgpu -> wasm: <why>'), reported as epFallback */
+  fallback?: string;
 }
 
+/** A per-model pin to WASM after a WebGPU run failure. A transient one (device lost, out of memory) is retried once. */
+interface GpuPin {
+  why: string;
+  transient: boolean;
+  /** the one retry on WebGPU has been used */
+  retried: boolean;
+  /** the next session load of the model tries WebGPU again (set by the next job's prepare) */
+  retryNow: boolean;
+}
+
+const TRANSIENT_GPU =
+  /device\s*(?:was\s+|is\s+|has\s+been\s+)?lost|lost\s+device|out\s*of\s*memory|\bOOM\b|allocation\s+failed|failed\s+to\s+allocate/i;
+const COMPILE_GPU = new RegExp(
+  [
+    'Failed to create a WebGPU compute pipeline',
+    'WGSL',
+    'createShaderModule',
+    'shader module',
+    'program_source',
+    'ShaderStages',
+    'shader compil',
+    'compilation (?:error|failed)',
+    'shader validation',
+  ].join('|'),
+  'i',
+);
+
 /**
- * A WebGPU shader or pipeline that the browser cannot compile (onnxruntime-web compiles its kernels lazily, at the first
- * `run`, so these errors appear there and not when the session is created). Seen on Firefox, whose WGSL translator (naga)
- * rejects some of the shaders the WebGPU provider generates: such a browser fails every WebGPU model, not only this one.
+ * What a WebGPU run failure says about the browser. onnxruntime-web compiles its kernels lazily, at the first `run`, so a
+ * shader or pipeline the browser cannot compile fails there, not when the session is created ('compile': seen on Firefox,
+ * whose WGSL translator (naga) rejects some of the shaders the WebGPU provider generates, so every WebGPU model fails on that
+ * browser). A lost device or an out-of-memory error is 'transient', whatever else its message mentions (a pipeline, a
+ * shader): it may not happen again. Anything else is 'other' (this model on this browser).
  */
-export const isShaderCompileError = (e: unknown): boolean =>
-  /compute pipeline|shader|ShaderStages|program_source|WGSL|createShaderModule|createComputePipeline/i.test(
-    String((e as Error)?.message ?? e),
-  );
+export function classifyWebgpuRunError(e: unknown): 'compile' | 'transient' | 'other' {
+  const m = String((e as Error)?.message ?? e);
+  if (TRANSIENT_GPU.test(m)) return 'transient';
+  if (COMPILE_GPU.test(m)) return 'compile';
+  return 'other';
+}
+export const isShaderCompileError = (e: unknown): boolean => classifyWebgpuRunError(e) === 'compile';
 
 /**
  * Why WebGPU failed at run time in this context (the worker, or the page that runs the backends itself), when the failure
@@ -131,14 +175,18 @@ interface Loading {
   ctrl: AbortController;
   waiting: number;
   done: boolean;
+  /** the session, once loaded */
+  value?: Loaded;
 }
 
 export class OnnxBackend implements Backend {
   readonly id = 'onnx';
   private readonly sessions = new Map<string, Loading>();
   private readonly norms = new Map<string, Promise<NormStats>>();
-  /** models whose WebGPU session failed to run (model -> why): their sessions are created on WASM from then on */
-  private readonly gpuFailed = new Map<string, string>();
+  /** models whose WebGPU session failed to run: their sessions are created on WASM from then on (transient: retried once) */
+  private readonly gpuFailed = new Map<string, GpuPin>();
+  /** the fallback to WASM in progress for a session key: concurrent failures share it (one release, one message) */
+  private readonly fallingBack = new Map<string, Promise<Loaded>>();
   private reason = '';
 
   constructor(private readonly host: OnnxHost) {}
@@ -165,7 +213,10 @@ export class OnnxBackend implements Backend {
       const ctrl = new AbortController();
       const entry: Loading = { ctrl, waiting: 0, done: false, p: this.load(job, precision, asked, ctrl.signal, ctx, reuse) };
       entry.p.then(
-        () => (entry.done = true),
+        (v) => {
+          entry.done = true;
+          entry.value = v;
+        },
         () => {
           if (this.sessions.get(key) === entry) this.sessions.delete(key);
         },
@@ -182,6 +233,11 @@ export class OnnxBackend implements Backend {
       if (entry.waiting === 0 && !entry.done && ctx.signal?.aborted) {
         if (this.sessions.get(key) === entry) this.sessions.delete(key);
         cancel(entry.ctrl, 'every run waiting for these weights was cancelled');
+        // a session created after all were cancelled is not kept: free it
+        entry.p.then(
+          (v) => this.releaseWhenIdle(v),
+          () => {},
+        );
       }
     };
     waited.then(leave, leave);
@@ -201,13 +257,19 @@ export class OnnxBackend implements Backend {
     const chosen = await this.host.providers();
     const { f16 } = chosen;
     let { order, reason } = chosen;
-    // WebGPU failed to run (this model, or any model with a shader compile error): WASM, even when WebGPU was forced
-    const gpuWhy = webgpuBroken ?? this.gpuFailed.get(job.model);
-    if (gpuWhy !== undefined && order.includes('webgpu')) {
+    // WebGPU failed to run (this model, or any model with a shader compile error): WASM, even when WebGPU was forced; a
+    // transient failure of this model is retried on WebGPU once, by the next job
+    const pin = this.gpuFailed.get(job.model);
+    const retry = !!pin?.retryNow;
+    if (pin) pin.retryNow = false;
+    const gpuWhy = webgpuBroken ?? (pin && !retry ? pin.why : null);
+    let fallback: string | undefined;
+    if (gpuWhy !== null && order.includes('webgpu')) {
       order = order.filter((ep) => ep !== 'webgpu');
       if (!order.length) order = ['wasm'];
       reason = `WebGPU failed to run on this browser (${gpuWhy}): WASM`;
-    }
+      fallback = `webgpu -> ${order[0]}: ${gpuWhy}`;
+    } else if (retry && order.includes('webgpu')) reason += `; WebGPU tried again after a transient failure (${pin!.why})`;
     this.reason = reason;
     const eff = effectivePrecision(precision, job.files, order[0], f16);
     const f = eff.precision === precision ? asked : pickFile(job.files, eff.precision);
@@ -251,6 +313,7 @@ export class OnnxBackend implements Backend {
           ms: { fetch: Math.round(t1 - t0), create: Math.round(now() - t1) },
           failed,
           ...(ep === 'webgpu' ? { bytes } : {}),
+          ...(fallback && ep !== 'webgpu' ? { fallback } : {}),
         };
       } catch (e) {
         failed.push(`${ep}: ${String((e as Error).message ?? e).slice(0, 200)}`);
@@ -284,6 +347,7 @@ export class OnnxBackend implements Backend {
     const vol = await this.host.open(job.src);
     throwIfCancelled(ctx.signal);
     const precision = String(job.params.precision ?? 'fp32');
+    this.retryTransient(job, precision);
     const s = await this.session(job, precision, ctx);
     throwIfCancelled(ctx.signal);
     const norm = await this.norm(job, vol, spec);
@@ -302,6 +366,7 @@ export class OnnxBackend implements Backend {
         ep: s.ep,
         epReason: this.reason,
         ...(s.failed.length ? { epFailed: s.failed } : {}),
+        ...(s.fallback ? { epFallback: s.fallback } : {}),
         precision: s.precision,
         ...(s.precision !== precision ? { requested: precision, precisionNote: s.note } : {}),
         weights: { url: s.url, sha256: s.sha256 },
@@ -347,9 +412,9 @@ export class OnnxBackend implements Backend {
       onGpu = false;
     };
     let res: Record<string, OrtTensorLike>;
-    let fellBack: string | undefined;
     try {
-      res = await s.session.run(feeds());
+      res = await this.runOn(s, feeds());
+      if (s.ep === 'webgpu') this.ranOnGpu(job, s);
     } catch (e) {
       // a WebGPU session that cannot run (its kernels are compiled at the first run: a browser whose WebGPU rejects them fails
       // here, not when the session was created) is replaced by a WASM one, and the tile runs again once on it. A cancelled
@@ -358,9 +423,8 @@ export class OnnxBackend implements Backend {
       gpuS.compatSaid = true;
       gpuDone();
       s = await this.fallBack(job, precision, s, e, ctx);
-      fellBack = this.gpuFailed.get(job.model) ?? 'run failed';
       throwIfCancelled(ctx.signal);
-      res = await s.session.run(feeds());
+      res = await this.runOn(s, feeds());
     } finally {
       gpuDone();
     }
@@ -388,41 +452,121 @@ export class OnnxBackend implements Backend {
         precision: s.precision,
         shape: pd,
         ms: { read: Math.round(t1 - t0), model: Math.round(t2 - t1) },
-        ...(fellBack ? { epFallback: `webgpu -> ${s.ep}: ${fellBack}` } : {}),
+        ...(s.fallback ? { epFallback: s.fallback } : {}),
       },
     };
   }
 
+  /** run on a session, counting the runs in flight (a session is released only once they have drained) */
+  private async runOn(s: Loaded, feeds: Record<string, unknown>): Promise<Record<string, OrtTensorLike>> {
+    s.inflight = (s.inflight ?? 0) + 1;
+    try {
+      return await s.session.run(feeds);
+    } finally {
+      s.inflight--;
+      if (!s.inflight && s.releasePending) this.release(s);
+    }
+  }
+
+  /** release a session now, or once the runs in flight on it have drained */
+  private releaseWhenIdle(s: Loaded): void {
+    if (s.inflight) s.releasePending = true;
+    else this.release(s);
+  }
+
+  private release(s: Loaded): void {
+    if (s.released) return;
+    s.released = true;
+    s.releasePending = false;
+    try {
+      // a session whose device is lost may not release cleanly; it is dropped either way
+      s.session.release?.()?.catch(() => {});
+    } catch {
+      // as above
+    }
+  }
+
+  /** a WebGPU run succeeded: its weights are no longer needed for a fallback, and a transient pin of the model is lifted */
+  private ranOnGpu(job: JobDescription, s: Loaded): void {
+    delete s.bytes;
+    // (not a session whose fallback has started: a run that was already on the device when another failed)
+    if (!s.fellBack && this.gpuFailed.get(job.model)?.transient) this.gpuFailed.delete(job.model);
+  }
+
   /**
-   * After a WebGPU session failed to run: release it, remember that WebGPU fails for this model (and for every model in this
-   * context when a shader would not compile), and give the WASM session that replaces it (shared by the tiles that follow).
+   * A new job of a model pinned to WASM by a transient WebGPU failure tries WebGPU once more: its cached WASM session is
+   * dropped (released once idle) and the next load may choose WebGPU. Once only per pin.
    */
-  private async fallBack(job: JobDescription, precision: string, failed: Loaded, e: unknown, ctx: TileContext): Promise<Loaded> {
+  private retryTransient(job: JobDescription, precision: string): void {
+    const pin = this.gpuFailed.get(job.model);
+    if (!pin?.transient || pin.retried || webgpuBroken) return;
     const key = this.key(job, precision);
     const cur = this.sessions.get(key);
-    // another tile already replaced it (a WASM session loaded or loading)
-    if (cur && !(cur.done && (await cur.p).session === failed.session)) return this.session(job, precision, ctx);
-    const shader = isShaderCompileError(e);
-    const why = shader ? 'shader compile' : String((e as Error)?.message ?? e).slice(0, 120);
-    this.gpuFailed.set(job.model, why);
-    if (shader) webgpuBroken = why;
-    if (cur && this.sessions.get(key) === cur) this.sessions.delete(key);
-    try {
-      await failed.session.release?.();
-    } catch {
-      // a session whose device is lost may not release cleanly; it is dropped either way
+    if (cur && !cur.done) return;
+    pin.retried = true;
+    pin.retryNow = true;
+    if (cur) {
+      this.sessions.delete(key);
+      if (cur.value) this.releaseWhenIdle(cur.value);
     }
+  }
+
+  /**
+   * After a WebGPU session failed to run: remember that WebGPU fails for this model (and for every model in this context when
+   * a shader would not compile), release the session once the runs in flight on it have drained, and give the WASM session
+   * that replaces it (shared by the tiles that follow). Concurrent failures of one session share one fallback.
+   */
+  private fallBack(job: JobDescription, precision: string, failed: Loaded, e: unknown, ctx: TileContext): Promise<Loaded> {
+    const key = this.key(job, precision);
+    if (failed.fellBack) {
+      const p = this.fallingBack.get(key);
+      return p ? this.joinFallback(p, job, precision, failed, ctx) : this.session(job, precision, ctx, failed);
+    }
+    failed.fellBack = true;
+    const kind = classifyWebgpuRunError(e);
+    const msg = String((e as Error)?.message ?? e).slice(0, 120);
+    const why = kind === 'compile' ? 'shader compile' : kind === 'transient' ? `transient: ${msg}` : msg;
+    const prev = this.gpuFailed.get(job.model);
+    this.gpuFailed.set(job.model, { why, transient: kind === 'transient', retried: prev?.retried ?? false, retryNow: false });
+    if (kind === 'compile') webgpuBroken = why;
+    const cur = this.sessions.get(key);
+    if (cur?.value === failed) this.sessions.delete(key);
+    this.releaseWhenIdle(failed);
     const compat = webGpuCompatNote();
     ctx.say?.(`${job.model}: WebGPU failed on this browser (${why}${compat ? `; ${compat}` : ''}); running on WASM`);
-    const s = await this.session(job, precision, ctx, failed);
-    if (s.ep === 'webgpu') throw e as Error;
-    return s;
+    const p = this.session(job, precision, ctx, failed).then((s) => {
+      if (s.ep === 'webgpu') throw e as Error;
+      s.fallback ??= `webgpu -> ${s.ep}: ${why}`;
+      return s;
+    });
+    this.fallingBack.set(key, p);
+    const done = () => {
+      if (this.fallingBack.get(key) === p) this.fallingBack.delete(key);
+    };
+    p.then(done, done);
+    return p;
+  }
+
+  /** wait for a fallback another run started; if that run was cancelled (and this one was not), load the session itself */
+  private async joinFallback(
+    p: Promise<Loaded>,
+    job: JobDescription,
+    precision: string,
+    failed: Loaded,
+    ctx: TileContext,
+  ): Promise<Loaded> {
+    try {
+      return await raceCancel(p, ctx.signal);
+    } catch (err) {
+      if (isCancelled(err) && !ctx.signal?.aborted) return this.session(job, precision, ctx, failed);
+      throw err;
+    }
   }
 
   dispose(): void {
     for (const l of this.sessions.values()) {
       cancel(l.ctrl, 'the backend was disposed');
-      l.p.then((s) => s.session.release?.()).catch(() => {});
+      l.p.then((s) => this.release(s)).catch(() => {});
     }
     this.sessions.clear();
   }

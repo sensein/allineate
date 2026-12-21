@@ -72,56 +72,95 @@ async function sha256hex(buf) { const d = await crypto.subtle.digest('SHA-256', 
 let softGpuP = null;
 const softGpu = () => (softGpuP ||= (async () => { try { const a = await navigator.gpu.requestAdapter(); if (!a) return true; const i = a.info || {};
   return !!(i.isFallbackAdapter || a.isFallbackAdapter || /swiftshader|llvmpipe|lavapipe|software/i.test(`${i.vendor} ${i.architecture} ${i.description} ${i.device}`)); } catch (e) { return true; } })());
-let epReason = '';
 // WebGPU kernels are compiled at the first run, not when the session is created: a browser whose WebGPU rejects a generated
-// shader (Firefox's WGSL translator on macOS) fails in session.run. The session is then released and created again on WASM, and
-// the run retried once; a shader compile error holds for every model of the page.
-let gpuBroken = null; const gpuFailed = {}, gpuBufs = {};
-const isShaderError = (e) => /compute pipeline|shader|ShaderStages|program_source|WGSL|createShaderModule|createComputePipeline/i.test(String((e && e.message) || e));
+// shader (Firefox's WGSL translator on macOS) fails in session.run. The session is then released (once the runs in flight on it
+// have drained) and created again on WASM, and the run retried once; concurrent failures share one fallback. A shader or
+// pipeline compile error holds for every model of the page; a lost device or out-of-memory error is transient: that model is
+// pinned to WASM and tries WebGPU once more on its next job (ndJobStart). Same rules as packages/runtime/src/backends/onnx.ts.
+let gpuBroken = null; const gpuPins = {}, epReasons = {}, epFallback = {}, fallingBack = {};
+const TRANSIENT_GPU = /device\s*(?:was\s+|is\s+|has\s+been\s+)?lost|lost\s+device|out\s*of\s*memory|\bOOM\b|allocation\s+failed|failed\s+to\s+allocate/i;
+const COMPILE_GPU = /Failed to create a WebGPU compute pipeline|WGSL|createShaderModule|shader module|program_source|ShaderStages|shader compil|compilation (?:error|failed)|shader validation/i;
+export function classifyGpuError(e) { const m = String((e && e.message) || e); return TRANSIENT_GPU.test(m) ? 'transient' : COMPILE_GPU.test(m) ? 'compile' : 'other'; }
 const isCancel = (e) => !!e && (e.name === 'AbortError' || e.name === 'CancelledError');
-function loadSession(key, say) {
+function releaseRec(r) { if (r.released) return; r.released = true; r.releasePending = false; try { const p = r.s.release && r.s.release(); if (p && p.catch) p.catch(() => {}); } catch (_) { /* dropped either way */ } }
+function releaseWhenIdle(r) { if (r.inflight) r.releasePending = true; else releaseRec(r); }
+async function runOn(r, feeds) { r.inflight++; try { return await r.s.run(feeds); } finally { r.inflight--; if (!r.inflight && r.releasePending) releaseRec(r); } }
+function loadSession(key, say, reuse) {
   if (sessions[key]) return sessions[key];
-  return (sessions[key] = (async () => {
+  const p = (async () => {
     const M = REF[key], ort = await getOrt();
-    let buf = gpuBufs[key];
+    let buf = reuse && reuse.buf;
     if (!buf) {
       say(`${key}: downloading ${(M.bytes / 1e6).toFixed(1)} MB weights from the Neurodesk asset store...`);
       const r = await fetch(M.url); if (!r.ok) throw new Error(`${key}: weights fetch failed (${r.status})`);
       buf = await r.arrayBuffer(); if (M.bytes && buf.byteLength !== M.bytes) throw new Error(`${key}: expected ${M.bytes} bytes, got ${buf.byteLength}`);
       if (M.sha256) { const h = await sha256hex(buf); if (h !== M.sha256) throw new Error(`${key}: sha256 mismatch`); }
     }
-    delete gpuBufs[key];
     const force = globalThis.__hwNdEP || (globalThis.location && new URLSearchParams(location.search).get('ndep'));
     const soft = !force && M.dims !== 3 && 'gpu' in navigator ? await softGpu() : false;
-    const gpuWhy = gpuBroken || gpuFailed[key];
-    epReason = gpuWhy ? `WebGPU failed to run on this browser (${gpuWhy}): WASM` : force ? 'forced' : M.dims === 3 ? '3-D convolutions on WASM' : !('gpu' in navigator) ? 'no WebGPU' : soft ? 'software WebGPU adapter: WASM is faster' : 'WebGPU first';
+    const pin = gpuPins[key], retry = !!(pin && pin.retryNow); if (pin) pin.retryNow = false;
+    const gpuWhy = gpuBroken || (pin && !retry ? pin.why : null);
     let order = force ? [force] : (M.dims === 3 || !('gpu' in navigator) || soft ? ['wasm'] : ['webgpu', 'wasm']);
-    if (gpuWhy) { order = order.filter((ep) => ep !== 'webgpu'); if (!order.length) order = ['wasm']; }
+    const wanted = order.includes('webgpu');
+    let reason = force ? 'forced' : M.dims === 3 ? '3-D convolutions on WASM' : !('gpu' in navigator) ? 'no WebGPU' : soft ? 'software WebGPU adapter: WASM is faster' : 'WebGPU first';
+    if (gpuWhy && wanted) { order = order.filter((ep) => ep !== 'webgpu'); if (!order.length) order = ['wasm']; reason = `WebGPU failed to run on this browser (${gpuWhy}): WASM`; }
+    else if (retry && wanted) reason += `; WebGPU tried again after a transient failure (${pin.why})`;
     let last = null;
-    for (const ep of order) { try { const s = await ort.InferenceSession.create(buf, { executionProviders: [ep], graphOptimizationLevel: 'all' }); epUsed[key] = ep; if (ep === 'webgpu') gpuBufs[key] = buf; say(`${key}: onnxruntime-web ${ORT_VERSION} on ${ep}${ep === 'webgpu' && webGpuCompatNote() ? ` (${webGpuCompatNote()})` : ''}`); return s; } catch (e) { last = e; } }
+    for (const ep of order) { try {
+      const s = await ort.InferenceSession.create(buf, { executionProviders: [ep], graphOptimizationLevel: 'all' });
+      const r = { s, ep, inflight: 0, ...(ep === 'webgpu' ? { buf } : {}), ...(gpuWhy && wanted && ep !== 'webgpu' ? { fallback: `webgpu -> ${ep}: ${gpuWhy}` } : {}) };
+      epUsed[key] = ep; epReasons[key] = reason; if (r.fallback) epFallback[key] = r.fallback; else delete epFallback[key];
+      say(`${key}: onnxruntime-web ${ORT_VERSION} on ${ep}${ep === 'webgpu' && webGpuCompatNote() ? ` (${webGpuCompatNote()})` : ''}`); return r;
+    } catch (e) { last = e; } }
     throw new Error(`${key}: could not create an ONNX session (${last && last.message})`);
-  })().catch((e) => { delete sessions[key]; throw e; }));
+  })();
+  p.then((r) => { p.rec = r; }, () => { if (sessions[key] === p) delete sessions[key]; });
+  return (sessions[key] = p);
+}
+function fallBack(key, failed, e, say) {
+  if (failed.fellBack) return fallingBack[key] || loadSession(key, say, failed);
+  failed.fellBack = true;
+  const kind = classifyGpuError(e), msg = String((e && e.message) || e).slice(0, 120);
+  const why = kind === 'compile' ? 'shader compile' : kind === 'transient' ? `transient: ${msg}` : msg;
+  const prev = gpuPins[key];
+  gpuPins[key] = { why, transient: kind === 'transient', retried: !!(prev && prev.retried), retryNow: false };
+  if (kind === 'compile') gpuBroken = why;
+  if (sessions[key] && sessions[key].rec === failed) delete sessions[key];
+  releaseWhenIdle(failed);
+  const compat = webGpuCompatNote(); say(`${key}: WebGPU failed on this browser (${why}${compat ? `; ${compat}` : ''}); running on WASM`);
+  const p = loadSession(key, say, failed).then((r) => { if (r.ep === 'webgpu') throw e; r.fallback = r.fallback || `webgpu -> ${r.ep}: ${why}`; epFallback[key] = r.fallback; return r; });
+  fallingBack[key] = p; const done = () => { if (fallingBack[key] === p) delete fallingBack[key]; }; p.then(done, done);
+  return p;
 }
 async function runSession(key, feeds, say) {
-  const s = await loadSession(key, say), cur = sessions[key], ep = epUsed[key];
-  try { return await s.run(feeds); } catch (e) {
-    if (ep !== 'webgpu' || isCancel(e)) throw e;
-    const why = isShaderError(e) ? 'shader compile' : String((e && e.message) || e).slice(0, 120);
-    gpuFailed[key] = why; if (isShaderError(e)) gpuBroken = why;
-    if (sessions[key] === cur) { delete sessions[key]; try { await s.release?.(); } catch (_) { /* dropped either way */ } }
-    const compat = webGpuCompatNote(); say(`${key}: WebGPU failed on this browser (${why}${compat ? `; ${compat}` : ''}); running on WASM`);
-    const s2 = await loadSession(key, say);
-    if (epUsed[key] === 'webgpu') throw e;
-    return s2.run(feeds);
+  const r = await loadSession(key, say);
+  let res;
+  try { res = await runOn(r, feeds); } catch (e) {
+    if (r.ep !== 'webgpu' || isCancel(e)) throw e;
+    return runOn(await fallBack(key, r, e, say), feeds);
   }
+  // a WebGPU run succeeded: its weights are no longer needed for a fallback, and a transient pin is lifted
+  if (r.ep === 'webgpu') { delete r.buf; if (!r.fellBack && gpuPins[key] && gpuPins[key].transient) delete gpuPins[key]; }
+  return res;
 }
 // The session of a reference model: its run() falls back to WASM when WebGPU fails at run time (see runSession).
 export async function getSession(key, say = () => {}) {
   await loadSession(key, say);
   return { run: (feeds) => runSession(key, feeds, say) };
 }
-export const ndInfo = () => ({ ort: ORT_VERSION, ep: { ...epUsed }, epReason, threads: ortP ? (globalThis.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1) : null });
-
+// A new job of a model: one pinned to WASM by a transient WebGPU failure tries WebGPU once more (once per pin).
+export function ndJobStart(key) {
+  const pin = gpuPins[key], cur = sessions[key];
+  if (!pin || !pin.transient || pin.retried || gpuBroken || (cur && !cur.rec)) return;
+  pin.retried = true; pin.retryNow = true;
+  if (cur) { delete sessions[key]; releaseWhenIdle(cur.rec); }
+}
+const threads = () => (ortP ? (globalThis.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1) : null);
+// The runtime facts of one model's session (key), or of all of them; epReason is per session.
+export function ndInfo(key) {
+  if (key !== undefined) return { ort: ORT_VERSION, ep: epUsed[key] ?? null, epReason: epReasons[key] ?? '', ...(epFallback[key] ? { epFallback: epFallback[key] } : {}), threads: threads() };
+  return { ort: ORT_VERSION, ep: { ...epUsed }, epReason: { ...epReasons }, epFallback: { ...epFallback }, threads: threads() };
+}
 // ---- helpers
 const counts = (v) => { const o = new Float32Array(v.length); for (let i = 0; i < v.length; i++) o[i] = Math.expm1(v[i]); return o; };   // log(I+1) -> intensity
 export function percentiles(values, lo, hi) {           // numpy-style linear percentiles on a strided sample (<= 400k values)

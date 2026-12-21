@@ -5,7 +5,7 @@
 import { GPUEngine, parseProgram, type Program } from '@legacy/engine.js';
 import { isHier, parseHier, type HierProgram } from '@legacy/hier.js';
 import { components3 } from '@legacy/instances.js';
-import { REF, ndInfo, refTile } from '@legacy/nd/nd-seg.js';
+import { REF, ndInfo, ndJobStart, refTile } from '@legacy/nd/nd-seg.js';
 import { FAMILIES } from '@legacy/route.js';
 import { adjustLogVol, labelVolume, recommendExposure, segRegion, segVolume, type VolumeLike } from '@legacy/seg.js';
 import { Slab, Zarr } from '@legacy/zarr.js';
@@ -401,6 +401,7 @@ export class LocalBackends {
         const vol = await this.volumes.open(job.src);
         const M = REF[job.kind];
         if (!M) throw new Error(`unknown reference model ${job.kind}`);
+        ndJobStart(job.kind);
         const t = tilingFor(job, { backend: id, levels: vol.levels, M, viewIndependent: false, fresh: !!job.fresh });
         return { key: job.key, core: t.core, halo: t.halo, align: t.align, bounds: t.bounds, caps: caps(id, false, false) };
       },
@@ -426,7 +427,7 @@ export class LocalBackends {
         });
         const full = ves ? r.cls! : r.lab!;
         const objs = ves ? [] : keepObjects((r.objs ?? []) as unknown as Detection[], tile, job);
-        const info = ndInfo() as unknown as Record<string, unknown>;
+        const info = ndInfo(job.kind) as unknown as Record<string, unknown>;
         return { lab: cropToCore(u32(full), tile.read, tile.core, Z), z0: zA2, z1: zB2, n: ves ? 0 : (r.n ?? 0), objs, info };
       },
     };
