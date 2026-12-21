@@ -70,11 +70,12 @@ const LIST = {
   '*.ome.zarr': [...assetRows, notOpenable].map((a) => ({ asset_id: a.zarr, path: bids(a) + '.ome.zarr', zarr: a.zarr, blob: null, size: 1 })),
   '*_SPIM.json': assetRows.filter((a) => slabSidecar.get(`${a.sub}/${a.sample}/${a.stain}`)).map((a) => ({ path: bids(a) + '.json', zarr: null, blob: slabSidecar.get(`${a.sub}/${a.sample}/${a.stain}`), size: 300 })),
 };
-const api = { hits: 0, fail: false, leaks: [] };
+const api = { hits: 0, fail: false, hang: false, leaks: [] };
 const dandiApi = await stubDandiApi(ctx, (route) => {
   const req = route.request(), u = new URL(req.url()), hd = req.headers(); api.hits++;
   if (hd.cookie || hd.referer || hd.authorization) api.leaks.push(Object.keys(hd).join(','));
   if (api.fail) return route.fulfill({ status: 503, headers: CORS, body: 'unavailable (stub)' });
+  if (api.hang) return new Promise(() => {});   // never answers (the tab is closed instead)
   const all = LIST[u.searchParams.get('glob')] || [], n = +u.searchParams.get('page_size') || 100, p = +u.searchParams.get('page') || 1;
   let next = null; if (p * n < all.length) { const v = new URL(u); v.searchParams.set('page', String(p + 1)); next = v.href; }
   return route.fulfill({ status: 200, contentType: 'application/json', headers: CORS, body: JSON.stringify({ count: all.length, next, previous: null, results: all.slice((p - 1) * n, p * n) }) });
@@ -111,7 +112,8 @@ check('the page and the viewer start', hookUp);
 if (!hookUp) await done();
 
 // 1. the list
-const listed = await until((n) => document.querySelectorAll('#hw-ex-list li').length === n, samples.size, 30000);
+// the snapshot is listed at once (source snapshot-pending) and the live listing replaces it: wait for the live one
+const listed = await until((n) => document.querySelectorAll('#hw-ex-list li').length === n && document.getElementById('hw-ex-intro').dataset.source === 'live', samples.size, 30000);
 let cs = await cards();
 check(`Explore lists every sample (${samples.size}) with its stains`, listed && (await page.evaluate(() => document.body.dataset.hwMode === 'explore' && document.body.dataset.hwExplore === 'browse'))
   && cs.every((c) => c.stains.length > 0 && JSON.stringify([...c.stains].sort()) === JSON.stringify([...samples.get(`${c.sub}/${c.sample}`).stains].sort())), `${cs.length} cards`);
@@ -192,10 +194,33 @@ check('a reload lists from the session copy (no API request)', it0.source === 'l
 api.fail = true;
 const p2 = await ctx.newPage();
 await p2.goto(`http://localhost:${PORT}/`);
-const snapListed = await p2.waitForFunction((n) => document.querySelectorAll('#hw-ex-list li').length === n, samples.size, { timeout: 90000 }).then(() => true, () => false);
+const snapListed = await p2.waitForFunction((n) => document.querySelectorAll('#hw-ex-list li').length === n && document.getElementById('hw-ex-intro').dataset.source === 'snapshot', samples.size, { timeout: 90000 }).then(() => true, () => false);
 const it2 = await p2.evaluate(() => { const e = document.getElementById('hw-ex-intro'); return { source: e?.dataset.source, text: e?.textContent || '' }; });
 const big = await p2.evaluate(() => document.querySelector('#hw-ex-list li[data-sub="MITU01"][data-sample="90"]')?.textContent || '');
 check('the API failing: the snapshot is listed (every sample, its sizes), and the page says so', snapListed && it2.source === 'snapshot'
   && /DANDI API did not answer \(HTTP 503\)/.test(it2.text) && it2.text.includes(`snapshot of ${cat.built}`) && /\d (GB|TB)/.test(big), it2.text.slice(-160));
 await p2.close();
+
+// 8. the API hangs (a new tab): the snapshot is listed at once, not after the listing's 30 s limit, and says it is asking
+api.fail = false; api.hang = true;
+const p3 = await ctx.newPage(), ts3 = Date.now();
+await p3.goto(`http://localhost:${PORT}/`);
+const snapNow = await p3.waitForFunction((n) => document.querySelectorAll('#hw-ex-list li').length === n && document.getElementById('hw-ex-intro').dataset.source === 'snapshot-pending', samples.size, { timeout: 20000 }).then(() => true, () => false);
+const it3 = await p3.evaluate(() => document.getElementById('hw-ex-intro')?.textContent || '');
+check('the API hanging: the snapshot is listed at once (well before the 30 s limit), and the page says it is still asking', snapNow && /asking the DANDI API/.test(it3), `${((Date.now() - ts3) / 1000).toFixed(1)} s | ${it3.slice(-120)}`);
+await p3.close();
+api.hang = false;
+
+// 9. a page opened in another mode (here Workbench) fetches nothing for Explore until Explore is shown
+// (the catalog, the API listing and the sidecars are Explore's alone; the shell itself reads assets.json and the zarrs)
+const p4 = await ctx.newPage(), asked = [];
+p4.on('request', (r) => { if (/\/catalog\.json$|api\.dandiarchive\.org|dandiarchive\.s3\.amazonaws\.com\/blobs\//.test(r.url())) asked.push(r.url().slice(0, 100)); });
+await p4.goto(`http://localhost:${PORT}/?app=workbench`);
+await p4.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready && h.core); }, null, { timeout: 150000 }).catch(() => {});
+await p4.waitForTimeout(3000);
+const before4 = asked.length, cards4 = await p4.evaluate(() => document.querySelectorAll('#hw-ex-list li').length);
+await p4.click('#hw-modeswitch button[data-mode="explore"]');
+const shown4 = await p4.waitForFunction((n) => document.querySelectorAll('#hw-ex-list li').length === n && document.getElementById('hw-ex-intro').dataset.source === 'live', samples.size, { timeout: 30000 }).then(() => true, () => false);
+check('a page opened in Workbench loads no catalog, listing or sidecar until Explore is shown, then lists it', before4 === 0 && cards4 === 0 && shown4 && asked.length > 0, `before ${before4} (${asked.slice(0, 2).join(' ; ')}), cards ${cards4}, after ${asked.length}`);
+await p4.close();
 await done();
