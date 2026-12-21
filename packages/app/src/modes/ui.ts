@@ -35,8 +35,12 @@ import {
   type ReviewState,
 } from './review.js';
 import {
+  COMPARE_EMPTY,
+  COMPARE_EXPLAINER,
+  comparePresets,
   LINK_KEYS,
   MODE_SPECS,
+  type Preset,
   MODES,
   blindHides,
   classForKey,
@@ -359,9 +363,23 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     linkBoxes.set(k, c);
     links.append(h('label', { className: 'check' }, c, LINK_LABEL[k]));
   }
+  // what Compare is for (#151): a one-line explanation, presets that fill both sides, and an empty state
+  const presetRow = h('div', { className: 'hw-presets', id: 'hw-presets', role: 'group', 'aria-label': 'Presets' });
+  const emptyState = h(
+    'div',
+    { id: 'hw-cmp-empty', hidden: true, role: 'status' },
+    h('b', {}, COMPARE_EMPTY),
+    ' ',
+    h('button', { type: 'button', onclick: () => setMode('annotate') }, 'Annotate'),
+    h('button', { type: 'button', onclick: () => setMode('workbench') }, 'Run a model (Workbench)'),
+    h('button', { type: 'button', onclick: () => showData() }, 'Open a sample with several stains (Explore)'),
+  );
   panel(
     'compare',
     'above',
+    h('p', { id: 'hw-cmp-explain' }, COMPARE_EXPLAINER),
+    h('div', { className: 'hw-presets-wrap' }, h('span', { className: 'note' }, 'Presets'), presetRow),
+    emptyState,
     h('div', { className: 'hw-group' }, h('b', {}, 'A'), pickA),
     h('div', { className: 'hw-group' }, h('b', {}, 'B'), pickB),
     h(
@@ -559,10 +577,19 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     }
     return compareLayout([...p.a, ...parked], p.b, session.compare.link, camera());
   };
+  /** leaving Compare: show the parked layers this page hid, and hide again the ones a preset showed (as they were) */
   function unparkAll() {
     const v = viewer();
-    if (v) setLayersVisible(v, [...parkedHidden], true);
+    if (v) {
+      setLayersVisible(
+        v,
+        [...parkedHidden].filter((n) => !presetShown.has(n)),
+        true,
+      );
+      setLayersVisible(v, [...presetShown], false);
+    }
     parkedHidden.clear();
+    presetShown.clear();
     parked = [];
   }
 
@@ -585,7 +612,10 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     render();
     if (to === 'annotate') enterAnnotate();
     if (to === 'review') enterReview();
-    if (to === 'compare') renderPickers();
+    if (to === 'compare') {
+      renderPickers();
+      renderPresets(true);
+    }
     if (to === 'workbench') renderWbLayers();
   }
 
@@ -771,6 +801,49 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   };
 
   // ------------------------------------------------------------ Compare actions
+  let presets: Preset[] = [];
+  let presetKey = '';
+  let presetOn = '';
+  /** layers a preset made visible (a channel that opened hidden): hidden again on leaving Compare */
+  const presetShown = new Set<string>();
+  function renderPresets(force = false) {
+    const c = core();
+    const layers = c ? c.layers() : [];
+    presets = comparePresets(layers, shell.current?.channels ?? []);
+    const key = JSON.stringify([presets.map((p) => [p.id, p.label, p.enabled, p.hint]), presetOn]);
+    if (key === presetKey && !force) return;
+    presetKey = key;
+    presetRow.replaceChildren(
+      ...presets.map((p) =>
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'hw-preset',
+            dataset: { preset: p.id },
+            disabled: !p.enabled,
+            title: p.hint,
+            'aria-pressed': String(p.id === presetOn),
+            onclick: () => applyPreset(p.id),
+          },
+          p.label,
+          p.id === 'two-annotators' ? h('span', { className: 'hw-needs' }, ' (needs #25)') : null,
+        ),
+      ),
+    );
+    emptyState.hidden = presets.some((p) => p.enabled);
+  }
+  /** one click fills both sides: the preset's layers, shown, in A and B */
+  function applyPreset(id: string) {
+    const p = presets.find((x) => x.id === id);
+    const v = viewer();
+    if (!p || !p.enabled || !v) return;
+    for (const n of setLayersVisible(v, p.show, true)) presetShown.add(n);
+    presetOn = p.id;
+    session.compare = { ...session.compare, a: [...p.a], b: [...p.b] };
+    relayoutCompare();
+    renderPresets(true);
+  }
   let pickerKey = '';
   function renderPickers(force = false) {
     const c = core();
@@ -800,6 +873,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     renderPickers(true);
   }
   function toggleGroupLayer(side: 'a' | 'b', name: string, on: boolean) {
+    presetOn = '';
     const cur = session.compare[side].filter((n) => n !== name);
     session.compare = { ...session.compare, [side]: on ? [...cur, name] : cur };
     relayoutCompare();
@@ -829,8 +903,10 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const names = new Set(c.layers().map((l) => l.name));
     const lost = (now: string[], want: string[]) => !now.length && want.some((n) => names.has(n));
     if (lost(p.a, session.compare.a) || lost(p.b, session.compare.b)) setLayout(v, compareNow());
-    else if (JSON.stringify(p) !== JSON.stringify({ a: session.compare.a, b: session.compare.b }))
+    else if (JSON.stringify(p) !== JSON.stringify({ a: session.compare.a, b: session.compare.b })) {
       session.compare = { ...session.compare, ...p };
+      presetOn = ''; // the person edited a group in Neuroglancer: no longer the preset
+    }
     renderPickers();
   }
 
@@ -1048,6 +1124,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       byId<HTMLIFrameElement>('ng')?.contentWindow?.addEventListener('keydown', onKey, true);
       blindHidden = [];
       parkedHidden.clear(); // the old frame's layers
+      presetShown.clear();
       parked = [];
       applyViewer(planSwitch(session, session.mode, undefined, session.mode === 'compare' ? compareNow() : 'xy'));
       if (session.mode === 'annotate') enterAnnotate();
@@ -1065,7 +1142,10 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       syncTool();
       if (tick % 4 === 0) renderRef();
     }
-    if (session.mode === 'compare' && tick % 2 === 0) watchCompare();
+    if (session.mode === 'compare' && tick % 2 === 0) {
+      watchCompare();
+      renderPresets();
+    }
     if (session.mode === 'explore' && tick % 2 === 0) explore.tick();
     if (session.mode === 'workbench' && !layTab.hidden && tick % 5 === 0) renderWbLayers();
     tick++;
