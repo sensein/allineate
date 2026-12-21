@@ -291,8 +291,15 @@ def bias_field(rng, shape, spacing_um, sigma, scale_um):
 
 
 def render(rng, scene: Scene, domain=DOMAIN):
-    """(image in log(I + 1), inst uint16, vessel mask, tissue mask, params) for one scene on its full grid."""
-    from scipy.ndimage import gaussian_filter
+    """(image in log(I + 1), inst uint16, vessel mask, tissue mask, params, faint) for one scene on its full grid:
+    ``render_geometry`` then ``render_appearance`` with the same generator (the draws of a single render are unchanged
+    by the split, so every published seed gives the volume it gave before #181)."""
+    geo = render_geometry(rng, scene, domain)
+    return render_appearance(rng, scene, geo, domain)
+
+
+def render_geometry(rng, scene: Scene, domain=DOMAIN) -> dict:
+    """The tissue itself: tissue edge, vessels and nucleus instances (all nuclei, before the visibility floor)."""
     shape, sp = scene.shape, np.asarray(scene.spacing_um, float)
     ext = np.asarray(shape) * sp
     prm = {}
@@ -324,6 +331,21 @@ def render(rng, scene: Scene, domain=DOMAIN):
     inst = rasterize(shape, sp, centers, radii, rng, domain.axis_ratio, _u(rng, domain.shape_noise))
     inst[ves | ~tissue] = 0
     inst = relabel(inst)
+    prm["nuclei_placed"] = int(len(radii))
+    return dict(tissue=tissue, ves=ves, nv=nv, inst=inst, prm=prm)
+
+
+def render_appearance(rng, scene: Scene, geo: dict, domain=DOMAIN):
+    """How the tissue ``geo`` looks: texture, per-nucleus brightness, vessel contrast, PSF, bias field,
+    Poisson-Gaussian noise and the camera offset, then the visibility floor. Returns what ``render`` returns. Called
+    twice on one geometry with independent generators, it gives two acquisitions of the same tissue
+    (``generate_pair``)."""
+    from scipy.ndimage import gaussian_filter
+    shape, sp = scene.shape, np.asarray(scene.spacing_um, float)
+    tissue, ves, nv, inst = geo["tissue"], geo["ves"], geo["nv"], geo["inst"]
+    lec = scene.stain == "LEC"
+    prm = dict(geo["prm"])
+    n_placed = prm.pop("nuclei_placed")
     # intensity in linear units
     tex = smooth_field(rng, shape, sp, _u(rng, domain.texture_sigma), _u(rng, domain.texture_scale_um))
     level = np.where(tissue, 0.0, _u(rng, domain.nontissue_offset_log)).astype(np.float32) + tex
@@ -361,7 +383,7 @@ def render(rng, scene: Scene, domain=DOMAIN):
     prm.update(psf_fwhm_um=[round(fa, 3), round(fl, 3), round(fl, 3)], bias_sigma=round(bias_s, 4),
                bias_scale_um=round(bias_l, 1), photons=round(ph, 2), read_noise=round(rd, 3), dark=round(dark, 3),
                object_cv=round(cv, 3),
-               nuclei_placed=int(len(radii)), nuclei=n, nuclei_visible=int(inst.max()))
+               nuclei_placed=n_placed, nuclei=n, nuclei_visible=int(inst.max()))
     return img, inst, ves, tissue, prm, faint
 
 
@@ -457,6 +479,40 @@ def generate(seed, shape=(16, 128, 128), priors=None, stain=None, spacing_um=Non
     ignores them and scoring drops predictions that fall on them); ``observed`` bool; ``spacing_um``
     (z = the plane spacing for compact stacks); ``p01`` / ``p99`` of the whole volume before any voxel is removed
     (as the bank's rows carry them); ``vessels``, ``tissue``; ``meta`` (every drawn parameter)."""
+    return _generate(seed, shape, priors, stain, spacing_um, case, domain)[0]
+
+
+def generate_pair(seed, shape=(16, 128, 128), priors=None, stain=None, spacing_um=None, case=None, domain=DOMAIN,
+                  cross_stain_p=0.25):
+    """Two acquisitions of one tissue (issue #181): the geometry (tissue edge, vessels, nuclei) and the case recipe
+    are shared, the appearance is drawn twice with independent generators: texture, per-nucleus brightness, vessel
+    contrast, PSF, bias field, noise and camera offset, the tissue level (p50) and the contrast prior. With
+    probability ``cross_stain_p`` the second render takes another stain's contrast and intensity priors and vessel
+    polarity (a synthetic cross-stain pair; real 000108 stains come from different sections, so real pairs are not
+    voxel-aligned). The first sample is exactly ``generate(seed, ...)``. Each sample has its own visibility floor:
+    a nucleus faint in one render is a don't-care there and truth in the other."""
+    a, b = _generate(seed, shape, priors, stain, spacing_um, case, domain, pair=float(cross_stain_p))
+    return a, b
+
+
+def appearance_scene(rng, scene: Scene, priors=None, domain=DOMAIN, cross_stain_p=0.25) -> Scene:
+    """The scene of a second render of ``scene``'s tissue: same grid, size and density; tissue level and contrast
+    drawn again (from another stain's priors with probability ``cross_stain_p``)."""
+    st = scene.stain
+    if rng.random() < cross_stain_p:
+        others = [s for s in STAINS if s != st]
+        st = others[int(rng.integers(len(others)))]
+    g = grids(priors, st, domain.max_voxel_um)
+    near = min(g, key=lambda t: abs(math.log(t[0][2] / scene.spacing_um[2])))
+    _, p01, p50, p99 = near
+    p50 = p50 + float(rng.normal(0, 0.5))
+    fb = FALLBACK[st]
+    c = max(_prior(priors, st, "contrast_log", fb["contrast_log"]), 0.15) * _logu(rng, domain.contrast_factor)
+    return Scene(st, scene.spacing_um, scene.shape, float(p01), float(p50), float(p99), scene.diameter_um,
+                 scene.density_per_mm3, float(c))
+
+
+def _generate(seed, shape, priors, stain, spacing_um, case, domain, pair=None):
     rng = np.random.default_rng(np.random.SeedSequence([int(seed), 157]))
     row = layout = None
     if case is not None:
@@ -471,32 +527,44 @@ def generate(seed, shape=(16, 128, 128), priors=None, stain=None, spacing_um=Non
         full_shape = (shape[0] * s, *shape[1:])
         row["kept_planes"] = ";".join(map(str, range(int(row["kept_planes"].split(";")[0]), full_shape[0], s)))
     scene = draw_scene(rng, full_shape, priors, stain, spacing_um, domain)
-    img, inst, ves, tissue, prm, faint = render(rng, scene, domain)
-    p01, p99 = (float(v) for v in np.percentile(img, [1, 99]))
-    obs = np.ones(img.shape, bool)
-    sp = np.asarray(scene.spacing_um, np.float32)
-    planes = np.arange(img.shape[0])
+    geo = render_geometry(rng, scene, domain)
+    renders = [(scene, render_appearance(rng, scene, geo, domain))]
+    if pair is not None:
+        rng_b = np.random.default_rng(np.random.SeedSequence([int(seed), 157, 2]))
+        scene_b = appearance_scene(rng_b, scene, priors, domain, pair)
+        renders.append((scene_b, render_appearance(rng_b, scene_b, geo, domain)))
+    sp0 = np.asarray(scene.spacing_um, np.float32)
     if row is not None:
-        row = _finish_box(row, img.shape, rng)
-        row.update(voxel_z_um=sp[0], voxel_y_um=sp[1], voxel_x_um=sp[2])
+        row = _finish_box(row, renders[0][1][0].shape, rng)
+        row.update(voxel_z_um=sp0[0], voxel_y_um=sp0[1], voxel_x_um=sp0[2])
         kept = [int(k) for k in row["kept_planes"].split(";")]
         if len(kept) > 1:
-            row["plane_spacing_um"] = float(np.diff(kept).min() * sp[0])
-        img, obs, planes = CS.apply_case(img, row, layout)
-        inst, ves, tissue, faint = inst[planes], ves[planes], tissue[planes], faint[planes]
-        sp = CS.case_spacing(row, layout)
-        if layout == "compact":
-            inst = relabel(inst)
-    meta = dict(seed=int(seed), stain=scene.stain, spacing_um=[round(float(s), 5) for s in sp],
-                grid_spacing_um=[round(s, 5) for s in scene.spacing_um], p50=round(scene.p50, 4),
-                diameter_um=round(scene.diameter_um, 3), density_per_mm3=round(scene.density_per_mm3, 1),
-                contrast_log=round(scene.contrast_log, 4), case=None if row is None else row.get("case"),
-                layout=layout, kept_planes=None if row is None else row["kept_planes"],
-                gap_box=None if row is None else row.get("gap_box"), n_instances=int(inst.max()), **prm)
-    return dict(image=np.ascontiguousarray(img, np.float32), inst=np.ascontiguousarray(inst), observed=obs,
-                faint=np.ascontiguousarray(faint),
-                spacing_um=np.asarray(sp, np.float32), p01=p01, p99=p99, vessels=ves, tissue=tissue,
-                planes=np.asarray(planes), meta=meta)
+            row["plane_spacing_um"] = float(np.diff(kept).min() * sp0[0])
+    out = []
+    for k, (sc, (img, inst, ves, tissue, prm, faint)) in enumerate(renders):
+        p01, p99 = (float(v) for v in np.percentile(img, [1, 99]))
+        obs = np.ones(img.shape, bool)
+        sp = sp0
+        planes = np.arange(img.shape[0])
+        if row is not None:
+            img, obs, planes = CS.apply_case(img, row, layout)
+            inst, ves, tissue, faint = inst[planes], ves[planes], tissue[planes], faint[planes]
+            sp = CS.case_spacing(row, layout)
+            if layout == "compact":
+                inst = relabel(inst)
+        meta = dict(seed=int(seed), stain=sc.stain, spacing_um=[round(float(s), 5) for s in sp],
+                    grid_spacing_um=[round(s, 5) for s in sc.spacing_um], p50=round(sc.p50, 4),
+                    diameter_um=round(sc.diameter_um, 3), density_per_mm3=round(sc.density_per_mm3, 1),
+                    contrast_log=round(sc.contrast_log, 4), case=None if row is None else row.get("case"),
+                    layout=layout, kept_planes=None if row is None else row["kept_planes"],
+                    gap_box=None if row is None else row.get("gap_box"), n_instances=int(inst.max()), **prm)
+        if k:
+            meta.update(render=k, geometry_stain=scene.stain)
+        out.append(dict(image=np.ascontiguousarray(img, np.float32), inst=np.ascontiguousarray(inst), observed=obs,
+                        faint=np.ascontiguousarray(faint),
+                        spacing_um=np.asarray(sp, np.float32), p01=p01, p99=p99, vessels=ves, tissue=tissue,
+                        planes=np.asarray(planes), meta=meta))
+    return out
 
 
 def normalize(sample):

@@ -94,9 +94,13 @@ without editing the script. Each test gets these variables, and the rest of the 
 
 The tests listed as manual today are the pilot diagnostics (`ng_auto`, `ng_bridge`, `py_bridge`, `shell`, `shell_link`: they
 print results for a person to read), `nd_bridge` (a retired Neurodesk model whose weights fetch from Hugging Face fails
-in headless Chromium on ORCD with HTTP 405), `onnx_parity` and `onnx_csp` (the U-Net export against PyTorch, issue #15:
-the weights are on Hugging Face, but the PyTorch references are not hosted). The reasons are in
-`demo/test/slurm-only.txt`. `ng_link`, whose pilot `viewer.html` was gone, was deleted with the pilot archive (#7).
+in headless Chromium on ORCD with HTTP 405) and `onnx_parity` (the U-Net export against PyTorch, issue #15: the weights
+are on Hugging Face, but the PyTorch references are not hosted). The reasons are in `demo/test/slurm-only.txt`. `ng_link`,
+whose pilot `viewer.html` was gone, was deleted with the pilot archive (#7). `onnx_csp` runs in CI since #109, against a
+small committed reference (`demo/test/onnx_csp/`); it gets the U-Net's weights from `WEIGHTS` (a directory holding the
+registry's files; CI restores it from its cache, keyed by the file's SHA-256), and without it downloads them once into
+`build/weights-cache` (`WEIGHTS_CACHE`) with Node, checked by size and SHA-256 (`scripts/fetch_weights.mjs`), so it also
+runs where headless Chromium cannot reach the Hub.
 
 ## Shards
 
@@ -108,8 +112,8 @@ recent runs (seconds on a typical runner, about 40% more on a slow one):
 | Shard | Tests | Test time |
 | ----- | ----- | --------- |
 | 1 | smoke (first), preview_path, vendor, shapes, link_restore, about | ~250 s |
-| 2 | trace, trace_plane, channels | ~420 s |
-| 3 | ui_modes, viewer_core, sw_routing, label_sources, hier_seg | ~310 s |
+| 2 | trace, trace_plane, channels, onnx_csp (#109: 23 s in its first CI run) | ~445 s |
+| 3 | ui_modes, py_pane, viewer_core, sw_routing, label_sources, hier_seg | ~340 s |
 | 4 | csp, shape_edit, regions_list, fresh_link, py_demos | ~270 s |
 | 5 | runtime (the segmentation runtime test, alone) | ~350 s |
 

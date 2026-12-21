@@ -26,7 +26,7 @@ const image: LayerSpec = {
   source: `zarr://https://dandiarchive.s3.amazonaws.com/zarr/${Z1}/`,
   shader: '#uicontrol float lo slider\nvoid main(){}',
 };
-const det: LayerSpec = { type: 'annotation', name: 'hwseg detections', annotations: [] };
+const det: LayerSpec = { type: 'annotation', name: 'allineate detections', annotations: [] };
 const mine: LayerSpec = { type: 'annotation', name: 'my notes', annotations: [] };
 
 describe('view state', () => {
@@ -50,15 +50,28 @@ describe('layer list edits', () => {
   it('replace drops the selected layers, keeps order, appends and never mutates the input', () => {
     const cur = [image, det, mine];
     const frozen = JSON.stringify(cur);
-    const out = replaceLayers(cur, (l) => isHwLayer(l.name), [{ type: 'segmentation', name: 'hwseg cells' }]);
-    expect(out.map((l) => l.name)).toEqual(['strip', 'my notes', 'hwseg cells']);
+    const out = replaceLayers(cur, (l) => isHwLayer(l.name), [{ type: 'segmentation', name: 'allineate cells' }]);
+    expect(out.map((l) => l.name)).toEqual(['strip', 'my notes', 'allineate cells']);
     expect(JSON.stringify(cur)).toBe(frozen);
+  });
+  it('an old link: `hwseg ...` result layers are still the app layers, and a new run replaces them with `allineate ...`', () => {
+    const old: LayerSpec = { type: 'segmentation', name: 'hwseg tissue / white-matter segmentation' };
+    expect(isHwLayer(old.name)).toBe(true);
+    expect(isHwLayer('hwseg detections')).toBe(true);
+    expect(isHwLayer('hwsegment notes')).toBe(false);
+    expect(isHwLayer('my allineate notes')).toBe(false);
+    const s: ViewState = { position: [1, 2, 3], crossSectionScale: 2, layout: 'xy', layers: [image, old, mine] };
+    expect(viewKey(s, isHwLayer)).toBe(viewKey({ ...s, layers: [image, mine] }, isHwLayer));
+    const out = replaceLayers(s.layers!, (l) => isHwLayer(l.name), [
+      { type: 'segmentation', name: 'allineate tissue / white-matter segmentation' },
+    ]);
+    expect(out.map((l) => l.name)).toEqual(['strip', 'my notes', 'allineate tissue / white-matter segmentation']);
   });
   it('upsert replaces a layer of the same name and puts it last; remove by name or predicate', () => {
     const out = upsertLayer([image, mine, det], { ...mine, annotationColor: '#fff' });
-    expect(out.map((l) => l.name)).toEqual(['strip', 'hwseg detections', 'my notes']);
+    expect(out.map((l) => l.name)).toEqual(['strip', 'allineate detections', 'my notes']);
     expect(out[2]!.annotationColor).toBe('#fff');
-    expect(removeLayers(out, 'my notes').map((l) => l.name)).toEqual(['strip', 'hwseg detections']);
+    expect(removeLayers(out, 'my notes').map((l) => l.name)).toEqual(['strip', 'allineate detections']);
     expect(removeLayers(out, (l) => l.type === 'annotation').map((l) => l.name)).toEqual(['strip']);
   });
   it('exposure goes on the first image layer, only when its shader has our sliders', () => {
@@ -71,9 +84,9 @@ describe('layer list edits', () => {
     expect(image.shaderControls).toBeUndefined();
   });
   it('segmentation layer defaults', () => {
-    expect(segLayer('hwseg x', 'precomputed://u', 0.4, { segmentColors: { 1: '#fff' } })).toEqual({
+    expect(segLayer('allineate x', 'precomputed://u', 0.4, { segmentColors: { 1: '#fff' } })).toEqual({
       type: 'segmentation',
-      name: 'hwseg x',
+      name: 'allineate x',
       source: 'precomputed://u',
       selectedAlpha: 0.4,
       notSelectedAlpha: 0,
@@ -92,8 +105,8 @@ describe('layer list edits', () => {
     ]);
   });
   it('restamp gives virtual segmentation sources a new stamp (string and object sources), optionally for one id', () => {
-    const a = segLayer('hwseg a', 'precomputed://http://h/virtual/seg/AAA', 0.5);
-    const b = segLayer('hwseg b', { url: 'precomputed://http://h/virtual/seg/BBB.old1' }, 0.5);
+    const a = segLayer('allineate a', 'precomputed://http://h/virtual/seg/AAA', 0.5);
+    const b = segLayer('allineate b', { url: 'precomputed://http://h/virtual/seg/BBB.old1' }, 0.5);
     const c = segLayer('other', 'precomputed://http://h/elsewhere/CCC', 0.5);
     const { layers, n } = restampSegSources([image, a, b, c], 'k2');
     expect(n).toBe(2);

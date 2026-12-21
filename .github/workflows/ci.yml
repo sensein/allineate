@@ -31,7 +31,7 @@ jobs:
       tested: ${{ steps.vouch.outcome == 'success' && steps.vouch.outputs.tested == 'true' }}
       run_url: ${{ steps.vouch.outputs.run_url }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - name: The tree of the commit this run checked out (a pull request run checks out the pull request merged into its base)
         id: tree
@@ -62,13 +62,16 @@ jobs:
     if: ${{ !cancelled() && needs.tree.outputs.tested != 'true' }}   # a failed tree job runs everything
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         id: py
         with: { python-version: "3.12" }   # the newest 3.12 patch release, as before (3.12.1 fails the hwseg.train CLI test: argparse)
+      # uv itself checked by SHA-256. No Actions cache (#104): setup-uv caches by default ("auto"), restoring and saving
+      # under a predictable key, and any job of a run on main can write cache entries, so a run that deploys could install
+      # whatever an earlier job left there. Every run downloads the locked packages afresh (docs/dev/PINS.md, "Python").
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with: { version: "0.13.12", require-checksums: true }   # uv itself checked by SHA-256
+        with: { version: "0.13.12", require-checksums: true, enable-cache: false }
       # exact versions and hashes from uv.lock, torch from the PyTorch CPU index as locked; --locked fails if uv.lock is stale.
       # The package itself is not built (its build backend is not in the lock): the tests import it from src/.
       - name: Install from uv.lock (CPU torch; the onnx group for the ONNX export parity test, #12)
@@ -85,7 +88,7 @@ jobs:
     if: ${{ !cancelled() && needs.tree.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22, cache: npm }
@@ -128,7 +131,7 @@ jobs:
     outputs:
       ok: ${{ steps.upload.outcome == 'success' }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with: { persist-credentials: false }
       - name: Each open pull request's site under pr-<n>/ (scripts/pr_previews.py)
@@ -157,7 +160,7 @@ jobs:
     timeout-minutes: 30
     permissions: { contents: read }
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
@@ -229,7 +232,7 @@ jobs:
       # a demo/test/*_test.mjs step stops after E2E_TEST_MINUTES (default 20) with a line naming the test (demo/test/watchdog.mjs)
       NODE_OPTIONS: --import=${{ github.workspace }}/demo/test/watchdog.mjs
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
         env: { NODE_OPTIONS: "" }   # the runner's node starts this action before the watchdog file is checked out
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -244,6 +247,24 @@ jobs:
           test -f "$RUNNER_TEMP/site/ng/index.html" || { echo "the site artifact has no ng/ (Neuroglancer build missing)"; exit 1; }
       - name: Install Playwright and Chromium
         run: npm ci --ignore-scripts && npx playwright install --with-deps chromium
+      # The weights of the network onnx_csp_test.mjs runs (issue #109), cached by their SHA-256 as the registry pins it: a run
+      # downloads them from the registry's commit-pinned Hugging Face URL only when no cache entry has that key. Whether they come
+      # from the cache or the Hub, scripts/fetch_weights.mjs checks their size and SHA-256 (a mismatch is downloaded again,
+      # never used), and the page checks them once more. Setup steps run in every shard (tests/test_ci_workflows.py): a cache
+      # restore of 22 MB takes seconds.
+      - name: SHA-256 of the real-weights test's weights (unet3d_tissue, fp32, from demo/models/registry.json)
+        id: weights
+        run: node scripts/fetch_weights.mjs --sha256 unet3d_tissue fp32 >> "$GITHUB_OUTPUT"
+      - name: The weights from the cache, keyed by that SHA-256
+        id: weightscache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: "${{ runner.temp }}/weights", key: "onnx-weights-${{ steps.weights.outputs.sha256 }}" }
+      - name: Check them by size and SHA-256, or download them (scripts/fetch_weights.mjs)
+        run: node scripts/fetch_weights.mjs unet3d_tissue fp32 "$RUNNER_TEMP/weights"
+      - name: Cache the checked weights under that key (after a miss only)
+        if: steps.weightscache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: "${{ runner.temp }}/weights", key: "onnx-weights-${{ steps.weights.outputs.sha256 }}" }
       # -- shard 1: smoke first, then the preview path, vector shapes and the quick ones (~4.2 min of tests)
       - name: Smoke test (page, service worker, Python self-test, hello and blob demos, the stable hier_regions model on a small view)
         if: matrix.shard == 1
@@ -269,7 +290,7 @@ jobs:
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site" }
         run: node demo/test/about_test.mjs
-      # -- shard 2: freehand tracing, traced outlines and channels (~7 min)
+      # -- shard 2: freehand tracing, traced outlines, channels, and a network with real weights under the policy (~7.5 min)
       - name: Freehand tracing (drag on a panel, painted layer via the service worker, undo, export / reload, shared link)
         if: matrix.shard == 2
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
@@ -282,7 +303,11 @@ jobs:
         if: matrix.shard == 2
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/channels_test.mjs
-      # -- shard 3: viewer core, page-token routing, UI modes, label sources, hierarchical programs
+      - name: Real weights under the site's policy (unet3d_tissue in the page's worker on WASM and software WebGPU, visit and reload; output vs the stored reference; a policy violation fails; issue #109)
+        if: matrix.shard == 2
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}", WEIGHTS: "${{ runner.temp }}/weights" }
+        run: node demo/test/onnx_csp_test.mjs
+      # -- shard 3: viewer core, page-token routing, UI modes, the Python pane, label sources, hierarchical programs (~5 min)
       - name: Labels from a list, an ontology or free text (the ontology service stubbed; CURIEs in the export, reload offline keeps the labels; issue #148)
         if: matrix.shard == 3
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
@@ -291,6 +316,10 @@ jobs:
         if: matrix.shard == 3
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/ui_modes_test.mjs
+      - name: Python pane beside the viewer (collapse / expand by mouse and keyboard, resize by arrows and drag, Neuroglancer follows, stored per browser, opened by a link with code, below the viewer in one column; issue #218)
+        if: matrix.shard == 3
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/py_pane_test.mjs
       - name: Compute-backend badge next to Run (GPU, CPU, amber after a WebGPU fallback with its reason; issue #186)
         if: matrix.shard == 3
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }

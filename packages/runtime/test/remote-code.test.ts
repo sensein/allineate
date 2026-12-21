@@ -3,7 +3,7 @@
 // the others show what each rule catches, including the exact lines that loaded fzstd, Pyodide and clipper-lib from a CDN
 // before #70.
 import { describe, expect, it } from 'vitest';
-import { ALLOWED_HOSTS, scanText, scanTree, servedFiles, stripComments } from '../../../scripts/check_remote_code.mjs';
+import { ALLOWED_HOSTS, definesFunction, scanText, scanTree, servedFiles, stripComments } from '../../../scripts/check_remote_code.mjs';
 
 const rules = (file: string, text: string) => scanText(file, text).map((f) => f.rule);
 
@@ -59,6 +59,38 @@ describe('the rules', () => {
     expect(rules('demo/a.js', 'const f = eval(text);')).toEqual(['code from text']);
     expect(rules('demo/a.js', "setTimeout('run()', 10);")).toEqual(['code from text']);
     expect(rules('demo/a.js', 'const g = new  Function("return 1");')).toEqual(['code from text']);
+  });
+  it('catch code made from text that the first scan let through: window.eval, Function() without new, a timer given a name (#107)', () => {
+    const bad = [
+      'const s = text; window.eval(s);',
+      "globalThis['eval'](s);",
+      'self.eval(s);',
+      'const f = Function(s);',
+      'const g = window.Function("a", s);',
+      'const s = "tick()"; setTimeout(s, 10);',
+      'setInterval(code);',
+      'const tick = "tick()"; function tock() {} setTimeout(tick, 10);', // a function of another name does not count
+    ];
+    for (const line of bad) expect(rules('demo/a.js', line), line).toEqual(['code from text']);
+    // the same in an inline script of a page
+    expect(rules('demo/index.html', '<script type="module">const s = location.hash.slice(1); setTimeout(s, 0);</script>')).toEqual([
+      'code from text',
+    ]);
+    expect(rules('demo/index.html', '<script>window.eval(name)</script>')).toEqual(['code from text']);
+  });
+  it('allow a timer given a function this file defines, and names that only look like eval or Function', () => {
+    const ok = [
+      'function checkView() {} setTimeout(checkView, 0);',
+      'const tick = () => step(); setInterval(tick, 100);',
+      'const later = async function () {}; setTimeout(later, 5);',
+      'const sleep = (ms) => new Promise((r) => setTimeout(r, ms));',
+      'new Promise((resolve, reject) => setTimeout(reject, 1000));',
+      'setTimeout(() => run(), 10); setTimeout(async () => run()); setTimeout(function () {}, 1);',
+      'AsyncFunction(1); obj.Function(2); myFunction(3); x.eval(4); evaluate(5); window.evaluate(6);',
+    ];
+    for (const line of ok) expect(rules('demo/a.js', line), line).toEqual([]);
+    expect(definesFunction('function $go() {}', '$go')).toBe(true);
+    expect(definesFunction('const go = "go()"', 'go')).toBe(false);
   });
   it('catch a host that is not allowlisted, or computed, wherever the URL is used', () => {
     expect(rules('demo/a.js', "fetch('https://tracker.example/pixel?u=' + id);")).toEqual(['host not allowed: tracker.example']);

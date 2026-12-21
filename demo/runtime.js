@@ -217,9 +217,13 @@ var PriorityQueue = class {
   get size() {
     return this.heap.length;
   }
-  push(item, priority) {
+  /**
+   * Add an item. `seq` orders equal priorities (default: after everything pushed so far); an item pushed back with the `seq`
+   * it first had keeps its place among them. A caller that passes `seq` passes it for every item.
+   */
+  push(item, priority, seq = this.seq++) {
     if (Number.isNaN(priority)) throw new RangeError("priority is NaN");
-    this.heap.push({ item, priority, seq: this.seq++ });
+    this.heap.push({ item, priority, seq });
     this.up(this.heap.length - 1);
   }
   /** the next item without removing it */
@@ -281,17 +285,54 @@ var PriorityQueue = class {
 
 // packages/runtime/src/cache.ts
 var ByteLru = class {
-  constructor(maxBytes, maxEntries = Infinity) {
+  constructor(maxBytes, maxEntries = Infinity, budgetBytes = Infinity) {
     this.maxBytes = maxBytes;
     this.maxEntries = maxEntries;
+    this.budgetBytes = budgetBytes;
   }
   maxBytes;
   maxEntries;
+  budgetBytes;
   m = /* @__PURE__ */ new Map();
   total = 0;
   hits = 0;
   misses = 0;
   evictions = 0;
+  /** bytes the runs in progress reserved for their results (reserve) */
+  held = 0;
+  /** bytes reserved by the runs in progress */
+  get reserved() {
+    return this.held;
+  }
+  /** what the entries may hold now: their own budget, within what the shared budget leaves beside the runs in progress */
+  get capacity() {
+    return Math.max(0, Math.min(this.maxBytes, this.budgetBytes - this.held));
+  }
+  /** room for a run's result in the shared budget beside the other runs in progress (entries are evicted to make it) */
+  get available() {
+    return Math.max(0, this.budgetBytes - this.held);
+  }
+  /** reserve `bytes` of the shared budget for a run's result, evicting entries to make room; returns the release */
+  reserve(bytes) {
+    const b = Math.max(0, bytes);
+    this.held += b;
+    this.trim();
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      this.held -= b;
+    };
+  }
+  /** evict the least recently used entries until they fit the capacity and the entry count */
+  trim() {
+    while ((this.total > this.capacity || this.m.size > this.maxEntries) && this.m.size) {
+      const [k, e] = this.m.entries().next().value;
+      this.m.delete(k);
+      this.total -= e.bytes;
+      this.evictions++;
+    }
+  }
   get(key) {
     const e = this.m.get(key);
     if (!e) {
@@ -306,18 +347,13 @@ var ByteLru = class {
   has(key) {
     return this.m.has(key);
   }
-  /** keep a value; one larger than the whole budget is not kept (returns false) */
+  /** keep a value; one larger than the whole capacity is not kept (returns false) */
   set(key, v, bytes) {
     this.delete(key);
-    if (bytes > this.maxBytes) return false;
+    if (bytes > this.capacity) return false;
     this.m.set(key, { v, bytes });
     this.total += bytes;
-    while ((this.total > this.maxBytes || this.m.size > this.maxEntries) && this.m.size) {
-      const [k, e] = this.m.entries().next().value;
-      this.m.delete(k);
-      this.total -= e.bytes;
-      this.evictions++;
-    }
+    this.trim();
     return true;
   }
   delete(key) {
@@ -337,7 +373,14 @@ var ByteLru = class {
     return [...this.m.keys()];
   }
   get stats() {
-    return { entries: this.m.size, bytes: this.total, hits: this.hits, misses: this.misses, evictions: this.evictions };
+    return {
+      entries: this.m.size,
+      bytes: this.total,
+      hits: this.hits,
+      misses: this.misses,
+      evictions: this.evictions,
+      reserved: this.held
+    };
   }
 };
 function canonicalJson(v) {
@@ -351,8 +394,13 @@ var bytesOf = (a) => ArrayBuffer.isView(a) ? a.byteLength : 0;
 
 // packages/runtime/src/tiler.ts
 var clamp2 = (v, a, b) => Math.min(Math.max(v, a), b);
+function clampBox(box, bounds) {
+  if (!bounds) return box;
+  const [ny, nx] = bounds;
+  return [clamp2(box[0], 0, ny), clamp2(box[1], 0, ny), clamp2(box[2], 0, nx), clamp2(box[3], 0, nx)];
+}
 function planTiles(box, o) {
-  const [y0, y1, x0, x1] = box;
+  const [y0, y1, x0, x1] = clampBox(box, o.bounds);
   const core = Math.floor(o.core);
   if (!(core >= 1)) throw new RangeError(`tile core must be >= 1 (got ${o.core})`);
   if (!(y1 > y0 && x1 > x0)) return [];
@@ -754,11 +802,25 @@ function outputOf(job, reg) {
   const task = reg.models.find((m) => m.id === job.model)?.task ?? (job.kind === "vessels" ? "vessels" : job.kind === "cells" ? "cells" : "");
   return task === "cells" ? "instances" : task === "vessels" ? "classes" : task === "regions" ? "regions" : "labels";
 }
+function weightsOf(model, reg) {
+  const ids = [];
+  const add = (id, depth) => {
+    const e = reg.models.find((m) => m.id === id);
+    if (!e) return;
+    const files = Array.isArray(e.files) ? e.files : [];
+    for (const f of files)
+      if (typeof f?.sha256 === "string") ids.push(`${typeof f.precision === "string" ? f.precision + ":" : ""}${f.sha256}`);
+    if (!files.length && typeof e.version === "string") ids.push(`v${e.version}`);
+    if (depth < 2) for (const c of e.components ?? []) add(c, depth + 1);
+  };
+  add(model, 0);
+  return ids.join(",");
+}
 function tileKeyPrefix(job) {
   const rest = { ...job.params };
   delete rest.box;
   delete rest.tile;
-  return canonicalJson(rest);
+  return canonicalJson({ params: rest, backend: job.backend ?? null, weights: job.weights ?? null });
 }
 function resolveJob(P, reg, o = {}) {
   const job = describeJob(P);
@@ -767,6 +829,7 @@ function resolveJob(P, reg, o = {}) {
   const entry = reg.models.find((m) => m.id === job.model);
   const comps = entry?.components;
   if (comps) job.components = comps.filter((c) => c !== "exposure");
+  job.weights = weightsOf(job.model, reg);
   if (entry && job.backend === "onnx") {
     job.onnx = entry.onnx;
     job.files = entry.files;
@@ -1302,16 +1365,24 @@ function guardTiles(tiles, planes, limits) {
       reason = `more than ${limits.maxTiles} tiles`;
       break;
     }
-    if (use.length && bytes + b > limits.maxResultBytes) {
+    if (bytes + b > limits.maxResultBytes) {
       reason = `the result would exceed ${Math.round(limits.maxResultBytes / 2 ** 20)} MiB of labels`;
+      if (!use.length) reason = `its first tile alone would exceed ${Math.round(limits.maxResultBytes / 2 ** 20)} MiB of labels`;
       break;
     }
     bytes += b;
     use.push(t);
   }
-  return { use, skipped: tiles.length - use.length, ...reason ? { reason } : {} };
+  return { use, skipped: tiles.length - use.length, ...reason ? { reason } : {}, bytes };
 }
-var tileKey = (prefix, prep, t) => `${prefix}|${prep.halo}|${t.read.join(",")}|${t.core.join(",")}`;
+function clampJob(job, prep) {
+  const box = clampBox(job.box, prep.bounds);
+  if (!(box[1] > box[0] && box[3] > box[2])) {
+    throw new RangeError(`the run box ${JSON.stringify(job.box)} does not overlap level ${job.level} (${prep.bounds.join(" x ")} voxels)`);
+  }
+  return box.every((v, i) => v === job.box[i]) ? job : { ...job, box };
+}
+var tileKey = (prefix, prep, t, variant = prep.variant) => `${prefix}|${canonicalJson(variant ?? {})}|${prep.halo}|${t.read.join(",")}|${t.core.join(",")}`;
 function offsetIds(lab, base) {
   if (!base) return lab;
   const out = new Uint32Array(lab.length);
@@ -1320,6 +1391,10 @@ function offsetIds(lab, base) {
 }
 var now = () => typeof performance !== "undefined" ? performance.now() : Date.now();
 async function runJob(job, backend, o = {}) {
+  let release;
+  return runTiles(job, backend, o, (r) => release = r).finally(() => release?.());
+}
+async function runTiles(job, backend, o, hold) {
   const t0 = now();
   const { signal, onProgress } = o;
   const limits = {
@@ -1332,10 +1407,14 @@ async function runJob(job, backend, o = {}) {
   const ctx = { ...signal ? { signal } : {}, ...o.say ? { say: o.say } : {} };
   const prep = await raceCancel(backend.prepare(job, ctx), signal);
   onProgress?.({ key: job.key, phase: "prepared", done: 0, total: 0, cached: 0, seconds: seconds(), ...epOf(prep.info) });
+  job = clampJob(job, prep);
   const cache = prep.caps.cacheable === false ? null : o.cache ?? null;
   const tiles = tilesFor(job, prep, o.center);
   const planes = job.z.zB2 - job.z.zA2;
-  const { use, skipped, reason } = guardTiles(tiles, planes, limits);
+  if (o.cache) limits.maxResultBytes = Math.min(limits.maxResultBytes, o.cache.available);
+  const { use, skipped, reason, bytes } = guardTiles(tiles, planes, limits);
+  if (tiles.length && !use.length) throw new RangeError(`run refused: ${reason}; zoom in or run fewer planes`);
+  if (o.cache) hold(o.cache.reserve(bytes));
   const prefix = tileKeyPrefix(job);
   const blocks = [];
   const comps = [];
@@ -1348,18 +1427,21 @@ async function runJob(job, backend, o = {}) {
   const float = [];
   let channels;
   const { zA, zB, zA2 } = job.z;
+  let variant = prep.variant;
   for (let i = 0; i < use.length; i++) {
     const t = use[i];
+    if (o.pause) await o.pause();
     throwIfCancelled(signal);
-    const key = tileKey(prefix, prep, t);
-    let out = cache?.get(key);
+    let out = cache?.get(tileKey(prefix, prep, t, variant));
     if (out) cached++;
     else {
       const ts = now();
+      const asked = variant;
       const p = backend.runTile(prep, job, t, ctx);
-      if (cache) p.then((r) => cache.set(key, r, outputBytes(r))).catch(() => {
+      if (cache) p.then((r) => cache.set(tileKey(prefix, prep, t, r.variant ?? asked), r, outputBytes(r))).catch(() => {
       });
       out = await raceCancel(p, signal);
+      if (out.variant) variant = out.variant;
       tileMs.push(now() - ts);
     }
     const [y0, y1, x0, x1] = t.core;
@@ -1398,6 +1480,7 @@ async function runJob(job, backend, o = {}) {
     comps,
     ...extra ? { extra } : {},
     ...info ? { info } : {},
+    ...variant ? { variant } : {},
     nTiles: tiles.length,
     nUsed: use.length,
     cached,
@@ -1455,9 +1538,13 @@ function planOnnx(entry, input) {
   const gx = pad(view.gx);
   const gy = pad(view.gy);
   const umPerPx = (gx[1] - gx[0]) * levels[0].sp[2] / fovW;
+  const viewUmPerPx = (view.gx[1] - view.gx[0]) * levels[0].sp[2] / fovW;
   const zoom = entry.zoom_um_per_px;
-  if (zoom && umPerPx > zoom[1])
-    return { plan: { accepted: false, umPerPx, reason: `zoom in first (${umPerPx.toFixed(1)} um/px)`, covers: false }, needs };
+  if (zoom && viewUmPerPx > zoom[1])
+    return {
+      plan: { accepted: false, umPerPx, viewUmPerPx, reason: `zoom in first (${viewUmPerPx.toFixed(1)} um/px)`, covers: false },
+      needs
+    };
   let level = onnxLevel(levels, umPerPx * (spec.px_per_voxel ?? 2));
   const hi = entry.input?.spacing_um?.[1];
   while (level > 0 && hi !== void 0 && levels[level].sp[2] > hi) level--;
@@ -1467,7 +1554,7 @@ function planOnnx(entry, input) {
   const core = spec.tile.core;
   const tiles = Math.ceil((box[1] - box[0]) / core) * Math.ceil((box[3] - box[2]) / core);
   const used = Math.min(tiles, DEFAULT_LIMITS.maxTiles);
-  const plan = { accepted: true, umPerPx, level, box, core, tiles, used, covers: used === tiles, ...z };
+  const plan = { accepted: true, umPerPx, viewUmPerPx, level, box, core, tiles, used, covers: used === tiles, ...z };
   const params = {
     kind: "onnx",
     model: entry.id,
@@ -1582,7 +1669,8 @@ var JobScheduler = class {
   queue = new PriorityQueue();
   active = /* @__PURE__ */ new Set();
   nextId = 1;
-  stats = { submitted: 0, started: 0, done: 0, failed: 0, cancelled: 0, dropped: 0 };
+  nextSeq = 0;
+  stats = { submitted: 0, started: 0, done: 0, failed: 0, cancelled: 0, dropped: 0, paused: 0 };
   /** the last finished jobs (newest last, at most 50) */
   history = [];
   policy(lane) {
@@ -1602,14 +1690,14 @@ var JobScheduler = class {
     });
     promise.catch(() => {
     });
-    const e = { info, priority: o.priority ?? 0, run, ctrl: new AbortController(), resolve, reject };
+    const e = { info, priority: o.priority ?? 0, seq: this.nextSeq++, run, ctrl: new AbortController(), resolve, reject };
     this.stats.submitted++;
     if (this.policy(lane) === "latest") {
       for (const q of this.queue.remove((x) => x.info.lane === lane))
-        this.finish(q, "cancelled", new CancelledError("superseded by a newer run"), true);
+        this.finish(q, "cancelled", new CancelledError("superseded by a newer run"), q.info.started === void 0);
       for (const a of this.active) if (a.info.lane === lane) cancel(a.ctrl, "superseded by a newer run");
     }
-    this.queue.push(e, e.priority);
+    this.queue.push(e, e.priority, e.seq);
     this.emit("queued", e);
     this.pump();
     return { id: info.id, info, promise, cancel: (reason = "cancelled") => this.cancelEntry(e, reason) };
@@ -1618,7 +1706,7 @@ var JobScheduler = class {
   cancelLane(lane, reason = "cancelled") {
     let n = 0;
     for (const q of this.queue.remove((x) => x.info.lane === lane)) {
-      this.finish(q, "cancelled", new CancelledError(reason), true);
+      this.finish(q, "cancelled", new CancelledError(reason), q.info.started === void 0);
       n++;
     }
     for (const a of this.active) {
@@ -1646,10 +1734,24 @@ var JobScheduler = class {
     return !this.active.size && !this.queue.size;
   }
   cancelEntry(e, reason) {
-    if (e.info.state === "queued") {
+    if (e.info.state === "queued" || e.info.state === "paused") {
       this.queue.remove((x) => x === e);
-      this.finish(e, "cancelled", new CancelledError(reason), true);
+      this.finish(e, "cancelled", new CancelledError(reason), e.info.started === void 0);
     } else if (e.info.state === "running") cancel(e.ctrl, reason);
+  }
+  /** JobContext.pause: a running job gives its slot to a waiting one with a lower priority number, and waits ahead of its peers */
+  pause(e) {
+    const next = this.queue.peek();
+    if (e.info.state !== "running" || e.ctrl.signal.aborted || !next || next.priority >= e.priority) return Promise.resolve();
+    const resumed = new Promise((res) => e.resume = res);
+    this.active.delete(e);
+    e.info.state = "paused";
+    e.info.pauses = (e.info.pauses ?? 0) + 1;
+    this.stats.paused++;
+    this.queue.push(e, e.priority, e.seq);
+    this.emit("paused", e);
+    this.pump();
+    return raceCancel(resumed, e.ctrl.signal);
   }
   finish(e, state, v, beforeStart = false) {
     if (e.info.state === "done" || e.info.state === "failed" || e.info.state === "cancelled") return;
@@ -1679,6 +1781,13 @@ var JobScheduler = class {
       const e = this.queue.pop();
       this.active.add(e);
       e.info.state = "running";
+      if (e.resume) {
+        const resume = e.resume;
+        delete e.resume;
+        this.emit("resumed", e);
+        resume();
+        continue;
+      }
       e.info.started = now2();
       this.stats.started++;
       this.emit("started", e);
@@ -1687,7 +1796,8 @@ var JobScheduler = class {
         progress: (p2) => {
           e.info.progress = p2;
           this.emit("progress", e);
-        }
+        },
+        pause: () => this.pause(e)
       };
       let p;
       try {
@@ -1703,6 +1813,56 @@ var JobScheduler = class {
         this.pump();
       });
     }
+  }
+};
+
+// packages/runtime/src/links.ts
+var LAYER_REMOVED = "its layer was removed";
+var LAYER_REGENERATED = "its layer was regenerated";
+var LinkJobs = class {
+  jobs = /* @__PURE__ */ new Map();
+  /** keep the job of segmentation `id` until it settles; `shown`: its layer is in the layer list now */
+  track(id, handle, shown) {
+    const j = { handle, shown };
+    this.jobs.set(id, j);
+    void handle.promise.catch(() => {
+    }).finally(() => {
+      if (this.jobs.get(id) === j) this.jobs.delete(id);
+    });
+  }
+  /** jobs not settled yet */
+  get size() {
+    return this.jobs.size;
+  }
+  /** the segmentation ids of the jobs not settled yet */
+  ids() {
+    return [...this.jobs.keys()];
+  }
+  /** the scheduler's id of the job of segmentation `id`, if it has not settled */
+  jobOf(id) {
+    return this.jobs.get(id)?.handle.id;
+  }
+  /** the layer list changed (`shown`: the segmentation ids it has): cancel the jobs whose layer left it; returns their ids */
+  sync(shown, reason = LAYER_REMOVED) {
+    const gone = [];
+    for (const [id, j] of this.jobs) {
+      if (shown.has(id)) j.shown = true;
+      else if (j.shown) gone.push(id);
+    }
+    for (const id of gone) this.drop(id, reason);
+    return gone;
+  }
+  /** cancel the job of one segmentation id, or every job (`only` null); returns their ids */
+  cancel(only, reason = LAYER_REGENERATED) {
+    const ids = only === null ? this.ids() : this.jobs.has(only) ? [only] : [];
+    for (const id of ids) this.drop(id, reason);
+    return ids;
+  }
+  drop(id, reason) {
+    const j = this.jobs.get(id);
+    if (!j) return;
+    this.jobs.delete(id);
+    j.handle.cancel(reason);
   }
 };
 
@@ -1752,6 +1912,7 @@ var CAPS = (ep) => ({
   blend: "feather",
   viewIndependent: true
 });
+var variantOf = (s) => ({ weights: s.sha256, ep: s.ep, precision: s.precision });
 function asFloat32(d, name) {
   if (d instanceof Float32Array) return d;
   if (ArrayBuffer.isView(d) && !(d instanceof DataView)) return Float32Array.from(d);
@@ -1932,6 +2093,8 @@ var OnnxBackend = class {
       caps: CAPS(s.ep),
       decode: { ...spec.decode, sp },
       params: { norm, precision, ...perTile ? { viewPerTile: true } : {} },
+      // the weights, provider and precision the tiles run on (after any fallback known now): part of each tile's cache key
+      variant: variantOf(s),
       info: {
         ep: s.ep,
         epReason: this.reason,
@@ -2014,7 +2177,9 @@ var OnnxBackend = class {
         shape: pd,
         ms: { read: Math.round(t1 - t0), model: Math.round(t2 - t1) },
         ...s.fallback ? { epFallback: s.fallback } : {}
-      }
+      },
+      // what this tile ran on: after a run-time fallback, WASM (the runner keeps the tile under it, and looks up the next under it)
+      variant: variantOf(s)
     };
   }
   /** run on a session, counting the runs in flight (a session is released only once they have drained) */
@@ -2180,11 +2345,18 @@ async function loadOrt(o) {
 async function onDevice(ctx, engine, call) {
   let on = false;
   try {
-    return await call((stage) => {
-      if (stage !== "run") return;
-      throwIfCancelled(ctx.signal);
-      if (engine && !on) ctx.gpu?.(on = true);
-    });
+    return await call(
+      (stage) => {
+        if (stage !== "run") return;
+        throwIfCancelled(ctx.signal);
+        if (engine && !on) ctx.gpu?.(on = true);
+      },
+      () => {
+        if (on) ctx.gpu?.(on = false);
+        throwIfCancelled(ctx.signal);
+        if (engine) ctx.gpu?.(on = true);
+      }
+    );
   } finally {
     if (on) ctx.gpu?.(false);
   }
@@ -2383,7 +2555,7 @@ var LocalBackends = class {
         const r = await onDevice(
           ctx,
           engine,
-          (onStage) => segVolume(vol, engine, prog, job.level, zA2, zB2, Y0, Y1, X0, X1, adjust, { halo: false, onStage })
+          (onStage, between) => segVolume(vol, engine, prog, job.level, zA2, zB2, Y0, Y1, X0, X1, adjust, { halo: false, onStage, between })
         );
         const t1 = performance.now();
         const info = () => ({ ms: { model: Math.round(t1 - t0), labels: Math.round(performance.now() - t1) } });
@@ -2446,7 +2618,7 @@ var LocalBackends = class {
       const r = await onDevice(
         ctx,
         engine,
-        (onStage) => segRegion(vol, engine, prog, job.level, zl, y0, y1, x0, x1, null, { halo: false, onStage })
+        (onStage, between) => segRegion(vol, engine, prog, job.level, zl, y0, y1, x0, x1, null, { halo: false, onStage, between })
       );
       const { w: w2, h: h2 } = r;
       const lab2 = new Uint32Array(w2 * h2);
@@ -2503,7 +2675,16 @@ var LocalBackends = class {
         if (!M) throw new Error(`unknown reference model ${job.kind}`);
         ndJobStart(job.kind);
         const t = tilingFor(job, { backend: id, levels: vol.levels, M, viewIndependent: false, fresh: !!job.fresh });
-        return { key: job.key, core: t.core, halo: t.halo, align: t.align, bounds: t.bounds, caps: caps(id, false, false) };
+        const { ep } = ndInfo(job.kind);
+        return {
+          key: job.key,
+          core: t.core,
+          halo: t.halo,
+          align: t.align,
+          bounds: t.bounds,
+          caps: caps(id, false, false),
+          ...ep ? { variant: { ep } } : {}
+        };
       },
       runTile: async (prep, job, tile, ctx = {}) => {
         const vol = await this.volumes.open(job.src);
@@ -2529,7 +2710,8 @@ var LocalBackends = class {
         const full = ves ? r.cls : r.lab;
         const objs = ves ? [] : keepObjects(r.objs ?? [], tile, job);
         const info = ndInfo(job.kind);
-        return { lab: cropToCore(u32(full), tile.read, tile.core, Z), z0: zA2, z1: zB2, n: ves ? 0 : r.n ?? 0, objs, info };
+        const variant = typeof info.ep === "string" ? { variant: { ep: info.ep } } : {};
+        return { lab: cropToCore(u32(full), tile.read, tile.core, Z), z0: zA2, z1: zB2, n: ves ? 0 : r.n ?? 0, objs, info, ...variant };
       }
     };
   }
@@ -2609,7 +2791,15 @@ var WorkerClient = class {
   pending = /* @__PURE__ */ new Map();
   initValue = null;
   startTimer;
-  stats = { requests: 0, cancelled: 0, terminated: 0, started: 0, terminatedDuringGpu: 0 };
+  stats = {
+    requests: 0,
+    cancelled: 0,
+    terminated: 0,
+    started: 0,
+    terminatedDuringGpu: 0,
+    gpuSteps: 0,
+    gpuStepMaxMs: 0
+  };
   /** the grace time of a request (ms), or null: never replace the worker for it */
   graceFor(body) {
     if (body.type === "prepare") return null;
@@ -2760,6 +2950,7 @@ var WorkerClient = class {
     const w = this.worker();
     for (const [id, p] of keep) {
       p.gpu = false;
+      p.gpuSince = void 0;
       this.pending.set(id, p);
       w.postMessage({ ...p.body, id });
     }
@@ -2784,6 +2975,14 @@ var WorkerClient = class {
       return;
     }
     if (m.type === "gpu") {
+      const t = typeof performance !== "undefined" ? performance.now() : Date.now();
+      if (m.on && !p.gpu) {
+        this.stats.gpuSteps++;
+        p.gpuSince = t;
+      } else if (!m.on && p.gpuSince !== void 0) {
+        this.stats.gpuStepMaxMs = Math.max(this.stats.gpuStepMaxMs, Math.round(t - p.gpuSince));
+        p.gpuSince = void 0;
+      }
       p.gpu = m.on;
       if (!m.on) {
         for (const [id, q] of this.pending) if (q.cancelled !== void 0) this.armRestart(id, q);
@@ -2841,11 +3040,13 @@ function withOnnx(workerUrl, o) {
   if (o.threads) u.searchParams.set("threads", String(o.threads));
   return u.href;
 }
+var DEFAULT_CACHE_BYTES = 512 * 2 ** 20;
+var DEFAULT_MEMORY_BYTES = 2 ** 30;
 var SegRuntime = class {
   constructor(o) {
     this.o = o;
     this.scheduler = new JobScheduler({ lanes: { view: "latest", link: "queue" }, ...o.onEvent ? { onEvent: o.onEvent } : {} });
-    this.cache = new ByteLru(o.cacheBytes ?? 512 * 2 ** 20);
+    this.cache = new ByteLru(o.cacheBytes ?? DEFAULT_CACHE_BYTES, Infinity, o.memoryBytes ?? DEFAULT_MEMORY_BYTES);
     this.limits = { ...DEFAULT_LIMITS, ...o.limits };
   }
   o;
@@ -2923,13 +3124,18 @@ export {
   Blender,
   ByteLru,
   CancelledError,
+  DEFAULT_CACHE_BYTES,
   DEFAULT_GPU_CEILING_MS,
   DEFAULT_GRACE_MS,
   DEFAULT_LIMITS,
+  DEFAULT_MEMORY_BYTES,
   DEFAULT_START_TIMEOUT_MS,
   FeatherAssembler,
   HAL,
   JobScheduler,
+  LAYER_REGENERATED,
+  LAYER_REMOVED,
+  LinkJobs,
   LocalBackends,
   MAXT,
   MAX_ONNX_READ,
@@ -2961,6 +3167,8 @@ export {
   checkSpec,
   chooseProviders,
   clamp,
+  clampBox,
+  clampJob,
   classifyWebgpuRunError,
   coverage,
   cropLow,
@@ -3023,6 +3231,7 @@ export {
   viewStatsOrNull,
   watershedIft,
   webgpuFailure,
+  weightsOf,
   withOnnx,
   zSlab
 };

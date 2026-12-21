@@ -71,6 +71,8 @@ export interface JobDescription {
   /** exported networks (backend 'onnx'): the registry entry's onnx block and weight files */
   onnx?: OnnxSpec;
   files?: OnnxFile[];
+  /** filled in by resolveJob: the identity of the model's weights or programs in the registry (weightsOf), part of the tile cache key */
+  weights?: string;
 }
 
 /** The registry fields dispatch reads (a subset of @hwseg/models ModelEntry). */
@@ -187,12 +189,36 @@ export function outputOf(job: JobDescription, reg: RegistryLike): OutputKind {
   return task === 'cells' ? 'instances' : task === 'vessels' ? 'classes' : task === 'regions' ? 'regions' : 'labels';
 }
 
-/** The cache key prefix of a job's tiles: everything that shapes a tile's output except the run box (canonical JSON). */
+/**
+ * The identity of a model's weights in the registry (issue #111): the sha256 of every file its entry and its components list
+ * (or the entry's `version`), so a registry that changes the weights under a session changes the tile cache key. '' when
+ * the registry lists none (Python code, classical models without files).
+ */
+export function weightsOf(model: string, reg: RegistryLike): string {
+  const ids: string[] = [];
+  const add = (id: string, depth: number) => {
+    const e = reg.models.find((m) => m.id === id);
+    if (!e) return;
+    const files = Array.isArray(e.files) ? (e.files as { sha256?: unknown; precision?: unknown }[]) : [];
+    for (const f of files)
+      if (typeof f?.sha256 === 'string') ids.push(`${typeof f.precision === 'string' ? f.precision + ':' : ''}${f.sha256}`);
+    if (!files.length && typeof e.version === 'string') ids.push(`v${e.version}`);
+    if (depth < 2) for (const c of e.components ?? []) add(c, depth + 1);
+  };
+  add(model, 0);
+  return ids.join(',');
+}
+
+/**
+ * The cache key prefix of a job's tiles (canonical JSON): everything that shapes a tile's output except the run box: the run
+ * parameters, the backend and the registry's weights (weightsOf). What a tile actually ran on (execution provider, precision,
+ * the weights loaded) is added per tile by the runner (TileVariant, runner.ts tileKey).
+ */
 export function tileKeyPrefix(job: JobDescription): string {
   const rest: Record<string, unknown> = { ...job.params };
   delete rest.box;
   delete rest.tile;
-  return canonicalJson(rest);
+  return canonicalJson({ params: rest, backend: job.backend ?? null, weights: job.weights ?? null });
 }
 
 /** describeJob plus what the registry says about the model (backend, output, components): what a backend needs to run it. */
@@ -203,6 +229,7 @@ export function resolveJob(P: SegParams, reg: RegistryLike, o: { fresh?: boolean
   const entry = reg.models.find((m) => m.id === job.model);
   const comps = entry?.components;
   if (comps) job.components = comps.filter((c) => c !== 'exposure');
+  job.weights = weightsOf(job.model, reg);
   if (entry && job.backend === 'onnx') {
     job.onnx = entry.onnx as OnnxSpec;
     job.files = entry.files as OnnxFile[];

@@ -8,6 +8,8 @@
 !scripts/build.mjs
 !scripts/vendor_runtime.mjs
 !scripts/vendor_runtime.d.mts
+!scripts/fetch_weights.mjs
+!scripts/fetch_weights.d.mts
 !scripts/check_remote_code.mjs
 !scripts/check_remote_code.d.mts
 !scripts/check_site_artifact.mjs
@@ -23,6 +25,7 @@
 !eslint.config.js
 !vitest.config.ts
 !tsconfig.json
+!tsconfig.demo.json
 !package.json
 !.prettierrc.json
 # generated reference data (minified JSON)

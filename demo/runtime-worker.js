@@ -59,17 +59,54 @@ import { Slab, Zarr } from "./zarr.js";
 
 // packages/runtime/src/cache.ts
 var ByteLru = class {
-  constructor(maxBytes, maxEntries = Infinity) {
+  constructor(maxBytes, maxEntries = Infinity, budgetBytes = Infinity) {
     this.maxBytes = maxBytes;
     this.maxEntries = maxEntries;
+    this.budgetBytes = budgetBytes;
   }
   maxBytes;
   maxEntries;
+  budgetBytes;
   m = /* @__PURE__ */ new Map();
   total = 0;
   hits = 0;
   misses = 0;
   evictions = 0;
+  /** bytes the runs in progress reserved for their results (reserve) */
+  held = 0;
+  /** bytes reserved by the runs in progress */
+  get reserved() {
+    return this.held;
+  }
+  /** what the entries may hold now: their own budget, within what the shared budget leaves beside the runs in progress */
+  get capacity() {
+    return Math.max(0, Math.min(this.maxBytes, this.budgetBytes - this.held));
+  }
+  /** room for a run's result in the shared budget beside the other runs in progress (entries are evicted to make it) */
+  get available() {
+    return Math.max(0, this.budgetBytes - this.held);
+  }
+  /** reserve `bytes` of the shared budget for a run's result, evicting entries to make room; returns the release */
+  reserve(bytes) {
+    const b = Math.max(0, bytes);
+    this.held += b;
+    this.trim();
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      this.held -= b;
+    };
+  }
+  /** evict the least recently used entries until they fit the capacity and the entry count */
+  trim() {
+    while ((this.total > this.capacity || this.m.size > this.maxEntries) && this.m.size) {
+      const [k, e] = this.m.entries().next().value;
+      this.m.delete(k);
+      this.total -= e.bytes;
+      this.evictions++;
+    }
+  }
   get(key) {
     const e = this.m.get(key);
     if (!e) {
@@ -84,18 +121,13 @@ var ByteLru = class {
   has(key) {
     return this.m.has(key);
   }
-  /** keep a value; one larger than the whole budget is not kept (returns false) */
+  /** keep a value; one larger than the whole capacity is not kept (returns false) */
   set(key, v, bytes) {
     this.delete(key);
-    if (bytes > this.maxBytes) return false;
+    if (bytes > this.capacity) return false;
     this.m.set(key, { v, bytes });
     this.total += bytes;
-    while ((this.total > this.maxBytes || this.m.size > this.maxEntries) && this.m.size) {
-      const [k, e] = this.m.entries().next().value;
-      this.m.delete(k);
-      this.total -= e.bytes;
-      this.evictions++;
-    }
+    this.trim();
     return true;
   }
   delete(key) {
@@ -115,7 +147,14 @@ var ByteLru = class {
     return [...this.m.keys()];
   }
   get stats() {
-    return { entries: this.m.size, bytes: this.total, hits: this.hits, misses: this.misses, evictions: this.evictions };
+    return {
+      entries: this.m.size,
+      bytes: this.total,
+      hits: this.hits,
+      misses: this.misses,
+      evictions: this.evictions,
+      reserved: this.held
+    };
   }
 };
 
@@ -568,6 +607,7 @@ var CAPS = (ep) => ({
   blend: "feather",
   viewIndependent: true
 });
+var variantOf = (s) => ({ weights: s.sha256, ep: s.ep, precision: s.precision });
 function asFloat32(d, name) {
   if (d instanceof Float32Array) return d;
   if (ArrayBuffer.isView(d) && !(d instanceof DataView)) return Float32Array.from(d);
@@ -748,6 +788,8 @@ var OnnxBackend = class {
       caps: CAPS(s.ep),
       decode: { ...spec.decode, sp },
       params: { norm, precision, ...perTile ? { viewPerTile: true } : {} },
+      // the weights, provider and precision the tiles run on (after any fallback known now): part of each tile's cache key
+      variant: variantOf(s),
       info: {
         ep: s.ep,
         epReason: this.reason,
@@ -830,7 +872,9 @@ var OnnxBackend = class {
         shape: pd,
         ms: { read: Math.round(t1 - t0), model: Math.round(t2 - t1) },
         ...s.fallback ? { epFallback: s.fallback } : {}
-      }
+      },
+      // what this tile ran on: after a run-time fallback, WASM (the runner keeps the tile under it, and looks up the next under it)
+      variant: variantOf(s)
     };
   }
   /** run on a session, counting the runs in flight (a session is released only once they have drained) */
@@ -1038,11 +1082,18 @@ var SyntheticVolume = class {
 async function onDevice(ctx, engine, call) {
   let on = false;
   try {
-    return await call((stage) => {
-      if (stage !== "run") return;
-      throwIfCancelled(ctx.signal);
-      if (engine && !on) ctx.gpu?.(on = true);
-    });
+    return await call(
+      (stage) => {
+        if (stage !== "run") return;
+        throwIfCancelled(ctx.signal);
+        if (engine && !on) ctx.gpu?.(on = true);
+      },
+      () => {
+        if (on) ctx.gpu?.(on = false);
+        throwIfCancelled(ctx.signal);
+        if (engine) ctx.gpu?.(on = true);
+      }
+    );
   } finally {
     if (on) ctx.gpu?.(false);
   }
@@ -1241,7 +1292,7 @@ var LocalBackends = class {
         const r = await onDevice(
           ctx,
           engine,
-          (onStage) => segVolume(vol, engine, prog, job.level, zA2, zB2, Y0, Y1, X0, X1, adjust, { halo: false, onStage })
+          (onStage, between) => segVolume(vol, engine, prog, job.level, zA2, zB2, Y0, Y1, X0, X1, adjust, { halo: false, onStage, between })
         );
         const t1 = performance.now();
         const info = () => ({ ms: { model: Math.round(t1 - t0), labels: Math.round(performance.now() - t1) } });
@@ -1304,7 +1355,7 @@ var LocalBackends = class {
       const r = await onDevice(
         ctx,
         engine,
-        (onStage) => segRegion(vol, engine, prog, job.level, zl, y0, y1, x0, x1, null, { halo: false, onStage })
+        (onStage, between) => segRegion(vol, engine, prog, job.level, zl, y0, y1, x0, x1, null, { halo: false, onStage, between })
       );
       const { w: w2, h: h2 } = r;
       const lab2 = new Uint32Array(w2 * h2);
@@ -1361,7 +1412,16 @@ var LocalBackends = class {
         if (!M) throw new Error(`unknown reference model ${job.kind}`);
         ndJobStart(job.kind);
         const t = tilingFor(job, { backend: id, levels: vol.levels, M, viewIndependent: false, fresh: !!job.fresh });
-        return { key: job.key, core: t.core, halo: t.halo, align: t.align, bounds: t.bounds, caps: caps(id, false, false) };
+        const { ep } = ndInfo(job.kind);
+        return {
+          key: job.key,
+          core: t.core,
+          halo: t.halo,
+          align: t.align,
+          bounds: t.bounds,
+          caps: caps(id, false, false),
+          ...ep ? { variant: { ep } } : {}
+        };
       },
       runTile: async (prep, job, tile, ctx = {}) => {
         const vol = await this.volumes.open(job.src);
@@ -1387,7 +1447,8 @@ var LocalBackends = class {
         const full = ves ? r.cls : r.lab;
         const objs = ves ? [] : keepObjects(r.objs ?? [], tile, job);
         const info = ndInfo(job.kind);
-        return { lab: cropToCore(u32(full), tile.read, tile.core, Z), z0: zA2, z1: zB2, n: ves ? 0 : r.n ?? 0, objs, info };
+        const variant = typeof info.ep === "string" ? { variant: { ep: info.ep } } : {};
+        return { lab: cropToCore(u32(full), tile.read, tile.core, Z), z0: zA2, z1: zB2, n: ves ? 0 : r.n ?? 0, objs, info, ...variant };
       }
     };
   }

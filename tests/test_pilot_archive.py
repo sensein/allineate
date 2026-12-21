@@ -25,6 +25,16 @@ NOT_FILES = {
     "docs/dev/bench/runtime_hw.json",                # written by scripts/run_bench_runtime.sh
     "docs/dev/bench/runtime_swiftshader.json",       # written by scripts/run_bench_runtime.sh
     "packages/runtime/src/backends/ort.ts",          # in PR #58 (issue #15), named by scripts/check_site_artifact.mjs
+    # planned files named by the design proposals in docs/design/ (merged as proposals, not built yet)
+    "docs/project/SCHEMA.md",                        # docs/design/SANDBOX.md (#66)
+    "demo/sandbox/py.html",                          # docs/design/SANDBOX.md (#66)
+    "demo/test/py_sandbox_test.mjs",                 # docs/design/SANDBOX.md (#66)
+    "tests/test_merge_gold.py",                      # docs/design/ANNOTATION-MERGE.md (#25)
+    "src/hwseg/merge.py",                            # docs/design/ANNOTATION-MERGE.md (#25; PR #63)
+    "docs/signaling.md",                             # docs/design/P2P-COLLAB.md (#24)
+    "docs/identity.md",                              # docs/design/P2P-COLLAB.md (#24)
+    "docs/roles.md",                                 # docs/design/P2P-COLLAB.md (#24)
+    "scripts/collab-relay.mjs",                      # docs/design/P2P-COLLAB.md (#24)
 }
 # example and fixture paths, each exempt only in the one test file that makes it up; any other file naming it is checked
 FIXTURES = {
@@ -34,6 +44,7 @@ FIXTURES = {
     "demo/test/watchdog_test.mjs": {"demo/test/hang_test.mjs", "demo/test/quick_test.mjs", "demo/test/hang.mjs",
                                     "scripts/hang_test.mjs"},    # child scripts written into a temporary directory
     "packages/runtime/test/remote-code.test.ts": {"demo/a.js"},  # an example module path for the remote-code check
+    "packages/app/test/no-code-from-strings.test.ts": {"demo/ng/main.bundle.js"},  # built at site assembly, not linted
 }
 
 

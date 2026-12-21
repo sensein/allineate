@@ -88,6 +88,18 @@ describe('the pins in demo/vendor/runtime.js', () => {
     expect(mit(ortOnnx)).toBe(mit(ortLicense));
   });
 
+  it("serve CPython's license next to python_stdlib.zip: the release Pyodide is built from (#109)", () => {
+    expect(RUNTIMES.map((rt) => rt.notices ?? [])).toEqual([['LICENSE-cpython'], [], []]);
+    expect(PYODIDE.files['python_stdlib.zip']).toBeDefined();
+    const py = PYODIDE.lock.info.python!;
+    expect(py).toBe('3.14.2');
+    const cpython = read('demo/vendor/LICENSE-cpython');
+    expect(cpython).toContain(`CPython ${py}, inside Pyodide ${PYODIDE.version}`);
+    expect(cpython).toContain(`https://github.com/python/cpython/blob/v${py}/LICENSE`);
+    expect(cpython).toContain('PYTHON SOFTWARE FOUNDATION LICENSE VERSION 2');
+    expect(cpython).toContain('ZERO-CLAUSE BSD LICENSE FOR CODE IN THE PYTHON DOCUMENTATION');
+  });
+
   it('give Subresource Integrity values the browser accepts (sha256-<base64>)', () => {
     const data = bytes('pyodide');
     expect(sri(hex(data))).toBe('sha256-' + createHash('sha256').update(data).digest('base64'));
@@ -255,6 +267,31 @@ describe('vendorRuntimes (scripts/vendor_runtime.mjs)', () => {
     fs.rmSync(path.join(licenseDir, 'LICENSE-py'));
     await expect(run(fakeFetch())).rejects.toThrow(`py: its license text LICENSE-py is missing from ${licenseDir}`);
     expect(fs.existsSync(site)).toBe(false);
+  });
+
+  it('writes the license texts of code inside the files (notices) next to them, names them in the README, checks them (#109)', async () => {
+    const withNotice: Runtime = { ...locked, notices: ['LICENSE-inner'] };
+    fs.writeFileSync(path.join(licenseDir, 'LICENSE-inner'), 'the license of the code inside py\n');
+    const files = await run(fakeFetch(), [withNotice]);
+    expect(files.map((x) => x.path)).toEqual([
+      'vendor/py/2.0.0/core.js',
+      'vendor/py/2.0.0/pkg-1.0-py3-none-any.whl',
+      'vendor/py/2.0.0/LICENSE',
+      'vendor/py/2.0.0/LICENSE-inner',
+      'vendor/py/2.0.0/README.txt',
+    ]);
+    expect(fs.readFileSync(path.join(site, 'vendor/py/2.0.0/LICENSE-inner'), 'utf8')).toBe('the license of the code inside py\n');
+    expect(readme(withNotice, 'https://cdn.test/py/')).toContain('under another license: LICENSE-inner in this directory');
+    expect(checkSite(site, { runtimes: [withNotice] })).toEqual([]);
+    fs.rmSync(path.join(site, 'vendor/py/2.0.0/LICENSE-inner'));
+    expect(checkSite(site, { runtimes: [withNotice] })).toEqual(['vendor/py/2.0.0/LICENSE-inner: missing']);
+    // a notice missing from the repository: refused, nothing written
+    fs.rmSync(site, { recursive: true });
+    fs.rmSync(path.join(licenseDir, 'LICENSE-inner'));
+    await expect(run(fakeFetch(), [withNotice])).rejects.toThrow(`py: the license text LICENSE-inner is missing from ${licenseDir}`);
+    expect(fs.existsSync(site)).toBe(false);
+    // the real pins: an assembled site must serve CPython's license next to python_stdlib.zip
+    expect(checkSite(tmp)).toEqual(expect.arrayContaining(['vendor/pyodide/314.0.8/LICENSE-cpython: missing']));
   });
 
   it('refuses a tampered file and writes nothing', async () => {

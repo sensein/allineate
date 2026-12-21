@@ -844,6 +844,40 @@ function buildExplore(d) {
   };
 }
 
+// packages/app/src/modes/pane.ts
+var PANE_KEY = "hw-py-pane";
+var PANE_MIN_W = 300;
+var PANE_MIN_H = 160;
+var VIEWER_MIN = 320;
+var PANE_STEP = 20;
+var PANE_BIG_STEP = 80;
+var defaultPane = () => ({ open: true, w: 0, h: 0 });
+var size = (x, min) => typeof x === "number" && Number.isFinite(x) && x > 0 ? Math.max(min, Math.round(x)) : 0;
+function parsePane(raw) {
+  const d = defaultPane();
+  if (!raw) return d;
+  try {
+    const o = JSON.parse(raw);
+    if (!o || typeof o !== "object") return d;
+    return { open: typeof o.open === "boolean" ? o.open : d.open, w: size(o.w, PANE_MIN_W), h: size(o.h, PANE_MIN_H) };
+  } catch {
+    return d;
+  }
+}
+var serializePane = (s) => JSON.stringify({ open: s.open, w: size(s.w, PANE_MIN_W), h: size(s.h, PANE_MIN_H) });
+function clampPane(x, avail, min) {
+  const max = Math.max(min, avail - VIEWER_MIN);
+  return Math.round(Math.min(max, Math.max(min, x)));
+}
+function nudgePane(cur, key, shift, below) {
+  const step2 = shift ? PANE_BIG_STEP : PANE_STEP;
+  const grow = below ? "ArrowUp" : "ArrowLeft";
+  const shrink = below ? "ArrowDown" : "ArrowRight";
+  if (key === grow) return cur + step2;
+  if (key === shrink) return cur - step2;
+  return null;
+}
+
 // packages/app/src/modes/review.ts
 var DECISIONS = ["accept", "reject", "unsure"];
 var DECISION_KEYS = { a: "accept", r: "reject", u: "unsure" };
@@ -1034,7 +1068,7 @@ function planSwitch(s, to, current, compare) {
   if (layout !== null && isGroupLayout(layout) && spec.layout !== "compare") layout = "xy";
   return { session, layout, ui: { ...spec.ui } };
 }
-var MODEL_LAYER = /^(hwseg |python )/;
+var MODEL_LAYER = /^(allineate |hwseg |python )/;
 var isTraceLayer = (l) => l.name.startsWith("trace: ") || l.name === "trace outlines";
 var isResultLayer = (l) => l.type === "segmentation" && !isTraceLayer(l) || MODEL_LAYER.test(l.name);
 function defaultPairing(layers) {
@@ -1570,7 +1604,123 @@ async function installModes(o) {
     );
     tabs.append(b);
   }
-  panel("workbench", "right", h("h3", {}, "Python on this view"), wbCode, wbRun, tabs, tabBody);
+  const pyPane = panel("workbench", "right", h("h3", {}, "Python on this view"), wbCode, wbRun, tabs, tabBody);
+  pyPane.id = "hw-pypane";
+  pyPane.setAttribute("role", "region");
+  pyPane.setAttribute("aria-label", "Python on this view");
+  const pyHandle = h("button", { type: "button", id: "hw-py-handle", "aria-controls": "hw-pypane", "aria-expanded": "true" });
+  const pySplit = h("div", { className: "hw-split", id: "hw-py-split", dataset: { for: "workbench" } }, pyHandle);
+  app.append(pySplit);
+  let pane = defaultPane();
+  try {
+    pane = parsePane(localStorage.getItem(PANE_KEY));
+  } catch {
+  }
+  let savedOpen = pane.open;
+  const narrow = window.matchMedia("(max-width:820px)");
+  const stacked = () => narrow.matches;
+  const paneSize = () => stacked() ? pyPane.getBoundingClientRect().height : pyPane.getBoundingClientRect().width;
+  function savePane() {
+    try {
+      localStorage.setItem(PANE_KEY, serializePane({ ...pane, open: savedOpen }));
+    } catch {
+    }
+  }
+  function ngResize() {
+    requestAnimationFrame(() => {
+      try {
+        byId("ng")?.contentWindow?.dispatchEvent(new Event("resize"));
+      } catch {
+      }
+    });
+  }
+  function applyPane() {
+    document.body.dataset.hwPy = pane.open ? "open" : "closed";
+    for (const [k, v] of [
+      ["--hw-py-w", pane.w],
+      ["--hw-py-h", pane.h]
+    ])
+      if (v) app.style.setProperty(k, `${v}px`);
+      else app.style.removeProperty(k);
+    pyHandle.setAttribute("aria-expanded", String(pane.open));
+    pyHandle.setAttribute("aria-label", "Python pane");
+    pyHandle.setAttribute(
+      "aria-keyshortcuts",
+      stacked() ? "Enter Space ArrowUp ArrowDown Shift+ArrowUp Shift+ArrowDown" : "Enter Space ArrowLeft ArrowRight Shift+ArrowLeft Shift+ArrowRight"
+    );
+    pyHandle.textContent = stacked() ? pane.open ? "▾" : "▴" : pane.open ? "›" : "‹";
+    pyHandle.title = `${pane.open ? "Collapse" : "Expand"} the Python pane (Enter or Space); arrow keys or dragging the divider resize it`;
+  }
+  function setPaneOpen(open, save = true) {
+    if (save) savedOpen = open;
+    if (pane.open === open) return;
+    pane.open = open;
+    applyPane();
+    if (save) savePane();
+    ngResize();
+  }
+  function sizePane(x) {
+    if (stacked()) pane.h = clampPane(x, window.innerHeight, PANE_MIN_H);
+    else pane.w = clampPane(x, document.querySelector("main").getBoundingClientRect().width + (pane.open ? paneSize() : 0), PANE_MIN_W);
+    if (!pane.open) savedOpen = true;
+    pane.open = true;
+    applyPane();
+  }
+  pyHandle.addEventListener("keydown", (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const next = nudgePane(pane.open ? paneSize() : 0, e.key, e.shiftKey, stacked());
+    if (next === null) return;
+    e.preventDefault();
+    if (!pane.open) {
+      if (next > 0) setPaneOpen(true);
+      return;
+    }
+    sizePane(next);
+    savePane();
+    ngResize();
+  });
+  let drag = null;
+  let dragged = false;
+  let pointerToggled = false;
+  pyHandle.addEventListener("click", () => {
+    if (!pointerToggled) setPaneOpen(!pane.open);
+  });
+  pySplit.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    drag = { x: e.clientX, y: e.clientY, size: pane.open ? paneSize() : 0, id: e.pointerId, onHandle: e.target === pyHandle };
+    dragged = false;
+    pySplit.setPointerCapture(e.pointerId);
+  });
+  pySplit.addEventListener("pointermove", (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const d = stacked() ? drag.y - e.clientY : drag.x - e.clientX;
+    if (!dragged && Math.abs(d) < 4) return;
+    if (!dragged) document.body.classList.add("hw-dragging");
+    dragged = true;
+    const x = drag.size + d;
+    if (!pane.open && x < (stacked() ? PANE_MIN_H : PANE_MIN_W) / 2) return;
+    sizePane(x);
+  });
+  const endDrag = (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const { onHandle } = drag;
+    drag = null;
+    if (dragged) {
+      document.body.classList.remove("hw-dragging");
+      savePane();
+      ngResize();
+    } else if (onHandle && e.type === "pointerup") setPaneOpen(!pane.open);
+    else return;
+    pointerToggled = true;
+    setTimeout(() => pointerToggled = false, 0);
+  };
+  pySplit.addEventListener("pointerup", endDrag);
+  pySplit.addEventListener("pointercancel", endDrag);
+  narrow.addEventListener("change", () => {
+    applyPane();
+    ngResize();
+  });
+  applyPane();
   const showTab = (k) => {
     for (const b of tabs.querySelectorAll("button")) b.setAttribute("aria-selected", String(b.dataset.tab === k));
     for (const d of tabBody.children) d.hidden = d.dataset.tab !== k;
@@ -2142,6 +2292,7 @@ async function installModes(o) {
     if (pending.some((p) => !seenPy.has(p.id))) {
       for (const p of pending) seenPy.add(p.id);
       if (session.mode !== "workbench") setMode("workbench");
+      setPaneOpen(true, false);
     }
     if (session.mode === "annotate") {
       updatePlane();
