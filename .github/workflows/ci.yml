@@ -1,7 +1,6 @@
 name: CI
 on:
-  pull_request:
-    branches: [main]   # pull requests into main only: ci_vouch.py trusts only runs of pull requests based on main (#182)
+  pull_request:   # every base branch, so stacked pull requests get CI; ci_vouch.py trusts only runs of pull requests based on main (#182)
   push:
     branches: [main]
   workflow_dispatch:

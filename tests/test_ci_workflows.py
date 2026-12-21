@@ -596,9 +596,10 @@ def test_docs_say_rebase_right_before_merging():
     assert "## Shards" in (ROOT / "docs/dev/E2E.md").read_text()
 
 
-def test_ci_runs_on_pull_requests_into_main_only():
-    """ci_vouch.py trusts only runs of pull requests based on main; a pull request into another branch takes its workflow
-    from that base, which could fake job names and markers."""
+def test_ci_runs_on_pull_requests_into_any_branch_but_vouches_for_main_only():
+    """Stacked pull requests get CI, so pull_request has no branch filter; the guard against a base branch that fakes
+    job names and markers is in ci_vouch.py, which trusts only runs of pull requests based on main."""
     on = _on(_load(CI))
-    assert on["pull_request"] == {"branches": ["main"]}, on["pull_request"]
+    assert on["pull_request"] in (None, {}), on["pull_request"]
     assert on["push"] == {"branches": ["main"]}, on["push"]
+    assert 'base.get("ref") == "main"' in (ROOT / "scripts/ci_vouch.py").read_text()

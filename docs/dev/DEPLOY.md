@@ -82,10 +82,10 @@ inputs, but a difference that is not in the tree (a changed npm registry respons
 production untested. The `build` job's own checks (`vendor_runtime.mjs --check`, `check_site_artifact.mjs`) still run,
 and the nightly live check runs the smoke test against the deployed site.
 
-CI runs on pull requests into `main` only (`pull_request: branches: [main]`), and `ci_vouch.py` trusts only a run whose
-pull request is based on `main` of this repository. A pull request into another branch takes its workflow from the merge
-with that base, which anyone with write access could push with a `ci.yml` that fakes job names and markers. Pull requests
-stacked on another branch get CI (and a preview) once they are retargeted to `main`.
+CI runs on pull requests into any branch, so stacked pull requests are tested too, but `ci_vouch.py` trusts only a run
+whose pull request is based on `main` of this repository. A pull request into another branch takes its workflow from the
+merge with that base, which anyone with write access could push with a `ci.yml` that fakes job names and markers, so its
+markers never vouch for a push to `main`.
 
 Why this is safe: identical trees hold the same code, tests, lock files and `ci.yml`, so the pull request run tested
 exactly what `main` now holds, with the same workflow. Requiring the head's tree to match too means the workflow that
