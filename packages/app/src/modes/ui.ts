@@ -1442,7 +1442,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       if (session.mode === 'review') enterReview();
       if (session.mode === 'compare') renderPickers(true);
     }
-    // a link carrying Python code: the shell asks before anything runs (unchanged); show the code beside the view meanwhile
+    // a view carrying Python code (a link, a project file): it waits in the shell's review panel (#67) and nothing runs until
+    // the person allows it there; show Workbench, where the Python panel is, meanwhile
     const pending = (shell.hook() as { pendingPy?: { id: string }[] } | null | undefined)?.pendingPy ?? [];
     if (pending.some((p) => !seenPy.has(p.id))) {
       for (const p of pending) seenPy.add(p.id);

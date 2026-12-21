@@ -22,7 +22,7 @@ import {
   splitPythonLines,
   type DataScope,
   type FrameLike,
-} from '../src/index.js';
+} from '../src/review-panel.js';
 
 const nodeSha = (s: string | Uint8Array) => createHash('sha256').update(s).digest('hex');
 

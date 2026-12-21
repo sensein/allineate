@@ -14,11 +14,12 @@ import { fractionalTransform } from './trace.js';
 import {
   createViewerCore, waitForViewer, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
   segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, CACHE_POLICY, Lru,
-  PAGE_TOKEN, newPageToken, withPageToken, volumeIdOf, volumeSourceUrl, slabVolumeId, parseSlabId,
+  PAGE_TOKEN, newPageToken, withPageToken, volumeIdOf, volumeSourceUrl, slabVolumeId, parseSlabId, layerSourceUrl, splitSegId,
 } from './core.js';
 import { PYODIDE, runtimeUrl, sri } from './vendor/runtime.js';
 import { crossOriginFramed } from './csp.js';
 import { EvenFields } from './illumination.js';
+import { ApprovalRecord, foreignAncestors, markNotApproved, NOT_APPROVED, installReviewPanel, pythonCodeOf, scopeOf } from './review.js';
 
 const LAYER = 'allineate detections';
 const axisIdx = axisIndex;   // dimension order differs between the zarr state (t,z,y,x) and the virtual volume (x,y,z)
@@ -71,15 +72,36 @@ async function evenSlab(z) {
 // shared link regenerates the segmentation on demand in whoever opens it (core SegmentationStore); nothing is uploaded or stored.
 // Painted labels (kind 'trace') are rendered by the tracing module from its edit list (trace-ui.js) instead.
 let segAlpha = 0.55, traceServe = null, traceApi = null;
-const pyApproved = new Set(), pyPending = [];                                   // Python-carrying segmentations: approved ids, and ones waiting for the person's approval
+// Python-carrying segmentations (issue #67): ids of layers this page computed itself (the person ran that code here), and the code that
+// came with the view (a link, a project file) keyed by its SHA-256 and the data it asks to read (P.view: source, level, box, planes)
+// with the person's decision (review.js); the shell's review panel shows the layers waiting in pyPending. Approval holds for this page
+// load, this code and this data (or part of it): the same code on other or more data is asked about again (#87 review); a decline is
+// not asked again.
+const pyApproved = new Set(), pyPending = [], pyRecord = new ApprovalRecord();
+// A layer whose "code" is not text (a number, a list, an object) is refused outright: the panel could only show something other than
+// what Python would run (a list's text, say), so it is never offered for review and never runs (#87 review).
+const pyRefused = new Set();
+const pyAllowed = (id, P) => pythonCodeOf(P) !== null && (pyApproved.has(id) || pyRecord.allowed(id, P.code, scopeOf(P)));
+function notePy(id, P, name) {                                                  // a Python layer this page may not run yet (asked per chunk: cheap when known)
+  if (!name && (pyRecord.has(id) || pyRefused.has(id))) return;
+  if (!name && core) { const l = core.layers().find((q) => { const y = pyLayer(q); return y && y.id === id; }); if (l) name = l.name; }
+  const nm = (name || 'py: ' + P.name).replace(NOT_APPROVED, ''), code = pythonCodeOf(P);
+  if (code === null) {
+    if (!pyRefused.has(id)) { pyRefused.add(id); say(`refused the layer "${nm}": its Python code is not text (${Array.isArray(P.code) ? 'a list' : typeof P.code}), so it cannot be reviewed and will not run`); setTimeout(markPy, 0); }
+    return;
+  }
+  const r = pyRecord.note(id, nm, code, scopeOf(P));
+  if (r.decision === 'pending' && !pyPending.some((p) => p.id === id)) { pyPending.push({ id, name: nm, code, sha256: r.sha256, key: r.key }); say(`this view carries Python code for the layer "${nm}": it has not run; review it first`); }
+  if (r.decision === 'declined' && r.added) setTimeout(markPy, 0);                // (not inside a volume request)
+}
 async function segMeta(P) { const lvl = P.kind === 'py' ? P.view.level : P.level, src = await openSource(P.kind === 'py' ? P.view.src : P.src), L = src.z.levels[lvl], f = 2 ** lvl;
   return { size: [L.shape[2], L.shape[1], L.shape[0]], res: [L.sp[2] * 1000, L.sp[1] * 1000, L.sp[0] * 1000], vo: [Math.round(src.off[2] / f), Math.round(src.off[1] / f), Math.round(src.off[0] / f)] }; }
 let runtime = null;                                                              // the segmentation runtime (created once the registry is loaded)
 const segStore = new SegmentationStore({
   geometry: segMeta,
   compute: (P) => computeSeg(P).then((r) => r.blocks),                          // regenerated on first request when this page did not compute it
-  allowed: (id, P) => P.kind !== 'py' || pyApproved.has(id),                   // a link carrying Python code: never run it without the person's say-so
-  onBlocked: (id, P) => { if (!pyPending.some((p) => p.id === id)) { pyPending.push({ id, name: P.name, code: P.code }); say('this link contains Python code for a segmentation layer: review and approve it to run it'); } },
+  allowed: (id, P) => P.kind !== 'py' || pyAllowed(id, P),                     // Python code from a link or a file: never run it without the person's say-so
+  onBlocked: (id, P) => { if (P.kind === 'py') notePy(id, P); },
   onRegenerate: (id, P) => { if (P.kind === 'py') say('python: segmentation requested -> starting regeneration'); },
   render: (P, b, g) => (P.kind === 'trace' ? traceServe(P, b[0], b[1], b[2], b[3], b[4], b[5], g.vo) : null),
   displayed: () => (core ? core.layerSourceUrls() : []),                    // results of layers in the view are never dropped
@@ -348,7 +370,8 @@ async function runPyCode(code, ctx) {                                           
   pyQ = job.catch(() => {}); return job;
 }
 async function computePy(P) {                                                    // regenerate a Python segmentation from its saved code + view
-  const capture = []; await runPyCode(P.code, { forced: P.view, capture });
+  const code = pythonCodeOf(P); if (code === null) throw new Error('refused: the Python code of this layer is not text');
+  const capture = []; await runPyCode(code, { forced: P.view, capture });
   const mine = capture.filter((c) => c.name === P.name), blocks = (mine.length ? mine : capture).map((c) => c.block);   // only this layer's ng.segmentation call(s)
   if (!blocks.length) throw new Error('the Python code produced no segmentation');
   { let nz = 0, mx = 0; for (const q of blocks[0].lab) { if (q) nz++; if (q > mx) mx = q; } say(`python: regenerated segmentation, ${nz} labeled voxels, max id ${mx}, view ${JSON.stringify(P.view.box)} z ${P.view.zA}-${P.view.zB}`); }
@@ -359,11 +382,56 @@ const pyCall = (fn) => { const job = pyQ.then(async () => fn(await getPy())); py
 { const t = installTrace({ core, say, openSource, imageSource, pyCall, here: import.meta.url, segAlpha: () => segAlpha, segSource,
     segUrl: (P, rev) => segStore.sourceUrl(SegmentationStore.idOf(P) + '.' + rev) });   // under the site root, like every virtual volume URL
   window.__hwNg.trace = traceApi = t.api; traceServe = t.serve; }
-window.__hwNg.approvePy = async (id) => {                                        // the person reviewed the code in a link and allowed it
-  if (FRAMED) { say('refused: this page is inside a page of another site, so Python code from a link does not run here (open the link in its own tab)'); return 0; }
-  pyApproved.add(id); const i = pyPending.findIndex((p) => p.id === id); if (i >= 0) pyPending.splice(i, 1);
-  return window.__hwNg.regenSeg(id);
+// ---- review of Python code that came with the view (issue #67): the shell's review panel (or, on a Neuroglancer page of its own, the
+// panel below) reads pyReview() and decides by content hash and data scope; approval is refused while this page is framed by another site
+/** the volume id and run parameters of a Python segmentation layer, or null */
+function pyLayer(l) {
+  const v = l && l.type === 'segmentation' ? volumeIdOf(layerSourceUrl(l) || '') : null; if (!v || v.which !== 'seg') return null;
+  try { const P = SegmentationStore.paramsOf(v.id); return P.kind === 'py' ? { id: splitSegId(v.id).id, P } : null; } catch (e) { return null; }
+}
+let pyScanned = null;
+function scanPy() {                                                              // Python layers of the view that may not run here, before Neuroglancer asks for them
+  if (!core) return; const urls = core.layerSourceUrls(), sig = urls.join('\n'); if (sig === pyScanned) return; pyScanned = sig;
+  if (!urls.some((u) => /virtual\/(?:[0-9a-f]{32}\/)?seg\//.test(u))) return;   // with or without a page token (#73)
+  for (const l of core.layers()) { const q = pyLayer(l); if (q && !pyAllowed(q.id, q.P)) notePy(q.id, q.P, l.name); }
+}
+function markPy() {                                                              // names say which Python layers were not approved (and stop saying it once they are)
+  if (!core) return;
+  core.setLayers((cur) => markNotApproved(cur, (l) => { const q = pyLayer(l); if (!q) return null; if (pythonCodeOf(q.P) === null) return true;
+    if (pyAllowed(q.id, q.P)) return false; return pyRecord.decisionFor(q.id, q.P.code, scopeOf(q.P)) === 'declined' ? true : null; }));
+}
+const dropPending = (ids) => { for (let i = pyPending.length - 1; i >= 0; i--) if (ids.has(pyPending[i].id)) pyPending.splice(i, 1); };
+const framedBy = () => { const f = foreignAncestors(window); return f.length || !FRAMED ? f : ['another site']; };   // review.js, or csp.js (#71)
+window.__hwNg.pyReview = () => { scanPy(); return pyRecord.items().map((it) => ({ key: it.key, sha256: it.sha256, code: it.code, scope: it.scope, decision: it.decision, layers: it.layers.map((l) => ({ id: l.id, name: l.name })) })); };
+/** may this Python layer run here: true / false, or null for a layer without Python code (the shell leaves layers that may not run out of links) */
+window.__hwNg.pyMayRun = (l) => { const q = pyLayer(l); return q ? pyAllowed(q.id, q.P) : null; };
+window.__hwNg.approvePyCode = async (keys) => {                                  // the person reviewed this code and allowed it on its data: for this page load
+  const f = framedBy();
+  if (f.length) { say(`refused to approve Python code: this page is framed by another site (${f.join(', ')})`); throw new Error(`refused: this page is framed by another site (${f.join(', ')})`); }
+  const layers = pyRecord.approve(keys), ids = new Set(layers.map((l) => l.id)); dropPending(ids); markPy();
+  let n = 0; for (const id of ids) n += await window.__hwNg.regenSeg(id);
+  return n;
 };
+window.__hwNg.declinePyCode = (keys) => {                                        // not approved: the layers stay empty, are marked, and are not asked about again
+  const layers = pyRecord.decline(keys); dropPending(new Set(layers.map((l) => l.id))); markPy();
+  if (layers.length) say(`python: not approved, ${layers.length} layer(s) stay empty: ${layers.map((l) => l.name).join(', ')}`);
+  return layers.length;
+};
+window.__hwNg.approvePy = async (id) => {                                        // approve the code of one waiting layer on its data (layers with the same code on that data follow)
+  if (FRAMED) { say('refused: this page is inside a page of another site, so Python code from a link does not run here (open the link in its own tab)'); throw new Error('refused: this page is framed by another site'); }
+  let P = null; try { P = SegmentationStore.paramsOf(id); } catch (e) { /* checked below */ }
+  if (!P || P.kind !== 'py') throw new Error('not a Python segmentation layer');
+  if (pythonCodeOf(P) === null) throw new Error('refused: the Python code of this layer is not text');
+  const bare = splitSegId(id).id; notePy(bare, P);
+  return window.__hwNg.approvePyCode([pyRecord.keyFor(bare, P.code, scopeOf(P))]);
+};
+if (!EMBEDDED) {                                                                 // a Neuroglancer page of its own (no shell): the same review panel, floating
+  const panel = installReviewPanel({ doc: document, barBefore: document.body.firstElementChild || box, floating: true, source: () => 'This link',
+    entries: () => window.__hwNg.pyReview().map((it) => ({ ...it, kind: 'layers', layers: it.layers.map((l) => l.name) })), framedBy,
+    run: (h) => window.__hwNg.approvePyCode(h).catch((e) => { say(e.message); return 0; }), ignore: (h) => { window.__hwNg.declinePyCode(h); },
+    toEditor: () => {}, discard: () => {} });
+  setInterval(() => panel.refresh(), 1000);
+}
 
 // ---- compute a segmentation from its parameters. A run from the view and a regeneration from a shared link are the same job
 // description run by the same runtime (packages/runtime: the registry picks the backend; no per-model code here). Regenerations

@@ -7,7 +7,8 @@ security review finding M1).
 
 ## The banner
 
-When a view carries Python code that has not run, a yellow banner appears above the sidebar and the viewer:
+When a view carries Python code that has not run, a yellow banner appears under the top bar, above the viewer, and the page
+shows Workbench, where the Python editor is:
 
 > This link carries Python for 2 layers. Nothing has run. **Review**
 
@@ -93,5 +94,5 @@ a tab of its own (the panel has a link) to review and run the code.
 - Approved code runs in the page itself, with the page's full access (it can read what the page shows and send it
   anywhere). Running link code in an isolated sandbox is planned separately (security review F1, issue #66).
 - The panel shows what the code is, not what it does: read it, and run only code you trust.
-- A Neuroglancer page opened on its own (`ng/index.html#!...`, without the sidebar) shows the same banner and panel, without
-  the editor or copied links.
+- A Neuroglancer page opened on its own (`ng/index.html#!...`, without the page around it) shows the same banner and panel,
+  without the editor or copied links.

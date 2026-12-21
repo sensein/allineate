@@ -10,12 +10,16 @@
 // run). Code that arrives while the panel is open is announced, not shown, and the allow button approves only the code on screen;
 // after "Show the update", it takes no click for a moment. The same approved code on another source volume or on a larger box is
 // asked about again and does not run (review of PR #87), and after a reload every layer waits for review again. A shell framed by
-// a page of another origin (F) refuses approval and says why. Env: SITE=<assembled tree>, SHOT_DIR, PORT.
+// a page of another origin (F) refuses approval and says why. In the modes UI (#176) the link opens in Workbench, the banner
+// sits under the top bar, and the page runs under its own Content Security Policy with no violations (#71).
+// Env: SITE=<assembled tree>, SHOT_DIR, PORT.
 import { chromium } from 'playwright';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
 import { createHash } from 'crypto';
+import { inWorkbench, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
+import { watchCsp } from './csp_watch.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8491), FRAME_PORT = PORT + 1, T0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css',
@@ -35,16 +39,17 @@ const framer = http.createServer((q, r) => {
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU',
   '--disable-vulkan-surface', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
   '--ignore-gpu-blocklist', '--headless=new'] });
+const csp = watchCsp(browser);                                            // the site runs under its own policy (issue #71)
 let fails = 0;
 const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const secs = (t) => `${((Date.now() - t) / 1000).toFixed(0)} s`;
 const sha = (s) => createHash('sha256').update(s, 'utf8').digest('hex');
-const finish = async () => { await browser.close(); srv.close(); framer.close(); console.log(`${fails ? `${fails} check(s) failed` : 'all checks passed'} (${secs(T0)})`); process.exit(fails ? 1 : 0); };
+const finish = async () => { check('no Content Security Policy violations', csp.ok(), csp.summary()); await browser.close(); srv.close(); framer.close(); console.log(`${fails ? `${fails} check(s) failed` : 'all checks passed'} (${secs(T0)})`); process.exit(fails ? 1 : 0); };
 
 /** a fresh profile; native dialogs are recorded and dismissed (there should be none) */
 async function fresh(tag, url, init = null) {
-  const ctx = await browser.newContext({ viewport: { width: 1500, height: 900 } });
+  const ctx = await browser.newContext({ viewport: VIEW });
   if (init) await ctx.addInitScript(init.fn, init.arg);
   const page = await ctx.newPage(), t = { ctx, page, tag, errs: [], dialogs: [] };
   page.on('pageerror', (e) => t.errs.push(`pageerror: ${e.message.slice(0, 200)}`));
@@ -73,7 +78,7 @@ const ALLOW = 'Allow on this data until reload';
 const probe = (f, name) => f.evaluate(async ([name, NA]) => {
   const j = window.__hwNg.viewState(), seg = (j.layers || []).find((l) => l.type === 'segmentation' && (l.name === name || l.name === name + NA));
   if (!seg) return { error: `no layer ${name}`, layers: (j.layers || []).map((l) => l.name) };
-  const u = String(seg.source.url || seg.source).replace(/^precomputed:\/\//, ''), id = u.split('/virtual/seg/')[1].split('.')[0];
+  const u = String(seg.source.url || seg.source).replace(/^precomputed:\/\//, ''), id = u.replace(/^.*\/virtual\/(?:[0-9a-f]{32}\/)?seg\//, '').split('.')[0];   // with or without a page token (#73)
   const P = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(id.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))));
   const ir = await fetch(u + '/info'); if (!ir.ok) return { stage: 'info', status: ir.status };
   const sc = (await ir.json()).scales[0], v = P.view, c = [(v.box[2] + v.box[3]) / 2, (v.box[0] + v.box[1]) / 2, (v.zA + v.zB - 1) / 2];
@@ -102,11 +107,11 @@ const panelItems = (p) => p.evaluate(() => [...document.querySelectorAll('#rv-di
 }));
 
 // ---------------------------------------------------------------- tab A: a Python layer and a link to it
-const A = await fresh('A', `http://127.0.0.1:${PORT}/index.html`);
+const A = await fresh('A', inWorkbench(`http://127.0.0.1:${PORT}/index.html`));
 let fA; try { fA = await hookOf(A); } catch (e) { check('A: the viewer starts', false, e.message); await finish(); }
 const CODE = `import numpy as np
 v = await ng.read(depth=3)
-lab = (v.data > np.median(v.data)).astype(np.uint32)
+lab = (v.valid & (v.filled() > np.median(v.data[v.valid]))).astype(np.uint32)
 print("LINK-CODE-RAN short")
 await ng.segmentation(lab, view=v, name="review probe")
 `;
@@ -122,16 +127,16 @@ ${filler}
 # a bidirectional control hides here: \u202e and a zero-width space: [\u200b]
 import numpy as np
 v = await ng.read(depth=3)
-lab = (v.data > np.median(v.data)).astype(np.uint32)
+lab = (v.valid & (v.filled() > np.median(v.data[v.valid]))).astype(np.uint32)
 print("LINK-CODE-RAN long")
 await ng.segmentation(lab, view=v, name="review long")
 `;
 const hashLink = new URL(linkA).hash, state = JSON.parse(decodeURIComponent(hashLink.replace(/^#s=/, '')));
 const pyL = state.ng.layers.find((l) => l.name === 'py: review probe');
 const enc = (P) => Buffer.from(JSON.stringify(P), 'utf8').toString('base64url');
-const srcOf = (l) => String((l.source && l.source.url) || l.source), idOf = (l) => srcOf(l).split('/virtual/seg/')[1].split('.')[0];
+const srcOf = (l) => String((l.source && l.source.url) || l.source), idOf = (l) => srcOf(l).replace(/^.*\/virtual\/(?:[0-9a-f]{32}\/)?seg\//, '').split('.')[0];
 const P1 = JSON.parse(Buffer.from(idOf(pyL), 'base64url').toString('utf8'));
-const withParams = (l, name, P) => { const url = srcOf(l).replace(/virtual\/seg\/[A-Za-z0-9_-]+/, 'virtual/seg/' + enc(P));
+const withParams = (l, name, P) => { const url = srcOf(l).replace(/virtual\/((?:[0-9a-f]{32}\/)?)seg\/[A-Za-z0-9_-]+/, (m, tok) => `virtual/${tok}seg/${enc(P)}`);
   return { ...JSON.parse(JSON.stringify(l)), name, source: typeof l.source === 'string' ? url : { ...l.source, url } }; };
 const P2 = { ...P1, name: 'review long', code: LONG }, P3 = { ...P2, encoding: 'another' };
 state.ng.layers.push(withParams(pyL, 'py: review long', P2), withParams(pyL, 'py: review long (copy)', P3));
@@ -151,6 +156,9 @@ check('B: one banner for the link\'s three Python layers, no native dialog, the 
   bar.count === 1 && bar.shown && bar.state === 'pending' && /^This link carries Python for 3 layers\. Nothing has run\.$/.test(bar.text) && !B.dialogs.length && !(await dialogOpen(B.page)),
   `${JSON.stringify(bar)} | dialogs ${JSON.stringify(B.dialogs)} (${secs(t0)})`);
 check('B: the editor still holds the person\'s own code', (await B.page.inputValue('#pycode')) === OWN);
+const modeB = await B.page.evaluate(() => window.__modes && window.__modes.mode);
+check('B: the page shows Workbench, with the review banner above it and the Python panel beside the view', modeB === 'workbench' && await B.page.isVisible('#rv-bar-review') && await B.page.isVisible('#pycode'),
+  `mode ${modeB}`);
 const before = await probe(fB, 'py: review long');
 check('B: before review the volume answers 403 and nothing ran', before.status === 403 && !(await events(fB)).some((m) => /^python: (segmentation|regenerated)/.test(m)), JSON.stringify(before));
 
@@ -194,17 +202,17 @@ check('B: Ignore closes the panel, marks the three layers "not approved", and th
   && decided.every((d) => d === 'declined') && (await fB.evaluate(() => window.__hwNg.pendingPy.length)) === 0, `${JSON.stringify(namesIgnored)} | ${JSON.stringify(bar)}`);
 const share = await B.page.evaluate(() => window.__shell.shareInfo());
 const shared = JSON.parse(decodeURIComponent(new URL(share.url).hash.replace(/^#s=/, '')));
-check('B: a copied link leaves the not-approved layers out', share.left.length === 3 && !shared.ng.layers.some((l) => /virtual\/seg\//.test(srcOf(l)) && /^py: /.test(l.name)),
+check('B: a copied link leaves the not-approved layers out', share.left.length === 3 && !shared.ng.layers.some((l) => /virtual\/(?:[0-9a-f]{32}\/)?seg\//.test(srcOf(l)) && /^py: /.test(l.name)),
   `left ${JSON.stringify(share.left)}`);
 check('B: the editor is unchanged after Ignore', (await B.page.inputValue('#pycode')) === OWN);
 let s0 = await seqOf(fB);
-await B.page.click('#regen'); await sleep(8000);
+await press(B.page, '#regen'); await sleep(8000);
 const afterRegen = await probe(fB, 'py: review long'), regenMsgs = await eventsSince(fB, s0);
 check('B: after Ignore, "Regenerate segmentations" runs none of the link\'s code and asks nothing again',
   afterRegen.status === 403 && !regenMsgs.some((m) => /starting regeneration|regenerated segmentation/.test(m)) && (await fB.evaluate(() => window.__hwNg.pendingPy.length)) === 0
   && (await barOf(B.page)).state === 'declined' && !(await dialogOpen(B.page)), `${JSON.stringify(afterRegen)} | ${JSON.stringify(regenMsgs.filter((m) => /python/.test(m)))}`);
 await B.page.evaluate(() => { document.getElementById('pypanel').open = true; });
-t0 = Date.now(); await B.page.click('#pyrun');
+t0 = Date.now(); await press(B.page, '#pyrun');
 await B.page.waitForFunction(() => /OWN-CODE-RAN|Error|LINK-CODE/.test(document.getElementById('pyout').textContent), null, { timeout: 240000 }).catch(() => null);
 const out = await B.page.textContent('#pyout'), pyOut = await fB.evaluate(() => window.__hwNg.pyOut || '');
 check('B: after Ignore, "Run Python on this view" runs the person\'s own code, not the link\'s', /OWN-CODE-RAN/.test(out) && !/LINK-CODE-RAN/.test(out + pyOut),
@@ -253,7 +261,7 @@ while (Date.now() - t0 < 30000 && !(hiddenMsgs = (await eventsSince(fB, s0)).fil
 await sleep(2500);
 const review = await fB.evaluate(() => window.__hwNg.pyReview()), hiddenProbe = await probe(fB, 'py: review hidden');
 const hiddenId = await fB.evaluate(() => { const l = (window.__hwNg.viewState().layers || []).find((q) => /^py: review hidden/.test(q.name));
-  return l && String(l.source.url || l.source).split('/virtual/seg/')[1].split('.')[0]; });
+  return l && String(l.source.url || l.source).replace(/^.*\/virtual\/(?:[0-9a-f]{32}\/)?seg\//, '').split('.')[0]; });
 const hiddenApprove = await fB.evaluate((i) => window.__hwNg.approvePy(i).then(() => 'approved', (e) => String(e.message)), hiddenId);
 const hiddenShare = await B.page.evaluate(() => window.__shell.shareInfo().left);
 bar = await barOf(B.page);
