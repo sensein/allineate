@@ -86,8 +86,9 @@ def test_display_set_is_the_shared_default():
     assert [s["name"] for s in A.display_specs()] == list(DISPLAY) and A.display_specs("none") == []
     with pytest.raises(ValueError):
         A.display_specs("nope")
-    cfg = C.load_config(ROOT / "train" / "configs" / "smoke.yaml")
-    assert cfg["augment_display"] == "default"
+    assert A.DEFAULT_DISPLAY in A.DISPLAY_SETS                    # the one switch (on: "default", opt-in: "none")
+    assert C.load_config(ROOT / "train" / "configs" / "smoke.yaml")["augment_display"] == A.DEFAULT_DISPLAY
+    cfg = C.load_config(ROOT / "train" / "configs" / "smoke.yaml", ["augment_display=default"])
     none = C.load_config(ROOT / "train" / "configs" / "smoke.yaml", ["augment_display=none"])
     assert "augment_display" not in C.hashed_view(none)          # before #181: identity unchanged
     assert C.config_hash(cfg) != C.config_hash(none)
@@ -98,16 +99,55 @@ def test_display_set_is_the_shared_default():
 def test_every_training_config_gets_the_display_set():
     from hwseg.synth import train as T
     for p in sorted((ROOT / "train" / "configs").glob("*.yaml")):
-        assert C.load_config(p)["augment_display"] == "default", p.name
+        assert C.load_config(p)["augment_display"] == A.DEFAULT_DISPLAY, p.name
     for p in sorted((ROOT / "train" / "synth" / "configs").glob("*.yaml")):
         cfg = T.load(p)
-        assert cfg["synth"]["display"] == "default", p.name
+        assert cfg["synth"]["display"] == A.DEFAULT_DISPLAY, p.name
         names = [a["name"] for a in T.SynthNuclei(cfg).augment]
-        assert names[-4:] == list(DISPLAY)
+        assert names[len(names) - len(A.display_specs(A.DEFAULT_DISPLAY)):] == \
+            [d["name"] for d in A.display_specs(A.DEFAULT_DISPLAY)]
     import inspect
 
     from hwseg.fov import models as FM
-    assert inspect.signature(FM.train_cnn).parameters["display"].default == "default"
+    from hwseg.fov import experiment as FE
+    assert inspect.signature(FM.train_cnn).parameters["display"].default is None   # None: A.DEFAULT_DISPLAY
+    assert FE._display(None) == A.DEFAULT_DISPLAY and FE._display("none") == "none"
+
+
+def test_display_ranges_record_and_missing_file(tmp_path):
+    assert A.display_ranges_record(A.display_specs("none")) is None
+    assert A.display_ranges_record([{"name": "curve"}]) is None
+    assert A.display_ranges_record([{"name": "display", "p": 0.1}]) == A.ranges_sha256()
+    assert A.display_ranges_record(A.display_specs("default")) == A.ranges_sha256()
+    missing = str(tmp_path / "nope.json")
+    with pytest.raises(FileNotFoundError):
+        A.display_ranges_record([{"name": "display", "ranges": missing}])
+    with pytest.raises(FileNotFoundError):
+        A.display(np.linspace(0, 1, 64).reshape(1, 8, 8), np.random.default_rng(0), (1.0, 1.0, 1.0), ranges=missing)
+
+
+def test_synth_run_dir_guard(tmp_path):
+    """A finished run's records are not rewritten; a started run resumes only with the same synth_hash."""
+    import json
+
+    import yaml
+    from hwseg.synth import train as T
+    cfg = T.load(None, [f"run.root={tmp_path}"])
+    rdir = tmp_path / "r"
+    rdir.mkdir()
+    assert T.check_run_dir(rdir, cfg, log=lambda *_: None)
+    (rdir / "synth.yaml").write_text(yaml.safe_dump(cfg))
+    assert T.check_run_dir(rdir, cfg, log=lambda *_: None)                          # resume, same settings
+    with pytest.raises(RuntimeError):
+        T.check_run_dir(rdir, T.load(None, [f"run.root={tmp_path}", "seed=3"]), log=lambda *_: None)
+    (rdir / "DONE.json").write_text(json.dumps({"synth_hash": T.synth_hash(cfg)}))
+    (rdir / "config.yaml").write_text("kept")
+    other = T.load(None, [f"run.root={tmp_path}", "seed=3"])
+    msgs = []
+    assert not T.check_run_dir(rdir, other, log=msgs.append)
+    assert any("WARNING" in m for m in msgs)
+    assert T.train(other, rdir, log=lambda *_: None) == 0
+    assert (rdir / "config.yaml").read_text() == "kept" and yaml.safe_load((rdir / "synth.yaml").read_text()) == cfg
 
 
 def test_v2_synth_configs_keep_their_hash_without_the_display_set():
@@ -137,12 +177,47 @@ def test_synth_hash_uses_the_priors_content_not_its_path(tmp_path):
 def test_fov_display_batch():
     torch = pytest.importorskip("torch")
     from hwseg.fov import models as FM
-    x = torch.rand(3, 1, 32, 32) * 2 - 0.5
-    x[:, :, :4] = -1.0
-    lp = torch.zeros(3, 1)
+
+    def batch():
+        x = torch.rand(6, 1, 32, 32, generator=torch.Generator().manual_seed(3)) * 2 - 0.5
+        x[:, :, :4] = -1.0
+        return x
+
+    x, lp = batch(), torch.zeros(6, 1)
     y = FM.display_batch(x, lp, 0, 5)
+    assert torch.equal(x, batch())                      # the input is not modified in place
     assert y.shape == x.shape and float(y.min()) >= -1.0 and float(y.max()) <= 2.0
-    assert torch.equal(FM.display_batch(x, lp, 0, 5), y) and torch.equal(FM.display_batch(x, lp, 0, 5, "none"), x)
+    assert not torch.equal(y, batch())                  # something fired on this seed
+    assert torch.equal(FM.display_batch(batch(), lp, 0, 5), y)
+    assert torch.equal(FM.display_batch(batch(), lp, 0, 5, "none"), batch())
+    assert torch.equal(y[:, :, :4], batch()[:, :, :4])  # no-data rows untouched
+
+
+def test_fov_mask_survives_jitter_and_rotation():
+    """The no-data mask is built before the intensity jitter and moves with the rotation/flip: no no-data pixel
+    is transformed, and an image no transform touches comes back exactly (no clip side effect)."""
+    torch = pytest.importorskip("torch")
+    from hwseg.fov import models as FM
+    x0 = torch.rand(16, 1, 32, 32, generator=torch.Generator().manual_seed(1)) * 3 - 0.5   # some values above 2
+    x0[:, :, :8] = -1.0
+    x0[:, :, :, :5] = -1.0
+    lp = torch.zeros(16, 1)
+    n_untouched = 0
+    for step in range(4):
+        gen = torch.Generator().manual_seed(step)
+        x, valid = FM._augment(x0.clone(), gen, FM.data_mask(x0))
+        gen2 = torch.Generator().manual_seed(step)
+        assert torch.equal(FM._augment(x0.clone(), gen2), x)        # same draws with or without the mask
+        assert int(valid.sum()) == int(FM.data_mask(x0).sum())
+        xin = x.clone()
+        y = FM.display_batch(x, lp, 0, step, valid=valid)
+        assert torch.equal(x, xin)
+        assert torch.equal(y[~valid], xin[~valid])                  # no no-data pixel transformed
+        untouched = [i for i in range(len(y)) if torch.equal(y[i][valid[i]], xin[i][valid[i]])]
+        for i in untouched:                                         # no clip on images nothing fired on
+            assert torch.equal(y[i], xin[i])
+        n_untouched += sum(bool((xin[i] > 2).any()) for i in untouched)
+    assert n_untouched > 0                                          # the no-clip case was exercised
 
 
 # --------------------------------------------------------------------------------------------- paired renders
@@ -210,7 +285,25 @@ def test_pair_and_feature_training_runs(tmp_path):
     rec = [json.loads(line) for line in (tmp_path / "det3d" / "metrics.jsonl").read_text().splitlines()]
     assert {"cons_fg", "cons_dist", "cons_feat", "cons_lambda"} <= set(rec[-1])
     done = json.loads((tmp_path / "det3d" / "DONE.json").read_text())
-    assert done["synth_hash"] == T.synth_hash(cfg) and done["display"] == "default"
+    assert done["synth_hash"] == T.synth_hash(cfg) and done["display"] == A.DEFAULT_DISPLAY
+    assert done["display_ranges_sha256"] == A.display_ranges_record(T.SynthNuclei(cfg).augment)
+
+
+def test_ranges_sha_recorded_when_display_listed_without_the_set(tmp_path):
+    """Like the det3d_nolc diagnostic: synth.display=none but ``display`` in synth.augment: the sha is recorded."""
+    pytest.importorskip("torch")
+    import json
+
+    from hwseg.synth import train as T
+    base = T.load(None)
+    aug = [*base["synth"]["augment"], {"name": "display", "p": 0.3}]
+    ov = ["synth.shape=[4, 32, 32]", "model.width=4", "model.depth=3", "model.max_width=8", "train.batch_size=2",
+          "train.num_workers=0", "train.log_every=1", "train.ckpt_every=2", "train.amp=none", "train.steps=1",
+          f"run.root={tmp_path}", "synth.display=none", f"synth.augment={json.dumps(aug)}"]
+    cfg = T.load(None, ov)
+    assert T.train(cfg, log=lambda *_: None) == 0
+    done = json.loads((tmp_path / "det3d" / "DONE.json").read_text())
+    assert done["display"] == "none" and done["display_ranges_sha256"] == A.ranges_sha256()
 
 
 # --------------------------------------------------------------------------------------------- robustness

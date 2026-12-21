@@ -4,8 +4,8 @@ Display-like augmentation and paired-view consistency for the synthetic nuclei d
 decision: [SYNTH-DETECT.md, round 3](../../SYNTH-DETECT.md#round-3-display-like-augmentation-and-paired-views-issue-181).
 
 **Decision (2026-12-21): not published.** v3a passed the declared rule (no worse on seed-held-out synthetic truth and
-CellSeg3D, more robust over display settings and on 000108 views) but lost 0.15 F1 on held-out-geometry synthetic
-truth, which the rule had left out. v2 stays the registered version (`synth-detect-v2/`).
+CellSeg3D, more robust over display settings and on 000108 views) but lost 0.15 F1 against the registered v2 (0.10
+against the single v2 retrain) on held-out-geometry synthetic truth, which the rule had left out. v2 stays the registered version (`synth-detect-v2/`).
 
 Code: commit `4c32b41` (frozen copy for every job; `RECORD.json` `code_commit`). One GPU per run, 6000 steps, seed
 157; restart-safe jobs (checkpoint every 250 steps).
@@ -23,7 +23,11 @@ Code: commit `4c32b41` (frozen copy for every job; `RECORD.json` `code_commit`).
 
 The `synth_hash` in each run's `DONE.json` was computed before the priors path was replaced by the priors file's
 sha256 (it depends on the checkout location); the table gives the hash of the same `synth.yaml` under the current
-`hwseg.synth.train.synth_hash`. Every run resumed once from its checkpoint (one requeue each).
+`hwseg.synth.train.synth_hash`. `det3d_nolc` was run as `synth.display=none` with the three other display
+augmentations listed in `synth.augment`, so it shares v2's hwseg config hash (`d7ac146db123`, which does not see
+`synth.augment`) and its `DONE.json` records `display_ranges_sha256: null` although its `display` augmentation read
+the ranges file; it used `contrast_ranges.json` sha256 `54cf3780531e`, as did every display run here. The current code
+records the ranges sha256 whenever any applied augmentation is `display`. Every run resumed once from its checkpoint (one requeue each).
 
 Files: `<run>/synth.yaml`, `config.yaml`, `DONE.json`, `metrics.jsonl`; `eval/params-<set>.json` (decoding
 thresholds chosen on validation seeds), `eval/public.json` (CellSeg3D), `eval/robust-bank.json` (consistency on 84

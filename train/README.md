@@ -130,6 +130,18 @@ map back onto that range, so they work with either `data.norm` and either `data.
 `hwseg.train` configs (`augment_display`), the synthetic detectors (`synth.display` in `hwseg.synth.train`), and
 the field-of-view CNN (`python -m hwseg.fov train --display`). `none` reproduces earlier runs.
 
+**One switch for the default.** Whether the set is on by default or opt-in is decided in one place:
+`DEFAULT_DISPLAY` in `src/hwseg/train/augment.py` (now `"default"`: on). Every trainer reads it when its config or
+command line does not name a set. Setting it to `"none"` makes the set opt-in everywhere and gives configs their
+pre-#181 hashes again (the tests pin both columns of the table below with the set named explicitly, so they hold
+either way).
+
+The no-data mask is built before any intensity jitter (for the field-of-view CNN, before `_augment` scales and
+shifts the input, then rotated and flipped with the image), so no-data pixels are never transformed; images that no
+transform touches are passed through unchanged. Runs whose augmentations include `display` record the sha256 of
+`contrast_ranges.json` (`hwseg.train` `run.json`, `hwseg.synth.train` `DONE.json`, `hwseg.fov` results); a missing
+ranges file is an error, not a fall back to built-in ranges.
+
 Config hashes change for every config trained with the set; with `augment_display: none` they are as before (the
 key leaves the hash out at that value), so recorded runs keep their identity. New hashes (with `HWSEG_WORK=/x`):
 

@@ -85,38 +85,57 @@ def pos_weights(Y):
     return np.clip(neg / np.maximum(pos, 1), 1.0, 20.0).astype(np.float32)
 
 
-def _augment(x, gen):
+def _augment(x, gen, valid=None):
+    """Random rot90/flip plus per-image intensity jitter (scale, offset, noise). ``valid``: an optional mask
+    shaped like ``x``, rotated and flipped with it (not jittered); returned as a second value when given."""
     b = x.shape[0]
     k = int(torch.randint(0, 4, (1,), generator=gen))
     x = torch.rot90(x, k, dims=(2, 3))
+    if valid is not None:
+        valid = torch.rot90(valid, k, dims=(2, 3))
     if torch.rand(1, generator=gen) < 0.5:
         x = x.flip(3)
+        if valid is not None:
+            valid = valid.flip(3)
     s = 0.8 + 0.45 * torch.rand(b, 1, 1, 1, generator=gen)
     o = -0.2 + 0.4 * torch.rand(b, 1, 1, 1, generator=gen)
     n = 0.05 * torch.rand(b, 1, 1, 1, generator=gen)
-    return x * s.to(x) + o.to(x) + n.to(x) * torch.randn(x.shape, generator=gen).to(x)
+    x = x * s.to(x) + o.to(x) + n.to(x) * torch.randn(x.shape, generator=gen).to(x)
+    return x if valid is None else (x, valid)
 
 
-def display_batch(x, logp, seed, step, display="default"):
+def data_mask(x):
+    """Pixels with data in a batch of CNN inputs: above the lower clip (-1, where no-data lands). Build it
+    before any intensity jitter (``_augment``) moves the no-data value."""
+    return x > -0.999
+
+
+def display_batch(x, logp, seed, step, display=None, valid=None):
     """The shared display-like augmentations (``hwseg.train.augment.DISPLAY_SETS``, issue #181) on a batch
-    (B, 1, H, W) of CNN inputs, per image on the CPU with draws seeded by (seed, step, image): the voxels with data
-    are those above the input's lower clip (-1, where no-data lands), the pixel size comes from ``logp``. The
-    result is clipped to [-1, 2] again, as the input is."""
+    (B, 1, H, W) of CNN inputs, per image on the CPU with draws seeded by (seed, step, image). ``valid``: the
+    pixels with data (``data_mask`` of the input before intensity jitter, moved with any rotation/flip); without
+    it, ``data_mask(x)``. The pixel size comes from ``logp``. Only pixels a transform changed are clipped to
+    [-1, 2]; images no transform touched come back unchanged. The input is not modified."""
     from ..train import augment as A
-    specs = A.display_specs(display)
+    specs = A.display_specs(A.DEFAULT_DISPLAY if display is None else display)
     if not specs:
         return x
-    xs = x.detach().float().cpu().numpy()
+    if valid is None:
+        valid = data_mask(x)
+    xs = x.detach().float().cpu().clone().numpy()
+    vs = valid.detach().cpu().numpy().astype(bool)
     um = 10 ** (np.asarray(logp.detach().float().cpu().numpy()).reshape(-1) * LOGP_SCALE + LOGP_CENTER)
     for i in range(xs.shape[0]):
         rng = np.random.default_rng(np.random.SeedSequence([int(seed), int(step), i, 181]))
         img = xs[i, 0][None]
-        y, _ = A.apply(img, rng, np.array([um[i], um[i], um[i]]), specs, valid=img > -0.999)
-        xs[i, 0] = np.clip(y[0], -1.0, 2.0)
+        v = vs[i, 0][None]
+        y, _ = A.apply(img.copy(), rng, np.array([um[i], um[i], um[i]]), specs, valid=v)
+        changed = v & (y != img)
+        xs[i, 0] = np.where(changed, np.clip(y, -1.0, 2.0), img)[0]
     return torch.from_numpy(xs).to(x)
 
 
-def train_cnn(X, logp, Y, device, epochs=15, batch=128, lr=2e-3, seed=0, log=None, display="default"):
+def train_cnn(X, logp, Y, device, epochs=15, batch=128, lr=2e-3, seed=0, log=None, display=None):
     """Fit a FovCNN on X (N, 128, 128) float16/32, logp (N,), Y (N, L) with NaN for unknown. ``display``: the
     display-like augmentation set applied after the geometric and contrast ones (``display_batch``; ``none``:
     as before #181)."""
@@ -138,7 +157,9 @@ def train_cnn(X, logp, Y, device, epochs=15, batch=128, lr=2e-3, seed=0, log=Non
         tot = 0.0
         for i in range(0, n - batch + 1, batch):
             idx = perm[i:i + batch].to(device)
-            x = display_batch(_augment(Xt[idx].float()[:, None], gen), Lt[idx], seed, step, display)
+            x0 = Xt[idx].float()[:, None]
+            x, valid = _augment(x0, gen, data_mask(x0))
+            x = display_batch(x, Lt[idx], seed, step, display, valid)
             loss = masked_bce(net(x, Lt[idx]), Yt[idx], pw)
             opt.zero_grad(set_to_none=True)
             loss.backward()

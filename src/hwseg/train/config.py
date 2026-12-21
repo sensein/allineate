@@ -13,6 +13,8 @@ import json
 import os
 from pathlib import Path
 
+from .augment import DEFAULT_DISPLAY
+
 ROOT = Path(__file__).resolve().parents[3]
 
 # Parameters of each model in hwseg.train.model.MODELS (kept in step with the constructors; a test checks). Setting
@@ -66,7 +68,7 @@ DEFAULTS: dict = {
         "case_dir": str(ROOT / "bank-manifests" / "v1" / "cases"),   # <case>.csv.gz from python -m hwseg.cases build
     },
     "augment": [],                            # list of {name, p, ...params}; see hwseg.train.augment.AUGMENTATIONS
-    "augment_display": "default",             # display-like set appended to augment (augment.DISPLAY_SETS; #181)
+    "augment_display": DEFAULT_DISPLAY,             # display-like set appended to augment (augment.DISPLAY_SETS; #181)
     "model": {"name": "tiny3d", **MODEL_DEFAULTS["tiny3d"]},
     "loss": {"class_weights": "none",        # none | balanced (inverse train prevalence)
              "head_weights": {},              # multipliers per loss term: cls, tissue, nuclei, dist (default 1)

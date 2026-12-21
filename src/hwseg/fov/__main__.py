@@ -59,8 +59,9 @@ def main(argv=None):
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--methods", default="scale_rule,probe_linear,probe_mlp,cnn")
     ap.add_argument("--epochs", type=int, default=15)
-    ap.add_argument("--display", default="default", choices=["default", "none"],
-                    help="display-like augmentation set for the CNN (hwseg.train.augment.DISPLAY_SETS; none: before #181)")
+    ap.add_argument("--display", default=None, choices=["default", "none"],
+                    help="display-like augmentation set for the CNN (hwseg.train.augment.DISPLAY_SETS; none: before "
+                         "#181; unset: hwseg.train.augment.DEFAULT_DISPLAY)")
     ap.add_argument("--device", default="cuda")
     a = ap.parse_args(argv)
     if a.step == "labels-json":

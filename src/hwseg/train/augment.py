@@ -292,13 +292,16 @@ def curve(x, rng, spacing_um, knots=(3, 7), strength=(0.3, 1.0), concentration=2
 
 
 def load_ranges(path=None) -> dict:
-    """docs/models/contrast_ranges.json (#180), cached; {} when the file is missing (``display`` then uses the
-    viewer's slider range)."""
+    """docs/models/contrast_ranges.json (#180), cached. A missing file is an error, not a silent fall back to
+    built-in ranges: the file is an input of ``display`` and its sha256 is part of a run's record."""
     import json
     import os
     path = path or RANGES_PATH
     if path not in _RANGES:
-        _RANGES[path] = json.load(open(path)) if os.path.exists(path) else {}
+        if not os.path.exists(path):
+            raise FileNotFoundError(f"display ranges file {path} is missing (needed by the 'display' augmentation; "
+                                    "use a display set without it, e.g. augment_display=none)")
+        _RANGES[path] = json.load(open(path))
     return _RANGES[path]
 
 
@@ -308,6 +311,18 @@ def ranges_sha256(path=None) -> str:
     import os
     path = path or RANGES_PATH
     return hashlib.sha256(open(path, "rb").read()).hexdigest() if os.path.exists(path) else ""
+
+
+def display_ranges_record(specs):
+    """The ranges-file sha256 to record with a run whose augmentation ``specs`` include ``display`` (each spec's
+    own ``ranges`` file, else the default), None when none does. Fails when such a file is missing."""
+    paths = sorted({s.get("ranges") or RANGES_PATH for s in specs or () if s.get("name") == "display"})
+    if not paths:
+        return None
+    for p in paths:
+        load_ranges(p)                                   # raises when missing
+    shas = [ranges_sha256(p) for p in paths]
+    return shas[0] if len(shas) == 1 else shas
 
 
 def range_entry(stain, voxel_um, ranges=None):
@@ -366,6 +381,11 @@ def display(x, rng, spacing_um, p_upper=0.3, p_stable=0.3, contrast=(0.8, 1.25),
     gray = shade(v, lo, hi, g, _u(rng, c_r), _u(rng, b_r))
     return _put(x, valid, r_lo + gray * (r_hi - r_lo))
 
+
+# The one switch for the display-like augmentation default (#181): the set every trainer uses when its config does not
+# name one (U-Net ``augment_display``, synthetic detectors ``synth.display``, field-of-view CNN ``--display``).
+# "default": on for every new run; "none": opt-in (runs as before #181, same config hashes as before).
+DEFAULT_DISPLAY = "default"
 
 DISPLAY_SETS = {
     "none": [],

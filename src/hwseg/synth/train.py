@@ -41,6 +41,7 @@ import numpy as np
 import yaml
 
 from ..train import config as C
+from ..train.augment import DEFAULT_DISPLAY
 from . import generator as G
 from . import priors as PR
 
@@ -75,7 +76,7 @@ SYNTH_DEFAULTS = {
               "augment": [{"name": "contrast", "p": 0.8, "scale": [0.7, 1.4], "shift": [-0.3, 0.3]},
                           {"name": "gamma", "p": 0.3, "range": [0.7, 1.5]},
                           {"name": "flip", "p": 1.0, "axes": [1, 2]}],
-              "display": "default"},                  # shared display-like set (augment.DISPLAY_SETS); none: v2
+              "display": DEFAULT_DISPLAY},                  # shared display-like set (augment.DISPLAY_SETS); none: v2
     "pair": {"enabled": False, "weight": 1.0, "ramp_steps": 500, "feature_weight": 0.0, "cross_stain_p": 0.25},
     "real": {"enabled": False, "weight": 0.5, "batch_size": 4, "max_voxel_um": 5.25, "stains": ["YO", "NN", "LEC"],
              "bank_dir": "${HWSEG_WORK}/snapshot-bank/v1", "verify_shards": True},
@@ -257,7 +258,7 @@ class RealPairs:
         self.patch = (1, *s["shape"][1:]) if s["mode"] == "2d" else tuple(s["shape"])
         self.ds = D.BankViews(sel, bank, self.patch, (), int(cfg["seed"]), "none", "uniform",
                               D.read_sha256sums(d["sha256sums"]), bool(r["verify_shards"]), train=True, split=split)
-        aug = with_display(s["augment"], s.get("display", "default"))
+        aug = with_display(s["augment"], s.get("display", DEFAULT_DISPLAY))
         self.spatial = [a for a in aug if a["name"] in SPATIAL]
         self.inten = [a for a in aug if a["name"] not in SPATIAL]
         self.seed = int(cfg["seed"])
@@ -336,6 +337,29 @@ class _Features:
         self.h = out
 
 
+def check_run_dir(rdir, cfg, log=print) -> bool:
+    """Whether training may (re)start in ``rdir``. A finished run (DONE.json) is never rewritten: False, after
+    comparing its recorded synth_hash with ``cfg``'s (a mismatch is reported: another setting under the same run
+    name, or a record from before synth_hash hashed the priors file's content). A started run (synth.yaml, no
+    DONE.json) resumes only with the same synth_hash."""
+    want = synth_hash(cfg)
+    done = rdir / "DONE.json"
+    if done.exists():
+        got = json.loads(done.read_text()).get("synth_hash")
+        if got != want:
+            log(f"WARNING {rdir} finished with synth_hash {str(got)[:12]}, this config is {want[:12]}: "
+                "not the same settings (or a pre-content-hash record); use another run.name for a new run")
+        log(f"{rdir}: already done; records left as they are")
+        return False
+    prev = rdir / "synth.yaml"
+    if prev.exists():
+        got = synth_hash(yaml.safe_load(prev.read_text()))
+        if got != want:
+            raise RuntimeError(f"{rdir} was started with synth_hash {got[:12]}, this config is {want[:12]}: "
+                               "resume with the same settings or use another run.name")
+    return True
+
+
 def train(cfg, rdir=None, log=print) -> int:
     import torch
 
@@ -350,11 +374,10 @@ def train(cfg, rdir=None, log=print) -> int:
     rdir = Path(rdir or run_dir(cfg))
     rdir.mkdir(parents=True, exist_ok=True)
     hcfg = hwseg_config(cfg)
+    if not check_run_dir(rdir, cfg, log):
+        return 0
     (rdir / "config.yaml").write_text(yaml.safe_dump(hcfg, sort_keys=False))
     (rdir / "synth.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
-    if (rdir / "DONE.json").exists():
-        log(f"{rdir}: already done")
-        return 0
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     torch.manual_seed(int(cfg["seed"]))
     net = MD.build(hcfg, 7).to(device)
@@ -372,6 +395,12 @@ def train(cfg, rdir=None, log=print) -> int:
         start = int(st["step"])
         log(f"resumed from {ck.name} (step {start})")
     ds = SynthNuclei(cfg)
+    aug = list(ds.augment)
+    if cfg.get("real", {}).get("enabled"):
+        from ..train.augment import with_display
+        aug += with_display(cfg["synth"]["augment"], cfg["synth"].get("display", DEFAULT_DISPLAY))
+    from ..train.augment import display_ranges_record
+    display_ranges_sha = display_ranges_record(aug)       # recorded whenever any applied spec is ``display``
     bs = int(t["batch_size"])
     nw = int(t["num_workers"])
     loader = torch.utils.data.DataLoader(ds, batch_size=bs, sampler=StepSampler(start, int(t["steps"]), bs),
@@ -456,11 +485,9 @@ def train(cfg, rdir=None, log=print) -> int:
                 (rdir / "STOP").unlink(missing_ok=True)
                 log(f"stop requested: checkpointed at step {step}")
                 return 3
-    from ..train.augment import ranges_sha256
     _atomic_json(rdir / "DONE.json", dict(step=step, params=n_params, config_hash=C.config_hash(hcfg),
                                           synth_hash=synth_hash(cfg), display=cfg["synth"].get("display"),
-                                          display_ranges_sha256=ranges_sha256() if cfg["synth"].get("display") != "none"
-                                          else None))
+                                          display_ranges_sha256=display_ranges_sha))
     log(f"done at step {step}")
     return 0
 

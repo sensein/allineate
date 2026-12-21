@@ -441,6 +441,10 @@ def train(cfg: dict, log=print) -> int:
                     train_class_counts=ds.class_counts(n_classes).tolist() if cfg["data"]["kind"] == "bank" else None,
                     classes=list(D.TISSUES), label_note=LABEL_NOTE, world_size=world, created_utc=created,
                     updated_utc=now, resumed_from=start)
+        from . import augment as A                            # #181: the ranges file is an input of ``display``
+        prov["augment_display"] = cfg.get("augment_display", "none")
+        prov["display_ranges_sha256"] = A.display_ranges_record(
+            A.with_display(cfg.get("augment"), cfg.get("augment_display", "none")))
         if cfg["data"]["kind"] == "bank":                     # DECISION-pseudo-labels.md: declare the label mix
             prov["label_mix"] = ds.label_mix()
             if ds.acq_stats:

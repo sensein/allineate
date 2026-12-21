@@ -136,9 +136,10 @@ def test_existing_config_hashes_unchanged(monkeypatch):
     assert C.config_hash(C.load_config(ROOT / "train" / "configs" / "smoke.yaml", old)) == \
         "08782252d62f9dfa728a74d6fdb7301f822f2dfca9f4779aba1499c6ab3c456c"
     assert C.config_hash(C.load_config(None, old)) == "9171887d09027d1c2d6f518a95eafe2ea55dfa803e92bc1e014645cdea388c71"
-    assert C.config_hash(C.load_config(ROOT / "train" / "configs" / "smoke.yaml")) == \
+    new = ["augment_display=default"]                  # explicit: independent of augment.DEFAULT_DISPLAY
+    assert C.config_hash(C.load_config(ROOT / "train" / "configs" / "smoke.yaml", new)) == \
         "ebba3a12b4f33bfe1cdb4ec6420974672ed143ce7fd72d658d1b2d57a18b6daf"
-    assert C.config_hash(C.load_config(None)) == "c25e400701453f9fcd9cf953e0b69b156eaf5413923233b7d0d00e11f3b5abfe"
+    assert C.config_hash(C.load_config(None, new)) == "c25e400701453f9fcd9cf953e0b69b156eaf5413923233b7d0d00e11f3b5abfe"
 
 
 def test_unet_configs_validate_and_keep_the_recorded_hashes(monkeypatch):
@@ -159,7 +160,8 @@ def test_unet_configs_validate_and_keep_the_recorded_hashes(monkeypatch):
         C.validate(cfg)
         assert cfg["model"]["name"] == "unet3d" and cfg["data"]["dense"] == ["tissue", "nuclei"]
         assert C.config_hash(cfg) == h, name
-        assert C.config_hash(C.load_config(ROOT / "train" / "configs" / f"{name}.yaml")) == new[name], name
+        assert C.config_hash(C.load_config(ROOT / "train" / "configs" / f"{name}.yaml",
+                                           ["augment_display=default"])) == new[name], name
 
 
 def test_param_count_is_browser_sized():

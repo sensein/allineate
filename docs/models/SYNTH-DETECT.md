@@ -297,6 +297,12 @@ objective as before).
   (36 synthetic volumes per case: `vol3d` and `plane2d`, 12 per stain), consistency otherwise (held-out 000108 bank
   views with in-plane voxels <= 5.25 um, YO / NN / LEC: Dice and instance F1 against the same model on the
   unchanged view).
+  These settings are close to the training distribution of the display-trained models, not outside it: five of
+  the six windows are the windows of `contrast_ranges.json` that the `display` augmentation draws from, the
+  settings are rendered with the same `shade` function, the gammas span the viewer's slider range that the
+  augmentation also samples, and the top-saturation levels up to 10 % overlap the `window` augmentation's range.
+  The curves therefore measure how well a model covers the display family it may have been trained on (v2 was
+  not). The out-of-distribution tests are the **held-out geometry** set and **CellSeg3D**.
 - **Choice between v3a and v3b** on validation seeds only (`robust --seeds val`): the higher mean F1 over display
   settings, averaged over the four (case, method) rows; within 0.01, the simpler v3a.
 - **Publication rule** for the chosen candidate, on the report seeds: (1) *no worse on truth*: synthetic held-out
@@ -345,9 +351,10 @@ volume; prevalence 0.061):
 
 Voxel `det3d` on `vol3d`: Dice / BA / MCC / PR-AUC v2 0.71 / 0.79 / 0.71 / 0.73, v3a 0.47 / 0.65 / 0.53 / 0.47.
 The display-trained models under-detect unfamiliar nuclei (recall 0.34 vs 0.50; count ratio 0.61 vs 0.77). Two
-diagnostic `det3d` runs separate the causes: retraining the v2 recipe gives 0.52 (run-to-run spread about 0.05),
-and dropping `local_contrast` from the display set does not help (0.43). The display set as a whole costs about
-0.1 F1 on geometry outside the training ranges.
+diagnostic `det3d` runs separate the causes: retraining the v2 recipe gives 0.52 (a run-to-run spread of about
+0.05, from this single retrain), and dropping `local_contrast` from the display set does not help (0.43). So the
+loss does not come from `local_contrast` alone: against the v2 retrain (0.52), the display set costs about 0.10 F1
+on geometry outside the training ranges; against the registered v2 (0.57), v3a is 0.15 lower.
 
 **Per stain** (micro F1 at IoU 0.5 from pooled counts, 14 volumes per stain: indicative), seeds held out, v2 / v3a /
 v3b: `vol3d` `det3d` YO 0.77 / 0.78 / 0.77, LEC 0.60 / 0.60 / 0.63, NN 0.37 / 0.36 / 0.36; `vol3d` `det2d` YO
@@ -396,10 +403,10 @@ CellSeg3D centroid F1 0.84 / 0.84, bank Dice 0.54 / 0.53; both lower `plane2d` `
 
 By the rule as declared, v3a passes. It is no worse on the seed-held-out synthetic truth (0.72 vs 0.71 on `vol3d`,
 0.57 vs 0.56 on `plane2d`) and better on CellSeg3D (centroid F1 0.86 vs 0.81 and 0.83 vs 0.72). It is also more
-robust: mean F1 0.64 vs 0.53 and 0.56 vs 0.45, which is more than the 0.03 run-to-run spread, and bank Dice 0.54 vs
+robust: mean F1 0.64 vs 0.53 and 0.56 vs 0.45, which is more than the 0.03 run-to-run spread (v2 vs its single retrain), and bank Dice 0.54 vs
 0.48 and 0.52 vs 0.45. But the held-out geometry is truth too, and the rule left it out of its "no worse on truth"
-clause, which was an oversight. There v3a loses 0.15 F1 on `vol3d` and on `plane2d`, well beyond the 0.05 spread
-between v2 and its retrain. A detector that trades accuracy on unfamiliar nuclei for display robustness does not
+clause, which was an oversight. There v3a loses 0.15 F1 against the registered v2 on `vol3d` and on `plane2d`
+(0.10 against the v2 retrain on `vol3d`), well beyond the 0.05 spread between v2 and its single retrain. A detector that trades accuracy on unfamiliar nuclei for display robustness does not
 meet "no worse on truth", so **v3 is not published**. The `synth_det3d` / `synth_det2d` registry entries stay on
 `synth-detect-v2/`. Paired consistency (v3b) adds nothing over the display set alone, except on masked s4 stacks
 (0.62 vs 0.58) and CellSeg3D IoU-0.5 F1 for `det2d_link` (0.35 vs 0.25).
@@ -430,7 +437,8 @@ publication rule from the start.
   StarDist comparisons. A general-purpose multiscale model is being planned separately (#206); #157 may be revisited
   based on that plan's findings.
 - **Display robustness has a price on unfamiliar geometry** (round 3): the display-trained detectors are more robust
-  to window, gamma and bottom saturation but lose 0.15 F1 on nuclei larger and denser than the training ranges; top
+  to window, gamma and bottom saturation but lose 0.15 F1 against the registered v2 (0.10 against a retrain of the v2 recipe) on nuclei larger and denser
+  than the training ranges; top
   saturation and narrow lower windows break every model. The display ranges for levels 0-2 are extrapolated from
   level 3.
 - **Thresholds** were chosen on synthetic validation volumes; on real data they may need nested selection against
@@ -441,8 +449,9 @@ publication rule from the start.
 ```bash
 # on ORCD; job scripts set PYTHONPATH to the checkout and use a CUDA torch venv
 python -m hwseg.synth.priors --out train/synth/priors.json          # CPU, about 10 min, needs the bank shards
-python -m hwseg.synth.train train/synth/configs/det3d.yaml run.root=$HWSEG_WORK/synth-detect-run   # 1 GPU, ~30 min
-python -m hwseg.synth.train train/synth/configs/det2d.yaml run.root=$HWSEG_WORK/synth-detect-run
+# the registered v2 models were trained before the display set (#181): synth.display=none reproduces them
+python -m hwseg.synth.train train/synth/configs/det3d.yaml run.root=$HWSEG_WORK/synth-detect-run synth.display=none   # 1 GPU, ~30 min
+python -m hwseg.synth.train train/synth/configs/det2d.yaml run.root=$HWSEG_WORK/synth-detect-run synth.display=none
 python -m hwseg.synth.evaluate --det3d $R/det3d --det2d $R/det2d --ref $HWSEG_WORK/runs/unet3d-inlog \
     --out $R/eval --bench                                            # 1 GPU + 16 CPUs
 python -m hwseg.synth.export $R/det3d --out $R/onnx --name synth-det3d   # needs the onnx dependency group
