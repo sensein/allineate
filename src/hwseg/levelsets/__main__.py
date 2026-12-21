@@ -10,6 +10,10 @@
   contrast-ranges --manifest M --bank B --out J --stability J   display-setting ranges per stain x level (augmentation)
   contrast-figures --manifest M --bank B --out DIR --stability-dir D [--sweep D]   figures of docs/models/CONTRAST.md
   contrast-seams --manifest M --out DIR           YO level sets on the unequalized vs equalized stitch, strip edges
+  pipeline-phantom --out DIR                      issue #188: old vs new pipeline on the artifact phantoms (known truth)
+  pipeline-views --manifest M --bank B --out DIR  issue #188: stages, contour shares, A/B check and figures on bank views
+  pipeline-crosscheck --out DIR                   issue #188: white-matter call vs same-session MBP / SMI312 (streams DANDI)
+  pipeline-report --phantom J [--views J] [--crosscheck J]   Markdown tables of the issue #188 records
 
 Deterministic: no random numbers outside the seeded phantoms; LAYNII / CBS Tools are used when ``LAYNII_DIR`` /
 ``CBSTOOLS_CP`` are set (``pipelines/levelsets/build_tools.sh``)."""
@@ -327,6 +331,95 @@ def cmd_contrast_seams(a):
         print(p)
 
 
+def cmd_pipeline_phantom(a):
+    from . import pipeline as PL
+    from . import pipeline_figs as PF
+    os.makedirs(a.out, exist_ok=True)
+    rec = PL.phantom_eval(seeds=tuple(a.seeds))
+    rec["summary"] = PL.summarize_phantom(rec)
+    with open(os.path.join(a.out, "pipeline_phantom.json"), "w") as f:
+        json.dump(rec, f, indent=1, default=PF._json)
+    if not a.no_figure:
+        print(PF.phantom_figure(a.out, seed=a.seeds[0]))
+    print(_phantom_table(rec["summary"]))
+
+
+def cmd_pipeline_views(a):
+    from . import pipeline_figs as PF
+    PF.bank_views(a.manifest, a.bank, a.out, a.assets, views=a.views or PF.VIEWS, seams=not a.no_seams)
+
+
+def cmd_pipeline_crosscheck(a):
+    from . import pipeline_figs as PF
+    rec = PF.mbp_crosscheck(a.assets, a.out, level=a.level)
+    print(json.dumps({k: rec.get(k) for k in ("white_matter_named", "MBP", "SMI312")}, indent=1, default=PF._json))
+
+
+def _phantom_table(summary, sets=None):
+    rows = [r for r in summary if sets is None or r["artifacts"] in sets]
+    lines = [("| artifacts | variant | balanced accuracy | MCC | recall bg / GM / WM | F1 bg / GM / WM | GM rim called WM "
+              "| WM boundary (um) | WM found (seeds) | in-tissue contour edge-parallel |"),
+             "|---|---|---|---|---|---|---|---|---|---|"]
+    for r in rows:
+        rc = " / ".join(_f(r["recall"][k]) for k in ("background", "gray_matter", "white_matter"))
+        f1 = " / ".join(_f(r["f1"][k]) for k in ("background", "gray_matter", "white_matter"))
+        rim = "-" if r["rim_called_wm"] is None else f"{r['rim_called_wm']:.0%}"
+        ep = "-" if r["edge_parallel"] is None else f"{r['edge_parallel']:.0%}"
+        wb = "-" if r["wm_boundary_um"] is None else f"{r['wm_boundary_um']:.0f}"
+        lines.append(f"| {r['artifacts']} | {r['variant']} | {_f(r['balanced_accuracy'])} | {_f(r['mcc'])} | {rc} | "
+                     f"{f1} | {rim} | {wb} | {r['wm_found']} of {r['seeds']} | {ep} |")
+    return "\n".join(lines)
+
+
+def cmd_pipeline_report(a):
+    lines = []
+    if a.phantom:
+        with open(a.phantom) as f:
+            r = json.load(f)
+        lines += [_phantom_table(r["summary"]), ""]
+    if a.views:
+        with open(a.views) as f:
+            r = json.load(f)
+        lines += ["| view | stage | in-tissue contour edge-parallel | seam-parallel (chance) | block-parallel |",
+                  "|---|---|---|---|---|"]
+        for vid, x in r["views"].items():
+            for st, s in x["shares"].items():
+                pc = lambda v: "-" if v is None else f"{v:.0%}"
+                lines.append(f"| {vid} | {st} | {pc(s.get('edge_parallel'))} | {pc(s.get('seam_parallel'))} "
+                             f"({pc(s.get('seam_chance'))}) | {pc(s.get('block_parallel'))} |")
+        lines += ["", ("| view | white matter named | naming effect (inner - outer, robust SD) | A: new / old | "
+                       "B: new / old | B in band | A/B check: new / old |"), "|---|---|---|---|---|---|---|"]
+        for vid, x in r["views"].items():
+            nm = (x["evolve"].get("naming") or {})
+            ab = x.get("ab")
+            eff = nm.get("effect")
+            effs = "-" if eff is None else f"{eff:.2f}"
+            if ab:
+                p = ab["points"]
+                lines.append(f"| {vid} | {x['evolve'].get('white_matter') or 'no'} | {effs} | "
+                             f"{p['A']['call']} / {x['ab_old']['points']['A']['call']} | {p['B']['call']} / "
+                             f"{x['ab_old']['points']['B']['call']} | {p['B']['in_band']} | "
+                             f"{'pass' if ab['verdict']['passed'] else 'fail'} / "
+                             f"{'pass' if x['ab_old']['verdict']['passed'] else 'fail'} |")
+            else:
+                lines.append(f"| {vid} | {x['evolve'].get('white_matter') or 'no'} | {effs} | - | - | - | - |")
+    if a.crosscheck:
+        with open(a.crosscheck) as f:
+            r = json.load(f)
+        lines += ["", ("| reference | call | balanced accuracy | MCC | cortex recall / precision | "
+                       "white matter recall / precision |"), "|---|---|---|---|---|---|"]
+        for ref in ("MBP", "SMI312"):
+            for c, x in ((r.get(ref) or {}).get("calls") or {}).items():
+                pc, pw = x["per_class"]["cortex"], x["per_class"]["white_matter"]
+                lines.append(f"| {ref} | {c} | {_f(x['balanced_accuracy'])} | {_f(x['mcc'])} | {_f(pc['recall'])} / "
+                             f"{_f(pc['precision'])} | {_f(pw['recall'])} / {_f(pw['precision'])} |")
+    out = "\n".join(lines)
+    print(out)
+    if a.out:
+        with open(a.out, "w") as f:
+            f.write(out + "\n")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m hwseg.levelsets", description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -383,6 +476,30 @@ def main(argv=None):
     p.add_argument("--out", required=True)
     p.add_argument("--assets", default=assets, help="the app's asset list (strips of each acquisition)")
     p.set_defaults(fn=cmd_contrast_seams)
+    p = sub.add_parser("pipeline-phantom", help="issue #188: old vs new on the artifact phantoms")
+    p.add_argument("--out", required=True)
+    p.add_argument("--seeds", type=int, nargs="*", default=[1, 2, 3])
+    p.add_argument("--no-figure", action="store_true")
+    p.set_defaults(fn=cmd_pipeline_phantom)
+    p = sub.add_parser("pipeline-views", help="issue #188: stages, contour shares, A/B check, figures")
+    p.add_argument("--manifest", required=True, help="bank manifest.csv.gz")
+    p.add_argument("--bank", required=True, help="bank directory (shards/)")
+    p.add_argument("--out", required=True)
+    p.add_argument("--views", nargs="*", help="view ids (default: pipeline_figs.VIEWS)")
+    p.add_argument("--assets", default=assets, help="the app's asset list (strips of each acquisition)")
+    p.add_argument("--no-seams", action="store_true", help="do not read the stitch geometry (offline)")
+    p.set_defaults(fn=cmd_pipeline_views)
+    p = sub.add_parser("pipeline-crosscheck", help="issue #188: white matter vs same-session MBP / SMI312")
+    p.add_argument("--out", required=True)
+    p.add_argument("--level", type=int, default=5)
+    p.add_argument("--assets", default=assets, help="the app's asset list (strips of each acquisition)")
+    p.set_defaults(fn=cmd_pipeline_crosscheck)
+    p = sub.add_parser("pipeline-report", help="Markdown tables of the issue #188 records")
+    p.add_argument("--phantom")
+    p.add_argument("--views")
+    p.add_argument("--crosscheck")
+    p.add_argument("--out")
+    p.set_defaults(fn=cmd_pipeline_report)
     a = ap.parse_args(argv)
     a.fn(a)
 
