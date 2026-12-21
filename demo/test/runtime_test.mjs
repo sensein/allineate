@@ -13,17 +13,17 @@
 //   model (normalization on the page, the model in the worker) and a class-label vessel model (PARTS=kinds).
 // - a model registry that fails its checks is never used: the menu offers no model, the panel says why, and neither a run by
 //   name nor the Detect button runs anything (the hook no longer falls back to the raw registry.json; PARTS=registry).
+// - a link's regenerations do not hold up a run from the view, and stop with their layer (issue #110): with a link of three
+//   model layers regenerating, Detect starts once the tile in flight ends; removing a layer cancels its regeneration, and
+//   regenSeg cancels the ones of the old sources (PARTS=linkqueue, on by default; LINK_CORE: the tile core of the link's
+//   layers, default 384).
 // - a copied link of a tiled run regenerates on exactly the stored tiles with the same labels; without `tile` it uses the derived
 //   box-aligned tiles (PARTS=replay: its own hier_vessels run on a small view, REPLAY_VIEW, so that the run and both
 //   regenerations take few tiles; only when COVER includes hier_vessels, which CI's runner leaves out for time).
-// - a link's regenerations do not hold up a run from the view, and stop with their layer (issue #110): with a link of three
-//   model layers regenerating, Detect starts once the tile in flight ends; removing a layer cancels its regeneration, and
-//   regenSeg cancels the ones of the old sources (PARTS=linkqueue).
 // - everything runs under the site's own Content Security Policy (#71): no violation in a page or in the runtime's worker.
-// Env: SITE=<assembled tree>, SHOT_DIR, PORT, GPU=hw (hardware WebGPU; default SwiftShader), PARTS=registry,cancel,continuous,coverage,replay,linkqueue,kinds(,onnx),
+// Env: SITE=<assembled tree>, SHOT_DIR, PORT, GPU=hw (hardware WebGPU; default SwiftShader), PARTS=registry,cancel,continuous,coverage,replay,kinds(,onnx),
 // COVER=<model>@<um per px>,... (default hier_regions@24,hier_vessels@1.2), DEPTH (planes of the coverage runs, default 1: SwiftShader
-// is slow), CANCEL_MS (default 500), REPLAY_VIEW=<width>x<height> (default 480x320), LINK_CORE (PARTS=linkqueue: tile core of the
-// link's layers, default 384), WEIGHTS (PARTS=onnx: a directory with the
+// is slow), CANCEL_MS (default 500), REPLAY_VIEW=<width>x<height> (default 480x320), WEIGHTS (PARTS=onnx: a directory with the
 // registry's Hugging Face files, answered locally by scripts/weights_route.mjs; without it they are downloaded from the Hub).
 import { chromium } from 'playwright';
 import http from 'http';
@@ -34,7 +34,7 @@ import { watchCsp } from './csp_watch.mjs';
 import { routeWeights } from '../../scripts/weights_route.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8451);
-const PARTS = (process.env.PARTS || 'registry,cancel,continuous,coverage,replay,linkqueue,kinds').split(','), CANCEL_MS = +(process.env.CANCEL_MS || 500);
+const PARTS = (process.env.PARTS || 'registry,cancel,continuous,coverage,replay,kinds').split(','), CANCEL_MS = +(process.env.CANCEL_MS || 500);
 const DEPTH = +(process.env.DEPTH || 1);
 const [RW, RH] = (process.env.REPLAY_VIEW || '480x320').split('x').map(Number), REPLAY_VIEW = { width: RW, height: RH };
 const GPU = process.env.GPU === 'hw';
@@ -325,7 +325,7 @@ if (PARTS.includes('replay') && COVER.some((c) => c.model === 'hier_vessels')) {
 // A link with three layers of the slow model, four tiles each (2 x 2 cores of LINK_CORE on disjoint boxes), opens in a fresh
 // profile. Detect pressed while the first regenerates starts once the tile in flight ends: the regeneration pauses there and
 // goes on after it, ahead of the other two. Removing its layer cancels it; regenSeg cancels the jobs of the old sources.
-if (PARTS.includes('linkqueue')) {
+if (PARTS.includes('linkqueue') || !process.env.PARTS) {                     // on by default
   const LINK_CORE = +(process.env.LINK_CORE || 384);
   const small = await browser.newContext({ viewport: REPLAY_VIEW });
   const t = await open(0.5, 0.5, 3, 'link queue', small);
