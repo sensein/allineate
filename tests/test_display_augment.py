@@ -1,6 +1,7 @@
 """Display-like augmentations, paired synthetic renders and display robustness (issue #181)."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import numpy as np
@@ -119,6 +120,18 @@ def test_v2_synth_configs_keep_their_hash_without_the_display_set():
                                                   ["train.num_workers=2", "pair.weight=3"]))   # pair off: not hashed
     assert T.synth_hash(a) != T.synth_hash(T.load(ROOT / "train" / "synth" / "configs" / "det3d.yaml",
                                                   ["pair.enabled=true"]))
+
+
+def test_synth_hash_uses_the_priors_content_not_its_path(tmp_path):
+    import shutil
+
+    from hwseg.synth import train as T
+    a = T.load(ROOT / "train" / "synth" / "configs" / "det3d.yaml")
+    shutil.copy(os.path.expandvars(a["synth"]["priors"]), tmp_path / "p.json")
+    b = T.load(ROOT / "train" / "synth" / "configs" / "det3d.yaml", [f"synth.priors={tmp_path / 'p.json'}"])
+    assert T.synth_hash(a) == T.synth_hash(b)
+    (tmp_path / "p.json").write_text("{}")
+    assert T.synth_hash(a) != T.synth_hash(b)
 
 
 def test_fov_display_batch():

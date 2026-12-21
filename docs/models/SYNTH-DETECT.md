@@ -305,7 +305,108 @@ objective as before).
   the display settings than v2 for `det3d` on `vol3d` and `det2d` on `plane2d`, and higher mean bank consistency
   (Dice) than v2 for both detectors. Otherwise v2 stays the published version.
 
-<!-- ROUND3-RESULTS -->
+### Results
+
+Runs trained on one GPU each from commit `4c32b41` (code frozen for the jobs; records in
+`docs/models/runs/synth-detect-v3/`). Every number below comes from the same evaluation code; v2 was re-scored with
+it, so v2's synthetic figures differ slightly from the round-2 table above (e.g. `vol3d` `det3d` 0.71 instead of
+0.73, same thresholds). Thresholds were chosen on validation seeds per model (`det3d` foreground 0.6 / seed 0.4 for
+v2; see each run's `params.json`).
+
+**Choice on validation seeds** (mean F1 at IoU 0.5 over the 23 display settings, averaged over the four rows):
+v3a 0.435, v3b 0.403 (v3b loses on `plane2d` `det3d`, 0.09 vs 0.20). v3a is the candidate.
+
+**Synthetic truth, seeds held out** (420 volumes; F1 at IoU 0.5 [95 % interval over volumes], precision / recall,
+count ratio):
+
+| case | method | v2 | v3a | v3b |
+|---|---|---|---|---|
+| `vol3d` | det3d (3-D) | 0.71 [0.58, 0.82], 0.79 / 0.65, 0.83 | **0.72** [0.59, 0.83], 0.81 / 0.64, 0.79 | 0.71 [0.59, 0.82], 0.79 / 0.65, 0.82 |
+| `vol3d` | det2d (per plane) | 0.59 [0.51, 0.65] | 0.59 [0.52, 0.66] | 0.59 [0.52, 0.67] |
+| `vol3d_gaps` planes | det3d (3-D) | 0.67 [0.57, 0.74] | 0.69 [0.59, 0.75] | 0.68 [0.57, 0.75] |
+| `stack2d_gaps` s4 masked | det3d (3-D) | 0.56 [0.33, 0.66] | 0.58 [0.37, 0.67] | **0.62** [0.43, 0.70] |
+| `stack2d_gaps` s4 compact | det2d_link (3-D) | 0.61 [0.52, 0.66] | 0.61 [0.52, 0.66] | 0.60 [0.51, 0.65] |
+| `plane2d` | det2d (per plane) | 0.56 [0.45, 0.65] | 0.57 [0.45, 0.65] | 0.57 [0.44, 0.65] |
+
+Voxel foreground on `vol3d` (prevalence 0.0042; PR-AUC floor = prevalence), Dice / balanced accuracy / MCC / PR-AUC:
+`det3d` v2 0.75 / 0.89 / 0.75 / 0.77, v3a 0.77 / 0.87 / 0.77 / 0.77, v3b 0.77 / 0.87 / 0.77 / 0.76; `det2d` v2
+0.64 / 0.84 / 0.64 / 0.58, v3a 0.65 / 0.83 / 0.65 / 0.57, v3b 0.65 / 0.83 / 0.65 / 0.56.
+
+**Synthetic truth, geometry held out** (210 volumes with nuclei larger, denser and more irregular than any training
+volume; prevalence 0.061):
+
+| case | method | v2 | v2 retrained (same recipe) | v3a | v3a without `local_contrast` | v3b |
+|---|---|---|---|---|---|---|
+| `vol3d` | det3d (3-D) | **0.57** [0.46, 0.65], 0.66 / 0.50 | 0.52 | 0.42 [0.32, 0.52], 0.55 / 0.34 | 0.43 | 0.39 [0.28, 0.48] |
+| `vol3d` | det2d (per plane) | **0.59** [0.48, 0.67] | | 0.41 [0.30, 0.53] | | 0.39 [0.28, 0.50] |
+| `vol3d_gaps` planes | det3d (3-D) | **0.50** | | 0.39 | | 0.35 |
+| `stack2d_gaps` s4 compact | det2d_link (3-D) | **0.61** | | 0.56 | | 0.56 |
+| `plane2d` | det2d (per plane) | **0.42** [0.31, 0.50] | | 0.27 [0.19, 0.35] | | 0.26 [0.17, 0.34] |
+
+Voxel `det3d` on `vol3d`: Dice / BA / MCC / PR-AUC v2 0.71 / 0.79 / 0.71 / 0.73, v3a 0.47 / 0.65 / 0.53 / 0.47.
+The display-trained models under-detect unfamiliar nuclei (recall 0.34 vs 0.50; count ratio 0.61 vs 0.77). Two
+diagnostic `det3d` runs separate the causes: retraining the v2 recipe gives 0.52 (run-to-run spread about 0.05),
+and dropping `local_contrast` from the display set does not help (0.43). The display set as a whole costs about
+0.1 F1 on geometry outside the training ranges.
+
+**Per stain** (micro F1 at IoU 0.5 from pooled counts, 14 volumes per stain: indicative), seeds held out, v2 / v3a /
+v3b: `vol3d` `det3d` YO 0.77 / 0.78 / 0.77, LEC 0.60 / 0.60 / 0.63, NN 0.37 / 0.36 / 0.36; `vol3d` `det2d` YO
+0.62 / 0.63 / 0.63, LEC 0.60 / 0.54 / 0.57, NN 0.20 / 0.20 / 0.25; `plane2d` `det2d` YO 0.57 / 0.60 / 0.60, LEC
+0.63 / 0.65 / 0.61, NN 0.44 / 0.43 / 0.45. Geometry held out, `vol3d` `det3d`: YO 0.56 / 0.35 / 0.31, LEC
+0.58 / 0.51 / 0.48, NN 0.60 / 0.50 / 0.48 (YO, the densest prior, loses most).
+
+**CellSeg3D mesoSPIM** (zero-shot; centroid precision / recall / F1, F1 at IoU 0.5, AP at IoU 0.5, predicted / 2632
+true):
+
+| run | det3d | det2d_link |
+|---|---|---|
+| v2 | 0.76 / 0.87 / 0.81, 0.015, 0.000, 3037 | 0.61 / 0.89 / 0.72, 0.081, 0.008, 3870 |
+| v3a | 0.82 / 0.89 / **0.86**, 0.030, 0.001, 2850 | 0.78 / 0.89 / **0.83**, 0.249, 0.071, 2995 |
+| v3b | 0.86 / 0.81 / 0.83, 0.010, 0.000, 2479 | 0.75 / 0.88 / 0.81, **0.348**, **0.146**, 3089 |
+
+**Robustness over display settings** (`robust-test.json`, report seeds; F1 at IoU 0.5 on the unchanged input / mean
+over the 23 settings / worst setting; family means for window / gamma / saturation):
+
+| case, method | v2 | v2 retrained | v3a | v3b |
+|---|---|---|---|---|
+| `vol3d` det3d (3-D) | 0.80 / 0.53 / 0.14; 0.46 / 0.65 / 0.47 | 0.81 / 0.56 | 0.79 / **0.64** / 0.17; 0.57 / 0.74 / 0.59 | 0.78 / **0.64** / 0.17; 0.57 / 0.74 / 0.59 |
+| `vol3d` det2d (per plane) | 0.67 / 0.45 / 0.13 | 0.67 / 0.45 | 0.65 / **0.54** / 0.17 | 0.66 / **0.54** / 0.16 |
+| `plane2d` det2d | 0.70 / 0.45 / 0.06; 0.37 / 0.58 / 0.39 | | 0.68 / **0.56** / 0.10; 0.48 / 0.67 / 0.50 | 0.68 / 0.54 / 0.11 |
+| `plane2d` det3d | 0.20 / 0.17 | 0.36 / 0.30 | 0.17 / 0.17 | 0.06 / 0.07 |
+
+By stain (`vol3d` `det3d`, mean over settings, v2 / v3a / v3b): YO 0.64 / 0.72 / 0.72, LEC 0.43 / 0.47 / 0.48, NN
+0.39 / 0.47 / 0.47. **Consistency on 84 held-out 000108 views** (28 per stain; Dice of the foreground with the same
+model on the unchanged view, mean over settings / worst; instance F1 mean): `det3d` v2 0.48 / 0.10, 0.48; v3a
+**0.54** / 0.08, 0.59; v3b 0.52 / 0.05, 0.57. `det2d` v2 0.45 / 0.09, 0.50; v3a 0.52 / 0.05, 0.62; v3b **0.54** /
+0.06, 0.62. By stain (`det3d` Dice, v2 / v3a): YO 0.58 / 0.62, LEC 0.41 / 0.43, NN 0.46 / 0.58. Curves:
+[figures/synth-display-robustness.png](figures/synth-display-robustness.png).
+
+![Display robustness of v2, v3a and v3b](figures/synth-display-robustness.png)
+
+The gains are in gamma (above 1.6), the upper window, and bottom saturation, where v2 collapses and v3 stays
+within 0.05-0.1 of its unchanged score. Top saturation (bright voxels clipped) and the lower window (p0.5-60)
+break every model alike: once nuclei are clipped flat there is nothing left to find, and the training set clips
+at most 10 % at the top.
+
+**Ablations** (`det3d` only, paired with v3b's `det2d`): the feature-level term (`pair.feature_weight` 0.1) and the
+unlabeled 000108 agreement term (`real.enabled`) change nothing measurable: `vol3d` robustness mean 0.64 / 0.63,
+CellSeg3D centroid F1 0.84 / 0.84, bank Dice 0.54 / 0.53; both lower `plane2d` `det3d` further (0.05 / 0.07).
+
+### Decision: v3 not published; v2 stays
+
+By the rule as declared, v3a passes. It is no worse on the seed-held-out synthetic truth (0.72 vs 0.71 on `vol3d`,
+0.57 vs 0.56 on `plane2d`) and better on CellSeg3D (centroid F1 0.86 vs 0.81 and 0.83 vs 0.72). It is also more
+robust: mean F1 0.64 vs 0.53 and 0.56 vs 0.45, which is more than the 0.03 run-to-run spread, and bank Dice 0.54 vs
+0.48 and 0.52 vs 0.45. But the held-out geometry is truth too, and the rule left it out of its "no worse on truth"
+clause, which was an oversight. There v3a loses 0.15 F1 on `vol3d` and on `plane2d`, well beyond the 0.05 spread
+between v2 and its retrain. A detector that trades accuracy on unfamiliar nuclei for display robustness does not
+meet "no worse on truth", so **v3 is not published**. The `synth_det3d` / `synth_det2d` registry entries stay on
+`synth-detect-v2/`. Paired consistency (v3b) adds nothing over the display set alone, except on masked s4 stacks
+(0.62 vs 0.58) and CellSeg3D IoU-0.5 F1 for `det2d_link` (0.35 vs 0.25).
+
+What would fix it, and is not done here: re-balance the display set (lower probabilities, or exclude clipping inside
+nuclei) or widen the generator's geometry ranges, then repeat this protocol with held-out geometry in the
+publication rule from the start.
 
 ## Limits
 
@@ -328,6 +429,10 @@ objective as before).
 - **Not done** (remaining on #157): SynthSeg-style structures beyond cells (vessels, clusters) and Cellpose /
   StarDist comparisons. A general-purpose multiscale model is being planned separately (#206); #157 may be revisited
   based on that plan's findings.
+- **Display robustness has a price on unfamiliar geometry** (round 3): the display-trained detectors are more robust
+  to window, gamma and bottom saturation but lose 0.15 F1 on nuclei larger and denser than the training ranges; top
+  saturation and narrow lower windows break every model. The display ranges for levels 0-2 are extrapolated from
+  level 3.
 - **Thresholds** were chosen on synthetic validation volumes; on real data they may need nested selection against
   human labels once those exist.
 
@@ -344,4 +449,10 @@ python -m hwseg.synth.export $R/det3d --out $R/onnx --name synth-det3d   # needs
 python -m hwseg.synth.public convert --zip DATASET_WITH_GT.zip --out cellseg3d-meso.npz   # needs tifffile; run with -I
 python -I -m hwseg.synth.public eval --data cellseg3d-meso.npz --out $R/public \
     --run v2=$R/det3d,$R/det2d,$R/eval/params.json                   # 1 GPU (the data are downloaded: isolated mode)
+# round 3 (#181): display set (default) and paired renders; held-out geometry; display robustness
+python -m hwseg.synth.train train/synth/configs/det3d.yaml run.name=det3d_v3a          # det2d.yaml likewise
+python -m hwseg.synth.train train/synth/configs/det3d_pair.yaml run.name=det3d_v3b     # det2d_pair.yaml likewise
+python -m hwseg.synth.evaluate --det3d $R/det3d_v3a --det2d $R/det2d_v3a --out $R/eval-v3a [--geometry heldout]
+python -m hwseg.synth.robust --run v2=...,PARAMS --run v3a=$R/det3d_v3a,$R/det2d_v3a,$R/eval-v3a/params.json \
+    --out $R/robust --seeds val|test [--bank]                        # 1 GPU + 16 CPUs; --bank reads the snapshot bank
 ```

@@ -119,13 +119,16 @@ def hwseg_config(cfg) -> dict:
                                  "optim": cfg["optim"], "run": {"name": cfg["run"]["name"]}}], expand=False)
 
 
-UNHASHED = {"train": ("num_workers", "log_every", "ckpt_every", "keep_ckpts"), "real": ("bank_dir", "verify_shards")}
+UNHASHED = {"train": ("num_workers", "log_every", "ckpt_every", "keep_ckpts"), "real": ("bank_dir", "verify_shards"),
+            "synth": ("priors",)}                 # a file location: its content enters as priors_sha256
 
 
 def synth_hash(cfg) -> str:
     """sha256 of the settings that change a synthetic run's result (everything except ``run`` and ``UNHASHED``;
-    ``pair`` / ``real`` enter only when enabled, so v2-era configs keep one hash per setting)."""
+    ``pair`` / ``real`` enter only when enabled, so v2-era configs keep one hash per setting). The priors file enters
+    by its sha256, not its path, so a checkout elsewhere gives the same hash."""
     v = copy.deepcopy({k: x for k, x in cfg.items() if k != "run"})
+    v["priors_sha256"] = _file_sha256(os.path.expandvars(cfg["synth"].get("priors") or ""))
     for sec, keys in UNHASHED.items():
         for k in keys:
             v.get(sec, {}).pop(k, None)
@@ -134,6 +137,14 @@ def synth_hash(cfg) -> str:
             v.pop(sec, None)
     import hashlib
     return hashlib.sha256(C.canonical(v).encode()).hexdigest()
+
+
+def _file_sha256(path) -> str:
+    import hashlib
+    if not path or not os.path.exists(path):
+        return ""
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
 
 
 def run_dir(cfg) -> Path:

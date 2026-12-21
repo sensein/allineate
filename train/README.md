@@ -140,11 +140,13 @@ key leaves the hash out at that value), so recorded runs keep their identity. Ne
 | `unet_baseline_bn.yaml` | `67f7edab5fbd` | `0d810fac8a0f` |
 | `unet_baseline_v1.yaml` | `bc6ab0a1ea05` | `232db1767822` |
 | `unet_short.yaml` | `3b2fa625371e` | `5b51f58233f1` |
-| synthetic `det3d.yaml` (hwseg config hash / `synth_hash`) | `d7ac146db123` / `7a91a774dc59` | `ce43796e9632` / `c7d9ecbb1ddc` |
-| synthetic `det2d.yaml` | `18701d582ee3` / `e07244541baa` | `49e718a91009` / `4ece49b5e052` |
+| synthetic `det3d.yaml` (hwseg config hash / `synth_hash`) | `d7ac146db123` / `52632b670b0e` | `ce43796e9632` / `1f27f17e6664` |
+| synthetic `det2d.yaml` | `18701d582ee3` / `18e1bbe73cae` | `49e718a91009` / `f037205b04b5` |
+| synthetic `det3d_pair.yaml` / `det2d_pair.yaml` | | `ce43796e9632` / `62a7660b2bb0`; `49e718a91009` / `a5d3ac31b2cc` |
 
 The synthetic runs also record `synth_hash` (every generator, augmentation, pair and loss setting; the hwseg config
-hash covers only the model and optimizer) and the sha256 of the ranges file in `DONE.json`.
+hash covers only the model and optimizer; the priors file enters by its sha256, not its path) and the sha256 of the
+ranges file in `DONE.json`.
 
 ## Synthetic-data detectors (issue #157)
 

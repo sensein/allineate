@@ -124,7 +124,6 @@ def _score(args):
 def synthetic(runs, params, device, which="val", per_cell=10, workers=8, log=print):
     """Accuracy per (run, case, method, setting) and per stain, plus synthetic consistency with identity."""
     from ..evaluate import protocol as P
-    from ..train import dense_eval as DE
     from .evaluate import load_nets, predict
     jobs = volume_jobs(which, per_cell)
     with ProcessPoolExecutor(workers) as ex:
