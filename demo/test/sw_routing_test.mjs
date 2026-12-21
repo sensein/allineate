@@ -278,10 +278,11 @@ check('after a worker restart the pages are asked for their tokens again: volume
   JSON.stringify(restart.error ? restart : { replies: restart.replies.map((x) => [x.status, x.values]), hostile: restart.hostile }));
 await H.close();
 
-// ---- a shared link with Python code: only the tab that opens it asks
+// ---- a shared link with Python code: only the tab that opens it asks (no-data voxels read as NaN, so the threshold is taken
+// over the valid ones, as in fresh_link_test)
 const CODE = `import numpy as np
 v = await ng.read(depth=3)
-lab = (v.data > np.median(v.data)).astype(np.uint32)
+lab = (v.valid & (v.filled() > np.median(v.data[v.valid]))).astype(np.uint32)
 await ng.segmentation(lab, view=v, name="routing probe")
 `;
 try {
