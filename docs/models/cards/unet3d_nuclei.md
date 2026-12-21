@@ -12,7 +12,7 @@
 | declared zoom | 0.5-1.5 um per screen pixel |
 | licence | CC-BY-4.0 (weights; training data DANDI:000108, CC-BY-4.0, with attribution) |
 | training data | DANDI:000108 snapshot bank v1, train split (2940 views of 16 x 128 x 128, 4 subjects, 15 stains); rule-made weak labels only, no human labels |
-| author / source | hwseg 3-D U-Net baseline (issue #12, run unet3d-inlog, the model card's run: second recipe, seed 12, checkpoint 3000; retrained 2026-12-20 from commit 97c49d6 and exported with python -m hwseg.train.export; weights on Hugging Face, sensein/allineate) |
+| author / source | allineate 3-D U-Net baseline (issue #12, run unet3d-inlog, the model card's run: second recipe, seed 12, checkpoint 3000; retrained 2026-12-20 from commit 97c49d6 and exported with python -m hwseg.train.export; weights on Hugging Face, sensein/allineate) |
 | file | `https://huggingface.co/sensein/allineate/resolve/13fc406c7c03fd7ae858fa3cbc3f21db0a8b701f/unet3d-inlog/unet3d.onnx` (fp32) sha256 `3f585d4a8d6c5903...` (22322684 bytes, fetched at run time) |
 | file | `https://huggingface.co/sensein/allineate/resolve/13fc406c7c03fd7ae858fa3cbc3f21db0a8b701f/unet3d-inlog/unet3d.fp16.onnx` (fp16) sha256 `7b6269319f97adef...` (11249288 bytes, fetched at run time) |
 

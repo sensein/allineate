@@ -88,7 +88,7 @@ const pan = (t, dx) => H(t, (dx) => {
   const v = window.viewer, ix = Array.from(v.coordinateSpace.value.names).indexOf('x'), pos = Float32Array.from(v.navigationState.position.value);
   pos[ix] += dx; v.navigationState.position.value = pos; return performance.now(); }, dx);
 const viewJobs = (t) => H(t, () => window.__hwNg.runtime.scheduler.history.filter((j) => j.lane === 'view'));
-const hwLayers = (t) => H(t, () => window.__hwNg.core.layers().filter((l) => /^hwseg /.test(l.name)).map((l) => l.name));
+const hwLayers = (t) => H(t, () => window.__hwNg.core.layers().filter((l) => /^allineate /.test(l.name)).map((l) => l.name));
 const waitIdle = (t, ms) => t.page.waitForFunction(() => !window.__hwNg.busy, null, { timeout: ms, polling: 250 });
 /** the runtime's state when a wait runs out: the scheduler's running and queued jobs, the requests in flight in the worker, the counters */
 const runtimeState = (t) => H(t, () => { const s = window.__hwNg.runtime, c = s.client;
@@ -124,7 +124,7 @@ if (PARTS.includes('registry')) {
     const afterClick = window.__hwNg.runtime.scheduler.history.length;
     await window.__hwNg.runModel('hier_vessels');                                // valid in the file, but the registry is not: still refused
     return { menu, shown, error: window.__hwNg.registryError, disabled: button.disabled, clicked: afterClick - jobs0,
-      status: window.__hwNg.status, runs: window.__hwNg.runs, layers: window.__hwNg.core.layers().filter((l) => /^hwseg /.test(l.name)).length };
+      status: window.__hwNg.status, runs: window.__hwNg.runs, layers: window.__hwNg.core.layers().filter((l) => /^allineate /.test(l.name)).length };
   });
   check('a registry that fails its checks is never used: the menu offers no model', r.menu.length === 0, JSON.stringify(r.menu));
   check('... the panel says why', /^model registry unavailable, no model can run: model registry is invalid: .*status: "bogus"/.test(r.error || '')
@@ -233,7 +233,7 @@ if (PARTS.includes('continuous')) {
 // the runtime) regenerates on the derived box-aligned tiles.
 /** the run's segmentation layer: its volume id (without stamp), its parameters and a hash of its labels (once computed) */
 const segOf = (f) => f.evaluate(async () => {
-  const S = window.__hwNg.volumes.store, seg = (window.__hwNg.viewState().layers || []).find((l) => l.type === 'segmentation' && /^hwseg /.test(l.name));
+  const S = window.__hwNg.volumes.store, seg = (window.__hwNg.viewState().layers || []).find((l) => l.type === 'segmentation' && /^allineate /.test(l.name));
   if (!seg) return null;
   const url = String(seg.source.url || seg.source), id = url.split('/virtual/seg/')[1].split('.')[0];
   const r = S.results.get(id), blocks = r ? await r : null;
