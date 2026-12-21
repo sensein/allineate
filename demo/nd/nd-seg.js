@@ -73,21 +73,52 @@ let softGpuP = null;
 const softGpu = () => (softGpuP ||= (async () => { try { const a = await navigator.gpu.requestAdapter(); if (!a) return true; const i = a.info || {};
   return !!(i.isFallbackAdapter || a.isFallbackAdapter || /swiftshader|llvmpipe|lavapipe|software/i.test(`${i.vendor} ${i.architecture} ${i.description} ${i.device}`)); } catch (e) { return true; } })());
 let epReason = '';
-export async function getSession(key, say = () => {}) {
+// WebGPU kernels are compiled at the first run, not when the session is created: a browser whose WebGPU rejects a generated
+// shader (Firefox's WGSL translator on macOS) fails in session.run. The session is then released and created again on WASM, and
+// the run retried once; a shader compile error holds for every model of the page.
+let gpuBroken = null; const gpuFailed = {}, gpuBufs = {};
+const isShaderError = (e) => /compute pipeline|shader|ShaderStages|program_source|WGSL|createShaderModule|createComputePipeline/i.test(String((e && e.message) || e));
+const isCancel = (e) => !!e && (e.name === 'AbortError' || e.name === 'CancelledError');
+function loadSession(key, say) {
   if (sessions[key]) return sessions[key];
   return (sessions[key] = (async () => {
-    const M = REF[key], ort = await getOrt(); say(`${key}: downloading ${(M.bytes / 1e6).toFixed(1)} MB weights from the Neurodesk asset store...`);
-    const r = await fetch(M.url); if (!r.ok) throw new Error(`${key}: weights fetch failed (${r.status})`);
-    const buf = await r.arrayBuffer(); if (M.bytes && buf.byteLength !== M.bytes) throw new Error(`${key}: expected ${M.bytes} bytes, got ${buf.byteLength}`);
-    if (M.sha256) { const h = await sha256hex(buf); if (h !== M.sha256) throw new Error(`${key}: sha256 mismatch`); }
+    const M = REF[key], ort = await getOrt();
+    let buf = gpuBufs[key];
+    if (!buf) {
+      say(`${key}: downloading ${(M.bytes / 1e6).toFixed(1)} MB weights from the Neurodesk asset store...`);
+      const r = await fetch(M.url); if (!r.ok) throw new Error(`${key}: weights fetch failed (${r.status})`);
+      buf = await r.arrayBuffer(); if (M.bytes && buf.byteLength !== M.bytes) throw new Error(`${key}: expected ${M.bytes} bytes, got ${buf.byteLength}`);
+      if (M.sha256) { const h = await sha256hex(buf); if (h !== M.sha256) throw new Error(`${key}: sha256 mismatch`); }
+    }
+    delete gpuBufs[key];
     const force = globalThis.__hwNdEP || (globalThis.location && new URLSearchParams(location.search).get('ndep'));
     const soft = !force && M.dims !== 3 && 'gpu' in navigator ? await softGpu() : false;
-    epReason = force ? 'forced' : M.dims === 3 ? '3-D convolutions on WASM' : !('gpu' in navigator) ? 'no WebGPU' : soft ? 'software WebGPU adapter: WASM is faster' : 'WebGPU first';
-    const order = force ? [force] : (M.dims === 3 || !('gpu' in navigator) || soft ? ['wasm'] : ['webgpu', 'wasm']);
+    const gpuWhy = gpuBroken || gpuFailed[key];
+    epReason = gpuWhy ? `WebGPU failed to run on this browser (${gpuWhy}): WASM` : force ? 'forced' : M.dims === 3 ? '3-D convolutions on WASM' : !('gpu' in navigator) ? 'no WebGPU' : soft ? 'software WebGPU adapter: WASM is faster' : 'WebGPU first';
+    let order = force ? [force] : (M.dims === 3 || !('gpu' in navigator) || soft ? ['wasm'] : ['webgpu', 'wasm']);
+    if (gpuWhy) { order = order.filter((ep) => ep !== 'webgpu'); if (!order.length) order = ['wasm']; }
     let last = null;
-    for (const ep of order) { try { const s = await ort.InferenceSession.create(buf, { executionProviders: [ep], graphOptimizationLevel: 'all' }); epUsed[key] = ep; say(`${key}: onnxruntime-web ${ORT_VERSION} on ${ep}${ep === 'webgpu' && webGpuCompatNote() ? ` (${webGpuCompatNote()})` : ''}`); return s; } catch (e) { last = e; } }
+    for (const ep of order) { try { const s = await ort.InferenceSession.create(buf, { executionProviders: [ep], graphOptimizationLevel: 'all' }); epUsed[key] = ep; if (ep === 'webgpu') gpuBufs[key] = buf; say(`${key}: onnxruntime-web ${ORT_VERSION} on ${ep}${ep === 'webgpu' && webGpuCompatNote() ? ` (${webGpuCompatNote()})` : ''}`); return s; } catch (e) { last = e; } }
     throw new Error(`${key}: could not create an ONNX session (${last && last.message})`);
   })().catch((e) => { delete sessions[key]; throw e; }));
+}
+async function runSession(key, feeds, say) {
+  const s = await loadSession(key, say), cur = sessions[key], ep = epUsed[key];
+  try { return await s.run(feeds); } catch (e) {
+    if (ep !== 'webgpu' || isCancel(e)) throw e;
+    const why = isShaderError(e) ? 'shader compile' : String((e && e.message) || e).slice(0, 120);
+    gpuFailed[key] = why; if (isShaderError(e)) gpuBroken = why;
+    if (sessions[key] === cur) { delete sessions[key]; try { await s.release?.(); } catch (_) { /* dropped either way */ } }
+    const compat = webGpuCompatNote(); say(`${key}: WebGPU failed on this browser (${why}${compat ? `; ${compat}` : ''}); running on WASM`);
+    const s2 = await loadSession(key, say);
+    if (epUsed[key] === 'webgpu') throw e;
+    return s2.run(feeds);
+  }
+}
+// The session of a reference model: its run() falls back to WASM when WebGPU fails at run time (see runSession).
+export async function getSession(key, say = () => {}) {
+  await loadSession(key, say);
+  return { run: (feeds) => runSession(key, feeds, say) };
 }
 export const ndInfo = () => ({ ort: ORT_VERSION, ep: { ...epUsed }, epReason, threads: ortP ? (globalThis.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1) : null });
 

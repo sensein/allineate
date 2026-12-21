@@ -525,6 +525,10 @@ function tilingFor(job, o) {
 
 // packages/runtime/src/backends/onnx.ts
 import { webGpuCompatNote } from "./webgpu-compat.js";
+var isShaderCompileError = (e) => /compute pipeline|shader|ShaderStages|program_source|WGSL|createShaderModule|createComputePipeline/i.test(
+  String(e?.message ?? e)
+);
+var webgpuBroken = null;
 var now = () => typeof performance !== "undefined" ? performance.now() : Date.now();
 var CAPS = (ep) => ({
   id: "onnx",
@@ -546,9 +550,14 @@ var OnnxBackend = class {
   id = "onnx";
   sessions = /* @__PURE__ */ new Map();
   norms = /* @__PURE__ */ new Map();
+  /** models whose WebGPU session failed to run (model -> why): their sessions are created on WASM from then on */
+  gpuFailed = /* @__PURE__ */ new Map();
   reason = "";
   spec(job) {
     return checkSpec(job.onnx, job.model);
+  }
+  key(job, precision) {
+    return `${job.model}|${precision}|${pickFile(job.files, precision).sha256}`;
   }
   /**
    * The session of a model at a precision (fetched, checked and created once, shared by the jobs that ask for it). A job that
@@ -556,13 +565,13 @@ var OnnxBackend = class {
    * (a later job starts it again). Weights larger than the registry's size (or MAX_WEIGHT_BYTES without one) are refused
    * while they stream.
    */
-  session(job, precision, ctx = {}) {
+  session(job, precision, ctx = {}, reuse) {
     const asked = pickFile(job.files, precision);
-    const key = `${job.model}|${precision}|${asked.sha256}`;
+    const key = this.key(job, precision);
     let l = this.sessions.get(key);
     if (!l) {
       const ctrl = new AbortController();
-      const entry2 = { ctrl, waiting: 0, done: false, p: this.load(job, precision, asked, ctrl.signal, ctx) };
+      const entry2 = { ctrl, waiting: 0, done: false, p: this.load(job, precision, asked, ctrl.signal, ctx, reuse) };
       entry2.p.then(
         () => entry2.done = true,
         () => {
@@ -586,29 +595,41 @@ var OnnxBackend = class {
     waited.then(leave, leave);
     return waited;
   }
-  async load(job, precision, asked, signal, ctx) {
+  async load(job, precision, asked, signal, ctx, reuse) {
     const say = ctx.say ?? (() => {
     });
     const t0 = now();
-    const { order, reason, f16 } = await this.host.providers();
+    const chosen = await this.host.providers();
+    const { f16 } = chosen;
+    let { order, reason } = chosen;
+    const gpuWhy = webgpuBroken ?? this.gpuFailed.get(job.model);
+    if (gpuWhy !== void 0 && order.includes("webgpu")) {
+      order = order.filter((ep) => ep !== "webgpu");
+      if (!order.length) order = ["wasm"];
+      reason = `WebGPU failed to run on this browser (${gpuWhy}): WASM`;
+    }
     this.reason = reason;
     const eff = effectivePrecision(precision, job.files, order[0], f16);
     const f = eff.precision === precision ? asked : pickFile(job.files, eff.precision);
     const url = fileUrl(f, this.host);
     const ort = await this.host.ort();
     throwIfCancelled(signal);
-    say(`${job.model}: fetching ${f.bytes ? (f.bytes / 1e6).toFixed(1) + " MB of " : ""}${eff.precision} weights...`);
-    let buf;
-    try {
-      buf = await this.host.fetchBytes(url, { signal, maxBytes: f.bytes ?? MAX_WEIGHT_BYTES });
-    } catch (e) {
-      if (isCancelled(e) || signal.aborted) {
-        throwIfCancelled(signal);
-        throw e;
+    let bytes;
+    if (reuse?.bytes && reuse.sha256 === f.sha256) bytes = reuse.bytes;
+    else {
+      say(`${job.model}: fetching ${f.bytes ? (f.bytes / 1e6).toFixed(1) + " MB of " : ""}${eff.precision} weights...`);
+      let buf;
+      try {
+        buf = await this.host.fetchBytes(url, { signal, maxBytes: f.bytes ?? MAX_WEIGHT_BYTES });
+      } catch (e) {
+        if (isCancelled(e) || signal.aborted) {
+          throwIfCancelled(signal);
+          throw e;
+        }
+        throw new Error(`${job.model}: weights not available at ${url} (${e.message ?? e})`, { cause: e });
       }
-      throw new Error(`${job.model}: weights not available at ${url} (${e.message ?? e})`, { cause: e });
+      bytes = await checkBytes(buf, f, `${job.model} weights (${url})`);
     }
-    const bytes = await checkBytes(buf, f, `${job.model} weights (${url})`);
     throwIfCancelled(signal);
     const t1 = now();
     const failed = [];
@@ -626,7 +647,8 @@ var OnnxBackend = class {
           precision: eff.precision,
           ...eff.note ? { note: eff.note } : {},
           ms: { fetch: Math.round(t1 - t0), create: Math.round(now() - t1) },
-          failed
+          failed,
+          ...ep === "webgpu" ? { bytes } : {}
         };
       } catch (e) {
         failed.push(`${ep}: ${String(e.message ?? e).slice(0, 200)}`);
@@ -689,7 +711,7 @@ var OnnxBackend = class {
     const spec = this.spec(job);
     const vol = await this.host.open(job.src);
     const precision = String(prep.params?.precision ?? job.params.precision ?? "fp32");
-    const s = await this.session(job, precision, ctx);
+    let s = await this.session(job, precision, ctx);
     const ort = await this.host.ort();
     const [Y0, Y1, X0, X1] = tile.read;
     const { zA2, zB2 } = job.z;
@@ -701,18 +723,33 @@ var OnnxBackend = class {
     const x = padEdge(normalizeInput(raw, prep.params?.norm ?? null), dims, pd);
     throwIfCancelled(ctx.signal);
     const t1 = now();
-    const onGpu = s.ep === "webgpu";
+    const feeds = () => ({ [spec.input ?? "x"]: new ort.Tensor("float32", x, [1, 1, ...pd]) });
+    let onGpu = s.ep === "webgpu";
+    const gpuS = s;
     if (onGpu) ctx.gpu?.(true);
-    let res;
-    try {
-      res = await s.session.run({ [spec.input ?? "x"]: new ort.Tensor("float32", x, [1, 1, ...pd]) });
-    } finally {
+    const gpuDone = () => {
       if (onGpu) ctx.gpu?.(false);
-      const compat = onGpu && !s.compatSaid ? webGpuCompatNote() : "";
+      const compat = onGpu && !gpuS.compatSaid ? webGpuCompatNote() : "";
       if (compat) {
-        s.compatSaid = true;
+        gpuS.compatSaid = true;
         ctx.say?.(`${job.model}: WebGPU (${compat})`);
       }
+      onGpu = false;
+    };
+    let res;
+    let fellBack;
+    try {
+      res = await s.session.run(feeds());
+    } catch (e) {
+      if (s.ep !== "webgpu" || isCancelled(e) || ctx.signal?.aborted) throw e;
+      gpuS.compatSaid = true;
+      gpuDone();
+      s = await this.fallBack(job, precision, s, e, ctx);
+      fellBack = this.gpuFailed.get(job.model) ?? "run failed";
+      throwIfCancelled(ctx.signal);
+      res = await s.session.run(feeds());
+    } finally {
+      gpuDone();
     }
     const t2 = now();
     let float;
@@ -732,8 +769,37 @@ var OnnxBackend = class {
       n: 0,
       float,
       channels: [...spec.outputs],
-      info: { ep: s.ep, precision: s.precision, shape: pd, ms: { read: Math.round(t1 - t0), model: Math.round(t2 - t1) } }
+      info: {
+        ep: s.ep,
+        precision: s.precision,
+        shape: pd,
+        ms: { read: Math.round(t1 - t0), model: Math.round(t2 - t1) },
+        ...fellBack ? { epFallback: `webgpu -> ${s.ep}: ${fellBack}` } : {}
+      }
     };
+  }
+  /**
+   * After a WebGPU session failed to run: release it, remember that WebGPU fails for this model (and for every model in this
+   * context when a shader would not compile), and give the WASM session that replaces it (shared by the tiles that follow).
+   */
+  async fallBack(job, precision, failed, e, ctx) {
+    const key = this.key(job, precision);
+    const cur = this.sessions.get(key);
+    if (cur && !(cur.done && (await cur.p).session === failed.session)) return this.session(job, precision, ctx);
+    const shader = isShaderCompileError(e);
+    const why = shader ? "shader compile" : String(e?.message ?? e).slice(0, 120);
+    this.gpuFailed.set(job.model, why);
+    if (shader) webgpuBroken = why;
+    if (cur && this.sessions.get(key) === cur) this.sessions.delete(key);
+    try {
+      await failed.session.release?.();
+    } catch {
+    }
+    const compat = webGpuCompatNote();
+    ctx.say?.(`${job.model}: WebGPU failed on this browser (${why}${compat ? `; ${compat}` : ""}); running on WASM`);
+    const s = await this.session(job, precision, ctx, failed);
+    if (s.ep === "webgpu") throw e;
+    return s;
   }
   dispose() {
     for (const l of this.sessions.values()) {

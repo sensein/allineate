@@ -4,8 +4,9 @@
 // blending of overlapping tiles through the runner, decoding, determinism. Plus the pure helpers of onnx.ts.
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
-import { OnnxBackend, type OnnxHost, type OrtLike } from '../src/backends/onnx.js';
+import { afterEach, describe, expect, it } from 'vitest';
+import { OnnxBackend, isShaderCompileError, resetWebgpuFailure, webgpuFailure, type OnnxHost, type OrtLike } from '../src/backends/onnx.js';
+import { installWebGpuCompat } from '@legacy/webgpu-compat.js';
 import {
   Blender,
   FeatherAssembler,
@@ -656,4 +657,165 @@ describe('onnx tiles on WebGPU hold the worker while they run (#141, review of #
       expect(log.indexOf('dispose tissue_prob')).toBeGreaterThan(log.indexOf('run'));
     });
   }
+});
+
+describe('a WebGPU session that fails at run time falls back to WASM (shader compile errors at the first run)', () => {
+  // the WebGPU provider compiles its kernels at the first run, so a browser whose WebGPU rejects a generated shader (Firefox's
+  // WGSL translator on macOS) fails in session.run, after the session was created on WebGPU
+  const SHADER = [
+    'failed to call OrtRun(). ERROR_CODE: 1, ERROR_MESSAGE: Failed to create a WebGPU compute pipeline:',
+    'Internal error in ShaderStages { features_webgpu: ShaderStagesWebGPU(COMPUTE) } shader: Metal: program_source:200:9:',
+    "error: no matching function for call to 'set_output_by_indices'",
+  ].join(' ');
+  afterEach(() => resetWebgpuFailure());
+
+  /** sessions are real WASM sessions; a 'webgpu' one throws `fail` from run (or `cancel` for a cancelled run) */
+  function failingHost(log: string[], fail: () => Error, order = ['webgpu', 'wasm']) {
+    const h = host({
+      providers: async () => ({ order, reason: 'test' }),
+      ort: async () => {
+        const real = await host().ort();
+        return {
+          ...real,
+          InferenceSession: {
+            create: async (model: Uint8Array, opts?: Record<string, unknown>) => {
+              const ep = (opts?.executionProviders as string[])[0]!;
+              log.push('create ' + ep);
+              const s = await real.InferenceSession.create(model, { ...opts, executionProviders: ['wasm'] });
+              return {
+                inputNames: s.inputNames,
+                outputNames: s.outputNames,
+                run: async (feeds: Record<string, unknown>) => {
+                  log.push('run ' + ep);
+                  if (ep === 'webgpu') throw fail();
+                  return s.run(feeds);
+                },
+                release: async () => {
+                  log.push('release ' + ep);
+                  await s.release?.();
+                },
+              };
+            },
+          },
+        } as OrtLike;
+      },
+    });
+    return h;
+  }
+
+  it('recognizes the shader compile error of the bug report', () => {
+    expect(isShaderCompileError(new Error(SHADER))).toBe(true);
+    expect(isShaderCompileError(new Error('out of memory'))).toBe(false);
+  });
+
+  it('releases the WebGPU session, retries the tile once on WASM, and later tiles and models use WASM', async () => {
+    const log: string[] = [];
+    const said: string[] = [];
+    const h = failingHost(log, () => new Error(SHADER));
+    const b = new OnnxBackend(h);
+    const job = resolveJob(params(), reg());
+    const prep = await b.prepare(job);
+    expect(prep.info).toMatchObject({ ep: 'webgpu' });
+    const tiles = planTiles(job.box, { core: prep.core!, halo: prep.halo, bounds: prep.bounds });
+    expect(tiles.length).toBeGreaterThan(1);
+    const gpu: boolean[] = [];
+    const ctx = { say: (t: string) => said.push(t), gpu: (on: boolean) => gpu.push(on) };
+    const first = await b.runTile(prep, job, tiles[0]!, ctx);
+    expect(first.float![0]!.length).toBeGreaterThan(0);
+    expect(first.info).toMatchObject({ ep: 'wasm', epFallback: 'webgpu -> wasm: shader compile' });
+    expect(said).toContain('tiny: WebGPU failed on this browser (shader compile); running on WASM');
+    // the GPU hold is released before the WASM retry, once
+    expect(gpu).toEqual([true, false]);
+    const second = await b.runTile(prep, job, tiles[1]!, ctx);
+    expect(second.info).toMatchObject({ ep: 'wasm' });
+    expect(second.info!.epFallback).toBeUndefined();
+    // weights were fetched once: the WASM session was created from the bytes already checked
+    expect(h.fetched.length).toBe(1);
+    expect(log).toEqual(['create webgpu', 'run webgpu', 'release webgpu', 'create wasm', 'run wasm', 'run wasm']);
+    expect(gpu).toEqual([true, false]);
+    // a shader compile error holds for the whole context: a new backend (another model, a later run) starts on WASM
+    expect(webgpuFailure()).toBe('shader compile');
+    const log2: string[] = [];
+    const p2 = await new OnnxBackend(failingHost(log2, () => new Error(SHADER))).prepare(job);
+    expect(p2.info).toMatchObject({ ep: 'wasm' });
+    expect(String(p2.info!.epReason)).toMatch(/WebGPU failed to run on this browser \(shader compile\): WASM/);
+    expect(log2).toEqual(['create wasm']);
+    b.dispose();
+  });
+
+  it('runs the whole job through the runner on WASM after the fallback', async () => {
+    const log: string[] = [];
+    const b = new OnnxBackend(failingHost(log, () => new Error(SHADER), ['webgpu']));
+    const r = await runJob(resolveJob(params(), reg()), b, { keepFloat: true });
+    expect(r.nUsed).toBe(9);
+    expect(r.info).toMatchObject({ ep: 'wasm' });
+    // forced WebGPU too: a model always runs
+    expect(log.filter((e) => e === 'run webgpu').length).toBe(1);
+    expect(log.filter((e) => e === 'run wasm').length).toBe(9);
+    b.dispose();
+  });
+
+  it('another run error falls back for that model only', async () => {
+    const log: string[] = [];
+    const b = new OnnxBackend(failingHost(log, () => new Error('device lost')));
+    const job = resolveJob(params(), reg());
+    const prep = await b.prepare(job);
+    const t = planTiles(job.box, { core: prep.core!, halo: prep.halo, bounds: prep.bounds })[0]!;
+    expect((await b.runTile(prep, job, t)).info).toMatchObject({ ep: 'wasm' });
+    expect(webgpuFailure()).toBeNull();
+    // the same backend keeps WASM for this model on a new prepare
+    expect((await b.prepare(job)).info).toMatchObject({ ep: 'wasm' });
+    b.dispose();
+  });
+
+  it('a cancelled run does not fall back', async () => {
+    const log: string[] = [];
+    const b = new OnnxBackend(failingHost(log, () => new CancelledError('stopped')));
+    const job = resolveJob(params(), reg());
+    const prep = await b.prepare(job);
+    const t = planTiles(job.box, { core: prep.core!, halo: prep.halo, bounds: prep.bounds })[0]!;
+    await expect(b.runTile(prep, job, t)).rejects.toThrow(/stopped/);
+    // nor does a run whose signal aborted while it failed
+    const log2: string[] = [];
+    const c = new AbortController();
+    const b2 = new OnnxBackend(
+      failingHost(log2, () => {
+        c.abort(new CancelledError('gone'));
+        return new Error(SHADER);
+      }),
+    );
+    const prep2 = await b2.prepare(job);
+    await expect(b2.runTile(prep2, job, t, { signal: c.signal })).rejects.toThrow();
+    for (const l of [log, log2]) expect(l).toEqual(['create webgpu', 'run webgpu']);
+    expect(webgpuFailure()).toBeNull();
+    b.dispose();
+    b2.dispose();
+  });
+
+  // last in the file: the rewrite stays installed in this module once installed
+  it("keeps the Firefox WGSL rewrite's note in the fallback message (and does not report it a second time)", async () => {
+    const g = globalThis as { GPUDevice?: unknown };
+    const had = g.GPUDevice;
+    g.GPUDevice = class {
+      createShaderModule(desc: unknown) {
+        return desc;
+      }
+    };
+    try {
+      installWebGpuCompat({ force: true });
+      const said: string[] = [];
+      const b = new OnnxBackend(failingHost([], () => new Error(SHADER)));
+      const job = resolveJob(params(), reg());
+      const prep = await b.prepare(job);
+      const t = planTiles(job.box, { core: prep.core!, halo: prep.halo, bounds: prep.bounds })[0]!;
+      await b.runTile(prep, job, t, { say: (x) => said.push(x) });
+      expect(said).toContain(
+        'tiny: WebGPU failed on this browser (shader compile; Firefox WGSL compat: 0 of 0 shaders rewritten); running on WASM',
+      );
+      expect(said.filter((x) => x.startsWith('tiny: WebGPU ('))).toEqual([]);
+      b.dispose();
+    } finally {
+      g.GPUDevice = had;
+    }
+  });
 });
