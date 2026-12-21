@@ -76,9 +76,16 @@ describe('crop valid mask', () => {
 
 /** a memcpy-coded blosc chunk of 1 x 4 x 4 uint16 voxels, all `v` */
 function blosc(v: number): Uint8Array {
-  const raw = new Uint16Array(16).fill(v), out = new Uint8Array(16 + 32), dv = new DataView(out.buffer);
-  out[0] = 2; out[1] = 1; out[2] = 0x2; out[3] = 2;
-  dv.setUint32(4, 32, true); dv.setUint32(8, 32, true); dv.setUint32(12, 48, true);
+  const raw = new Uint16Array(16).fill(v),
+    out = new Uint8Array(16 + 32),
+    dv = new DataView(out.buffer);
+  out[0] = 2;
+  out[1] = 1;
+  out[2] = 0x2;
+  out[3] = 2;
+  dv.setUint32(4, 32, true);
+  dv.setUint32(8, 32, true);
+  dv.setUint32(12, 48, true);
   out.set(new Uint8Array(raw.buffer), 16);
   return out;
 }
@@ -114,14 +121,26 @@ describe('Zarr.chunk on fetch errors (issue #211)', () => {
     Zarr.retryDelays = [0, 0, 0];
     const z = store();
     let calls = 0;
-    vi.stubGlobal('fetch', async () => (calls++ === 0 ? new Response(null, { status: 403 }) : new Response(blosc(9) as unknown as BodyInit)));
+    vi.stubGlobal('fetch', async () =>
+      calls++ === 0 ? new Response(null, { status: 403 }) : new Response(blosc(9) as unknown as BodyInit),
+    );
     expect((await z.chunk(0, 0, 0, 0))[0]).toBe(9);
   });
   it('a decoded chunk of the wrong length is retried, then rejected', async () => {
     Zarr.retryDelays = [0, 0];
     const z = store();
     let calls = 0;
-    vi.stubGlobal('fetch', async () => (calls++, new Response(blosc(3).subarray(0, 16 + 16).map((v, i) => (i === 4 ? 16 : v)) as unknown as BodyInit)));
+    vi.stubGlobal(
+      'fetch',
+      async () => (
+        calls++,
+        new Response(
+          blosc(3)
+            .subarray(0, 16 + 16)
+            .map((v, i) => (i === 4 ? 16 : v)) as unknown as BodyInit,
+        )
+      ),
+    );
     await expect(z.chunk(0, 0, 0, 0)).rejects.toThrow(/could not read chunk/);
     expect(calls).toBe(3);
   });
@@ -146,7 +165,8 @@ describe('Zarr.chunk on fetch errors (issue #211)', () => {
     Zarr.retryDelays = [60_000, 60_000, 60_000];
     let calls = 0;
     vi.stubGlobal('fetch', async () => (calls++, new Response(null, { status: 503 })));
-    const z = store(), ctl = new AbortController();
+    const z = store(),
+      ctl = new AbortController();
     const p = z.chunk(0, 0, 0, 0, ctl.signal);
     await new Promise((r) => setTimeout(r, 20));
     expect(z.lim.run).toBe(0); // sleeping outside the limiter
@@ -160,8 +180,10 @@ describe('Zarr.chunk on fetch errors (issue #211)', () => {
   it('one caller aborting does not stop the fetch another caller waits for', async () => {
     Zarr.retryDelays = [0, 0, 0];
     vi.stubGlobal('fetch', async () => new Response(blosc(6) as unknown as BodyInit));
-    const z = store(), ctl = new AbortController();
-    const a = z.chunk(0, 0, 0, 0, ctl.signal), b = z.chunk(0, 0, 0, 0);
+    const z = store(),
+      ctl = new AbortController();
+    const a = z.chunk(0, 0, 0, 0, ctl.signal),
+      b = z.chunk(0, 0, 0, 0);
     ctl.abort();
     await expect(a).rejects.toMatchObject({ name: 'AbortError' });
     expect((await b)[0]).toBe(6);
@@ -176,10 +198,12 @@ describe('Zarr.chunk on fetch errors (issue #211)', () => {
         if (calls++ < failFirst) return calls % 2 ? new Response(null, { status: 503 }) : Promise.reject(new TypeError('network'));
         return new Response(bytes as unknown as BodyInit);
       });
-      const valid = new Uint8Array(16), out = await z.crop(0, 0, 1, 0, 4, 0, 4, valid);
+      const valid = new Uint8Array(16),
+        out = await z.crop(0, 0, 1, 0, 4, 0, 4, valid);
       return { out, valid, calls };
     };
-    const clean = await run(0), flaky = await run(3);
+    const clean = await run(0),
+      flaky = await run(3);
     expect(flaky.calls).toBe(4);
     expect([...flaky.out]).toEqual([...clean.out]);
     expect([...flaky.valid]).toEqual([...clean.valid]);
@@ -194,7 +218,8 @@ describe('Zarr.chunk on fetch errors (issue #211)', () => {
     expect(calls).toBe(16); // 4 chunks x (1 try + 3 retries)
     expect(z.stat.inflight).toBe(0);
     vi.stubGlobal('fetch', async () => new Response(blosc(5) as unknown as BodyInit));
-    const valid = new Uint8Array(64), out = await z.crop(0, 0, 1, 0, 8, 0, 8, valid);
+    const valid = new Uint8Array(64),
+      out = await z.crop(0, 0, 1, 0, 8, 0, 8, valid);
     expect(valid.every((v) => v === 1)).toBe(true);
     expect(out[0]).toBeCloseTo(Math.log(6), 5);
   });
@@ -228,7 +253,8 @@ describe('fovNorm', () => {
 
 describe('Slab seam correction after a failed read', () => {
   it('a failure leaves no partial correction, and the next setSeams(true) estimates it afresh', async () => {
-    const a = strip('a', 0, 400, []), b = strip('b', 4, 400, []);
+    const a = strip('a', 0, 400, []),
+      b = strip('b', 4, 400, []);
     let fail = true;
     const real = b.chunk;
     b.chunk = async (...args: Parameters<typeof real>) => {
@@ -236,7 +262,10 @@ describe('Slab seam correction after a failed read', () => {
       return real.apply(b, args);
     };
     const s = await slab([a, b]);
-    s.levels[s.top]!.offs = [[0, 0, 0], [0, 4, 0]];
+    s.levels[s.top]!.offs = [
+      [0, 0, 0],
+      [0, 4, 0],
+    ];
     await expect(s.setSeams(true)).rejects.toThrow();
     expect(s.seam).toBeUndefined();
     fail = false;

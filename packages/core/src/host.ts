@@ -205,7 +205,8 @@ export class VolumeHost {
       // an outage fails every chunk: tell the UI once per interval, not once per chunk
       const quiet = transient && Date.now() - this.lastTransientNote < TRANSIENT_NOTE_MS;
       if (transient && !quiet) this.lastTransientNote = Date.now();
-      if (r.status !== 421 && r.status !== 403 && !quiet) this.options.onError?.(`virtual volume request failed: ${st.lastError.slice(0, 300)}`);
+      if (r.status !== 421 && r.status !== 403 && !quiet)
+        this.options.onError?.(`virtual volume request failed: ${st.lastError.slice(0, 300)}`);
     }
     return r;
   }
@@ -238,7 +239,17 @@ export function claimRank(which: VolumeKind, id: string, o: { holds: boolean; ur
 /** The parts of a stitched slab (zarr.js Slab) the slab volume needs: level geometry and log(I+1) crops. */
 export interface SlabLike {
   levels: readonly LevelGeometry[];
-  crop(l: number, z0: number, z1: number, y0: number, y1: number, x0: number, x1: number, valid?: Uint8Array, signal?: AbortSignal): Promise<ArrayLike<number>>;
+  crop(
+    l: number,
+    z0: number,
+    z1: number,
+    y0: number,
+    y1: number,
+    x0: number,
+    x1: number,
+    valid?: Uint8Array,
+    signal?: AbortSignal,
+  ): Promise<ArrayLike<number>>;
 }
 
 /** The virtual stitched-slab volume: uint16 counts from the slab's log(I+1) crops, (z, y, x) C order = x fastest. */

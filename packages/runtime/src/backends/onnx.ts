@@ -33,7 +33,17 @@ import type { Tile } from '../tiler.js';
 /** What the backend reads: a pyramid with a crop of log(I+1) (the zarr strips, stitched slabs and synthetic volumes all are). */
 export interface CropVolume {
   levels: readonly { sp: readonly number[]; shape: readonly number[] }[];
-  crop(l: number, z0: number, z1: number, y0: number, y1: number, x0: number, x1: number, valid?: Uint8Array, signal?: AbortSignal): Promise<Float32Array>;
+  crop(
+    l: number,
+    z0: number,
+    z1: number,
+    y0: number,
+    y1: number,
+    x0: number,
+    x1: number,
+    valid?: Uint8Array,
+    signal?: AbortSignal,
+  ): Promise<Float32Array>;
 }
 
 /** The parts of onnxruntime-web the backend uses. */

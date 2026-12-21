@@ -215,7 +215,9 @@ function thumbnail(slab: CatalogSlab): Promise<Thumb | null> {
     }).catch(() => null);
     thumbs.set(key, p);
     // a failed or empty thumbnail is not kept: it is asked for again the next time (a transient read failure then heals)
-    void p.then((t) => { if (t === null && thumbs.get(key) === p) thumbs.delete(key); });
+    void p.then((t) => {
+      if (t === null && thumbs.get(key) === p) thumbs.delete(key);
+    });
   }
   return p;
 }

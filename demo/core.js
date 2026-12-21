@@ -482,7 +482,8 @@ var VolumeHost = class {
       st.lastError = new TextDecoder().decode(r.body);
       const quiet = transient && Date.now() - this.lastTransientNote < TRANSIENT_NOTE_MS;
       if (transient && !quiet) this.lastTransientNote = Date.now();
-      if (r.status !== 421 && r.status !== 403 && !quiet) this.options.onError?.(`virtual volume request failed: ${st.lastError.slice(0, 300)}`);
+      if (r.status !== 421 && r.status !== 403 && !quiet)
+        this.options.onError?.(`virtual volume request failed: ${st.lastError.slice(0, 300)}`);
     }
     return r;
   }
