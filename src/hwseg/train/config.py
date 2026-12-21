@@ -66,6 +66,7 @@ DEFAULTS: dict = {
         "case_dir": str(ROOT / "bank-manifests" / "v1" / "cases"),   # <case>.csv.gz from python -m hwseg.cases build
     },
     "augment": [],                            # list of {name, p, ...params}; see hwseg.train.augment.AUGMENTATIONS
+    "augment_display": "default",             # display-like set appended to augment (augment.DISPLAY_SETS; #181)
     "model": {"name": "tiny3d", **MODEL_DEFAULTS["tiny3d"]},
     "loss": {"class_weights": "none",        # none | balanced (inverse train prevalence)
              "head_weights": {},              # multipliers per loss term: cls, tissue, nuclei, dist (default 1)
@@ -89,6 +90,10 @@ DEFAULTS: dict = {
 }
 
 RESULT_INDEPENDENT = ("run", "tracking")
+# Top-level keys added after run identities existed: at this value they leave the hash out. ``augment_display: none``
+# is how runs were trained before #181, so a config that sets it keeps its old hash; the default ("default") enters
+# the hash, so every config trained with the display set has a new identity (recorded in train/README.md).
+TOP_COMPAT = {"augment_display": "none"}
 EVAL_SPLITS = ("heldout_subject", "heldout_slab")
 # Where files live (not what they hold: data identity enters provenance as file hashes, see loop.data_identity),
 # plus settings that do not change the result (data are index-deterministic, so num_workers does not matter).
@@ -191,6 +196,9 @@ def validate(cfg: dict) -> None:
     bad = [s for s in d["eval_splits"] if s not in EVAL_SPLITS]
     if bad:
         raise ConfigError(f"data.eval_splits {bad}: evaluation uses only {list(EVAL_SPLITS)}")
+    from .augment import DISPLAY_SETS
+    if cfg["augment_display"] not in DISPLAY_SETS:
+        raise ConfigError(f"augment_display must be one of {sorted(DISPLAY_SETS)}, not {cfg['augment_display']!r}")
     for a in cfg["augment"]:
         if not isinstance(a, dict) or a.get("name") not in AUGMENTATIONS:
             raise ConfigError(f"augment entry {a!r}: name must be one of {sorted(AUGMENTATIONS)}")
@@ -269,6 +277,9 @@ def hashed_view(cfg: dict) -> dict:
     for sec, keys in UNHASHED_KEYS.items():
         for k in keys:
             out.get(sec, {}).pop(k, None)
+    for k, default in TOP_COMPAT.items():
+        if out.get(k) == default:
+            del out[k]
     for sec, kv in COMPAT_DEFAULTS.items():
         for k, default in kv.items():
             if sec in out and k in out[sec] and out[sec][k] == default:

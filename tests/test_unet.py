@@ -128,26 +128,38 @@ def test_config_switches_model_section_and_builds(tmp_path):
 
 
 def test_existing_config_hashes_unchanged(monkeypatch):
-    """Run identity of #11 runs: the smoke config and the defaults hash as before the #12 changes."""
+    """Run identity of #11 runs: the smoke config and the defaults hash as before the #12 changes when trained
+    without the display set (augment_display: none, as before #181); with it (the default) they have new hashes,
+    recorded in train/README.md."""
     monkeypatch.setenv("HWSEG_WORK", "/x")
-    assert C.config_hash(C.load_config(ROOT / "train" / "configs" / "smoke.yaml")) == \
+    old = ["augment_display=none"]
+    assert C.config_hash(C.load_config(ROOT / "train" / "configs" / "smoke.yaml", old)) == \
         "08782252d62f9dfa728a74d6fdb7301f822f2dfca9f4779aba1499c6ab3c456c"
-    assert C.config_hash(C.load_config(None)) == "9171887d09027d1c2d6f518a95eafe2ea55dfa803e92bc1e014645cdea388c71"
+    assert C.config_hash(C.load_config(None, old)) == "9171887d09027d1c2d6f518a95eafe2ea55dfa803e92bc1e014645cdea388c71"
+    assert C.config_hash(C.load_config(ROOT / "train" / "configs" / "smoke.yaml")) == \
+        "ebba3a12b4f33bfe1cdb4ec6420974672ed143ce7fd72d658d1b2d57a18b6daf"
+    assert C.config_hash(C.load_config(None)) == "c25e400701453f9fcd9cf953e0b69b156eaf5413923233b7d0d00e11f3b5abfe"
 
 
 def test_unet_configs_validate_and_keep_the_recorded_hashes(monkeypatch):
     """The model card's runs (docs/models/cards/unet3d_baseline.md) are identified by these hashes. unet_baseline_v1
-    is the first recipe, which the first card numbers and #14 refer to."""
+    is the first recipe, which the first card numbers and #14 refer to. Those runs predate the display set (#181), so
+    their hashes hold with augment_display: none; ``new`` are the hashes with the shared display set (the default)."""
     monkeypatch.setenv("HWSEG_WORK", "/x")
+    new = {"unet_baseline": "e7fc603120964e2d3986a4a78cbf3c096d40df4e6966b5f65a20cc0f11c50cd5",
+           "unet_baseline_bn": "0d810fac8a0f67008ca27eb4b1b0c57e517e37e05023d1722eabeb930f114ff2",
+           "unet_baseline_v1": "232db1767822e8630279fb8d9fe5fc3206366ca70b110f8c0a5e44cb555e0d91",
+           "unet_short": "5b51f58233f19d3e240ed87cc5b7a04c69ff7a079f2062a74768e0c3726b616e"}
     want = {"unet_baseline": "e11b00df5e04b132a048550affcb41f02ecd9056c2b269dba4227ca6126b71c8",
             "unet_baseline_bn": "67f7edab5fbdb4d0b865ece39934751ca079f61b24b3ab0361e3d03f686a739a",
             "unet_baseline_v1": "bc6ab0a1ea0571804d2331166d8e022fb622311004511b3026aed7ab7d1c0272",
             "unet_short": "3b2fa625371e791a10532fbd6c53670eba83175012a21d13bfa5e03942ebe428"}
     for name, h in want.items():
-        cfg = C.load_config(ROOT / "train" / "configs" / f"{name}.yaml")
+        cfg = C.load_config(ROOT / "train" / "configs" / f"{name}.yaml", ["augment_display=none"])
         C.validate(cfg)
         assert cfg["model"]["name"] == "unet3d" and cfg["data"]["dense"] == ["tissue", "nuclei"]
         assert C.config_hash(cfg) == h, name
+        assert C.config_hash(C.load_config(ROOT / "train" / "configs" / f"{name}.yaml")) == new[name], name
 
 
 def test_param_count_is_browser_sized():

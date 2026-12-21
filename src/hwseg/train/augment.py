@@ -17,7 +17,18 @@ seeds from (seed, sample index), so a sample is identical across restarts and wo
 Spatial augmentations (``@register("name", spatial=True)``, today only ``flip``) also receive ``targets``, a dict of
 arrays with the patch's shape (dense training targets and their weights), and must transform them exactly like the
 image, in place in the dict. Intensity augmentations never touch targets: the SynthSeg idea is that targets stay
-fixed while contrast, bias, noise, blur and resolution are randomised, so the model cannot rely on them."""
+fixed while contrast, bias, noise, blur and resolution are randomised, so the model cannot rely on them.
+
+**Display-like augmentations (issue #181).** Display settings (window, gamma, saturation, local contrast) expose
+different structures at every zoom (#180), so a model should not depend on one of them. ``window`` (a percentile
+window with partial saturation at either end, optionally a soft knee), ``local_contrast`` (CLAHE-like local
+normalization with a gain limit), ``curve`` (a random monotone increasing curve: never an inversion) and ``display``
+(the viewer's shader with the per-stain, per-level window and gamma ranges of ``docs/models/contrast_ranges.json``)
+act on the voxels with data (``valid``; voxels without data keep their value, so "no data" stays recognizable), are
+relative to the patch's own p01 / p99 over those voxels and map back onto that range, so they are unit-free (any
+``data.norm`` and ``data.intensity_units``). ``DISPLAY_SETS["default"]`` is the shared default set every training
+config appends after its own list (``with_display``; ``hwseg.train`` ``augment_display``, ``hwseg.synth.train``
+``synth.display``, ``hwseg.fov`` ``display``); ``none`` turns it off and reproduces earlier runs."""
 from __future__ import annotations
 
 import numpy as np
@@ -25,7 +36,7 @@ import numpy as np
 AUGMENTATIONS: dict = {}
 SPATIAL: set = set()                  # augmentations that move voxels: they get ``targets`` and must move them too
 LOG_PARAMS = {"contrast": ("shift",), "noise": ("sigma", "floor"), "bias": ("sigma",)}   # additive intensity parameters
-CONTEXT = ("targets", "log_scale")    # passed by ``apply``, not set in configs
+CONTEXT = ("targets", "log_scale", "valid", "meta")   # passed by ``apply``, not set in configs
 
 
 def register(name, spatial=False):
@@ -169,6 +180,217 @@ def level(x, rng, spacing_um, max_steps=2, axes=(0, 1, 2)):
     return _upsample_linear(small, x.shape, f)
 
 
+# --------------------------------------------------------------------------------------------- display-like (#181)
+
+RANGES_PATH = str(__import__("pathlib").Path(__file__).resolve().parents[3] / "docs" / "models" / "contrast_ranges.json")
+_RANGES: dict = {}
+MIN_VALID = 16                        # fewer voxels with data: display augmentations leave the patch as it is
+
+
+def _ref(x, valid):
+    """(values with data, p01, p99) of the patch, or None when there is nothing to display."""
+    v = x[valid] if valid is not None else x.ravel()
+    if v.size < MIN_VALID:
+        return None
+    lo, hi = (float(a) for a in np.percentile(v, [1, 99]))
+    return (v, lo, hi) if hi - lo > 1e-6 else None
+
+
+def _put(x, valid, vals):
+    """x with its voxels with data replaced by ``vals`` (in the order ``x[valid]`` reads them)."""
+    y = np.array(x, np.float32, copy=True)
+    if valid is None:
+        return np.asarray(vals, np.float32).reshape(x.shape)
+    y[valid] = vals
+    return y
+
+
+def soft_clip(u, knee):
+    """u clipped to [0, 1]; ``knee`` > 0 rounds both corners (softplus of width ``knee``), so the voxels just past the
+    window are compressed rather than flattened: partial saturation."""
+    if knee <= 1e-6:
+        return np.clip(u, 0.0, 1.0)
+    k = float(knee)
+    out = u + k * np.logaddexp(0.0, -u / k) - k * np.logaddexp(0.0, (u - 1.0) / k)
+    return np.clip(out, 0.0, 1.0)
+
+
+def shade(v, lo, hi, gamma=1.0, contrast=1.0, brightness=0.0):
+    """The viewer's shader on values ``v`` (docs/models/contrast_ranges.json): u = clamp((v - lo) / (hi - lo));
+    u = clamp((u - 0.5) * contrast + 0.5 + brightness); gray = u ** gamma, in [0, 1]."""
+    u = np.clip((np.asarray(v, np.float64) - lo) / max(hi - lo, 1e-6), 0.0, 1.0)
+    u = np.clip((u - 0.5) * float(contrast) + 0.5 + float(brightness), 0.0, 1.0)
+    return u ** float(gamma)
+
+
+@register("window")
+def window(x, rng, spacing_um, low=(0.0, 0.05), high=(0.0, 0.1), knee=(0.0, 0.3), valid=None):
+    """A display window with partial saturation: the fractions ``low`` / ``high`` of the voxels with data saturate at
+    the bottom / top (0: the window reaches the patch's minimum / maximum), with a soft knee of width ``knee`` (window
+    units). The window is stretched onto the patch's p01-p99 range."""
+    r = _ref(x, valid)
+    if r is None:
+        return x
+    v, r_lo, r_hi = r
+    a, b = np.percentile(v, [100 * _u(rng, low), 100 * (1 - _u(rng, high))])
+    if b - a < 1e-6:
+        return x
+    u = soft_clip((v - a) / (b - a), _u(rng, knee))
+    return _put(x, valid, r_lo + u * (r_hi - r_lo))
+
+
+@register("local_contrast")
+def local_contrast(x, rng, spacing_um, scale_um=(10.0, 200.0), amount=(0.3, 1.0), max_gain=(2.0, 6.0), valid=None):
+    """CLAHE-like local contrast: each voxel relative to a Gaussian-weighted local mean and std over the voxels with
+    data (physical scale ``scale_um``, capped at half the patch per axis), scaled to the patch's global std with the
+    gain limited to ``max_gain`` (CLAHE's clip limit: flat regions are not blown up into noise), blended with the
+    input by ``amount`` and mapped back onto the patch's p01-p99 range."""
+    from scipy.ndimage import gaussian_filter
+    r = _ref(x, valid)
+    if r is None:
+        return x
+    v, r_lo, r_hi = r
+    s = max(_u(rng, scale_um), 1e-3)
+    sig = [min(s / max(float(d), 1e-6), max(n / 2, 0.5)) for d, n in zip(spacing_um, x.shape)]
+    w = np.ones(x.shape, np.float32) if valid is None else valid.astype(np.float32)
+    xx = np.where(w > 0, x, 0).astype(np.float32)
+    den = np.maximum(gaussian_filter(w, sig, mode="reflect"), 1e-6)
+    m = gaussian_filter(xx * w, sig, mode="reflect") / den
+    var = np.maximum(gaussian_filter(xx * xx * w, sig, mode="reflect") / den - m * m, 0.0)
+    g_mu, g_sd = float(v.mean()), float(v.std()) + 1e-6
+    gain = np.minimum(g_sd / np.sqrt(var + (0.01 * g_sd) ** 2), _u(rng, max_gain))
+    a = _u(rng, amount)
+    y = (1 - a) * xx + a * (g_mu + (xx - m) * gain)
+    yv = y[valid] if valid is not None else y.ravel()
+    y_lo, y_hi = np.percentile(yv, [1, 99])
+    if y_hi - y_lo < 1e-6:
+        return x
+    return _put(x, valid, r_lo + (yv - y_lo) / (y_hi - y_lo) * (r_hi - r_lo))
+
+
+@register("curve")
+def curve(x, rng, spacing_um, knots=(3, 7), strength=(0.3, 1.0), concentration=2.0, valid=None):
+    """A random monotone increasing intensity curve (never an inversion): on the patch's p01-p99 range rescaled to
+    [0, 1], knot heights are cumulative Dirichlet(``concentration``) increments, blended with the identity by
+    ``strength`` and interpolated with a monotone cubic (PCHIP); values outside [0, 1] (the patch's tails) are left as
+    they are (slope 1), so the curve stays continuous and increasing and the tails are not stretched."""
+    from scipy.interpolate import PchipInterpolator
+    r = _ref(x, valid)
+    if r is None:
+        return x
+    v, r_lo, r_hi = r
+    k = int(rng.integers(int(knots[0]), int(knots[1]) + 1))
+    xs = np.linspace(0.0, 1.0, k + 1)
+    ys = np.concatenate([[0.0], np.cumsum(rng.dirichlet(np.full(k, float(concentration))))])
+    s = _u(rng, strength)
+    ys = (1 - s) * xs + s * ys
+    f = PchipInterpolator(xs, ys, extrapolate=False)
+    u = (v - r_lo) / (r_hi - r_lo)
+    uc = np.clip(u, 0.0, 1.0)
+    out = f(uc) + (u - uc)
+    return _put(x, valid, r_lo + out * (r_hi - r_lo))
+
+
+def load_ranges(path=None) -> dict:
+    """docs/models/contrast_ranges.json (#180), cached; {} when the file is missing (``display`` then uses the
+    viewer's slider range)."""
+    import json
+    import os
+    path = path or RANGES_PATH
+    if path not in _RANGES:
+        _RANGES[path] = json.load(open(path)) if os.path.exists(path) else {}
+    return _RANGES[path]
+
+
+def ranges_sha256(path=None) -> str:
+    """sha256 of the ranges file (recorded with runs: the file is an input of ``display``)."""
+    import hashlib
+    import os
+    path = path or RANGES_PATH
+    return hashlib.sha256(open(path, "rb").read()).hexdigest() if os.path.exists(path) else ""
+
+
+def range_entry(stain, voxel_um, ranges=None):
+    """The ``ranges`` entry of the stain (all stains when unknown) whose voxel size is nearest to ``voxel_um`` in
+    log scale (finer voxels than any measured level use the finest measured level). Returns (key, entry) or None."""
+    rs = (ranges if ranges is not None else load_ranges()).get("ranges", {})
+    cand = [(k, e) for k, e in rs.items() if e.get("voxel_um") and (not stain or e.get("stain") == stain)]
+    if not cand:
+        cand = [(k, e) for k, e in rs.items() if e.get("voxel_um")]
+    if not cand or not voxel_um:
+        return cand[0] if cand else None
+    return min(cand, key=lambda ke: abs(np.log(float(voxel_um) / float(ke[1]["voxel_um"]))))
+
+
+def _channel(name, windows):
+    """('p5-95/g1', windows) -> ((plo, phi), gamma)."""
+    w, g = name.split("/g")
+    return tuple(windows[w]), float(g)
+
+
+@register("display")
+def display(x, rng, spacing_um, p_upper=0.3, p_stable=0.3, contrast=(0.8, 1.25), brightness=(-0.1, 0.1),
+            ranges="", valid=None, meta=None):
+    """The viewer's shader (``shade``) with settings drawn from the #180 ranges of the patch's stain and nearest level
+    (``meta``: stain, voxel_um; default the in-plane voxel ``spacing_um[2]``): with probability ``p_upper`` the
+    tissue window (``windows.upper``) and a gamma from ``gamma.range_upper_window``; with ``p_stable`` one of the
+    level's stable window channels (``window_percentiles.stable``, else ``stable_all_views``); otherwise the reference
+    window and a gamma from ``gamma.range`` (log-uniform). Contrast and brightness come from the entry's ``contrast`` /
+    ``brightness`` ranges (hand-picked priors in the file), else ``contrast`` / ``brightness``. Gray levels are
+    mapped onto the patch's p01-p99 range. The file measures levels 3-6 only, so finer voxels (the nuclei levels 0-2)
+    use level 3's ranges: an extrapolation, recorded in docs/models/SYNTH-DETECT.md."""
+    r = _ref(x, valid)
+    if r is None:
+        return x
+    v, r_lo, r_hi = r
+    meta = meta or {}
+    rs = load_ranges(ranges or None)
+    ent = range_entry(meta.get("stain"), meta.get("voxel_um") or float(spacing_um[2]), rs)
+    wins = rs.get("windows", {"p1-99.5": [1.0, 99.5], "upper": [50.0, 99.9]})
+    grid = (rs.get("shader", {}).get("gamma_slider") or [0.2, 3.0])
+    e = ent[1] if ent else {}
+    gm, wp = e.get("gamma", {}), e.get("window_percentiles", {})
+    q = rng.random()
+    stable = wp.get("stable") or wp.get("stable_all_views") or []
+    if q < p_upper:
+        win, gr = wins.get("upper", [50.0, 99.9]), gm.get("range_upper_window") or grid
+        g = float(np.exp(rng.uniform(np.log(gr[0]), np.log(max(gr[1], gr[0] + 1e-6)))))
+    elif q < p_upper + p_stable and stable:
+        win, g = _channel(stable[int(rng.integers(len(stable)))], wins)
+    else:
+        win, gr = wp.get("reference") or wins.get("p1-99.5", [1.0, 99.5]), gm.get("range") or grid
+        g = float(np.exp(rng.uniform(np.log(gr[0]), np.log(max(gr[1], gr[0] + 1e-6)))))
+    lo, hi = np.percentile(v, [float(win[0]), float(win[1])])
+    c_r = (e.get("contrast") or {}).get("range") or contrast
+    b_r = (e.get("brightness") or {}).get("range") or brightness
+    gray = shade(v, lo, hi, g, _u(rng, c_r), _u(rng, b_r))
+    return _put(x, valid, r_lo + gray * (r_hi - r_lo))
+
+
+DISPLAY_SETS = {
+    "none": [],
+    "default": [{"name": "window", "p": 0.3, "low": [0.0, 0.05], "high": [0.0, 0.1], "knee": [0.0, 0.3]},
+                {"name": "local_contrast", "p": 0.2, "scale_um": [10.0, 200.0], "amount": [0.3, 1.0],
+                 "max_gain": [2.0, 6.0]},
+                {"name": "curve", "p": 0.3, "knots": [3, 7], "strength": [0.3, 1.0]},
+                {"name": "display", "p": 0.3}],
+}
+
+
+def display_specs(name="default"):
+    """A copy of the named display set (``DISPLAY_SETS``)."""
+    if name not in DISPLAY_SETS:
+        raise ValueError(f"display set {name!r}: one of {sorted(DISPLAY_SETS)}")
+    import copy
+    return copy.deepcopy(DISPLAY_SETS[name])
+
+
+def with_display(specs, name="default"):
+    """``specs`` followed by the display set ``name`` (after every other augmentation, noise included: a display
+    acts on the data as acquired)."""
+    return [*list(specs or ()), *display_specs(name)]
+
+
 def to_input_units(name, spec, log_scale):
     """The spec with its additive intensity parameters (``LOG_PARAMS``) converted from log units to input units."""
     out, dflt = dict(spec), _defaults(name)
@@ -179,12 +401,20 @@ def to_input_units(name, spec, log_scale):
     return out
 
 
-def apply(x, rng, spacing_um, specs, targets=None, log_scale=None):
+def _accepts(name):
+    import inspect
+    ps = inspect.signature(AUGMENTATIONS[name]).parameters
+    return [k for k in ("log_scale", "valid", "meta") if k in ps]
+
+
+def apply(x, rng, spacing_um, specs, targets=None, log_scale=None, valid=None, meta=None):
     """Apply a list of augmentation specs in order. Returns (x, names applied). ``targets`` (a dict of arrays with
     x's shape) is passed to spatial augmentations, which update it in place. ``log_scale`` (log units per input unit,
     the acquisition's robust scale) means the specs' additive intensity parameters are in log units; None: input
-    units."""
+    units. ``valid`` (bool, x's shape): the voxels with data, which display augmentations transform (None: all);
+    spatial augmentations move it with the image. ``meta``: dict(stain=..., voxel_um=in-plane voxel) for ``display``."""
     done = []
+    valid = None if valid is None else np.asarray(valid, bool)
     for spec in specs or ():
         spec = dict(spec)
         name, p = spec.pop("name"), float(spec.pop("p", 1.0))
@@ -192,11 +422,15 @@ def apply(x, rng, spacing_um, specs, targets=None, log_scale=None):
             if log_scale is not None:
                 spec = to_input_units(name, spec, float(log_scale))
             if name in SPATIAL:
-                x = AUGMENTATIONS[name](x, rng, spacing_um, targets=targets, **spec)
-            elif name == "noise":
-                x = AUGMENTATIONS[name](x, rng, spacing_um, log_scale=log_scale, **spec)
+                tg = targets if targets is not None else {}
+                if valid is not None:
+                    tg["__valid__"] = valid
+                x = AUGMENTATIONS[name](x, rng, spacing_um, targets=tg, **spec)
+                if valid is not None:
+                    valid = tg.pop("__valid__").astype(bool)
             else:
-                x = AUGMENTATIONS[name](x, rng, spacing_um, **spec)
+                ctx = dict(log_scale=log_scale, valid=valid, meta=meta)
+                x = AUGMENTATIONS[name](x, rng, spacing_um, **{k: ctx[k] for k in _accepts(name)}, **spec)
             done.append(name)
     return x, done
 

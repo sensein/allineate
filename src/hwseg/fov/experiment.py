@@ -102,7 +102,7 @@ def load_all(cache_dir):
                 source=source, F=F, H=H, pseudo=pseudo, bank_unit=unit, views=views, synth=synth)
 
 
-def method_fit(name, d, ext_idx, device, seed=0, epochs=15):
+def method_fit(name, d, ext_idx, device, seed=0, epochs=15, display="default"):
     """fit_predict(train_idx) -> {"pool": probs for every item of the pool, "<split>": probs for each external set}."""
     pool = pool_indices(d["split"])
 
@@ -114,7 +114,7 @@ def method_fit(name, d, ext_idx, device, seed=0, epochs=15):
             m = MO.train_probe(d["F"][g], d["Y"][g], device, hidden=0 if name == "probe_linear" else 256, seed=seed)
             pr = lambda ix: MO.predict_probe(m, d["F"][ix], device)
         elif name == "cnn":
-            net = MO.train_cnn(d["X"][g], d["logp"][g], d["Y"][g], device, epochs=epochs, seed=seed)
+            net = MO.train_cnn(d["X"][g], d["logp"][g], d["Y"][g], device, epochs=epochs, seed=seed, display=display)
             pr = lambda ix: MO.predict_cnn(net, d["X"][ix], d["logp"][ix], device)
             fit_predict.last = net
         else:
@@ -129,10 +129,10 @@ def report_set(Y, P_, cut, groups, unit, source):
     return {k: EV.label_report(Y[:, j], P_[:, j], cut[k], groups, unit, source) for j, k in enumerate(LB.IDS)}
 
 
-def run_method(name, d, device, out_dir, seed=0, epochs=15):
+def run_method(name, d, device, out_dir, seed=0, epochs=15, display="default"):
     t0 = time.time()
     ext_idx = {s: np.flatnonzero(d["split"] == s) for s in EXTERNAL}
-    pool, fp = method_fit(name, d, ext_idx, device, seed, epochs)
+    pool, fp = method_fit(name, d, ext_idx, device, seed, epochs, display)
     cache = EV.PredCache(fp)
     # cutoffs per domain (shared folds and fits): bank cutoffs are chosen on bank items only and used for every bank
     # report; synthetic cutoffs on synthetic items only, for every synthetic report. The deployed cutoffs (ONNX
@@ -162,7 +162,7 @@ def run_method(name, d, device, out_dir, seed=0, epochs=15):
                                         held_out_objective=sel[src][k].get("held_out_objective"),
                                         status=sel[src][k].get("status")) for k in LB.IDS}
                           for src in ("bank", "synthetic")},
-               fits=len(cache.store), seconds=None)
+               fits=len(cache.store), seconds=None, display_augment=display if name == "cnn" else None)
     rep = {}
     for src in ("bank", "synthetic"):
         m = src_pool == src
@@ -206,6 +206,7 @@ def run_method(name, d, device, out_dir, seed=0, epochs=15):
     return res, (getattr(fp, "last", None) if name == "cnn" else None)
 
 
-def train_final_cnn(d, device, epochs=15, seed=0):
+def train_final_cnn(d, device, epochs=15, seed=0, display="default"):
     pool = pool_indices(d["split"])
-    return MO.train_cnn(d["X"][pool], d["logp"][pool], d["Y"][pool], device, epochs=epochs, seed=seed, log=log)
+    return MO.train_cnn(d["X"][pool], d["logp"][pool], d["Y"][pool], device, epochs=epochs, seed=seed, log=log,
+                        display=display)

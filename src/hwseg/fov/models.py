@@ -97,8 +97,29 @@ def _augment(x, gen):
     return x * s.to(x) + o.to(x) + n.to(x) * torch.randn(x.shape, generator=gen).to(x)
 
 
-def train_cnn(X, logp, Y, device, epochs=15, batch=128, lr=2e-3, seed=0, log=None):
-    """Fit a FovCNN on X (N, 128, 128) float16/32, logp (N,), Y (N, L) with NaN for unknown."""
+def display_batch(x, logp, seed, step, display="default"):
+    """The shared display-like augmentations (``hwseg.train.augment.DISPLAY_SETS``, issue #181) on a batch
+    (B, 1, H, W) of CNN inputs, per image on the CPU with draws seeded by (seed, step, image): the voxels with data
+    are those above the input's lower clip (-1, where no-data lands), the pixel size comes from ``logp``. The
+    result is clipped to [-1, 2] again, as the input is."""
+    from ..train import augment as A
+    specs = A.display_specs(display)
+    if not specs:
+        return x
+    xs = x.detach().float().cpu().numpy()
+    um = 10 ** (np.asarray(logp.detach().float().cpu().numpy()).reshape(-1) * LOGP_SCALE + LOGP_CENTER)
+    for i in range(xs.shape[0]):
+        rng = np.random.default_rng(np.random.SeedSequence([int(seed), int(step), i, 181]))
+        img = xs[i, 0][None]
+        y, _ = A.apply(img, rng, np.array([um[i], um[i], um[i]]), specs, valid=img > -0.999)
+        xs[i, 0] = np.clip(y[0], -1.0, 2.0)
+    return torch.from_numpy(xs).to(x)
+
+
+def train_cnn(X, logp, Y, device, epochs=15, batch=128, lr=2e-3, seed=0, log=None, display="default"):
+    """Fit a FovCNN on X (N, 128, 128) float16/32, logp (N,), Y (N, L) with NaN for unknown. ``display``: the
+    display-like augmentation set applied after the geometric and contrast ones (``display_batch``; ``none``:
+    as before #181)."""
     torch.manual_seed(seed)
     gen = torch.Generator().manual_seed(seed)
     net = FovCNN().to(device)
@@ -117,7 +138,7 @@ def train_cnn(X, logp, Y, device, epochs=15, batch=128, lr=2e-3, seed=0, log=Non
         tot = 0.0
         for i in range(0, n - batch + 1, batch):
             idx = perm[i:i + batch].to(device)
-            x = _augment(Xt[idx].float()[:, None], gen)
+            x = display_batch(_augment(Xt[idx].float()[:, None], gen), Lt[idx], seed, step, display)
             loss = masked_bce(net(x, Lt[idx]), Yt[idx], pw)
             opt.zero_grad(set_to_none=True)
             loss.backward()
