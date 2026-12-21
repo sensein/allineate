@@ -1,7 +1,7 @@
 {
  "issue": 225,
- "code_commit_training_wide": "cf9c61a7 (rebased from b3c9b74)",
- "code_commit_training_mix_and_evaluation": "7dbb0af7 (rebased from b5f1ec7)",
+ "code_commit_training_wide": "4924f2ad (rebased from b3c9b74)",
+ "code_commit_training_mix_and_evaluation": "583f2c07 (rebased from b5f1ec7)",
  "arms": {
   "v3tw": "det3d_v3 / det2d_v3 (widened geometry, WIDE)",
   "v3mix": "det3d_v3mix / det2d_v3mix (v2 and widened geometry, 0.5 / 0.5)"

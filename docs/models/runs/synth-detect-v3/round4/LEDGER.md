@@ -8,8 +8,8 @@ decision: [SYNTH-DETECT.md, round 4](../../../SYNTH-DETECT.md#round-4-widened-ge
 `det3d`. Both arms are more robust to display settings. On the new held-out geometry no model beats v2 at instances.
 v2 stays the registered version (`synth-detect-v2/`).
 
-Code: wide-only arm trained from commit `cf9c61a`; mix arm, every evaluation, robustness and CellSeg3D run from
-commit `7dbb0af` (frozen copies made before the branch was rebased onto main, from `b3c9b74` and `b5f1ec7`; the
+Code: wide-only arm trained from commit `4924f2a`; mix arm, every evaluation, robustness and CellSeg3D run from
+commit `583f2c0` (frozen copies made before the branch was rebased onto main, from `b3c9b74` and `b5f1ec7`; the
 rebase brought in main's level-set and label changes only; `src/hwseg/synth/` and `train/` are the same; `RECORD.json`). One GPU per run, 6000 steps, final checkpoint; restart-safe jobs (no
 run was requeued). Measured ranges: `ranges.json`.
 
