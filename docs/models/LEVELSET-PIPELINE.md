@@ -468,6 +468,8 @@ scales here (300 um band, 1.5 mm initial depth) were set for views of several mm
 
 ## Next
 
+- Zoom-aware training labels built on this pipeline, with white matter named by cell density instead of the
+  intensity sign, depth bands and per-zoom masks: [ZOOM-LABELS.md](ZOOM-LABELS.md) (issue #209, stage 1).
 - A general-purpose multiscale model is being planned separately (issue #206). This pipeline may be revisited based
   on that plan's findings; no further extensions are planned here until then.
 
