@@ -36,7 +36,8 @@
   button { cursor:pointer; margin-top:8px; } button:hover:not(:disabled) { border-color:var(--accent); } button:disabled { opacity:.5; cursor:default; }
   .runrow { display:flex; gap:8px; align-items:flex-end; } .runrow button { flex:1; }
   .epbadge { margin-top:8px; padding:5px 8px; border:1px solid var(--line); border-radius:6px; font-size:12px; font-weight:600; cursor:help; white-space:nowrap; color:var(--muted); }
-  .epbadge[data-state="gpu"] { color:#2e9d5b; border-color:#2e9d5b; } .epbadge[data-state="fallback"] { color:#8a4b00; background:#ffc247; border-color:#d9822b; }
+  .epbadge[data-state="gpu"] { color:#1d6e3e; border-color:#1d6e3e; } @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .epbadge[data-state="gpu"] { color:#5fd08a; border-color:#5fd08a; } } :root[data-theme="dark"] .epbadge[data-state="gpu"] { color:#5fd08a; border-color:#5fd08a; }
+  .epbadge[data-state="fallback"] { color:#8a4b00; background:#ffc247; border-color:#d9822b; }
   button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
   .check { display:flex; gap:6px; align-items:center; color:var(--ink); margin-top:10px; } .check input { width:auto; }
   dl { margin:12px 0 0; display:grid; grid-template-columns:auto 1fr; gap:2px 10px; font-size:12.5px; } dt { color:var(--muted); } dd { margin:0; word-break:break-word; }
@@ -95,7 +96,7 @@
     <p class="note" id="modelnote" style="margin-top:4px"></p>
     <label for="diam" id="diamlab" hidden>Object diameter for the reference model (µm)</label><input id="diam" type="number" min="3" max="60" step="1" value="10" hidden>
     <label for="depth">Depth (z planes the detector sees)</label><select id="depth"><option value="1">1 plane (2-D)</option><option value="5">5 planes</option><option value="9" selected>9 planes (3-D)</option><option value="15">15 planes</option><option value="25">25 planes</option></select>
-    <div class="runrow" id="runrow"><button id="run" class="primary">Run on this view</button><span id="epbadge" class="epbadge" hidden role="status"></span></div>
+    <div class="runrow" id="runrow"><button id="run" class="primary">Run on this view</button><span id="epbadge" class="epbadge" hidden tabindex="0"></span></div>
     <label class="check"><input type="checkbox" id="auto"> re-run when the view settles</label>
     <label for="segalpha">Segmentation opacity <span id="segalpha-v">55%</span></label><input type="range" id="segalpha" min="0" max="100" value="55" style="width:100%">
     <button id="fit">Fit whole slab</button>

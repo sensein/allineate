@@ -141,9 +141,18 @@ runtime = new SegRuntime({ registry: REG, workerUrl: HERE('runtime-worker.js' + 
 let device = null;
 try { device = await runtime.init(); } catch (e) { say('segmentation runtime unavailable: ' + e.message); }
 if (!device || !device.gpu) say('no WebGPU: detection unavailable' + (device && device.error ? ` (${device.error})` : ''));
-// the compute backend, for the shell's badge: known at start when WebGPU is missing or pinned off, then from each run's progress
-if (!device || !device.gpu) window.__hwNg.ep = { ep: 'wasm', epReason: 'WebGPU is not available in this browser' + (device && device.error ? ` (${device.error})` : '') };
-else if (onnxOpt.ep === 'wasm') window.__hwNg.ep = { ep: 'wasm', epReason: 'WebGPU skipped: the WASM provider is pinned (?ortep=wasm)' };
+// the compute backend, for the shell's badge: known at start when WebGPU is missing or pinned off, then from each run's progress.
+// Choosing another model drops what the last one reported (a stale fallback must not follow it); program backends (cells,
+// hierarchical regions) compute on WebGPU directly and report no provider of their own, so they show GPU.
+const baseEp = !device || !device.gpu ? { ep: 'wasm', epReason: 'WebGPU is not available in this browser' + (device && device.error ? ` (${device.error})` : '') }
+  : onnxOpt.ep === 'wasm' ? { ep: 'wasm', epReason: 'WebGPU skipped: the WASM provider is pinned (?ortep=wasm)' } : null;
+let epModel = null;
+function epForModel(key) {
+  if (key === epModel) return; epModel = key;
+  const entry = REG && REG.models.find((m) => m.id === key), prog = !!entry && PROGRAM_BACKENDS.has(entry.backend);
+  window.__hwNg.ep = { reset: true, ...(prog && device && device.gpu ? { ep: 'webgpu', epReason: 'WebGPU compute' } : baseEp || {}) };
+}
+window.__hwNg.ep = baseEp; window.__hwNg.epForModel = epForModel;
 // model menu from the registry (issue #6): stable models listed; experimental ones only behind the "experimental" toggle, with a warning;
 // retired ones present but hidden (so a shared link or a script can still name them; a person never sees them)
 try {
@@ -159,6 +168,7 @@ try {
   document.getElementById('hw-exp').onchange = (ev) => { grp.hidden = !ev.target.checked; document.getElementById('hw-expwarn').hidden = !ev.target.checked; };
 } catch (e) { say('model menu unavailable: ' + e.message + ' (models can still be run by name)'); }
 // a registry key that is not in the select (retired, or named by a script) gets a hidden option of its own
+document.getElementById('hw-m').addEventListener('change', () => epForModel(document.getElementById('hw-m').value));
 function ensureOption(key) { const s_ = document.getElementById('hw-m'); if (key && ![...s_.options].some((o) => o.value === key)) { const o = new Option(key, key); o.hidden = true; s_.add(o); } return key; }
 const getProgram = async (k) => programs[k] ||= (async () => { const t = await (await fetch(HERE(`models/${index[k].file}`))).text(); return isHier(t) ? parseHier(t) : parseProgram(t); })();
 const sources = {};
@@ -329,6 +339,7 @@ function applyResult(specs, rec) { rebaseView(); applyHwLayers(specs, rec); }   
 async function detect(ctx) {
   needRegistry();
   const { signal } = ctx, key = $('hw-m').value, entry = REG.models.find((m) => m.id === key);
+  epForModel(key);
   if (!entry) throw new Error(`model '${key}' is not in the model registry`);
   const ref = REF_BACKENDS.has(entry.backend), gpu = !!(device && device.gpu), onnx = entry.backend === 'onnx';
   if (!gpu && !ref && !onnx) { say('no WebGPU: only the ONNX models (WASM) can run here'); return; }

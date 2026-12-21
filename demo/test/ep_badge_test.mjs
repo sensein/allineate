@@ -43,5 +43,17 @@ b = await badge(); check('later runs on WASM stay amber with the same tooltip', 
 await report({ ep: 'webgpu' });
 b = await badge(); check('WebGPU running again: back to GPU', b.text === 'GPU' && b.state === 'gpu', JSON.stringify(b));
 check('no Content Security Policy violations', csp.ok(), csp.summary());
+// choosing another model drops the last one's state: after an ONNX fallback, hier_regions (a program backend) is not amber
+await report({ ep: 'wasm', epReason: 'x', epFallback: why });
+const pick = (id) => page.evaluate((m) => { const s = document.getElementById('model'); s.value = m; s.dispatchEvent(new Event('change')); return s.value === m; }, id);
+check('hier_regions is a model of the page', await pick('hier_regions'));
+await page.waitForFunction(() => { const e = document.getElementById('epbadge'); return e.hidden || e.dataset.state !== 'fallback'; }, null, { timeout: 5000 }).catch(() => {});
+b = await badge(); const dev = await page.evaluate(() => window.__shell.hook().ep);
+check('switching to a program-backend model clears the amber state and shows its provider', b.state !== 'fallback' && (dev.ep !== 'webgpu' || (b.text === 'GPU' && b.state === 'gpu')), JSON.stringify({ b, dev })); await shot('model-switch');
+await report({ ep: 'wasm', epReason: 'x', epFallback: why });
+await pick('unet3d_tissue');
+await page.waitForFunction(() => { const e = document.getElementById('epbadge'); return e.hidden || e.dataset.state !== 'fallback'; }, null, { timeout: 5000 }).catch(() => {});
+b = await badge(); check('switching to an ONNX model clears it too (hidden until it runs)', b.hidden || b.state !== 'fallback', JSON.stringify(b));
+check('the badge is focusable and labeled for screen readers', await page.evaluate(() => { const e = document.getElementById('epbadge'); return e.tabIndex === 0 && !e.getAttribute('role') && e.getAttribute('aria-label') === `${e.textContent}: ${e.title}` || (e.hidden && e.tabIndex === 0); }));
 await browser.close(); srv.close();
 console.log(fails ? `${fails} FAILED` : 'ALL PASS'); process.exit(fails ? 1 : 0);
