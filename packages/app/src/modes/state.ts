@@ -76,8 +76,6 @@ export function newSession(mode: ModeName = 'explore'): ModeSession {
 // ---------------------------------------------------------------- links
 
 export interface DecodedModes {
-  /** whether the modes UI is on: `?ui=modes`, `?app=<mode>`, or a link carrying `ui.app` */
-  enabled: boolean;
   session: ModeSession;
   /** a message for the status line (an unknown mode in the link), or '' */
   notice: string;
@@ -91,15 +89,14 @@ const int = (x: unknown, lo: number, hi: number): number | null =>
   Number.isInteger(x) && (x as number) >= lo && (x as number) <= hi ? (x as number) : null;
 
 /**
- * Read the mode from a link: the `ui` object of `#s=` and the query string. Links without a mode open in Explore, and with
- * neither `ui.app` nor `?ui=modes` the modes UI stays off (today's page). Untrusted input: every field is checked and
- * anything malformed falls back to its default.
+ * Read the mode from a link: the `ui` object of `#s=` and the query string (`?app=<mode>`). Links without a mode, older
+ * links included, open in Explore. Untrusted input: every field is checked and anything malformed falls back to its
+ * default.
  */
 export function decodeModes(ui: unknown, search: string): DecodedModes {
   const q = new URLSearchParams(search);
   const u = obj(ui);
   const raw = u.app ?? q.get('app') ?? undefined;
-  const enabled = q.get('ui') === 'modes' || raw !== undefined;
   const session = newSession();
   let notice = '';
   if (raw !== undefined) {
@@ -119,7 +116,7 @@ export function decodeModes(ui: unknown, search: string): DecodedModes {
   const rv = obj(u.review);
   const seed = int(rv.seed, 0, 2 ** 31 - 1);
   if (seed !== null) session.review = { seed, i: int(rv.i, 0, 9999) ?? 0 };
-  return { enabled, session, notice };
+  return { session, notice };
 }
 
 /** The `ui` keys a link carries for the modes (merged into the shell's own `ui` object). */

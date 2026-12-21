@@ -10,6 +10,7 @@
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
+import { ctl, inWorkbench, key, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8440), t0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?')[0].split('#')[0]); if (f.endsWith('/')) f += 'index.html';
@@ -17,7 +18,6 @@ const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?
   r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f)); }).listen(PORT);
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU', '--disable-vulkan-surface', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader'] });
 const csp = watchCsp(browser);
-const VIEW = { width: 1500, height: 900 };
 const page = await browser.newPage({ viewport: VIEW });
 const problems = [], checks = [];
 const watch = (p, tag) => { p.on('pageerror', (e) => problems.push(`${tag}pageerror: ${e.message.slice(0, 200)}`));
@@ -40,7 +40,7 @@ const settle = (fr) => fr.evaluate(async () => {
 const canon = (x) => (Array.isArray(x) ? x.map(canon) : x && typeof x === 'object' ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, canon(x[k])])) : x);
 const strip = (list) => canon(list.map(({ loaded, ...s }) => s).sort((a, b) => (a.id < b.id ? -1 : 1)));   // eslint-disable-line no-unused-vars
 const same = (a, b) => JSON.stringify(strip(a)) === JSON.stringify(strip(b));
-const tool = async (t) => { await page.selectOption('#trace-tool', t); await until(page, (tt) => window.__shell.hook().trace.options().tool === tt, t, 5000); };
+const tool = async (t) => { await ctl(page, '#trace-tool', t); await until(page, (tt) => window.__shell.hook().trace.options().tool === tt, t, 5000); };
 const waitRev = (r) => until(page, (k) => window.__shell.hook().trace.rev > k, r, 30000);
 const rows = () => page.$$eval('#regions-list li', (ls) => ls.map((l) => ({ id: l.dataset.id, hidden: l.dataset.hidden, text: l.querySelector('.region-go').textContent, badge: l.querySelector('.label-badge').textContent, meta: l.querySelector('.region-meta').textContent })));
 const row = (id) => `#regions-list li[data-id="${id}"]`;
@@ -71,15 +71,15 @@ const diffIn = (a, b, r) => decoder.evaluate(async ([pa, pb, rr]) => {
 }, [a.toString('base64'), b.toString('base64'), r]);
 
 // ---------------------------------------------------------------- three shapes on two planes
-await page.goto(`http://localhost:${PORT}/`);
+await page.goto(inWorkbench(`http://localhost:${PORT}/`));
 if (!(await hookReady(page))) { check('hook ready with the trace API', false); await done(); }
 const frame = ngFrame(page);
 await frame.waitForFunction(() => (window.viewer.state.toJSON().layers || []).some((l) => l.type === 'image'), null, { timeout: 60000 });
 await frame.evaluate(() => window.viewer.layout.restoreState('4panel'));
 check('hook ready, 4-panel layout', await ready(frame));
 await page.evaluate(() => { document.getElementById('tracepanel').open = true; document.getElementById('regionspanel').open = true; });
-await page.check('#trace-on'); await page.selectOption('#trace-task', 'regions'); await page.selectOption('#trace-cls', '5');
-await page.fill('#trace-annotator', 'tester-a'); await page.dispatchEvent('#trace-annotator', 'change');
+await ctl(page, '#trace-on', true); await ctl(page, '#trace-task', 'regions'); await ctl(page, '#trace-cls', '5');
+await ctl(page, '#trace-annotator', 'tester-a'); await page.dispatchEvent('#trace-annotator', 'change');
 const fb = await page.$('#ng').then((e) => e.boundingBox());
 const Z = await frame.evaluate(() => { const v = window.viewer, idx = v.navigationState.pose.displayDimensions.value.displayDimensionIndices, names = Array.from(v.coordinateSpace.value.names);
   const p = [...v.display.panels].filter((q) => q.sliceView && q.element.getBoundingClientRect().width > 100).find((q) => { const n = Array.from(q.sliceView.projectionParameters.value.viewportNormalInGlobalCoordinates).map(Math.abs); return names[idx[n.indexOf(Math.max(...n))]] === 'z'; });
@@ -105,34 +105,34 @@ check('one row per shape: label with its source badge, kind, plane and author', 
   JSON.stringify(R[0]));
 
 // ---------------------------------------------------------------- filters
-await page.selectOption('#regions-plane', 'here');
+await ctl(page, '#regions-plane', 'here');
 await until(page, () => document.querySelectorAll('#regions-list li').length === 1, null, 5000);
 R = await rows();
 check('"this plane" keeps the shape on the plane through the current position', R.length === 1 && R[0].id === C.id, JSON.stringify(R.map((r) => r.id)));
-await page.selectOption('#regions-plane', 'all');
+await ctl(page, '#regions-plane', 'all');
 await until(page, () => document.querySelectorAll('#regions-list li').length === 3, null, 5000);
 
 // ---------------------------------------------------------------- click a row: the view moves to its plane, centred
-await page.click(`${row(A.id)} .region-go`);
+await press(page, `${row(A.id)} .region-go`);
 await until(frame, ([z, half]) => { const v = window.viewer, n = Array.from(v.coordinateSpace.value.names); return Math.abs(v.navigationState.position.value[n.indexOf('z')] - z) < half; }, [grid.off[0] + (A.index + 0.5) * f, f / 2], 5000);
 let p1 = await pos(frame); const cA = { y: grid.off[1] + ((Math.min(...A.vertices.map((v) => v[0])) + Math.max(...A.vertices.map((v) => v[0]))) / 2 + 0.5) * f, x: grid.off[2] + ((Math.min(...A.vertices.map((v) => v[1])) + Math.max(...A.vertices.map((v) => v[1]))) / 2 + 0.5) * f };
 st = await T();
 check('clicking a row moves the view to the shape\'s plane, centred on it', Math.abs(p1.z - (grid.off[0] + (A.index + 0.5) * f)) < 1e-3 && Math.abs(p1.y - cA.y) < 1e-2 && Math.abs(p1.x - cA.x) < 1e-2
   && st.regions.filter((r) => r.here).map((r) => r.id).sort().join() === [A.id, B.id].sort().join(), JSON.stringify({ p1, cA }));
-await page.click(`${row(C.id)} .region-go`);
+await press(page, `${row(C.id)} .region-go`);
 await until(frame, ([z, half]) => { const v = window.viewer, n = Array.from(v.coordinateSpace.value.names); return Math.abs(v.navigationState.position.value[n.indexOf('z')] - z) < half; }, [grid.off[0] + (C.index + 0.5) * f, f / 2], 5000);
 p1 = await pos(frame);
 check('... and to the other plane', Math.abs(p1.z - (grid.off[0] + (C.index + 0.5) * f)) < 1e-3, JSON.stringify(p1));
-await page.click(`${row(B.id)} .region-go`); await settle(frame);
+await press(page, `${row(B.id)} .region-go`); await settle(frame);
 
 // ---------------------------------------------------------------- hide one: gone from the view (outline and fill), not from the export
-await page.uncheck('#trace-on'); await settle(frame);
+await ctl(page, '#trace-on', false); await settle(frame);
 const bPts = await page.evaluate(([id, at]) => window.__shell.hook().trace.screenPoints(id, at), [B.id, [Z.x, Z.y]]);
 const xs = bPts.map((p) => fb.x + p[0]), ys = bPts.map((p) => fb.y + p[1]), rect = { x: Math.min(...xs) - 3, y: Math.min(...ys) - 3, w: Math.max(...xs) - Math.min(...xs) + 6, h: Math.max(...ys) - Math.min(...ys) + 6 };
 const rectA = await page.evaluate(([id, at]) => window.__shell.hook().trace.screenPoints(id, at), [A.id, [Z.x, Z.y]]).then((q) => { const a = q.map((p) => fb.x + p[0]), b = q.map((p) => fb.y + p[1]); return { x: Math.min(...a) - 3, y: Math.min(...b) - 3, w: Math.max(...a) - Math.min(...a) + 6, h: Math.max(...b) - Math.min(...b) + 6 }; });
 const served0 = await fetchBox(frame, shapeBox(B, grid)), shot0 = await page.screenshot();
 const counts0 = (await T()).counts;
-await page.uncheck(`${row(B.id)} .region-shown`);
+await ctl(page, `${row(B.id)} .region-shown`, false);
 await until(page, (id) => window.__shell.hook().trace.regions().find((r) => r.id === id).hidden, B.id, 5000);
 await until(frame, (id) => ((window.viewer.state.toJSON().layers.find((q) => q.name === 'trace outlines') || { annotations: [] }).annotations.find((a) => a.id === 'trace-' + id) || { props: [] }).props[4] === 1, B.id, 5000);
 await settle(frame); await new Promise((r) => setTimeout(r, 500)); await settle(frame);
@@ -141,7 +141,7 @@ st = await T();
 check('hiding a row hides that shape in the view: its outline and fill (as served) go, the others stay', (served0[5] || 0) > 0 && !served1.error && (served1[5] || 0) === 0 && changedB > 50 && changedA < 10
   && (await page.$eval(row(B.id), (l) => l.dataset.hidden)) === '1', `served ${served0[5]} -> ${served1[5]}; pixels changed: B ${changedB}, A ${changedA}`);
 check('... but not in the shapes or their counts (exports keep it)', st.shapes.length === 3 && JSON.stringify(st.counts) === JSON.stringify(counts0));
-await page.check(`${row(B.id)} .region-shown`);
+await ctl(page, `${row(B.id)} .region-shown`, true);
 await until(page, (id) => !window.__shell.hook().trace.regions().find((r) => r.id === id).hidden, B.id, 5000);
 await new Promise((r) => setTimeout(r, 500)); await settle(frame);
 const served2 = await fetchBox(frame, shapeBox(B, grid)), shot2 = await page.screenshot(), back = await diffIn(shot0, shot2, rect);
@@ -155,25 +155,25 @@ await waitRev(rev); st = await T();
 const annColor = await frame.evaluate((id) => window.viewer.state.toJSON().layers.find((q) => q.name === 'trace outlines').annotations.find((a) => a.id === 'trace-' + id).props[3], A.id);
 check('recolor sets the outline color of that shape', st.shapes[0].color === '#ff00ff' && annColor === '#ff00ff' && !st.shapes[1].color, `${st.shapes[0].color}, outline ${annColor}`);
 steps.push({ shapes: st.shapes, counts: st.counts });
-await page.selectOption('#trace-cls', '6'); rev = st.rev;
-await page.click(`${row(A.id)} .region-relabel`);
+await ctl(page, '#trace-cls', '6'); rev = st.rev;
+await press(page, `${row(A.id)} .region-relabel`);
 await waitRev(rev); st = await T();
 check('relabel gives it the current label: a list item changes its class, and so its fill', JSON.stringify(canon(st.shapes[0].label)) === JSON.stringify(canon({ source: 'list', list: 'regions', text: 'white_matter', class: 6 })) && st.shapes[0].cls === 6
   && (st.counts[6] || 0) > 0 && (st.counts[5] || 0) < (steps[1].counts[5] || 0), `${JSON.stringify(st.shapes[0].label)}; ${JSON.stringify(st.counts)}`);
 steps.push({ shapes: st.shapes, counts: st.counts });
-await page.click(`${row(C.id)} .region-rename`);
-await page.fill(`${row(C.id)} .region-name`, 'my <i>odd</i> region'); rev = st.rev;
-await page.press(`${row(C.id)} .region-name`, 'Enter');
+await press(page, `${row(C.id)} .region-rename`);
+await ctl(page, `${row(C.id)} .region-name`, 'my <i>odd</i> region'); rev = st.rev;
+await key(page, `${row(C.id)} .region-name`, 'Enter');
 await waitRev(rev); st = await T();
 await until(page, (id) => /my <i>odd<\/i> region/.test((document.querySelector(`#regions-list li[data-id="${id}"] .region-go`) || {}).textContent || ''), C.id, 5000);
 check('rename makes it a free-text label (shown as text, never markup), class unchanged', JSON.stringify(canon(st.shapes[2].label)) === JSON.stringify(canon({ source: 'text', text: 'my <i>odd</i> region', class: 5 }))
   && (await page.$$eval('#regions-list i', (x) => x.length)) === 0 && (await page.$eval(`${row(C.id)} .label-badge`, (b) => b.textContent)) === 'text', JSON.stringify(st.shapes[2].label));
 steps.push({ shapes: st.shapes, counts: st.counts });
-await page.fill('#regions-filter', 'odd');
+await ctl(page, '#regions-filter', 'odd');
 await until(page, () => document.querySelectorAll('#regions-list li').length === 1, null, 5000);
 check('the label filter matches label text', (await rows()).map((r) => r.id).join() === C.id);
-await page.fill('#regions-filter', ''); await until(page, () => document.querySelectorAll('#regions-list li').length === 3, null, 5000);
-rev = st.rev; await page.click(`${row(B.id)} .region-delete`);
+await ctl(page, '#regions-filter', ''); await until(page, () => document.querySelectorAll('#regions-list li').length === 3, null, 5000);
+rev = st.rev; await press(page, `${row(B.id)} .region-delete`);
 await waitRev(rev); st = await T();
 await until(page, () => document.querySelectorAll('#regions-list li').length === 2, null, 5000);
 check('delete removes the shape and its row', st.shapes.length === 2 && !st.shapes.some((s) => s.id === B.id) && (await rows()).length === 2);
@@ -185,18 +185,18 @@ check('the export carries the relabel (class and label), the rename and the colo
   && ann[A.id].properties.color === '#ff00ff' && ann[C.id].label.source === 'text' && ann[C.id].label.text === 'my <i>odd</i> region', JSON.stringify(doc.annotations.map((a) => [a.class, a.label, a.properties.color])));
 const undoBad = [];
 for (let k = steps.length - 2; k >= 0; k--) {
-  rev = (await T()).rev; await page.click('#trace-undo'); await waitRev(rev); const s = await T();
+  rev = (await T()).rev; await press(page, '#trace-undo'); await waitRev(rev); const s = await T();
   if (!same(s.shapes, steps[k].shapes) || JSON.stringify(s.counts) !== JSON.stringify(steps[k].counts)) undoBad.push(k);
 }
 check('each row edit is one undo step', undoBad.length === 0, JSON.stringify(undoBad));
-for (let k = 1; k < steps.length; k++) { rev = (await T()).rev; await page.click('#trace-redo'); await waitRev(rev); }
+for (let k = 1; k < steps.length; k++) { rev = (await T()).rev; await press(page, '#trace-redo'); await waitRev(rev); }
 st = await T();
 check('redo brings them back', same(st.shapes, steps[steps.length - 1].shapes));
 
 // ---------------------------------------------------------------- reload keeps labels and colors
 async function fresh(url = null) {
   const ctx = await browser.newContext({ viewport: VIEW }), p = await ctx.newPage(); watch(p, 'fresh ');
-  await p.goto(url || `http://localhost:${PORT}/`);
+  await p.goto(inWorkbench(url || `http://localhost:${PORT}/`));
   const ok = await hookReady(p), fr = ok && ngFrame(p);
   if (fr) { await fr.waitForFunction(() => (window.viewer.state.toJSON().layers || []).some((l) => l.type === 'image'), null, { timeout: 60000 }); if (!url) await fr.evaluate(() => window.viewer.layout.restoreState('4panel')); await ready(fr); }
   return { ctx, p, fr };

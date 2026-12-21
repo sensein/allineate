@@ -1,7 +1,8 @@
 # UI modes: Explore, Annotate, Compare, Review and Workbench (design, issue #19)
 
-Status: design proposal for review, 2026-12-16. **Implementation (PR #137):** the five modes run behind the URL flag
-`?ui=modes` (or a link that names a mode); without it the page is unchanged. What works and what is still planned per
+Status: design proposal for review, 2026-12-16. **Implementation (PR #137; the only layout since #176):** the five modes are
+the page; it opens in Explore, or in the mode a link names (older links, and the old `?ui=modes` flag, open in Explore).
+Every control the sidebar had is in one of the modes. What works and what is still planned per
 mode is listed in the PR; screenshots with real data are in [`ui-modes/`](ui-modes/) (taken before main's vector shapes, shape editing, label
 picker and regions list, which now sit in Annotate: its tool rail and panel). The rest of this document is the
 proposal as reviewed. The issue asks for wireframes first, feedback from two

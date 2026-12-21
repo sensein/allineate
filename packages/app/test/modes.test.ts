@@ -30,19 +30,17 @@ const LAYERS = [
 ];
 
 describe('the mode in links', () => {
-  it("stays off without ?ui=modes or ui.app (today's page)", () => {
-    expect(decodeModes({ sub: 'MITU01', mode: 'slab' }, '?stain=YO').enabled).toBe(false);
-    expect(decodeModes(undefined, '').enabled).toBe(false);
+  it('opens older links and links without a mode in Explore', () => {
+    expect(decodeModes({ sub: 'MITU01', mode: 'slab' }, '?stain=YO')).toMatchObject({ notice: '', session: { mode: 'explore' } });
+    expect(decodeModes(undefined, '').session.mode).toBe('explore');
+    expect(decodeModes({}, '?ui=modes').session.mode).toBe('explore'); // the old flag is harmless
   });
-  it('turns on with the flag, the short form or a link carrying ui.app', () => {
-    expect(decodeModes({}, '?ui=modes')).toMatchObject({ enabled: true, notice: '' });
-    expect(decodeModes({}, '?ui=modes').session.mode).toBe('explore');
+  it('opens the mode a link names (the short form or ui.app)', () => {
     expect(decodeModes({}, '?app=compare').session.mode).toBe('compare');
     expect(decodeModes({ app: 'review' }, '').session.mode).toBe('review');
   });
   it('opens an unknown mode in Explore with a notice', () => {
     const d = decodeModes({ app: 'paint' }, '');
-    expect(d.enabled).toBe(true);
     expect(d.session.mode).toBe('explore');
     expect(d.notice).toMatch(/unknown mode/);
   });

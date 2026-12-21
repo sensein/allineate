@@ -13,16 +13,21 @@ is archived in [`pilot/`](pilot/README.md).
 
 ## What works today
 
-- **Viewing.** A thin sidebar around our own Neuroglancer build (pinned commit). You choose subject, stain, sample and
-  acquisition. Adjacent strips of a slab are stitched in the browser into one virtual volume, served to Neuroglancer by a
-  service worker. Only the chunks in view are fetched from DANDI's S3 bucket. You can also paste a dashboard or Neuroglancer
-  link.
+- **Modes.** The page is laid out in five modes around our own Neuroglancer build (pinned commit), switched from the top
+  bar without reloading the viewer: **Explore** (the default) picks the data and runs a model on the view; **Annotate**
+  holds the tracing and shape tools and the regions list; **Compare** puts two sets of layers side by side; **Review**
+  steps through items with the keyboard; **Workbench** has Python on the view and the layer list. A link opens the mode it
+  was copied in, an older link opens in Explore ([`docs/design/UI-MODES.md`](docs/design/UI-MODES.md)).
+- **Viewing.** You choose subject, stain, sample and acquisition. Adjacent strips of a slab are stitched in the browser
+  into one virtual volume, served to Neuroglancer by a service worker. Only the chunks in view are fetched from DANDI's S3
+  bucket. You can also paste a dashboard or Neuroglancer link.
 - **Models on the view.** "Run on this view" runs the selected model on the field of view with WebGPU. The result is added
   as a Neuroglancer segmentation layer. The run's parameters are stored in the layer's URL, so whoever opens a shared link
   regenerates the result in their own browser.
 - **Python on the view.** A Pyodide panel reads the current view as a numpy array and writes segmentations or annotations
   back. It comes with scale-aware demos. A shared link that carries code shows the code and asks before running it.
-- **Shared links.** "Copy link to this view" saves the sidebar and the full Neuroglancer state.
+- **Shared links.** "Copy link to this view" saves the controls, the mode and the full Neuroglancer state; older links open
+  in Explore.
 - **Tracing regions by hand** (first slice of issue #21). In "Trace regions" you pick a label set and a class and drag on any
   2-D panel to outline a region, which is filled into a painted segmentation layer, with undo / redo. *Export labels* writes
   label-schema JSON ([`docs/labels/SCHEMA.md`](docs/labels/SCHEMA.md)) and *Load labels* reads it back; shared links redraw

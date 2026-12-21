@@ -1,7 +1,8 @@
-// UI modes behind ?ui=modes (issue #19): the page without the flag is today's; with it, the top bar switches through
-// Explore, Annotate, Compare, Review and Workbench without reloading the Neuroglancer frame, and the view (position, zoom,
-// layers) and the traced labels survive every switch. Also: Annotate's number keys and freehand stroke, Compare's two linked
-// layer groups, Review's keyboard decisions, Workbench's Python panel, and the mode carried by a copied link.
+// UI modes (issues #19, #176), the page's only layout: the page opens in Explore (also from the old ?ui=modes flag), and the
+// top bar switches through Explore, Annotate, Compare, Review and Workbench without reloading the Neuroglancer frame, and
+// the view (position, zoom, layers) and the traced labels survive every switch. Also: Annotate's number keys and freehand
+// stroke, Compare's two linked layer groups, Review's keyboard decisions, Workbench's Python panel, and the mode carried
+// by a copied link.
 // Env: SITE=<assembled tree> (served locally); SHOT_DIR; PORT; DSF (device scale factor of the screenshots, default 1)
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
@@ -41,19 +42,18 @@ const near = (a, b) => a && b && a.length === b.length && a.every((v, i) => Math
 const mode = () => page.evaluate(() => document.body.dataset.hwMode);
 const visible = (sel) => page.evaluate((s) => { const e = document.querySelector(s); return !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden'; }, sel);
 
-// ---------------------------------------------------------------- 1. without the flag: today's page, modes.js never loaded
-await page.goto(`http://localhost:${PORT}/`);
-if (!(await ready(page))) { check('hook ready (no flag)', false); await done(); }
-check('without ?ui=modes the page is today\'s (sidebar shown, no top bar, modes.js not loaded)',
-  await page.evaluate(() => !document.body.classList.contains('hw-modes') && !document.getElementById('hw-top') && !window.__modes && getComputedStyle(document.querySelector('aside')).display !== 'none')
-  && !served.some((u) => /modes\.(js|css)/.test(u)));
-
-// ---------------------------------------------------------------- 2. with the flag
+// ---------------------------------------------------------------- 1. the old flag: harmless, the same page
 await page.goto(`http://localhost:${PORT}/?ui=modes`);
-if (!(await ready(page))) { check('hook ready with ?ui=modes', false); await done(); }
+if (!(await ready(page))) { check('hook ready (old ?ui=modes flag)', false); await done(); }
+check('the old ?ui=modes flag opens the same modes UI, in Explore', (await mode()) === 'explore' && await page.evaluate(() => !!window.__modes && !!document.getElementById('hw-top')));
+
+// ---------------------------------------------------------------- 2. the page as it opens
+await page.goto(`http://localhost:${PORT}/`);
+if (!(await ready(page))) { check('hook ready', false); await done(); }
+check('the modes UI loads without a flag (modes.js and modes.css served)', served.some((u) => /modes\.js/.test(u)) && served.some((u) => /modes\.css/.test(u)));
 let frame = ngFrame(page);
 check('Neuroglancer shows the image', await imageUp(frame));
-check('?ui=modes opens Explore with the top bar and five modes', (await mode()) === 'explore'
+check('the page opens in Explore with the top bar and five modes', (await mode()) === 'explore'
   && (await page.$$eval('#hw-modeswitch button', (b) => b.map((x) => x.textContent))).join() === 'Explore,Annotate,Compare,Review,Workbench'
   && await visible('#hw-dataline') && await visible('#copy') && !(await visible('aside')));
 check('Explore shows the data, model and display controls in sections', await visible('#stain') && await visible('#model') && await visible('#run') && await visible('#segalpha')

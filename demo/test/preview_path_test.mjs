@@ -9,6 +9,7 @@
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
+import { ctl, press } from './controls.mjs';   // the page is the modes UI (#176): controls set as it sets them
 
 const ROOT = process.env.SITE, PREVIEW = process.env.PREVIEW_SITE || ROOT, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8431);
 if (!ROOT || !fs.existsSync(path.join(ROOT, 'index.html'))) { console.error('set SITE to an assembled site (scripts/assemble_pages.sh)'); process.exit(2); }
@@ -58,16 +59,16 @@ const ngController = async () => { const f = ngFrame(); return f ? f.evaluate(()
 const pickSlab = async () => {   // a stitched slab of another sample than the default, served by the worker as a virtual volume
   const before = await page.evaluate(() => document.getElementById('sample').value);
   const next = await page.evaluate((b) => [...document.getElementById('sample').options].map((o) => o.value).find((v) => v !== b), before);
-  await page.selectOption('#mode', 'slab');
-  if (next) await page.selectOption('#sample', next);
+  await ctl(page, '#mode', 'slab');
+  if (next) await ctl(page, '#sample', next);
   await page.waitForFunction(() => (document.getElementById('ng').contentWindow.viewer?.state.toJSON().layers || []).some((l) => l.type === 'image' && /virtual\/slab\//.test(JSON.stringify(l.source || ''))), null, { timeout: 120000 });
   await hookReady(); await page.waitForTimeout(5000);
   return next || before;
 };
 const runModel = async () => {   // the stable hier_regions model on a small view, as in smoke_test.mjs
   await page.setViewportSize({ width: 640, height: 480 }); await page.waitForTimeout(3000);
-  await page.selectOption('#model', 'hier_regions');
-  const since = await page.evaluate(() => Date.now()); await page.click('#run');
+  await ctl(page, '#model', 'hier_regions');
+  const since = await page.evaluate(() => Date.now()); await press(page, '#run');
   const done = (t) => page.evaluate((t_) => (window.__shell.hook().events || []).filter((e) => e.t >= t_ && /hierarchical regions|error|zoom in/.test(e.msg)).map((e) => e.msg).pop(), t);
   let msg = null; const ts = Date.now();
   while (!msg && Date.now() - ts < 300000) { await page.waitForTimeout(1000); msg = await done(since); }
