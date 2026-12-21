@@ -127,10 +127,24 @@ function visibleRow(h) {
 }
 let lastScaleKey = '';
 
+// ---- compute-backend badge next to Run (issue #186): GPU, CPU, or amber CPU after a WebGPU -> WASM fallback (sticky for the page)
+let epFell = '';
+function updateEpBadge(e) {
+  const b = $('epbadge'); if (!e) return;
+  if (e.reset) epFell = '';                                       // another model was chosen: nothing of the last one carries over
+  if (!e.ep) { if (e.reset) b.hidden = true; return; }
+  if (e.epFallback) epFell = e.epFallback;
+  const gpu = e.ep === 'webgpu';
+  if (gpu) epFell = '';
+  const [state, text, tip] = gpu ? ['gpu', 'GPU', 'Running on WebGPU'] : epFell ? ['fallback', 'CPU', epFell] : ['cpu', 'CPU', `Running on the CPU (WASM)${e.epReason ? `: ${e.epReason}` : ''}`];
+  b.hidden = false; b.dataset.state = state; b.textContent = text; b.title = tip; b.setAttribute('aria-label', `${text}: ${tip}`);
+}
+$('model').addEventListener('change', () => { const h = hook(); if (h && h.epForModel) h.epForModel($('model').value); });   // the badge follows the chosen model
 // ---- bridge to the hook inside the iframe: status events -> banner, busy flag -> a banner task
 setInterval(() => {
   const h = hook(); $('run').disabled = !(h && h.ready) || !$('model').value;
   if (!h) return;
+  updateEpBadge(h.ep);
   if (h.ready && h !== infoHook) { infoHook = h; updateInfo(); }                // a new viewer is ready: its window (from a link, say) joins the info rows
   if (h.ready && fovRules) { const sc = viewScaleNow(h), c = sc && sc.center, key = sc ? `${sc.umPerPx.toPrecision(3)}|${sc.fovUm.toPrecision(3)}|${c ? [c.x, c.y, c.z].map(Math.round).join(',') : ''}` : ''; if (key !== lastScaleKey) { lastScaleKey = key; updateInfo(); } }   // zoom or pan changed: refresh the Visible line
   for (const e of h.events) if (e.n > polled) { polled = e.n; banner.log('model: ' + e.msg, /^error|request failed:/.test(e.msg) ? 'error' : 'info'); }   // numbered: the hook keeps only the last 200

@@ -21,14 +21,29 @@ export const DEFAULT_LIMITS: RunLimits = { maxResultBytes: 768 * 2 ** 20, maxTil
 
 export interface RunProgress {
   key: string;
-  phase: 'prepare' | 'tile' | 'done';
+  phase: 'prepare' | 'prepared' | 'tile' | 'done';
   /** tiles finished (computed or from the cache) and tiles to run */
   done: number;
   total: number;
   cached: number;
   tile?: Tile;
   seconds: number;
+  /** the execution provider as soon as it is known ('prepared', then each 'tile'): its reason and a WebGPU fallback note */
+  ep?: { ep: string; epReason?: string; epFallback?: string };
 }
+
+/** The provider fields of a backend's info, or nothing for a backend without one. */
+const epOf = (info: Record<string, unknown> | undefined): Pick<RunProgress, 'ep'> => {
+  const i = info as { ep?: unknown; epReason?: unknown; epFallback?: unknown } | undefined;
+  if (!i || typeof i.ep !== 'string') return {};
+  return {
+    ep: {
+      ep: i.ep,
+      ...(typeof i.epReason === 'string' ? { epReason: i.epReason } : {}),
+      ...(typeof i.epFallback === 'string' ? { epFallback: i.epFallback } : {}),
+    },
+  };
+};
 
 export interface RunOptions extends Partial<RunLimits> {
   signal?: AbortSignal;
@@ -131,6 +146,7 @@ export async function runJob(job: JobDescription, backend: Backend, o: RunOption
   onProgress?.({ key: job.key, phase: 'prepare', done: 0, total: 0, cached: 0, seconds: 0 });
   const ctx = { ...(signal ? { signal } : {}), ...(o.say ? { say: o.say } : {}) };
   const prep = await raceCancel(backend.prepare(job, ctx), signal);
+  onProgress?.({ key: job.key, phase: 'prepared', done: 0, total: 0, cached: 0, seconds: seconds(), ...epOf(prep.info) });
   const cache = prep.caps.cacheable === false ? null : (o.cache ?? null);
   const tiles = tilesFor(job, prep, o.center);
   const planes = job.z.zB2 - job.z.zA2;
@@ -182,7 +198,16 @@ export async function runJob(job: JobDescription, backend: Backend, o: RunOption
     if (out.extra && prep.core === null) extra = out.extra;
     if (out.info) info = out.info;
     idBase += out.n;
-    onProgress?.({ key: job.key, phase: 'tile', done: i + 1, total: use.length, cached, tile: t, seconds: seconds() });
+    onProgress?.({
+      key: job.key,
+      phase: 'tile',
+      done: i + 1,
+      total: use.length,
+      cached,
+      tile: t,
+      seconds: seconds(),
+      ...epOf(info ?? prep.info),
+    });
   }
   onProgress?.({ key: job.key, phase: 'done', done: use.length, total: use.length, cached, seconds: seconds() });
   return {
