@@ -18,7 +18,7 @@ import fs from 'fs';
 import path from 'path';
 import { isDeepStrictEqual } from 'util';
 import { readProject, resolveView, writeProject } from '../project.js';
-import { VIEW } from './controls.mjs';
+import { ctl, press, VIEW } from './controls.mjs';
 import { watchCsp } from './csp_watch.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8471), T0 = Date.now();
@@ -109,7 +109,7 @@ const traceOf = (p) => p.evaluate(() => { const t = window.__shell.hook().trace;
 const shapesOf = (p) => p.evaluate(() => Object.fromEntries(window.__shell.hook().trace.shapes().map(({ loaded, level, task, ...s }) => [s.id, s])));   // eslint-disable-line no-unused-vars
 const modeOf = (p) => p.evaluate(() => window.__modes && window.__modes.mode);
 /** the top bar's Project button shows (or hides) the project file's controls */
-async function projectPanel(p, open) { if ((await p.getAttribute('#hw-project', 'aria-expanded')) !== String(open)) await p.click('#hw-project'); }
+async function projectPanel(p, open) { if ((await p.getAttribute('#hw-project', 'aria-expanded')) !== String(open)) await press(p, '#hw-project'); }
 const VIEW_KEYS = ['position', 'crossSectionScale', 'projectionScale', 'layout', 'dimensions', 'crossSectionOrientation', 'projectionOrientation'];
 const near = (a, b) => (typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(a)) : Array.isArray(a) && Array.isArray(b)
   ? a.length === b.length && a.every((x, i) => near(x, b[i])) : isDeepStrictEqual(a, b));
@@ -157,11 +157,14 @@ t0 = Date.now();
 const ran = await fA.evaluate((c) => window.__hwNg.runPython(c), CODE);
 const made = labeledIn(await events(fA), /^python: segmentation (\d+) labeled voxels/);
 check('A: the Python segmentation runs and adds its layer', ran.ok && made > 0, `${made} labeled voxels in ${secs(t0)}${ran.ok ? '' : ` | ${String(ran.out).slice(-300)}`}`);
-// trace in Annotate as a person does: the tool rail, the class palette, Add / Subtract (synthetic drags and clicks on the x-y panel)
+// trace in Annotate as a person does: the tool rail, the class palette, Add / Subtract (synthetic drags and clicks on the x-y panel).
+// Buttons are clicked in the page (press, as controls.mjs does): with software rendering on a slow machine the page draws few
+// frames after the model runs, and Playwright's own click waits for the button to hold still over two of them (it timed out in
+// CI after 30 s). The drags and clicks on the panel are real pointer events.
 check('A: the page opens in Annotate', (await modeOf(A.page)) === 'annotate', String(await modeOf(A.page)));
 await A.page.fill('#trace-annotator', 'e2e annotator'); await A.page.dispatchEvent('#trace-annotator', 'change');
-await A.page.selectOption('#trace-task', 'regions'); await A.page.click('#hw-palette .hw-cls[data-cls="5"]'); await A.page.click('#hw-add');
-await A.page.click('#hw-rail button[data-tool="freehand"]');
+await A.page.selectOption('#trace-task', 'regions'); await press(A.page, '#hw-palette .hw-cls[data-cls="5"]'); await press(A.page, '#hw-add');
+await press(A.page, '#hw-rail button[data-tool="freehand"]');
 await A.page.waitForFunction(() => window.__shell.hook().trace.options().on, null, { timeout: 5000 });
 const panel = await fA.evaluate(() => { const p = [...window.viewer.display.panels].find((q) => q.sliceView && q.element.getBoundingClientRect().width > 100), b = p.element.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; });
 const fb = await (await A.page.$('#ng')).boundingBox(), cx = fb.x + panel.x + panel.w * 0.4, cy = fb.y + panel.y + panel.h * 0.5;
@@ -169,18 +172,18 @@ const sq = (x, y, s) => [[x - s, y - s], [x + s, y - s], [x + s, y + s], [x - s,
 async function drag(pts) { await A.page.mouse.move(pts[0][0], pts[0][1]); await A.page.mouse.down(); for (const p of pts.slice(1)) await A.page.mouse.move(p[0], p[1], { steps: 6 }); await A.page.mouse.up(); }
 const edits = (n) => A.page.waitForFunction((k) => { const t = window.__shell.hook().trace; return t.info().edits >= k || /error|no voxel|outside|limit|too short/.test(t.status); }, n, { timeout: 120000 }).catch(() => null);
 await drag(sq(cx, cy, 60)); await edits(1);
-await A.page.click('#hw-sub'); await A.page.waitForFunction(() => window.__shell.hook().trace.options().mode === 'subtract', null, { timeout: 5000 });
+await press(A.page, '#hw-sub'); await A.page.waitForFunction(() => window.__shell.hook().trace.options().mode === 'subtract', null, { timeout: 5000 });
 await drag(sq(cx, cy, 20)); await edits(2);
-await A.page.click('#hw-add'); await A.page.waitForFunction(() => window.__shell.hook().trace.options().mode === 'add', null, { timeout: 5000 });
+await press(A.page, '#hw-add'); await A.page.waitForFunction(() => window.__shell.hook().trace.options().mode === 'add', null, { timeout: 5000 });
 // a click-placed polygon with a free-text label (ontology search off: no network), then an open line with the class label
 await A.page.selectOption('#trace-label-ont', ''); await A.page.fill('#trace-label-q', 'e2e free label'); await A.page.press('#trace-label-q', 'Enter');
-await A.page.click('#hw-rail button[data-tool="polygon"]');
+await press(A.page, '#hw-rail button[data-tool="polygon"]');
 for (const [dx, dy] of [[100, -50], [160, -50], [160, 10]]) await A.page.mouse.click(cx + dx, cy + dy);
 await A.page.waitForFunction(() => window.__shell.hook().trace.info().placing === 3, null, { timeout: 5000 }).catch(() => null);
 await A.page.keyboard.press('Enter'); await edits(3);
-await A.page.click('#trace-label-reset'); await A.page.click('#hw-rail button[data-tool="line"]');
+await press(A.page, '#trace-label-reset'); await press(A.page, '#hw-rail button[data-tool="line"]');
 await drag([[cx - 130, cy + 90], [cx - 70, cy + 115], [cx - 10, cy + 95], [cx + 40, cy + 120]]); await edits(4);
-await A.page.click('#hw-rail button[data-tool="pan"]');
+await press(A.page, '#hw-rail button[data-tool="pan"]');
 // the line's outline recolored in the regions list (Annotate's panel)
 const lineId = await A.page.evaluate(() => (window.__shell.hook().trace.shapes().find((x) => x.kind === 'line') || {}).id);
 await A.page.waitForSelector(`#regions-list li[data-id="${lineId}"] .region-color`, { timeout: 10000 }).catch(() => null);
@@ -199,11 +202,11 @@ const servedA = box && (await fetchBox(fA, box));
 const exportA = JSON.parse(await A.page.evaluate(() => window.__shell.hook().trace.exportJson()));
 const MARK = 'print("PROJECT-MARKER: this must not run on load")\n';
 await A.page.evaluate((m) => { document.getElementById('pycode').value = m; }, MARK);
-await projectPanel(A.page, true); await A.page.check('#proj-editor'); await A.page.click('#hw-projpop-close');
+await projectPanel(A.page, true); await ctl(A.page, '#proj-editor', true); await press(A.page, '#hw-projpop-close');
 const stateA = await fA.evaluate(() => window.__hwNg.viewState()), runsA = runsOf(stateA);
 const hregA = await probeSeg(fA, 'hregions'), pyA = await probeSeg(fA, 'py');
 check('A: the result layers serve labels', hregA.status === 200 && hregA.labeled > 0 && pyA.status === 200 && pyA.labeled > 0, `${JSON.stringify(hregA)} | ${JSON.stringify(pyA)}`);
-let [dl] = await Promise.all([A.page.waitForEvent('download', { timeout: 120000 }), A.page.click('#hw-save-project')]);   // Annotate's button
+let [dl] = await Promise.all([A.page.waitForEvent('download', { timeout: 120000 }), press(A.page, '#hw-save-project')]);   // Annotate's button
 const FILE = path.join(OUT, 'project.allineate.zip'); await dl.saveAs(FILE);
 const saved = new Uint8Array(fs.readFileSync(FILE)), lastA = await A.page.evaluate(() => window.__project.last);
 check('A: "Save to project" downloads one .allineate.zip and says what it contains', /\.allineate\.zip$/.test(dl.suggestedFilename()) && lastA && lastA.ok && /Python code/.test(lastA.msg)
@@ -231,7 +234,7 @@ if (P) {
 }
 // a second save without code and names
 await projectPanel(A.page, true); await A.page.uncheck('#proj-code'); await A.page.uncheck('#proj-names'); await A.page.uncheck('#proj-editor');
-[dl] = await Promise.all([A.page.waitForEvent('download', { timeout: 120000 }), A.page.click('#proj-save')]);
+[dl] = await Promise.all([A.page.waitForEvent('download', { timeout: 120000 }), press(A.page, '#proj-save')]);
 const FILE2 = path.join(OUT, 'project-nocode.allineate.zip'); await dl.saveAs(FILE2);
 try {
   const Q = await readProject(new Uint8Array(fs.readFileSync(FILE2))), m = Q.manifest, text = Q.labels[0] ? Q.labels[0].text : '';
@@ -289,7 +292,7 @@ const pycodeB = await B.page.evaluate(() => document.getElementById('pycode').va
 check('B: the Python panel code is offered and placed (shown in Workbench), not run', pycodeB === MARK && modeB === 'workbench' && await B.page.isVisible('#pycode')
   && B.dialogs.some((d) => /code for the Python panel/.test(d.msg)) && !/PROJECT-MARKER/.test(pyOutB), `mode ${modeB}`);
 // the shapes in Annotate's regions list, marked as loaded from a file
-await B.page.click('#hw-modeswitch button[data-mode="annotate"]');
+await press(B.page, '#hw-modeswitch button[data-mode="annotate"]');
 await B.page.waitForFunction(() => document.querySelectorAll('#regions-list li').length === 4, null, { timeout: 10000 }).catch(() => null);
 const rowsB = await B.page.$$eval('#regions-list li', (ls) => ls.map((l) => l.querySelector('.region-go').textContent));
 check('B: the regions list shows the four shapes from the file, with their labels', rowsB.length === 4 && rowsB.every((r) => /from a file/.test(r)) && rowsB.some((r) => /e2e free label/.test(r)),
@@ -331,7 +334,7 @@ try {
     `${lastC && lastC.msg} (${secs(t0)})`);
   if (two) {
     await projectPanel(C.page, true);
-    const [dl3] = await Promise.all([C.page.waitForEvent('download', { timeout: 120000 }), C.page.click('#proj-save')]);
+    const [dl3] = await Promise.all([C.page.waitForEvent('download', { timeout: 120000 }), press(C.page, '#proj-save')]);
     const R = await readProject(new Uint8Array(fs.readFileSync(await dl3.path()))), got = Object.fromEntries(R.labels.map((l) => [l.name, l.text]));
     const lastC2 = await C.page.evaluate(() => window.__project.last);
     check('C: saving the loaded two-document file keeps both under their names, unchanged (#128)', isDeepStrictEqual(Object.keys(got).sort(), ['mine', 'second'])
