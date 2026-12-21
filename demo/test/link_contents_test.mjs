@@ -204,14 +204,17 @@ await A.page.screenshot({ path: `${OUT}/link_contents_A.png` });
 // and a display name written into notes; a version and a history by Alice.
 const alice = JSON.parse(named.text), pid = Math.max(...alice.provenance.map((p) => p.id)) + 1;
 for (const p of alice.provenance) { p.annotator = 'Alice'; p.date = '2026-12-01T09:00:00Z'; }
+for (const a of alice.annotations || []) a.author = 'Alice';   // who drew each shape (#145)
 alice.provenance.push({ id: pid, source: 'human', date: '2026-12-02T09:00:00Z', tool: 'allineate.trace', annotator: 'a7', notes: 'Alice Liddell',
   params: { identity: { annotator: 'alice.l', display_name: 'Alice L.' }, exported_annotator: 'alice.old' } });
 alice.version = { number: 2, content_hash: 'a'.repeat(64), parent: 'b'.repeat(64), author: 'Alice', date: '2026-12-02T09:00:00Z', message: 'merged' };
 alice.history = [{ number: 1, content_hash: 'b'.repeat(64), parent: null, author: 'Alice A.', date: '2026-12-01T09:00:00Z', message: 'first labels' }];
 const aliceFile = path.join(OUT, 'link_contents_alice.json'); fs.writeFileSync(aliceFile, JSON.stringify(alice));
-const ALICE_NAMES = { Alice: 'provenance[].annotator, version.author', a7: 'provenance[].annotator', 'alice.l': 'provenance[].params.identity.annotator',
+const ALICE_NAMES = { Alice: 'provenance[].annotator, version.author, annotations[].author', a7: 'provenance[].annotator', 'alice.l': 'provenance[].params.identity.annotator',
   'Alice L.': 'provenance[].params.identity.display_name', 'alice.old': 'provenance[].params.exported_annotator', 'Alice A.': 'history[].author',
   'Alice Liddell': 'provenance[].notes (free text)' };
+// the file's shapes are this session's (the export above): the page refuses shapes it already has, so clear first, as it says (#22)
+await A.page.evaluate(() => window.__shell.hook().trace.clear());
 await A.page.setInputFiles('#trace-load', aliceFile);
 await A.page.waitForFunction(() => window.__shell.hook().trace.info().loaded, null, { timeout: 120000 }).catch(() => null);
 await ctl(A.page, '#trace-annotator', 'Bob');
@@ -237,6 +240,7 @@ for (const p of bobDoc.provenance) { addName(p.annotator, 'provenance[].annotato
   for (const [k, v] of Object.entries((p.params && p.params.identity) || {})) addName(v, `provenance[].params.identity.${k}`);
   addName(p.params && p.params.exported_annotator, 'provenance[].params.exported_annotator'); }
 addName(bobDoc.version && bobDoc.version.author, 'version.author'); for (const h of bobDoc.history || []) addName(h.author, 'history[].author');
+for (const a of bobDoc.annotations || []) addName(a.author, 'annotations[].author');
 check('A: the file holds exactly the names the notice listed, and "Bob" nowhere; the loaded records pass through untouched',
   JSON.stringify([...inFile.keys()].sort()) === JSON.stringify(Object.keys(ALICE_NAMES).sort()) && !bob.text.includes('Bob')
   && bobDoc.provenance.some((p) => p.annotator === 'anonymous' && p.tool === 'allineate.trace' && p.date > '2026-12-10')

@@ -51,7 +51,7 @@ like the code and the view it contains.
 Then choose **Export as "your name"**, **Omit my current name** or **Cancel**. The file name carries the export time as well.
 
 **Omit my current name** writes `anonymous` instead of the name typed in the tracing panel, in the records this export adds
-(your labels), and changes nothing else. It is not an anonymous or de-identified export. Records that came with labels
+(your labels: their provenance, and the author of each shape you drew under that name), and changes nothing else. It is not an anonymous or de-identified export. Records that came with labels
 loaded from a file pass through untouched, with every name in them. The notice lists each name still in the file, read from
 the very file **Omit my current name** writes, with its field. The fields are those a project saved without names changes
 ([../project/SCHEMA.md](../project/SCHEMA.md), "Names"):
@@ -61,6 +61,7 @@ the very file **Omit my current name** writes, with its field. The fields are th
   (`hwseg.merge`, issue #63) records;
 - `provenance[].params.exported_annotator`: where earlier merge drafts put the original annotator;
 - `version.author` and `history[].author`: the authors of the document's versions;
+- `annotations[].author`: who drew each shape (a loaded file's shapes, and shapes drawn in this tab under another name);
 - and, as free text that can hold a name, `provenance[].notes`.
 
 It also says what else is kept as written: version messages (not the one a project saved without names records), the

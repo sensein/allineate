@@ -257,6 +257,8 @@ export function namesInLabels(doc: LabelDocLike): NameInFile[] {
   }
   add(doc.version?.author, 'version.author');
   for (const h of doc.history ?? []) add(h.author, 'history[].author');
+  // who drew each shape (#145): a loaded file's shapes keep their authors; the shapes drawn here are this export's own records
+  for (const a of doc.annotations ?? []) if (a && typeof a === 'object') add((a as { author?: unknown }).author, 'annotations[].author');
   for (const p of prov) add(p.notes, NOTES_FIELD);
   return [...out].map(([name, fields]) => ({ name, fields }));
 }

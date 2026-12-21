@@ -190,6 +190,23 @@ describe('namesInLabels / describeKeptNames ("Omit my current name", review of #
       namesInLabels({ provenance: [{ annotator: 'anonymous', notes: '  ', params: { exported_annotator: 7, identity: 'x' } }] }),
     ).toEqual([]);
   });
+  it('finds the authors of the shapes in the file (#145), after the provenance, version and history names', () => {
+    const withShapes = {
+      ...omitted,
+      annotations: [{ id: 's1', author: 'Alice' }, { id: 's2', author: 'anonymous' }, { id: 's3', author: 'Carol' }, 'x', null],
+    };
+    expect(namesInLabels(withShapes)).toEqual([
+      { name: 'Alice', fields: ['provenance[].annotator', 'version.author', 'annotations[].author'] },
+      { name: 'a7', fields: ['provenance[].annotator'] },
+      { name: 'alice.l', fields: ['provenance[].params.identity.annotator'] },
+      { name: 'Alice L.', fields: ['provenance[].params.identity.display_name'] },
+      { name: 'alice.old', fields: ['provenance[].params.exported_annotator'] },
+      { name: 'Alice A.', fields: ['history[].author'] },
+      { name: 'Carol', fields: ['annotations[].author'] },
+      { name: 'Alice Liddell', fields: [NOTES_FIELD] },
+    ]);
+    expect(describeKeptNames({ annotations: [{ author: 'Carol' }] }, 'Bob').lines[0]).toBe('"Carol": annotations[].author');
+  });
   it('lists what else may identify someone: messages, pseudonymous ids in set names, signing records', () => {
     expect(otherIdentifiers(omitted)).toEqual([
       'version messages (2)',

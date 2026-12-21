@@ -515,15 +515,16 @@ $('trace-polylines').onclick = () => traceDo((t) => t.fillPolylines());
 $('trace-clear').onclick = () => traceDo((t) => { if (window.confirm('Clear all traced labels in this view? This cannot be undone (export them first to keep them).')) t.clear(); });
 // Before a label file is written, say what it records (the labels, the annotator name and the export time, provenance that came with
 // loaded labels) and offer to omit the current name (issue #76). "Omit my current name" writes the file exported with the panel's
-// name replaced by "anonymous"; the names still in that file (loaded labels and what was merged into them: provenance annotators,
-// notes, params.exported_annotator, version and history authors) are listed, read from that very file. It is not a de-identified
+// name replaced by "anonymous" (the provenance it adds, and the author of the shapes drawn here under that name); the names still
+// in that file (loaded labels and what was merged into them: provenance annotators, notes, params.exported_annotator, version and
+// history authors, the authors of loaded shapes) are listed, read from that very file. It is not a de-identified
 // export (#121, #129): records that came with loaded labels pass through untouched.
 $('trace-export').onclick = () => traceDo(async (t) => {
   const since = new Date(Date.now() - 1000).toISOString(), who = traceOpts().annotator;
   const done = savePoint(hook(), false);                                         // the labels as exported, for the question about unsaved work (#249)
   let text = await t.exportJson(), omitted = text;
   const named = who !== 'anonymous';
-  if (named) { t.set({ ...traceOpts(), annotator: 'anonymous' }); try { omitted = await t.exportJson(); } finally { syncTrace(); } }
+  if (named) omitted = await t.exportJson({ anonymous: true });
   const kept = describeKeptNames(JSON.parse(omitted), who);
   const r = await askChoice({ doc: document, id: 'export-dialog', title: 'Export labels', intro: 'The file records:', lines: describeLabelExport(JSON.parse(text), since, new Date().toISOString()),
     sections: [{ id: 'kept', ...kept }],
