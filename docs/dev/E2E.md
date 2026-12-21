@@ -91,7 +91,7 @@ recent runs (seconds on a typical runner, about 40% more on a slow one):
 | Shard | Tests | Test time |
 | ----- | ----- | --------- |
 | 1 | smoke (first), preview_path, vendor, shapes, link_restore, about | ~250 s |
-| 2 | trace, trace_plane, onnx_csp (#109: about 20 s on a cluster CPU node) | ~270 s |
+| 2 | trace, trace_plane, onnx_csp (#109: 23 s in its first CI run) | ~275 s |
 | 3 | ui_modes, viewer_core, label_sources, hier_seg | ~245 s |
 | 4 | csp, shape_edit, regions_list, fresh_link, py_demos | ~270 s |
 | 5 | runtime (the segmentation runtime test, alone) | ~350 s |

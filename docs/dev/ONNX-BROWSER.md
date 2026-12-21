@@ -264,7 +264,12 @@ does not match), and save it after a miss. The browser's Hub requests are then a
 itself into `build/weights-cache` with Node; `WEIGHTS=hub` lets the browser download it.
 
 On a CPU node (AMD EPYC 9474F, SwiftShader, 2026-12-21): max |difference| 4.3e-5 on WASM and 4.1e-6 on WebGPU, every voxel
-of the mask equal, about 20 s for the four visits (Slurm jobs 33906528, 33906584, 33906608).
+of the mask equal, about 20 s for the four visits (Slurm jobs 33906528, 33906584, 33906608). CI's first run (2026-12-21, run
+50752367466) gave the same differences in 23 s; one shard missed the cache and saved the weights, and the others restored
+them. Negative controls, run on that node and not committed (Slurm jobs 33906849, 33908284): a reference value moved by
+0.0025, one label flipped far from the threshold, a `new Function` in the runtime worker and an inline script in the page
+each fail the test, and so does a site without `LICENSE-cpython` (also `vendor_runtime --check`) or `LICENSE-clipper-lib`
+for `vendor_test`.
 
 ## Benchmarks
 
