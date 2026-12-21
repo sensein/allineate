@@ -131,7 +131,7 @@ def test_roundtrip_and_neuroglancer_state():
     assert "self-asserted" in summary and "Python code code/" in summary
 
 
-RUNS = pathlib.Path(__file__).resolve().parents[1] / "packages" / "core" / "test" / "fixtures" / "run-params"
+RUNS = pathlib.Path(__file__).resolve().parents[1] / "packages" / "runtime" / "test" / "fixtures" / "run-params"
 
 
 @pytest.mark.parametrize("name", ["legacy", "tiled", "onnx"])

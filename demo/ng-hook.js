@@ -14,7 +14,8 @@ import { fractionalTransform } from './trace.js';
 import {
   createViewerCore, waitForViewer, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
   segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, CACHE_POLICY, Lru,
-  PAGE_TOKEN, newPageToken, withPageToken, volumeIdOf, volumeSourceUrl, slabVolumeId, parseSlabId,
+  PAGE_TOKEN, newPageToken, withPageToken, volumeIdOf, volumeSourceUrl, slabVolumeId,
+  VolumeError, RunBudget, runWaitText, checkRunParams, checkSlabId, sanitizeState, parseNgHash, guardStateRestore, registryMap, runWeights,
 } from './core.js';
 import { PYODIDE, runtimeUrl, sri } from './vendor/runtime.js';
 import { crossOriginFramed } from './csp.js';
@@ -32,6 +33,12 @@ const SW_URL = new URL('sw.js', import.meta.url).href;
 const early = []; let sayImpl = null;
 const say = (t) => { if (sayImpl) sayImpl(t); else early.push(t); };
 let core = null;                                   // the viewer core, once Neuroglancer has created window.viewer
+// A changed URL hash (issue #69): Neuroglancer would restore it at once, unchecked, and a page that opened this one may set it at
+// any time. ng-early.js keeps the change from Neuroglancer (its listener comes first); the hook restores the new state once it is
+// checked like a link (applyHash, at the end of start-up; until then the latest hash waits).
+const hashGate = window.__hwHashGate || null;
+let hashWaiting = hashGate ? hashGate.hash : null, applyHash = null;
+if (hashGate) hashGate.onHash = (h) => { hashWaiting = h; if (applyHash) applyHash(); };
 
 // the site's list of strips (demo/assets.json), read once
 let assetsP = null;
@@ -48,7 +55,9 @@ function getSlab(ids, values) {
   if (!p) { p = (async () => { const z = new Slab(ids); await z.init(); if (values) await z.setSeams(true); return z; })(); slabs.set(key, p); p.catch(() => slabs.delete(key)); }
   return p;
 }
-const slabArgs = (id) => { const a = parseSlabId(id); if (!a) throw new Error('not a stitched slab: ' + id.slice(0, 80)); return { ids: a.ids, values: a.even ? 'even' : a.seams }; };
+// the zarr ids and values of a slab volume id: DANDI zarrs this site lists, never a path (issue #69); null (slabOf) or 400 (slabArgs) otherwise
+const slabOf = (id) => { const a = checkSlabId(id, runCtx ? runCtx.zarrIds : undefined); return a && { ids: a.ids, values: a.even ? 'even' : a.seams }; };
+const slabArgs = (id) => { const a = slabOf(id); if (!a) throw new VolumeError(400, `not a stitched slab of DANDI zarrs this site lists: ${id.slice(0, 80)}`); return a; };
 const evenFields = new EvenFields(new URL('./', import.meta.url).href, () => siteAssets()), evenOf = new WeakMap();   // stored slab -> its answer (illumination.js)
 const stripsOf = (z) => z.members.map((m, i) => ({ id: z.ids[i], levels: m.levels }));
 function evenAnswer(z) {
@@ -66,26 +75,54 @@ async function evenSlab(z) {
   return z;
 }
 
+// ---- shared state (issue #69, security review #26 F4): what a link may make this page compute. Run parameters are checked against the
+// schema and the volume's own pyramid before anything opens (checkRunParams); a link regenerates at most a few layers without asking,
+// never downloads model weights without asking (reference models, exported networks: runWeights), and redraws traced outlines only in
+// small numbers (RunBudget); the rest waits for the person (pendingRuns, asked by the shell; approveRuns). Python layers keep their own
+// review (pendingPy / approvePy).
+let runCtx = null;                                                              // zarr ids (assets.json), models and the registry, loaded before requests are served
+const budget = new RunBudget(), weightsLoaded = new Set(), runPending = [];       // weightsLoaded: runWeights keys of weights this page has (links need not ask again)
+const runRequest = (P) => { const w = runCtx ? runWeights(P, runCtx) : null; return { kind: P.kind, download: w && !weightsLoaded.has(w.key) ? 'weights' : null, weights: w }; };
+const noteWeights = (P) => { const w = runCtx ? runWeights(P, runCtx) : null; if (w) weightsLoaded.add(w.key); };
+function refuseRun(P, levels) {
+  const e = runCtx ? checkRunParams(P, runCtx, levels) : ['this page has not loaded its list of DANDI zarrs (assets.json)'];
+  if (e.length) throw new VolumeError(422, 'run parameters refused: ' + e.slice(0, 3).join('; '));
+}
+const layerOf = (id) => (core ? core.layers().find((l) => sourceUrlsHave(coreSourceUrls([l]), 'seg', id)) : null);
+function askRun(id, P, why, req) {                                              // a layer waits for the person (the shell asks, demo/state-guard.js)
+  if (runPending.some((p) => p.id === id)) return;
+  const text = runWaitText(why, req), l = layerOf(id);
+  runPending.push({ id, kind: P.kind, name: l ? l.name : P.kind, why, text });
+  say(`layer "${l ? l.name : P.kind}" waits for your approval: ${text}`);
+}
+const waitText = (id, P) => `this layer waits for your approval before it is computed: ${runWaitText(budget.check(id, runRequest(P)) || 'budget', runRequest(P))}`;
+
 // ---- segmentation volumes: model output as a Neuroglancer `precomputed` segmentation layer, served by the service worker from memory.
 // The layer's source URL carries the run parameters (model, level, box, z slab, exposure, image source) as the volume id, so a
 // shared link regenerates the segmentation on demand in whoever opens it (core SegmentationStore); nothing is uploaded or stored.
 // Painted labels (kind 'trace') are rendered by the tracing module from its edit list (trace-ui.js) instead.
 let segAlpha = 0.55, traceServe = null, traceApi = null;
 const pyApproved = new Set(), pyPending = [];                                   // Python-carrying segmentations: approved ids, and ones waiting for the person's approval
-async function segMeta(P) { const lvl = P.kind === 'py' ? P.view.level : P.level, src = await openSource(P.kind === 'py' ? P.view.src : P.src), L = src.z.levels[lvl], f = 2 ** lvl;
+async function segMeta(P) {
+  refuseRun(P, null); const S = P.kind === 'py' ? P.view : P, src = await openSource(S.src); refuseRun(P, src.z.levels);   // the schema, then the volume's own pyramid
+  const lvl = S.level, L = src.z.levels[lvl], f = 2 ** lvl;
   return { size: [L.shape[2], L.shape[1], L.shape[0]], res: [L.sp[2] * 1000, L.sp[1] * 1000, L.sp[0] * 1000], vo: [Math.round(src.off[2] / f), Math.round(src.off[1] / f), Math.round(src.off[0] / f)] }; }
 let runtime = null;                                                              // the segmentation runtime (created once the registry is loaded)
 const segStore = new SegmentationStore({
   geometry: segMeta,
-  compute: (P) => computeSeg(P).then((r) => r.blocks),                          // regenerated on first request when this page did not compute it
-  allowed: (id, P) => P.kind !== 'py' || pyApproved.has(id),                   // a link carrying Python code: never run it without the person's say-so
-  onBlocked: (id, P) => { if (!pyPending.some((p) => p.id === id)) { pyPending.push({ id, name: P.name, code: P.code }); say('this link contains Python code for a segmentation layer: review and approve it to run it'); } },
-  onRegenerate: (id, P) => { if (P.kind === 'py') say('python: segmentation requested -> starting regeneration'); },
-  render: (P, b, g) => (P.kind === 'trace' ? traceServe(P, b[0], b[1], b[2], b[3], b[4], b[5], g.vo) : null),
+  compute: (P) => computeSeg(P).then((r) => { noteWeights(P); return r.blocks; }),   // regenerated on first request when this page did not compute it
+  allowed: (id, P) => (P.kind === 'py' ? pyApproved.has(id) : P.kind === 'trace' || budget.check(id, runRequest(P)) === null),   // Python: the person's say-so; traced labels: linkGate; others: RunBudget
+  onBlocked: (id, P) => {
+    if (P.kind !== 'py') { askRun(id, P, budget.check(id, runRequest(P)) || 'budget', runRequest(P)); return; }
+    if (!pyPending.some((p) => p.id === id)) { pyPending.push({ id, name: P.name, code: P.code }); say('this link contains Python code for a segmentation layer: review and approve it to run it'); }
+  },
+  blockedMessage: (id, P) => (P.kind === 'py' ? undefined : waitText(id, P)),
+  onRegenerate: (id, P) => { if (P.kind === 'py') say('python: segmentation requested -> starting regeneration'); else budget.take(id, runRequest(P)); },
+  render: (P, b, g, id) => (P.kind === 'trace' ? traceServe(P, b[0], b[1], b[2], b[3], b[4], b[5], g.vo, id) : null),
   displayed: () => (core ? core.layerSourceUrls() : []),                    // results of layers in the view are never dropped
   sessionLabels: (P) => (P.kind === 'trace' ? !!traceApi && traceApi.info().doc === P.doc : null),   // painted labels: claimed for the exact stamped URL only
 }, SITE, undefined, TOKEN);
-const putSeg = (P, blocks) => segStore.put(P, blocks);                         // register a freshly computed segmentation and return its layer source URL
+const putSeg = (P, blocks) => { budget.approve(SegmentationStore.idOf(P)); noteWeights(P); return segStore.put(P, blocks); };   // a freshly computed segmentation: its layer source URL
 // voxel_offset in the info is round(off / f); the source transform adds the fractional rest, so the layer sits exactly on the image
 const segSource = (url, off, level, z) => { const t = fractionalTransform(off, 2 ** level, z.levels[level].sp); return t ? { url, transform: t } : url; };
 const segLayer = (name, source, extra = {}) => coreSegLayer(name, source, segAlpha, extra);
@@ -105,7 +142,7 @@ const volumeHost = new VolumeHost({
     const urls = core ? core.layerSourceUrls() : window.viewer ? coreSourceUrls(window.viewer.state.toJSON().layers || []) : [];   // Neuroglancer may ask before the core exists
     if (registered.has(`${which}:${id.split('.')[0]}`)) return claimRank(which, id, { holds: true, urls, canCompute: false });
     if (which === 'seg') return segStore.claim(id, urls);
-    return claimRank(which, id, { holds: !!parseSlabId(id) && slabs.has(slabKey(slabArgs(id).ids, slabArgs(id).values)), urls, canCompute: true });
+    const a = slabOf(id); return claimRank(which, id, { holds: !!a && slabs.has(slabKey(a.ids, a.values)), urls, canCompute: true });
   },
 }, { onError: (m) => say(m), visible: () => document.visibilityState === 'visible', focused: () => document.hasFocus(),
   ready: hookStarted, readyTimeoutMs: HOOK_WAIT, token: TOKEN, workerUrl: SW_URL });   // only this page's volumes, only from our worker
@@ -209,6 +246,15 @@ function syncRun() { const s_ = document.getElementById('hw-m'), b_ = document.g
 // a registry key that is not in the select (retired, or named by a script) gets a hidden option of its own
 document.getElementById('hw-m').addEventListener('change', () => epForModel(document.getElementById('hw-m').value));
 function ensureOption(key) { const s_ = document.getElementById('hw-m'); if (key && ![...s_.options].some((o) => o.value === key)) { const o = new Option(key, key); o.hidden = true; s_.add(o); } return key; }
+// the run context (issue #69): zarr ids this site lists, program and registry model ids, reference-model kinds, and the checked registry's
+// entries run parameters are checked against (backend, precision, tiling: runschema.ts, #133). Without assets.json no run is accepted.
+{ let zarrIds = new Set(); try { zarrIds = new Set((await siteAssets()).map((a) => a.zarr)); } catch (e) { say('could not load assets.json: segmentations from links are refused'); }
+  // where exported networks' weights come from, as the runtime works it out (#58): registry paths against the site, file names against
+  // models/weights/ or the page's ?weights= base; the consent prompt names the file's URL
+  let weightsBase = HERE('models/weights/');
+  try { if (onnxOpt.weightsBase) weightsBase = new URL(onnxOpt.weightsBase, location.href).href; } catch { /* keep the site's */ }
+  runCtx = { origin: 'link', zarrIds, models: new Set([...Object.keys(index), ...REG.models.map((m) => m.id)]), refKinds: new Set(Object.keys(REF)),
+    registry: registryMap(REG.models), siteBase: HERE('./'), weightsBase }; }
 const getProgram = async (k) => programs[k] ||= (async () => { const t = await (await fetch(HERE(`models/${index[k].file}`))).text(); return isHier(t) ? parseHier(t) : parseProgram(t); })();
 const sources = {};
 
@@ -357,8 +403,18 @@ async function computePy(P) {                                                   
 window.__hwNg.runPython = async (code) => { window.__hwNg.busy = true; try { await runPyCode(code, null); return { ok: true, out: window.__hwNg.pyOut || '' }; } catch (e) { return { ok: false, out: (window.__hwNg.pyOut || '') + String(e.message || e) }; } finally { window.__hwNg.busy = false; } };
 const pyCall = (fn) => { const job = pyQ.then(async () => fn(await getPy())); pyQ = job.catch(() => {}); return job; };   // queued with the Python panel's jobs
 { const t = installTrace({ core, say, openSource, imageSource, pyCall, here: import.meta.url, segAlpha: () => segAlpha, segSource,
-    segUrl: (P, rev) => segStore.sourceUrl(SegmentationStore.idOf(P) + '.' + rev) });   // under the site root, like every virtual volume URL
+    segUrl: (P, rev) => segStore.sourceUrl(SegmentationStore.idOf(P) + '.' + rev),   // under the site root, like every virtual volume URL
+    linkGate: (P, est, id) => {                                                    // a link's traced outlines: redrawn without asking only under the budget (issue #69)
+      const req = { kind: 'trace', download: pyP ? null : 'pyodide', outlines: est.outlines, voxels: est.voxels }, why = budget.take(id, req);
+      if (why) { askRun(id, P, why, req); throw new VolumeError(403, `this layer waits for your approval before it is drawn: ${runWaitText(why, req)}`); }
+    } });
   window.__hwNg.trace = traceApi = t.api; traceServe = t.serve; }
+window.__hwNg.pendingRuns = runPending;
+window.__hwNg.approveRuns = async (ids) => {                                     // the person allowed these layers of a link (or project file) to be computed
+  budget.approve(...ids); let n = 0;
+  for (const id of ids) { const i = runPending.findIndex((p) => p.id === id); if (i >= 0) runPending.splice(i, 1); n += await window.__hwNg.regenSeg(id); }
+  return n;
+};
 window.__hwNg.approvePy = async (id) => {                                        // the person reviewed the code in a link and allowed it
   if (FRAMED) { say('refused: this page is inside a page of another site, so Python code from a link does not run here (open the link in its own tab)'); return 0; }
   pyApproved.add(id); const i = pyPending.findIndex((p) => p.id === id); if (i >= 0) pyPending.splice(i, 1);
@@ -557,6 +613,7 @@ window.__hwNg.run = run; window.__hwNg.runModel = (key) => { $('hw-m').value = e
 window.__hwNg.regenSeg = async (only = null) => {                            // drop kept results and give segmentation layers a fresh source so Neuroglancer refetches (and we recompute)
   const stamp = Date.now().toString(36); let n = 0;
   linkJobs.cancel(only);                                                         // their regenerations from the old source stop (#110)
+  if (only === null && runPending.length) budget.approve(...runPending.splice(0).map((p) => p.id));   // "Regenerate segmentations": the person asks for every layer (Python keeps its own review)
   segStore.invalidate(only); runtime.cache.clear();                            // and the runtime's kept tiles
   core.setLayers((cur) => { const r = restampSegSources(cur, stamp, only); n = r.n; return r.layers; });
   say(n ? `regenerating ${n} segmentation layer(s) from their parameters...` : 'no segmentation layers in this view'); return n;
@@ -571,6 +628,7 @@ window.__hwNg.viewState = () => core.state();
 // service worker routes it here (a URL without the token is refused); parse any volume URL with the core's volumeIdOf.
 const pageSourceUrl = (which, id) => volumeSourceUrl(which, id, SITE, TOKEN);
 window.__hwNg.volumes = { host: volumeHost, store: segStore, token: TOKEN,
+  budget,                                                                        // what links may start (issue #69)
   sourceUrl: pageSourceUrl,                                                      // precomputed://<site>virtual/<token>/<kind>/<id>
   slabUrl: (ids, values = false) => pageSourceUrl('slab', slabVolumeId(ids, values)),   // the stitched slab of these strips
   register: (which, id, provider) => { registered.set(`${which}:${id}`, provider); return pageSourceUrl(which, id).replace(/^precomputed:\/\//, ''); },
@@ -588,4 +646,54 @@ window.__hwNg.setDepth = (n) => { $('hw-nz').value = String(n); };
 window.__hwNg.diamUm = 10; window.__hwNg.setDiam = (um) => { window.__hwNg.diamUm = +um || 10; };   // declared object diameter for the reference models
 // now = false: continuous mode is on from the next change of the view (a new slab), without a run at once
 window.__hwNg.setAuto = (on, key, now = true) => { if (key) { $('hw-m').value = ensureOption(key); syncRun(); } $('hw-auto').checked = !!on; if (on && now) run(); };
+// Shared state that reaches this page (issue #69) is checked like a link: what the app page would refuse or ask about is left out
+// (there is no one to ask here), and the page says so. Run boxes are checked against the pyramid of the state's image source when it
+// is a DANDI zarr this site lists (`levelsFor`; requests are checked again when served).
+// - Opened directly (not through the app page, which checks a link before Neuroglancer starts): Neuroglancer has already restored
+//   the link, so it is cleaned here; from now on every other whole-state restore is checked first (a state Neuroglancer was still
+//   loading from a URL, its state editor).
+// - Every page: a changed URL hash (applyHash) is checked before anything in it loads, and a state stored at a URL is not fetched.
+const leftOut = (r) => [...r.refused.map((f) => `${f.layer || 'the view'}: ${f.reason}`), ...r.ask.map((a) => `${a.layer}: ${a.what === 'host' ? 'data from ' + a.host : a.detail}`)];
+let lastLevels = null;                                                           // { key, levels } of the last image source opened for a check
+const srcKey = (v) => `${v.ids.join('+')}|${!!v.virtual}|${!!v.seams}`;
+const levelsOfKnown = (v) => (lastLevels && srcKey(v) === lastLevels.key ? lastLevels.levels : null);
+async function levelsFor(st) {                                                   // the pyramid of a state's image source, when this site lists it
+  let img; try { img = imageSource(st); } catch (e) { return; }
+  if (!img.ids.every((id) => runCtx.zarrIds.has(id)) || levelsOfKnown(img)) return;
+  try { lastLevels = { key: srcKey(img), levels: (await openSource(img)).z.levels }; } catch (e) { /* the schema checks only */ }
+}
+const checkState = (st) => sanitizeState(st, { ...runCtx, site: SITE, levelsOf: levelsOfKnown });
+{ let viaShell = false; try { viaShell = EMBEDDED && window.parent !== window && !!window.parent.__shell; } catch (e) { /* framed by another origin */ }
+  const guarded = (st) => {                                                     // a whole-state restore on a page opened directly
+    if (!st || typeof st !== 'object' || Array.isArray(st)) return null;         // not a state: nothing restored
+    const r = checkState(st); if (r.refused.length || r.ask.length) say(`left out of this view: ${leftOut(r).join('; ').slice(0, 600)}`);
+    if (!('layers' in st)) delete r.state.layers;                                // a merge (#!+{...}) changes only what it names
+    return r.state;
+  };
+  const raw = guardStateRestore(viewer, viaShell ? undefined : guarded);
+  if (!viaShell) {
+    await levelsFor(core.state());
+    const r = checkState(core.state());
+    core.setLayers(() => r.state.layers || []);                                 // no change when nothing was left out, dropped or clamped
+    if (r.refused.length || r.ask.length) {
+      say(`left out of this view: ${leftOut(r).join('; ').slice(0, 600)} (a link opened through the app page asks about other sites and shaders)`);
+    }
+  }
+  let gen = 0;
+  applyHash = async () => {
+    const h = hashWaiting; hashWaiting = null; if (h === null) return;
+    const my = ++gen, p = parseNgHash(h);
+    if (p.kind === 'url') { say(`the link now names a state stored at ${p.url.slice(0, 100)}: not loaded (open a link to the app page instead)`); return; }
+    if (p.kind !== 'state') { say(`the changed link was not loaded: ${p.reason}`); return; }
+    if (/virtual\/(?:[0-9a-f]{32}\/)?seg\//.test(JSON.stringify(p.state))) await levelsFor(p.state);   // run boxes: checked against the volume
+    if (my !== gen) return;                                                      // a newer hash came meanwhile
+    const r = checkState(p.state), st = r.state;
+    if (p.merge && !('layers' in p.state)) delete st.layers;                    // `#!+{...}` changes only what it names
+    if (!p.merge) raw.reset();
+    raw.restore(st);
+    say(r.refused.length || r.ask.length ? `the link changed; left out of the new view: ${leftOut(r).join('; ').slice(0, 600)}` : 'the link changed: view restored');
+  };
+}
 window.__hwNg.ready = true; say(REG_ERROR || 'ready'); started();
+if (!hashGate) say('hash changes are not checked on this page (ng-early.js did not run before Neuroglancer)');
+if (hashWaiting !== null) applyHash();                                       // a hash that changed during start-up

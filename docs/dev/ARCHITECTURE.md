@@ -357,7 +357,7 @@ the pilot's kinds; version 2 adds:
 With the registry (`RunContext.registry`, `registryMap()`), the family of a cells or vessels run must be a WGSL-program entry
 of that task, and a reference model an onnxruntime-web or classical-js entry. Unknown nested structures are still refused
 (a tile with another key, a tile on a one-pass kind). Tests: `packages/core/test/runschema.test.ts` (the review's fixture,
-the producers' fixtures in `packages/core/test/fixtures/run-params/` through a copied link, malformed variants), the project
+the producers' fixtures in `packages/runtime/test/fixtures/run-params/` through a copied link, malformed variants), the project
 round trip in `packages/annotate/test/project.test.ts` and `tests/test_project.py`, and section R of
 `demo/test/state_guard_test.mjs`.
 

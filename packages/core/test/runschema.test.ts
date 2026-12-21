@@ -1,7 +1,8 @@
 // The run schema shared by the writers of run parameters and checkRunParams (issue #133, review of #88): legacy runs, tiled runs
 // of the job runtime (#51: `tile: {core, halo, align}`) and exported-network runs (#58: `kind: 'onnx'`, model, precision, tile)
 // pass, through a copied link as through the validator; malformed variants are refused; ONNX weights wait for consent.
-// fixtures/run-params/*.json are run parameters exactly as the #51 and #58 writers produce them (see fixtures/run-params/README.md);
+// packages/runtime/test/fixtures/run-params/*.json are run parameters exactly as the writers produce them (the runtime's
+// run-params.test.ts pins the writers to them; see the README there);
 // fixtures/registry-onnx.json holds #58's two registry entries for exported networks.
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
@@ -28,11 +29,13 @@ import {
 
 const read = (rel: string) => JSON.parse(fs.readFileSync(new URL(rel, import.meta.url), 'utf8')) as unknown;
 type Run = Record<string, unknown> & { kind: string; src: { ids: string[] } };
+/** the writers' fixtures, shared with the runtime's own test (one copy) */
+const RUN_PARAMS = '../../runtime/test/fixtures/run-params/';
 const RUNS = Object.fromEntries(
   fs
-    .readdirSync(new URL('fixtures/run-params/', import.meta.url))
+    .readdirSync(new URL(RUN_PARAMS, import.meta.url))
     .filter((f) => f.endsWith('.json'))
-    .map((f) => [f.replace(/\.json$/, ''), read(`fixtures/run-params/${f}`) as Run]),
+    .map((f) => [f.replace(/\.json$/, ''), read(`${RUN_PARAMS}${f}`) as Run]),
 ) as Record<string, Run>;
 const ONNX_ENTRIES = (read('fixtures/registry-onnx.json') as { models: RunModelEntry[] }).models;
 const SITE_REG = (read('../../../demo/models/registry.json') as { models: RunModelEntry[] }).models;

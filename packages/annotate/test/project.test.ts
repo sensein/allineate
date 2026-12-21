@@ -769,9 +769,12 @@ describe('project file: manifest validation and the JSON Schema agree', () => {
 });
 
 describe('project file: legacy, tiled and ONNX runs (#133)', () => {
-  // run parameters exactly as the #51 and #58 writers produce them, and #58's registry entries (packages/core/test/fixtures)
+  // run parameters exactly as the runtime writes them (packages/runtime/test/fixtures/run-params), and #58's registry entries
+  // (packages/core/test/fixtures)
   const core = (f: string) => JSON.parse(fs.readFileSync(new URL(`../../core/test/fixtures/${f}`, import.meta.url), 'utf8')) as unknown;
-  const RUNS = ['legacy', 'tiled', 'onnx'].map((n) => [n, core(`run-params/${n}.json`) as Record<string, unknown>] as const);
+  const runs = (f: string) =>
+    JSON.parse(fs.readFileSync(new URL(`../../runtime/test/fixtures/run-params/${f}`, import.meta.url), 'utf8')) as unknown;
+  const RUNS = ['legacy', 'tiled', 'onnx'].map((n) => [n, runs(`${n}.json`) as Record<string, unknown>] as const);
   const siteReg = JSON.parse(fs.readFileSync(new URL('../../../demo/models/registry.json', import.meta.url), 'utf8')) as {
     models: RunModelEntry[];
   };

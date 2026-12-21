@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Slab, Zarr, lacking } from '@legacy/zarr.js';
 import { fovNorm } from '@legacy/nd/nd-seg.js';
 
+/** a zarr id of the right form (zarr.js takes DANDI zarr ids only, issue #69): `u('a')` -> 00000000-0000-0000-0000-00000000000a */
+const u = (k: string) => `00000000-0000-0000-0000-${k.padStart(12, '0')}`;
 const level = (shape: number[], ty: number) => ({ path: '0', shape, chunks: [1, 4, 4], sp: [1, 1, 1], tr: [0, ty, 0] });
 
 /** a strip of 1 x 8 x 8 voxels whose raw value is `v` except in the zero columns; chunks in `missing` are all 0 */
@@ -23,7 +25,7 @@ function strip(id: string, ty: number, v: number, zeroCols: number[], missing: s
 }
 
 async function slab(members: Zarr[]): Promise<Slab> {
-  const s = new Slab(members.map((m) => m.base));
+  const s = new Slab(members.map((m) => m.base.split('/').pop()!));
   s.members = members;
   await s.init();
   return s;
@@ -31,7 +33,7 @@ async function slab(members: Zarr[]): Promise<Slab> {
 
 describe('crop valid mask', () => {
   it('Zarr.crop: raw 0 and missing chunks are no data, values unchanged', async () => {
-    const z = strip('a', 0, 99, [7], ['1/0']);
+    const z = strip(u('a'), 0, 99, [7], ['1/0']);
     const valid = new Uint8Array(64),
       a = await z.crop(0, 0, 1, 0, 8, 0, 8, valid),
       b = await z.crop(0, 0, 1, 0, 8, 0, 8);
@@ -47,9 +49,9 @@ describe('crop valid mask', () => {
   it('Slab.crop: outside the strips and padding are no data; padding does not dilute the overlap', async () => {
     // A covers rows 0-7, B rows 4-11 (overlap 4-7), C rows 12-19 but only columns 0-3; B pads column 6 with 0 and misses its
     // chunk of rows 8-11, columns 4-7 (its own rows 4-7)
-    const A = strip('a', 0, 99, []),
-      B = strip('b', 4, 399, [6], ['1/1']),
-      C = strip('c', 12, 99, []);
+    const A = strip(u('a'), 0, 99, []),
+      B = strip(u('b'), 4, 399, [6], ['1/1']),
+      C = strip(u('c'), 12, 99, []);
     C.levels = [level([1, 8, 4], 12)]; // narrower: columns 4-7 of rows 12-19 are outside every strip
     const s = await slab([A, B, C]);
     const L = s.levels[0]!,
@@ -97,7 +99,7 @@ describe('Zarr.chunk on fetch errors (issue #211)', () => {
     Zarr.retryDelays = delays;
   });
   const store = () => {
-    const z = new Zarr('x');
+    const z = new Zarr(u('f'));
     z.levels = [level([1, 8, 8], 0)];
     z.top = 0;
     return z;
@@ -253,8 +255,8 @@ describe('fovNorm', () => {
 
 describe('Slab seam correction after a failed read', () => {
   it('a failure leaves no partial correction, and the next setSeams(true) estimates it afresh', async () => {
-    const a = strip('a', 0, 400, []),
-      b = strip('b', 4, 400, []);
+    const a = strip(u('a'), 0, 400, []),
+      b = strip(u('b'), 4, 400, []);
     let fail = true;
     const real = b.chunk;
     b.chunk = async (...args: Parameters<typeof real>) => {

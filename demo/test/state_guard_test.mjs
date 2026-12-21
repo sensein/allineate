@@ -347,11 +347,11 @@ for (const [tag, yes] of [['B', false], ['C', true]]) {
 }
 
 // ---------------------------------------------------------------- R: legacy, tiled and ONNX runs (issue #133, review of #88)
-// The run parameters of the producers' fixtures (packages/core/test/fixtures/run-params: #51's tile, #58's ONNX model, precision and tile) on
+// The run parameters of the producers' fixtures (packages/runtime/test/fixtures/run-params: #51's tile, #58's ONNX model, precision and tile) on
 // this slab, at the test level, with small boxes. The vessels layers are hidden, so Neuroglancer computes nothing: this branch has no
 // tiled runtime (#51) or ONNX backend (#58), so comparing regenerated labels needs the combined tree (see the PR text).
 {
-  const fx = (f) => JSON.parse(fs.readFileSync(new URL(`../../packages/core/test/fixtures/run-params/${f}.json`, import.meta.url), 'utf8'));
+  const fx = (f) => JSON.parse(fs.readFileSync(new URL(`../../packages/runtime/test/fixtures/run-params/${f}.json`, import.meta.url), 'utf8'));
   const at = (P, k) => ({ ...P, level: lv, box: hreg(k).box, zA: zl, zB: zl + 1, zA2: zl, zB2: zl + 1, src });
   const legacyP = at(fx('legacy'), 0), tiledP = at(fx('tiled'), 1), onnxP = at(fx('onnx'), 2);
   const hidden = (name, P) => ({ ...seg(name, P), visible: false });
