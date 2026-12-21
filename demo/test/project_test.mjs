@@ -115,15 +115,18 @@ const near = (a, b) => (typeof a === 'number' && typeof b === 'number' ? Math.ab
   ? a.length === b.length && a.every((x, i) => near(x, b[i])) : isDeepStrictEqual(a, b));
 const viewDiff = (a, b) => VIEW_KEYS.filter((k) => !near(a[k], b[k]));
 /**
- * probeSeg for a volume the page is still regenerating. Chrome gives up on a service-worker fetch after 5 minutes ("Failed to
- * fetch"), and hierarchical regions on software WebGPU can take longer than that; the page keeps computing (the store holds
- * the run), so the same request is sent again until it is answered or `ms` runs out.
+ * probeSeg for a volume the page is still regenerating. Hierarchical regions on software WebGPU can take longer than one
+ * request may wait: Chrome gives up on a service-worker fetch after 5 minutes ("Failed to fetch"), the worker answers 504 when
+ * the page has not answered within its serve timeout (290 s) and 503 while the page does not answer its claim (busy). The page
+ * keeps computing (the store holds the run), so the same request is sent again until it is answered or `ms` runs out.
  */
 async function probeSegPatient(f, kind, ms = 600000) {
   const t0 = Date.now();
   for (let retries = 0; ; retries++) {
-    try { const r = await probeSeg(f, kind); return retries ? { ...r, retries } : r; }
-    catch (e) { if (!/Failed to fetch/.test(String(e && e.message)) || Date.now() - t0 > ms) throw e; await sleep(2000); }
+    let r = null;
+    try { r = await probeSeg(f, kind); } catch (e) { if (!/Failed to fetch/.test(String(e && e.message)) || Date.now() - t0 > ms) throw e; }
+    if (r && (![503, 504].includes(r.status) || Date.now() - t0 > ms)) return retries ? { ...r, retries } : r;
+    await sleep(2000);
   }
 }
 /** the content of a label document (what a re-export must keep) */
@@ -303,7 +306,7 @@ check('B: the regions list shows the four shapes from the file, with their label
   JSON.stringify(rowsB));
 t0 = Date.now();
 const hregB = await probeSegPatient(fB, 'hregions');
-check('B: hierarchical regions are recomputed to the same labels', hregB.status === 200 && isDeepStrictEqual(hregB.hist, hregA.hist), `A ${JSON.stringify(hregA.hist)} | B ${JSON.stringify(hregB.hist)} (${secs(t0)}${hregB.retries ? `, asked ${hregB.retries + 1} times` : ''})`);
+check('B: hierarchical regions are recomputed to the same labels', hregB.status === 200 && isDeepStrictEqual(hregB.hist, hregA.hist), `A ${JSON.stringify(hregA.hist)} | B ${JSON.stringify(hregB.hist || hregB)} (${secs(t0)}${hregB.retries ? `, asked ${hregB.retries + 1} times` : ''})`);
 if (pending.length) {
   await fB.evaluate((id) => window.__hwNg.approvePy(id), pending[0].id);
   t0 = Date.now(); let again = null;
