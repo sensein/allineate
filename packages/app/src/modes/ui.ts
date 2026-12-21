@@ -172,11 +172,39 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   const banner = byId('banner');
   if (banner) status.append(banner);
   const copy = byId<HTMLButtonElement>('copy');
+  // the project file (#22): its controls (demo/index.html #projpanel, wired by demo/project-ui.js, which also loads a file
+  // dropped on the page) move into a panel under the top bar's "Project" button
+  const projPanel = byId<HTMLDetailsElement>('projpanel');
+  const projPop = h('div', { id: 'hw-projpop', hidden: true, role: 'dialog', 'aria-label': 'Project file' });
   const project = h(
     'button',
-    { type: 'button', id: 'hw-project', disabled: true, title: 'Saving and opening project files arrive with the project file (#59)' },
+    {
+      type: 'button',
+      id: 'hw-project',
+      disabled: !projPanel,
+      'aria-expanded': 'false',
+      'aria-controls': 'hw-projpop',
+      title: projPanel ? 'Save this session as a project file, or load one (or drop it on the page)' : 'Project files are not available',
+      onclick: () => showProject(!projOpen),
+    },
     'Project',
   );
+  if (projPanel) {
+    const close = h('button', { type: 'button', id: 'hw-projpop-close', onclick: () => showProject(false) }, 'Close');
+    projPop.append(h('h3', {}, 'Project file'), ...[...projPanel.children].filter((n) => n.tagName !== 'SUMMARY'), close);
+    projPanel.remove();
+    projPop.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') showProject(false);
+    });
+  }
+  let projOpen = false;
+  function showProject(on: boolean) {
+    projOpen = on;
+    projPop.hidden = !on;
+    project.setAttribute('aria-expanded', String(on));
+    if (on) byId('proj-save')?.focus();
+    else if (projPop.contains(document.activeElement)) project.focus();
+  }
   const top = h('header', { id: 'hw-top' }, h('span', { className: 'hw-brand' }, 'allineate'), switcher, dataLine, status);
   if (copy) {
     copy.textContent = 'Copy link';
@@ -184,6 +212,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   }
   top.append(project);
   document.body.prepend(top);
+  document.body.append(projPop);
 
   const panel = (mode: string, area: string, ...kids: (Node | null)[]) => {
     const p = h('div', { className: 'hw-panel', dataset: { for: mode, area } }, ...kids);
@@ -322,7 +351,17 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     h(
       'div',
       { className: 'hw-row' },
-      h('button', { type: 'button', disabled: true, title: 'Saving to a project file waits for #59' }, 'Save to project'),
+      h(
+        'button',
+        {
+          type: 'button',
+          id: 'hw-save-project',
+          disabled: !projPanel,
+          title: 'Save a project file now: this view, its model runs and every traced label and shape (options under Project)',
+          onclick: () => byId<HTMLButtonElement>('proj-save')?.click(),
+        },
+        'Save to project',
+      ),
     ),
   );
   adopt(annSec, ['trace-export']);
@@ -494,7 +533,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       h('button', { type: 'button', id: 'hw-export-json', onclick: () => exportNow('json') }, 'Export JSON'),
       h('button', { type: 'button', onclick: () => exportNow('csv') }, 'Export CSV'),
     ),
-    h('p', { className: 'note' }, 'Decisions are kept in this page only; saving them in the project file waits for #59.'),
+    h('p', { className: 'note' }, 'Decisions are kept in this page only (export them as JSON or CSV); project files do not hold them yet.'),
   );
 
   // ------------------------------------------------------------ Workbench

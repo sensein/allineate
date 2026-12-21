@@ -17,4 +17,8 @@ export function installProject(opts: {
   restore: (saved: { ui: Record<string, unknown>; ng: unknown }) => Promise<void>;
   banner: { log: (msg: string, level?: string) => void };
   assets: { zarr: string }[];
+  /** the modes UI (window.__modes), or null without it */
+  modes?: () => { readonly mode: string; setMode: (m: string) => void } | null;
 }): void;
+/** the mode a loaded project opens in */
+export function modeAfterLoad(savedUi: Record<string, unknown> | null | undefined, codePlaced: boolean): string;

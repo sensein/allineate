@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import { resolveObjectURL } from 'node:buffer';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { installProject, type ProjectUiHook } from '@legacy/project-ui.js';
+import { installProject, modeAfterLoad, type ProjectUiHook } from '@legacy/project-ui.js';
 import { labelContentHash, parseJsonText, readProject, setMember, stringifyJsonText, writeProject } from '../src/index.js';
 
 const FIX = (f: string) => new URL(`../../../tests/fixtures/project/${f}`, import.meta.url);
@@ -80,13 +80,28 @@ let downloads: Promise<Uint8Array>[];
 let dialogs: string[];
 let answer: (msg: string) => boolean;
 let current: ProjectUiHook;
-let project: { save: () => Promise<void>; load: (f: File) => Promise<void>; last: { ok: boolean; msg: string } | null };
+let project: {
+  save: () => Promise<void>;
+  load: (f: File) => Promise<void>;
+  last: { ok: boolean; msg: string } | null;
+  busy: boolean;
+};
+/** listeners project-ui.js put on the document (drag and drop), and the class names it put on the body */
+let docListeners: Record<string, (e: unknown) => void>;
+let bodyClasses: Set<string>;
+/** the modes UI as project-ui.js drives it: the modes it was asked to show */
+let modesAsked: string[];
+let withModes: boolean;
 
 beforeEach(() => {
   els = {};
   downloads = [];
   dialogs = [];
   answer = (m) => /^Load the project file/.test(m);
+  docListeners = {};
+  bodyClasses = new Set();
+  modesAsked = [];
+  withModes = true;
   const el = (id: string): El =>
     (els[id] ??= { textContent: '', style: { color: '' }, checked: false, value: '', disabled: false, open: false, files: [] });
   el('proj-names').checked = true;
@@ -108,10 +123,29 @@ beforeEach(() => {
         if (blob) downloads.push(blob.arrayBuffer().then((b) => new Uint8Array(b)));
       },
     }),
-    querySelector: () => ({ addEventListener: () => {}, classList: { add: () => {}, remove: () => {} }, contains: () => false }),
+    addEventListener: (type: string, f: (e: unknown) => void) => {
+      docListeners[type] = f;
+    },
+    body: { classList: { add: (c: string) => bodyClasses.add(c), remove: (c: string) => bodyClasses.delete(c) } },
   };
   current = hookWith(new FakeTrace());
-  installProject({ $: el, hook: () => current, uiState: () => ({}), restore: async () => {}, banner: { log: () => {} }, assets: [] });
+  installProject({
+    $: el,
+    hook: () => current,
+    uiState: () => ({}),
+    restore: async () => {},
+    banner: { log: () => {} },
+    assets: [],
+    modes: () =>
+      withModes
+        ? {
+            get mode() {
+              return modesAsked.at(-1) ?? 'explore';
+            },
+            setMode: (m: string) => modesAsked.push(m),
+          }
+        : null,
+  });
   project = (g.window as { __project: typeof project }).__project;
 });
 afterEach(() => {
@@ -222,5 +256,75 @@ describe('project file in the page: saving a loaded project keeps every label do
   it('without a loaded project, the traced labels are saved as "trace"', async () => {
     trace().paint();
     expect(Object.keys(await save())).toEqual(['trace']);
+  });
+});
+
+describe('project file in the modes UI', () => {
+  /** a drag event as the browser gives it: files, over an element with this tag (and input type) */
+  const dragEvent = (f: File | null, tagName = 'DIV', type = '') => {
+    const e = {
+      dataTransfer: { types: f ? ['Files'] : ['text/plain'], files: f ? [f] : [], dropEffect: '' },
+      target: { tagName, type },
+      relatedTarget: null,
+      prevented: false,
+      preventDefault() {
+        e.prevented = true;
+      },
+    };
+    return e;
+  };
+  const settle = async () => {
+    for (let i = 0; i < 200 && (project.busy || !project.last); i++) await new Promise((r) => setTimeout(r, 5));
+  };
+
+  it('a file dropped anywhere on the page loads, with the page outlined while it is dragged over', async () => {
+    const over = dragEvent(await file([{ name: 'trace', text: FIRST }]));
+    docListeners.dragover!(over);
+    expect(over.prevented).toBe(true);
+    expect(bodyClasses.has('proj-drop')).toBe(true);
+    const drop = dragEvent(over.dataTransfer.files[0]!);
+    docListeners.drop!(drop);
+    expect(drop.prevented).toBe(true);
+    expect(bodyClasses.has('proj-drop')).toBe(false);
+    await settle();
+    expect(project.last?.ok, project.last?.msg).toBe(true);
+    expect(project.last?.msg).toMatch(/^loaded two-documents\.allineate\.zip/);
+    expect(await hashOf(trace().loaded!)).toBe(await hashOf(FIRST));
+  });
+
+  it('a drop on a file input (Load labels, a review queue) or of text is left alone', async () => {
+    const f = await file([{ name: 'trace', text: FIRST }]);
+    for (const e of [dragEvent(f, 'INPUT', 'file'), dragEvent(null)]) {
+      docListeners.dragover!(e);
+      docListeners.drop!(e);
+      expect(e.prevented).toBe(false);
+    }
+    await new Promise((r) => setTimeout(r, 50));
+    expect(project.last).toBeNull();
+    expect(trace().loaded).toBeNull();
+  });
+
+  it('a loaded project opens in the mode it was saved in, Annotate instead of Explore, Workbench when its code was placed', async () => {
+    expect(modeAfterLoad({ app: 'review' }, false)).toBe('review');
+    expect(modeAfterLoad({ app: 'workbench' }, false)).toBe('workbench');
+    expect(modeAfterLoad({ app: 'explore' }, false)).toBe('annotate');
+    expect(modeAfterLoad({}, false)).toBe('annotate');
+    expect(modeAfterLoad({ app: 'nonsense' }, false)).toBe('annotate');
+    expect(modeAfterLoad({ app: 'compare' }, true)).toBe('workbench');
+    const order: string[] = [];
+    const t = trace();
+    const loadJson = t.loadJson.bind(t);
+    t.loadJson = async (text: string) => {
+      order.push(`labels in ${modesAsked.at(-1)}`);
+      return loadJson(text);
+    };
+    await project.load(await file([{ name: 'trace', text: FIRST }]));
+    expect(modesAsked).toEqual(['annotate']); // asked once: the mode shown is not asked again
+    expect(order).toEqual(['labels in annotate']); // the mode comes first, then the view and its labels
+    withModes = false; // the page without the modes UI: nothing to switch
+    trace().clear();
+    await project.load(await file([{ name: 'trace', text: FIRST }]));
+    expect(project.last?.ok, project.last?.msg).toBe(true);
+    expect(modesAsked).toEqual(['annotate']);
   });
 });

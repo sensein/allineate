@@ -462,7 +462,8 @@ async function openSample(o) {
   return current;
 }
 window.__shell = { open, openSample, hook, shareUrl, uiState, restore, linkNotice, refreshInfo: updateInfo, get current() { return current; } };
-installProject({ $, hook, uiState, restore, banner, assets });   // "Project" in the sidebar: save / load / drop a project file (issue #22)
+// the project file (issue #22): save / load / drop one; the modes UI shows its controls under the top bar's "Project" button
+installProject({ $, hook, uiState, restore, banner, assets, modes: () => window.__modes || null });
 // UI modes (issues #19, #176), the page's only layout: demo/modes.js lays the controls above out in five modes (Workbench holds
 // them all). A link opens the mode it names (ui.app or ?app=), else Explore. Should the module fail to load, the controls stay
 // in the sidebar, with the error in the status line.

@@ -1,5 +1,7 @@
-// "Project file" in the sidebar (issue #22): save this session as one file and load it back, with the button or by dropping
-// the file on the sidebar. The format and every check of a file are packages/annotate/src/project.ts (built to project.js);
+// The project file in the page (issue #22): save this session as one file and load it back, with the button or by dropping
+// the file on the page. In the modes UI (packages/app/src/modes/ui.ts) these controls sit under the top bar's "Project" button,
+// and Annotate's "Save to project" presses "Save project". The format and every check of a file are
+// packages/annotate/src/project.ts (built to project.js);
 // this module is the page glue. Loading never runs code: Python segmentation layers wait for the viewer's approval prompt
 // (shell.js asks, per load and per code), and the Python panel's code is only put in the panel when the person agrees.
 // Project files are never loaded from a URL. User guide: docs/user/PROJECT-FILE.md.
@@ -11,11 +13,20 @@ import { describeProject, PROJECT_LIMITS, PROJECT_SUFFIX, readProject, resolveVi
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const clip = (s, n = 1200) => (s.length > n ? s.slice(0, n) + '\n...' : s);
 
+/** The mode a loaded project opens in: the Python panel's (Workbench) when its code was placed there, else the mode it was
+ * saved in, except Explore (a loaded view is for working on: Annotate). Pending Python layers still switch to Workbench. */
+export function modeAfterLoad(savedUi, codePlaced) {
+  if (codePlaced) return 'workbench';
+  const app = savedUi && typeof savedUi.app === 'string' ? savedUi.app : '';
+  return ['annotate', 'compare', 'review', 'workbench'].includes(app) ? app : 'annotate';
+}
+
 /**
  * Wire the "Project file" controls. `restore({ ui, ng })` opens a saved view in a new Neuroglancer frame (shell.js); `hook()` is
- * that frame's window.__hwNg; `assets` the DANDI zarr rows (assets.json) the sources are described with.
+ * that frame's window.__hwNg; `assets` the DANDI zarr rows (assets.json) the sources are described with; `modes()` the modes UI
+ * (window.__modes: `setMode`), or null without it.
  */
-export function installProject({ $, hook, uiState, restore, banner, assets }) {
+export function installProject({ $, hook, uiState, restore, banner, assets, modes = () => null }) {
   const zarrIds = new Set(assets.map((a) => a.zarr));
   const site = () => new URL('.', location.href).href;
   // project: the label documents of the last project loaded ({ file, hook, doc, rev, active, docs: [{ name, text }] }); hook,
@@ -107,6 +118,10 @@ export function installProject({ $, hook, uiState, restore, banner, assets }) {
     const ask = `Load the project file ${file.name}?\n\n${describeProject(p).map((l) => '- ' + l).join('\n')}\n\n`
       + (hasView ? 'It replaces the current view and its traced labels.' : 'It has no view: its labels replace the traced labels of the current view.');
     if (!window.confirm(ask)) { say(`did not load ${file.name}`); return; }
+    // the modes UI: the mode the project was saved in, before its view comes (a new viewer gets that mode's layout: Annotate
+    // shows one plane, Explore and Workbench keep the file's); Workbench as well when the panel code is placed below
+    const m = modes(), show = (to) => { if (m && typeof m.setMode === 'function' && m.mode !== to) m.setMode(to); };
+    show(modeAfterLoad(p.manifest.view.ui, false));
     state.project = null;                                                          // the documents of an earlier project go with its view
     let h = hook(), notes = [];
     if (hasView) {
@@ -130,19 +145,26 @@ export function installProject({ $, hook, uiState, restore, banner, assets }) {
       if (rest.length) notes.push(`${rest.length} more label document(s) (${rest.join(', ')}) are not shown (this page shows one); saving keeps them`);
     }
     const ed = p.manifest.editor_code, code = ed ? p.code.get(ed.entry) : null;
+    let placed = false;
     if (code && window.confirm(`The project has code for the Python panel (${code.length} characters). Put it in the panel?\n\nIt is not run: read it there and run it yourself only if you trust it.\n\n${clip(code)}`)) {
-      $('pycode').value = code; $('pypanel').open = true; $('pyout').textContent = 'Code from the project file. It has not been run.'; notes.push('Python panel code placed in the panel, not run');
+      $('pycode').value = code; $('pypanel').open = true; $('pyout').textContent = 'Code from the project file. It has not been run.'; notes.push('Python panel code placed in the panel (Workbench), not run');
+      placed = true;
     }
+    show(modeAfterLoad(p.manifest.view.ui, placed));
     say(`loaded ${file.name}${notes.length ? ': ' + notes.join('; ') : ''}`);
   }
 
   $('proj-save').onclick = guarded(save);
   $('proj-load').onchange = guarded(async () => { const f = $('proj-load').files[0]; $('proj-load').value = ''; if (f) await load(f); });
-  const aside = document.querySelector('aside'), hasFiles = (e) => [...((e.dataTransfer && e.dataTransfer.types) || [])].includes('Files');
-  aside.addEventListener('dragover', (e) => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; aside.classList.add('drop'); });
-  aside.addEventListener('dragleave', (e) => { if (!aside.contains(e.relatedTarget)) aside.classList.remove('drop'); });
-  aside.addEventListener('drop', (e) => {
-    if (!hasFiles(e)) return; e.preventDefault(); aside.classList.remove('drop');
+  // a file dropped anywhere on the page outside the viewer (the Neuroglancer frame is its own document) loads it; a drop on a
+  // file input (Load labels, a review queue) stays that input's
+  const hasFiles = (e) => [...((e.dataTransfer && e.dataTransfer.types) || [])].includes('Files');
+  const ours = (e) => hasFiles(e) && !(e.target && e.target.tagName === 'INPUT' && e.target.type === 'file');
+  const body = document.body;
+  document.addEventListener('dragover', (e) => { if (!ours(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; body.classList.add('proj-drop'); });
+  document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) body.classList.remove('proj-drop'); });
+  document.addEventListener('drop', (e) => {
+    body.classList.remove('proj-drop'); if (!ours(e)) return; e.preventDefault();
     const f = e.dataTransfer.files[0]; if (f) guarded(load)(f);
   });
   window.__project = { save: guarded(save), load: guarded(load), get busy() { return state.busy; }, get last() { return state.last; } };   // for tests

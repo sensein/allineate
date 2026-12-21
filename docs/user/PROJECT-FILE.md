@@ -1,44 +1,46 @@
 # Project files: save a session and open it again
 
 A project file is one download that holds a viewer session: the Neuroglancer view, the model runs behind its segmentation
-layers, the regions you traced (painted labels and outlines), the data sources, and who saved it when. Open it later, or
-send it to someone, and the session comes back: the view is restored, segmentations are recomputed from their parameters,
-and the traced labels are loaded voxel for voxel.
+layers, what you traced in Annotate (the painted labels, and every shape: lines, polygons and freehand regions, with their
+labels, colors and who drew them), the data sources, and who saved it when. Open it later, or send it to someone, and the
+session comes back: the view is restored, segmentations are recomputed from their parameters, the traced labels are loaded
+voxel for voxel and the shapes come back as they were drawn.
 
 The format is described in [docs/project/SCHEMA.md](../project/SCHEMA.md). This page covers using it.
 
 ## Save
 
-1. Open **Project file** in the sidebar.
+1. Click **Project** in the top bar. Its panel holds the save options, **Save project** and **Load project**. In
+   Annotate, **Save to project** (under the tools) saves with the options as they are set there.
 2. Choose what goes in:
    - **include the Python code of segmentation layers** (on by default). A layer you made with
      `ng.segmentation()` in the Python panel can only be recomputed from its code. Turn this off to share a file without
      code: those layers are left out, and the file lists their runs as "saved without code".
    - **include the code in the Python panel** (off by default). Stores what is in the editor. It is never run on load.
-   - **include names** (on by default). Stores the annotator name from **Trace regions** as the file's author and in the
-     label provenance. Turn it off and the file's author, the annotators, the version authors and the display names a
-     merge recorded are left out (`anonymous`). Free-text notes and version messages, the pseudonymous author ids of a
+   - **include names** (on by default). Stores the annotator name (Annotate, "Annotator") as the file's author, in the
+     label provenance and on each shape as the person who drew it. Turn it off and the file's author, the annotators,
+     who drew each shape, the version authors and the display names a merge recorded are left out (`anonymous`). Free-text notes and version messages, the pseudonymous author ids of a
      merged document and its signing keys stay as written; the save summary lists them under "kept as written". If the
      labels carry a version (`hwseg.labels.commit`), the file records a new version for the change, so the version
      history still checks out. The full list of fields is in [docs/project/SCHEMA.md](../project/SCHEMA.md), "Names".
-3. Click **Save project**. The browser downloads `allineate-project-<date>.allineate.zip`. The sidebar then lists what
-   the file contains: the view, the number of model runs, painted labels and outlines, Python code (layers, editor),
+3. Click **Save project**. The browser downloads `allineate-project-<date>.allineate.zip`. The panel then lists what
+   the file contains: the view, the number of model runs, painted labels and traced shapes, Python code (layers, editor),
    names, and each label document with what happened to it (as loaded, with your changes, left out).
 
 What is saved:
 
 | Part | How it is stored |
 | --- | --- |
-| View | The Neuroglancer state (position, zoom, layout, layers, shader settings, annotations) and the sidebar choices (stain, subject, sample, mode, model, depth, opacity). |
+| View | The Neuroglancer state (position, zoom, layout, layers, shader settings, annotations), the data and model choices (stain, subject, sample, mode, model, depth, opacity) and the mode the page showed (Explore, Annotate, Compare, Review or Workbench). |
 | Model runs | The parameters of each segmentation layer (model, pyramid level, field of view, exposure). Layers are recomputed from them on load, as with a shared link. |
 | Python layers | The code as its own file inside the zip, with its SHA-256. |
-| Traced labels and outlines | The label document that **Export labels (JSON)** writes ([docs/labels/SCHEMA.md](../labels/SCHEMA.md)), with its voxel chunks as separate zip entries. |
+| Traced labels and shapes | The label document that **Export** in Annotate writes ([docs/labels/SCHEMA.md](../labels/SCHEMA.md)), with its voxel chunks as separate zip entries. Each shape is an annotation on its plane: an open line as a polyline, a polygon or freehand region as a polygon, with its kind, fill, add or erase, label (class list, ontology term or free text), outline color, author and time. |
 | Sources | The DANDI 000108 zarr assets the view reads (subject, stain, sample, session). The image data itself is not copied. |
 | Who and when | The time of saving and the annotator name, as this page knows them. Nothing checks them: treat them as what the file claims. |
 
 ## Load
 
-Use **Load project** or drop the file anywhere on the sidebar. The page:
+Use **Load project** (top bar, **Project**) or drop the file anywhere on the page outside the viewer. The page:
 
 1. Checks the file before using anything in it: the schema, the version, sizes and entry counts, and that every label chunk
    and code file matches its SHA-256. A file that fails a check is refused with the reason, and nothing changes.
@@ -46,15 +48,18 @@ Use **Load project** or drop the file anywhere on the sidebar. The page:
    the current view.
 3. If the view uses sources this page does not know (anything other than DANDI 000108 zarrs and this site's own virtual
    volumes), lists them and asks. If you cancel, those layers are left out.
-4. Opens the view in a fresh Neuroglancer frame and loads the traced labels. Built-in model layers are recomputed when
-   Neuroglancer asks for them. "Re-run when the view settles" is always off after a load.
-5. **Python layers wait for your approval.** The code is shown in the Python panel and in a prompt. Until you approve,
+4. Shows the mode the file was saved in (Annotate if it was saved in Explore), opens the view in a fresh Neuroglancer frame
+   and loads the traced labels and shapes. Annotate shows one plane, so a view saved with several panels opens with one
+   there. Built-in model layers are recomputed when Neuroglancer asks for them. "Re-run when the view settles" is always
+   off after a load.
+5. **Python layers wait for your approval.** The page switches to Workbench, and the code is shown in the Python panel and
+   in a prompt. Until you approve,
    the layer's volume answers "waiting for approval" and nothing runs. Approval applies to this load and to this exact code:
    loading the file again asks again.
-6. If the file has code for the Python panel, it asks before putting it there. That code is never run on load. Read it
-   and run it yourself only if you trust it.
+6. If the file has code for the Python panel, it asks before putting it there (and then shows Workbench). That code is
+   never run on load. Read it and run it yourself only if you trust it.
 
-A label file (`.json` from **Export labels**) dropped on the sidebar is loaded like **Load labels**.
+A label file (`.json` from **Export**) dropped on the page is loaded like **Load labels**.
 
 Project files are only loaded when you choose or drop one. The page never opens a project file from a URL.
 
@@ -92,7 +97,7 @@ security-review branch):
 **Do not use project files from other people as gold-set labels yet.** Two checks are still missing, and both block that
 use until they land:
 
-- A label file dropped on the sidebar goes to the same loader as **Load labels**, which does not yet cap its size, chunk
+- A label file dropped on the page goes to the same loader as **Load labels**, which does not yet cap its size, chunk
   count and decompression (issue #77, pull request #89). A project file's own labels are capped.
 - The run parameters and the Neuroglancer state in a file are not validated yet: zarr ids are not checked against
   `assets.json`, and the state does not go through `sanitizeState()` (issue #69, pull request #88).
@@ -107,6 +112,12 @@ Also not done:
   `trace`, or the first, and keeps the others: **Save project** writes all of them under their own names, unchanged,
   with the shown one as it is now. If you cleared the shown labels, or opened another view after loading, the page asks
   before it leaves any of them out. `hwseg.project` reads all of them.
+- Shapes loaded from a file are shown, filled and listed in the regions list, but cannot be edited, recolored, relabeled
+  or deleted yet: the tracing module marks them "loaded from a file". Their voxels are part of the file's label blocks.
+  New shapes drawn after the load can be edited, and saving keeps both.
+- Hiding a shape in the regions list is a choice for this view only and is not saved. The Annotate settings in the file
+  (label set, class, add or erase, blind mode) are recorded with the view, but a load does not apply them yet.
+- Review decisions (Review mode) are not saved in project files yet. Export them as JSON or CSV.
 - Brush painting (issue #21) is not built yet. It will add edits to the same label document, so project files will carry
   painted labels without a format change.
 - Saving from the page writes what the page holds. Top-level keys that a newer minor version added are kept by

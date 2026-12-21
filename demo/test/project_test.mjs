@@ -1,12 +1,15 @@
-// The project file end to end (issue #22). Tab A changes the view, runs hierarchical regions (WebGPU) and a Python segmentation,
-// traces a region and erases part of it (synthetic drags), puts marked code in the Python panel and clicks "Save project".
+// The project file end to end (issue #22), in the modes UI (#176) where people annotate. Tab A opens in Annotate, changes the
+// view, runs hierarchical regions (WebGPU) and a Python segmentation, and draws with the tool rail, the class palette and Add /
+// Subtract: a freehand region, an erase inside it, a click-placed polygon with a free-text label and an open line recolored in
+// the regions list (vector shapes, #145-#149). It puts marked code in the Python panel and clicks Annotate's "Save to project".
 // The downloaded file is read in Node with the same reader (demo/project.js). A fresh browser profile (B) then loads it by
-// dropping it on the sidebar, and another (C) through the "Load project" button. Checks: the view (position, zoom, layout,
-// dimensions, layers and their run parameters) comes back; the traced labels and outlines are identical (counts, served
-// voxels, re-export); hierarchical regions are recomputed to the same labels; the Python layer is not run until approved (the
-// volume answers 403, no Python output; the panel code is placed, never run), and after approval regenerates the same
-// segmentation; a second save without code and names leaves them out. C loads the file rewritten with two label documents
-// (the traced one named "mine", and "second") and saves it again: both come back under their names, unchanged (#128).
+// dropping it on the page, and another (C) through "Load project" under the top bar's Project button. Checks: the view
+// (position, zoom, layout, dimensions, layers and their run parameters) comes back; the traced labels and shapes are identical
+// (counts, served voxels, every shape with its kind, plane, vertices, label, author and color, the regions list, re-export);
+// hierarchical regions are recomputed to the same labels; the Python layer is not run until approved (the volume answers 403,
+// no Python output; the panel code is placed in Workbench, never run), and after approval regenerates the same segmentation;
+// a second save without code and names leaves them out (also who drew each shape). C loads the file rewritten with two label
+// documents (the traced one named "mine", and "second") and saves it again: both come back under their names, unchanged (#128).
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT.
 import { chromium } from 'playwright';
 import http from 'http';
@@ -14,6 +17,7 @@ import fs from 'fs';
 import path from 'path';
 import { isDeepStrictEqual } from 'util';
 import { readProject, resolveView, writeProject } from '../project.js';
+import { VIEW } from './controls.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8471), T0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css',
@@ -38,11 +42,11 @@ const finish = async () => {
 
 /** a fresh profile; dialogs are answered by `answer(message) -> boolean` and logged */
 async function fresh(tag, answer = () => false) {
-  const ctx = await browser.newContext({ viewport: { width: 1500, height: 900 }, acceptDownloads: true }), page = await ctx.newPage();
+  const ctx = await browser.newContext({ viewport: VIEW, acceptDownloads: true }), page = await ctx.newPage();
   const t = { ctx, page, tag, errs: [], dialogs: [] };
   page.on('pageerror', (e) => t.errs.push(`pageerror: ${e.message.slice(0, 200)}`));
   page.on('dialog', async (d) => { const yes = !!answer(d.message()); t.dialogs.push({ msg: d.message(), yes }); await (yes ? d.accept() : d.dismiss()); });
-  await page.goto(`http://127.0.0.1:${PORT}/index.html`);
+  await page.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate`);   // the modes UI (#176): where people annotate
   return t;
 }
 /** the shell's Neuroglancer frame once its hook is ready (after a project load, the new frame) */
@@ -60,18 +64,20 @@ async function hookOf(t, timeoutMs = 180000) {
 const events = (f) => f.evaluate(() => window.__hwNg.events.map((e) => e.msg));
 const labeledIn = (msgs, re) => { for (const m of msgs) { const x = m.match(re); if (x) return +x[1]; } return null; };
 const decodeId = (id) => JSON.parse(Buffer.from(id, 'base64url').toString('utf8'));
+/** the run parameters' id of a virtual segmentation volume URL, with or without a page token (#73) */
+const SEG_URL = /\/virtual\/(?:[0-9a-f]{32}\/)?seg\/([A-Za-z0-9_-]+)/;
 /** segmentation layers of a view state with their decoded run parameters (trace layers excluded) */
 const runsOf = (j) => Object.fromEntries((j.layers || []).filter((l) => l.type === 'segmentation' && !/^trace: /.test(l.name)).map((l) => {
-  const u = String((l.source && l.source.url) || l.source), m = u.match(/\/virtual\/seg\/([A-Za-z0-9_-]+)/);
+  const u = String((l.source && l.source.url) || l.source), m = u.match(SEG_URL);
   return [l.name, m ? decodeId(m[1]) : u];
 }));
 /** the chunk at the center of the first segmentation layer of `kind`, fetched through the service worker as Neuroglancer does */
-const probeSeg = (f, kind) => f.evaluate(async (k) => {
+const probeSeg = (f, kind) => f.evaluate(async ([k, re]) => {
   const dec = (id) => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(id.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))));
   for (const l of window.__hwNg.viewState().layers || []) {
     if (l.type !== 'segmentation') continue;
-    const u = String(l.source.url || l.source).replace(/^precomputed:\/\//, ''); if (!u.includes('/virtual/seg/')) continue;
-    let P; try { P = dec(u.split('/virtual/seg/')[1].split('.')[0]); } catch { continue; }
+    const u = String(l.source.url || l.source).replace(/^precomputed:\/\//, ''), m = u.match(new RegExp(re)); if (!m) continue;
+    let P; try { P = dec(m[1]); } catch { continue; }
     if (P.kind !== k) continue;
     const ir = await fetch(u + '/info'); if (!ir.ok) return { layer: l.name, stage: 'info', status: ir.status, text: (await ir.text()).slice(0, 200) };
     const sc = (await ir.json()).scales[0];
@@ -84,7 +90,7 @@ const probeSeg = (f, kind) => f.evaluate(async (k) => {
     return { layer: l.name, status: r.status, voxels: b.length, labeled, ...(k !== 'py' ? { hist } : {}) };
   }
   return { error: `no ${k} segmentation layer` };
-}, kind);
+}, [kind, SEG_URL.source]);
 /** a box of the painted layer as Neuroglancer fetches it; box in label-level voxels z0,y0,x0,z1,y1,x1 */
 const fetchBox = (f, b, task = 'regions') => f.evaluate(async ([b, t]) => {
   const lay = (window.viewer.state.toJSON().layers || []).find((l) => l.name === 'trace: ' + t); if (!lay) return null;
@@ -95,6 +101,11 @@ const fetchBox = (f, b, task = 'regions') => f.evaluate(async ([b, t]) => {
   return cnt;
 }, [b, task]);
 const traceOf = (p) => p.evaluate(() => { const t = window.__shell.hook().trace; return { status: t.status, info: t.info(), counts: t.counts('regions'), bounds: t.bounds('regions') }; });
+/** the traced shapes, by id, as a file keeps them (the loaded flag and the grid level are this page's) */
+const shapesOf = (p) => p.evaluate(() => Object.fromEntries(window.__shell.hook().trace.shapes().map(({ loaded, level, task, ...s }) => [s.id, s])));   // eslint-disable-line no-unused-vars
+const modeOf = (p) => p.evaluate(() => window.__modes && window.__modes.mode);
+/** the top bar's Project button shows (or hides) the project file's controls */
+async function projectPanel(p, open) { if ((await p.getAttribute('#hw-project', 'aria-expanded')) !== String(open)) await p.click('#hw-project'); }
 const VIEW_KEYS = ['position', 'crossSectionScale', 'projectionScale', 'layout', 'dimensions', 'crossSectionOrientation', 'projectionOrientation'];
 const near = (a, b) => (typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(a)) : Array.isArray(a) && Array.isArray(b)
   ? a.length === b.length && a.every((x, i) => near(x, b[i])) : isDeepStrictEqual(a, b));
@@ -142,10 +153,11 @@ t0 = Date.now();
 const ran = await fA.evaluate((c) => window.__hwNg.runPython(c), CODE);
 const made = labeledIn(await events(fA), /^python: segmentation (\d+) labeled voxels/);
 check('A: the Python segmentation runs and adds its layer', ran.ok && made > 0, `${made} labeled voxels in ${secs(t0)}`);
-// trace: a square, then an erase inside it (synthetic drags on the x-y panel through the sidebar's controls)
-await A.page.evaluate(() => { document.getElementById('tracepanel').open = true; document.getElementById('projpanel').open = true; });
+// trace in Annotate as a person does: the tool rail, the class palette, Add / Subtract (synthetic drags and clicks on the x-y panel)
+check('A: the page opens in Annotate', (await modeOf(A.page)) === 'annotate', String(await modeOf(A.page)));
 await A.page.fill('#trace-annotator', 'e2e annotator'); await A.page.dispatchEvent('#trace-annotator', 'change');
-await A.page.check('#trace-on'); await A.page.selectOption('#trace-task', 'regions'); await A.page.selectOption('#trace-cls', '5'); await A.page.selectOption('#trace-mode', 'add');
+await A.page.selectOption('#trace-task', 'regions'); await A.page.click('#hw-palette .hw-cls[data-cls="5"]'); await A.page.click('#hw-add');
+await A.page.click('#hw-rail button[data-tool="freehand"]');
 await A.page.waitForFunction(() => window.__shell.hook().trace.options().on, null, { timeout: 5000 });
 const panel = await fA.evaluate(() => { const p = [...window.viewer.display.panels].find((q) => q.sliceView && q.element.getBoundingClientRect().width > 100), b = p.element.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; });
 const fb = await (await A.page.$('#ng')).boundingBox(), cx = fb.x + panel.x + panel.w * 0.4, cy = fb.y + panel.y + panel.h * 0.5;
@@ -153,24 +165,45 @@ const sq = (x, y, s) => [[x - s, y - s], [x + s, y - s], [x + s, y + s], [x - s,
 async function drag(pts) { await A.page.mouse.move(pts[0][0], pts[0][1]); await A.page.mouse.down(); for (const p of pts.slice(1)) await A.page.mouse.move(p[0], p[1], { steps: 6 }); await A.page.mouse.up(); }
 const edits = (n) => A.page.waitForFunction((k) => { const t = window.__shell.hook().trace; return t.info().edits >= k || /error|no voxel|outside|limit|too short/.test(t.status); }, n, { timeout: 120000 }).catch(() => null);
 await drag(sq(cx, cy, 60)); await edits(1);
-await A.page.selectOption('#trace-mode', 'subtract'); await A.page.waitForFunction(() => window.__shell.hook().trace.options().mode === 'subtract', null, { timeout: 5000 });
+await A.page.click('#hw-sub'); await A.page.waitForFunction(() => window.__shell.hook().trace.options().mode === 'subtract', null, { timeout: 5000 });
 await drag(sq(cx, cy, 20)); await edits(2);
-await A.page.uncheck('#trace-on');
+await A.page.click('#hw-add'); await A.page.waitForFunction(() => window.__shell.hook().trace.options().mode === 'add', null, { timeout: 5000 });
+// a click-placed polygon with a free-text label (ontology search off: no network), then an open line with the class label
+await A.page.selectOption('#trace-label-ont', ''); await A.page.fill('#trace-label-q', 'e2e free label'); await A.page.press('#trace-label-q', 'Enter');
+await A.page.click('#hw-rail button[data-tool="polygon"]');
+for (const [dx, dy] of [[100, -50], [160, -50], [160, 10]]) await A.page.mouse.click(cx + dx, cy + dy);
+await A.page.waitForFunction(() => window.__shell.hook().trace.info().placing === 3, null, { timeout: 5000 }).catch(() => null);
+await A.page.keyboard.press('Enter'); await edits(3);
+await A.page.click('#trace-label-reset'); await A.page.click('#hw-rail button[data-tool="line"]');
+await drag([[cx - 130, cy + 90], [cx - 70, cy + 115], [cx - 10, cy + 95], [cx + 40, cy + 120]]); await edits(4);
+await A.page.click('#hw-rail button[data-tool="pan"]');
+// the line's outline recolored in the regions list (Annotate's panel)
+const lineId = await A.page.evaluate(() => (window.__shell.hook().trace.shapes().find((x) => x.kind === 'line') || {}).id);
+await A.page.waitForSelector(`#regions-list li[data-id="${lineId}"] .region-color`, { timeout: 10000 }).catch(() => null);
+await A.page.$eval(`#regions-list li[data-id="${lineId}"] .region-color`, (el) => { el.value = '#ff8800'; el.dispatchEvent(new Event('change', { bubbles: true })); }).catch(() => null);
+await A.page.waitForFunction((id) => (window.__shell.hook().trace.shapes().find((x) => x.id === id) || {}).color === '#ff8800', lineId, { timeout: 10000 }).catch(() => null);
+const shapesA = await shapesOf(A.page), kindsA = Object.values(shapesA).map((x) => `${x.kind}:${x.mode}`).sort();
+check('A: four shapes drawn in Annotate (a freehand region, its erase, a polygon with a free-text label, a recolored line)',
+  JSON.stringify(kindsA) === JSON.stringify(['freehand:add', 'freehand:subtract', 'line:add', 'polygon:add'])
+  && Object.values(shapesA).some((x) => x.kind === 'polygon' && x.label.source === 'text' && x.label.text === 'e2e free label')
+  && shapesA[lineId] && shapesA[lineId].color === '#ff8800' && Object.values(shapesA).every((x) => x.author === 'e2e annotator'),
+  JSON.stringify(Object.values(shapesA).map((x) => [x.kind, x.mode, x.label && x.label.text, x.color, x.author])));
 const trA = await traceOf(A.page);
-check('A: a traced region with an erase inside it', trA.info.edits === 2 && trA.counts[5] > 0, `${trA.status} | ${JSON.stringify(trA.counts)}`);
+check('A: a traced region with an erase inside it, and the polygon filled', trA.info.edits === 4 && trA.counts[5] > 0, `${trA.status} | ${JSON.stringify(trA.counts)}`);
 const box = trA.bounds ? [trA.bounds[0], trA.bounds[1], trA.bounds[2], trA.bounds[3], trA.bounds[4], trA.bounds[5]] : null;
 const servedA = box && (await fetchBox(fA, box));
 const exportA = JSON.parse(await A.page.evaluate(() => window.__shell.hook().trace.exportJson()));
 const MARK = 'print("PROJECT-MARKER: this must not run on load")\n';
 await A.page.evaluate((m) => { document.getElementById('pycode').value = m; }, MARK);
-await A.page.check('#proj-editor');
+await projectPanel(A.page, true); await A.page.check('#proj-editor'); await A.page.click('#hw-projpop-close');
 const stateA = await fA.evaluate(() => window.__hwNg.viewState()), runsA = runsOf(stateA);
 const hregA = await probeSeg(fA, 'hregions'), pyA = await probeSeg(fA, 'py');
 check('A: the result layers serve labels', hregA.status === 200 && hregA.labeled > 0 && pyA.status === 200 && pyA.labeled > 0, `${JSON.stringify(hregA)} | ${JSON.stringify(pyA)}`);
-let [dl] = await Promise.all([A.page.waitForEvent('download', { timeout: 120000 }), A.page.click('#proj-save')]);
+let [dl] = await Promise.all([A.page.waitForEvent('download', { timeout: 120000 }), A.page.click('#hw-save-project')]);   // Annotate's button
 const FILE = path.join(OUT, 'project.allineate.zip'); await dl.saveAs(FILE);
 const saved = new Uint8Array(fs.readFileSync(FILE)), lastA = await A.page.evaluate(() => window.__project.last);
-check('A: "Save project" downloads one .allineate.zip and says what it contains', /\.allineate\.zip$/.test(dl.suggestedFilename()) && lastA && lastA.ok && /Python code/.test(lastA.msg),
+check('A: "Save to project" downloads one .allineate.zip and says what it contains', /\.allineate\.zip$/.test(dl.suggestedFilename()) && lastA && lastA.ok && /Python code/.test(lastA.msg)
+  && /4 traced shapes/.test(lastA.msg),
   `${dl.suggestedFilename()}, ${(saved.length / 1024).toFixed(0)} KB | ${lastA && lastA.msg}`);
 // the file, read in Node with the same reader
 let P = null; try { P = await readProject(saved); } catch (e) { check('the saved file reads back', false, e.message); }
@@ -185,21 +218,29 @@ if (P) {
   check('the file: the label document is the one the tracing module exports (dated when saved)', isDeepStrictEqual(undated(P.labels[0].doc), undated(exportA))
     && dF.length === dA.length && dF.every((d, i) => !Number.isNaN(Date.parse(d)) && Date.parse(d) >= Date.parse(dA[i])),
     `${Object.keys(P.labels[0].doc.label_sets)} | ${P.labels[0].doc.annotations.length} annotations | dates ${dA} -> ${dF}`);
+  const ann = P.labels[0].doc.annotations, byId = Object.fromEntries(ann.map((a) => [a.id, a]));
+  check('the file: every shape as an annotation on its plane, with kind, fill, label record, author, time and color (label schema 1.2)',
+    P.labels[0].doc.schema_version === '1.2.0' && ann.length === 4 && Object.keys(shapesA).every((id) => byId[id] && byId[id].geometry.plane && byId[id].properties.kind === shapesA[id].kind
+      && byId[id].author === 'e2e annotator' && byId[id].created && JSON.stringify(byId[id].label) === JSON.stringify(shapesA[id].label))
+    && byId[lineId] && byId[lineId].type === 'polyline' && byId[lineId].properties.color === '#ff8800',
+    JSON.stringify(ann.map((a) => [a.type, a.properties.kind, a.properties.mode, a.label && a.label.text, a.properties.color])));
 }
 // a second save without code and names
-await A.page.uncheck('#proj-code'); await A.page.uncheck('#proj-names'); await A.page.uncheck('#proj-editor');
+await projectPanel(A.page, true); await A.page.uncheck('#proj-code'); await A.page.uncheck('#proj-names'); await A.page.uncheck('#proj-editor');
 [dl] = await Promise.all([A.page.waitForEvent('download', { timeout: 120000 }), A.page.click('#proj-save')]);
 const FILE2 = path.join(OUT, 'project-nocode.allineate.zip'); await dl.saveAs(FILE2);
 try {
   const Q = await readProject(new Uint8Array(fs.readFileSync(FILE2))), m = Q.manifest, text = Q.labels[0] ? Q.labels[0].text : '';
-  check('without code and names: no code entries, the Python layer left out, created_by null, annotator anonymous',
+  const authors = [...new Set((Q.labels[0] ? Q.labels[0].doc.annotations : []).map((a) => a.author))];
+  check('without code and names: no code entries, the Python layer left out, created_by null, annotator and shape authors anonymous',
     Q.code.size === 0 && !m.editor_code && m.model_runs.some((r) => r.code_stripped && r.layer === null) && !(m.view.neuroglancer.layers || []).some((l) => /project probe/.test(l.name))
-    && m.created_by === null && !text.includes('e2e annotator'), `code ${Q.code.size}, runs ${JSON.stringify(m.model_runs.map((r) => [r.layer, r.code_stripped || false]))}`);
+    && m.created_by === null && !text.includes('e2e annotator') && JSON.stringify(authors) === '["anonymous"]' && Q.labels[0].doc.annotations.length === 4,
+    `code ${Q.code.size}, runs ${JSON.stringify(m.model_runs.map((r) => [r.layer, r.code_stripped || false]))}, shape authors ${JSON.stringify(authors)}`);
 } catch (e) { check('the file without code reads back', false, e.message); }
 await A.page.screenshot({ path: `${OUT}/project_A.png` });
 await A.ctx.close();
 
-// ---------------------------------------------------------------- B: a fresh profile, the file dropped on the sidebar
+// ---------------------------------------------------------------- B: a fresh profile, the file dropped on the page
 const answerB = (msg) => /^Load the project file/.test(msg) || /code for the Python panel/.test(msg);   // Python layers: dismissed, approved later
 const B = await fresh('B', answerB);
 let fB0;
@@ -208,8 +249,8 @@ t0 = Date.now();
 const dt = await B.page.evaluateHandle(([b64, name]) => {
   const d = new DataTransfer(); d.items.add(new File([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], name, { type: 'application/zip' })); return d;
 }, [Buffer.from(saved).toString('base64'), 'project.allineate.zip']);
-await B.page.dispatchEvent('aside', 'dragover', { dataTransfer: dt });
-await B.page.dispatchEvent('aside', 'drop', { dataTransfer: dt });
+await B.page.dispatchEvent('#hw-top', 'dragover', { dataTransfer: dt });   // anywhere on the page outside the viewer
+await B.page.dispatchEvent('#hw-top', 'drop', { dataTransfer: dt });
 await B.page.waitForFunction(() => window.__project.last && !window.__project.busy, null, { timeout: 400000 }).catch(() => null);
 const lastB = await B.page.evaluate(() => window.__project.last);
 check('B: the dropped file loads', !!lastB && lastB.ok && /^loaded/.test(lastB.msg), `${lastB && lastB.msg} (${secs(t0)})`);
@@ -224,10 +265,13 @@ const trB = await traceOf(B.page), servedB = box && (await fetchBox(fB, box));
 check('B: the traced labels come back (voxel counts, served voxels)', isDeepStrictEqual(trB.counts, trA.counts) && isDeepStrictEqual(servedB, servedA) && trB.info.loaded,
   `A ${JSON.stringify(trA.counts)} served ${JSON.stringify(servedA)} | B ${JSON.stringify(trB.counts)} served ${JSON.stringify(servedB)}`);
 const outlines = (f) => f.evaluate(() => { const l = (window.viewer.state.toJSON().layers || []).find((q) => q.name === 'trace outlines'); return l ? l.annotations.filter((a) => a.type === 'polyline').length : 0; });
-const nOut = await outlines(fB);
+const nOut = await outlines(fB), shapesB = await shapesOf(B.page);
+const shapeDiff = Object.keys({ ...shapesA, ...shapesB }).filter((id) => !isDeepStrictEqual(shapesA[id], shapesB[id]));
+check('B: every shape comes back: kind, plane, vertices, fill, add / erase, label record, author, time, outline color', Object.keys(shapesB).length === 4 && !shapeDiff.length,
+  shapeDiff.map((id) => `${id}: A ${JSON.stringify(shapesA[id])} B ${JSON.stringify(shapesB[id])}`).join(' | ').slice(0, 900));
 const exportB = JSON.parse(await B.page.evaluate(() => window.__shell.hook().trace.exportJson()));
 const docF = P ? P.labels[0].doc : exportA;                                    // the label document in the file (its dates included)
-check('B: the outlines are drawn and a re-export gives the label document of the file', nOut === exportA.annotations.filter((a) => a.type === 'polygon').length && isDeepStrictEqual(content(exportB), content(docF)),
+check('B: the outlines are drawn and a re-export gives the label document of the file', nOut === exportA.annotations.length && nOut === 4 && isDeepStrictEqual(content(exportB), content(docF)),
   `${nOut} outlines; differing keys: ${Object.keys(content(docF)).filter((k) => !isDeepStrictEqual(docF[k], exportB[k])).join(', ') || 'none'}`);
 t0 = Date.now();
 let pending = [];
@@ -237,8 +281,15 @@ const askedB = B.dialogs.filter((d) => /contains Python code/.test(d.msg));
 check('B: the Python layer waits for approval (asked, volume answers 403, nothing ran)', pending.length === 1 && askedB.length === 1 && !askedB[0].yes && before.status === 403
   && !msgsB.some((m) => /^python: segmentation/.test(m)) && !/PROJECT-MARKER/.test(pyOutB),
   `pending ${JSON.stringify(pending.map((p) => p.name))}, asked ${askedB.length}, probe ${JSON.stringify(before)}`);
-const pycodeB = await B.page.evaluate(() => document.getElementById('pycode').value);
-check('B: the Python panel code is offered and placed, not run', pycodeB === MARK && B.dialogs.some((d) => /code for the Python panel/.test(d.msg)) && !/PROJECT-MARKER/.test(pyOutB));
+const pycodeB = await B.page.evaluate(() => document.getElementById('pycode').value), modeB = await modeOf(B.page);
+check('B: the Python panel code is offered and placed (shown in Workbench), not run', pycodeB === MARK && modeB === 'workbench' && await B.page.isVisible('#pycode')
+  && B.dialogs.some((d) => /code for the Python panel/.test(d.msg)) && !/PROJECT-MARKER/.test(pyOutB), `mode ${modeB}`);
+// the shapes in Annotate's regions list, marked as loaded from a file
+await B.page.click('#hw-modeswitch button[data-mode="annotate"]');
+await B.page.waitForFunction(() => document.querySelectorAll('#regions-list li').length === 4, null, { timeout: 10000 }).catch(() => null);
+const rowsB = await B.page.$$eval('#regions-list li', (ls) => ls.map((l) => l.querySelector('.region-go').textContent));
+check('B: the regions list shows the four shapes from the file, with their labels', rowsB.length === 4 && rowsB.every((r) => /from a file/.test(r)) && rowsB.some((r) => /e2e free label/.test(r)),
+  JSON.stringify(rowsB));
 t0 = Date.now();
 const hregB = await probeSegPatient(fB, 'hregions');
 check('B: hierarchical regions are recomputed to the same labels', hregB.status === 200 && isDeepStrictEqual(hregB.hist, hregA.hist), `A ${JSON.stringify(hregA.hist)} | B ${JSON.stringify(hregB.hist)} (${secs(t0)}${hregB.retries ? `, asked ${hregB.retries + 1} times` : ''})`);
@@ -268,13 +319,14 @@ if (P) {
 const C = await fresh('C', answerB);
 try {
   await hookOf(C); t0 = Date.now();
-  await C.page.evaluate(() => { document.getElementById('projpanel').open = true; });
+  await projectPanel(C.page, true);
   await C.page.setInputFiles('#proj-load', FILE3);
   await C.page.waitForFunction(() => window.__project.last && !window.__project.busy, null, { timeout: 400000 }).catch(() => null);
   const lastC = await C.page.evaluate(() => window.__project.last), fC = await hookOf(C), trC = await traceOf(C.page);
   check('C: "Load project" loads the same view and labels', !!lastC && lastC.ok && isDeepStrictEqual(namesOf(await fC.evaluate(() => window.__hwNg.viewState())), namesOf(stateA)) && isDeepStrictEqual(trC.counts, trA.counts),
     `${lastC && lastC.msg} (${secs(t0)})`);
   if (two) {
+    await projectPanel(C.page, true);
     const [dl3] = await Promise.all([C.page.waitForEvent('download', { timeout: 120000 }), C.page.click('#proj-save')]);
     const R = await readProject(new Uint8Array(fs.readFileSync(await dl3.path()))), got = Object.fromEntries(R.labels.map((l) => [l.name, l.text]));
     const lastC2 = await C.page.evaluate(() => window.__project.last);
