@@ -43,7 +43,8 @@ BLOB_SIGMA_UM = 8.0
 DENSITY_UM = 150.0
 VARIANCE_UM = 100.0
 TENSOR_UM = 150.0
-DEFAULT_STACK = ("intensity_s150", "variance", "coherence", "density")
+DEFAULT_STACK = ("intensity_s150",)                  # #188 review: intensity only won the phantoms
+FEATURE_STACK = ("intensity_s150", "variance", "coherence", "density")
 
 
 def _sig2(um, sp, min_vox=0.0):

@@ -151,10 +151,19 @@ def bank_views(manifest, bank, out, assets_path, views=VIEWS, seams=True):
                  normalize={k: run["norm"]["record"][k] for k in ("steps", "bias", "edge", "tissue_fraction")},
                  features=run["feature_record"], evolve={k: run["result"]["record"].get(k) for k in
                                                          ("band_um", "naming", "white_matter", "wm_cv", "tissue_cv")})
+        # the feature-stack variant (the default before the #188 review), reported next to the default
+        from . import features as FE
+        run_fs = PL.run_view(v, sp, r["stain"], seam_rows=rows, stack_names=FE.FEATURE_STACK)
+        x["feature_stack"] = dict(
+            stack=run_fs["stack_names"], naming=run_fs["result"]["record"].get("naming"),
+            white_matter=run_fs["result"]["record"].get("white_matter"),
+            shares=PL.contour_shares(run_fs["result"]["phi_in"], run_fs["result"]["phi_pial"], rows, sp))
         ab = YO_AB.get(vid)
         if ab:
             chk = PL.ab_check(run, ab, PLANE)
             x["ab"] = dict(points=chk, verdict=PL.ab_verdict(chk, sp))
+            fchk = PL.ab_check(run_fs, ab, PLANE)
+            x["feature_stack"]["ab"] = dict(points=fchk, verdict=PL.ab_verdict(fchk, sp))
             # the old pipeline at the same points, with the same test (its white-matter level set is always named)
             oldrun = dict(result=dict(phi_pial=old["phi_pial"], phi_in=old["phi_wm"], phi_wm=old["phi_wm"],
                                       band=np.zeros(v.shape, bool), record=dict(white_matter="white_matter")))
@@ -182,36 +191,43 @@ def _json(o):
 
 
 def phantom_figure(out, seed=1):
-    """One artifact phantom (all artifacts), plane 8: log counts, truth, old labels, new labels, with the strip
-    seams."""
+    """Three artifact phantoms (all artifacts), plane 8: the fixed geometry, a held-out geometry and a shallow-WM
+    geometry (``pipeline.phantom_sets``), each as log counts, normalized z, truth, old labels and the new labels
+    (default intensity only, and the feature stack), with the strip seams."""
+    from . import features as FE
     from . import phantom as PH
     plt = _plt()
-    ph = PH.artifact_phantom(seed=seed)
-    sp = np.asarray(ph["spacing"])
-    old = PL.old_view(ph["l"], sp)
-    run = PL.run_view(ph["l"], sp, "YO", seam_rows=ph["seam_rows"])
-    new = PL._labels_new(run)
-    asp = float(sp[1] / sp[2])
     from matplotlib.colors import ListedColormap
     cm = ListedColormap(["#222222", "#d9a441", "#4a7fd6"])
-    panels = [("log counts (all artifacts)", ph["l"][PLANE], "gray", None),
-              ("normalized z", np.clip((np.nan_to_num(run["norm"]["z"][PLANE]) + 3) / 6, 0, 1), "gray", None),
-              ("truth", ph["labels"][PLANE], cm, (0, 2)), ("old (#172/#187)", old["labels"][PLANE], cm, (0, 2)),
-              ("new (Chan-Vese)", new[PLANE], cm, (0, 2))]
-    fig, axs = plt.subplots(1, len(panels), figsize=(2.0 * len(panels), 2.0 * asp + 0.5), dpi=72)
-    for ax, (t, im, cmap, lim) in zip(axs, panels):
-        im = np.asarray(im, np.float64)
-        if lim:
-            im = np.where(ph["labels"][PLANE] < 0, np.nan, im)
-        ax.imshow(im, cmap=cmap, vmin=lim[0] if lim else None, vmax=lim[1] if lim else None, aspect=asp,
-                  interpolation="nearest")
-        for r in ph["seam_rows"]:
-            ax.axhline(r - 0.5, color="#ff8c00", lw=0.6, ls="--")
-        ax.set_title(t, fontsize=7)
-        ax.set_xticks([])
-        ax.set_yticks([])
-    fig.suptitle("artifact phantom, seed 1: dark background, orange gray matter, blue white matter, white = no data;"
-                 " orange dashes = strip seams", fontsize=6)
+    specs = [("fixed", dict(geometry="fixed")), ("held-out", dict(geometry="random")),
+             ("shallow WM", dict(geometry="shallow"))]
+    fig, axs = plt.subplots(len(specs), 6, figsize=(12.0, 2.3 * len(specs)), dpi=72)
+    for row, (name, sp_) in zip(axs, specs):
+        ph, _ = PL._make_phantom(dict(sp_, artifacts=PH.ARTIFACTS), seed)
+        sp = np.asarray(ph["spacing"])
+        old = PL.old_view(ph["l"], sp)
+        run = PL.run_view(ph["l"], sp, "YO", seam_rows=ph["seam_rows"])
+        run_fs = PL.run_view(ph["l"], sp, "YO", seam_rows=ph["seam_rows"], stack_names=FE.FEATURE_STACK)
+        asp = float(sp[1] / sp[2])
+        panels = [(f"{name}: WM {ph['thickness_um']:.0f} um deep, falloff {ph['edge_um']:.0f} um",
+                   ph["l"][PLANE], "gray", None),
+                  ("normalized z", np.clip((np.nan_to_num(run["norm"]["z"][PLANE]) + 3) / 6, 0, 1), "gray", None),
+                  ("truth", ph["labels"][PLANE], cm, (0, 2)), ("old (#172/#187)", old["labels"][PLANE], cm, (0, 2)),
+                  ("new, intensity only (default)", PL._labels_new(run)[PLANE], cm, (0, 2)),
+                  ("new, feature stack", PL._labels_new(run_fs)[PLANE], cm, (0, 2))]
+        for ax, (t, im, cmap, lim) in zip(row, panels):
+            im = np.asarray(im, np.float64)
+            if lim:
+                im = np.where(ph["labels"][PLANE] < 0, np.nan, im)
+            ax.imshow(im, cmap=cmap, vmin=lim[0] if lim else None, vmax=lim[1] if lim else None, aspect=asp,
+                      interpolation="nearest")
+            for r in ph["seam_rows"]:
+                ax.axhline(r - 0.5, color="#ff8c00", lw=0.6, ls="--")
+            ax.set_title(t, fontsize=6)
+            ax.set_xticks([])
+            ax.set_yticks([])
+    fig.suptitle(f"artifact phantoms, seed {seed}: dark background, orange gray matter, blue white matter, white = no "
+                 "data; orange dashes = strip seams", fontsize=7)
     fig.tight_layout()
     path = os.path.join(out, "pipeline-phantom.png")
     _save(fig, path)
@@ -270,9 +286,12 @@ def mbp_crosscheck(assets_path, out, level=5, planes=16, spec=CROSSCHECK):
     res = run["result"]
     tis = (res["phi_pial"] < 0) & run["norm"]["valid"]
     keep = tis & ~res["band"]
+    run_fs = PL.run_view(v, sp, spec["nuclear"], stack_names=FE.FEATURE_STACK)
     calls = {"new": (np.isfinite(res["phi_wm"]) & (res["phi_wm"] < 0)) & keep,
              "new inner phase (named or not)": (res["phi_in"] < 0) & keep,
+             "new inner phase, feature stack": (run_fs["result"]["phi_in"] < 0) & keep,
              "old": (old["labels"] == 2) & keep}
+    rec["naming_feature_stack"] = run_fs["result"]["record"].get("naming")
     rec["white_matter_named"] = res["record"].get("white_matter")
     rec["naming"] = res["record"].get("naming")
     from ..evaluate import protocol as P
@@ -280,18 +299,31 @@ def mbp_crosscheck(assets_path, out, level=5, planes=16, spec=CROSSCHECK):
     for rname in spec["references"]:
         if rname not in vols:
             continue
-        nr = N.normalize(vols[rname], sp)
+        # the reference is normalized with the YO valid and tissue masks, so both stains are judged on the same
+        # voxels and the reference's own tissue rule does not enter
+        vr = run["norm"]["valid"] & N.valid_mask(vols[rname])
+        nr = N.normalize(vols[rname], sp, valid=vr, tissue=run["norm"]["tissue"])
         fr, _ = FE.features(nr["z"], tis, sp)
         zr = fr.get("intensity_s150", fr["intensity"])
-        ok = keep & np.isfinite(zr)
+        ok = keep & np.isfinite(zr) & vr
         thr = S.otsu(zr[ok]) if ok.sum() > 16 else np.nan
         wm_ref = ok & (zr > thr)
         r = dict(otsu=float(thr), reference_wm_fraction=float(wm_ref[ok].mean()) if ok.any() else None, calls={})
+        # cluster-bootstrap intervals: whole planes (16 clusters) and in-plane blocks of about 1 mm (plane x
+        # 1 mm x 1 mm), never single voxels, which are spatially correlated
+        zi, yi, xi = np.nonzero(ok)
+        by = max(1, int(round(1000.0 / sp[1])))
+        bx = max(1, int(round(1000.0 / sp[2])))
+        groups = {"plane": zi, "block_1mm": zi * 1_000_000 + (yi // by) * 1000 + (xi // bx)}
         for cname, cm in calls.items():
             rep = P.classification(wm_ref[ok].astype(int), cm[ok].astype(int), names=["cortex", "white_matter"],
-                                   source="program")
+                                   source="program", groups=groups["plane"], unit="plane", n_boot=1000)
+            rb = P.classification(wm_ref[ok].astype(int), cm[ok].astype(int), names=["cortex", "white_matter"],
+                                  source="program", groups=groups["block_1mm"], unit="block_1mm", n_boot=1000)
             rr = rep["report"]
-            r["calls"][cname] = dict(kind=rep["kind"], balanced_accuracy=rr.get("balanced_accuracy"),
+            r["calls"][cname] = dict(kind=rep["kind"], ci95_plane=rep["ci95"], ci95_block=rb["ci95"],
+                                     n_planes=int(np.unique(zi).size), n_blocks=int(np.unique(groups["block_1mm"]).size),
+                                     balanced_accuracy=rr.get("balanced_accuracy"),
                                      mcc=rr.get("mcc"), per_class={k: {m: rr["per_class"][k].get(m) for m in
                                                                        ("precision", "recall", "f1", "support")}
                                                                    for k in ("cortex", "white_matter")})

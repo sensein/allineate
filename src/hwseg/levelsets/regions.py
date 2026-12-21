@@ -61,7 +61,7 @@ def chan_vese(F, phis, spacing, weight=None, domain=None, mu=0.2, lam=None, iter
 
     ``F``: (C, z, y, x) features; ``phis``: list of n initial level sets (um, negative inside); ``weight``: data
     weight per voxel in [0, 1] (default 1 in ``domain``); ``domain``: voxels that take part in the phase means
-    (default all); ``mu``: curvature weight (feature units^2 times voxels); ``lam``: per-channel weights (default
+    (default all); ``mu``: curvature weight in feature units^2 times voxels: the curvature is computed on ``phi`` in units of the smallest voxel spacing, so the same ``mu`` is a stronger smoothing in micrometers at a coarser level (a deliberate choice: the regularization acts on the grid the data are sampled on); ``lam``: per-channel weights (default
     1 / C each); ``floors``: optional list (one per level set, or None) of fields the level set may not go below
     (``phi >= floor``, applied after every step). ``model``: "means" (the original Chan-Vese term, squared distance to
     the phase mean: it assumes equal spread in every phase and pulls a boundary into the phase with the broader
@@ -262,7 +262,10 @@ def pial_wm(z, valid, tissue, F, spacing, stain="YO", coherence=None, naming_int
     (phi_p,), rec["tissue_cv"] = chan_vese(zt, [phi0], sp, weight=v.astype(float), domain=v, mu=p["mu_tissue"],
                                            iters=p["iters_tissue"])
     tis = (phi_p < 0) & v
-    # the edge band: tissue within band_um of the tissue boundary (a real edge, not a box face)
+    # the edge band: tissue within band_um of the tissue boundary (a real edge, not a box face). This band is
+    # measured from the evolved tissue level set; ``pipeline.run_view`` excludes a band of the same width measured
+    # from the normalization's tissue mask when it computes features (the features must exist before this
+    # evolution). The two differ where the tissue level set moved the boundary; the record keeps this one.
     band_um = max(float(p["band_um"]), float(p["band_min_vox"]) * vox)
     from .normalize import edge_distance
     dist = edge_distance(tis, v, sp)
@@ -295,7 +298,8 @@ def pial_wm(z, valid, tissue, F, spacing, stain="YO", coherence=None, naming_int
         phi_in = L.nest(phi_nest, phi_in, band_um)
     inner = (phi_in < 0) & tis
     outer = tis & ~inner
-    zn = zz if naming_intensity is None else np.where(v, np.nan_to_num(naming_intensity), 0.0)
+    # naming medians only over voxels with data and finite values (no zeros filled in outside the tissue)
+    zn = np.where(v, np.asarray(z if naming_intensity is None else naming_intensity, np.float64), np.nan)
     call, rec["naming"] = name_classes(zn, inner & deep, outer & deep, coherence, stain, p["min_effect"])
     rec["white_matter"] = call
     lab = np.zeros(z.shape, np.int8)

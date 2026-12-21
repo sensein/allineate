@@ -335,12 +335,12 @@ def cmd_pipeline_phantom(a):
     from . import pipeline as PL
     from . import pipeline_figs as PF
     os.makedirs(a.out, exist_ok=True)
-    rec = PL.phantom_eval(seeds=tuple(a.seeds))
+    rec = PL.phantom_eval(seeds=tuple(a.seeds) if a.seeds else None)
     rec["summary"] = PL.summarize_phantom(rec)
     with open(os.path.join(a.out, "pipeline_phantom.json"), "w") as f:
         json.dump(rec, f, indent=1, default=PF._json)
     if not a.no_figure:
-        print(PF.phantom_figure(a.out, seed=a.seeds[0]))
+        print(PF.phantom_figure(a.out, seed=(a.seeds or [1])[0]))
     print(_phantom_table(rec["summary"]))
 
 
@@ -355,20 +355,34 @@ def cmd_pipeline_crosscheck(a):
     print(json.dumps({k: rec.get(k) for k in ("white_matter_named", "MBP", "SMI312")}, indent=1, default=PF._json))
 
 
+def _ms(d, nd=2, pct=False, unit=""):
+    """mean +- SD (n if some phantoms had no value) of a ``summarize_phantom`` entry."""
+    if not d or d.get("mean") is None:
+        return "-"
+    if pct:
+        t = f"{d['mean']:.0%} +- {d['sd']:.0%}"
+    else:
+        t = f"{d['mean']:.{nd}f} +- {d['sd']:.{nd}f}"
+    return t + unit
+
+
 def _phantom_table(summary, sets=None):
     rows = [r for r in summary if sets is None or r["artifacts"] in sets]
-    lines = [("| artifacts | variant | balanced accuracy | MCC | recall bg / GM / WM | F1 bg / GM / WM | GM rim called WM "
-              "| WM boundary (um) | WM found (seeds) | in-tissue contour edge-parallel |"),
-             "|---|---|---|---|---|---|---|---|---|---|"]
+    lines = [("| phantoms | variant | n | balanced accuracy | MCC | GM/WM balanced accuracy | GM/WM macro-F1 | "
+              "recall bg / GM / WM | GM rim called WM | WM boundary (um) | WM found |"),
+             "|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in rows:
-        rc = " / ".join(_f(r["recall"][k]) for k in ("background", "gray_matter", "white_matter"))
-        f1 = " / ".join(_f(r["f1"][k]) for k in ("background", "gray_matter", "white_matter"))
-        rim = "-" if r["rim_called_wm"] is None else f"{r['rim_called_wm']:.0%}"
-        ep = "-" if r["edge_parallel"] is None else f"{r['edge_parallel']:.0%}"
-        wb = "-" if r["wm_boundary_um"] is None else f"{r['wm_boundary_um']:.0f}"
-        lines.append(f"| {r['artifacts']} | {r['variant']} | {_f(r['balanced_accuracy'])} | {_f(r['mcc'])} | {rc} | "
-                     f"{f1} | {rim} | {wb} | {r['wm_found']} of {r['seeds']} | {ep} |")
+        rc = " / ".join(_f((r["recall"][k] or {}).get("mean")) for k in ("background", "gray_matter", "white_matter"))
+        n = f"{r['seeds']}" + (f" ({r['withheld']} withheld)" if r.get("withheld") else "")
+        lines.append(f"| {r['artifacts']} | {r['variant']} | {n} | {_ms(r['balanced_accuracy'])} | {_ms(r['mcc'])} | "
+                     f"{_ms(r['gm_wm_balanced_accuracy'])} | {_ms(r['gm_wm_macro_f1'])} | {rc} | "
+                     f"{_ms(r['rim_called_wm'], pct=True)} | {_ms(r['wm_boundary_um'], 0)} | "
+                     f"{r['wm_found']} of {r['seeds']} |")
     return "\n".join(lines)
+
+
+def _pf(ab):
+    return "-" if not ab else ("pass" if ab["verdict"]["passed"] else "fail")
 
 
 def cmd_pipeline_report(a):
@@ -387,8 +401,17 @@ def cmd_pipeline_report(a):
                 pc = lambda v: "-" if v is None else f"{v:.0%}"
                 lines.append(f"| {vid} | {st} | {pc(s.get('edge_parallel'))} | {pc(s.get('seam_parallel'))} "
                              f"({pc(s.get('seam_chance'))}) | {pc(s.get('block_parallel'))} |")
+        lines += ["", "| view | feature-stack variant: evolved edge-parallel | white matter named | naming effect |",
+                  "|---|---|---|---|"]
+        for vid, x in r["views"].items():
+            fs = x.get("feature_stack") or {}
+            e = (fs.get("shares") or {}).get("edge_parallel")
+            nm = (fs.get("naming") or {}).get("effect")
+            lines.append(f"| {vid} | {'-' if e is None else f'{e:.0%}'} | {fs.get('white_matter') or 'no'} | "
+                         f"{'-' if nm is None else f'{nm:.2f}'} |")
         lines += ["", ("| view | white matter named | naming effect (inner - outer, robust SD) | A: new / old | "
-                       "B: new / old | B in band | A/B check: new / old |"), "|---|---|---|---|---|---|---|"]
+                       "B: new / old | B in band | A/B check: new / feature stack / old |"),
+                  "|---|---|---|---|---|---|---|"]
         for vid, x in r["views"].items():
             nm = (x["evolve"].get("naming") or {})
             ab = x.get("ab")
@@ -400,18 +423,28 @@ def cmd_pipeline_report(a):
                              f"{p['A']['call']} / {x['ab_old']['points']['A']['call']} | {p['B']['call']} / "
                              f"{x['ab_old']['points']['B']['call']} | {p['B']['in_band']} | "
                              f"{'pass' if ab['verdict']['passed'] else 'fail'} / "
+                             f"{_pf((x.get('feature_stack') or {}).get('ab'))} / "
                              f"{'pass' if x['ab_old']['verdict']['passed'] else 'fail'} |")
             else:
                 lines.append(f"| {vid} | {x['evolve'].get('white_matter') or 'no'} | {effs} | - | - | - | - |")
     if a.crosscheck:
         with open(a.crosscheck) as f:
             r = json.load(f)
-        lines += ["", ("| reference | call | balanced accuracy | MCC | cortex recall / precision | "
-                       "white matter recall / precision |"), "|---|---|---|---|---|---|"]
+        lines += ["", ("| reference | call | balanced accuracy [95% CI planes; 1 mm blocks] | MCC [95% CI planes; "
+                       "1 mm blocks] | cortex recall / precision | white matter recall / precision |"),
+                  "|---|---|---|---|---|---|"]
+
+        def ci(x, k):
+            out = []
+            for key in ("ci95_plane", "ci95_block"):
+                m = ((x.get(key) or {}).get("metrics") or {}).get(k) or {}
+                out.append("-" if m.get("lo") is None else f"{m['lo']:.2f}-{m['hi']:.2f}")
+            return f"[{out[0]}; {out[1]}]"
         for ref in ("MBP", "SMI312"):
             for c, x in ((r.get(ref) or {}).get("calls") or {}).items():
                 pc, pw = x["per_class"]["cortex"], x["per_class"]["white_matter"]
-                lines.append(f"| {ref} | {c} | {_f(x['balanced_accuracy'])} | {_f(x['mcc'])} | {_f(pc['recall'])} / "
+                lines.append(f"| {ref} | {c} | {_f(x['balanced_accuracy'])} {ci(x, 'balanced_accuracy')} | "
+                             f"{_f(x['mcc'])} {ci(x, 'mcc')} | {_f(pc['recall'])} / "
                              f"{_f(pc['precision'])} | {_f(pw['recall'])} / {_f(pw['precision'])} |")
     out = "\n".join(lines)
     print(out)
@@ -478,7 +511,7 @@ def main(argv=None):
     p.set_defaults(fn=cmd_contrast_seams)
     p = sub.add_parser("pipeline-phantom", help="issue #188: old vs new on the artifact phantoms")
     p.add_argument("--out", required=True)
-    p.add_argument("--seeds", type=int, nargs="*", default=[1, 2, 3])
+    p.add_argument("--seeds", type=int, nargs="*", help="override every phantom set's seeds (default: pipeline.phantom_sets)")
     p.add_argument("--no-figure", action="store_true")
     p.set_defaults(fn=cmd_pipeline_phantom)
     p = sub.add_parser("pipeline-views", help="issue #188: stages, contour shares, A/B check, figures")

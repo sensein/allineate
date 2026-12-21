@@ -199,17 +199,24 @@ def _labels_new(run):
 
 def score_labels(truth, pred, sd_pial, sd_wm, phi_wm, spacing, rim_um=500.0):
     """Per-class report against phantom truth (``evaluate.protocol.classification``, source synthetic) over voxels
-    with data, plus: the white-matter boundary's symmetric distance to the true one (um), and the share of the true
-    gray-matter rim (within ``rim_um`` of the pial surface) called white matter (the edge artifact)."""
+    with data, plus: gray/white-only balanced accuracy and macro-F1 (mean of the gray- and white-matter recalls and
+    F1s, so the easy background class does not inflate the score), the white-matter boundary's symmetric distance to
+    the true one (um), and the share of the true gray-matter rim (within ``rim_um`` of the pial surface) called
+    white matter (the edge artifact). ``summary_withheld`` is set when the protocol withheld summary scores (a class
+    with too few positives); the summary then reports how many phantoms were withheld instead of dropping them."""
     from ..evaluate import protocol as P
     from .contrast import boundary_distance_stats
     ok = truth >= 0
     rep = P.classification(truth[ok], pred[ok], names=CLASS_NAMES, source="synthetic")
     r = rep["report"]
+    pc = {k: {m: r["per_class"][k].get(m) for m in ("precision", "recall", "f1", "support")} for k in CLASS_NAMES}
+
+    def _m(a, b):
+        return None if a is None or b is None or not (np.isfinite(a) and np.isfinite(b)) else float(0.5 * (a + b))
     out = dict(kind=rep["kind"], balanced_accuracy=r.get("balanced_accuracy"), mcc=r.get("mcc"),
-               macro_f1=r.get("macro_f1"), per_class={k: {m: r["per_class"][k].get(m) for m in
-                                                          ("precision", "recall", "f1", "support")}
-                                                      for k in CLASS_NAMES},
+               macro_f1=r.get("macro_f1"), per_class=pc,
+               gm_wm_balanced_accuracy=_m(pc["gray_matter"]["recall"], pc["white_matter"]["recall"]),
+               gm_wm_macro_f1=_m(pc["gray_matter"]["f1"], pc["white_matter"]["f1"]),
                confusion=r.get("confusion"), summary_withheld=rep["summary_withheld"])
     rim = ok & (sd_pial < 0) & (sd_pial > -rim_um) & (truth == 1)
     out["rim_called_wm"] = float((pred[rim] == 2).mean()) if rim.any() else None
@@ -221,81 +228,125 @@ def score_labels(truth, pred, sd_pial, sd_wm, phi_wm, spacing, rim_um=500.0):
     return out
 
 
+FEATURE_STACK = FE.FEATURE_STACK
+
 VARIANTS = {
     "old (#172/#187)": None,
     "new, no normalization": dict(skip_normalize=True),
     "new, intensity only": dict(stack_names=("intensity_s150",)),
-    "new (Chan-Vese)": dict(),
-    "new (Chan-Vese + GAC)": dict(evolve=dict(method="gac")),
+    "new, feature stack": dict(stack_names=FEATURE_STACK),
+    "new, feature stack + GAC": dict(stack_names=FEATURE_STACK, evolve=dict(method="gac")),
 }
 
 
-def phantom_eval(seeds=(1, 2, 3), artifact_sets=None, variants=None):
-    """Old against new on the artifact phantoms (known truth). ``artifact_sets``: {name: artifacts} (default: none,
-    each artifact alone, all). Each phantom is scored per variant (``VARIANTS``) with ``score_labels``; the record
-    keeps every seed's numbers. Parameters were set on seed 0; the default reports seeds 1-3."""
+def phantom_sets():
+    """The phantom design of the #188 evaluation. Each entry: artifacts, geometry and seeds.
+
+    * ``fixed: <artifacts>`` -- the geometry the parameters were set on (seed 0), new noise and texture only
+      (seeds 1-3): "same phantom, new noise", not held out;
+    * ``held-out geometry: clean / all`` -- ``phantom.draw_geometry`` per seed (thickness 0.8-3.5 mm, falloff
+      100-1000 um, seams, block, bias and curvature drawn), seeds 1-10;
+    * ``shallow WM: all`` -- as above with white matter 150-450 um below the pial surface, at or inside the 300 um
+      edge band, where the band must cost accuracy, seeds 1-6;
+    * ``falloff <um>: edge`` -- the fixed geometry with only the edge-falloff length changed (100, 500, 1000 um)."""
     from . import phantom as PH
-    sets = artifact_sets or {"clean": (), **{a: (a,) for a in PH.ARTIFACTS}, "all": PH.ARTIFACTS}
+    sets = {f"fixed: {n}": dict(artifacts=a, geometry="fixed", seeds=(1, 2, 3))
+            for n, a in [("clean", ()), *[(x, (x,)) for x in PH.ARTIFACTS], ("all", PH.ARTIFACTS)]}
+    sets["held-out geometry: clean"] = dict(artifacts=(), geometry="random", seeds=tuple(range(1, 11)))
+    sets["held-out geometry: all"] = dict(artifacts=PH.ARTIFACTS, geometry="random", seeds=tuple(range(1, 11)))
+    sets["shallow WM: all"] = dict(artifacts=PH.ARTIFACTS, geometry="shallow", seeds=tuple(range(1, 7)))
+    for e in (100.0, 500.0, 1000.0):
+        sets[f"falloff {e:.0f} um: edge"] = dict(artifacts=("edge",), geometry="fixed", seeds=(1, 2, 3),
+                                                 kw=dict(edge_um=e))
+    return sets
+
+
+def _make_phantom(spec, seed):
+    from . import phantom as PH
+    kw = dict(spec.get("kw") or {})
+    if spec["geometry"] == "random":
+        kw = dict(PH.draw_geometry(seed), **kw)
+    elif spec["geometry"] == "shallow":
+        kw = dict(PH.draw_geometry(seed, thickness_um=(150.0, 450.0)), **kw)
+    return PH.artifact_phantom(seed=seed, artifacts=spec["artifacts"], **kw), kw
+
+
+def phantom_eval(sets=None, variants=None, seeds=None):
+    """Old against new on the artifact phantoms (known truth). ``sets``: {name: spec} (default ``phantom_sets()``);
+    ``seeds`` overrides every set's seeds. Each phantom is scored per variant (``VARIANTS``) with
+    ``score_labels``; the record keeps every phantom's numbers and its drawn geometry."""
+    sets = sets or phantom_sets()
     variants = variants or VARIANTS
     rows = []
-    for name, arts in sets.items():
-        for seed in seeds:
-            ph = PH.artifact_phantom(seed=seed, artifacts=arts)
+    for name, spec in sets.items():
+        for seed in (seeds or spec["seeds"]):
+            ph, _ = _make_phantom(spec, seed)
             sp = np.asarray(ph["spacing"])
-            for vname, kw in variants.items():
+            geom = {k: ph[k] for k in ("thickness_um", "edge_um", "edge_drop", "seam_rows", "tile_box", "r_pial_frac")}
+            for vname, vkw in variants.items():
                 t0 = time.time()
-                if kw is None:
+                if vkw is None:
                     o = old_view(ph["l"], sp)
                     pred, phi_wm = o["labels"], o["phi_wm"]
                     phi_t, phi_c = o["phi_pial"], o["phi_wm"]
                     extra = {}
                 else:
-                    run = run_view(ph["l"], sp, "YO", seam_rows=ph["seam_rows"] or None, **kw)
+                    run = run_view(ph["l"], sp, "YO", seam_rows=ph["seam_rows"] or None, **vkw)
                     pred, phi_wm = _labels_new(run), run["result"]["phi_wm"]
                     phi_t, phi_c = run["result"]["phi_pial"], run["result"]["phi_in"]
                     extra = dict(white_matter_named=run["result"]["record"].get("white_matter"),
                                  stack=run["stack_names"])
                 sc = score_labels(ph["labels"], pred, ph["sd_pial"], ph["sd_wm"], phi_wm, sp)
                 sc["contour"] = contour_shares(phi_c, phi_t, ph["seam_rows"], sp)
-                rows.append(dict(artifacts=name, seed=seed, variant=vname, seconds=round(time.time() - t0, 1),
-                                 **extra, **sc))
-    return dict(issue=188, kind="accuracy", truth="synthetic (phantom.artifact_phantom)", seeds=list(seeds),
+                rows.append(dict(artifacts=name, geometry=spec["geometry"], seed=seed, variant=vname,
+                                 phantom=geom, seconds=round(time.time() - t0, 1), **extra, **sc))
+            print(name, seed, flush=True)
+    return dict(issue=188, kind="accuracy", truth="synthetic (phantom.artifact_phantom)",
+                sets={k: dict(v, seeds=list(seeds or v["seeds"])) for k, v in sets.items()},
                 variants=list(variants), rows=rows)
 
 
 def summarize_phantom(rec):
-    """Mean over seeds per (artifact set, variant) of balanced accuracy, MCC, per-class recall and F1, rim called
-    white matter, white-matter boundary distance, and edge-parallel share of the in-tissue contour."""
+    """Mean and SD over the phantoms (seeds) of each (set, variant): balanced accuracy, MCC, gray/white-only
+    balanced accuracy and macro-F1, per-class recall and F1, rim called white matter, white-matter boundary distance,
+    edge-parallel share. Missing values (None, NaN) are left out of the mean and counted: ``n`` per metric, and
+    ``withheld`` = phantoms whose summary scores the protocol withheld."""
     from collections import defaultdict
     g = defaultdict(list)
     for r in rec["rows"]:
         g[(r["artifacts"], r["variant"])].append(r)
     out = []
 
-    def mean(xs):
-        xs = [x for x in xs if x is not None]
-        return float(np.mean(xs)) if xs else None
+    def ms(xs):
+        xs = [float(x) for x in xs if x is not None and np.isfinite(x)]
+        if not xs:
+            return dict(mean=None, sd=None, n=0)
+        return dict(mean=float(np.mean(xs)), sd=float(np.std(xs, ddof=1)) if len(xs) > 1 else 0.0, n=len(xs))
     for (a, v), rs in g.items():
         out.append(dict(
-            artifacts=a, variant=v, seeds=len(rs),
-            balanced_accuracy=mean([r["balanced_accuracy"] for r in rs]), mcc=mean([r["mcc"] for r in rs]),
-            recall={k: mean([r["per_class"][k]["recall"] for r in rs]) for k in CLASS_NAMES},
-            f1={k: mean([r["per_class"][k]["f1"] for r in rs]) for k in CLASS_NAMES},
-            rim_called_wm=mean([r["rim_called_wm"] for r in rs]),
-            wm_boundary_um=mean([(r["wm_boundary_um"] or {}).get("mean") for r in rs]),
+            artifacts=a, variant=v, seeds=len(rs), withheld=sum(bool(r.get("summary_withheld")) for r in rs),
+            balanced_accuracy=ms([r["balanced_accuracy"] for r in rs]), mcc=ms([r["mcc"] for r in rs]),
+            gm_wm_balanced_accuracy=ms([r.get("gm_wm_balanced_accuracy") for r in rs]),
+            gm_wm_macro_f1=ms([r.get("gm_wm_macro_f1") for r in rs]),
+            recall={k: ms([r["per_class"][k]["recall"] for r in rs]) for k in CLASS_NAMES},
+            f1={k: ms([r["per_class"][k]["f1"] for r in rs]) for k in CLASS_NAMES},
+            rim_called_wm=ms([r["rim_called_wm"] for r in rs]),
+            wm_boundary_um=ms([(r["wm_boundary_um"] or {}).get("mean") for r in rs]),
             wm_found=sum(r["wm_boundary_um"] is not None for r in rs),
-            edge_parallel=mean([r["contour"]["edge_parallel"] for r in rs]),
-            seam_parallel=mean([r["contour"]["seam_parallel"] for r in rs])))
+            edge_parallel=ms([r["contour"]["edge_parallel"] for r in rs]),
+            seam_parallel=ms([r["contour"]["seam_parallel"] for r in rs])))
     return out
 
 
 # ------------------------------------------------------------------------------------------------ YO A/B check
 
-def ab_check(run, ab, plane=8, near_vox=2.0):
+def ab_check(run, ab, plane=8):
     """The annotator's call on a YO view: A (deep) and B (at the tissue boundary) are both cortex. Per point: the
     label (background, tissue, inner phase, white matter), whether it is in the edge band, its distance to the
-    tissue boundary and to the in-tissue boundary (um, plane ``plane``); pass when neither point is white matter and
-    no in-tissue class boundary lies within ``near_vox`` voxels of B (the tissue edge is the only boundary there)."""
+    tissue boundary and to the in-tissue boundary (um, plane ``plane``). ``ab_verdict`` turns it into pass / fail.
+    For the new pipeline, the in-tissue boundary cannot enter the edge band (floor and nesting), so "no class
+    boundary at B" holds by construction whenever B is inside the band; and "A is not white matter" holds for any
+    pipeline that names no white matter. A pass is evidence against the old rule, not evidence for the new one."""
     res = run["result"]
     out = {}
     wm_named = res["record"].get("white_matter") == "white_matter"

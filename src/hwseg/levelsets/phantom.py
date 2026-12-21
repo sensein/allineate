@@ -123,7 +123,8 @@ ARTIFACTS = ("seams", "bias", "edge", "tiles", "nodata")
 
 def artifact_phantom(seed=0, shape=(16, 128, 128), spacing=(82.0, 116.0, 82.0), artifacts=ARTIFACTS, gm=6.1, wm=5.65,
                      bg=2.8, noise=0.12, edge_drop=0.8, edge_um=250.0, seam_rows=(40, 80, 112),
-                     seam_steps=(0.25, -0.2, 0.15), bias=(0.5, 0.3), tile_step=0.4, thickness_um=2800.0):
+                     seam_steps=(0.25, -0.2, 0.15), bias=(0.5, 0.3), tile_step=0.4, thickness_um=2800.0,
+                     tile_box=(0.55, 0.9, 0.05, 0.3), r_pial_frac=0.75):
     """A gyral crown in log counts with known gray matter, white matter and background, at bank level 5 voxel sizes
     (default 82 x 116 x 82 um, 16 planes; the view spans 10.5 x 15 mm), and the light-sheet artifacts of issue #188.
 
@@ -144,13 +145,15 @@ def artifact_phantom(seed=0, shape=(16, 128, 128), spacing=(82.0, 116.0, 82.0), 
 
     Returns a dict: ``l`` (log counts, 0 = no data), ``labels`` (0 background, 1 gray matter, 2 white matter,
     -1 no data), ``valid``, ``sd_pial`` / ``sd_wm`` (true signed distances, um, negative inside), ``spacing``,
-    ``seam_rows`` and the parameters. Deterministic for a seed."""
+    ``seam_rows`` and the parameters. Deterministic for a seed. ``tile_box``: (y0, y1, x0, x1) of the tile block as
+    fractions of the view; ``r_pial_frac``: pial radius as a fraction of the smaller in-plane extent (curvature).
+    ``draw_geometry`` draws all of these per seed for held-out phantoms."""
     sp = np.asarray(spacing, np.float64)
     shape = tuple(int(s) for s in shape)
     rng = np.random.default_rng(seed)
     ext = np.asarray(shape) * sp
     span = float(min(ext[1], ext[2]))
-    r_pial = 0.75 * span
+    r_pial = float(r_pial_frac) * span
     base = make_shell("cylinder", "crown", shape, sp, r_pial=r_pial, r_wm=r_pial - thickness_um)
     sd_p, sd_w = base["sd_pial"], base["sd_wm"]
     lab = np.where(sd_p >= 0, 0, np.where(sd_w < 0, 2, 1)).astype(np.int8)
@@ -182,7 +185,8 @@ def artifact_phantom(seed=0, shape=(16, 128, 128), spacing=(82.0, 116.0, 82.0), 
             off[r:] += s
         img = img + off[None, :, None]
     if "tiles" in artifacts:
-        y0, y1, x0, x1 = int(0.55 * shape[1]), int(0.9 * shape[1]), int(0.05 * shape[2]), int(0.3 * shape[2])
+        fy0, fy1, fx0, fx1 = tile_box
+        y0, y1, x0, x1 = int(fy0 * shape[1]), int(fy1 * shape[1]), int(fx0 * shape[2]), int(fx1 * shape[2])
         img[:, y0:y1, x0:x1] += tile_step
     img = img + noise * rng.standard_normal(shape)
     valid = np.ones(shape, bool)
@@ -193,4 +197,25 @@ def artifact_phantom(seed=0, shape=(16, 128, 128), spacing=(82.0, 116.0, 82.0), 
     labels = np.where(valid, lab, -1).astype(np.int8)
     return dict(l=l.astype(np.float32), labels=labels, valid=valid, sd_pial=sd_p, sd_wm=sd_w, spacing=tuple(sp),
                 seam_rows=rows, artifacts=tuple(artifacts), seed=seed, gm=gm, wm=wm, bg=bg, edge_drop=edge_drop,
-                edge_um=edge_um, thickness_um=thickness_um)
+                edge_um=edge_um, thickness_um=thickness_um, tile_box=tuple(tile_box), r_pial_frac=r_pial_frac,
+                seam_steps=tuple(seam_steps)[:len(rows)], bias=tuple(bias))
+
+
+def draw_geometry(seed, shape=(16, 128, 128), thickness_um=(800.0, 3500.0)):
+    """Held-out phantom parameters for ``artifact_phantom``, drawn per seed from a generator separate from the
+    noise: cortical thickness (= white-matter depth below the pial surface) uniform in ``thickness_um``, edge
+    falloff length log-uniform in 100-1000 um and drop 0.5-1.0 log, three seam rows anywhere in the view with steps
+    of 0.1-0.3 log and random sign, a tile block of 15-35% of each in-plane extent at a random position with a step
+    of +-0.2-0.5 log, a bias plane of up to 0.6 log per axis, and a pial radius of 0.6-0.9 of the smaller extent.
+    Pass ``thickness_um=(150, 450)`` for white matter shallower than (or near) the 300 um edge band. Returns kwargs."""
+    g = np.random.default_rng([int(seed), 188])
+    ny = int(shape[1])
+    rows = np.sort(g.choice(np.arange(8, ny - 8), 3, replace=False))
+    steps = g.uniform(0.1, 0.3, 3) * g.choice([-1.0, 1.0], 3)
+    hy, hx = g.uniform(0.15, 0.35, 2)
+    y0, x0 = g.uniform(0.02, 0.98 - hy), g.uniform(0.02, 0.98 - hx)
+    return dict(thickness_um=float(g.uniform(*thickness_um)), edge_um=float(np.exp(g.uniform(np.log(100), np.log(1000)))),
+                edge_drop=float(g.uniform(0.5, 1.0)), seam_rows=tuple(int(r) for r in rows),
+                seam_steps=tuple(float(s) for s in steps), tile_box=(float(y0), float(y0 + hy), float(x0), float(x0 + hx)),
+                tile_step=float(g.uniform(0.2, 0.5) * g.choice([-1.0, 1.0])), bias=tuple(float(b) for b in g.uniform(-0.6, 0.6, 2)),
+                r_pial_frac=float(g.uniform(0.6, 0.9)))

@@ -288,3 +288,29 @@ def test_ab_check_fails_a_boundary_at_b():
     bad = PL.ab_check(dict(result=dict(res, phi_in=near)), ab)
     assert PL.ab_verdict(good, sp)["no_class_boundary_at_b"]
     assert not PL.ab_verdict(bad, sp)["passed"]
+
+
+def test_draw_geometry_varies_per_seed_and_is_reproducible():
+    a, b = PH.draw_geometry(1), PH.draw_geometry(2)
+    assert a == PH.draw_geometry(1) and a != b
+    sh = PH.draw_geometry(3, thickness_um=(150.0, 450.0))
+    assert 150.0 <= sh["thickness_um"] <= 450.0 and 100.0 <= a["edge_um"] <= 1000.0
+    ph = PH.artifact_phantom(seed=3, **sh)
+    assert (ph["labels"] == 2).any() and ph["seam_rows"] == sh["seam_rows"]
+
+
+def test_summarize_phantom_drops_nan_and_counts_withheld():
+    pc = {k: dict(recall=0.9, f1=0.9) for k in PL.CLASS_NAMES}
+    base = dict(artifacts="x", variant="v", per_class=pc, rim_called_wm=0.0, wm_boundary_um=dict(mean=100.0),
+                contour=dict(edge_parallel=0.1, seam_parallel=0.0), gm_wm_balanced_accuracy=0.9, gm_wm_macro_f1=0.9)
+    rows = [dict(base, balanced_accuracy=0.9, mcc=0.8, summary_withheld=None),
+            dict(base, balanced_accuracy=float("nan"), mcc=None, summary_withheld="thin class")]
+    (s,) = PL.summarize_phantom(dict(rows=rows))
+    assert s["balanced_accuracy"]["mean"] == pytest.approx(0.9) and s["balanced_accuracy"]["n"] == 1
+    assert s["withheld"] == 1 and s["seeds"] == 2
+
+
+def test_normalize_uses_a_given_tissue_mask(ph):
+    t = ph["labels"] > 0
+    nz = N.normalize(ph["l"], ph["spacing"], tissue=t)
+    assert np.array_equal(nz["tissue"], t & nz["valid"]) and nz["record"]["tissue_given"]

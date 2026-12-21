@@ -525,18 +525,21 @@ DEFAULTS = dict(local_um=1500.0, bias_order=1, bias_sigma_um=None, bias_classes=
                 seam_z=4.0, detect_tiles=True, correct_bias=True, correct_edge=True)
 
 
-def normalize(l, spacing, seam_rows=None, valid=None, **kw):
+def normalize(l, spacing, seam_rows=None, valid=None, tissue=None, **kw):
     """Run steps 1-5 on log counts ``l`` (z, y, x) with voxel sizes ``spacing`` (um). ``seam_rows``: strip-edge rows
     (y indices in the box) from the stitch geometry, if known. Returns a dict with every stage: ``valid``,
     ``tissue``, ``after_steps``, ``bias``, ``after_bias``, ``edge_dist``, ``edge_corr``, ``after_edge`` (log units,
-    NaN without data), ``z`` (robust z-score in the tissue), and ``record`` (what each step estimated)."""
+    NaN without data), ``z`` (robust z-score in the tissue), and ``record`` (what each step estimated). ``tissue``:
+    a given tissue mask (e.g. another stain's, for a cross-check at the same voxels) used instead of
+    ``tissue_mask`` for every step."""
     p = dict(DEFAULTS, **kw)
     sp = _sp(spacing)
     x = np.asarray(l, np.float64)
     v = valid_mask(x) if valid is None else (np.asarray(valid, bool) & np.isfinite(x))
-    rec = dict(params={k: p[k] for k in DEFAULTS}, valid_fraction=float(v.mean()))
+    rec = dict(params={k: p[k] for k in DEFAULTS}, valid_fraction=float(v.mean()), tissue_given=tissue is not None)
     xv = np.where(v, x, np.nan)
-    t0 = tissue_mask(xv, sp, v, p["local_um"])
+    given = None if tissue is None else (np.asarray(tissue, bool) & v)
+    t0 = tissue_mask(xv, sp, v, p["local_um"]) if given is None else given
     # seams: given rows (the bank's equalization already removed the smooth overlap difference), then data-found
     # full-width steps along y and x (tile edges)
     steps = []
@@ -556,7 +559,7 @@ def normalize(l, spacing, seam_rows=None, valid=None, **kw):
             rec["tile_field_range"] = float(np.ptp(F))
         steps += [dict({k: val for k, val in s.items() if k != "profile"}, source="data") for s in found]
     rec["steps"] = steps
-    t = tissue_mask(xs, sp, v, p["local_um"])
+    t = tissue_mask(xs, sp, v, p["local_um"]) if given is None else given
     rec["tissue_fraction"] = float(t.sum() / max(v.sum(), 1))
     if p["correct_bias"]:
         b, rec["bias"] = bias_field(xs, t, sp, p["bias_order"], p["bias_sigma_um"], classes=p["bias_classes"])
