@@ -93,6 +93,10 @@ export interface ShellLike extends ExploreShell {
   /** the page's question before unsaved work goes (demo/shell.js): true when the person goes on without it */
   askReview?(decisions: number): Promise<boolean | null>;
   askShape?(): Promise<boolean | null>;
+  /** switch even illumination on or off (#273) */
+  toggleEven?(): void;
+  /** what the image on screen shows: even, stored, seams or mixed; null while it is not known */
+  readonly imageShown?: string | null;
   readonly current: { ids: string[]; sp: number[]; off: number[]; shape: number[]; channels?: Channel[]; at?: SlabName } | null;
 }
 export interface ModesApi {
@@ -233,6 +237,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     else if (projPop.contains(document.activeElement)) project.focus();
   }
   const top = h('header', { id: 'hw-top' }, h('span', { className: 'hw-brand' }, 'allineate'), switcher, dataLine, status);
+  const even = byId('evenctl'); // the one switch for even illumination (#273), the same in every mode
+  if (even) top.append(even);
   if (copy) {
     copy.textContent = 'Copy link';
     top.append(copy);
@@ -269,7 +275,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   const dataSec = section('Data', true);
   adopt(dataSec, ['stain', 'sub', 'sample', 'session', 'mode', 'strip', 'nglink']);
   const modelSec = section('Model', true);
-  adopt(modelSec, ['model', 'showexp', 'expwarn', 'modelnote', 'diam', 'depth', 'runrow', 'auto']);
+  adopt(modelSec, ['model', 'showexp', 'expwarn', 'modelnote', 'diam', 'depth', 'runrow', 'modelreads', 'auto']);
   const displaySec = section('Display', true);
   adopt(displaySec, ['segalpha', 'fit', 'regen']);
   const chanSec = chanSlot('workbench');
@@ -608,6 +614,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   adopt(wbRun, ['pyrun', 'pyselftest']);
   const tabs = h('div', { className: 'hw-tabs', role: 'tablist' });
   const tabBody = h('div', { className: 'hw-tabbody' });
+  adopt(wbCode, ['pyreads']);
   const consoleTab = h('div', { dataset: { tab: 'console' } });
   adopt(consoleTab, ['pyout', 'pynote']);
   const figTab = h(
@@ -1302,6 +1309,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const view = {
       position: [...(s.position ?? [])],
       ...(s.crossSectionScale !== undefined ? { crossSectionScale: s.crossSectionScale } : {}),
+      ...(shell.imageShown ? { image: shell.imageShown } : {}),
     };
     review = decide(review, {
       decision: d,
@@ -1393,10 +1401,14 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
 
   // ------------------------------------------------------------ keys (also inside the Neuroglancer frame, before its own bindings)
   function onKey(e: KeyboardEvent) {
-    if (e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target) || document.querySelector('dialog[open]')) return;
+    const typing = isTyping(e.target) && (e.target as HTMLElement).id !== 'even'; // the switch keeps the focus after a click
+    if (e.ctrlKey || e.metaKey || e.altKey || typing || document.querySelector('dialog[open]')) return;
     const k = e.key.toLowerCase();
     let used = false;
-    if (session.mode === 'annotate') {
+    if (k === 'i' && shell.toggleEven) {
+      used = true;
+      if (!e.repeat) shell.toggleEven();
+    } else if (session.mode === 'annotate') {
       const cls = classForKey(e.key, classes());
       used = true;
       if (cls !== null) setClass(cls);

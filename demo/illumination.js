@@ -24,10 +24,13 @@ function expDepth(depth) {
 }
 var EvenField = class {
   where = /* @__PURE__ */ new Map();
+  /** strips without image data at any level: they need no correction and have none */
+  empty;
   /** warnings of the estimate, for the page */
   warnings = [];
   constructor(doc) {
     if (doc.version !== 1) throw new Error(`illumination field: unknown version ${doc.version}`);
+    this.empty = new Set((doc.empty ?? []).map((s) => s.zarr));
     for (const d of doc.layers) {
       const org = [0, 1, 2].map((a) => Math.min(...d.strips.map((s) => at(s.origin_um, a))));
       const empty = new Float64Array(0);
@@ -47,8 +50,9 @@ var EvenField = class {
   mismatch(strips) {
     let ref = null;
     for (const s of strips) {
+      if (this.empty.has(s.id)) continue;
       const w = this.where.get(s.id);
-      if (!w) return "the app shows a strip that the correction leaves out (imaged twice, or without data)";
+      if (!w) return "the app shows a strip that the correction leaves out (imaged twice, or not complete in the archive)";
       if (w.layer.d.error) return w.layer.d.error;
       const p = w.layer.d.strips[w.i];
       for (const [l, L] of s.levels.entries())
@@ -131,6 +135,7 @@ var EvenField = class {
    * voxel stays at 1 count or more (Python's `correct` keeps 0.5, which rounds to 1), so that it never reads as no data.
    */
   corrected(id, sp, box, raw) {
+    if (this.empty.has(id)) return Float32Array.from(raw);
     const w = this.where.get(id);
     if (!w || w.layer.d.error) throw new Error(`no illumination field for strip ${id}`);
     const { layer, i } = w;
@@ -215,32 +220,60 @@ var EvenFields = class _EvenFields {
     }
     return null;
   }
+  /** The field of the acquisition a strip belongs to, or why it has none. Throws when a file cannot be read. */
+  async read(id) {
+    const row = (await this.assets()).find((a) => a.zarr === id);
+    if (!row) return "this slab is not in the list of the app";
+    const key = [row.sub, row.session, row.sample, row.stain];
+    this.index ??= this.json("index.json").then((j) => j.acquisitions);
+    this.index.catch(() => this.index = null);
+    const known = (await this.index)[key.join("/")];
+    if (known !== 1) return known ?? "no correction was computed for it";
+    const name = key.join("_") + ".json";
+    let f = this.files.get(name);
+    if (!f) {
+      f = this.json(name).then((j) => new EvenField(j));
+      this.files.set(name, f);
+      f.catch(() => this.files.delete(name));
+    }
+    return f;
+  }
   async of(strips) {
     const no = (reason) => ({ field: null, reason });
     try {
-      const row = (await this.assets()).find((a) => a.zarr === strips[0]?.id);
-      if (!row) return no("this slab is not in the list of the app");
-      const key = [row.sub, row.session, row.sample, row.stain];
-      this.index ??= this.json("index.json").then((j) => j.acquisitions);
-      this.index.catch(() => this.index = null);
-      const known = (await this.index)[key.join("/")];
-      if (known !== 1) return no(known ?? "no correction was computed for it");
-      const name = key.join("_") + ".json";
-      let f = this.files.get(name);
-      if (!f) {
-        f = this.json(name).then((j) => new EvenField(j));
-        this.files.set(name, f);
-        f.catch(() => this.files.delete(name));
-      }
-      const field = await f;
+      const field = await this.read(strips[0]?.id);
+      if (typeof field === "string") return no(field);
       const bad = field.mismatch(strips);
       return bad ? no(bad) : { field, reason: null };
     } catch (e) {
       return { ...no(`the correction could not be read (${e.message})`), retry: true };
     }
   }
+  /** Fetch the files of the slab with this strip into the browser's cache, before its viewer asks for them. */
+  prefetch(id) {
+    this.read(id).catch(() => {
+    });
+  }
 };
+var shownValues = (s) => s.seams ? "seams" : !s.even ? "stored" : s.ok ? "even" : s.retry ? null : "stored";
+function imageRecord(shown) {
+  const all = new Set(shown.map(shownValues));
+  return all.size === 0 || all.has(null) ? null : all.size > 1 ? "mixed" : [...all][0];
+}
+function evenState(slabs) {
+  if (!slabs.length) return { state: "none", text: "whole slabs only" };
+  const v = slabs.map(shownValues);
+  const even = slabs.filter((_, i) => v[i] === "even").map((s) => s.stain);
+  if (v.includes(null)) return { state: "wait", text: "not read yet" };
+  if (v.includes("seams")) return { state: "stored", text: "seams only" };
+  if (even.length === slabs.length) return { state: "even", text: "even" };
+  if (even.length) return { state: "some", text: `even: ${even.join(", ")}` };
+  return slabs.some((s) => s.ok || s.retry) ? { state: "stored", text: "stored" } : { state: "none", text: "no correction" };
+}
 export {
   EvenField,
-  EvenFields
+  EvenFields,
+  evenState,
+  imageRecord,
+  shownValues
 };

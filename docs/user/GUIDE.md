@@ -78,9 +78,11 @@ presets **Gray**, **Fire**, **Red-green** and **Composite** set the colors of ev
 channel's window from the image on screen. The first channel is the main stain: models and Python read it.
 [CHANNELS.md](CHANNELS.md) describes the panel in full.
 
-**Even illumination (whole slab)** removes the strips, the fine lines and the change of brightness with depth from the
-display. It can also add soft light or dark patches that are not in the tissue, so compare a finding with the stored
-image. It changes what you see only: models and Python read the stored values. Slabs are bent, so **Go to the middle of
+**Even illumination**, in the top bar of every mode, removes the strips, the fine lines and the change of brightness with
+depth from the display. It is on at first; the switch or the key **I** shows the stored image. Next to it the page says what
+you see: **even**, **stored** or **no correction**. Click that for the reason. The correction can also add soft light or dark
+patches that are not in the tissue, so compare a finding with the stored image. It changes what you see only: models and
+Python read the stored values. A link opens with the setting it was copied with, and older links open as stored. Slabs are bent, so **Go to the middle of
 the slab here** moves to the plane in the middle of the tissue at the current place.
 
 **Navigation.** The viewer is Neuroglancer, so its usual controls apply in a cross-section panel:

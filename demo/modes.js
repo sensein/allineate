@@ -1015,7 +1015,7 @@ var csvCell = (v) => {
 };
 function reviewCsv(s) {
   const head = ["item", "decision", "reasons", "note", "reviewer", "time", "position", "crossSectionScale"];
-  head.push("subject", "stain", "sample", "session", "strips", "queue_without_slab");
+  head.push("subject", "stain", "sample", "session", "strips", "queue_without_slab", "image");
   const b = s.slab;
   const slab = [b?.sub, b?.stain, b?.sample, b?.session, b?.strips.join(" "), s.unnamed ? "yes" : ""];
   const rows = s.items.map((it) => s.records[it.id]).filter((r) => !!r).map((r) => [
@@ -1027,7 +1027,8 @@ function reviewCsv(s) {
     r.time,
     r.view.position.join(" "),
     r.view.crossSectionScale ?? "",
-    ...slab
+    ...slab,
+    r.view.image ?? ""
   ]);
   return [head, ...rows].map((r) => r.map(csvCell).join(",")).join("\n") + "\n";
 }
@@ -1313,6 +1314,8 @@ async function installModes(o) {
     else if (projPop.contains(document.activeElement)) project.focus();
   }
   const top = h("header", { id: "hw-top" }, h("span", { className: "hw-brand" }, "allineate"), switcher, dataLine, status);
+  const even = byId("evenctl");
+  if (even) top.append(even);
   if (copy) {
     copy.textContent = "Copy link";
     top.append(copy);
@@ -1341,7 +1344,7 @@ async function installModes(o) {
   const dataSec = section("Data", true);
   adopt(dataSec, ["stain", "sub", "sample", "session", "mode", "strip", "nglink"]);
   const modelSec = section("Model", true);
-  adopt(modelSec, ["model", "showexp", "expwarn", "modelnote", "diam", "depth", "runrow", "auto"]);
+  adopt(modelSec, ["model", "showexp", "expwarn", "modelnote", "diam", "depth", "runrow", "modelreads", "auto"]);
   const displaySec = section("Display", true);
   adopt(displaySec, ["segalpha", "fit", "regen"]);
   const chanSec = chanSlot("workbench");
@@ -1662,6 +1665,7 @@ async function installModes(o) {
   adopt(wbRun, ["pyrun", "pyselftest"]);
   const tabs = h("div", { className: "hw-tabs", role: "tablist" });
   const tabBody = h("div", { className: "hw-tabbody" });
+  adopt(wbCode, ["pyreads"]);
   const consoleTab = h("div", { dataset: { tab: "console" } });
   adopt(consoleTab, ["pyout", "pynote"]);
   const figTab = h(
@@ -2306,7 +2310,8 @@ async function installModes(o) {
     const visible = (s.layers ?? []).filter((l) => l.visible !== false).map((l) => l.name);
     const view = {
       position: [...s.position ?? []],
-      ...s.crossSectionScale !== void 0 ? { crossSectionScale: s.crossSectionScale } : {}
+      ...s.crossSectionScale !== void 0 ? { crossSectionScale: s.crossSectionScale } : {},
+      ...shell.imageShown ? { image: shell.imageShown } : {}
     };
     review = decide(review, {
       decision: d,
@@ -2387,10 +2392,14 @@ async function installModes(o) {
     );
   }
   function onKey(e) {
-    if (e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target) || document.querySelector("dialog[open]")) return;
+    const typing = isTyping(e.target) && e.target.id !== "even";
+    if (e.ctrlKey || e.metaKey || e.altKey || typing || document.querySelector("dialog[open]")) return;
     const k = e.key.toLowerCase();
     let used = false;
-    if (session.mode === "annotate") {
+    if (k === "i" && shell.toggleEven) {
+      used = true;
+      if (!e.repeat) shell.toggleEven();
+    } else if (session.mode === "annotate") {
       const cls = classForKey(e.key, classes());
       used = true;
       if (cls !== null) setClass(cls);

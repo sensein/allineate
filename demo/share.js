@@ -165,6 +165,12 @@ function describeLabelExport(doc, since, until = (/* @__PURE__ */ new Date()).to
   }
   const who = (p) => `"${shownName(p.annotator ?? p.source ?? "unknown")}"${p.date ? ` (${shownName(p.date)})` : ""}`;
   if (loaded.length) out.push(`labels loaded from a file keep their provenance: ${loaded.map(who).join(", ")}`);
+  const images = /* @__PURE__ */ new Map();
+  for (const a of doc.annotations ?? []) {
+    const v = a?.properties?.params?.image;
+    if (typeof v === "string") images.set(shownName(v, 20), (images.get(shownName(v, 20)) ?? 0) + 1);
+  }
+  if (images.size) out.push(`the image each outline was drawn on: ${[...images].map(([k, n]) => `${k} (${n})`).join(", ")}`);
   const authors = [doc.version?.author, ...(doc.history ?? []).map((h) => h.author)].filter((a) => typeof a === "string");
   if (authors.length) out.push(`version history authors: ${[...new Set(authors)].map((a) => shownName(a)).join(", ")}`);
   return out;
