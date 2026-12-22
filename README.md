@@ -102,7 +102,7 @@ automatically.
 | Snapshot bank v1 | Manifests, splits and a small public sample for 3234 multi-zoom views. The image shards stay on ORCD scratch. | [`bank-manifests/v1/`](bank-manifests/v1/README.md) |
 | Training on ORCD | Streaming datasets, configs, Slurm templates, and a 3-D U-Net baseline (#12) trained on the snapshot bank with ONNX export. Its runs are recorded, but it is not in the viewer and was not checked against labels. | [`train/`](train/README.md), [`docs/models/runs/`](docs/models/runs/README.md) |
 | Evaluation | A harness (#16) for consistency metrics and reports; accuracy waits for human labels. | [`docs/models/EVALUATION.md`](docs/models/EVALUATION.md) |
-| Label schema | Schema v1.2.0 (vector shapes on a plane; labels from a list, an ontology or free text) with a reader / writer library (proposed). No human labels collected yet. | [`docs/labels/`](docs/labels/SCHEMA.md) |
+| Label schema | Schema v1.3.0 (vector shapes on a plane; labels from a list, an ontology or free text; conventions for merged annotations) with a reader / writer library (proposed). No human labels collected yet. | [`docs/labels/`](docs/labels/SCHEMA.md) |
 | Zoom and content survey | The statistics are done. The per-level model probes and browser cost are still open. | [`docs/survey/ZOOM-SURVEY.md`](docs/survey/ZOOM-SURVEY.md) |
 | Annotation, project file, collaboration | Freehand region tracing exists (part of #21). The project file (#22) and the first collaboration layer (#24, no network code yet) are in open pull requests; other drawing tools are not started (plan milestones M3, M4). | [`docs/refactor/PLAN.md`](docs/refactor/PLAN.md) |
 
