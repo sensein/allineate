@@ -1,7 +1,7 @@
 // No code made from strings (issue #107), as ESLint enforces it (eslint.config.js): packages/ gets no-eval, no-new-func,
 // no-implied-eval and the typed @typescript-eslint/no-implied-eval; the page sources in demo/ get the same, typed from
-// tsconfig.demo.json, plus document.write and the HTML string sinks (#74, packages/app/test/html-sinks.test.ts), and nothing
-// else (they keep their own style). Each rule has a positive control
+// tsconfig.demo.json, plus document.write and the HTML string sinks (#74, packages/app/test/html-sinks.test.ts) and no-undef
+// (#256, packages/app/test/no-undef.test.ts), and nothing else (they keep their own style). Each rule has a positive control
 // that fails, linted as the text of a real page source and a real package module (ESLint lints the given text, not the
 // file), and the allowed forms are negative controls. scripts/check_remote_code.mjs stays as the line scan behind it
 // (packages/runtime/test/remote-code.test.ts).
@@ -60,11 +60,11 @@ describe('npm run lint covers the page sources in demo/', () => {
     for (const f of built) expect(await eslint.isPathIgnored(f), f).toBe(true);
     for (const f of ['demo/test/smoke_test.mjs', 'demo/ng/main.bundle.js']) expect(await eslint.isPathIgnored(f), f).toBe(true);
   });
-  it('gives the page sources the security rules and no style rules', async () => {
+  it('gives the page sources the security rules, no-undef and no style rules', async () => {
     const on = Object.entries(await rulesFor(PAGE))
       .filter(([, v]) => v[0] === 2)
       .map(([k]) => k);
-    expect(on.sort()).toEqual([...SECURITY_RULES, 'no-restricted-properties', 'no-restricted-syntax'].sort());
+    expect(on.sort()).toEqual([...SECURITY_RULES, 'no-restricted-properties', 'no-restricted-syntax', 'no-undef'].sort());
   });
   it('gives packages/ the four rules on top of the full set', async () => {
     const rules = await rulesFor(PKG);

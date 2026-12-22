@@ -3,8 +3,6 @@ import { haloHier, runHierCPU, HierGPU } from './hier.js';
 import { clamp } from './zarr.js';
 import { haloOf } from './plan.js';
 
-export function toCanvas(arr, w, h, f) { const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'), im = g.createImageData(w, h); f(im.data); g.putImageData(im, 0, 0); return c; }
-
 // Segment the in-plane region [y0,y1)x[x0,x1) of plane zl at pyramid `level` (with the program's attention halo).
 // Returns the model output planes plus the raw log-intensity plane, all indexed on the padded crop (use ox/oy).
 // Brightness / contrast / gamma on log-intensity normalized to a display window [lo, hi]:
@@ -62,18 +60,6 @@ export const MULTI = { blobs: ['nucleus', 'soma', 'cluster'], vessels_ms: ['capi
 export const MULTI_COLORS = { nucleus: [255, 60, 200], soma: [255, 170, 40], cluster: [120, 200, 255], capillary: [40, 220, 255], vessel: [80, 255, 120], large: [255, 230, 60] };
 export const multiNames = (kind, out) => MULTI[kind].filter((n) => out[n] !== undefined);   // v2 programs have no cluster / large channel
 const argmaxAt = (out, names, i) => { let b = 0, bv = -Infinity; for (let k = 0; k < names.length; k++) { const v = out[names[k]][i]; if (v > bv) { bv = v; b = k; } } return b; };
-
-export function renderSegCanvas(kind, r) {
-  const { out, dims, ox, oy, w, h } = r;
-  return toCanvas(null, w, h, (px) => {
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      const i = (oy + y) * dims[2] + ox + x, o = 4 * (y * w + x);
-      if (MULTI[kind]) { if (out.seg[i] > 0.5) { const mn = multiNames(kind, out), c = MULTI_COLORS[mn[argmaxAt(out, mn, i)]]; px[o] = c[0]; px[o + 1] = c[1]; px[o + 2] = c[2]; px[o + 3] = 230; } }
-      else if (CLASSES[kind]) { const a = argmaxAt(out, CLASSES[kind], i); if (HARD.has(kind) && out[CLASSES[kind][a]][i] <= 0.5) continue; const c = COLORS[CLASSES[kind][a]]; px[o] = c[0]; px[o + 1] = c[1]; px[o + 2] = c[2]; px[o + 3] = a === 0 ? 150 : 200; }
-      else { const v = clamp(out.seg[i], 0, 1), c = kind === 'vessels' ? [40, 220, 255] : [255, 60, 200]; px[o] = c[0]; px[o + 1] = c[1]; px[o + 2] = c[2]; px[o + 3] = v * 255; }
-    }
-  });
-}
 
 // Per-region summary statistics from the model outputs (on the unpadded region).
 export function regionStats(kind, r, sp) {
