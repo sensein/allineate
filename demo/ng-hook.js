@@ -12,7 +12,7 @@ import { SegRuntime, LinkJobs, planJob, tileOf, boxAt, coverage, isCancelled, th
 import { installTrace } from './trace-ui.js';
 import { fractionalTransform } from './trace.js';
 import {
-  createViewerCore, waitForViewer, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, sourceUrls as coreSourceUrls, sourceUrlsHave,
+  createViewerCore, waitForViewer, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
   segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, CACHE_POLICY, Lru,
   PAGE_TOKEN, newPageToken, withPageToken, volumeIdOf, volumeSourceUrl, slabVolumeId, parseSlabId,
 } from './core.js';
@@ -119,10 +119,13 @@ if ('serviceWorker' in navigator) {
   });
   // a shared link opened directly: the first load is not controlled yet, so reload once (registerVolumeWorker)
   registerVolumeWorker(navigator.serviceWorker, SW_URL, {
-    // the state in the hash may be URI-encoded (the shell and shared links encode it)
     // the flag is per site: production and a pull request preview (pr-<n>/) share the tab's sessionStorage (one origin)
-    shouldReload: () => /virtual(\/|%2F)([0-9a-f]{32}(\/|%2F))?(slab|seg)/i.test(location.href) && !sessionStorage.getItem(SW_RELOAD_KEY),
-    reload: () => { sessionStorage.setItem(SW_RELOAD_KEY, '1'); location.reload(); },
+    shouldReload: () => !!reloadAddress(location.href, window.__hwOpenedAt) && !sessionStorage.getItem(SW_RELOAD_KEY),
+    reload: () => {
+      sessionStorage.setItem(SW_RELOAD_KEY, '1');
+      const to = reloadAddress(location.href, window.__hwOpenedAt); if (to !== location.href) history.replaceState(history.state, '', to);
+      location.reload();
+    },
   });
 }
 const el = (t, css, html) => { const e = document.createElement(t); if (css) e.style.cssText = css; if (html) e.innerHTML = html; return e; };

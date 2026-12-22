@@ -34,6 +34,7 @@ const problems = [], crossed = [];
 ctx.on('page', (pg) => watch(pg));
 const net = { failed: [], open: new Map() };   // requests that failed or are still waiting: what an open that did not happen met
 function watch(pg) {
+  pg.on('dialog', (d) => { problems.push(`a browser dialog (${d.type()})`); d.accept().catch(() => {}); });   // the page's own reload asks nothing (#249)
   pg.on('pageerror', (e) => problems.push('pageerror: ' + e.message.slice(0, 200)));
   pg.on('request', (q) => net.open.set(q, Date.now()));
   pg.on('requestfinished', (q) => net.open.delete(q));

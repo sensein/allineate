@@ -67,6 +67,8 @@
   #about::backdrop { background:rgba(0,0,0,.45); }
   #about header { position:sticky; top:0; display:flex; align-items:center; gap:10px; padding:10px 16px; background:var(--panel); border-bottom:1px solid var(--line); }
   #about header h2 { margin:0; font-size:16px; flex:1; } #about-close { width:auto; margin:0; }
+  #leave { width:min(520px, 94vw); padding:14px 18px; border:1px solid var(--line); border-radius:8px; background:var(--panel); color:var(--ink); font-size:13px; }
+  #leave::backdrop { background:rgba(0,0,0,.45); } #leave h2 { margin:0; font-size:16px; } #leave ul { padding-left:18px; } #leave .row { display:flex; gap:8px; }
   #about-body { padding:4px 16px 16px; font-size:13px; } #about-body a { color:var(--accent); }
   .about-sec h3 { font-size:14px; margin:16px 0 4px; } .about-sec h4 { font-size:13px; margin:10px 0 2px; }
   .about-list { margin:4px 0; padding-left:18px; } .about-entry { margin:3px 0; } .about-name { font-weight:600; }
@@ -91,6 +93,7 @@
     <label for="strip" id="striplab" hidden>Strip</label><select id="strip" hidden></select>
     <div id="evenrow">
       <p class="note" id="missnote" role="status" hidden></p>
+      <p class="note" id="placenote" role="status" hidden></p>
       <label class="check"><input type="checkbox" id="even"> Even illumination (whole slab)</label>
       <p class="note" id="evennote" role="status" style="margin-top:2px"></p>
       <button id="slabmid" type="button" hidden title="Slabs are bent, so one plane is inside the tissue at one place and outside it at another">Go to the middle of the slab here</button> <span class="note" id="slabdepth"></span>
@@ -172,6 +175,7 @@
   <main><iframe id="ng" title="Neuroglancer" allow="fullscreen"></iframe><p id="openwait" class="viewmsg" role="status" hidden></p><p id="openfail" class="viewmsg" role="alert" hidden></p></main>
 </div>
 <dialog id="about" aria-labelledby="about-title"><header><h2 id="about-title">About allineate</h2><button id="about-close" type="button">Close</button></header><div id="about-body"><p class="about-note">Loading the credits…</p></div></dialog>
+<dialog id="leave" aria-labelledby="leave-title"><h2 id="leave-title">Unsaved work</h2><p id="leave-head"></p><ul id="leave-what"></ul><div class="row"><button id="leave-stay" type="button" autofocus>Stay</button><button id="leave-go" type="button">Go on without it</button></div></dialog>
 <script type="module" src="about.js"></script>
 <script type="module" src="shell.js"></script>
 </body>
