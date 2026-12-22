@@ -1,5 +1,6 @@
 // Layer specifications (the JSON Neuroglancer keeps in `state.layers`) and pure edits of a layer list. The viewer adapter
 // (viewer.ts) applies an edited list without touching the view; nothing here reads or writes the viewer.
+import { parseFileVolumeAddress } from './source.js';
 import type { Dimensions } from './view.js';
 import { parseSlabId, volumeIdOf } from './volumes.js';
 
@@ -189,6 +190,8 @@ export function imageSource(layers: readonly LayerSpec[] | undefined): ImageSour
   // our stitched slab, with or without a page token (the core's parser, so both URL forms mean the same here and everywhere)
   for (const u of sourceUrls([L])) {
     const v = volumeIdOf(u);
+    const file = v && v.which === 'vol' ? parseFileVolumeAddress(v.id) : null; // an image opened from files
+    if (file) return { ids: [file.id], virtual: true, seams: false };
     const slab = v && v.which === 'slab' ? parseSlabId(v.id) : null;
     // even illumination is for looking only: models and Python read the stored counts, so it is not part of the source (#236)
     // key order matters: the object is part of the run parameters encoded in segmentation volume ids

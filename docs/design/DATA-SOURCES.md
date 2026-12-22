@@ -42,12 +42,13 @@ minified, measured on 22 December 2026. None uses `eval`, so the policy of the p
 | Input | Library | Size (gzip) | License | Notes |
 |---|---|---|---|---|
 | TIFF, OME-TIFF | geotiff 3.0.5 | 556 KB (204) | MIT | tiles and strips, LZW, Deflate, Zstandard, JPEG; reads a `File` in parts; WebAssembly for Zstandard and LERC, already allowed |
-| PNG | fast-png 8.0.0 | 34 KB (12) | MIT | keeps 16 bit; the browser's decoder gives 8 |
+| PNG, and Deflate in TIFF | fflate 0.8.4, own PNG reader | 9 KB (4) | MIT | keeps 16 bit; the browser's decoder gives 8; unpacks no more than the pixels need |
 | JPEG | jpeg-js 0.4.4 | 21 KB (9) | BSD-3 | the same values in every browser, which a canvas does not promise; slower |
 | NIfTI | nifti-reader-js 0.8.1 | 33 KB (9) | MIT | later |
 | Zarr v2 and v3, shards | zarrita 0.7.7 | 46 KB (codecs on demand) | MIT | later; for tools and models. Neuroglancer reads the link itself |
 
-Size caps apply before decoding: files, planes, pixels per plane, decoded bytes, and memory for the cache.
+Size caps apply before decoding: files, planes, pixels per plane, decoded bytes, and memory for the cache. Compressed data are
+unpacked up to the size of the image and no further. A worker that no longer answers is ended after 60 seconds, with a message.
 
 ## A list of images
 

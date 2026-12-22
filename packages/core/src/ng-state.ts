@@ -1,6 +1,7 @@
 // Neuroglancer states for a DANDI 000108 slab / strip: our display pipeline as a shader (log window lo/hi from the exposure
 // program, contrast, brightness, gamma as uicontrol sliders), explicit dimensions and displayDimensions.
 // Built into demo/ng-state.js by scripts/build.mjs (the shell and the Playwright tests import it from there).
+import type { VolumeInfo } from './source.js';
 import type { Exposure, ImageLayerSpec } from './layers.js';
 import type { ViewState } from './view.js';
 import { slabVolumeId, volumeUrl, type SlabValues } from './volumes.js';
@@ -108,3 +109,77 @@ export function ngStateVirtual(ids: readonly string[], L0: Level0, view: Initial
     ],
   };
 }
+
+// ---- images opened from files (docs/design/DATA-SOURCES.md): the stored values between two limits, or a color image as it is
+
+const FILE_RGB_SHADER = `void main() {
+  emitRGB(vec3(toNormalized(getDataValue(0)), toNormalized(getDataValue(1)), toNormalized(getDataValue(2))));
+}`;
+export const FILE_CHANNELS_MAX = 8;
+/** The shader of an opened image: RGB, one gray channel, or up to FILE_CHANNELS_MAX channels added up in their colors. */
+export function fileShader(channels: number, rgb: boolean): string {
+  if (rgb) return FILE_RGB_SHADER;
+  if (channels === 1) return '#uicontrol invlerp value\nvoid main() {\n  emitGrayscale(value());\n}';
+  const k = Array.from({ length: Math.min(channels, FILE_CHANNELS_MAX) }, (_, i) => i);
+  return [
+    ...k.map(
+      (i) =>
+        `#uicontrol invlerp value${i}(channel=${i})\n#uicontrol vec3 color${i} color(default="#ffffff")\n#uicontrol bool show${i} checkbox(default=true)`,
+    ),
+    'void main() {',
+    '  vec3 v = vec3(0.0);',
+    ...k.map((i) => `  if (show${i}) v += color${i} * value${i}();`),
+    '  emitRGB(min(v, vec3(1.0)));',
+    '}',
+  ].join('\n');
+}
+const squashed = (s: string) => s.replace(/\s+/g, ' ').trim();
+/** Whether a shader is one that fileShader() writes. */
+export const isFileShader = (s: string): boolean =>
+  [FILE_RGB_SHADER, ...Array.from({ length: FILE_CHANNELS_MAX }, (_, i) => fileShader(i + 1, false))].some(
+    (p) => squashed(p) === squashed(s),
+  );
+
+/**
+ * The Neuroglancer state that shows an opened image: axes x, y, z (without a unit where the size is not known), the whole first or
+ * middle plane, the shader for its channels. `windows`: per channel the values shown from black to white. Planes that are not a
+ * volume are shown one at a time (`xy`), never cut across.
+ */
+export function fileNgState(
+  v: Pick<VolumeInfo, 'name' | 'size' | 'voxel' | 'channels' | 'rgb' | 'shape' | 'dtype'>,
+  url: string,
+  panel: { width: number; height: number },
+  windows: readonly (readonly [number, number])[] | null = null,
+) {
+  const dim = (u: number | null): [number, string] => (u === null ? [1, ''] : [um(u), 'm']);
+  const dims = { x: dim(v.voxel[2]), y: dim(v.voxel[1]), z: dim(v.voxel[0]) };
+  const [nz, ny, nx] = v.size;
+  const n = v.channels.length;
+  const range = (c: number) => ({ range: [...(windows?.[c] ?? [0, 1])] });
+  const controls: Record<string, unknown> = {};
+  if (!v.rgb && n === 1 && windows) controls.value = range(0);
+  if (!v.rgb && n > 1)
+    v.channels.slice(0, FILE_CHANNELS_MAX).forEach((c, i) => {
+      if (windows) controls[`value${i}`] = range(i);
+      controls[`color${i}`] = c.color ?? CHANNEL_COLORS[i % CHANNEL_COLORS.length];
+    });
+  return {
+    dimensions: dims,
+    displayDimensions: ['x', 'y', 'z'],
+    position: [nx / 2, ny / 2, v.shape === 'volume' ? Math.floor(nz / 2) + 0.5 : 0.5],
+    crossSectionScale: Math.max(nx / Math.max(panel.width, 300), ny / Math.max(panel.height, 300)) * 1.05,
+    layout: 'xy',
+    showDefaultAnnotations: false,
+    layers: [
+      {
+        type: 'image',
+        name: v.name.slice(0, 80),
+        source: n > 1 ? { url, transform: { outputDimensions: { ...dims, 'c^': [1, ''] } } } : url,
+        tab: 'rendering',
+        shader: fileShader(n, v.rgb),
+        ...(Object.keys(controls).length ? { shaderControls: controls } : {}),
+      },
+    ],
+  };
+}
+const CHANNEL_COLORS = ['#ffffff', '#ff40ff', '#40ff40', '#40a0ff', '#ffd040', '#ff6040', '#40ffff', '#a080ff'];

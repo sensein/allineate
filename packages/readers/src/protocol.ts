@@ -1,0 +1,24 @@
+// Messages between a page and its reader worker.
+import type { Box3, VolumeLevel } from '@hwseg/core';
+import type { OpenedInfo, OpenOptions } from './image.js';
+import type { Input, Samples } from './types.js';
+
+export type ReaderCall =
+  | { op: 'open'; files: Input[]; options: OpenOptions }
+  | { op: 'read'; image: number; level: number; box: Box3 }
+  | { op: 'window'; image: number; z: number }
+  | { op: 'close'; image: number };
+export interface OpenReply {
+  image: number;
+  opened: OpenedInfo;
+  levels: VolumeLevel[];
+}
+export interface ReaderResults {
+  open: OpenReply;
+  read: Samples;
+  window: [number, number][];
+  close: null;
+}
+export type ReaderRequest = (ReaderCall & { n: number }) | { op: 'ping' };
+export type ReaderReply =
+  { n: number; ok: true; value: unknown } | { n: number; ok: false; name: string; message: string; transient?: boolean } | { pong: true };

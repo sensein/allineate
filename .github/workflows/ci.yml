@@ -304,6 +304,10 @@ jobs:
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/unsaved_test.mjs
+      - name: Images opened from files (TIFF stack in the worker, served as OME-Zarr with and without a pixel size, traced; about a minute)
+        if: matrix.shard == 1
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/file_volume_test.mjs
       - name: About panel (each section rendered from credits.json, licence files served, also from Workbench; seconds)
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site" }
