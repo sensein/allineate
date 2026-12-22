@@ -36,6 +36,7 @@ WebGPU and Neuroglancer code is tested end to end with Playwright (`demo/test/*.
 | `ng-hook.js`: Python bridge, result layers, its small UI | `app` | pilot |
 | `shell.js`, `banner.js`, `index.html`, `py/` | `app`                     | pilot |
 | UI modes (issues #19, #176; the page's only layout) | `app/src/modes/*` -> `demo/modes.js` (+ `demo/modes.css`; Explore lists DANDI 000108 live from the DANDI API, else `demo/catalog.json`, built by `scripts/build_catalog.py`); Neuroglancer layout / chrome setters in `core/src/layout.ts` | new (generated); the shell always loads it |
+| `channels.js` (new: channel state, shader, presets, link form; issue #18) | `app/src/channels.ts` | new (generated); its panel is the pilot module `channels-ui.js`, which the UI modes place beside the view (Explore, Annotate) and in Workbench |
 
 A moved module is written in TypeScript under `packages/*/src` and **built back to the same path** in `demo/` by
 `scripts/build.mjs` (esbuild, one ES module per entry, no minification). The generated file starts with a
@@ -68,9 +69,9 @@ tracing module (`trace-ui.js`) gets the same core.
 | Module | What it does | Tests |
 | ------ | ------------ | ----- |
 | `view.ts` | typed view state (`ViewState`, dimensions), axis index, the view key that decides "the view moved" | unit |
-| `layers.ts` | layer specs (image, segmentation, annotation) and pure layer-list edits; the image source of a view | unit |
+| `layers.ts` | layer specs (image, segmentation, annotation) and pure layer-list edits; the image source of a view; `LayerPatch` (display properties) | unit |
 | `fov.ts` | field of view from position, zoom and panel size (hover probing only as a fallback) | unit, vs the pilot formula |
-| `viewer.ts` | `createViewerCore(viewer)`: `state()`, `layers()`, `setLayers()` / `addLayer()` / `removeLayer()`, `setSelectedAlpha()`, `getFov()`, `onViewSettled()`; for pointer tracking (tracing) `position()`, `dimensionNames()`, `displayDimensionIndices()`, `slicePanelAt()` | unit (fake viewer), e2e |
+| `viewer.ts` | `createViewerCore(viewer)`: `state()`, `layers()`, `setLayers()` / `addLayer()` / `removeLayer()`, `patchLayer()`, `setSelectedAlpha()`, `getFov()`, `onViewSettled()`; for pointer tracking (tracing) `position()`, `dimensionNames()`, `displayDimensionIndices()`, `slicePanelAt()` | unit (fake viewer), e2e |
 | `volumes.ts` | virtual-volume URLs and ids (with the page token), `info`, chunk paths, label assembly, replies and their validation, cache policy | unit |
 | `host.ts` | page side: `VolumeHost` answers the worker's claims and requests from volume providers; slab volume | unit, e2e |
 | `segstore.ts` | `SegmentationStore`: segmentations named by their run parameters, kept (LRU) or regenerated from a link | unit, e2e |
@@ -103,7 +104,7 @@ Rules the core keeps:
   site and this page's token (`hashWithPageToken`): a shared link made in another tab, on another host or before tokens
   existed (`virtual/<slab|seg>/...`) then asks for its volumes from the page that opened it, from the first request on;
   the hook does the same for the restored layer list (`withPageToken`). A layer added to an open view later (a channel
-  from the sidebar, a test volume) takes its source URL from the hook's `volumes.sourceUrl(kind, id)` or
+  from the channel manager, a test volume) takes its source URL from the hook's `volumes.sourceUrl(kind, id)` or
   `volumes.slabUrl(ids, seams)`: the core's one builder (`volumeSourceUrl`, `slabVolumeId`) with this page's token. Code
   that reads a volume URL uses the core's `volumeIdOf` (and `parseSlabId`), which reads both forms, with and without a
   token; `imageSource` reads the stitched slab through it. Neuroglancer fetches from its chunk worker, so
@@ -174,7 +175,12 @@ Rules the core keeps:
   calls `v.data.std()`, `np.median` / `np.percentile` on `v.data` or scipy filters should use `v.data[v.valid]` or
   `v.filled()`; with NaN those give NaN, and NaN thresholds give empty masks.
 
-Not done yet: the layer manager still rebuilds the whole layer list on each change (Neuroglancer then reloads every layer,
+- **Display edits are live.** `patchLayer(name, patch)` sets visibility, opacity, blending, shader and shader controls (image
+  layers) and selected-segment opacity (segmentation layers) on the live layer, so its data is not reloaded; it falls back to
+  `setLayers` when the live layer lacks a property. The channel manager (issue #18, `app/src/channels.ts`) edits channels
+  this way.
+
+Not done yet: adding or removing a layer still rebuilds the whole layer list (Neuroglancer then reloads every layer,
 including the image); adding and removing single managed layers needs Neuroglancer's `makeLayer`, which the build does not
 export. `zarr.js` and `blosc.js` have not moved.
 

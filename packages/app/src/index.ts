@@ -1,5 +1,10 @@
 // @hwseg/app: the shell: UI modes, channel manager, sidebar, Python workbench.
-// The UI modes (issue #19) live in ./modes (built to demo/modes.js); the rest of the shell is still the pilot demo/shell.js
-// (see docs/dev/ARCHITECTURE.md for the boundaries and the migration order).
+// The UI modes (issue #19) live in ./modes (built to demo/modes.js); the channel manager's pure logic (issue #18) lives in
+// ./channels (built to demo/channels.js, which demo/channels-ui.js imports); the rest of the shell is still the pilot
+// demo/shell.js (see docs/dev/ARCHITECTURE.md for the boundaries and the migration order).
 export * from './modes/state.js';
 export * from './modes/review.js';
+export * from './channels.js';
+// both name a type Preset: the modes' Compare preset keeps the name, the channel preset is ChannelPreset
+export type { Preset } from './modes/state.js';
+export type { Preset as ChannelPreset } from './channels.js';

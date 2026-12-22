@@ -5,6 +5,7 @@ import {
   inViewerSpace,
   isHwLayer,
   layerSourceUrl,
+  patchLayerSpec,
   removeLayers,
   replaceLayers,
   restampSegSources,
@@ -174,5 +175,19 @@ describe('image source of a view', () => {
   it('throws a readable error for no image layer or a foreign source', () => {
     expect(() => imageSource([det])).toThrow('no image layer');
     expect(() => imageSource([{ ...image, source: 'precomputed://gs://bucket/x' }])).toThrow('not a DANDI zarr source');
+  });
+});
+
+describe('layer patches', () => {
+  it('patchLayerSpec sets the named properties; visible only appears when false', () => {
+    const l = { ...image, visible: false };
+    expect(patchLayerSpec(l, { visible: true, opacity: 0.7, blend: 'additive', shaderControls: { lo: 3 } })).toEqual({
+      ...image,
+      opacity: 0.7,
+      blend: 'additive',
+      shaderControls: { lo: 3 },
+    });
+    expect(patchLayerSpec(image, { visible: false, selectedAlpha: 0.2 })).toEqual({ ...image, visible: false, selectedAlpha: 0.2 });
+    expect(patchLayerSpec(image, {})).toEqual(image);
   });
 });

@@ -290,7 +290,7 @@ jobs:
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site" }
         run: node demo/test/about_test.mjs
-      # -- shard 2: freehand tracing and traced outlines, and a network with real weights under the policy (~4.6 min)
+      # -- shard 2: freehand tracing, traced outlines, channels, and a network with real weights under the policy (~7.5 min)
       - name: Freehand tracing (drag on a panel, painted layer via the service worker, undo, export / reload, shared link)
         if: matrix.shard == 2
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
@@ -299,6 +299,10 @@ jobs:
         if: matrix.shard == 2
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/trace_plane_test.mjs
+      - name: Multi-channel views (YO + NN of one acquisition, presets, solo / mute, live edits, link round trip; issue #18)
+        if: matrix.shard == 2
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/channels_test.mjs
       - name: Real weights under the site's policy (unet3d_tissue in the page's worker on WASM and software WebGPU, visit and reload; output vs the stored reference; a policy violation fails; issue #109)
         if: matrix.shard == 2
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}", WEIGHTS: "${{ runner.temp }}/weights" }

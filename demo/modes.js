@@ -527,6 +527,7 @@ function buildExplore(d) {
   const back = h("button", { type: "button", id: "hw-ex-back", onclick: () => show("browse") }, "‹ All samples");
   const vTitle = h("h3", { id: "hw-ex-title" });
   const chans = h("div", { id: "hw-ex-channels", role: "group", "aria-label": "channels" });
+  const chanSlot = h("div", { id: "hw-ex-chanslot", className: "hw-chanslot" });
   const vMeta = h("dl", { id: "hw-ex-meta", className: "hw-ex-dl" });
   const vSide = h("dl", { id: "hw-ex-sidecar", className: "hw-ex-dl" });
   const view = h(
@@ -535,8 +536,13 @@ function buildExplore(d) {
     back,
     vTitle,
     h("h4", {}, "Channels"),
-    h("p", { className: "note" }, "Stains imaged in the same acquisition, one image layer each. Colors and presets arrive with #52."),
+    h(
+      "p",
+      { className: "note" },
+      "Stains imaged in the same acquisition, one image layer each: tick to show. Colors, windows and presets below."
+    ),
     chans,
+    chanSlot,
     h("h4", {}, "Sample"),
     vMeta,
     h("h4", {}, "From the sidecar"),
@@ -821,6 +827,7 @@ function buildExplore(d) {
   return {
     browse,
     view,
+    chanSlot,
     get state() {
       return state;
     },
@@ -1274,17 +1281,26 @@ async function installModes(o) {
     app.append(p);
     return p;
   };
+  const chan = byId("chanpanel");
+  if (chan) {
+    chan.removeAttribute("style");
+    chan.querySelector(":scope > summary")?.removeAttribute("style");
+    chan.classList.add("hw-sec");
+  }
+  const chanSlots = {};
+  const chanOpen = { explore: true, annotate: false, workbench: false };
+  let chanMode = null;
+  chan?.addEventListener("toggle", () => {
+    if (chanMode) chanOpen[chanMode] = chan.open;
+  });
+  const chanSlot = (m) => chanSlots[m] = h("div", { className: "hw-chanslot", dataset: { chanFor: m } });
   const dataSec = section("Data", true);
   adopt(dataSec, ["stain", "sub", "sample", "session", "mode", "strip", "seams", "nglink"]);
   const modelSec = section("Model", true);
   adopt(modelSec, ["model", "showexp", "expwarn", "modelnote", "diam", "depth", "runrow", "auto"]);
   const displaySec = section("Display", true);
   adopt(displaySec, ["segalpha", "fit", "regen"]);
-  const chanSec = section(
-    "Channels",
-    false,
-    h("p", { className: "note" }, "Channel controls (stains as colors, presets) arrive with #52.")
-  );
+  const chanSec = chanSlot("workbench");
   const aboutSec = section("Info and about", true);
   adopt(aboutSec, ["info", "legend"]);
   const aside = document.querySelector("aside");
@@ -1322,6 +1338,7 @@ async function installModes(o) {
     }
   });
   app.append(explore.browse, explore.view);
+  chanSlots.explore = explore.chanSlot;
   const toolButtons = /* @__PURE__ */ new Map();
   const rail = h("div", { id: "hw-rail", className: "hw-panel", dataset: { for: "annotate", area: "rail" } });
   const tool = (name, key, on, hint = "") => {
@@ -1410,7 +1427,22 @@ async function installModes(o) {
     )
   );
   adopt(annSec, ["trace-export"]);
-  panel("annotate", "right", backToReview, labelSec, classSec, pickSec, strokeSec, editSec, refSec, planeSec, regions, advSec, annSec);
+  panel(
+    "annotate",
+    "right",
+    backToReview,
+    labelSec,
+    classSec,
+    pickSec,
+    strokeSec,
+    editSec,
+    refSec,
+    chanSlot("annotate"),
+    planeSec,
+    regions,
+    advSec,
+    annSec
+  );
   const planeLabel = h("b", { id: "hw-plane-z" }, "plane");
   const planeRange = h("span", { className: "note" });
   const planeSlider = h("input", {
@@ -1799,8 +1831,16 @@ async function installModes(o) {
     }
     if (to === "workbench") renderWbLayers();
   }
+  function placeChannels() {
+    const slot = chanSlots[session.mode];
+    if (!chan || !slot || chanMode === session.mode) return;
+    chanMode = session.mode;
+    slot.append(chan);
+    chan.open = chanOpen[session.mode] ?? false;
+  }
   function render2() {
     document.body.dataset.hwMode = session.mode;
+    placeChannels();
     explore.setActive(session.mode === "explore");
     if (regions) regions.open = session.mode === "annotate";
     for (const [m, b] of modeButtons) b.setAttribute("aria-pressed", String(m === session.mode));

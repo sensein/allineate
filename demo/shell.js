@@ -8,6 +8,7 @@ import { crossOriginFramed } from './csp.js';
 import { paletteLists, suggestLabels, parseOlsSearch, olsSearchUrl, olsOntologyUrl, olsVersion, pushRecent, sourceBadge, itemLabel, cleanLabels, textLabel, matchScore } from './labels.js';
 import { TRACE_TASKS, CLASS_NAMES } from './trace-ui.js';
 import { viewScale, visibleLabels, visibleText, contentFromRun, runMatchesView } from './visible.js';
+import { installChannels } from './channels-ui.js';
 import { installProject } from './project-ui.js';
 import { shownText } from './project.js';
 
@@ -58,9 +59,24 @@ function fillModels() {
 }
 const showDiam = () => { const m = MODELS.find((x) => x.key === $('model').value); $('diam').hidden = $('diamlab').hidden = !(m && m.diam); $('modelnote').textContent = !MODELS.some((x) => x.key) ? 'No model is stable yet. Tick "show experimental models" to try the experimental ones.' : m && m.key ? (m.status === 'experimental' ? 'Experimental (acceptance gates not passed): ' : m.status === 'retired' ? 'Retired: ' : '') + m.note : ''; };
 const hook = () => { const f = $('ng'); try { return f && f.contentWindow && f.contentWindow.__hwNg; } catch (e) { return null; } };
-let current = null, polled = 0, wasBusy = false, runTask = null, infoHook = null;
+let current = null, polled = 0, wasBusy = false, runTask = null, infoHook = null, viewStain = null;
+// ---- channels (issue #18): the other stains of this acquisition as channels of the view, and the channel manager (channels-ui.js)
+const channels = installChannels({
+  root: $('chanpanel'), assets, hook: () => hook(), log: (m, k) => banner.log(m, k), order: PRIMARY, setPrimary: (st) => setPrimary(st),
+  at: () => ({ sub: $('sub').value, sample: $('sample').value, session: $('session').value, stain: $('stain').value, mode: $('mode').value,
+    swOk, seams: $('seams').checked }),
+  geometry: () => current && { sp: current.sp, origin: current.off, ids: current.ids } });
+function setPrimary(st) {                                                        // another stain of this acquisition becomes the first channel (model input)
+  const keep = { sample: $('sample').value, session: $('session').value, chunk: (assets.find((a) => a.zarr === $('strip').value) || {}).chunk };
+  const has = (id, v) => [...$(id).options].some((x) => x.value === v);
+  channels.swap($('stain').value, st); $('stain').value = st; fillSamples();
+  if (has('sample', keep.sample)) { $('sample').value = keep.sample; fillSessions(); }
+  if (has('session', keep.session)) { $('session').value = keep.session; fillStrips(); }
+  const strip = sel().find((a) => a.chunk === keep.chunk); if (strip) $('strip').value = strip.zarr;
+  fillModels(); open();
+}
 
-async function open(ngOverride = null, channels = [], skip = []) {           // skip: zarr ids to leave out (Explore: strips with no metadata on S3)
+async function open(ngOverride = null, stains = [], skip = []) {             // stains: other stains as hidden channels (Explore); skip: zarr ids to leave out (Explore: strips with no metadata on S3)
   const mode = $('mode').value, rows = sel().filter((a) => !skip.includes(a.zarr)); if (!rows.length) return;
   const bt = banner.start('open', `Opening ${mode === 'slab' ? `the stitched slab (${rows.length} strips)` : 'one strip'} · ${$('sub').value} ${$('stain').value} sample ${$('sample').value}`);
   try {
@@ -70,7 +86,7 @@ async function open(ngOverride = null, channels = [], skip = []) {           // 
     const view = { cx: wum / 2, cy: hum / 2, z: L0.shape[0] / 2, p: Math.max(wum / Math.max(frame.width - 330, 300), hum / Math.max(frame.height, 300)) * 1.05 };   // leave room for Neuroglancer's layer panel
     const state = mode === 'slab' && swOk ? ngStateVirtual(ids, { sp }, view, $('seams').checked) : ngState(ids, { sp, off }, view, null);   // virtual volume: our blended stitch, not Neuroglancer's native overlap compositing
     const extra = [], kept = new Set(rows.filter((a) => ids.includes(a.zarr)).map((a) => a.chunk));   // Explore (issue #150): the slab's other stains from the same
-    for (const st of channels) {                                                 // acquisition, as hidden image layers over the same strips (re-acquisitions left out alike)
+    for (const st of stains) {                                                   // acquisition, as hidden image layers over the same strips (re-acquisitions left out alike)
       const rs = assets.filter((a) => a.sub === $('sub').value && a.sample === $('sample').value && a.stain === st && a.session === rows[0].session && kept.has(a.chunk) && !skip.includes(a.zarr)).sort((a, b) => a.chunk - b.chunk);
       if (!rs.length || st === $('stain').value) continue;
       const ids2 = rs.map((a) => a.zarr), name = `${st} (${ids2.length} strips)`;
@@ -78,6 +94,8 @@ async function open(ngOverride = null, channels = [], skip = []) {           // 
       state.layers.push({ ...l, name, visible: false }); extra.push({ stain: st, layer: name });
     }
     if (ngOverride) Object.assign(state, ngOverride);                            // a shared link: take its Neuroglancer state as is (layers, view, shader, panels)
+    else extra.push(...await channels.decorate(state, { sp, origin: off, ids }));   // the stains chosen in the channel manager (issue #18), not already in the view
+    channels.reset(); viewStain = $('stain').value;
     const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; f.allow = 'fullscreen';
     f.src = 'ng/index.html?embedded=1#!' + encodeURIComponent(JSON.stringify(state)); $('ng').replaceWith(f);
     current = { ids, sp, off, dropped: src.dropped || [], shape: L0.shape, channels: [{ stain: $('stain').value, layer: state.layers[0].name }, ...extra] }; polled = 0; wasBusy = false;
@@ -158,7 +176,7 @@ setInterval(() => {
 }, 400);
 
 // ---- controls
-$('stain').onchange = () => { fillSamples(); fillModels(); open(); };
+$('stain').onchange = () => { channels.swap(viewStain, $('stain').value); fillSamples(); fillModels(); open(); };
 $('sub').onchange = () => { fillSamples(); open(); };
 $('sample').onchange = () => { fillSessions(); open(); };
 $('session').onchange = () => { fillStrips(); open(); };
@@ -179,7 +197,9 @@ const uiState = () => ({ sub: $('sub').value, stain: $('stain').value, sample: $
 function shareUrl() {
   const h = hook(); if (!h || !h.viewState) throw new Error('viewer not ready');   // the view state comes from the viewer core (ng-hook.js)
   const ng = h.viewState(); ng.layers = (ng.layers || []).filter((l) => !(l.type === 'annotation' && /^(allineate|hwseg) /.test(l.name)));
-  const u = new URL('index.html', location.href); u.search = ''; u.hash = 's=' + encodeURIComponent(JSON.stringify({ v: 1, ui: uiState(), ng }));
+  const ch = channels.linkState();                                              // solo and the channels' own visibility (issue #18)
+  const u = new URL('index.html', location.href); u.search = '';
+  u.hash = 's=' + encodeURIComponent(JSON.stringify({ v: 1, ui: { ...uiState(), ...(ch ? { ch } : {}) }, ng }));
   return u.href;
 }
 const LINK_WARN = 32 * 1024;                                                    // bigger links break in some chat tools and browsers
@@ -446,6 +466,7 @@ function applyUi(ui, pick = {}) {
 /** open a saved view ({ ui, ng }, as links and project files store it) in a new Neuroglancer frame; Python in it is asked about again */
 async function restore(saved) { askedPy = new Set(); applyUi(saved.ui || {}); await open(saved.ng ? rebase(saved.ng) : null); }
 const ui = shared && shared.ui || {};
+channels.restore(ui.ch, q.get('channels'));                                     // channel state of a link; ?channels=NN,LEC adds stains as channels
 const linkNotice = applyUi(ui, { id: H.get('id'), stain: q.get('stain'), sub: q.get('sub'), sample: q.get('sample') });
 // Explore (issue #150): select a slab by (subject, stain, sample[, session]) as the pickers would, then open it whole, with
 // the other stains of its acquisition as channels. One open, not one per picker change.
@@ -461,7 +482,7 @@ async function openSample(o) {
   await open(null, (o.channels || []).filter((st) => typeof st === 'string'), (o.skip || []).filter((z) => typeof z === 'string'));
   return current;
 }
-window.__shell = { open, openSample, hook, shareUrl, uiState, restore, linkNotice, refreshInfo: updateInfo, get current() { return current; } };
+window.__shell = { open, openSample, hook, shareUrl, uiState, restore, linkNotice, refreshInfo: updateInfo, channels, get current() { return current; } };
 // the project file (issue #22): save / load / drop one; the modes UI shows its controls under the top bar's "Project" button
 installProject({ $, hook, uiState, restore, banner, assets, modes: () => window.__modes || null });
 // UI modes (issues #19, #176), the page's only layout: demo/modes.js lays the controls above out in five modes (Workbench holds
