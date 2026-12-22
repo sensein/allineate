@@ -1,7 +1,9 @@
 // sanitizeState / checkRunParams / classifySource (security review #26, F4, issue #69): accepted and refused states, rule by rule.
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { CHANNEL_SHADER as APP_CHANNEL_SHADER } from '../../app/src/channels.js';
 import {
+  CHANNEL_SHADER,
   LINE_SHADER,
   TRACE_OUTLINE_SHADER,
   NG_SHADER,
@@ -485,6 +487,18 @@ describe('sanitizeState: shaders', () => {
     const r = sanitizeState(state(image(slabUrl, { shaderControls: { lo: 4, hi: 'x', gamma: { range: [0, 1] }, 'bad key': 1 } })), ctx);
     expect(r.ask).toEqual([]);
     expect(r.state.layers![0]!.shaderControls).toEqual({ lo: 4 });
+  });
+  it("the channel shader of a multi-channel view is the app's own, with its color and checkbox controls (#18)", () => {
+    expect(CHANNEL_SHADER).toBe(APP_CHANNEL_SHADER);
+    expect(isPresetShader('image', CHANNEL_SHADER)).toBe(true);
+    expect(isPresetShader('annotation', CHANNEL_SHADER)).toBe(false);
+    const controls = { color: '#ff0000', fire: false, lo: 4.5, gamma: 0.7, w: { range: [0, 1] }, f: 'text', g: 'red' };
+    const r = sanitizeState(state(image(slabUrl, { shader: CHANNEL_SHADER, shaderControls: controls })), ctx);
+    expect(r.ask).toEqual([]);
+    expect(r.state.layers![0]!.shader).toBe(CHANNEL_SHADER);
+    expect(r.state.layers![0]!.shaderControls).toEqual({ color: '#ff0000', fire: false, lo: 4.5, gamma: 0.7 });
+    const plain = sanitizeState(state(image(slabUrl, { shaderControls: controls })), ctx);
+    expect(plain.state.layers![0]!.shaderControls).toEqual({ lo: 4.5, gamma: 0.7 });
   });
   it('an unknown shader is asked for and dropped without consent (the layer loads with the default shader)', () => {
     const r = sanitizeState(state(image(slabUrl, { shader: custom })), ctx);

@@ -1434,9 +1434,24 @@ var TRACE_OUTLINE_SHADER = `void main() {
     if (d < -prop_trace_half() || d >= prop_trace_half()) discard;
   }
 }`;
+var CHANNEL_SHADER = `// hwseg channel v1: one stain of a multi-channel view (color or fire LUT, log window, gamma)
+#uicontrol vec3 color color(default="#ffffff")
+#uicontrol bool fire checkbox(default=false)
+#uicontrol float lo slider(min=0, max=12, step=0.05, default=4)
+#uicontrol float hi slider(min=0, max=12, step=0.05, default=9)
+#uicontrol float contrast slider(min=0.2, max=4, step=0.05, default=1)
+#uicontrol float brightness slider(min=-0.5, max=0.5, step=0.01, default=0)
+#uicontrol float gamma slider(min=0.2, max=3, step=0.05, default=1)
+vec3 fireLut(float u) { return clamp(vec3(3.0 * u, 3.0 * u - 1.0, 3.0 * u - 2.0), 0.0, 1.0); }
+void main() {
+  float l = log(toNormalized(getDataValue()) * 65535.0 + 1.0);   // uint16 counts
+  float u = clamp((l - lo) / max(hi - lo, 0.01), 0.0, 1.0);
+  u = pow(clamp((u - 0.5) * contrast + 0.5 + brightness, 0.0, 1.0), gamma);
+  emitRGB(fire ? fireLut(u) : color * u);
+}`;
 var squash = (s) => s.replace(/\s+/g, " ").trim();
 function isPresetShader(type, shader) {
-  const presets = type === "image" ? [NG_SHADER] : type === "annotation" ? [LINE_SHADER, TRACE_OUTLINE_SHADER] : [];
+  const presets = type === "image" ? [NG_SHADER, CHANNEL_SHADER] : type === "annotation" ? [LINE_SHADER, TRACE_OUTLINE_SHADER] : [];
   return presets.some((p) => squash(p) === squash(shader));
 }
 var isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
@@ -1738,13 +1753,15 @@ function classifySource(url, ctx) {
     return refused(`a local-network address (${u.hostname})`);
   return { kind: "host", host: u.host, url };
 }
-function cleanControls(c, loose, limits) {
+function cleanControls(c, kind, limits) {
   if (!isObj(c)) return void 0;
   const out = {};
+  const loose = kind === "custom";
   for (const [k, v] of Object.entries(c).slice(0, limits.shaderControls)) {
     if (!/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(k)) continue;
     if (isNum(v)) out[k] = v;
-    else if (loose && typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v)) out[k] = v;
+    else if (kind !== "preset" && typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v)) out[k] = v;
+    else if (kind === "channel" && typeof v === "boolean") out[k] = v;
     else if (loose && isObj(v) && Object.entries(v).every(([q, a]) => ["range", "window", "channel"].includes(q) && Array.isArray(a) && a.every(isNum)))
       out[k] = v;
   }
@@ -1909,7 +1926,8 @@ function sanitizeState(state, ctx) {
     if (dropShader) {
       for (const k of ["shader", "shaderControls", "skeletonRendering", "skeletonShader", "segmentColorShader"]) delete layer[k];
     } else if (layer.shaderControls !== void 0) {
-      const c = cleanControls(layer.shaderControls, custom, limits);
+      const channel = type === "image" && typeof layer.shader === "string" && squash(layer.shader) === squash(CHANNEL_SHADER);
+      const c = cleanControls(layer.shaderControls, custom ? "custom" : channel ? "channel" : "preset", limits);
       if (c) layer.shaderControls = c;
       else delete layer.shaderControls;
     }
@@ -1997,6 +2015,7 @@ function runWaitText(why, r, limits = RUN_BUDGET) {
 export {
   BUILTIN_KINDS,
   CACHE_POLICY,
+  CHANNEL_SHADER,
   CLAIM,
   HEADER_ONLY,
   HW_PREFIX,

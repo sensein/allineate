@@ -175,10 +175,30 @@ export const TRACE_OUTLINE_SHADER = `void main() {
     if (d < -prop_trace_half() || d >= prop_trace_half()) discard;
   }
 }`;
+/**
+ * The shader of a channel in a multi-channel view (packages/app/src/channels.ts, #18): one stain in a color or the fire look-up
+ * table, with the single-stain shader's window. Its controls hold a color (`#rrggbb`) and a checkbox besides numbers. A copy:
+ * packages/core/test/sanitize.test.ts checks that it is the one channels.ts writes.
+ */
+export const CHANNEL_SHADER = `// hwseg channel v1: one stain of a multi-channel view (color or fire LUT, log window, gamma)
+#uicontrol vec3 color color(default="#ffffff")
+#uicontrol bool fire checkbox(default=false)
+#uicontrol float lo slider(min=0, max=12, step=0.05, default=4)
+#uicontrol float hi slider(min=0, max=12, step=0.05, default=9)
+#uicontrol float contrast slider(min=0.2, max=4, step=0.05, default=1)
+#uicontrol float brightness slider(min=-0.5, max=0.5, step=0.01, default=0)
+#uicontrol float gamma slider(min=0.2, max=3, step=0.05, default=1)
+vec3 fireLut(float u) { return clamp(vec3(3.0 * u, 3.0 * u - 1.0, 3.0 * u - 2.0), 0.0, 1.0); }
+void main() {
+  float l = log(toNormalized(getDataValue()) * 65535.0 + 1.0);   // uint16 counts
+  float u = clamp((l - lo) / max(hi - lo, 0.01), 0.0, 1.0);
+  u = pow(clamp((u - 0.5) * contrast + 0.5 + brightness, 0.0, 1.0), gamma);
+  emitRGB(fire ? fireLut(u) : color * u);
+}`;
 const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
 /** Whether `shader` is one of the app's own shaders for this layer type (whitespace aside). */
 export function isPresetShader(type: string, shader: string): boolean {
-  const presets = type === 'image' ? [NG_SHADER] : type === 'annotation' ? [LINE_SHADER, TRACE_OUTLINE_SHADER] : [];
+  const presets = type === 'image' ? [NG_SHADER, CHANNEL_SHADER] : type === 'annotation' ? [LINE_SHADER, TRACE_OUTLINE_SHADER] : [];
   return presets.some((p) => squash(p) === squash(shader));
 }
 
@@ -634,13 +654,16 @@ export interface SanitizeResult {
   runs: RunInfo[];
 }
 
-function cleanControls(c: unknown, loose: boolean, limits: StateLimits): Record<string, unknown> | undefined {
+/** shader controls: numbers for the presets, also colors and checkboxes for the channel shader, also ranges for a custom shader */
+function cleanControls(c: unknown, kind: 'preset' | 'channel' | 'custom', limits: StateLimits): Record<string, unknown> | undefined {
   if (!isObj(c)) return undefined;
   const out: Record<string, unknown> = {};
+  const loose = kind === 'custom';
   for (const [k, v] of Object.entries(c).slice(0, limits.shaderControls)) {
     if (!/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(k)) continue;
     if (isNum(v)) out[k] = v;
-    else if (loose && typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v)) out[k] = v;
+    else if (kind !== 'preset' && typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v)) out[k] = v;
+    else if (kind === 'channel' && typeof v === 'boolean') out[k] = v;
     else if (
       loose &&
       isObj(v) &&
@@ -828,7 +851,8 @@ export function sanitizeState(state: unknown, ctx: SanitizeContext): SanitizeRes
     if (dropShader) {
       for (const k of ['shader', 'shaderControls', 'skeletonRendering', 'skeletonShader', 'segmentColorShader']) delete layer[k];
     } else if (layer.shaderControls !== undefined) {
-      const c = cleanControls(layer.shaderControls, custom, limits);
+      const channel = type === 'image' && typeof layer.shader === 'string' && squash(layer.shader) === squash(CHANNEL_SHADER);
+      const c = cleanControls(layer.shaderControls, custom ? 'custom' : channel ? 'channel' : 'preset', limits);
       if (c) layer.shaderControls = c;
       else delete layer.shaderControls;
     }
