@@ -33,7 +33,9 @@ with *T* the tissue, *b* the counts without light, *p* the profile across a stri
 3. **Depth.** *d* is the median brightness against the middle of the same column.
 4. **Fine lines.** `refine_rows` adds the lines that level 5 is too coarse to show, from a few thin crops of level 2. Finer levels add about 0.3 %.
 
-The model has no term that depends on the place in the slab. That is the safeguard: it cannot follow anatomy.
+The field depends on the row of the strip, on the depth between the faces and on the strip, and on nothing else. That is the safeguard: it is the same everywhere along x, so it cannot follow gray matter, layers or vessels. It can still take up real differences that run exactly along the strips or that the whole slab shares through its depth; see "Does it erase real structure?".
+
+**When it refuses or warns.** `estimate` raises an error when there are no two faces, when there is almost no signal, or when most neighboring strips show different tissue where they overlap (spread of the log ratio above 0.25; usual value 0.06). When only some strips do, their overlap is not used. `record["warnings"]` lists those strips, strips with almost no light, and unusual strip factors.
 
 ```python
 from hwseg import illumination as IL
@@ -43,29 +45,39 @@ even = mul * raw + add                                                    # or f
 text = fld.to_json()                                                      # and IlluminationField.from_json(text)
 ```
 
-`check_origins` and `drop_repeats` should be run on the strip positions first, see "Positions of the strips". `sheet` samples the surface at a given depth between the faces.
+`check_origins`, `repair_z`, `split_layers` and `drop_repeats` should be run on the strip positions first (`load` in the script below does it), see "Positions of the strips". `sheet` samples the surface at a given depth between the faces.
 
 ![Parts of the model](figures/illumination/model.png)
 
 ## Results
 
-Medians over the slabs, in percent. "Strip pattern" is the part of the brightness along y that repeats from strip to strip, peak to peak. "Overlap" is the difference between two images of the same tissue.
+Medians in percent. "Strip pattern" is the part of the brightness along y that repeats from strip to strip, peak to peak. "Overlap" is the difference between two images of the same tissue.
 
 | Approach | Strip pattern | Fine lines | Overlap | Change with depth |
 |---|---|---|---|---|
-| as stored | 40.4 | 5.6 | 34.1 | 28.2 |
-| seam option of the app today | 42.4 | 5.8 | 22.2 | 28.1 |
-| one factor per strip, from the overlaps | 17.5 | 2.5 | 2.4 | 28.2 |
-| shared profile from the mean of the rows (as BaSiC and CIDRE do) | 2.9 | 1.6 | 2.7 | 28.2 |
-| profile + overlaps, without depth | 2.7 | 1.3 | 0.5 | 28.2 |
-| **full model** | **2.8** | **1.3** | **0.6** | **0.8** |
+| as stored | 37.7 | 5.3 | 35.1 | 29.0 |
+| seam option of the app today | 37.5 | 5.5 | 18.0 | 28.9 |
+| one factor per strip, from the overlaps | 19.9 | 2.6 | 2.3 | 29.0 |
+| shared profile from the mean of the rows (as BaSiC and CIDRE do) | 3.9 | 1.4 | 2.1 | 29.0 |
+| profile + overlaps, without depth | 2.7 | 1.3 | 0.5 | 29.0 |
+| **full model** | **2.8** | **1.3** | **0.6** | **0.7** |
 
-These are 12 slabs that were not used to develop the method, run once. A shared profile is what matters; the overlaps add agreement between strips, and the depth term evens the planes.
+These are the 36 slabs of the four test rounds below that the method accepts, all run with the final code. In places along x that were left out of the fit, the difference in the overlaps falls from 34.9 to 0.9.
 
-**Slabs not used for development**, in two rounds, because the first round led to two changes:
+**All acquisitions.** Outside the held-out tissue there are 476. An earlier state of this code (before the voxel size was taken from the other strips) fitted 416 of them and refused 60 with a reason, mostly U01hm15x. The strip pattern fell from a median of 28.7 to 2.7 and became larger in none.
 
-- Round 1, 12 slabs: 10 even. Two kept visible steps: sample 11 YO, where one strip has 2.3 times the counts of the others and a safety limit left it alone, and sample 76 LEC, where three strips had been taken again and the wrong one was kept. Both causes were removed, and both slabs are even now (pattern 5 % and 4 %).
-- Round 2, 8 other slabs with the changed method: 7 even by eye. The eighth, sample 65 NN, holds a few counts of signal. Such acquisitions are now refused with an error. In sample 170 LEC the number is high (17 %) although no strip is visible; with 6 strips and little tissue the measure is not reliable.
+**How the method was tested.** The six slabs of samples 99 and 128 were used to build it. Then came four rounds, each on slabs not used before. Every round but the last led to changes, so only round 4 tests something close to the final method:
+
+| Round | Slabs | What happened | What changed after it |
+|---|---|---|---|
+| 1 | 10 | 5 even, 1 partly, 4 failed | robust fit, strip positions in voxels, faces of the slab in haze |
+| 2 | 10 | 6 even, 1 wrong, 1 without signal but fitted, 2 not run because of an error in the comparison | extra strips dropped, faces of thick slabs |
+| 3 | 12 | 10 even, 2 with visible steps | choice among extra strips, much brighter strips corrected |
+| 4 | 8 | 7 even by eye, 1 without signal | acquisitions without signal are refused; the limit (15 counts) was set after seeing this slab |
+
+After round 4 a review on all acquisitions led to the checks of positions and overlaps. They change the result only where strips are misplaced.
+
+**Where it is weakest:** sample 170, LEC, still measures 17 (6 strips, little tissue; no strip is visible), and sample 25, LEC, 11.
 
 ![Along the center line](figures/illumination/center-line.png)
 
@@ -73,21 +85,25 @@ These are 12 slabs that were not used to develop the method, run once. A shared 
 
 ## Does it erase real structure?
 
-Known patterns were multiplied into the raw strips, and everything was estimated again. The table shows how much of each was left (1 = all). The last column adds a smooth field (8 mm, tissue-aware) on top, the usual way to make a slab look even.
+Known patterns were multiplied into the raw strips, and everything was estimated again. The table shows how much of each was left (1 = all): median, and range in brackets, by the number of strips.
 
-| Pattern | Left, median (lowest), 12 slabs | With a smooth field on top |
-|---|---|---|
-| spots, 4 mm, 20 % | 1.00 (1.00) | 0.75 |
-| slope along the strips, 30 % | 1.00 (1.00) | 0.32 |
-| slope across the strips, 30 % | 1.00 (0.94) | 0.43 |
-| region with a sharp border, 15 % | 1.00 (0.99) | 0.76 |
-| one band of 1 mm exactly along a strip | 0.89 (0.61) | 0.85 |
-| bands along the strips, 5 mm apart | 0.98 (0.56) | 0.98 |
+| Pattern | 2 strips (3 slabs) | 3 strips (7) | 4 or 5 (6) | 6 or 7 (8) | 8 or more (33) |
+|---|---|---|---|---|---|
+| spots, 4 mm, 20 % | 1.00 | 1.00 (0.94 to 1.00) | 1.00 | 1.00 (1.00 to 1.22) | 1.00 |
+| slope along the strips, 30 % | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
+| slope across the strips, 30 % | 0.98 (0.92 to 1.02) | 0.94 (0.91 to 0.95) | 0.98 | 0.99 | 1.00 (0.97 to 1.00) |
+| region with a sharp border, 15 % | too small | 0.88 (0.69 to 1.17) | 0.99 | 1.00 (0.99 to 1.44) | 1.00 |
+| **one band of 1 mm along a strip, whole width of the slab** | **0.01** | **0.59** (0.32 to 0.69) | **0.76** (0.70 to 0.78) | **0.83** (0.68 to 0.86) | **0.89** (0.84 to 0.94) |
+| bands along the strips, 5 mm apart | 0.18 | 0.49 | 0.96 (0.75 to 0.99) | 0.96 (0.30 to 1.00) | 0.99 (0.39 to 1.00) |
+| **gradient through the depth, shared by the whole slab, 30 %** | **0.01** | **0.01** | **0.00** | **0.03** | **0.00** |
 
-- A smooth field erases half or more of a real slow difference, so it is **not** part of the method. Slow differences across the slab stay in the image. The data cannot tell whether they come from the tissue, the stain or the light.
-- A structure that runs exactly along the strips for most of the slab loses about a tenth, and more on slabs with 2 or 3 strips (the lowest values are from a slab with 3 strips).
-- A pattern that repeats at the spacing of the strips is removed. No method can tell it from the profile.
-- Contrast along a row (across a cortex, a vessel or a cell) cannot change, because the field is constant there apart from the smooth depth term.
+What this means:
+
+- **Differences along a strip are safe.** The field does not change along x, apart from the smooth depth term, so contrast across a cortex, a vessel or a cell in that direction stays.
+- **Structure that runs exactly along the strips is not.** The fewer strips there are, the more of it is taken for the profile, and with two strips nearly all. The lost part comes back as a faint inverse line at the same row of the other strips. With 2 or 3 strips, do not measure thin structures that run along x.
+- **A pattern that repeats at the spacing of the strips is removed.** No method can tell it from the profile.
+- **Every change with depth that the whole slab shares is removed,** also a real one, such as a stain that did not reach the middle.
+- **Slow differences across the slab stay,** whether they come from the tissue, the stain or the light. A smooth field on top (8 mm, tissue-aware), the usual way to make a slab look even, would leave only a third to a half of a real slope with 8 or more strips. It is not part of the method.
 
 ## The corrected images in the archive
 
@@ -101,9 +117,12 @@ The correction needs to know where strips overlap. Several problems turned up:
 
 - **Positions in voxels.** In 35 acquisitions the offsets are stored in voxels instead of micrometers: 21 of mEhm, 9 of U01hm15x and 5 of MITU01. The images confirm it for all 21 of mEhm (correlation of neighbors 0.50 to 0.90 at the repaired place, 0.00 to 0.23 at the stored one) and for samples 110 and 179 of MITU01. Sample 88 (3 stains) has too little signal to tell. `check_origins` repairs these and says so.
 - **Reversed order.** In the 9 of U01hm15x the strips also run the other way along y (figure below). All registered acquisitions of that subject do the same. Pass `nominal_reversed=True` there.
-- **Two layers.** Many acquisitions of U01hm15x have strips at two depths, about 620 µm apart. They share a place along y and are not repeats; `drop_repeats` treats each layer by itself.
+- **Two layers.** Many acquisitions of U01hm15x have strips at two depths, about 620 µm apart. They share a place along y and are not repeats. `split_layers` separates them, and each layer is fitted by itself.
+- **Wrong z.** In ten acquisitions of MITU01 some strips carry another z than the rest. z holds the sample number times 2 mm, and the number is wrong or missing. `repair_z` removes the whole steps.
+- **Voxel size.** In six acquisitions one strip states 1 µm; the others give the right size.
 - **Extra strips.** 37 acquisitions hold strips that lie mostly over others, sometimes dark. `drop_repeats` keeps the ones with even spacing.
-- **Strips without data** read as zeros. Zeros are ignored in the estimate and stay zero.
+- **Strips that do not line up.** In ten acquisitions most neighbors show different tissue in their overlap; these are refused. In about thirty more it concerns one or a few strips.
+- **Strips without data** read as zeros. Zeros are ignored in the estimate and stay zero; corrected voxels with data never become zero.
 
 ![Strips in the stored order and reversed](figures/illumination/strip-order.jpg)
 
@@ -121,8 +140,8 @@ The correction needs to know where strips overlap. Several problems turned up:
 2. Apply it where the seam option is applied today, when a strip's crop is read (`demo/zarr.js`), at every level and for every view.
 3. Replace the option "correct strip seams" by "even illumination", off by default at first, with a note in the layer panel when it is on. Measurements and exported labels should record it.
 4. Add a view of the center surface, which shows the whole slab in one picture where a plane cuts through a bent slab.
-5. Use `check_origins` and `drop_repeats` when strips are grouped, also without the correction.
+5. Use the checks of the positions when strips are grouped, also without the correction.
 
 ## Reproduce
 
-`python scripts/illumination_eval.py --cache DIR --out DIR sub-MITU01:128:YO` reads level 5 over HTTP (or from a local copy named in `DANDI_ZARR`) and writes the numbers above. Donor SChmi53 and samples 155 to 157 of MITU01 are held out and refused. Numbers and asset ids of every slab: [runs/illumination/results.json](runs/illumination/results.json). Data: DANDI:000108, draft of 22 December 2026, CC-BY-4.0.
+`python scripts/illumination_eval.py --cache DIR --out DIR sub-MITU01:128:YO` (add `:session` where a stain was imaged twice) reads level 5 over HTTP (or from a local copy named in `DANDI_ZARR`) and writes the numbers above. Donor SChmi53 and samples 155 to 157 of MITU01 are held out and refused. Numbers and asset ids of every slab: [runs/illumination/results.json](runs/illumination/results.json). Data: DANDI:000108, draft of 22 December 2026, CC-BY-4.0.

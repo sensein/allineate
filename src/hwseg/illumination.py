@@ -11,10 +11,11 @@ So the model of the counts is, for strip i, row y of the strip and relative dept
 
     I = b + T * exp(a_i + p(y) + q(y) * (2 f - 1) + d(f))
 
-with T the tissue signal and b the count level without light. Nothing in it depends on x or on the place in the slab,
-except through the slab's two faces, which are smooth surfaces. The field can therefore not follow gray matter, layers
-or vessels. A smooth difference between regions stays in the image, whether it comes from the tissue, the stain or the
-light: the data cannot tell these apart.
+with T the tissue signal and b the count level without light. Nothing in it depends on x, except through the slab's two
+faces, which are smooth surfaces, so the field cannot follow gray matter, layers or vessels. It can take up real
+differences that run exactly along the strips (the more, the fewer strips there are) and any change with depth that the
+whole slab shares. A smooth difference between regions stays in the image, whether it comes from the tissue, the stain or
+the light: the data cannot tell these apart.
 
 ``estimate`` reads one coarse level (5 is enough) and returns an ``IlluminationField``. ``refine_rows`` adds the fine
 lines from a finer level. ``IlluminationField.fields`` gives a multiplicative and an additive field for any box of any

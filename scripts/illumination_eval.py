@@ -114,9 +114,13 @@ def load(cache, sub, sample, stain, level=5, run="1", corr=False, session=None, 
     d = np.load(f)
     k, notes, chunk = 2 ** level, [], [str(c) for c in d["chunk"]]
     scale = np.array(d["scale"], float)
-    if np.allclose(scale[0], k):
+    lost = np.isclose(scale, k).all(1)                                       # stored as 1 um
+    if lost.all():
         scale[:] = voxel_of_siblings(cache, sub, sample, level)
         notes.append("voxel size from another stain")
+    elif lost.any():
+        scale[lost] = np.median(scale[~lost], 0)
+        notes.append("voxel size from the other strips: chunks " + " ".join(c for c, q in zip(chunk, lost) if q))
     size = np.array([d[f"v{i}"].shape for i in range(len(chunk))]) * scale
     tr, note = IL.check_origins(d["tr"], scale[0] / k, d["v0"].shape[1] * k, nominal_reversed=sub == "sub-U01hm15x")
     if note == "implausible":
@@ -208,7 +212,7 @@ def overlap_only(fld, S):
         r[i + 1], r[i] = 1, -1
         A.append(r)
         y.append(m)
-    a = np.linalg.lstsq(np.vstack([A, 0.05 * np.eye(n)]), np.r_[y, np.zeros(n)], rcond=None)[0]
+    a = np.linalg.lstsq(np.vstack([*A, 0.05 * np.eye(n)]), np.r_[y, np.zeros(n)], rcond=None)[0]
     z = np.zeros_like(fld.rows)
     return flat(fld, strip_log=a, rows=z, rows_depth=z, depth=np.zeros_like(fld.depth), log_reference=0.0)
 
