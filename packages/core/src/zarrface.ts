@@ -1,7 +1,8 @@
 // A virtual volume as a small OME-Zarr (v2, raw chunks): the same provider and chunks as the `precomputed` form (host.ts), other
 // file names. Neuroglancer's `precomputed` always has a unit, so an image without a pixel size cannot be shown in that form; an
 // OME-Zarr axis without a unit counts pixels. Paths: `.zattrs`, `.zarray` (absent at the root), `<scale>/.zarray`,
-// `<scale>/<c>/<z>/<y>/<x>` (without `<c>` for one channel). Pure.
+// `<scale>/<x>/<y>/<z>/<c>` (without `<c>` for one channel). The axes are x, y, z, c with x fastest (order F), as our chunks are:
+// with z first Neuroglancer shows planes half a screen pixel too early, which with thin planes is the wrong plane. Pure.
 import { bytesPerVoxel, clipToScale, type Box3, type DataType, type PrecomputedInfo, type ScaleInfo } from './volumes.js';
 
 const DTYPE: Record<DataType, string> = {
@@ -17,27 +18,25 @@ const DTYPE: Record<DataType, string> = {
 const AXES = ['x', 'y', 'z'] as const;
 const chunkOf = (s: ScaleInfo) => s.chunk_sizes[0]!;
 
-/** `.zattrs`: axes c?, z, y, x with a unit where the size is known, and one dataset per scale at its place. */
+/** `.zattrs`: axes x, y, z, c? with a unit where the size is known, and one dataset per scale at its place. */
 export function zarrAttrs(info: PrecomputedInfo): unknown {
-  const s0 = info.scales[0]!;
   const many = info.num_channels > 1;
-  // translations name voxel centres; the first scale keeps its corner at voxel_offset, coarser voxels are centred on what they cover
-  const place = (s: ScaleInfo, a: number) => s.voxel_offset[a]! * s.resolution[a]! + (s.resolution[a]! - s0.resolution[a]!) / 2;
+  // OME-Zarr names voxel centers: voxel i of the image covers i to i + 1 in the view, at every scale
+  const place = (s: ScaleInfo, a: number) => (s.voxel_offset[a]! + 0.5) * s.resolution[a]!;
   const unit = (a: number) => (info.pixelAxes?.[a] ? 1000 : 1); // an axis without a unit is given in level-0 pixels, stored as 1000 per pixel
-  const zyx = [2, 1, 0];
   return {
     multiscales: [
       {
         version: '0.4',
         axes: [
+          ...[0, 1, 2].map((a) => ({ name: AXES[a]!, type: 'space', ...(info.pixelAxes?.[a] ? {} : { unit: 'nanometer' }) })),
           ...(many ? [{ name: 'c', type: 'channel' }] : []),
-          ...zyx.map((a) => ({ name: AXES[a]!, type: 'space', ...(info.pixelAxes?.[a] ? {} : { unit: 'nanometer' }) })),
         ],
         datasets: info.scales.map((s) => ({
           path: s.key,
           coordinateTransformations: [
-            { type: 'scale', scale: [...(many ? [1] : []), ...zyx.map((a) => s.resolution[a]! / unit(a))] },
-            { type: 'translation', translation: [...(many ? [0] : []), ...zyx.map((a) => place(s, a) / unit(a))] },
+            { type: 'scale', scale: [...[0, 1, 2].map((a) => s.resolution[a]! / unit(a)), ...(many ? [1] : [])] },
+            { type: 'translation', translation: [...[0, 1, 2].map((a) => place(s, a) / unit(a)), ...(many ? [0] : [])] },
           ],
         })),
       },
@@ -47,16 +46,15 @@ export function zarrAttrs(info: PrecomputedInfo): unknown {
 
 export function zarrArray(info: PrecomputedInfo, s: ScaleInfo): unknown {
   const c = info.num_channels > 1 ? [info.num_channels] : [];
-  const [cx, cy, cz] = chunkOf(s);
   return {
     zarr_format: 2,
-    shape: [...c, s.size[2], s.size[1], s.size[0]],
-    chunks: [...c, cz, cy, cx],
+    shape: [...s.size, ...c],
+    chunks: [...chunkOf(s), ...c],
     dtype: DTYPE[info.data_type],
     compressor: null,
     filters: null,
     fill_value: 0,
-    order: 'C',
+    order: 'F',
     dimension_separator: '/',
   };
 }
@@ -70,8 +68,8 @@ export function parseZarrPath(path: string, channels: number): ZarrPath | null {
   if (!m) return null;
   if (m[2] === '.zarray') return { kind: 'array', scale: m[1]! };
   const n = m[2]!.split('/').map(Number);
-  if (channels > 1 && n.shift() !== 0) return null;
-  return n.length === 3 ? { kind: 'chunk', scale: m[1]!, at: [n[2]!, n[1]!, n[0]!] } : null;
+  if (channels > 1 && n.pop() !== 0) return null;
+  return n.length === 3 ? { kind: 'chunk', scale: m[1]!, at: [n[0]!, n[1]!, n[2]!] } : null;
 }
 
 /** The voxels (x, y, z) of chunk `at` (x, y, z) inside the scale, or null when there are none. */

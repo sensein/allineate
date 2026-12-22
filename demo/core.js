@@ -11,6 +11,57 @@ function viewKey(state, ignoreLayer = () => false) {
 }
 var cloneState = (x) => JSON.parse(JSON.stringify(x));
 
+// packages/core/src/source.ts
+var FILE_VOLUME_ID = /^f[0-9a-f]{64}$/;
+var fileVolumeAddress = (id, voxel) => `${id}.${voxel.map((v) => v === null ? "p" : v.toFixed(9).replace(/\.?0+$/, "")).join("_")}`;
+var SIZE = "(p|\\d{1,7}(?:\\.\\d{1,9})?)";
+var ADDRESS = new RegExp(`^(f[0-9a-f]{64})\\.${SIZE}_${SIZE}_${SIZE}$`);
+function parseFileVolumeAddress(text) {
+  const m = ADDRESS.exec(text);
+  if (!m) return null;
+  const voxel = [m[2], m[3], m[4]].map((v) => v === "p" ? null : Number(v));
+  return voxel.some((v) => v === 0) ? null : { id: m[1], voxel };
+}
+var FINGERPRINT = { wholeBytes: 256 << 20, samples: 64, sampleBytes: 1 << 20 };
+function sampleRanges(size) {
+  const { samples: n, sampleBytes: b } = FINGERPRINT;
+  return Array.from({ length: n }, (_, i) => {
+    const at2 = Math.floor((size - b) * i / (n - 1));
+    return [at2, at2 + b];
+  });
+}
+var identityText = (files, options) => JSON.stringify(["allineate.image/1", files.map((f) => [f.size, f.digest]), [!!options.reverse, options.series ?? 0, options.time ?? 0]]);
+function planeLevels(size, voxel, target = 1024) {
+  const [nz, ny, nx] = size;
+  const out = [];
+  for (let f = 1; ; f *= 2) {
+    const shape = [nz, Math.ceil(ny / f), Math.ceil(nx / f)];
+    out.push({ shape, factor: [1, f, f], sp: [voxel[0] ?? 1, (voxel[1] ?? 1) * f, (voxel[2] ?? 1) * f] });
+    if (Math.max(shape[1], shape[2]) <= target) return out;
+  }
+}
+function volumeInfoJson(v, levels) {
+  return {
+    "@type": "neuroglancer_multiscale_volume",
+    type: "image",
+    data_type: v.dtype,
+    num_channels: v.channels.length,
+    pixelAxes: [v.voxel[2] === null, v.voxel[1] === null, v.voxel[0] === null],
+    scales: levels.map((L, l) => ({
+      key: String(l),
+      size: [L.shape[2], L.shape[1], L.shape[0]],
+      resolution: [L.sp[2] * 1e3, L.sp[1] * 1e3, L.sp[0] * 1e3],
+      chunk_sizes: [[256, 256, 1]],
+      encoding: "raw",
+      voxel_offset: [0, 0, 0]
+    }))
+  };
+}
+var levelFactor = (levels, l) => {
+  const f = levels[l]?.factor;
+  return f ? [f[0] ?? 1, f[1] ?? 1, f[2] ?? 1] : 2 ** l;
+};
+
 // packages/core/src/volumes.ts
 var VOLUME_KINDS = ["slab", "seg", "vol"];
 var KINDS = VOLUME_KINDS.join("|");
@@ -353,7 +404,8 @@ function imageSource(layers) {
   if (!L) throw new Error("no image layer");
   for (const u of sourceUrls([L])) {
     const v = volumeIdOf(u);
-    if (v && v.which === "vol") return { ids: [v.id], virtual: true, seams: false };
+    const file = v && v.which === "vol" ? parseFileVolumeAddress(v.id) : null;
+    if (file) return { ids: [file.id], virtual: true, seams: false };
     const slab = v && v.which === "slab" ? parseSlabId(v.id) : null;
     if (slab) return { ids: slab.ids, virtual: true, seams: slab.seams };
   }
@@ -401,48 +453,6 @@ function padRange([a, b], margin = 0.15) {
   return [a - m, b + m];
 }
 
-// packages/core/src/source.ts
-var FILE_VOLUME_ID = /^f[0-9a-f]{64}$/;
-var FINGERPRINT = { wholeBytes: 256 << 20, samples: 64, sampleBytes: 1 << 20 };
-function sampleRanges(size) {
-  const { samples: n, sampleBytes: b } = FINGERPRINT;
-  return Array.from({ length: n }, (_, i) => {
-    const at2 = Math.floor((size - b) * i / (n - 1));
-    return [at2, at2 + b];
-  });
-}
-var identityText = (files, options) => JSON.stringify(["allineate.image/1", files.map((f) => [f.size, f.digest]), [!!options.reverse, options.series ?? 0, options.time ?? 0]]);
-function planeLevels(size, voxel, target = 1024) {
-  const [nz, ny, nx] = size;
-  const out = [];
-  for (let f = 1; ; f *= 2) {
-    const shape = [nz, Math.ceil(ny / f), Math.ceil(nx / f)];
-    out.push({ shape, factor: [1, f, f], sp: [voxel[0] ?? 1, (voxel[1] ?? 1) * f, (voxel[2] ?? 1) * f] });
-    if (Math.max(shape[1], shape[2]) <= target) return out;
-  }
-}
-function volumeInfoJson(v, levels) {
-  return {
-    "@type": "neuroglancer_multiscale_volume",
-    type: "image",
-    data_type: v.dtype,
-    num_channels: v.channels.length,
-    pixelAxes: [v.voxel[2] === null, v.voxel[1] === null, v.voxel[0] === null],
-    scales: levels.map((L, l) => ({
-      key: String(l),
-      size: [L.shape[2], L.shape[1], L.shape[0]],
-      resolution: [L.sp[2] * 1e3, L.sp[1] * 1e3, L.sp[0] * 1e3],
-      chunk_sizes: [[256, 256, 1]],
-      encoding: "raw",
-      voxel_offset: [0, 0, 0]
-    }))
-  };
-}
-var levelFactor = (levels, l) => {
-  const f = levels[l]?.factor;
-  return f ? [f[0] ?? 1, f[1] ?? 1, f[2] ?? 1] : 2 ** l;
-};
-
 // packages/core/src/zarrface.ts
 var DTYPE = {
   uint8: "|u1",
@@ -457,24 +467,22 @@ var DTYPE = {
 var AXES = ["x", "y", "z"];
 var chunkOf = (s) => s.chunk_sizes[0];
 function zarrAttrs(info) {
-  const s0 = info.scales[0];
   const many = info.num_channels > 1;
-  const place = (s, a) => s.voxel_offset[a] * s.resolution[a] + (s.resolution[a] - s0.resolution[a]) / 2;
+  const place = (s, a) => (s.voxel_offset[a] + 0.5) * s.resolution[a];
   const unit = (a) => info.pixelAxes?.[a] ? 1e3 : 1;
-  const zyx = [2, 1, 0];
   return {
     multiscales: [
       {
         version: "0.4",
         axes: [
-          ...many ? [{ name: "c", type: "channel" }] : [],
-          ...zyx.map((a) => ({ name: AXES[a], type: "space", ...info.pixelAxes?.[a] ? {} : { unit: "nanometer" } }))
+          ...[0, 1, 2].map((a) => ({ name: AXES[a], type: "space", ...info.pixelAxes?.[a] ? {} : { unit: "nanometer" } })),
+          ...many ? [{ name: "c", type: "channel" }] : []
         ],
         datasets: info.scales.map((s) => ({
           path: s.key,
           coordinateTransformations: [
-            { type: "scale", scale: [...many ? [1] : [], ...zyx.map((a) => s.resolution[a] / unit(a))] },
-            { type: "translation", translation: [...many ? [0] : [], ...zyx.map((a) => place(s, a) / unit(a))] }
+            { type: "scale", scale: [...[0, 1, 2].map((a) => s.resolution[a] / unit(a)), ...many ? [1] : []] },
+            { type: "translation", translation: [...[0, 1, 2].map((a) => place(s, a) / unit(a)), ...many ? [0] : []] }
           ]
         }))
       }
@@ -483,16 +491,15 @@ function zarrAttrs(info) {
 }
 function zarrArray(info, s) {
   const c = info.num_channels > 1 ? [info.num_channels] : [];
-  const [cx, cy, cz] = chunkOf(s);
   return {
     zarr_format: 2,
-    shape: [...c, s.size[2], s.size[1], s.size[0]],
-    chunks: [...c, cz, cy, cx],
+    shape: [...s.size, ...c],
+    chunks: [...chunkOf(s), ...c],
     dtype: DTYPE[info.data_type],
     compressor: null,
     filters: null,
     fill_value: 0,
-    order: "C",
+    order: "F",
     dimension_separator: "/"
   };
 }
@@ -502,8 +509,8 @@ function parseZarrPath(path, channels) {
   if (!m) return null;
   if (m[2] === ".zarray") return { kind: "array", scale: m[1] };
   const n = m[2].split("/").map(Number);
-  if (channels > 1 && n.shift() !== 0) return null;
-  return n.length === 3 ? { kind: "chunk", scale: m[1], at: [n[2], n[1], n[0]] } : null;
+  if (channels > 1 && n.pop() !== 0) return null;
+  return n.length === 3 ? { kind: "chunk", scale: m[1], at: [n[0], n[1], n[2]] } : null;
 }
 function zarrChunkBox(s, at2) {
   const c = chunkOf(s);
@@ -1328,7 +1335,7 @@ var isFileShader = (s) => [FILE_RGB_SHADER, ...Array.from({ length: FILE_CHANNEL
 );
 function fileNgState(v, url, panel, windows = null) {
   const dim = (u) => u === null ? [1, ""] : [um(u), "m"];
-  const dims = { z: dim(v.voxel[0]), y: dim(v.voxel[1]), x: dim(v.voxel[2]) };
+  const dims = { x: dim(v.voxel[2]), y: dim(v.voxel[1]), z: dim(v.voxel[0]) };
   const [nz, ny, nx] = v.size;
   const n = v.channels.length;
   const range = (c) => ({ range: [...windows?.[c] ?? [0, 1]] });
@@ -1342,7 +1349,7 @@ function fileNgState(v, url, panel, windows = null) {
   return {
     dimensions: dims,
     displayDimensions: ["x", "y", "z"],
-    position: [v.shape === "volume" ? Math.floor(nz / 2) + 0.5 : 0.5, ny / 2, nx / 2],
+    position: [nx / 2, ny / 2, v.shape === "volume" ? Math.floor(nz / 2) + 0.5 : 0.5],
     crossSectionScale: Math.max(nx / Math.max(panel.width, 300), ny / Math.max(panel.height, 300)) * 1.05,
     layout: "xy",
     showDefaultAnnotations: false,
@@ -1350,7 +1357,7 @@ function fileNgState(v, url, panel, windows = null) {
       {
         type: "image",
         name: v.name.slice(0, 80),
-        source: n > 1 ? { url, transform: { outputDimensions: { "c^": [1, ""], ...dims } } } : url,
+        source: n > 1 ? { url, transform: { outputDimensions: { ...dims, "c^": [1, ""] } } } : url,
         tab: "rendering",
         shader: fileShader(n, v.rgb),
         ...Object.keys(controls).length ? { shaderControls: controls } : {}
@@ -1949,9 +1956,10 @@ function classifySource(url, ctx) {
       return form === "zarr" ? `zarr://${p}/` : `precomputed://${p}`;
     };
     if (v[2] === "vol") {
-      if (!FILE_VOLUME_ID.test(id)) return refused("a malformed image id");
-      if (!ctx.fileIds?.has(id)) return refused("an image from a file on someone's computer that is not open here");
-      return { kind: "file", id, url: at2("vol") };
+      const file = parseFileVolumeAddress(id);
+      if (!file) return refused("a malformed image id");
+      if (!ctx.fileIds?.has(file.id)) return refused("an image from a file on someone's computer that is not open here");
+      return { kind: "file", id: file.id, url: at2("vol") };
     }
     if (v[2] === "slab") {
       const s = checkSlabId(id, ctx.zarrIds);
@@ -2310,6 +2318,7 @@ export {
   fileNgState,
   filePrecision,
   fileShader,
+  fileVolumeAddress,
   fovFromProbes,
   fovFromState,
   fovRange,
@@ -2340,6 +2349,7 @@ export {
   onnxTileRule,
   padRange,
   parseChunkPath,
+  parseFileVolumeAddress,
   parseNgHash,
   parseSlabId,
   parseVirtualPath,

@@ -7,7 +7,7 @@
 // before it computes anything. Pure: no DOM, no network.
 import type { ImageSource, LayerSpec } from './layers.js';
 import { isFileShader, NG_SHADER } from './ng-state.js';
-import { FILE_VOLUME_ID } from './source.js';
+import { FILE_VOLUME_ID, parseFileVolumeAddress } from './source.js';
 import type { ViewState } from './view.js';
 import { decodeParams, KINDS, parseSlabId, splitSegId, type LevelGeometry } from './volumes.js';
 import {
@@ -606,9 +606,10 @@ export function classifySource(url: unknown, ctx: SourceContext): SourceClass {
       return form === 'zarr' ? `zarr://${p}/` : `precomputed://${p}`;
     };
     if (v[2] === 'vol') {
-      if (!FILE_VOLUME_ID.test(id)) return refused('a malformed image id');
-      if (!ctx.fileIds?.has(id)) return refused("an image from a file on someone's computer that is not open here");
-      return { kind: 'file', id, url: at('vol') };
+      const file = parseFileVolumeAddress(id);
+      if (!file) return refused('a malformed image id');
+      if (!ctx.fileIds?.has(file.id)) return refused("an image from a file on someone's computer that is not open here");
+      return { kind: 'file', id: file.id, url: at('vol') };
     }
     if (v[2] === 'slab') {
       const s = checkSlabId(id, ctx.zarrIds);

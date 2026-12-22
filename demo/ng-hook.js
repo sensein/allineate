@@ -12,7 +12,7 @@ import { SegRuntime, LinkJobs, planJob, tileOf, boxAt, coverage, isCancelled, th
 import { installTrace } from './trace-ui.js';
 import { fractionalTransform } from './trace.js';
 import {
-  createViewerCore, waitForViewer, levelFactor, FILE_VOLUME_ID, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
+  createViewerCore, waitForViewer, levelFactor, FILE_VOLUME_ID, fileVolumeAddress, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
   segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, CACHE_POLICY, Lru,
   PAGE_TOKEN, newPageToken, withPageToken, hashWithPageToken, volumeIdOf, volumeSourceUrl, slabVolumeId, layerSourceUrl, splitSegId,
   VolumeError, RunBudget, runWaitText, checkRunParams, checkSlabId, sanitizeState, parseNgHash, guardStateRestore, registryMap, runWeights,
@@ -176,7 +176,7 @@ const volumeHost = new VolumeHost({
     const urls = core ? core.layerSourceUrls() : window.viewer ? coreSourceUrls(window.viewer.state.toJSON().layers || []) : [];   // Neuroglancer may ask before the core exists
     if (registered.has(`${which}:${id.split('.')[0]}`)) return claimRank(which, id, { holds: true, urls, canCompute: false });
     if (which === 'seg') return segStore.claim(id, urls);
-    if (which === 'vol') return claimRank(which, id, { holds: fileVolumes.has(id), urls: [], canCompute: false });
+    if (which === 'vol') return claimRank(which, id, { holds: !!fileVolumes.provider(id), urls: [], canCompute: false });
     const a = slabOf(id); return claimRank(which, id, { holds: !!a && slabs.has(slabKey(a.ids, a.values)), urls, canCompute: true });
   },
 }, { onError: (m) => say(m), visible: () => document.visibilityState === 'visible', focused: () => document.hasFocus(),
@@ -720,6 +720,7 @@ const pageSourceUrl = (which, id) => volumeSourceUrl(which, id, SITE, TOKEN);
 window.__hwNg.volumes = { host: volumeHost, store: segStore, token: TOKEN,
   budget,                                                                        // what links may start (issue #69)
   sourceUrl: pageSourceUrl,                                                      // precomputed://<site>virtual/<token>/<kind>/<id>
+  imageUrl: (info) => pageSourceUrl('vol', fileVolumeAddress(info.id, info.voxel)),   // an image opened from files, as the app page describes it
   slabUrl: (ids, values = false) => pageSourceUrl('slab', slabVolumeId(ids, values)),   // the stitched slab of these strips
   register: (which, id, provider) => { registered.set(`${which}:${id}`, provider); return pageSourceUrl(which, id).replace(/^precomputed:\/\//, ''); },
   unregister: (which, id) => registered.delete(`${which}:${id}`) };

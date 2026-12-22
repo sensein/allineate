@@ -1,7 +1,15 @@
 // @hwseg/readers, page side (built into demo/readers.js): opens images from files in a worker and gives their description, their values
 // and the virtual volume that shows them. The page that serves a volume opens the files itself: arrays of another window are not
 // ArrayBuffers here. Nothing is uploaded.
-import { FILE_VOLUME_ID, volumeInfoJson, type Box3, type VolumeInfo, type VolumeLevel, type VolumeProvider } from '@hwseg/core';
+import {
+  FILE_VOLUME_ID,
+  parseFileVolumeAddress,
+  volumeInfoJson,
+  type Box3,
+  type VolumeInfo,
+  type VolumeLevel,
+  type VolumeProvider,
+} from '@hwseg/core';
 import type { OpenedInfo, OpenOptions } from './image.js';
 import type { OpenReply, ReaderCall, ReaderReply, ReaderResults } from './protocol.js';
 import { ReadError, type Input, type Samples } from './types.js';
@@ -110,11 +118,14 @@ export class FileVolumes {
     }
     return p;
   }
-  provider(id: string): VolumeProvider | null {
-    const o = this.has(id) ? this.find(id) : null;
-    if (!o) return null;
+  /** the volume at an address (fileVolumeAddress): an image open here, with the voxel size the address gives */
+  provider(address: string): VolumeProvider | null {
+    const a = parseFileVolumeAddress(address);
+    const o = a && this.has(a.id) ? this.find(a.id) : null;
+    if (!a || !o) return null;
+    const { id, voxel } = a;
     return {
-      info: async () => volumeInfoJson(o.info, withVoxel((await this.handle(id)).levels, o.info.voxel)),
+      info: async () => volumeInfoJson({ ...o.info, voxel }, withVoxel((await this.handle(id)).levels, voxel)),
       chunk: async (scale, box) => (await this.handle(id)).read(Number(scale.key), box),
     };
   }

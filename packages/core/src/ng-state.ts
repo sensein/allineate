@@ -141,7 +141,7 @@ export const isFileShader = (s: string): boolean =>
   );
 
 /**
- * The Neuroglancer state that shows an opened image: axes z, y, x (without a unit where the size is not known), the whole first or
+ * The Neuroglancer state that shows an opened image: axes x, y, z (without a unit where the size is not known), the whole first or
  * middle plane, the shader for its channels. `windows`: per channel the values shown from black to white. Planes that are not a
  * volume are shown one at a time (`xy`), never cut across.
  */
@@ -152,7 +152,7 @@ export function fileNgState(
   windows: readonly (readonly [number, number])[] | null = null,
 ) {
   const dim = (u: number | null): [number, string] => (u === null ? [1, ''] : [um(u), 'm']);
-  const dims = { z: dim(v.voxel[0]), y: dim(v.voxel[1]), x: dim(v.voxel[2]) };
+  const dims = { x: dim(v.voxel[2]), y: dim(v.voxel[1]), z: dim(v.voxel[0]) };
   const [nz, ny, nx] = v.size;
   const n = v.channels.length;
   const range = (c: number) => ({ range: [...(windows?.[c] ?? [0, 1])] });
@@ -166,7 +166,7 @@ export function fileNgState(
   return {
     dimensions: dims,
     displayDimensions: ['x', 'y', 'z'],
-    position: [v.shape === 'volume' ? Math.floor(nz / 2) + 0.5 : 0.5, ny / 2, nx / 2],
+    position: [nx / 2, ny / 2, v.shape === 'volume' ? Math.floor(nz / 2) + 0.5 : 0.5],
     crossSectionScale: Math.max(nx / Math.max(panel.width, 300), ny / Math.max(panel.height, 300)) * 1.05,
     layout: 'xy',
     showDefaultAnnotations: false,
@@ -174,7 +174,7 @@ export function fileNgState(
       {
         type: 'image',
         name: v.name.slice(0, 80),
-        source: n > 1 ? { url, transform: { outputDimensions: { 'c^': [1, ''], ...dims } } } : url,
+        source: n > 1 ? { url, transform: { outputDimensions: { ...dims, 'c^': [1, ''] } } } : url,
         tab: 'rendering',
         shader: fileShader(n, v.rgb),
         ...(Object.keys(controls).length ? { shaderControls: controls } : {}),

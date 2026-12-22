@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import {
   classifySource,
   fileShader,
+  fileVolumeAddress,
+  parseFileVolumeAddress,
   hashWithPageToken,
   isPresetShader,
   levelFactor,
@@ -59,21 +61,21 @@ describe('the OME-Zarr form', () => {
   it('gives a unit only to axes whose size is known, and puts coarser voxels over what they average', () => {
     const m = (zarrAttrs(i) as { multiscales: [{ axes: unknown[]; datasets: { coordinateTransformations: unknown[] }[] }] }).multiscales[0];
     expect(m.axes).toEqual([
-      { name: 'z', type: 'space' },
-      { name: 'y', type: 'space', unit: 'nanometer' },
       { name: 'x', type: 'space', unit: 'nanometer' },
+      { name: 'y', type: 'space', unit: 'nanometer' },
+      { name: 'z', type: 'space' },
     ]);
     expect(m.datasets[1]!.coordinateTransformations).toEqual([
-      { type: 'scale', scale: [1, 1000, 1000] },
-      { type: 'translation', translation: [0, 250, 250] },
+      { type: 'scale', scale: [1000, 1000, 1] },
+      { type: 'translation', translation: [500, 500, 0.5] },
     ]);
   });
   it('knows its paths', () => {
     expect(parseZarrPath('.zattrs', 1)).toEqual({ kind: 'attrs' });
     expect(parseZarrPath('1/.zarray', 1)).toEqual({ kind: 'array', scale: '1' });
-    expect(parseZarrPath('1/2/3/4', 1)).toEqual({ kind: 'chunk', scale: '1', at: [4, 3, 2] });
-    expect(parseZarrPath('1/0/2/3/4', 3)).toEqual({ kind: 'chunk', scale: '1', at: [4, 3, 2] });
-    for (const p of ['1/1/2/3/4', '1/2/3', 'zarr.json', '.zarray', '1/../2/3']) expect(parseZarrPath(p, 3)).toBeNull();
+    expect(parseZarrPath('1/4/3/2', 1)).toEqual({ kind: 'chunk', scale: '1', at: [4, 3, 2] });
+    expect(parseZarrPath('1/4/3/2/0', 3)).toEqual({ kind: 'chunk', scale: '1', at: [4, 3, 2] });
+    for (const p of ['1/4/3/2/1', '1/2/3', 'zarr.json', '.zarray', '1/../2/3']) expect(parseZarrPath(p, 3)).toBeNull();
   });
   it('fills chunks at the edge with 0', () => {
     const s = { ...i.scales[0]!, size: [3, 2, 1] as [number, number, number], chunk_sizes: [[4, 3, 1]] as [number, number, number][] };
@@ -90,17 +92,17 @@ describe('the OME-Zarr form', () => {
       },
       { onError: (m) => said.push(m) },
     );
-    const get = (path: string) => host.serve({ which: 'vol', id: ID, path });
+    const get = (path: string) => host.serve({ which: 'vol', id: fileVolumeAddress(ID, [null, 0.5, 0.5]), path });
     expect(JSON.parse(new TextDecoder().decode((await get('0/.zarray')).body))).toMatchObject({
-      shape: [3, 600, 1500],
-      chunks: [1, 256, 256],
+      shape: [1500, 600, 3],
+      chunks: [256, 256, 1],
       dtype: '<u2',
     });
-    const c = await get('0/2/2/5'); // x 1280 to 1500, y 512 to 600
+    const c = await get('0/5/2/2'); // x 1280 to 1500, y 512 to 600
     expect([c.status, c.body.byteLength]).toEqual([200, 256 * 256 * 2]);
     const v = new Uint16Array(c.body);
     expect([v[0], v[219], v[220], v[87 * 256], v[88 * 256]]).toEqual([7, 7, 0, 7, 0]);
-    expect([(await get('zarr.json')).status, (await get('0/9/0/0')).status]).toEqual([404, 404]);
+    expect([(await get('zarr.json')).status, (await get('0/0/0/9')).status]).toEqual([404, 404]);
     expect(said).toHaveLength(1); // the chunk outside, not the file Neuroglancer only looks for
   });
 });
@@ -114,18 +116,25 @@ describe('addresses and the validator', () => {
     refKinds: new Set(),
   });
   const token = '1'.repeat(32);
-  const url = volumeSourceUrl('vol', ID, 'https://h/a/', token);
+  const ADDR = fileVolumeAddress(ID, [null, 0.5, 0.21]);
+  const url = volumeSourceUrl('vol', ADDR, 'https://h/a/', token);
   it('are of the zarr form and carry the page token', () => {
-    expect(url).toBe(`zarr://https://h/a/virtual/${token}/vol/${ID}/`);
-    expect(volumeIdOf(url)).toEqual({ which: 'vol', id: ID, token });
-    const other = hashWithPageToken(`#!{"s":"zarr://https://x/y/virtual/${'2'.repeat(32)}/vol/${ID}/"}`, 'https://h/a/', token);
+    expect(url).toBe(`zarr://https://h/a/virtual/${token}/vol/${ADDR}/`);
+    expect(volumeIdOf(url)).toEqual({ which: 'vol', id: ADDR, token });
+    const other = hashWithPageToken(`#!{"s":"zarr://https://x/y/virtual/${'2'.repeat(32)}/vol/${ADDR}/"}`, 'https://h/a/', token);
     expect(other).toBe(`#!{"s":"${url}"}`);
+  });
+  it('carry the voxel size, so a corrected size is another address', () => {
+    expect(ADDR).toBe(`${ID}.p_0.5_0.21`);
+    expect(parseFileVolumeAddress(ADDR)).toEqual({ id: ID, voxel: [null, 0.5, 0.21] });
+    expect(parseFileVolumeAddress(fileVolumeAddress(ID, [100, 1e-3, 3.25]))!.voxel).toEqual([100, 0.001, 3.25]);
+    for (const x of [ID, `${ID}.1_1`, `${ID}.0_1_1`, `${ID}.1_1_1/..`, `${ID}.1e3_1_1`]) expect(parseFileVolumeAddress(x)).toBeNull();
   });
   it('an image that is not open here is refused, whoever names it', () => {
     expect(classifySource(url, ctx([ID]))).toEqual({ kind: 'file', id: ID, url });
-    expect(classifySource(`zarr://https://evil.org/virtual/vol/${ID}/`, ctx([ID]))).toMatchObject({
+    expect(classifySource(`zarr://https://evil.org/virtual/vol/${ADDR}/`, ctx([ID]))).toMatchObject({
       kind: 'file',
-      url: `zarr://https://h/a/virtual/vol/${ID}/`,
+      url: `zarr://https://h/a/virtual/vol/${ADDR}/`,
     });
     expect(classifySource(url, ctx([]))).toMatchObject({ kind: 'refused' });
     expect(classifySource(url.replace(ID, 'fff'), ctx([ID]))).toMatchObject({ kind: 'refused' });

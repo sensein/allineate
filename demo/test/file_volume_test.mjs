@@ -1,5 +1,5 @@
 // Images opened from files (issue #269), below the user interface: the app page holds an image in window.__openImages, the
-// Neuroglancer page opens it again in its worker and serves it as an OME-Zarr. Checked: colors at known pixels near the edges of
+// Neuroglancer page opens it again in its worker and serves it as an OME-Zarr. Checked: colors less than a pixel from the edges of
 // blocks, at the finest and at a coarser level; with a pixel size and without one (no unit, the axes count pixels); a stack whose
 // coarser levels leave the planes alone; a shape traced on it (label grid, factor per axis, fill on screen); another page's image
 // is refused; models and Python say that they cannot read it. Env: SITE, SHOT_DIR, PORT
@@ -38,7 +38,7 @@ const show = (voxel) => p.evaluate(async ([b64, vox]) => {
   const im = await new Reader(() => new Worker('reader-worker.js', { type: 'module' })).open([file]), info = { ...im.info, voxel: vox };
   window.__openImages = new Map([[info.id, { files: [file], info }]]);
   const h = window.__shell.hook(), box = document.getElementById('ng').getBoundingClientRect();
-  h.core.viewer.state.restoreState(fileNgState(info, h.volumes.sourceUrl('vol', info.id), { width: box.width, height: box.height }));
+  h.core.viewer.state.restoreState(fileNgState(info, h.volumes.imageUrl(info), { width: box.width, height: box.height }));
   return { id: info.id, shape: info.shape, size: info.size, levels: im.levels.map((l) => l.factor) };
 }, [bytes, voxel]);
 const frame = () => p.frames().find((f) => /\/ng\/index/.test(f.url()));
@@ -54,18 +54,18 @@ for (const [name, voxel] of [['with a pixel size', [20, 0.5, 0.5]], ['without on
   const im = await show(voxel); await sleep(4000);
   check(`${name}: three planes, coarser in the plane only`, im.size.join() === '3,1100,1500' && JSON.stringify(im.levels) === '[[1,1,1],[1,2,2]]', JSON.stringify(im));
   const dims = await p.evaluate(() => window.__shell.hook().viewState().dimensions); check(`${name}: ${voxel[2] ? 'micrometers' : 'no unit'} on the axes`, voxel[2] ? Math.abs(dims.x[0] - 0.5e-6) < 1e-12 && dims.z[1] === 'm' : dims.x.join() === '1,' && dims.z.join() === '1,', JSON.stringify(dims));
-  const got = []; for (const [x, y, z, s] of [[303, 503, 0, 0.5], [297, 497, 0, 0.5], [303, 497, 2, 0.5], [306, 506, 1, 2.2], [294, 494, 1, 2.2]]) { const c = await seen(x, y, z, s); got.push([x, y, z, s, c, near(c, color(x, y, z))]); }
+  const got = []; for (const [x, y, z, s] of [[300.4, 500.4, 0, 0.05], [299.6, 499.6, 0, 0.05], [300.4, 499.6, 1, 0.05], [301.5, 501.5, 1, 1.8], [298.5, 498.5, 2, 1.8], [298.5, 498.5, 1.45, 1.8], [298.5, 498.5, 0.55, 0.5]]) { const c = await seen(x, y, z, s); got.push([x, y, z, s, c, near(c, color(x, y, Math.round(z)))]); }
   check(`${name}: the right color at each pixel, plane and level`, got.every((g) => g[5]), JSON.stringify(got)); await p.screenshot({ path: path.join(SHOTS, `file_volume_${voxel[2] ? 'um' : 'px'}.png`) });
-  await seen(700, 500, 1, 2.2);
+  await seen(750, 550, 1, 2.2);
   const t = await p.evaluate(async () => { const h = window.__shell.hook(), n = h.core.dimensionNames(), q = (x, y) => n.map((k) => ({ x, y, z: 1.5 })[k]); h.trace.clear();
     await h.trace.trace([q(600, 400), q(800, 400), q(800, 600), q(600, 600)], 'z', { mode: 'add' }, { kind: 'polygon', fill: true }); const J = JSON.parse(await h.trace.exportJson()), l = h.core.layers().find((k) => /^trace: /.test(k.name));
     return { grid: h.trace.info().grid, last: h.trace.info().last, vol: J.volume, geo: J.annotations[0].geometry, src: typeof l.source === 'string' ? l.source : l.source.url }; });
   check(`${name}: a shape is filled on its own plane, on the coarser grid`, t.grid.level === 1 && t.grid.shape.join() === '3,550,750' && t.last.index === 1 && Math.abs(t.last.inside - 100 * 100) < 220 && t.vol.shape.join() === '3,550,750', JSON.stringify([t.grid, t.last && t.last.inside, t.vol]));
-  await sleep(2500); const inside = await seen(700, 500, 1, 2.2), outside = await seen(560, 500, 1, 2.2), other = await seen(700, 500, 2, 2.2);
-  check(`${name}: the fill shows there and on no other plane`, !near(inside, color(700, 500, 1)) && near(outside, color(560, 500, 1)) && near(other, color(700, 500, 2)), JSON.stringify([inside, outside, other]) + t.src.slice(0, 7));
+  await sleep(2500); const inside = await seen(750, 550, 1, 2.2), outside = await seen(560, 550, 1, 2.2), other = await seen(750, 550, 2, 2.2);
+  check(`${name}: the fill shows there and on no other plane`, !near(inside, color(750, 550, 1)) && near(outside, color(560, 550, 1)) && near(other, color(750, 550, 2)), JSON.stringify([inside, outside, other]) + t.src.slice(0, 7));
   await p.evaluate(() => window.__shell.hook().trace.clear());
 }
-const no = await p.evaluate(async () => { const h = window.__shell.hook(), f = document.getElementById('ng').contentWindow, u = h.volumes.sourceUrl('vol', 'f' + '0'.repeat(64)).replace('zarr://', ''); const r = await f.fetch(u + '.zattrs'); const py = await h.runPython('v = await ng.read()'); return { status: r.status, py: py.out.slice(-160) }; });
+const no = await p.evaluate(async () => { const h = window.__shell.hook(), f = document.getElementById('ng').contentWindow, u = h.volumes.imageUrl({ id: 'f' + '0'.repeat(64), voxel: [1, 1, 1] }).replace('zarr://', ''); const r = await f.fetch(u + '.zattrs'); const py = await h.runPython('v = await ng.read()'); return { status: r.status, py: py.out.slice(-160) }; });
 check('an image this page has not opened is not served', no.status === 404, String(no.status)); check('Python says that it cannot read the image', /cannot read images opened from files/.test(no.py), no.py);
 check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.kill(); console.log(fails ? `${fails} failed` : 'all passed'); process.exit(fails ? 1 : 0);

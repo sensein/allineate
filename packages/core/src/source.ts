@@ -85,6 +85,21 @@ export interface VolumeInfo {
 
 /** The id of an image opened from files: `f` and 64 hex digits. */
 export const FILE_VOLUME_ID = /^f[0-9a-f]{64}$/;
+type Voxel = VolumeInfo['voxel'];
+/**
+ * The volume id in the address of an opened image: its id, `.`, and the voxel size (z_y_x in um, `p` for an axis in pixels). The size is
+ * part of the address, so correcting it gives another address: nothing that was served with the old size is used again.
+ */
+export const fileVolumeAddress = (id: string, voxel: Voxel): string =>
+  `${id}.${voxel.map((v) => (v === null ? 'p' : v.toFixed(9).replace(/\.?0+$/, ''))).join('_')}`;
+const SIZE = '(p|\\d{1,7}(?:\\.\\d{1,9})?)';
+const ADDRESS = new RegExp(`^(f[0-9a-f]{64})\\.${SIZE}_${SIZE}_${SIZE}$`);
+export function parseFileVolumeAddress(text: string): { id: string; voxel: Voxel } | null {
+  const m = ADDRESS.exec(text);
+  if (!m) return null;
+  const voxel = [m[2], m[3], m[4]].map((v) => (v === 'p' ? null : Number(v))) as Voxel;
+  return voxel.some((v) => v === 0) ? null : { id: m[1]!, voxel };
+}
 
 export const FINGERPRINT = { wholeBytes: 256 << 20, samples: 64, sampleBytes: 1 << 20 } as const;
 /** The parts of a file a sampled fingerprint reads: evenly spread, the first and the last megabyte included. */
