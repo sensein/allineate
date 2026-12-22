@@ -13,10 +13,18 @@ export class Limiter { constructor(n) { this.n = n; this.q = []; this.run = 0; }
 export const lacking = new Map();
 // A JSON file of a zarr. S3 answers 404, or 403, for a file that is not there; anything else that fails is an error of the read.
 async function meta(url) {
-  const r = await fetch(url);
-  if (r.status === 404 || r.status === 403) throw Object.assign(new Error('the archive does not hold all files of this strip'), { lacks: 'data' });
-  if (!r.ok) throw new Error(`could not read the strip's metadata (HTTP ${r.status}); try again`);
-  return r.json();
+  // tried again like a chunk (Zarr._load): a passing 403 or server error must not leave out a strip and move the others
+  const d = Zarr.retryDelays;
+  for (let t = 0, err; ; t++) {
+    try {
+      const r = await fetch(url);
+      if (r.ok) return await r.json();
+      if (r.status === 404 || (r.status === 403 && t >= Math.min(2, d.length))) throw Object.assign(new Error('the archive does not hold all files of this strip'), { lacks: 'data' });
+      err = `HTTP ${r.status}`;
+    } catch (e) { if (e.lacks) throw e; err = e.message; }
+    if (t >= d.length) throw new Error(`could not read the strip's metadata (${err}); try again`);
+    await new Promise((res) => setTimeout(res, d[t]));
+  }
 }
 
 const abortError = (signal) => (signal && signal.reason instanceof Error ? signal.reason : Object.assign(new Error('aborted'), { name: 'AbortError' }));

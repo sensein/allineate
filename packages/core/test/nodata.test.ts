@@ -299,6 +299,23 @@ describe('strips the archive does not hold completely', () => {
     expect(['a', 'c', 'd'].map((k) => lacking.get(k))).toEqual(['data', 'data', 'place']);
     expect((s.levels[0]!.offs as number[][]).map((o) => o[1])).toEqual([0, 300]);
   });
+  it('a passing 403, 500 or 503 is asked again and does not leave the strip out; a lasting 403 is a missing file', async () => {
+    const delays = Zarr.retryDelays;
+    Zarr.retryDelays = [1, 1, 1];
+    for (const status of [403, 500, 503]) {
+      const ok = archive({});
+      let bad = status === 403 ? 2 : 3;
+      vi.stubGlobal('fetch', async (u: string) => (u.endsWith('b/.zattrs') && bad-- > 0 ? new Response('<Error/>', { status }) : ok(u)));
+      const s = new Slab(['a', 'b', 'c']);
+      await s.init();
+      expect([s.ids, s.lacks], String(status)).toEqual([['a', 'b', 'c'], []]);
+    }
+    vi.stubGlobal('fetch', archive({ 'b/.zattrs': 403 }));
+    const s = new Slab(['a', 'b']);
+    await s.init();
+    expect(s.lacks).toEqual(['b']);
+    Zarr.retryDelays = delays;
+  });
   it('none left, a single strip, and a failed read are errors with a plain reason', async () => {
     vi.stubGlobal('fetch', archive({ 'a/.zattrs': 404, 'b/.zattrs': 404, 'c/.zattrs': 500 }));
     await expect(new Slab(['a', 'b']).init()).rejects.toThrow(/no strip of this slab/);

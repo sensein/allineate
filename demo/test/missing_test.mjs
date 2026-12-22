@@ -34,7 +34,7 @@ let p = await open(link(SLAB), (id, f) => ((id === gone.zarr && f === '.zattrs')
 let up = await viewer(p), t = await missnote(p, 'does not hold');
 const ids = up ? await layerIds(p) : [];
 check('two strips are not complete in the archive: the others are shown', up && ids.length === 1 && ids[0].split('+').length === NN.length - 2 && !ids[0].includes(gone.zarr) && !ids[0].includes(half.zarr), String(ids));
-check('... and the page names them', new RegExp(`does not hold all of strips ${gone.chunk} and ${half.chunk} of this slab \\(NN\\)`).test(t), t);
+check('... and the page names them', new RegExp(`does not hold all of strips ${gone.chunk} and ${half.chunk} of this slab \\(NN\\) in the version this app uses`).test(t), t);
 await p.screenshot({ path: path.join(SHOTS, 'missing_strips.png') });
 // an older link can still name them
 const url = await p.evaluate(() => window.__shell.shareUrl()), old = new URLSearchParams(new URL(url).hash.slice(1)).get('s'); await p.context().close();
@@ -45,6 +45,21 @@ check('a link that names a missing strip opens too', st === 200, String(st)); aw
 
 p = await open(link(SLAB), (id, f) => (id === NN[1].zarr && !/\.z(attrs|array)$/.test(f) ? 404 : undefined)); up = await viewer(p); t = await missnote(p, 'no image data');
 check('a strip with metadata but no image data keeps its place, and the page names it', up && (await layerIds(p))[0].includes(NN[1].zarr) && new RegExp(`no image data for strip ${NN[1].chunk} of this slab \\(NN\\)`).test(t), t); await p.context().close();
+
+// Explore opens the other stains as hidden layers: each at its own place, also when its outermost strip is missing
+const LEC = assets.filter((q) => q.sub === 'MITU01h3' && q.sample === '4' && q.stain === 'LEC' && q.session === SLAB.session).map((q) => q.zarr);
+p = await open(link(SLAB), () => undefined); await viewer(p);
+const place = await p.evaluate(async (ids) => { const { Slab } = await import('./zarr.js'), z = new Slab(ids); await z.init(); const y = z.members.map((m) => m.levels[0].tr[1]), k = y.indexOf(Math.min(...y)); return { first: z.ids[k] }; }, NN.map((q) => q.zarr)); await p.context().close();
+p = await open(link({ ...SLAB, stain: 'LEC' }), (id, f) => (id === place.first && f === '.zattrs' ? 404 : undefined)); await viewer(p);
+const hid = await p.evaluate(async ([lec, nn, gone_, ses]) => {
+  const c = await window.__shell.openSample({ sub: 'MITU01h3', sample: '4', stain: 'LEC', session: ses, channels: ['NN'] }), { Slab } = await import('./zarr.js');
+  const layer = () => { const h = window.__shell.hook(); return h && h.ready && h.core && h.core.layers().find((l) => /^NN /.test(l.name)); };
+  for (let i = 0; i < 300 && !layer(); i++) await new Promise((q) => setTimeout(q, 200));
+  if (!layer()) return { none: true, c: c && c.channels, layers: window.__shell.hook() && window.__shell.hook().core.layers().map((l) => l.name), um: 0, want: [], got: [], log: document.getElementById('bn-log').textContent.slice(-600), at: document.getElementById('sample').value };
+  const a = new Slab(lec), b = new Slab(nn.filter((i) => i !== gone_)); await a.init(); await b.init(); const L = a.levels[0], M = b.levels[0], s = layer().source;
+  return { layer: c && c.channels.map((q) => q.stain), want: [2, 1, 0].map((k) => (M.origin[k] - L.origin[k]) / L.sp[k]), got: s.transform ? s.transform.matrix.map((m) => m[3]) : [0, 0, 0], um: (M.origin[1] - L.origin[1]) };
+}, [LEC, NN.map((q) => q.zarr), place.first, SLAB.session]);
+check('a hidden stain without its outermost strip is at its own place on the main stain', Math.abs(hid.um) > 1000 && hid.want.every((v, i) => Math.abs(v - hid.got[i]) < 0.01), JSON.stringify(hid)); await p.context().close();
 
 // the pickers: from a slab that opens to one of which the archive holds nothing
 p = await open(link(SLAB), (id) => (NN.some((a) => a.zarr === id) ? undefined : 404)); up = await viewer(p);

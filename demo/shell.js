@@ -10,6 +10,7 @@ import { TRACE_TASKS, CLASS_NAMES } from './trace-ui.js';
 import { viewScale, visibleLabels, visibleText, contentFromRun, runMatchesView } from './visible.js';
 import { installChannels } from './channels-ui.js';
 import { parseSlabId, volumeIdOf, withSlabValues } from './core.js';
+import { SP_TOL, offsetTransform, sameSpacing } from './channels.js';
 import { installProject } from './project-ui.js';
 import { shownText } from './project.js';
 
@@ -59,8 +60,11 @@ function fillModels() {
   $('diam').value = DIAM[st] || 10; showDiam();
 }
 const showDiam = () => { const m = MODELS.find((x) => x.key === $('model').value); $('diam').hidden = $('diamlab').hidden = !(m && m.diam); $('modelnote').textContent = !MODELS.some((x) => x.key) ? 'No model is stable yet. Tick "show experimental models" to try the experimental ones.' : m && m.key ? (m.status === 'experimental' ? 'Experimental (acceptance gates not passed): ' : m.status === 'retired' ? 'Retired: ' : '') + m.note : ''; };
-const hook = () => { const f = $('ng'); try { return f && f.contentWindow && f.contentWindow.__hwNg; } catch (e) { return null; } };
+const hook = () => { if (!current) return null; const f = $('ng'); try { return f && f.contentWindow && f.contentWindow.__hwNg; } catch (e) { return null; } };
 const slabValues = () => ($('even').checked ? 'even' : false);                   // what a stitched slab shows (packages/core/src/volumes.ts, SlabValues)
+// The slab on screen, and the one place that names it: `at` (subject, stain, sample, acquisition, mode, strip) is set together with
+// the layers. Null while a slab is being opened or when it could not be: there is then no viewer page either, so models, Python,
+// tracing, links and project files have nothing to work on. The pickers say what was chosen last, not what is on screen.
 let current = null, polled = 0, wasBusy = false, runTask = null, infoHook = null, viewStain = null;
 // ---- channels (issue #18): the other stains of this acquisition as channels of the view, and the channel manager (channels-ui.js)
 const channels = installChannels({
@@ -76,40 +80,79 @@ function setPrimary(st) {                                                       
   if (has('sample', keep.sample)) { $('sample').value = keep.sample; fillSessions(); }
   if (has('session', keep.session)) { $('session').value = keep.session; fillStrips(); }
   const strip = sel().find((a) => a.chunk === keep.chunk); if (strip) $('strip').value = strip.zarr;
-  fillModels(); open();
+  fillModels(); choose();
 }
 
-async function open(ngOverride = null, stains = [], skip = []) {             // stains: other stains as hidden channels (Explore); skip: zarr ids to leave out (Explore: strips with no metadata on S3)
-  const mode = $('mode').value, rows = sel().filter((a) => !skip.includes(a.zarr)); if (!rows.length) return;
-  const bt = banner.start('open', `Opening ${mode === 'slab' ? `the stitched slab (${rows.length} strips)` : 'one strip'} · ${$('sub').value} ${$('stain').value} sample ${$('sample').value}`);
+const pickers = () => ({ sub: $('sub').value, stain: $('stain').value, sample: $('sample').value, session: $('session').value, mode: $('mode').value, strip: $('strip').value });
+const nameOf = (at) => `${at.sub} ${at.stain} sample ${at.sample}`;
+// Opens are numbered. Each one takes the slab before off the screen at once, and only the latest may put one there or report a
+// failure: whatever an older one still finds is dropped.
+let nameNote = '';                                                               // a link or file whose names do not fit its image (named)
+let opens = 0, leaveView = () => {}, viewLeft = null;                          // viewLeft: settles when the slab on screen is taken off
+function clearView(waiting) {
+  opens++; current = null; leaveView(); viewLeft = new Promise((res) => { leaveView = res; });
+  const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; $('ng').replaceWith(f);   // a new, empty frame: the old viewer is gone now, not when a page has loaded
+  if (runTask) { banner.finish(runTask, true, 'stopped: another slab was chosen'); runTask = null; }
+  channels.reset(); evenKey = depthKey = regionsSig = ''; evenView = null; nameNote = '';
+  for (const id of ['evennote', 'missnote', 'slabdepth', 'trace-status', 'regions-count']) $(id).textContent = '';
+  $('regions-list').replaceChildren(); $('missnote').hidden = $('slabmid').hidden = $('openfail').hidden = true;
+  $('openwait').textContent = waiting; $('openwait').hidden = !waiting;
+  updateInfo(); return opens;
+}
+// a choice in the pickers: one choice can change several of them, so the opening starts when they have settled
+const SETTLE = 150;
+function choose() { const n = clearView(`Opening ${nameOf(pickers())}…`); setTimeout(() => { if (n === opens) open(); }, SETTLE); }
+
+/** the other stains of the acquisition (Explore, issue #150) as hidden image layers, each at its own place on the main stain's grid */
+async function hiddenStains(stains, at, sp, off, view, skip) {
+  const made = await Promise.all(stains.filter((st) => st !== at.stain).map(async (st) => {
+    const ids = assets.filter((a) => a.sub === at.sub && a.sample === at.sample && a.stain === st && a.session === at.session && !skip.includes(a.zarr)).sort((a, b) => a.chunk - b.chunk).map((a) => a.zarr);
+    if (!ids.length) return null;
+    try {
+      const z = new Slab(ids); await z.init(); const L0 = z.levels[0], name = `${st} (${z.ids.length} strips)`;
+      if (!sameSpacing(L0.sp, sp, SP_TOL)) throw new Error(`voxel size ${L0.sp.join(' x ')} um, the main stain has ${sp.join(' x ')} um`);
+      if (at.mode !== 'slab' || !swOk) return { stain: st, layer: { ...ngState(z.ids, { sp, off }, view, null).layers[0], name, visible: false } };   // Neuroglancer places each zarr itself
+      const l = ngStateVirtual(z.ids, { sp }, view, slabValues()).layers[0], transform = offsetTransform(off, L0.origin, sp);
+      return { stain: st, layer: { ...l, source: transform ? { url: l.source, transform } : l.source, name, visible: false } };
+    } catch (e) { banner.log(`${st} is left out: ${e.message}`, 'error'); return null; }
+  }));
+  return made.filter(Boolean);
+}
+
+/**
+ * Open what the pickers name; resolves to the slab on screen, or null when it could not be opened or a newer choice replaced it.
+ * stains: other stains as hidden channels (Explore); skip: zarr ids to leave out
+ */
+async function open(ngOverride = null, stains = [], skip = []) {
+  const at = pickers(), rows = sel().filter((a) => !skip.includes(a.zarr)), note = nameNote, n = clearView(`Opening ${nameOf(at)}…`), latest = () => n === opens;
+  nameNote = note;
+  const bt = banner.start('open', `Opening ${at.mode === 'slab' ? `the stitched slab (${rows.length} strips)` : 'one strip'} · ${nameOf(at)}`);
   try {
-    const src = mode === 'slab' ? new Slab(rows.map((a) => a.zarr)) : new Zarr($('strip').value || rows[0].zarr); await src.init();
-    const L0 = src.levels[0], sp = L0.sp, off = src.ids ? L0.origin : L0.tr, ids = src.ids || [$('strip').value || rows[0].zarr];
+    if (!rows.length) throw new Error('the list of the app has no strips for it');
+    if (at.mode !== 'slab') at.strip ||= rows[0].zarr;
+    const src = at.mode === 'slab' ? new Slab(rows.map((a) => a.zarr)) : new Zarr(at.strip); await src.init(); if (!latest()) return replaced(bt);
+    const L0 = src.levels[0], sp = L0.sp, off = src.ids ? L0.origin : L0.tr, ids = src.ids || [at.strip];
     const frame = $('ng').getBoundingClientRect(), wum = L0.shape[2] * sp[2], hum = L0.shape[1] * sp[1];
     const view = { cx: wum / 2, cy: hum / 2, z: L0.shape[0] / 2, p: Math.max(wum / Math.max(frame.width - 330, 300), hum / Math.max(frame.height, 300)) * 1.05 };   // leave room for Neuroglancer's layer panel
-    const state = mode === 'slab' && swOk ? ngStateVirtual(ids, { sp }, view, slabValues()) : ngState(ids, { sp, off }, view, null);   // virtual volume: our blended stitch, not Neuroglancer's native overlap compositing
-    const extra = [], kept = new Set(rows.filter((a) => ids.includes(a.zarr)).map((a) => a.chunk));   // Explore (issue #150): the slab's other stains from the same
-    for (const st of stains) {                                                   // acquisition, as hidden image layers over the same strips (re-acquisitions left out alike)
-      const rs = assets.filter((a) => a.sub === $('sub').value && a.sample === $('sample').value && a.stain === st && a.session === rows[0].session && kept.has(a.chunk) && !skip.includes(a.zarr)).sort((a, b) => a.chunk - b.chunk);
-      if (!rs.length || st === $('stain').value) continue;
-      const ids2 = rs.map((a) => a.zarr), name = `${st} (${ids2.length} strips)`;
-      const l = (mode === 'slab' && swOk ? ngStateVirtual(ids2, { sp }, view, slabValues()) : ngState(ids2, { sp, off }, view, null)).layers[0];
-      state.layers.push({ ...l, name, visible: false }); extra.push({ stain: st, layer: name });
-    }
+    const state = at.mode === 'slab' && swOk ? ngStateVirtual(ids, { sp }, view, slabValues()) : ngState(ids, { sp, off }, view, null);   // virtual volume: our blended stitch, not Neuroglancer's native overlap compositing
+    const extra = [];
+    for (const { stain, layer } of await hiddenStains(stains, { ...at, session: rows[0].session }, sp, off, view, skip)) { state.layers.push(layer); extra.push({ stain, layer: layer.name }); }
     if (ngOverride) Object.assign(state, ngOverride);                            // a shared link: take its Neuroglancer state as is (layers, view, shader, panels)
-    else extra.push(...await channels.decorate(state, { sp, origin: off, ids }));   // the stains chosen in the channel manager (issue #18), not already in the view
-    channels.reset(); viewStain = $('stain').value;
+    else if (latest()) extra.push(...await channels.decorate(state, { sp, origin: off, ids }));   // the stains chosen in the channel manager (issue #18), not already in the view
+    if (!latest()) return replaced(bt);
+    viewStain = at.stain; $('openwait').hidden = true;
     const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; f.allow = 'fullscreen';
     f.src = 'ng/index.html?embedded=1#!' + encodeURIComponent(JSON.stringify(state)); $('ng').replaceWith(f);
-    current = { ids, sp, off, dropped: src.dropped || [], lacks: src.lacks || [], members: src.members || [], shape: L0.shape, channels: [{ stain: $('stain').value, layer: state.layers[0].name }, ...extra] }; polled = 0; wasBusy = false;
+    current = { at, ids, sp, off, dropped: src.dropped || [], lacks: src.lacks || [], members: src.members || [], shape: L0.shape, channels: [{ stain: at.stain, layer: state.layers[0].name }, ...extra] }; polled = 0; wasBusy = false;
     banner.finish(bt, true, `${ids.length} strip${ids.length > 1 ? 's' : ''}${current.dropped.length ? `, ${current.dropped.length} re-acquired strip(s) left out` : ''}${current.lacks.length ? `, ${current.lacks.length} not complete in the archive` : ''}, level-0 grid ${L0.shape.join(' x ')}`);
-    updateInfo(); legend();
-    $('openfail').hidden = true;
-  } catch (e) {                                                                  // the slab from before must not stay on screen under this one's name
-    banner.finish(bt, false, e.message); current = null; $('ng').src = 'about:blank'; $('missnote').hidden = true;
-    $('openfail').textContent = `${$('sub').value} ${$('stain').value} sample ${$('sample').value} cannot be shown: ${e.message}.`; $('openfail').hidden = false; updateInfo();
+    if (nameNote) { $('missnote').textContent = nameNote; $('missnote').hidden = false; }
+    updateInfo(); legend(); return current;
+  } catch (e) {
+    if (!latest()) return replaced(bt);
+    banner.finish(bt, false, e.message); clearView(''); $('openfail').textContent = `${nameOf(at)} cannot be shown: ${e.message}.`; $('openfail').hidden = false; return null;
   }
 }
+const replaced = (bt) => { banner.finish(bt, true, 'not shown: another slab was chosen'); return null; };
 // The strips of the slabs on screen that the archive does not hold completely (zarr.js, lacking). A strip that is in the
 // acquisition but not in the layer is looked up once: it is lacking, or it was imaged again and left out.
 // A strip in the layer can hold no image at all; the slab keeps its place, black.
@@ -126,9 +169,9 @@ async function updateLacking(on) {
       let z = current && current.members.find((m) => m.base.endsWith(id));
       try { if (!z) { z = new Zarr(id); await z.init(); } if (await z.empty()) lacking.set(id, 'image'); else looked.add(id); } catch (e) { /* not known: said nowhere */ }
     }));
-    for (const [what, text] of [['data', 'The archive does not hold all of'], ['place', 'The archive gives no voxel size and position for']]) {
+    for (const [what, text, which] of [['data', 'The archive does not hold all of', ' in the version this app uses'], ['place', 'The archive gives no voxel size and position for', '']]) {
       const n = rows.filter((q) => lacking.get(q.zarr) === what).map((q) => q.chunk).sort((x, y) => x - y);
-      if (n.length) lines.push(`${text} ${names(n)} of this slab (${a.stain}): left out, and the place stays black where no other strip covers it.`);
+      if (n.length) lines.push(`${text} ${names(n)} of this slab (${a.stain})${which}: left out, and the place stays black where no other strip covers it.`);
     }
     const none = rows.filter((q) => s.ids.includes(q.zarr) && lacking.get(q.zarr) === 'image').map((q) => q.chunk).sort((x, y) => x - y);
     if (none.length) lines.push(`The archive has no image data for ${names(none)} of this slab (${a.stain}): the place stays black where no other strip covers it.`);
@@ -145,7 +188,7 @@ function legend() {
 }
 function updateInfo() {
   const h = hook(), rows = [];
-  if (current) { rows.push(['Subject', $('sub').value]); rows.push(['Strips', `${current.ids.length}${current.dropped.length ? ` (+${current.dropped.length} re-acquired, left out)` : ''}${current.lacks.length ? ` (+${current.lacks.length} not complete in the archive)` : ''}`]); rows.push(['Voxel (level 0)', current.sp.map((x) => x.toFixed(2)).join(' x ') + ' um']); }
+  if (current) { rows.push(['Subject', current.at.sub]); rows.push(['Strips', `${current.ids.length}${current.dropped.length ? ` (+${current.dropped.length} re-acquired, left out)` : ''}${current.lacks.length ? ` (+${current.lacks.length} not complete in the archive)` : ''}`]); rows.push(['Voxel (level 0)', current.sp.map((x) => x.toFixed(2)).join(' x ') + ' um']); }
   try { const j = h && h.viewState && h.viewState(), im = j && j.layers.find((l) => l.type === 'image'), sc = im && im.shaderControls;
     if (sc && sc.lo !== undefined) rows.push(['Window (model)', `log ${sc.lo}..${sc.hi}, gamma ${sc.gamma ?? 1}`]); } catch (e) { /* not ready */ }
   const sum = (a) => a.reduce((x, y) => x + y, 0);
@@ -198,7 +241,7 @@ setInterval(() => {
   const h = hook(); $('run').disabled = !(h && h.ready) || !$('model').value;
   if (!h) return;
   updateEpBadge(h.ep);
-  if (h.ready && h !== infoHook) { infoHook = h; updateInfo(); }                // a new viewer is ready: its window (from a link, say) joins the info rows
+  if (h.ready && h !== infoHook) { infoHook = h; updateInfo(); if (h.setAuto && $('auto').checked && $('model').value) h.setAuto(true, $('model').value, false); }                // a new viewer is ready: its window (from a link, say) joins the info rows
   if (h.ready && fovRules) { const sc = viewScaleNow(h), c = sc && sc.center, key = sc ? `${sc.umPerPx.toPrecision(3)}|${sc.fovUm.toPrecision(3)}|${c ? [c.x, c.y, c.z].map(Math.round).join(',') : ''}` : ''; if (key !== lastScaleKey) { lastScaleKey = key; updateInfo(); } }   // zoom or pan changed: refresh the Visible line
   for (const e of h.events) if (e.n > polled) { polled = e.n; banner.log('model: ' + e.msg, /^error|request failed:/.test(e.msg) ? 'error' : 'info'); }   // numbered: the hook keeps only the last 200
   if (h.ready) { updateEven(h); updateDepth(h); }
@@ -209,12 +252,12 @@ setInterval(() => {
 }, 400);
 
 // ---- controls
-$('stain').onchange = () => { channels.swap(viewStain, $('stain').value); fillSamples(); fillModels(); open(); };
-$('sub').onchange = () => { fillSamples(); open(); };
-$('sample').onchange = () => { fillSessions(); open(); };
-$('session').onchange = () => { fillStrips(); open(); };
-$('mode').onchange = () => { $('strip').hidden = $('striplab').hidden = $('mode').value !== 'strip'; open(); };
-$('strip').onchange = () => open();
+$('stain').onchange = () => { channels.swap(viewStain, $('stain').value); fillSamples(); fillModels(); choose(); };
+$('sub').onchange = () => { fillSamples(); choose(); };
+$('sample').onchange = () => { fillSessions(); choose(); };
+$('session').onchange = () => { fillStrips(); choose(); };
+$('mode').onchange = () => { $('strip').hidden = $('striplab').hidden = $('mode').value !== 'strip'; choose(); };
+$('strip').onchange = () => choose();
 $('diam').onchange = () => { const h = hook(); if (h && h.setDiam) h.setDiam($('diam').value); };
 $('showexp').onchange = () => { const cur = $('model').value; fillModels(); if ([...$('model').options].some((o) => o.value === cur && !o.disabled)) $('model').value = cur; legend(); showDiam(); };
 $('model').onchange = () => { legend(); showDiam(); const h = hook(); if ($('auto').checked && h) h.setAuto(true, $('model').value); };
@@ -239,7 +282,7 @@ async function updateEven(h) {
   if (!fresh && key === evenKey) return;
   evenKey = key; evenView = h;
   if (fresh && on.some((s) => s.even)) $('even').checked = true;                  // a link that shows it
-  updateLacking(on).then((t) => { if (key === evenKey && h === evenView) { $('missnote').textContent = t; $('missnote').hidden = !t; } });
+  updateLacking(on).then((t) => { if (key === evenKey && h === evenView) { const say = [nameNote, t].filter(Boolean).join(' '); $('missnote').textContent = say; $('missnote').hidden = !say; } });
   if (!on.length) return evenSay('For the whole slab only.', 'none');
   const answers = await Promise.all(on.map(async (s) => ({ ...s, ...await h.even(s.ids).catch((e) => ({ ok: false, reason: e.message, warnings: [] })) })));
   if (key !== evenKey || h !== evenView) return;
@@ -270,9 +313,9 @@ $('even').onchange = () => {
 };
 // A link = this page + sidebar choices + the full Neuroglancer state (layers, view, shader, panel). Segmentation layers carry their
 // run parameters in the source URL, so opening the link regenerates them on demand; the (large) cell-centre annotation layer is left out.
-const uiState = () => ({ sub: $('sub').value, stain: $('stain').value, sample: $('sample').value, session: $('session').value, mode: $('mode').value, strip: $('strip').value, even: $('even').checked, alpha: $('segalpha').value, model: $('model').value, exp: $('showexp').checked, depth: $('depth').value, diam: $('diam').value, auto: $('auto').checked, ...(window.__modes ? window.__modes.linkState() : {}) });
+const uiState = () => ({ ...(current ? current.at : pickers()), even: $('even').checked, alpha: $('segalpha').value, model: $('model').value, exp: $('showexp').checked, depth: $('depth').value, diam: $('diam').value, auto: $('auto').checked, ...(window.__modes ? window.__modes.linkState() : {}) });
 function shareUrl() {
-  const h = hook(); if (!h || !h.viewState) throw new Error('viewer not ready');   // the view state comes from the viewer core (ng-hook.js)
+  const h = hook(); if (!h || !h.viewState) throw new Error('no slab is on screen yet');   // the view state comes from the viewer core (ng-hook.js)
   const ng = h.viewState(); ng.layers = (ng.layers || []).filter((l) => !(l.type === 'annotation' && /^(allineate|hwseg) /.test(l.name)));
   const ch = channels.linkState();                                              // solo and the channels' own visibility (issue #18)
   const u = new URL('index.html', location.href); u.search = '';
@@ -320,7 +363,7 @@ async function runPyUi(code, label) {
   const h = hook(); if (!h || !h.runPython) { pyShow(false, 'The Neuroglancer view is not ready yet: wait for the banner to say "ready", then try again.'); return; }
   $('pyrun').disabled = $('pyselftest').disabled = true; pyShow(true, `${label}: running... (first use loads Python, a few seconds to a minute)`); const t = banner.start('other', label), t0 = Date.now();
   const tick = setInterval(() => { if (/running/.test($('pyout').textContent)) pyShow(true, `${label}: running... ${((Date.now() - t0) / 1000).toFixed(0)} s`); }, 1000);
-  try { const r = await h.runPython(code); pyShow(r.ok, (r.ok ? '' : 'Error:\n') + (r.out || (r.ok ? 'done (the demo printed nothing)' : 'failed'))); banner.finish(t, r.ok, r.ok ? 'finished' : 'error'); }
+  try { const r = await Promise.race([h.runPython(code), viewLeft.then(() => { throw new Error('stopped: another slab was chosen while it ran'); })]); pyShow(r.ok, (r.ok ? '' : 'Error:\n') + (r.out || (r.ok ? 'done (the demo printed nothing)' : 'failed'))); banner.finish(t, r.ok, r.ok ? 'finished' : 'error'); }
   catch (e) { pyShow(false, 'Error: ' + (e.message || e)); banner.finish(t, false, 'error'); }
   finally { clearInterval(tick); $('pyrun').disabled = $('pyselftest').disabled = false; }
 }
@@ -329,7 +372,7 @@ $('pyselftest').onclick = async () => { try { runPyUi(await (await fetch('py/sel
 try {                                                                              // demo picker
   const demos = await (await fetch('py/demos/index.json')).json(); $('pydemo').add(new Option('(your code)', ''));
   demos.forEach((d) => $('pydemo').add(new Option(d.title, d.file)));
-  $('pydemo').onchange = async () => { if (!$('pydemo').value) return; try { $('pycode').value = await (await fetch('py/demos/' + $('pydemo').value)).text(); $('pycode').oninput(); } catch (e) { pyShow(false, 'could not load the demo: ' + e.message); } };
+  $('pydemo').onchange = async () => { if (!$('pydemo').value) return; const f = $('pydemo').value; try { const t = await (await fetch('py/demos/' + f)).text(); if ($('pydemo').value === f) { $('pycode').value = t; $('pycode').oninput(); } } catch (e) { pyShow(false, 'could not load the demo: ' + e.message); } };
   let stored = null; try { stored = localStorage.getItem('hw-py-code'); } catch (e) { /* private mode */ }
   if (!stored) { $('pydemo').value = '03_blobs.py'; $('pydemo').onchange(); }                // a new visitor starts on a demo that works at any zoom
 } catch (e) { $('pydemo').add(new Option('(demos unavailable)', '')); }
@@ -541,27 +584,37 @@ function applyUi(ui, pick = {}) {
   return notice;
 }
 /** open a saved view ({ ui, ng }, as links and project files store it) in a new Neuroglancer frame; Python in it is asked about again */
-async function restore(saved) { askedPy = new Set(); applyUi(saved.ui || {}); await open(saved.ng ? rebase(saved.ng) : null); }
+async function restore(saved) { askedPy = new Set(); applyUi(named(saved)); return open(saved.ng ? rebase(saved.ng) : null); }
+/**
+ * The choices of a saved view, with the slab its image layer reads. The names and the layers are stored side by side; a file or
+ * link made while two slabs were being opened (before #247) can name one and hold the other. The image decides, and the page says so.
+ */
+function named(saved) {
+  const u = saved.ui || {}, im = saved.ng && (saved.ng.layers || []).find((l) => l.type === 'image'); if (!im) return u;
+  const id = (JSON.stringify(im.source).match(/(?:virtual\/(?:[0-9a-f]{32}\/)?slab|dandiarchive\.s3\.amazonaws\.com\/zarr)\/([0-9a-f-]{36})/) || [])[1], a = assets.find((q) => q.zarr === id);
+  if (!a) return u;
+  const at = { sub: a.sub, stain: a.stain, sample: a.sample, session: a.session }, off = Object.keys(at).filter((k) => u[k] !== undefined && u[k] !== '' && String(u[k]) !== at[k]);
+  if (off.length) { nameNote = `The link or file names ${u.sub ?? at.sub} ${u.stain ?? at.stain} sample ${u.sample ?? at.sample}${off.includes('session') ? ` (${u.session})` : ''}, but its image is ${nameOf(at)} (${at.session}). The image is shown under its own name.`; banner.log(nameNote, 'error'); }
+  return { ...u, ...at };
+}
 const ui = shared && shared.ui || {};
 channels.restore(ui.ch, q.get('channels'));                                     // channel state of a link; ?channels=NN,LEC adds stains as channels
-const linkNotice = applyUi(ui, { id: H.get('id'), stain: q.get('stain'), sub: q.get('sub'), sample: q.get('sample') });
+const linkNotice = applyUi(named(shared || { ui }), { id: H.get('id'), stain: q.get('stain'), sub: q.get('sub'), sample: q.get('sample') });
 // Explore (issue #150): select a slab by (subject, stain, sample[, session]) as the pickers would, then open it whole, with
 // the other stains of its acquisition as channels. One open, not one per picker change.
 async function openSample(o) {
-  if (![...$('stain').options].some((x) => x.value === o.stain)) throw new Error(`unknown stain ${o.stain}`);
-  $('stain').value = o.stain; fillSubjects();
-  if (![...$('sub').options].some((x) => x.value === o.sub && !x.disabled)) throw new Error(`no ${o.stain} slabs for subject ${o.sub}`);
-  $('sub').value = o.sub; fillSamples();
-  if (![...$('sample').options].some((x) => x.value === o.sample)) throw new Error(`no ${o.stain} slab ${o.sample} for subject ${o.sub}`);
-  $('sample').value = o.sample; fillSessions();
+  // checked before any picker changes, so that a sample that is not there leaves the page as it is
+  if (!assets.some((a) => a.stain === o.stain)) throw new Error(`unknown stain ${o.stain}`);
+  if (!assets.some((a) => a.stain === o.stain && a.sub === o.sub)) throw new Error(`no ${o.stain} slabs for subject ${o.sub}`);
+  if (!assets.some((a) => a.stain === o.stain && a.sub === o.sub && a.sample === o.sample)) throw new Error(`no ${o.stain} slab ${o.sample} for subject ${o.sub}`);
+  $('stain').value = o.stain; fillSubjects(); $('sub').value = o.sub; fillSamples(); $('sample').value = o.sample; fillSessions();
   if (o.session && [...$('session').options].some((x) => x.value === o.session)) { $('session').value = o.session; fillStrips(); }
   $('mode').value = 'slab'; $('strip').hidden = $('striplab').hidden = true; fillModels(); legend();
-  await open(null, (o.channels || []).filter((st) => typeof st === 'string'), (o.skip || []).filter((z) => typeof z === 'string'));
-  return current;
+  return open(null, (o.channels || []).filter((st) => typeof st === 'string'), (o.skip || []).filter((z) => typeof z === 'string'));
 }
 window.__shell = { open, openSample, hook, shareUrl, uiState, restore, linkNotice, refreshInfo: updateInfo, channels, get current() { return current; } };
 // the project file (issue #22): save / load / drop one; the modes UI shows its controls under the top bar's "Project" button
-installProject({ $, hook, uiState, restore, banner, assets, modes: () => window.__modes || null });
+installProject({ $, hook, uiState, restore, onScreen: () => current, banner, assets, modes: () => window.__modes || null });
 // UI modes (issues #19, #176), the page's only layout: demo/modes.js lays the controls above out in five modes (Workbench holds
 // them all). A link opens the mode it names (ui.app or ?app=), else Explore. Should the module fail to load, the controls stay
 // in the sidebar, with the error in the status line.
