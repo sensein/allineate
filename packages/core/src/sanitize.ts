@@ -6,9 +6,10 @@
 // runtime (runschema.ts: legacy, tiled and exported-network runs); the page checks them again, with the volume's real geometry,
 // before it computes anything. Pure: no DOM, no network.
 import type { ImageSource, LayerSpec } from './layers.js';
-import { NG_SHADER } from './ng-state.js';
+import { isFileShader, NG_SHADER } from './ng-state.js';
+import { FILE_VOLUME_ID, parseFileVolumeAddress } from './source.js';
 import type { ViewState } from './view.js';
-import { decodeParams, parseSlabId, splitSegId, type LevelGeometry } from './volumes.js';
+import { decodeParams, KINDS, parseSlabId, splitSegId, type LevelGeometry } from './volumes.js';
 import {
   ONNX_BACKENDS,
   PROGRAM_BACKENDS,
@@ -150,7 +151,7 @@ const ANNOTATION_TYPES = new Set(['point', 'line', 'axis_aligned_bounding_box', 
 const POINT_KEYS = ['point', 'pointA', 'pointB', 'center', 'radii'];
 /** The kinds of source each layer type may read. */
 const SOURCES_OF: Record<string, readonly string[]> = {
-  image: ['zarr', 'slab', 'host'],
+  image: ['zarr', 'slab', 'file', 'host'],
   segmentation: ['seg', 'host'],
   annotation: ['local', 'host'],
 };
@@ -198,6 +199,7 @@ void main() {
 const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
 /** Whether `shader` is one of the app's own shaders for this layer type (whitespace aside). */
 export function isPresetShader(type: string, shader: string): boolean {
+  if (type === 'image' && isFileShader(shader)) return true;
   const presets = type === 'image' ? [NG_SHADER, CHANNEL_SHADER] : type === 'annotation' ? [LINE_SHADER, TRACE_OUTLINE_SHADER] : [];
   return presets.some((p) => squash(p) === squash(shader));
 }
@@ -216,6 +218,8 @@ export interface RunContext {
   origin?: StateOrigin;
   /** DANDI zarr ids this site lists (assets.json) */
   zarrIds: ReadonlySet<string>;
+  /** ids of the images this page has opened from files (source.ts, FILE_VOLUME_ID): no other file image may be named (#269) */
+  fileIds?: ReadonlySet<string>;
   /** stains of those zarrs: a Python run's `view.stain` must be one of them (without this list, any stain is refused) */
   stains?: ReadonlySet<string>;
   /** model ids: models/index.json keys and registry ids (families are model ids too) */
@@ -272,7 +276,11 @@ function checkSrc(e: Errs, v: unknown, where: string, ctx: RunContext): v is Ima
     e.push(`${where}.ids: 1 to ${RUN_LIMITS.slabIds} zarr ids required`);
   else
     for (const id of v.ids)
-      if (typeof id !== 'string' || !UUID.test(id)) e.push(`${where}.ids: ${short(json(id) ?? '', 60)} is not a zarr id`);
+      if (typeof id === 'string' && FILE_VOLUME_ID.test(id)) {
+        if (!ctx.fileIds?.has(id)) e.push(`${where}.ids: an image from a file that is not open here`);
+        else if (v.ids.length !== 1 || v.virtual !== true || v.seams !== false)
+          e.push(`${where}: an image from a file is read alone, as stored`);
+      } else if (typeof id !== 'string' || !UUID.test(id)) e.push(`${where}.ids: ${short(json(id) ?? '', 60)} is not a zarr id`);
       else if (!ctx.zarrIds.has(id)) e.push(`${where}.ids: ${id} is not a DANDI zarr this site lists (assets.json)`);
   if (typeof v.virtual !== 'boolean') e.push(`${where}.virtual: true or false required`);
   if (typeof v.seams !== 'boolean') e.push(`${where}.seams: true or false required`);
@@ -475,9 +483,11 @@ export type SourceClass =
   | { kind: 'zarr'; id: string; url: string }
   | { kind: 'slab'; ids: string[]; seams: boolean; even: boolean; url: string }
   | { kind: 'seg'; id: string; stamp: string | null; params: Obj; url: string }
+  | { kind: 'file'; id: string; url: string }
   | { kind: 'host'; host: string; url: string; note?: string }
   | { kind: 'refused'; reason: string };
 
+const VIRTUAL_VOLUME_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/?$`);
 const refused = (reason: string): SourceClass => ({ kind: 'refused', reason });
 
 /** Whether an IPv4 address (four numbers) is loopback, private, link-local, shared (CGNAT), benchmarking or not unicast. */
@@ -587,10 +597,20 @@ export function classifySource(url: unknown, ctx: SourceContext): SourceClass {
   const fmt = formats[0] ?? null;
   // virtual/<kind>/<id>, or virtual/<page token>/<kind>/<id> once volumes are routed by page token (issue #73): the token is kept,
   // and the page that opens the state points it at itself
-  const v = fmt === 'precomputed' ? u.pathname.match(/\/virtual\/(?:([0-9a-f]{32})\/)?(slab|seg)\/([^/]+)\/?$/) : null;
-  if (v && !u.search && !u.hash) {
+  const form = fmt === 'precomputed' || fmt === 'zarr' ? fmt : null; // `zarr`: the OME-Zarr form (zarrface.ts), never of a slab
+  const v = form ? u.pathname.match(VIRTUAL_VOLUME_PATH) : null;
+  if (v && !u.search && !u.hash && !(form === 'zarr' && v[2] === 'slab')) {
     const id = v[3]!;
-    const at = (kind: string) => 'precomputed://' + new URL(`virtual/${v[1] ? v[1] + '/' : ''}${kind}/${id}`, ctx.site).href;
+    const at = (kind: string) => {
+      const p = new URL(`virtual/${v[1] ? v[1] + '/' : ''}${kind}/${id}`, ctx.site).href;
+      return form === 'zarr' ? `zarr://${p}/` : `precomputed://${p}`;
+    };
+    if (v[2] === 'vol') {
+      const file = parseFileVolumeAddress(id);
+      if (!file) return refused('a malformed image id');
+      if (!ctx.fileIds?.has(file.id)) return refused("an image from a file on someone's computer that is not open here");
+      return { kind: 'file', id: file.id, url: at('vol') };
+    }
     if (v[2] === 'slab') {
       const s = checkSlabId(id, ctx.zarrIds);
       if (!s) return refused(`the stitched slab ${short(id, 80)} names ids that are not DANDI zarrs this site lists`);
@@ -660,15 +680,19 @@ export interface SanitizeResult {
 }
 
 /** shader controls: numbers for the presets, also colors and checkboxes for the channel shader, also ranges for a custom shader */
-function cleanControls(c: unknown, kind: 'preset' | 'channel' | 'custom', limits: StateLimits): Record<string, unknown> | undefined {
+function cleanControls(
+  c: unknown,
+  kind: 'preset' | 'channel' | 'file' | 'custom',
+  limits: StateLimits,
+): Record<string, unknown> | undefined {
   if (!isObj(c)) return undefined;
   const out: Record<string, unknown> = {};
-  const loose = kind === 'custom';
+  const loose = kind === 'custom' || kind === 'file';
   for (const [k, v] of Object.entries(c).slice(0, limits.shaderControls)) {
     if (!/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(k)) continue;
     if (isNum(v)) out[k] = v;
     else if (kind !== 'preset' && typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v)) out[k] = v;
-    else if (kind === 'channel' && typeof v === 'boolean') out[k] = v;
+    else if ((kind === 'channel' || kind === 'file') && typeof v === 'boolean') out[k] = v;
     else if (
       loose &&
       isObj(v) &&
@@ -777,7 +801,7 @@ export function sanitizeState(state: unknown, ctx: SanitizeContext): SanitizeRes
         res.ask.push({ layer: l.name as string, what: 'host', host: c.host, detail: short(c.url) + (c.note ? ` (${c.note})` : '') });
         if (!hosts.has(c.host)) need.push(c.host);
       } else if (c.kind === 'seg') runs.push({ layer: l.name as string, id: c.id, kind: String(c.params.kind) });
-      if (c.kind === 'seg' || c.kind === 'slab') {
+      if (c.kind === 'seg' || c.kind === 'slab' || c.kind === 'file') {
         const before = obj ? obj.url : s;
         if (before !== c.url) res.notes.push({ layer: l.name as string, reason: 'virtual volume pointed at this site' });
         return obj ? { ...obj, url: c.url } : c.url;
@@ -857,7 +881,8 @@ export function sanitizeState(state: unknown, ctx: SanitizeContext): SanitizeRes
       for (const k of ['shader', 'shaderControls', 'skeletonRendering', 'skeletonShader', 'segmentColorShader']) delete layer[k];
     } else if (layer.shaderControls !== undefined) {
       const channel = type === 'image' && typeof layer.shader === 'string' && squash(layer.shader) === squash(CHANNEL_SHADER);
-      const c = cleanControls(layer.shaderControls, custom ? 'custom' : channel ? 'channel' : 'preset', limits);
+      const file = type === 'image' && isFileShader(str(layer.shader));
+      const c = cleanControls(layer.shaderControls, custom ? 'custom' : file ? 'file' : channel ? 'channel' : 'preset', limits);
       if (c) layer.shaderControls = c;
       else delete layer.shaderControls;
     }

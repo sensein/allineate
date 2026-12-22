@@ -240,6 +240,36 @@
    "used_for": "Polygon operations for StarDist non-maximum suppression (bundled into vendor/clipper.js by scripts/build.mjs); includes Tom Wu's jsbn"
   },
   {
+   "id": "geotiff",
+   "name": "geotiff",
+   "version": "3.0.5",
+   "licence": "MIT",
+   "url": "https://github.com/geotiffjs/geotiff.js",
+   "pinned_in": "package-lock.json",
+   "licence_file": "vendor/LICENSE-geotiff",
+   "used_for": "Reading TIFF and OME-TIFF images (bundled into vendor/geotiff.js by scripts/build.mjs, with pako, zstddec, xml-utils, float16, quick-lru, parse-headers (MIT, Zlib, BSD-3-Clause, CC0-1.0), lerc and web-worker (Apache-2.0); their licences are in the same file)"
+  },
+  {
+   "id": "fflate",
+   "name": "fflate",
+   "version": "0.8.4",
+   "licence": "MIT",
+   "url": "https://github.com/101arrowz/fflate",
+   "pinned_in": "package-lock.json",
+   "licence_file": "vendor/LICENSE-fflate",
+   "used_for": "Deflate decompression of PNG and TIFF images, with a limit (bundled into vendor/fflate.js by scripts/build.mjs)"
+  },
+  {
+   "id": "jpeg-js",
+   "name": "jpeg-js",
+   "version": "0.4.4",
+   "licence": "BSD-3-Clause",
+   "url": "https://github.com/jpeg-js/jpeg-js",
+   "pinned_in": "package-lock.json",
+   "licence_file": "vendor/LICENSE-jpeg-js",
+   "used_for": "Reading JPEG images with the same values in every browser (bundled into vendor/jpeg-js.js by scripts/build.mjs)"
+  },
+  {
    "id": "cellpose-port",
    "name": "Cellpose port (Neurodesk web apps)",
    "version": "Cellpose 3.1.1.1",
@@ -1059,6 +1089,21 @@
    "name": "clipper-lib and jsbn",
    "licence": "BSL-1.0",
    "file": "vendor/LICENSE-clipper-lib"
+  },
+  {
+   "name": "geotiff and the packages bundled with it (float16, lerc, pako, parse-headers, quick-lru, web-worker, xml-utils, zstddec)",
+   "licence": "MIT; pako also Zlib, zstddec also BSD-3-Clause, xml-utils CC0-1.0, lerc and web-worker Apache-2.0",
+   "file": "vendor/LICENSE-geotiff"
+  },
+  {
+   "name": "fflate",
+   "licence": "MIT",
+   "file": "vendor/LICENSE-fflate"
+  },
+  {
+   "name": "jpeg-js",
+   "licence": "BSD-3-Clause",
+   "file": "vendor/LICENSE-jpeg-js"
   },
   {
    "name": "Cellpose port",

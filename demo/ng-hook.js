@@ -12,7 +12,7 @@ import { SegRuntime, LinkJobs, planJob, tileOf, boxAt, coverage, isCancelled, th
 import { installTrace } from './trace-ui.js';
 import { fractionalTransform } from './trace.js';
 import {
-  createViewerCore, waitForViewer, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
+  createViewerCore, waitForViewer, levelFactor, FILE_VOLUME_ID, fileVolumeAddress, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
   segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, CACHE_POLICY, Lru,
   PAGE_TOKEN, newPageToken, withPageToken, hashWithPageToken, volumeIdOf, volumeSourceUrl, slabVolumeId, layerSourceUrl, splitSegId,
   VolumeError, RunBudget, runWaitText, checkRunParams, checkSlabId, sanitizeState, parseNgHash, guardStateRestore, registryMap, runWeights,
@@ -20,6 +20,7 @@ import {
 import { PYODIDE, runtimeUrl, sri } from './vendor/runtime.js';
 import { crossOriginFramed } from './csp.js';
 import { EvenFields } from './illumination.js';
+import { FileVolumes, Reader, withVoxel } from './readers.js';
 import { ApprovalRecord, foreignAncestors, markNotApproved, NOT_APPROVED, installReviewPanel, pythonCodeOf, scopeOf } from './review.js';
 
 const LAYER = 'allineate detections';
@@ -76,6 +77,17 @@ async function evenSlab(z) {
   return z;
 }
 
+// ---- images opened from files (issue #269, docs/design/DATA-SOURCES.md): the app page keeps the files the person chose (window.__openImages,
+// by id) and this page opens them again in its own worker, serves them as a virtual volume, and reads them for tracing. Not uploaded.
+const openImages = () => { try { const m = window.parent !== window && window.parent.__openImages; return m instanceof window.parent.Map ? m : null; } catch (e) { return null; } };   // another origin above: none
+const fileVolumes = new FileVolumes(new Reader(() => new Worker(new URL('reader-worker.js', import.meta.url), { type: 'module' })), (id) => { const m = openImages(); return m && m.get(id); });
+async function fileSource(id) {                                                 // as openSource gives a slab: levels with their factor per axis, no origin
+  const h = await fileVolumes.handle(id), info = fileVolumes.find(id).info, levels = withVoxel(h.levels, info.voxel);
+  return { z: { levels, top: levels.length - 1, file: info }, off: [0, 0, 0] };
+}
+const isFile = (src) => FILE_VOLUME_ID.test(src.ids[0]);
+const notForFiles = (src, what) => { if (isFile(src)) throw new Error(`${what} cannot read images opened from files yet`); };
+
 // ---- shared state (issue #69, security review #26 F4): what a link may make this page compute. Run parameters are checked against the
 // schema and the volume's own pyramid before anything opens (checkRunParams); a link regenerates at most a few layers without asking,
 // never downloads model weights without asking (reference models, exported networks: runWeights), and redraws traced outlines only in
@@ -127,8 +139,8 @@ function notePy(id, P, name) {                                                  
 }
 async function segMeta(P) {
   refuseRun(P, null); const S = P.kind === 'py' ? P.view : P, src = await openSource(S.src); refuseRun(P, src.z.levels);   // the schema, then the volume's own pyramid
-  const lvl = S.level, L = src.z.levels[lvl], f = 2 ** lvl;
-  return { size: [L.shape[2], L.shape[1], L.shape[0]], res: [L.sp[2] * 1000, L.sp[1] * 1000, L.sp[0] * 1000], vo: [Math.round(src.off[2] / f), Math.round(src.off[1] / f), Math.round(src.off[0] / f)] }; }
+  const lvl = S.level, L = src.z.levels[lvl], F = levelFactor(src.z.levels, lvl), fa = (a) => (typeof F === 'number' ? F : F[a]), px = src.z.file && src.z.file.voxel;
+  return { ...(px ? { pixelAxes: [2, 1, 0].map((a) => px[a] === null) } : {}), size: [L.shape[2], L.shape[1], L.shape[0]], res: [L.sp[2] * 1000, L.sp[1] * 1000, L.sp[0] * 1000], vo: [Math.round(src.off[2] / fa(2)), Math.round(src.off[1] / fa(1)), Math.round(src.off[0] / fa(0))] }; }
 let runtime = null;                                                              // the segmentation runtime (created once the registry is loaded)
 const segStore = new SegmentationStore({
   geometry: segMeta,
@@ -145,7 +157,8 @@ const segStore = new SegmentationStore({
 }, SITE, undefined, TOKEN);
 const putSeg = (P, blocks) => { budget.approve(SegmentationStore.idOf(P)); noteWeights(P); return segStore.put(P, blocks); };   // a freshly computed segmentation: its layer source URL
 // voxel_offset in the info is round(off / f); the source transform adds the fractional rest, so the layer sits exactly on the image
-const segSource = (url, off, level, z) => { const t = fractionalTransform(off, 2 ** level, z.levels[level].sp); return t ? { url, transform: t } : url; };
+// labels on an image opened from files take its OME-Zarr form: `precomputed` has a unit always (packages/core/src/zarrface.ts)
+const segSource = (url, off, level, z) => { if (z.file) return `zarr://${url.replace(/^precomputed:\/\//, '')}/`; const t = fractionalTransform(off, levelFactor(z.levels, level), z.levels[level].sp); return t ? { url, transform: t } : url; };
 const segLayer = (name, source, extra = {}) => coreSegLayer(name, source, segAlpha, extra);
 // other volumes registered by code on this page (tests, future label stores): served as they are, claimed as held here
 const registered = new Map();
@@ -158,11 +171,12 @@ const OWN_SCRIPT = /\/(ng-hook|core|trace(-ui)?)\.js/;                         /
 window.addEventListener('error', (e) => { if (OWN_SCRIPT.test(e.filename || '')) startFailed(new Error(String(e.message || e.error))); });
 window.addEventListener('unhandledrejection', (e) => { if (OWN_SCRIPT.test(String((e.reason && e.reason.stack) || ''))) startFailed(new Error(String((e.reason && e.reason.message) || e.reason))); });
 const volumeHost = new VolumeHost({
-  provider: (which, id) => registered.get(`${which}:${id.split('.')[0]}`) || (which === 'slab' ? slabProvider(() => { const a = slabArgs(id); return getSlab(a.ids, a.values); }) : segStore.provider(id)),
+  provider: (which, id) => registered.get(`${which}:${id.split('.')[0]}`) || (which === 'slab' ? slabProvider(() => { const a = slabArgs(id); return getSlab(a.ids, a.values); }) : which === 'vol' ? fileVolumes.provider(id) : segStore.provider(id)),
   claim: (which, id) => {                                                       // computed segmentations: held > shown (blocked while waiting for approval); painted: exact URL
     const urls = core ? core.layerSourceUrls() : window.viewer ? coreSourceUrls(window.viewer.state.toJSON().layers || []) : [];   // Neuroglancer may ask before the core exists
     if (registered.has(`${which}:${id.split('.')[0]}`)) return claimRank(which, id, { holds: true, urls, canCompute: false });
     if (which === 'seg') return segStore.claim(id, urls);
+    if (which === 'vol') return claimRank(which, id, { holds: !!fileVolumes.provider(id), urls: [], canCompute: false });
     const a = slabOf(id); return claimRank(which, id, { holds: !!a && slabs.has(slabKey(a.ids, a.values)), urls, canCompute: true });
   },
 }, { onError: (m) => say(m), visible: () => document.visibilityState === 'visible', focused: () => document.hasFocus(),
@@ -281,7 +295,7 @@ function ensureOption(key) { const s_ = document.getElementById('hw-m'); if (key
   // models/weights/ or the page's ?weights= base; the consent prompt names the file's URL
   let weightsBase = HERE('models/weights/');
   try { if (onnxOpt.weightsBase) weightsBase = new URL(onnxOpt.weightsBase, location.href).href; } catch { /* keep the site's */ }
-  runCtx = { origin: 'link', zarrIds, stains, models: new Set([...Object.keys(index), ...REG.models.map((m) => m.id)]), refKinds: new Set(Object.keys(REF)),
+  runCtx = { origin: 'link', zarrIds, stains, fileIds: fileVolumes, models: new Set([...Object.keys(index), ...REG.models.map((m) => m.id)]), refKinds: new Set(Object.keys(REF)),
     registry: registryMap(REG.models), siteBase: HERE('./'), weightsBase }; }
 const getProgram = async (k) => programs[k] ||= (async () => { const t = await (await fetch(HERE(`models/${index[k].file}`))).text(); return isHier(t) ? parseHier(t) : parseProgram(t); })();
 const sources = {};
@@ -291,6 +305,7 @@ const probeFov = () => core.getFov();
 const imageSource = (j) => imageSourceOf(j.layers);   // DANDI zarr ids (or the virtual slab) of the view's image layer
 const openedOnce = new Set();
 async function openSource({ ids, virtual, seams }) {
+  if (FILE_VOLUME_ID.test(ids[0])) return fileSource(ids[0]);
   const okey = ids.join('+') + (virtual ? 'v' : ''); if (!openedOnce.has(okey)) { openedOnce.add(okey); say(`opening ${ids.length > 1 || virtual ? `stitched slab (${ids.length} strips)` : 'strip'}...`); }   // not on every chunk request
   const z = virtual ? await getSlab(ids, seams) : (ids.length > 1 ? await getSlab(ids, false) : (sources[ids[0]] ||= await (async () => { const q = new Zarr(ids[0]); await q.init(); return q; })()));
   // zarr sources: Neuroglancer places each zarr at its OME translation (global voxel = local index + translation / voxel size);
@@ -348,7 +363,7 @@ async function pyRead(level, depth, margin) {
   let view;
   if (pyCtx && pyCtx.forced) view = pyCtx.forced;                                // regeneration: the saved view, not the live one
   else {
-    const j = core.state(), fov = await probeFov(), d = j.dimensions || {}, A = axisIdx(d), srcSpec = imageSource(j), src = await openSource(srcSpec), zarr = src.z, off = src.off, L0 = zarr.levels[0];
+    const j = core.state(), fov = await probeFov(), d = j.dimensions || {}, A = axisIdx(d), srcSpec = imageSource(j), src = (notForFiles(srcSpec, 'Python'), await openSource(srcSpec)), zarr = src.z, off = src.off, L0 = zarr.levels[0];
     const gx = padRange([fov.tl[A.x], fov.br[A.x]].sort((a, b) => a - b).map((v) => v)), gy = padRange([fov.tl[A.y], fov.br[A.y]].sort((a, b) => a - b)), umPerPx = ((fov.br[A.x] - fov.tl[A.x]) * L0.sp[2]) / fov.w;
     let lv = level == null ? 0 : Math.max(0, Math.min(zarr.top, Math.round(level)));
     if (level == null) for (let l = 0; l <= zarr.top; l++) if (zarr.levels[l].sp[2] <= Math.abs(umPerPx) * 1.0) lv = l;
@@ -543,7 +558,7 @@ async function detect(ctx) {
   window.__hwNg.runs++;
   const j = core.state(), fov = await probeFov(), d = j.dimensions || {};
   if (!(d.x && d.y && d.z)) throw new Error('state has no x/y/z dimensions');
-  const srcSpec = imageSource(j), src = await openSource(srcSpec), zarr = src.z, off = src.off, A = axisIdx(d);
+  const srcSpec = imageSource(j); notForFiles(srcSpec, 'models'); const src = await openSource(srcSpec), zarr = src.z, off = src.off, A = axisIdx(d);
   const gx0 = [fov.tl[A.x], fov.br[A.x]].sort((a, b) => a - b), gy0 = [fov.tl[A.y], fov.br[A.y]].sort((a, b) => a - b), gx = padRange(gx0), gy = padRange(gy0);
   if (!(gx[1] - gx[0] > 1 && gy[1] - gy[0] > 1)) throw new Error(`show the x-y plane (displayDimensions x, y, z and layout xy) [dims ${Object.keys(d)} x ${gx} y ${gy} tl ${fov.tl} br ${fov.br}]`);
   // the programs the planner sizes levels and tiles with (the worker parses its own copy); reference models: their card and diameter
@@ -705,6 +720,7 @@ const pageSourceUrl = (which, id) => volumeSourceUrl(which, id, SITE, TOKEN);
 window.__hwNg.volumes = { host: volumeHost, store: segStore, token: TOKEN,
   budget,                                                                        // what links may start (issue #69)
   sourceUrl: pageSourceUrl,                                                      // precomputed://<site>virtual/<token>/<kind>/<id>
+  imageUrl: (info) => pageSourceUrl('vol', fileVolumeAddress(info.id, info.voxel)),   // an image opened from files, as the app page describes it
   slabUrl: (ids, values = false) => pageSourceUrl('slab', slabVolumeId(ids, values)),   // the stitched slab of these strips
   register: (which, id, provider) => { registered.set(`${which}:${id}`, provider); return pageSourceUrl(which, id).replace(/^precomputed:\/\//, ''); },
   unregister: (which, id) => registered.delete(`${which}:${id}`) };

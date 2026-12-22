@@ -33,6 +33,7 @@ function planeAxis(normal, displayIdx, names, tol = 1e-3) {
   const name = names[displayIdx[best] ?? -1];
   return name === "x" || name === "y" || name === "z" ? name : null;
 }
+var factorAt = (f, axis) => typeof f === "number" ? f : f[AXIS_INDEX[axis]];
 var toLevelCoord = (g, off, f) => (g - off) / f - 0.5;
 var toLevelIndex = (g, off, f) => Math.floor((g - off) / f);
 var fromLevelCoord = (v, off, f) => (v + 0.5) * f + off;
@@ -43,7 +44,7 @@ var planeSlab = (index, off, f) => ({
 var inSlab = (g, { plane, half }) => g - plane >= -half && g - plane < half;
 function fractionalTransform(off, f, spUm) {
   const fr = [2, 1, 0].map((a) => {
-    const q = (off[a] ?? 0) / f;
+    const q = (off[a] ?? 0) / (typeof f === "number" ? f : f[a]);
     return q - Math.round(q);
   });
   if (fr.every((v) => Math.abs(v) < 1e-9)) return null;
@@ -68,10 +69,13 @@ function pathToPlane(points, axis, dimIdx, off, f) {
   if (!points.length) return { index: 0, vertices: [] };
   const [pa, pb] = inPlaneAxes(axis);
   const ga = (p, ax) => p[dimIdx[ax]] ?? 0;
-  const index = toLevelIndex(ga(points[0], axis), off[AXIS_INDEX[axis]], f);
+  const index = toLevelIndex(ga(points[0], axis), off[AXIS_INDEX[axis]], factorAt(f, axis));
   const vertices = [];
   for (const p of points) {
-    const v = [toLevelCoord(ga(p, pa), off[AXIS_INDEX[pa]], f), toLevelCoord(ga(p, pb), off[AXIS_INDEX[pb]], f)];
+    const v = [
+      toLevelCoord(ga(p, pa), off[AXIS_INDEX[pa]], factorAt(f, pa)),
+      toLevelCoord(ga(p, pb), off[AXIS_INDEX[pb]], factorAt(f, pb))
+    ];
     const last = vertices[vertices.length - 1];
     if (!last || Math.abs(last[0] - v[0]) > 1e-6 || Math.abs(last[1] - v[1]) > 1e-6) vertices.push(v);
   }
@@ -221,7 +225,7 @@ function axisIndices(names) {
 }
 function outlinePoints(s, names, off, f, rest) {
   const [pa, pb] = inPlaneAxes(s.axis);
-  const at = (ax, v) => fromLevelCoord(v, off[AXIS_INDEX[ax]], f);
+  const at = (ax, v) => fromLevelCoord(v, off[AXIS_INDEX[ax]], factorAt(f, ax));
   const vs = s.closed && s.vertices.length ? [...s.vertices, s.vertices[0]] : s.vertices;
   return vs.map(([a, b]) => names.map((k) => k === s.axis ? at(s.axis, s.index) : k === pa ? at(pa, a) : k === pb ? at(pb, b) : rest(k)));
 }
@@ -339,8 +343,8 @@ function shapeGlobal(s, position, dimIdx, off, f) {
   const [pa, pb] = inPlaneAxes(s.axis);
   return s.vertices.map(([a, b]) => {
     const g = Array.from(position);
-    g[dimIdx[pa]] = fromLevelCoord(a, off[AXIS_INDEX[pa]], f);
-    g[dimIdx[pb]] = fromLevelCoord(b, off[AXIS_INDEX[pb]], f);
+    g[dimIdx[pa]] = fromLevelCoord(a, off[AXIS_INDEX[pa]], factorAt(f, pa));
+    g[dimIdx[pb]] = fromLevelCoord(b, off[AXIS_INDEX[pb]], factorAt(f, pb));
     return g;
   });
 }
@@ -351,14 +355,17 @@ function shapeCentre(s, off, f) {
     return v.length ? (Math.min(...v) + Math.max(...v)) / 2 : 0;
   };
   const out = { z: 0, y: 0, x: 0 };
-  out[s.axis] = fromLevelCoord(s.index, off[AXIS_INDEX[s.axis]], f);
-  out[pa] = fromLevelCoord(mid(0), off[AXIS_INDEX[pa]], f);
-  out[pb] = fromLevelCoord(mid(1), off[AXIS_INDEX[pb]], f);
+  out[s.axis] = fromLevelCoord(s.index, off[AXIS_INDEX[s.axis]], factorAt(f, s.axis));
+  out[pa] = fromLevelCoord(mid(0), off[AXIS_INDEX[pa]], factorAt(f, pa));
+  out[pb] = fromLevelCoord(mid(1), off[AXIS_INDEX[pb]], factorAt(f, pb));
   return out;
 }
 function globalToPlane(g, axis, dimIdx, off, f) {
   const [pa, pb] = inPlaneAxes(axis);
-  return [toLevelCoord(g[dimIdx[pa]] ?? 0, off[AXIS_INDEX[pa]], f), toLevelCoord(g[dimIdx[pb]] ?? 0, off[AXIS_INDEX[pb]], f)];
+  return [
+    toLevelCoord(g[dimIdx[pa]] ?? 0, off[AXIS_INDEX[pa]], factorAt(f, pa)),
+    toLevelCoord(g[dimIdx[pb]] ?? 0, off[AXIS_INDEX[pb]], factorAt(f, pb))
+  ];
 }
 function nearestVertex(pts, p) {
   let i = -1;
@@ -564,6 +571,7 @@ export {
   displayToGlobal,
   displayToViewport,
   draftKey,
+  factorAt,
   fallbackLabel,
   fractionalTransform,
   fromLevelCoord,

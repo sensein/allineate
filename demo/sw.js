@@ -114,6 +114,8 @@ function pickOwner(cands, requesterId) {
 }
 
 // packages/core/src/volumes.ts
+var VOLUME_KINDS = ["slab", "seg", "vol"];
+var KINDS = VOLUME_KINDS.join("|");
 var NESTED_SITE = /^pr-\d+\//;
 function scopedPath(url, scope) {
   let u, s;
@@ -128,7 +130,7 @@ function scopedPath(url, scope) {
   return NESTED_SITE.test(rel) ? null : rel;
 }
 var PAGE_TOKEN = /^[0-9a-f]{32}$/;
-var VIRTUAL_PATH = /\/virtual\/(?:([0-9a-f]{32})\/)?(slab|seg)\/([^/]+)\/(.*)$/;
+var VIRTUAL_PATH = new RegExp(`/virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/]+)/(.*)$`);
 var toRequest = (m) => {
   try {
     return { which: m[2], id: decodeURIComponent(m[3] ?? ""), path: decodeURIComponent(m[4] ?? ""), token: m[1] ?? null };
@@ -147,7 +149,9 @@ function virtualRequestOf(url, scope) {
   const m = rel === null ? null : ("/" + rel).match(new RegExp("^" + VIRTUAL_PATH.source));
   return m ? toRequest(m) : null;
 }
-var BYTES = { uint8: 1, uint16: 2, uint32: 4, uint64: 8, float32: 4 };
+var VIRTUAL_SOURCE = new RegExp(`((?:precomputed|zarr)://)https?://[^"\\s]*?/virtual/(?:[0-9a-f]{32}/)?(${KINDS})/`, "g");
+var VOLUME_URL = new RegExp(`virtual/(?:([0-9a-f]{32})/)?(${KINDS})/([^/?#]+)`);
+var BYTES = { uint8: 1, int8: 1, uint16: 2, int16: 2, uint32: 4, int32: 4, uint64: 8, float32: 4 };
 var bytesPerVoxel = (t) => BYTES[t];
 function parseChunkPath(path) {
   const m = path.match(/^([^/]+)\/(-?\d+)-(-?\d+)_(-?\d+)-(-?\d+)_(-?\d+)-(-?\d+)$/);
@@ -179,6 +183,7 @@ function errorReply(status, message) {
   const s = status >= 200 && status < 300 ? 500 : status;
   return { status: s, type: "text/plain; charset=utf-8", body: enc(message) };
 }
+var isMetaPath = (path) => path === "info" || path === ".zattrs" || /^\d+\/\.zarray$/.test(path);
 function checkReply(r, req, expected = null) {
   if (!r || typeof r !== "object") return errorReply(502, `virtual volume ${req.which}/${req.path}: the page sent no reply`);
   const { status, type, body } = r;
@@ -186,8 +191,8 @@ function checkReply(r, req, expected = null) {
   const st = typeof status === "number" && status >= 100 && status < 600 ? status : 200;
   const ty = typeof type === "string" ? type : "application/octet-stream";
   if (st < 200 || st >= 300) return { status: st, type: /^text\//.test(ty) ? ty : "text/plain; charset=utf-8", body };
-  if (req.path === "info") {
-    if (!/json/.test(ty)) return errorReply(502, `virtual volume ${req.which}: info is not JSON (${ty})`);
+  if (isMetaPath(req.path)) {
+    if (!/json/.test(ty)) return errorReply(502, `virtual volume ${req.which}: ${req.path} is not JSON (${ty})`);
     return { status: st, type: ty, body };
   }
   if (/^text\/|json/.test(ty)) return errorReply(502, `virtual volume ${req.which}/${req.path}: chunk reply is ${ty}, not binary`);
