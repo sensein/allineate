@@ -1,0 +1,14 @@
+# synth-detect-v3 2-D nuclei detector (issue #225): det2d.yaml on the widened geometry ranges (generator.WIDE),
+# the cell / nuclear stains only (YO, NN; LEC is a vessel stain) and the shared display-like set (issue #181).
+# Seeds: one run per seed (seed=157, 158, 159).
+seed: 157
+synth:
+  mode: 2d
+  shape: [16, 128, 128]
+  plane_context: 5
+  stains: [YO, NN]
+  domain: wide
+model: {name: unet3d, width: 16, depth: 4, max_width: 128, heads: [nuclei], kernel_z: 1}
+optim: {lr: 2.0e-3, weight_decay: 3.0e-5, warmup_steps: 200, schedule: cosine}
+train: {steps: 6000, batch_size: 16, num_workers: 15, amp: bf16, log_every: 50, ckpt_every: 250, keep_ckpts: 2}
+run: {name: det2d_v3}

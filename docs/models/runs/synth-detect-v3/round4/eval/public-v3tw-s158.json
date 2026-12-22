@@ -1,0 +1,492 @@
+{
+ "kind": "accuracy",
+ "truth_source": "human annotation (public)",
+ "citation": "Achard C, Kousi T, Frey M, Vidal M, Paychere Y, Hofmann C, Iqbal A, Hausmann SB, Pages S, Mathis MW. CellSeg3D: self-supervised 3D cell segmentation for fluorescence microscopy. eLife 13:RP99848 (2025). doi:10.7554/eLife.99848. Data: doi:10.5281/zenodo.11095111 (CC-BY-4.0).",
+ "nominal_spacing_um": [
+  2.0,
+  2.0,
+  2.0
+ ],
+ "nominal_native_spacing_um": [
+  0.5,
+  2.0,
+  2.0
+ ],
+ "factors": [
+  2,
+  4,
+  6
+ ],
+ "zero_shot_factor": 4,
+ "objective": {
+  "metric": "f1@0.5",
+  "direction": "max",
+  "selection": "leave-one-volume-out",
+  "note": "micro instance F1 at IoU 0.5 on the other volumes; declared before scoring"
+ },
+ "grid": {
+  "fg_thr": [
+   0.4,
+   0.5,
+   0.6
+  ],
+  "seed_thr": [
+   0.4,
+   0.5,
+   0.6,
+   0.7
+  ]
+ },
+ "median_true_diameter_nominal_um": 9.321,
+ "prevalence": {
+  "c1": {
+   "foreground_fraction": 0.0234,
+   "n_true": 343,
+   "nuclei_per_1e6_voxels": 110.6,
+   "shape": [
+    199,
+    106,
+    147
+   ]
+  },
+  "c2": {
+   "foreground_fraction": 0.0303,
+   "n_true": 365,
+   "nuclei_per_1e6_voxels": 141.0,
+   "shape": [
+    299,
+    78,
+    111
+   ]
+  },
+  "c3": {
+   "foreground_fraction": 0.0254,
+   "n_true": 631,
+   "nuclei_per_1e6_voxels": 136.7,
+   "shape": [
+    299,
+    105,
+    147
+   ]
+  },
+  "c4": {
+   "foreground_fraction": 0.0345,
+   "n_true": 396,
+   "nuclei_per_1e6_voxels": 150.0,
+   "shape": [
+    249,
+    93,
+    114
+   ]
+  },
+  "c5": {
+   "foreground_fraction": 0.0407,
+   "n_true": 347,
+   "nuclei_per_1e6_voxels": 172.4,
+   "shape": [
+    249,
+    86,
+    94
+   ]
+  },
+  "visual": {
+   "foreground_fraction": 0.0175,
+   "n_true": 550,
+   "nuclei_per_1e6_voxels": 61.5,
+   "shape": [
+    329,
+    127,
+    214
+   ]
+  }
+ },
+ "n_volumes": 6,
+ "n_true": 2632,
+ "runs": {
+  "v3tw-s158": {
+   "det3d": {
+    "zero-shot": {
+     "params": {
+      "fg_thr": 0.6,
+      "seed_thr": 0.4,
+      "factor": 4
+     },
+     "instances": {
+      "n_volumes": 6,
+      "n_true": 2632,
+      "n_pred": 2602,
+      "count_ratio": 0.9886018237082067,
+      "count_abs_rel_error_median": 0.13222973171952765,
+      "thresholds": {
+       "0.1": {
+        "tp": 2039,
+        "fp": 563,
+        "fn": 593,
+        "precision": 0.7836279784780937,
+        "recall": 0.7746960486322189,
+        "f1": 0.7791364157432175
+       },
+       "0.3": {
+        "tp": 203,
+        "fp": 2399,
+        "fn": 2429,
+        "precision": 0.07801691006917756,
+        "recall": 0.07712765957446809,
+        "f1": 0.07756973633931984
+       },
+       "0.5": {
+        "tp": 27,
+        "fp": 2575,
+        "fn": 2605,
+        "precision": 0.01037663335895465,
+        "recall": 0.010258358662613981,
+        "f1": 0.010317157050057318
+       },
+       "0.7": {
+        "tp": 3,
+        "fp": 2599,
+        "fn": 2629,
+        "precision": 0.0011529592621060721,
+        "recall": 0.0011398176291793312,
+        "f1": 0.0011463507833397019
+       }
+      },
+      "volumes_with_truth": 6
+     },
+     "centroid": {
+      "radius_um": 4.6604274231789296,
+      "tp": 2136,
+      "fp": 466,
+      "fn": 496,
+      "precision": 0.8209069946195234,
+      "recall": 0.8115501519756839,
+      "f1": 0.8162017577378677
+     },
+     "ap_iou50": 0.00010925187333570825,
+     "f1_iou50_per_volume": {
+      "c1": 0.0063,
+      "c2": 0.0058,
+      "c3": 0.0033,
+      "c4": 0.0161,
+      "c5": 0.0064,
+      "visual": 0.0194
+     },
+     "extent": {
+      "foreground_true": 0.0286,
+      "foreground_pred": 0.0047,
+      "median_object_voxels_true": 212.0,
+      "median_object_voxels_pred": 40.0
+     },
+     "f1_iou50_volume_range": [
+      0.0033,
+      0.0194
+     ]
+    },
+    "leave-one-volume-out": {
+     "params": {
+      "c1": {
+       "factor": 6,
+       "fg_thr": 0.6,
+       "seed_thr": 0.4,
+       "train_f1": 0.0239
+      },
+      "c2": {
+       "factor": 6,
+       "fg_thr": 0.6,
+       "seed_thr": 0.4,
+       "train_f1": 0.0245
+      },
+      "c3": {
+       "factor": 6,
+       "fg_thr": 0.6,
+       "seed_thr": 0.4,
+       "train_f1": 0.0263
+      },
+      "c4": {
+       "factor": 6,
+       "fg_thr": 0.6,
+       "seed_thr": 0.4,
+       "train_f1": 0.021
+      },
+      "c5": {
+       "factor": 6,
+       "fg_thr": 0.6,
+       "seed_thr": 0.4,
+       "train_f1": 0.0234
+      },
+      "visual": {
+       "factor": 6,
+       "fg_thr": 0.5,
+       "seed_thr": 0.4,
+       "train_f1": 0.017
+      }
+     },
+     "instances": {
+      "n_volumes": 6,
+      "n_true": 2632,
+      "n_pred": 2907,
+      "count_ratio": 1.1044832826747721,
+      "count_abs_rel_error_median": 0.0368548498685485,
+      "thresholds": {
+       "0.1": {
+        "tp": 2316,
+        "fp": 591,
+        "fn": 316,
+        "precision": 0.7966976264189887,
+        "recall": 0.8799392097264438,
+        "f1": 0.8362520310525365
+       },
+       "0.3": {
+        "tp": 469,
+        "fp": 2438,
+        "fn": 2163,
+        "precision": 0.1613347093223254,
+        "recall": 0.17819148936170212,
+        "f1": 0.16934464704820365
+       },
+       "0.5": {
+        "tp": 63,
+        "fp": 2844,
+        "fn": 2569,
+        "precision": 0.021671826625386997,
+        "recall": 0.023936170212765957,
+        "f1": 0.022747788409460193
+       },
+       "0.7": {
+        "tp": 8,
+        "fp": 2899,
+        "fn": 2624,
+        "precision": 0.0027519779841761265,
+        "recall": 0.00303951367781155,
+        "f1": 0.0028886080519949448
+       }
+      },
+      "volumes_with_truth": 6
+     },
+     "centroid": {
+      "radius_um": 4.6604274231789296,
+      "tp": 2358,
+      "fp": 549,
+      "fn": 274,
+      "precision": 0.8111455108359134,
+      "recall": 0.8958966565349544,
+      "f1": 0.8514172233255101
+     },
+     "ap_iou50": 0.0005391414813744209,
+     "f1_iou50_per_volume": {
+      "c1": 0.0147,
+      "c2": 0.0112,
+      "c3": 0.0109,
+      "c4": 0.0334,
+      "c5": 0.0182,
+      "visual": 0.0395
+     },
+     "extent": {
+      "foreground_true": 0.0286,
+      "foreground_pred": 0.0064,
+      "median_object_voxels_true": 212.0,
+      "median_object_voxels_pred": 48.0
+     },
+     "f1_iou50_volume_range": [
+      0.0109,
+      0.0395
+     ]
+    }
+   },
+   "det2d_link": {
+    "zero-shot": {
+     "params": {
+      "fg_thr": 0.6,
+      "seed_thr": 0.6,
+      "factor": 4
+     },
+     "instances": {
+      "n_volumes": 6,
+      "n_true": 2632,
+      "n_pred": 4059,
+      "count_ratio": 1.5421732522796352,
+      "count_abs_rel_error_median": 0.3115767928181008,
+      "thresholds": {
+       "0.1": {
+        "tp": 2401,
+        "fp": 1658,
+        "fn": 231,
+        "precision": 0.5915250061591525,
+        "recall": 0.9122340425531915,
+        "f1": 0.7176804662980123
+       },
+       "0.3": {
+        "tp": 2026,
+        "fp": 2033,
+        "fn": 606,
+        "precision": 0.4991377186499138,
+        "recall": 0.7697568389057751,
+        "f1": 0.605589597967419
+       },
+       "0.5": {
+        "tp": 452,
+        "fp": 3607,
+        "fn": 2180,
+        "precision": 0.11135747721113574,
+        "recall": 0.1717325227963526,
+        "f1": 0.13510685996114183
+       },
+       "0.7": {
+        "tp": 26,
+        "fp": 4033,
+        "fn": 2606,
+        "precision": 0.006405518600640552,
+        "recall": 0.009878419452887538,
+        "f1": 0.007771633537587804
+       }
+      },
+      "volumes_with_truth": 6
+     },
+     "centroid": {
+      "radius_um": 4.6604274231789296,
+      "tp": 2318,
+      "fp": 1741,
+      "fn": 314,
+      "precision": 0.5710766198571077,
+      "recall": 0.8806990881458967,
+      "f1": 0.6928710207741743
+     },
+     "ap_iou50": 0.023862203388149494,
+     "f1_iou50_per_volume": {
+      "c1": 0.1813,
+      "c2": 0.1617,
+      "c3": 0.1576,
+      "c4": 0.1139,
+      "c5": 0.0701,
+      "visual": 0.1226
+     },
+     "extent": {
+      "foreground_true": 0.0286,
+      "foreground_pred": 0.0155,
+      "median_object_voxels_true": 212.0,
+      "median_object_voxels_pred": 72.0
+     },
+     "f1_iou50_volume_range": [
+      0.0701,
+      0.1813
+     ]
+    },
+    "leave-one-volume-out": {
+     "params": {
+      "c1": {
+       "factor": 4,
+       "fg_thr": 0.6,
+       "seed_thr": 0.4,
+       "train_f1": 0.2002
+      },
+      "c2": {
+       "factor": 4,
+       "fg_thr": 0.6,
+       "seed_thr": 0.4,
+       "train_f1": 0.2025
+      },
+      "c3": {
+       "factor": 4,
+       "fg_thr": 0.6,
+       "seed_thr": 0.4,
+       "train_f1": 0.1949
+      },
+      "c4": {
+       "factor": 4,
+       "fg_thr": 0.6,
+       "seed_thr": 0.4,
+       "train_f1": 0.2115
+      },
+      "c5": {
+       "factor": 4,
+       "fg_thr": 0.6,
+       "seed_thr": 0.4,
+       "train_f1": 0.2196
+      },
+      "visual": {
+       "factor": 2,
+       "fg_thr": 0.6,
+       "seed_thr": 0.4,
+       "train_f1": 0.223
+      }
+     },
+     "instances": {
+      "n_volumes": 6,
+      "n_true": 2632,
+      "n_pred": 4508,
+      "count_ratio": 1.7127659574468086,
+      "count_abs_rel_error_median": 0.2293019086738159,
+      "thresholds": {
+       "0.1": {
+        "tp": 2339,
+        "fp": 2169,
+        "fn": 293,
+        "precision": 0.5188553682342503,
+        "recall": 0.888677811550152,
+        "f1": 0.6551820728291317
+       },
+       "0.3": {
+        "tp": 2115,
+        "fp": 2393,
+        "fn": 517,
+        "precision": 0.4691659272404614,
+        "recall": 0.8035714285714286,
+        "f1": 0.592436974789916
+       },
+       "0.5": {
+        "tp": 670,
+        "fp": 3838,
+        "fn": 1962,
+        "precision": 0.14862466725820764,
+        "recall": 0.25455927051671734,
+        "f1": 0.1876750700280112
+       },
+       "0.7": {
+        "tp": 36,
+        "fp": 4472,
+        "fn": 2596,
+        "precision": 0.007985803016858917,
+        "recall": 0.013677811550151976,
+        "f1": 0.010084033613445379
+       }
+      },
+      "volumes_with_truth": 6
+     },
+     "centroid": {
+      "radius_um": 4.6604274231789296,
+      "tp": 2253,
+      "fp": 2255,
+      "fn": 379,
+      "precision": 0.4997781721384206,
+      "recall": 0.8560030395136778,
+      "f1": 0.6310924369747899
+     },
+     "ap_iou50": 0.05431682025776137,
+     "f1_iou50_per_volume": {
+      "c1": 0.2708,
+      "c2": 0.2473,
+      "c3": 0.2554,
+      "c4": 0.187,
+      "c5": 0.1208,
+      "visual": 0.1245
+     },
+     "extent": {
+      "foreground_true": 0.0286,
+      "foreground_pred": 0.017,
+      "median_object_voxels_true": 212.0,
+      "median_object_voxels_pred": 58.0
+     },
+     "f1_iou50_volume_range": [
+      0.1208,
+      0.2708
+     ]
+    }
+   }
+  }
+ },
+ "axes": [
+  0,
+  1,
+  2
+ ]
+}

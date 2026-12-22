@@ -1,0 +1,70 @@
+{
+ "kind": "negative check",
+ "synthetic": {
+  "synthetic/det3d": {
+   "volumes": 63,
+   "detections_per_mm3": 689.8701437203225,
+   "fg_voxel_rate": 0.005145550627140901,
+   "fg_share_on_vessels": 0.9469479414766927
+  },
+  "synthetic/det2d_link": {
+   "volumes": 63,
+   "detections_per_mm3": 1523.0603832506379,
+   "fg_voxel_rate": 0.005825554663745707,
+   "fg_share_on_vessels": 0.8413656308228648
+  }
+ },
+ "real_heldout_views": {
+  "LEC/det3d": {
+   "views": 28,
+   "detections_per_mm3": 9947.120481614023
+  },
+  "LEC/det2d_link": {
+   "views": 28,
+   "detections_per_mm3": 15449.53001923325
+  },
+  "YO/det3d": {
+   "views": 28,
+   "detections_per_mm3": 39362.908441989064
+  },
+  "YO/det2d_link": {
+   "views": 28,
+   "detections_per_mm3": 42918.12377042583
+  },
+  "NN/det3d": {
+   "views": 28,
+   "detections_per_mm3": 11081.46694231214
+  },
+  "NN/det2d_link": {
+   "views": 28,
+   "detections_per_mm3": 13823.31961073092
+  }
+ },
+ "note": "synthetic LEC: vessels, no nuclei (truth); real: detections per mm^3 of tissue (indicative)",
+ "key": {
+  "nets": {
+   "det3d": "31d282d3c53591046955d67365682aead1cb853ed79c2c16eb75b5c98fbedf60",
+   "det2d": "f658c6db9469cf3a3bdf1701b5cba4cdd73b734793229e424db5e515a2c11d82"
+  },
+  "input": "view_input/1",
+  "val_geometry": "train,wide",
+  "stains": [
+   "YO",
+   "NN"
+  ],
+  "params": {
+   "det3d": {
+    "fg_thr": 0.6,
+    "seed_thr": 0.5
+   },
+   "det2d": {
+    "fg_thr": 0.4,
+    "seed_thr": 0.4
+   },
+   "det2d_link": {
+    "fg_thr": 0.6,
+    "seed_thr": 0.4
+   }
+  }
+ }
+}

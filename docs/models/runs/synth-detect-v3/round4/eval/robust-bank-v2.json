@@ -1,0 +1,869 @@
+{
+ "kind": "consistency_not_accuracy",
+ "reference": "the same model on the unchanged view",
+ "n_views": 56,
+ "views_by_stain": {
+  "YO": 28,
+  "NN": 28
+ },
+ "runs": {
+  "v2": {
+   "det3d": {
+    "settings": {
+     "window p1-99.5": {
+      "family": "window",
+      "dice": 0.8378,
+      "inst_f1": 0.894,
+      "by_stain": {
+       "YO": {
+        "dice": 0.8978,
+        "inst_f1": 0.9296,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.7778,
+        "inst_f1": 0.8061,
+        "views": 28
+       }
+      }
+     },
+     "window p5-95": {
+      "family": "window",
+      "dice": 0.4893,
+      "inst_f1": 0.5136,
+      "by_stain": {
+       "YO": {
+        "dice": 0.585,
+        "inst_f1": 0.5287,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.3937,
+        "inst_f1": 0.4729,
+        "views": 28
+       }
+      }
+     },
+     "window p0.5-99.9": {
+      "family": "window",
+      "dice": 0.9031,
+      "inst_f1": 0.959,
+      "by_stain": {
+       "YO": {
+        "dice": 0.9512,
+        "inst_f1": 0.9797,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.8549,
+        "inst_f1": 0.9063,
+        "views": 28
+       }
+      }
+     },
+     "window upper": {
+      "family": "window",
+      "dice": 0.469,
+      "inst_f1": 0.377,
+      "by_stain": {
+       "YO": {
+        "dice": 0.616,
+        "inst_f1": 0.5002,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.3219,
+        "inst_f1": 0.2478,
+        "views": 28
+       }
+      }
+     },
+     "window lower": {
+      "family": "window",
+      "dice": 0.1145,
+      "inst_f1": 0.0388,
+      "by_stain": {
+       "YO": {
+        "dice": 0.1009,
+        "inst_f1": 0.0486,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.1281,
+        "inst_f1": 0.0181,
+        "views": 28
+       }
+      }
+     },
+     "window p20-80": {
+      "family": "window",
+      "dice": 0.1972,
+      "inst_f1": 0.1486,
+      "by_stain": {
+       "YO": {
+        "dice": 0.2103,
+        "inst_f1": 0.1715,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.184,
+        "inst_f1": 0.0907,
+        "views": 28
+       }
+      }
+     },
+     "gamma 0.3": {
+      "family": "gamma",
+      "dice": 0.4705,
+      "inst_f1": 0.4707,
+      "by_stain": {
+       "YO": {
+        "dice": 0.4789,
+        "inst_f1": 0.4219,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.4622,
+        "inst_f1": 0.5865,
+        "views": 28
+       }
+      }
+     },
+     "gamma 0.45": {
+      "family": "gamma",
+      "dice": 0.5192,
+      "inst_f1": 0.55,
+      "by_stain": {
+       "YO": {
+        "dice": 0.5278,
+        "inst_f1": 0.4964,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.5106,
+        "inst_f1": 0.6773,
+        "views": 28
+       }
+      }
+     },
+     "gamma 0.6": {
+      "family": "gamma",
+      "dice": 0.5931,
+      "inst_f1": 0.6252,
+      "by_stain": {
+       "YO": {
+        "dice": 0.6212,
+        "inst_f1": 0.5747,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.5651,
+        "inst_f1": 0.7476,
+        "views": 28
+       }
+      }
+     },
+     "gamma 0.8": {
+      "family": "gamma",
+      "dice": 0.6948,
+      "inst_f1": 0.7597,
+      "by_stain": {
+       "YO": {
+        "dice": 0.7562,
+        "inst_f1": 0.7389,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.6334,
+        "inst_f1": 0.8112,
+        "views": 28
+       }
+      }
+     },
+     "gamma 1.25": {
+      "family": "gamma",
+      "dice": 0.7712,
+      "inst_f1": 0.7343,
+      "by_stain": {
+       "YO": {
+        "dice": 0.8116,
+        "inst_f1": 0.746,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.7308,
+        "inst_f1": 0.7064,
+        "views": 28
+       }
+      }
+     },
+     "gamma 1.6": {
+      "family": "gamma",
+      "dice": 0.601,
+      "inst_f1": 0.5882,
+      "by_stain": {
+       "YO": {
+        "dice": 0.7001,
+        "inst_f1": 0.6066,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.5019,
+        "inst_f1": 0.5502,
+        "views": 28
+       }
+      }
+     },
+     "gamma 2.2": {
+      "family": "gamma",
+      "dice": 0.5023,
+      "inst_f1": 0.4595,
+      "by_stain": {
+       "YO": {
+        "dice": 0.622,
+        "inst_f1": 0.5366,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.3826,
+        "inst_f1": 0.348,
+        "views": 28
+       }
+      }
+     },
+     "gamma 3": {
+      "family": "gamma",
+      "dice": 0.4536,
+      "inst_f1": 0.3503,
+      "by_stain": {
+       "YO": {
+        "dice": 0.573,
+        "inst_f1": 0.4672,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.3343,
+        "inst_f1": 0.2256,
+        "views": 28
+       }
+      }
+     },
+     "top 1%": {
+      "family": "saturation",
+      "dice": 0.7702,
+      "inst_f1": 0.8372,
+      "by_stain": {
+       "YO": {
+        "dice": 0.8586,
+        "inst_f1": 0.8671,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.6818,
+        "inst_f1": 0.7618,
+        "views": 28
+       }
+      }
+     },
+     "top 3%": {
+      "family": "saturation",
+      "dice": 0.6201,
+      "inst_f1": 0.6521,
+      "by_stain": {
+       "YO": {
+        "dice": 0.7213,
+        "inst_f1": 0.6682,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.519,
+        "inst_f1": 0.6087,
+        "views": 28
+       }
+      }
+     },
+     "top 10%": {
+      "family": "saturation",
+      "dice": 0.3085,
+      "inst_f1": 0.2894,
+      "by_stain": {
+       "YO": {
+        "dice": 0.3262,
+        "inst_f1": 0.2939,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.2909,
+        "inst_f1": 0.2774,
+        "views": 28
+       }
+      }
+     },
+     "top 20%": {
+      "family": "saturation",
+      "dice": 0.1776,
+      "inst_f1": 0.1374,
+      "by_stain": {
+       "YO": {
+        "dice": 0.1642,
+        "inst_f1": 0.1537,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.191,
+        "inst_f1": 0.0952,
+        "views": 28
+       }
+      }
+     },
+     "top 40%": {
+      "family": "saturation",
+      "dice": 0.1155,
+      "inst_f1": 0.039,
+      "by_stain": {
+       "YO": {
+        "dice": 0.1024,
+        "inst_f1": 0.0488,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.1287,
+        "inst_f1": 0.0183,
+        "views": 28
+       }
+      }
+     },
+     "bottom 10%": {
+      "family": "saturation",
+      "dice": 0.7735,
+      "inst_f1": 0.868,
+      "by_stain": {
+       "YO": {
+        "dice": 0.8499,
+        "inst_f1": 0.8758,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.6971,
+        "inst_f1": 0.8479,
+        "views": 28
+       }
+      }
+     },
+     "bottom 30%": {
+      "family": "saturation",
+      "dice": 0.5769,
+      "inst_f1": 0.5927,
+      "by_stain": {
+       "YO": {
+        "dice": 0.6933,
+        "inst_f1": 0.6179,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.4605,
+        "inst_f1": 0.5421,
+        "views": 28
+       }
+      }
+     },
+     "bottom 50%": {
+      "family": "saturation",
+      "dice": 0.4828,
+      "inst_f1": 0.3995,
+      "by_stain": {
+       "YO": {
+        "dice": 0.627,
+        "inst_f1": 0.5072,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.3387,
+        "inst_f1": 0.2769,
+        "views": 28
+       }
+      }
+     }
+    },
+    "summary_dice": {
+     "identity": 1.0,
+     "mean": 0.5201,
+     "worst": 0.1145,
+     "worst_setting": "window lower",
+     "drop": 0.4799,
+     "by_family": {
+      "window": 0.5018,
+      "gamma": 0.5757,
+      "saturation": 0.4781
+     }
+    },
+    "summary_inst_f1": {
+     "identity": 1.0,
+     "mean": 0.5129,
+     "worst": 0.0388,
+     "worst_setting": "window lower",
+     "drop": 0.4871,
+     "by_family": {
+      "window": 0.4885,
+      "gamma": 0.5672,
+      "saturation": 0.4769
+     }
+    },
+    "summary_by_stain": {
+     "YO": {
+      "identity": 1.0,
+      "mean": 0.5816,
+      "worst": 0.1009,
+      "worst_setting": "window lower",
+      "drop": 0.4184,
+      "by_family": {
+       "window": 0.5602,
+       "gamma": 0.6363,
+       "saturation": 0.5429
+      }
+     },
+     "NN": {
+      "identity": 1.0,
+      "mean": 0.4586,
+      "worst": 0.1281,
+      "worst_setting": "window lower",
+      "drop": 0.5414,
+      "by_family": {
+       "window": 0.4434,
+       "gamma": 0.5151,
+       "saturation": 0.4135
+      }
+     }
+    }
+   },
+   "det2d": {
+    "settings": {
+     "window p1-99.5": {
+      "family": "window",
+      "dice": 0.7962,
+      "inst_f1": 0.9011,
+      "by_stain": {
+       "YO": {
+        "dice": 0.9133,
+        "inst_f1": 0.9271,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.6791,
+        "inst_f1": 0.8318,
+        "views": 28
+       }
+      }
+     },
+     "window p5-95": {
+      "family": "window",
+      "dice": 0.393,
+      "inst_f1": 0.5009,
+      "by_stain": {
+       "YO": {
+        "dice": 0.4969,
+        "inst_f1": 0.4989,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.2891,
+        "inst_f1": 0.5064,
+        "views": 28
+       }
+      }
+     },
+     "window p0.5-99.9": {
+      "family": "window",
+      "dice": 0.8861,
+      "inst_f1": 0.9656,
+      "by_stain": {
+       "YO": {
+        "dice": 0.965,
+        "inst_f1": 0.9794,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.8071,
+        "inst_f1": 0.9276,
+        "views": 28
+       }
+      }
+     },
+     "window upper": {
+      "family": "window",
+      "dice": 0.462,
+      "inst_f1": 0.4384,
+      "by_stain": {
+       "YO": {
+        "dice": 0.621,
+        "inst_f1": 0.5541,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.3031,
+        "inst_f1": 0.2847,
+        "views": 28
+       }
+      }
+     },
+     "window lower": {
+      "family": "window",
+      "dice": 0.0835,
+      "inst_f1": 0.0661,
+      "by_stain": {
+       "YO": {
+        "dice": 0.0861,
+        "inst_f1": 0.0806,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.081,
+        "inst_f1": 0.0258,
+        "views": 28
+       }
+      }
+     },
+     "window p20-80": {
+      "family": "window",
+      "dice": 0.1443,
+      "inst_f1": 0.1411,
+      "by_stain": {
+       "YO": {
+        "dice": 0.1581,
+        "inst_f1": 0.1624,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.1306,
+        "inst_f1": 0.0815,
+        "views": 28
+       }
+      }
+     },
+     "gamma 0.3": {
+      "family": "gamma",
+      "dice": 0.3838,
+      "inst_f1": 0.4546,
+      "by_stain": {
+       "YO": {
+        "dice": 0.3899,
+        "inst_f1": 0.3879,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.3777,
+        "inst_f1": 0.6114,
+        "views": 28
+       }
+      }
+     },
+     "gamma 0.45": {
+      "family": "gamma",
+      "dice": 0.4322,
+      "inst_f1": 0.5445,
+      "by_stain": {
+       "YO": {
+        "dice": 0.4383,
+        "inst_f1": 0.4796,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.4262,
+        "inst_f1": 0.6958,
+        "views": 28
+       }
+      }
+     },
+     "gamma 0.6": {
+      "family": "gamma",
+      "dice": 0.5071,
+      "inst_f1": 0.628,
+      "by_stain": {
+       "YO": {
+        "dice": 0.5437,
+        "inst_f1": 0.574,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.4705,
+        "inst_f1": 0.758,
+        "views": 28
+       }
+      }
+     },
+     "gamma 0.8": {
+      "family": "gamma",
+      "dice": 0.6192,
+      "inst_f1": 0.7512,
+      "by_stain": {
+       "YO": {
+        "dice": 0.6956,
+        "inst_f1": 0.7287,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.5427,
+        "inst_f1": 0.8082,
+        "views": 28
+       }
+      }
+     },
+     "gamma 1.25": {
+      "family": "gamma",
+      "dice": 0.743,
+      "inst_f1": 0.7598,
+      "by_stain": {
+       "YO": {
+        "dice": 0.8077,
+        "inst_f1": 0.7599,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.6782,
+        "inst_f1": 0.7596,
+        "views": 28
+       }
+      }
+     },
+     "gamma 1.6": {
+      "family": "gamma",
+      "dice": 0.606,
+      "inst_f1": 0.628,
+      "by_stain": {
+       "YO": {
+        "dice": 0.6868,
+        "inst_f1": 0.6398,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.5253,
+        "inst_f1": 0.5991,
+        "views": 28
+       }
+      }
+     },
+     "gamma 2.2": {
+      "family": "gamma",
+      "dice": 0.4865,
+      "inst_f1": 0.4814,
+      "by_stain": {
+       "YO": {
+        "dice": 0.6156,
+        "inst_f1": 0.5304,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.3574,
+        "inst_f1": 0.3913,
+        "views": 28
+       }
+      }
+     },
+     "gamma 3": {
+      "family": "gamma",
+      "dice": 0.4348,
+      "inst_f1": 0.379,
+      "by_stain": {
+       "YO": {
+        "dice": 0.5637,
+        "inst_f1": 0.4517,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.3059,
+        "inst_f1": 0.2751,
+        "views": 28
+       }
+      }
+     },
+     "top 1%": {
+      "family": "saturation",
+      "dice": 0.7195,
+      "inst_f1": 0.8458,
+      "by_stain": {
+       "YO": {
+        "dice": 0.8646,
+        "inst_f1": 0.8699,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.5744,
+        "inst_f1": 0.7803,
+        "views": 28
+       }
+      }
+     },
+     "top 3%": {
+      "family": "saturation",
+      "dice": 0.5172,
+      "inst_f1": 0.6482,
+      "by_stain": {
+       "YO": {
+        "dice": 0.6643,
+        "inst_f1": 0.6548,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.3701,
+        "inst_f1": 0.6294,
+        "views": 28
+       }
+      }
+     },
+     "top 10%": {
+      "family": "saturation",
+      "dice": 0.2015,
+      "inst_f1": 0.2365,
+      "by_stain": {
+       "YO": {
+        "dice": 0.2119,
+        "inst_f1": 0.2414,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.1911,
+        "inst_f1": 0.2215,
+        "views": 28
+       }
+      }
+     },
+     "top 20%": {
+      "family": "saturation",
+      "dice": 0.1289,
+      "inst_f1": 0.1363,
+      "by_stain": {
+       "YO": {
+        "dice": 0.1236,
+        "inst_f1": 0.1583,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.1341,
+        "inst_f1": 0.0716,
+        "views": 28
+       }
+      }
+     },
+     "top 40%": {
+      "family": "saturation",
+      "dice": 0.0834,
+      "inst_f1": 0.065,
+      "by_stain": {
+       "YO": {
+        "dice": 0.086,
+        "inst_f1": 0.0805,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.0808,
+        "inst_f1": 0.0215,
+        "views": 28
+       }
+      }
+     },
+     "bottom 10%": {
+      "family": "saturation",
+      "dice": 0.8208,
+      "inst_f1": 0.8778,
+      "by_stain": {
+       "YO": {
+        "dice": 0.8706,
+        "inst_f1": 0.8737,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.7709,
+        "inst_f1": 0.8897,
+        "views": 28
+       }
+      }
+     },
+     "bottom 30%": {
+      "family": "saturation",
+      "dice": 0.5719,
+      "inst_f1": 0.6422,
+      "by_stain": {
+       "YO": {
+        "dice": 0.7064,
+        "inst_f1": 0.6757,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.4374,
+        "inst_f1": 0.5676,
+        "views": 28
+       }
+      }
+     },
+     "bottom 50%": {
+      "family": "saturation",
+      "dice": 0.4754,
+      "inst_f1": 0.4588,
+      "by_stain": {
+       "YO": {
+        "dice": 0.6276,
+        "inst_f1": 0.5613,
+        "views": 28
+       },
+       "NN": {
+        "dice": 0.3233,
+        "inst_f1": 0.3117,
+        "views": 28
+       }
+      }
+     }
+    },
+    "summary_dice": {
+     "identity": 1.0,
+     "mean": 0.4771,
+     "worst": 0.0834,
+     "worst_setting": "top 40%",
+     "drop": 0.5229,
+     "by_family": {
+      "window": 0.4608,
+      "gamma": 0.5266,
+      "saturation": 0.4398
+     }
+    },
+    "summary_inst_f1": {
+     "identity": 1.0,
+     "mean": 0.525,
+     "worst": 0.065,
+     "worst_setting": "top 40%",
+     "drop": 0.475,
+     "by_family": {
+      "window": 0.5022,
+      "gamma": 0.5783,
+      "saturation": 0.4888
+     }
+    },
+    "summary_by_stain": {
+     "YO": {
+      "identity": 1.0,
+      "mean": 0.5517,
+      "worst": 0.086,
+      "worst_setting": "top 40%",
+      "drop": 0.4483,
+      "by_family": {
+       "window": 0.5401,
+       "gamma": 0.5927,
+       "saturation": 0.5194
+      }
+     },
+     "NN": {
+      "identity": 1.0,
+      "mean": 0.4025,
+      "worst": 0.0808,
+      "worst_setting": "top 40%",
+      "drop": 0.5975,
+      "by_family": {
+       "window": 0.3817,
+       "gamma": 0.4605,
+       "saturation": 0.3603
+      }
+     }
+    }
+   }
+  }
+ }
+}

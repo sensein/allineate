@@ -336,7 +336,7 @@
   {
    "id": "playwright",
    "name": "Playwright (with Chromium)",
-   "version": "1.49.1",
+   "version": "1.66.0",
    "licence": "Apache-2.0",
    "url": "https://playwright.dev",
    "pinned_in": "package.json",
@@ -540,6 +540,48 @@
     "renton2024"
    ],
    "used_for": "Source of the reference-model ports and of the revision-pinned ONNX weights on Hugging Face (pilot/neurodesk/COMPARE.md)"
+  },
+  {
+   "id": "synthspline",
+   "name": "synthspline",
+   "version": null,
+   "licence": "MIT",
+   "url": "https://github.com/balbasty/synthspline",
+   "cites": [
+    "chollet2024",
+    "mauri2026"
+   ],
+   "used_for": "Synthetic vessel trees (random cubic splines) for the lectin vessel evaluation and fine-tuning (hwseg.synth.vessels, issue #225); not shipped in the page"
+  },
+  {
+   "id": "cornucopia",
+   "name": "cornucopia",
+   "version": null,
+   "licence": "MIT",
+   "url": "https://github.com/balbasty/cornucopia",
+   "used_for": "The QuantileTransform input scaling VesSynth's inference uses, in the lectin vessel evaluation (issue #225); not shipped in the page"
+  },
+  {
+   "id": "vessynth",
+   "name": "VesSynth",
+   "version": null,
+   "licence": "MIT",
+   "url": "https://github.com/chiara-mauri/VesSynth",
+   "cites": [
+    "mauri2026"
+   ],
+   "used_for": "Vessel segmenter (code MIT; weights from the MGH LCN public FTP, no licence stated; the authors were asked in chiara-mauri/VesSynth issue 8) evaluated zero-shot and fine-tuned on synthetic lectin volumes (issue #225); neither its weights nor the fine-tuned ones are redistributed or shipped in the page"
+  },
+  {
+   "id": "oct_vesselseg",
+   "name": "oct_vesselseg",
+   "version": null,
+   "licence": "MIT",
+   "url": "https://github.com/EtienneChollet/oct_vesselseg",
+   "cites": [
+    "chollet2024"
+   ],
+   "used_for": "Reference design for synthspline-based vessel synthesis and training (issue #225); no code from it is shipped in the page"
   }
  ],
  "models": [
@@ -873,6 +915,20 @@
    "doi": "10.7554/eLife.99848",
    "url": "https://doi.org/10.7554/eLife.99848",
    "used_for": "The CellSeg3D mesoSPIM labeled set (CC-BY-4.0), the public accuracy check of the synthetic-data detectors"
+  },
+  {
+   "id": "mauri2026",
+   "citation": "Mauri C, McKenzie A, Analoro C, et al., Chollet E, Zeng X, Varadarajan D, Wang H, Magnain C, Edlow BL, Hoffmann M, Fischl B, Balbastre Y (2026). VesSynth: Tubes Are All You Need for Robust Cross-Scale Cross-Modal 3D Vessel Segmentation. bioRxiv (preprint, not peer reviewed).",
+   "doi": "10.64898/2026.04.01.715909",
+   "url": "https://doi.org/10.64898/2026.04.01.715909",
+   "used_for": "VesSynth, the synthspline-trained vessel segmenter evaluated zero-shot and fine-tuned for DANDI:000108 lectin (LEC) views (issue #225)"
+  },
+  {
+   "id": "chollet2024",
+   "citation": "Chollet E, Balbastre Y, Mauri C, Magnain C, Fischl B, Wang H (2024). Neurovascular Segmentation in sOCT with Deep Learning and Synthetic Training Data. arXiv:2407.01419 (preprint).",
+   "doi": "10.48550/arXiv.2407.01419",
+   "url": "https://doi.org/10.48550/arXiv.2407.01419",
+   "used_for": "oct_vesselseg, the synthspline-based vessel synthesis and training design that the lectin vessel work follows (issue #225)"
   }
  ],
  "ontologies": [],

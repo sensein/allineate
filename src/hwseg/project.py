@@ -37,7 +37,6 @@ import os
 import re
 import sys
 import zipfile
-import zlib
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -50,9 +49,12 @@ SUFFIX = ".allineate.zip"
 
 LIMITS = {
     "file_bytes": 512 << 20, "entries": 50000, "entry_bytes": 256 << 20, "total_bytes": 1 << 30, "ratio": 1000,
-    "json_bytes": 64 << 20, "json_depth": 256, "label_bytes": 2 ** 31, "label_docs": 16, "annotations_per_doc": 200000,
-    "code_bytes": 1 << 20, "runs": 64, "layers": 100, "view_annotations": 200000,
+    "json_bytes": 64 << 20, "json_depth": 256, "label_bytes": L.LIMITS["label_bytes"], "label_docs": 16,
+    "annotations_per_doc": L.LIMITS["annotations"], "code_bytes": 1 << 20, "runs": 64, "layers": 100,
+    "view_annotations": 200000,
 }
+"""Caps of a project file. Each label document in it also meets :data:`hwseg.labels.LIMITS` (label sets, chunks, chunk
+shape, provenance records, points per outline), checked before any chunk is decompressed."""
 TRACE_PREFIX, TRACE_OUTLINES = "trace: ", "trace outlines"
 
 _SEMVER = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
@@ -70,7 +72,6 @@ _RUN_REF = re.compile(r"^run:(\d+)$")
 _SEG_URL = re.compile(r"virtual/(?:[0-9a-f]{32}/)?seg/([A-Za-z0-9_-]+)")
 _PAGE_TOKEN = re.compile(r"virtual/[0-9a-f]{32}/(slab|seg)/")
 _SEG_KIND = re.compile(r"virtual/(?:[0-9a-f]{32}/)?seg/")
-_BYTES = {"uint8": 1, "uint16": 2, "uint32": 4}
 
 
 class ProjectError(ValueError):
@@ -95,14 +96,6 @@ def safe_entry_name(name: str) -> bool:
 
 def _chunk_entry(doc: str, s: str, array: str, key: str) -> str:
     return f"labels/{doc}/chunks/{s}/{array}/{key}"
-
-
-def _chunk_bytes(a: dict, key: str) -> int:
-    idx = [int(x) for x in key.split(".")]
-    n = _BYTES.get(a["dtype"], 1)
-    for i in range(3):
-        n *= min(a["chunks"][i], a["shape"][i] - idx[i] * a["chunks"][i])
-    return n
 
 
 def _layer_url(layer: dict) -> str | None:
@@ -329,12 +322,12 @@ def _label_doc_errors(d: Any, name: str, form: str) -> list[str]:
     if v is None or v[0] != _version(L.SCHEMA_VERSION)[0]:
         e.append(f"{where}.schema_version: a {L.SCHEMA_VERSION.split('.')[0]}.x version required")
     shape = (d.get("volume") or {}).get("shape") if isinstance(d.get("volume"), dict) else None
-    if not (isinstance(shape, list) and len(shape) == 3 and all(isinstance(s, int) and s > 0 for s in shape)):
+    if not L.positive_ints(shape, 3):         # integers, not 10.0 or true: the caps count shapes as declared (#77)
         e.append(f"{where}.volume.shape: three positive integers required")
         shape = None
-    anns = d.get("annotations")
-    if isinstance(anns, list) and len(anns) > LIMITS["annotations_per_doc"]:
-        e.append(f"{where}.annotations: {len(anns)} (limit {LIMITS['annotations_per_doc']})")
+    caps = L.limit_errors(d, {"annotations": LIMITS["annotations_per_doc"], "label_bytes": LIMITS["label_bytes"]})
+    if caps:                            # sizes and counts first: nothing below walks an oversized document
+        return e + [f"{where}.{x}" for x in caps]
     sets = d.get("label_sets")
     if not isinstance(sets, dict):
         return e + [f"{where}.label_sets: an object required"]
@@ -353,10 +346,10 @@ def _label_doc_errors(d: Any, name: str, form: str) -> list[str]:
                 continue
             if a.get("dtype") != dtype:
                 e.append(f"{wa}.dtype: {dtype} required")
-            if shape is not None and a.get("shape") != shape:
-                e.append(f"{wa}.shape: must equal volume.shape {shape}")
+            if shape is not None and not (L.positive_ints(a.get("shape"), 3) and a["shape"] == shape):
+                e.append(f"{wa}.shape: must equal volume.shape {shape} (integers)")
             chunks = a.get("chunks")
-            if not (isinstance(chunks, list) and len(chunks) == 3 and all(isinstance(c, int) and c > 0 for c in chunks)):
+            if not L.positive_ints(chunks, 3):
                 e.append(f"{wa}.chunks: three positive integers required")
                 chunks = None
             want = "zlib+base64" if form == "inline" else "zlib"
@@ -510,14 +503,10 @@ def _json(b: bytes, where: str, lim: dict) -> Any:
 
 
 def _inflate_exact(z: bytes, want: int, where: str) -> bytes:
-    d = zlib.decompressobj()
     try:
-        raw = d.decompress(z, want + 1)
-    except zlib.error as e:
-        raise ProjectError(f"{where}: corrupt zlib data ({e})") from None
-    if len(raw) != want or not d.eof or d.unconsumed_tail:
-        raise ProjectError(f"{where}: does not decode to exactly {want} bytes")
-    return raw
+        return L.inflate_exact(z, want, where)
+    except L.SchemaError as e:
+        raise ProjectError(e.errors) from None
 
 
 def read(src: str | os.PathLike | bytes, *, limits: dict | None = None) -> Project:
@@ -587,7 +576,7 @@ def read(src: str | os.PathLike | bytes, *, limits: dict | None = None) -> Proje
         if errs:
             raise ProjectError(errs)
         arrays = [a for s in doc["label_sets"].values() for a in (s.get("labels"), s.get("prov")) if a]
-        label_bytes += sum(_chunk_bytes(a, k) for a in arrays for k in a["data"])
+        label_bytes += sum(L.chunk_nbytes(a, k) for a in arrays for k in a["data"])
         if label_bytes > lim["label_bytes"]:
             raise ProjectError(f"label chunks decode to more than {lim['label_bytes']} bytes")
         for a in arrays:
@@ -595,7 +584,7 @@ def read(src: str | os.PathLike | bytes, *, limits: dict | None = None) -> Proje
                 z = files.get(rec["file"])
                 if z is None:
                     raise ProjectError(f"{rec['file']}: missing")
-                raw = _inflate_exact(z, _chunk_bytes(a, k), rec["file"])
+                raw = _inflate_exact(z, L.chunk_nbytes(a, k), rec["file"])
                 if hashlib.sha256(raw).hexdigest() != rec["sha256"]:
                     raise ProjectError(f"{rec['file']}: SHA-256 does not match (corrupt or edited)")
                 a["data"][k] = {"data": base64.b64encode(z).decode("ascii"), "sha256": rec["sha256"]}

@@ -285,7 +285,7 @@ $('trace-export').onclick = () => traceDo(async (t) => {
   a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = `labels-trace-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   banner.log(`trace: exported ${(text.length / 1024).toFixed(1)} KB of label JSON (docs/labels/SCHEMA.md)`);
 });
-$('trace-load').onchange = () => traceDo(async (t) => { const f = $('trace-load').files[0]; if (f) await t.loadJson(await f.text()); $('trace-load').value = ''; });
+$('trace-load').onchange = () => traceDo(async (t) => { const f = $('trace-load').files[0]; $('trace-load').value = ''; if (f) await t.loadFile(f); });   // size checked before reading (#77)
 // ---- labels from a list, an ontology or free text (issue #148). The picker searches recent labels, the label set's list (its
 // class palette) and ontology terms (UBERON, CL) from the EBI Ontology Lookup Service, fetched from this page (its CSP
 // connect-src allows www.ebi.ac.uk) and cached in localStorage; free text is the fallback. Suggestions are built with

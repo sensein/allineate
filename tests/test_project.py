@@ -3,6 +3,7 @@ import copy
 import io
 import json
 import pathlib
+import re
 import zipfile
 import zlib
 
@@ -238,6 +239,70 @@ def test_json_size_and_nesting_are_project_errors():
     assert sizes["labels/trace/document.json"] > lim              # project.json is smaller than the label document
     with pytest.raises(P.ProjectError, match=rf"labels/trace/document\.json: \d+ bytes \(limit {lim}\)"):
         P.read(good, limits={"json_bytes": lim})
+
+
+def _with_doc(edit):
+    def f(files):
+        d = json.loads(files["labels/trace/document.json"])
+        edit(d)
+        files["labels/trace/document.json"] = json.dumps(d).encode()
+    return f
+
+
+def test_label_document_caps_apply_to_project_files():
+    """The caps of hwseg.labels.LIMITS (security review F12, #77) refuse a label document in a project before any chunk is
+    decompressed; the decompression itself is hwseg.labels.inflate_exact."""
+    good = project_bytes()
+
+    def big_chunks(d):
+        for s in d["label_sets"].values():
+            for an in ("labels", "prov"):
+                if an in s:
+                    s[an]["chunks"] = [400, 320, 320]
+
+    def long_outline(d):
+        g = d["annotations"][0]["geometry"]
+        g["vertices_um"] = (g["vertices_um"] * 10001)[:10001]
+
+    def many_sets(d):
+        for i in range(L.LIMITS["label_sets"]):
+            d["label_sets"][f"copy{i}"] = d["label_sets"]["tissue"]
+
+    for edit, msg in [(big_chunks, "40960000 voxels per chunk"), (long_outline, "10001 points (limit 10000)"),
+                      (many_sets, "label sets (limit 64)")]:
+        with pytest.raises(P.ProjectError, match=re.escape(msg)):
+            P.read(rezip(good, _with_doc(edit)))
+    with pytest.raises(P.ProjectError, match="decode to more than 3 bytes"):
+        P.read(good, limits={"label_bytes": 3})
+
+
+def test_float_shapes_and_bool_chunks_are_refused_before_the_caps():
+    """Review of #89: array shapes of 10.0 (equal to 10 in Python) counted as 0 decoded bytes, so they slipped past the
+    decoded-size cap; chunk shapes of true (equal to 1) skipped the chunk count. Both are refused as not integers."""
+    good = project_bytes()
+
+    def float_shapes(d):
+        for s in d["label_sets"].values():
+            for an in ("labels", "prov"):
+                if an in s:
+                    s[an]["shape"] = [float(x) for x in s[an]["shape"]]
+
+    def bool_chunks(d):
+        for s in d["label_sets"].values():
+            for an in ("labels", "prov"):
+                if an in s:
+                    s[an]["chunks"] = [True, True, True]
+
+    with pytest.raises(P.ProjectError, match="decode to more than 3 bytes"):
+        P.read(good, limits={"label_bytes": 3})
+    for edit, msg in [(float_shapes, "shape: must equal volume.shape"), (bool_chunks, "chunks: three positive integers")]:
+        for limits in ({"label_bytes": 3}, None):
+            with pytest.raises(P.ProjectError, match=re.escape(msg)):
+                P.read(rezip(good, _with_doc(edit)), limits=limits)
+        doc = copy.deepcopy(LABELS)
+        edit(doc)
+        with pytest.raises(P.ProjectError, match=re.escape(msg)):
+            P.build(labels={"trace": doc})
 
 
 def test_manifest_validation_matches_the_browser_rules():
