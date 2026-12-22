@@ -207,10 +207,19 @@ describe('several files', () => {
     expect([...(await back.read(0, [28, 32, 19, 20, 0, 1]))]).toEqual([85, 86, 87, 88]);
   });
   it('refuses a mix and says why', async () => {
-    await expect(open(['gray8.png', 'rgb8.png'])).rejects.toThrow(/planes differ.*1 channel of uint8.*3 of uint8/);
-    await expect(open(['gray8.png', 'gray.jpg'])).rejects.toThrow(/different kinds/);
+    await expect(open(['gray8.png', 'gray16.png'])).rejects.toThrow(/planes differ.*1 channel of uint8.*1 of uint16/);
     await expect(open(['jpeg-expected.json'])).rejects.toThrow(/not a TIFF, PNG or JPEG/);
     await expect(open(['u8_stack_lzw.tif', 'f32.tif'])).rejects.toThrow(/3 planes/);
+  });
+  it('gray and color planes, and files of several formats, in one stack', async () => {
+    const [gray, color, jpg] = await Promise.all([open(['gray8.png']), open(['rgb8.png']), open(['gray.jpg'])]);
+    const im = await open(['gray.jpg', 'gray8.png', 'rgb8.png']);
+    expect(im.opened.info).toMatchObject({ rgb: true, shape: 'sections', dtype: 'uint8', format: 'JPEG and PNG series' });
+    expect(im.opened.info.notes.join()).toMatch(/Gray planes/);
+    const at = async (i: OpenedImage, z: number) => [...(await i.read(0, [5, 6, 7, 8, z, z + 1]))];
+    const [g] = await at(gray!, 0);
+    const [j] = await at(jpg!, 0);
+    expect([await at(im, 0), await at(im, 1), await at(im, 2)]).toEqual([[j, j, j], [g, g, g], await at(color!, 0)]);
   });
   it('a series of TIFF files', async () => {
     const im = await OpenedImage.open([file('u16_big_endian.tif', 'a.tif'), file('u16_big_endian.tif', 'b.tif')]);

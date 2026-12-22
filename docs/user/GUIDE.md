@@ -84,6 +84,25 @@ the pixel size to give or correct it. Shapes stay where they are in the image.
 You can annotate in the plane, copy a link and save a project. Models, Python and even illumination do not work on these
 images yet. A page address that ends in `?data=001345` opens the dialog with that dandiset.
 
+### Open images on your computer
+
+**Open data** also reads a folder on your computer. The files stay there: nothing is uploaded.
+
+1. Press **Choose a folder…**. The list shows its images with small pictures. In Firefox and Safari the browser may speak of an
+   upload. That only lets the page read the files.
+2. For a stack of sections, open **Sections and contrasts**. Type the section, contrast and position of an image, or read them
+   from the names: `*_{section}_{contrast}` fits `brain_12_Nissl.tif`. When the sections are evenly spaced, give the distance
+   from one section number to the next and press **Fill in positions**.
+3. Choose the order (section, position or contrast), pick the images, and press **Open**.
+
+Chrome and Edge can keep the folder for your next visit: tick **Remember this folder**. Other browsers ask for it again.
+
+To correct a section or contrast later, click the pixel size under the image. The order of the planes stays.
+
+**Copy link** does not work for these images, because a link cannot carry them. **Save project** does: the file holds your
+labels and the names of the images and their folder, not the images. When you load it, the page asks for the folder and checks
+that the files are the same.
+
 ## 3. View it well: channels and navigation
 
 ![An opened sample: YO and NN of the same acquisition as two channels, with the composite preset.](img/explore-open.jpg)

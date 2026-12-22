@@ -4,7 +4,7 @@
 var FILE_VOLUME_ID = /^f[0-9a-f]{64}$/;
 var SIZE = "(p|\\d{1,7}(?:\\.\\d{1,9})?)";
 var ADDRESS = new RegExp(`^(f[0-9a-f]{64})\\.${SIZE}_${SIZE}_${SIZE}$`);
-var FINGERPRINT = { wholeBytes: 256 << 20, samples: 64, sampleBytes: 1 << 20 };
+var FINGERPRINT = { wholeBytes: 32 << 20, samples: 32, sampleBytes: 1 << 20 };
 
 // packages/core/src/volumes.ts
 var VOLUME_KINDS = ["slab", "seg", "vol"];
@@ -165,6 +165,10 @@ var Reader = class {
     this.onStop?.();
     for (const p of waiting) p.rej(new ReadError(why));
   }
+  /** the name, size and digest of a file on the computer (a large file is sampled) */
+  fingerprint(file) {
+    return this.call({ op: "fingerprint", file });
+  }
   async open(files, options = {}) {
     const r = await this.call({ op: "open", files: [...files], options });
     return new ImageHandle(this, r.image, r.opened, r.levels);
@@ -176,7 +180,9 @@ var IMAGE_PROPERTIES = [
   { key: "subject", label: "Subject", type: "text" },
   { key: "session", label: "Session", type: "text" },
   { key: "sample", label: "Sample", type: "text" },
+  { key: "section", label: "Section", type: "text" },
   { key: "contrast", label: "Stain or contrast", type: "text" },
+  { key: "position", label: "Position (um)", type: "number" },
   { key: "acquisition", label: "Acquisition", type: "text" },
   { key: "chunk", label: "Part", type: "text" },
   { key: "suffix", label: "Kind", type: "text" },
@@ -268,6 +274,81 @@ function ordered(items, key) {
   });
 }
 
+// packages/app/src/side-files.ts
+var folderOf = (path) => path.slice(0, path.lastIndexOf("/") + 1);
+var baseName = (path) => path.slice(path.lastIndexOf("/") + 1);
+var inParts = async (list, n, f) => {
+  const out = new Array(list.length);
+  let k = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(n, list.length) }, async () => {
+      while (k < list.length) {
+        const i = k++;
+        out[i] = await f(list[i], i);
+      }
+    })
+  );
+  return out;
+};
+var SideFiles = class {
+  constructor(list, read) {
+    this.list = list;
+    this.read = read;
+  }
+  list;
+  read;
+  folders = /* @__PURE__ */ new Map();
+  json = /* @__PURE__ */ new Map();
+  kept(map, key, make) {
+    let p = map.get(key);
+    if (!p) {
+      map.set(key, p = make());
+      p.catch(() => map.delete(key));
+    }
+    return p;
+  }
+  /** what the side files say about an image: its own first, then the closest ones it inherits from */
+  async of(path, signal) {
+    const found = [];
+    for (let at = folderOf(path); ; at = folderOf(at.slice(0, -1))) {
+      const files = await this.kept(this.folders, at, () => this.list(at, signal));
+      const small = files.filter((f) => (f.size ?? 0) < 1e6);
+      for (const p of inheritedFrom(
+        path,
+        small.map((f) => f.path)
+      ))
+        found.push(small.find((f) => f.path === p));
+      if (!at || files.some((f) => f.path === `${at}dataset_description.json`)) break;
+    }
+    const said = await inParts(found, 4, async (f) => {
+      const j = await this.kept(this.json, f.path, () => this.read(f, signal));
+      return j && typeof j === "object" && !Array.isArray(j) ? j : {};
+    });
+    const k = said.findIndex((j) => j.PixelSize !== void 0);
+    return { ...sideFile(Object.assign({}, ...[...said].reverse())), ...k >= 0 ? { pixelFile: found[k].path } : {} };
+  }
+  /** the same for several; null where the side files could not be read */
+  ofAll(paths, signal) {
+    return inParts(paths, 6, (p) => this.of(p, signal).catch(() => null));
+  }
+};
+function together(side) {
+  const same = (a) => {
+    const v = side.map((s) => s?.voxel[a] ?? null);
+    return v.length && v.every((x) => x !== null && Math.abs(x - v[0]) <= 1e-6 * v[0]) ? v[0] : null;
+  };
+  const voxel = [side.length > 1 ? null : same(0), same(1), same(2)];
+  const t = side.map((s) => s?.thickness);
+  const thick = t.length && t.every((x) => x !== void 0 && x === t[0]) ? t[0] : void 0;
+  const from = [...new Set(side.map((s) => s?.pixelFile ?? ""))];
+  return {
+    voxel,
+    ...voxel[1] !== null ? { voxelFrom: from.length > 1 ? "the side files of the images" : `the side file ${baseName(from[0])}` } : {},
+    ...side.includes(null) ? { sideFailed: true } : {},
+    ...thick !== void 0 ? { thickness: thick } : {}
+  };
+}
+
 // packages/app/src/dandi.ts
 var API = "https://api.dandiarchive.org/api";
 var BLOBS = "https://dandiarchive.s3.amazonaws.com/blobs";
@@ -354,19 +435,6 @@ var item = (r) => ({
   url: blobUrl(r.blob),
   size: r.size
 });
-var inParts = async (list, n, f) => {
-  const out = new Array(list.length);
-  let k = 0;
-  await Promise.all(
-    Array.from({ length: Math.min(n, list.length) }, async () => {
-      while (k < list.length) {
-        const i = k++;
-        out[i] = await f(list[i], i);
-      }
-    })
-  );
-  return out;
-};
 async function assetOf(id, get = getJson, signal) {
   if (!IS_UUID.test(id)) throw new DandiError("not an asset id");
   const a = obj(await get(`${API}/assets/${id}/info/`, signal));
@@ -377,8 +445,6 @@ async function assetOf(id, get = getJson, signal) {
   if (!/^[0-9a-f]{32}-\d{1,6}$/.test(etag)) throw new DandiError(`${r.path}: the archive gives no checksum for it yet`);
   return { item: item(r), digest: `dandi-etag:${etag}` };
 }
-var baseName = (path) => path.slice(path.lastIndexOf("/") + 1);
-var folderOf = (path) => path.slice(0, path.lastIndexOf("/") + 1);
 var ADDRESS2 = new RegExp(`^${BLOBS}/[0-9a-f]{3}/[0-9a-f]{3}/${UUID}$`);
 var FOLDER_PAGES = 20;
 async function folderFiles(dandiset, version, folder, get, signal) {
@@ -404,6 +470,10 @@ var DandiCollection = class {
     this.id = `dandi:${info.id}/${info.version}`;
     this.title = info.title;
     this.from = { kind: "dandi", dandiset: info.id, version: info.version };
+    this.side = new SideFiles(
+      (folder, signal) => folderFiles(info.id, info.version, folder, get, signal),
+      (f, signal) => get(f.url, signal)
+    );
   }
   info;
   under;
@@ -413,8 +483,7 @@ var DandiCollection = class {
   title;
   from;
   properties = IMAGE_PROPERTIES;
-  folders = /* @__PURE__ */ new Map();
-  json = /* @__PURE__ */ new Map();
+  side;
   url(glob, page) {
     const q = new URLSearchParams({
       glob: this.under ? `${this.under.replace(/[*?]/g, "")}${glob}` : glob,
@@ -447,37 +516,12 @@ var DandiCollection = class {
   thumbnail(i, px, signal) {
     return this.makeThumbnail(i, px, signal);
   }
-  kept(map, key, make) {
-    let p = map.get(key);
-    if (!p) {
-      map.set(key, p = make());
-      p.catch(() => map.delete(key));
-    }
-    return p;
-  }
-  /** what the side files say about an image: its own, and those it inherits from (BIDS), the closest one first */
-  async sideOf(path, signal) {
-    const { id, version } = this.info;
-    const found = [];
-    const urls = /* @__PURE__ */ new Map();
-    for (let at = folderOf(path); ; at = folderOf(at.slice(0, -1))) {
-      const files = await this.kept(this.folders, at, () => folderFiles(id, version, at, this.get, signal));
-      for (const f of files) if (f.size < 1e6) urls.set(f.path, f.url);
-      found.push(
-        ...inheritedFrom(
-          path,
-          files.filter((f) => f.size < 1e6).map((f) => f.path)
-        )
-      );
-      if (!at || files.some((f) => f.path === `${at}dataset_description.json`)) break;
-    }
-    const said = await inParts(found, 4, async (f) => obj(await this.kept(this.json, f, () => this.get(urls.get(f), signal))));
-    const k = said.findIndex((j) => j.PixelSize !== void 0);
-    return { ...sideFile(Object.assign({}, ...[...said].reverse())), ...k >= 0 ? { pixelFile: found[k] } : {} };
-  }
   async resolve(items, signal) {
     const got = await inParts(items, 6, (i) => assetOf(i.id, this.get, signal));
-    const side = await inParts(got, 6, (g) => this.sideOf(g.item.path, signal).catch(() => null));
+    const side = await this.side.ofAll(
+      got.map((g) => g.item.path),
+      signal
+    );
     const files = got.map(({ item: g, digest }) => ({
       name: g.name,
       size: g.size,
@@ -490,22 +534,7 @@ var DandiCollection = class {
       const section = str(g.props.sample ?? "", 80);
       return { name: g.name, ...section ? { section, from: "stated" } : {}, ...contrast ? { contrast } : {} };
     });
-    const same = (a) => {
-      const v = side.map((s) => s?.voxel[a] ?? null);
-      return v.length && v.every((x) => x !== null && Math.abs(x - v[0]) <= 1e-6 * v[0]) ? v[0] : null;
-    };
-    const voxel = [items.length > 1 ? null : same(0), same(1), same(2)];
-    const t = side.map((s) => s?.thickness);
-    const thick = t.length && t.every((x) => x !== void 0 && x === t[0]) ? t[0] : void 0;
-    const from = [...new Set(side.map((s) => s?.pixelFile ?? ""))];
-    return {
-      files,
-      planes,
-      voxel,
-      ...voxel[1] !== null ? { voxelFrom: from.length > 1 ? "the side files of the images" : `the side file ${baseName(from[0])}` } : {},
-      ...side.includes(null) ? { sideFailed: true } : {},
-      ...thick !== void 0 ? { thickness: thick } : {}
-    };
+    return { files, planes, ...together(side) };
   }
 };
 async function openTarget(t, get = getJson, thumb) {
@@ -522,6 +551,488 @@ async function openTarget(t, get = getJson, thumb) {
   throw new DandiError(`dandiset ${t.dandiset} has no file ${t.path}`);
 }
 
+// packages/app/src/facts.ts
+var CONTRASTS = {
+  bf: "brightfield",
+  brightfield: "brightfield",
+  df: "darkfield",
+  darkfield: "darkfield",
+  nissl: "Nissl",
+  thionin: "thionin",
+  cresyl: "cresyl violet",
+  myelin: "myelin",
+  he: "H&E",
+  hande: "H&E",
+  dapi: "DAPI",
+  gfp: "GFP"
+};
+var contrastName = (word) => CONTRASTS[word.toLowerCase()] ?? word;
+function guessFacts(path) {
+  const out = {};
+  const parts = path.split("/").slice(0, -1);
+  parts.push(stemOf(path));
+  for (const p of parts.reverse()) {
+    const text2 = p.replace(/(bright|dark)[ _-]field/gi, "$1field");
+    const words = text2.split(/[^A-Za-z0-9&]+/).filter(Boolean);
+    if (out.contrast === void 0) {
+      const hit = words.find((w) => Object.hasOwn(CONTRASTS, w.toLowerCase()));
+      if (hit) out.contrast = contrastName(hit);
+    }
+    if (out.section === void 0) {
+      const m = /(?:^|[^A-Za-z])(?:sections?|slices?|sec|s)[ _-]?(\d{1,5})(?![A-Za-z0-9])/i.exec(text2);
+      if (m) out.section = String(Number(m[1]));
+    }
+  }
+  return out;
+}
+var PLACE = /\{(section|contrast|position)\}|\*/g;
+function namePattern(pattern) {
+  const p = pattern.trim();
+  const keys = [];
+  let re = "";
+  let at = 0;
+  for (const m of p.matchAll(PLACE)) {
+    re += p.slice(at, m.index).replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
+    at = m.index + m[0].length;
+    const key = m[1];
+    if (!key) re += ".*?";
+    else if (keys.includes(key)) throw new Error(`{${key}} stands twice in the pattern`);
+    else {
+      keys.push(key);
+      re += key === "position" ? "(\\d+(?:\\.\\d+)?)" : "([^/]+?)";
+    }
+  }
+  const rest = p.slice(at);
+  if (/[{}]/.test(p.replace(PLACE, ""))) throw new Error("the pattern knows {section}, {contrast}, {position} and *");
+  if (!keys.length) throw new Error("put {section}, {contrast} or {position} where the name says it");
+  const whole = p.includes("/");
+  const x = new RegExp(`^${re}${rest.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&")}$`, "i");
+  return (path) => {
+    const m = x.exec(whole ? path.slice(0, path.lastIndexOf("/") + 1) + stemOf(path) : stemOf(path));
+    if (!m) return null;
+    const out = {};
+    keys.forEach((k, i) => {
+      const v = m[i + 1];
+      if (k === "position") out.position = Number(v);
+      else out[k] = k === "contrast" ? contrastName(v) : v;
+    });
+    return out;
+  };
+}
+function positionsFrom(sections, um) {
+  const n = sections.map((s) => {
+    const m = s === void 0 ? null : /^\D*(\d+)\D*$/.exec(s);
+    return m ? Number(m[1]) : NaN;
+  });
+  if (!n.length || n.some(Number.isNaN)) return null;
+  const first = n.reduce((a, b) => Math.min(a, b));
+  return n.map((v) => +((v - first) * um).toFixed(6));
+}
+var TIES = {
+  position: ["position", "section", "contrast"],
+  section: ["section", "position", "contrast"],
+  contrast: ["contrast", "position", "section"]
+};
+function inStackOrder(items, key) {
+  const keys = TIES[key] ?? [];
+  return [...items].sort((a, b) => {
+    for (const k of keys) {
+      const [x, y] = [a.facts[k], b.facts[k]];
+      if (x === y) continue;
+      if (x === void 0 || y === void 0) return x === void 0 ? 1 : -1;
+      const d = typeof x === "number" && typeof y === "number" ? x - y : byName(String(x), String(y));
+      if (d) return d;
+    }
+    return byName(a.path, b.path);
+  });
+}
+var withFacts = (planes, facts) => planes.map((p, i) => ({ ...p, ...facts[i] }));
+
+// packages/app/src/modes/dom.ts
+function h(tag, props = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === void 0 || v === null) continue;
+    if (k === "dataset") Object.assign(el.dataset, v);
+    else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2), v);
+    else if (k === "className" || k === "textContent" || k === "title" || k === "id" || k === "htmlFor" || k in el)
+      el[k] = v;
+    else el.setAttribute(k, String(v));
+  }
+  for (const c of kids) if (c !== null && c !== void 0 && c !== false) el.append(c);
+  return el;
+}
+
+// packages/app/src/numbers.ts
+var positive = (text2) => {
+  const t = text2.trim();
+  const v = Number(t.replace(",", "."));
+  return t && Number.isFinite(v) && v > 0 && v <= 1e6 ? v : null;
+};
+var twoWays = (text2) => {
+  const m = text2.trim().match(/^([1-9]\d{0,2}),(\d{3})$/);
+  return m ? [m[1] + m[2], String(Number(`${m[1]}.${m[2]}`))] : null;
+};
+
+// packages/app/src/facts-ui.ts
+var SHOW = 200;
+function factsEditor(o) {
+  const say = h("span", { className: "od-note", id: `${o.id}-facts-say`, role: "status" });
+  const tell = (t, bad = false) => {
+    say.textContent = t;
+    say.className = bad ? "od-bad" : "od-note";
+  };
+  const pattern = h("input", {
+    id: `${o.id}-pattern`,
+    type: "text",
+    placeholder: "*_{section}_{contrast}",
+    spellcheck: false,
+    autocomplete: "off"
+  });
+  const read = () => {
+    const rows = o.rows();
+    const f = namePattern(pattern.value);
+    const hits = rows.map((r) => [r.key, f(r.path)]).filter((x) => !!x[1]);
+    return { rows, hits };
+  };
+  pattern.oninput = () => {
+    if (!pattern.value.trim()) return tell("");
+    try {
+      const { rows, hits } = read();
+      const one = hits[0]?.[1];
+      const first = one ? Object.entries(one).map(([k, v]) => `${k} ${v}`) : [];
+      tell(`Fits ${hits.length} of ${rows.length} names${one ? `. The first: ${first.join(", ")}` : ""}`, !hits.length);
+    } catch (e) {
+      tell(e.message, true);
+    }
+  };
+  const use = h(
+    "button",
+    {
+      type: "button",
+      id: `${o.id}-pattern-use`,
+      onclick: () => {
+        try {
+          const { rows, hits } = read();
+          if (hits.length) o.set(new Map(hits.map(([k, f]) => [k, { ...o.get(k), ...f, from: "stated" }])));
+          tell(`Read from ${hits.length} of ${rows.length} names.`, !hits.length);
+        } catch (e) {
+          tell(e.message, true);
+        }
+      }
+    },
+    "Read the names"
+  );
+  const apart = h("input", { id: `${o.id}-apart`, type: "text", inputMode: "decimal", "aria-label": "Distance between sections in µm" });
+  const fill = h(
+    "button",
+    {
+      type: "button",
+      id: `${o.id}-apart-use`,
+      onclick: () => {
+        const two = twoWays(apart.value);
+        const um = positive(apart.value);
+        if (two) return tell(`${apart.value.trim()} can be read as ${two.join(" or ")}. Write one of these.`, true);
+        if (um === null) return tell("The distance is not a number above 0.", true);
+        const rows = o.rows();
+        const at = positionsFrom(
+          rows.map((r) => o.get(r.key).section),
+          um
+        );
+        if (!at) return tell("Not every image has a section with a number.", true);
+        o.set(new Map(rows.map((r, i) => [r.key, { ...o.get(r.key), position: at[i], from: "assumed" }])));
+        tell("The positions follow from the numbers of the sections. The page calls them assumed.");
+      }
+    },
+    "Fill in positions"
+  );
+  const body = h("tbody", {});
+  const left = h("p", { className: "od-note" });
+  const element = h(
+    "details",
+    { id: `${o.id}-factsbox`, className: "od-factsbox" },
+    h("summary", {}, "Sections and contrasts"),
+    h("p", { className: "od-note" }, "Images with the same section show the same tissue. Correct here what the names do not say."),
+    h("div", { className: "od-row" }, h("label", { htmlFor: `${o.id}-pattern` }, "Names look like"), pattern, use),
+    h("div", { className: "od-row" }, h("label", { htmlFor: `${o.id}-apart` }, "From one section number to the next"), apart, " µm", fill),
+    say,
+    h(
+      "div",
+      { className: "od-table" },
+      h(
+        "table",
+        {},
+        h("thead", {}, h("tr", {}, ...["Image", "Section", "Contrast", "Position (µm)"].map((t) => h("th", { scope: "col" }, t)))),
+        body
+      )
+    ),
+    left,
+    h(
+      "datalist",
+      { id: `${o.id}-contrasts` },
+      ...["brightfield", "darkfield", "Nissl", "myelin", "fluorescence"].map((v) => h("option", { value: v }))
+    )
+  );
+  element.ontoggle = () => refresh();
+  function field(r, key) {
+    const v = o.get(r.key)[key];
+    const x = h("input", {
+      type: "text",
+      value: v === void 0 ? "" : String(v),
+      "aria-label": `${key} of ${r.name}`,
+      dataset: { key: r.key, fact: key },
+      ...key === "position" ? { inputMode: "decimal" } : {}
+    });
+    if (key === "contrast") x.setAttribute("list", `${o.id}-contrasts`);
+    x.onchange = () => {
+      const t = x.value.trim().slice(0, 80);
+      const was = o.get(r.key);
+      const from = key !== "position" && was.position !== void 0 ? was.from : "stated";
+      const f = { ...was, from };
+      if (key !== "position") o.set(/* @__PURE__ */ new Map([[r.key, { ...f, [key]: t ? key === "contrast" ? contrastName(t) : t : void 0 }]]));
+      else {
+        const n = t === "0" ? 0 : positive(t);
+        if (t && (n === null || twoWays(t))) return tell(`The position of ${r.name} is not a number of µm from 0.`, true);
+        o.set(/* @__PURE__ */ new Map([[r.key, { ...f, position: n ?? void 0 }]]));
+      }
+      tell("");
+    };
+    return h("td", {}, x);
+  }
+  function refresh() {
+    if (!element.open) return;
+    const rows = o.rows();
+    const at = element.contains(document.activeElement) ? document.activeElement.dataset : null;
+    const [k, f] = [at?.key, at?.fact];
+    body.replaceChildren(
+      ...rows.slice(0, SHOW).map(
+        (r) => h("tr", {}, h("th", { scope: "row", title: r.path }, r.name), field(r, "section"), field(r, "contrast"), field(r, "position"))
+      )
+    );
+    if (k !== void 0) [...body.querySelectorAll("input")].find((x) => x.dataset.key === k && x.dataset.fact === f)?.focus();
+    left.textContent = rows.length > SHOW ? `The first ${SHOW} of ${rows.length} are listed. The buttons above work on all of them.` : "";
+  }
+  return { element, refresh };
+}
+
+// packages/app/src/folder.ts
+var skipped = (name) => name.startsWith(".") || name === "__MACOSX";
+var isZarr = (name) => /\.zarr$/i.test(name);
+function folderOfHandle(top) {
+  return {
+    name: top.name,
+    async *walk(signal) {
+      const next = [["", top]];
+      for (let d = next.shift(); d; d = next.shift()) {
+        const [at, dir] = d;
+        for await (const h2 of dir.values()) {
+          if (signal?.aborted) return;
+          if (skipped(h2.name)) continue;
+          if (h2.kind === "file") yield { path: at + h2.name, file: () => h2.getFile() };
+          else if (!isZarr(h2.name)) next.push([`${at}${h2.name}/`, h2]);
+        }
+      }
+    },
+    async at(path) {
+      const parts = path.split("/");
+      const name = parts.pop();
+      try {
+        let d = top;
+        for (const p of parts) d = await d.getDirectoryHandle(p);
+        const f = await d.getFileHandle(name);
+        return { path, file: () => f.getFile() };
+      } catch {
+        return null;
+      }
+    }
+  };
+}
+function folderOfFiles(files) {
+  const name = files[0]?.webkitRelativePath.split("/")[0] ?? "folder";
+  const all = files.map((f) => ({ path: f.webkitRelativePath.split("/").slice(1).join("/") || f.name, size: f.size, file: async () => f })).filter((f) => !f.path.split("/").some((p) => skipped(p) || isZarr(p)));
+  const depth = (f) => f.path.split("/").length;
+  all.sort((a, b) => depth(a) - depth(b));
+  const by = new Map(all.map((f) => [f.path, f]));
+  return {
+    name,
+    async *walk() {
+      yield* all;
+    },
+    at: async (path) => by.get(path) ?? null
+  };
+}
+var IMAGE2 = /\.(tiff?|btf|png|jpe?g)$/i;
+var FOLDER_LIMIT = 2e4;
+var PART = 200;
+var FolderCollection = class {
+  constructor(folder, tools, limit = FOLDER_LIMIT) {
+    this.folder = folder;
+    this.tools = tools;
+    this.limit = limit;
+    this.title = folder.name;
+    this.id = `folder:${folder.name}`;
+    this.from = { kind: "folder", name: folder.name };
+  }
+  folder;
+  tools;
+  limit;
+  id;
+  title;
+  from;
+  properties = IMAGE_PROPERTIES;
+  /** files looked at so far, and whether there are more */
+  seen = 0;
+  more = false;
+  walking = null;
+  files = /* @__PURE__ */ new Map();
+  json = /* @__PURE__ */ new Map();
+  side = new SideFiles(
+    async (folder) => this.json.get(folder) ?? [],
+    async (f) => {
+      const b = await f.file();
+      return b.size < 1e6 ? JSON.parse(await b.text()) : null;
+    }
+  );
+  /** the images in parts, up to the limit; called again it goes on where it stopped */
+  async *items(signal) {
+    this.walking ??= this.folder.walk();
+    let part = [];
+    this.more = false;
+    for (let n = 0; ; n++) {
+      if (n >= this.limit || signal?.aborted) {
+        this.more = true;
+        break;
+      }
+      const { value: f, done } = await this.walking.next();
+      if (done || !f) break;
+      this.seen++;
+      if (/\.json$/i.test(f.path)) {
+        const at = folderOf(f.path);
+        this.json.set(at, [...this.json.get(at) ?? [], f]);
+      } else if (IMAGE2.test(f.path)) part.push(this.item(f));
+      if (part.length >= PART || n % 1e3 === 999 && part.length) {
+        yield { items: part };
+        part = [];
+      }
+    }
+    yield { items: part };
+  }
+  item(f) {
+    this.files.set(f.path, f);
+    const props = bidsProperties(f.path);
+    const g = guessFacts(f.path);
+    return {
+      id: f.path,
+      kind: "file",
+      name: baseName(f.path),
+      path: f.path,
+      props: {
+        ...props,
+        ...props.sample === void 0 && g.section !== void 0 ? { section: g.section } : {},
+        ...props.contrast === void 0 && g.contrast !== void 0 ? { contrast: g.contrast } : {},
+        ...f.size !== void 0 ? { size: f.size } : {}
+      },
+      ...f.size !== void 0 ? { size: f.size } : {}
+    };
+  }
+  async thumbnail(i, px, signal) {
+    const f = this.files.get(i.id);
+    return f ? this.tools.thumbnail(await f.file(), i.props.format, px, signal) : null;
+  }
+  async resolve(items, signal) {
+    let done = 0;
+    const local = await inParts(items, 8, (i) => this.files.get(i.id).file());
+    const side = await this.side.ofAll(
+      items.map((i) => i.path),
+      signal
+    );
+    const files = await inParts(local, 2, async (f, k) => {
+      if (signal?.aborted) throw new Error("stopped");
+      const r = await this.tools.fingerprint(f);
+      this.tools.progress?.(++done, items.length);
+      return { ...r, local: { folder: this.folder.name, path: items[k].path } };
+    });
+    const planes = items.map((i, k) => {
+      const section = i.props.sample ?? i.props.section;
+      const contrast = i.props.contrast ?? side[k]?.contrast;
+      return {
+        name: i.name,
+        ...section !== void 0 ? { section: String(section), from: i.props.sample !== void 0 ? "stated" : "assumed" } : {},
+        ...contrast !== void 0 ? { contrast: String(contrast) } : {}
+      };
+    });
+    return { files, local, planes, ...together(side) };
+  }
+};
+async function findAgain(want, folder, tools) {
+  const out = new Array(want.length);
+  let done = 0;
+  const fits = async (f, w) => {
+    const b = await f?.file().catch(() => null);
+    return b && b.size === w.size && (await tools.fingerprint(b)).digest === w.digest ? b : null;
+  };
+  const take = (i, f) => {
+    out[i] = f;
+    tools.progress?.(++done, want.length);
+  };
+  await inParts(want, 2, async (w, i) => {
+    const f = await fits(await folder.at(w.path), w);
+    if (f) take(i, f);
+  });
+  const left = /* @__PURE__ */ new Map();
+  want.forEach((w, i) => out[i] || left.set(baseName(w.path), [...left.get(baseName(w.path)) ?? [], i]));
+  if (left.size) {
+    let seen = 0;
+    for await (const f of folder.walk()) {
+      if (++seen > 10 * FOLDER_LIMIT || done === want.length) break;
+      for (const i of left.get(baseName(f.path)) ?? []) {
+        const b = out[i] ? null : await fits(f, want[i]);
+        if (b) take(i, b);
+      }
+    }
+  }
+  const missing = want.filter((_, i) => !out[i]).map((w) => w.path);
+  const n = missing.length;
+  if (n) {
+    const some = missing.slice(0, 3).join(", ") + (n > 3 ? ` and ${n - 3} more` : "");
+    throw new Error(
+      `${n} of ${want.length} file${want.length === 1 ? "" : "s"} ${n === 1 ? "is" : "are"} not in "${folder.name}" as the project knows ${n === 1 ? "it" : "them"}: ${some}`
+    );
+  }
+  return out;
+}
+
+// packages/app/src/folder-store.ts
+var STORE = "folders";
+var KEPT = 8;
+var open = () => new Promise((res, rej) => {
+  const r = indexedDB.open("allineate-folders", 1);
+  r.onupgradeneeded = () => r.result.createObjectStore(STORE, { keyPath: "key" });
+  r.onsuccess = () => res(r.result);
+  r.onerror = () => rej(r.error ?? new Error("IndexedDB"));
+});
+async function run(mode, f) {
+  const db = await open();
+  try {
+    return await new Promise((res, rej) => {
+      const r = f(db.transaction(STORE, mode).objectStore(STORE));
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error ?? new Error("IndexedDB"));
+    });
+  } finally {
+    db.close();
+  }
+}
+var keptFolders = async () => {
+  const all = await run("readonly", (s) => s.getAll()).catch(() => []);
+  return all.sort((a, b) => b.key - a.key);
+};
+var forgetFolder = (key) => run("readwrite", (s) => s.delete(key));
+async function keepFolder(f) {
+  await run("readwrite", (s) => s.put(f));
+  for (const old of (await keptFolders()).slice(KEPT)) await forgetFolder(old.key);
+}
+
 // packages/app/src/image-spec.ts
 var SPEC_FILES = 5e3;
 function specOf(v) {
@@ -529,7 +1040,13 @@ function specOf(v) {
   return {
     v: 1,
     id: v.id,
-    files: v.files.map((f) => ({ asset: f.dandi?.asset ?? "", dandiset: f.dandi?.dandiset ?? "", version: f.dandi?.version ?? "" })),
+    ...v.files[0]?.local ? { files: v.files.map((f) => ({ path: f.local?.path ?? f.name, size: f.size, digest: f.digest })), folder: v.files[0].local.folder } : {
+      files: v.files.map((f) => ({
+        asset: f.dandi?.asset ?? "",
+        dandiset: f.dandi?.dandiset ?? "",
+        version: f.dandi?.version ?? ""
+      }))
+    },
     options: v.options,
     voxel: v.voxel,
     shape: v.shape,
@@ -541,6 +1058,12 @@ var UUID2 = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 var size = (x) => typeof x === "number" && Number.isFinite(x) && x >= 1e-6 && x <= 1e6 ? x : null;
 var text = (x, n) => typeof x === "string" && x ? x.slice(0, n) : void 0;
 var num = (x) => typeof x === "number" && Number.isFinite(x) ? x : void 0;
+var localFiles = (s) => "path" in s.files[0] ? s.files : null;
+function readLocal(f) {
+  const o = isObj(f) ? f : {};
+  const { path, size: bytes, digest } = o;
+  return typeof path === "string" && path.length <= 1e3 && path.split("/").every((p) => p && p !== "." && p !== "..") && Number.isSafeInteger(bytes) && bytes > 0 && typeof digest === "string" && /^sha256(-samples)?:[0-9a-f]{64}$/.test(digest) ? { path, size: bytes, digest } : null;
+}
 function readSpec(x) {
   const bad = (why) => {
     throw new Error(`the image is not described in a way this page reads (${why})`);
@@ -548,7 +1071,9 @@ function readSpec(x) {
   if (!isObj(x) || x.v !== 1) return bad("version");
   if (typeof x.id !== "string" || !FILE_VOLUME_ID.test(x.id)) return bad("id");
   if (!Array.isArray(x.files) || !x.files.length || x.files.length > SPEC_FILES) return bad("files");
-  const files = x.files.map((f) => {
+  const local = isObj(x.files[0]) && "path" in x.files[0];
+  const own = local ? x.files.map((f) => readLocal(f) ?? bad("a file")) : null;
+  const assets = (own ? [] : x.files).map((f) => {
     const o = isObj(f) ? f : {};
     if (typeof o.asset !== "string" || !UUID2.test(o.asset)) return bad("an asset id");
     const dandiset = typeof o.dandiset === "string" && /^\d{6}$/.test(o.dandiset) ? o.dandiset : "";
@@ -571,7 +1096,8 @@ function readSpec(x) {
   return {
     v: 1,
     id: x.id,
-    files,
+    files: own ?? assets,
+    ...own ? { folder: text(x.folder, 200) ?? "folder" } : {},
     options,
     voxel: [size(v[0]), size(v[1]), size(v[2])],
     shape: x.shape === "volume" || x.shape === "plane" ? x.shape : "sections",
@@ -673,42 +1199,17 @@ function knownPixel(k, assets, planes) {
   return a;
 }
 
-// packages/app/src/modes/dom.ts
-function h(tag, props = {}, ...kids) {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(props)) {
-    if (v === void 0 || v === null) continue;
-    if (k === "dataset") Object.assign(el.dataset, v);
-    else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2), v);
-    else if (k === "className" || k === "textContent" || k === "title" || k === "id" || k === "htmlFor" || k in el)
-      el[k] = v;
-    else el.setAttribute(k, String(v));
-  }
-  for (const c of kids) if (c !== null && c !== void 0 && c !== false) el.append(c);
-  return el;
-}
-
-// packages/app/src/numbers.ts
-var positive = (text2) => {
-  const t = text2.trim();
-  const v = Number(t.replace(",", "."));
-  return t && Number.isFinite(v) && v > 0 && v <= 1e6 ? v : null;
-};
-var twoWays = (text2) => {
-  const m = text2.trim().match(/^([1-9]\d{0,2}),(\d{3})$/);
-  return m ? [m[1] + m[2], String(Number(`${m[1]}.${m[2]}`))] : null;
-};
-
 // packages/app/src/open-data.ts
 var mb = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`;
 var inputOf = (f) => ({ name: f.name, size: f.size, url: f.url });
-var THUMB = { px: 96, bytes: 8e6, tiffBytes: 6e6 };
+var THUMB = { px: 96, bytes: 8e6, tiffBytes: 6e6, localBytes: 2e8 };
 function installOpenData(o) {
   const { doc } = o;
   const get = o.get ?? getJson;
   const start = o.worker ?? (() => new Worker(new URL("reader-worker.js", import.meta.url), { type: "module" }));
   const reader = new Reader(start);
   const thumbs = new Reader(start);
+  const checker = new Reader(start);
   let handle = null;
   const known = (o.known ?? (async () => (await fetch(new URL("open-data.json", import.meta.url))).json()))().then(readKnown).catch(() => NOTHING_KNOWN);
   function small(of, nx, ny, px) {
@@ -741,27 +1242,38 @@ function installOpenData(o) {
     g.putImageData(img, 0, 0);
     return small(c, nx, ny, px);
   }
-  const thumbnail = async (i, px, signal) => {
-    const jpeg = i.props.format === "JPEG";
-    if (i.size > (jpeg || i.props.format === "PNG" ? THUMB.bytes : THUMB.tiffBytes)) return null;
+  async function picture(f, format, key, px, signal) {
+    const remote = "url" in f;
+    const jpeg = format === "JPEG";
+    if (f.size > (!remote ? THUMB.localBytes : jpeg || format === "PNG" ? THUMB.bytes : THUMB.tiffBytes)) return null;
     if (jpeg) {
-      const r = await fetch(i.url, signal ? { signal } : {});
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const m = await createImageBitmap(await r.blob());
+      let b;
+      if (remote) {
+        const r = await fetch(f.url, signal ? { signal } : {});
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        b = await r.blob();
+      } else b = f;
+      const m = await createImageBitmap(b);
       try {
         return await small(m, m.width, m.height, px);
       } finally {
         m.close();
       }
     }
-    const im = await thumbs.open([{ name: i.name, size: i.size, url: i.url }], {
-      known: [{ name: i.name, size: i.size, digest: `list:${i.id}` }]
-    });
+    const im = await thumbs.open([f], { known: [{ name: f.name, size: f.size, digest: `list:${key}` }] });
     try {
       return await drawn(im, px);
     } finally {
       im.close();
     }
+  }
+  const thumbnail = (i, px, signal) => picture({ name: i.name, size: i.size, url: i.url }, i.props.format, i.id, px, signal);
+  let checking = () => {
+  };
+  const tools = {
+    fingerprint: (f) => checker.fingerprint(f),
+    thumbnail: (f, format, px, signal) => picture(f, format, f.name, px, signal),
+    progress: (n, of) => checking(`Checking the files: ${n} of ${of}…`)
   };
   const say = h("p", { id: "od-say", role: "status" });
   const input = h("input", {
@@ -781,18 +1293,36 @@ function installOpenData(o) {
   const examples = h("p", { className: "od-note", id: "od-examples" }, "Try: ");
   void known.then((k) => {
     examples.hidden ||= !k.examples.length;
-    k.examples.forEach(({ name, open }, i) => {
-      const b = h("button", { type: "button", className: "od-link", onclick: () => (input.value = open, void look()) }, name);
+    k.examples.forEach(({ name, open: open2 }, i) => {
+      const b = h("button", { type: "button", className: "od-link", onclick: () => (input.value = open2, void look()) }, name);
       examples.append(i ? " · " : "", b);
     });
   });
+  const kept = h("span", { id: "od-kept" });
+  const canKeep = typeof window.showDirectoryPicker === "function";
+  const folderBox = h(
+    "section",
+    { id: "od-folder" },
+    h(
+      "div",
+      { className: "od-row" },
+      h("span", {}, "Or images on this computer: "),
+      h("button", { type: "button", id: "od-pick", onclick: () => void pickFolder(readFolder) }, "Choose a folder…"),
+      kept
+    ),
+    h(
+      "p",
+      { className: "od-note" },
+      "The files stay on this computer. Nothing is uploaded." + (canKeep ? "" : " Your browser may call it an upload: that only lets this page read the files, and you choose the folder again next time.")
+    )
+  );
   const listBox = h("section", { id: "od-list", hidden: true });
   const about = h("section", { id: "od-about", hidden: true });
   const close = h("button", { type: "button", id: "od-close", "aria-label": "Close" }, "Close");
   const dlg = h("dialog", { id: "opendata", "aria-labelledby": "od-title" });
   dlg.append(
     h("header", {}, h("h2", { id: "od-title" }, "Open data"), close),
-    h("div", { className: "od-body" }, form, examples, say, listBox, about)
+    h("div", { className: "od-body" }, form, examples, folderBox, say, listBox, about)
   );
   doc.body.append(dlg);
   close.onclick = () => dlg.close();
@@ -803,12 +1333,14 @@ function installOpenData(o) {
   };
   dlg.addEventListener("close", () => {
     stop();
+    closed?.();
     if (!about.hidden) leaveAbout();
   });
   form.onsubmit = (e) => {
     e.preventDefault();
     void look();
   };
+  let closed = null;
   const tell = (text2, bad = false) => {
     say.textContent = text2;
     say.className = bad ? "od-bad" : "";
@@ -816,49 +1348,182 @@ function installOpenData(o) {
   let collection = null;
   let items = [];
   let picked = [];
+  let said = /* @__PURE__ */ new Map();
+  let keptKey = null;
+  let dir = null;
   let sort = null;
   let reverse = false;
   let filter = "";
-  const SHOW = 200;
-  let more = SHOW;
-  async function look() {
-    const t = parseTarget(input.value);
-    if (!t) return tell("This is not a dandiset number, a link to the DANDI archive or an asset id.", true);
+  const SHOW2 = 200;
+  let more = SHOW2;
+  const factsOf = (i) => {
+    const { section, sample, contrast, position } = i.props;
+    const s = section ?? sample;
+    return {
+      ...s !== void 0 ? { section: String(s) } : {},
+      ...contrast !== void 0 ? { contrast: String(contrast) } : {},
+      ...typeof position === "number" ? { position } : {},
+      ...said.get(i.id)
+    };
+  };
+  function begin() {
     stop();
-    const mine = busy = new AbortController();
+    busy = new AbortController();
     listBox.hidden = about.hidden = true;
     search.value = filter = "";
     items = [];
     picked = [];
+    said = /* @__PURE__ */ new Map();
+    collection = dir = keptKey = null;
     forgetRows();
-    more = SHOW;
+    more = SHOW2;
+    return busy;
+  }
+  async function list(c, mine) {
+    listBox.hidden = false;
+    renderList();
+    for await (const part of c.items(mine.signal)) {
+      if (mine.signal.aborted) return false;
+      items.push(...part.items);
+      const { total } = part;
+      if (part.items.length) renderList();
+      tell(`${items.length}${total && total > items.length ? ` of about ${total}` : ""} images…`);
+    }
+    return !mine.signal.aborted;
+  }
+  const imagesText = (n) => `${n} image${n === 1 ? "" : "s"}`;
+  async function look() {
+    const t = parseTarget(input.value);
+    if (!t) return tell("This is not a dandiset number, a link to the DANDI archive or an asset id.", true);
+    const mine = begin();
+    keepBox.hidden = furtherButton.hidden = true;
     tell("Asking the archive…");
     try {
       const r = await openTarget(t, get, thumbnail);
       if (mine.signal.aborted) return;
-      collection = r.collection;
+      const c = r.collection;
+      collection = c;
       if (r.item) return void await examine([r.item]);
-      if (!collection) return;
-      listBox.hidden = false;
-      let total;
-      for await (const part of collection.items(mine.signal)) {
-        if (mine.signal.aborted) return;
-        items.push(...part.items);
-        total = part.total;
-        if (part.items.length) renderList();
-        tell(`${items.length}${total && total > items.length ? ` of about ${total}` : ""} images…`);
-      }
-      const { info } = collection;
+      if (!c || !await list(c, mine)) return;
+      const { info } = c;
       tell(
-        `${items.length} image${items.length === 1 ? "" : "s"} in dandiset ${info.id} (${info.version}), ${info.title}` + (info.license ? `. License: ${info.license}` : "")
+        `${imagesText(items.length)} in dandiset ${info.id} (${info.version}), ${info.title}` + (info.license ? `. License: ${info.license}` : "")
       );
       if (!items.length)
-        tell(
-          `Dandiset ${info.id} has no TIFF, PNG or JPEG images${collection.under ? ` in ${collection.under}` : ""}. OME-Zarr and NIfTI come later.`,
-          true
-        );
+        tell(`Dandiset ${info.id} has no TIFF, PNG or JPEG images${c.under ? ` in ${c.under}` : ""}. OME-Zarr and NIfTI come later.`, true);
     } catch (e) {
       if (!mine.signal.aborted) tell(String(e.message ?? e), true);
+    }
+  }
+  const filesInput = h("input", { type: "file", id: "od-files", hidden: true, multiple: true });
+  filesInput.webkitdirectory = true;
+  dlg.append(filesInput);
+  async function pickFolder(then) {
+    if (!canKeep) {
+      filesInput.value = "";
+      filesInput.onchange = () => {
+        const f = [...filesInput.files ?? []];
+        if (f.length) void then(folderOfFiles(f), null);
+        else tell("The folder has no files.", true);
+      };
+      return filesInput.click();
+    }
+    const pick2 = window.showDirectoryPicker;
+    try {
+      const d = await pick2.call(window, { id: "images", mode: "read" });
+      await then(folderOfHandle(d), d);
+    } catch (e) {
+      if (e.name !== "AbortError") tell(`The folder cannot be opened: ${e.message}`, true);
+    }
+  }
+  async function openKept(k, then) {
+    try {
+      const ok = await k.handle.queryPermission?.({ mode: "read" }) ?? "granted";
+      if (ok !== "granted" && await k.handle.requestPermission?.({ mode: "read" }) !== "granted")
+        return tell(`The browser does not let this page read "${k.name}".`, true);
+      await then(folderOfHandle(k.handle), k.handle, k);
+    } catch (e) {
+      tell(`"${k.name}" cannot be opened (${e.message}). Was it moved or deleted?`, true);
+    }
+  }
+  async function showKept(into, then, only) {
+    const l = canKeep ? (await keptFolders()).filter((k) => only === void 0 || k.name === only) : [];
+    into.replaceChildren(
+      ...l.flatMap((k) => [
+        h("button", { type: "button", className: "od-again", onclick: () => void openKept(k, then) }, `Open "${k.name}" again`),
+        h(
+          "button",
+          {
+            type: "button",
+            className: "od-link",
+            "aria-label": `Forget the folder ${k.name}`,
+            onclick: () => {
+              if (k.key === keptKey) {
+                keptKey = null;
+                keepTick.checked = false;
+              }
+              void forgetFolder(k.key).then(() => showKept(into, then, only));
+            }
+          },
+          "forget"
+        )
+      ])
+    );
+  }
+  const readFolder = async (folder, handle_, before) => {
+    const mine = begin();
+    const c = new FolderCollection(folder, tools);
+    collection = c;
+    dir = handle_;
+    keptKey = before?.key ?? null;
+    said = new Map(before?.facts);
+    keepTick.checked = !!before;
+    keepBox.hidden = !handle_;
+    await readOn(c, mine);
+  };
+  void showKept(kept, readFolder);
+  async function readOn(c, mine) {
+    furtherButton.hidden = true;
+    tell(`Reading the names in "${c.title}"…`);
+    try {
+      if (!await list(c, mine)) return;
+      furtherButton.hidden = !c.more;
+      const looked = c.more ? ` The first ${c.seen} files were looked at.` : "";
+      if (items.length) tell(`${imagesText(items.length)} in the folder "${c.title}".${looked}`);
+      else tell(`The folder "${c.title}" has no TIFF, PNG or JPEG images. OME-Zarr and NIfTI come later.${looked}`, true);
+    } catch (e) {
+      if (!mine.signal.aborted) tell(`The folder cannot be read: ${e.message}`, true);
+    }
+  }
+  const furtherButton = h(
+    "button",
+    {
+      type: "button",
+      id: "od-further",
+      hidden: true,
+      onclick: () => {
+        stop();
+        if (collection instanceof FolderCollection) void readOn(collection, busy = new AbortController());
+      }
+    },
+    "Look at more files"
+  );
+  const keepTick = h("input", { type: "checkbox", id: "od-keep", onchange: () => void keep(true) });
+  const keepBox = h("label", { className: "od-check", hidden: true }, keepTick, "Remember this folder and its sections in this browser");
+  async function keep(changed = false) {
+    try {
+      if (keepTick.checked && dir) {
+        keptKey ??= Date.now();
+        await keepFolder({ key: keptKey, name: dir.name, handle: dir, facts: [...said] });
+      } else if (changed && keptKey !== null) {
+        const k = keptKey;
+        keptKey = null;
+        await forgetFolder(k);
+      }
+      if (changed) await showKept(kept, readFolder);
+    } catch (e) {
+      keepTick.checked = false;
+      tell(`This browser cannot remember the folder (${e.message}).`, true);
     }
   }
   const search = h("input", {
@@ -866,7 +1531,7 @@ function installOpenData(o) {
     id: "od-filter",
     placeholder: "filter by name",
     "aria-label": "Filter by name",
-    oninput: () => (filter = search.value.trim().toLowerCase(), more = SHOW, renderRows())
+    oninput: () => (filter = search.value.trim().toLowerCase(), more = SHOW2, renderRows())
   });
   const sorting = h("select", { id: "od-sort", "aria-label": "Order", onchange: () => (sort = sorting.value || null, renderRows()) });
   const back = h("input", { type: "checkbox", id: "od-reverse", onchange: () => (reverse = back.checked, renderRows()) });
@@ -880,34 +1545,56 @@ function installOpenData(o) {
     { type: "button", id: "od-open", className: "od-primary", onclick: () => void examine(inListOrder(picked)) },
     "Open"
   );
+  const facts = factsEditor({
+    id: "od",
+    rows: () => (picked.length ? inListOrder(picked) : shownItems()).map((i) => ({ key: i.id, name: i.name, path: i.path })),
+    get: (k) => {
+      const i = items.find((x) => x.id === k);
+      return i ? factsOf(i) : {};
+    },
+    set(changes) {
+      for (const [k, f] of changes) said.set(k, f);
+      if (!sort) sort = [...changes.values()].every((f) => f.position !== void 0) ? "position" : changes.size > 1 ? "section" : null;
+      renderList();
+      void keep();
+    }
+  });
   const rows = h("ol", { id: "od-rows" });
   const moreButton = h(
     "button",
-    { type: "button", id: "od-more", hidden: true, onclick: () => (more += SHOW, renderRows()) },
+    { type: "button", id: "od-more", hidden: true, onclick: () => (more += SHOW2, renderRows()) },
     "Show more"
   );
   listBox.append(
     h("div", { className: "od-row" }, search, sorting, h("label", { className: "od-check" }, back, "reversed"), all, openButton),
     h("p", { className: "od-note" }, "Pick one image, or several to open them as one stack in the order of the list."),
+    facts.element,
     rows,
-    moreButton
+    h("div", { className: "od-row" }, moreButton, furtherButton),
+    keepBox
   );
-  const shownItems = () => {
-    const l = ordered(filter ? items.filter((i) => i.path.toLowerCase().includes(filter)) : items, sort);
-    return reverse ? l.reverse() : l;
+  const inOrder = (l) => {
+    const o2 = sort === "section" || sort === "position" || sort === "contrast" ? inStackOrder(
+      l.map((i) => ({ path: i.path, facts: factsOf(i), i })),
+      sort
+    ).map((x) => x.i) : ordered(l, sort);
+    return reverse ? o2.reverse() : o2;
   };
-  const inListOrder = (p) => {
-    const l = ordered(p, sort);
-    return reverse ? l.reverse() : l;
-  };
+  const shownItems = () => inOrder(filter ? items.filter((i) => i.path.toLowerCase().includes(filter)) : items);
+  const inListOrder = inOrder;
   function renderList() {
-    const have = (collection?.properties ?? []).filter((p) => new Set(items.map((i) => i.props[p.key])).size > 1);
-    const was = sorting.value;
+    const f = items.map(factsOf);
+    const value = (n, key) => key === "section" || key === "position" || key === "contrast" ? f[n][key] : items[n].props[key];
+    const own = items.some((i) => i.props.section !== void 0 || said.has(i.id));
+    const have = (collection?.properties ?? []).filter(
+      (p) => (p.key !== "section" || own) && new Set(items.map((_, n) => value(n, p.key))).size > 1
+    );
     sorting.replaceChildren(
       h("option", { value: "" }, "order: name"),
       ...have.map((p) => h("option", { value: p.key }, `order: ${p.label.toLowerCase()}`))
     );
-    sorting.value = have.some((p) => p.key === was) ? was : "";
+    if (!have.some((p) => p.key === sort)) sort = null;
+    sorting.value = sort ?? "";
     renderRows();
   }
   const made = /* @__PURE__ */ new Map();
@@ -938,23 +1625,27 @@ function installOpenData(o) {
     }
     drawing = false;
   }
+  const factText = (i) => {
+    const f = factsOf(i);
+    return [
+      f.section !== void 0 ? `section ${f.section}` : "",
+      f.contrast,
+      f.position !== void 0 ? `at ${f.position} µm` : "",
+      i.props.acquisition,
+      i.props.format,
+      i.size !== void 0 ? mb(i.size) : ""
+    ].filter(Boolean).join(" · ");
+  };
   function rowOf(i) {
     const c = h("canvas", { width: THUMB.px, height: THUMB.px, dataset: { id: i.id }, "aria-hidden": "true" });
     waiting.set(c, i);
     watch.observe(c);
-    const facts = [
-      i.props.contrast,
-      i.props.sample !== void 0 ? `sample ${i.props.sample}` : "",
-      i.props.acquisition,
-      i.props.format,
-      mb(i.size)
-    ].filter(Boolean).join(" · ");
     const tick = h("input", {
       type: "checkbox",
       "aria-label": `Pick ${i.name}`,
       onchange: () => pick(i, tick.checked)
     });
-    return h("li", {}, h("label", {}, tick, c, h("span", { className: "od-name", title: i.path }, i.name, h("small", {}, facts))));
+    return h("li", {}, h("label", {}, tick, c, h("span", { className: "od-name", title: i.path }, i.name, h("small", {}))));
   }
   function forgetRows() {
     watch.disconnect();
@@ -962,19 +1653,21 @@ function installOpenData(o) {
     rows.replaceChildren();
   }
   function renderRows() {
-    const list = shownItems();
+    const list2 = shownItems();
     const on = new Set(picked);
     rows.replaceChildren(
-      ...list.slice(0, more).map((i) => {
+      ...list2.slice(0, more).map((i) => {
         let li = made.get(i.id);
         if (!li) made.set(i.id, li = rowOf(i));
         box(li).checked = on.has(i);
         li.className = on.has(i) ? "on" : "";
+        li.querySelector("small").textContent = factText(i);
         return li;
       })
     );
-    moreButton.hidden = list.length <= more;
-    moreButton.textContent = `Show more (${list.length - more} left)`;
+    moreButton.hidden = list2.length <= more;
+    moreButton.textContent = `Show more (${list2.length - more} left)`;
+    facts.refresh();
     count();
   }
   async function paint(c, i) {
@@ -1001,6 +1694,7 @@ function installOpenData(o) {
     picked = on ? [...picked, i] : picked.filter((x) => x !== i);
     const li = made.get(i.id);
     if (li) li.className = on ? "on" : "";
+    facts.refresh();
     count();
   }
   function count() {
@@ -1008,20 +1702,22 @@ function installOpenData(o) {
     openButton.textContent = picked.length > 1 ? `Open ${picked.length} as one stack` : "Open";
     all.textContent = picked.length ? "Pick none" : "Pick all shown";
   }
-  async function examine(list) {
-    if (!list.length) return;
+  async function examine(list2) {
+    if (!list2.length) return;
     stop();
     const mine = busy = new AbortController();
-    tell(list.length > 1 ? `Reading the headers of ${list.length} files…` : `Reading ${list[0].name}…`);
+    checking = (t) => !mine.signal.aborted && tell(t);
+    tell(list2.length > 1 ? `Reading the headers of ${list2.length} files…` : `Reading ${list2[0].name}…`);
     try {
       const c = collection;
-      const r = c ? await c.resolve(list, mine.signal) : {
-        files: await filesOfSpec({ files: list.map((i) => ({ asset: i.id, dandiset: "", version: "" })) }, get),
+      const r = c ? await c.resolve(list2, mine.signal) : {
+        files: await filesOfSpec({ files: list2.map((i) => ({ asset: i.id, dandiset: "", version: "" })) }, get),
         planes: [],
         voxel: [null, null, null]
       };
       if (mine.signal.aborted) return;
-      const im = await reader.open(r.files.map(inputOf), { known: r.files });
+      const local = "local" in r ? r.local : void 0;
+      const im = await reader.open(local ? [...local] : r.files.map(inputOf), { known: r.files });
       if (mine.signal.aborted) return im.close();
       const { voxel: v } = im.info;
       const voxel = [v[0] ?? r.voxel[0], v[1] ?? r.voxel[1], v[2] ?? r.voxel[2]];
@@ -1035,31 +1731,36 @@ function installOpenData(o) {
         [voxel[1], voxel[2]] = k.um;
         from = `Not in the file: ${k.how}.`;
       } else if (k) from = `The images have different pixel sizes (${k.differ}): a stack has one. `;
-      const info = describe(im.info, { voxel, planes: r.planes });
+      const planes = withFacts(
+        r.planes,
+        list2.map((i) => said.get(i.id))
+      );
+      const info = describe(im.info, { voxel, planes });
       if (k && "um" in k) info.notes = [...info.notes, `Pixel size: ${k.how}.`];
       const thickness = "thickness" in r ? r.thickness : void 0;
       const complete = voxel[1] !== null && voxel[2] !== null && (info.size[0] === 1 || voxel[0] !== null && !im.opened.shapeUnknown) && !im.opened.series && !im.opened.times;
       handle?.close();
       handle = im;
-      if (complete) return void await put(info, r.files);
+      if (complete) return void await put(info, r.files, local);
       tell("");
-      ask(info, { opened: im.opened, from, ...thickness ? { thickness } : {} }, async (said) => {
-        await put(describe(info, said), r.files);
+      ask(info, { opened: im.opened, from, ...thickness ? { thickness } : {} }, async (answer) => {
+        await put(describe(info, answer), r.files, local);
       });
     } catch (e) {
       if (!mine.signal.aborted) tell(String(e.message ?? e), true);
     }
   }
-  async function put(info, files) {
+  async function put(info, files, local) {
     const im = handle;
     const windows = info.rgb ? [] : await im.window(info.shape === "volume" ? Math.floor(info.size[0] / 2) : 0);
     dlg.close();
-    await o.show({ info, files, windows });
+    await o.show({ info, files, windows, ...local ? { local } : {} });
   }
   let answered = null;
   function leaveAbout() {
     about.hidden = true;
-    form.hidden = examples.hidden = false;
+    form.hidden = examples.hidden = folderBox.hidden = false;
+    if (items.length) listBox.hidden = false;
     dlg.classList.remove("od-asking");
     const a = answered;
     answered = null;
@@ -1077,15 +1778,15 @@ function installOpenData(o) {
     const dz = h("input", { id: "od-dz", type: "text", inputMode: "decimal", value: show(z0), placeholder: "not known" });
     const aligned = h("input", { type: "radio", name: "od-shape", value: "volume", checked: info.shape === "volume" });
     const loose = h("input", { type: "radio", name: "od-shape", value: "sections", checked: info.shape !== "volume" });
-    const open = h("button", { type: "submit", id: "od-ok", className: "od-primary" });
+    const open2 = h("button", { type: "submit", id: "od-ok", className: "od-primary" });
     const label = () => {
       const known_ = positive(px.value) !== null;
-      open.textContent = known2.again ? "Use this" : known_ ? "Open" : "Open in pixels";
+      open2.textContent = known2.again ? "Use this" : known_ ? "Open" : "Open in pixels";
       state.textContent = known_ ? "" : "Without it the image opens in pixels: no lengths or areas in micrometers. You can give it later; what you draw stays where it is.";
     };
     const state = h("p", { className: "od-note", id: "od-pxstate" });
     px.oninput = label;
-    const facts = [
+    const facts2 = [
       `${info.size[2]} x ${info.size[1]} pixels`,
       stack ? `${info.size[0]} planes` : "one plane",
       info.rgb ? "color" : info.channels.length > 1 ? `${info.channels.length} channels` : "gray",
@@ -1097,7 +1798,7 @@ function installOpenData(o) {
       "form",
       { id: "od-ask" },
       h("h3", {}, info.name),
-      h("p", { className: "od-note", id: "od-facts" }, facts),
+      h("p", { className: "od-note", id: "od-facts" }, facts2),
       h(
         "fieldset",
         { className: "od-first" },
@@ -1132,12 +1833,28 @@ function installOpenData(o) {
           h("label", { className: "od-check" }, aligned, "one aligned volume: it can also be cut across")
         )
       );
+    let planes = null;
+    if (stack && known2.again) {
+      const now = Array.from({ length: info.size[0] }, (_, z) => ({ ...info.planes?.[z] }));
+      const list2 = now.map((p, z) => ({ key: String(z), name: `${z + 1}. ${p.name ?? "plane"}`, path: p.name ?? "" }));
+      const editor = factsEditor({
+        id: "od-this",
+        rows: () => list2,
+        get: (k) => now[Number(k)],
+        set(changes) {
+          for (const [k, v] of changes) now[Number(k)] = { ...now[Number(k)], ...v };
+          planes = now;
+          editor.refresh();
+        }
+      });
+      f.append(editor.element);
+    }
     if (info.notes.length) f.append(h("ul", { className: "od-note" }, ...info.notes.map((n) => h("li", {}, n))));
     f.append(
       h(
         "div",
         { className: "od-row" },
-        open,
+        open2,
         h(
           "button",
           { type: "button", id: "od-back", onclick: () => known2.again ? dlg.close() : leaveAbout() },
@@ -1160,23 +1877,100 @@ function installOpenData(o) {
         if (t && positive(t) === null) return tell(`${what} is not a number above 0.`, true);
       }
       const y = uneven ? positive(py.value) ?? x : x;
-      open.disabled = true;
+      open2.disabled = true;
       answered = null;
-      void then({ voxel: [stack ? d : z0, y, x], shape: !stack ? "plane" : aligned.checked ? "volume" : "sections" }).catch(
-        (err) => {
-          open.disabled = false;
-          tell(err.message, true);
-        }
-      );
+      void then({
+        voxel: [stack ? d : z0, y, x],
+        shape: !stack ? "plane" : aligned.checked ? "volume" : "sections",
+        ...planes ? { planes } : {}
+      }).catch((err) => {
+        open2.disabled = false;
+        tell(err.message, true);
+      });
     };
     label();
     listBox.hidden = true;
-    form.hidden = examples.hidden = true;
+    form.hidden = examples.hidden = folderBox.hidden = true;
     dlg.classList.add("od-asking");
     about.replaceChildren(f);
     about.hidden = false;
     px.focus();
     px.select();
+  }
+  async function shownFrom(s, files, local) {
+    const im = await reader.open(local ? [...local] : files.map(inputOf), { ...s.options, known: files });
+    if (im.info.id !== s.id) {
+      im.close();
+      throw new Error(`the ${local ? "folder" : "archive"} now holds other files than those the view was made with`);
+    }
+    handle?.close();
+    handle = im;
+    const info = describe(im.info, { voxel: s.voxel, shape: s.shape, ...s.planes ? { planes: s.planes } : {} });
+    const n = local ? 0 : renamedPlanes(s, files);
+    const windows = info.rgb ? [] : await im.window(info.shape === "volume" ? Math.floor(info.size[0] / 2) : 0);
+    return {
+      info,
+      files,
+      windows,
+      ...local ? { local } : {},
+      ...n ? {
+        say: `The link or file gives ${n} plane${n === 1 ? "" : "s"} another section or contrast than the file name${n === 1 ? "" : "s"}.`
+      } : {}
+    };
+  }
+  function askFolder(s) {
+    const want = localFiles(s);
+    const name = s.folder ?? "folder";
+    return new Promise((res) => {
+      const end = (im) => {
+        closed = null;
+        res(im);
+        if (dlg.open) dlg.close();
+      };
+      closed = () => end(null);
+      const then = async (folder) => {
+        checking = (t) => closed && tell(t);
+        tell("Looking for the files…");
+        try {
+          const local = await findAgain(want, folder, tools);
+          const files = want.map((w, i) => ({
+            name: local[i].name,
+            size: w.size,
+            digest: w.digest,
+            local: { folder: folder.name, path: w.path }
+          }));
+          const im = await shownFrom(s, files, local);
+          if (closed) end(im);
+        } catch (e) {
+          tell(`${e.message}. Choose another folder, or close this.`, true);
+        }
+      };
+      const again = h("span", {});
+      void showKept(again, then, name);
+      listBox.hidden = form.hidden = examples.hidden = folderBox.hidden = true;
+      about.replaceChildren(
+        h("h3", {}, `Where is the folder "${name}"?`),
+        h(
+          "p",
+          {},
+          `The project shows ${imagesText(want.length)} from a folder on a computer, such as ${want[0].path}. The images are not in the project file. Choose the folder, and the page checks that they are the same files.`
+        ),
+        h(
+          "div",
+          { className: "od-row" },
+          again,
+          h(
+            "button",
+            { type: "button", id: "od-pick-again", className: "od-primary", onclick: () => void pickFolder(then) },
+            "Choose the folder…"
+          )
+        )
+      );
+      dlg.classList.add("od-asking");
+      about.hidden = false;
+      tell("");
+      if (!dlg.open) dlg.showModal();
+    });
   }
   return {
     dialog: dlg,
@@ -1202,26 +1996,17 @@ function installOpenData(o) {
         answered = res;
       });
     },
-    /** an image as a link or a project file names it: its files from the archive again, read, and the same image */
-    async fromSpec(x) {
+    /**
+     * An image as a link or a project file names it, the same files again: from the archive, or (only for a project file) from the folder on
+     * the computer, which the person is asked for. Null when they close the dialog instead.
+     */
+    async fromSpec(x, from = "link") {
       const s = readSpec(x);
-      const files = await filesOfSpec(s, get);
-      const im = await reader.open(files.map(inputOf), { ...s.options, known: files });
-      if (im.info.id !== s.id) {
-        im.close();
-        throw new Error("the archive now holds other files than those the view was made with");
+      if (localFiles(s)) {
+        if (from === "link") throw new Error("it is on the computer of the person who made the link, and a link cannot carry it");
+        return askFolder(s);
       }
-      handle?.close();
-      handle = im;
-      const info = describe(im.info, { voxel: s.voxel, shape: s.shape, ...s.planes ? { planes: s.planes } : {} });
-      const n = renamedPlanes(s, files);
-      const say2 = n ? `The link or file gives ${n} plane${n === 1 ? "" : "s"} another section or contrast than the file name${n === 1 ? "" : "s"}.` : "";
-      return {
-        ...say2 ? { say: say2 } : {},
-        info,
-        files,
-        windows: info.rgb ? [] : await im.window(info.shape === "volume" ? Math.floor(info.size[0] / 2) : 0)
-      };
+      return shownFrom(s, await filesOfSpec({ files: s.files }, get));
     },
     /** for tests: the readers' answers without the dialog */
     examine,

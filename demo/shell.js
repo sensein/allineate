@@ -157,7 +157,7 @@ function clearView(waiting) {
   channels.reset(); evenKey = depthKey = placeKey = regionsSig = ''; evenView = null; nameNote = '';
   for (const id of ['evennote', 'missnote', 'placenote', 'slabdepth', 'trace-status', 'regions-count']) $(id).textContent = '';
   $('regions-list').replaceChildren(); $('missnote').hidden = $('placenote').hidden = $('slabmid').hidden = $('openfail').hidden = true;
-  document.body.classList.remove('hw-image', 'hw-cut'); $('planebar').hidden = $('imagenote').hidden = true;
+  document.body.classList.remove('hw-image', 'hw-cut', 'hw-local'); $('planebar').hidden = $('imagenote').hidden = true;
   if (pyAt) { $('pyout').textContent = `Output from ${pyAt}, in a view that is closed now:\n${$('pyout').textContent}`; pyAt = ''; }
   $('openwait').textContent = waiting; $('openwait').hidden = !waiting;
   updateInfo(); return opens;
@@ -218,20 +218,21 @@ async function open(ngOverride = null, stains = [], skip = [], what = 'link') { 
     banner.finish(bt, false, e.message); clearView(''); $('openfail').textContent = `${nameOf(at)} cannot be shown: ${e.message}.`; $('openfail').hidden = false; return null;
   }
 }
-// ---- images opened from other dandisets (issue #269, docs/design/DATA-SOURCES.md). open-data.js asks which image and what its files do not
+// ---- images opened from other dandisets and from folders on the computer (issue #269, docs/design/DATA-SOURCES.md). open-data.js asks which image and what its files do not
 // say; the Neuroglancer page finds the image in __openImages by its id and reads it itself.
 window.__openImages = new Map();
 guard.ctx.fileIds = { has: (id) => window.__openImages.has(id) };
 let openData = null;
 const dataPanel = async () => (openData ||= (await import('./open-data.js')).installOpenData({ doc: document, show: (im) => showImage(im), log: (m, k) => banner.log(m, k) }));
-const imageAt = (info) => ({ sub: '', stain: '', sample: '', session: '', mode: 'image', imageId: info.id, name: info.name });
+const isLocal = (info) => !!info && info.files.some((f) => f.local);               // on the person's computer: its names go into a project file only, never into a link or a report
+const imageAt = (info) => ({ sub: '', stain: '', sample: '', session: '', mode: 'image', imageId: info.id, name: info.name, ...(isLocal(info) ? { local: true } : {}) });
 /** show an opened image ({ info, files, windows }) in a new frame; ng: the view of a link or project file. Null when the person stays. */
 function showImage(im, ng = null, what = 'link') {
   const at = imageAt(im.info), { info } = im;
   return leave(at, () => {
     if (!swOk) throw new Error('this browser runs no service worker here, which images from other dandisets need');
     clearView(''); const pick = pickers(), bt = banner.start('open', `Opening ${nameOf(at)}`), box = $('ng').getBoundingClientRect(), levels = withVoxel(planeLevels(info.size, info.voxel), info.voxel);
-    window.__openImages.set(info.id, { info, files: im.files.map(({ name, size, url }) => ({ name, size, url })) });
+    window.__openImages.set(info.id, { info, files: im.local || im.files.map(({ name, size, url }) => ({ name, size, url })) });
     const state = fileNgState(info, zarrSourceUrl('vol', fileVolumeAddress(info.id, info.voxel), new URL('.', location.href).href), { width: box.width - 330, height: box.height }, im.windows.length ? im.windows : null);
     const say = [im.say];
     if (ng) { const o = ownImage(ng, state); say.push(o.say); Object.assign(state, admitView(o.state, what, { ids: [info.id], levels }, [info.id], state)); }   // the image on screen is the named one
@@ -239,7 +240,7 @@ function showImage(im, ng = null, what = 'link') {
     const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; f.allow = 'fullscreen';
     f.src = 'ng/index.html?embedded=1#!' + encodeURIComponent(JSON.stringify(state)); $('ng').replaceWith(f);
     current = { at, pickers: pick, skip: [], ids: [info.id], sp: levels[0].sp, off: [0, 0, 0], dropped: [], lacks: [], members: [], shape: info.size, image: info, channels: [{ stain: info.name, layer: state.layers[0].name }] }; seen = current; polled = 0; wasBusy = false;
-    $('openwait').textContent = 'Loading the image…'; $('openwait').hidden = false; document.body.classList.add('hw-image'); if (window.__modes && window.__modes.mode === 'explore') window.__modes.setMode('annotate');   // the list there is another collection's
+    $('openwait').textContent = 'Loading the image…'; $('openwait').hidden = false; document.body.classList.add('hw-image'); document.body.classList.toggle('hw-local', isLocal(info)); if (window.__modes && window.__modes.mode === 'explore') window.__modes.setMode('annotate');   // the list there is another collection's
     annotateGeneric(true); showPlanes(); updateInfo();
     banner.finish(bt, true, `${info.format}, ${info.size[2]} x ${info.size[1]} pixels${info.size[0] > 1 ? `, ${info.size[0]} planes` : ''}, ${info.voxel[2] === null ? 'pixel size not known' : `${+info.voxel[2].toPrecision(4)} µm per pixel`}`);
     return current;
@@ -248,7 +249,7 @@ function showImage(im, ng = null, what = 'link') {
 /** an image as a link or project file names it (packages/app/src/image-spec.ts) */
 async function openSpec(spec, ng, what) {
   const n = clearView('Opening the image…');
-  try { const p = await dataPanel(), im = await p.fromSpec(spec); return n === opens ? await showImage(im, ng ? rebase(ng) : null, what) : null; } catch (e) {
+  try { const p = await dataPanel(), im = await p.fromSpec(spec, what); if (!im) throw new Error('its folder was not chosen. Load the project again to choose it'); return n === opens ? await showImage(im, ng ? rebase(ng) : null, what) : null; } catch (e) {
     if (n !== opens) return null; banner.log(`the image could not be opened: ${e.message}`, 'error');
     $('openwait').hidden = true; $('openfail').textContent = `The image cannot be shown: ${e.message}.`; $('openfail').hidden = false; return null;
   }
@@ -340,7 +341,7 @@ function updateInfo() {
   const h = hook(), rows = [];
   if (current && current.image) {
     const im = current.image, u = (v, i) => (v === null ? 'not known' : `${+v.toPrecision(4)} µm`); rows.push(['Image', im.name], ['Size', `${im.size[2]} x ${im.size[1]} pixels${im.size[0] > 1 ? `, ${im.size[0]} planes` : ''}`], ['Pixel', u(im.voxel[2])]);
-    if (im.size[0] > 1) rows.push(['Plane to plane', u(im.voxel[0])]); const d = im.files[0] && im.files[0].dandi; if (d && d.dandiset) rows.push(['Dandiset', `${d.dandiset} (${d.version})`]); for (const t of im.notes) rows.push(['Note', t]);
+    if (im.size[0] > 1) rows.push(['Plane to plane', u(im.voxel[0])]); const d = im.files[0] && im.files[0].dandi; if (d && d.dandiset) rows.push(['Dandiset', `${d.dandiset} (${d.version})`]); if (isLocal(im)) rows.push(['From', `the folder "${im.files[0].local.folder}" on this computer`]); for (const t of im.notes) rows.push(['Note', t]);
   } else if (current) { rows.push(['Subject', current.at.sub]); rows.push(['Strips', `${current.ids.length}${current.dropped.length ? ` (+${current.dropped.length} re-acquired, left out)` : ''}${current.lacks.length ? ` (+${current.lacks.length} not complete in the archive)` : ''}`]); rows.push(['Voxel (level 0)', current.sp.map((x) => x.toFixed(2)).join(' x ') + ' um']); }
   try { const j = h && h.viewState && h.viewState(), im = j && j.layers.find((l) => l.type === 'image'), sc = im && im.shaderControls;
     if (sc && sc.lo !== undefined) rows.push(['Window (model)', `log ${sc.lo}..${sc.hi}, gamma ${sc.gamma ?? 1}`]); } catch (e) { /* not ready */ }
@@ -492,7 +493,9 @@ const uiState = () => ({ ...(current ? current.at : pickers()), ...(current && c
 // with their points, and all of them can be left out. Layers whose code was not approved on this page (waiting, ignored in the review
 // panel of issue #67, or refused) are left out unless the person ticks the one box that keeps them, in the copy notice: a link never
 // passes on code its sharer did not run unless the sharer says so.
+const NO_LINK = 'This image is on your computer, and a link cannot carry it. Save a project file instead: it holds your labels and the names of the files, and it asks for the folder when it is opened.';
 function linkView() {
+  if (isLocal(current && current.image)) throw new Error(NO_LINK);
   const h = hook(); if (!h || !h.viewState) throw new Error('no slab is on screen yet');   // the view state comes from the viewer core (ng-hook.js)
   const ng = h.viewState(); ng.layers = (ng.layers || []).filter((l) => !(l.type === 'annotation' && /^(allineate|hwseg) /.test(l.name)));
   const approved = (l) => !h.pyMayRun || h.pyMayRun(l) !== false;               // the viewer's approval record (review panel, issue #67)
@@ -510,6 +513,10 @@ const LINK_WARN = 32 * 1024;                                                    
 const FRAGMENT_NOTE = 'Everything after # stays in the browser: it is not sent to the site or to DANDI. Chat logs, browser history and link shorteners keep the whole link.';
 let lastCopied = null;                                                          // for tests
 $('copy').onclick = async () => {
+  if (isLocal(current && current.image)) {
+    const r = await askChoice({ doc: document, id: 'share-dialog', title: 'No link for this image', intro: NO_LINK, lines: [], checks: [], buttons: [{ id: 'save', label: 'Save project', primary: true }, { id: 'close', label: 'Close' }], focus: 'save', note: '' });
+    if (r.button === 'save') $('proj-save').click(); return;
+  }
   try {
     const { ng, approved } = linkView(), c = linkContents(ng, approved); let choice = {};
     if (hasPython(c)) {                                                          // the link would carry Python code or points: say which, offer to leave them out
@@ -874,7 +881,7 @@ async function openSample(o) {
   });
 }
 /** the files of the image on screen, as a project lists its sources */
-const imageSources = () => (current && current.image ? current.image.files.slice(0, 5000).map((f) => ({ asset: f.dandi ? f.dandi.path : f.name, ...(f.dandi ? { asset_id: f.dandi.asset, dandiset: f.dandi.dandiset, version: f.dandi.version } : {}), ...(f.url ? { url: f.url } : {}), size: f.size, digest: f.digest, layers: [current.channels[0].layer] })) : []);
+const imageSources = () => (current && current.image ? current.image.files.slice(0, 5000).map((f) => ({ asset: f.dandi ? f.dandi.path : f.local ? f.local.path : f.name, ...(f.local ? { computer: true, folder: f.local.folder } : {}), ...(f.dandi ? { asset_id: f.dandi.asset, dandiset: f.dandi.dandiset, version: f.dandi.version } : {}), ...(f.url ? { url: f.url } : {}), size: f.size, digest: f.digest, layers: [current.channels[0].layer] })) : []);
 window.__shell = { open, openSample, showImage, dataPanel, hook, shareUrl, shareInfo, uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
 // the project file (issue #22): save / load / drop one; the modes UI shows its controls under the top bar's "Project" button
 installProject({ $, sources: imageSources, hook, uiState, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null });

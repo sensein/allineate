@@ -6,6 +6,7 @@ import {
   parseFileVolumeAddress,
   volumeInfoJson,
   type Box3,
+  type FileRef,
   type VolumeInfo,
   type VolumeLevel,
   type VolumeProvider,
@@ -120,6 +121,10 @@ export class Reader {
     this.waiting.clear();
     this.onStop?.();
     for (const p of waiting) p.rej(new ReadError(why));
+  }
+  /** the name, size and digest of a file on the computer (a large file is sampled) */
+  fingerprint(file: File): Promise<FileRef> {
+    return this.call({ op: 'fingerprint', file });
   }
   async open(files: readonly Input[], options: OpenOptions = {}): Promise<ImageHandle> {
     const r: OpenReply = await this.call({ op: 'open', files: [...files], options });

@@ -26,6 +26,9 @@ import {
 } from './types.js';
 
 type Kind = 'tiff' | 'png' | 'jpeg';
+/** a file on the computer that is not what it was when the person chose it (the browser then refuses to read it) */
+const gone = (e: Error): boolean => e.name === 'NotReadableError' || e.name === 'NotFoundError';
+const GONE = (what: string) => `${what} was changed, moved or deleted on the computer since it was chosen: choose the folder again`;
 /** What a file is, by its first bytes (never by its name). */
 export async function sniff(f: Readable): Promise<Kind | null> {
   const b = new Uint8Array(await f.slice(0, 8).arrayBuffer());
@@ -39,56 +42,74 @@ const name = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
 export const inOrder = <T extends { name: string }>(files: readonly T[]): T[] =>
   [...files].sort((a, b) => name.compare(a.name, b.name) || (a.name < b.name ? -1 : 1));
 
-/** Several TIFF files, one plane each. */
-const openTiffSeries: OpenFiles = async (files) => {
-  // the headers of a few files at a time: one by one, a stack would wait for the network once per file
-  const read = new Array<Described>(files.length);
-  let next = 0;
-  await Promise.all(
-    Array.from({ length: Math.min(8, files.length) }, async () => {
-      while (next < files.length) {
-        const i = next++;
-        read[i] = (await openTiff([files[i]!], {})).info;
-      }
-    }),
-  );
-  const heads: Described[] = [];
-  for (const [i, f] of files.entries()) {
-    const info = read[i]!;
-    if (info.size[0] !== 1)
-      throw new ReadError(`${f.name} holds ${info.size[0]} planes: open one stack at a time, or files of one plane each`);
-    const a = heads[0];
-    if (a && (a.dtype !== info.dtype || a.channels.length !== info.channels.length))
-      throw new ReadError(
-        differ(files[0]!.name, { channels: a.channels.length, dtype: a.dtype }, f.name, {
-          channels: info.channels.length,
-          dtype: info.dtype,
-        }),
-      );
-    heads.push(info);
-  }
-  const a = heads[0]!;
-  const [h, w] = [1, 2].map((k) => Math.max(...heads.map((q) => q.size[k]!))) as [number, number];
-  checkSize(w, h, files.length, a.channels.length, a.dtype);
-  const uneven = heads.some((q) => q.size[1] !== h || q.size[2] !== w);
-  const scale = heads.every((q) => q.voxel[1] === a.voxel[1] && q.voxel[2] === a.voxel[2]) ? a.voxel : [null, null, null];
-  return {
-    info: {
-      ...a,
-      format: `${a.format} series`,
-      shape: 'sections',
-      shapeUnknown: true,
-      size: [files.length, h, w],
-      voxel: [null, scale[1]!, scale[2]!],
-      notes: [...new Set([...heads.flatMap((q) => q.notes), ...(uneven ? [UNEVEN] : [])])],
-      planes: files.map((f, i) => ({
-        name: f.name,
-        ...(uneven ? { size: [heads[i]!.size[1], heads[i]!.size[2]] as [number, number] } : {}),
-      })),
-    },
-    plane: async (z) => (await openTiff([files[z]!], {})).plane(0),
+const OPENERS: Record<Kind, OpenFiles> = { tiff: openTiff, png: openPng, jpeg: openJpeg };
+const GRAY = 'Gray planes stand between color planes: their red, green and blue hold the same value.';
+/**
+ * Several files, one plane each, of any of the formats: sections imaged in several ways are often gray in one contrast and in color in
+ * another. Gray planes then become color planes with three equal samples. Everything else has to be the same.
+ */
+const openSeries =
+  (kinds: readonly Kind[]): OpenFiles =>
+  async (files) => {
+    const one = (i: number) => OPENERS[kinds[i]!]([files[i]!], {});
+    // the headers of a few files at a time: one by one, a stack would wait for the network once per file
+    const heads = new Array<Described>(files.length);
+    let next = 0;
+    await Promise.all(
+      Array.from({ length: Math.min(8, files.length) }, async () => {
+        while (next < files.length) {
+          const i = next++;
+          heads[i] = (await one(i)).info;
+        }
+      }),
+    );
+    const color = heads.some((q) => q.rgb);
+    const a = heads.find((q) => q.rgb === color)!;
+    const first = heads.indexOf(a);
+    for (const [i, q] of heads.entries()) {
+      if (q.size[0] !== 1)
+        throw new ReadError(`${files[i]!.name} holds ${q.size[0]} planes: open one stack at a time, or files of one plane each`);
+      const fits = q.channels.length === a.channels.length || (color && q.channels.length === 1);
+      if (q.dtype !== a.dtype || !fits)
+        throw new ReadError(
+          differ(files[first]!.name, { channels: a.channels.length, dtype: a.dtype }, files[i]!.name, {
+            channels: q.channels.length,
+            dtype: q.dtype,
+          }),
+        );
+    }
+    const [h, w] = [1, 2].map((k) => Math.max(...heads.map((q) => q.size[k]!))) as [number, number];
+    const nc = a.channels.length;
+    checkSize(w, h, files.length, nc, a.dtype);
+    const uneven = heads.some((q) => q.size[1] !== h || q.size[2] !== w);
+    const gray = heads.some((q) => q.channels.length < nc);
+    const same = (k: 1 | 2) => (heads.every((q) => q.voxel[k] === a.voxel[k]) ? a.voxel[k] : null);
+    const formats = [...new Set(heads.map((q) => q.format))];
+    return {
+      info: {
+        ...a,
+        format: `${formats.join(' and ')} series`,
+        shape: 'sections',
+        shapeUnknown: true,
+        size: [files.length, h, w],
+        voxel: same(1) === null || same(2) === null ? [null, null, null] : [null, same(1), same(2)],
+        notes: [...new Set([...heads.flatMap((q) => q.notes), ...(uneven ? [UNEVEN] : []), ...(gray ? [GRAY] : [])])],
+        planes: files.map((f, i) => ({
+          name: f.name,
+          ...(heads[i]!.planes?.[0]?.orientation ? { orientation: heads[i]!.planes![0]!.orientation! } : {}),
+          ...(uneven ? { size: [heads[i]!.size[1], heads[i]!.size[2]] as [number, number] } : {}),
+        })),
+      },
+      plane: async (z) => {
+        const p = await (await one(z)).plane(0);
+        const n = p.width * p.height;
+        if (p.data.length === n * nc) return p;
+        const data = new (p.data.constructor as new (n: number) => Samples)(n * nc);
+        for (let c = 0; c < nc; c++) data.set(p.data as never, c * n);
+        return { ...p, data };
+      },
+    };
   };
-};
 
 /** A plane on a larger canvas: at the upper left, 0 around it. */
 export function onCanvas(p: Plane, width: number, height: number, channels: number): Plane {
@@ -179,12 +200,12 @@ export class OpenedImage {
     // the order given is kept when the caller has named the files (a list the person has put in order); else by name
     const files = options.known ? [...given] : inOrder(given);
     if (options.known && options.known.length !== files.length) throw new ReadError('the list of files does not fit the files');
-    const kinds = await Promise.all(files.map(sniff));
+    const kinds = await Promise.all(files.map(sniff)).catch((e: Error): never => {
+      throw gone(e) ? new ReadError(GONE('one of the files')) : e;
+    });
     const odd = kinds.findIndex((k) => !k);
     if (odd >= 0) throw new ReadError(`${files[odd]!.name} is not a TIFF, PNG or JPEG image`);
-    const kind = kinds[0]!;
-    if (kinds.some((k) => k !== kind)) throw new ReadError('the files are of different kinds: open TIFF, PNG or JPEG files, not a mix');
-    const read = kind === 'tiff' ? (files.length > 1 ? openTiffSeries : openTiff) : kind === 'png' ? openPng : openJpeg;
+    const read = files.length > 1 ? openSeries(kinds as Kind[]) : OPENERS[kinds[0]!];
     const opts: ReadOptions = {
       ...(options.reverse ? { reverse: true } : {}),
       ...(options.series ? { series: options.series } : {}),
@@ -192,6 +213,7 @@ export class OpenedImage {
     };
     const source = await read(files, opts).catch((e: Error & { transient?: boolean }): never => {
       if (e instanceof ReadError || e.transient) throw e;
+      if (gone(e)) throw new ReadError(GONE(files.length > 1 ? 'one of the files' : files[0]!.name));
       throw new ReadError(`${files.length > 1 ? 'one of the files' : files[0]!.name} is cut short or damaged (${e.message})`);
     });
     const refs = options.known ?? [];
@@ -223,6 +245,7 @@ export class OpenedImage {
   private readonly readable = (e: unknown): never => {
     const x = e as Error & { transient?: boolean };
     if (x instanceof ReadError || x.transient) throw x;
+    if (gone(x)) throw new ReadError(GONE(this.opened.info.name));
     throw new ReadError(`${this.opened.info.name} could not be decoded: the file is cut short or damaged (${x.message})`);
   };
 

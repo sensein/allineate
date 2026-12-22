@@ -10,7 +10,7 @@ function parseFileVolumeAddress(text) {
   const voxel = [m[2], m[3], m[4]].map((v) => v === "p" ? null : Number(v));
   return voxel.some((v) => v === 0) ? null : { id: m[1], voxel };
 }
-var FINGERPRINT = { wholeBytes: 256 << 20, samples: 64, sampleBytes: 1 << 20 };
+var FINGERPRINT = { wholeBytes: 32 << 20, samples: 32, sampleBytes: 1 << 20 };
 function volumeInfoJson(v, levels) {
   return {
     "@type": "neuroglancer_multiscale_volume",
@@ -208,6 +208,10 @@ var Reader = class {
     this.waiting.clear();
     this.onStop?.();
     for (const p of waiting) p.rej(new ReadError(why));
+  }
+  /** the name, size and digest of a file on the computer (a large file is sampled) */
+  fingerprint(file) {
+    return this.call({ op: "fingerprint", file });
   }
   async open(files, options = {}) {
     const r = await this.call({ op: "open", files: [...files], options });

@@ -1,5 +1,5 @@
 // The reader worker (built into demo/reader-worker.js): opens files and decodes planes, so the page stays responsive.
-import { OpenedImage } from './image.js';
+import { fingerprint, OpenedImage } from './image.js';
 import type { ReaderReply, ReaderRequest } from './protocol.js';
 import { RemoteFile } from './remote.js';
 
@@ -26,6 +26,7 @@ async function answer(m: Exclude<ReaderRequest, { op: 'ping' }>): Promise<{ valu
     return { value: a, transfer: [a.buffer] };
   }
   if (m.op === 'window') return { value: await need(m.image).window(m.z) };
+  if (m.op === 'fingerprint') return { value: await fingerprint(m.file) };
   images.delete(m.image);
   return { value: null };
 }

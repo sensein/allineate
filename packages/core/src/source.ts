@@ -13,7 +13,7 @@ export interface VolumeLevel extends LevelGeometry {
   sp: [number, number, number];
   factor: [number, number, number];
 }
-/** A file as a project names it again: never a path. */
+/** A file as a project names it again. */
 export interface FileRef {
   name: string;
   size: number;
@@ -25,6 +25,8 @@ export interface FileRef {
   /** a file of the DANDI archive: where it is listed, and its address */
   dandi?: { dandiset: string; version: string; asset: string; path: string };
   url?: string;
+  /** a file on the person's computer: the folder they chose (its name) and the path in it. Never part of a link */
+  local?: { folder: string; path: string };
 }
 /** How the files are read; part of the identity of the image, because it changes which pixel is where. */
 export interface ReadOptions {
@@ -101,7 +103,8 @@ export function parseFileVolumeAddress(text: string): { id: string; voxel: Voxel
   return voxel.some((v) => v === 0) ? null : { id: m[1]!, voxel };
 }
 
-export const FINGERPRINT = { wholeBytes: 256 << 20, samples: 64, sampleBytes: 1 << 20 } as const;
+/** at most 32 MB are read of a file, so that a stack of a hundred large sections is checked in seconds */
+export const FINGERPRINT = { wholeBytes: 32 << 20, samples: 32, sampleBytes: 1 << 20 } as const;
 /** The parts of a file a sampled fingerprint reads: evenly spread, the first and the last megabyte included. */
 export function sampleRanges(size: number): [number, number][] {
   const { samples: n, sampleBytes: b } = FINGERPRINT;

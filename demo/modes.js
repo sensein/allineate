@@ -2183,8 +2183,17 @@ async function installModes(o) {
   const slabNow = () => {
     const cur = shell.current;
     if (!cur) return null;
-    const { sub = "", stain = "", sample = "", session: ses = "", mode = cur.ids.length > 1 ? "slab" : "strip", name } = cur.at ?? {};
-    if (mode === "image") return { sub: name ?? "", stain, sample, session: ses, mode, strips: [...cur.ids] };
+    const {
+      sub = "",
+      stain = "",
+      sample = "",
+      session: ses = "",
+      mode = cur.ids.length > 1 ? "slab" : "strip",
+      name,
+      local
+    } = cur.at ?? {};
+    const image = local ? `image on a computer (${cur.ids[0]?.slice(1, 9)})` : name ?? "";
+    if (mode === "image") return { sub: image, stain, sample, session: ses, mode, strips: [...cur.ids] };
     return { sub, stain, sample, session: ses, mode, strips: [...cur.ids] };
   };
   function syncReview() {
