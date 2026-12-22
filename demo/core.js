@@ -1449,10 +1449,9 @@ function runSource(p) {
   return p.kind === "py" ? isObj(p.view) ? p.view.src : void 0 : p.src;
 }
 function checkSlabId(id, zarrIds) {
-  const seams = id.endsWith("~s");
-  const ids = (seams ? id.slice(0, -2) : id).split("+");
-  if (!ids.length || ids.length > RUN_LIMITS.slabIds) return null;
-  return ids.every((x) => UUID.test(x) && (!zarrIds || zarrIds.has(x))) ? { ids, seams } : null;
+  const s = parseSlabId(id);
+  if (!s || !s.ids.length || s.ids.length > RUN_LIMITS.slabIds) return null;
+  return s.ids.every((x) => UUID.test(x) && (!zarrIds || zarrIds.has(x))) ? s : null;
 }
 function int(e, v, where, lo, hi) {
   if (isInt(v) && v >= lo && v <= hi) return true;
@@ -1714,7 +1713,7 @@ function classifySource(url, ctx) {
     if (v[2] === "slab") {
       const s = checkSlabId(id, ctx.zarrIds);
       if (!s) return refused(`the stitched slab ${short(id, 80)} names ids that are not DANDI zarrs this site lists`);
-      return { kind: "slab", ids: s.ids, seams: s.seams, url: at2("slab") };
+      return { kind: "slab", ids: s.ids, seams: s.seams, even: s.even, url: at2("slab") };
     }
     if (id.length > RUN_LIMITS.idChars) return refused(`a segmentation id of ${id.length} characters`);
     const { id: pid, stamp } = splitSegId(id);

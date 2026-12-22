@@ -289,7 +289,7 @@ A link, a project file and (later) a peer message carry a Neuroglancer state tha
 loads, `sanitizeState(state, ctx)` (`packages/core/src/sanitize.ts`, pure) decides, layer by layer:
 
 - **Loads as is**: layer types image, segmentation and annotation; DANDI S3 zarrs this site lists (`assets.json`); our
-  virtual volumes (`virtual/slab/<uuid>+<uuid>[~s]` of listed zarrs, `virtual/seg/<id>` whose run parameters pass
+  virtual volumes (`virtual/slab/<uuid>+<uuid>[~s|~e]` of listed zarrs, `~e` being even illumination, #236; `virtual/seg/<id>` whose run parameters pass
   `checkRunParams`), pointed at this site whatever host the link names (a page token in the path, `virtual/<token>/...`, is
   kept for the page that opens the state to point at itself, #73); `local://annotations`; the app's own shaders
   (presets: the image shader, the line shader of model outlines, and the tracing module's outline shader, which shows an
@@ -377,7 +377,12 @@ outline redraw is tried again at most 3 times. Redrawing outlines loads Python f
 outlines makes the page download Pyodide and numpy (tens of MB, from the jsDelivr CDN, which sees the person's IP
 address) without asking. Over 20, the prompt says that drawing loads Python.
 
-Memory (security review L2): one 1 GB chunk cache for all open zarrs (each strip's cache could reach 700 MB before).
+Memory (security review L2): one 1 GB chunk cache for all open zarrs (each strip's cache could reach 700 MB before):
+`CHUNK_CACHE` in `demo/zarr.js` drops the least recently used chunk first, whichever zarr holds it
+(`packages/core/test/chunk-cache.test.ts`).
+
+Layer names are not checked: the app's result layers are `allineate ...`, and links and project files made before #220
+name them `hwseg ...`; both load alike, since the checks read sources, run parameters and shaders (`sanitize.test.ts`).
 
 Tests: `packages/core/test/sanitize.test.ts` (also: run parameters as every earlier version of the page wrote them
 still pass), `budget.test.ts`, `viewer.test.ts` (the restore guard and `ng-early.js`), `packages/annotate/test/project.test.ts` (a

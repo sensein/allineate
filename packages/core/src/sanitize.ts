@@ -8,7 +8,7 @@
 import type { ImageSource, LayerSpec } from './layers.js';
 import { NG_SHADER } from './ng-state.js';
 import type { ViewState } from './view.js';
-import { decodeParams, splitSegId, type LevelGeometry } from './volumes.js';
+import { decodeParams, parseSlabId, splitSegId, type LevelGeometry } from './volumes.js';
 import {
   ONNX_BACKENDS,
   PROGRAM_BACKENDS,
@@ -217,15 +217,14 @@ export function runSource(p: unknown): unknown {
 }
 
 /**
- * The zarr ids and seam flag of a stitched-slab volume id (`<uuid>+<uuid>...[~s]`) when every strip is a zarr id (and, with
- * `zarrIds`, one this site lists), at most RUN_LIMITS.slabIds of them; null otherwise. The grammar is volumes.ts's parseSlabId
- * of #93 (page tokens), which does not check the ids; this check is named apart so the two can sit side by side.
+ * The zarr ids and values of a stitched-slab volume id (`<uuid>+<uuid>...[~s|~e]`: the former seam correction, or even
+ * illumination, #236) when every strip is a zarr id (and, with `zarrIds`, one this site lists), at most RUN_LIMITS.slabIds of
+ * them; null otherwise. The grammar is volumes.ts's parseSlabId, which does not check the ids.
  */
-export function checkSlabId(id: string, zarrIds?: ReadonlySet<string>): { ids: string[]; seams: boolean } | null {
-  const seams = id.endsWith('~s');
-  const ids = (seams ? id.slice(0, -2) : id).split('+');
-  if (!ids.length || ids.length > RUN_LIMITS.slabIds) return null;
-  return ids.every((x) => UUID.test(x) && (!zarrIds || zarrIds.has(x))) ? { ids, seams } : null;
+export function checkSlabId(id: string, zarrIds?: ReadonlySet<string>): { ids: string[]; seams: boolean; even: boolean } | null {
+  const s = parseSlabId(id);
+  if (!s || !s.ids.length || s.ids.length > RUN_LIMITS.slabIds) return null;
+  return s.ids.every((x) => UUID.test(x) && (!zarrIds || zarrIds.has(x))) ? s : null;
 }
 
 type Errs = string[];
@@ -449,7 +448,7 @@ export interface SourceContext extends RunContext {
 export type SourceClass =
   | { kind: 'local'; url: string }
   | { kind: 'zarr'; id: string; url: string }
-  | { kind: 'slab'; ids: string[]; seams: boolean; url: string }
+  | { kind: 'slab'; ids: string[]; seams: boolean; even: boolean; url: string }
   | { kind: 'seg'; id: string; stamp: string | null; params: Obj; url: string }
   | { kind: 'host'; host: string; url: string; note?: string }
   | { kind: 'refused'; reason: string };
@@ -570,7 +569,7 @@ export function classifySource(url: unknown, ctx: SourceContext): SourceClass {
     if (v[2] === 'slab') {
       const s = checkSlabId(id, ctx.zarrIds);
       if (!s) return refused(`the stitched slab ${short(id, 80)} names ids that are not DANDI zarrs this site lists`);
-      return { kind: 'slab', ids: s.ids, seams: s.seams, url: at('slab') };
+      return { kind: 'slab', ids: s.ids, seams: s.seams, even: s.even, url: at('slab') };
     }
     if (id.length > RUN_LIMITS.idChars) return refused(`a segmentation id of ${id.length} characters`);
     const { id: pid, stamp } = splitSegId(id);

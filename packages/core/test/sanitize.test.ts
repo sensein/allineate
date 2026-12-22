@@ -152,6 +152,55 @@ describe('sanitizeState: what loads as is', () => {
     expect(r.state.position).toEqual([10, 20, 30]);
   });
 
+  it('accepts the even-illumination slab (#236) like the stored one, in each URL form', () => {
+    for (const url of [`${slabUrl}~e`, `precomputed://${SITE}virtual/${'ab'.repeat(16)}/slab/${A}+${B}~e`]) {
+      const r = sanitizeState(state(image(url)), ctx);
+      expect(r.refused, url).toEqual([]);
+      expect(r.ask, url).toEqual([]);
+      expect(r.state.layers![0]!.source, url).toBe(url);
+    }
+    expect(classifySource(`${slabUrl}~e`, ctx)).toMatchObject({ kind: 'slab', ids: [A, B], seams: false, even: true });
+    expect(sanitizeState(state(image(`precomputed://${SITE}virtual/slab/${A}+${OTHER}~e`)), ctx).refused).toHaveLength(1);
+  });
+
+  // #220: result layers are named `allineate ...`; links and project files made before it name them `hwseg ...`. The checks read
+  // sources, run parameters and shaders, never the name, so both load alike.
+  it('checks result layers named allineate ... and, from older links, hwseg ... alike', () => {
+    const at = (prefix: string) =>
+      sanitizeState(
+        state(
+          image(),
+          seg(`${prefix} detections`, P.cells),
+          seg(`${prefix} regions (hierarchical): depth bands / white matter`, P.hregions),
+          seg(`${prefix} python: blobs`, P.py),
+        ),
+        ctx,
+      );
+    const now = at('allineate'),
+      old = at('hwseg');
+    for (const r of [now, old]) {
+      expect(r.refused).toEqual([]);
+      expect(r.ask).toEqual([]);
+      expect(r.runs.map((x) => x.kind)).toEqual(['cells', 'hregions', 'py']);
+    }
+    expect(names(now)).toEqual([
+      'slab',
+      'allineate detections',
+      'allineate regions (hierarchical): depth bands / white matter',
+      'allineate python: blobs',
+    ]);
+    expect(names(old)).toEqual([
+      'slab',
+      'hwseg detections',
+      'hwseg regions (hierarchical): depth bands / white matter',
+      'hwseg python: blobs',
+    ]);
+    const sources = (r: typeof now) => (r.state.layers ?? []).map((l) => l.source);
+    expect(sources(old)).toEqual(sources(now));
+    // and the budget counts them alike: a link's runs are the same whatever the layers are called
+    expect(old.runs.map((x) => x.id)).toEqual(now.runs.map((x) => x.id));
+  });
+
   it('accepts a stamped segmentation URL and a source object with a transform', () => {
     const l = {
       type: 'segmentation',
@@ -749,8 +798,11 @@ describe('checkRunParams, classifySource and helpers', () => {
     expect(runSource(null)).toBeUndefined();
   });
   it('checkSlabId', () => {
-    expect(checkSlabId(`${A}+${B}~s`, ctx.zarrIds)).toEqual({ ids: [A, B], seams: true });
-    expect(checkSlabId(A)).toEqual({ ids: [A], seams: false });
+    expect(checkSlabId(`${A}+${B}~s`, ctx.zarrIds)).toEqual({ ids: [A, B], seams: true, even: false });
+    expect(checkSlabId(`${A}+${B}~e`, ctx.zarrIds)).toEqual({ ids: [A, B], seams: false, even: true }); // even illumination (#236)
+    expect(checkSlabId(A)).toEqual({ ids: [A], seams: false, even: false });
+    expect(checkSlabId(`${A}~x`)).toBeNull();
+    expect(checkSlabId(`${A}~s~e`)).toBeNull();
     expect(checkSlabId(`${A}+${OTHER}`, ctx.zarrIds)).toBeNull();
     expect(checkSlabId('../x')).toBeNull();
     expect(checkSlabId(`${A}+`)).toBeNull();
@@ -816,7 +868,7 @@ describe('checkRunParams, classifySource and helpers', () => {
     expect(classifySource('local://annotations', ctx)).toEqual({ kind: 'local', url: 'local://annotations' });
     expect(classifySource(zarr(A), ctx)).toEqual({ kind: 'zarr', id: A, url: zarr(A) });
     expect(classifySource(`https://dandiarchive.s3.amazonaws.com/zarr/${A}/`, ctx)).toMatchObject({ kind: 'zarr' });
-    expect(classifySource(slabUrl, ctx)).toEqual({ kind: 'slab', ids: [A, B], seams: false, url: slabUrl });
+    expect(classifySource(slabUrl, ctx)).toEqual({ kind: 'slab', ids: [A, B], seams: false, even: false, url: slabUrl });
     expect(classifySource(segUrl(P.trace, SITE, '.ab12'), ctx)).toMatchObject({ kind: 'seg', stamp: 'ab12', params: P.trace });
     // the regions list's hide revision after the trace's own (#149): a link made after hiding and showing a shape still loads
     expect(classifySource(segUrl(P.trace, SITE, '.ab121.2'), ctx)).toMatchObject({ kind: 'seg', stamp: 'ab121.2', params: P.trace });
