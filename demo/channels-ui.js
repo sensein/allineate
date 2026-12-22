@@ -50,7 +50,7 @@ function el(tag, attrs = {}, ...kids) {
 
 /**
  * o.root: the <details id="chanpanel"> element; o.assets: demo/assets.json rows; o.hook(): the Neuroglancer page's window.__hwNg
- * (null while it starts); o.at(): the sidebar choice { sub, sample, session, stain, mode, swOk, seams }; o.geometry(): level-0 grid
+ * (null while it starts); o.at(): the sidebar choice { sub, sample, session, stain, mode, swOk, values }; o.geometry(): level-0 grid
  * of the open view { sp, origin, ids } (null before the first open); o.order: stain order; o.log(msg, kind); o.setPrimary(stain).
  */
 export function installChannels(o) {
@@ -124,7 +124,7 @@ export function installChannels(o) {
       if (!sameSpacing(L0.sp, g.sp)) throw new Error(`${stain} has voxel size ${fmtSp(L0.sp)} um, the view ${fmtSp(g.sp)} um`);
       const h = live ? o.hook() : null;
       if (live && !(h && h.volumes && h.volumes.slabUrl)) throw new Error('the viewer has not started');
-      const url = live ? h.volumes.slabUrl(z.ids, g.seams) : 'precomputed://' + virtualUrl(z.ids, g.seams, location.href);
+      const url = live ? h.volumes.slabUrl(z.ids, g.values) : 'precomputed://' + virtualUrl(z.ids, g.values, location.href);
       const t = offsetTransform(g.origin, L0.origin, g.sp);
       source = t ? { url, transform: t } : url; name = `${stain} slab (${z.ids.length} strips, stitched)`;
     } else if (g.mode === 'slab') {                                            // no service worker: Neuroglancer's own multi-source layer

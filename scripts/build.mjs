@@ -24,6 +24,7 @@ const MODULES = {
   'packages/core/src/ng-state.ts': 'demo/ng-state.js',
   'packages/core/src/index.ts': 'demo/core.js',
   'packages/core/src/sw.ts': 'demo/sw.js',
+  'packages/core/src/illumination.ts': 'demo/illumination.js',
   'packages/core/src/csp.ts': 'demo/csp.js',
   'packages/app/src/modes/index.ts': 'demo/modes.js',
   'packages/core/src/page-token.ts': { out: 'demo/ng-token.js', format: 'iife' },

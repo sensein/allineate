@@ -129,7 +129,7 @@ describe('volume URLs and ids', () => {
     ] as const) {
       const v = volumeIdOf(u);
       expect(v).toEqual({ which: 'slab', id, token });
-      expect(parseSlabId(v!.id)).toEqual({ ids: [z1, z2], seams: true });
+      expect(parseSlabId(v!.id)).toEqual({ ids: [z1, z2], seams: true, even: false });
       expect(parseVirtualPath(new URL(u.replace('precomputed://', '') + '/0/0-64_0-64_0-16').pathname)).toMatchObject({
         which: 'slab',
         id,
@@ -138,7 +138,7 @@ describe('volume URLs and ids', () => {
     }
     // the token never leaks into the id, and withPageToken turns the plain form into the builder's tokenized form
     expect(JSON.parse(withPageToken(JSON.stringify({ source: without }), site, T)).source).toBe(withTok);
-    expect(parseSlabId(`${z1}+${z2}`)).toEqual({ ids: [z1, z2], seams: false });
+    expect(parseSlabId(`${z1}+${z2}`)).toEqual({ ids: [z1, z2], seams: false, even: false });
     for (const bad of ['', 'same', `${z1}+`, `${z1}~x`, `${z1}.k2`, `${T}/slab/${z1}`]) expect(parseSlabId(bad)).toBeNull();
   });
   it('routes by volume: a segmentation id with any stamp is the same volume', () => {

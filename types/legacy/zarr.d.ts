@@ -40,6 +40,8 @@ export class Zarr implements VolumeLike {
     valid?: Uint8Array,
     signal?: AbortSignal,
   ): Promise<Float32Array>;
+  /** the stored counts of a box */
+  counts(level: number, z0: number, z1: number, y0: number, y1: number, x0: number, x1: number, signal?: AbortSignal): Promise<Uint16Array>;
 }
 /** Several strips stacked along y (a stitched slab), with the same interface as Zarr. */
 export class Slab implements VolumeLike {
@@ -48,6 +50,10 @@ export class Slab implements VolumeLike {
   top: number;
   init(): Promise<void>;
   members: Zarr[];
+  /** the zarr ids of the members */
+  ids: string[];
+  /** the same slab with even illumination (packages/core/src/illumination.ts); shares the strips and their chunk cache */
+  even(field: { correct(id: string, sp: readonly number[], box: readonly number[], raw: Uint16Array): Float32Array }): Slab;
   /** the seam correction, set only once every pair was estimated */
   seam?: Map<number, unknown>;
   setSeams(on: boolean, signal?: AbortSignal): Promise<void>;

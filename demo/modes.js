@@ -1295,7 +1295,7 @@ async function installModes(o) {
   });
   const chanSlot = (m) => chanSlots[m] = h("div", { className: "hw-chanslot", dataset: { chanFor: m } });
   const dataSec = section("Data", true);
-  adopt(dataSec, ["stain", "sub", "sample", "session", "mode", "strip", "seams", "nglink"]);
+  adopt(dataSec, ["stain", "sub", "sample", "session", "mode", "strip", "nglink"]);
   const modelSec = section("Model", true);
   adopt(modelSec, ["model", "showexp", "expwarn", "modelnote", "diam", "depth", "runrow", "auto"]);
   const displaySec = section("Display", true);

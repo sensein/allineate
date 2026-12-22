@@ -241,7 +241,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
 
   // ------------------------------------------------------------ Workbench (left): today's sidebar, in sections ("all controls")
   const dataSec = section('Data', true);
-  adopt(dataSec, ['stain', 'sub', 'sample', 'session', 'mode', 'strip', 'seams', 'nglink']);
+  adopt(dataSec, ['stain', 'sub', 'sample', 'session', 'mode', 'strip', 'nglink']);
   const modelSec = section('Model', true);
   adopt(modelSec, ['model', 'showexp', 'expwarn', 'modelnote', 'diam', 'depth', 'runrow', 'auto']);
   const displaySec = section('Display', true);

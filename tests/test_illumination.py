@@ -1,4 +1,7 @@
 """Illumination fields of a stitched slab (issue #233) on a synthetic slab with known tissue, gains and faces."""
+import copy
+import json
+
 import numpy as np
 import pytest
 
@@ -288,14 +291,51 @@ def test_a_box_of_one_row_gets_the_same_field(fitted):
         assert np.allclose(whole, rows, rtol=1e-5)
 
 
-def test_a_fit_without_any_overlap_says_so(fitted):
-    strips, _, ref = fitted
-    assert not any("no overlap" in w for w in ref.record["warnings"])
+def test_pack_gives_the_same_field_back():
+    """The web app's files (pack) hold the field: same gains to a fraction of a percent, and 16-bit counts keep no data."""
+    y, x = np.mgrid[0:120, 0:200]
+    top, thick = 300 + 1.5 * y + 0.4 * x, 1500 + 60 * np.sin(x / 40)
+    rng = np.random.default_rng(0)
+    f = IL.IlluminationField((82.0, 116.0, 82.0), (100.0, 0.0, 0.0), 64 * 116.0, 12.0, [(100.0, 0.0, 0.0), (160.0, 6496.0, 0.0)],
+                             np.array([0.1, -0.1]), rng.normal(0, 0.1, 64), rng.normal(0, 0.05, 64), np.linspace(-0.4, 0.3, 12),
+                             top, top + thick, np.ones(top.shape, bool), None, 0.02)
+    f.rows_fine = np.repeat(f.rows, 8)
+    g = IL.IlluminationField.unpack(json.loads(json.dumps(f.pack())), f.strip_origin_um)
+    for sp in ((82.0, 116.0, 82.0), (10.25, 14.5, 10.25)):
+        box = ((10, 20), (3, 40), (30, 90))
+        for i in (0, 1):
+            assert np.allclose(f.fields(i, sp, box)[0], g.fields(i, sp, box)[0], rtol=5e-3)
+    assert IL.counts16([0.0, 0.5, 0.2, 7.5, 7.4, 1e6]).tolist() == [0, 1, 1, 8, 7, 65535]
+
+
+def test_a_fit_without_any_overlap_is_refused(fitted):
+    """MITU01h3 8 LEC: without an overlap the correction put strips into an image that had none."""
+    strips, _, _ = fitted
     apart = [IL.Strip(s.vol, (0.0, i * 70 * SP[1], 0.0)) for i, s in enumerate(strips)]        # a gap of 6 rows
-    fld = IL.estimate(apart, SP)
-    assert fld.record["seams_used"] == [] and any("no overlap" in w for w in fld.record["warnings"])
-    alone = IL.estimate(strips[2:3], SP)
-    assert not any("no overlap" in w for w in alone.record["warnings"])
+    with pytest.raises(ValueError, match="no overlap"):
+        IL.estimate(apart, SP)
+    assert IL.estimate(strips[2:3], SP).record["seams_used"] == []               # one strip has no overlap to miss
+
+
+def test_bright_places_made_by_the_correction_are_found(fitted):
+    """MITU01 64 LEC: a wrong face takes the depth gain from the wrong place."""
+    strips, _, fld = fitted
+    assert fld.record["created_share"] == 0 and fld.record["warnings"] == []
+    f = copy.deepcopy(fld)
+    f.depth = np.linspace(1.5, -1.5, len(f.depth))
+    f.top_um[:, :60] -= 0.45 * fld.record["thickness_um"]
+    f.bottom_um[:, :60] -= 0.45 * fld.record["thickness_um"]
+    created, unsure, _, spread = IL._created(f, strips)
+    assert created > IL.MAX_CREATED and unsure >= created and spread > np.log(2)
+    f.depth = -f.depth                                                         # the same place now turns dark
+    assert IL._created(f, strips)[2] > IL.MAX_DARKER and fld.record["darker_share"] == 0
+
+
+def test_specks_do_not_move_the_faces():
+    m = np.zeros((40, 60), bool)
+    m[5:30, 5:40] = True
+    m[35:37, 50:52] = True
+    assert (IL._large(m, 20) == (m & (np.arange(60) < 45))).all() and IL._large(m, 1e6).sum() == 25 * 35
 
 
 def test_correct_keeps_data_above_zero(fitted):

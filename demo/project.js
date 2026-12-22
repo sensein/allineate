@@ -1297,7 +1297,7 @@ function unknownSources(ng, zarrIds) {
       if (u === "local://annotations" || RUN_REF.test(u)) continue;
       const vs = u.match(/^precomputed:\/\/https?:\/\/[^\s"]*?\/virtual\/(?:[0-9a-f]{32}\/)?(slab|seg)\/([A-Za-z0-9_~.+-]+)$/);
       if (vs) {
-        if (vs[1] === "seg" || vs[2].replace(/~s$/, "").split("+").every((id) => UUID.test(id) && (!zarrIds || zarrIds.has(id))))
+        if (vs[1] === "seg" || vs[2].replace(/~[se]$/, "").split("+").every((id) => UUID.test(id) && (!zarrIds || zarrIds.has(id))))
           continue;
       }
       const z = u.match(/^(?:zarr2?:\/\/)?https:\/\/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f-]{36})\/?[A-Za-z0-9_/.-]*$/);

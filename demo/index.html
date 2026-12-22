@@ -88,7 +88,11 @@
     <label for="session">Acquisition</label><select id="session"></select>
     <label for="mode">View</label><select id="mode"><option value="slab">whole slab (strips stitched)</option><option value="strip">one strip</option></select>
     <label for="strip" id="striplab" hidden>Strip</label><select id="strip" hidden></select>
-    <label class="check"><input type="checkbox" id="seams"> correct strip seams (experimental, whole slab)</label>
+    <div id="evenrow">
+      <label class="check"><input type="checkbox" id="even"> Even illumination (whole slab)</label>
+      <p class="note" id="evennote" role="status" style="margin-top:2px"></p>
+      <button id="slabmid" type="button" hidden title="Slabs are bent, so one plane is inside the tissue at one place and outside it at another">Go to the middle of the slab here</button> <span class="note" id="slabdepth"></span>
+    </div>
     <label for="nglink">Or paste a dashboard / Neuroglancer link</label><input id="nglink" type="text" placeholder="https://neuroglancer-demo.appspot.com/#!...">
     <details id="chanpanel" style="margin-top:12px"></details>
     <hr style="border:0;border-top:1px solid var(--line);margin:14px 0 4px">

@@ -9,6 +9,7 @@ import { paletteLists, suggestLabels, parseOlsSearch, olsSearchUrl, olsOntologyU
 import { TRACE_TASKS, CLASS_NAMES } from './trace-ui.js';
 import { viewScale, visibleLabels, visibleText, contentFromRun, runMatchesView } from './visible.js';
 import { installChannels } from './channels-ui.js';
+import { parseSlabId, volumeIdOf, withSlabValues } from './core.js';
 import { installProject } from './project-ui.js';
 import { shownText } from './project.js';
 
@@ -59,13 +60,15 @@ function fillModels() {
 }
 const showDiam = () => { const m = MODELS.find((x) => x.key === $('model').value); $('diam').hidden = $('diamlab').hidden = !(m && m.diam); $('modelnote').textContent = !MODELS.some((x) => x.key) ? 'No model is stable yet. Tick "show experimental models" to try the experimental ones.' : m && m.key ? (m.status === 'experimental' ? 'Experimental (acceptance gates not passed): ' : m.status === 'retired' ? 'Retired: ' : '') + m.note : ''; };
 const hook = () => { const f = $('ng'); try { return f && f.contentWindow && f.contentWindow.__hwNg; } catch (e) { return null; } };
+const slabValues = () => ($('even').checked ? 'even' : false);                   // what a stitched slab shows (packages/core/src/volumes.ts, SlabValues)
 let current = null, polled = 0, wasBusy = false, runTask = null, infoHook = null, viewStain = null;
 // ---- channels (issue #18): the other stains of this acquisition as channels of the view, and the channel manager (channels-ui.js)
 const channels = installChannels({
   root: $('chanpanel'), assets, hook: () => hook(), log: (m, k) => banner.log(m, k), order: PRIMARY, setPrimary: (st) => setPrimary(st),
   at: () => ({ sub: $('sub').value, sample: $('sample').value, session: $('session').value, stain: $('stain').value, mode: $('mode').value,
-    swOk, seams: $('seams').checked }),
+    swOk, values: slabValues() }),
   geometry: () => current && { sp: current.sp, origin: current.off, ids: current.ids } });
+$('chanpanel').querySelector('summary').after($('evenrow'));                     // next to the channels: every mode that views the image shows it
 function setPrimary(st) {                                                        // another stain of this acquisition becomes the first channel (model input)
   const keep = { sample: $('sample').value, session: $('session').value, chunk: (assets.find((a) => a.zarr === $('strip').value) || {}).chunk };
   const has = (id, v) => [...$(id).options].some((x) => x.value === v);
@@ -84,13 +87,13 @@ async function open(ngOverride = null, stains = [], skip = []) {             // 
     const L0 = src.levels[0], sp = L0.sp, off = src.ids ? L0.origin : L0.tr, ids = src.ids || [$('strip').value || rows[0].zarr];
     const frame = $('ng').getBoundingClientRect(), wum = L0.shape[2] * sp[2], hum = L0.shape[1] * sp[1];
     const view = { cx: wum / 2, cy: hum / 2, z: L0.shape[0] / 2, p: Math.max(wum / Math.max(frame.width - 330, 300), hum / Math.max(frame.height, 300)) * 1.05 };   // leave room for Neuroglancer's layer panel
-    const state = mode === 'slab' && swOk ? ngStateVirtual(ids, { sp }, view, $('seams').checked) : ngState(ids, { sp, off }, view, null);   // virtual volume: our blended stitch, not Neuroglancer's native overlap compositing
+    const state = mode === 'slab' && swOk ? ngStateVirtual(ids, { sp }, view, slabValues()) : ngState(ids, { sp, off }, view, null);   // virtual volume: our blended stitch, not Neuroglancer's native overlap compositing
     const extra = [], kept = new Set(rows.filter((a) => ids.includes(a.zarr)).map((a) => a.chunk));   // Explore (issue #150): the slab's other stains from the same
     for (const st of stains) {                                                   // acquisition, as hidden image layers over the same strips (re-acquisitions left out alike)
       const rs = assets.filter((a) => a.sub === $('sub').value && a.sample === $('sample').value && a.stain === st && a.session === rows[0].session && kept.has(a.chunk) && !skip.includes(a.zarr)).sort((a, b) => a.chunk - b.chunk);
       if (!rs.length || st === $('stain').value) continue;
       const ids2 = rs.map((a) => a.zarr), name = `${st} (${ids2.length} strips)`;
-      const l = (mode === 'slab' && swOk ? ngStateVirtual(ids2, { sp }, view, $('seams').checked) : ngState(ids2, { sp, off }, view, null)).layers[0];
+      const l = (mode === 'slab' && swOk ? ngStateVirtual(ids2, { sp }, view, slabValues()) : ngState(ids2, { sp, off }, view, null)).layers[0];
       state.layers.push({ ...l, name, visible: false }); extra.push({ stain: st, layer: name });
     }
     if (ngOverride) Object.assign(state, ngOverride);                            // a shared link: take its Neuroglancer state as is (layers, view, shader, panels)
@@ -169,6 +172,7 @@ setInterval(() => {
   if (h.ready && h !== infoHook) { infoHook = h; updateInfo(); }                // a new viewer is ready: its window (from a link, say) joins the info rows
   if (h.ready && fovRules) { const sc = viewScaleNow(h), c = sc && sc.center, key = sc ? `${sc.umPerPx.toPrecision(3)}|${sc.fovUm.toPrecision(3)}|${c ? [c.x, c.y, c.z].map(Math.round).join(',') : ''}` : ''; if (key !== lastScaleKey) { lastScaleKey = key; updateInfo(); } }   // zoom or pan changed: refresh the Visible line
   for (const e of h.events) if (e.n > polled) { polled = e.n; banner.log('model: ' + e.msg, /^error|request failed:/.test(e.msg) ? 'error' : 'info'); }   // numbered: the hook keeps only the last 200
+  if (h.ready) { updateEven(h); updateDepth(h); }
   if (h.busy && !wasBusy) runTask = banner.start('infer', `${MODELS.find((m) => m.key === $('model').value)?.label || 'model'} on the current view`);
   if (!h.busy && wasBusy && runTask) { const last = h.events[h.events.length - 1]; banner.finish(runTask, !/^error/.test(last ? last.msg : ''), last ? last.msg : ''); runTask = null; updateInfo(); }
   if (runTask && h.events.length) banner.update(runTask, { detail: h.events[h.events.length - 1].msg });
@@ -190,10 +194,53 @@ $('depth').onchange = () => { const h = hook(); if (h) h.setDepth($('depth').val
 $('run').onclick = () => { const h = hook(); if (h) { h.setDepth($('depth').value); if (h.setDiam) h.setDiam($('diam').value); if (h.setSegAlpha) h.setSegAlpha($('segalpha').value / 100); } if (h && $('model').value) h.runModel($('model').value); };
 $('auto').onchange = () => { const h = hook(); if (h) h.setAuto($('auto').checked && !!$('model').value, $('model').value); };
 $('fit').onclick = () => open();
-$('seams').onchange = () => open();
+// ---- even illumination (issue #236): the same slabs with ~e in their volume id. Switching it changes the layers' source in place, so
+// the view stays where it is. The Neuroglancer page (ng-hook.js) applies the field, and answers whether a slab has one (h.even).
+const EVEN_NOTE = 'Removes the strips, the fine lines and the change of brightness with depth. It can also make soft light or dark patches that the tissue does not have: compare a finding with the stored image (switch it off).', EVEN_MODELS = 'For looking only: models and Python read the stored values.';
+const EVEN_AGAIN = 5000;                                                        // ms until a correction that could not be read is asked for again
+let askedSeams = false;                                                          // a link with ui.seams, the option this page had before
+const slabLayers = (h) => h.core.layers().filter((l) => l.type === 'image' && l.visible !== false).flatMap((l) => {
+  const s = l.source, v = volumeIdOf(typeof s === 'string' ? s : (s && s.url) || ''), slab = v && v.which === 'slab' && parseSlabId(v.id);
+  return slab ? [{ name: l.name, ...slab }] : [];
+});
+let evenKey = '', evenView = null;
+const evenSay = (text, state) => { $('evennote').textContent = text; $('evennote').dataset.state = state; };
+async function updateEven(h) {
+  const on = slabLayers(h), key = JSON.stringify(on), fresh = h !== evenView;
+  if (!fresh && key === evenKey) return;
+  evenKey = key; evenView = h;
+  if (fresh && on.some((s) => s.even)) $('even').checked = true;                  // a link that shows it
+  if (!on.length) return evenSay('For the whole slab only.', 'none');
+  const answers = await Promise.all(on.map(async (s) => ({ ...s, ...await h.even(s.ids).catch((e) => ({ ok: false, reason: e.message, warnings: [] })) })));
+  if (key !== evenKey || h !== evenView) return;
+  const stain = (s) => (assets.find((a) => a.zarr === s.ids[0]) || {}).stain || s.name, no = answers.filter((s) => !s.ok), warn = answers.flatMap((s) => s.warnings);
+  const lines = no.map((s) => (s.retry ? `${stain(s)}: ${s.reason}. ${s.even ? 'It is tried again; switch even illumination off to see the stored values.' : 'It is tried again.'}`
+    : `No correction for ${stain(s)}: ${s.reason}. Its stored values are shown.`));
+  if (no.some((s) => s.retry)) setTimeout(() => { if (key === evenKey) evenKey = ''; }, EVEN_AGAIN);   // the next poll asks again
+  if (on.some((s) => s.seams)) lines.push('This link shows the former seam correction, which the page no longer offers. Models and Python read these seam-corrected values too. Switch even illumination on, or on and off, to leave it.');
+  else if (askedSeams) lines.push('This link asks for the former seam correction, which the page no longer offers: the stored values are shown.');
+  if (no.length < on.length && !on.every((s) => s.seams)) lines.push(EVEN_NOTE, ...(on.some((s) => s.seams) ? [] : [EVEN_MODELS]), ...(warn.length ? [`Of note: ${warn.join('; ')}.`] : []));
+  evenSay(lines.join(' '), no.length === on.length ? 'none' : on.some((s) => s.even) ? 'on' : 'off');
+}
+const firstField = async (h) => { const s = slabLayers(h)[0]; return s ? h.slabDepth(s.ids) : null; };
+let depthKey = '';
+async function updateDepth(h) {                                                  // how far the plane on screen is from the slab's middle, at the current x and y
+  const key = `${evenKey}|${h.core.position().map(Math.round).join()}`; if (key === depthKey) return; depthKey = key;
+  const d = await firstField(h).catch(() => null); if (key !== depthKey) return;
+  $('slabmid').hidden = !d; if (!d) { $('slabdepth').textContent = ''; return; }
+  const off = d.z - d.middle, um = Math.round(Math.abs(off) * d.um);
+  $('slabdepth').textContent = d.z < d.top || d.z > d.bottom ? `This plane is outside the slab here, ${um} µm from its middle.` : `This plane is ${um} µm from the middle of the slab here.`;
+}
+$('slabmid').onclick = async () => { const h = hook(), d = h && h.ready && await firstField(h); if (d) h.core.moveTo({ z: Math.round(d.middle) }); };
+$('even').onchange = () => {
+  askedSeams = false;
+  const h = hook(); if (!(h && h.ready) || !slabLayers(h).length) return;         // a view that is still opening, or one strip: the next slab takes it
+  const swap = (s) => (typeof s === 'string' ? withSlabValues(s, slabValues()) : s && s.url ? { ...s, url: withSlabValues(s.url, slabValues()) } : s);
+  h.core.setLayers((cur) => cur.map((l) => (l.type === 'image' ? { ...l, source: swap(l.source) } : l)));
+};
 // A link = this page + sidebar choices + the full Neuroglancer state (layers, view, shader, panel). Segmentation layers carry their
 // run parameters in the source URL, so opening the link regenerates them on demand; the (large) cell-centre annotation layer is left out.
-const uiState = () => ({ sub: $('sub').value, stain: $('stain').value, sample: $('sample').value, session: $('session').value, mode: $('mode').value, strip: $('strip').value, seams: $('seams').checked, alpha: $('segalpha').value, model: $('model').value, exp: $('showexp').checked, depth: $('depth').value, diam: $('diam').value, auto: $('auto').checked, ...(window.__modes ? window.__modes.linkState() : {}) });
+const uiState = () => ({ sub: $('sub').value, stain: $('stain').value, sample: $('sample').value, session: $('session').value, mode: $('mode').value, strip: $('strip').value, even: $('even').checked, alpha: $('segalpha').value, model: $('model').value, exp: $('showexp').checked, depth: $('depth').value, diam: $('diam').value, auto: $('auto').checked, ...(window.__modes ? window.__modes.linkState() : {}) });
 function shareUrl() {
   const h = hook(); if (!h || !h.viewState) throw new Error('viewer not ready');   // the view state comes from the viewer core (ng-hook.js)
   const ng = h.viewState(); ng.layers = (ng.layers || []).filter((l) => !(l.type === 'annotation' && /^(allineate|hwseg) /.test(l.name)));
@@ -448,7 +495,7 @@ function applyUi(ui, pick = {}) {
   $('stain').value = start.stain; $('sub').value = start.sub; fillSamples(); $('sample').value = start.sample; fillSessions(); $('session').value = ui.session && [...$('session').options].some((o) => o.value === ui.session) ? ui.session : start.session; fillStrips(); fillModels();
   if (ui.mode) { $('mode').value = ui.mode; $('strip').hidden = $('striplab').hidden = ui.mode !== 'strip'; }
   if (ui.strip && [...$('strip').options].some((o) => o.value === ui.strip)) $('strip').value = ui.strip;
-  if (ui.seams !== undefined) $('seams').checked = !!ui.seams;
+  $('even').checked = !!ui.even; askedSeams = !!ui.seams && !ui.even;           // a link with ui.seams and a view still shows it
   let notice = '';
   if (ui.model && linkModel && linkModel.status === 'retired') {           // keep the link's model, labelled, and do not re-run it automatically
     if (!MODELS.some((m) => m.key === linkModel.id))                        // once, however many links or project files name it

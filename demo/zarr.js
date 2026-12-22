@@ -91,7 +91,22 @@ export class Zarr {
   // the voxel holds data: a raw value of 0 is no data (chunks missing from the store read as 0, and the strips pad with 0; the
   // camera offset keeps real voxels above 0), so it stays 0 there.
   async crop(l, z0, z1, y0, y1, x0, x1, valid, signal) {
-    const L = this.levels[l], [cz, cy, cx] = L.chunks, out = new Float32Array((z1 - z0) * (y1 - y0) * (x1 - x0));
+    const out = new Float32Array((z1 - z0) * (y1 - y0) * (x1 - x0));
+    await this._rows(l, z0, z1, y0, y1, x0, x1, signal, (data, src, dst, n) => {
+      if (valid) for (const e = dst + n; dst < e; src++, dst++) { const r = data[src]; out[dst] = Math.log(r + 1); if (r !== 0) valid[dst] = 1; }
+      else for (const e = dst + n; dst < e;) out[dst++] = Math.log(data[src++] + 1);
+    });
+    return out;
+  }
+  // the stored counts of the same box, Uint16Array
+  async counts(l, z0, z1, y0, y1, x0, x1, signal) {
+    const out = new Uint16Array((z1 - z0) * (y1 - y0) * (x1 - x0));
+    await this._rows(l, z0, z1, y0, y1, x0, x1, signal, (data, src, dst, n) => out.set(data.subarray(src, src + n), dst));
+    return out;
+  }
+  // read the chunks under a box, then hand over each piece of a row: put(chunk, offset in it, offset in the box, length)
+  async _rows(l, z0, z1, y0, y1, x0, x1, signal, put) {
+    const L = this.levels[l], [cz, cy, cx] = L.chunks;
     const jobs = [];
     for (let a = Math.floor(z0 / cz); a <= Math.floor((z1 - 1) / cz); a++)
       for (let b = Math.floor(y0 / cy); b <= Math.floor((y1 - 1) / cy); b++)
@@ -104,12 +119,9 @@ export class Zarr {
       const zs = Math.max(z0, a * cz), ze = Math.min(z1, (a + 1) * cz), ys = Math.max(y0, b * cy), ye = Math.min(y1, (b + 1) * cy),
         xs = Math.max(x0, c * cx), xe = Math.min(x1, (c + 1) * cx);
       for (let z = zs; z < ze; z++) for (let y = ys; y < ye; y++) {
-        let src = ((z - a * cz) * cy + (y - b * cy)) * cx + (xs - c * cx), dst = ((z - z0) * (y1 - y0) + (y - y0)) * (x1 - x0) + (xs - x0);
-        if (valid) for (let x = xs; x < xe; x++, src++, dst++) { const r = data[src]; out[dst] = Math.log(r + 1); if (r !== 0) valid[dst] = 1; }
-        else for (let x = xs; x < xe; x++) out[dst++] = Math.log(data[src++] + 1);
+        put(data, ((z - a * cz) * cy + (y - b * cy)) * cx + (xs - c * cx), ((z - z0) * (y1 - y0) + (y - y0)) * (x1 - x0) + (xs - x0), xe - xs);
       }
     }
-    return out;
   }
 }
 
@@ -142,8 +154,12 @@ export class Slab {
       const offs = this.members.map((m) => [0, 1, 2].map((a) => Math.round((m.levels[l].tr[a] - org[a]) / sp[a])));
       this.levels.push({ path: 'slab', shape: [0, 1, 2].map((a) => Math.ceil((end[a] - org[a]) / sp[a])), chunks: [1, 256, 256], sp, origin: org, offs });
     }
-    this.seamOn = false;   // opt-in: seam correction is estimated lazily (setSeams) and only helps some stains
+    this.seamOn = false;   // the former seam correction (setSeams), only for links that name it: the page offers even illumination now (#236)
+    this.field = null;     // even illumination, see even()
   }
+  // The same slab with even illumination (issue #236): `field` is an EvenField (illumination.js) that knows every strip. It shares
+  // this slab's strips and their chunk cache. Values differ as Python's hwseg.illumination.apply says; no data stays no data.
+  even(field) { const z = Object.create(this); z.field = field; z.seamOn = false; return z; }
   async setSeams(on, signal) { if (on && !this.seam) await this._seams(signal); this.seamOn = !!on; }
   // Local seam correction: for each neighbouring pair (A above B) estimate the smooth log-intensity difference field
   // D(y, x) = log B - log A inside their overlap (z-averaged over tissue voxels, normalised Gaussian smoothing) at a coarse level.
@@ -191,15 +207,16 @@ export class Slab {
   }
   // `valid` (optional Uint8Array, one per voxel): 1 where some strip holds data (outside every strip, and the strips' own raw 0
   // padding, stay 0); see Zarr.crop. With `valid`, a strip's raw-0 voxels also stay out of the blend, so padding does not
-  // darken the real data of the strip it overlaps (without it, the values are the viewer's, unchanged).
+  // darken the real data of the strip it overlaps; with even illumination the same (without either, the values are the viewer's, unchanged).
   async crop(level, z0, z1, y0, y1, x0, x1, valid, signal) {
-    const L = this.levels[level], n = (z1 - z0) * (y1 - y0) * (x1 - x0), out = new Float32Array(n), wsum = new Float32Array(n);
+    const L = this.levels[level], n = (z1 - z0) * (y1 - y0) * (x1 - x0), out = new Float32Array(n), wsum = new Float32Array(n), skip0 = !!valid || !!this.field;
     const feather = Math.max(2, Math.round(780 / L.sp[1])), jobs = [];
     this.members.forEach((m, i) => {
       const o = L.offs[i], sh = m.levels[level].shape;
       const b = [Math.max(0, z0 - o[0]), Math.min(sh[0], z1 - o[0]), Math.max(0, y0 - o[1]), Math.min(sh[1], y1 - o[1]), Math.max(0, x0 - o[2]), Math.min(sh[2], x1 - o[2])];
       if (b[1] <= b[0] || b[3] <= b[2] || b[5] <= b[4]) return;
-      jobs.push(m.crop(level, b[0], b[1], b[2], b[3], b[4], b[5], undefined, signal).then((sub) => ({ sub, b, o, sh, i })));
+      jobs.push((this.field ? m.counts(level, ...b, signal).then((raw) => this.field.correct(this.ids[i], m.levels[level].sp, b, raw))
+        : m.crop(level, ...b, undefined, signal)).then((sub) => ({ sub, b, o, sh, i })));
     });
     for (const { sub, b, o, sh, i } of await Promise.all(jobs)) {
       const dz = b[1] - b[0], dy = b[3] - b[2], dx = b[5] - b[4], corr = this._seamCorrection(i, level, b);
@@ -208,7 +225,7 @@ export class Slab {
         let src = (z * dy + y) * dx, dst = ((b[0] + o[0] + z - z0) * (y1 - y0) + (ly + o[1] - y0)) * (x1 - x0) + (b[4] + o[2] - x0);
         const cr = corr ? y * dx : -1;
         for (let x = 0; x < dx; x++, src++, dst++) {
-          if (valid) { if (sub[src] === 0) continue; valid[dst] = 1; }
+          if (skip0) { if (sub[src] === 0) continue; if (valid) valid[dst] = 1; }
           out[dst] += w * (corr ? sub[src] - corr[cr + x] : sub[src]); wsum[dst] += w;
         }
       }

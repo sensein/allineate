@@ -448,10 +448,10 @@ check('unticking LEC removes it', im.length === 1, im.map((l) => l.name).join(' 
   const yo = assets.find((a) => a.stain === 'YO' && a.sub === 'MITU01' && a.sample === '90');
   const nnRows = assets.filter((a) => a.stain === 'NN' && a.sub === yo.sub && a.sample === yo.sample && a.session === yo.session)
     .sort((a, b) => a.chunk - b.chunk).map((a) => a.zarr);
-  // the NN slab as the shell opens it (strip order, levels, where each strip starts in y), and whether seam correction is on
+  // the NN slab as the shell opens it (strip order, levels, where each strip starts in y), and whether even illumination is on
   const g = await P.page.evaluate(async (ids) => {
     const { Slab } = await import('./zarr.js'); const z = new Slab(ids); await z.init();
-    return { ids: z.ids, seams: document.getElementById('seams').checked,
+    return { ids: z.ids, values: document.getElementById('even').checked ? 'even' : false,
       levels: z.levels.map((L, l) => ({ shape: L.shape, sp: L.sp, start2: L.offs[1][1], end1: L.offs[0][1] + z.members[0].levels[l].shape[1],
         start3: L.offs[2] ? L.offs[2][1] : L.shape[1] })) };
   }, nnRows);
@@ -459,7 +459,7 @@ check('unticking LEC removes it', im.length === 1, im.map((l) => l.name).join(' 
   const level = (v) => [Math.log(v + 1), Math.log(v + 40)];
   /** the test NN slab of this tab, registered before NN is added: strip two at `strip2` counts, the other strips at OTHER */
   const serveNN = (t, strip2) => t.frame().evaluate(([g, strip2, other]) => {
-    const vols = window.__hwNg.volumes, src = vols.slabUrl(g.ids, g.seams), id = src.slice(src.indexOf('/slab/') + 6);
+    const vols = window.__hwNg.volumes, src = vols.slabUrl(g.ids, g.values), id = src.slice(src.indexOf('/slab/') + 6);
     const info = { '@type': 'neuroglancer_multiscale_volume', type: 'image', data_type: 'uint16', num_channels: 1,
       scales: g.levels.map((L, l) => ({ key: String(l), size: [L.shape[2], L.shape[1], L.shape[0]],
         resolution: [L.sp[2] * 1000, L.sp[1] * 1000, L.sp[0] * 1000],

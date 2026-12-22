@@ -149,14 +149,17 @@ def open_strip(cache, sub, sample, stain, chunk, session=None, run="1"):
     return group(r[0]["zarr"])
 
 
-def fine_crops(cache, S, fld, sub, sample, stain, level=2, n=8, width_um=4000.0, planes=6):
-    """Thin crops at the middle of the slab's depth for ``illumination.refine_rows``: ``n`` places where the full width
-    of a strip is tissue, spread over the strips."""
+def fine_places(S, fld, n=8, width_um=4000.0):
+    """Where to read thin crops for ``illumination.refine_rows``: up to ``n`` places (strip, middle column of level 5,
+    middle of the slab's depth in um from the strip's first voxel edge) where the full width of a strip is tissue, spread
+    over the strips."""
     sp5 = np.asarray(S[0]["scale"])
     ny = S[0]["vol"].shape[1]
     w = int(round(width_um / sp5[2]))
     cand = []
     for i, s in enumerate(S):
+        if s["vol"].shape[2] <= 2 * w:
+            continue
         o = np.round((np.asarray(s["tr"]) - fld.origin_um) / sp5).astype(int)
         full = fld.tissue[o[1]:o[1] + ny, o[2]:o[2] + s["vol"].shape[2]].mean(0)
         run_ = ndi.uniform_filter1d(full, w)
@@ -164,15 +167,25 @@ def fine_crops(cache, S, fld, sub, sample, stain, level=2, n=8, width_um=4000.0,
             x = int(run_[w // 2:-w // 2].argmax()) + w // 2
             cand.append((run_[x], i, x))
             run_[max(0, x - 2 * w):x + 2 * w] = 0
-    crops, where = [], []
+    out = []
     for score, i, x in sorted(cand, reverse=True)[:n]:
         if score < 0.9:
             continue
-        s = S[i]
-        o = np.asarray(s["tr"]) - fld.origin_um
+        o = np.asarray(S[i]["tr"]) - fld.origin_um
         T, E = fld.surfaces((np.arange(ny) + 0.5) * sp5[1] + o[1], (np.arange(x - w // 2, x + w // 2) + 0.5) * sp5[2] + o[2])
-        k = 2 ** (5 - level)
-        z = int((np.median(T + E) / 2 - o[0]) / sp5[0] * k)
+        out.append((i, x, float(np.median(T + E) / 2 - o[0])))
+    return out
+
+
+def fine_crops(cache, S, fld, sub, sample, stain, level=2, n=8, width_um=4000.0, planes=6):
+    """Thin crops at ``fine_places``, read from the archive."""
+    sp5 = np.asarray(S[0]["scale"])
+    w = int(round(width_um / sp5[2]))
+    crops, where = [], []
+    k = 2 ** (5 - level)
+    for i, x, mid in fine_places(S, fld, n, width_um):
+        s = S[i]
+        z = int(mid / sp5[0] * k)
         g = open_strip(cache, sub, sample, stain, s["chunk"], s["session"])
         a = g[str(level)]
         crops.append(np.asarray(a[..., z - planes // 2:z + planes // 2, :, (x - w // 2) * k:(x + w // 2) * k])
