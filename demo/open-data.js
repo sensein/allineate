@@ -583,8 +583,8 @@ var OTHERS = new RegExp(
   "gi"
 );
 var only = (text2, x) => {
-  const all = new Set(Array.from(text2.matchAll(x), (m) => String(Number(m[1]))));
-  return all.size === 1 ? [...all][0] : void 0;
+  const all = Array.from(text2.matchAll(x), (m) => String(Number(m[1])));
+  return all.length === 1 ? all[0] : void 0;
 };
 function guessSection(parts) {
   const texts = parts.map((p) => p.replace(DATES, "§"));

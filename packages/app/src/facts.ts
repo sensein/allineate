@@ -48,8 +48,8 @@ const OTHERS = new RegExp(
   'gi',
 );
 const only = (text: string, x: RegExp): string | undefined => {
-  const all = new Set(Array.from(text.matchAll(x), (m) => String(Number(m[1]))));
-  return all.size === 1 ? [...all][0] : undefined;
+  const all = Array.from(text.matchAll(x), (m) => String(Number(m[1])));
+  return all.length === 1 ? all[0] : undefined; // twice the same number is no better: "S3-s3" stands beside "S3-s1"
 };
 /**
  * The section a path names, or undefined: a wrong guess is worse than none. The words section, slice and sec come first, in the name

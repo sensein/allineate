@@ -75,6 +75,7 @@ describe('sections and contrasts', () => {
     expect(section('section 7/s2.tif')).toBe('7');
     for (const none of [
       'S3-s1-DAPI.png', // two of them
+      'S3-s3-DAPI.png',
       'S1_001_BF.tif', // 001 may be the section
       'S1_img0012.tif',
       'Slide1-S3.tif', // counted anew on each slide
