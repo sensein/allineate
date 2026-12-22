@@ -169,6 +169,8 @@ const now = (): number => (typeof performance !== 'undefined' ? performance.now(
 /**
  * Run a job on a backend. Rejects with CancelledError as soon as `signal` aborts (the tile in flight finishes in the background).
  * With a cache, the result's bytes are reserved in the cache's shared budget while the job runs (ByteLru.reserve, issue #112).
+ * While it waits in `pause` for a run that goes first, it holds only the labels of its finished tiles, so that run may use the
+ * rest; it takes the rest again when it goes on (issue #232).
  */
 export async function runJob(job: JobDescription, backend: Backend, o: RunOptions = {}): Promise<JobResult> {
   let release: (() => void) | undefined;
@@ -195,9 +197,16 @@ async function runTiles(job: JobDescription, backend: Backend, o: RunOptions, ho
   // the result shares the cache's budget with the cached tiles and the other runs in progress: tiles are evicted to make room
   // for it (reserve) rather than the run refused; only what the other runs hold limits it
   if (o.cache) limits.maxResultBytes = Math.min(limits.maxResultBytes, o.cache.available);
-  const { use, skipped, reason, bytes } = guardTiles(tiles, planes, limits);
+  const guard = guardTiles(tiles, planes, limits);
+  const { use, bytes } = guard;
+  let { skipped, reason } = guard;
   if (tiles.length && !use.length) throw new RangeError(`run refused: ${reason}; zoom in or run fewer planes`);
-  if (o.cache) hold(o.cache.reserve(bytes));
+  let release = (): void => {};
+  const reserve = (b: number): void => {
+    release();
+    hold((release = o.cache!.reserve(b)));
+  };
+  if (o.cache) reserve(bytes);
   const prefix = tileKeyPrefix(job);
   const blocks: LabelBlock[] = [];
   const comps: Detection[] = [];
@@ -214,9 +223,26 @@ async function runTiles(job: JobDescription, backend: Backend, o: RunOptions, ho
   // what the tiles run on: prepare's expectation, then what the last computed tile reported (a WebGPU run that fell back to
   // WASM runs the rest of the job on WASM): cached tiles are looked up under it
   let variant = prep.variant;
+  // labels of the tiles done, as guardTiles counts them
+  let made = 0;
   for (let i = 0; i < use.length; i++) {
     const t = use[i]!;
-    if (o.pause) await o.pause();
+    if (o.pause) {
+      // while a run that goes first has the slot, this one keeps reserved only what it made, and that run may use the rest
+      // (issue #232); it takes the rest again when it goes on
+      if (o.cache) reserve(made);
+      await o.pause();
+      if (o.cache && bytes - made > o.cache.available) {
+        // only runs side by side (scheduler concurrency above 1) can hold that room now: rather than exceed the budget, the run
+        // ends here (with feather blending, also without the cores whose neighbours did not run)
+        if (!i) throw new RangeError('run refused: the runs in progress hold the memory its result needs; zoom in or run fewer planes');
+        reason = `the runs in progress held the memory of its last ${use.length - i} tiles`;
+        skipped += use.length - i;
+        use.length = i;
+        break;
+      }
+      if (o.cache) reserve(bytes);
+    }
     throwIfCancelled(signal);
     let out = cache?.get(tileKey(prefix, prep, t, variant));
     if (out) cached++;
@@ -250,6 +276,7 @@ async function runTiles(job: JobDescription, backend: Backend, o: RunOptions, ho
     if (out.extra && prep.core === null) extra = out.extra;
     if (out.info) info = out.info;
     idBase += out.n;
+    made += 4 * planes * boxArea(t.core);
     onProgress?.({
       key: job.key,
       phase: 'tile',

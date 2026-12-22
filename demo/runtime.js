@@ -1412,9 +1412,17 @@ async function runTiles(job, backend, o, hold) {
   const tiles = tilesFor(job, prep, o.center);
   const planes = job.z.zB2 - job.z.zA2;
   if (o.cache) limits.maxResultBytes = Math.min(limits.maxResultBytes, o.cache.available);
-  const { use, skipped, reason, bytes } = guardTiles(tiles, planes, limits);
+  const guard = guardTiles(tiles, planes, limits);
+  const { use, bytes } = guard;
+  let { skipped, reason } = guard;
   if (tiles.length && !use.length) throw new RangeError(`run refused: ${reason}; zoom in or run fewer planes`);
-  if (o.cache) hold(o.cache.reserve(bytes));
+  let release = () => {
+  };
+  const reserve = (b) => {
+    release();
+    hold(release = o.cache.reserve(b));
+  };
+  if (o.cache) reserve(bytes);
   const prefix = tileKeyPrefix(job);
   const blocks = [];
   const comps = [];
@@ -1428,9 +1436,21 @@ async function runTiles(job, backend, o, hold) {
   let channels;
   const { zA, zB, zA2 } = job.z;
   let variant = prep.variant;
+  let made = 0;
   for (let i = 0; i < use.length; i++) {
     const t = use[i];
-    if (o.pause) await o.pause();
+    if (o.pause) {
+      if (o.cache) reserve(made);
+      await o.pause();
+      if (o.cache && bytes - made > o.cache.available) {
+        if (!i) throw new RangeError("run refused: the runs in progress hold the memory its result needs; zoom in or run fewer planes");
+        reason = `the runs in progress held the memory of its last ${use.length - i} tiles`;
+        skipped += use.length - i;
+        use.length = i;
+        break;
+      }
+      if (o.cache) reserve(bytes);
+    }
     throwIfCancelled(signal);
     let out = cache?.get(tileKey(prefix, prep, t, variant));
     if (out) cached++;
@@ -1463,6 +1483,7 @@ async function runTiles(job, backend, o, hold) {
     if (out.extra && prep.core === null) extra = out.extra;
     if (out.info) info = out.info;
     idBase += out.n;
+    made += 4 * planes * boxArea(t.core);
     onProgress?.({
       key: job.key,
       phase: "tile",
