@@ -158,3 +158,10 @@ def test_strip_positions_in_voxels_are_repaired():
 def test_no_slab_is_an_error():
     with pytest.raises(ValueError):
         IL.estimate([IL.Strip(np.full((20, 32, 200), 10, np.uint16), (0, 0, 0))], SP)
+
+
+def test_repeated_strips_are_dropped():
+    y = [0, 6650, 13300, 18433, 19950, 26600]                                # sample 109 LEC: a dark extra strip
+    assert IL.drop_repeats([(0, v, 0) for v in y], 7424) == [0, 1, 2, 4, 5]
+    assert IL.drop_repeats([(0, v, 0) for v in y[:3]], 7424) == [0, 1, 2]
+    assert len(IL.drop_repeats([(0, v, 0) for v in (0, 6650, 6660, 13300)], 7424)) == 3

@@ -72,8 +72,11 @@ def load(cache, sub, sample, stain, level=5, run="1", corr=False, planes=None):
     tr, note = IL.check_origins(d["tr"], np.asarray(d["scale"][0]) / k, d["v0"].shape[1] * k)
     if note != "as stored":
         print(tag, "strip positions:", note)
-    return [dict(chunk=str(c), vol=d[f"v{i}"], scale=d["scale"][i], tr=tr[i], asset=str(d["asset"][i]), note=note)
-            for i, c in enumerate(d["chunk"])]
+    keep = IL.drop_repeats(tr, d["v0"].shape[1] * d["scale"][0][1])
+    if len(keep) < len(tr):
+        print(tag, "repeated strips dropped:", [str(d["chunk"][i]) for i in range(len(tr)) if i not in keep])
+    return [dict(chunk=str(d["chunk"][i]), vol=d[f"v{i}"], scale=d["scale"][i], tr=tr[i], asset=str(d["asset"][i]),
+                 note=note) for i in keep]
 
 
 def open_strip(cache, sub, sample, stain, chunk, run="1"):
@@ -171,7 +174,9 @@ def sheets(fld, S, vols=None):
 def shared_mean(fld, S):
     """A shared flat field as in BaSiC / CIDRE, reduced to the rows: the typical log counts of every row over all
     strips, with no use of the overlaps or of neighbouring rows."""
-    F = [f[4:8] - np.nanmedian(f[4:8]) for f in sheets(fld, S) if np.isfinite(f).sum() > 1e4]
+    sh = sheets(fld, S)
+    big = max(np.isfinite(f).sum() for f in sh)
+    F = [f[4:8] - np.nanmedian(f[4:8]) for f in sh if np.isfinite(f[4:8]).sum() > 0.1 * big]
     p = np.nanmedian(np.concatenate([f.transpose(1, 0, 2).reshape(f.shape[1], -1) for f in F], 1), 1)
     z = np.zeros_like(fld.rows)
     return flat(fld, strip_log=np.zeros(len(S)), rows=p - p.mean(), rows_depth=z, depth=np.zeros_like(fld.depth),
@@ -188,7 +193,9 @@ def current_option(S):
         n = A["vol"].shape[1] - d[1]
         v = B["vol"].astype(np.float32)
         if n >= 2:
-            a = ndi.shift(np.log1p(A["vol"][:, d[1]:].astype(np.float32)), (-d[0], 0, -d[2]), order=0)
+            a = np.zeros((v.shape[0], n, max(v.shape[2], A["vol"].shape[2])), np.float32)
+            a[:, :, :A["vol"].shape[2]] = np.log1p(A["vol"][:, d[1]:].astype(np.float32))
+            a = ndi.shift(a, (-d[0], 0, -d[2]), order=0)[:, :, :v.shape[2]]
             b = np.log1p(v[:, :n])
             m = ((a > np.log(51)) & (b > np.log(51))).astype(float)
             sg = (max(1.0, n / 6), 12.0 * 2)
@@ -300,6 +307,9 @@ def survival(S, fld):
         F2 = IL.estimate(strips_of(S, vols), sp)
         img = center(F2, S, with_model(F2, S, vols))
         ok = mask & (img > fld.background + 5) & (base > fld.background + 5)
+        if j[ok].std() < 0.01:                                           # the slab is too small to hold this one
+            out[name] = dict(survival=None, survival_with_smooth_bias=None)
+            continue
         d = np.log((img[ok] - F2.background) / (base[ok] - fld.background))
         t = j[ok] - j[ok].mean()
         k = float((d * t).sum() / (t * t).sum())
@@ -362,7 +372,7 @@ def main():
         for k, v in res.items():
             if k in M:
                 print(f"  {k:34s}", {q: round(w, 2) for q, w in v.items() if isinstance(w, float)})
-        print("  structure", res["structure"], {k: (round(v["survival"], 2), round(v["survival_with_smooth_bias"], 2)) for k, v in res.get("survival", {}).items()},
+        print("  structure", res["structure"], {k: [x and round(x, 2) for x in (v["survival"], v["survival_with_smooth_bias"])] for k, v in res.get("survival", {}).items()},
               flush=True)
 
 

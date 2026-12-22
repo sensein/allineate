@@ -31,7 +31,8 @@ from scipy import ndimage as ndi
 DEPTHS = 12                 # samples between the two faces of the slab
 CLAMP = (0.12, 0.90)        # the depth correction is held constant outside this range: partial volume at the faces
 A_SD = 0.05                 # expected spread of the strip factors (log units); keeps the chain of strips from drifting
-FACE = 0.2                  # the bright side of a face of the slab reaches this share of the column's peak
+FACE = 0.2                  # the bright side of a face of the slab reaches this share of the column's peak,
+                            # or its edge is a change by more than a factor of 4.5
 MAX_STRIP = 0.7             # a strip that differs by more than a factor of 2 is left alone and reported
 
 
@@ -162,10 +163,12 @@ def _faces(vol, background):
     g = np.diff(ndi.gaussian_filter1d(l, 0.7, axis=0), axis=0)
     broad = ndi.gaussian_filter(l, (1.0, 2.0, 2.0))
     peak = broad.argmax(0)
-    lit = l > broad.max(0)[None] + np.log(FACE)          # haze outside the slab has edges too, but stays dim
+    lit = l > broad.max(0)[None] + np.log(FACE)          # haze outside the slab has edges too, but dim and shallow
     k = np.arange(g.shape[0])[:, None, None]
-    up = np.where((k < peak[None]) & lit[1:], g, -np.inf)
-    down = np.where((k >= peak[None]) & lit[:-1], -g, -np.inf)
+    n = l.shape[0]
+    rise = l[np.minimum(np.arange(n - 1) + 3, n - 1)] - l[np.maximum(np.arange(n - 1) - 2, 0)]
+    up = np.where((k < peak[None]) & (lit[1:] | (rise > 1.5)), g, -np.inf)
+    down = np.where((k >= peak[None]) & (lit[:-1] | (rise < -1.5)), -g, -np.inf)
 
     def edge(s):
         i = np.clip(s.argmax(0), 1, s.shape[0] - 2)
@@ -306,9 +309,9 @@ def estimate(strips, spacing_um, use_x=None, faces_um=1200.0, min_thickness=0.5,
     with np.errstate(invalid="ignore", divide="ignore"):
         top, bottom = acc[0] / w, acc[1] / w
     good = w > 0
-    if good.sum() < 100:
+    typical = float(np.median((bottom - top)[good])) if good.sum() >= 100 else 0.0
+    if not 0 < typical < 0.8 * shape[0] * sp[0]:
         raise ValueError("no slab found: the strips show no tissue between two faces")
-    typical = float(np.median((bottom - top)[good]))
     good &= np.nan_to_num(np.abs(bottom - top - typical)) < min_thickness * typical
     sig = (faces_um / sp[1], faces_um / sp[2])
     for _ in range(3):                                       # drop columns whose faces are far from the smooth surface
@@ -395,6 +398,29 @@ def refine_rows(fld, crops, spacing_um, min_n=200):
 
 
 # ------------------------------------------------------------------------------------------------------------- stitch
+
+
+def drop_repeats(origins_um, width_um):
+    """Indices of the strips to keep, along y. An acquisition can hold a strip that was taken again or a dark extra one,
+    lying mostly over another; two strips on the same place then blend. Where neighbours are closer than 60 % of the
+    usual step, the one is dropped whose removal leaves the most even steps."""
+    y = np.asarray(origins_um, float)[:, 1]
+    keep = [int(i) for i in np.argsort(y, kind="stable")]
+    big = [d for d in np.diff(y[keep]) if d > 0.6 * width_um]
+    if not big:
+        return keep
+    step = float(np.median(big))
+    while len(keep) > 1:
+        d = np.diff(y[keep])
+        j = int(np.argmin(d))
+        if d[j] >= 0.6 * step:
+            break
+        cost = []
+        for i in (j, j + 1):
+            e = np.diff(y[keep[:i] + keep[i + 1:]])
+            cost.append(np.abs(e - step).sum())
+        del keep[j + int(cost[1] <= cost[0])]
+    return keep
 
 
 def check_origins(origins_um, voxel_um, width_vox):
