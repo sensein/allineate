@@ -82,7 +82,7 @@ const both = async (o, main, other) => { const p_ = await open(link({ ...o, stai
   const t0 = await p_.textContent('#placenote'); await p_.evaluate((s) => window.__shell.hook().core.setLayers((c) => c.map((l) => (l.name.startsWith(s + ' ') ? { ...l, visible: true } : l))), other);
   await p_.waitForFunction(() => document.getElementById('placenote').textContent, null, { timeout: 15000 }).catch(() => {}); const t1 = await p_.textContent('#placenote'); await p_.context().close(); return [t0, t1]; };
 const far = await both({ sub: 'MITU01', sample: '25', session: '20220315h17m32s36' }, 'YO', 'NN');
-check('two stains that the archive places apart: a note with the size, once both are shown', far[0] === '' && far[1] === 'The archive states different positions for these stains; they may not line up: NN is up to 3.8 mm from YO along y.', JSON.stringify(far));
+check('two stains that the archive places apart: a note with the size, once both are shown', far[0] === '' && far[1] === 'The archive states different positions for these stains; they may not line up: most strips of NN are up to 3.8 mm from YO along y.', JSON.stringify(far));
 const near = await both({ sub: 'MITU01h3', sample: '4', session: SLAB.session }, 'LEC', 'NN'); check('two stains at the same stated place: no note', near.join('') === '', JSON.stringify(near));
 check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.kill();

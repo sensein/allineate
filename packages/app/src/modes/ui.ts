@@ -67,6 +67,7 @@ interface TraceLike {
   set(o: Record<string, unknown>): unknown;
   readonly status: string;
   readonly canUndo?: boolean;
+  info?(): { drawing?: boolean };
 }
 interface CoreLike {
   viewer: NgLayoutViewerLike;
@@ -89,6 +90,9 @@ export interface SlabName {
 }
 export interface ShellLike extends ExploreShell {
   hook(): HookLike | null | undefined;
+  /** the page's question before unsaved work goes (demo/shell.js): true when the person goes on without it */
+  askReview?(decisions: number): Promise<boolean | null>;
+  askShape?(): Promise<boolean | null>;
   readonly current: { ids: string[]; sp: number[]; off: number[]; shape: number[]; channels?: Channel[]; at?: SlabName } | null;
 }
 export interface ModesApi {
@@ -180,7 +184,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       textContent: MODE_SPECS[m].label,
       title: MODE_SPECS[m].hint,
       dataset: { mode: m },
-      onclick: () => setMode(m),
+      onclick: () => chooseMode(m),
     });
     modeButtons.set(m, b);
     switcher.append(b);
@@ -296,7 +300,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     currentChannels: () => shell.current?.channels ?? [],
     onScreen: () => shell.current?.at ?? null,
     onState: () => render(),
-    goMode: (m) => setMode(m),
+    goMode: (m) => chooseMode(m),
     log: (msg, kind = 'info') => {
       notice?.remove();
       notice = h('span', { className: 'hw-notice', role: kind === 'error' ? 'alert' : 'status' }, msg);
@@ -510,7 +514,12 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     qProgress,
     h(
       'button',
-      { type: 'button', id: 'hw-newqueue', onclick: () => newQueue(), title: 'Random fields of view on this plane of the open volume' },
+      {
+        type: 'button',
+        id: 'hw-newqueue',
+        onclick: () => void askNewQueue(),
+        title: 'Random fields of view on this plane of the open volume',
+      },
       'New queue: 20 random views',
     ),
     h('button', { type: 'button', id: 'hw-addview', onclick: () => addView() }, 'Add this view'),
@@ -838,6 +847,15 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     if (to === 'workbench') renderWbLayers();
   }
 
+  /** a mode the person picks: leaving Annotate would end a shape that is being drawn, so the page asks first */
+  function chooseMode(to: ModeName, then: () => void = () => setMode(to)) {
+    if (session.mode !== 'annotate' || to === 'annotate' || !shell.askShape || !shell.hook()?.trace?.info?.().drawing) return then();
+    void shell.askShape().then((go) => {
+      if (go) then();
+      else byId('ng')?.focus(); // Enter and Esc go to the drawing again
+    });
+  }
+
   /** the channel manager into the mode's place, open or folded as that mode last had it */
   function placeChannels() {
     const slot = chanSlots[session.mode];
@@ -858,9 +876,11 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   }
 
   function showData() {
-    if (session.mode !== 'explore') setMode('explore');
-    explore.show('browse');
-    byId('hw-ex-sub')?.focus();
+    chooseMode('explore', () => {
+      if (session.mode !== 'explore') setMode('explore');
+      explore.show('browse');
+      byId('hw-ex-sub')?.focus();
+    });
   }
 
   // ------------------------------------------------------------ Annotate actions
@@ -1196,6 +1216,15 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     session.review = { seed, i: 0 };
     goItem(0);
   }
+  const unsavedReview = () => (review.records === exportedRecords ? 0 : progress(review).done);
+  /** whether another queue may replace this one: nothing is lost, or the person goes on without it */
+  const mayReplace = async () => {
+    const n = unsavedReview();
+    return !n || !shell.askReview || (await shell.askReview(n)) === true;
+  };
+  const askNewQueue = async () => {
+    if (await mayReplace()) newQueue();
+  };
   function addView() {
     syncReview();
     const c = core();
@@ -1227,6 +1256,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
             ? `it is for other strips of ${slabTitle(slab)} than the ones on screen`
             : `it is for ${slabTitle(q.slab)}: open that slab first`,
         );
+      if (!(await mayReplace())) return;
       review = { items: q.items, records: {}, i: 0, slab, ...(q.slab ? {} : { unnamed: true }) };
       session.review = null;
       goItem(0);
@@ -1320,10 +1350,12 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     setMode('annotate');
   }
   function returnToReview() {
-    const i = reviewReturn;
-    reviewReturn = null;
-    setMode('review');
-    if (i !== null) goItem(i);
+    chooseMode('review', () => {
+      const i = reviewReturn;
+      reviewReturn = null;
+      setMode('review');
+      if (i !== null) goItem(i);
+    });
   }
   function exportNow(kind: 'json' | 'csv') {
     const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
@@ -1448,7 +1480,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       return review;
     },
     get unsavedReview() {
-      return review.records === exportedRecords ? 0 : progress(review).done;
+      return unsavedReview();
     },
     dropReview,
     notice: decoded.notice,

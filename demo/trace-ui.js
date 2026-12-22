@@ -131,11 +131,11 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   // What the last export or project file holds: the labels as they were at `rev` of `store`. Labels a link redrew and a file just
   // loaded count as saved (the link and the file have them). Asked before the view goes (shell.js, unsaved).
   const mark = () => ({ store, rev: store.rev, edits: new Set(store.edits) });
-  let saved = mark();
+  let saved = mark(), filling = 0;                                               // filling: shapes drawn to the end whose fill is being made (the first one loads Python)
   /** null when nothing would be lost; own: traced labels that are not saved, loaded: a file's labels are part of it, drawing: a shape is not finished */
   function unsaved() {
     const changed = store.edits.length > 0 && !(saved.store === store && saved.rev === store.rev);
-    return changed || drawing ? { own: changed ? store.edits.filter((e) => !e.loaded && !(saved.store === store && saved.edits.has(e))).length : 0, changed, loaded: changed && hasLoaded(), drawing: !!drawing } : null;
+    return changed || drawing || filling ? { own: changed ? store.edits.filter((e) => !e.loaded && !(saved.store === store && saved.edits.has(e))).length : 0, changed, loaded: changed && hasLoaded(), drawing: !!drawing || filling > 0 } : null;
   }
   const drawable = (e) => e.shape && e.shape.vertices.length >= minVertices(e.shape.kind);
   function refreshLayers(drop = new Set(), { segOnly = false } = {}) {
@@ -233,7 +233,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const placing = (kind) => note(`trace: ${kind} - click to add vertices; double-click or Enter finishes${kind === 'polygon' ? ' (or click the first vertex)' : ''}, Backspace removes the last, Esc cancels`);
   function finish() {
     const d = endDrawing();
-    addShape(d.pts, d.axis, d.spec, { kind: d.kind }).catch((e) => note('trace error: ' + (e.message || e)));
+    filling++; addShape(d.pts, d.axis, d.spec, { kind: d.kind }).catch((e) => note('trace error: ' + (e.message || e))).finally(() => { filling--; });
   }
   window.addEventListener('mousedown', (ev) => {
     if (!opt.on || ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.altKey) return; const panel = slicePanelAt(ev.target);

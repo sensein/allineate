@@ -24,6 +24,7 @@ import {
   parseChannelState,
   parseStainList,
   sameSpacing,
+  gapText,
   statedGap,
   sampleBox,
   serializeChannelState,
@@ -355,6 +356,14 @@ describe('grids and acquisitions', () => {
     expect(sameSpacing([3.625, 2.564, 2.564], [3.625, 2.564, 2.5641])).toBe(false);
     expect(sameSpacing([1, 2], [1, 2, 3])).toBe(false);
   });
+  it('says how many strips of a stain are apart', () => {
+    const t = (over: number, shared: number) => gapText('YO', { um: 3760, over, shared });
+    expect(t(1, 1)).toBe('YO is 3.8 mm');
+    expect(t(8, 8)).toBe('YO is up to 3.8 mm');
+    expect(t(1, 9)).toBe('one strip of YO is 3.8 mm');
+    expect(t(4, 9)).toBe('some strips of YO are up to 3.8 mm');
+    expect(t(7, 8)).toBe('most strips of YO are up to 3.8 mm');
+  });
   it('finds how far apart the archive states two stains, by strip number', () => {
     const a = new Map([
       [1, [0, 0, 0]],
@@ -364,8 +373,10 @@ describe('grids and acquisitions', () => {
       [2, [70, 1300, 50]],
       [3, [0, 90000, 0]],
     ]);
-    expect(statedGap(a, b)).toEqual({ axis: 'y', um: 3700 });
-    expect(statedGap(a, a)).toEqual({ axis: 'z', um: 0 });
+    expect(statedGap(a, b)).toEqual({ axis: 'y', um: 3700, over: 1, shared: 1 });
+    expect(statedGap(a, a)).toEqual({ axis: 'z', um: 0, over: 0, shared: 2 });
+    b.set(1, [0, 100, 0]);
+    expect(statedGap(a, b, 200)).toEqual({ axis: 'y', um: 3700, over: 1, shared: 2 });
     expect(statedGap(a, new Map([[3, [0, 0, 0]]]))).toBeNull();
   });
   it('offset transform of a channel whose slab starts elsewhere (voxels, x y z order)', () => {

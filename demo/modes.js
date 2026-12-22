@@ -1271,7 +1271,7 @@ async function installModes(o) {
       textContent: MODE_SPECS[m].label,
       title: MODE_SPECS[m].hint,
       dataset: { mode: m },
-      onclick: () => setMode(m)
+      onclick: () => chooseMode(m)
     });
     modeButtons.set(m, b);
     switcher.append(b);
@@ -1375,7 +1375,7 @@ async function installModes(o) {
     currentChannels: () => shell.current?.channels ?? [],
     onScreen: () => shell.current?.at ?? null,
     onState: () => render2(),
-    goMode: (m) => setMode(m),
+    goMode: (m) => chooseMode(m),
     log: (msg, kind = "info") => {
       notice?.remove();
       notice = h("span", { className: "hw-notice", role: kind === "error" ? "alert" : "status" }, msg);
@@ -1577,7 +1577,12 @@ async function installModes(o) {
     qProgress,
     h(
       "button",
-      { type: "button", id: "hw-newqueue", onclick: () => newQueue(), title: "Random fields of view on this plane of the open volume" },
+      {
+        type: "button",
+        id: "hw-newqueue",
+        onclick: () => void askNewQueue(),
+        title: "Random fields of view on this plane of the open volume"
+      },
       "New queue: 20 random views"
     ),
     h("button", { type: "button", id: "hw-addview", onclick: () => addView() }, "Add this view"),
@@ -1878,6 +1883,13 @@ async function installModes(o) {
     }
     if (to === "workbench") renderWbLayers();
   }
+  function chooseMode(to, then = () => setMode(to)) {
+    if (session.mode !== "annotate" || to === "annotate" || !shell.askShape || !shell.hook()?.trace?.info?.().drawing) return then();
+    void shell.askShape().then((go) => {
+      if (go) then();
+      else byId("ng")?.focus();
+    });
+  }
   function placeChannels() {
     const slot = chanSlots[session.mode];
     if (!chan || !slot || chanMode === session.mode) return;
@@ -1894,9 +1906,11 @@ async function installModes(o) {
     planeSel.value = typeof session.layouts.annotate === "string" && PLANE_AXIS[session.layouts.annotate] ? session.layouts.annotate : planeSel.value;
   }
   function showData() {
-    if (session.mode !== "explore") setMode("explore");
-    explore.show("browse");
-    byId("hw-ex-sub")?.focus();
+    chooseMode("explore", () => {
+      if (session.mode !== "explore") setMode("explore");
+      explore.show("browse");
+      byId("hw-ex-sub")?.focus();
+    });
   }
   let blindHidden = [];
   function classes() {
@@ -2216,6 +2230,14 @@ async function installModes(o) {
     session.review = { seed, i: 0 };
     goItem(0);
   }
+  const unsavedReview = () => review.records === exportedRecords ? 0 : progress(review).done;
+  const mayReplace = async () => {
+    const n = unsavedReview();
+    return !n || !shell.askReview || await shell.askReview(n) === true;
+  };
+  const askNewQueue = async () => {
+    if (await mayReplace()) newQueue();
+  };
   function addView() {
     syncReview();
     const c = core();
@@ -2245,6 +2267,7 @@ async function installModes(o) {
         throw new Error(
           slabTitle(q.slab) === slabTitle(slab) ? `it is for other strips of ${slabTitle(slab)} than the ones on screen` : `it is for ${slabTitle(q.slab)}: open that slab first`
         );
+      if (!await mayReplace()) return;
       review = { items: q.items, records: {}, i: 0, slab, ...q.slab ? {} : { unnamed: true } };
       session.review = null;
       goItem(0);
@@ -2331,10 +2354,12 @@ async function installModes(o) {
     setMode("annotate");
   }
   function returnToReview() {
-    const i = reviewReturn;
-    reviewReturn = null;
-    setMode("review");
-    if (i !== null) goItem(i);
+    chooseMode("review", () => {
+      const i = reviewReturn;
+      reviewReturn = null;
+      setMode("review");
+      if (i !== null) goItem(i);
+    });
   }
   function exportNow(kind) {
     const stamp = (/* @__PURE__ */ new Date()).toISOString().slice(0, 19).replace(/[:T]/g, "-");
@@ -2449,7 +2474,7 @@ async function installModes(o) {
       return review;
     },
     get unsavedReview() {
-      return review.records === exportedRecords ? 0 : progress(review).done;
+      return unsavedReview();
     },
     dropReview,
     notice: decoded.notice

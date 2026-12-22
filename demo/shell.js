@@ -10,7 +10,7 @@ import { TRACE_TASKS, CLASS_NAMES } from './trace-ui.js';
 import { viewScale, visibleLabels, visibleText, contentFromRun, runMatchesView } from './visible.js';
 import { installChannels } from './channels-ui.js';
 import { parseSlabId, volumeIdOf, withSlabValues } from './core.js';
-import { SP_TOL, offsetTransform, sameSpacing, statedGap } from './channels.js';
+import { SP_TOL, offsetTransform, sameSpacing, statedGap, gapText } from './channels.js';
 import { installProject } from './project-ui.js';
 import { shownText } from './project.js';
 
@@ -104,6 +104,7 @@ function savePoint(h, all = true) {
 let pyAt = '';                                                                  // the slab whose Python output the panel shows
 let seen = null;                                                                 // the slab on screen, or the last one that was
 const sameView = (at) => !!seen && ['sub', 'stain', 'sample', 'session', 'mode'].every((k) => at[k] === seen.at[k]) && (at.mode !== 'strip' || at.strip === seen.at.strip) && String(at.skip || []) === String(seen.skip);
+const decisions = (n) => `${n} review decision${n === 1 ? '' : 's'} (keep with "Export JSON" or "Export CSV" in Review)`;
 /** what is lost when the view goes; next: the slab that comes, null when the slab stays */
 function unsaved(next) {
   const h = hook(), out = [], some = (n, one, more = one + 's') => `${n} ${n === 1 ? one : more}`; let t = null, notes = [];
@@ -112,20 +113,31 @@ function unsaved(next) {
   if (t && t.own) out.push(`${some(t.own, 'traced label')} (${keep})`); else if (t && t.changed) out.push(`changes to ${t.loaded ? 'the labels loaded from a file' : 'labels saved before'} (${keep})`);
   if (t && t.drawing) out.push('a shape that is not finished');
   if (notes.length) out.push(`${some(notes.length, 'annotation')} drawn with Neuroglancer's tools (keep with "Save project")`);
-  const n = next && !sameView(next) && window.__modes ? window.__modes.unsavedReview : 0; if (n) out.push(`${some(n, 'review decision')} (keep with "Export JSON" or "Export CSV" in Review)`);
+  const n = next && !sameView(next) && window.__modes ? window.__modes.unsavedReview : 0; if (n) out.push(decisions(n));
   return out;
 }
 let answer = () => {};                                                          // settles the question that is open
 $('leave-stay').onclick = () => $('leave').close('stay'); $('leave-go').onclick = () => $('leave').close('go');
 $('leave').onclose = () => answer($('leave').returnValue === 'go');              // Escape: stay
+/** Put the question: what is lost, and why. True: go on; false: stay; null: another question replaced this one. */
+function ask(why, what) {
+  answer(null);                                                                  // not possible by hand: the question covers the page
+  $('leave-head').textContent = why;
+  $('leave-what').replaceChildren(...what.map((t) => { const li = document.createElement('li'); li.textContent = t; return li; }));
+  const d = $('leave'); d.returnValue = ''; if (!d.open) d.showModal();
+  return new Promise((res) => { answer = res; });
+}
+/** before a new review queue replaces the one with these decisions (Review) */
+const askReview = (n) => ask(`Another queue replaces this one. Not saved on ${nameOf(seen.at)}:`, [decisions(n)]);
+/** before a change of mode ends the shape that is being drawn (Annotate) */
+const askShape = () => ask('Another mode ends the shape that you are drawing.', ['a shape that is not finished (to keep it, stay and finish it first)']);
+// Reloading or closing the tab: only the browser can ask then, in its own words. The Neuroglancer page's own reload (ng-hook.js)
+// is not a reload of this page, so it asks nothing.
+window.addEventListener('beforeunload', (e) => { if (unsaved({}).length) { e.preventDefault(); e.returnValue = true; } });
 /** go(): drops the view and opens `next`; stay(): the person keeps it. Without unsaved work, go() runs at once. */
 function leave(next, go, stay = () => null) {
   const what = unsaved(next); if (!what.length) return go();
-  answer(null);                                                                  // a later choice (not possible by hand: the question covers the page) replaces the one asked about
-  $('leave-head').textContent = `This opens a new view. Not saved on ${nameOf(seen.at)}:`;
-  $('leave-what').replaceChildren(...what.map((t) => { const li = document.createElement('li'); li.textContent = t; return li; }));
-  const d = $('leave'); d.returnValue = ''; if (!d.open) d.showModal();
-  return new Promise((res) => { answer = res; }).then((a) => {
+  return ask(`This opens a new view. Not saved on ${nameOf(seen.at)}:`, what).then((a) => {
     if (a === null) return null; if (!a) return stay();
     if (!sameView(next) && window.__modes) window.__modes.dropReview(); return go();
   });
@@ -360,7 +372,7 @@ async function updatePlaces(h) {
     await Promise.all(stains.flatMap((s) => s.rows.map((r) => statedPlace(r.zarr).then((p) => { if (p) s.at.set(r.chunk, p); }, () => {}))));
     if (key !== placeKey) return;
     const [main, ...rest] = stains, name = (s) => s.rows[0].stain;
-    for (const s of rest) { const g = s.rows[0].session === main.rows[0].session && statedGap(main.at, s.at); if (g && g.um > PLACE_TOL) say.push(`${name(s)} is up to ${(g.um / 1000).toFixed(1)} mm from ${name(main)} ${AXIS_TEXT[g.axis]}`); }
+    for (const s of rest) { const g = s.rows[0].session === main.rows[0].session && statedGap(main.at, s.at, PLACE_TOL); if (g && g.over) say.push(`${gapText(name(s), g)} from ${name(main)} ${AXIS_TEXT[g.axis]}`); }
   }
   $('placenote').textContent = say.length ? `The archive states different positions for these stains; they may not line up: ${say.join(', ')}.` : ''; $('placenote').hidden = !say.length;
 }
@@ -686,7 +698,7 @@ async function openSample(o) {
     setPickers(at); fillModels(); legend(); return open(null, (o.channels || []).filter((st) => typeof st === 'string'), skip);
   });
 }
-window.__shell = { open, openSample, hook, shareUrl, uiState, restore, linkNotice, refreshInfo: updateInfo, channels, get current() { return current; } };
+window.__shell = { open, openSample, hook, shareUrl, uiState, restore, linkNotice, askReview, askShape, refreshInfo: updateInfo, channels, get current() { return current; } };
 // the project file (issue #22): save / load / drop one; the modes UI shows its controls under the top bar's "Project" button
 installProject({ $, hook, uiState, restore, onScreen: () => current, unsaved, savePoint, banner, assets, modes: () => window.__modes || null });
 // UI modes (issues #19, #176), the page's only layout: demo/modes.js lays the controls above out in five modes (Workbench holds

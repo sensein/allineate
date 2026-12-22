@@ -578,21 +578,36 @@ export function sameSpacing(a: readonly number[], b: readonly number[], tol = 1e
 }
 
 /** Largest difference between the places two stains of one acquisition have by their strips' stated positions (um, z y x, by strip
- * number), along the axis where it is largest; null when they share no strip. */
+ * number), along the axis where it is largest; null when they share no strip. `over` of the `shared` strips differ by more than `tol`. */
 export function statedGap(
   a: ReadonlyMap<number, readonly number[]>,
   b: ReadonlyMap<number, readonly number[]>,
-): { axis: 'z' | 'y' | 'x'; um: number } | null {
+  tol = 0,
+): { axis: 'z' | 'y' | 'x'; um: number; over: number; shared: number } | null {
   let best: { axis: 'z' | 'y' | 'x'; um: number } | null = null;
+  let over = 0;
+  let shared = 0;
   for (const [n, p] of a) {
     const q = b.get(n);
     if (!q) continue;
-    (['z', 'y', 'x'] as const).forEach((axis, d) => {
+    shared++;
+    let far = false;
+    for (const [d, axis] of (['z', 'y', 'x'] as const).entries()) {
       const um = Math.abs((q[d] ?? 0) - (p[d] ?? 0));
+      far ||= um > tol;
       if (!best || um > best.um) best = { axis, um };
-    });
+    }
+    if (far) over++;
   }
-  return best;
+  return best && { ...best, over, shared };
+}
+
+/** Which strips of `stain` a gap is about: all, most, some or one of them, e.g. "some strips of YO are up to 3.4 mm". */
+export function gapText(stain: string, g: { um: number; over: number; shared: number }): string {
+  const mm = `${(g.um / 1000).toFixed(1)} mm`;
+  if (g.over >= g.shared) return `${stain} is ${g.shared > 1 ? 'up to ' : ''}${mm}`;
+  if (g.over === 1) return `one strip of ${stain} is ${mm}`;
+  return `${2 * g.over > g.shared ? 'most' : 'some'} strips of ${stain} are up to ${mm}`;
 }
 
 /**
