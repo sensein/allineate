@@ -76,9 +76,17 @@ interface HookLike {
   core?: CoreLike;
   trace?: TraceLike;
 }
+/** The slab on screen (demo/shell.js sets it together with the layers) */
+export interface SlabName {
+  sub: string;
+  stain: string;
+  sample: string;
+  session: string;
+  mode: string;
+}
 export interface ShellLike extends ExploreShell {
   hook(): HookLike | null | undefined;
-  readonly current: { ids: string[]; sp: number[]; off: number[]; shape: number[]; channels?: Channel[] } | null;
+  readonly current: { ids: string[]; sp: number[]; off: number[]; shape: number[]; channels?: Channel[]; at?: SlabName } | null;
 }
 export interface ModesApi {
   readonly mode: ModeName;
@@ -277,6 +285,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     },
     layers: () => core()?.layers() ?? [],
     currentChannels: () => shell.current?.channels ?? [],
+    onScreen: () => shell.current?.at ?? null,
     onState: () => render(),
     goMode: (m) => setMode(m),
     log: (msg, kind = 'info') => {
@@ -1325,8 +1334,10 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const strip = byId<HTMLSelectElement>('strip');
     const modeSel = byId<HTMLSelectElement>('mode');
     const val = (id: string) => byId<HTMLSelectElement>(id)?.value ?? '';
-    const where = modeSel?.value === 'strip' ? (strip?.selectedOptions[0]?.textContent ?? 'one strip') : 'whole slab';
-    dataLine.textContent = `${val('sub')} · ${val('stain')} · sample ${val('sample')} · ${where}${cur ? '' : ' …'}`;
+    // the slab on screen; while one is being opened, the one chosen, with an ellipsis
+    const at = cur?.at ?? { sub: val('sub'), stain: val('stain'), sample: val('sample'), mode: modeSel?.value ?? '' };
+    const where = at.mode === 'strip' ? (strip?.selectedOptions[0]?.textContent ?? 'one strip') : 'whole slab';
+    dataLine.textContent = `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}${cur ? '' : ' …'}`;
     if (!c) return;
     if (c !== seenCore) {
       seenCore = c; // a new Neuroglancer frame (first load, other data, a link): put this mode's layout, chrome and keys into it

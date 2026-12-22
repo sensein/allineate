@@ -10,6 +10,8 @@ export interface ZarrLevel {
   origin?: number[];
   [k: string]: unknown;
 }
+/** strips the archive does not hold completely, found so far: zarr id -> what it lacks */
+export const lacking: Map<string, 'data' | 'place' | 'image'>;
 export class Zarr implements VolumeLike {
   constructor(id: string);
   /** ms to wait before each retry of a failed chunk fetch (backoff) */
@@ -23,6 +25,8 @@ export class Zarr implements VolumeLike {
   levels: ZarrLevel[];
   top: number;
   init(): Promise<void>;
+  /** the metadata are there but no chunk of the coarsest level is */
+  empty(): Promise<boolean>;
   /**
    * one decoded chunk (uint16, C order); 404/403 = missing (all 0, cached); a failed fetch is retried, then rejects
    * (`transient`), never read as 0. `signal` ends this caller's wait (and the fetch once nobody waits)
@@ -57,6 +61,8 @@ export class Slab implements VolumeLike {
   members: Zarr[];
   /** the zarr ids of the members */
   ids: string[];
+  /** the ids left out because the archive does not hold them completely (after init) */
+  lacks: string[];
   /** the same slab with even illumination (packages/core/src/illumination.ts); shares the strips and their chunk cache */
   even(field: EvenValues): Slab;
   /** the box as 16-bit counts, what the viewer shows */

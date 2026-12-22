@@ -583,5 +583,6 @@ window.__hwNg.slabDepth = async (ids) => {
 window.__hwNg.setSegAlpha = setSegAlpha; window.__hwNg.getSegAlpha = () => segAlpha;
 window.__hwNg.setDepth = (n) => { $('hw-nz').value = String(n); };
 window.__hwNg.diamUm = 10; window.__hwNg.setDiam = (um) => { window.__hwNg.diamUm = +um || 10; };   // declared object diameter for the reference models
-window.__hwNg.setAuto = (on, key) => { if (key) { $('hw-m').value = ensureOption(key); syncRun(); } $('hw-auto').checked = !!on; if (on) run(); };
+// now = false: continuous mode is on from the next change of the view (a new slab), without a run at once
+window.__hwNg.setAuto = (on, key, now = true) => { if (key) { $('hw-m').value = ensureOption(key); syncRun(); } $('hw-auto').checked = !!on; if (on && now) run(); };
 window.__hwNg.ready = true; say(REG_ERROR || 'ready'); started();
