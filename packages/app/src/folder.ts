@@ -28,6 +28,7 @@ export interface DirHandle {
   getFileHandle(name: string): Promise<FileHandle>;
   queryPermission?(o: { mode: 'read' }): Promise<string>;
   requestPermission?(o: { mode: 'read' }): Promise<string>;
+  isSameEntry?(o: unknown): Promise<boolean>;
 }
 export interface FileHandle {
   kind: 'file';
@@ -85,7 +86,23 @@ export function folderOfFiles(files: readonly File[]): Folder {
   };
 }
 
+/** whether two choices of a folder input are the same folder: the same name, and at least half of the images unchanged in their places */
+export async function sameFiles(a: Folder, b: Folder, items: readonly { path: string }[]): Promise<boolean> {
+  if (a.name !== b.name || !items.length) return false;
+  const stamp = async (f: Folder, path: string) => {
+    const x = await (await f.at(path))?.file();
+    return x && `${x.size} ${x.lastModified}`;
+  };
+  const same = await inParts(items, 8, async ({ path }) => {
+    const [p, q] = [await stamp(a, path), await stamp(b, path)];
+    return p !== undefined && p === q;
+  });
+  return 2 * same.filter(Boolean).length >= items.length;
+}
+
 const IMAGE = /\.(tiff?|btf|png|jpe?g)$/i;
+/** images of formats this page does not read: they are counted, so that nobody misses them in silence */
+const OTHER = /\.(czi|svs|nd2|bmp|lif|lsm|vsi|ndpi|scn|mrxs|oi[bf]|jp2|jpx|jxl|webp|gif|heic|dcm|dm[34]|vms|bif|qptiff)$/i;
 /** files looked at before the page stops and asks whether to go on */
 export const FOLDER_LIMIT = 20000;
 const PART = 200;
@@ -110,6 +127,8 @@ export class FolderCollection implements Collection {
   /** files looked at so far, and whether there are more */
   seen = 0;
   more = false;
+  /** images of other formats, by their ending */
+  readonly others = new Map<string, number>();
   private walking: AsyncGenerator<FolderFile> | null = null;
   private readonly files = new Map<string, FolderFile>();
   private readonly json = new Map<string, FolderFile[]>();
@@ -146,12 +165,24 @@ export class FolderCollection implements Collection {
         const at = folderOf(f.path);
         this.json.set(at, [...(this.json.get(at) ?? []), f]);
       } else if (IMAGE.test(f.path)) part.push(this.item(f));
+      else {
+        const other = OTHER.exec(f.path)?.[1]?.toUpperCase();
+        if (other) this.others.set(other, (this.others.get(other) ?? 0) + 1);
+      }
       if (part.length >= PART || (n % 1000 === 999 && part.length)) {
         yield { items: part };
         part = [];
       }
     }
     yield { items: part };
+  }
+  /** says how many files are images of formats this page does not read; empty when there are none */
+  othersText(): string {
+    const l = [...this.others].sort((a, b) => b[1] - a[1]);
+    const n = l.reduce((t, [, k]) => t + k, 0);
+    return n
+      ? `${n} file${n === 1 ? '' : 's'} of other formats ${n === 1 ? 'is' : 'are'} not shown (${l.map(([k, v]) => `${k}: ${v}`).join(', ')}).`
+      : '';
   }
   private item(f: FolderFile): FolderItem {
     this.files.set(f.path, f);
@@ -201,49 +232,91 @@ export class FolderCollection implements Collection {
   }
 }
 
+/** a project's files found again, in its order */
+export interface FoundAgain {
+  files: File[];
+  /** where each stands now */
+  paths: string[];
+  /** the ones that have another name now */
+  renamed: { was: string; now: string }[];
+}
 /**
  * The files of a project in the folder the person chose again: at the same path, else anywhere in it under the same name (they may have
- * chosen a folder above or below, or moved files). Size and digest decide. Throws with the names that are missing.
+ * chosen a folder above or below, or moved files), else under any name. Size and digest decide. Throws with the names that are missing.
  */
 export async function findAgain(
   want: readonly { path: string; size: number; digest: string }[],
   folder: Folder,
   tools: Pick<FolderTools, 'fingerprint' | 'progress'>,
-): Promise<File[]> {
-  const out = new Array<File | undefined>(want.length);
+): Promise<FoundAgain> {
+  const out = new Array<{ file: File; path: string } | undefined>(want.length);
   let done = 0;
-  const fits = async (f: FolderFile | null, w: (typeof want)[number]): Promise<File | null> => {
-    const b = await f?.file().catch(() => null);
-    return b && b.size === w.size && (await tools.fingerprint(b)).digest === w.digest ? b : null;
+  const sizes = new Set(want.map((w) => w.size));
+  const read = new Map<string, Promise<{ file: File; digest: string } | null>>();
+  /** a file with one of the sizes, and its digest, made once */
+  const look = (f: FolderFile) => {
+    let p = read.get(f.path);
+    if (!p) {
+      p = (async () => {
+        const file = await f.file();
+        return sizes.has(file.size) ? { file, digest: (await tools.fingerprint(file)).digest } : null;
+      })().catch(() => null);
+      read.set(f.path, p);
+    }
+    return p;
   };
-  const take = (i: number, f: File) => {
-    out[i] = f;
+  const fits = async (f: FolderFile, i: number): Promise<void> => {
+    const w = want[i]!;
+    const b = out[i] ? null : await look(f);
+    if (!b || out[i] || b.file.size !== w.size || b.digest !== w.digest) return;
+    out[i] = { file: b.file, path: f.path };
     tools.progress?.(++done, want.length);
   };
   await inParts(want, 2, async (w, i) => {
-    const f = await fits(await folder.at(w.path), w);
-    if (f) take(i, f);
+    const f = await folder.at(w.path);
+    if (f) await fits(f, i);
   });
-  const left = new Map<string, number[]>();
-  want.forEach((w, i) => out[i] || left.set(baseName(w.path), [...(left.get(baseName(w.path)) ?? []), i]));
-  if (left.size) {
+  if (done < want.length) {
+    const named = new Map<string, number[]>();
+    want.forEach((w, i) => out[i] || named.set(baseName(w.path), [...(named.get(baseName(w.path)) ?? []), i]));
+    const others: FolderFile[] = [];
     let seen = 0;
     for await (const f of folder.walk()) {
       if (++seen > 10 * FOLDER_LIMIT || done === want.length) break;
-      for (const i of left.get(baseName(f.path)) ?? []) {
-        const b = out[i] ? null : await fits(f, want[i]!);
-        if (b) take(i, b);
-      }
+      for (const i of named.get(baseName(f.path)) ?? []) await fits(f, i);
+      if (IMAGE.test(f.path)) others.push(f);
     }
+    await inParts(others, 2, async (f) => {
+      for (let i = 0; i < want.length && done < want.length; i++) if (!out[i]) await fits(f, i);
+    });
   }
   const missing = want.filter((_, i) => !out[i]).map((w) => w.path);
   const n = missing.length;
-  if (n) {
-    const some = missing.slice(0, 3).join(', ') + (n > 3 ? ` and ${n - 3} more` : '');
+  if (n)
     throw new Error(
       `${n} of ${want.length} file${want.length === 1 ? '' : 's'} ${n === 1 ? 'is' : 'are'} not in "${folder.name}" ` +
-        `as the project knows ${n === 1 ? 'it' : 'them'}: ${some}`,
+        `as the project knows ${n === 1 ? 'it' : 'them'}: ${some(missing)}`,
     );
-  }
-  return out as File[];
+  const paths = out.map((x) => x!.path);
+  return {
+    files: out.map((x) => x!.file),
+    paths,
+    renamed: want.flatMap((w, i) =>
+      baseName(w.path) === baseName(paths[i]!) ? [] : [{ was: baseName(w.path), now: baseName(paths[i]!) }],
+    ),
+  };
+}
+const some = (l: readonly string[]) => l.slice(0, 3).join(', ') + (l.length > 3 ? ` and ${l.length - 3} more` : '');
+export const renamedText = (r: FoundAgain['renamed']): string =>
+  r.length
+    ? `${r.length} file${r.length === 1 ? ' has' : 's have'} another name than in the project, with the same content: ` +
+      `${some(r.map((x) => `${x.was} is now ${x.now}`))}.`
+    : '';
+
+/** what a browser says when a file or folder went away, in words for the person; null: it is something else */
+export function goneText(e: unknown, folder: string): string | null {
+  const { name } = e as Error;
+  return name === 'NotFoundError' || name === 'NotReadableError'
+    ? `The folder "${folder}", or a file in it, is no longer where it was. It may have been moved, renamed, changed or deleted. Choose the folder again.`
+    : null;
 }

@@ -38,6 +38,11 @@ export const keptFolders = async (): Promise<KeptFolder[]> => {
   const all = await run('readonly', (s) => s.getAll() as IDBRequest<KeptFolder[]>).catch(() => []);
   return all.sort((a, b) => b.key - a.key);
 };
+/** the remembered folder that is this one */
+export async function keptAs(d: DirHandle): Promise<KeptFolder | undefined> {
+  for (const k of await keptFolders()) if (await d.isSameEntry?.(k.handle).catch(() => false)) return k;
+  return undefined;
+}
 export const forgetFolder = (key: number): Promise<unknown> => run('readwrite', (s) => s.delete(key));
 export async function keepFolder(f: KeptFolder): Promise<void> {
   await run('readwrite', (s) => s.put(f));

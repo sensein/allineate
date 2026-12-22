@@ -103,7 +103,8 @@ let savedNotes = { hook: null, has: new Set() };                                
 /** call it before a file is made; the function it returns, once the file is out, says that the file holds the labels and annotations */
 function savePoint(h, all = true) {
   const t = h.trace, m = t && t.mark(), notes = all && { hook: h, has: new Set(drawnNotes(h)) };
-  return () => { if (t) t.saved(m); if (notes) savedNotes = notes; };
+  const c = all && current, im = c && c.image;
+  return () => { if (t) t.saved(m); if (notes) savedNotes = notes; if (im && c.image === im) c.corrected = false; if (im && dataNow) dataNow.projectSaved(im); };
 }
 let pyAt = '';                                                                  // the slab whose Python output the panel shows
 let seen = null;                                                                 // the slab on screen, or the last one that was
@@ -117,6 +118,7 @@ function unsaved(next) {
   if (t && t.own) out.push(`${some(t.own, 'traced label')} (${keep})`); else if (t && t.changed) out.push(`changes to ${t.loaded ? 'the labels loaded from a file' : 'labels saved before'} (${keep})`);
   if (t && t.drawing) out.push('a shape that is not finished');
   if (notes.length) out.push(`${some(notes.length, 'annotation')} drawn with Neuroglancer's tools (keep with "Save project")`);
+  if (current && current.corrected) out.push('sections, contrasts or positions that you corrected on this image (keep with "Save project")');
   const n = next && !sameView(next) && window.__modes ? window.__modes.unsavedReview : 0; if (n) out.push(decisions(n));
   return out;
 }
@@ -137,7 +139,7 @@ const askReview = (n) => ask(`Another queue replaces this one. Not saved on ${na
 const askShape = () => ask('Another mode ends the shape that you are drawing.', ['a shape that is not finished (to keep it, stay and finish it first)']);
 // Reloading or closing the tab: only the browser can ask then, in its own words. The Neuroglancer page's own reload (ng-hook.js)
 // is not a reload of this page, so it asks nothing.
-window.addEventListener('beforeunload', (e) => { if (unsaved({}).length) { e.preventDefault(); e.returnValue = true; } });
+window.addEventListener('beforeunload', (e) => { if (unsaved({}).length || (dataNow && dataNow.lost().length)) { e.preventDefault(); e.returnValue = true; } });
 /** go(): drops the view and opens `next`; stay(): the person keeps it. Without unsaved work, go() runs at once. */
 function leave(next, go, stay = () => null) {
   const what = unsaved(next); if (!what.length) return go();
@@ -222,8 +224,8 @@ async function open(ngOverride = null, stains = [], skip = [], what = 'link') { 
 // say; the Neuroglancer page finds the image in __openImages by its id and reads it itself.
 window.__openImages = new Map();
 guard.ctx.fileIds = { has: (id) => window.__openImages.has(id) };
-let openData = null;
-const dataPanel = async () => (openData ||= (await import('./open-data.js')).installOpenData({ doc: document, show: (im) => showImage(im), log: (m, k) => banner.log(m, k) }));
+let openData = null, dataNow = null;                                             // its promise, and the panel once it is there
+const dataPanel = () => (openData ||= import('./open-data.js').then((m) => (dataNow = m.installOpenData({ doc: document, show: (im) => showImage(im), ask, log: (m, k) => banner.log(m, k) }))).catch((e) => { openData = null; throw e; }));
 const isLocal = (info) => !!info && info.files.some((f) => f.local);               // on the person's computer: its names go into a project file only, never into a link or a report
 const imageAt = (info) => ({ sub: '', stain: '', sample: '', session: '', mode: 'image', imageId: info.id, name: info.name, ...(isLocal(info) ? { local: true } : {}) });
 /** show an opened image ({ info, files, windows }) in a new frame; ng: the view of a link or project file. Null when the person stays. */
@@ -258,19 +260,19 @@ async function openSpec(spec, ng, what) {
 let planeKey = '';
 async function showPlanes() {
   const im = current && current.image; $('planebar').hidden = !im; document.body.classList.toggle('hw-cut', !!im && im.shape === 'volume'); if (!im) return;
-  const { planeText } = await import('./open-data.js'), h = hook(), n = im.size[0]; if (!current || current.image !== im) return;
+  const { planeText, planePath } = await import('./open-data.js'), h = hook(), n = im.size[0]; if (!current || current.image !== im) return;
   const names = h && h.ready ? h.core.dimensionNames() : [], z = names.length ? Math.max(0, Math.min(n - 1, Math.floor(h.core.position()[names.indexOf('z')] ?? 0))) : 0, px = im.voxel[2];
   const key = [im.id, z, im.voxel.join()].join('|'); if (key === planeKey && !$('planebar').hidden) return; planeKey = key;
   $('plane-prev').hidden = $('plane-next').hidden = $('plane-at').hidden = n < 2; $('plane-at').max = String(n - 1); if (document.activeElement !== $('plane-at')) $('plane-at').value = String(z);
-  $('plane-text').textContent = n > 1 ? planeText(im, z) : im.name; $('plane-text').title = (im.planes && im.planes[z] && im.planes[z].name) || im.name;
+  $('plane-text').textContent = n > 1 ? planeText(im, z) : im.name; $('plane-text').title = planePath(im, z) || (im.planes && im.planes[z] && im.planes[z].name) || im.name;
   $('plane-size').textContent = px === null ? 'Pixel size not known: set it' : `${+px.toPrecision(4)} µm per pixel`; $('plane-size').classList.toggle('missing', px === null);
 }
 const NONE_POLLS = 15;   // a view that shows no part of the image (its layer is off, or the view is beside it): not waited for
-/** says that the image is loading until its first part is on screen: reading a large file takes seconds, and the view is gray until then */
+/** says for each plane that it is loading until its first part is on screen: reading a large file takes seconds, and the view is gray until then; and why it cannot be shown */
 function awaitImage(h) {
-  const c = current; if (!c.image || c.drawn) return; const s = h.imageState(); if (s !== 'none') c.none = 0; else if ((c.none = (c.none || 0) + 1) < NONE_POLLS) return; const done = s !== 'loading'; $('openwait').hidden = done;
-  if (!done) { $('openwait').textContent = 'Loading the image…'; return; } c.drawn = true;
-  if (s.error) { $('openfail').textContent = `The image cannot be read: ${s.error}.`; $('openfail').hidden = false; }
+  const c = current; if (!c.image) return; const s = h.imageState(), many = c.image.size[0] > 1, z = planeNow(); if (c.waitZ !== z) { c.waitZ = z; c.none = 0; } if (s !== 'none') c.none = 0; else if ((c.none = (c.none || 0) + 1) < NONE_POLLS) return; const done = s !== 'loading'; $('openwait').hidden = done;
+  if (!done) { $('openwait').textContent = c.drawn && many ? `Loading plane ${z + 1}…` : 'Loading the image…'; $('openfail').hidden = true; return; } c.drawn = true;
+  if (s.error) $('openfail').textContent = `${many ? `Plane ${z + 1}` : 'The image'} cannot be read: ${s.error}.`; $('openfail').hidden = !s.error;
 }
 const goPlane = (z) => { const h = hook(), im = current && current.image; if (h && h.ready && im) { h.core.moveTo({ z: Math.max(0, Math.min(im.size[0] - 1, z)) + 0.5 }); planeKey = ''; showPlanes(); } };
 const planeNow = () => { const h = hook(), i = h && h.ready ? h.core.dimensionNames().indexOf('z') : -1; return i < 0 ? 0 : Math.floor(h.core.position()[i]); };
@@ -281,7 +283,8 @@ let wheelAt = 0;   // the wheel steps through sections too (Neuroglancer's own s
 const planeWheel = (e) => { const im = current && current.image; if (!im || im.shape === 'volume' || e.ctrlKey || e.metaKey || e.altKey || !e.deltaY || !(e.target.closest && e.target.closest('.neuroglancer-panel, .neuroglancer-rendered-data-panel'))) return; e.preventDefault(); e.stopPropagation(); if (im.size[0] < 2 || e.timeStamp - wheelAt < 60) return; wheelAt = e.timeStamp; goPlane(planeNow() + Math.sign(e.deltaY)); };
 $('plane-size').onclick = async () => {
   const was = current, p = await dataPanel(), said = was && was.image && await p.correct(was.image); if (!said || current !== was) return;
-  const { describe } = await import('./open-data.js'), info = describe(was.image, said), h = hook(); if (!h || !h.ready) return;
+  const { describe } = await import('./open-data.js'), old = was.image, info = describe(old, said), h = hook(); if (!h || !h.ready) return;
+  if (JSON.stringify(old.planes) !== JSON.stringify(info.planes) && !p.take(old, info)) was.corrected = true;   // the list it was opened from takes the sections; without it they are on the image only
   window.__openImages.get(info.id).info = info; was.image = info; was.sp = info.voxel.map((v) => v ?? 1);
   try { await h.setImage(info); planeKey = ''; showPlanes(); updateInfo(); banner.log(`${info.name}: ${info.voxel[2] === null ? 'shown in pixels' : `${+info.voxel[2].toPrecision(4)} µm per pixel`}; the shapes stay where they are in the image, their sizes in µm follow`); } catch (e) { banner.log('the new pixel size could not be applied: ' + e.message, 'error'); }
 };

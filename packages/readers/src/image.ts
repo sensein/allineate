@@ -29,6 +29,12 @@ type Kind = 'tiff' | 'png' | 'jpeg';
 /** a file on the computer that is not what it was when the person chose it (the browser then refuses to read it) */
 const gone = (e: Error): boolean => e.name === 'NotReadableError' || e.name === 'NotFoundError';
 const GONE = (what: string) => `${what} was changed, moved or deleted on the computer since it was chosen: choose the folder again`;
+/** a failure to read a file, in words for the person; what the network did keeps its own */
+const unreadable = (e: unknown, name: string): never => {
+  const x = e as Error & { transient?: boolean };
+  if (x instanceof ReadError || x.transient) throw x;
+  throw new ReadError(gone(x) ? GONE(name) : `${name} could not be read: the file is cut short or damaged (${x.message})`);
+};
 /** What a file is, by its first bytes (never by its name). */
 export async function sniff(f: Readable): Promise<Kind | null> {
   const b = new Uint8Array(await f.slice(0, 8).arrayBuffer());
@@ -59,7 +65,7 @@ const openSeries =
       Array.from({ length: Math.min(8, files.length) }, async () => {
         while (next < files.length) {
           const i = next++;
-          heads[i] = (await one(i)).info;
+          heads[i] = (await one(i).catch((e) => unreadable(e, files[i]!.name))).info;
         }
       }),
     );
@@ -183,13 +189,20 @@ export interface OpenedInfo {
   shapeUnknown?: boolean;
 }
 
+/** planes decoded at a time: files on the computer one by one (decoding is the work), files of the archive several (waiting is) */
+const AT_ONCE = { local: 1, remote: 4 };
 export class OpenedImage {
   private readonly cache = new Map<string, Plane | Promise<Plane>>();
   private bytes = 0;
+  /** the plane on screen, when the page has said it */
+  private shown: number | null = null;
+  private decoding = 0;
+  private readonly queue: { z: number; start: () => void }[] = [];
   readonly levels: VolumeLevel[];
   private constructor(
     readonly opened: OpenedInfo,
     private readonly source: OpenedFiles,
+    private readonly atOnce: number,
   ) {
     this.levels = planeLevels(opened.info.size, opened.info.voxel);
   }
@@ -200,9 +213,13 @@ export class OpenedImage {
     // the order given is kept when the caller has named the files (a list the person has put in order); else by name
     const files = options.known ? [...given] : inOrder(given);
     if (options.known && options.known.length !== files.length) throw new ReadError('the list of files does not fit the files');
-    const kinds = await Promise.all(files.map(sniff)).catch((e: Error): never => {
-      throw gone(e) ? new ReadError(GONE('one of the files')) : e;
-    });
+    const kinds = await Promise.all(
+      files.map((f) =>
+        sniff(f).catch((e: Error): never => {
+          throw gone(e) ? new ReadError(GONE(f.name)) : e;
+        }),
+      ),
+    );
     const odd = kinds.findIndex((k) => !k);
     if (odd >= 0) throw new ReadError(`${files[odd]!.name} is not a TIFF, PNG or JPEG image`);
     const read = files.length > 1 ? openSeries(kinds as Kind[]) : OPENERS[kinds[0]!];
@@ -211,11 +228,7 @@ export class OpenedImage {
       ...(options.series ? { series: options.series } : {}),
       ...(options.time ? { time: options.time } : {}),
     };
-    const source = await read(files, opts).catch((e: Error & { transient?: boolean }): never => {
-      if (e instanceof ReadError || e.transient) throw e;
-      if (gone(e)) throw new ReadError(GONE(files.length > 1 ? 'one of the files' : files[0]!.name));
-      throw new ReadError(`${files.length > 1 ? 'one of the files' : files[0]!.name} is cut short or damaged (${e.message})`);
-    });
+    const source = await read(files, opts).catch((e) => unreadable(e, files.length > 1 ? 'one of the files' : files[0]!.name));
     const refs = options.known ?? [];
     if (!options.known) for (const f of files) refs.push(await fingerprint(f));
     const { hint, series, times, shapeUnknown, ...d } = source.info;
@@ -237,17 +250,60 @@ export class OpenedImage {
         ...(shapeUnknown ? { shapeUnknown } : {}),
       },
       source,
+      files.every((f) => f instanceof Blob) ? AT_ONCE.local : AT_ONCE.remote,
     );
   }
 
+  /** the plane on screen: it is decoded before the planes that wait, and stays in memory */
+  look(z: number): void {
+    this.shown = z;
+    this.next();
+  }
+  /** starts what waits: the plane on screen at once, then the ones next to it, a few at a time */
+  private next(): void {
+    const far = (z: number) => (this.shown === null ? 0 : Math.abs(z - this.shown));
+    while (this.queue.length) {
+      let best = 0;
+      this.queue.forEach((q, i) => far(q.z) < far(this.queue[best]!.z) && (best = i));
+      if (this.decoding >= this.atOnce && this.queue[best]!.z !== this.shown) return;
+      this.decoding++;
+      this.queue.splice(best, 1)[0]!.start();
+    }
+  }
+  /** plane `z` as shown, from its file */
+  private async decoded(z: number): Promise<Plane> {
+    await new Promise<void>((start) => {
+      this.queue.push({ z, start });
+      this.next();
+    });
+    const { info } = this.opened;
+    const at = info.options.reverse ? info.size[0] - 1 - z : z;
+    const { name } = info.files[info.files.length > 1 ? at : 0] ?? info;
+    try {
+      const p = await this.source.plane(at).catch((e) => unreadable(e, name));
+      return onCanvas(p, info.size[2], info.size[1], info.channels.length);
+    } finally {
+      // in a task of its own, so that a word from the page about another plane is heard first
+      setTimeout(() => {
+        this.decoding--;
+        this.next();
+      });
+    }
+  }
+  /** makes room: never from the plane on screen; the largest levels of the planes farthest from it go first */
+  private trim(key: string): void {
+    if (this.bytes <= READ_LIMITS.cacheBytes) return;
+    const far = (k: string) => (this.shown === null ? 0 : Math.abs(Number(k.split('/')[1]) - this.shown));
+    const old = [...this.cache].filter((e): e is [string, Plane] => !(e[1] instanceof Promise) && e[0] !== key);
+    old.sort(([a, p], [b, q]) => q.data.byteLength - p.data.byteLength || far(b) - far(a));
+    for (const [k, v] of old) {
+      if (this.bytes <= READ_LIMITS.cacheBytes) break;
+      if (this.shown !== null && !far(k)) continue;
+      this.cache.delete(k);
+      this.bytes -= v.data.byteLength;
+    }
+  }
   /** plane `z` as shown (the order may be reversed) at a level; decoded and averaged once while it stays in the cache */
-  /** a failure of a decoder in words for the person; what the network did keeps its own */
-  private readonly readable = (e: unknown): never => {
-    const x = e as Error & { transient?: boolean };
-    if (x instanceof ReadError || x.transient) throw x;
-    if (gone(x)) throw new ReadError(GONE(this.opened.info.name));
-    throw new ReadError(`${this.opened.info.name} could not be decoded: the file is cut short or damaged (${x.message})`);
-  };
 
   private plane(l: number, z: number): Promise<Plane> | Plane {
     const key = `${l}/${z}`;
@@ -257,25 +313,11 @@ export class OpenedImage {
       this.cache.set(key, hit);
       return hit;
     }
-    const { info } = this.opened;
     const p = (async () => {
-      const nc = info.channels.length;
-      const r = l
-        ? halve(await this.plane(l - 1, z), nc)
-        : onCanvas(
-            await this.source.plane(info.options.reverse ? info.size[0] - 1 - z : z).catch(this.readable),
-            info.size[2],
-            info.size[1],
-            nc,
-          );
+      const r = l ? halve(await this.plane(l - 1, z), this.opened.info.channels.length) : await this.decoded(z);
       this.cache.set(key, r);
       this.bytes += r.data.byteLength;
-      for (const [k, v] of this.cache) {
-        if (this.bytes <= READ_LIMITS.cacheBytes) break;
-        if (k === key || v instanceof Promise) continue;
-        this.cache.delete(k);
-        this.bytes -= v.data.byteLength;
-      }
+      this.trim(key);
       return r;
     })();
     this.cache.set(key, p);

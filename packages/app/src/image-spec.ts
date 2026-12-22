@@ -12,6 +12,7 @@ import {
 } from '@hwseg/core';
 import { bidsProperties } from './bids.js';
 import { assetOf, folderFiles, getJson, type Get, type Listed } from './dandi.js';
+import { guessFacts } from './facts.js';
 import { folderOf } from './side-files.js';
 
 export interface SpecAsset {
@@ -166,9 +167,11 @@ const SIZE_NOTE = /^Pixel size: /;
 export const renamedPlanes = (s: ImageSpec, files: readonly FileRef[]): number =>
   s.planes?.length === files.length
     ? files.filter((f, i) => {
-        const own = bidsProperties(f.dandi?.path ?? f.name);
+        const path = f.dandi?.path ?? f.local?.path ?? f.name;
+        const [own, guess] = [bidsProperties(path), f.local ? guessFacts(path) : {}];
+        const [section, contrast] = [own.sample ?? guess.section, own.contrast ?? guess.contrast];
         const p = s.planes![i]!;
-        return (own.sample !== undefined && p.section !== own.sample) || (own.contrast !== undefined && p.contrast !== own.contrast);
+        return (section !== undefined && p.section !== section) || (contrast !== undefined && p.contrast !== contrast);
       }).length
     : 0;
 
@@ -203,15 +206,24 @@ export function describe(
     ...(known ? { planes } : {}),
   };
 }
-/** one line about a plane: its number, section, contrast, place, and its file when nothing else names it */
-export function planeText(v: Pick<VolumeInfo, 'size' | 'planes' | 'voxel'>, z: number): string {
+/** the file of a plane with its folders, when the image has one file per plane */
+export function planePath(v: Pick<VolumeInfo, 'size' | 'files' | 'options'>, z: number): string | undefined {
+  const f = v.files.length === v.size[0] ? v.files[v.options.reverse ? v.files.length - 1 - z : z] : undefined;
+  return f && (f.local?.path ?? f.dandi?.path ?? f.name);
+}
+/**
+ * One line about a plane: its number, section, contrast, place, and its file when nothing else names it, or when another plane's file
+ * has the same name (then with its folder).
+ */
+export function planeText(v: Pick<VolumeInfo, 'size' | 'planes' | 'voxel' | 'files' | 'options'>, z: number): string {
   const p = v.planes?.[z];
+  const twice = p?.name !== undefined && v.planes!.some((q, i) => i !== z && q.name === p.name);
   const at = p?.position ?? (v.voxel[0] !== null ? z * v.voxel[0] : undefined);
   const what = [
     p?.section ? `section ${p.section}` : '',
     p?.contrast ?? '',
     at !== undefined && v.size[0] > 1 ? `${+(at / 1000).toFixed(3)} mm${p?.from === 'assumed' ? ' (assumed)' : ''}` : '',
-    !p?.section && p?.name ? p.name : '',
+    twice ? (planePath(v, z) ?? p.name) : !p?.section && p?.name ? p.name : '',
   ].filter(Boolean);
   return `Plane ${z + 1} of ${v.size[0]}${what.length ? `: ${what.join(', ')}` : ''}`;
 }

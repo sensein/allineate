@@ -10,7 +10,7 @@ import { FileVolumes, Reader, type WorkerLike } from '../src/index.js';
 import { halve, inOrder, OpenedImage, type OpenOptions } from '../src/image.js';
 import { omeSeries } from '../src/ome.js';
 import { RemoteFile } from '../src/remote.js';
-import { hintFromUm, turned } from '../src/types.js';
+import { hintFromUm, READ_LIMITS, turned } from '../src/types.js';
 import { startTags } from '../src/xml.js';
 
 const DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
@@ -225,6 +225,63 @@ describe('several files', () => {
     const im = await OpenedImage.open([file('u16_big_endian.tif', 'a.tif'), file('u16_big_endian.tif', 'b.tif')]);
     expect(im.opened.info).toMatchObject({ format: 'TIFF series', size: [2, 23, 37] });
     expect([...(await im.read(0, [1, 3, 0, 1, 1, 2]))]).toEqual([200, 400]);
+  });
+});
+
+describe('a stack with one file per plane', () => {
+  const NAMES = Array.from({ length: 6 }, (_, i) => `s${i + 1}.tif`);
+  /** files that say when they are read, and that can go away */
+  const stack = async () => {
+    const read: string[] = [];
+    const lost = new Set<string>();
+    const files = NAMES.map((n) => {
+      const f = file('u16_big_endian.tif', n);
+      const slice = f.slice.bind(f);
+      f.slice = (...a) => {
+        if (lost.has(n)) throw new DOMException('A requested file or directory could not be found', 'NotFoundError');
+        if (!read.includes(n)) read.push(n);
+        return slice(...a);
+      };
+      return f;
+    });
+    const im = await OpenedImage.open(files, {
+      known: await Promise.all(files.map((f) => ({ name: f.name, size: f.size, digest: `x:${f.name}` }))),
+    });
+    read.length = 0;
+    return { im, read, lost, plane: (z: number) => im.read(0, [0, 4, 0, 4, z, z + 1]) };
+  };
+  it('the plane on screen is decoded before those that wait, then its neighbors', async () => {
+    const { im, read, plane } = await stack();
+    const all = [0, 1, 2, 3, 4, 5].map(plane);
+    im.look(4);
+    await Promise.all(all);
+    expect(read.slice(0, 2).sort()).toEqual(['s1.tif', 's5.tif']); // the first had started
+    expect(read.slice(2, 4).sort()).toEqual(['s4.tif', 's6.tif']);
+    expect(read.slice(4)).toEqual(['s3.tif', 's2.tif']);
+  });
+  it('the plane on screen stays in memory when its neighbors need room', async () => {
+    const { im, read, plane } = await stack();
+    const limits = READ_LIMITS as { cacheBytes: number };
+    const was = limits.cacheBytes;
+    try {
+      limits.cacheBytes = 2 * im.levels[0]!.shape[1] * im.levels[0]!.shape[2] + 1; // room for one plane
+      im.look(2);
+      for (const z of [2, 1, 3, 4]) await plane(z);
+      read.length = 0;
+      await plane(2);
+      expect(read).toEqual([]);
+      await plane(1);
+      expect(read).toEqual(['s2.tif']);
+    } finally {
+      limits.cacheBytes = was;
+    }
+  });
+  it('a file that went away is named, and the others are still read', async () => {
+    const { im, lost, plane } = await stack();
+    lost.add('s4.tif');
+    await expect(plane(3)).rejects.toThrow(/^s4\.tif was changed, moved or deleted/);
+    expect((await plane(4)).length).toBe(16);
+    expect(im.opened.info.name).toBe('s1.tif and 5 more');
   });
 });
 

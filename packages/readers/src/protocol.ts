@@ -6,6 +6,7 @@ import type { Input, Samples } from './types.js';
 export type ReaderCall =
   | { op: 'open'; files: Input[]; options: OpenOptions }
   | { op: 'read'; image: number; level: number; box: Box3 }
+  | { op: 'look'; image: number; z: number }
   | { op: 'window'; image: number; z: number }
   | { op: 'fingerprint'; file: File }
   | { op: 'close'; image: number };
@@ -17,6 +18,7 @@ export interface OpenReply {
 export interface ReaderResults {
   open: OpenReply;
   read: Samples;
+  look: null;
   window: [number, number][];
   fingerprint: FileRef;
   close: null;

@@ -1,6 +1,6 @@
 // The table where a person sees and corrects which section each image shows, in which contrast and where along the cut (issue #269):
 // typed per image, read from the names by a pattern, or positions from the numbers of the sections.
-import { contrastName, namePattern, positionsFrom, type Facts } from './facts.js';
+import { contrastName, namePattern, patternSample, positionsFrom, said, type Facts } from './facts.js';
 import { h } from './modes/dom.js';
 import { positive, twoWays } from './numbers.js';
 
@@ -37,16 +37,18 @@ export function factsEditor(o: FactsOptions): { element: HTMLDetailsElement; ref
   const read = () => {
     const rows = o.rows();
     const f = namePattern(pattern.value);
-    const hits = rows.map((r) => [r.key, f(r.path)] as const).filter((x): x is readonly [string, Facts] => !!x[1]);
+    const hits = rows.flatMap((r) => {
+      const facts = f(r.path);
+      return facts ? [{ ...r, facts }] : [];
+    });
     return { rows, hits };
   };
   pattern.oninput = () => {
     if (!pattern.value.trim()) return tell('');
     try {
       const { rows, hits } = read();
-      const one = hits[0]?.[1];
-      const first = one ? Object.entries(one).map(([k, v]) => `${k} ${v}`) : [];
-      tell(`Fits ${hits.length} of ${rows.length} names${one ? `. The first: ${first.join(', ')}` : ''}`, !hits.length);
+      const sample = patternSample(hits.map((x) => [x.name, x.facts]));
+      tell(`Fits ${hits.length} of ${rows.length} names. ${sample}`.trim(), !hits.length);
     } catch (e) {
       tell((e as Error).message, true);
     }
@@ -59,7 +61,7 @@ export function factsEditor(o: FactsOptions): { element: HTMLDetailsElement; ref
       onclick: () => {
         try {
           const { rows, hits } = read();
-          if (hits.length) o.set(new Map(hits.map(([k, f]) => [k, { ...o.get(k), ...f, from: 'stated' }])));
+          if (hits.length) o.set(new Map(hits.map(({ key, facts }) => [key, said(o.get(key), facts)])));
           tell(`Read from ${hits.length} of ${rows.length} names.`, !hits.length);
         } catch (e) {
           tell((e as Error).message, true);
@@ -97,7 +99,11 @@ export function factsEditor(o: FactsOptions): { element: HTMLDetailsElement; ref
     'details',
     { id: `${o.id}-factsbox`, className: 'od-factsbox' },
     h('summary', {}, 'Sections and contrasts'),
-    h('p', { className: 'od-note' }, 'Images with the same section show the same tissue. Correct here what the names do not say.'),
+    h(
+      'p',
+      { className: 'od-note' },
+      'Images with the same section show the same tissue. Correct here what the names do not say. In a name, {section} is a number and * is any text.',
+    ),
     h('div', { className: 'od-row' }, h('label', { htmlFor: `${o.id}-pattern` }, 'Names look like'), pattern, use),
     h('div', { className: 'od-row' }, h('label', { htmlFor: `${o.id}-apart` }, 'From one section number to the next'), apart, ' µm', fill),
     say,
@@ -131,15 +137,12 @@ export function factsEditor(o: FactsOptions): { element: HTMLDetailsElement; ref
     if (key === 'contrast') x.setAttribute('list', `${o.id}-contrasts`);
     x.onchange = () => {
       const t = x.value.trim().slice(0, 80);
-      const was = o.get(r.key);
-      // `from` speaks of the position too: naming the section does not make an assumed position a stated one
-      const from = key !== 'position' && was.position !== undefined ? was.from : ('stated' as const);
-      const f = { ...was, from };
-      if (key !== 'position') o.set(new Map([[r.key, { ...f, [key]: t ? (key === 'contrast' ? contrastName(t) : t) : undefined }]]));
+      const set = (change: Facts) => o.set(new Map([[r.key, said(o.get(r.key), change)]]));
+      if (key !== 'position') set({ [key]: t ? (key === 'contrast' ? contrastName(t) : t) : undefined });
       else {
         const n = t === '0' ? 0 : positive(t);
         if (t && (n === null || twoWays(t))) return tell(`The position of ${r.name} is not a number of µm from 0.`, true);
-        o.set(new Map([[r.key, { ...f, position: n ?? undefined }]]));
+        set({ position: n ?? undefined });
       }
       tell('');
     };

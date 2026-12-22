@@ -1060,16 +1060,23 @@ function halve(p, channels) {
   }
   return { width: W, height: H, data: out };
 }
+var AT_ONCE = { local: 1, remote: 4 };
 var OpenedImage = class _OpenedImage {
-  constructor(opened, source) {
+  constructor(opened, source, atOnce) {
     this.opened = opened;
     this.source = source;
+    this.atOnce = atOnce;
     this.levels = planeLevels(opened.info.size, opened.info.voxel);
   }
   opened;
   source;
+  atOnce;
   cache = /* @__PURE__ */ new Map();
   bytes = 0;
+  /** the plane on screen, when the page has said it */
+  shown = null;
+  decoding = 0;
+  queue = [];
   levels;
   static async open(given, options = {}) {
     if (!given.length) throw new ReadError("no file");
@@ -1112,17 +1119,67 @@ var OpenedImage = class _OpenedImage {
         ...times ? { times } : {},
         ...shapeUnknown ? { shapeUnknown } : {}
       },
-      source
+      source,
+      files.every((f) => f instanceof Blob) ? AT_ONCE.local : AT_ONCE.remote
     );
   }
-  /** plane `z` as shown (the order may be reversed) at a level; decoded and averaged once while it stays in the cache */
-  /** a failure of a decoder in words for the person; what the network did keeps its own */
-  readable = (e) => {
+  /** a failure of a decoder on plane `z` of the files, in words for the person; what the network did keeps its own */
+  unreadable = (e, z) => {
     const x = e;
     if (x instanceof ReadError || x.transient) throw x;
-    if (gone(x)) throw new ReadError(GONE(this.opened.info.name));
-    throw new ReadError(`${this.opened.info.name} could not be decoded: the file is cut short or damaged (${x.message})`);
+    const { files, name: name2 } = this.opened.info;
+    const file = (files.length > 1 ? files[z] : files[0])?.name ?? name2;
+    if (gone(x)) throw new ReadError(GONE(file));
+    throw new ReadError(`${file} could not be decoded: the file is cut short or damaged (${x.message})`);
   };
+  /** the plane on screen: it is decoded before the planes that wait, and stays in memory */
+  look(z) {
+    this.shown = z;
+    this.next();
+  }
+  /** starts what waits: the plane on screen at once, then the ones next to it, a few at a time */
+  next() {
+    const far = (z) => this.shown === null ? 0 : Math.abs(z - this.shown);
+    while (this.queue.length) {
+      let best = 0;
+      this.queue.forEach((q, i) => far(q.z) < far(this.queue[best].z) && (best = i));
+      if (this.decoding >= this.atOnce && this.queue[best].z !== this.shown) return;
+      this.decoding++;
+      this.queue.splice(best, 1)[0].start();
+    }
+  }
+  /** plane `z` as shown, from its file */
+  async decoded(z) {
+    await new Promise((start) => {
+      this.queue.push({ z, start });
+      this.next();
+    });
+    const { info } = this.opened;
+    const at = info.options.reverse ? info.size[0] - 1 - z : z;
+    try {
+      const p = await this.source.plane(at).catch((e) => this.unreadable(e, at));
+      return onCanvas(p, info.size[2], info.size[1], info.channels.length);
+    } finally {
+      setTimeout(() => {
+        this.decoding--;
+        this.next();
+      });
+    }
+  }
+  /** makes room: never from the plane on screen; the largest levels of the planes farthest from it go first */
+  trim(key) {
+    if (this.bytes <= READ_LIMITS.cacheBytes) return;
+    const far = (k) => this.shown === null ? 0 : Math.abs(Number(k.split("/")[1]) - this.shown);
+    const old = [...this.cache].filter((e) => !(e[1] instanceof Promise) && e[0] !== key);
+    old.sort(([a, p], [b, q]) => q.data.byteLength - p.data.byteLength || far(b) - far(a));
+    for (const [k, v] of old) {
+      if (this.bytes <= READ_LIMITS.cacheBytes) break;
+      if (this.shown !== null && !far(k)) continue;
+      this.cache.delete(k);
+      this.bytes -= v.data.byteLength;
+    }
+  }
+  /** plane `z` as shown (the order may be reversed) at a level; decoded and averaged once while it stays in the cache */
   plane(l, z) {
     const key = `${l}/${z}`;
     const hit = this.cache.get(key);
@@ -1131,23 +1188,11 @@ var OpenedImage = class _OpenedImage {
       this.cache.set(key, hit);
       return hit;
     }
-    const { info } = this.opened;
     const p = (async () => {
-      const nc = info.channels.length;
-      const r = l ? halve(await this.plane(l - 1, z), nc) : onCanvas(
-        await this.source.plane(info.options.reverse ? info.size[0] - 1 - z : z).catch(this.readable),
-        info.size[2],
-        info.size[1],
-        nc
-      );
+      const r = l ? halve(await this.plane(l - 1, z), this.opened.info.channels.length) : await this.decoded(z);
       this.cache.set(key, r);
       this.bytes += r.data.byteLength;
-      for (const [k, v] of this.cache) {
-        if (this.bytes <= READ_LIMITS.cacheBytes) break;
-        if (k === key || v instanceof Promise) continue;
-        this.cache.delete(k);
-        this.bytes -= v.data.byteLength;
-      }
+      this.trim(key);
       return r;
     })();
     this.cache.set(key, p);
@@ -1295,6 +1340,10 @@ async function answer(m) {
   if (m.op === "read") {
     const a = await need(m.image).read(m.level, m.box);
     return { value: a, transfer: [a.buffer] };
+  }
+  if (m.op === "look") {
+    images.get(m.image)?.look(m.z);
+    return { value: null };
   }
   if (m.op === "window") return { value: await need(m.image).window(m.z) };
   if (m.op === "fingerprint") return { value: await fingerprint(m.file) };

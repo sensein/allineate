@@ -141,6 +141,15 @@ var UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 var IS_UUID = new RegExp(`^${UUID}$`);
 var ADDRESS2 = new RegExp(`^${BLOBS}/[0-9a-f]{3}/[0-9a-f]{3}/${UUID}$`);
 
+// packages/app/src/facts.ts
+var ALONE = "(?![A-Za-z0-9µ]|[-.,]\\d)";
+var SECTION = new RegExp(`(?<![A-Za-z])(?:section|slice|sec)[ _-]{0,3}(?:(?:no|nr)\\.?|#)?[ _-]{0,3}(\\d{1,5})${ALONE}`, "gi");
+var BARE = new RegExp(`(?<![A-Za-z0-9'’])s[ _-]?(\\d{1,5})${ALONE}`, "gi");
+var OTHERS = new RegExp(
+  "(?<![A-Za-z])(?:sub|subject|mouse|mice|rat|monkey|animal|case|brain|id|region|roi|r|m|ch|channel|scene|series)[ _-]?\\d+(?![A-Za-z0-9])|(?<![A-Za-z0-9])\\d+(?:\\.\\d+)?(?:x|um|µm|nm)(?![A-Za-z0-9])",
+  "gi"
+);
+
 // packages/app/src/image-spec.ts
 function specOf(v) {
   const planes = v.planes?.map(({ section, contrast, position, from, error }) => ({ section, contrast, position, from, error }));

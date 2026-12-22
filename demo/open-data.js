@@ -87,6 +87,11 @@ var ImageHandle = class {
   window(z) {
     return this.reader.call({ op: "window", image: this.image, z });
   }
+  /** the plane on screen: it is decoded first */
+  look(z) {
+    void this.reader.call({ op: "look", image: this.image, z }).catch(() => {
+    });
+  }
   close() {
     void this.reader.call({ op: "close", image: this.image }).catch(() => {
     });
@@ -146,7 +151,7 @@ var Reader = class {
       if (data.ok) p?.res(data.value);
       else
         p?.rej(
-          data.name === "ReadError" ? new ReadError(data.message) : Object.assign(new Error(data.message), data.transient ? { transient: true } : {})
+          data.name === "ReadError" ? new ReadError(data.message) : Object.assign(new Error(data.message), { name: data.name }, data.transient ? { transient: true } : {})
         );
     };
     w.onerror = (e) => {
@@ -320,12 +325,12 @@ var SideFiles = class {
         found.push(small.find((f) => f.path === p));
       if (!at || files.some((f) => f.path === `${at}dataset_description.json`)) break;
     }
-    const said = await inParts(found, 4, async (f) => {
+    const said2 = await inParts(found, 4, async (f) => {
       const j = await this.kept(this.json, f.path, () => this.read(f, signal));
       return j && typeof j === "object" && !Array.isArray(j) ? j : {};
     });
-    const k = said.findIndex((j) => j.PixelSize !== void 0);
-    return { ...sideFile(Object.assign({}, ...[...said].reverse())), ...k >= 0 ? { pixelFile: found[k].path } : {} };
+    const k = said2.findIndex((j) => j.PixelSize !== void 0);
+    return { ...sideFile(Object.assign({}, ...[...said2].reverse())), ...k >= 0 ? { pixelFile: found[k].path } : {} };
   }
   /** the same for several; null where the side files could not be read */
   ofAll(paths, signal) {
@@ -566,47 +571,72 @@ var CONTRASTS = {
   dapi: "DAPI",
   gfp: "GFP"
 };
-var contrastName = (word) => CONTRASTS[word.toLowerCase()] ?? word;
-function guessFacts(path) {
-  const out = {};
-  const parts = path.split("/").slice(0, -1);
-  parts.push(stemOf(path));
-  for (const p of parts.reverse()) {
-    const text2 = p.replace(/(bright|dark)[ _-]field/gi, "$1field");
-    const words = text2.split(/[^A-Za-z0-9&]+/).filter(Boolean);
-    if (out.contrast === void 0) {
-      const hit = words.find((w) => Object.hasOwn(CONTRASTS, w.toLowerCase()));
-      if (hit) out.contrast = contrastName(hit);
-    }
-    if (out.section === void 0) {
-      const m = /(?:^|[^A-Za-z])(?:sections?|slices?|sec|s)[ _-]?(\d{1,5})(?![A-Za-z0-9])/i.exec(text2);
-      if (m) out.section = String(Number(m[1]));
-    }
-  }
-  return out;
+var contrastName = (word) => CONTRASTS[word.toLowerCase().replace(/[ _-](?=field$)/, "")] ?? word;
+var DATES = /(?<!\d)(?:(?:19|20)\d\d([-_. ]?)(?:0[1-9]|1[0-2])\1(?:0[1-9]|[12]\d|3[01])|\d{1,2}([-_.])\d{1,2}\2(?:19|20)\d\d)(?!\d)/g;
+var ALONE = "(?![A-Za-z0-9µ]|[-.,]\\d)";
+var SECTION = new RegExp(`(?<![A-Za-z])(?:section|slice|sec)[ _-]{0,3}(?:(?:no|nr)\\.?|#)?[ _-]{0,3}(\\d{1,5})${ALONE}`, "gi");
+var BARE = new RegExp(`(?<![A-Za-z0-9'’])s[ _-]?(\\d{1,5})${ALONE}`, "gi");
+var SLIDE = /(?<![A-Za-z])slides?[ _-]{0,3}(?:(?:no|nr)\.?|#)?[ _-]{0,3}\d/i;
+var WORD = /(?<![A-Za-z])(?:section|slice|sec)s?[ _-]{0,3}(?:(?:no|nr)\.?|#)?[ _-]{0,3}\d/i;
+var OTHERS = new RegExp(
+  "(?<![A-Za-z])(?:sub|subject|mouse|mice|rat|monkey|animal|case|brain|id|region|roi|r|m|ch|channel|scene|series)[ _-]?\\d+(?![A-Za-z0-9])|(?<![A-Za-z0-9])\\d+(?:\\.\\d+)?(?:x|um|µm|nm)(?![A-Za-z0-9])",
+  "gi"
+);
+var only = (text2, x) => {
+  const all = new Set(Array.from(text2.matchAll(x), (m) => String(Number(m[1]))));
+  return all.size === 1 ? [...all][0] : void 0;
+};
+function guessSection(parts) {
+  const texts = parts.map((p) => p.replace(DATES, "§"));
+  if (texts.some((t) => SLIDE.test(t))) return void 0;
+  for (const t of texts) if (WORD.test(t)) return only(t, SECTION);
+  const name = texts[0];
+  const rest = name.replace(OTHERS, "§").replace(BARE, "§");
+  return /\d/.test(rest) ? void 0 : only(name, BARE);
 }
-var PLACE = /\{(section|contrast|position)\}|\*/g;
+function guessFacts(path) {
+  const parts = [stemOf(path), ...path.split("/").slice(0, -1).reverse()];
+  const section = guessSection(parts);
+  for (const p of parts) {
+    const words = p.replace(/(bright|dark)[ _-]field/gi, "$1field").split(/[^A-Za-z0-9&]+/).filter(Boolean);
+    const hit = words.find((w) => Object.hasOwn(CONTRASTS, w.toLowerCase()));
+    if (hit) return { ...section !== void 0 ? { section } : {}, contrast: contrastName(hit) };
+  }
+  return section !== void 0 ? { section } : {};
+}
+var said = (was, change) => ({
+  ...was,
+  ...change,
+  from: "position" in change || was.position === void 0 ? "stated" : was.from
+});
+var PLACE = /\{(section|contrast|position)\}|\*+/g;
+var quoted = (t) => t.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
+var FIELD_SECTION = "(?:(?<![A-Za-z])(?:section|slice|sec|s)[ _-]?)?(\\d+(?:[-.]\\d+)*(?:[a-z](?![A-Za-z]))?)(?!\\d)(?<!\\dx)";
 function namePattern(pattern) {
   const p = pattern.trim();
   const keys = [];
   let re = "";
   let at = 0;
-  for (const m of p.matchAll(PLACE)) {
-    re += p.slice(at, m.index).replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
+  const places = [...p.matchAll(PLACE)];
+  places.forEach((m, i) => {
+    const before = p.slice(at, m.index);
+    re += quoted(before);
     at = m.index + m[0].length;
     const key = m[1];
-    if (!key) re += ".*?";
-    else if (keys.includes(key)) throw new Error(`{${key}} stands twice in the pattern`);
-    else {
-      keys.push(key);
-      re += key === "position" ? "(\\d+(?:\\.\\d+)?)" : "([^/]+?)";
-    }
-  }
-  const rest = p.slice(at);
+    if (!key) return void (re += ".*");
+    if (keys.includes(key)) throw new Error(`{${key}} stands twice in the pattern`);
+    keys.push(key);
+    const open2 = i > 0 && !before;
+    const next = places[i + 1];
+    const star = next?.index === at && next[0].startsWith("*");
+    if (key === "contrast") re += `${open2 ? "(?<![A-Za-z])" : ""}([^/]+?)${star ? "(?![A-Za-z0-9])" : ""}`;
+    else if (key === "position") re += `${open2 ? "(?<!\\d|\\d\\.)" : ""}(\\d+(?:\\.\\d+)?)(?!\\.?\\d)`;
+    else re += `${open2 ? "(?<!\\d|\\d[-.])" : ""}${FIELD_SECTION}${star ? "(?![-.]\\d|[xµ]|um)" : ""}`;
+  });
   if (/[{}]/.test(p.replace(PLACE, ""))) throw new Error("the pattern knows {section}, {contrast}, {position} and *");
   if (!keys.length) throw new Error("put {section}, {contrast} or {position} where the name says it");
   const whole = p.includes("/");
-  const x = new RegExp(`^${re}${rest.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&")}$`, "i");
+  const x = new RegExp(`^${re}${quoted(p.slice(at))}$`, "i");
   return (path) => {
     const m = x.exec(whole ? path.slice(0, path.lastIndexOf("/") + 1) + stemOf(path) : stemOf(path));
     if (!m) return null;
@@ -614,10 +644,24 @@ function namePattern(pattern) {
     keys.forEach((k, i) => {
       const v = m[i + 1];
       if (k === "position") out.position = Number(v);
-      else out[k] = k === "contrast" ? contrastName(v) : v;
+      else if (k === "contrast") out.contrast = contrastName(v);
+      else out.section = /^\d+$/.test(v) ? String(BigInt(v)) : v;
     });
     return out;
   };
+}
+function patternSample(hits) {
+  const n = hits.length;
+  const which = [
+    ["First", 0],
+    ["Middle", n >> 1],
+    ["Last", n - 1]
+  ];
+  return which.filter(([w]) => n > (w === "First" ? 0 : w === "Last" ? 1 : 2)).map(([w, i]) => {
+    const [name, f] = hits[i];
+    const what = ["section", "contrast", "position"].filter((k) => f[k] !== void 0).map((k) => `${k} ${f[k]}`);
+    return `${w}: ${name}: ${what.join(", ")}.`;
+  }).join(" ");
 }
 function positionsFrom(sections, um) {
   const n = sections.map((s) => {
@@ -692,16 +736,18 @@ function factsEditor(o) {
   const read = () => {
     const rows = o.rows();
     const f = namePattern(pattern.value);
-    const hits = rows.map((r) => [r.key, f(r.path)]).filter((x) => !!x[1]);
+    const hits = rows.flatMap((r) => {
+      const facts = f(r.path);
+      return facts ? [{ ...r, facts }] : [];
+    });
     return { rows, hits };
   };
   pattern.oninput = () => {
     if (!pattern.value.trim()) return tell("");
     try {
       const { rows, hits } = read();
-      const one = hits[0]?.[1];
-      const first = one ? Object.entries(one).map(([k, v]) => `${k} ${v}`) : [];
-      tell(`Fits ${hits.length} of ${rows.length} names${one ? `. The first: ${first.join(", ")}` : ""}`, !hits.length);
+      const sample = patternSample(hits.map((x) => [x.name, x.facts]));
+      tell(`Fits ${hits.length} of ${rows.length} names. ${sample}`.trim(), !hits.length);
     } catch (e) {
       tell(e.message, true);
     }
@@ -714,7 +760,7 @@ function factsEditor(o) {
       onclick: () => {
         try {
           const { rows, hits } = read();
-          if (hits.length) o.set(new Map(hits.map(([k, f]) => [k, { ...o.get(k), ...f, from: "stated" }])));
+          if (hits.length) o.set(new Map(hits.map(({ key, facts }) => [key, said(o.get(key), facts)])));
           tell(`Read from ${hits.length} of ${rows.length} names.`, !hits.length);
         } catch (e) {
           tell(e.message, true);
@@ -752,7 +798,11 @@ function factsEditor(o) {
     "details",
     { id: `${o.id}-factsbox`, className: "od-factsbox" },
     h("summary", {}, "Sections and contrasts"),
-    h("p", { className: "od-note" }, "Images with the same section show the same tissue. Correct here what the names do not say."),
+    h(
+      "p",
+      { className: "od-note" },
+      "Images with the same section show the same tissue. Correct here what the names do not say. In a name, {section} is a number and * is any text."
+    ),
     h("div", { className: "od-row" }, h("label", { htmlFor: `${o.id}-pattern` }, "Names look like"), pattern, use),
     h("div", { className: "od-row" }, h("label", { htmlFor: `${o.id}-apart` }, "From one section number to the next"), apart, " µm", fill),
     say,
@@ -786,14 +836,12 @@ function factsEditor(o) {
     if (key === "contrast") x.setAttribute("list", `${o.id}-contrasts`);
     x.onchange = () => {
       const t = x.value.trim().slice(0, 80);
-      const was = o.get(r.key);
-      const from = key !== "position" && was.position !== void 0 ? was.from : "stated";
-      const f = { ...was, from };
-      if (key !== "position") o.set(/* @__PURE__ */ new Map([[r.key, { ...f, [key]: t ? key === "contrast" ? contrastName(t) : t : void 0 }]]));
+      const set = (change) => o.set(/* @__PURE__ */ new Map([[r.key, said(o.get(r.key), change)]]));
+      if (key !== "position") set({ [key]: t ? key === "contrast" ? contrastName(t) : t : void 0 });
       else {
         const n = t === "0" ? 0 : positive(t);
         if (t && (n === null || twoWays(t))) return tell(`The position of ${r.name} is not a number of µm from 0.`, true);
-        o.set(/* @__PURE__ */ new Map([[r.key, { ...f, position: n ?? void 0 }]]));
+        set({ position: n ?? void 0 });
       }
       tell("");
     };
@@ -861,7 +909,20 @@ function folderOfFiles(files) {
     at: async (path) => by.get(path) ?? null
   };
 }
+async function sameFiles(a, b, items) {
+  if (a.name !== b.name || !items.length) return false;
+  const stamp = async (f, path) => {
+    const x = await (await f.at(path))?.file();
+    return x && `${x.size} ${x.lastModified}`;
+  };
+  const same = await inParts(items, 8, async ({ path }) => {
+    const [p, q] = [await stamp(a, path), await stamp(b, path)];
+    return p !== void 0 && p === q;
+  });
+  return 2 * same.filter(Boolean).length >= items.length;
+}
 var IMAGE2 = /\.(tiff?|btf|png|jpe?g)$/i;
+var OTHER = /\.(czi|svs|nd2|bmp|lif|lsm|vsi|ndpi|scn|mrxs|oi[bf]|jp2|jpx|jxl|webp|gif|heic|dcm|dm[34]|vms|bif|qptiff)$/i;
 var FOLDER_LIMIT = 2e4;
 var PART = 200;
 var FolderCollection = class {
@@ -883,6 +944,8 @@ var FolderCollection = class {
   /** files looked at so far, and whether there are more */
   seen = 0;
   more = false;
+  /** images of other formats, by their ending */
+  others = /* @__PURE__ */ new Map();
   walking = null;
   files = /* @__PURE__ */ new Map();
   json = /* @__PURE__ */ new Map();
@@ -910,12 +973,22 @@ var FolderCollection = class {
         const at = folderOf(f.path);
         this.json.set(at, [...this.json.get(at) ?? [], f]);
       } else if (IMAGE2.test(f.path)) part.push(this.item(f));
+      else {
+        const other = OTHER.exec(f.path)?.[1]?.toUpperCase();
+        if (other) this.others.set(other, (this.others.get(other) ?? 0) + 1);
+      }
       if (part.length >= PART || n % 1e3 === 999 && part.length) {
         yield { items: part };
         part = [];
       }
     }
     yield { items: part };
+  }
+  /** says how many files are images of formats this page does not read; empty when there are none */
+  othersText() {
+    const l = [...this.others].sort((a, b) => b[1] - a[1]);
+    const n = l.reduce((t, [, k]) => t + k, 0);
+    return n ? `${n} file${n === 1 ? "" : "s"} of other formats ${n === 1 ? "is" : "are"} not shown (${l.map(([k, v]) => `${k}: ${v}`).join(", ")}).` : "";
   }
   item(f) {
     this.files.set(f.path, f);
@@ -967,39 +1040,64 @@ var FolderCollection = class {
 async function findAgain(want, folder, tools) {
   const out = new Array(want.length);
   let done = 0;
-  const fits = async (f, w) => {
-    const b = await f?.file().catch(() => null);
-    return b && b.size === w.size && (await tools.fingerprint(b)).digest === w.digest ? b : null;
+  const sizes = new Set(want.map((w) => w.size));
+  const read = /* @__PURE__ */ new Map();
+  const look = (f) => {
+    let p = read.get(f.path);
+    if (!p) {
+      p = (async () => {
+        const file = await f.file();
+        return sizes.has(file.size) ? { file, digest: (await tools.fingerprint(file)).digest } : null;
+      })().catch(() => null);
+      read.set(f.path, p);
+    }
+    return p;
   };
-  const take = (i, f) => {
-    out[i] = f;
+  const fits = async (f, i) => {
+    const w = want[i];
+    const b = out[i] ? null : await look(f);
+    if (!b || out[i] || b.file.size !== w.size || b.digest !== w.digest) return;
+    out[i] = { file: b.file, path: f.path };
     tools.progress?.(++done, want.length);
   };
   await inParts(want, 2, async (w, i) => {
-    const f = await fits(await folder.at(w.path), w);
-    if (f) take(i, f);
+    const f = await folder.at(w.path);
+    if (f) await fits(f, i);
   });
-  const left = /* @__PURE__ */ new Map();
-  want.forEach((w, i) => out[i] || left.set(baseName(w.path), [...left.get(baseName(w.path)) ?? [], i]));
-  if (left.size) {
+  if (done < want.length) {
+    const named = /* @__PURE__ */ new Map();
+    want.forEach((w, i) => out[i] || named.set(baseName(w.path), [...named.get(baseName(w.path)) ?? [], i]));
+    const others = [];
     let seen = 0;
     for await (const f of folder.walk()) {
       if (++seen > 10 * FOLDER_LIMIT || done === want.length) break;
-      for (const i of left.get(baseName(f.path)) ?? []) {
-        const b = out[i] ? null : await fits(f, want[i]);
-        if (b) take(i, b);
-      }
+      for (const i of named.get(baseName(f.path)) ?? []) await fits(f, i);
+      if (IMAGE2.test(f.path)) others.push(f);
     }
+    await inParts(others, 2, async (f) => {
+      for (let i = 0; i < want.length && done < want.length; i++) if (!out[i]) await fits(f, i);
+    });
   }
   const missing = want.filter((_, i) => !out[i]).map((w) => w.path);
   const n = missing.length;
-  if (n) {
-    const some = missing.slice(0, 3).join(", ") + (n > 3 ? ` and ${n - 3} more` : "");
+  if (n)
     throw new Error(
-      `${n} of ${want.length} file${want.length === 1 ? "" : "s"} ${n === 1 ? "is" : "are"} not in "${folder.name}" as the project knows ${n === 1 ? "it" : "them"}: ${some}`
+      `${n} of ${want.length} file${want.length === 1 ? "" : "s"} ${n === 1 ? "is" : "are"} not in "${folder.name}" as the project knows ${n === 1 ? "it" : "them"}: ${some(missing)}`
     );
-  }
-  return out;
+  const paths = out.map((x) => x.path);
+  return {
+    files: out.map((x) => x.file),
+    paths,
+    renamed: want.flatMap(
+      (w, i) => baseName(w.path) === baseName(paths[i]) ? [] : [{ was: baseName(w.path), now: baseName(paths[i]) }]
+    )
+  };
+}
+var some = (l) => l.slice(0, 3).join(", ") + (l.length > 3 ? ` and ${l.length - 3} more` : "");
+var renamedText = (r) => r.length ? `${r.length} file${r.length === 1 ? " has" : "s have"} another name than in the project, with the same content: ${some(r.map((x) => `${x.was} is now ${x.now}`))}.` : "";
+function goneText(e, folder) {
+  const { name } = e;
+  return name === "NotFoundError" || name === "NotReadableError" ? `The folder "${folder}", or a file in it, is no longer where it was. It may have been moved, renamed, changed or deleted. Choose the folder again.` : null;
 }
 
 // packages/app/src/folder-store.ts
@@ -1027,6 +1125,10 @@ var keptFolders = async () => {
   const all = await run("readonly", (s) => s.getAll()).catch(() => []);
   return all.sort((a, b) => b.key - a.key);
 };
+async function keptAs(d) {
+  for (const k of await keptFolders()) if (await d.isSameEntry?.(k.handle).catch(() => false)) return k;
+  return void 0;
+}
 var forgetFolder = (key) => run("readwrite", (s) => s.delete(key));
 async function keepFolder(f) {
   await run("readwrite", (s) => s.put(f));
@@ -1135,14 +1237,16 @@ async function filesOfSpec(s, get = getJson) {
 }
 var SIZE_NOTE = /^Pixel size: /;
 var renamedPlanes = (s, files) => s.planes?.length === files.length ? files.filter((f, i) => {
-  const own = bidsProperties(f.dandi?.path ?? f.name);
+  const path = f.dandi?.path ?? f.local?.path ?? f.name;
+  const [own, guess] = [bidsProperties(path), f.local ? guessFacts(path) : {}];
+  const [section, contrast] = [own.sample ?? guess.section, own.contrast ?? guess.contrast];
   const p = s.planes[i];
-  return own.sample !== void 0 && p.section !== own.sample || own.contrast !== void 0 && p.contrast !== own.contrast;
+  return section !== void 0 && p.section !== section || contrast !== void 0 && p.contrast !== contrast;
 }).length : 0;
-function describe(read, said) {
+function describe(read, said2) {
   const planes = Array.from({ length: read.size[0] }, (_, z) => {
     const own = read.planes?.[z];
-    const q = said.planes?.length === read.size[0] ? said.planes[z] : said.planes?.length === 1 ? { ...said.planes[0], position: void 0, name: void 0 } : void 0;
+    const q = said2.planes?.length === read.size[0] ? said2.planes[z] : said2.planes?.length === 1 ? { ...said2.planes[0], position: void 0, name: void 0 } : void 0;
     const o = own?.orientation;
     const p = { ...own, ...q, name: own?.name ?? q?.name, orientation: o, size: own?.size };
     return Object.fromEntries(Object.entries(p).filter(([, v]) => v !== void 0));
@@ -1150,21 +1254,26 @@ function describe(read, said) {
   const known = planes.some((p) => Object.keys(p).length);
   return {
     ...read,
-    voxel: said.voxel ?? read.voxel,
+    voxel: said2.voxel ?? read.voxel,
     // where a pixel size came from is not said of another one
-    notes: said.voxel && (said.voxel[1] !== read.voxel[1] || said.voxel[2] !== read.voxel[2]) ? read.notes.filter((n) => !SIZE_NOTE.test(n)) : read.notes,
-    shape: read.size[0] === 1 ? "plane" : said.shape ?? read.shape,
+    notes: said2.voxel && (said2.voxel[1] !== read.voxel[1] || said2.voxel[2] !== read.voxel[2]) ? read.notes.filter((n) => !SIZE_NOTE.test(n)) : read.notes,
+    shape: read.size[0] === 1 ? "plane" : said2.shape ?? read.shape,
     ...known ? { planes } : {}
   };
 }
+function planePath(v, z) {
+  const f = v.files.length === v.size[0] ? v.files[v.options.reverse ? v.files.length - 1 - z : z] : void 0;
+  return f && (f.local?.path ?? f.dandi?.path ?? f.name);
+}
 function planeText(v, z) {
   const p = v.planes?.[z];
+  const twice = p?.name !== void 0 && v.planes.some((q, i) => i !== z && q.name === p.name);
   const at = p?.position ?? (v.voxel[0] !== null ? z * v.voxel[0] : void 0);
   const what = [
     p?.section ? `section ${p.section}` : "",
     p?.contrast ?? "",
     at !== void 0 && v.size[0] > 1 ? `${+(at / 1e3).toFixed(3)} mm${p?.from === "assumed" ? " (assumed)" : ""}` : "",
-    !p?.section && p?.name ? p.name : ""
+    twice ? planePath(v, z) ?? p.name : !p?.section && p?.name ? p.name : ""
   ].filter(Boolean);
   return `Plane ${z + 1} of ${v.size[0]}${what.length ? `: ${what.join(", ")}` : ""}`;
 }
@@ -1348,13 +1457,19 @@ function installOpenData(o) {
   let collection = null;
   let items = [];
   let picked = [];
-  let said = /* @__PURE__ */ new Map();
+  let said2 = /* @__PURE__ */ new Map();
+  let unkept = /* @__PURE__ */ new Set();
+  let listKey = {};
+  const madeOf = /* @__PURE__ */ new Map();
+  let twice = /* @__PURE__ */ new Set();
+  const label = (i) => twice.has(i.name) ? i.path : i.name;
   let keptKey = null;
   let dir = null;
   let sort = null;
   let reverse = false;
   let filter = "";
   const SHOW2 = 200;
+  const PICK = 500;
   let more = SHOW2;
   const factsOf = (i) => {
     const { section, sample, contrast, position } = i.props;
@@ -1363,9 +1478,13 @@ function installOpenData(o) {
       ...s !== void 0 ? { section: String(s) } : {},
       ...contrast !== void 0 ? { contrast: String(contrast) } : {},
       ...typeof position === "number" ? { position } : {},
-      ...said.get(i.id)
+      ...said2.get(i.id)
     };
   };
+  const lost = () => unkept.size ? [
+    `sections, contrasts or positions that you gave ${imagesText(unkept.size)} in "Open data" (keep with ${dir ? '"Remember this folder", or ' : ""}"Save project" once the images are open)`
+  ] : [];
+  const mayReplace = async () => !unkept.size || !o.ask || !!await o.ask("Another list replaces this one. Not saved:", lost());
   function begin() {
     stop();
     busy = new AbortController();
@@ -1373,7 +1492,9 @@ function installOpenData(o) {
     search.value = filter = "";
     items = [];
     picked = [];
-    said = /* @__PURE__ */ new Map();
+    said2 = /* @__PURE__ */ new Map();
+    unkept = /* @__PURE__ */ new Set();
+    listKey = {};
     collection = dir = keptKey = null;
     forgetRows();
     more = SHOW2;
@@ -1395,6 +1516,7 @@ function installOpenData(o) {
   async function look() {
     const t = parseTarget(input.value);
     if (!t) return tell("This is not a dandiset number, a link to the DANDI archive or an asset id.", true);
+    if (!await mayReplace()) return;
     const mine = begin();
     keepBox.hidden = furtherButton.hidden = true;
     tell("Asking the archive…");
@@ -1443,11 +1565,11 @@ function installOpenData(o) {
         return tell(`The browser does not let this page read "${k.name}".`, true);
       await then(folderOfHandle(k.handle), k.handle, k);
     } catch (e) {
-      tell(`"${k.name}" cannot be opened (${e.message}). Was it moved or deleted?`, true);
+      tell(goneText(e, k.name) ?? `"${k.name}" cannot be opened: ${e.message}`, true);
     }
   }
-  async function showKept(into, then, only) {
-    const l = canKeep ? (await keptFolders()).filter((k) => only === void 0 || k.name === only) : [];
+  async function showKept(into, then, only2) {
+    const l = canKeep ? (await keptFolders()).filter((k) => only2 === void 0 || k.name === only2) : [];
     into.replaceChildren(
       ...l.flatMap((k) => [
         h("button", { type: "button", className: "od-again", onclick: () => void openKept(k, then) }, `Open "${k.name}" again`),
@@ -1461,8 +1583,9 @@ function installOpenData(o) {
               if (k.key === keptKey) {
                 keptKey = null;
                 keepTick.checked = false;
+                unkept = new Set(said2.keys());
               }
-              void forgetFolder(k.key).then(() => showKept(into, then, only));
+              void forgetFolder(k.key).then(() => showKept(into, then, only2));
             }
           },
           "forget"
@@ -1470,15 +1593,26 @@ function installOpenData(o) {
       ])
     );
   }
-  const readFolder = async (folder, handle_, before) => {
+  async function isSame(folder, handle_) {
+    if (!(collection instanceof FolderCollection)) return false;
+    if (handle_ && dir) return await dir.isSameEntry?.(handle_).catch(() => false) ?? false;
+    return !handle_ && !dir && sameFiles(collection.folder, folder, items);
+  }
+  const readFolder = async (folder, handle_, given) => {
+    const before = given ?? (handle_ ? await keptAs(handle_) : void 0);
+    const again = await isSame(folder, handle_);
+    if (!again && !await mayReplace()) return;
+    const held = again ? { said: said2, unkept, listKey } : null;
     const mine = begin();
     const c = new FolderCollection(folder, tools);
     collection = c;
     dir = handle_;
     keptKey = before?.key ?? null;
-    said = new Map(before?.facts);
+    said2 = new Map([...before?.facts ?? [], ...held?.said ?? []]);
+    if (held) ({ unkept, listKey } = held);
     keepTick.checked = !!before;
     keepBox.hidden = !handle_;
+    if (before && held) void keep();
     await readOn(c, mine);
   };
   void showKept(kept, readFolder);
@@ -1488,11 +1622,13 @@ function installOpenData(o) {
     try {
       if (!await list(c, mine)) return;
       furtherButton.hidden = !c.more;
+      const others = c.othersText();
+      const rest = others ? ` ${others}` : "";
       const looked = c.more ? ` The first ${c.seen} files were looked at.` : "";
-      if (items.length) tell(`${imagesText(items.length)} in the folder "${c.title}".${looked}`);
-      else tell(`The folder "${c.title}" has no TIFF, PNG or JPEG images. OME-Zarr and NIfTI come later.${looked}`, true);
+      if (items.length) tell(`${imagesText(items.length)} in the folder "${c.title}".${rest}${looked}`);
+      else tell(`The folder "${c.title}" has no TIFF, PNG or JPEG images. OME-Zarr and NIfTI come later.${rest}${looked}`, true);
     } catch (e) {
-      if (!mine.signal.aborted) tell(`The folder cannot be read: ${e.message}`, true);
+      if (!mine.signal.aborted) tell(goneText(e, c.title) ?? `The folder cannot be read: ${e.message}`, true);
     }
   }
   const furtherButton = h(
@@ -1509,15 +1645,33 @@ function installOpenData(o) {
     "Look at more files"
   );
   const keepTick = h("input", { type: "checkbox", id: "od-keep", onchange: () => void keep(true) });
-  const keepBox = h("label", { className: "od-check", hidden: true }, keepTick, "Remember this folder and its sections in this browser");
+  const keepBox = h(
+    "div",
+    { id: "od-keepbox", hidden: true },
+    h("label", { className: "od-check" }, keepTick, "Remember this folder and its sections in this browser"),
+    h(
+      "p",
+      { className: "od-note" },
+      "Other pages on sensein.group, including test versions of this site, could then read this folder. Do not tick it for confidential data."
+    )
+  );
   async function keep(changed = false) {
     try {
       if (keepTick.checked && dir) {
-        keptKey ??= Date.now();
-        await keepFolder({ key: keptKey, name: dir.name, handle: dir, facts: [...said] });
+        const list2 = listKey;
+        const d = dir;
+        const key = keptKey ?? (await keptAs(d))?.key ?? Date.now();
+        if (list2 !== listKey) return;
+        keptKey = key;
+        const now = [...said2];
+        await keepFolder({ key, name: d.name, handle: d, facts: now });
+        if (list2 === listKey) {
+          for (const [k, f] of now) if (said2.get(k) === f) unkept.delete(k);
+        }
       } else if (changed && keptKey !== null) {
         const k = keptKey;
         keptKey = null;
+        unkept = new Set(said2.keys());
         await forgetFolder(k);
       }
       if (changed) await showKept(kept, readFolder);
@@ -1537,7 +1691,17 @@ function installOpenData(o) {
   const back = h("input", { type: "checkbox", id: "od-reverse", onchange: () => (reverse = back.checked, renderRows()) });
   const all = h(
     "button",
-    { type: "button", id: "od-all", onclick: () => (picked = picked.length ? [] : shownItems().slice(0, 500), renderRows()) },
+    {
+      type: "button",
+      id: "od-all",
+      onclick: () => {
+        const list2 = shownItems();
+        const none = picked.length > 0;
+        picked = none ? [] : list2.slice(0, PICK);
+        renderRows();
+        if (!none && list2.length > PICK) tell(`The first ${PICK} of ${list2.length} images are picked: "Pick all shown" stops there.`);
+      }
+    },
     "Pick all shown"
   );
   const openButton = h(
@@ -1547,13 +1711,16 @@ function installOpenData(o) {
   );
   const facts = factsEditor({
     id: "od",
-    rows: () => (picked.length ? inListOrder(picked) : shownItems()).map((i) => ({ key: i.id, name: i.name, path: i.path })),
+    rows: () => (picked.length ? inListOrder(picked) : shownItems()).map((i) => ({ key: i.id, name: label(i), path: i.path })),
     get: (k) => {
       const i = items.find((x) => x.id === k);
       return i ? factsOf(i) : {};
     },
     set(changes) {
-      for (const [k, f] of changes) said.set(k, f);
+      for (const [k, f] of changes) {
+        said2.set(k, f);
+        unkept.add(k);
+      }
       if (!sort) sort = [...changes.values()].every((f) => f.position !== void 0) ? "position" : changes.size > 1 ? "section" : null;
       renderList();
       void keep();
@@ -1583,9 +1750,11 @@ function installOpenData(o) {
   const shownItems = () => inOrder(filter ? items.filter((i) => i.path.toLowerCase().includes(filter)) : items);
   const inListOrder = inOrder;
   function renderList() {
+    const names = /* @__PURE__ */ new Set();
+    twice = new Set(items.filter((i) => names.has(i.name) || !names.add(i.name)).map((i) => i.name));
     const f = items.map(factsOf);
     const value = (n, key) => key === "section" || key === "position" || key === "contrast" ? f[n][key] : items[n].props[key];
-    const own = items.some((i) => i.props.section !== void 0 || said.has(i.id));
+    const own = items.some((i) => i.props.section !== void 0 || said2.has(i.id));
     const have = (collection?.properties ?? []).filter(
       (p) => (p.key !== "section" || own) && new Set(items.map((_, n) => value(n, p.key))).size > 1
     );
@@ -1662,6 +1831,7 @@ function installOpenData(o) {
         box(li).checked = on.has(i);
         li.className = on.has(i) ? "on" : "";
         li.querySelector("small").textContent = factText(i);
+        li.querySelector(".od-name").firstChild.nodeValue = label(i);
         return li;
       })
     );
@@ -1733,7 +1903,7 @@ function installOpenData(o) {
       } else if (k) from = `The images have different pixel sizes (${k.differ}): a stack has one. `;
       const planes = withFacts(
         r.planes,
-        list2.map((i) => said.get(i.id))
+        list2.map((i) => said2.get(i.id))
       );
       const info = describe(im.info, { voxel, planes });
       if (k && "um" in k) info.notes = [...info.notes, `Pixel size: ${k.how}.`];
@@ -1741,13 +1911,15 @@ function installOpenData(o) {
       const complete = voxel[1] !== null && voxel[2] !== null && (info.size[0] === 1 || voxel[0] !== null && !im.opened.shapeUnknown) && !im.opened.series && !im.opened.times;
       handle?.close();
       handle = im;
+      if (c) madeOf.set(info.id, { list: listKey, ids: list2.map((i) => i.id) });
       if (complete) return void await put(info, r.files, local);
       tell("");
       ask(info, { opened: im.opened, from, ...thickness ? { thickness } : {} }, async (answer) => {
         await put(describe(info, answer), r.files, local);
       });
     } catch (e) {
-      if (!mine.signal.aborted) tell(String(e.message ?? e), true);
+      const c = collection;
+      if (!mine.signal.aborted) tell(c instanceof FolderCollection && goneText(e, c.title) || String(e.message ?? e), true);
     }
   }
   async function put(info, files, local) {
@@ -1779,13 +1951,13 @@ function installOpenData(o) {
     const aligned = h("input", { type: "radio", name: "od-shape", value: "volume", checked: info.shape === "volume" });
     const loose = h("input", { type: "radio", name: "od-shape", value: "sections", checked: info.shape !== "volume" });
     const open2 = h("button", { type: "submit", id: "od-ok", className: "od-primary" });
-    const label = () => {
+    const label2 = () => {
       const known_ = positive(px.value) !== null;
       open2.textContent = known2.again ? "Use this" : known_ ? "Open" : "Open in pixels";
       state.textContent = known_ ? "" : "Without it the image opens in pixels: no lengths or areas in micrometers. You can give it later; what you draw stays where it is.";
     };
     const state = h("p", { className: "od-note", id: "od-pxstate" });
-    px.oninput = label;
+    px.oninput = label2;
     const facts2 = [
       `${info.size[2]} x ${info.size[1]} pixels`,
       stack ? `${info.size[0]} planes` : "one plane",
@@ -1793,7 +1965,7 @@ function installOpenData(o) {
       info.dtype,
       info.format
     ].join(", ");
-    const use = (to, v, text2) => h("button", { type: "button", className: "od-link", onclick: () => (to.value = show(v), label()) }, text2);
+    const use = (to, v, text2) => h("button", { type: "button", className: "od-link", onclick: () => (to.value = show(v), label2()) }, text2);
     const f = h(
       "form",
       { id: "od-ask" },
@@ -1836,7 +2008,11 @@ function installOpenData(o) {
     let planes = null;
     if (stack && known2.again) {
       const now = Array.from({ length: info.size[0] }, (_, z) => ({ ...info.planes?.[z] }));
-      const list2 = now.map((p, z) => ({ key: String(z), name: `${z + 1}. ${p.name ?? "plane"}`, path: p.name ?? "" }));
+      const same = new Set(now.map((p) => p.name)).size < now.length;
+      const list2 = now.map((p, z) => {
+        const path = planePath(info, z) ?? p.name ?? "";
+        return { key: String(z), name: `${z + 1}. ${same && path || p.name || "plane"}`, path };
+      });
       const editor = factsEditor({
         id: "od-this",
         rows: () => list2,
@@ -1888,7 +2064,7 @@ function installOpenData(o) {
         tell(err.message, true);
       });
     };
-    label();
+    label2();
     listBox.hidden = true;
     form.hidden = examples.hidden = folderBox.hidden = true;
     dlg.classList.add("od-asking");
@@ -1897,7 +2073,7 @@ function installOpenData(o) {
     px.focus();
     px.select();
   }
-  async function shownFrom(s, files, local) {
+  async function shownFrom(s, files, local, note = "") {
     const im = await reader.open(local ? [...local] : files.map(inputOf), { ...s.options, known: files });
     if (im.info.id !== s.id) {
       im.close();
@@ -1906,16 +2082,17 @@ function installOpenData(o) {
     handle?.close();
     handle = im;
     const info = describe(im.info, { voxel: s.voxel, shape: s.shape, ...s.planes ? { planes: s.planes } : {} });
-    const n = local ? 0 : renamedPlanes(s, files);
+    const n = renamedPlanes(s, files);
+    const one = n === 1;
+    const other = n ? `The ${local ? "project" : "link or"} file gives ${n} plane${one ? "" : "s"} another section or contrast than the file name${one ? "" : "s"}.` : "";
+    const text2 = [note, other].filter(Boolean).join(" ");
     const windows = info.rgb ? [] : await im.window(info.shape === "volume" ? Math.floor(info.size[0] / 2) : 0);
     return {
       info,
       files,
       windows,
       ...local ? { local } : {},
-      ...n ? {
-        say: `The link or file gives ${n} plane${n === 1 ? "" : "s"} another section or contrast than the file name${n === 1 ? "" : "s"}.`
-      } : {}
+      ...text2 ? { say: text2 } : {}
     };
   }
   function askFolder(s) {
@@ -1932,17 +2109,18 @@ function installOpenData(o) {
         checking = (t) => closed && tell(t);
         tell("Looking for the files…");
         try {
-          const local = await findAgain(want, folder, tools);
+          const found = await findAgain(want, folder, tools);
+          const local = found.files;
           const files = want.map((w, i) => ({
             name: local[i].name,
             size: w.size,
             digest: w.digest,
-            local: { folder: folder.name, path: w.path }
+            local: { folder: folder.name, path: found.paths[i] }
           }));
-          const im = await shownFrom(s, files, local);
+          const im = await shownFrom(s, files, local, renamedText(found.renamed));
           if (closed) end(im);
         } catch (e) {
-          tell(`${e.message}. Choose another folder, or close this.`, true);
+          tell(goneText(e, folder.name) ?? `${e.message}. Choose another folder, or close this.`, true);
         }
       };
       const again = h("span", {});
@@ -2008,6 +2186,33 @@ function installOpenData(o) {
       }
       return shownFrom(s, await filesOfSpec({ files: s.files }, get));
     },
+    /** what the person typed in the list and is kept nowhere else, in words; empty: nothing */
+    lost,
+    /** takes corrections made on the image on screen into the list it was opened from; false: that list is gone */
+    take(was, now) {
+      const from = madeOf.get(now.id);
+      if (!from || from.list !== listKey || from.ids.length !== now.size[0]) return false;
+      from.ids.forEach((id, z) => {
+        const [a, b] = [was.planes?.[z], now.planes?.[z]];
+        if (["section", "contrast", "position", "from"].every((k) => a?.[k] === b?.[k])) return;
+        said2.set(id, { section: b?.section, contrast: b?.contrast, position: b?.position, from: b?.from });
+        unkept.add(id);
+      });
+      renderList();
+      void keep();
+      return true;
+    },
+    /** a project file holds this image now, with what was said about its planes */
+    projectSaved(info) {
+      const from = madeOf.get(info.id);
+      if (from?.list !== listKey) return;
+      from.ids.forEach((id, z) => {
+        const i = items.find((x) => x.id === id);
+        const f = i ? factsOf(i) : {};
+        const p = info.planes?.[from.ids.length === info.size[0] ? z : 0];
+        if (f.section === p?.section && f.contrast === p?.contrast && f.position === p?.position) unkept.delete(id);
+      });
+    },
     /** for tests: the readers' answers without the dialog */
     examine,
     look
@@ -2016,6 +2221,7 @@ function installOpenData(o) {
 export {
   describe,
   installOpenData,
+  planePath,
   planeText,
   readSpec,
   specOf

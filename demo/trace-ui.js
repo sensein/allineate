@@ -66,7 +66,7 @@ const LINE_SHADER = `void main() {
 
 // linkGate(P, { outlines, voxels }, id): asked before a link's outlines are redrawn (issue #69); throws (a 403) while the person has not
 // agreed, i.e. beyond the automatic budget of the hook's RunBudget. Drawing loads Python (Pyodide) and fills on the main thread.
-export function installTrace({ core, say, openSource, imageSource, segUrl, segSource, pyCall, here, segAlpha, linkGate = () => {} }) {
+export function installTrace({ core, say, openSource, imageSource, segUrl, segSource, pyCall, here, segAlpha, linkGate = () => {}, unreadable = () => null }) {
   const setLayerList = (mutate) => core.setLayers(mutate);                       // only the layer list: view, layout, display dimensions stay
   let store = new TraceStore();
   const opt = { on: false, tool: 'freehand', task: 'regions', cls: 5, mode: 'add', fill: true, simplify: 0.5, smooth: 0, annotator: 'anonymous', label: null };   // simplify: in label voxels
@@ -81,6 +81,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const isClass = (c) => c in CLASS_NAMES;
   const labelFor = (spec) => (opt.label && opt.label.source !== 'list' ? { ...opt.label, class: spec.cls } : listLabel(spec.task, spec.cls, className(spec.cls)));
   const note = (t) => { status = t; say(t); };
+  const NOTHING_THERE = (why) => `nothing can be drawn on this plane, because its image is not there: ${why}`;
 
   // ---- the label grid: one pyramid level of the image volume, fixed by the first stroke (or a loaded document)
   const names = () => core.dimensionNames();
@@ -173,6 +174,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     if (vertices.length < minVertices(kind)) return fail(`trace: ${what} too short`);
     if (vertices.length > MAX_VERTICES) return fail(`trace: ${what} has ${vertices.length} points (limit ${MAX_VERTICES}); draw it in parts`);
     if (index < 0 || index >= g.shape[ai]) { lastTry = { axis, index, kind, idx: idx || dimIdx(), names: names(), p0: points[0], display: core.displayDimensionIndices() }; return fail('trace: the plane is outside the volume'); }
+    const why = quiet ? null : unreadable(axis, index); if (why) return fail(NOTHING_THERE(why));
     let lo = [Infinity, Infinity], hi = [-Infinity, -Infinity]; for (const v of vertices) { lo = [Math.min(lo[0], v[0]), Math.min(lo[1], v[1])]; hi = [Math.max(hi[0], v[0]), Math.max(hi[1], v[1])]; }
     const shape2 = [g.shape[AXIS_INDEX[pa]], g.shape[AXIS_INDEX[pb]]], spacing = [g.vs[AXIS_INDEX[pa]], g.vs[AXIS_INDEX[pb]]];
     lastTry = { axis, index, kind, lo: lo.map((v) => +v.toFixed(1)), hi: hi.map((v) => +v.toFixed(1)), shape: shape2, level: g.level, off: g.off };
@@ -251,6 +253,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     if (opt.tool === 'edit') { editDown(ev, panel); return; }
     const axis = planeAxis(panel.projection().viewportNormal, core.displayDimensionIndices(), names());
     stop(ev); if (!axis) { note('trace: draw on an x-y, x-z or y-z panel (this one is oblique)'); return; }
+    { const why = unreadable(axis); if (why) { note('trace: ' + NOTHING_THERE(why)); return; } }
     const kind = opt.tool === 'line' || opt.tool === 'polygon' ? opt.tool : 'freehand';
     drawing = { panel, axis, kind, clicks: kind === 'polygon', pts: [], scr: [], hover: null, moved: 0, down: { x: ev.clientX, y: ev.clientY }, ov: overlay(panel, kind),
       spec: { task: opt.task, cls: opt.cls, mode: opt.mode } };

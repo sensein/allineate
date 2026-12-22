@@ -131,6 +131,11 @@ var ImageHandle = class {
   window(z) {
     return this.reader.call({ op: "window", image: this.image, z });
   }
+  /** the plane on screen: it is decoded first */
+  look(z) {
+    void this.reader.call({ op: "look", image: this.image, z }).catch(() => {
+    });
+  }
   close() {
     void this.reader.call({ op: "close", image: this.image }).catch(() => {
     });
@@ -190,7 +195,7 @@ var Reader = class {
       if (data.ok) p?.res(data.value);
       else
         p?.rej(
-          data.name === "ReadError" ? new ReadError(data.message) : Object.assign(new Error(data.message), data.transient ? { transient: true } : {})
+          data.name === "ReadError" ? new ReadError(data.message) : Object.assign(new Error(data.message), { name: data.name }, data.transient ? { transient: true } : {})
         );
     };
     w.onerror = (e) => {
@@ -229,6 +234,9 @@ var FileVolumes = class {
   open = /* @__PURE__ */ new Map();
   /** images that ended the worker: they are not tried again */
   failed = /* @__PURE__ */ new Map();
+  /** why the last read of a plane failed; `lasting`: the file is the reason, not the network */
+  badPlanes = /* @__PURE__ */ new Map();
+  looked = /* @__PURE__ */ new Map();
   has(id) {
     return FILE_VOLUME_ID.test(id) && !!this.find(id);
   }
@@ -240,12 +248,29 @@ var FileVolumes = class {
     if (!p) {
       p = this.reader.open(o.files, { ...o.info.options, known: o.info.files }).then((h) => {
         if (h.info.id !== id) throw new ReadError("the files are not those of the image");
+        const z = this.looked.get(id);
+        if (z !== void 0) h.look(z);
         return h;
       });
       this.open.set(id, p);
       p.catch(() => this.open.delete(id));
     }
     return p;
+  }
+  /** the plane of an image that is on screen: it is read before its neighbors */
+  look(id, z) {
+    if (this.looked.get(id) === z) return;
+    this.looked.set(id, z);
+    void this.open.get(id)?.then(
+      (h) => this.looked.get(id) === z && h.look(z),
+      () => {
+      }
+    );
+  }
+  /** why a plane cannot be shown (`lasting`: and will not be, because of its file); null when nothing is known against it */
+  problem(id, z) {
+    const all = this.failed.get(id);
+    return this.badPlanes.get(id)?.get(z) ?? (all === void 0 ? null : { why: all, lasting: true });
   }
   /** the volume at an address (fileVolumeAddress): an image open here, with the voxel size the address gives */
   provider(address) {
@@ -260,8 +285,12 @@ var FileVolumes = class {
         if (why) throw new ReadError(why);
         const h = await this.handle(id);
         try {
-          return await h.read(Number(scale.key), box);
+          const v = await h.read(Number(scale.key), box);
+          this.badPlanes.get(id)?.delete(box[4]);
+          return v;
         } catch (e) {
+          const bad = this.badPlanes.get(id) ?? /* @__PURE__ */ new Map();
+          this.badPlanes.set(id, bad.set(box[4], { why: e.message, lasting: e instanceof ReadError }));
           if (await this.open.get(id)?.catch(() => null) !== h) this.failed.set(id, e.message);
           throw e;
         }

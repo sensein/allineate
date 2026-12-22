@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import type { FileRef, VolumeInfo } from '@hwseg/core';
-import { guessFacts, inStackOrder, namePattern, positionsFrom, withFacts } from '../src/facts.js';
+import { guessFacts, inStackOrder, namePattern, patternSample, positionsFrom, said, withFacts } from '../src/facts.js';
 import {
   findAgain,
   FolderCollection,
@@ -11,8 +11,11 @@ import {
   type DirHandle,
   type FileHandle,
   type FolderItem,
+  goneText,
+  renamedText,
+  sameFiles,
 } from '../src/folder.js';
-import { localFiles, readSpec, specOf } from '../src/image-spec.js';
+import { localFiles, planeText, readSpec, renamedPlanes, specOf } from '../src/image-spec.js';
 
 type Tree = { [name: string]: Tree | string };
 /** a directory handle over a tree of texts, that counts the files it opens */
@@ -56,6 +59,37 @@ describe('sections and contrasts', () => {
     expect(guessFacts('dark field/slice-003.png')).toEqual({ section: '3', contrast: 'darkfield' });
     expect(guessFacts('constructor/mouse12_x3.tif')).toEqual({});
   });
+  it('a guess is a section number, or there is none', () => {
+    const section = (p: string) => guessFacts(p).section;
+    // the words come before a bare "s": here S1 and S3 are animals or slides
+    for (const n of [1, 2, 52]) expect(section(`S1_slice${String(n).padStart(3, '0')}_BF.jpg`)).toBe(String(n));
+    expect(section('S3_section_7_NS.tif')).toBe('7');
+    expect(section('slide_s1_sec_0101_DF.tif')).toBe('101');
+    expect(section('section no. 12.tif')).toBe('12');
+    // a bare one, when nothing else can be it
+    expect(section('M23_s001_NS_10x.tif')).toBe('1');
+    expect(section('Brain1-S12-DAPI.tif')).toBe('12');
+    expect(section('sub-01_s012_2.5um.tif')).toBe('12');
+    expect(section('2024-05-01_s2_he.jpg')).toBe('2');
+    expect(section('Case5 S02 R1 GFP.tif')).toBe('2');
+    expect(section('section 7/s2.tif')).toBe('7');
+    for (const none of [
+      'S3-s1-DAPI.png', // two of them
+      'S1_001_BF.tif', // 001 may be the section
+      'S1_img0012.tif',
+      'Slide1-S3.tif', // counted anew on each slide
+      'slide 4/section2.tif',
+      'section_2024_05_01.tif',
+      'IMG_0012.JPG',
+      'slice_10x.tif',
+      'slices 40um/brain_3.tif',
+      'sections 5-8.tif',
+      'S1_section012a.tif',
+      'section 3 slice 2.tif',
+      'mousebrain_12_DF.tif',
+    ])
+      expect([none, section(none)]).toEqual([none, undefined]);
+  });
   it('a pattern says where they stand', () => {
     const f = namePattern('*_{section}_{contrast}');
     expect(f('a/brain_12_BF.tif')).toEqual({ section: '12', contrast: 'brightfield' });
@@ -65,7 +99,38 @@ describe('sections and contrasts', () => {
       section: '3b',
       position: 120.5,
     });
+    // `*` takes what it can, a field takes the whole number
+    expect(f('M23_brain_1_DF.tif')).toEqual({ section: '1', contrast: 'darkfield' });
+    expect(f('M23_left_012_dark_field.tif')).toEqual({ section: '12', contrast: 'darkfield' });
+    expect(f('mouse12_brain_DF.tif')).toBeNull();
+    const g = namePattern('*slice{section}*');
+    expect(['001', '010', '052', '012a'].map((n) => g(`S1_slice${n}_BF.jpg`)?.section)).toEqual(['1', '10', '52', '012a']);
+    expect(namePattern('*-s{section}-*')('S3-s52-DAPI.png')).toEqual({ section: '52' });
+    expect(namePattern('*_{section}_*')('M23_s045_10x_DF.tif')).toEqual({ section: '45' });
+    expect(namePattern('*_{contrast}*')('M23_brain_DF.tif')).toEqual({ contrast: 'darkfield' });
+    expect(namePattern('{section}-{position}')('12-600.5.tif')).toEqual({ section: '12', position: 600.5 });
+    expect(namePattern('*{position}')('a120.5.tif')).toEqual({ position: 120.5 });
     for (const bad of ['', 'abc', '{sectoin}', '{section}{section}']) expect(() => namePattern(bad)).toThrow();
+  });
+  it('a pattern shows the first, the middle and the last name it reads', () => {
+    const f = namePattern('*slice{section}*');
+    const hits = Array.from({ length: 52 }, (_, i) => `S1_slice${String(i + 1).padStart(3, '0')}_BF.jpg`).map((n) => [n, f(n)!] as const);
+    expect(patternSample(hits)).toBe(
+      'First: S1_slice001_BF.jpg: section 1. Middle: S1_slice027_BF.jpg: section 27. Last: S1_slice052_BF.jpg: section 52.',
+    );
+    expect(patternSample(hits.slice(0, 1))).toBe('First: S1_slice001_BF.jpg: section 1.');
+    expect(patternSample([])).toBe('');
+  });
+  it('an assumed position stays assumed when a section or contrast is named', () => {
+    const was = { section: '3', position: 120, from: 'assumed' } as const;
+    expect(said(was, namePattern('s{section}_{contrast}')('s4_DF.tif')!)).toEqual({
+      section: '4',
+      contrast: 'darkfield',
+      position: 120,
+      from: 'assumed',
+    });
+    expect(said(was, { position: 90 }).from).toBe('stated');
+    expect(said({ section: '3', from: 'assumed' }, { section: '4' }).from).toBe('stated');
   });
   it('positions follow from section numbers, and an order keeps one section together', () => {
     expect(positionsFrom(['s3', '5', '3'], 60)).toEqual([0, 120, 0]);
@@ -113,6 +178,27 @@ describe('a folder', () => {
     expect((await all(c)).map((i) => i.path)).toEqual(['sub-1/sub-1_sample-3_BF.png']);
     expect(c.more).toBe(false);
   });
+  it('counts the images of formats it does not read', async () => {
+    const t = { 'a.czi': 'x', 'b.CZI': 'x', x: { 'c.svs': 'x', 'd.bmp': 'x' }, 'n.txt': 'x', 'z.tif': 'x' };
+    const c = new FolderCollection(folderOfHandle(dir('brain', t)), tools);
+    await all(c);
+    expect(c.othersText()).toBe('4 files of other formats are not shown (CZI: 2, SVS: 1, BMP: 1).');
+  });
+  it('a folder that went away is said in plain words', () => {
+    expect(goneText(new DOMException('x', 'NotFoundError'), 'brain')).toMatch(
+      /^The folder "brain", or a file in it, is no longer where it was/,
+    );
+    expect(goneText(new Error('x'), 'brain')).toBeNull();
+  });
+  it('a folder input chosen again is the same folder when its files are', async () => {
+    const f = (p: string, t: number) =>
+      Object.defineProperty(new File(['one'], p.split('/').pop()!, { lastModified: t }), 'webkitRelativePath', { value: p });
+    const l = [{ path: 's1.tif' }, { path: 's2.tif' }];
+    const a = folderOfFiles([f('brain/s1.tif', 1), f('brain/s2.tif', 2)]);
+    expect(await sameFiles(a, folderOfFiles([f('brain/s1.tif', 1), f('brain/s3.tif', 2)]), l)).toBe(true);
+    expect(await sameFiles(a, folderOfFiles([f('brain/s1.tif', 7), f('brain/s2.tif', 8)]), l)).toBe(false); // another animal
+    expect(await sameFiles(a, folderOfFiles([f('brain2/s1.tif', 1), f('brain2/s2.tif', 2)]), l)).toBe(false);
+  });
   it('the files of a folder input are the same', async () => {
     const f = (p: string) => Object.defineProperty(new File(['one'], p.split('/').pop()!), 'webkitRelativePath', { value: p });
     const folder = folderOfFiles([f('brain/DF/s1.tif'), f('brain/.git/x.tif'), f('brain/top.png'), f('brain/a.zarr/0/0.tif')]);
@@ -129,10 +215,26 @@ describe('a folder', () => {
         ['DF/s2.tif', 'two'],
       ].map(async ([p, t]) => ({ path: p!, size: 3, digest: (await fingerprint(new File([t!], 'x'))).digest })),
     );
-    const names = async (t: Tree) => (await findAgain(want, folderOfHandle(dir('f', t)), tools)).map((f) => f.name);
+    const names = async (t: Tree) => (await findAgain(want, folderOfHandle(dir('f', t)), tools)).files.map((f) => f.name);
     expect(await names(tree)).toEqual(['s1.tif', 's2.tif']);
     expect(await names(tree.DF as Tree)).toEqual(['s1.tif', 's2.tif']);
     expect(await names({ up: { old: { 's1.tif': 'eno' }, ...tree } })).toEqual(['s1.tif', 's2.tif']);
+    // under other names too, and which
+    const again = async (t: Tree) => {
+      const r = await findAgain(want, folderOfHandle(dir('f', t)), tools);
+      return [await Promise.all(r.files.map((f) => f.text())), r.paths, renamedText(r.renamed)];
+    };
+    expect(await again({ DF: { 's01.tif': 'one', 's2.tif': 'two' } })).toEqual([
+      ['one', 'two'],
+      ['DF/s01.tif', 'DF/s2.tif'],
+      '1 file has another name than in the project, with the same content: s1.tif is now s01.tif.',
+    ]);
+    expect(await again({ DF: { 's1.tif': 'two', 's2.tif': 'one' } })).toEqual([
+      ['one', 'two'],
+      ['DF/s2.tif', 'DF/s1.tif'],
+      '2 files have another name than in the project, with the same content: s1.tif is now s2.tif, s2.tif is now s1.tif.',
+    ]);
+    expect((await again(tree))[2]).toBe('');
     await expect(names({ DF: { 's1.tif': 'one', 's2.tif': 'owt' } })).rejects.toThrow(/1 of 2 files is not in "f".*DF\/s2\.tif/);
   });
 });
@@ -151,6 +253,32 @@ describe('a project with images of a folder', () => {
     const s = readSpec(JSON.parse(JSON.stringify(specOf(info))));
     expect(s.folder).toBe('brain');
     expect(localFiles(s)).toEqual([{ path: 'DF/s1.tif', size: 3, digest }]);
+  });
+  it('that give a section another number than its name are counted', () => {
+    const planes = [{ section: '1', contrast: 'darkfield' }];
+    expect(renamedPlanes(readSpec({ ...specOf(info), planes }), info.files)).toBe(0);
+    expect(renamedPlanes(readSpec({ ...specOf(info), planes: [{ section: '2', contrast: 'darkfield' }] }), info.files)).toBe(1);
+  });
+  it('planes from files with one name are told apart by their folders', () => {
+    const file = (p: string) => ({ name: 's1.tif', size: 3, digest, local: { folder: 'brain', path: p } });
+    const v = {
+      ...info,
+      size: [3, 1, 1],
+      files: [file('A/s1.tif'), file('B/s1.tif'), { ...file('B/s2.tif'), name: 's2.tif' }],
+    } as VolumeInfo;
+    const w = {
+      ...v,
+      planes: [
+        { name: 's1.tif', section: '1' },
+        { name: 's1.tif', section: '1' },
+        { name: 's2.tif', section: '2' },
+      ],
+    };
+    expect([0, 1, 2].map((z) => planeText(w, z))).toEqual([
+      'Plane 1 of 3: section 1, A/s1.tif',
+      'Plane 2 of 3: section 1, B/s1.tif',
+      'Plane 3 of 3: section 2',
+    ]);
   });
   it('is not trusted', () => {
     const s = specOf(info);

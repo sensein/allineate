@@ -25,6 +25,10 @@ async function answer(m: Exclude<ReaderRequest, { op: 'ping' }>): Promise<{ valu
     const a = await need(m.image).read(m.level, m.box);
     return { value: a, transfer: [a.buffer] };
   }
+  if (m.op === 'look') {
+    images.get(m.image)?.look(m.z);
+    return { value: null };
+  }
   if (m.op === 'window') return { value: await need(m.image).window(m.z) };
   if (m.op === 'fingerprint') return { value: await fingerprint(m.file) };
   images.delete(m.image);
