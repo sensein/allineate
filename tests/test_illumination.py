@@ -1,4 +1,6 @@
 """Illumination fields of a stitched slab (issue #233) on a synthetic slab with known tissue, gains and faces."""
+import json
+
 import numpy as np
 import pytest
 
@@ -286,3 +288,20 @@ def test_a_box_of_one_row_gets_the_same_field(fitted):
         whole = fld.fields(1, sp, ((0, 2), (0, 64 * f), (50, 53)))[0]
         rows = np.concatenate([fld.fields(1, sp, ((0, 2), (y, y + 1), (50, 53)))[0] for y in range(64 * f)], 1)
         assert np.allclose(whole, rows, rtol=1e-5)
+
+
+def test_pack_gives_the_same_field_back():
+    """The web app's files (pack) hold the field: same gains to a fraction of a percent, and 16-bit counts keep no data."""
+    y, x = np.mgrid[0:120, 0:200]
+    top, thick = 300 + 1.5 * y + 0.4 * x, 1500 + 60 * np.sin(x / 40)
+    rng = np.random.default_rng(0)
+    f = IL.IlluminationField((82.0, 116.0, 82.0), (100.0, 0.0, 0.0), 64 * 116.0, 12.0, [(100.0, 0.0, 0.0), (160.0, 6496.0, 0.0)],
+                             np.array([0.1, -0.1]), rng.normal(0, 0.1, 64), rng.normal(0, 0.05, 64), np.linspace(-0.4, 0.3, 12),
+                             top, top + thick, np.ones(top.shape, bool), None, 0.02)
+    f.rows_fine = np.repeat(f.rows, 8)
+    g = IL.IlluminationField.unpack(json.loads(json.dumps(f.pack())), f.strip_origin_um)
+    for sp in ((82.0, 116.0, 82.0), (10.25, 14.5, 10.25)):
+        box = ((10, 20), (3, 40), (30, 90))
+        for i in (0, 1):
+            assert np.allclose(f.fields(i, sp, box)[0], g.fields(i, sp, box)[0], rtol=5e-3)
+    assert IL.counts16([0.0, 0.5, 0.2, 7.5, 7.4, 1e6]).tolist() == [0, 1, 1, 8, 7, 65535]

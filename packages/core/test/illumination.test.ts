@@ -1,0 +1,154 @@
+// Even illumination in the page (packages/core/src/illumination.ts, Slab.even in demo/zarr.js) against Python: the reference
+// values of scripts/illumination_parity_golden.py, for one slab per stain at levels 5, 3 and 1 (both faces, a strip's edge, an
+// overlap of two strips). Also: when a field does not fit the page's strips, and why a slab has none.
+import fs from 'node:fs';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Slab, Zarr } from '@legacy/zarr.js';
+import { countsFromLog, slabVolumeId, parseSlabId, withSlabValues } from '../src/index.js';
+import { EvenField, EvenFields, type PackedFields } from '../src/illumination.js';
+
+const read = (p: string) => JSON.parse(fs.readFileSync(new URL(p, import.meta.url), 'utf8')) as unknown;
+interface Case {
+  file: string;
+  boxes: { level: number; name: string; strip: number | null; box: number[]; even: number[] }[];
+}
+const golden = read('golden/illumination.json') as Case[];
+const doc = (file: string) => read(`../../../demo/illumination/${file}`) as PackedFields;
+
+/** the made-up counts of the Python script */
+function count(strip: number, z: number, y: number, x: number): number {
+  const h = (z * 7919 + y * 104729 + x * 1299709 + strip * 15485863) % 65536;
+  return h % 11 === 0 ? 0 : h % 13 === 1 ? 65535 - (h % 7) : h % 7 === 2 ? (h % 120) + 1 : (h % 6000) + 1;
+}
+
+/** the page's slab for a field: strips at the field's own places, holding the made-up counts */
+async function slabOf(d: PackedFields): Promise<Slab> {
+  const L = d.layers[0]!;
+  const ids = L.strips.map((s) => s.zarr);
+  const s = new Slab(ids);
+  s.members = L.strips.map((p, i) => {
+    const z = new Zarr(p.zarr);
+    z.levels = Array.from({ length: 6 }, (_, l) => {
+      const sp = p.voxel_um.map((v) => v * 2 ** l);
+      const shape = [2048 >> l, Math.round(L.width_um / sp[1]!), Math.ceil(120000 / sp[2]!)];
+      return { path: String(l), shape, chunks: [16, 16, 16], sp, tr: p.origin_um };
+    });
+    z.top = 5;
+    z.init = async () => {};
+    z.chunk = async (_l: number, cz: number, cy: number, cx: number) =>
+      Uint16Array.from({ length: 4096 }, (_, k) => count(i, cz * 16 + (k >> 8), cy * 16 + ((k >> 4) & 15), cx * 16 + (k & 15)));
+    return z;
+  });
+  await s.init();
+  return s;
+}
+const strips = (s: Slab) => s.members.map((m, i) => ({ id: s.ids[i]!, levels: m.levels }));
+
+afterEach(() => void vi.unstubAllGlobals());
+
+describe('parity with Python', () => {
+  for (const c of golden)
+    it(c.file, async () => {
+      const d = doc(c.file);
+      const field = new EvenField(d);
+      const slab = await slabOf(d);
+      expect(field.mismatch(strips(slab))).toBeNull();
+      const even = slab.even(field);
+      let off = 0;
+      let n = 0;
+      for (const b of c.boxes) {
+        const [z0, z1, y0, y1, x0, x1] = b.box as [number, number, number, number, number, number];
+        let got: ArrayLike<number>;
+        if (b.strip === null) got = await even.crop(b.level, z0, z1, y0, y1, x0, x1);
+        else {
+          const m = slab.members[b.strip]!;
+          got = field.correct(slab.ids[b.strip]!, m.levels[b.level]!.sp, b.box, await m.counts(b.level, z0, z1, y0, y1, x0, x1));
+        }
+        countsFromLog(got).forEach((v, i) => {
+          const w = b.even[i]!;
+          n++;
+          if (v !== w) off++;
+          // rounding only: a count of 1, or what 32-bit logarithms can resolve at the top of the range
+          expect(Math.abs(v - w), `${b.name}, level ${b.level}, voxel ${i}: ${v}, Python ${w}`).toBeLessThanOrEqual(1);
+          expect(v === 0).toBe(w === 0);
+        });
+      }
+      for (const v of [0, 1, 65535]) expect(c.boxes.flatMap((b) => b.even)).toContain(v); // no data, the floor, saturation
+      expect(off / n).toBeLessThan(0.01);
+    });
+});
+
+describe('when a field is applied', () => {
+  const d = doc(golden[0]!.file);
+  it('the stored slab keeps its values, and the even one shares its strips', async () => {
+    const s = await slabOf(d);
+    const before = await s.crop(5, 8, 10, 20, 30, 40, 50);
+    const e = s.even(new EvenField(d));
+    expect(e.members).toBe(s.members);
+    expect([...(await e.crop(5, 8, 10, 20, 30, 40, 50))]).not.toEqual([...before]);
+    expect([...(await s.crop(5, 8, 10, 20, 30, 40, 50))]).toEqual([...before]);
+  });
+  it('finds the faces of the slab under a point, inside the volume and one above the other', async () => {
+    const f = new EvenField(d);
+    const s = await slabOf(d);
+    const L = s.levels[0]!;
+    const g = f.facesAt(strips(s), (L.shape[1]! / 2) * L.sp[1]!, 50000)!;
+    expect(g[0]).toBeGreaterThan(0);
+    expect(g[1] - g[0]).toBeGreaterThan(1000);
+    expect(g[1]).toBeLessThan(L.shape[0]! * L.sp[0]!);
+    expect(f.facesAt(strips(s), 1e9, 0)).toBeNull();
+  });
+  it('refuses strips it does not know, other places and other voxel sizes, with the reason', async () => {
+    const f = new EvenField(d);
+    const s = strips(await slabOf(d));
+    const with1 = (o: Partial<{ id: string; sp: number[]; tr: number[] }>) =>
+      s.map((q, i) =>
+        i !== 1
+          ? q
+          : { id: o.id ?? q.id, levels: q.levels.map((L) => ({ ...L, ...(o.sp ? { sp: o.sp } : {}), ...(o.tr ? { tr: o.tr } : {}) })) },
+      );
+    expect(f.mismatch(with1({ id: 'other' }))).toMatch(/leaves out/);
+    expect(f.mismatch(with1({ sp: [1, 1, 1] }))).toMatch(/voxel size/);
+    expect(f.mismatch(with1({ tr: [0, 0, 0] }))).toMatch(/wrong place/);
+    expect(f.mismatch(s.map((q) => ({ ...q, levels: q.levels.map((L) => ({ ...L, tr: L.tr.map((v) => v + 5000) })) })))).toBeNull(); // the slab as a whole
+  });
+  it('says why a slab has no correction, and asks again after a failed read', async () => {
+    const A = [{ zarr: 'a', sub: 'S', session: '1', sample: '2', stain: 'YO' }];
+    let up = false;
+    vi.stubGlobal('fetch', async () =>
+      up ? Response.json({ acquisitions: { 'S/1/2/YO': 'no slab found' } }) : new Response('', { status: 503 }),
+    );
+    const F = new EvenFields('https://h/', async () => A);
+    expect(await F.of([{ id: 'zz', levels: [] }])).toMatchObject({
+      field: null,
+      reason: expect.stringMatching(/not in the list/) as string,
+    });
+    expect(await F.of([{ id: 'a', levels: [] }])).toMatchObject({ field: null, retry: true });
+    up = true;
+    expect(await F.of([{ id: 'a', levels: [] }])).toEqual({ field: null, reason: 'no slab found' });
+  });
+});
+
+describe('the volume id of an even slab', () => {
+  it('~e, next to the former ~s; switching keeps the rest of the URL', () => {
+    expect(parseSlabId(slabVolumeId(['ab', 'cd'], 'even'))).toEqual({ ids: ['ab', 'cd'], seams: false, even: true });
+    const u = `precomputed://https://h/virtual/${'0'.repeat(32)}/slab/ab+cd`;
+    expect(withSlabValues(u, 'even')).toBe(u + '~e');
+    expect(withSlabValues(u + '~s', 'even')).toBe(u + '~e');
+    expect(withSlabValues(u + '~e', false)).toBe(u);
+    expect(withSlabValues('zarr://https://h/x', 'even')).toBe('zarr://https://h/x');
+  });
+});
+
+describe('the site files', () => {
+  it('held-out tissue has no field; every listed file is there and reads', () => {
+    const dir = new URL('../../../demo/illumination/', import.meta.url);
+    const { acquisitions } = read('../../../demo/illumination/index.json') as { acquisitions: Record<string, 1 | string> };
+    const files = Object.entries(acquisitions).filter(([, v]) => v === 1);
+    for (const [k] of files) {
+      expect(k).not.toMatch(/^SChmi53\/|^MITU01\/[^/]+\/15[567]/);
+      new EvenField(read(`../../../demo/illumination/${k.replaceAll('/', '_')}.json`) as PackedFields);
+    }
+    expect(fs.readdirSync(dir).length).toBe(files.length + 1);
+  });
+});

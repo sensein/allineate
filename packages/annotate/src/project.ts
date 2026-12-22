@@ -1182,7 +1182,7 @@ export function unknownSources(ng: ViewState, zarrIds?: ReadonlySet<string>): st
         if (
           vs[1] === 'seg' ||
           vs[2]!
-            .replace(/~s$/, '')
+            .replace(/~[se]$/, '')
             .split('+')
             .every((id) => UUID.test(id) && (!zarrIds || zarrIds.has(id)))
         )

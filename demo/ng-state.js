@@ -4,8 +4,8 @@
 function volumeUrl(which, id, base, token = null) {
   return new URL(`virtual/${token ? token + "/" : ""}${which}/${id}`, base).href;
 }
-function slabVolumeId(ids, seams = false) {
-  return ids.join("+") + (seams ? "~s" : "");
+function slabVolumeId(ids, values = false) {
+  return ids.join("+") + (values === "even" ? "~e" : values ? "~s" : "");
 }
 var CACHE_POLICY = { headers: { "cache-control": "no-store" }, MAX_SEG_RESULTS: 5, MAX_SLABS: 4 };
 var RESPONSE_HEADERS = { ...CACHE_POLICY.headers, "x-content-type-options": "nosniff" };
@@ -55,8 +55,8 @@ function ngState(ids, L0, view, exposure = null) {
     ]
   };
 }
-var virtualUrl = (ids, seams = false, base = location.href, token = null) => volumeUrl("slab", slabVolumeId(ids, seams), base, token);
-function ngStateVirtual(ids, L0, view, seams = false, base) {
+var virtualUrl = (ids, values = false, base = location.href, token = null) => volumeUrl("slab", slabVolumeId(ids, values), base, token);
+function ngStateVirtual(ids, L0, view, values = false, base) {
   const sp = L0.sp;
   const name = `slab (${ids.length} strips, stitched)`;
   return {
@@ -71,7 +71,7 @@ function ngStateVirtual(ids, L0, view, seams = false, base) {
       {
         type: "image",
         name,
-        source: "precomputed://" + virtualUrl(ids, seams, base),
+        source: "precomputed://" + virtualUrl(ids, values, base),
         tab: "rendering",
         shader: NG_SHADER,
         shaderControls: {}

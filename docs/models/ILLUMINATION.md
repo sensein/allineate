@@ -134,13 +134,18 @@ The correction needs to know where strips overlap. Several problems turned up:
 - The faces are uncertain at torn edges and where stain is weak. The depth correction is held constant in the outer tenth of the slab for that reason.
 - Glow around the tissue (LEC) and small misplacements between strips are not corrected.
 
-## Proposal for the app (not built)
+## In the app
 
-1. Estimate offline, once per acquisition, and serve one JSON per acquisition with the site: the row profile, strip factors, depth profile and the two faces at level 6. That is a few tens of kilobytes. The page then needs no estimate of its own.
-2. Apply it where the seam option is applied today, when a strip's crop is read (`demo/zarr.js`), at every level and for every view.
-3. Replace the option "correct strip seams" by "even illumination", off by default at first, with a note in the layer panel when it is on. Measurements and exported labels should record it.
-4. Add a view of the center surface, which shows the whole slab in one picture where a plane cuts through a bent slab.
-5. Use the checks of the positions when strips are grouped, also without the correction.
+**Even illumination (whole slab)**, next to the channels, switches the correction on and off without moving the view (issue #236). It is off at first. A link keeps it.
+
+- **For looking only.** Models and Python in the page read the stored values, whatever the switch says. The page states this next to the switch.
+- **Fields are made in advance.** `scripts/illumination_fields.py` writes one JSON per acquisition to `demo/illumination/`: strip factors, row profiles with the fine rows, depth curve, background, and the two faces on a 1 mm grid. No image data. Each file records the commit and the settings. `index.json` lists every acquisition of the app, with the reason where there is no field. Held-out tissue is listed as such and never computed.
+- **Applied when a strip's counts are read** (`Slab.even` in `demo/zarr.js`, `packages/core/src/illumination.ts`), at every level. Voxels without data stay without data, and do not enter the blend where strips overlap; corrected counts are rounded to 16 bits, at least 1 and at most 65535.
+- **Only at the place it was made for.** Every strip of a field has its zarr id, place and voxel size. The app shows strips where the archive states them. Where that differs from the repaired place, or where the app shows a strip that the field leaves out, nothing is applied and the page says why.
+- **Where the slab is.** The page says how far the plane on screen is from the middle of the slab at the current x and y, and "Go to the middle of the slab here" moves there. Outside the slab there is only haze, and the correction makes lines in it stronger, not weaker.
+- The former option, "correct strip seams", is gone. Links made with it still open and show it.
+
+The face grid changes the field by less than 0.5 % in 99 % of the tissue of the three slabs tested (largest difference 10 %). The page gives the same counts as Python: made-up counts at levels 5, 3 and 1 in the unit tests (`scripts/illumination_parity_golden.py`), and 1.2 million voxels of three slabs, where the largest difference was 1 count. The blend in the overlaps is the page's own, whose weights differ slightly from `stitch`.
 
 ## Reproduce
 

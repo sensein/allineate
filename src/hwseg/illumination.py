@@ -66,12 +66,16 @@ class IlluminationField:
     rows_fine: np.ndarray | None = None     # p at the rows of a finer level (refine_rows)
     log_reference: float = 0.0              # subtracted, so that the median gain over the tissue is 1
     record: dict = field(default_factory=dict)
+    face_step_um: float | None = None       # set: the faces are given at multiples of this step (unpack), not at spacing_um
 
     # -------------------------------------------------------------------------------------------------- evaluation
     def surfaces(self, y_um, x_um):
         """The two faces (um along z from ``origin_um``) at every pair of y and x positions of the slab."""
-        q = np.meshgrid(np.asarray(y_um) / self.spacing_um[1] - 0.5, np.asarray(x_um) / self.spacing_um[2] - 0.5,
-                        indexing="ij")
+        if self.face_step_um:
+            q = np.meshgrid(np.asarray(y_um) / self.face_step_um, np.asarray(x_um) / self.face_step_um, indexing="ij")
+        else:
+            q = np.meshgrid(np.asarray(y_um) / self.spacing_um[1] - 0.5, np.asarray(x_um) / self.spacing_um[2] - 0.5,
+                            indexing="ij")
         return tuple(ndi.map_coordinates(s, q, order=1, mode="nearest") for s in (self.top_um, self.bottom_um))
 
     def _rows(self, y_um, spacing):
@@ -130,6 +134,32 @@ class IlluminationField:
                 v = [float(c) for c in v]
             out[k] = v
         return json.dumps(out)
+
+    def pack(self, face_step_um=1000.0, face_unit_um=4.0):
+        """The field as a small dict of plain numbers for the web app (packages/core/src/illumination.ts reads it): the
+        faces on a grid of ``face_step_um`` in steps of ``face_unit_um``, stored as their second difference (over y, then
+        x), and only the finest row profile. ``unpack`` gives the field back; it is the one the app applies."""
+        n = [int(np.ceil(m * s / face_step_um)) + 1 for m, s in zip(self.top_um.shape, self.spacing_um[1:])]
+        top, bottom = (np.round(v / face_unit_um).astype(int) for v in self.surfaces(*(np.arange(k) * face_step_um for k in n)))
+        num = lambda v, d=5: [round(float(q), d) for q in v]
+        second = lambda g: np.diff(np.diff(g, axis=0, prepend=0), axis=1, prepend=0).ravel().tolist()
+        return dict(width_um=round(self.width_um, 4), background=round(self.background, 3),
+                    log_reference=round(self.log_reference, 6), clamp=list(CLAMP), strip_log=num(self.strip_log, 6),
+                    rows=num(self.rows if self.rows_fine is None else self.rows_fine), rows_depth=num(self.rows_depth),
+                    depth=num(self.depth), faces=dict(step_um=face_step_um, unit_um=face_unit_um, shape=n,
+                                                      top=second(top), thickness=second(bottom - top)))
+
+    @classmethod
+    def unpack(cls, d, origins_um):
+        """The field of a packed dict (``pack``) and the origins of its strips."""
+        f, o = d["faces"], np.asarray(origins_um, float)
+        top, thick = (np.asarray(f[k]).reshape(f["shape"]).cumsum(0).cumsum(1) * float(f["unit_um"]) for k in ("top", "thickness"))
+        rows, q = np.asarray(d["rows"]), np.asarray(d["rows_depth"])
+        k = len(rows) // len(q)
+        h = d["width_um"] / len(q)
+        return cls((h, h, h), tuple(o.min(0)), d["width_um"], d["background"], [tuple(v) for v in o],
+                   np.asarray(d["strip_log"]), rows.reshape(-1, k).mean(1), q, np.asarray(d["depth"]), top, top + thick,
+                   np.zeros(top.shape, bool), rows if k > 1 else None, d["log_reference"], {}, f["step_um"])
 
     @classmethod
     def from_json(cls, text):
@@ -555,6 +585,13 @@ def check_origins(origins_um, voxel_um, width_vox, nominal_reversed=False):
 
 
 # ------------------------------------------------------------------------------------------------------------- stitch
+
+
+def counts16(v):
+    """Corrected counts as 16-bit numbers, as the web app serves them: rounded, at most 65535, and at least 1 where there
+    is data (0 means no data)."""
+    v = np.asarray(v)
+    return np.where(v > 0, np.clip(np.floor(v.astype(np.float64) + 0.5), 1, 65535), 0).astype(np.uint16)
 
 
 def stitch(vols, origins_um, spacing_um, feather_um=780.0):
