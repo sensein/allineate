@@ -12,7 +12,7 @@ interface Case {
   file: string;
   boxes: { level: number; name: string; strip: number | null; box: number[]; even: number[] }[];
 }
-const golden = read('golden/illumination.json') as Case[];
+const golden = read('fixtures/illumination.json') as Case[];
 const doc = (file: string) => read(`../../../demo/illumination/${file}`) as PackedFields;
 
 /** the made-up counts of the Python script */

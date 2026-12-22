@@ -15,7 +15,7 @@ import numpy as np
 from hwseg import illumination as IL
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(HERE, "..", "packages", "core", "test", "golden", "illumination.json")
+OUT = os.path.join(HERE, "..", "packages", "core", "test", "fixtures", "illumination.json")
 SIZE = (4, 6, 5)
 
 
