@@ -34,6 +34,9 @@ A_SD = 0.05                 # expected spread of the strip factors (log units); 
 FACE = 0.2                  # the bright side of a face of the slab reaches this share of the column's peak,
                             # or its edge is a change by more than a factor of 4.5
 MAX_STRIP = 1.5             # a strip darker than the others by more than a factor of 4.5 is left alone and reported
+SATURATED = 65535           # counts at the limit of the camera or the file say nothing about the gain
+MAX_DISAGREE = 0.25         # spread of the log ratio in an overlap above which two strips do not show the same tissue
+EXTREME = 0.5               # strip factors (log) that are reported as unusual
 MIN_SIGNAL = 15.0           # counts above background; some acquisitions are empty but for a few counts
 
 
@@ -83,31 +86,36 @@ class IlluminationField:
             h *= k
         return np.interp(y_um, (np.arange(len(fine)) + 0.5) * h, fine), q
 
-    def log_gain(self, strip, z_um, y_um, x_um):
-        """Log of the modelled gain of a strip at positions (um from the strip's own first voxel edge), (z, y, x)."""
+    def log_gain(self, strip, z_um, y_um, x_um, row_um=None):
+        """Log of the modelled gain of a strip at positions (um from the strip's own first voxel edge), (z, y, x).
+        ``row_um``: height of a row, which decides over how many fine rows the profile is averaged (default: the
+        distance of the first two positions)."""
         o = np.asarray(self.strip_origin_um[strip], float) - np.asarray(self.origin_um, float)
         z_um, y_um, x_um = (np.asarray(v, np.float64) for v in (z_um, y_um, x_um))
         top, bottom = self.surfaces(y_um + o[1], x_um + o[2])
-        f = ((z_um + o[0])[:, None, None] - top[None]) / np.maximum(bottom - top, 1.0)[None]
-        f = np.clip(f, *CLAMP)
-        sp = float(y_um[1] - y_um[0]) if len(y_um) > 1 else self.spacing_um[1]
-        p, q = self._rows(y_um, sp)
-        d = np.interp(f, (np.arange(len(self.depth)) + 0.5) / len(self.depth), self.depth)
-        g = self.strip_log[strip] + p[None, :, None] + q[None, :, None] * (2 * f - 1) + d - self.log_reference
-        return g.astype(np.float32)
+        top, bottom = top.astype(np.float32), bottom.astype(np.float32)
+        f = ((z_um + o[0]).astype(np.float32)[:, None, None] - top[None]) / np.maximum(bottom - top, 1.0)[None]
+        np.clip(f, *CLAMP, out=f)
+        if row_um is None:
+            row_um = float(y_um[1] - y_um[0]) if len(y_um) > 1 else self.spacing_um[1]
+        p, q = self._rows(y_um, float(row_um))
+        d = np.interp(f, (np.arange(len(self.depth)) + 0.5) / len(self.depth), self.depth).astype(np.float32)
+        p = (self.strip_log[strip] + p - self.log_reference).astype(np.float32)
+        return p[None, :, None] + q.astype(np.float32)[None, :, None] * (2 * f - 1) + d
 
     def fields(self, strip, spacing_um, box):
         """(multiplicative, additive) fields for ``box`` = ((z0, z1), (y0, y1), (x0, x1)), voxels of a strip at the
         level with ``spacing_um``. ``corrected = multiplicative * raw + additive``."""
         pos = [(np.arange(a, b) + 0.5) * s for (a, b), s in zip(box, spacing_um)]
-        m = np.exp(-self.log_gain(strip, *pos))
+        m = np.exp(-self.log_gain(strip, *pos, row_um=spacing_um[1]))
         return m, self.background * (1.0 - m)
 
     def apply(self, strip, vol, spacing_um, start=(0, 0, 0)):
-        """Corrected counts (float32) of a crop of a strip that starts at voxel ``start``; voxels without data stay 0."""
+        """Corrected counts (float32) of a crop of a strip that starts at voxel ``start``. Voxels without data stay 0;
+        all others stay above 0."""
         v = np.asarray(vol, np.float32)
         m, a = self.fields(strip, spacing_um, [(s, s + n) for s, n in zip(start, v.shape)])
-        return np.where(v > 0, np.maximum(m * v + a, 0.0), 0.0).astype(np.float32)
+        return np.where(v > 0, np.maximum(m * v + a, 0.5), 0.0).astype(np.float32)
 
     # ------------------------------------------------------------------------------------------------------ storage
     def to_json(self):
@@ -194,6 +202,7 @@ def _flatten(vol, background, top_um, bottom_um, z0_um, dz, depths=DEPTHS):
         a, b = (np.take_along_axis(v, j[None], 0)[0] for j in (i, i + 1))
         t = np.clip(z - i, 0, 1)
         s = a * (1 - t) + b * t - background
+        ok &= (a < SATURATED) & (b < SATURATED)
         out[k] = np.where(ok & (a > 0) & (b > 0) & (s > 2), np.log(np.maximum(s, 1e-3)), np.nan)
     return out
 
@@ -239,6 +248,25 @@ def _overlaps(sheets, offsets, min_n=200, min_share=0.05):
     return [o for o, c in zip(out, count) if c >= min_share * max(count)]
 
 
+def _agreement(sheets, offsets, p, a, min_n=200):
+    """{seam: (robust spread of the log ratio voxel by voxel after the fit, samples)}. The median ratio cannot show that
+    two strips are misplaced, because the strip factors take it up; the spread does."""
+    out = {}
+    for i in range(len(sheets) - 1):
+        dy, dx = offsets[i + 1][1] - offsets[i][1], offsets[i + 1][2] - offsets[i][2]
+        A, B = sheets[i], sheets[i + 1]
+        n = A.shape[1] - dy
+        if n < 3:
+            continue
+        x0, x1 = max(0, dx), min(A.shape[2], B.shape[2] + dx)
+        q = (B[:, 1:n - 1, x0 - dx:x1 - dx] - p[None, 1:n - 1, None] - a[i + 1]
+             - A[:, dy + 1:dy + n - 1, x0:x1] + p[None, dy + 1:dy + n - 1, None] + a[i])
+        v = q[np.isfinite(q)]
+        if v.size >= min_n:
+            out[i] = (float(1.4826 * np.median(np.abs(v - np.median(v)))), int(v.size))
+    return out
+
+
 def _solve(step, se, pairs, n_strips, n, a_sd=A_SD, a_fixed=None, pair_sd=0.02):
     """Rows profile p and strip factors a: least squares over the row steps and the overlap ratios, with a weak pull
     of a to 0 and mean(p) = 0. Overlap rows at the very edge of a strip count less (they are half dark)."""
@@ -280,6 +308,9 @@ def _solve(step, se, pairs, n_strips, n, a_sd=A_SD, a_fixed=None, pair_sd=0.02):
 def estimate(strips, spacing_um, use_x=None, faces_um=1200.0, min_thickness=0.5, a_sd=A_SD):
     """Fit the illumination model to the strips of one acquisition at one coarse level.
 
+    Raises ``ValueError`` when there is no slab, almost no signal, or when most neighbouring strips do not show the same
+    tissue in their overlap. Lesser problems are listed in ``record["warnings"]``; read it before using the result.
+
     ``strips``: ``Strip`` records sorted along y, same shape along y. ``use_x``: boolean over the
     columns of the slab that may enter the fit of the gains (None = all); the rest gives an independent check. ``faces_um``: smoothing width of the two
     faces of the slab. Returns an ``IlluminationField``."""
@@ -290,6 +321,10 @@ def estimate(strips, spacing_um, use_x=None, faces_um=1200.0, min_thickness=0.5,
     ny = strips[0].vol.shape[1]
     if any(s.vol.shape[1] != ny for s in strips):
         raise ValueError("strips differ in width")
+    if (np.diff(org[:, 1]) <= 0).any():
+        raise ValueError("strips must be sorted along y, one per place; fit the layers of a slab one at a time")
+    if np.ptp(org[:, 0]) > strips[0].vol.shape[0] * sp[0]:
+        raise ValueError("strips do not overlap in depth: check their z positions (repair_z)")
     shape = (off + np.array([s.vol.shape for s in strips])).max(0)
 
     sample = np.concatenate([np.log(s.vol[s.vol > 0].astype(np.float32))[::7] for s in strips])
@@ -341,15 +376,32 @@ def estimate(strips, spacing_um, use_x=None, faces_um=1200.0, min_thickness=0.5,
     pairs = _overlaps([F[core] for F in sheets], off)
     p, a = _solve(step, se, pairs, len(strips), ny, a_sd)
 
-    dark = [int(i) for i in np.nonzero(a < -MAX_STRIP)[0]]            # nothing to gain from a strip without light
+    seams = _agreement([F[core] for F in sheets], off, p, a)
+    bad = [i for i, (v, _) in seams.items() if v > MAX_DISAGREE]
+    total = sum(n for _, n in seams.values())
+    if bad and sum(seams[i][1] for i in bad) > 0.5 * total:
+        raise ValueError("neighbouring strips do not show the same tissue where they overlap: check their positions "
+                         f"(spread of the log ratio {np.median([v for v, _ in seams.values()]):.2f}, usually below 0.15)")
+    if bad:                                                  # such a ratio compares different tissue, so it is no evidence
+        p, a = _solve(step, se, [q for q in pairs if q[0] not in bad], len(strips), ny, a_sd)
+    dark = [int(i) for i in np.nonzero(a < -MAX_STRIP)[0]]
     a[dark] = 0.0
+    warn = []
+    if bad:
+        warn.append(f"strips {', '.join(f'{i + 1}-{i + 2}' for i in bad)} do not line up; their overlap was not used")
+    if dark:
+        warn.append(f"strips {', '.join(str(i + 1) for i in dark)} have almost no light and were left as they are")
+    if (np.abs(a) > EXTREME).any():
+        warn.append(f"strips {', '.join(str(int(i) + 1) for i in np.nonzero(np.abs(a) > EXTREME)[0])} differ from the "
+                    "others by more than a factor of 1.6")
 
     # change of the row profile with depth: the same fit in three depth bands, reduced to a line in depth
     bands = np.array_split(np.nonzero(core)[0], 3)
     pb = []
     for k in bands:
         st, e_ = _row_steps([F[k] for F in sheets])
-        pb.append(_solve(st, e_, _overlaps([F[k] for F in sheets], off), len(strips), ny, a_sd, a)[0])
+        pb.append(_solve(st, e_, [q for q in _overlaps([F[k] for F in sheets], off) if q[0] not in bad],
+                         len(strips), ny, a_sd, a)[0])
     x = np.array([2 * mids[k].mean() - 1 for k in bands])
     q = ((np.array(pb) - np.mean(pb, 0)) * (x - x.mean())[:, None]).sum(0) / ((x - x.mean()) ** 2).sum()
 
@@ -367,7 +419,8 @@ def estimate(strips, spacing_um, use_x=None, faces_um=1200.0, min_thickness=0.5,
                                     * (2 * fi - 1)[:, None, None] + d_[:, None, None], np.nan)).ravel()
                           for i, F in enumerate(sheets)])
     out.log_reference = float(_nanmedian(val)) if np.isfinite(val).any() else 0.0
-    out.record = dict(seams_used=sorted({i for i, *_ in pairs}), thickness_um=typical, signal=signal, tissue_threshold=float(np.exp(cut)),
+    out.record = dict(seams_used=sorted({i for i, *_ in pairs}), thickness_um=typical, signal=signal,
+                      seam_spread={int(i): round(v, 3) for i, (v, _) in seams.items()}, misaligned_seams=bad, warnings=warn, tissue_threshold=float(np.exp(cut)),
                       row_step_se=float(np.median(se)), dark_strips=dark)
     return out
 
@@ -401,20 +454,52 @@ def refine_rows(fld, crops, spacing_um, min_n=200):
     return fld
 
 
-# ------------------------------------------------------------------------------------------------------------- stitch
+# ------------------------------------------------------------------------------------------------------------- positions
 
 
-def drop_repeats(origins_um, width_um, layer_um=300.0):
-    """Indices of the strips to keep, along y (within each layer, when strips lie at two depths: steps along z above
-    ``layer_um`` separate layers, as in sub-U01hm15x; those are not repeats). An acquisition can hold strips that were taken again, or dark extra ones,
-    lying mostly over others; two strips on the same place would blend. The kept strips are the ones whose steps are
-    closest to the usual step, at a small price for each strip left out (dynamic programming)."""
+def split_layers(origins_um, width_um, depth_um):
+    """Groups of strip indices, one per layer along z, each sorted along y. sub-U01hm15x has slabs imaged in two layers
+    whose strips share their places along y. Strips count as layers only when at least two places along y hold a strip
+    in both; a single strip far off in z is a wrong position, not a layer."""
     o = np.asarray(origins_um, float)
     zs = np.argsort(o[:, 0], kind="stable")
-    layers = np.split(zs, np.nonzero(np.diff(o[zs, 0]) > layer_um)[0] + 1)
-    if len(layers) > 1:
-        return [int(q[i]) for q in layers for i in drop_repeats(o[q], width_um, np.inf)]
-    y = o[:, 1]
+    parts = np.split(zs, np.nonzero(np.diff(o[zs, 0]) > 0.3 * depth_um)[0] + 1)
+    everything = [np.argsort(o[:, 1], kind="stable")]
+    if len(parts) > 1:
+        a = min(parts, key=len)
+        rest = np.concatenate([q for q in parts if q is not a])
+        shared = sum(bool((np.abs(o[rest, 1] - o[i, 1]) < 0.1 * width_um).any()) for i in a)
+        if shared >= 2:
+            everything = [q[np.argsort(o[q, 1], kind="stable")] for q in parts]
+    return [[int(i) for i in q] for q in everything]
+
+
+def repair_z(origins_um, step_um=2000.0, max_jump_um=1000.0):
+    """Origins with wrong z repaired, and the indices that changed. In DANDI:000108 z holds the number of the sample times
+    2 mm plus a small offset, and some strips carry a wrong or no number (sample 120 YO: 0 for one strip, 240,000 for
+    the others). Where neighbours along y jump by more than ``max_jump_um``, whole steps are added or removed; z of the
+    slab as a whole follows the most common number and has no meaning beyond that."""
+    o = np.asarray(origins_um, float).copy()
+    order = np.argsort(o[:, 1], kind="stable")
+    z = o[order, 0]
+    if len(z) < 2 or np.abs(np.diff(z)).max() <= max_jump_um:
+        return o, []
+    u = np.unwrap(z, period=step_um)
+    n = np.round((z - u) / step_um)
+    v, c = np.unique(n, return_counts=True)
+    u = u + v[c.argmax()] * step_um
+    if np.abs(np.diff(u)).max() > max_jump_um:
+        return o, []
+    o[order, 0] = u
+    return o, sorted(int(order[i]) for i in np.nonzero(np.abs(u - z) > 1.0)[0])
+
+
+def drop_repeats(origins_um, width_um):
+    """Indices of the strips to keep, along y, for the strips of one layer. An acquisition can hold strips that were taken
+    again, or dark extra ones, lying mostly over others; two strips on the same place would blend. The kept strips are
+    the ones whose steps are closest to the usual step, at a small price for each strip left out (dynamic
+    programming)."""
+    y = np.asarray(origins_um, float)[:, 1]
     order = np.argsort(y, kind="stable")
     v = y[order]
     if len(v) < 2 or np.diff(v).min() >= 0.6 * width_um:
@@ -445,23 +530,30 @@ def check_origins(origins_um, voxel_um, width_vox, nominal_reversed=False):
     some acquisitions of DANDI:000108 the stored steps give an overlap above 40 % or a gap, and make sense only when read
     as voxels. The images confirm it for sub-mEhm and for samples 110 and 179 of sub-MITU01. In sub-U01hm15x the strips
     with such nominal positions run the other way along y: pass ``nominal_reversed`` for that subject, and the repaired
-    offsets are mirrored. Strips at two depths are allowed. Returns (origins, note), note = "as stored", "voxels",
+    offsets are mirrored. Decided from the shortest step, because a
+    missing strip makes steps longer. Strips at two depths are allowed. Returns (origins, note), note = "as stored", "voxels",
     "voxels, reversed" or "implausible" (left as stored: the place of the strips is not known)."""
     o = np.asarray(origins_um, float)
     width = width_vox * voxel_um[1]
+    if min(voxel_um) == max(voxel_um) == 1.0:
+        raise ValueError("the voxel size is missing (stored as 1): take it from another stain of the same sample")
     steps = np.diff(np.sort(o[:, 1]))
     steps = steps[steps > 0.06 * width]                                     # strips of two layers share a place along y
     if len(o) < 2 or not steps.size:
         return o, "as stored" if len(o) < 2 else "implausible"
-    step = float(np.median(steps))
-    if 0.6 < step / width <= 1.0:
+    small = steps.min()                                                     # a missing strip only makes steps longer
+    if 0.6 < small / width <= 1.0 or 0.6 < np.median(steps) / width <= 1.0:
         return o, "as stored"
-    if 0.6 < step / width_vox <= 1.0:
+    k = steps / (0.9 * width_vox)                                           # nominal positions: steps of 0.9 width, exact
+    if (np.abs(k - np.round(k)) < 0.01 * np.maximum(np.round(k), 1)).mean() >= 0.7 and np.round(k).min() >= 1:
         o = o * np.asarray(voxel_um, float)
         if nominal_reversed:
             o[:, 1] = o[:, 1].max() - o[:, 1]
         return o, "voxels, reversed" if nominal_reversed else "voxels"
-    return o, "implausible"
+    return o, "as stored" if small > width else "implausible"                  # a gap where strips are missing
+
+
+# ------------------------------------------------------------------------------------------------------------- stitch
 
 
 def stitch(vols, origins_um, spacing_um, feather_um=780.0):

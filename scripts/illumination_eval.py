@@ -30,69 +30,122 @@ def group(ident):
     return zarr.open_group(zarr.storage.FsspecStore.from_url(url + "/", read_only=True) if "://" in url else url, mode="r")
 
 
-def load(cache, sub, sample, stain, level=5, run="1", corr=False, planes=None):
-    """Strips of one acquisition: list of dict(chunk, vol, scale, tr, asset), sorted along y."""
-    tag = f"{sub}_{sample}_{stain}_{run}_L{level}" + ("_corr" if corr else "")
+def asset_list(cache, sub):
+    lf = os.path.join(cache, f"assets_{sub}.json")
+    if not os.path.exists(lf):
+        os.makedirs(cache, exist_ok=True)
+        rows, url = [], API + sub + "/"
+        while url:
+            d = json.load(urllib.request.urlopen(url))
+            rows, url = rows + d["results"], d["next"]
+        with open(f"{lf}.{os.getpid()}", "w") as h:
+            json.dump(rows, h)
+        os.replace(h.name, lf)
+    with open(lf) as h:
+        return json.load(h)
+
+
+def find(cache, sub, sample, stain, session=None, run="1", corr=False):
+    """The strips of one acquisition. A sample can be imaged with the same stain in more than one session: those are
+    different acquisitions, so the session must be named then."""
+    end = "_SPIM_illum_corr.ome.zarr" if corr else "_SPIM.ome.zarr"
+    rows = [r for r in asset_list(cache, sub) if f"_sample-{sample}_stain-{stain}_run-{run}_" in r["path"]
+            and r["path"].endswith(end) and (session is None or f"_ses-{session}_" in r["path"])]
+    if not rows or any(HELD.search(r["path"]) for r in rows):
+        raise SystemExit(f"{sub} {sample} {stain}: not in the dataset, or held out")
+    ses = sorted({re.search("_ses-([^_]+)", r["path"])[1] for r in rows})
+    if len(ses) > 1:
+        raise SystemExit(f"{sub} {sample} {stain}: name one of the sessions {' '.join(ses)}")
+    return rows, ses[0]
+
+
+def transforms(g, level):
+    a = dict(g.attrs)
+    ds = (a.get("ome") or a)["multiscales"][0]["datasets"][level]
+    t = {c["type"]: c for c in ds.get("coordinateTransformations", [])}
+    return ds["path"], (t["scale"]["scale"][-3:] if "scale" in t else None), \
+        (t["translation"]["translation"][-3:] if "translation" in t else None)
+
+
+def voxel_of_siblings(cache, sub, sample, level):
+    """Voxel size at ``level`` from other stains of the same sample; an error when they disagree or have none."""
+    found = set()
+    for r in asset_list(cache, sub):
+        if f"_sample-{sample}_" in r["path"] and r["path"].endswith("_chunk-1_SPIM.ome.zarr"):
+            try:
+                v = transforms(group(r["zarr"]), level)[1]
+            except Exception:
+                continue
+            if v is not None and max(v) > 1.0 * 2 ** level:
+                found.add(tuple(round(float(q), 3) for q in v))
+    if len(found) != 1:
+        raise ValueError(f"the voxel size is missing and the other stains of sample {sample} give {sorted(found) or 'none'}")
+    return found.pop()
+
+
+def load(cache, sub, sample, stain, level=5, run="1", corr=False, session=None, layer=0):
+    """Strips of one acquisition: list of dict(chunk, vol, scale, tr, asset, note), sorted along y, with the positions
+    checked and repaired; ``note`` says what was changed. ``layer``: which one, for slabs imaged in two."""
+    rows, session = find(cache, sub, sample, stain, session, run, corr)
+    tag = f"{sub}_ses-{session}_{sample}_{stain}_{run}_L{level}" + ("_corr" if corr else "")
     f = os.path.join(cache, tag + ".npz")
     if not os.path.exists(f):
-        os.makedirs(cache, exist_ok=True)
-        lf = os.path.join(cache, f"assets_{sub}.json")
-        if not os.path.exists(lf):
-            rows, url = [], API + sub + "/"
-            while url:
-                d = json.load(urllib.request.urlopen(url))
-                rows, url = rows + d["results"], d["next"]
-            with open(f"{lf}.{os.getpid()}", "w") as h:
-                json.dump(rows, h)
-            os.replace(h.name, lf)
-        end = "_SPIM_illum_corr.ome.zarr" if corr else "_SPIM.ome.zarr"
-        rows = [r for r in json.load(open(lf)) if f"_sample-{sample}_stain-{stain}_run-{run}_" in r["path"]
-                and r["path"].endswith(end)]
-        if not rows or any(HELD.search(r["path"]) for r in rows):
-            raise SystemExit(f"{tag}: not in the dataset, or held out")
-
         def one(r):
             try:                                                         # some strips have no data in the archive
                 g = group(r["zarr"])
-                a = dict(g.attrs)
-                ds = (a.get("ome") or a)["multiscales"][0]["datasets"][level]
-                v = np.asarray(g[ds["path"]][...])
+                path, scale, tr = transforms(g, level)
+                v = np.asarray(g[path][...])
             except Exception as e:
                 print("no data:", r["path"], type(e).__name__)
                 return None
             if not v.any():                                              # absent chunks read as zeros without an error
                 print("no data:", r["path"], "all zero")
                 return None
-            t = {c["type"]: c for c in ds["coordinateTransformations"]}
+            if tr is None:
+                raise ValueError(f"no strip positions in {r['path']}")
             return dict(chunk=re.search("_chunk-([^_]+)", r["path"])[1], vol=v.reshape(v.shape[-3:]),
-                        scale=t["scale"]["scale"][-3:], tr=t["translation"]["translation"][-3:], asset=r["asset_id"])
+                        scale=scale or [2.0 ** level] * 3, tr=tr, asset=r["asset_id"])
         with ThreadPoolExecutor(8) as ex:
             S = sorted((s for s in ex.map(one, rows) if s), key=lambda s: s["tr"][1])
+        if not S:
+            raise ValueError("no strip with data")
         np.savez_compressed(f, **{k: [s[k] for s in S] for k in ("chunk", "scale", "tr", "asset")},
                             **{f"v{i}": s["vol"] for i, s in enumerate(S)})
     d = np.load(f)
-    k = 2 ** level
-    tr, note = IL.check_origins(d["tr"], np.asarray(d["scale"][0]) / k, d["v0"].shape[1] * k,
-                                 nominal_reversed=sub == "sub-U01hm15x")
+    k, notes, chunk = 2 ** level, [], [str(c) for c in d["chunk"]]
+    scale = np.array(d["scale"], float)
+    if np.allclose(scale[0], k):
+        scale[:] = voxel_of_siblings(cache, sub, sample, level)
+        notes.append("voxel size from another stain")
+    size = np.array([d[f"v{i}"].shape for i in range(len(chunk))]) * scale
+    tr, note = IL.check_origins(d["tr"], scale[0] / k, d["v0"].shape[1] * k, nominal_reversed=sub == "sub-U01hm15x")
+    if note == "implausible":
+        raise ValueError("strip positions implausible")
     if note != "as stored":
-        print(tag, "strip positions:", note)
-    keep = IL.drop_repeats(tr, d["v0"].shape[1] * d["scale"][0][1])
-    if len(keep) < len(tr):
-        print(tag, "repeated strips dropped:", [str(d["chunk"][i]) for i in range(len(tr)) if i not in keep])
-    return [dict(chunk=str(d["chunk"][i]), vol=d[f"v{i}"], scale=d["scale"][i], tr=tr[i], asset=str(d["asset"][i]),
-                 note=note) for i in keep]
+        notes.append("positions in " + note)
+    tr, changed = IL.repair_z(tr)
+    if changed:
+        notes.append("z repaired: chunks " + " ".join(chunk[i] for i in changed))
+    layers = IL.split_layers(tr, size[0, 1], size[0, 0])
+    if len(layers) > 1:
+        notes.append(f"layer {layer + 1} of {len(layers)}")
+    ids = layers[layer]
+    keep = [ids[i] for i in IL.drop_repeats(tr[ids], size[0, 1])]
+    if len(keep) < len(ids):
+        notes.append("repeated strips dropped: chunks " + " ".join(chunk[i] for i in ids if i not in keep))
+    if notes:
+        print(tag, "; ".join(notes))
+    return [dict(chunk=chunk[i], vol=d[f"v{i}"], scale=scale[i], tr=tr[i], asset=str(d["asset"][i]),
+                 note="; ".join(notes) or "as stored", session=session) for i in keep]
 
 
-def open_strip(cache, sub, sample, stain, chunk, run="1"):
-    """The zarr group of one strip (after ``load`` has cached the asset list)."""
-    r = [r for r in json.load(open(os.path.join(cache, f"assets_{sub}.json"))) if r["path"].endswith("_SPIM.ome.zarr")
-         and f"_sample-{sample}_stain-{stain}_run-{run}_chunk-{chunk}_" in r["path"]]
-    if len(r) != 1 or HELD.search(r[0]["path"]):
-        raise SystemExit("not in the dataset, or held out")
+def open_strip(cache, sub, sample, stain, chunk, session=None, run="1"):
+    """The zarr group of one strip."""
+    r = [r for r in find(cache, sub, sample, stain, session, run)[0] if f"_chunk-{chunk}_" in r["path"]]
     return group(r[0]["zarr"])
 
 
-def fine_crops(cache, S, fld, sub, sample, stain, run="1", level=2, n=8, width_um=4000.0, planes=6):
+def fine_crops(cache, S, fld, sub, sample, stain, level=2, n=8, width_um=4000.0, planes=6):
     """Thin crops at the middle of the slab's depth for ``illumination.refine_rows``: ``n`` places where the full width
     of a strip is tissue, spread over the strips."""
     sp5 = np.asarray(S[0]["scale"])
@@ -116,7 +169,7 @@ def fine_crops(cache, S, fld, sub, sample, stain, run="1", level=2, n=8, width_u
         T, E = fld.surfaces((np.arange(ny) + 0.5) * sp5[1] + o[1], (np.arange(x - w // 2, x + w // 2) + 0.5) * sp5[2] + o[2])
         k = 2 ** (5 - level)
         z = int((np.median(T + E) / 2 - o[0]) / sp5[0] * k)
-        g = open_strip(cache, sub, sample, stain, s["chunk"], run)
+        g = open_strip(cache, sub, sample, stain, s["chunk"], s["session"])
         a = g[str(level)]
         crops.append(np.asarray(a[..., z - planes // 2:z + planes // 2, :, (x - w // 2) * k:(x + w // 2) * k])
                      .reshape(planes, -1, 2 * (w // 2) * k))
@@ -318,7 +371,23 @@ def survival(S, fld):
         t = j[ok] - j[ok].mean()
         k = float((d * t).sum() / (t * t).sum())
         e = d - (smooth_bias(img, mask, F2.background, sp) - b0)[ok]
-        out[name] = dict(survival=k, survival_with_smooth_bias=float((e * t).sum() / (t * t).sum()), error_pct=100 * float(np.std(d - d.mean() - t)), injected_sd_pct=100 * float(t.std()))
+        out[name] = dict(survival=k, survival_with_smooth_bias=float((e * t).sum() / (t * t).sum()),
+                         error_pct=100 * float(np.std(d - d.mean() - t)), injected_sd_pct=100 * float(t.std()))
+    # a gradient through the depth that the whole slab shares, as a stain that did not reach the middle would give
+    vols = []
+    for s in S:
+        n, r = s["vol"].shape, np.asarray(s["tr"]) - fld.origin_um
+        y, x = ((np.arange(m) + 0.5) * p + q for m, p, q in zip(n[1:], sp[1:], r[1:]))
+        T, E = fld.surfaces(y, x)
+        f = np.clip((((np.arange(n[0]) + 0.5) * sp[0] + r[0])[:, None, None] - T) / (E - T), 0, 1)
+        v = s["vol"].astype(np.float32)
+        vols.append(np.where(v > 0, np.maximum((v - fld.background) * np.exp(0.3 * (f - 0.5)) + fld.background, 0.5), 0))
+    F2 = IL.estimate(strips_of(S, vols), sp)
+    c0, c1 = with_model(fld, S), with_model(F2, S, vols)
+    d = [np.log((center(F2, S, c1, q)[mask] - F2.background).clip(1) / (center(fld, S, c0, q)[mask] - fld.background).clip(1))
+         for q in (0.25, 0.75)]
+    out["gradient through the depth, 30 %"] = dict(survival=float(np.median(d[1] - d[0]) / 0.15),
+                                                   survival_with_smooth_bias=None)
     return out
 
 
@@ -350,7 +419,7 @@ def evaluate(S, inject=True):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    p.add_argument("slabs", nargs="+", help="sub-X:sample:stain[:run]")
+    p.add_argument("slabs", nargs="+", help="sub-X:sample:stain[:session]")
     p.add_argument("--cache", required=True)
     p.add_argument("--out", required=True)
     p.add_argument("--level", type=int, default=5)
@@ -358,21 +427,22 @@ def main():
     a = p.parse_args()
     os.makedirs(a.out, exist_ok=True)
     for t in a.slabs:
-        sub, sm, st, *run = t.split(":")
-        S = load(a.cache, sub, sm, st, a.level, *(run or ["1"]))
+        sub, sm, st, *ses = t.split(":")
         try:
+            S = load(a.cache, sub, sm, st, a.level, session=ses[0] if ses else None)
             fld, M, res = evaluate(S, not a.no_inject)
         except ValueError as e:
             print(t, "FAILED:", e, flush=True)
             continue
         res["positions"] = S[0]["note"]
         res["assets"] = [s["asset"] for s in S]
-        tag = f"{sub}_{sm}_{st}"
+        res["strips"] = len(S)
+        tag = "_".join([sub, sm, st, *ses])
         json.dump(res, open(os.path.join(a.out, tag + ".json"), "w"), indent=1)
         open(os.path.join(a.out, tag + "_field.json"), "w").write(fld.to_json())
         np.savez_compressed(os.path.join(a.out, tag + "_center.npz"), tissue=fld.tissue, background=fld.background,
                             spacing=S[0]["scale"], **{k: center(fld, S, v) for k, v in M.items()})
-        print(tag)
+        print(tag, *("WARNING: " + w for w in fld.record["warnings"]))
         for k, v in res.items():
             if k in M:
                 print(f"  {k:34s}", {q: round(w, 2) for q, w in v.items() if isinstance(w, float)})

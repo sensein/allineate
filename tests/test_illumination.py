@@ -194,12 +194,95 @@ def test_an_acquisition_without_signal_is_an_error():
         IL.estimate(strips, SP)
 
 
-def test_strips_at_two_depths_are_not_repeats_and_nominal_order_can_be_reversed():
-    vox = (0.337, 0.476, 0.337)                                              # sub-U01hm15x
-    reg = [(24, 2639, 0), (652, 2647, 0), (15, 1759, 0), (644, 1759, 0), (0, 890, 0), (646, 878, 0), (12, 13, 0), (656, 0, 0)]
-    assert IL.check_origins(reg, vox, 2048)[1] == "as stored"
-    assert sorted(IL.drop_repeats(reg, 2048 * 0.476)) == list(range(8))
+U01 = (0.337, 0.476, 0.337)                                                   # voxel of sub-U01hm15x
+TWO = [(24, 2639, 0), (652, 2647, 0), (15, 1759, 0), (644, 1759, 0), (0, 890, 0), (646, 878, 0), (12, 13, 0), (656, 0, 0)]
+
+
+def test_layers_and_reversed_nominal_order():
+    assert IL.check_origins(TWO, U01, 2048)[1] == "as stored"
+    layers = IL.split_layers(TWO, 2048 * 0.476, 2048 * 0.337)
+    assert sorted(map(sorted, layers)) == [[0, 2, 4, 6], [1, 3, 5, 7]]
+    assert all(IL.drop_repeats(np.array(TWO)[q], 2048 * 0.476) == list(range(4)) for q in layers)
+    odd = [(621, 2642, 0), (0, 1764, 0), (621, 1764, 0), (9, 866, 0), (598, 902, 0), (14, 0, 0), (602, 15, 0)]
+    assert sorted(map(len, IL.split_layers(odd, 975, 690))) == [3, 4]          # mEhmAD032x15R4 PV: one strip missing
     nominal = [(z, y, 0) for y in (0, 1844.5, 3689.1) for z in (0, 1843.8)]
-    o, note = IL.check_origins(nominal, vox, 2048, nominal_reversed=True)
+    o, note = IL.check_origins(nominal, U01, 2048, nominal_reversed=True)
     assert note == "voxels, reversed" and o[0, 1] > o[2, 1] > o[4, 1] == 0
     assert abs(o[1, 0] - 621.4) < 0.2 and abs(o[2, 1] - 878.0) < 0.2
+
+
+@pytest.mark.parametrize("lost", [(), (1,), (2,), (1, 2), (0,), (3,)])
+def test_missing_strips_do_not_change_the_reading_of_positions(lost):
+    good = [(6, 0, 0), (8, 878.2, 0), (0, 1761.5, 0), (7, 2646.6, 0)]          # mEhm11206x15R5 MBP
+    o = [q for i, q in enumerate(good) if i not in lost]
+    p, note = IL.check_origins(o, U01, 2048, nominal_reversed=True)
+    assert "voxels" not in note and np.allclose(p, o)
+    nominal = [(0, 1843.2 * i, 0) for i in range(4) if i not in lost]
+    if lost != (1, 2):                                                     # two strips three steps apart: cannot be told
+        assert IL.check_origins(nominal, (2.444, 3.456, 2.444), 2048)[1] == "voxels"
+
+
+def test_missing_voxel_size_is_an_error():
+    with pytest.raises(ValueError, match="voxel size"):
+        IL.check_origins([(0, 0, 0), (0, 6660, 0)], (1.0, 1.0, 1.0), 2048)
+
+
+def test_wrong_z_positions_are_repaired_and_the_result_enters_the_estimate(fitted):
+    strips, _, ref = fitted
+    for z in ([240000.0, 240000.0, 0.0, 240000.0, 240000.0, 240000.0],            # sample 120 YO
+              [294060.0, 112037.0, 293987.0, 293950.0, 112037.0, 293877.0],       # sample 56 LEC
+              [340000.0, 340000.0, 340000.0, 340000.0, 34000.0, 340000.0]):       # sample 170 NN
+        o = np.array([s.origin_um for s in strips])
+        o[:, 0] = z
+        fixed, changed = IL.repair_z(o)
+        assert changed and np.abs(np.diff(fixed[:, 0])).max() < 200
+        assert len(IL.split_layers(fixed, 7424, 5251)) == 1
+        ids = IL.drop_repeats(fixed, 7424)
+        assert ids == list(range(6))
+        with pytest.raises(ValueError, match="z positions"):
+            IL.estimate([IL.Strip(strips[i].vol, tuple(o[i])) for i in ids], SP)
+        if np.ptp(fixed[:, 0]) == 0:
+            assert np.allclose(IL.estimate([IL.Strip(strips[i].vol, tuple(fixed[i])) for i in ids], SP).rows, ref.rows)
+    assert IL.repair_z([(0, 0, 0), (70, 6650, 0), (140, 13300, 0)])[1] == []
+
+
+def _textured(seed=3):
+    """The phantom with coarse texture, so that displaced tissue looks different."""
+    rng = np.random.default_rng(seed)
+    from scipy import ndimage as ndi
+    g = ndi.gaussian_filter(rng.normal(size=(400, 420)), 3)
+    g = 0.5 * g / g.std()
+    return phantom(extra=lambda y, x: g[y, x])
+
+
+def test_strips_out_of_order_or_misplaced_are_errors():
+    strips, t = _textured()
+    ref = IL.estimate(strips, SP)
+    assert not ref.record["warnings"]
+    with pytest.raises(ValueError, match="sorted"):
+        IL.estimate(strips[::-1], SP)
+    bad = [IL.Strip(np.roll(s.vol, 60 * (i % 2), axis=2), s.origin_um) for i, s in enumerate(strips)]
+    with pytest.raises(ValueError, match="same tissue"):
+        IL.estimate(bad, SP)
+
+
+def test_one_misplaced_strip_gives_no_false_factor():
+    strips, _ = _textured()
+    one = [IL.Strip(np.roll(s.vol, 60, axis=2) if i == 5 else s.vol, s.origin_um) for i, s in enumerate(strips)]
+    fld = IL.estimate(one, SP)
+    assert fld.record["misaligned_seams"] == [4] and "5-6" in fld.record["warnings"][0]
+    ref = IL.estimate(strips, SP)
+    assert abs(fld.strip_log[5]) < 0.1 and np.abs(fld.rows - ref.rows)[1:-1].max() < 0.03
+
+
+def test_a_box_of_one_row_gets_the_same_field(fitted):
+    strips, t, _ = fitted
+    fld = IL.estimate(strips, SP)
+    k = np.arange(256)
+    crop = 400 * np.exp(np.repeat(t["p"], 4) + 0.1 * np.sin(k * 2.1))[None, :, None] * np.ones((4, 256, 200)) + B0
+    IL.refine_rows(fld, [crop, crop], [s / 4 for s in SP])
+    for f in (1, 2, 4):
+        sp = [s / f for s in SP]
+        whole = fld.fields(1, sp, ((0, 2), (0, 64 * f), (50, 53)))[0]
+        rows = np.concatenate([fld.fields(1, sp, ((0, 2), (y, y + 1), (50, 53)))[0] for y in range(64 * f)], 1)
+        assert np.allclose(whole, rows, rtol=1e-5)
