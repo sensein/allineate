@@ -110,7 +110,7 @@ const STYLE = `
 #rv-dialog .rv-actions .rv-stale button { margin-left:8px; }
 `;
 
-/** After the open panel shows an update, the allow button takes no click for this long (ms): a click meant for what was there lands on nothing. */
+/** After the panel opens or shows an update, the allow button takes no click for this long (ms): a click meant for what was there lands on nothing. */
 export const RUN_HOLD_MS = 1000;
 /** The allow button: what it approves (this code on this data) and for how long (until the page is reloaded). */
 export const ALLOW_LABEL = 'Allow on this data until reload';
@@ -155,8 +155,10 @@ export function installReviewPanel(o: ReviewPanelOptions): ReviewPanel {
 
   let shown = ''; // signature of what the panel shows
   let shownEntries: ReviewEntry[] = []; // the entries the open panel shows (the allow button approves these, and only these)
-  let heldUntil = 0; // the allow button takes no click before this time (after an update of the open panel)
+  let heldUntil = 0; // the allow button takes no click before this time (after the panel opens or shows an update)
   let dismissed = ''; // signature of the declined notice the person hid
+  /** what carries the code, with hidden and reordering characters of a file name shown as "?" */
+  const source = () => displayName(o.source(), 200);
   const scans = new Map<string, CodeScan>();
   const scanOf = (e: ReviewEntry) => {
     let s = scans.get(e.sha256);
@@ -179,7 +181,7 @@ export function installReviewPanel(o: ReviewPanelOptions): ReviewPanel {
       const what = [n ? `for ${plural(n, 'layer')}` : '', editor ? `${n ? 'and ' : ''}for the Python editor` : '']
         .filter(Boolean)
         .join(' ');
-      barText.textContent = `${o.source()} carries Python ${what}. Nothing has run.`;
+      barText.textContent = `${source()} carries Python ${what}. Nothing has run.`;
       bar.dataset.state = 'pending';
       barReview.textContent = 'Review';
       barClose.hidden = true;
@@ -247,7 +249,7 @@ export function installReviewPanel(o: ReviewPanelOptions): ReviewPanel {
       el(
         'p',
         '',
-        `${o.source()} carries Python code. Nothing in it has run. Code you approve runs in this page with the page's access: it can ` +
+        `${source()} carries Python code. Nothing in it has run. Code you approve runs in this page with the page's access: it can ` +
           'read everything the page shows and send it anywhere. Read every line, then approve only code you trust.',
       ),
     );
@@ -386,12 +388,16 @@ export function installReviewPanel(o: ReviewPanelOptions): ReviewPanel {
     stale.append(show);
     stale.classList.remove('rv-off');
   }
-  /** Show the entries as they are now in the open panel; the allow button then waits RUN_HOLD_MS before it takes a click. */
+  /** Show the entries as they are now in the open panel. */
   function update() {
     const es = o.entries();
     renderBar(es);
     if (!dialog.open) return;
     renderPanel(es);
+    hold();
+  }
+  /** The allow button takes no click for RUN_HOLD_MS after the panel shows something new (it opens, or shows an update). */
+  function hold() {
     const run = dialog.querySelector<HTMLButtonElement>('#rv-run');
     if (!run || run.disabled) return;
     heldUntil = Date.now() + RUN_HOLD_MS;
@@ -409,6 +415,7 @@ export function installReviewPanel(o: ReviewPanelOptions): ReviewPanel {
   function open() {
     renderPanel(o.entries());
     if (!dialog.open) dialog.showModal();
+    hold();
   }
   function close() {
     if (dialog.open) dialog.close();

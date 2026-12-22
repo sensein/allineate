@@ -325,6 +325,10 @@ export interface DataScope {
   box: [number, number, number, number];
   /** planes [zA, zB) at that level */
   z: [number, number];
+  /** the plane that was displayed (`v.plane` for the code, relative to the first plane read) */
+  zl: number;
+  /** size of a screen pixel in micrometers (`v.um_per_px` for the code), or null when the view has none */
+  umPerPx: number | null;
 }
 
 const isIndex = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
@@ -333,18 +337,23 @@ const isIndex = (v: unknown): v is number => Number.isSafeInteger(v) && (v as nu
 export function scopeOf(params: unknown): DataScope | null {
   const v = params !== null && typeof params === 'object' ? (params as { view?: unknown }).view : undefined;
   if (!v || typeof v !== 'object') return null;
-  const { level, box, zA, zB, src } = v as Record<string, unknown>;
-  if (!isIndex(level) || !isIndex(zA) || !isIndex(zB) || zB <= zA) return null;
+  const { level, box, zA, zB, zl, umPerPx = null, src } = v as Record<string, unknown>;
+  if (!isIndex(level) || !isIndex(zA) || !isIndex(zB) || zB <= zA || !isIndex(zl)) return null;
+  if (umPerPx !== null && !(typeof umPerPx === 'number' && Number.isFinite(umPerPx))) return null;
   if (!Array.isArray(box) || box.length !== 4 || !box.every(isIndex)) return null;
   const [y0, y1, x0, x1] = box as number[];
   if (y1! <= y0! || x1! <= x0!) return null;
   const { ids, virtual, seams } = (src && typeof src === 'object' ? src : {}) as Record<string, unknown>;
   if (!Array.isArray(ids) || !ids.length || !ids.every((x) => typeof x === 'string')) return null;
   // truthiness, as the page reads them when it opens the source
-  return { ids: [...(ids as string[])], virtual: !!virtual, seams: !!seams, level, box: [y0!, y1!, x0!, x1!], z: [zA, zB] };
+  const z: [number, number] = [zA, zB];
+  return { ids: [...(ids as string[])], virtual: !!virtual, seams: !!seams, level, box: [y0!, y1!, x0!, x1!], z, zl, umPerPx };
 }
 
-/** Whether data scope `a` holds all of `b`: the same source and level, and b's box and planes inside a's. */
+/**
+ * Whether data scope `a` holds all of `b`: the same source and level, b's box and planes inside a's, and the same displayed plane
+ * and scale (numbers from the link that the code reads).
+ */
 export function scopeCovers(a: DataScope, b: DataScope): boolean {
   return (
     a.ids.length === b.ids.length &&
@@ -357,7 +366,9 @@ export function scopeCovers(a: DataScope, b: DataScope): boolean {
     a.box[2] <= b.box[2] &&
     b.box[3] <= a.box[3] &&
     a.z[0] <= b.z[0] &&
-    b.z[1] <= a.z[1]
+    b.z[1] <= a.z[1] &&
+    a.zl === b.zl &&
+    a.umPerPx === b.umPerPx
   );
 }
 
@@ -371,12 +382,15 @@ export function describeScope(s: DataScope | null): string {
       : `the volume ${s.ids[0]}`;
   const [y0, y1, x0, x1] = s.box;
   const size = [s.z[1] - s.z[0], y1 - y0, x1 - x0].map((n) => n.toLocaleString('en-US')).join(' × ');
-  return `Reads ${src}, level ${s.level}: planes ${s.z[0]}–${s.z[1] - 1}, y ${y0}–${y1 - 1}, x ${x0}–${x1 - 1} ` + `(${size} voxels)`;
+  return (
+    `Reads ${src}, level ${s.level}: planes ${s.z[0]}–${s.z[1] - 1}, y ${y0}–${y1 - 1}, x ${x0}–${x1 - 1} (${size} voxels), ` +
+    `seen at plane ${s.zl}${s.umPerPx === null ? '' : `, ${s.umPerPx} µm per screen pixel`}`
+  );
 }
 
 /** A canonical text for a data scope (null: the layer's own id stands for it). */
 const scopeText = (s: DataScope | null, id: string) =>
-  s ? JSON.stringify([s.ids, s.virtual, s.seams, s.level, s.box, s.z]) : JSON.stringify(['layer', id]);
+  s ? JSON.stringify([s.ids, s.virtual, s.seams, s.level, s.box, s.z, s.zl, s.umPerPx]) : JSON.stringify(['layer', id]);
 
 export interface ReviewLayer {
   /** the segmentation volume id (run parameters, code included; without the stamp) */

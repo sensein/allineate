@@ -36,7 +36,7 @@ export async function createStateGuard({ assets, registry, banner, site = new UR
   try { index = await (await fetch(new URL('models/index.json', site))).json(); } catch (e) { /* the registry's ids only */ }
   const models = registry ? registry.models : [];
   const ctx = {
-    site, zarrIds: new Set(assets.map((a) => a.zarr)),
+    site, zarrIds: new Set(assets.map((a) => a.zarr)), stains: new Set(assets.map((a) => a.stain)),
     models: new Set([...Object.keys(index), ...models.map((m) => m.id)]),
     refKinds: new Set(models.filter((m) => /^nd_/.test(m.id)).map((m) => m.id)),     // the reference models (nd/nd-seg.js REF) are the registry's nd_* entries
     registry: registryMap(models),                                                // backend, precision and tiling of each model (runschema.ts, #133)
