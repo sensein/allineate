@@ -165,3 +165,21 @@ def test_repeated_strips_are_dropped():
     assert IL.drop_repeats([(0, v, 0) for v in y], 7424) == [0, 1, 2, 4, 5]
     assert IL.drop_repeats([(0, v, 0) for v in y[:3]], 7424) == [0, 1, 2]
     assert len(IL.drop_repeats([(0, v, 0) for v in (0, 6650, 6660, 13300)], 7424)) == 3
+    extra = [0, 6308, 12666, 19030, 20275, 20600, 25402, 31752]             # sample 76 LEC: three on one place
+    assert IL.drop_repeats([(0, v, 0) for v in extra], 7424) == [0, 1, 2, 3, 6, 7]
+
+
+def test_a_much_brighter_strip_is_brought_down():
+    """Sample 11 YO: one strip has more than twice the counts of the others."""
+    strips, _ = phantom()
+    strips[0].vol = (B0 + (strips[0].vol - B0) * 2.3).clip(1).astype(np.uint16)
+    fld = IL.estimate(strips, SP)
+    assert abs(fld.strip_log[0] - np.median(fld.strip_log[1:]) - np.log(2.3)) < 0.08
+
+
+def test_absent_chunks_are_not_dark_tissue(fitted):
+    strips, _, ref = fitted
+    holed = [IL.Strip(s.vol.copy(), s.origin_um) for s in strips]
+    holed[2].vol[:, :, 128:256] = 0
+    fld = IL.estimate(holed, SP)
+    assert np.abs(fld.rows - ref.rows).max() < 0.02 and np.abs(fld.strip_log - ref.strip_log).max() < 0.02

@@ -33,7 +33,7 @@ CLAMP = (0.12, 0.90)        # the depth correction is held constant outside this
 A_SD = 0.05                 # expected spread of the strip factors (log units); keeps the chain of strips from drifting
 FACE = 0.2                  # the bright side of a face of the slab reaches this share of the column's peak,
                             # or its edge is a change by more than a factor of 4.5
-MAX_STRIP = 0.7             # a strip that differs by more than a factor of 2 is left alone and reported
+MAX_STRIP = 1.5             # a strip darker than the others by more than a factor of 4.5 is left alone and reported
 
 
 @dataclass
@@ -337,7 +337,7 @@ def estimate(strips, spacing_um, use_x=None, faces_um=1200.0, min_thickness=0.5,
     pairs = _overlaps([F[core] for F in sheets], off)
     p, a = _solve(step, se, pairs, len(strips), ny, a_sd)
 
-    dark = [int(i) for i in np.nonzero(np.abs(a) > MAX_STRIP)[0]]     # nothing to gain from a strip without light
+    dark = [int(i) for i in np.nonzero(a < -MAX_STRIP)[0]]            # nothing to gain from a strip without light
     a[dark] = 0.0
 
     # change of the row profile with depth: the same fit in three depth bands, reduced to a line in depth
@@ -401,26 +401,31 @@ def refine_rows(fld, crops, spacing_um, min_n=200):
 
 
 def drop_repeats(origins_um, width_um):
-    """Indices of the strips to keep, along y. An acquisition can hold a strip that was taken again or a dark extra one,
-    lying mostly over another; two strips on the same place then blend. Where neighbours are closer than 60 % of the
-    usual step, the one is dropped whose removal leaves the most even steps."""
+    """Indices of the strips to keep, along y. An acquisition can hold strips that were taken again, or dark extra ones,
+    lying mostly over others; two strips on the same place would blend. The kept strips are the ones whose steps are
+    closest to the usual step, at a small price for each strip left out (dynamic programming)."""
     y = np.asarray(origins_um, float)[:, 1]
-    keep = [int(i) for i in np.argsort(y, kind="stable")]
-    big = [d for d in np.diff(y[keep]) if d > 0.6 * width_um]
-    if not big:
-        return keep
-    step = float(np.median(big))
-    while len(keep) > 1:
-        d = np.diff(y[keep])
-        j = int(np.argmin(d))
-        if d[j] >= 0.6 * step:
-            break
-        cost = []
-        for i in (j, j + 1):
-            e = np.diff(y[keep[:i] + keep[i + 1:]])
-            cost.append(np.abs(e - step).sum())
-        del keep[j + int(cost[1] <= cost[0])]
-    return keep
+    order = np.argsort(y, kind="stable")
+    v = y[order]
+    if len(v) < 2 or np.diff(v).min() >= 0.6 * width_um:
+        return [int(i) for i in order]
+    pair = np.abs(v[:, None] - v[None])
+    near = pair[(pair > 0.6 * width_um) & (pair <= 1.0 * width_um)]
+    if not near.size:
+        return [int(i) for i in order]
+    step, skip = float(np.median(near)), 0.3
+    best, back = [skip * j for j in range(len(v))], [-1] * len(v)
+    for j in range(len(v)):
+        for i in range(j):
+            c = best[i] + abs(v[j] - v[i] - step) / step + skip * (j - i - 1)
+            if c < best[j]:
+                best[j], back[j] = c, i
+    j = int(np.argmin([c + skip * (len(v) - 1 - k) for k, c in enumerate(best)]))
+    keep = []
+    while j >= 0:
+        keep.append(int(order[j]))
+        j = back[j]
+    return keep[::-1]
 
 
 def check_origins(origins_um, voxel_um, width_vox):

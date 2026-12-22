@@ -60,6 +60,9 @@ def load(cache, sub, sample, stain, level=5, run="1", corr=False, planes=None):
             except Exception as e:
                 print("no data:", r["path"], type(e).__name__)
                 return None
+            if not v.any():                                              # absent chunks read as zeros without an error
+                print("no data:", r["path"], "all zero")
+                return None
             t = {c["type"]: c for c in ds["coordinateTransformations"]}
             return dict(chunk=re.search("_chunk-([^_]+)", r["path"])[1], vol=v.reshape(v.shape[-3:]),
                         scale=t["scale"]["scale"][-3:], tr=t["translation"]["translation"][-3:], asset=r["asset_id"])
