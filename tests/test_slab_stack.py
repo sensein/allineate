@@ -14,8 +14,24 @@ SEC = Sections.load(os.path.join(RUNS, "alignment", "transforms.json"))
 def test_held_out_slabs_are_absent_and_failures_have_a_reason():
     s = REC["slabs"]
     assert not {"155", "156", "157"} & set(s)
-    assert sum(q["passed"] for q in s.values()) == 93
+    assert sum(q["passed"] for q in s.values()) == 92
     assert all(q["passed"] or q["why_not"] for q in s.values())
+    assert not s["81"]["passed"]                                         # the slab is another section than the photo
+
+
+def test_damaged_stains_are_marked_and_every_slab_fits_best_at_its_place():
+    s = REC["slabs"]
+    assert {k for k, q in s.items() if "left_out" in q["stains"].get("LEC", {})} == {"34", "36", "38", "72", "73", "105"}
+    for q in s.values():
+        if q["passed"]:
+            assert all(abs(t["best_place_along_normal_mm"]) <= 2 for t in q["stains"].values() if "left_out" not in t)
+
+
+def test_front_slabs_have_one_scale_in_all_stains():
+    """The strips of YO are spaced 5 to 10 % wider in the files than those of NN; the matrices must undo that."""
+    for k in ("13", "16", "17", "19", "21", "22", "23", "24", "25", "26"):
+        a, b = (np.linalg.norm(np.array(REC["slabs"][k]["stains"][t]["scanner_um_from_file_um"])[:, 1]) for t in ("NN", "YO"))
+        assert 1.03 < a / b < 1.2
 
 
 def test_z_runs_to_the_front_and_the_slab_keeps_its_size():

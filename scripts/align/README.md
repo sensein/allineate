@@ -14,4 +14,5 @@ These are the scripts as they were run, kept so that the numbers in [docs/models
 | Overlays, labels, export | `overlay`, `demo`, `pack` |
 | All photographed sections, second pass for weak ones, export | `all_sections`, `refit`, `pack_all` |
 | Direction of slab z: test, simulation, five sections, all slabs, middle of the slab | `zflow`, `zsim`, `zreal`, `zall`, `zmid` |
-| Stack in the scanner frame (see [docs/models/STACK.md](../../docs/models/STACK.md)) | `build_stack`, `slabinfo`, `build_all`, `split_states`, `stains`, `bench_viewer.mjs` |
+| Stack in the scanner frame (see [docs/models/STACK.md](../../docs/models/STACK.md)) | `build_stack`, `slabinfo`, `build_all`, `split_states`, `stains`, `export_stack`, `bench_viewer.mjs` |
+| Checks added after the review: flat sheets of all slabs, stains against each other, place along the brain, seams between strips | `sheets`, `common`, `stainfix`, `pitch`, `zscan`, `seams` |

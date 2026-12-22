@@ -1,10 +1,17 @@
 """All slabs that pass: merged overview per stain, and one state per stain (MRI, overview, every slab's strips as an archived layer)."""
 from build_stack import *; from concurrent.futures import ProcessPoolExecutor; import shutil,zarr,zarr.codecs
 D=S.record['sections']; ZC=json.load(open(B+'data/zcheck.json')); t0=np.array([-94737.1435058594,-72597.5341796875,-33126.3924609375])/1000; SH=(1400,1600,640); step=.12
+SCAN={}
+for r_ in json.load(open(B+'rev244/zscan.json')):
+    if 'err' not in r_: SCAN.setdefault(r_['s'],{})[r_['st']]=r_['best']
+BROKEN={(s,'LEC') for s in ('34','36','38','72','73','105')}                 # strips shorter than those of the other stains, contents squeezed: rows of images are missing
 def verdict(s):
     q=D[s]; z=ZC.get(s); qc=q.get('qc',{}); why=[]
     if z is None: why.append('no direction check')
-    elif not (z['r']<-.15 and sum(a<0 for a in z['quad'])>=3): why.append('structure through the slab does not follow the MRI (r %+.2f)'%z['r'])
+    elif not z['r']<-.15: why.append('structure through the slab does not follow the MRI (r %+.2f)'%z['r'])
+    elif sum(a<0 for a in z['quad'])<3: why.append('structure through the slab follows the MRI in only %d of 4 quadrants (r %+.2f)'%(sum(a<0 for a in z['quad']),z['r']))
+    far=[v for k,v in SCAN.get(s,{}).items() if (s,k) not in BROKEN and abs(v)>=3]
+    if len(far)>=2 or (far and len(SCAN[s])==1): why.append('the MRI fits better %s mm along the normal than at the place of the photo'%'/'.join('%+d'%v for v in sorted(set(far))))
     if min(qc.get('outline_dice',[1]))<.8: why.append('outline overlap %.2f'%min(qc['outline_dice']))
     if 'odd_scale' in qc.get('flags',[]): why.append('unnatural scale')
     return why
@@ -26,7 +33,7 @@ if __name__=='__main__':
     bad={s:verdict(s) for s in D if verdict(s)}; good=[s for s in sorted(D,key=int) if s not in bad]; assert not set(good)&{'155','156','157'}; json.dump(dict(passed=good,failed=bad),open(B+'stack/verdict.json','w'),indent=1); print(len(good),'slabs pass;',len(bad),'left out:',bad,flush=True)
     INFO={(r['sample'],r['stain']):r for r in json.load(open(B+'stack/slabs.json')) if 'err' not in r}; mri=state([])['layers'][0]
     for st in (os.environ.get('STAINS') or 'NN YO LEC').split():
-        have=[s for s in good if (s,st) in INFO]; V=np.zeros(SH,np.uint16).ravel(); n=np.zeros(1,int)
+        have=[s for s in good if (s,st) in INFO and (s,st) not in BROKEN]; V=np.zeros(SH,np.uint16).ravel(); n=np.zeros(1,int)
         with ProcessPoolExecutor(12) as ex:
             for s,i,v in ex.map(piece,[(s,st) for s in have]): k=v>V[i]; V[i[k]]=v[k]
         V=V.reshape(SH); write(V,B+f'stack/mitu01_{st}.ome.zarr',f'MITU01 slabs, {st}'); ov=dict(type='image',name=f'slabs {st}, overview',source=f'http://127.0.0.1:8123/s/mitu01_{st}.ome.zarr/|zarr3:',opacity=1,shader='#uicontrol invlerp normalized(range=[250,1900])\nvoid main() {\n  if (toRaw(getDataValue()) == 0u) { emitTransparent(); return; }\n  emitGrayscale(normalized());\n}')
