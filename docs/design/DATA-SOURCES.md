@@ -69,7 +69,9 @@ names and side files where they exist. Explore (#272) sorts and groups by them a
 4. Coarser levels are averages of 2 x 2 pixels in the plane, made after the plane is decoded once.
 
 **Pixel size.** Shapes are stored in pixels. Without a size the axes have no unit, the scale bar counts pixels, and exported
-labels say `units: pixel`. When the person gives or corrects the size later, no shape moves in the image; lengths and areas in
+labels name the axes that count pixels in `volume.pixel_axes` ([SCHEMA.md](../labels/SCHEMA.md#volume-reference)); a merge
+refuses a mix of pixels and micrometers. A size comes from the file, else from its side files (its own and those it inherits from, as BIDS says), else from
+`demo/open-data.json`: sizes that were measured, by asset id (`scripts/image_facts.py` writes them), else from the person. When the person gives or corrects the size later, no shape moves in the image; lengths and areas in
 physical units are worked out again with the new size.
 
 **Orientation.** A photo that the camera marked as turned is turned once, when it is decoded. View, shapes and export use that.

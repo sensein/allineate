@@ -1,6 +1,6 @@
 // PNG and JPEG images: one file is one plane; several files are a series of planes (the caller has sorted them).
 import type { DataType, Orientation } from '@hwseg/core';
-import { decodePng } from './png.js';
+import { checkPngKind, decodePng } from './png.js';
 import {
   asOrientation,
   checkSize,
@@ -38,17 +38,23 @@ export function pngHead(b: Uint8Array, name: string): Head {
   if (b.length < 33 || v.getUint32(12) !== 0x49484452) throw new ReadError(`${name} is not a complete PNG`);
   const type = b[25]!;
   const depth = b[24]!;
+  checkPngKind(b, name);
   let hint: SizeHint | undefined;
-  for (let i = 8; i + 21 <= b.length;) {
+  let clear = type === 4 || type === 6;
+  let moving = false;
+  for (let i = 8; i + 12 <= b.length;) {
     const n = v.getUint32(i);
     const t = v.getUint32(i + 4);
     if (t === 0x49444154) break; // IDAT
-    if (t === 0x70485973 && b[i + 16] === 1)
+    if (t === 0x74524e53) clear = true; // tRNS
+    if (t === 0x6163544c) moving = true; // acTL
+    if (t === 0x70485973 && i + 21 <= b.length && b[i + 16] === 1)
       hint = hintFromUm(1e6 / v.getUint32(i + 8), 'from the resolution in the PNG file, which may be meant for printing');
     i += n + 12;
   }
   const notes = [
-    type === 4 || type === 6 ? 'The transparency of the image is left out.' : '',
+    clear ? 'The transparency of the image is left out.' : '',
+    moving ? 'The file is an animation: only its first picture is shown.' : '',
     depth < 8 && type === 0 ? `The image has ${depth} bit per pixel: values 0 to ${2 ** depth - 1}.` : '',
   ].filter(Boolean);
   return {

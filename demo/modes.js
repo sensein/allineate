@@ -900,7 +900,7 @@ var MAX_ITEMS = 1e3;
 var MAX_QUEUE_BYTES = 1 << 20;
 var emptyReview = () => ({ items: [], records: {}, i: 0, slab: null });
 var sameStrips = (a, b) => [...a.strips].sort().join() === [...b.strips].sort().join();
-var slabTitle = (s) => `${s.sub} ${s.stain} sample ${s.sample}${s.mode === "strip" ? ", one strip" : ""}`;
+var slabTitle = (s) => s.mode === "image" ? s.sub : `${s.sub} ${s.stain} sample ${s.sample}${s.mode === "strip" ? ", one strip" : ""}`;
 function rng(seed) {
   let a = seed >>> 0;
   return () => {
@@ -925,7 +925,7 @@ function randomQueue(q) {
   return items;
 }
 var MAX_STRIPS = 200;
-var ZARR_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+var ZARR_ID = /^(?:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|f[0-9a-f]{64})$/;
 function readSlab(x) {
   if (x === void 0 || x === null) return null;
   const o = x;
@@ -938,7 +938,7 @@ function readSlab(x) {
     stain: name("stain"),
     sample: name("sample"),
     session: name("session"),
-    mode: o.mode === "strip" ? "strip" : "slab",
+    mode: o.mode === "strip" || o.mode === "image" ? o.mode : "slab",
     strips
   };
 }
@@ -2183,7 +2183,8 @@ async function installModes(o) {
   const slabNow = () => {
     const cur = shell.current;
     if (!cur) return null;
-    const { sub = "", stain = "", sample = "", session: ses = "", mode = cur.ids.length > 1 ? "slab" : "strip" } = cur.at ?? {};
+    const { sub = "", stain = "", sample = "", session: ses = "", mode = cur.ids.length > 1 ? "slab" : "strip", name } = cur.at ?? {};
+    if (mode === "image") return { sub: name ?? "", stain, sample, session: ses, mode, strips: [...cur.ids] };
     return { sub, stain, sample, session: ses, mode, strips: [...cur.ids] };
   };
   function syncReview() {
@@ -2428,7 +2429,8 @@ async function installModes(o) {
     const val = (id) => byId(id)?.value ?? "";
     const at = cur?.at ?? { sub: val("sub"), stain: val("stain"), sample: val("sample"), mode: modeSel?.value ?? "" };
     const where = at.mode === "strip" ? strip?.selectedOptions[0]?.textContent ?? "one strip" : "whole slab";
-    dataLine.textContent = `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}${cur ? "" : " …"}`;
+    const image = cur?.at?.mode === "image" ? cur.at.name : void 0;
+    dataLine.textContent = image ?? `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}${cur ? "" : " …"}`;
     syncReview();
     if (!c) return;
     if (c !== seenCore) {

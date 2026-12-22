@@ -30,7 +30,12 @@ function planeAxis(normal, displayIdx, names, tol = 1e-3) {
     }
   }
   if (best < 0 || Math.abs(bestAbs / Math.sqrt(norm) - 1) > tol) return null;
-  const name = names[displayIdx[best] ?? -1];
+  const d = displayIdx[best] ?? -1;
+  let name = d >= 0 ? names[d] : void 0;
+  if (d < 0) {
+    const rest = names.filter((n, i) => /^[xyz]$/.test(n) && !Array.from(displayIdx).includes(i));
+    if (rest.length === 1) name = rest[0];
+  }
   return name === "x" || name === "y" || name === "z" ? name : null;
 }
 var factorAt = (f, axis) => typeof f === "number" ? f : f[AXIS_INDEX[axis]];
@@ -557,6 +562,34 @@ var TraceStore = class {
     return countLabels(this.edits, task);
   }
 };
+function rescaleLabels(text, from, to, pixelAxes = []) {
+  const doc = JSON.parse(text);
+  const lab = doc.schema === "hwseg.project" ? doc.labels : doc;
+  const k = [0, 1, 2].map((a) => to[a] / from[a]);
+  const zyx = (p) => Array.isArray(p) && p.length === 3 ? p.map((v, a) => v * k[a]) : p;
+  const vol = lab.volume;
+  vol.voxel_size_um = zyx(vol.voxel_size_um);
+  vol.origin_um = zyx(vol.origin_um);
+  if (pixelAxes.length) vol.pixel_axes = [...pixelAxes];
+  else delete vol.pixel_axes;
+  for (const an of Array.isArray(lab.annotations) ? lab.annotations : []) {
+    const g = an.geometry;
+    if (!g || typeof g !== "object") continue;
+    const plane = g.plane;
+    if (plane && plane.axis !== void 0 && typeof plane.position_um === "number") {
+      const [pa, pb] = inPlaneAxes(plane.axis);
+      plane.position_um *= k[AXIS_INDEX[plane.axis]];
+      if (Array.isArray(g.vertices_um))
+        g.vertices_um = g.vertices_um.map(([a, b]) => [a * k[AXIS_INDEX[pa]], b * k[AXIS_INDEX[pb]]]);
+    }
+    if (Array.isArray(g.points_um)) g.points_um = g.points_um.map(zyx);
+    for (const q of ["position_um", "min_um", "max_um", "radii_um"]) if (q in g) g[q] = zyx(g[q]);
+    if (typeof g.radius_um === "number") g.radius_um *= k[2];
+  }
+  delete lab.version;
+  delete lab.history;
+  return JSON.stringify(doc);
+}
 export {
   AXIS_INDEX,
   CURIE_RE,
@@ -591,6 +624,7 @@ export {
   pointInPolygon,
   polygonArea,
   renderBox,
+  rescaleLabels,
   roundVertices,
   sanitizeLabel,
   shapeCentre,

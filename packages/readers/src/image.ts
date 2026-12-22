@@ -41,9 +41,20 @@ export const inOrder = <T extends { name: string }>(files: readonly T[]): T[] =>
 
 /** Several TIFF files, one plane each. */
 const openTiffSeries: OpenFiles = async (files) => {
+  // the headers of a few files at a time: one by one, a stack would wait for the network once per file
+  const read = new Array<Described>(files.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(8, files.length) }, async () => {
+      while (next < files.length) {
+        const i = next++;
+        read[i] = (await openTiff([files[i]!], {})).info;
+      }
+    }),
+  );
   const heads: Described[] = [];
-  for (const f of files) {
-    const { info } = await openTiff([f], {});
+  for (const [i, f] of files.entries()) {
+    const info = read[i]!;
     if (info.size[0] !== 1)
       throw new ReadError(`${f.name} holds ${info.size[0]} planes: open one stack at a time, or files of one plane each`);
     const a = heads[0];

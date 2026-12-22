@@ -385,3 +385,23 @@ def test_the_schema_example_of_a_coverage_region_validates_and_counts():
     assert cov[:10, 25:75, 25:75].all() and int(cov.sum()) == 10 * 50 * 50
     assert M.is_coverage_annotation(d.annotations[example["id"]], d, "cells")
     assert not M.coverage_mask(d, "vessels").any()
+
+
+def test_pixels_need_an_explicit_point_radius():
+    """A typical diameter in um says nothing where an axis counts pixels (volume.pixel_axes, issue #269)."""
+    vol = L.VolumeRef(shape=(1, 40, 40), voxel_size_um=(1, 1, 1), pixel_axes=("z", "y", "x"))
+    with pytest.raises(M.MergeError, match="point_radius_um"):
+        M.point_radius(NUC, M.MergeParams(), vol)
+    assert M.point_radius(NUC, M.MergeParams(point_radius_um=2.0), vol) == 2.0
+    docs = {}
+    for author in ("A", "B"):
+        d = L.LabelDocument(vol, doc_id=author)
+        pid = d.add_provenance("human", annotator=author, date="2026-01-02")
+        d.add_annotation("point", "nucleus_soma", pid, {"position_um": [0.5, 10.0, 10.0]})
+        docs[author] = d
+
+    def points(params):
+        tasks = M.merge_documents(docs, merged_by="C", date="2026-01-02", params=params).report["tasks"]
+        return next(t["stats"]["point"] for t in tasks.values() if "point" in t.get("stats", {}))
+    assert "point_radius_um" in points(M.MergeParams())["skipped"]
+    assert "skipped" not in points(M.MergeParams(point_radius_um=2.0))

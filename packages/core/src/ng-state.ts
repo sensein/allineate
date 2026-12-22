@@ -158,14 +158,17 @@ export function fileNgState(
   const range = (c: number) => ({ range: [...(windows?.[c] ?? [0, 1])] });
   const controls: Record<string, unknown> = {};
   if (!v.rgb && n === 1 && windows) controls.value = range(0);
+  // three channels without colors of their own: red, green and blue, as the small pictures of the list
+  const colors = n === 3 && v.channels.every((c) => !c.color) ? ['#ff0000', '#00ff00', '#0000ff'] : CHANNEL_COLORS;
   if (!v.rgb && n > 1)
     v.channels.slice(0, FILE_CHANNELS_MAX).forEach((c, i) => {
       if (windows) controls[`value${i}`] = range(i);
-      controls[`color${i}`] = c.color ?? CHANNEL_COLORS[i % CHANNEL_COLORS.length];
+      controls[`color${i}`] = c.color ?? colors[i % colors.length];
     });
   return {
     dimensions: dims,
-    displayDimensions: ['x', 'y', 'z'],
+    // sections shown one at a time have no third axis on screen, and no scale bar for it
+    displayDimensions: v.shape === 'volume' ? ['x', 'y', 'z'] : ['x', 'y'],
     position: [nx / 2, ny / 2, v.shape === 'volume' ? Math.floor(nz / 2) + 0.5 : 0.5],
     crossSectionScale: Math.max(nx / Math.max(panel.width, 300), ny / Math.max(panel.height, 300)) * 1.05,
     layout: 'xy',
@@ -173,7 +176,7 @@ export function fileNgState(
     layers: [
       {
         type: 'image',
-        name: v.name.slice(0, 80),
+        name: 'image',
         source: n > 1 ? { url, transform: { outputDimensions: { ...dims, 'c^': [1, ''] } } } : url,
         tab: 'rendering',
         shader: fileShader(n, v.rgb),

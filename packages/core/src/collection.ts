@@ -54,4 +54,8 @@ export interface ResolvedItems {
   voxel: [number | null, number | null, number | null];
   /** where `voxel` comes from, for the person */
   voxelFrom?: string;
+  /** thickness of a section in um, when all side files state the same */
+  thickness?: number;
+  /** side files could not be read, so what is missing here may be known */
+  sideFailed?: boolean;
 }

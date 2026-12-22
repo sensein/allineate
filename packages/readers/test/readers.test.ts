@@ -118,6 +118,39 @@ describe('PNG and JPEG', () => {
     expect([...v.subarray(0, 5)]).toEqual([70, 0, 10, 40, 70]);
     expect([...v.subarray(10, 15)]).toEqual([90, 0, 30, 60, 90]);
   });
+  it('every kind of PNG gives the values that were written, and that Pillow reads', async () => {
+    const all = JSON.parse(fs.readFileSync(path.join(DIR, 'png-kinds.json'), 'utf8')) as {
+      name: string;
+      clear: boolean;
+      shape: [number, number, number];
+      png: string;
+      values: string;
+    }[];
+    expect(all).toHaveLength(60);
+    for (const q of all) {
+      const [c, h, w] = q.shape;
+      const im = await OpenedImage.open([new File([Buffer.from(q.png, 'base64')], q.name)]);
+      const i = im.opened.info;
+      expect([q.name, i.channels.length, ...i.size]).toEqual([q.name, c, 1, h, w]);
+      expect(i.notes.join().includes('transparency')).toBe(q.clear);
+      const v = await im.read(0, [0, w, 0, h, 0, 1]);
+      expect([q.name, Buffer.from(v.buffer, v.byteOffset, v.byteLength).toString('base64')]).toEqual([q.name, q.values]);
+    }
+  });
+  it('a PNG of a kind that the standard does not know is refused, and the page says what it is', async () => {
+    const good = fs.readFileSync(path.join(DIR, 'gray8.png'));
+    for (const [at, v, why] of [
+      [24, 3, /3 bits per sample and gray/],
+      [25, 5, /color type 5/],
+      [26, 1, /compression method 1/],
+      [27, 2, /filter method 2/],
+      [28, 7, /interlace method 7/],
+    ] as const) {
+      const b = Uint8Array.from(good);
+      b[at] = v;
+      await expect(OpenedImage.open([new File([b], 'odd.png')])).rejects.toThrow(why);
+    }
+  });
   it('JPEG: turned as the camera noted, same colors as another program', async () => {
     const want = JSON.parse(fs.readFileSync(path.join(DIR, 'jpeg-expected.json'), 'utf8')) as Record<
       string,

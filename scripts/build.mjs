@@ -32,6 +32,8 @@ const MODULES = {
   'packages/core/src/page-token.ts': { out: 'demo/ng-token.js', format: 'iife' },
   'packages/app/src/channels.ts': 'demo/channels.js',
   'packages/readers/src/index.ts': 'demo/readers.js',
+  'packages/app/src/image.ts': 'demo/image.js',
+  'packages/app/src/open-data.ts': 'demo/open-data.js',
   'packages/readers/src/worker.ts': 'demo/reader-worker.js',
 };
 

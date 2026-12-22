@@ -122,7 +122,7 @@ function linkContents(ng, approved = () => true) {
 var plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 function describeLink(c) {
   const out = ["the view: position, zoom, layout, layer settings and the sidebar choices"];
-  if (c.images.length) out.push(`${plural(c.images.length, "image layer")} (DANDI 000108 sources)`);
+  if (c.images.length) out.push(`${plural(c.images.length, "image layer")} (from the DANDI archive)`);
   if (c.models.length)
     out.push(
       `${plural(c.models.length, "model layer")} with their run parameters (recomputed when the link is opened): ${c.models.map((m) => m.name).join(", ")}`
