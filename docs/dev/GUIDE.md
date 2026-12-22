@@ -121,6 +121,8 @@ What the lint enforces:
 - No code made from strings (#200, issue #107): no `eval` in any form, no `Function` constructor, and no string passed to
   `setTimeout` or `setInterval`. This applies to `packages/` and to the hand-written page sources in `demo/`. The page's
   Content Security Policy refuses these too.
+- No HTML made from strings (#74): no `innerHTML`, `outerHTML`, `insertAdjacentHTML` or `document.write`. Build elements
+  and set `textContent`.
 - For Python, `ruff` is a dev dependency (`pip install -e ".[dev]"`). CI does not run it.
 
 Several pytest files check the docs and the repository as a whole:
@@ -194,8 +196,8 @@ runtime has backends for WGSL programs (`webgpu-program`, `webgpu-hier`, `compos
 5. **Tests.** `python -m pytest -q tests/test_registry.py` and `node demo/test/registry_test.mjs`, then run the model in
    the page and check that a shared link computes its layer again.
 
-A new backend goes into `packages/runtime` ("Segmentation runtime" in ARCHITECTURE.md). Work on general-purpose multiscale
-models is on hold until the maintainers post a new plan (#206).
+A new backend goes into `packages/runtime` ("Segmentation runtime" in ARCHITECTURE.md). General-purpose multiscale models
+are developed in [anyzoom](https://github.com/sensein/anyzoom), not here (#206).
 
 ## Working on ORCD
 

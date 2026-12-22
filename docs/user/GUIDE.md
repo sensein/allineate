@@ -128,7 +128,8 @@ a plane navigator below and the annotation panel on the right.
 - Under **Stroke**, **Add** (`A`) and **Subtract** (`S`) choose whether a closed shape fills its area into the label set
   or erases it. Untick **Fill closed shapes into the label set** to draw outlines only. **Undo** and **Redo** step through
   your edits (also Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z).
-- **Annotator** is your name or initials. It is stored with each shape and in the files you save. It is not checked.
+- **Annotator** is your name or initials. It is stored with each shape and in the files you save.
+  It is kept for this browser tab only, and it is not checked.
 
 **Edit a shape.** Choose **Edit**, then click a shape on its own plane. Drag a vertex to move it, press on an edge to add
 one, and double-click a vertex (or choose it and press Delete) to remove it. Drag inside a closed shape to move it.
@@ -182,7 +183,8 @@ project file in Python.
 
 ## 6. Export the labels
 
-**Export labels (JSON)** in Annotate (under **Annotator**) downloads `labels-trace-<date>-<time>.json` in the
+**Export labels (JSON)** in Annotate (under **Annotator**) first lists what the file records, with an option
+to omit your current name. Then it downloads `labels-trace-<date>-<time>.json` in the
 [label schema](../labels/SCHEMA.md). It holds:
 
 - every shape as a vector annotation on its plane, with vertices in micrometers, its kind, its label (text, and for a term
@@ -258,9 +260,15 @@ and `demo/py/ng_prelude.py` show the rest of the `ng` module. The **Layers** tab
 **Copy link** copies a link to the clipboard. It holds the mode, the data and channel choices, the full Neuroglancer view
 and your shapes. Whoever opens it gets the same view in the same mode.
 
-- Result layers are computed again in their browser from the parameters stored in the link.
-- **Code in a link never runs without approval.** A Python layer in a link shows its code and asks before it runs. Python
-  in the page can read the page and reach the network, so approve only code you trust.
+- When the view has Python layers, the page first says what the link would carry and offers a copy without them.
+  [SHARING.md](SHARING.md) lists what a link and an exported label file contain.
+- Result layers are computed again in their browser from the parameters stored in the link. The page asks before it computes
+  more than three of them or downloads model weights.
+- The link is checked before it loads. Parts that are not allowed are left out, and data from another site or a custom shader
+  loads only if you agree.
+- **Code in a link never runs without approval.** A banner says that the view carries Python, and **Review** shows the code
+  in full with the data it reads. Approved code can read the page and reach the network, so approve only code you trust.
+  [PYTHON-REVIEW.md](PYTHON-REVIEW.md) explains the panel.
 - A link that names a model that has since become experimental or retired still opens, and says so.
 
 A link with shapes runs to thousands of characters, and some chat tools cut long links. Send a project file instead.
