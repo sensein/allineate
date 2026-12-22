@@ -10864,5 +10864,6 @@ var GeoTIFF = class _GeoTIFF extends GeoTIFFBase {
   }
 };
 export {
-  GeoTIFF
+  GeoTIFF,
+  getDecoder
 };

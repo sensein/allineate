@@ -103,6 +103,14 @@ var READ_LIMITS = {
   planePixels: 18e7,
   planeBytes: 72e7,
   planes: 2e4,
+  /** pages of a TIFF, and strips or tiles of one plane */
+  pages: 6e4,
+  blocks: 1e5,
+  /** a JPEG needs far more memory to decode than its pixels take */
+  jpegPixels: 64e6,
+  jpegScans: 200,
+  /** planes that an OME description may name, all series together */
+  omePlanes: 2e5,
   channels: 8,
   /** decoded planes and their coarser levels kept in memory */
   cacheBytes: 768e6,
@@ -129,6 +137,227 @@ function checkSize(width, height, planes, channels, dtype) {
 var isPrintDpi = (dpi) => [72, 75, 96, 100, 120, 144, 150, 200, 300, 600, 1200].some((d) => Math.abs(dpi - d) < 0.6);
 function hintFromUm(um, why) {
   return um > 0 && Number.isFinite(um) && !isPrintDpi(25400 / um) ? { um: +um.toPrecision(6), why } : void 0;
+}
+
+// packages/readers/src/blocks.ts
+var NAMES = {
+  2: "CCITT",
+  3: "CCITT fax",
+  4: "CCITT fax",
+  6: "old JPEG",
+  34887: "LERC",
+  34925: "LZMA",
+  50001: "WebP",
+  50002: "JPEG XL",
+  33003: "JPEG 2000",
+  33005: "JPEG 2000",
+  34712: "JPEG 2000"
+};
+var READ = /* @__PURE__ */ new Set([1, 5, 7, 8, 32946, 32773, 5e4, 34892]);
+var Collect = class {
+  constructor(limit) {
+    this.limit = limit;
+    this.out = new Uint8Array(limit);
+  }
+  limit;
+  out;
+  n = 0;
+  get full() {
+    return this.n >= this.limit;
+  }
+  add(b) {
+    const k = Math.min(b.length, this.limit - this.n);
+    this.out.set(b.subarray(0, k), this.n);
+    this.n += k;
+  }
+};
+var PIECE = 1 << 14;
+async function inflateUpTo(data, limit, kind = "zlib") {
+  const c = new Collect(limit);
+  let ended = false;
+  const add = (b, last) => {
+    if (b) c.add(b);
+    if (last) ended = true;
+  };
+  let push;
+  if (kind === "zlib") {
+    const { Unzlib } = await import("./vendor/fflate.js");
+    const u = new Unzlib(add);
+    push = (b, last) => u.push(b, last);
+  } else {
+    const { Decompress } = await import("./vendor/fzstd.js");
+    const u = new Decompress(add);
+    push = (b, last) => u.push(b, last);
+  }
+  let step = 1 << 10;
+  for (let i = 0; i < data.length && !c.full && !ended; i += step) {
+    if (i) step = Math.min(PIECE, step * 2);
+    const piece = data.subarray(i, i + step);
+    try {
+      push(piece, i + step >= data.length);
+    } catch (e) {
+      if (c.full) break;
+      throw new ReadError(`the compressed data are cut short or damaged (${e.message})`);
+    }
+  }
+  return c.out.subarray(0, c.n);
+}
+function undoPredictor(block, predictor, width, samples, bytes2, order) {
+  const row = width * samples * bytes2;
+  const v = new DataView(block.buffer, block.byteOffset, block.byteLength);
+  for (let at = 0; at + row <= block.length; at += row) {
+    if (predictor === 3) {
+      const r = block.subarray(at, at + row);
+      for (let i = samples; i < row; i++) r[i] = r[i] + r[i - samples];
+      const c = r.slice();
+      const n = width * samples;
+      for (let i = 0; i < n; i++) for (let b = 0; b < bytes2; b++) r[bytes2 * i + b] = c[(order ? bytes2 - 1 - b : b) * n + i];
+    } else if (bytes2 === 1) for (let i = samples; i < row; i++) block[at + i] = block[at + i] + block[at + i - samples];
+    else if (bytes2 === 2)
+      for (let i = samples * 2; i < row; i += 2)
+        v.setUint16(at + i, v.getUint16(at + i, order) + v.getUint16(at + i - samples * 2, order), order);
+    else if (bytes2 === 4)
+      for (let i = samples * 4; i < row; i += 4)
+        v.setUint32(at + i, v.getUint32(at + i, order) + v.getUint32(at + i - samples * 4, order), order);
+    else
+      for (let i = samples * 8; i < row; i += 8)
+        v.setBigUint64(at + i, v.getBigUint64(at + i, order) + v.getBigUint64(at + i - samples * 8, order), order);
+  }
+}
+function checkCompression(c) {
+  if (!READ.has(c))
+    throw new ReadError(`TIFF files with ${NAMES[c] ?? "this"} compression (number ${c}) are not read; save it with LZW, Deflate or none`);
+}
+function blockDecoder(littleEndian) {
+  return {
+    bindParameters(compression, p) {
+      const bits = typeof p.bitsPerSample === "number" ? [p.bitsPerSample] : Array.from(p.bitsPerSample ?? [1]);
+      const samples = p.planarConfiguration === 2 ? 1 : bits.length;
+      const expected = p.tileHeight * Math.ceil(p.tileWidth * samples * bits[0] / 8);
+      return {
+        decode: async (buffer) => {
+          checkCompression(compression);
+          if (expected > READ_LIMITS.planeBytes) throw new ReadError("a strip or tile of the TIFF is larger than an image this page reads");
+          const data = new Uint8Array(buffer);
+          if (compression === 1) return buffer;
+          if (data.length > 2 * expected + (1 << 16))
+            throw new ReadError("a strip or tile of the TIFF has more data than its pixels can need: the file is damaged");
+          let out;
+          if (compression === 8 || compression === 32946) out = await inflateUpTo(data, expected);
+          else if (compression === 5e4 || compression === 34892) out = await inflateUpTo(data, expected, "zstd");
+          else {
+            if (compression === 7) {
+              const h = jpegHead(data, "a part of the TIFF");
+              if (h.width > 2 * p.tileWidth + 64 || h.height > 2 * p.tileHeight + 64)
+                throw new ReadError("a JPEG part of the TIFF is larger than its place: the file is damaged");
+            }
+            const { getDecoder } = await import("./vendor/geotiff.js");
+            const d = await getDecoder(compression, { ...p, predictor: 1 });
+            out = new Uint8Array(
+              await d.decodeBlock(
+                buffer
+              )
+            );
+          }
+          if (p.predictor && p.predictor !== 1) {
+            if (bits.some((b) => b !== bits[0] || b % 8))
+              throw new ReadError(`the TIFF uses a predictor with ${bits[0]} bits per pixel, which is not read`);
+            if (p.predictor !== 2 && p.predictor !== 3) throw new ReadError(`the TIFF uses predictor ${p.predictor}, which is not read`);
+            undoPredictor(out, p.predictor, p.tileWidth, samples, bits[0] / 8, littleEndian);
+          }
+          return out.byteLength === out.buffer.byteLength ? out.buffer : out.slice().buffer;
+        }
+      };
+    }
+  };
+}
+
+// packages/readers/src/png.ts
+var SAMPLES = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
+async function decodePng(b, name2, channels) {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const [width, height, depth, type, interlaced] = [v.getUint32(16), v.getUint32(20), b[24], b[25], b[28]];
+  const spp = SAMPLES[type];
+  const okDepth = type === 0 ? [1, 2, 4, 8, 16] : type === 3 ? [1, 2, 4, 8] : [8, 16];
+  if (!spp || !okDepth.includes(depth) || b[26] !== 0 || b[27] !== 0 || interlaced > 1)
+    throw new ReadError(`${name2} is not a PNG this page can read`);
+  let palette = null;
+  const parts = [];
+  let total = 0;
+  for (let i = 33; i + 8 <= b.length; ) {
+    const n2 = v.getUint32(i);
+    const t = v.getUint32(i + 4);
+    const d = b.subarray(i + 8, Math.min(b.length, i + 8 + n2));
+    if (t === 1229209940) {
+      parts.push(d);
+      total += d.length;
+    } else if (t === 1347179589) palette = d;
+    else if (t === 1229278788) break;
+    i += n2 + 12;
+  }
+  if (type === 3 && !palette) throw new ReadError(`${name2} has no color table`);
+  const bpp = Math.max(1, spp * depth / 8);
+  const rowBytes = (w) => Math.ceil(w * spp * depth / 8);
+  const passes = interlaced ? [
+    [0, 0, 8, 8],
+    [4, 0, 8, 8],
+    [0, 4, 4, 8],
+    [2, 0, 4, 4],
+    [0, 2, 2, 4],
+    [1, 0, 2, 2],
+    [0, 1, 1, 2]
+  ] : [[0, 0, 1, 1]];
+  const dims = passes.map(([x0, y0, dx, dy]) => [Math.ceil((width - x0) / dx), Math.ceil((height - y0) / dy)]);
+  const need2 = dims.reduce((s, [w, h]) => s + (w > 0 && h > 0 ? h * (1 + rowBytes(w)) : 0), 0);
+  const packed = new Uint8Array(total);
+  parts.reduce((at2, p) => (packed.set(p, at2), at2 + p.length), 0);
+  const raw = await inflateUpTo(packed, need2);
+  if (raw.length < need2) throw new ReadError(`${name2} is cut short: it has ${Math.floor(100 * raw.length / need2)}% of its pixels`);
+  const n = width * height;
+  const out = depth === 16 ? new Uint16Array(n * channels) : new Uint8Array(n * channels);
+  let at = 0;
+  passes.forEach(([x0, y0, dx, dy], k) => {
+    const [w, h] = dims[k];
+    if (w <= 0 || h <= 0) return;
+    const rb = rowBytes(w);
+    let prev = new Uint8Array(rb);
+    for (let y = 0; y < h; y++) {
+      const filter = raw[at];
+      const r = raw.subarray(at + 1, at + 1 + rb);
+      at += 1 + rb;
+      if (filter > 4) throw new ReadError(`${name2} is damaged`);
+      for (let i = 0; i < rb; i++) {
+        const a = i >= bpp ? r[i - bpp] : 0;
+        const u = prev[i];
+        const c = i >= bpp ? prev[i - bpp] : 0;
+        let add = 0;
+        if (filter === 1) add = a;
+        else if (filter === 2) add = u;
+        else if (filter === 3) add = a + u >> 1;
+        else if (filter === 4) {
+          const p = a + u - c;
+          const [pa, pb, pc] = [Math.abs(p - a), Math.abs(p - u), Math.abs(p - c)];
+          add = pa <= pb && pa <= pc ? a : pb <= pc ? u : c;
+        }
+        r[i] = r[i] + add;
+      }
+      prev = r;
+      let o = (y0 + y * dy) * width + x0;
+      for (let x = 0; x < w; x++, o += dx) {
+        const s = x * spp;
+        const sample = (q) => {
+          if (depth === 8) return r[q];
+          if (depth === 16) return r[2 * q] << 8 | r[2 * q + 1];
+          return r[q * depth >> 3] >> 8 - depth - (q * depth & 7) & (1 << depth) - 1;
+        };
+        if (type === 3) {
+          const e = 3 * sample(s);
+          for (let q = 0; q < 3; q++) out[q * n + o] = palette[e + q] ?? 0;
+        } else for (let q = 0; q < channels; q++) out[q * n + o] = sample(s + q);
+      }
+    }
+  });
+  return { width, height, data: out };
 }
 
 // packages/readers/src/planes.ts
@@ -185,6 +414,8 @@ function jpegHead(b, name2) {
         throw new ReadError(`${name2}: a JPEG with ${comps} color components (CMYK) is not read; save it as RGB`);
       const w = b[i + 7] << 8 | b[i + 8];
       const h = b[i + 5] << 8 | b[i + 6];
+      if (w * h > READ_LIMITS.jpegPixels)
+        throw new ReadError(`${name2} has ${w} x ${h} pixels: a JPEG is read up to ${READ_LIMITS.jpegPixels / 1e6} million pixels`);
       const [width, height] = orientation >= 5 ? [h, w] : [w, h];
       return { width, height, channels: comps, dtype: "uint8", orientation };
     }
@@ -203,27 +434,23 @@ function exifOrientation(a) {
     if (v.getUint16(at + 2 + 12 * k, le) === 274) return asOrientation(v.getUint16(at + 10 + 12 * k, le));
   return null;
 }
-async function pngPlane(f, h) {
-  const { decode } = await import("./vendor/fast-png.js");
-  const p = decode(await bytes(f));
-  const n = p.width * p.height;
-  const out = h.dtype === "uint16" ? new Uint16Array(n * h.channels) : new Uint8Array(n * h.channels);
-  const packed = p.depth < 8;
-  const row = Math.ceil(p.width * p.channels * p.depth / 8);
-  const at = (i, c) => {
-    if (!packed) return p.data[i * p.channels + c];
-    const x = i % p.width;
-    const bit = (x * p.channels + c) * p.depth;
-    return p.data[Math.floor(i / p.width) * row + (bit >> 3)] >> 8 - p.depth - (bit & 7) & (1 << p.depth) - 1;
-  };
-  const pal = p.palette;
-  for (let c = 0; c < h.channels; c++) for (let i = 0, o = c * n; i < n; i++, o++) out[o] = pal ? pal[at(i, 0)]?.[c] ?? 0 : at(i, c);
-  return { width: p.width, height: p.height, data: out };
-}
+var pngPlane = async (f, h) => decodePng(await bytes(f), f.name, h.channels);
 async function jpegPlane(f, h) {
+  const data = await bytes(f);
+  let scans = 0;
+  for (let i = data.indexOf(255); i >= 0; i = data.indexOf(255, i + 1)) if (data[i + 1] === 218) scans++;
+  if (scans > READ_LIMITS.jpegScans) throw new ReadError(`${f.name} has ${scans} scans: the file is damaged`);
   const m = await import("./vendor/jpeg-js.js");
   const decode = m.decode ?? m.default.decode;
-  const p = decode(await bytes(f), { useTArray: true, formatAsRGBA: false, maxResolutionInMP: 200, maxMemoryUsageInMB: 4096 });
+  const mp = READ_LIMITS.jpegPixels / 1e6;
+  let p;
+  try {
+    p = decode(data, { useTArray: true, formatAsRGBA: false, maxResolutionInMP: mp, maxMemoryUsageInMB: 3e3 });
+  } catch (e) {
+    throw new ReadError(`${f.name} could not be decoded: it is damaged or an unusual JPEG (${e.message})`);
+  }
+  const stored = h.orientation >= 5 ? [h.height, h.width] : [h.width, h.height];
+  if (p.width !== stored[0] || p.height !== stored[1]) throw new ReadError(`${f.name} is damaged: its parts give different sizes`);
   const n = p.width * p.height;
   const out = new Uint8Array(n * h.channels);
   for (let c = 0; c < h.channels; c++) for (let i = 0, o = c * n; i < n; i++, o++) out[o] = p.data[i * 3 + c];
@@ -278,18 +505,64 @@ var openJpeg = opener("JPEG", jpegHead, 1 << 20, jpegPlane);
 
 // packages/readers/src/xml.ts
 var NAMED = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
-var text = (s) => s.replace(/&(#x[0-9a-fA-F]{1,6}|#\d{1,7}|\w+);/g, (m, e) => {
+var text = (s) => s.replace(/&(#x[0-9a-fA-F]{1,6}|#\d{1,7}|\w{1,8});/g, (m, e) => {
   if (e[0] !== "#") return NAMED[e] ?? m;
   const c = e[1] === "x" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
   return c <= 1114111 ? String.fromCodePoint(c) : m;
 });
+var SPACE = /\s/;
+var NAME = /[\w:.-]/;
+var local = (n) => n.slice(n.indexOf(":") + 1);
 function startTags(xml) {
   const out = [];
-  const clean = xml.replace(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>/g, "");
-  for (const m of clean.matchAll(/<(?:[\w.-]+:)?([A-Za-z_][\w.-]*)((?:\s+[\w:.-]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*\/?>/g)) {
-    const attrs = {};
-    for (const a of m[2].matchAll(/([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) attrs[a[1]] = text(a[2] ?? a[3] ?? "");
-    out.push({ name: m[1], attrs });
+  const n = xml.length;
+  let i = 0;
+  const skip = (re) => {
+    const a = i;
+    while (i < n && re.test(xml[i])) i++;
+    return xml.slice(a, i);
+  };
+  const past = (end) => {
+    const e = xml.indexOf(end, i);
+    i = e < 0 ? n : e + end.length;
+  };
+  while (i < n) {
+    i = xml.indexOf("<", i);
+    if (i < 0) break;
+    if (xml.startsWith("<!--", i)) past("-->");
+    else if (xml.startsWith("<![CDATA[", i)) past("]]>");
+    else if (xml[i + 1] === "?" || xml[i + 1] === "!" || xml[i + 1] === "/") past(">");
+    else {
+      i++;
+      const name2 = skip(NAME);
+      if (!name2) continue;
+      const attrs = {};
+      let good = true;
+      for (; ; ) {
+        skip(SPACE);
+        if (i >= n) return out;
+        if (xml[i] === ">") break;
+        if (xml[i] === "/" && xml[i + 1] === ">") {
+          i++;
+          break;
+        }
+        const key = skip(NAME);
+        skip(SPACE);
+        const quote = xml[i + 1] !== void 0 && key && xml[i] === "=" ? (i++, skip(SPACE), xml[i]) : "";
+        if (quote !== '"' && quote !== "'") {
+          good = false;
+          past(">");
+          i--;
+          break;
+        }
+        const end = xml.indexOf(quote, i + 1);
+        if (end < 0) return out;
+        attrs[local(key)] = text(xml.slice(i + 1, end));
+        i = end + 1;
+      }
+      i++;
+      if (good) out.push({ name: local(name2), attrs });
+    }
   }
   return out;
 }
@@ -322,9 +595,8 @@ function omeSeries(xml, fileName) {
   let image = null;
   let cur = null;
   let data = null;
-  const close = () => {
-    if (!cur) return;
-    const { px, name: name2, channels, pages, any } = cur;
+  let named = 0;
+  const sizes = (px) => {
     const s = {
       x: int(px.attrs.SizeX, 0),
       y: int(px.attrs.SizeY, 0),
@@ -332,6 +604,14 @@ function omeSeries(xml, fileName) {
       c: int(px.attrs.SizeC, 1),
       t: int(px.attrs.SizeT, 1)
     };
+    if (!(s.z > 0 && s.c > 0 && s.t > 0) || s.z * s.c * s.t > READ_LIMITS.omePlanes || s.c > 64)
+      throw new ReadError(`the OME description names ${s.z} planes, ${s.c} channels and ${s.t} time points, more than this page reads`);
+    return s;
+  };
+  const close = () => {
+    if (!cur) return;
+    const { px, name: name2, channels, pages, any } = cur;
+    const s = sizes(px);
     if (!channels.length) for (let i = 0; i < s.c; i++) channels.push({ name: `channel ${i + 1}`, samples: 1 });
     const planes = channels.length;
     const order = (px.attrs.DimensionOrder ?? "XYZCT").slice(2);
@@ -353,6 +633,7 @@ function omeSeries(xml, fileName) {
       close();
       image = t;
     } else if (t.name === "Pixels" && image) {
+      sizes(t);
       cur = {
         px: t,
         name: image.attrs.Name || image.attrs.ID || `image ${out.length + 1}`,
@@ -379,7 +660,8 @@ function omeSeries(xml, fileName) {
       const p = { Z: int(t.attrs.FirstZ, 0), C: int(t.attrs.FirstC, 0), T: int(t.attrs.FirstT, 0) };
       const order = (px.DimensionOrder ?? "XYZCT").slice(2);
       cur.any = true;
-      for (let i = 0; i < count && i < 1e6; i++) {
+      for (let i = 0; i < count; i++) {
+        if (++named > READ_LIMITS.omePlanes) throw new ReadError(`the OME description names more than ${READ_LIMITS.omePlanes} planes`);
         if (p.Z >= n.Z || p.C >= n.C || p.T >= n.T) break;
         cur.pages.set(`${p.Z},${p.C},${p.T}`, ifd + i);
         cur.next = ifd + i + 1;
@@ -396,6 +678,35 @@ function omeSeries(xml, fileName) {
   close();
   if (!out.length) throw new ReadError("the OME description of this TIFF names no image");
   return out;
+}
+
+// packages/readers/src/pages.ts
+async function pagesOf(f) {
+  const get = async (at2, n) => {
+    if (at2 < 0 || at2 + n > f.size) throw new ReadError(`${f.name} is cut short or damaged: a page lies outside the file`);
+    return new DataView(await f.slice(at2, at2 + n).arrayBuffer());
+  };
+  const h = await get(0, 8);
+  const le = h.getUint16(0) === 18761;
+  const big = h.getUint16(2, le) === 43;
+  const u64 = (v, at2) => Number(v.getBigUint64(at2, le));
+  let at = big ? u64(await get(8, 8), 0) : h.getUint32(4, le);
+  const offsets = [];
+  const seen = /* @__PURE__ */ new Set();
+  while (at) {
+    if (seen.has(at)) throw new ReadError(`${f.name} is damaged: its list of pages goes in a circle`);
+    if (offsets.length >= READ_LIMITS.pages)
+      throw new ReadError(`${f.name} has more than ${READ_LIMITS.pages} pages, which this page does not read`);
+    seen.add(at);
+    offsets.push(at);
+    const c = await get(at, big ? 8 : 2);
+    const n = big ? u64(c, 0) : c.getUint16(0, le);
+    if (!n || n > 4096) throw new ReadError(`${f.name} is damaged: a page has ${n} entries`);
+    const end = at + (big ? 8 + 20 * n : 2 + 12 * n);
+    at = big ? u64(await get(end, 8), 0) : (await get(end, 4)).getUint32(0, le);
+  }
+  if (!offsets.length) throw new ReadError(`${f.name} has no pages`);
+  return { offsets, littleEndian: le };
 }
 
 // packages/readers/src/tiff.ts
@@ -426,16 +737,28 @@ async function readPage(tiff, i) {
   else if (format === 3) dtype = bits === 16 || bits === 32 || bits === 64 ? "float32" : null;
   if (!dtype) throw new ReadError(`pixels of ${bits} bits in TIFF sample format ${format} are not read`);
   if (bits === 1) throw new ReadError("TIFF files with 1 bit per pixel are not read yet; save it with 8 bits");
+  const [w, h] = [image.getWidth(), image.getHeight()];
+  checkSize(w, h, 1, 1, dtype);
+  if (samples > 64) throw new ReadError(`the image has ${samples} samples per pixel`);
+  checkCompression(first(await value(image, "Compression")) ?? 1);
+  const [tw, th] = [
+    first(await value(image, "TileWidth")) ?? w,
+    first(await value(image, "TileLength")) ?? first(await value(image, "RowsPerStrip")) ?? h
+  ];
+  const blocks = Math.ceil(w / tw) * Math.ceil(h / Math.min(th, h)) * (first(await value(image, "PlanarConfiguration")) === 2 ? samples : 1);
+  if (!(tw > 0 && th > 0) || blocks > READ_LIMITS.blocks || tw > 1 << 16)
+    throw new ReadError(`the TIFF is cut into ${blocks} pieces of ${tw} x ${th} pixels, which this page does not read`);
+  const turnedBy = first(await value(image, "Orientation")) ?? 1;
   if (photometric === 5) throw new ReadError("CMYK images are not read; save it as RGB");
-  return { image, width: image.getWidth(), height: image.getHeight(), samples, dtype, photometric };
+  return { image, width: w, height: h, samples, dtype, photometric, turned: turnedBy > 1 && turnedBy <= 8 };
 }
 var same = (a, b) => a.width === b.width && a.height === b.height && a.samples === b.samples && a.dtype === b.dtype;
-async function samplesOf(p, take) {
+async function samplesOf(p, take, pool) {
   if (p.photometric === 6) {
-    const r2 = await p.image.readRGB({ interleave: false });
+    const r2 = await p.image.readRGB({ interleave: false, pool });
     return [r2[0], r2[1], r2[2]];
   }
-  const r = await p.image.readRasters({ interleave: false, samples: Array.from({ length: take }, (_, i) => i) });
+  const r = await p.image.readRasters({ interleave: false, pool, samples: Array.from({ length: take }, (_, i) => i) });
   return Array.from({ length: take }, (_, i) => {
     const a = r[i];
     return p.dtype === "float32" && !(a instanceof Float32Array) ? Float32Array.from(a) : a;
@@ -474,15 +797,18 @@ var sourceOf = (f) => ({
 var openTiff = async (files, options) => {
   const file = files[0];
   const { GeoTIFF: Tiff } = await import("./vendor/geotiff.js");
+  const { offsets, littleEndian } = await pagesOf(file);
+  const pool = blockDecoder(littleEndian);
   let tiff;
   try {
     tiff = await Tiff.fromSource(sourceOf(file));
   } catch (e) {
+    if (e instanceof ReadError) throw e;
     throw new ReadError(`${file.name} is not a TIFF this page can read (${e.message})`);
   }
   const p0 = await readPage(tiff, 0);
   const notes = [];
-  const count = await tiff.getImageCount();
+  const count = offsets.length;
   const description = String(await value(p0.image, "ImageDescription") ?? "").replace(/\0+$/, "");
   const pages = /* @__PURE__ */ new Map([[0, Promise.resolve(p0)]]);
   const page = (i) => {
@@ -491,9 +817,10 @@ var openTiff = async (files, options) => {
     return p;
   };
   if (p0.photometric === 0) notes.push("The file stores white as 0; the values are shown as stored.");
+  if (p0.turned) notes.push("The TIFF asks to be shown turned or mirrored; it is shown as stored.");
   if (p0.photometric === 3) notes.push("The file has a color table; the numbers behind the colors are shown.");
   const isOme = /<(\w+:)?OME[\s>]/.test(description.slice(0, 4096)) && description.length <= READ_LIMITS.xmlChars;
-  if (isOme) return openOme(file, description, page, count, options, notes);
+  if (isOme) return openOme(file, description, page, count, options, notes, pool);
   const planes = [];
   for (let i = 0; i < count; i++) {
     const p = await page(i);
@@ -547,12 +874,12 @@ var openTiff = async (files, options) => {
     },
     plane: async (z) => {
       const parts = [];
-      for (let c = 0; c < nc; c++) parts.push(...await samplesOf(await page(planes[(t * nz + z) * nc + c]), take));
+      for (let c = 0; c < nc; c++) parts.push(...await samplesOf(await page(planes[(t * nz + z) * nc + c]), take, pool));
       return { width: p0.width, height: p0.height, data: join(parts) };
     }
   };
 };
-async function openOme(file, xml, page, count, options, notes) {
+async function openOme(file, xml, page, count, options, notes, pool) {
   const all = omeSeries(xml, file.name);
   const s = all[Math.min(options.series ?? 0, all.length - 1)];
   const t = Math.min(options.time ?? 0, s.sizes.t - 1);
@@ -577,7 +904,7 @@ async function openOme(file, xml, page, count, options, notes) {
       const i = s.page(z, c, t);
       const p = i !== void 0 && i < count ? await page(i) : null;
       if (p && !same(p0, p)) throw new Error(`page ${i} has another size or type than the first`);
-      if (p) parts.push(...await samplesOf(p, take));
+      if (p) parts.push(...await samplesOf(p, take, pool));
       else for (let k = 0; k < take; k++) parts.push(new CTOR[p0.dtype](p0.width * p0.height));
     }
     return { width: p0.width, height: p0.height, data: join(parts) };
@@ -736,7 +1063,10 @@ var OpenedImage = class _OpenedImage {
       ...options.series ? { series: options.series } : {},
       ...options.time ? { time: options.time } : {}
     };
-    const source = await read(files, opts);
+    const source = await read(files, opts).catch((e) => {
+      if (e instanceof ReadError || e.transient) throw e;
+      throw new ReadError(`${files.length > 1 ? "one of the files" : files[0].name} is cut short or damaged (${e.message})`);
+    });
     const refs = options.known ?? [];
     if (!options.known) for (const f of files) refs.push(await fingerprint(f));
     const { hint, series, times, shapeUnknown, ...d } = source.info;
@@ -761,6 +1091,12 @@ var OpenedImage = class _OpenedImage {
     );
   }
   /** plane `z` as shown (the order may be reversed) at a level; decoded and averaged once while it stays in the cache */
+  /** a failure of a decoder in words for the person; what the network did keeps its own */
+  readable = (e) => {
+    const x = e;
+    if (x instanceof ReadError || x.transient) throw x;
+    throw new ReadError(`${this.opened.info.name} could not be decoded: the file is cut short or damaged (${x.message})`);
+  };
   plane(l, z) {
     const key = `${l}/${z}`;
     const hit = this.cache.get(key);
@@ -772,7 +1108,12 @@ var OpenedImage = class _OpenedImage {
     const { info } = this.opened;
     const p = (async () => {
       const nc = info.channels.length;
-      const r = l ? halve(await this.plane(l - 1, z), nc) : onCanvas(await this.source.plane(info.options.reverse ? info.size[0] - 1 - z : z), info.size[2], info.size[1], nc);
+      const r = l ? halve(await this.plane(l - 1, z), nc) : onCanvas(
+        await this.source.plane(info.options.reverse ? info.size[0] - 1 - z : z).catch(this.readable),
+        info.size[2],
+        info.size[1],
+        nc
+      );
       this.cache.set(key, r);
       this.bytes += r.data.byteLength;
       for (const [k, v] of this.cache) {
@@ -934,8 +1275,15 @@ async function answer(m) {
   return { value: null };
 }
 scope.onmessage = ({ data: m }) => {
+  if (m.op === "ping") return scope.postMessage({ pong: true });
   answer(m).then(
     ({ value: value2, transfer }) => scope.postMessage({ n: m.n, ok: true, value: value2 }, transfer ?? []),
-    (e) => scope.postMessage({ n: m.n, ok: false, name: e?.name ?? "Error", message: String(e?.message ?? e) })
+    (e) => scope.postMessage({
+      n: m.n,
+      ok: false,
+      name: e?.name ?? "Error",
+      message: String(e?.message ?? e),
+      ...e?.transient ? { transient: true } : {}
+    })
   );
 };

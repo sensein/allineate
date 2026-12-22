@@ -77,6 +77,14 @@ export const READ_LIMITS = {
   planePixels: 180e6,
   planeBytes: 720e6,
   planes: 20000,
+  /** pages of a TIFF, and strips or tiles of one plane */
+  pages: 60000,
+  blocks: 100000,
+  /** a JPEG needs far more memory to decode than its pixels take */
+  jpegPixels: 64e6,
+  jpegScans: 200,
+  /** planes that an OME description may name, all series together */
+  omePlanes: 200000,
   channels: 8,
   /** decoded planes and their coarser levels kept in memory */
   cacheBytes: 768e6,

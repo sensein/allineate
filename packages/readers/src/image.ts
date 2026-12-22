@@ -179,7 +179,10 @@ export class OpenedImage {
       ...(options.series ? { series: options.series } : {}),
       ...(options.time ? { time: options.time } : {}),
     };
-    const source = await read(files, opts);
+    const source = await read(files, opts).catch((e: Error & { transient?: boolean }): never => {
+      if (e instanceof ReadError || e.transient) throw e;
+      throw new ReadError(`${files.length > 1 ? 'one of the files' : files[0]!.name} is cut short or damaged (${e.message})`);
+    });
     const refs = options.known ?? [];
     if (!options.known) for (const f of files) refs.push(await fingerprint(f));
     const { hint, series, times, shapeUnknown, ...d } = source.info;
@@ -205,6 +208,13 @@ export class OpenedImage {
   }
 
   /** plane `z` as shown (the order may be reversed) at a level; decoded and averaged once while it stays in the cache */
+  /** a failure of a decoder in words for the person; what the network did keeps its own */
+  private readonly readable = (e: unknown): never => {
+    const x = e as Error & { transient?: boolean };
+    if (x instanceof ReadError || x.transient) throw x;
+    throw new ReadError(`${this.opened.info.name} could not be decoded: the file is cut short or damaged (${x.message})`);
+  };
+
   private plane(l: number, z: number): Promise<Plane> | Plane {
     const key = `${l}/${z}`;
     const hit = this.cache.get(key);
@@ -218,7 +228,12 @@ export class OpenedImage {
       const nc = info.channels.length;
       const r = l
         ? halve(await this.plane(l - 1, z), nc)
-        : onCanvas(await this.source.plane(info.options.reverse ? info.size[0] - 1 - z : z), info.size[2], info.size[1], nc);
+        : onCanvas(
+            await this.source.plane(info.options.reverse ? info.size[0] - 1 - z : z).catch(this.readable),
+            info.size[2],
+            info.size[1],
+            nc,
+          );
       this.cache.set(key, r);
       this.bytes += r.data.byteLength;
       for (const [k, v] of this.cache) {

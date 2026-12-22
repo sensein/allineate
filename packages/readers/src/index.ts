@@ -50,12 +50,42 @@ export class Reader {
   private worker: WorkerLike | null = null;
   private n = 0;
   private readonly waiting = new Map<number, { res: (v: never) => void; rej: (e: Error) => void }>();
-  constructor(private readonly start: () => WorkerLike) {}
+  private watch: ReturnType<typeof setInterval> | null = null;
+  private heard = 0;
+  /** called when the worker was ended: what was open in it is gone */
+  onStop: (() => void) | null = null;
+  /**
+   * `silent`: ms the worker may be busy with one step without answering before it is ended. Waiting for the network does not count, a
+   * file that keeps it working for ever does.
+   */
+  constructor(
+    private readonly start: () => WorkerLike,
+    private readonly silent = 60_000,
+  ) {}
+
+  /** asks the worker for a sign of life while anything waits for it */
+  private guard(w: WorkerLike): void {
+    this.heard = Date.now();
+    this.watch ??= setInterval(
+      () => {
+        if (!this.waiting.size) {
+          clearInterval(this.watch!);
+          this.watch = null;
+        } else if (Date.now() - this.heard > this.silent)
+          this.stop(
+            `reading was stopped: the file kept the page working for more than ${Math.round(this.silent / 1000)} s; it is damaged or too large`,
+          );
+        else w.postMessage({ op: 'ping' });
+      },
+      Math.max(20, this.silent / 12),
+    );
+  }
 
   call<C extends ReaderCall>(m: C): Promise<ReaderResults[C['op']]> {
     const w = (this.worker ??= this.connect());
     const n = ++this.n;
     return new Promise((res, rej) => {
+      if (!this.waiting.size) this.guard(w);
       this.waiting.set(n, { res: res as (v: never) => void, rej });
       w.postMessage({ ...m, n });
     });
@@ -63,10 +93,17 @@ export class Reader {
   private connect(): WorkerLike {
     const w = this.start();
     w.onmessage = ({ data }: { data: ReaderReply }) => {
+      this.heard = Date.now();
+      if ('pong' in data) return;
       const p = this.waiting.get(data.n);
       this.waiting.delete(data.n);
       if (data.ok) p?.res(data.value as never);
-      else p?.rej(data.name === 'ReadError' ? new ReadError(data.message) : new Error(data.message));
+      else
+        p?.rej(
+          data.name === 'ReadError'
+            ? new ReadError(data.message)
+            : Object.assign(new Error(data.message), data.transient ? { transient: true } : {}),
+        );
     };
     w.onerror = (e) => {
       this.stop(`the image reader stopped: ${e.message || 'it could not start'}`);
@@ -77,8 +114,12 @@ export class Reader {
   stop(why = 'the image reader was closed'): void {
     this.worker?.terminate();
     this.worker = null;
-    for (const p of this.waiting.values()) p.rej(new Error(why));
+    if (this.watch) clearInterval(this.watch);
+    this.watch = null;
+    const waiting = [...this.waiting.values()];
     this.waiting.clear();
+    this.onStop?.();
+    for (const p of waiting) p.rej(new ReadError(why));
   }
   async open(files: readonly Input[], options: OpenOptions = {}): Promise<ImageHandle> {
     const r: OpenReply = await this.call({ op: 'open', files: [...files], options });
@@ -95,11 +136,15 @@ export interface OpenImage {
 /** The images opened from files that this page can show, by id. The provider opens the files on the first request. */
 export class FileVolumes {
   private readonly open = new Map<string, Promise<ImageHandle>>();
+  /** images that ended the worker: they are not tried again */
+  private readonly failed = new Map<string, string>();
   constructor(
     private readonly reader: Reader,
     /** the image with this id, if the person has opened it */
     readonly find: (id: string) => OpenImage | null | undefined,
-  ) {}
+  ) {
+    reader.onStop = () => this.open.clear();
+  }
   has(id: string): boolean {
     return FILE_VOLUME_ID.test(id) && !!this.find(id);
   }
@@ -126,7 +171,17 @@ export class FileVolumes {
     const { id, voxel } = a;
     return {
       info: async () => volumeInfoJson({ ...o.info, voxel }, withVoxel((await this.handle(id)).levels, voxel)),
-      chunk: async (scale, box) => (await this.handle(id)).read(Number(scale.key), box),
+      chunk: async (scale, box) => {
+        const why = this.failed.get(id);
+        if (why) throw new ReadError(why);
+        const h = await this.handle(id);
+        try {
+          return await h.read(Number(scale.key), box);
+        } catch (e) {
+          if ((await this.open.get(id)?.catch(() => null)) !== h) this.failed.set(id, (e as Error).message); // the worker was ended
+          throw e;
+        }
+      },
     };
   }
 }

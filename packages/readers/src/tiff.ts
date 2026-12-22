@@ -1,7 +1,9 @@
 // TIFF and OME-TIFF: one file with one or more pages (geotiff.js).
 import type { DataType } from '@hwseg/core';
 import type { GeoTIFF, GeoTIFFImage } from 'geotiff';
+import { blockDecoder, checkCompression, type DecoderPool } from './blocks.js';
 import { omeSeries } from './ome.js';
+import { pagesOf } from './pages.js';
 import {
   checkSize,
   hintFromUm,
@@ -24,6 +26,8 @@ interface Page {
   dtype: DataType;
   /** TIFF 6.0 PhotometricInterpretation: 0 white is zero, 1 black is zero, 2 RGB, 3 palette, 6 YCbCr */
   photometric: number;
+  /** the file asks to be shown turned */
+  turned: boolean;
 }
 const value = async (im: GeoTIFFImage, tag: string): Promise<unknown> => {
   const d = im.fileDirectory as unknown as { hasTag(t: string): boolean; loadValue(t: string): Promise<unknown> };
@@ -54,17 +58,30 @@ async function readPage(tiff: GeoTIFF, i: number): Promise<Page> {
   else if (format === 3) dtype = bits === 16 || bits === 32 || bits === 64 ? 'float32' : null;
   if (!dtype) throw new ReadError(`pixels of ${bits} bits in TIFF sample format ${format} are not read`);
   if (bits === 1) throw new ReadError('TIFF files with 1 bit per pixel are not read yet; save it with 8 bits');
+  const [w, h] = [image.getWidth(), image.getHeight()];
+  checkSize(w, h, 1, 1, dtype);
+  if (samples > 64) throw new ReadError(`the image has ${samples} samples per pixel`);
+  checkCompression(first(await value(image, 'Compression')) ?? 1);
+  const [tw, th] = [
+    first(await value(image, 'TileWidth')) ?? w,
+    first(await value(image, 'TileLength')) ?? first(await value(image, 'RowsPerStrip')) ?? h,
+  ];
+  const blocks =
+    Math.ceil(w / tw) * Math.ceil(h / Math.min(th, h)) * (first(await value(image, 'PlanarConfiguration')) === 2 ? samples : 1);
+  if (!(tw > 0 && th > 0) || blocks > READ_LIMITS.blocks || tw > 1 << 16)
+    throw new ReadError(`the TIFF is cut into ${blocks} pieces of ${tw} x ${th} pixels, which this page does not read`);
+  const turnedBy = first(await value(image, 'Orientation')) ?? 1;
   if (photometric === 5) throw new ReadError('CMYK images are not read; save it as RGB');
-  return { image, width: image.getWidth(), height: image.getHeight(), samples, dtype, photometric };
+  return { image, width: w, height: h, samples, dtype, photometric, turned: turnedBy > 1 && turnedBy <= 8 };
 }
 const same = (a: Page, b: Page) => a.width === b.width && a.height === b.height && a.samples === b.samples && a.dtype === b.dtype;
 
-async function samplesOf(p: Page, take: number): Promise<Samples[]> {
+async function samplesOf(p: Page, take: number, pool: DecoderPool): Promise<Samples[]> {
   if (p.photometric === 6) {
-    const r = (await p.image.readRGB({ interleave: false })) as unknown as Samples[];
+    const r = (await p.image.readRGB({ interleave: false, pool })) as unknown as Samples[];
     return [r[0]!, r[1]!, r[2]!];
   }
-  const r = (await p.image.readRasters({ interleave: false, samples: Array.from({ length: take }, (_, i) => i) })) as unknown as (
+  const r = (await p.image.readRasters({ interleave: false, pool, samples: Array.from({ length: take }, (_, i) => i) })) as unknown as (
     Samples | Float64Array
   )[];
   return Array.from({ length: take }, (_, i) => {
@@ -114,15 +131,18 @@ const sourceOf = (f: Readable) =>
 export const openTiff: OpenFiles = async (files, options) => {
   const file = files[0]!;
   const { GeoTIFF: Tiff } = await import('geotiff');
+  const { offsets, littleEndian } = await pagesOf(file); // before geotiff follows them
+  const pool = blockDecoder(littleEndian) as unknown as DecoderPool;
   let tiff: GeoTIFF;
   try {
     tiff = await Tiff.fromSource(sourceOf(file));
   } catch (e) {
+    if (e instanceof ReadError) throw e;
     throw new ReadError(`${file.name} is not a TIFF this page can read (${(e as Error).message})`);
   }
   const p0 = await readPage(tiff, 0);
   const notes: string[] = [];
-  const count = await tiff.getImageCount();
+  const count = offsets.length;
   const description = String((await value(p0.image, 'ImageDescription')) ?? '').replace(/\0+$/, '');
   const pages = new Map<number, Promise<Page>>([[0, Promise.resolve(p0)]]);
   const page = (i: number) => {
@@ -131,10 +151,11 @@ export const openTiff: OpenFiles = async (files, options) => {
     return p;
   };
   if (p0.photometric === 0) notes.push('The file stores white as 0; the values are shown as stored.');
+  if (p0.turned) notes.push('The TIFF asks to be shown turned or mirrored; it is shown as stored.');
   if (p0.photometric === 3) notes.push('The file has a color table; the numbers behind the colors are shown.');
 
   const isOme = /<(\w+:)?OME[\s>]/.test(description.slice(0, 4096)) && description.length <= READ_LIMITS.xmlChars;
-  if (isOme) return openOme(file, description, page, count, options, notes);
+  if (isOme) return openOme(file, description, page, count, options, notes, pool);
 
   // pages of another size (thumbnails, reduced copies) are not planes
   const planes: number[] = [];
@@ -193,7 +214,7 @@ export const openTiff: OpenFiles = async (files, options) => {
     },
     plane: async (z) => {
       const parts: Samples[] = [];
-      for (let c = 0; c < nc; c++) parts.push(...(await samplesOf(await page(planes[(t * nz + z) * nc + c]!), take)));
+      for (let c = 0; c < nc; c++) parts.push(...(await samplesOf(await page(planes[(t * nz + z) * nc + c]!), take, pool)));
       return { width: p0.width, height: p0.height, data: join(parts) };
     },
   };
@@ -206,6 +227,7 @@ async function openOme(
   count: number,
   options: { series?: number; time?: number },
   notes: string[],
+  pool: DecoderPool,
 ): Promise<OpenedFiles> {
   const all = omeSeries(xml, file.name);
   const s = all[Math.min(options.series ?? 0, all.length - 1)]!;
@@ -235,7 +257,7 @@ async function openOme(
       const i = s.page(z, c, t);
       const p = i !== undefined && i < count ? await page(i) : null;
       if (p && !same(p0, p)) throw new Error(`page ${i} has another size or type than the first`);
-      if (p) parts.push(...(await samplesOf(p, take)));
+      if (p) parts.push(...(await samplesOf(p, take, pool)));
       else for (let k = 0; k < take; k++) parts.push(new CTOR[p0.dtype as keyof typeof CTOR](p0.width * p0.height));
     }
     return { width: p0.width, height: p0.height, data: join(parts) };

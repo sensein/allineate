@@ -1,6 +1,6 @@
 // The image series of an OME-TIFF: which page holds which plane, and the sizes, from the OME-XML in its first page.
 import { startTags, type Tag } from './xml.js';
-import { ReadError } from './types.js';
+import { READ_LIMITS, ReadError } from './types.js';
 
 export interface OmeSeries {
   name: string;
@@ -42,9 +42,8 @@ export function omeSeries(xml: string, fileName: string): OmeSeries[] {
   let image: Tag | null = null;
   let cur: { px: Tag; name: string; channels: OmeSeries['channels']; pages: Map<string, number>; any: boolean; next: number } | null = null;
   let data: Tag | null = null;
-  const close = () => {
-    if (!cur) return;
-    const { px, name, channels, pages, any } = cur;
+  let named = 0; // planes that TiffData elements have named so far
+  const sizes = (px: Tag) => {
     const s = {
       x: int(px.attrs.SizeX, 0),
       y: int(px.attrs.SizeY, 0),
@@ -52,6 +51,14 @@ export function omeSeries(xml: string, fileName: string): OmeSeries[] {
       c: int(px.attrs.SizeC, 1),
       t: int(px.attrs.SizeT, 1),
     };
+    if (!(s.z > 0 && s.c > 0 && s.t > 0) || s.z * s.c * s.t > READ_LIMITS.omePlanes || s.c > 64)
+      throw new ReadError(`the OME description names ${s.z} planes, ${s.c} channels and ${s.t} time points, more than this page reads`);
+    return s;
+  };
+  const close = () => {
+    if (!cur) return;
+    const { px, name, channels, pages, any } = cur;
+    const s = sizes(px);
     if (!channels.length) for (let i = 0; i < s.c; i++) channels.push({ name: `channel ${i + 1}`, samples: 1 });
     const planes = channels.length; // an RGB channel has three samples and one page
     const order = (px.attrs.DimensionOrder ?? 'XYZCT').slice(2);
@@ -73,6 +80,7 @@ export function omeSeries(xml: string, fileName: string): OmeSeries[] {
       close();
       image = t;
     } else if (t.name === 'Pixels' && image) {
+      sizes(t);
       cur = {
         px: t,
         name: image.attrs.Name || image.attrs.ID || `image ${out.length + 1}`,
@@ -104,7 +112,8 @@ export function omeSeries(xml: string, fileName: string): OmeSeries[] {
       const p: Record<string, number> = { Z: int(t.attrs.FirstZ, 0), C: int(t.attrs.FirstC, 0), T: int(t.attrs.FirstT, 0) };
       const order = (px.DimensionOrder ?? 'XYZCT').slice(2);
       cur.any = true;
-      for (let i = 0; i < count && i < 1e6; i++) {
+      for (let i = 0; i < count; i++) {
+        if (++named > READ_LIMITS.omePlanes) throw new ReadError(`the OME description names more than ${READ_LIMITS.omePlanes} planes`);
         if (p.Z! >= n.Z! || p.C! >= n.C! || p.T! >= n.T!) break;
         cur.pages.set(`${p.Z},${p.C},${p.T}`, ifd + i);
         cur.next = ifd + i + 1;

@@ -9,7 +9,8 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "fast-png": "8.0.0",
+    "fflate": "0.8.4",
+    "fzstd": "0.1.1",
     "geotiff": "3.0.5",
     "jpeg-js": "0.4.4"
   }

@@ -5,6 +5,8 @@ Every pixel is x + 3 y + 50 z + 20 c (times `step`), so a test can tell a wrong 
 """
 import base64
 import json
+import struct
+import zlib
 from pathlib import Path
 
 import numpy as np
@@ -35,6 +37,28 @@ with tf.TiffWriter(OUT / "with_thumbnail.tif") as t:
     t.write(img("u1", z=2)[:, 0], metadata=None)
     t.write(img("u1", w=9, h=5)[0, 0], metadata=None)
 
+# a predictor in both byte orders: the differences are of whole numbers, or of the bytes of floats
+for bo, e in ((">", "be"), ("<", "le")):
+    tf.imwrite(OUT / f"pred_u16_{e}.tif", img("u2", step=200)[0, 0], byteorder=bo, compression="zlib", predictor=2, **p)
+    tf.imwrite(OUT / f"pred_u32_{e}.tif", img("u4", step=100000)[0, 0], byteorder=bo, compression="zstd", predictor=2, tile=(16, 16), **p)
+    tf.imwrite(OUT / f"pred_f32_{e}.tif", img("f4", step=0.37)[0, 0], byteorder=bo, compression="lzw", predictor=3, **p)
+    tf.imwrite(OUT / f"pred_rgb16_{e}.tif", np.moveaxis(img("u2", c=3, step=200)[0], 0, -1), photometric="rgb", byteorder=bo, compression="zlib", predictor=2, tile=(16, 16), **p)
+
+
+def chunk(t, d):
+    return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+
+
+def interlaced(a):  # Adam7, no filter
+    raw = b""
+    for x0, y0, dx, dy in ((0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4), (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2)):
+        q = a[y0::dy, x0::dx]
+        raw += b"".join(b"\0" + r.tobytes() for r in q) if q.size else b""
+    head = struct.pack(">IIBBBBB", a.shape[1], a.shape[0], 8, 0, 0, 0, 1)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+
+
+(OUT / "interlaced.png").write_bytes(interlaced(img("u1")[0, 0]))
 Image.fromarray(img("u1")[0, 0]).save(OUT / "gray8.png", dpi=(25400 / 3.2, 25400 / 3.2))
 Image.fromarray(img("u2", step=300)[0, 0]).save(OUT / "gray16.png")
 rgb = np.moveaxis(img("u1", c=3)[0], 0, -1)

@@ -1,5 +1,6 @@
 // PNG and JPEG images: one file is one plane; several files are a series of planes (the caller has sorted them).
 import type { DataType, Orientation } from '@hwseg/core';
+import { decodePng } from './png.js';
 import {
   asOrientation,
   checkSize,
@@ -79,6 +80,8 @@ export function jpegHead(b: Uint8Array, name: string): Head {
         throw new ReadError(`${name}: a JPEG with ${comps} color components (CMYK) is not read; save it as RGB`);
       const w = (b[i + 7]! << 8) | b[i + 8]!;
       const h = (b[i + 5]! << 8) | b[i + 6]!;
+      if (w * h > READ_LIMITS.jpegPixels)
+        throw new ReadError(`${name} has ${w} x ${h} pixels: a JPEG is read up to ${READ_LIMITS.jpegPixels / 1e6} million pixels`);
       const [width, height] = orientation >= 5 ? [h, w] : [w, h]; // as shown
       return { width, height, channels: comps, dtype: 'uint8', orientation };
     }
@@ -98,27 +101,23 @@ function exifOrientation(a: Uint8Array): Orientation | null {
   return null;
 }
 
-async function pngPlane(f: Readable, h: Head): Promise<Plane> {
-  const { decode } = await import('fast-png');
-  const p = decode(await bytes(f));
-  const n = p.width * p.height;
-  const out = h.dtype === 'uint16' ? new Uint16Array(n * h.channels) : new Uint8Array(n * h.channels);
-  const packed = p.depth < 8; // rows of 1, 2 or 4 bit samples, each row starting on a byte
-  const row = Math.ceil((p.width * p.channels * p.depth) / 8);
-  const at = (i: number, c: number): number => {
-    if (!packed) return p.data[i * p.channels + c]!;
-    const x = i % p.width;
-    const bit = (x * p.channels + c) * p.depth;
-    return (p.data[Math.floor(i / p.width) * row + (bit >> 3)]! >> (8 - p.depth - (bit & 7))) & ((1 << p.depth) - 1);
-  };
-  const pal = p.palette;
-  for (let c = 0; c < h.channels; c++) for (let i = 0, o = c * n; i < n; i++, o++) out[o] = pal ? (pal[at(i, 0)]?.[c] ?? 0) : at(i, c);
-  return { width: p.width, height: p.height, data: out };
-}
+const pngPlane = async (f: Readable, h: Head): Promise<Plane> => decodePng(await bytes(f), f.name, h.channels);
 async function jpegPlane(f: Readable, h: Head): Promise<Plane> {
+  const data = await bytes(f);
+  let scans = 0;
+  for (let i = data.indexOf(0xff); i >= 0; i = data.indexOf(0xff, i + 1)) if (data[i + 1] === 0xda) scans++;
+  if (scans > READ_LIMITS.jpegScans) throw new ReadError(`${f.name} has ${scans} scans: the file is damaged`);
   const m = await import('jpeg-js');
   const decode = m.decode ?? (m as unknown as { default: typeof m }).default.decode;
-  const p = decode(await bytes(f), { useTArray: true, formatAsRGBA: false, maxResolutionInMP: 200, maxMemoryUsageInMB: 4096 });
+  const mp = READ_LIMITS.jpegPixels / 1e6;
+  let p: { width: number; height: number; data: Uint8Array };
+  try {
+    p = decode(data, { useTArray: true, formatAsRGBA: false, maxResolutionInMP: mp, maxMemoryUsageInMB: 3000 });
+  } catch (e) {
+    throw new ReadError(`${f.name} could not be decoded: it is damaged or an unusual JPEG (${(e as Error).message})`);
+  }
+  const stored = h.orientation >= 5 ? [h.height, h.width] : [h.width, h.height];
+  if (p.width !== stored[0] || p.height !== stored[1]) throw new ReadError(`${f.name} is damaged: its parts give different sizes`);
   const n = p.width * p.height;
   const out = new Uint8Array(n * h.channels);
   for (let c = 0; c < h.channels; c++) for (let i = 0, o = c * n; i < n; i++, o++) out[o] = p.data[i * 3 + c]!;

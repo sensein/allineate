@@ -89,6 +89,14 @@ var READ_LIMITS = {
   planePixels: 18e7,
   planeBytes: 72e7,
   planes: 2e4,
+  /** pages of a TIFF, and strips or tiles of one plane */
+  pages: 6e4,
+  blocks: 1e5,
+  /** a JPEG needs far more memory to decode than its pixels take */
+  jpegPixels: 64e6,
+  jpegScans: 200,
+  /** planes that an OME description may name, all series together */
+  omePlanes: 2e5,
   channels: 8,
   /** decoded planes and their coarser levels kept in memory */
   cacheBytes: 768e6,
@@ -129,17 +137,45 @@ var ImageHandle = class {
   }
 };
 var Reader = class {
-  constructor(start) {
+  /**
+   * `silent`: ms the worker may be busy with one step without answering before it is ended. Waiting for the network does not count, a
+   * file that keeps it working for ever does.
+   */
+  constructor(start, silent = 6e4) {
     this.start = start;
+    this.silent = silent;
   }
   start;
+  silent;
   worker = null;
   n = 0;
   waiting = /* @__PURE__ */ new Map();
+  watch = null;
+  heard = 0;
+  /** called when the worker was ended: what was open in it is gone */
+  onStop = null;
+  /** asks the worker for a sign of life while anything waits for it */
+  guard(w) {
+    this.heard = Date.now();
+    this.watch ??= setInterval(
+      () => {
+        if (!this.waiting.size) {
+          clearInterval(this.watch);
+          this.watch = null;
+        } else if (Date.now() - this.heard > this.silent)
+          this.stop(
+            `reading was stopped: the file kept the page working for more than ${Math.round(this.silent / 1e3)} s; it is damaged or too large`
+          );
+        else w.postMessage({ op: "ping" });
+      },
+      Math.max(20, this.silent / 12)
+    );
+  }
   call(m) {
     const w = this.worker ??= this.connect();
     const n = ++this.n;
     return new Promise((res, rej) => {
+      if (!this.waiting.size) this.guard(w);
       this.waiting.set(n, { res, rej });
       w.postMessage({ ...m, n });
     });
@@ -147,10 +183,15 @@ var Reader = class {
   connect() {
     const w = this.start();
     w.onmessage = ({ data }) => {
+      this.heard = Date.now();
+      if ("pong" in data) return;
       const p = this.waiting.get(data.n);
       this.waiting.delete(data.n);
       if (data.ok) p?.res(data.value);
-      else p?.rej(data.name === "ReadError" ? new ReadError(data.message) : new Error(data.message));
+      else
+        p?.rej(
+          data.name === "ReadError" ? new ReadError(data.message) : Object.assign(new Error(data.message), data.transient ? { transient: true } : {})
+        );
     };
     w.onerror = (e) => {
       this.stop(`the image reader stopped: ${e.message || "it could not start"}`);
@@ -161,8 +202,12 @@ var Reader = class {
   stop(why = "the image reader was closed") {
     this.worker?.terminate();
     this.worker = null;
-    for (const p of this.waiting.values()) p.rej(new Error(why));
+    if (this.watch) clearInterval(this.watch);
+    this.watch = null;
+    const waiting = [...this.waiting.values()];
     this.waiting.clear();
+    this.onStop?.();
+    for (const p of waiting) p.rej(new ReadError(why));
   }
   async open(files, options = {}) {
     const r = await this.call({ op: "open", files: [...files], options });
@@ -173,10 +218,13 @@ var FileVolumes = class {
   constructor(reader, find) {
     this.reader = reader;
     this.find = find;
+    reader.onStop = () => this.open.clear();
   }
   reader;
   find;
   open = /* @__PURE__ */ new Map();
+  /** images that ended the worker: they are not tried again */
+  failed = /* @__PURE__ */ new Map();
   has(id) {
     return FILE_VOLUME_ID.test(id) && !!this.find(id);
   }
@@ -203,7 +251,17 @@ var FileVolumes = class {
     const { id, voxel } = a;
     return {
       info: async () => volumeInfoJson({ ...o.info, voxel }, withVoxel((await this.handle(id)).levels, voxel)),
-      chunk: async (scale, box) => (await this.handle(id)).read(Number(scale.key), box)
+      chunk: async (scale, box) => {
+        const why = this.failed.get(id);
+        if (why) throw new ReadError(why);
+        const h = await this.handle(id);
+        try {
+          return await h.read(Number(scale.key), box);
+        } catch (e) {
+          if (await this.open.get(id)?.catch(() => null) !== h) this.failed.set(id, e.message);
+          throw e;
+        }
+      }
     };
   }
 };

@@ -19,5 +19,6 @@ export interface ReaderResults {
   window: [number, number][];
   close: null;
 }
-export type ReaderRequest = ReaderCall & { n: number };
-export type ReaderReply = { n: number; ok: true; value: unknown } | { n: number; ok: false; name: string; message: string };
+export type ReaderRequest = (ReaderCall & { n: number }) | { op: 'ping' };
+export type ReaderReply =
+  { n: number; ok: true; value: unknown } | { n: number; ok: false; name: string; message: string; transient?: boolean } | { pong: true };

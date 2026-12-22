@@ -52,16 +52,11 @@ const VENDOR = {
   // it; their licenses are appended to its own
   'demo/vendor/geotiff.js': {
     pkg: 'geotiff',
-    entry: "export { GeoTIFF } from 'geotiff';",
+    entry: "export { GeoTIFF, getDecoder } from 'geotiff';",
     license: 'LICENSE',
     includes: ['@petamoriken/float16', 'lerc', 'pako', 'parse-headers', 'quick-lru', 'web-worker', 'xml-utils', 'zstddec'],
   },
-  'demo/vendor/fast-png.js': {
-    pkg: 'fast-png',
-    entry: "export { decode } from 'fast-png';",
-    license: 'LICENSE',
-    includes: ['fflate', 'iobuffer'],
-  },
+  'demo/vendor/fflate.js': { pkg: 'fflate', entry: "export { Unzlib } from 'fflate';", license: 'LICENSE' },
   'demo/vendor/jpeg-js.js': {
     pkg: 'jpeg-js',
     entry: "import jpeg from 'jpeg-js';\nexport const decode = jpeg.decode;",
@@ -88,7 +83,7 @@ const legacyExternal = (outAbs) => ({
 const vendorExternal = (outAbs) => ({
   name: 'vendor-external',
   setup(b) {
-    b.onResolve({ filter: /^(geotiff|fast-png|jpeg-js)$/ }, (args) => {
+    b.onResolve({ filter: /^(geotiff|fflate|fzstd|jpeg-js)$/ }, (args) => {
       const rel = path
         .relative(path.dirname(outAbs), path.join(DEMO, 'vendor', `${args.path}.js`))
         .split(path.sep)

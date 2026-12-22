@@ -14,7 +14,7 @@ const need = (i: number) => {
   if (!im) throw new Error('the image is not open');
   return im;
 };
-async function answer(m: ReaderRequest): Promise<{ value: unknown; transfer?: Transferable[] }> {
+async function answer(m: Exclude<ReaderRequest, { op: 'ping' }>): Promise<{ value: unknown; transfer?: Transferable[] }> {
   if (m.op === 'open') {
     const files = m.files.map((f) => ('url' in f ? new RemoteFile(f) : f));
     const im = await OpenedImage.open(files, m.options);
@@ -30,9 +30,16 @@ async function answer(m: ReaderRequest): Promise<{ value: unknown; transfer?: Tr
   return { value: null };
 }
 scope.onmessage = ({ data: m }) => {
+  if (m.op === 'ping') return scope.postMessage({ pong: true }); // the page asks whether this worker still answers
   answer(m).then(
     ({ value, transfer }) => scope.postMessage({ n: m.n, ok: true, value }, transfer ?? []),
     (e: unknown) =>
-      scope.postMessage({ n: m.n, ok: false, name: (e as Error)?.name ?? 'Error', message: String((e as Error)?.message ?? e) }),
+      scope.postMessage({
+        n: m.n,
+        ok: false,
+        name: (e as Error)?.name ?? 'Error',
+        message: String((e as Error)?.message ?? e),
+        ...((e as { transient?: boolean })?.transient ? { transient: true } : {}),
+      }),
   );
 };

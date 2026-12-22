@@ -3,7 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import type { Box3, FileRef } from '../../core/src/index.js';
+import type { Box3, FileRef, VolumeInfo } from '../../core/src/index.js';
+import { zlibSync } from 'fflate';
+import { inflateUpTo } from '../src/blocks.js';
+import { FileVolumes, Reader, type WorkerLike } from '../src/index.js';
 import { halve, inOrder, OpenedImage, type OpenOptions } from '../src/image.js';
 import { omeSeries } from '../src/ome.js';
 import { RemoteFile } from '../src/remote.js';
@@ -61,6 +64,14 @@ describe('TIFF', () => {
     expect(d.opened.info.dtype).toBe('float32');
     expect(await wrong(d, 0.25)).toBeNull();
   });
+  it('a predictor, in both byte orders', async () => {
+    for (const e of ['be', 'le']) {
+      expect(await wrong(await open([`pred_u16_${e}.tif`]), 200)).toBeNull();
+      expect(await wrong(await open([`pred_u32_${e}.tif`]), 100000)).toBeNull();
+      expect(await wrong(await open([`pred_f32_${e}.tif`]), 0.37, 0, Infinity, 1e-4)).toBeNull();
+      expect(await wrong(await open([`pred_rgb16_${e}.tif`]), 200)).toBeNull();
+    }
+  });
   it('RGB; a print resolution is not a pixel size', async () => {
     const im = await open(['rgb_300dpi.tif']);
     expect(im.opened.info).toMatchObject({ rgb: true, voxel: [null, null, null], size: [1, 23, 37] });
@@ -101,6 +112,7 @@ describe('PNG and JPEG', () => {
     const a = await open(['rgba8.png']);
     expect(a.opened.info.channels).toHaveLength(3);
     expect(await wrong(a)).toBeNull();
+    expect(await wrong(await open(['interlaced.png']))).toBeNull();
     const p = await open(['palette2bit.png']);
     const v = await p.read(0, [0, 5, 1, 2, 0, 1]); // x + 3 modulo 4: 3 0 1 2 3
     expect([...v.subarray(0, 5)]).toEqual([70, 0, 10, 40, 70]);
@@ -241,5 +253,138 @@ describe('OME-XML', () => {
     const given = omeSeries(px('<TiffData IFD="5" FirstZ="1" FirstC="0" PlaneCount="2"/>'), 'a.tif')[0]!;
     expect([given.page(1, 0, 0), given.page(1, 1, 0), given.page(0, 0, 0)]).toEqual([5, 6, undefined]);
     expect(() => omeSeries(px('<TiffData IFD="0"><UUID FileName="b.tif">u</UUID></TiffData>'), 'a.tif')).toThrow(/set of files/);
+  });
+});
+
+describe('damaged and hostile files', () => {
+  const u32 = (n: number) => [n & 255, (n >> 8) & 255, (n >> 16) & 255, n >>> 24];
+  /** a little-endian TIFF: one page at 8 with these tags (tag, type, count, value), its data after it */
+  const tiff = (tags: [number, number, number, number][], next: number, data: Uint8Array<ArrayBuffer> = new Uint8Array(64)) => {
+    const head = [
+      0x49,
+      0x49,
+      42,
+      0,
+      ...u32(8),
+      tags.length,
+      0,
+      ...tags.flatMap(([t, k, c, v]) => [t & 255, t >> 8, k, 0, ...u32(c), ...u32(v)]),
+      ...u32(next),
+    ];
+    return new File([Uint8Array.from(head), data], 'x.tif');
+  };
+  const at = (n: number) => 8 + 2 + 12 * n + 4;
+  const page = (
+    w: number,
+    h: number,
+    bytes: number,
+    more: [number, number, number, number][] = [],
+    compression = 1,
+  ): [number, number, number, number][] => {
+    const n = 8 + more.length;
+    return [
+      [256, 4, 1, w],
+      [257, 4, 1, h],
+      [258, 3, 1, 8],
+      [259, 3, 1, compression],
+      [262, 3, 1, 1],
+      ...more,
+      [273, 4, 1, at(n)],
+      [278, 4, 1, h],
+      [279, 4, 1, bytes],
+    ];
+  };
+  const see = async (f: File) => {
+    const im = await OpenedImage.open([f]);
+    return im.read(0, whole(im));
+  };
+  it('pages in a circle, outside the file, too large', async () => {
+    await expect(see(tiff(page(8, 8, 64), 8))).rejects.toThrow(/goes in a circle/);
+    await expect(see(tiff(page(8, 8, 64), 1e9))).rejects.toThrow(/outside the file/);
+    await expect(see(tiff(page(2 ** 31 - 1, 2 ** 31 - 1, 64), 0))).rejects.toThrow(/too large for this page/);
+    await expect(see(tiff(page(1000, 1000, 64), 0))).rejects.toThrow(/cut short or damaged/);
+    expect([...(await see(tiff(page(8, 8, 64), 0, new Uint8Array(64).fill(7))))]).toEqual(Array(64).fill(7));
+  });
+  it('compressed data that unfold without end are cut at the size of the image', async () => {
+    const z = new Uint8Array(zlibSync(new Uint8Array(40e6), { level: 9 }));
+    expect((await see(tiff(page(8, 8, z.length, [], 8), 0, z))).length).toBe(64);
+    await expect(see(tiff(page(8, 8, 200000, [], 5), 0, new Uint8Array(200000)))).rejects.toThrow(/more data than its pixels/);
+    await expect(see(tiff(page(8, 8, 64, [], 34887), 0))).rejects.toThrow(/LERC/);
+    expect((await inflateUpTo(z, 100)).length).toBe(100);
+  });
+  it('more pieces, planes or channels than an image has', async () => {
+    const tiles: [number, number, number, number][] = [
+      [256, 4, 1, 12000],
+      [257, 4, 1, 12000],
+      [258, 3, 1, 8],
+      [262, 3, 1, 1],
+      [322, 4, 1, 1],
+      [323, 4, 1, 1],
+      [324, 4, 1, 8],
+      [325, 4, 1, 64],
+    ];
+    await expect(see(tiff(tiles, 0))).rejects.toThrow(/144000000 pieces/);
+    const px = (z: number, c: number, inner = '') =>
+      `<OME><Image><Pixels SizeX="8" SizeY="8" SizeZ="${z}" SizeC="${c}" SizeT="1">${inner}</Pixels></Image></OME>`;
+    expect(() => omeSeries(px(999999999, 1), 'x')).toThrow(/999999999 planes/);
+    expect(() => omeSeries(px(1, 999999999), 'x')).toThrow(/999999999 channels/);
+    expect(() => omeSeries(px(100000, 1, '<TiffData FirstZ="0"/>'.repeat(3000)), 'x')).toThrow(/more than 200000 planes/);
+  });
+  it('texts that never end are read once', () => {
+    const t0 = performance.now();
+    expect(startTags('<A/>' + '<!--'.repeat(1e6))).toEqual([{ name: 'A', attrs: {} }]);
+    expect(startTags('<A/><a' + ' b="1"'.repeat(6e5))).toHaveLength(1);
+    expect(startTags('<a ' + ' '.repeat(3e6))).toEqual([]);
+    expect(startTags('<a b=>x<c d="1"/>')).toEqual([{ name: 'c', attrs: { d: '1' } }]);
+    expect(performance.now() - t0).toBeLessThan(3000);
+  });
+  it('a PNG or JPEG that is cut short says so', async () => {
+    const png = fs.readFileSync(path.join(DIR, 'gray16.png'));
+    await expect(see(new File([png.subarray(0, 120)], 'a.png'))).rejects.toThrow(/cut short/);
+    await expect(see(new File([fs.readFileSync(path.join(DIR, 'turned.jpg')).subarray(0, 700)], 'a.jpg'))).rejects.toThrow(
+      /damaged|not a JPEG|cut short/,
+    );
+  });
+});
+
+describe('the reader of a page', () => {
+  it('ends a worker that no longer answers, says why, and does not try that image again', async () => {
+    let started = 0;
+    let ended = 0;
+    // answers `open`, then hangs on `read`
+    const start = (): WorkerLike => {
+      started++;
+      let busy = false;
+      const w: WorkerLike = {
+        onmessage: null,
+        onerror: null,
+        terminate: () => void ended++,
+        postMessage: (m) => {
+          const q = m as { op: string; n: number };
+          if (busy) return;
+          const say = (data: unknown) => setTimeout(() => w.onmessage?.({ data } as MessageEvent), 1);
+          if (q.op === 'ping') say({ pong: true });
+          else if (q.op === 'open')
+            say({
+              n: q.n,
+              ok: true,
+              value: { image: 1, opened: { info: { id: ID } }, levels: [{ shape: [1, 4, 4], sp: [1, 1, 1], factor: [1, 1, 1] }] },
+            });
+          else busy = true;
+        },
+      };
+      return w;
+    };
+    const ID = 'f' + '1'.repeat(64);
+    const r = new Reader(start, 200);
+    const v = new FileVolumes(r, () => ({
+      files: [],
+      info: { id: ID, options: {}, files: [], voxel: [1, 1, 1], channels: [{ name: 'a' }], dtype: 'uint8' } as unknown as VolumeInfo,
+    }));
+    const p = v.provider(`${ID}.1_1_1`)!;
+    const s = (await p.info()).scales[0]!;
+    await expect(p.chunk(s, [0, 4, 0, 4, 0, 1], await p.info())).rejects.toThrow(/reading was stopped/);
+    await expect(p.chunk(s, [0, 4, 0, 4, 0, 1], await p.info())).rejects.toThrow(/reading was stopped/);
+    expect([started, ended]).toEqual([2, 1]); // the second worker only opened it for `info`
   });
 });
