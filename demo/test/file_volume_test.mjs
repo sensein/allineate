@@ -46,7 +46,7 @@ const frame = () => p.frames().find((f) => /\/ng\/index/.test(f.url()));
 async function seen(x, y, z, scale, wait = 2500) {
   await p.evaluate(([a, s]) => { const h_ = window.__shell.hook(), v = h_.core.viewer; v.position.restoreState(h_.core.dimensionNames().map((k) => a[k])); v.crossSectionScale.restoreState(s); v.showAxisLines.restoreState(false); v.showDefaultAnnotations.restoreState(false); }, [{ x, y, z: z + 0.5 }, scale]); await sleep(wait);
   const r = await frame().evaluate(() => { const e = [...window.viewer.display.panels].find((q) => q.sliceView).element.getBoundingClientRect(); return [e.left + e.width / 2, e.top + e.height / 2]; }), o = await (await p.$('#ng')).boundingBox();
-  const png = await p.screenshot({ type: 'jpeg', quality: 100, clip: { x: Math.round(o.x + r[0]) - 1, y: Math.round(o.y + r[1]) - 1, width: 2, height: 2 } });
+  const png = await p.screenshot({ type: 'jpeg', quality: 100, clip: { x: Math.round(o.x + r[0]) - 1, y: Math.round(o.y + r[1]) - 1, width: 1, height: 1 } });
   return [...jpeg.decode(png, { useTArray: true }).data.slice(0, 3)];
 }
 const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 3);
