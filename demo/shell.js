@@ -12,7 +12,8 @@ import { installChannels } from './channels-ui.js';
 import { parseSlabId, volumeIdOf, withSlabValues } from './core.js';
 import { SP_TOL, offsetTransform, sameSpacing, statedGap, gapText } from './channels.js';
 import { installProject } from './project-ui.js';
-import { installReviewPanel, foreignAncestors, withoutUnapproved, sha256Hex } from './review.js';
+import { installReviewPanel, foreignAncestors, sha256Hex } from './review.js';
+import { askChoice, describeKeptNames, describeLabelExport, describeLink, hasPython, linkContents, linkLayers } from './share.js';
 import { createStateGuard, watchRunConsent } from './state-guard.js';
 
 const $ = (id) => document.getElementById(id);
@@ -402,23 +403,44 @@ $('even').onchange = () => {
 // A link = this page + sidebar choices + the full Neuroglancer state (layers, view, shader, panel). Segmentation layers carry their
 // run parameters in the source URL, so opening the link regenerates them on demand; the (large) cell-centre annotation layer is left out.
 const uiState = () => ({ ...(current ? current.at : pickers()), even: $('even').checked, alpha: $('segalpha').value, model: $('model').value, exp: $('showexp').checked, depth: $('depth').value, diam: $('diam').value, auto: $('auto').checked, ...(window.__modes ? window.__modes.linkState() : {}) });
-// Python layers whose code was not approved on this page (waiting, or ignored in the review panel) are left out unless the person
-// chose to keep them there (issue #67): a link never passes on code its sharer did not run.
-function shareInfo() {
+// What a link carries is said on copy (issue #76): Python code layers are named with their line counts and Python annotation layers
+// with their points, and all of them can be left out. Layers whose code was not approved on this page (waiting, ignored in the review
+// panel of issue #67, or refused) are left out unless the person ticks the one box that keeps them, in the copy notice: a link never
+// passes on code its sharer did not run unless the sharer says so.
+function linkView() {
   const h = hook(); if (!h || !h.viewState) throw new Error('no slab is on screen yet');   // the view state comes from the viewer core (ng-hook.js)
-  const ng = h.viewState(), shown = (ng.layers || []).filter((l) => !(l.type === 'annotation' && /^(allineate|hwseg) /.test(l.name)));
-  const { layers, left } = withoutUnapproved(shown, (l) => !!h.pyMayRun && h.pyMayRun(l) === false, keepUnapproved); ng.layers = layers;
-  const ch = channels.linkState();                                              // solo and the channels' own visibility (issue #18)
-  const u = new URL('index.html', location.href); u.search = '';
-  u.hash = 's=' + encodeURIComponent(JSON.stringify({ v: 1, ui: { ...uiState(), ...(ch ? { ch } : {}) }, ng }));
-  return { url: u.href, left };
+  const ng = h.viewState(); ng.layers = (ng.layers || []).filter((l) => !(l.type === 'annotation' && /^(allineate|hwseg) /.test(l.name)));
+  const approved = (l) => !h.pyMayRun || h.pyMayRun(l) !== false;               // the viewer's approval record (review panel, issue #67)
+  return { ng, approved };
 }
-const shareUrl = () => shareInfo().url;
+function linkOf(ng) {
+  const ch = channels.linkState();                                              // solo and the channels' own visibility (issue #18)
+  const u = new URL('index.html', location.href); u.search = ''; u.hash = 's=' + encodeURIComponent(JSON.stringify({ v: 1, ui: { ...uiState(), ...(ch ? { ch } : {}) }, ng })); return u.href;
+}
+/** the link to this view and what it leaves out; `choice` = { python: keep Python layers, code and points (default true), unapproved: keep
+ *  layers whose code was not approved on this page (default false) } */
+function shareInfo(choice = {}) { const { ng, approved } = linkView(), r = linkLayers(ng.layers, approved, choice); ng.layers = r.layers; return { url: linkOf(ng), left: r.left }; }
+const shareUrl = (choice = {}) => shareInfo(choice).url;
 const LINK_WARN = 32 * 1024;                                                    // bigger links break in some chat tools and browsers
+const FRAGMENT_NOTE = 'Everything after # stays in the browser: it is not sent to the site or to DANDI. Chat logs, browser history and link shorteners keep the whole link.';
+let lastCopied = null;                                                          // for tests
 $('copy').onclick = async () => {
   try {
-    const { url: u, left } = shareInfo(); await navigator.clipboard.writeText(u); banner.log(`copied a link with the full view (${(u.length / 1024).toFixed(1)} KB); segmentations are regenerated when it is opened`);
-    if (left.length) banner.log(`left out ${left.length} Python layer(s) whose code was not approved on this page: ${left.join(', ')} (the review panel can keep them in links)`);
+    const { ng, approved } = linkView(), c = linkContents(ng, approved); let choice = {};
+    if (hasPython(c)) {                                                          // the link would carry Python code or points: say which, offer to leave them out
+      const unapproved = c.code.filter((k) => !k.approved);
+      const r = await askChoice({ doc: document, id: 'share-dialog', title: 'Copy link to this view', intro: 'The link carries:', lines: describeLink(c),
+        checks: unapproved.length ? [{ id: 'unapproved', label: `Also include ${unapproved.length === 1 ? 'the layer' : `the ${unapproved.length} layers`} whose code was not approved on this page (${unapproved.map((k) => k.name).join(', ')}): whoever opens the link is asked again`, checked: false }] : [],
+        buttons: [{ id: 'without', label: 'Copy without Python layers', primary: true }, { id: 'with', label: 'Copy with Python layers' }, { id: 'cancel', label: 'Cancel' }],
+        focus: 'without', note: FRAGMENT_NOTE });                                // Enter copies without the code
+      if (!r.button || r.button === 'cancel') { banner.log('copy link: canceled'); return; }
+      choice = { python: r.button === 'with', unapproved: !!r.checks.unapproved };
+    }
+    const { url: u, left } = shareInfo(choice); await navigator.clipboard.writeText(u); lastCopied = u;
+    banner.log(`copied a link with the full view (${(u.length / 1024).toFixed(1)} KB); segmentations are regenerated when it is opened`);
+    const why = { code: 'Python code layer', points: 'Python annotation points', 'not approved': 'code not approved on this page' };
+    if (left.length) banner.log(`the link leaves out ${left.map((x) => `${x.name} (${why[x.why]})`).join(', ')}`);
+    else if (!hasPython(c)) banner.log(`the link carries ${describeLink(c).join('; ')}`);
     const t = traceApi(), ti = t && t.info();
     if (ti && ti.loaded) banner.log('this view has labels loaded from a file: links do not carry them (only traced outlines); use "Export labels" to share them', 'error');
     if (u.length > LINK_WARN) banner.log(`the link is ${(u.length / 1024).toFixed(0)} KB (traced outlines are part of it); it may be cut off when pasted: use "Export labels" to share the labels instead`, 'error');
@@ -474,7 +496,12 @@ const TRACE_CLS = { tissue: [4, 1, 254, 255], regions: [5, 6, 1, 254, 255], laye
 const CLS_NAME = { 1: 'background', 4: 'tissue', 5: 'cortex', 6: 'white matter', 7: 'layer I', 8: 'layer II', 9: 'layer III', 10: 'layer IV', 11: 'layer V', 12: 'layer VI', 254: 'unknown', 255: 'ignore (artefact)' };
 const fillTraceCls = () => { $('trace-cls').replaceChildren(); TRACE_CLS[$('trace-task').value].forEach((c) => $('trace-cls').add(new Option(`${CLS_NAME[c]} (${c})`, String(c)))); };
 fillTraceCls();
-try { $('trace-annotator').value = localStorage.getItem('hw-annotator') || ''; } catch (e) { /* private mode */ }
+// The annotator name is kept for this tab only (sessionStorage), not in origin-wide localStorage where other sites on the origin could
+// read or change it (issue #76, until #68 gives allineate an origin of its own); a name kept there by an earlier version is moved.
+try {
+  const old = localStorage.getItem('hw-annotator'); if (old !== null) { if (!sessionStorage.getItem('hw-annotator')) sessionStorage.setItem('hw-annotator', old); localStorage.removeItem('hw-annotator'); }
+  $('trace-annotator').value = sessionStorage.getItem('hw-annotator') || '';
+} catch (e) { /* private mode */ }
 const traceOpts = () => ({ label: pickedLabel(), on: $('trace-on').checked, tool: $('trace-tool').value, fill: $('trace-fill').checked, task: $('trace-task').value, cls: +$('trace-cls').value, mode: $('trace-mode').value, simplify: +$('trace-simplify').value, smooth: +$('trace-smooth').value, annotator: $('trace-annotator').value.trim() || 'anonymous' });
 const traceApi = () => { const h = hook(); return h && h.trace; };
 const syncTrace = () => { const t = traceApi(); if (t) t.set(traceOpts()); return t; };
@@ -488,15 +515,33 @@ $('trace-del-shape').onclick = () => traceEdit({ op: 'remove' });
 $('trace-simplify-shape').onclick = () => traceEdit({ op: 'simplify', tol: +$('trace-edit-tol').value });
 $('trace-relabel').onclick = () => traceEdit(() => ({ op: 'label', label: currentLabel() }));
 $('trace-toggle-closed').onclick = () => traceEdit((s, t) => { const sh = t.shapes().find((x) => x.id === s.id); return sh && sh.closed ? { op: 'open' } : { op: 'close', fill: $('trace-fill').checked }; });
-$('trace-annotator').onchange = () => { try { localStorage.setItem('hw-annotator', $('trace-annotator').value.trim()); } catch (e) { /* private mode */ } syncTrace(); };
+$('trace-annotator').onchange = () => { try { sessionStorage.setItem('hw-annotator', $('trace-annotator').value.trim()); } catch (e) { /* private mode */ } syncTrace(); };
 $('trace-undo').onclick = () => traceDo((t) => t.undo());
 $('trace-redo').onclick = () => traceDo((t) => t.redo());
 $('trace-polylines').onclick = () => traceDo((t) => t.fillPolylines());
 $('trace-clear').onclick = () => traceDo((t) => { if (window.confirm('Clear all traced labels in this view? This cannot be undone (export them first to keep them).')) t.clear(); });
+// Before a label file is written, say what it records (the labels, the annotator name and the export time, provenance that came with
+// loaded labels) and offer to omit the current name (issue #76). "Omit my current name" writes the file exported with the panel's
+// name replaced by "anonymous" (the provenance it adds, and the author of the shapes drawn here under that name); the names still
+// in that file (loaded labels and what was merged into them: provenance annotators, notes, params.exported_annotator, version and
+// history authors, the authors of loaded shapes) are listed, read from that very file. It is not a de-identified
+// export (#121, #129): records that came with loaded labels pass through untouched.
 $('trace-export').onclick = () => traceDo(async (t) => {
-  const done = savePoint(hook(), false), text = await t.exportJson(), a = document.createElement('a');
+  const since = new Date(Date.now() - 1000).toISOString(), who = traceOpts().annotator;
+  const done = savePoint(hook(), false);                                         // the labels as exported, for the question about unsaved work (#249)
+  let text = await t.exportJson(), omitted = text;
+  const named = who !== 'anonymous';
+  if (named) omitted = await t.exportJson({ anonymous: true });
+  const kept = describeKeptNames(JSON.parse(omitted), who);
+  const r = await askChoice({ doc: document, id: 'export-dialog', title: 'Export labels', intro: 'The file records:', lines: describeLabelExport(JSON.parse(text), since, new Date().toISOString()),
+    sections: [{ id: 'kept', ...kept }],
+    buttons: [{ id: 'named', label: named ? `Export as "${who}"` : 'Export', primary: true }, ...(named ? [{ id: 'omit', label: 'Omit my current name' }] : []), { id: 'cancel', label: 'Cancel' }],
+    note: 'The annotator name is the one typed in this panel (not verified). It is kept for this tab only, not stored in the browser.' });
+  if (!r.button || r.button === 'cancel') { banner.log('trace: export canceled'); return; }
+  if (r.button === 'omit') text = omitted;
+  const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = `labels-trace-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-  done(); banner.log(`trace: exported ${(text.length / 1024).toFixed(1)} KB of label JSON (docs/labels/SCHEMA.md)`);
+  done(); banner.log(`trace: exported ${(text.length / 1024).toFixed(1)} KB of label JSON (docs/labels/SCHEMA.md)${r.button === 'omit' ? ' without the current name' : ''}`);
 });
 $('trace-load').onchange = () => traceDo(async (t) => { const f = $('trace-load').files[0]; $('trace-load').value = ''; if (f) await t.loadFile(f); });   // size checked before reading (#77)
 // ---- labels from a list, an ontology or free text (issue #148). The picker searches recent labels, the label set's list (its
@@ -641,7 +686,7 @@ watchRunConsent({ hook, banner });                                              
 // file's editor code) never runs or enters the editor by itself. A banner says it is there; the review panel (demo/review.js) shows it
 // in full with the data it reads, and the person allows it on that data until reload, ignores it, or (editor code) puts it in the editor.
 // Refused while the page is framed by another site.
-let viewSource = 'This view (a link or a project file)', keepUnapproved = false;   // what carries the code, as main's prompt named it
+let viewSource = 'This view (a link or a project file)';                   // what carries the code, as main's prompt named it
 /** origins of the pages framing this one (review.js), or 'another site' when only csp.js's check (FRAMED) sees one: approval is refused */
 const framedBy = () => { const f = foreignAncestors(window); return f.length || !FRAMED ? f : ['another site']; };
 const editorOffers = new Map();                                                   // sha256 -> { code, source, decision } offered for the Python editor
@@ -664,7 +709,6 @@ const review = installReviewPanel({
     $('pyout').textContent = `Code from ${o.source}, put in the editor after your review (SHA-256 ${sha.slice(0, 16)}...). It has not been run.`;
   },
   discard: (sha) => { editorOffers.delete(sha); },
-  keepInLinks: { get: () => keepUnapproved, set: (v) => { keepUnapproved = !!v; } },
 });
 setInterval(() => review.refresh(), 1000);
 /** code for the Python editor from a file (a project, later a peer): waits in the review panel; `source` reads "the project file x" */
@@ -709,7 +753,7 @@ function applyUi(ui, pick = {}) {
  * It does not ask about unsaved work: loading a project file asks before it comes here (project-ui.js).
  */
 async function restore(saved, source = 'This view (a link or a project file)') {
-  viewSource = source; keepUnapproved = false; editorOffers.clear(); applyUi(named(saved)); return open(saved.ng ? rebase(saved.ng) : null, [], [], 'project file');
+  viewSource = source; editorOffers.clear(); applyUi(named(saved)); return open(saved.ng ? rebase(saved.ng) : null, [], [], 'project file');
 }
 /**
  * The choices of a saved view, with the slab its image layer reads. The names and the layers are stored side by side; a file or
@@ -743,7 +787,7 @@ async function openSample(o) {
     setPickers(at); fillModels(); legend(); return open(null, (o.channels || []).filter((st) => typeof st === 'string'), skip);
   });
 }
-window.__shell = { open, openSample, hook, shareUrl, shareInfo, uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; } };
+window.__shell = { open, openSample, hook, shareUrl, shareInfo, uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
 // the project file (issue #22): save / load / drop one; the modes UI shows its controls under the top bar's "Project" button
 installProject({ $, hook, uiState, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null });
 // UI modes (issues #19, #176), the page's only layout: demo/modes.js lays the controls above out in five modes (Workbench holds

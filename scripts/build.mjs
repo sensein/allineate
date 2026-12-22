@@ -22,6 +22,7 @@ const MODULES = {
   'packages/annotate/src/labels.ts': 'demo/labels.js',
   'packages/annotate/src/project.ts': 'demo/project.js',
   'packages/app/src/review-panel.ts': 'demo/review.js',
+  'packages/app/src/share-dialog.ts': 'demo/share.js',
   'packages/core/src/ng-state.ts': 'demo/ng-state.js',
   'packages/core/src/index.ts': 'demo/core.js',
   'packages/core/src/sw.ts': 'demo/sw.js',
