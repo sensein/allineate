@@ -25,6 +25,12 @@ const draw = (p) => p.evaluate(async () => { const h = window.__shell.hook(), c 
 const review = (p) => p.evaluate(() => window.__modes.setMode('review')).then(() => sleep(600));
 const decide = async (p, n) => { await review(p); await p.click('#hw-newqueue'); for (let i = 0; i < n; i++) { await p.click('.hw-decide button >> nth=0'); await sleep(150); } };
 const exported = async (p, click) => { const [dl] = await Promise.all([p.waitForEvent('download', { timeout: 180000 }), click()]); return fs.readFileSync(await dl.path(), 'utf8'); };
+/** "Export labels": the notice says what the file records first (issue #76); its first button exports */
+const exportLabels = async (p) => {
+  await p.evaluate(() => document.getElementById('trace-export').click());
+  await p.waitForFunction(() => { const d = document.getElementById('export-dialog'); return !!d && d.open; }, null, { timeout: 180000 });
+  await p.click('#export-dialog-named');
+};
 const load = async (p, text) => { await p.setInputFiles('#hw-queue-file', { name: 'q.json', mimeType: 'application/json', buffer: Buffer.from(text) }); await sleep(600); return p.evaluate(() => ({ n: window.__modes.review.items.length, said: document.getElementById('hw-progress').textContent, slab: document.getElementById('hw-queue-slab').textContent })); };
 const KEY = (stain) => [AT.sub, stain, AT.sample, AT.session].join('/');
 
@@ -48,9 +54,9 @@ const gone = await closes(p); check('closing the tab with a traced label: the br
 await p.evaluate(() => document.getElementById('fit').click()); await sleep(300); s = await state(p); await p.click('#leave-stay'); await sleep(200);
 check('"Fit whole slab" opens the view again, so it asks too', s.asks && (await state(p)).edits === 1, JSON.stringify(s));
 const link = await p.evaluate(() => window.__shell.shareUrl());
-const labels = await exported(p, () => p.evaluate(() => document.getElementById('trace-export').click())); await sleep(500);
+const labels = await exported(p, () => exportLabels(p)); await sleep(500);
 await draw(p); await pick(p, 'YO'); await sleep(300); s = await state(p); check('a label drawn after the export: it asks', s.asks && /1 traced label /.test(s.text), JSON.stringify(s)); await p.click('#leave-stay'); await sleep(200);
-await exported(p, () => p.evaluate(() => document.getElementById('trace-export').click())); await sleep(500);
+await exported(p, () => exportLabels(p)); await sleep(500);
 await to(p, 'NN'); await sleep(200); s = await state(p); await shown(p, 'NN'); check('after the export: no question', !s.asks && (await state(p)).at === KEY('NN'), JSON.stringify(s));
 await draw(p); await pick(p, 'LEC'); await sleep(300); await p.click('#leave-go'); await sleep(100); s = await state(p); await shown(p, 'LEC');
 check('"Go on without it": the other slab opens, asked once', !s.asks && !(await state(p)).asks && (await state(p)).edits === 0, JSON.stringify(s));

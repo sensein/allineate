@@ -145,7 +145,7 @@
       <label for="trace-mode">Stroke</label><select id="trace-mode"><option value="add">add (fill)</option><option value="subtract">subtract (erase)</option></select>
       <label for="trace-simplify">Simplify outline</label><select id="trace-simplify"><option value="0">off</option><option value="0.5" selected>half a voxel</option><option value="1">1 voxel</option><option value="2">2 voxels</option></select>
       <label for="trace-smooth">Smooth outline</label><select id="trace-smooth"><option value="0" selected>off</option><option value="1">1 pass</option><option value="2">2 passes</option></select>
-      <label for="trace-annotator">Annotator (stored in the label provenance)</label><input id="trace-annotator" type="text" placeholder="anonymous">
+      <label for="trace-annotator">Annotator (written into exported labels; kept for this tab only)</label><input id="trace-annotator" type="text" placeholder="anonymous">
       <button id="trace-undo">Undo</button> <button id="trace-redo">Redo</button> <button id="trace-polylines" title="Fill outlines drawn with Neuroglancer's polyline tool in the 'trace outlines' layer">Fill polylines</button> <button id="trace-clear">Clear</button>
       <button id="trace-export">Export labels (JSON)</button> <label for="trace-load" style="display:inline">Load labels</label> <input id="trace-load" type="file" accept=".json,application/json">
       <p class="note" id="trace-status"></p>
