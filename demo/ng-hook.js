@@ -52,7 +52,7 @@ const slabs = new Lru(CACHE_POLICY.MAX_SLABS);
 // values: false = the stored counts, 'even' = even illumination (issue #236), true = the former seam correction (links made with it)
 const slabKey = (ids, values) => ids.join('+') + (values === true ? 's' : '');  // the even slab is a view of the stored one: same strips, same chunk cache
 function getSlab(ids, values) {
-  if (values === 'even') return getSlab(ids, false).then(evenSlab);
+  if (values === 'even') return getSlab(ids, false).then((z) => { keepAnswer(ids, evenAnswer(z)); return evenSlab(z); });
   const key = slabKey(ids, values); let p = slabs.get(key);
   if (!p) { p = (async () => { const z = new Slab(ids); await z.init(); if (values) await z.setSeams(true); return z; })(); slabs.set(key, p); p.catch(() => slabs.delete(key)); }
   return p;
@@ -61,6 +61,7 @@ function getSlab(ids, values) {
 const slabOf = (id) => { const a = checkSlabId(id, runCtx ? runCtx.zarrIds : undefined); return a && { ids: a.ids, values: a.even ? 'even' : a.seams }; };
 const slabArgs = (id) => { const a = slabOf(id); if (!a) throw new VolumeError(400, `not a stitched slab of DANDI zarrs this site lists: ${id.slice(0, 80)}`); return a; };
 const evenFields = new EvenFields(new URL('./', import.meta.url).href, () => siteAssets()), evenOf = new WeakMap();   // stored slab -> its answer (illumination.js)
+const evenKnown = new Map(), keepAnswer = (ids, p) => p.then((a) => { evenKnown.set(slabKey(ids), { ok: !!a.field, retry: !!a.retry }); });   // the answers in hand, by slab: for what must not wait
 const stripsOf = (z) => z.members.map((m, i) => ({ id: z.ids[i], levels: m.levels }));
 function evenAnswer(z) {
   let p = evenOf.get(z);
@@ -725,12 +726,13 @@ window.__hwNg.volumes = { host: volumeHost, store: segStore, token: TOKEN,
   register: (which, id, provider) => { registered.set(`${which}:${id}`, provider); return pageSourceUrl(which, id).replace(/^precomputed:\/\//, ''); },
   unregister: (which, id) => registered.delete(`${which}:${id}`) };
 // can this slab be shown with even illumination (#236)? { ok, reason, retry, warnings }
-window.__hwNg.even = async (ids) => { const a = await evenAnswer(await getSlab(ids, false)); return { ok: !!a.field, reason: a.reason, retry: !!a.retry, warnings: a.field ? a.field.warnings : [] }; };
-// what the images on screen show when a label is drawn (#273): even, stored, seams, mixed, or null when it is not known
-async function imageOnScreen() {
+window.__hwNg.even = async (ids) => { const p = evenAnswer(await getSlab(ids, false)); await keepAnswer(ids, p); const a = await p; return { ok: !!a.field, reason: a.reason, retry: !!a.retry, warnings: a.field ? a.field.warnings : [] }; };
+// what the images on screen show now (#273), for a label or a decision: even, stored, seams, mixed, or null when it is not known (yet). Waits for nothing.
+function imageOnScreen() {
   const on = core.layers().filter((l) => l.type === 'image' && l.visible !== false).map((l) => { const v = volumeIdOf(layerSourceUrl(l) || ''); return (v && v.which === 'slab' && checkSlabId(v.id, runCtx ? runCtx.zarrIds : undefined)) || { even: false, seams: false }; });
-  return imageRecord(await Promise.all(on.map(async (s) => ({ ...s, ...(s.even ? await window.__hwNg.even(s.ids) : { ok: false }) }))));
+  return imageRecord(on.map((s) => ({ ...s, ...(s.even ? evenKnown.get(slabKey(s.ids)) || { ok: false, retry: true } : { ok: false }) })));
 }
+window.__hwNg.imageOnScreen = imageOnScreen;
 // where the slab lies at the current x and y (#236): { z, top, middle, bottom } in level-0 planes, or null. A slab is bent, so it differs from place to place.
 window.__hwNg.slabDepth = async (ids) => {
   const z = await getSlab(ids, false), a = await evenAnswer(z); if (!a.field) return null;

@@ -360,12 +360,14 @@ export interface ShownImage {
   ok: boolean;
   /** the correction could not be read: an even image then does not load */
   retry?: boolean;
+  /** the image itself could not be opened: nothing is shown */
+  failed?: boolean;
 }
 export type ShownValues = 'even' | 'stored' | 'seams';
 
 /** What an image shows; null while its correction cannot be read. */
 export const shownValues = (s: ShownImage): ShownValues | null =>
-  s.seams ? 'seams' : !s.even ? 'stored' : s.ok ? 'even' : s.retry ? null : 'stored';
+  s.failed ? null : s.seams ? 'seams' : !s.even ? 'stored' : s.ok ? 'even' : s.retry ? null : 'stored';
 
 /** What the images on screen show, for the record of a label or a decision: `mixed` when they differ, null when it is not known. */
 export function imageRecord(shown: readonly ShownImage[]): ShownValues | 'mixed' | null {
@@ -377,6 +379,7 @@ export function imageRecord(shown: readonly ShownImage[]): ShownValues | 'mixed'
 export function evenState(slabs: readonly ShownImage[]): { state: 'even' | 'some' | 'stored' | 'none' | 'wait'; text: string } {
   if (!slabs.length) return { state: 'none', text: 'whole slabs only' };
   const v = slabs.map(shownValues);
+  if (slabs.some((s) => s.failed)) return { state: 'wait', text: 'not loaded' };
   const even = slabs.filter((_, i) => v[i] === 'even').map((s) => s.stain);
   if (v.includes(null)) return { state: 'wait', text: 'not read yet' };
   if (v.includes('seams')) return { state: 'stored', text: 'seams only' };

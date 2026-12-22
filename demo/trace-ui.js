@@ -169,7 +169,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   async function addShape(points, axis, spec, { kind = 'freehand', fill = opt.fill, simplify = opt.simplify, smooth = opt.smooth, idx = null, meta = {}, redraw = false, refresh = true, budget = null, quiet = false } = {}) {
     failWhy = '';
     // which image the label was drawn on (#273), kept with the shape's parameters; a link's redrawn shapes keep what they say
-    const asked = redraw ? null : imageOnScreen().catch(() => null);           // not awaited here: the view is read first, as it is now
+    const image = redraw ? null : imageOnScreen(), drawnOn = image ? { image } : {};
     const g = await ensureGrid(), { index, vertices } = pathToPlane(points, axis, idx || dimIdx(), g.off, g.f), ai = AXIS_INDEX[axis], [pa, pb] = inPlaneAxes(axis);
     const closed = isClosedKind(kind), filled = closed && !!fill, what = kind === 'line' ? 'line' : kind === 'polygon' ? 'polygon' : 'outline';
     if (vertices.length < minVertices(kind)) return fail(`trace: ${what} too short`);
@@ -181,7 +181,6 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     const base = { id: meta.id || shapeId(), kind, closed, fill: filled, mode: filled ? spec.mode : 'add', cls: spec.cls, label: meta.label || labelFor(spec),
       axis, index, level: g.level, author: meta.author || opt.annotator || 'anonymous', created: meta.created || new Date().toISOString(), ...(shapeColor(meta.color) ? { color: shapeColor(meta.color) } : {}) };
     if (store.shapes.some((q) => q.id === base.id)) return fail(`trace: a shape with id ${base.id} is already in the view`);
-    const image = await asked, drawnOn = image ? { image } : {};
     let e, n = 0, changed = 0, r = null;
     if (filled) {
       const boxVox = (hi[0] - lo[0] + 2) * (hi[1] - lo[1] + 2);

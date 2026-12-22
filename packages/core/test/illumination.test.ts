@@ -194,6 +194,7 @@ describe('what is on screen (#273)', () => {
     expect(evenState([s('YO', { even: false }), none])).toEqual({ state: 'stored', text: 'stored' });
     expect(evenState([none])).toEqual({ state: 'none', text: 'no correction' });
     expect(evenState([s('YO', { ok: false, retry: true })]).state).toBe('wait');
+    expect(evenState([s('YO', { ok: false, failed: true })])).toEqual({ state: 'wait', text: 'not loaded' });
     expect(evenState([]).state).toBe('none');
   });
   it('records what a label was drawn on', () => {
@@ -202,6 +203,7 @@ describe('what is on screen (#273)', () => {
     expect(imageRecord([s('YO'), s('LEC', { ok: false })])).toBe('mixed');
     expect(imageRecord([s('YO', { even: false, seams: true })])).toBe('seams');
     expect(imageRecord([s('YO', { ok: false, retry: true })])).toBeNull();
+    expect(imageRecord([s('YO', { even: false, ok: false, failed: true })])).toBeNull(); // no picture at all
     expect(imageRecord([])).toBeNull();
   });
 });

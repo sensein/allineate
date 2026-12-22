@@ -58,6 +58,8 @@ check('the I key switches', !(await page.isChecked('#even')) && (await urls(page
 const onStored = await draw(), file = await page.evaluate(async () => JSON.parse(await window.__shell.hook().trace.exportJson()).annotations.map((a) => a.properties.params.image).sort());
 check('labels record the image they were drawn on', onEven === 'even' && onStored === 'stored' && file.join() === 'even,stored', `${onEven}, ${onStored}; file: ${file}`);
 await page.evaluate(() => window.__shell.hook().trace.clear());
+const decided = await page.evaluate(() => { const s = window.__shell, a = [s.imageShown]; s.toggleEven(); a.push(s.imageShown); s.toggleEven(); a.push(s.imageShown); return a; });
+check('a decision right after the switch records the image as switched', decided.join() === 'stored,even,stored', decided.join());
 await setEven(page, false); await page.waitForTimeout(500);
 const back = await chunk(page); check('switched off: the stored values again', back.mean === stored.mean, JSON.stringify(back));
 await page.close();
@@ -87,6 +89,22 @@ await p4.close();
 const p5 = await open(link({ ...SLAB, mode: 'slab', seams: true })); t = await note(p5, 'former seam correction');
 check('a link that only asks for the former option: stored values, and the note says so', /no longer offers: the stored values are shown/.test(t) && !(await urls(p5))[0].includes('~'), t);
 await p5.close();
+
+const pc = await open(`${BASE}index.html?channels=NN`); check('an address that only names channels: stored', !(await pc.isChecked('#even'))); await pc.close();
+// the correction never answers: the page says that it reads, and a stroke is there at once, without a word on the image
+{ const ctx = await browser.newContext({ viewport: { width: 1200, height: 800 } }), p7 = await ctx.newPage();
+  await ctx.route(/illumination\/MITU01h3.*\.json/, () => {});
+  await p7.goto(link({ ...SLAB, mode: 'slab', even: true })); await p7.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready && h.trace); }, null, { timeout: 120000 });
+  const s = await p7.evaluate(async () => {
+    const h = window.__shell.hook(), p = h.core.position(), n = h.core.dimensionNames(), at = (dx, dy) => p.map((v, i) => v + (n[i] === 'x' ? dx : n[i] === 'y' ? dy : 0)), t = Date.now();
+    await Promise.race([h.trace.trace([at(0, 0), at(300, 0), at(300, 300)], 'z', {}, { kind: 'line' }), new Promise((r) => setTimeout(r, 8000))]);
+    const q = h.trace.shapes().at(-1); return { ms: Date.now() - t, drawn: !!q, image: q && q.params && q.params.image, state: document.getElementById('evenstate').textContent }; });
+  check('while the correction is not there, a stroke does not wait for it', s.drawn && s.ms < 8000 && s.image === undefined && /^reading/.test(s.state), JSON.stringify(s)); await ctx.close(); }
+// the archive cannot be read by the viewer: the picture is missing, and the page does not speak of stored values
+{ const ctx = await browser.newContext({ viewport: { width: 1200, height: 800 } }), p8 = await ctx.newPage();
+  await ctx.route(/zarr\/[0-9a-f-]{36}\//, (r) => (/\/ng\//.test(r.request().frame().url()) ? r.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, body: '' }) : r.continue()));
+  await p8.goto(link({ ...SLAB, mode: 'slab', even: true })); t = await note(p8, 'could not be loaded');
+  check('the picture cannot be loaded: the page says so, not that stored values are shown', /picture of NN could not be loaded/.test(t) && !/are shown/.test(t) && (await p8.textContent('#evenstate')) === 'not loaded', t); await ctx.close(); }
 
 // the site cannot serve the correction for a while: nothing is shown as corrected that is not, and it comes back by itself
 { let down = true;

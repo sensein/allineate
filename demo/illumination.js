@@ -255,7 +255,7 @@ var EvenFields = class _EvenFields {
     });
   }
 };
-var shownValues = (s) => s.seams ? "seams" : !s.even ? "stored" : s.ok ? "even" : s.retry ? null : "stored";
+var shownValues = (s) => s.failed ? null : s.seams ? "seams" : !s.even ? "stored" : s.ok ? "even" : s.retry ? null : "stored";
 function imageRecord(shown) {
   const all = new Set(shown.map(shownValues));
   return all.size === 0 || all.has(null) ? null : all.size > 1 ? "mixed" : [...all][0];
@@ -263,6 +263,7 @@ function imageRecord(shown) {
 function evenState(slabs) {
   if (!slabs.length) return { state: "none", text: "whole slabs only" };
   const v = slabs.map(shownValues);
+  if (slabs.some((s) => s.failed)) return { state: "wait", text: "not loaded" };
   const even = slabs.filter((_, i) => v[i] === "even").map((s) => s.stain);
   if (v.includes(null)) return { state: "wait", text: "not read yet" };
   if (v.includes("seams")) return { state: "stored", text: "seams only" };
