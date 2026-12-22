@@ -79,12 +79,17 @@ function volumeUrl(which, id, base, token = null) {
 function volumeSourceUrl(which, id, base, token = null) {
   return "precomputed://" + volumeUrl(which, id, base, token);
 }
-function slabVolumeId(ids, seams = false) {
-  return ids.join("+") + (seams ? "~s" : "");
+function slabVolumeId(ids, values = false) {
+  return ids.join("+") + (values === "even" ? "~e" : values ? "~s" : "");
 }
 function parseSlabId(id) {
-  const m = id.match(/^([0-9a-f-]+(?:\+[0-9a-f-]+)*)(~s)?$/);
-  return m ? { ids: (m[1] ?? "").split("+"), seams: !!m[2] } : null;
+  const m = id.match(/^([0-9a-f-]+(?:\+[0-9a-f-]+)*)(~[se])?$/);
+  return m ? { ids: (m[1] ?? "").split("+"), seams: m[2] === "~s", even: m[2] === "~e" } : null;
+}
+function withSlabValues(url, values) {
+  const v = volumeIdOf(url);
+  const s = v && v.which === "slab" ? parseSlabId(v.id) : null;
+  return v && s ? url.replace(v.id, slabVolumeId(s.ids, values)) : url;
 }
 function splitSegId(idFull) {
   const i = idFull.indexOf(".");
@@ -1103,8 +1108,8 @@ function ngState(ids, L0, view, exposure = null) {
     ]
   };
 }
-var virtualUrl = (ids, seams = false, base = location.href, token = null) => volumeUrl("slab", slabVolumeId(ids, seams), base, token);
-function ngStateVirtual(ids, L0, view, seams = false, base) {
+var virtualUrl = (ids, values = false, base = location.href, token = null) => volumeUrl("slab", slabVolumeId(ids, values), base, token);
+function ngStateVirtual(ids, L0, view, values = false, base) {
   const sp = L0.sp;
   const name = `slab (${ids.length} strips, stitched)`;
   return {
@@ -1119,7 +1124,7 @@ function ngStateVirtual(ids, L0, view, seams = false, base) {
       {
         type: "image",
         name,
-        source: "precomputed://" + virtualUrl(ids, seams, base),
+        source: "precomputed://" + virtualUrl(ids, values, base),
         tab: "rendering",
         shader: NG_SHADER,
         shaderControls: {}
@@ -1315,5 +1320,6 @@ export {
   withExposure,
   withHeaders,
   withPageToken,
+  withSlabValues,
   workerHeaders
 };

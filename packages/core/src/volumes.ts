@@ -134,15 +134,28 @@ export function volumeSourceUrl(which: VolumeKind, id: string, base: string, tok
   return 'precomputed://' + volumeUrl(which, id, base, token);
 }
 
-/** The volume id of a stitched slab: its strips' zarr ids in slab order joined by `+`, then `~s` with seam correction. */
-export function slabVolumeId(ids: readonly string[], seams = false): string {
-  return ids.join('+') + (seams ? '~s' : '');
+/**
+ * What a stitched slab's voxels hold: the stored counts (false), the counts with even illumination ('even', issue #236), or the
+ * counts of the former seam correction (true). The page no longer offers the last one; links made with it still open.
+ */
+export type SlabValues = boolean | 'even';
+
+/** The volume id of a stitched slab: its strips' zarr ids in slab order joined by `+`, then `~e` (even) or `~s` (seams). */
+export function slabVolumeId(ids: readonly string[], values: SlabValues = false): string {
+  return ids.join('+') + (values === 'even' ? '~e' : values ? '~s' : '');
 }
 
-/** The strips and seam correction of a stitched slab's volume id (`slabVolumeId` back), or null when it is not one. */
-export function parseSlabId(id: string): { ids: string[]; seams: boolean } | null {
-  const m = id.match(/^([0-9a-f-]+(?:\+[0-9a-f-]+)*)(~s)?$/);
-  return m ? { ids: (m[1] ?? '').split('+'), seams: !!m[2] } : null;
+/** The strips and values of a stitched slab's volume id (`slabVolumeId` back), or null when it is not one. */
+export function parseSlabId(id: string): { ids: string[]; seams: boolean; even: boolean } | null {
+  const m = id.match(/^([0-9a-f-]+(?:\+[0-9a-f-]+)*)(~[se])?$/);
+  return m ? { ids: (m[1] ?? '').split('+'), seams: m[2] === '~s', even: m[2] === '~e' } : null;
+}
+
+/** The URL of a stitched slab with other values; URLs that are not a stitched slab stay as they are. */
+export function withSlabValues(url: string, values: SlabValues): string {
+  const v = volumeIdOf(url);
+  const s = v && v.which === 'slab' ? parseSlabId(v.id) : null;
+  return v && s ? url.replace(v.id, slabVolumeId(s.ids, values)) : url;
 }
 
 /** A segmentation volume id is `<base64url run parameters>[.<stamp>]`; a new stamp makes Neuroglancer fetch it again. */

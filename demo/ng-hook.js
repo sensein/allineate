@@ -14,10 +14,11 @@ import { fractionalTransform } from './trace.js';
 import {
   createViewerCore, waitForViewer, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, sourceUrls as coreSourceUrls, sourceUrlsHave,
   segLayer as coreSegLayer, replaceLayers, viewKey, withExposure, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, CACHE_POLICY, Lru,
-  PAGE_TOKEN, newPageToken, withPageToken, volumeIdOf, volumeSourceUrl, slabVolumeId,
+  PAGE_TOKEN, newPageToken, withPageToken, volumeIdOf, volumeSourceUrl, slabVolumeId, parseSlabId,
 } from './core.js';
 import { PYODIDE, runtimeUrl, sri } from './vendor/runtime.js';
 import { crossOriginFramed } from './csp.js';
+import { EvenFields } from './illumination.js';
 
 const LAYER = 'allineate detections';
 const axisIdx = axisIndex;   // dimension order differs between the zarr state (t,z,y,x) and the virtual volume (x,y,z)
@@ -32,15 +33,38 @@ const early = []; let sayImpl = null;
 const say = (t) => { if (sayImpl) sayImpl(t); else early.push(t); };
 let core = null;                                   // the viewer core, once Neuroglancer has created window.viewer
 
+// the site's list of strips (demo/assets.json), read once
+let assetsP = null;
+const siteAssets = () => (assetsP ||= fetch(new URL('assets.json', import.meta.url)).then((r) => { if (!r.ok) throw new Error(`assets.json: HTTP ${r.status}`); return r.json(); })
+  .catch((e) => { assetsP = null; throw e; }));
+
 // ---- virtual stitched-slab volume: this page computes the chunks the service worker (sw.js) is asked for
 const slabs = new Lru(CACHE_POLICY.MAX_SLABS);
-const slabKey = (ids, seams) => ids.join('+') + (seams ? 's' : '');
-function getSlab(ids, seams) {
-  const key = slabKey(ids, seams); let p = slabs.get(key);
-  if (!p) { p = (async () => { const z = new Slab(ids); await z.init(); if (seams) await z.setSeams(true); return z; })(); slabs.set(key, p); p.catch(() => slabs.delete(key)); }
+// values: false = the stored counts, 'even' = even illumination (issue #236), true = the former seam correction (links made with it)
+const slabKey = (ids, values) => ids.join('+') + (values === true ? 's' : '');  // the even slab is a view of the stored one: same strips, same chunk cache
+function getSlab(ids, values) {
+  if (values === 'even') return getSlab(ids, false).then(evenSlab);
+  const key = slabKey(ids, values); let p = slabs.get(key);
+  if (!p) { p = (async () => { const z = new Slab(ids); await z.init(); if (values) await z.setSeams(true); return z; })(); slabs.set(key, p); p.catch(() => slabs.delete(key)); }
   return p;
 }
-const slabArgs = (idsStr) => ({ seams: idsStr.endsWith('~s'), ids: idsStr.replace(/~s$/, '').split('+') });
+const slabArgs = (id) => { const a = parseSlabId(id); if (!a) throw new Error('not a stitched slab: ' + id.slice(0, 80)); return { ids: a.ids, values: a.even ? 'even' : a.seams }; };
+const evenFields = new EvenFields(new URL('./', import.meta.url).href, () => siteAssets()), evenOf = new WeakMap();   // stored slab -> its answer (illumination.js)
+const stripsOf = (z) => z.members.map((m, i) => ({ id: z.ids[i], levels: m.levels }));
+function evenAnswer(z) {
+  let p = evenOf.get(z);
+  if (!p) { p = evenFields.of(stripsOf(z)); evenOf.set(z, p);
+    p.then((a) => { if (a.field) a.slab = z.even(a.field); else { if (a.retry) evenOf.delete(z); } }); }
+  return p;
+}
+const evenSaid = new Set();
+async function evenSlab(z) {
+  const a = await evenAnswer(z); if (a.slab) return a.slab;
+  // the file could not be read: this request fails (503, which Neuroglancer tries again), it never gets stored values as corrected ones
+  if (a.retry) throw Object.assign(new Error(`even illumination: ${a.reason}`), { transient: true });
+  if (!evenSaid.has(z.base + a.reason)) { evenSaid.add(z.base + a.reason); say(`even illumination is not applied, the stored values are shown: ${a.reason}`); }   // no usable field for this slab
+  return z;
+}
 
 // ---- segmentation volumes: model output as a Neuroglancer `precomputed` segmentation layer, served by the service worker from memory.
 // The layer's source URL carries the run parameters (model, level, box, z slab, exposure, image source) as the volume id, so a
@@ -76,12 +100,12 @@ const OWN_SCRIPT = /\/(ng-hook|core|trace(-ui)?)\.js/;                         /
 window.addEventListener('error', (e) => { if (OWN_SCRIPT.test(e.filename || '')) startFailed(new Error(String(e.message || e.error))); });
 window.addEventListener('unhandledrejection', (e) => { if (OWN_SCRIPT.test(String((e.reason && e.reason.stack) || ''))) startFailed(new Error(String((e.reason && e.reason.message) || e.reason))); });
 const volumeHost = new VolumeHost({
-  provider: (which, id) => registered.get(`${which}:${id.split('.')[0]}`) || (which === 'slab' ? slabProvider(() => { const a = slabArgs(id); return getSlab(a.ids, a.seams); }) : segStore.provider(id)),
+  provider: (which, id) => registered.get(`${which}:${id.split('.')[0]}`) || (which === 'slab' ? slabProvider(() => { const a = slabArgs(id); return getSlab(a.ids, a.values); }) : segStore.provider(id)),
   claim: (which, id) => {                                                       // computed segmentations: held > shown (blocked while waiting for approval); painted: exact URL
     const urls = core ? core.layerSourceUrls() : window.viewer ? coreSourceUrls(window.viewer.state.toJSON().layers || []) : [];   // Neuroglancer may ask before the core exists
     if (registered.has(`${which}:${id.split('.')[0]}`)) return claimRank(which, id, { holds: true, urls, canCompute: false });
     if (which === 'seg') return segStore.claim(id, urls);
-    return claimRank(which, id, { holds: slabs.has(slabKey(slabArgs(id).ids, slabArgs(id).seams)), urls, canCompute: true });
+    return claimRank(which, id, { holds: !!parseSlabId(id) && slabs.has(slabKey(slabArgs(id).ids, slabArgs(id).values)), urls, canCompute: true });
   },
 }, { onError: (m) => say(m), visible: () => document.visibilityState === 'visible', focused: () => document.hasFocus(),
   ready: hookStarted, readyTimeoutMs: HOOK_WAIT, token: TOKEN, workerUrl: SW_URL });   // only this page's volumes, only from our worker
@@ -240,10 +264,8 @@ function getPy() {
 // first image layer, as for models), so it does not depend on layer names (the primary layer is "strip" / "slab (...)", and
 // Explore adds hidden "<stain> (N strips)" layers). '' when unknown. Stored in a Python layer's view, so a layer regenerated from
 // a link uses the same stain.
-let assetsP = null;
 async function stainOf(ids) {
-  assetsP ||= fetch(HERE('assets.json')).then((r) => (r.ok ? r.json() : [])).catch(() => []);
-  const a = (await assetsP).find((x) => (ids || []).includes(x.zarr)); return a ? a.stain : '';
+  const a = (await siteAssets().catch(() => [])).find((x) => (ids || []).includes(x.zarr)); return a ? a.stain : '';
 }
 async function pyRead(level, depth, margin) {
   let view;
@@ -547,9 +569,17 @@ window.__hwNg.viewState = () => core.state();
 const pageSourceUrl = (which, id) => volumeSourceUrl(which, id, SITE, TOKEN);
 window.__hwNg.volumes = { host: volumeHost, store: segStore, token: TOKEN,
   sourceUrl: pageSourceUrl,                                                      // precomputed://<site>virtual/<token>/<kind>/<id>
-  slabUrl: (ids, seams = false) => pageSourceUrl('slab', slabVolumeId(ids, seams)),   // the stitched slab of these strips
+  slabUrl: (ids, values = false) => pageSourceUrl('slab', slabVolumeId(ids, values)),   // the stitched slab of these strips
   register: (which, id, provider) => { registered.set(`${which}:${id}`, provider); return pageSourceUrl(which, id).replace(/^precomputed:\/\//, ''); },
   unregister: (which, id) => registered.delete(`${which}:${id}`) };
+// can this slab be shown with even illumination (#236)? { ok, reason, retry, warnings }
+window.__hwNg.even = async (ids) => { const a = await evenAnswer(await getSlab(ids, false)); return { ok: !!a.field, reason: a.reason, retry: !!a.retry, warnings: a.field ? a.field.warnings : [] }; };
+// where the slab lies at the current x and y (#236): { z, top, middle, bottom } in level-0 planes, or null. A slab is bent, so it differs from place to place.
+window.__hwNg.slabDepth = async (ids) => {
+  const z = await getSlab(ids, false), a = await evenAnswer(z); if (!a.field) return null;
+  const sp = z.levels[0].sp, n = core.dimensionNames(), p = core.position(), at = (k) => p[n.indexOf(k)], f = a.field.facesAt(stripsOf(z), at('y') * sp[1], at('x') * sp[2]);
+  return f && { z: at('z'), top: f[0] / sp[0], middle: (f[0] + f[1]) / 2 / sp[0], bottom: f[1] / sp[0], um: sp[0] };
+};
 window.__hwNg.setSegAlpha = setSegAlpha; window.__hwNg.getSegAlpha = () => segAlpha;
 window.__hwNg.setDepth = (n) => { $('hw-nz').value = String(n); };
 window.__hwNg.diamUm = 10; window.__hwNg.setDiam = (um) => { window.__hwNg.diamUm = +um || 10; };   // declared object diameter for the reference models

@@ -35,7 +35,7 @@ with *T* the tissue, *b* the counts without light, *p* the profile across a stri
 
 The field depends on the row of the strip, on the depth between the faces and on the strip, and on nothing else. That is the safeguard: it is the same everywhere along x, so it cannot follow gray matter, layers or vessels. It can still take up real differences that run exactly along the strips or that the whole slab shares through its depth; see "Does it erase real structure?".
 
-**When it refuses or warns.** `estimate` raises an error when there are no two faces, when there is almost no signal, or when most neighboring strips show different tissue where they overlap (spread of the log ratio above 0.25; usual value 0.06). When only some strips do, their overlap is not used. `record["warnings"]` lists those strips, strips with almost no light, unusual strip factors, and a fit that no overlap entered.
+**When it refuses or warns.** `estimate` raises an error when there are no two faces, when there is almost no signal, when no overlap can be used, when the correction would create bright places (see "Does it create structure?"), or when most neighboring strips show different tissue where they overlap (spread of the log ratio above 0.25; usual value 0.06). When only some strips do, their overlap is not used. `record["warnings"]` lists those strips, strips with almost no light, unusual strip factors, and places that become much brighter or darker than before.
 
 ```python
 from hwseg import illumination as IL
@@ -57,16 +57,16 @@ Medians in percent. "Strip pattern" is the part of the brightness along y that r
 
 | Approach | Strip pattern | Fine lines | Overlap | Change with depth |
 |---|---|---|---|---|
-| as stored | 37.7 | 5.3 | 35.1 | 29.0 |
-| seam option of the app today | 37.5 | 5.5 | 18.0 | 28.9 |
-| one factor per strip, from the overlaps | 19.9 | 2.6 | 2.3 | 29.0 |
-| shared profile from the mean of the rows (as BaSiC and CIDRE do) | 3.9 | 1.4 | 2.1 | 29.0 |
-| profile + overlaps, without depth | 2.7 | 1.3 | 0.5 | 29.0 |
-| **full model** | **2.8** | **1.3** | **0.6** | **0.7** |
+| as stored | 37.7 | 5.3 | 35.5 | 31.3 |
+| seam option of the app today | 37.5 | 5.5 | 18.8 | 31.3 |
+| one factor per strip, from the overlaps | 19.9 | 2.6 | 2.3 | 31.3 |
+| shared profile from the mean of the rows (as BaSiC and CIDRE do) | 3.9 | 1.4 | 2.0 | 31.3 |
+| profile + overlaps, without depth | 2.7 | 1.3 | 0.5 | 31.3 |
+| **full model** | **2.8** | **1.3** | **0.5** | **0.7** |
 
-These are the 36 slabs of the four test rounds below that the method accepts, all run with the final code. In places along x that were left out of the fit, the difference in the overlaps falls from 34.9 to 0.9.
+These are the 35 slabs of the four test rounds below that the method accepts. The full model was run with the final code; the other rows with the code before the faces of the slab were cleaned of specks, which changed the full model's medians by less than 0.1. In places along x that were left out of the fit, the difference in the overlaps falls from 34.9 to 0.9.
 
-**All acquisitions.** Outside the held-out tissue there are 476. The code fits 418 of them, 38 with a warning, and refuses 58: 36 have no two faces, in 10 the strips do not line up, 5 have almost no signal, 4 have no strip positions in the file and 3 no strip with data. 41 of the 58 are of U01hm15x. The strip pattern fell from a median of 28.7 to 2.7 and became larger in none; this was measured on the 416 that a slightly earlier state of the code fitted. Every refusal and warning is listed in [results.json](runs/illumination/results.json) under `_all_acquisitions`.
+**All acquisitions.** Outside the held-out tissue there are 476. The code fits 397 of them, 41 with a warning. It refuses 76, and 3 more are refused by eye (see "What the check misses"): 41 have no two faces, in 12 the correction would create bright places, in 9 the strips do not line up, 5 have almost no signal, 4 have no strip positions in the file, 3 no strip with data, and in 2 no overlap can be used. All 45 of U01hm15x are refused. The strip pattern fell from a median of 28.7 to 2.7; this was measured on the 416 that an earlier state of the code fitted. Every refusal and warning is listed in [results.json](runs/illumination/results.json) under `_all_acquisitions`.
 
 **How the method was tested.** The six slabs of samples 99 and 128 were used to build it. Then came four rounds, each on slabs not used before. Every round but the last led to changes, so only round 4 tests something close to the final method:
 
@@ -77,7 +77,7 @@ These are the 36 slabs of the four test rounds below that the method accepts, al
 | 3 | 12 | 10 even, 2 with visible steps | choice among extra strips, much brighter strips corrected |
 | 4 | 8 | 7 even by eye, 1 without signal | acquisitions without signal are refused; the limit (15 counts) was set after seeing this slab |
 
-After round 4 a review on all acquisitions led to the checks of positions and overlaps. They change the result only where strips are misplaced.
+After round 4 a review on all acquisitions led to the checks of positions and overlaps. They change the result only where strips are misplaced. A second review, in the app, found bright structures that the correction had made; see the next section.
 
 **Where it is weakest:** sample 170, LEC, still measures 17 (6 strips, little tissue; no strip is visible), and sample 25, LEC, 11.
 
@@ -107,6 +107,24 @@ What this means:
 - **Every change with depth that the whole slab shares is removed,** also a real one, such as a stain that did not reach the middle.
 - **Slow differences across the slab stay,** whether they come from the tissue, the stain or the light. A smooth field on top (8 mm, tissue-aware), the usual way to make a slab look even, would leave only a third to a half of a real slope with 8 or more strips. It is not part of the method.
 
+## Does it create structure?
+
+It did, in some torn slabs and slabs with haze around them. The depth correction needs the two faces of the slab. Where a face is wrong, the gain comes from the wrong depth, and the place turns bright or dark. In sample 64, LEC, a whole corner became white; in sample 104, LEC, a gray disc appeared in an empty hole.
+
+**Cleaner faces.** Specks of haze had faces of their own and pulled the surfaces with them. Now only pieces of tissue of at least 10 mm² count, and beyond the tissue the surfaces continue smoothly. This removed the disc in sample 104 and similar ones elsewhere. In tissue the field of the other slabs hardly changed: the 99th percentile of the change is 0.1 % in the median slab, and above 2 % in 12 of 418.
+
+**A check of the result.** `estimate` compares nine planes through the slab before and after, in blocks of 1.5 mm. A place counts as *created* when it becomes at least 2.5 times brighter than the tissue of its plane and at least doubles against it.
+
+- **Refused** when created places cover more than 1 % of a plane. 395 of the 400 slabs that pass have none, the other five at most 0.5 %; the 12 refused have 1 to 30 %. The limit lies in that gap. All slabs with any were looked at. Eight show clear false structures (MITU01 LEC of samples 6, 8, 10 in two sessions, 53, 64, 68 and 104). MITU01 107 YO, 50 LEC and 72 LEC looked fine and are refused as well, because a wrong structure is worse than a visible strip.
+- **Warned** when there are any, or when more than 5 % of a plane becomes 1.5 times brighter. Most of these slabs looked better than before; MITU01h3 18 LEC has bright patches near one face.
+- **Warned** when more than 3 % of the tissue in a plane becomes 1.5 times darker against the rest. There is no gap here: the share falls evenly from 5 % down, and the slabs at the top look right, because there the tissue itself passes a face. So this never refuses.
+
+**What the check misses.** Soft patches. In MITU01 114 LEC the correction makes a dark patch of about 8 mm in white matter near the first face: the gain is 1.05 to 1.08 there and 1.37 to 1.50 beside it. MITU01 56 LEC and MITU01h3 15 LEC (20211206h07m50s22) have light patches. No measure tried separates these three from good slabs, so they are refused by a short list, `BY_EYE` in `scripts/illumination_fields.py`. More slabs can have such patches: a reviewer looked at 12 random accepted slabs and found 9 better than stored, 2 no worse, and 1 worse in one place. **Compare a finding with the stored image** before you rely on it; the page says so too. Issue #245 is about better faces.
+
+**Why not a limit on the gain itself?** In a thin bent slab a plane passes from one face to the other, and the gain must vary. In MITU01 57 YO and 169 YO it differs by more than 3 times from the plane's median over 13 % of the tissue, and the data confirm it: after the correction at most 1 % of the blocks of tissue keep a change with depth above a factor of 2. `record["plane_gain_spread"]` holds the number.
+
+**No usable overlap.** In MITU01h3 8 LEC the stored image was smooth, and the correction put strips into it. In MITU01h3 1 LEC (two strips) the step moved instead of disappearing. In both, no overlap had entered the fit, so nothing told the profile from the tissue. Such slabs are refused now.
+
 ## The corrected images in the archive
 
 `sub-MITU01h3`, sample 12, NN, exists as `*_SPIM_illum_corr.ome.zarr`. These images are the stored ones times about 1.73, at levels 0, 2 and 5; the strips are still in them. They can't serve as a reference.
@@ -132,17 +150,25 @@ The correction needs to know where strips overlap. Several problems turned up:
 
 ## Limits
 
-- Tested on slabs about 1 to 4 mm thick at level 5. The high-magnification strips of U01hm15x (0.48 µm) mostly fill the whole depth and have no faces: `estimate` refuses 41 of its 45 acquisitions. **Do not rely on the other four** (mEhm11206x15R4 CR, mEhm11206x15R5 SMI, mEhmAD062x15R4 GFAP, mEhmAD06x15R4 CR). They are fitted, but no overlap enters the fit, so their strips stay visible.
+- Tested on slabs about 1 to 4 mm thick at level 5. The high-magnification strips of U01hm15x (0.48 µm) mostly fill the whole depth and have no faces: `estimate` refuses all 45 acquisitions.
+- **A shift that several neighboring strips share is not found.** The check compares neighbors only. In MITU01 72 YO, strips 2 to 6 lie 0.4 to 1.3 mm off the NN stain along x, and there is no warning. Comparing the outline of the tissue between two stains of a slab finds such shifts.
+- MITU01 24 YO lacks strips 3, 4 and 6 in the archive.
 - The faces are uncertain at torn edges and where stain is weak. The depth correction is held constant in the outer tenth of the slab for that reason.
 - Glow around the tissue (LEC) and small misplacements between strips are not corrected.
 
-## Proposal for the app (not built)
+## In the app
 
-1. Estimate offline, once per acquisition, and serve one JSON per acquisition with the site: the row profile, strip factors, depth profile and the two faces at level 6. That is a few tens of kilobytes. The page then needs no estimate of its own.
-2. Apply it where the seam option is applied today, when a strip's crop is read (`demo/zarr.js`), at every level and for every view.
-3. Replace the option "correct strip seams" by "even illumination", off by default at first, with a note in the layer panel when it is on. Measurements and exported labels should record it.
-4. Add a view of the center surface, which shows the whole slab in one picture where a plane cuts through a bent slab.
-5. Use the checks of the positions when strips are grouped, also without the correction.
+**Even illumination (whole slab)**, next to the channels, switches the correction on and off without moving the view (issue #236). It is off at first. A link keeps it.
+
+- **For looking only.** Models and Python in the page read the stored values, whatever the switch says. The page states this next to the switch.
+- **Fields are made in advance.** `scripts/illumination_fields.py` writes one JSON per acquisition to `demo/illumination/`: strip factors, row profiles with the fine rows, depth curve, background, and the two faces on a 1 mm grid. No image data. Each file records the settings and the git blob ids of the code (`git log --find-object=<id>` finds the commit). `index.json` lists every acquisition of the app, with the reason where there is no field. Held-out tissue is listed as such and never computed.
+- **Applied when a strip's counts are read** (`Slab.even` in `demo/zarr.js`, `packages/core/src/illumination.ts`), at every level. Voxels without data stay without data, and do not enter the blend where strips overlap; corrected counts are rounded to 16 bits, at least 1 and at most 65535.
+- **Only at the place it was made for.** Every strip of a field has its zarr id, place and voxel size. The app shows strips where the archive states them. Where that differs from the repaired place, or where the app shows a strip that the field leaves out, nothing is applied and the page says why: 44 of the 397 acquisitions with a field. Warnings of the estimate are shown as well.
+- **Where the slab is.** The page says how far the plane on screen is from the middle of the slab at the current x and y, and "Go to the middle of the slab here" moves there. Outside the slab there is only haze, and the correction makes lines in it stronger, not weaker.
+- If the file cannot be read, the page tries again and says so. Stored values are never shown as corrected ones.
+- The former option, "correct strip seams", is gone. Links made with it still open and show it; models and Python read those seam-corrected values too, and the page says so.
+
+The face grid changes the field by less than 0.5 % in 99 % of the tissue of the three slabs tested (largest difference 10 %). 345 of the 397 files have the fine rows; in the others too few places held tissue over the full width of a strip. The page gives the same counts as Python: made-up counts at levels 5, 3 and 1 in the unit tests (`scripts/illumination_parity_golden.py`), and 1.2 million voxels of three slabs, where the largest difference was 1 count. The blend in the overlaps is the page's own, whose weights differ slightly from `stitch`.
 
 ## Reproduce
 

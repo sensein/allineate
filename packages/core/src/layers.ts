@@ -190,6 +190,7 @@ export function imageSource(layers: readonly LayerSpec[] | undefined): ImageSour
   for (const u of sourceUrls([L])) {
     const v = volumeIdOf(u);
     const slab = v && v.which === 'slab' ? parseSlabId(v.id) : null;
+    // even illumination is for looking only: models and Python read the stored counts, so it is not part of the source (#236)
     // key order matters: the object is part of the run parameters encoded in segmentation volume ids
     if (slab) return { ids: slab.ids, virtual: true, seams: slab.seams };
   }

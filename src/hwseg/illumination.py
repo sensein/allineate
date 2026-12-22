@@ -37,6 +37,15 @@ FACE = 0.2                  # the bright side of a face of the slab reaches this
 MAX_STRIP = 1.5             # a strip darker than the others by more than a factor of 4.5 is left alone and reported
 SATURATED = 65535           # counts at the limit of the camera or the file say nothing about the gain
 MAX_DISAGREE = 0.25         # spread of the log ratio in an overlap above which two strips do not show the same tissue
+CREATED = (2.5, 2.0)        # a place is created by the correction when it is this much brighter than the plane's tissue
+                            # and this much more so than before
+MAX_CREATED = 0.01          # share of a plane's area above which the fit is refused
+UNSURE = (1.5, 1.5)         # the same, for the warning
+MAX_UNSURE = 0.05
+DARKER = (0.8, 1.5)         # tissue at least this bright against its plane, and by how much it must darken against it
+MAX_DARKER = 0.03           # share of the tissue of a plane, for a warning; good slabs reach it, so it is no reason to refuse
+MIN_DARKER = 3              # blocks
+MIN_PIECE = 10.0            # mm2; smaller pieces of tissue do not enter the faces of the slab, and a slab has at least this
 EXTREME = 0.5               # strip factors (log) that are reported as unusual
 MIN_COUNT = 0.5             # corrected counts of a voxel with data never fall below this: 0 means "no data"
 MIN_SIGNAL = 15.0           # counts above background; some acquisitions are empty but for a few counts
@@ -74,12 +83,16 @@ class IlluminationField:
     rows_fine: np.ndarray | None = None     # p at the rows of a finer level (refine_rows)
     log_reference: float = 0.0              # subtracted, so that the median gain over the tissue is 1
     record: dict = field(default_factory=dict)
+    face_step_um: float | None = None       # set: the faces are given at multiples of this step (unpack), not at spacing_um
 
     # -------------------------------------------------------------------------------------------------- evaluation
     def surfaces(self, y_um, x_um):
         """The two faces (um along z from ``origin_um``) at every pair of y and x positions of the slab."""
-        q = np.meshgrid(np.asarray(y_um) / self.spacing_um[1] - 0.5, np.asarray(x_um) / self.spacing_um[2] - 0.5,
-                        indexing="ij")
+        if self.face_step_um:
+            q = np.meshgrid(np.asarray(y_um) / self.face_step_um, np.asarray(x_um) / self.face_step_um, indexing="ij")
+        else:
+            q = np.meshgrid(np.asarray(y_um) / self.spacing_um[1] - 0.5, np.asarray(x_um) / self.spacing_um[2] - 0.5,
+                            indexing="ij")
         return tuple(ndi.map_coordinates(s, q, order=1, mode="nearest") for s in (self.top_um, self.bottom_um))
 
     def _rows(self, y_um, spacing):
@@ -140,6 +153,32 @@ class IlluminationField:
             out[k] = v
         return json.dumps(out)
 
+    def pack(self, face_step_um=1000.0, face_unit_um=4.0):
+        """The field as a small dict of plain numbers for the web app (packages/core/src/illumination.ts reads it): the
+        faces on a grid of ``face_step_um`` in steps of ``face_unit_um``, stored as their second difference (over y, then
+        x), and only the finest row profile. ``unpack`` gives the field back; it is the one the app applies."""
+        n = [int(np.ceil(m * s / face_step_um)) + 1 for m, s in zip(self.top_um.shape, self.spacing_um[1:])]
+        top, bottom = (np.round(v / face_unit_um).astype(int) for v in self.surfaces(*(np.arange(k) * face_step_um for k in n)))
+        num = lambda v, d=5: [round(float(q), d) + 0.0 for q in v]              # + 0.0: no -0.0, which platforms differ in
+        second = lambda g: np.diff(np.diff(g, axis=0, prepend=0), axis=1, prepend=0).ravel().tolist()
+        return dict(width_um=round(self.width_um, 4), background=round(self.background, 3),
+                    log_reference=round(self.log_reference, 6), clamp=list(CLAMP), strip_log=num(self.strip_log, 6),
+                    rows=num(self.rows if self.rows_fine is None else self.rows_fine), rows_depth=num(self.rows_depth),
+                    depth=num(self.depth), faces=dict(step_um=face_step_um, unit_um=face_unit_um, shape=n,
+                                                      top=second(top), thickness=second(bottom - top)))
+
+    @classmethod
+    def unpack(cls, d, origins_um):
+        """The field of a packed dict (``pack``) and the origins of its strips."""
+        f, o = d["faces"], np.asarray(origins_um, float)
+        top, thick = (np.asarray(f[k]).reshape(f["shape"]).cumsum(0).cumsum(1) * float(f["unit_um"]) for k in ("top", "thickness"))
+        rows, q = np.asarray(d["rows"]), np.asarray(d["rows_depth"])
+        k = len(rows) // len(q)
+        h = d["width_um"] / len(q)
+        return cls((h, h, h), tuple(o.min(0)), d["width_um"], d["background"], [tuple(v) for v in o],
+                   np.asarray(d["strip_log"]), rows.reshape(-1, k).mean(1), q, np.asarray(d["depth"]), top, top + thick,
+                   np.zeros(top.shape, bool), rows if k > 1 else None, d["log_reference"], {}, f["step_um"])
+
     @classmethod
     def from_json(cls, text):
         d = json.loads(text)
@@ -165,14 +204,27 @@ def _otsu(x, bins=256):
 
 
 def _smooth(x, w, sigma):
-    """Gaussian mean of ``x`` with weights ``w``; far from any weight, the weighted mean of all."""
+    """Gaussian mean of ``x`` with weights ``w``. Far from any weight a four times wider Gaussian mean takes over, and
+    beyond that the weighted mean of all, so that the surface has no step where the weights end."""
     w = np.asarray(w, np.float64)
     if w.sum() == 0:
         return np.zeros(np.shape(x))
-    n = ndi.gaussian_filter(np.where(w > 0, np.nan_to_num(x), 0) * w, sigma, mode="nearest", truncate=6)
-    d = ndi.gaussian_filter(w, sigma, mode="nearest", truncate=6)
-    mean = float((np.nan_to_num(x) * w).sum() / w.sum())
-    return (n + 1e-6 * mean) / (d + 1e-6)
+    x = np.where(w > 0, np.nan_to_num(x), 0) * w
+    out = float(x.sum() / w.sum())
+    for k, share in ((4.0, 1e-6), (1.0, 1e-3)):
+        n, d = (ndi.gaussian_filter(v, np.multiply(sigma, k), mode="nearest", truncate=6) for v in (x, w))
+        out = (n + share * out) / (d + share)
+    return out
+
+
+def _large(mask, area):
+    """The connected parts of ``mask`` with at least ``area`` columns; the largest part always stays."""
+    lab, n = ndi.label(mask)
+    if n < 2:
+        return mask
+    size = np.bincount(lab.ravel())
+    size[0] = 0
+    return (size >= min(area, size.max()))[lab]
 
 
 def _faces(vol, background):
@@ -318,8 +370,9 @@ def _solve(step, se, pairs, n_strips, n, a_sd=A_SD, a_fixed=None, pair_sd=0.02):
 def estimate(strips, spacing_um, use_x=None, faces_um=1200.0, min_thickness=0.5, a_sd=A_SD):
     """Fit the illumination model to the strips of one acquisition at one coarse level.
 
-    Raises ``ValueError`` when there is no slab, almost no signal, or when most neighbouring strips do not show the same
-    tissue in their overlap. Lesser problems are listed in ``record["warnings"]``; read it before using the result.
+    Raises ``ValueError`` when there is no slab, almost no signal, when no overlap can be used or most neighbouring strips
+    do not show the same tissue there, or when the correction would create bright places. Lesser problems are listed in
+    ``record["warnings"]``; read it before using the result.
 
     ``strips``: ``Strip`` records sorted along y, same shape along y. ``use_x``: boolean over the
     columns of the slab that may enter the fit of the gains (None = all); the rest gives an independent check. ``faces_um``: smoothing width of the two
@@ -363,13 +416,14 @@ def estimate(strips, spacing_um, use_x=None, faces_um=1200.0, min_thickness=0.5,
     if signal < MIN_SIGNAL:
         raise ValueError(f"no usable signal: the tissue is only {signal:.0f} counts above the background")
     sig = (faces_um / sp[1], faces_um / sp[2])
+    good = _large(good, MIN_PIECE / (sp[1] * sp[2]) * 1e6)   # specks in the haze around the tissue have faces of their own
     for _ in range(3):                                       # drop columns whose faces are far from the smooth surface
         T, E = _smooth(top, good, sig), _smooth(bottom, good, sig)
         r = np.maximum(np.abs(np.nan_to_num(top) - T), np.abs(np.nan_to_num(bottom) - E))
         good &= r < 2.0 * sp[0]
     tissue = ndi.binary_opening(good, np.ones((3, 3)))
     inside = ndi.binary_erosion(tissue, np.ones((3, 3)))
-    if inside.sum() < 100:
+    if inside.sum() < 100 or tissue.sum() * sp[1] * sp[2] < MIN_PIECE * 1e6:
         raise ValueError("no slab found: the strips show no tissue between two faces")
     if use_x is not None:
         inside &= np.asarray(use_x, bool)[None]
@@ -396,9 +450,9 @@ def estimate(strips, spacing_um, use_x=None, faces_um=1200.0, min_thickness=0.5,
         p, a = _solve(step, se, [q for q in pairs if q[0] not in bad], len(strips), ny, a_sd)
     dark = [int(i) for i in np.nonzero(a < -MAX_STRIP)[0]]
     a[dark] = 0.0
-    warn = []
     if len(strips) > 1 and not any(q[0] not in bad for q in pairs):
-        warn.append("no overlap between strips entered the fit: steps between strips may remain")
+        raise ValueError("no overlap between strips could be used, so the profile across a strip cannot be told from the tissue")
+    warn = []
     if bad:
         warn.append(f"strips {', '.join(f'{i + 1}-{i + 2}' for i in bad)} do not line up; their overlap was not used")
     if dark:
@@ -435,7 +489,62 @@ def estimate(strips, spacing_um, use_x=None, faces_um=1200.0, min_thickness=0.5,
                       seam_spread={int(i): round(v, 3) for i, (v, _) in seams.items()}, misaligned_seams=bad, warnings=warn,
                       tissue_threshold=float(np.exp(cut)),
                       row_step_se=float(np.median(se)), dark_strips=dark)
+    created, unsure, darker, spread = _created(out, strips)
+    out.record.update(created_share=created, unsure_share=unsure, darker_share=darker, plane_gain_spread=spread)
+    if created > MAX_CREATED:
+        raise ValueError("the correction would create bright places that the stored images do not show "
+                         f"({100 * created:.0f} % of a plane): the depth of the tissue is not known well enough")
+    if created > 0 or unsure > MAX_UNSURE:
+        warn.append(f"up to {100 * max(created, unsure):.0f} % of a plane becomes at least 1.5 times brighter against the rest: "
+                    "compare such places with the stored values")
+    if darker > MAX_DARKER:
+        warn.append(f"up to {100 * darker:.0f} % of the tissue in a plane becomes at least 1.5 times darker against the rest: "
+                    "compare such places with the stored values")
     return out
+
+
+def _created(fld, strips, planes=9, block_um=1500.0):
+    """What the correction adds to the picture, on ``planes`` of constant z through the slab, in blocks of 1.5 mm: the
+    largest share of the lit area that becomes bright (``CREATED``) and, less strictly, brighter (``UNSURE``) against the
+    tissue of the plane; the largest share of the tissue that becomes darker against it (``DARKER``); and the 99th
+    percentile of the depth gain over a plane (log, against its median). A wrong face of the slab shows here, because it
+    takes the depth gain from the wrong place; the gain alone does not tell, since a thin bent slab needs a large one.
+    Soft patches below these limits are not found."""
+    sp, o0 = np.asarray(fld.spacing_um), np.asarray(fld.origin_um)
+    org = [np.asarray(s.origin_um, float) - o0 for s in strips]
+    top, bottom, t = fld.top_um, fld.bottom_um, fld.tissue
+    ny, nx = (max(1, int(round(block_um / v))) for v in sp[1:])
+
+    def blocks(p):
+        h, w = p.shape[0] // ny, p.shape[1] // nx
+        return np.median(p[:h * ny, :w * nx].reshape(h, ny, w, nx).transpose(0, 2, 1, 3).reshape(h, w, -1), -1)
+    out = [(0.0, 0.0, 0.0, 0.0)]
+    for z in np.linspace(np.percentile(top[t], 25), np.percentile(bottom[t], 75), planes):
+        raw, even, at = [], [], []
+        for i, (s, o) in enumerate(zip(strips, org)):
+            k = int((z - o[0]) / sp[0])
+            if 0 <= k < s.vol.shape[0]:
+                raw.append(s.vol[k:k + 1])
+                even.append(fld.apply(i, raw[-1], sp, (k, 0, 0)))
+                at.append((0.0, o[1], o[2]))
+        if not raw:
+            continue
+        y, x = (int(round(v)) for v in np.min(at, 0)[1:] / sp[1:])              # a strip may miss this plane
+        a, b = (blocks(stitch(v, at, sp)[0]) - fld.background for v in (raw, even))
+        f = (z - top) / np.maximum(bottom - top, 1.0)
+        full = t & (f > 0) & (f < 1)
+        inside = blocks(np.pad(full[y:, x:].astype(np.float32), ((0, ny), (0, nx))))[:a.shape[0], :a.shape[1]] > 0.5
+        a, b = a[:inside.shape[0], :inside.shape[1]], b[:inside.shape[0], :inside.shape[1]]
+        if inside.sum() < 10:
+            continue
+        a, b = (np.maximum(v, 1.0) / np.median(np.maximum(v, 1.0)[inside]) for v in (a, b))
+        lit = ((b > 0.5) | inside).sum()
+        g = np.interp(np.clip(f[full], *CLAMP), (np.arange(len(fld.depth)) + 0.5) / len(fld.depth), fld.depth)
+        dark = (inside & (a > DARKER[0]) & (b < 1 / DARKER[1]) & (b < a / DARKER[1])).sum()
+        out.append((*(float(((b > u) & (b > v * a)).sum() / lit) for u, v in (CREATED, UNSURE)),
+                    float(dark / inside.sum()) if dark >= MIN_DARKER else 0.0,
+                    float(np.percentile(np.abs(g - np.median(g)), 99))))
+    return tuple(float(v) for v in np.max(out, 0))
 
 
 def refine_rows(fld, crops, spacing_um, min_n=200):
@@ -567,6 +676,13 @@ def check_origins(origins_um, voxel_um, width_vox, nominal_reversed=False):
 
 
 # ------------------------------------------------------------------------------------------------------------- stitch
+
+
+def counts16(v):
+    """Corrected counts as 16-bit numbers, as the web app serves them: rounded, at most 65535, and at least 1 where there
+    is data (0 means no data)."""
+    v = np.asarray(v)
+    return np.where(v > 0, np.clip(np.floor(v.astype(np.float64) + 0.5), 1, 65535), 0).astype(np.uint16)
 
 
 def stitch(vols, origins_um, spacing_um, feather_um=780.0):
