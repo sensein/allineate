@@ -1582,7 +1582,9 @@ function checkRunParams(p, ctx, levels = null) {
     const v = p.view;
     if (!isObj(v)) return [...e, "view: an object required"];
     for (const k of Object.keys(v))
-      if (!["level", "box", "zA", "zB", "zl", "src", "umPerPx"].includes(k) && !smallScalar(v[k])) e.push(`view.${k}: unexpected`);
+      if (!["level", "box", "zA", "zB", "zl", "src", "umPerPx", "stain"].includes(k) && !smallScalar(v[k])) e.push(`view.${k}: unexpected`);
+    if (v.stain !== void 0 && !(typeof v.stain === "string" && ctx.stains?.has(v.stain)))
+      e.push(`view.stain: ${short(json(v.stain) ?? "", 40)} is not a stain this site lists`);
     checkSrc(e, v.src, "view.src", ctx);
     const L2 = checkLevel(e, v.level, "view.level", levels);
     checkBox(e, v.box, "view.box", L2);

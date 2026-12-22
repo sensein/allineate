@@ -55,12 +55,15 @@ Use **Load project** (top bar, **Project**) or drop the file anywhere on the pag
    and loads the traced labels and shapes. Annotate shows one plane, so a view saved with several panels opens with one
    there. Built-in model layers are recomputed when Neuroglancer asks for them, at most 3 without asking (it asks about
    the rest, and before downloading model weights). "Re-run when the view settles" is always off after a load.
-5. **Python layers wait for your approval.** The page switches to Workbench, and the code is shown in the Python panel and
-   in a prompt. Until you approve,
-   the layer's volume answers "waiting for approval" and nothing runs. Approval applies to this load and to this exact code:
-   loading the file again asks again.
-6. If the file has code for the Python panel, it asks before putting it there (and then shows Workbench). That code is
-   never run on load. Read it and run it yourself only if you trust it.
+5. **Python layers wait for your review.** The page switches to Workbench, where a banner says the file carries Python
+   code; the review panel it opens shows the code in full with line numbers, size and SHA-256 (the same hash as in the
+   file's manifest), and marks invisible and bidirectional characters ([PYTHON-REVIEW.md](PYTHON-REVIEW.md)), with the
+   data each layer reads. Until you choose **Allow on this data until reload**, the layer's volume answers "waiting for
+   approval" and nothing runs. Approval applies to this load, to this exact code and to that data: the same code on other
+   data is asked about again, and loading the file again asks again.
+6. If the file has code for the Python panel, it waits in the same review panel. It enters the editor (shown in
+   Workbench) only when you choose **Put in the editor**, and it is never run on load. Read it and run it yourself only if
+   you trust it.
 
 A label file (`.json` from **Export**) dropped on the page is loaded like **Load labels**.
 
@@ -88,8 +91,8 @@ From the command line: `python -m hwseg.project info FILE`. It checks the file a
 A project file is untrusted input, like a shared link (see the security review, docs/security/REVIEW.md on the
 security-review branch):
 
-- Python code never runs on load. Python layers wait for the approval prompt, and editor code is only placed in the panel
-  if you agree.
+- Python code never runs on load. Python layers and editor code wait in the review panel (issue #67), which refuses to
+  approve while the page is framed by another site.
 - Who and when are self-asserted. There is no signature.
 - Readers cap the file size (512 MiB), the uncompressed total (1 GiB), entry count, compression ratio, label size, code
   size and annotation count, and refuse entry names with `..`, absolute paths or unusual characters. Label documents
@@ -119,8 +122,7 @@ use until they land:
 
 Also not done:
 
-- The code sandbox and the review panel from the security review (F1, F2) are not built. Approval uses the page's
-  existing confirmation prompt.
+- The code sandbox from the security review (F1, issue #66) is not built: approved code runs in the page.
 - The page shows one label document. A file with several (for example, one written by a script) shows the one named
   `trace`, or the first, and keeps the others: **Save project** writes all of them under their own names, unchanged,
   with the shown one as it is now. If you cleared the shown labels, or opened another view after loading, the page asks

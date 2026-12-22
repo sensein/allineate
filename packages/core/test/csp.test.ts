@@ -217,9 +217,16 @@ describe('crossOriginFramed', () => {
     const hook = read('demo/ng-hook.js');
     expect(hook).toContain("import { crossOriginFramed } from './csp.js';");
     expect(hook).toMatch(/window\.__hwNg\.approvePy = async \(id\) => \{[^\n]*\n {2}if \(FRAMED\) \{ say\('refused:/);
+    // the review panel (#67) refuses approval, in the hook and in the shell, when either check sees a page of another site
+    const framed = "const framedBy = () => { const f = foreignAncestors(window); return f.length || !FRAMED ? f : ['another site']; };";
+    expect(hook).toContain(framed);
+    expect(hook).toMatch(
+      /window\.__hwNg\.approvePyCode = async \(keys\) => \{[^\n]*\n {2}const f = framedBy\(\);\n {2}if \(f\.length\) \{ say\(`refused/,
+    );
     const shell = read('demo/shell.js');
     expect(shell).toContain('const FRAMED = crossOriginFramed(window);');
-    expect(shell).toMatch(/if \(FRAMED\) \{ \$\('pyout'\)\.textContent = [^\n]*continue; \}/);
+    expect(shell).toContain(framed);
+    expect(shell).toMatch(/framedBy: \(\) => framedBy\(\),/);
   });
 });
 

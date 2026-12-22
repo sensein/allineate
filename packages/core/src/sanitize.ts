@@ -216,6 +216,8 @@ export interface RunContext {
   origin?: StateOrigin;
   /** DANDI zarr ids this site lists (assets.json) */
   zarrIds: ReadonlySet<string>;
+  /** stains of those zarrs: a Python run's `view.stain` must be one of them (without this list, any stain is refused) */
+  stains?: ReadonlySet<string>;
   /** model ids: models/index.json keys and registry ids (families are model ids too) */
   models: ReadonlySet<string>;
   /** reference-model kinds (the registry's onnxruntime-web models, nd-seg.js REF) */
@@ -385,7 +387,10 @@ export function checkRunParams(p: unknown, ctx: RunContext, levels: readonly Lev
     const v = p.view;
     if (!isObj(v)) return [...e, 'view: an object required'];
     for (const k of Object.keys(v))
-      if (!['level', 'box', 'zA', 'zB', 'zl', 'src', 'umPerPx'].includes(k) && !smallScalar(v[k])) e.push(`view.${k}: unexpected`);
+      if (!['level', 'box', 'zA', 'zB', 'zl', 'src', 'umPerPx', 'stain'].includes(k) && !smallScalar(v[k])) e.push(`view.${k}: unexpected`);
+    // text the code could read: only a stain this site lists (review of PR #87)
+    if (v.stain !== undefined && !(typeof v.stain === 'string' && ctx.stains?.has(v.stain)))
+      e.push(`view.stain: ${short(json(v.stain) ?? '', 40)} is not a stain this site lists`);
     checkSrc(e, v.src, 'view.src', ctx);
     const L = checkLevel(e, v.level, 'view.level', levels);
     checkBox(e, v.box, 'view.box', L);

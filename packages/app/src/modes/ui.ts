@@ -108,6 +108,11 @@ export interface ModesApi {
   dropReview(): void;
   /** a message for the status line from reading the link ('' if none) */
   readonly notice: string;
+  /**
+   * Show Workbench with the Python pane open (#218), without changing the open state the person stored: code the person put in
+   * the editor from the review panel (#67) is then on screen even when they had collapsed the pane.
+   */
+  showPythonPane(): void;
 }
 
 const CLASS_NAMES: Record<number, string> = {
@@ -697,6 +702,11 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     applyPane();
     if (save) savePane();
     ngResize();
+  }
+  /** Workbench with the pane open; what is stored stays the person's choice (a link or the review panel opened it) */
+  function showPythonPane() {
+    if (session.mode !== 'workbench') setMode('workbench');
+    setPaneOpen(true, false);
   }
   /** set the pane's size (kept within its limits), opening it; drawn at once, stored and sent to Neuroglancer by the caller */
   function sizePane(x: number) {
@@ -1442,12 +1452,13 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       if (session.mode === 'review') enterReview();
       if (session.mode === 'compare') renderPickers(true);
     }
-    // a link carrying Python code: the shell asks before anything runs (unchanged); show the code beside the view meanwhile
+    // a view carrying Python code (a link, a project file): it waits in the shell's review panel (#67), whose banner sits under
+    // the top bar, and nothing runs until the person allows it there; meanwhile show Workbench with the Python pane open, where
+    // its output appears once allowed. The code is not put in the editor: the panel shows it, and puts editor code there on request.
     const pending = (shell.hook() as { pendingPy?: { id: string }[] } | null | undefined)?.pendingPy ?? [];
     if (pending.some((p) => !seenPy.has(p.id))) {
       for (const p of pending) seenPy.add(p.id);
-      if (session.mode !== 'workbench') setMode('workbench');
-      setPaneOpen(true, false); // the pane shows the code (#218); a link does not change the stored choice
+      showPythonPane();
     }
     if (session.mode === 'annotate') {
       updatePlane();
@@ -1472,6 +1483,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       return session.mode;
     },
     setMode,
+    showPythonPane,
     linkState: () => encodeModes(session),
     get session() {
       return session;

@@ -35,6 +35,7 @@ const ctx: SanitizeContext = {
   origin: 'link',
   site: SITE,
   zarrIds: new Set([A, B]),
+  stains: new Set(['YO', 'NN']),
   models: new Set(['hier_cells', 'hier_vessels', 'hier_regions', 'cells', 'cells_x2', 'fable_blobs_v2']),
   refKinds: new Set(['nd_cellpose', 'nd_stardist']),
 };
@@ -442,6 +443,17 @@ describe('sanitizeState: malformed or out-of-range run parameters', () => {
     expect(refusedRun({ ...P.py, view: { ...P.py.view, src: { ids: [OTHER], virtual: true, seams: false } } })).toMatch(/view\.src\.ids/);
     expect(refusedRun({ ...P.hregions, src: { ids: [A], virtual: 'yes', seams: false } })).toMatch(/src\.virtual/);
     expect(refusedRun({ ...P.hregions, src: { ids: [A], virtual: true, seams: false, url: 'https://x' } })).toMatch(/src\.url: unexpected/);
+  });
+  it('the stain of a Python run: only one this site lists, since the code reads it (review of PR #87)', () => {
+    const py = (stain: unknown) => ({ ...P.py, view: { ...P.py.view, stain } });
+    expect(checkRunParams(py('NN'), ctx)).toEqual([]);
+    expect(checkRunParams(P.py, ctx)).toEqual([]); // older views carry none
+    for (const s of ["js.eval('1')", 'nn', '', 7, null, ['NN'], true])
+      expect(checkRunParams(py(s), ctx).join(), String(s)).toMatch(/view\.stain/);
+    expect(refusedRun(py('__import__("js")'))).toMatch(/view\.stain: .* is not a stain this site lists/);
+    const bare: { stains?: ReadonlySet<string> } & Omit<typeof ctx, 'stains'> = { ...ctx };
+    delete bare.stains;
+    expect(checkRunParams(py('NN'), bare).join()).toMatch(/view\.stain/); // a page without its list accepts none
   });
   it('traced layers: a known label set and a short document id', () => {
     expect(refusedRun({ ...P.trace, task: 'everything' })).toMatch(/task: one of tissue, regions, layers/);

@@ -57,7 +57,9 @@ await page2.goto(`http://localhost:${PORT}/ng/index.html#!${encodeURIComponent(s
 await page2.waitForFunction(() => window.__hwNg && window.__hwNg.ready, null, { timeout: 120000 }); await page2.waitForTimeout(8000);
 console.log('B pending approval:', JSON.stringify(await page2.evaluate(() => window.__hwNg.pendingPy.map((p) => ({ name: p.name, codeLen: p.code.length })))), '| B labels before approval:', JSON.stringify(await count(page2)));
 t0 = Date.now(); await page2.evaluate(() => window.__hwNg.approvePy(window.__hwNg.pendingPy[0].id)); await page2.waitForFunction(() => window.__hwNg.events.some((e) => /regenerated segmentation/.test(e.msg)), null, { timeout: 120000 }).catch(() => console.log('B: regeneration did not finish in 120 s'));
-console.log('B labels after approval:', JSON.stringify(await count(page2)), `(${((Date.now() - t0) / 1000).toFixed(0)} s)`);
+const afterB = await count(page2); console.log('B labels after approval:', JSON.stringify(afterB), `(${((Date.now() - t0) / 1000).toFixed(0)} s)`);
 console.log('B events:', JSON.stringify((await page2.evaluate(() => window.__hwNg.events.map((e) => e.msg))).filter((m) => /python|failed|error/.test(m))));
 await page2.screenshot({ path: `${OUT}/py_B.png` });
 await browser.close(); srv.close();
+console.log(afterB.voxels > 0 ? 'PASS  B regenerates the Python layer after approval' : 'FAIL  B did not regenerate the Python layer after approval');
+process.exit(afterB.voxels > 0 ? 0 : 1);

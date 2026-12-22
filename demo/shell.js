@@ -12,7 +12,7 @@ import { installChannels } from './channels-ui.js';
 import { parseSlabId, volumeIdOf, withSlabValues } from './core.js';
 import { SP_TOL, offsetTransform, sameSpacing, statedGap, gapText } from './channels.js';
 import { installProject } from './project-ui.js';
-import { shownText } from './project.js';
+import { installReviewPanel, foreignAncestors, withoutUnapproved, sha256Hex } from './review.js';
 import { createStateGuard, watchRunConsent } from './state-guard.js';
 
 const $ = (id) => document.getElementById(id);
@@ -402,18 +402,23 @@ $('even').onchange = () => {
 // A link = this page + sidebar choices + the full Neuroglancer state (layers, view, shader, panel). Segmentation layers carry their
 // run parameters in the source URL, so opening the link regenerates them on demand; the (large) cell-centre annotation layer is left out.
 const uiState = () => ({ ...(current ? current.at : pickers()), even: $('even').checked, alpha: $('segalpha').value, model: $('model').value, exp: $('showexp').checked, depth: $('depth').value, diam: $('diam').value, auto: $('auto').checked, ...(window.__modes ? window.__modes.linkState() : {}) });
-function shareUrl() {
+// Python layers whose code was not approved on this page (waiting, or ignored in the review panel) are left out unless the person
+// chose to keep them there (issue #67): a link never passes on code its sharer did not run.
+function shareInfo() {
   const h = hook(); if (!h || !h.viewState) throw new Error('no slab is on screen yet');   // the view state comes from the viewer core (ng-hook.js)
-  const ng = h.viewState(); ng.layers = (ng.layers || []).filter((l) => !(l.type === 'annotation' && /^(allineate|hwseg) /.test(l.name)));
+  const ng = h.viewState(), shown = (ng.layers || []).filter((l) => !(l.type === 'annotation' && /^(allineate|hwseg) /.test(l.name)));
+  const { layers, left } = withoutUnapproved(shown, (l) => !!h.pyMayRun && h.pyMayRun(l) === false, keepUnapproved); ng.layers = layers;
   const ch = channels.linkState();                                              // solo and the channels' own visibility (issue #18)
   const u = new URL('index.html', location.href); u.search = '';
   u.hash = 's=' + encodeURIComponent(JSON.stringify({ v: 1, ui: { ...uiState(), ...(ch ? { ch } : {}) }, ng }));
-  return u.href;
+  return { url: u.href, left };
 }
+const shareUrl = () => shareInfo().url;
 const LINK_WARN = 32 * 1024;                                                    // bigger links break in some chat tools and browsers
 $('copy').onclick = async () => {
   try {
-    const u = shareUrl(); await navigator.clipboard.writeText(u); banner.log(`copied a link with the full view (${(u.length / 1024).toFixed(1)} KB); segmentations are regenerated when it is opened`);
+    const { url: u, left } = shareInfo(); await navigator.clipboard.writeText(u); banner.log(`copied a link with the full view (${(u.length / 1024).toFixed(1)} KB); segmentations are regenerated when it is opened`);
+    if (left.length) banner.log(`left out ${left.length} Python layer(s) whose code was not approved on this page: ${left.join(', ')} (the review panel can keep them in links)`);
     const t = traceApi(), ti = t && t.info();
     if (ti && ti.loaded) banner.log('this view has labels loaded from a file: links do not carry them (only traced outlines); use "Export labels" to share them', 'error');
     if (u.length > LINK_WARN) banner.log(`the link is ${(u.length / 1024).toFixed(0)} KB (traced outlines are part of it); it may be cut off when pasted: use "Export labels" to share the labels instead`, 'error');
@@ -632,14 +637,40 @@ setInterval(() => {                                                             
 }, 500);
 
 watchRunConsent({ hook, banner });                                              // layers of a link beyond its automatic budget: ask (state-guard.js)
-let askedPy = new Set();
-setInterval(() => {                                                              // a link carrying Python code: show it and ask before anything runs
-  const h = hook(); if (!h || !h.pendingPy) return;
-  for (const p of [...h.pendingPy]) { if (askedPy.has(p.id)) continue; askedPy.add(p.id);
-    $('pypanel').open = true; $('pycode').value = p.code; $('pyout').textContent = `This view (a link or a project file) carries Python code for the layer "${shownText(String(p.name))}". It has not been run. Read it above, then approve or ignore.`;
-    if (FRAMED) { $('pyout').textContent = `This view (a link or a project file) carries Python code for the layer "${shownText(String(p.name))}". It will not run while this page is inside a page of another site: open the link in its own tab.`; continue; }
-    if (window.confirm(`This view (a link or a project file) contains Python code that builds the segmentation layer "${shownText(String(p.name))}".\n\nIt would run in your browser (it can read the page and fetch from the network). Only run code you trust.\n\n${p.code.slice(0, 1200)}${p.code.length > 1200 ? '\n...' : ''}\n\nRun it?`)) h.approvePy(p.id); }
-}, 1500);
+// ---- Python the person did not type (issue #67): code that came with the view (a link's or a project file's Python layers, a project
+// file's editor code) never runs or enters the editor by itself. A banner says it is there; the review panel (demo/review.js) shows it
+// in full with the data it reads, and the person allows it on that data until reload, ignores it, or (editor code) puts it in the editor.
+// Refused while the page is framed by another site.
+let viewSource = 'This view (a link or a project file)', keepUnapproved = false;   // what carries the code, as main's prompt named it
+/** origins of the pages framing this one (review.js), or 'another site' when only csp.js's check (FRAMED) sees one: approval is refused */
+const framedBy = () => { const f = foreignAncestors(window); return f.length || !FRAMED ? f : ['another site']; };
+const editorOffers = new Map();                                                   // sha256 -> { code, source, decision } offered for the Python editor
+const review = installReviewPanel({
+  doc: document, barBefore: $('app'), source: () => viewSource, framedBy: () => framedBy(),
+  entries: () => {
+    const h = hook(); let items = []; try { items = h && h.pyReview ? h.pyReview() : []; } catch (e) { /* the frame is starting */ }
+    return [...items.map((it) => ({ key: it.key, sha256: it.sha256, code: it.code, scope: it.scope, decision: it.decision, kind: 'layers', layers: it.layers.map((l) => l.name) })),
+      ...[...editorOffers].map(([sha256, o]) => ({ key: sha256, sha256, code: o.code, decision: o.decision, kind: 'editor', layers: [] }))];
+  },
+  run: async (keys) => {
+    const h = hook(); if (!h || !h.approvePyCode) return 0;
+    try { const n = await h.approvePyCode(keys); banner.log(`Python approved on its data until reload: regenerating ${n} layer(s)`); return n; } catch (e) { banner.log('Python not approved: ' + (e.message || e), 'error'); return 0; }
+  },
+  ignore: (keys) => { const h = hook(); const n = h && h.declinePyCode ? h.declinePyCode(keys) : 0; banner.log(`Python not approved: ${n} layer(s) stay empty and are left out of copied links`); },
+  toEditor: (sha) => {
+    const o = editorOffers.get(sha); if (!o || framedBy().length) return;
+    o.decision = 'approved'; $('pycode').value = o.code; $('pypanel').open = true;
+    if (window.__modes) window.__modes.showPythonPane();                            // the modes UI: Workbench, the docked Python pane open (#218)
+    $('pyout').textContent = `Code from ${o.source}, put in the editor after your review (SHA-256 ${sha.slice(0, 16)}...). It has not been run.`;
+  },
+  discard: (sha) => { editorOffers.delete(sha); },
+  keepInLinks: { get: () => keepUnapproved, set: (v) => { keepUnapproved = !!v; } },
+});
+setInterval(() => review.refresh(), 1000);
+/** code for the Python editor from a file (a project, later a peer): waits in the review panel; `source` reads "the project file x" */
+function offerEditorCode(code, source) {
+  editorOffers.set(sha256Hex(code), { code, source, decision: 'pending' }); viewSource = source[0].toUpperCase() + source.slice(1); review.refresh();
+}
 
 // deep link: #s=<shared view>, ?stain=YO&sample=90  (or #id=<zarr id>); a project file (demo/project-ui.js) is restored the same way
 const q = new URLSearchParams(location.search), H = new URLSearchParams(location.hash.slice(1));
@@ -672,9 +703,14 @@ function applyUi(ui, pick = {}) {
   $('auto').checked = !!ui.auto && !notice; legend(); showDiam();
   return notice;
 }
-/** open a saved view ({ ui, ng }, as links and project files store it) in a new Neuroglancer frame; Python in it is asked about again.
- * It does not ask about unsaved work: loading a project file asks before it comes here (project-ui.js). */
-async function restore(saved) { askedPy = new Set(); applyUi(named(saved)); return open(saved.ng ? rebase(saved.ng) : null, [], [], 'project file'); }
+/**
+ * Open a saved view ({ ui, ng }, as links and project files store it) in a new Neuroglancer frame. Python in it goes through the review
+ * panel again, never a native prompt: `source` names what carries it, for the panel's banner ("The project file x.allineate.zip").
+ * It does not ask about unsaved work: loading a project file asks before it comes here (project-ui.js).
+ */
+async function restore(saved, source = 'This view (a link or a project file)') {
+  viewSource = source; keepUnapproved = false; editorOffers.clear(); applyUi(named(saved)); return open(saved.ng ? rebase(saved.ng) : null, [], [], 'project file');
+}
 /**
  * The choices of a saved view, with the slab its image layer reads. The names and the layers are stored side by side; a file or
  * link made while two slabs were being opened (before #247) can name one and hold the other. The image decides, and the page says so.
@@ -692,6 +728,7 @@ function named(saved) {
 const ui = shared && shared.ui || {};
 channels.restore(ui.ch, q.get('channels'));                                     // channel state of a link; ?channels=NN,LEC adds stains as channels
 const linkNotice = applyUi(named(shared || { ui }), { id: H.get('id'), stain: q.get('stain'), sub: q.get('sub'), sample: q.get('sample') });
+if (shared && shared.ng) viewSource = 'This link';
 // Explore (issue #150): select a slab by (subject, stain, sample[, session]) as the pickers would, then open it whole, with
 // the other stains of its acquisition as channels. One open, not one per picker change.
 async function openSample(o) {
@@ -706,9 +743,9 @@ async function openSample(o) {
     setPickers(at); fillModels(); legend(); return open(null, (o.channels || []).filter((st) => typeof st === 'string'), skip);
   });
 }
-window.__shell = { open, openSample, hook, shareUrl, uiState, restore, linkNotice, askReview, askShape, refreshInfo: updateInfo, channels, get current() { return current; } };
+window.__shell = { open, openSample, hook, shareUrl, shareInfo, uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; } };
 // the project file (issue #22): save / load / drop one; the modes UI shows its controls under the top bar's "Project" button
-installProject({ $, hook, uiState, restore, onScreen: () => current, unsaved, savePoint, banner, assets, modes: () => window.__modes || null });
+installProject({ $, hook, uiState, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null });
 // UI modes (issues #19, #176), the page's only layout: demo/modes.js lays the controls above out in five modes (Workbench holds
 // them all). A link opens the mode it names (ui.app or ?app=), else Explore. Should the module fail to load, the controls stay
 // in the sidebar, with the error in the status line.
