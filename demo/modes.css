@@ -15,6 +15,8 @@ body.hw-modes aside { display:none; }
 #hw-status #banner .row { padding:0; min-height:0; }
 #hw-status #bn-bar { position:absolute; left:0; right:0; bottom:-6px; }
 #hw-status #bn-detail { position:absolute; top:calc(100% + 8px); left:0; right:0; z-index:40; background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:6px 10px; }
+/* a narrow window: the top bar takes a second row, so that no button leaves the window */
+@media (max-width:900px) { #hw-top { flex-wrap:wrap; row-gap:4px; } #hw-status { flex:1 1 280px; } }
 .hw-notice { color:#d9822b; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:30vw; }
 #hw-project:disabled { color:var(--muted); }
 #hw-project[aria-expanded="true"] { border-color:var(--accent); color:var(--accent); }
