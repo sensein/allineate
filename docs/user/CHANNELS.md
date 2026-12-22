@@ -62,6 +62,10 @@ start at another strip than the slab of the other (a strip that was re-imaged, o
 channel on the first channel's grid by its OME-Zarr translation. A stain with another voxel size is refused with a message
 in the panel's status line (this does not happen in the dataset: stains of one acquisition were checked to share one grid).
 
+Each stain is shown where the archive states that it is. For some acquisitions these positions differ between stains, by up to
+several millimeters or more, and the stains do not line up (for example MITU01 25 and 23). The page then says by how much
+while both are shown; it moves nothing (#251).
+
 In strip mode, each channel is the same strip (chunk) of its stain.
 
 ## The Channels panel

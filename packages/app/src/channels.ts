@@ -577,6 +577,39 @@ export function sameSpacing(a: readonly number[], b: readonly number[], tol = 1e
   return a.length === b.length && a.every((v, i) => Math.abs(v - (b[i] ?? NaN)) <= tol * Math.max(1, Math.abs(v)));
 }
 
+/** Largest difference between the places two stains of one acquisition have by their strips' stated positions (um, z y x, by strip
+ * number), along the axis where it is largest; null when they share no strip. `over` of the `shared` strips differ by more than `tol`. */
+export function statedGap(
+  a: ReadonlyMap<number, readonly number[]>,
+  b: ReadonlyMap<number, readonly number[]>,
+  tol = 0,
+): { axis: 'z' | 'y' | 'x'; um: number; over: number; shared: number } | null {
+  let best: { axis: 'z' | 'y' | 'x'; um: number } | null = null;
+  let over = 0;
+  let shared = 0;
+  for (const [n, p] of a) {
+    const q = b.get(n);
+    if (!q) continue;
+    shared++;
+    let far = false;
+    for (const [d, axis] of (['z', 'y', 'x'] as const).entries()) {
+      const um = Math.abs((q[d] ?? 0) - (p[d] ?? 0));
+      far ||= um > tol;
+      if (!best || um > best.um) best = { axis, um };
+    }
+    if (far) over++;
+  }
+  return best && { ...best, over, shared };
+}
+
+/** Which strips of `stain` a gap is about: all, most, some or one of them, e.g. "some strips of YO are up to 3.4 mm". */
+export function gapText(stain: string, g: { um: number; over: number; shared: number }): string {
+  const mm = `${(g.um / 1000).toFixed(1)} mm`;
+  if (g.over >= g.shared) return `${stain} is ${g.shared > 1 ? 'up to ' : ''}${mm}`;
+  if (g.over === 1) return `one strip of ${stain} is ${mm}`;
+  return `${2 * g.over > g.shared ? 'most' : 'some'} strips of ${stain} are up to ${mm}`;
+}
+
 /**
  * Source transform that places a channel's stitched-slab volume (its own grid starts at its own origin) in the first channel's
  * grid: the translation is the difference of the two origins (um, z y x) in voxels of size `spUm`. null when they coincide.

@@ -326,6 +326,7 @@ check('after a zoom change the stroke stays on the same label grid at the right 
 // layer must sit exactly where the label grid says (voxel i covers global [i f + off, (i + 1) f + off)): probe 0.2 voxel on either
 // side of the stroke's first painted row / column with Neuroglancer's own value lookup.
 await ctl(page, '#mode', 'strip');
+await page.click('#leave-go', { timeout: 10000 });                                     // two strokes are not exported: the page asks first (#249)
 await until(page, () => window.__shell.hook() && window.__shell.hook().ready && window.__shell.hook().trace && window.__shell.hook().trace.info().edits === 0 && !window.__shell.hook().trace.info().grid, null, 150000);
 frame = ngFrame(page);
 await frame.waitForFunction(() => (window.viewer.state.toJSON().layers || []).some((l) => l.type === 'image' && /zarr/.test(JSON.stringify(l.source))) && [...window.viewer.display.panels].some((p) => p.sliceView && p.element.getBoundingClientRect().width > 100), null, { timeout: 60000 });

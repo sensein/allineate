@@ -624,6 +624,8 @@ function activated(reg) {
     check();
   });
 }
+var VIRTUAL_VOLUME = /virtual(\/|%2F)([0-9a-f]{32}(\/|%2F))?(slab|seg)/i;
+var reloadAddress = (now, opened = "") => [now, opened].find((u) => VIRTUAL_VOLUME.test(u)) ?? null;
 async function registerVolumeWorker(container, swUrl, o) {
   const controlledAtLoad = container.controller?.scriptURL === swUrl;
   try {
@@ -1295,6 +1297,7 @@ export {
   permuteSpace,
   pickOwner,
   registerVolumeWorker,
+  reloadAddress,
   removeLayers,
   replaceLayers,
   replyText,

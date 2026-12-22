@@ -77,6 +77,14 @@ const said = await load; r = await settled(p, 'NN', 5000); check('a project whos
 const good = await p.evaluate(() => JSON.parse(new URLSearchParams(new URL(window.__shell.shareUrl()).hash.slice(1)).get('s'))); await p.context().close();
 p = await open(link({ ...good.ui, sub: 'MITU01', stain: 'YO', sample: '90', session: '' }, good.ng)); r = await settled(p, 'NN', 4000); n = await names(p);
 check('a link whose names do not fit its image: the image is shown under its own name, and the page says so', r.ok && /names MITU01 YO sample 90, but its image is MITU01h3 NN sample 4/.test(n.notes), r.n); await p.context().close();
+// one strip: which one it is belongs to its name
+p = await open(link({ ...AT('NN'), mode: 'strip' })); await shown(p, 'NN'); const one = await p.evaluate(() => { const s = JSON.parse(new URLSearchParams(new URL(window.__shell.shareUrl()).hash.slice(1)).get('s')); return { ...s, others: [...document.getElementById('strip').options].map((o) => o.value).filter((v) => v !== s.ui.strip) }; });
+// the output of a Python run stays readable, but not as the output of the slab that comes next
+await p.evaluate(() => { window.__shell.hook().runPython = async () => ({ ok: true, out: 'n = 5' }); document.getElementById('pyrun').click(); }); await sleep(300);
+const out = () => p.evaluate(() => document.getElementById('pyout').textContent), before = await out(); await pick(p, { stain: 'LEC' }); const after = await out();
+check('the output of a Python run is marked once its slab is gone', before === 'n = 5' && after === 'Output from MITU01h3 NN sample 4, in a view that is closed now:\nn = 5', JSON.stringify([before, after])); await p.context().close();
+p = await open(link({ ...one.ui, strip: one.others[0] }, one.ng)); await shown(p, 'NN'); await sleep(2500); n = await names(p); const cur = await p.evaluate(() => ({ ids: window.__shell.current.ids, strip: document.getElementById('strip').value })), num = (z) => byId.get(z).chunk;
+check('a one-strip link that names another strip: the strip of the image is shown, and the page says so', cur.ids.join() === one.ui.strip && cur.strip === one.ui.strip && n.notes.includes(`sample 4, strip ${num(one.others[0])}, but its image is MITU01h3 NN sample 4, strip ${num(one.ui.strip)} (`), JSON.stringify([cur, n.notes])); await p.context().close();
 check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.kill();
 console.log(fails ? `${fails} failed` : 'all passed'); process.exit(fails ? 1 : 0);

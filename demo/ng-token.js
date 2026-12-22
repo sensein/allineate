@@ -33,4 +33,5 @@
   var site = new URL("./", script?.src || new URL("../", location.href).href).href;
   var hash = hashWithPageToken(location.hash, site, token);
   if (hash !== location.hash) history.replaceState(history.state, "", location.pathname + location.search + hash);
+  w.__hwOpenedAt = location.href;
 })();

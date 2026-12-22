@@ -27,6 +27,13 @@ async function meta(url) {
   }
 }
 
+/** where the archive states that a strip lies: its translation (um, z y x), or null when it gives none */
+export async function statedPlace(id) {
+  const ct = (await meta(`${S3}${id}/.zattrs`)).multiscales[0].datasets[0].coordinateTransformations || [];
+  if (!ct.some((t) => t.type === 'scale')) return null;
+  return (ct.find((t) => t.type === 'translation') || { translation: [0, 0, 0] }).translation.slice(-3);
+}
+
 const abortError = (signal) => (signal && signal.reason instanceof Error ? signal.reason : Object.assign(new Error('aborted'), { name: 'AbortError' }));
 const sleep = (ms, signal) => new Promise((resolve, reject) => {
   const t = setTimeout(() => { signal.removeEventListener('abort', onAbort); resolve(); }, ms), onAbort = () => { clearTimeout(t); reject(abortError(signal)); };

@@ -688,11 +688,14 @@ function buildExplore(d) {
   async function openNow(s, primary) {
     if (!d.shell.openSample) return d.log("this page cannot open a sample by name (an older shell)", "error");
     const chans2 = channelsWith(s, primary).map((x) => x.stain);
-    const n = ++openings;
-    opened = s;
-    document.body.dataset.hwExploreOpening = "1";
-    renderOpened(primary, []);
-    show("view");
+    let n = 0;
+    const opening = () => {
+      n = ++openings;
+      opened = s;
+      document.body.dataset.hwExploreOpening = "1";
+      renderOpened(primary, []);
+      show("view");
+    };
     try {
       const cur = await d.shell.openSample({
         sub: s.sub,
@@ -700,7 +703,8 @@ function buildExplore(d) {
         stain: primary.stain,
         session: primary.sessions[0],
         channels: chans2,
-        skip: s.stains.flatMap((x) => x.broken)
+        skip: s.stains.flatMap((x) => x.broken),
+        opening
       });
       if (n === openings) renderOpened(primary, cur?.channels ?? []);
     } catch (e) {
@@ -742,7 +746,7 @@ function buildExplore(d) {
     const vis = new Map(d.layers().map((l) => [l.name, l.visible !== false]));
     const list2 = channels.length ? channels : d.currentChannels();
     if (!opened) vTitle.textContent = "The view you opened";
-    chanSig = JSON.stringify(list2.map((c) => [c.layer, vis.get(c.layer) ?? null]));
+    chanSig = JSON.stringify(list2.map((c) => [c.stain, c.layer, vis.get(c.layer) ?? null]));
     chans.replaceChildren(
       ...list2.map((c) => {
         const cb = h("input", {
@@ -768,7 +772,7 @@ function buildExplore(d) {
     }
     const vis = new Map(d.layers().map((l) => [l.name, l.visible !== false]));
     const list2 = channels.length ? channels : d.currentChannels();
-    if (JSON.stringify(list2.map((c) => [c.layer, vis.get(c.layer) ?? null])) !== chanSig) renderChannels();
+    if (JSON.stringify(list2.map((c) => [c.stain, c.layer, vis.get(c.layer) ?? null])) !== chanSig) renderChannels();
   }
   let settle;
   const ready = new Promise((r) => settle = r);
@@ -894,7 +898,9 @@ var DECISION_KEYS = { a: "accept", r: "reject", u: "unsure" };
 var REASONS = ["missed regions", "false positives", "boundary off", "artifact", "wrong scale"];
 var MAX_ITEMS = 1e3;
 var MAX_QUEUE_BYTES = 1 << 20;
-var emptyReview = () => ({ items: [], records: {}, i: 0 });
+var emptyReview = () => ({ items: [], records: {}, i: 0, slab: null });
+var sameStrips = (a, b) => [...a.strips].sort().join() === [...b.strips].sort().join();
+var slabTitle = (s) => `${s.sub} ${s.stain} sample ${s.sample}${s.mode === "strip" ? ", one strip" : ""}`;
 function rng(seed) {
   let a = seed >>> 0;
   return () => {
@@ -918,14 +924,33 @@ function randomQueue(q) {
   }
   return items;
 }
-function validateQueue(text, dims) {
+var MAX_STRIPS = 200;
+var ZARR_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+function readSlab(x) {
+  if (x === void 0 || x === null) return null;
+  const o = x;
+  const strips = o.strips;
+  if (!Array.isArray(strips) || !strips.length || strips.length > MAX_STRIPS || !strips.every((v) => typeof v === "string" && ZARR_ID.test(v)))
+    throw new Error("slab: strips must be a list of zarr ids");
+  const name = (k) => typeof o[k] === "string" ? o[k].slice(0, 80) : "";
+  return {
+    sub: name("sub"),
+    stain: name("stain"),
+    sample: name("sample"),
+    session: name("session"),
+    mode: o.mode === "strip" ? "strip" : "slab",
+    strips
+  };
+}
+function readQueue(text, dims) {
   if (text.length > MAX_QUEUE_BYTES) throw new Error(`queue file over ${MAX_QUEUE_BYTES >> 10} KB`);
   const j = JSON.parse(text);
   const list = Array.isArray(j) ? j : j && typeof j === "object" ? j.items : void 0;
   if (!Array.isArray(list) || !list.length) throw new Error('no items (expected {"items": [...]})');
   if (list.length > MAX_ITEMS) throw new Error(`more than ${MAX_ITEMS} items`);
+  const slab = Array.isArray(j) ? null : readSlab(j.slab);
   const seen = /* @__PURE__ */ new Set();
-  return list.map((x, k) => {
+  const items = list.map((x, k) => {
     const o = x && typeof x === "object" ? x : {};
     const pos = o.position;
     if (!Array.isArray(pos) || pos.length !== dims || !pos.every((v) => typeof v === "number" && Number.isFinite(v)))
@@ -939,6 +964,7 @@ function validateQueue(text, dims) {
     if (typeof o.question === "string") it.question = o.question.slice(0, 300);
     return it;
   });
+  return { items, slab };
 }
 var clampIndex = (s, i) => Math.max(0, Math.min(s.items.length - 1, i));
 var step = (s, delta) => ({ ...s, i: clampIndex(s, s.i + delta) });
@@ -970,9 +996,11 @@ function progress(s) {
 function exportReview(s, meta = {}) {
   return JSON.stringify(
     {
-      schema: "allineate.review/0",
+      schema: "allineate.review/1",
       note: "Reviewer names are self-asserted (no signatures yet). Kept in the page only: saving in the project file waits for #59.",
       ...meta,
+      slab: s.slab,
+      ...s.unnamed ? { queue_without_slab: true } : {},
       items: s.items,
       records: s.items.map((it) => s.records[it.id]).filter(Boolean)
     },
@@ -987,6 +1015,9 @@ var csvCell = (v) => {
 };
 function reviewCsv(s) {
   const head = ["item", "decision", "reasons", "note", "reviewer", "time", "position", "crossSectionScale"];
+  head.push("subject", "stain", "sample", "session", "strips", "queue_without_slab");
+  const b = s.slab;
+  const slab = [b?.sub, b?.stain, b?.sample, b?.session, b?.strips.join(" "), s.unnamed ? "yes" : ""];
   const rows = s.items.map((it) => s.records[it.id]).filter((r) => !!r).map((r) => [
     r.item,
     r.decision,
@@ -995,7 +1026,8 @@ function reviewCsv(s) {
     r.reviewer,
     r.time,
     r.view.position.join(" "),
-    r.view.crossSectionScale ?? ""
+    r.view.crossSectionScale ?? "",
+    ...slab
   ]);
   return [head, ...rows].map((r) => r.map(csvCell).join(",")).join("\n") + "\n";
 }
@@ -1222,6 +1254,8 @@ async function installModes(o) {
   let session = decoded.session;
   let review = emptyReview();
   let reviewReturn = null;
+  let exportedRecords = review.records;
+  let linkSlab = null;
   const { shell } = o;
   await new Promise((res) => {
     const link = h("link", { rel: "stylesheet", href: o.css, onload: () => res(), onerror: () => res() });
@@ -1237,7 +1271,7 @@ async function installModes(o) {
       textContent: MODE_SPECS[m].label,
       title: MODE_SPECS[m].hint,
       dataset: { mode: m },
-      onclick: () => setMode(m)
+      onclick: () => chooseMode(m)
     });
     modeButtons.set(m, b);
     switcher.append(b);
@@ -1341,7 +1375,7 @@ async function installModes(o) {
     currentChannels: () => shell.current?.channels ?? [],
     onScreen: () => shell.current?.at ?? null,
     onState: () => render2(),
-    goMode: (m) => setMode(m),
+    goMode: (m) => chooseMode(m),
     log: (msg, kind = "info") => {
       notice?.remove();
       notice = h("span", { className: "hw-notice", role: kind === "error" ? "alert" : "status" }, msg);
@@ -1534,7 +1568,8 @@ async function installModes(o) {
   );
   const qList = h("ol", { id: "hw-queue" });
   const qProgress = h("p", { className: "note", id: "hw-progress" });
-  const qFile = h("input", { type: "file", accept: ".json,application/json", onchange: () => loadQueue() });
+  const qSlab = h("p", { className: "note", id: "hw-queue-slab" });
+  const qFile = h("input", { type: "file", id: "hw-queue-file", accept: ".json,application/json", onchange: () => loadQueue() });
   panel(
     "review",
     "left",
@@ -1542,12 +1577,18 @@ async function installModes(o) {
     qProgress,
     h(
       "button",
-      { type: "button", id: "hw-newqueue", onclick: () => newQueue(), title: "Random fields of view on this plane of the open volume" },
+      {
+        type: "button",
+        id: "hw-newqueue",
+        onclick: () => void askNewQueue(),
+        title: "Random fields of view on this plane of the open volume"
+      },
       "New queue: 20 random views"
     ),
     h("button", { type: "button", id: "hw-addview", onclick: () => addView() }, "Add this view"),
     h("label", {}, "Load a queue (JSON)"),
     qFile,
+    qSlab,
     qList
   );
   const itemTitle = h("h3", { id: "hw-item" }, "No item");
@@ -1842,6 +1883,13 @@ async function installModes(o) {
     }
     if (to === "workbench") renderWbLayers();
   }
+  function chooseMode(to, then = () => setMode(to)) {
+    if (session.mode !== "annotate" || to === "annotate" || !shell.askShape || !shell.hook()?.trace?.info?.().drawing) return then();
+    void shell.askShape().then((go) => {
+      if (go) then();
+      else byId("ng")?.focus();
+    });
+  }
   function placeChannels() {
     const slot = chanSlots[session.mode];
     if (!chan || !slot || chanMode === session.mode) return;
@@ -1858,9 +1906,11 @@ async function installModes(o) {
     planeSel.value = typeof session.layouts.annotate === "string" && PLANE_AXIS[session.layouts.annotate] ? session.layouts.annotate : planeSel.value;
   }
   function showData() {
-    if (session.mode !== "explore") setMode("explore");
-    explore.show("browse");
-    byId("hw-ex-sub")?.focus();
+    chooseMode("explore", () => {
+      if (session.mode !== "explore") setMode("explore");
+      explore.show("browse");
+      byId("hw-ex-sub")?.focus();
+    });
   }
   let blindHidden = [];
   function classes() {
@@ -2126,6 +2176,32 @@ async function installModes(o) {
     }
     renderPickers();
   }
+  const slabNow = () => {
+    const cur = shell.current;
+    if (!cur) return null;
+    const { sub = "", stain = "", sample = "", session: ses = "", mode = cur.ids.length > 1 ? "slab" : "strip" } = cur.at ?? {};
+    return { sub, stain, sample, session: ses, mode, strips: [...cur.ids] };
+  };
+  function syncReview() {
+    const now = slabNow();
+    if (!now) return;
+    if (review.slab) {
+      if (!sameStrips(review.slab, now)) dropReview();
+    } else if (session.review) {
+      linkSlab ??= now;
+      if (!sameStrips(linkSlab, now)) session.review = null;
+    }
+  }
+  function dropReview() {
+    review = emptyReview();
+    session.review = null;
+    reviewReturn = null;
+    backToReview.hidden = true;
+    note.value = "";
+    chipOn.clear();
+    for (const ch of chips.children) ch.setAttribute("aria-pressed", "false");
+    renderReview();
+  }
   function queueSpec(seed) {
     const c = core();
     const cur = shell.current;
@@ -2148,14 +2224,25 @@ async function installModes(o) {
   }
   function newQueue(seed = Math.floor(Math.random() * 2 ** 31)) {
     const q = queueSpec(seed);
-    if (!q) return;
-    review = { items: randomQueue(q), records: {}, i: 0 };
+    const slab = slabNow();
+    if (!q || !slab) return;
+    review = { items: randomQueue(q), records: {}, i: 0, slab };
     session.review = { seed, i: 0 };
     goItem(0);
   }
+  const unsavedReview = () => review.records === exportedRecords ? 0 : progress(review).done;
+  const mayReplace = async () => {
+    const n = unsavedReview();
+    return !n || !shell.askReview || await shell.askReview(n) === true;
+  };
+  const askNewQueue = async () => {
+    if (await mayReplace()) newQueue();
+  };
   function addView() {
+    syncReview();
     const c = core();
-    if (!c) return;
+    const slab = slabNow();
+    if (!c || !slab) return;
     const s = c.state();
     const it = {
       id: `view${review.items.length + 1}`,
@@ -2163,7 +2250,7 @@ async function installModes(o) {
       crossSectionScale: s.crossSectionScale,
       question: "Added from the view"
     };
-    review = { ...review, items: [...review.items, it], i: review.items.length };
+    review = { ...review, items: [...review.items, it], i: review.items.length, slab };
     session.review = null;
     renderReview();
   }
@@ -2173,8 +2260,15 @@ async function installModes(o) {
     const c = core();
     if (!f || !c) return;
     try {
-      const items = validateQueue(await f.text(), Object.keys(c.state().dimensions ?? {}).length);
-      review = { items, records: {}, i: 0 };
+      const q = readQueue(await f.text(), Object.keys(c.state().dimensions ?? {}).length);
+      const slab = slabNow();
+      if (!slab) throw new Error("no slab is on screen");
+      if (q.slab && !sameStrips(q.slab, slab))
+        throw new Error(
+          slabTitle(q.slab) === slabTitle(slab) ? `it is for other strips of ${slabTitle(slab)} than the ones on screen` : `it is for ${slabTitle(q.slab)}: open that slab first`
+        );
+      if (!await mayReplace()) return;
+      review = { items: q.items, records: {}, i: 0, slab, ...q.slab ? {} : { unnamed: true } };
       session.review = null;
       goItem(0);
     } catch (e) {
@@ -2182,6 +2276,7 @@ async function installModes(o) {
     }
   }
   function goItem(i) {
+    syncReview();
     review = { ...review, i: Math.max(0, Math.min(review.items.length - 1, i)) };
     if (session.review) session.review = { ...session.review, i: review.i };
     const it = review.items[review.i];
@@ -2200,6 +2295,7 @@ async function installModes(o) {
     goItem(review.i);
   };
   function decideNow(d) {
+    syncReview();
     const c = core();
     if (!c || !review.items[review.i]) return;
     const s = c.state();
@@ -2222,6 +2318,7 @@ async function installModes(o) {
   function renderReview() {
     const pr = progress(review);
     qProgress.textContent = review.items.length ? `${pr.done} of ${pr.total} decided (accept ${pr.counts.accept}, reject ${pr.counts.reject}, unsure ${pr.counts.unsure})` : "No queue yet.";
+    qSlab.textContent = !review.slab ? "" : review.unnamed ? `Shown on ${slabTitle(review.slab)}. The file does not say which slab its queue is for: check that it is this one.` : `Queue of ${slabTitle(review.slab)}.`;
     qList.replaceChildren(
       ...review.items.map((it2, k) => {
         const r = review.records[it2.id];
@@ -2245,6 +2342,7 @@ async function installModes(o) {
     qList.querySelector("li.on")?.scrollIntoView({ block: "nearest" });
   }
   function enterReview() {
+    syncReview();
     const link = session.review;
     if (!review.items.length && link) {
       newQueue(link.seed);
@@ -2256,15 +2354,18 @@ async function installModes(o) {
     setMode("annotate");
   }
   function returnToReview() {
-    const i = reviewReturn;
-    reviewReturn = null;
-    setMode("review");
-    if (i !== null) goItem(i);
+    chooseMode("review", () => {
+      const i = reviewReturn;
+      reviewReturn = null;
+      setMode("review");
+      if (i !== null) goItem(i);
+    });
   }
   function exportNow(kind) {
     const stamp = (/* @__PURE__ */ new Date()).toISOString().slice(0, 19).replace(/[:T]/g, "-");
     if (kind === "json") download(`review-${stamp}.json`, exportReview(review, { created: (/* @__PURE__ */ new Date()).toISOString() }), "application/json");
     else download(`review-${stamp}.csv`, reviewCsv(review), "text/csv");
+    exportedRecords = review.records;
   }
   function renderWbLayers() {
     const c = core();
@@ -2282,7 +2383,7 @@ async function installModes(o) {
     );
   }
   function onKey(e) {
-    if (e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target)) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target) || document.querySelector("dialog[open]")) return;
     const k = e.key.toLowerCase();
     let used = false;
     if (session.mode === "annotate") {
@@ -2324,6 +2425,7 @@ async function installModes(o) {
     const at = cur?.at ?? { sub: val("sub"), stain: val("stain"), sample: val("sample"), mode: modeSel?.value ?? "" };
     const where = at.mode === "strip" ? strip?.selectedOptions[0]?.textContent ?? "one strip" : "whole slab";
     dataLine.textContent = `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}${cur ? "" : " …"}`;
+    syncReview();
     if (!c) return;
     if (c !== seenCore) {
       seenCore = c;
@@ -2371,6 +2473,10 @@ async function installModes(o) {
     get review() {
       return review;
     },
+    get unsavedReview() {
+      return unsavedReview();
+    },
+    dropReview,
     notice: decoded.notice
   };
   return api;
@@ -2414,9 +2520,11 @@ export {
   planSwitch,
   progress,
   randomQueue,
+  readQueue,
   reviewCsv,
   rng,
+  sameStrips,
+  slabTitle,
   step,
-  unpark,
-  validateQueue
+  unpark
 };
