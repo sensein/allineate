@@ -116,9 +116,9 @@ def write(a):
     os.makedirs(a.out, exist_ok=True)
     index = {"/".join(k): HELD for k in acquisitions() if held(k)}
     for r in fits:
-        k, good = r["key"], [L for L in r["layers"] if "field" in L]
+        k = r["key"]
         name = "/".join(k)
-        if not good:
+        if not r["layers"] or "field" not in r["layers"][0]:                   # the first layer is the one the app shows
             index[name] = r.get("error") or r["layers"][0]["error"]
             continue
         doc = dict(version=1, acquisition=dict(zip(("sub", "session", "sample", "stain"), k)),
