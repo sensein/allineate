@@ -264,9 +264,9 @@ describe('project file: build', () => {
   });
 });
 
-// tests/fixtures/project/merged-names.json: hwseg.merge's seeded merge (a copy of the merge fixture of the same name from the
-// merge pull request, #63, not on main yet; rewritten in the current label schema by scripts/make_project_fixtures.py): two
-// authors whose records name a person, display names, a merger, a reviewer, two commits.
+// tests/fixtures/project/merged-names.json: hwseg.merge's seeded merge (a copy of tests/fixtures/merge/merged-names.json, #63,
+// in label schema 1.3.0; scripts/make_project_fixtures.py keeps its hashes those of the current label schema): two authors
+// whose records name a person, display names, a merger, a reviewer, two commits.
 const MERGED_TEXT = fs.readFileSync(FIX('merged-names.json'), 'utf8');
 const SEEDS = ['Seeded Original Alpha', 'Seeded Original Beta', 'Seeded Display Alpha', 'Seeded Display Beta', 'Seeded Merger'];
 const MORE_SEEDS = ['Seeded Reviewer', 'Seeded Committer', 'Seeded Saver'];
@@ -341,6 +341,21 @@ describe('project file: names left out of a merged document (#129)', () => {
       history: 0,
     });
     expect(rest(doc)).toEqual(rest(src));
+  });
+
+  it('the merge conventions are label schema 1.3.0; a save without names reads them alike in older documents (#25)', async () => {
+    const src = JSON.parse(MERGED_TEXT) as LabelDocJson;
+    expect(src.schema_version).toBe('1.3.0'); // hwseg.labels writes 1.3.0, the version from which the merge conventions apply
+    // hwseg.labels reads a document marked older without them (truth, coverage, set names). A save without names does not
+    // decide truth: it removes params.identity and lists <task>__<id> names as kept in any version, since removing a name is
+    // never wrong and a set name with __ in an older document may hold one too (docs/labels/SCHEMA.md, "Names").
+    for (const v of ['1.2.0', '1.3.0']) {
+      const d = { ...src, schema_version: v };
+      expect(keptIdentifiers(d)).toContain('pseudonymous author ids (2 authors, in label set names)');
+      const { bytes, report } = await writeProject(input({ labels: [{ name: 'merged', doc: d }], includeNames: false }));
+      expect(report.names).toBe(false);
+      expect([...(await decodedEntries(bytes)).values()].join('\n')).not.toContain('Seeded');
+    }
   });
 
   it('removes the original annotator that earlier merge drafts wrote to params.exported_annotator', async () => {
