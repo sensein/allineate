@@ -68,6 +68,22 @@ list.
 **Show all controls** opens Workbench, where the older pickers (stain, subject, sample, acquisition, whole slab or one
 strip, and a box for a pasted DANDI or Neuroglancer link) still work.
 
+### Open other images
+
+**Open data** in the top bar opens images of any public dandiset: TIFF, OME-TIFF, PNG and JPEG.
+
+1. Paste a dandiset number, a link to the DANDI archive or an asset id, or take one of the examples, and press **Look up**.
+   The list shows the images with small pictures (none for large files). Filter it, or put it in another order.
+2. Pick one image, or several to open them as one stack in the order of the list, and press **Open**.
+3. When the files do not say the pixel size, the page asks for it. You can leave it empty: the image then opens in pixels,
+   without lengths in micrometers. For a stack it also asks for the distance from one plane to the next.
+
+The bar under the image shows the plane, with a slider and the keys **Page Up** and **Page Down**, and the pixel size. Click
+the pixel size to give or correct it. Shapes stay where they are in the image.
+
+You can annotate in the plane, copy a link and save a project. Models, Python and even illumination do not work on these
+images yet. A page address that ends in `?data=001345` opens the dialog with that dandiset.
+
 ## 3. View it well: channels and navigation
 
 ![An opened sample: YO and NN of the same acquisition as two channels, with the composite preset.](img/explore-open.jpg)
@@ -295,6 +311,7 @@ To cite allineate, use [`CITATION.cff`](../../CITATION.cff).
 | Compare's "Run both" and disagreement layer | [#19](https://github.com/sensein/allineate/issues/19), [#16](https://github.com/sensein/allineate/issues/16) |
 | Figures from Python in Workbench | [#19](https://github.com/sensein/allineate/issues/19) |
 | Working together: rooms, presence, merging several people's labels | [#24](https://github.com/sensein/allineate/issues/24), [#25](https://github.com/sensein/allineate/issues/25) |
+| A folder on your computer, OME-Zarr, NIfTI, models and Python for images from **Open data** | [#269](https://github.com/sensein/allineate/issues/269) |
 | Models validated against human labels | [#16](https://github.com/sensein/allineate/issues/16) |
 
 ## 13. When something goes wrong

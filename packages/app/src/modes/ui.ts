@@ -87,6 +87,8 @@ export interface SlabName {
   sample: string;
   session: string;
   mode: string;
+  /** an image opened from another dandiset (mode 'image'): its name */
+  name?: string;
 }
 export interface ShellLike extends ExploreShell {
   hook(): HookLike | null | undefined;
@@ -1180,7 +1182,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   const slabNow = (): ReviewSlab | null => {
     const cur = shell.current;
     if (!cur) return null;
-    const { sub = '', stain = '', sample = '', session: ses = '', mode = cur.ids.length > 1 ? 'slab' : 'strip' } = cur.at ?? {};
+    const { sub = '', stain = '', sample = '', session: ses = '', mode = cur.ids.length > 1 ? 'slab' : 'strip', name } = cur.at ?? {};
+    if (mode === 'image') return { sub: name ?? '', stain, sample, session: ses, mode, strips: [...cur.ids] };
     return { sub, stain, sample, session: ses, mode, strips: [...cur.ids] };
   };
   /** The queue and its decisions belong to one slab (#249): they end when another one is on screen, and so does a link's queue. */
@@ -1449,7 +1452,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     // the slab on screen; while one is being opened, the one chosen, with an ellipsis
     const at = cur?.at ?? { sub: val('sub'), stain: val('stain'), sample: val('sample'), mode: modeSel?.value ?? '' };
     const where = at.mode === 'strip' ? (strip?.selectedOptions[0]?.textContent ?? 'one strip') : 'whole slab';
-    dataLine.textContent = `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}${cur ? '' : ' …'}`;
+    const image = cur?.at?.mode === 'image' ? cur.at.name : undefined;
+    dataLine.textContent = image ?? `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}${cur ? '' : ' …'}`;
     syncReview();
     if (!c) return;
     if (c !== seenCore) {

@@ -110,7 +110,7 @@ const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? o
 /** Plain-language lines: what a link with these contents carries (besides the view itself: position, zoom, layout, sidebar). */
 export function describeLink(c: LinkContents): string[] {
   const out = ['the view: position, zoom, layout, layer settings and the sidebar choices'];
-  if (c.images.length) out.push(`${plural(c.images.length, 'image layer')} (DANDI 000108 sources)`);
+  if (c.images.length) out.push(`${plural(c.images.length, 'image layer')} (from the DANDI archive)`);
   if (c.models.length)
     out.push(
       `${plural(c.models.length, 'model layer')} with their run parameters (recomputed when the link is opened): ${c.models.map((m) => m.name).join(', ')}`,

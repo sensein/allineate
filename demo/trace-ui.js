@@ -20,7 +20,7 @@
 //              re-import as label-schema JSON (docs/labels/SCHEMA.md; provenance source=human, tool=allineate.trace).
 import { TraceStore, renderBox, shapeEdit, changedVoxels, viewportToDisplay, displayToGlobal, planeAxis, pathToPlane, constantAxis, planeSlab, inPlaneAxes, AXIS_INDEX, outlineSkipReason, taskBounds,
   isClosedKind, minVertices, listLabel, shapeId, roundVertices, simplifyOpen, draftKey, shapeMeta, shapeFromMeta, axisIndices, outlinePoints,
-  inSlab, displayToViewport, shapeGlobal, globalToPlane, nearestVertex, nearestEdge, pointInPolygon, polygonArea, applyShapeOp, sanitizeLabel, shapeColor, shapeCentre, factorAt } from './trace.js';
+  inSlab, displayToViewport, shapeGlobal, globalToPlane, nearestVertex, nearestEdge, pointInPolygon, polygonArea, applyShapeOp, sanitizeLabel, shapeColor, shapeCentre, factorAt, rescaleLabels } from './trace.js';
 import { levelFactor } from './core.js';
 import { PROJECT_LIMITS, checkLabelFile, checkLabelFileSize } from './project.js';   // the caps every label and project file reader shares
 
@@ -543,10 +543,11 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
 
   // ---- export / import (label schema JSON)
   function volumeDict() {
-    const g = grid; return { shape: g.shape, voxel_size_um: g.vs, origin_um: g.off.map((o, a) => (o + 0.5 * (typeof g.f === 'number' ? g.f : g.f[a])) * g.sp0[a]), level: g.level, ...(g.z.file ? {} : { dandiset: '000108' }), asset: g.asset };
+    const g = grid; return { shape: g.shape, voxel_size_um: g.vs, origin_um: g.off.map((o, a) => (o + 0.5 * (typeof g.f === 'number' ? g.f : g.f[a])) * g.sp0[a]), level: g.level, ...(g.z.file ? {} : { dandiset: '000108' }), asset: g.asset, ...(pixelAxes(g).length ? { pixel_axes: pixelAxes(g) } : {}) };
   }
   // anonymous (issue #76, "Omit my current name"): the records this export adds name "anonymous" instead of the current annotator,
   // in the provenance and as the author of the shapes drawn here under that name
+  const pixelAxes = (g) => (g.z.file ? ['z', 'y', 'x'].filter((_, a) => g.z.file.voxel[a] === null) : []);   // axes without a known size: 1 stands for a pixel
   async function exportJson({ anonymous = false } = {}) {
     if (!grid || !store.edits.length) throw new Error('nothing traced yet');
     // a loaded document is the starting point and passes through untouched (ids, provenance, instance sets, points, boxes, ...);
@@ -583,6 +584,9 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     if (grid && store.edits.length && grid.level !== vol.level) throw new Error(`labels are at level ${vol.level}, the traced labels at level ${grid.level}: clear first`);
     if (!grid || !store.edits.length) grid = await makeGrid(vol.level, src);
     if (String(grid.shape) !== String(vol.shape)) throw new Error(`label grid ${vol.shape} does not match level ${grid.level} of this volume (${grid.shape})`);
+    // the labels of an opened image are tied to its pixels: when it had another pixel size (or none) as they were saved, their places follow (#269)
+    const px = pixelAxes(grid);   // 1 um and a pixel of unknown size are both stored as 1
+    if (grid.z.file && (vol.voxel_size_um.some((v, a) => Math.abs(v - grid.vs[a]) > 1e-9 * grid.vs[a]) || (Array.isArray(vol.pixel_axes) ? [...vol.pixel_axes] : []).sort().join() !== [...px].sort().join())) text = rescaleLabels(text, vol.voxel_size_um, grid.vs, px);
     const r = await pyCall(async (py) => { await withLabels(py); const fn = py.pyimport('ng').trace.load_js, t = fn(text);
       try { const meta = JSON.parse(t.get(0)), m = t.get(1), b = m.getBuffer('u8'); const data = b.data.slice(); b.release(); m.destroy(); return { meta, data }; } finally { t.destroy(); fn.destroy(); } })
       .catch((e) => { throw new Error(pyWhy(e)); });
@@ -616,7 +620,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const api = {
     get status() { return status; }, get rev() { return store.rev; }, get canUndo() { return store.canUndo; }, get canRedo() { return store.canRedo; },
     set(o = {}) { const was = opt.on, tool = opt.tool; Object.assign(opt, o); if ('label' in o) opt.label = o.label ? sanitizeLabel(o.label, isClass) : null; if (drawing && (!opt.on || opt.tool !== tool)) cancel('tool changed: shape cancelled'); if (sel && (!opt.on || opt.tool !== 'edit')) select(null);
-      if (opt.on !== was || (opt.on && opt.tool !== tool && opt.tool === 'edit')) { note(opt.on ? `trace: on (${opt.tool}) - ${opt.tool === 'edit' ? 'click a shape on its plane to select it; drag a vertex, press on an edge to add one, double-click or Delete removes one, drag inside to move the shape' : opt.tool === 'polygon' ? 'click to place vertices' : opt.tool === 'line' ? 'drag, or click to place vertices' : 'drag to outline a region'} on a 2-D panel; Esc cancels` : 'trace: off'); if (opt.on) refreshLayers(); } return { ...opt }; },
+      if (opt.on !== was || (opt.on && opt.tool !== tool && opt.tool === 'edit')) { note(opt.on ? `trace: on (${opt.tool}) - ${opt.tool === 'edit' ? 'click a shape on its plane to select it; drag a vertex, press on an edge to add one, double-click or Delete removes one, drag inside to move the shape' : opt.tool === 'polygon' ? 'click to place vertices' : opt.tool === 'line' ? 'drag, or click to place vertices' : 'drag to outline a region'} on a 2-D panel; Esc cancels` : 'trace: off'); if (opt.on && !outlineLayer()) refreshLayers(); } return { ...opt }; },
     options: () => ({ ...opt }),
     undo() { if (store.undo()) { refreshLayers(); note(`trace: undo (${store.edits.length} edits)`); return true; } return false; },
     redo() { if (store.redo()) { refreshLayers(); note(`trace: redo (${store.edits.length} edits)`); return true; } return false; },
@@ -627,6 +631,13 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     valueAt: (task, z, y, x) => store.render(task, x, x + 1, y, y + 1, z, z + 1)[0],
     trace: (points, axis, spec = {}, o = {}) => addShape(points, axis, { task: opt.task, cls: opt.cls, mode: opt.mode, ...spec }, o),    // scripted shapes (global points); o: { kind, fill, ... }
     shapes: () => store.edits.filter((e) => e.shape).map((e) => ({ ...JSON.parse(JSON.stringify(e.shape)), task: e.task, ...(e.loaded ? { loaded: true } : {}) })),
+    /** the image has another voxel size now (#269): shapes stay at their pixels, the grid and loaded documents take the new size. The caller
+     *  has taken the trace layers out of the view and put the image back with its new size. */
+    async rescale() {
+      if (!grid) return; const was = grid; grid = await makeGrid(was.level, was.src); doc = Math.random().toString(36).slice(2, 10);
+      for (const [k, text] of bases) bases.set(k, rescaleLabels(text, was.vs, grid.vs, pixelAxes(grid)));
+      if (store.edits.length) saved = { ...saved, rev: -1 }; pinned.clear(); refreshLayers();
+    },
     fillPolylines, exportJson, loadJson, loadFile,
     // take mark() before an export starts and give it to saved() once the file is out: what was drawn in between stays unsaved
     unsaved, mark, saved(m) { saved = m; },

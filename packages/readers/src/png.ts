@@ -4,13 +4,25 @@ import { inflateUpTo } from './blocks.js';
 import { ReadError, type Plane } from './types.js';
 
 const SAMPLES: Record<number, number> = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
+const DEPTHS: Record<number, number[]> = { 0: [1, 2, 4, 8, 16], 2: [8, 16], 3: [1, 2, 4, 8], 4: [8, 16], 6: [8, 16] };
+const COLOR: Record<number, string> = { 0: 'gray', 2: 'color', 3: 'palette', 4: 'gray and transparency', 6: 'color and transparency' };
+/** refuses what the PNG standard does not know, saying what it is */
+export function checkPngKind(b: Uint8Array, name: string): void {
+  const [depth, type, packing, filter, interlace] = [b[24]!, b[25]!, b[26]!, b[27]!, b[28]!];
+  const no = (what: string): never => {
+    throw new ReadError(`${name}: a PNG with ${what} is not read`);
+  };
+  if (!DEPTHS[type]) no(`color type ${type}`);
+  if (!DEPTHS[type]!.includes(depth)) no(`${depth} bits per sample and ${COLOR[type]}`);
+  if (packing) no(`compression method ${packing}`);
+  if (filter) no(`filter method ${filter}`);
+  if (interlace > 1) no(`interlace method ${interlace}`);
+}
 export async function decodePng(b: Uint8Array, name: string, channels: 1 | 3): Promise<Plane> {
   const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
   const [width, height, depth, type, interlaced] = [v.getUint32(16), v.getUint32(20), b[24]!, b[25]!, b[28]!];
-  const spp = SAMPLES[type];
-  const okDepth = type === 0 ? [1, 2, 4, 8, 16] : type === 3 ? [1, 2, 4, 8] : [8, 16];
-  if (!spp || !okDepth.includes(depth) || b[26] !== 0 || b[27] !== 0 || interlaced > 1)
-    throw new ReadError(`${name} is not a PNG this page can read`);
+  checkPngKind(b, name);
+  const spp = SAMPLES[type]!;
   let palette: Uint8Array | null = null;
   const parts: Uint8Array[] = [];
   let total = 0;

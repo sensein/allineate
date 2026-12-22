@@ -308,6 +308,10 @@ jobs:
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node demo/test/file_volume_test.mjs
+      - name: Open data (a made-up dandiset - list, stack, panel, pixel size, link, project, photo, PNG; about three minutes)
+        if: matrix.shard == 2
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/open_data_test.mjs
       - name: About panel (each section rendered from credits.json, licence files served, also from Workbench; seconds)
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site" }

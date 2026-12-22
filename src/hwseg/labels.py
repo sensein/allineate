@@ -487,6 +487,7 @@ class VolumeRef:
     level: int = 0
     axes: str = "zyx"
     snapshot_id: str | None = None  # snapshot-bank view id (issue #8), if labels belong to a bank view
+    pixel_axes: tuple[str, ...] = ()  # axes whose voxel size is not known: their "micrometres" count pixels (issue #269)
 
     def to_dict(self) -> dict:
         d = {"shape": list(self.shape), "voxel_size_um": list(self.voxel_size_um), "origin_um": list(self.origin_um),
@@ -494,6 +495,8 @@ class VolumeRef:
         for k in ("dandiset", "asset", "snapshot_id"):
             if getattr(self, k) is not None:
                 d[k] = getattr(self, k)
+        if self.pixel_axes:
+            d["pixel_axes"] = list(self.pixel_axes)
         return d
 
     @classmethod
@@ -501,7 +504,7 @@ class VolumeRef:
         return cls(shape=tuple(d["shape"]), voxel_size_um=tuple(d["voxel_size_um"]),
                    origin_um=tuple(d.get("origin_um", (0.0, 0.0, 0.0))), dandiset=d.get("dandiset"),
                    asset=d.get("asset"), level=int(d.get("level", 0)), axes=d.get("axes", "zyx"),
-                   snapshot_id=d.get("snapshot_id"))
+                   snapshot_id=d.get("snapshot_id"), pixel_axes=tuple(d.get("pixel_axes", ())))
 
     def um_to_voxel(self, p_um) -> np.ndarray:
         return (np.asarray(p_um, float) - np.asarray(self.origin_um)) / np.asarray(self.voxel_size_um)
@@ -1127,6 +1130,9 @@ def validate(d: Any) -> list[str]:
             shape = vol["shape"]
         if not _is_num_list(vol.get("voxel_size_um"), 3, positive=True):
             e.append("volume.voxel_size_um: three positive numbers required")
+        px = vol.get("pixel_axes", [])
+        if not isinstance(px, list) or not all(a in ("z", "y", "x") for a in px) or len(set(map(str, px))) != len(px):
+            e.append("volume.pixel_axes: a list of distinct axes (z, y, x) required")
         if "origin_um" in vol and not _is_num_list(vol["origin_um"], 3):
             e.append("volume.origin_um: three numbers required")
         if vol.get("axes", "zyx") != "zyx":

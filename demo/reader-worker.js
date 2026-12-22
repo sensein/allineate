@@ -274,13 +274,24 @@ function blockDecoder(littleEndian) {
 
 // packages/readers/src/png.ts
 var SAMPLES = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
+var DEPTHS = { 0: [1, 2, 4, 8, 16], 2: [8, 16], 3: [1, 2, 4, 8], 4: [8, 16], 6: [8, 16] };
+var COLOR = { 0: "gray", 2: "color", 3: "palette", 4: "gray and transparency", 6: "color and transparency" };
+function checkPngKind(b, name2) {
+  const [depth, type, packing, filter, interlace] = [b[24], b[25], b[26], b[27], b[28]];
+  const no = (what) => {
+    throw new ReadError(`${name2}: a PNG with ${what} is not read`);
+  };
+  if (!DEPTHS[type]) no(`color type ${type}`);
+  if (!DEPTHS[type].includes(depth)) no(`${depth} bits per sample and ${COLOR[type]}`);
+  if (packing) no(`compression method ${packing}`);
+  if (filter) no(`filter method ${filter}`);
+  if (interlace > 1) no(`interlace method ${interlace}`);
+}
 async function decodePng(b, name2, channels) {
   const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
   const [width, height, depth, type, interlaced] = [v.getUint32(16), v.getUint32(20), b[24], b[25], b[28]];
+  checkPngKind(b, name2);
   const spp = SAMPLES[type];
-  const okDepth = type === 0 ? [1, 2, 4, 8, 16] : type === 3 ? [1, 2, 4, 8] : [8, 16];
-  if (!spp || !okDepth.includes(depth) || b[26] !== 0 || b[27] !== 0 || interlaced > 1)
-    throw new ReadError(`${name2} is not a PNG this page can read`);
   let palette = null;
   const parts = [];
   let total = 0;
@@ -373,17 +384,23 @@ function pngHead(b, name2) {
   if (b.length < 33 || v.getUint32(12) !== 1229472850) throw new ReadError(`${name2} is not a complete PNG`);
   const type = b[25];
   const depth = b[24];
+  checkPngKind(b, name2);
   let hint;
-  for (let i = 8; i + 21 <= b.length; ) {
+  let clear = type === 4 || type === 6;
+  let moving = false;
+  for (let i = 8; i + 12 <= b.length; ) {
     const n = v.getUint32(i);
     const t = v.getUint32(i + 4);
     if (t === 1229209940) break;
-    if (t === 1883789683 && b[i + 16] === 1)
+    if (t === 1951551059) clear = true;
+    if (t === 1633899596) moving = true;
+    if (t === 1883789683 && i + 21 <= b.length && b[i + 16] === 1)
       hint = hintFromUm(1e6 / v.getUint32(i + 8), "from the resolution in the PNG file, which may be meant for printing");
     i += n + 12;
   }
   const notes = [
-    type === 4 || type === 6 ? "The transparency of the image is left out." : "",
+    clear ? "The transparency of the image is left out." : "",
+    moving ? "The file is an animation: only its first picture is shown." : "",
     depth < 8 && type === 0 ? `The image has ${depth} bit per pixel: values 0 to ${2 ** depth - 1}.` : ""
   ].filter(Boolean);
   return {
@@ -946,9 +963,19 @@ async function sniff(f) {
 var name = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 var inOrder = (files) => [...files].sort((a, b) => name.compare(a.name, b.name) || (a.name < b.name ? -1 : 1));
 var openTiffSeries = async (files) => {
+  const read = new Array(files.length);
+  let next2 = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(8, files.length) }, async () => {
+      while (next2 < files.length) {
+        const i = next2++;
+        read[i] = (await openTiff([files[i]], {})).info;
+      }
+    })
+  );
   const heads = [];
-  for (const f of files) {
-    const { info } = await openTiff([f], {});
+  for (const [i, f] of files.entries()) {
+    const info = read[i];
     if (info.size[0] !== 1)
       throw new ReadError(`${f.name} holds ${info.size[0]} planes: open one stack at a time, or files of one plane each`);
     const a2 = heads[0];
