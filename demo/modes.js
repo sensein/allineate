@@ -1748,6 +1748,10 @@ async function installModes(o) {
     if (save) savePane();
     ngResize();
   }
+  function showPythonPane() {
+    if (session.mode !== "workbench") setMode("workbench");
+    setPaneOpen(true, false);
+  }
   function sizePane(x) {
     if (stacked()) pane.h = clampPane(x, window.innerHeight, PANE_MIN_H);
     else pane.w = clampPane(x, document.querySelector("main").getBoundingClientRect().width + (pane.open ? paneSize() : 0), PANE_MIN_W);
@@ -2442,8 +2446,7 @@ async function installModes(o) {
     const pending = shell.hook()?.pendingPy ?? [];
     if (pending.some((p) => !seenPy.has(p.id))) {
       for (const p of pending) seenPy.add(p.id);
-      if (session.mode !== "workbench") setMode("workbench");
-      setPaneOpen(true, false);
+      showPythonPane();
     }
     if (session.mode === "annotate") {
       updatePlane();
@@ -2466,6 +2469,7 @@ async function installModes(o) {
       return session.mode;
     },
     setMode,
+    showPythonPane,
     linkState: () => encodeModes(session),
     get session() {
       return session;

@@ -365,6 +365,10 @@ jobs:
       - name: Hierarchical programs through the viewer path (seg.js on WebGPU vs the Python golden, mock zarr, seconds)
         if: matrix.shard == 3
         run: node demo/test/hier_seg_test.mjs
+      - name: Python review panel (one banner, full code with markers, Ignore, Run once by content hash and data scope, framed shell refuses; issue #67)
+        if: matrix.shard == 3
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/review_panel_test.mjs
       # -- shard 4: CSP, shape editing, regions list, fresh link, Python demos (~4.5 min)
       - name: Content Security Policy (headers on a repeat visit, refused scripts, framing by another origin or site)
         if: matrix.shard == 4

@@ -2,8 +2,9 @@
 // the file on the page. In the modes UI (packages/app/src/modes/ui.ts) these controls sit under the top bar's "Project" button,
 // and Annotate's "Save to project" presses "Save project". The format and every check of a file are
 // packages/annotate/src/project.ts (built to project.js);
-// this module is the page glue. Loading never runs code: Python segmentation layers wait for the viewer's approval prompt
-// (shell.js asks, per load and per code), and the Python panel's code is only put in the panel when the person agrees.
+// this module is the page glue. Loading never runs code: Python segmentation layers and the Python editor's code wait in the
+// review panel (demo/review.js, issue #67: shown in full with line numbers and SHA-256, decided per load and per code), and
+// editor code enters the editor only when the person puts it there from the panel.
 // Project files are never loaded from a URL. User guide: docs/user/PROJECT-FILE.md.
 // A project can hold several label documents; the page shows one (the one named "trace", else the first). Saving keeps
 // every document of the loaded project under its own name and replaces only the shown one with what the tracing module
@@ -11,22 +12,21 @@
 import { describeProject, PROJECT_LIMITS, PROJECT_SUFFIX, readProject, resolveView, shownText, sniffProject, writeProject } from './project.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const clip = (s, n = 1200) => (s.length > n ? s.slice(0, n) + '\n...' : s);
 
-/** The mode a loaded project opens in: the Python panel's (Workbench) when its code was placed there, else the mode it was
- * saved in, except Explore (a loaded view is for working on: Annotate). Pending Python layers still switch to Workbench. */
-export function modeAfterLoad(savedUi, codePlaced) {
-  if (codePlaced) return 'workbench';
+/** The mode a loaded project opens in: the mode it was saved in, except Explore (a loaded view is for working on: Annotate).
+ * Python layers waiting for review switch to Workbench (the modes UI), as does editor code put in the editor from the review
+ * panel (shell.js). */
+export function modeAfterLoad(savedUi) {
   const app = savedUi && typeof savedUi.app === 'string' ? savedUi.app : '';
   return ['annotate', 'compare', 'review', 'workbench'].includes(app) ? app : 'annotate';
 }
 
 /**
- * Wire the "Project file" controls. `restore({ ui, ng })` opens a saved view in a new Neuroglancer frame (shell.js); `hook()` is
- * that frame's window.__hwNg, `onScreen()` the slab on screen (restore resolves to the one it opened); `assets` the DANDI zarr rows (assets.json) the sources are described with; `modes()` the modes UI
- * (window.__modes: `setMode`), or null without it.
+ * Wire the "Project file" controls. `restore({ ui, ng }, source)` opens a saved view in a new Neuroglancer frame (shell.js); `hook()` is
+ * that frame's window.__hwNg, `onScreen()` the slab on screen (restore resolves to the one it opened); `assets` the DANDI zarr rows (assets.json) the sources are described with;
+ * `offerEditorCode(code, source)` puts code for the Python editor in the review panel; `modes()` the modes UI (window.__modes: `setMode`), or null without it.
  */
-export function installProject({ $, hook, uiState, restore, onScreen = () => null, unsaved = () => [], savePoint = () => () => {}, banner, assets, modes = () => null }) {
+export function installProject({ $, hook, uiState, restore, onScreen = () => null, unsaved = () => [], savePoint = () => () => {}, banner, assets, offerEditorCode, modes = () => null }) {
   const site = () => new URL('.', location.href).href;
   // project: the label documents of the last project loaded ({ file, hook, doc, rev, active, docs: [{ name, text }] }); hook,
   // doc and rev identify the tracing store the shown document `active` went into, so a save can tell whether it changed
@@ -123,20 +123,20 @@ export function installProject({ $, hook, uiState, restore, onScreen = () => nul
       + (lost.length ? `\n\nNot saved in the current view, and lost:\n${lost.map((l) => '- ' + l).join('\n')}` : '');
     if (!window.confirm(ask)) { say(`did not load ${file.name}`); return; }
     // the modes UI: the mode the project was saved in, before its view comes (a new viewer gets that mode's layout: Annotate
-    // shows one plane, Explore and Workbench keep the file's); Workbench as well when the panel code is placed below
-    const m = modes(), show = (to) => { if (m && typeof m.setMode === 'function' && m.mode !== to) m.setMode(to); };
-    show(modeAfterLoad(p.manifest.view.ui, false));
+    // shows one plane, Explore and Workbench keep the file's)
+    const m = modes();
+    if (m && typeof m.setMode === 'function' && m.mode !== modeAfterLoad(p.manifest.view.ui)) m.setMode(modeAfterLoad(p.manifest.view.ui));
     state.project = null;                                                          // the documents of an earlier project go with its view
     let h = hook(), notes = [];
     if (hasView) {
       const { ng, pythonLayers } = resolveView(p, site(), Date.now().toString(36));
       const before = h;
-      const opened = await restore({ ui: { ...(p.manifest.view.ui || {}), auto: false }, ng });   // checked like a link (state-guard.js); never re-run models on view changes from a file
+      const opened = await restore({ ui: { ...(p.manifest.view.ui || {}), auto: false }, ng }, `The project file ${file.name}`);   // checked like a link (state-guard.js); never re-run models on view changes from a file
       const g = window.__stateGuard && window.__stateGuard.last;
       if (g && g.refused.length) notes.push(`left out ${g.refused.length} refused part(s) of the view (see the log)`);
       if (g && g.consented === false) notes.push('left out the layers from other sites or with custom shaders');
       h = await nextHook(before, opened);
-      if (pythonLayers.length) notes.push(`Python layer(s) ${pythonLayers.join(', ')} wait for your approval`);
+      if (pythonLayers.length) notes.push(`Python layer(s) ${pythonLayers.join(', ')} wait for your review (banner above)`);
     } else if (!h || !h.trace) throw new Error('the viewer is not ready yet');
     if (p.labels.length) {
       const doc = p.labels.find((l) => l.name === 'trace') || p.labels[0];
@@ -148,12 +148,7 @@ export function installProject({ $, hook, uiState, restore, onScreen = () => nul
       if (rest.length) notes.push(`${rest.length} more label document(s) (${rest.join(', ')}) are not shown (this page shows one); saving keeps them`);
     }
     const ed = p.manifest.editor_code, code = ed ? p.code.get(ed.entry) : null;
-    let placed = false;
-    if (code && window.confirm(`The project has code for the Python panel (${code.length} characters). Put it in the panel?\n\nIt is not run: read it there and run it yourself only if you trust it.\n\n${clip(code)}`)) {
-      $('pycode').value = code; $('pypanel').open = true; $('pyout').textContent = 'Code from the project file. It has not been run.'; notes.push('Python panel code placed in the panel (Workbench), not run');
-      placed = true;
-    }
-    show(modeAfterLoad(p.manifest.view.ui, placed));
+    if (code) { offerEditorCode(code, `the project file ${file.name}`); notes.push('code for the Python editor waits for your review (banner above)'); }
     say(`loaded ${file.name}${notes.length ? ': ' + notes.join('; ') : ''}`);
   }
 

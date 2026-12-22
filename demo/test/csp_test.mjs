@@ -9,8 +9,9 @@
 //   3. a page of another origin of the same site, framing the shell once the service worker is installed, is refused by
 //      frame-ancestors;
 //   4. a page of another site framing the shell, with no service worker (only the <meta> policy, no frame-ancestors), gets
-//      the warning, and code from a link does not run: not offered for approval, and refused when approved anyway;
-//   5. a link carrying Python code asks before running when opened in its own tab, and when framed by another site it
+//      the warning, and code from a link does not run: no native prompt, and refused when approved anyway (the review
+//      panel's own framed state, approval turned off, is checked by review_panel_test, issue #67);
+//   5. a link carrying Python code waits for review (the review banner, no native prompt) when opened in its own tab, and when framed by another site it
 //      does not run (the frame is refused by frame-ancestors, or the frame check refuses the code);
 //   6. markup that a link puts in the view state (shaderControls) is shown in the sidebar as text, never as elements.
 // Env: SITE (assembled tree), PORT, SHOT_DIR
@@ -197,13 +198,13 @@ for (let i = 0; i < 120 && !(n2 = ngFrame(p2)); i++) await p2.waitForTimeout(500
 const hook2 = n2 && await n2.waitForFunction(() => window.__hwNg && window.__hwNg.pendingPy, null, { timeout: 150000 }).then(() => true, () => false);
 if (!hook2) check('another site frames the shell: the Neuroglancer page loads (to test the refusal)', false, log2.errors.join(' ; '));
 else {
-  // what a link with Python code does (ng-hook.js queues it for approval), then what a click on "run" would do
+  // what a link with Python code does (ng-hook.js queues it for review), then what approving it through the hook would do
   await n2.evaluate(() => window.__hwNg.pendingPy.push({ id: 'framed-test', name: 'framed', code: 'print("this must not run")' }));
   await p2.waitForTimeout(4000);
-  const pyout = await s2.evaluate(() => document.getElementById('pyout').textContent);
-  check('framed: the code from the link is not offered for approval', log2.dialogs.length === 0 && /will not run while this page is inside a page of another site/.test(pyout), `dialogs ${log2.dialogs.length}; ${pyout.slice(0, 160)}`);
-  const ran = await n2.evaluate(async () => { const runs = window.__hwNg.runs, r = await window.__hwNg.approvePy('framed-test'); return { r, runs: window.__hwNg.runs - runs, status: window.__hwNg.status, framed: window.__hwNg.framed }; });
-  check('framed: approving it anyway is refused', ran.framed && ran.r === 0 && ran.runs === 0 && /^refused/.test(ran.status), JSON.stringify(ran));
+  check('framed: the code from the link brings up no native prompt', log2.dialogs.length === 0, `dialogs ${JSON.stringify(log2.dialogs)}`);
+  const ran = await n2.evaluate(async () => { const runs = window.__hwNg.runs, r = await window.__hwNg.approvePy('framed-test').then((n) => n, (e) => String(e.message));
+    return { r, runs: window.__hwNg.runs - runs, status: window.__hwNg.status, framed: window.__hwNg.framed }; });
+  check('framed: approving it anyway is refused', ran.framed && /^refused/.test(String(ran.r)) && ran.runs === 0 && /^refused/.test(ran.status), JSON.stringify(ran));
 }
 await p2.screenshot({ path: path.join(OUT, 'csp_framed.png') });
 await ctx2.close();
@@ -211,8 +212,10 @@ await ctx2.close();
 // ---- 5. a real link with Python code: in its own tab it asks first; framed by another site it does not run
 const ctx3 = await browser.newContext({ viewport: { width: 1500, height: 900 } }), p3 = await ctx3.newPage(), log3 = watchPage(p3);
 await p3.goto(link);
-for (let i = 0; i < 360 && !log3.dialogs.length; i++) await p3.waitForTimeout(500);
-check('the link opened in its own tab asks before running its Python code', log3.dialogs.length === 1 && /contains Python code/.test(log3.dialogs[0]), JSON.stringify(log3.dialogs));
+const bar3 = await p3.waitForFunction(() => { const b = document.getElementById('rv-bar'); return b && !b.hidden && /carries Python/.test(b.textContent) ? b.querySelector('span').textContent : null; },
+  null, { timeout: 180000 }).then((h) => h.jsonValue(), () => null);
+check('the link opened in its own tab waits for review before running its Python code (the review banner, no native prompt)', !!bar3 && log3.dialogs.length === 0,
+  `${bar3} | dialogs ${JSON.stringify(log3.dialogs)}`);
 await ctx3.close();
 const ctx4 = await browser.newContext({ viewport: { width: 1500, height: 900 } }), p4 = await ctx4.newPage(), log4 = watchPage(p4);
 await p4.goto(crossSite(link));

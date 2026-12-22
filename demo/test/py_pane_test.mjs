@@ -1,7 +1,8 @@
 // The Python pane beside the viewer (issue #218): in Workbench the Python editor, run buttons and output sit in a pane to
 // the right of Neuroglancer (below it under 820 px), behind a divider with a handle. The handle is a button (aria-expanded,
 // aria-controls) that collapses and expands the pane by mouse, Enter or Space; arrow keys and dragging the divider resize
-// it; Neuroglancer's panels follow; the open state and size are kept per browser; a link carrying Python code opens it.
+// it; Neuroglancer's panels follow; the open state and size are kept per browser; a link carrying Python code opens it (the code itself
+// waits in the review panel, #67).
 // Env: SITE=<assembled tree> (served locally); SHOT_DIR; PORT; DSF (device scale factor of the screenshots, default 1)
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
@@ -119,15 +120,26 @@ g = await geo();
 check('after collapsing and reloading the pane stays collapsed', g.expanded === 'false' && !g.pane, JSON.stringify(g));
 
 // ---------------------------------------------------------------- 6. a link carrying Python code opens the pane (from another mode too)
+// The code waits in the review panel (#67, review_panel_test.mjs): it is not put in the editor, and no native dialog asks about it.
 await page.evaluate(() => window.__modes.setMode('explore')); await page.waitForTimeout(500);
-page.once('dialog', (d) => d.dismiss().catch(() => {}));   // the shell asks before running the link's code: no here
+const dialogs = []; const onDialog = (d) => { dialogs.push(d.message().slice(0, 80)); d.dismiss().catch(() => {}); }; page.on('dialog', onDialog);
+const mine = await page.evaluate(() => document.getElementById('pycode').value);
 await page.evaluate(() => window.__shell.hook().pendingPy.push({ id: 'py-pane-test', name: 'pane test layer', code: 'print("from a link")' }));
-const opened = await until(() => document.body.dataset.hwMode === 'workbench' && document.getElementById('hw-py-handle').getAttribute('aria-expanded') === 'true'
-  && /from a link/.test(document.getElementById('pycode').value), null, 15000);
+const opened = await until(() => document.body.dataset.hwMode === 'workbench' && document.getElementById('hw-py-handle').getAttribute('aria-expanded') === 'true', null, 15000);
+await page.waitForTimeout(2000);   // longer than the poll of the prompt the panel replaced (1.5 s)
 g = await geo();
-check('a link carrying Python code switches to Workbench and opens the pane with the code; the stored choice is not changed', opened && g.pane
-  && stored(g).open === false, JSON.stringify({ mode: g.mode, expanded: g.expanded, stored: g.stored }));
+const inEditor = await page.evaluate(() => document.getElementById('pycode').value); page.off('dialog', onDialog);
+check('a link carrying Python code switches to Workbench and opens the pane; the code is not put in the editor and no native dialog asks (the review panel shows it); the stored choice is not changed',
+  opened && g.pane && stored(g).open === false && inEditor === mine && !/from a link/.test(inEditor) && !dialogs.length,
+  JSON.stringify({ mode: g.mode, expanded: g.expanded, stored: g.stored, dialogs }));
 await page.evaluate(() => { const p = window.__shell.hook().pendingPy, i = p.findIndex((x) => x.id === 'py-pane-test'); if (i >= 0) p.splice(i, 1); });
+// editor code the person puts in the editor from the review panel shows the pane, open, even when they had collapsed it
+await page.evaluate(() => window.__modes.setMode('explore')); await page.waitForTimeout(300);
+const before = stored(await geo());
+await page.evaluate(() => window.__modes.showPythonPane());
+await page.waitForTimeout(300); g = await geo();
+check('showPythonPane (the review panel\'s "Put in the editor") shows Workbench with the pane open, leaving the stored choice as it was',
+  g.mode === 'workbench' && g.expanded === 'true' && g.pane && JSON.stringify(stored(g)) === JSON.stringify(before), JSON.stringify({ mode: g.mode, expanded: g.expanded, stored: g.stored }));
 
 // a key that resizes a link-opened pane stores the size, not an open state the person never chose
 await page.focus('#hw-py-handle'); await page.keyboard.press('ArrowLeft'); await page.waitForTimeout(200);
