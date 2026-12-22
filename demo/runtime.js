@@ -1405,7 +1405,8 @@ async function runTiles(job, backend, o, hold) {
   throwIfCancelled(signal);
   onProgress?.({ key: job.key, phase: "prepare", done: 0, total: 0, cached: 0, seconds: 0 });
   const ctx = { ...signal ? { signal } : {}, ...o.say ? { say: o.say } : {} };
-  const prep = await raceCancel(backend.prepare(job, ctx), signal);
+  const prepared = backend.prepare(job, ctx);
+  const prep = await raceCancel(o.pauseDuring ? o.pauseDuring(prepared) : prepared, signal);
   onProgress?.({ key: job.key, phase: "prepared", done: 0, total: 0, cached: 0, seconds: seconds(), ...epOf(prep.info) });
   job = clampJob(job, prep);
   const cache = prep.caps.cacheable === false ? null : o.cache ?? null;
@@ -1720,6 +1721,7 @@ var JobScheduler = class {
     }
     this.queue.push(e, e.priority, e.seq);
     this.emit("queued", e);
+    for (const a of [...this.active]) a.yieldSlot?.();
     this.pump();
     return { id: info.id, info, promise, cancel: (reason = "cancelled") => this.cancelEntry(e, reason) };
   }
@@ -1774,6 +1776,33 @@ var JobScheduler = class {
     this.pump();
     return raceCancel(resumed, e.ctrl.signal);
   }
+  /** JobContext.pauseDuring: a job waiting on work that needs no slot pauses for one that runs first, now or once submitted */
+  async pauseDuring(e, work) {
+    const pause = () => {
+      const p = this.pause(e);
+      p.catch(() => {
+      });
+      return p;
+    };
+    let turn = pause();
+    e.yieldSlot = () => {
+      if (e.info.state === "running") turn = pause();
+    };
+    try {
+      const v = await raceCancel(work, e.ctrl.signal);
+      delete e.yieldSlot;
+      await turn;
+      return v;
+    } catch (err) {
+      if (e.info.state === "paused") {
+        this.queue.remove((x) => x === e);
+        delete e.resume;
+      }
+      throw err;
+    } finally {
+      delete e.yieldSlot;
+    }
+  }
   finish(e, state, v, beforeStart = false) {
     if (e.info.state === "done" || e.info.state === "failed" || e.info.state === "cancelled") return;
     e.info.state = state;
@@ -1818,7 +1847,8 @@ var JobScheduler = class {
           e.info.progress = p2;
           this.emit("progress", e);
         },
-        pause: () => this.pause(e)
+        pause: () => this.pause(e),
+        pauseDuring: (work) => this.pauseDuring(e, work)
       };
       let p;
       try {

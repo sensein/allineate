@@ -368,14 +368,14 @@ window.__hwNg.approvePy = async (id) => {                                       
 // ---- compute a segmentation from its parameters. A run from the view and a regeneration from a shared link are the same job
 // description run by the same runtime (packages/runtime: the registry picks the backend; no per-model code here). Regenerations
 // queue in the runtime's 'link' lane, after a run from the view, and a running one pauses before its next tile while a run from
-// the view goes first (issue #110). A regeneration is cancelled when its layer leaves the layer list or regenSeg gives the layer
-// a new source (linkJobs, by segmentation id).
+// the view goes first (issue #110), as does one still preparing (issue #255). A regeneration is cancelled when its layer leaves
+// the layer list or regenSeg gives the layer a new source (linkJobs, by segmentation id).
 const linkJobs = new LinkJobs();
 function computeSeg(P) {
   if (P.kind !== 'py' && REG_ERROR) return Promise.reject(new Error(REG_ERROR));   // Python code needs no registry entry
   const id = SegmentationStore.idOf(P);
-  const h = runtime.scheduler.submit((ctx) => runtime.run(P, { signal: ctx.signal, pause: ctx.pause, say, onProgress: (p) => ctx.progress(p) }),
-    { lane: 'link', priority: 1, label: `regenerate ${P.kind}` });
+  const h = runtime.scheduler.submit((ctx) => runtime.run(P, { signal: ctx.signal, pause: ctx.pause, pauseDuring: ctx.pauseDuring, say,
+    onProgress: (p) => ctx.progress(p) }), { lane: 'link', priority: 1, label: `regenerate ${P.kind}` });
   linkJobs.track(id, h, segStore.displayedIds().has(id));
   return h.promise.then((r) => {
     // the tiling a regeneration ran on (the link's own when it carries one that fits; else derived): tests compare it with the run's
