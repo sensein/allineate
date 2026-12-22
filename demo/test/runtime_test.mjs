@@ -396,10 +396,13 @@ if (PARTS.includes('linkqueue') || !process.env.PARTS) {                     // 
         const s = window.__hwNg && window.__hwNg.ready && window.__hwNg.runtime.scheduler;
         if (!s) return null;
         if (!window.__lq) {   // when each tile of a regeneration ended (page clock: the job's start plus the run's own clock)
-          window.__lq = { ends: [] }; const last = {};
-          setInterval(() => { const q = window.__hwNg.runtime.scheduler; for (const j of [...q.running, ...q.queued]) {
+          // sampled every 10 ms and once more when read: a tile's progress and the pause after it (which starts the run from the
+          // view) come in one task, so a read right after the view's run starts can come before the next tick (issue #230)
+          const last = {};
+          window.__lq = { ends: [], sample() { const q = window.__hwNg.runtime.scheduler; for (const j of [...q.running, ...q.queued, ...q.history]) {
             const d = j.lane === 'link' && j.progress && j.progress.phase === 'tile' ? j.progress.done : 0;
-            if (d && d !== last[j.id]) { last[j.id] = d; window.__lq.ends.push({ id: j.id, done: d, total: j.progress.total, t: j.started + j.progress.seconds * 1000 }); } } }, 10);
+            if (d && d !== last[j.id]) { last[j.id] = d; window.__lq.ends.push({ id: j.id, done: d, total: j.progress.total, t: j.started + j.progress.seconds * 1000 }); } } } };
+          setInterval(() => window.__lq.sample(), 10);
         }
         const r = s.running.find((j) => j.lane === 'link'), queued = s.queued.filter((j) => j.lane === 'link').length;
         return r && r.progress && r.progress.phase === 'tile' && r.progress.done >= 1 && r.progress.done < r.progress.total && queued >= 2
@@ -416,7 +419,7 @@ if (PARTS.includes('linkqueue') || !process.env.PARTS) {                     // 
       const vjob = await f.waitForFunction(() => { const s = window.__hwNg.runtime.scheduler;
         return s.running.find((j) => j.lane === 'view') || s.history.find((j) => j.lane === 'view'); }, null, { timeout: 900000, polling: 20 })
         .then((h) => h.jsonValue(), () => null);
-      const q = await G((id) => ({ ends: window.__lq.ends.filter((e) => e.id === id), job: window.__hwNg.runtime.scheduler.queued.find((j) => j.id === id) || null }), at.id);
+      const q = await G((id) => (window.__lq.sample(), { ends: window.__lq.ends.filter((e) => e.id === id), job: window.__hwNg.runtime.scheduler.queued.find((j) => j.id === id) || null }), at.id);
       const next = q.ends.find((e) => e.t > tPress), prev = [...q.ends].reverse().find((e) => e.t <= tPress);
       check(`link queue: Detect pressed while the link regenerates (tile ${at.done + 1}/${at.total} in flight, ${at.queued} more queued) starts ` +
         `once that tile ends (${vjob && next ? (vjob.started - next.t).toFixed(0) : '?'} ms after it; the tile took ${next && prev ? (next.t - prev.t).toFixed(0) : '?'} ms)`,
