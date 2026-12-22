@@ -237,7 +237,7 @@ function showImage(im, ng = null, what = 'link') {
     const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; f.allow = 'fullscreen';
     f.src = 'ng/index.html?embedded=1#!' + encodeURIComponent(JSON.stringify(state)); $('ng').replaceWith(f);
     current = { at, skip: [], ids: [info.id], sp: levels[0].sp, off: [0, 0, 0], dropped: [], lacks: [], members: [], shape: info.size, image: info, channels: [{ stain: info.name, layer: state.layers[0].name }] }; seen = current; polled = 0; wasBusy = false;
-    document.body.classList.add('hw-image'); if (window.__modes && window.__modes.mode === 'explore') window.__modes.setMode('annotate');   // the list there is another collection's
+    $('openwait').textContent = 'Loading the image…'; $('openwait').hidden = false; document.body.classList.add('hw-image'); if (window.__modes && window.__modes.mode === 'explore') window.__modes.setMode('annotate');   // the list there is another collection's
     annotateGeneric(true); showPlanes(); updateInfo();
     banner.finish(bt, true, `${info.format}, ${info.size[2]} x ${info.size[1]} pixels${info.size[0] > 1 ? `, ${info.size[0]} planes` : ''}, ${info.voxel[2] === null ? 'pixel size not known' : `${+info.voxel[2].toPrecision(4)} µm per pixel`}`);
     return current;
@@ -261,6 +261,12 @@ async function showPlanes() {
   $('plane-prev').hidden = $('plane-next').hidden = $('plane-at').hidden = n < 2; $('plane-at').max = String(n - 1); if (document.activeElement !== $('plane-at')) $('plane-at').value = String(z);
   $('plane-text').textContent = n > 1 ? planeText(im, z) : im.name;
   $('plane-size').textContent = px === null ? 'Pixel size not known: set it' : `${+px.toPrecision(4)} µm per pixel`; $('plane-size').classList.toggle('missing', px === null);
+}
+/** says that the image is loading until its first part is on screen: reading a large file takes seconds, and the view is gray until then */
+function awaitImage(h) {
+  const c = current; if (!c.image || c.drawn) return; const s = h.imageState(), done = s !== 'loading'; $('openwait').hidden = done;
+  if (!done) { $('openwait').textContent = 'Loading the image…'; return; } c.drawn = true;
+  if (s.error) { $('openfail').textContent = `The image cannot be read: ${s.error}.`; $('openfail').hidden = false; }
 }
 const goPlane = (z) => { const h = hook(), im = current && current.image; if (h && h.ready && im) { h.core.moveTo({ z: Math.max(0, Math.min(im.size[0] - 1, z)) + 0.5 }); planeKey = ''; showPlanes(); } };
 const planeNow = () => { const h = hook(), i = h && h.ready ? h.core.dimensionNames().indexOf('z') : -1; return i < 0 ? 0 : Math.floor(h.core.position()[i]); };
@@ -387,7 +393,7 @@ setInterval(() => {
   if (h.ready && h !== infoHook) { infoHook = h; if (current && current.image) $('ng').contentWindow.addEventListener('keydown', planeKeys, true); if (current && current.image) $('ng').contentWindow.addEventListener('wheel', planeWheel, { capture: true, passive: false }); savedNotes = { hook: h, has: new Set(drawnNotes(h)) }; updateInfo(); if (h.setAuto && $('auto').checked && $('model').value) h.setAuto(true, $('model').value, false); }                // a new viewer is ready: its window (from a link, say) joins the info rows
   if (h.ready && fovRules) { const sc = viewScaleNow(h), c = sc && sc.center, key = sc ? `${sc.umPerPx.toPrecision(3)}|${sc.fovUm.toPrecision(3)}|${c ? [c.x, c.y, c.z].map(Math.round).join(',') : ''}` : ''; if (key !== lastScaleKey) { lastScaleKey = key; updateInfo(); } }   // zoom or pan changed: refresh the Visible line
   for (const e of h.events) if (e.n > polled) { polled = e.n; banner.log('model: ' + e.msg, /^error|request failed:/.test(e.msg) ? 'error' : 'info'); }   // numbered: the hook keeps only the last 200
-  if (h.ready) { updateEven(h); updateDepth(h); updatePlaces(h); if (current && current.image) { showPlanes(); onePlane(h); } }
+  if (h.ready) { updateEven(h); updateDepth(h); updatePlaces(h); if (current && current.image) { showPlanes(); onePlane(h); awaitImage(h); } }
   if (h.busy && !wasBusy) runTask = banner.start('infer', `${MODELS.find((m) => m.key === $('model').value)?.label || 'model'} on the current view`);
   if (!h.busy && wasBusy && runTask) { const last = h.events[h.events.length - 1]; banner.finish(runTask, !/^error/.test(last ? last.msg : ''), last ? last.msg : ''); runTask = null; updateInfo(); }
   if (runTask && h.events.length) banner.update(runTask, { detail: h.events[h.events.length - 1].msg });

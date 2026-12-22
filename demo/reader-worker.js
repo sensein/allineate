@@ -963,9 +963,19 @@ async function sniff(f) {
 var name = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 var inOrder = (files) => [...files].sort((a, b) => name.compare(a.name, b.name) || (a.name < b.name ? -1 : 1));
 var openTiffSeries = async (files) => {
+  const read = new Array(files.length);
+  let next2 = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(8, files.length) }, async () => {
+      while (next2 < files.length) {
+        const i = next2++;
+        read[i] = (await openTiff([files[i]], {})).info;
+      }
+    })
+  );
   const heads = [];
-  for (const f of files) {
-    const { info } = await openTiff([f], {});
+  for (const [i, f] of files.entries()) {
+    const info = read[i];
     if (info.size[0] !== 1)
       throw new ReadError(`${f.name} holds ${info.size[0]} planes: open one stack at a time, or files of one plane each`);
     const a2 = heads[0];

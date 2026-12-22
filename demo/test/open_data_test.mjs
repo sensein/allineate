@@ -46,6 +46,7 @@ const files = [[1, 'sample-s1_stain-Nissl_BF.tif', tiff(W, H, section(0))], [2, 
   [6, 'sample-s1_stain-Nissl_BF.json', side], [7, 'sample-s2_stain-Nissl_BF.json', side], [8, 'sample-s10_stain-Nissl_BF.json', side], [9, 'known_photo.jpg', photo(SW, SH, stored)]].map(([n, name, body]) => ({ asset_id: id(n), blob: id(n), zarr: null, path: D + name, size: body.length, modified: '2026-01-02T00:00:00Z', body }));
 const row = ({ body, ...f }) => f;   // eslint-disable-line no-unused-vars
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
+let slow = 0;                                                                                                    // ms before a part of an image is answered
 /** the archive's answers for one browser context */
 async function archive(ctx) {
   const json = (r, v, status = 200) => r.fulfill({ status, contentType: 'application/json', headers: cors, body: JSON.stringify(v) });
@@ -57,7 +58,8 @@ async function archive(ctx) {
     if (!p.startsWith('/dandisets/000001/')) return json(r, { count: 0, next: null, results: [] });
     const hit = files.filter((f) => (want ? f.path.startsWith(want) : f.path.endsWith((glob || '').replace(/^.*\*/, '')))); return json(r, { count: hit.length, next: null, results: hit.map(row) });
   });
-  await ctx.route('https://dandiarchive.s3.amazonaws.com/blobs/**', (r) => {
+  await ctx.route('https://dandiarchive.s3.amazonaws.com/blobs/**', async (r) => {
+    if (slow) await sleep(slow);
     const f = files.find((q) => r.request().url().endsWith(q.blob)); if (!f) return r.fulfill({ status: 404, headers: cors });
     const m = /bytes=(\d+)-(\d+)/.exec(r.request().headers().range || ''); if (!m) return r.fulfill({ status: 200, headers: cors, contentType: f.path.endsWith('.json') ? 'application/json' : 'application/octet-stream', body: f.body });
     const b = f.body.subarray(+m[1], +m[2] + 1); return r.fulfill({ status: 206, headers: { ...cors, 'content-range': `bytes ${m[1]}-${+m[1] + b.length - 1}/${f.size}` }, contentType: 'application/octet-stream', body: b });
@@ -106,7 +108,7 @@ const names = () => A.$$eval('#od-rows .od-name', (l) => l.map((e) => e.firstChi
 for (const s of ['sample-s10_', 'sample-s1_', 'sample-s2_']) await pickRow(A, s); await A.click('#od-reverse'); check('another order keeps the pictures', (await pictures()).every(Boolean)); await A.click('#od-reverse');
 check('the button says what opens', (await A.textContent('#od-open')) === 'Open 3 as one stack'); await A.click('#od-open'); await A.waitForSelector('#od-ok', { timeout: 30000 });
 check('the panel knows the pixel size from the side files and asks for the distance', (await A.inputValue('#od-px')) === '0.5' && (await A.inputValue('#od-dz')) === '' && /side files/.test(await A.textContent('.od-first')), await A.textContent('.od-first')); await A.screenshot({ path: path.join(SHOTS, 'open_data_panel.png') });
-await A.click('text=Use 40 µm'); await A.click('#od-ok'); await up(A, 's1_'); await sleep(2500);
+slow = 1500; await A.click('text=Use 40 µm'); await A.click('#od-ok'); await A.waitForFunction(() => window.__shell.current && window.__shell.current.image, null, { timeout: 30000 }); check('while it loads, the page says so', (await A.textContent('#openwait')) === 'Loading the image…' && await A.isVisible('#openwait')); await up(A, 's1_'); await A.waitForFunction(() => window.__shell.current.drawn, null, { timeout: 60000 }); slow = 0; check('and stops when it is there', !(await A.isVisible('#openwait')) && !(await A.isVisible('#openfail'))); await sleep(2500);
 check('the first section shows, colors as in the file', ...(await color(A, [300, 200, 0], section(0)(300, 200)))); check('one line about the plane', /^Plane 1 of 3: section s1, Nissl/.test(await A.textContent('#plane-text')), await A.textContent('#plane-text'));
 check('one slider for the planes', (await visible(A, 'main input[type=range], #hw-planenav input')).join() === 'plane-at', (await visible(A, 'main input[type=range], #hw-planenav input')).join()); await A.focus('#plane-next'); await A.keyboard.press('PageDown'); await sleep(500);
 check('Page Down goes to the next section', /^Plane 2 of 3: section s2/.test(await A.textContent('#plane-text')) && (await A.inputValue('#plane-at')) === '1', await A.textContent('#plane-text')); check('its colors', ...(await color(A, [300, 200, 1], section(1)(300, 200))));
