@@ -34,6 +34,7 @@ A_SD = 0.05                 # expected spread of the strip factors (log units); 
 FACE = 0.2                  # the bright side of a face of the slab reaches this share of the column's peak,
                             # or its edge is a change by more than a factor of 4.5
 MAX_STRIP = 1.5             # a strip darker than the others by more than a factor of 4.5 is left alone and reported
+MIN_SIGNAL = 15.0           # counts above background; some acquisitions are empty but for a few counts
 
 
 @dataclass
@@ -297,13 +298,13 @@ def estimate(strips, spacing_um, use_x=None, faces_um=1200.0, min_thickness=0.5,
     b = float(np.percentile(air, 10)) if air.size else 0.0
 
     # the two faces of the slab, from all strips on one grid
-    acc = np.zeros((4,) + tuple(shape[1:]))
+    acc = np.zeros((4,) + tuple(shape[1:]))                  # sums of first face, second face, count, log counts
     for i, (s, o) in enumerate(zip(strips, off)):
         t, e, lev = _faces(s.vol, b)
         ok = lev > cut
         sl = (slice(o[1], o[1] + ny), slice(o[2], o[2] + s.vol.shape[2]))
         z0 = org[i, 0] - o0[0]
-        for c, v in enumerate((t * sp[0] + z0, e * sp[0] + z0, np.ones_like(t))):
+        for c, v in enumerate((t * sp[0] + z0, e * sp[0] + z0, np.ones_like(t), lev)):
             acc[c][sl] += np.where(ok, v, 0)
     w = acc[2]
     with np.errstate(invalid="ignore", divide="ignore"):
@@ -313,6 +314,9 @@ def estimate(strips, spacing_um, use_x=None, faces_um=1200.0, min_thickness=0.5,
     if not 0 < typical < 0.8 * shape[0] * sp[0]:
         raise ValueError("no slab found: the strips show no tissue between two faces")
     good &= np.nan_to_num(np.abs(bottom - top - typical)) < min_thickness * typical
+    signal = float(np.exp(np.median(acc[3][good] / w[good])) - 3.0)
+    if signal < MIN_SIGNAL:
+        raise ValueError(f"no usable signal: the tissue is only {signal:.0f} counts above the background")
     sig = (faces_um / sp[1], faces_um / sp[2])
     for _ in range(3):                                       # drop columns whose faces are far from the smooth surface
         T, E = _smooth(top, good, sig), _smooth(bottom, good, sig)
@@ -363,7 +367,7 @@ def estimate(strips, spacing_um, use_x=None, faces_um=1200.0, min_thickness=0.5,
                                     * (2 * fi - 1)[:, None, None] + d_[:, None, None], np.nan)).ravel()
                           for i, F in enumerate(sheets)])
     out.log_reference = float(_nanmedian(val)) if np.isfinite(val).any() else 0.0
-    out.record = dict(seams_used=sorted({i for i, *_ in pairs}), thickness_um=typical, tissue_threshold=float(np.exp(cut)),
+    out.record = dict(seams_used=sorted({i for i, *_ in pairs}), thickness_um=typical, signal=signal, tissue_threshold=float(np.exp(cut)),
                       row_step_se=float(np.median(se)), dark_strips=dark)
     return out
 

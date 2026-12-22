@@ -183,3 +183,12 @@ def test_absent_chunks_are_not_dark_tissue(fitted):
     holed[2].vol[:, :, 128:256] = 0
     fld = IL.estimate(holed, SP)
     assert np.abs(fld.rows - ref.rows).max() < 0.02 and np.abs(fld.strip_log - ref.strip_log).max() < 0.02
+
+
+def test_an_acquisition_without_signal_is_an_error():
+    """Samples 65 and 88, NN: a few counts of tissue above the background."""
+    strips, _ = phantom()
+    for s in strips:
+        s.vol = np.maximum(np.rint((s.vol - B0) / 50.0 + 2), 1).astype(np.uint16)
+    with pytest.raises(ValueError, match="signal"):
+        IL.estimate(strips, SP)
