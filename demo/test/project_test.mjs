@@ -259,7 +259,7 @@ if (P) {
     `${Object.keys(P.labels[0].doc.label_sets)} | ${P.labels[0].doc.annotations.length} annotations | dates ${dA} -> ${dF}`);
   const ann = P.labels[0].doc.annotations, byId = Object.fromEntries(ann.map((a) => [a.id, a]));
   check('the file: every shape as an annotation on its plane, with kind, fill, label record, author, time and color (label schema 1.2)',
-    P.labels[0].doc.schema_version === '1.2.0' && ann.length === 4 && Object.keys(shapesA).every((id) => byId[id] && byId[id].geometry.plane && byId[id].properties.kind === shapesA[id].kind
+    P.labels[0].doc.schema_version === '1.3.0' && ann.length === 4 && Object.keys(shapesA).every((id) => byId[id] && byId[id].geometry.plane && byId[id].properties.kind === shapesA[id].kind
       && byId[id].author === 'e2e annotator' && byId[id].created && isDeepStrictEqual(byId[id].label, shapesA[id].label))
     && byId[lineId] && byId[lineId].type === 'polyline' && byId[lineId].properties.color === '#ff8800',
     JSON.stringify(ann.map((a) => [a.type, a.properties.kind, a.properties.mode, a.label && a.label.text, a.properties.color])));
