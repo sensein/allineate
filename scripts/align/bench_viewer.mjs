@@ -1,0 +1,13 @@
+// node bench.mjs BASE stateURL out.png  -> load time, requests, memory, time to redraw after a jump
+import { createRequire } from 'node:module'; const require = createRequire(process.env.NODE_DEPS); const { chromium } = require('playwright'); import { execSync } from 'node:child_process';
+const [base, url, out, limit = '240'] = process.argv.slice(2);
+const br = await chromium.launch({ headless: true, executablePath: process.env.CHROME, args: ['--no-sandbox', '--use-angle=swiftshader', '--use-gl=angle', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-precise-memory-info', '--js-flags=--max-old-space-size=8192'] });
+const pg = await br.newPage({ viewport: { width: 1400, height: 1000 } }); let n = 0, bytes = 0, bad = 0, err = [];
+pg.on('pageerror', (e) => err.push(e.message.slice(0, 120))); pg.on('crash', () => err.push('PAGE CRASHED')); pg.on('response', (r) => { if (r.request().method() === 'HEAD') return; n++; bytes += +(r.headers()['content-length'] || 0); if (r.status() >= 400) bad++; });
+const rss = () => { try { return Math.round(execSync(`ps -o rss=,args= -u $USER | grep "chrome-headless-shell" | grep "${br.process?.()?.pid || 'type='}" | awk '{s+=$1} END {print s/1024}'`).toString()); } catch { return null; } };
+const t0 = Date.now(); await pg.goto(base + '#!' + url, { waitUntil: 'load' });
+const ready = async (t, lim) => { for (let i = 0; i < lim * 4; i++) { await pg.waitForTimeout(250); const r = await pg.evaluate(() => { const v = window.viewer; return !!v && v.layerManager.managedLayers.length > 0 && v.isReady(); }).catch(() => false); if (r) return (Date.now() - t) / 1000; } return null; };
+const a = await ready(t0, +limit); const n1 = n, b1 = bytes; const mem = await pg.evaluate(() => Math.round(performance.memory.usedJSHeapSize / 1e6)).catch(() => null); const r1 = rss(); await pg.screenshot({ path: out }).catch(() => {});
+const t1 = Date.now(); await pg.evaluate(() => { const p = window.viewer.position; const v = p.value; v[0] += 4000; v[1] -= 12000; v[2] += 9000; p.value = v; p.changed.dispatch(); }).catch(() => {}); const b = await ready(t1, +limit);
+const fps = await pg.evaluate(() => new Promise((res) => { let k = 0; const s = performance.now(); const f = () => { const p = window.viewer.position; p.value[1] += 30; p.changed.dispatch(); if (++k < 12) requestAnimationFrame(f); else res(+(12000 / (performance.now() - s)).toFixed(1)); }; requestAnimationFrame(f); })).catch(() => null);
+console.log(JSON.stringify({ load_s: a, requests: n1, http4xx: bad, MB: +(b1 / 1e6).toFixed(0), heapMB: mem, rssMB: r1, jump_s: b, jump_MB: +((bytes - b1) / 1e6).toFixed(0), fps_software: fps, err: err.slice(0, 2) })); await br.close();

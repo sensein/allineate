@@ -12,3 +12,6 @@ These are the scripts as they were run, kept so that the numbers in [docs/models
 | Affine and diffeomorphic steps on five sections | `five` |
 | First landmarks, blind landmarks | `view5`, `view_s`, `landmarks`, `slab_landmarks`, `blind`, `blind_read` |
 | Overlays, labels, export | `overlay`, `demo`, `pack` |
+| All photographed sections, second pass for weak ones, export | `all_sections`, `refit`, `pack_all` |
+| Direction of slab z: test, simulation, five sections, all slabs, middle of the slab | `zflow`, `zsim`, `zreal`, `zall`, `zmid` |
+| Stack in the scanner frame (see [docs/models/STACK.md](../../docs/models/STACK.md)) | `build_stack`, `slabinfo`, `build_all`, `split_states`, `stains`, `bench_viewer.mjs` |
