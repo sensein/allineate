@@ -8,7 +8,7 @@
 // from the banner approves by content hash and data scope (the re-encoded layer and a layer added later with the same code on the
 // same data run without being asked again). A layer whose code is not text is refused outright (never shown as empty code, never
 // run). Code that arrives while the panel is open is announced, not shown, and the allow button approves only the code on screen;
-// after "Show the update", it takes no click for a moment. The same approved code on another source volume or on a larger box is
+// after "Show the update", it takes no click for a moment. The same approved code on another source volume or on more planes is
 // asked about again and does not run (review of PR #87), and after a reload every layer waits for review again. A project file with
 // the same layers (P) is restored through the shell's restore() and its code waits in the panel too, named after the file. A shell framed by
 // a page of another origin (F) refuses approval and says why (with no service worker, as in a browser that refuses service workers
@@ -275,7 +275,7 @@ check('B: a layer whose Python code is not text is refused: not offered for revi
   hiddenMsgs.some((m) => /^refused the layer "py: review hidden": its Python code is not text \(a list\)/.test(m))
   && !review.some((i) => i.code === '' || i.layers.some((l) => /review hidden/.test(l.name))) && !bar.shown
   && (await pyLayerNames(fB)).includes('py: review hidden' + NA) && hiddenShare.some((x) => x.name === 'py: review hidden' + NA && x.why === 'not approved')
-  && /not text/.test(hiddenApprove) && hiddenProbe.status === 403,
+  && /not text/.test(hiddenApprove) && hiddenProbe.status === 422,   // the run schema refuses its parameters (#69) before the approval is asked for
   `${JSON.stringify(hiddenMsgs)} | review ${JSON.stringify(review.map((i) => [i.sha256.slice(0, 8), i.decision, i.layers.map((l) => l.name)]))} | approve: ${hiddenApprove} | probe ${JSON.stringify(hiddenProbe)} | bar ${JSON.stringify(bar)}`);
 
 // ---- the open panel does not change under the pointer: code that arrives while it is open is announced, not shown, and the allow
@@ -323,15 +323,15 @@ t0 = Date.now(); let firstProbe = null;
 while (Date.now() - t0 < 240000 && (firstProbe = await probe(fB, 'py: arrived first')).status !== 200) await sleep(2000);
 const ranHidden = /LINK-CODE-RAN hidden/.test(await fB.evaluate(() => window.__hwNg.pyOut || '')) || (await eventsSince(fB, 0)).some((m) => /review hidden/.test(m) && /regenerat/.test(m));
 check('B: the approved code runs; the ignored code and the refused layer stay empty, and the refused code never ran',
-  firstProbe.status === 200 && firstProbe.labeled > 0 && (await probe(fB, 'py: arrived later')).status === 403 && (await probe(fB, 'py: review hidden')).status === 403 && !ranHidden
+  firstProbe.status === 200 && firstProbe.labeled > 0 && (await probe(fB, 'py: arrived later')).status === 403 && (await probe(fB, 'py: review hidden')).status === 422 && !ranHidden
   && [await decisionOf(LATER), await decisionOf(LAST)].every((d) => d === 'declined'), `first ${JSON.stringify(firstProbe)}, hidden ran: ${ranHidden} (${secs(t0)})`);
 await B.page.screenshot({ path: `${OUT}/review_panel_B_approved.png` });
 
-// ---- the same approved code on other data is asked about again (review of PR #87): another source volume, and a larger box.
+// ---- the same approved code on other data is asked about again (review of PR #87): another source volume, and one more plane.
 // The long code was approved on P2's data above; these two layers carry it byte for byte.
 const OTHER = ['4d19a07b-60b1-44e6-9904-7d5cb10f7963', 'bcf26517-0801-4019-a3e4-791540e92cc9'].find((z) => !P2.view.src.ids.includes(z));
 const otherView = { ...P2.view, src: { ids: [OTHER], virtual: false, seams: false } };
-const widerView = { ...P2.view, box: [P2.view.box[0], P2.view.box[1] + 8, P2.view.box[2], P2.view.box[3] + 8] };
+const widerView = { ...P2.view, zB: P2.view.zB + 1 };   // inside the volume: a box past its edge is refused outright (422, #69)
 s0 = await seqOf(fB);
 await addPy('py: review long (other volume)', { ...P2, encoding: 'other volume', view: otherView });
 await addPy('py: review long (wider)', { ...P2, encoding: 'wider', view: widerView });
@@ -343,7 +343,7 @@ const scopeKey = (s) => JSON.stringify(s && [s.ids, s.level, s.box, s.z]);
 const wantScopes = [otherView, widerView].map((v) => scopeKey({ ids: v.src.ids, level: v.level, box: v.box, z: [v.zA, v.zB] }));
 const otherProbe = await probe(fB, 'py: review long (other volume)'), widerProbe = await probe(fB, 'py: review long (wider)');
 const ranMore = (await eventsSince(fB, s0)).filter((m) => /starting regeneration|regenerated segmentation/.test(m));
-check('B: the same approved code on another source volume, or on a box larger by 8 voxels, is asked about again and does not run',
+check('B: the same approved code on another source volume, or on one more plane, is asked about again and does not run',
   bar.shown && bar.state === 'pending' && /^This link carries Python for 2 layers\. Nothing has run\.$/.test(bar.text)
   && JSON.stringify(longItems.filter((i) => i.decision === 'pending').map((i) => scopeKey(i.scope)).sort()) === JSON.stringify([...wantScopes].sort())
   && longItems.some((i) => i.decision === 'approved') && widerProbe.status === 403 && !otherProbe.error && otherProbe.status !== 200 && !ranMore.length
