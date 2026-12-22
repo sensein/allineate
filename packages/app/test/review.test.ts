@@ -170,6 +170,8 @@ describe('ApprovalRecord', () => {
     level: 2,
     box: [100, 300, 1000, 1400],
     z: [20, 29],
+    zl: 24,
+    umPerPx: 4,
     ...over,
   });
   it('keys decisions by the hash of the code and the data it reads, not by the layer id', () => {
@@ -210,6 +212,9 @@ describe('ApprovalRecord', () => {
       ['a box larger by one voxel', sc({ box: [100, 301, 1000, 1400] })],
       ['a box moved', sc({ box: [99, 299, 1000, 1400] })],
       ['one more plane', sc({ z: [19, 29] })],
+      ['another displayed plane (the code reads it)', sc({ zl: 25 })],
+      ['another scale (the code reads it)', sc({ umPerPx: 4.5 })],
+      ['no scale', sc({ umPerPx: null })],
     ];
     for (const [what, s] of more) {
       expect(r.allowed(`id-${what}`, code, s), what).toBe(false);
@@ -273,6 +278,8 @@ describe('scopeOf / scopeCovers / describeScope', () => {
       level: 2,
       box: [94, 418, 5799, 6611],
       z: [21, 30],
+      zl: 25,
+      umPerPx: 4,
     });
     expect(scopeOf({ view: { ...view, src: { ids: ['a', 'b'], virtual: true, seams: true } } })).toMatchObject({
       ids: ['a', 'b'],
@@ -294,6 +301,10 @@ describe('scopeOf / scopeCovers / describeScope', () => {
       { ...view, src: undefined },
       { ...view, src: { ids: [] } },
       { ...view, src: { ids: [7] } },
+      { ...view, zl: undefined },
+      { ...view, zl: '25' },
+      { ...view, umPerPx: '4' },
+      { ...view, umPerPx: Infinity },
     ])
       expect(scopeOf({ kind: 'py', view: v })).toBeNull();
     expect(scopeOf(null)).toBeNull();
@@ -305,10 +316,13 @@ describe('scopeOf / scopeCovers / describeScope', () => {
     expect(scopeCovers({ ...s, box: [100, 400, 5800, 6600] }, s)).toBe(false);
     expect(scopeCovers(s, { ...s, ids: ['other'] })).toBe(false);
     expect(scopeCovers(s, { ...s, seams: true })).toBe(false);
+    expect(scopeCovers(s, { ...s, zl: 26 })).toBe(false); // numbers from the link that the code reads
+    expect(scopeCovers(s, { ...s, umPerPx: 5 })).toBe(false);
   });
   it('says which data, in words, with ends included and the size', () => {
     expect(describeScope(scopeOf({ view }))).toBe(
-      'Reads the volume 1764d98c-6cdf-43f1-b2bc-382354e32f0b, level 2: planes 21–29, y 94–417, x 5799–6610 (9 × 324 × 812 voxels)',
+      'Reads the volume 1764d98c-6cdf-43f1-b2bc-382354e32f0b, level 2: planes 21–29, y 94–417, x 5799–6610 (9 × 324 × 812 voxels), ' +
+        'seen at plane 25, 4 µm per screen pixel',
     );
     expect(describeScope(null)).toMatch(/covers this layer only/);
   });

@@ -276,12 +276,12 @@ document.getElementById('hw-m').addEventListener('change', () => epForModel(docu
 function ensureOption(key) { const s_ = document.getElementById('hw-m'); if (key && ![...s_.options].some((o) => o.value === key)) { const o = new Option(key, key); o.hidden = true; s_.add(o); } return key; }
 // the run context (issue #69): zarr ids this site lists, program and registry model ids, reference-model kinds, and the checked registry's
 // entries run parameters are checked against (backend, precision, tiling: runschema.ts, #133). Without assets.json no run is accepted.
-{ let zarrIds = new Set(); try { zarrIds = new Set((await siteAssets()).map((a) => a.zarr)); } catch (e) { say('could not load assets.json: segmentations from links are refused'); }
+{ let zarrIds = new Set(), stains = new Set(); try { const list = await siteAssets(); zarrIds = new Set(list.map((a) => a.zarr)); stains = new Set(list.map((a) => a.stain)); } catch (e) { say('could not load assets.json: segmentations from links are refused'); }
   // where exported networks' weights come from, as the runtime works it out (#58): registry paths against the site, file names against
   // models/weights/ or the page's ?weights= base; the consent prompt names the file's URL
   let weightsBase = HERE('models/weights/');
   try { if (onnxOpt.weightsBase) weightsBase = new URL(onnxOpt.weightsBase, location.href).href; } catch { /* keep the site's */ }
-  runCtx = { origin: 'link', zarrIds, models: new Set([...Object.keys(index), ...REG.models.map((m) => m.id)]), refKinds: new Set(Object.keys(REF)),
+  runCtx = { origin: 'link', zarrIds, stains, models: new Set([...Object.keys(index), ...REG.models.map((m) => m.id)]), refKinds: new Set(Object.keys(REF)),
     registry: registryMap(REG.models), siteBase: HERE('./'), weightsBase }; }
 const getProgram = async (k) => programs[k] ||= (async () => { const t = await (await fetch(HERE(`models/${index[k].file}`))).text(); return isHier(t) ? parseHier(t) : parseProgram(t); })();
 const sources = {};
@@ -339,8 +339,8 @@ function getPy() {
 }
 // The stain of the data a Python run reads: looked up in the site's asset list by the zarr ids of the image layer it reads (the
 // first image layer, as for models), so it does not depend on layer names (the primary layer is "strip" / "slab (...)", and
-// Explore adds hidden "<stain> (N strips)" layers). '' when unknown. Stored in a Python layer's view, so a layer regenerated from
-// a link uses the same stain.
+// Explore adds hidden "<stain> (N strips)" layers). '' when unknown. Also stored in a Python layer's view, for
+// people who read the file; a layer regenerated from a link looks it up again (#87 review).
 async function stainOf(ids) {
   const a = (await siteAssets().catch(() => [])).find((x) => (ids || []).includes(x.zarr)); return a ? a.stain : '';
 }
@@ -366,7 +366,7 @@ async function pyRead(level, depth, margin) {
   const valid = new Uint8Array((view.zB - view.zA) * (y1 - y0) * (x1 - x0)), data = await src.z.crop(view.level, view.zA, view.zB, y0, y1, x0, x1, valid);
   for (let i = 0; i < data.length; i++) if (!valid[i]) data[i] = NaN;
   if (!pyCtx || !pyCtx.forced) lastPyView = view;
-  const stain = view.stain ?? (await stainOf(view.src.ids));                   // older saved views carry no stain: from their source
+  const stain = await stainOf(view.src.ids);                                    // from the site's list, never from a saved view: it is text the code reads (#87 review)
   return { data, shape: [view.zB - view.zA, y1 - y0, x1 - x0], level: view.level, spacing: [...L.sp], origin: [view.zA, y0, x0], plane: view.zl - view.zA, umPerPx: view.umPerPx ?? 0, stain: stain || '' };
 }
 function pyBlock(flat, shape, view) {
@@ -423,7 +423,8 @@ async function runPyCode(code, ctx) {                                           
 }
 async function computePy(P) {                                                    // regenerate a Python segmentation from its saved code + view
   const code = pythonCodeOf(P); if (code === null) throw new Error('refused: the Python code of this layer is not text');
-  const capture = []; await runPyCode(code, { forced: P.view, capture });
+  // only the fields the approval covers and the panel shows (review.ts, DataScope) reach the code
+  const { level, box, zA, zB, zl, src, umPerPx } = P.view, capture = []; await runPyCode(code, { forced: { level, box, zA, zB, zl, src, umPerPx }, capture });
   const mine = capture.filter((c) => c.name === P.name), blocks = (mine.length ? mine : capture).map((c) => c.block);   // only this layer's ng.segmentation call(s)
   if (!blocks.length) throw new Error('the Python code produced no segmentation');
   { let nz = 0, mx = 0; for (const q of blocks[0].lab) { if (q) nz++; if (q > mx) mx = q; } say(`python: regenerated segmentation, ${nz} labeled voxels, max id ${mx}, view ${JSON.stringify(P.view.box)} z ${P.view.zA}-${P.view.zB}`); }

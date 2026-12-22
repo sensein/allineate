@@ -393,26 +393,28 @@ var isIndex = (v) => Number.isSafeInteger(v) && v >= 0;
 function scopeOf(params) {
   const v = params !== null && typeof params === "object" ? params.view : void 0;
   if (!v || typeof v !== "object") return null;
-  const { level, box, zA, zB, src } = v;
-  if (!isIndex(level) || !isIndex(zA) || !isIndex(zB) || zB <= zA) return null;
+  const { level, box, zA, zB, zl, umPerPx = null, src } = v;
+  if (!isIndex(level) || !isIndex(zA) || !isIndex(zB) || zB <= zA || !isIndex(zl)) return null;
+  if (umPerPx !== null && !(typeof umPerPx === "number" && Number.isFinite(umPerPx))) return null;
   if (!Array.isArray(box) || box.length !== 4 || !box.every(isIndex)) return null;
   const [y0, y1, x0, x1] = box;
   if (y1 <= y0 || x1 <= x0) return null;
   const { ids, virtual, seams } = src && typeof src === "object" ? src : {};
   if (!Array.isArray(ids) || !ids.length || !ids.every((x) => typeof x === "string")) return null;
-  return { ids: [...ids], virtual: !!virtual, seams: !!seams, level, box: [y0, y1, x0, x1], z: [zA, zB] };
+  const z = [zA, zB];
+  return { ids: [...ids], virtual: !!virtual, seams: !!seams, level, box: [y0, y1, x0, x1], z, zl, umPerPx };
 }
 function scopeCovers(a, b) {
-  return a.ids.length === b.ids.length && a.ids.every((id, i) => id === b.ids[i]) && a.virtual === b.virtual && a.seams === b.seams && a.level === b.level && a.box[0] <= b.box[0] && b.box[1] <= a.box[1] && a.box[2] <= b.box[2] && b.box[3] <= a.box[3] && a.z[0] <= b.z[0] && b.z[1] <= a.z[1];
+  return a.ids.length === b.ids.length && a.ids.every((id, i) => id === b.ids[i]) && a.virtual === b.virtual && a.seams === b.seams && a.level === b.level && a.box[0] <= b.box[0] && b.box[1] <= a.box[1] && a.box[2] <= b.box[2] && b.box[3] <= a.box[3] && a.z[0] <= b.z[0] && b.z[1] <= a.z[1] && a.zl === b.zl && a.umPerPx === b.umPerPx;
 }
 function describeScope(s) {
   if (!s) return "Reads: a view that cannot be read as a data scope, so an approval covers this layer only";
   const src = s.virtual ? `the stitched slab of ${s.ids.length === 1 ? "strip" : "strips"} ${s.ids.join(", ")}${s.seams ? " (seams on)" : ""}` : s.ids.length > 1 ? `the strips ${s.ids.join(", ")}` : `the volume ${s.ids[0]}`;
   const [y0, y1, x0, x1] = s.box;
   const size = [s.z[1] - s.z[0], y1 - y0, x1 - x0].map((n) => n.toLocaleString("en-US")).join(" × ");
-  return `Reads ${src}, level ${s.level}: planes ${s.z[0]}–${s.z[1] - 1}, y ${y0}–${y1 - 1}, x ${x0}–${x1 - 1} (${size} voxels)`;
+  return `Reads ${src}, level ${s.level}: planes ${s.z[0]}–${s.z[1] - 1}, y ${y0}–${y1 - 1}, x ${x0}–${x1 - 1} (${size} voxels), seen at plane ${s.zl}${s.umPerPx === null ? "" : `, ${s.umPerPx} µm per screen pixel`}`;
 }
-var scopeText = (s, id) => s ? JSON.stringify([s.ids, s.virtual, s.seams, s.level, s.box, s.z]) : JSON.stringify(["layer", id]);
+var scopeText = (s, id) => s ? JSON.stringify([s.ids, s.virtual, s.seams, s.level, s.box, s.z, s.zl, s.umPerPx]) : JSON.stringify(["layer", id]);
 var ApprovalRecord = class {
   byKey = /* @__PURE__ */ new Map();
   hashOfId = /* @__PURE__ */ new Map();
@@ -653,6 +655,7 @@ function installReviewPanel(o) {
   let shownEntries = [];
   let heldUntil = 0;
   let dismissed = "";
+  const source = () => displayName(o.source(), 200);
   const scans = /* @__PURE__ */ new Map();
   const scanOf = (e) => {
     let s = scans.get(e.sha256);
@@ -671,7 +674,7 @@ function installReviewPanel(o) {
       const n = layerCount(pending);
       const editor = pending.some((e) => e.kind === "editor");
       const what = [n ? `for ${plural(n, "layer")}` : "", editor ? `${n ? "and " : ""}for the Python editor` : ""].filter(Boolean).join(" ");
-      barText.textContent = `${o.source()} carries Python ${what}. Nothing has run.`;
+      barText.textContent = `${source()} carries Python ${what}. Nothing has run.`;
       bar.dataset.state = "pending";
       barReview.textContent = "Review";
       barClose.hidden = true;
@@ -737,7 +740,7 @@ function installReviewPanel(o) {
       el(
         "p",
         "",
-        `${o.source()} carries Python code. Nothing in it has run. Code you approve runs in this page with the page's access: it can read everything the page shows and send it anywhere. Read every line, then approve only code you trust.`
+        `${source()} carries Python code. Nothing in it has run. Code you approve runs in this page with the page's access: it can read everything the page shows and send it anywhere. Read every line, then approve only code you trust.`
       )
     );
     if (framed.length) {
@@ -869,6 +872,9 @@ function installReviewPanel(o) {
     renderBar(es);
     if (!dialog.open) return;
     renderPanel(es);
+    hold();
+  }
+  function hold() {
     const run = dialog.querySelector("#rv-run");
     if (!run || run.disabled) return;
     heldUntil = Date.now() + RUN_HOLD_MS;
@@ -885,6 +891,7 @@ function installReviewPanel(o) {
   function open() {
     renderPanel(o.entries());
     if (!dialog.open) dialog.showModal();
+    hold();
   }
   function close() {
     if (dialog.open) dialog.close();

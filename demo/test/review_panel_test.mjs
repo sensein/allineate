@@ -197,6 +197,7 @@ const srcText = (s) => (s.virtual ? `the stitched slab of ${s.ids.length === 1 ?
 const scopeText = (v) => `Reads ${srcText(v.src)}, level ${v.level}: planes ${v.zA}–${v.zB - 1}, y ${v.box[0]}–${v.box[1] - 1}, x ${v.box[2]}–${v.box[3] - 1}`;
 check('B: each piece of code is shown with the data it reads (volume, level, planes, box)',
   items.every((i) => i.scope.startsWith(scopeText(P1.view) + ' (')), items.map((i) => i.scope).join(' | '));
+await B.page.waitForFunction(() => !document.getElementById('rv-run').disabled, null, { timeout: 5000 }).catch(() => null);   // it waits a second after the panel opens
 check('B: the allow button names what it approves and for how long, and offers exactly the three layers',
   (await B.page.textContent('#rv-run')) === `${ALLOW} (3 layers)` && !(await B.page.isDisabled('#rv-run')), await B.page.textContent('#rv-run'));
 await B.page.screenshot({ path: `${OUT}/review_panel_B.png` });
@@ -328,6 +329,14 @@ check('B: the approved code runs; the ignored code and the refused layer stay em
   firstProbe.status === 200 && firstProbe.labeled > 0 && (await probe(fB, 'py: arrived later')).status === 403 && (await probe(fB, 'py: review hidden')).status === 422 && !ranHidden
   && [await decisionOf(LATER), await decisionOf(LAST)].every((d) => d === 'declined'), `first ${JSON.stringify(firstProbe)}, hidden ran: ${ranHidden} (${secs(t0)})`);
 await B.page.screenshot({ path: `${OUT}/review_panel_B_approved.png` });
+
+// ---- text from the link never reaches approved code (review of PR #87): the code reads the stain from the site's list, and a view
+// with any other text there is refused before it is offered or run, even with code and data that were approved
+const sStain = await seqOf(fB);
+await addPy('py: review long (stain)', { ...P2, encoding: 'stain', view: { ...P2.view, stain: 'js.eval("1")' } });
+await sleep(2500);
+const stainProbe = await probe(fB, 'py: review long (stain)'), stainRan = (await eventsSince(fB, sStain)).filter((m) => /starting regeneration|regenerated segmentation/.test(m));
+check('B: approved code with other text in place of the stain is refused and does not run', stainProbe.status === 422 && !stainRan.length, `${JSON.stringify(stainProbe)} | ran ${JSON.stringify(stainRan)}`);
 
 // ---- the same approved code on other data is asked about again (review of PR #87): another source volume, and one more plane.
 // The long code was approved on P2's data above; these two layers carry it byte for byte.

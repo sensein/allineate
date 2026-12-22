@@ -45,7 +45,7 @@ Then choose:
 
 | Button | What it does |
 | --- | --- |
-| **Allow on this data until reload** | Approves the code shown, by its SHA-256, on the data listed with it, for this page until you reload it or open another view. The layers are computed. A layer added later in the same page with exactly the same code on that data, or on part of it, runs too. The same code on another volume, another level, a larger box or more planes is asked about again, and any other code is reviewed again. Nothing is remembered: reloading the page or opening the link again asks again. |
+| **Allow on this data until reload** | Approves the code shown, by its SHA-256, on the data listed with it, for this page until you reload it or open another view. The layers are computed. A layer added later in the same page with exactly the same code on that data, or on part of it, runs too. The same code on another volume, another level, a larger box, more planes, another displayed plane or another scale is asked about again, and any other code is reviewed again. Nothing is remembered: reloading the page or opening the link again asks again. |
 | **Ignore** | Declines the code. Your editor is left as it was. The layers are renamed `... (not approved)`, stay empty, and are not asked about again in this page. **Regenerate segmentations** does not run them. **Review again** in the banner opens the panel if you change your mind. |
 | **Close** | Decides nothing; the banner stays. |
 
@@ -70,6 +70,8 @@ Python layer, `ng.read()` returns exactly that crop, so this is the data the app
 
 - The same code on the same data, or on part of it (a smaller box, fewer planes, same source and level), runs without
   another review in this page load.
+- `ng.read()` gives the code nothing else from the saved view. It also gives the plane that was displayed and the scale, which the panel shows and
+  the approval covers. The stain comes from this site's own list, and a link with any other text there is refused.
 - The same code on another volume, another level, a box that is larger or moved, or more planes waits for a new
   decision. The panel lists it again with the new data.
 - Code you ignored is not asked about again in this page load, also on other data; you can still approve it from
