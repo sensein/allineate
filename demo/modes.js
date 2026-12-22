@@ -746,7 +746,7 @@ function buildExplore(d) {
     const vis = new Map(d.layers().map((l) => [l.name, l.visible !== false]));
     const list2 = channels.length ? channels : d.currentChannels();
     if (!opened) vTitle.textContent = "The view you opened";
-    chanSig = JSON.stringify(list2.map((c) => [c.layer, vis.get(c.layer) ?? null]));
+    chanSig = JSON.stringify(list2.map((c) => [c.stain, c.layer, vis.get(c.layer) ?? null]));
     chans.replaceChildren(
       ...list2.map((c) => {
         const cb = h("input", {
@@ -772,7 +772,7 @@ function buildExplore(d) {
     }
     const vis = new Map(d.layers().map((l) => [l.name, l.visible !== false]));
     const list2 = channels.length ? channels : d.currentChannels();
-    if (JSON.stringify(list2.map((c) => [c.layer, vis.get(c.layer) ?? null])) !== chanSig) renderChannels();
+    if (JSON.stringify(list2.map((c) => [c.stain, c.layer, vis.get(c.layer) ?? null])) !== chanSig) renderChannels();
   }
   let settle;
   const ready = new Promise((r) => settle = r);

@@ -35,6 +35,8 @@ await to(p, 'LEC'); let s = await state(p); await shown(p, 'LEC'); check('nothin
 await draw(p); await p.evaluate(() => { window.__frame = document.getElementById('ng'); });
 await pick(p, 'YO'); await sleep(500); s = await state(p); await p.screenshot({ path: path.join(SHOTS, 'unsaved.png') });
 check('a traced label: another stain asks first, in the page, and the view is still there', s.asks && /MITU01h3 LEC sample 4/.test(s.text) && /1 traced label /.test(s.text) && s.at === KEY('LEC') && s.edits === 1, JSON.stringify(s));
+const side = () => p.evaluate(() => [...document.querySelectorAll('#ch-rows, #chanpanel')].map((e) => e.textContent).join(' ') + [...document.querySelectorAll('[data-stain]')].filter((e) => e.offsetParent).map((e) => ' box ' + e.dataset.stain).join(''));
+const names = await side(); check('the sidebar still names the stains of the slab on screen', !/Only one stain was imaged/.test(names) && / box LEC box LEC box YO box NN$/.test(names), names.slice(-200));
 await p.keyboard.press('Escape'); await sleep(300); s = await state(p);
 check('Escape stays: the same viewer, its label, and the pickers name it again', !s.asks && s.at === KEY('LEC') && s.pick === KEY('LEC') && s.edits === 1 && await p.evaluate(() => window.__frame === document.getElementById('ng')), JSON.stringify(s));
 const none = await p.evaluate(async (at) => { let opened = false; const q = window.__shell.openSample({ ...at, stain: 'NN', opening: () => { opened = true; } }); document.getElementById('leave-stay').click(); return [await q, opened]; }, AT); s = await state(p);

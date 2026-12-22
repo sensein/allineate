@@ -547,7 +547,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     const vis = new Map(d.layers().map((l) => [l.name, l.visible !== false]));
     const list = channels.length ? channels : d.currentChannels();
     if (!opened) vTitle.textContent = 'The view you opened';
-    chanSig = JSON.stringify(list.map((c) => [c.layer, vis.get(c.layer) ?? null]));
+    chanSig = JSON.stringify(list.map((c) => [c.stain, c.layer, vis.get(c.layer) ?? null]));
     chans.replaceChildren(
       ...list.map((c) => {
         const cb = h('input', {
@@ -574,7 +574,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     }
     const vis = new Map(d.layers().map((l) => [l.name, l.visible !== false]));
     const list = channels.length ? channels : d.currentChannels();
-    if (JSON.stringify(list.map((c) => [c.layer, vis.get(c.layer) ?? null])) !== chanSig) renderChannels();
+    if (JSON.stringify(list.map((c) => [c.stain, c.layer, vis.get(c.layer) ?? null])) !== chanSig) renderChannels();
   }
 
   // ------------------------------------------------------------ load
