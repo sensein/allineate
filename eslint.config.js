@@ -1,9 +1,11 @@
 // ESLint (flat config). Lints the TypeScript packages, their tests and the build tooling with the full rule set. The page
-// sources in demo/ (modules not yet migrated into packages/) get the security rules only (issues #107 and #74) and keep their
-// own style until they move; the generated demo/*.js outputs (linted at their source), vendored bundles, demo/test/ and the
-// archive in pilot/ are not linted.
+// sources in demo/ (modules not yet migrated into packages/) get the security rules (issues #107 and #74) and no-undef
+// (issue #256) only, and keep their own style until they move; the generated demo/*.js outputs (linted at their source),
+// vendored bundles, demo/test/ and the archive in pilot/ are not linted.
 import fs from 'node:fs';
+import path from 'node:path';
 import js from '@eslint/js';
+import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 /**
@@ -19,6 +21,57 @@ export const GENERATED = fs
 export const PAGE_SOURCES = ['demo/**/*.{js,mjs}'];
 /** globals the security rules look for: no-eval refuses window.eval, no-implied-eval a string given to the timers */
 const BROWSER_GLOBALS = { window: 'readonly', self: 'readonly', setTimeout: 'readonly', setInterval: 'readonly' };
+
+/**
+ * Undefined names in the page sources (issue #256): no-undef, with the globals of where each file runs. A page source runs on
+ * a page; one that the runtime's module worker imports (demo/runtime-worker.js, built from packages/runtime/src/worker.ts),
+ * directly or through other modules, runs there as well, and one that the service worker imports (demo/sw.js, from
+ * packages/core/src/sw.ts) would run there: such a file gets only the names that every place it runs in has (no document in
+ * a worker). The entries are the files the pages load as workers: ng-hook.js passes runtime-worker.js to the runtime as its
+ * worker, shell.js and ng-hook.js register sw.js; packages/app/test/no-undef.test.ts checks that no page source starts
+ * another. Neuroglancer and Pyodide are read as properties of window (window.viewer, window.loadPyodide), which no-undef does
+ * not check, so they need no declaration here.
+ */
+const WORKER_ENTRIES = { worker: ['demo/runtime-worker.js'], serviceworker: ['demo/sw.js'] };
+/** demo/ modules an entry imports, directly or through other modules (relative static and dynamic imports) */
+export function importedBy(entry) {
+  const seen = new Set(),
+    todo = [entry];
+  while (todo.length) {
+    const from = todo.pop(),
+      text = fs.readFileSync(new URL(`./${from}`, import.meta.url), 'utf8');
+    for (const m of text.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)['"](\.{1,2}\/[^'"]+)['"]/g)) {
+      const to = path.posix.normalize(path.posix.join(path.posix.dirname(from), m[1]));
+      if (!to.startsWith('demo/') || seen.has(to) || !fs.existsSync(new URL(`./${to}`, import.meta.url))) continue;
+      seen.add(to);
+      todo.push(to);
+    }
+  }
+  return [...seen];
+}
+const pageSource = (f) => /\.m?js$/.test(f) && !GENERATED.includes(f) && !/^demo\/(test|ng)\//.test(f);
+/** the page sources each worker entry reaches: they run on the page and in that worker */
+export const WORKER_SOURCES = Object.fromEntries(
+  Object.entries(WORKER_ENTRIES).map(([kind, entries]) => [kind, [...new Set(entries.flatMap(importedBy))].filter(pageSource).sort()]),
+);
+/** the globals of each place a page source runs in: the page (window), the module worker and the service worker */
+export const PAGE_GLOBALS = { page: globals.browser, worker: globals.worker, serviceworker: globals.serviceworker };
+/**
+ * Config entries for the page sources that also run in a worker: every page name that one of their places lacks is "off"
+ * (later entries add to languageOptions.globals name by name, so this takes back what the page entry and BROWSER_GLOBALS
+ * gave, window among them). Files reached by the same places share an entry.
+ */
+function workerEntries() {
+  const places = new Map();
+  for (const [kind, files] of Object.entries(WORKER_SOURCES)) for (const f of files) places.set(f, [...(places.get(f) || []), kind]);
+  const groups = new Map();
+  for (const [f, kinds] of places) groups.set(kinds.join('+'), [...(groups.get(kinds.join('+')) || []), f]);
+  return [...groups].map(([key, files]) => {
+    const kinds = key.split('+'),
+      lacks = Object.keys({ ...globals.browser, ...BROWSER_GLOBALS }).filter((k) => kinds.some((kind) => !(k in PAGE_GLOBALS[kind])));
+    return { files, languageOptions: { globals: Object.fromEntries(lacks.map((k) => [k, 'off'])) } };
+  });
+}
 
 /**
  * No code made from strings (issue #107): eval in any form (window.eval too), the Function constructor with or without
@@ -117,6 +170,10 @@ export default tseslint.config(
       globals: BROWSER_GLOBALS,
     },
     plugins: { '@typescript-eslint': tseslint.plugin },
-    rules: { ...NO_CODE_FROM_STRINGS_TYPED, ...NO_HTML_FROM_STRINGS },
+    rules: { ...NO_CODE_FROM_STRINGS_TYPED, ...NO_HTML_FROM_STRINGS, 'no-undef': 'error' },
   },
+  // the names each page source may use (issue #256): languageOptions.globals of later entries add to the ones above, and
+  // each entry sets no rule, so the rules above stay whole
+  { files: PAGE_SOURCES, languageOptions: { globals: PAGE_GLOBALS.page } },
+  ...workerEntries(),
 );
