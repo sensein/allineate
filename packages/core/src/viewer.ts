@@ -511,3 +511,28 @@ export async function waitForViewer(w: { viewer?: unknown } = globalThis as { vi
   while (!w.viewer) await sleep(intervalMs);
   return w.viewer as NgViewerLike;
 }
+
+/** The whole-state methods of Neuroglancer's viewer state (`viewer.state`). */
+export interface StateRestoreLike {
+  restoreState(state: unknown): void;
+  reset(): void;
+}
+
+/**
+ * Route every whole-state restore of the viewer through `check` (a state Neuroglancer loads from a URL, its state editor, a
+ * changed hash it was not kept from): `check` returns the state to restore, or null to restore nothing. Without `check` nothing
+ * is routed. Returns the unchecked restore and reset, for states the caller has checked itself.
+ */
+export function guardStateRestore(
+  viewer: { state: StateRestoreLike },
+  check?: (state: unknown) => unknown,
+): { restore(state: unknown): void; reset(): void } {
+  const st = viewer.state;
+  const restore = st.restoreState.bind(st);
+  if (check)
+    st.restoreState = (state: unknown) => {
+      const ok = check(state);
+      if (ok !== null && ok !== undefined) restore(ok);
+    };
+  return { restore, reset: () => st.reset() };
+}

@@ -1,4 +1,6 @@
-// @hwseg/core: view state, field of view, layer list and virtual volumes (the one API over Neuroglancer internals).
+// @hwseg/core: view state, field of view, layer list and virtual volumes (the one API over Neuroglancer internals), and the
+// validation of shared state (sanitizeState, against the run schema shared with the job runtime: runschema.ts) with the budget of
+// work a link may start (RunBudget).
 // Built into demo/core.js by scripts/build.mjs; ng-hook.js imports it from there. See docs/dev/ARCHITECTURE.md.
 export * from './view.js';
 export * from './layers.js';
@@ -10,3 +12,6 @@ export * from './segstore.js';
 export * from './viewer.js';
 export * from './ng-state.js';
 export * from './csp.js';
+export * from './runschema.js';
+export * from './sanitize.js';
+export * from './budget.js';
