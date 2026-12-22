@@ -8,7 +8,7 @@
 // A project can hold several label documents; the page shows one (the one named "trace", else the first). Saving keeps
 // every document of the loaded project under its own name and replaces only the shown one with what the tracing module
 // holds now (byte for byte the same while it is unchanged). Leaving any of them out needs the person's OK (issue #128).
-import { describeProject, PROJECT_LIMITS, PROJECT_SUFFIX, readProject, resolveView, shownText, sniffProject, unknownSources, writeProject } from './project.js';
+import { describeProject, PROJECT_LIMITS, PROJECT_SUFFIX, readProject, resolveView, shownText, sniffProject, writeProject } from './project.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const clip = (s, n = 1200) => (s.length > n ? s.slice(0, n) + '\n...' : s);
@@ -27,7 +27,6 @@ export function modeAfterLoad(savedUi, codePlaced) {
  * (window.__modes: `setMode`), or null without it.
  */
 export function installProject({ $, hook, uiState, restore, onScreen = () => null, unsaved = () => [], savePoint = () => () => {}, banner, assets, modes = () => null }) {
-  const zarrIds = new Set(assets.map((a) => a.zarr));
   const site = () => new URL('.', location.href).href;
   // project: the label documents of the last project loaded ({ file, hook, doc, rev, active, docs: [{ name, text }] }); hook,
   // doc and rev identify the tracing store the shown document `active` went into, so a save can tell whether it changed
@@ -131,12 +130,11 @@ export function installProject({ $, hook, uiState, restore, onScreen = () => nul
     let h = hook(), notes = [];
     if (hasView) {
       const { ng, pythonLayers } = resolveView(p, site(), Date.now().toString(36));
-      const odd = (ng.layers || []).filter((l) => unknownSources({ layers: [l] }, zarrIds).length);
-      if (odd.length && !window.confirm(`The project's view has sources this page does not know:\n\n${unknownSources({ layers: odd }, zarrIds).join('\n')}\n\nLoad them too? Cancel leaves these layers out.`)) {
-        ng.layers = ng.layers.filter((l) => !odd.includes(l)); notes.push(`left out ${odd.length} layer(s) with unknown sources`);
-      }
       const before = h;
-      const opened = await restore({ ui: { ...(p.manifest.view.ui || {}), auto: false }, ng });   // never re-run models on view changes from a file
+      const opened = await restore({ ui: { ...(p.manifest.view.ui || {}), auto: false }, ng });   // checked like a link (state-guard.js); never re-run models on view changes from a file
+      const g = window.__stateGuard && window.__stateGuard.last;
+      if (g && g.refused.length) notes.push(`left out ${g.refused.length} refused part(s) of the view (see the log)`);
+      if (g && g.consented === false) notes.push('left out the layers from other sites or with custom shaders');
       h = await nextHook(before, opened);
       if (pythonLayers.length) notes.push(`Python layer(s) ${pythonLayers.join(', ')} wait for your approval`);
     } else if (!h || !h.trace) throw new Error('the viewer is not ready yet');

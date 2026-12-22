@@ -14,8 +14,16 @@ export interface ZarrLevel {
 export const lacking: Map<string, 'data' | 'place' | 'image'>;
 /** where the archive states that a strip lies: its translation (um, z y x), or null when it gives none */
 export function statedPlace(id: string): Promise<number[] | null>;
+/**
+ * One memory budget for the chunk caches of every open zarr (security review #26, L2): `lru` maps `<zarr serial>/<chunk key>`
+ * to the chunk's zarr, key and bytes, least recently used first; past `max` bytes the oldest go, whichever zarr holds them.
+ */
+export const CHUNK_CACHE: { max: number; bytes: number; lru: Map<string, { z: Zarr; key: string; n: number }> };
 export class Zarr implements VolumeLike {
   constructor(id: string);
+  /** this zarr's decoded chunks (`<level>/<cz>/<cy>/<cx>`), and their bytes; CHUNK_CACHE bounds them */
+  cache: Map<string, Uint16Array>;
+  bytes: number;
   /** ms to wait before each retry of a failed chunk fetch (backoff) */
   static retryDelays: number[];
   base: string;
