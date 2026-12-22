@@ -64,6 +64,11 @@ export interface RunOptions extends Partial<RunLimits> {
    * is never interrupted
    */
   pause?: () => Promise<void>;
+  /**
+   * wraps prepare, which needs no slot: the scheduler may run a more urgent job meanwhile, and the job goes on once it has the
+   * slot again (JobContext.pauseDuring, issue #255)
+   */
+  pauseDuring?: <T>(work: Promise<T>) => Promise<T>;
 }
 
 /** Blended float outputs over one tile core (level voxels, half-open), one array per channel (z, y, x). */
@@ -186,7 +191,9 @@ async function runTiles(job: JobDescription, backend: Backend, o: RunOptions, ho
   throwIfCancelled(signal);
   onProgress?.({ key: job.key, phase: 'prepare', done: 0, total: 0, cached: 0, seconds: 0 });
   const ctx = { ...(signal ? { signal } : {}), ...(o.say ? { say: o.say } : {}) };
-  const prep = await raceCancel(backend.prepare(job, ctx), signal);
+  // a model to load and compile, the level's metadata to read: a more urgent job may run meanwhile (issue #255)
+  const prepared = backend.prepare(job, ctx);
+  const prep = await raceCancel(o.pauseDuring ? o.pauseDuring(prepared) : prepared, signal);
   onProgress?.({ key: job.key, phase: 'prepared', done: 0, total: 0, cached: 0, seconds: seconds(), ...epOf(prep.info) });
   job = clampJob(job, prep);
   const cache = prep.caps.cacheable === false ? null : (o.cache ?? null);

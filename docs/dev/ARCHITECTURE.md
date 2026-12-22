@@ -235,7 +235,9 @@ How the hook uses it:
 - **Regeneration from a link**: `SegmentationStore.compute` submits the parameters to the `link` lane (after a run from
   the view) and calls the same `runtime.run`. A run from the view does not wait behind them (#110): a running regeneration
   pauses before its next tile while the run from the view goes first (`JobContext.pause`, which the runner awaits before
-  each tile), then goes on ahead of the other queued ones. A regeneration is cancelled when its layer leaves the layer list
+  each tile), then goes on ahead of the other queued ones. A regeneration still in its prepare step (a model to load and
+  compile, metadata to read) lets it go first at once: prepare needs no slot, so it goes on alongside that run, and the
+  regeneration takes the slot back before its first tile (`JobContext.pauseDuring`, #255). A regeneration is cancelled when its layer leaves the layer list
   (its result is dropped, so the layer recomputes if it comes back) and when `regenSeg` gives its layer a new source
   (`LinkJobs`, by segmentation id). A link made by the pilot has no `tile` and regenerates on box-aligned tiles
   sized by the pilot's rule within the 1 GiB tile buffer guard (below): the pilot's tiles wherever that guard does not bind
