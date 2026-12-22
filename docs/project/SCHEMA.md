@@ -55,6 +55,7 @@ Saving without names (the page's "include names" off) changes exactly these fiel
 | `created_by` (manifest) | `null` |
 | every provenance `annotator` | `anonymous` |
 | every annotation `author` (who drew a traced shape, label schema 1.2) | `anonymous` |
+| every annotation `properties.edited_by` (who edited a shape loaded from a file, issue #254) | `anonymous` |
 | provenance `params.identity` (display names and the input records' own annotators, written by `hwseg.merge`) | removed (and `params` too, when nothing else is left in it) |
 | provenance `params.exported_annotator` (where earlier merge drafts put the original annotator) | removed |
 | `version.author` and every `history[].author` | `anonymous` |

@@ -576,7 +576,7 @@ function regionRow(r) {
   const go = document.createElement('button'), badge = document.createElement('span'), meta = document.createElement('span');
   go.type = 'button'; go.className = 'region-go'; go.title = 'Go to its plane';
   badge.className = 'label-badge'; badge.textContent = sourceBadge(r.label);
-  meta.className = 'region-meta'; meta.textContent = `${r.kind} · ${AXIS_PLANE[r.axis]} plane ${r.axis} ${r.index}${r.label.term ? ' · ' + r.label.term : ''} · ${r.author || 'anonymous'}${r.loaded ? ' · from a file' : ''}`;
+  meta.className = 'region-meta'; meta.textContent = `${r.kind} · ${AXIS_PLANE[r.axis]} plane ${r.axis} ${r.index}${r.label.term ? ' · ' + r.label.term : ''} · ${r.author || 'anonymous'}${r.loaded ? ' · from a file' : ''}${r.edited_by ? ' · edited by ' + r.edited_by : ''}`;
   go.append(badge, ' ' + r.label.text, meta);
   go.onclick = () => traceDo(async (tt) => { tt.goTo(r.id); });
   const tools = document.createElement('div'); tools.className = 'region-tools';
@@ -598,7 +598,7 @@ function regionRow(r) {
     tools.replaceChildren(inp); inp.focus();
   }, 'Rename it (a free-text label)');
   const del = btn('Delete', 'region-delete', () => traceDo(async (tt) => { await tt.edit(r.id, { op: 'remove' }); }));
-  if (r.loaded) for (const b of [color, relabel, rename, del]) { b.disabled = true; b.title = 'loaded from a file: cannot be edited yet'; }
+  if (r.fixed) for (const b of [color, relabel, rename, del]) { b.disabled = true; b.title = 'loaded from a file: ' + r.fixed; }   // other loaded shapes can be edited (#254)
   tools.append(lab, color, relabel, rename, del); li.append(go, tools);
   return li;
 }

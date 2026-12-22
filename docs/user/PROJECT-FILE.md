@@ -117,8 +117,11 @@ Also not done:
   `trace`, or the first, and keeps the others: **Save project** writes all of them under their own names, unchanged,
   with the shown one as it is now. If you cleared the shown labels, or opened another view after loading, the page asks
   before it leaves any of them out. `hwseg.project` reads all of them.
-- Shapes loaded from a file are shown, filled and listed in the regions list, but cannot be edited, recolored, relabeled
-  or deleted yet: the tracing module marks them "loaded from a file". Their voxels are part of the file's label blocks.
+- Shapes loaded from a file can be moved, reshaped, recolored, relabeled and deleted like new ones (issue #254). An edited
+  shape keeps its author and created time, and the file records who edited it and when (`properties.edited_by`,
+  `properties.edited`); shapes nobody touched are saved exactly as they were. This needs the file's voxels of a label set
+  to be its shapes painted in order. Where another tool painted over them, that set's filled shapes stay as loaded, and
+  the regions list says why ("loaded from a file: ..."). Its lines and unfilled shapes can still be edited, but not filled.
   New shapes drawn after the load can be edited, and saving keeps both.
 - Hiding a shape in the regions list is a choice for this view only and is not saved. The Annotate settings in the file
   (label set, class, add or erase, blind mode) are recorded with the view, but a load does not apply them yet.

@@ -135,6 +135,25 @@ may also carry `properties.color` (`#rrggbb`), the color of its outline set in t
 its class color. Polygons of
 1.0 documents (no `kind`) are filled freehand regions; their label is their `class` from their label set's list.
 
+**Edited shapes (issue #254).** A traced shape loaded from a document and edited in the viewer keeps its `id`, `author`,
+`created`, `label_set` and keys it does not change, and records the edit beside them:
+
+| property | notes |
+|---|---|
+| `properties.edited_by` | who edited it last (the viewer's annotator name); a save without names makes it `anonymous` |
+| `properties.edited` | when, ISO 8601 date-time |
+
+Its `prov` becomes the provenance record of the session that saved the edit (who wrote the change), and its voxels are
+painted with that record. Annotations nobody edited are written unchanged. The two properties are optional and take no
+version: like `properties.color` they sit in the free-form `properties`, which every 1.x reader keeps and writes back, and
+the schema version stays 1.2.0, so 1.3.0 stays free for the merge conventions of #63.
+
+To change a loaded shape's voxels, the viewer splits its label set (`ng.trace.load`, demo/py/ng_prelude.py): it fills every
+filled shape of the set again from its outline (the default fill, as a shared link does), and paints them in the order they
+were drawn (`created`) over the voxels no shape covers. Only when that gives the set back exactly, labels and provenance,
+are a shape's own voxels known; otherwise the set's filled shapes stay as loaded (voxels painted over them by another tool,
+or a custom fill).
+
 **Erase outlines.** `properties.mode` is `"add"` (default) or `"subtract"`. A `subtract` polygon or box records an
 erase: the annotator removed labels inside it, and `class` names the class that was selected while erasing. It is
 not a label of that class. `rasterize_annotation` erases with it (sets the voxels to 0) instead of painting its class.
