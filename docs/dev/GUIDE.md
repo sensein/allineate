@@ -12,6 +12,7 @@ repeat them.
 | Pinned build inputs (actions, Python, Neuroglancer, npm) and how to bump them | [PINS.md](PINS.md) |
 | Exported networks in the browser (ONNX Runtime Web) | [ONNX-BROWSER.md](ONNX-BROWSER.md) |
 | The modes UI (Explore, Annotate, Compare, Review, Workbench) | [docs/design/UI-MODES.md](../design/UI-MODES.md) |
+| Opening other images: files, links, readers | [docs/design/DATA-SOURCES.md](../design/DATA-SOURCES.md) |
 | Using the app | [docs/user/GUIDE.md](../user/GUIDE.md) |
 
 ## Contents
