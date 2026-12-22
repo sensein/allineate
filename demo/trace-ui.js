@@ -63,7 +63,9 @@ const LINE_SHADER = `void main() {
   }
 }`;
 
-export function installTrace({ core, say, openSource, imageSource, segUrl, segSource, pyCall, here, segAlpha }) {
+// linkGate(P, { outlines, voxels }, id): asked before a link's outlines are redrawn (issue #69); throws (a 403) while the person has not
+// agreed, i.e. beyond the automatic budget of the hook's RunBudget. Drawing loads Python (Pyodide) and fills on the main thread.
+export function installTrace({ core, say, openSource, imageSource, segUrl, segSource, pyCall, here, segAlpha, linkGate = () => {} }) {
   const setLayerList = (mutate) => core.setLayers(mutate);                       // only the layer list: view, layout, display dimensions stay
   let store = new TraceStore();
   const opt = { on: false, tool: 'freehand', task: 'regions', cls: 5, mode: 'add', fill: true, simplify: 0.5, smooth: 0, annotator: 'anonymous', label: null };   // simplify: in label voxels
@@ -128,6 +130,15 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     return { type: 'polyline', id: 'trace-' + s.id, points: pts, description: JSON.stringify(m), props: [names.indexOf(s.axis), slab.plane, slab.half, s.color || OUTLINE_COLOR, hidden.has(s.id) ? 1 : 0] };
   }
   const hasLoaded = () => store.edits.some((e) => e.loaded);
+  // What the last export or project file holds: the labels as they were at `rev` of `store`. Labels a link redrew and a file just
+  // loaded count as saved (the link and the file have them). Asked before the view goes (shell.js, unsaved).
+  const mark = () => ({ store, rev: store.rev, edits: new Set(store.edits) });
+  let saved = mark(), filling = 0;                                               // filling: shapes drawn to the end whose fill is being made (the first one loads Python)
+  /** null when nothing would be lost; own: traced labels that are not saved, loaded: a file's labels are part of it, drawing: a shape is not finished */
+  function unsaved() {
+    const changed = store.edits.length > 0 && !(saved.store === store && saved.rev === store.rev);
+    return changed || drawing || filling ? { own: changed ? store.edits.filter((e) => !e.loaded && !(saved.store === store && saved.edits.has(e))).length : 0, changed, loaded: changed && hasLoaded(), drawing: !!drawing || filling > 0 } : null;
+  }
   const drawable = (e) => e.shape && e.shape.vertices.length >= minVertices(e.shape.kind);
   function refreshLayers(drop = new Set(), { segOnly = false } = {}) {
     const tasks = new Set([...store.edits.filter((e) => e.data.length || e.shape).map((e) => e.task), ...Object.keys(TRACE_TASKS).filter((t) => (core.state().layers || []).some((l) => l.name === 'trace: ' + t))]);
@@ -224,7 +235,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   const placing = (kind) => note(`trace: ${kind} - click to add vertices; double-click or Enter finishes${kind === 'polygon' ? ' (or click the first vertex)' : ''}, Backspace removes the last, Esc cancels`);
   function finish() {
     const d = endDrawing();
-    addShape(d.pts, d.axis, d.spec, { kind: d.kind }).catch((e) => note('trace error: ' + (e.message || e)));
+    filling++; addShape(d.pts, d.axis, d.spec, { kind: d.kind }).catch((e) => note('trace error: ' + (e.message || e))).finally(() => { filling--; });
   }
   window.addEventListener('mousedown', (ev) => {
     if (!opt.on || ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.altKey) return; const panel = slicePanelAt(ev.target);
@@ -452,14 +463,33 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
   // outlines of at most MAX_VERTICES points and LINK_MAX_VOXELS bounding-box voxels in total; outlines of labels loaded from a
   // file are never filled (their voxels travel in the exported JSON). Chunks are served as strokes arrive (the layer URL is
   // bumped as the rebuild goes), and a failed rebuild can be retried.
-  let failedAt = 0; const foreign = new Set();
+  // A failed rebuild is tried again on a later chunk request, 5 s after the failure, at most MAX_REBUILD_TRIES times (issue #69).
+  const MAX_REBUILD_TRIES = 3;
+  let failedAt = 0, tries = 0, gaveUp = false; const foreign = new Set();
+  /** the outlines of document P.doc in the view's outline layer, with their metadata, and the axis indices of their points (in the
+   *  outline layer's own dimension order, outlineDims) */
+  function linkItems(P) {
+    const layer = (core.state().layers || []).find((l) => l.name === OUTLINES);
+    const items = ((layer && layer.annotations) || []).map((a) => { try { return { a, m: JSON.parse(a.description || '') }; } catch (e) { return null; } })
+      .filter((x) => x && x.m && x.m.trace && x.m.doc === P.doc);
+    return { items, idx: axisIndices(Object.keys(outlineDims(layer))) || dimIdx() };
+  }
+  /** outlines a rebuild would fill and their bounding boxes in label voxels at the label level (for the automatic budget) */
+  function estimate({ items, idx }, level) {
+    const f = 2 ** Math.max(0, Math.round(+level) || 0); let outlines = 0, voxels = 0;
+    for (const { a, m } of items) {
+      if (outlineSkipReason(m, TRACE_TASKS) || !Array.isArray(a.points) || a.points.length < 4) continue;
+      const pts = a.points.slice(0, -1), ax = constantAxis(pts, idx, 0.1); if (!ax) continue;
+      const span = (i) => { let lo = Infinity, hi = -Infinity; for (const p of pts) { lo = Math.min(lo, p[i]); hi = Math.max(hi, p[i]); } return (hi - lo) / f + 2; };
+      const [pa, pb] = inPlaneAxes(ax); outlines++; voxels += span(idx[pa]) * span(idx[pb]);
+    }
+    return { outlines: Math.min(outlines, LINK_MAX_OUTLINES), voxels: Math.round(voxels) };
+  }
   function startRebuild(P) {
     const prev = { store, doc, grid };
     let started; const startedP = new Promise((r) => { started = r; });
     const done = (async () => {
-      const layer = (core.state().layers || []).find((l) => l.name === OUTLINES);
-      const items = ((layer && layer.annotations) || []).map((a) => { try { return { a, m: JSON.parse(a.description || '') }; } catch (e) { return null; } })
-        .filter((x) => x && x.m && x.m.trace && x.m.doc === P.doc);
+      const { items, idx } = linkItems(P);
       if (!items.length) { foreign.add(P.doc); started(); return; }               // a request for labels this view does not hold (e.g. a stale one from a previous view): leave this page's labels alone
       // shapes from the outlines' descriptions (shapeMeta; an older link's outline is a filled freehand region with no plane data:
       // its axis is the one its points keep constant); points are in the outline layer's own dimension order
@@ -470,13 +500,14 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
         if (why) skip(why, x); else ok.push(x);
       }
       if (ok.length > LINK_MAX_OUTLINES) { for (const x of ok.slice(LINK_MAX_OUTLINES)) skip(`over the limit of ${LINK_MAX_OUTLINES} outlines per link`, x); ok = ok.slice(0, LINK_MAX_OUTLINES); }
-      store = new TraceStore(); doc = P.doc; grid = await makeGrid(P.level, P.src); started();
-      const idx = axisIndices(Object.keys(outlineDims(layer))) || dimIdx(), budget = { left: LINK_MAX_VOXELS, hit: false }; let n = 0, lastRefresh = Date.now();
+      store = new TraceStore(); saved = mark(); doc = P.doc; grid = await makeGrid(P.level, P.src); started();
+      const budget = { left: LINK_MAX_VOXELS, hit: false }; let n = 0, lastRefresh = Date.now();
       for (let i = 0; i < ok.length; i++) {
         const x = ok[i], { a, m, s } = x, pts = s.closed ? a.points.slice(0, -1) : a.points, ax = s.axis || constantAxis(pts, idx, 0.1);
         if (!ax) { skip('not on an x-y, x-z or y-z plane', x); continue; }
         const meta = { ...(s.id ? { id: s.id } : {}), label: s.label, author: s.author || 'anonymous', ...(s.created ? { created: s.created } : {}), ...(s.params ? { params: s.params } : {}), ...(s.color ? { color: s.color } : {}) };
-        if (await addShape(pts, ax, { task: m.task, cls: s.cls, mode: s.mode }, { kind: s.kind, fill: s.fill, simplify: 0, smooth: 0, idx, meta, refresh: false, budget, quiet: true })) n++;
+        const was = store.rev;
+        if (await addShape(pts, ax, { task: m.task, cls: s.cls, mode: s.mode }, { kind: s.kind, fill: s.fill, simplify: 0, smooth: 0, idx, meta, refresh: false, budget, quiet: true })) { n++; if (saved.store === store && saved.rev === was && store.rev === was + 1) saved = mark(); }   // not when the person drew meanwhile
         else if (!budget.hit) { skip(failWhy.replace(/[;(].*/, '').trim() || 'not drawn', x); rebuildLog.push({ id: a.id, axis: ax, why: failWhy }); }
         if (budget.hit) { skipped[`over the link limit of ${LINK_MAX_VOXELS / 1e6}M voxels`] = ok.length - n; for (const y of ok.slice(i)) pin.add(y.a.id); break; }
         if (Date.now() - lastRefresh > 1500) { lastRefresh = Date.now(); refreshLayers(new Set(), { segOnly: true }); note(`trace: redrawing the link's labels, ${n} of ${ok.length} outlines...`); }
@@ -492,10 +523,14 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     })();
     rebuilding = { started: Promise.race([startedP, done]), done };
     done.then(() => { if (foreign.has(P.doc)) rebuilding = null; }, () => {});
-    done.catch((e) => { failedAt = Date.now(); store = prev.store; doc = prev.doc; grid = prev.grid; rebuilding = null; started(); note('trace: could not redraw the link\'s labels (will retry): ' + (e.message || e)); });
+    done.then(() => { tries = 0; }, () => {});
+    done.catch((e) => { failedAt = Date.now(); store = prev.store; doc = prev.doc; grid = prev.grid; rebuilding = null; started(); note(`trace: could not redraw the link's labels (${tries < MAX_REBUILD_TRIES ? 'will retry' : 'gave up'}): ` + (e.message || e)); });
   }
-  async function serve(P, x0, x1, y0, y1, z0, z1, vo) {
-    if (P.doc !== doc && !foreign.has(P.doc) && !store.edits.length && !rebuilding && Date.now() - failedAt > 5000) startRebuild(P);
+  async function serve(P, x0, x1, y0, y1, z0, z1, vo, id) {
+    if (P.doc !== doc && !foreign.has(P.doc) && !store.edits.length && !rebuilding && Date.now() - failedAt > 5000) {
+      if (tries >= MAX_REBUILD_TRIES) { if (!gaveUp) { gaveUp = true; note(`trace: could not redraw the link's labels in ${MAX_REBUILD_TRIES} attempts; reload the page to try again`); } }
+      else { const link = linkItems(P); if (link.items.length) linkGate(P, estimate(link, P.level), id); tries++; startRebuild(P); }   // linkGate throws while the person has not agreed
+    }
     if (rebuilding) await rebuilding.started.catch(() => {});
     if (P.doc !== doc) return new Uint32Array((x1 - x0) * (y1 - y0) * (z1 - z0));
     const edits = hidden.size ? store.edits.filter((e) => !(e.shape && hidden.has(e.shape.id))) : store.edits;   // hidden shapes: not in this view's fill
@@ -554,7 +589,7 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
       shape: { id: o.id, kind: o.kind, closed: isClosedKind(o.kind), fill: !!o.fill && isClosedKind(o.kind), mode: o.mode, cls: o.cls, label: o.label, axis: o.axis, index: o.index, level: grid.level,
         vertices: o.vertices, author: o.author || '', created: o.created || '', ...(o.params ? { params: o.params } : {}), ...(shapeColor(o.color) ? { color: shapeColor(o.color) } : {}) } });
     if (!edits.length) edits.push({ id: store.newId(), task: Object.keys(TRACE_TASKS)[0], box: [0, 0, 0, 0, 0, 0], data: new Uint8Array(0), fill: null, loaded: bid });   // keeps the file for export
-    store.add(...edits); refreshLayers();
+    const kept = !unsaved(); store.add(...edits); if (kept) saved = mark(); refreshLayers();
     note(`trace: loaded ${r.meta.blocks.length} label blocks and ${r.meta.outlines.length} outlines (level ${grid.level})${madeBy([...r.meta.blocks, ...r.meta.outlines])}; links cannot carry loaded labels, export instead`);
     return { blocks: r.meta.blocks.length, outlines: r.meta.outlines.length };
   }
@@ -586,6 +621,8 @@ export function installTrace({ core, say, openSource, imageSource, segUrl, segSo
     trace: (points, axis, spec = {}, o = {}) => addShape(points, axis, { task: opt.task, cls: opt.cls, mode: opt.mode, ...spec }, o),    // scripted shapes (global points); o: { kind, fill, ... }
     shapes: () => store.edits.filter((e) => e.shape).map((e) => ({ ...JSON.parse(JSON.stringify(e.shape)), task: e.task, ...(e.loaded ? { loaded: true } : {}) })),
     fillPolylines, exportJson, loadJson, loadFile,
+    // take mark() before an export starts and give it to saved() once the file is out: what was drawn in between stays unsaved
+    unsaved, mark, saved(m) { saved = m; },
     // shape editing (#147): the selection, and one edit of a shape (a ShapeOp of trace.ts: move / insert / delete a vertex,
     // translate, simplify (tol in label voxels), close / open; or { op: 'remove' }); each is one undo step
     select(id = null) { if (id !== null && !store.shapeEdit(id)) throw new Error(`no shape ${id} in this view`); select(id); return id; },

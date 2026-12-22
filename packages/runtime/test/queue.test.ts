@@ -1,7 +1,9 @@
 // Issue #110: a run from the view does not wait behind regenerations from a link (a running link job pauses before its next
-// tile, queued ones wait), and a link job is cancelled when its layer leaves the layer list or gets a new source.
+// tile, queued ones wait), and a link job is cancelled when its layer leaves the layer list or gets a new source. Issue #255:
+// nor behind one still preparing (prepare needs no slot).
 import { describe, expect, it } from 'vitest';
 import {
+  ByteLru,
   CancelledError,
   JobScheduler,
   LAYER_REGENERATED,
@@ -11,6 +13,7 @@ import {
   describeJob,
   isCancelled,
   runJob,
+  throwIfCancelled,
   type Backend,
   type JobContext,
   type PreparedJob,
@@ -220,5 +223,173 @@ describe('LinkJobs: link jobs by layer (issue #110)', () => {
     await expect(b.promise).rejects.toThrow(LAYER_REGENERATED);
     await expect(a2.promise).rejects.toThrow(LAYER_REGENERATED);
     expect(links.cancel('A')).toEqual([]);
+  });
+});
+
+describe('a regeneration still preparing lets a run from the view go first (issue #255)', () => {
+  const job = (name: string) =>
+    describeJob({
+      kind: 'vessels',
+      model: 'hier_vessels',
+      level: 1,
+      box: [0, 200, 0, 200],
+      zA: 4,
+      zB: 5,
+      zA2: 4,
+      zB2: 5,
+      src: { ids: [name] },
+    });
+  /**
+   * a backend whose prepare takes `steps` steps of `ms` (a model to load and compile, metadata to read) and checks its signal
+   * before each, as the real ones do; tiles of 100 voxels take 5 ms
+   */
+  function preparing(name: string, log: string[], o: { steps?: number; ms?: number; fail?: string } = {}): Backend {
+    return {
+      id: 'fake',
+      async prepare(j, ctx): Promise<PreparedJob> {
+        for (let i = 0; i < (o.steps ?? 3); i++) {
+          throwIfCancelled(ctx?.signal);
+          log.push(`${name} prepare ${i}`);
+          await sleep(o.ms ?? 20);
+        }
+        if (o.fail) throw new Error(o.fail);
+        throwIfCancelled(ctx?.signal);
+        log.push(`${name} prepared`);
+        return {
+          key: j.key,
+          core: 100,
+          halo: 0,
+          align: 'box',
+          bounds: [1000, 1000],
+          caps: { id: 'fake', gpu: false, worker: false, blend: 'crop', viewIndependent: true },
+        };
+      },
+      async runTile(_p, j, t): Promise<TileOutput> {
+        log.push(`${name} tile ${t.index}`);
+        await sleep(5);
+        return { lab: new Uint32Array(100 * 100), z0: j.z.zA2, z1: j.z.zB2, n: 0 };
+      },
+    };
+  }
+  /** a regeneration from a link, run as the hook runs it */
+  const regenerate = (s: JobScheduler, name: string, b: Backend, cache: ByteLru<TileOutput> | null = null) =>
+    s.submit((ctx) => runJob(job(name), b, { cache, signal: ctx.signal, pause: ctx.pause, pauseDuring: ctx.pauseDuring }), {
+      lane: 'link',
+      priority: 1,
+    });
+  /** a run from the view (Detect): a step of `ms` */
+  const detect = (s: JobScheduler, log: string[], ms = 5) =>
+    s.submit(
+      async () => {
+        log.push('view start');
+        await sleep(ms);
+        log.push('view end');
+      },
+      { lane: 'view' },
+    );
+
+  it('Detect pressed during a slow prepare starts at once, before the prepare ends and so before the first tile', async () => {
+    const log: string[] = [];
+    const s = new JobScheduler({ lanes });
+    const link = regenerate(s, 'link', preparing('link', log));
+    await until(() => log.includes('link prepare 0'));
+    await detect(s, log).promise;
+    const r = await link.promise;
+    // before #255 the view's run waited for the whole prepare: ['link prepare 0', 'link prepare 1', 'link prepare 2',
+    // 'link prepared', 'view start', ...]
+    expect(log.slice(0, 3)).toEqual(['link prepare 0', 'view start', 'view end']);
+    expect(log.slice(3)).toEqual([
+      'link prepare 1',
+      'link prepare 2',
+      'link prepared',
+      'link tile 0',
+      'link tile 1',
+      'link tile 2',
+      'link tile 3',
+    ]);
+    expect(r).toMatchObject({ nUsed: 4, complete: true });
+    expect(s.history.find((h) => h.id === link.id)).toMatchObject({ state: 'done', pauses: 1 });
+  });
+
+  it('a longer run from the view: the prepare goes on alongside it, and the first tile waits for its end', async () => {
+    const log: string[] = [];
+    const ev: SchedulerEvent[] = [];
+    const s = new JobScheduler({ lanes, onEvent: (e) => ev.push(e) });
+    const link = regenerate(s, 'link', preparing('link', log));
+    await until(() => log.includes('link prepare 0'));
+    await detect(s, log, 120).promise;
+    await link.promise;
+    expect(log.indexOf('view start')).toBe(1);
+    expect(log.indexOf('link prepared')).toBeLessThan(log.indexOf('view end'));
+    expect(log.indexOf('link tile 0')).toBe(log.indexOf('view end') + 1);
+    expect(ev.filter((e) => e.type === 'paused' || e.type === 'resumed').map((e) => [e.type, e.job.id])).toEqual([
+      ['paused', link.id],
+      ['resumed', link.id],
+    ]);
+  });
+
+  it('after the run from the view, the regeneration goes on ahead of the queued ones; none overtakes it while it prepares', async () => {
+    const log: string[] = [];
+    const s = new JobScheduler({ lanes });
+    const l1 = regenerate(s, 'l1', preparing('l1', log));
+    const l2 = regenerate(s, 'l2', preparing('l2', log, { steps: 1, ms: 1 }));
+    await until(() => log.includes('l1 prepare 0'));
+    await detect(s, log).promise;
+    await Promise.all([l1.promise, l2.promise]);
+    expect(log.indexOf('l2 prepare 0')).toBeGreaterThan(log.indexOf('l1 tile 3'));
+    // without a run from the view, a regeneration of the same priority waits for the one preparing to end
+    const log2: string[] = [];
+    const s2 = new JobScheduler({ lanes });
+    const a = regenerate(s2, 'a', preparing('a', log2));
+    const b = regenerate(s2, 'b', preparing('b', log2, { steps: 1, ms: 1 }));
+    await Promise.all([a.promise, b.promise]);
+    expect(log2.indexOf('b prepare 0')).toBeGreaterThan(log2.indexOf('a tile 3'));
+    expect(s2.stats.paused).toBe(0);
+  });
+
+  it('a cancelled preparing regeneration stops at the next step, and nothing of it is kept', async () => {
+    const log: string[] = [];
+    const s = new JobScheduler({ lanes });
+    const links = new LinkJobs();
+    const cache = new ByteLru<TileOutput>(1e9, Infinity, 1e9);
+    // its layer removed while it prepares, with Detect running meanwhile
+    const a = regenerate(s, 'a', preparing('a', log, { ms: 30 }), cache);
+    links.track('A', a, true);
+    await until(() => log.includes('a prepare 0'));
+    const v = detect(s, log, 60);
+    expect(s.queued.find((q) => q.id === a.id)?.state).toBe('paused');
+    expect(links.sync(new Set())).toEqual(['A']);
+    expect(await a.promise.catch((e: unknown) => isCancelled(e) && (e as CancelledError).reason)).toBe(LAYER_REMOVED);
+    await v.promise;
+    // regenSeg while it prepares, with no other job
+    const b = regenerate(s, 'b', preparing('b', log, { ms: 30 }), cache);
+    links.track('B', b, true);
+    await until(() => log.includes('b prepare 0'));
+    expect(links.cancel('B')).toEqual(['B']);
+    expect(await b.promise.catch((e: unknown) => isCancelled(e) && (e as CancelledError).reason)).toBe(LAYER_REGENERATED);
+    await sleep(80); // what the prepares would have done next
+    expect(log).toEqual(['a prepare 0', 'view start', 'view end', 'b prepare 0']);
+    expect(cache.stats).toMatchObject({ entries: 0, reserved: 0 });
+    expect(links.size).toBe(0);
+    expect(s.history.filter((h) => h.state === 'cancelled').map((h) => h.reason)).toEqual([LAYER_REMOVED, LAYER_REGENERATED]);
+    expect(s.stats).toMatchObject({ cancelled: 2, dropped: 0 });
+    expect(s.idle).toBe(true);
+  });
+
+  it('a prepare that fails while the run from the view goes first ends the regeneration at once', async () => {
+    const log: string[] = [];
+    const s = new JobScheduler({ lanes });
+    const link = regenerate(s, 'link', preparing('link', log, { steps: 1, fail: 'no weights' }));
+    await until(() => log.includes('link prepare 0'));
+    const v = detect(s, log, 100);
+    await expect(link.promise).rejects.toThrow('no weights');
+    expect(log).toEqual(['link prepare 0', 'view start']); // before the view's run ends
+    await v.promise;
+    expect(s.history.map((h) => [h.lane, h.state])).toEqual([
+      ['link', 'failed'],
+      ['view', 'done'],
+    ]);
+    await sleep(0); // the slot frees just after the job settles
+    expect([s.running, s.queued]).toEqual([[], []]);
   });
 });

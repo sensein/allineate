@@ -9,6 +9,7 @@ import {
   claimRank,
   encodeParams,
   registerVolumeWorker,
+  reloadAddress,
   replyText,
   segInfo,
   slabProvider,
@@ -426,6 +427,16 @@ describe('segmentation store: regeneration from a link', () => {
 });
 
 describe('worker registration', () => {
+  it('reloads at the address with the virtual volume, also when the hash has just lost its layers', () => {
+    const link =
+      'https://h/a/ng/index.html#!%7B%22layers%22:%5B%22https:%2F%2Fh%2Fa%2Fvirtual%2F' + '0'.repeat(32) + '%2Fslab%2Fx%22%5D%7D';
+    const bare = 'https://h/a/ng/index.html#!%7B%22layout%22:%22xy%22%7D';
+    expect(reloadAddress(link, link)).toBe(link);
+    expect(reloadAddress(bare, link)).toBe(link);
+    expect(reloadAddress(link + '&moved', link)).toBe(link + '&moved'); // where the page is now counts first
+    expect(reloadAddress(bare, bare)).toBeNull();
+    expect(reloadAddress(bare)).toBeNull();
+  });
   it('reloads once when a page opened from a link is not controlled yet', async () => {
     const reload = vi.fn();
     const c = { register: vi.fn(async () => ({})), ready: Promise.resolve({}), controller: null };

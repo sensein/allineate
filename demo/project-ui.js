@@ -8,7 +8,7 @@
 // A project can hold several label documents; the page shows one (the one named "trace", else the first). Saving keeps
 // every document of the loaded project under its own name and replaces only the shown one with what the tracing module
 // holds now (byte for byte the same while it is unchanged). Leaving any of them out needs the person's OK (issue #128).
-import { describeProject, PROJECT_LIMITS, PROJECT_SUFFIX, readProject, resolveView, shownText, sniffProject, unknownSources, writeProject } from './project.js';
+import { describeProject, PROJECT_LIMITS, PROJECT_SUFFIX, readProject, resolveView, shownText, sniffProject, writeProject } from './project.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const clip = (s, n = 1200) => (s.length > n ? s.slice(0, n) + '\n...' : s);
@@ -23,11 +23,10 @@ export function modeAfterLoad(savedUi, codePlaced) {
 
 /**
  * Wire the "Project file" controls. `restore({ ui, ng })` opens a saved view in a new Neuroglancer frame (shell.js); `hook()` is
- * that frame's window.__hwNg; `assets` the DANDI zarr rows (assets.json) the sources are described with; `modes()` the modes UI
+ * that frame's window.__hwNg, `onScreen()` the slab on screen (restore resolves to the one it opened); `assets` the DANDI zarr rows (assets.json) the sources are described with; `modes()` the modes UI
  * (window.__modes: `setMode`), or null without it.
  */
-export function installProject({ $, hook, uiState, restore, banner, assets, modes = () => null }) {
-  const zarrIds = new Set(assets.map((a) => a.zarr));
+export function installProject({ $, hook, uiState, restore, onScreen = () => null, unsaved = () => [], savePoint = () => () => {}, banner, assets, modes = () => null }) {
   const site = () => new URL('.', location.href).href;
   // project: the label documents of the last project loaded ({ file, hook, doc, rev, active, docs: [{ name, text }] }); hook,
   // doc and rev identify the tracing store the shown document `active` went into, so a save can tell whether it changed
@@ -76,7 +75,7 @@ export function installProject({ $, hook, uiState, restore, banner, assets, mode
 
   async function save() {
     const h = hook(); if (!h || !h.ready || !h.viewState) throw new Error('the viewer is not ready yet');
-    const { labels, said } = await labelsToSave(h);
+    const done = savePoint(h), { labels, said } = await labelsToSave(h);
     const names = $('proj-names').checked, who = $('trace-annotator').value.trim();
     const { bytes, report } = await writeProject({
       ng: h.viewState(), ui: uiState(), labels, editorCode: $('proj-editor').checked ? $('pycode').value : null,
@@ -85,15 +84,18 @@ export function installProject({ $, hook, uiState, restore, banner, assets, mode
     });
     const name = `allineate-project-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}${PROJECT_SUFFIX}`, a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/zip' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    done();
     const docs = said.length ? ` Label documents: ${said.join(', ')}.` : '';
     say(`saved ${name} (${(bytes.length / 1024).toFixed(0)} KB). It contains: ${report.contains.join('; ')}.${docs}`);
     return { name, bytes, report };
   }
 
   /** the new frame's hook, once it is ready and Neuroglancer has the image layer */
-  async function nextHook(before, timeoutMs = 180000) {
+  async function nextHook(before, opened, timeoutMs = 180000) {
     const t0 = Date.now();
     while (Date.now() - t0 < timeoutMs) {
+      // the file's labels belong to its own slab: never put them on another one that was chosen meanwhile
+      if (!opened || onScreen() !== opened) throw new Error('another slab was chosen, or the project\'s slab could not be opened: its labels were not loaded');
       const h = hook();
       try { if (h && h !== before && h.ready && h.trace && (h.viewState().layers || []).some((l) => l.type === 'image')) return h; } catch (e) { /* starting */ }
       await sleep(300);
@@ -115,8 +117,10 @@ export function installProject({ $, hook, uiState, restore, banner, assets, mode
     }
     const p = await readProject(bytes);                                            // validated; nothing in it has run
     const view = p.manifest.view.neuroglancer, hasView = (view.layers || []).length > 0;
+    const lost = unsaved(hasView ? p.manifest.view.ui || {} : null);
     const ask = `Load the project file ${file.name}?\n\n${describeProject(p).map((l) => '- ' + l).join('\n')}\n\n`
-      + (hasView ? 'It replaces the current view and its traced labels.' : 'It has no view: its labels replace the traced labels of the current view.');
+      + (hasView ? 'It replaces the current view and its traced labels.' : 'It has no view: its labels replace the traced labels of the current view.')
+      + (lost.length ? `\n\nNot saved in the current view, and lost:\n${lost.map((l) => '- ' + l).join('\n')}` : '');
     if (!window.confirm(ask)) { say(`did not load ${file.name}`); return; }
     // the modes UI: the mode the project was saved in, before its view comes (a new viewer gets that mode's layout: Annotate
     // shows one plane, Explore and Workbench keep the file's); Workbench as well when the panel code is placed below
@@ -126,13 +130,12 @@ export function installProject({ $, hook, uiState, restore, banner, assets, mode
     let h = hook(), notes = [];
     if (hasView) {
       const { ng, pythonLayers } = resolveView(p, site(), Date.now().toString(36));
-      const odd = (ng.layers || []).filter((l) => unknownSources({ layers: [l] }, zarrIds).length);
-      if (odd.length && !window.confirm(`The project's view has sources this page does not know:\n\n${unknownSources({ layers: odd }, zarrIds).join('\n')}\n\nLoad them too? Cancel leaves these layers out.`)) {
-        ng.layers = ng.layers.filter((l) => !odd.includes(l)); notes.push(`left out ${odd.length} layer(s) with unknown sources`);
-      }
       const before = h;
-      await restore({ ui: { ...(p.manifest.view.ui || {}), auto: false }, ng });   // never re-run models on view changes from a file
-      h = await nextHook(before);
+      const opened = await restore({ ui: { ...(p.manifest.view.ui || {}), auto: false }, ng });   // checked like a link (state-guard.js); never re-run models on view changes from a file
+      const g = window.__stateGuard && window.__stateGuard.last;
+      if (g && g.refused.length) notes.push(`left out ${g.refused.length} refused part(s) of the view (see the log)`);
+      if (g && g.consented === false) notes.push('left out the layers from other sites or with custom shaders');
+      h = await nextHook(before, opened);
       if (pythonLayers.length) notes.push(`Python layer(s) ${pythonLayers.join(', ')} wait for your approval`);
     } else if (!h || !h.trace) throw new Error('the viewer is not ready yet');
     if (p.labels.length) {

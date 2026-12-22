@@ -429,8 +429,33 @@ function channelVolume(l) {
   const ids = zarrIdsOf(l);
   return ids.length ? { kind: "zarr", ids } : null;
 }
+var SP_TOL = 2e-4;
 function sameSpacing(a, b, tol = 1e-6) {
   return a.length === b.length && a.every((v, i) => Math.abs(v - (b[i] ?? NaN)) <= tol * Math.max(1, Math.abs(v)));
+}
+function statedGap(a, b, tol = 0) {
+  let best = null;
+  let over = 0;
+  let shared = 0;
+  for (const [n, p] of a) {
+    const q = b.get(n);
+    if (!q) continue;
+    shared++;
+    let far = false;
+    for (const [d, axis] of ["z", "y", "x"].entries()) {
+      const um = Math.abs((q[d] ?? 0) - (p[d] ?? 0));
+      far ||= um > tol;
+      if (!best || um > best.um) best = { axis, um };
+    }
+    if (far) over++;
+  }
+  return best && { ...best, over, shared };
+}
+function gapText(stain, g) {
+  const mm = `${(g.um / 1e3).toFixed(1)} mm`;
+  if (g.over >= g.shared) return `${stain} is ${g.shared > 1 ? "up to " : ""}${mm}`;
+  if (g.over === 1) return `one strip of ${stain} is ${mm}`;
+  return `${2 * g.over > g.shared ? "most" : "some"} strips of ${stain} are up to ${mm}`;
 }
 function offsetTransform(origin0, origin, spUm) {
   const t = [2, 1, 0].map((a) => r3(((origin[a] ?? 0) - (origin0[a] ?? 0)) / (spUm[a] ?? 1)));
@@ -465,6 +490,7 @@ export {
   LUTS,
   MAX_CHANNELS,
   PRESETS,
+  SP_TOL,
   acquisitionStains,
   activeChannel,
   applyChannelState,
@@ -479,6 +505,7 @@ export {
   channelState,
   channelVolume,
   controlDefaults,
+  gapText,
   isChannelShader,
   isShown,
   layerPatches,
@@ -497,5 +524,6 @@ export {
   setOverlay,
   setSolo,
   stainFromName,
+  statedGap,
   zarrIdsOf
 };

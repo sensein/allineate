@@ -29,10 +29,13 @@ import {
   exportReview,
   progress,
   randomQueue,
+  readQueue,
   reviewCsv,
+  sameStrips,
+  slabTitle,
   step,
-  validateQueue,
   type Decision,
+  type ReviewSlab,
   type ReviewState,
 } from './review.js';
 import {
@@ -64,6 +67,7 @@ interface TraceLike {
   set(o: Record<string, unknown>): unknown;
   readonly status: string;
   readonly canUndo?: boolean;
+  info?(): { drawing?: boolean };
 }
 interface CoreLike {
   viewer: NgLayoutViewerLike;
@@ -76,9 +80,20 @@ interface HookLike {
   core?: CoreLike;
   trace?: TraceLike;
 }
+/** The slab on screen (demo/shell.js sets it together with the layers) */
+export interface SlabName {
+  sub: string;
+  stain: string;
+  sample: string;
+  session: string;
+  mode: string;
+}
 export interface ShellLike extends ExploreShell {
   hook(): HookLike | null | undefined;
-  readonly current: { ids: string[]; sp: number[]; off: number[]; shape: number[]; channels?: Channel[] } | null;
+  /** the page's question before unsaved work goes (demo/shell.js): true when the person goes on without it */
+  askReview?(decisions: number): Promise<boolean | null>;
+  askShape?(): Promise<boolean | null>;
+  readonly current: { ids: string[]; sp: number[]; off: number[]; shape: number[]; channels?: Channel[]; at?: SlabName } | null;
 }
 export interface ModesApi {
   readonly mode: ModeName;
@@ -87,6 +102,10 @@ export interface ModesApi {
   linkState(): Record<string, unknown>;
   readonly session: ModeSession;
   readonly review: ReviewState;
+  /** decisions of the review that no export holds yet */
+  readonly unsavedReview: number;
+  /** empty the queue and its decisions (the person left its slab) */
+  dropReview(): void;
   /** a message for the status line from reading the link ('' if none) */
   readonly notice: string;
 }
@@ -145,6 +164,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   let session = decoded.session;
   let review: ReviewState = emptyReview();
   let reviewReturn: number | null = null;
+  let exportedRecords = review.records; // the decisions of the last export
+  let linkSlab: ReviewSlab | null = null; // the slab a link's queue belongs to: the first one on screen
   const { shell } = o;
 
   await new Promise<void>((res) => {
@@ -163,7 +184,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       textContent: MODE_SPECS[m].label,
       title: MODE_SPECS[m].hint,
       dataset: { mode: m },
-      onclick: () => setMode(m),
+      onclick: () => chooseMode(m),
     });
     modeButtons.set(m, b);
     switcher.append(b);
@@ -277,8 +298,9 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     },
     layers: () => core()?.layers() ?? [],
     currentChannels: () => shell.current?.channels ?? [],
+    onScreen: () => shell.current?.at ?? null,
     onState: () => render(),
-    goMode: (m) => setMode(m),
+    goMode: (m) => chooseMode(m),
     log: (msg, kind = 'info') => {
       notice?.remove();
       notice = h('span', { className: 'hw-notice', role: kind === 'error' ? 'alert' : 'status' }, msg);
@@ -483,7 +505,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   // ------------------------------------------------------------ Review
   const qList = h('ol', { id: 'hw-queue' });
   const qProgress = h('p', { className: 'note', id: 'hw-progress' });
-  const qFile = h('input', { type: 'file', accept: '.json,application/json', onchange: () => loadQueue() });
+  const qSlab = h('p', { className: 'note', id: 'hw-queue-slab' });
+  const qFile = h('input', { type: 'file', id: 'hw-queue-file', accept: '.json,application/json', onchange: () => loadQueue() });
   panel(
     'review',
     'left',
@@ -491,12 +514,18 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     qProgress,
     h(
       'button',
-      { type: 'button', id: 'hw-newqueue', onclick: () => newQueue(), title: 'Random fields of view on this plane of the open volume' },
+      {
+        type: 'button',
+        id: 'hw-newqueue',
+        onclick: () => void askNewQueue(),
+        title: 'Random fields of view on this plane of the open volume',
+      },
       'New queue: 20 random views',
     ),
     h('button', { type: 'button', id: 'hw-addview', onclick: () => addView() }, 'Add this view'),
     h('label', {}, 'Load a queue (JSON)'),
     qFile,
+    qSlab,
     qList,
   );
   const itemTitle = h('h3', { id: 'hw-item' }, 'No item');
@@ -818,6 +847,15 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     if (to === 'workbench') renderWbLayers();
   }
 
+  /** a mode the person picks: leaving Annotate would end a shape that is being drawn, so the page asks first */
+  function chooseMode(to: ModeName, then: () => void = () => setMode(to)) {
+    if (session.mode !== 'annotate' || to === 'annotate' || !shell.askShape || !shell.hook()?.trace?.info?.().drawing) return then();
+    void shell.askShape().then((go) => {
+      if (go) then();
+      else byId('ng')?.focus(); // Enter and Esc go to the drawing again
+    });
+  }
+
   /** the channel manager into the mode's place, open or folded as that mode last had it */
   function placeChannels() {
     const slot = chanSlots[session.mode];
@@ -838,9 +876,11 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   }
 
   function showData() {
-    if (session.mode !== 'explore') setMode('explore');
-    explore.show('browse');
-    byId('hw-ex-sub')?.focus();
+    chooseMode('explore', () => {
+      if (session.mode !== 'explore') setMode('explore');
+      explore.show('browse');
+      byId('hw-ex-sub')?.focus();
+    });
   }
 
   // ------------------------------------------------------------ Annotate actions
@@ -1120,6 +1160,33 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   }
 
   // ------------------------------------------------------------ Review actions
+  const slabNow = (): ReviewSlab | null => {
+    const cur = shell.current;
+    if (!cur) return null;
+    const { sub = '', stain = '', sample = '', session: ses = '', mode = cur.ids.length > 1 ? 'slab' : 'strip' } = cur.at ?? {};
+    return { sub, stain, sample, session: ses, mode, strips: [...cur.ids] };
+  };
+  /** The queue and its decisions belong to one slab (#249): they end when another one is on screen, and so does a link's queue. */
+  function syncReview() {
+    const now = slabNow();
+    if (!now) return;
+    if (review.slab) {
+      if (!sameStrips(review.slab, now)) dropReview();
+    } else if (session.review) {
+      linkSlab ??= now;
+      if (!sameStrips(linkSlab, now)) session.review = null;
+    }
+  }
+  function dropReview() {
+    review = emptyReview();
+    session.review = null;
+    reviewReturn = null;
+    backToReview.hidden = true;
+    note.value = '';
+    chipOn.clear();
+    for (const ch of chips.children) ch.setAttribute('aria-pressed', 'false');
+    renderReview();
+  }
   function queueSpec(seed: number) {
     const c = core();
     const cur = shell.current;
@@ -1143,14 +1210,26 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   }
   function newQueue(seed = Math.floor(Math.random() * 2 ** 31)) {
     const q = queueSpec(seed);
-    if (!q) return;
-    review = { items: randomQueue(q), records: {}, i: 0 };
+    const slab = slabNow();
+    if (!q || !slab) return;
+    review = { items: randomQueue(q), records: {}, i: 0, slab };
     session.review = { seed, i: 0 };
     goItem(0);
   }
+  const unsavedReview = () => (review.records === exportedRecords ? 0 : progress(review).done);
+  /** whether another queue may replace this one: nothing is lost, or the person goes on without it */
+  const mayReplace = async () => {
+    const n = unsavedReview();
+    return !n || !shell.askReview || (await shell.askReview(n)) === true;
+  };
+  const askNewQueue = async () => {
+    if (await mayReplace()) newQueue();
+  };
   function addView() {
+    syncReview();
     const c = core();
-    if (!c) return;
+    const slab = slabNow();
+    if (!c || !slab) return;
     const s = c.state();
     const it = {
       id: `view${review.items.length + 1}`,
@@ -1158,7 +1237,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       crossSectionScale: s.crossSectionScale,
       question: 'Added from the view',
     };
-    review = { ...review, items: [...review.items, it], i: review.items.length };
+    review = { ...review, items: [...review.items, it], i: review.items.length, slab };
     session.review = null; // a hand-made queue is not rebuilt from a seed
     renderReview();
   }
@@ -1168,8 +1247,17 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const c = core();
     if (!f || !c) return;
     try {
-      const items = validateQueue(await f.text(), Object.keys(c.state().dimensions ?? {}).length);
-      review = { items, records: {}, i: 0 };
+      const q = readQueue(await f.text(), Object.keys(c.state().dimensions ?? {}).length);
+      const slab = slabNow();
+      if (!slab) throw new Error('no slab is on screen');
+      if (q.slab && !sameStrips(q.slab, slab))
+        throw new Error(
+          slabTitle(q.slab) === slabTitle(slab)
+            ? `it is for other strips of ${slabTitle(slab)} than the ones on screen`
+            : `it is for ${slabTitle(q.slab)}: open that slab first`,
+        );
+      if (!(await mayReplace())) return;
+      review = { items: q.items, records: {}, i: 0, slab, ...(q.slab ? {} : { unnamed: true }) };
       session.review = null;
       goItem(0);
     } catch (e) {
@@ -1177,6 +1265,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     }
   }
   function goItem(i: number) {
+    syncReview();
     review = { ...review, i: Math.max(0, Math.min(review.items.length - 1, i)) };
     if (session.review) session.review = { ...session.review, i: review.i };
     const it = review.items[review.i];
@@ -1195,6 +1284,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     goItem(review.i);
   };
   function decideNow(d: Decision) {
+    syncReview();
     const c = core();
     if (!c || !review.items[review.i]) return;
     const s = c.state();
@@ -1219,6 +1309,11 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     qProgress.textContent = review.items.length
       ? `${pr.done} of ${pr.total} decided (accept ${pr.counts.accept}, reject ${pr.counts.reject}, unsure ${pr.counts.unsure})`
       : 'No queue yet.';
+    qSlab.textContent = !review.slab
+      ? ''
+      : review.unnamed
+        ? `Shown on ${slabTitle(review.slab)}. The file does not say which slab its queue is for: check that it is this one.`
+        : `Queue of ${slabTitle(review.slab)}.`;
     qList.replaceChildren(
       ...review.items.map((it, k) => {
         const r = review.records[it.id];
@@ -1243,6 +1338,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   }
   /** Entering Review does not move the view; only a link's queue (its seed and cursor) is rebuilt and opened at its item. */
   function enterReview() {
+    syncReview();
     const link = session.review;
     if (!review.items.length && link) {
       newQueue(link.seed);
@@ -1254,15 +1350,18 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     setMode('annotate');
   }
   function returnToReview() {
-    const i = reviewReturn;
-    reviewReturn = null;
-    setMode('review');
-    if (i !== null) goItem(i);
+    chooseMode('review', () => {
+      const i = reviewReturn;
+      reviewReturn = null;
+      setMode('review');
+      if (i !== null) goItem(i);
+    });
   }
   function exportNow(kind: 'json' | 'csv') {
     const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
     if (kind === 'json') download(`review-${stamp}.json`, exportReview(review, { created: new Date().toISOString() }), 'application/json');
     else download(`review-${stamp}.csv`, reviewCsv(review), 'text/csv');
+    exportedRecords = review.records;
   }
 
   // ------------------------------------------------------------ Workbench
@@ -1284,7 +1383,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
 
   // ------------------------------------------------------------ keys (also inside the Neuroglancer frame, before its own bindings)
   function onKey(e: KeyboardEvent) {
-    if (e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target)) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target) || document.querySelector('dialog[open]')) return;
     const k = e.key.toLowerCase();
     let used = false;
     if (session.mode === 'annotate') {
@@ -1325,8 +1424,11 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const strip = byId<HTMLSelectElement>('strip');
     const modeSel = byId<HTMLSelectElement>('mode');
     const val = (id: string) => byId<HTMLSelectElement>(id)?.value ?? '';
-    const where = modeSel?.value === 'strip' ? (strip?.selectedOptions[0]?.textContent ?? 'one strip') : 'whole slab';
-    dataLine.textContent = `${val('sub')} · ${val('stain')} · sample ${val('sample')} · ${where}${cur ? '' : ' …'}`;
+    // the slab on screen; while one is being opened, the one chosen, with an ellipsis
+    const at = cur?.at ?? { sub: val('sub'), stain: val('stain'), sample: val('sample'), mode: modeSel?.value ?? '' };
+    const where = at.mode === 'strip' ? (strip?.selectedOptions[0]?.textContent ?? 'one strip') : 'whole slab';
+    dataLine.textContent = `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}${cur ? '' : ' …'}`;
+    syncReview();
     if (!c) return;
     if (c !== seenCore) {
       seenCore = c; // a new Neuroglancer frame (first load, other data, a link): put this mode's layout, chrome and keys into it
@@ -1377,6 +1479,10 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     get review() {
       return review;
     },
+    get unsavedReview() {
+      return unsavedReview();
+    },
+    dropReview,
     notice: decoded.notice,
   };
   return api;

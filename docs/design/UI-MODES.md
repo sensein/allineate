@@ -249,7 +249,7 @@ replaces the iframe; a mode switch must not call it).
 | Python runtime, `hw-py-code` | Neuroglancer page, `localStorage` | kept |
 | Annotate tool settings (task, class, stroke, simplify, smooth, blind) | shell | kept for the next visit to Annotate |
 | Compare pairing (A, B, link flags) | shell + Neuroglancer layout | kept; B's extra layers are hidden outside Compare, never deleted |
-| Review queue, cursor, decisions | shell (and the project file) | kept; leaving Review mid-queue and coming back resumes at the same item |
+| Review queue, cursor, decisions | shell (and the project file) | kept; leaving Review mid-queue and coming back resumes at the same item. Another slab ends the queue (it belongs to its strips, #249); the page asks first when decisions are not exported |
 | Workbench outputs (figures, console) | shell | kept for the session |
 
 Rules:

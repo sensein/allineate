@@ -624,6 +624,8 @@ function activated(reg) {
     check();
   });
 }
+var VIRTUAL_VOLUME = /virtual(\/|%2F)([0-9a-f]{32}(\/|%2F))?(slab|seg)/i;
+var reloadAddress = (now, opened = "") => [now, opened].find((u) => VIRTUAL_VOLUME.test(u)) ?? null;
 async function registerVolumeWorker(container, swUrl, o) {
   const controlledAtLoad = container.controller?.scriptURL === swUrl;
   try {
@@ -755,7 +757,10 @@ var SegmentationStore = class _SegmentationStore {
     if (!r) {
       if (this.backend.allowed && !this.backend.allowed(id, P)) {
         this.backend.onBlocked?.(id, P);
-        throw new VolumeError(403, "this segmentation layer comes from a link that carries Python code: review and approve it to run it");
+        throw new VolumeError(
+          403,
+          this.backend.blockedMessage?.(id, P) ?? "this segmentation layer comes from a link that carries Python code: review and approve it to run it"
+        );
       }
       this.backend.onRegenerate?.(id, P);
       r = this.backend.compute(P);
@@ -771,7 +776,7 @@ var SegmentationStore = class _SegmentationStore {
       chunk: async (_scale, box) => {
         const P = this.params(id);
         const g = await this.geometry(id, P);
-        const own = this.backend.render ? await this.backend.render(P, box, g) : null;
+        const own = this.backend.render ? await this.backend.render(P, box, g, id) : null;
         if (own) return own;
         return assembleLabels(await this.blocks(id, P), box, g.vo);
       }
@@ -1063,6 +1068,16 @@ async function waitForViewer(w = globalThis, intervalMs = 100) {
   while (!w.viewer) await sleep(intervalMs);
   return w.viewer;
 }
+function guardStateRestore(viewer, check) {
+  const st = viewer.state;
+  const restore = st.restoreState.bind(st);
+  if (check)
+    st.restoreState = (state) => {
+      const ok = check(state);
+      if (ok !== null && ok !== void 0) restore(ok);
+    };
+  return { restore, reset: () => st.reset() };
+}
 
 // packages/core/src/ng-state.ts
 var NG_SHADER = `#uicontrol float lo slider(min=0, max=12, step=0.05, default=4)
@@ -1229,21 +1244,810 @@ function crossOriginFramed(w) {
     return true;
   }
 }
+
+// packages/core/src/runschema.ts
+var RUN_SCHEMA_VERSION = 2;
+var RUN_FIELDS = {
+  cells: ["family", "model", "level", "box", "zA", "zB", "zA2", "zB2", "rec", "src", "tile"],
+  vessels: ["family", "model", "level", "box", "zA", "zB", "zA2", "zB2", "rec", "src", "tile"],
+  regions: ["level", "zl", "box", "rec", "src"],
+  hregions: ["level", "zl", "box", "src"],
+  ref: ["model", "level", "box", "zA", "zB", "zA2", "zB2", "diamUm", "norm", "rec", "src", "tile"],
+  onnx: ["model", "level", "box", "zA", "zB", "zA2", "zB2", "src", "precision", "tile"],
+  py: ["name", "code", "view"],
+  trace: ["task", "doc", "level", "src", "loaded"]
+};
+var RUN_OPTIONAL = /* @__PURE__ */ new Set([
+  "rec:cells",
+  "rec:vessels",
+  "loaded:trace",
+  "tile:cells",
+  "tile:vessels",
+  "tile:ref",
+  "tile:onnx",
+  "precision:onnx"
+]);
+var RUN_FIELD_SINCE = { tile: 2, precision: 2 };
+var RUN_KIND_SINCE = { onnx: 2 };
+var PROGRAM_BACKENDS = /* @__PURE__ */ new Set(["webgpu-program", "webgpu-hier"]);
+var REF_BACKENDS = /* @__PURE__ */ new Set(["onnxruntime-web", "classical-js"]);
+var ONNX_BACKENDS = /* @__PURE__ */ new Set(["onnx"]);
+var TILE_ALIGNS = ["box", "lattice"];
+var TILE_RULES = {
+  program: { core: [96, 448], halo: 32 },
+  refVessels: { core: [64, 128], halo: 0 },
+  ref: { core: [64, 192], halo: 16 }
+};
+function registryMap(models) {
+  return new Map((models ?? []).map((m) => [m.id, m]));
+}
+var filePrecision = (f) => f.precision ?? "fp32";
+var precisionsOf = (e) => [...new Set((e.files ?? []).map(filePrecision))];
+function onnxTileRule(e) {
+  const t = e.onnx?.tile;
+  const core = t?.core;
+  const halo = t?.halo;
+  if (!Number.isInteger(core) || !Number.isInteger(halo) || core < 1 || halo < 0) return null;
+  return { core: [core, core], halo };
+}
+function weightsUrl(f, o) {
+  try {
+    if (typeof f.url === "string") return new URL(f.url).href;
+    if (typeof f.path === "string" && o.siteBase) return new URL(f.path, o.siteBase).href;
+    if (typeof f.name === "string" && o.weightsBase) return new URL(f.name, o.weightsBase).href;
+  } catch {
+  }
+  return void 0;
+}
+function runWeights(p, ctx) {
+  if (!p || typeof p !== "object" || Array.isArray(p)) return null;
+  const P = p;
+  if (typeof P.kind !== "string") return null;
+  if (ctx.refKinds.has(P.kind)) return { key: `ref:${P.kind}`, model: P.kind, what: "reference" };
+  if (P.kind !== "onnx" || typeof P.model !== "string") return null;
+  const precision = typeof P.precision === "string" ? P.precision : "fp32";
+  const files = ctx.registry?.get(P.model)?.files ?? [];
+  const f = files.find((x) => filePrecision(x) === precision);
+  const fp32 = precision === "fp16" ? files.find((x) => filePrecision(x) === "fp32") : void 0;
+  const from = f ? weightsUrl(f, ctx) : void 0;
+  return {
+    key: `onnx:${P.model}:${precision}`,
+    model: P.model,
+    what: "onnx",
+    precision,
+    ...f && typeof f.bytes === "number" ? { bytes: f.bytes } : {},
+    ...from ? { from } : {},
+    ...fp32 && typeof fp32.bytes === "number" ? { fallbackBytes: fp32.bytes } : {}
+  };
+}
+
+// packages/core/src/sanitize.ts
+var STATE_LIMITS = {
+  /** characters of the state as JSON */
+  stateChars: 33554432,
+  // 32 MiB
+  layers: 100,
+  nameChars: 200,
+  sourcesPerLayer: 16,
+  urlChars: 131072,
+  annotationsPerLayer: 5e4,
+  /** annotations of all layers together */
+  annotations: 2e5,
+  pointsPerAnnotation: 10001,
+  descriptionChars: 4096,
+  shaderChars: 16384,
+  shaderControls: 64,
+  /** segment ids listed in a segmentation layer */
+  segments: 1e4,
+  /** characters of a source's transform as JSON */
+  transformChars: 65536
+};
+var RUN_LIMITS = {
+  /** characters of a volume id (Python runs carry their code) */
+  idChars: 98304,
+  codeChars: 65536,
+  nameChars: 100,
+  /** pyramid levels: a level index must be below this (and below the volume's own level count when it is known) */
+  levels: 16,
+  /** pixels of a run's box (y x) */
+  boxPixels: 67108864,
+  // 8192 x 8192
+  /** planes of a run's z range, margins included */
+  zPlanes: 256,
+  /** zarr ids in one stitched slab */
+  slabIds: 64
+};
+var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+var STAMP = /^[a-z0-9]{1,32}(?:\.[a-z0-9]{1,16})?$/;
+var DOC_ID = /^[a-z0-9]{1,16}$/;
+var DANDI_HOST = "dandiarchive.s3.amazonaws.com";
+var BUILTIN_KINDS = ["cells", "vessels", "regions", "hregions", "onnx", "py", "trace"];
+var TRACE_TASK_NAMES = ["tissue", "regions", "layers"];
+var LAYER_TYPES = /* @__PURE__ */ new Set(["image", "segmentation", "annotation"]);
+var FORMATS = /* @__PURE__ */ new Set(["precomputed", "zarr", "zarr2", "zarr3", "n5", "nifti", "deepzoom"]);
+var ZARR_FORMATS = /* @__PURE__ */ new Set(["zarr", "zarr2", "zarr3"]);
+var LOGIN_SCHEME = /middleauth|ngauth|brainmaps|boss|dvid|graphene/;
+var words = (s) => s.trim().split(/\s+/);
+var RESOURCE_KEYS = ["gpuMemoryLimit", "systemMemoryLimit", "concurrentDownloads"];
+var TOP_KEYS = /* @__PURE__ */ new Set(
+  /* @__PURE__ */ words(`
+    title dimensions relativeDisplayScales displayDimensions position velocity crossSectionOrientation crossSectionScale
+    crossSectionDepth projectionOrientation projectionScale projectionDepth layers showAxisLines wireFrame
+    enableAdaptiveDownsampling showScaleBar showDefaultAnnotations showSlices hideCrossSectionBackground3D prefetch
+    selectedLayer crossSectionBackgroundColor projectionBackgroundColor layout statistics helpPanel settingsPanel selection
+    layerListPanel partialViewport toolBindings toolPalettes uiControlVisibility showLayerPanel showTopBar navigation
+    perspectiveOrientation perspectiveZoom perspectiveViewBackgroundColor
+  `)
+);
+var COMMON_LAYER_KEYS = `
+  type name source visible archived tab panels tool toolBindings localDimensions localPosition localVelocity pick accordions
+  annotationColor annotationsExpanded relatedSegmentsExpanded spacingExpanded
+`;
+function layerKeys(own) {
+  return Object.fromEntries(Object.entries(own).map(([type, keys]) => [type, new Set(words(COMMON_LAYER_KEYS + keys))]));
+}
+var LAYER_KEYS = /* @__PURE__ */ layerKeys({
+  image: `
+    opacity blend shader shaderControls hideInactiveShaderControls codeVisible crossSectionRenderScale channelDimensions
+    volumeRendering volumeRenderingGain volumeRenderingDepthSamples sliceExpanded volumeRenderingExpanded shaderExpanded
+  `,
+  segmentation: `
+    selectedAlpha notSelectedAlpha objectAlpha saturation hoverHighlight hideSegmentZero baseSegmentColoring
+    ignoreNullVisibleSet segments equivalences colorSeed segmentColors meshRenderScale crossSectionRenderScale
+    segmentColorShader skeletonRendering skeletonShader codeVisible segmentQuery meshSilhouetteRendering
+    linkedSegmentationGroup linkedSegmentationColorGroup segmentDefaultColor anchorSegment shaderControls visibilityExpanded
+    appearanceExpanded sliceRenderingExpanded meshRenderingExpanded skeletonsExpanded
+  `,
+  annotation: `
+    annotations annotationProperties annotationRelationships crossSectionAnnotationSpacing projectionAnnotationSpacing shader
+    shaderControls hideInactiveShaderControls linkedSegmentationLayer filterBySegmentation ignoreNullSegmentFilter
+    codeVisible shaderExpanded
+  `
+});
+var RENDER_LIMITS = {
+  /** samples per ray of volume rendering (3-D panels) */
+  volumeRenderingDepthSamples: [1, 2048],
+  /** screen pixels per rendered voxel (smaller loads finer data) */
+  crossSectionRenderScale: [0.25, 1024],
+  meshRenderScale: [0.25, 1024],
+  crossSectionAnnotationSpacing: [0.25, 1024],
+  projectionAnnotationSpacing: [0.25, 1024]
+};
+var SOURCE_KEYS = /* @__PURE__ */ new Set(["url", "transform", "subsources", "enableDefaultSubsources"]);
+var ANNOTATION_TYPES = /* @__PURE__ */ new Set(["point", "line", "axis_aligned_bounding_box", "ellipsoid", "polyline"]);
+var POINT_KEYS = ["point", "pointA", "pointB", "center", "radii"];
+var SOURCES_OF = {
+  image: ["zarr", "slab", "host"],
+  segmentation: ["seg", "host"],
+  annotation: ["local", "host"]
+};
+var LINE_SHADER = "void main() { setColor(defaultColor()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0); }";
+var TRACE_OUTLINE_SHADER = `void main() {
+  if (prop_trace_hidden() > 0.5) discard;
+  setColor(prop_trace_color()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0);
+  int a = int(prop_trace_axis());
+  if (!PROJECTION_VIEW && a >= 0 && prop_trace_half() > 0.0) {
+    vec3 n = vec3(uModelViewProjection[0][2], uModelViewProjection[1][2], uModelViewProjection[2][2]);
+    float na = dot(n, uSubspaceMatrix[a]);
+    if (na * na < 0.98 * dot(n, n)) discard;
+    float d = uModelClipBounds[a] - prop_trace_plane();
+    if (d < -prop_trace_half() || d >= prop_trace_half()) discard;
+  }
+}`;
+var CHANNEL_SHADER = `// hwseg channel v1: one stain of a multi-channel view (color or fire LUT, log window, gamma)
+#uicontrol vec3 color color(default="#ffffff")
+#uicontrol bool fire checkbox(default=false)
+#uicontrol float lo slider(min=0, max=12, step=0.05, default=4)
+#uicontrol float hi slider(min=0, max=12, step=0.05, default=9)
+#uicontrol float contrast slider(min=0.2, max=4, step=0.05, default=1)
+#uicontrol float brightness slider(min=-0.5, max=0.5, step=0.01, default=0)
+#uicontrol float gamma slider(min=0.2, max=3, step=0.05, default=1)
+vec3 fireLut(float u) { return clamp(vec3(3.0 * u, 3.0 * u - 1.0, 3.0 * u - 2.0), 0.0, 1.0); }
+void main() {
+  float l = log(toNormalized(getDataValue()) * 65535.0 + 1.0);   // uint16 counts
+  float u = clamp((l - lo) / max(hi - lo, 0.01), 0.0, 1.0);
+  u = pow(clamp((u - 0.5) * contrast + 0.5 + brightness, 0.0, 1.0), gamma);
+  emitRGB(fire ? fireLut(u) : color * u);
+}`;
+var squash = (s) => s.replace(/\s+/g, " ").trim();
+function isPresetShader(type, shader) {
+  const presets = type === "image" ? [NG_SHADER, CHANNEL_SHADER] : type === "annotation" ? [LINE_SHADER, TRACE_OUTLINE_SHADER] : [];
+  return presets.some((p) => squash(p) === squash(shader));
+}
+var isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+var isNum = (x) => typeof x === "number" && Number.isFinite(x);
+var isInt = (x) => Number.isInteger(x);
+var json = (x) => JSON.stringify(x);
+var short = (s, n = 120) => s.length > n ? s.slice(0, n) + "..." : s;
+function runSource(p) {
+  if (!isObj(p)) return void 0;
+  return p.kind === "py" ? isObj(p.view) ? p.view.src : void 0 : p.src;
+}
+function checkSlabId(id, zarrIds) {
+  const s = parseSlabId(id);
+  if (!s || !s.ids.length || s.ids.length > RUN_LIMITS.slabIds) return null;
+  return s.ids.every((x) => UUID.test(x) && (!zarrIds || zarrIds.has(x))) ? s : null;
+}
+function int(e, v, where, lo, hi) {
+  if (isInt(v) && v >= lo && v <= hi) return true;
+  e.push(`${where}: an integer from ${lo} to ${hi} required (got ${short(json(v) ?? String(v), 40)})`);
+  return false;
+}
+function num(e, v, where, lo, hi) {
+  if (isNum(v) && v >= lo && v <= hi) return true;
+  e.push(`${where}: a number from ${lo} to ${hi} required (got ${short(json(v) ?? String(v), 40)})`);
+  return false;
+}
+function checkSrc(e, v, where, ctx) {
+  if (!isObj(v)) {
+    e.push(`${where}: {ids, virtual, seams} required`);
+    return false;
+  }
+  const ok0 = e.length;
+  for (const k of Object.keys(v)) if (!["ids", "virtual", "seams"].includes(k)) e.push(`${where}.${k}: unexpected`);
+  if (!Array.isArray(v.ids) || !v.ids.length || v.ids.length > RUN_LIMITS.slabIds)
+    e.push(`${where}.ids: 1 to ${RUN_LIMITS.slabIds} zarr ids required`);
+  else
+    for (const id of v.ids)
+      if (typeof id !== "string" || !UUID.test(id)) e.push(`${where}.ids: ${short(json(id) ?? "", 60)} is not a zarr id`);
+      else if (!ctx.zarrIds.has(id)) e.push(`${where}.ids: ${id} is not a DANDI zarr this site lists (assets.json)`);
+  if (typeof v.virtual !== "boolean") e.push(`${where}.virtual: true or false required`);
+  if (typeof v.seams !== "boolean") e.push(`${where}.seams: true or false required`);
+  return e.length === ok0;
+}
+function checkLevel(e, v, where, levels) {
+  const max = levels ? Math.min(levels.length, RUN_LIMITS.levels) - 1 : RUN_LIMITS.levels - 1;
+  if (!int(e, v, where, 0, Math.max(0, max))) return null;
+  return levels?.[v] ?? null;
+}
+function checkBox(e, v, where, L) {
+  if (!Array.isArray(v) || v.length !== 4 || !v.every(isInt)) {
+    e.push(`${where}: [y0, y1, x0, x1] integers required`);
+    return;
+  }
+  const [y0, y1, x0, x1] = v;
+  const ny = L ? L.shape[1] ?? 0 : Infinity;
+  const nx = L ? L.shape[2] ?? 0 : Infinity;
+  if (!(y0 >= 0 && y0 < y1 && x0 >= 0 && x0 < x1)) e.push(`${where}: an empty or negative box ${json(v)}`);
+  else if (y1 > ny || x1 > nx) e.push(`${where}: ${json(v)} is outside the volume (${ny} x ${nx} voxels at this level)`);
+  else if ((y1 - y0) * (x1 - x0) > RUN_LIMITS.boxPixels) e.push(`${where}: more than ${RUN_LIMITS.boxPixels} pixels`);
+}
+function checkZ(e, p, where, keys, L) {
+  const nz = L ? L.shape[0] ?? 0 : Number.MAX_SAFE_INTEGER;
+  const z = {};
+  for (const k of keys) if (int(e, p[k], `${where}${k}`, 0, nz)) z[k] = p[k];
+  if ("zl" in z && L && z.zl >= nz) e.push(`${where}zl: plane ${z.zl} is outside the volume (${nz} planes)`);
+  if ("zA" in z && "zB" in z && !(z.zA < z.zB)) e.push(`${where}zA..zB: an empty z range`);
+  if ("zA2" in z && "zB2" in z) {
+    if (!(z.zA2 <= (z.zA ?? z.zA2) && (z.zB ?? z.zB2) <= z.zB2)) e.push(`${where}zA2..zB2: the margins must enclose zA..zB`);
+    if (z.zB2 - z.zA2 > RUN_LIMITS.zPlanes) e.push(`${where}zA2..zB2: more than ${RUN_LIMITS.zPlanes} planes`);
+  } else if ("zA" in z && "zB" in z && z.zB - z.zA > RUN_LIMITS.zPlanes) e.push(`${where}zA..zB: more than ${RUN_LIMITS.zPlanes} planes`);
+}
+function checkRec(e, v, where, nullable) {
+  if (v === null && nullable) return;
+  if (!isObj(v)) {
+    e.push(`${where}: {lo, hi, gamma} required`);
+    return;
+  }
+  num(e, v.lo, `${where}.lo`, -100, 100);
+  num(e, v.hi, `${where}.hi`, -100, 100);
+  num(e, v.gamma, `${where}.gamma`, 1e-3, 100);
+}
+var smallScalar = (v) => v === null || typeof v === "boolean" || isNum(v) || typeof v === "string" && v.length <= 100;
+var PRECISION = /^[a-z0-9]{1,16}$/;
+function checkTile(e, v, rule, what) {
+  if (!isObj(v)) {
+    e.push("tile: {core, halo, align} required");
+    return;
+  }
+  for (const k of Object.keys(v)) if (!["core", "halo", "align"].includes(k)) e.push(`tile.${short(k, 40)}: unexpected`);
+  if (!TILE_ALIGNS.includes(v.align)) e.push(`tile.align: one of ${TILE_ALIGNS.join(", ")} required`);
+  if (!rule) {
+    e.push(`tile: ${what} has no tiling to check it against`);
+    return;
+  }
+  int(e, v.core, `tile.core (${what})`, rule.core[0], rule.core[1]);
+  if (v.halo !== rule.halo) e.push(`tile.halo (${what}): ${rule.halo} required (got ${short(json(v.halo) ?? String(v.halo), 40)})`);
+}
+var KIND_TASK = { cells: "cells", vessels: "vessels" };
+function checkRunParams(p, ctx, levels = null) {
+  if (!isObj(p) || typeof p.kind !== "string") return ["run parameters: an object with a kind required"];
+  const kind = p.kind;
+  const ref = ctx.refKinds.has(kind);
+  const okey = ref ? "ref" : kind;
+  const spec = Object.hasOwn(RUN_FIELDS, okey) ? RUN_FIELDS[okey] : void 0;
+  if (!spec || !ref && okey === "ref") return [`kind ${short(json(kind), 40)} is neither a built-in kind nor a reference model`];
+  if (kind === "py" && ctx.origin === "peer") return ["Python code is never run from a peer"];
+  const e = [];
+  if (p.v !== void 0) {
+    if (!isInt(p.v) || p.v < 1)
+      return [`v: a run schema version (an integer from 1) required (got ${short(json(p.v) ?? "", 20)})`];
+    if (p.v > RUN_SCHEMA_VERSION)
+      return [`made by a newer version of allineate (run schema v${p.v}; this page reads up to v${RUN_SCHEMA_VERSION})`];
+    if ((RUN_KIND_SINCE[okey] ?? 1) > p.v) e.push(`kind ${kind}: not in run schema v${p.v}`);
+    for (const [k, since] of Object.entries(RUN_FIELD_SINCE))
+      if (k in p && since > p.v) e.push(`${k}: not in run schema v${p.v}`);
+  }
+  for (const [k, v] of Object.entries(p))
+    if (k !== "kind" && k !== "v" && !spec.includes(k) && (okey === "onnx" || !smallScalar(v)))
+      e.push(
+        `${k}: unexpected ${v === null ? "null" : Array.isArray(v) ? "list" : typeof v}${okey === "onnx" ? " (not a field of an ONNX run)" : ""}`
+      );
+  for (const k of spec) if (!(k in p) && !RUN_OPTIONAL.has(`${k}:${okey}`)) e.push(`${k}: required`);
+  if (e.length) return e;
+  if (kind === "py") {
+    if (typeof p.name !== "string" || !p.name || p.name.length > RUN_LIMITS.nameChars)
+      e.push(`name: 1 to ${RUN_LIMITS.nameChars} characters`);
+    if (typeof p.code !== "string" || p.code.length > RUN_LIMITS.codeChars) e.push(`code: at most ${RUN_LIMITS.codeChars} characters`);
+    const v = p.view;
+    if (!isObj(v)) return [...e, "view: an object required"];
+    for (const k of Object.keys(v))
+      if (!["level", "box", "zA", "zB", "zl", "src", "umPerPx"].includes(k) && !smallScalar(v[k])) e.push(`view.${k}: unexpected`);
+    checkSrc(e, v.src, "view.src", ctx);
+    const L2 = checkLevel(e, v.level, "view.level", levels);
+    checkBox(e, v.box, "view.box", L2);
+    checkZ(e, v, "view.", ["zA", "zB", "zl"], L2);
+    if (v.umPerPx !== void 0) num(e, v.umPerPx, "view.umPerPx", 0, 1e6);
+    return e;
+  }
+  checkSrc(e, p.src, "src", ctx);
+  const L = checkLevel(e, p.level, "level", levels);
+  if (kind === "trace") {
+    const tasks = ctx.traceTasks ?? new Set(TRACE_TASK_NAMES);
+    if (typeof p.task !== "string" || !tasks.has(p.task)) e.push(`task: one of ${[...tasks].join(", ")} required`);
+    if (typeof p.doc !== "string" || !DOC_ID.test(p.doc)) e.push("doc: a short id (1 to 16 lowercase letters or digits) required");
+    if (p.loaded !== void 0 && p.loaded !== 1) e.push("loaded: 1 or absent");
+    return e;
+  }
+  checkBox(e, p.box, "box", L);
+  if (kind === "regions" || kind === "hregions") checkZ(e, p, "", ["zl"], L);
+  else checkZ(e, p, "", ["zA", "zB", "zA2", "zB2"], L);
+  if (kind === "regions") checkRec(e, p.rec, "rec", false);
+  const reg = ctx.registry;
+  if (kind === "cells" || kind === "vessels") {
+    for (const k of ["family", "model"])
+      if (typeof p[k] !== "string" || !ctx.models.has(p[k])) e.push(`${k}: ${short(json(p[k]) ?? "", 40)} is not a known model`);
+    const fam = typeof p.family === "string" ? reg?.get(p.family) : void 0;
+    if (fam && !PROGRAM_BACKENDS.has(fam.backend)) e.push(`family: ${fam.id} runs on ${short(fam.backend, 40)}, not on a WGSL program`);
+    if (fam && fam.task !== void 0 && fam.task !== KIND_TASK[kind])
+      e.push(`family: ${fam.id} is a ${short(String(fam.task), 40)} model, not ${kind}`);
+    if (p.rec !== void 0) checkRec(e, p.rec, "rec", false);
+    if (p.tile !== void 0) checkTile(e, p.tile, TILE_RULES.program, "a WGSL program");
+  }
+  if (ref) {
+    if (p.model !== kind) e.push("model: must equal kind for a reference model");
+    const ent = reg?.get(kind);
+    if (ent && !REF_BACKENDS.has(ent.backend)) e.push(`model: ${kind} runs on ${short(ent.backend, 40)}, not as a reference model`);
+    num(e, p.diamUm, "diamUm", 0.1, 1e3);
+    if (p.norm !== null) {
+      if (!isObj(p.norm)) e.push("norm: {lo, hi} or null required");
+      else {
+        num(e, p.norm.lo, "norm.lo", -1e9, 1e9);
+        num(e, p.norm.hi, "norm.hi", -1e9, 1e9);
+      }
+    }
+    checkRec(e, p.rec, "rec", true);
+    const vessels = ent ? ent.task === "vessels" : /vessel/.test(kind);
+    if (p.tile !== void 0) checkTile(e, p.tile, vessels ? TILE_RULES.refVessels : TILE_RULES.ref, `the reference model ${kind}`);
+  }
+  if (kind === "onnx") {
+    const ent = typeof p.model === "string" ? reg?.get(p.model) : void 0;
+    if (!ent || !ONNX_BACKENDS.has(ent.backend)) {
+      e.push(`model: ${short(json(p.model) ?? "", 40)} is not an exported network (backend onnx) in this site's model registry`);
+      return e;
+    }
+    const precision = p.precision === void 0 ? "fp32" : p.precision;
+    const have = precisionsOf(ent);
+    if (typeof precision !== "string" || !PRECISION.test(precision) || !have.includes(precision))
+      e.push(`precision: one of ${have.join(", ") || "(none)"} required for ${ent.id} (got ${short(json(precision) ?? "", 20)})`);
+    if (p.tile !== void 0) checkTile(e, p.tile, onnxTileRule(ent), `the exported network ${ent.id}`);
+    const hi = ent.input?.spacing_um?.[1];
+    const sp = L?.sp[2];
+    if (L && isInt(p.level) && p.level > 0 && isNum(hi) && isNum(sp) && sp > hi * (1 + 1e-6))
+      e.push(`level: ${p.level} has ${sp} um voxels, coarser than the ${hi} um ${ent.id} takes`);
+  }
+  return e;
+}
+var refused = (reason) => ({ kind: "refused", reason });
+function isLocalV4(a, b, c) {
+  return a === 0 || a === 10 || a === 127 || a === 169 && b === 254 || a === 172 && b >= 16 && b <= 31 || a === 192 && b === 168 || a === 192 && b === 0 && c === 0 || a === 100 && b >= 64 && b <= 127 || a === 198 && (b === 18 || b === 19) || a >= 224;
+}
+function ipv6Words(h) {
+  const halves = h.split("::");
+  if (halves.length > 2) return null;
+  const part = (x) => {
+    if (!x) return [];
+    const out = [];
+    const items = x.split(":");
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (i === items.length - 1 && it.includes(".")) {
+        const q = it.split(".");
+        if (q.length !== 4 || !q.every((n) => /^\d{1,3}$/.test(n) && +n <= 255)) return null;
+        out.push(+q[0] << 8 | +q[1], +q[2] << 8 | +q[3]);
+      } else if (/^[0-9a-f]{1,4}$/.test(it)) out.push(parseInt(it, 16));
+      else return null;
+    }
+    return out;
+  };
+  const head = part(halves[0]);
+  const tail = halves.length === 2 ? part(halves[1]) : [];
+  if (!head || !tail) return null;
+  const fill = 8 - head.length - tail.length;
+  if (halves.length === 2 ? fill < 1 : fill !== 0) return null;
+  return [...head, ...Array(fill).fill(0), ...tail];
+}
+function isLocalNetworkHost(hostname) {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+  if (h === "localhost" || /\.(localhost|local|internal|lan|home\.arpa)$/.test(h)) return true;
+  const v4 = h.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+  if (v4) return isLocalV4(+v4[1], +v4[2], +v4[3]);
+  if (h.includes(":")) {
+    const w = ipv6Words(h);
+    if (!w) return true;
+    const v4of = (hi, lo) => isLocalV4(hi >> 8, hi & 255, lo >> 8);
+    if (w.slice(0, 6).every((x) => x === 0)) return true;
+    if (w.slice(0, 5).every((x) => x === 0) && w[5] === 65535) return true;
+    if (w[0] === 100 && w[1] === 65435) return w.slice(2, 6).every((x) => x === 0) ? v4of(w[6], w[7]) : w[2] === 1;
+    if (w[0] === 8194) return v4of(w[1], w[2]);
+    return (w[0] & 65024) === 64512 || (w[0] & 65472) === 65152 || (w[0] & 65472) === 65216 || (w[0] & 65280) === 65280;
+  }
+  return !h.includes(".");
+}
+function classifySource(url, ctx) {
+  if (typeof url !== "string" || !url) return refused("no source URL");
+  if (url.length > STATE_LIMITS.urlChars) return refused(`a source URL of ${url.length} characters`);
+  if (url === "local://annotations") return { kind: "local", url };
+  if (/[\s|\\\u0000-\u001f]/.test(url)) return refused("spaces, pipes or control characters in the source URL");
+  const chain = url.match(/^((?:[A-Za-z][A-Za-z0-9+.-]*:\/\/)+)/);
+  if (!chain) return refused(`not a URL: ${short(url, 60)}`);
+  const schemes = chain[1].split("://").slice(0, -1).map((s) => s.toLowerCase());
+  const rest = url.slice(chain[1].length);
+  const login = schemes.find((s) => LOGIN_SCHEME.test(s));
+  if (login) return refused(`the login-flow scheme ${login}:// is not allowed`);
+  if (schemes.includes("python")) return refused("python:// sources are not allowed");
+  const transport = schemes[schemes.length - 1];
+  const formats = schemes.slice(0, -1);
+  if (formats.length > 1 || formats[0] !== void 0 && !FORMATS.has(formats[0]))
+    return refused(`the data source ${schemes.join("://")}:// is not allowed`);
+  if (transport !== "https" && transport !== "http") return refused(`${transport}:// is not allowed (only http and https)`);
+  const rawPath = rest.replace(/^[^/?#]*/, "").replace(/[?#].*$/, "");
+  if (/(^|\/)(\.|%2e){1,2}(\/|$)/i.test(rawPath)) return refused("a path with . or .. segments");
+  let u;
+  try {
+    u = new URL(`${transport}://${rest}`);
+  } catch {
+    return refused(`not a valid URL: ${short(url, 60)}`);
+  }
+  if (u.username || u.password) return refused("credentials in the source URL");
+  const fmt = formats[0] ?? null;
+  const v = fmt === "precomputed" ? u.pathname.match(/\/virtual\/(?:([0-9a-f]{32})\/)?(slab|seg)\/([^/]+)\/?$/) : null;
+  if (v && !u.search && !u.hash) {
+    const id = v[3];
+    const at2 = (kind) => "precomputed://" + new URL(`virtual/${v[1] ? v[1] + "/" : ""}${kind}/${id}`, ctx.site).href;
+    if (v[2] === "slab") {
+      const s = checkSlabId(id, ctx.zarrIds);
+      if (!s) return refused(`the stitched slab ${short(id, 80)} names ids that are not DANDI zarrs this site lists`);
+      return { kind: "slab", ids: s.ids, seams: s.seams, even: s.even, url: at2("slab") };
+    }
+    if (id.length > RUN_LIMITS.idChars) return refused(`a segmentation id of ${id.length} characters`);
+    const { id: pid, stamp } = splitSegId(id);
+    if (stamp !== null && !STAMP.test(stamp)) return refused(`the segmentation stamp ${short(stamp, 40)} is malformed`);
+    let params;
+    try {
+      params = decodeParams(pid);
+    } catch {
+      return refused("malformed segmentation run parameters");
+    }
+    const src = runSource(params);
+    const errs = checkRunParams(params, ctx, isObj(src) && Array.isArray(src.ids) ? ctx.levelsOf?.(src) : null);
+    if (errs.length) return refused(`run parameters refused: ${errs.slice(0, 4).join("; ")}${errs.length > 4 ? "; ..." : ""}`);
+    return { kind: "seg", id: pid, stamp, params, url: at2("seg") };
+  }
+  if (u.hostname === DANDI_HOST && transport === "https" && (fmt === null || ZARR_FORMATS.has(fmt))) {
+    const z = u.pathname.match(/^\/zarr\/([0-9a-f-]{36})(?:\/[A-Za-z0-9_./-]*)?$/);
+    if (z && UUID.test(z[1]) && ctx.zarrIds.has(z[1]) && !u.search && !u.hash) return { kind: "zarr", id: z[1], url };
+    return { kind: "host", host: u.host, url, note: "not a DANDI zarr this site lists" };
+  }
+  if (isLocalNetworkHost(u.hostname) && !isLocalNetworkHost(new URL(ctx.site).hostname))
+    return refused(`a local-network address (${u.hostname})`);
+  return { kind: "host", host: u.host, url };
+}
+function cleanControls(c, kind, limits) {
+  if (!isObj(c)) return void 0;
+  const out = {};
+  const loose = kind === "custom";
+  for (const [k, v] of Object.entries(c).slice(0, limits.shaderControls)) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(k)) continue;
+    if (isNum(v)) out[k] = v;
+    else if (kind !== "preset" && typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v)) out[k] = v;
+    else if (kind === "channel" && typeof v === "boolean") out[k] = v;
+    else if (loose && isObj(v) && Object.entries(v).every(([q, a]) => ["range", "window", "channel"].includes(q) && Array.isArray(a) && a.every(isNum)))
+      out[k] = v;
+  }
+  return out;
+}
+function annotationOk(a, limits) {
+  if (!isObj(a) || typeof a.type !== "string" || !ANNOTATION_TYPES.has(a.type)) return false;
+  if (a.id !== void 0 && (typeof a.id !== "string" || a.id.length > 200)) return false;
+  if (a.description !== void 0 && (typeof a.description !== "string" || a.description.length > limits.descriptionChars)) return false;
+  const vec = (v) => Array.isArray(v) && v.length <= 32 && v.every(isNum);
+  for (const k of POINT_KEYS) if (a[k] !== void 0 && !vec(a[k])) return false;
+  if (a.type === "polyline") return Array.isArray(a.points) && a.points.length <= limits.pointsPerAnnotation && a.points.every(vec);
+  return a.points === void 0;
+}
+function sanitizeState(state, ctx) {
+  const limits = { ...STATE_LIMITS, ...ctx.limits };
+  const res = { state: {}, refused: [], ask: [], hosts: [], notes: [], runs: [] };
+  if (!isObj(state)) return { ...res, refused: [{ layer: null, reason: "not a Neuroglancer state (an object)" }] };
+  let text;
+  try {
+    text = JSON.stringify(state);
+  } catch {
+    return { ...res, refused: [{ layer: null, reason: "not JSON" }] };
+  }
+  if (text.length > limits.stateChars)
+    return { ...res, refused: [{ layer: null, reason: `the state has ${text.length} characters (limit ${limits.stateChars})` }] };
+  const out = JSON.parse(text);
+  for (const k of RESOURCE_KEYS)
+    if (k in out) {
+      delete out[k];
+      res.notes.push({ layer: null, reason: `${k} ignored (the viewer's own limits apply)` });
+    }
+  for (const k of Object.keys(out))
+    if (!TOP_KEYS.has(k) && !RESOURCE_KEYS.includes(k)) {
+      delete out[k];
+      res.notes.push({ layer: null, reason: `${short(k, 40)} ignored (not a view setting this page takes from a shared state)` });
+    }
+  const raw = out.layers === void 0 ? [] : Array.isArray(out.layers) ? out.layers : [];
+  if (out.layers !== void 0 && !Array.isArray(out.layers)) res.refused.push({ layer: null, reason: "layers is not a list" });
+  if (raw.length > limits.layers)
+    res.refused.push({ layer: null, reason: `${raw.length - limits.layers} layers over the limit of ${limits.layers}` });
+  const hosts = ctx.consent?.hosts ?? /* @__PURE__ */ new Set();
+  const kept = [];
+  let annotations = 0;
+  for (const l of raw.slice(0, limits.layers)) {
+    const name = isObj(l) && typeof l.name === "string" ? short(l.name, 80) : null;
+    const refuse = (reason) => res.refused.push({ layer: name, reason });
+    if (!isObj(l)) {
+      refuse("a layer that is not an object");
+      continue;
+    }
+    if (typeof l.name !== "string" || !l.name || l.name.length > limits.nameChars || /[\u0000-\u001f]/.test(l.name)) {
+      refuse(`a layer name of 1 to ${limits.nameChars} printable characters required`);
+      continue;
+    }
+    const type = l.type;
+    if (typeof type !== "string" || !LAYER_TYPES.has(type)) {
+      refuse(`layer type ${short(json(type) ?? "none", 40)} is not allowed (image, segmentation or annotation)`);
+      continue;
+    }
+    const list = l.source === void 0 ? [] : Array.isArray(l.source) ? l.source : [l.source];
+    if (list.length > limits.sourcesPerLayer) {
+      refuse(`${list.length} sources (limit ${limits.sourcesPerLayer})`);
+      continue;
+    }
+    const why = [];
+    const need = [];
+    const runs = [];
+    const sources = list.map((s) => {
+      const obj = isObj(s) ? { ...s } : null;
+      if (obj) {
+        for (const k of Object.keys(obj))
+          if (!SOURCE_KEYS.has(k)) {
+            delete obj[k];
+            res.notes.push({ layer: l.name, reason: `source key ${short(k, 40)} ignored` });
+          }
+        if (obj.transform !== void 0 && (!isObj(obj.transform) || json(obj.transform).length > limits.transformChars))
+          why.push("a malformed source transform");
+      }
+      const c = classifySource(obj ? obj.url : s, ctx);
+      if (c.kind === "refused") why.push(c.reason);
+      else if (!SOURCES_OF[type].includes(c.kind))
+        why.push(`a ${c.kind === "seg" ? "segmentation" : c.kind} source in ${type === "segmentation" ? "a" : "an"} ${type} layer`);
+      else if (c.kind === "host") {
+        res.ask.push({ layer: l.name, what: "host", host: c.host, detail: short(c.url) + (c.note ? ` (${c.note})` : "") });
+        if (!hosts.has(c.host)) need.push(c.host);
+      } else if (c.kind === "seg") runs.push({ layer: l.name, id: c.id, kind: String(c.params.kind) });
+      if (c.kind === "seg" || c.kind === "slab") {
+        const before = obj ? obj.url : s;
+        if (before !== c.url) res.notes.push({ layer: l.name, reason: "virtual volume pointed at this site" });
+        return obj ? { ...obj, url: c.url } : c.url;
+      }
+      return obj ?? s;
+    });
+    if (why.length) {
+      refuse(why.join("; "));
+      continue;
+    }
+    if (need.length) continue;
+    const layer = { ...l };
+    const allowed = LAYER_KEYS[type];
+    const dropped = Object.keys(layer).filter((k) => !allowed.has(k));
+    for (const k of dropped) delete layer[k];
+    if (dropped.length)
+      res.notes.push({ layer: layer.name, reason: `${dropped.map((k) => short(k, 40)).join(", ")} ignored (not ${type} layer settings)` });
+    for (const [k, [lo, hi]] of Object.entries(RENDER_LIMITS)) {
+      const v = layer[k];
+      if (v === void 0) continue;
+      if (!isNum(v)) delete layer[k];
+      else if (v < lo || v > hi) layer[k] = Math.min(hi, Math.max(lo, v));
+      else continue;
+      res.notes.push({ layer: layer.name, reason: `${k} ${isNum(v) ? `${v} kept within ${lo} to ${hi}` : "ignored (not a number)"}` });
+    }
+    if (l.source !== void 0) layer.source = Array.isArray(l.source) ? sources : sources[0];
+    if ("annotations" in layer) {
+      const a = layer.annotations;
+      if (type !== "annotation") delete layer.annotations;
+      else if (!Array.isArray(a)) {
+        refuse("annotations is not a list");
+        continue;
+      } else if (a.length > limits.annotationsPerLayer) {
+        refuse(`${a.length} annotations (limit ${limits.annotationsPerLayer} per layer)`);
+        continue;
+      } else if (annotations + a.length > limits.annotations) {
+        refuse(`over the limit of ${limits.annotations} annotations in a view`);
+        continue;
+      } else {
+        const good = a.filter((x) => annotationOk(x, limits));
+        if (good.length < a.length)
+          res.notes.push({ layer: layer.name, reason: `${a.length - good.length} malformed annotations left out` });
+        layer.annotations = good;
+        annotations += good.length;
+      }
+    }
+    if (Array.isArray(layer.segments) && layer.segments.length > limits.segments) {
+      refuse(`${layer.segments.length} listed segments (limit ${limits.segments})`);
+      continue;
+    }
+    const shaders = [];
+    const str = (v) => typeof v === "string" ? v : "";
+    if (layer.shader !== void 0) shaders.push({ where: "shader", text: str(layer.shader) });
+    const sk = layer.skeletonRendering;
+    if (isObj(sk) && sk.shader !== void 0) shaders.push({ where: "skeleton shader", text: str(sk.shader) });
+    if (layer.skeletonShader !== void 0) shaders.push({ where: "skeleton shader", text: str(layer.skeletonShader) });
+    if (layer.segmentColorShader !== void 0) shaders.push({ where: "segment color shader", text: str(layer.segmentColorShader) });
+    let custom = false;
+    let dropShader = false;
+    for (const s of shaders) {
+      if (s.where === "shader" && s.text && isPresetShader(type, s.text)) continue;
+      if (!s.text || s.text.length > limits.shaderChars) {
+        res.refused.push({
+          layer: layer.name,
+          reason: `${s.where} dropped (${s.text ? `${s.text.length} characters, limit ${limits.shaderChars}` : "not text"})`
+        });
+        dropShader = true;
+        continue;
+      }
+      custom = true;
+      res.ask.push({ layer: layer.name, what: "shader", detail: `a custom ${s.where} (${s.text.length} characters)` });
+      if (!ctx.consent?.shaders) dropShader = true;
+    }
+    if (dropShader) {
+      for (const k of ["shader", "shaderControls", "skeletonRendering", "skeletonShader", "segmentColorShader"]) delete layer[k];
+    } else if (layer.shaderControls !== void 0) {
+      const channel = type === "image" && typeof layer.shader === "string" && squash(layer.shader) === squash(CHANNEL_SHADER);
+      const c = cleanControls(layer.shaderControls, custom ? "custom" : channel ? "channel" : "preset", limits);
+      if (c) layer.shaderControls = c;
+      else delete layer.shaderControls;
+    }
+    kept.push(layer);
+    res.runs.push(...runs);
+  }
+  out.layers = kept;
+  res.state = out;
+  res.hosts = [...new Set(res.ask.filter((a) => a.what === "host").map((a) => a.host))].sort();
+  return res;
+}
+function parseNgHash(hash) {
+  const s = hash.startsWith("#") ? hash.slice(1) : hash;
+  if (s === "" || s === "!") return { kind: "state", state: {}, merge: false };
+  if (!s.startsWith("!")) return { kind: "refused", reason: "not a Neuroglancer state (#!{...})" };
+  if (/^!([a-z][a-z\d+.-]*):\/\//i.test(s)) return { kind: "url", url: s.slice(1) };
+  const merge = s.startsWith("!+");
+  let state;
+  try {
+    state = JSON.parse(decodeURIComponent(s.slice(merge ? 2 : 1)));
+  } catch {
+    return { kind: "refused", reason: "the state is not JSON" };
+  }
+  return isObj(state) ? { kind: "state", state, merge } : { kind: "refused", reason: "not a Neuroglancer state (an object)" };
+}
+var sanitizePeerState = (state, ctx) => sanitizeState(state, { ...ctx, origin: "peer" });
+
+// packages/core/src/budget.ts
+var RUN_BUDGET = {
+  /** runs that start without asking, per page (a page is one opened link or project file) */
+  autoRuns: 3,
+  /** traced outlines a link may redraw without asking */
+  traceOutlines: 20,
+  /** their bounding boxes in label voxels, all together */
+  traceVoxels: 8e6
+};
+var RunBudget = class {
+  approved = /* @__PURE__ */ new Set();
+  auto = /* @__PURE__ */ new Set();
+  limits;
+  constructor(limits = {}) {
+    this.limits = { ...RUN_BUDGET, ...limits };
+  }
+  /** Runs that start whatever the budget: computed on this page, or approved by the person. Ids without their stamp. */
+  approve(...ids) {
+    for (const id of ids) this.approved.add(id);
+  }
+  isApproved(id) {
+    return this.approved.has(id);
+  }
+  /** How many runs started without asking. */
+  get used() {
+    return this.auto.size;
+  }
+  /** Would this run start now? null: yes; otherwise why it waits for the person. No side effect. */
+  check(id, r) {
+    if (this.approved.has(id) || this.auto.has(id)) return null;
+    if (r.download === "weights") return "weights";
+    if ((r.outlines ?? 0) > this.limits.traceOutlines || (r.voxels ?? 0) > this.limits.traceVoxels) return "outlines";
+    return this.auto.size >= this.limits.autoRuns ? "budget" : null;
+  }
+  /** A run starts: counted against the budget unless it was approved. Returns `check`'s answer (a waiting run is not counted). */
+  take(id, r) {
+    const why = this.check(id, r);
+    if (!why && !this.approved.has(id)) this.auto.add(id);
+    return why;
+  }
+};
+function runWaitText(why, r, limits = RUN_BUDGET) {
+  const w = r.weights;
+  if (why === "weights" && w && w.what === "onnx") {
+    const mb = (b) => `${(b / 1e6).toFixed(1)} MB`;
+    const size = w.bytes ? mb(w.bytes) : "size not given";
+    const from = w.from ? w.from.length > 160 ? w.from.slice(0, 157) + "..." : w.from : "this site's weights location";
+    const fallback = w.fallbackBytes ? `; ${mb(w.fallbackBytes)} of fp32 weights instead on a device without fp16 support` : "";
+    return `it downloads the ${w.precision ?? "fp32"} weights of the exported network ${w.model} (${size}, from ${from}${fallback}) before it runs`;
+  }
+  if (why === "weights") return "it downloads reference-model weights (tens of MB, from Hugging Face) before it runs";
+  if (why === "outlines") {
+    const v = ((r.voxels ?? 0) / 1e6).toFixed(1);
+    return `it redraws ${r.outlines ?? "?"} traced outlines (${v}M voxels), more than the ${limits.traceOutlines} outlines and ${limits.traceVoxels / 1e6}M voxels drawn without asking; drawing loads Python (Pyodide)`;
+  }
+  return `a link starts at most ${limits.autoRuns} layers without asking`;
+}
 export {
+  BUILTIN_KINDS,
   CACHE_POLICY,
+  CHANNEL_SHADER,
   CLAIM,
   HEADER_ONLY,
   HW_PREFIX,
   LEGACY_HW_PREFIX,
+  LINE_SHADER,
   Lru,
   NG,
   NG_SHADER,
+  ONNX_BACKENDS,
   PAGE_TOKEN,
+  PROGRAM_BACKENDS,
   PROTOCOL_VERSION,
   REFERRER_POLICY,
+  REF_BACKENDS,
+  RENDER_LIMITS,
   RESPONSE_HEADERS,
+  RUN_BUDGET,
+  RUN_FIELDS,
+  RUN_FIELD_SINCE,
+  RUN_KIND_SINCE,
+  RUN_LIMITS,
+  RUN_OPTIONAL,
+  RUN_SCHEMA_VERSION,
+  RunBudget,
   SHELL,
+  STATE_LIMITS,
   SegmentationStore,
+  TILE_ALIGNS,
+  TILE_RULES,
+  TRACE_OUTLINE_SHADER,
+  TRACE_TASK_NAMES,
+  UUID,
   VOLUME_KINDS,
   VolumeError,
   VolumeHost,
@@ -1254,8 +2058,11 @@ export {
   boxVoxels,
   bytesPerVoxel,
   checkReply,
+  checkRunParams,
+  checkSlabId,
   chunkReply,
   claimRank,
+  classifySource,
   clipToScale,
   cloneState,
   countsFromLog,
@@ -1267,9 +2074,11 @@ export {
   ensureSelectionStates,
   errorReply,
   expectedBytes,
+  filePrecision,
   fovFromProbes,
   fovFromState,
   fovRange,
+  guardStateRestore,
   hashWithPageToken,
   headerPolicy,
   headersFor,
@@ -1279,6 +2088,8 @@ export {
   isClaimReply,
   isHwLayer,
   isImageLayer,
+  isLocalNetworkHost,
+  isPresetShader,
   isSegmentationLayer,
   jsonReply,
   layerSourceUrl,
@@ -1287,18 +2098,28 @@ export {
   newPageToken,
   ngState,
   ngStateVirtual,
+  onnxTileRule,
   padRange,
   parseChunkPath,
+  parseNgHash,
   parseSlabId,
   parseVirtualPath,
   patchLayerSpec,
   permuteSpace,
   pickOwner,
+  precisionsOf,
   registerVolumeWorker,
+  registryMap,
+  reloadAddress,
   removeLayers,
   replaceLayers,
   replyText,
   restampSegSources,
+  runSource,
+  runWaitText,
+  runWeights,
+  sanitizePeerState,
+  sanitizeState,
   scopedPath,
   segInfo,
   segLayer,
@@ -1318,6 +2139,7 @@ export {
   volumeSourceUrl,
   volumeUrl,
   waitForViewer,
+  weightsUrl,
   withExposure,
   withHeaders,
   withPageToken,

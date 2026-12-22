@@ -10,8 +10,20 @@ export interface ZarrLevel {
   origin?: number[];
   [k: string]: unknown;
 }
+/** strips the archive does not hold completely, found so far: zarr id -> what it lacks */
+export const lacking: Map<string, 'data' | 'place' | 'image'>;
+/** where the archive states that a strip lies: its translation (um, z y x), or null when it gives none */
+export function statedPlace(id: string): Promise<number[] | null>;
+/**
+ * One memory budget for the chunk caches of every open zarr (security review #26, L2): `lru` maps `<zarr serial>/<chunk key>`
+ * to the chunk's zarr, key and bytes, least recently used first; past `max` bytes the oldest go, whichever zarr holds them.
+ */
+export const CHUNK_CACHE: { max: number; bytes: number; lru: Map<string, { z: Zarr; key: string; n: number }> };
 export class Zarr implements VolumeLike {
   constructor(id: string);
+  /** this zarr's decoded chunks (`<level>/<cz>/<cy>/<cx>`), and their bytes; CHUNK_CACHE bounds them */
+  cache: Map<string, Uint16Array>;
+  bytes: number;
   /** ms to wait before each retry of a failed chunk fetch (backoff) */
   static retryDelays: number[];
   base: string;
@@ -23,6 +35,8 @@ export class Zarr implements VolumeLike {
   levels: ZarrLevel[];
   top: number;
   init(): Promise<void>;
+  /** the metadata are there but no chunk of the coarsest level is */
+  empty(): Promise<boolean>;
   /**
    * one decoded chunk (uint16, C order); 404/403 = missing (all 0, cached); a failed fetch is retried, then rejects
    * (`transient`), never read as 0. `signal` ends this caller's wait (and the fetch once nobody waits)
@@ -57,6 +71,8 @@ export class Slab implements VolumeLike {
   members: Zarr[];
   /** the zarr ids of the members */
   ids: string[];
+  /** the ids left out because the archive does not hold them completely (after init) */
+  lacks: string[];
   /** the same slab with even illumination (packages/core/src/illumination.ts); shares the strips and their chunk cache */
   even(field: EvenValues): Slab;
   /** the box as 16-bit counts, what the viewer shows */

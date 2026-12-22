@@ -566,9 +566,48 @@ export function channelVolume(l: LayerSpec): ChannelVolume | null {
 
 // ---- grids: which stains can be channels of one view, and where a channel's volume sits
 
+/**
+ * Relative difference in voxel size that two stains of one acquisition may state: some strips round it (2.444 um for
+ * 2.443761 um, one part in 10,000), which moves the far end of a slab by a few voxels (about 10 um).
+ */
+export const SP_TOL = 2e-4;
+
 /** Whether two voxel sizes (um, z y x) are the same grid spacing (relative tolerance). */
 export function sameSpacing(a: readonly number[], b: readonly number[], tol = 1e-6): boolean {
   return a.length === b.length && a.every((v, i) => Math.abs(v - (b[i] ?? NaN)) <= tol * Math.max(1, Math.abs(v)));
+}
+
+/** Largest difference between the places two stains of one acquisition have by their strips' stated positions (um, z y x, by strip
+ * number), along the axis where it is largest; null when they share no strip. `over` of the `shared` strips differ by more than `tol`. */
+export function statedGap(
+  a: ReadonlyMap<number, readonly number[]>,
+  b: ReadonlyMap<number, readonly number[]>,
+  tol = 0,
+): { axis: 'z' | 'y' | 'x'; um: number; over: number; shared: number } | null {
+  let best: { axis: 'z' | 'y' | 'x'; um: number } | null = null;
+  let over = 0;
+  let shared = 0;
+  for (const [n, p] of a) {
+    const q = b.get(n);
+    if (!q) continue;
+    shared++;
+    let far = false;
+    for (const [d, axis] of (['z', 'y', 'x'] as const).entries()) {
+      const um = Math.abs((q[d] ?? 0) - (p[d] ?? 0));
+      far ||= um > tol;
+      if (!best || um > best.um) best = { axis, um };
+    }
+    if (far) over++;
+  }
+  return best && { ...best, over, shared };
+}
+
+/** Which strips of `stain` a gap is about: all, most, some or one of them, e.g. "some strips of YO are up to 3.4 mm". */
+export function gapText(stain: string, g: { um: number; over: number; shared: number }): string {
+  const mm = `${(g.um / 1000).toFixed(1)} mm`;
+  if (g.over >= g.shared) return `${stain} is ${g.shared > 1 ? 'up to ' : ''}${mm}`;
+  if (g.over === 1) return `one strip of ${stain} is ${mm}`;
+  return `${2 * g.over > g.shared ? 'most' : 'some'} strips of ${stain} are up to ${mm}`;
 }
 
 /**

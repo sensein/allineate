@@ -358,6 +358,13 @@ function activated(reg: unknown): Promise<void> {
   });
 }
 
+const VIRTUAL_VOLUME = /virtual(\/|%2F)([0-9a-f]{32}(\/|%2F))?(slab|seg)/i; // the state in the hash may be URI-encoded
+/**
+ * The address to reload a page at so that it asks for its virtual volumes again: where it is now, or, when Neuroglancer has
+ * just written the hash without the layers (it does while it starts), where it was opened. Null: neither has a virtual volume.
+ */
+export const reloadAddress = (now: string, opened = ''): string | null => [now, opened].find((u) => VIRTUAL_VOLUME.test(u)) ?? null;
+
 /** Register the service worker. A page opened directly from a link is not controlled by this site's worker on its first
  * load, so its virtual volume requests went to the network and failed: reload once in that case (`shouldReload` decides,
  * e.g. from the URL), as soon as the worker it registered is active. What counts is control at load time: the worker
