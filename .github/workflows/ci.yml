@@ -245,8 +245,10 @@ jobs:
           sha256sum "$RUNNER_TEMP/pages/artifact.tar" | sed 's#  .*#  site artifact (github-pages/artifact.tar)#'
           mkdir -p "$RUNNER_TEMP/site" && tar -xf "$RUNNER_TEMP/pages/artifact.tar" -C "$RUNNER_TEMP/site"
           test -f "$RUNNER_TEMP/site/ng/index.html" || { echo "the site artifact has no ng/ (Neuroglancer build missing)"; exit 1; }
+      # Without --with-deps: the runner image already has Chromium's libraries, and the option only added font packages from the
+      # Ubuntu mirror, which took 12 and 22 minutes on two runs of 22 December 2026 (Chromium itself downloads in seconds)
       - name: Install Playwright and Chromium
-        run: npm ci --ignore-scripts && npx playwright install --with-deps chromium
+        run: npm ci --ignore-scripts && npx playwright install chromium
       # The weights of the network onnx_csp_test.mjs runs (issue #109), cached by their SHA-256 as the registry pins it: a run
       # downloads them from the registry's commit-pinned Hugging Face URL only when no cache entry has that key. Whether they come
       # from the cache or the Hub, scripts/fetch_weights.mjs checks their size and SHA-256 (a mismatch is downloaded again,
@@ -363,6 +365,10 @@ jobs:
       - name: Hierarchical programs through the viewer path (seg.js on WebGPU vs the Python golden, mock zarr, seconds)
         if: matrix.shard == 3
         run: node demo/test/hier_seg_test.mjs
+      - name: Python review panel (one banner, full code with markers, Ignore, Run once by content hash and data scope, framed shell refuses; issue #67)
+        if: matrix.shard == 3
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node demo/test/review_panel_test.mjs
       # -- shard 4: CSP, shape editing, regions list, fresh link, Python demos (~4.5 min)
       - name: Content Security Policy (headers on a repeat visit, refused scripts, framing by another origin or site)
         if: matrix.shard == 4
