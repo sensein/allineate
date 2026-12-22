@@ -109,10 +109,44 @@ var squashed = (s) => s.replace(/\s+/g, " ").trim();
 var isFileShader = (s) => [FILE_RGB_SHADER, ...Array.from({ length: FILE_CHANNELS_MAX }, (_, i) => fileShader(i + 1, false))].some(
   (p) => squashed(p) === squashed(s)
 );
+function fileNgState(v, url, panel, windows = null) {
+  const dim = (u) => u === null ? [1, ""] : [um(u), "m"];
+  const dims = { z: dim(v.voxel[0]), y: dim(v.voxel[1]), x: dim(v.voxel[2]) };
+  const [nz, ny, nx] = v.size;
+  const n = v.channels.length;
+  const range = (c) => ({ range: [...windows?.[c] ?? [0, 1]] });
+  const controls = {};
+  if (!v.rgb && n === 1 && windows) controls.value = range(0);
+  if (!v.rgb && n > 1)
+    v.channels.slice(0, FILE_CHANNELS_MAX).forEach((c, i) => {
+      if (windows) controls[`value${i}`] = range(i);
+      controls[`color${i}`] = c.color ?? CHANNEL_COLORS[i % CHANNEL_COLORS.length];
+    });
+  return {
+    dimensions: dims,
+    displayDimensions: ["x", "y", "z"],
+    position: [v.shape === "volume" ? Math.floor(nz / 2) + 0.5 : 0.5, ny / 2, nx / 2],
+    crossSectionScale: Math.max(nx / Math.max(panel.width, 300), ny / Math.max(panel.height, 300)) * 1.05,
+    layout: "xy",
+    showDefaultAnnotations: false,
+    layers: [
+      {
+        type: "image",
+        name: v.name.slice(0, 80),
+        source: n > 1 ? { url, transform: { outputDimensions: { "c^": [1, ""], ...dims } } } : url,
+        tab: "rendering",
+        shader: fileShader(n, v.rgb),
+        ...Object.keys(controls).length ? { shaderControls: controls } : {}
+      }
+    ]
+  };
+}
+var CHANNEL_COLORS = ["#ffffff", "#ff40ff", "#40ff40", "#40a0ff", "#ffd040", "#ff6040", "#40ffff", "#a080ff"];
 export {
   FILE_CHANNELS_MAX,
   NG_SHADER,
   ZARR_URL,
+  fileNgState,
   fileShader,
   isFileShader,
   ngState,

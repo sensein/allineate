@@ -34,18 +34,17 @@ await p.goto(`http://127.0.0.1:${PORT}/index.html?sub=MITU01h3&stain=LEC&sample=
 await p.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 });
 /** open the stack in the page with a voxel size (z, y, x) and show it */
 const show = (voxel) => p.evaluate(async ([b64, vox]) => {
-  const { Reader } = await import('./readers.js'), { fileShader } = await import('./ng-state.js'), file = new File([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], 'stack.tif');
+  const { Reader } = await import('./readers.js'), { fileNgState } = await import('./ng-state.js'), file = new File([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], 'stack.tif');
   const im = await new Reader(() => new Worker('reader-worker.js', { type: 'module' })).open([file]), info = { ...im.info, voxel: vox };
   window.__openImages = new Map([[info.id, { files: [file], info }]]);
-  const h = window.__shell.hook(), d = (v) => (v === null ? [1, ''] : [v * 1e-6, 'm']), dims = { x: d(vox[2]), y: d(vox[1]), z: d(vox[0]) };
-  h.core.viewer.state.restoreState({ dimensions: dims, displayDimensions: ['x', 'y', 'z'], position: [750, 550, 0.5], crossSectionScale: 1, layout: 'xy', layers: [{ type: 'image', name: 'stack', shader: fileShader(3, true),
-    source: { url: h.volumes.sourceUrl('vol', info.id), transform: { outputDimensions: { 'c^': [1, ''], z: dims.z, y: dims.y, x: dims.x } } } }] });
+  const h = window.__shell.hook(), box = document.getElementById('ng').getBoundingClientRect();
+  h.core.viewer.state.restoreState(fileNgState(info, h.volumes.sourceUrl('vol', info.id), { width: box.width, height: box.height }));
   return { id: info.id, shape: info.shape, size: info.size, levels: im.levels.map((l) => l.factor) };
 }, [bytes, voxel]);
 const frame = () => p.frames().find((f) => /\/ng\/index/.test(f.url()));
 /** the color on screen at a pixel of the image (x, y on plane z), at `scale` image pixels per screen pixel */
 async function seen(x, y, z, scale, wait = 2500) {
-  await p.evaluate(([a, s]) => { const v = window.__shell.hook().core.viewer; v.position.restoreState(a); v.crossSectionScale.restoreState(s); v.showAxisLines.restoreState(false); v.showDefaultAnnotations.restoreState(false); }, [[x, y, z + 0.5], scale]); await sleep(wait);
+  await p.evaluate(([a, s]) => { const h_ = window.__shell.hook(), v = h_.core.viewer; v.position.restoreState(h_.core.dimensionNames().map((k) => a[k])); v.crossSectionScale.restoreState(s); v.showAxisLines.restoreState(false); v.showDefaultAnnotations.restoreState(false); }, [{ x, y, z: z + 0.5 }, scale]); await sleep(wait);
   const r = await frame().evaluate(() => { const e = [...window.viewer.display.panels].find((q) => q.sliceView).element.getBoundingClientRect(); return [e.left + e.width / 2, e.top + e.height / 2]; }), o = await (await p.$('#ng')).boundingBox();
   const png = await p.screenshot({ clip: { x: Math.round(o.x + r[0]) - 1, y: Math.round(o.y + r[1]) - 1, width: 2, height: 2 } });
   return [...decode(png).data.slice(0, 3)];
