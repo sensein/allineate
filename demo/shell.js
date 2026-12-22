@@ -267,6 +267,8 @@ const planeNow = () => { const h = hook(), i = h && h.ready ? h.core.dimensionNa
 $('plane-prev').onclick = () => goPlane(planeNow() - 1); $('plane-next').onclick = () => goPlane(planeNow() + 1); $('plane-at').oninput = () => goPlane(+$('plane-at').value);
 const planeKeys = (e) => { if (!(current && current.image) || e.ctrlKey || e.metaKey || e.altKey || (e.key !== 'PageUp' && e.key !== 'PageDown') || document.querySelector('dialog[open]')) return; e.preventDefault(); goPlane(planeNow() + (e.key === 'PageDown' ? 1 : -1)); };
 document.addEventListener('keydown', planeKeys);
+let wheelAt = 0;   // the wheel steps through sections too (Neuroglancer's own step needs the axis on screen); with Ctrl it zooms, as everywhere
+const planeWheel = (e) => { const im = current && current.image; if (!im || im.shape === 'volume' || e.ctrlKey || e.metaKey || e.altKey || !e.deltaY || !(e.target.closest && e.target.closest('.neuroglancer-panel, .neuroglancer-rendered-data-panel'))) return; e.preventDefault(); e.stopPropagation(); if (im.size[0] < 2 || e.timeStamp - wheelAt < 60) return; wheelAt = e.timeStamp; goPlane(planeNow() + Math.sign(e.deltaY)); };
 $('plane-size').onclick = async () => {
   const was = current, p = await dataPanel(), said = was && was.image && await p.correct(was.image); if (!said || current !== was) return;
   const { describe } = await import('./open-data.js'), info = describe(was.image, said), h = hook(); if (!h || !h.ready) return;
@@ -382,7 +384,7 @@ setInterval(() => {
   const h = hook(); $('run').disabled = !(h && h.ready) || !$('model').value;
   if (!h) return;
   updateEpBadge(h.ep);
-  if (h.ready && h !== infoHook) { infoHook = h; if (current && current.image) $('ng').contentWindow.addEventListener('keydown', planeKeys, true); savedNotes = { hook: h, has: new Set(drawnNotes(h)) }; updateInfo(); if (h.setAuto && $('auto').checked && $('model').value) h.setAuto(true, $('model').value, false); }                // a new viewer is ready: its window (from a link, say) joins the info rows
+  if (h.ready && h !== infoHook) { infoHook = h; if (current && current.image) $('ng').contentWindow.addEventListener('keydown', planeKeys, true); if (current && current.image) $('ng').contentWindow.addEventListener('wheel', planeWheel, { capture: true, passive: false }); savedNotes = { hook: h, has: new Set(drawnNotes(h)) }; updateInfo(); if (h.setAuto && $('auto').checked && $('model').value) h.setAuto(true, $('model').value, false); }                // a new viewer is ready: its window (from a link, say) joins the info rows
   if (h.ready && fovRules) { const sc = viewScaleNow(h), c = sc && sc.center, key = sc ? `${sc.umPerPx.toPrecision(3)}|${sc.fovUm.toPrecision(3)}|${c ? [c.x, c.y, c.z].map(Math.round).join(',') : ''}` : ''; if (key !== lastScaleKey) { lastScaleKey = key; updateInfo(); } }   // zoom or pan changed: refresh the Visible line
   for (const e of h.events) if (e.n > polled) { polled = e.n; banner.log('model: ' + e.msg, /^error|request failed:/.test(e.msg) ? 'error' : 'info'); }   // numbered: the hook keeps only the last 200
   if (h.ready) { updateEven(h); updateDepth(h); updatePlaces(h); if (current && current.image) { showPlanes(); onePlane(h); } }

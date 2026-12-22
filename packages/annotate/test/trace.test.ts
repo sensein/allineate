@@ -274,6 +274,15 @@ describe('layer placement and link outlines', () => {
   });
 });
 
+describe('a panel that shows two axes', () => {
+  it('looks along the third', () => {
+    expect(planeAxis([0, 0, 1], [0, 1, -1], ['x', 'y', 'z'])).toBe('z');
+    expect(planeAxis([0, 0, 1], [1], ['z', 'y', 'x', 'c^'])).toBeNull(); // x or z
+    expect(planeAxis([0, 0, 1], [2, 1, -1], ['z', 'y', 'x', 'c^'])).toBe('z');
+    expect(planeAxis([0, 1, 0], [0, 1, -1], ['x', 'y', 'z'])).toBe('y');
+  });
+});
+
 describe('another pixel size for the same image (#269)', () => {
   const doc = (f: number) => ({
     schema: 'hwseg.labels',

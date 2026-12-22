@@ -30,7 +30,12 @@ function planeAxis(normal, displayIdx, names, tol = 1e-3) {
     }
   }
   if (best < 0 || Math.abs(bestAbs / Math.sqrt(norm) - 1) > tol) return null;
-  const name = names[displayIdx[best] ?? -1];
+  const d = displayIdx[best] ?? -1;
+  let name = d >= 0 ? names[d] : void 0;
+  if (d < 0) {
+    const rest = names.filter((n, i) => /^[xyz]$/.test(n) && !Array.from(displayIdx).includes(i));
+    if (rest.length === 1) name = rest[0];
+  }
   return name === "x" || name === "y" || name === "z" ? name : null;
 }
 var factorAt = (f, axis) => typeof f === "number" ? f : f[AXIS_INDEX[axis]];

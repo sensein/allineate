@@ -57,7 +57,13 @@ export function planeAxis(normal: ArrayLike<number>, displayIdx: ArrayLike<numbe
     }
   }
   if (best < 0 || Math.abs(bestAbs / Math.sqrt(norm) - 1) > tol) return null;
-  const name = names[displayIdx[best] ?? -1];
+  const d = displayIdx[best] ?? -1;
+  let name = d >= 0 ? names[d] : undefined;
+  if (d < 0) {
+    // only two axes are displayed (sections shown one at a time): the panel looks along the one of x, y, z that is not
+    const rest = names.filter((n, i) => /^[xyz]$/.test(n) && !Array.from(displayIdx).includes(i));
+    if (rest.length === 1) name = rest[0];
+  }
   return name === 'x' || name === 'y' || name === 'z' ? name : null;
 }
 

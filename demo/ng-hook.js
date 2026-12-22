@@ -735,7 +735,7 @@ window.__hwNg.slabDepth = async (ids) => {
 // The opened image has another voxel size (the app page has changed its description): the same pixels at the same place on screen, axes in
 // the new unit, and the traced shapes at their pixels.
 window.__hwNg.setImage = async (info) => {
-  const st = core.state(), names = core.dimensionNames(), pos = core.position(), fov = await probeFov().catch(() => null), i = names.indexOf('x'), shownAxes = core.displayDimensionIndices().filter((k) => k >= 0).map((k) => names[k]);
+  const st = core.state(), names = core.dimensionNames(), pos = core.position(), fov = await probeFov().catch(() => null), i = names.indexOf('x');
   const dims = Object.fromEntries(['x', 'y', 'z'].map((k, a) => { const v = info.voxel[2 - a]; return [k, v === null ? [1, ''] : [v * 1e-6, 'm']]; })), od = (t) => ({ ...t, outputDimensions: Object.fromEntries(Object.entries(t.outputDimensions).map(([k, v]) => [k, dims[k] || v])) });
   st.dimensions = { ...st.dimensions, ...dims };
   st.layers = (st.layers || []).filter((l) => !/^trace: |^trace outlines$/.test(l.name)).map((l) => {
@@ -745,7 +745,7 @@ window.__hwNg.setImage = async (info) => {
   });
   viewer.state.restoreState(st); viewer.position.restoreState(names.map((k, q) => pos[q]));
   for (let t = 0; t < 40; t++) { await new Promise((r) => setTimeout(r, 50)); if (core.dimensionNames().join() === names.join()) break; }
-  viewer.position.restoreState(pos); viewer.navigationState.pose.displayDimensions.restoreState(shownAxes);   // two axes for a single plane
+  viewer.position.restoreState(pos); viewer.navigationState.pose.displayDimensions.restoreState(info.shape === 'volume' ? ['x', 'y', 'z'] : ['x', 'y']);   // as fileNgState
   if (fov) { const now = await probeFov().catch(() => null), w = (f) => Math.abs(f.br[i] - f.tl[i]); if (now && w(now) > 0) viewer.crossSectionScale.restoreState(viewer.crossSectionScale.value * (w(fov) / w(now))); }
   await traceApi.rescale();
 };
